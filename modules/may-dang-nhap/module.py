@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 TRAN_DAU_RA = 80_000
 #: Hết giờ gọi dịch vụ — 30 giây
 HET_GIO_GOI = 30.0
+NGAN_SACH_DOC_PHIEN = 45
 
 #: Khoá đang dùng — bộ lọc log chặn mọi dòng chứa khoá này
 _KHOA_DANG_DUNG: set[str] = set()
@@ -780,6 +781,7 @@ class Module:
             return {
                 "ok": False,
                 "ma_loi": "sai_khoa_dich_vu",
+                "ma_trang_thai": 401,
                 "loi": "Khoá dịch vụ không đúng hoặc hết hạn",
                 "dich_vu_url": self._url,
                 "nguon_ngoai": True,
@@ -812,6 +814,7 @@ class Module:
         phuong_thuc: str,
         duong: str,
         json_body: dict | None = None,
+        *, het_gio: float = HET_GIO_GOI,
     ) -> dict:
         # Kiểm tra lại SSRF trước khi gọi mạng chống DNS đổi sau lúc cài
         try:
@@ -829,7 +832,8 @@ class Module:
 
         transport = TransportGhimIp(kiem_ip=_dia_chi_bi_chan_dich_vu)
         try:
-            async with httpx.AsyncClient(transport=transport, timeout=HET_GIO_GOI, follow_redirects=False) as client:
+            async with asyncio.timeout(het_gio), httpx.AsyncClient(
+                    transport=transport, timeout=het_gio, follow_redirects=False) as client:
                 req = client.build_request(
                     method=phuong_thuc,
                     url=url_day_du,
@@ -846,7 +850,7 @@ class Module:
                         "loi": "Phản hồi từ dịch vụ vượt quá trần kích thước cho phép (1 MiB)",
                         "nguon_ngoai": True,
                     }
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, TimeoutError):
             return {
                 "ok": False,
                 "ma_loi": "het_gio",
@@ -876,6 +880,7 @@ class Module:
             return {
                 "ok": False,
                 "ma_loi": "sai_khoa_dich_vu",
+                "ma_trang_thai": 401,
                 "loi": "Khoá dịch vụ không đúng hoặc hết hạn",
                 "nguon_ngoai": True,
             }
@@ -891,6 +896,7 @@ class Module:
             return {
                 "ok": False,
                 "ma_loi": ma_loi,
+                "ma_trang_thai": 403,
                 "loi": "Bị từ chối quyền truy cập hoặc tính năng đang tắt",
                 "nguon_ngoai": True,
             }
@@ -899,6 +905,7 @@ class Module:
             return {
                 "ok": False,
                 "ma_loi": "khong_thay",
+                "ma_trang_thai": 404,
                 "loi": "Không tìm thấy tài nguyên trên dịch vụ",
                 "nguon_ngoai": True,
             }
@@ -907,6 +914,7 @@ class Module:
             return {
                 "ok": False,
                 "ma_loi": "dich_vu_loi",
+                "ma_trang_thai": res.status_code,
                 "loi": "Dịch vụ gặp lỗi máy chủ nội bộ",
                 "nguon_ngoai": True,
             }
@@ -915,6 +923,7 @@ class Module:
             return {
                 "ok": False,
                 "ma_loi": "loi_dich_vu",
+                "ma_trang_thai": res.status_code,
                 "loi": f"Dịch vụ báo lỗi HTTP {res.status_code}",
                 "nguon_ngoai": True,
             }
@@ -932,7 +941,7 @@ class Module:
         if not isinstance(than, dict):
             than = {"du_lieu": than}
 
-        than["ok"] = True
+        than.setdefault("ok", True)
         than["nguon_ngoai"] = True
         return than
 
@@ -1049,15 +1058,17 @@ class Module:
 
         NV207: `ho_so` đã kiểm khuôn (chống path traversal). Kết quả theo hợp
         đồng của dịch vụ: {"ok": True, "access_token": ...} hoặc
-        {"ok": False, "ma_loi": ...} — HTTP 401 (ma_loi "sai_khoa_dich_vu")
-        nghĩa là hồ sơ đã đăng xuất (lỗi vĩnh viễn phía hồ sơ).
+        {"ok": False, "ma_loi": ...}. 401/403 là lỗi quyền của dịch vụ.
         """
         try:
             hs_sach = _kiem_ho_so(ho_so)
         except ValueError:
             return {"ok": False, "ma_loi": "tham_so_khong_hop_le",
                     "loi": "Tên hồ sơ không hợp lệ", "nguon_ngoai": True}
-        return await self._goi("GET", f"/v1/chatgpt/{hs_sach}/refresh-jwt")
+        phuong_thuc, mau_duong = DICH_VU_DANG_NHAP["chatgpt"]["cookie"]
+        duong = mau_duong.format(ho_so=hs_sach)
+        return await self._goi(phuong_thuc, f"{duong}?ngan_sach={NGAN_SACH_DOC_PHIEN}",
+                               het_gio=NGAN_SACH_DOC_PHIEN + 5)
 
     async def thuc_hien(self, id: str, hanh_dong: str, tham_so: dict | None = None) -> dict:
         tham_so = tham_so or {}
@@ -1224,7 +1235,6 @@ class Module:
             hs_sach = _kiem_ho_so(ho_so)
         except ValueError:
             return {"ok": False, "loi": "tham_so_khong_hop_le", "nguon_ngoai": True}
-
         cau_hinh = DICH_VU_DANG_NHAP.get(dich_vu)
         if not cau_hinh:
             return {
@@ -1300,6 +1310,8 @@ class Module:
             hs_sach = _kiem_ho_so(ho_so)
         except ValueError:
             return {"ok": False, "loi": "tham_so_khong_hop_le", "nguon_ngoai": True}
+        if dich_vu == "chatgpt":
+            return await self.lam_moi_jwt(hs_sach)
 
         cau_hinh = DICH_VU_DANG_NHAP.get(dich_vu)
         if not cau_hinh or "cookie" not in cau_hinh:
@@ -1603,20 +1615,23 @@ class Module:
         """BƯỚC 1 cho ChatGPT OpenAI gốc (NV235-b3, theo c2a ``_cgf_openai``).
 
         ``GET /v1/chatgpt/{ho_so}/refresh-jwt`` quét phiên rẻ trước; token
-        trả về phải QUA KIỂM exp (giải mã claim, không xác thực chữ ký) —
-        hết hạn/sắp hết/không đọc được → coi phiên chết → trả None để luồng
-        onboard mật khẩu+TOTP chạy tiếp. Token còn hạn tốt → đóng gói
+        trả về phải QUA KIỂM exp (giải mã claim, không xác thực chữ ký).
+        Chỉ trả None khi thiếu hồ sơ, không lấy được phiên hoặc token sắp/hết hạn;
+        mạng, lỗi quyền dịch vụ, hồ sơ bận hoặc phản hồi sai khuôn → dừng.
+        Token còn hạn tốt → đóng gói
         ``jwt_moi`` + gọi móc gắn khoá sổ, trả kết quả thành công ngay.
         """
-        try:
-            rj = await self._goi("GET", f"/v1/chatgpt/{hs}/refresh-jwt")
-        except Exception:
-            return None
-        if not isinstance(rj, dict) or not rj.get("ok"):
-            return None
+        rj = await self.lam_moi_jwt(hs)
+        if not rj.get("ok"):
+            if rj.get("ma_trang_thai") == 404 or rj.get("ma_loi") == "khong_lay_duoc_phien":
+                return None
+            if rj.get("ma_trang_thai") == 409:
+                return _ket_qua_dang_nhap(False, ma_loi="dang_chay")
+            return self._loi_dich_vu_thanh_ket_qua(rj, khoa_tk)
         token = str(rj.get("access_token") or "")
-        if not token or token.count(".") != 2:
-            return None
+        payload = _payload_jwt(token)
+        if payload is None or ("exp" in payload and _exp_cua_jwt(token) is None):
+            return _ket_qua_dang_nhap(False, ma_loi="sai_khuon")
         if not _jwt_con_han(token):
             # Thành công giả kiểu c2a (ok=true nhưng token hết hạn) → phiên
             # chết, để luồng onboard mật khẩu+TOTP xử lý tiếp.

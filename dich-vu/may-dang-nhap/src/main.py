@@ -22,9 +22,10 @@ import os
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -2144,129 +2145,61 @@ def _ho_so_ung_vien(profile: str) -> list[str]:
     return ds
 
 
+_DOC_JWT_DANG_CHAY: set[str] = set()
+
+
 @app.get("/v1/chatgpt/{profile}/refresh-jwt", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
-async def api_chatgpt_refresh_jwt(profile: str) -> dict[str, Any]:
-    """Re-scrape JWT from session, or full re-login if expired.
+async def api_chatgpt_refresh_jwt(
+        request: Request, profile: str, ngan_sach: int = Query(45, ge=1, le=45)) -> dict[str, Any]:
+    """Chỉ đọc lại phiên trong hồ sơ đã chỉ định. Đăng nhập do bên gọi điều phối."""
+    if profile not in (await api_list_profiles())["profiles"]:
+        raise HTTPException(status_code=404, detail="profile_not_found")
+    if profile in _DOC_JWT_DANG_CHAY:
+        raise HTTPException(status_code=409, detail="profile_busy")
+    _DOC_JWT_DANG_CHAY.add(profile)
+    da_mo = False
 
-    Strategy:
-    1. Try scraping JWT from existing browser session (fast)
-    2. If JWT missing/expired, look up saved credentials from accounts_db
-    3. Run full re-login — luồng OpenAI gốc hay luồng Google tuỳ theo profile
-    4. Return fresh JWT
-    """
-    ung_vien = _ho_so_ung_vien(profile)
-    # Step 1: Try quick scrape from existing session
-    for ten in ung_vien:
-        try:
-            async with pool.page(profile=ten, headless=True) as page:
-                if "chatgpt.com" not in (page.url or ""):
-                    await page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=20_000)
-                    await asyncio.sleep(3.0)
-                from .chatgpt_login import _scrape_chatgpt_token
-                token, email, preview = await _scrape_chatgpt_token(page)
-                if token:
-                    logger.info("refresh_jwt: quick scrape OK for %s", ten)
-                    await _update_chatgpt2api_token(token)   # đẩy JWT mới vào pool chatgpt2api
-                    return {
-                        "profile": ten,
-                        "ok": True,
-                        "method": "scrape",
-                        "access_token": token,
-                        "access_token_preview": preview,
-                        "captured_email": email,
-                    }
-        except HTTPException as exc:
-            if exc.status_code == 429:
-                raise
-        except Exception:
+    async def doc_phien():
+        nonlocal da_mo
+        async with pool.page(profile=profile, headless=True) as page:
+            da_mo = True
+            if urlsplit(page.url or "").hostname != "chatgpt.com":
+                await page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=20_000)
+            from .chatgpt_login import _scrape_chatgpt_token
+            token, email, _ = await _scrape_chatgpt_token(page)
+            if token:
+                return {"profile": profile, "ok": True, "method": "scrape",
+                        "access_token": token, "captured_email": email}
+            return {"ok": False, "ma_loi": "khong_lay_duoc_phien"}
+
+    async def cho_ngat_ket_noi():
+        while (await request.receive())["type"] != "http.disconnect":
             pass
-        finally:
-            try:
-                await pool.close_profile(ten, bo_qua_khi_dang_nhap=True, cho_toi_da=0.2)
-            except HoSoDangBan:
-                pass
 
-    # Step 2: Quick scrape failed — try full re-login with saved credentials.
-    # Đăng nhập lại vào ứng viên CUỐI: `_ho_so_ung_vien` chỉ thêm profile
-    # `openai-` khi nó có thật, và chỉ thẻ OpenAI gốc tạo ra được nó — có nó
-    # nghĩa là tài khoản này đi đường OpenAI gốc, không phải đường Google.
-    profile = ung_vien[-1] if ung_vien else profile
-    acct = resolve_account(profile)
-    if not acct:
-        return {"profile": profile, "ok": False, "error": "Session expired + no saved credentials found for this profile"}
-
-    # Tài khoản OpenAI gốc giữ mật khẩu và 2FA ở OpenAI, không có đường Google
-    # nào để đi — chạy `start_chatgpt_onboard` cho nó là bấm "Continue with
-    # Google" rồi điền mật khẩu OpenAI vào form của Google, chắc chắn hỏng.
-    la_openai_goc = profile.startswith("openai-")
-    logger.info("refresh_jwt: session expired for %s, re-logging in with saved credentials (%s)",
-                profile, "openai-goc" if la_openai_goc else "google")
     try:
-        # Kill old session. Hồ sơ đang bận thì DỪNG — endpoint này trả lỗi bằng
-        # trường `error` chứ không ném, nên giữ đúng dạng đó để nơi gọi
-        # (`jwt_refresh_scheduler`) đọc được lý do thay vì hết hạn chờ.
-        if (ban := await _don_ho_so_truoc_khi_dang_nhap(profile)):
-            return {"profile": profile, "ok": False, "error": ban}
-
-        # Start re-login. Hai luồng khác nhau ở cách đăng nhập, nhưng phiên trả
-        # về cùng bộ trường (state / access_token / captured_email) nên vòng chờ
-        # bên dưới dùng chung.
-        if la_openai_goc:
-            # `start_openai_login` tự sinh mã 6 số từ hạt giống trong kho, nên
-            # không cần ai nhập tay — điều kiện để việc này chạy được không
-            # người trông.
-            await start_openai_login(
-                profile=profile,
-                email=acct["email"],
-                password=acct["password"],
-                totp_secret=acct.get("totp_secret", ""),
-            )
-            doc_phien = get_openai_session
-        else:
-            await start_chatgpt_onboard(
-                profile=profile,
-                email=acct["email"],
-                password=acct["password"],
-                totp_secret=acct.get("totp_secret", ""),
-            )
-            doc_phien = get_chatgpt_session
-
-        # Wait for completion (poll up to 5 minutes)
-        deadline = time.time() + 300
-        while time.time() < deadline:
-            await asyncio.sleep(2.0)
-            s = doc_phien(profile)
-            if not s:
-                continue
-            if la_openai_goc and s.state == "need_code":
-                # Tài khoản bật 2FA nhưng kho không có hạt giống → luồng đăng
-                # nhập đang chờ người gõ mã 6 số, mà ở đây không có ai. Trả lời
-                # ngay thay vì treo hết 5 phút rồi mới báo "timed out": người
-                # vận hành cần biết là THIẾU HẠT GIỐNG, không phải mạng chậm.
-                # Chỉ áp cho luồng OpenAI gốc — đường Gmail giữ nguyên hành vi cũ.
-                return {"profile": profile, "ok": False,
-                        "error": "Cần mã 2FA nhập tay — kho chưa có hạt giống TOTP "
-                                 "cho tài khoản này, không tự đăng nhập lại được"}
-            if s.state == "success":
-                if s.access_token:
-                    # Update chatgpt2api accounts pool
-                    await _update_chatgpt2api_token(s.access_token)
-                    return {
-                        "profile": profile,
-                        "ok": True,
-                        "method": "relogin-openai" if la_openai_goc else "relogin",
-                        "access_token": s.access_token,
-                        "access_token_preview": s.access_token_preview,
-                        "captured_email": s.captured_email,
-                    }
-                return {"profile": profile, "ok": False, "error": "Re-login OK but no token scraped"}
-            if s.state == "failed":
-                return {"profile": profile, "ok": False, "error": s.error or "Re-login failed"}
-
-        return {"profile": profile, "ok": False, "error": "Re-login timed out after 5 min"}
-    except Exception as exc:
-        logger.exception("refresh_jwt: re-login error for %s", profile)
-        return {"profile": profile, "ok": False, "error": str(exc)[:200]}
+        doc = asyncio.create_task(doc_phien())
+        ngat = asyncio.create_task(cho_ngat_ket_noi())
+        try:
+            async with asyncio.timeout(ngan_sach):
+                xong, _ = await asyncio.wait((doc, ngat), return_when=asyncio.FIRST_COMPLETED)
+                if ngat in xong:
+                    return {"ok": False, "ma_loi": "da_huy"}
+                return doc.result()
+        except TimeoutError:
+            return {"ok": False, "ma_loi": "het_gio"}
+        finally:
+            doc.cancel()
+            ngat.cancel()
+            await asyncio.gather(doc, ngat, return_exceptions=True)
+            if da_mo:
+                # Giới hạn cả lệnh đóng Chrome; cho_toi_da chỉ giới hạn chờ khoá.
+                try:
+                    async with asyncio.timeout(1):
+                        await pool.close_profile(profile, bo_qua_khi_dang_nhap=True, cho_toi_da=0.2)
+                except (HoSoDangBan, TimeoutError):
+                    pass
+    finally:
+        _DOC_JWT_DANG_CHAY.discard(profile)
 
 
 def _chatgpt2api_auth_key() -> str:
@@ -2380,41 +2313,6 @@ async def _auto_refresh_loop(interval_minutes: int = 30):
                     except Exception as exc:
                         logger.warning("auto_refresh: scrape failed for %s: %s", email, str(exc)[:100])
 
-                    # Scrape failed — full re-login
-                    try:
-                        full = get_account(email, LOAI_GOOGLE)
-                        if not full:
-                            continue
-
-                        # Vòng nền: hồ sơ bận thì BỎ QUA tài khoản này, sang cái
-                        # kế. Đứng chờ ở đây là treo cả vòng quét 30 phút.
-                        if (ban := await _don_ho_so_truoc_khi_dang_nhap(profile)):
-                            logger.info("auto_refresh: bỏ qua %s — %s", email, ban)
-                            continue
-                        await asyncio.sleep(1.0)
-
-                        session = await start_chatgpt_onboard(
-                            profile=profile,
-                            email=full["email"],
-                            password=full["password"],
-                            totp_secret=full.get("totp_secret", ""),
-                        )
-
-                        deadline = time.time() + 300
-                        while time.time() < deadline and _refresh_running:
-                            await asyncio.sleep(2.0)
-                            s = get_chatgpt_session(profile)
-                            if not s:
-                                continue
-                            if s.state == "success" and s.access_token:
-                                await _update_chatgpt2api_token(s.access_token)
-                                logger.info("auto_refresh: %s OK (relogin)", email)
-                                break
-                            if s.state == "failed":
-                                logger.warning("auto_refresh: %s re-login failed: %s", email, s.error)
-                                break
-                    except Exception as exc:
-                        logger.warning("auto_refresh: %s error: %s", email, str(exc)[:100])
                 finally:
                     # Đảm bảo tắt ngay trình duyệt sau khi xử lý xong tài khoản này
                     # — trừ khi một lượt đăng nhập khác đang dùng đúng hồ sơ đó.

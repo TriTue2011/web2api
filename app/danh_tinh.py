@@ -250,6 +250,22 @@ def tim_theo_ho_so(ho_so: str) -> dict[str, Any] | None:
     return None
 
 
+def id_cua_tai_khoan(module_id: str, email: str, ho_so: str | None) -> str | None:
+    """Đối chiếu cặp email/hồ sơ trong bản ghi riêng của module với sổ chung."""
+    if not isinstance(ho_so, str) or not MAU_HO_SO_TRINH_DUYET.fullmatch(ho_so):
+        return None
+    if not isinstance(email, str) or not email.strip():
+        return None
+    with _KHOA_LUONG:
+        cac_dt = [d for d in _doc() if d.get("ho_so_trinh_duyet") == ho_so]
+    if len(cac_dt) != 1:
+        return None
+    dt = cac_dt[0]
+    if dt.get("email") == email.strip().casefold() and module_id in (dt.get("gan") or []):
+        return dt["id"]
+    return None
+
+
 def cap_nhat_trang_thai(id_: str, trang_thai: str | None = None,
                         ho_so: str | None = None) -> dict[str, Any]:
     """Cập nhật trạng thái đăng nhập / tên hồ sơ trình duyệt của một danh tính (NV92).

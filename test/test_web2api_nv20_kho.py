@@ -103,3 +103,32 @@ def test_nguon_git_trang_thai_oserror_khong_doi_ten_tep(du_lieu, monkeypatch):
     assert p.exists()  # Tệp lành vẫn giữ nguyên, KHÔNG bị đổi tên sang .hong
     ban_giu = list(du_lieu.glob(nguon_git.TEP_TRANG_THAI + ".hong*"))
     assert len(ban_giu) == 0
+
+
+@pytest.mark.parametrize("vi_tri", ["tep", "thu-muc", "trong-kho"])
+def test_kho_bi_mat_tu_choi_symlink_khi_doc_ghi_xoa(du_lieu, monkeypatch, vi_tri):
+    data = du_lieu / "data"
+    data.mkdir()
+    goc_dich = (data if vi_tri == "trong-kho" else du_lieu) / "dich-gia"
+    goc_dich.mkdir(parents=True)
+    dich = goc_dich / "mod-gia.json"
+    dich.write_text('{"gia": true}', encoding="utf-8")
+    bi_mat = data / "bi_mat"
+    if vi_tri == "thu-muc":
+        bi_mat.symlink_to(goc_dich, target_is_directory=True)
+    else:
+        bi_mat.mkdir()
+        (bi_mat / dich.name).symlink_to(dich)
+
+    monkeypatch.setenv("WEB2API_DATA", str(data))
+    for thao_tac, args in ((kho.doc_bi_mat, ()), (kho.ghi_bi_mat, ({},)), (kho.xoa_bi_mat, ())):
+        with pytest.raises(ValueError):
+            thao_tac("mod-gia", *args)
+    assert dich.read_text(encoding="utf-8") == '{"gia": true}'
+    assert (bi_mat if vi_tri == "thu-muc" else bi_mat / dich.name).is_symlink()
+
+
+@pytest.mark.parametrize("ten", ["..", "../ngoai", "/kho-gia/ngoai"])
+def test_kho_bi_mat_tu_choi_ten_khong_phai_id(du_lieu, ten):
+    with pytest.raises(ValueError):
+        kho.ghi_bi_mat(ten, {})

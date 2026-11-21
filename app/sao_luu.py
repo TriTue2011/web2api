@@ -127,7 +127,7 @@ def don_ban_truoc_khoi_phuc(goc: Path | None = None) -> int:
     ds_truoc = []
     try:
         for d in goc.iterdir():
-            if d.is_dir() and d.name.startswith(TIEN_TO_BAN_TRUOC):
+            if d.name.startswith(TIEN_TO_BAN_TRUOC) and not d.is_symlink() and d.is_dir():
                 ds_truoc.append(d)
     except OSError as e:
         log.warning("Không thể đọc thư mục %s khi dọn bản trước: %s", goc, e)
@@ -309,6 +309,9 @@ def _bo_kiem_cua(duong_rel: str) -> Callable[[Any], Any] | None:
     """Bộ kiểm cho một đường trong bản sao lưu; None = ngoài phạm vi khôi phục."""
     if duong_rel in _BO_KIEM:
         return _BO_KIEM[duong_rel]
+    if duong_rel == "bi_mat/khoi_phuc_phien.json":
+        from app import khoi_phuc_phien
+        return khoi_phuc_phien.chuan_hoa_kho_trang_thai
     if duong_rel == "bi_mat/danh_tinh.json":
         # Kho danh tính có bộ kiểm riêng của module sở hữu (NV79), không dùng bộ kiểm đối tượng chung.
         return _kiem_danh_tinh
@@ -344,6 +347,14 @@ def _quyen_tep(rel: str) -> int:
     return 0o600 if rel.startswith("bi_mat/") or rel in ("khoa_khach.json", "combo.json") else 0o644
 
 
+def _duong_du_lieu(goc: Path, rel: str) -> Path:
+    try:
+        return kho.duong_trong_kho(goc, rel)
+    except ValueError:
+        raise LoiOpenAI(409, "Đường tệp hoặc thư mục của kho dữ liệu không an toàn.",
+                         code="duong_kho_khong_an_toan") from None
+
+
 # ───────────── tạo bản sao lưu ─────────────
 
 def tao_ban_sao_luu(
@@ -371,37 +382,39 @@ def tao_ban_sao_luu(
     goc = kho.thu_muc_du_lieu()
     tep_can_sao: list[tuple[str, Path]] = []
     for t in sorted(_BO_KIEM):
-        p = goc / t
+        p = _duong_du_lieu(goc, t)
         if p.is_file():
             tep_can_sao.append((t, p))
 
     if co_mat_khau:
-        tm_bimat = goc / "bi_mat"
+        tm_bimat = _duong_du_lieu(goc, "bi_mat")
         if tm_bimat.is_dir():
             for p in sorted(tm_bimat.iterdir()):
                 rel = f"bi_mat/{p.name}"
-                if p.is_file() and la_tep_cho_phep(rel):
+                if la_tep_cho_phep(rel) and _duong_du_lieu(goc, rel).is_file():
                     tep_can_sao.append((rel, p))
-            tm_modun = tm_bimat / "mo-dun"
+            tm_modun = _duong_du_lieu(goc, "bi_mat/mo-dun")
             if tm_modun.is_dir():
                 for p in sorted(tm_modun.rglob("*.json")):
                     rel = p.relative_to(goc).as_posix()
-                    if p.is_file() and la_tep_cho_phep(rel):
+                    if la_tep_cho_phep(rel) and _duong_du_lieu(goc, rel).is_file():
                         tep_can_sao.append((rel, p))
         if kem_phien:
-            tm_phien = goc / "bi_mat" / "phien"
+            tm_phien = _duong_du_lieu(goc, "bi_mat/phien")
             if tm_phien.is_dir():
                 for p in sorted(tm_phien.rglob("*.json")):
                     rel = p.relative_to(goc).as_posix()
-                    if p.is_file() and la_tep_cho_phep(rel):
+                    if la_tep_cho_phep(rel) and _duong_du_lieu(goc, rel).is_file():
                         tep_can_sao.append((rel, p))
 
     modules_git = []
-    tm_modules = kho.thu_muc_modules()
+    tm_modules = _duong_du_lieu(goc, "modules")
     if tm_modules.is_dir():
         for d in sorted(tm_modules.iterdir()):
-            p_nguon = d / ".nguon.json"
-            if d.is_dir() and ID_HOP_LE.match(d.name) and p_nguon.is_file():
+            if not ID_HOP_LE.fullmatch(d.name):
+                continue
+            p_nguon = _duong_du_lieu(goc, f"modules/{d.name}/.nguon.json")
+            if p_nguon.is_file():
                 try:
                     sha = json.loads(p_nguon.read_text(encoding="utf-8")).get("sha_commit")
                 except (OSError, ValueError, AttributeError):
@@ -613,6 +626,27 @@ def _che_url(url: Any) -> str | None:
         return None
 
 
+def _che_cau_hinh_chua_manifest(gia_tri: Any) -> Any:
+    if isinstance(gia_tri, str):
+        return kho.che(gia_tri)
+    if isinstance(gia_tri, list):
+        return [_che_cau_hinh_chua_manifest(x) for x in gia_tri]
+    if isinstance(gia_tri, dict):
+        return {k: _che_cau_hinh_chua_manifest(v) for k, v in gia_tri.items()}
+    return "…"
+
+
+def _bo_dang_che_khoi_cau_hinh(gia_tri: Any) -> Any:
+    if isinstance(gia_tri, str):
+        return None if kho._la_dang_che(gia_tri) else gia_tri
+    if isinstance(gia_tri, list):
+        return [v for x in gia_tri if (v := _bo_dang_che_khoi_cau_hinh(x)) is not None]
+    if isinstance(gia_tri, dict):
+        return {k: v for k, x in gia_tri.items()
+                if (v := _bo_dang_che_khoi_cau_hinh(x)) is not None}
+    return gia_tri
+
+
 def _doc_an_toan(ham: Callable[[], Any], mac_dinh: Any) -> Any:
     try:
         return ham()
@@ -651,6 +685,8 @@ async def _lap_ke_hoach(du_lieu: bytes, mat_khau: str | None, so: Any, ng: Any,
 
 def _doi_chieu(manifest: dict, sach: dict[str, Any], so: Any, ng: Any, sha: str) -> dict[str, Any]:
     goc = kho.thu_muc_du_lieu()
+    for rel in sach:
+        _duong_du_lieu(goc, rel)
     ghi: dict[str, Any] = dict(sach)
     tep_bi_mat_ban_sao = {rel for rel in sach if rel.startswith("bi_mat/")}
     bo: list[str] = []
@@ -660,7 +696,8 @@ def _doi_chieu(manifest: dict, sach: dict[str, Any], so: Any, ng: Any, sha: str)
 
     def bi_mat_cu_o_lai(id_: str) -> bool:
         """Khoá của id này đang trên máy và bản sao lưu KHÔNG mang khoá thay thế → khoá cũ sẽ đi tiếp."""
-        return (goc / "bi_mat" / f"{id_}.json").is_file() and f"bi_mat/{id_}.json" not in tep_bi_mat_ban_sao
+        rel = f"bi_mat/{id_}.json"
+        return rel not in tep_bi_mat_ban_sao and _duong_du_lieu(goc, rel).is_file()
 
     # nguon_git.json — nguồn MÃ chạy trong lõi.
     if "nguon_git.json" in sach:
@@ -670,8 +707,9 @@ def _doi_chieu(manifest: dict, sach: dict[str, Any], so: Any, ng: Any, sha: str)
         kb: dict[str, Any] = {"hien_tai": None if hien_tai is None else
                               {k: hien_tai.get(k) for k in (*dinh_danh, "chu_ky_giay", "tu_dong", "yeu_cau_chu_ky")},
                               "ban_sao_luu": dict(moi), "se_ghi": None}
-        tm_mod = kho.thu_muc_modules()
-        co_module_git = tm_mod.is_dir() and any(d.is_dir() and not d.name.startswith(".") for d in tm_mod.iterdir())
+        tm_mod = _duong_du_lieu(goc, "modules")
+        co_module_git = tm_mod.is_dir() and any(
+            not d.name.startswith(".") and not d.is_symlink() and d.is_dir() for d in tm_mod.iterdir())
         doi = [k for k in dinh_danh if hien_tai is not None and hien_tai.get(k) != moi[k]]
         if doi or (hien_tai is None and co_module_git):
             # Nguồn MỚI = lần đồng bộ ĐẦU của nguồn đó, và lần đầu tự cập nhật module đã cài có bản khác
@@ -725,26 +763,32 @@ def _doi_chieu(manifest: dict, sach: dict[str, Any], so: Any, ng: Any, sha: str)
         cu = {m.get("id"): m for m in kho.doc_modules()[0] if isinstance(m, dict)}
         ds = []
         for m in sach["modules.json"]["modules"]:
+            duong_bi_mat = f"bi_mat/{m['id']}.json"
+            # Cấu hình module chỉ được ghép vào kho dùng bộ kiểm chung.
+            if _bo_kiem_cua(duong_bi_mat) is not _kiem_doi_tuong:
+                raise _sai(f"Bản sao lưu không hợp lệ (modules.json: {duong_bi_mat} không phải kho cấu hình module).")
             km = catalog.get(m["id"])
+            cong_khai = m["cau_hinh_cong_khai"]
+            _duong_du_lieu(goc, duong_bi_mat)
+            bi_mat_luu = (sach[duong_bi_mat] if duong_bi_mat in sach else kho.doc_bi_mat(m["id"]))
+            if not isinstance(bi_mat_luu, dict):
+                raise _sai(f"Bản sao lưu không hợp lệ ({duong_bi_mat}: phải là đối tượng).")
+            bi_mat_luu = dict(bi_mat_luu)
             if km is not None:
-                cong_khai = m["cau_hinh_cong_khai"]
                 khoa_bi_mat = {t["khoa"] for t in km.truong_cau_hinh if t["kieu"] in kho.KIEU_BI_MAT}
-                duong_bi_mat = f"bi_mat/{m['id']}.json"
-                co_bi_mat_ban_sao = duong_bi_mat in sach
-                bi_mat_luu = sach.get(duong_bi_mat, {}) if co_bi_mat_ban_sao else kho.doc_bi_mat(m["id"])
-                if not isinstance(bi_mat_luu, dict):
-                    raise _sai(f"Bản sao lưu không hợp lệ ({duong_bi_mat}: phải là đối tượng).")
-                bi_mat_luu = dict(bi_mat_luu)
                 for k in khoa_bi_mat:
-                    if k in cong_khai and not kho._co_dang_che(cong_khai[k]):
+                    if k in bi_mat_luu:
+                        v = bi_mat_luu[k]
+                        cong_khai[k] = ([kho.che(x) for x in v] if isinstance(v, list) else kho.che(v))
+                    elif k in cong_khai and not kho._co_dang_che(cong_khai[k]):
                         bi_mat_luu[k] = cong_khai[k]
                         cong_khai[k] = ([kho.che(x) for x in cong_khai[k]]
                                         if isinstance(cong_khai[k], list) else kho.che(cong_khai[k]))
                     elif k in cong_khai and isinstance(cong_khai[k], list):
+                        gia_tri = [x for x in cong_khai[k] if not kho._co_dang_che(x)]
+                        if gia_tri:
+                            bi_mat_luu[k] = gia_tri
                         cong_khai[k] = [kho.che(x) for x in cong_khai[k]]
-                if bi_mat_luu:
-                    sach[duong_bi_mat] = bi_mat_luu
-                    ghi[duong_bi_mat] = bi_mat_luu
                 try:
                     kho.kiem_cau_hinh_cong_khai(km.truong_cau_hinh, cong_khai)
                 except ValueError as e:
@@ -754,24 +798,16 @@ def _doi_chieu(manifest: dict, sach: dict[str, Any], so: Any, ng: Any, sha: str)
                 # Chưa có manifest thì không thể biết trường nào là thường. Cất cấu hình chuỗi
                 # vào kho riêng và che công khai; khi module xuất hiện, doc_cau_hinh sẽ lấy
                 # lại theo các trường mà manifest khai báo.
-                cong_khai = m["cau_hinh_cong_khai"]
-                duong_bi_mat = f"bi_mat/{m['id']}.json"
-                co_bi_mat_ban_sao = duong_bi_mat in sach
-                bi_mat_luu = dict(sach.get(duong_bi_mat, {}) if co_bi_mat_ban_sao else kho.doc_bi_mat(m["id"]))
                 for k, v in cong_khai.items():
-                    if isinstance(v, str) and not kho._co_dang_che(v):
-                        bi_mat_luu[k] = v
-                        cong_khai[k] = kho.che(v)
-                    elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):
-                        if any(kho._co_dang_che(x) for x in v):
-                            cong_khai[k] = [kho.che(x) for x in v]
-                        else:
-                            bi_mat_luu[k] = list(v)
-                            cong_khai[k] = [kho.che(x) for x in v]
-                if bi_mat_luu:
-                    sach[duong_bi_mat] = bi_mat_luu
-                    ghi[duong_bi_mat] = bi_mat_luu
+                    if k not in bi_mat_luu:
+                        gia_tri_that = _bo_dang_che_khoi_cau_hinh(v)
+                        if gia_tri_that is not None and gia_tri_that != [] and gia_tri_that != {}:
+                            bi_mat_luu[k] = gia_tri_that
+                    cong_khai[k] = _che_cau_hinh_chua_manifest(v)
                 bi_mat_k = set()
+            if bi_mat_luu:
+                sach[duong_bi_mat] = bi_mat_luu
+                ghi[duong_bi_mat] = bi_mat_luu
             c = cu.get(m["id"])
             ck_cu = (c or {}).get("cau_hinh_cong_khai") or {}
             ck_moi = m["cau_hinh_cong_khai"]
@@ -868,16 +904,19 @@ def _sao_luu_truoc_khi_ap_dung(goc: Path) -> tuple[Path, int]:
     """Chép cấu hình hiện tại sang <DATA>/.truoc-khoi-phuc-<thời điểm>/ (0700; CHỨA KHOÁ THẬT dạng rõ — bi_mat/).
     Giữ tối đa TOI_DA_BAN_TRUOC bản. Trả (thư mục vừa tạo, số bản đang giữ)."""
     thoi_diem = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    tm_truoc = goc / f"{TIEN_TO_BAN_TRUOC}{thoi_diem}-{secrets.token_hex(3)}"
+    tm_truoc = _duong_du_lieu(goc, f"{TIEN_TO_BAN_TRUOC}{thoi_diem}-{secrets.token_hex(3)}")
+    tep = [_duong_du_lieu(goc, f) for f in sorted(_BO_KIEM)]
+    bi_mat = _duong_du_lieu(goc, "bi_mat")
     os.mkdir(tm_truoc, 0o700)
     os.chmod(tm_truoc, 0o700)  # mkdir chịu umask; thư mục này DO khôi phục tạo
-    for f in sorted(_BO_KIEM):
-        if (goc / f).is_file():
-            shutil.copy2(goc / f, tm_truoc / f)
-    if (goc / "bi_mat").is_dir():
-        shutil.copytree(goc / "bi_mat", tm_truoc / "bi_mat", symlinks=True)
+    for p in tep:
+        if p.is_file():
+            shutil.copy2(p, tm_truoc / p.name)
+    if bi_mat.is_dir():
+        shutil.copytree(bi_mat, tm_truoc / "bi_mat", symlinks=True)
     don_ban_truoc_khoi_phuc(goc)
-    so_ban = sum(1 for d in goc.iterdir() if d.is_dir() and d.name.startswith(TIEN_TO_BAN_TRUOC))
+    so_ban = sum(1 for d in goc.iterdir()
+                 if d.name.startswith(TIEN_TO_BAN_TRUOC) and not d.is_symlink() and d.is_dir())
     return tm_truoc, so_ban
 
 
@@ -910,7 +949,7 @@ class _NhatKyGhi:
 
 def _ghi_ke_hoach(goc: Path, ghi: dict[str, Any], nk: _NhatKyGhi) -> None:
     for rel in sorted(ghi):
-        p = goc / rel
+        p = _duong_du_lieu(goc, rel)
         # Chỉ tạo (0700) và chmod thư mục DO khôi phục tạo, bên dưới bi_mat/; không đụng thư mục gốc dữ liệu.
         thieu = [d for d in reversed(p.relative_to(goc).parents) if str(d) != "." and not (goc / d).exists()]
         for d in thieu:
@@ -931,19 +970,19 @@ def _hoan_tac(nk: _NhatKyGhi) -> list[str]:
     """Phục hồi mọi tệp đã ghi từ bản .truoc-khoi-phuc-* vừa tạo; tệp chưa có trước đó thì xoá. Trả lỗi (nếu có)."""
     loi = []
     for rel, co_truoc in reversed(nk.tep):
-        p = nk.goc / rel
         try:
+            p = _duong_du_lieu(nk.goc, rel)
             if co_truoc:
-                nguon = nk.tm_truoc / rel
+                nguon = _duong_du_lieu(nk.goc, f"{nk.tm_truoc.name}/{rel}")
                 _ghi_tep(p, nguon.read_bytes(), os.stat(nguon).st_mode & 0o777)
             else:
                 p.unlink(missing_ok=True)
-        except OSError as e:
+        except (OSError, LoiOpenAI) as e:
             loi.append(f"{rel}: {type(e).__name__}")
     for d in reversed(nk.thu_muc):
         try:
-            d.rmdir()
-        except OSError:
+            _duong_du_lieu(nk.goc, d.relative_to(nk.goc).as_posix()).rmdir()
+        except (OSError, LoiOpenAI):
             pass
     nk.tep.clear()
     nk.thu_muc.clear()
@@ -961,6 +1000,8 @@ def _giu_khoa_ghi():
 
 def _ghi_trong_khoa(goc: Path, ghi: dict[str, Any]) -> _NhatKyGhi:
     with _giu_khoa_ghi():
+        for rel in ghi:
+            _duong_du_lieu(goc, rel)
         try:
             tm_truoc, so_ban = _sao_luu_truoc_khi_ap_dung(goc)
         except OSError as e:

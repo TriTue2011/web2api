@@ -514,8 +514,8 @@ async def _thu_khoi_phuc_module(so: Any, tk_id: str, module_id: str,
                                 kiem_quyen: bool = False) -> dict | None:
     """CHUYỂN TIẾP MỎNG, không phải logic khôi phục.
 
-    Chỉ gọi module.khoi_phuc_tu_dong() (nếu module có) rồi dịch kết quả
-    sang dict cho _ap_ket_qua. Không quyết tầng, không khóa, không hoãn
+    Giữ gate chung rồi gọi module.khoi_phuc_tu_dong() (nếu module có) và dịch
+    kết quả sang dict cho _ap_ket_qua. Không quyết tầng, không hoãn
     captcha, không tự tạo TOTP, không chạm bí mật: mật khẩu/TOTP đều do
     chính module lấy từ kho riêng của nó. Module không có hàm này -> None,
     người gọi dùng đường cũ làm fallback. Mọi cổng MCP (allowlist, một
@@ -534,6 +534,21 @@ async def _thu_khoi_phuc_module(so: Any, tk_id: str, module_id: str,
     ham = getattr(mod, "khoi_phuc_tu_dong", None) if mod is not None else None
     if not callable(ham):
         return None
+    from app import khoi_phuc_phien as kp
+    chu = (ban_ghi.get("module_id") or "") if isinstance(ban_ghi, dict) else ""
+    module_chot = chu or "tai-khoan-da-luu"
+    mod_chu = (getattr(so, "dang_chay", None) or {}).get(chu)
+    with kp.giu_luot(module_chot, tk_id, module=mod_chu, ban_ghi=ban_ghi) as ly_do:
+        if ly_do:
+            tt = kp.lay_trang_thai(module_chot, tk_id)
+            return {"thanh_cong": False, "ma_loi": ly_do,
+                    "can_nguoi": tt["can_nguoi"], "huong_dan": tt["huong_dan"]}
+        return await _thu_khoi_phuc_module_co_luot(
+            so, tk_id, module_id, module_chot, ban_ghi, mod, ham, kiem_quyen)
+
+
+async def _thu_khoi_phuc_module_co_luot(
+        so, tk_id, module_id, module_chot, ban_ghi, mod, ham, kiem_quyen):
     email = (ban_ghi.get("email") or "") if isinstance(ban_ghi, dict) else ""
     # NV300: truyền cách của tài khoản (nếu module nhận) để nó chọn đường
     # cach khac; module khong nhan thi giu loi goi cu.
@@ -578,6 +593,7 @@ async def _thu_khoi_phuc_module(so: Any, tk_id: str, module_id: str,
                 kq = await ham(tk_id, email, nghi_t1_giay=0.0, **tham_so)
         else:
             kq = await ham(tk_id, email, nghi_t1_giay=0.0, **tham_so)
+        kp.ghi_ket_qua_dang_nhap(module_chot, tk_id, kq)
         if isinstance(kq, dict):
             kq_chuan = kq
         else:

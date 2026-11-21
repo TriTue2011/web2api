@@ -99,7 +99,7 @@ async def cai_ng_hai_luot(ng, id_: str, nid: str | None = None, **kwargs):
 
 
 # ── NV183: bộ test không được phụ thuộc thứ tự chạy ─────────────────────────
-# Đo trên nền NEN179 cho thấy test đỏ theo thứ tự thuộc ba lớp trạng thái
+# Đo trên nền NEN179 cho thấy test đỏ theo thứ tự thuộc các lớp trạng thái
 # toàn cục rò rỉ giữa các test:
 #  (a) Bộ lọc/handler logging: một test gọi POST /api/modules/nap-lai (vd
 #      test_web2api_nv129_doc_viet_tat) khiến lõi nạp lại MỌI module; mỗi
@@ -112,6 +112,8 @@ async def cai_ng_hai_luot(ng, id_: str, nid: str | None = None, **kwargs):
 #      loop» ở mọi thứ tự chạy chung.
 #  (c) Biến môi trường / cwd / sys.path / warnings: test đặt trực tiếp (không
 #      qua monkeypatch) thì rò sang test sau.
+#  (d) Khóa đăng nhập serial / mốc giãn cách / hold captcha: trạng thái nằm
+#      trong module nên khôi phục riêng sys.modules không hoàn tác được.
 # Fixture dưới đây chụp các lớp đó trước mỗi test và khôi phục sau mỗi test,
 # nên trạng thái ở đầu mỗi test luôn bằng trạng thái ở đầu test trước — kết
 # quả hết phụ thuộc thứ tự. `sys.modules` chỉ khôi phục mục bị XOÁ/THAY (giữ
@@ -137,6 +139,8 @@ def _bao_dam_event_loop():
 
 
 def _chup_trang_thai_toan_cuc():
+    from app import khoa_dang_nhap_serial
+
     return {
         "loggers": {
             lg.name: (list(lg.filters), list(lg.handlers), lg.level,
@@ -148,6 +152,12 @@ def _chup_trang_thai_toan_cuc():
         "sys_path": list(sys.path),
         "warnings": list(warnings.filters),
         "modules": dict(sys.modules),
+        "khoa_dang_nhap_serial": (
+            khoa_dang_nhap_serial._khoa_serial,
+            khoa_dang_nhap_serial._lan_xong_cuoi,
+            khoa_dang_nhap_serial._giu_den,
+            khoa_dang_nhap_serial._giu_chu,
+        ),
     }
 
 
@@ -182,6 +192,12 @@ def _khoi_phuc_trang_thai_toan_cuc(ban_chup):
     for k, v in ban_chup["modules"].items():
         if sys.modules.get(k) is not v:
             sys.modules[k] = v
+    from app import khoa_dang_nhap_serial
+
+    (khoa_dang_nhap_serial._khoa_serial,
+     khoa_dang_nhap_serial._lan_xong_cuoi,
+     khoa_dang_nhap_serial._giu_den,
+     khoa_dang_nhap_serial._giu_chu) = ban_chup["khoa_dang_nhap_serial"]
     _bao_dam_event_loop()
 
 
@@ -197,5 +213,3 @@ def on_dinh_trang_thai_toan_cuc():
     ban_chup = _chup_trang_thai_toan_cuc()
     yield
     _khoi_phuc_trang_thai_toan_cuc(ban_chup)
-
-

@@ -102,14 +102,18 @@ def fetch_access_token(cookies: str) -> str:
                     data=b"", impersonate="chrome", timeout=20)
     except Exception as e:
         raise GatewayError(-1, f"auth/check network error: {e}") from e
-    if r.status_code in (401, 403):
+    if r.status_code == 401:
         raise AuthError(f"auth/check -> {r.status_code} (cookies expired? re-export)")
     if r.status_code != 200:
         raise GatewayError(r.status_code, f"auth/check -> {r.status_code}")
     try:
-        return r.json()["access_token"]
-    except (ValueError, KeyError) as e:
-        raise GatewayError(-1, f"auth/check returned unexpected body: {e}") from e
+        body = r.json()
+    except ValueError:
+        body = None
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token.strip():
+        raise GatewayError(r.status_code, "auth/check returned no access token")
+    return token
 
 
 def fetch_session_info(cookies: str) -> dict:
@@ -119,18 +123,18 @@ def fetch_session_info(cookies: str) -> dict:
                    impersonate="chrome", timeout=20)
     except Exception as e:
         raise GatewayError(-1, f"api/session network error: {e}") from e
-    if r.status_code in (401, 403):
+    if r.status_code == 401:
         raise AuthError(f"api/session -> {r.status_code} (cookies expired? re-export)")
     if r.status_code != 200:
         raise GatewayError(r.status_code, f"api/session -> {r.status_code}")
     try:
         info = r.json()
     except ValueError:
-        raise GatewayError(-1, "api/session returned non-JSON")
+        raise GatewayError(r.status_code, "api/session returned non-JSON") from None
     if not isinstance(info, dict) or "vm_id" not in info:
         # Chỉ nêu TÊN khoá: giá trị phiên có thể chứa thông tin tài khoản.
         khoa = sorted(info) if isinstance(info, dict) else type(info).__name__
-        raise GatewayError(-1, f"VM unavailable (session keys: {khoa}); retry shortly")
+        raise GatewayError(r.status_code, f"VM unavailable (session keys: {khoa}); retry shortly")
     return info
 
 
@@ -144,14 +148,18 @@ def fetch_hatch_token(cookies: str, access_token: str, vm_id: str) -> str:
         )
     except Exception as e:
         raise GatewayError(-1, f"hatch/token network error: {e}") from e
-    if r.status_code in (401, 403):
+    if r.status_code == 401:
         raise AuthError(f"hatch/token -> {r.status_code}")
     if r.status_code != 200:
         raise GatewayError(r.status_code, f"hatch/token -> {r.status_code}")
     try:
-        return r.json()["token"]
-    except (ValueError, KeyError) as e:
-        raise GatewayError(-1, f"hatch/token returned unexpected body: {e}") from e
+        body = r.json()
+    except ValueError:
+        body = None
+    token = body.get("token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token.strip():
+        raise GatewayError(r.status_code, "hatch/token returned no token")
+    return token
 
 
 class Gateway:

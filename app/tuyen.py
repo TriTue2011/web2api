@@ -44,6 +44,7 @@ from app import (
     tai_khoan_hang_loat as tai_khoan_hang_loat_mod,
     lam_moi_model as lam_moi_model_mod,
     khoi_phuc_phien as khoi_phuc_phien_mod,
+    tu_lam_moi,
     gan_ket_qua_dang_nhap as gan_ket_qua_dang_nhap_mod,
     thiet_bi as thiet_bi_mod,
     tri_thuc as tri_thuc_mod,
@@ -4667,13 +4668,31 @@ async def dang_nhap_tai_khoan_da_luu_noi_bo(so, id: str, module_id: str, kiem_tr
     # NV197b: kiểm cờ tạm dừng TRƯỚC khi chạm bí mật — tài khoản tạm dừng
     # không được đăng nhập, lỗi rõ ràng, bí mật không rời kho.
     ban_ghi = kho_tai_khoan_mod.tim_theo_id(id)
-    if ban_ghi is not None and ban_ghi.get("trang_thai") == kho_tai_khoan_mod.TRANG_THAI_TAM_DUNG:
+    if ban_ghi is None:
+        raise LoiOpenAI(404, "Không tìm thấy tài khoản đã lưu.", code="khong_tim_thay")
+    if ban_ghi.get("trang_thai") == kho_tai_khoan_mod.TRANG_THAI_TAM_DUNG:
         raise LoiOpenAI(403, "Tài khoản đã tạm dừng; bật lại mới đăng nhập được.",
                         code="tam_dung")
+    # Chốt thuộc bản ghi và module sở hữu, không đổi theo module đăng nhập hộ.
+    chu = ban_ghi.get("module_id") or ""
+    module_chot = chu or "tai-khoan-da-luu"
+    mod_chu = (getattr(so, "dang_chay", None) or {}).get(chu)
+    with khoi_phuc_phien_mod.giu_luot(
+            module_chot, id, module=mod_chu, ban_ghi=ban_ghi) as ly_do:
+        if ly_do:
+            tt = khoi_phuc_phien_mod.lay_trang_thai(module_chot, id)
+            return {"thanh_cong": False, "can_nguoi": tt["can_nguoi"],
+                    "cho_2fa": False, "huong_dan": tt["huong_dan"], "ma_loi": ly_do}
+        return await _dang_nhap_tai_khoan_da_luu_co_luot(
+            so, id, module_id, kiem_tra_lai, ban_ghi, module_chot)
+
+
+async def _dang_nhap_tai_khoan_da_luu_co_luot(
+        so, id: str, module_id: str, kiem_tra_lai: bool, ban_ghi: dict,
+        module_chot: str) -> dict:
     # NV300: cách theo từng tài khoản — hồ sơ thì KHÔNG cần bí mật (tái
     # dùng hồ sơ đã đăng nhập); email thì vẫn cần mật khẩu như cũ.
-    cach_hieu_luc = kho_tai_khoan_mod.cach_dang_nhap_cua(ban_ghi) \
-        if ban_ghi else ""
+    cach_hieu_luc = kho_tai_khoan_mod.cach_dang_nhap_cua(ban_ghi)
     if cach_hieu_luc == kho_tai_khoan_mod.CACH_HO_SO:
         mat_khau, totp = None, None
     else:
@@ -4684,7 +4703,7 @@ async def dang_nhap_tai_khoan_da_luu_noi_bo(so, id: str, module_id: str, kiem_tr
         if bi_mat is None:
             raise LoiOpenAI(404, "Không tìm thấy tài khoản đã lưu.", code="khong_tim_thay")
         mat_khau, totp = bi_mat
-    email = ban_ghi["email"] if ban_ghi else ""
+    email = ban_ghi["email"]
     # NV274: module CHƯA chạy mà có khả năng đăng nhập (vd chưa có cookie nên chưa nạp) vẫn đăng nhập được qua thể
     # hiện tạm — cùng nguyên tắc với đường dán hàng loạt (`the_hien_cho_dang_nhap`). Trước đây chỉ nhìn `dang_chay`
     # nên trả `chua_ho_tro` cho đúng module cần đăng nhập để LẤY cookie về (vòng tròn).
@@ -4709,7 +4728,7 @@ async def dang_nhap_tai_khoan_da_luu_noi_bo(so, id: str, module_id: str, kiem_tr
     dong.kiem_tra_lai = kiem_tra_lai
     # NV210: module sở hữu của tài khoản (dữ liệu) để module đăng nhập chọn
     # đúng luồng; lõi không đoán.
-    dong.module_cua_tai_khoan = ban_ghi.get("module_id") or "" if ban_ghi else ""
+    dong.module_cua_tai_khoan = ban_ghi.get("module_id") or ""
     # NV223: gắn «đăng nhập bằng» + bí mật tài khoản đăng nhập hộ
     # (lỗi rõ 404/403 ở đây — module chưa được gọi, bí mật được dọn sạch).
     try:
@@ -4727,30 +4746,34 @@ async def dang_nhap_tai_khoan_da_luu_noi_bo(so, id: str, module_id: str, kiem_tr
     td = None
     hs_moi = ""
     da_tao = False
-    hs_luu = getattr(dong, kho_tai_khoan_mod.TRUONG_HO_SO, "") or ""
-    if hs_luu:
-        td, _hs, _tao = await khoi_phuc_phien_mod.lay_trinh_duyet_cho_tai_khoan(
-            getattr(so, "dang_chay", None), ho_so=hs_luu,
-            module=(mod if callable(getattr(mod, "quy_tac_tin_hieu", None))
-                    else None))
-    elif dong.loai in ("mat_khau", "dang_nhap_lai"):
-        td, hs_moi, da_tao = await khoi_phuc_phien_mod.lay_trinh_duyet_cho_tai_khoan(
-            getattr(so, "dang_chay", None), email=email,
-            module=(mod if callable(getattr(mod, "quy_tac_tin_hieu", None))
-                    else None))
-    nhan_td = False
-    if td is not None:
-        try:
-            nhan_td = "trinh_duyet" in inspect.signature(ham).parameters
-        except (TypeError, ValueError):
-            nhan_td = False
     kq = None
     try:
+        hs_luu = getattr(dong, kho_tai_khoan_mod.TRUONG_HO_SO, "") or ""
+        if hs_luu:
+            td, _hs, _tao = await khoi_phuc_phien_mod.lay_trinh_duyet_cho_tai_khoan(
+                getattr(so, "dang_chay", None), ho_so=hs_luu,
+                module=(mod if callable(getattr(mod, "quy_tac_tin_hieu", None))
+                        else None))
+        elif dong.loai in ("mat_khau", "dang_nhap_lai"):
+            td, hs_moi, da_tao = await khoi_phuc_phien_mod.lay_trinh_duyet_cho_tai_khoan(
+                getattr(so, "dang_chay", None), email=email,
+                module=(mod if callable(getattr(mod, "quy_tac_tin_hieu", None))
+                        else None))
+        nhan_td = False
+        if td is not None:
+            try:
+                nhan_td = "trinh_duyet" in inspect.signature(ham).parameters
+            except (TypeError, ValueError):
+                nhan_td = False
         if nhan_td:
             async with khoi_phuc_phien_mod.phien_dieu_khien_that(td):
                 kq = await ham(dong, trinh_duyet=td)
         else:
             kq = await ham(dong)
+        if kho_tai_khoan_mod.phan_loai_ket_qua_dang_nhap(kq)[0] == "can_nguoi":
+            khoi_phuc_phien_mod.dat_can_nguoi(module_chot, id)
+        else:
+            khoi_phuc_phien_mod.ghi_ket_qua_dang_nhap(module_chot, id, kq)
     finally:
         dong.xoa_bi_mat()
         for _bm in bi_mat_dnh:
@@ -4795,7 +4818,7 @@ async def dang_nhap_tai_khoan_da_luu_noi_bo(so, id: str, module_id: str, kiem_tr
         try:
             await _noi_cookie_dang_nhap_vao_module(
                 so, mod,
-                (ban_ghi.get("module_id") or "") if ban_ghi else "", kq)
+                dong.module_cua_tai_khoan, kq)
         except Exception as e:
             log.warning("tai-khoan: nối cookie đăng nhập lỗi: %s",
                         type(e).__name__)
@@ -5162,15 +5185,21 @@ def _module_khoi_phuc(request: Request, module_id: str):
     return module
 
 
-def _kiem_khoa_thuoc_module(module, module_id: str, khoa: str) -> None:
+def _kiem_khoa_thuoc_module(module, khoa: str) -> None:
     """IDOR: khoá phải đúng khuôn và thuộc module này; không thì 404 (không lộ)."""
     try:
         khoa_hop_le = khoi_phuc_phien_mod.kiem_khoa(khoa)
     except ValueError:
         raise LoiOpenAI(400, "Trường «khoa» không hợp lệ.", code=_MA_400_KHOA)
     biet = getattr(module, "co_tai_khoan", None)
-    if callable(biet) and not biet(khoa_hop_le):
-        # Lỗi của module KHÔNG được nuốt: bỏ qua bước này khi module hỏng là «mở cửa khi lỗi» (thao tác chạy trên khoá chưa kiểm).
+    if callable(biet):
+        co = biet(khoa_hop_le) is True
+    else:
+        liet_ke = getattr(module, "khoa_tai_khoan", None)
+        ds = liet_ke() if callable(liet_ke) else None
+        co = isinstance(ds, (list, tuple)) and khoa_hop_le in ds
+    if not co:
+        # Không có nguồn xác nhận thì đóng cửa, không coi mã đúng khuôn là tài khoản có thật.
         raise LoiOpenAI(404, "Không có tài khoản này trong module.", code="tai_khoan_khong_co")
 
 
@@ -5760,17 +5789,20 @@ async def khoi_phuc_tai_khoan_route(request: Request):
     module_id = _chuoi_bat_buoc(than, "module_id")
     module = _module_khoi_phuc(request, module_id)
     khoa = _chuoi_bat_buoc(than, "khoa")
-    _kiem_khoa_thuoc_module(module, module_id, khoa)
+    _kiem_khoa_thuoc_module(module, khoa)
     email = _chuoi_tuy_chon(than, "email") or ""
     tai_khoan = khoi_phuc_phien_mod.TaiKhoanCanKhoiPhuc(khoa=khoa, email=email)
     dang_chay = (getattr(request.app.state, "so", None) is not None
                  and getattr(request.app.state.so, "dang_chay", None)) or {}
     kq = await khoi_phuc_phien_mod.khoi_phuc(module, tai_khoan,
-                                             dang_chay=dang_chay)
+                                              dang_chay=dang_chay,
+                                              tao_trinh_duyet=tu_lam_moi.tao_trinh_duyet_khoi_phuc)
     nguoi_thuc_hien = dinh_danh_nguoi_thuc_hien(request)
+    tien_trinh = khoi_phuc_phien_mod._tom_tat_tien_trinh(
+        kq.tang_da_chay, kq.tang_bo_qua, kq.tang_ket_qua)
     nhat_ky_mod.ghi(
         "quan_tri", "thong_tin",
-        f"Khôi phục tài khoản {khoa} ({_nhac_lai(module_id)}): tầng {kq.tang}",
+        f"Khôi phục tài khoản {khoa} ({_nhac_lai(module_id)}): tầng {kq.tang}; {tien_trinh}",
         module=module_id, nguoi_thuc_hien=nguoi_thuc_hien,
     )
     return kq.sang_dict()
@@ -5782,7 +5814,7 @@ def trang_thai_khoi_phuc_route(request: Request, module_id: str = "", khoa: str 
     if not module_id or not khoa:
         raise LoiOpenAI(400, "Thiếu «module_id» hoặc «khoa».", code="invalid_value")
     module = _module_khoi_phuc(request, module_id)
-    _kiem_khoa_thuoc_module(module, module_id, khoa)
+    _kiem_khoa_thuoc_module(module, khoa)
     tt = khoi_phuc_phien_mod.lay_trang_thai(module_id, khoa)
     return {"module_id": module_id, "khoa": khoa, **tt}
 
@@ -5794,7 +5826,13 @@ async def xoa_can_nguoi_route(request: Request):
     module_id = _chuoi_bat_buoc(than, "module_id")
     module = _module_khoi_phuc(request, module_id)
     khoa = _chuoi_bat_buoc(than, "khoa")
-    _kiem_khoa_thuoc_module(module, module_id, khoa)
+    _kiem_khoa_thuoc_module(module, khoa)
+    kiem = getattr(module, "lam_moi_phien", None)
+    if callable(getattr(module, "danh_tinh_id_cua", None)) and callable(kiem):
+        kq = await khoi_phuc_phien_mod._goi_an_toan(kiem, "a", khoa, module=module)
+        if not kq.thanh_cong:
+            raise LoiOpenAI(409, "Chưa xác nhận được phiên đã dùng lại được.",
+                            code="chua_xac_nhan_phien")
     khoi_phuc_phien_mod.xoa_can_nguoi(module_id, khoa)
     nguoi_thuc_hien = dinh_danh_nguoi_thuc_hien(request)
     nhat_ky_mod.ghi(

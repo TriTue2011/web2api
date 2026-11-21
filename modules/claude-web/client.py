@@ -43,6 +43,33 @@ class LoiSaiKhuonClaudeWeb(LoiClaudeWeb):
     """Phản hồi không đọc được theo cấu trúc dự kiến."""
 
 
+class LoiMangClaudeWeb(LoiClaudeWeb):
+    """Không nhận được HTTP từ nguồn."""
+
+
+def _doc_org_id(r: httpx.Response) -> str:
+    if r.status_code != 200:
+        raise LoiClaudeWeb(r.status_code, "lấy danh sách tổ chức thất bại")
+    try:
+        ds = r.json()
+    except ValueError as e:
+        raise LoiSaiKhuonClaudeWeb(502, "claude.ai trả JSON hỏng ở bước lấy tổ chức") from e
+    if isinstance(ds, dict):
+        ds = [ds]
+    ung_vien = []
+    for org in ds if isinstance(ds, list) else ():
+        if not isinstance(org, dict):
+            continue
+        uid, kha_nang = org.get("uuid"), org.get("capabilities")
+        if isinstance(uid, str) and uid.strip():
+            if isinstance(kha_nang, list) and "chat" in kha_nang:
+                return uid
+            ung_vien.append(uid)
+    if ung_vien:
+        return ung_vien[0]
+    raise LoiSaiKhuonClaudeWeb(502, "không tìm thấy tổ chức trong phản hồi")
+
+
 class MayKhachClaudeWeb:
     """Một phiên claude.ai gắn với đúng một bộ cookie."""
 
@@ -89,32 +116,17 @@ class MayKhachClaudeWeb:
 
     # ── các bước của luồng ──────────────────────────────────────────
 
-    async def lay_org_id(self) -> str:
+    async def lay_org_id(self, *, kiem_moi: bool = False) -> str:
         """GET /api/organizations → uuid của tổ chức có khả năng «chat»."""
-        if self._org_id:
+        if self._org_id and not kiem_moi:
             return self._org_id
         try:
             r = await self._khach_http().get(f"{self._goc}/api/organizations",
                                              headers=self._tieu_de())
         except httpx.HTTPError as e:
-            raise LoiClaudeWeb(502, f"không nối được claude.ai ({type(e).__name__})") from e
-        if r.status_code != 200:
-            raise self._nem_loi(r, "lấy danh sách tổ chức")
-        try:
-            ds = r.json()
-        except ValueError as e:
-            raise LoiSaiKhuonClaudeWeb(502, "claude.ai trả JSON hỏng ở bước lấy tổ chức") from e
-        org_id = ""
-        if isinstance(ds, list) and ds:
-            co_chat = [o for o in ds
-                       if isinstance(o, dict) and "chat" in (o.get("capabilities") or [])]
-            org_id = str((co_chat[0] if co_chat else ds[0]).get("uuid") or "")
-        elif isinstance(ds, dict):
-            org_id = str(ds.get("uuid") or "")
-        if not org_id:
-            raise LoiClaudeWeb(401, "không tìm thấy tổ chức (cookie hết hạn?)")
-        self._org_id = org_id
-        return org_id
+            raise LoiMangClaudeWeb(502, "không nối được claude.ai") from e
+        self._org_id = _doc_org_id(r)
+        return self._org_id
 
     async def tao_hoi_thoai(self, org_id: str) -> str:
         conv = uuid.uuid4().hex
@@ -192,7 +204,7 @@ class MayKhachClaudeWeb:
         try:
             await self.lay_org_id()
         except LoiClaudeWeb as e:
-            if e.ma in (401, 403):
+            if e.ma == 401:
                 return False, "cookie không hợp lệ hoặc hết hạn", True
             return False, f"lỗi tạm thời (HTTP {e.ma})", False
         except Exception as e:  # noqa: BLE001 — mạng lạ: coi là tạm thời, giữ cookie
@@ -225,37 +237,12 @@ class ClaudeWebClient:
         )
 
     async def lay_org(self) -> str:
-        """GET /api/organizations → uuid của org có khả năng «chat».
-
-        401/403 → LoiClaudeWeb (phiên không dùng được); JSON hỏng/thiếu org →
-        LoiClaudeWeb rõ ràng (không đoán).
-        """
+        """GET /api/organizations → uuid của org có khả năng «chat»."""
         try:
             r = await self._client.get("/api/organizations")
         except httpx.HTTPError as e:
-            raise LoiClaudeWeb(
-                502, f"không nối được claude.ai ({type(e).__name__})") from e
-        if r.status_code in (401, 403):
-            raise LoiClaudeWeb(r.status_code,
-                               "sessionKey không hợp lệ hoặc hết hạn")
-        if r.status_code != 200:
-            raise LoiClaudeWeb(r.status_code, "lấy danh sách tổ chức thất bại")
-        try:
-            ds = r.json()
-        except ValueError as e:
-            raise LoiClaudeWeb(
-                502, "claude.ai trả JSON hỏng ở bước lấy tổ chức") from e
-        org_id = ""
-        if isinstance(ds, list) and ds:
-            co_chat = [o for o in ds
-                       if isinstance(o, dict)
-                       and "chat" in (o.get("capabilities") or [])]
-            org_id = str((co_chat[0] if co_chat else ds[0]).get("uuid") or "")
-        elif isinstance(ds, dict):
-            org_id = str(ds.get("uuid") or "")
-        if not org_id:
-            raise LoiClaudeWeb(401, "không tìm thấy tổ chức (phiên hết hạn?)")
-        return org_id
+            raise LoiMangClaudeWeb(502, "không nối được claude.ai") from e
+        return _doc_org_id(r)
 
     async def dong(self) -> None:
         try:

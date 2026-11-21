@@ -42,6 +42,20 @@ def thu_muc_du_lieu() -> Path:
     return Path(os.environ.get("WEB2API_DATA", "/data"))
 
 
+def duong_trong_kho(goc: Path, ten: str) -> Path:
+    """Ghép đường tương đối đã kiểm; không cho symlink đổi tên tệp hoặc thư mục cha."""
+    rel = Path(ten)
+    if rel.is_absolute() or not rel.parts or ".." in rel.parts:
+        raise ValueError("Đường dẫn kho phải tương đối và nằm dưới thư mục gốc.")
+    goc_chuan = goc.resolve()
+    p = goc_chuan / rel
+    dich = p.resolve()
+    if (not dich.is_relative_to(goc_chuan) or dich != p
+            or any((goc_chuan / d).is_symlink() for d in (rel, *rel.parents) if d.parts)):
+        raise ValueError("Đường dẫn kho không an toàn (liên kết tượng trưng hoặc vượt thư mục gốc).")
+    return goc / rel
+
+
 def thu_muc_modules() -> Path:
     return thu_muc_du_lieu() / "modules"
 
@@ -123,7 +137,7 @@ def giu_khoa_kho() -> threading.RLock:
 def _duong_bi_mat(ten: str) -> Path:
     if not ten_bi_mat_hop_le(ten):
         raise ValueError(f"tên bí mật không hợp lệ: {ten!r}")
-    return thu_muc_du_lieu() / "bi_mat" / f"{ten}.json"
+    return duong_trong_kho(thu_muc_du_lieu(), f"bi_mat/{ten}.json")
 
 
 def doc_bi_mat(ten: str) -> dict:
@@ -170,7 +184,7 @@ def xoa_bi_mat(ten: str) -> bool:
 # ───────────── modules.json (module có mã đã cài cấu hình) ─────────────
 
 def _p_modules() -> Path:
-    return thu_muc_du_lieu() / "modules.json"
+    return duong_trong_kho(thu_muc_du_lieu(), "modules.json")
 
 
 def doc_modules() -> tuple[list[dict], str | None]:
@@ -179,15 +193,15 @@ def doc_modules() -> tuple[list[dict], str | None]:
     Tệp hỏng vẫn trả rỗng để trang không sập, nhưng KHÔNG im lặng: trả cảnh báo nêu
     đường dẫn để web hiện cho người dùng thấy (người gọi ghi log).
     """
-    p = _p_modules()
     try:
+        p = _p_modules()
         du_lieu = doc_json(p)
         if du_lieu is None:
             return [], None
         ds = du_lieu.get("modules") if isinstance(du_lieu, dict) else None
         if not isinstance(ds, list):
             raise KhoHong(f'{p} hỏng: cần dạng {{"modules": [...]}}')
-    except KhoHong as e:
+    except (KhoHong, ValueError) as e:
         return [], f"{e}; coi như chưa có cấu hình module nào"
     return ds, None
 
@@ -357,6 +371,13 @@ def doc_cau_hinh(id_: str, truong: list[dict], muc: dict) -> dict:
                     cau_hinh[k] = gia_tri
                     cong_khai[k] = [che(x) for x in gia_tri] if isinstance(gia_tri, list) else che(gia_tri)
                     can_ghi_cong_khai = True
+                elif co_cong_khai and _co_dang_che(gia_tri) and isinstance(gia_tri, list):
+                    gia_tri_that = [x for x in gia_tri if not _la_dang_che(x)]
+                    if gia_tri_that:
+                        bi_mat_moi[k] = gia_tri_that
+                        cau_hinh[k] = gia_tri_that
+                    cong_khai[k] = [che(x) for x in gia_tri]
+                    can_ghi_cong_khai = can_ghi_cong_khai or cong_khai[k] != gia_tri
             elif k in bi_mat:
                 # Bí mật -> thường: vẫn giữ ở kho bí mật và ở dạng che trong tệp công khai.
                 cau_hinh[k] = bi_mat[k]

@@ -2,7 +2,7 @@
   "cung_cap": [
     "kenh_ra"
   ],
-  "giao_dien": null,
+  "giao_dien": false,
   "giao_thuc": "http-noi-bo",
   "hang": "B",
   "hoi_vong": {

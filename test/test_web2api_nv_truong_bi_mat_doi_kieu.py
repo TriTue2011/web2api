@@ -92,6 +92,19 @@ def test_dang_che_khong_lot_vao_cau_hinh_hoac_ghep(du_lieu):
     }
 
 
+def test_danh_sach_tron_dang_che_duoc_che_truoc_khi_bo_qua(du_lieu):
+    ghi_modules(du_lieu, {"khoa": ["gia-tri-that", "…abcd"]})
+    truong = [{"khoa": "khoa", "kieu": "danh_sach_bi_mat"}]
+
+    assert kho.doc_cau_hinh("router-test", truong, kho.doc_modules()[0][0]) == {
+        "khoa": ["gia-tri-that"]
+    }
+    assert kho.doc_bi_mat("router-test") == {"khoa": ["gia-tri-that"]}
+    assert json.loads((du_lieu / "modules.json").read_text(encoding="utf-8"))["modules"][0][
+        "cau_hinh_cong_khai"
+    ]["khoa"] == ["…that", "…"]
+
+
 def test_chuoi_thuong_co_hinh_dang_giong_che_la_gia_tri_that():
     gia_tri = "…abcd"
     assert kho.ghep_cau_hinh(
@@ -116,7 +129,7 @@ def test_danh_sach_bi_mat_khong_nhan_dang_che_la_khoa_moi():
         )
 
 
-def test_khoi_phuc_di_tru_truong_thuong_sang_bi_mat_truoc_khi_ghi():
+def test_khoi_phuc_di_tru_truong_thuong_sang_bi_mat_truoc_khi_ghi(du_lieu):
     km = SimpleNamespace(truong_cau_hinh=[{"khoa": "van_tay_tls", "kieu": "bi_mat"}])
     so = SimpleNamespace(catalog={"router-test": km})
     sach = {"modules.json": {"modules": [{
@@ -128,7 +141,7 @@ def test_khoi_phuc_di_tru_truong_thuong_sang_bi_mat_truoc_khi_ghi():
     ke_hoach = sao_luu._doi_chieu({}, sach, so, None, "b" * 64)
 
     assert ke_hoach["ghi"]["modules.json"]["modules"][0]["cau_hinh_cong_khai"] == {
-        "van_tay_tls": "…aaaa"
+        "van_tay_tls": "…aaaa",
     }
     assert ke_hoach["ghi"]["bi_mat/router-test.json"] == {"van_tay_tls": FINGERPRINT}
 
@@ -160,20 +173,42 @@ def test_khoi_phuc_di_tru_khong_gia_bi_mat_trong_ban_sao_luu(du_lieu):
     }
 
 
+def test_khoi_phuc_bi_mat_trong_ban_sao_luu_thang_cau_hinh_cong_khai(du_lieu):
+    private_key = "khoa-bi-mat-gia-cua-ban-sao-luu"
+    km = SimpleNamespace(truong_cau_hinh=[{"khoa": "api_key", "kieu": "bi_mat"}])
+    so = SimpleNamespace(catalog={"router-test": km})
+    sach = {
+        "modules.json": {"modules": [{
+            "id": "router-test", "cai_luc": "moi",
+            "cau_hinh_cong_khai": {"api_key": "gia-tri-cong-khai-cu"},
+        }]},
+        "bi_mat/router-test.json": {"api_key": private_key},
+    }
+
+    ke_hoach = sao_luu._doi_chieu({}, sach, so, None, "f" * 64)
+
+    assert ke_hoach["ghi"]["bi_mat/router-test.json"]["api_key"] == private_key
+    assert ke_hoach["ghi"]["modules.json"]["modules"][0]["cau_hinh_cong_khai"]["api_key"] == "…-luu"
+
+
 def test_khoi_phuc_module_chua_co_manifest_che_cau_hinh_cong_khai(du_lieu):
     so = SimpleNamespace(catalog={})
     sach = {"modules.json": {"modules": [{
         "id": "router-test",
         "cai_luc": "2026-11-20T00:00:00+00:00",
-        "cau_hinh_cong_khai": {"van_tay_tls": FINGERPRINT},
+        "cau_hinh_cong_khai": {"van_tay_tls": FINGERPRINT, "nested": {"api_key": MAT_KHAU}},
     }]}}
 
     ke_hoach = sao_luu._doi_chieu({}, sach, so, None, "d" * 64)
 
     assert ke_hoach["ghi"]["modules.json"]["modules"][0]["cau_hinh_cong_khai"] == {
-        "van_tay_tls": "…aaaa"
+        "van_tay_tls": "…aaaa",
+        "nested": {"api_key": "…test"},
     }
-    assert ke_hoach["ghi"]["bi_mat/router-test.json"] == {"van_tay_tls": FINGERPRINT}
+    assert ke_hoach["ghi"]["bi_mat/router-test.json"] == {
+        "van_tay_tls": FINGERPRINT,
+        "nested": {"api_key": MAT_KHAU},
+    }
 
 
 def test_khoi_phuc_danh_sach_tron_dang_che_khong_de_lo_gia_tri_that(du_lieu):
@@ -189,4 +224,4 @@ def test_khoi_phuc_danh_sach_tron_dang_che_khong_de_lo_gia_tri_that(du_lieu):
     assert ke_hoach["ghi"]["modules.json"]["modules"][0]["cau_hinh_cong_khai"] == {
         "khoa": ["…that", "…"]
     }
-    assert "bi_mat/router-test.json" not in ke_hoach["ghi"]
+    assert ke_hoach["ghi"]["bi_mat/router-test.json"] == {"khoa": ["gia-tri-that"]}

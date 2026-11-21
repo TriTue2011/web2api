@@ -59,6 +59,11 @@ def chay(coro):
 
 def _may_chu_gia():
     def xu_ly(req):
+        if req.url.path == "/api/auth/session":
+            cookie = req.headers.get("cookie", "")
+            if "session-gia-module" in cookie:
+                return httpx.Response(200, json={"accessToken": TOKEN_GIA_OK})
+            return httpx.Response(401, json={})
         auth = req.headers.get("authorization", "")
         token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
         if req.url.path == "/backend-api/me":
@@ -105,14 +110,14 @@ def test_t0_phien_con_song(mod):
 
 def test_t2_dang_nhap_lai_bang_mat_khau_da_luu(mod):
     mod._luu_mat_khau("tk-gia-1", EMAIL_GIA, BiMatTam(MAT_KHAU_GIA))
-    td = _trinh_duyet(["thanh_cong"], {"access_token": "token-tu-phien-gia-0003"})
+    td = _trinh_duyet(["thanh_cong"], {"session-gia": "session-gia-module"})
     kq = chay(mod.khoi_phuc_tu_dong("tk-gia-1", EMAIL_GIA, trinh_duyet=td))
     assert kq.thanh_cong and kq.tang in ("T2", "T3")
 
 
 def test_t2_qua_factory_dang_ky_rieng_cua_module(mod):
     mod._luu_mat_khau("tk-gia-2", EMAIL_GIA, BiMatTam(MAT_KHAU_GIA))
-    td = _trinh_duyet(["thanh_cong"], {"access_token": "token-tu-phien-gia-0004"})
+    td = _trinh_duyet(["thanh_cong"], {"session-gia": "session-gia-module"})
     mod.dang_ky_trinh_duyet(lambda: td)
     kq = chay(mod.khoi_phuc_tu_dong("tk-gia-2", EMAIL_GIA))
     assert kq.thanh_cong
@@ -124,18 +129,18 @@ def test_trinh_duyet_none_la_ma_rieng_khong_phai_can_nguoi(mod):
     assert not kq.thanh_cong and kq.ma_loi == "trinh_duyet_none" and not kq.can_nguoi
 
 
-def test_2fa_co_totp_tu_dien_ma(mod):
+def test_2fa_co_totp_van_dung_o_can_nguoi(mod):
     mod._luu_mat_khau("tk-gia-4", EMAIL_GIA, BiMatTam(MAT_KHAU_GIA))
     assert mod.luu_totp("tk-gia-4", EMAIL_GIA, TOTP_SECRET_GIA) is True
-    td = _trinh_duyet(["2fa"], {"access_token": "token-tu-phien-gia-0005"})
+    td = _trinh_duyet(["2fa"], {"session-gia": "session-gia-module"})
     kq = chay(mod.khoi_phuc_tu_dong("tk-gia-4", EMAIL_GIA, trinh_duyet=td))
-    assert kq.thanh_cong
-    assert ("dien", "ma_xac_minh") in td.hanh_dong
+    assert not kq.thanh_cong and kq.can_nguoi
+    assert not any(h[0] == "dien" for h in td.hanh_dong)
 
 
 def test_2fa_khong_totp_dung_o_thu_thach(mod):
     mod._luu_mat_khau("tk-gia-5", EMAIL_GIA, BiMatTam(MAT_KHAU_GIA))
-    td = _trinh_duyet(["2fa"], {"access_token": "token-tu-phien-gia-0006"})
+    td = _trinh_duyet(["2fa"], {"session-gia": "session-gia-module"})
     kq = chay(mod.khoi_phuc_tu_dong("tk-gia-5", EMAIL_GIA, trinh_duyet=td))
     assert not kq.thanh_cong and kq.ma_loi == "thu_thach_truoc_khi_dien" and kq.can_nguoi
     assert ("dien", "ma_xac_minh") not in td.hanh_dong
@@ -147,11 +152,11 @@ def test_captcha_hoan_va_dat_lai(mod):
     kq1 = chay(mod.khoi_phuc_tu_dong("tk-gia-6", EMAIL_GIA, trinh_duyet=td1))
     assert not kq1.thanh_cong and kq1.ma_loi == "thu_thach_truoc_khi_dien"
     mod._luu_mat_khau("tk-gia-7", EMAIL_GIA, BiMatTam(MAT_KHAU_GIA))
-    td2 = _trinh_duyet(["thanh_cong"], {"access_token": "token-tu-phien-gia-0007"})
+    td2 = _trinh_duyet(["thanh_cong"], {"session-gia": "session-gia-module"})
     kq2 = chay(mod.khoi_phuc_tu_dong("tk-gia-7", EMAIL_GIA, trinh_duyet=td2))
     assert not kq2.thanh_cong and kq2.ma_loi == "captcha_hoan"
     mod.dat_lai_trang_thai_tu_dong()
-    td3 = _trinh_duyet(["thanh_cong"], {"access_token": "token-tu-phien-gia-0008"})
+    td3 = _trinh_duyet(["thanh_cong"], {"session-gia": "session-gia-module"})
     kq3 = chay(mod.khoi_phuc_tu_dong("tk-gia-7", EMAIL_GIA, trinh_duyet=td3))
     assert kq3.thanh_cong
 
@@ -167,7 +172,7 @@ def test_captcha_chan_ca_chinh_khoa_vua_gap_captcha(mod):
     td1 = _trinh_duyet(["captcha"], {})
     kq1 = chay(mod.khoi_phuc_tu_dong("tk-gia-captcha", EMAIL_GIA, trinh_duyet=td1))
     assert not kq1.thanh_cong and kq1.ma_loi in ("thu_thach_truoc_khi_dien", "captcha")
-    td2 = _trinh_duyet(["thanh_cong"], {"access_token": "token-tu-phien-gia-0099"})
+    td2 = _trinh_duyet(["thanh_cong"], {"session-gia": "session-gia-module"})
     kq2 = chay(mod.khoi_phuc_tu_dong("tk-gia-captcha", EMAIL_GIA, trinh_duyet=td2))
     assert not kq2.thanh_cong and kq2.ma_loi == "captcha_hoan"
     assert not td2.hanh_dong, "trình duyệt không được chạm vào trong cửa sổ hoãn"

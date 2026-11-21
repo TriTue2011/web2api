@@ -128,6 +128,11 @@ def _may_chu_gia():
     """Máy chủ giả: /backend-api/me, /backend-api/accounts/check."""
 
     def xu_ly(req):
+        if req.url.path == "/api/auth/session":
+            cookie = req.headers.get("cookie", "")
+            if "session-gia-nv309" in cookie:
+                return httpx.Response(200, json={"accessToken": TOKEN_GIA})
+            return httpx.Response(401, json={})
         auth = req.headers.get("authorization", "")
         token = auth.removeprefix("Bearer ").strip()
         if req.url.path == "/backend-api/me":
@@ -211,7 +216,7 @@ class TinHieuSauDien(TrinhDuyetGia):
 def test_email_direct_thanh_cong(mod):
     """Mở trang đăng nhập → điền email + mật khẩu → bấm đăng nhập → đọc
     cookie phiên → kiểm phiên → trả session."""
-    td = TrinhDuyetGiaDong(_trang_login([], {"access_token": TOKEN_GIA}))
+    td = TrinhDuyetGiaDong(_trang_login([], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod.dang_nhap(_dong_mat_khau(), trinh_duyet=td))
     assert isinstance(kq, KetQuaDangNhap)
     assert kq.thanh_cong and kq.cookie == TOKEN_GIA, kq.ma_loi
@@ -233,7 +238,7 @@ def test_email_direct_thanh_cong(mod):
 def test_email_direct_qua_khoi_phuc_t2(mod):
     """NV271 còn nguyên ở tầng T2: khoi_phuc_tu_dong đường email qua
     controller lõi cấp → thành công ở T2 (khoa rỗng nên T0/T1/T3 bỏ qua)."""
-    td = TrinhDuyetGiaDong(_trang_login([], {"access_token": TOKEN_GIA}))
+    td = TrinhDuyetGiaDong(_trang_login([], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod.khoi_phuc_tu_dong(
         "", email=EMAIL_GIA, mat_khau=BiMatTam("mat-khau-gia"),
         trinh_duyet=td, cach_dang_nhap="email"))
@@ -241,16 +246,15 @@ def test_email_direct_qua_khoi_phuc_t2(mod):
     assert ("dien", "email") in [(h[0], h[1]) for h in td.hanh_dong]
 
 
-def test_email_direct_2fa_voi_totp(mod):
-    """Sau mật khẩu hiện 2FA mà có TOTP → điền mã một lần rồi đọc session
-    (kênh TOTP riêng của module, không phải can_nguoi)."""
-    td = TrinhDuyetGiaDong(_trang_login(["2fa"], {"access_token": TOKEN_GIA}))
+def test_email_direct_2fa_voi_totp_van_dung_o_can_nguoi(mod):
+    """Có TOTP đã lưu cũng không tự hoàn tất 2FA trong đường đăng nhập."""
+    td = TrinhDuyetGiaDong(_trang_login(["2fa"], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod._dang_nhap_bang_trinh_duyet(
         EMAIL_GIA, BiMatTam("mat-khau-gia"), td, totp=TotpGia()))
-    assert kq.thanh_cong and kq.cookie == TOKEN_GIA, kq.ma_loi
+    assert not kq.thanh_cong and kq.ma_loi == "can_nguoi"
     buoc = [(h[0], h[1]) for h in td.hanh_dong]
-    assert ("dien", "ma_xac_minh") in buoc
-    assert ("bam", "xac_nhan_2fa") in buoc
+    assert not any(h[0] == "dien" for h in buoc)
+    assert ("bam", "xac_nhan_2fa") not in buoc
 
 
 def test_email_direct_2fa_khong_totp_thi_dung_truoc_khi_dien(mod):
@@ -306,7 +310,7 @@ def test_challenge_moi_truoc_khi_dien(mod, tin_hieu):
     phải dừng trước khi điền như mọi challenge khác (đỏ-trước-xanh: FAIL
     trên cây chỉ-(a)+(c) vì lọt qua bước điền rồi thành công giả)."""
     td = TrinhDuyetGiaDong(_trang_login([tin_hieu],
-                                       {"access_token": TOKEN_GIA}))
+                                       {"session-gia": "session-gia-nv309"}))
     kq = chay(mod._dang_nhap_bang_trinh_duyet(
         EMAIL_GIA, BiMatTam("mat-khau-gia"), td, totp=None))
     assert not kq.thanh_cong
@@ -319,7 +323,7 @@ def test_challenge_moi_sau_khi_dien(mod, tin_hieu):
     """Thử thách xuất hiện sau khi điền → kiểm sau-điền cũng phải dừng
     (không đọc cookie rồi thành công giả)."""
     td = TinHieuSauDien(
-        _trang_login([], {"access_token": TOKEN_GIA}), [tin_hieu])
+        _trang_login([], {"session-gia": "session-gia-nv309"}), [tin_hieu])
     kq = chay(mod._dang_nhap_bang_trinh_duyet(
         EMAIL_GIA, BiMatTam("mat-khau-gia"), td, totp=None))
     assert not kq.thanh_cong
@@ -341,7 +345,7 @@ def test_google_tai_dung_di_tat(mod):
     """Hồ sơ đã có phiên ChatGPT → mở trang đăng nhập, thấy da_dang_nhap
     thì đi tắt: không bấm Google, không điền gì, đọc cookie phiên."""
     td = TrinhDuyetGiaDong(_trang_login(
-        ["da_dang_nhap"], {"access_token": TOKEN_GIA}))
+        ["da_dang_nhap"], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod.tai_dung_ho_so(_ho_so_gia(), td, chu_giu=EMAIL_GIA))
     assert isinstance(kq, KetQuaDangNhap)
     assert kq.thanh_cong and kq.cookie == TOKEN_GIA, kq.ma_loi
@@ -362,7 +366,7 @@ def test_google_qua_dang_nhap_nv300(mod):
     dong.cach_dang_nhap = "google"
     dong.ho_so_google = _ho_so_gia()
     td = TrinhDuyetGiaDong(_trang_login(
-        ["da_dang_nhap"], {"access_token": TOKEN_GIA}))
+        ["da_dang_nhap"], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod.dang_nhap(dong, trinh_duyet=td))
     assert kq.thanh_cong and kq.cookie == TOKEN_GIA, kq.ma_loi
     assert not any(h[0] == "dien" for h in td.hanh_dong)
@@ -381,7 +385,7 @@ def test_google_sso_bam_lai(mod):
         sau_bam={LOGIN: {
             "url": GOC_URL,
             "trang": {"tin_hieu": ["da_dang_nhap"],
-                      "cookie": {"access_token": TOKEN_GIA}},
+                          "cookie": {"session-gia": "session-gia-nv309"}},
         }})
     kq = chay(mod.tai_dung_ho_so(_ho_so_gia(), td, chu_giu=EMAIL_GIA))
     assert kq.thanh_cong and kq.cookie == TOKEN_GIA, kq.ma_loi
@@ -401,7 +405,7 @@ def test_google_dang_giu_captcha_thi_chan_khong_cham_trinh_duyet(mod):
     cho_captcha_toan_cuc, KHÔNG chạm trình duyệt."""
     khoa_google.dat_giu_captcha(CHU_KHAC)
     td = TrinhDuyetGiaDong(_trang_login(
-        ["da_dang_nhap"], {"access_token": TOKEN_GIA}))
+        ["da_dang_nhap"], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod.tai_dung_ho_so(_ho_so_gia(), td, chu_giu=EMAIL_GIA))
     assert not kq.thanh_cong
     assert kq.ma_loi == khoa_google.MA_LOI_GIU
@@ -413,7 +417,7 @@ def test_google_chu_hold_chay_lai_thanh_cong_go_hold(mod):
     → gỡ hold toàn cục."""
     khoa_google.dat_giu_captcha(EMAIL_GIA)
     td = TrinhDuyetGiaDong(_trang_login(
-        ["da_dang_nhap"], {"access_token": TOKEN_GIA}))
+        ["da_dang_nhap"], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod.tai_dung_ho_so(_ho_so_gia(), td, chu_giu=EMAIL_GIA))
     assert kq.thanh_cong and kq.cookie == TOKEN_GIA, kq.ma_loi
     assert khoa_google.dang_giu() is False
@@ -438,11 +442,11 @@ def test_google_gap_duoc_ton_trong_va_mac_dinh_production_khong_doi(
     assert khoa_google.GIAN_CACH_GIAY == 25.0
     monkeypatch.setenv("WEB2API_KHOA_DANG_NHAP_GIAN_CACH_GIAY", "0.5")
     td1 = TrinhDuyetGiaDong(_trang_login(
-        ["da_dang_nhap"], {"access_token": TOKEN_GIA}))
+        ["da_dang_nhap"], {"session-gia": "session-gia-nv309"}))
     kq1 = chay(mod.tai_dung_ho_so(_ho_so_gia(), td1, chu_giu=EMAIL_GIA))
     assert kq1.thanh_cong, kq1.ma_loi
     td2 = TrinhDuyetGiaDong(_trang_login(
-        ["da_dang_nhap"], {"access_token": TOKEN_GIA}))
+        ["da_dang_nhap"], {"session-gia": "session-gia-nv309"}))
     bat_dau = time.monotonic()
     kq2 = chay(mod.tai_dung_ho_so(_ho_so_gia(), td2, chu_giu=EMAIL_GIA))
     cho = time.monotonic() - bat_dau
@@ -454,7 +458,7 @@ def test_khoi_phuc_t2_google_qua_controller_loi_cap(mod):
     """NV271/T2 đường Google: khoi_phuc_tu_dong cach='google' + controller
     lõi cấp + chu_giu=email → thành công ở T2."""
     td = TrinhDuyetGiaDong(_trang_login(
-        ["da_dang_nhap"], {"access_token": TOKEN_GIA}))
+        ["da_dang_nhap"], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod.khoi_phuc_tu_dong(
         "", email=EMAIL_GIA, cach_dang_nhap="google",
         trinh_duyet=td, ho_so_google=_ho_so_gia()))
@@ -467,7 +471,7 @@ def test_khoi_phuc_t2_google_qua_controller_loi_cap(mod):
 def test_module_khong_tu_dong_controller(mod):
     """Module không bao giờ tự đóng controller (dù thành công, can_nguoi
     hay đường Google): đóng là việc của người gọi (lõi) theo luật NV309-a."""
-    td_ok = TrinhDuyetGiaDong(_trang_login([], {"access_token": TOKEN_GIA}))
+    td_ok = TrinhDuyetGiaDong(_trang_login([], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod.dang_nhap(_dong_mat_khau(), trinh_duyet=td_ok))
     assert kq.thanh_cong
     assert ("dong",) not in td_ok.hanh_dong
@@ -476,7 +480,7 @@ def test_module_khong_tu_dong_controller(mod):
     assert not kq2.thanh_cong
     assert ("dong",) not in td_cn.hanh_dong
     td_gg = TrinhDuyetGiaDong(_trang_login(
-        ["da_dang_nhap"], {"access_token": TOKEN_GIA}))
+        ["da_dang_nhap"], {"session-gia": "session-gia-nv309"}))
     kq3 = chay(mod.tai_dung_ho_so(_ho_so_gia(), td_gg, chu_giu=EMAIL_GIA))
     assert kq3.thanh_cong
     assert ("dong",) not in td_gg.hanh_dong

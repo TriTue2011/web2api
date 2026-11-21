@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app import khoi_phuc_phien as kp
+
 log = logging.getLogger("web2api.module.chatgpt-web.lam-moi-jwt")
 
 #: Ngưỡng mặc định: còn dưới 2 ngày thì làm mới (giống spec NV207).
@@ -214,10 +216,10 @@ class BoLamMoiJWT:
 
     # -- đánh dấu cần người ----------------------------------------------
 
-    def _danh_dau_can_nguoi(self, khoa: str, ma_loi: str, chi_tiet: str) -> None:
+    def _danh_dau_can_nguoi(self, khoa: str, ma_loi: str) -> None:
         try:
             from app import khoi_phuc_phien as kp
-            kp.dat_can_nguoi("chatgpt-web", khoa, "lam_moi_jwt", chi_tiet)
+            kp.dat_can_nguoi("chatgpt-web", khoa)
         except Exception as e:
             log.warning("lam-moi-jwt: không đánh dấu can_nguoi được: %s",
                         type(e).__name__)
@@ -225,7 +227,7 @@ class BoLamMoiJWT:
             from app import nhat_ky
             nhat_ky.ghi("quan_tri", "canh_bao",
                         f"chatgpt-web: khoá {khoa} cần người xử lý "
-                        f"(làm mới JWT: {chi_tiet}).",
+                        "(làm mới JWT).",
                         module="chatgpt-web")
         except Exception as e:
             log.warning("lam-moi-jwt: không ghi nhật ký được: %s",
@@ -238,11 +240,21 @@ class BoLamMoiJWT:
                          ho_so_da_luu: list[str]) -> str | None:
         """Hồ sơ chắc chắn cho tài khoản, hoặc None.
 
-        Chỉ dùng `ho_so` đã lưu trong kho riêng (NV93) và còn tồn tại trong
-        `GET /v1/profiles`. Không suy từ email, không khớp chuỗi.
+        Hồ sơ lưu riêng phải khớp cả email và quyền sở hữu trong sổ danh tính,
+        rồi mới chấp nhận nếu nó còn tồn tại trong `GET /v1/profiles`.
         """
         hs = str(getattr(tk, "ho_so", "") or "").strip()
-        if hs and hs in ho_so_da_luu:
+        email = str(getattr(tk, "email", "") or "").strip().casefold()
+        khoa_fn = getattr(self._module, "_khoa_tu_token", None)
+        khoa = khoa_fn(tk.token) if callable(khoa_fn) else ""
+        try:
+            from app import khoi_phuc_phien as kp
+            dt = kp.danh_tinh_cua(self._module, khoa)
+        except Exception:
+            dt = None
+        if (hs and hs in ho_so_da_luu and email and isinstance(dt, dict)
+                and str(dt.get("email") or "").casefold() == email
+                and dt.get("ho_so_trinh_duyet") == hs):
             return hs
         return None
 
@@ -275,7 +287,12 @@ class BoLamMoiJWT:
         tk = tim(khoa) if callable(tim) else None
         if tk is None:
             return {"ok": False, "khoa": khoa, "ma": "khoa_khong_co"}
+        with kp.giu_luot(kp._id_cua_module(module), khoa, module=module) as ly_do:
+            if ly_do:
+                return {"ok": False, "khoa": khoa, "ma": ly_do}
+            return await self._lam_moi_da_giu_luot(tk, khoa)
 
+    async def _lam_moi_da_giu_luot(self, tk: Any, khoa: str) -> dict:
         bay_gio = time.time()
         loai_exp, exp = phan_loai_exp(tk.token)
         con_lai = con_lai_ngay(exp, bay_gio)
@@ -283,15 +300,6 @@ class BoLamMoiJWT:
             khoa, het_han=het_han_iso(exp), con_lai_ngay=con_lai,
             lan_kiem=datetime.fromtimestamp(bay_gio, tz=timezone.utc)
             .strftime("%Y-%m-%dT%H:%M:%SZ"))
-        # NV207: 401 hồ sơ đăng xuất là VĨNH VIỄN — không gọi lại dịch vụ cho
-        # khoá này nữa («KHÔNG thử lại mãi»). Các can_nguoi khác
-        # (khong_ghep_duoc_ho_so) vẫn thử lại vòng sau.
-        tt_truoc = self._doc_trang_thai().get(khoa)
-        if isinstance(tt_truoc, dict) \
-                and tt_truoc.get("trang_thai") == "can_nguoi" \
-                and tt_truoc.get("ma_loi") == "ho_so_dang_xuat":
-            return {"ok": False, "khoa": khoa, "ma": "can_nguoi",
-                    "can_nguoi": True}
         if loai_exp == "thieu":
             # NV271: Token hợp lệ nhưng không có claim exp -> dùng được,
             # không biết hạn, không cần làm mới, không gọi mạng, không cần người.
@@ -299,9 +307,7 @@ class BoLamMoiJWT:
             return {"ok": True, "khoa": khoa, "ma": "khong_co_exp"}
         if loai_exp == "hong":
             # Không đọc được exp hoặc sai kiểu → không dám làm mới bừa.
-            self._danh_dau_can_nguoi(
-                khoa, "exp_khong_doc_duoc",
-                "không giải mã được claim exp của JWT — dán lại token")
+            self._danh_dau_can_nguoi(khoa, "exp_khong_doc_duoc")
             log.warning("lam-moi-jwt: khoá %s không đọc được exp", khoa)
             return {"ok": False, "khoa": khoa, "ma": "exp_khong_doc_duoc",
                     "can_nguoi": True}
@@ -317,21 +323,7 @@ class BoLamMoiJWT:
             self._cap_nhat_trang_thai(khoa, trang_thai="chua_cau_hinh_dich_vu")
             return {"ok": True, "khoa": khoa, "ma": "chua_cau_hinh_dich_vu"}
 
-        # Single-flight trong thể hiện: hai lượt cùng khoá không đè nhau.
-        khoa_chay = getattr(module, "_khoa_lam_moi_jwt", None)
-        if not isinstance(khoa_chay, dict):
-            return {"ok": False, "khoa": khoa, "ma": "loi_noi_bo"}
-        import asyncio as _asyncio
-        with module._khoa:
-            lock = khoa_chay.get(khoa)
-            if lock is None:
-                lock = _asyncio.Lock()
-                khoa_chay[khoa] = lock
-        if lock.locked():
-            return {"ok": True, "khoa": khoa, "ma": "dang_chay"}
-        async with lock:
-            return await self._lam_moi_co_khoa(client, tk, khoa, exp,
-                                               con_lai, bay_gio)
+        return await self._lam_moi_co_khoa(client, tk, khoa, exp, con_lai, bay_gio)
 
     async def _lam_moi_co_khoa(self, client: Any, tk: Any, khoa: str,
                                exp: int, con_lai: float | None,
@@ -354,18 +346,13 @@ class BoLamMoiJWT:
             log.warning("lam-moi-jwt: danh_sach_ho_so lỗi: %s", type(e).__name__)
             ds = {"ok": False, "ma_loi": "loi_goi"}
         if not isinstance(ds, dict) or not ds.get("ok"):
-            self._ghi_loi_tam_thoi(khoa, hom_nay, so_lan_thu, bay_gio,
-                                   tt, "loi_danh_sach_ho_so")
-            return {"ok": False, "khoa": khoa, "ma": "loi_dich_vu",
-                    "buoc": "danh_sach_ho_so"}
+            return self._loi_dich_vu(khoa, ds, "danh_sach_ho_so", hom_nay,
+                                     so_lan_thu, bay_gio, tt)
         ho_so_ds = ds.get("profiles")
         ho_so_ds = [str(h) for h in ho_so_ds] if isinstance(ho_so_ds, list) else []
         ho_so = await self._tim_ho_so(client, tk, ho_so_ds)
         if ho_so is None:
-            self._danh_dau_can_nguoi(
-                khoa, "khong_ghep_duoc_ho_so",
-                "không ghép được hồ sơ trình duyệt cho khoá này "
-                "(tái dùng hồ sơ cho tài khoản rồi vòng sau tự làm mới)")
+            self._danh_dau_can_nguoi(khoa, "khong_ghep_duoc_ho_so")
             log.warning("lam-moi-jwt: khoá %s không ghép được hồ sơ", khoa)
             return {"ok": False, "khoa": khoa, "ma": "khong_ghep_duoc_ho_so",
                     "can_nguoi": True}
@@ -379,24 +366,16 @@ class BoLamMoiJWT:
         if not isinstance(kq, dict):
             kq = {"ok": False, "ma_loi": "phan_hoi_la"}
 
-        # 401 từ dịch vụ = hồ sơ đã đăng xuất → VĨNH VIỄN: dừng, báo cần
-        # đăng nhập lại (không thử lại mãi).
-        if kq.get("ma_loi") == "sai_khoa_dich_vu" or kq.get("ma_trang_thai") == 401:
-            self._danh_dau_can_nguoi(
-                khoa, "ho_so_dang_xuat",
-                f"hồ sơ trình duyệt {ho_so} đã đăng xuất — "
-                "cần đăng nhập lại hồ sơ trong máy đăng nhập")
-            log.warning("lam-moi-jwt: khoá %s: hồ sơ %s đã đăng xuất",
-                        khoa, ho_so)
+        if kq.get("ok") is False and kq.get("ma_loi") == "ho_so_dang_xuat" \
+                and kq.get("ma_trang_thai") is None:
+            self._danh_dau_can_nguoi(khoa, "ho_so_dang_xuat")
             return {"ok": False, "khoa": khoa, "ma": "ho_so_dang_xuat",
-                    "can_nguoi": True, "ho_so": ho_so}
+                    "can_nguoi": True}
 
         token_moi = kq.get("access_token") if kq.get("ok") else None
         if not token_moi or not isinstance(token_moi, str):
-            self._ghi_loi_tam_thoi(khoa, hom_nay, so_lan_thu, bay_gio, tt,
-                                   "lam_moi_that_bai")
-            return {"ok": False, "khoa": khoa, "ma": "loi_dich_vu",
-                    "ho_so": ho_so}
+            return self._loi_dich_vu(khoa, kq, "lam_moi", hom_nay,
+                                     so_lan_thu, bay_gio, tt)
         if token_moi == tk.token:
             # Dịch vụ trả lại đúng token cũ = không xoay thật → không thay,
             # coi như lỗi tạm thời (có thể phiên chưa kịp xoay).
@@ -405,6 +384,23 @@ class BoLamMoiJWT:
             log.warning("lam-moi-jwt: khoá %s: token mới giống token cũ", khoa)
             return {"ok": False, "khoa": khoa, "ma": "token_moi_giong_cu",
                     "ho_so": ho_so}
+
+        kiem = getattr(self._module, "_kiem_token", None)
+        try:
+            me = await kiem(token_moi) if callable(kiem) else None
+        except Exception:
+            me = None
+        email_moi = (me.get("email") if isinstance(me, dict) else None)
+        if not isinstance(email_moi, str) or not email_moi.strip():
+            self._ghi_loi_tam_thoi(khoa, hom_nay, so_lan_thu, bay_gio, tt,
+                                   "token_moi_khong_kiem_duoc")
+            return {"ok": False, "khoa": khoa,
+                    "ma": "token_moi_khong_kiem_duoc",
+                    "nguon_loi": "nha_cung_cap"}
+        if email_moi.strip().casefold() != str(tk.email or "").strip().casefold():
+            self._danh_dau_can_nguoi(khoa, "token_moi_sai_chu_so_huu")
+            return {"ok": False, "khoa": khoa,
+                    "ma": "token_moi_sai_chu_so_huu", "can_nguoi": True}
 
         # 3. Thay token qua đường cai {giu, them}.
         kq_thay = self._thay_token(khoa, token_moi)
@@ -424,6 +420,10 @@ class BoLamMoiJWT:
         except Exception as e:
             log.warning("lam-moi-jwt: cập nhật sau làm mới lỗi: %s",
                         type(e).__name__)
+        # Chỉ module xác nhận chủ sở hữu của token mới mới được gắn alias.
+        # Refresh chỉ đọc phiên, không phải thao tác người mở lại chốt.
+        kp.gan_danh_tinh(kp._id_cua_module(self._module), khoa_moi,
+                         module=self._module)
 
         # Xoá sổ lỗi cũ, ghi thành công (nhật ký chỉ nêu 4 ký tự cuối).
         tt_moi = self._doc_trang_thai()
@@ -440,8 +440,7 @@ class BoLamMoiJWT:
         try:
             from app import nhat_ky
             nhat_ky.ghi("quan_tri", "thong_tin",
-                        f"chatgpt-web: đã làm mới khoá …{khoa[-4:]} "
-                        f"(hồ sơ {ho_so})",
+                        "ChatGPT Web đã làm mới token của phiên.",
                         module="chatgpt-web")
         except Exception as e:
             log.warning("lam-moi-jwt: không ghi nhật ký được: %s",
@@ -449,6 +448,19 @@ class BoLamMoiJWT:
         log.info("lam-moi-jwt: đã làm mới khoá …%s", khoa[-4:])
         return {"ok": True, "khoa": khoa, "khoa_moi": khoa_moi,
                 "ma": "da_lam_moi", "ho_so": ho_so}
+
+    def _loi_dich_vu(self, khoa, kq, buoc, hom_nay, so_lan_thu, bay_gio, tt):
+        kq = kq if isinstance(kq, dict) else {}
+        ma_http = kq.get("ma_trang_thai")
+        if type(ma_http) is not int or not 100 <= ma_http <= 599:
+            ma_http = None
+        ma = kq.get("ma_loi")
+        if ma not in ("sai_khoa_dich_vu", "tinh_nang_tat", "het_gio",
+                      "khong_noi_duoc_dich_vu", "dia_chi_dich_vu_khong_hop_le"):
+            ma = "loi_dich_vu"
+        self._ghi_loi_tam_thoi(khoa, hom_nay, so_lan_thu, bay_gio, tt, ma)
+        return {"ok": False, "khoa": khoa, "ma": ma, "buoc": buoc,
+                "nguon_loi": "dich_vu_phu", "ma_trang_thai": ma_http}
 
     def _ghi_loi_tam_thoi(self, khoa: str, hom_nay: str, so_lan_thu: int,
                           bay_gio: float, tt: dict, ma_loi: str) -> None:

@@ -70,7 +70,7 @@ class LoiChatGPTWeb(Exception):
 
 
 class LoiXacThuc(LoiChatGPTWeb):
-    """Token bị từ chối (401/403) — tài khoản này hỏng, nên chuyển tài khoản."""
+    """Token bị từ chối (401)."""
 
     def __init__(self, thong_diep: str = "token không được chatgpt.com chấp nhận"):
         super().__init__(401, thong_diep)
@@ -88,6 +88,10 @@ class LoiMayChu(LoiChatGPTWeb):
 
     def __init__(self, thong_diep: str = "chatgpt.com lỗi phía máy chủ"):
         super().__init__(502, thong_diep)
+
+
+class LoiSaiKhuon(LoiChatGPTWeb):
+    """Phản hồi HTTP có cấu trúc ngoài hợp đồng của phiên."""
 
 
 class LoiHetGio(LoiChatGPTWeb):
@@ -327,17 +331,30 @@ class ChatGPTWebClient:
     def __repr__(self):  # không bao giờ in token ra
         return f"ChatGPTWebClient(da_init={self._da_init})"
 
+    async def doc_bearer_tu_phien(self, cookies: dict) -> str | None:
+        """Đổi cookie phiên ở chính origin lấy Bearer do endpoint phiên trả."""
+        if not cookies:
+            return None
+        req = self._client.build_request("GET", "/api/auth/session")
+        req.headers.pop("Authorization", None)
+        httpx.Cookies(cookies).set_cookie_header(req)
+        try:
+            dap = await self._client.send(req, follow_redirects=False)
+            du_lieu = dap.json() if dap.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return None
+        token = du_lieu.get("accessToken") if isinstance(du_lieu, dict) else None
+        return token if isinstance(token, str) and token.strip() else None
+
     def _kiem_ma(self, ma: int, buoc: str) -> None:
         if ma == 403 and buoc == "chat":
             raise LoiChanBot()
-        if ma in (401, 403):
+        if ma == 401:
             raise LoiXacThuc(f"token không được chấp nhận ở bước {buoc} (HTTP {ma})")
         if ma == 429:
             raise LoiHanMuc(f"giới hạn lượt gọi ở bước {buoc}")
-        if ma >= 500:
-            raise LoiMayChu(f"máy chủ lỗi ở bước {buoc} (HTTP {ma})")
         if ma >= 400:
-            raise LoiMayChu(f"đáp án lạ ở bước {buoc} (HTTP {ma})")
+            raise LoiChatGPTWeb(ma, f"yêu cầu lỗi ở bước {buoc}")
 
     async def init(self) -> dict:
         """Kiểm token còn sống qua /backend-api/me; hỏng → LoiXacThuc."""
@@ -350,11 +367,14 @@ class ChatGPTWebClient:
         except httpx.HTTPError as e:
             raise LoiMayChu(f"không nối được chatgpt.com: {type(e).__name__}") from None
         self._kiem_ma(r.status_code, "init")
-        self._da_init = True
         try:
-            return r.json() if isinstance(r.json(), dict) else {}
+            du_lieu = r.json()
         except ValueError:
-            return {}
+            du_lieu = None
+        if r.status_code != 200 or not isinstance(du_lieu, dict) or not du_lieu:
+            raise LoiSaiKhuon(r.status_code, "phản hồi kiểm phiên sai cấu trúc")
+        self._da_init = True
+        return du_lieu
 
     async def thong_tin_goi(self) -> str | None:
         """Gói tài khoản qua /backend-api/accounts/check.

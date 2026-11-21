@@ -207,7 +207,7 @@ def test_sau_xoa_can_nguoi_thi_chay_tiep_duoc(mod):
     (điền email/mật khẩu, đọc cookie phiên, kiểm phiên bằng cấu trúc)."""
     from app import khoi_phuc_phien as kpp
     from app.khoi_phuc_phien import TaiKhoanCanKhoiPhuc
-    kpp.dat_can_nguoi("grok-web", "khoa-gia", "thu_thach", "huong dan")
+    kpp.dat_can_nguoi("grok-web", "khoa-gia")
     assert kpp.lay_trang_thai("grok-web", "khoa-gia")["can_nguoi"] is True
     kpp.xoa_can_nguoi("grok-web", "khoa-gia")
     tt = kpp.lay_trang_thai("grok-web", "khoa-gia")

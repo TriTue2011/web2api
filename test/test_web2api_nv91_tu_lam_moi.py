@@ -206,7 +206,7 @@ def test_vong_dinh_ky_chay_ngung_dung(sach_trang_thai):
 def test_vong_bo_qua_can_nguoi_va_ngung_tu_dang_nhap(sach_trang_thai):
     mod = ModuleGia91()
     mod.tai_khoan = {"k1": {"khoe": False}, "k2": {"khoe": True}}
-    kp.dat_can_nguoi("mod-gia-nv91", "k1", "captcha", "huong dan")
+    kp.dat_can_nguoi("mod-gia-nv91", "k1")
     kp._cap_nhat("mod-gia-nv91", "k2", ngung_tu_dang_nhap=True)
     vong = tlm.VongTuLamMoi(mod, "mod-gia-nv91")
     chay(vong.chay_mot_vong())

@@ -71,9 +71,10 @@ class LoiGrokWeb(Exception):
 class LoiPhienGrokWeb(LoiGrokWeb):
     """Lỗi khi kiểm hoặc dùng phiên, phân nhóm theo `ma_loi`."""
 
-    def __init__(self, thong_diep: str, *, ma_loi: str = "xac_thuc"):
+    def __init__(self, thong_diep: str, *, ma_loi: str = "xac_thuc", ma: int | None = None):
         super().__init__(thong_diep)
         self.ma_loi = ma_loi
+        self.ma = ma
 
 
 class LoiSaiKhuonGrokWeb(LoiGrokWeb):
@@ -189,14 +190,14 @@ def _kiem_ip_phien(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | N
     return _dia_chi_bi_chan(ip)
 
 
-async def lay_uid_tu_phien(cookies: dict[str, str], goc_https: str) -> str:
+async def lay_uid_tu_phien(cookies: dict[str, str], goc_https: str, *, kiem_moi: bool = False) -> str:
     """Lấy uid từ cookie ``x-userid``; thiếu thì hỏi ``/api/auth/session``.
 
     Yêu cầu HTTP dự phòng đi qua TransportGhimIp (phân giải lại ngay trước
     khi nối, chặn dải riêng/loopback trừ khi test cho phép).
     """
     uid = (cookies.get("x-userid") or "").strip()
-    if uid:
+    if uid and not kiem_moi:
         return uid
     url = goc_https.rstrip("/") + "/api/auth/session"
     jar = "; ".join(f"{k}={v}" for k, v in cookies.items())
@@ -212,25 +213,26 @@ async def lay_uid_tu_phien(cookies: dict[str, str], goc_https: str) -> str:
                     "Referer": "https://grok.com/",
                 },
             )
-    except Exception as e:
+    except httpx.HTTPError as e:
         raise LoiPhienGrokWeb(
             "không lấy được uid (thiếu cookie x-userid và gọi phiên thất bại)",
             ma_loi="mang",
         ) from e
     if _la_thu_thach_truy_cap(dap):
         raise LoiThuThachTruyCap("grok.com trả thử thách truy cập (Cloudflare)")
-    if dap.status_code in (401, 403):
-        raise LoiPhienGrokWeb("cookie bị grok.com từ chối khi lấy uid")
+    if dap.status_code == 401:
+        raise LoiPhienGrokWeb("cookie bị grok.com từ chối khi lấy uid", ma=401)
     if dap.status_code != 200:
-        raise LoiPhienGrokWeb("không lấy được uid", ma_loi="mang")
+        raise LoiPhienGrokWeb("không lấy được uid", ma=dap.status_code,
+                               ma_loi="truy_cap" if dap.status_code == 403 else "may_chu")
     try:
         du_lieu = dap.json()
-        uid = str(du_lieu.get("session", {}).get("userId") or "")
-    except Exception as e:
-        raise LoiSaiKhuonGrokWeb("phản hồi phiên không phải JSON") from e
-    if not uid:
-        raise LoiPhienGrokWeb(
-            "phiên không chứa userId (cookie có thể hết hạn)", ma_loi="sai_khuon")
+        phien = du_lieu.get("session") if isinstance(du_lieu, dict) else None
+        uid = phien.get("userId") if isinstance(phien, dict) else None
+    except ValueError:
+        uid = None
+    if not isinstance(uid, str) or not uid.strip():
+        raise LoiPhienGrokWeb("phiên không chứa userId", ma_loi="sai_khuon", ma=200)
     return uid
 
 
@@ -364,7 +366,8 @@ class KhachGrokWeb:
             ma = getattr(getattr(e, "response", None), "status_code", None)
             if ma in (401, 403):
                 raise LoiPhienGrokWeb(
-                    f"bắt tay WebSocket bị từ chối (HTTP {ma})"
+                    f"bắt tay WebSocket bị từ chối (HTTP {ma})", ma=ma,
+                    ma_loi="xac_thuc" if ma == 401 else "truy_cap",
                 ) from e
             raise LoiGrokWeb(f"không mở được WebSocket tới grok.com: {e}") from e
 

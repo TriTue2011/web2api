@@ -45,19 +45,12 @@ TRAN_THU_NGAY_MAC_DINH = 5
 NGHI_LUY_THUA_CO_SO_GIAY = 300.0
 NGHI_LUY_THUA_TRAN_GIAY = 6 * 3600.0
 
+_TINH_HUONG = frozenset(("ho_so_dang_mo", "ho_so_khong_con"))
 _HUONG_DAN = {
-    "ho_so_dang_mo": (
-        "Hồ sơ Firefox của tài khoản đang MỞ nên không đọc được cookie "
-        "(dịch vụ trả 409). Hãy đóng hồ sơ (giữ phiên) rồi bấm «Đã xử lý "
-        "xong» để hệ thống tự lấy cookie mới."),
     "khong_co_hatch_sess": (
         "Workspace Firefox đã gắn chưa đăng nhập muse.ai (không có cookie "
         "hatch_sess). Hãy mở noVNC của hồ sơ, đăng nhập muse.ai, đóng hồ sơ "
         "(giữ phiên) rồi bấm «Đã xử lý xong»."),
-    "ho_so_khong_con": (
-        "Hồ sơ Firefox đã gắn với tài khoản không còn trong dịch vụ trình "
-        "duyệt. Hãy tái dùng hồ sơ cho tài khoản hoặc đăng nhập lại trong "
-        "workspace rồi bấm «Đã xử lý xong»."),
 }
 
 
@@ -195,7 +188,7 @@ class BoLamMoiCookie:
                             bay_gio: float, tt: dict, ma_loi: str) -> dict:
         """Ghi trạng thái cần người (kho riêng + trạng thái khôi phục của
         lõi) và trả kết quả can_nguoi cho tầng (a)."""
-        huong_dan = _HUONG_DAN[ma_loi]
+        huong_dan = _HUONG_DAN.get(ma_loi)
         nghi, lien_tiep = self._nghi_luy_thua(tt)
         self._cap_nhat_trang_thai(
             khoa, trang_thai="can_nguoi", ma_loi=ma_loi,
@@ -203,7 +196,7 @@ class BoLamMoiCookie:
             nghi_den=bay_gio + nghi, loi_lien_tiep=lien_tiep)
         try:
             from app import khoi_phuc_phien as kp
-            kp.dat_can_nguoi("muse2api", khoa, "lam_moi_cookie", huong_dan)
+            kp.dat_can_nguoi("muse2api", khoa, tinh_huong=ma_loi)
         except Exception as e:
             log.warning("lam-moi-cookie: không đánh dấu can_nguoi được: %s",
                         type(e).__name__)
@@ -218,8 +211,13 @@ class BoLamMoiCookie:
                         type(e).__name__)
         log.warning("lam-moi-cookie: khoá …%s can_nguoi (%s)",
                     khoa[-4:], ma_loi)
-        return {"ok": False, "khoa": khoa, "ma": ma_loi,
-                "can_nguoi": True, "huong_dan": huong_dan}
+        kq = {"ok": False, "khoa": khoa, "ma": ma_loi,
+              "can_nguoi": True}
+        if ma_loi in _TINH_HUONG:
+            kq["tinh_huong"] = ma_loi
+        elif huong_dan:
+            kq["huong_dan"] = huong_dan
+        return kq
 
     # -- một lượt làm mới -------------------------------------------------
 
@@ -260,12 +258,19 @@ class BoLamMoiCookie:
             if tt.get("ngay_thu") == hom_nay else 0
         # Đã kết luận cần người và còn trong nhịp nghỉ → giữ nguyên kết luận,
         # KHÔNG gọi lại dịch vụ (không thử lại mãi).
+        ma_cache = tt.get("ma_loi")
         if tt.get("trang_thai") == "can_nguoi" \
                 and float(tt.get("nghi_den") or 0) > bay_gio \
-                and tt.get("ma_loi") in _HUONG_DAN:
-            return {"ok": False, "khoa": khoa, "ma": tt["ma_loi"],
-                    "can_nguoi": True,
-                    "huong_dan": _HUONG_DAN[tt["ma_loi"]]}
+                and isinstance(ma_cache, str) \
+                and (ma_cache in _TINH_HUONG or ma_cache in _HUONG_DAN):
+            ma = ma_cache
+            kq = {"ok": False, "khoa": khoa, "ma": ma,
+                  "can_nguoi": True}
+            if ma in _TINH_HUONG:
+                kq["tinh_huong"] = ma
+            elif ma in _HUONG_DAN:
+                kq["huong_dan"] = _HUONG_DAN[ma]
+            return kq
         if so_lan_thu >= self._tran_thu_ngay():
             self._cap_nhat_trang_thai(khoa, trang_thai="het_tran_ngay")
             return {"ok": False, "khoa": khoa, "ma": "het_tran_ngay"}

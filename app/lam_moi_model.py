@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, Request
 
-from app import kho
+from app import kho, nhat_ky
 from app.kham_pha import ID_HOP_LE
 from app.loi_openai import LoiOpenAI
 from app.xac_thuc import can_quan_tri
@@ -297,6 +297,19 @@ class VongLamMoiModel:
                 ra[mid] = res.get("ket_qua", "loi")
             else:
                 ra[mid] = "loi"
+            if isinstance(res, dict):
+                nhat_ky.ghi(
+                    "quan_tri", "thong_tin" if ra[mid] == "ok" else "canh_bao",
+                    "Làm mới model theo cấu trúc.",
+                    module=mid, ket_qua=ra[mid],
+                    so_model=res.get("so_model", 0),
+                )
+            else:
+                nhat_ky.ghi("quan_tri", "canh_bao",
+                            "Làm mới model theo cấu trúc.",
+                            module=mid, ket_qua=ra[mid],
+                            ma_loi=type(res).__name__ if isinstance(res, Exception)
+                            else "loi_khong_ro")
 
         with kho.giu_khoa_kho():
             so = _doc_so()
@@ -341,6 +354,7 @@ class VongLamMoiModel:
                 "ket_qua": "ok",
                 "moi": kq["moi"][:50],
                 "khong_con": kq["khong_con"][:50],
+                "so_model": len(ds_sach),
             }
         finally:
             self._dang_chay_ids.discard(id_module)

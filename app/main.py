@@ -83,6 +83,7 @@ async def lifespan(app: FastAPI):
     ng.bat_dau()
     # NV91-P2: vòng tự làm mới phiên định kỳ (đồng bộ với sổ module mỗi 60s;
     # tắt gọn khi dừng máy — không tác vụ nền mồ côi).
+    tu_lam_moi.dang_ky_trinh_duyet(tu_lam_moi.tao_trinh_duyet_khoi_phuc)
     tu_lam_moi.quan_ly().bat_dau(lambda: so.dang_chay)
     # NV207: vòng tự làm mới JWT (giải mã claim exp, chỉ gọi dịch vụ khi dưới
     # ngưỡng; tắt gọn khi dừng máy).
@@ -109,6 +110,7 @@ async def lifespan(app: FastAPI):
         khoa_khach.dong_bo_dia()
         await tu_lam_moi.quan_ly().dung()
         await tu_lam_moi.huy_tat_ca()
+        tu_lam_moi.dang_ky_trinh_duyet(None)
         await lam_moi_jwt.quan_ly().dung()
         await lam_moi_jwt.huy_tat_ca()
         await ng.dung()

@@ -48,6 +48,9 @@ MUC_HOP_LE = {"thong_tin", "canh_bao", "loi"}
 MAC_DINH_TOI_DA_MB = 20
 SO_TEP_XOAY = 5  # tệp hiện tại + 4 tệp cũ
 _KHOA = threading.RLock()
+_KHOA_KIEM_CHUOI = threading.Lock()
+# Chỉ bộ kiểm nền ghi nhận điểm đã cảnh báo, dưới _KHOA_KIEM_CHUOI.
+_LOI_CHUOI_DA_BAO: tuple[Path | None, set[str]] = (None, set())
 _last_luc = ""
 #: Bộ đếm dòng của tệp hiện tại: {"danh_tinh": (đường, thiết bị, inode), "co": kích thước đã biết, "dong": số dòng}.
 _DEM: dict[str, Any] = {}
@@ -489,17 +492,24 @@ def xoa_cu(truoc_ngay: float) -> int:
 
 # ───────────── kiểm tra chuỗi băm ─────────────
 
-def kiem_tra_chuoi() -> dict:
+def kiem_tra_chuoi(dinh_danh_loi_da_biet: set[str] | None = None) -> dict:
     """Kiểm tra chuỗi băm trên toàn bộ nhật ký, từ cũ đến mới, xuyên các tệp xoay vòng.
 
     Quét luồng từng dòng (không nạp cả nhật ký vào RAM — an toàn với tệp 20 MB × 5 trên
     container 256 MB). Trả về {"ok", "so_ban_ghi", "so_ban_ghi_cu", "neo_dau", "dau_cuoi",
-    "loi"}; mỗi mục lỗi {"vi_tri" (số thứ tự từ 1), "tep", "ly_do"} với ly_do là
+    "loi", "so_loi"}; mỗi mục lỗi {"vi_tri" (số thứ tự toàn chuỗi từ 1),
+    "tep", "dong" (dòng vật lý trong tệp từ 1), "luc", "ly_do"} với ly_do là
     "bam_sai" (nội dung bị sửa), "dut_chuoi" (mất/mất liên kết giữa hai bản ghi),
     "thieu_bam_giua_chuoi" (bản ghi chèn tay không có `bam` sau khi chuỗi đã bắt đầu).
-    Tối đa 20 mục lỗi. KHÔNG trả nội dung bản ghi.
+    Tối đa 20 mục lỗi. KHÔNG trả nội dung bản ghi. Khi truyền định danh đã biết,
+    kết quả bổ sung lỗi mới để bộ kiểm nền chỉ cảnh báo lại điểm chưa ghi nhận.
     """
     loi: list[dict] = []
+    loi_moi: list[dict] = []
+    dinh_danh_loi_hien_tai: set[str] = set()
+    so_lan_cua_loi: dict[str, int] = {}
+    so_loi = 0
+    so_loi_moi = 0
     so_ban_ghi = 0
     so_ban_ghi_cu = 0
     neo_dau: str | None = None
@@ -508,15 +518,36 @@ def kiem_tra_chuoi() -> dict:
     trong_chuoi = False
     vi_tri = 0
 
-    def ghi_loi(ten_tep: str, ly_do: str) -> None:
+    def ghi_loi(ten_tep: str, dong: int, ly_do: str, raw: bytes, rec: dict) -> None:
+        nonlocal so_loi, so_loi_moi
+        so_loi += 1
+        luc = rec.get("luc")
+        if not isinstance(luc, str) or _luc_cua(rec) is None:
+            luc = None
+        muc_loi = {"vi_tri": vi_tri, "tep": ten_tep, "dong": dong, "ly_do": ly_do, "luc": luc}
         if len(loi) < 20:
-            loi.append({"vi_tri": vi_tri, "tep": ten_tep, "ly_do": ly_do})
+            loi.append(muc_loi)
+        if dinh_danh_loi_da_biet is not None:
+            neo = ((bam_truoc or "").encode("utf-8", errors="backslashreplace")
+                   if ly_do != "bam_sai" else b"")
+            dau_vet = hashlib.sha256(
+                ly_do.encode("ascii") + b"\0" + raw.strip() + b"\0" + neo
+            ).hexdigest()
+            so_lan_cua_loi[dau_vet] = so_lan_cua_loi.get(dau_vet, 0) + 1
+            ma_nhan_dang = hashlib.sha256(
+                f"{dau_vet}\0{so_lan_cua_loi[dau_vet]}".encode("ascii")
+            ).hexdigest()
+            dinh_danh_loi_hien_tai.add(ma_nhan_dang)
+            if ma_nhan_dang not in dinh_danh_loi_da_biet:
+                so_loi_moi += 1
+                if len(loi_moi) < 20:
+                    loi_moi.append(muc_loi)
 
     tep = _mo_anh_chup()
     try:
         for f in reversed(tep):  # cũ → mới
             ten_tep = Path(f.name).name
-            for raw in f:
+            for dong, raw in enumerate(f, 1):
                 if not raw.strip():
                     continue
                 vi_tri += 1
@@ -526,7 +557,7 @@ def kiem_tra_chuoi() -> dict:
                 bam = rec.get("bam")
                 if not isinstance(bam, str) or not bam:
                     if trong_chuoi:
-                        ghi_loi(ten_tep, "thieu_bam_giua_chuoi")
+                        ghi_loi(ten_tep, dong, "thieu_bam_giua_chuoi", raw, rec)
                     else:
                         so_ban_ghi_cu += 1
                     continue
@@ -534,14 +565,18 @@ def kiem_tra_chuoi() -> dict:
                 if not isinstance(truoc, str):
                     truoc = ""
                 khong_bam = {k: v for k, v in rec.items() if k != "bam"}
-                if _bam_ban_ghi(truoc, khong_bam) != bam:
-                    ghi_loi(ten_tep, "bam_sai")
+                try:
+                    bam_hop_le = _bam_ban_ghi(truoc, khong_bam) == bam
+                except (UnicodeError, TypeError, ValueError):
+                    bam_hop_le = False
+                if not bam_hop_le:
+                    ghi_loi(ten_tep, dong, "bam_sai", raw, rec)
                 else:
                     if not trong_chuoi:
                         trong_chuoi = True
                         neo_dau = truoc
                     elif truoc != bam_truoc:
-                        ghi_loi(ten_tep, "dut_chuoi")
+                        ghi_loi(ten_tep, dong, "dut_chuoi", raw, rec)
                 # Cập nhật bam_truoc kể cả khi bam_sai: lỗi sau đó được quy về đúng điểm
                 # đứt đầu tiên thay vì đổ dồn thành một chùm dut_chuoi.
                 bam_truoc = bam
@@ -550,32 +585,47 @@ def kiem_tra_chuoi() -> dict:
     finally:
         for f in tep:
             f.close()
-    return {
+    ket_qua = {
         "ok": not loi,
         "so_ban_ghi": so_ban_ghi,
         "so_ban_ghi_cu": so_ban_ghi_cu,
         "neo_dau": neo_dau,
         "dau_cuoi": dau_cuoi,
         "loi": loi,
+        "so_loi": so_loi,
     }
+    if dinh_danh_loi_da_biet is not None:
+        ket_qua.update(loi_moi=loi_moi, dinh_danh_loi_hien_tai=sorted(dinh_danh_loi_hien_tai),
+                       so_loi_moi=so_loi_moi)
+    return ket_qua
 
 
 def kiem_tra_chuoi_nen() -> None:
-    """Kiểm tra chuỗi băm ở luồng nền khi khởi động; nếu hỏng, ghi MỘT dòng cảnh báo kênh he_thong.
-
-    Lựa chọn thiết kế: luôn kiểm ở nền thay vì bỏ qua khi tệp lớn — không chặn khởi động
-    (daemon thread), và bỏ qua sẽ im lặng đúng trường hợp cần cảnh báo nhất.
-    """
+    """Kiểm tra chuỗi ở luồng nền; nhớ điểm đã cảnh báo trong tiến trình."""
     def _chay() -> None:
+        with _KHOA_KIEM_CHUOI:
+            _kiem_va_bao()
+
+    def _kiem_va_bao() -> None:
+        global _LOI_CHUOI_DA_BAO
+        goc = thu_muc_nhat_ky()
+        goc_da_bao, da_bao = _LOI_CHUOI_DA_BAO
         try:
-            kq = kiem_tra_chuoi()
+            kq = kiem_tra_chuoi(da_bao if goc == goc_da_bao else set())
         except Exception as e:  # noqa: BLE001 — kiểm nền không được làm hỏng khởi động
-            log.warning("Không kiểm được chuỗi băm nhật ký: %s", e)
+            log.warning("Không kiểm được chuỗi băm nhật ký: %s", type(e).__name__)
             return
-        if not kq["ok"]:
-            ghi("he_thong", "canh_bao",
-                f"Chuỗi băm nhật ký hỏng: {len(kq['loi'])} điểm bất thường",
-                so_loi=len(kq["loi"]))
+        if kq["so_loi_moi"]:
+            dau_tien = kq["loi_moi"][0]
+            luc = dau_tien.get("luc") or "không rõ"
+            tom_tat = (f"Chuỗi băm nhật ký hỏng: {kq['so_loi_moi']} điểm mới; "
+                       f"điểm đầu tại {dau_tien['tep']}, dòng {dau_tien['dong']}, lúc {luc}")
+            # ghi() tự nuốt lỗi đĩa: luôn báo ra log vận hành trước khi ghi nhận đã báo.
+            log.warning("%s", tom_tat)
+            ghi("he_thong", "canh_bao", tom_tat,
+                so_loi=kq["so_loi_moi"], tep=dau_tien["tep"],
+                vi_tri=dau_tien["vi_tri"], dong=dau_tien["dong"], luc=luc)
+        _LOI_CHUOI_DA_BAO = (goc, set(kq["dinh_danh_loi_hien_tai"]))
 
     threading.Thread(target=_chay, daemon=True, name="nhat-ky-kiem-chuoi").start()
 

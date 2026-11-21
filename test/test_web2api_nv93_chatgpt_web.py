@@ -71,6 +71,9 @@ def _may_chu_gia(goi_theo_token=None):
     goi_theo_token = goi_theo_token or {}
 
     def xu_ly(req):
+        if req.url.path == "/api/auth/session":
+            cookie = req.headers.get("Cookie", "")
+            return httpx.Response(200, json={"accessToken": cookie.removeprefix("session-gia=")})
         auth = req.headers.get("authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else ""
         if req.url.path == "/backend-api/me":
@@ -122,7 +125,7 @@ def test_tai_dung_ho_so_di_tat_khi_ho_so_da_co_phien(mod):
     td = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": TOKEN_GIA_OK},
+            "cookie": {"session-gia": TOKEN_GIA_OK},
         }})
     kq = chay(mod.tai_dung_ho_so(_ho_so_gia(), td))
     assert isinstance(kq, KetQuaDangNhap)
@@ -152,7 +155,7 @@ def test_tai_dung_ho_so_luong_day_du(mod):
             "https://chatgpt.com/auth/login": {
                 "url": "https://chatgpt.com/",
                 "trang": {"tin_hieu": ["da_dang_nhap"],
-                          "cookie": {"access_token": TOKEN_GIA_OK}},
+                          "cookie": {"session-gia": TOKEN_GIA_OK}},
             },
         })
     kq = chay(mod.tai_dung_ho_so(_ho_so_gia(), td))
@@ -198,14 +201,14 @@ def test_go_tai_khoan_chi_go_mot(mod):
     td = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": TOKEN_GIA_OK},
+            "cookie": {"session-gia": TOKEN_GIA_OK},
         }})
     chay(mod.tai_dung_ho_so(_ho_so_gia(), td))
     # thêm tài khoản thứ hai (giả lập bằng token khác)
     td2 = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": TOKEN_GIA_FREE},
+            "cookie": {"session-gia": TOKEN_GIA_FREE},
         }})
     chay(mod.tai_dung_ho_so({"id": "hs-khac", "email": "k@example.com"}, td2))
     assert len(mod.liet_ke_tai_khoan()) == 2
@@ -222,7 +225,7 @@ def test_liet_ke_tai_khoan_khong_lo_bi_mat(mod):
     td = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": TOKEN_GIA_OK},
+            "cookie": {"session-gia": TOKEN_GIA_OK},
         }})
     chay(mod.tai_dung_ho_so(_ho_so_gia(), td))
     ds = mod.liet_ke_tai_khoan()
@@ -247,13 +250,13 @@ def test_models_theo_goi_plus_va_free(tmp_path, monkeypatch):
     td = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": TOKEN_GIA_OK},
+            "cookie": {"session-gia": TOKEN_GIA_OK},
         }})
     chay(mod.tai_dung_ho_so(_ho_so_gia(), td))
     td2 = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": TOKEN_GIA_FREE},
+            "cookie": {"session-gia": TOKEN_GIA_FREE},
         }})
     chay(mod.tai_dung_ho_so({"id": "hs-free", "email": "f@example.com"}, td2))
 
@@ -274,7 +277,7 @@ def test_dinh_tuyen_chi_chon_tai_khoan_co_model(tmp_path, monkeypatch):
     td = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": TOKEN_GIA_FREE},
+            "cookie": {"session-gia": TOKEN_GIA_FREE},
         }})
     chay(mod.tai_dung_ho_so({"id": "hs-free", "email": "f@example.com"}, td))
     # model chỉ Plus có → lỗi rõ (4xx), không chạy model khác
@@ -323,7 +326,7 @@ def test_tai_dung_ho_so_phien_khong_dung_duoc(mod):
     td = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": "token-het-han-gia"},
+            "cookie": {"session-gia": "token-het-han-gia"},
         }})
     kq = chay(mod.tai_dung_ho_so(_ho_so_gia(), td))
     assert not kq.thanh_cong
@@ -362,7 +365,7 @@ def test_bi_mat_khong_vao_log(mod, caplog):
     td = TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["da_dang_nhap"],
-            "cookie": {"access_token": TOKEN_GIA_OK},
+            "cookie": {"session-gia": TOKEN_GIA_OK},
         }})
     with caplog.at_level(logging.DEBUG):
         chay(mod.tai_dung_ho_so(_ho_so_gia(), td))
@@ -381,7 +384,7 @@ def test_hai_module_cung_ho_so_doc_lap(tmp_path, monkeypatch):
         return TrinhDuyetGia(trang={
             "https://chatgpt.com/auth/login": {
                 "tin_hieu": ["da_dang_nhap"],
-                "cookie": {"access_token": TOKEN_GIA_OK},
+                "cookie": {"session-gia": TOKEN_GIA_OK},
             }})
 
     chay(mod1.tai_dung_ho_so(_ho_so_gia(), td_moi()))

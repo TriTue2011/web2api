@@ -901,7 +901,7 @@ class TestBatTay:
 # ── #5d: _kiem_cookie THẬT với HTTP giả ở mức curl_cffi ─────────────────
 
 class TestKiemCookieThat:
-    def test_chi_401_403_bi_loai(self, mod, monkeypatch):
+    def test_chi_401_bi_loai_403_duoc_giu(self, mod, monkeypatch):
         tra_loi = {
             "c_ok": _Resp(200, {"vm_id": "vm-gia"}),
             "c_401": _Resp(401, {}),
@@ -926,7 +926,7 @@ class TestKiemCookieThat:
         assert ok == {"c_ok": True, "c_401": False, "c_403": False,
                       "c_429": False, "c_503": False, "c_khongjson": False}
         giu = [c.split("=")[0] for c in kq["cau_hinh_luu"]["cookies"]]
-        assert giu == ["c_ok", "c_429", "c_503", "c_khongjson"]
+        assert giu == ["c_ok", "c_403", "c_429", "c_503", "c_khongjson"]
 
 
 # ── A: tài khoản hỏng thoáng qua phải được thử lại, khoe hồi phục ───────

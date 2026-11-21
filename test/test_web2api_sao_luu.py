@@ -404,6 +404,49 @@ def test_tu_choi_thanh_vien_doc_va_ngoai_allowlist(moi_truong):
         assert tinh_bam_thu_muc(data_dir) == bam_truoc
 
 
+@pytest.mark.parametrize("vi_tri", ["tep-cong-khai", "tep-bi-mat", "thu-muc-bi-mat"])
+def test_khoi_phuc_tu_choi_symlink_co_san_o_dich(moi_truong, vi_tri):
+    client, _, data_dir = moi_truong
+    goc_dich = data_dir.parent / "ngoai-kho-gia"
+    goc_dich.mkdir()
+    bi_mat = data_dir / "bi_mat"
+    if vi_tri == "tep-cong-khai":
+        rel, noi_dung_moi = "modules.json", b'{"modules": []}'
+        lien_ket = data_dir / rel
+        dich = goc_dich / "modules.json"
+        lien_ket.symlink_to(dich)
+    else:
+        rel, noi_dung_moi = "bi_mat/mod-gia.json", b'{"gia": false}'
+        dich = goc_dich / "mod-gia.json"
+        if vi_tri == "thu-muc-bi-mat":
+            lien_ket = bi_mat
+            lien_ket.symlink_to(goc_dich, target_is_directory=True)
+        else:
+            bi_mat.mkdir()
+            lien_ket = bi_mat / dich.name
+            lien_ket.symlink_to(dich)
+    noi_dung_cu = '{"modules": [], "gia": true}'
+    dich.write_text(noi_dung_cu, encoding="utf-8")
+    tar_gia = tao_tar_gia([(rel, noi_dung_moi, None)])
+
+    for che_do in ("kiem", "ap_dung"):
+        r = client.post("/api/khoi-phuc", headers=QT,
+                        data={"che_do": che_do, "sha256": hashlib.sha256(tar_gia).hexdigest()},
+                        files={"tep": ("backup.w2a", tar_gia, "application/octet-stream")})
+        assert r.status_code == 409, r.text
+        assert lien_ket.is_symlink() and dich.read_text(encoding="utf-8") == noi_dung_cu
+        assert not list(data_dir.glob(".truoc-khoi-phuc-*"))
+
+
+def test_sao_luu_khong_doc_tep_cong_khai_la_symlink(moi_truong):
+    client, _, data_dir = moi_truong
+    dich = data_dir.parent / "noi-dung-gia.json"
+    dich.write_text('{"chi_co_ngoai_kho": true}', encoding="utf-8")
+    (data_dir / "modules.json").symlink_to(dich)
+    r = client.post("/api/sao-luu", headers=QT, json={})
+    assert r.status_code == 409 and "chi_co_ngoai_kho" not in r.text
+
+
 def test_bom_nen_qua_so_thanh_vien(moi_truong):
     """Bom nén: nhiều hơn TRAN_SO_THANH_VIEN thành viên → từ chối cả bản."""
     client, _, data_dir = moi_truong

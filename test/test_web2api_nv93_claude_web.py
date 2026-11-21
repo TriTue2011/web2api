@@ -23,7 +23,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import kho
+from app import danh_tinh, kho
 from app.khoi_phuc_phien import TrinhDuyetGia
 from app.tai_khoan_hang_loat import KetQuaDangNhap
 
@@ -146,6 +146,17 @@ def test_tai_dung_ho_so_luong_day_du(mod):
     ten_buoc = [h[0] for h in td.hanh_dong]
     assert "bam" in ten_buoc  # bấm «Continue with Google»
     assert "dien" not in ten_buoc  # không nhập lại email/mật khẩu
+
+
+def test_danh_tinh_id_cua_khoa_vong_dinh_ky(mod):
+    ho_so = "0123456789abcdef"
+    dt, _ = danh_tinh.tao_va_gan(EMAIL_GIA, "Bản ghi giả", "claude-web")
+    danh_tinh.cap_nhat_trang_thai(dt["id"], ho_so=ho_so)
+    chay(mod.tai_dung_ho_so(
+        {"id": ho_so, "email": EMAIL_GIA}, _td_co_phien()))
+
+    khoa = mod.khoa_tai_khoan()[0]
+    assert mod.danh_tinh_id_cua(khoa) == dt["id"]
 
 
 def test_tai_dung_ho_so_gap_2fa_thi_can_nguoi(mod):

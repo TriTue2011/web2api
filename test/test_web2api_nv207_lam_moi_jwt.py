@@ -32,13 +32,14 @@ from pathlib import Path
 
 import pytest
 
-from app import kho
+from app import danh_tinh, kho
 
 GOC = Path(__file__).resolve().parents[1]
 THU_MUC = GOC / "modules" / "chatgpt-web"
 TEN_GOI = "chatgpt_web_nv207_mod_test"
 
-HO_SO_GIA = "hs-gia-nv207-0001"
+HO_SO_GIA = "0123456789abcdef"
+HO_SO_KHAC = "fedcba9876543210"
 EMAIL_GIA = "ban-gia-nv207@example.com"
 
 
@@ -124,12 +125,19 @@ def _gan_tai_khoan(mod, token, ho_so=HO_SO_GIA):
     tk = mod_module._TaiKhoan(token)
     tk.email = EMAIL_GIA
     tk.ho_so = ho_so
+    dt, _ = danh_tinh.tao_va_gan(EMAIL_GIA, "Tài khoản giả", "chatgpt-web")
+    danh_tinh.cap_nhat_trang_thai(dt["id"], ho_so=HO_SO_GIA)
     with mod._khoa:
         mod._tai_khoan = [tk]
         mod._dich_vu_dang_nhap_url = "http://127.0.0.1:9"
         mod._khoa_dich_vu_dang_nhap = "khoa-gia"
         mod._jwt_nguong_ngay = 2.0
         mod._jwt_tran_thu_ngay = 5
+
+    async def kiem_token(_token):
+        return {"email": EMAIL_GIA}
+
+    mod._kiem_token = kiem_token
     return tk
 
 
@@ -251,20 +259,52 @@ def test_khong_ghep_duoc_ho_so(mod):
     assert dv.dem_ds == 1 and dv.dem_lam_moi == 0  # chỉ liệt kê, không làm mới
 
 
+def test_jwt_khong_dung_ho_so_khac_cung_duoc_dich_vu_liet_ke(mod):
+    token = _jwt_gia(exp=int(time.time()) + 86400)
+    tk = _gan_tai_khoan(mod, token)
+    dv = _gan_dich_vu_gia(
+        mod, token_moi=_jwt_gia(exp=int(time.time()) + 30 * 86400))
+    dv.ho_so.append(HO_SO_KHAC)
+    tk.ho_so = HO_SO_KHAC
+
+    kq = chay(mod.lam_moi_jwt(_khoa_cua(mod)))
+
+    assert not kq["ok"] and kq["ma"] == "khong_ghep_duoc_ho_so", kq
+    assert kq["can_nguoi"] is True
+    assert dv.dem_ds == 1 and dv.dem_lam_moi == 0
+
+
+def test_jwt_token_moi_sai_email_khong_duoc_thay(mod, monkeypatch):
+    token_cu = _jwt_gia(exp=int(time.time()) + 86400)
+    token_moi = _jwt_gia(exp=int(time.time()) + 30 * 86400,
+                         email="nguoi-khac@example.com")
+    _gan_tai_khoan(mod, token_cu)
+    khoa_cu = _khoa_cua(mod)
+    dv = _gan_dich_vu_gia(mod, token_moi=token_moi)
+    monkeypatch.setattr(mod, "_kiem_token", lambda _token: asyncio.sleep(
+        0, result={"email": "nguoi-khac@example.com"}))
+
+    kq = chay(mod.lam_moi_jwt(khoa_cu))
+
+    assert not kq["ok"]
+    assert dv.dem_lam_moi == 1
+    assert mod._tim__tai_khoan_obj(khoa_cu).token == token_cu
+
+
 # ── 401: dừng vĩnh viễn, không thử lại mãi ─────────────────────────────────
 
-def test_401_dung_vinh_vien(mod):
+def test_401_dich_vu_khong_chan_ho_so(mod):
     token = _jwt_gia(exp=int(time.time()) + 86400)
     _gan_tai_khoan(mod, token)
     dv = _gan_dich_vu_gia(mod, che_do="loi401")
     khoa = _khoa_cua(mod)
     kq = chay(mod.lam_moi_jwt(khoa))
-    assert kq["ok"] is False and kq["ma"] == "ho_so_dang_xuat", kq
-    assert kq.get("can_nguoi") is True
+    assert kq["ok"] is False and kq["ma"] == "sai_khoa_dich_vu", kq
+    assert not kq.get("can_nguoi")
     assert dv.dem_lam_moi == 1
-    # Lượt sau: KHÔNG gọi lại dịch vụ (dừng vĩnh viễn cho khoá này).
+    # Chờ nghỉ rồi kiểm được tiếp sau khi dịch vụ thay khoá.
     kq2 = chay(mod.lam_moi_jwt(khoa))
-    assert kq2["ma"] == "can_nguoi", kq2
+    assert kq2["ma"] == "dang_nghi_luy_thua", kq2
     assert dv.dem_lam_moi == 1
 
 

@@ -233,6 +233,14 @@ def test_lam_moi_phien_het_han(mod):
     assert kq.tang == "a"
 
 
+def test_lam_moi_phien_khong_dung_org_cache(mod):
+    mod._them_cookie(COOKIE_GIA_HET_HAN)
+    khoa = mod._khoa_tu_cookie(COOKIE_GIA_HET_HAN)
+    mod._tim_acc(khoa).may_khach._org_id = "org-gia-da-cache"
+    kq = chay(mod.lam_moi_phien(khoa))
+    assert not kq.thanh_cong and kq.ma_trang_thai == 401
+
+
 def test_lam_moi_phien_khoa_la(mod):
     kq = chay(mod.lam_moi_phien("cl-khong-co"))
     assert not kq.thanh_cong and kq.ma_loi == "khoa_khong_co"

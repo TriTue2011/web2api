@@ -1,6 +1,6 @@
 """Test RIÊNG cho module grok-web: luồng đăng nhập tự động độc lập trong module.
 
-Module này tự chứa T0-T3, kênh TOTP, khóa serial, hoãn captcha, mã lỗi riêng
+Module này tự chứa T0-T3, khóa serial, hoãn captcha, mã lỗi riêng
 — không import logic của module kia, không dùng logic khôi phục của lõi làm
 logic chính. Trình duyệt là GIẢ, không Internet, không Chrome.
 Chuỗi bí mật trong test đều là chuỗi GIẢ rõ ràng.
@@ -17,7 +17,10 @@ import asyncio
 import importlib.util
 import json
 import sys
+import threading
 import types
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -62,10 +65,45 @@ def chay(coro):
 
 
 @pytest.fixture
-def mod(tmp_path, monkeypatch):
+def may_chu_phien(monkeypatch):
+    """Cùng hợp đồng HTTP /api/auth/session như test NV89, có đếm request."""
+    monkeypatch.setenv("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")
+    da_goi = []
+
+    class XuLyPhien(BaseHTTPRequestHandler):
+        def do_GET(self):
+            cookie = SimpleCookie(self.headers.get("Cookie", ""))
+            sso = cookie.get("sso")
+            hop_le = sso is not None and sso.value == SSO_GIA_OK
+            da_goi.append((self.command, self.path, hop_le))
+            dung_duong = self.path == "/api/auth/session"
+            ma = 200 if dung_duong and hop_le else (401 if dung_duong else 404)
+            body = json.dumps({"session": {"userId": UID_GIA}} if ma == 200 else {}).encode()
+            self.send_response(ma)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), XuLyPhien) as may_chu:
+        luong = threading.Thread(target=may_chu.serve_forever, daemon=True)
+        luong.start()
+        try:
+            yield f"http://127.0.0.1:{may_chu.server_address[1]}", da_goi
+        finally:
+            may_chu.shutdown()
+            luong.join(10)
+
+
+@pytest.fixture
+def mod(tmp_path, monkeypatch, may_chu_phien):
     monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
     m = Module(dict(MANIFEST))
     m.kho = kho.kho_rieng("grok-web")
+    m._goc_https = may_chu_phien[0]
     return m
 
 
@@ -82,11 +120,12 @@ def test_doc_lap_khong_import_module_kia():
     assert "cong_mcp" not in nguon
 
 
-def test_t0_phien_con_song(mod):
+def test_t0_phien_con_song(mod, may_chu_phien):
     mod._tai_khoan = [{"sso": SSO_GIA_OK, "x-userid": UID_GIA}]
     khoa = mod._khoa_tu_jar({"sso": SSO_GIA_OK, "x-userid": UID_GIA})
     kq = chay(mod.khoi_phuc_tu_dong(khoa, EMAIL_GIA))
     assert kq.thanh_cong and kq.tang == "T0"
+    assert may_chu_phien[1] == [("GET", "/api/auth/session", True)]
 
 
 def test_t2_dang_nhap_lai_bang_mat_khau_da_luu(mod):
@@ -116,13 +155,13 @@ def test_thieu_mat_khau_che_do_truc_tiep(mod):
     assert not kq.thanh_cong and kq.ma_loi == "thieu_mat_khau"
 
 
-def test_2fa_co_totp_tu_dien_ma(mod):
+def test_2fa_co_totp_van_dung_o_can_nguoi(mod):
     mod._luu_mat_khau("tk-gia-5", EMAIL_GIA, BiMatTam(MAT_KHAU_GIA))
     assert mod.luu_totp("tk-gia-5", EMAIL_GIA, TOTP_SECRET_GIA) is True
     td = _trinh_duyet(["2fa"], {"sso": SSO_GIA_OK, "x-userid": UID_GIA})
     kq = chay(mod.khoi_phuc_tu_dong("tk-gia-5", EMAIL_GIA, trinh_duyet=td))
-    assert kq.thanh_cong
-    assert ("dien", "ma_xac_minh") in td.hanh_dong
+    assert not kq.thanh_cong and kq.can_nguoi
+    assert not any(h[0] == "dien" for h in td.hanh_dong)
 
 
 def test_2fa_khong_totp_dung_o_can_nguoi(mod):

@@ -52,7 +52,6 @@ import time
 from typing import Any, Callable
 
 from app import khoi_phuc_phien as kp
-from app import kho_tai_khoan
 from app import nhat_ky
 
 log = logging.getLogger("web2api.tu_lam_moi")
@@ -116,33 +115,22 @@ def gian_cach_tai_khoan_giay() -> float:
 # NV92 sẽ điền bộ điều khiển THẬT qua `dang_ky_trinh_duyet`. Chưa có thì tầng
 # (b) nhận trinh_duyet=None và module tự quyết (thường → can_nguoi).
 
-_ham_tao_trinh_duyet: dict[str, Callable[[], Any]] = {}
+_tao_trinh_duyet = None
 
 
-def dang_ky_trinh_duyet(module_id: str, ham_tao: Callable[[], Any]) -> None:
-    """Đăng ký hàm tạo bộ điều khiển trình duyệt cho một module (NV92 điền)."""
-    if not isinstance(module_id, str) or not module_id:
-        raise ValueError("module_id phải là chuỗi khác rỗng")
-    if not callable(ham_tao):
-        raise ValueError("ham_tao phải gọi được")
-    _ham_tao_trinh_duyet[module_id] = ham_tao
+def dang_ky_trinh_duyet(ham_tao) -> None:
+    """Đăng ký factory theo khả năng từ sổ module đang chạy."""
+    global _tao_trinh_duyet
+    _tao_trinh_duyet = ham_tao
 
 
-async def _lay_trinh_duyet(module_id: str):
-    ham_tao = _ham_tao_trinh_duyet.get(module_id)
-    if ham_tao is None:
+def tao_trinh_duyet_khoi_phuc(module, ho_so: str, dang_chay: dict | None):
+    """Chỉ cấp hồ sơ đã gắn và miền cookie module đang chạy công bố."""
+    mien = kp._mien_cookie_module(module)
+    if not mien or not any(m is module for m in (dang_chay or {}).values()):
         return None
-    try:
-        ket_qua = ham_tao()
-        if asyncio.iscoroutine(ket_qua):
-            ket_qua = await ket_qua
-        return ket_qua
-    except Exception as e:
-        # Không lấy được trình duyệt thì coi như không có (fail-closed):
-        # module sẽ trả can_nguoi thay vì vỡ.
-        log.warning("tu-lam-moi: không tạo được trình duyệt cho %s: %s",
-                    module_id, type(e).__name__)
-        return None
+    td = kp.lay_trinh_duyet_that(ho_so, dang_chay)
+    return kp._TrinhDuyetTheoMien(td, mien) if td is not None else None
 
 
 # ── Single-flight: một lượt khôi phục cho mỗi (module, tài khoản) ─────────────
@@ -172,7 +160,8 @@ def _co_kha_nang_khoi_phuc(module: Any) -> bool:
         callable(getattr(module, "dang_nhap_tu_dong", None))
 
 
-def bao_loi_phien(module: Any, khoa: Any, ma_loi: str = "") -> "asyncio.Task | None":
+def bao_loi_phien(module: Any, khoa: Any, ma_loi: str = "", *,
+                  _dinh_ky: bool = False) -> "asyncio.Task | None":
     """Module gọi khi đường chat gặp lỗi phiên (nhận ra bằng cấu trúc).
 
     Fire-and-forget: kích hoạt MỘT lượt khôi phục nền cho đúng tài khoản đó
@@ -194,13 +183,16 @@ def bao_loi_phien(module: Any, khoa: Any, ma_loi: str = "") -> "asyncio.Task | N
         return None
     if not _co_kha_nang_khoi_phuc(module):
         return None
+    if kp.ly_do_dung(module_id, khoa):
+        return None
     key = (module_id, khoa)
     with _khoa_luong:
         task = _dang_chay.get(key)
         if task is not None and not task.done():
             return task  # đang chạy: trả tác vụ hiện có, không kích hoạt thêm
         bay_gio = _bay_gio()
-        if bay_gio - _lan_kich_cuoi.get(key, 0.0) < nghi_giay():
+        if not _dinh_ky and key in _lan_kich_cuoi \
+                and bay_gio - _lan_kich_cuoi[key] < nghi_giay():
             return None  # đang nghỉ giữa các lượt
         _lan_kich_cuoi[key] = bay_gio
         try:
@@ -208,14 +200,15 @@ def bao_loi_phien(module: Any, khoa: Any, ma_loi: str = "") -> "asyncio.Task | N
         except RuntimeError:
             log.warning("tu-lam-moi: gọi ngoài vòng lặp sự kiện — bỏ qua")
             return None
-        task = loop.create_task(_chay_khoi_phuc(module, module_id, khoa, ma_loi))
+        task = loop.create_task(_chay_khoi_phuc(
+            module, module_id, khoa, ma_loi, dinh_ky=_dinh_ky))
         _dang_chay[key] = task
         log.info("tu-lam-moi: kích hoạt tự khôi phục %s/%s", module_id, khoa)
         return task
 
 
 async def _chay_khoi_phuc(module: Any, module_id: str, khoa: str, ma_loi: str,
-                        dang_chay: dict | None = None) -> None:
+                        dang_chay: dict | None = None, *, dinh_ky: bool = False) -> None:
     """Lượt khôi phục nền: chạy các tầng (a)→(d), cập nhật trạng thái.
 
     `dang_chay` được truyền tiếp cho `khoi_phuc` để tầng (b) tự lấy bộ điều
@@ -224,50 +217,29 @@ async def _chay_khoi_phuc(module: Any, module_id: str, khoa: str, ma_loi: str,
     if dang_chay is None:
         dang_chay = _dang_chay_hien_tai()
     try:
-        trinh_duyet = await _lay_trinh_duyet(module_id)
         tai_khoan = kp.TaiKhoanCanKhoiPhuc(khoa=khoa)
-        kq = await kp.khoi_phuc(module, tai_khoan, trinh_duyet=trinh_duyet,
-                                dang_chay=dang_chay)
-        if kq.thanh_cong and kq.khoa_moi:
+        kq = await kp.khoi_phuc(module, tai_khoan, dang_chay=dang_chay,
+                                tao_trinh_duyet=_tao_trinh_duyet, dinh_ky=dinh_ky)
+        if kq.thanh_cong and kq.tang == kp.TANG_C:
             # Tầng (c): tài khoản cũ vừa bị đánh dấu hỏng và đã chuyển sang khoá
             # kế — KHÔNG bỏ dấu hỏng, kẻo lần chọn sau lại quay về khoá hỏng.
             log.info("tu-lam-moi: %s/%s chuyển sang khoá kế ở tầng %s",
                      module_id, khoa, kq.tang)
         elif kq.thanh_cong:
-            _danh_dau_khoe(module, khoa)
+            _danh_dau_khoe(module, kq.khoa_moi or khoa)
             log.info("tu-lam-moi: %s/%s tự khôi phục xong ở tầng %s",
                      module_id, khoa, kq.tang)
         elif kq.can_nguoi:
-            # NV144: trước khi báo «cần người», thử tự đăng nhập lại bằng tài
-            # khoản đã lưu (công tắc mặc định BẬT, giãn cách theo
-            # WEB2API_DANG_NHAP_GIAN_CACH_GIAY, dừng khi hỏng 2 liên tiếp).
-            # Chỉ GỌI hợp đồng dang_nhap của module, không sửa module.
-            try:
-                email_phien = kho_tai_khoan.email_cua_phien(module, khoa)
-                if email_phien:
-                    # NV309-a: truyền dang_chay để lõi cấp controller trước khi
-                    # gọi (không có → module nhận None → can_nguoi, SAI S1).
-                    kq_dl = await kho_tai_khoan.thu_dang_nhap_lai(
-                        module=module, module_id=module_id, dinh_danh=email_phien,
-                        dang_chay=dang_chay)
-                    if kq_dl.get("thu") and kq_dl.get("thanh_cong"):
-                        _danh_dau_khoe(module, khoa)
-                        log.info("tu-lam-moi: %s/%s tự đăng nhập lại bằng tài "
-                                 "khoản đã lưu xong", module_id, khoa)
-                        return
-            except Exception as e:
-                log.warning("tu-lam-moi: tự đăng nhập lại lỗi: %s",
-                            type(e).__name__)
-            # 2.3: hỏng tới tầng (d) → nhật ký quản trị + trạng thái «cần
-            # người» (trạng thái do khoi_phuc ghi rồi); KHÔNG tự thử lại mãi
-            # (lượt sau bị chặn bởi chốt dừng / thời gian nghỉ).
             nhat_ky.ghi(
                 "quan_tri", "canh_bao",
                 f"Tài khoản {khoa} ({module_id}) tự khôi phục không được, "
                 f"cần người xử lý (tầng {kq.tang}, mã {kq.ma_loi}).",
-                module=module_id,
+                module=module_id, luot_id=kq.luot_id, tang=kq.tang,
+                ket_qua="can_nguoi", ma_loi=kq.ma_loi,
+                ma_trang_thai=kq.ma_trang_thai,
+                nguon_loi=kq.nguon_loi, nguyen_nhan=kq.nguyen_nhan,
             )
-            log.warning("tu-lam-moi: %s/%s can_nguoi sau tự khôi phục", module_id, khoa)
+            log.warning("tu-lam-moi: module %s can_nguoi sau tự khôi phục", module_id)
         else:
             log.info("tu-lam-moi: %s/%s tự khôi phục chưa được (tầng %s, mã %s)",
                      module_id, khoa, kq.tang, kq.ma_loi)
@@ -419,19 +391,11 @@ class VongTuLamMoi:
         lam_moi = getattr(self._module, "lam_moi_phien", None)
         if not callable(lam_moi):
             return False
-        kq = await kp._goi_an_toan(lam_moi, "a", khoa)
+        task = bao_loi_phien(self._module, khoa, _dinh_ky=True)
+        if task is None:
+            return False
         _dat_lan_kiem(self._module_id, khoa, bay_gio)
-        if kq.thanh_cong:
-            _danh_dau_khoe(self._module, khoa)
-        elif kq.can_nguoi:
-            kp.dat_can_nguoi(self._module_id, khoa, "lam_moi_dinh_ky",
-                             "Vòng làm mới định kỳ gặp màn hình cần người xử lý.")
-            nhat_ky.ghi(
-                "quan_tri", "canh_bao",
-                f"Tài khoản {khoa} ({self._module_id}) cần người xử lý "
-                f"(vòng làm mới định kỳ, mã {kq.ma_loi}).",
-                module=self._module_id,
-            )
+        await asyncio.shield(task)
         return True
 
 

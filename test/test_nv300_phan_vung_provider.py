@@ -215,7 +215,7 @@ def test_hai_vong_nen_doc_lap_loi_va_dung_mot_ben_khong_anh_huong(_sach):
         await asyncio.sleep(0.01)
         assert v_gem.da_dung and not v_grok.da_dung
         # «Cần người» của Gemini không chặn lượt làm mới của Grok.
-        kp.dat_can_nguoi(GEMINI, khoa, "x", "hd")
+        kp.dat_can_nguoi(GEMINI, khoa)
         assert not kp.lay_trang_thai(GROK, khoa).get("can_nguoi")
         v_grok.dung()
 

@@ -24,9 +24,9 @@ import time
 
 from app import khoa_dang_nhap_serial as khoa_serial
 from app import model_bo_sung
-from app import tu_lam_moi
+from app import danh_tinh, tu_lam_moi
 from app.kho import che
-from app.khoi_phuc_phien import KetQuaKhoiPhuc, TaiKhoanCanKhoiPhuc
+from app.khoi_phuc_phien import KetQuaKhoiPhuc, TaiKhoanCanKhoiPhuc, ket_qua_dung_tham_do
 from app.lam_moi_model import LoiLamMoiModel
 from app.loi_openai import loai_theo_ma, nhac_lai, than_loi
 from app.tai_khoan_hang_loat import BiMatTam, BiMatTotp, DongDaTach, KetQuaDangNhap
@@ -67,6 +67,10 @@ from .converter import (
 )
 
 log = logging.getLogger("web2api.module.gemini-web")
+
+
+class _LoiTrinhDuyetTruocSubmit(KetQuaDangNhap):
+    nguon_loi = "dich_vu_phu"
 
 
 def _tach_psid(chuoi: str) -> tuple[str | None, str | None]:
@@ -223,6 +227,10 @@ class Module:
                 if self._khoa_tu_token(tk.psid) == khoa:
                     return tk
         return None
+
+    def danh_tinh_id_cua(self, khoa: str) -> str | None:
+        tk = self._tim_tai_khoan(khoa)
+        return danh_tinh.id_cua_tai_khoan(self.manifest["id"], tk.email, tk.ho_so) if tk else None
 
     def _them_chuoi_cookie(self, chuoi: str) -> _TaiKhoan:
         """Tách psid/psidts khỏi chuỗi, thêm vào danh sách nếu chưa có.
@@ -449,8 +457,8 @@ class Module:
                     kq0 = await self.lam_moi_phien(khoa)
                 except Exception:
                     kq0 = None
-                if kq0 is not None and getattr(kq0, "thanh_cong", False):
-                    return KetQuaKhoiPhuc(True, tang="T0")
+                if kq0 is not None and (dung := ket_qua_dung_tham_do(kq0, "T0")) is not None:
+                    return dung
             # T1
             if nghi_t1_giay and nghi_t1_giay > 0:
                 await asyncio.sleep(float(nghi_t1_giay))
@@ -459,8 +467,8 @@ class Module:
                         kq1 = await self.lam_moi_phien(khoa)
                     except Exception:
                         kq1 = None
-                    if kq1 is not None and getattr(kq1, "thanh_cong", False):
-                        return KetQuaKhoiPhuc(True, tang="T1")
+                    if kq1 is not None and (dung := ket_qua_dung_tham_do(kq1, "T1")) is not None:
+                        return dung
             # T2, trong khóa serial riêng của module này
             async with self._lay_khoa_tu_dong():
                 bay_gio = time.time()
@@ -481,7 +489,8 @@ class Module:
                 self._trinh_duyet_da_dung = td
                 if cach == "google":
                     if td is None:
-                        return KetQuaKhoiPhuc(False, tang="T2", ma_loi="trinh_duyet_none")
+                        return KetQuaKhoiPhuc(False, tang="T2", ma_loi="trinh_duyet_none",
+                                              nguon_loi="dich_vu_phu")
                     kq2 = await self.tai_dung_ho_so(
                         ho_so_google or "", td,
                         chu_giu=khoa_serial.dinh_danh_chu(
@@ -498,6 +507,7 @@ class Module:
                         self._captcha_den_khoa = khoa
                     return KetQuaKhoiPhuc(False, tang="T2", ma_loi=ma,
                                           ma_trang_thai=kq2.ma_trang_thai,
+                                          nguon_loi=getattr(kq2, "nguon_loi", "khong_xac_dinh"),
                                           can_nguoi=(ma in ("can_nguoi", "thu_thach_truoc_khi_dien")))
                 # T3
                 if khoa:
@@ -505,8 +515,8 @@ class Module:
                         kq3 = await self.lam_moi_phien(khoa)
                     except Exception:
                         kq3 = None
-                    if kq3 is not None and getattr(kq3, "thanh_cong", False):
-                        return KetQuaKhoiPhuc(True, tang="T3")
+                    if kq3 is not None and (dung := ket_qua_dung_tham_do(kq3, "T3")) is not None:
+                        return dung
                 # T2 đã tự xác minh phiên trong lúc đăng nhập, nên vẫn tính thành công.
                 return KetQuaKhoiPhuc(True, tang="T2")
         finally:
@@ -542,31 +552,36 @@ class Module:
     _URL_DANG_NHAP = ("https://accounts.google.com/signin/v2/identifier"
                       "?flowName=GlifWebSignIn&flowEntry=ServiceLogin")
 
-    async def _kiem_chuoi_cookie(self, chuoi: str) -> tuple[bool, int | None]:
-        """Kiểm chuỗi cookie qua client.init(); hỏng → (False, mã trạng thái)."""
-        psid, psidts = _tach_psid(chuoi)
-        if not psid:
-            return False, None
+    @staticmethod
+    def _loi_kiem_phien(e: LoiGeminiWeb) -> KetQuaDangNhap:
+        if isinstance(e, LoiXacThuc):
+            ma_loi = "phien_khong_dung_duoc"
+        elif e.nguon == "parser":
+            ma_loi = "sai_khuon"
+        elif e.nguon == "mang":
+            ma_loi = "loi_mang"
+        else:
+            ma_loi = "loi_may_chu"
+        return KetQuaDangNhap(False, ma_loi=ma_loi, ma_trang_thai=e.http)
+
+    async def _kiem_cookie(self, psid: str, psidts: str | None) -> KetQuaDangNhap | None:
         try:
             await self._tao_client(psid, psidts).init()
-        except LoiXacThuc:
-            return False, 401
         except LoiGeminiWeb as e:
-            return False, e.ma
+            return self._loi_kiem_phien(e)
         except Exception:
-            return False, None
-        return True, None
+            return KetQuaDangNhap(False, ma_loi="loi_mang")
+        return None
 
     # NV309-gemini: tập tín hiệu thử thách phải dừng TRƯỚC khi điền ở
     # đường email (gồm cả thử thách truy cập + xác minh thiết bị — kiểm
     # thành viên tập hợp theo tên chính xác nên 'xac_minh_thiet_bi'
     # không khớp 'xac_minh', và 'thu_thach_truy_cap' vốn không có trong
     # điều kiện cũ nên lọt qua bước điền rồi mới hỏng ở
-    # khong_lay_duoc_phien). KHÔNG gồm '2fa': 2fa giữ kênh TOTP riêng
-    # (không TOTP → thu_thach_truoc_khi_dien; có TOTP → _xu_ly_2fa).
+    # khong_lay_duoc_phien). 2FA cũng phải dừng để người xử lý.
     _TIN_HIEU_THU_THACH_TRUOC_KHI_DIEN = {
         "captcha", "xac_minh", "xac_minh_thiet_bi",
-        "cloudflare", "thu_thach_truy_cap"}
+        "cloudflare", "thu_thach_truy_cap", "2fa"}
 
     async def _dang_nhap_bang_trinh_duyet(self, email: str, mat_khau: BiMatTam,
                                           trinh_duyet, totp=None) -> KetQuaDangNhap:
@@ -580,45 +595,36 @@ class Module:
         # Mã lỗi RIÊNG của module này (không chìm thành can_nguoi):
         # trinh_duyet_none (chưa nối controller), het_gio (hết thời gian),
         # thu_thach_truoc_khi_dien (trang đã có thử thách trước khi điền).
-        # 2FA chỉ là thu_thach khi KHÔNG có TOTP; có TOTP thì đi kênh TOTP
-        # của module này (xem _xu_ly_2fa), không dừng ở can_nguoi.
+        # 2FA luôn cần người xử lý; không tự gửi mã TOTP.
         if trinh_duyet is None:
-            return KetQuaDangNhap(False, ma_loi="trinh_duyet_none")
+            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="trinh_duyet_none")
         try:
             await trinh_duyet.mo_trang(self._URL_DANG_NHAP)
             tin_hieu = await trinh_duyet.tin_hieu(self.quy_tac_tin_hieu())
-        except (TimeoutError, asyncio.TimeoutError):
-            return KetQuaDangNhap(False, ma_loi="het_gio")
+        except TimeoutError:
+            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="het_gio")
         except Exception:
-            return KetQuaDangNhap(False, ma_loi="loi_module")
+            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="loi_module")
         if tin_hieu & self._TIN_HIEU_THU_THACH_TRUOC_KHI_DIEN:
             # CAPTCHA/xác minh thiết bị: dừng, KHÔNG cố vượt.
             return KetQuaDangNhap(False, ma_loi="thu_thach_truoc_khi_dien")
-        totp_dung = totp
-        if "2fa" in tin_hieu:
-            if totp_dung is None:
-                totp_dung = self.totp_da_luu(email)
-            if totp_dung is None:
-                return KetQuaDangNhap(False, ma_loi="thu_thach_truoc_khi_dien")
         mat_khau_tho = mat_khau.lay()
         try:
             await trinh_duyet.dien("email", email)
             await trinh_duyet.dien("mat_khau", mat_khau_tho)
+        except TimeoutError:
+            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="het_gio")
+        except Exception:
+            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="loi_module")
+        else:
             await trinh_duyet.bam("dang_nhap")
         finally:
             mat_khau_tho = None  # noqa: F841
-        # Sau mật khẩu, nếu trang hiện 2FA: kênh TOTP của module này.
+        # Sau mật khẩu, 2FA vẫn là thao tác của người.
         try:
             tin_hieu_sau = await trinh_duyet.tin_hieu(self.quy_tac_tin_hieu())
         except Exception:
             tin_hieu_sau = set()
-        if "2fa" in tin_hieu_sau:
-            if totp_dung is None:
-                totp_dung = self.totp_da_luu(email)
-            ma_2fa = await self._xu_ly_2fa(trinh_duyet, totp_dung)
-            totp_dung = None
-            if ma_2fa:
-                return KetQuaDangNhap(False, ma_loi=ma_2fa)
         if tin_hieu_sau & self._TIN_HIEU_THU_THACH_TRUOC_KHI_DIEN:
             return KetQuaDangNhap(False, ma_loi="thu_thach_truoc_khi_dien")
         try:
@@ -633,16 +639,8 @@ class Module:
         chuoi = f"__Secure-1PSID={psid}"
         if psidts:
             chuoi += f"; __Secure-1PSIDTS={psidts}"
-        try:
-            await self._tao_client(psid, psidts).init()
-        except LoiXacThuc:
-            return KetQuaDangNhap(False, ma_loi="phien_khong_dung_duoc",
-                                  ma_trang_thai=401)
-        except LoiGeminiWeb as e:
-            return KetQuaDangNhap(False, ma_loi="loi_may_chu",
-                                  ma_trang_thai=e.ma)
-        except Exception:
-            return KetQuaDangNhap(False, ma_loi="loi_mang")
+        if (loi := await self._kiem_cookie(psid, psidts)) is not None:
+            return loi
         self._them_chuoi_cookie(chuoi)
         khoa_moi = self._khoa_tu_token(psid)
         self._luu_mat_khau(khoa_moi, email, mat_khau)
@@ -652,7 +650,7 @@ class Module:
                                       totp=None, chu_giu=""):
         """Đường email Gemini dùng chung serial/hold với tái dùng hồ sơ Google."""
         if trinh_duyet is None:
-            return KetQuaDangNhap(False, ma_loi="trinh_duyet_none")
+            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="trinh_duyet_none")
         try:
             async with khoa_serial.phien_dang_nhap(chu_giu):
                 kq = await self._dang_nhap_bang_trinh_duyet(
@@ -689,12 +687,11 @@ class Module:
                         getattr(tai_khoan, "ho_so_google", "") or ""))
             if loai == "cookie":
                 chuoi = tai_khoan.cookie.lay() if tai_khoan.cookie else ""
-                if not chuoi:
+                psid, psidts = _tach_psid(chuoi)
+                if not psid:
                     return KetQuaDangNhap(False, ma_loi="thieu_cookie")
-                ok, ma = await self._kiem_chuoi_cookie(chuoi)
-                if not ok:
-                    return KetQuaDangNhap(False, ma_loi="phien_khong_dung_duoc",
-                                          ma_trang_thai=ma or 401)
+                if (loi := await self._kiem_cookie(psid, psidts)) is not None:
+                    return loi
                 self._them_chuoi_cookie(chuoi)
                 return KetQuaDangNhap(True, cookie=chuoi)
             if loai == "mat_khau":
@@ -750,21 +747,18 @@ class Module:
     async def _kiem_va_kham_pha(self, psid: str, psidts: str | None):
         """Kiểm phiên + khám phá model theo tài khoản.
 
-        Trả (ok, models, ma_loi): ok=False → ma_loi rõ (phien_khong_dung_duoc
-        / loi_may_chu / loi_mang). Không bóc được danh sách mà phiên còn sống
+        Trả (models, lỗi). Không bóc được danh sách mà phiên còn sống
         → dùng bảng mặc định (không đoán gói).
         """
         try:
             models = await self._tao_client(psid, psidts).lay_model_kha_dung()
-        except LoiXacThuc:
-            return False, [], "phien_khong_dung_duoc"
-        except LoiGeminiWeb:
-            return False, [], "loi_may_chu"
+        except LoiGeminiWeb as e:
+            return [], self._loi_kiem_phien(e)
         except Exception:
-            return False, [], "loi_mang"
+            return [], KetQuaDangNhap(False, ma_loi="loi_mang")
         if not models:
             models = list(MO_HINH_HO_TRO)
-        return True, models, ""
+        return models, None
 
     async def tai_dung_ho_so(self, ho_so, trinh_duyet,
                              chu_giu="") -> KetQuaDangNhap:
@@ -810,17 +804,21 @@ class Module:
             await trinh_duyet.mo_trang(self._URL_TAI_DUNG)
             tin_hieu = set(await trinh_duyet.tin_hieu(self.quy_tac_tin_hieu()) or set())
         except Exception:
-            return KetQuaDangNhap(False, ma_loi="loi_module")
+            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="loi_module")
         if tin_hieu & self._TIN_HIEU_CAN_NGUOI:
             # CAPTCHA/Cloudflare/2FA/xác minh thiết bị: dừng, KHÔNG cố vượt.
             # NV309-c: chỉ tín hiệu captcha mới đặt hold toàn cục.
             if tin_hieu & self._TIN_HIEU_CAPTCHA:
                 khoa_serial.dat_giu_captcha(chu_giu)
             return KetQuaDangNhap(False, ma_loi="can_nguoi")
+        da_co_phien = "da_dang_nhap" in tin_hieu
         try:
-            if "da_dang_nhap" not in tin_hieu:
+            if not da_co_phien:
                 # Bước «bấm Google»: chọn tài khoản Google đã đăng nhập trong hồ sơ.
-                await trinh_duyet.bam(self._BO_CHON_DANG_NHAP)
+                try:
+                    await trinh_duyet.bam(self._BO_CHON_DANG_NHAP)
+                except Exception:
+                    return _LoiTrinhDuyetTruocSubmit(False, ma_loi="loi_module")
                 await trinh_duyet.bam(self._BO_CHON_GOOGLE)
                 # Bước «chờ phiên»: SSO chuyển về trang đã đăng nhập.
                 da_vao = False
@@ -840,6 +838,8 @@ class Module:
             try:
                 cookie = await trinh_duyet.doc_cookie("gemini.google.com")
             except Exception:
+                if da_co_phien:
+                    return _LoiTrinhDuyetTruocSubmit(False, ma_loi="khong_lay_duoc_phien")
                 cookie = {}
             psid = cookie.get("__Secure-1PSID") if isinstance(cookie, dict) else None
             psidts = cookie.get("__Secure-1PSIDTS") if isinstance(cookie, dict) else None
@@ -847,11 +847,9 @@ class Module:
             return KetQuaDangNhap(False, ma_loi="loi_module")
         if not psid:
             return KetQuaDangNhap(False, ma_loi="khong_lay_duoc_phien")
-        ok, models, ma_loi = await self._kiem_va_kham_pha(psid, psidts)
-        if not ok:
-            return KetQuaDangNhap(False, ma_loi=ma_loi,
-                                  ma_trang_thai=401
-                                  if ma_loi == "phien_khong_dung_duoc" else None)
+        models, loi = await self._kiem_va_kham_pha(psid, psidts)
+        if loi is not None:
+            return loi
         chuoi = "__Secure-1PSID=" + psid
         if psidts:
             chuoi += "; __Secure-1PSIDTS=" + psidts
@@ -990,14 +988,15 @@ class Module:
             return KetQuaKhoiPhuc(False, tang="a", ma_loi="khoa_khong_co")
         try:
             await self._tao_client(tk.psid, tk.psidts).init()
-        except LoiXacThuc:
+        except LoiXacThuc as e:
             return KetQuaKhoiPhuc(False, tang="a", ma_loi="het_han",
-                                  ma_trang_thai=401)
+                                  ma_trang_thai=e.http, nguon_loi=e.nguon,
+                                  nguyen_nhan=e.nguyen_nhan)
         except LoiGeminiWeb as e:
-            return KetQuaKhoiPhuc(False, tang="a", ma_loi="loi_may_chu",
-                                  ma_trang_thai=e.ma)
+            return KetQuaKhoiPhuc(False, tang="a", ma_trang_thai=e.http,
+                                  nguon_loi=e.nguon, nguyen_nhan=e.nguyen_nhan)
         except Exception:
-            return KetQuaKhoiPhuc(False, tang="a", ma_loi="loi_mang")
+            return KetQuaKhoiPhuc(False, tang="a", ma_loi="loi_mang", nguon_loi="mang")
         return KetQuaKhoiPhuc(True, tang="a")
 
     async def dang_nhap_tu_dong(self, tai_khoan: TaiKhoanCanKhoiPhuc,
@@ -1021,6 +1020,7 @@ class Module:
                 return KetQuaKhoiPhuc(True, tang="b")
             return KetQuaKhoiPhuc(False, tang="b", ma_loi=kq.ma_loi or "loi_module",
                                   ma_trang_thai=kq.ma_trang_thai,
+                                  nguon_loi=getattr(kq, "nguon_loi", "khong_xac_dinh"),
                                   can_nguoi=(kq.ma_loi in ("can_nguoi", "thu_thach_truoc_khi_dien")))
         finally:
             if tai_khoan.mat_khau is not None:
@@ -1108,7 +1108,9 @@ class Module:
             models = await tk.client.lay_model_kha_dung()
         except LoiXacThuc:
             raise
-        except LoiGeminiWeb:
+        except LoiGeminiWeb as e:
+            if e.nguyen_nhan == "truy_cap_bi_tu_choi":
+                raise
             models = []
         except Exception:
             models = []
@@ -1506,6 +1508,7 @@ class Module:
             return
         co_thanh_cong = False
         co_xac_thuc = False
+        tat_ca_sai_khuon = True
         for i, tk in enumerate(ds):
             try:
                 if tk.client is None:
@@ -1516,16 +1519,25 @@ class Module:
                     if not tk.goi or tk.goi == "khong_ro":
                         tk.goi = self._suy_goi(tk.model)
                     co_thanh_cong = True
+                else:
+                    log.info("gemini-web: model kiểm được 0 mục (sai_cau_truc)")
             except LoiXacThuc:
                 co_xac_thuc = True
                 self._danh_dau_loi(tk, "khoa_hong", i)
+            except LoiGeminiWeb as e:
+                tat_ca_sai_khuon &= e.nguon == "parser"
+                log.warning("gemini-web: model http=%s nguon=%s nguyen_nhan=%s",
+                            e.http, e.nguon, e.nguyen_nhan)
             except Exception as e:
+                tat_ca_sai_khuon = False
                 log.warning("gemini-web: không lấy được model cho %s: %s",
                             tk.ten_che(), type(e).__name__)
         if co_thanh_cong:
             self._luu_ban_ghi_tai_khoan()
+        elif co_xac_thuc:
+            raise LoiLamMoiModel("xac_thuc")
         else:
-            raise LoiLamMoiModel("xac_thuc" if co_xac_thuc else "loi_nguon")
+            raise LoiLamMoiModel("sai_khuon" if tat_ca_sai_khuon else "loi_nguon")
 
     def _muc_model(self, ma: str, ds_khoa: list[str], ds_goi: list[str], nhan_ghi_de: str | None = None) -> dict:
         """Một mục /v1/models: id ổn định + nhãn tách riêng + gói/tài khoản."""
@@ -1579,14 +1591,12 @@ class Module:
             bat_dau = time.monotonic()
             try:
                 await self._init_tai_khoan(tk)
-            except LoiXacThuc as e:
-                self._danh_dau_loi(tk, "khoa_hong", i - 1)
-                muc.append({"khoa": tk.ten_che(), "ok": False, "thu_tu": i,
-                            "do_tre_ms": int((time.monotonic() - bat_dau) * 1000),
-                            "so_model": 0, "loi": str(e), "dang_nghi_den": None})
             except LoiGeminiWeb as e:
+                if isinstance(e, LoiXacThuc):
+                    self._danh_dau_loi(tk, "khoa_hong", i - 1)
                 muc.append({"khoa": tk.ten_che(), "ok": False, "thu_tu": i,
                             "do_tre_ms": int((time.monotonic() - bat_dau) * 1000),
+                            "ma_trang_thai": e.http, "nguon_loi": e.nguon, "nguyen_nhan": e.nguyen_nhan,
                             "so_model": 0, "loi": str(e), "dang_nghi_den": None})
             except Exception as e:
                 muc.append({"khoa": tk.ten_che(), "ok": False, "thu_tu": i,

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import nhat_ky
+from app import ham_khoa, nhat_ky
 from app.main import app
 
 KHOA_QT = "khoa-quan-tri-test-0123456789abcdef"
@@ -61,6 +61,11 @@ def _doc_tat_ca_cu_den_moi() -> list[dict]:
     return recs
 
 
+def _ban_ghi_muc_tieu(recs, noi_dung):
+    return [r for r in recs if r.get("kenh") == "he_thong" and r.get("muc") == "thong_tin"
+            and r.get("tom_tat") in noi_dung]
+
+
 def _ghi_tep_truc_tiep(p: Path, recs: list[dict]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
@@ -70,21 +75,30 @@ def _ghi_tep_truc_tiep(p: Path, recs: list[dict]) -> None:
 
 # ───────────── chuỗi cơ bản ─────────────
 
-def test_chuoi_lien_tuc_qua_nhieu_lan_ghi(nhat_ky_sach):
-    for i in range(10):
-        nhat_ky.ghi("he_thong", "thong_tin", f"bản ghi {i}")
+def test_chuoi_lien_tuc_qua_nhieu_lan_ghi(nhat_ky_sach, monkeypatch):
+    monkeypatch.delenv("WEB2API_KHOA_CHINH", raising=False)
+    monkeypatch.delenv("WEB2API_KHOA_CHINH_TEP", raising=False)
+    monkeypatch.delenv("WEB2API_BAT_BUOC_MA_HOA", raising=False)
+    monkeypatch.setattr(ham_khoa, "_DA_CANH_BAO_KHONG_KHOA", False)
+    noi_dung = [f"bản ghi {i}" for i in range(10)]
+    for i, tom_tat in enumerate(noi_dung):
+        if i == 5:
+            ham_khoa.lay_khoa_chinh()  # xen cảnh báo hợp lệ vào cùng kênh
+        nhat_ky.ghi("he_thong", "thong_tin", tom_tat)
     recs = _doc_tat_ca_cu_den_moi()
-    assert len(recs) == 10
+    muc_tieu = _ban_ghi_muc_tieu(recs, noi_dung)
+    assert [r["tom_tat"] for r in muc_tieu] == noi_dung
     assert recs[0]["truoc"] == "GOC"
     for truoc_rec, sau_rec in zip(recs, recs[1:]):
         assert sau_rec["truoc"] == truoc_rec["bam"]
     kq = nhat_ky.kiem_tra_chuoi()
     assert kq["ok"] is True
-    assert kq["so_ban_ghi"] == 10
+    assert kq["so_ban_ghi"] == len(recs)
     assert kq["so_ban_ghi_cu"] == 0
     assert kq["loi"] == []
     assert kq["neo_dau"] == "GOC"
     assert kq["dau_cuoi"] == recs[-1]["bam"]
+    assert nhat_ky.doc("he_thong", muc="canh_bao", q="Chưa cấu hình khoá chính")
 
 
 def test_chuoi_xuyen_xoay_vong(nhat_ky_sach, monkeypatch):
@@ -103,16 +117,72 @@ def test_chuoi_xuyen_xoay_vong(nhat_ky_sach, monkeypatch):
         assert sau_rec["truoc"] == truoc_rec["bam"]
 
 
+def test_du_lieu_gia_cu_lien_tuc_qua_tep_xoay_vong(nhat_ky_sach):
+    """Các dòng ngày cũ nhưng nối đúng qua tệp lưu trữ không được báo đứt."""
+    recs = []
+    truoc = "GOC"
+    for i in range(6):
+        dong = {"luc": f"2026-11-{2 + i // 3:02d}T00:00:{i:02d}.000000Z",
+                "kenh": "he_thong", "muc": "thong_tin", "tom_tat": f"dữ liệu giả {i}",
+                "ms": None, "them": {}, "truoc": truoc}
+        dong["bam"] = nhat_ky._bam_ban_ghi(truoc, dong)
+        truoc = dong["bam"]
+        recs.append(dong)
+
+    _ghi_tep_truc_tiep(nhat_ky.thu_muc_nhat_ky() / "nhat_ky.1.jsonl", recs[:4])
+    _ghi_tep_truc_tiep(nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl", recs[4:])
+
+    kq = nhat_ky.kiem_tra_chuoi()
+    assert kq["ok"] is True
+    assert kq["loi"] == []
+    assert kq["so_ban_ghi"] == len(recs)
+
+
+def test_vi_tri_toan_chuoi_khac_dong_trong_tep(nhat_ky_sach, kiem_nen_dong_bo):
+    """Bốn lần nối lại GOC: đối chiếu nhầm vi_tri thành dòng sẽ thấy liên kết đúng."""
+    recs = []
+    truoc = "GOC"
+    for i in range(16):
+        if i in (5, 6, 7, 8):
+            truoc = "GOC"
+        dong = {"luc": f"2026-11-03T00:00:{i:02d}.000000Z",
+                "kenh": "he_thong", "tom_tat": f"dữ liệu giả {i}", "truoc": truoc}
+        dong["bam"] = nhat_ky._bam_ban_ghi(truoc, dong)
+        truoc = dong["bam"]
+        recs.append(dong)
+    _ghi_tep_truc_tiep(nhat_ky.thu_muc_nhat_ky() / "nhat_ky.1.jsonl", recs[:4])
+    p = nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl"
+    _ghi_tep_truc_tiep(p, recs[4:])
+
+    kq = nhat_ky.kiem_tra_chuoi()
+    assert not kq["ok"] and len(kq["loi"]) == 4
+    dau = kq["loi"][0]
+    assert dau["ly_do"] == "dut_chuoi" and dau["vi_tri"] == 6
+    # Dòng 6 TRONG TỆP thực sự nối đúng, nhưng không phải điểm lỗi toàn chuỗi 6.
+    trong_tep = recs[4:]
+    assert trong_tep[5]["truoc"] == trong_tep[4]["bam"]
+    assert dau["dong"] == 2 and dau["luc"] == recs[5]["luc"]
+    # Dòng vật lý tính cả dòng trắng; vị trí bản ghi giữ nguyên cho API cũ.
+    p.write_bytes(b"\n" + p.read_bytes())
+    dau = nhat_ky.kiem_tra_chuoi()["loi"][0]
+    assert dau["vi_tri"] == 6 and dau["dong"] == 3
+    kiem_nen_dong_bo()
+    canh_bao = nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")[0]
+    assert "4 điểm mới" in canh_bao["tom_tat"]
+    assert "nhat_ky.jsonl, dòng 3" in canh_bao["tom_tat"]
+    assert recs[5]["luc"] in canh_bao["tom_tat"]
+
+
 def test_bam_dung_noi_dung_da_che(nhat_ky_sach):
     # băm đúng cái ghi xuống đĩa (sau khi che bí mật), không băm bản trước khi che
     nhat_ky.ghi("he_thong", "thong_tin", "khoá bí mật <redacted>")
-    recs = _doc_tat_ca_cu_den_moi()
-    assert len(recs) == 1
-    rec = recs[0]
+    [rec] = [r for r in _doc_tat_ca_cu_den_moi()
+             if r["kenh"] == "he_thong" and r["muc"] == "thong_tin"
+             and r["tom_tat"].startswith("khoá bí mật ")]
     khong_bam = {k: v for k, v in rec.items() if k != "bam"}
     chuan = json.dumps(khong_bam, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     import hashlib
-    assert rec["bam"] == hashlib.sha256(("GOC" + chuan).encode("utf-8")).hexdigest()
+    assert rec["bam"] == hashlib.sha256((rec["truoc"] + chuan).encode("utf-8")).hexdigest()
 
 
 # ───────────── phát hiện sửa lén ─────────────
@@ -205,8 +275,9 @@ def test_sua_dong_va_tinh_lai_bam_bao_dut_chuoi(nhat_ky_sach):
 # ───────────── tương thích và biên ─────────────
 
 def test_xoa_cu_xoa_dau_chuoi_van_ok(nhat_ky_sach):
-    for i in range(5):
-        nhat_ky.ghi("he_thong", "thong_tin", f"bản ghi {i}")
+    noi_dung = [f"bản ghi {i}" for i in range(5)]
+    for tom_tat in noi_dung:
+        nhat_ky.ghi("he_thong", "thong_tin", tom_tat)
     truoc_khi = nhat_ky.kiem_tra_chuoi()
     assert truoc_khi["ok"] is True
 
@@ -214,7 +285,7 @@ def test_xoa_cu_xoa_dau_chuoi_van_ok(nhat_ky_sach):
     # Xoá bằng cách sửa thời gian: ghi đè luc của 3 dòng đầu thành quá khứ rồi xoa_cu(1)
     p = nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl"
     recs = _doc_tat_ca_cu_den_moi()
-    for r in recs[:3]:
+    for r in _ban_ghi_muc_tieu(recs, noi_dung[:3]):
         r["luc"] = "2020-01-01T00:00:00.000000Z"
         # tính lại bam cho khớp để không báo bam_sai (giả lập bản ghi cũ hợp lệ)
         import hashlib
@@ -229,7 +300,8 @@ def test_xoa_cu_xoa_dau_chuoi_van_ok(nhat_ky_sach):
     assert da_xoa == 3
     kq = nhat_ky.kiem_tra_chuoi()
     assert kq["ok"] is True
-    assert kq["so_ban_ghi"] == 2
+    con_lai = _ban_ghi_muc_tieu(_doc_tat_ca_cu_den_moi(), noi_dung)
+    assert [r["tom_tat"] for r in con_lai] == noi_dung[3:]
     # neo đầu đổi thành truoc của bản ghi đầu còn lại (trỏ vào bản ghi đã xoá) — không phải lỗi
     assert kq["neo_dau"] != "GOC"
 
@@ -245,39 +317,254 @@ def test_ban_ghi_cu_khong_bam_o_dau(nhat_ky_sach):
     _ghi_tep_truc_tiep(p, cu)
     nhat_ky._CHUOI.clear()
     nhat_ky._DEM.clear()
-    for i in range(3):
-        nhat_ky.ghi("he_thong", "thong_tin", f"bản ghi mới {i}")
+    noi_dung = [f"bản ghi mới {i}" for i in range(3)]
+    for tom_tat in noi_dung:
+        nhat_ky.ghi("he_thong", "thong_tin", tom_tat)
     kq = nhat_ky.kiem_tra_chuoi()
     assert kq["ok"] is True
-    assert kq["so_ban_ghi"] == 3
-    assert kq["so_ban_ghi_cu"] == 2
+    recs = _doc_tat_ca_cu_den_moi()
+    assert [r["tom_tat"] for r in _ban_ghi_muc_tieu(recs, noi_dung) if "bam" in r] == noi_dung
+    assert kq["so_ban_ghi_cu"] == len(cu)
 
 
 def test_khoi_dong_lai_ghi_tiep_khong_dut(nhat_ky_sach):
-    for i in range(3):
-        nhat_ky.ghi("he_thong", "thong_tin", f"trước khởi động {i}")
+    truoc = [f"trước khởi động {i}" for i in range(3)]
+    sau = [f"sau khởi động {i}" for i in range(3)]
+    for tom_tat in truoc:
+        nhat_ky.ghi("he_thong", "thong_tin", tom_tat)
     # giả lập khởi động lại: mất toàn bộ trạng thái bộ nhớ
     nhat_ky._CHUOI.clear()
     nhat_ky._DEM.clear()
     nhat_ky._last_luc = ""
-    for i in range(3):
-        nhat_ky.ghi("he_thong", "thong_tin", f"sau khởi động {i}")
+    for tom_tat in sau:
+        nhat_ky.ghi("he_thong", "thong_tin", tom_tat)
     kq = nhat_ky.kiem_tra_chuoi()
     assert kq["ok"] is True
-    assert kq["so_ban_ghi"] == 6
+    muc_tieu = _ban_ghi_muc_tieu(_doc_tat_ca_cu_den_moi(), truoc + sau)
+    assert [r["tom_tat"] for r in muc_tieu if "bam" in r] == truoc + sau
+
+
+def test_canh_bao_nen_chi_lap_lai_khi_co_dut_chuoi_moi(nhat_ky_sach, monkeypatch):
+    for i in range(7):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dòng giả {i}")
+
+    def xoa_mot_dong(recs):
+        return recs[:1] + recs[2:]
+
+    _sua_tep_hien_tai(nhat_ky_sach, xoa_mot_dong)
+    assert nhat_ky.kiem_tra_chuoi()["ok"] is False
+
+    class ThreadDongBo:
+        def __init__(self, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(nhat_ky.threading, "Thread", ThreadDongBo)
+    nhat_ky.kiem_tra_chuoi_nen()
+    canh_bao_dau = nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")
+    assert len(canh_bao_dau) == 1
+    assert "dòng 2" in canh_bao_dau[0]["tom_tat"] and "202" in canh_bao_dau[0]["tom_tat"]
+
+    nhat_ky.kiem_tra_chuoi_nen()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 1
+
+    recs = _doc_tat_ca_cu_den_moi()
+    recs[3]["truoc"] = "GOC"
+    recs[3]["bam"] = nhat_ky._bam_ban_ghi(
+        recs[3]["truoc"], {k: v for k, v in recs[3].items() if k != "bam"})
+    truoc = recs[3]["bam"]
+    for dong in recs[4:]:
+        dong["truoc"] = truoc
+        dong["bam"] = nhat_ky._bam_ban_ghi(
+            truoc, {k: v for k, v in dong.items() if k != "bam"})
+        truoc = dong["bam"]
+    _ghi_tep_truc_tiep(nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl", recs)
+    nhat_ky._CHUOI.clear()
+    nhat_ky._DEM.clear()
+
+    nhat_ky.kiem_tra_chuoi_nen()
+    canh_bao_moi = nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")
+    assert len(canh_bao_moi) == 2
+    assert "1 điểm mới" in canh_bao_moi[0]["tom_tat"]
+    assert "dòng 4" in canh_bao_moi[0]["tom_tat"]
+
+
+@pytest.fixture
+def kiem_nen_dong_bo(monkeypatch):
+    class ThreadDongBo:
+        def __init__(self, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(nhat_ky.threading, "Thread", ThreadDongBo)
+    return nhat_ky.kiem_tra_chuoi_nen
+
+
+def test_canh_bao_cu_sau_xoay_vong_van_phat_hien_sua_moi(nhat_ky_sach, kiem_nen_dong_bo):
+    for i in range(5):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dòng giả {i}")
+    _sua_tep_hien_tai(nhat_ky_sach, lambda recs: recs[:1] + recs[2:])
+    kiem_nen_dong_bo()
+    p = nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl"
+    p.rename(p.with_name("nhat_ky.1.jsonl"))
+    nhat_ky._CHUOI.clear()
+    nhat_ky._DEM.clear()
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 1
+    assert not nhat_ky.kiem_tra_chuoi()["ok"]  # dedup không làm API coi chuỗi là lành
+
+    recs = _doc_tat_ca_cu_den_moi()
+    recs[1]["tom_tat"] = "đã sửa thêm sau cảnh báo cũ"
+    _ghi_tep_truc_tiep(p.with_name("nhat_ky.1.jsonl"), recs)
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 2
+    assert any(e["ly_do"] == "bam_sai" for e in nhat_ky.kiem_tra_chuoi()["loi"])
+
+
+@pytest.mark.parametrize("thao_tac", ["tao-gia", "ghi-de", "xoa", "json-hong"])
+def test_dau_da_bao_gia_hop_le_khong_lam_mat_canh_bao(
+        nhat_ky_sach, kiem_nen_dong_bo, caplog, thao_tac):
+    for i in range(4):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dòng giả {i}")
+    _sua_tep_hien_tai(nhat_ky_sach, lambda recs: recs[:1] + recs[2:])
+
+    p = nhat_ky.thu_muc_nhat_ky() / "chuoi_da_bao.json"
+    da_bao_gia = nhat_ky.kiem_tra_chuoi(set())["dinh_danh_loi_hien_tai"]
+    noi_dung = json.dumps({"dinh_danh": da_bao_gia})
+    if thao_tac in ("ghi-de", "xoa"):
+        p.write_text('{"dinh_danh": []}', encoding="utf-8")
+    if thao_tac == "xoa":
+        p.unlink()
+    else:
+        if thao_tac == "json-hong":
+            noi_dung = "{sai_json"
+        p.write_text(noi_dung, encoding="utf-8")
+
+    kiem_nen_dong_bo()
+    canh_bao = nhat_ky.doc("he_thong", q="Chuỗi băm nhật ký hỏng")
+    assert len(canh_bao) == 1 and canh_bao[0]["them"]["dong"] == 2
+    assert not nhat_ky.kiem_tra_chuoi()["ok"]
+    assert "Chuỗi băm nhật ký hỏng" in caplog.text
+    if thao_tac == "xoa":
+        assert not p.exists()
+    else:
+        assert p.read_text(encoding="utf-8") == noi_dung
+
+
+def test_chuoi_con_hong_bao_lai_sau_khoi_dong(nhat_ky_sach, kiem_nen_dong_bo, monkeypatch):
+    for i in range(4):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dữ liệu giả riêng {i}")
+    _sua_tep_hien_tai(nhat_ky_sach, lambda recs: recs[:1] + recs[2:])
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc("he_thong", q="Chuỗi băm nhật ký hỏng")) == 1
+    monkeypatch.setattr(nhat_ky, "_LOI_CHUOI_DA_BAO", (None, set()))
+    nhat_ky._CHUOI.clear()
+    nhat_ky._DEM.clear()
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc("he_thong", q="Chuỗi băm nhật ký hỏng")) == 2
+
+
+def test_loi_moi_ngoai_20_diem_hien_thi_van_canh_bao(nhat_ky_sach, kiem_nen_dong_bo):
+    for i in range(26):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dòng giả {i}")
+    recs = _doc_tat_ca_cu_den_moi()
+    for r in recs[:25]:
+        r["tom_tat"] = "nội dung bị sửa giả"
+    p = nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl"
+    _ghi_tep_truc_tiep(p, recs)
+    kiem_nen_dong_bo()
+    assert nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")[0]["them"]["so_loi"] == 25
+    assert len(nhat_ky.kiem_tra_chuoi()["loi"]) == 20
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 1
+    # Lỗi thứ 26 nằm ngoài trang lỗi đầu tiên: vẫn phải phát hiện và báo mới.
+    recs = _doc_tat_ca_cu_den_moi()
+    recs[25]["tom_tat"] = "thêm lỗi giả thứ 26"
+    _ghi_tep_truc_tiep(p, recs)
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 2
+    assert nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")[0]["them"]["so_loi"] == 1
+
+
+def test_ghi_nhat_ky_hong_van_co_canh_bao_log(nhat_ky_sach, kiem_nen_dong_bo, monkeypatch, caplog):
+    for i in range(4):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dòng giả {i}")
+    _sua_tep_hien_tai(nhat_ky_sach, lambda recs: recs[:1] + recs[2:])
+
+    def loi_ghi(*args):
+        raise OSError("lỗi đĩa giả")
+
+    monkeypatch.setattr(nhat_ky, "_ghi_dong", loi_ghi)
+    kiem_nen_dong_bo()
+    assert "Chuỗi băm nhật ký hỏng" in caplog.text
+    assert "dòng 2" in caplog.text
+
+
+def test_bam_sai_cu_khong_bao_lai_khi_xoay_mat_tien_nhiem(nhat_ky_sach, kiem_nen_dong_bo):
+    for i in range(5):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dòng giả {i}")
+    recs = _doc_tat_ca_cu_den_moi()
+    recs[2]["tom_tat"] = "nội dung bị sửa giả"
+    p = nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl"
+    cu = p.with_name("nhat_ky.1.jsonl")
+    _ghi_tep_truc_tiep(cu, recs[:2])
+    _ghi_tep_truc_tiep(p, recs[2:])
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 1
+    cu.unlink()  # chỉ tệp giả, mô phỏng phần đầu hết hạn lưu giữ
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 1
+    assert not nhat_ky.kiem_tra_chuoi()["ok"]
+
+
+def test_chen_them_dong_giong_het_van_la_loi_moi(nhat_ky_sach, kiem_nen_dong_bo):
+    for i in range(4):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dòng giả {i}")
+    recs = _doc_tat_ca_cu_den_moi()
+    chen = {"luc": "2026-11-03T00:00:00.000000Z", "tom_tat": "dòng chèn giả"}
+    recs.insert(1, chen)
+    p = nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl"
+    _ghi_tep_truc_tiep(p, recs)
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 1
+    recs = _doc_tat_ca_cu_den_moi()
+    recs.insert(1, dict(chen))
+    _ghi_tep_truc_tiep(p, recs)
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 2
+    assert nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")[0]["them"]["so_loi"] == 1
+
+
+def test_bam_hong_chua_surrogate_khong_lam_dung_kiem_nen(nhat_ky_sach, kiem_nen_dong_bo):
+    for i in range(4):
+        nhat_ky.ghi("he_thong", "thong_tin", f"dòng giả {i}")
+    recs = _doc_tat_ca_cu_den_moi()
+    recs[1]["bam"] = "\ud800"
+    p = nhat_ky.thu_muc_nhat_ky() / "nhat_ky.jsonl"
+    p.write_text("\n".join(json.dumps(r, ensure_ascii=True) for r in recs) + "\n", encoding="utf-8")
+    assert not nhat_ky.kiem_tra_chuoi()["ok"]
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 1
+    kiem_nen_dong_bo()
+    assert len(nhat_ky.doc(q="Chuỗi băm nhật ký hỏng")) == 1
 
 
 def test_nhieu_luong_ghi_dong_thoi(nhat_ky_sach):
     loi = []
+    noi_dung = [[f"luồng {n} dòng {i}" for i in range(50)] for n in range(4)]
 
-    def ghi_n(n):
+    def ghi_n(ds):
         try:
-            for i in range(50):
-                nhat_ky.ghi("he_thong", "thong_tin", f"luồng {n} dòng {i}")
+            for tom_tat in ds:
+                nhat_ky.ghi("he_thong", "thong_tin", tom_tat)
         except Exception as e:  # noqa: BLE001
             loi.append(e)
 
-    cac_luong = [threading.Thread(target=ghi_n, args=(n,)) for n in range(4)]
+    cac_luong = [threading.Thread(target=ghi_n, args=(ds,)) for ds in noi_dung]
     for t in cac_luong:
         t.start()
     for t in cac_luong:
@@ -285,17 +572,20 @@ def test_nhieu_luong_ghi_dong_thoi(nhat_ky_sach):
     assert not loi
     kq = nhat_ky.kiem_tra_chuoi()
     assert kq["ok"] is True
-    assert kq["so_ban_ghi"] == 200
-    # không hai bản ghi nào cùng truoc (mỗi truoc chỉ dùng một lần)
     recs = _doc_tat_ca_cu_den_moi()
+    can_co = {tom_tat for ds in noi_dung for tom_tat in ds}
+    muc_tieu = _ban_ghi_muc_tieu(recs, can_co)
+    assert sorted(r["tom_tat"] for r in muc_tieu) == sorted(can_co)
+    # không hai bản ghi nào cùng truoc (mỗi truoc chỉ dùng một lần)
     cac_truoc = [r["truoc"] for r in recs]
     assert len(set(cac_truoc)) == len(cac_truoc)
 
 
 def test_loi_dia_khi_ghi_roi_ghi_tiep_khong_dut(nhat_ky_sach, monkeypatch):
     import errno
-    for i in range(3):
-        nhat_ky.ghi("he_thong", "thong_tin", f"trước lỗi {i}")
+    noi_dung = [f"trước lỗi {i}" for i in range(3)]
+    for tom_tat in noi_dung:
+        nhat_ky.ghi("he_thong", "thong_tin", tom_tat)
 
     that_bai = {"lan": 0}
     goc_write = nhat_ky.os.write
@@ -307,13 +597,16 @@ def test_loi_dia_khi_ghi_roi_ghi_tiep_khong_dut(nhat_ky_sach, monkeypatch):
         return goc_write(fd, data)
 
     monkeypatch.setattr(nhat_ky.os, "write", write_luc_dau_gay_loi)
-    nhat_ky.ghi("he_thong", "thong_tin", "lần ghi bị lỗi đĩa")  # không ném
+    noi_dung_hong = "lần ghi bị lỗi đĩa"
+    nhat_ky.ghi("he_thong", "thong_tin", noi_dung_hong)  # không ném
     monkeypatch.setattr(nhat_ky.os, "write", goc_write)
-    nhat_ky.ghi("he_thong", "thong_tin", "sau lỗi đĩa")
+    noi_dung.append("sau lỗi đĩa")
+    nhat_ky.ghi("he_thong", "thong_tin", noi_dung[-1])
     kq = nhat_ky.kiem_tra_chuoi()
     assert kq["ok"] is True
     # lần ghi lỗi không để lại bản ghi dở làm đứt chuỗi
-    assert kq["so_ban_ghi"] == 4
+    muc_tieu = _ban_ghi_muc_tieu(_doc_tat_ca_cu_den_moi(), noi_dung + [noi_dung_hong])
+    assert [r["tom_tat"] for r in muc_tieu if "bam" in r] == noi_dung
 
 
 def test_tat_chuoi_bang_bien_moi_truong(nhat_ky_sach, monkeypatch):

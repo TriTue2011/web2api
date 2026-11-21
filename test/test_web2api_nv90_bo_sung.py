@@ -148,29 +148,18 @@ def du_lieu(tmp_path, monkeypatch):
     return tmp_path / "data"
 
 
-def test_tang_b_vuot_thanh_cong_thi_goi_module(du_lieu):
-    """Trình duyệt báo thử thách, vượt được → tầng (b) gọi module như thường."""
+@pytest.mark.parametrize("co_the_vuot", [True, False])
+def test_tang_b_gap_thu_thach_dung_ngay(du_lieu, co_the_vuot):
+    """Tín hiệu thử thách dừng cả tầng (b) và mọi thử vượt."""
     mod = _ModuleGiaB()
     td = TrinhDuyetGia(trang={"https://x.com/": {
         "tin_hieu": ["thu_thach_truy_cap"],
-        "vuot_thu_thach_thanh_cong": True}})
-    chay(td.mo_trang("https://x.com/"))
-    kq = chay(kp.khoi_phuc(mod, _tk_b(), trinh_duyet=td, mo_novnc=lambda *a: None))
-    assert kq.thanh_cong and kq.tang == "b"
-    assert mod.da_goi_b == 1
-
-
-def test_tang_b_vuot_that_bai_thi_can_nguoi_khong_goi_module(du_lieu):
-    """Vượt không được sau 3 lượt → can_nguoi ngay, KHÔNG gọi module."""
-    mod = _ModuleGiaB()
-    td = TrinhDuyetGia(trang={"https://x.com/": {
-        "tin_hieu": ["thu_thach_truy_cap"],
-        "vuot_thu_thach_thanh_cong": False}})
+        "vuot_thu_thach_thanh_cong": co_the_vuot}})
     chay(td.mo_trang("https://x.com/"))
     kq = chay(kp.khoi_phuc(mod, _tk_b(), trinh_duyet=td, mo_novnc=lambda *a: None))
     assert not kq.thanh_cong and kq.can_nguoi and kq.ma_loi == "can_nguoi"
     assert mod.da_goi_b == 0
-    assert sum(1 for hd in td.hanh_dong if hd[0] == "vuot_thu_thach") == 3
+    assert ("vuot_thu_thach",) not in td.hanh_dong
 
 
 def test_tang_b_khong_trinh_duyet_thi_nhu_cu(du_lieu):

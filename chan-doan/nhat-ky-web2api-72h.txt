@@ -1,0 +1,125 @@
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+Module youtube: nhom_con không phải đối tượng
+Nạp lại module: thêm ['adguard', 'antigravity', 'chatgpt-web', 'claude-web', 'doc-ma-hop-thu', 'doc-viettat', 'gemini-api', 'gemini-web', 'grok-web', 'ho-so-google', 'home-assistant', 'may-dang-nhap', 'mikrotik-routeros', 'muse2api', 'telegram-bot', 'tro-ly', 'van-phong', 'vnc-xa', 'youtube', 'zalo-bot', 'zte-e2633'], đổi [], gỡ []
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+Đồng bộ nguồn git chinh hỏng: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Đồng bộ nguồn git hỏng (lần 1 liên tiếp), thử lại sau 600 s: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+chatgpt-web: tài khoản #0 (…hIVA) lỗi khoa_hong, chuyển tài khoản
+Làm mới danh sách model module muse2api: loi (ma_loi=xac_thuc)
+chatgpt-web: tài khoản #1 (…Ca5w) lỗi khoa_hong, chuyển tài khoản
+khoi-phuc: muse2api/ms-d0cd70987b82 can_nguoi (đã thử làm mới phiên, đăng nhập lại và chuyển tài khoản nhưng chưa được)
+tu-lam-moi: muse2api/ms-d0cd70987b82 can_nguoi sau tự khôi phục
+chatgpt-web: tài khoản #2 (…btCw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #3 (…b20g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #4 (…AlQw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #5 (…djXQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #6 (…-GCg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #7 (…I46g) lỗi khoa_hong, chuyển tài khoản
+Làm mới danh sách model module gemini-web: loi (ma_loi=loi_nguon)
+chatgpt-web: tài khoản #8 (…CZlw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #9 (…eZFQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #10 (…Os3g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #11 (…q6Bw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #12 (…FHOg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #13 (…gPKQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #14 (…xZpA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #15 (…wKGA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #16 (…065g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #17 (…8h5A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #18 (…Mdgw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #19 (…C0tg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #20 (…FwQw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #21 (…RKTQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #22 (…OZ2A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #23 (…66qA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #24 (…LY7A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #25 (…qaug) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #26 (…wvng) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #27 (…6CvA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #28 (…Y4bQ) lỗi khoa_hong, chuyển tài khoản
+Làm mới danh sách model module chatgpt-web: loi (ma_loi=xac_thuc)
+khoi-phuc: chatgpt-web/tk-f9b1d49a71f9 can_nguoi (đã thử làm mới phiên, đăng nhập lại và chuyển tài khoản nhưng chưa được)
+tu-lam-moi: chatgpt-web/tk-f9b1d49a71f9 can_nguoi sau tự khôi phục
+Đồng bộ nguồn git chinh hỏng: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Đồng bộ nguồn git hỏng (lần 2 liên tiếp), thử lại sau 1200 s: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Đồng bộ nguồn git chinh hỏng: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Đồng bộ nguồn git hỏng (lần 3 liên tiếp), thử lại sau 1800 s: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Đồng bộ nguồn git chinh hỏng: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Đồng bộ nguồn git hỏng (lần 4 liên tiếp), thử lại sau 1800 s: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Đồng bộ nguồn git chinh hỏng: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Đồng bộ nguồn git hỏng (lần 5 liên tiếp), thử lại sau 1800 s: GitHub trả HTTP 404 khi đọc commit mới nhất: Not Found — không thấy repo/nhánh (kho riêng tư cần token có quyền đọc (Contents: Read))
+Module youtube: nhom_con không phải đối tượng
+chatgpt-web: tài khoản #0 (…hIVA) lỗi khoa_hong, chuyển tài khoản
+Làm mới danh sách model module muse2api: loi (ma_loi=xac_thuc)
+khoi-phuc: muse2api/ms-d0cd70987b82 can_nguoi (đã thử làm mới phiên, đăng nhập lại và chuyển tài khoản nhưng chưa được)
+tu-lam-moi: muse2api/ms-d0cd70987b82 can_nguoi sau tự khôi phục
+chatgpt-web: tài khoản #1 (…Ca5w) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #2 (…btCw) lỗi khoa_hong, chuyển tài khoản
+Làm mới danh sách model module gemini-web: loi (ma_loi=loi_nguon)
+chatgpt-web: tài khoản #3 (…b20g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #4 (…AlQw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #5 (…djXQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #6 (…-GCg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #7 (…I46g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #8 (…CZlw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #9 (…eZFQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #10 (…Os3g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #11 (…q6Bw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #12 (…FHOg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #13 (…gPKQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #14 (…xZpA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #15 (…wKGA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #16 (…065g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #17 (…8h5A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #18 (…Mdgw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #19 (…C0tg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #20 (…FwQw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #21 (…RKTQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #22 (…OZ2A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #23 (…66qA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #24 (…LY7A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #25 (…qaug) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #26 (…wvng) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #27 (…6CvA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #28 (…Y4bQ) lỗi khoa_hong, chuyển tài khoản
+Làm mới danh sách model module chatgpt-web: loi (ma_loi=xac_thuc)
+khoi-phuc: chatgpt-web/tk-f9b1d49a71f9 can_nguoi (đã thử làm mới phiên, đăng nhập lại và chuyển tài khoản nhưng chưa được)
+tu-lam-moi: chatgpt-web/tk-f9b1d49a71f9 can_nguoi sau tự khôi phục
+Làm mới danh sách model module muse2api: loi (ma_loi=xac_thuc)
+chatgpt-web: tài khoản #0 (…hIVA) lỗi khoa_hong, chuyển tài khoản
+khoi-phuc: muse2api/ms-d0cd70987b82 can_nguoi (đã thử làm mới phiên, đăng nhập lại và chuyển tài khoản nhưng chưa được)
+tu-lam-moi: muse2api/ms-d0cd70987b82 can_nguoi sau tự khôi phục
+chatgpt-web: tài khoản #1 (…Ca5w) lỗi khoa_hong, chuyển tài khoản
+Làm mới danh sách model module gemini-web: loi (ma_loi=loi_nguon)
+chatgpt-web: tài khoản #2 (…btCw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #3 (…b20g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #4 (…AlQw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #5 (…djXQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #6 (…-GCg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #7 (…I46g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #8 (…CZlw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #9 (…eZFQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #10 (…Os3g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #11 (…q6Bw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #12 (…FHOg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #13 (…gPKQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #14 (…xZpA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #15 (…wKGA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #16 (…065g) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #17 (…8h5A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #18 (…Mdgw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #19 (…C0tg) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #20 (…FwQw) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #21 (…RKTQ) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #22 (…OZ2A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #23 (…66qA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #24 (…LY7A) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #25 (…qaug) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #26 (…wvng) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #27 (…6CvA) lỗi khoa_hong, chuyển tài khoản
+chatgpt-web: tài khoản #28 (…Y4bQ) lỗi khoa_hong, chuyển tài khoản
+Làm mới danh sách model module chatgpt-web: loi (ma_loi=xac_thuc)
+khoi-phuc: chatgpt-web/tk-f9b1d49a71f9 can_nguoi (đã thử làm mới phiên, đăng nhập lại và chuyển tài khoản nhưng chưa được)
+tu-lam-moi: chatgpt-web/tk-f9b1d49a71f9 can_nguoi sau tự khôi phục

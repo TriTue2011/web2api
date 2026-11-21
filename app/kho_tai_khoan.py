@@ -2144,6 +2144,22 @@ def _ghi_trang_thai(du_lieu: dict) -> None:
     kho.ghi_bi_mat(TEN_TRANG_THAI, du_lieu)
 
 
+def _nhap_ngan_sach_cu(module_id: str, id_: str) -> None:
+    """Chuyển bộ đếm cũ vào chốt chung đúng một lần, dưới khóa kho."""
+    from app import khoi_phuc_phien as kp
+
+    with kho.giu_khoa_kho():
+        cac_tt = _doc_trang_thai()
+        tt = cac_tt.get(id_, {})
+        if tt and tt.get("chot_chung") is not True:
+            cu = tt.get("hong_lien_tiep")
+            if type(cu) is int and cu > 0:
+                chung = kp.lay_trang_thai(module_id, id_)["hong_b_lien_tiep"]
+                kp._cap_nhat(module_id, id_, hong_b_lien_tiep=chung + cu)
+            tt["chot_chung"] = True
+            _ghi_trang_thai(cac_tt)
+
+
 async def thu_dang_nhap_lai(*, module, module_id: str, dinh_danh: str,
                               dang_chay: dict | None = None) -> dict:
     """Tự đăng nhập lại bằng tài khoản đã lưu (NV144 §4).
@@ -2192,12 +2208,22 @@ async def thu_dang_nhap_lai(*, module, module_id: str, dinh_danh: str,
         # NV197d: tài khoản hết hạn mức tới một giờ nào đó bị BỎ QUA đúng đến lúc
         # đặt lại — không chạm bí mật, không gọi module; lõi chọn tài khoản khác.
         return {"thu": False, "ly_do": "het_han_muc"}
+    from app import khoi_phuc_phien as kp
+    with kp.giu_luot(module_id, id_, module=module, ban_ghi=ban_ghi) as ly_do:
+        if ly_do:
+            return {"thu": False, "ly_do": (
+                "hong_2_lien_tiep" if ly_do == "ngung_sau_hai_loi" else ly_do)}
+        return await _thu_dang_nhap_lai_co_luot(
+            module, module_id, ban_ghi, dang_chay)
+
+
+async def _thu_dang_nhap_lai_co_luot(module, module_id, ban_ghi, dang_chay):
+    from app import khoi_phuc_phien as kp
+    id_ = ban_ghi["id"]
+    email = ban_ghi["email"]
     cap_nhat_dau = ban_ghi.get("cap_nhat", 0)
     bay_gio = time.time()
     tt = _doc_trang_thai().get(id_, {})
-    if int(tt.get("hong_lien_tiep", 0)) >= 2:
-        log.info("tu-dang-nhap-lai: %s dừng (hỏng 2 liên tiếp)", che_email(email))
-        return {"thu": False, "ly_do": "hong_2_lien_tiep"}
     lan_cuoi = float(tt.get("lan_cuoi", 0.0))
     if lan_cuoi > 0 and bay_gio - lan_cuoi < gian_cach_giay():
         return {"thu": False, "ly_do": "gian_cach"}
@@ -2215,23 +2241,24 @@ async def thu_dang_nhap_lai(*, module, module_id: str, dinh_danh: str,
     # NV309-a: lõi cấp controller trước khi gọi (SAI S1). Không có dang_chay
     # → giữ hành vi cũ. Thứ tự hồ sơ: ho_so của bản ghi → workspace mới
     # theo email (đường này luôn là mat_khau nên tạo mới được).
-    from app import khoi_phuc_phien as kp  # nhập muộn: tránh vòng nhập
     td = None
     hs_moi = ""
     da_tao = False
-    if dang_chay is not None:
-        td, hs_moi, da_tao = await kp.lay_trinh_duyet_cho_tai_khoan(
-            dang_chay, ho_so=ho_so_cua(ban_ghi), email=ban_ghi["email"],
-            module=(module if callable(getattr(module, "quy_tac_tin_hieu", None))
-                    else None))
-    nhan_td = False
-    if td is not None:
-        try:
-            nhan_td = "trinh_duyet" in inspect.signature(dang_nhap).parameters
-        except (TypeError, ValueError):
-            nhan_td = False
+    thanh_cong = False
     ma_loi = ""
+    kq = None
     try:
+        if dang_chay is not None:
+            td, hs_moi, da_tao = await kp.lay_trinh_duyet_cho_tai_khoan(
+                dang_chay, ho_so=ho_so_cua(ban_ghi), email=ban_ghi["email"],
+                module=(module if callable(getattr(module, "quy_tac_tin_hieu", None))
+                        else None))
+        nhan_td = False
+        if td is not None:
+            try:
+                nhan_td = "trinh_duyet" in inspect.signature(dang_nhap).parameters
+            except (TypeError, ValueError):
+                nhan_td = False
         if nhan_td:
             async with kp.phien_dieu_khien_that(td):
                 kq = await dang_nhap(dong, trinh_duyet=td)
@@ -2239,6 +2266,9 @@ async def thu_dang_nhap_lai(*, module, module_id: str, dinh_danh: str,
             kq = await dang_nhap(dong)
         thanh_cong = bool(getattr(kq, "thanh_cong", False))
         ma_loi = getattr(kq, "ma_loi", "") or ""
+        # Budget thuộc danh tính của lượt đã submit, không phụ thuộc phiên
+        # bản cấu hình còn nguyên khi module trả về hay không.
+        kp.ghi_ket_qua_dang_nhap(module_id, id_, kq)
         # NV283: tự đăng nhập lại cũng ghi kết quả thật qua hàm bọc chung
         # (đúng một lần cho lượt này; lỗi ghi chỉ log, không hỏng kết quả).
         ghi_ket_qua_dang_nhap_tu_ket_qua(id_, kq)
@@ -2273,8 +2303,9 @@ async def thu_dang_nhap_lai(*, module, module_id: str, dinh_danh: str,
         if ban_ghi_moi is not None and ban_ghi_moi.get("cap_nhat", 0) == cap_nhat_dau:
             tt_moi = _doc_trang_thai()
             tt_moi[id_] = {
-                "hong_lien_tiep": 0 if thanh_cong else int(tt.get("hong_lien_tiep", 0)) + 1,
+                "hong_lien_tiep": kp.lay_trang_thai(module_id, id_)["hong_b_lien_tiep"],
                 "lan_cuoi": bay_gio,
+                "chot_chung": True,
             }
             _ghi_trang_thai(tt_moi)
     log.info("tu-dang-nhap-lai: %s %s", che_email(email),

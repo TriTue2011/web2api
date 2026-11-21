@@ -539,7 +539,32 @@ nhà cung cấp; việc đăng nhập THẬT do từng module thực hiện qua 
     Mật khẩu, khoá OTP và danh sách dán không bao giờ nằm trong thuộc tính HTML (ô nhập không gắn `value`), bị xoá khỏi state và ô ngay khi gửi.
   - `POST /api/tai-khoan/khoi-phuc` (`module_id`, `khoa`, `email` tuỳ chọn) →
     `KetQuaKhoiPhuc.sang_dict()` (tầng `a`/`b`/`c`/`d`; không chứa bí mật).
-    Khoá lạ/không thuộc module → `404` (chống IDOR); khoá sai khuôn → `400`.
+    Kết quả bổ sung `tang_da_chay` (các tầng đã thực gọi), `tang_bo_qua`
+    (tầng → lý do bỏ qua) và `tang_ket_qua` (tầng → kết quả). Hướng dẫn, log
+    và nhật ký kiểm toán dựng từ tiến trình này: không có mật khẩu lưu thì nói rõ không tự đăng nhập
+    lại được và hướng dẫn lưu ở Khu tài khoản hoặc đăng nhập tay. Khi cần người,
+    trạng thái khôi phục lưu cùng ba trường để đối chiếu lượt vừa chạy.
+    Mỗi lượt còn có `luot_id` và đúng bốn `tang_chi_tiet` theo thứ tự `a`, `b`,
+    `c`, `d`; mỗi bản ghi có `trang_thai` (`da_chay`/`bo_qua`), `ket_qua`
+    (`thanh_cong`/`that_bai`/`bo_qua`/`can_nguoi`), `ma_loi`, `ma_trang_thai`,
+    `nguon_loi`, `nguyen_nhan`, `luc` UTC và `ms`. `nguon_loi` là mã đóng
+    (`nha_cung_cap`, `dich_vu_phu`, `cau_hinh`, `mang`, `parser`, `dieu_phoi`,
+    `khong_xac_dinh`); `nguyen_nhan` cũng là mã đóng, không phải thông báo của
+    module. Mã lạ/sai kiểu từ module bị đổi thành `loi_khong_ro`/
+    `khong_xac_dinh`; không phát lại chuỗi lỗi, thân HTTP hay định danh bí mật.
+    Cùng bản ghi đã làm sạch được lưu trong trạng thái và ghi từng tầng qua
+    `app.nhat_ky.ghi`, nên early success và cần người vẫn có đủ bốn tầng.
+    Lõi dựng `ma_loi` từ tín hiệu `can_nguoi`, mã HTTP hoặc kết quả của chính lõi;
+    không chuyển tiếp hướng dẫn, mã lỗi tự do hay vé noVNC do module trả.
+    Module có thể gửi `tinh_huong` trong `KetQuaKhoiPhuc` hoặc gọi `dat_can_nguoi(module_id, khoa, tinh_huong=...)`: bảng đóng của lõi nhận `ho_so_dang_mo`, `ho_so_khong_con`, `anh_xa_thieu` và `cau_hinh_thieu`. Mã lạ/sai kiểu bị bỏ, thiếu mã dùng hướng dẫn chung; xoá cờ cũng xoá mã.
+    Thời gian nghỉ của module vẫn áp dụng: sau khi đóng hoặc tái dùng hồ sơ, nếu module còn trong nhịp nghỉ thì kết quả cũ có thể được trả cho tới khi hết nhịp. «Đã xử lý xong» chỉ xoá cờ/chốt của lõi, không xoá thời gian nghỉ riêng của module; thử lại sau khi hết nhịp nghỉ.
+    Khi đọc lẫn nhập sao lưu, lõi dùng chung bộ chuẩn hoá mục cho kho cũ và hiện hành: kiểm kiểu/giới hạn trường, bỏ mục không phải đối tượng, không phát lại chuỗi hướng dẫn lưu nguyên văn. `phien_ban` chỉ nhận số nguyên chính xác; `true` được coi là kho cũ. Kho cũ giữ cờ/bộ đếm hợp lệ và dựng lại hướng dẫn; lần ghi tiếp lưu bản đã chuẩn hoá.
+    Cả ba đường khôi phục cần quyền quản trị toàn máy. Module xác nhận tài khoản qua
+    `co_tai_khoan(khoa)` hoặc `khoa_tai_khoan()`; không xác nhận được → `404`, sai khuôn → `400`.
+    Kết quả NV88 chỉ xuất `khoa_moi` nếu mã đã có trong `khoa_tai_khoan()` của module
+    sau khi chạy bước khôi phục. Mã workspace noVNC do `ho_so_trinh_duyet(khoa)` trả
+    vẫn chỉ được kiểm khuôn; hợp đồng hiện tại không có nguồn độc lập để xác nhận
+    workspace đó thuộc tài khoản. Module chỉ được trả định danh, không đưa bí mật vào trường này.
   - `GET /api/tai-khoan/khoi-phuc/trang-thai` (`module_id`, `khoa`) → trạng thái
     khôi phục (`hong_b_lien_tiep`, `ngung_tu_dang_nhap`, `can_nguoi`…).
   - `POST /api/tai-khoan/khoi-phuc/xoa-can-nguoi` (`module_id`, `khoa`) → người
@@ -547,7 +572,7 @@ nhà cung cấp; việc đăng nhập THẬT do từng module thực hiện qua 
   - Tầng (b) chốt dừng: 2 lần hỏng liên tiếp → ngừng tự đăng nhập tài khoản đó.
     Gặp CAPTCHA/2FA/xác minh thiết bị ở tầng nào → dừng ngay ở `can_nguoi`
     (mở noVNC đúng workspace), KHÔNG cố vượt.
-  - Trạng thái lưu ở `bi_mat/khoi_phuc_phien.json` (0600, mã hoá khi nghỉ);
+  - Trạng thái lưu ở `bi_mat/khoi_phuc_phien.json` (0600, mã hoá khi nghỉ nếu cấu hình khoá chính);
     đường hồ sơ trình duyệt ghép từ ID đã kiểm, resolve() dưới thư mục gốc.
   - **Chưa có**: bộ điều khiển trình duyệt thật nối workspace vnc-xa (CDP);
     kiểm với dịch vụ thật/Chrome.
@@ -4775,6 +4800,7 @@ Web2api cung cấp API xuất và nhập toàn bộ cấu hình hệ thống tro
    - Không có `mat_khau`: bản sao lưu KHÔNG chứa thư mục `bi_mat/` lẫn phiên tài khoản (manifest nêu rõ «đã bỏ bí mật vì không có mật khẩu»).
    - Phiên tài khoản (`bi_mat/phien/`): mặc định tắt; chỉ đưa vào khi quản trị đặt rõ `kem_phien=true` và có mật khẩu.
    - Giới hạn (CÙNG trần với khôi phục — ứng dụng không tạo bản mà chính nó sẽ từ chối): mỗi tệp ≤ 1 MiB, tổng ≤ 2 MiB, ≤ 256 tệp; vượt → `400 sao_luu_qua_lon`.
+   - Sao lưu/khôi phục kiểm đường chuẩn nằm dưới gốc dữ liệu trước khi đọc, ghi hoặc hoàn tác; symlink hiện hữu ở tệp hay thư mục cha bên dưới gốc bị từ chối (`409 duong_kho_khong_an_toan`). Đây là kiểm theo tên tại thời điểm kiểm: lần mở/ghi/hoàn tác tiếp theo vẫn dùng tên đường, nên không ngăn được tiến trình có quyền ghi filesystem thay tệp/thư mục cha đồng thời (TOCTOU). Gốc dữ liệu cấu hình được tin cậy, kể cả khi chính gốc là symlink. Khi thao tác, phải bảo đảm cây dữ liệu không bị tác nhân khác thay đổi; khoá nội bộ không ràng buộc cây đĩa trước tác nhân đó.
    - **Lưu ý bảo mật quan trọng:** Bản sao lưu có mật khẩu chứa khoá API của các module — **cất như mật khẩu**, không chia sẻ công khai. **Khoá quản trị không nằm trong bản sao lưu** (đặt lại bằng biến môi trường hoặc tệp riêng).
 
 2. **Khôi phục cấu hình (`POST /api/khoi-phuc`)** — tệp tải lên là dữ liệu NGƯỜI KHÁC có thể đã soạn, nên không tệp nào được ghi thẳng:
@@ -4782,6 +4808,8 @@ Web2api cung cấp API xuất và nhập toàn bộ cấu hình hệ thống tro
    - Trường: `tep` (đúng 1 tệp .w2a), `mat_khau` (nếu bản sao lưu mã hoá), `che_do` (`"kiem"` mặc định hoặc `"ap_dung"`; giá trị khác → `400`), `sha256` (bắt buộc với `"ap_dung"`: đúng sha256 mà `"kiem"` trả cho CHÍNH tệp đó; thiếu/lệch → `409 chua_kiem_dung_tep`).
    - Định dạng + toàn vẹn (`400 sao_luu_khong_hop_le`): nhận dạng và phiên bản đầu tệp, phiên bản manifest; tham số scrypt phải đúng bộ ứng dụng dùng — lạ thì từ chối TRƯỚC khi băm (header giả không được bắt máy chủ cấp 1 GiB RAM); giải mã AEAD (sai mật khẩu hoặc bị sửa byte → lỗi chung, không để lộ lý do); chỉ tar không nén (gzip/bz2/xz là đường bom nén); trần kiểm theo header ngay khi thấy, trước khi đọc nội dung (chọn theo RAM sau khi đọc JSON — JSON đối kháng nở ~26 lần): mỗi tệp ≤ 1 MiB, tổng ≤ 2 MiB, ≤ 256 tệp; từ chối symlink, hardlink, thiết bị, đường dẫn `../`, tuyệt đối, tên trùng; sha256 và kích thước khớp manifest. KDF, giải mã, đọc tar và ghi đĩa chạy ở luồng phụ.
    - **Mỗi tệp qua bộ kiểm của CHÍNH module sở hữu** (`_BO_KIEM` trong `app/sao_luu.py`; tệp không có bộ kiểm thì không khôi phục được): `nguon_git.json` → `nguon_git.kiem_cau_hinh` (cùng bộ kiểm của `PUT /api/nguon-git` và của lượt đọc tệp); `tu_xa.json` → `so_module.kiem_ban_ghi_tu_xa` (cùng bộ kiểm của đăng ký, base_url qua `kiem_url_lan`); `modules.json` → `kho.kiem_tep_modules` + `kho.kiem_cau_hinh_cong_khai` theo manifest module; `khoa_khach.json` → `khoa_khach.kiem_tep` (`bam` 64 hex, `bat`, `pham_vi` bắt buộc đúng kiểu); `combo.json` → `combo.kiem_hinh_dang`; `dia_chi.json` → `dia_chi.kiem_tra_va_chuan_hoa_url`; `model.json` → `kho.kiem_cai_dat_model`; `bi_mat/*` phải là đối tượng JSON (`bi_mat/danh_tinh.json` có bộ kiểm riêng: id đúng khuôn, email đúng khuôn, không trùng — NV79). Sai → `400` nêu tệp và quy tắc. Thứ được ghi là bản ĐÃ KIỂM (chuẩn hoá), không phải bytes thô.
+   - Riêng `bi_mat/khoi_phuc_phien.json` dùng bộ chuẩn hoá của `app/khoi_phuc_phien.py`, giống đường đọc trạng thái: bỏ mục sai kiểu và văn bản tự do, kiểm các trường điều khiển/tiến trình, dựng lại hướng dẫn từ tín hiệu có cấu trúc.
+   - Cấu hình trong `modules.json` chỉ được ghép vào kho cấu hình module dùng bộ kiểm đối tượng chung. Nếu ID module trùng đường kho chuyên dụng đã có bộ kiểm sở hữu riêng, khôi phục trả `400 sao_luu_khong_hop_le` trước khi đọc/ghi kho đó; cấu hình module không được thay nội dung kho của lõi.
    - Bản KHÔNG mật khẩu: không chứa `bi_mat/` (kể cả danh tính) — chỉ cấu trúc công khai; bản có mật khẩu chứa `bi_mat/` gồm `danh_tinh.json`.
    - **Đối chiếu với trạng thái đang có** — không nới an toàn, không đổi hướng khoá:
      * `nguon_git.json`: `tu_dong` và `yeu_cau_chu_ky` GIỮ giá trị đang có (chưa cấu hình = tắt) — khôi phục không bật tự cài, không tắt bắt chữ ký. Đổi `repo`/`nhanh`/`thu_muc` so với nguồn đang có (hoặc đặt nguồn mới khi `<DATA>/modules/` đã có module) thì GIỮ NGUYÊN cả tệp (lần đồng bộ đầu của nguồn mới tải bản của nguồn đó cho module đã cài, chờ quản trị duyệt) — đổi nguồn làm tay ở Hệ thống → Module.
@@ -4828,8 +4856,7 @@ vừa gỡ và không tự cài lại đúng bản đó. Module từ xa gỡ cù
   nếu dùng thì **chỉ đọc**.
 - **Kho public**: mọi người đọc được mã module và toàn bộ lịch sử commit — không đưa khoá, mật khẩu, địa chỉ nội
   bộ vào module; bí mật nhập lúc liên kết (trường `bi_mat`), lưu ở `/data/bi_mat/` quyền 0600.
-- Khoá API, token không xuất hiện trong phản hồi API, nhật ký hay thông báo lỗi; chỉ hiện dạng che `…abcd`. Các tuyến
-  API quản trị (`/api/he-thong`, `/api/modules`, `/api/modules/catalog`, `/api/tinh-nang`) đòi hỏi khoá quản trị hoặc phiên quản trị viên và không lộ tên kho git hay bí mật.
+- Lõi che khoá đã biết và các mẫu token trước khi ghi nhật ký; các trường bí mật cấu hình chỉ hiện dạng che `…abcd`. Đây không phải bảo đảm mọi nội dung lỗi đều sạch: một số kết quả cài/sức khoẻ/hành động/tích hợp và mã lỗi thượng nguồn còn do module hoặc nguồn cung cấp, bộ che có thể bỏ sót bí mật không nhận diện được. Không đưa bí mật vào văn bản/mã lỗi; chỉ chia sẻ phản hồi và nhật ký sau khi kiểm tra. Các tuyến API quản trị (`/api/he-thong`, `/api/modules`, `/api/modules/catalog`, `/api/tinh-nang`) đòi hỏi khoá quản trị hoặc phiên quản trị viên.
 - Giao diện web sử dụng phiên cookie HttpOnly `w2a_phien` và header `X-CSRF-Token` lưu trong bộ nhớ; không còn lưu khoá quản trị trên trình duyệt. Khoá API dán vào form bị xoá khỏi trang ngay khi gửi.
 
 #### Nhật ký chống sửa lén (chuỗi băm)
@@ -4838,14 +4865,21 @@ Mỗi bản ghi nhật ký mới mang `truoc` (băm SHA-256 của bản ghi li�
 (SHA-256 của `truoc` + bản ghi đã chuẩn hoá sau khi che bí mật). Sửa/xoá/đổi chỗ/chèn một dòng ở giữa
 làm đứt chuỗi và bị phát hiện bằng `GET /api/nhat-ky/chuoi` (chỉ quản trị): `ok`, `so_ban_ghi`,
 `neo_dau`, `dau_cuoi`, `loi` (`bam_sai` — nội dung bị sửa; `dut_chuoi` — mất liên kết; `thieu_bam_giua_chuoi`
-— dòng chèn tay). Khi khởi động, chuỗi hỏng thì lõi ghi một dòng cảnh báo kênh `he_thong`.
+— dòng chèn tay). `so_loi` là tổng lỗi, còn `loi` chỉ giữ tối đa 20 mục.
+Mỗi mục lỗi có `tep`, `dong` (dòng vật lý trong tệp, từ 1), `luc` (thời điểm
+bản ghi, `null` nếu không hợp lệ), và `vi_tri` (thứ tự dòng không rỗng trên toàn
+chuỗi tệp, từ 1). Không dùng `vi_tri` làm số dòng trong một tệp riêng.
 
-Cách neo ngoài: định kỳ gọi `GET /api/nhat-ky/chuoi`, chép `dau_cuoi` ra sổ ngoài web2api (giấy, tệp riêng).
-Khi cần đối chứng, so `dau_cuoi` hiện tại với sổ: khớp mà `ok` là `true` thì chuỗi từ lần neo đến nay nguyên vẹn.
+Khi kiểm nền, lỗi chưa báo tạo cảnh báo ở log vận hành và kênh `he_thong`, kèm
+vị trí/thời điểm lỗi mới đầu tiên. Lõi chỉ nhớ điểm đã báo trong bộ nhớ của tiến trình;
+xoay tên tệp không làm lỗi cũ thành mới, còn khởi động lại sẽ báo lại lỗi còn tồn tại.
+Tệp dấu cũ `nhat_ky/chuoi_da_bao.json` không còn được dùng.
+`GET /api/nhat-ky/chuoi` quét các tệp nhật ký còn giữ độc lập với cache cảnh báo, vẫn trả `ok=false` cho lỗi đã báo. Khi vận hành, gọi đường này bằng quyền quản trị để kiểm trực tiếp; không suy ra chuỗi nguyên vẹn chỉ vì không có cảnh báo mới và không cần xoá cache hay khởi động lại để kiểm.
+Chuỗi SHA-256 không khoá không chống được người có quyền viết lại toàn bộ nhật ký và tính lại băm.
 
-Giới hạn đã biết: kẻ xoá trọn ĐẦU hoặc ĐUÔI chuỗi **và** sửa được cả sổ neo ngoài thì không phát hiện được —
-chuỗi băm chỉ phát hiện sửa/xoá/chèn ở GIỮA. `xoa_cu` / xoay vòng làm mất đầu chuỗi là hợp lệ (bản ghi đầu
-còn lại thành điểm bắt đầu mới, `neo_dau` đổi). Tắt khẩn cấp bằng `WEB2API_NHAT_KY_CHUOI_BAM=0` (mặc định `1`).
+Cách neo ngoài: định kỳ gọi `GET /api/nhat-ky/chuoi`, lưu thời điểm, `neo_dau`, `dau_cuoi` và `so_ban_ghi` vào sổ độc lập ngoài quyền sửa của tiến trình web2api. Giữ bản sao nhật ký tương ứng nếu cần đối chứng sau khi xoay vòng. Nếu chưa có bản ghi mới hay xoay vòng, so cả hai đầu và số bản ghi với mốc đã lưu. Nếu có bản ghi mới, kiểm mốc `dau_cuoi` cũ còn trong phần lịch sử được giữ và chuỗi liên kết từ đó tới đầu cuối mới; thay đổi đầu chuỗi phải đối chiếu chính sách xoay vòng và bản sao độc lập. API hiện không tự nhận hoặc đối chiếu neo ngoài.
+
+Giới hạn đã biết: khi không có neo độc lập, xoá trọn ĐẦU hoặc ĐUÔI (kể cả xoá hết) vẫn có thể trả `ok=true`; không cần sửa sổ neo để tạo kết quả đó. Chỉ so `dau_cuoi` cũng không phát hiện cắt đầu nếu đầu cuối còn nguyên. `ok=true` chỉ có nghĩa bộ kiểm không tìm thấy lỗi trong các bản ghi đọc được, không chứng minh nhật ký đầy đủ; dòng JSON hỏng bị bỏ qua. `xoa_cu` / xoay vòng làm mất đầu chuỗi là hợp lệ (bản ghi đầu còn lại thành điểm bắt đầu mới, `neo_dau` đổi). Tắt khẩn cấp bằng `WEB2API_NHAT_KY_CHUOI_BAM=0` (mặc định `1`).
 
 ### Xử lý sự cố thường gặp
 
@@ -4927,7 +4961,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/nhat-ky` | Có | Xem nhật ký hệ thống (mới nhất trước; lọc theo `kenh`, `muc`, `q`, phân trang `truoc` = `luc` của dòng cuối trang trước, `gioi_han` ≤ 500). Kênh của lõi: `cuoc_goi` — mỗi lượt `/v1` đúng một dòng (người gọi, đường, model, module, mã HTTP, ms, `usage` nếu có, `request_id` và `ma_yeu_cau` (cùng giá trị: `x-request-id` của khách nếu hợp lệ — ≤ 128 ký tự `[A-Za-z0-9._-]` — không thì lõi sinh `req.<16 hex>`; giá trị khách gửi không hợp lệ không được ghi); `dut: true` khi luồng đứt giữa chừng; KHÔNG nội dung lời nhắn/trả lời hay khoá), phản hồi `/v1` mang tiêu đề `x-request-id` (khớp `request_id` trong dòng) và `X-Web2api-Module` (tiền tố module đã phục vụ); `he_thong` — khởi động, nạp/đổi/gỡ module, cấu hình hỏng |
 | `GET /api/nhat-ky/kenh` | Có | Danh sách kênh nhật ký đang có bản ghi (`kenh`, `so_dong`, `lan_cuoi`) |
 | `DELETE /api/nhat-ky` | Có | Xoá bản ghi nhật ký cũ hơn N ngày (`truoc_ngay=N`, 0 ≤ N ≤ 36500; thiếu → `400`, không xoá gì) |
-| `GET /api/nhat-ky/chuoi` | Có | Kiểm tra chuỗi băm chống sửa lén của nhật ký: `ok`, `so_ban_ghi`, `so_ban_ghi_cu`, `neo_dau` (băm neo đầu chuỗi còn lại), `dau_cuoi` (băm bản ghi cuối — chép ra ngoài làm neo), `loi` (tối đa 20 mục `vi_tri`/`tep`/`ly_do`: `bam_sai`, `dut_chuoi`, `thieu_bam_giua_chuoi`). Không trả nội dung bản ghi. Xem «Nhật ký chống sửa lén» |
+| `GET /api/nhat-ky/chuoi` | Có | Kiểm tra chuỗi băm chống sửa lén của nhật ký: `ok`, `so_ban_ghi`, `so_ban_ghi_cu`, `neo_dau` (băm neo đầu chuỗi còn lại), `dau_cuoi` (băm bản ghi cuối — chép ra ngoài làm neo), `so_loi` (tổng lỗi), `loi` (tối đa 20 mục `vi_tri`/`tep`/`dong`/`luc`/`ly_do`: `bam_sai`, `dut_chuoi`, `thieu_bam_giua_chuoi`). `vi_tri` tính toàn chuỗi; `dong` là dòng vật lý trong tệp. Không trả nội dung bản ghi. Xem «Nhật ký chống sửa lén» |
 | `GET /api/khoa-khach` | Có | Danh sách khoá khách (không băm, không khoá thô) |
 | `POST /api/khoa-khach` | Có | Tạo khoá khách mới (nhãn, phạm vi, hạn dùng `het_han`; không nêu phạm vi = `["chat"]`, `["*"]` phải nêu tường minh, danh sách rỗng hoặc mã sai → `400`; trả về khoá thô một lần duy nhất) |
 | `POST /api/khoa-khach/{id}/xoay` | Có | Xoay khoá khách (thân tuỳ chọn `{"cu_giay": <0..2592000>}`, mặc định 604800 / 7 ngày; sinh khoá mới trả về một lần, giữ khoá cũ trong cửa sổ) |
@@ -4970,7 +5004,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/tai-khoan/dang-nhap-hang-loat/trang-thai` | Có | Tiến độ từng dòng (`trang_thai_luot`, `ket_qua`, `tom_tat`); chưa có lượt nào → `404` `luot_khong_co` |
 | `POST /api/tai-khoan/dang-nhap-hang-loat/dung` | Có | Dừng lượt đang chạy (giữ kết quả đã xong); không có lượt đang chạy → `404` `luot_khong_chay` |
 | `POST /api/tai-khoan/dang-nhap-tu-dong/bat-dau` | Có | Lượt đăng nhập TỰ ĐỘNG hàng loạt (`module_id`, `van_ban` hoặc mảng cấu trúc `tai_khoan` [NV120], `bo_qua_email` tuỳ chọn, `kieu`: `"truc_tiep"` hoặc `"danh_tinh"`): tái dùng `LuotChay` gọi `mod.dang_nhap` hoặc kết nối đăng nhập danh tính + tái dùng hồ sơ; module chưa hỗ trợ → `400`; đang có lượt chạy → `409` (NV88, NV101, NV120). Hỗ trợ OTP dạng khoá Base32 TOTP hoặc mã 6–8 chữ số. Cột thứ tư tuỳ chọn của `van_ban` (`email|mật khẩu|mã2fa|gmail`) hoặc trường `ma_tu_hop_thu` trong từng phần tử của `tai_khoan`: `true` = lấy mã xác minh từ hộp thư trùng email tài khoản, email = hộp thư quản trị chỉ định rõ; kiểm đồng bộ `400 khong_co_hop_thu` / module không khai `xac_minh_email` → `400` trước khi chạy (NV122) |
-| `POST /api/tai-khoan/khoi-phuc` | Có | Khôi phục nhiều tầng (a)→(d) cho một tài khoản (`module_id`, `khoa`, `email` tuỳ chọn) → `{thanh_cong, tang, ma_loi, can_nguoi, huong_dan, khoa_moi, url_novnc}`; khoá lạ/không thuộc module → `404`; sai khuôn → `400` (NV88) |
+| `POST /api/tai-khoan/khoi-phuc` | Có | Khôi phục nhiều tầng (a)→(d) cho một tài khoản (`module_id`, `khoa`, `email` tuỳ chọn) → `{thanh_cong, tang, ma_loi, can_nguoi, huong_dan, khoa_moi, url_novnc, tang_da_chay, tang_bo_qua, tang_ket_qua, tinh_huong}`; ghi đúng tầng đã chạy và lý do bỏ qua; khoá lạ/không thuộc module → `404`; sai khuôn → `400` (NV88) |
 | `GET /api/tai-khoan/khoi-phuc/trang-thai` | Có | Trạng thái khôi phục của tài khoản (`hong_b_lien_tiep`, `ngung_tu_dang_nhap`, `can_nguoi`…) — không chứa bí mật (NV88) |
 | `GET /api/danh-tinh` | Có | Liệt kê hồ sơ Google (trạng thái đăng nhập, hồ sơ trình duyệt, module đã gắn) — sổ danh tính của lõi (NV92) |
 | `POST /api/danh-tinh` | Có | Tạo hồ sơ Google + tự đăng nhập nền (`email` bắt buộc; `mat_khau`/`ma_2fa`/`nhan` tuỳ chọn; không mật khẩu → chỉ kiểm «đi tắt»); chạy lần lượt, dừng được (`LuotChay`); đang có lượt chạy → `409` (NV92) |

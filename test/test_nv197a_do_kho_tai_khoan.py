@@ -201,9 +201,12 @@ def test_het_han_muc_tu_chuyen_tai_khoan(moi_truong):
     da_danh_dau = []
 
     class ModuleGiaHetHanMuc:
+        def khoa_tai_khoan(self):
+            return ["khoa-1", "khoa-2"]
+
         async def lam_moi_phien(self, khoa):
             return kp.KetQuaKhoiPhuc(False, tang=kp.TANG_A,
-                                     ma_loi="het_han_muc")
+                                     ma_trang_thai=429)
 
         def tai_khoan_ke(self, khoa):
             return "khoa-2"
@@ -218,7 +221,7 @@ def test_het_han_muc_tu_chuyen_tai_khoan(moi_truong):
     kq = r.json()
     assert kq["tang"] == "c", kq
     assert kq["khoa_moi"] == "khoa-2", kq
-    assert da_danh_dau == [("khoa-1", "het_han_muc")]
+    assert da_danh_dau == [("khoa-1", "han_muc")]
 
 
 # ── (f) hết phiên → đánh dấu + khôi phục có giới hạn ─────────────────────────
@@ -251,6 +254,9 @@ def test_khoi_phuc_tang_a_lam_moi(moi_truong):
     from app import khoi_phuc_phien as kp
 
     class ModuleGiaLamMoi:
+        def co_tai_khoan(self, khoa):
+            return khoa == "khoa-a"
+
         async def lam_moi_phien(self, khoa):
             return kp.KetQuaKhoiPhuc(True, tang=kp.TANG_A)
 
@@ -269,6 +275,9 @@ def test_khoi_phuc_gioi_han_2_lan_hong(moi_truong):
     from app.tai_khoan_hang_loat import BiMatTam
 
     class ModuleGiaHong:
+        def co_tai_khoan(self, khoa):
+            return khoa == "khoa-hong"
+
         def mat_khau_da_luu(self, khoa):
             return BiMatTam("mat-khau-gia")
 

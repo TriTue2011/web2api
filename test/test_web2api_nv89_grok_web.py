@@ -307,6 +307,14 @@ def test_lam_moi_phien_het_han(mod, may_chu_phien):
     assert kq.ma_trang_thai == 401
 
 
+def test_lam_moi_phien_khong_dung_uid_cookie(mod, may_chu_phien):
+    mod._goc_https = may_chu_phien
+    jar = {"sso": SSO_GIA_HET_HAN, "x-userid": "uid-gia-da-cache"}
+    mod._tai_khoan = [jar]
+    kq = chay(mod.lam_moi_phien(mod._khoa_tu_jar(jar)))
+    assert not kq.thanh_cong and kq.ma_trang_thai == 401
+
+
 def test_lam_moi_phien_khoa_la(mod):
     kq = chay(mod.lam_moi_phien("gr-khong-co"))
     assert not kq.thanh_cong and kq.ma_loi == "khoa_khong_co"

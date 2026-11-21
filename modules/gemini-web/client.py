@@ -58,16 +58,22 @@ _UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 class LoiGeminiWeb(Exception):
     """Lỗi chung của máy khách; ``ma`` là HTTP status tương ứng để trả khách."""
 
-    def __init__(self, ma: int, thong_diep: str):
+    def __init__(self, ma: int, thong_diep: str, *, http: int | None = None,
+                 nguon: str = "khong_xac_dinh", nguyen_nhan: str = "khong_xac_dinh"):
         super().__init__(thong_diep)
         self.ma = ma
+        self.http = http
+        self.nguon = nguon
+        self.nguyen_nhan = nguyen_nhan
 
 
 class LoiXacThuc(LoiGeminiWeb):
     """Cookie bị từ chối (401/403) — tài khoản này hỏng, nên chuyển tài khoản."""
 
-    def __init__(self, thong_diep: str = "cookie Google không được gemini.google.com chấp nhận"):
-        super().__init__(401, thong_diep)
+    def __init__(self, thong_diep: str = "cookie Google không được gemini.google.com chấp nhận",
+                 *, http: int = 401):
+        super().__init__(401, thong_diep, http=http,
+                         nguon="nha_cung_cap", nguyen_nhan="phien_bi_tu_choi")
 
 
 class LoiHanMuc(LoiGeminiWeb):
@@ -326,32 +332,37 @@ class GeminiWebClient:
         return f"GeminiWebClient(da_init={self._snlm0e is not None})"
 
     def _kiem_ma(self, ma: int, buoc: str) -> None:
-        if ma in (401, 403):
+        if ma == 401:
             raise LoiXacThuc(f"cookie không được chấp nhận ở bước {buoc} (HTTP {ma})")
         if ma == 429:
             raise LoiHanMuc(f"giới hạn lượt gọi ở bước {buoc}")
-        if ma >= 500:
-            raise LoiMayChu(f"máy chủ lỗi ở bước {buoc} (HTTP {ma})")
         if ma >= 400:
-            raise LoiMayChu(f"đáp án lạ ở bước {buoc} (HTTP {ma})")
+            raise LoiGeminiWeb(ma, f"yêu cầu lỗi ở bước {buoc}", http=ma,
+                               nguon="nha_cung_cap", nguyen_nhan=(
+                                   "truy_cap_bi_tu_choi" if ma == 403 else "loi_may_chu"))
 
-    async def init(self) -> None:
-        """Lấy mã phiên SNlM0e; cookie hỏng → LoiXacThuc."""
+    async def _trang_chu(self) -> httpx.Response:
         if self._dong:
             raise LoiMayChu("client đã đóng")
         try:
             r = await self._client.get("/")
-        except httpx.TimeoutException as e:
-            raise LoiHetGio(f"hết giờ chờ tải trang chủ: {type(e).__name__}") from None
-        except httpx.HTTPError as e:
-            raise LoiMayChu(f"không nối được gemini.google.com: {type(e).__name__}") from None
-        self._kiem_ma(r.status_code, "init")
+        except httpx.HTTPError:
+            raise LoiGeminiWeb(502, "không tải được trang chủ",
+                               nguon="mang", nguyen_nhan="loi_mang") from None
+        self._kiem_ma(r.status_code, "trang_chu")
+        if r.is_redirect and r.has_redirect_location:
+            dich = r.url.join(r.headers["location"])
+            if dich.scheme == "https" and dich.host == "accounts.google.com":
+                raise LoiXacThuc("trang chuyển về miền đăng nhập", http=r.status_code)
+        return r
+
+    async def init(self) -> None:
+        """Lấy mã phiên SNlM0e từ trang chủ."""
+        r = await self._trang_chu()
         khop = _MAU_SNLM0E.search(r.text)
-        if not khop:
-            # Trang đăng nhập Google cũng trả 200 nhưng không có SNlM0e.
-            if "accounts.google.com" in r.text or "signin" in r.text.lower():
-                raise LoiXacThuc("cookie hết hạn — trang chủ chuyển về đăng nhập")
-            raise LoiMayChu("không lấy được mã phiên SNlM0e từ trang chủ")
+        if r.status_code != 200 or not khop:
+            raise LoiGeminiWeb(502, "trang chủ thiếu mã phiên", http=r.status_code,
+                               nguon="parser", nguyen_nhan="sai_cau_truc")
         self._snlm0e = khop.group(1)
         # httpx tự cập nhật cookie jar từ Set-Cookie (cơ chế xoay __Secure-1PSIDTS
         # trong phiên, như auto_refresh của gói tham khảo nhưng chỉ trong RAM).
@@ -359,15 +370,7 @@ class GeminiWebClient:
     async def lay_model_kha_dung(self) -> list[str]:
         """Mã model tài khoản này dùng được (NV91-P3): đọc khối model-list
         nhúng trong trang chủ đã đăng nhập. 401/403 → LoiXacThuc."""
-        if self._dong:
-            raise LoiMayChu("client đã đóng")
-        try:
-            r = await self._client.get("/")
-        except httpx.TimeoutException as e:
-            raise LoiHetGio(f"hết giờ chờ tải trang chủ: {type(e).__name__}") from None
-        except httpx.HTTPError as e:
-            raise LoiMayChu(f"không nối được gemini.google.com: {type(e).__name__}") from None
-        self._kiem_ma(r.status_code, "lay_model")
+        r = await self._trang_chu()
         return trich_model_tu_html(r.text)
 
     async def _tham_so_va_du_lieu(self, prompt: str, ten_model: str):

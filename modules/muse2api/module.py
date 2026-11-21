@@ -52,8 +52,8 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator
 
-from app import tu_lam_moi
-from app.khoi_phuc_phien import KetQuaKhoiPhuc, TaiKhoanCanKhoiPhuc
+from app import danh_tinh, tu_lam_moi
+from app.khoi_phuc_phien import KetQuaKhoiPhuc, TaiKhoanCanKhoiPhuc, ket_qua_dung_tham_do
 from app.lam_moi_model import LoiLamMoiModel
 from app.tai_khoan_hang_loat import BiMatTam, DongDaTach, KetQuaDangNhap
 
@@ -63,12 +63,62 @@ from .protocol import AuthError, Gateway, GatewayError, fetch_access_token, fetc
 
 log = logging.getLogger("web2api.module.muse2api")
 
+
+class _LoiTrinhDuyetTruocSubmit(KetQuaDangNhap):
+    nguon_loi = "dich_vu_phu"
+
+
 MODEL_ID = "muse"
 
 #: ID module trong sổ cấu hình của lõi (khớp manifest ``id``).
 MODULE_ID = "muse2api"
 _THU_MUC_MODULE = Path(__file__).resolve().parent
 _TRUONG_CAU_HINH_CACHE: list | None = None
+
+# Chỉ các mã do BoLamMoiCookie khai báo được đi qua hợp đồng lõi. Mã lạ không
+# được phát lại; lõi nhận một tín hiệu trung lập để vẫn đo được lượt.
+_LAM_MOI_COOKIE_HOP_DONG = {
+    "khong_co_ho_so_gan": (
+        "het_han", "cau_hinh", "anh_xa_thieu", 401, None),
+    "chua_cau_hinh_dich_vu": (
+        "het_han", "cau_hinh", "cau_hinh_thieu", None, None),
+    "loi_dich_vu": (
+        "het_han", "dich_vu_phu", "loi_dich_vu", None, None),
+    "ho_so_dang_mo": (
+        "can_nguoi", "dich_vu_phu", "ho_so_dang_mo", 409, "ho_so_dang_mo"),
+    "ho_so_khong_con": (
+        "can_nguoi", "dich_vu_phu", "ho_so_khong_con", 404, "ho_so_khong_con"),
+    "khong_co_hatch_sess": (
+        "can_nguoi", "dich_vu_phu", "khong_the_kiem_tra", 404, None),
+    "cookie_moi_cung_hong": (
+        "het_han", "nha_cung_cap", "phien_bi_tu_choi", 401, None),
+    "cookie_moi_giong_cu": (
+        "het_han", "nha_cung_cap", "phien_bi_tu_choi", 401, None),
+    "loi_kiem_cookie_moi": (
+        "het_han", "nha_cung_cap", "khong_the_kiem_tra", None, None),
+    "loi_thay_cookie": (
+        "het_han", "cau_hinh", "loi_dich_vu", None, None),
+    "loi_luu_cau_hinh": (
+        "het_han", "cau_hinh", "loi_dich_vu", None, None),
+    "dang_nghi_luy_thua": (
+        "het_han", "dieu_phoi", "dang_nghi", None, None),
+    "het_tran_ngay": (
+        "het_han", "dieu_phoi", "dang_nghi", None, None),
+    "dang_chay": (
+        "het_han", "dieu_phoi", "khong_the_kiem_tra", None, None),
+    "khoa_khong_co": (
+        "khoa_khong_co", "cau_hinh", "khong_co_khoa", None, None),
+    "loi_noi_bo": (
+        "loi_khong_ro", "dieu_phoi", "khong_xac_dinh", None, None),
+}
+
+
+def _ket_qua_lam_moi_cookie(ma: object) -> tuple[str, str, str, int | None, str | None]:
+    """Đổi mã adapter nội bộ thành tín hiệu đóng của hợp đồng khôi phục."""
+    ket_qua = _LAM_MOI_COOKIE_HOP_DONG.get(ma)
+    if ket_qua is None:
+        return "loi_khong_ro", "khong_xac_dinh", "khong_xac_dinh", None, None
+    return ket_qua
 
 
 def phan_loai_loi(ma: int, loi: dict, boi_canh: dict) -> str | None:
@@ -293,7 +343,7 @@ class Module:
         ds, giu = [], []
         co_dat = False
         for c, (ok, loi, bi_tu_choi) in zip(cookies, kqs):
-            muc = {"khoa": _che(c), "ok": ok, "loi": loi}
+            muc = {"khoa": _che(c), "ok": ok, "loi": str(loi) if loi else None}
             ds.append(muc)
             if ok:
                 co_dat = True
@@ -309,7 +359,7 @@ class Module:
                 "cau_hinh_luu": {"cookies": giu}}
 
     @staticmethod
-    def _kiem_cookie(cookies: str) -> tuple[bool, str | None, bool]:
+    def _kiem_cookie(cookies: str) -> tuple[bool, str | GatewayError | None, bool]:
         """Kiểm cookie. Trả về (ok, loi, bi_tu_choi)."""
         try:
             fetch_access_token(cookies)
@@ -317,6 +367,9 @@ class Module:
             return True, None, False
         except AuthError as e:
             return False, f"cookie không hợp lệ/hết hạn: {e}", True
+        except GatewayError as e:
+            # Giữ mã gốc cho bộ kiểm phiên, không cần suy lại từ chuỗi lỗi.
+            return False, e, False
         except Exception as e:  # noqa: BLE001
             return False, f"{type(e).__name__}: {e}", False
 
@@ -364,7 +417,7 @@ class Module:
             raise LoiLamMoiModel("xac_thuc")
         raise LoiLamMoiModel("mang")
 
-    async def _kiem_phien_tai_khoan(self, acc: _TaiKhoan) -> tuple[bool, str | None, bool]:
+    async def _kiem_phien_tai_khoan(self, acc: _TaiKhoan) -> tuple[bool, str | GatewayError | None, bool]:
         cookies = acc.cookies
         ok, loi, bi_tu_choi = await asyncio.to_thread(self._kiem_cookie, cookies)
         if bi_tu_choi and acc.cookies == cookies:
@@ -375,7 +428,7 @@ class Module:
     async def suc_khoe(self) -> dict:
         async def _kiem(acc: _TaiKhoan):
             ok, loi, _ = await self._kiem_phien_tai_khoan(acc)
-            return {"khoa": _che(acc.cookies), "ok": ok, "loi": loi,
+            return {"khoa": _che(acc.cookies), "ok": ok, "loi": str(loi) if loi else None,
                     "dang_dung": acc._gw is not None}
         ds = await asyncio.gather(*[_kiem(a) for a in self._accs]) if self._accs else []
         return {"ok": any(d["ok"] for d in ds), "khoa": ds}
@@ -420,6 +473,12 @@ class Module:
         bam = hashlib.sha256(str(khoa).encode("utf-8")).hexdigest()[:16]
         return f"muse2api-{bam}"
 
+    def danh_tinh_id_cua(self, khoa: str) -> str | None:
+        acc = self._tim_acc(khoa)
+        khoa93 = self._khoa_nv93_tu_cookie(acc.cookies) if acc else khoa
+        tk = next((tk for tk in self.liet_ke_tai_khoan() if tk["khoa"] == khoa93), None)
+        return danh_tinh.id_cua_tai_khoan(MODULE_ID, tk["email"], tk["ho_so"]) if tk else None
+
 
 
     async def dang_nhap(self, tai_khoan: DongDaTach) -> KetQuaDangNhap:
@@ -463,21 +522,31 @@ class Module:
         """
         acc = self._tim_acc(khoa)
         if acc is None:
-            return KetQuaKhoiPhuc(False, tang="a", ma_loi="khoa_khong_co")
+            return KetQuaKhoiPhuc(
+                False, tang="a", ma_loi="khoa_khong_co",
+                nguon_loi="cau_hinh", nguyen_nhan="khong_co_khoa")
         try:
-            ok, _loi, bi_tu_choi = await asyncio.to_thread(
+            ok, loi, bi_tu_choi = await asyncio.to_thread(
                 self._kiem_cookie, acc.cookies)
         except Exception as e:
             # Lỗi lạ khi kiểm → thất bại đóng (không coi như còn sống).
             log.warning("muse2api: kiểm lại cookie lỗi không ngờ: %s",
                         type(e).__name__)
-            return KetQuaKhoiPhuc(False, tang="a", ma_loi="loi_mang")
+            return KetQuaKhoiPhuc(
+                False, tang="a", ma_loi="loi_mang",
+                nguon_loi="mang", nguyen_nhan="loi_mang")
         if ok:
             acc.khoe = True
-            return KetQuaKhoiPhuc(True, tang="a")
+            return KetQuaKhoiPhuc(
+                True, tang="a", nguon_loi="nha_cung_cap",
+                nguyen_nhan="thanh_cong")
         acc.khoe = False
         if bi_tu_choi:
-            kq_lm = await self._bo_lam_moi_cookie.lam_moi(khoa)
+            try:
+                kq_lm = await self._bo_lam_moi_cookie.lam_moi(khoa)
+            except TimeoutError:
+                return KetQuaKhoiPhuc(False, tang="a", ma_loi="het_gio",
+                                      nguon_loi="dich_vu_phu", nguyen_nhan="loi_dich_vu")
             if kq_lm.get("ok"):
                 # Kiểm phiên SAU KHI THAY (bổ sung NV230): cookie mới đã
                 # qua bootstrap TRƯỚC khi thay, nhưng phải xác nhận lại
@@ -487,28 +556,52 @@ class Module:
                 khoa_moi = kq_lm.get("khoa_moi") or khoa
                 acc_moi = self._tim_acc(khoa_moi) or acc
                 try:
-                    ok2, _loi2, bi_tu_choi2 = await asyncio.to_thread(
+                    ok2, loi2, bi_tu_choi2 = await asyncio.to_thread(
                         self._kiem_cookie, acc_moi.cookies)
                 except Exception:
-                    ok2, bi_tu_choi2 = False, False
+                    ok2, loi2, bi_tu_choi2 = False, None, False
                 if ok2:
                     acc_moi.khoe = True
-                    return KetQuaKhoiPhuc(True, tang="a",
-                                          khoa_moi=khoa_moi)
+                    return KetQuaKhoiPhuc(
+                        True, tang="a", khoa_moi=khoa_moi,
+                        nguon_loi="nha_cung_cap", nguyen_nhan="thanh_cong")
                 acc_moi.khoe = False
                 if bi_tu_choi2:
-                    return KetQuaKhoiPhuc(False, tang="a",
-                                          ma_loi="het_han",
-                                          ma_trang_thai=401)
-                return KetQuaKhoiPhuc(False, tang="a",
-                                      ma_loi="loi_may_chu")
+                    return KetQuaKhoiPhuc(
+                        False, tang="a", ma_loi="het_han",
+                        ma_trang_thai=401, nguon_loi="nha_cung_cap",
+                        nguyen_nhan="phien_bi_tu_choi")
+                return self._loi_probe_cookie(loi2)
             if kq_lm.get("can_nguoi"):
+                ma, nguon, nguyen_nhan, ma_http, tinh_huong = \
+                    _ket_qua_lam_moi_cookie(kq_lm.get("ma"))
                 return KetQuaKhoiPhuc(
-                    False, tang="a", ma_loi="can_nguoi", can_nguoi=True,
-                    huong_dan=str(kq_lm.get("huong_dan") or ""))
-            return KetQuaKhoiPhuc(False, tang="a", ma_loi="het_han",
-                                  ma_trang_thai=401)
-        return KetQuaKhoiPhuc(False, tang="a", ma_loi="loi_may_chu")
+                    False, tang="a", ma_loi=ma, ma_trang_thai=ma_http,
+                    can_nguoi=True, tinh_huong=tinh_huong,
+                    nguon_loi=nguon, nguyen_nhan=nguyen_nhan)
+            ma, nguon, nguyen_nhan, ma_http, _ = \
+                _ket_qua_lam_moi_cookie(kq_lm.get("ma"))
+            return KetQuaKhoiPhuc(
+                False, tang="a", ma_loi=ma, ma_trang_thai=ma_http,
+                nguon_loi=nguon, nguyen_nhan=nguyen_nhan)
+        return self._loi_probe_cookie(loi)
+
+    @staticmethod
+    def _loi_probe_cookie(loi: str | GatewayError | None) -> KetQuaKhoiPhuc:
+        if isinstance(loi, GatewayError):
+            if loi.status == -1:
+                return KetQuaKhoiPhuc(False, tang="a", ma_loi="loi_mang",
+                                      nguon_loi="mang", nguyen_nhan="loi_mang")
+            if loi.status == 200:
+                return KetQuaKhoiPhuc(False, tang="a", ma_trang_thai=loi.status,
+                                      nguon_loi="parser", nguyen_nhan="sai_cau_truc")
+            return KetQuaKhoiPhuc(
+                False, tang="a", ma_loi="loi_may_chu", ma_trang_thai=loi.status,
+                nguon_loi="nha_cung_cap", nguyen_nhan=(
+                    "truy_cap_bi_tu_choi" if loi.status == 403 else "loi_may_chu"))
+        return KetQuaKhoiPhuc(
+            False, tang="a", ma_loi="loi_may_chu",
+            nguon_loi="nha_cung_cap", nguyen_nhan="khong_the_kiem_tra")
 
     async def dang_nhap_tu_dong(self, tai_khoan: TaiKhoanCanKhoiPhuc,
                                 trinh_duyet) -> KetQuaKhoiPhuc:
@@ -661,9 +754,8 @@ class Module:
                     kq0 = await self.lam_moi_phien(khoa)
                 except Exception:
                     kq0 = None
-                if kq0 is not None and getattr(kq0, "thanh_cong", False):
-                    return KetQuaKhoiPhuc(True, tang="T0",
-                                          khoa_moi=getattr(kq0, "khoa_moi", None))
+                if kq0 is not None and (dung := ket_qua_dung_tham_do(kq0, "T0")) is not None:
+                    return dung
             # T1
             if nghi_t1_giay and float(nghi_t1_giay) > 0:
                 await asyncio.sleep(float(nghi_t1_giay))
@@ -672,9 +764,8 @@ class Module:
                         kq1 = await self.lam_moi_phien(khoa)
                     except Exception:
                         kq1 = None
-                    if kq1 is not None and getattr(kq1, "thanh_cong", False):
-                        return KetQuaKhoiPhuc(True, tang="T1",
-                                              khoa_moi=getattr(kq1, "khoa_moi", None))
+                    if kq1 is not None and (dung := ket_qua_dung_tham_do(kq1, "T1")) is not None:
+                        return dung
             # T2, trong khóa serial riêng của module này
             async with self._lay_khoa_tu_dong():
                 bay_gio = time.time()
@@ -714,7 +805,8 @@ class Module:
                                        "trong hồ sơ đã gắn. Hãy mở noVNC của "
                                        "workspace, xử lý xong rồi bấm "
                                        "«Đã xử lý xong»."))
-                    return KetQuaKhoiPhuc(False, tang="T2", ma_loi=ma)
+                    return KetQuaKhoiPhuc(False, tang="T2", ma_loi=ma,
+                                          nguon_loi=getattr(kq2, "nguon_loi", "khong_xac_dinh"))
                 # T3: kiểm lại khoá mới bằng bootstrap, không tin lời T2.
                 cookie_moi = getattr(kq2, "cookie", "") or ""
                 khoa_moi = self._khoa_tu_cookies(cookie_moi) if cookie_moi else None
@@ -725,8 +817,10 @@ class Module:
                     kq3 = await self.lam_moi_phien(khoa_moi)
                 except Exception:
                     kq3 = None
-                if kq3 is not None and getattr(kq3, "thanh_cong", False):
-                    return KetQuaKhoiPhuc(True, tang="T3", khoa_moi=khoa_moi)
+                if kq3 is not None and (dung := ket_qua_dung_tham_do(kq3, "T3")) is not None:
+                    if dung.thanh_cong and dung.khoa_moi is None:
+                        return KetQuaKhoiPhuc(True, tang="T3", khoa_moi=khoa_moi)
+                    return dung
                 ma3 = getattr(kq3, "ma_loi", "") if kq3 is not None else ""
                 return KetQuaKhoiPhuc(False, tang="T3",
                                       ma_loi=ma3 or "het_han")
@@ -934,6 +1028,7 @@ class Module:
         email = str(ho_so.get("email") or "") if isinstance(ho_so, dict) else ""
         if trinh_duyet is None:
             return KetQuaDangNhap(False, ma_loi="can_nguoi")
+        da_submit = False
         try:
             # Đi tắt: hồ sơ đã có phiên muse.ai còn hiệu lực.
             await trinh_duyet.mo_trang(self._URL_TAI_DUNG)
@@ -943,6 +1038,7 @@ class Module:
                 return KetQuaDangNhap(False, ma_loi="can_nguoi")
             if "da_dang_nhap" not in tin_hieu:
                 # Thử «Đăng nhập bằng Google» trong hồ sơ (có thể không có).
+                da_submit = True
                 await trinh_duyet.bam(self._BO_CHON_GOOGLE)
                 da_vao = False
                 for _ in range(20):
@@ -959,10 +1055,14 @@ class Module:
             try:
                 cookie = await trinh_duyet.doc_cookie("muse.ai")
             except Exception:
+                if not da_submit:
+                    return _LoiTrinhDuyetTruocSubmit(False, ma_loi="khong_lay_duoc_phien")
                 cookie = {}
             hatch_sess = (cookie.get("hatch_sess")
                           if isinstance(cookie, dict) else None)
         except Exception:
+            if not da_submit:
+                return _LoiTrinhDuyetTruocSubmit(False, ma_loi="loi_module")
             return KetQuaDangNhap(False, ma_loi="loi_module")
         if not hatch_sess:
             return KetQuaDangNhap(False, ma_loi="khong_lay_duoc_phien")

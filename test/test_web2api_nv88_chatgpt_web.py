@@ -64,6 +64,9 @@ def chay(coro):
 
 def _may_chu_gia():
     def xu_ly(req):
+        if req.url.path == "/api/auth/session":
+            cookie = req.headers.get("Cookie", "")
+            return httpx.Response(200, json={"accessToken": cookie.removeprefix("session-gia=")})
         auth = req.headers.get("authorization", "")
         token = auth[len("Bearer "):] if auth.startswith("Bearer ") else ""
         if req.url.path == "/backend-api/me":
@@ -93,7 +96,7 @@ def _trinh_duyet_thanh_cong(token_moi="token-tu-phien-gia-0003"):
     return TrinhDuyetGia(trang={
         "https://chatgpt.com/auth/login": {
             "tin_hieu": ["thanh_cong"],
-            "cookie": {"access_token": token_moi},
+            "cookie": {"session-gia": token_moi},
         }})
 
 
