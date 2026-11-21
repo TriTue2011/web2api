@@ -283,6 +283,12 @@ def cap_nhat_trang_thai(id_: str, trang_thai: str | None = None,
         if ho_so is not None:
             if ho_so and not MAU_HO_SO_TRINH_DUYET.fullmatch(ho_so):
                 raise LoiOpenAI(400, "«ho_so» không hợp lệ.", code="invalid_value")
+            if ho_so:
+                for d in ds:
+                    if d.get("id") != id_ and d.get("ho_so_trinh_duyet") == ho_so:
+                        raise LoiOpenAI(
+                            409, "Hồ sơ trình duyệt này đã gắn với một danh tính khác.",
+                            loai="invalid_request_error", code="ho_so_da_gan")
             tim["ho_so_trinh_duyet"] = ho_so
         _ghi(ds)
         return ban_ghi_cong_khai(tim)

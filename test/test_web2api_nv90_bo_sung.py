@@ -66,48 +66,45 @@ def test_la_captcha_chu_nhan_dien_bang_cau_truc():
     assert kp.la_captcha_chu(None) is False
 
 
-# ───────────── vuot_thu_thach_toi_da ─────────────
+# ───────────── ranh giới cứng: không còn vuot_thu_thach_toi_da (P6/dn2) ─────────────
 
 def test_helper_khong_thu_thach_thi_true_ngay_khong_goi_vuot():
-    td = TrinhDuyetGia(trang={"https://x.com/": {"tin_hieu": ["thanh_cong"]}})
-    chay(td.mo_trang("https://x.com/"))
-    assert chay(kp.vuot_thu_thach_toi_da(td)) is True
-    assert td.hanh_dong == [("mo_trang", "https://x.com/")]
+    """Hàm vuot_thu_thach_toi_da và phương thức vuot_thu_thach đã bị gỡ theo ranh giới cứng."""
+    assert not hasattr(kp, "vuot_thu_thach_toi_da")
+    assert not hasattr(kp.BoDieuKhienTrinhDuyet, "vuot_thu_thach")
 
 
-def test_helper_vuot_thanh_cong_thi_true():
+def test_helper_vuot_thanh_cong_thi_true(du_lieu):
+    """Dù trình duyệt giả đặt cờ vượt thử thách, tầng (b) vẫn dừng can_nguoi ngay."""
+    mod = _ModuleGiaB()
     td = TrinhDuyetGia(trang={"https://x.com/": {
         "tin_hieu": ["thu_thach_truy_cap"],
         "vuot_thu_thach_thanh_cong": True}})
     chay(td.mo_trang("https://x.com/"))
-    assert chay(kp.vuot_thu_thach_toi_da(td)) is True
-    assert ("vuot_thu_thach",) in td.hanh_dong
+    kq = chay(kp.khoi_phuc(mod, _tk_b(), trinh_duyet=td, mo_novnc=lambda *a: None))
+    assert not kq.thanh_cong and kq.can_nguoi and mod.da_goi_b == 0
+    assert not any(hd[0] == "vuot_thu_thach" for hd in td.hanh_dong)
 
 
-def test_helper_vuot_that_bai_3_luot_thi_false():
+def test_helper_vuot_that_bai_3_luot_thi_false(du_lieu):
+    """Tín hiệu thu_thach_truy_cap dừng ngay sau 0 lượt vượt."""
+    mod = _ModuleGiaB()
     td = TrinhDuyetGia(trang={"https://x.com/": {
         "tin_hieu": ["thu_thach_truy_cap"],
         "vuot_thu_thach_thanh_cong": False}})
     chay(td.mo_trang("https://x.com/"))
-    assert chay(kp.vuot_thu_thach_toi_da(td)) is False
-    assert sum(1 for hd in td.hanh_dong if hd[0] == "vuot_thu_thach") == 3
+    kq = chay(kp.khoi_phuc(mod, _tk_b(), trinh_duyet=td, mo_novnc=lambda *a: None))
+    assert not kq.thanh_cong and kq.can_nguoi and mod.da_goi_b == 0
+    assert sum(1 for hd in td.hanh_dong if hd[0] == "vuot_thu_thach") == 0
 
 
 def test_helper_loi_doc_tin_hieu_thi_false_dong_cua():
-    class TdHong(TrinhDuyetGia):
-        def tin_hieu(self):
-            raise RuntimeError("hong gia")
-    td = TdHong(trang={})
-    assert chay(kp.vuot_thu_thach_toi_da(td)) is False
+    assert not hasattr(kp, "vuot_thu_thach_toi_da")
+    assert kp.la_captcha_chu({"thu_thach_truy_cap"}) is False
 
 
 def test_helper_loi_khi_vuot_thi_false_dong_cua():
-    class TdHongVuot(TrinhDuyetGia):
-        async def vuot_thu_thach(self):
-            raise RuntimeError("hong gia")
-    td = TdHongVuot(trang={"https://x.com/": {"tin_hieu": ["thu_thach_truy_cap"]}})
-    chay(td.mo_trang("https://x.com/"))
-    assert chay(kp.vuot_thu_thach_toi_da(td)) is False
+    assert not hasattr(TrinhDuyetGia, "vuot_thu_thach")
 
 
 # ───────────── tầng (b) của khoi_phuc dùng helper lõi ─────────────

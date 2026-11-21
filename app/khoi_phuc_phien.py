@@ -25,6 +25,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import contextlib
+import fcntl
 import logging
 import math
 import re
@@ -55,6 +56,10 @@ MA_CAN_NGUOI = "can_nguoi"
 #: Chốt dừng: ngần này lần hỏng LIÊN TIẾP ở tầng (b) thì ngừng tự đăng nhập
 #: tài khoản đó (tránh bị nhà cung cấp khoá tài khoản).
 HONG_B_TOI_DA = 2
+
+#: Chặn trên bền cho các lượt rơi xuống tầng (d) «không khôi phục được tự động»
+#: (kể cả khi tầng (b) bị bỏ qua hoặc lỗi hạ tầng không đốt ngân sách b).
+HONG_D_TOI_DA = 2
 
 #: Khuôn mã hồ sơ trình duyệt: THỐNG NHẤT ở app/danh_tinh.MAU_HO_SO_TRINH_DUYET
 #: (hex 16–64, do novnc.sinh_ho_so_id sinh). Mọi nơi khác dùng chung, không
@@ -255,7 +260,7 @@ def _nguyen_nhan_tu_ma(ma_loi: Any, ma_trang_thai: int | None,
 def kiem_khoa(khoa: Any) -> str:
     """Khoá tài khoản phải là chuỗi mờ đúng khuôn; sai → ValueError (route đổi thành 400)."""
     if not isinstance(khoa, str) or not _MAU_KHOA.fullmatch(khoa):
-        raise ValueError(f"khoá tài khoản không hợp lệ: {khoa!r}")
+        raise ValueError("khoá tài khoản không hợp lệ")
     return khoa
 
 
@@ -326,11 +331,12 @@ def ket_qua_dung_tham_do(kq: KetQuaKhoiPhuc, tang: str) -> KetQuaKhoiPhuc | None
 
 @dataclass
 class TaiKhoanCanKhoiPhuc:
-    """Tài khoản cần khôi phục. Mật khẩu (nếu có) nằm trong BiMatTam tạm."""
+    """Tài khoản cần khôi phục. Mật khẩu/TOTP (nếu có) nằm trong bộ đệm tạm."""
 
     khoa: str
     email: str = ""
     mat_khau: BiMatTam | None = None
+    totp: Any = None
 
     def __repr__(self) -> str:  # pragma: no cover - hiển thị
         return f"TaiKhoanCanKhoiPhuc(khoa={self.khoa!r})"
@@ -358,7 +364,7 @@ def _chuan_hoa_ket_qua(kq: Any, tang: str, *, module: Any = None) -> KetQuaKhoiP
         tinh_huong = None
     nguon_loi = _nguon_loi_an_toan(kq.nguon_loi)
     if nguon_loi == "khong_xac_dinh":
-        nguon_loi = "nha_cung_cap" if ma in (401, 403) else (
+        nguon_loi = "nha_cung_cap" if ma in (401, 403, 429) else (
             "mang" if ma is None and kq.ma_loi == "loi_mang" else nguon_loi)
     nguyen_nhan = _nguyen_nhan_an_toan(kq.nguyen_nhan)
     if nguyen_nhan == "khong_xac_dinh":
@@ -463,16 +469,6 @@ class BoDieuKhienTrinhDuyet(abc.ABC):
         chỉ tín hiệu chung.
         """
 
-    async def vuot_thu_thach(self) -> None:
-        """Cố vượt thử thách truy cập trên trang hiện tại (mặc định: không hỗ trợ).
-
-        Cài đặt thật nối CDP sau này sẽ thử các bước hợp lệ với trang (không
-        che dấu vết, không gọi dịch vụ giải hộ). Module KHÔNG được coi việc gọi
-        hàm này là đã vượt — sau mỗi lượt vẫn phải đọc lại tin_hieu() để chắc.
-        Mặc định không làm gì: tín hiệu thử thách còn nguyên, module sẽ bó tay
-        theo đúng luồng «cần người».
-        """
-
     async def dong(self) -> None:
         """Đóng phiên điều khiển (mặc định không làm gì)."""
 
@@ -551,23 +547,6 @@ class TrinhDuyetGia(BoDieuKhienTrinhDuyet):
                 ra.add(ten_th)
         return ra
 
-    async def vuot_thu_thach(self) -> None:
-        """Cố vượt thử thách trên trang hiện tại (giả lập theo kịch bản).
-
-        Page config «vuot_thu_thach_thanh_cong»: True → xoá tín hiệu
-        thu_thach_truy_cap khỏi trang hiện tại (giả lập vượt thành công);
-        thiếu/False → tín hiệu còn nguyên (giả lập vượt thất bại)."""
-        self.hanh_dong.append(("vuot_thu_thach",))
-        cau_hinh = self._trang.get(self._hien_tai or "", {})
-        if cau_hinh.get("vuot_thu_thach_thanh_cong"):
-            cau_hinh["tin_hieu"] = [t for t in (cau_hinh.get("tin_hieu") or [])
-                                    if t != "thu_thach_truy_cap"]
-
-
-#: Số lượt tối đa cố vượt thử thách truy cập trước khi bó tay (patch bổ sung
-#: NV90). Mọi module và tầng (b) của khoi_phuc dùng chung hằng này.
-SO_LUOT_VUOT_THU_THACH_TOI_DA = 3
-
 
 def la_captcha_chu(tin_hieu) -> bool:
     """Nhận diện captcha chữ (hình ảnh chữ méo cần đọc) bằng CẤU TRÚC.
@@ -579,60 +558,6 @@ def la_captcha_chu(tin_hieu) -> bool:
     """
     try:
         return "captcha" in set(tin_hieu or [])
-    except Exception:
-        return False
-
-
-async def vuot_thu_thach_toi_da(trinh_duyet,
-                                so_luot: int = SO_LUOT_VUOT_THU_THACH_TOI_DA,
-                                quy_tac: list | None = None) -> bool:
-    """Cố vượt thử thách truy cập qua hợp đồng BoDieuKhienTrinhDuyet.
-
-    Mã MỞ, không tên nhà cung cấp — dùng chung cho mọi module web và cho tầng
-    (b) «đăng nhập lại tự động» của khoi_phuc (NV91 phần 2): khi đăng nhập lại
-    gặp thử thách thì gọi helper này thay vì bỏ cuộc ngay.
-
-    `quy_tac`: quy tắc cấu trúc của module (NV94-b) — đọc tín hiệu qua
-    `tin_hieu(quy_tac)`; bộ điều khiển cũ chưa nhận tham số thì tự về
-    `tin_hieu()`.
-
-    Trả True = tín hiệu «thu_thach_truy_cap» đã hết (được phép tiếp tục);
-    False = vẫn còn sau N lượt → bên gọi báo «cần người». Lỗi lạ khi đọc tín
-    hiệu hay khi cố vượt → False (ĐÓNG CỬA). Không bao giờ coi việc gọi
-    vuot_thu_thach() là đã vượt — sau mỗi lượt đều đọc lại tin_hieu() để chắc.
-
-    ĐIỂM CẮM CHO NV92: helper chỉ dùng hợp đồng BoDieuKhienTrinhDuyet
-    (tin_hieu/vuot_thu_thach). Khi NV92 thay TrinhDuyetGia bằng TrinhDuyetThat
-    (dịch vụ trình duyệt thật qua CDP), helper này vẫn chạy không đổi — chỉ
-    cần TrinhDuyetThat hiện thực vuot_thu_thach() thật (thử bấm ô xác nhận của trang chặn
-    trên trang hiện tại, không che dấu vết, không gọi dịch vụ giải hộ).
-    """
-    try:
-        so_luot = max(1, int(so_luot))
-    except Exception:
-        so_luot = SO_LUOT_VUOT_THU_THACH_TOI_DA
-
-    async def _doc() -> set:
-        try:
-            return set(await trinh_duyet.tin_hieu(quy_tac) or [])
-        except TypeError:
-            r = trinh_duyet.tin_hieu()
-            if asyncio.iscoroutine(r):
-                r = await r
-            return set(r or [])
-
-    for _ in range(so_luot):
-        try:
-            if "thu_thach_truy_cap" not in await _doc():
-                return True
-        except Exception:
-            return False
-        try:
-            await trinh_duyet.vuot_thu_thach()
-        except Exception:
-            return False
-    try:
-        return "thu_thach_truy_cap" not in await _doc()
     except Exception:
         return False
 
@@ -672,31 +597,82 @@ async def _tin_hieu_an_toan(trinh_duyet: Any, quy_tac: list) -> set:
         return set()
 
 
-def danh_tinh_cua(module: Any, khoa: str) -> dict | None:
-    """Mã hồ sơ Firefox THẬT (hex) của một tài khoản (NV94-d).
+def _thong_tin_tai_khoan_module(module: Any, khoa: str) -> tuple[str, str]:
+    """Đọc (email, ho_so) không bí mật của `khoa` từ hợp đồng module (không đoán)."""
+    tra = getattr(module, "tai_khoan_cua", None)
+    if callable(tra):
+        try:
+            muc = tra(khoa)
+            if isinstance(muc, dict):
+                return str(muc.get("email") or "").strip(), str(muc.get("ho_so") or "").strip()
+        except Exception as e:
+            log.warning("khoi-phuc: tai_khoan_cua lỗi: %s", type(e).__name__)
+            return "", ""
+    liet_ke = getattr(module, "liet_ke_tai_khoan", None)
+    if callable(liet_ke):
+        try:
+            ds = liet_ke()
+            if isinstance(ds, list):
+                for muc in ds:
+                    if isinstance(muc, dict) and muc.get("khoa") == khoa:
+                        return str(muc.get("email") or "").strip(), str(muc.get("ho_so") or "").strip()
+        except Exception as e:
+            log.warning("khoi-phuc: liet_ke_tai_khoan lỗi: %s", type(e).__name__)
+    return "", ""
 
-    Đi đúng nguyên tắc: tài khoản → danh tính (module khai
-    ``danh_tinh_id_cua(khoa)``) → bản ghi danh tính → ``ho_so_trinh_duyet``
-    (hex, đã qua kiểm khuôn ở app/danh_tinh). Không có → None, KHÔNG đoán từ
-    ``ho_so_trinh_duyet(khoa)`` kiểu "<module>-<hex>" (noVNC cũ giữ riêng).
+
+def danh_tinh_cua(module: Any, khoa: str) -> dict | None:
+    """Bản ghi sở hữu (id, email, ho_so_trinh_duyet) của một tài khoản.
+
+    Đi đúng nguyên tắc: không đoán từ tên hồ sơ hay hậu tố token.
+    - Nếu module còn khai ``danh_tinh_id_cua(khoa)`` (tương thích ngược/test) → dùng sổ danh tính.
+    - Nếu không → lấy (email, ho_so) từ ``tai_khoan_cua`` / ``liet_ke_tai_khoan`` của module rồi
+      đối chiếu chính xác 3 thuộc tính (module_id, email, ho_so hex) trong sổ danh tính hoặc
+      kho tài khoản (`app/kho_tai_khoan.py`). Thiếu/lệch → None (đóng cửa).
     """
+    module_id = _id_cua_module(module)
     lay_dt = getattr(module, "danh_tinh_id_cua", None)
-    if not callable(lay_dt):
+    if callable(lay_dt):
+        try:
+            dt_id = lay_dt(khoa)
+        except Exception as e:
+            log.warning("khoi-phuc: danh_tinh_id_cua lỗi: %s", type(e).__name__)
+            return None
+        if not dt_id:
+            return None
+        try:
+            ban_ghi = danh_tinh_mod.lay(dt_id)
+        except Exception as e:
+            log.warning("khoi-phuc: đọc danh tính lỗi: %s", type(e).__name__)
+            return None
+        if ban_ghi and (not ban_ghi.get("gan") or module_id in ban_ghi["gan"]):
+            return ban_ghi
+        return None
+    email, ho_so = _thong_tin_tai_khoan_module(module, khoa)
+    if not email or not ho_so or not MAU_HO_SO_TRINH_DUYET.fullmatch(ho_so):
         return None
     try:
-        dt_id = lay_dt(khoa)
+        dt_id = danh_tinh_mod.id_cua_tai_khoan(module_id, email, ho_so)
+        if dt_id:
+            ban_ghi = danh_tinh_mod.lay(dt_id)
+            if ban_ghi and module_id in ban_ghi["gan"]:
+                return ban_ghi
     except Exception as e:
-        log.warning("khoi-phuc: danh_tinh_id_cua lỗi: %s", type(e).__name__)
-        return None
-    if not dt_id:
-        return None
+        log.warning("khoi-phuc: đối chiếu danh tính lỗi: %s", type(e).__name__)
     try:
-        ban_ghi = danh_tinh_mod.lay(dt_id)
+        from app import kho_tai_khoan
+        tk_luu = kho_tai_khoan.tim_theo_email(email, module_id)
+        if (tk_luu and tk_luu.get("module_id") == module_id
+                and str(tk_luu.get("email") or "").strip().casefold() == email.casefold()
+                and kho_tai_khoan.ho_so_cua(tk_luu) == ho_so):
+            return {
+                "id": tk_luu["id"],
+                "email": tk_luu["email"],
+                "ho_so_trinh_duyet": ho_so,
+                "gan": [module_id],
+            }
     except Exception as e:
-        log.warning("khoi-phuc: đọc danh tính lỗi: %s", type(e).__name__)
-        return None
-    if ban_ghi and _id_cua_module(module) in ban_ghi["gan"]:
-        return ban_ghi
+        log.warning("khoi-phuc: đối chiếu kho tài khoản lỗi: %s", type(e).__name__)
     return None
 
 
@@ -1002,11 +978,54 @@ def duong_ho_so_trinh_duyet(ten_id: str) -> Path:
 
 # ── Trạng thái khôi phục (lưu 0600) ──────────────────────────────────────────
 
-def _doc_tat_ca() -> dict:
+_GIAO_DICH_CUC_BO = threading.local()
+
+
+@contextlib.contextmanager
+def _khoa_giao_dich():
+    """Khoá liên luồng + liên tiến trình (fcntl.flock) tái nhập được theo luồng."""
+    with kho.giu_khoa_kho():
+        do_sau = getattr(_GIAO_DICH_CUC_BO, "do_sau", 0)
+        if do_sau > 0:
+            _GIAO_DICH_CUC_BO.do_sau = do_sau + 1
+            try:
+                yield
+            finally:
+                _GIAO_DICH_CUC_BO.do_sau -= 1
+            return
+        tep = None
+        try:
+            duong = kho.thu_muc_du_lieu() / "bi_mat" / f".{_TEN_KHO_TRANG_THAI}.lock"
+            duong.parent.mkdir(parents=True, exist_ok=True)
+            tep = open(duong, "a+b")
+            fcntl.flock(tep.fileno(), fcntl.LOCK_EX)
+        except Exception as e:
+            log.warning("khoi-phuc: không lấy được khoá tệp: %s", type(e).__name__)
+            if tep is not None:
+                try:
+                    tep.close()
+                except Exception:
+                    pass
+                tep = None
+        _GIAO_DICH_CUC_BO.do_sau = 1
+        try:
+            yield
+        finally:
+            _GIAO_DICH_CUC_BO.do_sau = 0
+            if tep is not None:
+                try:
+                    fcntl.flock(tep.fileno(), fcntl.LOCK_UN)
+                finally:
+                    tep.close()
+
+
+def _doc_tat_ca(*, nem_khi_hong: bool = False) -> dict:
     try:
         du_lieu = kho.doc_bi_mat(_TEN_KHO_TRANG_THAI)
     except kho.KhoHong:
-        log.warning("khoi-phuc: kho trạng thái hỏng — coi như rỗng, không ghi đè")
+        log.warning("khoi-phuc: kho trạng thái hỏng — đóng cửa, không ghi đè")
+        if nem_khi_hong:
+            raise
         return {}
     try:
         sach = chuan_hoa_kho_trang_thai(du_lieu)
@@ -1019,6 +1038,8 @@ def _chuan_hoa_muc_trang_thai(muc: dict, phien_ban_hien_hanh: bool) -> dict:
     tt = _muc_trang_thai_mac_dinh()
     if type(muc.get("hong_b_lien_tiep")) is int and muc["hong_b_lien_tiep"] >= 0:
         tt["hong_b_lien_tiep"] = min(muc["hong_b_lien_tiep"], HONG_B_TOI_DA)
+    if type(muc.get("hong_d_lien_tiep")) is int and muc["hong_d_lien_tiep"] >= 0:
+        tt["hong_d_lien_tiep"] = min(muc["hong_d_lien_tiep"], HONG_D_TOI_DA)
     for ten in ("ngung_tu_dang_nhap", "can_nguoi"):
         if type(muc.get(ten)) is bool:
             tt[ten] = muc[ten]
@@ -1067,6 +1088,7 @@ def _chuan_hoa_muc_trang_thai(muc: dict, phien_ban_hien_hanh: bool) -> dict:
     if not tt["can_nguoi"]:
         tt["tinh_huong"] = None
         tt["ma_ly_do"] = ""
+        tt["hong_d_lien_tiep"] = 0
         tt["huong_dan_workspace_mac_dinh"] = False
         tt["novnc_da_cap_ve"] = False
         tt["t2_xac_minh"] = False
@@ -1129,12 +1151,15 @@ def _gop_chot(dich: dict, cu: dict, *, cong: bool = True) -> dict:
     tt["hong_b_lien_tiep"] = min(HONG_B_TOI_DA,
         dich["hong_b_lien_tiep"] + cu["hong_b_lien_tiep"] if cong else
         max(dich["hong_b_lien_tiep"], cu["hong_b_lien_tiep"]))
+    tt["hong_d_lien_tiep"] = min(HONG_D_TOI_DA,
+        dich.get("hong_d_lien_tiep", 0) + cu.get("hong_d_lien_tiep", 0) if cong else
+        max(dich.get("hong_d_lien_tiep", 0), cu.get("hong_d_lien_tiep", 0)))
     tt["ngung_tu_dang_nhap"] = (
         dich["ngung_tu_dang_nhap"] or cu["ngung_tu_dang_nhap"]
         or tt["hong_b_lien_tiep"] >= HONG_B_TOI_DA)
     if cu["can_nguoi"] and not dich["can_nguoi"]:
         tt.update({k: v for k, v in cu.items()
-                   if k not in ("hong_b_lien_tiep", "ngung_tu_dang_nhap")})
+                   if k not in ("hong_b_lien_tiep", "hong_d_lien_tiep", "ngung_tu_dang_nhap")})
     return tt
 
 
@@ -1148,9 +1173,17 @@ def gan_danh_tinh(module_id: str, khoa: str, *, module=None,
     dt = danh_tinh_cua(module, khoa) if module is not None else None
     if (dt is None and isinstance(ban_ghi, dict) and ban_ghi.get("id") == khoa
             and ban_ghi.get("module_id") == module_id):
+        hs_bg = kho_tai_khoan.ho_so_cua(ban_ghi)
         dt_id = danh_tinh_mod.id_cua_tai_khoan(
-            module_id, ban_ghi.get("email"), kho_tai_khoan.ho_so_cua(ban_ghi))
+            module_id, ban_ghi.get("email"), hs_bg)
         dt = danh_tinh_mod.lay(dt_id) if dt_id else None
+        if dt is None and hs_bg and MAU_HO_SO_TRINH_DUYET.fullmatch(hs_bg) and ban_ghi.get("email"):
+            dt = {
+                "id": ban_ghi["id"],
+                "email": ban_ghi["email"],
+                "ho_so_trinh_duyet": hs_bg,
+                "gan": [module_id],
+            }
     dt_id = (dt or {}).get("id")
     # Engine/JWT cũng phải nhập budget của tài khoản lưu, trước khi caller
     # đó có dịp chạy. Chỉ nối khi cả ba thuộc tính sở hữu khớp chính xác.
@@ -1163,8 +1196,11 @@ def gan_danh_tinh(module_id: str, khoa: str, *, module=None,
                 and kho_tai_khoan.ho_so_cua(ung_vien) == dt["ho_so_trinh_duyet"]
                 and dt["ho_so_trinh_duyet"]):
             so_huu = ung_vien
-    with kho.giu_khoa_kho():
-        du_lieu = _doc_tat_ca()
+    with _khoa_giao_dich():
+        try:
+            du_lieu = _doc_tat_ca(nem_khi_hong=True)
+        except kho.KhoHong:
+            return khoa
         key = _khoa_trang_thai(module_id, khoa)
         da_gan = du_lieu.get(key, {}).get("danh_tinh_id")
         # Liên kết đã xác nhận không đổi chủ theo metadata của phiên mới.
@@ -1192,7 +1228,8 @@ def gan_danh_tinh(module_id: str, khoa: str, *, module=None,
 
 
 def _muc_trang_thai_mac_dinh() -> dict:
-    return {"hong_b_lien_tiep": 0, "ngung_tu_dang_nhap": False,
+    return {"hong_b_lien_tiep": 0, "hong_d_lien_tiep": 0,
+            "ngung_tu_dang_nhap": False,
             "can_nguoi": False,
             "ma_ly_do": "", "huong_dan_workspace_mac_dinh": False,
             "novnc_da_cap_ve": False, "t2_xac_minh": False,
@@ -1202,7 +1239,8 @@ def _muc_trang_thai_mac_dinh() -> dict:
 
 
 def _trang_thai_mac_dinh() -> dict:
-    return {"hong_b_lien_tiep": 0, "ngung_tu_dang_nhap": False,
+    return {"hong_b_lien_tiep": 0, "hong_d_lien_tiep": 0,
+            "ngung_tu_dang_nhap": False,
             "can_nguoi": False, "huong_dan": "", "ly_do": "",
             "tang_da_chay": [], "tang_bo_qua": {}, "tang_ket_qua": {},
             "tinh_huong": None, "luot_id": "", "tang_chi_tiet": []}
@@ -1266,8 +1304,42 @@ def lay_trang_thai(module_id: str, khoa: str) -> dict:
     return _trinh_bay_trang_thai(tt, _khoa_trang_thai(module_id, khoa))
 
 
+def _ban_ghi_tho(du_lieu: dict, module_id: str, khoa: str) -> dict:
+    muc = du_lieu.get(_khoa_ben(du_lieu, module_id, khoa))
+    return muc if isinstance(muc, dict) else _muc_trang_thai_mac_dinh()
+
+
+def _co_the_tiep_tuc_sau_can_nguoi(module_id: str, khoa: str,
+                                   ban_ghi: dict | None = None) -> bool:
+    """Chỉ cho tiếp tục sau tầng (d) «hết cách» khi còn trong cả hai ngân sách bền.
+
+    Mọi trạng thái cần người do CAPTCHA / thử thách / màn hình cần người / tình huống
+    (ma_ly_do != _MA_LY_DO_MAC_DINH hoặc tinh_huong != None) đều dừng hẳn.
+    """
+    if isinstance(ban_ghi, dict) and "ma_ly_do" in ban_ghi:
+        tt = ban_ghi
+    else:
+        try:
+            du_lieu = _doc_tat_ca(nem_khi_hong=True)
+        except kho.KhoHong:
+            return False
+        tt = _ban_ghi_tho(du_lieu, module_id, khoa)
+    return (
+        tt.get("can_nguoi") is True
+        and tt.get("ma_ly_do") == _MA_LY_DO_MAC_DINH
+        and tt.get("tinh_huong") is None
+        and not tt.get("ngung_tu_dang_nhap")
+        and int(tt.get("hong_b_lien_tiep", 0)) < HONG_B_TOI_DA
+        and int(tt.get("hong_d_lien_tiep", 0)) < HONG_D_TOI_DA
+    )
+
+
 def ly_do_dung(module_id: str, khoa: str) -> NguyenNhan | None:
-    tt = lay_trang_thai(module_id, khoa)
+    try:
+        du_lieu = _doc_tat_ca(nem_khi_hong=True)
+    except kho.KhoHong:
+        return "can_nguoi"
+    tt = _ban_ghi_tho(du_lieu, module_id, khoa)
     if tt["ngung_tu_dang_nhap"]:
         return "ngung_sau_hai_loi"
     return "can_nguoi" if tt["can_nguoi"] else None
@@ -1279,21 +1351,42 @@ _KHOA_LUOT = threading.Lock()
 
 @contextlib.contextmanager
 def giu_luot(module_id: str, khoa: str, *, cho_phep_kiem: bool = False,
+             cho_phep_tiep_tuc: bool = False, bo_qua_chot: bool = False,
              module=None, ban_ghi: dict | None = None):
     """Giữ một lượt kiểm/khôi phục cho một tài khoản trong tiến trình lõi."""
+    dinh_danh = gan_danh_tinh(module_id, khoa, module=module, ban_ghi=ban_ghi)
+    key = (module_id, dinh_danh)
     with _KHOA_LUOT:
-        dinh_danh = gan_danh_tinh(module_id, khoa, module=module, ban_ghi=ban_ghi)
-        key = (module_id, dinh_danh)
-        ly_do = ly_do_dung(module_id, khoa)
-        if cho_phep_kiem and ly_do == "ngung_sau_hai_loi" \
-                and not lay_trang_thai(module_id, khoa)["can_nguoi"]:
+        try:
+            du_lieu = _doc_tat_ca(nem_khi_hong=True)
+        except kho.KhoHong:
+            du_lieu = None
+        if bo_qua_chot:
             ly_do = None
+        elif du_lieu is None:
+            ly_do = "can_nguoi"
+        else:
+            tt = _ban_ghi_tho(du_lieu, module_id, khoa)
+            if tt["ngung_tu_dang_nhap"]:
+                ly_do = "ngung_sau_hai_loi"
+            elif tt["can_nguoi"]:
+                ly_do = "can_nguoi"
+            else:
+                ly_do = None
+            if ly_do == "can_nguoi" and cho_phep_tiep_tuc \
+                    and _co_the_tiep_tuc_sau_can_nguoi(module_id, khoa, tt):
+                ly_do = None
+            elif cho_phep_kiem and ly_do == "ngung_sau_hai_loi" \
+                    and not tt["can_nguoi"]:
+                ly_do = None
         if ly_do is None:
             # Một lượt đã giữ trước khi biết danh tính vẫn phải được nhận ra
             # sau khi caller khác vừa xác nhận liên kết cho khóa đó.
-            du_lieu = _doc_tat_ca()
-            if any(mid == module_id and _khoa_ben(du_lieu, mid, k)
-                   == _khoa_trang_thai(module_id, dinh_danh)
+            du_lieu_kiem = du_lieu if du_lieu is not None else {}
+            dich = _khoa_trang_thai(module_id, dinh_danh)
+            if any(mid == module_id and (
+                    k == khoa or k == dinh_danh
+                    or _khoa_ben(du_lieu_kiem, mid, k) == dich)
                    for mid, k in _LUOT_DANG_CHAY):
                 ly_do = "dang_chay"
             else:
@@ -1309,8 +1402,11 @@ def giu_luot(module_id: str, khoa: str, *, cho_phep_kiem: bool = False,
 def _cap_nhat(module_id: str, khoa: str, **truong) -> dict:
     # Đọc-sửa-ghi phải là một giao dịch: vòng nền và request API có thể cùng
     # cập nhật các khóa khác nhau trong cùng kho trạng thái.
-    with kho.giu_khoa_kho():
-        du_lieu = _doc_tat_ca()
+    with _khoa_giao_dich():
+        try:
+            du_lieu = _doc_tat_ca(nem_khi_hong=True)
+        except kho.KhoHong:
+            return _trang_thai_mac_dinh()
         khoa_tt = _khoa_ben(du_lieu, module_id, khoa)
         tt = dict(du_lieu.get(khoa_tt, _muc_trang_thai_mac_dinh()))
         tt.update(truong)
@@ -1320,10 +1416,20 @@ def _cap_nhat(module_id: str, khoa: str, **truong) -> dict:
 
 
 def _tang_hong_b(module_id: str, khoa: str) -> int:
-    with kho.giu_khoa_kho():
+    with _khoa_giao_dich():
         tt = lay_trang_thai(module_id, khoa)
         return _cap_nhat(module_id, khoa,
                           hong_b_lien_tiep=tt["hong_b_lien_tiep"] + 1)["hong_b_lien_tiep"]
+
+
+def _tang_hong_d(module_id: str, khoa: str) -> int:
+    with _khoa_giao_dich():
+        try:
+            du_lieu = _doc_tat_ca(nem_khi_hong=True)
+        except kho.KhoHong:
+            return HONG_D_TOI_DA
+        tt = _ban_ghi_tho(du_lieu, module_id, khoa)
+        return min(HONG_D_TOI_DA, int(tt.get("hong_d_lien_tiep", 0)) + 1)
 
 
 def ghi_ket_qua_dang_nhap(module_id: str, khoa: str, ket_qua: Any) -> int:
@@ -1370,9 +1476,36 @@ def xoa_can_nguoi(module_id: str, khoa: str) -> None:
     _cap_nhat(module_id, khoa, can_nguoi=False, ma_ly_do="",
               huong_dan_workspace_mac_dinh=False, novnc_da_cap_ve=False,
               t2_xac_minh=False, t2_da_thu=[],
-              hong_b_lien_tiep=0, ngung_tu_dang_nhap=False,
+              hong_b_lien_tiep=0, hong_d_lien_tiep=0,
+              ngung_tu_dang_nhap=False,
               tang_da_chay=[], tang_bo_qua={}, tang_ket_qua={},
               tinh_huong=None)
+
+
+def xoa_can_nguoi_theo_khoa(khoa: str) -> None:
+    """Xoá chốt/bộ đếm hỏng cho cùng một mã tài khoản lưu ở mọi module sở hữu.
+
+    Khi tài khoản lưu chưa gắn module_id lúc tạo (module_id="") nhưng được thử
+    qua một module cụ thể, chốt nằm dưới (<module_id>, id_). Đổi mật khẩu hoặc
+    xoá tài khoản phải đặt lại mọi mục của chính id_ đó trong một giao dịch.
+    """
+    kiem_khoa(khoa)
+    duoi = f"\x00{khoa}"
+    with _khoa_giao_dich():
+        try:
+            du_lieu = _doc_tat_ca(nem_khi_hong=True)
+        except kho.KhoHong:
+            return
+        cac_dich = set()
+        for k in list(du_lieu):
+            if k.endswith(duoi):
+                mid = k[:-len(duoi)]
+                cac_dich.add(_khoa_ben(du_lieu, mid, khoa))
+        if not cac_dich:
+            return
+        for dich in cac_dich:
+            du_lieu[dich] = _muc_trang_thai_mac_dinh()
+        _ghi_tat_ca(du_lieu)
 
 
 # ── Mở noVNC ─────────────────────────────────────────────────────────────────
@@ -1533,7 +1666,11 @@ async def _vao_can_nguoi(module_id: str, khoa: str, ma_ly_do: str,
         huong_dan = f"{huong_dan} {tien_trinh}"
     if t2_da_thu:
         huong_dan += " Đã thử: " + " → ".join(t2_da_thu) + "."
+    hong_d_moi = (_tang_hong_d(module_id, khoa)
+                  if ma_ly_do == _MA_LY_DO_MAC_DINH and tinh_huong is None
+                  else 0)
     _cap_nhat(module_id, khoa, can_nguoi=True, ma_ly_do=ma_ly_do,
+              hong_d_lien_tiep=hong_d_moi,
               huong_dan_workspace_mac_dinh=tinh_huong is None and ho_so == f"{module_id}-{khoa}",
               novnc_da_cap_ve=bool(url), t2_xac_minh=t2_xac_minh,
                t2_da_thu=t2_da_thu,
@@ -1560,11 +1697,13 @@ async def khoi_phuc(module: Any, tai_khoan: TaiKhoanCanKhoiPhuc, *,
                     mo_novnc=None,
                     nguoi_dung_id: str | None = None,
                     dang_chay: dict | None = None,
-                    tao_trinh_duyet=None, dinh_ky: bool = False) -> KetQuaKhoiPhuc:
-    module_id = _id_cua_module(module)
-    khoa = kiem_khoa(tai_khoan.khoa)
+                    tao_trinh_duyet=None, dinh_ky: bool = False,
+                    cho_phep_tiep_tuc: bool = False) -> KetQuaKhoiPhuc:
     try:
+        module_id = _id_cua_module(module)
+        khoa = kiem_khoa(tai_khoan.khoa)
         with giu_luot(module_id, khoa, cho_phep_kiem=not dinh_ky,
+                      cho_phep_tiep_tuc=cho_phep_tiep_tuc,
                       module=module) as ly_do:
             if ly_do:
                 tt = lay_trang_thai(module_id, khoa)
@@ -1580,15 +1719,21 @@ async def khoi_phuc(module: Any, tai_khoan: TaiKhoanCanKhoiPhuc, *,
                 module, tai_khoan, trinh_duyet=trinh_duyet,
                 dung_mat_khau_luu=dung_mat_khau_luu, mo_novnc=mo_novnc,
                 nguoi_dung_id=nguoi_dung_id, dang_chay=dang_chay,
-                tao_trinh_duyet=tao_trinh_duyet, dinh_ky=dinh_ky)
+                tao_trinh_duyet=tao_trinh_duyet, dinh_ky=dinh_ky,
+                cho_phep_tiep_tuc=cho_phep_tiep_tuc)
     finally:
         if tai_khoan.mat_khau is not None:
             tai_khoan.mat_khau.xoa()
+        if getattr(tai_khoan, "totp", None) is not None:
+            try:
+                tai_khoan.totp.xoa()
+            except Exception as e:
+                log.warning("khoi-phuc: xoá TOTP tạm lỗi: %s", type(e).__name__)
 
 
 async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
                      mo_novnc, nguoi_dung_id, dang_chay, tao_trinh_duyet,
-                     dinh_ky) -> KetQuaKhoiPhuc:
+                     dinh_ky, cho_phep_tiep_tuc=False) -> KetQuaKhoiPhuc:
     """Chạy các tầng khôi phục rẻ → đắt cho một tài khoản.
 
     - `tai_khoan.mat_khau`: mật khẩu tạm của lần gọi này (BiMatTam) — bị engine
@@ -1694,7 +1839,10 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
             bo_qua_tang(TANG_B, "tang_truoc_ok")
             bo_qua_tang(TANG_C, "tang_truoc_ok")
             bo_qua_tang(TANG_D, "tang_truoc_ok")
-            _dat_lai_hong_b(module_id, khoa)
+            if cho_phep_tiep_tuc and _co_the_tiep_tuc_sau_can_nguoi(module_id, khoa):
+                xoa_can_nguoi(module_id, khoa)
+            else:
+                _dat_lai_hong_b(module_id, khoa)
             kq = _gan_tien_trinh(kq, tang_da_chay, tang_bo_qua, tang_ket_qua)
             log.info("khoi-phuc: module %s xong ở tầng (a); %s", module_id,
                      _tom_tat_tien_trinh(tang_da_chay, tang_bo_qua, tang_ket_qua))
@@ -1724,20 +1872,31 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
     # ── Tầng (b): đăng nhập lại tự động bằng mật khẩu đã lưu ──
     tt = lay_trang_thai(module_id, khoa)
     mat_khau_truc_tiep = tai_khoan.mat_khau
+    totp_truc_tiep = getattr(tai_khoan, "totp", None)
     mat_khau_kho: BiMatTam | None = None
+    totp_kho: Any = None
     try:
         dt = danh_tinh_cua(module, khoa) if tao_trinh_duyet else None
         bat_buoc_so_huu = tao_trinh_duyet is not None and (
-            callable(getattr(module, "danh_tinh_id_cua", None)) or
-            bool((getattr(module, "manifest", None) or {}).get("dang_nhap_bang")))
+            callable(getattr(module, "danh_tinh_id_cua", None))
+            or callable(getattr(module, "tai_khoan_cua", None))
+            or callable(getattr(module, "liet_ke_tai_khoan", None))
+            or bool((getattr(module, "manifest", None) or {}).get("dang_nhap_bang")))
+        duoc_chay_b = (
+            not tt.get("ngung_tu_dang_nhap")
+            and (not tt.get("can_nguoi")
+                 or (cho_phep_tiep_tuc
+                     and _co_the_tiep_tuc_sau_can_nguoi(module_id, khoa)))
+        )
         if hoan_khoi_phuc:
             bo_qua_tang(TANG_B, nguyen_nhan_cuoi, nguon_loi_cuoi)
         elif bat_buoc_so_huu and not (dt and dt.get("ho_so_trinh_duyet") and dt.get("email")):
             tinh_huong = "anh_xa_thieu"
             tang_bo_qua[TANG_B] = "chưa gắn đúng danh tính và hồ sơ trình duyệt của tài khoản"
             bo_qua_tang(TANG_B, "anh_xa_thieu", "cau_hinh")
-        elif not tt.get("ngung_tu_dang_nhap") and not tt.get("can_nguoi"):
+        elif duoc_chay_b:
             mat_khau_dung = mat_khau_truc_tiep
+            totp_dung = totp_truc_tiep
             sso = False
             if dt:
                 can_mk = getattr(module, "khoi_phuc_can_mat_khau", None)
@@ -1763,7 +1922,7 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
             elif mat_khau_dung is None and not sso:
                 ly_do_bo_qua_b = "không bật dùng mật khẩu đã lưu"
             dang_nhap_td = getattr(module, "dang_nhap_tu_dong", None)
-            if dt and mat_khau_dung is None and dung_mat_khau_luu and not sso:
+            if dt and dung_mat_khau_luu and not sso and (mat_khau_dung is None or totp_dung is None):
                 from app import kho_tai_khoan
                 if kho_tai_khoan.tu_dang_nhap_lai_bat():
                     ban_ghi = kho_tai_khoan.tim_theo_email(dt["email"], module_id)
@@ -1771,10 +1930,26 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
                             and ban_ghi.get("trang_thai") != kho_tai_khoan.TRANG_THAI_TAM_DUNG):
                         bi_mat = kho_tai_khoan.lay_bi_mat_dang_nhap(ban_ghi["id"])
                         if bi_mat:
-                            mat_khau_kho, totp = bi_mat
-                            if totp is not None:
-                                totp.xoa()
-                            mat_khau_dung = mat_khau_kho
+                            mk_tu_kho, totp_tu_kho = bi_mat
+                            if mat_khau_dung is None:
+                                mat_khau_kho = mk_tu_kho
+                                mat_khau_dung = mk_tu_kho
+                            elif mk_tu_kho is not None:
+                                mk_tu_kho.xoa()
+                            if totp_dung is None and totp_tu_kho is not None:
+                                totp_kho = totp_tu_kho
+                                totp_dung = totp_tu_kho
+                            elif totp_tu_kho is not None:
+                                totp_tu_kho.xoa()
+            if totp_dung is None and not sso:
+                lay_totp = getattr(module, "totp_da_luu", None)
+                if callable(lay_totp):
+                    try:
+                        email_tra = dt["email"] if dt else tai_khoan.email
+                        totp_kho = lay_totp(khoa) or (lay_totp(email_tra) if email_tra else None)
+                        totp_dung = totp_kho
+                    except Exception as e:
+                        log.warning("khoi-phuc: đọc TOTP lưu lỗi: %s", type(e).__name__)
             if bat_buoc_so_huu and callable(dang_nhap_td) and (mat_khau_dung or sso):
                 trinh_duyet = tao_trinh_duyet(module, dt["ho_so_trinh_duyet"], dang_chay)
                 td_tu_cau_noi = trinh_duyet is not None
@@ -1793,12 +1968,19 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
                 quy_tac_b = _quy_tac_cua(module)
 
                 async def _thu_thach_con() -> bool:
-                    """Còn tín hiệu thử thách truy cập không (đọc an toàn)."""
+                    """Còn tín hiệu thử thách truy cập không (đọc an toàn).
+
+                    CAPTCHA/Cloudflare/xác minh thiết bị luôn dừng ngay; 2FA chỉ
+                    dừng khi KHÔNG có TOTP đã lưu để tự điền.
+                    """
                     if trinh_duyet is None:
                         return False
-                    return bool({"thu_thach_truy_cap", "captcha", "2fa", "cloudflare",
-                                 "xac_minh", "xac_minh_thiet_bi"} &
-                                await _tin_hieu_an_toan(trinh_duyet, quy_tac_b))
+                    th = await _tin_hieu_an_toan(trinh_duyet, quy_tac_b)
+                    chan = {"thu_thach_truy_cap", "captcha", "cloudflare",
+                            "xac_minh", "xac_minh_thiet_bi"}
+                    if totp_dung is None:
+                        chan.add("2fa")
+                    return bool(chan & th)
 
                 async def _can_nguoi_thu_thach():
                     tang_bo_qua[TANG_B] = "dừng do thử thách cần người xử lý trước khi đăng nhập tự động"
@@ -1818,7 +2000,7 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
                          tinh_huong=kq_b.tinh_huong if kq_b else None))
 
                 tk_b = TaiKhoanCanKhoiPhuc(khoa=khoa, email=dt["email"] if dt else tai_khoan.email,
-                                           mat_khau=mat_khau_dung)
+                                           mat_khau=mat_khau_dung, totp=totp_dung)
                 kq_b: KetQuaKhoiPhuc | None = None
                 if td_tu_cau_noi:
                     # Bộ điều khiển do lõi tự lấy → lõi giành/nhả quyền cho
@@ -1897,9 +2079,16 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
                     ghi_ket_qua_tang(kq, "thanh_cong", bat_dau_b)
                     bo_qua_tang(TANG_C, "tang_truoc_ok")
                     bo_qua_tang(TANG_D, "tang_truoc_ok")
-                    _dat_lai_hong_b(module_id, khoa)
+                    if cho_phep_tiep_tuc and _co_the_tiep_tuc_sau_can_nguoi(module_id, khoa):
+                        xoa_can_nguoi(module_id, khoa)
+                    else:
+                        _dat_lai_hong_b(module_id, khoa)
                     if kq.khoa_moi and kq.khoa_moi != khoa:
-                        _dat_lai_hong_b(module_id, kq.khoa_moi)
+                        gan_danh_tinh(module_id, kq.khoa_moi, module=module)
+                        if cho_phep_tiep_tuc and _co_the_tiep_tuc_sau_can_nguoi(module_id, kq.khoa_moi):
+                            xoa_can_nguoi(module_id, kq.khoa_moi)
+                        else:
+                            _dat_lai_hong_b(module_id, kq.khoa_moi)
                     kq = _gan_tien_trinh(kq, tang_da_chay, tang_bo_qua, tang_ket_qua)
                     log.info("khoi-phuc: module %s xong ở tầng (b); %s", module_id,
                              _tom_tat_tien_trinh(tang_da_chay, tang_bo_qua, tang_ket_qua))
@@ -1915,20 +2104,24 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
                         "không giành được trình duyệt; đăng nhập tự động chưa chạy")
                 if TANG_B in tang_da_chay:
                     ghi_ket_qua_dang_nhap(module_id, khoa, kq)
-                    if (kq.nguon_loi == "nha_cung_cap"
-                            and kq.nguyen_nhan == "phien_bi_tu_choi"):
+                    if kq.nguon_loi == "nha_cung_cap" and kq.nguyen_nhan == "phien_bi_tu_choi":
                         ma_loi_phien = kq.ma_loi
         else:
             log.info("khoi-phuc: module %s đã ngừng tự đăng nhập — bỏ qua tầng (b)", module_id)
             tang_bo_qua[TANG_B] = "đã đạt ngưỡng dừng sau các lần đăng nhập tự động hỏng"
             bo_qua_tang(TANG_B, "ngung_sau_hai_loi")
     finally:
-        # Xoá mọi bản mật khẩu engine đã chạm tới trong tầng (b): bản lấy từ kho
-        # module lẫn bản người gọi đưa trực tiếp. Gọi xoa() nhiều lần vẫn an toàn.
+        # Xoá mọi bản mật khẩu/TOTP engine đã chạm tới trong tầng (b).
         if mat_khau_kho is not None:
             mat_khau_kho.xoa()
         if mat_khau_truc_tiep is not None:
             mat_khau_truc_tiep.xoa()
+        for _t in (totp_kho, totp_truc_tiep):
+            if _t is not None:
+                try:
+                    _t.xoa()
+                except Exception as e:
+                    log.warning("khoi-phuc: xoá TOTP tầng (b) lỗi: %s", type(e).__name__)
 
     # ── Tầng (c): chuyển tài khoản/khoá kế ──
     if hoan_khoi_phuc and TANG_B not in tang_da_chay:
@@ -2082,98 +2275,118 @@ async def khoi_phuc_theo_tang_c2a(
       KHÔNG thử lại vòng (đúng c2a).
     Không ném ngoại lệ ra ngoài.
     """
-    module_id = _id_cua_module(module)
-    khoa = kiem_khoa(tai_khoan.khoa)
-    if _qua_debounce(module_id, khoa):
-        log.info("khoi-phuc-t0t3: module %s còn trong debounce, bỏ lượt", module_id)
-        return KetQuaKhoiPhuc(False, tang="T0", ma_loi="dang_trong_debounce")
-    _ghi_debounce(module_id, khoa)
+    try:
+        module_id = _id_cua_module(module)
+        khoa = kiem_khoa(tai_khoan.khoa)
+        with giu_luot(module_id, khoa, module=module) as ly_do:
+            if ly_do:
+                tt = lay_trang_thai(module_id, khoa)
+                return KetQuaKhoiPhuc(
+                    False, tang=TANG_D if tt["can_nguoi"] else "T0",
+                    ma_loi=MA_CAN_NGUOI if tt["can_nguoi"] else ly_do,
+                    can_nguoi=tt["can_nguoi"], huong_dan=tt["huong_dan"],
+                    tinh_huong=tt["tinh_huong"],
+                    nguon_loi="dieu_phoi", nguyen_nhan=ly_do)
+            if _qua_debounce(module_id, khoa):
+                log.info("khoi-phuc-t0t3: module %s còn trong debounce, bỏ lượt", module_id)
+                return KetQuaKhoiPhuc(False, tang="T0", ma_loi="dang_trong_debounce")
+            _ghi_debounce(module_id, khoa)
 
-    bat_dau = time.time()
-    da_thu: list[str] = []
+            bat_dau = time.time()
+            da_thu: list[str] = []
 
-    def _con_gio() -> bool:
-        return time.time() - bat_dau < T_NGAN_SACH_GIAY
+            def _con_gio() -> bool:
+                return time.time() - bat_dau < T_NGAN_SACH_GIAY
 
-    async def _kiem() -> str:
-        """'ok'|'mat'|'ban'|'chua_ro' — không ném."""
-        if kiem_phien is not None:
-            try:
-                tt = await kiem_phien()
-            except Exception as e:
-                log.warning("khoi-phuc-t0t3: kiem_phien lỗi: %s",
-                            type(e).__name__)
-                return "chua_ro"
-            return tt if tt in ("ok", "mat", "ban", "chua_ro") else "chua_ro"
-        fn = getattr(module, "lam_moi_phien", None)
-        if not callable(fn):
-            return "chua_ro"
-        kq = await _goi_an_toan(fn, TANG_A, khoa)
-        if kq.thanh_cong:
-            return "ok"
-        if kq.can_nguoi:
-            return "ban"
-        return "mat"
+            async def _kiem() -> str:
+                """'ok'|'mat'|'ban'|'chua_ro' — không ném."""
+                if kiem_phien is not None:
+                    try:
+                        tt = await kiem_phien()
+                    except Exception as e:
+                        log.warning("khoi-phuc-t0t3: kiem_phien lỗi: %s",
+                                    type(e).__name__)
+                        return "chua_ro"
+                    return tt if tt in ("ok", "mat", "ban", "chua_ro") else "chua_ro"
+                fn = getattr(module, "lam_moi_phien", None)
+                if not callable(fn):
+                    return "chua_ro"
+                kq = await _goi_an_toan(fn, TANG_A, khoa)
+                if kq.thanh_cong:
+                    return "ok"
+                if kq.can_nguoi:
+                    return "ban"
+                return "mat"
 
-    # ── T0: phiên còn sống không? ──
-    tt = await _kiem()
-    if tt in ("ban", "chua_ro"):
-        log.info("khoi-phuc-t0t3: module %s hoãn (phiên %s)", module_id, tt)
-        return KetQuaKhoiPhuc(False, tang="T0", ma_loi="hoan_phien_ban")
-    da_thu.append("T0-kiem-phien")
-    if tt == "ok":
-        _dat_lai_hong_b(module_id, khoa)
-        log.info("khoi-phuc-t0t3: module %s xong ở T0 (phiên còn sống)", module_id)
-        return KetQuaKhoiPhuc(True, tang="T0")
-
-    # ── T1: nghỉ rồi kiểm lại — rẻ, không mời captcha ──
-    for lan in range(1, T1_KIEM_LAI_TOI_DA + 1):
-        if not _con_gio():
-            break
-        da_thu.append(f"T1-kiem-lai-{lan}")
-        await asyncio.sleep(T1_NGHI_GIAY)
-        tt = await _kiem()
-        if tt == "ok":
-            _dat_lai_hong_b(module_id, khoa)
-            log.info("khoi-phuc-t0t3: module %s xong ở T1 (phiên lên lại)", module_id)
-            return KetQuaKhoiPhuc(True, tang="T1")
-        if tt in ("ban", "chua_ro"):
-            return KetQuaKhoiPhuc(False, tang="T1", ma_loi="hoan_phien_ban")
-
-    # ── T2: đăng nhập lại ──
-    dang_nhap_td = getattr(module, "dang_nhap_tu_dong", None)
-    dang_nhap_ok = False
-    if _con_gio() and callable(dang_nhap_td):
-        da_thu.append("T2-dang-nhap-lai")
-        tk = TaiKhoanCanKhoiPhuc(khoa=khoa, email=tai_khoan.email,
-                                 mat_khau=tai_khoan.mat_khau)
-        kq = await _goi_an_toan(dang_nhap_td, TANG_B, tk, None)
-        if kq.can_nguoi:
-            # Tín hiệu need_manual và mọi tín hiệu cần người khác:
-            # dừng ngay, hướng dẫn noVNC, KHÔNG thử lại vòng.
-            return await _vao_can_nguoi(
-                module_id, khoa, MA_CAN_NGUOI, mo_novnc, nguoi_dung_id,
-                _ho_so_cua(module, module_id, khoa), t2_xac_minh=kq.tinh_huong is None,
-                tinh_huong=kq.tinh_huong)
-        dang_nhap_ok = kq.thanh_cong
-
-    # ── T3: đăng nhập xong kiểm lại vài lượt ──
-    if dang_nhap_ok:
-        for lan in range(1, T1_KIEM_LAI_TOI_DA + 1):
-            if not _con_gio():
-                break
-            da_thu.append(f"T3-kiem-lai-{lan}")
+            # ── T0: phiên còn sống không? ──
             tt = await _kiem()
             if tt in ("ban", "chua_ro"):
-                return KetQuaKhoiPhuc(False, tang="T3", ma_loi="hoan_phien_ban")
+                log.info("khoi-phuc-t0t3: module %s hoãn (phiên %s)", module_id, tt)
+                return KetQuaKhoiPhuc(False, tang="T0", ma_loi="hoan_phien_ban")
+            da_thu.append("T0-kiem-phien")
             if tt == "ok":
                 _dat_lai_hong_b(module_id, khoa)
-                log.info("khoi-phuc-t0t3: module %s xong ở T3", module_id)
-                return KetQuaKhoiPhuc(True, tang="T3")
-            if lan < T1_KIEM_LAI_TOI_DA:
-                await asyncio.sleep(T1_NGHI_GIAY)
+                log.info("khoi-phuc-t0t3: module %s xong ở T0 (phiên còn sống)", module_id)
+                return KetQuaKhoiPhuc(True, tang="T0")
 
-    # ── Hết đường: nói ĐÃ THỬ GÌ ──
-    return await _vao_can_nguoi(
-        module_id, khoa, _MA_LY_DO_MAC_DINH, mo_novnc, nguoi_dung_id,
-        _ho_so_cua(module, module_id, khoa), t2_da_thu=da_thu)
+            # ── T1: nghỉ rồi kiểm lại — rẻ, không mời captcha ──
+            for lan in range(1, T1_KIEM_LAI_TOI_DA + 1):
+                if not _con_gio():
+                    break
+                da_thu.append(f"T1-kiem-lai-{lan}")
+                await asyncio.sleep(T1_NGHI_GIAY)
+                tt = await _kiem()
+                if tt == "ok":
+                    _dat_lai_hong_b(module_id, khoa)
+                    log.info("khoi-phuc-t0t3: module %s xong ở T1 (phiên lên lại)", module_id)
+                    return KetQuaKhoiPhuc(True, tang="T1")
+                if tt in ("ban", "chua_ro"):
+                    return KetQuaKhoiPhuc(False, tang="T1", ma_loi="hoan_phien_ban")
+
+            # ── T2: đăng nhập lại ──
+            dang_nhap_td = getattr(module, "dang_nhap_tu_dong", None)
+            dang_nhap_ok = False
+            if _con_gio() and callable(dang_nhap_td):
+                da_thu.append("T2-dang-nhap-lai")
+                tk = TaiKhoanCanKhoiPhuc(khoa=khoa, email=tai_khoan.email,
+                                         mat_khau=tai_khoan.mat_khau,
+                                         totp=getattr(tai_khoan, "totp", None))
+                kq = await _goi_an_toan(dang_nhap_td, TANG_B, tk, None)
+                if kq.can_nguoi:
+                    # Tín hiệu need_manual và mọi tín hiệu cần người khác:
+                    # dừng ngay, hướng dẫn noVNC, KHÔNG thử lại vòng.
+                    return await _vao_can_nguoi(
+                        module_id, khoa, MA_CAN_NGUOI, mo_novnc, nguoi_dung_id,
+                        _ho_so_cua(module, module_id, khoa), t2_xac_minh=kq.tinh_huong is None,
+                        tinh_huong=kq.tinh_huong)
+                ghi_ket_qua_dang_nhap(module_id, khoa, kq)
+                dang_nhap_ok = kq.thanh_cong
+
+            # ── T3: đăng nhập xong kiểm lại vài lượt ──
+            if dang_nhap_ok:
+                for lan in range(1, T1_KIEM_LAI_TOI_DA + 1):
+                    if not _con_gio():
+                        break
+                    da_thu.append(f"T3-kiem-lai-{lan}")
+                    tt = await _kiem()
+                    if tt in ("ban", "chua_ro"):
+                        return KetQuaKhoiPhuc(False, tang="T3", ma_loi="hoan_phien_ban")
+                    if tt == "ok":
+                        _dat_lai_hong_b(module_id, khoa)
+                        log.info("khoi-phuc-t0t3: module %s xong ở T3", module_id)
+                        return KetQuaKhoiPhuc(True, tang="T3")
+                    if lan < T1_KIEM_LAI_TOI_DA:
+                        await asyncio.sleep(T1_NGHI_GIAY)
+
+            # ── Hết đường: nói ĐÃ THỬ GÌ ──
+            return await _vao_can_nguoi(
+                module_id, khoa, _MA_LY_DO_MAC_DINH, mo_novnc, nguoi_dung_id,
+                _ho_so_cua(module, module_id, khoa), t2_da_thu=da_thu)
+    finally:
+        if tai_khoan.mat_khau is not None:
+            tai_khoan.mat_khau.xoa()
+        if getattr(tai_khoan, "totp", None) is not None:
+            try:
+                tai_khoan.totp.xoa()
+            except Exception as e:
+                log.warning("khoi-phuc-t0t3: xoá TOTP tạm lỗi: %s", type(e).__name__)

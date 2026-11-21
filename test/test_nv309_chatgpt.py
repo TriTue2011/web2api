@@ -247,14 +247,14 @@ def test_email_direct_qua_khoi_phuc_t2(mod):
 
 
 def test_email_direct_2fa_voi_totp_van_dung_o_can_nguoi(mod):
-    """Có TOTP đã lưu cũng không tự hoàn tất 2FA trong đường đăng nhập."""
+    """Ưu tiên #1 (21/11 23:40): có TOTP đã lưu thì tự điền mã 2FA."""
     td = TrinhDuyetGiaDong(_trang_login(["2fa"], {"session-gia": "session-gia-nv309"}))
     kq = chay(mod._dang_nhap_bang_trinh_duyet(
         EMAIL_GIA, BiMatTam("mat-khau-gia"), td, totp=TotpGia()))
-    assert not kq.thanh_cong and kq.ma_loi == "can_nguoi"
+    assert kq.thanh_cong and kq.cookie == TOKEN_GIA, kq.ma_loi
     buoc = [(h[0], h[1]) for h in td.hanh_dong]
-    assert not any(h[0] == "dien" for h in buoc)
-    assert ("bam", "xac_nhan_2fa") not in buoc
+    assert ("dien", "ma_xac_minh") in buoc
+    assert ("bam", "xac_nhan_2fa") in buoc
 
 
 def test_email_direct_2fa_khong_totp_thi_dung_truoc_khi_dien(mod):

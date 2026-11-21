@@ -221,7 +221,9 @@ def test_het_han_muc_tu_chuyen_tai_khoan(moi_truong):
     kq = r.json()
     assert kq["tang"] == "c", kq
     assert kq["khoa_moi"] == "khoa-2", kq
-    assert da_danh_dau == [("khoa-1", "han_muc")]
+    # G7/G8 (nhất quán test_web2api_nv88_khoi_phuc.py:581): 429 hạn mức tạm thời
+    # chuyển sang khoá kế nhưng KHÔNG gọi danh_dau_hong (tránh vô hiệu vĩnh viễn tài khoản).
+    assert da_danh_dau == []
 
 
 # ── (f) hết phiên → đánh dấu + khôi phục có giới hạn ─────────────────────────

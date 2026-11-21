@@ -52,7 +52,7 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator
 
-from app import danh_tinh, tu_lam_moi
+from app import tu_lam_moi
 from app.khoi_phuc_phien import KetQuaKhoiPhuc, TaiKhoanCanKhoiPhuc, ket_qua_dung_tham_do
 from app.lam_moi_model import LoiLamMoiModel
 from app.tai_khoan_hang_loat import BiMatTam, DongDaTach, KetQuaDangNhap
@@ -360,18 +360,18 @@ class Module:
 
     @staticmethod
     def _kiem_cookie(cookies: str) -> tuple[bool, str | GatewayError | None, bool]:
-        """Kiểm cookie. Trả về (ok, loi, bi_tu_choi)."""
+        """Kiểm cookie. Trả về (ok, loi, bi_tu_choi) — không trả chi tiết ngoại lệ thô."""
         try:
             fetch_access_token(cookies)
             fetch_session_info(cookies)
             return True, None, False
-        except AuthError as e:
-            return False, f"cookie không hợp lệ/hết hạn: {e}", True
+        except AuthError:
+            return False, "cookie không hợp lệ/hết hạn (HTTP 401)", True
         except GatewayError as e:
             # Giữ mã gốc cho bộ kiểm phiên, không cần suy lại từ chuỗi lỗi.
             return False, e, False
         except Exception as e:  # noqa: BLE001
-            return False, f"{type(e).__name__}: {e}", False
+            return False, type(e).__name__, False
 
     async def models(self) -> list[dict]:
         """Model duy nhất của muse.ai, kèm nhãn/goi/available_cho theo tài
@@ -473,11 +473,11 @@ class Module:
         bam = hashlib.sha256(str(khoa).encode("utf-8")).hexdigest()[:16]
         return f"muse2api-{bam}"
 
-    def danh_tinh_id_cua(self, khoa: str) -> str | None:
+    def tai_khoan_cua(self, khoa: str) -> dict | None:
         acc = self._tim_acc(khoa)
         khoa93 = self._khoa_nv93_tu_cookie(acc.cookies) if acc else khoa
         tk = next((tk for tk in self.liet_ke_tai_khoan() if tk["khoa"] == khoa93), None)
-        return danh_tinh.id_cua_tai_khoan(MODULE_ID, tk["email"], tk["ho_so"]) if tk else None
+        return {"email": tk["email"], "ho_so": tk["ho_so"]} if tk else None
 
 
 

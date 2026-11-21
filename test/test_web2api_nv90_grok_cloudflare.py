@@ -175,10 +175,9 @@ def test_lam_moi_phien_gap_thu_thach_thi_can_nguoi(mod, may_chu_phien):
 
 
 def test_trinh_duyet_gap_tin_hieu_thu_thach_thi_thu_vuot_roi_can_nguoi(mod):
-    """Trình duyệt báo tín hiệu thu_thach_truy_cap → cố vượt tối đa 3 lượt;
-    không qua được → can_nguoi (giữ luồng NV90), không điền form.
-
-    (Patch bổ sung theo lệnh chủ máy: thử vượt trước khi bó tay.)"""
+    """Trình duyệt báo tín hiệu thu_thach_truy_cap → dừng ngay ở can_nguoi,
+    KHÔNG gọi vuot_thu_thach và KHÔNG điền form (ranh giới cứng: không vượt
+    CAPTCHA/Cloudflare/thử thách an ninh)."""
     td = TrinhDuyetGia(trang={
         "https://grok.com/sign-in": {"tin_hieu": ["thu_thach_truy_cap"], "cookie": {}}})
     mod._tao_trinh_duyet = lambda: td
@@ -188,9 +187,7 @@ def test_trinh_duyet_gap_tin_hieu_thu_thach_thi_thu_vuot_roi_can_nguoi(mod):
     assert not kq.thanh_cong and kq.ma_loi == "can_nguoi"
     assert tk.mat_khau.da_xoa()
     assert mod._tai_khoan == []
-    # Đã cố vượt đúng 3 lượt, không hề điền form hay bấm đăng nhập.
-    assert sum(1 for hd in td.hanh_dong if hd[0] == "vuot_thu_thach") == 3
-    assert not any(hd[0] == "dien" for hd in td.hanh_dong)
+    assert not any(hd[0] in ("vuot_thu_thach", "dien", "bam") for hd in td.hanh_dong)
 
 
 def test_cho_phep_dan_cookie_cf(mod):
@@ -291,7 +288,8 @@ def test_mat_khau_va_cookie_khong_vao_log(mod, caplog):
 # này chỉ kiểm bằng trình duyệt GIẢ; CHƯA KIỂM trên grok.com thật.
 
 def test_vuot_thu_thach_thanh_cong_thi_dang_nhap_tiep(mod):
-    """Tín hiệu thử thách nhưng vượt thành công (giả lập) → đăng nhập tiếp được."""
+    """Ranh giới cứng (chốt lại ở P3/dn2): gặp thử thách truy cập là dừng
+    can_nguoi NGAY, KHÔNG gọi vuot_thu_thach và KHÔNG điền form."""
     td = TrinhDuyetGia(trang={
         "https://grok.com/sign-in": {
             "tin_hieu": ["thu_thach_truy_cap"],
@@ -302,16 +300,13 @@ def test_vuot_thu_thach_thanh_cong_thi_dang_nhap_tiep(mod):
     tk = DongDaTach(dong=1, email=EMAIL_GIA, loai="mat_khau",
                     mat_khau=BiMatTam(MAT_KHAU_GIA))
     kq = chay(mod.dang_nhap(tk))
-    assert kq.thanh_cong, kq.ma_loi
-    assert ("vuot_thu_thach",) in td.hanh_dong
-    # Sau khi vượt thì điền form như thường.
-    assert ("dien", "email") in td.hanh_dong
-    assert ("dien", "mat_khau") in td.hanh_dong
+    assert not kq.thanh_cong and kq.ma_loi == "can_nguoi"
+    assert not any(hd[0] in ("vuot_thu_thach", "dien", "bam") for hd in td.hanh_dong)
     assert tk.mat_khau.da_xoa()
 
 
 def test_vuot_thu_thach_that_bai_3_luot_thi_can_nguoi(mod):
-    """Vượt không được sau đúng 3 lượt → can_nguoi (giữ luồng NV90)."""
+    """Ranh giới cứng: gặp thử thách truy cập dừng can_nguoi ngay (0 lượt vượt)."""
     td = TrinhDuyetGia(trang={
         "https://grok.com/sign-in": {
             "tin_hieu": ["thu_thach_truy_cap"],
@@ -323,8 +318,7 @@ def test_vuot_thu_thach_that_bai_3_luot_thi_can_nguoi(mod):
                     mat_khau=BiMatTam(MAT_KHAU_GIA))
     kq = chay(mod.dang_nhap(tk))
     assert not kq.thanh_cong and kq.ma_loi == "can_nguoi"
-    assert sum(1 for hd in td.hanh_dong if hd[0] == "vuot_thu_thach") == 3
-    assert not any(hd[0] == "dien" for hd in td.hanh_dong)
+    assert not any(hd[0] in ("vuot_thu_thach", "dien", "bam") for hd in td.hanh_dong)
     assert tk.mat_khau.da_xoa()
 
 

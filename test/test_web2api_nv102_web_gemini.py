@@ -233,11 +233,16 @@ def test_7_lam_moi_model_loi_xac_thuc_danh_dau_va_kich_khoi_phuc(monkeypatch):
 
 
 def test_suc_khoe_khong_nuot_403_tu_danh_muc(monkeypatch):
+    """G7/G8 (nhất quán test_web2api_dn_nguon.py): 403 danh mục không bị nuốt
+    (ok=False, ma_trang_thai=403, nguyen_nhan=truy_cap_bi_tu_choi) nhưng KHÔNG
+    kích bao_loi_phien tự đăng nhập (chỉ 401/LoiXacThuc mới kích)."""
     ds = iter([httpx.Response(200, text=tao_html_trang_chu()), httpx.Response(403)])
     mod = nap_test_module(monkeypatch, httpx.MockTransport(lambda _req: next(ds)),
                           ["__Secure-1PSID=psid-hong"])
     da_bao = []
     monkeypatch.setattr(mod_module.tu_lam_moi, "bao_loi_phien", lambda *args: da_bao.append(args))
 
-    assert chay(mod.suc_khoe())["ok"] is False
-    assert da_bao == [(mod, mod._khoa_tu_chuoi(mod._tai_khoan[0].chuoi_goc))]
+    kq = chay(mod.suc_khoe())
+    assert kq["ok"] is False
+    assert kq["khoa"][0]["ma_trang_thai"] == 403
+    assert da_bao == []

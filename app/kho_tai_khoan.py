@@ -1759,6 +1759,11 @@ def luu_tai_khoan(email, mat_khau, totp_secret=None, nhan="",
             if id_ in tt:
                 del tt[id_]
                 _ghi_trang_thai(tt)
+            from app import khoi_phuc_phien as kp
+            try:
+                kp.xoa_can_nguoi_theo_khoa(id_)
+            except Exception as e:
+                log.warning("luu-tai-khoan: xoá chốt khôi phục lỗi: %s", type(e).__name__)
     return ban_cong_khai(ban_ghi)
 
 
@@ -1992,6 +1997,7 @@ def xoa_tai_khoan(id_) -> bool:
                 break
         if muc_tieu is None:
             return False
+        ban_ghi_cu = du_lieu[muc_tieu]
         del du_lieu[muc_tieu]
         _ghi(du_lieu)
         # Nguyên tắc vòng đời: tài khoản xoá ⇒ trạng thái thử lại bị xoá theo
@@ -1999,6 +2005,11 @@ def xoa_tai_khoan(id_) -> bool:
         if muc_tieu in tt:
             del tt[muc_tieu]
             _ghi_trang_thai(tt)
+        from app import khoi_phuc_phien as kp
+        try:
+            kp.xoa_can_nguoi_theo_khoa(muc_tieu)
+        except Exception as e:
+            log.warning("xoa-tai-khoan: xoá chốt khôi phục lỗi: %s", type(e).__name__)
         # NV283: kết quả đăng nhập xoá theo (không để lại chấm màu của
         # tài khoản đã mất).
         xoa_ket_qua_dang_nhap(muc_tieu)
@@ -2222,6 +2233,10 @@ async def _thu_dang_nhap_lai_co_luot(module, module_id, ban_ghi, dang_chay):
     id_ = ban_ghi["id"]
     email = ban_ghi["email"]
     cap_nhat_dau = ban_ghi.get("cap_nhat", 0)
+    bi_mat_dau = (
+        ban_ghi.get("bi_mat") or ban_ghi.get("mat_khau", ""),
+        ban_ghi.get("totp_secret", ""),
+    )
     bay_gio = time.time()
     tt = _doc_trang_thai().get(id_, {})
     lan_cuoi = float(tt.get("lan_cuoi", 0.0))
@@ -2266,9 +2281,6 @@ async def _thu_dang_nhap_lai_co_luot(module, module_id, ban_ghi, dang_chay):
             kq = await dang_nhap(dong)
         thanh_cong = bool(getattr(kq, "thanh_cong", False))
         ma_loi = getattr(kq, "ma_loi", "") or ""
-        # Budget thuộc danh tính của lượt đã submit, không phụ thuộc phiên
-        # bản cấu hình còn nguyên khi module trả về hay không.
-        kp.ghi_ket_qua_dang_nhap(module_id, id_, kq)
         # NV283: tự đăng nhập lại cũng ghi kết quả thật qua hàm bọc chung
         # (đúng một lần cho lượt này; lỗi ghi chỉ log, không hỏng kết quả).
         ghi_ket_qua_dang_nhap_tu_ket_qua(id_, kq)
@@ -2292,14 +2304,21 @@ async def _thu_dang_nhap_lai_co_luot(module, module_id, ban_ghi, dang_chay):
             await kp.dong_workspace_moi(dang_chay, hs_moi)
     # Ghi trạng thái cuối DƯỚI KHOÁ KHO, đọc lại bản ghi trước: trong lúc
     # lượt thử đang chạy (await ở trên), quản trị có thể đã đổi thông tin
-    # (reset xoá trạng thái) hoặc xoá hẳn tài khoản. Nếu bản ghi đã mất hoặc
-    # `cap_nhat` đã đổi thì BỎ ghi — trạng thái của CẤU HÌNH CŨ không được
-    # hồi sinh rồi chặn oan mật khẩu mới (đua soát chéo NV177).
+    # (reset xoá trạng thái) hoặc xoá hẳn tài khoản. Chỉ ghi ngân sách khi
+    # thông tin đăng nhập (mật khẩu/TOTP) KHÔNG đổi; đổi mật khẩu thì trạng
+    # thái của cấu hình cũ không được hồi sinh chặn oan mật khẩu mới.
     with kho.giu_khoa_kho():
         try:
             ban_ghi_moi = _doc().get(id_)
         except LoiKhoTaiKhoan:
             ban_ghi_moi = None
+        if ban_ghi_moi is not None:
+            bi_mat_moi = (
+                ban_ghi_moi.get("bi_mat") or ban_ghi_moi.get("mat_khau", ""),
+                ban_ghi_moi.get("totp_secret", ""),
+            )
+            if bi_mat_moi == bi_mat_dau and kq is not None:
+                kp.ghi_ket_qua_dang_nhap(module_id, id_, kq)
         if ban_ghi_moi is not None and ban_ghi_moi.get("cap_nhat", 0) == cap_nhat_dau:
             tt_moi = _doc_trang_thai()
             tt_moi[id_] = {
@@ -2314,20 +2333,10 @@ async def _thu_dang_nhap_lai_co_luot(module, module_id, ban_ghi, dang_chay):
 
 
 def email_cua_phien(module, khoa: str) -> str:
-    """Email của phiên (module_id, khoa) qua sổ danh tính; không có → "".
-
-    Dùng cho hook tự đăng nhập lại ở `app/tu_lam_moi` (khoa là khoá phiên,
-    còn kho tài khoản tra theo email).
-    """
+    """Email của phiên (module_id, khoa) qua đối chiếu sở hữu ở lõi; không có → ""."""
     try:
-        lay_dt_id = getattr(module, "danh_tinh_id_cua", None)
-        if not callable(lay_dt_id):
-            return ""
-        dt_id = lay_dt_id(khoa)
-        if not dt_id:
-            return ""
-        from app import danh_tinh
-        ban_ghi = danh_tinh.lay(dt_id)
+        from app import khoi_phuc_phien as kp
+        ban_ghi = kp.danh_tinh_cua(module, khoa)
         if isinstance(ban_ghi, dict) and isinstance(ban_ghi.get("email"), str):
             return ban_ghi["email"]
     except Exception as e:

@@ -131,7 +131,7 @@ class MayDangNhapGia:
         self.lam_moi_goi.append(ho_so)
         if ho_so not in _HO_SO_HOP_LE:
             return {"ok": False, "ma_loi": "ho_so_la", "nguon_ngoai": True}
-        return {"ok": True, "access_token": _jwt_gia(email="lam-moi@example.com",
+        return {"ok": True, "access_token": _jwt_gia(email="co-hs-nv217@example.com",
                                                     exp=time.time() + 30 * 86400),
                 "nguon_ngoai": True}
 
@@ -151,6 +151,11 @@ def _chatgpt_web_that():
 
     m = _mod_cw.Module(dict(MANIFEST_CW))
     m.kho = kho_mod.kho_rieng("chatgpt-web")
+
+    async def _kiem_token_gia(token):
+        return {"email": _mod_lmj.email_cua(token)}
+
+    m._kiem_token = _kiem_token_gia
     return m
 
 

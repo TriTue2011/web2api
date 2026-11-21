@@ -463,6 +463,8 @@ class Module:
     async def trinh_duyet_dong(self, ho_so: str, giu_phien: bool) -> dict[str, Any]:
         if not self._dich_vu_url or not self._khoa:
             raise RuntimeError("Module chưa được cấu hình")
+        if not isinstance(ho_so, str) or not MAU_HO_SO.fullmatch(ho_so):
+            raise LoiDichVu("Mã hồ sơ không hợp lệ", ma=400)
 
         url = f"{self._dich_vu_url}/ho-so/{ho_so}/dong"
         async with self._client(15.0) as client:

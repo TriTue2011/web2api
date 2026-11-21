@@ -4770,7 +4770,9 @@ async def _dang_nhap_tai_khoan_da_luu_co_luot(
                 kq = await ham(dong, trinh_duyet=td)
         else:
             kq = await ham(dong)
-        if kho_tai_khoan_mod.phan_loai_ket_qua_dang_nhap(kq)[0] == "can_nguoi":
+        if bool(getattr(kq, "cho_2fa", False)) and not bool(getattr(kq, "can_nguoi", False)):
+            pass  # Đang chờ người nhập mã 2FA qua /ma-2fa; không khoá chốt hay đốt ngân sách.
+        elif kho_tai_khoan_mod.phan_loai_ket_qua_dang_nhap(kq)[0] == "can_nguoi":
             khoi_phuc_phien_mod.dat_can_nguoi(module_chot, id)
         else:
             khoi_phuc_phien_mod.ghi_ket_qua_dang_nhap(module_chot, id, kq)
@@ -5796,7 +5798,8 @@ async def khoi_phuc_tai_khoan_route(request: Request):
                  and getattr(request.app.state.so, "dang_chay", None)) or {}
     kq = await khoi_phuc_phien_mod.khoi_phuc(module, tai_khoan,
                                               dang_chay=dang_chay,
-                                              tao_trinh_duyet=tu_lam_moi.tao_trinh_duyet_khoi_phuc)
+                                              tao_trinh_duyet=tu_lam_moi.tao_trinh_duyet_khoi_phuc,
+                                              cho_phep_tiep_tuc=True)
     nguoi_thuc_hien = dinh_danh_nguoi_thuc_hien(request)
     tien_trinh = khoi_phuc_phien_mod._tom_tat_tien_trinh(
         kq.tang_da_chay, kq.tang_bo_qua, kq.tang_ket_qua)
@@ -5827,13 +5830,12 @@ async def xoa_can_nguoi_route(request: Request):
     module = _module_khoi_phuc(request, module_id)
     khoa = _chuoi_bat_buoc(than, "khoa")
     _kiem_khoa_thuoc_module(module, khoa)
-    kiem = getattr(module, "lam_moi_phien", None)
-    if callable(getattr(module, "danh_tinh_id_cua", None)) and callable(kiem):
-        kq = await khoi_phuc_phien_mod._goi_an_toan(kiem, "a", khoa, module=module)
-        if not kq.thanh_cong:
-            raise LoiOpenAI(409, "Chưa xác nhận được phiên đã dùng lại được.",
-                            code="chua_xac_nhan_phien")
-    khoi_phuc_phien_mod.xoa_can_nguoi(module_id, khoa)
+    with khoi_phuc_phien_mod.giu_luot(
+            module_id, khoa, bo_qua_chot=True, module=module) as ly_do:
+        if ly_do == "dang_chay":
+            raise LoiOpenAI(409, "Tài khoản đang có lượt khôi phục chạy.",
+                            code="dang_chay")
+        khoi_phuc_phien_mod.xoa_can_nguoi(module_id, khoa)
     nguoi_thuc_hien = dinh_danh_nguoi_thuc_hien(request)
     nhat_ky_mod.ghi(
         "quan_tri", "thong_tin",

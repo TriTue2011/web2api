@@ -8,6 +8,7 @@ import hashlib
 import math
 import os
 import time
+import weakref
 
 #: Khoảng nghỉ tối thiểu giữa các lượt.
 GIAN_CACH_GIAY = 25.0
@@ -19,6 +20,7 @@ MA_LOI_GIU = "cho_captcha_toan_cuc"
 # Tín hiệu chung của thử thách theo IP; xác minh theo tài khoản không giữ lượt khác.
 TIN_HIEU_CAPTCHA = {"captcha", "thu_thach_truy_cap"}
 
+_khoa_theo_loop: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
 _khoa_serial: asyncio.Lock | None = None
 _lan_xong_cuoi: float = 0.0
 _giu_den: float = 0.0
@@ -27,9 +29,17 @@ _giu_chu: str = ""
 
 def _lay_khoa() -> asyncio.Lock:
     global _khoa_serial
-    if _khoa_serial is None:
-        _khoa_serial = asyncio.Lock()
-    return _khoa_serial
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        if _khoa_serial is None:
+            _khoa_serial = asyncio.Lock()
+        return _khoa_serial
+    khoa = _khoa_theo_loop.get(loop)
+    if khoa is None:
+        khoa = asyncio.Lock()
+        _khoa_theo_loop[loop] = khoa
+    return khoa
 
 
 def dat_lai() -> None:

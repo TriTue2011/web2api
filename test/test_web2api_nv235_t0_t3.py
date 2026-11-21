@@ -35,7 +35,8 @@ class ModuleGiaT0T3:
 
 
 @pytest.fixture(autouse=True)
-def nhanh(monkeypatch):
+def nhanh(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(kp, "T1_NGHI_GIAY", 0.0)
     monkeypatch.setattr(kp, "T_DEBOUNCE_GIAY", 0.0)
     kp._LAN_KHOI_PHUC_THEO_KHOA.clear()

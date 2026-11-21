@@ -183,7 +183,10 @@ def bao_loi_phien(module: Any, khoa: Any, ma_loi: str = "", *,
         return None
     if not _co_kha_nang_khoi_phuc(module):
         return None
-    if kp.ly_do_dung(module_id, khoa):
+    ly_do_chan = kp.ly_do_dung(module_id, khoa)
+    if ly_do_chan and not (
+            not _dinh_ky and ly_do_chan == "can_nguoi"
+            and kp._co_the_tiep_tuc_sau_can_nguoi(module_id, khoa)):
         return None
     key = (module_id, khoa)
     with _khoa_luong:
@@ -194,12 +197,12 @@ def bao_loi_phien(module: Any, khoa: Any, ma_loi: str = "", *,
         if not _dinh_ky and key in _lan_kich_cuoi \
                 and bay_gio - _lan_kich_cuoi[key] < nghi_giay():
             return None  # đang nghỉ giữa các lượt
-        _lan_kich_cuoi[key] = bay_gio
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             log.warning("tu-lam-moi: gọi ngoài vòng lặp sự kiện — bỏ qua")
             return None
+        _lan_kich_cuoi[key] = bay_gio
         task = loop.create_task(_chay_khoi_phuc(
             module, module_id, khoa, ma_loi, dinh_ky=_dinh_ky))
         _dang_chay[key] = task
@@ -219,7 +222,8 @@ async def _chay_khoi_phuc(module: Any, module_id: str, khoa: str, ma_loi: str,
     try:
         tai_khoan = kp.TaiKhoanCanKhoiPhuc(khoa=khoa)
         kq = await kp.khoi_phuc(module, tai_khoan, dang_chay=dang_chay,
-                                tao_trinh_duyet=_tao_trinh_duyet, dinh_ky=dinh_ky)
+                                tao_trinh_duyet=_tao_trinh_duyet, dinh_ky=dinh_ky,
+                                cho_phep_tiep_tuc=not dinh_ky)
         if kq.thanh_cong and kq.tang == kp.TANG_C:
             # Tầng (c): tài khoản cũ vừa bị đánh dấu hỏng và đã chuyển sang khoá
             # kế — KHÔNG bỏ dấu hỏng, kẻo lần chọn sau lại quay về khoá hỏng.
@@ -474,8 +478,12 @@ class QuanLyTuLamMoi:
                 vong.bat_dau()
 
     def go_vong(self, module_id: str) -> bool:
-        """Dừng và bỏ vòng của một module. Trả True nếu đã có vòng."""
+        """Dừng và bỏ vòng của một module, đồng thời huỷ tác vụ đang chạy của nó."""
         vong = self._vong.pop(module_id, None)
+        with _khoa_luong:
+            tac_vu = [t for (mid, _), t in _dang_chay.items() if mid == module_id]
+        for t in tac_vu:
+            t.cancel()
         if vong is None:
             return False
         vong.dung()

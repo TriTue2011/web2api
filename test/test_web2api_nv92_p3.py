@@ -454,17 +454,19 @@ def test_khoi_phuc_dung_cau_noi_khi_khong_truyen_trinh_duyet(tmp_path, monkeypat
     assert mod.trinh_duyet_da_nhan is td.dieu_khien
 
 
-def test_khoi_phuc_khong_cau_noi_thi_giu_none():
+def test_khoi_phuc_khong_cau_noi_thi_giu_none(tmp_path, monkeypatch):
     """Không đưa dang_chay → hành vi cũ: tầng (b) nhận trinh_duyet=None."""
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
     mod = ModProviderKP()
     kq = asyncio.run(khoi_phuc_phien.khoi_phuc(mod, _tk_kp()))
     assert kq.thanh_cong, kq.ma_loi
     assert mod.trinh_duyet_da_nhan is None
 
 
-def test_khoi_phuc_cau_noi_that_bai_thi_giu_none():
+def test_khoi_phuc_cau_noi_that_bai_thi_giu_none(tmp_path, monkeypatch):
     """Cầu nối không lấy được (không module trinh_duyet) → đóng cửa nhẹ:
     tầng (b) vẫn chạy với trinh_duyet=None như trước."""
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
     mod = ModProviderKP()
     kq = asyncio.run(khoi_phuc_phien.khoi_phuc(mod, _tk_kp(), dang_chay={}))
     assert kq.thanh_cong, kq.ma_loi

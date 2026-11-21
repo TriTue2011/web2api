@@ -208,14 +208,14 @@ def test_muse_danh_tinh_theo_cookie_va_ban_ghi_so_huu(monkeypatch, du_lieu):
         dt, _ = danh_tinh.tao_va_gan(EMAIL, "Giả", "muse2api")
         danh_tinh.cap_nhat_trang_thai(dt["id"], ho_so=HO_SO)
         try:
-            assert mod.danh_tinh_id_cua(khoa) is None
+            assert kp.danh_tinh_cua(mod, khoa) is None
             mod._them_tai_khoan_nv93("phien-gia", HO_SO, "khac@example.com")
-            assert mod.danh_tinh_id_cua(khoa) is None
+            assert kp.danh_tinh_cua(mod, khoa) is None
             mod._them_tai_khoan_nv93("phien-gia", HO_SO, EMAIL)
-            assert mod.danh_tinh_id_cua(khoa) == dt["id"]
-            assert mod.danh_tinh_id_cua(mod._khoa_tu_hatch_sess("phien-gia")) == dt["id"]
-            assert mod.danh_tinh_id_cua(HO_SO) is None
-            assert mod.danh_tinh_id_cua(EMAIL) is None
+            assert (kp.danh_tinh_cua(mod, khoa) or {}).get("id") == dt["id"]
+            assert (kp.danh_tinh_cua(mod, mod._khoa_tu_hatch_sess("phien-gia")) or {}).get("id") == dt["id"]
+            assert kp.danh_tinh_cua(mod, HO_SO) is None
+            assert kp.danh_tinh_cua(mod, EMAIL) is None
         finally:
             await mod.dung()
 

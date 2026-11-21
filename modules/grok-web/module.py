@@ -46,7 +46,6 @@ from app import model_bo_sung
 from app import tu_lam_moi
 from app.chuyen_tiep import ds_khoa
 from app.khoi_phuc_phien import (
-    SO_LUOT_VUOT_THU_THACH_TOI_DA,
     KetQuaKhoiPhuc,
     NguonLoi,
     TaiKhoanCanKhoiPhuc,
@@ -759,18 +758,16 @@ class Module:
 
     # -- đăng nhập theo hợp đồng NV67 --------------------------------------
 
-    #: Số lượt tối đa cố vượt thử thách truy cập trước khi bó tay → can_nguoi.
-    #: Dùng chung hằng của lõi (NV91 tầng b và NV92 dùng luôn).
-    _SO_LUOT_VUOT_THU_THACH_TOI_DA = SO_LUOT_VUOT_THU_THACH_TOI_DA
-
     #: Trang SSO của Google (chế độ "google"). CHƯA KIỂM với X/Google thật —
     #: luồng thật bấm nút «đăng nhập bằng Google» trên x.com rồi chuyển tới đây.
     _URL_SSO_GOOGLE = "https://accounts.google.com/"
 
     #: Tín hiệu «cần người» ngoài captcha/2fa/xac_minh mà một bộ điều khiển
-    #: thật có thể báo: selfie, điện thoại, khóa tài khoản, tap. Gặp bất kỳ
-    #: tín hiệu nào trong này cũng dừng ở can_nguoi, không cố vượt/giải.
+    #: thật có thể báo: Cloudflare/thử thách truy cập, selfie, điện thoại,
+    #: khóa tài khoản, tap. Gặp bất kỳ tín hiệu nào trong này cũng dừng ngay
+    #: ở can_nguoi, không cố vượt/giải, không điền form.
     _TIN_HIEU_CAN_NGUOI_BO_SUNG = {
+        "cloudflare", "thu_thach_truy_cap",
         "selfie", "dien_thoai", "khoa_tai_khoan", "tap",
         "need_tap", "need_code", "xac_minh_thiet_bi",
     }
@@ -778,28 +775,16 @@ class Module:
     async def _dang_nhap_bang_trinh_duyet(self, email: str, mat_khau: BiMatTam,
                                           trinh_duyet, totp=None,
                                           ma_loi_rieng: bool = False,
-                                          cach_dang_nhap=None
+                                          cach_dang_nhap=None, *,
+                                          khoa_cu=None
                                           ) -> KetQuaDangNhap:
         """BƯỚC ĐĂNG NHẬP DUY NHẤT NẰM TRONG MODULE: lõi chỉ đưa bộ điều khiển.
 
         Hai đường theo CÁCH CỦA TỪNG TÀI KHOẢN (NV300): ``email`` — email +
-        mật khẩu trên form grok.com/sign-in; ``google`` — SSO Google, lưu phiên Google
-        để lần sau chỉ bấm «tiếp tục với Google». Không truyền cách thì đọc
-        ngược cài đặt chung cũ ``che_do_dang_nhap``. Cả hai đều cố vượt thử thách
-        truy cập (tối đa 3 lượt, bằng helper lõi dùng chung
-        ``vuot_thu_thach_toi_da``) trước khi bó tay → ``can_nguoi``.
-
-        CAPTCHA chữ / 2FA / xác minh thiết bị: nhận diện bằng CẤU TRÚC qua
-        tin_hieu() sau mỗi lần chuyển trang, trả ``can_nguoi`` NGAY trước khi
-        cố vượt — captcha chữ «phát hiện được, không giải được» (cấm thêm gói
-        nên không OCR; cấm dịch vụ giải hộ).
-
-        ``totp`` / ``ma_loi_rieng`` chỉ khoi_phuc_tu_dong dùng: chế độ
-        truc_tiep được điền mã 2FA từ TOTP đã lưu, thử thách trước khi điền
-        trả mã riêng ``thu_thach_truoc_khi_dien``, hết thời gian trả
-        ``het_gio``; đường dang_nhap() cũ không đổi (can_nguoi/loi_module).
-        Chế độ google KHÔNG điền TOTP: nó chỉ tái dùng hồ sơ Google đã đăng
-        nhập (tai_dung_ho_so không bao giờ dien()), gặp 2FA vẫn can_nguoi.
+        mật khẩu trên form grok.com/sign-in; ``google`` — SSO Google, tái dùng
+        hồ sơ đã đăng nhập. Gặp CAPTCHA / Cloudflare / thử thách truy cập →
+        dừng ngay ở ``can_nguoi``, không cố vượt/giải. Gặp 2FA mà có TOTP đã
+        lưu thì tự điền mã.
         """
         if trinh_duyet is None:
             return _LoiTruocSubmit(
@@ -813,13 +798,10 @@ class Module:
                                                        trinh_duyet)
         return await self._dang_nhap_che_do_truc_tiep(
             email, mat_khau, trinh_duyet, totp=totp,
-            ma_loi_rieng=ma_loi_rieng)
+            ma_loi_rieng=ma_loi_rieng, khoa_cu=khoa_cu)
 
     def _co_tin_hieu_can_nguoi_khac_2fa(self, tin_hieu) -> bool:
-        """Captcha / xác minh / selfie / điện thoại / khóa / tap → cần người.
-
-        2FA luôn cần người xử lý; không tự gửi mã TOTP.
-        """
+        """Captcha / Cloudflare / thử thách / xác minh / selfie / điện thoại / khóa / tap → cần người."""
         try:
             tap = set(tin_hieu or [])
         except Exception as _loi:
@@ -832,18 +814,10 @@ class Module:
         return any(str(s).startswith("xac_minh") for s in tap)
 
     async def _kiem_captcha_som(
-            self, trinh_duyet, ma_loi_rieng: bool = False
+            self, trinh_duyet, ma_loi_rieng: bool = False, *,
+            co_totp: bool = False
             ) -> KetQuaDangNhap | None:
-        """Đọc tín hiệu trang HIỆN TẠI; captcha chữ / 2FA / xác minh thiết bị →
-        ``can_nguoi`` NGAY (không cố vượt/giải). Trả None nếu được phép tiếp tục.
-
-        Gọi sau mỗi ``mo_trang``: captcha chữ «phát hiện được, không giải
-        được» (cấm thêm gói nên không OCR; cấm dịch vụ giải hộ); 2FA luôn
-        dừng để người xử lý.
-        ``ma_loi_rieng=True`` (chỉ khoi_phuc_tu_dong dùng): thử thách khác
-        2fa trước khi điền trả ``thu_thach_truoc_khi_dien``; 2fa không TOTP
-        vẫn trả ``can_nguoi``.
-        """
+        """Đọc tín hiệu trang HIỆN TẠI; captcha/Cloudflare/thử thách → dừng NGAY."""
         try:
             tin_hieu = await trinh_duyet.tin_hieu(self.quy_tac_tin_hieu())
         except Exception:
@@ -853,19 +827,19 @@ class Module:
                 False,
                 ma_loi=("thu_thach_truoc_khi_dien" if ma_loi_rieng
                         else "can_nguoi"))
-        if "2fa" in tin_hieu:
+        if "2fa" in tin_hieu and not co_totp:
             return KetQuaDangNhap(False, ma_loi="can_nguoi")
         return None
 
     async def _dang_nhap_che_do_truc_tiep(self, email: str, mat_khau: BiMatTam,
                                           trinh_duyet, totp=None,
-                                          ma_loi_rieng: bool = False
+                                          ma_loi_rieng: bool = False, *,
+                                          khoa_cu=None
                                           ) -> KetQuaDangNhap:
-        """Đăng nhập trực tiếp bằng email/mật khẩu trên form của grok.com (như OpenAI).
+        """Đăng nhập trực tiếp bằng email/mật khẩu trên form của grok.com.
 
-        2FA luôn cần người xử lý; không tự gửi mã TOTP.
-        ``ma_loi_rieng=True`` (chỉ khoi_phuc_tu_dong dùng): thử thách trước
-        khi điền → thu_thach_truoc_khi_dien, hết thời gian → het_gio.
+        Gặp 2FA có TOTP đã lưu thì tự điền mã; không có TOTP hoặc gặp
+        CAPTCHA/Cloudflare/thử thách truy cập thì dừng ở can_nguoi.
         """
         try:
             await trinh_duyet.mo_trang(self._URL_DANG_NHAP)
@@ -875,7 +849,7 @@ class Module:
         except Exception:
             return _LoiTruocSubmit(False, ma_loi="loi_module")
         kiem_som = await self._kiem_captcha_som(
-            trinh_duyet, ma_loi_rieng=ma_loi_rieng)
+            trinh_duyet, ma_loi_rieng=ma_loi_rieng, co_totp=(totp is not None))
         if kiem_som is not None:
             return kiem_som
         try:
@@ -883,40 +857,53 @@ class Module:
         except Exception:
             return _LoiTruocSubmit(False, ma_loi="loi_module")
         if self._co_tin_hieu_can_nguoi_khac_2fa(tin_hieu):
-            # Vẫn trước khi điền: mã riêng khi khoi_phuc gọi.
             if ma_loi_rieng:
                 return KetQuaDangNhap(
                     False, ma_loi="thu_thach_truoc_khi_dien")
             return KetQuaDangNhap(False, ma_loi="can_nguoi")
         if "2fa" in tin_hieu:
-            # 2FA luôn cần người; không gửi mã TOTP tự động.
-            return KetQuaDangNhap(False, ma_loi="can_nguoi")
-        mat_khau_tho = mat_khau.lay()
-        try:
-            # Hai bước như màn thật: email → «Tiếp tục» → mật khẩu → đăng nhập.
-            await trinh_duyet.dien("email", email)
-            await trinh_duyet.bam("tiep_tuc")
-            await trinh_duyet.dien("mat_khau", mat_khau_tho)
-        except TimeoutError:
-            return _LoiTruocSubmit(
-                False, ma_loi=("het_gio" if ma_loi_rieng else "loi_module"))
-        except Exception:
-            return _LoiTruocSubmit(False, ma_loi="loi_module")
+            if totp is None:
+                return KetQuaDangNhap(False, ma_loi="can_nguoi")
+            loi_2fa = await self._xu_ly_2fa(trinh_duyet, totp)
+            if loi_2fa:
+                return KetQuaDangNhap(False, ma_loi=loi_2fa)
         else:
-            await trinh_duyet.bam("dang_nhap")
-        finally:
-            mat_khau_tho = None  # noqa: F841
-        # Sau mật khẩu, 2FA vẫn là thao tác của người.
-        try:
-            tin_hieu_sau = await trinh_duyet.tin_hieu(
-                self.quy_tac_tin_hieu())
-        except Exception:
-            tin_hieu_sau = set()
-        if "2fa" in tin_hieu_sau:
-            return KetQuaDangNhap(False, ma_loi="can_nguoi")
-        if self._co_tin_hieu_can_nguoi_khac_2fa(tin_hieu_sau):
-            return KetQuaDangNhap(False, ma_loi="can_nguoi")
-        return await self._doc_va_kiem_phien(trinh_duyet, email, mat_khau)
+            mat_khau_tho = mat_khau.lay()
+            try:
+                # Hai bước như màn thật: email → «Tiếp tục» → mật khẩu → đăng nhập.
+                await trinh_duyet.dien("email", email)
+                await trinh_duyet.bam("tiep_tuc")
+                await trinh_duyet.dien("mat_khau", mat_khau_tho)
+            except TimeoutError:
+                return _LoiTruocSubmit(
+                    False, ma_loi=("het_gio" if ma_loi_rieng else "loi_module"))
+            except Exception:
+                return _LoiTruocSubmit(False, ma_loi="loi_module")
+            else:
+                try:
+                    await trinh_duyet.bam("dang_nhap")
+                except TimeoutError:
+                    return KetQuaDangNhap(
+                        False, ma_loi=("het_gio" if ma_loi_rieng else "loi_module"))
+                except Exception:
+                    return KetQuaDangNhap(False, ma_loi="loi_module")
+            finally:
+                mat_khau_tho = None  # noqa: F841
+            try:
+                tin_hieu_sau = await trinh_duyet.tin_hieu(
+                    self.quy_tac_tin_hieu())
+            except Exception:
+                tin_hieu_sau = set()
+            if self._co_tin_hieu_can_nguoi_khac_2fa(tin_hieu_sau):
+                return KetQuaDangNhap(False, ma_loi="can_nguoi")
+            if "2fa" in tin_hieu_sau:
+                if totp is None:
+                    return KetQuaDangNhap(False, ma_loi="can_nguoi")
+                loi_2fa = await self._xu_ly_2fa(trinh_duyet, totp)
+                if loi_2fa:
+                    return KetQuaDangNhap(False, ma_loi=loi_2fa)
+        return await self._doc_va_kiem_phien(
+            trinh_duyet, email, mat_khau, khoa_cu=khoa_cu)
 
     async def _dang_nhap_che_do_google(self, email: str, mat_khau: BiMatTam,
                                        trinh_duyet) -> KetQuaDangNhap:
@@ -940,8 +927,38 @@ class Module:
                 mat_khau.xoa()
 
 
+    def _thay_jar_ben(self, khoa_cu: str, jar: dict) -> None:
+        """Thay jar cũ trong bộ nhớ + ghi bền vào cấu hình module (P5)."""
+        from app import kho as kho_loi
+        chuoi_moi = "; ".join(f"{k}={v}" for k, v in jar.items())
+        tim = self._tim_jar(khoa_cu)
+        chuoi_cu = None
+        if tim is not None:
+            idx, jar_cu = tim
+            chuoi_cu = "; ".join(f"{k}={v}" for k, v in jar_cu.items())
+            self._tai_khoan[idx] = dict(jar)
+            khoa_moi = self._khoa_tu_jar(jar)
+            if khoa_cu in self._lam_giau and khoa_moi != khoa_cu:
+                self._lam_giau[khoa_moi] = dict(self._lam_giau.pop(khoa_cu))
+            self._luu_ban_ghi_tai_khoan()
+        else:
+            self._them_jar(jar)
+        try:
+            truong = (self.manifest or {}).get("truong_cau_hinh") or []
+            ds_mod, _ = kho_loi.doc_modules()
+            muc = next((m for m in (ds_mod or []) if isinstance(m, dict) and m.get("id") == self.manifest.get("id")), None)
+            if truong and muc is not None:
+                da_luu = kho_loi.doc_cau_hinh(self.manifest["id"], truong, muc)
+                cu = list(da_luu.get("tai_khoan") or []) if isinstance(da_luu.get("tai_khoan"), list) else []
+                giu = [i for i, c in enumerate(cu) if c != chuoi_cu and _tach_cookie(c).get("sso") != (tim[1].get("sso") if tim else None)]
+                ghep = kho_loi.ghep_cau_hinh(truong, da_luu, {"tai_khoan": {"giu": giu, "them": [chuoi_moi]}})
+                kho_loi.luu_cai_dat(self.manifest["id"], truong, ghep)
+        except Exception as e:
+            log.warning("grok-web: lưu bền cookie mới lỗi: %s", type(e).__name__)
+
     async def _doc_va_kiem_phien(self, trinh_duyet, email: str,
-                                 mat_khau: BiMatTam) -> KetQuaDangNhap:
+                                 mat_khau: BiMatTam, *,
+                                 khoa_cu=None) -> KetQuaDangNhap:
         """Đọc cookie grok.com sau bước trình duyệt, kiểm phiên bằng cấu trúc.
 
         «Đã đăng nhập» được kết luận bằng cấu trúc (phiên dùng được khi gọi
@@ -956,7 +973,10 @@ class Module:
         if (loi := await self._loi_kiem_jar(jar)) is not None:
             return loi
         chuoi_cookie = "; ".join(f"{k}={v}" for k, v in jar.items())
-        self._them_jar(jar)
+        if khoa_cu:
+            self._thay_jar_ben(khoa_cu, jar)
+        else:
+            self._them_jar(jar)
         khoa = self._khoa_tu_jar(jar)
         self._luu_mat_khau(khoa, email, mat_khau)
         return KetQuaDangNhap(True, cookie=chuoi_cookie)
@@ -1029,7 +1049,7 @@ class Module:
                     goi_y=getattr(tai_khoan, "cach_dang_nhap", None))
                 return await self._dang_nhap_bang_trinh_duyet(
                     tai_khoan.email, tai_khoan.mat_khau, td,
-                    cach_dang_nhap=cach)
+                    totp=tai_khoan.totp, cach_dang_nhap=cach)
             if loai == "dang_nhap_lai":
                 bm = self.mat_khau_da_luu(tai_khoan.email)
                 cach = self.cach_dang_nhap_cua(
@@ -1042,25 +1062,33 @@ class Module:
                     ho_so = getattr(tai_khoan, "ho_so_google", "") or ""
                     return await self.tai_dung_ho_so(
                         ho_so, td,
-                        chu_giu=khoa_serial.dinh_danh_chu(email, ho_so))
+                        chu_giu=khoa_serial.dinh_danh_chu(tai_khoan.email, ho_so))
                 if bm is None:
                     return KetQuaDangNhap(False, ma_loi="khong_co_mat_khau_luu")
                 td = (trinh_duyet if trinh_duyet is not None
                       else await self._lay_trinh_duyet_module())
                 self._trinh_duyet_da_dung = td
-                return await self._dang_nhap_bang_trinh_duyet(
-                    tai_khoan.email, bm, td, cach_dang_nhap=cach)
+                totp_dung = tai_khoan.totp or self.totp_da_luu(tai_khoan.email)
+                try:
+                    return await self._dang_nhap_bang_trinh_duyet(
+                        tai_khoan.email, bm, td, totp=totp_dung,
+                        cach_dang_nhap=cach)
+                finally:
+                    bm.xoa()
+                    if totp_dung is not None:
+                        try:
+                            totp_dung.xoa()
+                        except Exception as _loi:
+                            log.warning("%s: %s bỏ qua lỗi kiểu %s", self._tien_to, "dang_nhap", type(_loi).__name__)
             return KetQuaDangNhap(False, ma_loi="loai_khong_ho_tro")
         finally:
             tai_khoan.xoa_bi_mat()
 
     # -- các tầng khôi phục -------------------------------------------------
 
-    def danh_tinh_id_cua(self, khoa: str) -> str | None:
-        from app import danh_tinh
-
+    def tai_khoan_cua(self, khoa: str) -> dict | None:
         tk = next((tk for tk in self.liet_ke_tai_khoan() if tk["khoa"] == khoa), None)
-        return danh_tinh.id_cua_tai_khoan(self.manifest["id"], tk["email"], tk["ho_so"]) if tk else None
+        return {"email": tk["email"], "ho_so": tk["ho_so"]} if tk else None
 
     def khoi_phuc_can_mat_khau(self, khoa: str, email: str) -> bool:
         return self.cach_dang_nhap_cua(khoa, email) != "google"
@@ -1099,9 +1127,12 @@ class Module:
         return KetQuaKhoiPhuc(True, tang="a")
 
     async def dang_nhap_tu_dong(self, tai_khoan: TaiKhoanCanKhoiPhuc,
-                                trinh_duyet) -> KetQuaKhoiPhuc:
+                                trinh_duyet, totp=None) -> KetQuaKhoiPhuc:
         """Tầng (b): đăng nhập lại qua trình duyệt, theo cách của tài khoản
         (NV300: google → tái dùng hồ sơ, không cần mật khẩu)."""
+        totp_dung = totp or getattr(tai_khoan, "totp", None)
+        if totp_dung is None:
+            totp_dung = self.totp_da_luu(tai_khoan.khoa) or self.totp_da_luu(tai_khoan.email)
         try:
             cach = self.cach_dang_nhap_cua(tai_khoan.khoa, tai_khoan.email)
             if cach == "google":
@@ -1109,26 +1140,37 @@ class Module:
                 kq = await self.tai_dung_ho_so({"id": ho_so, "email": tai_khoan.email}, trinh_duyet,
                                               chu_giu=tai_khoan.email)
                 if kq.thanh_cong:
-                    return KetQuaKhoiPhuc(True, tang="b")
+                    khoa_moi = (self._khoa_tu_jar(_tach_cookie(kq.cookie))
+                                if getattr(kq, "cookie", None) else None)
+                    return KetQuaKhoiPhuc(True, tang="b", khoa_moi=khoa_moi)
                 return KetQuaKhoiPhuc(False, tang="b",
                                       ma_loi=kq.ma_loi or "loi_module",
                                       ma_trang_thai=kq.ma_trang_thai,
                                       nguon_loi=getattr(kq, "nguon_loi", "khong_xac_dinh"),
-                                      can_nguoi=(kq.ma_loi == "can_nguoi"))
+                                      can_nguoi=(kq.ma_loi in ("can_nguoi", "thu_thach_truoc_khi_dien")))
             bm = tai_khoan.mat_khau
             if bm is None:
                 return KetQuaKhoiPhuc(False, tang="b", ma_loi="thieu_mat_khau")
             kq = await self._dang_nhap_bang_trinh_duyet(
-                tai_khoan.email, bm, trinh_duyet, cach_dang_nhap=cach)
+                tai_khoan.email, bm, trinh_duyet, totp=totp_dung,
+                cach_dang_nhap=cach,
+                khoa_cu=tai_khoan.khoa if getattr(trinh_duyet, "ho_so_id", "") else None)
             if kq.thanh_cong:
-                return KetQuaKhoiPhuc(True, tang="b")
+                khoa_moi = (self._khoa_tu_jar(_tach_cookie(kq.cookie))
+                            if getattr(kq, "cookie", None) else None)
+                return KetQuaKhoiPhuc(True, tang="b", khoa_moi=khoa_moi)
             return KetQuaKhoiPhuc(False, tang="b", ma_loi=kq.ma_loi or "loi_module",
                                   ma_trang_thai=kq.ma_trang_thai,
                                   nguon_loi=getattr(kq, "nguon_loi", "khong_xac_dinh"),
-                                  can_nguoi=(kq.ma_loi == "can_nguoi"))
+                                  can_nguoi=(kq.ma_loi in ("can_nguoi", "thu_thach_truoc_khi_dien")))
         finally:
             if tai_khoan.mat_khau is not None:
                 tai_khoan.mat_khau.xoa()
+            if totp_dung is not None:
+                try:
+                    totp_dung.xoa()
+                except Exception as _loi:
+                    log.warning("%s: %s bỏ qua lỗi kiểu %s", self._tien_to, "dang_nhap_tu_dong", type(_loi).__name__)
 
     # -- đăng nhập tự động ĐỘC LẬP trong module này (thêm 2026-10-30) --
     # Kiến trúc, ghi rõ để không bị hiểu nhầm thành logic lõi hay logic

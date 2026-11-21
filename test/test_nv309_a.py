@@ -284,8 +284,9 @@ def test_nv144_khong_co_dang_chay_giu_loi_goi_cu(monkeypatch):
 
 # ── MCP: truyền controller vào khoi_phuc_tu_dong ───────────────────────────
 
-def test_mcp_truyen_trinh_duyet_vao_khoi_phuc(monkeypatch):
+def test_mcp_truyen_trinh_duyet_vao_khoi_phuc(tmp_path, monkeypatch):
     from app import cong_mcp_cong_cu as mcp
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
 
     td = TrinhDuyetGia()
     mod_td = ModTrinhDuyetGia(td)
@@ -309,10 +310,11 @@ def test_mcp_truyen_trinh_duyet_vao_khoi_phuc(monkeypatch):
     assert ghi["trinh_duyet"] is td
 
 
-def test_mcp_kiem_lai_quyen_truoc_khi_cap_controller(monkeypatch):
+def test_mcp_kiem_lai_quyen_truoc_khi_cap_controller(tmp_path, monkeypatch):
     from app import cong_mcp_cong_cu as mcp
     from app import khoi_phuc_phien as kp
     from app.cong_mcp_cong_cu import LoiCongCu
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
 
     monkeypatch.setenv("WEB2API_MCP_DANG_NHAP_CHO_PHEP", "tk-1@mod-gia")
     ban_ghi_cu = {"id": "tk-1", "module_id": "mod-gia", "email": EMAIL,

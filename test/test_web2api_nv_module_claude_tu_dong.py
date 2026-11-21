@@ -150,13 +150,14 @@ def test_thieu_mat_khau(mod):
     assert not kq.thanh_cong and kq.ma_loi == "thieu_mat_khau"
 
 
-def test_2fa_co_totp_van_dung_o_can_nguoi(mod):
+def test_2fa_co_totp_tu_dien_ma(mod):
     mod._luu_mat_khau("tk-gia-4", EMAIL_GIA, BiMatTam(MAT_KHAU_GIA))
     assert mod.luu_totp("tk-gia-4", EMAIL_GIA, TOTP_SECRET_GIA) is True
     td = _trinh_duyet(["2fa"])
     kq = chay(mod.khoi_phuc_tu_dong("tk-gia-4", EMAIL_GIA, trinh_duyet=td))
-    assert not kq.thanh_cong and kq.can_nguoi
-    assert not any(h[0] == "dien" for h in td.hanh_dong)
+    assert kq.thanh_cong, kq.ma_loi
+    assert ("dien", "ma_xac_minh") in td.hanh_dong
+    assert ("bam", "xac_nhan_2fa") in td.hanh_dong
 
 
 def test_2fa_khong_totp_dung_o_thu_thach(mod):

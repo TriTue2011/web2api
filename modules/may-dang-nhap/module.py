@@ -1623,9 +1623,12 @@ class Module:
         """
         rj = await self.lam_moi_jwt(hs)
         if not rj.get("ok"):
-            if rj.get("ma_trang_thai") == 404 or rj.get("ma_loi") == "khong_lay_duoc_phien":
+            ma_tt = rj.get("ma_trang_thai")
+            ma_loi = rj.get("ma_loi") or ""
+            if ma_tt == 404 or ma_loi == "khong_lay_duoc_phien" or (
+                    ma_tt is None and not ma_loi):
                 return None
-            if rj.get("ma_trang_thai") == 409:
+            if ma_tt == 409:
                 return _ket_qua_dang_nhap(False, ma_loi="dang_chay")
             return self._loi_dich_vu_thanh_ket_qua(rj, khoa_tk)
         token = str(rj.get("access_token") or "")

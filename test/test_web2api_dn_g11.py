@@ -3,7 +3,8 @@ import asyncio
 from app import lam_moi_model, nhat_ky
 
 
-def test_g11_model_refresh_ghi_ma_cau_truc_khong_noi_dung_ngoai():
+def test_g11_model_refresh_ghi_ma_cau_truc_khong_noi_dung_ngoai(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
     class ModuleGia:
         manifest = {"tien_to": "g11gia"}
 

@@ -149,6 +149,8 @@ def test_tai_dung_ho_so_luong_day_du(mod):
 
 
 def test_danh_tinh_id_cua_khoa_vong_dinh_ky(mod):
+    from app import khoi_phuc_phien as kp
+
     ho_so = "0123456789abcdef"
     dt, _ = danh_tinh.tao_va_gan(EMAIL_GIA, "Bản ghi giả", "claude-web")
     danh_tinh.cap_nhat_trang_thai(dt["id"], ho_so=ho_so)
@@ -156,7 +158,8 @@ def test_danh_tinh_id_cua_khoa_vong_dinh_ky(mod):
         {"id": ho_so, "email": EMAIL_GIA}, _td_co_phien()))
 
     khoa = mod.khoa_tai_khoan()[0]
-    assert mod.danh_tinh_id_cua(khoa) == dt["id"]
+    assert not hasattr(mod, "danh_tinh_id_cua")
+    assert (kp.danh_tinh_cua(mod, khoa) or {}).get("id") == dt["id"]
 
 
 def test_tai_dung_ho_so_gap_2fa_thi_can_nguoi(mod):

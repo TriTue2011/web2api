@@ -632,9 +632,15 @@ def test_a4_chatgpt_thang_jwt_loi_chay_onboard_nhung_that_bai(
     kq = r.json()
     assert kq["thanh_cong"] is False
 
-    # Đã chạy tiếp onboard
+    # G8 (nhất quán test_web2api_dn_deadline.py): token hết hạn/sắp hết →
+    # chạy tiếp onboard; token hỏng khuôn (payload/exp sai kiểu) là lỗi parser
+    # của dịch vụ phụ → dừng ở sai_khuon, không kích onboard mật khẩu.
     cac_duong = [req["duong"] for req in dich_vu_gia.yeu_cau_da_nhan]
-    assert "/v1/openai-native/onboard" in cac_duong
+    if ten_ca in ("exp_het_han_42h", "exp_duoi_nguong_1h"):
+        assert "/v1/openai-native/onboard" in cac_duong
+    else:
+        assert kq["ma_loi"] == "sai_khuon"
+        assert "/v1/openai-native/onboard" not in cac_duong
 
     # Module sở hữu giả KHÔNG nhận token
     assert len(mod_so_huu.jwt_da_nhan) == 0

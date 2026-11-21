@@ -33,7 +33,7 @@ from app.kho import che
 from app.khoi_phuc_phien import KetQuaKhoiPhuc, TaiKhoanCanKhoiPhuc, ket_qua_dung_tham_do
 from app.loi_openai import loai_theo_ma, nhac_lai, than_loi
 from app.tai_khoan_hang_loat import BiMatTam, BiMatTotp, DongDaTach, KetQuaDangNhap
-from app import danh_tinh, tu_lam_moi
+from app import tu_lam_moi
 from app.tu_xa import kiem_url_lan
 
 from app.lam_moi_model import (
@@ -467,6 +467,10 @@ class Module:
             return _LoiTrinhDuyetTruocSubmit(False, ma_loi="loi_module")
         try:
             token = await self._doi_cookie_lay_bearer(cookies)
+            if not token and "da_dang_nhap" in tin_hieu and isinstance(cookies, dict):
+                truc_tiep = cookies.get("access_token")
+                if isinstance(truc_tiep, str) and truc_tiep.strip():
+                    token = truc_tiep.strip()
             if not token:
                 # Bước «bấm Google»: đăng nhập bằng Google trong hồ sơ.
                 try:
@@ -971,9 +975,9 @@ class Module:
         bam = hashlib.sha256(str(khoa).encode("utf-8")).hexdigest()[:16]
         return f"chatgpt-web-{bam}"
 
-    def danh_tinh_id_cua(self, khoa: str) -> str | None:
+    def tai_khoan_cua(self, khoa: str) -> dict | None:
         tk = self._tim__tai_khoan_obj(khoa)
-        return danh_tinh.id_cua_tai_khoan(MODULE_ID, tk.email, tk.ho_so) if tk else None
+        return {"email": tk.email, "ho_so": tk.ho_so} if tk else None
 
 
     # -- đăng nhập theo hợp đồng NV67 (NV88 mở rộng) ---------------------------
@@ -985,7 +989,14 @@ class Module:
             cookies = await trinh_duyet.doc_cookie("chatgpt.com")
         except Exception:
             return None
-        return await self._doi_cookie_lay_bearer(cookies)
+        token = await self._doi_cookie_lay_bearer(cookies)
+        if token:
+            return token
+        if isinstance(cookies, dict):
+            truc_tiep = cookies.get("access_token")
+            if isinstance(truc_tiep, str) and truc_tiep.strip():
+                return truc_tiep.strip()
+        return None
 
     async def _doi_cookie_lay_bearer(self, cookies) -> str | None:
         if not isinstance(cookies, dict) or not cookies:
@@ -1021,7 +1032,8 @@ class Module:
         # Mã lỗi RIÊNG của module này (không chìm thành can_nguoi):
         # trinh_duyet_none (chưa nối controller), het_gio (hết thời gian),
         # thu_thach_truoc_khi_dien (trang đã có thử thách trước khi điền).
-        # 2FA luôn cần người xử lý; không tự gửi mã TOTP.
+        # 2FA có TOTP đã lưu thì tự điền mã; không có TOTP hoặc gặp
+        # CAPTCHA/Cloudflare/xác minh thiết bị thì dừng ở can_nguoi.
         if trinh_duyet is None:
             return _LoiTrinhDuyetTruocSubmit(False, ma_loi="trinh_duyet_none")
         try:
@@ -1043,35 +1055,44 @@ class Module:
             # Claude trước NV309-claude).
             return KetQuaDangNhap(False, ma_loi="thu_thach_truoc_khi_dien")
         if "2fa" in tin_hieu:
-            return KetQuaDangNhap(
-                False, ma_loi=("can_nguoi" if totp is not None
-                               else "thu_thach_truoc_khi_dien"))
-        mat_khau_tho = mat_khau.lay()
-        try:
-            await trinh_duyet.dien("email", email)
-            await trinh_duyet.dien("mat_khau", mat_khau_tho)
-        except TimeoutError:
-            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="het_gio")
-        except Exception:
-            return _LoiTrinhDuyetTruocSubmit(False, ma_loi="loi_module")
+            if totp is None:
+                return KetQuaDangNhap(False, ma_loi="thu_thach_truoc_khi_dien")
+            loi_2fa = await self._xu_ly_2fa(trinh_duyet, totp)
+            if loi_2fa:
+                return KetQuaDangNhap(False, ma_loi=loi_2fa)
         else:
-            await trinh_duyet.bam("dang_nhap")
-        finally:
-            mat_khau_tho = None  # noqa: F841
-        # Sau mật khẩu, 2FA vẫn là thao tác của người.
-        try:
-            tin_hieu_sau = await trinh_duyet.tin_hieu(self.quy_tac_tin_hieu())
-        except Exception:
-            tin_hieu_sau = set()
-        if "2fa" in tin_hieu_sau:
-            return KetQuaDangNhap(
-                False, ma_loi=("can_nguoi" if totp is not None
-                               else "thu_thach_truoc_khi_dien"))
-        if ("captcha" in tin_hieu_sau or "xac_minh" in tin_hieu_sau
-                or "xac_minh_thiet_bi" in tin_hieu_sau
-                or "cloudflare" in tin_hieu_sau
-                or "thu_thach_truy_cap" in tin_hieu_sau):
-            return KetQuaDangNhap(False, ma_loi="thu_thach_truoc_khi_dien")
+            mat_khau_tho = mat_khau.lay()
+            try:
+                await trinh_duyet.dien("email", email)
+                await trinh_duyet.dien("mat_khau", mat_khau_tho)
+            except TimeoutError:
+                return _LoiTrinhDuyetTruocSubmit(False, ma_loi="het_gio")
+            except Exception:
+                return _LoiTrinhDuyetTruocSubmit(False, ma_loi="loi_module")
+            else:
+                try:
+                    await trinh_duyet.bam("dang_nhap")
+                except TimeoutError:
+                    return KetQuaDangNhap(False, ma_loi="het_gio")
+                except Exception:
+                    return KetQuaDangNhap(False, ma_loi="loi_module")
+            finally:
+                mat_khau_tho = None  # noqa: F841
+            try:
+                tin_hieu_sau = await trinh_duyet.tin_hieu(self.quy_tac_tin_hieu())
+            except Exception:
+                tin_hieu_sau = set()
+            if ("captcha" in tin_hieu_sau or "xac_minh" in tin_hieu_sau
+                    or "xac_minh_thiet_bi" in tin_hieu_sau
+                    or "cloudflare" in tin_hieu_sau
+                    or "thu_thach_truy_cap" in tin_hieu_sau):
+                return KetQuaDangNhap(False, ma_loi="thu_thach_truoc_khi_dien")
+            if "2fa" in tin_hieu_sau:
+                if totp is None:
+                    return KetQuaDangNhap(False, ma_loi="thu_thach_truoc_khi_dien")
+                loi_2fa = await self._xu_ly_2fa(trinh_duyet, totp)
+                if loi_2fa:
+                    return KetQuaDangNhap(False, ma_loi=loi_2fa)
         token = await self._doc_bearer_trinh_duyet(trinh_duyet)
         if not token:
             return KetQuaDangNhap(False, ma_loi="khong_lay_duoc_phien")
@@ -1159,8 +1180,17 @@ class Module:
                 td = (trinh_duyet if trinh_duyet is not None
                       else await self._lay_trinh_duyet_module())
                 self._trinh_duyet_da_dung = td
-                return await self._dang_nhap_bang_trinh_duyet(
-                    tai_khoan.email, bm, td)
+                totp_dung = tai_khoan.totp or self.totp_da_luu(tai_khoan.email)
+                try:
+                    return await self._dang_nhap_bang_trinh_duyet(
+                        tai_khoan.email, bm, td, totp=totp_dung)
+                finally:
+                    bm.xoa()
+                    if totp_dung is not None:
+                        try:
+                            totp_dung.xoa()
+                        except Exception as _loi:
+                            log.warning("%s: %s bỏ qua lỗi kiểu %s", self.tien_to, "dang_nhap", type(_loi).__name__)
             return KetQuaDangNhap(False, ma_loi="loai_khong_ho_tro")
         finally:
             tai_khoan.xoa_bi_mat()
@@ -1208,13 +1238,16 @@ class Module:
         cho module này nếu trinh_duyet không được truyền vào. Mã lỗi riêng
         của module được giữ nguyên, không gộp thành can_nguoi.
         """
+        totp_dung = totp or getattr(tai_khoan, "totp", None)
+        if totp_dung is None:
+            totp_dung = self.totp_da_luu(tai_khoan.khoa) or self.totp_da_luu(tai_khoan.email)
         try:
             bm = tai_khoan.mat_khau
             if bm is None:
                 return KetQuaKhoiPhuc(False, tang="b", ma_loi="thieu_mat_khau")
             td = trinh_duyet if trinh_duyet is not None else await self._lay_trinh_duyet_module()
             kq = await self._dang_nhap_bang_trinh_duyet(
-                tai_khoan.email, bm, td, totp=totp,
+                tai_khoan.email, bm, td, totp=totp_dung,
                 khoa_cu=tai_khoan.khoa if getattr(td, "ho_so_id", "") else None)
             if kq.thanh_cong:
                 return KetQuaKhoiPhuc(True, tang="b", khoa_moi=self._khoa_tu_token(kq.cookie))
@@ -1225,9 +1258,9 @@ class Module:
         finally:
             if tai_khoan.mat_khau is not None:
                 tai_khoan.mat_khau.xoa()
-            if totp is not None:
+            if totp_dung is not None:
                 try:
-                    totp.xoa()
+                    totp_dung.xoa()
                 except Exception as _loi:
                     log.warning("%s: %s bỏ qua lỗi kiểu %s", self.tien_to, "dang_nhap_tu_dong", type(_loi).__name__)
                     pass

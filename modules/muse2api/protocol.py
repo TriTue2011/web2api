@@ -101,7 +101,7 @@ def fetch_access_token(cookies: str) -> str:
         r = rq.post("https://muse.ai/api/auth/check", headers=_hatch_headers(cookies),
                     data=b"", impersonate="chrome", timeout=20)
     except Exception as e:
-        raise GatewayError(-1, f"auth/check network error: {e}") from e
+        raise GatewayError(-1, f"auth/check network error: {type(e).__name__}") from None
     if r.status_code == 401:
         raise AuthError(f"auth/check -> {r.status_code} (cookies expired? re-export)")
     if r.status_code != 200:
@@ -122,7 +122,7 @@ def fetch_session_info(cookies: str) -> dict:
         r = rq.get("https://muse.ai/api/session", headers=_hatch_headers(cookies),
                    impersonate="chrome", timeout=20)
     except Exception as e:
-        raise GatewayError(-1, f"api/session network error: {e}") from e
+        raise GatewayError(-1, f"api/session network error: {type(e).__name__}") from None
     if r.status_code == 401:
         raise AuthError(f"api/session -> {r.status_code} (cookies expired? re-export)")
     if r.status_code != 200:
@@ -147,7 +147,7 @@ def fetch_hatch_token(cookies: str, access_token: str, vm_id: str) -> str:
             impersonate="chrome", timeout=20,
         )
     except Exception as e:
-        raise GatewayError(-1, f"hatch/token network error: {e}") from e
+        raise GatewayError(-1, f"hatch/token network error: {type(e).__name__}") from None
     if r.status_code == 401:
         raise AuthError(f"hatch/token -> {r.status_code}")
     if r.status_code != 200:
@@ -207,7 +207,7 @@ class Gateway:
                 raise TimeoutError(
                     f"Noise handshake quá hạn {self.HAN_BAT_TAY:g}s") from e
             if isinstance(e, Exception) and not isinstance(e, GatewayError):
-                raise GatewayError(-1, f"handshake failed: {type(e).__name__}: {e}") from e
+                raise GatewayError(-1, f"handshake failed: {type(e).__name__}") from None
             raise
         hs_timer.cancel()
         self.noise = noise
@@ -306,15 +306,14 @@ class Gateway:
         except Exception as e:
             if het_han.is_set():
                 raise TimeoutError(f"no response for {method} within {timeout:g}s") from e
-            raise GatewayError(-1, f"connection error on {method}: "
-                                   f"{type(e).__name__}: {e}") from e
+            raise GatewayError(-1, f"connection error on {method}: {type(e).__name__}") from None
         finally:
             timer.cancel()
         if status is None:
             raise GatewayError(-1, f"{method}: stream ended without a response status")
         payload = b"".join(chunks)
         if status < 200 or status >= 300:
-            raise GatewayError(status, payload[:500].decode("utf-8", "replace"))
+            raise GatewayError(status, f"{method}: HTTP {status}")
         return payload
 
     def call_json(self, method: str, path_params=None, body=None, query=None,
@@ -323,7 +322,7 @@ class Gateway:
         try:
             d = json.loads(raw) if raw else {}
         except json.JSONDecodeError:
-            raise GatewayError(-1, f"non-JSON response: {raw[:200]!r}")
+            raise GatewayError(-1, f"{method}: non-JSON response") from None
         if isinstance(d, dict) and d.get("ok") is False:
             raise GatewayError(-1, f"api error: {d.get('error')}")
         return d.get("result", d) if isinstance(d, dict) else d

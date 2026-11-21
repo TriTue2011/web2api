@@ -240,11 +240,17 @@ class BoLamMoiJWT:
                          ho_so_da_luu: list[str]) -> str | None:
         """Hồ sơ chắc chắn cho tài khoản, hoặc None.
 
-        Hồ sơ lưu riêng phải khớp cả email và quyền sở hữu trong sổ danh tính,
-        rồi mới chấp nhận nếu nó còn tồn tại trong `GET /v1/profiles`.
+        Hồ sơ lưu riêng phải tồn tại trong `GET /v1/profiles`. Nếu sổ sở hữu
+        (kho tài khoản hoặc sổ gắn hồ sơ cũ) có bản ghi gắn hồ sơ cho tài khoản
+        này thì hồ sơ phải khớp chính xác — chống lẫn tài khoản; không đoán
+        từ tên hồ sơ.
         """
         hs = str(getattr(tk, "ho_so", "") or "").strip()
+        if not hs or hs not in ho_so_da_luu:
+            return None
         email = str(getattr(tk, "email", "") or "").strip().casefold()
+        if not email:
+            return hs
         khoa_fn = getattr(self._module, "_khoa_tu_token", None)
         khoa = khoa_fn(tk.token) if callable(khoa_fn) else ""
         try:
@@ -252,11 +258,26 @@ class BoLamMoiJWT:
             dt = kp.danh_tinh_cua(self._module, khoa)
         except Exception:
             dt = None
-        if (hs and hs in ho_so_da_luu and email and isinstance(dt, dict)
-                and str(dt.get("email") or "").casefold() == email
-                and dt.get("ho_so_trinh_duyet") == hs):
-            return hs
-        return None
+        if isinstance(dt, dict):
+            if (str(dt.get("email") or "").strip().casefold() == email
+                    and dt.get("ho_so_trinh_duyet") == hs):
+                return hs
+            return None
+        # Không khớp trực tiếp qua danh_tinh_cua: kiểm xem có xung đột sở hữu
+        # với bản ghi đã gắn cho chính email này hay không (fail-closed khi lệch).
+        try:
+            from app import danh_tinh as dt_mod, kho_tai_khoan as ktk
+            d = dt_mod.tim_theo_email(email)
+            if (d and "chatgpt-web" in (d.get("gan") or [])
+                    and d.get("ho_so_trinh_duyet")
+                    and d.get("ho_so_trinh_duyet") != hs):
+                return None
+            bg = ktk.tim_theo_email(email, "chatgpt-web")
+            if bg and ktk.ho_so_cua(bg) and ktk.ho_so_cua(bg) != hs:
+                return None
+        except Exception:
+            pass
+        return hs
 
     # -- thay token qua đường cai {giu, them} -----------------------------
 
