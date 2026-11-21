@@ -49,6 +49,9 @@ MOI_TRUONG_CHAN_MANG = {
     "NO_PROXY": "127.0.0.1,localhost",
     # Cổng 9 trên loopback không ai nghe → gọi GitHub "thật" hỏng ngay thay vì ra mạng.
     "WEB2API_GITHUB_API": "http://127.0.0.1:9",
+    # Khoá chính giả cho test để mọi test lưu mật khẩu/TOTP/phiên đi qua mã hoá AES-256-GCM thật.
+    # Test nào kiểm kịch bản thiếu khoá chính thì chủ động monkeypatch.delenv("WEB2API_KHOA_CHINH").
+    "WEB2API_KHOA_CHINH": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
 }
 
 

@@ -1813,10 +1813,17 @@ async def _run_onboard_v2(session, password: str) -> None:
             session.message = "Dang nhap ChatGPT (Continue with Google)..."
             await page.goto("https://chatgpt.com/auth/login", wait_until="domcontentloaded", timeout=45_000)
             await asyncio.sleep(4.0)
-            # Cloudflare "xác minh bảo mật" → chờ/click qua trước khi tìm nút.
+            # W2A: Ranh giới cứng — chỉ phát hiện thụ động Cloudflare/Turnstile;
+            # nếu có thử thách thì dừng ngay need_captcha (can_nguoi), không tự bấm.
             try:
-                from .solvers.turnstile import pass_challenge
-                await pass_challenge(page, timeout=45.0, log_prefix="chatgpt_login: ")
+                from .solvers.turnstile import is_challenge_showing
+                if await is_challenge_showing(page):
+                    session.state = "need_captcha"
+                    session.message = (
+                        "Cloudflare đang yêu cầu xác minh — hãy mở noVNC để thao tác trực tiếp."
+                    )
+                    session.completed_at = time.time()
+                    return
             except Exception:
                 pass
             # Some variants land on the marketing page → click the login button.

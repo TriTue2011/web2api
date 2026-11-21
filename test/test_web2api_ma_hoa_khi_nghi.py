@@ -72,15 +72,11 @@ def test_khong_khoa_chay_nhu_cu_khong_ma_hoa(thu_muc_tam, monkeypatch):
     assert b"AIzaSyTOT-mot-000000000000000000000001" in raw_bm
     assert kho.doc_bi_mat("gemini-api") == {"api_key": "AIzaSyTOT-mot-000000000000000000000001"}
 
-    # Lưu phiên
-    phien.luu("muse2api", "user1", {"token": "phien_test_12345"})
+    # Lưu phiên (chứa cookie/token) khi thiếu khoá chính ⇒ từ chối lưu dạng rõ (CAO-3)
+    with pytest.raises(ham_khoa.ThieuKhoaChinh):
+        phien.luu("muse2api", "user1", {"token": "phien_test_12345"})
     p_ph = thu_muc_tam / "bi_mat" / "phien" / "muse2api" / "user1.json"
-    raw_ph = p_ph.read_bytes()
-    assert not raw_ph.startswith(b"W2A1")
-    assert b"phien_test_12345" in raw_ph
-    rec = phien.lay("muse2api", "user1")
-    assert rec is not None
-    assert rec["du_lieu"]["token"] == "phien_test_12345"
+    assert not p_ph.exists()
 
 
 # ───────────── 2. Có khoá ⇒ tệp trên đĩa KHÔNG chứa chuỗi khoá thật ─────────────

@@ -103,6 +103,7 @@ def ghi(p: Path, du_lieu, quyen: int = 0o644) -> None:
 def goc(tmp_path, monkeypatch):
     d = tmp_path / "data"
     d.mkdir()
+    monkeypatch.delenv("WEB2API_KHOA_CHINH", raising=False)
     os.chmod(d, 0o700)
     monkeypatch.setenv("WEB2API_DATA", str(d))
     monkeypatch.setenv("WEB2API_ADMIN_KEY", KHOA_QT)

@@ -227,6 +227,8 @@ class ClaudeWebClient:
                  timeout: float = 30.0):
         self._session_key = str(session_key or "")
         self._goc = (base_url or BASE_MAC_DINH).rstrip("/")
+        if transport is None:
+            transport = TransportGhimIp(_dia_chi_bi_chan)
         self._client = httpx.AsyncClient(
             base_url=self._goc,
             cookies={"sessionKey": self._session_key},

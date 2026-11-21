@@ -4,11 +4,10 @@ Xác thực bằng cookie của người dùng đã đăng nhập: DÁN cookie (
 ``tai_khoan``, danh sách — mỗi phần tử là một tài khoản), đăng nhập bằng MẬT
 KHẨU qua trình duyệt (đường phụ NV89), hoặc TÁI DÙNG hồ sơ Google đã đăng
 nhập (``tai_dung_ho_so``, NV93 — đường chính: «Sign in with Google» trong hồ
-sơ). Đăng nhập tự động qua trình duyệt theo hợp đồng NV67/NV88 (NV89): trước
-khi bó tay với thử thách truy cập (Cloudflare), bước trình duyệt CỐ VƯỢT tối
-đa 3 lượt (patch bổ sung NV90 — CHƯA KIỂM trên grok.com thật; vượt không
-được → ``can_nguoi`` như cũ). Hỗ trợ nhiều tài khoản và tự chuyển tài khoản
-khi:
+sơ). Đăng nhập tự động qua trình duyệt theo hợp đồng NV67/NV88 (NV89): gặp
+thử thách truy cập (Cloudflare/CAPTCHA) thì dừng ngay ở ``can_nguoi`` và
+hướng dẫn mở noVNC, KHÔNG tự bấm hay cố vượt. Hỗ trợ nhiều tài khoản và tự
+chuyển tài khoản khi:
 
 - lỗi phiên (bắt tay 401/403, sự kiện ``error`` có mã thuộc nhóm phiên),
 - hết lượt (``stream_error`` có kind thuộc nhóm hạn mức),

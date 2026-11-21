@@ -45,6 +45,45 @@ class KhoHong(Exception):
     """Tệp kho hỏng hoặc giải mã thất bại: KHÔNG tự ghi đè, KHÔNG coi là rỗng."""
 
 
+class ThieuKhoaChinh(KhoHong):
+    """Từ chối lưu bí mật nhạy cảm (mật khẩu, TOTP, cookie, phiên) dạng rõ khi chưa có khoá chính."""
+
+
+#: Các khoá JSON mang bí mật đăng nhập/phiên bắt buộc phải mã hoá khi lưu trên đĩa.
+_TRUONG_BI_MAT_BAT_BUOC_MA_HOA = frozenset({
+    "mat_khau", "password", "totp_secret", "totp",
+    "cookie", "cookies", "sessionkey", "session_key",
+    "access_token", "refresh_token",
+})
+
+
+def _co_truong_bi_mat_nhay_cam(obj: Any) -> bool:
+    """Kiểm tra đệ quy theo cấu trúc xem đối tượng có chứa giá trị mật khẩu/TOTP/cookie không."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str) and k.strip().lower() in _TRUONG_BI_MAT_BAT_BUOC_MA_HOA:
+                if isinstance(v, str) and v.strip():
+                    return True
+                if isinstance(v, (list, dict)) and v:
+                    return True
+            if _co_truong_bi_mat_nhay_cam(v):
+                return True
+    elif isinstance(obj, list):
+        return any(_co_truong_bi_mat_nhay_cam(x) for x in obj)
+    return False
+
+
+def yeu_cau_khoa_chinh(muc_dich: str = "lưu bí mật") -> bytes:
+    """Bắt buộc có khoá chính hợp lệ; thiếu ⇒ ném ThieuKhoaChinh (từ chối lưu dạng rõ)."""
+    khoa = lay_khoa_chinh()
+    if khoa is None:
+        raise ThieuKhoaChinh(
+            f"Chưa cấu hình khoá chính (WEB2API_KHOA_CHINH hoặc WEB2API_KHOA_CHINH_TEP) "
+            f"— từ chối {muc_dich} dạng rõ trên đĩa."
+        )
+    return khoa
+
+
 def _kiem_tra_khoa_hop_le(k: bytes) -> bytes:
     """Kiểm tra độ dài và độ an toàn cơ bản của khoá chính 32 byte."""
     if len(k) != DO_DAI_KHOA:
@@ -302,20 +341,27 @@ def doc_bi_mat_tep(p: Path) -> dict | None:
         raise KhoHong(f"Tệp {p} hỏng định dạng JSON: {e}") from e
 
 
-def ghi_bi_mat_tep(p: Path, du_lieu: dict, quyen: int = 0o600) -> None:
-    """Ghi nguyên tử tệp bí mật hoặc phiên. Tự động mã hoá khi nghỉ nếu có khoá chính."""
+def ghi_bi_mat_tep(p: Path, du_lieu: dict, quyen: int = 0o600, *, yeu_cau_ma_hoa: bool = False) -> None:
+    """Ghi nguyên tử tệp bí mật hoặc phiên. Tự động mã hoá khi nghỉ nếu có khoá chính.
+
+    Khi ``yeu_cau_ma_hoa=True`` (mật khẩu, TOTP, cookie, phiên): bắt buộc có khoá
+    chính (WEB2API_KHOA_CHINH hoặc WEB2API_KHOA_CHINH_TEP), thiếu thì ném
+    ``ThieuKhoaChinh`` và từ chối ghi bản rõ xuống đĩa.
+    """
     if not isinstance(du_lieu, dict):
         raise ValueError("dữ liệu bí mật phải là đối tượng dict")
 
     # Kiểm tra chống symlink dưới bi_mat
     kiem_tra_khong_symlink(p)
 
+    khoa_chinh = yeu_cau_khoa_chinh("lưu bí mật nhạy cảm") if yeu_cau_ma_hoa else lay_khoa_chinh()
+
     # Trước khi ghi đè, kiểm tra xem tệp cũ có đang mang mã hoá W2A1 không
     if p.is_file():
         try:
             raw_cu = p.read_bytes()
             if raw_cu.startswith(TIEN_TO_MA_HOA):
-                if lay_khoa_chinh() is None:
+                if khoa_chinh is None:
                     raise KhoHong("Không thể ghi đè tệp đã mã hoá khi chưa có khoá chính hợp lệ")
         except OSError:
             pass
@@ -331,7 +377,7 @@ def ghi_bi_mat_tep(p: Path, du_lieu: dict, quyen: int = 0o600) -> None:
 
     raw_bytes = json.dumps(du_lieu, ensure_ascii=False, indent=2).encode("utf-8")
     aad = tinh_aad(p)
-    noi_dung_ghi = ma_hoa(raw_bytes, aad)
+    noi_dung_ghi = ma_hoa(raw_bytes, aad, khoa=khoa_chinh)
 
     kho.ghi_nguyen_tu(p, noi_dung_ghi, quyen)
 
@@ -404,9 +450,14 @@ class KhoRieng:
         return doc_bi_mat_tep(p)
 
     def luu(self, ten: str, du_lieu: dict) -> None:
-        """Lưu tệp bí mật của module (tự động mã hoá khi nghỉ)."""
+        """Lưu tệp bí mật của module (tự động mã hoá khi nghỉ).
+
+        Kho TOTP hoặc dữ liệu chứa mật khẩu/TOTP/cookie bắt buộc phải có khoá
+        chính — thiếu khoá chính thì từ chối ghi bản rõ (ThieuKhoaChinh).
+        """
         p = self._duong_tep(ten)
-        ghi_bi_mat_tep(p, du_lieu, 0o600)
+        bat_buoc = (ten == "totp" and bool(du_lieu)) or _co_truong_bi_mat_nhay_cam(du_lieu)
+        ghi_bi_mat_tep(p, du_lieu, 0o600, yeu_cau_ma_hoa=bat_buoc)
 
     def xoa(self, ten: str) -> bool:
         """Xoá tệp bí mật của module."""

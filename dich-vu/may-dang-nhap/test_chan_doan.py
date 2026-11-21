@@ -16,12 +16,12 @@ def setup_function(_):
 
 
 def test_url_bo_query_fragment_va_ma_dai():
-    u = "https://accounts.google.com/o/oauth2/auth?login_hint=chu.nha%40gmail.com&state=abc&code=4/0AeanS0Zxxxxxxxxxxxxxxxxx#frag"
+    u = "https://accounts.google.com/o/oauth2/auth?login_hint=nguoi.a%40example.com&state=abc&code=4/0AeanS0Zxxxxxxxxxxxxxxxxx#frag"
     r = chan_doan.lam_sach_url(u)
     assert r == "accounts.google.com/o/oauth2/auth"
-    r2 = chan_doan.lam_sach_url("https://chatgpt.com/c/68f3a1b2-1234-5678-9abc-def012345678")
+    r2 = chan_doan.lam_sach_url("https://chatgpt.com/c/00000000-0000-0000-0000-000000000000")
     assert r2 == "chatgpt.com/c/«dai»"
-    assert chan_doan.lam_sach_url("chu.nha@gmail.com/signin") == "" or "@" not in chan_doan.lam_sach_url("chu.nha@gmail.com/signin")
+    assert chan_doan.lam_sach_url("nguoi.a@example.com/signin") == "" or "@" not in chan_doan.lam_sach_url("nguoi.a@example.com/signin")
 
 
 def test_selector_che_email_va_cat_do_dai():
@@ -39,11 +39,11 @@ def test_ghi_va_doc_theo_thu_tu_moi_nhat_cuoi_va_co_tran():
 
 
 def test_ghi_chi_nhan_truong_cho_phep_va_loai_hop_le():
-    chan_doan.ghi("bam", selector="#a", ket_qua="bam_duoc", mat_khau="xyz", cookie="sid=1", email="a@b.co")
+    chan_doan.ghi("bam", selector="#a", ket_qua="bam_duoc", mat_khau="xyz", cookie="sid=1", email="nguoi.b@example.org")
     chan_doan.ghi("khong_hop_le", selector="#b")
     r = chan_doan.doc(10)
     assert len(r) == 1 and set(r[0]) <= {"luc", "loai", "selector", "url", "ket_qua", "ma_loi"}
-    assert "xyz" not in str(r) and "a@b.co" not in str(r)
+    assert "xyz" not in str(r) and "nguoi.b@example.org" not in str(r)
 
 
 def test_gan_trang_ghi_dieu_huong_chi_khung_chinh():

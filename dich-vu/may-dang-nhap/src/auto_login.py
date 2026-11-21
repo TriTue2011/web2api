@@ -1197,72 +1197,19 @@ async def do_google_login_steps(
             # Chỉ thử ĐÚNG MỘT LẦN: hỏng thì quay lại đường cũ (người gõ tay),
             # không thử vòng vòng — càng đấm nhiều càng giống bot, chính là thứ
             # làm Google siết thêm (xem chú thích ở `_CAPTCHA_URL_PATHS`).
+            # W2A: Ranh giới cứng — KHÔNG tự bấm ô hay giải âm thanh reCAPTCHA;
+            # gặp reCAPTCHA dừng ngay ở need_captcha để người thao tác trên noVNC.
             if not captcha_da_thu_tu_giai:
                 captcha_da_thu_tu_giai = True
-                try:
-                    from .solvers.recaptcha import (
-                        solve_recaptcha_v2_tren_trang, tich_o_recaptcha,
-                    )
-                    # BƯỚC 1 — tự bấm ô, y như người dùng bấm. Rẻ, nhanh, và
-                    # không phụ thuộc ngôn ngữ giao diện. Rất nhiều lượt Google
-                    # chấp nhận ngay cú bấm mà không bung thử thách nào.
-                    session.message = "Đang tự tích ô \"Tôi không phải là người máy\"..."
-                    logger.info("auto_login: thử tự tích ô reCAPTCHA cho %s", session.profile)
-                    if await tich_o_recaptcha(page):
-                        session.state = "running"
-                        session.message = "Đã tự tích ô — đang vào ô mật khẩu..."
-                        logger.info("auto_login: tự tích ô reCAPTCHA XONG cho %s",
-                                    session.profile)
-                        captcha_flagged = False
-                        tu_qua_xong_luc = time.time()
-                        continue
-                    # BƯỚC 2 — Google bung thử thách. Thử đường âm thanh.
-                    # W2A: Cổng kiểm tra nhóm tính năng giai_captcha trước khi gọi bộ giải âm thanh (tránh gửi âm thanh khi tính năng tắt).
-                    from .settings import lay_cac_nhom_tinh_nang_bat
-                    if "giai_captcha" not in lay_cac_nhom_tinh_nang_bat():
-                        logger.info(
-                            "auto_login: nhóm tính năng giai_captcha đang TẮT cho %s — không tự giải reCAPTCHA bằng âm thanh, nhường người giải trên noVNC",
-                            session.profile,
-                        )
-                        session.state = "need_captcha"
-                        session.message = (
-                            "Không tự qua được reCAPTCHA (tính năng tự giải đang tắt) — "
-                            "gõ trên noVNC, hệ thống sẽ TỰ tiếp tục password+2FA"
-                        )
-                        continue
-
-                    session.message = "Đang tự giải reCAPTCHA (thử thách âm thanh)..."
-                    logger.info("auto_login: thử tự giải reCAPTCHA cho %s", session.profile)
-                    await solve_recaptcha_v2_tren_trang(page)
-                    session.state = "running"
-                    session.message = "Đã tự giải reCAPTCHA — đang vào ô mật khẩu..."
-                    logger.info("auto_login: tự giải reCAPTCHA XONG cho %s", session.profile)
-                    captcha_flagged = False
-                    tu_qua_xong_luc = time.time()
-                    continue
-                except Exception as exc:
-                    # Nói RÕ vì sao, rồi nhường lại cho người — im lặng ở đây là
-                    # chủ máy ngồi đợi một thứ không bao giờ tới.
-                    # Nói rõ HỎNG Ở BƯỚC NÀO: nhánh này bắt cả bước tích ô lẫn
-                    # bước giải âm thanh, ghi chung một câu "không giải được"
-                    # là chỉ sai chỗ cho người đọc log lần sau.
-                    logger.info("auto_login: không tự qua được reCAPTCHA "
-                                "(tích ô hoặc giải âm thanh) cho %s (%s: %s) — "
-                                "nhường người gõ trên noVNC",
-                                session.profile, type(exc).__name__, str(exc)[:160])
-                    session.state = "need_captcha"
-                    session.message = ("Không tự qua được reCAPTCHA — gõ trên noVNC, "
-                                       "hệ thống sẽ TỰ tiếp tục password+2FA")
-            elif (session.state != "need_captcha"
-                  and time.time() - tu_qua_xong_luc >= _CHO_CHUYEN_TRANG_S):
-                # Đã tự qua một lần mà quá lúc trang lẽ ra phải chuyển vẫn còn
-                # captcha → lúc này mới thật sự cần người.
-                session.state = "need_captcha"
-                session.message = ("Google vẫn bắt captcha sau khi đã tự qua một lần — "
-                                   "gõ trên noVNC, hệ thống sẽ TỰ tiếp tục password+2FA")
-                logger.info("auto_login: captcha vẫn còn %ds sau lần tự qua cho %s "
-                            "(url=%s) — chờ người giải", int(_CHO_CHUYEN_TRANG_S),
-                            session.profile, url_hien)
+                logger.info(
+                    "auto_login: phát hiện reCAPTCHA cho %s — dừng can_nguoi, cần thao tác trên noVNC",
+                    session.profile,
+                )
+            session.state = "need_captcha"
+            session.message = (
+                "Google yêu cầu xác minh reCAPTCHA — hãy mở noVNC để thao tác trực tiếp, "
+                "hệ thống sẽ tiếp tục bước tiếp theo sau khi bạn hoàn thành."
+            )
             await asyncio.sleep(2.0)
             continue
 
@@ -1432,33 +1379,16 @@ async def _vong_2fa(session: LoginSession, page, ctx,
         #
         # Bấm ô đúng MỘT lần rồi thôi: hàm này đã tích được thật lúc 21:34
         # cùng ngày, còn đấm vòng vòng chỉ càng giống bot.
-        if co_khung_captcha and not captcha_sau_mk_da_thu:
-            captcha_sau_mk_da_thu = True
-            try:
-                from .solvers.recaptcha import tich_o_recaptcha
-                # KHÔNG đặt `need_captcha` trước khi thử — cùng lý do với vòng
-                # trước mật khẩu (xem chú thích ở chỗ nhận ra reCAPTCHA): bên
-                # khôi phục đọc được trạng thái đó giữa lúc máy đang tích là bỏ
-                # cuộc và khoá mọi lượt đăng nhập 6 giờ.
-                session.message = ("Google bắt reCAPTCHA sau mật khẩu — "
-                                   "đang tự tích ô...")
-                logger.info("auto_login: reCAPTCHA SAU mật khẩu cho %s "
-                            "(trang=%s) — thử tự tích ô",
+        # W2A: Ranh giới cứng — gặp reCAPTCHA sau mật khẩu dừng ngay ở need_captcha, không tự bấm ô.
+        if co_khung_captcha:
+            if not captcha_sau_mk_da_thu:
+                captcha_sau_mk_da_thu = True
+                logger.info("auto_login: phát hiện reCAPTCHA SAU mật khẩu cho %s "
+                            "(trang=%s) — dừng can_nguoi, cần thao tác trên noVNC",
                             session.profile, duong_trang or "?")
-                if await tich_o_recaptcha(page):
-                    session.state = "running"
-                    session.message = "Đã tự tích ô — đang chờ bước 2FA..."
-                    logger.info("auto_login: tự tích ô reCAPTCHA sau mật khẩu "
-                                "XONG cho %s", session.profile)
-                    await asyncio.sleep(2.0)
-                    continue
-            except Exception as exc:
-                logger.info("auto_login: tự tích ô sau mật khẩu hỏng cho %s "
-                            "(%s: %s)", session.profile,
-                            type(exc).__name__, str(exc)[:160])
             session.state = "need_captcha"
-            session.message = ("Google bắt reCAPTCHA sau mật khẩu — gõ trên "
-                               "noVNC, hệ thống sẽ TỰ tiếp tục 2FA")
+            session.message = ("Google yêu cầu xác minh reCAPTCHA sau mật khẩu — "
+                               "hãy mở noVNC để thao tác trực tiếp.")
             await asyncio.sleep(2.0)
             continue
 

@@ -52,6 +52,9 @@ def moi_truong(tmp_path, monkeypatch):
     data_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("WEB2API_DATA", str(data_dir))
     monkeypatch.setenv("WEB2API_ADMIN_KEY", KHOA_QT)
+    # Tệp test này dựng tay JSON bản rõ trong bi_mat/ (không header W2A1);
+    # test sao lưu kèm mã hoá W2A1 nằm riêng ở test_web2api_ma_hoa_khi_nghi.py.
+    monkeypatch.delenv("WEB2API_KHOA_CHINH", raising=False)
 
     khoa_khach.lam_moi_cache()
 

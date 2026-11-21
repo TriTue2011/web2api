@@ -116,7 +116,6 @@ class BoLamMoiCookie:
                  tao_client_dich_vu: Any | None = None) -> None:
         self._module = module
         self._tao_client_dich_vu = tao_client_dich_vu
-        self._locks: dict[str, asyncio.Lock] = {}
 
     # -- cấu hình ------------------------------------------------------
 
@@ -283,14 +282,23 @@ class BoLamMoiCookie:
             return {"ok": False, "khoa": khoa,
                     "ma": "chua_cau_hinh_dich_vu"}
 
-        # Single-flight trong thể hiện: hai lượt cùng khoá không đè nhau.
-        lock = self._locks.get(khoa)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._locks[khoa] = lock
-        if lock.locked():
-            return {"ok": False, "khoa": khoa, "ma": "dang_chay"}
-        async with lock:
+        # Single-flight + tôn trọng can_nguoi qua cổng chung của lõi (app.khoi_phuc_phien.giu_luot).
+        from app import khoi_phuc_phien as kp
+        with kp.giu_luot("muse2api", khoa, cho_phep_kiem=True, module=module) as ly_do:
+            if ly_do == "dang_chay":
+                return {"ok": False, "khoa": khoa, "ma": "dang_chay"}
+            if ly_do == "can_nguoi":
+                ma = ma_cache if isinstance(ma_cache, str) and (
+                    ma_cache in _TINH_HUONG or ma_cache in _HUONG_DAN
+                ) else "can_nguoi"
+                kq = {"ok": False, "khoa": khoa, "ma": ma, "can_nguoi": True}
+                if ma in _TINH_HUONG:
+                    kq["tinh_huong"] = ma
+                elif ma in _HUONG_DAN:
+                    kq["huong_dan"] = _HUONG_DAN[ma]
+                return kq
+            if ly_do is not None:
+                return {"ok": False, "khoa": khoa, "ma": ly_do}
             return await self._lam_moi_co_khoa(
                 client, acc, khoa, ho_so, hom_nay, so_lan_thu, bay_gio, tt)
 

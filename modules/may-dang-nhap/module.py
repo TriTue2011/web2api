@@ -1442,61 +1442,69 @@ class Module:
         st["thu"][khoa_tk] = lich_su
 
         # 3. Lấy bí mật rồi GHI ĐÈ NGAY (lay_va_xoa ghi đè bộ đệm bằng 0)
-        mk = ""
+        mk_tam = BiMatTam("")
         if mat_khau_hop_le:
             try:
-                mk = mat_khau.lay_va_xoa()
+                mk_tam = BiMatTam(mat_khau.lay_va_xoa())
             except Exception:
                 return _ket_qua_dang_nhap(False, ma_loi="tham_so_khong_hop_le")
-        if not mk and dang_nhap_bang != "google":
+        if not mk_tam.lay() and dang_nhap_bang != "google":
+            mk_tam.xoa()
             return _ket_qua_dang_nhap(False, ma_loi="tham_so_khong_hop_le")
         totp = getattr(dong, "totp", None)
-        # Cần KHOÁ TOTP GỐC cho két dịch vụ (BiMatTotp.lay() chỉ trả mã 6 số
-        # tại thời điểm gọi — mã đó hết hạn sau 30s, không dùng được cho lượt
-        # đăng nhập nền kéo dài nhiều phút của dịch vụ).
-        totp_secret = BiMatTam.lay(totp) if isinstance(totp, BiMatTotp) else ""
+        # Giữ secret TOTP trong BiMatTam (bytearray ghi đè được bằng 0), chỉ giải
+        # ngắn hạn lúc gửi tới két dịch vụ rồi ghi đè ngay.
+        totp_tam = (
+            totp.lay_secret_tam()
+            if isinstance(totp, BiMatTotp) and hasattr(totp, "lay_secret_tam")
+            else (BiMatTam(BiMatTam.lay(totp)) if isinstance(totp, BiMatTotp) else BiMatTam(""))
+        )
 
         # 4. Chọn luồng: NV223 — khi tài khoản KHAI «đăng nhập bằng» thì đi
         # đường onboard theo bảng khai báo; chưa khai → giữ hai đường cũ.
-        if dich_vu_key is not None:
-            return await self._dang_nhap_theo_bang(
-                dong, email_tho, khoa_tk, st, hong_lt, mk, totp_secret,
-                dang_nhap_bang, dich_vu_key)
-        if _la_luong_chatgpt(getattr(dong, "module_cua_tai_khoan", "")):
-            return await self._dang_nhap_chatgpt(
-                email_tho, khoa_tk, st, hong_lt, mk, totp_secret)
-        # NV248: cờ «Kiểm tra lại» tường minh trên dong — lần thử do người
-        # dùng bấm lại sau cần-người không bị cooldown theo tài khoản chặn.
-        return await self._dang_nhap_google(
-            email_tho, khoa_tk, st, hong_lt, mk, totp_secret,
-            kiem_tra_lai=bool(getattr(dong, "kiem_tra_lai", False)))
+        try:
+            if dich_vu_key is not None:
+                return await self._dang_nhap_theo_bang(
+                    dong, email_tho, khoa_tk, st, hong_lt, mk_tam, totp_tam,
+                    dang_nhap_bang, dich_vu_key)
+            if _la_luong_chatgpt(getattr(dong, "module_cua_tai_khoan", "")):
+                return await self._dang_nhap_chatgpt(
+                    email_tho, khoa_tk, st, hong_lt, mk_tam, totp_tam)
+            # NV248: cờ «Kiểm tra lại» tường minh trên dong — lần thử do người
+            # dùng bấm lại sau cần-người không bị cooldown theo tài khoản chặn.
+            return await self._dang_nhap_google(
+                email_tho, khoa_tk, st, hong_lt, mk_tam, totp_tam,
+                kiem_tra_lai=bool(getattr(dong, "kiem_tra_lai", False)))
+        finally:
+            mk_tam.xoa()
+            totp_tam.xoa()
+
+    @staticmethod
+    def _xoa_bm(bm: BiMatTam | str) -> None:
+        if isinstance(bm, BiMatTam):
+            bm.xoa()
+
+    @staticmethod
+    def _lay_va_xoa_bm(bm: BiMatTam | str) -> str:
+        if isinstance(bm, BiMatTam):
+            return bm.lay_va_xoa()
+        return str(bm or "")
 
     async def _dang_nhap_google(self, email_tho: str, khoa_tk: str, st: dict,
-                                hong_lt: int, mk: str,
-                                totp_secret: str,
+                                hong_lt: int, mk: BiMatTam | str,
+                                totp_secret: BiMatTam | str,
                                 kiem_tra_lai: bool = False) -> KetQuaDangNhap:
         """Luồng Google (NV145b + NV235-b4): MỘT phiên toàn hệ thống.
 
-        Theo c2a ``_freshen_google``: cooldown 1800s/tài khoản (kiểm TRƯỚC khi
-        xếp hàng); khoá toàn cục giữ suốt lượt poll; captcha hold chặn lượt
-        khác; giãn cách tối thiểu giữa 2 phiên. Nhận bí mật thô; PHẢI ghi đè
-        trước khi hàm trả về, mọi nhánh.
-
-        NV248: ``kiem_tra_lai`` = lần thử do NGƯỜI DÙNG bấm «Kiểm tra lại»
-        sau cần-người (cờ tường minh trên dong — không đoán) → bỏ qua kiểm
-        tra cooldown theo tài khoản. Cooldown chỉ được GHI khi phiên đã thật
-        sự chạm Google và kết thúc thành công hoặc bị Google từ chối rõ.
+        Bí mật được giữ trong BiMatTam (bytearray ghi đè được bằng 0) và xoá
+        chắc chắn trong khối finally ở mọi nhánh.
         """
         global _LAN_DANG_NHAP_GOOGLE_XONG
-        # Cooldown theo tài khoản — từ chối ngay, không xếp hàng, không gọi
-        # dịch vụ. NV248: người dùng bấm «Kiểm tra lại» sau cần-người không
-        # bị chặn bởi mốc này.
         if not kiem_tra_lai:
             lan_cuoi = _LAN_DANG_NHAP_GOOGLE_THEO_TK.get(khoa_tk, 0.0)
             if time.time() - lan_cuoi < _thoi_gian_cooldown_google_giay():
-                mk = "\x00" * len(mk)
-                totp_secret = "\x00" * len(totp_secret)
-                del mk, totp_secret
+                self._xoa_bm(mk)
+                self._xoa_bm(totp_secret)
                 return _ket_qua_dang_nhap(
                     False, ma_loi="dang_trong_cooldown",
                     huong_dan="Tài khoản này vừa đăng nhập Google chưa lâu — "
@@ -1506,9 +1514,8 @@ class Module:
             # Captcha hold toàn cục: một hồ sơ gặp CAPTCHA → cả hệ thống nghỉ.
             chu_hold = _dang_trong_captcha_hold()
             if chu_hold:
-                mk = "\x00" * len(mk)
-                totp_secret = "\x00" * len(totp_secret)
-                del mk, totp_secret
+                self._xoa_bm(mk)
+                self._xoa_bm(totp_secret)
                 return _ket_qua_dang_nhap(
                     False, ma_loi="blocked_captcha_window", can_nguoi=True,
                     huong_dan="Hệ thống đang hoãn tự đăng nhập vì CAPTCHA ở "
@@ -1525,29 +1532,29 @@ class Module:
                     email_tho, khoa_tk, st, hong_lt, mk, totp_secret)
                 return kq
             finally:
+                self._xoa_bm(mk)
+                self._xoa_bm(totp_secret)
                 bay_gio = time.time()
                 _LAN_DANG_NHAP_GOOGLE_XONG = bay_gio
-                # NV248: chỉ ghi cooldown theo tài khoản khi phiên đã thật
-                # sự chạm Google và kết thúc thành công hoặc bị Google từ
-                # chối rõ (như c2a gỡ mốc khi gặp cần người / captcha hold).
                 if _nen_ghi_cooldown_google(kq):
                     _LAN_DANG_NHAP_GOOGLE_THEO_TK[khoa_tk] = bay_gio
 
     async def _dang_nhap_google_khi_toi_luot(
             self, email_tho: str, khoa_tk: str, st: dict,
-            hong_lt: int, mk: str, totp_secret: str) -> KetQuaDangNhap:
-        """Phần trong của luồng Google — chạy khi đã tới lượt (đang giữ khoá
-        toàn cục NV235-b4). Nhận bí mật thô; PHẢI ghi đè trước khi trả về."""
-        # 4. Gửi sang KÉT CỦA DỊCH VỤ (kho bí mật gốc cho lượt đăng nhập này),
-        # rồi huỷ bản sao cục bộ ngay sau lời gọi.
+            hong_lt: int, mk: BiMatTam | str, totp_secret: BiMatTam | str) -> KetQuaDangNhap:
+        """Phần trong của luồng Google — gửi bí mật sang két dịch vụ rồi ghi đè bytearray ngay."""
+        payload = {
+            "email": email_tho,
+            "password": self._lay_va_xoa_bm(mk),
+            "totp_secret": self._lay_va_xoa_bm(totp_secret),
+            "loai": "google",
+        }
         try:
-            luu = await self._goi("POST", "/v1/accounts/saved", json_body={
-                "email": email_tho, "password": mk,
-                "totp_secret": totp_secret, "loai": "google"})
+            luu = await self._goi("POST", "/v1/accounts/saved", json_body=payload)
         finally:
-            mk = "\x00" * len(mk)
-            totp_secret = "\x00" * len(totp_secret)
-            del mk, totp_secret
+            payload.clear()
+            self._xoa_bm(mk)
+            self._xoa_bm(totp_secret)
         if not isinstance(luu, dict) or not luu.get("ok"):
             st["hong_lt"][khoa_tk] = hong_lt + 1
             return self._loi_dich_vu_thanh_ket_qua(luu, khoa_tk)
@@ -1566,32 +1573,26 @@ class Module:
         return await self._cho_ket_qua_dang_nhap(email_tho, khoa_tk, st)
 
     async def _dang_nhap_chatgpt(self, email_tho: str, khoa_tk: str, st: dict,
-                                 hong_lt: int, mk: str,
-                                 totp_secret: str) -> KetQuaDangNhap:
-        """Luồng ChatGPT (NV210): onboard qua ``POST /v1/chatgpt/onboard``.
-
-        Dịch vụ tự bù mật khẩu/TOTP từ két của nó (``bu_credential``) nên lời
-        gọi onboard chỉ cần ``profile`` + ``email``. Thành công → lấy JWT mới
-        qua ``refresh-jwt``, trả trong ``jwt_moi`` (kèm ``ho_so``) để tầng ứng
-        dụng đưa vào khoá sổ chatgpt-web; đồng thời gọi móc ``_moc_gan_jwt``
-        nếu đã nối. Nhận bí mật thô; PHẢI ghi đè trước khi hàm trả về.
-        """
+                                 hong_lt: int, mk: BiMatTam | str,
+                                 totp_secret: BiMatTam | str) -> KetQuaDangNhap:
+        """Luồng ChatGPT (NV210): onboard qua ``POST /v1/chatgpt/onboard``."""
         hs = _ten_ho_so_chatgpt(email_tho)
         if not hs:
-            mk = "\x00" * len(mk)
-            totp_secret = "\x00" * len(totp_secret)
-            del mk, totp_secret
+            self._xoa_bm(mk)
+            self._xoa_bm(totp_secret)
             return _ket_qua_dang_nhap(False, ma_loi="tham_so_khong_hop_le")
-        # 4. Gửi sang KÉT CỦA DỊCH VỤ (kho ``openai`` — tách khỏi kho Google
-        # của cùng email), rồi huỷ bản sao cục bộ ngay sau lời gọi.
+        payload = {
+            "email": email_tho,
+            "password": self._lay_va_xoa_bm(mk),
+            "totp_secret": self._lay_va_xoa_bm(totp_secret),
+            "loai": "openai",
+        }
         try:
-            luu = await self._goi("POST", "/v1/accounts/saved", json_body={
-                "email": email_tho, "password": mk,
-                "totp_secret": totp_secret, "loai": "openai"})
+            luu = await self._goi("POST", "/v1/accounts/saved", json_body=payload)
         finally:
-            mk = "\x00" * len(mk)
-            totp_secret = "\x00" * len(totp_secret)
-            del mk, totp_secret
+            payload.clear()
+            self._xoa_bm(mk)
+            self._xoa_bm(totp_secret)
         if not isinstance(luu, dict) or not luu.get("ok"):
             st["hong_lt"][khoa_tk] = hong_lt + 1
             return self._loi_dich_vu_thanh_ket_qua(luu, khoa_tk)
@@ -1656,44 +1657,40 @@ class Module:
 
     async def _dang_nhap_theo_bang(self, dong: DongDaTach, email_tho: str,
                                    khoa_tk: str, st: dict, hong_lt: int,
-                                   mk: str, totp_secret: str,
+                                   mk: BiMatTam | str, totp_secret: BiMatTam | str,
                                    dang_nhap_bang: str,
                                    dich_vu_key: str) -> KetQuaDangNhap:
         """Luồng NV223: onboard theo ``dang_nhap_bang`` + bảng khai báo.
 
-        - «google»: bí mật gửi két dịch vụ là của TÀI KHOẢN GOOGLE được chọn
-          (loai «google», email Google — dịch vụ tự bù khi onboard theo
-          email); bí mật của chính tài khoản đích KHÔNG dùng, huỷ ngay.
-        - «truc_tiep»: bí mật của chính tài khoản (loai «openai»).
-        Hồ sơ luôn theo email của TÀI KHOẢN ĐÍCH. Nhận bí mật thô; PHẢI ghi
-        đè trước khi hàm trả về, mọi nhánh.
+        Bí mật được giữ trong BiMatTam (bytearray ghi đè được bằng 0) và xoá
+        trong finally ở mọi nhánh.
         """
         muc = DICH_VU_DANG_NHAP[dich_vu_key]
         if dang_nhap_bang == "google":
-            mk = "\x00" * len(mk)
-            totp_secret = "\x00" * len(totp_secret)
-            del mk, totp_secret
+            self._xoa_bm(mk)
+            self._xoa_bm(totp_secret)
             email_dn = str(getattr(dong, "dnh_email", "") or "").strip()
             google_mk = getattr(dong, "dnh_mat_khau", None)
             try:
-                mk_dn = google_mk.lay_va_xoa() \
-                    if isinstance(google_mk, BiMatTam) else ""
+                mk_dn = BiMatTam(google_mk.lay_va_xoa()) \
+                    if isinstance(google_mk, BiMatTam) else BiMatTam("")
             except Exception:
-                mk_dn = ""
+                mk_dn = BiMatTam("")
             google_totp = getattr(dong, "dnh_totp", None)
-            totp_dn = BiMatTam.lay(google_totp) \
-                if isinstance(google_totp, BiMatTotp) else ""
+            totp_dn = (
+                google_totp.lay_secret_tam()
+                if isinstance(google_totp, BiMatTotp) and hasattr(google_totp, "lay_secret_tam")
+                else (BiMatTam(BiMatTam.lay(google_totp)) if isinstance(google_totp, BiMatTotp) else BiMatTam(""))
+            )
             loai_ket = "google"
-            if not mk_dn:
-                totp_dn = "\x00" * len(totp_dn)
-                del totp_dn
+            if not mk_dn.lay():
+                mk_dn.xoa()
+                totp_dn.xoa()
                 return _ket_qua_dang_nhap(False, ma_loi="tham_so_khong_hop_le")
         elif dich_vu_key == "claude-web-email":
-            # NV271: mật khẩu/TOTP của tài khoản KHÔNG được dùng và KHÔNG gửi
-            # đi đâu (claude.ai đăng nhập bằng email + mã một lần): ghi đè ngay.
-            mk = "\x00" * len(mk)
-            totp_secret = "\x00" * len(totp_secret)
-            del mk, totp_secret
+            # NV271: mật khẩu/TOTP của tài khoản KHÔNG được dùng và KHÔNG gửi đi đâu: ghi đè ngay.
+            self._xoa_bm(mk)
+            self._xoa_bm(totp_secret)
             hs_email = _ten_ho_so_theo_dich_vu(dich_vu_key, email_tho)
             if not hs_email:
                 return _ket_qua_dang_nhap(False, ma_loi="tham_so_khong_hop_le")
@@ -1715,19 +1712,22 @@ class Module:
             loai_ket = "openai"
         hs = _ten_ho_so_theo_dich_vu(dich_vu_key, email_tho)
         if not hs:
-            mk_dn = "\x00" * len(mk_dn)
-            totp_dn = "\x00" * len(totp_dn)
-            del mk_dn, totp_dn
+            self._xoa_bm(mk_dn)
+            self._xoa_bm(totp_dn)
             return _ket_qua_dang_nhap(False, ma_loi="tham_so_khong_hop_le")
-        # Gửi sang KÉT CỦA DỊCH VỤ rồi huỷ bản sao cục bộ ngay sau lời gọi.
+        # Gửi sang KÉT CỦA DỊCH VỤ rồi ghi đè bytearray ngay sau lời gọi.
+        payload = {
+            "email": email_dn,
+            "password": self._lay_va_xoa_bm(mk_dn),
+            "totp_secret": self._lay_va_xoa_bm(totp_dn),
+            "loai": loai_ket,
+        }
         try:
-            luu = await self._goi("POST", "/v1/accounts/saved", json_body={
-                "email": email_dn, "password": mk_dn,
-                "totp_secret": totp_dn, "loai": loai_ket})
+            luu = await self._goi("POST", "/v1/accounts/saved", json_body=payload)
         finally:
-            mk_dn = "\x00" * len(mk_dn)
-            totp_dn = "\x00" * len(totp_dn)
-            del mk_dn, totp_dn
+            payload.clear()
+            self._xoa_bm(mk_dn)
+            self._xoa_bm(totp_dn)
         if not isinstance(luu, dict) or not luu.get("ok"):
             st["hong_lt"][khoa_tk] = hong_lt + 1
             return self._loi_dich_vu_thanh_ket_qua(luu, khoa_tk)

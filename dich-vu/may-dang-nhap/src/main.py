@@ -599,29 +599,45 @@ class FlowVideoReq(BaseModel):
     return_binary: bool = False
 
 
+# W2A: Hàm che email cho log và thông báo lỗi HTTP trung lập (không đưa str(exc) hay email thô ra ngoài).
+def _che_email_log(email: str) -> str:
+    s = str(email or "").strip()
+    if "@" not in s:
+        return "…"
+    _, mien = s.split("@", 1)
+    return f"…***@{mien}" if mien else "…"
+
+
+def _chi_tiet_loi_http(nhan: str, exc: Exception) -> str:
+    return f"{nhan} ({type(exc).__name__})"
+
+
 @app.post("/v1/solve/turnstile", dependencies=[Depends(can_tinh_nang("giai_captcha"))])
-async def api_solve_turnstile(req: TurnstileReq) -> dict[str, Any]:
+async def api_solve_turnstile(req: TurnstileReq, request: Request) -> dict[str, Any]:
     try:
-        return await solve_turnstile(
+        kq = await solve_turnstile(
             url=req.url,
             sitekey=req.sitekey,
             profile=req.profile,
             headless=req.headless,
             timeout=req.timeout,
         )
+        if isinstance(kq, dict) and kq.get("can_nguoi"):
+            kq.setdefault("open_in_browser", _novnc_url(request))
+        return kq
     except HTTPException:
         raise
     except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail=str(exc)) from exc
+        raise HTTPException(status_code=504, detail=_chi_tiet_loi_http("quá thời gian chờ", exc)) from exc
     except Exception as exc:
-        logger.exception("turnstile solve failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("turnstile solve failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("xử lý turnstile thất bại", exc)) from exc
 
 
 @app.post("/v1/solve/recaptcha3", dependencies=[Depends(can_tinh_nang("giai_captcha"))])
-async def api_solve_recaptcha3(req: Recaptcha3Req) -> dict[str, Any]:
+async def api_solve_recaptcha3(req: Recaptcha3Req, request: Request) -> dict[str, Any]:
     try:
-        return await solve_recaptcha_v3(
+        kq = await solve_recaptcha_v3(
             url=req.url,
             sitekey=req.sitekey,
             action=req.action,
@@ -629,31 +645,37 @@ async def api_solve_recaptcha3(req: Recaptcha3Req) -> dict[str, Any]:
             headless=req.headless,
             timeout=req.timeout,
         )
+        if isinstance(kq, dict) and kq.get("can_nguoi"):
+            kq.setdefault("open_in_browser", _novnc_url(request))
+        return kq
     except HTTPException:
         raise
     except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail=str(exc)) from exc
+        raise HTTPException(status_code=504, detail=_chi_tiet_loi_http("quá thời gian chờ", exc)) from exc
     except Exception as exc:
-        logger.exception("recaptcha3 solve failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("recaptcha3 solve failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("xử lý recaptcha3 thất bại", exc)) from exc
 
 
 @app.post("/v1/solve/recaptcha2", dependencies=[Depends(can_tinh_nang("giai_captcha"))])
-async def api_solve_recaptcha2(req: Recaptcha2Req) -> dict[str, Any]:
+async def api_solve_recaptcha2(req: Recaptcha2Req, request: Request) -> dict[str, Any]:
     try:
-        return await solve_recaptcha_v2(
+        kq = await solve_recaptcha_v2(
             url=req.url,
             profile=req.profile,
             headless=req.headless,
             timeout=req.timeout,
         )
+        if isinstance(kq, dict) and kq.get("can_nguoi"):
+            kq.setdefault("open_in_browser", _novnc_url(request))
+        return kq
     except HTTPException:
         raise
     except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail=str(exc)) from exc
+        raise HTTPException(status_code=504, detail=_chi_tiet_loi_http("quá thời gian chờ", exc)) from exc
     except Exception as exc:
-        logger.exception("recaptcha2 solve failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("recaptcha2 solve failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("xử lý recaptcha2 thất bại", exc)) from exc
 
 
 @app.post("/v1/google/flow/generate-image", dependencies=[Depends(can_tinh_nang("luong_anh"))])
@@ -710,10 +732,10 @@ async def api_flow_generate(req: FlowImageReq):
     except HTTPException:
         raise
     except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail=str(exc)) from exc
+        raise HTTPException(status_code=504, detail=_chi_tiet_loi_http("quá thời gian tạo ảnh", exc)) from exc
     except Exception as exc:
-        logger.exception("flow generate failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("flow generate failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("tạo ảnh Flow thất bại", exc)) from exc
     finally:
         # ĐÓNG trình duyệt sau khi xong (kể cả khi lỗi) để nhả RAM/CPU.
         # Chủ máy yêu cầu 31/07: "sau khi lấy video thành công phải đóng trình
@@ -756,8 +778,8 @@ async def api_flow_generate(req: FlowImageReq):
         except HTTPException:
             raise
         except Exception as exc:
-            logger.exception("download flow image failed")
-            raise HTTPException(status_code=502, detail=f"download failed: {exc}") from exc
+            logger.warning("download flow image failed: %s", type(exc).__name__)
+            raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("tải ảnh thất bại", exc)) from exc
 
     return Response(
         content=content,
@@ -801,8 +823,8 @@ async def api_flow_generate_video(req: FlowVideoReq):
         # phân biệt được "chờ chút rồi thử lại" với "hỏng thật".
         raise
     except Exception as exc:
-        logger.exception("flow generate video failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("flow generate video failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("tạo video thất bại", exc)) from exc
     finally:
         # Xem ghi chú ở /v1/google/flow/generate-image: đóng trình duyệt để nhả
         # RAM/CPU, nếu không thì mỗi lượt tạo video để lại một Chromium sống và
@@ -823,7 +845,8 @@ async def api_flow_generate_video(req: FlowVideoReq):
             r.raise_for_status()
             return Response(content=r.content, media_type="video/mp4")
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Download video failed: {exc}")
+        logger.warning("download flow video failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("tải video thất bại", exc)) from exc
 
 
 # ── Flow qua REST (đường song song, không đụng ba endpoint DOM ở trên) ─────
@@ -906,10 +929,10 @@ def _loi_flow_rest(exc: Exception) -> HTTPException:
     """
     from .solvers.flow_rest import LoiFlowRest
     if isinstance(exc, LoiFlowRest):
-        return HTTPException(status_code=exc.status, detail=exc.message)
+        return HTTPException(status_code=exc.status, detail=_chi_tiet_loi_http("lỗi Flow REST", exc))
     if isinstance(exc, ValueError):
-        return HTTPException(status_code=400, detail=str(exc))
-    return HTTPException(status_code=502, detail=str(exc))
+        return HTTPException(status_code=400, detail=_chi_tiet_loi_http("tham số không hợp lệ", exc))
+    return HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi xử lý Flow", exc))
 
 
 @app.post("/v1/google/flow/check-project", dependencies=[Depends(can_tinh_nang("luong_anh"))])
@@ -1077,15 +1100,21 @@ async def api_flow_get_or_create_project(req: GetOrCreateProjectReq) -> dict[str
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("flow get_or_create_project failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("flow get_or_create_project failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi dự án Flow", exc)) from exc
 
 
 @app.post("/v1/browser/run", dependencies=[Depends(can_tinh_nang("chay_tuy_y"))])
 async def api_browser_run(req: BrowserRunReq) -> dict[str, Any]:
+    # W2A: Chống SSRF/file:// trước khi mở URL tuỳ ý.
+    from .workspaces import kiem_url_cong_khai
+    try:
+        url_sach = kiem_url_cong_khai(req.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     try:
         return await browser_run(
-            url=req.url,
+            url=url_sach,
             script=req.script,
             wait_for=req.wait_for,
             profile=req.profile,
@@ -1095,8 +1124,8 @@ async def api_browser_run(req: BrowserRunReq) -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("browser run failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("browser run failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi chạy trình duyệt", exc)) from exc
 
 
 
@@ -1114,8 +1143,8 @@ async def api_facebook_group_post(req: FacebookGroupPostReq) -> dict[str, Any]:
             profile=req.profile, headless=req.headless, timeout=req.timeout,
         )
     except Exception as exc:
-        logger.exception("facebook group-post failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("facebook group-post failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi đăng bài", exc)) from exc
 
 
 @app.post("/v1/session/manual-login", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -1131,6 +1160,12 @@ async def api_manual_login(req: ManualLoginReq, request: Request) -> dict[str, A
     desktop is blank (Chrome died between calls).
 
     """
+    # W2A: Chống SSRF và file:// trước khi mở trình duyệt điều hướng.
+    from .workspaces import kiem_url_cong_khai
+    try:
+        url_sach = kiem_url_cong_khai(req.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     ctx = await pool.get(
         profile=req.profile,
         headless=False,
@@ -1151,11 +1186,11 @@ async def api_manual_login(req: ManualLoginReq, request: Request) -> dict[str, A
         await page.bring_to_front()
     except Exception:
         pass
-    await page.goto(req.url, wait_until="domcontentloaded", timeout=30_000)
+    await page.goto(url_sach, wait_until="domcontentloaded", timeout=30_000)
 
     return {
         "profile": req.profile,
-        "url": req.url,
+        "url": url_sach,
         "open_in_browser": _novnc_url(request),
         "force": req.force,
         "message": (
@@ -1568,8 +1603,8 @@ async def api_list_profiles(prefix: str = "") -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("Failed to list profiles")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.warning("Failed to list profiles: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=_chi_tiet_loi_http("không liệt kê được hồ sơ", exc)) from exc
 
 
 
@@ -1589,8 +1624,8 @@ async def api_gemini_web_plan(profile: str, headless: bool = True, timeout: int 
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("gemini_web get_plan failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("gemini_web get_plan failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("lấy gói thất bại", exc)) from exc
 
 
 @app.get("/v1/gemini-web/{profile}/models", dependencies=[Depends(can_tinh_nang("ai_qua_trinh_duyet"))])
@@ -1607,8 +1642,8 @@ async def api_gemini_web_models(profile: str, headless: bool = True, timeout: in
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("gemini_web list_models failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("gemini_web list_models failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("lấy danh sách model thất bại", exc)) from exc
 
 
 @app.post("/v1/gemini-web/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -1906,8 +1941,8 @@ async def api_gemini_web_chat(req: GeminiWebChatReq) -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("gemini_web chat failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("gemini_web chat failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi chat", exc)) from exc
 
 
 @app.post("/v1/gemini-web/generate-image", dependencies=[Depends(can_tinh_nang("ai_qua_trinh_duyet"))])
@@ -1922,8 +1957,8 @@ async def api_gemini_web_generate_image(req: GeminiWebImageReq) -> dict[str, Any
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("gemini_web generate_image failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("gemini_web generate_image failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("tạo ảnh thất bại", exc)) from exc
     finally:
         # Tạo ảnh là việc nặng và thưa (như Flow) — nhả trình duyệt ngay thay vì
         # chờ 5 phút hết hạn nhàn rỗi của warm-pool. Nhánh /chat và
@@ -1947,8 +1982,8 @@ async def api_gemini_web_generate_music(req: GeminiWebMusicReq) -> dict[str, Any
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("gemini_web generate_music failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("gemini_web generate_music failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("tạo nhạc thất bại", exc)) from exc
     finally:
         # Việc nặng, thưa — nhả trình duyệt ngay (như tạo ảnh/video Flow), tôn
         # trọng dấu đang-đăng-nhập để không đóng nhầm giữa lượt login.
@@ -1970,8 +2005,8 @@ async def api_gemini_web_analyze_image(req: GeminiWebVisionReq) -> dict[str, Any
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("gemini_web analyze_image failed")
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.warning("gemini_web analyze_image failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("phân tích ảnh thất bại", exc)) from exc
 
 
 @app.get("/v1/session/list", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -2273,8 +2308,54 @@ _refresh_task: Optional[asyncio.Task] = None
 _refresh_running = False
 
 
+# W2A: TRUNG-3 — single-flight, backoff luỹ thừa, giãn cách và dừng thật khi can_nguoi cho auto-refresh.
+_REFRESH_DANG_CHAY: set[str] = set()
+_REFRESH_BACKOFF: dict[str, tuple[int, float]] = {}  # profile -> (so_loi, nghi_den)
+_REFRESH_CAN_NGUOI_STATES = frozenset({"need_captcha", "need_tap", "need_code", "need_human", "need_manual", "running"})
+
+
+def _auto_refresh_bo_qua_profile(profile: str, bay_gio: float | None = None) -> str | None:
+    """Kiểm single-flight, trạng thái can_nguoi và cửa sổ backoff cho một hồ sơ."""
+    now = time.time() if bay_gio is None else bay_gio
+    if profile in _REFRESH_DANG_CHAY:
+        return "dang_chay"
+    so_loi, nghi_den = _REFRESH_BACKOFF.get(profile, (0, 0.0))
+    if nghi_den > now:
+        return "backoff"
+    # Kiểm trạng thái phiên đăng nhập/onboard hiện có: nếu đang chạy hoặc can_nguoi → dừng thật
+    for get_fn in (get_session, get_chatgpt_session):
+        try:
+            sess = get_fn(profile)
+            if sess is not None and getattr(sess, "state", "") in _REFRESH_CAN_NGUOI_STATES:
+                return f"state:{sess.state}"
+        except Exception:
+            pass
+    return None
+
+
+def _auto_refresh_ghi_loi(profile: str, bay_gio: float | None = None) -> float:
+    now = time.time() if bay_gio is None else bay_gio
+    so_loi, _ = _REFRESH_BACKOFF.get(profile, (0, 0.0))
+    so_loi_moi = min(so_loi + 1, 8)
+    nghi = min(300.0 * (2 ** (so_loi_moi - 1)), 21600.0)
+    _REFRESH_BACKOFF[profile] = (so_loi_moi, now + nghi)
+    return nghi
+
+
+def _auto_refresh_xoa_loi(profile: str) -> None:
+    _REFRESH_BACKOFF.pop(profile, None)
+
+
+def _auto_refresh_gian_cach_giay() -> float:
+    try:
+        v = float(os.environ.get("CAPTCHA_SOLVER_REFRESH_GIAN_CACH_GIAY", "30"))
+        return max(0.0, v)
+    except (TypeError, ValueError):
+        return 30.0
+
+
 async def _auto_refresh_loop(interval_minutes: int = 30):
-    """Background loop that refreshes all saved accounts' tokens periodically."""
+    """Background loop that refreshes saved accounts' tokens with single-flight, backoff & pacing."""
     global _refresh_running
     _refresh_running = True
     logger.info("auto_refresh: started (interval=%d min)", interval_minutes)
@@ -2287,39 +2368,58 @@ async def _auto_refresh_loop(interval_minutes: int = 30):
             # (bấm "Continue with Google"). Cho tài khoản OpenAI gốc vào đây là
             # gõ mật khẩu OpenAI vào form Google — sai liên tiếp thì bị khoá.
             accounts = db_list(LOAI_GOOGLE)
+            gian_cach = _auto_refresh_gian_cach_giay()
+            da_thu_luot = False
             for acct in accounts:
                 if not _refresh_running:
                     break
                 email = acct["email"]
+                email_che = _che_email_log(email)
                 profile = "chatgpt-" + email.split("@")[0].replace(".", "-")
-
+                ly_do_bo = _auto_refresh_bo_qua_profile(profile)
+                if ly_do_bo:
+                    logger.info("auto_refresh: bỏ qua profile=%s (%s)", profile, ly_do_bo)
+                    continue
+                if da_thu_luot and gian_cach > 0:
+                    await asyncio.sleep(gian_cach)
+                da_thu_luot = True
+                _REFRESH_DANG_CHAY.add(profile)
                 try:
                     try:
-                        logger.info("auto_refresh: refreshing %s (profile=%s)", email, profile)
-                        # Quick scrape first
+                        logger.info("auto_refresh: refreshing %s (profile=%s)", email_che, profile)
                         scrape_ok = False
                         async with pool.page(profile=profile, headless=True) as page:
                             if "chatgpt.com" not in (page.url or ""):
                                 await page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=20_000)
                                 await asyncio.sleep(3.0)
+                            from .solvers.turnstile import is_challenge_showing
+                            if await is_challenge_showing(page):
+                                logger.warning("auto_refresh: phát hiện thử thách Cloudflare cho %s — tạm nghỉ backoff", email_che)
+                                _auto_refresh_ghi_loi(profile)
+                                continue
                             from .chatgpt_login import _scrape_chatgpt_token
                             token, _, preview = await _scrape_chatgpt_token(page)
                             if token:
                                 await _update_chatgpt2api_token(token)
-                                logger.info("auto_refresh: %s OK (scrape)", email)
+                                _auto_refresh_xoa_loi(profile)
+                                logger.info("auto_refresh: %s OK (scrape)", email_che)
                                 scrape_ok = True
+                            else:
+                                _auto_refresh_ghi_loi(profile)
                         if scrape_ok:
                             continue
                     except Exception as exc:
-                        logger.warning("auto_refresh: scrape failed for %s: %s", email, str(exc)[:100])
+                        _auto_refresh_ghi_loi(profile)
+                        logger.warning("auto_refresh: scrape failed for %s (%s)", email_che, type(exc).__name__)
 
                 finally:
+                    _REFRESH_DANG_CHAY.discard(profile)
                     # Đảm bảo tắt ngay trình duyệt sau khi xử lý xong tài khoản này
                     # — trừ khi một lượt đăng nhập khác đang dùng đúng hồ sơ đó.
                     await pool.close_profile(profile, bo_qua_khi_dang_nhap=True)
 
         except Exception as exc:
-            logger.warning("auto_refresh: loop error: %s", str(exc)[:120])
+            logger.warning("auto_refresh: loop error (%s)", type(exc).__name__)
 
         # Sleep between refresh cycles
         for _ in range(interval_minutes * 60):
@@ -2514,7 +2614,7 @@ async def api_accounts_reveal(email: str, loai: str = "") -> dict[str, Any]:
     acct = get_account(email, loai.strip().lower() or None)
     if not acct:
         raise HTTPException(404, "Account not found")
-    logger.warning("vault_reveal email=%s loai=%s", acct.get("email") or email, loai or "google")
+    logger.warning("vault_reveal email=%s loai=%s", _che_email_log(acct.get("email") or email), loai or "google")
     return {"email": acct.get("email") or email, "password": str(acct.get("password") or ""),
             "totp_secret": str(acct.get("totp_secret") or ""), "label": acct.get("label") or ""}
 
@@ -2583,7 +2683,7 @@ async def api_delete_profile(profile: str) -> dict[str, Any]:
     try:
         shutil.rmtree(profile_dir)
     except Exception as exc:
-        logger.exception("Failed to delete profile dir")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.warning("Failed to delete profile dir: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail=_chi_tiet_loi_http("không xoá được thư mục hồ sơ", exc)) from exc
     logger.info("deleted profile dir profile=%s", ten)
     return {"profile": ten, "deleted": True}

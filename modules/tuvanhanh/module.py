@@ -349,27 +349,40 @@ class Module:
         if not ds:
             return {"ok": False, "loi": "khong_co_tai_khoan"}
         try:
+            from app import khoi_phuc_phien as kp
             ok = False
+            co_luot_chay = False
             loi_cuoi: Exception | None = None
             for tk in ds:
                 ho_so = tk.get("ho_so") or str(tk.get("khoa") or "")
+                khoa_tk = str(tk.get("khoa") or ho_so)
                 if not ho_so:
                     continue
-                td = self._trinh_duyet_cho(ho_so)
-                try:
-                    if td is not None:
-                        from app import khoi_phuc_phien
-                        async with khoi_phuc_phien.phien_dieu_khien_that(td):
+                # Đi qua cổng chung giu_luot(): tôn trọng can_nguoi, ngung_sau_hai_loi và single-flight.
+                with kp.giu_luot(mid, khoa_tk, module=mod) as ly_do:
+                    if ly_do is not None:
+                        continue
+                    co_luot_chay = True
+                    td = self._trinh_duyet_cho(ho_so)
+                    try:
+                        if td is not None:
+                            async with kp.phien_dieu_khien_that(td):
+                                kq = await fn(ho_so, td)
+                        else:
                             kq = await fn(ho_so, td)
+                    except Exception as e:
+                        loi_cuoi = e
+                        continue
+                    try:
+                        kp.ghi_ket_qua_dang_nhap(mid, khoa_tk, kq)
+                    except Exception:
+                        pass
+                    if _ket_qua_ok(kq):
+                        ok = True
                     else:
-                        kq = await fn(ho_so, td)
-                except Exception as e:
-                    loi_cuoi = e
-                    continue
-                if _ket_qua_ok(kq):
-                    ok = True
-                else:
-                    loi_cuoi = RuntimeError("that_bai")
+                        loi_cuoi = RuntimeError("that_bai")
+            if not co_luot_chay:
+                return {"bo_qua": True}
             if ok:
                 self._hong_lien_tiep[mid] = 0
                 self._da_bao_dung_hang.discard(mid)

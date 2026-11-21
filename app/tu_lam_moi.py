@@ -161,7 +161,7 @@ def _co_kha_nang_khoi_phuc(module: Any) -> bool:
 
 
 def bao_loi_phien(module: Any, khoa: Any, ma_loi: str = "", *,
-                  _dinh_ky: bool = False) -> "asyncio.Task | None":
+                  _dinh_ky: bool = False, _module_id: str | None = None) -> "asyncio.Task | None":
     """Module gọi khi đường chat gặp lỗi phiên (nhận ra bằng cấu trúc).
 
     Fire-and-forget: kích hoạt MỘT lượt khôi phục nền cho đúng tài khoản đó
@@ -176,7 +176,7 @@ def bao_loi_phien(module: Any, khoa: Any, ma_loi: str = "", *,
     if not tu_dong_bat():
         return None
     try:
-        module_id = kp._id_cua_module(module)
+        module_id = kp.kiem_khoa(_module_id) if _module_id else kp._id_cua_module(module)
         khoa = kp.kiem_khoa(khoa)
     except ValueError:
         log.warning("tu-lam-moi: khoá tài khoản sai khuôn — bỏ qua kích hoạt")
@@ -223,7 +223,8 @@ async def _chay_khoi_phuc(module: Any, module_id: str, khoa: str, ma_loi: str,
         tai_khoan = kp.TaiKhoanCanKhoiPhuc(khoa=khoa)
         kq = await kp.khoi_phuc(module, tai_khoan, dang_chay=dang_chay,
                                 tao_trinh_duyet=_tao_trinh_duyet, dinh_ky=dinh_ky,
-                                cho_phep_tiep_tuc=not dinh_ky)
+                                cho_phep_tiep_tuc=not dinh_ky,
+                                module_id=module_id)
         if kq.thanh_cong and kq.tang == kp.TANG_C:
             # Tầng (c): tài khoản cũ vừa bị đánh dấu hỏng và đã chuyển sang khoá
             # kế — KHÔNG bỏ dấu hỏng, kẻo lần chọn sau lại quay về khoá hỏng.
@@ -395,7 +396,7 @@ class VongTuLamMoi:
         lam_moi = getattr(self._module, "lam_moi_phien", None)
         if not callable(lam_moi):
             return False
-        task = bao_loi_phien(self._module, khoa, _dinh_ky=True)
+        task = bao_loi_phien(self._module, khoa, _dinh_ky=True, _module_id=self._module_id)
         if task is None:
             return False
         _dat_lan_kiem(self._module_id, khoa, bay_gio)

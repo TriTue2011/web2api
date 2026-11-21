@@ -314,6 +314,10 @@ class ChatGPTWebClient:
         self._token = token
         self._da_init = False
         self._dong = False
+        if transport is None:
+            from app.chuyen_tiep import TransportGhimIp
+            from app.tu_xa import _dia_chi_bi_chan
+            transport = TransportGhimIp(_dia_chi_bi_chan)
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             transport=transport,

@@ -3761,6 +3761,13 @@ def _nhom_cua_module(request: Request, module_id: str) -> str:
 
 def _loi_kho_tai_khoan(e: kho_tai_khoan_mod.LoiKhoTaiKhoan) -> LoiOpenAI:
     ma = e.ma
+    if ma == "thieu_khoa_chinh":
+        return LoiOpenAI(
+            503,
+            "Chưa cấu hình khoá chính (WEB2API_KHOA_CHINH hoặc WEB2API_KHOA_CHINH_TEP) "
+            "— từ chối lưu mật khẩu/TOTP/cookie dạng rõ trên đĩa.",
+            code="thieu_khoa_chinh",
+        )
     if ma == "kho_hong":
         return LoiOpenAI(
             500, "Kho tài khoản đã lưu bị hỏng; đã đóng cửa, không lưu một phần.",
@@ -5784,15 +5791,47 @@ async def bat_dau_dang_nhap_tu_dong(request: Request):
     return thong_tin
 
 
+def _email_cua_khoa_trong_module(module: Any, khoa: str) -> str:
+    """Tra email đã gắn với `khoa` từ danh sách tài khoản của module hoặc kho lưu."""
+    liet_ke = getattr(module, "liet_ke_tai_khoan", None)
+    if callable(liet_ke):
+        try:
+            ds = liet_ke()
+            if isinstance(ds, (list, tuple)):
+                for item in ds:
+                    if isinstance(item, dict) and str(item.get("khoa") or "") == khoa:
+                        em = str(item.get("email") or "").strip().lower()
+                        if em and "@" in em:
+                            return em
+        except Exception:
+            pass
+    try:
+        bg = kho_tai_khoan_mod.tim_theo_id(khoa)
+        if isinstance(bg, dict):
+            em = str(bg.get("email") or "").strip().lower()
+            if em and "@" in em:
+                return em
+    except Exception:
+        pass
+    return ""
+
+
 @tai_khoan.post("/khoi-phuc")
 async def khoi_phuc_tai_khoan_route(request: Request):
     """Chạy khôi phục nhiều tầng (a)→(d) cho một tài khoản của một module."""
+    kiem_tra_step_up(request)
     than = await _than_json(request)
     module_id = _chuoi_bat_buoc(than, "module_id")
     module = _module_khoi_phuc(request, module_id)
     khoa = _chuoi_bat_buoc(than, "khoa")
     _kiem_khoa_thuoc_module(module, khoa)
-    email = _chuoi_tuy_chon(than, "email") or ""
+    email = (_chuoi_tuy_chon(than, "email") or "").strip()
+    email_that = _email_cua_khoa_trong_module(module, khoa)
+    if email_that:
+        if email and email.lower() != email_that:
+            raise LoiOpenAI(400, "Trường «email» không khớp với tài khoản đã chọn.",
+                            code="invalid_value")
+        email = email_that
     tai_khoan = khoi_phuc_phien_mod.TaiKhoanCanKhoiPhuc(khoa=khoa, email=email)
     dang_chay = (getattr(request.app.state, "so", None) is not None
                  and getattr(request.app.state.so, "dang_chay", None)) or {}
@@ -5914,6 +5953,7 @@ async def tai_dung_ho_so_provider(request: Request):
 
 @sao_luu.post("/sao-luu")
 async def tao_sao_luu_route(request: Request):
+    kiem_tra_step_up(request)
     than = await _than_json(request)
     kem_phien = than.get("kem_phien", False)
     if not isinstance(kem_phien, bool):

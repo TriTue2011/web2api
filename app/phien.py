@@ -72,22 +72,23 @@ def kiem_tra_id(module: str, tai_khoan: str) -> None:
         raise ValueError(f"tên tài khoản không hợp lệ: {tai_khoan!r}")
 
 
-def thu_muc_phien(module: str) -> Path:
+def thu_muc_phien(module: str, *, tao_moi: bool = True) -> Path:
     goc_bi_mat = kho.thu_muc_du_lieu() / "bi_mat"
     goc_phien = goc_bi_mat / "phien"
     p = goc_phien / module
-    p.mkdir(parents=True, exist_ok=True)
-    for d in (goc_bi_mat, goc_phien, p):
-        try:
-            os.chmod(d, 0o700)
-        except OSError:
-            pass
+    if tao_moi and not p.is_dir():
+        p.mkdir(parents=True, exist_ok=True)
+        for d in (goc_bi_mat, goc_phien, p):
+            try:
+                os.chmod(d, 0o700)
+            except OSError:
+                pass
     return p
 
 
-def duong_tep_phien(module: str, tai_khoan: str) -> Path:
+def duong_tep_phien(module: str, tai_khoan: str, *, tao_moi: bool = True) -> Path:
     kiem_tra_id(module, tai_khoan)
-    return thu_muc_phien(module) / f"{tai_khoan}.json"
+    return thu_muc_phien(module, tao_moi=tao_moi) / f"{tai_khoan}.json"
 
 
 def da_het_han(het_han: str | None) -> bool:
@@ -104,7 +105,7 @@ def da_het_han(het_han: str | None) -> bool:
 
 def _ghi_nguyen_tu_0600(p: Path, du_lieu: dict) -> None:
     from app import ham_khoa
-    ham_khoa.ghi_bi_mat_tep(p, du_lieu, 0o600)
+    ham_khoa.ghi_bi_mat_tep(p, du_lieu, 0o600, yeu_cau_ma_hoa=True)
 
 
 def luu(module: str, tai_khoan: str, du_lieu: dict, het_han: str | None = None) -> dict:
@@ -139,7 +140,7 @@ def lay(module: str, tai_khoan: str) -> dict | None:
     """Lấy phiên tài khoản (CHỈ DÀNH CHO LÕI; module dùng tay cầm kho_rieng/tay_cam_phien)."""
     kiem_tra_id(module, tai_khoan)
     with _KHOA:
-        p = duong_tep_phien(module, tai_khoan)
+        p = duong_tep_phien(module, tai_khoan, tao_moi=False)
         if not p.is_file():
             return None
         from app import ham_khoa

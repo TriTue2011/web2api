@@ -53,7 +53,7 @@ from ._base import BaseImageAdapter, first_image_bytes_mime, now_sec, url_to_bas
 
 logger = logging.getLogger(__name__)
 
-# ĐO THẲNG VÀO API 09/08/2026 (tài khoản google-benbap115). Flow kiểm
+# ĐO THẲNG VÀO API 09/08/2026 (tài khoản thử nghiệm). Flow kiểm
 # `imageModelName` TRƯỚC cửa reCAPTCHA nên đọc được kết quả từng tên mà không
 # tốn tín dụng nào: GEM_PIX_2 / NARWHAL / HARBOR_SEAL hợp lệ; GEM_PIX và
 # IMAGEN_3_5 có thật nhưng tài khoản không có (404); NANO_BANANA_PRO 400

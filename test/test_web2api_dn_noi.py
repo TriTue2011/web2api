@@ -23,6 +23,7 @@ def test_bao_loi_phien_den_adapter_dung_so_huu(tmp_path, monkeypatch, gan_dung):
     mat_khau = "mat-khau-gia-de-kiem-luong"
     monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("WEB2API_TU_LAM_MOI_NGHI_GIAY", "0")
+    monkeypatch.setenv("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")
     monkeypatch.setattr(so_module, "THU_MUC_ANH", tmp_path / "anh-rong")
     thu_muc = tmp_path / "data" / "modules"
     for mid, ch in (

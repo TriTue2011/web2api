@@ -54,6 +54,29 @@ TEN_HO_SO_CHO_PHEP = {
     "google-chooser",
     "google-multi",
     "google-onboard",
+    "google-web-login",
+}
+
+# Miền email cá nhân thật phổ biến khi quét toàn kho công khai
+MIEN_EMAIL_CA_NHAN = {
+    "gmail.com",
+    "yahoo.com",
+    "outlook.com",
+    "hotmail.com",
+    "icloud.com",
+    "proton.me",
+    "protonmail.com",
+}
+# Định danh placeholder hiển nhiên trong ví dụ giao diện/tài liệu
+DINH_DANH_VI_DU_HOP_LE = {
+    "ten",
+    "ten2",
+    "ban",
+    "user",
+    "nguoi",
+    "test",
+    "demo",
+    "example",
 }
 
 # 6. Regex UUID
@@ -93,6 +116,18 @@ def kiem_email(txt: str) -> list[str]:
         mien = m.group(1).lower()
         if mien not in MIEN_VI_DU_HOP_LE and not mien.endswith((".example.com", ".example.org", ".example.net")):
             loi.append(m.group(0))
+    return loi
+
+
+def kiem_email_ca_nhan_kho(txt: str) -> list[str]:
+    """Quét nguyên tắc toàn kho công khai: chặn mọi email trên miền cá nhân thật
+    (trừ vài placeholder tài liệu hiển nhiên như ten@, ban@)."""
+    loi = []
+    for m in EMAIL_RE.finditer(txt):
+        full = m.group(0)
+        local, mien = full.split("@", 1)
+        if mien.lower() in MIEN_EMAIL_CA_NHAN and local.lower() not in DINH_DANH_VI_DU_HOP_LE:
+            loi.append(full)
     return loi
 
 
@@ -140,6 +175,55 @@ def _duyet_tep_van_ban():
             yield f, txt
         except Exception:
             continue
+
+
+def _duyet_tep_toan_kho():
+    """Quét nguyên tắc toàn bộ các thư mục mã nguồn/tài liệu công khai trong kho."""
+    thu_muc_quet = ("app", "modules", "dich-vu", "web", "docs", "scripts")
+    for ten in thu_muc_quet:
+        goc = GOC_REPO / ten
+        if not goc.is_dir():
+            continue
+        for f in goc.rglob("*"):
+            if not f.is_file():
+                continue
+            if (f.name.startswith("requirements-")
+                    or ".git" in f.parts
+                    or "__pycache__" in f.parts
+                    or f.name == "test_c2a_loc_du_lieu_nha.py"):
+                continue
+            try:
+                txt = f.read_text(encoding="utf-8")
+                yield f, txt
+            except Exception:
+                continue
+
+
+def test_toan_kho_khong_ten_ho_so_google_la():
+    """Quét nguyên tắc toàn kho: không lọt tên hồ sơ google-<định danh cá nhân> ở bất kỳ module/tệp nào."""
+    loi = []
+    for f, txt in _duyet_tep_toan_kho():
+        phat_hien = kiem_ten_ho_so(txt)
+        if phat_hien:
+            loi.append(f"{f.relative_to(GOC_REPO)}: {phat_hien}")
+    assert not loi, f"Phát hiện tên hồ sơ google-* lạ trong kho công khai: {loi}"
+
+
+def test_toan_kho_khong_email_ca_nhan_that():
+    """Quét nguyên tắc toàn kho: không lọt email cá nhân thật trên miền công cộng."""
+    loi = []
+    for f, txt in _duyet_tep_toan_kho():
+        phat_hien = kiem_email_ca_nhan_kho(txt)
+        if phat_hien:
+            loi.append(f"{f.relative_to(GOC_REPO)}: {phat_hien}")
+    assert not loi, f"Phát hiện email cá nhân thật trong kho công khai: {loi}"
+
+
+def test_dot_bien_quet_toan_kho_bat_dinh_danh_ca_nhan():
+    """Mutation testing: nếu lọt định danh kiểu google-<id> hoặc email cá nhân thật -> bị bắt ngay."""
+    assert kiem_ten_ho_so("tài khoản " + "google-" + "ca" + "nhan99")
+    assert kiem_email_ca_nhan_kho("liên hệ " + "nguoi.that.99@" + "gmail.com")
+    assert not kiem_email_ca_nhan_kho("ví dụ ten@gmail.com và nguoi.a@example.com")
 
 
 def test_khong_ten_ho_so_la():

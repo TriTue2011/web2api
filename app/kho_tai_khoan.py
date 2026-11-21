@@ -16,6 +16,8 @@ Quy ước bảo mật:
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import html
@@ -23,10 +25,11 @@ import inspect
 import logging
 import os
 import re
+import threading
 import time
 import urllib.parse
 
-from app import kho
+from app import ham_khoa, kho
 from app.tai_khoan_hang_loat import (
     _MAU_EMAIL,
     BiMatTam,
@@ -1022,9 +1025,73 @@ def _doc() -> dict:
     return du_lieu
 
 
+_KHOA_TEP_CUC_BO = threading.local()
+
+
+@contextlib.contextmanager
+def _khoa_tep():
+    """Khoá liên luồng + liên tiến trình (fcntl.flock) tái nhập theo luồng, fail-closed."""
+    khoa_luong = kho.giu_khoa_kho()
+    with khoa_luong:
+        do_sau = getattr(_KHOA_TEP_CUC_BO, "do_sau", 0)
+        if do_sau > 0:
+            _KHOA_TEP_CUC_BO.do_sau = do_sau + 1
+            try:
+                yield
+            finally:
+                _KHOA_TEP_CUC_BO.do_sau -= 1
+            return
+        duong = kho.thu_muc_du_lieu() / "bi_mat" / f".{TEN_KHO}.lock"
+        duong.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(duong.parent, 0o700)
+        except OSError:
+            pass
+        fd = os.open(duong, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except BaseException:
+            os.close(fd)
+            raise
+        _KHOA_TEP_CUC_BO.do_sau = 1
+        try:
+            yield
+        finally:
+            _KHOA_TEP_CUC_BO.do_sau = 0
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
+def _co_bi_mat_dang_nhap(du_lieu: dict) -> bool:
+    """True nếu kho có ít nhất một bản ghi chứa mật khẩu, TOTP, cookie hoặc token."""
+    for bg in du_lieu.values():
+        if not isinstance(bg, dict):
+            continue
+        if bg.get("mat_khau") or bg.get("totp_secret"):
+            return True
+        kieu = bg.get("kieu_bi_mat") or "mat_khau"
+        if bg.get("bi_mat") and kieu in ("mat_khau", "cookie", "token"):
+            return True
+        if bg.get("loai") == "nhap" and bg.get("bi_mat"):
+            return True
+    return False
+
+
 def _ghi(du_lieu: dict) -> None:
-    """Ghi toàn bộ kho (nguyên tử qua ``app.kho``)."""
-    kho.ghi_bi_mat(TEN_KHO, du_lieu)
+    """Ghi toàn bộ kho (nguyên tử qua ``app.kho``).
+
+    Từ chối lưu dạng rõ (``thieu_khoa_chinh``) nếu kho chứa mật khẩu/TOTP/cookie/token
+    mà chưa cấu hình ``WEB2API_KHOA_CHINH`` / ``WEB2API_KHOA_CHINH_TEP``.
+    """
+    bat_buoc = _co_bi_mat_dang_nhap(du_lieu)
+    with _khoa_tep():
+        try:
+            kho.ghi_bi_mat(TEN_KHO, du_lieu, yeu_cau_ma_hoa=bat_buoc)
+        except ham_khoa.ThieuKhoaChinh as e:
+            raise LoiKhoTaiKhoan("thieu_khoa_chinh") from e
 
 
 # ── NV283: sổ kết quả đăng nhập thật + loại hiển thị ────────────────────────
@@ -1110,7 +1177,7 @@ def ghi_ket_qua_dang_nhap(id_, ket_qua, ma_loi="", co_phien=None) -> dict | None
     ma_sach = _ma_loi_ket_qua_an_toan(ma_loi) if ket_qua_sach != "thanh_cong" else ""
     if not isinstance(id_, str) or not id_:
         return None
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         du_lieu = _doc()
         muc_tieu = None
         for k in du_lieu:
@@ -1165,7 +1232,7 @@ def danh_dau_phien_het_han(id_) -> bool:
     """
     if not isinstance(id_, str) or not id_:
         return False
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         du_lieu = _doc()
         muc_tieu = None
         for k in du_lieu:
@@ -1193,7 +1260,7 @@ def xoa_ket_qua_dang_nhap(id_) -> None:
     try:
         if not isinstance(id_, str) or not id_:
             return
-        with kho.giu_khoa_kho():
+        with _khoa_tep():
             ket_qua_luu = _doc_ket_qua()
             if id_ in ket_qua_luu:
                 del ket_qua_luu[id_]
@@ -1528,7 +1595,7 @@ def luu_tai_khoan(email, mat_khau, totp_secret=None, nhan="",
     nhan_sach = kiem_nhan(nhan)
     # NV258: kiểu bí mật — None/"" → giữ nguyên cũ (bản ghi mới: "mat_khau").
     kieu_moi = kiem_kieu_bi_mat(kieu_bi_mat)
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         du_lieu = _doc()
         cu = None
         if id is not None:
@@ -1947,7 +2014,7 @@ def nhap_nhieu_tai_khoan(danh_sach: list) -> list:
     đọc-sửa-ghi MỘT lần dưới khoá kho, một lần `_ghi` → kho hỏng giữa chừng
     thì không có gì được ghi (không nửa vời).
     """
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         du_lieu = _doc()
         da_thay = set()
         ket_qua = []
@@ -1988,7 +2055,7 @@ def xoa_tai_khoan(id_) -> bool:
     """Xoá tài khoản theo id. Không có → False (người gọi đổi thành 404)."""
     if isinstance(id_, bool) or not isinstance(id_, str):
         return False
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         du_lieu = _doc()
         muc_tieu = None
         for k in du_lieu:
@@ -2028,7 +2095,7 @@ def dat_tam_dung(id_, tam_dung: bool) -> dict | None:
         raise LoiKhoTaiKhoan("invalid_value")
     if isinstance(id_, bool) or not isinstance(id_, str):
         return None
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         du_lieu = _doc()
         muc_tieu = None
         for k in du_lieu:
@@ -2062,7 +2129,7 @@ def dat_module(id_, module_id, nhom) -> dict | None:
     nh = kiem_nhom(nhom)
     if isinstance(id_, bool) or not isinstance(id_, str):
         return None
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         du_lieu = _doc()
         muc_tieu = None
         for k in du_lieu:
@@ -2159,7 +2226,7 @@ def _nhap_ngan_sach_cu(module_id: str, id_: str) -> None:
     """Chuyển bộ đếm cũ vào chốt chung đúng một lần, dưới khóa kho."""
     from app import khoi_phuc_phien as kp
 
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         cac_tt = _doc_trang_thai()
         tt = cac_tt.get(id_, {})
         if tt and tt.get("chot_chung") is not True:
@@ -2307,7 +2374,7 @@ async def _thu_dang_nhap_lai_co_luot(module, module_id, ban_ghi, dang_chay):
     # (reset xoá trạng thái) hoặc xoá hẳn tài khoản. Chỉ ghi ngân sách khi
     # thông tin đăng nhập (mật khẩu/TOTP) KHÔNG đổi; đổi mật khẩu thì trạng
     # thái của cấu hình cũ không được hồi sinh chặn oan mật khẩu mới.
-    with kho.giu_khoa_kho():
+    with _khoa_tep():
         try:
             ban_ghi_moi = _doc().get(id_)
         except LoiKhoTaiKhoan:

@@ -295,68 +295,52 @@ def test_dot_bien_bo_dependency_route_do():
 
 
 def test_auto_login_cong_giai_captcha_chan_am_thanh(monkeypatch: pytest.MonkeyPatch):
-    """Khi nhóm giai_captcha tắt -> luồng đăng nhập gặp reCAPTCHA KHÔNG gọi solve_recaptcha_v2_tren_trang (0 lần),
-    chuyển trạng thái sang need_captcha. Khi bật giai_captcha -> được gọi 1 lần."""
+    """Ranh giới cứng: gặp reCAPTCHA trong luồng đăng nhập LUÔN dừng need_captcha,
+    KHÔNG bao giờ gọi tich_o_recaptcha hay solve_recaptcha_v2_tren_trang (kể cả khi đặt giai_captcha)."""
     import asyncio
     from src.auto_login import LoginSession, do_google_login_steps
 
     async def _chay():
-        # 1. Khi tắt giai_captcha (chỉ bật dang_nhap)
-        monkeypatch.setenv("CAPTCHA_SOLVER_TINH_NANG_BAT", "dang_nhap")
+        for tinh_nang in ("dang_nhap", "dang_nhap,giai_captcha"):
+            monkeypatch.setenv("CAPTCHA_SOLVER_TINH_NANG_BAT", tinh_nang)
 
-        session = LoginSession(profile="test-profile", email="nguoi.a@example.com")
-        page = AsyncMock()
-        page.url = "https://accounts.google.com/signin/v2/challenge/recaptcha"
-        page.wait_for_load_state = AsyncMock()
-        page.evaluate = AsyncMock(return_value=False)
-        ctx = MagicMock()
+            session = LoginSession(profile="test-profile", email="nguoi.a@example.com")
+            page = AsyncMock()
+            page.url = "https://accounts.google.com/signin/v2/challenge/recaptcha"
+            page.wait_for_load_state = AsyncMock()
+            page.evaluate = AsyncMock(return_value=False)
+            ctx = MagicMock()
 
-        def mock_locator(sel, **kwargs):
-            loc = AsyncMock()
-            if sel == "body":
-                loc.inner_text = AsyncMock(return_value="xác minh recaptcha")
-            elif "recaptcha" in sel:
-                loc.count = AsyncMock(return_value=1)
-                loc.first.is_visible = AsyncMock(return_value=True)
-            else:
-                loc.count = AsyncMock(return_value=0)
-                loc.first.is_visible = AsyncMock(return_value=False)
-            return loc
+            def mock_locator(sel, **kwargs):
+                loc = AsyncMock()
+                if sel == "body":
+                    loc.inner_text = AsyncMock(return_value="xác minh recaptcha")
+                elif "recaptcha" in sel:
+                    loc.count = AsyncMock(return_value=1)
+                    loc.first.is_visible = AsyncMock(return_value=True)
+                else:
+                    loc.count = AsyncMock(return_value=0)
+                    loc.first.is_visible = AsyncMock(return_value=False)
+                return loc
 
-        page.locator = MagicMock(side_effect=mock_locator)
+            page.locator = MagicMock(side_effect=mock_locator)
 
-        mock_solve = AsyncMock()
-        mock_tich = AsyncMock(return_value=False)
+            mock_solve = AsyncMock()
+            mock_tich = AsyncMock(return_value=False)
 
-        with patch("src.solvers.recaptcha.tich_o_recaptcha", mock_tich):
-            with patch("src.solvers.recaptcha.solve_recaptcha_v2_tren_trang", mock_solve):
-                try:
-                    await asyncio.wait_for(
-                        do_google_login_steps(session, page, ctx, password="test-password"),
-                        timeout=1.0,
-                    )
-                except (asyncio.TimeoutError, Exception):
-                    pass
+            with patch("src.solvers.recaptcha.tich_o_recaptcha", mock_tich):
+                with patch("src.solvers.recaptcha.solve_recaptcha_v2_tren_trang", mock_solve):
+                    try:
+                        await asyncio.wait_for(
+                            do_google_login_steps(session, page, ctx, password="test-password"),
+                            timeout=0.6,
+                        )
+                    except (asyncio.TimeoutError, Exception):
+                        pass
 
-        assert mock_solve.call_count == 0, f"giai_captcha tắt mà bộ giải vẫn bị gọi {mock_solve.call_count} lần"
-        assert session.state == "need_captcha", f"Trạng thái session kỳ vọng 'need_captcha', nhận '{session.state}'"
-
-        # 2. Khi bật giai_captcha
-        monkeypatch.setenv("CAPTCHA_SOLVER_TINH_NANG_BAT", "dang_nhap,giai_captcha")
-        session2 = LoginSession(profile="test-profile-2", email="nguoi.a@example.com")
-        mock_solve2 = AsyncMock()
-
-        with patch("src.solvers.recaptcha.tich_o_recaptcha", mock_tich):
-            with patch("src.solvers.recaptcha.solve_recaptcha_v2_tren_trang", mock_solve2):
-                try:
-                    await asyncio.wait_for(
-                        do_google_login_steps(session2, page, ctx, password="test-password"),
-                        timeout=0.8,
-                    )
-                except (asyncio.TimeoutError, Exception):
-                    pass
-
-        assert mock_solve2.call_count == 1, f"Bật giai_captcha mà bộ giải không được gọi (gọi {mock_solve2.call_count} lần)"
+            assert mock_tich.call_count == 0, f"({tinh_nang}) không được tự bấm reCAPTCHA"
+            assert mock_solve.call_count == 0, f"({tinh_nang}) không được tự giải reCAPTCHA"
+            assert session.state == "need_captcha", f"({tinh_nang}) kỳ vọng need_captcha, nhận {session.state!r}"
 
     asyncio.run(_chay())
 

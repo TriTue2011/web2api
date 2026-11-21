@@ -242,10 +242,11 @@ def _stub_kho_nv144(monkeypatch):
                         lambda _id: (BiMatTam("mat-khau-gia"), None))
 
 
-def test_nv144_truyen_trinh_duyet_khi_co_dang_chay(monkeypatch):
+def test_nv144_truyen_trinh_duyet_khi_co_dang_chay(tmp_path, monkeypatch):
     from app import kho_tai_khoan as ktk
     from app.tai_khoan_hang_loat import KetQuaDangNhap
 
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
     _stub_kho_nv144(monkeypatch)
     td = TrinhDuyetGia()
     ghi = {}
@@ -264,11 +265,12 @@ def test_nv144_truyen_trinh_duyet_khi_co_dang_chay(monkeypatch):
     assert ghi["trinh_duyet"] is td
 
 
-def test_nv144_khong_co_dang_chay_giu_loi_goi_cu(monkeypatch):
+def test_nv144_khong_co_dang_chay_giu_loi_goi_cu(tmp_path, monkeypatch):
     """Không có dang_chay → hành vi cũ, module kiểu cũ vẫn chạy được."""
     from app import kho_tai_khoan as ktk
     from app.tai_khoan_hang_loat import KetQuaDangNhap
 
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
     _stub_kho_nv144(monkeypatch)
 
     class ModCu:

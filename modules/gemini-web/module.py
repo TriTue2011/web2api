@@ -1206,9 +1206,11 @@ class Module:
             except LoiGeminiWeb as e:
                 tk.khoe = False
                 tk.loai_loi = "may_chu_loi"
+                ma_http = getattr(e, "http", None) or getattr(e, "ma", None)
+                chi_tiet = f"HTTP {ma_http}" if isinstance(ma_http, int) else type(e).__name__
                 ket_qua.append({"khoa": tk.ten_che(), "ok": False,
                                 "do_tre_ms": int((time.monotonic() - bat_dau) * 1000),
-                                "loi": f"Tạm thời không kiểm được: {e}"})
+                                "loi": f"Tạm thời không kiểm được ({chi_tiet})"})
             except Exception as e:  # không để ngoại lệ lạ vỡ bước cài
                 tk.khoe = False
                 tk.loai_loi = "may_chu_loi"

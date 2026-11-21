@@ -35,16 +35,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncIterator, Any
 
-from patchright.async_api import BrowserContext
-try:
-    from cloakbrowser import launch_persistent_context_async as _cloak_launch
-    _CLOAK_AVAILABLE = True
-except ImportError:
-    _CLOAK_AVAILABLE = False
-    from patchright.async_api import (
-        Playwright,
-        async_playwright,
-    )
+from patchright.async_api import BrowserContext, Playwright, async_playwright
+# W2A: Ranh giới cứng — không sử dụng cloakbrowser/stealth né phát hiện bot.
+_CLOAK_AVAILABLE = False
+_cloak_launch = None
 
 from . import chan_doan
 from .settings import settings
@@ -118,95 +112,14 @@ def _get_user_agent() -> str:
     return _FIREFOX_USER_AGENT if settings.browser.lower() == "firefox" else _CHROME_USER_AGENT
 
 
-# Injected into every Chromium page before any other script runs.
-# Firefox uses a shorter variant — setting `window.chrome` on Firefox
-# is a red flag because real Firefox doesn't have it.
-_STEALTH_SCRIPT_CHROMIUM = """
-// 1. navigator.webdriver — dead giveaway
-Object.defineProperty(navigator, 'webdriver', { get: () => false });
-
-// 2. chrome.runtime — real Chrome always has this
-window.chrome = { runtime: {}, loadTimes: function() {}, csi: function() {} };
-
-// 3. plugins — headless Chrome reports empty array
-Object.defineProperty(navigator, 'plugins', {
-    get: () => {
-        const arr = [1, 2, 3, 4, 5];
-        arr.item = i => undefined;
-        arr.namedItem = n => undefined;
-        arr.refresh = () => {};
-        return arr;
-    }
-});
-
-// 4. languages
-Object.defineProperty(navigator, 'languages', {
-    get: () => ['vi-VN', 'vi', 'en-US', 'en']
-});
-
-// 5. permissions — headless Chrome often denies notifications
-const _origQuery = navigator.permissions.query.bind(navigator.permissions);
-navigator.permissions.query = (params) => (
-    params.name === 'notifications'
-        ? Promise.resolve({ state: 'prompt', onchange: null })
-        : _origQuery(params)
-);
-
-// 6. hardwareConcurrency — real machines have >1 cores
-Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 4 });
-
-// 7. deviceMemory
-Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
-
-// 8. platform — hide Linux from VPS
-Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
-"""
-
-# Firefox stealth script — does NOT set window.chrome (Firefox doesn't
-# have it; setting it would be a bot signal). Keeps the other critical
-# overrides that Firefox's engine supports.
-_STEALTH_SCRIPT_FIREFOX = """
-// 1. navigator.webdriver — dead giveaway
-Object.defineProperty(navigator, 'webdriver', { get: () => false });
-
-// 2. languages
-Object.defineProperty(navigator, 'languages', {
-    get: () => ['vi-VN', 'vi', 'en-US', 'en']
-});
-
-// 3. permissions — avoid "Notifications blocked" bot signal
-const _origQueryFF = navigator.permissions.query.bind(navigator.permissions);
-navigator.permissions.query = (params) => (
-    params.name === 'notifications'
-        ? Promise.resolve({ state: 'prompt', onchange: null })
-        : _origQueryFF(params)
-);
-
-// 4. hardwareConcurrency — real machines have >1 cores
-Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 4 });
-
-// 5. deviceMemory
-Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
-
-// 6. platform — hide Linux from VPS
-Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
-
-// 7. plugins — FirefoxPluginArray is native but we spoof length >0
-Object.defineProperty(navigator, 'plugins', {
-    get: () => {
-        const arr = [1, 2, 3, 4, 5];
-        arr.item = i => undefined;
-        arr.namedItem = n => undefined;
-        arr.refresh = () => {};
-        return arr;
-    }
-});
-"""
+# W2A: Ranh giới cứng — gỡ sạch script stealth / giả vân tay trình duyệt (không né phát hiện bot).
+_STEALTH_SCRIPT_CHROMIUM = ""
+_STEALTH_SCRIPT_FIREFOX = ""
 
 
 def _select_stealth_script() -> str:
-    """Return the stealth init script appropriate for the configured browser."""
-    return _STEALTH_SCRIPT_FIREFOX if settings.browser.lower() == "firefox" else _STEALTH_SCRIPT_CHROMIUM
+    """W2A: Luôn trả chuỗi rỗng — không tiêm script né bot vào trang."""
+    return ""
 
 
 # ── NV206: chọn runtime lái trình duyệt theo SỐ ĐO, không theo thói quen ──
@@ -493,12 +406,7 @@ class BrowserPool:
                     self._evict_task = asyncio.create_task(self._eviction_loop())
                 logger.info("playwright (chinh goc) started (engine=firefox)")
             return
-        if _CLOAK_AVAILABLE and browser != "firefox":
-            # CloakBrowser is Chromium-only — skip if Firefox is preferred
-            if self._evict_task is None:
-                self._evict_task = asyncio.create_task(self._eviction_loop())
-            logger.info("cloakbrowser ready (stealth mode, Cloudflare bypass enabled)")
-            return
+        # W2A: Đã gỡ bỏ nhánh cloakbrowser (không chạy stealth né bot).
         if self._playwright is None:
             from patchright.async_api import async_playwright
             self._playwright = await async_playwright().start()
@@ -753,7 +661,8 @@ class BrowserPool:
         # sau khi Firefox nhận proxy. Test: test_c2a_proxy_trinh_duyet.py.
         
         browser = settings.browser.lower()
-        if _CLOAK_AVAILABLE and browser != "firefox":
+        # W2A: Đã gỡ bỏ nhánh cloakbrowser (không chạy stealth).
+        if False and browser != "firefox":
             # CloakBrowser: source-level Chromium patches, passes Cloudflare Turnstile automatically.
             # No add_init_script needed — CloakBrowser has 49 source-level C++ patches.
             # backend='patchright' is NOT used because it breaks init scripts and isn't needed.
@@ -792,7 +701,7 @@ class BrowserPool:
                     "--disable-session-crashed-bubble",
                     "--disable-infobars",
                     "--no-default-browser-check",
-                    "--disable-blink-features=AutomationControlled",
+                    # W2A: Đã gỡ cờ --disable-blink-features=AutomationControlled.
                     # Tắt cảnh báo "mật khẩu bị lộ" (Password Leak Detection) + lời
                     # nhắc lưu/đổi mật khẩu — nó bật popup chặn luồng auto-login.
                     "--disable-features=TranslateUI,BlinkGenPropertyTrees,PasswordLeakDetection,PasswordLeakToggleMove,AutofillEnableAccountWalletStorage",
@@ -813,11 +722,7 @@ class BrowserPool:
                     launch_kwargs.pop("proxy", None)
                 context = await _cloak_launch(**launch_kwargs)
         elif browser == "firefox":
-            # W2A: NV206 — Firefox dùng playwright CHÍNH GỐC; patchright chỉ vá cho
-            # Chromium (CDP); driver của nó làm hỏng mọi thao tác trang trên
-            # Firefox (đo thật 21/10/2026: set_content/evaluate/click đều lỗi).
-            # Đã đo playwright chính gốc + Firefox: launch/goto/evaluate/click/
-            # đọc cookie đều đạt.
+            # W2A: NV206 — Firefox dùng playwright CHÍNH GỐC; không tiêm script stealth hay ẩn cờ tự động hoá.
             assert self._playwright_goc is not None
             context = await self._playwright_goc.firefox.launch_persistent_context(
                 user_data_dir=str(user_data_dir),
@@ -827,14 +732,10 @@ class BrowserPool:
                 timezone_id="Asia/Ho_Chi_Minh",
                 user_agent=_get_user_agent(),
                 env=env,
-                ignore_default_args=["--enable-automation"],
-                # Proxy đã cấu hình phải tới được nhánh này (xem ghi chú ở
-                # chỗ dựng `proxy_cfg` — thiếu nó là Firefox mở không proxy).
                 **({"proxy": proxy_cfg} if proxy_cfg else {}),
             )
-            await context.add_init_script(_select_stealth_script())
         else:
-            # Patchright Chromium with stealth patches
+            # W2A: Trình duyệt Chromium chuẩn, không tiêm script stealth hay cờ AutomationControlled.
             assert self._playwright is not None
             context = await self._playwright.chromium.launch_persistent_context(
                 user_data_dir=str(user_data_dir),
@@ -847,40 +748,18 @@ class BrowserPool:
                 env=env,
                 args=[
                     "--no-first-run",
-                    # GHIM kho mật khẩu, đừng để Chromium tự dò.
-                    #
-                    # Trên Linux, Chromium mã hoá cookie và mật khẩu bằng khoá
-                    # lấy từ Gnome Keyring / KWallet, và TỰ DÒ backend theo môi
-                    # trường desktop ở MỖI lần khởi động. Container này không có
-                    # keyring lẫn dbus (đo 29/08/2026: không `gnome-keyring-daemon`,
-                    # không `dbus-launch`, `DBUS_SESSION_BUS_ADDRESS` rỗng), nên
-                    # nó đang rơi về `basic` — khoá cố định, chạy được.
-                    #
-                    # Vấn đề nằm ở chữ "tự dò": ngày nào image nền có thêm dbus
-                    # hoặc Secret Service, backend đổi, và MỌI cookie đã mã hoá
-                    # theo khoá cũ thành không giải mã được. Hậu quả là mất sạch
-                    # phiên của tất cả tài khoản cùng một lúc, không một thông
-                    # báo lỗi nào — chỉ thấy đồng loạt đòi đăng nhập lại.
-                    #
-                    # Ghim `basic` để kết quả không phụ thuộc môi trường. Không
-                    # hạ thấp bảo mật gì thêm: hiện đã là `basic` rồi.
                     "--password-store=basic",
                     "--disable-session-crashed-bubble",
                     "--disable-infobars",
                     "--no-default-browser-check",
-                    "--disable-blink-features=AutomationControlled",
                     "--disable-dev-shm-usage",
                     "--disable-popup-blocking",
                     "--disk-cache-size=1048576",
                     "--media-cache-size=1048576",
                 ],
-                ignore_default_args=["--enable-automation"],
                 **_CHROME_LAUNCH_KWARGS,
-                # Proxy đã cấu hình phải tới được nhánh này (xem ghi chú ở
-                # chỗ dựng `proxy_cfg` — thiếu nó là Chromium mở không proxy).
                 **({"proxy": proxy_cfg} if proxy_cfg else {}),
             )
-            await context.add_init_script(_select_stealth_script())
 
         self._attach_close_handler(profile, context)
         chan_doan.gan_ngu_canh(context)  # Q-D: ghi điều hướng cho mọi nhà cung cấp tại MỘT chỗ

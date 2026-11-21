@@ -302,10 +302,17 @@ async def _run_inner(session: GeminiWebLoginSession, password: str) -> None:
         session.message = "Mở gemini.google.com..."
         await page.goto(_GEMINI_HOME, wait_until="domcontentloaded", timeout=30_000)
         await asyncio.sleep(3.0)
-        # Cloudflare "xác minh bảo mật" → chờ/click qua trước khi thao tác.
+        # W2A: Ranh giới cứng — chỉ phát hiện thụ động Cloudflare/Turnstile;
+        # gặp thử thách thì dừng ngay need_captcha (can_nguoi), không tự bấm.
         try:
-            from .solvers.turnstile import pass_challenge
-            await pass_challenge(page, timeout=45.0, log_prefix="gemini_login: ")
+            from .solvers.turnstile import is_challenge_showing
+            if await is_challenge_showing(page):
+                session.state = "need_captcha"
+                session.message = (
+                    "Gặp thử thách xác minh bảo mật — hãy mở noVNC để thao tác trực tiếp."
+                )
+                session.completed_at = time.time()
+                return
         except Exception:
             pass
 

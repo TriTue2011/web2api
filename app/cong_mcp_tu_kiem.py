@@ -333,7 +333,7 @@ def ca_khoi_phuc_ngung_sau_hai_hong_tang_b() -> tuple[bool, str]:
     tk = TaiKhoanCanKhoiPhuc(khoa="tk-hong-b", email="hb@example.com")
 
     asyncio.run(khoi_phuc(m, tk, trinh_duyet=object()))
-    asyncio.run(khoi_phuc(m, tk, trinh_duyet=object()))
+    asyncio.run(khoi_phuc(m, tk, trinh_duyet=object(), cho_phep_tiep_tuc=True))
     if goi_b_dem != 2:
         return False, f"Tầng b được gọi {goi_b_dem} lần sau 2 lượt (kỳ vọng 2)"
 
@@ -341,7 +341,7 @@ def ca_khoi_phuc_ngung_sau_hai_hong_tang_b() -> tuple[bool, str]:
     if not tt.get("ngung_tu_dang_nhap"):
         return False, f"Chưa đánh dấu ngung_tu_dang_nhap sau 2 lần hỏng: {tt}"
 
-    asyncio.run(khoi_phuc(m, tk, trinh_duyet=object()))
+    asyncio.run(khoi_phuc(m, tk, trinh_duyet=object(), cho_phep_tiep_tuc=True))
     if goi_b_dem != 2:
         return False, "Tầng b vẫn bị gọi sau khi đã ngừng tự đăng nhập"
 

@@ -18,11 +18,31 @@ _TEN_BIEN_MOI_TRUONG = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 _DOAN_LIEN_MACH = re.compile(r"[A-Za-z0-9_\-]{20,}")
 _HEX_32 = re.compile(r"^[0-9a-fA-F]{32,}\Z")
 
-# Mẫu (d): bot URL / bot token, Bearer, Authorization, api_key=/apiKey=, token=, key=
+# Mẫu (d): bot URL / bot token, Bearer, Authorization, api_key=/apiKey=, token=, key=,
+# cặp trường bí mật đăng nhập (kể cả mật khẩu ngắn), Base32 TOTP, OTP 6 số, email.
 _MAU_BOT = re.compile(r"((?:/|\b)bot\d+:)([A-Za-z0-9_\-]+)")
 _MAU_AUTH = re.compile(r"(?i)\b(authorization\s*:\s*(?:bearer\s+)?)([A-Za-z0-9_\-./+=]+)")
 _MAU_BEARER = re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9_\-./+=]+)")
 _MAU_KEY = re.compile(r"(?i)\b((?:api_?key|token|key)\s*[:=]\s*['\"]?)([A-Za-z0-9_\-./+=]+)(['\"]?)")
+_MAU_BI_MAT_TRUONG = re.compile(
+    r"(?i)\b((?:password|passwd|mat_?khau|totp_?secret|secret|cookie|session_?key|passcode|otp|totp|pin)"
+    r"['\"]?\s*[:=]\s*['\"]?)([^\s'\",;}\]]+)(['\"]?)"
+)
+_MAU_OTP_6 = re.compile(r"(?i)\b((?:otp|totp|2fa|mfa|ma_xac_minh|passcode|verification_?code|code)\b[^\n\r]{0,16}?)(\b\d{6}\b)")
+_MAU_BASE32_TOTP = re.compile(r"(?<![A-Za-z0-9_])[A-Z2-7]{16,64}(?![A-Za-z0-9_])")
+_MAU_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
+
+
+def _la_base32_totp(s: str) -> bool:
+    """Chuỗi Base32 TOTP 16..64 ký tự: chỉ gồm A-Z và 2-7, có cả chữ lẫn số 2-7."""
+    return (16 <= len(s) <= 64
+            and any("A" <= c <= "Z" for c in s)
+            and any("2" <= c <= "7" for c in s))
+
+
+def _che_email_match(m: re.Match[str]) -> str:
+    mien = m.group(1)
+    return f"…***@{mien}" if mien else "…"
 
 
 def _la_khoa_ngau_nhien(s: str) -> bool:
@@ -62,11 +82,19 @@ def che_log(van_ban: str) -> str:
     if khoa:
         van_ban = van_ban.replace(khoa, kho.che(khoa))
 
-    # (d) cấu trúc bot URL, Bearer, Authorization, api_key=/apiKey=, token=, key=
+    # (d) cấu trúc bot URL, Bearer, Authorization, api_key=/apiKey=, token=, key=,
+    # trường mật khẩu/TOTP/cookie/OTP (kể cả mật khẩu ngắn), Base32 TOTP, email.
     van_ban = _MAU_BOT.sub(lambda m: m.group(1) + kho.che(m.group(2)), van_ban)
     van_ban = _MAU_AUTH.sub(lambda m: m.group(1) + kho.che(m.group(2)), van_ban)
     van_ban = _MAU_BEARER.sub(lambda m: m.group(1) + kho.che(m.group(2)), van_ban)
     van_ban = _MAU_KEY.sub(lambda m: m.group(1) + kho.che(m.group(2)) + m.group(3), van_ban)
+    van_ban = _MAU_BI_MAT_TRUONG.sub(lambda m: m.group(1) + "…" + m.group(3), van_ban)
+    van_ban = _MAU_OTP_6.sub(lambda m: m.group(1) + "……", van_ban)
+    if "@" in van_ban:
+        van_ban = _MAU_EMAIL.sub(_che_email_match, van_ban)
+    van_ban = _MAU_BASE32_TOTP.sub(
+        lambda m: "…" if _la_base32_totp(m.group()) else m.group(), van_ban
+    )
 
     # (a) & (b) các đoạn liền mạch dạng token ngẫu nhiên hoặc hex
     return _DOAN_LIEN_MACH.sub(

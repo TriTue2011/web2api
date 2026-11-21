@@ -146,10 +146,10 @@ def doc_bi_mat(ten: str) -> dict:
     return du_lieu if isinstance(du_lieu, dict) else {}
 
 
-def ghi_bi_mat(ten: str, du_lieu: dict) -> None:
+def ghi_bi_mat(ten: str, du_lieu: dict, *, yeu_cau_ma_hoa: bool = False) -> None:
     from app import ham_khoa
     p = _duong_bi_mat(ten)
-    ham_khoa.ghi_bi_mat_tep(p, du_lieu, 0o600)
+    ham_khoa.ghi_bi_mat_tep(p, du_lieu, 0o600, yeu_cau_ma_hoa=yeu_cau_ma_hoa)
 
 
 luu_bi_mat = ghi_bi_mat

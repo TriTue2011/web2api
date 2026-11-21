@@ -343,7 +343,13 @@ class Module:
         ds, giu = [], []
         co_dat = False
         for c, (ok, loi, bi_tu_choi) in zip(cookies, kqs):
-            muc = {"khoa": _che(c), "ok": ok, "loi": str(loi) if loi else None}
+            if loi is None:
+                loi_sach = None
+            elif isinstance(loi, str):
+                loi_sach = loi
+            else:
+                loi_sach = f"Lỗi kết nối/dịch vụ ({type(loi).__name__})"
+            muc = {"khoa": _che(c), "ok": ok, "loi": loi_sach}
             ds.append(muc)
             if ok:
                 co_dat = True

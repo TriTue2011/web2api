@@ -324,7 +324,9 @@ class Gateway:
         except json.JSONDecodeError:
             raise GatewayError(-1, f"{method}: non-JSON response") from None
         if isinstance(d, dict) and d.get("ok") is False:
-            raise GatewayError(-1, f"api error: {d.get('error')}")
+            ma_loi_api = d.get("code") or d.get("error_code")
+            nhan = str(ma_loi_api)[:48] if isinstance(ma_loi_api, (str, int)) else "rejected"
+            raise GatewayError(-1, f"{method}: api error ({nhan})")
         return d.get("result", d) if isinstance(d, dict) else d
 
     def close(self):

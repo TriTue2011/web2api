@@ -146,6 +146,8 @@ class GrokWebClient:
                  transport: httpx.AsyncBaseTransport | None = None,
                  timeout: float = 30.0):
         jar = _jar_tu(cookies)
+        if transport is None:
+            transport = TransportGhimIp(_dia_chi_bi_chan)
         self._client = httpx.AsyncClient(
             base_url=(base_url or "https://grok.com").rstrip("/"),
             cookies=jar,

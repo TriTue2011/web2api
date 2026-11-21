@@ -148,12 +148,22 @@ class BiMatTotp(BiMatTam):
     __slots__ = ()
 
     def lay(self, moc_thoi_gian: int | float | None = None) -> str:
-        """Tính và trả mã TOTP 6 số tại thời điểm gọi (hoặc moc_thoi_gian giả định)."""
+        """Tính và trả mã TOTP 6 số tại thời điểm gọi bằng bộ đệm bytearray ngắn hạn."""
         if self.da_xoa():
             return ""
         from app.xac_thuc_2fa import sinh_totp
-        raw = bytes(self._buf).decode("ascii")
-        return sinh_totp(raw, moc_thoi_gian=moc_thoi_gian)
+        tam = bytearray(self._buf)
+        try:
+            return sinh_totp(tam.decode("ascii"), moc_thoi_gian=moc_thoi_gian)
+        finally:
+            for i in range(len(tam)):
+                tam[i] = 0
+
+    def lay_secret_tam(self) -> BiMatTam:
+        """Tạo bản sao BiMatTam (bytearray ghi đè được) chứa secret Base32 cho mục đích ngắn hạn."""
+        ban_sao = BiMatTam("")
+        ban_sao._buf = bytearray(self._buf)
+        return ban_sao
 
     def lay_va_xoa(self, moc_thoi_gian: int | float | None = None) -> str:
         """Tính mã TOTP thời điểm này rồi ghi đè bộ đệm bằng 0 ngay lập tức."""

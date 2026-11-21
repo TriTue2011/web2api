@@ -253,17 +253,19 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
         except Exception:
             pass
 
-        # Cloudflare có thể chặn bằng trang "Thực hiện xác minh bảo mật" — lúc đó
-        # nút Google CHƯA tồn tại. Chờ (và thử click) qua trước khi đi tìm nút,
-        # thay vì báo "không tìm thấy nút" rồi bỏ cuộc.
+        # W2A: Ranh giới cứng — chỉ kiểm tra thụ động Cloudflare/Turnstile;
+        # nếu đang chặn thì dừng ngay ở need_captcha (can_nguoi), không tự bấm.
         try:
-            from .solvers.turnstile import pass_challenge
-            session.message = "Đang qua xác minh Cloudflare..."
-            if not await pass_challenge(page, timeout=45.0, log_prefix="claude_login: "):
-                session.message = ("Cloudflare đang chặn — vào VNC tích 'Xác minh bạn là "
-                                   "con người' giúp em, phiên vẫn đang mở.")
+            from .solvers.turnstile import is_challenge_showing
+            if await is_challenge_showing(page):
+                session.state = "need_captcha"
+                session.message = (
+                    "Cloudflare đang chặn — hãy mở noVNC để xác minh trực tiếp rồi thử lại."
+                )
+                session.completed_at = time.time()
+                return
         except Exception as exc:
-            logger.debug("claude_login: bỏ qua bước Cloudflare: %s", exc)
+            logger.debug("claude_login: bỏ qua bước kiểm Cloudflare: %s", type(exc).__name__)
 
         session.message = "Click 'Continue with Google'..."
         # claude.ai opens Google OAuth in a POPUP window — capture any new page
