@@ -279,40 +279,7 @@ async def _set_dropdown(page, label_text: str, log_what: str) -> bool:
     return False
 
 
-async def _humanize(page, moves: int = 7) -> None:
-    """Emit human-like mouse movement + scroll + dwell so reCAPTCHA Enterprise
-    v3 sees genuine interaction signals before grecaptcha.execute().
-
-    Synthetic/no cursor movement (overly fast, perfectly straight, or absent)
-    is a known score-lowering signal; real curved movement at human pace with
-    pauses and a little scrolling raises the score. Best-effort, never raises.
-    """
-    import random as _r
-    try:
-        w, h = 1366, 768
-        try:
-            vp = page.viewport_size or {}
-            w, h = vp.get("width", w), vp.get("height", h)
-        except Exception:
-            pass
-        x, y = _r.randint(60, w - 60), _r.randint(90, h - 90)
-        for _ in range(moves):
-            nx = max(5, min(w - 5, x + _r.randint(-260, 260)))
-            ny = max(5, min(h - 5, y + _r.randint(-190, 190)))
-            # steps>1 makes Playwright interpolate → smooth, curved-ish path
-            await page.mouse.move(nx, ny, steps=_r.randint(10, 28))
-            x, y = nx, ny
-            await asyncio.sleep(_r.uniform(0.15, 0.55))
-            if _r.random() < 0.45:
-                try:
-                    await page.mouse.wheel(0, _r.randint(-280, 420))
-                except Exception:
-                    pass
-                await asyncio.sleep(_r.uniform(0.2, 0.5))
-        # final "reading" dwell — reCAPTCHA scores time-on-page positively
-        await asyncio.sleep(_r.uniform(1.8, 3.2))
-    except Exception as _exc:
-        logger.warning("flow_humanize_failed: %s", _exc)
+# W2A: Ranh giới cứng — đã gỡ giả lập thao tác né chấm điểm reCAPTCHA.
 
 
 # Dấu hiệu Playwright báo trang/ngữ cảnh/trình duyệt đã đóng. Gặp cái này thì
@@ -364,36 +331,7 @@ async def generate_image(
     api_url = f"{API_HOST}/v1/projects/{project_id}/flowMedia:batchGenerateImages"
 
     async with pool.page(profile=profile, headless=headless) as page:
-        # TRICK 1: Tẩy sạch cookie & storage đánh dấu Bot của reCAPTCHA (Surgical remove để giữ login)
-        try:
-            await page.goto("https://labs.google/fx", wait_until="domcontentloaded", timeout=15000)
-            await page.evaluate("""() => {
-                const keys = [];
-                for (let i = 0; i < window.localStorage.length; i++) {
-                    const k = window.localStorage.key(i);
-                    if (k && (k.includes('recaptcha') || k.includes('grecaptcha') || k.startsWith('rc::'))) keys.push(k);
-                }
-                keys.forEach(k => window.localStorage.removeItem(k));
-                
-                const sk = [];
-                for (let i = 0; i < window.sessionStorage.length; i++) {
-                    const k = window.sessionStorage.key(i);
-                    if (k && (k.includes('recaptcha') || k.includes('grecaptcha') || k.startsWith('rc::'))) sk.push(k);
-                }
-                sk.forEach(k => window.sessionStorage.removeItem(k));
-                
-                document.cookie.split(';').forEach(c => {
-                    let name = c.split('=')[0].trim();
-                    if(name.includes('grecaptcha') || name.startsWith('_ga') || name.includes('recaptcha')) {
-                        document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
-                        document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=.google.com';
-                        document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=.labs.google';
-                    }
-                });
-            }""")
-            logger.info("flow_stealth: surgically cleared reCAPTCHA cache")
-        except Exception as exc:
-            logger.debug("flow_stealth_clear_failed: %s", exc)
+        # W2A: Ranh giới cứng — đã gỡ đoạn tẩy cookie/storage reCAPTCHA né phát hiện bot.
 
         await _prime_flow_session(page, profile)
         await page.goto(flow_url, wait_until="domcontentloaded", timeout=30_000)
@@ -545,7 +483,7 @@ async def generate_image(
 
         # 2) Set model / aspect / count via Flow's UI pill buttons BEFORE
         # clicking submit. This replaces the old request-interception path
-        # because page.route() hangs in CloakBrowser (CDP Fetch.enable
+        # W2A: because page.route() can hang on CDP Fetch.enable
         # never returns). DOM-driven settings are less robust against Flow
         # UI reskins, but they avoid the CDP hang entirely.
         api_patterns = ["flowMedia:batchGenerateImages", "flowCreationAgent:streamChat"]
@@ -876,8 +814,6 @@ async def generate_image(
         _attempt = 0
         images = []
         logger.info("flow_waiting_for_post budget_s=%d", _budget)
-        # Heavy humanize once — the biggest controllable score signal.
-        await _humanize(page, moves=8)
         while time.time() < _deadline:
             remaining = _deadline - time.time()
             if remaining < _GEN_RESERVE:
@@ -887,13 +823,12 @@ async def generate_image(
             if _attempt > 1:
                 # A bare re-click after a reject fires NO new POST (Slate
                 # cleared / submit re-disabled). Re-navigate + re-enter the
-                # prompt to arm a genuinely fresh submit, then a light humanize.
+                # prompt to arm a genuinely fresh submit.
                 if not await _reprep():
                     last_err = "re-prep failed (prompt not accepted / nav failed)"
                     logger.warning("flow_reprep failed attempt=%d", _attempt)
                     await asyncio.sleep(1.0)
                     continue
-                await _humanize(page, moves=4)
             await _refresh_recaptcha()
             try:
                 logger.info("flow_submit attempt=%d budget_left=%.0fs", _attempt, _deadline - time.time())
@@ -2405,9 +2340,6 @@ async def flow_generate_video(
         if image_b64 or last_frame_b64:
             await _gan_khung_hinh(page, image_b64, last_frame_b64, _mo_bang_cai_dat)
 
-        # ── Humanize ──────────────────────────────────────────────────────
-        await _humanize(page, moves=8)
-
         # ── Nhập prompt ───────────────────────────────────────────────────
         async def _type_prompt():
             try:
@@ -2456,8 +2388,6 @@ async def flow_generate_video(
         while time.time() < _deadline:
             _attempt += 1
             logger.info("flow_video_submit attempt=%d", _attempt)
-
-            await _humanize(page, moves=3)
 
             clicked = await page.evaluate("""() => {
                 const btns = Array.from(document.querySelectorAll('button'));

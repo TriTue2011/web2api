@@ -42,10 +42,9 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
-# W2A: Nhóm tính năng cho công tắc CAPTCHA_SOLVER_TINH_NANG_BAT (mặc định chỉ bật dang_nhap; lo_bi_mat tắt).
+# W2A: Nhóm tính năng cho công tắc CAPTCHA_SOLVER_TINH_NANG_BAT (mặc định chỉ bật dang_nhap; lo_bi_mat tắt; đã gỡ giai_captcha).
 NHOM_TINH_NANG_HOP_LE = frozenset({
     "dang_nhap",
-    "giai_captcha",
     "lo_bi_mat",
     "luong_anh",
     "facebook",

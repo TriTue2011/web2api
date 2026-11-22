@@ -1,6 +1,6 @@
-# Dịch vụ Đăng nhập & Giải Captcha (may-dang-nhap) cho web2api
+# Dịch vụ Đăng nhập (may-dang-nhap) cho web2api
 
-Dịch vụ độc lập chạy trong container Docker riêng biệt, cung cấp API tự động hoá các bước đăng nhập hợp lệ của chính chủ tài khoản (Google, OpenAI, Claude, Gemini, Grok, Codex...) và giải Captcha (Cloudflare Turnstile, reCAPTCHA audio...) được port từ thành phần `captcha-solver` của kho `chatgpt2api`.
+Dịch vụ độc lập chạy trong container Docker riêng biệt, cung cấp API tự động hoá các bước đăng nhập hợp lệ của chính chủ tài khoản (Google, OpenAI, Claude, Gemini, Grok, Codex...) được port từ thành phần `captcha-solver` của kho `chatgpt2api`; gặp CAPTCHA/thử thách thì dừng ở trạng thái cần người (`need_captcha` / `can_nguoi`) và hướng dẫn mở noVNC, không giải CAPTCHA.
 
 Lõi `web2api` giao tiếp với dịch vụ này qua giao thức HTTP nội bộ.
 
@@ -8,7 +8,7 @@ Lõi `web2api` giao tiếp với dịch vụ này qua giao thức HTTP nội b�
 
 ## 1. Mục đích và Vị trí trong kiến trúc
 
-- **Mục đích**: Tách biệt hoàn toàn các tác vụ nặng và tiềm ẩn rủi ro (chạy Chromium/Patchright/Playwright, điều khiển màn hình ảo Xvfb, xử lý nhận dạng giọng nói giải captcha âm thanh) ra khỏi container chính của `web2api`.
+- **Mục đích**: Tách biệt hoàn toàn các tác vụ nặng và tiềm ẩn rủi ro (chạy Chromium/Patchright/Playwright, điều khiển màn hình ảo Xvfb) ra khỏi container chính của `web2api`.
 - **Ranh giới an toàn**: Dịch vụ chạy trong container riêng, không phân quyền root (chạy dưới user `appuser` uid 1000:1000), tệp mã nguồn thuộc sở hữu `root` chỉ-đọc (`/app` 0755), container chạy ở chế độ chỉ đọc (`read_only: true`), không mở cổng công khai ra ngoài Internet.
 - **Cổng mạng**:
   - `8010`: Cổng FastAPI HTTP API nội bộ (chỉ phục vụ các container cùng mạng Docker riêng hoặc bind `127.0.0.1`).
@@ -22,11 +22,10 @@ Lõi `web2api` giao tiếp với dịch vụ này qua giao thức HTTP nội b�
 
 Ảnh Docker dựng từ `python:3.13-slim` (Python 3.13) hỗ trợ các build-args:
 - `BIEN_THE`:
-  - `firefox` (mặc định): Chỉ hỗ trợ Firefox (`patchright install --with-deps firefox`), bỏ qua gói Chromium Debian và CloakBrowser (do giấy phép nhị phân CloakBrowser chưa kiểm tra, tuân thủ Luật cứng 4 — nghi ngờ thì dừng). Cần gói `cryptography` để chạy két khoá mật khẩu.
-  - `ca-hai`: Hỗ trợ cả hai trình duyệt: Chromium (gói `chromium` của Debian + CloakBrowser) và Firefox (`patchright install --with-deps firefox`). Chỉ sử dụng khi người dùng chủ động bật.
-  - `chromium`: Chỉ hỗ trợ Chromium (gói `chromium` của Debian + CloakBrowser), bỏ qua bước cài đặt Firefox.
+  - `firefox` (mặc định): Chỉ hỗ trợ Firefox (`playwright install --with-deps firefox`), bỏ qua gói Chromium Debian. Cần gói `cryptography` để chạy két khoá mật khẩu.
+  - `ca-hai`: Hỗ trợ cả hai trình duyệt: Chromium (gói `chromium` của Debian) và Firefox (`playwright install --with-deps firefox`). Chỉ sử dụng khi người dùng chủ động bật.
+  - `chromium`: Chỉ hỗ trợ Chromium (gói `chromium` của Debian), bỏ qua bước cài đặt Firefox.
 - `CAI_PHONG_CJK`: `1` (mặc định) hoặc `0` (bật/tắt gói phông `fonts-noto-cjk`).
-- `CAI_GIAI_CAPTCHA`: `0` (mặc định) hoặc `1` (cài đặt thêm các gói Python giải captcha âm thanh: `playwright-recaptcha`, `speech_recognition`, `pydub`).
 
 ### 2.2. Khởi chạy bằng Docker Compose (Khuyến nghị)
 
@@ -47,7 +46,6 @@ Tệp `docker-compose.yml` đã được cấu hình chuẩn:
   - `/home/appuser:size=256m,mode=0700,uid=1000,gid=1000` (đảm bảo Chromium/Firefox ghi cache cấu hình mà không báo lỗi quyền).
 - Đường dẫn trình duyệt cố định ngoài `/root`:
   - `PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright` (thuộc root, 0755, người dùng không root đọc trực tiếp nhị phân đã cài sẵn lúc dựng).
-  - `CLOAKBROWSER_CACHE_DIR=/opt/cloakbrowser` (thuộc `appuser:appuser` 1000:1000).
 - Giới hạn an ninh nghiêm ngặt: `cap_drop: [ALL]`, `no-new-privileges: true`, `pids_limit: 2048`, `mem_limit: 2g`, `shm_size: 1gb`.
 - Không công bố cổng trực tiếp ra ngoài (`expose: ["8010"]`). noVNC (6080) không publish ra máy chủ/Internet; websockify nghe 0.0.0.0:6080 chỉ để các container cùng mạng Docker nội bộ tới được (xem supervisord-novnc.conf).
 
@@ -58,13 +56,12 @@ Tệp `docker-compose.yml` đã được cấu hình chuẩn:
 #    NV206 đã sửa tận gốc lỗi "firefox không thao tác được trên trang": patchright chỉ vá
 #    cho Chromium (CDP) nên driver của nó hỏng mọi thao tác trang trên Firefox (đo
 #    21/10/2026: set_content/evaluate/click đều lỗi); playwright chính gốc + Firefox đã đo:
-#    goto/evaluate/click/đọc cookie đều đạt. Biến thể chromium tải thêm CloakBrowser
-#    (nhị phân đóng, giấy phép CHƯA kiểm; xem Dockerfile).
+#    goto/evaluate/click/đọc cookie đều đạt.
 #    entrypoint tự đặt CAPTCHA_SOLVER_BROWSER theo BIEN_THE đã dựng (firefox/chromium);
 #    có thể ghi đè bằng biến môi trường. Cấu hình trình duyệt không dùng được → dịch vụ
 #    TỪ CHỐI khởi động với lỗi tiếng Việt rõ ràng (fail-fast NV206).
 docker build -t web2api-may-dang-nhap:latest .
-# Muốn biến thể chromium (apt chromium + cloakbrowser):
+# Muốn biến thể chromium (apt chromium):
 # docker build -t web2api-may-dang-nhap:latest --build-arg BIEN_THE=chromium .
 
 # 2. Chạy container với quyền hạn tối thiểu và mạng riêng
@@ -171,7 +168,6 @@ Khi một endpoint thuộc nhóm tính năng chưa bật được gọi, dịch 
 Các nhóm tính năng hợp lệ:
 - `dang_nhap` (BẬT mặc định): Tự động hoá đăng nhập các nhà cung cấp, quản lý profile và lưu trữ danh sách tài khoản cơ bản.
 - `lo_bi_mat` (TẮT mặc định): Các tuyến đường tiết lộ hoặc tiếp nhận bí mật ra/vào API (`GET /v1/accounts/saved/{email}/reveal`, `GET /v1/accounts/saved/{email}/totp`, `PUT /v1/accounts/saved/{email}/totp`). Luồng tự động đăng nhập lại chạy nội bộ nên không cần mở nhóm này.
-- `giai_captcha` (TẮT mặc định): Các API giải Cloudflare Turnstile, reCAPTCHA v2/v3 và cổng tự giải reCAPTCHA bằng âm thanh trong luồng đăng nhập.
 - `luong_anh` (TẮT mặc định): Luồng tạo ảnh/video Google Flow.
 - `facebook` (TẮT mặc định): Tác vụ đăng bài nhóm Facebook.
 - `tu_dang_ky` (TẮT mặc định): Luồng tự động đăng ký tài khoản (Codex, multi-onboard).
@@ -188,7 +184,7 @@ Mã nguồn trong thư mục `src/` được chép nguyên văn từ:
 - **Commit**: `d879b034fa21`
 - **Đường dẫn gốc**: `captcha-solver/src/`
 
-**Mục đích**: Tự động hoá các bước đăng nhập hợp lệ của chính chủ tài khoản và giải các thử thách trình duyệt thực tế.
+**Mục đích**: Tự động hoá các bước đăng nhập hợp lệ của chính chủ tài khoản và dừng ở trạng thái cần người + noVNC khi gặp thử thách.
 
 ---
 
@@ -200,31 +196,29 @@ Mã nguồn được kế thừa nguyên văn từ thành phần `captcha-solver
 |:---:|---|:---:|:---:|---|
 | 1 | `captcha-solver/src/__init__.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
 | 2 | `captcha-solver/src/accounts_db.py` | `d879b03` | Chỉnh `# W2A:` | `chmod 0600` rõ ràng cho `accounts.db` khi tạo/mở kết nối `_conn()` |
-| 3 | `captcha-solver/src/auto_login.py` | `d879b03` | Chỉnh `# W2A:` | Thêm cổng kiểm tra nhóm tính năng `giai_captcha` trước khi gọi giải captcha âm thanh |
-| 4 | `captcha-solver/src/browser_pool.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 5 | `captcha-solver/src/chatgpt_login.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 6 | `captcha-solver/src/claude_web_login.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 7 | `captcha-solver/src/codex_google_onboard.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 8 | `captcha-solver/src/gemini_web_login.py` | `d879b03` | Chỉnh `# W2A:` | Bỏ ký tự BOM `\ufeff` ở đầu tệp tránh SyntaxError trên Python 3.13 |
+| 3 | `captcha-solver/src/auto_login.py` | `d879b03` | Chỉnh `# W2A:` | Bỏ hẳn gọi tự bấm/giải reCAPTCHA; gặp thử thách dừng `need_captcha` để người thao tác trên noVNC |
+| 4 | `captcha-solver/src/browser_pool.py` | `d879b03` | Chỉnh `# W2A:` | Firefox dùng playwright chính gốc (NV206); gỡ toàn bộ nhánh trình duyệt né bot và script giả vân tay |
+| 5 | `captcha-solver/src/chatgpt_login.py` | `d879b03` | Chỉnh `# W2A:` | Chỉ kiểm tra thụ động thử thách để dừng `can_nguoi` + noVNC |
+| 6 | `captcha-solver/src/claude_web_login.py` | `d879b03` | Chỉnh `# W2A:` | Chỉ kiểm tra thụ động thử thách để dừng `can_nguoi` + noVNC |
+| 7 | `captcha-solver/src/codex_google_onboard.py` | `d879b03` | Chỉnh `# W2A:` | Chỉ kiểm tra thụ động thử thách để dừng `can_nguoi` + noVNC |
+| 8 | `captcha-solver/src/gemini_web_login.py` | `d879b03` | Chỉnh `# W2A:` | Bỏ ký tự BOM `\ufeff` ở đầu tệp tránh SyntaxError trên Python 3.13; chỉ kiểm tra thụ động thử thách |
 | 9 | `captcha-solver/src/github_codex_onboard.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
 | 10 | `captcha-solver/src/grok_web_login.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 11 | `captcha-solver/src/main.py` | `d879b03` | Chỉnh `# W2A:` | Xác thực Bearer `hmac.compare_digest`; kiểm tra fail-fast; kiểm soát nhóm tính năng `can_tinh_nang`; `GET /health` khai danh tính `may-dang-nhap` và cảnh báo thiếu khoá; dùng `_PROFILE_SLUG` + `resolve()` trong `api_delete_profile` |
+| 11 | `captcha-solver/src/main.py` | `d879b03` | Chỉnh `# W2A:` | Xác thực Bearer `hmac.compare_digest`; kiểm tra fail-fast; kiểm soát nhóm tính năng `can_tinh_nang`; `GET /health` khai danh tính `may-dang-nhap` và cảnh báo thiếu khoá; dùng `_PROFILE_SLUG` + `resolve()` trong `api_delete_profile`; gỡ các route giải CAPTCHA |
 | 12 | `captcha-solver/src/openai_native_login.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 13 | `captcha-solver/src/settings.py` | `d879b03` | Chỉnh `# W2A:` | Bỏ khoá mặc định `change-me`; tách `key_dir` ra `/khoa`; thêm công tắc `tinh_nang_bat` và `bat_novnc` |
+| 13 | `captcha-solver/src/settings.py` | `d879b03` | Chỉnh `# W2A:` | Bỏ khoá mặc định `change-me`; tách `key_dir` ra `/khoa`; thêm công tắc `tinh_nang_bat` và `bat_novnc`; gỡ nhóm `giai_captcha` cũ |
 | 14 | `captcha-solver/src/solvers/__init__.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
 | 15 | `captcha-solver/src/solvers/browser_run.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 16 | `captcha-solver/src/solvers/chatgpt_web.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
+| 16 | `captcha-solver/src/solvers/chatgpt_web.py` | `d879b03` | Chỉnh `# W2A:` | Cập nhật chú thích bỏ tham chiếu trình duyệt né bot |
 | 17 | `captcha-solver/src/solvers/facebook_group.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 18 | `captcha-solver/src/solvers/flow_google.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
+| 18 | `captcha-solver/src/solvers/flow_google.py` | `d879b03` | Chỉnh `# W2A:` | Gỡ `_humanize` và đoạn tẩy cookie/storage reCAPTCHA né phát hiện bot |
 | 19 | `captcha-solver/src/solvers/flow_rest.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
 | 20 | `captcha-solver/src/solvers/flow_rpc.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
 | 21 | `captcha-solver/src/solvers/gemini_web.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
 | 22 | `captcha-solver/src/solvers/model_tracker.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 23 | `captcha-solver/src/solvers/recaptcha.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 24 | `captcha-solver/src/solvers/turnstile.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 25 | `captcha-solver/src/solvers/twocaptcha.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 26 | `captcha-solver/src/vault.py` | `d879b03` | Chỉnh `# W2A:` | Khoá chính lưu tại `key_dir` `/khoa`; fail-fast khi tệp rỗng/hỏng; kiểm tra có sẵn bản ghi `v1:` thì KHÔNG sinh khoá mới và ném `VaultChuaSanSang`; tạo khoá lần đầu bằng `O_EXCL`/`os.link` |
-| 27 | `captcha-solver/src/workspaces.py` | `d879b03` | Chỉnh `# W2A:` | Gắn dependency kiểm tra tính năng `can_tinh_nang` bảo vệ các tuyến `/v1/workspaces` |
+| 23 | `captcha-solver/src/solvers/turnstile.py` | `d879b03` | Chỉnh `# W2A:` | Chỉ giữ nhận diện thụ động `is_challenge_showing`; gỡ tự bấm ô và gọi dịch vụ giải bên thứ ba |
+| 24 | `captcha-solver/src/vault.py` | `d879b03` | Chỉnh `# W2A:` | Khoá chính lưu tại `key_dir` `/khoa`; fail-fast khi tệp rỗng/hỏng; kiểm tra có sẵn bản ghi `v1:` thì KHÔNG sinh khoá mới và ném `VaultChuaSanSang`; tạo khoá lần đầu bằng `O_EXCL`/`os.link` |
+| 25 | `captcha-solver/src/workspaces.py` | `d879b03` | Chỉnh `# W2A:` | Gắn dependency kiểm tra tính năng `can_tinh_nang` bảo vệ các tuyến `/v1/workspaces`; vô hiệu hoá tự bấm ô CAPTCHA; chặn SSRF/`file://` |
 
 ---
 
@@ -250,12 +244,12 @@ Tất cả các điểm điều chỉnh tối thiểu nhằm thích ứng với 
    - Tắt middleware CORS mở rộng toàn bộ (`allow_origins=["*"]`).
    - Endpoint `GET /health` là ngoại lệ mở duy nhất có chú thích lý do rõ ràng; khai danh tính dịch vụ `may-dang-nhap` và báo trạng thái degraded/503 khi két thiếu khoá; chỉ trả URL `novnc` khi bật qua biến `CAPTCHA_SOLVER_BAT_NOVNC=1`.
    - Tuyến đường `DELETE /v1/profiles/{profile}` kiểm tra an toàn bằng `_PROFILE_SLUG` và `resolve()` kiểm tra relative_to để chống path traversal.
-   - Tích hợp bộ kiểm soát công tắc tính năng `can_tinh_nang(...)` và `LoiTinhNangTat` trả lỗi 403 chuẩn hoá; xếp các tuyến đường `/reveal` và `/totp` vào nhóm `lo_bi_mat` (tắt mặc định).
+   - Tích hợp bộ kiểm soát công tắc tính năng `can_tinh_nang(...)` và `LoiTinhNangTat` trả lỗi 403 chuẩn hoá; xếp các tuyến đường `/reveal` và `/totp` vào nhóm `lo_bi_mat` (tắt mặc định); gỡ hoàn toàn các route giải CAPTCHA.
    - Vô hiệu hoá mặc định việc tự động đẩy token ra ngoài.
 4. **`src/accounts_db.py`**:
    - Đảm bảo quyền `0600` rõ ràng cho `accounts.db` khi tạo mới hoặc mở kết nối `_conn()`.
 5. **`src/auto_login.py`**:
-   - Thêm cổng kiểm tra nhóm tính năng `giai_captcha` trước khi gọi giải captcha âm thanh `solve_recaptcha_v2_tren_trang`.
+   - Bỏ hẳn gọi tự bấm/giải reCAPTCHA; gặp reCAPTCHA dừng ở `need_captcha` để người dùng xử lý trực tiếp trên noVNC.
 6. **`src/workspaces.py`**:
    - Truyền dependency kiểm tra tính năng `can_tinh_nang` vào `create_router` để bảo vệ các tuyến đường `/v1/workspaces`.
 7. **`src/gemini_web_login.py`**:
@@ -283,16 +277,17 @@ Do các ràng buộc cách ly của môi trường sandbox phát triển:
 |---|---|---|---|
 | patchright 1.63.0 | Apache-2.0 (bản vá của bên thứ ba trên Playwright của Microsoft) | Có sẵn trình điều khiển Node (~143 MB giải nén); JS đã đóng gói, KHÔNG đọc hết được | Chỉ `patchright install` tải trình duyệt từ `cdn.playwright.dev`/`playwright.download.prss.microsoft.com`; grep không thấy máy chủ thu thập số liệu |
 | playwright 1.63.0 | Apache-2.0 | như trên | như trên (NV206: dùng cho biến thể Firefox — patchright hỏng Firefox, xem mục 2.3) |
-| cloakbrowser 0.6.0 | MIT (phần bao Python) | Chromium vá tải về từ `cloakbrowser.dev` hoặc GitHub Releases (nhị phân ĐÓNG, giấy phép riêng của nhị phân CHƯA kiểm); gói tự xác minh chữ ký Ed25519 | Tự cập nhật nền + hỏi PyPI mỗi tiến trình (TẮT bằng `CLOAKBROWSER_AUTO_UPDATE=false`, đã đặt trong Dockerfile); máy chủ cấp phép chỉ gọi khi có khoá Pro; tra IP công cộng chỉ khi `geoip=True` (c2a không bật) |
 | pyotp 2.10.0 | MIT | không | không gọi mạng |
 | pydantic-settings 2.15.0 | MIT | không | không gọi mạng (đọc `.env` tại thư mục chạy nếu có) |
-| playwright-recaptcha 0.5.1 (chỉ khi `CAI_GIAI_CAPTCHA=1`) | MIT | không; kéo SpeechRecognition 3.10.4 (có `flac` dựng sẵn, 44,7 MB), pydub, tenacity, requests | `recognize_google` GỬI ÂM THANH thử thách tới `www.google.com/speech-api` — TẮT ở BA lớp: build-arg `CAI_GIAI_CAPTCHA`, nhóm `giai_captcha`, và cổng trong luồng đăng nhập, chủ máy phải duyệt trước khi bật |
 
 ---
 
 ## 9. Tệp c2a CỐ Ý không chép
 
-Các tệp sau từ kho `chatgpt2api` (thư mục `captcha-solver/` và liên quan) cố ý không được chép vào dịch vụ `may-dang-nhap`:
+Các tệp sau từ kho `chatgpt2api` (thư mục `captcha-solver/` và liên quan) cố ý không được chép hoặc đã gỡ khỏi dịch vụ `may-dang-nhap`:
+
+- **Các tệp giải CAPTCHA và dịch vụ giải hộ bên thứ ba** (`src/solvers/recaptcha.py` và mô-đun gọi dịch vụ giải CAPTCHA bên thứ ba trong `src/solvers/`):
+  - *Lý do*: Ranh giới cứng của `web2api` không giải CAPTCHA, không gọi dịch vụ giải hộ bên thứ ba và không dùng trình duyệt/script né phát hiện bot; gặp thử thách dừng ở `can_nguoi` + noVNC.
 
 - **Các kịch bản dò Flow một lần**: `capture_body.py`, `capture_real_body.py`, `capture_real_v2.py`, `capture_route.py`, `debug_fetch.py`, `debug_fetch2.py`, `find_api_fields.py`, `log_requests.py`, `probe_api.py`, `probe_api_v2.py`, `test_flow.py`
   - *Lý do*: Kịch bản dò dùng một lần trong quá trình phân tích API ban đầu của tác giả c2a, chứa dữ liệu/thông tin thăm dò tạm thời của nhà, không thuộc thành phần chạy của dịch vụ web.

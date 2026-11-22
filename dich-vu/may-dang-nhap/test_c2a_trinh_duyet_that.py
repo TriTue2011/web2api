@@ -42,7 +42,7 @@ def test_chon_runtime_firefox_dung_playwright_goc():
     """Firefox không được lái bằng patchright (patchright chỉ vá cho Chromium/CDP;
     driver của nó làm hỏng mọi thao tác trang trên Firefox — đo thật NV206)."""
     assert _chon_runtime("firefox") == "playwright-goc"
-    assert _chon_runtime("chromium") in ("cloakbrowser", "patchright")
+    assert _chon_runtime("chromium") == "patchright"
 
 
 def test_cau_hinh_sai_bi_tu_choi_tieng_viet():

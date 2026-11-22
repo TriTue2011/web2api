@@ -36,9 +36,7 @@ from pathlib import Path
 from typing import AsyncIterator, Any
 
 from patchright.async_api import BrowserContext, Playwright, async_playwright
-# W2A: Ranh giới cứng — không sử dụng cloakbrowser/stealth né phát hiện bot.
-_CLOAK_AVAILABLE = False
-_cloak_launch = None
+# W2A: Ranh giới cứng — chỉ dùng trình duyệt tiêu chuẩn, không dùng công cụ né phát hiện bot.
 
 from . import chan_doan
 from .settings import settings
@@ -48,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_VIEWPORT = {"width": 1366, "height": 768}
 
-# Chrome UA — used only for Chromium / CloakBrowser.
+# W2A: Chrome UA — used only for Chromium.
 # The major version is detected from the actual Chrome binary so the UA string
 # always matches navigator.userAgentData / sec-ch-ua (Client Hints). A mismatch
 # — e.g. UA claims Chrome 130 while the binary (and Client Hints) report 148 —
@@ -112,14 +110,7 @@ def _get_user_agent() -> str:
     return _FIREFOX_USER_AGENT if settings.browser.lower() == "firefox" else _CHROME_USER_AGENT
 
 
-# W2A: Ranh giới cứng — gỡ sạch script stealth / giả vân tay trình duyệt (không né phát hiện bot).
-_STEALTH_SCRIPT_CHROMIUM = ""
-_STEALTH_SCRIPT_FIREFOX = ""
-
-
-def _select_stealth_script() -> str:
-    """W2A: Luôn trả chuỗi rỗng — không tiêm script né bot vào trang."""
-    return ""
+# W2A: Ranh giới cứng — không tiêm script giả vân tay hay ẩn cờ tự động hoá.
 
 
 # ── NV206: chọn runtime lái trình duyệt theo SỐ ĐO, không theo thói quen ──
@@ -166,7 +157,7 @@ def _tim_firefox() -> str | None:
 def _tim_chromium() -> str | None:
     # W2A: NV206 — kiểm nhị phân Chromium thật (ảnh firefox không có chromium).
     """Đường dẫn nhị phân Chromium/Chrome nếu có (trình duyệt hệ thống hoặc bản
-    patchright/cloakbrowser đã tải trong PLAYWRIGHT_BROWSERS_PATH)."""
+    patchright đã tải trong PLAYWRIGHT_BROWSERS_PATH)."""
     for _bin in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
         p = shutil.which(_bin)
         if p:
@@ -190,12 +181,10 @@ def _tim_chromium() -> str | None:
 def _chon_runtime(browser: str) -> str:
     """Tên runtime lái trình duyệt cho cấu hình `browser` ("chromium"|"firefox").
     - "firefox" → "playwright-goc" (playwright chính gốc; patchright hỏng Firefox — đo NV206).
-    - "chromium" → "cloakbrowser" nếu có gói cloakbrowser, ngược lại "patchright"."""
+    - "chromium" → "patchright"."""
     b = (browser or "").strip().lower()
     if b == "firefox":
         return "playwright-goc"
-    if _goi_that("cloakbrowser"):
-        return "cloakbrowser"
     return "patchright"
 
 
@@ -221,8 +210,6 @@ def trinh_duyet_san_sang(browser: str | None = None) -> tuple[bool, str]:
                 "(PLAYWRIGHT_BROWSERS_PATH hoặc ~/.cache/ms-playwright)"
             )
         return True, "playwright-goc + Firefox"
-    if _goi_that("cloakbrowser"):
-        return True, "cloakbrowser"
     if _goi_that("patchright"):
         # patchright có cài nhưng chưa chắc có nhị phân Chromium (biến thể ảnh
         # firefox không tải chromium) — kiểm nhị phân thật, không đoán.
@@ -233,7 +220,7 @@ def trinh_duyet_san_sang(browser: str | None = None) -> tuple[bool, str]:
                 "đặt CAPTCHA_SOLVER_BROWSER=firefox hoặc dựng lại với BIEN_THE=chromium)"
             )
         return True, "patchright-chromium"
-    return False, "thiếu cả cloakbrowser lẫn patchright"
+    return False, "thiếu gói 'patchright' cho Chromium"
 
 
 def kiem_tra_trinh_duyet(browser: str | None = None) -> None:
@@ -406,7 +393,7 @@ class BrowserPool:
                     self._evict_task = asyncio.create_task(self._eviction_loop())
                 logger.info("playwright (chinh goc) started (engine=firefox)")
             return
-        # W2A: Đã gỡ bỏ nhánh cloakbrowser (không chạy stealth né bot).
+        # W2A: Khởi chạy trình duyệt tiêu chuẩn, không né phát hiện bot.
         if self._playwright is None:
             from patchright.async_api import async_playwright
             self._playwright = await async_playwright().start()
@@ -560,7 +547,7 @@ class BrowserPool:
         """Patch Default/Preferences to set exit_type=Normal so Chrome/Chromium
         does NOT show the 'Restore pages?' dialog on next launch.
         This is the most reliable way — the --disable-session-crashed-bubble flag
-        only works on real Chrome, not on Chromium-based builds like CloakBrowser.
+        only works on real Chrome, not on Chromium-based builds.
         """
         import json as _json
         prefs_file = self._profile_dir(profile) / "Default" / "Preferences"
@@ -652,7 +639,7 @@ class BrowserPool:
             proxy_cfg = {"server": proxy_url}
             logger.info("browser proxy enabled for profile=%s server=%s", profile, proxy_url.split("@")[-1])
         # MỌI nhánh launch bên dưới ĐỀU phải truyền `proxy_cfg` này. Đo thật
-        # 23/10/2026: nhánh CloakBrowser truyền từ đầu, nhưng nhánh Firefox và
+        # 23/10/2026: nhánh Firefox và
         # nhánh Patchright-Chromium từng không truyền — proxy đã cấu hình mà
         # trình duyệt mở ra không hề dùng, nên trong môi trường bắt buộc qua
         # proxy (egress proxy của sandbox, proxy dân cư khi triển khai) mọi
@@ -661,68 +648,8 @@ class BrowserPool:
         # sau khi Firefox nhận proxy. Test: test_c2a_proxy_trinh_duyet.py.
         
         browser = settings.browser.lower()
-        # W2A: Đã gỡ bỏ nhánh cloakbrowser (không chạy stealth).
-        if False and browser != "firefox":
-            # CloakBrowser: source-level Chromium patches, passes Cloudflare Turnstile automatically.
-            # No add_init_script needed — CloakBrowser has 49 source-level C++ patches.
-            # backend='patchright' is NOT used because it breaks init scripts and isn't needed.
-            if env:
-                for k, v in env.items():
-                    _os.environ[k] = v
-            launch_kwargs: dict[str, Any] = dict(
-                user_data_dir=str(user_data_dir),
-                headless=headless,
-                viewport=_DEFAULT_VIEWPORT,
-                locale="vi-VN",
-                timezone="Asia/Ho_Chi_Minh",
-                user_agent=_get_user_agent(),
-                humanize=True,
-                human_preset='careful',
-                args=[
-                    "--no-first-run",
-                    # GHIM kho mật khẩu, đừng để Chromium tự dò.
-                    #
-                    # Trên Linux, Chromium mã hoá cookie và mật khẩu bằng khoá
-                    # lấy từ Gnome Keyring / KWallet, và TỰ DÒ backend theo môi
-                    # trường desktop ở MỖI lần khởi động. Container này không có
-                    # keyring lẫn dbus (đo 29/08/2026: không `gnome-keyring-daemon`,
-                    # không `dbus-launch`, `DBUS_SESSION_BUS_ADDRESS` rỗng), nên
-                    # nó đang rơi về `basic` — khoá cố định, chạy được.
-                    #
-                    # Vấn đề nằm ở chữ "tự dò": ngày nào image nền có thêm dbus
-                    # hoặc Secret Service, backend đổi, và MỌI cookie đã mã hoá
-                    # theo khoá cũ thành không giải mã được. Hậu quả là mất sạch
-                    # phiên của tất cả tài khoản cùng một lúc, không một thông
-                    # báo lỗi nào — chỉ thấy đồng loạt đòi đăng nhập lại.
-                    #
-                    # Ghim `basic` để kết quả không phụ thuộc môi trường. Không
-                    # hạ thấp bảo mật gì thêm: hiện đã là `basic` rồi.
-                    "--password-store=basic",
-                    "--disable-session-crashed-bubble",
-                    "--disable-infobars",
-                    "--no-default-browser-check",
-                    # W2A: Đã gỡ cờ --disable-blink-features=AutomationControlled.
-                    # Tắt cảnh báo "mật khẩu bị lộ" (Password Leak Detection) + lời
-                    # nhắc lưu/đổi mật khẩu — nó bật popup chặn luồng auto-login.
-                    "--disable-features=TranslateUI,BlinkGenPropertyTrees,PasswordLeakDetection,PasswordLeakToggleMove,AutofillEnableAccountWalletStorage",
-                    "--disable-dev-shm-usage",
-                    "--disable-popup-blocking",
-                    "--disk-cache-size=1048576",
-                    "--media-cache-size=1048576",
-                ],
-            )
-            if proxy_cfg:
-                launch_kwargs["proxy"] = proxy_cfg
-            try:
-                context = await _cloak_launch(**launch_kwargs)
-            except TypeError:
-                # Older cloakbrowser without proxy kw — fall through without proxy.
-                if proxy_cfg:
-                    logger.warning("cloakbrowser does not accept proxy=; launching without proxy")
-                    launch_kwargs.pop("proxy", None)
-                context = await _cloak_launch(**launch_kwargs)
-        elif browser == "firefox":
-            # W2A: NV206 — Firefox dùng playwright CHÍNH GỐC; không tiêm script stealth hay ẩn cờ tự động hoá.
+        if browser == "firefox":
+            # W2A: NV206 — Firefox dùng playwright CHÍNH GỐC; không tiêm script giả lập hay ẩn cờ tự động hoá.
             assert self._playwright_goc is not None
             context = await self._playwright_goc.firefox.launch_persistent_context(
                 user_data_dir=str(user_data_dir),
@@ -735,7 +662,7 @@ class BrowserPool:
                 **({"proxy": proxy_cfg} if proxy_cfg else {}),
             )
         else:
-            # W2A: Trình duyệt Chromium chuẩn, không tiêm script stealth hay cờ AutomationControlled.
+            # W2A: Trình duyệt Chromium chuẩn, không tiêm script giả lập hay cờ AutomationControlled.
             assert self._playwright is not None
             context = await self._playwright.chromium.launch_persistent_context(
                 user_data_dir=str(user_data_dir),
@@ -767,8 +694,6 @@ class BrowserPool:
         page = pages[0] if pages else await context.new_page()
         if browser == "firefox":
             mode = "playwright-firefox (goc)"  # W2A: NV206 — nhãn đúng runtime thật
-        elif _CLOAK_AVAILABLE:
-            mode = "cloakbrowser"
         else:
             mode = "patchright-chromium (via real Chrome)"
         logger.info("opened context profile=%s headless=%s engine=%s", profile, headless, mode)

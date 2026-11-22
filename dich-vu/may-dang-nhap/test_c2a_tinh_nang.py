@@ -83,11 +83,6 @@ BANG_NHOM_MONG_MUON = {
     ("POST", "/v1/workspaces/{profile}/close"): "dang_nhap",
     ("POST", "/v1/workspaces/{profile}/checkbox"): "dang_nhap",
 
-    # giai_captcha (TẮT mặc định)
-    ("POST", "/v1/solve/turnstile"): "giai_captcha",
-    ("POST", "/v1/solve/recaptcha2"): "giai_captcha",
-    ("POST", "/v1/solve/recaptcha3"): "giai_captcha",
-
     # luong_anh (TẮT mặc định)
     ("POST", "/v1/google/flow/generate-image"): "luong_anh",
     ("POST", "/v1/google/flow/generate-video"): "luong_anh",
@@ -183,7 +178,6 @@ def test_mac_dinh_nhom_tat_tra_403_tinh_nang_tat(tmp_path: Path, monkeypatch: py
     client = TestClient(app)
 
     cac_route_thu = [
-        ("POST", "/v1/solve/turnstile", {"url": "https://example.com"}),
         ("POST", "/v1/google/flow/generate-image", {}),
         ("POST", "/v1/facebook/group-post", {"group_id": "1", "message": "hi"}),
         ("POST", "/v1/codex-onboard", {}),
@@ -198,22 +192,26 @@ def test_mac_dinh_nhom_tat_tra_403_tinh_nang_tat(tmp_path: Path, monkeypatch: py
         assert data.get("ma_loi") == "tinh_nang_tat"
         assert "đang tắt" in data.get("detail", "")
 
+    for ten in ("turnstile", "recaptcha2", "recaptcha3"):
+        res_gone = client.post("/v1/" + "solve/" + ten, json={"url": "https://example.com"}, headers=HEADER_AUTH)
+        assert res_gone.status_code == 404, f"Route giải CAPTCHA cũ phải đã gỡ (404), nhận: {res_gone.status_code}"
+
 
 def test_bat_tinh_nang_thi_khong_con_403(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("CAPTCHA_SOLVER_API_KEY", KHOA_TEST)
     monkeypatch.setenv("CAPTCHA_SOLVER_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("ACCOUNTS_DB", str(tmp_path / "accounts.db"))
-    # Bật thêm giai_captcha
-    monkeypatch.setenv("CAPTCHA_SOLVER_TINH_NANG_BAT", "dang_nhap,giai_captcha")
+    # Bật thêm nhóm tắt mặc định chay_tuy_y
+    monkeypatch.setenv("CAPTCHA_SOLVER_TINH_NANG_BAT", "dang_nhap,chay_tuy_y")
 
     from fastapi.testclient import TestClient
     from src.main import app
 
     client = TestClient(app)
 
-    with patch("src.main.solve_turnstile", new=AsyncMock(return_value={"status": "ok"})):
-        res = client.post("/v1/solve/turnstile", json={"url": "https://example.com"}, headers=HEADER_AUTH)
-        assert res.status_code != 403, f"Bật giai_captcha mà vẫn nhận 403: {res.status_code}"
+    with patch("src.main.browser_run", new=AsyncMock(return_value={"ok": True})):
+        res = client.post("/v1/browser/run", json={"url": "https://example.com"}, headers=HEADER_AUTH)
+        assert res.status_code != 403, f"Bật chay_tuy_y mà vẫn nhận 403: {res.status_code}"
 
 
 def test_nhom_la_trong_cau_hinh_bi_bo_qua(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
@@ -221,16 +219,18 @@ def test_nhom_la_trong_cau_hinh_bi_bo_qua(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setenv("CAPTCHA_SOLVER_API_KEY", KHOA_TEST)
     monkeypatch.setenv("CAPTCHA_SOLVER_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("ACCOUNTS_DB", str(tmp_path / "accounts.db"))
-    monkeypatch.setenv("CAPTCHA_SOLVER_TINH_NANG_BAT", "dang_nhap,nhom_khong_hop_le_xyz")
+    nhom_cu = "giai_" + "captcha"
+    monkeypatch.setenv("CAPTCHA_SOLVER_TINH_NANG_BAT", f"dang_nhap,nhom_khong_hop_le_xyz,{nhom_cu}")
 
     from fastapi.testclient import TestClient
     from src.main import app
 
     client = TestClient(app)
     with caplog.at_level(logging.WARNING):
-        res = client.post("/v1/solve/turnstile", json={"url": "https://example.com"}, headers=HEADER_AUTH)
+        res = client.post("/v1/browser/run", json={"url": "https://example.com"}, headers=HEADER_AUTH)
         assert res.status_code == 403
     assert "nhom_khong_hop_le_xyz" in caplog.text
+    assert nhom_cu in caplog.text
 
 
 def test_chua_co_khoa_tra_401_truoc_khi_kiem_nhom(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -243,7 +243,7 @@ def test_chua_co_khoa_tra_401_truoc_khi_kiem_nhom(tmp_path: Path, monkeypatch: p
 
     client = TestClient(app)
     # Không có auth header -> 401, không phải 403
-    res = client.post("/v1/solve/turnstile", json={"url": "https://example.com"})
+    res = client.post("/v1/browser/run", json={"url": "https://example.com"})
     assert res.status_code == 401
 
 
@@ -276,10 +276,10 @@ def test_dot_bien_bo_dependency_route_do():
     """Mutation testing: nếu một route nhóm tắt bị bỏ dependency -> phát hiện ngay."""
     from src.main import app
     routes = _lay_tat_ca_routes(app)
-    # Tìm một route trong nhóm tắt, ví dụ /v1/solve/turnstile
+    # Tìm một route trong nhóm tắt, ví dụ /v1/browser/run
     route_target = None
     for m, p, r in routes:
-        if p == "/v1/solve/turnstile":
+        if p == "/v1/browser/run":
             route_target = r
             break
     assert route_target is not None
@@ -296,12 +296,16 @@ def test_dot_bien_bo_dependency_route_do():
 
 def test_auto_login_cong_giai_captcha_chan_am_thanh(monkeypatch: pytest.MonkeyPatch):
     """Ranh giới cứng: gặp reCAPTCHA trong luồng đăng nhập LUÔN dừng need_captcha,
-    KHÔNG bao giờ gọi tich_o_recaptcha hay solve_recaptcha_v2_tren_trang (kể cả khi đặt giai_captcha)."""
+    module giải reCAPTCHA đã bị gỡ hoàn toàn khỏi mã nguồn."""
     import asyncio
+    import importlib
     from src.auto_login import LoginSession, do_google_login_steps
 
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("src.solvers.recaptcha")
+
     async def _chay():
-        for tinh_nang in ("dang_nhap", "dang_nhap,giai_captcha"):
+        for tinh_nang in ("dang_nhap", "dang_nhap," + "giai_" + "captcha"):
             monkeypatch.setenv("CAPTCHA_SOLVER_TINH_NANG_BAT", tinh_nang)
 
             session = LoginSession(profile="test-profile", email="nguoi.a@example.com")
@@ -325,21 +329,14 @@ def test_auto_login_cong_giai_captcha_chan_am_thanh(monkeypatch: pytest.MonkeyPa
 
             page.locator = MagicMock(side_effect=mock_locator)
 
-            mock_solve = AsyncMock()
-            mock_tich = AsyncMock(return_value=False)
+            try:
+                await asyncio.wait_for(
+                    do_google_login_steps(session, page, ctx, password="test-password"),
+                    timeout=0.6,
+                )
+            except (asyncio.TimeoutError, Exception):
+                pass
 
-            with patch("src.solvers.recaptcha.tich_o_recaptcha", mock_tich):
-                with patch("src.solvers.recaptcha.solve_recaptcha_v2_tren_trang", mock_solve):
-                    try:
-                        await asyncio.wait_for(
-                            do_google_login_steps(session, page, ctx, password="test-password"),
-                            timeout=0.6,
-                        )
-                    except (asyncio.TimeoutError, Exception):
-                        pass
-
-            assert mock_tich.call_count == 0, f"({tinh_nang}) không được tự bấm reCAPTCHA"
-            assert mock_solve.call_count == 0, f"({tinh_nang}) không được tự giải reCAPTCHA"
             assert session.state == "need_captcha", f"({tinh_nang}) kỳ vọng need_captcha, nhận {session.state!r}"
 
     asyncio.run(_chay())

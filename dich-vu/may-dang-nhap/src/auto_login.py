@@ -1139,9 +1139,8 @@ async def do_google_login_steps(
         # ngồi đợi một thứ không bao giờ tới.
         #
         # `iframe[src*="/recaptcha/"]` là dấu hiệu bám vào chính thứ cần nhận:
-        # widget nào của reCAPTCHA cũng nạp khung `api2/anchor` (và `bframe`
-        # khi bung thử thách) — cũng đúng thứ `playwright_recaptcha` bám vào
-        # (`anchor_frame`/`bframe_frame`). Đổi URL không làm hỏng dấu hiệu này.
+        # W2A: widget nào của reCAPTCHA cũng nạp khung `api2/anchor` (và `bframe`
+        # khi bung thử thách). Đổi URL không làm hỏng dấu hiệu này.
         co_khung_recaptcha = False
         if not captcha_flagged:
             try:
@@ -1163,9 +1162,9 @@ async def do_google_login_steps(
         # ba hồ sơ Flow bị hoãn vì thế và nằm chết tới khi có người chạy tay.
         if not captcha_flagged and (
                 co_khung_recaptcha or any(p in url_hien for p in _CAPTCHA_URL_PATHS)):
-            session.message = "Google bắt xác minh reCAPTCHA — đang thử tự qua..."
-            logger.info("auto_login: reCAPTCHA challenge cho %s (url=%s) — thử tự qua "
-                        "trước khi gọi người", session.profile, url_hien)
+            session.message = "Google bắt xác minh reCAPTCHA — cần thao tác trực tiếp trên noVNC"
+            logger.info("auto_login: reCAPTCHA challenge cho %s (url=%s) — dừng để người xử lý trên noVNC",
+                        session.profile, url_hien)
             captcha_flagged = True
 
         try:
@@ -1182,9 +1181,9 @@ async def do_google_login_steps(
             for _csel in _CAPTCHA_SELECTORS:
                 try:
                     if await page.locator(_csel).first.is_visible(timeout=800):
-                        session.message = "Google yêu cầu captcha — đang thử tự qua..."
-                        logger.info("auto_login: captcha detected for %s — thử tự qua "
-                                    "trước khi gọi người", session.profile)
+                        session.message = "Google yêu cầu captcha — cần thao tác trực tiếp trên noVNC"
+                        logger.info("auto_login: captcha detected for %s — dừng để người xử lý trên noVNC",
+                                    session.profile)
                         captcha_flagged = True
                         break
                 except Exception:
@@ -1299,7 +1298,7 @@ async def _vong_2fa(session: LoginSession, page, ctx,
     # Vòng này TRƯỚC 12/09/2026 không ghi lại thứ nó nhìn thấy. Lượt hỏng
     # 21:35–21:39 vì thế chỉ để lại bốn phút log "method-picker ..." giống hệt
     # nhau: không biết trang nào đang mở, không biết còn dòng chọn nào không.
-    # Mọi kiểu hỏng trông y như nhau — đúng lớp lỗi đã sửa ở `tich_o_recaptcha`.
+    # Mọi kiểu hỏng trông y như nhau — cần ghi rõ trạng thái quan sát được trên trang.
     dau_van_truoc = None
     duong_trang = ""
     so_dong_chon = 0

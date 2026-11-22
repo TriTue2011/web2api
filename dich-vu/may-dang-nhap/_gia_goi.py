@@ -29,12 +29,8 @@ def _cai_mo_dun_gia(ten: str) -> MagicMock:
 cac_goi = [
     "patchright",
     "patchright.async_api",
-    "cloakbrowser",
     "playwright",
     "playwright.async_api",
-    "playwright_recaptcha",
-    "speech_recognition",
-    "pydub",
 ]
 
 for g in cac_goi:

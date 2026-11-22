@@ -1,11 +1,9 @@
 # NGUỒN: TriTue2011/chatgpt2api@d879b034fa21 — captcha-solver/src/main.py (chép từ c2a, KHÔNG viết lại; đã thay danh tính thật của nhà bằng ví dụ). Chỗ chỉnh cho web2api đánh dấu «# W2A:».
-"""Captcha solver HTTP API.
+"""Browser login and session service HTTP API.
 
+# W2A: Ranh giới cứng — không cung cấp API giải CAPTCHA; gặp thử thách dừng cần người + noVNC.
 Endpoints (all require Authorization: Bearer <CAPTCHA_SOLVER_API_KEY>):
 
-    POST /v1/solve/turnstile          → solve Cloudflare Turnstile
-    POST /v1/solve/recaptcha2         → solve reCAPTCHA v2 (checkbox/audio)
-    POST /v1/solve/recaptcha3         → solve reCAPTCHA v3 (invisible)
     POST /v1/browser/run              → open URL, run JS, return DOM
     POST /v1/session/manual-login     → open URL in headful mode for VNC
     POST /v1/session/{profile}/close  → close a persistent profile's context
@@ -95,8 +93,7 @@ from .solvers.chatgpt_web import (
     generate_image as chatgpt_web_generate_image,
     list_models as chatgpt_web_list_models,
 )
-from .solvers.recaptcha import solve_recaptcha_v2, solve_recaptcha_v3
-from .solvers.turnstile import solve_turnstile
+# W2A: Đã gỡ import và các đường API giải CAPTCHA theo ranh giới cứng.
 from .codex_google_onboard import run_codex_google_onboard, CodexGoogleOnboardReq
 from .github_codex_onboard import run_codex_onboard, CodexOnboardReq
 from .workspaces import create_router as workspace_router
@@ -342,30 +339,6 @@ async def api_trang_thai_novnc() -> dict[str, Any]:
         novnc_bat_tat.trang_thai, settings.key_dir, bat_mac_dinh=bat_mac_dinh)
     return {"ok": True, **tt}
 
-class TurnstileReq(BaseModel):
-    url: str
-    sitekey: str | None = None
-    profile: str = "default"
-    headless: bool = True
-    timeout: int | None = Field(default=None, ge=5, le=300)
-
-
-class Recaptcha3Req(BaseModel):
-    url: str
-    sitekey: str
-    action: str = "submit"
-    profile: str = "default"
-    headless: bool = True
-    timeout: int | None = Field(default=None, ge=5, le=300)
-
-
-class Recaptcha2Req(BaseModel):
-    url: str
-    profile: str = "default"
-    headless: bool = True
-    timeout: int | None = Field(default=None, ge=5, le=300)
-
-
 class BrowserRunReq(BaseModel):
     url: str
     script: str | None = None
@@ -610,72 +583,6 @@ def _che_email_log(email: str) -> str:
 
 def _chi_tiet_loi_http(nhan: str, exc: Exception) -> str:
     return f"{nhan} ({type(exc).__name__})"
-
-
-@app.post("/v1/solve/turnstile", dependencies=[Depends(can_tinh_nang("giai_captcha"))])
-async def api_solve_turnstile(req: TurnstileReq, request: Request) -> dict[str, Any]:
-    try:
-        kq = await solve_turnstile(
-            url=req.url,
-            sitekey=req.sitekey,
-            profile=req.profile,
-            headless=req.headless,
-            timeout=req.timeout,
-        )
-        if isinstance(kq, dict) and kq.get("can_nguoi"):
-            kq.setdefault("open_in_browser", _novnc_url(request))
-        return kq
-    except HTTPException:
-        raise
-    except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail=_chi_tiet_loi_http("quá thời gian chờ", exc)) from exc
-    except Exception as exc:
-        logger.warning("turnstile solve failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("xử lý turnstile thất bại", exc)) from exc
-
-
-@app.post("/v1/solve/recaptcha3", dependencies=[Depends(can_tinh_nang("giai_captcha"))])
-async def api_solve_recaptcha3(req: Recaptcha3Req, request: Request) -> dict[str, Any]:
-    try:
-        kq = await solve_recaptcha_v3(
-            url=req.url,
-            sitekey=req.sitekey,
-            action=req.action,
-            profile=req.profile,
-            headless=req.headless,
-            timeout=req.timeout,
-        )
-        if isinstance(kq, dict) and kq.get("can_nguoi"):
-            kq.setdefault("open_in_browser", _novnc_url(request))
-        return kq
-    except HTTPException:
-        raise
-    except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail=_chi_tiet_loi_http("quá thời gian chờ", exc)) from exc
-    except Exception as exc:
-        logger.warning("recaptcha3 solve failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("xử lý recaptcha3 thất bại", exc)) from exc
-
-
-@app.post("/v1/solve/recaptcha2", dependencies=[Depends(can_tinh_nang("giai_captcha"))])
-async def api_solve_recaptcha2(req: Recaptcha2Req, request: Request) -> dict[str, Any]:
-    try:
-        kq = await solve_recaptcha_v2(
-            url=req.url,
-            profile=req.profile,
-            headless=req.headless,
-            timeout=req.timeout,
-        )
-        if isinstance(kq, dict) and kq.get("can_nguoi"):
-            kq.setdefault("open_in_browser", _novnc_url(request))
-        return kq
-    except HTTPException:
-        raise
-    except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail=_chi_tiet_loi_http("quá thời gian chờ", exc)) from exc
-    except Exception as exc:
-        logger.warning("recaptcha2 solve failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=502, detail=_chi_tiet_loi_http("xử lý recaptcha2 thất bại", exc)) from exc
 
 
 @app.post("/v1/google/flow/generate-image", dependencies=[Depends(can_tinh_nang("luong_anh"))])

@@ -138,7 +138,7 @@ async def chat(
         ready = await page.locator('#prompt-textarea, [data-testid=chat-input], div[contenteditable=true]').count() > 0
         stages['editor_visible'] = ready
 
-        # Type and send via JS to bypass CloakBrowser stability checks
+        # W2A: Type and send via JS to bypass browser stability checks
         sent = False
         if ready:
             try:
@@ -267,7 +267,7 @@ async def analyze_image(
 ) -> dict[str, Any]:
     """Upload an image to chatgpt.com and ask a question about it.
 
-    Uses JS-based interactions to bypass CloakBrowser stability checks
+    W2A: Uses JS-based interactions to bypass browser stability checks
     (same strategy as the chat() function).
 
     Args:
@@ -295,8 +295,8 @@ async def analyze_image(
             await _wait_for_ready(page, timeout=30)
             stages['page_ready'] = True
 
-            # 3. Upload image — use direct file input (most reliable with CloakBrowser).
-            #    Avoid clicking the "+" popover menu which triggers CloakBrowser
+            # W2A: 3. Upload image — use direct file input (most reliable with browser).
+            #    Avoid clicking the "+" popover menu which triggers browser
             #    stability checks on animating elements.
             upload_ok = False
             try:

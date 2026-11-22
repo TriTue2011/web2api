@@ -56,11 +56,9 @@ def kiem_dockerfile(df: str) -> list[str]:
         if "pip install" in line and "--require-hashes" not in line:
             loi.append(f"Dòng pip install thiếu --require-hashes: {line}")
 
-    # 4. ENV PLAYWRIGHT_BROWSERS_PATH và CLOAKBROWSER_CACHE_DIR và HOME
+    # 4. ENV PLAYWRIGHT_BROWSERS_PATH và HOME
     if "PLAYWRIGHT_BROWSERS_PATH=" not in df:
         loi.append("Dockerfile thiếu ENV PLAYWRIGHT_BROWSERS_PATH")
-    if "CLOAKBROWSER_CACHE_DIR=" not in df:
-        loi.append("Dockerfile thiếu ENV CLOAKBROWSER_CACHE_DIR")
     if "HOME=/home/appuser" not in df:
         loi.append("Dockerfile thiếu ENV HOME=/home/appuser")
 
@@ -68,23 +66,21 @@ def kiem_dockerfile(df: str) -> list[str]:
     for line in df.splitlines():
         if "PLAYWRIGHT_BROWSERS_PATH=" in line and "/root" in line:
             loi.append("PLAYWRIGHT_BROWSERS_PATH không được nằm dưới /root")
-        if "CLOAKBROWSER_CACHE_DIR=" in line and "/root" in line:
-            loi.append("CLOAKBROWSER_CACHE_DIR không được nằm dưới /root")
 
     # 6. Đặt TRƯỚC dòng install đầu tiên
     dong_env = None
     dong_install = None
     for idx, line in enumerate(df.splitlines(), start=1):
-        if ("PLAYWRIGHT_BROWSERS_PATH=" in line or "CLOAKBROWSER_CACHE_DIR=" in line) and dong_env is None:
+        if "PLAYWRIGHT_BROWSERS_PATH=" in line and dong_env is None:
             dong_env = idx
-        if ("cloakbrowser install" in line or "patchright install" in line) and dong_install is None:
+        if ("playwright install" in line or "patchright install" in line) and dong_install is None:
             dong_install = idx
     if dong_env and dong_install and dong_env > dong_install:
-        loi.append("ENV PLAYWRIGHT_BROWSERS_PATH/CLOAKBROWSER_CACHE_DIR phải đặt TRƯỚC lệnh install")
+        loi.append("ENV PLAYWRIGHT_BROWSERS_PATH phải đặt TRƯỚC lệnh install")
 
     # 7. Không còn firefox-esr
     if "firefox-esr" in df:
-        loi.append("Dockerfile không được cài firefox-esr (thay bằng patchright install --with-deps firefox)")
+        loi.append("Dockerfile không được cài firefox-esr (thay bằng playwright install --with-deps firefox)")
 
     # 8. Có --with-deps firefox (NV206: bằng playwright CHÍNH GỐC — patchright chỉ
     # vá cho Chromium/CDP, driver của nó hỏng mọi thao tác trang trên Firefox)
@@ -99,10 +95,11 @@ def kiem_dockerfile(df: str) -> list[str]:
     if not co_nhanh_chromium:
         loi.append("Dockerfile thiếu điều kiện phân nhánh cho biến thể chromium")
 
-    # 10. Quyền thư mục trình duyệt: chown 1000:1000 /opt/cloakbrowser
-    if "/opt/cloakbrowser" in df:
-        if not re.search(r"chown\s+(-R\s+)?(1000:1000|appuser:appuser)\s+/opt/cloakbrowser", df):
-            loi.append("Dockerfile phải chown 1000:1000 cho /opt/cloakbrowser")
+    # 10. Ranh giới cứng: không cài gói giải CAPTCHA hoặc trình duyệt né bot
+    df_low = df.lower()
+    for mau in ("cloak" + "browser", "requirements-" + "captcha", "requirements-" + "chromium", "cai_giai_" + "captcha"):
+        if mau in df_low:
+            loi.append(f"Dockerfile không được chứa {mau}")
 
     # 11. Locale, timezone, CJK
     if "LANG=vi_VN.UTF-8" not in df:
@@ -349,18 +346,13 @@ def test_bien_the_du_goi_phu_thuoc_trong_in():
         "pydantic_settings": "pydantic-settings",
         "pyotp": "pyotp",
         "patchright": "patchright",
-        "cloakbrowser": "cloakbrowser",
         "playwright": "playwright",
         "uvicorn": "uvicorn",
     }
 
-    # Các gói tuỳ chọn theo tính năng hoặc biến thể riêng
+    # Các gói tuỳ chọn theo biến thể riêng
     GOI_TUY_CHON = {
-        "cloakbrowser",         # Chỉ dành cho biến thể chromium/ca-hai
-        "playwright",           # Cloakbrowser gọi nội bộ hoặc thay thế patchright
-        "playwright_recaptcha", # Chỉ khi CAI_GIAI_CAPTCHA=1
-        "speech_recognition",   # Chỉ khi CAI_GIAI_CAPTCHA=1
-        "pydub",                # Chỉ khi CAI_GIAI_CAPTCHA=1
+        "playwright",  # Chỉ cài ở biến thể firefox/ca-hai (requirements-firefox.in)
     }
 
     def _doc_goi_in(tep_in: Path) -> set[str]:
@@ -374,12 +366,12 @@ def test_bien_the_du_goi_phu_thuoc_trong_in():
         return goi
 
     goi_nen = _doc_goi_in(GOC / "requirements-nen.in")
-    goi_chromium = _doc_goi_in(GOC / "requirements-chromium.in")
+    goi_firefox = _doc_goi_in(GOC / "requirements-firefox.in")
 
     tap_bien_the = {
-        "firefox": goi_nen,
-        "chromium": goi_nen | goi_chromium,
-        "ca-hai": goi_nen | goi_chromium,
+        "firefox": goi_nen | goi_firefox,
+        "chromium": goi_nen,
+        "ca-hai": goi_nen | goi_firefox,
     }
 
     # Quét tất cả import trong tập tệp
@@ -469,7 +461,7 @@ def test_novnc_mac_dinh_tat_va_cau_hinh_an_toan():
 
 
 def test_d1_compose_mac_dinh_firefox():
-    """D1: docker-compose.yml mặc định BIEN_THE: firefox (không tự tải CloakBrowser chưa kiểm giấy phép)."""
+    """D1: docker-compose.yml mặc định BIEN_THE: firefox (playwright chính gốc cho Firefox)."""
     comp = _doc_compose()
     m = re.search(r"BIEN_THE:\s*(\S+)", comp)
     assert m is not None, "docker-compose.yml phải có trường BIEN_THE trong args build"
@@ -493,10 +485,16 @@ def test_d2_dockerfile_ghim_digest():
         assert m.group(1) == m_goc.group(1), f"Digest dịch vụ ({m.group(1)}) phải khớp Dockerfile gốc ({m_goc.group(1)})"
 
 
-# ── Mục E3: Đột biến 1 ────────────────────────────────────────────────────────
-
-def test_e3_dot_bien_1_cloakbrowser_auto_update_false():
-    """E3 (1): Dockerfile bắt buộc phải có CLOAKBROWSER_AUTO_UPDATE=false; nếu là true test phải đỏ."""
+def test_e3_dockerfile_va_compose_khong_chua_giai_captcha_va_ne_bot():
+    """Ranh giới cứng: Dockerfile và docker-compose.yml không được cài gói giải CAPTCHA hoặc trình duyệt né bot."""
     df = _doc_dockerfile()
-    assert "CLOAKBROWSER_AUTO_UPDATE=false" in df, "Dockerfile phải có CLOAKBROWSER_AUTO_UPDATE=false"
-    assert "CLOAKBROWSER_AUTO_UPDATE=true" not in df, "Dockerfile không được phép đặt CLOAKBROWSER_AUTO_UPDATE=true"
+    comp = _doc_compose()
+    noi_dung = (df + "\n" + comp).lower()
+    for cam in (
+        "cloak" + "browser",
+        "playwright-" + "recaptcha",
+        "cai_giai_" + "captcha",
+        "requirements-" + "captcha",
+        "requirements-" + "chromium",
+    ):
+        assert cam not in noi_dung, f"Phát hiện cấu hình bị cấm {cam!r} trong Dockerfile/compose"

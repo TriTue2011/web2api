@@ -103,7 +103,7 @@ Các endpoint sau đây của dịch vụ tuyệt đối **không** nằm trong 
 
 Module kế thừa toàn bộ cấu trúc tự động hoá đăng nhập từ dự án `chatgpt2api`:
 - Cấu trúc đăng nhập đa dịch vụ: Google, Gemini Web, OpenAI / ChatGPT, Claude Web, Grok Web.
-- Phát hiện thụ động CAPTCHA/Turnstile và dừng ở trạng thái `need_captcha`/`can_nguoi` kèm hướng dẫn mở noVNC (không tự bấm, không giải CAPTCHA, không tiêm stealth).
+- Phát hiện thụ động CAPTCHA/Turnstile và dừng ở trạng thái `need_captcha`/`can_nguoi` kèm hướng dẫn mở noVNC (không tự bấm, không giải CAPTCHA, không né phát hiện bot).
 - Cơ chế dọn hồ sơ chống bận đè (`_don_ho_so_truoc_khi_dang_nhap`).
 - Lưu trữ an toàn bằng két SQLite AES-256-GCM.
 

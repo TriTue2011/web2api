@@ -1,4 +1,4 @@
-# sha256 của từng tệp src/*.py ngay sau khi chép từ c2a (đã lọc dữ liệu nhà + thêm dòng nguồn), TRƯỚC mọi chỉnh sửa «# W2A:». Do người điều phối sinh; các kịch bản dò một lần của c2a cố ý KHÔNG chép (xem README).
+# sha256 của từng tệp src/*.py ngay sau khi chép từ c2a (đã lọc dữ liệu nhà + thêm dòng nguồn), TRƯỚC mọi chỉnh sửa «# W2A:». Do người điều phối sinh; các kịch bản dò một lần và hai tệp giải thử thách của c2a cố ý KHÔNG chép/đã gỡ theo ranh giới cứng (xem README).
 0e87f46646cdbbbb080e5f02eb1f898a06e6fa7489ba709cfdefdf197ab06323  src/__init__.py
 5afba80dbfb06afae2147cf7eb04dbe66e33bed5482ac3aefd9a2fb6ac263d64  src/accounts_db.py
 8ad32900a0706c9cdc75ee3cf31578d131cf952233a3e7d3584388b20894ad57  src/auto_login.py
@@ -21,8 +21,6 @@ e9ebf01ef67f6f5d428223282acb861a16fb1311102404f0c5bae73aa6593ecb  src/github_cod
 96b9cff4af3ede8e77a0c8a6e43828ca8dcedb642970b584dd9658ca17dda826  src/solvers/flow_rpc.py
 652229b1d28ff7d1935b83d900f26504a5d12501ffb8b31bbaf5c031d5ff5dcc  src/solvers/gemini_web.py
 59be88b5e8512cb33d4bd6cea83470ba1af25110e908a0751e152119d1008452  src/solvers/model_tracker.py
-c28932f2ad0750939be88ac4088b23d876f07a4684833380d09a969b333fd835  src/solvers/recaptcha.py
 98b64f89570bcef6d038d92d8184b6c229013d9b9b757b321264aaa0552f482b  src/solvers/turnstile.py
-3b1e927042602f59b33deca690a833cf33f690c6ed7d59a91941970685cc824d  src/solvers/twocaptcha.py
 6c0f3bc4ae9e07acb1c7111bf7227d49df3eeb3658dd60678e43e4018b8043e8  src/vault.py
 49428cbda54b76e928bd97b48ff7bfbf71e9ba9cae025bbacb9aee5ad1fb5b01  src/workspaces.py

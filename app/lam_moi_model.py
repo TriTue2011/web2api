@@ -239,6 +239,7 @@ class VongLamMoiModel:
         self._dung_co = False
         self._task: asyncio.Task | None = None
         self._dang_chay_ids: set[str] = set()
+        self._tac_vu_sau_cai: set[asyncio.Task] = set()
 
     def bat_dau(self) -> None:
         """Tạo tác vụ vòng lặp trong vòng sự kiện đang chạy (idempotent)."""
@@ -257,6 +258,15 @@ class VongLamMoiModel:
             except asyncio.CancelledError:
                 pass
             self._task = None
+        if self._tac_vu_sau_cai:
+            loop = asyncio.get_running_loop()
+            cac_task = [t for t in list(self._tac_vu_sau_cai) if not t.done()]
+            for t in cac_task:
+                t.cancel()
+            cung_loop = [t for t in cac_task if t.get_loop() is loop]
+            if cung_loop:
+                await asyncio.gather(*cung_loop, return_exceptions=True)
+            self._tac_vu_sau_cai.clear()
 
     async def _vong_lap(self) -> None:
         try:
@@ -374,6 +384,9 @@ def sau_khi_cai(app: Any, id_module: str, ket_qua: dict) -> dict:
             task = asyncio.create_task(vong.lam_moi_mot(id_module))
             _tac_vu_nen.add(task)
             task.add_done_callback(_tac_vu_nen.discard)
+            if hasattr(vong, "_tac_vu_sau_cai"):
+                vong._tac_vu_sau_cai.add(task)
+                task.add_done_callback(vong._tac_vu_sau_cai.discard)
             return {**ket_qua, "model_dang_lay": True}
     except Exception as e:
         log.warning("sau_khi_cai thất bại cho %s: %s", id_module, type(e).__name__)

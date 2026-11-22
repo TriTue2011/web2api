@@ -30,7 +30,7 @@ ENV OFFICECLI_BIN=/usr/local/bin/officecli \
     OFFICECLI_WORKSPACE=/app/data/office \
     OFFICECLI_SKIP_UPDATE=1
 
-# Chrome/Chromium — Patchright stealth prefers genuine Chrome, but Google
+# Chrome/Chromium — Patchright prefers genuine Chrome, but Google
 # Chrome ships amd64 ONLY. On arm64 install Debian's chromium instead (the
 # solver's _detect_chrome_major + launch fall back to it). TARGETARCH is
 # provided automatically by buildx for the target platform.
@@ -50,27 +50,7 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then \
 RUN apt-get update && apt-get install -y --no-install-recommends firefox-esr \
     && rm -rf /var/lib/apt/lists/*
 
-# ---- dòng 300-319: CloakBrowser ----
-# Trình duyệt cho captcha-solver: CHỈ CloakBrowser.
-#
-# Trước đây image tải về BỐN bộ máy trình duyệt. Đo trong container đang chạy
-# ngày 24/08/2026: /ms-playwright 957 MB (Chromium 389, headless-shell 262,
-# Firefox 302) + /root/.cloakbrowser 697 MB + Google Chrome 432 MB.
-#
-# Bỏ được hai bộ trong /ms-playwright vì:
-#   • CloakBrowser là đường CHÍNH (log máy chủ chỉ ghi engine=cloakbrowser) và
-#     nó mang Chromium vá sẵn của riêng nó.
-#   • Đường lùi của captcha-solver gọi qua channel="chrome", tức Google Chrome
-#     thật đã cài ở trên — đã chạy thử trong chính container: mở được
-#     example.com với channel="chrome".
-#   • Firefox chỉ chạy khi đặt CAPTCHA_SOLVER_BROWSER=firefox, mặc định là
-#     "chromium" và không nơi nào trong compose/env đặt biến đó.
-#
-# BA CHỖ GỌI đã được sửa để trỏ vào Chrome/Chromium hệ thống thay vì bản tải
-# riêng: captcha-solver/src/browser_pool.py, vn-mcp-hub/src/general/web_reader.py
-# và vn-mcp-hub/src/general/web_agent.py. Nếu bật lại Firefox thì phải thêm lại
-# `patchright install firefox` ở đây.
-RUN /app/.venv/bin/python -m cloakbrowser install
+# (Đã lược bỏ đoạn trình duyệt vá né bot từ bản trích tham chiếu theo ranh giới cứng.)
 
 # ---- dòng 136-146: biến môi trường của captcha-solver ----
     PYTHONUNBUFFERED=1 \

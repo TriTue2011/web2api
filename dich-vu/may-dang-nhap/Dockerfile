@@ -8,8 +8,7 @@ ARG BIEN_THE=firefox
 # mặc định cho khớp (trước đây BIEN_THE chỉ là build-arg, settings.browser mặc định
 # "chromium" → ảnh firefox chạy với cấu hình chromium mà không có nhị phân).
 ENV BIEN_THE_ANH=${BIEN_THE}
-# Gói giải captcha âm thanh tắt ở BA lớp: build-arg CAI_GIAI_CAPTCHA, nhóm giai_captcha, và cổng trong luồng đăng nhập
-ARG CAI_GIAI_CAPTCHA=0
+# W2A: Ranh giới cứng — không cài gói giải CAPTCHA hay trình duyệt né bot.
 ARG CAI_PHONG_CJK=1
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -21,9 +20,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DISPLAY=:99 \
     HOME=/home/appuser \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
-    CLOAKBROWSER_CACHE_DIR=/opt/cloakbrowser \
-    CLOAKBROWSER_AUTO_UPDATE=false \
-    # Port từ c2a (nguon-c2a/Dockerfile.c2a.txt dòng 80-81): Firefox cần tắt content sandbox
+    # Port từ c2a (nguon-c2a/Dockerfile.c2a.txt): Firefox cần tắt content sandbox
     # và gmp sandbox trong môi trường container không root có cap_drop: ALL để khởi động được.
     MOZ_DISABLE_CONTENT_SANDBOX=1 \
     MOZ_DISABLE_GMP_SANDBOX=1
@@ -47,25 +44,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # NV206: biến thể firefox cài thêm requirements-firefox.txt (playwright CHÍNH GỐC —
 # patchright chỉ vá cho Chromium/CDP, driver của nó hỏng mọi thao tác trang trên
 # Firefox; đã đo playwright chính gốc + Firefox: goto/evaluate/click/cookie đều đạt).
-COPY requirements-nen.txt requirements-firefox.txt requirements-chromium.txt requirements-captcha.txt /tmp/
+COPY requirements-nen.txt requirements-firefox.txt /tmp/
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-nen.txt \
     && if [ "$BIEN_THE" = "firefox" ] || [ "$BIEN_THE" = "ca-hai" ]; then pip install --no-cache-dir --require-hashes -r /tmp/requirements-firefox.txt; fi \
-    && if [ "$BIEN_THE" != "firefox" ]; then pip install --no-cache-dir --require-hashes -r /tmp/requirements-chromium.txt; fi \
-    && if [ "$CAI_GIAI_CAPTCHA" = "1" ]; then pip install --no-cache-dir --require-hashes -r /tmp/requirements-captcha.txt; fi \
     && rm -rf /tmp/requirements-*.txt
 
 # Trình duyệt tự động hoá:
-# - CloakBrowser: nhị phân đóng, tải từ máy chủ nhà phát hành lúc dựng, có xác minh chữ ký Ed25519 do gói tự thực hiện (tắt cập nhật lúc chạy bằng CLOAKBROWSER_AUTO_UPDATE=false).
 # - Firefox: playwright CHÍNH GỐC cài nhị phân Firefox chính thức của Mozilla (--with-deps).
 #   KHÔNG dùng `patchright install firefox`: patchright chỉ vá cho Chromium (CDP),
 #   các bản vá làm hỏng driver Firefox (đo NV206: set_content/evaluate/click đều lỗi).
-RUN mkdir -p /opt/ms-playwright /opt/cloakbrowser \
-    && if [ "$BIEN_THE" != "firefox" ]; then python -m cloakbrowser install; fi \
+RUN mkdir -p /opt/ms-playwright \
     && if [ "$BIEN_THE" != "chromium" ]; then \
         python -m playwright install --with-deps firefox \
         && rm -rf /var/lib/apt/lists/*; \
     fi \
-    && chown -R 1000:1000 /opt/cloakbrowser \
     && chmod 0755 /opt/ms-playwright
 
 # Tạo người dùng không phải root (appuser: 1000:1000)

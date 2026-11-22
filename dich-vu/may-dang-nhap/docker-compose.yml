@@ -6,7 +6,6 @@ services:
       args:
         BIEN_THE: firefox
         CAI_PHONG_CJK: 1
-        CAI_GIAI_CAPTCHA: 0
     image: web2api-may-dang-nhap:latest
     container_name: web2api-may-dang-nhap
     restart: unless-stopped

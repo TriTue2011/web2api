@@ -617,19 +617,21 @@ def test_stream_429_doi_khoa_truoc_byte_dau(client, google):
 
 # ───────────── models / sức khoẻ ─────────────
 
-def test_models_bo_tien_to_dem_va_dung_ban_cu_khi_loi(client, google, caplog):
+def test_models_bo_tien_to_dem_va_dung_ban_cu_khi_loi(client, google, caplog, monkeypatch):
     google.hanh_vi[K1] = {"kieu": "tot"}
+    # Chặn tác vụ làm mới model nền sau cài để không gọi /models song song với đồng hồ giả của test.
+    monkeypatch.setattr("app.lam_moi_model.sau_khi_cai", lambda _app, _id, kq: kq)
     cai(client, google, [K1])
     m = mod(client)
-    gio = [0.0]
+    gio = [1000.0]
     m._ct._dong_ho = lambda: gio[0]
     ids = [x["id"] for x in client.get("/v1/models", headers=QT).json()["data"]]
     assert ids == ["gemini/gemini-2.5-flash", "gemini/gemini-3-flash-preview"]
     n = sum(1 for x in google.nhat_ky if x["duong"] == "models")
-    gio[0] = 300.0
+    gio[0] = 1300.0
     client.get("/v1/models", headers=QT)
     assert sum(1 for x in google.nhat_ky if x["duong"] == "models") == n  # còn trong 10 phút → dùng đệm
-    gio[0] = 700.0
+    gio[0] = 1700.0
     google.models_loi = True
     with caplog.at_level(logging.WARNING):
         ids2 = [x["id"] for x in client.get("/v1/models", headers=QT).json()["data"]]

@@ -1,5 +1,5 @@
 """Kiểm thử bảo mật toàn diện theo BAO-CAO-BAO-MAT.md (dn2):
-- CAO-1: Ranh giới cứng CAPTCHA/Turnstile/Stealth ở dich-vu/may-dang-nhap
+- CAO-1: Ranh giới cứng CAPTCHA/Turnstile/Né bot ở dich-vu/may-dang-nhap
 - CAO-3: Từ chối lưu mật khẩu/TOTP/cookie dạng rõ khi thiếu WEB2API_KHOA_CHINH; mã hoá W2A1; bytearray ghi đè
 - CAO-4: Chống SSRF & file:// trong dich-vu/may-dang-nhap
 - TRUNG-1: TransportGhimIp mặc định trên 4 client *-web
@@ -132,31 +132,39 @@ def test_cao3_co_khoa_chinh_ma_hoa_w2a1_va_bimat_totp_bytearray(tmp_path, monkey
     assert bm_totp.da_xoa()
 
 
-# ───────────── CAO-1 & CAO-4: Ranh giới CAPTCHA/Stealth & SSRF ở may-dang-nhap ─────────────
+# ───────────── CAO-1 & CAO-4: Ranh giới CAPTCHA/Né bot & SSRF ở may-dang-nhap ─────────────
 
-def test_cao1_va_cao4_may_dang_nhap_khong_giai_captcha_khong_stealth_va_chan_ssrf(monkeypatch):
-    """Kiểm dịch vụ may-dang-nhap đã gỡ sạch solver/stealth và chặn SSRF/file://."""
+def test_cao1_va_cao4_may_dang_nhap_khong_giai_captcha_khong_ne_bot_va_chan_ssrf(monkeypatch):
+    """Kiểm dịch vụ may-dang-nhap đã gỡ sạch solver/né bot, xoá các route giải CAPTCHA và chặn SSRF/file://."""
     dv_dir = GOC / "dich-vu" / "may-dang-nhap"
     if str(dv_dir) not in sys.path:
         sys.path.insert(0, str(dv_dir))
     import _gia_goi  # noqa: F401
-    from src import browser_pool, workspaces
-    from src.solvers import recaptcha, turnstile, twocaptcha
+    from src import browser_pool, main as dv_main, settings as dv_settings, workspaces
+    from src.solvers import turnstile
 
-    # CAO-1: Không stealth, không cloakbrowser
-    assert browser_pool._CLOAK_AVAILABLE is False
-    assert browser_pool._select_stealth_script() == ""
-    assert twocaptcha.is_enabled() is False
+    # CAO-1: Các tệp giải CAPTCHA/dịch vụ giải bên thứ ba đã bị xoá hẳn
+    assert not (dv_dir / "src" / "solvers" / "recaptcha.py").exists()
+    assert not (dv_dir / "src" / "solvers" / ("two" + "captcha.py")).exists()
+    assert not (dv_dir / ("requirements-" + "captcha.in")).exists()
+    assert not (dv_dir / ("requirements-" + "chromium.in")).exists()
 
-    # CAO-1: Không tự bấm / giải reCAPTCHA hay Turnstile
-    kq_r2 = asyncio.run(recaptcha.solve_recaptcha_v2("https://example.com"))
-    kq_r3 = asyncio.run(recaptcha.solve_recaptcha_v3("https://example.com", "sitekey"))
-    kq_ts = asyncio.run(turnstile.solve_turnstile("https://example.com"))
-    assert kq_r2["can_nguoi"] is True and kq_r2["ok"] is False
-    assert kq_r3["can_nguoi"] is True and kq_r3["ok"] is False
-    assert kq_ts["can_nguoi"] is True and kq_ts["ok"] is False
-    assert asyncio.run(recaptcha.tich_o_recaptcha(MagicMock())) is False
-    assert asyncio.run(turnstile._try_click_checkbox(MagicMock())) is False
+    # CAO-1: Không còn thuộc tính/hàm né phát hiện bot trong browser_pool
+    assert not hasattr(browser_pool, "_CLOAK_AVAILABLE")
+    assert not hasattr(browser_pool, "_cloak_launch")
+    assert not hasattr(browser_pool, "_select_" + "stealth" + "_script")
+
+    # CAO-1: turnstile chỉ còn nhận diện thụ động is_challenge_showing
+    assert callable(getattr(turnstile, "is_challenge_showing", None))
+    for sym in ("solve_turnstile", "_try_click_checkbox", "pass_challenge"):
+        assert not hasattr(turnstile, sym)
+
+    # CAO-1: Không còn đường API giải CAPTCHA và nhóm tính năng giải CAPTCHA
+    duong_solve = "/v1/" + "solve"
+    for r in dv_main.app.routes:
+        assert not getattr(r, "path", "").startswith(duong_solve)
+    assert ("giai_" + "captcha") not in dv_settings.NHOM_TINH_NANG_HOP_LE
+
     kq_cb = asyncio.run(workspaces.click_checkbox(MagicMock()))
     assert kq_cb["status"] == "needs_user" and kq_cb["can_nguoi"] is True
 

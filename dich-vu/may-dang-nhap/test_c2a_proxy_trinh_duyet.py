@@ -1,8 +1,7 @@
 # test_c2a_proxy_trinh_duyet.py — proxy cấu hình cho trình duyệt PHẢI tới được
 # MỌI nhánh launch trong browser_pool._open_context.
 #
-# Cớ: đo thật 23/10/2026 trên môi trường có proxy egress — nhánh CloakBrowser
-# truyền `proxy` từ đầu, nhưng nhánh Firefox (playwright gốc) và nhánh
+# Cớ: đo thật 23/10/2026 trên môi trường có proxy egress — nhánh Firefox (playwright gốc) và nhánh
 # Patchright-Chromium đều KHÔNG truyền, nên khi CAPTCHA_SOLVER_BROWSER_PROXY
 # được đặt, hai nhánh đó mở trình duyệt không proxy: trong môi trường bắt buộc
 # đi qua proxy thì mọi `goto` chết (SSL_ERROR_UNKNOWN / không tải được trang),
@@ -76,7 +75,6 @@ def _pool_gia() -> tuple[BrowserPool, _PlaywrightGia, _PlaywrightGia]:
 
 def _mo_context(engine: str, co_proxy: bool, monkeypatch) -> dict:
     monkeypatch.setattr(bp.settings, "browser", engine)
-    monkeypatch.setattr(bp, "_CLOAK_AVAILABLE", False)
     if co_proxy:
         monkeypatch.setenv("CAPTCHA_SOLVER_BROWSER_PROXY", _PROXY_TEST)
     else:

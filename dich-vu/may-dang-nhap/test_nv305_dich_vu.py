@@ -466,7 +466,7 @@ class TestHttp(unittest.TestCase):
         for phuong_thuc, url in routes:
             for headers in ({}, {"Authorization": "Bearer khoa-gia-sai"}):
                 self.assertEqual(self.client.request(phuong_thuc, url, headers=headers).status_code, 401)
-            with patch.dict(os.environ, {"CAPTCHA_SOLVER_TINH_NANG_BAT": "giai_captcha"}):
+            with patch.dict(os.environ, {"CAPTCHA_SOLVER_TINH_NANG_BAT": "luong_anh"}):
                 r = self.client.request(phuong_thuc, url, headers=self.headers)
                 self.assertEqual(r.status_code, 403)
                 self.assertEqual(r.json()["ma_loi"], "tinh_nang_tat")
