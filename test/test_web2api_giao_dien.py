@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app import so_module
+from app import kho, so_module
 from app.main import app
 from conftest import cai_git_hai_luot
 from gia import GitHubGia, GoogleGia, MayChuThat, ghi_thu_muc, tep_kho
@@ -340,7 +340,7 @@ def test_bang_chi_tiet_them_khoa_base_url_bot_khoa_va_go(trang, tmp_path, monkey
         assert trang.js("document.getElementById('tab-ket-noi').getAttribute('aria-selected')") == "true"
         # NV255: không còn nút riêng trên ô để kiểm — trạng thái «Đang chạy» của ô là đủ.
 
-        luu = json.loads((tmp_path / "bi_mat" / "ai-gia.json").read_text())
+        luu = kho.doc_bi_mat("ai-gia")
         assert luu["api_keys"] == [K_TOT]
         assert json.loads((tmp_path / "modules.json").read_text())["modules"][0]["cau_hinh_cong_khai"]["base_url"] \
             == "https://proxy-cua-toi.example/v1"
@@ -361,7 +361,7 @@ def test_bang_chi_tiet_them_khoa_base_url_bot_khoa_va_go(trang, tmp_path, monkey
         trang.bam("document.getElementById('nut-luu-cau-hinh')")
         trang.cho("document.querySelector('#lien-ket [data-gon=api_keys] .gia-tri-gon')?.textContent === '••••• 2 khoá đã lưu'",
                   han=15, mo_ta="hai khoá")
-        assert json.loads((tmp_path / "bi_mat" / "ai-gia.json").read_text())["api_keys"] == [K_TOT, k3]
+        assert kho.doc_bi_mat("ai-gia")["api_keys"] == [K_TOT, k3]
         assert json.loads((tmp_path / "modules.json").read_text())["modules"][0]["cau_hinh_cong_khai"]["base_url"] \
             == "https://proxy-cua-toi.example/v1"
         # Bớt TỪNG khoá: «Đổi», bấm «Bớt» ở khoá đầu rồi lưu.
@@ -371,7 +371,7 @@ def test_bang_chi_tiet_them_khoa_base_url_bot_khoa_va_go(trang, tmp_path, monkey
         trang.bam("document.getElementById('nut-luu-cau-hinh')")
         trang.cho("document.querySelector('#lien-ket [data-gon=api_keys] .gia-tri-gon')?.textContent === '••••• 1 khoá đã lưu'",
                   han=15, mo_ta="còn một khoá")
-        assert json.loads((tmp_path / "bi_mat" / "ai-gia.json").read_text())["api_keys"] == [k3]
+        assert kho.doc_bi_mat("ai-gia")["api_keys"] == [k3]
         html = trang.js("document.documentElement.outerHTML")
         assert K_TOT not in html and k3 not in html
 

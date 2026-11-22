@@ -23,7 +23,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from app import sao_luu, so_module
+from app import kho, sao_luu, so_module
 from app.main import app
 from gia import MayChuThat
 from ui_chung import CO_CHROME, dang_nhap_quan_tri, trang, trinh_duyet  # noqa: F401 — fixture
@@ -173,8 +173,8 @@ def test_doi_tep_sau_kiem_thi_phai_kiem_lai(trang, tmp_path, monkeypatch):
 
 
 def test_ban_co_muc_bi_tu_choi_khong_ap_dung_duoc(trang, tmp_path, monkeypatch):
-    (tmp_path / "bi_mat").mkdir(mode=0o700)
-    (tmp_path / "bi_mat" / "xa1.json").write_text(json.dumps({"api_key": "sk-lan-0000000000000000000000000000xyzw"}))
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path))
+    kho.ghi_bi_mat("xa1", {"api_key": "sk-lan-0000000000000000000000000000xyzw"})
     rec = {"id": "xa1", "ten": "GPU", "tien_to": "xa1", "base_url": "http://192.168.1.220:8000/v1",
            "cai_luc": "2026-10-13T00:00:00+00:00"}
     (tmp_path / "tu_xa.json").write_text(json.dumps({"modules": [rec]}))

@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import so_module
+from app import kho, so_module
 from app.main import app
 from app.nguon_git import NguonGit
 from app.so_module import SoModule
@@ -194,7 +194,8 @@ def test_them_bot_khoa_tung_cai_khong_lo_khoa(du_lieu, google, caplog):
         # (nếu bị đặt lại mặc định, module gọi Google THẬT và hỏng vì mạng đã bị chặn).
         r = goi("POST", "/api/modules/gemini-api/cai", json={"cau_hinh": {"api_keys": {"giu": [0], "them": [K2]}}})
         assert r.status_code == 200 and r.json()["ok"], r.text
-        assert json.loads((du_lieu / "bi_mat" / "gemini-api.json").read_text())["api_keys"] == [K1, K2]
+        assert (du_lieu / "bi_mat" / "gemini-api.json").read_bytes().startswith(b"W2A1\x01")
+        assert kho.doc_bi_mat("gemini-api")["api_keys"] == [K1, K2]
         assert goi("GET", "/api/modules/gemini-api/cau-hinh").json()["gia_tri"]["api_keys"] == [
             "…" + K1[-4:], "…" + K2[-4:]]
 
@@ -205,20 +206,20 @@ def test_them_bot_khoa_tung_cai_khong_lo_khoa(du_lieu, google, caplog):
         # Bớt khoá thứ nhất: chỉ giữ chỉ số 1.
         r = goi("POST", "/api/modules/gemini-api/cai", json={"cau_hinh": {"api_keys": {"giu": [1]}}})
         assert r.status_code == 200 and r.json()["ok"], r.text
-        assert json.loads((du_lieu / "bi_mat" / "gemini-api.json").read_text())["api_keys"] == [K2]
+        assert kho.doc_bi_mat("gemini-api")["api_keys"] == [K2]
         goi("POST", "/v1/chat/completions", json=tin())
         assert [x for x in google.nhat_ky if x["duong"] == "chat"][-1]["khoa"] == K2
 
         # Danh sách thường (không phải dạng giu/them) vẫn là THAY cả danh sách.
         r = goi("POST", "/api/modules/gemini-api/cai", json={"cau_hinh": {"api_keys": [K3]}})
         assert r.status_code == 200
-        assert json.loads((du_lieu / "bi_mat" / "gemini-api.json").read_text())["api_keys"] == [K3]
+        assert kho.doc_bi_mat("gemini-api")["api_keys"] == [K3]
 
         # Đầu vào sai ở biên → 400 rõ ràng, không lưu gì.
         for sai in ({"giu": ["0"]}, {"giu": [7]}, {"giu": [0], "la": 1}, {"them": "chuoi"}):
             r = goi("POST", "/api/modules/gemini-api/cai", json={"cau_hinh": {"api_keys": sai}})
             assert r.status_code == 400, (sai, r.text)
-        assert json.loads((du_lieu / "bi_mat" / "gemini-api.json").read_text())["api_keys"] == [K3]
+        assert kho.doc_bi_mat("gemini-api")["api_keys"] == [K3]
 
         phan_hoi += [c.get("/api/modules", headers=QT).text, c.get("/api/modules/catalog", headers=QT).text,
                      (du_lieu / "modules.json").read_text()]

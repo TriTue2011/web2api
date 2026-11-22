@@ -62,6 +62,12 @@ LichTrinh = lich_mod.LichTrinh
 MANIFEST = json.loads((THU_MUC / "manifest.json").read_text(encoding="utf-8"))
 
 
+@pytest.fixture(autouse=True)
+def _co_lap_du_lieu(tmp_path, monkeypatch):
+    """Cô lập WEB2API_DATA cho từng test để cổng khoi_phuc_phien.giu_luot() không chạm /data."""
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data"))
+
+
 class DongHoGia:
     """Đồng hồ giả cho test: không sleep thật."""
     def __init__(self, moc=1_000_000.0):

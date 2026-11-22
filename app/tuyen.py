@@ -5803,16 +5803,16 @@ def _email_cua_khoa_trong_module(module: Any, khoa: str) -> str:
                         em = str(item.get("email") or "").strip().lower()
                         if em and "@" in em:
                             return em
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("khoi-phuc: tra email từ module thất bại (%s)", type(e).__name__)
     try:
         bg = kho_tai_khoan_mod.tim_theo_id(khoa)
         if isinstance(bg, dict):
             em = str(bg.get("email") or "").strip().lower()
             if em and "@" in em:
                 return em
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("khoi-phuc: tra email từ kho tài khoản thất bại (%s)", type(e).__name__)
     return ""
 
 

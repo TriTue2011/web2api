@@ -7,7 +7,7 @@ import stat
 import pytest
 from fastapi.testclient import TestClient
 
-from app import so_module
+from app import kho, so_module
 from app.main import app
 from app.tu_xa import kiem_url_lan
 from gia import MayChuThat, OpenAIGia
@@ -115,7 +115,9 @@ def test_dang_ky_dung_va_khong_ro_khoa(du_lieu, xa):
             assert KHOA_XA not in vb
         assert "…xyzw" in ds
         p = du_lieu / "bi_mat" / "gpu-lan.json"
-        assert json.loads(p.read_text()) == {"api_key": KHOA_XA} and stat.S_IMODE(p.stat().st_mode) == 0o600
+        raw = p.read_bytes()
+        assert raw.startswith(b"W2A1\x01") and KHOA_XA.encode() not in raw
+        assert kho.doc_bi_mat("gpu-lan") == {"api_key": KHOA_XA} and stat.S_IMODE(p.stat().st_mode) == 0o600
     # Khởi động lại: nạp lại từ tu_xa.json.
     with TestClient(app) as c:
         assert [x["id"] for x in c.get("/v1/models", headers=QT).json()["data"]] == ["lan/qwen-3b"]

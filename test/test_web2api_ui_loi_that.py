@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from app import so_module
+from app import kho, so_module
 from app.main import app
 from gia import GitHubGia, GoogleGia, MayChuThat, tep_kho
 from ui_chung import CO_CHROME, dang_nhap_quan_tri, trang, trinh_duyet  # noqa: F401 — fixture
@@ -97,7 +97,7 @@ def test_cai_gemini_tu_git_qua_giao_dien_voi_loi_that(trang, tmp_path, monkeypat
             trang.cho("!document.querySelector('#form-them')", han=15, mo_ta="form đóng sau khi lưu")
             tin = trang.chu("#tin-ai")
             assert f"…{K_TOT[-4:]} dùng được" in tin and "2 model" in tin, tin
-            assert json.loads((tmp_path / "bi_mat" / "gemini-api.json").read_text())["api_keys"] == [K_TOT]
+            assert kho.doc_bi_mat("gemini-api")["api_keys"] == [K_TOT]
             assert trang.js("window.__khongTaiLai") == 1
 
             # Studio: chat stream qua /v1 thật → Google giả; ba chế độ vì manifest khai chat, anh, video.

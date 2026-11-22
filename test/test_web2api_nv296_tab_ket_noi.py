@@ -16,6 +16,7 @@ import json
 import httpx
 import pytest
 
+from app import kho
 from test_web2api_giao_dien import QT, loi_that, o
 from ui_chung import CO_CHROME, dang_nhap_quan_tri, trang, trinh_duyet  # noqa: F401 — fixture
 
@@ -171,7 +172,7 @@ def test_da_ket_noi_bi_mat_an_bam_doi_moi_hien_o_khong_lo_gia_tri(trang, tmp_pat
                   han=15, mo_ta="địa chỉ mới hiện ở dạng thu gọn")
         assert trang.chu("#lien-ket [data-gon=mat_khau] .gia-tri-gon") == "••••• đã lưu"
         khong_lo_bi_mat(trang)
-        luu = json.loads((tmp_path / "bi_mat" / "thiet-bi-gia.json").read_text())
+        luu = kho.doc_bi_mat("thiet-bi-gia")
         assert luu["mat_khau"] == MAT_KHAU      # mật khẩu cũ còn nguyên sau khi chỉ sửa địa chỉ
 
 

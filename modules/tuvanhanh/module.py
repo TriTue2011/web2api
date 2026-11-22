@@ -375,8 +375,8 @@ class Module:
                         continue
                     try:
                         kp.ghi_ket_qua_dang_nhap(mid, khoa_tk, kq)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        log.warning("tuvanhanh: ghi kết quả đăng nhập thất bại (%s)", type(e).__name__)
                     if _ket_qua_ok(kq):
                         ok = True
                     else:

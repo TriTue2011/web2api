@@ -475,3 +475,22 @@ def test_m6_khoa_giao_dich_loai_tru_lan_nhau_va_fail_closed(tmp_path, monkeypatc
             with kp._khoa_giao_dich():
                 da_vao_than = True
     assert not da_vao_than
+
+
+def test_conftest_luoi_chan_mang_chan_transport_ghim_ip_ra_ngoai_loopback(monkeypatch):
+    """Lưới chặn mạng test/conftest.py phải chặn kết nối trực tiếp ra ngoài loopback
+    qua TransportGhimIp (ngay cả khi DNS trả IP công khai trên máy có mạng)."""
+    import socket
+    from app.tu_xa import _dia_chi_bi_chan
+
+    def _dns_cong_khai(host, port, *a, **kw):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.51.100.23", port or 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _dns_cong_khai)
+
+    async def _goi():
+        async with httpx.AsyncClient(transport=TransportGhimIp(_dia_chi_bi_chan)) as c:
+            return await c.get("https://dich-cong-khai.example.test/")
+
+    with pytest.raises(httpx.ConnectError, match="lưới chặn mạng test"):
+        asyncio.run(_goi())

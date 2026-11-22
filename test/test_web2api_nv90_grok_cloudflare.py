@@ -353,8 +353,8 @@ def test_che_do_google_dung_tai_dung_ho_so_khong_luu_phien_rieng(mod, may_chu_ph
     KHÔNG tự đăng nhập Google riêng, KHÔNG lưu cookie accounts.google.com vào
     kho module. Hồ sơ đã có phiên (cookie sso) → thành công, không nhập lại,
     mật khẩu bị xoá."""
-    mod._goc_https = may_chu_phien
     mod._nap_tu({"tai_khoan": ["sso=abc"], "che_do_dang_nhap": "google"})
+    mod._goc_https = may_chu_phien
     td = TrinhDuyetGia(trang={
         "https://grok.com/": {
             "tin_hieu": ["da_dang_nhap"],
@@ -376,8 +376,8 @@ def test_che_do_google_dung_tai_dung_ho_so_khong_luu_phien_rieng(mod, may_chu_ph
 
 def test_che_do_google_gap_thu_thach_thi_can_nguoi(mod, may_chu_phien):
     """Chế độ google: hồ sơ gặp thử thách → can_nguoi, không tự vượt."""
-    mod._goc_https = may_chu_phien
     mod._nap_tu({"tai_khoan": ["sso=abc"], "che_do_dang_nhap": "google"})
+    mod._goc_https = may_chu_phien
     td = TrinhDuyetGia(trang={
         "https://grok.com/": {"tin_hieu": ["thu_thach_truy_cap"], "cookie": {}}})
     mod._tao_trinh_duyet = lambda: td
@@ -390,8 +390,8 @@ def test_che_do_google_gap_thu_thach_thi_can_nguoi(mod, may_chu_phien):
 
 def test_mat_khau_khong_vao_log_khi_vuot_va_google(mod, caplog, may_chu_phien):
     """Mật khẩu không lọt vào log ở cả bước vượt thử thách và chế độ google."""
-    mod._goc_https = may_chu_phien
     mod._nap_tu({"tai_khoan": ["sso=abc"], "che_do_dang_nhap": "google"})
+    mod._goc_https = may_chu_phien
     td = TrinhDuyetGia(trang={
         "https://grok.com/": {
             "tin_hieu": ["da_dang_nhap"],

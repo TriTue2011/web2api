@@ -11,12 +11,14 @@ vào proxy chết (cổng 9, discard) và hỏng ngay, còn máy chủ giả c�
 """
 
 import asyncio
+import ipaddress
 import logging
 import os
 import sys
 import warnings
 from pathlib import Path
 
+import httpx
 import pytest
 
 #: NV309-c: giãn cách Google = 0 trong test (pacing 25 giây là hành vi
@@ -55,6 +57,26 @@ MOI_TRUONG_CHAN_MANG = {
 }
 
 
+_ASYNC_TRANSPORT_GOC = httpx.AsyncHTTPTransport.handle_async_request
+_SYNC_TRANSPORT_GOC = httpx.HTTPTransport.handle_request
+
+
+def _la_dich_loopback(host: str | None) -> bool:
+    """Chỉ cho phép kết nối trực tiếp tới loopback trong test; chặn mọi IP/tên miền ngoài."""
+    if not host:
+        return False
+    h = host.strip().lower().strip("[]")
+    if h == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
+
+
 @pytest.fixture(autouse=True)
 def chan_mang_that(monkeypatch):
     for k, v in MOI_TRUONG_CHAN_MANG.items():
@@ -65,6 +87,24 @@ def chan_mang_that(monkeypatch):
               "WEB2API_ADMIN_KEY", "WEB2API_TEST_CHO_PHEP_LOOPBACK", "WEB2API_MAY_RAM_MB", "WEB2API_MAY_CPU",
               "TZ"):  # TZ của máy chạy test không được đổi kết quả: test cần múi giờ thì tự đặt
         monkeypatch.delenv(k, raising=False)
+
+    # TransportGhimIp cố ý bỏ qua HTTP_PROXY/HTTPS_PROXY (proxy phân giải lại DNS sẽ phá ghim IP).
+    # Chặn luôn kết nối trực tiếp (không qua proxy) ra ngoài loopback ở tầng vận chuyển httpx
+    # để test quên trỏ máy chủ giả không bao giờ lọt ra Internet thật trên máy có mạng.
+    async def _async_chan_ngoai(self, request):
+        if (type(getattr(self, "_pool", None)).__name__ == "AsyncConnectionPool"
+                and not _la_dich_loopback(request.url.host)):
+            raise httpx.ConnectError("lưới chặn mạng test: chặn kết nối trực tiếp ra ngoài loopback", request=request)
+        return await _ASYNC_TRANSPORT_GOC(self, request)
+
+    def _sync_chan_ngoai(self, request):
+        if (type(getattr(self, "_pool", None)).__name__ == "ConnectionPool"
+                and not _la_dich_loopback(request.url.host)):
+            raise httpx.ConnectError("lưới chặn mạng test: chặn kết nối trực tiếp ra ngoài loopback", request=request)
+        return _SYNC_TRANSPORT_GOC(self, request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _async_chan_ngoai)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _sync_chan_ngoai)
 
 
 def cai_git_hai_luot(client, id_: str, headers: dict | None = None, duong_dan: str | None = None):

@@ -16,6 +16,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app import kho
 from app.main import app
 from gia import GoogleGia, MayChuThat
 
@@ -126,10 +127,12 @@ def test_cai_khoa_tot_xau_lan_lon(client, google, du_lieu, caplog):
     assert kq["…" + K1[-4:]]["ok"] is True and kq["…" + K1[-4:]]["so_model"] == 2
     assert kq["…" + KSAI[-4:]]["ok"] is False and "401" in kq["…" + KSAI[-4:]]["loi"]
     assert "cau_hinh_luu" not in j
-    # Bí mật: chỉ khoá TỐT được lưu, tệp 0600; modules.json công khai chỉ có dạng che.
+    # Bí mật: chỉ khoá TỐT được lưu (mã hoá W2A1 khi có khoá chính), tệp 0600; modules.json công khai chỉ có dạng che.
     p = du_lieu / "bi_mat" / "gemini-api.json"
     assert stat.S_IMODE(p.stat().st_mode) == 0o600
-    assert json.loads(p.read_text())["api_keys"] == [K1]
+    raw = p.read_bytes()
+    assert raw.startswith(b"W2A1\x01") and K1.encode() not in raw
+    assert kho.doc_bi_mat("gemini-api")["api_keys"] == [K1]
     cong_khai = (du_lieu / "modules.json").read_text()
     assert "…" + K1[-4:] in cong_khai
     khong_ro_khoa(r.text, cong_khai, ds, catalog, caplog.text)

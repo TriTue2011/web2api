@@ -72,14 +72,18 @@ def test_khoa_tu_sinh_lan_dau_0600_khong_in_ra_log(tmp_path, monkeypatch, caplog
     with caplog.at_level(logging.DEBUG):
         with TestClient(app) as c:
             p = tmp_path / "admin_key"
-            khoa = p.read_text().strip()
+            raw = p.read_bytes()
+            assert raw.startswith(b"W2A1\x01")
+            khoa = xac_thuc.khoa_quan_tri()
+            assert khoa.encode("utf-8") not in raw
             assert len(khoa) >= 40
             assert stat.S_IMODE(p.stat().st_mode) == 0o600
             assert c.get("/v1/models", headers={"Authorization": f"Bearer {khoa}"}).status_code == 200
     assert khoa not in caplog.text
     # báo ĐƯỜNG DẪN đầy đủ để người vận hành tìm được (đường dẫn không bị che thừa)
     assert str(p) in caplog.text
-    assert xac_thuc.khoa_quan_tri() == khoa  # lần sau đọc lại đúng khoá cũ, không sinh mới
+    xac_thuc._KHOA_TU_TEP.clear()
+    assert xac_thuc.khoa_quan_tri() == khoa  # lần sau đọc lại đúng khoá cũ từ đĩa, không sinh mới
 
 
 def test_tep_khoa_rong_thi_khong_chap_nhan_khoa_rong(tmp_path, monkeypatch):
