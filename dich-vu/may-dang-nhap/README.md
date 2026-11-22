@@ -299,3 +299,13 @@ Các tệp sau từ kho `chatgpt2api` (thư mục `captcha-solver/` và liên qu
   - *Lý do*: Tài liệu riêng của c2a, được thay thế bằng tài liệu chuẩn hoá riêng của dịch vụ trong web2api (`README.md` này).
 - **Giao diện frontend c2a**: `web/src`
   - *Lý do*: Giao diện web riêng của c2a không thuộc phạm vi dịch vụ backend API; web2api sử dụng hệ thống giao diện tích hợp riêng.
+
+## 10. Token reCAPTCHA Enterprise cho đường Flow — GIỮ CÓ CHỦ ĐÍCH (chủ máy quyết 22/11/2026)
+
+**Là gì.** `src/solvers/flow_google.py::_get_recaptcha_token` (gọi ở bước `flow_generate`) và `src/solvers/flow_rpc.py` (`FLOW_MINT_JS`, `install_captcha_hook`) gọi **`grecaptcha.enterprise.execute` của chính trang Flow** trong phiên trình duyệt đã đăng nhập thật để lấy token chấm điểm vô hình, rồi dùng token đó gọi API Flow bằng REST.
+
+**Không phải.** Không gọi dịch vụ giải hộ bên thứ ba; không tự bấm ô «Tôi không phải người máy»; không giải ảnh hay âm thanh; không giả lập chuột/phím để vượt thử thách. Khi trang hiện thử thách thật (ảnh, ô bấm, yêu cầu xác minh) luồng **dừng** với `can_nguoi` và báo, không thử lại vòng lặp.
+
+**Điều kiện dùng.** Chỉ chạy với tài khoản và phiên của người dùng đã đăng nhập; điểm chấm do Google quyết định, thấp thì Flow từ chối và ta không cố vượt.
+
+**Điểm nhạy cảm cần biết (ghi trung thực).** Bản Flow 22/09/2026 gán `action = extension_hijack_detected` cho token đúc qua hàm công khai (Flow bọc hàm này để phát hiện tiện ích/tự động). Mã hiện **bỏ qua phiên bản đã bị bọc** và, nếu kết quả mang action đó, **đổi lại về action của lệnh gọi** (`flow_rpc.py` khoảng dòng 42, 152, 162). Phần này là cách *vòng qua tín hiệu chống tự động của Flow*, không chỉ là gọi widget một cách thụ động. Chủ máy đã chọn giữ nguyên toàn bộ đường này; nếu chính sách của Google hoặc yêu cầu của dự án thay đổi, đây là chỗ gỡ đầu tiên (xoá `install_captcha_hook`, nhánh sửa action và để tạo ảnh Flow đi qua giao diện thật).
