@@ -5660,11 +5660,15 @@ async def bat_dau_dang_nhap_tu_dong(request: Request):
                     danh_tinh_mod.cap_nhat_trang_thai(dt_id, ho_so=ho_so)
             except Exception as e:
                 log.warning("danh-tinh-dong: lỗi chuẩn bị danh tính/hồ sơ: %s", type(e).__name__)
+                # Nếu lỗi do trùng ho_so với danh tính khác (409 ho_so_da_gan) thì TUYỆT ĐỐI không đóng/xoá hồ sơ đó.
+                ho_so_can_dong = None if getattr(e, "code", None) == "ho_so_da_gan" else (
+                    ho_so if da_tao_hs else None
+                )
                 if da_tao_dt and dt_id:
-                    await _don_danh_tinh_do_dang(app, mod_td, dt_id, ho_so if da_tao_hs else None)
-                elif da_tao_hs and ho_so:
+                    await _don_danh_tinh_do_dang(app, mod_td, dt_id, ho_so_can_dong)
+                elif ho_so_can_dong:
                     try:
-                        await mod_td.trinh_duyet_dong(ho_so, giu_phien=False)
+                        await mod_td.trinh_duyet_dong(ho_so_can_dong, giu_phien=False)
                     except Exception as e:
                         log.warning("danh-tinh-dong: trinh_duyet_dong lỗi: %s", type(e).__name__)
                 dong.xoa_bi_mat()

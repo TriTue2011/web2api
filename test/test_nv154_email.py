@@ -366,6 +366,29 @@ def test_loi_lien_tiep_thi_dung_va_bao_mot_lan(caplog):
     assert len(FakeIMAP.instances) == n_truoc
 
 
+def test_loi_lien_tiep_khi_uptime_nho_hon_backoff(monkeypatch, caplog):
+    """Mốc _lan_poll chưa đặt / 0.0 không bị lùi nhịp chặn khi time.monotonic() < 300 s (CI mới boot)."""
+    monkeypatch.setattr(mem.time, "monotonic", lambda: 120.0)
+    m = _mod()
+    orig_uid = FakeIMAP.uid
+
+    def _uid(self, cmd, *a):
+        raise OSError("dut")
+
+    FakeIMAP.uid = _uid
+    try:
+        with caplog.at_level(logging.WARNING, logger="modules.email.module"):
+            for _ in range(12):
+                for acc in m._tai_khoan:
+                    m._lan_poll[acc["id"]] = 0
+                assert _chay(m.hoi_vong()) == []
+    finally:
+        FakeIMAP.uid = orig_uid
+    so_lan_dung = sum(1 for r in caplog.records
+                      if "dung vi loi lien tiep" in r.getMessage())
+    assert so_lan_dung == 1
+
+
 def test_go_module_dung_vong_nen():
     m = _mod()
     _chay(m.dung())

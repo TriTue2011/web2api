@@ -410,7 +410,8 @@ def _khoa_duoc_xac_nhan(module: Any, khoa: Any) -> bool:
         if not isinstance(danh_sach, (list, tuple)):
             return False
         return khoa in danh_sach
-    except Exception:
+    except Exception as e:
+        log.warning("khoi-phuc: khoa_tai_khoan lỗi: %s", type(e).__name__)
         return False
 
 
@@ -581,6 +582,33 @@ def _quy_tac_cua(module: Any) -> list:
         log.warning("khoi-phuc: quy_tac_tin_hieu lỗi: %s", type(e).__name__)
         return []
     return list(q) if isinstance(q, list) else []
+
+
+_TIN_HIEU_THU_THACH_CHUNG = frozenset({
+    "thu_thach_truy_cap", "captcha", "xac_minh", "xac_minh_thiet_bi",
+})
+
+
+def _tin_hieu_thu_thach_cua(module: Any) -> set[str]:
+    """Tập mã tín hiệu thử thách luôn dừng `can_nguoi` trước tầng (b).
+
+    Gộp tập chung của lõi với mã bổ sung do module khai báo qua phương thức
+    tuỳ chọn ``tin_hieu_thu_thach()`` (mã mở — lõi không mang tên nhà cung
+    cấp hay dịch vụ trung gian). Riêng ``2fa`` luôn do nhánh kiểm TOTP quyết định.
+    """
+    tap = set(_TIN_HIEU_THU_THACH_CHUNG)
+    fn = getattr(module, "tin_hieu_thu_thach", None)
+    if callable(fn):
+        try:
+            them = fn()
+            if isinstance(them, (set, frozenset, list, tuple)):
+                for ma in them:
+                    if isinstance(ma, str) and ma.strip():
+                        tap.add(ma.strip())
+        except Exception as e:
+            log.warning("khoi-phuc: tin_hieu_thu_thach lỗi: %s", type(e).__name__)
+    tap.discard("2fa")
+    return tap
 
 
 async def _tin_hieu_an_toan(trinh_duyet: Any, quy_tac: list) -> set:
@@ -2000,20 +2028,20 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
                 tang_bo_qua[TANG_B] = "chưa cấu hình được bộ điều khiển cho hồ sơ đã gắn"
                 bo_qua_tang(TANG_B, "cau_hinh_thieu", "dich_vu_phu")
             else:
-                # NV94-b: quy tắc tín hiệu cấu trúc do module khai (mã mở).
+                # NV94-b: quy tắc tín hiệu cấu trúc và tín hiệu thử thách do module khai (mã mở).
                 quy_tac_b = _quy_tac_cua(module)
+                chan_thu_thach_b = _tin_hieu_thu_thach_cua(module)
 
                 async def _thu_thach_con() -> bool:
                     """Còn tín hiệu thử thách truy cập không (đọc an toàn).
 
-                    CAPTCHA/Cloudflare/xác minh thiết bị luôn dừng ngay; 2FA chỉ
-                    dừng khi KHÔNG có TOTP đã lưu để tự điền.
+                    CAPTCHA/thử thách truy cập/xác minh thiết bị luôn dừng ngay;
+                    2FA chỉ dừng khi KHÔNG có TOTP đã lưu để tự điền.
                     """
                     if trinh_duyet is None:
                         return False
                     th = await _tin_hieu_an_toan(trinh_duyet, quy_tac_b)
-                    chan = {"thu_thach_truy_cap", "captcha", "cloudflare",
-                            "xac_minh", "xac_minh_thiet_bi"}
+                    chan = set(chan_thu_thach_b)
                     if totp_dung is None:
                         chan.add("2fa")
                     return bool(chan & th)
@@ -2082,8 +2110,9 @@ async def _khoi_phuc(module, tai_khoan, *, trinh_duyet, dung_mat_khau_luu,
                         if callable(dong):
                             try:
                                 await dong()
-                            except Exception:
-                                pass
+                            except Exception as e:
+                                log.warning("khoi-phuc: đóng trình duyệt lỗi: %s",
+                                            type(e).__name__)
                     kq = kq_b
                 else:
                     # Người gọi tự quản vòng đời trình duyệt: kiểm trước khi

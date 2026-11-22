@@ -278,6 +278,8 @@ class VongLamMoiModel:
                     raise
                 except Exception as e:
                     log.warning("Vòng làm mới model chu kỳ lỗi: %s", type(e).__name__)
+                if self._dung_co:
+                    break
                 chu_ky = chu_ky_gio()
                 await self._ngu(chu_ky * 3600.0)
         except asyncio.CancelledError:

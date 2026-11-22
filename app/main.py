@@ -405,7 +405,7 @@ async def api_do_tai_nguyen(request: Request):
     import time as _time
 
     nguoi = getattr(request.state, "nguoi_goi", "quan_tri")
-    if nguoi in _DANG_DO or _time.monotonic() - _LAN_DO_CUOI.get(nguoi, 0.0) < 1.0:
+    if nguoi in _DANG_DO or (nguoi in _LAN_DO_CUOI and _time.monotonic() - _LAN_DO_CUOI[nguoi] < 1.0):
         return JSONResponse(
             {"loi": "Đo quá dày: mỗi người dùng chỉ được đo 1 lần/giây."},
             status_code=429, headers={"Retry-After": "1", "Cache-Control": "no-store"})

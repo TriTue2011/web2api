@@ -489,6 +489,10 @@ class Module:
                            "cloudflare", "thu_thach_truy_cap"}
     _TIN_HIEU_CAPTCHA = khoa_serial.TIN_HIEU_CAPTCHA | {"cloudflare"}
 
+    def tin_hieu_thu_thach(self) -> set[str]:
+        """Tín hiệu thử thách cần dừng can_nguoi trước tầng (b) (trừ 2fa do TOTP quyết định)."""
+        return set(self._TIN_HIEU_CAN_NGUOI) - {"2fa"}
+
     def _tao_client(self, session_key: str) -> ClaudeWebClient:
         """Mối nối để test chích máy chủ giả (NV93).
 

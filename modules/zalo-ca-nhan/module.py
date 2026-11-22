@@ -219,7 +219,7 @@ class Module:
         }}
 
     def _dich_can_lam_moi(self) -> bool:
-        return (time.monotonic() - self._dich_luc) >= _TTL_DICH_GIAY
+        return not self._dich_luc or (time.monotonic() - self._dich_luc) >= _TTL_DICH_GIAY
 
     async def _lam_moi_dich(self) -> list[dict]:
         """Làm mới bộ đệm đích từ dịch vụ (đường ASYNC — gọi từ cai/hoi_vong/

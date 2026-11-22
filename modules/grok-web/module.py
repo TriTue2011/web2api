@@ -387,6 +387,10 @@ class Module:
                            "cloudflare", "thu_thach_truy_cap"}
     _TIN_HIEU_CAPTCHA = khoa_serial.TIN_HIEU_CAPTCHA | {"cloudflare"}
 
+    def tin_hieu_thu_thach(self) -> set[str]:
+        """Tín hiệu thử thách cần dừng can_nguoi trước tầng (b) (trừ 2fa do TOTP quyết định)."""
+        return set(self._TIN_HIEU_CAN_NGUOI | self._TIN_HIEU_CAN_NGUOI_BO_SUNG) - {"2fa"}
+
     def _tao_client(self, jar) -> GrokWebClient:
         """Mối nối để test chích máy chủ giả (probe thử thách Cloudflare)."""
         return GrokWebClient(jar, base_url=self._goc_https or GOC_HTTPS_MAC_DINH)

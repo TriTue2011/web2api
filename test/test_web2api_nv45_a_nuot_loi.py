@@ -94,7 +94,7 @@ DA_KIEM_TOAN = {
     ("modules/muse/module.py", "_giai_ma_khoa_thiet_bi"),
     ("modules/muse2api/module.py", "bo"),
     # Đã duyệt NV88 (đọc từng hàm): bỏ qua lỗi theo hướng AN TOÀN, không mở quyền.
-    ("modules/chatgpt-web/module.py", "_kiem_token"),  # lỗi mạng lạ → coi token hỏng (fail-closed)
+    # _kiem_token của chatgpt-web đã thêm nhánh nem_loi (không còn trả mặc định trần).
     ("modules/chatgpt-web/module.py", "mat_khau_da_luu"),  # kho hỏng → coi như chưa lưu mật khẩu
     # Đã duyệt NV89 (đọc từng hàm, cùng mẫu chatgpt-web): kho đọc hỏng → coi
     # như chưa lưu mật khẩu → dang_nhap_lai/tầng (b) trả THẤT BẠI (fail-closed).
@@ -104,16 +104,14 @@ DA_KIEM_TOAN = {
     # Đã duyệt NV122 (đọc từng hàm): hop_thu_ra() của module đọc hộp thư lạ hỏng →
     # bỏ module đó (continue), tiếp tục quét module khác — fail-closed, không mở quyền.
     ("app/ma_xac_minh.py", "danh_sach_hop_thu"),
-    # Logic vượt thử thách tách ra lõi dùng chung (NV91 tầng b, NV92 dùng luôn).
-    ("app/khoi_phuc_phien.py", "vuot_thu_thach_toi_da"),  # lỗi lạ khi đọc tín hiệu/cố vượt → False = không vượt được → can_nguoi
+    # vuot_thu_thach_toi_da của app/khoi_phuc_phien.py đã bị gỡ theo ranh giới cứng không vượt CAPTCHA.
     ("app/khoi_phuc_phien.py", "la_captcha_chu"),  # đọc tín hiệu hỏng → False; bên gọi đã fail-closed trước đó nếu tin_hieu() ném
     # Đã duyệt NV91 (đọc từng hàm): dọn dẹp best-effort khi gỡ module/tắt máy —
     # chờ tác vụ đã huỷ xong; lỗi của tác vụ không được làm hỏng bước dọn.
     ("app/tu_lam_moi.py", "huy_cua_module"),  # dọn tác vụ nền của module bị gỡ: nuốt lỗi tác vụ đã huỷ
     ("app/tu_lam_moi.py", "huy_tat_ca"),  # dọn mọi tác vụ khi tắt máy/cuối test: nuốt lỗi tác vụ đã huỷ
     ("app/tu_lam_moi.py", "dung"),  # QuanLyTuLamMoi.dung: chờ tác vụ đồng bộ đã huỷ; lỗi không được chặn tắt máy
-    # Đã duyệt NV94 (đọc từng hàm): bỏ qua lỗi theo hướng AN TOÀN, không mở quyền.
-    ("app/khoi_phuc_phien.py", "khoi_phuc"),  # giành trình duyệt lỗi (409 bận/không mở) → log.warning + tầng (b) hỏng mã trinh_duyet_ban → sang tầng kế; finally dong() best-effort
+    # Đã duyệt NV94 (đọc từng hàm): khoi_phuc đã tách và _khoi_phuc finally nay ghi log.warning nên không còn nuốt im lặng.
     ("app/tu_lam_moi.py", "_dang_chay_hien_tai"),  # registry dang_chay hỏng → None → khoi_phuc chạy không cầu nối (đường cũ)
     # NV256: 4 hàm danh_tinh_id_cua của chatgpt/claude/gemini/grok-web đã bị gỡ cùng tính năng «danh tính»
     # ở NV219 — không còn điểm nuốt lỗi nào để kiểm toán, xoá entry stale (bài học NV98).
@@ -186,10 +184,7 @@ DA_KIEM_TOAN = {
     # hỏng/thiếu/không phải số nguyên dương → None → _jwt_con_han False → coi phiên chết, chạy tiếp luồng
     # onboard đầy đủ (đóng khi lỗi, không dùng token không đọc được).
     ("modules/may-dang-nhap/module.py", "_exp_cua_jwt"),
-    # Đã duyệt NV256 (đọc hàm, 23/10/2026): quét phiên rẻ qua refresh-jwt; gọi HTTP lỗi → None → luồng
-    # onboard mật khẩu+TOTP chạy tiếp (đường an toàn đầy đủ, không dùng phiên nửa vời). Móc gắn token
-    # vào khoá sổ lỗi thì chỉ ghi log kiểu lỗi (không im lặng, không kèm token).
-    ("modules/may-dang-nhap/module.py", "_thu_refresh_jwt_openai_goc"),
+    # Đã duyệt NV256 (đọc hàm, 23/10/2026): quét phiên rẻ qua refresh-jwt — ở dn2 đã chuyển sang lam_moi_jwt có ghi log.warning, không còn nuốt im lặng.
     # Đã duyệt NV256 (đọc hàm, 23/10/2026): tìm module OAuth theo nhóm — liệt kê thực thể của một module
     # lỗi → bỏ qua module đó, thử module tiếp theo (không để một module hỏng chặn cả vòng tìm). Trả None
     # khi không tìm được (phía gọi xử lý None, không giả có).
@@ -201,9 +196,10 @@ DA_KIEM_TOAN = {
     # Đã xử lý NV309-a: controller và workspace được dọn trong finally kể cả
     # khi module lỗi hoặc tác vụ bị hủy; lỗi đóng được ghi log loại lỗi, không
     # làm mất bước đóng workspace hay đổi kết quả chính của lượt đăng nhập.
-    ("app/cong_mcp_cong_cu.py", "_thu_khoi_phuc_module"),
-    ("app/kho_tai_khoan.py", "thu_dang_nhap_lai"),
-    ("app/tuyen.py", "dang_nhap_tai_khoan_da_luu_noi_bo"),
+    # (Ở dn2, 3 hàm được tách bọc giu_luot và phần dọn finally chuyển vào *_co_luot.)
+    ("app/cong_mcp_cong_cu.py", "_thu_khoi_phuc_module_co_luot"),
+    ("app/kho_tai_khoan.py", "_thu_dang_nhap_lai_co_luot"),
+    ("app/tuyen.py", "_dang_nhap_tai_khoan_da_luu_co_luot"),
     ("app/tuyen.py", "ham_chay"),
 }
 
@@ -230,9 +226,9 @@ def _loai_except(h):
 def tim_diem_nuot_loi():
     ket = set()
     cleanup_da_ghi_log = {
-        ("app/cong_mcp_cong_cu.py", "_thu_khoi_phuc_module"),
-        ("app/kho_tai_khoan.py", "thu_dang_nhap_lai"),
-        ("app/tuyen.py", "dang_nhap_tai_khoan_da_luu_noi_bo"),
+        ("app/cong_mcp_cong_cu.py", "_thu_khoi_phuc_module_co_luot"),
+        ("app/kho_tai_khoan.py", "_thu_dang_nhap_lai_co_luot"),
+        ("app/tuyen.py", "_dang_nhap_tai_khoan_da_luu_co_luot"),
         ("app/tuyen.py", "ham_chay"),
     }
     for p in sorted((GOC / "app").rglob("*.py")) + sorted((GOC / "modules").glob("*/module.py")):

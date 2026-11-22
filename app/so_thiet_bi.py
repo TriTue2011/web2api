@@ -273,6 +273,8 @@ class VongQuetSoThietBi:
                     raise
                 except Exception as e:
                     log.warning("Lỗi trong chu kỳ quét sổ thiết bị: %s", type(e).__name__)
+                if self._dung_co:
+                    break
                 chu_ky = chu_ky_giay()
                 await self._ngu(float(chu_ky))
         except asyncio.CancelledError:

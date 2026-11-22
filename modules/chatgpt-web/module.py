@@ -410,6 +410,10 @@ class Module:
                            "cloudflare", "thu_thach_truy_cap"}
     _TIN_HIEU_CAPTCHA = khoa_serial.TIN_HIEU_CAPTCHA | {"cloudflare"}
 
+    def tin_hieu_thu_thach(self) -> set[str]:
+        """Tín hiệu thử thách cần dừng can_nguoi trước tầng (b) (trừ 2fa do TOTP quyết định)."""
+        return set(self._TIN_HIEU_CAN_NGUOI) - {"2fa"}
+
     async def tai_dung_ho_so(self, ho_so, trinh_duyet,
                              chu_giu="") -> KetQuaDangNhap:
         """Đăng nhập bằng Google TRONG hồ sơ đã đăng nhập Google (NV93).
@@ -987,7 +991,8 @@ class Module:
     async def _doc_bearer_trinh_duyet(self, trinh_duyet) -> str | None:
         try:
             cookies = await trinh_duyet.doc_cookie("chatgpt.com")
-        except Exception:
+        except Exception as e:
+            log.warning("chatgpt-web: đọc cookie trình duyệt lỗi: %s", type(e).__name__)
             return None
         token = await self._doi_cookie_lay_bearer(cookies)
         if token:
@@ -1007,7 +1012,8 @@ class Module:
                 return await client.doc_bearer_tu_phien(cookies)
             finally:
                 await client.close()
-        except Exception:
+        except Exception as e:
+            log.warning("chatgpt-web: đổi cookie lấy bearer lỗi: %s", type(e).__name__)
             return None
 
     async def _kiem_token(self, token: str, *, nem_loi: bool = False) -> dict | None:

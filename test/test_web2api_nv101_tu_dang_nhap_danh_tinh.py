@@ -98,6 +98,7 @@ class ModTrinhDuyetGia:
     def __init__(self):
         self.manifest = {"id": "mod-trinh-duyet-gia", "cung_cap": ["trinh_duyet"]}
         self.ho_so_tao_lan_luot = [HO_SO_CHUAN_1, HO_SO_CHUAN_2]
+        self._dem_ho_so = 0
         self.da_tao: list[str] = []
         self.da_dong: list[str] = []
         self.nem_khi_tao = False
@@ -105,7 +106,11 @@ class ModTrinhDuyetGia:
     async def trinh_duyet_tao(self, ten=None) -> dict:
         if self.nem_khi_tao:
             raise RuntimeError("Lỗi tạo trình duyệt giả")
-        hs = self.ho_so_tao_lan_luot.pop(0) if self.ho_so_tao_lan_luot else "cc" * 16
+        if self.ho_so_tao_lan_luot:
+            hs = self.ho_so_tao_lan_luot.pop(0)
+        else:
+            self._dem_ho_so += 1
+            hs = f"cc{self._dem_ho_so:030x}"
         self.da_tao.append(hs)
         return {"ho_so": hs}
 
@@ -715,3 +720,34 @@ def test_dong_chi_co_email_can_nguoi_thi_danh_tinh_con_nguyen(env_gia):
     dt_sau = danh_tinh.lay(dt["id"])
     assert dt_sau is not None
     assert dt_sau["ho_so_trinh_duyet"] == HO_SO_CHUAN_1
+
+
+def test_trung_ho_so_409_khong_xoa_ho_so_cua_danh_tinh_khac(env_gia):
+    """Chống IDOR/xoá nhầm: trinh_duyet_tao trả trùng hồ sơ đã gắn cho danh tính khác ->
+    từ chối bằng loi_module nhưng TUYỆT ĐỐI không đóng/xoá hồ sơ của danh tính khác."""
+    client = env_gia["client"]
+    mod_td = env_gia["mod_td"]
+
+    dt_chu = danh_tinh.tao("chu_ho_so@example.com")
+    danh_tinh.cap_nhat_trang_thai(dt_chu["id"], ho_so=HO_SO_CHUAN_1, trang_thai="dang_nhap")
+
+    # Cố tình ép mod_td trả lại HO_SO_CHUAN_1 cho danh tính mới
+    mod_td.ho_so_tao_lan_luot = [HO_SO_CHUAN_1]
+
+    r = client.post("/api/tai-khoan/dang-nhap-tu-dong/bat-dau", headers=QT, json={
+        "module_id": "mod-provider-gia",
+        "kieu": "danh_tinh",
+        "van_ban": f"ke_trung@example.com|{MAT_KHAU_GIA}",
+    })
+    assert r.status_code == 200
+    tt = _cho_luot_chay_xong(client)
+    assert tt["ket_qua"][0]["trang_thai"] == "loi"
+    assert tt["ket_qua"][0]["ma_loi"] == "loi_module"
+
+    # Danh tính gốc giữ nguyên hồ sơ và hồ sơ không bị trinh_duyet_dong xoá nhầm
+    dt_chu_sau = danh_tinh.lay(dt_chu["id"])
+    assert dt_chu_sau is not None
+    assert dt_chu_sau["ho_so_trinh_duyet"] == HO_SO_CHUAN_1
+    assert HO_SO_CHUAN_1 not in mod_td.da_dong
+    # Danh tính mới dở dang đã được dọn sạch
+    assert all(d["email"] != "ke_trung@example.com" for d in danh_tinh.danh_sach())

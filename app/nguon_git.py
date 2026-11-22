@@ -255,6 +255,8 @@ class NguonGit:
     #: Nhân thời gian chờ của vòng nền — test đặt nhỏ để không phải ngủ thật.
     HE_SO_CHO = 1.0
     TRAN_LUI_GIAY = 1800.0
+    _tac_vu: asyncio.Task | None = None
+    _dung_co: bool = False
 
     def __init__(self, so: SoModule):
         self.so = so
@@ -283,6 +285,7 @@ class NguonGit:
         self._khoa = asyncio.Lock()  # một lần đồng bộ/cài từ git tại một thời điểm
         self._khach: httpx.AsyncClient | None = None
         self._tac_vu: asyncio.Task | None = None
+        self._dung_co: bool = False
         self._lan_loi = 0
         self._lan_dau = False  # lần đồng bộ vừa xong là lần ĐẦU của nguồn này → _tu_dong cập nhật module đang có
         self._cay_muc: list[dict] = []
@@ -602,6 +605,8 @@ class NguonGit:
 
     async def _goi(self, duong: str, etag: str | None = None,
                    nid: str = ID_NGUON_CHINH, tt: dict | None = None) -> httpx.Response:
+        if self._dung_co and asyncio.current_task() is self._tac_vu:
+            raise asyncio.CancelledError
         hd = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "web2api"}
         tk, _ = self._token_cua(nid)
         if tk:
@@ -647,6 +652,8 @@ class NguonGit:
 
     async def _tai_tarball(self, repo: str, sha: str, nid: str = ID_NGUON_CHINH,
                            tt: dict | None = None) -> bytes:
+        if self._dung_co and asyncio.current_task() is self._tac_vu:
+            raise asyncio.CancelledError
         if not isinstance(sha, str) or not SHA_HOP_LE.match(sha):
             raise LoiGit(f"sha commit không hợp lệ: {sha!r}")
         hd = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "web2api"}
@@ -1270,6 +1277,8 @@ class NguonGit:
         self._danh_thuc.set()
 
     async def _cho(self, giay: float | None) -> None:
+        if self._dung_co:
+            return
         try:
             if giay is None:
                 await self._danh_thuc.wait()
@@ -1292,7 +1301,7 @@ class NguonGit:
         log.warning("Đồng bộ nguồn git %s hỏng: %s", nid, tin)
 
     async def chay_nen(self) -> None:
-        while True:
+        while not self._dung_co:
             ds = self._danh_sach_nguon()
             if not ds:
                 await self._cho(None)  # chưa cấu hình: ngủ tới khi PUT /api/nguon-git đánh thức
@@ -1306,6 +1315,8 @@ class NguonGit:
                     that_bai = set()
                     loi_dau = None
                     for nguon in ds:
+                        if self._dung_co:
+                            break
                         # NV59 hợp đồng 2: mỗi nguồn thăm dò riêng; lỗi nguồn này không chặn nguồn kia.
                         try:
                             await self._dong_bo(nguon, self._tt(nguon["id"]))
@@ -1316,6 +1327,8 @@ class NguonGit:
                             self._ghi_loi_nguon(nguon["id"], e)
                             if loi_dau is None:
                                 loi_dau = e
+                    if self._dung_co:
+                        break
                     if loi_dau is not None and len(that_bai) == len(ds):
                         # Tất cả nguồn đều hỏng → lùi nhịp toàn cục như cũ (đặt thu_lai_luc).
                         raise loi_dau
@@ -1347,12 +1360,17 @@ class NguonGit:
                 self._luu_trang_thai()
             except OSError as e:
                 log.warning("Không ghi được %s: %s", TEP_TRANG_THAI, e)
+            if self._dung_co:
+                break
             await self._cho(cho)
 
     def bat_dau(self) -> None:
+        self._dung_co = False
         self._tac_vu = asyncio.create_task(self.chay_nen(), name="web2api-nguon-git")
 
     async def dung(self) -> None:
+        self._dung_co = True
+        self._danh_thuc.set()
         if self._tac_vu is not None:
             self._tac_vu.cancel()
             try:

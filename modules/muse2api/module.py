@@ -330,6 +330,21 @@ class Module:
         self._tai_khoan_nv93 = tai_khoan_nv93
         self._vi_tri = 0
 
+    @staticmethod
+    def _mo_ta_loi_kiem(loi: str | GatewayError | None) -> str | None:
+        """Mô tả an toàn theo mã trạng thái có cấu trúc (không lộ payload hay chuỗi ngoại lệ thô)."""
+        if loi is None:
+            return None
+        if isinstance(loi, str):
+            return loi
+        if isinstance(loi, GatewayError):
+            if loi.status == -1:
+                return "lỗi mạng: không kết nối được dịch vụ"
+            if isinstance(loi.status, int) and 100 <= loi.status <= 599:
+                return f"máy chủ trả HTTP {loi.status}"
+            return "lỗi mạng: dịch vụ không phản hồi hợp lệ"
+        return f"không kết nối được dịch vụ ({type(loi).__name__})"
+
     async def cai(self, cau_hinh: dict) -> dict:
         """Kiểm từng bộ cookie bằng HTTPS bootstrap (auth/check + session):
         không tốn tiền, không cần chat thật."""
@@ -343,12 +358,7 @@ class Module:
         ds, giu = [], []
         co_dat = False
         for c, (ok, loi, bi_tu_choi) in zip(cookies, kqs):
-            if loi is None:
-                loi_sach = None
-            elif isinstance(loi, str):
-                loi_sach = loi
-            else:
-                loi_sach = f"Lỗi kết nối/dịch vụ ({type(loi).__name__})"
+            loi_sach = self._mo_ta_loi_kiem(loi)
             muc = {"khoa": _che(c), "ok": ok, "loi": loi_sach}
             ds.append(muc)
             if ok:
@@ -434,7 +444,7 @@ class Module:
     async def suc_khoe(self) -> dict:
         async def _kiem(acc: _TaiKhoan):
             ok, loi, _ = await self._kiem_phien_tai_khoan(acc)
-            return {"khoa": _che(acc.cookies), "ok": ok, "loi": str(loi) if loi else None,
+            return {"khoa": _che(acc.cookies), "ok": ok, "loi": self._mo_ta_loi_kiem(loi),
                     "dang_dung": acc._gw is not None}
         ds = await asyncio.gather(*[_kiem(a) for a in self._accs]) if self._accs else []
         return {"ok": any(d["ok"] for d in ds), "khoa": ds}
@@ -997,6 +1007,10 @@ class Module:
                        'a[href*="google" i]')
     _TIN_HIEU_CAN_NGUOI = {"captcha", "2fa", "xac_minh", "xac_minh_thiet_bi",
                            "cloudflare"}
+
+    def tin_hieu_thu_thach(self) -> set[str]:
+        """Tín hiệu thử thách cần dừng can_nguoi trước tầng (b) (trừ 2fa do TOTP quyết định)."""
+        return set(self._TIN_HIEU_CAN_NGUOI) - {"2fa"}
 
     @staticmethod
     def _khoa_tu_hatch_sess(hatch_sess: str) -> str:

@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from app import kho, phien, thiet_bi
+from app import ham_khoa, kho, phien, thiet_bi
 
 
 @pytest.fixture
@@ -25,10 +25,10 @@ def moi_truong(tmp_path, monkeypatch):
 def _ghi_phien(goc, ten_mod: str) -> None:
     d = goc / ten_mod
     d.mkdir(parents=True, exist_ok=True)
-    (d / "tk1.json").write_text(json.dumps({
+    ham_khoa.ghi_bi_mat_tep(d / "tk1.json", {
         "tai_khoan": "tk1", "du_lieu": {"a": 1},
         "het_han": None, "trang_thai": "con_song",
-    }), encoding="utf-8")
+    })
 
 
 def test_liet_ke_bo_qua_thu_muc_ten_module_la(moi_truong):

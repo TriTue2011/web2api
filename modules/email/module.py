@@ -943,7 +943,8 @@ class Module:
             # Lùi dần theo cấp số nhân khi lỗi (tối đa 5 phút).
             loi = self._loi_lien_tiep.get(acc_id, 0)
             nghi = min(acc["poll_seconds"] * (2 ** loi), _LUI_TOI_DA_GIAY)
-            if bay_gio - self._lan_poll.get(acc_id, 0.0) < nghi:
+            lan_cuoi = self._lan_poll.get(acc_id)
+            if lan_cuoi and bay_gio - lan_cuoi < nghi:
                 continue
             self._lan_poll[acc_id] = bay_gio
             try:
