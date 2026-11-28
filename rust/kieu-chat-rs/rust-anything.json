@@ -1,0 +1,52 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "/opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich/app",
+  "unit": "kieu_chat.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "kieu-chat-rs",
+  "exports": [
+    {
+      "name": "so_nguyen_chat",
+      "file": "kieu_chat.py",
+      "line": 42,
+      "params": [
+        {
+          "name": "gia_tri",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "ten",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "toi_thieu",
+          "ts_type": "int | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None",
+          "keyword_only": true
+        },
+        {
+          "name": "toi_da",
+          "ts_type": "int | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None",
+          "keyword_only": true
+        }
+      ],
+      "returns": "int",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

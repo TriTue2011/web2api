@@ -12,10 +12,12 @@ thứ hai.
 
 from __future__ import annotations
 
+import os
+
 from app.loi_openai import LoiOpenAI
 
 
-def so_nguyen_chat(
+def _so_nguyen_chat_python(
     gia_tri,
     ten: str,
     *,
@@ -35,3 +37,18 @@ def so_nguyen_chat(
     if toi_da is not None and gia_tri > toi_da:
         raise LoiOpenAI(400, f"«{ten}» phải ≤ {toi_da}", code="invalid_request")
     return gia_tri
+
+
+def so_nguyen_chat(
+    gia_tri,
+    ten: str,
+    *,
+    toi_thieu: int | None = None,
+    toi_da: int | None = None,
+) -> int:
+    """Kiểm số nguyên chặt; Rust chỉ dùng khi chủ động đặt cờ shadow/new."""
+    che_do = os.environ.get("WEB2API_RUST_KIEU_CHAT", "off")
+    if che_do in {"shadow", "new"}:
+        from app.rust_kieu_chat import goi
+        return goi(che_do, _so_nguyen_chat_python, gia_tri, ten, toi_thieu, toi_da)
+    return _so_nguyen_chat_python(gia_tri, ten, toi_thieu=toi_thieu, toi_da=toi_da)

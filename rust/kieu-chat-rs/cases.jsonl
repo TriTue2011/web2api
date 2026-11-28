@@ -1,0 +1,346 @@
+{"fn": "so_nguyen_chat", "args": [null, "ab"], "kwargs": {}, "error": "LoiOpenAI: «ab» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "line1\nline2"], "kwargs": {"toi_thieu": 2147483647, "toi_da": 2}, "error": "LoiOpenAI: «line1\nline2» phải ≥ 2147483647"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "a😀b😀c"], "kwargs": {"toi_thieu": -1}, "error": "LoiOpenAI: «a😀b😀c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "  padded  "], "kwargs": {"toi_thieu": 100, "toi_da": -2147483648}, "error": "LoiOpenAI: «  padded  » phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "src/a/b.tsHello World"], "kwargs": {"toi_thieu": -100, "toi_da": 0}, "error": "LoiOpenAI: «src/a/b.tsHello World» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "ab"], "kwargs": {"toi_thieu": 1}, "error": "LoiOpenAI: «ab» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "  padded  "], "kwargs": {"toi_thieu": -100}, "error": "LoiOpenAI: «  padded  » phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "日本語のテキスト"], "kwargs": {"toi_da": 9223372036854775807}, "error": "LoiOpenAI: «日本語のテキスト» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "ns:key.patha.b.c"], "kwargs": {"toi_da": 1}, "error": "LoiOpenAI: «ns:key.patha.b.c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "a:b:c"], "kwargs": {}, "error": "LoiOpenAI: «a:b:c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "a.leading"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 255}, "error": "LoiOpenAI: «a.leading» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, ":"], "kwargs": {"toi_thieu": -100, "toi_da": -100}, "error": "LoiOpenAI: «:» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "ahello"], "kwargs": {"toi_thieu": -1}, "error": "LoiOpenAI: «ahello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "HELLO"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 0}, "error": "LoiOpenAI: «HELLO» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "src/a/b.ts"], "kwargs": {"toi_thieu": -100, "toi_da": -100}, "error": "LoiOpenAI: «src/a/b.ts» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["\tseparate", "tab\tseparated"], "kwargs": {"toi_thieu": 2, "toi_da": -100}, "error": "LoiOpenAI: «tab\tseparated» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "key_name-1"], "kwargs": {"toi_thieu": 7}, "error": "LoiOpenAI: «key_name-1» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "  padded  "], "kwargs": {"toi_thieu": 100, "toi_da": 7}, "error": "LoiOpenAI: «  padded  » phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "abc"], "kwargs": {"toi_thieu": 1}, "error": "LoiOpenAI: «abc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "./x/**/*.json"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 2147483647}, "error": "LoiOpenAI: «./x/**/*.json» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "Hello World"], "kwargs": {"toi_thieu": 1, "toi_da": 42}, "error": "LoiOpenAI: «Hello World» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "日本語のテキスト"], "kwargs": {"toi_thieu": 7, "toi_da": 0}, "error": "LoiOpenAI: «日本語のテキスト» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "key_name-1"], "kwargs": {"toi_thieu": -1, "toi_da": -2147483648}, "error": "LoiOpenAI: «key_name-1» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "ΣΊΣΥΦΟΣ"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 2}, "error": "LoiOpenAI: «ΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "a.b.c"], "kwargs": {"toi_da": 42}, "error": "LoiOpenAI: «a.b.c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "a..b😀"], "kwargs": {"toi_da": 7}, "error": "LoiOpenAI: «a..b😀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "ababc"], "kwargs": {"toi_thieu": 255, "toi_da": -2147483648}, "error": "LoiOpenAI: «ababc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, ":"], "kwargs": {"toi_thieu": 7, "toi_da": 100}, "error": "LoiOpenAI: «:» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "a:b:c"], "kwargs": {"toi_thieu": 255}, "error": "LoiOpenAI: «a:b:c» phải ≥ 255"}
+{"fn": "so_nguyen_chat", "args": [true, "  padded  "], "kwargs": {"toi_da": -100}, "error": "LoiOpenAI: «  padded  » phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], ".leading"], "kwargs": {"toi_thieu": 2147483647, "toi_da": 42}, "error": "LoiOpenAI: «.leading» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "  padded  "], "kwargs": {"toi_thieu": 255}, "error": "LoiOpenAI: «  padded  » phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "tab\tseparated"], "kwargs": {}, "error": "LoiOpenAI: «tab\tseparated» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, ":"], "kwargs": {"toi_da": 2147483647}, "error": "LoiOpenAI: «:» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "hello world"], "kwargs": {"toi_thieu": 1, "toi_da": 0}, "error": "LoiOpenAI: «hello world» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "ΣΊΣΥΦΟΣ"], "kwargs": {"toi_da": -2147483648}, "error": "LoiOpenAI: «ΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "hello world"], "kwargs": {"toi_thieu": 2, "toi_da": 255}, "error": "LoiOpenAI: «hello world» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "a.b.c"], "kwargs": {"toi_thieu": -100, "toi_da": 2147483647}, "error": "LoiOpenAI: «a.b.c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["b", "abc"], "kwargs": {"toi_da": -1}, "error": "LoiOpenAI: «abc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "hello"], "kwargs": {"toi_da": 42}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [true, "İstanbula😀b😀c"], "kwargs": {"toi_thieu": 1, "toi_da": 42}, "error": "LoiOpenAI: «İstanbula😀b😀c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "ab:"], "kwargs": {"toi_thieu": 100}, "error": "LoiOpenAI: «ab:» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "a:b:c"], "kwargs": {"toi_da": -100}, "error": "LoiOpenAI: «a:b:c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, ":"], "kwargs": {"toi_da": 2147483647}, "error": "LoiOpenAI: «:» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "a..b"], "kwargs": {"toi_thieu": 42, "toi_da": 0}, "error": "LoiOpenAI: «a..b» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "é"], "kwargs": {"toi_thieu": 2147483647}, "error": "LoiOpenAI: «é» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "é"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 2}, "error": "LoiOpenAI: «é» phải ≥ 9223372036854775807"}
+{"fn": "so_nguyen_chat", "args": [null, "emoji 👍🏽 mix"], "kwargs": {"toi_thieu": -1}, "error": "LoiOpenAI: «emoji 👍🏽 mix» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "Hello World"], "kwargs": {"toi_thieu": 1}, "error": "LoiOpenAI: «Hello World» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "HELLO"], "kwargs": {"toi_thieu": 42, "toi_da": 255}, "error": "LoiOpenAI: «HELLO» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "😀"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 7}, "error": "LoiOpenAI: «😀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, ""], "kwargs": {"toi_thieu": 100, "toi_da": -1}, "error": "LoiOpenAI: «» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "😀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «😀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "key_name-1"], "kwargs": {"toi_thieu": 9223372036854775807}, "error": "LoiOpenAI: «key_name-1» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, ":"], "kwargs": {"toi_thieu": -100}, "error": "LoiOpenAI: «:» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "é"], "kwargs": {"toi_thieu": 100, "toi_da": 7}, "error": "LoiOpenAI: «é» phải ≥ 100"}
+{"fn": "so_nguyen_chat", "args": ["x", "{name} has {count} items"], "kwargs": {"toi_da": 9223372036854775807}, "error": "LoiOpenAI: «{name} has {count} items» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "hello world"], "kwargs": {"toi_thieu": 2, "toi_da": 1}, "error": "LoiOpenAI: «hello world» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "key_name-1"], "kwargs": {"toi_thieu": 1, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «key_name-1» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "  padded  a😀b😀c"], "kwargs": {"toi_da": 2}, "error": "LoiOpenAI: «  padded  a😀b😀c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "tab\tseparated"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «tab\tseparated» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "😀"], "kwargs": {"toi_da": 1}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [[], "İstanbul"], "kwargs": {"toi_thieu": 1}, "error": "LoiOpenAI: «İstanbul» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "ünïcödé"], "kwargs": {"toi_thieu": 1, "toi_da": -1}, "error": "LoiOpenAI: «ünïcödé» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "Hello World"], "kwargs": {}, "error": "LoiOpenAI: «Hello World» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "Hello World"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 0}, "error": "LoiOpenAI: «Hello World» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "./x/**/*.jsona😀b😀c"], "kwargs": {"toi_da": 7}, "error": "LoiOpenAI: «./x/**/*.jsona😀b😀c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, ""], "kwargs": {"toi_thieu": 255}, "error": "LoiOpenAI: «» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "src/a/b.tstab\tseparated"], "kwargs": {"toi_thieu": -100, "toi_da": 0}, "error": "LoiOpenAI: «src/a/b.tstab\tseparated» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "hello world"], "kwargs": {"toi_thieu": 42, "toi_da": -100}, "error": "LoiOpenAI: «hello world» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, ""], "kwargs": {"toi_thieu": -100, "toi_da": 0}, "error": "LoiOpenAI: «» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "a.b.c日本語のテキスト"], "kwargs": {"toi_thieu": -100, "toi_da": 2}, "error": "LoiOpenAI: «a.b.c日本語のテキスト» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "HELLO"], "kwargs": {"toi_thieu": 1, "toi_da": 0}, "error": "LoiOpenAI: «HELLO» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "  padded  "], "kwargs": {"toi_da": -100}, "error": "LoiOpenAI: «  padded  » phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], ".leading"], "kwargs": {"toi_da": 9223372036854775807}, "error": "LoiOpenAI: «.leading» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "a:b:chello"], "kwargs": {"toi_thieu": 2}, "error": "LoiOpenAI: «a:b:chello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "a😀b😀c"], "kwargs": {"toi_da": 100}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "straße"], "kwargs": {"toi_thieu": 1}, "error": "LoiOpenAI: «straße» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "helloa"], "kwargs": {"toi_thieu": -100}, "error": "LoiOpenAI: «helloa» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "{name} has {count} items"], "kwargs": {"toi_thieu": 42, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «{name} has {count} items» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "emoji 👍🏽 mix"], "kwargs": {"toi_thieu": 2147483647, "toi_da": 100}, "error": "LoiOpenAI: «emoji 👍🏽 mix» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "abc"], "kwargs": {"toi_da": -1}, "error": "LoiOpenAI: «abc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "hello"], "kwargs": {"toi_thieu": 7, "toi_da": 1}, "error": "LoiOpenAI: «hello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "  padded  "], "kwargs": {"toi_thieu": -2147483648}, "error": "LoiOpenAI: «  padded  » phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "abc"], "kwargs": {"toi_thieu": -100}, "error": "LoiOpenAI: «abc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "ns:key.path"], "kwargs": {"toi_thieu": 7, "toi_da": 2147483647}, "error": "LoiOpenAI: «ns:key.path» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "Hello World"], "kwargs": {"toi_thieu": 255, "toi_da": 7}, "error": "LoiOpenAI: «Hello World» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "ΣΊΣΥΦΟΣ"], "kwargs": {"toi_thieu": -100}, "error": "LoiOpenAI: «ΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "a.b.c"], "kwargs": {"toi_thieu": 2147483647}, "error": "LoiOpenAI: «a.b.c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "ΣΊΣΥΦΟΣ"], "kwargs": {"toi_thieu": 42, "toi_da": -100}, "error": "LoiOpenAI: «ΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "日本語のテキスト"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «日本語のテキスト» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "ab"], "kwargs": {"toi_thieu": 255}, "error": "LoiOpenAI: «ab» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "abc﻿bom"], "kwargs": {"toi_da": -2147483648}, "error": "LoiOpenAI: «abc﻿bom» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, ":"], "kwargs": {}, "error": "LoiOpenAI: «:» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "ns:key.path"], "kwargs": {"toi_thieu": 100}, "error": "LoiOpenAI: «ns:key.path» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "İstanbul"], "kwargs": {"toi_da": 255}, "error": "LoiOpenAI: «İstanbul» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "😀"], "kwargs": {"toi_thieu": 7}, "error": "LoiOpenAI: «😀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "{name} has {count} items"], "kwargs": {"toi_da": -100}, "error": "LoiOpenAI: «{name} has {count} items» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "ΣΊΣΥΦΟΣ"], "kwargs": {"toi_thieu": 42, "toi_da": -2147483648}, "error": "LoiOpenAI: «ΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "x"], "kwargs": {"toi_thieu": 42, "toi_da": 42}, "error": "LoiOpenAI: «x» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, ""], "kwargs": {"toi_da": 0}, "error": "LoiOpenAI: «» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "src/a/b.ts"], "kwargs": {"toi_thieu": 255}, "error": "LoiOpenAI: «src/a/b.ts» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "İstanbul"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 7}, "error": "LoiOpenAI: «İstanbul» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "Hello World"], "kwargs": {"toi_thieu": -100, "toi_da": 1}, "error": "LoiOpenAI: «Hello World» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "straße"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 2147483647}, "error": "LoiOpenAI: «straße» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "tab\tseparated"], "kwargs": {"toi_thieu": 255, "toi_da": 255}, "error": "LoiOpenAI: «tab\tseparated» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "Hello World"], "kwargs": {"toi_thieu": 2}, "error": "LoiOpenAI: «Hello World» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "a..b"], "kwargs": {"toi_thieu": 2, "toi_da": 100}, "error": "LoiOpenAI: «a..b» phải ≥ 2"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, ":"], "kwargs": {}, "error": "LoiOpenAI: «:» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "日本語のテキスト"], "kwargs": {"toi_thieu": 7, "toi_da": 42}, "error": "LoiOpenAI: «日本語のテキスト» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "é"], "kwargs": {"toi_thieu": -100}, "error": "LoiOpenAI: «é» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "a..b"], "kwargs": {"toi_thieu": -1}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [true, "hello world"], "kwargs": {"toi_thieu": 1, "toi_da": 2}, "error": "LoiOpenAI: «hello world» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "line1\nline2"], "kwargs": {"toi_thieu": 1, "toi_da": 1}, "error": "LoiOpenAI: «line1\nline2» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "ns:key.path"], "kwargs": {}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "hello"], "kwargs": {"toi_thieu": 0, "toi_da": -100}, "error": "LoiOpenAI: «hello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "ΣΊΣΥΦΟΣ"], "kwargs": {"toi_thieu": 100, "toi_da": -100}, "error": "LoiOpenAI: «ΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "tab\tseparated"], "kwargs": {"toi_thieu": 42, "toi_da": 100}, "error": "LoiOpenAI: «tab\tseparated» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "é"], "kwargs": {}, "error": "LoiOpenAI: «é» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "hello world"], "kwargs": {"toi_thieu": 2}, "error": "LoiOpenAI: «hello world» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "a:b:c"], "kwargs": {"toi_thieu": 255}, "error": "LoiOpenAI: «a:b:c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "key_name-1"], "kwargs": {"toi_thieu": 42, "toi_da": -1}, "error": "LoiOpenAI: «key_name-1» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "ab"], "kwargs": {"toi_thieu": 2}, "error": "LoiOpenAI: «ab» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, ""], "kwargs": {"toi_da": 1}, "error": "LoiOpenAI: «» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "hello"], "kwargs": {"toi_da": 0}, "error": "LoiOpenAI: «hello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], ""], "kwargs": {"toi_thieu": 7}, "error": "LoiOpenAI: «» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "./x/**/*.json"], "kwargs": {"toi_thieu": 100}, "error": "LoiOpenAI: «./x/**/*.json» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "😀"], "kwargs": {"toi_thieu": 1, "toi_da": 1}, "error": "LoiOpenAI: «😀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["adin", ".leadingns:key.path"], "kwargs": {"toi_da": 1}, "error": "LoiOpenAI: «.leadingns:key.path» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "abc"], "kwargs": {"toi_thieu": -1, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «abc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "key_name-1"], "kwargs": {"toi_thieu": -1, "toi_da": 100}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [true, "straße"], "kwargs": {"toi_thieu": 2147483647}, "error": "LoiOpenAI: «straße» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, ":日本語のテキスト"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 7}, "error": "LoiOpenAI: «:日本語のテキスト» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "hello"], "kwargs": {}, "error": "LoiOpenAI: «hello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "tab\tseparated"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 0}, "error": "LoiOpenAI: «tab\tseparated» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "ns:key.path"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 42}, "error": "LoiOpenAI: «ns:key.path» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "./x/**/*.json"], "kwargs": {"toi_thieu": 1, "toi_da": -2147483648}, "error": "LoiOpenAI: «./x/**/*.json» phải ≥ 1"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "HELLO"], "kwargs": {"toi_thieu": 7, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «HELLO» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "trailing."], "kwargs": {"toi_thieu": 0, "toi_da": 2147483647}, "error": "LoiOpenAI: «trailing.» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "trailing."], "kwargs": {"toi_da": -1}, "error": "LoiOpenAI: «trailing.» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "abc"], "kwargs": {"toi_da": 2147483647}, "error": "LoiOpenAI: «abc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "日本語のテキスト"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «日本語のテキスト» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "😀"], "kwargs": {"toi_thieu": -1, "toi_da": 2147483647}, "error": "LoiOpenAI: «😀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "é"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 42}, "error": "LoiOpenAI: «é» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "trailing."], "kwargs": {"toi_da": 7}, "error": "LoiOpenAI: «trailing.» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "hello"], "kwargs": {"toi_thieu": -100, "toi_da": 42}, "error": "LoiOpenAI: «hello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "a.b.c"], "kwargs": {"toi_thieu": 0, "toi_da": 7}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "ΣΊΣΥΦΟΣ"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «ΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "ünïcödé"], "kwargs": {"toi_thieu": 255, "toi_da": -1}, "error": "LoiOpenAI: «ünïcödé» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "emoji 👍🏽 mixhello world"], "kwargs": {"toi_thieu": 100, "toi_da": 1}, "error": "LoiOpenAI: «emoji 👍🏽 mixhello world» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "  padded  ΣΊΣΥΦΟΣ"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": -100}, "error": "LoiOpenAI: «  padded  ΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "straße"], "kwargs": {"toi_da": 2147483647}, "error": "LoiOpenAI: «straße» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "日本語のテキスト"], "kwargs": {"toi_thieu": -100}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [{}, "a😀b😀c"], "kwargs": {"toi_thieu": 42, "toi_da": 2147483647}, "error": "LoiOpenAI: «a😀b😀c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "src/a/b.tsΣΊΣΥΦΟΣ"], "kwargs": {"toi_thieu": 1, "toi_da": 2147483647}, "error": "LoiOpenAI: «src/a/b.tsΣΊΣΥΦΟΣ» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "straße"], "kwargs": {"toi_thieu": 2147483647, "toi_da": 0}, "error": "LoiOpenAI: «straße» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "hello"], "kwargs": {"toi_thieu": 100, "toi_da": 7}, "error": "LoiOpenAI: «hello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], ""], "kwargs": {"toi_da": -1}, "error": "LoiOpenAI: «» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "abc"], "kwargs": {"toi_da": -100}, "error": "LoiOpenAI: «abc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "a..b"], "kwargs": {"toi_thieu": 2147483647, "toi_da": 2}, "error": "LoiOpenAI: «a..b» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "😀"], "kwargs": {"toi_thieu": 2, "toi_da": -100}, "error": "LoiOpenAI: «😀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "ns:key.path"], "kwargs": {"toi_da": 1}, "error": "LoiOpenAI: «ns:key.path» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "hello"], "kwargs": {"toi_da": 7}, "error": "LoiOpenAI: «hello» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "x"], "kwargs": {}, "error": "LoiOpenAI: «x» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "😀"], "kwargs": {"toi_thieu": 255, "toi_da": 2}, "error": "LoiOpenAI: «😀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "a.b.c"], "kwargs": {"toi_thieu": 2147483647, "toi_da": 1}, "error": "LoiOpenAI: «a.b.c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "emoji 👍🏽 mix"], "kwargs": {"toi_thieu": -2147483648}, "error": "LoiOpenAI: «emoji 👍🏽 mix» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "line1\nline2日本語のテキスト"], "kwargs": {"toi_thieu": 255, "toi_da": 42}, "error": "LoiOpenAI: «line1\nline2日本語のテキスト» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "./x/**/*.jsontrailing."], "kwargs": {"toi_thieu": 100, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «./x/**/*.jsontrailing.» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "İstanbul"], "kwargs": {"toi_thieu": 100, "toi_da": -1}, "error": "LoiOpenAI: «İstanbul» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "﻿boma..b"], "kwargs": {"toi_thieu": -100, "toi_da": 42}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [[], "  padded  "], "kwargs": {"toi_thieu": 42, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «  padded  » phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, "HELLO"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 2}, "error": "LoiOpenAI: «HELLO» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["AILIN", "trailing."], "kwargs": {"toi_thieu": -2147483648}, "error": "LoiOpenAI: «trailing.» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "tab\tseparated"], "kwargs": {}, "error": "LoiOpenAI: «tab\tseparated» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "key_name-1"], "kwargs": {"toi_thieu": 7, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «key_name-1» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "src/a/b.ts"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 100}, "error": "LoiOpenAI: «src/a/b.ts» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "{name} has {count} items"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 100}, "error": "LoiOpenAI: «{name} has {count} items» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "hello world"], "kwargs": {"toi_thieu": 2}, "error": "LoiOpenAI: «hello world» phải ≥ 2"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "a.b.c"], "kwargs": {"toi_thieu": 7}, "error": "LoiOpenAI: «a.b.c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "ns:key.path"], "kwargs": {"toi_thieu": 9223372036854775807, "toi_da": 42}, "error": "LoiOpenAI: «ns:key.path» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "a:b:c"], "kwargs": {"toi_thieu": 2, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «a:b:c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "abc"], "kwargs": {"toi_thieu": -2147483648, "toi_da": -1}, "error": "LoiOpenAI: «abc» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "İstanbul"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «İstanbul» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": "b"}, "a:b:c"], "kwargs": {"toi_thieu": 9223372036854775807}, "error": "LoiOpenAI: «a:b:c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "HELLO"], "kwargs": {"toi_thieu": 1, "toi_da": -100}, "error": "LoiOpenAI: «HELLO» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["x", "ns:key.path"], "kwargs": {"toi_thieu": 2147483647, "toi_da": 2147483647}, "error": "LoiOpenAI: «ns:key.path» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "{name} has {count} items"], "kwargs": {"toi_thieu": -100, "toi_da": 9223372036854775807}, "error": "LoiOpenAI: «{name} has {count} items» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "abca.b.c"], "kwargs": {"toi_da": 9223372036854775807}, "error": "LoiOpenAI: «abca.b.c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "ns:key.path"], "kwargs": {"toi_thieu": 255, "toi_da": 255}, "error": "LoiOpenAI: «ns:key.path» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["ß", "straße"], "kwargs": {"toi_thieu": 0, "toi_da": 255}, "error": "LoiOpenAI: «straße» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [["a", 1], "é"], "kwargs": {"toi_da": 7}, "error": "LoiOpenAI: «é» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "key_name-1﻿bom"], "kwargs": {"toi_thieu": -100}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [{"a": {"b": "c"}}, ""], "kwargs": {"toi_thieu": -1}, "error": "LoiOpenAI: «» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "﻿bomé"], "kwargs": {"toi_thieu": -100, "toi_da": 255}, "error": "LoiOpenAI: «﻿bomé» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "src/a/b.ts"], "kwargs": {"toi_thieu": -1, "toi_da": 9223372036854775807}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": ["x", "src/a/b.ts"], "kwargs": {"toi_thieu": 7, "toi_da": -2147483648}, "error": "LoiOpenAI: «src/a/b.ts» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "﻿bom"], "kwargs": {"toi_thieu": -2147483648, "toi_da": 255}, "error": "LoiOpenAI: «﻿bom» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "a"], "kwargs": {"toi_thieu": 9223372036854775807}, "error": "LoiOpenAI: «a» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "a.b.c"], "kwargs": {"toi_thieu": -100, "toi_da": 255}, "error": "LoiOpenAI: «a.b.c» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [false, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [false, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [false, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [false, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [false, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "trường 🦀"], "kwargs": {}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [0, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [0, "trường 🦀"], "kwargs": {"toi_da": 100}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [0, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 1"}
+{"fn": "so_nguyen_chat", "args": [0, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 10"}
+{"fn": "so_nguyen_chat", "args": [1, "trường 🦀"], "kwargs": {}, "ok": 1}
+{"fn": "so_nguyen_chat", "args": [1, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "ok": 1}
+{"fn": "so_nguyen_chat", "args": [1, "trường 🦀"], "kwargs": {"toi_da": 100}, "ok": 1}
+{"fn": "so_nguyen_chat", "args": [1, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "ok": 1}
+{"fn": "so_nguyen_chat", "args": [1, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 10"}
+{"fn": "so_nguyen_chat", "args": [-1, "trường 🦀"], "kwargs": {}, "ok": -1}
+{"fn": "so_nguyen_chat", "args": [-1, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 0"}
+{"fn": "so_nguyen_chat", "args": [-1, "trường 🦀"], "kwargs": {"toi_da": 100}, "ok": -1}
+{"fn": "so_nguyen_chat", "args": [-1, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 1"}
+{"fn": "so_nguyen_chat", "args": [-1, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 10"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775807"}, "trường 🦀"], "kwargs": {}, "ok": {"$int": "9223372036854775807"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775807"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "ok": {"$int": "9223372036854775807"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775807"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 100"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775807"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 10"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775807"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 1"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775808"}, "trường 🦀"], "kwargs": {}, "ok": {"$int": "9223372036854775808"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775808"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "ok": {"$int": "9223372036854775808"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775808"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 100"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775808"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 10"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775808"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 1"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-9223372036854775809"}, "trường 🦀"], "kwargs": {}, "ok": {"$int": "-9223372036854775809"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-9223372036854775809"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 0"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-9223372036854775809"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "ok": {"$int": "-9223372036854775809"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-9223372036854775809"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 1"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-9223372036854775809"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 10"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {}, "ok": {"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "ok": {"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 100"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 10"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≤ 1"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {}, "ok": {"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 0"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "ok": {"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 1"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 10"}
+{"fn": "so_nguyen_chat", "args": [{"$float": "1.0"}, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$float": "1.0"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$float": "1.0"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$float": "1.0"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$float": "1.0"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "NaN"}, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "NaN"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "NaN"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "NaN"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "NaN"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "Infinity"}, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "Infinity"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "Infinity"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "Infinity"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "Infinity"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "-Infinity"}, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "-Infinity"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "-Infinity"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "-Infinity"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "-Infinity"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["5", "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["5", "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["5", "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["5", "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["5", "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["", "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["", "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["", "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["", "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["", "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[], "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "7"}, "trường 🦀"], "kwargs": {}, "ok": 7}
+{"fn": "so_nguyen_chat", "args": [{"$int": "7"}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "ok": 7}
+{"fn": "so_nguyen_chat", "args": [{"$int": "7"}, "trường 🦀"], "kwargs": {"toi_da": 100}, "ok": 7}
+{"fn": "so_nguyen_chat", "args": [{"$int": "7"}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "ok": 7}
+{"fn": "so_nguyen_chat", "args": [{"$int": "7"}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải ≥ 10"}
+{"fn": "so_nguyen_chat", "args": [[1], "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[1], "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[1], "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[1], "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[1], "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"x": 1}, "trường 🦀"], "kwargs": {}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"x": 1}, "trường 🦀"], "kwargs": {"toi_thieu": 0}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"x": 1}, "trường 🦀"], "kwargs": {"toi_da": 100}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"x": 1}, "trường 🦀"], "kwargs": {"toi_thieu": 1, "toi_da": 10}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"x": 1}, "trường 🦀"], "kwargs": {"toi_thieu": 10, "toi_da": 1}, "error": "LoiOpenAI: «trường 🦀» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "số"], "kwargs": {"toi_thieu": {"$int": "-100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "toi_da": {"$int": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [1, "số"], "kwargs": {"toi_thieu": {"$int": "-100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "toi_da": {"$int": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}, "ok": 1}
+{"fn": "so_nguyen_chat", "args": [100, "số"], "kwargs": {"toi_thieu": {"$int": "-100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "toi_da": {"$int": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}, "ok": 100}
+{"fn": "so_nguyen_chat", "args": [-100, "số"], "kwargs": {"toi_thieu": {"$int": "-100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "toi_da": {"$int": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}, "ok": -100}
+{"fn": "so_nguyen_chat", "args": [{"$int": "9223372036854775808"}, "số"], "kwargs": {"toi_thieu": {"$int": "-100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "toi_da": {"$int": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}, "ok": {"$int": "9223372036854775808"}}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "số"], "kwargs": {"toi_thieu": {"$int": "-100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "toi_da": {"$int": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}, "ok": {"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}}
+{"fn": "so_nguyen_chat", "args": [true, "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [false, "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [1.5, "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "Infinity"}, "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$num": "NaN"}, "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["5", "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": ["", "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [null, "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [[1], "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"a": 1}, "truong"], "error": "LoiOpenAI: «truong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "truong"], "kwargs": {"toi_thieu": 1, "toi_da": null}, "error": "LoiOpenAI: «truong» phải ≥ 1"}
+{"fn": "so_nguyen_chat", "args": [-3, "truong"], "kwargs": {"toi_thieu": 0, "toi_da": null}, "error": "LoiOpenAI: «truong» phải ≥ 0"}
+{"fn": "so_nguyen_chat", "args": [101, "truong"], "kwargs": {"toi_thieu": null, "toi_da": 100}, "error": "LoiOpenAI: «truong» phải ≤ 100"}
+{"fn": "so_nguyen_chat", "args": [5, "truong"], "ok": 5}
+{"fn": "so_nguyen_chat", "args": [0, "truong"], "kwargs": {"toi_thieu": 0}, "ok": 0}
+{"fn": "so_nguyen_chat", "args": [{"$int": "1000000000000000000"}, "truong"], "ok": {"$int": "1000000000000000000"}}
+{"fn": "so_nguyen_chat", "args": ["abc", "do_sau"], "kwargs": {"toi_thieu": 1, "toi_da": 100}, "error": "LoiOpenAI: «do_sau» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "do_sau"], "kwargs": {"toi_thieu": 1, "toi_da": 100}, "error": "LoiOpenAI: «do_sau» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [1.5, "do_sau"], "kwargs": {"toi_thieu": 1, "toi_da": 100}, "error": "LoiOpenAI: «do_sau» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [0, "do_sau"], "kwargs": {"toi_thieu": 1, "toi_da": 100}, "error": "LoiOpenAI: «do_sau» phải ≥ 1"}
+{"fn": "so_nguyen_chat", "args": [-2, "do_sau"], "kwargs": {"toi_thieu": 1, "toi_da": 100}, "error": "LoiOpenAI: «do_sau» phải ≥ 1"}
+{"fn": "so_nguyen_chat", "args": [2, "do_sau"], "kwargs": {"toi_thieu": 1, "toi_da": 100}, "ok": 2}
+{"fn": "so_nguyen_chat", "args": ["abc", "so_luong"], "kwargs": {"toi_thieu": 0, "toi_da": 100000}, "error": "LoiOpenAI: «so_luong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [true, "so_luong"], "kwargs": {"toi_thieu": 0, "toi_da": 100000}, "error": "LoiOpenAI: «so_luong» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [5, "so_luong"], "kwargs": {"toi_thieu": 0, "toi_da": 100000}, "ok": 5}
+{"fn": "so_nguyen_chat", "args": ["abc", "k"], "kwargs": {"toi_thieu": 1, "toi_da": 100000}, "error": "LoiOpenAI: «k» phải là số nguyên"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "k"], "kwargs": {"toi_thieu": 1, "toi_da": 100000}, "error": "LoiOpenAI: «k» phải ≤ 100000"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "do_sau"], "kwargs": {"toi_thieu": 1, "toi_da": 100}, "error": "LoiOpenAI: «do_sau» phải ≤ 100"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "so_luong"], "kwargs": {"toi_thieu": 0, "toi_da": 100000}, "error": "LoiOpenAI: «so_luong» phải ≤ 100000"}
+{"fn": "so_nguyen_chat", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, "tran_ky_tu"], "kwargs": {"toi_thieu": 0, "toi_da": 10000000}, "error": "LoiOpenAI: «tran_ky_tu» phải ≤ 10000000"}

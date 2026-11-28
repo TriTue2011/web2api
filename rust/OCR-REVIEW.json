@@ -1,0 +1,145 @@
+{
+  "mode": "delegation",
+  "total_files": 21,
+  "reviewed_files": 21,
+  "skipped_files": [],
+  "coverage_rate": 1.0,
+  "scope": "Số trên chỉ tính reviewable_files của OCR; docs/log/test/lock/jsonl bị OCR loại được thống kê riêng trong preview.",
+  "fixed_findings": [
+    {
+      "path": "rust/kieu-chat-rs/shadow/kieu_chat_shadow.py",
+      "content": "Reporter scaffold in toàn bộ đối số/expected/actual khi mismatch; đổi sang mã cố định, thêm test capsys chống phản chiếu dữ liệu. Không dùng reporter thô trên đường production.",
+      "start_line": 88,
+      "category": "security",
+      "severity": "medium"
+    }
+  ],
+  "remaining_findings": [
+    {
+      "path": "rust/kieu-chat-rs/rust-anything.json",
+      "content": "root trong metadata CLI là đường tuyệt đối do bridge sinh, nên các lệnh record/gate cần tái tạo metadata trong bản sao khi chuyển workspace. Adapter và shadow đã dùng đường tương đối. Giới hạn đã ghi trong lộ trình; chưa có lệnh rebase metadata được CLI tài liệu hoá để dùng an toàn.",
+      "start_line": 3,
+      "category": "maintainability",
+      "severity": "medium"
+    }
+  ],
+  "critical_high_remaining": 0,
+  "behavior_impact": "Cờ mặc định off giữ Python; shadow chạy đôi giữ kết quả/lỗi Python; new dùng PyO3, thiếu thư viện lùi Python. Chưa đổi route/module/git.",
+  "checks_after_fix": [
+    "26 pytest passed",
+    "shadow adapter 346 cases / 0 mismatches",
+    "generated shadow 45 successes / 0 mismatches",
+    "rust-anything gate 12/12 passed",
+    "cargo test 1 passed; 0 doctests"
+  ],
+  "files": [
+    {
+      "path": "app/kieu_chat.py",
+      "status": "modified",
+      "review": "reviewed"
+    },
+    {
+      "path": "app/rust_kieu_chat.py",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/.gitignore",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/analyze-app.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/analyze-whole-app.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/check_shadow.py",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/env.sh",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/evidence/bench.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/evidence/diff.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/evidence/gate.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/evidence/shadow.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/.gitignore",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/Cargo.toml",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/build.rs",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/python/kieu_chat_rs/__init__.py",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/recorded-from.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/rust-anything.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/shadow/kieu_chat_shadow.py",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/src/lib.rs",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/kieu-chat-rs/src/port.rs",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/OCR-REVIEW.json",
+      "status": "added",
+      "review": "reviewed"
+    }
+  ],
+  "preview_total_files": 45,
+  "excluded_files_count": 24,
+  "handoff_reports": "KET-QUA.md và HOAN-TAT.md bị git info/exclude bỏ qua; không tính trong preview."
+}

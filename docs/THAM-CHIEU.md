@@ -5102,6 +5102,7 @@ Xác minh mã 2FA dùng ngân sách lỗi chung, tách khỏi bộ đếm đăng
 | Biến môi trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `WEB2API_DATA` | `/data` | Thư mục dữ liệu (khoá, cấu hình, module cài thêm) |
+| `WEB2API_RUST_KIEU_CHAT` | `off` | Thử nghiệm đơn vị kiểm số nguyên Rust: `shadow` chạy đôi, trả kết quả Python và log mã cố định nếu lệch; `new` gọi Rust. Thiếu thư viện → cảnh báo cố định và lùi Python. Giá trị khác tắt; đọc mỗi lần gọi. Cách dựng và giới hạn: `docs/RUST-LO-TRINH.md`. |
 | `WEB2API_KHOA_CHINH` | không | Khoá chính 32 byte (dạng hex 64 ký tự hoặc base64) dùng mã hoá AES-256-GCM bí mật và phiên khi nghỉ trên đĩa |
 | `WEB2API_KHOA_CHINH_TEP` | không | Đường dẫn tệp chứa khoá chính 32 byte (quyền 0600, bắt buộc NGOÀI volume dữ liệu; khuyến nghị Docker secret hoặc bind-mount riêng) |
 | `WEB2API_BAT_BUOC_MA_HOA` | không | Đặt `1` để bắt buộc mã hoá khi nghỉ: thiếu hoặc sai khoá chính thì lõi dừng ngay lúc khởi động (đóng khi lỗi) |

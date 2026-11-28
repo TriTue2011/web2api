@@ -23,3 +23,6 @@ modules/*/.oauth.json
 # Tệp do test dịch vụ van-phong-office sinh ra
 dich-vu/van-phong-office/ho_tro_test/da_goi.log
 dich-vu/van-phong-office/ho_tro_test/doi_so_cuoi.json
+
+# Codex/pytest tạm
+/.pytest-tmp*/

@@ -1,0 +1,9 @@
+/target/
+/.cargo/
+/.cache/
+/.pytest-tmp*/
+/.tmp/
+/.tools/
+!/evidence/*.log
+/evidence/install-*.log
+/evidence/gate-stderr.log

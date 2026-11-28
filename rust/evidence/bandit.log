@@ -1,0 +1,52 @@
+[main]	INFO	profile include tests: None
+[main]	INFO	profile exclude tests: None
+[main]	INFO	cli include tests: None
+[main]	INFO	cli exclude tests: None
+[main]	INFO	running on Python 3.13.15
+[manager]	WARNING	Test in comment: nh is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: d is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: ng is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: git is not a test name or id, ignoring
+[tester]	WARNING	nosec encountered (B324), but no failed test on file app/nguon_git.py:83
+[tester]	WARNING	nosec encountered (B324), but no failed test on file app/nguon_git.py:83
+[manager]	WARNING	Test in comment: giao is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: th is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: c is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: LAN is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: c is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: a is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: Tuya is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: B is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: T is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: BU is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: C is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: AES is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: 128 is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: ECB is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: kh is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: ng is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: ph is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: i is not a test name or id, ignoring
+Working... ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100% 0:00:18
+Run started:2026-11-28 05:44:40.583473+00:00
+
+Test results:
+	No issues identified.
+
+Code scanned:
+	Total lines of code: 88450
+	Total lines skipped (#nosec): 0
+	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 4
+
+Run metrics:
+	Total issues (by severity):
+		Undefined: 0
+		Low: 132
+		Medium: 15
+		High: 0
+	Total issues (by confidence):
+		Undefined: 0
+		Low: 0
+		Medium: 54
+		High: 93
+Files skipped (0):

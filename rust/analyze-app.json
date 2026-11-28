@@ -1,0 +1,6406 @@
+{
+  "schema": "rust-anything/analyze@1",
+  "language": "python",
+  "summary": {
+    "packages": 1,
+    "source_files": 70,
+    "test_files": 0,
+    "ui_files": 0,
+    "loc": 35891,
+    "units": 70,
+    "ready": 29,
+    "caution": 19,
+    "blocked": 22,
+    "keep": 0,
+    "parse_errors": 0
+  },
+  "packages": [
+    {
+      "name": "app",
+      "dir": "",
+      "order": 1,
+      "runtime": "portable",
+      "workspace_deps": [],
+      "test_files": 0,
+      "units": [
+        "__init__.py",
+        "bien_loi.py",
+        "che_log.py",
+        "chi_tiet_tai_khoan.py",
+        "chung_chi_tls.py",
+        "chuyen_tiep.py",
+        "combo.py",
+        "cong_cu.py",
+        "cong_mcp.py",
+        "cong_mcp_cong_cu.py",
+        "cong_mcp_tu_kiem.py",
+        "danh_tinh.py",
+        "dat_lai_2fa.py",
+        "dia_chi.py",
+        "do_tai_nguyen.py",
+        "duong_dung.py",
+        "duong_module.py",
+        "gan_ket_qua_dang_nhap.py",
+        "gioi_han.py",
+        "goi_kha_nang.py",
+        "gui_ra.py",
+        "ham_khoa.py",
+        "he_thong.py",
+        "ip_cho_phep.py",
+        "kenh_vao.py",
+        "kham_pha.py",
+        "kho.py",
+        "kho_tai_khoan.py",
+        "khoa_dang_nhap_serial.py",
+        "khoa_khach.py",
+        "khoi_phuc_phien.py",
+        "khoi_phuc_quan_tri.py",
+        "kiem_bien.py",
+        "kieu_chat.py",
+        "lam_moi_jwt.py",
+        "lam_moi_model.py",
+        "loi_openai.py",
+        "luong_dung_tai_khoan.py",
+        "ma_xac_minh.py",
+        "main.py",
+        "model_bo_sung.py",
+        "modules/",
+        "ngu_canh.py",
+        "nguoi_dung.py",
+        "nguon_git.py",
+        "nhat_ky.py",
+        "novnc.py",
+        "nut_gpu.py",
+        "phien.py",
+        "phien_web.py",
+        "quy_trinh.py",
+        "quyen_module.py",
+        "sao_luu.py",
+        "so_module.py",
+        "so_thiet_bi.py",
+        "tai_khoan_hang_loat.py",
+        "tai_url_khong_tin.py",
+        "tep_an_toan.py",
+        "than_co_tran.py",
+        "thiet_bi.py",
+        "tieu_de_bao_mat.py",
+        "tri_thuc.py",
+        "tu_lam_moi.py",
+        "tu_xa.py",
+        "tuyen.py",
+        "url_ky.py",
+        "webhook.py",
+        "xac_thuc.py",
+        "xac_thuc_2fa.py",
+        "yeu_cau_da_phan.py"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "id": "__init__.py",
+      "package": "app",
+      "files": [
+        "__init__.py"
+      ],
+      "loc": 0,
+      "wave": 0,
+      "readiness": 100,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.0,
+      "priority": 50,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "bien_loi.py",
+      "package": "app",
+      "files": [
+        "bien_loi.py"
+      ],
+      "loc": 113,
+      "wave": 0,
+      "readiness": 41,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 3,
+          "samples": [
+            "bien_loi.py:104",
+            "bien_loi.py:132",
+            "bien_loi.py:133"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "bien_loi.py:98"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 16,
+          "samples": [
+            "bien_loi.py:77",
+            "bien_loi.py:81",
+            "bien_loi.py:87"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 4,
+          "samples": [
+            "bien_loi.py:79",
+            "bien_loi.py:82",
+            "bien_loi.py:104"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "bien_loi.py:53",
+            "bien_loi.py:61",
+            "bien_loi.py:127"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "bien_loi.py:130"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi",
+        "starlette"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 7.1,
+      "priority": 45,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "che_log.py",
+      "package": "app",
+      "files": [
+        "che_log.py"
+      ],
+      "loc": 133,
+      "wave": 0,
+      "readiness": 74,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "regex-syntax",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "che_log.py:32"
+          ]
+        },
+        {
+          "risk": "dynamic-regex",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "che_log.py:27"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "che_log.py:106",
+            "che_log.py:111",
+            "che_log.py:128"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "che_log.py:119"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 7,
+          "samples": [
+            "che_log.py:77",
+            "che_log.py:107",
+            "che_log.py:112"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "httpx"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 6.0,
+      "priority": 59,
+      "exports": 3,
+      "bridgeable": 2,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "chi_tiet_tai_khoan.py",
+      "package": "app",
+      "files": [
+        "chi_tiet_tai_khoan.py"
+      ],
+      "loc": 359,
+      "wave": 0,
+      "readiness": 53,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "chi_tiet_tai_khoan.py:115",
+            "chi_tiet_tai_khoan.py:242"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "chi_tiet_tai_khoan.py:306"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 35,
+          "samples": [
+            "chi_tiet_tai_khoan.py:51",
+            "chi_tiet_tai_khoan.py:62",
+            "chi_tiet_tai_khoan.py:66"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 6,
+          "samples": [
+            "chi_tiet_tai_khoan.py:162",
+            "chi_tiet_tai_khoan.py:169",
+            "chi_tiet_tai_khoan.py:173"
+          ]
+        },
+        {
+          "risk": "integer-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "chi_tiet_tai_khoan.py:362"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 7,
+          "samples": [
+            "chi_tiet_tai_khoan.py:188",
+            "chi_tiet_tai_khoan.py:193",
+            "chi_tiet_tai_khoan.py:205"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "chi_tiet_tai_khoan.py:49",
+            "chi_tiet_tai_khoan.py:60",
+            "chi_tiet_tai_khoan.py:93"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "chi_tiet_tai_khoan.py:56",
+            "chi_tiet_tai_khoan.py:63",
+            "chi_tiet_tai_khoan.py:238"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 5.6,
+      "priority": 48,
+      "exports": 13,
+      "bridgeable": 13,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "chung_chi_tls.py",
+      "package": "app",
+      "files": [
+        "chung_chi_tls.py"
+      ],
+      "loc": 158,
+      "wave": 0,
+      "readiness": 63,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "chung_chi_tls.py:49"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "chung_chi_tls.py:41"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "chung_chi_tls.py:112",
+            "chung_chi_tls.py:115",
+            "chung_chi_tls.py:124"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 5,
+          "samples": [
+            "chung_chi_tls.py:144",
+            "chung_chi_tls.py:167",
+            "chung_chi_tls.py:182"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "chung_chi_tls.py:86"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 7,
+          "samples": [
+            "chung_chi_tls.py:48",
+            "chung_chi_tls.py:84",
+            "chung_chi_tls.py:130"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "chung_chi_tls.py:39",
+            "chung_chi_tls.py:76",
+            "chung_chi_tls.py:90"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "chung_chi_tls.py:102"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 1.9,
+      "priority": 45,
+      "exports": 6,
+      "bridgeable": 6,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "chuyen_tiep.py",
+      "package": "app",
+      "files": [
+        "chuyen_tiep.py"
+      ],
+      "loc": 931,
+      "wave": 0,
+      "readiness": 15,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "chuyen_tiep.py:555",
+            "chuyen_tiep.py:566",
+            "chuyen_tiep.py:756"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "chuyen_tiep.py:464"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 77,
+          "samples": [
+            "chuyen_tiep.py:148",
+            "chuyen_tiep.py:150",
+            "chuyen_tiep.py:152"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 32,
+          "samples": [
+            "chuyen_tiep.py:155",
+            "chuyen_tiep.py:291",
+            "chuyen_tiep.py:292"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 6,
+          "samples": [
+            "chuyen_tiep.py:653",
+            "chuyen_tiep.py:654",
+            "chuyen_tiep.py:655"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 3,
+          "samples": [
+            "chuyen_tiep.py:217",
+            "chuyen_tiep.py:322",
+            "chuyen_tiep.py:327"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "chuyen_tiep.py:1068"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 34,
+          "samples": [
+            "chuyen_tiep.py:149",
+            "chuyen_tiep.py:153",
+            "chuyen_tiep.py:157"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 22,
+          "samples": [
+            "chuyen_tiep.py:229",
+            "chuyen_tiep.py:230",
+            "chuyen_tiep.py:336"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "httpx"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.3,
+      "priority": 21,
+      "exports": 17,
+      "bridgeable": 11,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "combo.py",
+      "package": "app",
+      "files": [
+        "combo.py"
+      ],
+      "loc": 756,
+      "wave": 0,
+      "readiness": 13,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 6,
+          "samples": [
+            "combo.py:71",
+            "combo.py:429",
+            "combo.py:488"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "combo.py:230",
+            "combo.py:318",
+            "combo.py:334"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 48,
+          "samples": [
+            "combo.py:112",
+            "combo.py:113",
+            "combo.py:115"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 45,
+          "samples": [
+            "combo.py:464",
+            "combo.py:482",
+            "combo.py:484"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 6,
+          "samples": [
+            "combo.py:879",
+            "combo.py:881",
+            "combo.py:886"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "combo.py:599"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "combo.py:491"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 34,
+          "samples": [
+            "combo.py:78",
+            "combo.py:145",
+            "combo.py:148"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 11,
+          "samples": [
+            "combo.py:140",
+            "combo.py:192",
+            "combo.py:312"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 10,
+          "samples": [
+            "combo.py:190",
+            "combo.py:194",
+            "combo.py:240"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.5,
+      "priority": 21,
+      "exports": 19,
+      "bridgeable": 15,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "cong_cu.py",
+      "package": "app",
+      "files": [
+        "cong_cu.py"
+      ],
+      "loc": 269,
+      "wave": 0,
+      "readiness": 56,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 7,
+          "samples": [
+            "cong_cu.py:60",
+            "cong_cu.py:76",
+            "cong_cu.py:82"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "cong_cu.py:280",
+            "cong_cu.py:316"
+          ]
+        },
+        {
+          "risk": "dynamic-regex",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "cong_cu.py:59"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 28,
+          "samples": [
+            "cong_cu.py:54",
+            "cong_cu.py:99",
+            "cong_cu.py:109"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "cong_cu.py:34",
+            "cong_cu.py:94"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 2,
+          "samples": [
+            "cong_cu.py:102",
+            "cong_cu.py:188"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 7.8,
+      "priority": 53,
+      "exports": 6,
+      "bridgeable": 5,
+      "notes": [
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "cong_mcp.py",
+      "package": "app",
+      "files": [
+        "cong_mcp.py"
+      ],
+      "loc": 301,
+      "wave": 0,
+      "readiness": 51,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 3,
+          "samples": [
+            "cong_mcp.py:128",
+            "cong_mcp.py:300",
+            "cong_mcp.py:325"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "cong_mcp.py:287",
+            "cong_mcp.py:289",
+            "cong_mcp.py:294"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "cong_mcp.py:216",
+            "cong_mcp.py:223",
+            "cong_mcp.py:247"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 10,
+          "samples": [
+            "cong_mcp.py:89",
+            "cong_mcp.py:164",
+            "cong_mcp.py:209"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 6,
+          "samples": [
+            "cong_mcp.py:61",
+            "cong_mcp.py:64",
+            "cong_mcp.py:100"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 1.7,
+      "priority": 39,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "cong_mcp_cong_cu.py",
+      "package": "app",
+      "files": [
+        "cong_mcp_cong_cu.py"
+      ],
+      "loc": 778,
+      "wave": 0,
+      "readiness": 0,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 13,
+          "samples": [
+            "cong_mcp_cong_cu.py:142",
+            "cong_mcp_cong_cu.py:164",
+            "cong_mcp_cong_cu.py:183"
+          ]
+        },
+        {
+          "risk": "regex-syntax",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "cong_mcp_cong_cu.py:113",
+            "cong_mcp_cong_cu.py:115",
+            "cong_mcp_cong_cu.py:116"
+          ]
+        },
+        {
+          "risk": "dynamic-regex",
+          "severity": "high",
+          "count": 4,
+          "samples": [
+            "cong_mcp_cong_cu.py:63",
+            "cong_mcp_cong_cu.py:111",
+            "cong_mcp_cong_cu.py:144"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 4,
+          "samples": [
+            "cong_mcp_cong_cu.py:53",
+            "cong_mcp_cong_cu.py:215",
+            "cong_mcp_cong_cu.py:330"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 59,
+          "samples": [
+            "cong_mcp_cong_cu.py:171",
+            "cong_mcp_cong_cu.py:173",
+            "cong_mcp_cong_cu.py:175"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 49,
+          "samples": [
+            "cong_mcp_cong_cu.py:213",
+            "cong_mcp_cong_cu.py:227",
+            "cong_mcp_cong_cu.py:291"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "cong_mcp_cong_cu.py:90"
+          ]
+        },
+        {
+          "risk": "reflection",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "cong_mcp_cong_cu.py:956"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 53,
+          "samples": [
+            "cong_mcp_cong_cu.py:72",
+            "cong_mcp_cong_cu.py:145",
+            "cong_mcp_cong_cu.py:170"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "cong_mcp_cong_cu.py:213",
+            "cong_mcp_cong_cu.py:314",
+            "cong_mcp_cong_cu.py:327"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "cong_mcp_cong_cu.py:87",
+            "cong_mcp_cong_cu.py:691",
+            "cong_mcp_cong_cu.py:771"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 5.1,
+      "priority": 15,
+      "exports": 15,
+      "bridgeable": 14,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "cong_mcp_tu_kiem.py",
+      "package": "app",
+      "files": [
+        "cong_mcp_tu_kiem.py"
+      ],
+      "loc": 426,
+      "wave": 0,
+      "readiness": 57,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "cong_mcp_tu_kiem.py:91",
+            "cong_mcp_tu_kiem.py:516"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 22,
+          "samples": [
+            "cong_mcp_tu_kiem.py:154",
+            "cong_mcp_tu_kiem.py:177",
+            "cong_mcp_tu_kiem.py:200"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 17,
+          "samples": [
+            "cong_mcp_tu_kiem.py:72",
+            "cong_mcp_tu_kiem.py:79",
+            "cong_mcp_tu_kiem.py:154"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 12,
+          "samples": [
+            "cong_mcp_tu_kiem.py:68",
+            "cong_mcp_tu_kiem.py:221",
+            "cong_mcp_tu_kiem.py:251"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "cong_mcp_tu_kiem.py:50"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.1,
+      "priority": 43,
+      "exports": 15,
+      "bridgeable": 14,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "danh_tinh.py",
+      "package": "app",
+      "files": [
+        "danh_tinh.py"
+      ],
+      "loc": 356,
+      "wave": 0,
+      "readiness": 61,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "danh_tinh.py:42",
+            "danh_tinh.py:43"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "danh_tinh.py:77"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 18,
+          "samples": [
+            "danh_tinh.py:67",
+            "danh_tinh.py:82",
+            "danh_tinh.py:84"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "danh_tinh.py:52"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 20,
+          "samples": [
+            "danh_tinh.py:68",
+            "danh_tinh.py:71",
+            "danh_tinh.py:85"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "danh_tinh.py:253",
+            "danh_tinh.py:269",
+            "danh_tinh.py:270"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 6.7,
+      "priority": 54,
+      "exports": 19,
+      "bridgeable": 18,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "dat_lai_2fa.py",
+      "package": "app",
+      "files": [
+        "dat_lai_2fa.py"
+      ],
+      "loc": 29,
+      "wave": 0,
+      "readiness": 95,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.0,
+      "priority": 51,
+      "exports": 1,
+      "bridgeable": 0,
+      "notes": [
+        "Every export is JS-shaped (functions, plugin objects, iterators): porting the logic means adding a data-only function, an API change.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "dia_chi.py",
+      "package": "app",
+      "files": [
+        "dia_chi.py"
+      ],
+      "loc": 361,
+      "wave": 0,
+      "readiness": 62,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "dia_chi.py:123"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "dia_chi.py:81",
+            "dia_chi.py:166"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 25,
+          "samples": [
+            "dia_chi.py:46",
+            "dia_chi.py:51",
+            "dia_chi.py:63"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 12,
+          "samples": [
+            "dia_chi.py:42",
+            "dia_chi.py:58",
+            "dia_chi.py:120"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.6,
+      "priority": 42,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "do_tai_nguyen.py",
+      "package": "app",
+      "files": [
+        "do_tai_nguyen.py"
+      ],
+      "loc": 315,
+      "wave": 0,
+      "readiness": 57,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "do_tai_nguyen.py:90"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "do_tai_nguyen.py:110",
+            "do_tai_nguyen.py:306"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 20,
+          "samples": [
+            "do_tai_nguyen.py:104",
+            "do_tai_nguyen.py:120",
+            "do_tai_nguyen.py:128"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "do_tai_nguyen.py:123"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "do_tai_nguyen.py:311"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 9,
+          "samples": [
+            "do_tai_nguyen.py:76",
+            "do_tai_nguyen.py:87",
+            "do_tai_nguyen.py:125"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 6,
+          "samples": [
+            "do_tai_nguyen.py:74",
+            "do_tai_nguyen.py:85",
+            "do_tai_nguyen.py:176"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "do_tai_nguyen.py:280"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 6.7,
+      "priority": 52,
+      "exports": 10,
+      "bridgeable": 10,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "duong_dung.py",
+      "package": "app",
+      "files": [
+        "duong_dung.py"
+      ],
+      "loc": 466,
+      "wave": 0,
+      "readiness": 44,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "duong_dung.py:339",
+            "duong_dung.py:343"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "duong_dung.py:278"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 68,
+          "samples": [
+            "duong_dung.py:81",
+            "duong_dung.py:84",
+            "duong_dung.py:95"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 17,
+          "samples": [
+            "duong_dung.py:156",
+            "duong_dung.py:187",
+            "duong_dung.py:209"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "duong_dung.py:74",
+            "duong_dung.py:87"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 16,
+          "samples": [
+            "duong_dung.py:174",
+            "duong_dung.py:184",
+            "duong_dung.py:205"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 2,
+          "samples": [
+            "duong_dung.py:350",
+            "duong_dung.py:384"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 2,
+          "samples": [
+            "duong_dung.py:125",
+            "duong_dung.py:127"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.1,
+      "priority": 40,
+      "exports": 14,
+      "bridgeable": 9,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "duong_module.py",
+      "package": "app",
+      "files": [
+        "duong_module.py"
+      ],
+      "loc": 267,
+      "wave": 0,
+      "readiness": 55,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 23,
+          "samples": [
+            "duong_module.py:108",
+            "duong_module.py:111",
+            "duong_module.py:115"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 20,
+          "samples": [
+            "duong_module.py:211",
+            "duong_module.py:226",
+            "duong_module.py:230"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 7,
+          "samples": [
+            "duong_module.py:138",
+            "duong_module.py:163",
+            "duong_module.py:240"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "duong_module.py:93",
+            "duong_module.py:130",
+            "duong_module.py:135"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 1.5,
+      "priority": 40,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "gan_ket_qua_dang_nhap.py",
+      "package": "app",
+      "files": [
+        "gan_ket_qua_dang_nhap.py"
+      ],
+      "loc": 32,
+      "wave": 0,
+      "readiness": 92,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 6,
+          "samples": [
+            "gan_ket_qua_dang_nhap.py:18",
+            "gan_ket_qua_dang_nhap.py:23",
+            "gan_ket_qua_dang_nhap.py:26"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 2,
+          "samples": [
+            "gan_ket_qua_dang_nhap.py:19",
+            "gan_ket_qua_dang_nhap.py:29"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.0,
+      "priority": 50,
+      "exports": 1,
+      "bridgeable": 1,
+      "notes": [
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "gioi_han.py",
+      "package": "app",
+      "files": [
+        "gioi_han.py"
+      ],
+      "loc": 341,
+      "wave": 0,
+      "readiness": 68,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 3,
+          "samples": [
+            "gioi_han.py:59",
+            "gioi_han.py:366",
+            "gioi_han.py:368"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "gioi_han.py:113",
+            "gioi_han.py:354",
+            "gioi_han.py:362"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 14,
+          "samples": [
+            "gioi_han.py:52",
+            "gioi_han.py:116",
+            "gioi_han.py:236"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 7,
+          "samples": [
+            "gioi_han.py:63",
+            "gioi_han.py:101",
+            "gioi_han.py:126"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.8,
+      "priority": 51,
+      "exports": 10,
+      "bridgeable": 9,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "goi_kha_nang.py",
+      "package": "app",
+      "files": [
+        "goi_kha_nang.py"
+      ],
+      "loc": 224,
+      "wave": 0,
+      "readiness": 71,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 34,
+          "samples": [
+            "goi_kha_nang.py:124",
+            "goi_kha_nang.py:129",
+            "goi_kha_nang.py:131"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 5,
+          "samples": [
+            "goi_kha_nang.py:56",
+            "goi_kha_nang.py:231",
+            "goi_kha_nang.py:265"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "goi_kha_nang.py:85",
+            "goi_kha_nang.py:117",
+            "goi_kha_nang.py:140"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "goi_kha_nang.py:60",
+            "goi_kha_nang.py:93",
+            "goi_kha_nang.py:94"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 1.8,
+      "priority": 49,
+      "exports": 1,
+      "bridgeable": 0,
+      "notes": [
+        "Every export is JS-shaped (functions, plugin objects, iterators): porting the logic means adding a data-only function, an API change.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "gui_ra.py",
+      "package": "app",
+      "files": [
+        "gui_ra.py"
+      ],
+      "loc": 306,
+      "wave": 0,
+      "readiness": 45,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 3,
+          "samples": [
+            "gui_ra.py:65",
+            "gui_ra.py:91",
+            "gui_ra.py:149"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 27,
+          "samples": [
+            "gui_ra.py:112",
+            "gui_ra.py:121",
+            "gui_ra.py:122"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 14,
+          "samples": [
+            "gui_ra.py:209",
+            "gui_ra.py:261",
+            "gui_ra.py:289"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 35,
+          "samples": [
+            "gui_ra.py:59",
+            "gui_ra.py:62",
+            "gui_ra.py:85"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "gui_ra.py:147",
+            "gui_ra.py:212",
+            "gui_ra.py:215"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.9,
+      "priority": 38,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "ham_khoa.py",
+      "package": "app",
+      "files": [
+        "ham_khoa.py"
+      ],
+      "loc": 403,
+      "wave": 0,
+      "readiness": 48,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 3,
+          "samples": [
+            "ham_khoa.py:305",
+            "ham_khoa.py:309",
+            "ham_khoa.py:310"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 3,
+          "samples": [
+            "ham_khoa.py:53",
+            "ham_khoa.py:92"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 12,
+          "samples": [
+            "ham_khoa.py:62",
+            "ham_khoa.py:64",
+            "ham_khoa.py:65"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "ham_khoa.py:44",
+            "ham_khoa.py:48"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "ham_khoa.py:111"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 49,
+          "samples": [
+            "ham_khoa.py:80",
+            "ham_khoa.py:90",
+            "ham_khoa.py:93"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 12,
+          "samples": [
+            "ham_khoa.py:146",
+            "ham_khoa.py:185",
+            "ham_khoa.py:186"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "ham_khoa.py:276"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "cryptography"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.2,
+      "priority": 38,
+      "exports": 15,
+      "bridgeable": 12,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "he_thong.py",
+      "package": "app",
+      "files": [
+        "he_thong.py"
+      ],
+      "loc": 134,
+      "wave": 0,
+      "readiness": 85,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "he_thong.py:137"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 5,
+          "samples": [
+            "he_thong.py:34",
+            "he_thong.py:77",
+            "he_thong.py:88"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "he_thong.py:33",
+            "he_thong.py:64",
+            "he_thong.py:113"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.0,
+      "priority": 59,
+      "exports": 9,
+      "bridgeable": 9,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "ip_cho_phep.py",
+      "package": "app",
+      "files": [
+        "ip_cho_phep.py"
+      ],
+      "loc": 111,
+      "wave": 0,
+      "readiness": 86,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 4,
+          "samples": [
+            "ip_cho_phep.py:71",
+            "ip_cho_phep.py:84",
+            "ip_cho_phep.py:90"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "ip_cho_phep.py:61",
+            "ip_cho_phep.py:85",
+            "ip_cho_phep.py:93"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "ip_cho_phep.py:114"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.7,
+      "priority": 58,
+      "exports": 1,
+      "bridgeable": 1,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "kenh_vao.py",
+      "package": "app",
+      "files": [
+        "kenh_vao.py"
+      ],
+      "loc": 645,
+      "wave": 0,
+      "readiness": 19,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 6,
+          "samples": [
+            "kenh_vao.py:193",
+            "kenh_vao.py:214",
+            "kenh_vao.py:318"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "kenh_vao.py:76",
+            "kenh_vao.py:611"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 52,
+          "samples": [
+            "kenh_vao.py:242",
+            "kenh_vao.py:333",
+            "kenh_vao.py:338"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 47,
+          "samples": [
+            "kenh_vao.py:202",
+            "kenh_vao.py:211",
+            "kenh_vao.py:230"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "kenh_vao.py:627"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 36,
+          "samples": [
+            "kenh_vao.py:114",
+            "kenh_vao.py:122",
+            "kenh_vao.py:130"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "kenh_vao.py:209",
+            "kenh_vao.py:264",
+            "kenh_vao.py:357"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.3,
+      "priority": 23,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "kham_pha.py",
+      "package": "app",
+      "files": [
+        "kham_pha.py"
+      ],
+      "loc": 733,
+      "wave": 0,
+      "readiness": 19,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 26,
+          "samples": [
+            "kham_pha.py:225",
+            "kham_pha.py:226",
+            "kham_pha.py:227"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 3,
+          "samples": [
+            "kham_pha.py:561",
+            "kham_pha.py:681",
+            "kham_pha.py:782"
+          ]
+        },
+        {
+          "risk": "dynamic-code",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "kham_pha.py:810",
+            "kham_pha.py:811"
+          ]
+        },
+        {
+          "risk": "regex-syntax",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "kham_pha.py:230"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 80,
+          "samples": [
+            "kham_pha.py:319",
+            "kham_pha.py:379",
+            "kham_pha.py:406"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "kham_pha.py:336"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 12,
+          "samples": [
+            "kham_pha.py:380",
+            "kham_pha.py:732",
+            "kham_pha.py:745"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 6,
+          "samples": [
+            "kham_pha.py:538",
+            "kham_pha.py:564",
+            "kham_pha.py:709"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.2,
+      "priority": 23,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "Uses dynamic code (eval, new Function or computed imports).",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "kho.py",
+      "package": "app",
+      "files": [
+        "kho.py"
+      ],
+      "loc": 528,
+      "wave": 0,
+      "readiness": 50,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 4,
+          "samples": [
+            "kho.py:27",
+            "kho.py:217",
+            "kho.py:328"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "kho.py:70"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 61,
+          "samples": [
+            "kho.py:74",
+            "kho.py:76",
+            "kho.py:77"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 39,
+          "samples": [
+            "kho.py:49",
+            "kho.py:55",
+            "kho.py:89"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "kho.py:86",
+            "kho.py:111",
+            "kho.py:158"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "kho.py:64"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 6.8,
+      "priority": 49,
+      "exports": 41,
+      "bridgeable": 41,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "kho_tai_khoan.py",
+      "package": "app",
+      "files": [
+        "kho_tai_khoan.py"
+      ],
+      "loc": 1912,
+      "wave": 0,
+      "readiness": 0,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "kho_tai_khoan.py:162",
+            "kho_tai_khoan.py:406",
+            "kho_tai_khoan.py:499"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "kho_tai_khoan.py:1747",
+            "kho_tai_khoan.py:2019"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 228,
+          "samples": [
+            "kho_tai_khoan.py:115",
+            "kho_tai_khoan.py:118",
+            "kho_tai_khoan.py:159"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 14,
+          "samples": [
+            "kho_tai_khoan.py:2241",
+            "kho_tai_khoan.py:2294",
+            "kho_tai_khoan.py:2298"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 4,
+          "samples": [
+            "kho_tai_khoan.py:1040",
+            "kho_tai_khoan.py:1059"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "kho_tai_khoan.py:179"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 134,
+          "samples": [
+            "kho_tai_khoan.py:102",
+            "kho_tai_khoan.py:105",
+            "kho_tai_khoan.py:106"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 17,
+          "samples": [
+            "kho_tai_khoan.py:222",
+            "kho_tai_khoan.py:631",
+            "kho_tai_khoan.py:1050"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "kho_tai_khoan.py:739",
+            "kho_tai_khoan.py:1193",
+            "kho_tai_khoan.py:1813"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.8,
+      "priority": 11,
+      "exports": 61,
+      "bridgeable": 60,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "khoa_dang_nhap_serial.py",
+      "package": "app",
+      "files": [
+        "khoa_dang_nhap_serial.py"
+      ],
+      "loc": 132,
+      "wave": 0,
+      "readiness": 75,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "khoa_dang_nhap_serial.py:21"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 5,
+          "samples": [
+            "khoa_dang_nhap_serial.py:130",
+            "khoa_dang_nhap_serial.py:153",
+            "khoa_dang_nhap_serial.py:160"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "khoa_dang_nhap_serial.py:53",
+            "khoa_dang_nhap_serial.py:79"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "khoa_dang_nhap_serial.py:162"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "khoa_dang_nhap_serial.py:125"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "khoa_dang_nhap_serial.py:32",
+            "khoa_dang_nhap_serial.py:54",
+            "khoa_dang_nhap_serial.py:151"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "khoa_dang_nhap_serial.py:89",
+            "khoa_dang_nhap_serial.py:98",
+            "khoa_dang_nhap_serial.py:112"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "khoa_dang_nhap_serial.py:24"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.0,
+      "priority": 47,
+      "exports": 8,
+      "bridgeable": 6,
+      "notes": [
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "khoa_khach.py",
+      "package": "app",
+      "files": [
+        "khoa_khach.py"
+      ],
+      "loc": 955,
+      "wave": 0,
+      "readiness": 31,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 4,
+          "samples": [
+            "khoa_khach.py:495",
+            "khoa_khach.py:615",
+            "khoa_khach.py:650"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "khoa_khach.py:116",
+            "khoa_khach.py:428"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 29,
+          "samples": [
+            "khoa_khach.py:110",
+            "khoa_khach.py:123",
+            "khoa_khach.py:134"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "khoa_khach.py:465"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "khoa_khach.py:154"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 62,
+          "samples": [
+            "khoa_khach.py:75",
+            "khoa_khach.py:82",
+            "khoa_khach.py:88"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 14,
+          "samples": [
+            "khoa_khach.py:68",
+            "khoa_khach.py:322",
+            "khoa_khach.py:340"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 7,
+          "samples": [
+            "khoa_khach.py:86",
+            "khoa_khach.py:140",
+            "khoa_khach.py:677"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.6,
+      "priority": 28,
+      "exports": 32,
+      "bridgeable": 30,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "khoi_phuc_phien.py",
+      "package": "app",
+      "files": [
+        "khoi_phuc_phien.py"
+      ],
+      "loc": 2108,
+      "wave": 0,
+      "readiness": 0,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 28,
+          "samples": [
+            "khoi_phuc_phien.py:88",
+            "khoi_phuc_phien.py:97",
+            "khoi_phuc_phien.py:101"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 7,
+          "samples": [
+            "khoi_phuc_phien.py:176",
+            "khoi_phuc_phien.py:235",
+            "khoi_phuc_phien.py:1084"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 171,
+          "samples": [
+            "khoi_phuc_phien.py:180",
+            "khoi_phuc_phien.py:186",
+            "khoi_phuc_phien.py:190"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 103,
+          "samples": [
+            "khoi_phuc_phien.py:418",
+            "khoi_phuc_phien.py:423",
+            "khoi_phuc_phien.py:441"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "khoi_phuc_phien.py:907",
+            "khoi_phuc_phien.py:1022",
+            "khoi_phuc_phien.py:1041"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "khoi_phuc_phien.py:432",
+            "khoi_phuc_phien.py:479"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 66,
+          "samples": [
+            "khoi_phuc_phien.py:265",
+            "khoi_phuc_phien.py:408",
+            "khoi_phuc_phien.py:420"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 55,
+          "samples": [
+            "khoi_phuc_phien.py:197",
+            "khoi_phuc_phien.py:244",
+            "khoi_phuc_phien.py:282"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 6,
+          "samples": [
+            "khoi_phuc_phien.py:168",
+            "khoi_phuc_phien.py:173",
+            "khoi_phuc_phien.py:2320"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.2,
+      "priority": 9,
+      "exports": 28,
+      "bridgeable": 21,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "khoi_phuc_quan_tri.py",
+      "package": "app",
+      "files": [
+        "khoi_phuc_quan_tri.py"
+      ],
+      "loc": 159,
+      "wave": 0,
+      "readiness": 80,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 4,
+          "samples": [
+            "khoi_phuc_quan_tri.py:86",
+            "khoi_phuc_quan_tri.py:106",
+            "khoi_phuc_quan_tri.py:130"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "khoi_phuc_quan_tri.py:80",
+            "khoi_phuc_quan_tri.py:101"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 9,
+          "samples": [
+            "khoi_phuc_quan_tri.py:42",
+            "khoi_phuc_quan_tri.py:64",
+            "khoi_phuc_quan_tri.py:66"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 5,
+          "samples": [
+            "khoi_phuc_quan_tri.py:41",
+            "khoi_phuc_quan_tri.py:50",
+            "khoi_phuc_quan_tri.py:87"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.8,
+      "priority": 58,
+      "exports": 3,
+      "bridgeable": 2,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "kiem_bien.py",
+      "package": "app",
+      "files": [
+        "kiem_bien.py"
+      ],
+      "loc": 228,
+      "wave": 0,
+      "readiness": 77,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 9,
+          "samples": [
+            "kiem_bien.py:37",
+            "kiem_bien.py:135",
+            "kiem_bien.py:169"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 31,
+          "samples": [
+            "kiem_bien.py:35",
+            "kiem_bien.py:38",
+            "kiem_bien.py:40"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 18,
+          "samples": [
+            "kiem_bien.py:23",
+            "kiem_bien.py:26",
+            "kiem_bien.py:30"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 1.3,
+      "priority": 51,
+      "exports": 7,
+      "bridgeable": 6,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "kieu_chat.py",
+      "package": "app",
+      "files": [
+        "kieu_chat.py"
+      ],
+      "loc": 30,
+      "wave": 0,
+      "readiness": 89,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 3,
+          "samples": [
+            "kieu_chat.py:18",
+            "kieu_chat.py:31"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "kieu_chat.py:32",
+            "kieu_chat.py:34",
+            "kieu_chat.py:36"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 2,
+          "samples": [
+            "kieu_chat.py:22",
+            "kieu_chat.py:23"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.0,
+      "priority": 48,
+      "exports": 1,
+      "bridgeable": 1,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "lam_moi_jwt.py",
+      "package": "app",
+      "files": [
+        "lam_moi_jwt.py"
+      ],
+      "loc": 240,
+      "wave": 0,
+      "readiness": 74,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 22,
+          "samples": [
+            "lam_moi_jwt.py:114",
+            "lam_moi_jwt.py:117",
+            "lam_moi_jwt.py:118"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 10,
+          "samples": [
+            "lam_moi_jwt.py:123",
+            "lam_moi_jwt.py:132",
+            "lam_moi_jwt.py:135"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 11,
+          "samples": [
+            "lam_moi_jwt.py:49",
+            "lam_moi_jwt.py:115",
+            "lam_moi_jwt.py:138"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "lam_moi_jwt.py:96",
+            "lam_moi_jwt.py:198",
+            "lam_moi_jwt.py:266"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.8,
+      "priority": 54,
+      "exports": 6,
+      "bridgeable": 4,
+      "notes": [
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "lam_moi_model.py",
+      "package": "app",
+      "files": [
+        "lam_moi_model.py"
+      ],
+      "loc": 403,
+      "wave": 0,
+      "readiness": 22,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "lam_moi_model.py:62",
+            "lam_moi_model.py:88",
+            "lam_moi_model.py:151"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "lam_moi_model.py:38",
+            "lam_moi_model.py:126",
+            "lam_moi_model.py:241"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 33,
+          "samples": [
+            "lam_moi_model.py:70",
+            "lam_moi_model.py:84",
+            "lam_moi_model.py:94"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 24,
+          "samples": [
+            "lam_moi_model.py:251",
+            "lam_moi_model.py:257",
+            "lam_moi_model.py:268"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "lam_moi_model.py:268",
+            "lam_moi_model.py:298"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "lam_moi_model.py:41"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 18,
+          "samples": [
+            "lam_moi_model.py:54",
+            "lam_moi_model.py:57",
+            "lam_moi_model.py:157"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 7,
+          "samples": [
+            "lam_moi_model.py:68",
+            "lam_moi_model.py:82",
+            "lam_moi_model.py:92"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 5.0,
+      "priority": 31,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "loi_openai.py",
+      "package": "app",
+      "files": [
+        "loi_openai.py"
+      ],
+      "loc": 64,
+      "wave": 0,
+      "readiness": 74,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "loi_openai.py:62",
+            "loi_openai.py:65"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "loi_openai.py:99"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "loi_openai.py:83"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 5,
+          "samples": [
+            "loi_openai.py:43",
+            "loi_openai.py:69",
+            "loi_openai.py:79"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.7,
+      "priority": 54,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "luong_dung_tai_khoan.py",
+      "package": "app",
+      "files": [
+        "luong_dung_tai_khoan.py"
+      ],
+      "loc": 300,
+      "wave": 0,
+      "readiness": 68,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "luong_dung_tai_khoan.py:151",
+            "luong_dung_tai_khoan.py:155"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 20,
+          "samples": [
+            "luong_dung_tai_khoan.py:56",
+            "luong_dung_tai_khoan.py:64",
+            "luong_dung_tai_khoan.py:69"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 10,
+          "samples": [
+            "luong_dung_tai_khoan.py:57",
+            "luong_dung_tai_khoan.py:77",
+            "luong_dung_tai_khoan.py:126"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 10,
+          "samples": [
+            "luong_dung_tai_khoan.py:56",
+            "luong_dung_tai_khoan.py:64",
+            "luong_dung_tai_khoan.py:69"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.3,
+      "priority": 53,
+      "exports": 10,
+      "bridgeable": 10,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "ma_xac_minh.py",
+      "package": "app",
+      "files": [
+        "ma_xac_minh.py"
+      ],
+      "loc": 211,
+      "wave": 0,
+      "readiness": 68,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "ma_xac_minh.py:65"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 28,
+          "samples": [
+            "ma_xac_minh.py:57",
+            "ma_xac_minh.py:86",
+            "ma_xac_minh.py:89"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 3,
+          "samples": [
+            "ma_xac_minh.py:176",
+            "ma_xac_minh.py:223"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 6,
+          "samples": [
+            "ma_xac_minh.py:106",
+            "ma_xac_minh.py:143",
+            "ma_xac_minh.py:162"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "ma_xac_minh.py:55",
+            "ma_xac_minh.py:158",
+            "ma_xac_minh.py:178"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "ma_xac_minh.py:249"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 5.2,
+      "priority": 55,
+      "exports": 6,
+      "bridgeable": 6,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "main.py",
+      "package": "app",
+      "files": [
+        "main.py"
+      ],
+      "loc": 378,
+      "wave": 0,
+      "readiness": 33,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "main.py:400"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 82,
+          "samples": [
+            "main.py:43",
+            "main.py:46",
+            "main.py:54"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 6,
+          "samples": [
+            "main.py:61",
+            "main.py:125",
+            "main.py:126"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "main.py:106"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "main.py:45",
+            "main.py:56",
+            "main.py:105"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "main.py:58"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi",
+        "starlette"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 1.1,
+      "priority": 29,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "model_bo_sung.py",
+      "package": "app",
+      "files": [
+        "model_bo_sung.py"
+      ],
+      "loc": 139,
+      "wave": 0,
+      "readiness": 50,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "model_bo_sung.py:50",
+            "model_bo_sung.py:59",
+            "model_bo_sung.py:64"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 9,
+          "samples": [
+            "model_bo_sung.py:34",
+            "model_bo_sung.py:48",
+            "model_bo_sung.py:53"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 7,
+          "samples": [
+            "model_bo_sung.py:124",
+            "model_bo_sung.py:129",
+            "model_bo_sung.py:154"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "model_bo_sung.py:127",
+            "model_bo_sung.py:131"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 23,
+          "samples": [
+            "model_bo_sung.py:35",
+            "model_bo_sung.py:39",
+            "model_bo_sung.py:49"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.7,
+      "priority": 36,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "modules/",
+      "package": "app",
+      "files": [
+        "modules/__init__.py"
+      ],
+      "loc": 5,
+      "wave": 0,
+      "readiness": 100,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.0,
+      "priority": 51,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "ngu_canh.py",
+      "package": "app",
+      "files": [
+        "ngu_canh.py"
+      ],
+      "loc": 58,
+      "wave": 0,
+      "readiness": 83,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "ngu_canh.py:16"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 3,
+          "samples": [
+            "ngu_canh.py:26",
+            "ngu_canh.py:30",
+            "ngu_canh.py:45"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "ngu_canh.py:34",
+            "ngu_canh.py:41",
+            "ngu_canh.py:57"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "ngu_canh.py:27",
+            "ngu_canh.py:29",
+            "ngu_canh.py:71"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 0.0,
+      "priority": 49,
+      "exports": 5,
+      "bridgeable": 4,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "nguoi_dung.py",
+      "package": "app",
+      "files": [
+        "nguoi_dung.py"
+      ],
+      "loc": 687,
+      "wave": 0,
+      "readiness": 37,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "nguoi_dung.py:443",
+            "nguoi_dung.py:586"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 25,
+          "samples": [
+            "nguoi_dung.py:93",
+            "nguoi_dung.py:213",
+            "nguoi_dung.py:215"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 14,
+          "samples": [
+            "nguoi_dung.py:187",
+            "nguoi_dung.py:221",
+            "nguoi_dung.py:235"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 3,
+          "samples": [
+            "nguoi_dung.py:50",
+            "nguoi_dung.py:65",
+            "nguoi_dung.py:122"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "nguoi_dung.py:108"
+          ]
+        },
+        {
+          "risk": "integer-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "nguoi_dung.py:198"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 36,
+          "samples": [
+            "nguoi_dung.py:81",
+            "nguoi_dung.py:99",
+            "nguoi_dung.py:102"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 17,
+          "samples": [
+            "nguoi_dung.py:178",
+            "nguoi_dung.py:375",
+            "nguoi_dung.py:414"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 5,
+          "samples": [
+            "nguoi_dung.py:179",
+            "nguoi_dung.py:264",
+            "nguoi_dung.py:268"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.6,
+      "priority": 30,
+      "exports": 37,
+      "bridgeable": 34,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "nguon_git.py",
+      "package": "app",
+      "files": [
+        "nguon_git.py"
+      ],
+      "loc": 1193,
+      "wave": 0,
+      "readiness": 0,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 20,
+          "samples": [
+            "nguon_git.py:651",
+            "nguon_git.py:700",
+            "nguon_git.py:703"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 9,
+          "samples": [
+            "nguon_git.py:899",
+            "nguon_git.py:900",
+            "nguon_git.py:1092"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 78,
+          "samples": [
+            "nguon_git.py:447",
+            "nguon_git.py:468",
+            "nguon_git.py:492"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 40,
+          "samples": [
+            "nguon_git.py:134",
+            "nguon_git.py:140",
+            "nguon_git.py:142"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "nguon_git.py:97",
+            "nguon_git.py:126"
+          ]
+        },
+        {
+          "risk": "integer-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "nguon_git.py:1347"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "nguon_git.py:83"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 103,
+          "samples": [
+            "nguon_git.py:113",
+            "nguon_git.py:136",
+            "nguon_git.py:143"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 34,
+          "samples": [
+            "nguon_git.py:98",
+            "nguon_git.py:127",
+            "nguon_git.py:225"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 10,
+          "samples": [
+            "nguon_git.py:317",
+            "nguon_git.py:322",
+            "nguon_git.py:338"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "httpx"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 6.0,
+      "priority": 17,
+      "exports": 11,
+      "bridgeable": 8,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "nhat_ky.py",
+      "package": "app",
+      "files": [
+        "nhat_ky.py"
+      ],
+      "loc": 680,
+      "wave": 0,
+      "readiness": 5,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 10,
+          "samples": [
+            "nhat_ky.py:183",
+            "nhat_ky.py:201",
+            "nhat_ky.py:291"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "nhat_ky.py:47",
+            "nhat_ky.py:53",
+            "nhat_ky.py:509"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 21,
+          "samples": [
+            "nhat_ky.py:193",
+            "nhat_ky.py:197",
+            "nhat_ky.py:199"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 10,
+          "samples": [
+            "nhat_ky.py:687",
+            "nhat_ky.py:689",
+            "nhat_ky.py:695"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 4,
+          "samples": [
+            "nhat_ky.py:369",
+            "nhat_ky.py:371"
+          ]
+        },
+        {
+          "risk": "integer-semantics",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "nhat_ky.py:138",
+            "nhat_ky.py:356"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "nhat_ky.py:75"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "nhat_ky.py:630"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 26,
+          "samples": [
+            "nhat_ky.py:64",
+            "nhat_ky.py:96",
+            "nhat_ky.py:113"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 21,
+          "samples": [
+            "nhat_ky.py:53",
+            "nhat_ky.py:112",
+            "nhat_ky.py:122"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "nhat_ky.py:93",
+            "nhat_ky.py:464",
+            "nhat_ky.py:675"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "starlette"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 6.3,
+      "priority": 20,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`starlette` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "novnc.py",
+      "package": "app",
+      "files": [
+        "novnc.py"
+      ],
+      "loc": 1180,
+      "wave": 0,
+      "readiness": 0,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 3,
+          "samples": [
+            "novnc.py:477",
+            "novnc.py:1288",
+            "novnc.py:1339"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "novnc.py:425",
+            "novnc.py:914"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 144,
+          "samples": [
+            "novnc.py:352",
+            "novnc.py:353",
+            "novnc.py:361"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 82,
+          "samples": [
+            "novnc.py:178",
+            "novnc.py:192",
+            "novnc.py:247"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "novnc.py:1424"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "novnc.py:441"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "novnc.py:1356"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 127,
+          "samples": [
+            "novnc.py:166",
+            "novnc.py:179",
+            "novnc.py:193"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 6,
+          "samples": [
+            "novnc.py:157",
+            "novnc.py:174",
+            "novnc.py:259"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 5,
+          "samples": [
+            "novnc.py:186",
+            "novnc.py:242",
+            "novnc.py:258"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi",
+        "httpx",
+        "starlette",
+        "websockets"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.9,
+      "priority": 13,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "nut_gpu.py",
+      "package": "app",
+      "files": [
+        "nut_gpu.py"
+      ],
+      "loc": 434,
+      "wave": 0,
+      "readiness": 44,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 6,
+          "samples": [
+            "nut_gpu.py:54",
+            "nut_gpu.py:86",
+            "nut_gpu.py:119"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 31,
+          "samples": [
+            "nut_gpu.py:307",
+            "nut_gpu.py:332",
+            "nut_gpu.py:349"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 18,
+          "samples": [
+            "nut_gpu.py:70",
+            "nut_gpu.py:82",
+            "nut_gpu.py:85"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "nut_gpu.py:374"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "nut_gpu.py:276"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 18,
+          "samples": [
+            "nut_gpu.py:59",
+            "nut_gpu.py:263",
+            "nut_gpu.py:301"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "nut_gpu.py:258",
+            "nut_gpu.py:334",
+            "nut_gpu.py:429"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "httpx"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.5,
+      "priority": 37,
+      "exports": 11,
+      "bridgeable": 7,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "phien.py",
+      "package": "app",
+      "files": [
+        "phien.py"
+      ],
+      "loc": 341,
+      "wave": 0,
+      "readiness": 61,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "phien.py:403"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 17,
+          "samples": [
+            "phien.py:69",
+            "phien.py:71",
+            "phien.py:114"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 12,
+          "samples": [
+            "phien.py:256",
+            "phien.py:303",
+            "phien.py:311"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 25,
+          "samples": [
+            "phien.py:50",
+            "phien.py:61",
+            "phien.py:70"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 5,
+          "samples": [
+            "phien.py:94",
+            "phien.py:111",
+            "phien.py:139"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 2,
+          "samples": [
+            "phien.py:101",
+            "phien.py:370"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.6,
+      "priority": 46,
+      "exports": 14,
+      "bridgeable": 14,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "phien_web.py",
+      "package": "app",
+      "files": [
+        "phien_web.py"
+      ],
+      "loc": 302,
+      "wave": 0,
+      "readiness": 57,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "phien_web.py:143"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "phien_web.py:46",
+            "phien_web.py:95",
+            "phien_web.py:96"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "phien_web.py:49"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 13,
+          "samples": [
+            "phien_web.py:61",
+            "phien_web.py:88",
+            "phien_web.py:92"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 6,
+          "samples": [
+            "phien_web.py:118",
+            "phien_web.py:120",
+            "phien_web.py:122"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "phien_web.py:50",
+            "phien_web.py:257",
+            "phien_web.py:330"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.0,
+      "priority": 47,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "quy_trinh.py",
+      "package": "app",
+      "files": [
+        "quy_trinh.py"
+      ],
+      "loc": 863,
+      "wave": 0,
+      "readiness": 19,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 7,
+          "samples": [
+            "quy_trinh.py:35",
+            "quy_trinh.py:38",
+            "quy_trinh.py:584"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "quy_trinh.py:192",
+            "quy_trinh.py:307",
+            "quy_trinh.py:355"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 132,
+          "samples": [
+            "quy_trinh.py:57",
+            "quy_trinh.py:115",
+            "quy_trinh.py:121"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 14,
+          "samples": [
+            "quy_trinh.py:608",
+            "quy_trinh.py:672",
+            "quy_trinh.py:770"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "quy_trinh.py:87"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "quy_trinh.py:770"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 34,
+          "samples": [
+            "quy_trinh.py:58",
+            "quy_trinh.py:79",
+            "quy_trinh.py:228"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 7,
+          "samples": [
+            "quy_trinh.py:41",
+            "quy_trinh.py:47",
+            "quy_trinh.py:96"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 7.0,
+      "priority": 28,
+      "exports": 14,
+      "bridgeable": 13,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "quyen_module.py",
+      "package": "app",
+      "files": [
+        "quyen_module.py"
+      ],
+      "loc": 237,
+      "wave": 0,
+      "readiness": 64,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 11,
+          "samples": [
+            "quyen_module.py:31",
+            "quyen_module.py:55",
+            "quyen_module.py:61"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 36,
+          "samples": [
+            "quyen_module.py:68",
+            "quyen_module.py:71",
+            "quyen_module.py:76"
+          ]
+        },
+        {
+          "risk": "integer-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "quyen_module.py:65"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 6,
+          "samples": [
+            "quyen_module.py:85",
+            "quyen_module.py:95",
+            "quyen_module.py:113"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "quyen_module.py:266"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 7.6,
+      "priority": 57,
+      "exports": 5,
+      "bridgeable": 5,
+      "notes": [
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "sao_luu.py",
+      "package": "app",
+      "files": [
+        "sao_luu.py"
+      ],
+      "loc": 937,
+      "wave": 0,
+      "readiness": 0,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 18,
+          "samples": [
+            "sao_luu.py:79",
+            "sao_luu.py:252",
+            "sao_luu.py:253"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 13,
+          "samples": [
+            "sao_luu.py:320",
+            "sao_luu.py:321",
+            "sao_luu.py:323"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 53,
+          "samples": [
+            "sao_luu.py:191",
+            "sao_luu.py:192",
+            "sao_luu.py:202"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 23,
+          "samples": [
+            "sao_luu.py:657",
+            "sao_luu.py:660",
+            "sao_luu.py:664"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 5,
+          "samples": [
+            "sao_luu.py:449",
+            "sao_luu.py:554",
+            "sao_luu.py:855"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 4,
+          "samples": [
+            "sao_luu.py:880",
+            "sao_luu.py:998"
+          ]
+        },
+        {
+          "risk": "integer-semantics",
+          "severity": "medium",
+          "count": 4,
+          "samples": [
+            "sao_luu.py:449",
+            "sao_luu.py:554"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 98,
+          "samples": [
+            "sao_luu.py:104",
+            "sao_luu.py:128",
+            "sao_luu.py:142"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 13,
+          "samples": [
+            "sao_luu.py:99",
+            "sao_luu.py:111",
+            "sao_luu.py:361"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "sao_luu.py:123",
+            "sao_luu.py:470",
+            "sao_luu.py:477"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "cryptography"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 8.3,
+      "priority": 22,
+      "exports": 7,
+      "bridgeable": 7,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "so_module.py",
+      "package": "app",
+      "files": [
+        "so_module.py"
+      ],
+      "loc": 1010,
+      "wave": 0,
+      "readiness": 9,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 6,
+          "samples": [
+            "so_module.py:101",
+            "so_module.py:105",
+            "so_module.py:183"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 6,
+          "samples": [
+            "so_module.py:87",
+            "so_module.py:291",
+            "so_module.py:294"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 90,
+          "samples": [
+            "so_module.py:55",
+            "so_module.py:76",
+            "so_module.py:134"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 59,
+          "samples": [
+            "so_module.py:66",
+            "so_module.py:69",
+            "so_module.py:71"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 3,
+          "samples": [
+            "so_module.py:37",
+            "so_module.py:202",
+            "so_module.py:219"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 74,
+          "samples": [
+            "so_module.py:67",
+            "so_module.py:70",
+            "so_module.py:72"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 17,
+          "samples": [
+            "so_module.py:40",
+            "so_module.py:46",
+            "so_module.py:55"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "so_module.py:926",
+            "so_module.py:1147",
+            "so_module.py:1154"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 5.4,
+      "priority": 20,
+      "exports": 7,
+      "bridgeable": 3,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "so_thiet_bi.py",
+      "package": "app",
+      "files": [
+        "so_thiet_bi.py"
+      ],
+      "loc": 825,
+      "wave": 0,
+      "readiness": 9,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 15,
+          "samples": [
+            "so_thiet_bi.py:72",
+            "so_thiet_bi.py:92",
+            "so_thiet_bi.py:95"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "so_thiet_bi.py:46",
+            "so_thiet_bi.py:47"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 49,
+          "samples": [
+            "so_thiet_bi.py:86",
+            "so_thiet_bi.py:105",
+            "so_thiet_bi.py:122"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 49,
+          "samples": [
+            "so_thiet_bi.py:255",
+            "so_thiet_bi.py:261",
+            "so_thiet_bi.py:266"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 62,
+          "samples": [
+            "so_thiet_bi.py:64",
+            "so_thiet_bi.py:67",
+            "so_thiet_bi.py:167"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 11,
+          "samples": [
+            "so_thiet_bi.py:80",
+            "so_thiet_bi.py:96",
+            "so_thiet_bi.py:99"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "so_thiet_bi.py:303"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 5.6,
+      "priority": 21,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "tai_khoan_hang_loat.py",
+      "package": "app",
+      "files": [
+        "tai_khoan_hang_loat.py"
+      ],
+      "loc": 675,
+      "wave": 0,
+      "readiness": 42,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 2,
+          "samples": [
+            "tai_khoan_hang_loat.py:321",
+            "tai_khoan_hang_loat.py:686"
+          ]
+        },
+        {
+          "risk": "dynamic-regex",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "tai_khoan_hang_loat.py:275"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 16,
+          "samples": [
+            "tai_khoan_hang_loat.py:262",
+            "tai_khoan_hang_loat.py:408",
+            "tai_khoan_hang_loat.py:420"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 11,
+          "samples": [
+            "tai_khoan_hang_loat.py:634",
+            "tai_khoan_hang_loat.py:639",
+            "tai_khoan_hang_loat.py:643"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "tai_khoan_hang_loat.py:136",
+            "tai_khoan_hang_loat.py:575"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 36,
+          "samples": [
+            "tai_khoan_hang_loat.py:77",
+            "tai_khoan_hang_loat.py:87",
+            "tai_khoan_hang_loat.py:116"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 28,
+          "samples": [
+            "tai_khoan_hang_loat.py:150",
+            "tai_khoan_hang_loat.py:168",
+            "tai_khoan_hang_loat.py:190"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.4,
+      "priority": 33,
+      "exports": 17,
+      "bridgeable": 7,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "tai_url_khong_tin.py",
+      "package": "app",
+      "files": [
+        "tai_url_khong_tin.py"
+      ],
+      "loc": 244,
+      "wave": 0,
+      "readiness": 66,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 30,
+          "samples": [
+            "tai_url_khong_tin.py:145",
+            "tai_url_khong_tin.py:157",
+            "tai_url_khong_tin.py:178"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 7,
+          "samples": [
+            "tai_url_khong_tin.py:54",
+            "tai_url_khong_tin.py:69",
+            "tai_url_khong_tin.py:79"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "tai_url_khong_tin.py:32"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 42,
+          "samples": [
+            "tai_url_khong_tin.py:103",
+            "tai_url_khong_tin.py:106",
+            "tai_url_khong_tin.py:110"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "tai_url_khong_tin.py:49",
+            "tai_url_khong_tin.py:145",
+            "tai_url_khong_tin.py:161"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "httpx"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.5,
+      "priority": 48,
+      "exports": 6,
+      "bridgeable": 3,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "tep_an_toan.py",
+      "package": "app",
+      "files": [
+        "tep_an_toan.py"
+      ],
+      "loc": 334,
+      "wave": 0,
+      "readiness": 52,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 21,
+          "samples": [
+            "tep_an_toan.py:56",
+            "tep_an_toan.py:58",
+            "tep_an_toan.py:68"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "tep_an_toan.py:154"
+          ]
+        },
+        {
+          "risk": "integer-semantics",
+          "severity": "medium",
+          "count": 5,
+          "samples": [
+            "tep_an_toan.py:100",
+            "tep_an_toan.py:129",
+            "tep_an_toan.py:214"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "tep_an_toan.py:42",
+            "tep_an_toan.py:295"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "tep_an_toan.py:21"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 42,
+          "samples": [
+            "tep_an_toan.py:43",
+            "tep_an_toan.py:55",
+            "tep_an_toan.py:57"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 17,
+          "samples": [
+            "tep_an_toan.py:100",
+            "tep_an_toan.py:128",
+            "tep_an_toan.py:129"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 9.3,
+      "priority": 54,
+      "exports": 3,
+      "bridgeable": 2,
+      "notes": [
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "than_co_tran.py",
+      "package": "app",
+      "files": [
+        "than_co_tran.py"
+      ],
+      "loc": 67,
+      "wave": 0,
+      "readiness": 70,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "than_co_tran.py:44"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "than_co_tran.py:76",
+            "than_co_tran.py:85"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 2,
+          "samples": [
+            "than_co_tran.py:82"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 5,
+          "samples": [
+            "than_co_tran.py:38",
+            "than_co_tran.py:41",
+            "than_co_tran.py:67"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.5,
+      "priority": 52,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "thiet_bi.py",
+      "package": "app",
+      "files": [
+        "thiet_bi.py"
+      ],
+      "loc": 1258,
+      "wave": 0,
+      "readiness": 4,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 8,
+          "samples": [
+            "thiet_bi.py:41",
+            "thiet_bi.py:823",
+            "thiet_bi.py:920"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 4,
+          "samples": [
+            "thiet_bi.py:325",
+            "thiet_bi.py:338",
+            "thiet_bi.py:369"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 102,
+          "samples": [
+            "thiet_bi.py:60",
+            "thiet_bi.py:63",
+            "thiet_bi.py:67"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 31,
+          "samples": [
+            "thiet_bi.py:700",
+            "thiet_bi.py:726",
+            "thiet_bi.py:775"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "thiet_bi.py:1427"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "thiet_bi.py:834"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 92,
+          "samples": [
+            "thiet_bi.py:136",
+            "thiet_bi.py:138",
+            "thiet_bi.py:149"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 18,
+          "samples": [
+            "thiet_bi.py:58",
+            "thiet_bi.py:72",
+            "thiet_bi.py:109"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "thiet_bi.py:318",
+            "thiet_bi.py:541",
+            "thiet_bi.py:670"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.2,
+      "priority": 15,
+      "exports": 32,
+      "bridgeable": 29,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "tieu_de_bao_mat.py",
+      "package": "app",
+      "files": [
+        "tieu_de_bao_mat.py"
+      ],
+      "loc": 151,
+      "wave": 0,
+      "readiness": 62,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "tieu_de_bao_mat.py:120"
+          ]
+        },
+        {
+          "risk": "regex-syntax",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "tieu_de_bao_mat.py:35"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "tieu_de_bao_mat.py:174"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "tieu_de_bao_mat.py:164",
+            "tieu_de_bao_mat.py:166",
+            "tieu_de_bao_mat.py:172"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "tieu_de_bao_mat.py:83",
+            "tieu_de_bao_mat.py:93",
+            "tieu_de_bao_mat.py:102"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 3,
+          "samples": [
+            "tieu_de_bao_mat.py:35",
+            "tieu_de_bao_mat.py:41",
+            "tieu_de_bao_mat.py:116"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "starlette"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.0,
+      "priority": 49,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`starlette` has no Rust equivalent.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "tri_thuc.py",
+      "package": "app",
+      "files": [
+        "tri_thuc.py"
+      ],
+      "loc": 257,
+      "wave": 0,
+      "readiness": 65,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "tri_thuc.py:59"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 23,
+          "samples": [
+            "tri_thuc.py:34",
+            "tri_thuc.py:64",
+            "tri_thuc.py:88"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 9,
+          "samples": [
+            "tri_thuc.py:26",
+            "tri_thuc.py:56",
+            "tri_thuc.py:66"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 17,
+          "samples": [
+            "tri_thuc.py:62",
+            "tri_thuc.py:65",
+            "tri_thuc.py:164"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "tri_thuc.py:56"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.1,
+      "priority": 49,
+      "exports": 3,
+      "bridgeable": 3,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "tu_lam_moi.py",
+      "package": "app",
+      "files": [
+        "tu_lam_moi.py"
+      ],
+      "loc": 423,
+      "wave": 0,
+      "readiness": 62,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 28,
+          "samples": [
+            "tu_lam_moi.py:213",
+            "tu_lam_moi.py:224",
+            "tu_lam_moi.py:271"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 16,
+          "samples": [
+            "tu_lam_moi.py:121",
+            "tu_lam_moi.py:127",
+            "tu_lam_moi.py:159"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 15,
+          "samples": [
+            "tu_lam_moi.py:84",
+            "tu_lam_moi.py:178",
+            "tu_lam_moi.py:200"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "tu_lam_moi.py:127",
+            "tu_lam_moi.py:164",
+            "tu_lam_moi.py:214"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.5,
+      "priority": 48,
+      "exports": 14,
+      "bridgeable": 11,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "tu_xa.py",
+      "package": "app",
+      "files": [
+        "tu_xa.py"
+      ],
+      "loc": 408,
+      "wave": 0,
+      "readiness": 46,
+      "status": "caution",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "tu_xa.py:165",
+            "tu_xa.py:178",
+            "tu_xa.py:183"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "tu_xa.py:89"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 44,
+          "samples": [
+            "tu_xa.py:149",
+            "tu_xa.py:161",
+            "tu_xa.py:330"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 10,
+          "samples": [
+            "tu_xa.py:96",
+            "tu_xa.py:125",
+            "tu_xa.py:135"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 36,
+          "samples": [
+            "tu_xa.py:63",
+            "tu_xa.py:65",
+            "tu_xa.py:67"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "tu_xa.py:74",
+            "tu_xa.py:124",
+            "tu_xa.py:245"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "httpx"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.7,
+      "priority": 39,
+      "exports": 5,
+      "bridgeable": 4,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "tuyen.py",
+      "package": "app",
+      "files": [
+        "tuyen.py"
+      ],
+      "loc": 5027,
+      "wave": 0,
+      "readiness": 0,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 31,
+          "samples": [
+            "tuyen.py:200",
+            "tuyen.py:201",
+            "tuyen.py:286"
+          ]
+        },
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 16,
+          "samples": [
+            "tuyen.py:433",
+            "tuyen.py:435",
+            "tuyen.py:453"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 604,
+          "samples": [
+            "tuyen.py:153",
+            "tuyen.py:155",
+            "tuyen.py:184"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 360,
+          "samples": [
+            "tuyen.py:158",
+            "tuyen.py:169",
+            "tuyen.py:176"
+          ]
+        },
+        {
+          "risk": "generators",
+          "severity": "medium",
+          "count": 30,
+          "samples": [
+            "tuyen.py:511",
+            "tuyen.py:523",
+            "tuyen.py:526"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "tuyen.py:540"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "tuyen.py:4583"
+          ]
+        },
+        {
+          "risk": "concurrency",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "tuyen.py:187"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 416,
+          "samples": [
+            "tuyen.py:141",
+            "tuyen.py:150",
+            "tuyen.py:154"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 34,
+          "samples": [
+            "tuyen.py:163",
+            "tuyen.py:168",
+            "tuyen.py:355"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "tuyen.py:844",
+            "tuyen.py:859",
+            "tuyen.py:863"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi",
+        "starlette"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 2.7,
+      "priority": 10,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "url_ky.py",
+      "package": "app",
+      "files": [
+        "url_ky.py"
+      ],
+      "loc": 241,
+      "wave": 0,
+      "readiness": 76,
+      "status": "ready",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 12,
+          "samples": [
+            "url_ky.py:135",
+            "url_ky.py:140",
+            "url_ky.py:144"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 15,
+          "samples": [
+            "url_ky.py:53",
+            "url_ky.py:60",
+            "url_ky.py:62"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "url_ky.py:129",
+            "url_ky.py:160",
+            "url_ky.py:182"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "url_ky.py:67",
+            "url_ky.py:94",
+            "url_ky.py:212"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.3,
+      "priority": 54,
+      "exports": 4,
+      "bridgeable": 4,
+      "notes": [
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "webhook.py",
+      "package": "app",
+      "files": [
+        "webhook.py"
+      ],
+      "loc": 269,
+      "wave": 0,
+      "readiness": 45,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 6,
+          "samples": [
+            "webhook.py:57",
+            "webhook.py:142",
+            "webhook.py:152"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 19,
+          "samples": [
+            "webhook.py:95",
+            "webhook.py:104",
+            "webhook.py:105"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 10,
+          "samples": [
+            "webhook.py:233",
+            "webhook.py:243",
+            "webhook.py:249"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 18,
+          "samples": [
+            "webhook.py:51",
+            "webhook.py:54",
+            "webhook.py:97"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "webhook.py:111",
+            "webhook.py:139",
+            "webhook.py:140"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 4.8,
+      "priority": 42,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "xac_thuc.py",
+      "package": "app",
+      "files": [
+        "xac_thuc.py"
+      ],
+      "loc": 607,
+      "wave": 0,
+      "readiness": 34,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 4,
+          "samples": [
+            "xac_thuc.py:472",
+            "xac_thuc.py:540"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 44,
+          "samples": [
+            "xac_thuc.py:60",
+            "xac_thuc.py:109",
+            "xac_thuc.py:170"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 8,
+          "samples": [
+            "xac_thuc.py:159",
+            "xac_thuc.py:296",
+            "xac_thuc.py:347"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 34,
+          "samples": [
+            "xac_thuc.py:49",
+            "xac_thuc.py:73",
+            "xac_thuc.py:76"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 11,
+          "samples": [
+            "xac_thuc.py:143",
+            "xac_thuc.py:499",
+            "xac_thuc.py:580"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "xac_thuc.py:136"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 1.3,
+      "priority": 25,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "xac_thuc_2fa.py",
+      "package": "app",
+      "files": [
+        "xac_thuc_2fa.py"
+      ],
+      "loc": 380,
+      "wave": 0,
+      "readiness": 39,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 5,
+          "samples": [
+            "xac_thuc_2fa.py:113",
+            "xac_thuc_2fa.py:189"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 13,
+          "samples": [
+            "xac_thuc_2fa.py:102",
+            "xac_thuc_2fa.py:104",
+            "xac_thuc_2fa.py:255"
+          ]
+        },
+        {
+          "risk": "division-semantics",
+          "severity": "medium",
+          "count": 5,
+          "samples": [
+            "xac_thuc_2fa.py:74",
+            "xac_thuc_2fa.py:109",
+            "xac_thuc_2fa.py:114"
+          ]
+        },
+        {
+          "risk": "class-inheritance",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "xac_thuc_2fa.py:57"
+          ]
+        },
+        {
+          "risk": "integer-semantics",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "xac_thuc_2fa.py:114"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 19,
+          "samples": [
+            "xac_thuc_2fa.py:75",
+            "xac_thuc_2fa.py:78",
+            "xac_thuc_2fa.py:107"
+          ]
+        },
+        {
+          "risk": "clock-and-random",
+          "severity": "low",
+          "count": 9,
+          "samples": [
+            "xac_thuc_2fa.py:88",
+            "xac_thuc_2fa.py:109",
+            "xac_thuc_2fa.py:136"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 8,
+          "samples": [
+            "xac_thuc_2fa.py:93",
+            "xac_thuc_2fa.py:94",
+            "xac_thuc_2fa.py:112"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 3.4,
+      "priority": 36,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    },
+    {
+      "id": "yeu_cau_da_phan.py",
+      "package": "app",
+      "files": [
+        "yeu_cau_da_phan.py"
+      ],
+      "loc": 64,
+      "wave": 0,
+      "readiness": 51,
+      "status": "blocked",
+      "bridge": "pyo3",
+      "platforms": [],
+      "risks": [
+        {
+          "risk": "string-offsets",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "yeu_cau_da_phan.py:58"
+          ]
+        },
+        {
+          "risk": "unordered-iteration",
+          "severity": "high",
+          "count": 1,
+          "samples": [
+            "yeu_cau_da_phan.py:71"
+          ]
+        },
+        {
+          "risk": "async",
+          "severity": "medium",
+          "count": 7,
+          "samples": [
+            "yeu_cau_da_phan.py:56",
+            "yeu_cau_da_phan.py:66",
+            "yeu_cau_da_phan.py:81"
+          ]
+        },
+        {
+          "risk": "dynamic-typing",
+          "severity": "medium",
+          "count": 1,
+          "samples": [
+            "yeu_cau_da_phan.py:75"
+          ]
+        },
+        {
+          "risk": "exceptions",
+          "severity": "low",
+          "count": 4,
+          "samples": [
+            "yeu_cau_da_phan.py:59",
+            "yeu_cau_da_phan.py:64",
+            "yeu_cau_da_phan.py:65"
+          ]
+        },
+        {
+          "risk": "number-semantics",
+          "severity": "low",
+          "count": 1,
+          "samples": [
+            "yeu_cau_da_phan.py:45"
+          ]
+        }
+      ],
+      "internal_deps": [],
+      "workspace_deps": [],
+      "external_deps": [
+        "app",
+        "fastapi",
+        "starlette"
+      ],
+      "direct_tests": 0,
+      "fan_in": 0,
+      "density": 6.3,
+      "priority": 46,
+      "exports": 0,
+      "bridgeable": 0,
+      "notes": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent.",
+        "1 PyPI dependencies not in the crate table: check them by hand.",
+        "Leaf: imports no other unit.",
+        "No tests found: write characterization tests against the original code first."
+      ]
+    }
+  ],
+  "start_here": [
+    "he_thong.py",
+    "che_log.py",
+    "ip_cho_phep.py",
+    "khoi_phuc_quan_tri.py",
+    "quyen_module.py",
+    "ma_xac_minh.py",
+    "url_ky.py",
+    "lam_moi_jwt.py",
+    "danh_tinh.py",
+    "tep_an_toan.py"
+  ],
+  "dependencies": [
+    {
+      "name": "fastapi",
+      "used_by": 19,
+      "crates": "-",
+      "fit": "none",
+      "note": "Web framework: keep the app in Python."
+    },
+    {
+      "name": "starlette",
+      "used_by": 7,
+      "crates": "-",
+      "fit": "none",
+      "note": "Web framework: keep the app in Python."
+    },
+    {
+      "name": "app",
+      "used_by": 60,
+      "crates": null,
+      "fit": "unknown",
+      "note": ""
+    },
+    {
+      "name": "cryptography",
+      "used_by": 2,
+      "crates": "ring, RustCrypto crates",
+      "fit": "partial",
+      "note": ""
+    },
+    {
+      "name": "httpx",
+      "used_by": 7,
+      "crates": "reqwest",
+      "fit": "good",
+      "note": ""
+    },
+    {
+      "name": "websockets",
+      "used_by": 1,
+      "crates": "tokio-tungstenite",
+      "fit": "good",
+      "note": ""
+    }
+  ]
+}

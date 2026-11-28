@@ -1,0 +1,111 @@
+"""Cờ mặc định tắt, cầu nối và shadow không phản chiếu dữ liệu khách."""
+import logging
+
+import pytest
+
+from app import kieu_chat, rust_kieu_chat
+from app.loi_openai import LoiOpenAI
+
+
+@pytest.fixture
+def native():
+    ham = rust_kieu_chat._nap_rust()
+    if ham is None:
+        pytest.skip("Dựng rust/kieu-chat-rs để kiểm native")
+    return ham
+
+
+def test_kieu_chat_mac_dinh_khong_nap_rust(monkeypatch):
+    monkeypatch.delenv("WEB2API_RUST_KIEU_CHAT", raising=False)
+    monkeypatch.setattr(rust_kieu_chat, "_nap_rust", lambda: pytest.fail("Cờ tắt không được nạp Rust"))
+    assert kieu_chat.so_nguyen_chat(7, "n") == 7
+
+
+@pytest.mark.parametrize("mode", ["", "off", "1", "NEW", "gia_tri_la"])
+def test_kieu_chat_co_la_tat(monkeypatch, mode):
+    monkeypatch.setenv("WEB2API_RUST_KIEU_CHAT", mode)
+    monkeypatch.setattr(rust_kieu_chat, "_nap_rust", lambda: pytest.fail("Cờ lạ phải tắt"))
+    assert kieu_chat.so_nguyen_chat(7, "n") == 7
+
+
+@pytest.mark.parametrize("mode", ["shadow", "new"])
+def test_kieu_chat_thieu_native_lui_python(monkeypatch, mode):
+    monkeypatch.setenv("WEB2API_RUST_KIEU_CHAT", mode)
+    monkeypatch.setattr(rust_kieu_chat, "_nap_rust", lambda: None)
+    assert kieu_chat.so_nguyen_chat(10**400, "n") == 10**400
+    with pytest.raises(LoiOpenAI) as exc:
+        kieu_chat.so_nguyen_chat(True, "n")
+    assert exc.value.ma == 400 and exc.value.code == "invalid_request"
+
+
+def test_kieu_chat_new_thuc_su_goi_rust(monkeypatch, native):
+    monkeypatch.setenv("WEB2API_RUST_KIEU_CHAT", "new")
+    monkeypatch.setattr(kieu_chat, "_so_nguyen_chat_python", lambda *a, **kw: pytest.fail("new phải gọi Rust"))
+    assert kieu_chat.so_nguyen_chat(2**100, "số", toi_da=2**101) == 2**100
+    with pytest.raises(LoiOpenAI) as e:
+        kieu_chat.so_nguyen_chat(False, "số")
+    assert e.value.than == {"error": {"message": "«số» phải là số nguyên", "type": "invalid_request_error", "code": "invalid_request"}}
+
+
+@pytest.mark.parametrize("value,opts", [
+    (10**400, {}), (True, {}), (1.0, {}), (None, {}),
+    (float("inf"), {}), (float("nan"), {}),
+    (0, {"toi_thieu": 1}), (3, {"toi_da": 2}),
+    (2, {"toi_thieu": 2, "toi_da": 2}),
+    (2, {"toi_thieu": 3, "toi_da": 1}),
+    (2, {"toi_thieu": float("nan")}),
+    (2, {"toi_da": "3"}),
+    ({"$int": "7"}, {}),
+])
+def test_kieu_chat_native_giu_day_du_hanh_vi(native, value, opts):
+    try:
+        expected = kieu_chat._so_nguyen_chat_python(value, "trường 🦀\ud800", **opts)
+    except Exception as old:
+        with pytest.raises(type(old)) as actual:
+            native(value, "trường 🦀\ud800", **opts)
+        assert rust_kieu_chat._cung_loi(old, actual.value)
+    else:
+        assert native(value, "trường 🦀\ud800", **opts) is expected
+
+
+def test_kieu_chat_shadow_khop_ca_loi(monkeypatch, native, caplog):
+    monkeypatch.setenv("WEB2API_RUST_KIEU_CHAT", "shadow")
+    with caplog.at_level(logging.ERROR, logger="web2api.rust_kieu_chat"):
+        assert kieu_chat.so_nguyen_chat(7, "n") == 7
+        with pytest.raises(LoiOpenAI):
+            kieu_chat.so_nguyen_chat(False, "n")
+    assert not caplog.records
+
+
+def test_kieu_chat_shadow_lech_giu_python_khong_log_dau_vao(monkeypatch, caplog):
+    monkeypatch.setenv("WEB2API_RUST_KIEU_CHAT", "shadow")
+    monkeypatch.setattr(rust_kieu_chat, "_nap_rust", lambda: lambda *a, **kw: 99)
+    assert kieu_chat.so_nguyen_chat(7, "NOI_DUNG_KHONG_LOG") == 7
+    with pytest.raises(LoiOpenAI):
+        kieu_chat.so_nguyen_chat(False, "NOI_DUNG_KHONG_LOG")
+    assert len(caplog.records) == 2
+    assert "NOI_DUNG_KHONG_LOG" not in caplog.text
+    assert all(r.message == "rust_kieu_chat_lech: giữ kết quả Python" for r in caplog.records)
+
+
+def test_kieu_chat_int_subclass_giu_doi_tuong(native):
+    class So(int):
+        pass
+    n = So(12)
+    assert native(n, "n", toi_thieu=12, toi_da=12) is n
+
+
+def test_kieu_chat_shadow_sinh_khong_log_du_lieu(monkeypatch, capsys):
+    import importlib.util
+    from pathlib import Path
+    monkeypatch.setenv("WEB2API_RUST_KIEU_CHAT", "off")
+    monkeypatch.setenv("RUST_ANYTHING_MODE", "old")
+    path = Path(__file__).resolve().parents[1] / "rust/kieu-chat-rs/shadow/kieu_chat_shadow.py"
+    spec = importlib.util.spec_from_file_location("shadow_kiem_reporter", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    capsys.readouterr()
+    module._default_report({"fn": "NOI_DUNG_KHONG_LOG", "args": ["NOI_DUNG_KHONG_LOG"],
+                            "expected": "NOI_DUNG_KHONG_LOG", "actual": "NOI_DUNG_KHONG_LOG"})
+    output = capsys.readouterr().err
+    assert output == "[rust-anything] kieu_chat mismatch\n"
