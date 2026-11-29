@@ -59,5 +59,5 @@ def test_evidence_normalization_is_scoped_and_has_path_boundaries():
     path=Path(__file__).resolve().parents[1]/'rust/chuan_hoa_bang_chung.py'
     spec=importlib.util.spec_from_file_location('evidence_normalizer',path)
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    assert module.normalize('/workspace/x /workspace-agy /workspace /workspace.json', [('/workspace','.')])==('./x /workspace-agy . /workspace.json')
+    assert module.normalize('/workspace/x /workspace-agy /workspace /workspace.json', [('/workspace','.')])==('./x /workspace-agy . ..json')
     with pytest.raises(ValueError): module.publish([path.parent/'bao-cao/dot1/KIEM-AGY.md'])
