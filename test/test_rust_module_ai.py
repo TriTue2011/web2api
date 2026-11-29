@@ -160,7 +160,7 @@ def test_each_module_uses_native(monkeypatch, native, module):
     assert call() == expected
 
 
-@pytest.mark.parametrize('module', ['chatgpt-web','gemini-web','claude-web','grok-web'])
+@pytest.mark.parametrize('module', ['chatgpt-web','gemini-web','claude-web','grok-web','muse2api'])
 def test_git_module_on_old_core(monkeypatch, module):
     import builtins
     original = builtins.__import__
@@ -168,6 +168,21 @@ def test_git_module_on_old_core(monkeypatch, module):
         if name == 'app.rust_module_ai': raise ImportError('old core')
         return original(name, *a, **k)
     monkeypatch.setattr(builtins, '__import__', no_bridge)
+    if module == 'muse2api':
+        # module.py dung import tuong doi nen phai nap moi qua goi, khong dung
+        # load_converter; tra lai module cu trong sys.modules sau test.
+        key = 'modules.muse2api.module'
+        old_module = sys.modules.pop(key, None)
+        try:
+            from modules.muse2api import module as conv
+            assert conv._rust_sse is None
+            value = conv._sse({'content': 'x'})
+        finally:
+            sys.modules.pop(key, None)
+            if old_module is not None:
+                sys.modules[key] = old_module
+        assert value.startswith(b'data: ') and value.endswith(b'\n\n')
+        return
     conv = load_converter(module)
     if module == 'claude-web': value = conv.chunk_sse('fake','fake-id',1,{'content':'x'})
     elif module == 'grok-web': value = conv._khuc_sse({'content':'x'})
