@@ -2,7 +2,7 @@
   {
     "mode": "off",
     "exit_code": 0,
-    "seconds": 47.58,
+    "seconds": 46.57,
     "command": [
       "python",
       "-m",
@@ -34,7 +34,7 @@
   {
     "mode": "shadow",
     "exit_code": 0,
-    "seconds": 47.79,
+    "seconds": 45.98,
     "command": [
       "python",
       "-m",
@@ -66,7 +66,7 @@
   {
     "mode": "new",
     "exit_code": 0,
-    "seconds": 47.43,
+    "seconds": 46.61,
     "command": [
       "python",
       "-m",
