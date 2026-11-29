@@ -164,3 +164,28 @@ def test_shadow_eq_truthiness_error_keeps_python(monkeypatch):
     monkeypatch.setenv('WEB2API_RUST_KIEU_CHAT', 'shadow')
     monkeypatch.setattr(rust_kieu_chat, '_nap_rust', lambda: lambda *a, **kw: So(5))
     assert kieu_chat.so_nguyen_chat(n, 'n') is n
+
+
+@pytest.mark.parametrize("a,b,expected", [
+    # L1 dot 3: set/frozenset phai so theo kieu phan tu, khong theo == tho.
+    ({1}, {True}, False),
+    (frozenset({1}), frozenset({True}), False),
+    ({1, 2}, {True, 2}, False),
+    ({"s": {1}}, {"s": {True}}, False),
+    ({1, 2}, {2, 1}, True),
+    (frozenset({1, 2}), frozenset({2, 1}), True),
+    ({1}, {1}, True),
+    # L1 dot 3: -0.0 khac 0.0.
+    (-0.0, 0.0, False),
+    (0.0, 0.0, True),
+    (-0.0, -0.0, True),
+    ((-0.0,), (0.0,), False),
+    ({"x": -0.0}, {"x": 0.0}, False),
+    # Hoi quy: cac truong hop dung truoc day van dung.
+    ([1, 2], [1, 2], True),
+    ({"a": 1}, {"a": 1}, True),
+    (True, 1, False),
+    ([1], (1,), False),
+])
+def test_cung_gia_tri_phan_biet_kieu_phan_tu_va_dau_0(a, b, expected):
+    assert rust_kieu_chat._cung_gia_tri(a, b) is expected

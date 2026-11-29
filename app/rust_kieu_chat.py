@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import math
 from functools import lru_cache
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
@@ -64,6 +65,23 @@ def _cung_gia_tri(a, b):
             for (ka, va), (kb, vb) in zip(a.items(), b.items()))
     if isinstance(a, (list, tuple)):
         return len(a) == len(b) and all(_cung_gia_tri(x, y) for x, y in zip(a, b))
+    if isinstance(a, (set, frozenset)):
+        # Tap hop khong co thu tu: ghep tung phan tu theo _cung_gia_tri.
+        # (== tho coi {1} == {True}; kieu phan tu phai giong nhau.)
+        if len(a) != len(b):
+            return False
+        con_lai = list(b)
+        for x in a:
+            for i, y in enumerate(con_lai):
+                if _cung_gia_tri(x, y):
+                    del con_lai[i]
+                    break
+            else:
+                return False
+        return True
+    if isinstance(a, float):
+        # -0.0 == 0.0 theo == tho nhung la hai gia tri khac nhau (Rust phan biet -0).
+        return bool(a == b and (a != 0 or math.copysign(1, a) == math.copysign(1, b)))
     return bool(a is b or a == b)
 
 
