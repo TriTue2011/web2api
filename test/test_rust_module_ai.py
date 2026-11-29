@@ -191,23 +191,32 @@ def test_git_module_on_old_core(monkeypatch, module):
 
 
 @pytest.mark.parametrize('error', [SystemError, RuntimeError, type('NativePanic', (BaseException,), {})])
-def test_loader_continues_after_bad_candidate(monkeypatch, error):
+@pytest.mark.parametrize('stage', ['spec', 'exec'])
+def test_loader_continues_after_bad_candidate(monkeypatch, error, stage):
     bridge._nap_rust.cache_clear()
     calls=[]
+    exec_calls=[]
     monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.bad', '.good'])
     monkeypatch.setattr(bridge.Path, 'is_file', lambda _: True)
     class Loader:
-        def exec_module(self, module): pass
+        def __init__(self, suffix):
+            self.suffix = suffix
+        def exec_module(self, module):
+            # Ghi lai de khang dinh test that su chay qua exec_module o .bad.
+            exec_calls.append(self.suffix)
+            if stage == 'exec' and self.suffix == '.bad':
+                raise error('fake-sensitive')
     def spec(name, path):
         calls.append(path.suffix)
-        if path.suffix == '.bad': raise error('fake-sensitive')
-        return types.SimpleNamespace(loader=Loader())
+        if stage == 'spec' and path.suffix == '.bad': raise error('fake-sensitive')
+        return types.SimpleNamespace(loader=Loader(path.suffix))
     monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location', spec)
     fake = types.SimpleNamespace(**{n: lambda *a: b'x' for n in ['ma_hoa_sse','chunk_sse','dong_sse']})
     monkeypatch.setattr(bridge.importlib.util, 'module_from_spec', lambda _: fake)
     try: assert bridge._nap_rust() is fake
     finally: bridge._nap_rust.cache_clear()
     assert calls == ['.bad','.good']
+    assert exec_calls == (['.good'] if stage == 'spec' else ['.bad', '.good'])
 
 
 def test_generated_reporter_does_not_log_payload(capsys, monkeypatch):
