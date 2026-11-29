@@ -5,19 +5,21 @@ import sys
 import shutil
 ROOT = Path(__file__).resolve().parents[4]
 REPORT = ROOT/'rust/bao-cao/module-ai'
-node_parts = Path(shutil.which('rust-anything')).resolve().parts
-node_prefix = str(Path(*node_parts[:node_parts.index('node_modules')+1]))
-system_bin = str(Path(shutil.which('ocr')).parent)
+_ra = shutil.which('rust-anything')
+node_parts = Path(_ra).resolve().parts if _ra is not None else ()
+node_prefix = str(Path(*node_parts[:node_parts.index('node_modules')+1])) if 'node_modules' in node_parts else ''
+_ocr = shutil.which('ocr')
+system_bin = str(Path(_ocr).parent) if _ocr is not None else ''
 for folder in [REPORT, ROOT/'rust/module-ai-rs']:
     for p in folder.rglob('*'):
         if not p.is_file() or '.raw' in p.parts or '__pycache__' in p.parts:
             continue
-        if p.suffix not in {'.json','.log','.md'} or p.name == 'rust-anything.json':
+        if p.suffix not in {'.json','.log','.md','.jsonl'} or p.name == 'rust-anything.json':
             continue
         text=p.read_text()
-        replacements=[(str(ROOT),'.'),(str(Path(sys.executable).resolve().parents[1]),'<python-runtime>'),
+        replacements=[pair for pair in [(str(ROOT),'.'),(str(Path(sys.executable).resolve().parents[1]),'<python-runtime>'),
                       (str(Path.home()/'.claude'),'<claude-config>'),(str(Path.home()/'.codex'),'<codex-config>'),
-                      (node_prefix,'<node-modules>'),(system_bin,'<system-bin>')]
+                      (node_prefix,'<node-modules>'),(system_bin,'<system-bin>')] if pair[0]]
         clean=text
         for before,after in replacements:clean=clean.replace(before,after)
         if clean != text:
