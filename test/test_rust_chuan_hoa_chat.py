@@ -26,6 +26,21 @@ def test_missing_native_falls_back(monkeypatch, mode):
     assert tuyen._chuan_hoa_chat_thuong(b'broken') == b'broken'
 
 
+def test_native_missing_function_falls_back_shadow(monkeypatch):
+    # L4 dot 3: native thieu ham thi shadow phai giu ket qua Python, khong nem AttributeError.
+    monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT', 'shadow')
+    monkeypatch.setattr(bridge, '_nap_rust', lambda: SimpleNamespace())
+    assert tuyen._chuan_hoa_chat_thuong(b'broken') == b'broken'
+
+
+def test_native_missing_function_raises_new(monkeypatch):
+    # Mode new giu hop dong Rust-only: native thieu ham thi bao loi thay vi lui am tham.
+    monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT', 'new')
+    monkeypatch.setattr(bridge, '_nap_rust', lambda: SimpleNamespace())
+    with pytest.raises(AttributeError):
+        tuyen._chuan_hoa_chat_thuong(b'broken')
+
+
 def test_new_executes_rust(monkeypatch,native):
     monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT','new')
     monkeypatch.setattr(old,'chuan_hoa_chat_thuong',lambda *_:pytest.fail('new gọi Python'))

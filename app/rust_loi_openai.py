@@ -44,9 +44,12 @@ def goi(mode, name, old, *args, **kwargs):
     module = _nap_rust()
     if module is None:
         return old(*args, **kwargs)
-    native = getattr(module, name)
     if mode == 'new':
-        return native(*args, **kwargs)
+        return getattr(module, name)(*args, **kwargs)
+    try:
+        native = getattr(module, name)
+    except AttributeError:
+        return old(*args, **kwargs)
     try:
         result, error = old(*args, **kwargs), None
     except Exception as exc:

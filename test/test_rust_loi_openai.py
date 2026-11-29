@@ -68,6 +68,24 @@ def test_missing_extension_falls_back(monkeypatch, mode):
         loi_openai.loai_theo_ma(None)
 
 
+def test_native_missing_function_falls_back_shadow(monkeypatch):
+    # Cung lop L4 dot 3 nhu rust_chuan_hoa_chat: native thieu ham thi shadow giu Python.
+    from types import SimpleNamespace
+    from app import rust_loi_openai
+    monkeypatch.setenv('WEB2API_RUST_LOI_OPENAI', 'shadow')
+    monkeypatch.setattr(rust_loi_openai, '_nap_rust', lambda: SimpleNamespace())
+    assert loi_openai.nhac_lai('a\nb') == 'a b'
+
+
+def test_native_missing_function_raises_new(monkeypatch):
+    from types import SimpleNamespace
+    from app import rust_loi_openai
+    monkeypatch.setenv('WEB2API_RUST_LOI_OPENAI', 'new')
+    monkeypatch.setattr(rust_loi_openai, '_nap_rust', lambda: SimpleNamespace())
+    with pytest.raises(AttributeError):
+        loi_openai.nhac_lai('a\nb')
+
+
 def test_native_objects_and_errors(native):
     class Cap:
         def __index__(self):
