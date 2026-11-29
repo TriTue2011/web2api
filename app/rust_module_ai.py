@@ -13,6 +13,7 @@ from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 from app import module_ai_thuan as _python
+from app.rust_kieu_chat import _cung_loi
 
 log = logging.getLogger("web2api.rust_module_ai")
 CO = "WEB2API_RUST_MODULE_AI_SSE"
@@ -69,7 +70,7 @@ def _goi(name, args):
     new, new_error = _ket_qua(getattr(native, name), args)
     try:
         equal = (type(old) is type(new) and old == new if old_error is new_error is None
-                 else type(old_error) is type(new_error) and old_error.args == new_error.args)
+                 else _cung_loi(old_error, new_error))
     except Exception:
         equal = False
     if not equal:

@@ -103,6 +103,29 @@ def test_shadow_original_exception(monkeypatch, native, caplog):
     assert 'rust_module_ai_lech' not in caplog.text
 
 
+def test_shadow_error_compare_uses_headers(monkeypatch, caplog):
+    # L1 module AI: hai loi cung type + cung args nhung khac headers phai log lech.
+    class LoiCoThuocTinh(ValueError):
+        def __init__(self, message, headers=None):
+            super().__init__(message)
+            self.headers = headers
+
+    def goc_nem(obj):
+        raise LoiCoThuocTinh('khong ma hoa duoc', headers={'x': 'python'})
+
+    def native_nem(obj):
+        raise LoiCoThuocTinh('khong ma hoa duoc', headers={'x': 'native'})
+
+    monkeypatch.setenv(bridge.CO, 'shadow')
+    monkeypatch.setattr(bridge, '_nap_rust',
+                        lambda: types.SimpleNamespace(ma_hoa_sse=native_nem))
+    monkeypatch.setattr(old, 'ma_hoa_sse', goc_nem)
+    with caplog.at_level(logging.ERROR, logger=bridge.log.name):
+        with pytest.raises(LoiCoThuocTinh):
+            bridge.ma_hoa_sse({'x': 'fake'})
+    assert 'rust_module_ai_lech' in caplog.text
+
+
 def test_new_native_without_python_json(monkeypatch, native):
     expected = b'data: {"z": "Xin ch\xc3\xa0o", "a": [null, true, 1]}\n\n'
     monkeypatch.setenv(bridge.CO, 'new')
