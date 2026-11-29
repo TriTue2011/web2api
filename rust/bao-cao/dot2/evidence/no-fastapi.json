@@ -1,0 +1,12 @@
+[
+  {
+    "mode": "off",
+    "exit": 0,
+    "stdout": "pure unit works with FastAPI blocked\n"
+  },
+  {
+    "mode": "new",
+    "exit": 0,
+    "stdout": "pure unit works with FastAPI blocked\n"
+  }
+]

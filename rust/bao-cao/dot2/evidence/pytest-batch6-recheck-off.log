@@ -1,0 +1,8 @@
+..                                                                       [100%]
+=============================== warnings summary ===============================
+test/test_web2api_nv136_tro_ly.py::test_hieu_nang_1000_cong_cu_duoi_50ms
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2 passed, 1 warning in 1.37s

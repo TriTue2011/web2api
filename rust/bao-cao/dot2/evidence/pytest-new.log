@@ -1,0 +1,346 @@
+........................................................................ [  6%]
+........................................................................ [ 13%]
+........................................................................ [ 19%]
+...........s............................................................ [ 26%]
+........................................................................ [ 33%]
+........................................................................ [ 39%]
+.EEEE.EEE.E............................................................. [ 46%]
+........................................................................ [ 52%]
+........................................................................ [ 59%]
+........................................................................ [ 66%]
+........................................................................ [ 72%]
+........................................................................ [ 79%]
+........................................................................ [ 85%]
+........................................................................ [ 92%]
+........................................................................ [ 99%]
+..........                                                               [100%]
+==================================== ERRORS ====================================
+_______ ERROR at setup of test_chrome_luong_thiet_lap_admin_va_dang_nhap _______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_____ ERROR at setup of test_chrome_tao_nguoi_dung_ngau_nhien_hien_mot_lan _____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_chrome_401_chuyen_trang_dang_nhap_va_chong_open_redirect _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_chrome_vai_user_khong_bi_vong_lap_ve_trang_tu_phuc_vu _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+__ ERROR at setup of test_chrome_c3_user_tao_khoa_voi_pham_vi_va_nav_bao_mat ___
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+___ ERROR at setup of test_chrome_c2_doi_mat_khau_sai_hien_loi_giu_nguyen_o ____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_______ ERROR at setup of test_chrome_t2_khong_tran_ngang_390px_5_trang ________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+______ ERROR at setup of test_chrome_c1_khong_vong_lap_khi_tinh_nang_500 _______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+=============================== warnings summary ===============================
+.venv/lib/python3.13/site-packages/fastapi/testclient.py:1
+  ./.venv/lib/python3.13/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+test/test_nv114_zalo_bot.py::test_manifest_hop_le
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+test/test_nv305_bao_mat_hoi_quy.py: 117 warnings
+test/test_web2api_ma_tran_quyen.py: 146 warnings
+test/test_web2api_nv47_xss.py: 9 warnings
+test/test_web2api_nv51_step_up.py: 21 warnings
+  ./.venv/lib/python3.13/site-packages/starlette/testclient.py:463: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return super().request(
+
+test/test_web2api_nv25_nguoi_dung_phien.py::test_nd1_kiem_tra_mat_khau_dung_compare_digest
+  ./.venv/lib/python3.13/site-packages/_pytest/threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-626 (_chay)
+  
+  Traceback (most recent call last):
+    File "<python-runtime>/lib/python3.13/threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "./test/test_web2api_nv157_sua_tuya.py", line 541, in _chay
+      ket, _ = self.sock.accept()
+               ~~~~~~~~~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/socket.py", line 295, in accept
+      fd, addr = self._accept()
+                 ~~~~~~~~~~~~^^
+  OSError: [Errno 9] Bad file descriptor
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test/test_web2api_nv25_nguoi_dung_phien.py::test_nd1_kiem_tra_mat_khau_dung_compare_digest
+  ./.venv/lib/python3.13/site-packages/_pytest/threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-622 (_chay)
+  
+  Traceback (most recent call last):
+    File "<python-runtime>/lib/python3.13/threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "./test/test_web2api_nv157_sua_tuya.py", line 541, in _chay
+      ket, _ = self.sock.accept()
+               ~~~~~~~~~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/socket.py", line 295, in accept
+      fd, addr = self._accept()
+                 ~~~~~~~~~~~~^^
+  OSError: [Errno 9] Bad file descriptor
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test/test_web2api_nv25_nguoi_dung_phien.py::test_nd1_kiem_tra_mat_khau_dung_compare_digest
+  ./.venv/lib/python3.13/site-packages/_pytest/threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-620 (_chay)
+  
+  Traceback (most recent call last):
+    File "<python-runtime>/lib/python3.13/threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "./test/test_web2api_nv157_sua_tuya.py", line 541, in _chay
+      ket, _ = self.sock.accept()
+               ~~~~~~~~~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/socket.py", line 295, in accept
+      fd, addr = self._accept()
+                 ~~~~~~~~~~~~^^
+  OSError: [Errno 9] Bad file descriptor
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test/test_web2api_nv25_nguoi_dung_phien.py::test_nd1_kiem_tra_mat_khau_dung_compare_digest
+  ./.venv/lib/python3.13/site-packages/_pytest/threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-618 (_chay)
+  
+  Traceback (most recent call last):
+    File "<python-runtime>/lib/python3.13/threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "./test/test_web2api_nv157_sua_tuya.py", line 541, in _chay
+      ket, _ = self.sock.accept()
+               ~~~~~~~~~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/socket.py", line 295, in accept
+      fd, addr = self._accept()
+                 ~~~~~~~~~~~~^^
+  OSError: [Errno 9] Bad file descriptor
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+test/test_web2api_nv25_nguoi_dung_phien.py::test_nd1_kiem_tra_mat_khau_dung_compare_digest
+  ./.venv/lib/python3.13/site-packages/_pytest/threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-615 (_chay)
+  
+  Traceback (most recent call last):
+    File "<python-runtime>/lib/python3.13/threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "./test/test_web2api_nv157_sua_tuya.py", line 541, in _chay
+      ket, _ = self.sock.accept()
+               ~~~~~~~~~~~~~~~~^^
+    File "<python-runtime>/lib/python3.13/socket.py", line 295, in accept
+      fd, addr = self._accept()
+                 ~~~~~~~~~~~~^^
+  OSError: [Errno 9] Bad file descriptor
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+ERROR test/test_web2api_dang_nhap_giao_dien.py::test_chrome_luong_thiet_lap_admin_va_dang_nhap
+ERROR test/test_web2api_dang_nhap_giao_dien.py::test_chrome_tao_nguoi_dung_ngau_nhien_hien_mot_lan
+ERROR test/test_web2api_dang_nhap_giao_dien.py::test_chrome_401_chuyen_trang_dang_nhap_va_chong_open_redirect
+ERROR test/test_web2api_dang_nhap_giao_dien.py::test_chrome_vai_user_khong_bi_vong_lap_ve_trang_tu_phuc_vu
+ERROR test/test_web2api_dang_nhap_giao_dien.py::test_chrome_c3_user_tao_khoa_voi_pham_vi_va_nav_bao_mat
+ERROR test/test_web2api_dang_nhap_giao_dien.py::test_chrome_c2_doi_mat_khau_sai_hien_loi_giu_nguyen_o
+ERROR test/test_web2api_dang_nhap_giao_dien.py::test_chrome_t2_khong_tran_ngang_390px_5_trang
+ERROR test/test_web2api_dang_nhap_giao_dien.py::test_chrome_c1_khong_vong_lap_khi_tinh_nang_500
+1081 passed, 1 skipped, 300 warnings, 8 errors in 104.79s (0:01:44)

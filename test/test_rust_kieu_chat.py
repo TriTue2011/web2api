@@ -109,3 +109,58 @@ def test_kieu_chat_shadow_sinh_khong_log_du_lieu(monkeypatch, capsys):
                             "expected": "NOI_DUNG_KHONG_LOG", "actual": "NOI_DUNG_KHONG_LOG"})
     output = capsys.readouterr().err
     assert output == "[rust-anything] kieu_chat mismatch\n"
+
+
+@pytest.mark.parametrize('error', [RuntimeError, SystemError])
+def test_load_error_tries_next_suffix(monkeypatch, error):
+    from types import SimpleNamespace
+    rust_kieu_chat._nap_rust.cache_clear()
+    monkeypatch.setattr(rust_kieu_chat, 'EXTENSION_SUFFIXES', ['.bad.so', '.good.so'])
+    monkeypatch.setattr(rust_kieu_chat.Path, 'is_file', lambda _: True)
+    good = SimpleNamespace(so_nguyen_chat=lambda *a, **kw: 7)
+    calls = []
+    def spec(name, path):
+        calls.append(path)
+        if str(path).endswith('.bad.so'):
+            raise error('không được log nội dung')
+        return SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None))
+    monkeypatch.setattr(rust_kieu_chat.importlib.util, 'spec_from_file_location', spec)
+    monkeypatch.setattr(rust_kieu_chat.importlib.util, 'module_from_spec', lambda _: good)
+    try:
+        assert rust_kieu_chat._nap_rust() is good.so_nguyen_chat
+        assert len(calls) == 2
+    finally:
+        rust_kieu_chat._nap_rust.cache_clear()
+
+
+def test_shadow_eq_error_keeps_python(monkeypatch):
+    class So(int):
+        def __eq__(self, other):
+            raise RuntimeError('eq')
+    n = So(5)
+    monkeypatch.setenv('WEB2API_RUST_KIEU_CHAT', 'shadow')
+    monkeypatch.setattr(rust_kieu_chat, '_nap_rust', lambda: lambda *a, **kw: So(5))
+    assert kieu_chat.so_nguyen_chat(n, 'n') is n
+
+
+def test_shadow_native_panic_keeps_python(monkeypatch):
+    class PanicException(BaseException):
+        pass
+    def panic(*a, **kw):
+        raise PanicException('panic')
+    monkeypatch.setenv('WEB2API_RUST_KIEU_CHAT', 'shadow')
+    monkeypatch.setattr(rust_kieu_chat, '_nap_rust', lambda: panic)
+    assert kieu_chat.so_nguyen_chat(7, 'n') == 7
+
+
+def test_shadow_eq_truthiness_error_keeps_python(monkeypatch):
+    class KhongBool:
+        def __bool__(self):
+            raise RuntimeError('bool')
+    class So(int):
+        def __eq__(self, other):
+            return KhongBool()
+    n = So(5)
+    monkeypatch.setenv('WEB2API_RUST_KIEU_CHAT', 'shadow')
+    monkeypatch.setattr(rust_kieu_chat, '_nap_rust', lambda: lambda *a, **kw: So(5))
+    assert kieu_chat.so_nguyen_chat(n, 'n') is n

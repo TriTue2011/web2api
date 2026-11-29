@@ -1,6 +1,6 @@
 {
   "schema": "rust-anything/bridge@1",
-  "root": "/opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich/app",
+  "root": "../../app",
   "unit": "kieu_chat.py",
   "language": "python",
   "kind": "pyo3",

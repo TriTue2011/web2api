@@ -49,7 +49,7 @@
     {
       "name": "build",
       "passed": true,
-      "detail": "built /opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich/rust/kieu-chat-rs/python/kieu_chat_rs"
+      "detail": "built ./rust/kieu-chat-rs/python/kieu_chat_rs"
     },
     {
       "name": "api",

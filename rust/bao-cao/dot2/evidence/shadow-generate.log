@@ -1,0 +1,2 @@
+Wrote ./rust/loi-openai-rs/shadow/loi_openai_thuan_shadow.py (lam_sach_thong_diep, nhac_lai, loai_theo_ma, than_loi)
+Import it in place of the original. RUST_ANYTHING_MODE=old|shadow|new switches at runtime.

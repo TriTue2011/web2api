@@ -1,0 +1,41 @@
+[
+  {
+    "mode": "off",
+    "exit": 0,
+    "summary": "152 passed, 1 skipped, 2 warnings in 6.76s",
+    "files": [
+      "test/test_rust_kieu_chat.py",
+      "test/test_rust_loi_openai.py",
+      "test/test_web2api_nv21_kieu_chat.py",
+      "test/test_web2api_phan_chieu.py",
+      "test/test_web2api_chuan_loi.py",
+      "test/test_web2api_bien_loi.py"
+    ]
+  },
+  {
+    "mode": "shadow",
+    "exit": 0,
+    "summary": "152 passed, 1 skipped, 2 warnings in 6.90s",
+    "files": [
+      "test/test_rust_kieu_chat.py",
+      "test/test_rust_loi_openai.py",
+      "test/test_web2api_nv21_kieu_chat.py",
+      "test/test_web2api_phan_chieu.py",
+      "test/test_web2api_chuan_loi.py",
+      "test/test_web2api_bien_loi.py"
+    ]
+  },
+  {
+    "mode": "new",
+    "exit": 0,
+    "summary": "152 passed, 1 skipped, 2 warnings in 7.57s",
+    "files": [
+      "test/test_rust_kieu_chat.py",
+      "test/test_rust_loi_openai.py",
+      "test/test_web2api_nv21_kieu_chat.py",
+      "test/test_web2api_phan_chieu.py",
+      "test/test_web2api_chuan_loi.py",
+      "test/test_web2api_bien_loi.py"
+    ]
+  }
+]

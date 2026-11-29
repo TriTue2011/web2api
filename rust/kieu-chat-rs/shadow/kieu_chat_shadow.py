@@ -80,7 +80,7 @@ if _MODE != "old":
     except ImportError as error:
         if _MODE == "new":
             raise
-        print("[rust-anything] Rust module not loaded, running the original only:", error, file=sys.stderr)
+        print("[rust-anything] Rust module unavailable; using Python", file=sys.stderr)
 
 stats = {"calls": 0, "mismatches": 0}
 

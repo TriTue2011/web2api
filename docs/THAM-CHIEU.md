@@ -5279,3 +5279,16 @@ mã trích» để đưa cho AI đọc ở bước sau — mọi chuỗi lấy t
    `scripts/chup-man-hinh.sh`.
 4. Chạy test README: `.venv/bin/python -m pytest test/test_web2api_readme.py -q -p no:cacheprovider` — đỏ là còn
    thiếu tài liệu.
+
+
+### Cờ Rust phần thuần lỗi OpenAI (đợt 2)
+
+`WEB2API_RUST_LOI_OPENAI` mặc định `off`. Không đặt hoặc giá trị ngoài `new`/`shadow`
+chạy Python, không nạp extension. `shadow` so Rust rồi trả kết quả/ngoại lệ Python,
+chỉ log mã cố định. `new` chạy Rust cho `lam_sach_thong_diep`, `nhac_lai`,
+`loai_theo_ma`, `than_loi`; lớp `LoiOpenAI` và handler FastAPI vẫn Python.
+Thiếu/lỗi nạp extension hoặc Unicode database khác bản đã record sẽ lùi Python;
+kết quả nạp cache trong tiến trình. Lỗi gọi native đã nạp ở `new` được trả nguyên.
+Dựng bằng `source rust/env.sh; rust/build-extensions.sh` trước khi thử. Đưa cờ về
+`off` ở môi trường tiến trình thử để lùi. Không phải API hot-toggle và không thay
+môi trường dịch vụ đang chạy. Chứng cứ: `rust/bao-cao/dot2/KET-QUA.md`.

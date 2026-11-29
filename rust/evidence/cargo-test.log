@@ -1,4 +1,4 @@
-   Compiling kieu-chat-rs v0.1.0 (/opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich/rust/kieu-chat-rs)
+   Compiling kieu-chat-rs v0.1.0 (./rust/kieu-chat-rs)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s
      Running unittests src/lib.rs (rust/target/debug/deps/kieu_chat_rs-e1d6bae38fc83446)
 

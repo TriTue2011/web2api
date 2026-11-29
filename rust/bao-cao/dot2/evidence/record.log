@@ -1,0 +1,21 @@
+.....................                                                    [100%]
+=============================== warnings summary ===============================
+../.venv/lib/python3.13/site-packages/fastapi/testclient.py:1
+  ./.venv/lib/python3.13/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+test/test_web2api_phan_chieu.py::test_don_vi_lam_sach_rong
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+21 passed, 2 deselected, 2 warnings in 1.70s
+Captured 101 call(s) from the tests:
+  lam_sach_thong_diep: 93
+  than_loi: 8
+Recorded 4411 cases (108 threw) in ./rust/loi-openai-rs/cases.jsonl
+  lam_sach_thong_diep: 2072
+  loai_theo_ma: 38
+  nhac_lai: 1955
+  than_loi: 346
+Regex traps (non-ASCII \w, \b and case folding) added for: than_loi

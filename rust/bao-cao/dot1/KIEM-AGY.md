@@ -1,7 +1,7 @@
 # Báo cáo kiểm độc lập — web2api → Rust giai đoạn 1 (lõi phiên dịch viên)
 
-Ngày kiểm: 28/11/2026.  
-Thư mục làm việc: `/opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich-agy-kiem` (symlink tới `/opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich`), nhánh `w2a-rust-phien-dich`, `HEAD` `529ecdf` (chưa commit).  
+Ngày kiểm: 28/11/2026.
+Thư mục làm việc: `.-agy-kiem` (symlink tới `.`), nhánh `w2a-rust-phien-dich`, `HEAD` `529ecdf` (chưa commit).
 Người kiểm: agy (chỉ kiểm và lập báo cáo, không sửa mã nguồn).
 
 ---
@@ -35,7 +35,7 @@ Người kiểm: agy (chỉ kiểm và lập báo cáo, không sửa mã nguồn
 | 12 | Pytest 3 lượt `off`/`shadow`/`new`: 161 passed, 7570 deselected, 61 warnings; sau sửa chạy `test/test_rust_kieu_chat.py`: 26 passed (`pytest-native.log`); `test_web2api_nv21_kieu_chat.py` 35 passed | Cả 4 tệp log (`pytest-off/shadow/new/native.log`) khớp từng con số. Agy tự chạy lại `test/test_rust_kieu_chat.py test/test_web2api_nv21_kieu_chat.py` ở mặc định, `off`, `shadow`, `new`: tất cả đều **61 passed, 0 skipped, 2 warnings** (26 + 35 = 61). | **Đúng** (đã tái kiểm trực tiếp 61 test) |
 | 13 | Bandit: exit 0, High 0, Medium 15, Low 132, 4 mục cấu hình disabled, 0 file skipped (`rust/evidence/bandit.log`) | `rust/evidence/bandit.log:37-52` khớp nguyên văn từng con số. | **Đúng** |
 | 14 | `git --no-pager diff --check`: exit 0; `gitleaks`: chưa chạy | Tự chạy `git --no-pager diff --check` trả về exit 0. | **Đúng** |
-| 15 | Tự soát OCR delegation (`rust/OCR-REVIEW.json`): 21/21 reviewable (100%), 0 skipped, 45 tổng tệp, 24 bị loại; `KET-QUA/HOAN-TAT` bị `git info/exclude` bỏ qua | Tự chạy `ocr delegate preview` khớp `total_files=45, reviewable_count=21, excluded_count=24`; `.git/info/exclude` đúng có `KET-QUA*.md` và `HOAN-TAT*.md`. | **Đúng** (tuy nhiên vẫn còn 5 vấn đề Medium chưa được ghi hết trong `OCR-REVIEW.json` — xem Mục 4) |
+| 15 | Tự soát OCR delegation (`rust/bao-cao/dot1/OCR-REVIEW.json`): 21/21 reviewable (100%), 0 skipped, 45 tổng tệp, 24 bị loại; `KET-QUA/HOAN-TAT` bị `git info/exclude` bỏ qua | Tự chạy `ocr delegate preview` khớp `total_files=45, reviewable_count=21, excluded_count=24`; `.git/info/exclude` đúng có `KET-QUA*.md` và `HOAN-TAT*.md`. | **Đúng** (tuy nhiên vẫn còn 5 vấn đề Medium chưa được ghi hết trong `OCR-REVIEW.json` — xem Mục 4) |
 
 ---
 
@@ -87,8 +87,8 @@ Người kiểm: agy (chỉ kiểm và lập báo cáo, không sửa mã nguồn
 3. **[M3] `Cargo.toml` chưa bật feature `extension-module` cho `cdylib`** — `rust/kieu-chat-rs/Cargo.toml:13`
    - *Hiện trạng*: Khai báo `pyo3 = { version = "0.30", features = ["auto-initialize", "abi3-py39"] }` (còn `auto-initialize` và thiếu `extension-module`), làm `_native.abi3.so` liên kết động cứng với `libpython3.13.so.1.0` (kiểm chứng bằng `ldd`: `libpython3.13.so.1.0 => not found`) và `rust/env.sh:21-25` phải bơm `LIBRARY_PATH`/`LD_LIBRARY_PATH`.
    - *Kịch bản*: Khi chạy trên Python 3.12/3.14 (trái kỳ vọng `abi3-py39`) hoặc bản Python liên kết tĩnh không cung cấp `libpython3.13.so.1.0` ở runtime, `dlopen` thất bại và bị lùi Python; đồng thời cần `cfg` hoặc tách feature giữa `cdylib` và `cargo test` nếu vẫn giữ unit test nhúng Python.
-4. **[M4] Đường dẫn tuyệt đối máy phát triển và file phụ trợ chưa tách khỏi vùng có thể commit** — `rust/kieu-chat-rs/rust-anything.json:3`, `rust/PORT_MAP.md:9`, `rust/evidence/gate.json:52`, `rust/evidence/*.log`, `rust/HANDOFF.md:4`, `rust/OCR-REVIEW.json`
-   - *Hiện trạng*: Nhiều tệp theo dõi mới trong `rust/` lưu đường dẫn tuyệt đối của worktree gốc (`/opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich/...`) hoặc `/root/.claude/skills/...`, và `rust/.gitignore` chưa bỏ qua `OCR-REVIEW.json` hay đường dẫn cục bộ.
+4. **[M4] Đường dẫn tuyệt đối máy phát triển và file phụ trợ chưa tách khỏi vùng có thể commit** — `rust/kieu-chat-rs/rust-anything.json:3`, `rust/PORT_MAP.md:9`, `rust/evidence/gate.json:52`, `rust/evidence/*.log`, `rust/HANDOFF.md:4`, `rust/bao-cao/dot1/OCR-REVIEW.json`
+   - *Hiện trạng*: Nhiều tệp theo dõi mới trong `rust/` lưu đường dẫn tuyệt đối của worktree gốc (`./...`) hoặc `<skills>/...`, và `rust/.gitignore` chưa bỏ qua `OCR-REVIEW.json` hay đường dẫn cục bộ.
    - *Kịch bản*: Kho `web2api` là kho PUBLIC (như ghi chú trong `.git/info/exclude`); nếu commit thẳng `rust/` sẽ lộ đường dẫn máy chủ/tên thư mục nội bộ, và lệnh `rust-anything` chạy trong worktree khác sẽ trỏ nhầm vào worktree cũ cho tới khi tạo lại metadata.
 5. **[M5] Lộ trình đợt 5+ chưa chốt ràng buộc đơn/đa worker, trạng thái in-memory của `NguonGit` và đường rollback front-door** — `docs/RUST-LO-TRINH.md:90-112, 167-170`
    - *Hiện trạng*: Lộ trình giữ `NguonGit` và `SoModule` trong worker Python, nhưng chưa nêu: (a) trạng thái bộ nhớ sống trong `NguonGit` (`self._khoa`, vòng nền 60 req/giờ ẩn danh, kho mã xác nhận 1 lần NV61 `self._ma_xac_nhan` ở `app/nguon_git.py:285,300-358`); (b) đường truyền thẳng của module từ xa `tu_xa` (`app/so_module.py:5-8`); (c) cơ chế lùi ở tầng cổng HTTP khi đã đưa Rust đứng trước `/v1/*`, `/api/*` ở đợt 5+.
@@ -107,8 +107,8 @@ Người kiểm: agy (chỉ kiểm và lập báo cáo, không sửa mã nguồn
 Đã đọc `.agents/skills/open-code-review-delegate/SKILL.md` và chạy đầy đủ quy trình 3 bước trên worktree hiện tại:
 
 ```bash
-ocr delegate preview --format json --repo /opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich-agy-kiem
-ocr delegate rule --format json --repo /opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich-agy-kiem <21 tệp reviewable>
+ocr delegate preview --format json --repo .-agy-kiem
+ocr delegate rule --format json --repo .-agy-kiem <21 tệp reviewable>
 git --no-pager diff --no-ext-diff --no-textconv --no-color HEAD
 ```
 
@@ -122,7 +122,7 @@ git --no-pager diff --no-ext-diff --no-textconv --no-color HEAD
 ### Checklist 21/21 tệp đã soát theo Rule Group
 - **Group 1 — Python (`**/*.{py,pyi,ipynb}`)**: `app/kieu_chat.py` (modified, reviewed), `app/rust_kieu_chat.py` (added, reviewed), `rust/check_shadow.py` (added, reviewed), `rust/kieu-chat-rs/python/kieu_chat_rs/__init__.py` (added, reviewed), `rust/kieu-chat-rs/shadow/kieu_chat_shadow.py` (added, reviewed).
 - **Group 2 — Default**: `rust/.gitignore` (added, reviewed), `rust/env.sh` (added, reviewed), `rust/kieu-chat-rs/.gitignore` (added, reviewed).
-- **Group 3 — JSON (`**/*.{json,json5,jsonc}`)**: `rust/OCR-REVIEW.json`, `rust/analyze-app.json`, `rust/analyze-whole-app.json`, `rust/evidence/bench.json`, `rust/evidence/diff.json`, `rust/evidence/gate.json`, `rust/evidence/shadow.json`, `rust/kieu-chat-rs/recorded-from.json`, `rust/kieu-chat-rs/rust-anything.json` (tất cả added, reviewed).
+- **Group 3 — JSON (`**/*.{json,json5,jsonc}`)**: `rust/bao-cao/dot1/OCR-REVIEW.json`, `rust/analyze-app.json`, `rust/analyze-whole-app.json`, `rust/evidence/bench.json`, `rust/evidence/diff.json`, `rust/evidence/gate.json`, `rust/evidence/shadow.json`, `rust/kieu-chat-rs/recorded-from.json`, `rust/kieu-chat-rs/rust-anything.json` (tất cả added, reviewed).
 - **Group 4 — Cargo (`**/Cargo.toml`)**: `rust/kieu-chat-rs/Cargo.toml` (added, reviewed).
 - **Group 5 — Rust (`**/*.rs`)**: `rust/kieu-chat-rs/build.rs`, `rust/kieu-chat-rs/src/lib.rs`, `rust/kieu-chat-rs/src/port.rs` (tất cả added, reviewed).
 

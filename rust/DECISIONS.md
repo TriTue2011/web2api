@@ -21,3 +21,12 @@ Chưa độc lập CPython; không chạy refresh đè binding tuỳ chỉnh.
 Status: accepted (2026-11-28, theo giao việc)
 Record Python thật, test cũ + Rust + cờ/shadow, diff tuyệt đối, gate đạt rồi bàn giao
 cho agy/Claude. Không push, không commit, không sửa triển khai, không restart dịch vụ.
+
+
+## ADR-005: Đợt 2 và checkpoint kế tiếp
+Status: accepted (2026-11-28, theo giao việc đợt 2)
+Phần thuần `loi_openai` đi qua PyO3, giữ máy chủ FastAPI, lớp ngoại lệ và hợp đồng module.
+Cờ `WEB2API_RUST_LOI_OPENAI` mặc định off, chỉ new/shadow bật thử; nạp lỗi lùi Python.
+Bàn giao sau gate và tự soát OCR; được commit trên nhánh hiện tại, không push.
+Điều này thay ràng buộc «không commit» ADR-004 cho riêng đợt 2. Đợt 5 giữ một worker
+điều phối NguonGit/SoModule và đường rollback proxy ngoài như lộ trình đã bổ sung.

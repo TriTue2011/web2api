@@ -1,0 +1,12 @@
+[
+  {
+    "mode": "off",
+    "exit": 0,
+    "summary": "2 passed, 1 warning in 1.37s"
+  },
+  {
+    "mode": "new",
+    "exit": 0,
+    "summary": "2 passed, 1 warning in 1.42s"
+  }
+]

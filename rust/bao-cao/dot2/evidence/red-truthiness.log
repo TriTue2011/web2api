@@ -1,0 +1,47 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_________________ test_shadow_eq_truthiness_error_keeps_python _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x73290888e9e0>
+
+    def test_shadow_eq_truthiness_error_keeps_python(monkeypatch):
+        class KhongBool:
+            def __bool__(self):
+                raise RuntimeError('bool')
+        class So(int):
+            def __eq__(self, other):
+                return KhongBool()
+        n = So(5)
+        monkeypatch.setenv('WEB2API_RUST_KIEU_CHAT', 'shadow')
+        monkeypatch.setattr(rust_kieu_chat, '_nap_rust', lambda: lambda *a, **kw: So(5))
+>       assert kieu_chat.so_nguyen_chat(n, 'n') is n
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_rust_kieu_chat.py:166: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/kieu_chat.py:53: in so_nguyen_chat
+    return goi(che_do, _so_nguyen_chat_python, gia_tri, ten, toi_thieu, toi_da)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app/rust_kieu_chat.py:66: in goi
+    if not khop:
+           ^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_rust_kieu_chat.test_shadow_eq_truthiness_error_keeps_python.<locals>.KhongBool object at 0x73290872da90>
+
+    def __bool__(self):
+>       raise RuntimeError('bool')
+E       RuntimeError: bool
+
+test/test_rust_kieu_chat.py:159: RuntimeError
+=============================== warnings summary ===============================
+test/test_rust_kieu_chat.py::test_shadow_eq_truthiness_error_keeps_python
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test/test_rust_kieu_chat.py::test_shadow_eq_truthiness_error_keeps_python
+1 failed, 30 deselected, 1 warning in 0.69s
+
+exit=1

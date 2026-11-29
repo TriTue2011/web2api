@@ -16,3 +16,8 @@ biên thêm vào, `test-inputs.jsonl` là các lời gọi bắt từ test hiệ
 
 Mặc định không nạp extension: `WEB2API_RUST_KIEU_CHAT=off`. `shadow`/`new` là thử nghiệm;
 chi tiết và cách lùi trong `docs/RUST-LO-TRINH.md`. Binary không đưa lên git.
+
+Đợt 2 sửa loader/shadow và metadata portable (`root` tương đối theo crate).
+Sau cargo test/gate, dùng `rust/build-extensions.sh` dựng extension cuối không cần
+libpython cụ thể; không export `PYO3_BUILD_EXTENSION_MODULE` trong test nhúng Python.
+Gate chạy lại sẽ thay binary, nên cần build extension và diff/shadow lại sau gate.

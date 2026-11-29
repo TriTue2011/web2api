@@ -47,7 +47,7 @@ class DemLech(logging.Handler):
 
 def main():
     assert rust_kieu_chat._nap_rust() is not None, "Chưa có native; chạy build trước"
-    cases = [json.loads(s) for s in (ROOT / "kieu-chat-rs/cases.jsonl").read_text().splitlines()]
+    cases = [json.loads(s) for s in (ROOT / "kieu-chat-rs/cases.jsonl").read_text().split("\n") if s]
     os.environ["WEB2API_RUST_KIEU_CHAT"] = "shadow"
     dem = DemLech()
     logger = logging.getLogger("web2api.rust_kieu_chat")

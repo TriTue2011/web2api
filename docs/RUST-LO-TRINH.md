@@ -92,6 +92,15 @@ Khách / quản trị → Rust HTTP (/v1/*, /api/*)
 hoặc tiến trình trong giai đoạn 1. Lượt front-door đầu chỉ proxy, phải `app record`/
 `app replay` khớp 100% trước khi nhận trách nhiệm xử lý route.
 
+Ràng buộc đợt 5: **một worker Python điều phối** sở hữu `NguonGit` và `SoModule`.
+`NguonGit` giữ khóa `self._khoa`, ngân sách vòng nền GitHub 60 request/giờ ẩn danh và
+mã xác nhận một lần NV61 `self._ma_xac_nhan` trong bộ nhớ. Mọi thao tác git/admin,
+tạo và dùng mã xác nhận phải về cùng worker này; không nhân bản nó sau bộ cân tải.
+Chỉ mở nhiều worker khi đã có thiết kế lưu trạng thái dùng chung, khóa liên tiến trình
+và test đồng thời/mã xác nhận/giới hạn GitHub; chưa có điều kiện này ở đợt 2.
+Module `tu_xa` vẫn đi đường truyền thẳng/stream hiện tại của `SoModule`, gồm header,
+nhị phân, timeout và đóng luồng; IPC không được ép nó thành module git cục bộ.
+
 Worker Python tiếp tục sở hữu `NguonGit`, `SoModule`, `kham_pha.nap_ma`, đối tượng module,
 cấu hình và vòng đời `nap/cai/dung`. Sự kiện git cập nhật vẫn qua đường kiểm quyền/hash
 và nạp nóng hiện có; không compile module Python thành Rust, không đăng ký cứng tên
@@ -116,7 +125,7 @@ nguyên. Không để đường Rust bỏ qua quyền khi fallback hoặc khi wo
 | Đợt | Đơn vị | Lý do và điều kiện trước khi nhận |
 |---|---|---|
 | 1 | `kieu_chat.so_nguyen_chat` | Nhỏ, ít phụ thuộc, đã có test, giá trị thực từ request; bàn giao lần này |
-| 2 | Phần thuần `loi_openai` | Bảng loại lỗi, thân lỗi và sanitizer dùng rộng; tách FastAPI, record Unicode/ANSI/cắt theo code point trước; test `phan_chieu` |
+| 2 | Phần thuần `loi_openai` | Đợt 2 gate12/12, diff4.411/4.411: tách `loi_openai_thuan`, bridge bốn hàm; xem `rust/bao-cao/dot2/KET-QUA.md` cho gate và số cuối |
 | 3 | `_chuan_hoa_chat_thuong` và phần thuần chuẩn hoá SSE của `tuyen` | Sát đường `/v1/chat/completions`; record tool_calls, finish_reason, JSON hỏng, chunk phân mảnh; có test luồng nhưng chưa profile nóng |
 | 4 | Chọn model/capability từ snapshot (`_module_cho_model`, `_module_theo_model`) | Tách trạng thái sống của `SoModule`; record model lạ, trùng tiền tố, combo và module vừa gỡ; giữ hợp đồng mở |
 | 5 | Front-door HTTP proxy + cầu nối worker Python | Replay toàn bộ status/header/body/stream/multipart và quyền trước; chưa đổi máy chủ chính trong đợt này |
@@ -140,6 +149,10 @@ cargo test -j 4 --manifest-path rust/kieu-chat-rs/Cargo.toml
 rust-anything diff rust/kieu-chat-rs --json
 rust-anything shadow rust/kieu-chat-rs
 rust-anything gate rust/kieu-chat-rs --json
+rust-anything gate rust/loi-openai-rs --json
+rust/build-extensions.sh
+rust-anything diff rust/kieu-chat-rs --json
+rust-anything diff rust/loi-openai-rs --json
 ```
 
 `env.sh` giữ cache/target/tmp trong `rust/`, giới hạn 4 jobs, tìm thư viện Python từ
@@ -147,8 +160,8 @@ rust-anything gate rust/kieu-chat-rs --json
 với rustfmt/Clippy từ gói chính thức, đối chiếu SHA256; không cài/thay tool hệ thống.
 Thư mục `.tools` được bỏ qua git. Máy khác dùng toolchain đầy đủ cùng MSRV; không cần
 đường `.tools`. Các đường tuyệt đối trong metadata CLI sinh cho workspace này:
-nếu chuyển kho, tạo lại metadata bằng bridge/record trong bản sao, giữ binding
-tuỳ chỉnh; adapter và shadow bàn giao dùng đường tương đối theo kho.
+từ đợt2 metadata dùng root tương đối theo crate; adapter/shadow dùng đường theo kho.
+Output công khai chuẩn hoá tiền tố đường máy, raw giữ ignored trong rust/.local-evidence/.
 
 `WEB2API_RUST_KIEU_CHAT` mặc định `off`, chỉ nhận `shadow`/`new`. Đọc mỗi lời gọi:
 
@@ -181,3 +194,21 @@ không phải API hot-toggle; sửa shell của người vận hành không đ�
   đây là dữ liệu giả/test trong kho, không gọi nhà cung cấp thật.
 - Gate của đơn vị không thay cho kiểm toàn hệ thống. Kết quả đã chạy, mã thoát, lỗi môi
   trường và phần chưa kiểm được ghi riêng ở `KET-QUA.md` và `rust/HANDOFF.md`.
+
+
+## Điều kiện rollback khi làm front-door (đợt 5 trở đi)
+
+Đây là thiết kế, chưa triển khai. Giữ listener Python và cấu hình proxy upstream cũ
+sẵn dùng trong suốt thử nghiệm Rust. Công tắc ở proxy ngoài phải chuyển toàn bộ HTTP
+về Python độc lập với tiến trình Rust; cờ từng đơn vị không thay thế rollback cổng.
+Khi lùi, ngừng đưa request mới vào Rust, cho luồng đã mở thoát trong deadline rồi đóng,
+không tự replay request có tác dụng ghi. Không đổi định dạng dữ liệu dùng chung trong
+cùng cutover. Trước nhận lưu lượng phải diễn tập Rust chết, worker chết và rollback
+status/header/body/stream/quyền. Lần giao hiện tại không sửa proxy hay restart dịch vụ.
+
+
+Đợt2 bổ sung `WEB2API_RUST_LOI_OPENAI` (off/shadow/new như trên), fallback khi runtime
+Unicode database khác15.1. Gate hai crate chạy nhúng Python; sau gate chạy
+`rust/build-extensions.sh`, rồi diff/shadow/pytest trên artifact extension cuối.
+Không export PYO3_BUILD_EXTENSION_MODULE toàn env.sh. Xem `rust/HANDOFF.md` và
+`rust/bao-cao/dot2/KET-QUA.md` cho số kiểm thực tế và giới hạn bộ test.

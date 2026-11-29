@@ -1,0 +1,13 @@
+Created ./rust/loi-openai-rs (Pyo3) for lam_sach_thong_diep, nhac_lai, loai_theo_ma, than_loi
+  Cargo.toml
+  src/lib.rs
+  src/port.rs
+  python/loi_openai_thuan_rs/__init__.py
+  .gitignore
+  README.md
+  rust-anything.json
+  build.rs
+  src/js.rs
+  src/pyconv.rs
+  src/pynum.rs
+- Port each function in src/port.rs, then: rust-anything record ./rust/loi-openai-rs && rust-anything build ./rust/loi-openai-rs && rust-anything diff ./rust/loi-openai-rs

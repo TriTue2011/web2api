@@ -1,0 +1,180 @@
+..........................FFFF...............EE                          [100%]
+==================================== ERRORS ====================================
+____________________ ERROR at setup of test_new_uses_native ____________________
+
+    @pytest.fixture
+    def native():
+>       from app import rust_loi_openai
+E       ImportError: cannot import name 'rust_loi_openai' from 'app' (./app/__init__.py)
+
+test/test_rust_loi_openai.py:34: ImportError
+______________ ERROR at setup of test_all_unicode_matches_python _______________
+
+    @pytest.fixture
+    def native():
+>       from app import rust_loi_openai
+E       ImportError: cannot import name 'rust_loi_openai' from 'app' (./app/__init__.py)
+
+test/test_rust_loi_openai.py:34: ImportError
+=================================== FAILURES ===================================
+_______________ test_load_error_tries_next_suffix[RuntimeError] ________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7767c0ffb5b0>
+error = <class 'RuntimeError'>
+
+    @pytest.mark.parametrize('error', [RuntimeError, SystemError])
+    def test_load_error_tries_next_suffix(monkeypatch, error):
+        from types import SimpleNamespace
+        rust_kieu_chat._nap_rust.cache_clear()
+        monkeypatch.setattr(rust_kieu_chat, 'EXTENSION_SUFFIXES', ['.bad.so', '.good.so'])
+        monkeypatch.setattr(rust_kieu_chat.Path, 'is_file', lambda _: True)
+        good = SimpleNamespace(so_nguyen_chat=lambda *a, **kw: 7)
+        calls = []
+        def spec(name, path):
+            calls.append(path)
+            if str(path).endswith('.bad.so'):
+                raise error('không được log nội dung')
+            return SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None))
+        monkeypatch.setattr(rust_kieu_chat.importlib.util, 'spec_from_file_location', spec)
+        monkeypatch.setattr(rust_kieu_chat.importlib.util, 'module_from_spec', lambda _: good)
+        try:
+>           assert rust_kieu_chat._nap_rust() is good.so_nguyen_chat
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_rust_kieu_chat.py:130: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/rust_kieu_chat.py:25: in _nap_rust
+    spec = importlib.util.spec_from_file_location("_web2api_kieu_chat._native", tep)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = '_web2api_kieu_chat._native'
+path = PosixPath('./rust/kieu-chat-rs/python/kieu_chat_rs/_native.bad.so')
+
+    def spec(name, path):
+        calls.append(path)
+        if str(path).endswith('.bad.so'):
+>           raise error('không được log nội dung')
+E           RuntimeError: không được log nội dung
+
+test/test_rust_kieu_chat.py:125: RuntimeError
+________________ test_load_error_tries_next_suffix[SystemError] ________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7767c0ffb8c0>
+error = <class 'SystemError'>
+
+    @pytest.mark.parametrize('error', [RuntimeError, SystemError])
+    def test_load_error_tries_next_suffix(monkeypatch, error):
+        from types import SimpleNamespace
+        rust_kieu_chat._nap_rust.cache_clear()
+        monkeypatch.setattr(rust_kieu_chat, 'EXTENSION_SUFFIXES', ['.bad.so', '.good.so'])
+        monkeypatch.setattr(rust_kieu_chat.Path, 'is_file', lambda _: True)
+        good = SimpleNamespace(so_nguyen_chat=lambda *a, **kw: 7)
+        calls = []
+        def spec(name, path):
+            calls.append(path)
+            if str(path).endswith('.bad.so'):
+                raise error('không được log nội dung')
+            return SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None))
+        monkeypatch.setattr(rust_kieu_chat.importlib.util, 'spec_from_file_location', spec)
+        monkeypatch.setattr(rust_kieu_chat.importlib.util, 'module_from_spec', lambda _: good)
+        try:
+>           assert rust_kieu_chat._nap_rust() is good.so_nguyen_chat
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_rust_kieu_chat.py:130: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/rust_kieu_chat.py:25: in _nap_rust
+    spec = importlib.util.spec_from_file_location("_web2api_kieu_chat._native", tep)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = '_web2api_kieu_chat._native'
+path = PosixPath('./rust/kieu-chat-rs/python/kieu_chat_rs/_native.bad.so')
+
+    def spec(name, path):
+        calls.append(path)
+        if str(path).endswith('.bad.so'):
+>           raise error('không được log nội dung')
+E           SystemError: không được log nội dung
+
+test/test_rust_kieu_chat.py:125: SystemError
+______________________ test_shadow_eq_error_keeps_python _______________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7767c0ffb850>
+
+    def test_shadow_eq_error_keeps_python(monkeypatch):
+        class So(int):
+            def __eq__(self, other):
+                raise RuntimeError('eq')
+        n = So(5)
+        monkeypatch.setenv('WEB2API_RUST_KIEU_CHAT', 'shadow')
+        monkeypatch.setattr(rust_kieu_chat, '_nap_rust', lambda: lambda *a, **kw: So(5))
+>       assert kieu_chat.so_nguyen_chat(n, 'n') is n
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_rust_kieu_chat.py:143: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/kieu_chat.py:53: in so_nguyen_chat
+    return goi(che_do, _so_nguyen_chat_python, gia_tri, ten, toi_thieu, toi_da)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app/rust_kieu_chat.py:60: in goi
+    else loi_cu is loi_moi and type(cu) is type(moi) and cu == moi)
+                                                         ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = 5, other = 5
+
+    def __eq__(self, other):
+>       raise RuntimeError('eq')
+E       RuntimeError: eq
+
+test/test_rust_kieu_chat.py:139: RuntimeError
+____________________ test_shadow_native_panic_keeps_python _____________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7767c0ee7c40>
+
+    def test_shadow_native_panic_keeps_python(monkeypatch):
+        class PanicException(BaseException):
+            pass
+        def panic(*a, **kw):
+            raise PanicException('panic')
+        monkeypatch.setenv('WEB2API_RUST_KIEU_CHAT', 'shadow')
+        monkeypatch.setattr(rust_kieu_chat, '_nap_rust', lambda: panic)
+>       assert kieu_chat.so_nguyen_chat(7, 'n') == 7
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_rust_kieu_chat.py:153: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/kieu_chat.py:53: in so_nguyen_chat
+    return goi(che_do, _so_nguyen_chat_python, gia_tri, ten, toi_thieu, toi_da)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app/rust_kieu_chat.py:58: in goi
+    moi, loi_moi = _ket_qua(native, gia_tri, ten, toi_thieu, toi_da)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app/rust_kieu_chat.py:39: in _ket_qua
+    return ham(gia_tri, ten, toi_thieu=toi_thieu, toi_da=toi_da), None
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+a = (7, 'n'), kw = {'toi_thieu': None, 'toi_da': None}
+
+    def panic(*a, **kw):
+>       raise PanicException('panic')
+E       test_rust_kieu_chat.test_shadow_native_panic_keeps_python.<locals>.PanicException: panic
+
+test/test_rust_kieu_chat.py:150: PanicException
+=============================== warnings summary ===============================
+test/test_rust_kieu_chat.py::test_kieu_chat_mac_dinh_khong_nap_rust
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test/test_rust_kieu_chat.py::test_load_error_tries_next_suffix[RuntimeError]
+FAILED test/test_rust_kieu_chat.py::test_load_error_tries_next_suffix[SystemError]
+FAILED test/test_rust_kieu_chat.py::test_shadow_eq_error_keeps_python - Runti...
+FAILED test/test_rust_kieu_chat.py::test_shadow_native_panic_keeps_python - t...
+ERROR test/test_rust_loi_openai.py::test_new_uses_native - ImportError: canno...
+ERROR test/test_rust_loi_openai.py::test_all_unicode_matches_python - ImportE...
+4 failed, 41 passed, 1 warning, 2 errors in 0.75s

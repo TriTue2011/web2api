@@ -1,0 +1,118 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../../app",
+  "unit": "loi_openai_thuan.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "loi-openai-thuan-rs",
+  "exports": [
+    {
+      "name": "lam_sach_thong_diep",
+      "file": "loi_openai_thuan.py",
+      "line": 84,
+      "params": [
+        {
+          "name": "thong_diep",
+          "ts_type": "string | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "tran",
+          "ts_type": "int",
+          "optional": true,
+          "rest": false,
+          "default": "TRAN_THONG_DIEP"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "nhac_lai",
+      "file": "loi_openai_thuan.py",
+      "line": 88,
+      "params": [
+        {
+          "name": "chuoi",
+          "ts_type": "string | undefined",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "tran",
+          "ts_type": "int",
+          "optional": true,
+          "rest": false,
+          "default": "TRAN_TOKEN"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "loai_theo_ma",
+      "file": "loi_openai_thuan.py",
+      "line": 92,
+      "params": [
+        {
+          "name": "ma",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "than_loi",
+      "file": "loi_openai_thuan.py",
+      "line": 96,
+      "params": [
+        {
+          "name": "ma",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "thong_diep",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "loai",
+          "ts_type": "string | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        },
+        {
+          "name": "code",
+          "ts_type": "unknown",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        }
+      ],
+      "returns": "dict",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

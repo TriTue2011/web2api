@@ -1,0 +1,7 @@
+{
+  "gate_loi": true,
+  "gate_kieu": true,
+  "git_add_exit": 128,
+  "git_commit_performed": false,
+  "blocked_reason": "linked worktree Git metadata read-only; no escalation allowed"
+}

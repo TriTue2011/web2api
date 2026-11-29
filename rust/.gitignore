@@ -7,3 +7,10 @@
 !/evidence/*.log
 /evidence/install-*.log
 /evidence/gate-stderr.log
+
+# Raw OCR và output cục bộ giữ riêng; chỉ commit bản có đường dẫn đã chuẩn hoá.
+/.local-evidence/
+/OCR-REVIEW.json
+/bao-cao/*/.raw/
+!/bao-cao/dot2/KET-QUA.md
+!/bao-cao/dot2/evidence/*.log

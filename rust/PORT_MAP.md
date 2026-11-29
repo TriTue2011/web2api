@@ -1,12 +1,13 @@
 # Port map: app
 
-1 of 71 units have a Rust port; no original changed since it was recorded.
+2 of 73 units have a Rust port; no original changed since it was recorded.
 
 ## Ports
 
 | Unit | Crate | In Rust | Kept in the original | Cases | Last diff | Original |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| `kieu_chat.py` | `/opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich/rust/kieu-chat-rs` | `so_nguyen_chat` | - | 346 | 346/346 | unchanged |
+| `kieu_chat.py` | `./rust/kieu-chat-rs` | `so_nguyen_chat` | - | 346 | 346/346 | unchanged |
+| `loi_openai_thuan.py` | `./rust/loi-openai-rs` | `lam_sach_thong_diep`, `nhac_lai`, `loai_theo_ma`, `than_loi` | - | 4411 | 4411/4411 | unchanged |
 
 ## Not ported yet
 
@@ -23,9 +24,9 @@ In the order `analyze` suggests.
 | `url_ky.py` | ready | 241 | 4 | 76 |
 | `lam_moi_jwt.py` | ready | 240 | 6 | 74 |
 | `danh_tinh.py` | ready | 356 | 19 | 61 |
+| `rust_loi_openai.py` | caution | 60 | 1 | 87 |
+| `rust_kieu_chat.py` | caution | 59 | 1 | 89 |
 | `tep_an_toan.py` | ready | 334 | 3 | 52 |
-| `rust_kieu_chat.py` | caution | 54 | 1 | 89 |
-| `loi_openai.py` | blocked | 64 | 0 | 74 |
 | `cong_cu.py` | ready | 269 | 6 | 56 |
 | `luong_dung_tai_khoan.py` | ready | 300 | 10 | 68 |
 | `do_tai_nguyen.py` | ready | 315 | 10 | 57 |
@@ -52,6 +53,7 @@ In the order `analyze` suggests.
 | `chung_chi_tls.py` | ready | 158 | 6 | 63 |
 | `cong_mcp_tu_kiem.py` | ready | 426 | 15 | 57 |
 | `dia_chi.py` | blocked | 361 | 0 | 62 |
+| `loi_openai.py` | blocked | 27 | 0 | 78 |
 | `webhook.py` | blocked | 269 | 0 | 45 |
 | `duong_dung.py` | caution | 466 | 14 | 44 |
 | `duong_module.py` | blocked | 267 | 0 | 55 |
@@ -85,15 +87,15 @@ In the order `analyze` suggests.
 | `tuyen.py` | blocked | 5027 | 0 | 0 |
 | `khoi_phuc_phien.py` | caution | 2108 | 28 | 0 |
 
-22 of these units have no port on purpose (22 blocked, 0 kept in the original), so 48 units are left to port:
+22 of these units have no port on purpose (22 blocked, 0 kept in the original), so 49 units are left to port:
 
-- `loi_openai.py`: blocked, `fastapi` has no Rust equivalent
 - `than_co_tran.py`: blocked, `fastapi` has no Rust equivalent
 - `tieu_de_bao_mat.py`: blocked, `starlette` has no Rust equivalent
 - `phien_web.py`: blocked, `fastapi` has no Rust equivalent
 - `yeu_cau_da_phan.py`: blocked, `fastapi` has no Rust equivalent; `starlette` has no Rust equivalent
 - `bien_loi.py`: blocked, `fastapi` has no Rust equivalent; `starlette` has no Rust equivalent
 - `dia_chi.py`: blocked, `fastapi` has no Rust equivalent
+- `loi_openai.py`: blocked, `fastapi` has no Rust equivalent
 - `webhook.py`: blocked, `fastapi` has no Rust equivalent
 - `duong_module.py`: blocked, `fastapi` has no Rust equivalent
 - `cong_mcp.py`: blocked, `fastapi` has no Rust equivalent

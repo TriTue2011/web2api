@@ -1,0 +1,1038 @@
+ssssssssssssssEE........................................................ [  9%]
+........................................................................ [ 18%]
+........................................................................ [ 27%]
+........................................................................ [ 36%]
+.............EE......................................................... [ 45%]
+........................................................................ [ 54%]
+................EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE...................... [ 63%]
+........................................................................ [ 72%]
+........................................................................ [ 81%]
+........................................................................ [ 90%]
+.................EE..................................................... [100%]
+==================================== ERRORS ====================================
+_______ ERROR at setup of test_dia_chi_goc_mo_trang_module_voi_api_that ________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+____ ERROR at setup of test_trang_module_cham_bao_module_moi_va_tab_module _____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_cap_nhat_xin_them_quyen_hien_hop_duyet_hai_buoc_roi_cap_nhat _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+____________ ERROR at setup of test_huy_o_hop_duyet_khong_cap_nhat _____________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_____ ERROR at setup of test_ca_0_module_chi_co_module_va_go_tay_bi_chuyen _____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_cai_xong_vao_studio_rong_roi_them_khoa_o_he_thong_ai __
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+____ ERROR at setup of test_bang_chi_tiet_them_khoa_base_url_bot_khoa_va_go ____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_module_can_khoa_khong_co_tab_tai_khoan_nhap_khoa_ngay_trong_tab_ket_noi _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_____ ERROR at setup of test_ai_vua_cai_chua_khoa_co_tai_khoan_va_provider _____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+________ ERROR at setup of test_ai_tai_khoan_hai_nguon_thay_va_xoa_khoa ________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_____ ERROR at setup of test_provider_chon_nha_cung_cap_model_va_tai_khoan _____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+______ ERROR at setup of test_tai_khoan_suc_khoe_toi_thieu_va_het_han_muc ______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+__________ ERROR at setup of test_studio_chat_stream_dung_va_don_khuc __________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+___________ ERROR at setup of test_studio_anh_video_va_khoa_mien_phi ___________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+________ ERROR at setup of test_model_anh_nhom_tao_anh_va_studio_ve_anh ________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_studio_hien_model_ca_hai_module_khi_mot_module_khai_mot_khong _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+__________ ERROR at setup of test_studio_chi_hien_che_do_module_khai ___________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+____ ERROR at setup of test_studio_man_dau_hoi_thoai_tao_moi_va_thanh_duoi _____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_____ ERROR at setup of test_studio_dien_thoai_hoi_thoai_dai_khong_bi_che ______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+__________ ERROR at setup of test_studio_lich_su_tao_moi_luu_nap_tim ___________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_______ ERROR at setup of test_studio_lich_su_tran_so_cuoc_va_dung_luong _______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_studio_tao_moi_khi_video_dang_chay_khong_ghi_vao_cuoc_moi _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+____ ERROR at setup of test_studio_trinh_duyet_chan_luu_tru_thi_an_lich_su _____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_________ ERROR at setup of test_studio_markdown_an_toan_va_stream_do __________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+________ ERROR at setup of test_studio_gan_gio_that_ngay_truoc_tin_cuoi ________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_studio_gio_theo_tz_cua_may_chu_khong_theo_trinh_duyet _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_studio_mui_gio_intl_khong_nhan_thi_lui_ve_trinh_duyet[Kh\xf4ng/C\xf3] _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_studio_mui_gio_intl_khong_nhan_thi_lui_ve_trinh_duyet[localtime] _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+__________ ERROR at setup of test_studio_anh_video_khong_gan_tin_gio ___________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+________ ERROR at setup of test_thanh_he_thong_bang_xo_ai_va_thanh_duoi ________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+___ ERROR at setup of test_loai_la_tab_module_va_muc_can_cung_lat_voi_khung ____
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_______________ ERROR at setup of test_chi_tiet_khong_chen_html ________________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+___ ERROR at setup of test_khong_tran_ngang_va_o_cao_bang_nhau[390-844-True] ___
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+__ ERROR at setup of test_khong_tran_ngang_va_o_cao_bang_nhau[1280-800-False] __
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_moc_1023_thanh_dieu_huong_va_noi_dung_cung_moc[1000-True] _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_moc_1023_thanh_dieu_huong_va_noi_dung_cung_moc[1100-False] _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+____________ ERROR at setup of test_ban_moi_tren_git_hien_cap_nhat _____________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_____ ERROR at setup of test_them_module_tu_xa_va_nguon_git_qua_giao_dien ______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+______ ERROR at setup of test_giao_dien_bao_mat_tao_va_quan_ly_khoa_1280 _______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+___________ ERROR at setup of test_giao_dien_bao_mat_dien_thoai_390 ____________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+=============================== warnings summary ===============================
+.venv/lib/python3.13/site-packages/fastapi/testclient.py:1
+  ./.venv/lib/python3.13/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+test/test_web2api_dia_chi.py::test_dia_chi_thu_tu_uu_tien_3_nguon
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+test/test_web2api_khoa_dang_nhap.py: 32 warnings
+  ./.venv/lib/python3.13/site-packages/httpx/_models.py:408: DeprecationWarning: Use 'content=<...>' to upload raw bytes/text content.
+    headers, stream = encode_request(
+
+test/test_web2api_khoa_dang_nhap.py::test_doi_mat_khau_5_sai_khoa_cap_ip_khac_khong_lay
+test/test_web2api_khoa_dang_nhap.py::test_doi_mat_khau_5_sai_khoa_cap_ip_khac_khong_lay
+test/test_web2api_khoa_dang_nhap.py::test_doi_mat_khau_5_sai_khoa_cap_ip_khac_khong_lay
+test/test_web2api_khoa_dang_nhap.py::test_doi_mat_khau_5_sai_khoa_cap_ip_khac_khong_lay
+test/test_web2api_khoa_dang_nhap.py::test_doi_mat_khau_5_sai_khoa_cap_ip_khac_khong_lay
+test/test_web2api_khoa_dang_nhap.py::test_doi_mat_khau_5_sai_khoa_cap_ip_khac_khong_lay
+test/test_web2api_khoa_dang_nhap.py::test_doi_mat_khau_5_sai_khoa_cap_ip_khac_khong_lay
+  ./.venv/lib/python3.13/site-packages/starlette/testclient.py:463: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return super().request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+ERROR test/test_web2api_dc_lite.py::test_dia_chi_goc_mo_trang_module_voi_api_that
+ERROR test/test_web2api_dc_lite.py::test_trang_module_cham_bao_module_moi_va_tab_module
+ERROR test/test_web2api_duyet_quyen_giao_dien.py::test_cap_nhat_xin_them_quyen_hien_hop_duyet_hai_buoc_roi_cap_nhat
+ERROR test/test_web2api_duyet_quyen_giao_dien.py::test_huy_o_hop_duyet_khong_cap_nhat
+ERROR test/test_web2api_giao_dien.py::test_ca_0_module_chi_co_module_va_go_tay_bi_chuyen
+ERROR test/test_web2api_giao_dien.py::test_cai_xong_vao_studio_rong_roi_them_khoa_o_he_thong_ai
+ERROR test/test_web2api_giao_dien.py::test_bang_chi_tiet_them_khoa_base_url_bot_khoa_va_go
+ERROR test/test_web2api_giao_dien.py::test_module_can_khoa_khong_co_tab_tai_khoan_nhap_khoa_ngay_trong_tab_ket_noi
+ERROR test/test_web2api_giao_dien.py::test_ai_vua_cai_chua_khoa_co_tai_khoan_va_provider
+ERROR test/test_web2api_giao_dien.py::test_ai_tai_khoan_hai_nguon_thay_va_xoa_khoa
+ERROR test/test_web2api_giao_dien.py::test_provider_chon_nha_cung_cap_model_va_tai_khoan
+ERROR test/test_web2api_giao_dien.py::test_tai_khoan_suc_khoe_toi_thieu_va_het_han_muc
+ERROR test/test_web2api_giao_dien.py::test_studio_chat_stream_dung_va_don_khuc
+ERROR test/test_web2api_giao_dien.py::test_studio_anh_video_va_khoa_mien_phi
+ERROR test/test_web2api_giao_dien.py::test_model_anh_nhom_tao_anh_va_studio_ve_anh
+ERROR test/test_web2api_giao_dien.py::test_studio_hien_model_ca_hai_module_khi_mot_module_khai_mot_khong
+ERROR test/test_web2api_giao_dien.py::test_studio_chi_hien_che_do_module_khai
+ERROR test/test_web2api_giao_dien.py::test_studio_man_dau_hoi_thoai_tao_moi_va_thanh_duoi
+ERROR test/test_web2api_giao_dien.py::test_studio_dien_thoai_hoi_thoai_dai_khong_bi_che
+ERROR test/test_web2api_giao_dien.py::test_studio_lich_su_tao_moi_luu_nap_tim
+ERROR test/test_web2api_giao_dien.py::test_studio_lich_su_tran_so_cuoc_va_dung_luong
+ERROR test/test_web2api_giao_dien.py::test_studio_tao_moi_khi_video_dang_chay_khong_ghi_vao_cuoc_moi
+ERROR test/test_web2api_giao_dien.py::test_studio_trinh_duyet_chan_luu_tru_thi_an_lich_su
+ERROR test/test_web2api_giao_dien.py::test_studio_markdown_an_toan_va_stream_do
+ERROR test/test_web2api_giao_dien.py::test_studio_gan_gio_that_ngay_truoc_tin_cuoi
+ERROR test/test_web2api_giao_dien.py::test_studio_gio_theo_tz_cua_may_chu_khong_theo_trinh_duyet
+ERROR test/test_web2api_giao_dien.py::test_studio_mui_gio_intl_khong_nhan_thi_lui_ve_trinh_duyet[Kh\xf4ng/C\xf3]
+ERROR test/test_web2api_giao_dien.py::test_studio_mui_gio_intl_khong_nhan_thi_lui_ve_trinh_duyet[localtime]
+ERROR test/test_web2api_giao_dien.py::test_studio_anh_video_khong_gan_tin_gio
+ERROR test/test_web2api_giao_dien.py::test_thanh_he_thong_bang_xo_ai_va_thanh_duoi
+ERROR test/test_web2api_giao_dien.py::test_loai_la_tab_module_va_muc_can_cung_lat_voi_khung
+ERROR test/test_web2api_giao_dien.py::test_chi_tiet_khong_chen_html - Asserti...
+ERROR test/test_web2api_giao_dien.py::test_khong_tran_ngang_va_o_cao_bang_nhau[390-844-True]
+ERROR test/test_web2api_giao_dien.py::test_khong_tran_ngang_va_o_cao_bang_nhau[1280-800-False]
+ERROR test/test_web2api_giao_dien.py::test_moc_1023_thanh_dieu_huong_va_noi_dung_cung_moc[1000-True]
+ERROR test/test_web2api_giao_dien.py::test_moc_1023_thanh_dieu_huong_va_noi_dung_cung_moc[1100-False]
+ERROR test/test_web2api_giao_dien.py::test_ban_moi_tren_git_hien_cap_nhat - A...
+ERROR test/test_web2api_giao_dien.py::test_them_module_tu_xa_va_nguon_git_qua_giao_dien
+ERROR test/test_web2api_khoa_khach_giao_dien.py::test_giao_dien_bao_mat_tao_va_quan_ly_khoa_1280
+ERROR test/test_web2api_khoa_khach_giao_dien.py::test_giao_dien_bao_mat_dien_thoai_390
+738 passed, 14 skipped, 41 warnings, 40 errors in 115.02s (0:01:55)

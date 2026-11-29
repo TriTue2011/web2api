@@ -27,12 +27,12 @@ missing   Android Rust targets    `rustup` not found or did not run (optional)
                                   fix: install Rust with rustup (https://rustup.rs) to add Android targets
 ok        Android adb             Android Debug Bridge version 1.0.41
 ok        mcp server              `/usr/lib/node_modules/rust-anything/binaries/linux-x64/rust-anything mcp` answered with 22 tools
-missing   Claude Code mcp         no `rust-anything` server in /root/.claude.json
+missing   Claude Code mcp         no `rust-anything` server in <claude-config>.json
                                   fix: /usr/lib/node_modules/rust-anything/binaries/linux-x64/rust-anything setup --agent claude
-ok        Claude Code skill       /root/.claude/skills/rust-anything/SKILL.md matches this version
-missing   Codex mcp               no `rust-anything` server in /root/.codex/config.toml
+ok        Claude Code skill       <skills>/rust-anything/SKILL.md matches this version
+missing   Codex mcp               no `rust-anything` server in <codex-config>/config.toml
                                   fix: /usr/lib/node_modules/rust-anything/binaries/linux-x64/rust-anything setup --agent codex
-missing   Codex skill             /root/.codex/skills/rust-anything/SKILL.md not installed
+missing   Codex skill             <codex-config>/skills/rust-anything/SKILL.md not installed
                                   fix: /usr/lib/node_modules/rust-anything/binaries/linux-x64/rust-anything setup --agent codex
 
 Something required is missing: cargo, the MCP server, or the setup of an agent found here. Run the fix commands above.

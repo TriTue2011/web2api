@@ -1,0 +1,8 @@
+    Updating crates.io index
+     Locking 1 package to latest Rust 1.91 compatible version
+      Adding unicode-general-category v0.6.0 (available: v1.1.0)
+ Downloading crates ...
+  Downloaded unicode-general-category v0.6.0
+   Compiling unicode-general-category v0.6.0
+   Compiling loi-openai-thuan-rs v0.1.0 (./rust/loi-openai-rs)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.17s

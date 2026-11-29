@@ -1,12 +1,16 @@
 # Bản đồ công việc chuyển lõi
 
 Phạm vi: `app/`, không chuyển `modules/`. Kế hoạch và kiến trúc: `../docs/RUST-LO-TRINH.md`.
-Quyết định: `DECISIONS.md` (ADR-001..004), thuật ngữ: `GLOSSARY.md`.
-Chỉ nhận một đơn vị trong lần này. Không có claim của phiên khác khi bắt đầu.
+Quyết định: `DECISIONS.md` (ADR-001..005), thuật ngữ: `GLOSSARY.md`.
+Đợt 2 nhận phần thuần loi_openai; hai đơn vị đã gate, chưa có route HTTP Rust.
 
 `kieu_chat.py` đã done: gate đạt 12/12, diff 346/346, shadow adapter 346/346;
 xem `evidence/gate.json`, `evidence/diff.json`, `evidence/shadow.json`.
 Đây là gate đơn vị, không có replay HTTP toàn ứng dụng/front-door.
+
+`loi_openai_thuan.py` đã done đợt2: bốn hàm, gate12/12, diff4.411/4.411,
+shadow adapter4.411/4.411; xem `bao-cao/dot2/evidence/`. `PORT_MAP.md` đo2/73
+sau tách: thêm phần thuần và hai glue, không phải thêm ba đơn vị nghiệp vụ.
 
 Bảng là snapshot 70 đơn vị TRƯỚC sửa; `rust_kieu_chat.py` là glue mới, không tính
 như một đơn vị nghiệp vụ đã chuyển. `PORT_MAP.md` là bản đo sau sửa của CLI với
@@ -50,7 +54,7 @@ gốc `app` và `--crates ../rust`, không dùng bản map toàn kho vì sai ph�
 | `kieu_chat.py` | ready | 89 | 30 | done (Codex 2026-11-28; đã gate) |
 | `lam_moi_jwt.py` | ready | 74 | 240 | open |
 | `lam_moi_model.py` | blocked | 22 | 403 | open |
-| `loi_openai.py` | blocked | 74 | 64 | open |
+| `loi_openai.py` | blocked | 74 | 64 | done phần thuần qua `loi_openai_thuan.py`; FastAPI/lớp lỗi giữ Python |
 | `luong_dung_tai_khoan.py` | ready | 68 | 300 | open |
 | `ma_xac_minh.py` | ready | 68 | 211 | open |
 | `main.py` | blocked | 33 | 378 | open |

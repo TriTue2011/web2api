@@ -1,28 +1,40 @@
-# Bàn giao giai đoạn 1
+# Bàn giao đợt 2 — phần thuần loi_openai
 
-Đọc `MAP.md`, `DECISIONS.md`, `../docs/RUST-LO-TRINH.md` và skill
-`/root/.claude/skills/rust-anything/SKILL.md` trước đơn vị tiếp theo.
+Đọc `MAP.md`, `DECISIONS.md`, `../docs/RUST-LO-TRINH.md` và skill rust-anything
+(SKILL.md + whole-app.md) trước đơn vị tiếp theo. Python vẫn là máy chủ chính;
+không có front-door/IPC hoặc thay đổi module git/nạp nóng/triển khai.
 
-Đã gate đơn vị `kieu_chat.so_nguyen_chat`, chưa chuyển route HTTP hay module.
-Python là máy chủ chính; cờ `WEB2API_RUST_KIEU_CHAT` mặc định off, không đổi môi trường
-của dịch vụ đang chạy. Không có front-door, IPC hoặc replay HTTP toàn ứng dụng.
+Hai đơn vị đã gate: `kieu_chat.so_nguyen_chat` (346/346) và bốn hàm trong
+`loi_openai_thuan` (4.411/4.411, 108 ca lỗi). FastAPI/LoiOpenAI vẫn ở
+`app/loi_openai.py`, re-export các hàm thuần giữ import cũ. Cờ
+`WEB2API_RUST_KIEU_CHAT` và `WEB2API_RUST_LOI_OPENAI` mặc định off.
+Missing/load failure → Python; shadow trả kết quả/ngoại lệ Python, log mã cố định.
+Native đã nạp trong new ném lỗi → giữ lỗi native; không retry Python che sai khác.
 
-Nguồn Python trong `app/kieu_chat.py`, logic Rust trong `kieu-chat-rs/src/port.rs`.
-Binding giữ PyInt/CPython để không mất bigint hoặc thuộc tính LoiOpenAI; không chạy
-refresh ghi đè. Dùng `source rust/env.sh`, `cargo build -j 4`/`cargo test -j 4` với
-manifest crate. Trên máy này có Rust/rustfmt/Clippy 1.91.1 cục bộ trong `.tools/`,
-đã đối chiếu checksum chính thức; không sửa hệ thống hoặc dịch vụ. Binary/cache
-bỏ qua git; cần `rust-anything build rust/kieu-chat-rs` sau khi clone.
+Nguồn Rust ở hai crate `src/port.rs`; binding CPython tùy chỉnh, **không refresh**.
+Loại lỗi dùng bảng Python công khai, code/type identity được giữ. Sanitizer Rust
+cắt code point, loại lone surrogate; pin unicode-general-category0.6.0 + ba dải15.1.
+Runtime UCD khác15.1 thì lùi Python. Chưa phải thư viện độc lập CPython.
 
-Chứng cứ `evidence/`: gate, diff, bench, shadow, record và log test; số cuối ở
-`../KET-QUA.md`. Bench không cho thấy lợi ích tốc độ (speedup khoảng 0,986x trên bộ
-ca, gồm chi phí cầu nối); không bật new trên sản xuất vì lý do hiệu năng.
+`source rust/env.sh`, cargo build/test **-j 4**, không build song song. Gate test
+nhúng Python, rồi `rust/build-extensions.sh` dựng cdylib phân phối theo PyO3 0.30
+(`PYO3_BUILD_EXTENSION_MODULE=1` chỉ cho build). Sau gate luôn dựng extension lại,
+diff/shadow/pytest, readelf kiểm không NEEDED libpython. Binary không commit.
+Root metadata `../../app` portable; không cần bridge lại khi di chuyển kho.
+Reporter/path của shadow CLI được vá, lệnh shadow sinh lại có thể ghi đè bản vá.
 
-Giới hạn gate: check tĩnh `error cases` không thấy raise nằm trong helper Python
-private sau khi thêm dispatcher. Không dựa vào check đó: recording có 301 lỗi,
-shadow adapter so cả thuộc tính lỗi, test Rust/Python đi qua cả ba nhánh từ chối.
+Bằng chứng và số cuối trong `bao-cao/dot2/KET-QUA.md`; raw cục bộ giữ ignored
+`.local-evidence/`, output công khai chỉ chuẩn hoá tiền tố đường dẫn bằng
+`chuan_hoa_bang_chung.py` (không sửa số/recording). Lịch sử đợt1 vẫn có đường cũ,
+không viết lại lịch sử. OCR checklist đợt1 ở `bao-cao/dot1/OCR-REVIEW.json`.
 
-Gợi ý đơn vị kế: tách phần thuần `loi_openai` khỏi FastAPI, trước hết khảo sát bẫy
-Unicode/ANSI bằng test phan_chieu. Chờ agy kiểm lại và Claude soát, không tự nhận đơn
-vị tiếp theo. Các module Python và đường git không thay đổi. Fallback toàn ứng dụng
-vẫn Python; chưa có số đo fallback rate HTTP vì chưa xây front-door.
+Đã xử lý M1..M5 agy: loader tiếp hậu tố/bắt lỗi khởi tạo, shadow chịu lỗi equality/
+panic native, extension không phụ thuộc libpython cụ thể, metadata portable/output
+chuẩn hoá, thiết kế một worker điều phối NguonGit và rollback proxy ngoài.
+Các điều kiện worker/rollback chỉ là thiết kế cho đợt5, chưa diễn tập triển khai.
+
+Bước git add/commit đợt2 đang bị sandbox chặn: metadata worktree chỉ đọc, chưa commit.
+Không xem đợt2 đã bàn giao đầy đủ cho tới khi commit trên nhánh hiện tại được tạo.
+
+Đơn vị tiếp dự kiến đợt3: chuẩn hoá chat/SSE; chờ agy kiểm và Claude soát.
+Không tự nhận thêm đơn vị. Không bật cờ cho dịch vụ thật.

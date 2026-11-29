@@ -1,0 +1,418 @@
+..........................................F.FF..................E....... [  9%]
+........................................................................ [ 19%]
+........................................................................ [ 29%]
+........................................................................ [ 39%]
+........................................................................ [ 49%]
+........................................................................ [ 59%]
+.................EEEEEE................................................. [ 68%]
+........................................................................ [ 78%]
+........................................................................ [ 88%]
+........................................................................ [ 98%]
+...........                                                              [100%]
+==================================== ERRORS ====================================
+______________ ERROR at setup of test_7_giao_dien_chrome_muc_luc _______________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+______________ ERROR at setup of test_nhom_va_chip_khac_giao_dien ______________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_________ ERROR at setup of test_buoc_loai_api_va_tai_khoan_giao_dien __________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_________ ERROR at setup of test_chip_kieu_danh_tinh_va_nhan_giao_dien _________
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_ ERROR at setup of test_danh_sach_tai_khoan_danh_tinh_va_chay_chi_email_giao_dien _
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+_____ ERROR at setup of test_xss_khong_pha_dom_va_khong_chay_ma_giao_dien ______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+______ ERROR at setup of test_can_nguoi_va_ma_la_va_xoa_bi_mat_giao_dien _______
+
+    @pytest.fixture(scope="module")
+    def trinh_duyet():
+        cong = _cong_trong()
+        ho_so = tempfile.mkdtemp(prefix="cdp-ui-")
+        proc = subprocess.Popen(
+            [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-proxy-server", f"--remote-debugging-port={cong}",
+             f"--user-data-dir={ho_so}", "--window-size=1280,800", "--no-first-run",
+             "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mo = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws = None
+        for _ in range(200):
+            try:
+                ws = json.loads(mo.open(f"http://127.0.0.1:{cong}/json/version", timeout=1).read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                time.sleep(0.05)
+>       assert ws, "Chrome không mở cổng DevTools"
+               ^^
+E       AssertionError: Chrome không mở cổng DevTools
+
+test/ui_chung.py:212: AssertionError
+=================================== FAILURES ===================================
+___________________ test_delegate_goi_module_va_dich_ket_qua ___________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7ac17d375320>
+
+    def test_delegate_goi_module_va_dich_ket_qua(monkeypatch):
+        monkeypatch.setattr(cong_mcp_cong_cu.kho_tai_khoan, "tim_theo_id",
+                            lambda tk_id: {"email": "ban-gia@example.com"})
+        mod = ModGia(KetQuaKhoiPhuc(True, tang="T2"))
+>       kq = asyncio.run(cong_mcp_cong_cu._thu_khoi_phuc_module(SoGia(mod), "tk-gia-1", "mod-gia"))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_web2api_mcp_module_delegate.py:38: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../py313/lib/python3.13/asyncio/runners.py:196: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/asyncio/runners.py:119: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/asyncio/base_events.py:726: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app/cong_mcp_cong_cu.py:541: in _thu_khoi_phuc_module
+    with kp.giu_luot(module_chot, tk_id, module=mod_chu, ban_ghi=ban_ghi) as ly_do:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+app/khoi_phuc_phien.py:1398: in giu_luot
+    dinh_danh = gan_danh_tinh(module_id, khoa, module=module, ban_ghi=ban_ghi)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app/khoi_phuc_phien.py:1227: in gan_danh_tinh
+    with _khoa_giao_dich():
+         ^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    @contextlib.contextmanager
+    def _khoa_giao_dich():
+        """Khoá liên luồng + liên tiến trình (fcntl.flock) tái nhập được theo luồng, fail-closed."""
+        with kho.giu_khoa_kho():
+            do_sau = getattr(_GIAO_DICH_CUC_BO, "do_sau", 0)
+            if do_sau > 0:
+                _GIAO_DICH_CUC_BO.do_sau = do_sau + 1
+                try:
+                    yield
+                finally:
+                    _GIAO_DICH_CUC_BO.do_sau -= 1
+                return
+            duong = kho.thu_muc_du_lieu() / "bi_mat" / f".{_TEN_KHO_TRANG_THAI}.lock"
+            duong.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(duong.parent, 0o700)
+            except OSError:
+                pass
+>           fd = os.open(duong, os.O_CREAT | os.O_RDWR, 0o600)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           OSError: [Errno 30] Read-only file system: '/data/bi_mat/.khoi_phuc_phien.lock'
+
+app/khoi_phuc_phien.py:1032: OSError
+__________ test_delegate_dong_controller_va_workspace_khi_module_loi ___________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7ac17b97f150>
+
+    def test_delegate_dong_controller_va_workspace_khi_module_loi(monkeypatch):
+        from app import khoi_phuc_phien as kp
+    
+        td = TdCoDong()
+        mod = ModGiaCoController()
+        monkeypatch.setattr(cong_mcp_cong_cu.kho_tai_khoan, "tim_theo_id",
+                            lambda tk_id: {"email": "ban-gia@example.com"})
+        async def lay(*args, **kw):
+            return td, "ho-so-gia", True
+        monkeypatch.setattr(kp, "lay_trinh_duyet_cho_tai_khoan", lay)
+        da_dong_workspace = []
+        async def dong_workspace(*args):
+            da_dong_workspace.append(args[-1])
+        monkeypatch.setattr(kp, "dong_workspace_moi", dong_workspace)
+    
+        with pytest.raises(RuntimeError):
+>           asyncio.run(cong_mcp_cong_cu._thu_khoi_phuc_module(
+                SoGia(mod), "tk-gia-1", "mod-gia"))
+
+test/test_web2api_mcp_module_delegate.py:88: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../py313/lib/python3.13/asyncio/runners.py:196: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/asyncio/runners.py:119: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/asyncio/base_events.py:726: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app/cong_mcp_cong_cu.py:541: in _thu_khoi_phuc_module
+    with kp.giu_luot(module_chot, tk_id, module=mod_chu, ban_ghi=ban_ghi) as ly_do:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+app/khoi_phuc_phien.py:1398: in giu_luot
+    dinh_danh = gan_danh_tinh(module_id, khoa, module=module, ban_ghi=ban_ghi)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app/khoi_phuc_phien.py:1227: in gan_danh_tinh
+    with _khoa_giao_dich():
+         ^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    @contextlib.contextmanager
+    def _khoa_giao_dich():
+        """Khoá liên luồng + liên tiến trình (fcntl.flock) tái nhập được theo luồng, fail-closed."""
+        with kho.giu_khoa_kho():
+            do_sau = getattr(_GIAO_DICH_CUC_BO, "do_sau", 0)
+            if do_sau > 0:
+                _GIAO_DICH_CUC_BO.do_sau = do_sau + 1
+                try:
+                    yield
+                finally:
+                    _GIAO_DICH_CUC_BO.do_sau -= 1
+                return
+            duong = kho.thu_muc_du_lieu() / "bi_mat" / f".{_TEN_KHO_TRANG_THAI}.lock"
+            duong.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(duong.parent, 0o700)
+            except OSError:
+                pass
+>           fd = os.open(duong, os.O_CREAT | os.O_RDWR, 0o600)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           OSError: [Errno 30] Read-only file system: '/data/bi_mat/.khoi_phuc_phien.lock'
+
+app/khoi_phuc_phien.py:1032: OSError
+__________ test_delegate_dong_controller_va_workspace_khi_luot_bi_huy __________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7ac17b94a3c0>
+
+    def test_delegate_dong_controller_va_workspace_khi_luot_bi_huy(monkeypatch):
+        from app import khoi_phuc_phien as kp
+    
+        td = TdCoDong()
+        mod = ModGiaCoController(bi_huy=True)
+        monkeypatch.setattr(cong_mcp_cong_cu.kho_tai_khoan, "tim_theo_id",
+                            lambda tk_id: {"email": "ban-gia@example.com"})
+        async def lay(*args, **kw):
+            return td, "ho-so-gia", True
+        monkeypatch.setattr(kp, "lay_trinh_duyet_cho_tai_khoan", lay)
+        da_dong_workspace = []
+        async def dong_workspace(*args):
+            da_dong_workspace.append(args[-1])
+        monkeypatch.setattr(kp, "dong_workspace_moi", dong_workspace)
+    
+        with pytest.raises(asyncio.CancelledError):
+>           asyncio.run(cong_mcp_cong_cu._thu_khoi_phuc_module(
+                SoGia(mod), "tk-gia-1", "mod-gia"))
+
+test/test_web2api_mcp_module_delegate.py:110: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../py313/lib/python3.13/asyncio/runners.py:196: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/asyncio/runners.py:119: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/asyncio/base_events.py:726: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app/cong_mcp_cong_cu.py:541: in _thu_khoi_phuc_module
+    with kp.giu_luot(module_chot, tk_id, module=mod_chu, ban_ghi=ban_ghi) as ly_do:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+app/khoi_phuc_phien.py:1398: in giu_luot
+    dinh_danh = gan_danh_tinh(module_id, khoa, module=module, ban_ghi=ban_ghi)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app/khoi_phuc_phien.py:1227: in gan_danh_tinh
+    with _khoa_giao_dich():
+         ^^^^^^^^^^^^^^^^^
+../../py313/lib/python3.13/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    @contextlib.contextmanager
+    def _khoa_giao_dich():
+        """Khoá liên luồng + liên tiến trình (fcntl.flock) tái nhập được theo luồng, fail-closed."""
+        with kho.giu_khoa_kho():
+            do_sau = getattr(_GIAO_DICH_CUC_BO, "do_sau", 0)
+            if do_sau > 0:
+                _GIAO_DICH_CUC_BO.do_sau = do_sau + 1
+                try:
+                    yield
+                finally:
+                    _GIAO_DICH_CUC_BO.do_sau -= 1
+                return
+            duong = kho.thu_muc_du_lieu() / "bi_mat" / f".{_TEN_KHO_TRANG_THAI}.lock"
+            duong.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(duong.parent, 0o700)
+            except OSError:
+                pass
+>           fd = os.open(duong, os.O_CREAT | os.O_RDWR, 0o600)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           OSError: [Errno 30] Read-only file system: '/data/bi_mat/.khoi_phuc_phien.lock'
+
+app/khoi_phuc_phien.py:1032: OSError
+=============================== warnings summary ===============================
+.venv/lib/python3.13/site-packages/fastapi/testclient.py:1
+  ./.venv/lib/python3.13/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+test/test_web2api_ma_hoa_khi_nghi.py::test_khong_khoa_chay_nhu_cu_khong_ma_hoa
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+test/test_web2api_ma_tran_quyen.py: 146 warnings
+test/test_web2api_nguoi_dung.py: 60 warnings
+  ./.venv/lib/python3.13/site-packages/starlette/testclient.py:463: DeprecationWarning: Setting per-request cookies=<...> is being deprecated, because the expected behaviour on cookie persistence is ambiguous. Set cookies directly on the client instance instead.
+    return super().request(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test/test_web2api_mcp_module_delegate.py::test_delegate_goi_module_va_dich_ket_qua
+FAILED test/test_web2api_mcp_module_delegate.py::test_delegate_dong_controller_va_workspace_khi_module_loi
+FAILED test/test_web2api_mcp_module_delegate.py::test_delegate_dong_controller_va_workspace_khi_luot_bi_huy
+ERROR test/test_web2api_muc_luc.py::test_7_giao_dien_chrome_muc_luc - Asserti...
+ERROR test/test_web2api_nv101_giao_dien.py::test_nhom_va_chip_khac_giao_dien
+ERROR test/test_web2api_nv101_giao_dien.py::test_buoc_loai_api_va_tai_khoan_giao_dien
+ERROR test/test_web2api_nv101_giao_dien.py::test_chip_kieu_danh_tinh_va_nhan_giao_dien
+ERROR test/test_web2api_nv101_giao_dien.py::test_danh_sach_tai_khoan_danh_tinh_va_chay_chi_email_giao_dien
+ERROR test/test_web2api_nv101_giao_dien.py::test_xss_khong_pha_dom_va_khong_chay_ma_giao_dien
+ERROR test/test_web2api_nv101_giao_dien.py::test_can_nguoi_va_ma_la_va_xoa_bi_mat_giao_dien
+3 failed, 721 passed, 208 warnings, 7 errors in 94.52s (0:01:34)

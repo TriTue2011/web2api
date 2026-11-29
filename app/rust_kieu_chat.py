@@ -24,12 +24,12 @@ def _nap_rust():
         try:
             spec = importlib.util.spec_from_file_location("_web2api_kieu_chat._native", tep)
             if spec is None or spec.loader is None:
-                break
+                continue
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             return module.so_nguyen_chat
-        except (ImportError, OSError, AttributeError):
-            break
+        except Exception:
+            continue
     log.warning("rust_kieu_chat_khong_san_sang: dùng Python")
     return None
 
@@ -37,7 +37,9 @@ def _nap_rust():
 def _ket_qua(ham, gia_tri, ten, toi_thieu, toi_da):
     try:
         return ham(gia_tri, ten, toi_thieu=toi_thieu, toi_da=toi_da), None
-    except Exception as e:
+    except BaseException as e:
+        if isinstance(e, (KeyboardInterrupt, SystemExit, GeneratorExit)):
+            raise
         return None, e
 
 
@@ -56,8 +58,11 @@ def goi(che_do, ban_goc, gia_tri, ten, toi_thieu, toi_da):
         return native(gia_tri, ten, toi_thieu=toi_thieu, toi_da=toi_da)
     cu, loi_cu = _ket_qua(ban_goc, gia_tri, ten, toi_thieu, toi_da)
     moi, loi_moi = _ket_qua(native, gia_tri, ten, toi_thieu, toi_da)
-    khop = (_cung_loi(loi_cu, loi_moi) if loi_cu is not None and loi_moi is not None
-            else loi_cu is loi_moi and type(cu) is type(moi) and cu == moi)
+    try:
+        khop = (_cung_loi(loi_cu, loi_moi) if loi_cu is not None and loi_moi is not None
+            else loi_cu is loi_moi and type(cu) is type(moi) and bool(cu is moi or cu == moi))
+    except Exception:
+        khop = False
     if not khop:
         log.error("rust_kieu_chat_lech: giữ kết quả Python")
     if loi_cu is not None:
