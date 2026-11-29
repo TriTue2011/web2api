@@ -1,0 +1,36 @@
+{
+  "extensions": [
+    {
+      "path": "rust/chuan-hoa-chat-rs/python/chuan_hoa_chat_rs/_native.abi3.so",
+      "exit": 0,
+      "needed": [
+        "0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]",
+        "0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]"
+      ],
+      "auto_initialize_symbol": false
+    },
+    {
+      "path": "rust/kieu-chat-rs/python/kieu_chat_rs/_native.abi3.so",
+      "exit": 0,
+      "needed": [
+        "0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]",
+        "0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]"
+      ],
+      "auto_initialize_symbol": false
+    },
+    {
+      "path": "rust/loi-openai-rs/python/loi_openai_thuan_rs/_native.abi3.so",
+      "exit": 0,
+      "needed": [
+        "0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]",
+        "0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]",
+        "0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]"
+      ],
+      "auto_initialize_symbol": false
+    }
+  ],
+  "subprocess_exit": 0,
+  "stdout": "native load without libpython path: OK\n"
+}

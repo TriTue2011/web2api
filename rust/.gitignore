@@ -14,3 +14,6 @@
 /bao-cao/*/.raw/
 !/bao-cao/dot2/KET-QUA.md
 !/bao-cao/dot2/evidence/*.log
+
+!/bao-cao/dot3/KET-QUA.md
+!/bao-cao/dot3/evidence/*.log

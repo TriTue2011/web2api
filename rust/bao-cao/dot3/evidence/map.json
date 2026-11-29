@@ -1,0 +1,682 @@
+{
+  "root": "./app",
+  "ports": [
+    {
+      "unit": "chuan_hoa_chat.py",
+      "crate": "./rust/chuan-hoa-chat-rs",
+      "language": "python",
+      "kind": "pyo3",
+      "in_rust": [
+        "chuan_hoa_chat_thuong",
+        "chuan_hoa_sse"
+      ],
+      "kept_in_original": [],
+      "cases": 3148,
+      "last_diff": [
+        3148,
+        3148
+      ]
+    },
+    {
+      "unit": "kieu_chat.py",
+      "crate": "./rust/kieu-chat-rs",
+      "language": "python",
+      "kind": "pyo3",
+      "in_rust": [
+        "so_nguyen_chat"
+      ],
+      "kept_in_original": [],
+      "cases": 346,
+      "last_diff": [
+        346,
+        346
+      ]
+    },
+    {
+      "unit": "loi_openai_thuan.py",
+      "crate": "./rust/loi-openai-rs",
+      "language": "python",
+      "kind": "pyo3",
+      "in_rust": [
+        "lam_sach_thong_diep",
+        "nhac_lai",
+        "loai_theo_ma",
+        "than_loi"
+      ],
+      "kept_in_original": [],
+      "cases": 4411,
+      "last_diff": [
+        4411,
+        4411
+      ]
+    }
+  ],
+  "not_ported": [
+    {
+      "unit": "he_thong.py",
+      "loc": 134,
+      "readiness": 85,
+      "exports": 9,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "che_log.py",
+      "loc": 133,
+      "readiness": 74,
+      "exports": 3,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "ip_cho_phep.py",
+      "loc": 111,
+      "readiness": 86,
+      "exports": 1,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "khoi_phuc_quan_tri.py",
+      "loc": 159,
+      "readiness": 80,
+      "exports": 3,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "quyen_module.py",
+      "loc": 237,
+      "readiness": 64,
+      "exports": 5,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "rust_chuan_hoa_chat.py",
+      "loc": 67,
+      "readiness": 82,
+      "exports": 1,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "ma_xac_minh.py",
+      "loc": 211,
+      "readiness": 68,
+      "exports": 6,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "url_ky.py",
+      "loc": 241,
+      "readiness": 76,
+      "exports": 4,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "rust_kieu_chat.py",
+      "loc": 76,
+      "readiness": 87,
+      "exports": 1,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "rust_loi_openai.py",
+      "loc": 64,
+      "readiness": 86,
+      "exports": 1,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "danh_tinh.py",
+      "loc": 356,
+      "readiness": 61,
+      "exports": 19,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "lam_moi_jwt.py",
+      "loc": 240,
+      "readiness": 74,
+      "exports": 6,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "tep_an_toan.py",
+      "loc": 334,
+      "readiness": 52,
+      "exports": 3,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "cong_cu.py",
+      "loc": 269,
+      "readiness": 56,
+      "exports": 6,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "luong_dung_tai_khoan.py",
+      "loc": 300,
+      "readiness": 68,
+      "exports": 10,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "do_tai_nguyen.py",
+      "loc": 315,
+      "readiness": 57,
+      "exports": 10,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "than_co_tran.py",
+      "loc": 67,
+      "readiness": 70,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "dat_lai_2fa.py",
+      "loc": 29,
+      "readiness": 95,
+      "exports": 1,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "gioi_han.py",
+      "loc": 341,
+      "readiness": 68,
+      "exports": 10,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "kiem_bien.py",
+      "loc": 228,
+      "readiness": 77,
+      "exports": 7,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "modules/",
+      "loc": 5,
+      "readiness": 100,
+      "exports": 0,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "__init__.py",
+      "loc": 0,
+      "readiness": 100,
+      "exports": 0,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "gan_ket_qua_dang_nhap.py",
+      "loc": 32,
+      "readiness": 92,
+      "exports": 1,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "goi_kha_nang.py",
+      "loc": 224,
+      "readiness": 71,
+      "exports": 1,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "kho.py",
+      "loc": 528,
+      "readiness": 50,
+      "exports": 41,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "ngu_canh.py",
+      "loc": 58,
+      "readiness": 83,
+      "exports": 5,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "tieu_de_bao_mat.py",
+      "loc": 151,
+      "readiness": 62,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`starlette` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "tri_thuc.py",
+      "loc": 257,
+      "readiness": 65,
+      "exports": 3,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "chi_tiet_tai_khoan.py",
+      "loc": 359,
+      "readiness": 53,
+      "exports": 13,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "tai_url_khong_tin.py",
+      "loc": 244,
+      "readiness": 66,
+      "exports": 6,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "tu_lam_moi.py",
+      "loc": 423,
+      "readiness": 62,
+      "exports": 14,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "khoa_dang_nhap_serial.py",
+      "loc": 132,
+      "readiness": 75,
+      "exports": 8,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "phien_web.py",
+      "loc": 302,
+      "readiness": 57,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "phien.py",
+      "loc": 341,
+      "readiness": 61,
+      "exports": 14,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "yeu_cau_da_phan.py",
+      "loc": 64,
+      "readiness": 51,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "bien_loi.py",
+      "loc": 113,
+      "readiness": 41,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "chung_chi_tls.py",
+      "loc": 158,
+      "readiness": 63,
+      "exports": 6,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "cong_mcp_tu_kiem.py",
+      "loc": 426,
+      "readiness": 57,
+      "exports": 15,
+      "status": "ready",
+      "reasons": []
+    },
+    {
+      "unit": "dia_chi.py",
+      "loc": 361,
+      "readiness": 62,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "loi_openai.py",
+      "loc": 27,
+      "readiness": 78,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "webhook.py",
+      "loc": 269,
+      "readiness": 45,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "duong_dung.py",
+      "loc": 466,
+      "readiness": 44,
+      "exports": 14,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "duong_module.py",
+      "loc": 267,
+      "readiness": 55,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "cong_mcp.py",
+      "loc": 301,
+      "readiness": 51,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "tu_xa.py",
+      "loc": 408,
+      "readiness": 46,
+      "exports": 5,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "gui_ra.py",
+      "loc": 306,
+      "readiness": 45,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "ham_khoa.py",
+      "loc": 403,
+      "readiness": 48,
+      "exports": 15,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "nut_gpu.py",
+      "loc": 434,
+      "readiness": 44,
+      "exports": 11,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "model_bo_sung.py",
+      "loc": 139,
+      "readiness": 50,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "xac_thuc_2fa.py",
+      "loc": 380,
+      "readiness": 39,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "tai_khoan_hang_loat.py",
+      "loc": 675,
+      "readiness": 42,
+      "exports": 17,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "lam_moi_model.py",
+      "loc": 403,
+      "readiness": 22,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "nguoi_dung.py",
+      "loc": 687,
+      "readiness": 37,
+      "exports": 37,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "main.py",
+      "loc": 378,
+      "readiness": 33,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "khoa_khach.py",
+      "loc": 955,
+      "readiness": 31,
+      "exports": 32,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "quy_trinh.py",
+      "loc": 863,
+      "readiness": 19,
+      "exports": 14,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "xac_thuc.py",
+      "loc": 607,
+      "readiness": 34,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "kenh_vao.py",
+      "loc": 645,
+      "readiness": 19,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "kham_pha.py",
+      "loc": 733,
+      "readiness": 19,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "Uses dynamic code (eval, new Function or computed imports)."
+      ]
+    },
+    {
+      "unit": "sao_luu.py",
+      "loc": 937,
+      "readiness": 0,
+      "exports": 7,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "chuyen_tiep.py",
+      "loc": 931,
+      "readiness": 15,
+      "exports": 17,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "combo.py",
+      "loc": 756,
+      "readiness": 13,
+      "exports": 19,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "so_thiet_bi.py",
+      "loc": 825,
+      "readiness": 9,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "nhat_ky.py",
+      "loc": 680,
+      "readiness": 5,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`starlette` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "so_module.py",
+      "loc": 1010,
+      "readiness": 9,
+      "exports": 7,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "nguon_git.py",
+      "loc": 1193,
+      "readiness": 0,
+      "exports": 11,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "cong_mcp_cong_cu.py",
+      "loc": 778,
+      "readiness": 0,
+      "exports": 15,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "thiet_bi.py",
+      "loc": 1258,
+      "readiness": 4,
+      "exports": 32,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "novnc.py",
+      "loc": 1180,
+      "readiness": 0,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "kho_tai_khoan.py",
+      "loc": 1912,
+      "readiness": 0,
+      "exports": 61,
+      "status": "caution",
+      "reasons": []
+    },
+    {
+      "unit": "tuyen.py",
+      "loc": 4972,
+      "readiness": 0,
+      "exports": 0,
+      "status": "blocked",
+      "reasons": [
+        "`fastapi` has no Rust equivalent.",
+        "`starlette` has no Rust equivalent."
+      ]
+    },
+    {
+      "unit": "khoi_phuc_phien.py",
+      "loc": 2108,
+      "readiness": 0,
+      "exports": 28,
+      "status": "caution",
+      "reasons": []
+    }
+  ],
+  "glue": []
+}

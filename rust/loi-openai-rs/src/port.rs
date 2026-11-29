@@ -58,9 +58,10 @@ fn lam_sach(py: Python<'_>, text: Bound<'_, PyAny>, tran: Bound<'_, PyAny>) -> P
         return Ok(PyString::new(py, "").into_any().unbind());
     }
     // surrogatepass giữ cả lone surrogate để bảng printable loại bỏ đúng, không thay bằng U+FFFD.
-    let bytes: Vec<u8> = text
-        .str()?
-        .call_method1("encode", ("utf-32-le", "surrogatepass"))?
+    let bytes: Vec<u8> = py
+        .get_type::<PyString>()
+        .getattr("encode")?
+        .call1((text.str()?, "utf-32-le", "surrogatepass"))?
         .extract()?;
     let points: Vec<u32> = bytes
         .chunks_exact(4)

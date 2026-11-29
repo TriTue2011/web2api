@@ -1,0 +1,562 @@
+{
+  "mode": "delegation",
+  "scope": "workspace",
+  "status": "complete",
+  "total_files": 93,
+  "reviewed_files": 47,
+  "skipped_files": 0,
+  "coverage_rate": 1.0,
+  "checklist": [
+    {
+      "path": ".gitignore",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "02a741999a2c20e019d4184948b832bacb40b519d46caf76e5cc4a97c11bf97c"
+    },
+    {
+      "path": "app/rust_kieu_chat.py",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "79ebedb1d1f8ba353b561947b6ee9793f50fd424f6cab68c0143e9554194787d"
+    },
+    {
+      "path": "app/rust_loi_openai.py",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "5e90a56b36d942ce4fdfe83d71f44e7c0fbdc4d6a252d7ab4b52f993cc1a4fbf"
+    },
+    {
+      "path": "app/tuyen.py",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "ec0dc4b2adb56a407d3a7ab8f74da3d95adb5a2766e9cf2464fd768de3520d53"
+    },
+    {
+      "path": "rust/.gitignore",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "9dff5eeaa7f7fd13e4661c0274a04c779d099309c0d39c043b727071af438c0f"
+    },
+    {
+      "path": "rust/build-extensions.sh",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "cca793a94e772d650aa8b3278b435d8b42504106beaf4ea345c82075617b4a77"
+    },
+    {
+      "path": "rust/chuan_hoa_bang_chung.py",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "113e3307ee718ba4d9af72abc799c7752349d93cc04704d199d957d86f58935a"
+    },
+    {
+      "path": "rust/kieu-chat-rs/Cargo.toml",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "5475354783adceed127d2d6cc7dd80d861143133979eb4d0c68e82b8736d866f"
+    },
+    {
+      "path": "rust/kieu-chat-rs/build.rs",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "18966042c55d827ef5c5e59cad59ed594983292d0ef7103050193114a5a13ef3"
+    },
+    {
+      "path": "rust/loi-openai-rs/Cargo.toml",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "c84da6bfde3d97c93020d037ca03ae4ac83dad8d769e79307d14935f509ae607"
+    },
+    {
+      "path": "rust/loi-openai-rs/build.rs",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "18966042c55d827ef5c5e59cad59ed594983292d0ef7103050193114a5a13ef3"
+    },
+    {
+      "path": "rust/loi-openai-rs/src/port.rs",
+      "status": "modified",
+      "review": "reviewed",
+      "sha256": "dcc0ff22d18e74157ba6bf72e06eabf317fdae9a8159ac1f7e5aea7a0a02e97c"
+    },
+    {
+      "path": "app/chuan_hoa_chat.py",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "f1d56e4ae2abc1faadc1d2f9c3a6a76fb22b9337aece43a8ddff166c3cab84f0"
+    },
+    {
+      "path": "app/rust_chuan_hoa_chat.py",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "7dedf9fc2c62fa211756767f708c139e91c4293065dd9966107fabdbcca411be"
+    },
+    {
+      "path": "rust/bao-cao/dot3/OCR-REVIEW.json",
+      "status": "added",
+      "review": "reviewed"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/analyze.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "db753190738315d97f2a900418a2e3f9ac9bab5a48b312f113c7cb08ab840cba"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/bench-callers.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "20a41ead4031891ea06ab77bc8d2ca2c32903e0509e502827cc40092d8e057f2"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/bench.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "3d2b1d55bca591792408e8904ca602573b9851f8fdbca37b88ff26f523b8fcc1"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/diff-chuan-hoa-chat-rs.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "8a914b03dc77b97e122540e06053a61b04f49d240e4ac6c0f4cc875f3148aad6"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/diff-kieu-chat-rs.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "a8b97529c627d8ce376072865cf5ba3431212f9add1383520a8ad2ebb3d8ea7b"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/diff-loi-openai-rs.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "978516cd368acda7100c2acef08c7b8dfe4189a4713222bc9fc03157fed53a34"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/fuzz.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "28a5dd8a843b23c64af33d7919594b343b2741104a86e3d58a1ca36ac6e702cd"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/gate-chuan-hoa-chat-rs.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "e2ec9f83d8bd31671902b259209450230a6f8713bfaf1b1ec86ce6422cfea547"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/gate-first.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "f146378b55df33fa4920e958b7bc84714b0a58e6186b4dbb702880db8bcac6c1"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/gate-kieu-chat-rs.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "b7b594c964989e10c004fa980f2e93678b6d21a2a4715a24908fbbbae3f5f306"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/gate-loi-openai-rs.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "6f31d18b4de8f6bf6da61be3336b0b77909aa834da80cf0bdcac95822a4429c7"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/linkage.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "2056271ad60be4ddec7e3de0d6421c7fab7b034536627e52ca7ef58a7f5b1a2c"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/map.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "22b98e5f05073d126fa71b967c24757ec2296972becf35dccc286eb08202d6cc"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-all.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "c80469e6f62153fd9e117c57e7026a9c113e004157fff1017f6e8780e540a4ec"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-focused-first.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "5d405f66061315796b2b8a0e9ed17573f9634e3a333c8d56638b68760b8dc9eb"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-focused.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "92289e57d84fe8969d1532ac493b8107b352cfa5ef2073ca389cc1947450e41f"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/recursion-boundary.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "6defa1376a1edc4932646d16c5d1617da1a00c68ec6334c94bac94de50e75c30"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/shadow-chat.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "f9809283794c5d4e9f21a2fb327b0eadb03799387c651d77eb5f0dff898caa33"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/shadow-kieu.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "a2d1933e56be381b5101a632c079b9d0b8e2cc551f5638a9154ad6d9770b9919"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/shadow-loi.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "5c96026f4866ae2dce5eae4a6df7714eb07588b290bdc6af22629fd9a86e2692"
+    },
+    {
+      "path": "rust/check_shadow_chuan_hoa_chat.py",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "857844db1392713ac659edcbb372d61f994e9ea1eddadcb7ef27b62c079e4309"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/.gitignore",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "9d645029f3fb432ef0ca5ac90f5554644488b7e486f6c3e8578a100b9085ca02"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/Cargo.toml",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "283748dcaf48c2396be5ea646852f04dac3f364c0ba78c7b9996b2cd575dd66b"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/build.rs",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "18966042c55d827ef5c5e59cad59ed594983292d0ef7103050193114a5a13ef3"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/python/chuan_hoa_chat_rs/__init__.py",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "b62aac4740f05c1624e01de3997481d7a1e2eae92f2943e7579867dc4bc87b63"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/recorded-from.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "c4d0e372d0b4a2396a13975eb8d3d302992a4ae8ae36f5cdcd253050b3d0c4b1"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/rust-anything.json",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "0731841541ca50b568aff25e538084dfd65f5cf63c74b3d5b190c77c1b3ff8fe"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/shadow/chuan_hoa_chat_shadow.py",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "9bb0a472c6499735a1985501b2af819559229b104460b940b4772f61fc4116b4"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/src/lib.rs",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "d173380214b91a641ad5473d8a1117c5b4a62741b086b1c75d6cf2b6d4246ef6"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/src/port.rs",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "5aa09cd0e1aae795242c727661f11edda620d5e177161b49f6f1f8c832aacfd0"
+    },
+    {
+      "path": "rust/kiem_chuan_hoa_chat.py",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "4d352f12932b66864d0e01db136083358c313f282436e9d90a0eec9dd969157b"
+    },
+    {
+      "path": "rust/kiem_pytest_dot3.py",
+      "status": "added",
+      "review": "reviewed",
+      "sha256": "fb8d7c1b002a38f0a3637e7f154117aa535b3eeba9e00dd0b5e6c8a3349b51c6"
+    }
+  ],
+  "findings": [
+    {
+      "path": "app/rust_chuan_hoa_chat.py",
+      "start_line": 48,
+      "severity": "medium",
+      "category": "performance",
+      "content": "Chi phí dispatcher/PyO3 còn làm đường SSE và passthrough chậm hơn Python trong benchmark giả; giữ cờ off, chưa đo tải HTTP."
+    }
+  ],
+  "critical_high_remaining": 0,
+  "material_behavior": "Cờ WEB2API_RUST_CHUAN_HOA_CHAT mặc định off; new dùng Rust cho finish_reason, shadow so cả bytes/lỗi và state set. Python tiếp tục quản lý stream.",
+  "excluded_files": 46,
+  "excluded_checklist": [
+    {
+      "path": "docs/RUST-LO-TRINH.md",
+      "status": "modified",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "docs/THAM-CHIEU.md",
+      "status": "modified",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/DECISIONS.md",
+      "status": "modified",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/HANDOFF.md",
+      "status": "modified",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/MAP.md",
+      "status": "modified",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/PORT_MAP.md",
+      "status": "modified",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/loi-openai-rs/cases.jsonl",
+      "status": "modified",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/loi-openai-rs/test-inputs.jsonl",
+      "status": "modified",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "KET-QUA.md",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/KET-QUA.md",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/build-extensions-final.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/cargo-build.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/cargo-test-chuan-hoa-chat-rs.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/cargo-test-kieu-chat-rs.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/cargo-test-loi-openai-rs.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/clippy.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/green.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-01.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-02.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-03.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-04.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-05.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-06.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-07.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-08.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-09.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-10.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch-11.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-new.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-off.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-shadow.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/record-loi.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/record-tests.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/red.log",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/Cargo.lock",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/README.md",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/cases.jsonl",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/inputs.jsonl",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/chuan-hoa-chat-rs/test-inputs.jsonl",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "rust/loi-openai-rs/rerecord-inputs.jsonl",
+      "status": "added",
+      "reason": "unsupported_ext"
+    },
+    {
+      "path": "test/test_rust_chuan_hoa_chat.py",
+      "status": "added",
+      "reason": "default_path"
+    },
+    {
+      "path": "test/test_rust_dot2_hoi_quy.py",
+      "status": "added",
+      "reason": "default_path"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-batch01-diagnostic.log",
+      "status": "added",
+      "reason": "unsupported_ext",
+      "note": "diagnostic log added after final preview; read in full"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-mcp-off.log",
+      "status": "added",
+      "reason": "unsupported_ext",
+      "note": "diagnostic log added after final preview; read in full"
+    },
+    {
+      "path": "rust/bao-cao/dot3/evidence/pytest-mcp-new.log",
+      "status": "added",
+      "reason": "unsupported_ext",
+      "note": "diagnostic log added after final preview; read in full"
+    },
+    {
+      "path": "HOAN-TAT.md",
+      "status": "added",
+      "reason": "unsupported_ext",
+      "note": "one-line marker written after review"
+    }
+  ],
+  "critical_high_fixed": 0,
+  "medium_remaining": 1,
+  "fixes_from_prior_agy": [
+    "M1 portable input + fresh recording",
+    "M2 scoped publisher + historical evidence errata",
+    "M3 unbound str.encode",
+    "M4 guarded bool equality",
+    "M5 nested types and dict order",
+    "M6 loader stat and PanicException fallback",
+    "M7 auto-initialize only for dev"
+  ],
+  "optional_broad_test_exit": 1,
+  "optional_broad_test": "11 batches / 430 submitted files: all timeout, no complete summary",
+  "marker_note": "HOAN-TAT.md created after the review; marker and three diagnostic logs are non-reviewable excluded extensions",
+  "broad_diagnostic": {
+    "batch01_exit": 1,
+    "passed": 210,
+    "failed": 1,
+    "single_mcp_off_exit": 1,
+    "single_mcp_new_exit": 1,
+    "cause": "test helper drops TMPDIR; unchanged MCP guard rejects temp path"
+  }
+}

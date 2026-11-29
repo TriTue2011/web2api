@@ -1,0 +1,16 @@
+   Compiling chuan-hoa-chat-rs v0.1.0 (./rust/chuan-hoa-chat-rs)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
+     Running unittests src/lib.rs (rust/target/debug/deps/chuan_hoa_chat_rs-48d79ff7fdf60b8a)
+
+running 2 tests
+test port::tests::trim_matches_python_byte_whitespace ... ok
+test port::tests::stream_updates_state_then_stop_and_preserves_crlf ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests chuan_hoa_chat_rs
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

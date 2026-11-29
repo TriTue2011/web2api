@@ -7,7 +7,7 @@
 {"fn": "lam_sach_thong_diep", "args": ["Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn Từ_ngắn "]}
 {"fn": "lam_sach_thong_diep", "args": ["Không tìm thấy khoá khách có nhãn «Thử nghiệm — Phòng Kỹ thuật» (mã: 404)."]}
 {"fn": "lam_sach_thong_diep", "args": ["Tạo khoá khách «Khách toàn quyền» (id: kk_37a3308ff7d6)", 300]}
-{"fn": "lam_sach_thong_diep", "args": ["Hệ thống cần thiết lập tài khoản admin lần đầu. Mã thiết lập lưu tại: /opt/claude-c2a/agy-dieu-phoi/wt/w2a-rust-phien-dich/rust/.…cord/…eu_0/ma_thiet_lap", 300]}
+{"fn": "lam_sach_thong_diep", "args": ["Hệ thống cần thiết lập tài khoản admin lần đầu. Mã thiết lập lưu tại: <workspace>/rust/.…cord/…eu_0/ma_thiet_lap", 300]}
 {"fn": "lam_sach_thong_diep", "args": ["Khởi động web2api v0.1.0-khung", 300]}
 {"fn": "than_loi", "args": [404, "Not Found"], "kwargs": {"code": "not_found"}}
 {"fn": "lam_sach_thong_diep", "args": ["GET /v1/models/…AAAA\n\u001b[31m 404", 300]}

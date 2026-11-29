@@ -1,0 +1,315 @@
+FFFFFFFFFFF                                                              [100%]
+=================================== FAILURES ===================================
+______ test_loader_falls_back_on_panic_and_stat[stat-app.rust_kieu_chat] _______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53ccbb7230>
+bridge = <module 'app.rust_kieu_chat' from './app/rust_kieu_chat.py'>
+where = 'stat'
+
+    @pytest.mark.parametrize('bridge', [kc, loi])
+    @pytest.mark.parametrize('where', ['stat', 'init'])
+    def test_loader_falls_back_on_panic_and_stat(monkeypatch, bridge, where):
+        bridge._nap_rust.cache_clear()
+        def fail(*a):
+            raise PanicException('PRIVATE') if where == 'init' else PermissionError('PRIVATE')
+        monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.bad'])
+        monkeypatch.setattr(bridge.Path, 'is_file', fail if where == 'stat' else lambda _: True)
+        monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location', fail)
+        try:
+>           assert bridge._nap_rust() is None
+                   ^^^^^^^^^^^^^^^^^^
+
+test/test_rust_dot2_hoi_quy.py:19: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/rust_kieu_chat.py:22: in _nap_rust
+    if not tep.is_file():
+           ^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+a = (PosixPath('./rust/kieu-chat-rs/python/kieu_chat_rs/_native.bad'),)
+
+    def fail(*a):
+>       raise PanicException('PRIVATE') if where == 'init' else PermissionError('PRIVATE')
+E       PermissionError: PRIVATE
+
+test/test_rust_dot2_hoi_quy.py:14: PermissionError
+______ test_loader_falls_back_on_panic_and_stat[stat-app.rust_loi_openai] ______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53ccbb6d70>
+bridge = <module 'app.rust_loi_openai' from './app/rust_loi_openai.py'>
+where = 'stat'
+
+    @pytest.mark.parametrize('bridge', [kc, loi])
+    @pytest.mark.parametrize('where', ['stat', 'init'])
+    def test_loader_falls_back_on_panic_and_stat(monkeypatch, bridge, where):
+        bridge._nap_rust.cache_clear()
+        def fail(*a):
+            raise PanicException('PRIVATE') if where == 'init' else PermissionError('PRIVATE')
+        monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.bad'])
+        monkeypatch.setattr(bridge.Path, 'is_file', fail if where == 'stat' else lambda _: True)
+        monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location', fail)
+        try:
+>           assert bridge._nap_rust() is None
+                   ^^^^^^^^^^^^^^^^^^
+
+test/test_rust_dot2_hoi_quy.py:19: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/rust_loi_openai.py:21: in _nap_rust
+    if not path.is_file():
+           ^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+a = (PosixPath('./rust/loi-openai-rs/python/loi_openai_thuan_rs/_native.bad'),)
+
+    def fail(*a):
+>       raise PanicException('PRIVATE') if where == 'init' else PermissionError('PRIVATE')
+E       PermissionError: PRIVATE
+
+test/test_rust_dot2_hoi_quy.py:14: PermissionError
+______ test_loader_falls_back_on_panic_and_stat[init-app.rust_kieu_chat] _______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53cc9a5fd0>
+bridge = <module 'app.rust_kieu_chat' from './app/rust_kieu_chat.py'>
+where = 'init'
+
+    @pytest.mark.parametrize('bridge', [kc, loi])
+    @pytest.mark.parametrize('where', ['stat', 'init'])
+    def test_loader_falls_back_on_panic_and_stat(monkeypatch, bridge, where):
+        bridge._nap_rust.cache_clear()
+        def fail(*a):
+            raise PanicException('PRIVATE') if where == 'init' else PermissionError('PRIVATE')
+        monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.bad'])
+        monkeypatch.setattr(bridge.Path, 'is_file', fail if where == 'stat' else lambda _: True)
+        monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location', fail)
+        try:
+>           assert bridge._nap_rust() is None
+                   ^^^^^^^^^^^^^^^^^^
+
+test/test_rust_dot2_hoi_quy.py:19: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/rust_kieu_chat.py:25: in _nap_rust
+    spec = importlib.util.spec_from_file_location("_web2api_kieu_chat._native", tep)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+a = ('_web2api_kieu_chat._native', PosixPath('./rust/kieu-chat-rs/python/kieu_chat_rs/_native.bad'))
+
+    def fail(*a):
+>       raise PanicException('PRIVATE') if where == 'init' else PermissionError('PRIVATE')
+E       test_rust_dot2_hoi_quy.PanicException: PRIVATE
+
+test/test_rust_dot2_hoi_quy.py:14: PanicException
+______ test_loader_falls_back_on_panic_and_stat[init-app.rust_loi_openai] ______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53cca15ae0>
+bridge = <module 'app.rust_loi_openai' from './app/rust_loi_openai.py'>
+where = 'init'
+
+    @pytest.mark.parametrize('bridge', [kc, loi])
+    @pytest.mark.parametrize('where', ['stat', 'init'])
+    def test_loader_falls_back_on_panic_and_stat(monkeypatch, bridge, where):
+        bridge._nap_rust.cache_clear()
+        def fail(*a):
+            raise PanicException('PRIVATE') if where == 'init' else PermissionError('PRIVATE')
+        monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.bad'])
+        monkeypatch.setattr(bridge.Path, 'is_file', fail if where == 'stat' else lambda _: True)
+        monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location', fail)
+        try:
+>           assert bridge._nap_rust() is None
+                   ^^^^^^^^^^^^^^^^^^
+
+test/test_rust_dot2_hoi_quy.py:19: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/rust_loi_openai.py:24: in _nap_rust
+    spec = importlib.util.spec_from_file_location('_web2api_loi_openai._native', path)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+a = ('_web2api_loi_openai._native', PosixPath('./rust/loi-openai-rs/python/loi_openai_thuan_rs/_native.bad'))
+
+    def fail(*a):
+>       raise PanicException('PRIVATE') if where == 'init' else PermissionError('PRIVATE')
+E       test_rust_dot2_hoi_quy.PanicException: PRIVATE
+
+test/test_rust_dot2_hoi_quy.py:14: PanicException
+_ test_shadow_keeps_original_error_when_header_equality_bool_raises[app.rust_kieu_chat] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53cca16470>
+bridge = <module 'app.rust_kieu_chat' from './app/rust_kieu_chat.py'>
+
+    @pytest.mark.parametrize('bridge', [kc, loi])
+    def test_shadow_keeps_original_error_when_header_equality_bool_raises(monkeypatch, bridge):
+        class Bad:
+            def __eq__(self, other): return self
+            def __bool__(self): raise RuntimeError('bool error')
+        def fail(*a, **kw):
+            exc = ValueError('original'); exc.headers = Bad(); raise exc
+        monkeypatch.setattr(bridge, '_nap_rust', lambda: fail if bridge is kc else SimpleNamespace(fn=fail))
+        with pytest.raises(ValueError, match='original'):
+>           if bridge is kc: bridge.goi('shadow', fail, None, 'x', None, None)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_rust_dot2_hoi_quy.py:32: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/rust_kieu_chat.py:66: in goi
+    if not khop:
+           ^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_rust_dot2_hoi_quy.test_shadow_keeps_original_error_when_header_equality_bool_raises.<locals>.Bad object at 0x7b53cca8a270>
+
+>   def __bool__(self): raise RuntimeError('bool error')
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   RuntimeError: bool error
+
+test/test_rust_dot2_hoi_quy.py:27: RuntimeError
+_ test_shadow_keeps_original_error_when_header_equality_bool_raises[app.rust_loi_openai] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53cca63050>
+bridge = <module 'app.rust_loi_openai' from './app/rust_loi_openai.py'>
+
+    @pytest.mark.parametrize('bridge', [kc, loi])
+    def test_shadow_keeps_original_error_when_header_equality_bool_raises(monkeypatch, bridge):
+        class Bad:
+            def __eq__(self, other): return self
+            def __bool__(self): raise RuntimeError('bool error')
+        def fail(*a, **kw):
+            exc = ValueError('original'); exc.headers = Bad(); raise exc
+        monkeypatch.setattr(bridge, '_nap_rust', lambda: fail if bridge is kc else SimpleNamespace(fn=fail))
+        with pytest.raises(ValueError, match='original'):
+            if bridge is kc: bridge.goi('shadow', fail, None, 'x', None, None)
+>           else: bridge.goi('shadow', 'fn', fail)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_rust_dot2_hoi_quy.py:33: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/rust_loi_openai.py:63: in goi
+    if not match:
+           ^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_rust_dot2_hoi_quy.test_shadow_keeps_original_error_when_header_equality_bool_raises.<locals>.Bad object at 0x7b53cca89a90>
+
+>   def __bool__(self): raise RuntimeError('bool error')
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   RuntimeError: bool error
+
+test/test_rust_dot2_hoi_quy.py:27: RuntimeError
+______________ test_shadow_detects_nested_type_and_order[value0] _______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53cca63550>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x7b53cca8a3c0>
+value = {'error': {'code': 1}}
+
+    @pytest.mark.parametrize('value', [{'error': {'code': 1}}, {'error': {'code': 1.0}}, {'error': {'z': 0, 'code': True}}])
+    def test_shadow_detects_nested_type_and_order(monkeypatch, caplog, value):
+        monkeypatch.setattr(loi, '_nap_rust', lambda: SimpleNamespace(fn=lambda: value))
+        original = {'error': {'code': True, **({'z': 0} if 'z' in value['error'] else {})}}
+        assert loi.goi('shadow','fn',lambda: original) is original
+>       assert 'rust_loi_openai_lech' in caplog.text
+E       AssertionError: assert 'rust_loi_openai_lech' in ''
+E        +  where '' = <_pytest.logging.LogCaptureFixture object at 0x7b53cca8a3c0>.text
+
+test/test_rust_dot2_hoi_quy.py:40: AssertionError
+______________ test_shadow_detects_nested_type_and_order[value1] _______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53cc7fd310>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x7b53cc804cd0>
+value = {'error': {'code': 1.0}}
+
+    @pytest.mark.parametrize('value', [{'error': {'code': 1}}, {'error': {'code': 1.0}}, {'error': {'z': 0, 'code': True}}])
+    def test_shadow_detects_nested_type_and_order(monkeypatch, caplog, value):
+        monkeypatch.setattr(loi, '_nap_rust', lambda: SimpleNamespace(fn=lambda: value))
+        original = {'error': {'code': True, **({'z': 0} if 'z' in value['error'] else {})}}
+        assert loi.goi('shadow','fn',lambda: original) is original
+>       assert 'rust_loi_openai_lech' in caplog.text
+E       AssertionError: assert 'rust_loi_openai_lech' in ''
+E        +  where '' = <_pytest.logging.LogCaptureFixture object at 0x7b53cc804cd0>.text
+
+test/test_rust_dot2_hoi_quy.py:40: AssertionError
+______________ test_shadow_detects_nested_type_and_order[value2] _______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7b53cc7fdb80>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x7b53cc805090>
+value = {'error': {'z': 0, 'code': True}}
+
+    @pytest.mark.parametrize('value', [{'error': {'code': 1}}, {'error': {'code': 1.0}}, {'error': {'z': 0, 'code': True}}])
+    def test_shadow_detects_nested_type_and_order(monkeypatch, caplog, value):
+        monkeypatch.setattr(loi, '_nap_rust', lambda: SimpleNamespace(fn=lambda: value))
+        original = {'error': {'code': True, **({'z': 0} if 'z' in value['error'] else {})}}
+        assert loi.goi('shadow','fn',lambda: original) is original
+>       assert 'rust_loi_openai_lech' in caplog.text
+E       AssertionError: assert 'rust_loi_openai_lech' in ''
+E        +  where '' = <_pytest.logging.LogCaptureFixture object at 0x7b53cc805090>.text
+
+test/test_rust_dot2_hoi_quy.py:40: AssertionError
+_______________ test_str_subclass_cannot_override_encode[False] ________________
+
+forged = False
+
+    @pytest.mark.parametrize('forged', [False, True])
+    def test_str_subclass_cannot_override_encode(forged):
+        native = loi._nap_rust()
+        assert native is not None, 'Cần dựng extension để xác minh hồi quy'
+        class Text(str):
+            def __str__(self): return self
+            def encode(self, *a):
+                if forged: return 'HACKED'.encode('utf-32-le')
+                raise RuntimeError('encode boom')
+        from app.loi_openai_thuan import _lam_sach_thong_diep_python
+        text = Text('hello')
+>       assert native.lam_sach_thong_diep(text) == _lam_sach_thong_diep_python(text) == 'hello'
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_rust_dot2_hoi_quy.py:53: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = 'hello', a = ('utf-32-le', 'surrogatepass')
+
+    def encode(self, *a):
+        if forged: return 'HACKED'.encode('utf-32-le')
+>       raise RuntimeError('encode boom')
+E       RuntimeError: encode boom
+
+test/test_rust_dot2_hoi_quy.py:50: RuntimeError
+________________ test_str_subclass_cannot_override_encode[True] ________________
+
+forged = True
+
+    @pytest.mark.parametrize('forged', [False, True])
+    def test_str_subclass_cannot_override_encode(forged):
+        native = loi._nap_rust()
+        assert native is not None, 'Cần dựng extension để xác minh hồi quy'
+        class Text(str):
+            def __str__(self): return self
+            def encode(self, *a):
+                if forged: return 'HACKED'.encode('utf-32-le')
+                raise RuntimeError('encode boom')
+        from app.loi_openai_thuan import _lam_sach_thong_diep_python
+        text = Text('hello')
+>       assert native.lam_sach_thong_diep(text) == _lam_sach_thong_diep_python(text) == 'hello'
+E       AssertionError: assert 'HACKED' == 'hello'
+E         
+E         - hello
+E         + HACKED
+
+test/test_rust_dot2_hoi_quy.py:53: AssertionError
+=============================== warnings summary ===============================
+test/test_rust_dot2_hoi_quy.py::test_loader_falls_back_on_panic_and_stat[stat-app.rust_kieu_chat]
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test/test_rust_dot2_hoi_quy.py::test_loader_falls_back_on_panic_and_stat[stat-app.rust_kieu_chat]
+FAILED test/test_rust_dot2_hoi_quy.py::test_loader_falls_back_on_panic_and_stat[stat-app.rust_loi_openai]
+FAILED test/test_rust_dot2_hoi_quy.py::test_loader_falls_back_on_panic_and_stat[init-app.rust_kieu_chat]
+FAILED test/test_rust_dot2_hoi_quy.py::test_loader_falls_back_on_panic_and_stat[init-app.rust_loi_openai]
+FAILED test/test_rust_dot2_hoi_quy.py::test_shadow_keeps_original_error_when_header_equality_bool_raises[app.rust_kieu_chat]
+FAILED test/test_rust_dot2_hoi_quy.py::test_shadow_keeps_original_error_when_header_equality_bool_raises[app.rust_loi_openai]
+FAILED test/test_rust_dot2_hoi_quy.py::test_shadow_detects_nested_type_and_order[value0]
+FAILED test/test_rust_dot2_hoi_quy.py::test_shadow_detects_nested_type_and_order[value1]
+FAILED test/test_rust_dot2_hoi_quy.py::test_shadow_detects_nested_type_and_order[value2]
+FAILED test/test_rust_dot2_hoi_quy.py::test_str_subclass_cannot_override_encode[False]
+FAILED test/test_rust_dot2_hoi_quy.py::test_str_subclass_cannot_override_encode[True]
+11 failed, 1 warning in 0.26s

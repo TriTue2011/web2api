@@ -1,0 +1,5 @@
+    Updating crates.io index
+     Locking 14 packages to latest Rust 1.91 compatible versions
+   Compiling pyo3 v0.30.1
+   Compiling chuan-hoa-chat-rs v0.1.0 (./rust/chuan-hoa-chat-rs)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.12s

@@ -126,7 +126,7 @@ nguyên. Không để đường Rust bỏ qua quyền khi fallback hoặc khi wo
 |---|---|---|
 | 1 | `kieu_chat.so_nguyen_chat` | Nhỏ, ít phụ thuộc, đã có test, giá trị thực từ request; bàn giao lần này |
 | 2 | Phần thuần `loi_openai` | Đợt 2 gate12/12, diff4.411/4.411: tách `loi_openai_thuan`, bridge bốn hàm; xem `rust/bao-cao/dot2/KET-QUA.md` cho gate và số cuối |
-| 3 | `_chuan_hoa_chat_thuong` và phần thuần chuẩn hoá SSE của `tuyen` | Sát đường `/v1/chat/completions`; record tool_calls, finish_reason, JSON hỏng, chunk phân mảnh; có test luồng nhưng chưa profile nóng |
+| 3 | `_chuan_hoa_chat_thuong` và phần thuần chuẩn hoá SSE của `tuyen` | Sát đường `/v1/chat/completions`; Đợt 3 gate 12/12, diff 3.148/3.148; `app/chuan_hoa_chat.py` + PyO3, cờ `WEB2API_RUST_CHUAN_HOA_CHAT` mặc định off; xem `rust/bao-cao/dot3/KET-QUA.md` |
 | 4 | Chọn model/capability từ snapshot (`_module_cho_model`, `_module_theo_model`) | Tách trạng thái sống của `SoModule`; record model lạ, trùng tiền tố, combo và module vừa gỡ; giữ hợp đồng mở |
 | 5 | Front-door HTTP proxy + cầu nối worker Python | Replay toàn bộ status/header/body/stream/multipart và quyền trước; chưa đổi máy chủ chính trong đợt này |
 | 6 | Bộ chuyển tiếp OpenAI, vòng đời stream | `chuyen_tiep`, combo/fallback: chỉ đổi nguồn trước byte đầu, timeout/cancel/aclose và nhị phân cần test lỗi giữa luồng |
@@ -136,6 +136,20 @@ nguyên. Không để đường Rust bỏ qua quyền khi fallback hoặc khi wo
 Mỗi đơn vị lặp analyze → bridge → record từ Python/test/đầu vào thật → port → build →
 diff 100% → shadow → gate. Chỉ sau gate mới đánh dấu done, dừng để trưởng nhóm duyệt
 trước đơn vị tiếp theo. Chưa lift toàn ứng dụng hoặc tắt fallback Python.
+
+### Checkpoint đợt 3 (2026-11-29)
+
+Chỉ thuật toán sửa `finish_reason` của thân chat và sự kiện SSE hoàn chỉnh chạy
+Rust. `tuyen` giữ nguyên bộ đệm byte/ranh giới, keep-alive, trần bộ nhớ, huỷ và
+`aclose`; không dựng front-door. Native dùng codec JSON CPython để giữ byte,
+key order, bigint, float, UTF-16/32, surrogate và lỗi; chưa độc lập CPython.
+Hai export gate gồm `chuan_hoa_chat_thuong` và `chuan_hoa_sse` (snapshot cả bytes
+và trạng thái). Adapter chạy export native `chuan_hoa_khuc_stream` trên set sống;
+shadow chạy Rust trên bản sao set rồi so cả trạng thái. Cờ mới đọc mỗi lời gọi:
+`off`/không đặt/giá trị lạ dùng Python; `shadow` trả Python, `new` dùng native.
+Thiếu/lỗi nạp extension lùi Python; lỗi thuật toán sau khi nạp trong `new` giữ
+nguyên, không retry để che khác biệt. Chi phí dispatcher có thể chậm hơn Python;
+chưa có đo tải HTTP, giữ mặc định off và chưa cutover dịch vụ thật.
 
 ## 5. Cách kiểm, bật thử và lùi
 
@@ -150,9 +164,13 @@ rust-anything diff rust/kieu-chat-rs --json
 rust-anything shadow rust/kieu-chat-rs
 rust-anything gate rust/kieu-chat-rs --json
 rust-anything gate rust/loi-openai-rs --json
+rust-anything gate rust/chuan-hoa-chat-rs --json
 rust/build-extensions.sh
 rust-anything diff rust/kieu-chat-rs --json
 rust-anything diff rust/loi-openai-rs --json
+rust-anything diff rust/chuan-hoa-chat-rs --json
+python rust/check_shadow_chuan_hoa_chat.py
+python rust/kiem_pytest_dot3.py focused
 ```
 
 `env.sh` giữ cache/target/tmp trong `rust/`, giới hạn 4 jobs, tìm thư viện Python từ

@@ -1,8 +1,9 @@
 # Bản đồ công việc chuyển lõi
 
 Phạm vi: `app/`, không chuyển `modules/`. Kế hoạch và kiến trúc: `../docs/RUST-LO-TRINH.md`.
-Quyết định: `DECISIONS.md` (ADR-001..005), thuật ngữ: `GLOSSARY.md`.
-Đợt 2 nhận phần thuần loi_openai; hai đơn vị đã gate, chưa có route HTTP Rust.
+Quyết định: `DECISIONS.md` (ADR-001..006), thuật ngữ: `GLOSSARY.md`.
+Đợt 3 done (Codex 2026-11-29): chuẩn hoá chat/SSE, gate 12/12;
+Đợt 2 nhận phần thuần loi_openai; ba đơn vị đã gate, chưa có route HTTP Rust.
 
 `kieu_chat.py` đã done: gate đạt 12/12, diff 346/346, shadow adapter 346/346;
 xem `evidence/gate.json`, `evidence/diff.json`, `evidence/shadow.json`.
@@ -12,9 +13,9 @@ xem `evidence/gate.json`, `evidence/diff.json`, `evidence/shadow.json`.
 shadow adapter4.411/4.411; xem `bao-cao/dot2/evidence/`. `PORT_MAP.md` đo2/73
 sau tách: thêm phần thuần và hai glue, không phải thêm ba đơn vị nghiệp vụ.
 
-Bảng là snapshot 70 đơn vị TRƯỚC sửa; `rust_kieu_chat.py` là glue mới, không tính
+Bảng là snapshot 70 đơn vị TRƯỚC sửa; các adapter `rust_*.py` là glue mới, không tính
 như một đơn vị nghiệp vụ đã chuyển. `PORT_MAP.md` là bản đo sau sửa của CLI với
-gốc `app` và `--crates ../rust`, không dùng bản map toàn kho vì sai phạm vi/ID.
+lệnh từ gốc kho: `rust-anything map app --crates rust`, không dùng bản map toàn kho vì sai phạm vi/ID.
 
 | Đơn vị | Analyze | Readiness | LOC | Trạng thái công việc |
 |---|---|---:|---:|---|
@@ -82,11 +83,19 @@ gốc `app` và `--crates ../rust`, không dùng bản map toàn kho vì sai ph�
 | `tri_thuc.py` | ready | 65 | 257 | open |
 | `tu_lam_moi.py` | ready | 62 | 423 | open |
 | `tu_xa.py` | caution | 46 | 408 | open |
-| `tuyen.py` | blocked | 0 | 5027 | open |
+| `tuyen.py` | blocked | 0 | 5027 | done phần chuẩn hoá qua `chuan_hoa_chat.py`; route/vòng đời async vẫn Python |
 | `url_ky.py` | ready | 76 | 241 | open |
 | `webhook.py` | blocked | 45 | 269 | open |
 | `xac_thuc.py` | blocked | 34 | 607 | open |
 | `xac_thuc_2fa.py` | blocked | 39 | 380 | open |
 | `yeu_cau_da_phan.py` | blocked | 51 | 64 | open |
 
-Câu hỏi mở cho checkpoint sau: primitive/ngoại lệ độc lập CPython; thứ tự tách sanitizer/chuẩn hoá chat; protocol IPC và snapshot catalog. Không triển khai chúng trong lần này.
+`chuan_hoa_chat.py` done đợt 3: gate 12/12, diff 3.148/3.148, shadow adapter
+3.148/3.148; cả bytes và trạng thái SSE được kiểm. `PORT_MAP.md` hiện đo **3/75**
+đơn vị sau tách thêm phần thuần và adapter; không có recording stale.
+Cờ `WEB2API_RUST_CHUAN_HOA_CHAT` mặc định off, không cutover. Bằng chứng và giới hạn
+ở `bao-cao/dot3/KET-QUA.md`. M1–M7 đợt 2 đã xử lý; chi phí dispatcher còn là
+medium hiệu năng, không gọi bản này nhanh hơn Python qua HTTP.
+
+Checkpoint sau: đợt 4 chọn model/capability từ snapshot; đợi agy và Claude soát.
+Primitive/ngoại lệ độc lập CPython, IPC và catalog sống vẫn ngoài phạm vi đợt 3.

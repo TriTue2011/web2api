@@ -8,7 +8,7 @@ from functools import lru_cache
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
-from app.rust_kieu_chat import _cung_loi
+from app.rust_kieu_chat import _cung_loi, _cung_gia_tri
 
 log = logging.getLogger('web2api.rust_loi_openai')
 
@@ -18,9 +18,9 @@ def _nap_rust():
     folder = Path(__file__).resolve().parents[1] / 'rust/loi-openai-rs/python/loi_openai_thuan_rs'
     for suffix in EXTENSION_SUFFIXES:
         path = folder / ('_native' + suffix)
-        if not path.is_file():
-            continue
         try:
+            if not path.is_file():
+                continue
             spec = importlib.util.spec_from_file_location('_web2api_loi_openai._native', path)
             if spec is None or spec.loader is None:
                 continue
@@ -32,7 +32,9 @@ def _nap_rust():
                 if not callable(getattr(module, name)):
                     raise TypeError('invalid native API')
             return module
-        except Exception:
+        except BaseException as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit, GeneratorExit)):
+                raise
             continue
     log.warning('rust_loi_openai_khong_san_sang: dùng Python')
     return None
@@ -57,8 +59,10 @@ def goi(mode, name, old, *args, **kwargs):
         value, native_error = None, exc
     try:
         match = (_cung_loi(error, native_error) if error is not None and native_error is not None
-                 else error is native_error and type(result) is type(value) and bool(result is value or result == value))
-    except Exception:
+                 else error is native_error and _cung_gia_tri(result, value))
+    except BaseException as exc:
+        if isinstance(exc, (KeyboardInterrupt, SystemExit, GeneratorExit)):
+            raise
         match = False
     if not match:
         log.error('rust_loi_openai_lech: giữ kết quả Python')

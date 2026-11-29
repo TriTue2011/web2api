@@ -1,11 +1,12 @@
 # Port map: app
 
-2 of 73 units have a Rust port; no original changed since it was recorded.
+3 of 75 units have a Rust port; no original changed since it was recorded.
 
 ## Ports
 
 | Unit | Crate | In Rust | Kept in the original | Cases | Last diff | Original |
 | --- | --- | --- | --- | ---: | ---: | --- |
+| `chuan_hoa_chat.py` | `./rust/chuan-hoa-chat-rs` | `chuan_hoa_chat_thuong`, `chuan_hoa_sse` | - | 3148 | 3148/3148 | unchanged |
 | `kieu_chat.py` | `./rust/kieu-chat-rs` | `so_nguyen_chat` | - | 346 | 346/346 | unchanged |
 | `loi_openai_thuan.py` | `./rust/loi-openai-rs` | `lam_sach_thong_diep`, `nhac_lai`, `loai_theo_ma`, `than_loi` | - | 4411 | 4411/4411 | unchanged |
 
@@ -20,12 +21,13 @@ In the order `analyze` suggests.
 | `ip_cho_phep.py` | ready | 111 | 1 | 86 |
 | `khoi_phuc_quan_tri.py` | ready | 159 | 3 | 80 |
 | `quyen_module.py` | ready | 237 | 5 | 64 |
+| `rust_chuan_hoa_chat.py` | ready | 67 | 1 | 82 |
 | `ma_xac_minh.py` | ready | 211 | 6 | 68 |
 | `url_ky.py` | ready | 241 | 4 | 76 |
-| `lam_moi_jwt.py` | ready | 240 | 6 | 74 |
+| `rust_kieu_chat.py` | caution | 76 | 1 | 87 |
+| `rust_loi_openai.py` | caution | 64 | 1 | 86 |
 | `danh_tinh.py` | ready | 356 | 19 | 61 |
-| `rust_loi_openai.py` | caution | 60 | 1 | 87 |
-| `rust_kieu_chat.py` | caution | 59 | 1 | 89 |
+| `lam_moi_jwt.py` | ready | 240 | 6 | 74 |
 | `tep_an_toan.py` | ready | 334 | 3 | 52 |
 | `cong_cu.py` | ready | 269 | 6 | 56 |
 | `luong_dung_tai_khoan.py` | ready | 300 | 10 | 68 |
@@ -84,10 +86,10 @@ In the order `analyze` suggests.
 | `thiet_bi.py` | caution | 1258 | 32 | 4 |
 | `novnc.py` | blocked | 1180 | 0 | 0 |
 | `kho_tai_khoan.py` | caution | 1912 | 61 | 0 |
-| `tuyen.py` | blocked | 5027 | 0 | 0 |
+| `tuyen.py` | blocked | 4972 | 0 | 0 |
 | `khoi_phuc_phien.py` | caution | 2108 | 28 | 0 |
 
-22 of these units have no port on purpose (22 blocked, 0 kept in the original), so 49 units are left to port:
+22 of these units have no port on purpose (22 blocked, 0 kept in the original), so 50 units are left to port:
 
 - `than_co_tran.py`: blocked, `fastapi` has no Rust equivalent
 - `tieu_de_bao_mat.py`: blocked, `starlette` has no Rust equivalent

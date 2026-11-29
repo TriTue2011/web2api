@@ -30,3 +30,14 @@ Cờ `WEB2API_RUST_LOI_OPENAI` mặc định off, chỉ new/shadow bật thử; 
 Bàn giao sau gate và tự soát OCR; được commit trên nhánh hiện tại, không push.
 Điều này thay ràng buộc «không commit» ADR-004 cho riêng đợt 2. Đợt 5 giữ một worker
 điều phối NguonGit/SoModule và đường rollback proxy ngoài như lộ trình đã bổ sung.
+
+## ADR-006: Đợt 3 chuẩn hoá chat và SSE theo byte
+Status: accepted (2026-11-29, theo giao việc đợt 3)
+Tách phần thuần khỏi tuyen, giữ re-export helper cũ và chữ ký route/module.
+Rust/PyO3 quyết định finish_reason; JSON CPython là primitive để giữ tuyệt đối
+byte, key order, bigint, float và Unicode/lỗi. Không đổi codec sang serde_json.
+Gate ghi cả bytes và trạng thái set qua snapshot list; adapter native cập nhật
+set gốc, shadow cập nhật bản sao. Cờ WEB2API_RUST_CHUAN_HOA_CHAT mặc định off.
+Gate/build/kiểm thử đều hạn 4 job; dev-dependency auto-initialize chỉ cho test,
+không bật trên extension phân phối. Phiên này không ghi .git; runner commit sau
+bàn giao theo chỉ thị hộp cát. Không front-door, không chuyển đơn vị đợt 4.

@@ -1,0 +1,54 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../../app",
+  "unit": "chuan_hoa_chat.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "chuan-hoa-chat-rs",
+  "exports": [
+    {
+      "name": "chuan_hoa_chat_thuong",
+      "file": "chuan_hoa_chat.py",
+      "line": 17,
+      "params": [
+        {
+          "name": "noi_dung",
+          "ts_type": "pybytes",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "pybytes",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "chuan_hoa_sse",
+      "file": "chuan_hoa_chat.py",
+      "line": 74,
+      "params": [
+        {
+          "name": "su_kien",
+          "ts_type": "pybytes",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "chi_so",
+          "ts_type": "unknown[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "dict",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "fn": "chuan_hoa_chat_thuong",
+    "cases": 856,
+    "original_ns": 18785.49873686277,
+    "rust_ns": 15854.166479151321,
+    "speedup": 1.1848934954458965
+  },
+  {
+    "fn": "chuan_hoa_sse",
+    "cases": 2292,
+    "original_ns": 17960.83795036763,
+    "rust_ns": 14591.586610563469,
+    "speedup": 1.2309037001750733
+  }
+]

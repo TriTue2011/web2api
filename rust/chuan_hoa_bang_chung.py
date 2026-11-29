@@ -1,28 +1,47 @@
-"""Xuất output công khai: chỉ thay tiền tố đường dẫn, giữ nguyên số và kết quả.
+"""Xuất bản bằng chứng được chỉ định; không quét kho hay sửa báo cáo lịch sử.
 
-Bản gốc trước thay lưu ignored trong rust/.local-evidence. Không sửa corpus jsonl,
-fingerprint, mã nguồn hoặc giá trị hành vi. Chạy sau khi hoàn thành lệnh kiểm.
+Chỉ đổi tiền tố đường dẫn trong output .json/.log mới, không đổi JSONL hành vi.
+Giữ bản raw ignored; tên thư mục chỉ trùng tiền tố (vd workspace-agy) không bị đổi.
 """
-from pathlib import Path
-import subprocess
-import sys
+import argparse
 import hashlib
+from pathlib import Path
+import re
+import sys
 
-root = Path(__file__).resolve().parent.parent
-files = subprocess.check_output(['git', 'ls-files', '-co', '--exclude-standard', '-z', '--', 'rust'], cwd=root).decode().split('\0')
-for name in set(files):
-    path = root / name
-    if not path.is_file() or path.suffix not in {'.json', '.log', '.md'}:
-        continue
-    if path.name == 'rust-anything.json':
-        continue  # root đã là ../../app, được CLI resolve theo crate.
-    text = path.read_text()
-    new = text.replace(str(root), '.').replace('/root/.claude/skills/', '<skills>/')
-    new = new.replace(str(Path(sys.executable).resolve().parent.parent), '<python-runtime>')
-    new = new.replace('/root/.claude', '<claude-config>').replace('/root/.codex', '<codex-config>')
-    if new != text:
-        digest = hashlib.sha256(text.encode()).hexdigest()[:12]
-        backup = root / 'rust/.local-evidence' / (name + '.' + digest)
-        backup.parent.mkdir(parents=True, exist_ok=True)
-        backup.write_text(text)
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def normalize(text, replacements):
+    for prefix, label in sorted(replacements, key=lambda pair: -len(pair[0])):
+        text = re.sub(re.escape(prefix) + r'(?=$|[/\s\"\x27`:,)}\]])',
+                      lambda _: label, text)
+    return text
+
+
+def publish(paths):
+    replacements = [(str(ROOT), '.'), (str(ROOT.parent), '<worktrees>'),
+                    (str(Path(sys.executable).resolve().parent.parent), '<python-runtime>'),
+                    (str(Path.home() / '.claude/skills'), '<skills>'),
+                    (str(Path.home() / '.claude'), '<claude-config>'),
+                    (str(Path.home() / '.codex'), '<codex-config>')]
+    for path in paths:
+        path = path.resolve()
+        relative = path.relative_to(ROOT / 'rust')
+        if (path.suffix not in {'.json', '.log'} or path.name == 'rust-anything.json'
+                or relative.parts[:2] in [('bao-cao', 'dot1'), ('bao-cao', 'dot2')]):
+            raise ValueError('Chỉ xuất output mới .json/.log; không sửa lịch sử/corpus/metadata')
+        text = path.read_text()
+        new = normalize(text, replacements)
+        if text != new:
+            digest = hashlib.sha256(text.encode()).hexdigest()[:12]
+            backup = ROOT / 'rust/.local-evidence' / (str(relative) + '.' + digest)
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            backup.write_text(text)
         path.write_text(new)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('paths', type=Path, nargs='+')
+    publish(parser.parse_args().paths)

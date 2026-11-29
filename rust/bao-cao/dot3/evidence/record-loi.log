@@ -1,0 +1,6 @@
+Recorded 4411 cases (108 threw) in ./rust/loi-openai-rs/cases.jsonl
+  lam_sach_thong_diep: 2072
+  loai_theo_ma: 38
+  nhac_lai: 1955
+  than_loi: 346
+Regex traps (non-ASCII \w, \b and case folding) added for: than_loi

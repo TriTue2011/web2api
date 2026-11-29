@@ -26,3 +26,7 @@ dich-vu/van-phong-office/ho_tro_test/doi_so_cuoi.json
 
 # Codex/pytest tạm
 /.pytest-tmp*/
+
+# Báo cáo bàn giao do runner tự commit sau khi soát.
+!/KET-QUA.md
+!/HOAN-TAT.md

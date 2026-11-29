@@ -1,0 +1,88 @@
+"""Hai đường chuẩn hoá thật: byte, trạng thái, fallback và luồng phân mảnh."""
+import asyncio
+import json
+from types import SimpleNamespace
+import pytest
+from app import chuan_hoa_chat as old, rust_chuan_hoa_chat as bridge, tuyen
+
+@pytest.fixture
+def native():
+    module = bridge._nap_rust()
+    assert module is not None, 'Phải dựng extension trước khi xác minh chuyển Rust'
+    return module
+
+@pytest.mark.parametrize('mode', ['off', '', 'invalid', None])
+def test_default_off_never_loads(monkeypatch, mode):
+    if mode is None: monkeypatch.delenv('WEB2API_RUST_CHUAN_HOA_CHAT', raising=False)
+    else: monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT', mode)
+    monkeypatch.setattr(bridge, '_nap_rust', lambda: pytest.fail('off tải native'))
+    raw=b'not json'
+    assert tuyen._chuan_hoa_chat_thuong(raw) is raw
+
+@pytest.mark.parametrize('mode', ['new','shadow'])
+def test_missing_native_falls_back(monkeypatch, mode):
+    monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT',mode)
+    monkeypatch.setattr(bridge,'_nap_rust',lambda:None)
+    assert tuyen._chuan_hoa_chat_thuong(b'broken') == b'broken'
+
+
+def test_new_executes_rust(monkeypatch,native):
+    monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT','new')
+    monkeypatch.setattr(old,'chuan_hoa_chat_thuong',lambda *_:pytest.fail('new gọi Python'))
+    raw=b'{"choices":[{"message":{"tool_calls":[1]}}]}'
+    assert json.loads(tuyen._chuan_hoa_chat_thuong(raw))['choices'][0]['finish_reason']=='tool_calls'
+
+
+def test_shadow_isolates_state_and_logs_no_input(monkeypatch,caplog):
+    monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT','shadow')
+    def broken(body,state):
+        state.add(666)
+        raise RuntimeError('PRIVATE')
+    monkeypatch.setattr(bridge,'_nap_rust',lambda:SimpleNamespace(chuan_hoa_khuc_stream=broken))
+    state=set()
+    body=b'data: {"choices":[{"delta":{"tool_calls":[1]}}]}\n\n'
+    assert tuyen._chuan_hoa_khuc_stream(body,state) is body
+    assert state=={0}
+    assert 'rust_chuan_hoa_chat_lech' in caplog.text and 'PRIVATE' not in caplog.text
+
+
+def test_state_is_updated_before_serialization_error(native):
+    body=b'data: {"choices":[{"delta":{"tool_calls":[1]},"finish_reason":"stop"}],"x":"\\ud800"}\n\n'
+    for fn in (old._chuan_hoa_khuc_stream,native.chuan_hoa_khuc_stream):
+        state=set()
+        with pytest.raises(UnicodeEncodeError): fn(body,state)
+        assert state=={0}
+
+@pytest.mark.parametrize('mode',['off','shadow','new'])
+def test_every_fragment_boundary_matches_python(monkeypatch,native,mode):
+    monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT',mode)
+    wire=('data: {"choices":[{"index":2,"delta":{"tool_calls":[{"id":"🦀"}]}}]}\r\n\r\n'
+          'data: {"choices":[{"index":2,"finish_reason":"stop"}]}\n\n'
+          'data: [DONE]\n\npartial').encode()
+    expected=(old._chuan_hoa_khuc_stream(wire[:-7],set())+b'partial')
+    class Stream:
+        closed=0
+        def __init__(self,parts): self.parts=iter(parts)
+        def __aiter__(self): return self
+        async def __anext__(self):
+            try: return next(self.parts)
+            except StopIteration: raise StopAsyncIteration
+        async def aclose(self): self.closed+=1
+    async def run(parts):
+        stream=Stream(parts)
+        result=b''.join([x async for x in tuyen._luong_sse_chuan_hoa(stream,10)])
+        assert stream.closed==1
+        return result
+    for i in range(1,len(wire)):
+        assert asyncio.run(run([wire[:i],wire[i:]]))==expected
+
+
+def test_record_snapshot_observes_stream_state():
+    state=[]
+    for body in [b'data: {"choices":[{"index":3,"delta":{"tool_calls":[1]}}]}\n\n',
+                 b'data: invalid\n\n',
+                 b'data: {"choices":[{"index":3,"finish_reason":"stop"}]}\n\n']:
+        result=old.chuan_hoa_sse(body,state)
+        state=result['state']
+        assert state==[3]
+    assert b'"finish_reason": "tool_calls"' in result['body']

@@ -19,16 +19,20 @@ def _nap_rust():
     thu_muc = Path(__file__).resolve().parents[1] / "rust/kieu-chat-rs/python/kieu_chat_rs"
     for hau_to in EXTENSION_SUFFIXES:
         tep = thu_muc / ("_native" + hau_to)
-        if not tep.is_file():
-            continue
         try:
+            if not tep.is_file():
+                continue
             spec = importlib.util.spec_from_file_location("_web2api_kieu_chat._native", tep)
             if spec is None or spec.loader is None:
                 continue
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
+            if not callable(getattr(module, "so_nguyen_chat", None)):
+                continue
             return module.so_nguyen_chat
-        except Exception:
+        except BaseException as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit, GeneratorExit)):
+                raise
             continue
     log.warning("rust_kieu_chat_khong_san_sang: dùng Python")
     return None
@@ -44,10 +48,23 @@ def _ket_qua(ham, gia_tri, ten, toi_thieu, toi_da):
 
 
 def _cung_loi(a, b):
-    return (type(a) is type(b) and a.args == b.args
+    return bool(type(a) is type(b) and a.args == b.args
             and getattr(a, "ma", None) == getattr(b, "ma", None)
             and getattr(a, "than", None) == getattr(b, "than", None)
             and getattr(a, "headers", None) == getattr(b, "headers", None))
+
+
+def _cung_gia_tri(a, b):
+    """So kiểu lồng nhau và thứ tự dict; caller giữ lỗi equality trong try."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return len(a) == len(b) and all(
+            _cung_gia_tri(ka, kb) and _cung_gia_tri(va, vb)
+            for (ka, va), (kb, vb) in zip(a.items(), b.items()))
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(_cung_gia_tri(x, y) for x, y in zip(a, b))
+    return bool(a is b or a == b)
 
 
 def goi(che_do, ban_goc, gia_tri, ten, toi_thieu, toi_da):
@@ -61,7 +78,9 @@ def goi(che_do, ban_goc, gia_tri, ten, toi_thieu, toi_da):
     try:
         khop = (_cung_loi(loi_cu, loi_moi) if loi_cu is not None and loi_moi is not None
             else loi_cu is loi_moi and type(cu) is type(moi) and bool(cu is moi or cu == moi))
-    except Exception:
+    except BaseException as exc:
+        if isinstance(exc, (KeyboardInterrupt, SystemExit, GeneratorExit)):
+            raise
         khop = False
     if not khop:
         log.error("rust_kieu_chat_lech: giữ kết quả Python")
