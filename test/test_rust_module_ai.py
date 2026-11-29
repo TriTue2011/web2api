@@ -219,6 +219,40 @@ def test_loader_continues_after_bad_candidate(monkeypatch, error, stage):
     assert exec_calls == (['.good'] if stage == 'spec' else ['.bad', '.good'])
 
 
+def test_nguon_moi_nhat_va_so_cu(tmp_path):
+    # L-stale: mtime moi nhat cua nguon Rust that, va _so_cu phan biet .so cu/moi.
+    nguon_moi = bridge._nguon_moi_nhat()
+    assert nguon_moi is not None
+    lib = ROOT / 'rust/module-ai-rs/src/lib.rs'
+    assert nguon_moi >= lib.stat().st_mtime
+    cu = tmp_path / '_native.so'
+    cu.write_bytes(b'x')
+    os.utime(cu, (1000.0, 1000.0))
+    assert bridge._so_cu(cu) is True
+    moi = tmp_path / '_native2.so'
+    moi.write_bytes(b'x')
+    assert bridge._so_cu(moi) is False
+
+
+@pytest.mark.parametrize('cu', [True, False])
+def test_loader_skips_stale_so(monkeypatch, cu):
+    # L-stale: .so cu hon nguon Rust thi loader bo qua, lui ve Python.
+    bridge._nap_rust.cache_clear()
+    monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.so'])
+    monkeypatch.setattr(bridge.Path, 'is_file', lambda _: True)
+    monkeypatch.setattr(bridge, '_so_cu', lambda path: cu)
+    class Loader:
+        def exec_module(self, module): pass
+    monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location',
+                        lambda name, path: types.SimpleNamespace(loader=Loader()))
+    fake = types.SimpleNamespace(**{n: lambda *a: b'x' for n in ['ma_hoa_sse', 'chunk_sse', 'dong_sse']})
+    monkeypatch.setattr(bridge.importlib.util, 'module_from_spec', lambda _: fake)
+    try:
+        assert bridge._nap_rust() is (None if cu else fake)
+    finally:
+        bridge._nap_rust.cache_clear()
+
+
 def test_generated_reporter_does_not_log_payload(capsys, monkeypatch):
     monkeypatch.setenv('RUST_ANYTHING_MODE', 'old')
     path = ROOT/'rust/module-ai-rs/shadow/module_ai_thuan_shadow.py'
