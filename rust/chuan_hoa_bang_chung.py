@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def normalize(text, replacements):
     for prefix, label in sorted(replacements, key=lambda pair: -len(pair[0])):
-        text = re.sub(re.escape(prefix) + r'(?=$|[/\s\"\x27`:,)}\]])',
+        text = re.sub(re.escape(prefix) + r'(?=$|[/\s\"\x27`:,)}\];!?<>|.])',
                       lambda _: label, text)
     return text
 
