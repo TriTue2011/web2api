@@ -170,17 +170,23 @@ def test_git_module_on_old_core(monkeypatch, module):
     monkeypatch.setattr(builtins, '__import__', no_bridge)
     if module == 'muse2api':
         # module.py dung import tuong doi nen phai nap moi qua goi, khong dung
-        # load_converter; tra lai module cu trong sys.modules sau test.
+        # load_converter. Dung importlib.import_module (from-import se lay
+        # attribute cu tren goi cha thay vi nap moi) roi tra lai module cu.
         key = 'modules.muse2api.module'
+        parent = sys.modules.get('modules.muse2api')
         old_module = sys.modules.pop(key, None)
         try:
-            from modules.muse2api import module as conv
+            conv = importlib.import_module(key)
             assert conv._rust_sse is None
             value = conv._sse({'content': 'x'})
         finally:
             sys.modules.pop(key, None)
-            if old_module is not None:
-                sys.modules[key] = old_module
+            if parent is not None:
+                if old_module is not None:
+                    sys.modules[key] = old_module
+                    setattr(parent, 'module', old_module)
+                elif hasattr(parent, 'module'):
+                    delattr(parent, 'module')
         assert value.startswith(b'data: ') and value.endswith(b'\n\n')
         return
     conv = load_converter(module)
