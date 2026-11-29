@@ -387,7 +387,6 @@ def sse_dem_toi_da_bytes() -> int:
 
 
 # Thuật toán thuần được tách để record và gate độc lập với FastAPI.
-from app.chuan_hoa_chat import _index_hop_le, _co_tool_calls
 from app.rust_chuan_hoa_chat import goi as _goi_chuan_hoa_chat
 
 
