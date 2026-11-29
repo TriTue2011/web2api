@@ -1,0 +1,2 @@
+Wrote ./rust/module-ai-rs/shadow/module_ai_thuan_shadow.py (dong_sse, ma_hoa_sse, chunk_sse)
+Import it in place of the original. RUST_ANYTHING_MODE=old|shadow|new switches at runtime.

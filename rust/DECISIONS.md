@@ -41,3 +41,15 @@ set gốc, shadow cập nhật bản sao. Cờ WEB2API_RUST_CHUAN_HOA_CHAT mặc
 Gate/build/kiểm thử đều hạn 4 job; dev-dependency auto-initialize chỉ cho test,
 không bật trên extension phân phối. Phiên này không ghi .git; runner commit sau
 bàn giao theo chỉ thị hộp cát. Không front-door, không chuyển đơn vị đợt 4.
+## ADR-007: AI-1 là thư viện SSE dùng chung theo cờ, không đổi bộ nạp Git
+Status: accepted (2026-11-29, theo phạm vi giao module AI)
+Đếm được5 module có JSON SSE cùng khuôn; chọn một crate PyO3 abi3-py39 thay vì5
+binary đi kèm module. Tệp app mới chỉ baseline thuần và adapter, không sửa lõi hiện
+hữu để tránh xung đột nhánh đợt3–7. Giữ manifest/cung_cap/phương thức/mã lỗi,
+worker Python sở hữu NguonGit/SoModule/catalog/tu_xa. Module thiếu bridge import
+thì giữ biểu thức Python cũ; thiếu/lỗi extension thì lùi Python. Cờ
+WEB2API_RUST_MODULE_AI_SSE mặc định off; new có fallback khi native lỗi (khác ADR003
+của helper lõi). Chỉ exact JSON tree không-float được mã hóa Rust; dạng CPython đặc
+biệt dùng oracle, giữ bytes/errors. Phải công bố overhead, không tự bật sản xuất.
+Lệnh build/test dùng1.91 và4 jobs; không commit/push vì runner tự commit nhánh này.
+Bảng kế hoạch/kiến trúc ở docs/RUST-MODULE-AI.md; bằng chứng AI-1 trong báo cáo riêng.

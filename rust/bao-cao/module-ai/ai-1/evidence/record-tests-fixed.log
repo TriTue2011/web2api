@@ -1,0 +1,19 @@
+........................................................................ [ 28%]
+........................................................................ [ 56%]
+........................................................................ [ 84%]
+........................................                                 [100%]
+=============================== warnings summary ===============================
+test/test_rust_module_ai.py::test_recorded_oracle[obj0]
+  ./test/conftest.py:177: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+256 passed, 8 deselected, 1 warning in 25.78s
+Captured 258 call(s) from the tests:
+  chunk_sse: 27
+  dong_sse: 117
+  ma_hoa_sse: 114
+Recorded 1321 cases (5 threw) in ./rust/module-ai-rs/cases.jsonl
+  chunk_sse: 431
+  dong_sse: 342
+  ma_hoa_sse: 548

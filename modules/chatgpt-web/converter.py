@@ -7,6 +7,11 @@
 
 from __future__ import annotations
 
+try:
+    from app.rust_module_ai import ma_hoa_sse as _rust_sse
+except ImportError:  # Module Git mới vẫn dùng được trên lõi Python cũ.
+    _rust_sse = None
+
 import json
 import time
 import uuid
@@ -72,30 +77,30 @@ def _doi_tuong_chunk(model_id: str, hoan_thanh_id: str, tao_luc: int,
     }
 
 
+def _ma_hoa_sse(doi_tuong: dict) -> bytes:
+    if _rust_sse is not None:
+        return _rust_sse(doi_tuong)
+    return dong_sse(json.dumps(doi_tuong, ensure_ascii=False))
+
+
 def dong_sse(du_lieu: str) -> bytes:
     return f"data: {du_lieu}\n\n".encode("utf-8")
 
 
 def chunk_vai_tro(model_id: str, hoan_thanh_id: str, tao_luc: int) -> bytes:
-    return dong_sse(json.dumps(
-        _doi_tuong_chunk(model_id, hoan_thanh_id, tao_luc, {"role": "assistant"}),
-        ensure_ascii=False))
+    return _ma_hoa_sse(_doi_tuong_chunk(model_id, hoan_thanh_id, tao_luc, {"role": "assistant"}))
 
 
 def chunk_delta(model_id: str, hoan_thanh_id: str, tao_luc: int, text: str) -> bytes:
-    return dong_sse(json.dumps(
-        _doi_tuong_chunk(model_id, hoan_thanh_id, tao_luc, {"content": text}),
-        ensure_ascii=False))
+    return _ma_hoa_sse(_doi_tuong_chunk(model_id, hoan_thanh_id, tao_luc, {"content": text}))
 
 
 def chunk_ket_thuc(model_id: str, hoan_thanh_id: str, tao_luc: int) -> bytes:
-    return dong_sse(json.dumps(
-        _doi_tuong_chunk(model_id, hoan_thanh_id, tao_luc, {}, "stop"),
-        ensure_ascii=False))
+    return _ma_hoa_sse(_doi_tuong_chunk(model_id, hoan_thanh_id, tao_luc, {}, "stop"))
 
 
 def chunk_loi(thong_diep: str) -> bytes:
-    return dong_sse(json.dumps({"error": {"message": thong_diep}}, ensure_ascii=False))
+    return _ma_hoa_sse({"error": {"message": thong_diep}})
 
 
 def dong_done() -> bytes:

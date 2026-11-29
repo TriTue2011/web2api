@@ -5293,3 +5293,26 @@ kết quả nạp cache trong tiến trình. Lỗi gọi native đã nạp ở `
 Dựng bằng `source rust/env.sh; rust/build-extensions.sh` trước khi thử. Đưa cờ về
 `off` ở môi trường tiến trình thử để lùi. Không phải API hot-toggle và không thay
 môi trường dịch vụ đang chạy. Chứng cứ: `rust/bao-cao/dot2/KET-QUA.md`.
+
+### Rust tùy chọn cho module AI: SSE (AI-1)
+
+`WEB2API_RUST_MODULE_AI_SSE` mặc định `off`; chỉ `shadow` và `new` bật thử.
+Áp dụng bước JSON→bytes SSE của chatgpt-web, gemini-web, claude-web, grok-web,
+muse2api; không đổi HTTP/provider parser, messages, tools, finish_reason hay [DONE].
+Không cần sửa manifest; module Git mới thiếu cầu nối trên lõi cũ vẫn dùng Python.
+
+- off/không đặt/giá trị khác: dùng Python, không import native.
+- shadow: đối chiếu Rust nhưng trả bytes/ngoại lệ Python; chỉ log mã cố định
+  `rust_module_ai_lech`, không log dữ liệu khách.
+- new: dùng Rust; thiếu/lỗi nạp extension hoặc lỗi native/kiểu trả sai → Python,
+  log mã cố định. Cache nạp một lần/tiến trình; extension hỏng vẫn thử hậu tố khác.
+  Cây JSON có float, tuple, khóa khác string, lớp con hoặc surrogate/quá64 tầng
+  giữ serializer CPython để bảo toàn bytes/lỗi. Không coi những nhánh đó đã port.
+
+Dựng local: `source rust/env.sh`, `rust-anything gate rust/module-ai-rs --json`,
+sau đó `bash rust/build-module-ai.sh` (4 jobs, ABI3 PyO3). Cần rustfmt/Clippy cùng
+Rust1.91; gate dùng nhúng Python, script cuối dùng chế độ extension không libpython
+cụ thể. Không commit binary. Xem `docs/RUST-MODULE-AI.md` và
+`rust/bao-cao/module-ai/KET-QUA.md` về kiểm chứng/overhead trước khi bật.
+Lùi bằng cờ off trong môi trường tiến trình ở lần vận hành được phép; sửa shell
+không đổi dịch vụ đang chạy. Lượt này không restart hoặc bật trên dịch vụ thật.

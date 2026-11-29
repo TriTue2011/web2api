@@ -1,7 +1,7 @@
 # Bản đồ công việc chuyển lõi
 
-Phạm vi: `app/`, không chuyển `modules/`. Kế hoạch và kiến trúc: `../docs/RUST-LO-TRINH.md`.
-Quyết định: `DECISIONS.md` (ADR-001..006), thuật ngữ: `GLOSSARY.md`.
+Phạm vi lõi: `app/`; nhánh module AI có checkpoint riêng ở cuối bản đồ. Kế hoạch và kiến trúc: `../docs/RUST-LO-TRINH.md`.
+Quyết định: `DECISIONS.md` (ADR-001..007), thuật ngữ: `GLOSSARY.md`.
 Đợt 3 done (Codex 2026-11-29): chuẩn hoá chat/SSE, gate 12/12;
 Đợt 2 nhận phần thuần loi_openai; ba đơn vị đã gate, chưa có route HTTP Rust.
 
@@ -99,3 +99,14 @@ medium hiệu năng, không gọi bản này nhanh hơn Python qua HTTP.
 
 Checkpoint sau: đợt 4 chọn model/capability từ snapshot; đợi agy và Claude soát.
 Primitive/ngoại lệ độc lập CPython, IPC và catalog sống vẫn ngoài phạm vi đợt 3.
+
+Câu hỏi mở cho checkpoint sau: primitive/ngoại lệ độc lập CPython; thứ tự tách sanitizer/chuẩn hoá chat; protocol IPC và snapshot catalog. Không triển khai chúng trong lần này.
+
+## Nhánh module AI (29/11/2026)
+
+AI-1 done (29/11/2026): SSE JSON/framing/chunk dùng chung5 module web, gate12/12,
+diff1.321/1.321, shadow0 lệch; kế hoạch
+`../docs/RUST-MODULE-AI.md`, báo cáo `bao-cao/module-ai/KET-QUA.md`.
+Không nhận các đơn vị lõi đợt3–7. Chỉ thêm cầu nối module tối thiểu trong app.
+
+AI-2 Responses/tools của openaicodex open; AI-3..AI-7 open theo bảng, chưa port.

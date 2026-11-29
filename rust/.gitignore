@@ -17,3 +17,6 @@
 
 !/bao-cao/dot3/KET-QUA.md
 !/bao-cao/dot3/evidence/*.log
+# Báo cáo AI và log kiểm chứng portable; raw/caches vẫn ignored.
+!/bao-cao/module-ai/KET-QUA.md
+!/bao-cao/module-ai/ai-1/evidence/*.log

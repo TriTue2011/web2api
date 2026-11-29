@@ -1,0 +1,38 @@
+outdated  cargo                   cargo 1.91.1 (ea2d97820 2025-10-10) (built from a source tarball); rust-anything needs 1.97+
+                                  fix: rustup update stable
+ok        node                    v22.23.1; works, but `profile` through `npx` or `npm run` may need Node 24
+ok        python3                 Python 3.13.15
+ok        cc                      cc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0
+missing   go                      `go` not found or did not run (optional)
+                                  fix: install Go 1.22+ from https://go.dev/dl
+missing   ruby                    `ruby` not found or did not run (optional)
+                                  fix: sudo apt install ruby-full
+ok        java                    openjdk version "17.0.20.1" 2026-08-18
+ok        javac                   javac 17.0.20.1
+missing   kotlinc                 `kotlinc` not found or did not run (optional)
+                                  fix: sdk install kotlin
+missing   php                     `php` not found or did not run (optional)
+                                  fix: sudo apt install php-cli
+missing   dotnet                  `dotnet` not found or did not run (optional)
+                                  fix: install the .NET SDK from https://dotnet.microsoft.com/download
+missing   pwsh                    `pwsh` not found or did not run (optional)
+                                  fix: install PowerShell 7.4+ from https://aka.ms/install-powershell
+missing   wasm-bindgen            `wasm-bindgen` not found or did not run (optional)
+                                  fix: cargo install wasm-bindgen-cli --version <the crate's wasm-bindgen version> --locked
+missing   wasm32-unknown-unknown  `rustup` not found or did not run (optional)
+                                  fix: rustup target add wasm32-unknown-unknown
+missing   Android NDK             Android NDK not found: set ANDROID_NDK_HOME, pass `--ndk <path>`, or install one with `sdkmanager "ndk;28.0.13004108"` (optional)
+                                  fix: sdkmanager "ndk;28.0.13004108"  (or set ANDROID_NDK_HOME to an installed NDK)
+missing   Android Rust targets    `rustup` not found or did not run (optional)
+                                  fix: install Rust with rustup (https://rustup.rs) to add Android targets
+ok        Android adb             Android Debug Bridge version 1.0.41
+ok        mcp server              `<node-modules>/rust-anything/binaries/linux-x64/rust-anything mcp` answered with 22 tools
+missing   Claude Code mcp         no `rust-anything` server in <claude-config>.json
+                                  fix: <node-modules>/rust-anything/binaries/linux-x64/rust-anything setup --agent claude
+ok        Claude Code skill       <claude-config>/skills/rust-anything/SKILL.md matches this version
+missing   Codex mcp               no `rust-anything` server in <codex-config>/config.toml
+                                  fix: <node-modules>/rust-anything/binaries/linux-x64/rust-anything setup --agent codex
+missing   Codex skill             <codex-config>/skills/rust-anything/SKILL.md not installed
+                                  fix: <node-modules>/rust-anything/binaries/linux-x64/rust-anything setup --agent codex
+
+Something required is missing: cargo, the MCP server, or the setup of an agent found here. Run the fix commands above.

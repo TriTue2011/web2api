@@ -1,0 +1,13 @@
+Created rust/module-ai-rs (Pyo3) for dong_sse, ma_hoa_sse, chunk_sse
+  Cargo.toml
+  src/lib.rs
+  src/port.rs
+  python/module_ai_thuan_rs/__init__.py
+  .gitignore
+  README.md
+  rust-anything.json
+  build.rs
+  src/js.rs
+  src/pyconv.rs
+  src/pynum.rs
+- Port each function in src/port.rs, then: rust-anything record rust/module-ai-rs && rust-anything build rust/module-ai-rs && rust-anything diff rust/module-ai-rs

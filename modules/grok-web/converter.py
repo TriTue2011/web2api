@@ -8,6 +8,11 @@
 
 from __future__ import annotations
 
+try:
+    from app.rust_module_ai import ma_hoa_sse as _rust_sse
+except ImportError:
+    _rust_sse = None
+
 import json
 import time
 import uuid
@@ -76,6 +81,8 @@ def hop_van_ban(messages: list[dict]) -> str:
 
 
 def _khuc_sse(doi_tuong: dict) -> bytes:
+    if _rust_sse is not None:
+        return _rust_sse(doi_tuong)
     return f"data: {json.dumps(doi_tuong, ensure_ascii=False)}\n\n".encode("utf-8")
 
 

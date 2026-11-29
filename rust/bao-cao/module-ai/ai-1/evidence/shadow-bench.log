@@ -1,0 +1,2 @@
+{"adapter_cases": 1321, "adapter_errors": 5, "adapter_mismatches": 0, "generated_shadow_success_cases": 1316, "generated_shadow_mismatches": 0}
+{"short": {"median_ns": {"legacy": 8523, "off": 10483, "new": 10355}, "rounds": 5, "calls_per_round": 10000, "new_speedup_vs_legacy": 0.823, "off_speedup_vs_legacy": 0.813}, "long": {"median_ns": {"legacy": 77921, "off": 77891, "new": 50881}, "rounds": 5, "calls_per_round": 1000, "new_speedup_vs_legacy": 1.531, "off_speedup_vs_legacy": 1.0}}

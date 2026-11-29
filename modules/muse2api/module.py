@@ -41,6 +41,11 @@ người dùng.
 
 from __future__ import annotations
 
+try:
+    from app.rust_module_ai import ma_hoa_sse as _rust_sse
+except ImportError:
+    _rust_sse = None
+
 import asyncio
 import hashlib
 import json
@@ -158,6 +163,8 @@ def _che(cookie: str) -> str:
 
 
 def _sse(obj: dict) -> bytes:
+    if _rust_sse is not None:
+        return _rust_sse(obj)
     return ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode()
 
 

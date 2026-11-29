@@ -1,0 +1,19 @@
+Collecting pytest==9.1.1
+  Downloading pytest-9.1.1-py3-none-any.whl.metadata (7.6 kB)
+Collecting pytest-timeout==2.4.0
+  Downloading pytest_timeout-2.4.0-py3-none-any.whl.metadata (20 kB)
+Collecting noiseprotocol==0.3.1
+  Downloading noiseprotocol-0.3.1-py3-none-any.whl.metadata (1.0 kB)
+Requirement already satisfied: iniconfig>=1.0.1 in <python-runtime>/lib/python3.13/site-packages (from pytest==9.1.1) (2.3.1)
+Requirement already satisfied: packaging>=22 in <python-runtime>/lib/python3.13/site-packages (from pytest==9.1.1) (26.3)
+Requirement already satisfied: pluggy<2,>=1.5 in <python-runtime>/lib/python3.13/site-packages (from pytest==9.1.1) (1.7.0)
+Requirement already satisfied: pygments>=2.7.2 in <python-runtime>/lib/python3.13/site-packages (from pytest==9.1.1) (2.21.0)
+Requirement already satisfied: cryptography>=2.8 in <python-runtime>/lib/python3.13/site-packages (from noiseprotocol==0.3.1) (50.0.2)
+Requirement already satisfied: cffi>=2.0.0 in /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/50396/fs/app/.venv/lib/python3.13/site-packages (from cryptography>=2.8->noiseprotocol==0.3.1) (2.0.0)
+Requirement already satisfied: pycparser in <python-runtime>/lib/python3.13/site-packages (from cffi>=2.0.0->cryptography>=2.8->noiseprotocol==0.3.1) (3.11)
+Downloading pytest-9.1.1-py3-none-any.whl (386 kB)
+Downloading pytest_timeout-2.4.0-py3-none-any.whl (14 kB)
+Downloading noiseprotocol-0.3.1-py3-none-any.whl (20 kB)
+Installing collected packages: pytest, pytest-timeout, noiseprotocol
+
+Successfully installed noiseprotocol-0.3.1 pytest-9.1.1 pytest-timeout-2.4.0

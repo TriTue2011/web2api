@@ -1,0 +1,4 @@
+   Compiling serde_core v1.0.229
+   Compiling serde_json v1.0.154
+   Compiling module-ai-thuan-rs v0.1.0 (./rust/module-ai-rs)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.62s

@@ -1,0 +1,21 @@
+
+==================================== ERRORS ====================================
+________________ ERROR collecting test/test_web2api_muse2api.py ________________
+ImportError while importing test module './test/test_web2api_muse2api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+../../../py313/lib/python3.13/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../test/test_web2api_muse2api.py:19: in <module>
+    from modules.muse2api import module as mm, chat as cc, protocol as pp
+E   ModuleNotFoundError: No module named 'modules.muse2api'
+=========================== short test summary info ============================
+ERROR ../test/test_web2api_muse2api.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+8 deselected, 1 error in 3.76s
+Captured 0 call(s) from the tests (the test command failed; calls made before that are kept):
+Recorded 1063 cases (1 threw) in ./rust/module-ai-rs/cases.jsonl
+  chunk_sse: 404
+  dong_sse: 225
+  ma_hoa_sse: 434

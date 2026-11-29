@@ -6,6 +6,11 @@ sự kiện SSE) nằm ở đây; module.py chỉ lo tài khoản và phân lo�
 
 from __future__ import annotations
 
+try:
+    from app.rust_module_ai import chunk_sse as _rust_chunk_sse
+except ImportError:
+    _rust_chunk_sse = None
+
 import json
 import time
 import uuid
@@ -175,6 +180,8 @@ def phan_hoi_khong_stream(model: str, van_ban: str, mo_hinh_that: str | None = N
 def chunk_sse(model: str, ma_hoi: str, luc: int, delta: dict,
               ket_thuc: str | None = None) -> bytes:
     """Một chunk SSE chuẩn OpenAI (bytes, đã có «data: » và \\n\\n)."""
+    if _rust_chunk_sse is not None:
+        return _rust_chunk_sse(model, ma_hoi, luc, delta, ket_thuc)
     return ("data: " + json.dumps({
         "id": ma_hoi, "object": "chat.completion.chunk", "created": luc, "model": model,
         "choices": [{"index": 0, "delta": delta, "finish_reason": ket_thuc}],

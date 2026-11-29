@@ -1,0 +1,190 @@
+"""SSE module AI: bytes thật, native thật, fallback và module Git; dữ liệu giả."""
+import importlib.util
+import json
+import logging
+import os
+import sys
+import types
+from pathlib import Path
+
+import pytest
+from app import module_ai_thuan as old, rust_module_ai as bridge
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def native():
+    native = bridge._nap_rust()
+    if native is None:
+        if os.environ.get('WEB2API_TEST_RUST_MODULE_AI_REQUIRED') == '1':
+            pytest.fail('required native not built')
+        pytest.skip('build rust/module-ai-rs to test native')
+    return native
+
+
+def outcome(fn, *args):
+    try:
+        return ('ok', type(value := fn(*args)), value)
+    except Exception as e:
+        return ('error', type(e), e.args)
+
+
+@pytest.mark.parametrize('obj', [
+    {}, [], None, True, False, 0, -10, 10**100, 1.0, -0.0,
+    float('nan'), float('inf'), -float('inf'),
+    {'z': 'Xin chào 👋\n\x00\u2028', 'a': [{'content': 'é e\u0301'}]},
+    {'tool_calls': [{'function': {'name': 'fake', 'arguments': '{"n":1}'}}]},
+    {'s': '\ud800'}, {'x': (1, 2)}, {1: 'number', None: 'none'}, {'x': {1, 2}},
+])
+def test_recorded_oracle(native, obj):
+    assert outcome(native.ma_hoa_sse, obj) == outcome(old.ma_hoa_sse, obj)
+    assert outcome(native.chunk_sse, 'fake/model', 'fake-id', 1, obj, None) == outcome(
+        old.chunk_sse, 'fake/model', 'fake-id', 1, obj, None)
+
+
+@pytest.mark.parametrize('value', ['', 'Xin chào\n👋', None, 123, False, [], '\ud800'])
+def test_framing(native, value):
+    assert outcome(native.dong_sse, value) == outcome(old.dong_sse, value)
+
+
+def test_cycle_and_depth(native):
+    cycle = {}; cycle['self'] = cycle
+    assert outcome(native.ma_hoa_sse, cycle) == outcome(old.ma_hoa_sse, cycle)
+    nested = []
+    for _ in range(100): nested = [nested]
+    assert native.ma_hoa_sse(nested) == old.ma_hoa_sse(nested)
+
+
+def test_subclasses_and_format(native):
+    class Number(int):
+        def __str__(self): return 'wrong'
+    class Text(str):
+        def __format__(self, fmt): return 'formatted'
+    for obj in [Number(17), {'x': Number(17)}, Text('string')]:
+        assert native.ma_hoa_sse(obj) == old.ma_hoa_sse(obj)
+    assert native.dong_sse(Text('string')) == old.dong_sse(Text('string'))
+
+
+@pytest.mark.parametrize('mode', ['', 'off', '1', 'NEW', 'unknown'])
+def test_off_never_loads(monkeypatch, mode):
+    monkeypatch.setenv(bridge.CO, mode)
+    monkeypatch.setattr(bridge, '_nap_rust', lambda: pytest.fail('must stay Python'))
+    assert bridge.chunk_sse('fake', 'fake-id', 1, {'content': 'x'}) == old.chunk_sse(
+        'fake', 'fake-id', 1, {'content': 'x'})
+
+
+@pytest.mark.parametrize('mode', ['new', 'shadow'])
+def test_missing_native(monkeypatch, mode):
+    monkeypatch.setenv(bridge.CO, mode)
+    monkeypatch.setattr(bridge, '_nap_rust', lambda: None)
+    assert bridge.ma_hoa_sse({'content': 'fake'}) == old.ma_hoa_sse({'content': 'fake'})
+
+
+@pytest.mark.parametrize('mode', ['new', 'shadow'])
+@pytest.mark.parametrize('failure', ['raise', 'wrong', 'panic'])
+def test_native_failure_keeps_python(monkeypatch, caplog, mode, failure):
+    class Panic(BaseException): pass
+    def failing(*args):
+        if failure == 'raise': raise RuntimeError('fake-sensitive-data')
+        if failure == 'panic': raise Panic('fake-sensitive-data')
+        return 'wrong' if mode == 'new' else b'wrong'
+    monkeypatch.setenv(bridge.CO, mode)
+    monkeypatch.setattr(bridge, '_nap_rust', lambda: types.SimpleNamespace(ma_hoa_sse=failing))
+    with caplog.at_level(logging.WARNING, logger=bridge.log.name):
+        assert bridge.ma_hoa_sse({'x': 'fake-sensitive-data'}) == old.ma_hoa_sse({'x': 'fake-sensitive-data'})
+    assert 'fake-sensitive-data' not in caplog.text
+    assert 'rust_module_ai_' in caplog.text
+
+
+def test_shadow_original_exception(monkeypatch, native, caplog):
+    monkeypatch.setenv(bridge.CO, 'shadow')
+    assert outcome(bridge.ma_hoa_sse, {'x': {1}}) == outcome(old.ma_hoa_sse, {'x': {1}})
+    assert 'rust_module_ai_lech' not in caplog.text
+
+
+def test_new_native_without_python_json(monkeypatch, native):
+    expected = b'data: {"z": "Xin ch\xc3\xa0o", "a": [null, true, 1]}\n\n'
+    monkeypatch.setenv(bridge.CO, 'new')
+    monkeypatch.setattr(old.json, 'dumps', lambda *a, **kw: pytest.fail('native must encode'))
+    assert bridge.ma_hoa_sse({'z': 'Xin chào', 'a': [None, True, 1]}) == expected
+    assert bridge.chunk_sse('fake', 'fake-id', 1, {'content':'x'}).startswith(b'data: {"id": ')
+
+
+def load_converter(module):
+    folder = ROOT / 'modules' / module
+    name = '_rust_ai_test_' + module.replace('-', '_')
+    pkg = types.ModuleType(name); pkg.__path__ = [str(folder)]
+    sys.modules[name] = pkg
+    spec = importlib.util.spec_from_file_location(name + '.converter', folder / 'converter.py')
+    result = importlib.util.module_from_spec(spec); spec.loader.exec_module(result)
+    return result
+
+
+@pytest.mark.parametrize('module', ['chatgpt-web','gemini-web','claude-web','grok-web','muse2api'])
+def test_each_module_uses_native(monkeypatch, native, module):
+    if module == 'muse2api':
+        from modules.muse2api import module as conv
+        call = lambda: conv._sse({'content': 'Xin chào'})
+    else:
+        conv = load_converter(module)
+        if module == 'claude-web': call = lambda: conv.chunk_sse('fake','fake-id',1,{'content':'Xin chào'})
+        elif module == 'grok-web': call = lambda: conv._khuc_sse({'content':'Xin chào'})
+        else: call = lambda: conv.chunk_delta('fake','fake-id',1,'Xin chào')
+    monkeypatch.setenv(bridge.CO, 'off'); expected = call()
+    monkeypatch.setenv(bridge.CO, 'new')
+    monkeypatch.setattr(old.json,'dumps',lambda *a,**k: pytest.fail('must reach Rust'))
+    assert call() == expected
+
+
+@pytest.mark.parametrize('module', ['chatgpt-web','gemini-web','claude-web','grok-web'])
+def test_git_module_on_old_core(monkeypatch, module):
+    import builtins
+    original = builtins.__import__
+    def no_bridge(name, *a, **k):
+        if name == 'app.rust_module_ai': raise ImportError('old core')
+        return original(name, *a, **k)
+    monkeypatch.setattr(builtins, '__import__', no_bridge)
+    conv = load_converter(module)
+    if module == 'claude-web': value = conv.chunk_sse('fake','fake-id',1,{'content':'x'})
+    elif module == 'grok-web': value = conv._khuc_sse({'content':'x'})
+    else: value = conv.chunk_delta('fake','fake-id',1,'x')
+    assert value.startswith(b'data: ') and value.endswith(b'\n\n')
+
+
+@pytest.mark.parametrize('error', [SystemError, RuntimeError, type('NativePanic', (BaseException,), {})])
+def test_loader_continues_after_bad_candidate(monkeypatch, error):
+    bridge._nap_rust.cache_clear()
+    calls=[]
+    monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.bad', '.good'])
+    monkeypatch.setattr(bridge.Path, 'is_file', lambda _: True)
+    class Loader:
+        def exec_module(self, module): pass
+    def spec(name, path):
+        calls.append(path.suffix)
+        if path.suffix == '.bad': raise error('fake-sensitive')
+        return types.SimpleNamespace(loader=Loader())
+    monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location', spec)
+    fake = types.SimpleNamespace(**{n: lambda *a: b'x' for n in ['ma_hoa_sse','chunk_sse','dong_sse']})
+    monkeypatch.setattr(bridge.importlib.util, 'module_from_spec', lambda _: fake)
+    try: assert bridge._nap_rust() is fake
+    finally: bridge._nap_rust.cache_clear()
+    assert calls == ['.bad','.good']
+
+
+def test_generated_reporter_does_not_log_payload(capsys, monkeypatch):
+    monkeypatch.setenv('RUST_ANYTHING_MODE', 'old')
+    path = ROOT/'rust/module-ai-rs/shadow/module_ai_thuan_shadow.py'
+    spec = importlib.util.spec_from_file_location('_ai_generated_reporter', path)
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    module._default_report({'fn':'fake','args':['fake-sensitive'],'expected':'fake-sensitive'})
+    assert capsys.readouterr().err == 'rust_module_ai_shadow_lech\n'
+
+
+def test_unicode_scalar_encoding(native):
+    # Check every Unicode scalar; surrogates intentionally retain Python's error path.
+    for start in range(0, 0x110000, 2048):
+        text = ''.join(chr(n) for n in range(start, min(start+2048, 0x110000))
+                       if not 0xD800 <= n <= 0xDFFF)
+        obj = {'z': text, 'control': '\x00\b\t\n\f\r\x1f'}
+        assert native.ma_hoa_sse(obj) == old.ma_hoa_sse(obj), hex(start)

@@ -1,3 +1,35 @@
+# Bàn giao nhánh module AI — AI-1 (29/11/2026)
+
+Đã gate12/12 và diff1.321/1.321 (5 ca lỗi). Crate `module-ai-rs` có3 export:
+`dong_sse`, `ma_hoa_sse`, `chunk_sse`; JSON/framing/chunk dùng chung ChatGPT,
+Gemini, Claude, Grok và Muse. Không phải parser SSE/NDJSON/protobuf provider.
+Kế hoạch12 module: `../docs/RUST-MODULE-AI.md`, ADR-007 trong DECISIONS.
+
+Chỉ thêm2 tệp app mới tối thiểu: baseline `module_ai_thuan.py` và adapter
+`rust_module_ai.py`; không sửa tệp app lõi hiện hữu, dễ gộp với nhánh đợt3–7.
+Manifest/bộ nạp Git/SHA blob/NguonGit/SoModule/tu_xa không đổi.5 module thử import
+cầu nối; lõi cũ thiếu cầu nối vẫn chạy Python. Cờ `WEB2API_RUST_MODULE_AI_SSE`
+mặc định off, chỉ shadow/new; native lỗi/thiếu thì lùi Python, log mã cố định.
+
+`source rust/env.sh`, Rust1.91.1 (có rustfmt/Clippy), cargo build/test -j4, không
+build song song. Gate dùng nhúng Python; `bash rust/build-module-ai.sh` dựng
+extension cuối không libpython cụ thể; diff-extension1.321/1.321 và readelf đã kiểm.
+Native giữ CPython/GIL; float/NaN, tuple/subclass/khóa khác string/surrogate và
+quá64 tầng dùng Python oracle. Không refresh binding tùy chỉnh. CLI shadow sinh
+lại phải giữ path theo __file__ và reporter cố định; chỉ dùng drop-in trong kiểm
+cách ly. Adapter ứng dụng kiểm cả nhánh lỗi.
+
+Kiểm16 tệp module/lõi:442 passed ở từng off/shadow/new, exit0; kiểm cuối57 passed
+mỗi mode trên extension cuối, gồm toàn Unicode scalar, loader/panic/fallback,
+module Git trên lõi cũ và spy cấm json.dumps xác nhận cả5 module đi Rust thật.
+Corpus không có đường máy. Báo cáo chi tiết `bao-cao/module-ai/KET-QUA.md` và evidence.
+Có overhead helper nhỏ; xem benchmark caller trước bật new. Không bật/restart dịch
+vụ thật, không commit/push; runner chủ máy tự commit đúng nhánh sau lượt này.
+AI-2..AI-7 chưa chuyển; bước tiếp openaicodex Responses/tools record riêng, không
+nhận phần tuyen/chuyen_tiep của nhánh lõi. Không cutover sản xuất.
+
+---
+
 # Bàn giao đợt 3 — chuẩn hoá chat/SSE
 
 Đọc `MAP.md`, `DECISIONS.md` (ADR-006), `../docs/RUST-LO-TRINH.md`,
