@@ -105,7 +105,7 @@ def _check(name, args, expected, run):
     stats["calls"] += 1
     try:
         actual = {"ok": enc(run())}
-    except (KeyboardInterrupt, SystemExit):
+    except (KeyboardInterrupt, SystemExit, GeneratorExit):
         raise
     except BaseException as e:  # noqa: BLE001
         actual = {"error": error_text(e)}
