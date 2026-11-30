@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from app import chuan_hoa_chat as legacy
-from app.rust_kieu_chat import _cung_loi, _cung_gia_tri
+from app.rust_kieu_chat import _cung_loi, _cung_gia_tri, _so_cu
 
 log = logging.getLogger('web2api.rust_chuan_hoa_chat')
 _CONTROL = (KeyboardInterrupt, SystemExit, GeneratorExit)
@@ -20,6 +20,9 @@ def _nap_rust():
         try:
             path = folder / ('_native' + suffix)
             if not path.is_file():
+                continue
+            if _so_cu(path, 'chuan-hoa-chat-rs'):
+                log.warning('rust_chuan_hoa_chat_so_cu')
                 continue
             spec = importlib.util.spec_from_file_location('_web2api_chuan_hoa_chat._native', path)
             if spec is None or spec.loader is None:

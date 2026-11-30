@@ -101,3 +101,22 @@ def test_record_snapshot_observes_stream_state():
         state=result['state']
         assert state==[3]
     assert b'"finish_reason": "tool_calls"' in result['body']
+
+
+@pytest.mark.parametrize('cu', [True, False])
+def test_loader_skips_stale_so(monkeypatch, cu):
+    # L-stale: .so cu hon nguon Rust thi loader bo qua, lui ve Python.
+    from types import SimpleNamespace
+    bridge._nap_rust.cache_clear()
+    monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.so'])
+    monkeypatch.setattr(bridge.Path, 'is_file', lambda _: True)
+    monkeypatch.setattr(bridge, '_so_cu', lambda path, crate, now=None: cu)
+    fake = SimpleNamespace(**{n: lambda *a: b'x' for n in
+                              ('chuan_hoa_chat_thuong', 'chuan_hoa_khuc_stream', 'chuan_hoa_sse')})
+    monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location',
+                        lambda name, path: SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None)))
+    monkeypatch.setattr(bridge.importlib.util, 'module_from_spec', lambda _: fake)
+    try:
+        assert bridge._nap_rust() is (None if cu else fake)
+    finally:
+        bridge._nap_rust.cache_clear()

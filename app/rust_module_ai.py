@@ -13,7 +13,7 @@ from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 from app import module_ai_thuan as _python
-from app.rust_kieu_chat import _cung_loi
+from app.rust_kieu_chat import _cung_loi, _nguon_moi_nhat as _nguon_moi_nhat_crate, _so_cu as _so_cu_crate
 
 log = logging.getLogger("web2api.rust_module_ai")
 CO = "WEB2API_RUST_MODULE_AI_SSE"
@@ -21,23 +21,12 @@ CO = "WEB2API_RUST_MODULE_AI_SSE"
 
 def _nguon_moi_nhat():
     """mtime moi nhat cua cac file nguon Rust; None neu khong doc duoc."""
-    goc = Path(__file__).resolve().parents[1] / 'rust/module-ai-rs'
-    try:
-        return max(p.stat().st_mtime for p in
-                   [goc / 'Cargo.toml', goc / 'build.rs', *goc.glob('src/**/*.rs')])
-    except OSError:
-        return None
+    return _nguon_moi_nhat_crate('module-ai-rs')
 
 
-def _so_cu(path):
-    """True neu file .so cu hon bat ky file nguon Rust nao (kheo leo theo mtime)."""
-    nguon_moi = _nguon_moi_nhat()
-    if nguon_moi is None:
-        return False
-    try:
-        return path.stat().st_mtime < nguon_moi
-    except OSError:
-        return False
+def _so_cu(path, now=None):
+    """True neu file .so cu hon bat ky file nguon Rust nao, hoac mtime khong dang tin."""
+    return _so_cu_crate(path, 'module-ai-rs', now=now)
 
 
 @lru_cache(maxsize=1)

@@ -8,11 +8,49 @@ from __future__ import annotations
 import importlib.util
 import logging
 import math
+import time
 from functools import lru_cache
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 log = logging.getLogger("web2api.rust_kieu_chat")
+
+# Dung sai cho dong ho lech / do phan giai timestamp: .so hoac nguon co mtime
+# trong tuong lai vuot qua muc nay thi bang chung mtime khong dang tin.
+_DUNG_SAI_TUONG_LAI = 5.0
+
+
+def _nguon_moi_nhat(crate):
+    """mtime moi nhat cua cac file nguon Rust trong crate; None neu khong doc duoc."""
+    goc = Path(__file__).resolve().parents[1] / 'rust' / crate
+    try:
+        return max(p.stat().st_mtime for p in
+                   [goc / 'Cargo.toml', goc / 'build.rs', *goc.glob('src/**/*.rs')])
+    except OSError:
+        return None
+
+
+def _so_cu(path, crate, now=None):
+    """True neu .so cu hon bat ky file nguon Rust nao, hoac mtime khong dang tin.
+
+    Khong dang tin: nguon moi nhat hoac chinh .so co mtime trong tuong lai vuot
+    qua dung sai (dong ho lech, touch -d tuong lai) — khi do khong the chung
+    minh .so moi, an toan nhat la bo qua no va lui ve Python.
+    """
+    if now is None:
+        now = time.time()
+    nguon_moi = _nguon_moi_nhat(crate)
+    if nguon_moi is None:
+        return False
+    if nguon_moi > now + _DUNG_SAI_TUONG_LAI:
+        return True
+    try:
+        mtime_so = path.stat().st_mtime
+    except OSError:
+        return False
+    if mtime_so > now + _DUNG_SAI_TUONG_LAI:
+        return True
+    return mtime_so < nguon_moi
 
 
 @lru_cache(maxsize=1)
@@ -22,6 +60,9 @@ def _nap_rust():
         tep = thu_muc / ("_native" + hau_to)
         try:
             if not tep.is_file():
+                continue
+            if _so_cu(tep, 'kieu-chat-rs'):
+                log.warning("rust_kieu_chat_so_cu")
                 continue
             spec = importlib.util.spec_from_file_location("_web2api_kieu_chat._native", tep)
             if spec is None or spec.loader is None:

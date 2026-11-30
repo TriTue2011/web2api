@@ -155,3 +155,23 @@ def test_shadow_reporter_does_not_log_inputs(monkeypatch, capsys):
     spec.loader.exec_module(module)
     module._default_report({'fn':'KHONG_LOG', 'args':['KHONG_LOG']})
     assert capsys.readouterr().err == '[rust-anything] loi_openai mismatch\n'
+
+
+@pytest.mark.parametrize('cu', [True, False])
+def test_loader_skips_stale_so(monkeypatch, cu):
+    # L-stale: .so cu hon nguon Rust thi loader bo qua, lui ve Python.
+    from types import SimpleNamespace
+    from app import rust_loi_openai as bridge
+    bridge._nap_rust.cache_clear()
+    monkeypatch.setattr(bridge, 'EXTENSION_SUFFIXES', ['.so'])
+    monkeypatch.setattr(bridge.Path, 'is_file', lambda _: True)
+    monkeypatch.setattr(bridge, '_so_cu', lambda path, crate, now=None: cu)
+    good = SimpleNamespace(UNICODE_VERSION=bridge.unicodedata.unidata_version, **{
+        k: lambda *a: None for k in ('lam_sach_thong_diep', 'nhac_lai', 'loai_theo_ma', 'than_loi')})
+    monkeypatch.setattr(bridge.importlib.util, 'spec_from_file_location',
+                        lambda name, path: SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None), path=path))
+    monkeypatch.setattr(bridge.importlib.util, 'module_from_spec', lambda spec: good)
+    try:
+        assert bridge._nap_rust() is (None if cu else good)
+    finally:
+        bridge._nap_rust.cache_clear()

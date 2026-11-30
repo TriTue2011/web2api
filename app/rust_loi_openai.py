@@ -8,7 +8,7 @@ from functools import lru_cache
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
-from app.rust_kieu_chat import _cung_loi, _cung_gia_tri
+from app.rust_kieu_chat import _cung_loi, _cung_gia_tri, _so_cu
 
 log = logging.getLogger('web2api.rust_loi_openai')
 
@@ -20,6 +20,9 @@ def _nap_rust():
         path = folder / ('_native' + suffix)
         try:
             if not path.is_file():
+                continue
+            if _so_cu(path, 'loi-openai-rs'):
+                log.warning('rust_loi_openai_so_cu')
                 continue
             spec = importlib.util.spec_from_file_location('_web2api_loi_openai._native', path)
             if spec is None or spec.loader is None:

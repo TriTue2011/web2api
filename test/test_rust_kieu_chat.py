@@ -189,3 +189,47 @@ def test_shadow_eq_truthiness_error_keeps_python(monkeypatch):
 ])
 def test_cung_gia_tri_phan_biet_kieu_phan_tu_va_dau_0(a, b, expected):
     assert rust_kieu_chat._cung_gia_tri(a, b) is expected
+
+
+def test_so_cu_tuong_lai(tmp_path):
+    # B7 (ham dung chung cho ca 4 loader): mtime trong tuong lai thi khong dang tin.
+    import os
+    import time
+    tuong_lai = tmp_path / '_native.so'
+    tuong_lai.write_bytes(b'x')
+    os.utime(tuong_lai, (time.time() + 3600, time.time() + 3600))
+    assert rust_kieu_chat._so_cu(tuong_lai, 'kieu-chat-rs') is True
+    cu = tmp_path / '_native_cu.so'
+    cu.write_bytes(b'x')
+    os.utime(cu, (1000.0, 1000.0))
+    assert rust_kieu_chat._so_cu(cu, 'kieu-chat-rs') is True
+    moi = tmp_path / '_native_moi.so'
+    moi.write_bytes(b'x')
+    assert rust_kieu_chat._so_cu(moi, 'kieu-chat-rs') is False
+
+
+def test_so_cu_nguon_tuong_lai(monkeypatch, tmp_path):
+    # B7: nguon co mtime trong tuong lai thi khong the chung minh .so moi.
+    import time
+    monkeypatch.setattr(rust_kieu_chat, '_nguon_moi_nhat', lambda crate: time.time() + 3600)
+    moi = tmp_path / '_native.so'
+    moi.write_bytes(b'x')
+    assert rust_kieu_chat._so_cu(moi, 'kieu-chat-rs') is True
+
+
+@pytest.mark.parametrize('cu', [True, False])
+def test_loader_skips_stale_so(monkeypatch, cu):
+    # L-stale: .so cu hon nguon Rust thi loader bo qua, lui ve Python.
+    from types import SimpleNamespace
+    rust_kieu_chat._nap_rust.cache_clear()
+    monkeypatch.setattr(rust_kieu_chat, 'EXTENSION_SUFFIXES', ['.so'])
+    monkeypatch.setattr(rust_kieu_chat.Path, 'is_file', lambda _: True)
+    monkeypatch.setattr(rust_kieu_chat, '_so_cu', lambda path, crate, now=None: cu)
+    good = SimpleNamespace(so_nguyen_chat=lambda *a, **kw: 7)
+    monkeypatch.setattr(rust_kieu_chat.importlib.util, 'spec_from_file_location',
+                        lambda name, path: SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None)))
+    monkeypatch.setattr(rust_kieu_chat.importlib.util, 'module_from_spec', lambda _: good)
+    try:
+        assert rust_kieu_chat._nap_rust() is (None if cu else good.so_nguyen_chat)
+    finally:
+        rust_kieu_chat._nap_rust.cache_clear()

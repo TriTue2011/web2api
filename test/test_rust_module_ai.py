@@ -275,3 +275,18 @@ def test_unicode_scalar_encoding(native):
                        if not 0xD800 <= n <= 0xDFFF)
         obj = {'z': text, 'control': '\x00\b\t\n\f\r\x1f'}
         assert native.ma_hoa_sse(obj) == old.ma_hoa_sse(obj), hex(start)
+
+
+def test_so_cu_tuong_lai_bi_bo_qua(tmp_path):
+    # B7: .so co mtime trong tuong lai (dong ho lech / touch -d tuong lai)
+    # thi bang chung mtime khong dang tin -> coi nhu cu, bo qua.
+    import time
+    tuong_lai = tmp_path / '_native.so'
+    tuong_lai.write_bytes(b'x')
+    os.utime(tuong_lai, (time.time() + 3600, time.time() + 3600))
+    assert bridge._so_cu(tuong_lai) is True
+    # Trong dung sai 5 giay thi van chap nhan (lech nho / do phan giai).
+    gan = tmp_path / '_native2.so'
+    gan.write_bytes(b'x')
+    os.utime(gan, (time.time() + 2, time.time() + 2))
+    assert bridge._so_cu(gan) is False
