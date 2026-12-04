@@ -36,20 +36,27 @@ def _so_cu(path, crate, now=None):
     Khong dang tin: nguon moi nhat hoac chinh .so co mtime trong tuong lai vuot
     qua dung sai (dong ho lech, touch -d tuong lai) — khi do khong the chung
     minh .so moi, an toan nhat la bo qua no va lui ve Python.
+
+    M1 (sua1): kiem mtime .so RIENG, ca khi khong doc duoc nguon — thieu nguon
+    khong duoc lam vo hieu guard mtime tuong lai cua .so. Chi khi thieu nguon
+    VA .so binh thuong thi giu chinh sach cu (tin .so); stat .so that bai thi
+    van giu guard nguon tuong lai.
     """
     if now is None:
         now = time.time()
+    try:
+        mtime_so = path.stat().st_mtime
+    except OSError:
+        mtime_so = None
+    if mtime_so is not None and mtime_so > now + _DUNG_SAI_TUONG_LAI:
+        return True
     nguon_moi = _nguon_moi_nhat(crate)
     if nguon_moi is None:
         return False
     if nguon_moi > now + _DUNG_SAI_TUONG_LAI:
         return True
-    try:
-        mtime_so = path.stat().st_mtime
-    except OSError:
+    if mtime_so is None:
         return False
-    if mtime_so > now + _DUNG_SAI_TUONG_LAI:
-        return True
     return mtime_so < nguon_moi
 
 

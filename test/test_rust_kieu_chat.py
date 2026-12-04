@@ -217,6 +217,68 @@ def test_so_cu_nguon_tuong_lai(monkeypatch, tmp_path):
     assert rust_kieu_chat._so_cu(moi, 'kieu-chat-rs') is True
 
 
+def test_so_cu_thieu_nguon_so_tuong_lai(monkeypatch, tmp_path):
+    # M1 (sua1): thieu nguon (khong doc duoc Cargo.toml/src) thi guard B7 phai
+    # kiem rieng mtime .so — .so o tuong lai van phai bi coi la cu.
+    import os
+    monkeypatch.setattr(rust_kieu_chat, '_nguon_moi_nhat', lambda crate: None)
+    now = 1_700_000_000.0
+    tuong_lai = tmp_path / '_native.so'
+    tuong_lai.write_bytes(b'x')
+    os.utime(tuong_lai, (now + 3600, now + 3600))
+    assert rust_kieu_chat._so_cu(tuong_lai, 'kieu-chat-rs', now=now) is True
+
+
+def test_so_cu_thieu_build_rs_so_tuong_lai(monkeypatch, tmp_path):
+    # M1 (sua1): thieu build.rs cung lam _nguon_moi_nhat tra None (OSError khi
+    # stat) — cung duong di nhu thieu nguon, .so o tuong lai van phai la cu.
+    import os
+    monkeypatch.setattr(rust_kieu_chat, '_nguon_moi_nhat', lambda crate: None)
+    now = 1_700_000_001.0
+    tuong_lai = tmp_path / '_native.so'
+    tuong_lai.write_bytes(b'x')
+    os.utime(tuong_lai, (now + 3600, now + 3600))
+    assert rust_kieu_chat._so_cu(tuong_lai, 'kieu-chat-rs', now=now) is True
+
+
+def test_so_cu_thieu_nguon_so_binh_thuong(monkeypatch, tmp_path):
+    # M1 (sua1): giu chinh sach cu khi thieu nguon VA .so binh thuong — tin .so.
+    import os
+    monkeypatch.setattr(rust_kieu_chat, '_nguon_moi_nhat', lambda crate: None)
+    now = 1_700_000_000.0
+    tep = tmp_path / '_native.so'
+    tep.write_bytes(b'x')
+    os.utime(tep, (now, now))
+    assert rust_kieu_chat._so_cu(tep, 'kieu-chat-rs', now=now) is False
+
+
+@pytest.mark.parametrize('chenh, ky_vong', [(5.0, False), (6.0, True)])
+def test_so_cu_thieu_nguon_bien_5_giay(monkeypatch, tmp_path, chenh, ky_vong):
+    # M1 (sua1): bien dung sai 5 giay khi thieu nguon — dung 5 giay thi tin .so,
+    # vuot 5 giay thi .so khong dang tin.
+    import os
+    monkeypatch.setattr(rust_kieu_chat, '_nguon_moi_nhat', lambda crate: None)
+    now = 1_700_000_000.0
+    tep = tmp_path / '_native.so'
+    tep.write_bytes(b'x')
+    os.utime(tep, (now + chenh, now + chenh))
+    assert rust_kieu_chat._so_cu(tep, 'kieu-chat-rs', now=now) is ky_vong
+
+
+def test_so_cu_thieu_so_nguon_tuong_lai(monkeypatch, tmp_path):
+    # M1 (sua1): giu guard nguon tuong lai khi stat .so that bai.
+    now = 1_700_000_000.0
+    monkeypatch.setattr(rust_kieu_chat, '_nguon_moi_nhat', lambda crate: now + 3600)
+    assert rust_kieu_chat._so_cu(tmp_path / 'khong-co.so', 'kieu-chat-rs', now=now) is True
+
+
+def test_so_cu_thieu_so_nguon_binh_thuong(monkeypatch, tmp_path):
+    # M1 (sua1): stat .so that bai, nguon binh thuong thi khong ket luan .so cu.
+    now = 1_700_000_000.0
+    monkeypatch.setattr(rust_kieu_chat, '_nguon_moi_nhat', lambda crate: now - 100)
+    assert rust_kieu_chat._so_cu(tmp_path / 'khong-co.so', 'kieu-chat-rs', now=now) is False
+
+
 @pytest.mark.parametrize('cu', [True, False])
 def test_loader_skips_stale_so(monkeypatch, cu):
     # L-stale: .so cu hon nguon Rust thi loader bo qua, lui ve Python.
