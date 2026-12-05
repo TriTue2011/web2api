@@ -41,6 +41,13 @@ def test_native_missing_function_raises_new(monkeypatch):
         tuyen._chuan_hoa_chat_thuong(b'broken')
 
 
+def test_tuyen_khong_import_thua_ham_noi_bo_chuan_hoa_chat():
+    # L3 dot 3: _index_hop_le/_co_tool_calls chi dung trong app/chuan_hoa_chat.py
+    # (noi dinh nghia); app/tuyen.py khong duoc import thua (dead import).
+    assert not hasattr(tuyen, '_index_hop_le')
+    assert not hasattr(tuyen, '_co_tool_calls')
+
+
 def test_new_executes_rust(monkeypatch,native):
     monkeypatch.setenv('WEB2API_RUST_CHUAN_HOA_CHAT','new')
     monkeypatch.setattr(old,'chuan_hoa_chat_thuong',lambda *_:pytest.fail('new gọi Python'))
