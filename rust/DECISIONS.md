@@ -53,3 +53,7 @@ của helper lõi). Chỉ exact JSON tree không-float được mã hóa Rust; d
 biệt dùng oracle, giữ bytes/errors. Phải công bố overhead, không tự bật sản xuất.
 Lệnh build/test dùng1.91 và4 jobs; không commit/push vì runner tự commit nhánh này.
 Bảng kế hoạch/kiến trúc ở docs/RUST-MODULE-AI.md; bằng chứng AI-1 trong báo cáo riêng.
+
+## ADR-008: Đợt 4 tách snapshot chọn model/combo và khả năng
+Status: proposed-sandbox (2026-12-05, chờ build/gate trên máy có cargo)
+Tách phần thuần khỏi `tuyen._module_cho_model`, `_module_theo_model`, `_can_phuong_thuc` sang `app/chon_model.py` (`chon_module_cho_model`, `chon_theo_model`, `kiem_kha_nang`). `tuyen` chụp snapshot thuần `SoModule` (`catalog`, `tu_xa`, `dang_chay`), giữ nguyên I/O đọc `kho`/`combo.lay`, ghi `request.state`, dựng `BoDieuPhoiCombo` và hợp đồng `LoiOpenAI`/mã lỗi mở. Adapter `app/rust_chon_model.py` dùng cờ `WEB2API_RUST_CHON_MODEL` mặc định `off`, chống `.so` cũ theo `_so_cu`; trong hộp cát không có `cargo` nên chưa dựng `.so` hoặc chạy `diff`/`gate`.

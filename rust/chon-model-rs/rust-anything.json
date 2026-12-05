@@ -1,0 +1,117 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../../app",
+  "unit": "chon_model.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "chon-model-rs",
+  "exports": [
+    {
+      "name": "chon_module_cho_model",
+      "file": "chon_model.py",
+      "line": 60,
+      "params": [
+        {
+          "name": "snapshot",
+          "ts_type": "dict",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "model",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "model_tat",
+          "ts_type": "unknown[] | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        }
+      ],
+      "returns": "dict",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "chon_theo_model",
+      "file": "chon_model.py",
+      "line": 107,
+      "params": [
+        {
+          "name": "snapshot",
+          "ts_type": "dict",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "model",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "combo_ton_tai",
+          "ts_type": "boolean | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        },
+        {
+          "name": "model_tat",
+          "ts_type": "unknown[] | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        }
+      ],
+      "returns": "dict",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "kiem_kha_nang",
+      "file": "chon_model.py",
+      "line": 171,
+      "params": [
+        {
+          "name": "phuong_thuc_co",
+          "ts_type": "unknown[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "id_",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "viec",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "can",
+          "ts_type": "unknown[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "dict",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

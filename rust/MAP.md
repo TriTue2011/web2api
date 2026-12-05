@@ -97,8 +97,8 @@ Cờ `WEB2API_RUST_CHUAN_HOA_CHAT` mặc định off, không cutover. Bằng ch�
 ở `bao-cao/dot3/KET-QUA.md`. M1–M7 đợt 2 đã xử lý; chi phí dispatcher còn là
 medium hiệu năng, không gọi bản này nhanh hơn Python qua HTTP.
 
-Checkpoint sau: đợt 4 chọn model/capability từ snapshot; đợi agy và Claude soát.
-Primitive/ngoại lệ độc lập CPython, IPC và catalog sống vẫn ngoài phạm vi đợt 3.
+Checkpoint sau: đợt 4 chọn model/capability từ snapshot (`app/chon_model.py`, `app/rust_chon_model.py`, `rust/chon-model-rs/`) đã tách/record 752 ca và viết Rust/script kiểm; chờ máy có `cargo` chạy `build`, `diff`, `shadow` native và `gate` (`bao-cao/dot4/KET-QUA.md`).
+Primitive/ngoại lệ độc lập CPython, IPC và catalog sống vẫn ngoài phạm vi đợt 3–4.
 
 Câu hỏi mở cho checkpoint sau: primitive/ngoại lệ độc lập CPython; thứ tự tách sanitizer/chuẩn hoá chat; protocol IPC và snapshot catalog. Không triển khai chúng trong lần này.
 

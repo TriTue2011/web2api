@@ -71,3 +71,15 @@ Raw cục bộ ignored `.raw/` và `.local-evidence/`; publisher nhận danh sá
 mới .json/.log, từ chối corpus/metadata/báo cáo lịch sử. Không sửa expected để
 che mismatch. Đợt 4 dự kiến chọn model/capability; chờ agy kiểm và Claude soát.
 Không git add/commit vì .git chỉ đọc; runner nhận phần commit trên nhánh hiện tại.
+
+---
+
+# Bàn giao đợt 4 — chọn model/combo và kiểm khả năng (05/12/2026)
+
+Đã tách `app/chon_model.py` (3 export thuần nhận snapshot `SoModule` + danh sách phương thức),
+adapter `app/rust_chon_model.py` (cờ `WEB2API_RUST_CHON_MODEL` mặc định `off`, chống `.so` cũ),
+gắn vào `app/tuyen.py` và viết crate `rust/chon-model-rs/` (PyO3 0.30, `abi3-py39`, `auto-initialize`
+chỉ trong `dev-dependencies`). Đã `rust-anything record` **752 ca** (317 ngoại lệ) từ Python thật
+và chuẩn bị `rust/check_shadow_chon_model.py`, `rust/kiem_pytest_dot4.py`, `rust/build-extensions.sh`.
+Do hộp cát KHÔNG có `cargo`/`rustc`, bước build `.so`, `cargo test`, `rust-anything diff/gate`
+và `check_shadow_chon_model.py` cần chạy trên máy có toolchain Rust 1.91+ (xem `bao-cao/dot4/KET-QUA.md`).

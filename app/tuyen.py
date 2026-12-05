@@ -255,12 +255,63 @@ async def v1_model_retrieve(request: Request, model: str):
     raise LoiOpenAI(404, f"Model {_nhac_lai(model)!r} không tồn tại hoặc đã tắt.", code="model_not_found")
 
 
+from app.rust_chon_model import goi as _goi_chon_model
+
+
+def _chup_so_module(so: SoModule) -> dict:
+    """Chụp snapshot thuần của `SoModule` để gửi sang `chon_model` / Rust."""
+    catalog = []
+    for id_, km in (getattr(so, "catalog", None) or {}).items():
+        mf = getattr(km, "manifest", None)
+        catalog.append({
+            "id": id_,
+            "tien_to": getattr(km, "tien_to", None),
+            "ten": mf.get("ten") if isinstance(mf, dict) else None,
+        })
+    tu_xa = [
+        {"id": id_, "tien_to": ban_ghi["tien_to"]}
+        for id_, ban_ghi in (getattr(so, "tu_xa", None) or {}).items()
+    ]
+    dang_chay = [
+        id_ for id_, m in (getattr(so, "dang_chay", None) or {}).items() if m is not None
+    ]
+    return {"catalog": catalog, "tu_xa": tu_xa, "dang_chay": dang_chay}
+
+
 def _module_dang_chay(so: SoModule, id_: str, tien_to: str):
     m = so.dang_chay.get(id_)
     if m is None:  # tìm thấy tiền tố mà không chạy → mã đã cài (catalog), chưa liên kết; module từ xa luôn chạy
         raise LoiOpenAI(404, f"Module {id_!r} (tiền tố {tien_to}/) đã cài nhưng chưa có khoá/cấu hình — mở "
                              f"Hệ thống → tab Module → ô «{so.catalog[id_].manifest['ten']}» trên trang web2api để "
                              f"thêm khoá (hoặc POST /api/modules/{id_}/cai)", code="module_not_configured")
+    return m
+
+
+def _kiem_chay_va_tat(so: SoModule, snap: dict, id_: str, model: str):
+    """Lấy thể hiện đang chạy của `id_` và kiểm tra `model` không bị tắt trong cài đặt module."""
+    m = so.dang_chay.get(id_)
+    if m is None:
+        if id_ in (getattr(so, "catalog", None) or {}):
+            m = _module_dang_chay(so, id_, model.partition("/")[0])
+        else:
+            cai = ", ".join(so.tien_to_dang_chay()) if hasattr(so, "tien_to_dang_chay") else ""
+            if not cai:
+                cai = "(chưa có module nào đã liên kết)"
+            raise LoiOpenAI(
+                404,
+                f"Model {model!r} không thuộc module nào. Model phải có dạng <tiền tố>/<tên>; "
+                f"tiền tố đang dùng được: {cai}. Xem GET /v1/models.",
+                code="model_not_found",
+            )
+    try:
+        tat = kho.doc_cai_dat_model_module(id_).get("tat", [])
+    except kho.KhoHong:
+        tat = []
+    if tat:
+        tat_list = tat if isinstance(tat, list) else list(tat)
+        kq2 = _goi_chon_model("chon_module_cho_model", snap, model, tat_list)
+        if not kq2["ok"]:
+            raise LoiOpenAI(kq2["ma"], kq2["thong_diep"], code=kq2["code"])
     return m
 
 
@@ -275,20 +326,12 @@ def _module_cho_model(so: SoModule, model: str):
     """(id, thể hiện) của module phục vụ `model` dạng <tiền tố>/<tên> — MỘT cơ chế cho /v1 thường VÀ cho từng bước
     combo (app/combo.py nhận hàm này qua `phan_giai`). Không thuộc ai / chưa liên kết / model đã tắt → LoiOpenAI 404
     có mã riêng (model_not_found, module_not_configured). Không ghi gì vào request."""
-    tien_to, co_gach, _ = model.partition("/")
-    id_ = so.tim_theo_tien_to(tien_to) if co_gach else None
-    if id_ is None:
-        cai = ", ".join(so.tien_to_dang_chay()) or "(chưa có module nào đã liên kết)"
-        raise LoiOpenAI(404, f"Model {model!r} không thuộc module nào. Model phải có dạng <tiền tố>/<tên>; "
-                             f"tiền tố đang dùng được: {cai}. Xem GET /v1/models.", code="model_not_found")
-    m = _module_dang_chay(so, id_, tien_to)
-    try:
-        tat_set = set(kho.doc_cai_dat_model_module(id_).get("tat", []))
-    except kho.KhoHong:
-        tat_set = set()
-    if model in tat_set:
-        raise LoiOpenAI(404, f"Model {model!r} đã tắt trong Hệ thống → AI (xem GET /v1/models).",
-                        code="model_not_found")
+    snap = _chup_so_module(so)
+    kq = _goi_chon_model("chon_module_cho_model", snap, model, None)
+    if not kq["ok"]:
+        raise LoiOpenAI(kq["ma"], kq["thong_diep"], code=kq["code"])
+    id_ = kq["id"]
+    m = _kiem_chay_va_tat(so, snap, id_, model)
     return id_, m
 
 
@@ -318,16 +361,25 @@ def _module_theo_model(request: Request, than: dict):
     `model` gọi combo → ("combo/<tên>", thể hiện combo) có `chat`/`anh` như module thật."""
     so = _so(request)
     model = than.get("model")
-    if isinstance(model, str):
+    snap = _chup_so_module(so)
+    kq = _goi_chon_model("chon_theo_model", snap, model, None, None)
+    if kq.get("ghi_model_khach"):
         request.state.model_khach = model  # ghi TRƯỚC mọi lỗi: lượt 404 model_not_found vẫn có model trong nhật ký
-    if not isinstance(model, str) or not model:
-        raise LoiOpenAI(400, "Thiếu trường «model» (dạng <tiền tố>/<tên>; danh sách ở GET /v1/models)",
-                        code="missing_model")
-    cb = _combo_theo_model(request, so, model)
-    if cb is not None:
-        return f"combo/{cb.ten}", cb
-    id_, m = _module_cho_model(so, model)
-    _ghi_nhan_module(request, so, id_)
+    if kq["loai"] == "can_combo":
+        cb = combo_mod.lay(kq["ten"])
+        kq = _goi_chon_model("chon_theo_model", snap, model, cb is not None, None)
+        if kq["loai"] == "combo":
+            request.state.module = None
+            request.state.tien_to_module = None
+            return kq["id"], combo_mod.BoDieuPhoiCombo(
+                kq["ten"], cb, so, request, phan_giai=lambda mdl: _module_cho_model(so, mdl)
+            )
+    if kq["loai"] == "loi":
+        raise LoiOpenAI(kq["ma"], kq["thong_diep"], code=kq["code"])
+    id_ = kq["id"]
+    m = _kiem_chay_va_tat(so, snap, id_, model)
+    request.state.module = id_
+    request.state.tien_to_module = kq["tien_to"]
     return id_, m
 
 
@@ -347,9 +399,10 @@ def _module_theo_ma_video(request: Request, ma: str):
 
 def _can_phuong_thuc(m, id_: str, viec: str, *ten: str) -> None:
     """Khả năng tuỳ chọn: xét theo phương thức CÓ THẬT trên thể hiện (module từ xa, module cũ không có → 501)."""
-    if not all(callable(getattr(m, t, None)) for t in ten):
-        raise LoiOpenAI(501, f"Module {id_!r} không hỗ trợ {viec} (không có phương thức {', '.join(ten)}).",
-                        code="capability_not_supported")
+    co = [t for t in ten if callable(getattr(m, t, None))]
+    kq = _goi_chon_model("kiem_kha_nang", co, id_, viec, list(ten))
+    if not kq["ok"]:
+        raise LoiOpenAI(kq["ma"], kq["thong_diep"], code=kq["code"])
 
 
 def _can_tep(yc: YeuCauDaPhan, ten: str, toi_thieu: int = 1, toi_da: int | None = None) -> None:

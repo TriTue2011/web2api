@@ -127,7 +127,7 @@ nguyên. Không để đường Rust bỏ qua quyền khi fallback hoặc khi wo
 | 1 | `kieu_chat.so_nguyen_chat` | Nhỏ, ít phụ thuộc, đã có test, giá trị thực từ request; bàn giao lần này |
 | 2 | Phần thuần `loi_openai` | Đợt 2 gate12/12, diff4.411/4.411: tách `loi_openai_thuan`, bridge bốn hàm; xem `rust/bao-cao/dot2/KET-QUA.md` cho gate và số cuối |
 | 3 | `_chuan_hoa_chat_thuong` và phần thuần chuẩn hoá SSE của `tuyen` | Sát đường `/v1/chat/completions`; Đợt 3 gate 12/12, diff 3.148/3.148; `app/chuan_hoa_chat.py` + PyO3, cờ `WEB2API_RUST_CHUAN_HOA_CHAT` mặc định off; xem `rust/bao-cao/dot3/KET-QUA.md` |
-| 4 | Chọn model/capability từ snapshot (`_module_cho_model`, `_module_theo_model`) | Tách trạng thái sống của `SoModule`; record model lạ, trùng tiền tố, combo và module vừa gỡ; giữ hợp đồng mở |
+| 4 | Chọn model/capability từ snapshot (`_module_cho_model`, `_module_theo_model`) | Tách `app/chon_model.py` + `app/rust_chon_model.py` + `rust/chon-model-rs` (cờ `WEB2API_RUST_CHON_MODEL` mặc định off); record 752 ca từ Python thật. Đã chuẩn bị script build/shadow/pytest; chờ build `.so` + `diff`/`gate` trên máy có `cargo` (xem `rust/bao-cao/dot4/KET-QUA.md`) |
 | 5 | Front-door HTTP proxy + cầu nối worker Python | Replay toàn bộ status/header/body/stream/multipart và quyền trước; chưa đổi máy chủ chính trong đợt này |
 | 6 | Bộ chuyển tiếp OpenAI, vòng đời stream | `chuyen_tiep`, combo/fallback: chỉ đổi nguồn trước byte đầu, timeout/cancel/aclose và nhị phân cần test lỗi giữa luồng |
 | 7 | `/api/thiet-bi` và các route quản trị còn lại | Giữ chuẩn CHUAN-MODULE, quyền và khả năng mã mở; chuyển từng lát có test đầy đủ |
@@ -150,6 +150,18 @@ shadow chạy Rust trên bản sao set rồi so cả trạng thái. Cờ mới �
 Thiếu/lỗi nạp extension lùi Python; lỗi thuật toán sau khi nạp trong `new` giữ
 nguyên, không retry để che khác biệt. Chi phí dispatcher có thể chậm hơn Python;
 chưa có đo tải HTTP, giữ mặc định off và chưa cutover dịch vụ thật.
+
+### Checkpoint đợt 4 (2026-12-05 — hộp cát không có cargo)
+
+Tách phần thuần chọn model/combo và kiểm khả năng ra `app/chon_model.py` (`chon_module_cho_model`,
+`chon_theo_model`, `kiem_kha_nang`) nhận snapshot thuần của `SoModule` (`catalog`, `tu_xa`,
+`dang_chay`) và danh sách phương thức callable; `tuyen.py` giữ toàn bộ I/O (`kho`, `combo.lay`),
+ghi `request.state` và dựng `BoDieuPhoiCombo`. Adapter `app/rust_chon_model.py` dùng cờ
+`WEB2API_RUST_CHON_MODEL` mặc định `off` (chỉ nhận `shadow`/`new`, chống `.so` cũ bằng `_so_cu`,
+lỗi nạp extension lùi Python). Đã `rust-anything record` 752 ca từ Python thật và chuẩn bị đủ
+`rust/chon-model-rs/`, `rust/check_shadow_chon_model.py`, `rust/kiem_pytest_dot4.py`,
+`rust/build-extensions.sh`. Trong hộp cát không có `cargo`/`rustc` nên chưa dựng `.so` và chưa
+chạy `cargo test` / `diff` / `shadow` native / `gate`; xem `rust/bao-cao/dot4/KET-QUA.md`.
 
 ## 5. Cách kiểm, bật thử và lùi
 
