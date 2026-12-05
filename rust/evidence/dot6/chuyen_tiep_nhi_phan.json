@@ -1,0 +1,2004 @@
+{
+  "moc_thoi_gian": 1700000000.0,
+  "tong_so_ca": 24,
+  "ca": [
+    {
+      "id": "nhi_phan_200_1k",
+      "nhom": "nhi_phan_200",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_giu_nguyen_256_gia_tri_byte",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/ogg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "nhi_phan_200_2k",
+      "nhom": "nhi_phan_200",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_429_sang_K2_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 429,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "nhi_phan_200_3k",
+      "nhom": "nhi_phan_200",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_403_K2_429_sang_K3_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 403,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": false,
+            "ma": 429,
+            "den": 1700086400.0
+          },
+          "…0003|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0002": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0003": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "nhi_phan_dut_1k",
+      "nhom": "nhi_phan_dut_giua_luong",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "dut_sau_byte_dau_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_nem_lai_loi_khong_nuot",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": "stream_interrupted",
+        "ngoai_le_nem_len": "RemoteProtocolError",
+        "so_byte_truoc_dut": 128
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "nhi_phan_dut_2k",
+      "nhom": "nhi_phan_dut_giua_luong",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "dut_sau_byte_dau_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_sau_byte_dau_khong_thu_K2",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": "stream_interrupted",
+        "ngoai_le_nem_len": "ReadError",
+        "so_byte_truoc_dut": 128
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "nhi_phan_dut_3k",
+      "nhom": "nhi_phan_dut_giua_luong",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "dut_sau_byte_dau_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_429_sang_K2_sau_byte_dau_dut_khong_thu_K3",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": "stream_interrupted",
+        "ngoai_le_nem_len": "RemoteProtocolError",
+        "so_byte_truoc_dut": 128
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 429,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "nhi_phan_huy_truoc_anext_1k",
+      "nhom": "nhi_phan_khach_huy",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_dong_truoc_khi_lap",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": "cancelled_before_anext",
+        "so_byte_da_doc": 0
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "nhi_phan_huy_truoc_byte_dau_2k",
+      "nhom": "nhi_phan_khach_huy",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_huy_truoc_byte_dau_aclose_upstream",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": "cancelled",
+        "da_huy": true,
+        "so_byte_da_doc": 0
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "nhi_phan_huy_sau_byte_dau_3k",
+      "nhom": "nhi_phan_khach_huy",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_429_sang_K2_huy_sau_byte_dau_khong_thu_K3",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": "cancelled",
+        "da_huy": true,
+        "so_byte_da_doc": 256
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 429,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_cach_ly_noi_403_chat_van_chay",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "noi_403_chi_nghi_noi_chat_van_dung_K1_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "noi_ket_qua": {
+          "status": 403,
+          "code": "no_key_permitted"
+        },
+        "chat_ket_qua": {
+          "status": 200,
+          "body_tom_tat": {
+            "id": "chatcmpl-gia",
+            "object": "chat.completion",
+            "choice0": {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "ok"
+              },
+              "finish_reason": "stop"
+            }
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 403,
+            "den": 1700086400.0
+          }
+        },
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_cach_ly_chat_429_noi_van_chay",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "chat_429_chi_nghi_chat_noi_van_dung_K1_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "chat_ket_qua": {
+          "status": 429,
+          "code": "rate_limit_exceeded"
+        },
+        "noi_ket_qua": {
+          "status": 200,
+          "headers": {
+            "content-type": "audio/mpeg"
+          },
+          "code": null,
+          "so_byte": 1024,
+          "so_gia_tri_byte_duy_nhat": 256,
+          "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+          "khop_sha256_chuan": true
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000060.0
+        },
+        "_nghi_ma": {
+          "…0001": 429
+        },
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 1,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": 1700000000.0
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_403_1k",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_nghi_24h_tra_403_no_key_permitted",
+      "ket_qua_khach": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "no_key_permitted",
+        "body_tom_tat": {
+          "error": {
+            "message": "Không khoá nào trong 1 khoá của DichVuGia được phép đọc văn bản thành giọng nói — …0001: HTTP 403, thử lại lúc 2023-11-15T22:13:20+00:00. Khoá bị từ chối được thử lại sau 24 giờ hoặc khi lưu lại cấu hình module; khoá từng dùng được mà hết hạn mức (429) thì thử lại theo Retry-After.",
+            "type": "permission_error",
+            "code": "no_key_permitted"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 403,
+            "den": 1700086400.0
+          }
+        },
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "kn_403_2k",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_403_nghi_24h_sang_K2_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 403,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0002": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_403_3k",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_K2_403_nghi_24h_sang_K3_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 403,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": false,
+            "ma": 403,
+            "den": 1700086400.0
+          },
+          "…0003|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0003": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_429_lan_dau_1k",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "chua_tung_dung_duoc_429_nghi_24h_tra_403_no_key_permitted",
+      "ket_qua_khach": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "no_key_permitted",
+        "body_tom_tat": {
+          "error": {
+            "message": "Không khoá nào trong 1 khoá của DichVuGia được phép đọc văn bản thành giọng nói — …0001: HTTP 429, thử lại lúc 2023-11-15T22:13:20+00:00. Khoá bị từ chối được thử lại sau 24 giờ hoặc khi lưu lại cấu hình module; khoá từng dùng được mà hết hạn mức (429) thì thử lại theo Retry-After.",
+            "type": "permission_error",
+            "code": "no_key_permitted"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 429,
+            "den": 1700086400.0
+          }
+        },
+        "_dang_dung": null,
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "kn_429_2k_da_dung_duoc",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 4,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "K1_da_dung_duoc_429_nghi_theo_retry_after_25s_doi_K2_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": 429,
+            "den": 1700000025.0
+          },
+          "…0002|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 1,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "noi": 2
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_429_3k",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_K2_429_lan_dau_nghi_24h_sang_K3_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 429,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": false,
+            "ma": 429,
+            "den": 1700086400.0
+          },
+          "…0003|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0003": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_400_1k",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_mang",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_tra_400_kem_goi_y_khong_danh_dau",
+      "ket_qua_khach": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "INVALID_ARGUMENT",
+        "body_tom_tat": {
+          "error": {
+            "message": "API key not valid: …0001 — DichVuGia trả 400 cho mọi khoá đã thử (1): nếu yêu cầu đúng thì có thể không khoá nào được dùng tính năng này.",
+            "type": "invalid_request_error",
+            "code": "INVALID_ARGUMENT"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "kn_400_2k_phan_xu_200",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_400_sang_K2_200_danh_dau_K1_24h",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 400,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0002": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_400_3k_phan_xu_200",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_mang",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_K2_400_sang_K3_200_danh_dau_K1_K2_24h",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "audio/mpeg"
+        },
+        "code": null,
+        "so_byte": 1024,
+        "so_gia_tri_byte_duy_nhat": 256,
+        "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
+        "khop_sha256_chuan": true
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": false,
+            "ma": 400,
+            "den": 1700086400.0
+          },
+          "…0002|noi": {
+            "dung_duoc": false,
+            "ma": 400,
+            "den": 1700086400.0
+          },
+          "…0003|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0003": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_400_3k_tat_ca_400",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "ca_3_deu_400_khong_danh_dau",
+      "ket_qua_khach": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 400,
+        "body_tom_tat": {
+          "error": {
+            "message": "Invalid request payload — DichVuGia trả 400 cho mọi khoá đã thử (3): nếu yêu cầu đúng thì có thể không khoá nào được dùng tính năng này.",
+            "type": "invalid_request_error",
+            "code": 400
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_400_2k_da_dung_duoc_giu_co",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_K1_da_dung_duoc_tra_400_ngay_va_giu_co_dung_duoc",
+      "ket_qua_khach": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 400,
+        "body_tom_tat": {
+          "error": {
+            "message": "Invalid request payload",
+            "type": "invalid_request_error",
+            "code": 400
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          },
+          "…0002|noi": {
+            "dung_duoc": true,
+            "ma": null,
+            "den": 0.0
+          }
+        },
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          },
+          "…0002": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_loi_het_khoa_429",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 4,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "moi_khoa_da_dung_duoc_het_han_muc_429_tra_429_kem_retry_after",
+      "ket_qua_khach": {
+        "luot_3": {
+          "status": 429,
+          "headers": {
+            "content-type": "application/json",
+            "retry-after": "30"
+          },
+          "code": "rate_limit_exceeded",
+          "body_tom_tat": {
+            "error": {
+              "message": "Không khoá nào trong 2 khoá của DichVuGia được phép đọc văn bản thành giọng nói — …0001: HTTP 429, thử lại lúc 2023-11-14T22:13:50+00:00; …0002: HTTP 429, thử lại lúc 2023-11-14T22:14:05+00:00. Khoá bị từ chối được thử lại sau 24 giờ hoặc khi lưu lại cấu hình module; khoá từng dùng được mà hết hạn mức (429) thì thử lại theo Retry-After.",
+              "type": "rate_limit_error",
+              "code": "rate_limit_exceeded"
+            }
+          }
+        },
+        "luot_4_cuc_bo": {
+          "status": 429,
+          "headers": {
+            "content-type": "application/json",
+            "retry-after": "30"
+          },
+          "code": "rate_limit_exceeded",
+          "body_tom_tat": {
+            "error": {
+              "message": "Không khoá nào trong 2 khoá của DichVuGia được phép đọc văn bản thành giọng nói — …0001: HTTP 429, thử lại lúc 2023-11-14T22:13:50+00:00; …0002: HTTP 429, thử lại lúc 2023-11-14T22:14:05+00:00. Khoá bị từ chối được thử lại sau 24 giờ hoặc khi lưu lại cấu hình module; khoá từng dùng được mà hết hạn mức (429) thì thử lại theo Retry-After.",
+              "type": "rate_limit_error",
+              "code": "rate_limit_exceeded"
+            }
+          }
+        },
+        "status": 429,
+        "headers": {
+          "content-type": "application/json",
+          "retry-after": "30"
+        },
+        "code": "rate_limit_exceeded",
+        "body_tom_tat": {
+          "error": {
+            "message": "Không khoá nào trong 2 khoá của DichVuGia được phép đọc văn bản thành giọng nói — …0001: HTTP 429, thử lại lúc 2023-11-14T22:13:50+00:00; …0002: HTTP 429, thử lại lúc 2023-11-14T22:14:05+00:00. Khoá bị từ chối được thử lại sau 24 giờ hoặc khi lưu lại cấu hình module; khoá từng dùng được mà hết hạn mức (429) thì thử lại theo Retry-After.",
+            "type": "rate_limit_error",
+            "code": "rate_limit_exceeded"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": 429,
+            "den": 1700000030.0
+          },
+          "…0002|noi": {
+            "dung_duoc": true,
+            "ma": 429,
+            "den": 1700000045.0
+          }
+        },
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 1,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 1,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": 1700000000.0
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "kn_loi_het_khoa_403_hon_hop",
+      "nhom": "kha_nang_cach_ly_va_phan_xu",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_nhi_phan",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0001",
+          "model": "tts-1",
+          "endpoint": "/v1/audio/speech",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "co_khoa_bi_tu_choi_403_loi_het_khoa_tra_403_no_key_permitted",
+      "ket_qua_khach": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "no_key_permitted",
+        "body_tom_tat": {
+          "error": {
+            "message": "Không khoá nào trong 2 khoá của DichVuGia được phép đọc văn bản thành giọng nói — …0001: HTTP 429, thử lại lúc 2023-11-14T22:13:50+00:00; …0002: HTTP 403, thử lại lúc 2023-11-15T22:13:20+00:00. Khoá bị từ chối được thử lại sau 24 giờ hoặc khi lưu lại cấu hình module; khoá từng dùng được mà hết hạn mức (429) thì thử lại theo Retry-After.",
+            "type": "permission_error",
+            "code": "no_key_permitted"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {
+          "…0001|noi": {
+            "dung_duoc": true,
+            "ma": 429,
+            "den": 1700000030.0
+          },
+          "…0002|noi": {
+            "dung_duoc": false,
+            "ma": 403,
+            "den": 1700086400.0
+          }
+        },
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "noi": 1
+            },
+            "so_429": 1,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": 1700000000.0
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    }
+  ]
+}

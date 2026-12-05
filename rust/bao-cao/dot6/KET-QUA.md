@@ -1,0 +1,23 @@
+# Kết quả Đợt 6 — Ghi hành vi bộ chuyển tiếp & vòng đời stream
+
+- **Hợp đồng**: `rust/bao-cao/dot6/HOP-DONG.md` (nơi gọi `app/` + 19 tệp `modules/`, chữ ký hàm, ranh giới thuần vs I/O).
+- **Bộ ghi hành vi**: `rust/ghi_chuyen_tiep.py` (`TransportGia` + `LuongByteGia` + đồng hồ giả `1700000000.0`, 100% xác định).
+- **Tổng số ca (`rust/evidence/dot6/tong_hop.json`)**: **93 ca** gồm 3 tệp:
+  - `chuyen_tiep_chat.json`: **40 ca** (1 khoá: 12, 2 khoá: 14, 3 khoá: 14) — `200_thuong` (3), `200_stream` (3), `400_khoa_sai` (6), `404_model` (5), `429_han_muc` (4), `401_403_khoa_hong` (4), `5xx_va_mang` (5), `dut_giua_luong` (3), `cham_timeout` (4), `khach_huy` (3).
+  - `chuyen_tiep_nhi_phan.json`: **24 ca** (1 khoá: 8, 2 khoá: 9, 3 khoá: 7) — `nhi_phan_200` (3), `nhi_phan_dut_giua_luong` (3), `nhi_phan_khach_huy` (3), `kha_nang_cach_ly_va_phan_xu` (15).
+  - `combo_da_nguon.json`: **29 ca** (2 nguồn: 14, 3 nguồn: 15) — `200_thuong` (2), `200_stream` (2), `400_phan_xu` (3), `404_413_501` (2), `429_ha_bac` (2), `401_403_mo_ngay` (2), `5xx_cau_chi` (2), `khong_chan_lua_chon_cuoi` (2), `loc_sach_thu_danh_sach_goc` (2), `dut_sau_byte_dau` (2), `qua_tran_timeout` (2), `khach_huy` (4), `combo_boc_chuyen_tiep_nhieu_khoa` (2).
+- **Bất biến đã khoá (`test/test_dot6_ghi_luong.py`)**:
+  - Không đổi khoá/nguồn sau byte đầu (`chat` SSE, `noi` nhị phân, `BoDieuPhoiCombo` stream).
+  - Mọi khoá/bước cùng 400 hoặc 404 ⇒ trả nguyên văn đã che khoá, không đánh dấu ai (đối chứng 400→200, 404→200).
+  - Không chặn lựa chọn cuối (`chat` 404 vẫn thử khi mọi khoá trong `_khong_co`; combo thử bước mở cầu chì & lọc sạch).
+  - Client huỷ ⇒ `aclose` upstream (`LuongSSE`, `_luong_sse_chuan_hoa`, `LuongNhiPhan`, `doc_phan_hoi_co_tran`, `BoDieuPhoiCombo`).
+  - Bổ sung: `5xx`/mạng thử tối đa 1 khoá thêm, nhị phân 256 byte khớp SHA-256, header chỉ giữ `content-type`, timeout 504, kiểm evidence sạch.
+- **Kiểm chứng**: `pytest` `test_dot6_ghi_luong.py` **36 passed**; kèm 5 tệp hồi quy liên quan **155 passed**; `bandit -lll` **0 issues**.
+- **Đề xuất thứ tự port Rust (đợt 6b)**: (1) tiện ích thuần + phân loại/chuẩn hoá lỗi + `lay_khoa_phien`/`_cat_duong` → (2) tách khung SSE thuần (`_luong_sse_chuan_hoa`) → (3) máy trạng thái sans-I/O `ChuyenTiepOpenAI` (`chat`/`goi_kha_nang`) → (4) máy trạng thái `BoDieuPhoiCombo`.
+- **Lỗi/bẫy ghi nhận trong `app/` (KHÔNG tự sửa)**:
+  - `L1`: `doc_phan_hoi_co_tran` trong `chat`/`goi_kha_nang` chưa bắt `httpx.HTTPError` khi đọc thân.
+  - `L2`: `chat()` khi mọi khoá đang nghỉ do 401/403/400 vẫn trả 429 `rate_limit_exceeded` (khác `_loi_het_khoa` phân biệt 403).
+  - `L3`: `LuongNhiPhan.aclose()` thiếu cờ `_da_dong`; `__anext__` không tự bắt `CancelledError` (dựa tầng bọc ngoài).
+  - `L4`: `ChuyenTiepOpenAI.chat(stream=True)` + `BoDieuPhoiCombo._thu` coi gói lỗi `stream_interrupted` ở khúc 1 là byte đầu hợp lệ nên không chuyển bước kế.
+  - `L5`: `BoDieuPhoiCombo._thu` trộn `time.monotonic()` với `han` lấy từ `loop.time()`.
+- **Tự soát OCR**: `ocr delegate preview --format json` (7 tệp: 5 reviewable, 2 excluded) + `ocr delegate rule`. Đã soát **5/5** reviewable + **2/2** excluded (**7/7** tệp). Sửa 1 `medium` (bỏ chuỗi đường dẫn máy cứng trong `test_dot6_ghi_luong.py`) + 2 `low` (annotation `_tao_spec_phan_hoi` và import thừa trong `ghi_chuyen_tiep.py`). Còn lại: **0 critical, 0 high, 0 medium**.

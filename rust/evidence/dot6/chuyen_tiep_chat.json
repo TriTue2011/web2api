@@ -1,0 +1,3259 @@
+{
+  "moc_thoi_gian": 1700000000.0,
+  "tong_so_ca": 40,
+  "ca": [
+    {
+      "id": "chat_200_thuong_1k",
+      "nhom": "200_thuong",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "chao-1"
+            },
+            "finish_reason": "stop"
+          }
+        },
+        "cac_luot": [
+          {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_tom_tat": {
+              "id": "chatcmpl-gia",
+              "object": "chat.completion",
+              "choice0": {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "chao-1"
+                },
+                "finish_reason": "stop"
+              }
+            }
+          }
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_200_thuong_2k",
+      "nhom": "200_thuong",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_xoay_vong_round_robin",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "chao-2"
+            },
+            "finish_reason": "stop"
+          }
+        },
+        "cac_luot": [
+          {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_tom_tat": {
+              "id": "chatcmpl-gia",
+              "object": "chat.completion",
+              "choice0": {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "chao-1"
+                },
+                "finish_reason": "stop"
+              }
+            }
+          },
+          {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_tom_tat": {
+              "id": "chatcmpl-gia",
+              "object": "chat.completion",
+              "choice0": {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "chao-2"
+                },
+                "finish_reason": "stop"
+              }
+            }
+          }
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001",
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ],
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          },
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_200_thuong_3k",
+      "nhom": "200_thuong",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_xoay_vong_round_robin",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "chao-3"
+            },
+            "finish_reason": "stop"
+          }
+        },
+        "cac_luot": [
+          {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_tom_tat": {
+              "id": "chatcmpl-gia",
+              "object": "chat.completion",
+              "choice0": {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "chao-1"
+                },
+                "finish_reason": "stop"
+              }
+            }
+          },
+          {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_tom_tat": {
+              "id": "chatcmpl-gia",
+              "object": "chat.completion",
+              "choice0": {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "chao-2"
+                },
+                "finish_reason": "stop"
+              }
+            }
+          },
+          {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_tom_tat": {
+              "id": "chatcmpl-gia",
+              "object": "chat.completion",
+              "choice0": {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "chao-3"
+                },
+                "finish_reason": "stop"
+              }
+            }
+          }
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001",
+          "…0002",
+          "…0003"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ],
+          [
+            "…0002",
+            "m1"
+          ],
+          [
+            "…0003",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          },
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          },
+          "…0003": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_200_stream_1k",
+      "nhom": "200_stream",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": null,
+        "cac_khuc_sse": [
+          "data: {\"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"c1\", \"function\": {\"name\": \"f\"}}]}, \"finish_reason\": \"tool_calls\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_200_stream_2k",
+      "nhom": "200_stream",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "truoc_byte_dau_khi_K1_429",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": null,
+        "cac_khuc_sse": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"xin \"}}]}\n\n",
+          ": keep-alive\n\n",
+          ": keep-alive\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"chao\"},\"finish_reason\":\"stop\"}]}\n\n",
+          ": keep-alive\n\n",
+          ": keep-alive\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000020.0
+        },
+        "_nghi_ma": {
+          "…0001": 429
+        },
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_200_stream_3k",
+      "nhom": "200_stream",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "401",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "truoc_byte_dau_khi_K1_429_K2_401",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": null,
+        "cac_khuc_sse": [
+          "data: {\"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"c1\", \"function\": {\"name\": \"f\"}}]}, \"finish_reason\": \"tool_calls\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000060.0,
+          "…0002": 1700003600.0
+        },
+        "_nghi_ma": {
+          "…0001": 429,
+          "…0002": 401
+        },
+        "_chat_duoc": [
+          "…0003"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0003",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0003": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_400_khoa_sai_1k_mang",
+      "nhom": "400_khoa_sai",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_mang",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_chi_1_khoa_tra_400",
+      "ket_qua_khach": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "INVALID_ARGUMENT",
+        "body_tom_tat": {
+          "error": {
+            "message": "API key not valid: …0001",
+            "type": "invalid_request_error",
+            "code": "INVALID_ARGUMENT"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_400_khoa_sai_2k_phan_xu_200",
+      "nhom": "400_khoa_sai",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_mang",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "truoc_byte_dau_khi_K1_400_chua_ro_K2_200_danh_dau_K1",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700003600.0
+        },
+        "_nghi_ma": {
+          "…0001": 400
+        },
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_400_khoa_sai_2k_ca_hai_400",
+      "nhom": "400_khoa_sai",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "thu_ca_2_deu_400_khong_danh_dau",
+      "ket_qua_khach": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 400,
+        "body_tom_tat": {
+          "error": {
+            "message": "Invalid request payload",
+            "type": "invalid_request_error",
+            "code": 400
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_400_khoa_sai_2k_da_chat_duoc",
+      "nhom": "400_khoa_sai",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_vi_K1_da_chat_duoc_xoa_khoi_chat_duoc",
+      "ket_qua_khach": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 400,
+        "body_tom_tat": {
+          "error": {
+            "message": "Invalid request payload",
+            "type": "invalid_request_error",
+            "code": 400
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ],
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          },
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_400_khoa_sai_3k_phan_xu_200",
+      "nhom": "400_khoa_sai",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_mang",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "truoc_byte_dau_K1_K2_400_K3_200_danh_dau_K1_K2",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700003600.0,
+          "…0002": 1700003600.0
+        },
+        "_nghi_ma": {
+          "…0001": 400,
+          "…0002": 400
+        },
+        "_chat_duoc": [
+          "…0003"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0003",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0003": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_400_khoa_sai_3k_tat_ca_400",
+      "nhom": "400_khoa_sai",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "400_dict",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "thu_ca_3_deu_400_khong_danh_dau",
+      "ket_qua_khach": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 400,
+        "body_tom_tat": {
+          "error": {
+            "message": "Invalid request payload",
+            "type": "invalid_request_error",
+            "code": 400
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_404_model_1k",
+      "nhom": "404_model",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m-cu",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_chi_1_khoa_tra_404",
+      "ket_qua_khach": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "model_not_found",
+        "body_tom_tat": {
+          "error": {
+            "message": "Model not found for this project",
+            "type": "not_found_error",
+            "code": "model_not_found"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_404_model_2k_phan_xu_200",
+      "nhom": "404_model",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m-cu",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m-cu",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0002",
+          "model": "m-cu",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "luot_1_doi_K1_404_sang_K2_200_ghi_khong_co_luot_2_bo_qua_K1",
+      "ket_qua_khach": {
+        "luot_1": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "code": null,
+          "body_tom_tat": {
+            "id": "chatcmpl-gia",
+            "object": "chat.completion",
+            "choice0": {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "ok"
+              },
+              "finish_reason": "stop"
+            }
+          }
+        },
+        "luot_2_bo_qua_K1": {
+          "status": 200,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "code": null,
+          "body_tom_tat": {
+            "id": "chatcmpl-gia",
+            "object": "chat.completion",
+            "choice0": {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "ok"
+              },
+              "finish_reason": "stop"
+            }
+          }
+        },
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {
+          "…0001|m-cu": 1700021600.0
+        },
+        "_model_duoc": [
+          [
+            "…0002",
+            "m-cu"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0002": {
+            "luot": {
+              "chat": 2
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_404_model_2k_ca_hai_404",
+      "nhom": "404_model",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m-khong-co",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m-khong-co",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "thu_ca_2_deu_404_khong_ghi_so",
+      "ket_qua_khach": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "model_not_found",
+        "body_tom_tat": {
+          "error": {
+            "message": "Model not found for this project",
+            "type": "not_found_error",
+            "code": "model_not_found"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_404_model_3k_phan_xu_200",
+      "nhom": "404_model",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m-cu",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m-cu",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m-cu",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_K2_404_sang_K3_200_ghi_so_K1_K2",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0003"
+        ],
+        "_khong_co": {
+          "…0001|m-cu": 1700021600.0,
+          "…0002|m-cu": 1700021600.0
+        },
+        "_model_duoc": [
+          [
+            "…0003",
+            "m-cu"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0003": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_404_model_3k_tat_ca_404",
+      "nhom": "404_model",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m-khong-co",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m-khong-co",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m-khong-co",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "404_model",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "thu_ca_3_deu_404_khong_ghi_so",
+      "ket_qua_khach": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "model_not_found",
+        "body_tom_tat": {
+          "error": {
+            "message": "Model not found for this project",
+            "type": "not_found_error",
+            "code": "model_not_found"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_429_han_muc_1k",
+      "nhom": "429_han_muc",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_ghi_nghi_15s_luot_2_tu_choi_cuc_bo",
+      "ket_qua_khach": {
+        "luot_1": {
+          "status": 429,
+          "headers": {
+            "content-type": "application/json",
+            "retry-after": "15"
+          },
+          "code": "rate_limit_exceeded",
+          "body_tom_tat": {
+            "error": {
+              "message": "Rate limit exceeded",
+              "type": "rate_limit_error",
+              "code": "rate_limit_exceeded"
+            }
+          }
+        },
+        "luot_2_cuc_bo": {
+          "status": 429,
+          "headers": {
+            "content-type": "application/json",
+            "retry-after": "15"
+          },
+          "code": "rate_limit_exceeded",
+          "body_tom_tat": {
+            "error": {
+              "message": "Mọi khoá của DichVuGia (1) đang nghỉ vì hết hạn mức; khoá sớm nhất dùng lại sau 15 s.",
+              "type": "rate_limit_error",
+              "code": "rate_limit_exceeded"
+            }
+          }
+        },
+        "status": 429,
+        "headers": {
+          "content-type": "application/json",
+          "retry-after": "15"
+        },
+        "code": "rate_limit_exceeded",
+        "body_tom_tat": {
+          "error": {
+            "message": "Mọi khoá của DichVuGia (1) đang nghỉ vì hết hạn mức; khoá sớm nhất dùng lại sau 15 s.",
+            "type": "rate_limit_error",
+            "code": "rate_limit_exceeded"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000015.0
+        },
+        "_nghi_ma": {
+          "…0001": 429
+        },
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_429_han_muc_2k",
+      "nhom": "429_han_muc",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_429_nghi_60s_sang_K2_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000060.0
+        },
+        "_nghi_ma": {
+          "…0001": 429
+        },
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_429_han_muc_3k",
+      "nhom": "429_han_muc",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_429_30s_K2_429_tran_600s_sang_K3_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000030.0,
+          "…0002": 1700000600.0
+        },
+        "_nghi_ma": {
+          "…0001": 429,
+          "…0002": 429
+        },
+        "_chat_duoc": [
+          "…0003"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0003",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0003": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_429_han_muc_3k_het_sach",
+      "nhom": "429_han_muc",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "thu_het_3_khoa_429_retry_after_min_20s",
+      "ket_qua_khach": {
+        "status": 429,
+        "headers": {
+          "content-type": "application/json",
+          "retry-after": "20"
+        },
+        "code": "rate_limit_exceeded",
+        "body_tom_tat": {
+          "error": {
+            "message": "Rate limit exceeded",
+            "type": "rate_limit_error",
+            "code": "rate_limit_exceeded"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000020.0,
+          "…0002": 1700000045.0,
+          "…0003": 1700000030.0
+        },
+        "_nghi_ma": {
+          "…0001": 429,
+          "…0002": 429,
+          "…0003": 429
+        },
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0003": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_401_403_1k",
+      "nhom": "401_403_khoa_hong",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "401",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_nghi_3600s_che_khoa_trong_thong_diep",
+      "ket_qua_khach": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 401,
+        "body_tom_tat": {
+          "error": {
+            "message": "Upstream error 401 for …0001",
+            "type": "authentication_error",
+            "code": 401
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700003600.0
+        },
+        "_nghi_ma": {
+          "…0001": 401
+        },
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_401_403_2k",
+      "nhom": "401_403_khoa_hong",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_403_nghi_3600s_sang_K2_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700003600.0
+        },
+        "_nghi_ma": {
+          "…0001": 403
+        },
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_401_403_3k",
+      "nhom": "401_403_khoa_hong",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "401",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 3,
+          "khoa": "…0003",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0003",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_401_K2_403_sang_K3_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700003600.0,
+          "…0002": 1700003600.0
+        },
+        "_nghi_ma": {
+          "…0001": 401,
+          "…0002": 403
+        },
+        "_chat_duoc": [
+          "…0003"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0003",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0003",
+        "_dem": {
+          "…0003": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_401_403_3k_chan_vung",
+      "nhom": "401_403_khoa_hong",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "403",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_chan_vung_tra_ngay_khong_danh_dau",
+      "ket_qua_khach": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 403,
+        "body_tom_tat": {
+          "error": {
+            "message": "Upstream error 403 for …0001",
+            "type": "permission_error",
+            "code": 403
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_5xx_va_mang_1k",
+      "nhom": "5xx_va_mang",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "503",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_chi_1_khoa_tra_503",
+      "ket_qua_khach": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 503,
+        "body_tom_tat": {
+          "error": {
+            "message": "Server error 503",
+            "type": "api_error",
+            "code": 503
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_5xx_va_mang_2k_502",
+      "nhom": "5xx_va_mang",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "502",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_them_1_khoa_khi_K1_502_sang_K2_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_5xx_va_mang_2k_connect_error",
+      "nhom": "5xx_va_mang",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "connect_error",
+          "aclose": null
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_them_1_khoa_khi_K1_connect_error_sang_K2_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        null,
+        true
+      ]
+    },
+    {
+      "id": "chat_5xx_va_mang_3k_chi_thu_them_1",
+      "nhom": "5xx_va_mang",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "500",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "503",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "chi_thu_them_dung_1_khoa_dung_sau_K2_khong_goi_K3",
+      "ket_qua_khach": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": 503,
+        "body_tom_tat": {
+          "error": {
+            "message": "Server error 503",
+            "type": "api_error",
+            "code": 503
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_5xx_va_mang_1k_qua_lon",
+      "nhom": "5xx_va_mang",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "qua_lon",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_qua_tran_2048B_tra_502_upstream_too_large",
+      "ket_qua_khach": {
+        "status": 502,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "upstream_too_large",
+        "body_tom_tat": {
+          "error": {
+            "message": "DichVuGia (api.example.test): phản hồi quá lớn (vượt trần 0 MB (1048 bytes))",
+            "type": "api_error",
+            "code": "upstream_too_large"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_dut_giua_luong_1k",
+      "nhom": "dut_giua_luong",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "dut_sau_byte_dau_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_phat_sse_stream_interrupted",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": null,
+        "cac_khuc_sse": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"bat-dau\"}}]}\n\n",
+          "data: {\"error\": {\"message\": \"DichVuGia: luồng đứt giữa chừng (RemoteProtocolError)\", \"type\": \"api_error\", \"code\": \"stream_interrupted\"}}\n\n"
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_dut_giua_luong_2k",
+      "nhom": "dut_giua_luong",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "dut_sau_byte_dau_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_sau_byte_dau_khong_thu_K2",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": null,
+        "cac_khuc_sse": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"bat-dau\"}}]}\n\n",
+          "data: {\"error\": {\"message\": \"DichVuGia: luồng đứt giữa chừng (ReadError)\", \"type\": \"api_error\", \"code\": \"stream_interrupted\"}}\n\n"
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_dut_giua_luong_3k",
+      "nhom": "dut_giua_luong",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "dut_sau_byte_dau_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_truoc_byte_dau_K1_429_sang_K2_sau_byte_dau_dut_khong_doi_K3",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": null,
+        "cac_khuc_sse": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"bat-dau\"}}]}\n\n",
+          "data: {\"error\": {\"message\": \"DichVuGia: luồng đứt giữa chừng (RemoteProtocolError)\", \"type\": \"api_error\", \"code\": \"stream_interrupted\"}}\n\n"
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000060.0
+        },
+        "_nghi_ma": {
+          "…0001": 429
+        },
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    },
+    {
+      "id": "chat_cham_timeout_1k_send",
+      "nhom": "cham_timeout",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "timeout_send",
+          "aclose": null
+        }
+      ],
+      "doi_luc_nao": "khong_doi_tra_504_timeout",
+      "ket_qua_khach": {
+        "status": 504,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "timeout",
+        "body_tom_tat": {
+          "error": {
+            "message": "DichVuGia (api.example.test) không trả lời kịp: ReadTimeout",
+            "type": "api_error",
+            "code": "timeout"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        null
+      ]
+    },
+    {
+      "id": "chat_cham_timeout_2k_send",
+      "nhom": "cham_timeout",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "timeout_send",
+          "aclose": null
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_json",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_them_1_khoa_khi_K1_timeout_sang_K2_200",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": null,
+        "body_tom_tat": {
+          "id": "chatcmpl-gia",
+          "object": "chat.completion",
+          "choice0": {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            },
+            "finish_reason": "stop"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        null,
+        true
+      ]
+    },
+    {
+      "id": "chat_cham_timeout_3k_send",
+      "nhom": "cham_timeout",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "timeout_send",
+          "aclose": null
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "timeout_send",
+          "aclose": null
+        }
+      ],
+      "doi_luc_nao": "chi_thu_them_1_khoa_dung_sau_K2_khong_goi_K3",
+      "ket_qua_khach": {
+        "status": 504,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "timeout",
+        "body_tom_tat": {
+          "error": {
+            "message": "DichVuGia (api.example.test) không trả lời kịp: ReadTimeout",
+            "type": "api_error",
+            "code": "timeout"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [],
+        "_khong_co": {},
+        "_model_duoc": [],
+        "_kn": {},
+        "_dang_dung": null,
+        "_dem": {}
+      },
+      "aclose": [
+        null,
+        null
+      ]
+    },
+    {
+      "id": "chat_cham_timeout_1k_doc_than",
+      "nhom": "cham_timeout",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "cham_doc_than",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_qua_tran_doc_than_tra_504_upstream_timeout",
+      "ket_qua_khach": {
+        "status": 504,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "code": "upstream_timeout",
+        "body_tom_tat": {
+          "error": {
+            "message": "DichVuGia (api.example.test) không trả lời kịp: quá thời gian đọc",
+            "type": "api_error",
+            "code": "upstream_timeout"
+          }
+        }
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_khach_huy_1k_truoc_byte_dau",
+      "nhom": "khach_huy",
+      "so_khoa": 1,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_khach_huy_truoc_byte_dau_dong_upstream",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": "cancelled",
+        "da_huy": true,
+        "cac_khuc_sse_truoc_huy": []
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_khach_huy_2k_sau_byte_dau",
+      "nhom": "khach_huy",
+      "so_khoa": 2,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "khong_doi_khach_huy_sau_byte_dau_khong_thu_K2",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": "cancelled",
+        "da_huy": true,
+        "cac_khuc_sse_truoc_huy": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"xin \"}}]}\n\n"
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {},
+        "_nghi_ma": {},
+        "_chat_duoc": [
+          "…0001"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0001",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0001",
+        "_dem": {
+          "…0001": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true
+      ]
+    },
+    {
+      "id": "chat_khach_huy_3k_sau_chuyen_khoa",
+      "nhom": "khach_huy",
+      "so_khoa": 3,
+      "thu_tu_thu": [
+        {
+          "luot": 1,
+          "khoa": "…0001",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0001",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "429",
+          "aclose": true,
+          "so_lan_aclose": 1
+        },
+        {
+          "luot": 2,
+          "khoa": "…0002",
+          "model": "m1",
+          "endpoint": "/v1/chat/completions",
+          "headers_quan_trong": {
+            "authorization": "Bearer …0002",
+            "content-type": "application/json"
+          },
+          "ket_qua_upstream": "200_sse",
+          "aclose": true,
+          "so_lan_aclose": 1
+        }
+      ],
+      "doi_luc_nao": "doi_K1_429_sang_K2_khach_huy_sau_byte_dau_khong_thu_K3",
+      "ket_qua_khach": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "code": "cancelled",
+        "da_huy": true,
+        "cac_khuc_sse_truoc_huy": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"xin \"}}]}\n\n"
+        ]
+      },
+      "danh_dau": {
+        "_nghi": {
+          "…0001": 1700000060.0
+        },
+        "_nghi_ma": {
+          "…0001": 429
+        },
+        "_chat_duoc": [
+          "…0002"
+        ],
+        "_khong_co": {},
+        "_model_duoc": [
+          [
+            "…0002",
+            "m1"
+          ]
+        ],
+        "_kn": {},
+        "_dang_dung": "…0002",
+        "_dem": {
+          "…0001": {
+            "luot": {},
+            "so_429": 1,
+            "dung_cuoi": null,
+            "lan_429_cuoi": 1700000000.0
+          },
+          "…0002": {
+            "luot": {
+              "chat": 1
+            },
+            "so_429": 0,
+            "dung_cuoi": 1700000000.0,
+            "lan_429_cuoi": null
+          }
+        }
+      },
+      "aclose": [
+        true,
+        true
+      ]
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "moc_thoi_gian": 1700000000.0,
+  "tong_so_ca": 93,
+  "theo_tep": {
+    "chuyen_tiep_chat.json": {
+      "tong": 40,
+      "theo_nhom": {
+        "200_thuong": 3,
+        "200_stream": 3,
+        "400_khoa_sai": 6,
+        "404_model": 5,
+        "429_han_muc": 4,
+        "401_403_khoa_hong": 4,
+        "5xx_va_mang": 5,
+        "dut_giua_luong": 3,
+        "cham_timeout": 4,
+        "khach_huy": 3
+      },
+      "theo_so_khoa": {
+        "1": 12,
+        "2": 14,
+        "3": 14
+      }
+    },
+    "chuyen_tiep_nhi_phan.json": {
+      "tong": 24,
+      "theo_nhom": {
+        "nhi_phan_200": 3,
+        "nhi_phan_dut_giua_luong": 3,
+        "nhi_phan_khach_huy": 3,
+        "kha_nang_cach_ly_va_phan_xu": 15
+      },
+      "theo_so_khoa": {
+        "1": 8,
+        "2": 9,
+        "3": 7
+      }
+    },
+    "combo_da_nguon.json": {
+      "tong": 29,
+      "theo_nhom": {
+        "200_thuong": 2,
+        "200_stream": 2,
+        "400_phan_xu": 3,
+        "404_413_501": 2,
+        "429_ha_bac": 2,
+        "401_403_mo_ngay": 2,
+        "5xx_cau_chi": 2,
+        "khong_chan_lua_chon_cuoi": 2,
+        "loc_sach_thu_danh_sach_goc": 2,
+        "dut_sau_byte_dau": 2,
+        "qua_tran_timeout": 2,
+        "khach_huy": 4,
+        "combo_boc_chuyen_tiep_nhieu_khoa": 2
+      },
+      "theo_so_nguon": {
+        "2": 14,
+        "3": 15
+      }
+    }
+  },
+  "kiem_tra_an_toan": {
+    "khong_duong_dan_may_that": true,
+    "khong_khoa_chua_che": true,
+    "xac_dinh_100_phan_tram": true
+  }
+}
