@@ -27,8 +27,9 @@ def encode(v):
         return v
     if isinstance(v, str):
         if any(0xD800 <= ord(c) <= 0xDFFF for c in v):
-            b = v.encode("utf-16-le", "surrogatepass")
-            return {"$utf16": [int.from_bytes(b[i : i + 2], "little") for i in range(0, len(b), 2)]}
+            raise ValueError(
+                "rust-anything Python recorder không hỗ trợ lone surrogate; kiểm trực tiếp ở pytest/cargo test"
+            )
         return v
     if isinstance(v, bytes):
         return {"$bytes": list(v)}
@@ -69,6 +70,8 @@ K2 = "khoa-gia-hai-00005678"
 K3 = "khoa-gia-ba-00009012"
 K_ALLOW = "sk-khoa-tu-xa-RIENG-7777"
 
+# Không đưa lone surrogate (\ud800..\udfff) vào inputs: rust-anything Python recorder không hỗ trợ $utf16/lone surrogate; surrogate kiểm trực tiếp ở test/test_rust_chuyen_tiep_thuan.py và port.rs.
+
 # 1. ds_khoa
 ds_khoa_cases = [
     "",
@@ -87,9 +90,6 @@ ds_khoa_cases = [
     f"{K2}, {K1}, {K3}, {K1}, {K2}, {K_ALLOW}",
     f"khoá-việt-01, khoá-việt-02, {K_ALLOW}",
     f"🦀,🔑,{K1},🦀",
-    "\ud800",
-    "\udfff",
-    f"a\ud800b,c\udfffd,a\ud800b",
     [],
     [""],
     ["   ", "\t\n", "\xa0\u3000"],
@@ -100,7 +100,6 @@ ds_khoa_cases = [
     [None, "", "   ", K1, 123, True, False, 0, 1.5, K2],
     [float("nan"), float("inf"), float("-inf"), -0.0, 10**400, -10**400],
     [b"khoa-gia-bytes", ("t", 1), ["long", "nhau"], {"khoa": 1}],
-    ["\ud800", "\udfff", " \ud800 ", "\ud800"],
     ["\u200b", f"\u200b{K1}", K1, "tiếng-việt-🦀"],
     None,
     0,
@@ -161,10 +160,6 @@ ct_cases = [
     "text/tiếng-việt",
     "🦀/png",
     "image/🦀",
-    "\ud800",
-    "text/\ud800",
-    "text/plain\udfff",
-    "\ud800/\udfff",
     None,
     0,
     123,
@@ -251,10 +246,6 @@ ten_tep_cases = [
     ("thư_mục/tài_liệu_tiếng_việt.docx",),
     ("🦀.png",),
     ("thư_mục/ảnh_🦀.jpg",),
-    ("\ud800",),
-    ("\udfff",),
-    ("tep_\ud800.txt",),
-    ("thu_muc/\udfff",),
     ("%ED%A0%80",),
     ("", "mac_dinh.bin"),
     ("", ""),
@@ -266,7 +257,6 @@ ten_tep_cases = [
     ("a/b/tep.txt", "mac_dinh.bin"),
     ("\x00\x01", False),
     ("   ", 0),
-    ("\ud800", "\udfff"),
 ]
 for ws in UNICODE_WS[:8]:
     ten_tep_cases.append((f"{ws}..tep.txt{ws}",))
@@ -351,7 +341,6 @@ status_codes = [
     "500",
     "200",
     "",
-    "\ud800",
     [],
     [500],
     {},
@@ -397,13 +386,10 @@ cat_duong_cases = [
     (["a", "b", "c"], "\n", 3),
     (["a", "b", "c"], "\u3000", 3),
     (["a", "b", "c"], "🦀", 3),
-    (["a", "b", "c"], "\ud800", 3),
     (["🦀", "🦀", "🦀"], " > ", 4),
     (["🦀", "🦀", "🦀"], " > ", 3),
     (["tiếng", "việt", "🦀"], " > ", 11),
     (["tiếng", "việt", "🦀"], " > ", 10),
-    (["a\ud800", "b\udfff", "c"], " > ", 6),
-    (["a\ud800", "b\udfff", "c"], " > ", 5),
     (("a", "b", "c"), " > ", 5),
     (("a", "b", "c"), " > ", 9),
     ((), " > ", 0),
@@ -455,8 +441,6 @@ che_khoa_cases = [
     ("123456789012", ["123456789012"]),  # len 12 -> …9012
     ("khoa-gia-a🦀", ["khoa-gia-a🦀"]),  # len 11 -> …
     ("khoa-gia-ab🦀", ["khoa-gia-ab🦀"]),  # len 12 -> …ab🦀
-    ("x khoa-gia-0\ud800ab y", ["khoa-gia-0\ud800ab"]),
-    ("x khoa-gia-0🦀\udfff y", ["khoa-gia-0🦀\udfff"]),
     ("x khoa-gia-🦀🦀🦀🦀 y", ["khoa-gia-🦀🦀🦀🦀"]),
     # Thứ tự thay tuần tự
     (f"dung {K1} va khoa-gia-mot", ["khoa-gia-mot", K1]),
@@ -474,8 +458,6 @@ che_khoa_cases = [
     # Chuỗi ngắn / rỗng trong chuoi_nhay_cam
     ("abcdef", ["abc", "def"]),
     ("abcdef", ["", "abc"]),
-    ("tiếng việt 🦀 \ud800", ["tiếng", "🦀", "\ud800"]),
-    ("dong1\ud800\ndong2\udfff", ["\ud800", "\udfff"]),
     # van_ban không phải str nhưng chuoi_nhay_cam rỗng (không lặp)
     (None, []),
     (123, []),
@@ -541,12 +523,6 @@ nhan_khoa_cases = [
     "khoa-gia-🦀🦀🦀🦀",
     "khoá-việt-ábcd",
     "e\u0301" * 6,
-    "\ud800",
-    "\udfff",
-    "aaaaaaaaaa\ud800",  # len 11
-    "aaaaaaaaaaa\ud800",  # len 12
-    "khoa-gia-\ud800\udfffab",
-    "khoa-gia-\ud800\udfff\ud800\udfff",
     True,
     1,
     123,
@@ -599,8 +575,6 @@ retry_cases = [
     [" 42.5 "],
     ["Wed, 21 Oct 2015 07:28:00 GMT"],
     ["khong-hop-le"],
-    ["\ud800"],
-    ["12\ud800"],
     [0],
     [False],
     [[], 60.0, 600.0],
@@ -614,6 +588,11 @@ retry_cases = [
     ["nan", float("nan"), 600.0],
     ["0.2", 10.0, 50.0],
     ["10", 60.0, None],
+    ["15", 60.0, 600.0, True],
+    ["Wed, 21 Oct 2015 07:28:00 GMT", 60.0, 600.0, True],
+    ["", 60.0, 600.0, True],
+    [" 42.5 ", 60.0, 600.0, True],
+    ["500", 30.0, 120.0, True],
 ]
 for ws in UNICODE_WS:
     retry_cases.append([f"{ws}12.5{ws}"])

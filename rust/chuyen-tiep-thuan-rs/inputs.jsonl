@@ -14,9 +14,6 @@
 {"fn": "ds_khoa", "args": ["khoa-gia-hai-00005678, khoa-gia-mot-00001234, khoa-gia-ba-00009012, khoa-gia-mot-00001234, khoa-gia-hai-00005678, sk-khoa-tu-xa-RIENG-7777"]}
 {"fn": "ds_khoa", "args": ["kho\u00e1-vi\u1ec7t-01, kho\u00e1-vi\u1ec7t-02, sk-khoa-tu-xa-RIENG-7777"]}
 {"fn": "ds_khoa", "args": ["\ud83e\udd80,\ud83d\udd11,khoa-gia-mot-00001234,\ud83e\udd80"]}
-{"fn": "ds_khoa", "args": [{"$utf16": [55296]}]}
-{"fn": "ds_khoa", "args": [{"$utf16": [57343]}]}
-{"fn": "ds_khoa", "args": [{"$utf16": [97, 55296, 98, 44, 99, 57343, 100, 44, 97, 55296, 98]}]}
 {"fn": "ds_khoa", "args": [[]]}
 {"fn": "ds_khoa", "args": [[""]]}
 {"fn": "ds_khoa", "args": [["   ", "\t\n", "\u00a0\u3000"]]}
@@ -27,7 +24,6 @@
 {"fn": "ds_khoa", "args": [[null, "", "   ", "khoa-gia-mot-00001234", 123, true, false, 0, 1.5, "khoa-gia-hai-00005678"]]}
 {"fn": "ds_khoa", "args": [[{"$num": "NaN"}, {"$num": "Infinity"}, {"$num": "-Infinity"}, {"$num": "-0"}, {"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, {"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]]}
 {"fn": "ds_khoa", "args": [[{"$bytes": [107, 104, 111, 97, 45, 103, 105, 97, 45, 98, 121, 116, 101, 115]}, {"$tuple": ["t", 1]}, ["long", "nhau"], {"khoa": 1}]]}
-{"fn": "ds_khoa", "args": [[{"$utf16": [55296]}, {"$utf16": [57343]}, {"$utf16": [32, 55296, 32]}, {"$utf16": [55296]}]]}
 {"fn": "ds_khoa", "args": [["\u200b", "\u200bkhoa-gia-mot-00001234", "khoa-gia-mot-00001234", "ti\u1ebfng-vi\u1ec7t-\ud83e\udd80"]]}
 {"fn": "ds_khoa", "args": [null]}
 {"fn": "ds_khoa", "args": [0]}
@@ -111,10 +107,6 @@
 {"fn": "lam_sach_content_type", "args": ["text/ti\u1ebfng-vi\u1ec7t"]}
 {"fn": "lam_sach_content_type", "args": ["\ud83e\udd80/png"]}
 {"fn": "lam_sach_content_type", "args": ["image/\ud83e\udd80"]}
-{"fn": "lam_sach_content_type", "args": [{"$utf16": [55296]}]}
-{"fn": "lam_sach_content_type", "args": [{"$utf16": [116, 101, 120, 116, 47, 55296]}]}
-{"fn": "lam_sach_content_type", "args": [{"$utf16": [116, 101, 120, 116, 47, 112, 108, 97, 105, 110, 57343]}]}
-{"fn": "lam_sach_content_type", "args": [{"$utf16": [55296, 47, 57343]}]}
 {"fn": "lam_sach_content_type", "args": [null]}
 {"fn": "lam_sach_content_type", "args": [0]}
 {"fn": "lam_sach_content_type", "args": [123]}
@@ -235,10 +227,6 @@
 {"fn": "lam_sach_ten_tep", "args": ["th\u01b0_m\u1ee5c/t\u00e0i_li\u1ec7u_ti\u1ebfng_vi\u1ec7t.docx"]}
 {"fn": "lam_sach_ten_tep", "args": ["\ud83e\udd80.png"]}
 {"fn": "lam_sach_ten_tep", "args": ["th\u01b0_m\u1ee5c/\u1ea3nh_\ud83e\udd80.jpg"]}
-{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [55296]}]}
-{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [57343]}]}
-{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [116, 101, 112, 95, 55296, 46, 116, 120, 116]}]}
-{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [116, 104, 117, 95, 109, 117, 99, 47, 57343]}]}
 {"fn": "lam_sach_ten_tep", "args": ["%ED%A0%80"]}
 {"fn": "lam_sach_ten_tep", "args": ["", "mac_dinh.bin"]}
 {"fn": "lam_sach_ten_tep", "args": ["", ""]}
@@ -250,7 +238,6 @@
 {"fn": "lam_sach_ten_tep", "args": ["a/b/tep.txt", "mac_dinh.bin"]}
 {"fn": "lam_sach_ten_tep", "args": ["\u0000\u0001", false]}
 {"fn": "lam_sach_ten_tep", "args": ["   ", 0]}
-{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [55296]}, {"$utf16": [57343]}]}
 {"fn": "lam_sach_ten_tep", "args": ["\t..tep.txt\t"]}
 {"fn": "lam_sach_ten_tep", "args": [".\t.hidden"]}
 {"fn": "lam_sach_ten_tep", "args": ["\n..tep.txt\n"]}
@@ -418,8 +405,6 @@
 {"fn": "phan_loai", "args": ["200"]}
 {"fn": "phan_loai_loi_mac_dinh", "args": [""]}
 {"fn": "phan_loai", "args": [""]}
-{"fn": "phan_loai_loi_mac_dinh", "args": [{"$utf16": [55296]}]}
-{"fn": "phan_loai", "args": [{"$utf16": [55296]}]}
 {"fn": "phan_loai_loi_mac_dinh", "args": [[]]}
 {"fn": "phan_loai", "args": [[]]}
 {"fn": "phan_loai_loi_mac_dinh", "args": [[500]]}
@@ -465,13 +450,10 @@
 {"fn": "cat_duong", "args": [["a", "b", "c"], "\n", 3]}
 {"fn": "cat_duong", "args": [["a", "b", "c"], "\u3000", 3]}
 {"fn": "cat_duong", "args": [["a", "b", "c"], "\ud83e\udd80", 3]}
-{"fn": "cat_duong", "args": [["a", "b", "c"], {"$utf16": [55296]}, 3]}
 {"fn": "cat_duong", "args": [["\ud83e\udd80", "\ud83e\udd80", "\ud83e\udd80"], " > ", 4]}
 {"fn": "cat_duong", "args": [["\ud83e\udd80", "\ud83e\udd80", "\ud83e\udd80"], " > ", 3]}
 {"fn": "cat_duong", "args": [["ti\u1ebfng", "vi\u1ec7t", "\ud83e\udd80"], " > ", 11]}
 {"fn": "cat_duong", "args": [["ti\u1ebfng", "vi\u1ec7t", "\ud83e\udd80"], " > ", 10]}
-{"fn": "cat_duong", "args": [[{"$utf16": [97, 55296]}, {"$utf16": [98, 57343]}, "c"], " > ", 6]}
-{"fn": "cat_duong", "args": [[{"$utf16": [97, 55296]}, {"$utf16": [98, 57343]}, "c"], " > ", 5]}
 {"fn": "cat_duong", "args": [{"$tuple": ["a", "b", "c"]}, " > ", 5]}
 {"fn": "cat_duong", "args": [{"$tuple": ["a", "b", "c"]}, " > ", 9]}
 {"fn": "cat_duong", "args": [{"$tuple": []}, " > ", 0]}
@@ -516,8 +498,6 @@
 {"fn": "che_khoa", "args": ["123456789012", ["123456789012"]]}
 {"fn": "che_khoa", "args": ["khoa-gia-a\ud83e\udd80", ["khoa-gia-a\ud83e\udd80"]]}
 {"fn": "che_khoa", "args": ["khoa-gia-ab\ud83e\udd80", ["khoa-gia-ab\ud83e\udd80"]]}
-{"fn": "che_khoa", "args": [{"$utf16": [120, 32, 107, 104, 111, 97, 45, 103, 105, 97, 45, 48, 55296, 97, 98, 32, 121]}, [{"$utf16": [107, 104, 111, 97, 45, 103, 105, 97, 45, 48, 55296, 97, 98]}]]}
-{"fn": "che_khoa", "args": [{"$utf16": [120, 32, 107, 104, 111, 97, 45, 103, 105, 97, 45, 48, 55358, 56704, 57343, 32, 121]}, [{"$utf16": [107, 104, 111, 97, 45, 103, 105, 97, 45, 48, 55358, 56704, 57343]}]]}
 {"fn": "che_khoa", "args": ["x khoa-gia-\ud83e\udd80\ud83e\udd80\ud83e\udd80\ud83e\udd80 y", ["khoa-gia-\ud83e\udd80\ud83e\udd80\ud83e\udd80\ud83e\udd80"]]}
 {"fn": "che_khoa", "args": ["dung khoa-gia-mot-00001234 va khoa-gia-mot", ["khoa-gia-mot", "khoa-gia-mot-00001234"]]}
 {"fn": "che_khoa", "args": ["dung khoa-gia-mot-00001234 va khoa-gia-mot", ["khoa-gia-mot-00001234", "khoa-gia-mot"]]}
@@ -532,8 +512,6 @@
 {"fn": "che_khoa", "args": ["abc def", "ad"]}
 {"fn": "che_khoa", "args": ["abcdef", ["abc", "def"]]}
 {"fn": "che_khoa", "args": ["abcdef", ["", "abc"]]}
-{"fn": "che_khoa", "args": [{"$utf16": [116, 105, 7871, 110, 103, 32, 118, 105, 7879, 116, 32, 55358, 56704, 32, 55296]}, ["ti\u1ebfng", "\ud83e\udd80", {"$utf16": [55296]}]]}
-{"fn": "che_khoa", "args": [{"$utf16": [100, 111, 110, 103, 49, 55296, 10, 100, 111, 110, 103, 50, 57343]}, [{"$utf16": [55296]}, {"$utf16": [57343]}]]}
 {"fn": "che_khoa", "args": [null, []]}
 {"fn": "che_khoa", "args": [123, []]}
 {"fn": "che_khoa", "args": [false, []]}
@@ -605,12 +583,6 @@
 {"fn": "nhan_khoa", "args": ["khoa-gia-\ud83e\udd80\ud83e\udd80\ud83e\udd80\ud83e\udd80"]}
 {"fn": "nhan_khoa", "args": ["kho\u00e1-vi\u1ec7t-\u00e1bcd"]}
 {"fn": "nhan_khoa", "args": ["e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301"]}
-{"fn": "nhan_khoa", "args": [{"$utf16": [55296]}]}
-{"fn": "nhan_khoa", "args": [{"$utf16": [57343]}]}
-{"fn": "nhan_khoa", "args": [{"$utf16": [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 55296]}]}
-{"fn": "nhan_khoa", "args": [{"$utf16": [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 55296]}]}
-{"fn": "nhan_khoa", "args": [{"$utf16": [107, 104, 111, 97, 45, 103, 105, 97, 45, 55296, 57343, 97, 98]}]}
-{"fn": "nhan_khoa", "args": [{"$utf16": [107, 104, 111, 97, 45, 103, 105, 97, 45, 55296, 57343, 55296, 57343]}]}
 {"fn": "nhan_khoa", "args": [true]}
 {"fn": "nhan_khoa", "args": [1]}
 {"fn": "nhan_khoa", "args": [123]}
@@ -687,8 +659,6 @@
 {"fn": "doc_retry_after_so", "args": [" 42.5 "]}
 {"fn": "doc_retry_after_so", "args": ["Wed, 21 Oct 2015 07:28:00 GMT"]}
 {"fn": "doc_retry_after_so", "args": ["khong-hop-le"]}
-{"fn": "doc_retry_after_so", "args": [{"$utf16": [55296]}]}
-{"fn": "doc_retry_after_so", "args": [{"$utf16": [49, 50, 55296]}]}
 {"fn": "doc_retry_after_so", "args": [0]}
 {"fn": "doc_retry_after_so", "args": [false]}
 {"fn": "doc_retry_after_so", "args": [[], 60.0, 600.0]}
@@ -702,6 +672,11 @@
 {"fn": "doc_retry_after_so", "args": ["nan", {"$num": "NaN"}, 600.0]}
 {"fn": "doc_retry_after_so", "args": ["0.2", 10.0, 50.0]}
 {"fn": "doc_retry_after_so", "args": ["10", 60.0, null]}
+{"fn": "doc_retry_after_so", "args": ["15", 60.0, 600.0, true]}
+{"fn": "doc_retry_after_so", "args": ["Wed, 21 Oct 2015 07:28:00 GMT", 60.0, 600.0, true]}
+{"fn": "doc_retry_after_so", "args": ["", 60.0, 600.0, true]}
+{"fn": "doc_retry_after_so", "args": [" 42.5 ", 60.0, 600.0, true]}
+{"fn": "doc_retry_after_so", "args": ["500", 30.0, 120.0, true]}
 {"fn": "doc_retry_after_so", "args": ["\t12.5\t"]}
 {"fn": "doc_retry_after_so", "args": ["\t"]}
 {"fn": "doc_retry_after_so", "args": ["\n12.5\n"]}

@@ -1,10 +1,12 @@
 """Kiểm thử đơn vị, cầu nối Rust và đối chiếu biên cho `chuyen_tiep_thuan` (đợt 6)."""
 import email.utils
 import importlib.util
+import json
 import logging
 import math
 import os
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -595,6 +597,152 @@ def test_che_khop_kho_che():
         assert legacy._che(val) == kho.che(val)
 
 
+def test_che_theo_chinh_sach_kho(monkeypatch):
+    """Lỗi 5: _che/che_khoa/nhan_khoa dùng chung app.kho.che ở cả off và shadow."""
+    monkeypatch.setattr(kho, "che", lambda v: f"TUY_CHINH:{str(v)[-2:]}" if v else "RONG")
+    ct = _tao_ct(khoa=[_KHOA_DAI])
+    for mode in ("off", "shadow"):
+        monkeypatch.setenv("WEB2API_RUST_CHUYEN_TIEP_THUAN", mode)
+        assert legacy._che(_KHOA_DAI) == "TUY_CHINH:01"
+        assert ct.che_khoa(f"loi {_KHOA_DAI}") == "loi TUY_CHINH:01"
+        assert ct.nhan_khoa(_KHOA_DAI) == "TUY_CHINH:01"
+        assert legacy.che_khoa(f"loi {_KHOA_DAI}", [_KHOA_DAI]) == "loi TUY_CHINH:01"
+        assert legacy.nhan_khoa(_KHOA_DAI) == "TUY_CHINH:01"
+
+
+def test_doc_retry_after_chi_strip_mot_lan(monkeypatch):
+    """Lỗi 2: nhánh ngày HTTP chỉ gọi strip() một lần (off và shadow)."""
+    class OneShotStr(str):
+        def __new__(cls, val, tra_self=False):
+            obj = super().__new__(cls, val)
+            obj._calls = 0
+            obj._tra_self = tra_self
+            return obj
+
+        def strip(self, *args, **kwargs):
+            self._calls += 1
+            if self._calls > 1:
+                raise RuntimeError("không được gọi strip lần hai")
+            return self if self._tra_self else str(self).strip(*args, **kwargs)
+
+    for mode in ("off", "shadow"):
+        monkeypatch.setenv("WEB2API_RUST_CHUYEN_TIEP_THUAN", mode)
+        for tra_self in (False, True):
+            assert chuyen_tiep.doc_retry_after(OneShotStr(_HTTP_DATE, tra_self), _HTTP_DATE_TS - 30.0) == 30.0
+            assert combo.doc_retry_after(OneShotStr(_HTTP_DATE, tra_self), _HTTP_DATE_TS - 30.0) == 30.0
+            assert chuyen_tiep.doc_retry_after(OneShotStr("12", tra_self), 1000.0) == 12.0
+        assert legacy.doc_retry_after_so(OneShotStr("15"), 60.0, 600.0, True) == 15.0
+        assert legacy.doc_retry_after_so(OneShotStr(_HTTP_DATE), 60.0, 600.0, True) is None
+
+
+def test_ds_khoa_va_content_type_lop_con_python(monkeypatch):
+    """Lỗi 3 & 4: ds_khoa dùng giao thức lặp; lam_sach_content_type giữ ngữ nghĩa re.match với str con."""
+    class SubList(list):
+        def __iter__(self):
+            return iter(["a"])
+
+    class CtKeep(str):
+        def __str__(self):
+            return self
+
+        def strip(self):
+            return "text/plain\n"
+
+    class CtBad2(str):
+        def __str__(self):
+            return self
+
+        def strip(self):
+            return "text/plain\n\n"
+
+    class CtNonStr(str):
+        def __str__(self):
+            return self
+
+        def strip(self):
+            return 123
+
+    monkeypatch.setenv("WEB2API_RUST_CHUYEN_TIEP_THUAN", "off")
+    assert chuyen_tiep.ds_khoa(SubList()) == ["a"]
+    assert chuyen_tiep.lam_sach_content_type(CtKeep("x")) == "text/plain\n"
+    assert chuyen_tiep.lam_sach_content_type(CtBad2("x")) == "application/octet-stream"
+    with pytest.raises(TypeError):
+        chuyen_tiep.lam_sach_content_type(CtNonStr("x"))
+
+
+def test_corpus_sach_va_surrogate_truc_tiep():
+    """Lỗi 1: corpus không chứa $utf16 giả, replay khớp 100% legacy và kiểm surrogate lẻ trực tiếp."""
+    root = Path(__file__).resolve().parents[1]
+    crate = root / "rust/chuyen-tiep-thuan-rs"
+    assert "$utf16" not in (crate / "inputs.jsonl").read_text(encoding="utf-8")
+    cases_text = (crate / "cases.jsonl").read_text(encoding="utf-8")
+    assert "$utf16" not in cases_text
+
+    def _decode(v):
+        if isinstance(v, list):
+            return [_decode(x) for x in v]
+        if not isinstance(v, dict):
+            return v
+        if len(v) == 1:
+            k, x = next(iter(v.items()))
+            if k == "$int":
+                return int(x)
+            if k == "$float":
+                return float(x)
+            if k == "$num":
+                return {"NaN": float("nan"), "Infinity": float("inf"), "-Infinity": -float("inf"), "-0": -0.0}[x]
+            if k == "$undefined":
+                return None
+            if k == "$tuple":
+                return tuple(_decode(x))
+            if k == "$set":
+                return set(_decode(x))
+            if k == "$bytes":
+                return bytes(x)
+            if k == "$dict":
+                return {_decode(dk): _decode(dv) for dk, dv in x}
+        return {dk: _decode(dv) for dk, dv in v.items()}
+
+    for line in cases_text.split("\n"):
+        if not line:
+            continue
+        case = json.loads(line)
+        args = list(case["args"])
+        while args and args[-1] == {"$undefined": True}:
+            args.pop()
+        fn = getattr(legacy, case["fn"])
+        try:
+            res = fn(*_decode(args))
+        except Exception as exc:
+            assert "error" in case and f"{type(exc).__name__}: {exc}" == case["error"]
+        else:
+            assert "ok" in case and bridge._cung_ket_qua(res, _decode(case["ok"]))
+
+    # Kiểm trực tiếp surrogate lẻ cho cả 9 hàm (không thể ghi qua JSON/UTF-8 của rust-anything 4.1.0)
+    assert legacy.ds_khoa("\ud800") == ["\ud800"]
+    assert legacy.ds_khoa("\ud800, \udfff, \ud800") == ["\ud800", "\udfff"]
+    assert legacy.lam_sach_content_type("\ud800/plain") == "application/octet-stream"
+    assert legacy.lam_sach_ten_tep("thu_muc/\ud800.txt") == "\ud800.txt"
+    with pytest.raises(TypeError):
+        legacy.phan_loai_loi_mac_dinh("\ud800")
+    with pytest.raises(TypeError):
+        legacy.phan_loai("\ud800")
+    assert legacy.cat_duong(["\ud800", "\udfff"], " > ", 5) == "\ud800 > \udfff"
+    assert legacy.che_khoa("x \ud800 y", ["\ud800"]) == "x … y"
+    assert legacy.nhan_khoa("a" * 8 + "\ud800bcd") == "…\ud800bcd"
+    assert legacy.doc_retry_after_so("\ud800") is None
+
+
+def test_kiem_pytest_dot6_dung_khoa_allowlist():
+    """Lỗi 6: WEB2API_ADMIN_KEY trong rust/kiem_pytest_dot6.py thuộc allowlist .gitleaks.toml."""
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "rust/kiem_pytest_dot6.py").read_text(encoding="utf-8")
+    m = re.search(r'WEB2API_ADMIN_KEY="([^"]+)"', script)
+    assert m is not None
+    gitleaks = (root / ".gitleaks.toml").read_text(encoding="utf-8")
+    assert m.group(1) in gitleaks
+
+
 def test_new_executes_rust(monkeypatch):
     mode = os.environ.get("WEB2API_RUST_CHUYEN_TIEP_THUAN", "off").strip().lower()
     native = bridge._nap_rust()
@@ -621,3 +769,24 @@ def test_new_executes_rust(monkeypatch):
     assert combo.doc_retry_after(123, 1000.0) == 123.0
     assert combo.phan_loai(429) == "het_han_muc"
     assert kham_pha.phan_loai_loi_mac_dinh(503) == "may_chu_loi"
+
+    # Ca native bổ sung cho Lỗi 2, 3, 4 và surrogate
+    class SubList(list):
+        def __iter__(self):
+            return iter(["a"])
+
+    class CtKeep(str):
+        def __str__(self):
+            return self
+
+        def strip(self):
+            return "text/plain\n"
+
+    class OneShotStr(str):
+        def strip(self):
+            raise RuntimeError("không được gọi strip")
+
+    assert chuyen_tiep.ds_khoa(SubList()) == ["a"]
+    assert chuyen_tiep.ds_khoa("\ud800") == ["\ud800"]
+    assert chuyen_tiep.lam_sach_content_type(CtKeep("x")) == "text/plain\n"
+    assert bridge.goi("doc_retry_after_so", OneShotStr("15"), 60.0, 600.0, True) == 15.0

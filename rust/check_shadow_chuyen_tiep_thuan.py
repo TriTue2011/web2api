@@ -11,7 +11,34 @@ if str(root.parent) not in sys.path:
     sys.path.insert(0, str(root.parent))
 
 from app import chuyen_tiep_thuan as old, rust_chuyen_tiep_thuan as bridge
-from check_shadow import DemLech, decode
+from check_shadow import DemLech
+
+
+def _decode(v):
+    """Giải mã đúng codec Python recorder (không giải $utf16 vì recorder coi đó là dict)."""
+    if isinstance(v, list):
+        return [_decode(x) for x in v]
+    if not isinstance(v, dict):
+        return v
+    if len(v) == 1:
+        key, x = next(iter(v.items()))
+        if key == "$int":
+            return int(x)
+        if key == "$float":
+            return float(x)
+        if key == "$num":
+            return {"NaN": float("nan"), "Infinity": float("inf"), "-Infinity": -float("inf"), "-0": -0.0}[x]
+        if key == "$undefined":
+            return None
+        if key == "$tuple":
+            return tuple(_decode(x))
+        if key == "$set":
+            return set(_decode(x))
+        if key == "$bytes":
+            return bytes(x)
+        if key == "$dict":
+            return {_decode(k): _decode(val) for k, val in x}
+    return {k: _decode(x) for k, x in v.items()}
 
 cases = [
     json.loads(line)
@@ -28,12 +55,16 @@ for case in cases:
     args = list(case["args"])
     while args and args[-1] == {"$undefined": True}:
         args.pop()
-    args = decode(args)
+    args = _decode(args)
     fn = getattr(old, case["fn"])
     try:
         result, error = fn(*args), None
     except Exception as exc:
         result, error = None, exc
+    if "error" in case:
+        assert error is not None and f"{type(error).__name__}: {error}" == case["error"]
+    elif "ok" in case:
+        assert error is None and bridge._cung_ket_qua(result, _decode(case["ok"]))
     try:
         value, native_error = bridge.goi(case["fn"], *args), None
     except Exception as exc:
@@ -62,7 +93,7 @@ for case in cases:
         args = list(case["args"])
         while args and args[-1] == {"$undefined": True}:
             args.pop()
-        getattr(shadow, case["fn"])(*decode(args))
+        getattr(shadow, case["fn"])(*_decode(args))
 
 assert not mismatches and shadow.stats["mismatches"] == 0
 print(

@@ -47,7 +47,7 @@ def run(kind, timeout, modes="off,shadow,new"):
         env = dict(
             os.environ,
             WEB2API_DATA=str(ROOT / "rust/.tmp" / ("dot6-data-" + label)),
-            WEB2API_ADMIN_KEY="rust-dot6-synthetic-admin-key-0123456789",
+            WEB2API_ADMIN_KEY="sk-lan-0000000000000000000000000000xyzw",
         )
         env.update({"WEB2API_RUST_" + f: mode for f in FLAGS})
         cmd = [

@@ -129,12 +129,14 @@ def _cat_duong(duong: list[str]) -> str:
 
 def doc_retry_after(gia_tri: str | None, bay_gio: float) -> float:
     """Số giây nghỉ từ Retry-After (giây hoặc ngày HTTP), kẹp trong [1, NGHI_429_TRAN]."""
-    chuoi = str(gia_tri) if gia_tri else None
-    kq = _goi_chuyen_tiep_thuan("doc_retry_after_so", chuoi, NGHI_429_MAC_DINH, NGHI_429_TRAN)
+    if not gia_tri:
+        return NGHI_429_MAC_DINH
+    s = str(gia_tri).strip()
+    kq = _goi_chuyen_tiep_thuan("doc_retry_after_so", s, NGHI_429_MAC_DINH, NGHI_429_TRAN, True)
     if kq is not None:
         return kq
     try:
-        giay = email.utils.parsedate_to_datetime(chuoi.strip()).timestamp() - bay_gio
+        giay = email.utils.parsedate_to_datetime(s).timestamp() - bay_gio
     except (TypeError, ValueError):
         giay = None
     if giay is None or giay != giay:

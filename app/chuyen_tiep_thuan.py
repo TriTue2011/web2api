@@ -2,13 +2,14 @@
 import re
 import urllib.parse
 
+from app import kho as _kho
+
 MAU_CONTENT_TYPE = re.compile(r"^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$")
 
 
 def _che(gia_tri) -> str:
-    """Dạng che «…abcd». Khoá ngắn (<12 ký tự) chỉ còn «…»."""
-    s = str(gia_tri or "")
-    return "…" + s[-4:] if len(s) >= 12 else "…"
+    """Uỷ quyền che khoá sang `app.kho.che`."""
+    return _kho.che(gia_tri)
 
 
 def ds_khoa(gia_tri) -> list[str]:
@@ -99,11 +100,14 @@ def nhan_khoa(khoa: str) -> str:
     return _che(khoa) if khoa else "(không khoá)"
 
 
-def doc_retry_after_so(gia_tri: str | None, mac_dinh: float = 60.0, tran: float = 600.0) -> float | None:
+def doc_retry_after_so(gia_tri: str | None, mac_dinh: float = 60.0, tran: float = 600.0, da_strip: bool | None = None) -> float | None:
     """Đọc Retry-After dạng số giây kẹp trong [1, tran]; trả None nếu không phải số."""
-    if not gia_tri:
-        return mac_dinh
-    s = gia_tri.strip()
+    if da_strip:
+        s = gia_tri
+    else:
+        if not gia_tri:
+            return mac_dinh
+        s = gia_tri.strip()
     try:
         giay = float(s)
     except ValueError:

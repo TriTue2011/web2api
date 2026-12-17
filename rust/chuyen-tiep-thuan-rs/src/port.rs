@@ -28,7 +28,8 @@ fn is_ct_part(part: &str) -> bool {
 }
 
 fn is_valid_content_type(s: &str) -> bool {
-    let Some((kind, subtype)) = s.split_once('/') else {
+    let trimmed = s.strip_suffix('\n').unwrap_or(s);
+    let Some((kind, subtype)) = trimmed.split_once('/') else {
         return false;
     };
     is_ct_part(kind) && is_ct_part(subtype)
@@ -102,16 +103,35 @@ pub fn ds_khoa(py: Python<'_>, gia_tri: Bound<'_, PyAny>) -> PyResult<Py<PyAny>>
     } else {
         gia_tri
     };
-    let Ok(items) = current.cast::<PyList>() else {
+    if !current.is_instance_of::<PyList>() {
         return Ok(PyList::empty(py).into_any().unbind());
-    };
+    }
     let ra = PyList::empty(py);
     let seen = PySet::empty(py)?;
-    for k in items.iter() {
+    let mut use_set = true;
+    for item in current.try_iter()? {
+        let k = item?;
         let cleaned = k.str()?.call_method0("strip")?;
-        if cleaned.is_truthy()? && !seen.contains(&cleaned)? {
-            seen.add(&cleaned)?;
-            ra.append(&cleaned)?;
+        if !cleaned.is_truthy()? {
+            continue;
+        }
+        if use_set && cleaned.is_exact_instance_of::<PyString>() {
+            if !seen.contains(&cleaned)? {
+                seen.add(&cleaned)?;
+                ra.append(&cleaned)?;
+            }
+        } else {
+            use_set = false;
+            let mut da_co = false;
+            for prev in ra.iter() {
+                if prev.eq(&cleaned)? {
+                    da_co = true;
+                    break;
+                }
+            }
+            if !da_co {
+                ra.append(&cleaned)?;
+            }
         }
     }
     Ok(ra.into_any().unbind())
@@ -126,9 +146,18 @@ pub fn lam_sach_content_type(py: Python<'_>, ct: Bound<'_, PyAny>) -> PyResult<P
             .unbind());
     }
     let s = ct.str()?.call_method0("strip")?;
-    if s.extract::<String>()
-        .is_ok_and(|rs| is_valid_content_type(&rs))
-    {
+    let is_valid = if s.is_instance_of::<PyString>() {
+        s.extract::<String>()
+            .is_ok_and(|rs| is_valid_content_type(&rs))
+    } else {
+        py.import("re")?
+            .call_method1(
+                "match",
+                (r"^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$", &s),
+            )?
+            .is_truthy()?
+    };
+    if is_valid {
         return Ok(s.unbind());
     }
     Ok(PyString::new(py, "application/octet-stream")
@@ -277,17 +306,25 @@ pub fn nhan_khoa(py: Python<'_>, khoa: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> 
 
 /// Đọc Retry-After dạng số giây kẹp trong `[1, tran]`; trả `None` nếu không phải số.
 #[pyfunction]
-#[pyo3(signature = (gia_tri, mac_dinh=default_f64(60.0), tran=default_f64(600.0)))]
+#[pyo3(signature = (gia_tri, mac_dinh=default_f64(60.0), tran=default_f64(600.0), da_strip=None))]
 pub fn doc_retry_after_so(
     py: Python<'_>,
     gia_tri: Bound<'_, PyAny>,
     mac_dinh: Py<PyAny>,
     tran: Py<PyAny>,
+    da_strip: Option<Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
-    if !gia_tri.is_truthy()? {
+    let already_stripped = match da_strip {
+        Some(v) => v.is_truthy()?,
+        None => false,
+    };
+    let s = if already_stripped {
+        gia_tri
+    } else if !gia_tri.is_truthy()? {
         return Ok(mac_dinh);
-    }
-    let s = gia_tri.call_method0("strip")?;
+    } else {
+        gia_tri.call_method0("strip")?
+    };
     let float_fn = py.import("builtins")?.getattr("float")?;
     let giay = match float_fn.call1((&s,)) {
         Ok(val) => val,
@@ -314,6 +351,7 @@ mod tests {
     #[test]
     fn kiem_tra_helper_rust() {
         assert!(is_valid_content_type("text/plain"));
+        assert!(is_valid_content_type("text/plain\n"));
         assert!(is_valid_content_type("application/vnd.api+json"));
         assert!(is_valid_content_type("A0!#$&^_.+-/z9!#$&^_.+-"));
         assert!(!is_valid_content_type(""));
@@ -323,6 +361,9 @@ mod tests {
         assert!(!is_valid_content_type("a/b/c"));
         assert!(!is_valid_content_type("text/plain; charset=utf-8"));
         assert!(!is_valid_content_type("tëxt/plain"));
+        assert!(!is_valid_content_type("text/plain\n\n"));
+        assert!(!is_valid_content_type("text/plain\r\n"));
+        assert!(!is_valid_content_type("\ntext/plain"));
 
         assert_eq!(sanitize_filename_rust("../../thu_muc/tep.txt"), "tep.txt");
         assert_eq!(sanitize_filename_rust("..\\..\\secret.txt"), "secret.txt");
@@ -350,12 +391,35 @@ mod tests {
 class SubStr(str):
     pass
 
+class SubList(list):
+    def __iter__(self):
+        return iter(["a"])
+
 assert ds_khoa("a, b\nc  a\t\n , d") == ["a", "b", "c", "d"]
 assert ds_khoa(SubStr("k1, k2 k1")) == ["k1", "k2"]
+assert ds_khoa(SubList()) == ["a"]
 assert ds_khoa(["  x ", 1, "1", "", "x", " y "]) == ["x", "1", "y"]
 assert ds_khoa(("a", "b")) == []
 assert ds_khoa(None) == []
 assert ds_khoa("\ud800, \ud801, \ud800") == ["\ud800", "\ud801"]
+
+class CtKeep(str):
+    def __str__(self):
+        return self
+    def strip(self):
+        return "text/plain\n"
+
+class CtBad2(str):
+    def __str__(self):
+        return self
+    def strip(self):
+        return "text/plain\n\n"
+
+class CtNonStr(str):
+    def __str__(self):
+        return self
+    def strip(self):
+        return 123
 
 assert lam_sach_content_type("  text/plain \n") == "text/plain"
 assert lam_sach_content_type("application/vnd.api+json") == "application/vnd.api+json"
@@ -364,6 +428,14 @@ assert lam_sach_content_type("a/b/c") == "application/octet-stream"
 assert lam_sach_content_type("") == "application/octet-stream"
 assert lam_sach_content_type(None) == "application/octet-stream"
 assert lam_sach_content_type("\ud800/plain") == "application/octet-stream"
+assert lam_sach_content_type(CtKeep("x")) == "text/plain\n"
+assert lam_sach_content_type(CtBad2("x")) == "application/octet-stream"
+try:
+    lam_sach_content_type(CtNonStr("x"))
+except TypeError:
+    pass
+else:
+    raise AssertionError("cần TypeError")
 
 assert lam_sach_ten_tep("../../thu_muc/tep.txt") == "tep.txt"
 assert lam_sach_ten_tep("..\\..\\secret.txt") == "secret.txt"
@@ -439,6 +511,12 @@ assert doc_retry_after_so("nan") == 60.0
 assert doc_retry_after_so("inf") == 600.0
 assert doc_retry_after_so("-inf") == 1.0
 assert doc_retry_after_so("Wed, 21 Oct 2015 07:28:00 GMT") is None
+class OneShotStr(str):
+    def strip(self):
+        raise RuntimeError("không được gọi strip")
+
+assert doc_retry_after_so(OneShotStr("15"), da_strip=True) == 15.0
+
 try:
     doc_retry_after_so(123)
 except AttributeError:

@@ -371,11 +371,14 @@ def ds_khoa(gia_tri) -> list[str]:
 
 def doc_retry_after(gia_tri: str | None, bay_gio: float) -> float:
     """Số giây nghỉ từ Retry-After (giây hoặc ngày HTTP); thiếu/hỏng → 60; trần 600; tối thiểu 1."""
-    kq = _goi_chuyen_tiep_thuan("doc_retry_after_so", gia_tri, NGHI_429_MAC_DINH, NGHI_429_TRAN)
+    if not gia_tri:
+        return NGHI_429_MAC_DINH
+    s = gia_tri.strip()
+    kq = _goi_chuyen_tiep_thuan("doc_retry_after_so", s, NGHI_429_MAC_DINH, NGHI_429_TRAN, True)
     if kq is not None:
         return kq
     try:
-        giay = email.utils.parsedate_to_datetime(gia_tri.strip()).timestamp() - bay_gio
+        giay = email.utils.parsedate_to_datetime(s).timestamp() - bay_gio
     except (TypeError, ValueError):
         giay = None
     if giay is None or giay != giay:  # NaN

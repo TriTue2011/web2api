@@ -1,21 +1,20 @@
 {"fn": "ds_khoa", "args": ["thu-nghiem-dot6-0001, thu-nghiem-dot6-0002\nthu-nghiem-dot6-0001"]}
 {"fn": "lam_sach_content_type", "args": ["application/json"]}
 {"fn": "lam_sach_ten_tep", "args": ["../tep-thu.txt", "tep"]}
-{"fn": "doc_retry_after_so", "args": ["15", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["15", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "che_khoa", "args": ["loi thu-nghiem-dot6-0001 va muoi-mot-11", ["thu-nghiem-dot6-0001", "muoi-mot-11"]]}
 {"fn": "nhan_khoa", "args": ["thu-nghiem-dot6-0001"]}
 {"fn": "cat_duong", "args": [["m1:200:ok", "m2:429:het_han_muc"], " > ", 2048]}
-{"fn": "doc_retry_after_so", "args": ["25", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["25", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "phan_loai", "args": [429]}
 {"fn": "phan_loai_loi_mac_dinh", "args": [429]}
 {"fn": "phan_loai_loi_mac_dinh", "args": [503]}
-{"fn": "doc_retry_after_so", "args": ["Wed, 21 Oct 2015 07:28:00 GMT", {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": ["123", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["Wed, 21 Oct 2015 07:28:00 GMT", {"$float": "60.0"}, {"$float": "600.0"}, true]}
+{"fn": "doc_retry_after_so", "args": ["123", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "nhan_khoa", "args": [""]}
 {"fn": "phan_loai", "args": [null]}
 {"fn": "cat_duong", "args": [null, " > ", 2048]}
 {"fn": "phan_loai_loi_mac_dinh", "args": [null]}
-{"fn": "doc_retry_after_so", "args": [123, {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "phan_loai", "args": [200]}
 {"fn": "ds_khoa", "args": ["PRIVATE"]}
 {"fn": "lam_sach_content_type", "args": ["text/plain"]}
@@ -207,21 +206,38 @@
 {"fn": "lam_sach_ten_tep", "args": ["...", "tep_kw.bin"]}
 {"fn": "doc_retry_after_so", "args": [null, {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": ["", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["0", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["0", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["-0.0", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["-0.0", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["-5", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["-5", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["0.5", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["0.5", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["15", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["10_0", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["10_0", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["9999", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["9999", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["nan", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["nan", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["NaN", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["NaN", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["-nan", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["-nan", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["inf", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["inf", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["+inf", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["+inf", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["-inf", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["-inf", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["1e400", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["1e400", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["42.5", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": [" 42.5 ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["12.5", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["\u000b12.5\u000b", {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": ["\f12.5\f", {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": ["\u001c12.5\u001c", {"$float": "60.0"}, {"$float": "600.0"}]}
@@ -234,6 +250,7 @@
 {"fn": "doc_retry_after_so", "args": [" 12.5 ", {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": [" 12.5 ", {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": ["　12.5　", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "doc_retry_after_so", "args": ["\u000b", {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": ["\f", {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": ["\u001c", {"$float": "60.0"}, {"$float": "600.0"}]}
@@ -247,15 +264,9 @@
 {"fn": "doc_retry_after_so", "args": [" ", {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": ["　", {"$float": "60.0"}, {"$float": "600.0"}]}
 {"fn": "doc_retry_after_so", "args": ["Wed, 21 Oct 2015 07:28:00 GMT"]}
-{"fn": "doc_retry_after_so", "args": ["khong-hop-le", {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": [1.5, {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": ["1.5", {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": [true, {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": ["True", {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": [{"$num": "Infinity"}, {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": [{"$num": "NaN"}, {"$float": "60.0"}, {"$float": "600.0"}]}
-{"fn": "doc_retry_after_so", "args": [0, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["khong-hop-le", {"$float": "60.0"}, {"$float": "600.0"}, true]}
+{"fn": "doc_retry_after_so", "args": ["1.5", {"$float": "60.0"}, {"$float": "600.0"}, true]}
+{"fn": "doc_retry_after_so", "args": ["True", {"$float": "60.0"}, {"$float": "600.0"}, true]}
 {"fn": "nhan_khoa", "args": ["muoi-mot-11"]}
 {"fn": "nhan_khoa", "args": ["muoi-hai-012"]}
 {"fn": "che_khoa", "args": ["dau thu-nghiem-1234-tiep cuoi", ["thu-nghiem-1234", "…1234-tiep"]]}
@@ -326,3 +337,1417 @@
 {"fn": "cat_duong", "args": [["tiny", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "moi"]]}
 {"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"], " > ", 2048]}
 {"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]]}
+{"fn": "che_khoa", "args": ["loi thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001"]]}
+{"fn": "doc_retry_after_so", "args": ["12", {"$float": "60.0"}, {"$float": "600.0"}, true]}
+{"fn": "ds_khoa", "args": [["a"]]}
+{"fn": "lam_sach_content_type", "args": ["x"]}
+{"fn": "ds_khoa", "args": [{"a": "b"}]}
+{"fn": "ds_khoa", "args": ["x"]}
+{"fn": "ds_khoa", "args": [["a", 1]]}
+{"fn": "ds_khoa", "args": [{"a": {"b": "c"}}]}
+{"fn": "ds_khoa", "args": [{}]}
+{"fn": "ds_khoa", "args": [{"zebra": 1, "apple": 2, "10": 3, "2": 4, "é": 5, "Apple": 6}]}
+{"fn": "ds_khoa", "args": [{"n": {"$int": "9007199254740993"}, "f": {"$float": "1e+21"}, "t": 0.1, "neg": -7}]}
+{"fn": "ds_khoa", "args": [[3, 1, 2]]}
+{"fn": "lam_sach_content_type", "args": [".leading"]}
+{"fn": "lam_sach_content_type", "args": ["src/a/b.ts"]}
+{"fn": "lam_sach_content_type", "args": ["trailing."]}
+{"fn": "lam_sach_content_type", "args": ["a:b:c"]}
+{"fn": "lam_sach_content_type", "args": ["hello日本語のテキスト"]}
+{"fn": "lam_sach_content_type", "args": ["abc"]}
+{"fn": "lam_sach_content_type", "args": ["İstanbul"]}
+{"fn": "lam_sach_content_type", "args": ["😀日本語のテキスト"]}
+{"fn": "lam_sach_content_type", "args": ["hello world"]}
+{"fn": "lam_sach_content_type", "args": ["straße"]}
+{"fn": "lam_sach_content_type", "args": ["tab\tseparated"]}
+{"fn": "lam_sach_content_type", "args": ["a"]}
+{"fn": "lam_sach_content_type", "args": [""]}
+{"fn": "lam_sach_content_type", "args": ["  padded  "]}
+{"fn": "lam_sach_content_type", "args": [":"]}
+{"fn": "lam_sach_content_type", "args": ["tab\tseparatedİstanbul"]}
+{"fn": "lam_sach_content_type", "args": ["a😀b😀c😀"]}
+{"fn": "lam_sach_content_type", "args": ["{name} has {count} items"]}
+{"fn": "lam_sach_content_type", "args": ["HELLO"]}
+{"fn": "lam_sach_content_type", "args": ["ab"]}
+{"fn": "lam_sach_content_type", "args": ["😀"]}
+{"fn": "lam_sach_content_type", "args": ["key_name-1"]}
+{"fn": "lam_sach_content_type", "args": ["./x/**/*.json"]}
+{"fn": "lam_sach_content_type", "args": ["ΣΊΣΥΦΟΣ"]}
+{"fn": "lam_sach_content_type", "args": ["line1\nline2"]}
+{"fn": "lam_sach_content_type", "args": ["emoji 👍🏽 mix"]}
+{"fn": "lam_sach_content_type", "args": ["ahello world"]}
+{"fn": "lam_sach_content_type", "args": ["ns:key.path"]}
+{"fn": "lam_sach_content_type", "args": ["﻿bomHello World"]}
+{"fn": "lam_sach_content_type", "args": ["日本語のテキスト"]}
+{"fn": "lam_sach_content_type", "args": ["hello"]}
+{"fn": "lam_sach_content_type", "args": ["a..b"]}
+{"fn": "lam_sach_content_type", "args": [".leadingé"]}
+{"fn": "lam_sach_content_type", "args": ["emoji 👍🏽 mixHello World"]}
+{"fn": "lam_sach_content_type", "args": ["a😀b😀c"]}
+{"fn": "lam_sach_content_type", "args": ["hello world😀"]}
+{"fn": "lam_sach_content_type", "args": ["./x/**/*.jsonabc"]}
+{"fn": "lam_sach_content_type", "args": ["ns:key.pathabc"]}
+{"fn": "lam_sach_content_type", "args": ["a:b:c😀"]}
+{"fn": "lam_sach_content_type", "args": ["aa:b:c"]}
+{"fn": "lam_sach_content_type", "args": ["straßeünïcödé"]}
+{"fn": "lam_sach_content_type", "args": ["HELLO:"]}
+{"fn": "lam_sach_content_type", "args": ["a.b.c"]}
+{"fn": "lam_sach_content_type", "args": ["﻿bom"]}
+{"fn": "lam_sach_content_type", "args": ["é"]}
+{"fn": "lam_sach_content_type", "args": ["hello worldhello"]}
+{"fn": "lam_sach_content_type", "args": ["Hello World"]}
+{"fn": "lam_sach_content_type", "args": ["a{name} has {count} items"]}
+{"fn": "lam_sach_content_type", "args": ["ünïcödé日本語のテキスト"]}
+{"fn": "lam_sach_content_type", "args": ["straßetab\tseparated"]}
+{"fn": "lam_sach_content_type", "args": ["éa😀b😀c"]}
+{"fn": "lam_sach_content_type", "args": ["HELLOtrailing."]}
+{"fn": "lam_sach_content_type", "args": ["ünïcödéns:key.path"]}
+{"fn": "lam_sach_content_type", "args": ["éhello"]}
+{"fn": "lam_sach_content_type", "args": [".leadinga"]}
+{"fn": "lam_sach_content_type", "args": ["HELLOemoji 👍🏽 mix"]}
+{"fn": "lam_sach_content_type", "args": ["ünïcödé"]}
+{"fn": "lam_sach_content_type", "args": ["trailing.a..b"]}
+{"fn": "lam_sach_content_type", "args": ["HELLOsrc/a/b.ts"]}
+{"fn": "lam_sach_content_type", "args": ["abca..b"]}
+{"fn": "lam_sach_content_type", "args": ["Hello Worldns:key.path"]}
+{"fn": "lam_sach_content_type", "args": ["日本語のテキストHELLO"]}
+{"fn": "lam_sach_content_type", "args": ["HELLOa.b.c"]}
+{"fn": "lam_sach_content_type", "args": [".leadingab"]}
+{"fn": "lam_sach_content_type", "args": ["src/a/b.tsa:b:c"]}
+{"fn": "lam_sach_content_type", "args": ["a😀b😀csrc/a/b.ts"]}
+{"fn": "lam_sach_content_type", "args": [":😀"]}
+{"fn": "lam_sach_content_type", "args": ["tab\tseparatedab"]}
+{"fn": "lam_sach_content_type", "args": ["İstanbulünïcödé"]}
+{"fn": "lam_sach_content_type", "args": ["İstanbulHELLO"]}
+{"fn": "lam_sach_content_type", "args": ["İstanbul  padded  "]}
+{"fn": "lam_sach_content_type", "args": ["éünïcödé"]}
+{"fn": "lam_sach_content_type", "args": [".leadingİstanbul"]}
+{"fn": "lam_sach_content_type", "args": ["./x/**/*.jsonHello World"]}
+{"fn": "lam_sach_content_type", "args": ["abkey_name-1"]}
+{"fn": "lam_sach_content_type", "args": ["İstanbulkey_name-1"]}
+{"fn": "lam_sach_content_type", "args": [".leadingstraße"]}
+{"fn": "lam_sach_content_type", "args": ["a./x/**/*.json"]}
+{"fn": "lam_sach_content_type", "args": ["straßeé"]}
+{"fn": "lam_sach_content_type", "args": ["Hello World  padded  "]}
+{"fn": "lam_sach_content_type", "args": ["é﻿bom"]}
+{"fn": "lam_sach_content_type", "args": ["Hello Worlda:b:c"]}
+{"fn": "lam_sach_content_type", "args": ["straßeΣΊΣΥΦΟΣ"]}
+{"fn": "lam_sach_content_type", "args": ["İstanbul:"]}
+{"fn": "lam_sach_content_type", "args": ["hello world./x/**/*.json"]}
+{"fn": "lam_sach_content_type", "args": ["trailing.key_name-1"]}
+{"fn": "lam_sach_content_type", "args": ["日本語のテキストa.b.c"]}
+{"fn": "lam_sach_content_type", "args": ["abctab\tseparated"]}
+{"fn": "lam_sach_content_type", "args": [":line1\nline2"]}
+{"fn": "lam_sach_content_type", "args": ["hello worldemoji 👍🏽 mix"]}
+{"fn": "lam_sach_content_type", "args": ["a..bHello World"]}
+{"fn": "lam_sach_content_type", "args": ["abc😀"]}
+{"fn": "lam_sach_content_type", "args": ["hello worldİstanbul"]}
+{"fn": "lam_sach_content_type", "args": ["日本語のテキストa:b:c"]}
+{"fn": "lam_sach_content_type", "args": ["İstanbulemoji 👍🏽 mix"]}
+{"fn": "lam_sach_content_type", "args": ["ans:key.path"]}
+{"fn": "lam_sach_content_type", "args": ["ns:key.path{name} has {count} items"]}
+{"fn": "lam_sach_content_type", "args": ["a..bünïcödé"]}
+{"fn": "lam_sach_content_type", "args": ["ab{name} has {count} items"]}
+{"fn": "lam_sach_content_type", "args": ["Hello WorldHELLO"]}
+{"fn": "lam_sach_content_type", "args": ["héllo wörld"]}
+{"fn": "lam_sach_content_type", "args": ["👍🏽 thumbs"]}
+{"fn": "lam_sach_content_type", "args": ["日本語"]}
+{"fn": "lam_sach_content_type", "args": ["ılık ırmak"]}
+{"fn": "lam_sach_content_type", "args": ["👨‍👩‍👧 family"]}
+{"fn": "lam_sach_content_type", "args": ["a b"]}
+{"fn": "lam_sach_content_type", "args": ["a😀b"]}
+{"fn": "lam_sach_content_type", "args": ["a²b x½ y①"]}
+{"fn": "lam_sach_content_type", "args": ["aⅠb Ⅻ"]}
+{"fn": "lam_sach_content_type", "args": ["a𐐀b 𝐀bc"]}
+{"fn": "lam_sach_content_type", "args": ["कि ٣٤"]}
+{"fn": "lam_sach_content_type", "args": ["Iı İi"]}
+{"fn": "lam_sach_content_type", "args": ["K K k"]}
+{"fn": "lam_sach_content_type", "args": ["ſ s S"]}
+{"fn": "lam_sach_content_type", "args": ["x‍y 👨‍👩‍👧"]}
+{"fn": "lam_sach_content_type", "args": ["a b c　d"]}
+{"fn": "lam_sach_content_type", "args": ["١٢٣ ٤٥"]}
+{"fn": "lam_sach_content_type", "args": ["𝟘𝟙 ²³"]}
+{"fn": "lam_sach_content_type", "args": ["snake_case foo-bar o'neil"]}
+{"fn": "lam_sach_content_type", "args": ["ǅungla Ǆ"]}
+{"fn": "lam_sach_content_type", "args": ["one\r\ntwo threefour"]}
+{"fn": "lam_sach_content_type", "args": ["café café"]}
+{"fn": "lam_sach_content_type", "args": ["ΣΑΣ σας ς"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["tab\ts", "tab\tseparated"]}
+{"fn": "lam_sach_ten_tep", "args": ["line1\nline2"]}
+{"fn": "lam_sach_ten_tep", "args": ["rl", "Hello World"]}
+{"fn": "lam_sach_ten_tep", "args": ["key_name-1"]}
+{"fn": "lam_sach_ten_tep", "args": ["a😀b😀c", "İstanbultrailing."]}
+{"fn": "lam_sach_ten_tep", "args": ["ünïc", "a.b.cünïcödé"]}
+{"fn": "lam_sach_ten_tep", "args": ["helloé", "😀"]}
+{"fn": "lam_sach_ten_tep", "args": ["İstanbul", "a.b.c日本語のテキスト"]}
+{"fn": "lam_sach_ten_tep", "args": ["😀"]}
+{"fn": "lam_sach_ten_tep", "args": ["ΣΊΣΥΦΟΣ", "src/a/b.ts"]}
+{"fn": "lam_sach_ten_tep", "args": ["./x/**/*.json", "hello world"]}
+{"fn": "lam_sach_ten_tep", "args": ["a😀b😀c"]}
+{"fn": "lam_sach_ten_tep", "args": ["  padded  ./x/**/*.json"]}
+{"fn": "lam_sach_ten_tep", "args": ["﻿bomhello", "trailing."]}
+{"fn": "lam_sach_ten_tep", "args": ["ab", ".leadingkey_name-1"]}
+{"fn": "lam_sach_ten_tep", "args": ["straße", "a..b"]}
+{"fn": "lam_sach_ten_tep", "args": ["a.b.c", "ns:key.pathstraße"]}
+{"fn": "lam_sach_ten_tep", "args": ["straße"]}
+{"fn": "lam_sach_ten_tep", "args": ["﻿boma", "hello worlda.b.c"]}
+{"fn": "lam_sach_ten_tep", "args": ["ünïcödé", "line1\nline2"]}
+{"fn": "lam_sach_ten_tep", "args": ["a😀b😀c", "a😀b😀c"]}
+{"fn": "lam_sach_ten_tep", "args": [".leading"]}
+{"fn": "lam_sach_ten_tep", "args": ["straßea", "Hello World"]}
+{"fn": "lam_sach_ten_tep", "args": ["日本語のテキスト"]}
+{"fn": "lam_sach_ten_tep", "args": ["a😀b😀c", "éé"]}
+{"fn": "lam_sach_ten_tep", "args": ["İstanbulkey_name-1", "ab"]}
+{"fn": "lam_sach_ten_tep", "args": ["ad", ".leading"]}
+{"fn": "lam_sach_ten_tep", "args": ["é"]}
+{"fn": "lam_sach_ten_tep", "args": ["key_name-1a", "{name} has {count} items"]}
+{"fn": "lam_sach_ten_tep", "args": ["﻿bom", "a"]}
+{"fn": "lam_sach_ten_tep", "args": ["straße", "a.b.c"]}
+{"fn": "lam_sach_ten_tep", "args": ["a", "trailing.ΣΊΣΥΦΟΣ"]}
+{"fn": "lam_sach_ten_tep", "args": [""]}
+{"fn": "lam_sach_ten_tep", "args": ["HELLOΣΊΣΥΦΟΣ", "Υ"]}
+{"fn": "lam_sach_ten_tep", "args": ["trailing.", "tr"]}
+{"fn": "lam_sach_ten_tep", "args": ["./x/**/*.json", "a.b.c./x/**/*.json"]}
+{"fn": "lam_sach_ten_tep", "args": ["a:b:c", "a"]}
+{"fn": "lam_sach_ten_tep", "args": ["{name} has {count} items", "HELLO"]}
+{"fn": "lam_sach_ten_tep", "args": ["./x/**/*.json", "key_name-1"]}
+{"fn": "lam_sach_ten_tep", "args": ["éstraße", "abc"]}
+{"fn": "lam_sach_ten_tep", "args": ["HELLO", "ünïcödé"]}
+{"fn": "lam_sach_ten_tep", "args": ["ΦΟΣ日本語のテキス", "ΣΊΣΥΦΟΣ日本語のテキスト"]}
+{"fn": "lam_sach_ten_tep", "args": ["hello world", ""]}
+{"fn": "lam_sach_ten_tep", "args": ["{name} has {count} itemsa..b", "./x/**/*.json  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["src/a/b.tsa"]}
+{"fn": "lam_sach_ten_tep", "args": ["hello", "src/a/b.ts"]}
+{"fn": "lam_sach_ten_tep", "args": [":a.b.c", "a.b"]}
+{"fn": "lam_sach_ten_tep", "args": ["Hello World", "  padded  a..b"]}
+{"fn": "lam_sach_ten_tep", "args": ["日本語のテキスト", "ΣΊΣΥΦΟΣé"]}
+{"fn": "lam_sach_ten_tep", "args": ["hello", "straße"]}
+{"fn": "lam_sach_ten_tep", "args": ["straße", "﻿bom"]}
+{"fn": "lam_sach_ten_tep", "args": ["a", "a"]}
+{"fn": "lam_sach_ten_tep", "args": ["İstanbul{name} has {count} items", "trailing."]}
+{"fn": "lam_sach_ten_tep", "args": ["ésrc/a/b.ts", "{name} has {count} items"]}
+{"fn": "lam_sach_ten_tep", "args": ["abc", "a.b.cline1\nline2"]}
+{"fn": "lam_sach_ten_tep", "args": ["emoji 👍🏽 mix", "ns:key.path"]}
+{"fn": "lam_sach_ten_tep", "args": ["  padded  ", "日本語のテキスト"]}
+{"fn": "lam_sach_ten_tep", "args": ["日本語のテキスト:", "emoji 👍🏽 mixa.b.c"]}
+{"fn": "lam_sach_ten_tep", "args": ["Hello World", " Wo"]}
+{"fn": "lam_sach_ten_tep", "args": ["キ", "日本語のテキスト"]}
+{"fn": "lam_sach_ten_tep", "args": ["line1\nline2", "trailing."]}
+{"fn": "lam_sach_ten_tep", "args": ["emoji 👍🏽 mixab", "abc"]}
+{"fn": "lam_sach_ten_tep", "args": ["trailing."]}
+{"fn": "lam_sach_ten_tep", "args": ["", "ünïcödéabc"]}
+{"fn": "lam_sach_ten_tep", "args": ["ab", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["./x/**/*.json"]}
+{"fn": "lam_sach_ten_tep", "args": ["ab"]}
+{"fn": "lam_sach_ten_tep", "args": ["a.b.c", "a..b"]}
+{"fn": "lam_sach_ten_tep", "args": ["日本", "日本語のテキスト"]}
+{"fn": "lam_sach_ten_tep", "args": [".", "a.b.c"]}
+{"fn": "lam_sach_ten_tep", "args": ["a:b:c", ":hello world"]}
+{"fn": "lam_sach_ten_tep", "args": ["a:b:c"]}
+{"fn": "lam_sach_ten_tep", "args": ["ΣΊΣΥΦΟΣ", "﻿bom"]}
+{"fn": "lam_sach_ten_tep", "args": ["abc", "hello"]}
+{"fn": "lam_sach_ten_tep", "args": ["é", "é"]}
+{"fn": "lam_sach_ten_tep", "args": ["HELLO", "hello"]}
+{"fn": "lam_sach_ten_tep", "args": ["ATE", "tab\tseparated"]}
+{"fn": "lam_sach_ten_tep", "args": ["のテキス", "日本語のテキスト"]}
+{"fn": "lam_sach_ten_tep", "args": ["emoji 👍🏽 mix"]}
+{"fn": "lam_sach_ten_tep", "args": ["tab\tseparatedemoji 👍🏽 mix", ":"]}
+{"fn": "lam_sach_ten_tep", "args": ["./x/**/*.json", "ünïcödé"]}
+{"fn": "lam_sach_ten_tep", "args": ["./x/**/*.jsonkey_name-1", "日本語のテキスト"]}
+{"fn": "lam_sach_ten_tep", "args": [".leadingHello World"]}
+{"fn": "lam_sach_ten_tep", "args": ["src/a/b.ts"]}
+{"fn": "lam_sach_ten_tep", "args": ["😀ns:key.path", "a.b.c"]}
+{"fn": "lam_sach_ten_tep", "args": ["{name} has {count} items", "straße"]}
+{"fn": "lam_sach_ten_tep", "args": ["tab\tseparated"]}
+{"fn": "lam_sach_ten_tep", "args": ["tab\tseparated", "ünïcödé:"]}
+{"fn": "lam_sach_ten_tep", "args": ["{name} has {count} itemsHELLO", "trailing.trailing."]}
+{"fn": "lam_sach_ten_tep", "args": ["Σ", "ΣΊΣΥΦΟΣ"]}
+{"fn": "lam_sach_ten_tep", "args": ["trailing.", "abc"]}
+{"fn": "lam_sach_ten_tep", "args": ["é", "a:b:c"]}
+{"fn": "lam_sach_ten_tep", "args": ["Hello World", "ab"]}
+{"fn": "lam_sach_ten_tep", "args": ["{name} has {count} items", "s"]}
+{"fn": "lam_sach_ten_tep", "args": ["src/a/b.ts", "a:b:cstraße"]}
+{"fn": "lam_sach_ten_tep", "args": ["héllo wörld", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["👍🏽 thumbs", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["日本語", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["é", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["İstanbul", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["straße", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["ılık ırmak", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["👨‍👩‍👧 family", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["a b", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["ΣΊΣΥΦΟΣ", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["a😀b", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["﻿bom", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["a²b x½ y①", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["aⅠb Ⅻ", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["a𐐀b 𝐀bc", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["कि ٣٤", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["Iı İi", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["K K k", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["ſ s S", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["x‍y 👨‍👩‍👧", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["a b c　d", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["١٢٣ ٤٥", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["𝟘𝟙 ²³", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["snake_case foo-bar o'neil", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["ǅungla Ǆ", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["one\r\ntwo threefour", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["café café", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["ΣΑΣ σας ς", "  padded  "]}
+{"fn": "lam_sach_ten_tep", "args": ["", "héllo wörld"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "👍🏽 thumbs"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "日本語"]}
+{"fn": "lam_sach_ten_tep", "args": ["", ""]}
+{"fn": "lam_sach_ten_tep", "args": ["", "é"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "İstanbul"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "straße"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "ılık ırmak"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "👨‍👩‍👧 family"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "a b"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "ΣΊΣΥΦΟΣ"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "a😀b"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "﻿bom"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "a²b x½ y①"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "aⅠb Ⅻ"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "a𐐀b 𝐀bc"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "कि ٣٤"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "0.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [0.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "2147483648.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [100]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "1000.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [-1]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "2.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "10.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$num": "-0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "3.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "42.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [-2.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [1]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "1000000.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "9007199254740992.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [-7.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [0.1]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [0.30000000000000004]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "1e+21"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [1e-07]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [5e-324]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "1.7976931348623157e+308"}]}
+{"fn": "phan_loai", "args": [{"$float": "10.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "3.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "1000.0"}]}
+{"fn": "phan_loai", "args": [42]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [42]}
+{"fn": "phan_loai", "args": [{"$float": "100.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "100.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "-1.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "-1.0"}]}
+{"fn": "phan_loai", "args": [{"$num": "-0"}]}
+{"fn": "phan_loai", "args": [-2.5]}
+{"fn": "phan_loai", "args": [{"$float": "2.0"}]}
+{"fn": "phan_loai", "args": [1000000]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [1000000]}
+{"fn": "phan_loai", "args": [{"$float": "1.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "1.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "9007199254740992.0"}]}
+{"fn": "phan_loai", "args": [0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [0]}
+{"fn": "phan_loai", "args": [{"$float": "2147483648.0"}]}
+{"fn": "phan_loai", "args": [0.5]}
+{"fn": "phan_loai", "args": [-7.5]}
+{"fn": "phan_loai", "args": [0.1]}
+{"fn": "phan_loai", "args": [0.30000000000000004]}
+{"fn": "phan_loai", "args": [{"$float": "1e+21"}]}
+{"fn": "phan_loai", "args": [1e-07]}
+{"fn": "phan_loai", "args": [5e-324]}
+{"fn": "phan_loai", "args": [{"$float": "1.7976931348623157e+308"}]}
+{"fn": "cat_duong", "args": [["tab\tseparatedhello"]]}
+{"fn": "cat_duong", "args": [["", "a.b.c", "line1\nline2"]]}
+{"fn": "cat_duong", "args": [["a..b", "ünïcödé", "a.b.c"], "trailing.trailing.", {"$float": "1.0"}]}
+{"fn": "cat_duong", "args": [[], null, {"$float": "100.0"}]}
+{"fn": "cat_duong", "args": [["key_name-1"], null, {"$num": "-Infinity"}]}
+{"fn": "cat_duong", "args": [[], "emoji 👍🏽 mix", {"$float": "3.0"}]}
+{"fn": "cat_duong", "args": [["abc", "hello world"], "ünïcödé", {"$float": "-1.0"}]}
+{"fn": "cat_duong", "args": [[":", "{name} has {count} items"], "İstanbul", {"$float": "3.0"}]}
+{"fn": "cat_duong", "args": [["./x/**/*.json", "trailing.", "ΣΊΣΥΦΟΣ"], "é", {"$num": "NaN"}]}
+{"fn": "cat_duong", "args": [["﻿bom"]]}
+{"fn": "cat_duong", "args": [[], "a😀b😀c", {"$num": "-Infinity"}]}
+{"fn": "cat_duong", "args": [["hello", "日本語のテキスト", "ab"]]}
+{"fn": "cat_duong", "args": [[], null, {"$float": "42.0"}]}
+{"fn": "cat_duong", "args": [[], "a", {"$num": "NaN"}]}
+{"fn": "cat_duong", "args": [[], "日本語のテキスト"]}
+{"fn": "cat_duong", "args": [["ΣΊΣΥΦΟΣ", "ns:key.path", "ΣΊΣΥΦΟΣ"], "ns:key.path"]}
+{"fn": "cat_duong", "args": [["{name} has {count} items", "hello", ":"], "ns:key.path", {"$float": "2.0"}]}
+{"fn": "cat_duong", "args": [["trailing.", ".leadinga:b:c", ""], "emoji 👍🏽 mixtrailing.", {"$float": "0.0"}]}
+{"fn": "cat_duong", "args": [["", "tab\tseparatedünïcödé", "éns:key.path"], "ab", -2.5]}
+{"fn": "cat_duong", "args": [[], "./x/**/*.json", {"$float": "-1.0"}]}
+{"fn": "cat_duong", "args": [["Hello World", "emoji 👍🏽 mixemoji 👍🏽 mix"], "é"]}
+{"fn": "cat_duong", "args": [["  padded  ", "a:b:c"], "  padded  ", {"$num": "NaN"}]}
+{"fn": "cat_duong", "args": [["ns:key.pathHELLO", "emoji 👍🏽 mix"], ".leading", {"$float": "2147483648.0"}]}
+{"fn": "cat_duong", "args": [[], "straße", {"$float": "100.0"}]}
+{"fn": "cat_duong", "args": [["hellosrc/a/b.ts", "hello", "emoji 👍🏽 mix"], "  padded  ", {"$float": "100.0"}]}
+{"fn": "cat_duong", "args": [["İstanbul"], "é", 0.5]}
+{"fn": "cat_duong", "args": [[], "İstanbul", {"$float": "9007199254740992.0"}]}
+{"fn": "cat_duong", "args": [[".leadingHELLO"], null, {"$float": "1000000.0"}]}
+{"fn": "cat_duong", "args": [[], "", {"$num": "-Infinity"}]}
+{"fn": "cat_duong", "args": [["é", "İstanbul", "a..b"], "a:b:c"]}
+{"fn": "cat_duong", "args": [[":", "ünïcödé", "abc"], "ΣΊΣΥΦΟΣ", {"$float": "1000000.0"}]}
+{"fn": "cat_duong", "args": [["trailing."], "hello world"]}
+{"fn": "cat_duong", "args": [[], "ünïcödé", {"$float": "3.0"}]}
+{"fn": "cat_duong", "args": [[], "key_name-1", 0.5]}
+{"fn": "cat_duong", "args": [["  padded  ", "a:b:c", "😀"]]}
+{"fn": "cat_duong", "args": [["hello worldsrc/a/b.ts", "", "HELLO"], "./x/**/*.json", {"$float": "-1.0"}]}
+{"fn": "cat_duong", "args": [["{name} has {count} items", "trailing.", "  padded  "], "a😀b😀ca.b.c", {"$float": "1.0"}]}
+{"fn": "cat_duong", "args": [[], "é"]}
+{"fn": "cat_duong", "args": [["straße  padded  "], "tab\tseparated", {"$num": "NaN"}]}
+{"fn": "cat_duong", "args": [[":", "a:b:c"], "ab", 0.5]}
+{"fn": "cat_duong", "args": [["a..b", ".leading", "hello worldΣΊΣΥΦΟΣ"], null, {"$num": "-Infinity"}]}
+{"fn": "cat_duong", "args": [["tab\tseparated", "tab\tseparatedns:key.path", "tab\tseparated"], null, {"$float": "42.0"}]}
+{"fn": "cat_duong", "args": [[""], "İstanbul"]}
+{"fn": "cat_duong", "args": [["a..b"], null, {"$float": "0.0"}]}
+{"fn": "cat_duong", "args": [[":", "./x/**/*.json  padded  "], "日本語のテキスト", {"$float": "1000000.0"}]}
+{"fn": "cat_duong", "args": [[], null, {"$float": "3.0"}]}
+{"fn": "cat_duong", "args": [["hello world"]]}
+{"fn": "cat_duong", "args": [["src/a/b.ts", "ns:key.path", "src/a/b.tsns:key.path"], "key_name-1"]}
+{"fn": "cat_duong", "args": [["﻿bomhello world", "src/a/b.ts", "HELLO"], "ns:key.path", {"$num": "NaN"}]}
+{"fn": "cat_duong", "args": [["src/a/b.tsstraße", "trailing.", "ab"], "ab.leading"]}
+{"fn": "cat_duong", "args": [["hello"], "hello"]}
+{"fn": "cat_duong", "args": [["tab\tseparated", "./x/**/*.json"], null, {"$float": "1000000.0"}]}
+{"fn": "cat_duong", "args": [["a", "﻿bom"], "straßea..b"]}
+{"fn": "cat_duong", "args": [[], null, {"$float": "1000.0"}]}
+{"fn": "cat_duong", "args": [["ab"], "src/a/b.ts"]}
+{"fn": "cat_duong", "args": [[], ".leading", {"$num": "-0"}]}
+{"fn": "cat_duong", "args": [["tab\tseparated"], "Hello World", {"$float": "10.0"}]}
+{"fn": "cat_duong", "args": [[], "﻿bom", -2.5]}
+{"fn": "cat_duong", "args": [["straße", "日本語のテキスト", "a:b:c"], "ab", {"$float": "10.0"}]}
+{"fn": "cat_duong", "args": [["日本語のテキスト", "hello"], null, {"$float": "0.0"}]}
+{"fn": "cat_duong", "args": [[], "ns:key.patha.b.c", -2.5]}
+{"fn": "cat_duong", "args": [["key_name-1", "İstanbultrailing."], "a.b.c", {"$float": "100.0"}]}
+{"fn": "cat_duong", "args": [[":", "tab\tseparatedhello"], "  padded  ", {"$float": "1000000.0"}]}
+{"fn": "cat_duong", "args": [["tab\tseparatedabc"], ""]}
+{"fn": "cat_duong", "args": [["key_name-1", "😀", "hello"], "{name} has {count} items", {"$float": "9007199254740992.0"}]}
+{"fn": "cat_duong", "args": [[".leading", "İstanbul", "a"], "﻿bom", {"$num": "Infinity"}]}
+{"fn": "cat_duong", "args": [["ns:key.path"], "./x/**/*.json"]}
+{"fn": "cat_duong", "args": [[], "ΣΊΣΥΦΟΣ", {"$float": "0.0"}]}
+{"fn": "cat_duong", "args": [["Hello World"], "key_name-1", {"$float": "-1.0"}]}
+{"fn": "cat_duong", "args": [[], "😀", {"$num": "-0"}]}
+{"fn": "cat_duong", "args": [["a.b.c", "﻿bom", "a..b"], null, {"$float": "9007199254740992.0"}]}
+{"fn": "cat_duong", "args": [[".leading", "key_name-1"], null, {"$float": "2147483648.0"}]}
+{"fn": "cat_duong", "args": [[], "key_name-1", {"$float": "2.0"}]}
+{"fn": "cat_duong", "args": [[], "﻿bom", {"$num": "-Infinity"}]}
+{"fn": "cat_duong", "args": [["key_name-1abc"], "ab", {"$float": "3.0"}]}
+{"fn": "cat_duong", "args": [["ns:key.path", "İstanbul"], null, {"$num": "-Infinity"}]}
+{"fn": "cat_duong", "args": [["src/a/b.ts"], "tab\tseparated", {"$float": "1.0"}]}
+{"fn": "cat_duong", "args": [[], "ns:key.path", {"$float": "100.0"}]}
+{"fn": "cat_duong", "args": [["a.b.c", "ünïcödé"], "a😀b😀c"]}
+{"fn": "cat_duong", "args": [["hello", "﻿bom"], "hello world", {"$float": "9007199254740992.0"}]}
+{"fn": "cat_duong", "args": [["./x/**/*.json", "hellohello", "{name} has {count} items"]]}
+{"fn": "cat_duong", "args": [["😀", "{name} has {count} items"], "ΣΊΣΥΦΟΣns:key.path", {"$float": "1.0"}]}
+{"fn": "cat_duong", "args": [["src/a/b.ts"], "tab\tseparatedsrc/a/b.ts", {"$float": "3.0"}]}
+{"fn": "cat_duong", "args": [["trailing.", "  padded  "], "ΣΊΣΥΦΟΣa..b", {"$float": "1.0"}]}
+{"fn": "cat_duong", "args": [["key_name-1", "日本語のテキスト"]]}
+{"fn": "cat_duong", "args": [["İstanbul", "hello world  padded  ", "ünïcödé"], "helloünïcödé", {"$num": "Infinity"}]}
+{"fn": "cat_duong", "args": [["ΣΊΣΥΦΟΣab", "", "﻿bom"], null, {"$float": "100.0"}]}
+{"fn": "cat_duong", "args": [["😀", ""], "", {"$num": "Infinity"}]}
+{"fn": "cat_duong", "args": [["  padded  ", "tab\tseparated", "emoji 👍🏽 mix"], null, {"$float": "10.0"}]}
+{"fn": "cat_duong", "args": [[".leading", "é", "日本語のテキスト"], "😀", {"$float": "10.0"}]}
+{"fn": "cat_duong", "args": [[], "hello world", -2.5]}
+{"fn": "cat_duong", "args": [[], "ünïcödé", {"$num": "NaN"}]}
+{"fn": "cat_duong", "args": [["hello", "key_name-1", "a.b.c"], ".leading"]}
+{"fn": "cat_duong", "args": [[], "Hello World", 0.5]}
+{"fn": "cat_duong", "args": [["😀", "HELLO", "straße"], "HELLO", {"$float": "9007199254740992.0"}]}
+{"fn": "cat_duong", "args": [[], "日本語のテキストab", {"$float": "3.0"}]}
+{"fn": "cat_duong", "args": [["a..btab\tseparated", "日本語のテキスト", "line1\nline2"], "﻿bom", {"$float": "1000.0"}]}
+{"fn": "cat_duong", "args": [["a", "hello", "aba..b"], "  padded  ", {"$float": "0.0"}]}
+{"fn": "cat_duong", "args": [["日本語のテキスト"], null, {"$float": "1.0"}]}
+{"fn": "che_khoa", "args": ["ΣΊΣΥΦΟΣ", []]}
+{"fn": "che_khoa", "args": ["  padded  ", {}]}
+{"fn": "che_khoa", "args": [":é", []]}
+{"fn": "che_khoa", "args": ["a😀b😀c", {"a": "b"}]}
+{"fn": "che_khoa", "args": [":", null]}
+{"fn": "che_khoa", "args": ["line1\nline2  padded  ", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["a..b", {}]}
+{"fn": "che_khoa", "args": ["  padded  ", {"a": "b"}]}
+{"fn": "che_khoa", "args": [":", 0]}
+{"fn": "che_khoa", "args": ["ab", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": [".leading", "x"]}
+{"fn": "che_khoa", "args": [".leading", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": ["line1\nline2", null]}
+{"fn": "che_khoa", "args": ["😀", ["a", 1]]}
+{"fn": "che_khoa", "args": ["./x/**/*.json", ["a", 1]]}
+{"fn": "che_khoa", "args": ["a:b:c", ["a", 1]]}
+{"fn": "che_khoa", "args": ["emoji 👍🏽 mix", 0]}
+{"fn": "che_khoa", "args": ["", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": ["a", ["a", 1]]}
+{"fn": "che_khoa", "args": ["a..b", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["", "x"]}
+{"fn": "che_khoa", "args": ["abc", ["a", 1]]}
+{"fn": "che_khoa", "args": ["a:b:c", 0]}
+{"fn": "che_khoa", "args": ["straße", {}]}
+{"fn": "che_khoa", "args": ["HELLO", "x"]}
+{"fn": "che_khoa", "args": ["X", "x"]}
+{"fn": "che_khoa", "args": ["Hello World", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["straße", null]}
+{"fn": "che_khoa", "args": ["﻿bom", null]}
+{"fn": "che_khoa", "args": ["hello world", null]}
+{"fn": "che_khoa", "args": ["a", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": ["a.b.c", 0]}
+{"fn": "che_khoa", "args": ["İstanbul", "x"]}
+{"fn": "che_khoa", "args": ["a", {}]}
+{"fn": "che_khoa", "args": ["emoji 👍🏽 mix", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": ["hello", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": ["ab", true]}
+{"fn": "che_khoa", "args": ["abc", null]}
+{"fn": "che_khoa", "args": ["emoji 👍🏽 mix", true]}
+{"fn": "che_khoa", "args": ["key_name-1", ["a", 1]]}
+{"fn": "che_khoa", "args": ["ünïcödé", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["ΣΊΣΥΦΟΣ", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["tab\tseparateda", 0]}
+{"fn": "che_khoa", "args": ["ns:key.path", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": ["straße", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": ["ΣΊΣΥΦΟΣHELLO", ["a", 1]]}
+{"fn": "che_khoa", "args": ["hello", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["ns:key.path", []]}
+{"fn": "che_khoa", "args": ["a😀b😀c", 0]}
+{"fn": "che_khoa", "args": ["tab\tseparated", ["a", 1]]}
+{"fn": "che_khoa", "args": ["Hello World", "Wor"]}
+{"fn": "che_khoa", "args": ["İstanbul", null]}
+{"fn": "che_khoa", "args": ["straße", 0]}
+{"fn": "che_khoa", "args": ["hello worldhello world", []]}
+{"fn": "che_khoa", "args": ["  padded  ", "x"]}
+{"fn": "che_khoa", "args": ["key_name-1", null]}
+{"fn": "che_khoa", "args": ["trailing.", 0]}
+{"fn": "che_khoa", "args": ["{name} has {count} itemsΣΊΣΥΦΟΣ", 0]}
+{"fn": "che_khoa", "args": ["Hello WorldHELLO", ["a", 1]]}
+{"fn": "che_khoa", "args": ["a😀b😀ca😀b😀c", 0]}
+{"fn": "che_khoa", "args": ["straße", ["a", 1]]}
+{"fn": "che_khoa", "args": ["trailing.", []]}
+{"fn": "che_khoa", "args": ["Hello World", ["a", 1]]}
+{"fn": "che_khoa", "args": ["straße", []]}
+{"fn": "che_khoa", "args": ["trailing.", "x"]}
+{"fn": "che_khoa", "args": ["{name} has {count} items", ["a", 1]]}
+{"fn": "che_khoa", "args": ["hello", []]}
+{"fn": "che_khoa", "args": ["﻿bomHello World", true]}
+{"fn": "che_khoa", "args": ["key_name-1", {}]}
+{"fn": "che_khoa", "args": ["abcline1\nline2", null]}
+{"fn": "che_khoa", "args": ["emoji 👍🏽 mixa:b:c", {"a": "b"}]}
+{"fn": "che_khoa", "args": [".leading./x/**/*.json", []]}
+{"fn": "che_khoa", "args": ["ünïcödé", ["a", 1]]}
+{"fn": "che_khoa", "args": ["﻿bom", {"a": {"b": "c"}}]}
+{"fn": "che_khoa", "args": [".leading", null]}
+{"fn": "che_khoa", "args": ["./x/**/*.json", 0]}
+{"fn": "che_khoa", "args": ["tab\tseparatedtab\tseparated", 0]}
+{"fn": "che_khoa", "args": [":", []]}
+{"fn": "che_khoa", "args": ["﻿bom", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["é", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["ns:key.path", "x"]}
+{"fn": "che_khoa", "args": ["İstanbul", true]}
+{"fn": "che_khoa", "args": ["line1\nline2😀", []]}
+{"fn": "che_khoa", "args": ["a", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["éa.b.c", ["a", 1]]}
+{"fn": "che_khoa", "args": ["x", "x"]}
+{"fn": "che_khoa", "args": ["İstanbultrailing.", true]}
+{"fn": "che_khoa", "args": ["HELLO", 0]}
+{"fn": "che_khoa", "args": ["İstanbula..b", true]}
+{"fn": "che_khoa", "args": ["ab", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["a😀b😀c", {}]}
+{"fn": "che_khoa", "args": ["İstanbul", {}]}
+{"fn": "che_khoa", "args": ["ab", "x"]}
+{"fn": "che_khoa", "args": ["{name} has {count} items", "x"]}
+{"fn": "che_khoa", "args": ["line1\nline2", []]}
+{"fn": "che_khoa", "args": ["a😀b😀cünïcödé", ["a", 1]]}
+{"fn": "che_khoa", "args": ["emoji 👍🏽 mix", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["aİstanbul", ["a", 1]]}
+{"fn": "che_khoa", "args": ["./x/**/*.json", "x"]}
+{"fn": "che_khoa", "args": ["abc:", {"a": "b"}]}
+{"fn": "che_khoa", "args": ["héllo wörld", []]}
+{"fn": "che_khoa", "args": ["👍🏽 thumbs", []]}
+{"fn": "che_khoa", "args": ["日本語", []]}
+{"fn": "che_khoa", "args": ["", []]}
+{"fn": "che_khoa", "args": ["é", []]}
+{"fn": "che_khoa", "args": ["İstanbul", []]}
+{"fn": "che_khoa", "args": ["ılık ırmak", []]}
+{"fn": "che_khoa", "args": ["👨‍👩‍👧 family", []]}
+{"fn": "che_khoa", "args": ["a b", []]}
+{"fn": "che_khoa", "args": ["a😀b", []]}
+{"fn": "che_khoa", "args": ["﻿bom", []]}
+{"fn": "che_khoa", "args": ["a²b x½ y①", []]}
+{"fn": "che_khoa", "args": ["aⅠb Ⅻ", []]}
+{"fn": "che_khoa", "args": ["a𐐀b 𝐀bc", []]}
+{"fn": "che_khoa", "args": ["कि ٣٤", []]}
+{"fn": "che_khoa", "args": ["Iı İi", []]}
+{"fn": "che_khoa", "args": ["K K k", []]}
+{"fn": "che_khoa", "args": ["ſ s S", []]}
+{"fn": "che_khoa", "args": ["x‍y 👨‍👩‍👧", []]}
+{"fn": "che_khoa", "args": ["a b c　d", []]}
+{"fn": "che_khoa", "args": ["١٢٣ ٤٥", []]}
+{"fn": "che_khoa", "args": ["𝟘𝟙 ²³", []]}
+{"fn": "che_khoa", "args": ["snake_case foo-bar o'neil", []]}
+{"fn": "che_khoa", "args": ["ǅungla Ǆ", []]}
+{"fn": "che_khoa", "args": ["one\r\ntwo threefour", []]}
+{"fn": "che_khoa", "args": ["café café", []]}
+{"fn": "che_khoa", "args": ["ΣΑΣ σας ς", []]}
+{"fn": "che_khoa", "args": ["ΣΊΣΥΦΟΣ", {"zebra": 1, "apple": 2, "10": 3, "2": 4, "é": 5, "Apple": 6}]}
+{"fn": "che_khoa", "args": ["ΣΊΣΥΦΟΣ", {"n": {"$int": "9007199254740993"}, "f": {"$float": "1e+21"}, "t": 0.1, "neg": -7}]}
+{"fn": "che_khoa", "args": ["ΣΊΣΥΦΟΣ", [3, 1, 2]]}
+{"fn": "che_khoa", "args": ["ΣΊΣΥΦΟΣ", {}]}
+{"fn": "nhan_khoa", "args": [".leading"]}
+{"fn": "nhan_khoa", "args": ["ns:key.path"]}
+{"fn": "nhan_khoa", "args": ["a:b:c"]}
+{"fn": "nhan_khoa", "args": ["a..b"]}
+{"fn": "nhan_khoa", "args": ["trailing."]}
+{"fn": "nhan_khoa", "args": ["HELLO"]}
+{"fn": "nhan_khoa", "args": ["日本語のテキスト"]}
+{"fn": "nhan_khoa", "args": ["abc"]}
+{"fn": "nhan_khoa", "args": ["{name} has {count} itemsline1\nline2"]}
+{"fn": "nhan_khoa", "args": ["é"]}
+{"fn": "nhan_khoa", "args": ["./x/**/*.json﻿bom"]}
+{"fn": "nhan_khoa", "args": ["emoji 👍🏽 mixabc"]}
+{"fn": "nhan_khoa", "args": ["a.b.c"]}
+{"fn": "nhan_khoa", "args": [":hello"]}
+{"fn": "nhan_khoa", "args": ["straße"]}
+{"fn": "nhan_khoa", "args": ["{name} has {count} items"]}
+{"fn": "nhan_khoa", "args": ["key_name-1"]}
+{"fn": "nhan_khoa", "args": ["  padded  "]}
+{"fn": "nhan_khoa", "args": ["emoji 👍🏽 mix"]}
+{"fn": "nhan_khoa", "args": ["hello world"]}
+{"fn": "nhan_khoa", "args": ["﻿bom"]}
+{"fn": "nhan_khoa", "args": ["src/a/b.ts"]}
+{"fn": "nhan_khoa", "args": ["abcab"]}
+{"fn": "nhan_khoa", "args": ["ΣΊΣΥΦΟΣ"]}
+{"fn": "nhan_khoa", "args": ["ünïcödé"]}
+{"fn": "nhan_khoa", "args": ["İstanbul"]}
+{"fn": "nhan_khoa", "args": ["﻿bom  padded  "]}
+{"fn": "nhan_khoa", "args": ["😀"]}
+{"fn": "nhan_khoa", "args": ["trailing../x/**/*.json"]}
+{"fn": "nhan_khoa", "args": ["tab\tseparated"]}
+{"fn": "nhan_khoa", "args": ["a..b{name} has {count} items"]}
+{"fn": "nhan_khoa", "args": ["line1\nline2"]}
+{"fn": "nhan_khoa", "args": ["ünïcödé﻿bom"]}
+{"fn": "nhan_khoa", "args": ["abckey_name-1"]}
+{"fn": "nhan_khoa", "args": ["Hello World"]}
+{"fn": "nhan_khoa", "args": ["{name} has {count} itemsns:key.path"]}
+{"fn": "nhan_khoa", "args": ["éemoji 👍🏽 mix"]}
+{"fn": "nhan_khoa", "args": ["trailing.日本語のテキスト"]}
+{"fn": "nhan_khoa", "args": ["hello"]}
+{"fn": "nhan_khoa", "args": ["  padded    padded  "]}
+{"fn": "nhan_khoa", "args": ["hellotrailing."]}
+{"fn": "nhan_khoa", "args": ["a😀b😀ca.b.c"]}
+{"fn": "nhan_khoa", "args": ["./x/**/*.json"]}
+{"fn": "nhan_khoa", "args": ["abchello world"]}
+{"fn": "nhan_khoa", "args": [".leadingline1\nline2"]}
+{"fn": "nhan_khoa", "args": ["ünïcödéemoji 👍🏽 mix"]}
+{"fn": "nhan_khoa", "args": ["a..b😀"]}
+{"fn": "nhan_khoa", "args": ["a"]}
+{"fn": "nhan_khoa", "args": ["ab"]}
+{"fn": "nhan_khoa", "args": ["﻿bom😀"]}
+{"fn": "nhan_khoa", "args": ["emoji 👍🏽 mixünïcödé"]}
+{"fn": "nhan_khoa", "args": ["HELLOé"]}
+{"fn": "nhan_khoa", "args": [":"]}
+{"fn": "nhan_khoa", "args": ["﻿boma..b"]}
+{"fn": "nhan_khoa", "args": ["a😀b😀c"]}
+{"fn": "nhan_khoa", "args": ["Hello Worldtab\tseparated"]}
+{"fn": "nhan_khoa", "args": ["Hello World.leading"]}
+{"fn": "nhan_khoa", "args": ["key_name-1emoji 👍🏽 mix"]}
+{"fn": "nhan_khoa", "args": ["ns:key.path:"]}
+{"fn": "nhan_khoa", "args": ["straßeab"]}
+{"fn": "nhan_khoa", "args": ["ns:key.pathtrailing."]}
+{"fn": "nhan_khoa", "args": ["日本語のテキストhello"]}
+{"fn": "nhan_khoa", "args": ["./x/**/*.jsona:b:c"]}
+{"fn": "nhan_khoa", "args": ["{name} has {count} itemshello"]}
+{"fn": "nhan_khoa", "args": ["emoji 👍🏽 mixa"]}
+{"fn": "nhan_khoa", "args": ["a..bsrc/a/b.ts"]}
+{"fn": "nhan_khoa", "args": ["abcsrc/a/b.ts"]}
+{"fn": "nhan_khoa", "args": ["HELLOHello World"]}
+{"fn": "nhan_khoa", "args": [".leadinga.b.c"]}
+{"fn": "nhan_khoa", "args": ["./x/**/*.jsona"]}
+{"fn": "nhan_khoa", "args": ["ΣΊΣΥΦΟΣhello"]}
+{"fn": "nhan_khoa", "args": ["src/a/b.ts﻿bom"]}
+{"fn": "nhan_khoa", "args": ["straßea:b:c"]}
+{"fn": "nhan_khoa", "args": ["  padded  .leading"]}
+{"fn": "nhan_khoa", "args": ["{name} has {count} itemskey_name-1"]}
+{"fn": "nhan_khoa", "args": ["src/a/b.tsHello World"]}
+{"fn": "nhan_khoa", "args": ["a.b.cabc"]}
+{"fn": "nhan_khoa", "args": ["日本語のテキストtrailing."]}
+{"fn": "nhan_khoa", "args": ["a😀b😀cabc"]}
+{"fn": "nhan_khoa", "args": ["hellotab\tseparated"]}
+{"fn": "nhan_khoa", "args": ["é.leading"]}
+{"fn": "nhan_khoa", "args": ["a..bHELLO"]}
+{"fn": "nhan_khoa", "args": ["a.b.ctrailing."]}
+{"fn": "nhan_khoa", "args": ["trailing.é"]}
+{"fn": "nhan_khoa", "args": ["﻿bomstraße"]}
+{"fn": "nhan_khoa", "args": ["ΣΊΣΥΦΟΣtrailing."]}
+{"fn": "nhan_khoa", "args": ["a..bab"]}
+{"fn": "nhan_khoa", "args": ["éHELLO"]}
+{"fn": "nhan_khoa", "args": ["a.b.c{name} has {count} items"]}
+{"fn": "nhan_khoa", "args": ["src/a/b.tsstraße"]}
+{"fn": "nhan_khoa", "args": ["日本語のテキストhello world"]}
+{"fn": "nhan_khoa", "args": ["line1\nline2emoji 👍🏽 mix"]}
+{"fn": "nhan_khoa", "args": ["abcns:key.path"]}
+{"fn": "nhan_khoa", "args": ["ns:key.pathsrc/a/b.ts"]}
+{"fn": "nhan_khoa", "args": ["hello worldemoji 👍🏽 mix"]}
+{"fn": "nhan_khoa", "args": ["src/a/b.tsHELLO"]}
+{"fn": "nhan_khoa", "args": ["hello worldab"]}
+{"fn": "nhan_khoa", "args": ["a😀b😀csrc/a/b.ts"]}
+{"fn": "nhan_khoa", "args": ["😀﻿bom"]}
+{"fn": "nhan_khoa", "args": ["héllo wörld"]}
+{"fn": "nhan_khoa", "args": ["👍🏽 thumbs"]}
+{"fn": "nhan_khoa", "args": ["日本語"]}
+{"fn": "nhan_khoa", "args": ["ılık ırmak"]}
+{"fn": "nhan_khoa", "args": ["👨‍👩‍👧 family"]}
+{"fn": "nhan_khoa", "args": ["a b"]}
+{"fn": "nhan_khoa", "args": ["a😀b"]}
+{"fn": "nhan_khoa", "args": ["a²b x½ y①"]}
+{"fn": "nhan_khoa", "args": ["aⅠb Ⅻ"]}
+{"fn": "nhan_khoa", "args": ["a𐐀b 𝐀bc"]}
+{"fn": "nhan_khoa", "args": ["कि ٣٤"]}
+{"fn": "nhan_khoa", "args": ["Iı İi"]}
+{"fn": "nhan_khoa", "args": ["K K k"]}
+{"fn": "nhan_khoa", "args": ["ſ s S"]}
+{"fn": "nhan_khoa", "args": ["x‍y 👨‍👩‍👧"]}
+{"fn": "nhan_khoa", "args": ["a b c　d"]}
+{"fn": "nhan_khoa", "args": ["١٢٣ ٤٥"]}
+{"fn": "nhan_khoa", "args": ["𝟘𝟙 ²³"]}
+{"fn": "nhan_khoa", "args": ["snake_case foo-bar o'neil"]}
+{"fn": "nhan_khoa", "args": ["ǅungla Ǆ"]}
+{"fn": "nhan_khoa", "args": ["one\r\ntwo threefour"]}
+{"fn": "nhan_khoa", "args": ["café café"]}
+{"fn": "nhan_khoa", "args": ["ΣΑΣ σας ς"]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$num": "NaN"}, -2.5]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], {"$num": "Infinity"}, {"$float": "1000.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "-1.0"}]}
+{"fn": "doc_retry_after_so", "args": ["x", -2.5, {"$num": "-Infinity"}]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, {"$float": "0.0"}, {"$float": "10.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [{"a": "b"}, null, {"$float": "2.0"}]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], -2.5, -2.5]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "0.0"}, {"$num": "-Infinity"}, true]}
+{"fn": "doc_retry_after_so", "args": [true, {"$num": "-Infinity"}, {"$float": "9007199254740992.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, {"$float": "1000.0"}, {"$float": "0.0"}]}
+{"fn": "doc_retry_after_so", "args": ["x", null, {"$float": "1000000.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [{}, null, {"$float": "3.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [0, {"$float": "0.0"}, {"$float": "-1.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "2.0"}, {"$float": "3.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "100.0"}, {"$float": "1.0"}]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "42.0"}, {"$float": "1.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [0, {"$float": "1000.0"}, 0.5, true]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "-1.0"}, {"$float": "-1.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, {"$float": "9007199254740992.0"}, {"$num": "NaN"}, true]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], {"$float": "100.0"}, -2.5, true]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "10.0"}]}
+{"fn": "doc_retry_after_so", "args": [true, {"$float": "2147483648.0"}, {"$float": "1000000.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], {"$float": "100.0"}, {"$float": "1000000.0"}]}
+{"fn": "doc_retry_after_so", "args": ["x", {"$float": "0.0"}, -2.5, true]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "42.0"}, {"$num": "Infinity"}]}
+{"fn": "doc_retry_after_so", "args": [true, {"$float": "3.0"}, {"$float": "1.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [true, {"$num": "Infinity"}, {"$float": "10.0"}]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "2.0"}, {"$float": "-1.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "3.0"}, {"$float": "10.0"}]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "-1.0"}, {"$float": "-1.0"}]}
+{"fn": "doc_retry_after_so", "args": [null, null, {"$float": "1000000.0"}]}
+{"fn": "doc_retry_after_so", "args": [0, -2.5, {"$float": "100.0"}]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "1000000.0"}, {"$num": "-0"}]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, null, {"$num": "Infinity"}]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], null, {"$float": "2.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], {"$float": "1000.0"}, {"$float": "1000000.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [null, null, null, true]}
+{"fn": "doc_retry_after_so", "args": [[], null, {"$float": "3.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [true, null, {"$float": "1000000.0"}]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, null, null, true]}
+{"fn": "doc_retry_after_so", "args": [[], null, {"$num": "Infinity"}]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], {"$float": "3.0"}, {"$float": "0.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], {"$num": "-0"}, {"$num": "Infinity"}]}
+{"fn": "doc_retry_after_so", "args": [[], 0.5, {"$float": "1.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [{}, 0.5, {"$float": "3.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], null, {"$num": "-0"}, true]}
+{"fn": "doc_retry_after_so", "args": [0, null, 0.5, false]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "2147483648.0"}, {"$float": "1000.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "2.0"}, -2.5, false]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, null, -2.5, false]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, {"$float": "-1.0"}, 0.5, false]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "1.0"}, {"$float": "1000.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "9007199254740992.0"}, {"$float": "9007199254740992.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [true, null, {"$float": "1000.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [{"a": "b"}, 0.5, {"$float": "1000000.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "1000000.0"}, {"$float": "9007199254740992.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "3.0"}, {"$float": "-1.0"}]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$num": "NaN"}, {"$float": "2.0"}]}
+{"fn": "doc_retry_after_so", "args": [{}, null, {"$num": "NaN"}]}
+{"fn": "doc_retry_after_so", "args": ["x", {"$num": "-0"}, {"$float": "2.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [{}, null, null, true]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, {"$float": "-1.0"}, null, false]}
+{"fn": "doc_retry_after_so", "args": [{}, null, {"$float": "1000000.0"}]}
+{"fn": "doc_retry_after_so", "args": [{}, null, 0.5, true]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "-1.0"}, {"$num": "-Infinity"}, true]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, {"$float": "2147483648.0"}, {"$num": "Infinity"}, true]}
+{"fn": "doc_retry_after_so", "args": [0, {"$float": "9007199254740992.0"}, {"$float": "2147483648.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], null, 0.5]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "2.0"}, {"$float": "1000000.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "1000000.0"}, null, false]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, {"$float": "2.0"}, {"$num": "-Infinity"}, true]}
+{"fn": "doc_retry_after_so", "args": [{"a": "b"}, null, -2.5, false]}
+{"fn": "doc_retry_after_so", "args": [true]}
+{"fn": "doc_retry_after_so", "args": ["x", -2.5, {"$float": "100.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [{"a": "b"}, {"$float": "1000000.0"}]}
+{"fn": "doc_retry_after_so", "args": [[], {"$num": "Infinity"}, null, true]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "42.0"}]}
+{"fn": "doc_retry_after_so", "args": [true, {"$float": "10.0"}, {"$float": "10.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [true, {"$float": "1.0"}, {"$float": "2.0"}]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "0.0"}, null, false]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "1.0"}, null, false]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], {"$float": "0.0"}, {"$float": "10.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [["a", 1], {"$float": "1000.0"}, {"$float": "100.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "42.0"}, {"$num": "Infinity"}, true]}
+{"fn": "doc_retry_after_so", "args": [true, null, {"$float": "-1.0"}, false]}
+{"fn": "doc_retry_after_so", "args": ["x", {"$float": "3.0"}, null, true]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, null, {"$float": "1000000.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [true, {"$num": "Infinity"}, null, true]}
+{"fn": "doc_retry_after_so", "args": [true, -2.5, {"$float": "9007199254740992.0"}, false]}
+{"fn": "doc_retry_after_so", "args": ["x", {"$float": "1000.0"}, {"$float": "1000.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "10.0"}, {"$float": "2147483648.0"}, true]}
+{"fn": "doc_retry_after_so", "args": [{"a": {"b": "c"}}, {"$float": "9007199254740992.0"}, -2.5, true]}
+{"fn": "doc_retry_after_so", "args": [[], null, {"$num": "NaN"}]}
+{"fn": "doc_retry_after_so", "args": [[], {"$num": "-Infinity"}, -2.5, false]}
+{"fn": "doc_retry_after_so", "args": [true, {"$float": "9007199254740992.0"}, {"$num": "-0"}, true]}
+{"fn": "doc_retry_after_so", "args": [0, {"$float": "100.0"}, null, true]}
+{"fn": "doc_retry_after_so", "args": ["x", {"$float": "1.0"}, {"$float": "1000.0"}, false]}
+{"fn": "doc_retry_after_so", "args": [{}, {"$float": "9007199254740992.0"}, {"$num": "Infinity"}, false]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "2.0"}, {"$float": "-1.0"}, false]}
+{"fn": "ds_khoa", "args": ["   "]}
+{"fn": "ds_khoa", "args": [",,,"]}
+{"fn": "ds_khoa", "args": [" , , \n , "]}
+{"fn": "ds_khoa", "args": ["​"]}
+{"fn": "ds_khoa", "args": ["​khoa-gia-mot-00001234​"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234​khoa-gia-hai-00005678"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234"]}
+{"fn": "ds_khoa", "args": [" khoa-gia-mot-00001234 "]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234,khoa-gia-hai-00005678"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234, khoa-gia-hai-00005678, khoa-gia-ba-00009012"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234\nkhoa-gia-hai-00005678\r\nkhoa-gia-ba-00009012"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234\tkhoa-gia-hai-00005678,khoa-gia-ba-00009012\nkhoa-gia-mot-00001234"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-hai-00005678, khoa-gia-mot-00001234, khoa-gia-ba-00009012, khoa-gia-mot-00001234, khoa-gia-hai-00005678, sk-khoa-tu-xa-RIENG-7777"]}
+{"fn": "ds_khoa", "args": ["khoá-việt-01, khoá-việt-02, sk-khoa-tu-xa-RIENG-7777"]}
+{"fn": "ds_khoa", "args": ["🦀,🔑,khoa-gia-mot-00001234,🦀"]}
+{"fn": "ds_khoa", "args": [[""]]}
+{"fn": "ds_khoa", "args": [["   ", "\t\n", " 　"]]}
+{"fn": "ds_khoa", "args": [["khoa-gia-mot-00001234"]]}
+{"fn": "ds_khoa", "args": [["khoa-gia-hai-00005678", "khoa-gia-mot-00001234", "khoa-gia-hai-00005678", "khoa-gia-ba-00009012", "khoa-gia-mot-00001234"]]}
+{"fn": "ds_khoa", "args": [["  khoa-gia-mot-00001234  ", "khoa-gia-mot-00001234", "\tkhoa-gia-mot-00001234\n", " khoa-gia-hai-00005678　"]]}
+{"fn": "ds_khoa", "args": [["a,b", "a,b", "c\nd"]]}
+{"fn": "ds_khoa", "args": [[null, "", "   ", "khoa-gia-mot-00001234", 123, true, false, 0, 1.5, "khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": [[{"$num": "NaN"}, {"$num": "Infinity"}, {"$num": "-Infinity"}, {"$num": "-0"}, {"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, {"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]]}
+{"fn": "ds_khoa", "args": [[{"$bytes": [107, 104, 111, 97, 45, 103, 105, 97, 45, 98, 121, 116, 101, 115]}, {"$tuple": ["t", 1]}, ["long", "nhau"], {"khoa": 1}]]}
+{"fn": "ds_khoa", "args": [["​", "​khoa-gia-mot-00001234", "khoa-gia-mot-00001234", "tiếng-việt-🦀"]]}
+{"fn": "ds_khoa", "args": [123]}
+{"fn": "ds_khoa", "args": [false]}
+{"fn": "ds_khoa", "args": [3.14]}
+{"fn": "ds_khoa", "args": [{"$num": "NaN"}]}
+{"fn": "ds_khoa", "args": [{"$num": "Infinity"}]}
+{"fn": "ds_khoa", "args": [{"$num": "-Infinity"}]}
+{"fn": "ds_khoa", "args": [{"$num": "-0"}]}
+{"fn": "ds_khoa", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "ds_khoa", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "ds_khoa", "args": [{"$bytes": [107, 104, 111, 97, 45, 103, 105, 97, 45, 109, 111, 116, 45, 48, 48, 48, 48, 49, 50, 51, 52]}]}
+{"fn": "ds_khoa", "args": [{"$tuple": ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]}]}
+{"fn": "ds_khoa", "args": [{"$tuple": []}]}
+{"fn": "ds_khoa", "args": [{"$set": ["khoa-gia-mot-00001234"]}]}
+{"fn": "ds_khoa", "args": [{"$set": []}]}
+{"fn": "ds_khoa", "args": [{"ds": ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]}]}
+{"fn": "ds_khoa", "args": ["\tkhoa-gia-mot-00001234\tkhoa-gia-hai-00005678\t,\tkhoa-gia-mot-00001234\t"]}
+{"fn": "ds_khoa", "args": [["\tkhoa-gia-mot-00001234\t", "\t", "\tkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\nkhoa-gia-mot-00001234\nkhoa-gia-hai-00005678\n,\nkhoa-gia-mot-00001234\n"]}
+{"fn": "ds_khoa", "args": [["\nkhoa-gia-mot-00001234\n", "\n", "\nkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\rkhoa-gia-mot-00001234\rkhoa-gia-hai-00005678\r,\rkhoa-gia-mot-00001234\r"]}
+{"fn": "ds_khoa", "args": [["\rkhoa-gia-mot-00001234\r", "\r", "\rkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u000bkhoa-gia-mot-00001234\u000bkhoa-gia-hai-00005678\u000b,\u000bkhoa-gia-mot-00001234\u000b"]}
+{"fn": "ds_khoa", "args": [["\u000bkhoa-gia-mot-00001234\u000b", "\u000b", "\u000bkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\fkhoa-gia-mot-00001234\fkhoa-gia-hai-00005678\f,\fkhoa-gia-mot-00001234\f"]}
+{"fn": "ds_khoa", "args": [["\fkhoa-gia-mot-00001234\f", "\f", "\fkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u001ckhoa-gia-mot-00001234\u001ckhoa-gia-hai-00005678\u001c,\u001ckhoa-gia-mot-00001234\u001c"]}
+{"fn": "ds_khoa", "args": [["\u001ckhoa-gia-mot-00001234\u001c", "\u001c", "\u001ckhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u001dkhoa-gia-mot-00001234\u001dkhoa-gia-hai-00005678\u001d,\u001dkhoa-gia-mot-00001234\u001d"]}
+{"fn": "ds_khoa", "args": [["\u001dkhoa-gia-mot-00001234\u001d", "\u001d", "\u001dkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u001ekhoa-gia-mot-00001234\u001ekhoa-gia-hai-00005678\u001e,\u001ekhoa-gia-mot-00001234\u001e"]}
+{"fn": "ds_khoa", "args": [["\u001ekhoa-gia-mot-00001234\u001e", "\u001e", "\u001ekhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u001fkhoa-gia-mot-00001234\u001fkhoa-gia-hai-00005678\u001f,\u001fkhoa-gia-mot-00001234\u001f"]}
+{"fn": "ds_khoa", "args": [["\u001fkhoa-gia-mot-00001234\u001f", "\u001f", "\u001fkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234khoa-gia-hai-00005678,khoa-gia-mot-00001234"]}
+{"fn": "ds_khoa", "args": [["khoa-gia-mot-00001234", "", "khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 , khoa-gia-mot-00001234 "]}
+{"fn": "ds_khoa", "args": [[" khoa-gia-mot-00001234 ", " ", " khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 , khoa-gia-mot-00001234 "]}
+{"fn": "ds_khoa", "args": [[" khoa-gia-mot-00001234 ", " ", " khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 , khoa-gia-mot-00001234 "]}
+{"fn": "ds_khoa", "args": [[" khoa-gia-mot-00001234 ", " ", " khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 , khoa-gia-mot-00001234 "]}
+{"fn": "ds_khoa", "args": [[" khoa-gia-mot-00001234 ", " ", " khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 , khoa-gia-mot-00001234 "]}
+{"fn": "ds_khoa", "args": [[" khoa-gia-mot-00001234 ", " ", " khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["　khoa-gia-mot-00001234　khoa-gia-hai-00005678　,　khoa-gia-mot-00001234　"]}
+{"fn": "ds_khoa", "args": [["　khoa-gia-mot-00001234　", "　", "　khoa-gia-hai-00005678"]]}
+{"fn": "lam_sach_content_type", "args": ["   "]}
+{"fn": "lam_sach_content_type", "args": ["Application/JSON"]}
+{"fn": "lam_sach_content_type", "args": ["TEXT/PLAIN"]}
+{"fn": "lam_sach_content_type", "args": ["Image/PNG"]}
+{"fn": "lam_sach_content_type", "args": ["X-Custom/Vnd.Api+Json"]}
+{"fn": "lam_sach_content_type", "args": ["a!#$&^_.+-/b!#$&^_.+-"]}
+{"fn": "lam_sach_content_type", "args": ["application"]}
+{"fn": "lam_sach_content_type", "args": ["json"]}
+{"fn": "lam_sach_content_type", "args": ["/"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain/extra"]}
+{"fn": "lam_sach_content_type", "args": ["application/json;charset=UTF-8"]}
+{"fn": "lam_sach_content_type", "args": ["multipart/form-data; boundary=xyz"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\n"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\r\n"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\n\u0000"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\na"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\u0000"]}
+{"fn": "lam_sach_content_type", "args": ["text / plain"]}
+{"fn": "lam_sach_content_type", "args": ["​text/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain​"]}
+{"fn": "lam_sach_content_type", "args": ["văn_bản/thuần"]}
+{"fn": "lam_sach_content_type", "args": ["text/tiếng-việt"]}
+{"fn": "lam_sach_content_type", "args": ["🦀/png"]}
+{"fn": "lam_sach_content_type", "args": ["image/🦀"]}
+{"fn": "lam_sach_content_type", "args": [0]}
+{"fn": "lam_sach_content_type", "args": [true]}
+{"fn": "lam_sach_content_type", "args": [3.14]}
+{"fn": "lam_sach_content_type", "args": [{"$num": "NaN"}]}
+{"fn": "lam_sach_content_type", "args": [{"$num": "Infinity"}]}
+{"fn": "lam_sach_content_type", "args": [{"$num": "-Infinity"}]}
+{"fn": "lam_sach_content_type", "args": [{"$num": "-0"}]}
+{"fn": "lam_sach_content_type", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "lam_sach_content_type", "args": [{"$tuple": ["text/plain"]}]}
+{"fn": "lam_sach_content_type", "args": [{"ct": "text/plain"}]}
+{"fn": "lam_sach_content_type", "args": [[]]}
+{"fn": "lam_sach_content_type", "args": [{}]}
+{"fn": "lam_sach_content_type", "args": ["t!a/s!b"]}
+{"fn": "lam_sach_content_type", "args": ["t#a/s#b"]}
+{"fn": "lam_sach_content_type", "args": ["t$a/s$b"]}
+{"fn": "lam_sach_content_type", "args": ["t&a/s&b"]}
+{"fn": "lam_sach_content_type", "args": ["t^a/s^b"]}
+{"fn": "lam_sach_content_type", "args": ["t_a/s_b"]}
+{"fn": "lam_sach_content_type", "args": ["t.a/s.b"]}
+{"fn": "lam_sach_content_type", "args": ["t+a/s+b"]}
+{"fn": "lam_sach_content_type", "args": ["t-a/s-b"]}
+{"fn": "lam_sach_content_type", "args": ["text(a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text)a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text<a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text>a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text@a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text,a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text;a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text:a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text\\a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text\"a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text[a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text]a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text?a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text=a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text*a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text%a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text~a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text`a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text{a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text}a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text|a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["\tapplication/json\t"]}
+{"fn": "lam_sach_content_type", "args": ["\napplication/json\n"]}
+{"fn": "lam_sach_content_type", "args": ["\rapplication/json\r"]}
+{"fn": "lam_sach_content_type", "args": ["\u000bapplication/json\u000b"]}
+{"fn": "lam_sach_content_type", "args": ["\fapplication/json\f"]}
+{"fn": "lam_sach_content_type", "args": ["\u001capplication/json\u001c"]}
+{"fn": "lam_sach_content_type", "args": ["\u001dapplication/json\u001d"]}
+{"fn": "lam_sach_content_type", "args": ["\u001eapplication/json\u001e"]}
+{"fn": "lam_sach_content_type", "args": ["\u001fapplication/json\u001f"]}
+{"fn": "lam_sach_content_type", "args": ["application/json"]}
+{"fn": "lam_sach_content_type", "args": [" application/json "]}
+{"fn": "lam_sach_content_type", "args": [" application/json "]}
+{"fn": "lam_sach_content_type", "args": [" application/json "]}
+{"fn": "lam_sach_content_type", "args": [" application/json "]}
+{"fn": "lam_sach_content_type", "args": [" application/json "]}
+{"fn": "lam_sach_content_type", "args": ["　application/json　"]}
+{"fn": "lam_sach_ten_tep", "args": [3.14]}
+{"fn": "lam_sach_ten_tep", "args": [{"$num": "NaN"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$num": "Infinity"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$num": "-Infinity"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$num": "-0"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$bytes": [116, 101, 112, 46, 116, 120, 116]}]}
+{"fn": "lam_sach_ten_tep", "args": [["a"]]}
+{"fn": "lam_sach_ten_tep", "args": [{"$tuple": ["a"]}]}
+{"fn": "lam_sach_ten_tep", "args": [{"a": 1}]}
+{"fn": "lam_sach_ten_tep", "args": ["."]}
+{"fn": "lam_sach_ten_tep", "args": [".."]}
+{"fn": "lam_sach_ten_tep", "args": ["..."]}
+{"fn": "lam_sach_ten_tep", "args": ["....hidden"]}
+{"fn": "lam_sach_ten_tep", "args": [".hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["..hidden.txt"]}
+{"fn": "lam_sach_ten_tep", "args": [" . .hidden "]}
+{"fn": "lam_sach_ten_tep", "args": ["...   "]}
+{"fn": "lam_sach_ten_tep", "args": ["a/b/c.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\\b\\c.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["../.."]}
+{"fn": "lam_sach_ten_tep", "args": ["../../thu_muc/tep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["..\\..\\thu_muc\\tep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a/b/"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\\b\\"]}
+{"fn": "lam_sach_ten_tep", "args": ["/"]}
+{"fn": "lam_sach_ten_tep", "args": ["\\"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%2f..%2fthu_muc%2ftep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["%5c%5c"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%5cthu_muc%5ctep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["%00"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep%00.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["%FF"]}
+{"fn": "lam_sach_ten_tep", "args": ["%C0%AF"]}
+{"fn": "lam_sach_ten_tep", "args": ["%E2%82%AC"]}
+{"fn": "lam_sach_ten_tep", "args": ["%"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2"]}
+{"fn": "lam_sach_ten_tep", "args": ["%ZZ"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep%20ten.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep%2f..%2f.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u0000"]}
+{"fn": "lam_sach_ten_tep", "args": [""]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u0000b\u001fcd.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f"]}
+{"fn": "lam_sach_ten_tep", "args": ["​"]}
+{"fn": "lam_sach_ten_tep", "args": [".​hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["tệp văn bản.pdf"]}
+{"fn": "lam_sach_ten_tep", "args": ["thư_mục/tài_liệu_tiếng_việt.docx"]}
+{"fn": "lam_sach_ten_tep", "args": ["🦀.png"]}
+{"fn": "lam_sach_ten_tep", "args": ["thư_mục/ảnh_🦀.jpg"]}
+{"fn": "lam_sach_ten_tep", "args": ["%ED%A0%80"]}
+{"fn": "lam_sach_ten_tep", "args": ["", null]}
+{"fn": "lam_sach_ten_tep", "args": [null, "mac_dinh.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["..", "mac_dinh.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["..", ""]}
+{"fn": "lam_sach_ten_tep", "args": ["..", null]}
+{"fn": "lam_sach_ten_tep", "args": ["a/b/tep.txt", "mac_dinh.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u0000\u0001", false]}
+{"fn": "lam_sach_ten_tep", "args": ["   ", 0]}
+{"fn": "lam_sach_ten_tep", "args": ["\t..tep.txt\t"]}
+{"fn": "lam_sach_ten_tep", "args": [".\t.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\n..tep.txt\n"]}
+{"fn": "lam_sach_ten_tep", "args": [".\n.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\r..tep.txt\r"]}
+{"fn": "lam_sach_ten_tep", "args": [".\r.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u000b..tep.txt\u000b"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u000b.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\f..tep.txt\f"]}
+{"fn": "lam_sach_ten_tep", "args": [".\f.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001c..tep.txt\u001c"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u001c.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001d..tep.txt\u001d"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u001d.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001e..tep.txt\u001e"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u001e.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u0001.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u0007.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u000b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\f.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u001b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u001f.txt"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [200.5]}
+{"fn": "phan_loai", "args": [200.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [299.9]}
+{"fn": "phan_loai", "args": [299.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [300]}
+{"fn": "phan_loai", "args": [300]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "300.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "300.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [301]}
+{"fn": "phan_loai", "args": [301]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [302]}
+{"fn": "phan_loai", "args": [302]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [399]}
+{"fn": "phan_loai", "args": [399]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [399.9]}
+{"fn": "phan_loai", "args": [399.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [402]}
+{"fn": "phan_loai", "args": [402]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "403.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "403.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [405]}
+{"fn": "phan_loai", "args": [405]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [408]}
+{"fn": "phan_loai", "args": [408]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [410]}
+{"fn": "phan_loai", "args": [410]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "413.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "413.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [428]}
+{"fn": "phan_loai", "args": [428]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [429.5]}
+{"fn": "phan_loai", "args": [429.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [430]}
+{"fn": "phan_loai", "args": [430]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [499]}
+{"fn": "phan_loai", "args": [499]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [499.9]}
+{"fn": "phan_loai", "args": [499.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [500.5]}
+{"fn": "phan_loai", "args": [500.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "501.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "501.0"}]}
+{"fn": "phan_loai", "args": [503]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [504]}
+{"fn": "phan_loai", "args": [504]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [511]}
+{"fn": "phan_loai", "args": [511]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "599.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "599.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [599.9]}
+{"fn": "phan_loai", "args": [599.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "600.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "600.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [601]}
+{"fn": "phan_loai", "args": [601]}
+{"fn": "phan_loai", "args": [100]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [199]}
+{"fn": "phan_loai", "args": [199]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [199.9]}
+{"fn": "phan_loai", "args": [199.9]}
+{"fn": "phan_loai", "args": [-1]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [-429]}
+{"fn": "phan_loai", "args": [-429]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [-500]}
+{"fn": "phan_loai", "args": [-500]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "phan_loai", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [2147483647]}
+{"fn": "phan_loai", "args": [2147483647]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$int": "9223372036854775807"}]}
+{"fn": "phan_loai", "args": [{"$int": "9223372036854775807"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$int": "-9223372036854775808"}]}
+{"fn": "phan_loai", "args": [{"$int": "-9223372036854775808"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": ["500"]}
+{"fn": "phan_loai", "args": ["500"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": ["200"]}
+{"fn": "phan_loai", "args": ["200"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [""]}
+{"fn": "phan_loai", "args": [""]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [[]]}
+{"fn": "phan_loai", "args": [[]]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [[500]]}
+{"fn": "phan_loai", "args": [[500]]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{}]}
+{"fn": "phan_loai", "args": [{}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"ma": 500}]}
+{"fn": "phan_loai", "args": [{"ma": 500}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$tuple": [500]}]}
+{"fn": "phan_loai", "args": [{"$tuple": [500]}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$set": [500]}]}
+{"fn": "phan_loai", "args": [{"$set": [500]}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$bytes": [53, 48, 48]}]}
+{"fn": "phan_loai", "args": [{"$bytes": [53, 48, 48]}]}
+{"fn": "cat_duong", "args": [[], " > ", 0]}
+{"fn": "cat_duong", "args": [[], " > ", -1]}
+{"fn": "cat_duong", "args": [[], "", 0]}
+{"fn": "cat_duong", "args": [["a"]]}
+{"fn": "cat_duong", "args": [["a"], " > ", 1]}
+{"fn": "cat_duong", "args": [["abc"], " > ", 3]}
+{"fn": "cat_duong", "args": [["abcd"], " > ", 3]}
+{"fn": "cat_duong", "args": [["a", "abcdef"], " > ", 4]}
+{"fn": "cat_duong", "args": [["abcdef", "a"], " > ", 4]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", 5]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", 4]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], " > ", 9]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], " > ", 8]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 20]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 17]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 16]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 8]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 7]}
+{"fn": "cat_duong", "args": [["", ""], " > ", 3]}
+{"fn": "cat_duong", "args": [["", ""], " > ", 2]}
+{"fn": "cat_duong", "args": [["", "a"], " > ", 0]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", 0]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", -1]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", -100]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "", 2]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "/", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "\n", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "　", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "🦀", 3]}
+{"fn": "cat_duong", "args": [["🦀", "🦀", "🦀"], " > ", 4]}
+{"fn": "cat_duong", "args": [["🦀", "🦀", "🦀"], " > ", 3]}
+{"fn": "cat_duong", "args": [["tiếng", "việt", "🦀"], " > ", 11]}
+{"fn": "cat_duong", "args": [["tiếng", "việt", "🦀"], " > ", 10]}
+{"fn": "cat_duong", "args": [{"$tuple": ["a", "b", "c"]}, " > ", 5]}
+{"fn": "cat_duong", "args": [{"$tuple": ["a", "b", "c"]}, " > ", 9]}
+{"fn": "cat_duong", "args": [{"$tuple": []}, " > ", 0]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"]]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"]]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", true]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", false]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$num": "Infinity"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$num": "-Infinity"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$num": "NaN"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$num": "-0"}]}
+{"fn": "cat_duong", "args": [{"$set": ["only_one"]}, " > ", 100]}
+{"fn": "cat_duong", "args": [{"only_one": 1}, " > ", 2]}
+{"fn": "cat_duong", "args": [["a", 123], " > ", 100]}
+{"fn": "cat_duong", "args": [[123], " > ", 100]}
+{"fn": "cat_duong", "args": [["a", null], " > ", 100]}
+{"fn": "cat_duong", "args": [[true], " > ", 100]}
+{"fn": "cat_duong", "args": [["a", {"$bytes": [98]}], " > ", 100]}
+{"fn": "cat_duong", "args": [["a", "b"], null, 100]}
+{"fn": "cat_duong", "args": [["a", "b"], 123, 100]}
+{"fn": "cat_duong", "args": [["a", "b"], {"$bytes": [32, 62, 32]}, 100]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", null]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", "10"]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", []]}
+{"fn": "cat_duong", "args": [null, " > ", 100]}
+{"fn": "cat_duong", "args": [123, " > ", 100]}
+{"fn": "cat_duong", "args": [{"$set": ["abcdef"]}, " > ", 2]}
+{"fn": "che_khoa", "args": ["", ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["khong co khoa", []]}
+{"fn": "che_khoa", "args": ["khong co khoa", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["loi voi khoa-gia-mot-00001234", ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 va khoa-gia-mot-00001234", ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["loi sk-khoa-tu-xa-RIENG-7777 cu", ["sk-khoa-tu-xa-RIENG-7777"]]}
+{"fn": "che_khoa", "args": ["ab", [""]]}
+{"fn": "che_khoa", "args": ["", [""]]}
+{"fn": "che_khoa", "args": ["12345678901", ["12345678901"]]}
+{"fn": "che_khoa", "args": ["123456789012", ["123456789012"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-a🦀", ["khoa-gia-a🦀"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-ab🦀", ["khoa-gia-ab🦀"]]}
+{"fn": "che_khoa", "args": ["x khoa-gia-🦀🦀🦀🦀 y", ["khoa-gia-🦀🦀🦀🦀"]]}
+{"fn": "che_khoa", "args": ["dung khoa-gia-mot-00001234 va khoa-gia-mot", ["khoa-gia-mot", "khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["dung khoa-gia-mot-00001234 va khoa-gia-mot", ["khoa-gia-mot-00001234", "khoa-gia-mot"]]}
+{"fn": "che_khoa", "args": ["ab khoa-gia-mot-00001234 cd", ["khoa-gia-mot-00001234", "1234"]]}
+{"fn": "che_khoa", "args": ["ab khoa-gia-mot-00001234 cd", ["1234", "khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["ab khoa-gia-mot-00001234 cd", ["khoa-gia-mot-00001234", "…"]]}
+{"fn": "che_khoa", "args": ["ab khoa-gia-mot-00001234 cd", ["…", "khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 khoa-gia-hai-00005678", {"$tuple": ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]}]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 khoa-gia-hai-00005678", {"$tuple": []}]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 end", {"$set": ["khoa-gia-mot-00001234"]}]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 end", {"$set": []}]}
+{"fn": "che_khoa", "args": ["abc def", "ad"]}
+{"fn": "che_khoa", "args": ["abcdef", ["abc", "def"]]}
+{"fn": "che_khoa", "args": ["abcdef", ["", "abc"]]}
+{"fn": "che_khoa", "args": [null, []]}
+{"fn": "che_khoa", "args": [123, []]}
+{"fn": "che_khoa", "args": [false, []]}
+{"fn": "che_khoa", "args": [{"$num": "NaN"}, []]}
+{"fn": "che_khoa", "args": [[], []]}
+{"fn": "che_khoa", "args": [null, ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": [null, [""]]}
+{"fn": "che_khoa", "args": [123, ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": [true, ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": [["a"], ["a"]]}
+{"fn": "che_khoa", "args": [{"a": 1}, ["a"]]}
+{"fn": "che_khoa", "args": ["text", null]}
+{"fn": "che_khoa", "args": ["text", 123]}
+{"fn": "che_khoa", "args": ["text", true]}
+{"fn": "che_khoa", "args": ["text", {"$num": "NaN"}]}
+{"fn": "che_khoa", "args": ["text", [null]]}
+{"fn": "che_khoa", "args": ["text", [123]]}
+{"fn": "che_khoa", "args": ["text", [true]]}
+{"fn": "che_khoa", "args": ["text", [false]]}
+{"fn": "che_khoa", "args": ["text", [{"$bytes": [97, 98, 99]}]]}
+{"fn": "che_khoa", "args": ["text", [[]]]}
+{"fn": "che_khoa", "args": ["text", [{}]]}
+{"fn": "che_khoa", "args": ["text", {"$tuple": [null]}]}
+{"fn": "che_khoa", "args": [{"$bytes": [97, 98, 99]}, [{"$bytes": [97]}]]}
+{"fn": "che_khoa", "args": [{"$bytes": [97, 98, 99]}, ["a"]]}
+{"fn": "che_khoa", "args": ["\tkhoa-gia-mot-00001234\tkhoa-gia-hai-00005678\t", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\nkhoa-gia-mot-00001234\nkhoa-gia-hai-00005678\n", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\rkhoa-gia-mot-00001234\rkhoa-gia-hai-00005678\r", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u000bkhoa-gia-mot-00001234\u000bkhoa-gia-hai-00005678\u000b", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\fkhoa-gia-mot-00001234\fkhoa-gia-hai-00005678\f", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u001ckhoa-gia-mot-00001234\u001ckhoa-gia-hai-00005678\u001c", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u001dkhoa-gia-mot-00001234\u001dkhoa-gia-hai-00005678\u001d", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u001ekhoa-gia-mot-00001234\u001ekhoa-gia-hai-00005678\u001e", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u001fkhoa-gia-mot-00001234\u001fkhoa-gia-hai-00005678\u001f", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234khoa-gia-hai-00005678", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 ", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 ", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 ", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 ", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": [" khoa-gia-mot-00001234 khoa-gia-hai-00005678 ", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["　khoa-gia-mot-00001234　khoa-gia-hai-00005678　", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "nhan_khoa", "args": [null]}
+{"fn": "nhan_khoa", "args": [0]}
+{"fn": "nhan_khoa", "args": [false]}
+{"fn": "nhan_khoa", "args": [{"$float": "0.0"}]}
+{"fn": "nhan_khoa", "args": [{"$num": "-0"}]}
+{"fn": "nhan_khoa", "args": [[]]}
+{"fn": "nhan_khoa", "args": [{"$tuple": []}]}
+{"fn": "nhan_khoa", "args": [{}]}
+{"fn": "nhan_khoa", "args": [{"$set": []}]}
+{"fn": "nhan_khoa", "args": [{"$bytes": []}]}
+{"fn": "nhan_khoa", "args": ["12345"]}
+{"fn": "nhan_khoa", "args": ["1234567890"]}
+{"fn": "nhan_khoa", "args": ["12345678901"]}
+{"fn": "nhan_khoa", "args": ["123456789012"]}
+{"fn": "nhan_khoa", "args": ["1234567890123"]}
+{"fn": "nhan_khoa", "args": ["khoa-gia-mot-00001234"]}
+{"fn": "nhan_khoa", "args": ["khoa-gia-hai-00005678"]}
+{"fn": "nhan_khoa", "args": ["sk-khoa-tu-xa-RIENG-7777"]}
+{"fn": "nhan_khoa", "args": [" "]}
+{"fn": "nhan_khoa", "args": ["            "]}
+{"fn": "nhan_khoa", "args": ["​"]}
+{"fn": "nhan_khoa", "args": ["​​​​​​​​​​​​"]}
+{"fn": "nhan_khoa", "args": ["aaaaaaaaaa🦀"]}
+{"fn": "nhan_khoa", "args": ["aaaaaaaaaaa🦀"]}
+{"fn": "nhan_khoa", "args": ["khoa-gia-🦀🦀🦀🦀"]}
+{"fn": "nhan_khoa", "args": ["khoá-việt-ábcd"]}
+{"fn": "nhan_khoa", "args": ["éééééé"]}
+{"fn": "nhan_khoa", "args": [true]}
+{"fn": "nhan_khoa", "args": [1]}
+{"fn": "nhan_khoa", "args": [123]}
+{"fn": "nhan_khoa", "args": [12345678901]}
+{"fn": "nhan_khoa", "args": [123456789012]}
+{"fn": "nhan_khoa", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "nhan_khoa", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "nhan_khoa", "args": [{"$num": "NaN"}]}
+{"fn": "nhan_khoa", "args": [{"$num": "Infinity"}]}
+{"fn": "nhan_khoa", "args": [{"$num": "-Infinity"}]}
+{"fn": "nhan_khoa", "args": [1.234567890123]}
+{"fn": "nhan_khoa", "args": [{"$bytes": [97, 98, 99]}]}
+{"fn": "nhan_khoa", "args": [{"$bytes": [107, 104, 111, 97, 45, 103, 105, 97, 45, 109, 111, 116, 45, 48, 48, 48, 48, 49, 50, 51, 52]}]}
+{"fn": "nhan_khoa", "args": [["khoa-gia-mot-00001234"]]}
+{"fn": "nhan_khoa", "args": [["a"]]}
+{"fn": "nhan_khoa", "args": [{"$tuple": ["khoa-gia-mot-00001234"]}]}
+{"fn": "nhan_khoa", "args": [{"$tuple": [1]}]}
+{"fn": "nhan_khoa", "args": [{"k": "v"}]}
+{"fn": "nhan_khoa", "args": [{"$set": ["khoa-gia-mot-00001234"]}]}
+{"fn": "nhan_khoa", "args": ["\t"]}
+{"fn": "nhan_khoa", "args": ["\t\t\t\t\t\t\t\t\t\t\t\t"]}
+{"fn": "nhan_khoa", "args": ["\n"]}
+{"fn": "nhan_khoa", "args": ["\n\n\n\n\n\n\n\n\n\n\n\n"]}
+{"fn": "nhan_khoa", "args": ["\r"]}
+{"fn": "nhan_khoa", "args": ["\r\r\r\r\r\r\r\r\r\r\r\r"]}
+{"fn": "nhan_khoa", "args": ["\u000b"]}
+{"fn": "nhan_khoa", "args": ["\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b"]}
+{"fn": "nhan_khoa", "args": ["\f"]}
+{"fn": "nhan_khoa", "args": ["\f\f\f\f\f\f\f\f\f\f\f\f"]}
+{"fn": "nhan_khoa", "args": ["\u001c"]}
+{"fn": "nhan_khoa", "args": ["\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c"]}
+{"fn": "nhan_khoa", "args": ["\u001d"]}
+{"fn": "nhan_khoa", "args": ["\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d"]}
+{"fn": "nhan_khoa", "args": ["\u001e"]}
+{"fn": "nhan_khoa", "args": ["\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e"]}
+{"fn": "nhan_khoa", "args": ["\u001f"]}
+{"fn": "nhan_khoa", "args": ["\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f"]}
+{"fn": "nhan_khoa", "args": [""]}
+{"fn": "nhan_khoa", "args": [""]}
+{"fn": "nhan_khoa", "args": [" "]}
+{"fn": "nhan_khoa", "args": ["            "]}
+{"fn": "nhan_khoa", "args": [" "]}
+{"fn": "nhan_khoa", "args": ["            "]}
+{"fn": "nhan_khoa", "args": [" "]}
+{"fn": "nhan_khoa", "args": ["            "]}
+{"fn": "nhan_khoa", "args": [" "]}
+{"fn": "nhan_khoa", "args": ["            "]}
+{"fn": "nhan_khoa", "args": [" "]}
+{"fn": "nhan_khoa", "args": ["            "]}
+{"fn": "nhan_khoa", "args": ["　"]}
+{"fn": "nhan_khoa", "args": ["　　　　　　　　　　　　"]}
+{"fn": "doc_retry_after_so", "args": [null]}
+{"fn": "doc_retry_after_so", "args": [""]}
+{"fn": "doc_retry_after_so", "args": ["0"]}
+{"fn": "doc_retry_after_so", "args": ["-0.0"]}
+{"fn": "doc_retry_after_so", "args": ["-5"]}
+{"fn": "doc_retry_after_so", "args": ["0.5"]}
+{"fn": "doc_retry_after_so", "args": ["1"]}
+{"fn": "doc_retry_after_so", "args": ["15"]}
+{"fn": "doc_retry_after_so", "args": ["15.25"]}
+{"fn": "doc_retry_after_so", "args": ["10_0"]}
+{"fn": "doc_retry_after_so", "args": ["600"]}
+{"fn": "doc_retry_after_so", "args": ["600.5"]}
+{"fn": "doc_retry_after_so", "args": ["9999"]}
+{"fn": "doc_retry_after_so", "args": ["nan"]}
+{"fn": "doc_retry_after_so", "args": ["NaN"]}
+{"fn": "doc_retry_after_so", "args": ["-nan"]}
+{"fn": "doc_retry_after_so", "args": ["inf"]}
+{"fn": "doc_retry_after_so", "args": ["+inf"]}
+{"fn": "doc_retry_after_so", "args": ["-inf"]}
+{"fn": "doc_retry_after_so", "args": ["1e400"]}
+{"fn": "doc_retry_after_so", "args": ["-1e400"]}
+{"fn": "doc_retry_after_so", "args": ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]}
+{"fn": "doc_retry_after_so", "args": [" 42.5 "]}
+{"fn": "doc_retry_after_so", "args": ["khong-hop-le"]}
+{"fn": "doc_retry_after_so", "args": [0]}
+{"fn": "doc_retry_after_so", "args": [false]}
+{"fn": "doc_retry_after_so", "args": [[], {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [123]}
+{"fn": "doc_retry_after_so", "args": [1.5]}
+{"fn": "doc_retry_after_so", "args": [["a"]]}
+{"fn": "doc_retry_after_so", "args": [{"a": 1}]}
+{"fn": "doc_retry_after_so", "args": ["15", {"$float": "30.0"}, {"$float": "120.0"}]}
+{"fn": "doc_retry_after_so", "args": ["500", {"$float": "30.0"}, {"$float": "120.0"}]}
+{"fn": "doc_retry_after_so", "args": ["0.2", {"$float": "10.0"}, {"$float": "50.0"}]}
+{"fn": "doc_retry_after_so", "args": ["10", {"$float": "60.0"}, null]}
+{"fn": "doc_retry_after_so", "args": [" 42.5 ", {"$float": "60.0"}, {"$float": "600.0"}, true]}
+{"fn": "doc_retry_after_so", "args": ["500", {"$float": "30.0"}, {"$float": "120.0"}, true]}
+{"fn": "doc_retry_after_so", "args": ["\t12.5\t"]}
+{"fn": "doc_retry_after_so", "args": ["\t"]}
+{"fn": "doc_retry_after_so", "args": ["\n12.5\n"]}
+{"fn": "doc_retry_after_so", "args": ["\n"]}
+{"fn": "doc_retry_after_so", "args": ["\r12.5\r"]}
+{"fn": "doc_retry_after_so", "args": ["\r"]}
+{"fn": "doc_retry_after_so", "args": ["\u000b12.5\u000b"]}
+{"fn": "doc_retry_after_so", "args": ["\u000b"]}
+{"fn": "doc_retry_after_so", "args": ["\f12.5\f"]}
+{"fn": "doc_retry_after_so", "args": ["\f"]}
+{"fn": "doc_retry_after_so", "args": ["\u001c12.5\u001c"]}
+{"fn": "doc_retry_after_so", "args": ["\u001c"]}
+{"fn": "doc_retry_after_so", "args": ["\u001d12.5\u001d"]}
+{"fn": "doc_retry_after_so", "args": ["\u001d"]}
+{"fn": "doc_retry_after_so", "args": ["\u001e12.5\u001e"]}
+{"fn": "doc_retry_after_so", "args": ["\u001e"]}
+{"fn": "doc_retry_after_so", "args": ["\u001f12.5\u001f"]}
+{"fn": "doc_retry_after_so", "args": ["\u001f"]}
+{"fn": "doc_retry_after_so", "args": ["12.5"]}
+{"fn": "doc_retry_after_so", "args": [""]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 "]}
+{"fn": "doc_retry_after_so", "args": [" "]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 "]}
+{"fn": "doc_retry_after_so", "args": [" "]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 "]}
+{"fn": "doc_retry_after_so", "args": [" "]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 "]}
+{"fn": "doc_retry_after_so", "args": [" "]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 "]}
+{"fn": "doc_retry_after_so", "args": [" "]}
+{"fn": "doc_retry_after_so", "args": ["　12.5　"]}
+{"fn": "doc_retry_after_so", "args": ["　"]}
+{"fn": "cat_duong", "args": [["p1/m1:200:ok (1ms)"], " > ", 2048]}
+{"fn": "cat_duong", "args": [["pa/m:200:ok (0ms)"], " > ", 2048]}
+{"fn": "che_khoa", "args": ["Tham so sai o thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001"]]}
+{"fn": "che_khoa", "args": ["Tham so sai o thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002"]]}
+{"fn": "che_khoa", "args": ["Tham so sai o thu-nghiem-dot6-0002", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002"]]}
+{"fn": "che_khoa", "args": ["Tham so sai o thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["Tham so sai o thu-nghiem-dot6-0002", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["Tham so sai o thu-nghiem-dot6-0003", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["Khong tim thay model cho thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001"]]}
+{"fn": "che_khoa", "args": ["Khong tim thay model cho thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002"]]}
+{"fn": "che_khoa", "args": ["Khong tim thay model cho thu-nghiem-dot6-0002", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002"]]}
+{"fn": "che_khoa", "args": ["Khong tim thay model cho thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["Khong tim thay model cho thu-nghiem-dot6-0002", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["Khong tim thay model cho thu-nghiem-dot6-0003", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["bad key", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002"]]}
+{"fn": "che_khoa", "args": ["no m1", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002"]]}
+{"fn": "che_khoa", "args": ["prompt loi thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001"]]}
+{"fn": "che_khoa", "args": ["prompt loi thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002"]]}
+{"fn": "che_khoa", "args": ["prompt loi thu-nghiem-dot6-0002", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002"]]}
+{"fn": "che_khoa", "args": ["prompt loi thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["prompt loi thu-nghiem-dot6-0002", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["prompt loi thu-nghiem-dot6-0003", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["loi-b1 thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001"]]}
+{"fn": "che_khoa", "args": ["loi-b2 thu-nghiem-dot6-0002", ["thu-nghiem-dot6-0002"]]}
+{"fn": "cat_duong", "args": [["pa/m:400:phan_xu (1ms)", "pb/m:400:phan_xu (1ms)"], " > ", 2048]}
+{"fn": "che_khoa", "args": ["pa hong", ["thu-nghiem-dot6-0001"]]}
+{"fn": "cat_duong", "args": [["pa/m:500:may_chu_loi (1ms)", "pb/m:200:ok (1ms)"], " > ", 2048]}
+{"fn": "che_khoa", "args": ["pa", ["thu-nghiem-dot6-0001"]]}
+{"fn": "che_khoa", "args": ["may chu loi thu-nghiem-dot6-0001", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
+{"fn": "che_khoa", "args": ["may chu loi thu-nghiem-dot6-0002", ["thu-nghiem-dot6-0001", "thu-nghiem-dot6-0002", "thu-nghiem-dot6-0003"]]}
