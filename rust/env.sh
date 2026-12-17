@@ -11,8 +11,14 @@ export PYTHONDONTWRITEBYTECODE=1
 if [ -x "$_rust_repo/.venv/bin/python" ]; then
     export PYO3_PYTHON="$_rust_repo/.venv/bin/python"
     export PATH="$_rust_repo/.venv/bin:$PATH"
-elif [ -z "${PYO3_PYTHON:-}" ]; then
+elif [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/python" ]; then
+    export PYO3_PYTHON="$VIRTUAL_ENV/bin/python"
+    export PATH="$VIRTUAL_ENV/bin:$PATH"
+elif [ -z "${PYO3_PYTHON:-}" ] || [ ! -x "${PYO3_PYTHON:-}" ]; then
     export PYO3_PYTHON="$(command -v python3 || command -v python || true)"
+fi
+if [ -z "${PYTHON:-}" ] || [ ! -x "${PYTHON:-}" ]; then
+    export PYTHON="$PYO3_PYTHON"
 fi
 export PYTHONPATH="$_rust_repo${PYTHONPATH:+:$PYTHONPATH}"
 # Máy có toolchain đầy đủ có thể dùng PATH hiện tại; bản cục bộ là tuỳ chọn.

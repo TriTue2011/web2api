@@ -1,6 +1,6 @@
 //! Các hàm thuần tầng chuyển tiếp, điều phối và phân loại mã phản hồi, giữ nguyên hợp đồng CPython.
 #![forbid(unsafe_code)]
-use pyo3::exceptions::{PyException, PyImportError, PyValueError};
+use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList, PySet, PyString};
 
@@ -17,14 +17,20 @@ fn def_str(s: &str) -> Py<PyAny> {
 }
 
 fn as_py_str<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    Ok(if v.is_truthy()? { v.str()?.into_any() } else { PyString::new(py, "").into_any() })
+    if v.is_truthy()? {
+        return Ok(v.str()?.into_any());
+    }
+    Ok(PyString::new(py, "").into_any())
 }
 
 fn is_valid_ct(s: &str) -> bool {
     let ok = |p: &str| {
-        !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+        !p.is_empty()
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
     };
-    s.strip_suffix('\n').unwrap_or(s).split_once('/').is_some_and(|(a, b)| ok(a) && ok(b))
+    let s = s.strip_suffix('\n').unwrap_or(s);
+    s.split_once('/').is_some_and(|(a, b)| ok(a) && ok(b))
 }
 
 fn sanitize_filename_rust(s: &str) -> String {
@@ -40,39 +46,17 @@ fn sanitize_filename_rust(s: &str) -> String {
     tail.trim().trim_start_matches('.').trim().to_owned()
 }
 
-fn phan_loai_mac_dinh_str<'py>(py: Python<'py>, ma: &Bound<'py, PyAny>) -> PyResult<&'static str> {
-    if ma.eq(429_i32)? {
-        return Ok("het_han_muc");
-    }
-    if ma.eq(401_i32)? || ma.eq(403_i32)? {
-        return Ok("khoa_hong");
-    }
-    if PyInt::new(py, 500_i32).as_any().le(ma)? && ma.lt(600_i32)? {
-        return Ok("may_chu_loi");
-    }
-    Ok("khong_ro")
-}
-
 fn che_py<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Py<PyAny>> {
-    match py.import("app.kho") {
-        Ok(m) => Ok(m.getattr("che")?.call1((v,))?.unbind()),
-        Err(e) if e.is_instance_of::<PyImportError>(py) => {
-            let s = as_py_str(py, v)?;
-            if s.len()? < 12_usize {
-                return Ok(PyString::new(py, "…").into_any().unbind());
-            }
-            let sl = py.import("builtins")?.getattr("slice")?.call1((-4_i32, py.None()))?;
-            Ok(PyString::new(py, "…").as_any().add(s.get_item(sl)?)?.unbind())
-        }
-        Err(e) => Err(e),
-    }
+    let f = py.import("app.kho")?.getattr("che")?;
+    Ok(f.call1((v,))?.unbind())
 }
 
 /// Danh sách khoá từ list hoặc chuỗi (xuống dòng/dấu phẩy/khoảng trắng), bỏ trùng giữ thứ tự.
 #[pyfunction]
 pub fn ds_khoa<'py>(py: Python<'py>, gia_tri: Bound<'py, PyAny>) -> PyResult<Py<PyAny>> {
     let cur = if gia_tri.is_instance_of::<PyString>() {
-        gia_tri.call_method1("replace", (",", " "))?.call_method0("split")?
+        let rep = gia_tri.call_method1("replace", (",", " "))?;
+        rep.call_method0("split")?
     } else {
         gia_tri
     };
@@ -109,7 +93,8 @@ pub fn lam_sach_content_type<'py>(py: Python<'py>, ct: Bound<'py, PyAny>) -> PyR
             s.extract::<String>().is_ok_and(|rs| is_valid_ct(&rs))
         } else {
             let pat = r"^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$";
-            py.import("re")?.call_method1("match", (pat, &s))?.is_truthy()?
+            let re = py.import("re")?;
+            re.call_method1("match", (pat, &s))?.is_truthy()?
         };
         if ok {
             return Ok(s.unbind());
@@ -130,7 +115,8 @@ pub fn lam_sach_ten_tep<'py>(
     let s = if raw.extract::<String>().is_ok_and(|rs| !rs.contains('%')) {
         raw
     } else {
-        match py.import("urllib.parse")?.getattr("unquote")?.call1((&raw,)) {
+        let up = py.import("urllib.parse")?;
+        match up.getattr("unquote")?.call1((&raw,)) {
             Ok(u) => u,
             Err(e) if e.is_instance_of::<PyException>(py) => raw,
             Err(e) => return Err(e),
@@ -144,11 +130,21 @@ pub fn lam_sach_ten_tep<'py>(
             PyString::new(py, &out).into_any().unbind()
         });
     }
-    let c = py.import("re")?.call_method1("sub", (r"[\x00-\x1f\x7f]", "", &s))?;
-    let parts = c.call_method1("replace", ("\\", "/"))?.call_method1("split", ("/",))?;
+    let c = py
+        .import("re")?
+        .call_method1("sub", (r"[\x00-\x1f\x7f]", "", &s))?;
+    let parts = c
+        .call_method1("replace", ("\\", "/"))?
+        .call_method1("split", ("/",))?;
     let last = parts.get_item(parts.len()?.saturating_sub(1_usize))?;
-    let out = last.call_method0("strip")?.call_method1("lstrip", (".",))?.call_method0("strip")?;
-    Ok(if out.is_truthy()? { out.unbind() } else { mac_dinh })
+    let out = last
+        .call_method0("strip")?
+        .call_method1("lstrip", (".",))?
+        .call_method0("strip")?;
+    if out.is_truthy()? {
+        return Ok(out.unbind());
+    }
+    Ok(mac_dinh)
 }
 
 /// Phân loại lỗi mặc định theo mã trạng thái HTTP chuẩn khi không tự phân loại.
@@ -157,7 +153,16 @@ pub fn phan_loai_loi_mac_dinh<'py>(
     py: Python<'py>,
     ma: Bound<'py, PyAny>,
 ) -> PyResult<&'static str> {
-    phan_loai_mac_dinh_str(py, &ma)
+    if ma.eq(429_i32)? {
+        return Ok("het_han_muc");
+    }
+    if ma.eq(401_i32)? || ma.eq(403_i32)? {
+        return Ok("khoa_hong");
+    }
+    if PyInt::new(py, 500_i32).as_any().le(&ma)? && ma.lt(600_i32)? {
+        return Ok("may_chu_loi");
+    }
+    Ok("khong_ro")
 }
 
 /// Phân loại mã HTTP của một bước theo mã trạng thái (không dò chữ).
@@ -172,8 +177,11 @@ pub fn phan_loai<'py>(py: Python<'py>, ma: Bound<'py, PyAny>) -> PyResult<&'stat
     if ma.eq(404_i32)? || ma.eq(413_i32)? || ma.eq(501_i32)? {
         return Ok("bo_qua");
     }
-    let loai = phan_loai_mac_dinh_str(py, &ma)?;
-    Ok(if loai == "khong_ro" { "yeu_cau_sai" } else { loai })
+    let loai = phan_loai_loi_mac_dinh(py, ma)?;
+    if loai == "khong_ro" {
+        return Ok("yeu_cau_sai");
+    }
+    Ok(loai)
 }
 
 /// Nối các chặng thành tiêu đề; quá `tran` thì giữ các chặng mới nhất.
@@ -190,7 +198,8 @@ pub fn cat_duong<'py>(
     if PyInt::new(py, ra.len()?).as_any().le(&tran)? {
         return Ok(ra.unbind());
     }
-    let rev = py.import("builtins")?.getattr("reversed")?.call1((&duong,))?;
+    let bi = py.import("builtins")?;
+    let rev = bi.getattr("reversed")?.call1((&duong,))?;
     let (mut giu, mut do_dai): (Vec<Bound<'py, PyAny>>, usize) = (Vec::new(), 0_usize);
     for item in rev.try_iter()? {
         let chang = item?;
@@ -251,8 +260,8 @@ pub fn doc_retry_after_so<'py>(
     } else {
         gia_tri.call_method0("strip")?
     };
-    let builtins = py.import("builtins")?;
-    let giay = match builtins.getattr("float")?.call1((&s,)) {
+    let bi = py.import("builtins")?;
+    let giay = match bi.getattr("float")?.call1((&s,)) {
         Ok(v) => v,
         Err(e) if e.is_instance_of::<PyValueError>(py) => return Ok(py.None()),
         Err(e) => return Err(e),
@@ -260,8 +269,8 @@ pub fn doc_retry_after_so<'py>(
     if giay.extract::<f64>().is_ok_and(f64::is_nan) {
         return Ok(mac_dinh);
     }
-    let lower = builtins.getattr("max")?.call1((giay, PyFloat::new(py, 1.0)))?;
-    Ok(builtins.getattr("min")?.call1((lower, tran))?.unbind())
+    let lo = bi.getattr("max")?.call1((giay, PyFloat::new(py, 1.0)))?;
+    Ok(bi.getattr("min")?.call1((lo, tran))?.unbind())
 }
 
 #[cfg(test)]
@@ -273,11 +282,16 @@ mod tests {
     #[test]
     fn kiem_tra_va_hanh_vi_python() -> PyResult<()> {
         assert!(is_valid_ct("text/plain") && is_valid_ct("text/plain\n"));
-        assert!(!is_valid_ct("") && !is_valid_ct("a/b/c") && !is_valid_ct("text/plain\n\n"));
-        assert!(!is_valid_ct("text/plain\r\n") && !is_valid_ct("tëxt/plain"));
-        assert_eq!(sanitize_filename_rust("../../a/tep.txt"), "tep.txt");
-        assert_eq!(sanitize_filename_rust("..\\..\\s.txt"), "s.txt");
-        assert_eq!(sanitize_filename_rust("...h"), "h");
+        assert!(is_valid_ct("application/vnd.api+json") && is_valid_ct("A0!#$&^_.+-/z9!#$&^_.+-"));
+        assert!(!is_valid_ct("") && !is_valid_ct("text") && !is_valid_ct("/plain"));
+        assert!(!is_valid_ct("text/") && !is_valid_ct("a/b/c") && !is_valid_ct("\ntext/plain"));
+        assert!(!is_valid_ct("text/plain; charset=utf-8") && !is_valid_ct("tëxt/plain"));
+        assert!(!is_valid_ct("text/plain\n\n") && !is_valid_ct("text/plain\r\n"));
+        assert_eq!(sanitize_filename_rust("../../thu_muc/tep.txt"), "tep.txt");
+        assert_eq!(sanitize_filename_rust("..\\..\\secret.txt"), "secret.txt");
+        assert_eq!(sanitize_filename_rust("...hidden"), "hidden");
+        assert_eq!(sanitize_filename_rust(".. .a"), ".a");
+        assert_eq!(sanitize_filename_rust("..."), "");
         assert_eq!(sanitize_filename_rust("a/\x00\x1f\x7fb.txt"), "b.txt");
         Python::attach(|py| {
             let sys = py.import("sys")?;
@@ -285,18 +299,18 @@ mod tests {
             sys.getattr("path")?.call_method1("insert", (0_i32, goc))?;
             let m = PyModule::new(py, "kiem_chuyen_tiep_thuan")?;
             let l = PyDict::new(py);
-            l.set_item("ds_khoa", wrap_pyfunction!(ds_khoa, &m)?)?;
-            l.set_item("lam_sach_content_type", wrap_pyfunction!(lam_sach_content_type, &m)?)?;
-            l.set_item("lam_sach_ten_tep", wrap_pyfunction!(lam_sach_ten_tep, &m)?)?;
-            l.set_item("phan_loai_loi_mac_dinh", wrap_pyfunction!(phan_loai_loi_mac_dinh, &m)?)?;
-            l.set_item("phan_loai", wrap_pyfunction!(phan_loai, &m)?)?;
-            l.set_item("cat_duong", wrap_pyfunction!(cat_duong, &m)?)?;
-            l.set_item("che_khoa", wrap_pyfunction!(che_khoa, &m)?)?;
-            l.set_item("nhan_khoa", wrap_pyfunction!(nhan_khoa, &m)?)?;
-            l.set_item("doc_retry_after_so", wrap_pyfunction!(doc_retry_after_so, &m)?)?;
-            let code = CString::new(r##"
-import sys, types
+            macro_rules! reg {
+                ($($f:ident),+) => {
+                    $(l.set_item(stringify!($f), wrap_pyfunction!($f, &m)?)?;)+
+                };
+            }
+            reg!(ds_khoa, lam_sach_content_type, lam_sach_ten_tep, phan_loai_loi_mac_dinh);
+            reg!(phan_loai, cat_duong, che_khoa, nhan_khoa, doc_retry_after_so);
+            let code = CString::new(
+                r##"
+import sys
 SubL = type("SubL", (list,), {"__iter__": lambda s: iter(["a"])})
+SubS = type("SubS", (str,), {})
 EqFail = type("EqFail", (str,), {"__str__": lambda s: s, "strip": lambda s: s, "__eq__": lambda s, o: (_ for _ in ()).throw(RuntimeError("no_eq"))})
 Ct = type("Ct", (str,), {"__str__": lambda s: s, "strip": lambda s: 123 if s == "i" else str(s).replace("|", "\n")})
 Mask = type("Mask", (str,), {"__str__": lambda s: s, "__getitem__": lambda s, k: "MASK"})
@@ -306,39 +320,29 @@ def must(exc, fn):
     except exc: pass
     else: raise AssertionError(exc)
 k0 = EqFail("k")
-assert ds_khoa("a, b\nc  a\t\n , d") == ["a", "b", "c", "d"] and ds_khoa(SubL()) == ["a"] and ds_khoa([k0, k0]) == [k0]
-assert ds_khoa(("a",)) == [] and ds_khoa(None) == [] and ds_khoa("\ud800, \ud800") == ["\ud800"]
-must(RuntimeError, lambda: ds_khoa([EqFail("x"), EqFail("x")]))
-assert lam_sach_content_type("  text/plain \n") == "text/plain" and lam_sach_content_type(None) == "application/octet-stream"
-assert lam_sach_content_type(Ct("text/plain|")) == "text/plain\n" and lam_sach_content_type(Ct("text/plain||")) == "application/octet-stream"
-must(TypeError, lambda: lam_sach_content_type(Ct("i")))
-assert lam_sach_ten_tep("%2e%2e%2fa%20b.png") == "a b.png" and lam_sach_ten_tep("", None) is None
-assert lam_sach_ten_tep("...") == "tep" and lam_sach_ten_tep("d/..\ud800.txt") == "\ud800.txt" and lam_sach_ten_tep("d/\ud800/...") == "tep"
-assert (phan_loai_loi_mac_dinh(429), phan_loai_loi_mac_dinh(401), phan_loai_loi_mac_dinh(500), phan_loai_loi_mac_dinh(600)) == ("het_han_muc", "khoa_hong", "may_chu_loi", "khong_ro")
-assert (phan_loai(200), phan_loai(400), phan_loai(404), phan_loai(413), phan_loai(501), phan_loai(418)) == ("thanh_cong", "phan_xu", "bo_qua", "bo_qua", "bo_qua", "yeu_cau_sai")
-must(TypeError, lambda: phan_loai("200")); must(TypeError, lambda: phan_loai_loi_mac_dinh("500"))
-assert cat_duong(["a", "b", "c"], " | ", 5) == "b | c" and cat_duong(["\ud800", "\ud801"], " > ", 4) == "\ud801"
-assert che_khoa("k=khoa-gia-000090ab,s=abc", ["khoa-gia-000090ab", "abc"]) == "k=…90ab,s=…" and che_khoa(None, []) is None
-assert nhan_khoa("") == "(không khoá)" and nhan_khoa("123456789012") == "…9012" and nhan_khoa(Mask("abcdefghijkl")) == "…MASK"
-assert che_khoa("k=abcdefghijkl", [Mask("abcdefghijkl")]) == "k=…MASK"
-must(AttributeError, lambda: che_khoa(None, ["x"]))
-try:
-    import app.kho as _kho
-    _g = _kho.che
-    try:
-        _kho.che = lambda v: f"T:{str(v)[-2:]}" if v else "R"
-        assert nhan_khoa("khoa-gia-000090ab") == "T:ab" and che_khoa("x khoa-gia-000090ab", ["khoa-gia-000090ab"]) == "x T:ab"
-    finally: _kho.che = _g
-except ImportError:
-    sys.modules["app.kho"] = types.SimpleNamespace(che=lambda v: f"T:{str(v)[-2:]}" if v else "R")
-    try: assert nhan_khoa("khoa-gia-000090ab") == "T:ab" and che_khoa("x khoa-gia-000090ab", ["khoa-gia-000090ab"]) == "x T:ab"
-    finally: sys.modules.pop("app.kho", None)
-assert (doc_retry_after_so(None), doc_retry_after_so("0"), doc_retry_after_so("15"), doc_retry_after_so("9999")) == (60.0, 1.0, 15.0, 600.0)
-assert (doc_retry_after_so("nan"), doc_retry_after_so("inf"), doc_retry_after_so("-inf")) == (60.0, 600.0, 1.0)
-assert doc_retry_after_so("  ") is None and doc_retry_after_so("Wed, 21 Oct 2015 07:28:00 GMT") is None
+for v, w in [("a, b\nc  a\t\n , d", ["a", "b", "c", "d"]), (SubS("k1, k2 k1"), ["k1", "k2"]), (SubL(), ["a"]), ([k0, k0], [k0]), (["  x ", 1, "1", "", "x", " y "], ["x", "1", "y"]), (("a", "b"), []), (None, []), ("\ud800, \ud801, \ud800", ["\ud800", "\ud801"])]: assert ds_khoa(v) == w
+for v, w in [("  text/plain \n", "text/plain"), ("application/vnd.api+json", "application/vnd.api+json"), ("text/plain; charset=utf-8", "application/octet-stream"), ("a/b/c", "application/octet-stream"), ("", "application/octet-stream"), (None, "application/octet-stream"), ("\ud800/plain", "application/octet-stream"), (Ct("text/plain|"), "text/plain\n"), (Ct("text/plain||"), "application/octet-stream")]: assert lam_sach_content_type(v) == w
+for args, w in [(("../../thu_muc/tep.txt",), "tep.txt"), (("..\\..\\secret.txt",), "secret.txt"), (("%2e%2e%2fanh%20dep.png",), "anh dep.png"), (("...hidden",), "hidden"), ((".. .a",), ".a"), (("...",), "tep"), (("", "khac"), "khac"), (("", None), None), (("dir/\x00\x1f\x7fb.txt",), "b.txt"), (("dir/..\ud800.txt",), "\ud800.txt"), (("dir/\ud800/...",), "tep")]: assert lam_sach_ten_tep(*args) == w
+for m, w in [(429, "het_han_muc"), (401, "khoa_hong"), (403, "khoa_hong"), (500, "may_chu_loi"), (599, "may_chu_loi"), (600, "khong_ro"), (400, "khong_ro")]: assert phan_loai_loi_mac_dinh(m) == w
+for m, w in [(200, "thanh_cong"), (299, "thanh_cong"), (300, "yeu_cau_sai"), (400, "phan_xu"), (404, "bo_qua"), (413, "bo_qua"), (501, "bo_qua"), (429, "het_han_muc"), (401, "khoa_hong"), (502, "may_chu_loi"), (418, "yeu_cau_sai")]: assert phan_loai(m) == w
+for args, kw, w in [((["a", "b", "c"],), {}, "a > b > c"), ((["a", "b", "c"], " | ", 5), {}, "b | c"), ((["a", "b", "c"],), {"noi_duong": "/", "tran": 3}, "b/c"), ((["abcde"],), {"tran": 4}, ""), ((["\ud800", "\ud801"], " > ", 4), {}, "\ud801")]: assert cat_duong(*args, **kw) == w
+sur = "k" * 8 + "\ud800abc"
+for args, w in [(("key=khoa-gia-000090ab, short=abc", ["khoa-gia-000090ab", "abc"]), "key=…90ab, short=…"), ((None, []), None), (("x=" + sur, [sur]), "x=…\ud800abc"), (("k=abcdefghijkl", [Mask("abcdefghijkl")]), "k=…MASK")]: assert che_khoa(*args) == w
+for v, w in [("", "(không khoá)"), (None, "(không khoá)"), ("ngan", "…"), ("123456789012", "…9012"), (sur, "…\ud800abc"), (Mask("abcdefghijkl"), "…MASK")]: assert nhan_khoa(v) == w
+for exc, fn in [(RuntimeError, lambda: ds_khoa([EqFail("x"), EqFail("x")])), (TypeError, lambda: lam_sach_content_type(Ct("i"))), (TypeError, lambda: phan_loai("200")), (TypeError, lambda: phan_loai_loi_mac_dinh("500")), (AttributeError, lambda: che_khoa(None, ["x"])), (AttributeError, lambda: doc_retry_after_so(123))]: must(exc, fn)
+for v, w in [(None, 60.0), ("", 60.0), ("  ", None), ("0", 1.0), ("15", 15.0), ("9999", 600.0), ("nan", 60.0), ("inf", 600.0), ("-inf", 1.0), ("Wed, 21 Oct 2015 07:28:00 GMT", None)]: assert doc_retry_after_so(v) == w
 assert doc_retry_after_so(OneShot("15"), da_strip=True) == 15.0
-must(AttributeError, lambda: doc_retry_after_so(123))
-"##).map_err(|e| PyValueError::new_err(e.to_string()))?;
+import app.kho as _kho; _g = _kho.che
+try: _kho.che = lambda v: f"T:{str(v)[-2:]}" if v else "R"; assert nhan_khoa("khoa-gia-000090ab") == "T:ab" and che_khoa("x khoa-gia-000090ab", ["khoa-gia-000090ab"]) == "x T:ab"
+finally: _kho.che = _g
+_mk = sys.modules.pop("app.kho", None); sys.modules["app.kho"] = None
+try: must(ImportError, lambda: nhan_khoa("khoa-gia-000090ab")); must(ImportError, lambda: che_khoa("x khoa-gia-000090ab", ["khoa-gia-000090ab"]))
+finally:
+    sys.modules.pop("app.kho", None)
+    if _mk is not None: sys.modules["app.kho"] = _mk
+"##,
+            )
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
             py.run(&code, Some(&l), Some(&l))
         })
     }
