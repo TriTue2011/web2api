@@ -64,33 +64,12 @@ fn phan_loai_loi_mac_dinh_str(py: Python<'_>, ma: &Bound<'_, PyAny>) -> PyResult
     Ok("khong_ro")
 }
 
-fn che_py(py: Python<'_>, gia_tri: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-    let s = if gia_tri.is_truthy()? {
-        gia_tri.str()?.into_any()
-    } else {
-        PyString::new(py, "").into_any()
-    };
-    if s.len()? < 12_usize {
-        return Ok(PyString::new(py, "…").into_any().unbind());
-    }
-    if let Ok(rs) = s.extract::<String>() {
-        let mut byte_idx = 0_usize;
-        for (count, (idx, _)) in rs.char_indices().rev().enumerate() {
-            if count == 3_usize {
-                byte_idx = idx;
-                break;
-            }
-        }
-        return Ok(PyString::new(py, &format!("…{}", &rs[byte_idx..]))
-            .into_any()
-            .unbind());
-    }
-    let slice = py
-        .import("builtins")?
-        .getattr("slice")?
-        .call1((-4_i32, py.None()))?;
-    let tail = s.get_item(slice)?;
-    Ok(PyString::new(py, "…").add(tail)?.unbind())
+fn che_py<'py>(py: Python<'py>, gia_tri: &Bound<'py, PyAny>) -> PyResult<Py<PyAny>> {
+    Ok(py
+        .import("app.kho")?
+        .getattr("che")?
+        .call1((gia_tri,))?
+        .unbind())
 }
 
 /// Danh sách khoá từ list hoặc chuỗi (xuống dòng/dấu phẩy/khoảng trắng), bỏ trùng giữ thứ tự.
@@ -122,14 +101,7 @@ pub fn ds_khoa(py: Python<'_>, gia_tri: Bound<'_, PyAny>) -> PyResult<Py<PyAny>>
             }
         } else {
             use_set = false;
-            let mut da_co = false;
-            for prev in ra.iter() {
-                if prev.eq(&cleaned)? {
-                    da_co = true;
-                    break;
-                }
-            }
-            if !da_co {
+            if !ra.contains(&cleaned)? {
                 ra.append(&cleaned)?;
             }
         }
@@ -280,10 +252,10 @@ pub fn cat_duong(
 
 /// Thay tuần tự từng chuỗi nhạy cảm trong `van_ban` bằng dạng che tương ứng.
 #[pyfunction]
-pub fn che_khoa(
-    py: Python<'_>,
-    van_ban: Bound<'_, PyAny>,
-    chuoi_nhay_cam: Bound<'_, PyAny>,
+pub fn che_khoa<'py>(
+    py: Python<'py>,
+    van_ban: Bound<'py, PyAny>,
+    chuoi_nhay_cam: Bound<'py, PyAny>,
 ) -> PyResult<Py<PyAny>> {
     let mut vb = van_ban;
     for item in chuoi_nhay_cam.try_iter()? {
@@ -297,7 +269,7 @@ pub fn che_khoa(
 
 /// Nhãn hiển thị đã che của khoá, hoặc `«(không khoá)»` nếu rỗng.
 #[pyfunction]
-pub fn nhan_khoa(py: Python<'_>, khoa: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+pub fn nhan_khoa<'py>(py: Python<'py>, khoa: Bound<'py, PyAny>) -> PyResult<Py<PyAny>> {
     if !khoa.is_truthy()? {
         return Ok(PyString::new(py, "(không khoá)").into_any().unbind());
     }
@@ -376,6 +348,11 @@ mod tests {
     #[test]
     fn hanh_vi_python_day_du() -> PyResult<()> {
         Python::attach(|py| {
+            let sys = py.import("sys")?;
+            sys.getattr("path")?.call_method1(
+                "insert",
+                (0_i32, concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
+            )?;
             let module = PyModule::new(py, "kiem_chuyen_tiep_thuan")?;
             module.add_function(wrap_pyfunction!(ds_khoa, &module)?)?;
             module.add_function(wrap_pyfunction!(lam_sach_content_type, &module)?)?;
@@ -402,6 +379,24 @@ assert ds_khoa(["  x ", 1, "1", "", "x", " y "]) == ["x", "1", "y"]
 assert ds_khoa(("a", "b")) == []
 assert ds_khoa(None) == []
 assert ds_khoa("\ud800, \ud801, \ud800") == ["\ud800", "\ud801"]
+
+class EqFailStr(str):
+    def __str__(self):
+        return self
+    def strip(self):
+        return self
+    def __eq__(self, other):
+        raise RuntimeError("không được gọi __eq__ khi cùng đối tượng")
+
+k_id = EqFailStr("khoa-dong-nhat")
+kq_id = ds_khoa([k_id, k_id])
+assert len(kq_id) == 1 and kq_id[0] is k_id
+try:
+    ds_khoa([EqFailStr("x"), EqFailStr("x")])
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("cần RuntimeError")
 
 class CtKeep(str):
     def __str__(self):
@@ -500,6 +495,25 @@ assert nhan_khoa(None) == "(không khoá)"
 assert nhan_khoa("ngan") == "…"
 assert nhan_khoa("123456789012") == "…9012"
 assert nhan_khoa(sur_key) == "…\ud800abc"
+
+class MaskStr(str):
+    def __str__(self):
+        return self
+    def __getitem__(self, key):
+        return "MASK"
+
+k_mask = MaskStr("abcdefghijkl")
+assert nhan_khoa(k_mask) == "…MASK"
+assert che_khoa("k=abcdefghijkl", [k_mask]) == "k=…MASK"
+
+import app.kho as _kho
+_goc_che = _kho.che
+try:
+    _kho.che = lambda v: f"TUY_CHINH:{str(v)[-2:]}" if v else "RONG"
+    assert nhan_khoa("khoa-gia-000090ab") == "TUY_CHINH:ab"
+    assert che_khoa("loi khoa-gia-000090ab", ["khoa-gia-000090ab"]) == "loi TUY_CHINH:ab"
+finally:
+    _kho.che = _goc_che
 
 assert doc_retry_after_so(None) == 60.0
 assert doc_retry_after_so("") == 60.0

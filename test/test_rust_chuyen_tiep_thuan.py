@@ -597,17 +597,32 @@ def test_che_khop_kho_che():
         assert legacy._che(val) == kho.che(val)
 
 
-def test_che_theo_chinh_sach_kho(monkeypatch):
-    """Lỗi 5: _che/che_khoa/nhan_khoa dùng chung app.kho.che ở cả off và shadow."""
-    monkeypatch.setattr(kho, "che", lambda v: f"TUY_CHINH:{str(v)[-2:]}" if v else "RONG")
-    ct = _tao_ct(khoa=[_KHOA_DAI])
-    for mode in ("off", "shadow"):
-        monkeypatch.setenv("WEB2API_RUST_CHUYEN_TIEP_THUAN", mode)
-        assert legacy._che(_KHOA_DAI) == "TUY_CHINH:01"
-        assert ct.che_khoa(f"loi {_KHOA_DAI}") == "loi TUY_CHINH:01"
-        assert ct.nhan_khoa(_KHOA_DAI) == "TUY_CHINH:01"
-        assert legacy.che_khoa(f"loi {_KHOA_DAI}", [_KHOA_DAI]) == "loi TUY_CHINH:01"
-        assert legacy.nhan_khoa(_KHOA_DAI) == "TUY_CHINH:01"
+def test_che_theo_chinh_sach_kho(monkeypatch, caplog):
+    """Lỗi 5: _che/che_khoa/nhan_khoa dùng chung app.kho.che ở cả off, shadow và new."""
+    class MaskStr(str):
+        def __str__(self):
+            return self
+
+        def __getitem__(self, key):
+            return "MASK"
+
+    k_mask = MaskStr("abcdefghijkl")
+    with caplog.at_level(logging.ERROR, logger="web2api.rust_chuyen_tiep_thuan"):
+        for mode in ("off", "shadow", "new"):
+            monkeypatch.setenv("WEB2API_RUST_CHUYEN_TIEP_THUAN", mode)
+            assert bridge.goi("nhan_khoa", k_mask) == "…MASK"
+            assert bridge.goi("che_khoa", "k=abcdefghijkl", [k_mask]) == "k=…MASK"
+
+        monkeypatch.setattr(kho, "che", lambda v: f"TUY_CHINH:{str(v)[-2:]}" if v else "RONG")
+        ct = _tao_ct(khoa=[_KHOA_DAI])
+        for mode in ("off", "shadow", "new"):
+            monkeypatch.setenv("WEB2API_RUST_CHUYEN_TIEP_THUAN", mode)
+            assert legacy._che(_KHOA_DAI) == "TUY_CHINH:01"
+            assert ct.che_khoa(f"loi {_KHOA_DAI}") == "loi TUY_CHINH:01"
+            assert ct.nhan_khoa(_KHOA_DAI) == "TUY_CHINH:01"
+            assert legacy.che_khoa(f"loi {_KHOA_DAI}", [_KHOA_DAI]) == "loi TUY_CHINH:01"
+            assert legacy.nhan_khoa(_KHOA_DAI) == "TUY_CHINH:01"
+    assert not [r for r in caplog.records if "rust_chuyen_tiep_thuan_lech" in r.getMessage()]
 
 
 def test_doc_retry_after_chi_strip_mot_lan(monkeypatch):
@@ -662,8 +677,23 @@ def test_ds_khoa_va_content_type_lop_con_python(monkeypatch):
         def strip(self):
             return 123
 
+    class EqFailStr(str):
+        def __str__(self):
+            return self
+
+        def strip(self):
+            return self
+
+        def __eq__(self, other):
+            raise RuntimeError("không được gọi __eq__ khi cùng đối tượng")
+
     monkeypatch.setenv("WEB2API_RUST_CHUYEN_TIEP_THUAN", "off")
     assert chuyen_tiep.ds_khoa(SubList()) == ["a"]
+    k_id = EqFailStr("khoa-dong-nhat")
+    kq_id = chuyen_tiep.ds_khoa([k_id, k_id])
+    assert len(kq_id) == 1 and kq_id[0] is k_id
+    with pytest.raises(RuntimeError):
+        chuyen_tiep.ds_khoa([EqFailStr("x"), EqFailStr("x")])
     assert chuyen_tiep.lam_sach_content_type(CtKeep("x")) == "text/plain\n"
     assert chuyen_tiep.lam_sach_content_type(CtBad2("x")) == "application/octet-stream"
     with pytest.raises(TypeError):
@@ -786,7 +816,37 @@ def test_new_executes_rust(monkeypatch):
         def strip(self):
             raise RuntimeError("không được gọi strip")
 
+    class EqFailStr(str):
+        def __str__(self):
+            return self
+
+        def strip(self):
+            return self
+
+        def __eq__(self, other):
+            raise RuntimeError("không được gọi __eq__ khi cùng đối tượng")
+
+    class MaskStr(str):
+        def __str__(self):
+            return self
+
+        def __getitem__(self, key):
+            return "MASK"
+
     assert chuyen_tiep.ds_khoa(SubList()) == ["a"]
+    k_id = EqFailStr("khoa-dong-nhat")
+    kq_id = chuyen_tiep.ds_khoa([k_id, k_id])
+    assert len(kq_id) == 1 and kq_id[0] is k_id
+    with pytest.raises(RuntimeError):
+        chuyen_tiep.ds_khoa([EqFailStr("x"), EqFailStr("x")])
     assert chuyen_tiep.ds_khoa("\ud800") == ["\ud800"]
     assert chuyen_tiep.lam_sach_content_type(CtKeep("x")) == "text/plain\n"
     assert bridge.goi("doc_retry_after_so", OneShotStr("15"), 60.0, 600.0, True) == 15.0
+
+    k_mask = MaskStr("abcdefghijkl")
+    assert bridge.goi("nhan_khoa", k_mask) == "…MASK"
+    assert bridge.goi("che_khoa", "k=abcdefghijkl", [k_mask]) == "k=…MASK"
+    with monkeypatch.context() as mp:
+        mp.setattr(kho, "che", lambda v: f"TUY_CHINH:{str(v)[-2:]}" if v else "RONG")
+        assert ct.che_khoa(f"loi {_KHOA_DAI}") == "loi TUY_CHINH:01"
+        assert ct.nhan_khoa(_KHOA_DAI) == "TUY_CHINH:01"
