@@ -1,0 +1,328 @@
+{"fn": "ds_khoa", "args": ["thu-nghiem-dot6-0001, thu-nghiem-dot6-0002\nthu-nghiem-dot6-0001"]}
+{"fn": "lam_sach_content_type", "args": ["application/json"]}
+{"fn": "lam_sach_ten_tep", "args": ["../tep-thu.txt", "tep"]}
+{"fn": "doc_retry_after_so", "args": ["15", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "che_khoa", "args": ["loi thu-nghiem-dot6-0001 va muoi-mot-11", ["thu-nghiem-dot6-0001", "muoi-mot-11"]]}
+{"fn": "nhan_khoa", "args": ["thu-nghiem-dot6-0001"]}
+{"fn": "cat_duong", "args": [["m1:200:ok", "m2:429:het_han_muc"], " > ", 2048]}
+{"fn": "doc_retry_after_so", "args": ["25", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "phan_loai", "args": [429]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [429]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [503]}
+{"fn": "doc_retry_after_so", "args": ["Wed, 21 Oct 2015 07:28:00 GMT", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["123", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "nhan_khoa", "args": [""]}
+{"fn": "phan_loai", "args": [null]}
+{"fn": "cat_duong", "args": [null, " > ", 2048]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [null]}
+{"fn": "doc_retry_after_so", "args": [123, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "phan_loai", "args": [200]}
+{"fn": "ds_khoa", "args": ["PRIVATE"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain"]}
+{"fn": "doc_retry_after_so", "args": ["10", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "0.0"}, {"$float": "600.0"}]}
+{"fn": "che_khoa", "args": ["PRIVATE", ["PRIVATE"]]}
+{"fn": "doc_retry_after_so", "args": ["nan", {"$num": "NaN"}, {"$float": "600.0"}]}
+{"fn": "ds_khoa", "args": [null]}
+{"fn": "ds_khoa", "args": [0]}
+{"fn": "ds_khoa", "args": [true]}
+{"fn": "ds_khoa", "args": [1.5]}
+{"fn": "ds_khoa", "args": [{"$bytes": [116, 104, 117, 45, 110, 103, 104, 105, 101, 109, 45, 49, 44, 116, 104, 117, 45, 110, 103, 104, 105, 101, 109, 45, 50]}]}
+{"fn": "ds_khoa", "args": [""]}
+{"fn": "ds_khoa", "args": [[]]}
+{"fn": "ds_khoa", "args": ["  thu-nghiem-dot6-0001, thu-nghiem-dot6-0002\tthu-nghiem-dot6-0001 "]}
+{"fn": "ds_khoa", "args": [["thu-nghiem-dot6-0001", null, 123, true, {"$bytes": [120]}, " thu-nghiem-dot6-0002 ", "", "   ", "thu-nghiem-dot6-0001"]]}
+{"fn": "ds_khoa", "args": ["\u000bthu-nghiem-dot6-0001\u000b,\u000bthu-nghiem-dot6-0002\u000bthu-nghiem-dot6-0001\u000b"]}
+{"fn": "ds_khoa", "args": ["\fthu-nghiem-dot6-0001\f,\fthu-nghiem-dot6-0002\fthu-nghiem-dot6-0001\f"]}
+{"fn": "ds_khoa", "args": ["\u001cthu-nghiem-dot6-0001\u001c,\u001cthu-nghiem-dot6-0002\u001cthu-nghiem-dot6-0001\u001c"]}
+{"fn": "ds_khoa", "args": ["\u001dthu-nghiem-dot6-0001\u001d,\u001dthu-nghiem-dot6-0002\u001dthu-nghiem-dot6-0001\u001d"]}
+{"fn": "ds_khoa", "args": ["\u001ethu-nghiem-dot6-0001\u001e,\u001ethu-nghiem-dot6-0002\u001ethu-nghiem-dot6-0001\u001e"]}
+{"fn": "ds_khoa", "args": ["\u001fthu-nghiem-dot6-0001\u001f,\u001fthu-nghiem-dot6-0002\u001fthu-nghiem-dot6-0001\u001f"]}
+{"fn": "ds_khoa", "args": ["thu-nghiem-dot6-0001,thu-nghiem-dot6-0002thu-nghiem-dot6-0001"]}
+{"fn": "ds_khoa", "args": [" thu-nghiem-dot6-0001 , thu-nghiem-dot6-0002 thu-nghiem-dot6-0001 "]}
+{"fn": "ds_khoa", "args": [" thu-nghiem-dot6-0001 , thu-nghiem-dot6-0002 thu-nghiem-dot6-0001 "]}
+{"fn": "ds_khoa", "args": [" thu-nghiem-dot6-0001 , thu-nghiem-dot6-0002 thu-nghiem-dot6-0001 "]}
+{"fn": "ds_khoa", "args": [" thu-nghiem-dot6-0001 , thu-nghiem-dot6-0002 thu-nghiem-dot6-0001 "]}
+{"fn": "ds_khoa", "args": ["　thu-nghiem-dot6-0001　,　thu-nghiem-dot6-0002　thu-nghiem-dot6-0001　"]}
+{"fn": "ds_khoa", "args": [["\u000bthu-nghiem-dot6-0001\u000b", "\u000b", "\u000bthu-nghiem-dot6-0002\u000b"]]}
+{"fn": "ds_khoa", "args": [["\fthu-nghiem-dot6-0001\f", "\f", "\fthu-nghiem-dot6-0002\f"]]}
+{"fn": "ds_khoa", "args": [["\u001cthu-nghiem-dot6-0001\u001c", "\u001c", "\u001cthu-nghiem-dot6-0002\u001c"]]}
+{"fn": "ds_khoa", "args": [["\u001dthu-nghiem-dot6-0001\u001d", "\u001d", "\u001dthu-nghiem-dot6-0002\u001d"]]}
+{"fn": "ds_khoa", "args": [["\u001ethu-nghiem-dot6-0001\u001e", "\u001e", "\u001ethu-nghiem-dot6-0002\u001e"]]}
+{"fn": "ds_khoa", "args": [["\u001fthu-nghiem-dot6-0001\u001f", "\u001f", "\u001fthu-nghiem-dot6-0002\u001f"]]}
+{"fn": "ds_khoa", "args": [["thu-nghiem-dot6-0001", "", "thu-nghiem-dot6-0002"]]}
+{"fn": "ds_khoa", "args": [[" thu-nghiem-dot6-0001 ", " ", " thu-nghiem-dot6-0002 "]]}
+{"fn": "ds_khoa", "args": [[" thu-nghiem-dot6-0001 ", " ", " thu-nghiem-dot6-0002 "]]}
+{"fn": "ds_khoa", "args": [[" thu-nghiem-dot6-0001 ", " ", " thu-nghiem-dot6-0002 "]]}
+{"fn": "ds_khoa", "args": [[" thu-nghiem-dot6-0001 ", " ", " thu-nghiem-dot6-0002 "]]}
+{"fn": "ds_khoa", "args": [["　thu-nghiem-dot6-0001　", "　", "　thu-nghiem-dot6-0002　"]]}
+{"fn": "ds_khoa", "args": [" thu-nghiem-dot6-0001　thu-nghiem-dot6-0002 thu-nghiem-dot6-0001"]}
+{"fn": "ds_khoa", "args": [{"$bytes": [97, 44, 98]}]}
+{"fn": "lam_sach_content_type", "args": ["application/json\n"]}
+{"fn": "lam_sach_content_type", "args": ["application/\njson"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain; charset=utf-8"]}
+{"fn": "lam_sach_content_type", "args": ["x-a!#$&^_.+-/y!#$&^_.+-"]}
+{"fn": "lam_sach_content_type", "args": ["application/vnd.api+json"]}
+{"fn": "lam_sach_content_type", "args": ["a/b?"]}
+{"fn": "lam_sach_content_type", "args": ["a/b c"]}
+{"fn": "lam_sach_content_type", "args": ["/json"]}
+{"fn": "lam_sach_content_type", "args": ["text/"]}
+{"fn": "lam_sach_content_type", "args": ["a/b/c"]}
+{"fn": "lam_sach_content_type", "args": ["audio/mpeg"]}
+{"fn": "lam_sach_content_type", "args": [null]}
+{"fn": "lam_sach_content_type", "args": [123]}
+{"fn": "lam_sach_content_type", "args": [false]}
+{"fn": "lam_sach_content_type", "args": [1.5]}
+{"fn": "lam_sach_content_type", "args": [{"$bytes": [116, 101, 120, 116, 47, 112, 108, 97, 105, 110]}]}
+{"fn": "lam_sach_content_type", "args": [["text/plain"]]}
+{"fn": "lam_sach_content_type", "args": ["\u000bimage/png\u000b"]}
+{"fn": "lam_sach_content_type", "args": ["\fimage/png\f"]}
+{"fn": "lam_sach_content_type", "args": ["\u001cimage/png\u001c"]}
+{"fn": "lam_sach_content_type", "args": ["\u001dimage/png\u001d"]}
+{"fn": "lam_sach_content_type", "args": ["\u001eimage/png\u001e"]}
+{"fn": "lam_sach_content_type", "args": ["\u001fimage/png\u001f"]}
+{"fn": "lam_sach_content_type", "args": ["image/png"]}
+{"fn": "lam_sach_content_type", "args": [" image/png "]}
+{"fn": "lam_sach_content_type", "args": [" image/png "]}
+{"fn": "lam_sach_content_type", "args": [" image/png "]}
+{"fn": "lam_sach_content_type", "args": [" image/png "]}
+{"fn": "lam_sach_content_type", "args": ["　image/png　"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%2f", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%2f"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%2ftep.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%2ftep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%5cthu-muc%5ctep.bin", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%5cthu-muc%5ctep.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["a%00b.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a%00b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["%ff", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["%ff"]}
+{"fn": "lam_sach_ten_tep", "args": ["%c0%af", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["%c0%af"]}
+{"fn": "lam_sach_ten_tep", "args": ["%ed%a0%80", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["%ed%a0%80"]}
+{"fn": "lam_sach_ten_tep", "args": ["%%41", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["%%41"]}
+{"fn": "lam_sach_ten_tep", "args": ["%4", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["%4"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep%c3é%a9.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep%c3é%a9.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["..hidden.bin", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["..hidden.bin"]}
+{"fn": "lam_sach_ten_tep", "args": [".../.. ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [".../.. "]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u0000\u001fb.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u0000\u001fb.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["../thu/tep.dat", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["../thu/tep.dat"]}
+{"fn": "lam_sach_ten_tep", "args": [null, "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [null]}
+{"fn": "lam_sach_ten_tep", "args": [0, "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [0]}
+{"fn": "lam_sach_ten_tep", "args": [false, "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [false]}
+{"fn": "lam_sach_ten_tep", "args": [true, "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [true]}
+{"fn": "lam_sach_ten_tep", "args": [123, "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [123]}
+{"fn": "lam_sach_ten_tep", "args": [1.5, "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [1.5]}
+{"fn": "lam_sach_ten_tep", "args": [{"$bytes": [97, 47, 98]}, "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [{"$bytes": [97, 47, 98]}]}
+{"fn": "lam_sach_ten_tep", "args": [[1, 2], "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [[1, 2]]}
+{"fn": "lam_sach_ten_tep", "args": ["\u000b..\u000btep.txt\u000b", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u000b..\u000btep.txt\u000b"]}
+{"fn": "lam_sach_ten_tep", "args": ["\f..\ftep.txt\f", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\f..\ftep.txt\f"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001c..\u001ctep.txt\u001c", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001c..\u001ctep.txt\u001c"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001d..\u001dtep.txt\u001d", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001d..\u001dtep.txt\u001d"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001e..\u001etep.txt\u001e", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001e..\u001etep.txt\u001e"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001f..\u001ftep.txt\u001f", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001f..\u001ftep.txt\u001f"]}
+{"fn": "lam_sach_ten_tep", "args": ["..tep.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["..tep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": [" .. tep.txt ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [" .. tep.txt "]}
+{"fn": "lam_sach_ten_tep", "args": [" .. tep.txt ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [" .. tep.txt "]}
+{"fn": "lam_sach_ten_tep", "args": [" .. tep.txt ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [" .. tep.txt "]}
+{"fn": "lam_sach_ten_tep", "args": [" .. tep.txt ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [" .. tep.txt "]}
+{"fn": "lam_sach_ten_tep", "args": ["　..　tep.txt　", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["　..　tep.txt　"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u000bb.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u000bb.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\fb.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\fb.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u001cb.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u001cb.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u001db.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u001db.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u001eb.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u001eb.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u001fb.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u001fb.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["ab.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["ab.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a b.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a b.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a b.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a b.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a　b.txt", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["a　b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u000b", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u000b"]}
+{"fn": "lam_sach_ten_tep", "args": ["\f", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\f"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001c", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001c"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001d", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001d"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001e", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001e"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001f", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001f"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [""]}
+{"fn": "lam_sach_ten_tep", "args": [" ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [" "]}
+{"fn": "lam_sach_ten_tep", "args": [" ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [" "]}
+{"fn": "lam_sach_ten_tep", "args": [" ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [" "]}
+{"fn": "lam_sach_ten_tep", "args": [" ", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": [" "]}
+{"fn": "lam_sach_ten_tep", "args": ["　", "tep"]}
+{"fn": "lam_sach_ten_tep", "args": ["　"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "mac_dinh.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["...", "tep_kw.bin"]}
+{"fn": "doc_retry_after_so", "args": [null, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["0", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["-0.0", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["-5", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["0.5", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["10_0", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["9999", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["nan", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["NaN", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["-nan", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["inf", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["+inf", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["-inf", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["1e400", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" 42.5 ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u000b12.5\u000b", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\f12.5\f", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u001c12.5\u001c", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u001d12.5\u001d", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u001e12.5\u001e", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u001f12.5\u001f", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["12.5", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" 12.5 ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["　12.5　", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u000b", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\f", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u001c", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u001d", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u001e", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["\u001f", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [" ", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["　", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["Wed, 21 Oct 2015 07:28:00 GMT"]}
+{"fn": "doc_retry_after_so", "args": ["khong-hop-le", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [1.5, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["1.5", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [true, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": ["True", {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [{"$num": "Infinity"}, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [{"$num": "NaN"}, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "doc_retry_after_so", "args": [0, {"$float": "60.0"}, {"$float": "600.0"}]}
+{"fn": "nhan_khoa", "args": ["muoi-mot-11"]}
+{"fn": "nhan_khoa", "args": ["muoi-hai-012"]}
+{"fn": "che_khoa", "args": ["dau thu-nghiem-1234-tiep cuoi", ["thu-nghiem-1234", "…1234-tiep"]]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [200]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [201]}
+{"fn": "phan_loai", "args": [201]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [299]}
+{"fn": "phan_loai", "args": [299]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [400]}
+{"fn": "phan_loai", "args": [400]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [401]}
+{"fn": "phan_loai", "args": [401]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [403]}
+{"fn": "phan_loai", "args": [403]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [404]}
+{"fn": "phan_loai", "args": [404]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [413]}
+{"fn": "phan_loai", "args": [413]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [422]}
+{"fn": "phan_loai", "args": [422]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [500]}
+{"fn": "phan_loai", "args": [500]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [501]}
+{"fn": "phan_loai", "args": [501]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [502]}
+{"fn": "phan_loai", "args": [502]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [599]}
+{"fn": "phan_loai", "args": [599]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [600]}
+{"fn": "phan_loai", "args": [600]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [true]}
+{"fn": "phan_loai", "args": [true]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [false]}
+{"fn": "phan_loai", "args": [false]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "phan_loai", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "200.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "200.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "400.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "400.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "401.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "401.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "404.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "404.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "429.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "429.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$float": "500.0"}]}
+{"fn": "phan_loai", "args": [{"$float": "500.0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$num": "NaN"}]}
+{"fn": "phan_loai", "args": [{"$num": "NaN"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$num": "Infinity"}]}
+{"fn": "phan_loai", "args": [{"$num": "Infinity"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$num": "-Infinity"}]}
+{"fn": "phan_loai", "args": [{"$num": "-Infinity"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": ["429"]}
+{"fn": "phan_loai", "args": ["429"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$bytes": [52, 50, 57]}]}
+{"fn": "phan_loai", "args": [{"$bytes": [52, 50, 57]}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [[429]]}
+{"fn": "phan_loai", "args": [[429]]}
+{"fn": "cat_duong", "args": [[], " > ", 2048]}
+{"fn": "cat_duong", "args": [[]]}
+{"fn": "cat_duong", "args": [["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], " > ", 2048]}
+{"fn": "cat_duong", "args": [["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]]}
+{"fn": "cat_duong", "args": [["cu-1:500:loi", "cu-2:429:cham", "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm", "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"], " > ", 2048]}
+{"fn": "cat_duong", "args": [["cu-1:500:loi", "cu-2:429:cham", "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm", "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"]]}
+{"fn": "cat_duong", "args": [["tiny", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "moi"], " > ", 2048]}
+{"fn": "cat_duong", "args": [["tiny", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "moi"]]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"], " > ", 2048]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]]}

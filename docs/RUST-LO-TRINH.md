@@ -129,7 +129,7 @@ nguyên. Không để đường Rust bỏ qua quyền khi fallback hoặc khi wo
 | 3 | `_chuan_hoa_chat_thuong` và phần thuần chuẩn hoá SSE của `tuyen` | Sát đường `/v1/chat/completions`; Đợt 3 gate 12/12, diff 3.148/3.148; `app/chuan_hoa_chat.py` + PyO3, cờ `WEB2API_RUST_CHUAN_HOA_CHAT` mặc định off; xem `rust/bao-cao/dot3/KET-QUA.md` |
 | 4 | Chọn model/capability từ snapshot (`_module_cho_model`, `_module_theo_model`) | Tách `app/chon_model.py` + `app/rust_chon_model.py` + `rust/chon-model-rs` (cờ `WEB2API_RUST_CHON_MODEL` mặc định off); record 752 ca từ Python thật. Đã chuẩn bị script build/shadow/pytest; chờ build `.so` + `diff`/`gate` trên máy có `cargo` (xem `rust/bao-cao/dot4/KET-QUA.md`) |
 | 5 | Front-door HTTP proxy + cầu nối worker Python | Replay toàn bộ status/header/body/stream/multipart và quyền trước; chưa đổi máy chủ chính trong đợt này |
-| 6 | Bộ chuyển tiếp OpenAI, vòng đời stream | `chuyen_tiep`, combo/fallback: chỉ đổi nguồn trước byte đầu, timeout/cancel/aclose và nhị phân cần test lỗi giữa luồng |
+| 6 | Bộ chuyển tiếp OpenAI, vòng đời stream | Đợt 6a đã khoá 93 ca hành vi (`rust/bao-cao/dot6/HOP-DONG.md`); đợt 6b bước 1 tách `app/chuyen_tiep_thuan.py` + `app/rust_chuyen_tiep_thuan.py` + `rust/chuyen-tiep-thuan-rs` (9 hàm thuần nhóm A+B, cờ `WEB2API_RUST_CHUYEN_TIEP_THUAN` mặc định `off`), đã chuẩn bị script input/shadow/pytest, chờ máy có `cargo` dựng `.so` và chạy `diff`/`gate` (nhóm C, D làm bước sau; xem `rust/bao-cao/dot6/KET-QUA.md`) |
 | 7 | `/api/thiet-bi` và các route quản trị còn lại | Giữ chuẩn CHUAN-MODULE, quyền và khả năng mã mở; chuyển từng lát có test đầy đủ |
 | Cuối | Kho, xác thực và bộ quản lý module | Nhiều trạng thái, mật mã và nạp động; Python module worker vẫn giữ khi module còn Python |
 

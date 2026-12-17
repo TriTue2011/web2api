@@ -1,0 +1,215 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../../app",
+  "unit": "chuyen_tiep_thuan.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "chuyen-tiep-thuan-rs",
+  "exports": [
+    {
+      "name": "ds_khoa",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 14,
+      "params": [
+        {
+          "name": "gia_tri",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "lam_sach_content_type",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 28,
+      "params": [
+        {
+          "name": "ct",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "lam_sach_ten_tep",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 36,
+      "params": [
+        {
+          "name": "ten",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "mac_dinh",
+          "ts_type": "string | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "\"tep\""
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "phan_loai_loi_mac_dinh",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 51,
+      "params": [
+        {
+          "name": "ma",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "phan_loai",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 62,
+      "params": [
+        {
+          "name": "ma",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "cat_duong",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 74,
+      "params": [
+        {
+          "name": "duong",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "noi_duong",
+          "ts_type": "string | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "\" > \""
+        },
+        {
+          "name": "tran",
+          "ts_type": "number | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "2048"
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "che_khoa",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 90,
+      "params": [
+        {
+          "name": "van_ban",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "chuoi_nhay_cam",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "nhan_khoa",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 97,
+      "params": [
+        {
+          "name": "khoa",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "doc_retry_after_so",
+      "file": "chuyen_tiep_thuan.py",
+      "line": 102,
+      "params": [
+        {
+          "name": "gia_tri",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "mac_dinh",
+          "ts_type": "number | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "60.0"
+        },
+        {
+          "name": "tran",
+          "ts_type": "number | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "600.0"
+        }
+      ],
+      "returns": "number | null",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

@@ -76,7 +76,7 @@ DA_KIEM_TOAN = {
     # không định dạng được dòng log thì BỎ dòng đó (đóng khi lỗi, không để lọt khoá); ngoại lệ trong bộ lọc
     # làm hỏng chính lời gọi ghi log nên không được ném ra.
     ("modules/may-dang-nhap/module.py", "filter"),
-    ("app/chuyen_tiep.py", "lam_sach_ten_tep"),
+    ("app/chuyen_tiep_thuan.py", "lam_sach_ten_tep"),  # đã tách sang app/chuyen_tiep_thuan.py ở đợt 6b bước 1
     ("app/dia_chi.py", "dia_chi_cong_khai_da_cau_hinh"),
     ("app/goi_kha_nang.py", "goi"),
     ("app/gui_ra.py", "_lay_module"),

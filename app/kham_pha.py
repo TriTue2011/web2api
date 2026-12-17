@@ -215,6 +215,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.quyen_module import tinh_hang
+from app.rust_chuyen_tiep_thuan import goi as _goi_chuyen_tiep_thuan
 
 log = logging.getLogger("web2api.kham_pha")
 
@@ -324,13 +325,7 @@ def kiem_chuan_module(cung_cap: list[str], lop: type) -> dict[str, list[str]]:
 
 def phan_loai_loi_mac_dinh(ma: int) -> str:
     """Phân loại lỗi mặc định theo mã trạng thái HTTP chuẩn khi module không tự phân loại."""
-    if ma == 429:
-        return "het_han_muc"
-    if ma in (401, 403):
-        return "khoa_hong"
-    if 500 <= ma < 600:
-        return "may_chu_loi"
-    return "khong_ro"
+    return _goi_chuyen_tiep_thuan("phan_loai_loi_mac_dinh", ma)
 
 
 class LoiNap(Exception):

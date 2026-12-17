@@ -51,8 +51,9 @@ from typing import Any, Awaitable, Callable
 
 from app import kho, nhat_ky
 from app.bien_loi import che_chuoi
-from app.kham_pha import ID_HOP_LE, MA_KHA_NANG, phan_loai_loi_mac_dinh
+from app.kham_pha import ID_HOP_LE, MA_KHA_NANG
 from app.loi_openai import LoiOpenAI
+from app.rust_chuyen_tiep_thuan import goi as _goi_chuyen_tiep_thuan
 
 log = logging.getLogger("web2api.combo")
 
@@ -123,32 +124,19 @@ NOI_DUONG = " > "
 
 def _cat_duong(duong: list[str]) -> str:
     """Nối các chặng «<model>:<mã>:<lý do>» thành tiêu đề; quá `TRAN_DUONG_TIEU_DE` thì GIỮ CÁC CHẶNG MỚI NHẤT."""
-    ra = NOI_DUONG.join(duong)
-    if len(ra) <= TRAN_DUONG_TIEU_DE:
-        return ra
-    giu: list[str] = []
-    do_dai = 0
-    for chang in reversed(duong):  # từ mới nhất về cũ
-        them = len(chang) + (len(NOI_DUONG) if giu else 0)
-        if do_dai + them > TRAN_DUONG_TIEU_DE:
-            break
-        giu.append(chang)
-        do_dai += them
-    return NOI_DUONG.join(reversed(giu))
+    return _goi_chuyen_tiep_thuan("cat_duong", duong, NOI_DUONG, TRAN_DUONG_TIEU_DE)
 
 
 def doc_retry_after(gia_tri: str | None, bay_gio: float) -> float:
     """Số giây nghỉ từ Retry-After (giây hoặc ngày HTTP), kẹp trong [1, NGHI_429_TRAN]."""
-    giay = None
-    if gia_tri:
-        gia_tri = str(gia_tri).strip()
-        try:
-            giay = float(gia_tri)
-        except ValueError:
-            try:
-                giay = email.utils.parsedate_to_datetime(gia_tri).timestamp() - bay_gio
-            except (TypeError, ValueError):
-                giay = None
+    chuoi = str(gia_tri) if gia_tri else None
+    kq = _goi_chuyen_tiep_thuan("doc_retry_after_so", chuoi, NGHI_429_MAC_DINH, NGHI_429_TRAN)
+    if kq is not None:
+        return kq
+    try:
+        giay = email.utils.parsedate_to_datetime(chuoi.strip()).timestamp() - bay_gio
+    except (TypeError, ValueError):
+        giay = None
     if giay is None or giay != giay:
         return NGHI_429_MAC_DINH
     return min(max(giay, 1.0), NGHI_429_TRAN)
@@ -536,14 +524,7 @@ def trang_thai_tat_ca(so: Any, phan_giai: Callable[[str], tuple[str, Any]]) -> l
 
 def phan_loai(ma: int) -> str:
     """Cách combo đối xử với mã của một bước — MỘT hàm cho chat và ảnh, theo mã trạng thái (không dò chữ)."""
-    if 200 <= ma < 300:
-        return "thanh_cong"
-    if ma == 400:
-        return "phan_xu"
-    if ma in (404, 413, 501):
-        return "bo_qua"  # bước không dùng được cho yêu cầu này (model/khả năng không có, thân quá lớn): không tính hỏng
-    loai = phan_loai_loi_mac_dinh(ma)
-    return loai if loai in ("het_han_muc", "khoa_hong", "may_chu_loi") else "yeu_cau_sai"
+    return _goi_chuyen_tiep_thuan("phan_loai", ma)
 
 
 async def _dong(noi_dung: Any) -> None:

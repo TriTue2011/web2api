@@ -99,7 +99,6 @@ import json
 import logging
 import math
 import os
-import re
 import socket
 import time
 from datetime import datetime, timezone
@@ -108,12 +107,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.chuyen_tiep_thuan import MAU_CONTENT_TYPE
 from app.kham_pha import LOAI_LOI_CHUAN, phan_loai_loi_mac_dinh
-from app.kho import che
 from app.loi_openai import loai_theo_ma, nhac_lai
+from app.rust_chuyen_tiep_thuan import goi as _goi_chuyen_tiep_thuan
 from app.yeu_cau_da_phan import YeuCauDaPhan
-
-MAU_CONTENT_TYPE = re.compile(r"^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$")
 
 
 def tieu_de_cho_khach(r: httpx.Response, kieu_mac_dinh: str) -> dict[str, str]:
@@ -165,26 +163,12 @@ class LuongNhiPhan:
 
 def lam_sach_ten_tep(ten: str, mac_dinh: str = "tep") -> str:
     """Làm sạch tên tệp do khách khai: không làm đường dẫn, bỏ ký tự điều khiển, bỏ ../."""
-    import urllib.parse
-    s = str(ten or "")
-    try:
-        s = urllib.parse.unquote(s)
-    except Exception:
-        pass
-    s = re.sub(r"[\x00-\x1f\x7f]", "", s)
-    s = s.replace("\\", "/").split("/")[-1].strip()
-    while s.startswith("."):
-        s = s.lstrip(".")
-    s = s.strip()
-    return s or mac_dinh
+    return _goi_chuyen_tiep_thuan("lam_sach_ten_tep", ten, mac_dinh)
 
 
 def lam_sach_content_type(ct: str) -> str:
     """Chỉ nhận dạng type/subtype hợp lệ, không thì application/octet-stream."""
-    s = str(ct or "").strip()
-    if MAU_CONTENT_TYPE.match(s):
-        return s
-    return "application/octet-stream"
+    return _goi_chuyen_tiep_thuan("lam_sach_content_type", ct)
 
 
 def phan_hoi_toi_da_mb() -> float:
@@ -382,30 +366,18 @@ KetQuaChat = tuple[int, dict, "bytes | AsyncIterator[bytes]"]
 
 def ds_khoa(gia_tri) -> list[str]:
     """Danh sách khoá từ list hoặc chuỗi (xuống dòng/dấu phẩy/khoảng trắng), bỏ trùng giữ thứ tự."""
-    if isinstance(gia_tri, str):
-        gia_tri = gia_tri.replace(",", " ").split()
-    if not isinstance(gia_tri, list):
-        return []
-    ra: list[str] = []
-    for k in gia_tri:
-        k = str(k).strip()
-        if k and k not in ra:
-            ra.append(k)
-    return ra
+    return _goi_chuyen_tiep_thuan("ds_khoa", gia_tri)
 
 
 def doc_retry_after(gia_tri: str | None, bay_gio: float) -> float:
     """Số giây nghỉ từ Retry-After (giây hoặc ngày HTTP); thiếu/hỏng → 60; trần 600; tối thiểu 1."""
-    giay = None
-    if gia_tri:
-        gia_tri = gia_tri.strip()
-        try:
-            giay = float(gia_tri)
-        except ValueError:
-            try:
-                giay = email.utils.parsedate_to_datetime(gia_tri).timestamp() - bay_gio
-            except (TypeError, ValueError):
-                giay = None
+    kq = _goi_chuyen_tiep_thuan("doc_retry_after_so", gia_tri, NGHI_429_MAC_DINH, NGHI_429_TRAN)
+    if kq is not None:
+        return kq
+    try:
+        giay = email.utils.parsedate_to_datetime(gia_tri.strip()).timestamp() - bay_gio
+    except (TypeError, ValueError):
+        giay = None
     if giay is None or giay != giay:  # NaN
         return NGHI_429_MAC_DINH
     return min(max(giay, 1.0), NGHI_429_TRAN)
@@ -510,12 +482,10 @@ class ChuyenTiepOpenAI:
         return td
 
     def che_khoa(self, van_ban: str) -> str:
-        for chuoi in self._chuoi_nhay_cam:
-            van_ban = van_ban.replace(chuoi, che(chuoi))
-        return van_ban
+        return _goi_chuyen_tiep_thuan("che_khoa", van_ban, self._chuoi_nhay_cam)
 
     def nhan_khoa(self, khoa: str) -> str:
-        return che(khoa) if khoa else "(không khoá)"
+        return _goi_chuyen_tiep_thuan("nhan_khoa", khoa)
 
     def phan_loai_loi(self, ma: int, loi: dict, boi_canh: dict) -> str:
         """Phân loại lỗi từ hook của module hoặc phân loại mặc định. Mã lạ/ngoại lệ → 'khong_ro'."""

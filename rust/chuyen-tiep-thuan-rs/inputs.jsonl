@@ -1,0 +1,736 @@
+{"fn": "ds_khoa", "args": [""]}
+{"fn": "ds_khoa", "args": ["   "]}
+{"fn": "ds_khoa", "args": [",,,"]}
+{"fn": "ds_khoa", "args": [" , , \n , "]}
+{"fn": "ds_khoa", "args": ["\u200b"]}
+{"fn": "ds_khoa", "args": ["\u200bkhoa-gia-mot-00001234\u200b"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234\u200bkhoa-gia-hai-00005678"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234"]}
+{"fn": "ds_khoa", "args": [" khoa-gia-mot-00001234 "]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234,khoa-gia-hai-00005678"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234, khoa-gia-hai-00005678, khoa-gia-ba-00009012"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234\nkhoa-gia-hai-00005678\r\nkhoa-gia-ba-00009012"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-mot-00001234\tkhoa-gia-hai-00005678,khoa-gia-ba-00009012\nkhoa-gia-mot-00001234"]}
+{"fn": "ds_khoa", "args": ["khoa-gia-hai-00005678, khoa-gia-mot-00001234, khoa-gia-ba-00009012, khoa-gia-mot-00001234, khoa-gia-hai-00005678, sk-khoa-tu-xa-RIENG-7777"]}
+{"fn": "ds_khoa", "args": ["kho\u00e1-vi\u1ec7t-01, kho\u00e1-vi\u1ec7t-02, sk-khoa-tu-xa-RIENG-7777"]}
+{"fn": "ds_khoa", "args": ["\ud83e\udd80,\ud83d\udd11,khoa-gia-mot-00001234,\ud83e\udd80"]}
+{"fn": "ds_khoa", "args": [{"$utf16": [55296]}]}
+{"fn": "ds_khoa", "args": [{"$utf16": [57343]}]}
+{"fn": "ds_khoa", "args": [{"$utf16": [97, 55296, 98, 44, 99, 57343, 100, 44, 97, 55296, 98]}]}
+{"fn": "ds_khoa", "args": [[]]}
+{"fn": "ds_khoa", "args": [[""]]}
+{"fn": "ds_khoa", "args": [["   ", "\t\n", "\u00a0\u3000"]]}
+{"fn": "ds_khoa", "args": [["khoa-gia-mot-00001234"]]}
+{"fn": "ds_khoa", "args": [["khoa-gia-hai-00005678", "khoa-gia-mot-00001234", "khoa-gia-hai-00005678", "khoa-gia-ba-00009012", "khoa-gia-mot-00001234"]]}
+{"fn": "ds_khoa", "args": [["  khoa-gia-mot-00001234  ", "khoa-gia-mot-00001234", "\tkhoa-gia-mot-00001234\n", "\u00a0khoa-gia-hai-00005678\u3000"]]}
+{"fn": "ds_khoa", "args": [["a,b", "a,b", "c\nd"]]}
+{"fn": "ds_khoa", "args": [[null, "", "   ", "khoa-gia-mot-00001234", 123, true, false, 0, 1.5, "khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": [[{"$num": "NaN"}, {"$num": "Infinity"}, {"$num": "-Infinity"}, {"$num": "-0"}, {"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}, {"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]]}
+{"fn": "ds_khoa", "args": [[{"$bytes": [107, 104, 111, 97, 45, 103, 105, 97, 45, 98, 121, 116, 101, 115]}, {"$tuple": ["t", 1]}, ["long", "nhau"], {"khoa": 1}]]}
+{"fn": "ds_khoa", "args": [[{"$utf16": [55296]}, {"$utf16": [57343]}, {"$utf16": [32, 55296, 32]}, {"$utf16": [55296]}]]}
+{"fn": "ds_khoa", "args": [["\u200b", "\u200bkhoa-gia-mot-00001234", "khoa-gia-mot-00001234", "ti\u1ebfng-vi\u1ec7t-\ud83e\udd80"]]}
+{"fn": "ds_khoa", "args": [null]}
+{"fn": "ds_khoa", "args": [0]}
+{"fn": "ds_khoa", "args": [123]}
+{"fn": "ds_khoa", "args": [true]}
+{"fn": "ds_khoa", "args": [false]}
+{"fn": "ds_khoa", "args": [3.14]}
+{"fn": "ds_khoa", "args": [{"$num": "NaN"}]}
+{"fn": "ds_khoa", "args": [{"$num": "Infinity"}]}
+{"fn": "ds_khoa", "args": [{"$num": "-Infinity"}]}
+{"fn": "ds_khoa", "args": [{"$num": "-0"}]}
+{"fn": "ds_khoa", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "ds_khoa", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "ds_khoa", "args": [{"$bytes": [107, 104, 111, 97, 45, 103, 105, 97, 45, 109, 111, 116, 45, 48, 48, 48, 48, 49, 50, 51, 52]}]}
+{"fn": "ds_khoa", "args": [{"$tuple": ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]}]}
+{"fn": "ds_khoa", "args": [{"$tuple": []}]}
+{"fn": "ds_khoa", "args": [{"$set": ["khoa-gia-mot-00001234"]}]}
+{"fn": "ds_khoa", "args": [{"$set": []}]}
+{"fn": "ds_khoa", "args": [{"ds": ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]}]}
+{"fn": "ds_khoa", "args": [{}]}
+{"fn": "ds_khoa", "args": ["\tkhoa-gia-mot-00001234\tkhoa-gia-hai-00005678\t,\tkhoa-gia-mot-00001234\t"]}
+{"fn": "ds_khoa", "args": [["\tkhoa-gia-mot-00001234\t", "\t", "\tkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\nkhoa-gia-mot-00001234\nkhoa-gia-hai-00005678\n,\nkhoa-gia-mot-00001234\n"]}
+{"fn": "ds_khoa", "args": [["\nkhoa-gia-mot-00001234\n", "\n", "\nkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\rkhoa-gia-mot-00001234\rkhoa-gia-hai-00005678\r,\rkhoa-gia-mot-00001234\r"]}
+{"fn": "ds_khoa", "args": [["\rkhoa-gia-mot-00001234\r", "\r", "\rkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u000bkhoa-gia-mot-00001234\u000bkhoa-gia-hai-00005678\u000b,\u000bkhoa-gia-mot-00001234\u000b"]}
+{"fn": "ds_khoa", "args": [["\u000bkhoa-gia-mot-00001234\u000b", "\u000b", "\u000bkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\fkhoa-gia-mot-00001234\fkhoa-gia-hai-00005678\f,\fkhoa-gia-mot-00001234\f"]}
+{"fn": "ds_khoa", "args": [["\fkhoa-gia-mot-00001234\f", "\f", "\fkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u001ckhoa-gia-mot-00001234\u001ckhoa-gia-hai-00005678\u001c,\u001ckhoa-gia-mot-00001234\u001c"]}
+{"fn": "ds_khoa", "args": [["\u001ckhoa-gia-mot-00001234\u001c", "\u001c", "\u001ckhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u001dkhoa-gia-mot-00001234\u001dkhoa-gia-hai-00005678\u001d,\u001dkhoa-gia-mot-00001234\u001d"]}
+{"fn": "ds_khoa", "args": [["\u001dkhoa-gia-mot-00001234\u001d", "\u001d", "\u001dkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u001ekhoa-gia-mot-00001234\u001ekhoa-gia-hai-00005678\u001e,\u001ekhoa-gia-mot-00001234\u001e"]}
+{"fn": "ds_khoa", "args": [["\u001ekhoa-gia-mot-00001234\u001e", "\u001e", "\u001ekhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u001fkhoa-gia-mot-00001234\u001fkhoa-gia-hai-00005678\u001f,\u001fkhoa-gia-mot-00001234\u001f"]}
+{"fn": "ds_khoa", "args": [["\u001fkhoa-gia-mot-00001234\u001f", "\u001f", "\u001fkhoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u0085khoa-gia-mot-00001234\u0085khoa-gia-hai-00005678\u0085,\u0085khoa-gia-mot-00001234\u0085"]}
+{"fn": "ds_khoa", "args": [["\u0085khoa-gia-mot-00001234\u0085", "\u0085", "\u0085khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u00a0khoa-gia-mot-00001234\u00a0khoa-gia-hai-00005678\u00a0,\u00a0khoa-gia-mot-00001234\u00a0"]}
+{"fn": "ds_khoa", "args": [["\u00a0khoa-gia-mot-00001234\u00a0", "\u00a0", "\u00a0khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u1680khoa-gia-mot-00001234\u1680khoa-gia-hai-00005678\u1680,\u1680khoa-gia-mot-00001234\u1680"]}
+{"fn": "ds_khoa", "args": [["\u1680khoa-gia-mot-00001234\u1680", "\u1680", "\u1680khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u2000khoa-gia-mot-00001234\u2000khoa-gia-hai-00005678\u2000,\u2000khoa-gia-mot-00001234\u2000"]}
+{"fn": "ds_khoa", "args": [["\u2000khoa-gia-mot-00001234\u2000", "\u2000", "\u2000khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u2028khoa-gia-mot-00001234\u2028khoa-gia-hai-00005678\u2028,\u2028khoa-gia-mot-00001234\u2028"]}
+{"fn": "ds_khoa", "args": [["\u2028khoa-gia-mot-00001234\u2028", "\u2028", "\u2028khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u2029khoa-gia-mot-00001234\u2029khoa-gia-hai-00005678\u2029,\u2029khoa-gia-mot-00001234\u2029"]}
+{"fn": "ds_khoa", "args": [["\u2029khoa-gia-mot-00001234\u2029", "\u2029", "\u2029khoa-gia-hai-00005678"]]}
+{"fn": "ds_khoa", "args": ["\u3000khoa-gia-mot-00001234\u3000khoa-gia-hai-00005678\u3000,\u3000khoa-gia-mot-00001234\u3000"]}
+{"fn": "ds_khoa", "args": [["\u3000khoa-gia-mot-00001234\u3000", "\u3000", "\u3000khoa-gia-hai-00005678"]]}
+{"fn": "lam_sach_content_type", "args": [""]}
+{"fn": "lam_sach_content_type", "args": ["   "]}
+{"fn": "lam_sach_content_type", "args": ["application/json"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain"]}
+{"fn": "lam_sach_content_type", "args": ["Application/JSON"]}
+{"fn": "lam_sach_content_type", "args": ["TEXT/PLAIN"]}
+{"fn": "lam_sach_content_type", "args": ["Image/PNG"]}
+{"fn": "lam_sach_content_type", "args": ["X-Custom/Vnd.Api+Json"]}
+{"fn": "lam_sach_content_type", "args": ["a!#$&^_.+-/b!#$&^_.+-"]}
+{"fn": "lam_sach_content_type", "args": ["application"]}
+{"fn": "lam_sach_content_type", "args": ["json"]}
+{"fn": "lam_sach_content_type", "args": ["/"]}
+{"fn": "lam_sach_content_type", "args": ["/json"]}
+{"fn": "lam_sach_content_type", "args": ["text/"]}
+{"fn": "lam_sach_content_type", "args": ["a/b/c"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain/extra"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain; charset=utf-8"]}
+{"fn": "lam_sach_content_type", "args": ["application/json;charset=UTF-8"]}
+{"fn": "lam_sach_content_type", "args": ["multipart/form-data; boundary=xyz"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\n"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\r\n"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\n\u0000"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\na"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\u0000"]}
+{"fn": "lam_sach_content_type", "args": ["text / plain"]}
+{"fn": "lam_sach_content_type", "args": ["\u200btext/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text/plain\u200b"]}
+{"fn": "lam_sach_content_type", "args": ["v\u0103n_b\u1ea3n/thu\u1ea7n"]}
+{"fn": "lam_sach_content_type", "args": ["text/ti\u1ebfng-vi\u1ec7t"]}
+{"fn": "lam_sach_content_type", "args": ["\ud83e\udd80/png"]}
+{"fn": "lam_sach_content_type", "args": ["image/\ud83e\udd80"]}
+{"fn": "lam_sach_content_type", "args": [{"$utf16": [55296]}]}
+{"fn": "lam_sach_content_type", "args": [{"$utf16": [116, 101, 120, 116, 47, 55296]}]}
+{"fn": "lam_sach_content_type", "args": [{"$utf16": [116, 101, 120, 116, 47, 112, 108, 97, 105, 110, 57343]}]}
+{"fn": "lam_sach_content_type", "args": [{"$utf16": [55296, 47, 57343]}]}
+{"fn": "lam_sach_content_type", "args": [null]}
+{"fn": "lam_sach_content_type", "args": [0]}
+{"fn": "lam_sach_content_type", "args": [123]}
+{"fn": "lam_sach_content_type", "args": [true]}
+{"fn": "lam_sach_content_type", "args": [false]}
+{"fn": "lam_sach_content_type", "args": [3.14]}
+{"fn": "lam_sach_content_type", "args": [{"$num": "NaN"}]}
+{"fn": "lam_sach_content_type", "args": [{"$num": "Infinity"}]}
+{"fn": "lam_sach_content_type", "args": [{"$num": "-Infinity"}]}
+{"fn": "lam_sach_content_type", "args": [{"$num": "-0"}]}
+{"fn": "lam_sach_content_type", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "lam_sach_content_type", "args": [{"$bytes": [116, 101, 120, 116, 47, 112, 108, 97, 105, 110]}]}
+{"fn": "lam_sach_content_type", "args": [{"$tuple": ["text/plain"]}]}
+{"fn": "lam_sach_content_type", "args": [["text/plain"]]}
+{"fn": "lam_sach_content_type", "args": [{"ct": "text/plain"}]}
+{"fn": "lam_sach_content_type", "args": [[]]}
+{"fn": "lam_sach_content_type", "args": [{}]}
+{"fn": "lam_sach_content_type", "args": ["t!a/s!b"]}
+{"fn": "lam_sach_content_type", "args": ["t#a/s#b"]}
+{"fn": "lam_sach_content_type", "args": ["t$a/s$b"]}
+{"fn": "lam_sach_content_type", "args": ["t&a/s&b"]}
+{"fn": "lam_sach_content_type", "args": ["t^a/s^b"]}
+{"fn": "lam_sach_content_type", "args": ["t_a/s_b"]}
+{"fn": "lam_sach_content_type", "args": ["t.a/s.b"]}
+{"fn": "lam_sach_content_type", "args": ["t+a/s+b"]}
+{"fn": "lam_sach_content_type", "args": ["t-a/s-b"]}
+{"fn": "lam_sach_content_type", "args": ["text(a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text)a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text<a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text>a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text@a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text,a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text;a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text:a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text\\a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text\"a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text[a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text]a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text?a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text=a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text*a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text%a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text~a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text`a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text{a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text}a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["text|a/plain"]}
+{"fn": "lam_sach_content_type", "args": ["\tapplication/json\t"]}
+{"fn": "lam_sach_content_type", "args": ["\napplication/json\n"]}
+{"fn": "lam_sach_content_type", "args": ["\rapplication/json\r"]}
+{"fn": "lam_sach_content_type", "args": ["\u000bapplication/json\u000b"]}
+{"fn": "lam_sach_content_type", "args": ["\fapplication/json\f"]}
+{"fn": "lam_sach_content_type", "args": ["\u001capplication/json\u001c"]}
+{"fn": "lam_sach_content_type", "args": ["\u001dapplication/json\u001d"]}
+{"fn": "lam_sach_content_type", "args": ["\u001eapplication/json\u001e"]}
+{"fn": "lam_sach_content_type", "args": ["\u001fapplication/json\u001f"]}
+{"fn": "lam_sach_content_type", "args": ["\u0085application/json\u0085"]}
+{"fn": "lam_sach_content_type", "args": ["\u00a0application/json\u00a0"]}
+{"fn": "lam_sach_content_type", "args": ["\u1680application/json\u1680"]}
+{"fn": "lam_sach_content_type", "args": ["\u2000application/json\u2000"]}
+{"fn": "lam_sach_content_type", "args": ["\u2028application/json\u2028"]}
+{"fn": "lam_sach_content_type", "args": ["\u2029application/json\u2029"]}
+{"fn": "lam_sach_content_type", "args": ["\u3000application/json\u3000"]}
+{"fn": "lam_sach_ten_tep", "args": [""]}
+{"fn": "lam_sach_ten_tep", "args": [null]}
+{"fn": "lam_sach_ten_tep", "args": [0]}
+{"fn": "lam_sach_ten_tep", "args": [false]}
+{"fn": "lam_sach_ten_tep", "args": [true]}
+{"fn": "lam_sach_ten_tep", "args": [123]}
+{"fn": "lam_sach_ten_tep", "args": [3.14]}
+{"fn": "lam_sach_ten_tep", "args": [{"$num": "NaN"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$num": "Infinity"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$num": "-Infinity"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$num": "-0"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$bytes": [116, 101, 112, 46, 116, 120, 116]}]}
+{"fn": "lam_sach_ten_tep", "args": [["a"]]}
+{"fn": "lam_sach_ten_tep", "args": [{"$tuple": ["a"]}]}
+{"fn": "lam_sach_ten_tep", "args": [{"a": 1}]}
+{"fn": "lam_sach_ten_tep", "args": ["."]}
+{"fn": "lam_sach_ten_tep", "args": [".."]}
+{"fn": "lam_sach_ten_tep", "args": ["..."]}
+{"fn": "lam_sach_ten_tep", "args": ["....hidden"]}
+{"fn": "lam_sach_ten_tep", "args": [".hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["..hidden.txt"]}
+{"fn": "lam_sach_ten_tep", "args": [" . .hidden "]}
+{"fn": "lam_sach_ten_tep", "args": ["...   "]}
+{"fn": "lam_sach_ten_tep", "args": ["a/b/c.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\\b\\c.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["../.."]}
+{"fn": "lam_sach_ten_tep", "args": ["../../thu_muc/tep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["..\\..\\thu_muc\\tep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["a/b/"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\\b\\"]}
+{"fn": "lam_sach_ten_tep", "args": ["/"]}
+{"fn": "lam_sach_ten_tep", "args": ["\\"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%2f..%2fthu_muc%2ftep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["%5c%5c"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%5cthu_muc%5ctep.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["%00"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep%00.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["%FF"]}
+{"fn": "lam_sach_ten_tep", "args": ["%C0%AF"]}
+{"fn": "lam_sach_ten_tep", "args": ["%E2%82%AC"]}
+{"fn": "lam_sach_ten_tep", "args": ["%"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2"]}
+{"fn": "lam_sach_ten_tep", "args": ["%ZZ"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep%20ten.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep%2f..%2f.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["%2e%2e%2f"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u0000"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u007f"]}
+{"fn": "lam_sach_ten_tep", "args": ["a\u0000b\u001fc\u007fd.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u200b"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u200bhidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["t\u1ec7p v\u0103n b\u1ea3n.pdf"]}
+{"fn": "lam_sach_ten_tep", "args": ["th\u01b0_m\u1ee5c/t\u00e0i_li\u1ec7u_ti\u1ebfng_vi\u1ec7t.docx"]}
+{"fn": "lam_sach_ten_tep", "args": ["\ud83e\udd80.png"]}
+{"fn": "lam_sach_ten_tep", "args": ["th\u01b0_m\u1ee5c/\u1ea3nh_\ud83e\udd80.jpg"]}
+{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [55296]}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [57343]}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [116, 101, 112, 95, 55296, 46, 116, 120, 116]}]}
+{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [116, 104, 117, 95, 109, 117, 99, 47, 57343]}]}
+{"fn": "lam_sach_ten_tep", "args": ["%ED%A0%80"]}
+{"fn": "lam_sach_ten_tep", "args": ["", "mac_dinh.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["", ""]}
+{"fn": "lam_sach_ten_tep", "args": ["", null]}
+{"fn": "lam_sach_ten_tep", "args": [null, "mac_dinh.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["..", "mac_dinh.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["..", ""]}
+{"fn": "lam_sach_ten_tep", "args": ["..", null]}
+{"fn": "lam_sach_ten_tep", "args": ["a/b/tep.txt", "mac_dinh.bin"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u0000\u0001", false]}
+{"fn": "lam_sach_ten_tep", "args": ["   ", 0]}
+{"fn": "lam_sach_ten_tep", "args": [{"$utf16": [55296]}, {"$utf16": [57343]}]}
+{"fn": "lam_sach_ten_tep", "args": ["\t..tep.txt\t"]}
+{"fn": "lam_sach_ten_tep", "args": [".\t.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\n..tep.txt\n"]}
+{"fn": "lam_sach_ten_tep", "args": [".\n.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\r..tep.txt\r"]}
+{"fn": "lam_sach_ten_tep", "args": [".\r.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u000b..tep.txt\u000b"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u000b.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\f..tep.txt\f"]}
+{"fn": "lam_sach_ten_tep", "args": [".\f.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001c..tep.txt\u001c"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u001c.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001d..tep.txt\u001d"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u001d.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["\u001e..tep.txt\u001e"]}
+{"fn": "lam_sach_ten_tep", "args": [".\u001e.hidden"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u0001.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u0007.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u000b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\f.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u001b.txt"]}
+{"fn": "lam_sach_ten_tep", "args": ["tep\u001f.txt"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [200]}
+{"fn": "phan_loai", "args": [200]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [200.0]}
+{"fn": "phan_loai", "args": [200.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [200.5]}
+{"fn": "phan_loai", "args": [200.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [201]}
+{"fn": "phan_loai", "args": [201]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [299]}
+{"fn": "phan_loai", "args": [299]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [299.9]}
+{"fn": "phan_loai", "args": [299.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [300]}
+{"fn": "phan_loai", "args": [300]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [300.0]}
+{"fn": "phan_loai", "args": [300.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [301]}
+{"fn": "phan_loai", "args": [301]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [302]}
+{"fn": "phan_loai", "args": [302]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [399]}
+{"fn": "phan_loai", "args": [399]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [399.9]}
+{"fn": "phan_loai", "args": [399.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [400]}
+{"fn": "phan_loai", "args": [400]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [400.0]}
+{"fn": "phan_loai", "args": [400.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [401]}
+{"fn": "phan_loai", "args": [401]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [401.0]}
+{"fn": "phan_loai", "args": [401.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [402]}
+{"fn": "phan_loai", "args": [402]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [403]}
+{"fn": "phan_loai", "args": [403]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [403.0]}
+{"fn": "phan_loai", "args": [403.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [404]}
+{"fn": "phan_loai", "args": [404]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [404.0]}
+{"fn": "phan_loai", "args": [404.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [405]}
+{"fn": "phan_loai", "args": [405]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [408]}
+{"fn": "phan_loai", "args": [408]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [410]}
+{"fn": "phan_loai", "args": [410]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [413]}
+{"fn": "phan_loai", "args": [413]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [413.0]}
+{"fn": "phan_loai", "args": [413.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [422]}
+{"fn": "phan_loai", "args": [422]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [428]}
+{"fn": "phan_loai", "args": [428]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [429]}
+{"fn": "phan_loai", "args": [429]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [429.0]}
+{"fn": "phan_loai", "args": [429.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [429.5]}
+{"fn": "phan_loai", "args": [429.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [430]}
+{"fn": "phan_loai", "args": [430]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [499]}
+{"fn": "phan_loai", "args": [499]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [499.9]}
+{"fn": "phan_loai", "args": [499.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [500]}
+{"fn": "phan_loai", "args": [500]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [500.0]}
+{"fn": "phan_loai", "args": [500.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [500.5]}
+{"fn": "phan_loai", "args": [500.5]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [501]}
+{"fn": "phan_loai", "args": [501]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [501.0]}
+{"fn": "phan_loai", "args": [501.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [502]}
+{"fn": "phan_loai", "args": [502]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [503]}
+{"fn": "phan_loai", "args": [503]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [504]}
+{"fn": "phan_loai", "args": [504]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [511]}
+{"fn": "phan_loai", "args": [511]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [599]}
+{"fn": "phan_loai", "args": [599]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [599.0]}
+{"fn": "phan_loai", "args": [599.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [599.9]}
+{"fn": "phan_loai", "args": [599.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [600]}
+{"fn": "phan_loai", "args": [600]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [600.0]}
+{"fn": "phan_loai", "args": [600.0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [601]}
+{"fn": "phan_loai", "args": [601]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [100]}
+{"fn": "phan_loai", "args": [100]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [199]}
+{"fn": "phan_loai", "args": [199]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [199.9]}
+{"fn": "phan_loai", "args": [199.9]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [-1]}
+{"fn": "phan_loai", "args": [-1]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [-429]}
+{"fn": "phan_loai", "args": [-429]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [-500]}
+{"fn": "phan_loai", "args": [-500]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [0]}
+{"fn": "phan_loai", "args": [0]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [true]}
+{"fn": "phan_loai", "args": [true]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [false]}
+{"fn": "phan_loai", "args": [false]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "phan_loai", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "phan_loai", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [2147483647]}
+{"fn": "phan_loai", "args": [2147483647]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$int": "9223372036854775807"}]}
+{"fn": "phan_loai", "args": [{"$int": "9223372036854775807"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$int": "-9223372036854775808"}]}
+{"fn": "phan_loai", "args": [{"$int": "-9223372036854775808"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$num": "NaN"}]}
+{"fn": "phan_loai", "args": [{"$num": "NaN"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$num": "Infinity"}]}
+{"fn": "phan_loai", "args": [{"$num": "Infinity"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$num": "-Infinity"}]}
+{"fn": "phan_loai", "args": [{"$num": "-Infinity"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$num": "-0"}]}
+{"fn": "phan_loai", "args": [{"$num": "-0"}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [null]}
+{"fn": "phan_loai", "args": [null]}
+{"fn": "phan_loai_loi_mac_dinh", "args": ["429"]}
+{"fn": "phan_loai", "args": ["429"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": ["500"]}
+{"fn": "phan_loai", "args": ["500"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": ["200"]}
+{"fn": "phan_loai", "args": ["200"]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [""]}
+{"fn": "phan_loai", "args": [""]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$utf16": [55296]}]}
+{"fn": "phan_loai", "args": [{"$utf16": [55296]}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [[]]}
+{"fn": "phan_loai", "args": [[]]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [[500]]}
+{"fn": "phan_loai", "args": [[500]]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{}]}
+{"fn": "phan_loai", "args": [{}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"ma": 500}]}
+{"fn": "phan_loai", "args": [{"ma": 500}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$tuple": [500]}]}
+{"fn": "phan_loai", "args": [{"$tuple": [500]}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$set": [500]}]}
+{"fn": "phan_loai", "args": [{"$set": [500]}]}
+{"fn": "phan_loai_loi_mac_dinh", "args": [{"$bytes": [53, 48, 48]}]}
+{"fn": "phan_loai", "args": [{"$bytes": [53, 48, 48]}]}
+{"fn": "cat_duong", "args": [[]]}
+{"fn": "cat_duong", "args": [[], " > ", 0]}
+{"fn": "cat_duong", "args": [[], " > ", -1]}
+{"fn": "cat_duong", "args": [[], "", 0]}
+{"fn": "cat_duong", "args": [["a"]]}
+{"fn": "cat_duong", "args": [["a"], " > ", 1]}
+{"fn": "cat_duong", "args": [["abc"], " > ", 3]}
+{"fn": "cat_duong", "args": [["abcd"], " > ", 3]}
+{"fn": "cat_duong", "args": [["a", "abcdef"], " > ", 4]}
+{"fn": "cat_duong", "args": [["abcdef", "a"], " > ", 4]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", 5]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", 4]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], " > ", 9]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], " > ", 8]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 20]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 17]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 16]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 8]}
+{"fn": "cat_duong", "args": [["m1:429:a", "m2:500:b", "m3:200:c"], " > ", 7]}
+{"fn": "cat_duong", "args": [["", ""], " > ", 3]}
+{"fn": "cat_duong", "args": [["", ""], " > ", 2]}
+{"fn": "cat_duong", "args": [["", "a"], " > ", 0]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", 0]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", -1]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", -100]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "", 2]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "/", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "\n", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "\u3000", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], "\ud83e\udd80", 3]}
+{"fn": "cat_duong", "args": [["a", "b", "c"], {"$utf16": [55296]}, 3]}
+{"fn": "cat_duong", "args": [["\ud83e\udd80", "\ud83e\udd80", "\ud83e\udd80"], " > ", 4]}
+{"fn": "cat_duong", "args": [["\ud83e\udd80", "\ud83e\udd80", "\ud83e\udd80"], " > ", 3]}
+{"fn": "cat_duong", "args": [["ti\u1ebfng", "vi\u1ec7t", "\ud83e\udd80"], " > ", 11]}
+{"fn": "cat_duong", "args": [["ti\u1ebfng", "vi\u1ec7t", "\ud83e\udd80"], " > ", 10]}
+{"fn": "cat_duong", "args": [[{"$utf16": [97, 55296]}, {"$utf16": [98, 57343]}, "c"], " > ", 6]}
+{"fn": "cat_duong", "args": [[{"$utf16": [97, 55296]}, {"$utf16": [98, 57343]}, "c"], " > ", 5]}
+{"fn": "cat_duong", "args": [{"$tuple": ["a", "b", "c"]}, " > ", 5]}
+{"fn": "cat_duong", "args": [{"$tuple": ["a", "b", "c"]}, " > ", 9]}
+{"fn": "cat_duong", "args": [{"$tuple": []}, " > ", 0]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"]]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"]]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]]}
+{"fn": "cat_duong", "args": [["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", true]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", false]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$num": "Infinity"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$num": "-Infinity"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$num": "NaN"}]}
+{"fn": "cat_duong", "args": [["a", "b"], " | ", {"$num": "-0"}]}
+{"fn": "cat_duong", "args": [{"$set": ["only_one"]}, " > ", 100]}
+{"fn": "cat_duong", "args": [{"only_one": 1}, " > ", 2]}
+{"fn": "cat_duong", "args": [["a", 123], " > ", 100]}
+{"fn": "cat_duong", "args": [[123], " > ", 100]}
+{"fn": "cat_duong", "args": [["a", null], " > ", 100]}
+{"fn": "cat_duong", "args": [[true], " > ", 100]}
+{"fn": "cat_duong", "args": [["a", {"$bytes": [98]}], " > ", 100]}
+{"fn": "cat_duong", "args": [["a", "b"], null, 100]}
+{"fn": "cat_duong", "args": [["a", "b"], 123, 100]}
+{"fn": "cat_duong", "args": [["a", "b"], {"$bytes": [32, 62, 32]}, 100]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", null]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", "10"]}
+{"fn": "cat_duong", "args": [["a", "b"], " > ", []]}
+{"fn": "cat_duong", "args": [null, " > ", 100]}
+{"fn": "cat_duong", "args": [123, " > ", 100]}
+{"fn": "cat_duong", "args": [{"$set": ["abcdef"]}, " > ", 2]}
+{"fn": "che_khoa", "args": ["", []]}
+{"fn": "che_khoa", "args": ["", ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["khong co khoa", []]}
+{"fn": "che_khoa", "args": ["khong co khoa", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["loi voi khoa-gia-mot-00001234", ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 va khoa-gia-mot-00001234", ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["loi sk-khoa-tu-xa-RIENG-7777 cu", ["sk-khoa-tu-xa-RIENG-7777"]]}
+{"fn": "che_khoa", "args": ["ab", [""]]}
+{"fn": "che_khoa", "args": ["", [""]]}
+{"fn": "che_khoa", "args": ["12345678901", ["12345678901"]]}
+{"fn": "che_khoa", "args": ["123456789012", ["123456789012"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-a\ud83e\udd80", ["khoa-gia-a\ud83e\udd80"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-ab\ud83e\udd80", ["khoa-gia-ab\ud83e\udd80"]]}
+{"fn": "che_khoa", "args": [{"$utf16": [120, 32, 107, 104, 111, 97, 45, 103, 105, 97, 45, 48, 55296, 97, 98, 32, 121]}, [{"$utf16": [107, 104, 111, 97, 45, 103, 105, 97, 45, 48, 55296, 97, 98]}]]}
+{"fn": "che_khoa", "args": [{"$utf16": [120, 32, 107, 104, 111, 97, 45, 103, 105, 97, 45, 48, 55358, 56704, 57343, 32, 121]}, [{"$utf16": [107, 104, 111, 97, 45, 103, 105, 97, 45, 48, 55358, 56704, 57343]}]]}
+{"fn": "che_khoa", "args": ["x khoa-gia-\ud83e\udd80\ud83e\udd80\ud83e\udd80\ud83e\udd80 y", ["khoa-gia-\ud83e\udd80\ud83e\udd80\ud83e\udd80\ud83e\udd80"]]}
+{"fn": "che_khoa", "args": ["dung khoa-gia-mot-00001234 va khoa-gia-mot", ["khoa-gia-mot", "khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["dung khoa-gia-mot-00001234 va khoa-gia-mot", ["khoa-gia-mot-00001234", "khoa-gia-mot"]]}
+{"fn": "che_khoa", "args": ["ab khoa-gia-mot-00001234 cd", ["khoa-gia-mot-00001234", "1234"]]}
+{"fn": "che_khoa", "args": ["ab khoa-gia-mot-00001234 cd", ["1234", "khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["ab khoa-gia-mot-00001234 cd", ["khoa-gia-mot-00001234", "\u2026"]]}
+{"fn": "che_khoa", "args": ["ab khoa-gia-mot-00001234 cd", ["\u2026", "khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 khoa-gia-hai-00005678", {"$tuple": ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]}]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 khoa-gia-hai-00005678", {"$tuple": []}]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 end", {"$set": ["khoa-gia-mot-00001234"]}]}
+{"fn": "che_khoa", "args": ["khoa-gia-mot-00001234 end", {"$set": []}]}
+{"fn": "che_khoa", "args": ["abc def", "ad"]}
+{"fn": "che_khoa", "args": ["abcdef", ["abc", "def"]]}
+{"fn": "che_khoa", "args": ["abcdef", ["", "abc"]]}
+{"fn": "che_khoa", "args": [{"$utf16": [116, 105, 7871, 110, 103, 32, 118, 105, 7879, 116, 32, 55358, 56704, 32, 55296]}, ["ti\u1ebfng", "\ud83e\udd80", {"$utf16": [55296]}]]}
+{"fn": "che_khoa", "args": [{"$utf16": [100, 111, 110, 103, 49, 55296, 10, 100, 111, 110, 103, 50, 57343]}, [{"$utf16": [55296]}, {"$utf16": [57343]}]]}
+{"fn": "che_khoa", "args": [null, []]}
+{"fn": "che_khoa", "args": [123, []]}
+{"fn": "che_khoa", "args": [false, []]}
+{"fn": "che_khoa", "args": [{"$num": "NaN"}, []]}
+{"fn": "che_khoa", "args": [[], []]}
+{"fn": "che_khoa", "args": [null, ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": [null, [""]]}
+{"fn": "che_khoa", "args": [123, ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": [true, ["khoa-gia-mot-00001234"]]}
+{"fn": "che_khoa", "args": [["a"], ["a"]]}
+{"fn": "che_khoa", "args": [{"a": 1}, ["a"]]}
+{"fn": "che_khoa", "args": ["text", null]}
+{"fn": "che_khoa", "args": ["text", 123]}
+{"fn": "che_khoa", "args": ["text", true]}
+{"fn": "che_khoa", "args": ["text", {"$num": "NaN"}]}
+{"fn": "che_khoa", "args": ["text", [null]]}
+{"fn": "che_khoa", "args": ["text", [123]]}
+{"fn": "che_khoa", "args": ["text", [true]]}
+{"fn": "che_khoa", "args": ["text", [false]]}
+{"fn": "che_khoa", "args": ["text", [{"$bytes": [97, 98, 99]}]]}
+{"fn": "che_khoa", "args": ["text", [[]]]}
+{"fn": "che_khoa", "args": ["text", [{}]]}
+{"fn": "che_khoa", "args": ["text", {"$tuple": [null]}]}
+{"fn": "che_khoa", "args": [{"$bytes": [97, 98, 99]}, [{"$bytes": [97]}]]}
+{"fn": "che_khoa", "args": [{"$bytes": [97, 98, 99]}, ["a"]]}
+{"fn": "che_khoa", "args": ["\tkhoa-gia-mot-00001234\tkhoa-gia-hai-00005678\t", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\nkhoa-gia-mot-00001234\nkhoa-gia-hai-00005678\n", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\rkhoa-gia-mot-00001234\rkhoa-gia-hai-00005678\r", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u000bkhoa-gia-mot-00001234\u000bkhoa-gia-hai-00005678\u000b", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\fkhoa-gia-mot-00001234\fkhoa-gia-hai-00005678\f", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u001ckhoa-gia-mot-00001234\u001ckhoa-gia-hai-00005678\u001c", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u001dkhoa-gia-mot-00001234\u001dkhoa-gia-hai-00005678\u001d", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u001ekhoa-gia-mot-00001234\u001ekhoa-gia-hai-00005678\u001e", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u001fkhoa-gia-mot-00001234\u001fkhoa-gia-hai-00005678\u001f", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u0085khoa-gia-mot-00001234\u0085khoa-gia-hai-00005678\u0085", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u00a0khoa-gia-mot-00001234\u00a0khoa-gia-hai-00005678\u00a0", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u1680khoa-gia-mot-00001234\u1680khoa-gia-hai-00005678\u1680", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u2000khoa-gia-mot-00001234\u2000khoa-gia-hai-00005678\u2000", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u2028khoa-gia-mot-00001234\u2028khoa-gia-hai-00005678\u2028", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u2029khoa-gia-mot-00001234\u2029khoa-gia-hai-00005678\u2029", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "che_khoa", "args": ["\u3000khoa-gia-mot-00001234\u3000khoa-gia-hai-00005678\u3000", ["khoa-gia-mot-00001234", "khoa-gia-hai-00005678"]]}
+{"fn": "nhan_khoa", "args": [""]}
+{"fn": "nhan_khoa", "args": [null]}
+{"fn": "nhan_khoa", "args": [0]}
+{"fn": "nhan_khoa", "args": [false]}
+{"fn": "nhan_khoa", "args": [0.0]}
+{"fn": "nhan_khoa", "args": [{"$num": "-0"}]}
+{"fn": "nhan_khoa", "args": [[]]}
+{"fn": "nhan_khoa", "args": [{"$tuple": []}]}
+{"fn": "nhan_khoa", "args": [{}]}
+{"fn": "nhan_khoa", "args": [{"$set": []}]}
+{"fn": "nhan_khoa", "args": [{"$bytes": []}]}
+{"fn": "nhan_khoa", "args": ["a"]}
+{"fn": "nhan_khoa", "args": ["ab"]}
+{"fn": "nhan_khoa", "args": ["12345"]}
+{"fn": "nhan_khoa", "args": ["1234567890"]}
+{"fn": "nhan_khoa", "args": ["12345678901"]}
+{"fn": "nhan_khoa", "args": ["123456789012"]}
+{"fn": "nhan_khoa", "args": ["1234567890123"]}
+{"fn": "nhan_khoa", "args": ["khoa-gia-mot-00001234"]}
+{"fn": "nhan_khoa", "args": ["khoa-gia-hai-00005678"]}
+{"fn": "nhan_khoa", "args": ["sk-khoa-tu-xa-RIENG-7777"]}
+{"fn": "nhan_khoa", "args": [" "]}
+{"fn": "nhan_khoa", "args": ["            "]}
+{"fn": "nhan_khoa", "args": ["\u200b"]}
+{"fn": "nhan_khoa", "args": ["\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b"]}
+{"fn": "nhan_khoa", "args": ["aaaaaaaaaa\ud83e\udd80"]}
+{"fn": "nhan_khoa", "args": ["aaaaaaaaaaa\ud83e\udd80"]}
+{"fn": "nhan_khoa", "args": ["khoa-gia-\ud83e\udd80\ud83e\udd80\ud83e\udd80\ud83e\udd80"]}
+{"fn": "nhan_khoa", "args": ["kho\u00e1-vi\u1ec7t-\u00e1bcd"]}
+{"fn": "nhan_khoa", "args": ["e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301"]}
+{"fn": "nhan_khoa", "args": [{"$utf16": [55296]}]}
+{"fn": "nhan_khoa", "args": [{"$utf16": [57343]}]}
+{"fn": "nhan_khoa", "args": [{"$utf16": [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 55296]}]}
+{"fn": "nhan_khoa", "args": [{"$utf16": [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 55296]}]}
+{"fn": "nhan_khoa", "args": [{"$utf16": [107, 104, 111, 97, 45, 103, 105, 97, 45, 55296, 57343, 97, 98]}]}
+{"fn": "nhan_khoa", "args": [{"$utf16": [107, 104, 111, 97, 45, 103, 105, 97, 45, 55296, 57343, 55296, 57343]}]}
+{"fn": "nhan_khoa", "args": [true]}
+{"fn": "nhan_khoa", "args": [1]}
+{"fn": "nhan_khoa", "args": [123]}
+{"fn": "nhan_khoa", "args": [12345678901]}
+{"fn": "nhan_khoa", "args": [123456789012]}
+{"fn": "nhan_khoa", "args": [{"$int": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "nhan_khoa", "args": [{"$int": "-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]}
+{"fn": "nhan_khoa", "args": [{"$num": "NaN"}]}
+{"fn": "nhan_khoa", "args": [{"$num": "Infinity"}]}
+{"fn": "nhan_khoa", "args": [{"$num": "-Infinity"}]}
+{"fn": "nhan_khoa", "args": [1.234567890123]}
+{"fn": "nhan_khoa", "args": [{"$bytes": [97, 98, 99]}]}
+{"fn": "nhan_khoa", "args": [{"$bytes": [107, 104, 111, 97, 45, 103, 105, 97, 45, 109, 111, 116, 45, 48, 48, 48, 48, 49, 50, 51, 52]}]}
+{"fn": "nhan_khoa", "args": [["khoa-gia-mot-00001234"]]}
+{"fn": "nhan_khoa", "args": [["a"]]}
+{"fn": "nhan_khoa", "args": [{"$tuple": ["khoa-gia-mot-00001234"]}]}
+{"fn": "nhan_khoa", "args": [{"$tuple": [1]}]}
+{"fn": "nhan_khoa", "args": [{"k": "v"}]}
+{"fn": "nhan_khoa", "args": [{"$set": ["khoa-gia-mot-00001234"]}]}
+{"fn": "nhan_khoa", "args": ["\t"]}
+{"fn": "nhan_khoa", "args": ["\t\t\t\t\t\t\t\t\t\t\t\t"]}
+{"fn": "nhan_khoa", "args": ["\n"]}
+{"fn": "nhan_khoa", "args": ["\n\n\n\n\n\n\n\n\n\n\n\n"]}
+{"fn": "nhan_khoa", "args": ["\r"]}
+{"fn": "nhan_khoa", "args": ["\r\r\r\r\r\r\r\r\r\r\r\r"]}
+{"fn": "nhan_khoa", "args": ["\u000b"]}
+{"fn": "nhan_khoa", "args": ["\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b\u000b"]}
+{"fn": "nhan_khoa", "args": ["\f"]}
+{"fn": "nhan_khoa", "args": ["\f\f\f\f\f\f\f\f\f\f\f\f"]}
+{"fn": "nhan_khoa", "args": ["\u001c"]}
+{"fn": "nhan_khoa", "args": ["\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c"]}
+{"fn": "nhan_khoa", "args": ["\u001d"]}
+{"fn": "nhan_khoa", "args": ["\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001d"]}
+{"fn": "nhan_khoa", "args": ["\u001e"]}
+{"fn": "nhan_khoa", "args": ["\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e"]}
+{"fn": "nhan_khoa", "args": ["\u001f"]}
+{"fn": "nhan_khoa", "args": ["\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f"]}
+{"fn": "nhan_khoa", "args": ["\u0085"]}
+{"fn": "nhan_khoa", "args": ["\u0085\u0085\u0085\u0085\u0085\u0085\u0085\u0085\u0085\u0085\u0085\u0085"]}
+{"fn": "nhan_khoa", "args": ["\u00a0"]}
+{"fn": "nhan_khoa", "args": ["\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0"]}
+{"fn": "nhan_khoa", "args": ["\u1680"]}
+{"fn": "nhan_khoa", "args": ["\u1680\u1680\u1680\u1680\u1680\u1680\u1680\u1680\u1680\u1680\u1680\u1680"]}
+{"fn": "nhan_khoa", "args": ["\u2000"]}
+{"fn": "nhan_khoa", "args": ["\u2000\u2000\u2000\u2000\u2000\u2000\u2000\u2000\u2000\u2000\u2000\u2000"]}
+{"fn": "nhan_khoa", "args": ["\u2028"]}
+{"fn": "nhan_khoa", "args": ["\u2028\u2028\u2028\u2028\u2028\u2028\u2028\u2028\u2028\u2028\u2028\u2028"]}
+{"fn": "nhan_khoa", "args": ["\u2029"]}
+{"fn": "nhan_khoa", "args": ["\u2029\u2029\u2029\u2029\u2029\u2029\u2029\u2029\u2029\u2029\u2029\u2029"]}
+{"fn": "nhan_khoa", "args": ["\u3000"]}
+{"fn": "nhan_khoa", "args": ["\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000"]}
+{"fn": "doc_retry_after_so", "args": [null]}
+{"fn": "doc_retry_after_so", "args": [""]}
+{"fn": "doc_retry_after_so", "args": ["0"]}
+{"fn": "doc_retry_after_so", "args": ["-0.0"]}
+{"fn": "doc_retry_after_so", "args": ["-5"]}
+{"fn": "doc_retry_after_so", "args": ["0.5"]}
+{"fn": "doc_retry_after_so", "args": ["1"]}
+{"fn": "doc_retry_after_so", "args": ["15"]}
+{"fn": "doc_retry_after_so", "args": ["15.25"]}
+{"fn": "doc_retry_after_so", "args": ["10_0"]}
+{"fn": "doc_retry_after_so", "args": ["600"]}
+{"fn": "doc_retry_after_so", "args": ["600.5"]}
+{"fn": "doc_retry_after_so", "args": ["9999"]}
+{"fn": "doc_retry_after_so", "args": ["nan"]}
+{"fn": "doc_retry_after_so", "args": ["NaN"]}
+{"fn": "doc_retry_after_so", "args": ["-nan"]}
+{"fn": "doc_retry_after_so", "args": ["inf"]}
+{"fn": "doc_retry_after_so", "args": ["+inf"]}
+{"fn": "doc_retry_after_so", "args": ["-inf"]}
+{"fn": "doc_retry_after_so", "args": ["1e400"]}
+{"fn": "doc_retry_after_so", "args": ["-1e400"]}
+{"fn": "doc_retry_after_so", "args": ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]}
+{"fn": "doc_retry_after_so", "args": [" 42.5 "]}
+{"fn": "doc_retry_after_so", "args": ["Wed, 21 Oct 2015 07:28:00 GMT"]}
+{"fn": "doc_retry_after_so", "args": ["khong-hop-le"]}
+{"fn": "doc_retry_after_so", "args": [{"$utf16": [55296]}]}
+{"fn": "doc_retry_after_so", "args": [{"$utf16": [49, 50, 55296]}]}
+{"fn": "doc_retry_after_so", "args": [0]}
+{"fn": "doc_retry_after_so", "args": [false]}
+{"fn": "doc_retry_after_so", "args": [[], 60.0, 600.0]}
+{"fn": "doc_retry_after_so", "args": [123]}
+{"fn": "doc_retry_after_so", "args": [true]}
+{"fn": "doc_retry_after_so", "args": [1.5]}
+{"fn": "doc_retry_after_so", "args": [["a"]]}
+{"fn": "doc_retry_after_so", "args": [{"a": 1}]}
+{"fn": "doc_retry_after_so", "args": ["15", 30.0, 120.0]}
+{"fn": "doc_retry_after_so", "args": ["500", 30.0, 120.0]}
+{"fn": "doc_retry_after_so", "args": ["nan", {"$num": "NaN"}, 600.0]}
+{"fn": "doc_retry_after_so", "args": ["0.2", 10.0, 50.0]}
+{"fn": "doc_retry_after_so", "args": ["10", 60.0, null]}
+{"fn": "doc_retry_after_so", "args": ["\t12.5\t"]}
+{"fn": "doc_retry_after_so", "args": ["\t"]}
+{"fn": "doc_retry_after_so", "args": ["\n12.5\n"]}
+{"fn": "doc_retry_after_so", "args": ["\n"]}
+{"fn": "doc_retry_after_so", "args": ["\r12.5\r"]}
+{"fn": "doc_retry_after_so", "args": ["\r"]}
+{"fn": "doc_retry_after_so", "args": ["\u000b12.5\u000b"]}
+{"fn": "doc_retry_after_so", "args": ["\u000b"]}
+{"fn": "doc_retry_after_so", "args": ["\f12.5\f"]}
+{"fn": "doc_retry_after_so", "args": ["\f"]}
+{"fn": "doc_retry_after_so", "args": ["\u001c12.5\u001c"]}
+{"fn": "doc_retry_after_so", "args": ["\u001c"]}
+{"fn": "doc_retry_after_so", "args": ["\u001d12.5\u001d"]}
+{"fn": "doc_retry_after_so", "args": ["\u001d"]}
+{"fn": "doc_retry_after_so", "args": ["\u001e12.5\u001e"]}
+{"fn": "doc_retry_after_so", "args": ["\u001e"]}
+{"fn": "doc_retry_after_so", "args": ["\u001f12.5\u001f"]}
+{"fn": "doc_retry_after_so", "args": ["\u001f"]}
+{"fn": "doc_retry_after_so", "args": ["\u008512.5\u0085"]}
+{"fn": "doc_retry_after_so", "args": ["\u0085"]}
+{"fn": "doc_retry_after_so", "args": ["\u00a012.5\u00a0"]}
+{"fn": "doc_retry_after_so", "args": ["\u00a0"]}
+{"fn": "doc_retry_after_so", "args": ["\u168012.5\u1680"]}
+{"fn": "doc_retry_after_so", "args": ["\u1680"]}
+{"fn": "doc_retry_after_so", "args": ["\u200012.5\u2000"]}
+{"fn": "doc_retry_after_so", "args": ["\u2000"]}
+{"fn": "doc_retry_after_so", "args": ["\u202812.5\u2028"]}
+{"fn": "doc_retry_after_so", "args": ["\u2028"]}
+{"fn": "doc_retry_after_so", "args": ["\u202912.5\u2029"]}
+{"fn": "doc_retry_after_so", "args": ["\u2029"]}
+{"fn": "doc_retry_after_so", "args": ["\u300012.5\u3000"]}
+{"fn": "doc_retry_after_so", "args": ["\u3000"]}

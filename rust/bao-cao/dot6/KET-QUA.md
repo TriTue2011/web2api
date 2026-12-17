@@ -21,3 +21,25 @@
   - `L4`: `ChuyenTiepOpenAI.chat(stream=True)` + `BoDieuPhoiCombo._thu` coi gói lỗi `stream_interrupted` ở khúc 1 là byte đầu hợp lệ nên không chuyển bước kế.
   - `L5`: `BoDieuPhoiCombo._thu` trộn `time.monotonic()` với `han` lấy từ `loop.time()`.
 - **Tự soát OCR**: `ocr delegate preview --format json` (7 tệp: 5 reviewable, 2 excluded) + `ocr delegate rule`. Đã soát **5/5** reviewable + **2/2** excluded (**7/7** tệp). Sửa 1 `medium` (bỏ chuỗi đường dẫn máy cứng trong `test_dot6_ghi_luong.py`) + 2 `low` (annotation `_tao_spec_phan_hoi` và import thừa trong `ghi_chuyen_tiep.py`). Còn lại: **0 critical, 0 high, 0 medium**.
+
+## 6b bước 1 — Port Rust các hàm thuần (nhóm A+B)
+
+- **Đơn vị & cầu nối**: `app/chuyen_tiep_thuan.py`, adapter `app/rust_chuyen_tiep_thuan.py` (cờ `WEB2API_RUST_CHUYEN_TIEP_THUAN` mặc định **off**), gắn vào `app/chuyen_tiep.py`, `app/combo.py`, `app/kham_pha.py`; crate `rust/chuyen-tiep-thuan-rs/` (PyO3 `abi3-py39`, `#![forbid(unsafe_code)]`).
+- **Các hàm đã port (9 hàm nhóm A+B)**:
+  - `ds_khoa`, `lam_sach_content_type`, `lam_sach_ten_tep`, `phan_loai_loi_mac_dinh`, `phan_loai`, `cat_duong`, `che_khoa`, `nhan_khoa`, `doc_retry_after_so` (phần parse số giây của `doc_retry_after`).
+- **Hàm/nhánh loại khỏi port trực tiếp ở bước 1**:
+  - Nhánh ngày HTTP của `doc_retry_after` (`email.utils.parsedate_to_datetime`): giữ ở Python vì phụ thuộc bộ phân tích ngày RFC 2822/email của CPython và cách xử lý kiểu không-chuỗi khác nhau giữa `app/chuyen_tiep.py` và `app/combo.py` (Rust chỉ đảm nhận đường số `doc_retry_after_so`, trả `None` để Python chuyển sang `parsedate_to_datetime`).
+- **Phần hoãn (chưa port ở bước 1)**:
+  - Các hàm thuần còn lại: `iso`, `tieu_de_cho_khach`, `doi_model`, `tra_loi_json`, `lay_khoa_phien`, `loi_va_loai`, và các hàm đọc biến môi trường (`phan_hoi_toi_da_mb`, `phan_hoi_toi_da_bytes`, `phan_hoi_toi_da_giay`, `_so_env`, `sse_giu_giay`, `sse_dem_toi_da_bytes`).
+  - Nhóm C (máy trạng thái sans-I/O `ChuyenTiepOpenAI`, `BoDieuPhoiCombo`) và Nhóm D (`BoDemSSE`, `_su_kien_loi`) chuyển sang các bước 2–4 của đợt 6b.
+- **Script chuẩn bị cho máy có cargo**: `rust/build-extensions.sh` (đã thêm `chuyen-tiep-thuan-rs`), `rust/tao_inputs_chuyen_tiep_thuan.py` (736 ca đầu vào tổng hợp), `rust/check_shadow_chuyen_tiep_thuan.py`, `rust/kiem_pytest_dot6.py`, `rust/chuyen-tiep-thuan-rs/shadow/chuyen_tiep_thuan_shadow.py`.
+- **Bộ record từ Python thật (`rust-anything record` với `--inputs` + `--from-tests`)**: `rust/chuyen-tiep-thuan-rs/cases.jsonl` **2.464 ca** (**306 ngoại lệ**): `ds_khoa` 131 (0 lỗi), `lam_sach_content_type` 352 (0 lỗi), `lam_sach_ten_tep` 459 (0 lỗi), `phan_loai_loi_mac_dinh` 137 (17 lỗi), `phan_loai` 136 (17 lỗi), `cat_duong` 281 (49 lỗi), `che_khoa` 302 (117 lỗi), `nhan_khoa` 314 (0 lỗi), `doc_retry_after_so` 352 (106 lỗi). Không chứa đường dẫn máy thật.
+- **Lệnh chạy kiểm định trên máy có cargo**:
+  - `source rust/env.sh && cargo test -j 4 --manifest-path rust/chuyen-tiep-thuan-rs/Cargo.toml`
+  - `rust-anything gate rust/chuyen-tiep-thuan-rs --json && bash rust/build-extensions.sh`
+  - `rust-anything diff rust/chuyen-tiep-thuan-rs --json && python rust/check_shadow_chuyen_tiep_thuan.py`
+  - `python rust/kiem_pytest_dot6.py focused --timeout 120`
+- **Kiểm chứng thật trong hộp cát** (mode `off`, chưa dựng `_native.so`):
+  - `test/test_rust_chuyen_tiep_thuan.py` + `test/test_dot6_ghi_luong.py`: **54 passed, 1 skipped** (skip `test_new_executes_rust` do chưa có `_native.so`), exit 0; các tệp hồi quy `test_web2api_combo.py` (57 passed), `test_web2api_model.py` (9 passed), `test_web2api_giao_thuc_1.py` (71 passed), `test_web2api_bien_loi.py` (45 passed, 1 skipped), `test_web2api_readme.py` (8 passed), `test_web2api_nv45_a_nuot_loi.py` (1 passed), `test_web2api_chuan_loi.py` (8 passed), `test_web2api_chuyen_tiep_nhi_phan.py` (35 passed), `bandit -r app modules -lll -q` (exit 0). Riêng `test/test_rust_dot2_hoi_quy.py`: **10 passed, 2 failed** (`test_str_subclass_cannot_override_encode` đòi `_native.so` của `loi-openai-rs` từ đợt 2 vốn chưa dựng trong worktree).
+- **Chưa chạy được trong hộp cát**: không có `cargo`/`rustc` nên chưa dựng `_native.so`, chưa chạy `cargo test`, `rust-anything diff/gate`, `check_shadow_chuyen_tiep_thuan.py` và `kiem_pytest_dot6.py` mode `shadow`/`new`.
+- **Tự soát OCR**: `ocr delegate preview --format json` (28 tệp: 18 reviewable, 10 excluded) + `ocr delegate rule --format json` + `git --no-pager diff`. Đã soát **18/18** reviewable + **10/10** excluded (**28/28** tệp). Sửa 1 `high` (đổi chuỗi test giả có tiền tố khoá nhạy cảm trong `rust/chuyen-tiep-thuan-rs/src/port.rs` sang `khoa-gia-000090ab` tránh vướng gitleaks ngoài `test/`), 1 `medium` (đồng bộ số liệu `KET-QUA.md` với `cases.jsonl` đã record), 1 `low` (bổ sung `test_web2api_chuyen_tiep_nhi_phan.py` vào `FOCUSED` của `rust/kiem_pytest_dot6.py`). Còn lại: **0 critical, 0 high, 0 medium**.
