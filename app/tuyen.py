@@ -47,6 +47,7 @@ from app import (
     tu_lam_moi,
     gan_ket_qua_dang_nhap as gan_ket_qua_dang_nhap_mod,
     thiet_bi as thiet_bi_mod,
+    rust_thiet_bi_thuan,
     tri_thuc as tri_thuc_mod,
     novnc as novnc_mod,
     webhook as webhook_mod,
@@ -2096,15 +2097,14 @@ async def lay_thiet_bi(
                 for pv in pham_vi
             )
         ]
-    loai_set = sorted(set(e.get("loai") for e in ds if e.get("loai")))
-    khu_set = sorted(set(e.get("khu") for e in ds if e.get("khu")))
-    module_set = sorted(set(e.get("module") for e in ds if e.get("module")))
+    bo_loc = {
+        truong: rust_thiet_bi_thuan.goi("ma_bo_loc", [e.get(truong) for e in ds if e.get(truong)])
+        for truong in ("loai", "khu", "module")
+    }
     return {
         "thuc_the": ds,
         "loi_module": loi,
-        "loai": loai_set,
-        "khu": khu_set,
-        "module": module_set,
+        **bo_loc,
         "rui_ro": sorted(thiet_bi_mod.RUI_RO_HOP_LE),
     }
 
@@ -2129,7 +2129,8 @@ async def sse_su_kien_thiet_bi(request: Request):
                     break
                 try:
                     su_kien = await asyncio.wait_for(q.get(), timeout=chu_ky)
-                    yield f"data: {json.dumps(su_kien, ensure_ascii=False)}\n\n".encode("utf-8")
+                    json_su_kien = json.dumps(su_kien, ensure_ascii=False)
+                    yield rust_thiet_bi_thuan.goi("dong_sse", json_su_kien).encode("utf-8")
                 except asyncio.TimeoutError:
                     # SEC-003: kiểm lại khoá mỗi chu kỳ bằng cùng hàm xác thực.
                     # Khoá bị tắt/thu hồi/hết hạn (hoặc IP bị khoá) → đóng luồng, không gửi thêm.
@@ -2194,7 +2195,11 @@ async def lay_chi_tiet_thiet_bi(id_thuc_the: str, request: Request):
 @thiet_bi.put("/{id_thuc_the}/rui-ro", dependencies=QT)
 async def dat_rui_ro_thiet_bi(id_thuc_the: str, request: Request):
     than = await _than_json(request)
-    rui_ro = kiem_bien.kiem_thanh_vien(than.get("rui_ro"), thiet_bi_mod.RUI_RO_HOP_LE, ten_truong="rui_ro")
+    rui_ro = than.get("rui_ro")
+    if type(rui_ro) is not str or not rust_thiet_bi_thuan.goi(
+        "rui_ro_hop_le", rui_ro, list(thiet_bi_mod.RUI_RO_HOP_LE)
+    ):
+        rui_ro = kiem_bien.kiem_thanh_vien(rui_ro, thiet_bi_mod.RUI_RO_HOP_LE, ten_truong="rui_ro")
     so = _so(request)
     item = await thiet_bi_mod.lay_mot_thuc_the(id_thuc_the, so)
     tn = item.get("tinh_nang") if item else None
@@ -2225,7 +2230,10 @@ async def xac_nhan_thuc_the_thiet_bi(id_thuc_the: str, request: Request):
     if int(request.headers.get("content-length", "0") or "0") > 0:
         than = await _than_json(request)
     rui_ro = than.get("rui_ro")
-    if rui_ro is not None and rui_ro not in thiet_bi_mod.RUI_RO_HOP_LE:
+    if rui_ro is not None and not (
+        rust_thiet_bi_thuan.goi("rui_ro_hop_le", rui_ro, list(thiet_bi_mod.RUI_RO_HOP_LE))
+        if type(rui_ro) is str else rui_ro in thiet_bi_mod.RUI_RO_HOP_LE
+    ):
         raise LoiOpenAI(400, f"Mức rủi ro không hợp lệ: {rui_ro!r} (hợp lệ: {sorted(thiet_bi_mod.RUI_RO_HOP_LE)})", code="invalid_request")
     thiet_bi_mod.xac_nhan_thuc_the(
         id_thuc_the,
@@ -2251,7 +2259,7 @@ async def thuc_hien_hanh_dong_thiet_bi(id_thuc_the: str, request: Request):
     tham_so = than.get("tham_so") or {}
     xac_nhan = _lay_bool(than, "xac_nhan", False)
     ly_do = str(than.get("ly_do") or "")
-    if len(ly_do) > 500:
+    if rust_thiet_bi_thuan.goi("ly_do_qua_dai", ly_do):
         raise LoiOpenAI(400, "Độ dài «ly_do» vượt quá giới hạn cho phép (tối đa 500 ký tự)", code="invalid_request")
     so = _so(request)
     item = await thiet_bi_mod.lay_mot_thuc_the(id_thuc_the, so)

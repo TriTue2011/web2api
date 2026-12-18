@@ -130,12 +130,30 @@ nguyên. Không để đường Rust bỏ qua quyền khi fallback hoặc khi wo
 | 4 | Chọn model/capability từ snapshot (`_module_cho_model`, `_module_theo_model`) | Tách `app/chon_model.py` + `app/rust_chon_model.py` + `rust/chon-model-rs` (cờ `WEB2API_RUST_CHON_MODEL` mặc định off); record 752 ca từ Python thật. Đã chuẩn bị script build/shadow/pytest; chờ build `.so` + `diff`/`gate` trên máy có `cargo` (xem `rust/bao-cao/dot4/KET-QUA.md`) |
 | 5 | Front-door HTTP proxy + cầu nối worker Python | Replay toàn bộ status/header/body/stream/multipart và quyền trước; chưa đổi máy chủ chính trong đợt này |
 | 6 | Bộ chuyển tiếp OpenAI, vòng đời stream | Đợt 6a đã khoá 93 ca hành vi (`rust/bao-cao/dot6/HOP-DONG.md`); đợt 6b bước 1 tách `app/chuyen_tiep_thuan.py` + `app/rust_chuyen_tiep_thuan.py` + `rust/chuyen-tiep-thuan-rs` (9 hàm thuần nhóm A+B, cờ `WEB2API_RUST_CHUYEN_TIEP_THUAN` mặc định `off`), đã chuẩn bị script input/shadow/pytest, chờ máy có `cargo` dựng `.so` và chạy `diff`/`gate` (nhóm C, D làm bước sau; xem `rust/bao-cao/dot6/KET-QUA.md`) |
-| 7 | `/api/thiet-bi` và các route quản trị còn lại | Giữ chuẩn CHUAN-MODULE, quyền và khả năng mã mở; chuyển từng lát có test đầy đủ |
-| Cuối | Kho, xác thực và bộ quản lý module | Nhiều trạng thái, mật mã và nạp động; Python module worker vẫn giữ khi module còn Python |
+| 7 | Đúng bảy cặp phương thức và đường dẫn dưới `/api/thiet-bi` | Phần thuần của mục lọc, sự kiện, kiểm mức rủi ro và độ dài lý do. Đã ghi 345 ca Python. Chờ gate cầu PyO3. Xem `rust/bao-cao/dot7/KET-QUA.md`. |
+| Cuối | Các route quản trị còn lại, kho, xác thực và bộ quản lý module | Nhiều trạng thái, mật mã và nạp động. Python module worker vẫn giữ khi module còn Python. |
 
 Mỗi đơn vị lặp analyze → bridge → record từ Python/test/đầu vào thật → port → build →
 diff 100% → shadow → gate. Chỉ sau gate mới đánh dấu done, dừng để trưởng nhóm duyệt
 trước đơn vị tiếp theo. Chưa lift toàn ứng dụng hoặc tắt fallback Python.
+
+### Các lát lõi và cách bật thử sau gate
+
+| Đợt | Cờ | Phần thuần |
+| --- | --- | --- |
+| 1 | `WEB2API_RUST_KIEU_CHAT` | Kiểm số nguyên của yêu cầu chat. |
+| 2 | `WEB2API_RUST_LOI_OPENAI` | Làm sạch và cấu trúc hoá lỗi OpenAI. |
+| 3 | `WEB2API_RUST_CHUAN_HOA_CHAT` | Chuẩn hoá phản hồi chat thường và sự kiện SSE. |
+| 4 | `WEB2API_RUST_CHON_MODEL` | Chọn module/combo và kiểm khả năng từ snapshot. |
+| 6b | `WEB2API_RUST_CHUYEN_TIEP_THUAN` | Tiện ích chuyển tiếp, chuẩn hoá mã lỗi và thời gian thử lại. |
+| 7 | `WEB2API_RUST_THIET_BI_THUAN` | Mục lọc, mã và khung sự kiện, mức rủi ro, giới hạn lý do. Gate cầu PyO3 chưa đạt tại lần kiểm này. |
+
+Mỗi cờ mặc định `off`. Trên ảnh builder, nạp `source rust/env.sh`, kiểm gate của
+đơn vị và dựng extension phân phối bằng `rust/build-extensions.sh`. Với đợt 7,
+chạy bộ kiểm trong báo cáo ở `off`, `shadow` rồi `new`. Đặt cờ của đơn vị đã
+kiểm thành `shadow` khi khởi động tiến trình Python kiểm thử. Theo dõi mã lệch
+trước khi chuyển sang `new`. Đưa cờ về `off` để dùng Python. Sau khi thay
+extension, dùng tiến trình mới để bộ nạp đọc lại. FastAPI tiếp tục là máy chủ.
 
 ### Checkpoint đợt 3 (2026-11-29)
 

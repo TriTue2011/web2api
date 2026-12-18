@@ -83,3 +83,15 @@ chỉ trong `dev-dependencies`). Đã `rust-anything record` **752 ca** (317 ngo
 và chuẩn bị `rust/check_shadow_chon_model.py`, `rust/kiem_pytest_dot4.py`, `rust/build-extensions.sh`.
 Do hộp cát KHÔNG có `cargo`/`rustc`, bước build `.so`, `cargo test`, `rust-anything diff/gate`
 và `check_shadow_chon_model.py` cần chạy trên máy có toolchain Rust 1.91+ (xem `bao-cao/dot4/KET-QUA.md`).
+
+## Bàn giao đợt 7 — Thiết bị
+
+Phạm vi gồm bảy cặp phương thức và đường dẫn trong `bao-cao/dot7/HOP-DONG.md`.
+Extension `thiet-bi-thuan-rs` chứa năm phép thuần, bật thử bằng cờ
+`WEB2API_RUST_THIET_BI_THUAN` mặc định `off`. FastAPI sở hữu quyền, tra module,
+lưu cấu hình, hàng chờ và vòng đời SSE. Các route quản trị còn lại, kho, xác
+thực và bộ quản lý module chuyển sang đợt «Cuối».
+
+Đã ghi 345 ca Python, phần Rust thuần khớp đủ 345 ca bằng `rustc`. Ảnh builder
+cần dựng cầu PyO3 rồi chạy `diff`, `gate`, pytest theo các chế độ cờ và Bandit
+theo `bao-cao/dot7/KET-QUA.md`. Giữ cờ mặc định tắt trong khi chờ các bước này.

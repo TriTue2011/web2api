@@ -22,7 +22,6 @@ import json
 import logging
 import math
 import os
-import re
 import secrets
 import threading
 import time
@@ -31,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app import kho, nhat_ky
+from app import kho, nhat_ky, rust_thiet_bi_thuan
 from app.loi_openai import LoiOpenAI
 from app.so_module import SoModule
 
@@ -1303,8 +1302,6 @@ PHAM_VI_SU_KIEN_NGHE = "thiet_bi:su_kien_doc"
 #: Mọi phạm vi được coi là «có quyền đọc» khi lọc phát (tương thích khoá cũ).
 CAC_PHAM_VI_NGHE = frozenset({PHAM_VI_SU_KIEN_NGHE, PHAM_VI_SU_KIEN_GUI, "*"})
 
-#: Mẫu định danh cho trường `loai` của sự kiện.
-MAU_LOAI_SU_KIEN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 #: Trần kích thước `gia_tri` sau khi serialize JSON (byte).
 GIA_TRI_SU_KIEN_TOI_DA_BYTE = 4096
 #: Trần độ sâu lồng nhau của `gia_tri`.
@@ -1389,7 +1386,7 @@ def chuan_hoa_su_kien_thiet_bi(su_kien_tho: dict, nguon: str) -> dict:
     if not isinstance(e_id, str) or not e_id.strip():
         raise LoiOpenAI(400, "Thiếu hoặc sai trường «id»", code="invalid_request")
     loai = su_kien_tho.get("loai") or "trang_thai"
-    if not isinstance(loai, str) or not MAU_LOAI_SU_KIEN.fullmatch(loai):
+    if not isinstance(loai, str) or not rust_thiet_bi_thuan.goi("ma_su_kien_hop_le", loai):
         raise LoiOpenAI(
             400,
             "Trường «loai» không hợp lệ (mẫu: ^[A-Za-z0-9_.:-]{1,64}$)",

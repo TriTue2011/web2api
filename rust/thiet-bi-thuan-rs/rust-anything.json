@@ -1,0 +1,108 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../../app",
+  "unit": "thiet_bi_thuan.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "thiet-bi-thuan-rs",
+  "exports": [
+    {
+      "name": "ma_bo_loc",
+      "file": "thiet_bi_thuan.py",
+      "line": 7,
+      "params": [
+        {
+          "name": "ma",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "ma_su_kien_hop_le",
+      "file": "thiet_bi_thuan.py",
+      "line": 11,
+      "params": [
+        {
+          "name": "ma",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "dong_sse",
+      "file": "thiet_bi_thuan.py",
+      "line": 15,
+      "params": [
+        {
+          "name": "json_su_kien",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "rui_ro_hop_le",
+      "file": "thiet_bi_thuan.py",
+      "line": 19,
+      "params": [
+        {
+          "name": "rui_ro",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "tap_hop",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "ly_do_qua_dai",
+      "file": "thiet_bi_thuan.py",
+      "line": 23,
+      "params": [
+        {
+          "name": "ly_do",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

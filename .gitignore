@@ -29,3 +29,6 @@ dich-vu/van-phong-office/ho_tro_test/doi_so_cuoi.json
 
 # Báo cáo bàn giao do runner tự commit sau khi soát.
 # Báo cáo bàn giao phải được runner git add -A thu thập, kể cả shared excludes.
+!/KET-QUA.md
+!/rust/bao-cao/dot7/KET-QUA.md
+/KET-QUA-AGY.md

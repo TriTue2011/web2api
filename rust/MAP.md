@@ -78,12 +78,12 @@ lệnh từ gốc kho: `rust-anything map app --crates rust`, không dùng bản
 | `tai_url_khong_tin.py` | ready | 66 | 244 | open |
 | `tep_an_toan.py` | ready | 52 | 334 | open |
 | `than_co_tran.py` | blocked | 70 | 67 | open |
-| `thiet_bi.py` | caution | 4 | 1258 | open |
+| `thiet_bi.py` | caution | 4 | 1258 | Đợt 7 tách kiểm mã sự kiện. Các thao tác với kho, module và hàng đợi ở Python. |
 | `tieu_de_bao_mat.py` | blocked | 62 | 151 | open |
 | `tri_thuc.py` | ready | 65 | 257 | open |
 | `tu_lam_moi.py` | ready | 62 | 423 | open |
 | `tu_xa.py` | caution | 46 | 408 | open |
-| `tuyen.py` | blocked | 0 | 5027 | done phần chuẩn hoá qua `chuan_hoa_chat.py`; route/vòng đời async vẫn Python |
+| `tuyen.py` | blocked | 0 | 5027 | Đợt 3 đạt gate chuẩn hoá chat. Đợt 7 tách các phép thuần tuyến thiết bị. HTTP và vòng đời async ở Python. |
 | `url_ky.py` | ready | 76 | 241 | open |
 | `webhook.py` | blocked | 45 | 269 | open |
 | `xac_thuc.py` | blocked | 34 | 607 | open |
@@ -98,6 +98,11 @@ Cờ `WEB2API_RUST_CHUAN_HOA_CHAT` mặc định off, không cutover. Bằng ch�
 medium hiệu năng, không gọi bản này nhanh hơn Python qua HTTP.
 
 Checkpoint sau: đợt 4 chọn model/capability từ snapshot (`app/chon_model.py`, `app/rust_chon_model.py`, `rust/chon-model-rs/`) đã tách/record 752 ca và viết Rust/script kiểm; chờ máy có `cargo` chạy `build`, `diff`, `shadow` native và `gate` (`bao-cao/dot4/KET-QUA.md`).
+
+Đợt 7 có đơn vị `thiet_bi_thuan.py` và cầu `thiet-bi-thuan-rs` cho đúng bảy
+tuyến thiết bị. Cờ `WEB2API_RUST_THIET_BI_THUAN` tắt mặc định. Bản ghi Python có
+345 ca, đã khớp ở Rust thuần. Trạng thái cầu PyO3 còn chờ `diff` và `gate`.
+Xem `bao-cao/dot7/KET-QUA.md`.
 Primitive/ngoại lệ độc lập CPython, IPC và catalog sống vẫn ngoài phạm vi đợt 3–4.
 
 Câu hỏi mở cho checkpoint sau: primitive/ngoại lệ độc lập CPython; thứ tự tách sanitizer/chuẩn hoá chat; protocol IPC và snapshot catalog. Không triển khai chúng trong lần này.
