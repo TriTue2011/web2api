@@ -54,6 +54,7 @@ import hashlib
 import hmac as _hmac
 import json
 import logging
+import re
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -157,6 +158,7 @@ def _dich_loi(err: dict[str, Any]) -> LoiFacebook:
 _TOKEN_DANG_DUNG: set[str] = set()
 _LOGGER_HTTP = ("httpx", "httpcore", "httpcore.connection",
                 "httpcore.http11", "httpcore.http2", "httpcore.proxy")
+_MAU_QUERY_BI_MAT = re.compile(r"[?&](?:access_token|client_secret|fb_exchange_token|appsecret_proof)=")
 
 
 class _ChanRoToken(logging.Filter):
@@ -170,7 +172,10 @@ class _ChanRoToken(logging.Filter):
             noi_dung = record.getMessage()
         except Exception:
             return False  # không định dạng được → bỏ dòng (đóng khi lỗi)
-        return not any(t in noi_dung for t in _TOKEN_DANG_DUNG)
+        # Lõi có thể đã che một phần giá trị trước khi logger gọi filter.
+        # Dò tên tham số để chặn cả URL đã che hoặc có giá trị mã hoá URL.
+        return not (_MAU_QUERY_BI_MAT.search(noi_dung)
+                    or any(t in noi_dung for t in _TOKEN_DANG_DUNG.copy()))
 
 
 def _cai_bo_loc_log() -> None:

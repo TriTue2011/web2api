@@ -1,4 +1,5 @@
 """Ca hồi quy các phát hiện agy đợt 2, giữ Python ở shadow."""
+import os
 from types import SimpleNamespace
 import pytest
 from app import rust_kieu_chat as kc, rust_loi_openai as loi
@@ -42,7 +43,10 @@ def test_shadow_detects_nested_type_and_order(monkeypatch, caplog, value):
 @pytest.mark.parametrize('forged', [False, True])
 def test_str_subclass_cannot_override_encode(forged):
     native = loi._nap_rust()
-    assert native is not None, 'Cần dựng extension để xác minh hồi quy'
+    if native is None:
+        if 'WEB2API_YEU_CAU_RUST' in os.environ:
+            pytest.fail('Cần dựng extension để xác minh hồi quy')
+        pytest.skip('Dựng rust/loi-openai-rs để kiểm native')
     class Text(str):
         def __str__(self): return self
         def encode(self, *a):

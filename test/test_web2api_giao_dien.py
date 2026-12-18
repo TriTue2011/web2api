@@ -1408,7 +1408,11 @@ def test_loai_la_tab_module_va_muc_can_cung_lat_voi_khung(trang, tmp_path, monke
         trang.cho("document.querySelectorAll('#muc-module [data-muc]').length === 2", mo_ta="mục tu-dong mở")
         trang.di(w.url + "/Studio.dc.html")
         # Thanh trên cùng chỉ có Studio: tab riêng của module đã chuyển vào thanh Hệ thống.
-        assert nav(trang)[:1] == ["studio"] and "m-mang-gia" not in nav(trang), nav(trang)
+        # Khung dựng trước, các tab theo khả năng xuất hiện sau khi /api/tinh-nang trả về.
+        trang.cho("document.querySelector('[data-nav]')?.dataset.nav === 'studio'",
+                  mo_ta="Studio đứng đầu thanh điều hướng sau khi tải tính năng")
+        cac_muc = nav(trang)
+        assert cac_muc[:1] == ["studio"] and "m-mang-gia" not in cac_muc, cac_muc
 
 
 def test_chi_tiet_khong_chen_html(trang, tmp_path, monkeypatch):

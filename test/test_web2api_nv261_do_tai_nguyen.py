@@ -165,8 +165,8 @@ def test_lay_mau_cpu_gan_cho_module_dang_chay(tmp_path):
     thu_muc = tmp_path / "modules" / "gia-ban"
     thu_muc.mkdir(parents=True)
     (thu_muc / "module.py").write_text(
-        "import time\n\ndef quay():\n    cuoi = time.monotonic() + 2.6\n    x = 0\n"
-        "    while time.monotonic() < cuoi:\n        x += 1\n    return x\n"
+        "def quay(san_sang, dung):\n    san_sang.set()\n"
+        "    while not dung.is_set():\n        pass\n"
     )
     ten = "web2api_module_gia_ban_test"
     import importlib.util
@@ -175,19 +175,18 @@ def test_lay_mau_cpu_gan_cho_module_dang_chay(tmp_path):
     mod = importlib.util.module_from_spec(spec)
     sys.modules[ten] = mod
     spec.loader.exec_module(mod)
+    san_sang, dung = threading.Event(), threading.Event()
+    luong = threading.Thread(target=mod.quay, args=(san_sang, dung), daemon=True)
+    luong.start()
     try:
-        luong = threading.Thread(target=mod.quay, daemon=True)
-        luong.start()
-        time.sleep(0.2)
-        dem, tong = dtn.lay_mau_cpu(1.2, 0.01, {"gia-ban", "gia-ranh"})
-        luong.join(timeout=5)
-        assert tong > 0
-        assert dem.get("gia-ban", 0) > 0, dem
-        # Module «gia-ranh» không chạy gì: không được gán mẫu nào đáng kể.
-        assert dem.get("gia-ranh", 0) == 0, dem
-        # Phần lớn mẫu của luồng bận thuộc về gia-ban.
-        assert dem["gia-ban"] >= tong * 0.3, (dem, tong)
+        assert san_sang.wait(timeout=5)
+        dem, tong = dtn.lay_mau_cpu(0.1, 0.01, {"gia-ban", "gia-ranh"})
+        # Mẫu tổng gồm luồng lấy mẫu và mọi luồng nền trong tiến trình.
+        assert 0 < dem.get("gia-ban", 0) < tong, (dem, tong)
+        assert "gia-ranh" not in dem, dem
     finally:
+        dung.set()
+        luong.join(timeout=5)
         sys.modules.pop(ten, None)
 
 

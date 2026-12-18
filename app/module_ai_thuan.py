@@ -1,6 +1,6 @@
 """Phần thuần SSE dùng chung; thuật toán Python chuẩn để record và lùi.
 
-Tách từ converter của ChatGPT/Gemini/Claude/Grok/Muse; không đọc mạng hoặc trạng thái.
+Chỉ chuyển đổi dữ liệu nhận qua đối số.
 Giữ thứ tự khóa và khoảng trắng JSON vì khách nhận bytes, không chỉ đối tượng JSON.
 """
 import json

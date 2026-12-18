@@ -457,12 +457,22 @@ def test_token_khong_vao_log_khi_loi_mang(caplog):
         assert tok not in json.dumps(kq)
 
 
-def test_token_khong_vao_log_qua_get(may_chu, caplog):
+@pytest.mark.parametrize("che_truoc", [False, True])
+def test_token_khong_vao_log_qua_get(may_chu, caplog, che_truoc):
     # GET cua Graph de token o QUERY — httpx ghi URL day du o INFO. Bo loc log
     # cua module phai bo nhung dong do (do _cai_bo_loc_log cai tren httpx).
+    from app import che_log
+
     m = _module(may_chu, _cau_hinh_da_ket_noi())
-    with caplog.at_level(logging.DEBUG):
-        kq = asyncio.run(m.thuc_hien("facebook.ket_noi", "kiem_tra", {}))
+    nha_may = logging.getLogRecordFactory()
+    try:
+        logging.setLogRecordFactory(logging.LogRecord)
+        if che_truoc:
+            che_log.cai_dat()
+        with caplog.at_level(logging.DEBUG):
+            kq = asyncio.run(m.thuc_hien("facebook.ket_noi", "kiem_tra", {}))
+    finally:
+        logging.setLogRecordFactory(nha_may)
     assert kq["ok"] is True
     tat_ca_log = "\n".join(r.getMessage() for r in caplog.records)
     # httpcore ghi nhan van duoc (chung minh loi goi that su di qua);

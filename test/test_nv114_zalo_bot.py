@@ -390,6 +390,7 @@ def test_loi_thieu_kenh_id_khong_gui_di(moi_truong_loi):
 
 
 def test_loi_module_chua_cau_hinh_503(monkeypatch, tmp_path, zalo_gia):
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path))
     mod = _module(zalo_gia.url)
     mod.nap({})
     with TestClient(app) as c:
