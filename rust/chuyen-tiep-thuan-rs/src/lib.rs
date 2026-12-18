@@ -1,9 +1,14 @@
 //! Biên CPython mỏng cho `chuyen_tiep_thuan.py`.
 #![forbid(unsafe_code)]
+
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
+#[cfg(feature = "python")]
 pub mod port;
+pub mod thuan;
 
+#[cfg(feature = "python")]
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
