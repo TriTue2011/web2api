@@ -118,7 +118,7 @@ pub async fn kiem_va_phan_giai_url(
     let host_raw = url
         .host_str()
         .ok_or_else(|| "URL thiếu tên máy chủ".to_string())?;
-    let host_sach = host_raw.trim_start_matches('[').trim_end_matches(']');
+    let host_sach = host_raw.trim_start_matches('[').trim_end_matches(']').to_string();
     let port = url
         .port_or_known_default()
         .ok_or_else(|| "URL thiếu cổng hợp lệ".to_string())?;
@@ -130,7 +130,7 @@ pub async fn kiem_va_phan_giai_url(
         return Ok((url, host_sach.to_string(), port, ip));
     }
 
-    let ds_addr: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host_sach, port))
+    let ds_addr: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host_sach.as_str(), port))
         .await
         .map_err(|e| format!("Không phân giải được tên máy {host_sach}: {e}"))?
         .collect();

@@ -28,7 +28,10 @@ use crate::crypto::{BoBamChuaDuyet, BoBamSha256, BoGiaiMaChuaDuyet, BoGiaiMaKhoa
 use crate::xac_thuc::{BoDemDongThoi, KhoXacThuc};
 
 /// Phiên bản lõi đọc trực tiếp từ tệp `VERSION` ở gốc kho.
-pub const PHIEN_BAN: &str = include_str!("../../../VERSION").trim();
+/// Phiên bản đọc từ tệp `VERSION` ở gốc kho (bỏ khoảng trắng/xuống dòng).
+pub fn phien_ban() -> &'static str {
+    include_str!("../../../VERSION").trim()
+}
 
 /// Trạng thái dùng chung cho toàn bộ router Axum.
 #[derive(Clone)]

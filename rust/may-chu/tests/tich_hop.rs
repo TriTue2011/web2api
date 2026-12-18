@@ -24,7 +24,7 @@ use may_chu::kho::{
 };
 use may_chu::ssrf::{kiem_va_phan_giai_url, la_ip_hop_le};
 use may_chu::xac_thuc::{BoDemDongThoi, DanhTinh, LoaiNguoiGoi, kiem_tra_pham_vi};
-use may_chu::{AppState, PHIEN_BAN, tao_router};
+use may_chu::{AppState, phien_ban, tao_router};
 
 const KHOA_QT_GIA: &str = "khoa-quan-tri-gia-0001";
 const KHOA_KHACH_1: &str = "w2a_0000000000000000000000000000000000000000001";
@@ -240,7 +240,7 @@ async fn test_healthz_va_health_mo_khong_lo_bi_mat() {
         let (status, _, body) = doc_json(resp).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body.get("ok"), Some(&json!(true)));
-        assert_eq!(body.get("phien_ban"), Some(&json!(PHIEN_BAN)));
+        assert_eq!(body.get("phien_ban"), Some(&json!(phien_ban())));
         let text = body.to_string();
         assert!(!text.contains(KHOA_QT_GIA));
         assert!(!text.contains("admin_key"));

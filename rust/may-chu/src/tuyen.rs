@@ -27,7 +27,7 @@ use crate::ssrf::kiem_va_phan_giai_url;
 use crate::xac_thuc::{
     DanhTinh, GiuChoDongThoi, LoaiNguoiGoi, khop_pham_vi, kiem_tra_pham_vi, xac_thuc_bearer,
 };
-use crate::{AppState, PHIEN_BAN};
+use crate::{AppState, phien_ban};
 
 const HEADER_HOP_BY_HOP_VA_CAM: &[&str] = &[
     "connection",
@@ -46,7 +46,7 @@ const HEADER_HOP_BY_HOP_VA_CAM: &[&str] = &[
 pub async fn health() -> impl IntoResponse {
     Json(serde_json::json!({
         "ok": true,
-        "phien_ban": PHIEN_BAN,
+        "phien_ban": phien_ban(),
     }))
 }
 

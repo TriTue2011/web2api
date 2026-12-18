@@ -6,7 +6,7 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 use may_chu::cau_hinh::CauHinh;
-use may_chu::{AppState, PHIEN_BAN, tao_router};
+use may_chu::{AppState, phien_ban, tao_router};
 
 async fn cho_tin_hieu_dung() {
     let ctrl_c = async {
@@ -47,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = TcpListener::bind(&dia_chi).await?;
     tracing::info!(
-        phien_ban = PHIEN_BAN,
+        phien_ban = phien_ban(),
         dia_chi = %dia_chi,
         data_dir = %data_dir.display(),
         "Khởi động web2api-may-chu"
