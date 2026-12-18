@@ -1160,3 +1160,151 @@ pub fn doc_bi_mat_tu_xa(
         header_them,
     })
 }
+
+/// Đọc JSON bí mật của một module từ `bi_mat/<id>.json` (hỗ trợ W2A1 và chống hạ cấp bản rõ).
+pub fn doc_bi_mat_module_json(
+    cau_hinh: &CauHinh,
+    id: &str,
+    bo_giai_ma: &dyn BoGiaiMaKhoa,
+) -> Result<Option<Value>, String> {
+    if !id_hop_le(id) {
+        return Err("ID module bí mật không hợp lệ".to_string());
+    }
+    let rel = format!("bi_mat/{id}.json");
+    let p = duong_an_toan_trong_goc(&cau_hinh.data_dir, &rel)?;
+    let raw = match fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Không đọc được tệp bí mật module: {e}")),
+    };
+
+    let pt = giai_ma_tep_bi_mat(&p, &raw, cau_hinh, bo_giai_ma)?;
+    let val: Value = serde_json::from_slice(&pt)
+        .map_err(|_| "Tệp bí mật module hỏng định dạng JSON".to_string())?;
+    Ok(Some(val))
+}
+
+/// Kiểm tra nhanh module có cấu hình bí mật hoặc đã liên kết trong `modules.json` hay không.
+pub fn co_cau_hinh_module(data_dir: &Path, id: &str) -> bool {
+    if !id_hop_le(id) {
+        return false;
+    }
+    let rel = format!("bi_mat/{id}.json");
+    if let Ok(p) = duong_an_toan_trong_goc(data_dir, &rel)
+        && fs::symlink_metadata(&p).is_ok()
+    {
+        return true;
+    }
+    if let Some(val) = doc_json_tuy_chon(data_dir, "modules.json")
+        && let Some(arr) = val
+            .as_object()
+            .and_then(|o| o.get("modules"))
+            .and_then(|v| v.as_array())
+    {
+        return arr.iter().any(|m| {
+            m.as_object()
+                .and_then(|o| o.get("id"))
+                .and_then(|v| v.as_str())
+                == Some(id)
+        });
+    }
+    false
+}
+
+/// Đọc tệp cookie chỉ dành cho quản trị (`!symlink`, tệp thường, quyền Unix `0600`/`0400`, tối đa 1 MiB).
+///
+/// Hỗ trợ 3 định dạng: mảng JSON `["..."]`, đối tượng JSON `{"cookies": ["..."]}`,
+/// hoặc văn bản thuần mỗi dòng một chuỗi cookie (bỏ dòng trống và dòng bắt đầu bằng `#`).
+/// Thông báo lỗi tuyệt đối không bao giờ chứa nội dung cookie.
+pub fn doc_tep_cookies_quan_tri(p: &Path) -> Result<Vec<String>, String> {
+    const TOI_DA_TEP_COOKIE: u64 = 1024_u64 * 1024_u64;
+
+    let meta = fs::symlink_metadata(p)
+        .map_err(|e| format!("Không đọc được tệp cookie {}: {e}", p.display()))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "Tệp cookie {} không được là liên kết tượng trưng",
+            p.display()
+        ));
+    }
+    if !meta.is_file() {
+        return Err(format!("Tệp cookie {} không phải tệp thường", p.display()));
+    }
+    if meta.len() > TOI_DA_TEP_COOKIE {
+        return Err(format!(
+            "Tệp cookie {} vượt quá giới hạn 1 MiB",
+            p.display()
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let quyen = meta.permissions().mode() & 0o777;
+        if (quyen & 0o077) != 0 {
+            return Err(format!(
+                "Tệp cookie {} có quyền quá rộng (0o{:o}); bắt buộc chỉ chủ sở hữu đọc (0600/0400)",
+                p.display(),
+                quyen
+            ));
+        }
+    }
+
+    let raw = fs::read(p).map_err(|e| format!("Không đọc được tệp cookie {}: {e}", p.display()))?;
+    let txt = std::str::from_utf8(&raw)
+        .map_err(|_| format!("Tệp cookie {} không phải UTF-8 hợp lệ", p.display()))?;
+    let trimmed = txt.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    if trimmed.starts_with('[') {
+        let val: Value = serde_json::from_str(trimmed)
+            .map_err(|_| "Tệp cookie JSON mảng không hợp lệ".to_string())?;
+        let arr = val
+            .as_array()
+            .ok_or_else(|| "Tệp cookie phải là mảng chuỗi JSON".to_string())?;
+        let mut ds = Vec::with_capacity(arr.len());
+        for muc in arr {
+            let s = muc
+                .as_str()
+                .ok_or_else(|| "Mỗi phần tử trong tệp cookie JSON phải là chuỗi".to_string())?
+                .trim();
+            if !s.is_empty() {
+                ds.push(s.to_string());
+            }
+        }
+        return Ok(ds);
+    }
+
+    if trimmed.starts_with('{') {
+        let val: Value = serde_json::from_str(trimmed)
+            .map_err(|_| "Tệp cookie JSON đối tượng không hợp lệ".to_string())?;
+        let arr = val
+            .as_object()
+            .and_then(|o| o.get("cookies"))
+            .and_then(Value::as_array)
+            .ok_or_else(|| "Tệp cookie JSON cần trường \"cookies\" là mảng chuỗi".to_string())?;
+        let mut ds = Vec::with_capacity(arr.len());
+        for muc in arr {
+            let s = muc
+                .as_str()
+                .ok_or_else(|| "Mỗi phần tử trong \"cookies\" phải là chuỗi".to_string())?
+                .trim();
+            if !s.is_empty() {
+                ds.push(s.to_string());
+            }
+        }
+        return Ok(ds);
+    }
+
+    let mut ds = Vec::new();
+    for dong in trimmed.lines() {
+        let s = dong.trim();
+        if s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        ds.push(s.to_string());
+    }
+    Ok(ds)
+}

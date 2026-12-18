@@ -5,8 +5,10 @@
 pub mod bao_mat;
 pub mod cau_hinh;
 pub mod crypto;
+pub mod gemini_web;
 pub mod kho;
 pub mod loi;
+pub mod nha_cung_cap;
 pub mod ssrf;
 pub mod thoi_gian;
 pub mod tuyen;
@@ -25,6 +27,8 @@ use tower_http::trace::TraceLayer;
 
 use crate::cau_hinh::CauHinh;
 use crate::crypto::{BoBamChuaDuyet, BoBamSha256, BoGiaiMaChuaDuyet, BoGiaiMaKhoa};
+use crate::gemini_web::GeminiWebProvider;
+use crate::nha_cung_cap::SoNhaCungCap;
 use crate::xac_thuc::{BoDemDongThoi, KhoXacThuc};
 
 /// Phiên bản lõi đọc trực tiếp từ tệp `VERSION` ở gốc kho.
@@ -42,6 +46,7 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub bo_giai_ma: Arc<dyn BoGiaiMaKhoa>,
     pub bo_bam: Arc<dyn BoBamSha256>,
+    pub nha_cung_cap: Arc<SoNhaCungCap>,
 }
 
 impl AppState {
@@ -69,6 +74,12 @@ impl AppState {
             cau_hinh.v1_dong_thoi_toan_cuc,
             cau_hinh.khach_dong_thoi,
         );
+        let mut nha_cung_cap = SoNhaCungCap::moi();
+        if let Some(gemini_web) =
+            GeminiWebProvider::khoi_tao_neu_co(&cau_hinh, bo_giai_ma.as_ref(), http_client.clone())
+        {
+            nha_cung_cap.dang_ky(Arc::new(gemini_web));
+        }
         Ok(Self {
             cau_hinh,
             kho_xac_thuc: KhoXacThuc::moi(),
@@ -76,6 +87,7 @@ impl AppState {
             http_client,
             bo_giai_ma,
             bo_bam,
+            nha_cung_cap: Arc::new(nha_cung_cap),
         })
     }
 

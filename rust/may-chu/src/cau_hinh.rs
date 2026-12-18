@@ -21,6 +21,11 @@ pub struct CauHinh {
     pub phan_hoi_toi_da_mb: f64,
     pub phan_hoi_toi_da_giay: u64,
     pub cho_phep_loopback: bool,
+    pub gemini_cookies_file: Option<PathBuf>,
+    pub gemini_duong_truyen: String,
+    pub gemini_base_url: Option<String>,
+    pub gemini_botguard_url: Option<String>,
+    pub gemini_botguard_key: Option<String>,
 }
 
 impl fmt::Debug for CauHinh {
@@ -41,6 +46,14 @@ impl fmt::Debug for CauHinh {
             .field("phan_hoi_toi_da_mb", &self.phan_hoi_toi_da_mb)
             .field("phan_hoi_toi_da_giay", &self.phan_hoi_toi_da_giay)
             .field("cho_phep_loopback", &self.cho_phep_loopback)
+            .field("gemini_cookies_file", &self.gemini_cookies_file)
+            .field("gemini_duong_truyen", &self.gemini_duong_truyen)
+            .field("gemini_base_url", &self.gemini_base_url)
+            .field("gemini_botguard_url", &self.gemini_botguard_url)
+            .field(
+                "gemini_botguard_key",
+                &self.gemini_botguard_key.as_ref().map(|_| "***"),
+            )
             .finish()
     }
 }
@@ -119,6 +132,18 @@ impl CauHinh {
         let cho_phep_loopback =
             chuoi_khac_rong(tra("WEB2API_TEST_CHO_PHEP_LOOPBACK")).is_some_and(|s| s == "1");
 
+        let gemini_cookies_file = chuoi_khac_rong(tra("W2A_GEMINI_COOKIES_FILE")).map(PathBuf::from);
+        let gemini_duong_truyen = match chuoi_khac_rong(tra("W2A_GEMINI_DUONG_TRUYEN"))
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("moi") => "moi".to_string(),
+            _ => "cu".to_string(),
+        };
+        let gemini_base_url = chuoi_khac_rong(tra("W2A_GEMINI_BASE_URL"));
+        let gemini_botguard_url = chuoi_khac_rong(tra("W2A_GEMINI_BOTGUARD_URL"));
+        let gemini_botguard_key = chuoi_khac_rong(tra("W2A_GEMINI_BOTGUARD_KEY"));
+
         Self {
             data_dir,
             bind,
@@ -135,6 +160,11 @@ impl CauHinh {
             phan_hoi_toi_da_mb,
             phan_hoi_toi_da_giay,
             cho_phep_loopback,
+            gemini_cookies_file,
+            gemini_duong_truyen,
+            gemini_base_url,
+            gemini_botguard_url,
+            gemini_botguard_key,
         }
     }
 

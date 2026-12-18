@@ -21,6 +21,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 thiserror = "2"
 anyhow = "1"
+base64 = "0.22"
+sha1 = "0.10"
 
 loi-openai-thuan-rs = { path = "../loi-openai-rs", default-features = false }
 chon-model-rs = { path = "../chon-model-rs", default-features = false }

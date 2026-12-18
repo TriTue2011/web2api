@@ -23,6 +23,7 @@ use serde_json::{Map, Value};
 
 use crate::kho::{self, ThongTinSnapshot};
 use crate::loi::LoiApi;
+use crate::nha_cung_cap::PhanHoiChat;
 use crate::ssrf::kiem_va_phan_giai_url;
 use crate::xac_thuc::{
     DanhTinh, GiuChoDongThoi, LoaiNguoiGoi, khop_pham_vi, kiem_tra_pham_vi, xac_thuc_bearer,
@@ -213,7 +214,8 @@ pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> 
         .into_response();
     }
 
-    let snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
+    let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
+    state.nha_cung_cap.gop_vao_snapshot(&mut snap);
     let data = tao_danh_sach_models(&snap, &danh_tinh);
     (
         StatusCode::OK,
@@ -371,7 +373,8 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
         .into_response();
     }
 
-    let snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
+    let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
+    state.nha_cung_cap.gop_vao_snapshot(&mut snap);
     if let Err(e) = kiem_tra_pham_vi(&danh_tinh, &["chat"], None, Some(&snap)) {
         return e.into_response();
     }
@@ -432,15 +435,6 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
             .into_response();
         }
     };
-    if stream {
-        return LoiApi::new(
-            501,
-            "Truyền dòng SSE cho /v1/chat/completions chưa hỗ trợ trên máy chủ Rust.",
-            Some("api_error"),
-            Some("not_yet_ported"),
-        )
-        .into_response();
-    }
 
     let snap_rs = snap.thanh_snapshot_chon_model();
     let model_opt = than.get("model").and_then(|v| v.as_str()).map(str::to_string);
@@ -448,6 +442,20 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
     if let KetQuaChonModel::CanCombo { ref ten, .. } = kq {
         let ton_tai = snap.combos.contains_key(ten);
         kq = chon_theo_model(&snap_rs, model_opt.as_deref(), Some(ton_tai), &[]);
+    }
+
+    let la_ncc_dung_san = matches!(
+        &kq,
+        KetQuaChonModel::Module { id, .. } if state.nha_cung_cap.tim(id).is_some()
+    );
+    if stream && !la_ncc_dung_san {
+        return LoiApi::new(
+            501,
+            "Truyền dòng SSE cho /v1/chat/completions chưa hỗ trợ trên máy chủ Rust.",
+            Some("api_error"),
+            Some("not_yet_ported"),
+        )
+        .into_response();
     }
 
     let (id, tien_to) = match kq {
@@ -494,6 +502,44 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
         return e.into_response();
     }
 
+    if let Some((cung_cap, _)) = snap.kha_nang_module(&id) {
+        let co_refs: Vec<&str> = cung_cap.iter().map(String::as_str).collect();
+        if let Err((ma, code, thong_diep)) = kiem_kha_nang(&co_refs, &id, "trò chuyện", &["chat"])
+        {
+            return LoiApi::new(ma, thong_diep, None, Some(code)).into_response();
+        }
+    }
+
+    if let Some(ncc) = state.nha_cung_cap.tim(&id) {
+        return match ncc.chat(&than, stream).await {
+            Ok(PhanHoiChat::Json(raw)) => {
+                let than_chuan = chuan_hoa_chat_thuong(&raw);
+                let mut resp = (StatusCode::OK, than_chuan).into_response();
+                resp.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                resp
+            }
+            Ok(PhanHoiChat::Sse(khucs)) => {
+                let mut than_sse = Vec::new();
+                for k in khucs {
+                    than_sse.extend_from_slice(&k);
+                }
+                let mut resp = (StatusCode::OK, than_sse).into_response();
+                let headers = resp.headers_mut();
+                headers.insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/event-stream; charset=utf-8"),
+                );
+                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+                headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+                resp
+            }
+            Err(e) => e.into_response(),
+        };
+    }
+
     let Some(tx) = snap.tu_xa.get(&id) else {
         return LoiApi::new(
             501,
@@ -503,14 +549,6 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
         )
         .into_response();
     };
-
-    if let Some((cung_cap, _)) = snap.kha_nang_module(&id) {
-        let co_refs: Vec<&str> = cung_cap.iter().map(String::as_str).collect();
-        if let Err((ma, code, thong_diep)) = kiem_kha_nang(&co_refs, &id, "trò chuyện", &["chat"])
-        {
-            return LoiApi::new(ma, thong_diep, None, Some(code)).into_response();
-        }
-    }
 
     if !tx.bat {
         return LoiApi::new(
