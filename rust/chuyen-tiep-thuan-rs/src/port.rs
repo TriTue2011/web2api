@@ -1,6 +1,6 @@
 //! Các hàm thuần tầng chuyển tiếp, điều phối và phân loại mã phản hồi, giữ nguyên hợp đồng CPython.
 #![forbid(unsafe_code)]
-use pyo3::exceptions::{PyException, PyImportError, PyValueError};
+use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList, PySet, PyString};
 
@@ -39,32 +39,8 @@ fn sanitize_filename_rust(s: &str) -> String {
     t.trim().trim_start_matches('.').trim().to_owned()
 }
 
-fn as_str<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    Ok(if v.is_truthy()? {
-        v.str()?.into_any()
-    } else {
-        PyString::new(py, "").into_any()
-    })
-}
-
 fn che_py(py: Python<'_>, v: &Bound<'_, PyAny>) -> PyRes {
-    match py.import("app.kho") {
-        Ok(m) => Ok(m.getattr("che")?.call1((v,))?.unbind()),
-        Err(e) if e.is_instance_of::<PyImportError>(py) => {
-            let s = as_str(py, v)?;
-            if s.len()? < 12_usize {
-                return Ok(ps(py, "…"));
-            }
-            let sl = py
-                .import("builtins")?
-                .call_method1("slice", (-4_i32, py.None()))?;
-            Ok(PyString::new(py, "…")
-                .as_any()
-                .add(s.get_item(sl)?)?
-                .unbind())
-        }
-        Err(e) => Err(e),
-    }
+    Ok(py.import("app.kho")?.getattr("che")?.call1((v,))?.unbind())
 }
 
 /// Danh sách khoá từ list hoặc chuỗi (xuống dòng/dấu phẩy/khoảng trắng), bỏ trùng giữ thứ tự.
@@ -120,7 +96,11 @@ pub fn lam_sach_content_type(py: Python<'_>, ct: Bound<'_, PyAny>) -> PyRes {
 #[pyfunction]
 #[pyo3(signature = (ten, mac_dinh=def_str("tep")))]
 pub fn lam_sach_ten_tep(py: Python<'_>, ten: Bound<'_, PyAny>, mac_dinh: PyObj) -> PyRes {
-    let raw = as_str(py, &ten)?;
+    let raw = if ten.is_truthy()? {
+        ten.str()?.into_any()
+    } else {
+        PyString::new(py, "").into_any()
+    };
     let s = if raw.extract::<String>().is_ok_and(|rs| !rs.contains('%')) {
         raw
     } else {
@@ -305,7 +285,7 @@ mod tests {
                 doc_retry_after_so
             );
             let code = cr##"
-import sys, types
+import sys
 SubL, SubS, Mask, EqFail, Ct, OneShot = type("SubL", (list,), {"__iter__": lambda s: iter(["a"])}), type("SubS", (str,), {}), type("Mask", (str,), {"__str__": lambda s: s, "__getitem__": lambda s, k: "MASK"}), type("EqFail", (str,), {"__str__": lambda s: s, "strip": lambda s: s, "__eq__": lambda s, o: (_ for _ in ()).throw(RuntimeError("no_eq"))}), type("Ct", (str,), {"__str__": lambda s: s, "strip": lambda s: 123 if s == "i" else str(s).replace("|", "\n")}), type("OneShot", (str,), {"strip": lambda s: (_ for _ in ()).throw(RuntimeError("no_strip"))})
 def must(exc, fn):
     try: fn()
@@ -322,17 +302,12 @@ for args, w in [(("key=khoa-gia-000090ab, short=abc", ["khoa-gia-000090ab", "abc
 for v, w in [("", "(không khoá)"), (None, "(không khoá)"), ("ngan", "…"), ("123456789012", "…9012"), (sur, "…\ud800abc"), (Mask("abcdefghijkl"), "…MASK")]: assert nhan_khoa(v) == w
 for exc, fn in [(RuntimeError, lambda: ds_khoa([EqFail("x"), EqFail("x")])), (TypeError, lambda: lam_sach_content_type(Ct("i"))), (TypeError, lambda: phan_loai("200")), (TypeError, lambda: phan_loai_loi_mac_dinh("500")), (AttributeError, lambda: che_khoa(None, ["x"])), (AttributeError, lambda: doc_retry_after_so(123))]: must(exc, fn)
 for v, w in [(None, 60.0), ("", 60.0), ("  ", None), ("0", 1.0), ("15", 15.0), ("9999", 600.0), ("nan", 60.0), ("inf", 600.0), ("-inf", 1.0), ("Wed, 21 Oct 2015 07:28:00 GMT", None)]: assert doc_retry_after_so(v) == w
-assert doc_retry_after_so(OneShot("15"), da_strip=True) == 15.0; _f, _ck = (lambda v: f"T:{str(v)[-2:]}" if v else "R"), (lambda e: nhan_khoa("khoa-gia-000090ab") == e and che_khoa("x khoa-gia-000090ab", ["khoa-gia-000090ab"]) == "x " + e)
-try:
-    import app.kho as _kho; _g = _kho.che
-    try: _kho.che = _f; assert _ck("T:ab")
-    finally: _kho.che = _g
-except ImportError:
-    sys.modules["app.kho"] = types.SimpleNamespace(che=_f)
-    try: assert _ck("T:ab")
-    finally: sys.modules.pop("app.kho", None)
+assert doc_retry_after_so(OneShot("15"), da_strip=True) == 15.0
+import app.kho as _kho; _g, _mk = _kho.che, None
+try: _kho.che = lambda v: f"T:{str(v)[-2:]}" if v else "R"; assert nhan_khoa("khoa-gia-000090ab") == "T:ab" and che_khoa("x khoa-gia-000090ab", ["khoa-gia-000090ab"]) == "x T:ab"
+finally: _kho.che = _g
 _mk = sys.modules.pop("app.kho", None); sys.modules["app.kho"] = None
-try: assert _ck("…90ab")
+try: must(ImportError, lambda: nhan_khoa("khoa-gia-000090ab")); must(ImportError, lambda: che_khoa("x khoa-gia-000090ab", ["khoa-gia-000090ab"]))
 finally: sys.modules.pop("app.kho", None); _mk is not None and sys.modules.__setitem__("app.kho", _mk)
 "##;
             py.run(code, Some(&l), Some(&l))
