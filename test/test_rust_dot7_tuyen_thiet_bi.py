@@ -2,12 +2,16 @@
 
 import asyncio
 import json
+import logging
+import os
+from types import SimpleNamespace
 
 import pytest
 from starlette.requests import Request
 
-from app import thiet_bi
+from app import rust_thiet_bi_thuan, thiet_bi, thiet_bi_thuan
 from gia import ghi_thu_muc
+from test_rust_thiet_bi_thuan import CO, boc_native
 from test_web2api_thiet_bi import QT, mau_module_thiet_bi, moi_truong
 
 
@@ -185,3 +189,94 @@ def test_dot7_quyen_su_kien_va_khung_sse(hai_module, monkeypatch):
     assert r.headers["content-type"].startswith("text/event-stream")
     assert r.content == f"data: {json.dumps(su_kien, ensure_ascii=False)}\n\n".encode()
     assert da_huy == [hang]
+
+
+def _goi_cac_tuyen_thiet_bi(client, monkeypatch):
+    hd_nghe = _khoa_khach(client, "thiet_bi:su_kien_doc")
+    hd_gui = _khoa_khach(client, "thiet_bi:su_kien")
+    assert client.get(GOC, headers=QT).status_code == 200
+
+    hang = asyncio.Queue()
+    da_huy = []
+
+    async def phat(su_kien):
+        hang.put_nowait(su_kien)
+
+    async def dang_ky(**_):
+        return hang
+
+    async def huy(hang_doi):
+        da_huy.append(hang_doi)
+
+    async def da_ngat(_):
+        return hang.empty()
+
+    monkeypatch.setattr(thiet_bi.BO_PHAT, "phat", phat)
+    monkeypatch.setattr(thiet_bi.BO_PHAT, "dang_ky", dang_ky)
+    monkeypatch.setattr(thiet_bi.BO_PHAT, "huy", huy)
+    monkeypatch.setattr(Request, "is_disconnected", da_ngat)
+
+    assert client.post(
+        SU_KIEN,
+        headers=hd_gui,
+        json={"id": "tbgia.den", "loai": "mo_rong.v1:moi", "gia_tri": "ok"},
+    ).status_code == 200
+    r_sse = client.get(SU_KIEN, headers=hd_nghe)
+    assert r_sse.status_code == 200
+    assert r_sse.content.startswith(b"data: ")
+    assert da_huy == [hang]
+
+    assert client.post(f"{THUC_THE}/xac-nhan", headers=QT, json={"rui_ro": "ghi"}).status_code == 200
+    assert client.put(f"{THUC_THE}/rui-ro", headers=QT, json={"rui_ro": "ghi"}).status_code == 200
+    assert client.post(
+        f"{THUC_THE}/hanh-dong",
+        headers=QT,
+        json={"hanh_dong": "bat", "ly_do": "đ🟢" * 10},
+    ).status_code == 200
+
+
+def _kiem_tra_native_qua_tuyen(client, monkeypatch, caplog, che_do, module):
+    monkeypatch.setenv(CO, che_do)
+    ban_py = {ten: getattr(thiet_bi_thuan, ten) for ten in rust_thiet_bi_thuan._HAM}
+    spy, da_goi, loi, lech = boc_native(module, so_voi_python=ban_py)
+    monkeypatch.setattr(rust_thiet_bi_thuan, "_nap_rust", lambda: spy)
+    if che_do == "new":
+        for ten in rust_thiet_bi_thuan._HAM:
+            monkeypatch.setattr(
+                thiet_bi_thuan,
+                ten,
+                lambda *_a, t=ten: pytest.fail(f"new rơi về Python: {t}"),
+            )
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="web2api.rust_thiet_bi_thuan"):
+        _goi_cac_tuyen_thiet_bi(client, monkeypatch)
+
+    assert set(da_goi) == set(rust_thiet_bi_thuan._HAM)
+    assert da_goi.count("rui_ro_hop_le") >= 2
+    assert not loi
+    assert not lech
+    assert [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "web2api.rust_thiet_bi_thuan"
+    ] == []
+
+
+@pytest.mark.parametrize("che_do", ("shadow", "new"))
+def test_dot7_tuyen_dinh_tuyen_qua_goi_o_shadow_va_new(hai_module, monkeypatch, caplog, che_do):
+    client, _ = hai_module
+    module = SimpleNamespace(**{ten: getattr(thiet_bi_thuan, ten) for ten in rust_thiet_bi_thuan._HAM})
+    _kiem_tra_native_qua_tuyen(client, monkeypatch, caplog, che_do, module)
+
+
+@pytest.mark.parametrize("che_do", ("shadow", "new"))
+def test_dot7_tuyen_goi_du_nam_ham_native_that(hai_module, monkeypatch, caplog, che_do):
+    client, _ = hai_module
+    che_do_env = os.environ.get(CO, "").strip().lower()
+    native = rust_thiet_bi_thuan._nap_rust()
+    if che_do_env in {"new", "shadow"}:
+        assert native is not None, "Chế độ new/shadow yêu cầu đã dựng _native"
+    elif native is None:
+        pytest.skip("Chưa dựng extension _native")
+    _kiem_tra_native_qua_tuyen(client, monkeypatch, caplog, che_do, native)
