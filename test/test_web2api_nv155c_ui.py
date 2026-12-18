@@ -123,44 +123,14 @@ def _the(ho_so: str) -> str:
     return f"[...document.querySelectorAll('.ws')].find(o => o.dataset.hoSo === '{ho_so}')"
 
 
-def _mo_trang_lna(trang, url: str, tmp_path, cho: str | None = None):
-    """Mở trang qua file:// + meta-refresh (vượt chặn Local Network Access của
-    Chromium ≥138: about:blank là «public» nên bị chặn khi điều hướng thẳng
-    tới 127.0.0.1). Cookie/phiên vẫn dùng chung ngữ cảnh trình duyệt."""
-    boot = Path(tmp_path) / f"boot-{abs(hash(url)) % 100000}.html"
-    boot.write_text(f'<meta http-equiv="refresh" content="0;url={url}">', encoding="utf-8")
-    trang.cdp.goi("Page.navigate", {"url": f"file://{boot}"}, trang.s)
-    trang.cho(cho or "(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'",
-              han=20, mo_ta="trang đích dựng xong (qua LNA bypass)")
-
-
-def _dang_nhap_quan_tri_lna(trang, base_url: str, tmp_path,
-                            ten: str = "admin_kiem_thu_nv155c",
-                            mat_khau: str = "MatKhauAdminBaoMat123456"):
-    import asyncio
-    from app import nguoi_dung
-    try:
-        asyncio.run(nguoi_dung.tao_nguoi_dung(vai="admin", ten_dang_nhap=ten, mat_khau=mat_khau))
-    except Exception:
-        pass
-    _mo_trang_lna(trang, f"{base_url}/Dang-nhap.dc.html", tmp_path)
-    trang.go("#o-ten", ten)
-    trang.go("#o-mat-khau", mat_khau)
-    trang.bam("document.getElementById('nut-dang-nhap')", mo_ta="Bấm nút đăng nhập")
-    trang.cho("!/(Dang-nhap|index)/.test(location.pathname) && "
-              "(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'",
-              han=20, mo_ta="Đăng nhập xong và trang đích dựng xong")
-
-
 @pytest.mark.skipif(not CO_CHROME, reason="cần Chrome")
-def test_nut_nhan_lam_tai_khoan_chrome(trang, moi_truong_ui, tmp_path):
+def test_nut_nhan_lam_tai_khoan_chrome(trang, moi_truong_ui):
     w, dv = moi_truong_ui
     dv.ws[HO_SO_UI] = {"ten": TEN_XSS_UI, "loai": "firefox", "mo": False}
     dv.ws[HO_SO_UI_MO] = {"ten": "Đang mở", "loai": "firefox", "mo": True}
     dv.tin_hieu_tra = {"da_dang_nhap"}
-    _dang_nhap_quan_tri_lna(trang, w.url, tmp_path)
-    _mo_trang_lna(trang, f"{w.url}/m/vnc-xa/index.html", tmp_path,
-                cho="document.readyState === 'complete' && !!document.getElementById('ds-ws')")
+    dang_nhap_quan_tri(trang, w.url, ten="admin_kiem_thu_nv155c")
+    trang.di(f"{w.url}/m/vnc-xa/index.html", dc=False, mo_muc=False, khi="!!document.getElementById('ds-ws')")
     trang.cho(f"!!{_the(HO_SO_UI)}", han=10, mo_ta="thẻ workspace đã đóng")
     # Nút chỉ hiện trên thẻ ĐÃ ĐÓNG, không hiện trên thẻ đang mở
     assert trang.js(f"!!{_the(HO_SO_UI)}.querySelector('button.nhan')")

@@ -24,10 +24,8 @@ from test_web2api_nv155c_nhan_workspace import MANIFEST_HSG, ModuleHSG
 from test_web2api_nv155c_ui import (
     KHOA_DV_UI,
     DichVuWorkspaceNV155c,
-    _dang_nhap_quan_tri_lna,
-    _mo_trang_lna,
 )
-from ui_chung import CO_CHROME, trang, trinh_duyet  # noqa: F401
+from ui_chung import CO_CHROME, dang_nhap_quan_tri, trang, trinh_duyet  # noqa: F401
 from ui_mau import module_ai
 
 GOC_UI = Path(__file__).resolve().parents[1]
@@ -73,7 +71,7 @@ def _hang(id_: str) -> str:
 
 
 @pytest.mark.skipif(not CO_CHROME, reason="cần Chrome")
-def test_muc_danh_tinh_chrome(trang, moi_truong_ui179, tmp_path):
+def test_muc_danh_tinh_chrome(trang, moi_truong_ui179):
     """NV219 cập nhật (NV248, bài học NV98): mục «Danh tính» đã bỏ khỏi phần
     AI có chủ ý — trang AI không còn tab #danh-tinh, không còn khối
     [data-muc-danh-tinh], nav không còn liên kết tới nó. Kho danh_tinh lõi
@@ -81,13 +79,9 @@ def test_muc_danh_tinh_chrome(trang, moi_truong_ui179, tmp_path):
     w, dv, ids = moi_truong_ui179
     dv.tin_hieu_tra = {"da_dang_nhap"}
     dv.ws[HO_SO_UI] = {"ten": "Hồ sơ danh tính", "loai": "firefox", "mo": False}
-    _dang_nhap_quan_tri_lna(trang, w.url, tmp_path)
-    _mo_trang_lna(trang, f"{w.url}/He-thong-AI.dc.html", tmp_path,
-                  cho="!!document.getElementById('bang-ai') && "
-                      "!document.getElementById('bang-ai').dataset.muc.includes('{{')")
-    # NOTE (NV256): dc-lite dựng lại <section id="bang-ai"> khi dữ liệu tab về
-    # (data-muc "{{tab}}" → giá trị thật) — chờ tới khi dựng xong mới assert,
-    # nếu không sẽ flaky vì khoảng trống giữa lần gỡ và lần dựng lại.
+    dang_nhap_quan_tri(trang, w.url, ten="admin_kiem_thu_nv155c")
+    trang.di(f"{w.url}/He-thong-AI.dc.html", mo_muc=False,
+             khi="!!document.getElementById('bang-ai')")
 
     # Không còn khối danh tính nào trên trang AI
     assert trang.js("document.querySelectorAll('[data-muc-danh-tinh]').length") == 0

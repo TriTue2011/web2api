@@ -53,9 +53,8 @@ def _cho_san_sang(trang, *, rong=False):
         if rong
         else "document.querySelector('[data-mo-nhom=\"mod-nv36\"]')"
     )
-    trang.cho(
-        "(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'"
-        " && document.getElementById('tom-tat-phien')"
+    trang.cho_san_sang(
+        khi="document.getElementById('tom-tat-phien')"
         f" && ({da_tai})",
         mo_ta="danh sách phiên tải xong",
     )

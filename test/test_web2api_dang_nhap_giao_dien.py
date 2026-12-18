@@ -445,10 +445,7 @@ def test_chrome_luong_thiet_lap_admin_va_dang_nhap(trang: Trang, tmp_path, monke
         base_url = srv.url
 
         # 1. Truy cập index.html khi chưa có admin -> tự động chuyển hướng Thiet-lap.dc.html
-        # index.html không có <x-dc> nên không dùng trang.di (nó chờ dc-lite dựng xong); điều hướng thẳng rồi chờ trang đích.
-        trang.cdp.goi("Page.navigate", {"url": f"{base_url}/index.html"}, trang.s)
-        trang.cho("location.pathname.endsWith('Thiet-lap.dc.html')", mo_ta="Chuyển hướng sang Thiet-lap.dc.html")
-        trang.cho("(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'", mo_ta="Trang Thiết lập dựng xong")
+        trang.di(f"{base_url}/index.html", mo_muc=False, khi="location.pathname.endsWith('Thiet-lap.dc.html')")
 
         # 2. Bấm nút «Tạo ngẫu nhiên (20 ký tự)»
         trang.bam("document.getElementById('nut-sinh-ngau-nhien')", mo_ta="Bấm tạo mật khẩu ngẫu nhiên")
@@ -477,7 +474,7 @@ def test_chrome_luong_thiet_lap_admin_va_dang_nhap(trang: Trang, tmp_path, monke
         # 5. Đăng nhập đúng mật khẩu vừa tạo
         trang.go("#o-mat-khau", mk_tao)
         trang.bam("document.getElementById('nut-dang-nhap')", mo_ta="Đăng nhập với mật khẩu đúng")
-        trang.cho("!/(Dang-nhap|index)/.test(location.pathname) && (document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'", mo_ta="Đăng nhập xong, trang đích dựng xong")
+        trang.cho_san_sang(khi="!/(Dang-nhap|index)/.test(location.pathname)", mo_ta="Đăng nhập xong, trang đích dựng xong")
 
         # 6. Mở trang Bảo mật & người dùng
         trang.di(f"{base_url}/He-thong-Bao-mat.dc.html")
@@ -512,7 +509,7 @@ def test_chrome_tao_nguoi_dung_ngau_nhien_hien_mot_lan(trang: Trang, tmp_path, m
         trang.go("#o-ten", ten_ad)
         trang.go("#o-mat-khau", mk_ad)
         trang.bam("document.getElementById('nut-dang-nhap')")
-        trang.cho("!/(Dang-nhap|index)/.test(location.pathname) && (document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'", mo_ta="Đăng nhập xong, trang đích dựng xong")
+        trang.cho_san_sang(khi="!/(Dang-nhap|index)/.test(location.pathname)", mo_ta="Đăng nhập xong, trang đích dựng xong")
 
         # Vào trang Bảo mật
         trang.di(f"{base_url}/He-thong-Bao-mat.dc.html?tab=nguoi-dung")
@@ -542,7 +539,7 @@ def test_chrome_tao_nguoi_dung_ngau_nhien_hien_mot_lan(trang: Trang, tmp_path, m
         trang.go("#o-ten", ten_sinh)
         trang.go("#o-mat-khau", mk_sinh)
         trang.bam("document.getElementById('nut-dang-nhap')", mo_ta="Đăng nhập bằng user vừa sinh")
-        trang.cho("!/(Dang-nhap|index)/.test(location.pathname) && (document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'", mo_ta="Đăng nhập xong, trang đích dựng xong")
+        trang.cho_san_sang(khi="!/(Dang-nhap|index)/.test(location.pathname)", mo_ta="Đăng nhập xong, trang đích dựng xong")
         # Kiểm tra vào trang Bảo mật của user: hiển thị tên và vai user
         trang.di(f"{base_url}/He-thong-Bao-mat.dc.html")
         trang.cho("document.getElementById('nhan-ten-nguoi-dung')", mo_ta="Tải trang Bảo mật của user")
@@ -788,8 +785,8 @@ def test_chrome_c3_user_tao_khoa_voi_pham_vi_va_nav_bao_mat(trang: Trang, tmp_pa
         trang.go("#o-ten", ten_u)
         trang.go("#o-mat-khau", mk_u)
         trang.bam("document.getElementById('nut-dang-nhap')")
-        trang.cho(
-            "location.pathname.endsWith('He-thong-Bao-mat.dc.html') && (document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'",
+        trang.cho_san_sang(
+            khi="location.pathname.endsWith('He-thong-Bao-mat.dc.html')",
             han=12,
             mo_ta="Chuyển tới trang tự phục vụ và trang dựng xong",
         )
@@ -846,8 +843,8 @@ def test_chrome_c2_doi_mat_khau_sai_hien_loi_giu_nguyen_o(trang: Trang, tmp_path
         trang.go("#o-ten", ten_u)
         trang.go("#o-mat-khau", mk_u)
         trang.bam("document.getElementById('nut-dang-nhap')")
-        trang.cho("location.pathname.endsWith('He-thong-Bao-mat.dc.html')", han=12)
-        trang.cho("(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'", mo_ta="Trang Bảo mật dựng xong")
+        trang.cho_san_sang(khi="location.pathname.endsWith('He-thong-Bao-mat.dc.html')", han=12,
+                           mo_ta="Trang Bảo mật dựng xong")
         trang.mo_het_muc()  # mục «Đổi mật khẩu» thu gọn mặc định
         trang.cho("document.getElementById('o-mk-cu')", mo_ta="Hiện ô nhập mật khẩu cũ")
 
@@ -890,7 +887,7 @@ def test_chrome_t2_khong_tran_ngang_390px_5_trang(trang: Trang, tmp_path, monkey
         trang.go("#o-ten", ten_ad)
         trang.go("#o-mat-khau", mk_ad)
         trang.bam("document.getElementById('nut-dang-nhap')")
-        trang.cho("!/(Dang-nhap|index)/.test(location.pathname) && (document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'")
+        trang.cho_san_sang(khi="!/(Dang-nhap|index)/.test(location.pathname)")
 
         cac_trang = [
             "/He-thong-Bao-mat.dc.html",
@@ -901,7 +898,6 @@ def test_chrome_t2_khong_tran_ngang_390px_5_trang(trang: Trang, tmp_path, monkey
 
         for p in cac_trang:
             trang.di(f"{base_url}{p}")
-            trang.cho("(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'", mo_ta=f"Trang {p} dựng xong")
             # Trang chưa đủ điều kiện (vd AI khi chưa cài module AI) tự chuyển về trang Module SAU khi báo «san-sang»; đo bằng
             # các lệnh riêng thì có thể rơi vào đúng lúc đang chuyển trang (đỏ chớp tắt, cả trên main sạch). Chờ tới khi MỘT lệnh JS
             # trên cùng một tài liệu thấy nút đăng xuất và trả luôn số đo; không còn lệnh thứ hai để chen vào giữa.
@@ -1072,8 +1068,8 @@ def test_chrome_c1_khong_vong_lap_khi_tinh_nang_500(trang: Trang, tmp_path, monk
         trang.go("#o-ten", ten_ad)
         trang.go("#o-mat-khau", mk_ad)
         trang.bam("document.getElementById('nut-dang-nhap')")
-        trang.cho(
-            "!/(Dang-nhap|index)/.test(location.pathname) && (document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'",
+        trang.cho_san_sang(
+            khi="!/(Dang-nhap|index)/.test(location.pathname)",
             mo_ta="Đăng nhập xong và vào trang chính",
         )
 
@@ -1091,12 +1087,12 @@ def test_chrome_c1_khong_vong_lap_khi_tinh_nang_500(trang: Trang, tmp_path, monk
             """
         }, trang.s)
 
-        # Mở trang «/» (index.html không phải trang dc-lite nên dùng Page.navigate, không dùng trang.di)
+        # Mở thẳng để bộ đếm chỉ ghi nhận lần điều hướng tới index.html.
         trang.cdp.goi("Page.navigate", {"url": f"{base_url}/"}, trang.s)
 
         # (b) Chờ trang ở lại index.html và hiện phần tử #tt[role=alert] chứa nút «Thử lại»
-        trang.cho(
-            "document.querySelector('#tt[role=\"alert\"] button') !== null",
+        trang.cho_san_sang(
+            dc=False, khi="document.querySelector('#tt[role=\"alert\"] button') !== null",
             han=5,
             mo_ta="Hiện alert có nút Thử lại trên index.html",
         )

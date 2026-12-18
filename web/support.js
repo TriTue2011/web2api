@@ -310,7 +310,12 @@
       daGan = true;
       if (!veLai()) { goc.setAttribute('data-dc', 'loi'); return; }
       goc.setAttribute('data-dc', 'san-sang');
-      if (typeof comp.didMount === 'function') comp.didMount();
+      // Lỗi nạp dữ liệu trong didMount KHÔNG làm hỏng cả trang (trang đã dựng; giữ như trước: chỉ ghi console).
+      if (typeof comp.didMount === 'function') {
+        try { await comp.didMount(); } catch (e) { console.error('didMount:', e); }
+      }
+      // Lần dựng đầu có thể chỉ là khung chờ. didMount trả về sau khi nạp dữ liệu ban đầu.
+      goc.setAttribute('data-dc-mount', 'xong');
     } catch (e) {
       if (goc) { goc.setAttribute('data-dc', 'loi'); goc.style.display = 'contents'; }
       baoLoi(e, 'không khởi động được trang');

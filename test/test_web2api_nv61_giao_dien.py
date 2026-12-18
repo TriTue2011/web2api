@@ -96,8 +96,8 @@ def test_ui_nv61_xac_nhan_dong_y_cai_thanh_cong(moi_truong_nv61, trang):
     trang.js("document.getElementById('nut-dong-y-cai').click()")
 
     # Cài xong: module khai chat -> tự điều hướng sang Studio (hành vi có sẵn của «Cài»)
-    trang.cho(
-        "document.querySelector('x-dc')?.dataset.dc === 'san-sang' && location.pathname.endsWith('/Studio.dc.html') && !!document.getElementById('studio-chua-khoa')",
+    trang.cho_san_sang(
+        khi="location.pathname.endsWith('/Studio.dc.html') && !!document.getElementById('studio-chua-khoa')",
         han=20,
         mo_ta="tự sang Studio sau khi cài thành công",
     )

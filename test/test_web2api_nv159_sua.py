@@ -523,16 +523,15 @@ def test_c5_tran_tong_moc_mot_lan_goi():
     """1000 sự kiện × 32 mốc tiềm năng = 32000 > trần tổng → bị cắt ở trần
     và đánh dấu da_cat (bản cũ không có khái niệm này)."""
     lich = _tai_lich()
-    nay = datetime.now(TZ_HN)
-    bd = nay.replace(hour=9, minute=0, second=0, microsecond=0)
+    bd = datetime(2026, 2, 2, 9, tzinfo=TZ_HN)
     mot = ("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\n"
            f"DTSTART:{bd.strftime('%Y%m%dT%H%M%S')}\n"
            "RRULE:FREQ=DAILY\nSUMMARY:X\nEND:VEVENT\nEND:VCALENDAR")
     sk = _mot_sk(lich, mot)
     ds = [dict(sk, uid=f"u{i}") for i in range(1000)]
-    den = nay + timedelta(days=31)
+    den = bd + timedelta(days=31)  # biên đóng: gồm cả mốc thứ 32, đúng 09:00
     bang, thong_ke = lich.gom_moc(ds, den)
-    assert thong_ke["tong_moc"] <= lich.TRAN_TONG_MOC
+    assert thong_ke["tong_moc"] == lich.TRAN_TONG_MOC
     assert thong_ke["da_cat"] is True
     assert len(bang[0]) == 32  # sự kiện đầu được mở rộng đầy đủ
 

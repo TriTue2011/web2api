@@ -376,7 +376,6 @@ def test_giao_dien_canh_bao_can_dang_nhap(du_lieu, trang):
     with MayChuThat(app, lifespan="on") as w:
         dang_nhap_quan_tri(trang, w.url)
         trang.di(f"{w.url}/He-thong.dc.html")
-        trang.cho("document.querySelector('x-dc')?.dataset.dc === 'san-sang'", mo_ta="trang dựng xong")
         assert trang.js("document.getElementById('can-dang-nhap-canh-bao') === null"), "chưa có phiên nào: không được hiện cảnh báo"
         qua_khu = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
         phien.luu("mod-ui", "tk-ui", {"token": "x"}, het_han=qua_khu)

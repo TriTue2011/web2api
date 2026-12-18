@@ -19,9 +19,8 @@ from ui_chung import CO_CHROME, dang_nhap_quan_tri, trang, trinh_duyet  # noqa: 
 
 
 def _cho_trang_module(trang):
-    trang.cho(
-        "(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'"
-        " && (document.querySelector('iframe.khung-module') || document.querySelector('.khong-thay'))",
+    trang.cho_san_sang(
+        khi="(document.querySelector('iframe.khung-module') || document.querySelector('.khong-thay'))",
         mo_ta="trang chứa module dựng xong",
     )
 
@@ -67,7 +66,7 @@ def test_tab_trinh_duyet_nam_trong_he_thong(trang, moi_truong):
 
     # Trang module mở thẳng (không qua khung) vẫn còn «← Hệ thống»
     trang.cdp.goi("Page.navigate", {"url": f"{w.url}/m/vnc-xa/index.html"}, trang.s)
-    trang.cho("document.readyState === 'complete' && !!document.getElementById('ds-ws')", mo_ta="trang module mở thẳng")
+    trang.cho_san_sang(dc=False, khi="!!document.getElementById('ds-ws')", mo_ta="trang module mở thẳng")
     assert trang.js("getComputedStyle(document.querySelector('.quay-lai')).display") != "none"
 
 

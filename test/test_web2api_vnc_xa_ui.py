@@ -120,7 +120,7 @@ def moi_truong(tmp_path, monkeypatch):
 
 def _mo_trang(trang, url: str) -> None:
     trang.cdp.goi("Page.navigate", {"url": url}, trang.s)
-    trang.cho("document.readyState === 'complete' && !!document.getElementById('ds-ws')", mo_ta="trang workspace")
+    trang.cho_san_sang(dc=False, khi="!!document.getElementById('ds-ws')", mo_ta="trang workspace")
 
 
 def _hang(ten: str) -> str:

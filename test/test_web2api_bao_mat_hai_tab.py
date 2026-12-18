@@ -56,11 +56,6 @@ def _dang_nhap_nd(trang, base, ten, mk=MK_ND):
     trang.bam("document.getElementById('nut-dang-nhap')", mo_ta="nút đăng nhập")
 
 
-def _cho_dc(trang):
-    trang.cho("(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'",
-              mo_ta="trang dựng xong")
-
-
 def _muc(trang):
     return trang.js("[...document.querySelectorAll('[data-mo-muc]')].map(b => b.dataset.moMuc)")
 

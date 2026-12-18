@@ -173,13 +173,15 @@ def _gan_fx(w, fx: dict, thu_tu=None):
 
 def _vao(trang, w, rong=1280, cao=900, cho_ds=True):
     trang.khung(rong, cao)
-    trang.di(f"{w.url}/He-thong-AI.dc.html#tai-khoan")
-    trang.cho("!!document.querySelector('#o-chon')", han=20, mo_ta="ô chọn tài khoản dựng")
+    trang.di(f"{w.url}/He-thong-AI.dc.html#tai-khoan", khi="!!document.querySelector('#o-chon')")
     if cho_ds:
-        trang.cho("document.querySelector('#k282-nha [data-nha=\"\"] .n').textContent !== '0'", han=20, mo_ta="danh sách đã nạp")
-        trang.cho("!!document.querySelector('#k268-ct[data-k268-ct]') && document.querySelector('#k268-ct').getAttribute('data-k268-ct') !== ''", han=20,
+        trang.cho("Number(document.querySelector('#k282-nha [data-nha=\"\"] .n')?.textContent) > 0",
+                  han=20, mo_ta="danh sách đã nạp")
+        trang.cho("document.querySelector('#k268-ct')?.dataset.k268Ct", han=20,
                   mo_ta="tài khoản đầu được chọn sẵn")
-    time.sleep(0.4)
+        trang.cho("document.getElementById('k282-lim') && "
+                  "!document.getElementById('k282-lim-ghi')?.textContent.startsWith('Đang nạp')",
+                  han=20, mo_ta="đã nạp số liệu hạn mức của nhóm")
 
 
 MK_ADMIN = "MatKhauAdminBaoMat123456"  # khớp dang_nhap_quan_tri trong ui_chung

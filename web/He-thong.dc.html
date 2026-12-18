@@ -706,9 +706,9 @@ class Component extends DCLogic {
     }
   }
 
-  didMount() {
+  async didMount() {
     K.napToi().then((nd) => { if (nd) this.setState({ nguoiDung: nd }); });
-    this.taiLai().then(() => this.lamMoiTelemetry());
+    const taiBanDau = this.taiLai();
     this.taiPreset();
     window.addEventListener('hashchange', () => {
       const m = location.hash.match(/^#module-(.+)$/);
@@ -721,6 +721,8 @@ class Component extends DCLogic {
     this.timerTelemetry = setInterval(() => {
       if (!document.hidden) this.lamMoiTelemetry();
     }, 15000);
+    await taiBanDau;
+    this.lamMoiTelemetry();
   }
 
   // ---------- dữ liệu ----------

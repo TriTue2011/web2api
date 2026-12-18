@@ -1041,8 +1041,7 @@ def test_grep_tu_khoa_trong_app_va_web():
 def _di_qua_trang_ve(trang, url: str) -> None:
     """Mở liên kết vé như người dùng: có nút thì bấm (thiết kế mới), không thì trang tự chuyển (thiết kế cũ)."""
     trang.cdp.goi("Page.navigate", {"url": url}, trang.s)
-    trang.cho("document.readyState === 'complete' || location.pathname.endsWith('/vnc.html')",
-              mo_ta="tải trang vé")
+    trang.cho_san_sang(dc=False, mo_ta="tải trang vé")
     if trang.js("!!document.querySelector('form button')"):
         trang.bam("document.querySelector('form button')", "nút Mở trình duyệt")
     trang.cho("location.pathname.endsWith('/vnc.html')", han=10, mo_ta="tới giao diện noVNC")
@@ -1056,7 +1055,7 @@ def test_giao_dien_novnc_dang_nhap_chrome(trang, du_lieu, backend_gia):
         res_mo = httpx.post(f"{w.url}/api/trinh-duyet/gia-browser/mo", json={"loai": "chromium"}, headers=QT)
         assert res_mo.status_code == 200
         trang.cdp.goi("Page.navigate", {"url": w.url + res_mo.json()["url"]}, trang.s)
-        trang.cho("!!document.querySelector('form button')", mo_ta="trang có nút Mở trình duyệt")
+        trang.cho_san_sang(dc=False, khi="!!document.querySelector('form button')", mo_ta="trang có nút Mở trình duyệt")
         assert not novnc._PHIEN, "GET trang vé không được tạo phiên"
         trang.bam("document.querySelector('form button')", "nút Mở trình duyệt")
         trang.cho("location.pathname.endsWith('/vnc.html')", han=10, mo_ta="chuyển sang giao diện noVNC")
@@ -1075,7 +1074,7 @@ def test_trang_dich_khong_doc_duoc_khoa_quan_tri_chrome(trang, du_lieu, backend_
         _cai(app, backend_gia.url)
         # Quản trị đã đăng nhập giao diện web2api trên trình duyệt này: khoá nằm ở localStorage của origin.
         trang.cdp.goi("Page.navigate", {"url": f"{w.url}/health"}, trang.s)
-        trang.cho("document.readyState === 'complete'")
+        trang.cho_san_sang(dc=False)
         trang.js(f"localStorage.setItem('web2api_khoa', {json.dumps(KHOA_QT)}); 1")
         res_mo = httpx.post(f"{w.url}/api/trinh-duyet/gia-browser/mo", json={"loai": "chromium"}, headers=QT)
         _di_qua_trang_ve(trang, w.url + res_mo.json()["url"])

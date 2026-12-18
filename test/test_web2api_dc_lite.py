@@ -402,8 +402,6 @@ def dom_sau_dang_nhap(trang, goc: str, duong: str) -> str:
     """Trang quản trị cần phiên: đăng nhập thật bằng giao diện, mở `duong`, chờ dựng xong rồi lấy DOM đã dựng."""
     dang_nhap_quan_tri(trang, goc)
     trang.di(goc + duong)
-    trang.cho("(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'",
-              mo_ta="trang dựng xong")
     trang.cho("document.querySelectorAll('[data-nav]').length >= 2", mo_ta="thanh điều hướng")
     trang.cho("!document.querySelector('.bao-cho')", mo_ta="danh sách module đọc xong")
     return trang.js("document.documentElement.outerHTML")

@@ -419,7 +419,7 @@ def test_f_khong_provider_nao_co_khoa_trang_thai_rong_va_form_them_api_du_nguon(
         trang.cho("document.getElementById('bang-ai')?.dataset.muc === 'tai_khoan'", han=15, mo_ta="chuyển sang tab Tài khoản")
 
         # Tab Tài khoản (NV282): không có tài khoản nào → ô chọn «Chưa có tài khoản», mọi chip nhà đếm 0, bảng chi tiết hiện câu rỗng
-        trang.cho("!!document.querySelector('#k268')", han=15, mo_ta="khu k268 dựng")
+        _cho_ds(trang, 0)
         trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent === 'Chưa có tài khoản'", han=15, mo_ta="ô chọn rỗng")
         dem = trang.js("[...document.querySelectorAll('#k282-nha [data-nha] .n')].map(n => n.textContent)")
         assert len(dem) >= 4 and set(dem) == {"0"}, dem

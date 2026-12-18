@@ -83,11 +83,11 @@ def che_do(trang) -> list[str]:
 def bam_chuot(trang, expr: str, mo_ta: str = ""):
     """Bấm CHUỘT THẬT vào tâm phần tử (Input.dispatchMouseEvent): đi qua kiểm tra điểm bấm của trình duyệt, nên lớp
     nào đè lên phần tử (lớp nền trong suốt, bảng khác…) sẽ nhận cú bấm thay — element.click() thì không thấy."""
-    toa = trang.js(f"(() => {{ const e = {expr}; if (!e) return null; e.scrollIntoView({{block: 'nearest'}}); const r = e.getBoundingClientRect();"
-                   " const x = r.left + r.width / 2, y = r.top + r.height / 2; const tren = document.elementFromPoint(x, y);"
-                   " return [x, y, !!tren && (tren === e || e.contains(tren))]; })()")
-    assert toa, f"không thấy phần tử để bấm: {mo_ta or expr}"
-    assert toa[2], f"phần tử bị lớp khác đè, cú bấm thật không tới: {mo_ta or expr}"
+    toa = trang.cho(f"(() => {{ const e = {expr}; if (!e || e.matches(':disabled')) return null;"
+                    " e.scrollIntoView({block: 'nearest'}); const r = e.getBoundingClientRect();"
+                    " const x = r.left + r.width / 2, y = r.top + r.height / 2; const tren = document.elementFromPoint(x, y);"
+                    " return tren && (tren === e || e.contains(tren)) ? [x, y] : null; })()",
+                    mo_ta=f"tâm phần tử nhận được cú bấm: {mo_ta or expr}")
     for kieu in ("mousePressed", "mouseReleased"):
         trang.cdp.goi("Input.dispatchMouseEvent", {"type": kieu, "x": toa[0], "y": toa[1], "button": "left", "clickCount": 1}, trang.s)
     time.sleep(0.05)
@@ -113,9 +113,7 @@ def khong_tran(trang) -> bool:
 def test_ca_0_module_chi_co_module_va_go_tay_bi_chuyen(trang, tmp_path, monkeypatch):
     with loi_that(tmp_path, monkeypatch) as w:
         dang_nhap_quan_tri(trang, w.url)
-        trang.di(w.url + "/", mo_muc=False)  # NV255: dùng di() để vượt chặn LNA (thay Page.navigate trực tiếp)
-        trang.cho("location.pathname.endsWith('/He-thong.dc.html') && document.querySelector('x-dc')?.dataset.dc === 'san-sang'",
-                  mo_ta="địa chỉ gốc dẫn tới Hệ thống → Module")
+        trang.di(w.url + "/", mo_muc=False, khi="location.pathname.endsWith('/He-thong.dc.html')")
         trang.cho("document.getElementById('ket-noi')", mo_ta="khối Kết nối với web2api")
         assert nav(trang) == ["module", "bao_mat"]        # không Studio, không AI, không Quay lại; «Bảo mật» là tab của lõi
         assert "/v1" in trang.chu("#dia-chi-v1")
@@ -125,10 +123,8 @@ def test_ca_0_module_chi_co_module_va_go_tay_bi_chuyen(trang, tmp_path, monkeypa
 
         # Gõ tay trang chưa đủ điều kiện → về Module kèm một dòng «cần gì», không dựng màn đó.
         for duong, chu in (("/Studio.dc.html", "chat"), ("/He-thong-AI.dc.html", "AI")):
-            trang.js("window.__trangCu = 1")  # đánh dấu trang hiện tại: chỉ chấp nhận trang MỚI sau điều hướng
-            trang.di(w.url + duong, mo_muc=False)  # NV255: dùng di() để vượt chặn LNA
-            trang.cho("!window.__trangCu && document.querySelector('x-dc')?.dataset.dc === 'san-sang' && location.search.includes('thieu=') && !!document.getElementById('thieu')",
-                      mo_ta=f"{duong} chuyển về Module")
+            trang.di(w.url + duong, mo_muc=False,
+                     khi="location.search.includes('thieu=') && !!document.getElementById('thieu')")
             dong = trang.chu("#thieu")
             assert "chưa mở được" in dong and chu in dong, dong
             assert not trang.js("!!document.getElementById('bang-studio') || !!document.getElementById('bang-ai')")
@@ -199,7 +195,7 @@ def test_cai_xong_vao_studio_rong_roi_them_khoa_o_he_thong_ai(trang, tmp_path, m
 
         # Cài xong (module khai chat) → tự sang Studio; MỘT dòng nhỏ «Chưa có khoá cho … — Thêm khoá» dẫn tới chỗ thêm
         # khoá (không dải «Đã cài …» — bản demo không có), viên trạng thái của demo chuyển vàng «Chờ khoá».
-        trang.cho("location.pathname.endsWith('/Studio.dc.html') && document.querySelector('x-dc')?.dataset.dc === 'san-sang'"
+        trang.cho_san_sang(khi="location.pathname.endsWith('/Studio.dc.html')"
                   " && !!document.getElementById('studio-chua-khoa')", han=20, mo_ta="tự sang Studio sau khi cài")
         assert trang.js("sessionStorage.demCai") == "2"   # lượt 1 (bấm Cài) + lượt 2 (bấm đúp Đồng ý chỉ gửi 1 lần)
         assert "da_cai" not in trang.js("location.search")          # tham số chỉ dùng một lần, bỏ khỏi địa chỉ
@@ -238,7 +234,7 @@ def test_cai_xong_vao_studio_rong_roi_them_khoa_o_he_thong_ai(trang, tmp_path, m
 
         # Bấm tới Hệ thống → AI → Tài khoản: biểu mẫu «Thêm API» của ĐÚNG module, focus vào ô khoá.
         trang.bam("document.querySelector('#studio-chua-khoa a[data-them-khoa=\"ai-gia\"]')")
-        trang.cho("document.querySelector('x-dc')?.dataset.dc === 'san-sang' && location.pathname.endsWith('/He-thong-AI.dc.html')"
+        trang.cho_san_sang(khi="location.pathname.endsWith('/He-thong-AI.dc.html')"
                   " && document.querySelector('#form-them')?.dataset.module === 'ai-gia'", han=15, mo_ta="Hệ thống → AI → Tài khoản › Thêm API")
         assert trang.js("document.getElementById('bang-ai').dataset.muc") == "tai_khoan"
         cho_nhom_tk(trang)
@@ -263,7 +259,7 @@ def test_cai_xong_vao_studio_rong_roi_them_khoa_o_he_thong_ai(trang, tmp_path, m
 
         # Quay lại Studio: hết trạng thái rỗng, chat stream như cũ.
         trang.bam("document.querySelector('[data-nav=\"quay-lai\"]')")
-        trang.cho("document.querySelector('x-dc')?.dataset.dc === 'san-sang' && location.pathname.endsWith('/Studio.dc.html') && document.querySelectorAll('[data-model-chon]').length > 0",
+        trang.cho_san_sang(khi="location.pathname.endsWith('/Studio.dc.html') && document.querySelectorAll('[data-model-chon]').length > 0",
                   han=15, mo_ta="Studio có model")
         assert not trang.js("!!document.getElementById('studio-chua-khoa')")
         assert trang.chu("#trang-thai-chung") == "Mọi dịch vụ ổn"
@@ -1363,7 +1359,7 @@ def test_thanh_he_thong_bang_xo_ai_va_thanh_duoi(trang, tmp_path, monkeypatch):
         trang.cho("document.querySelectorAll('[data-nav-con]').length > 0", mo_ta="bảng xổ AI")
         assert trang.js("[...document.querySelectorAll('[data-nav-con]')].map((a) => a.dataset.navCon)") == ["tai_khoan", "provider"]
         bam_chuot(trang, "document.querySelector('[data-nav-con=\"provider\"]')", "mục Provider trong bảng xổ AI")
-        trang.cho("location.pathname.endsWith('/He-thong-AI.dc.html') && document.querySelector('x-dc')?.dataset.dc === 'san-sang'"
+        trang.cho_san_sang(khi="location.pathname.endsWith('/He-thong-AI.dc.html')"
                   " && document.getElementById('bang-ai')?.dataset.muc === 'provider'", han=10,
                   mo_ta="tới tab Provider")
         trang.khung(390, 844, True)
@@ -1374,7 +1370,7 @@ def test_thanh_he_thong_bang_xo_ai_va_thanh_duoi(trang, tmp_path, monkeypatch):
         trang.cho("document.querySelectorAll('[data-nav-con-duoi]').length === 2", mo_ta="tờ AI ở thanh dưới")  # NV219: bỏ danh_tinh, còn 2
         assert trang.js("[...document.querySelectorAll('[data-nav-con-duoi]')].map((a) => a.dataset.navConDuoi)") == ["tai_khoan", "provider"]
         bam_chuot(trang, "document.querySelector('[data-nav-con-duoi=\"tai_khoan\"]')", "mục Tài khoản trên tờ ở thanh dưới")
-        trang.cho("document.querySelector('x-dc')?.dataset.dc === 'san-sang' && document.getElementById('bang-ai')?.dataset.muc === 'tai_khoan'",
+        trang.cho_san_sang(khi="document.getElementById('bang-ai')?.dataset.muc === 'tai_khoan'",
                   han=10, mo_ta="tới tab Tài khoản từ thanh dưới")
         assert khong_tran(trang)
 
@@ -1408,9 +1404,6 @@ def test_loai_la_tab_module_va_muc_can_cung_lat_voi_khung(trang, tmp_path, monke
         trang.cho("document.querySelectorAll('#muc-module [data-muc]').length === 2", mo_ta="mục tu-dong mở")
         trang.di(w.url + "/Studio.dc.html")
         # Thanh trên cùng chỉ có Studio: tab riêng của module đã chuyển vào thanh Hệ thống.
-        # Khung dựng trước, các tab theo khả năng xuất hiện sau khi /api/tinh-nang trả về.
-        trang.cho("document.querySelector('[data-nav]')?.dataset.nav === 'studio'",
-                  mo_ta="Studio đứng đầu thanh điều hướng sau khi tải tính năng")
         cac_muc = nav(trang)
         assert cac_muc[:1] == ["studio"] and "m-mang-gia" not in cac_muc, cac_muc
 
@@ -1477,7 +1470,6 @@ def test_moc_1023_thanh_dieu_huong_va_noi_dung_cung_moc(trang, tmp_path, monkeyp
         dang_nhap_quan_tri(trang, w.url)
         for duong in ("/He-thong.dc.html", "/He-thong-AI.dc.html"):
             trang.di(w.url + duong)
-            trang.cho("document.querySelector('x-dc')?.dataset.dc === 'san-sang'", mo_ta=duong)
             bn = trang.js("getComputedStyle(document.querySelector('nav.bn')).display") != "none"
             tab = trang.js("getComputedStyle(document.getElementById('thanh-tab')).display") != "none"
             le = trang.js("parseFloat(getComputedStyle(document.querySelector('main.pg')).paddingLeft)")
@@ -1501,9 +1493,9 @@ def test_ban_moi_tren_git_hien_cap_nhat(trang, tmp_path, monkeypatch):
         assert trang.chu("#nut-cai") == "Cập nhật"
         assert "1.0.0 → 1.1.0" in trang.chu("#ct-trang-thai")
         trang.bam("document.getElementById('nut-cai')")
-        trang.cho("(document.getElementById('cai-tin')?.innerText || '').startsWith('Đã cập nhật bản 1.1.0')", han=15,
-                  mo_ta="đã cập nhật")
-        assert trang.js(o("ai-gia") + ".dataset.tt") == "cho-khoa"
+        trang.cho("document.getElementById('cai-tin')?.innerText.startsWith('Đã cập nhật bản 1.1.0')"
+                  f" && {o('ai-gia')}?.dataset.tt === 'cho-khoa'",
+                  han=15, mo_ta="đã cập nhật và ô chuyển sang Chờ khoá")
         trang.cho("document.getElementById('tab-tong-quan')", mo_ta="module chờ khoá có tab")   # NV296: chờ khoá → mở sẵn «Kết nối»
         trang.bam("document.getElementById('tab-tong-quan')")
         trang.cho("document.getElementById('moi-nhat')", mo_ta="bản mới nhất")

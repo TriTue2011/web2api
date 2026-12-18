@@ -204,8 +204,7 @@ def cai(w, id_, cau_hinh=None):
 
 
 def nav_chinh(trang):
-    """Mã các tab thanh trên (data-nav) theo thứ tự trong DOM — chờ tới khi thanh dựng xong."""
-    trang.cho("document.querySelector('#thanh-tab [data-nav=\"he-thong\"]')", han=30, mo_ta="thanh chính dựng xong")
+    """Mã các tab thanh trên (data-nav) theo thứ tự trong DOM."""
     return trang.js("[...document.querySelectorAll('#thanh-tab [data-nav]')].map((a) => a.dataset.nav)")
 
 
@@ -266,9 +265,8 @@ def test_chi_studio_khi_chua_co_module_khu_roi_gan_vao_thi_hien_tab_go_di_thi_he
         trang.di(f"{w.url}/Studio.dc.html")
         assert nav_chinh(trang) == ["studio", "tac_pham", "doi_song", "he-thong"]
         # gõ tay địa chỉ trang đã hết module → về Hệ thống → Module kèm lời giải thích (không trang rỗng)
-        trang.di(f"{w.url}/Nha.dc.html", mo_muc=False)
-        trang.cho("location.pathname.endsWith('He-thong.dc.html')", han=30, mo_ta="về trang Module")
-        trang.cho("document.body.innerText.includes('chưa mở được')", han=15, mo_ta="lời giải thích")
+        trang.di(f"{w.url}/Nha.dc.html", mo_muc=False,
+                 khi="location.pathname.endsWith('/He-thong.dc.html') && !!document.getElementById('thieu')")
         assert "«Nhà» chưa mở được" in chu_trang(trang)
 
 

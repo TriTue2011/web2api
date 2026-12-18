@@ -38,9 +38,8 @@ def loi_that(tmp_path, monkeypatch):
 
 def _cho_san_sang(trang, la_admin: bool = True):
     so = 9 if la_admin else 2
-    trang.cho(
-        "(document.querySelector('x-dc')||{getAttribute(){}}).getAttribute('data-dc') === 'san-sang'"
-        " && document.getElementById('o-loc-tro-giup')"
+    trang.cho_san_sang(
+        khi="document.getElementById('o-loc-tro-giup')"
         f" && document.querySelectorAll('#danh-sach-muc .khoi').length === {so}",
         mo_ta="trang Trợ giúp dựng xong và nạp đủ mục",
     )

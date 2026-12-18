@@ -47,9 +47,7 @@ def test_cai_gemini_tu_git_qua_giao_dien_voi_loi_that(trang, tmp_path, monkeypat
         monkeypatch.setattr(so_module, "THU_MUC_ANH", tmp_path / "anh-rong")
         with MayChuThat(app, lifespan="on") as w:
             dang_nhap_quan_tri(trang, w.url)
-            trang.di(w.url + "/", mo_muc=False)  # NV256: qua di() để vượt chặn LNA của Chromium ≥138
-            trang.cho("location.pathname.endsWith('/He-thong.dc.html') && document.querySelector('x-dc')?.dataset.dc === 'san-sang'",
-                      mo_ta="địa chỉ gốc → Hệ thống → Module")
+            trang.di(w.url + "/", mo_muc=False, khi="location.pathname.endsWith('/He-thong.dc.html')")
             o = "document.querySelector('[data-o=\"gemini-api\"]')"
             trang.cho(o, han=15, mo_ta="ô gemini-api từ git")
             assert trang.js(o + ".dataset.tt") == "chua-cai"
@@ -68,7 +66,7 @@ def test_cai_gemini_tu_git_qua_giao_dien_voi_loi_that(trang, tmp_path, monkeypat
             assert "Gemini" in trang.chu("#xac-nhan-cai") or "gemini-api" in trang.chu("#xac-nhan-cai")
             trang.bam("document.getElementById('nut-dong-y-cai')")
             # Cài xong: module khai chat → tự sang Studio (trang chính); chưa có khoá → MỘT dòng «Chưa có khoá cho … — Thêm khoá».
-            trang.cho("document.querySelector('x-dc')?.dataset.dc === 'san-sang' && location.pathname.endsWith('/Studio.dc.html') && !!document.getElementById('studio-chua-khoa')", han=20,
+            trang.cho_san_sang(khi="location.pathname.endsWith('/Studio.dc.html') && !!document.getElementById('studio-chua-khoa')", han=20,
                       mo_ta="tự sang Studio sau khi cài")
             assert "Chưa có khoá cho «Gemini" in trang.chu("#studio-chua-khoa")
             assert sorted(trang.js("[...document.querySelectorAll('[data-che-do]')].map((b) => b.dataset.cheDo)")) == ["anh", "chat", "video"]
@@ -102,7 +100,7 @@ def test_cai_gemini_tu_git_qua_giao_dien_voi_loi_that(trang, tmp_path, monkeypat
 
             # Studio: chat stream qua /v1 thật → Google giả; ba chế độ vì manifest khai chat, anh, video.
             trang.bam("document.querySelector('[data-nav=\"quay-lai\"]')")
-            trang.cho("document.querySelector('x-dc')?.dataset.dc === 'san-sang' && location.pathname.endsWith('/Studio.dc.html') && document.querySelectorAll('[data-model-chon]').length > 0",
+            trang.cho_san_sang(khi="location.pathname.endsWith('/Studio.dc.html') && document.querySelectorAll('[data-model-chon]').length > 0",
                       han=15, mo_ta="Studio có model")
             assert not trang.js("!!document.getElementById('studio-chua-khoa')")
             assert sorted(trang.js("[...document.querySelectorAll('[data-che-do]')].map((b) => b.dataset.cheDo)")) == ["anh", "chat", "video"]
