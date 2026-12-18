@@ -250,7 +250,7 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
                     }
                     if hv == "stream" {
                         let out = format!(
-                            ")]}'\n{}\n{}\n{}\n",
+                            ")]}}'\n{}\n{}\n{}\n",
                             tao_khung_wrb("Xin "),
                             tao_khung_wrb("Xin chao "),
                             tao_khung_wrb("Xin chao Gemini"),
@@ -269,7 +269,7 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
                         }
                     };
                     let text = custom.unwrap_or_else(|| format!("tra-loi-cua-{psid}"));
-                    let out = format!(")]}'\n{}\n", tao_khung_wrb(&text));
+                    let out = format!(")]}}'\n{}\n", tao_khung_wrb(&text));
                     Response::builder()
                         .status(StatusCode::OK)
                         .body(Body::from(out))

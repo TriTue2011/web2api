@@ -269,7 +269,10 @@ pub fn tach_khung_batchexecute(bo_dem: &mut String) -> Vec<Value> {
                 if da_doc == 0_usize {
                     break;
                 }
-                khung.push(val);
+                // Dòng số giữa các khung là ĐỘ DÀI khung kế tiếp (định dạng batchexecute), không phải khung ⇒ bỏ qua.
+                if val.is_array() {
+                    khung.push(val);
+                }
                 s = s[da_doc..].trim_start();
             }
             Some(Err(err)) => {
@@ -942,7 +945,7 @@ mod tests {
                     let k1 = json!([null, null, null, null, [["c1", "Xin "]]]).to_string();
                     let k2 = json!([null, null, null, null, [["c1", "Xin chào!"]]]).to_string();
                     let body = format!(
-                        ")]}'\n50\n[[\"wrb.fr\",\"hNvQH\",{}]]\n60\n[[\"wrb.fr\",\"hNvQH\",{}]]\n",
+                        ")]}}'\n50\n[[\"wrb.fr\",\"hNvQH\",{}]]\n60\n[[\"wrb.fr\",\"hNvQH\",{}]]\n",
                         serde_json::to_string(&k1).expect("k1"),
                         serde_json::to_string(&k2).expect("k2"),
                     );
