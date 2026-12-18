@@ -1,8 +1,15 @@
 //! Binding CPython mỏng; không dùng scaffold i64/serde làm mất kiểu/identity.
 #![forbid(unsafe_code)]
+
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+
+#[cfg(feature = "python")]
 pub mod port;
+pub mod thuan;
 mod unicode;
+
+#[cfg(feature = "python")]
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
