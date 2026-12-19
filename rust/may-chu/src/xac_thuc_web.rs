@@ -364,9 +364,18 @@ fn ghi_canh_bao_dang_nhap_thanh_cong(
     giu(&state.xac_thuc_web.nhat_ky).ghi(state, "quan_tri", "thong_tin", &tom_tat, them);
 }
 
-fn ghi_canh_bao_dang_nhap_that_bai(state: &AppState, ten_tho: &str, sai_2fa: bool) {
-    let ten_che = nhat_ky::che_chuoi(state, ten_tho);
-    let ten_sach = loi_openai_thuan_rs::thuan::nhac_lai(&ten_che, 128);
+fn ghi_canh_bao_dang_nhap_that_bai(
+    state: &AppState,
+    ten_tai_khoan: Option<&str>,
+    sai_2fa: bool,
+) {
+    let ten_sach = match ten_tai_khoan {
+        Some(ten) => {
+            let ten_che = nhat_ky::che_chuoi(state, ten);
+            loi_openai_thuan_rs::thuan::nhac_lai(&ten_che, 128)
+        }
+        None => "…".to_owned(),
+    };
     let mut them = BTreeMap::new();
     them.insert("ten_dang_nhap".to_owned(), Value::String(ten_sach.clone()));
     let tom_tat = if sai_2fa {
@@ -510,12 +519,14 @@ async fn dang_nhap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     let ten = kho_web::kiem_ten_dang_nhap(ten_tho).ok();
     let mat_khau = chuoi(&than, "mat_khau");
     let mut dem_ten = false;
+    let mut ten_da_tra: Option<String> = None;
     let nd = if let Some(ten) = ten.as_deref()
         && !mat_khau.is_empty() && !giu(&state.xac_thuc_web.gioi_han).ten_khoa(ip, ten)
     {
         match state.kho_web.tim_ten(ten) {
             Ok(kq) => {
                 dem_ten = true;
+                ten_da_tra = kq.as_ref().map(|nd| nd.ten_dang_nhap.clone());
                 kq.filter(|nd| nd.bat)
             }
             Err(_) => None,
@@ -530,7 +541,7 @@ async fn dang_nhap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
         }
         han.ip_sai(cfg, ip, &bam_khoa);
         drop(han);
-        ghi_canh_bao_dang_nhap_that_bai(state, ten_tho, false);
+        ghi_canh_bao_dang_nhap_that_bai(state, ten_da_tra.as_deref(), false);
         return Err(loi_dang_nhap());
     };
     let _ghi = giu(&state.xac_thuc_web.ghi);
@@ -594,7 +605,7 @@ async fn dang_nhap_2fa(state: &AppState, req: Request) -> Result<Response, LoiAp
         han.ten_sai(cfg, ip, &nd.ten_dang_nhap);
         han.ip_sai(cfg, ip, &bam_khoa);
         drop(han);
-        ghi_canh_bao_dang_nhap_that_bai(state, &nd.ten_dang_nhap, true);
+        ghi_canh_bao_dang_nhap_that_bai(state, Some(nd.ten_dang_nhap.as_str()), true);
         return Err(loi(401, "Mã xác thực hai bước không chính xác.", "invalid_totp"));
     }
     let so_that_bai = giu(&state.xac_thuc_web.gioi_han).ten_dung(cfg, ip, &nd.ten_dang_nhap);

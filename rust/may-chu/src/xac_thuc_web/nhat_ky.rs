@@ -13,6 +13,7 @@ use crate::AppState;
 const MAC_DINH_TOI_DA_MB: f64 = 20.0;
 const SO_TEP_XOAY: usize = 5;
 const SO_TEP_XOAY_U64: u64 = 5;
+const PHAN_THEM_BAM_BYTES: usize = "\"bam\":\"\",".len() + 64;
 
 #[cfg(all(
     target_os = "linux",
@@ -287,11 +288,25 @@ impl KhoNhatKy {
         dong.insert("them", Value::Object(them_sach));
         dong.insert("tom_tat", Value::String(tom_tat_sach));
 
+        let (tran_tong, tran_tep, tran_dong) =
+            cac_tran(state.cau_hinh.xac_thuc_web.nhat_ky_toi_da_mb);
         let bat_chuoi = state.cau_hinh.xac_thuc_web.nhat_ky_chuoi_bam;
+        let truoc = if bat_chuoi {
+            let t = self.lay_bam_truoc(&state.cau_hinh.data_dir, &duong);
+            dong.insert("truoc", Value::String(t.clone()));
+            Some(t)
+        } else {
+            None
+        };
+        if !gioi_han_co_ban_ghi(&mut dong, bat_chuoi, tran_tep) {
+            tracing::warn!(
+                tran_tep,
+                "Bỏ qua bản ghi nhật ký vì vượt quá trần dung lượng mỗi tệp"
+            );
+            return;
+        }
         let mut bam_moi = None;
-        if bat_chuoi {
-            let truoc = self.lay_bam_truoc(&state.cau_hinh.data_dir, &duong);
-            dong.insert("truoc", Value::String(truoc.clone()));
+        if let Some(truoc) = truoc {
             let chuan = match serde_json::to_string(&dong) {
                 Ok(s) => s,
                 Err(e) => {
@@ -313,8 +328,15 @@ impl KhoNhatKy {
         };
         raw.push(b'\n');
 
-        let (tran_tong, tran_tep, tran_dong) =
-            cac_tran(state.cau_hinh.xac_thuc_web.nhat_ky_toi_da_mb);
+        let co_dong_moi = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+        if co_dong_moi > tran_tep {
+            tracing::warn!(
+                co_dong_moi,
+                tran_tep,
+                "Bỏ qua bản ghi nhật ký sau khi băm vì vẫn vượt trần mỗi tệp"
+            );
+            return;
+        }
         let mut tep = match mo_tep_noi(&duong) {
             Ok(f) => f,
             Err(e) => {
@@ -336,7 +358,6 @@ impl KhoNhatKy {
                 return;
             }
         };
-        let co_dong_moi = u64::try_from(raw.len()).unwrap_or(u64::MAX);
         if meta.len() > 0
             && (meta.len().saturating_add(co_dong_moi) > tran_tep
                 || dong_hien_tai.saturating_add(1) > tran_dong)
@@ -471,6 +492,87 @@ fn cac_tran(mb_tho: f64) -> (u64, u64, u64) {
         (dong_f as u64).max(50)
     };
     (tran_tong, tran_tep, tran_dong)
+}
+
+fn co_du_kien(dong: &BTreeMap<&'static str, Value>, bat_chuoi: bool) -> Option<usize> {
+    let them_byte = if bat_chuoi { PHAN_THEM_BAM_BYTES + 1 } else { 1 };
+    Some(
+        serde_json::to_vec(dong)
+            .ok()?
+            .len()
+            .saturating_add(them_byte),
+    )
+}
+
+fn cat_theo_ky_tu(s: &str, so_ky_tu: usize, them_ba_cham: bool) -> String {
+    let mut out: String = s.chars().take(so_ky_tu).collect();
+    if them_ba_cham {
+        out.push('…');
+    }
+    out
+}
+
+fn gioi_han_co_ban_ghi(
+    dong: &mut BTreeMap<&'static str, Value>,
+    bat_chuoi: bool,
+    tran_tep: u64,
+) -> bool {
+    let tran = usize::try_from(tran_tep).unwrap_or(usize::MAX);
+    if co_du_kien(dong, bat_chuoi).is_some_and(|c| c <= tran) {
+        return true;
+    }
+    loop {
+        if co_du_kien(dong, bat_chuoi).is_some_and(|c| c <= tran) {
+            return true;
+        }
+        let khoa_lon_nhat = dong.get("them").and_then(Value::as_object).and_then(|map| {
+            map.iter()
+                .max_by_key(|(k, v)| {
+                    serde_json::to_vec(v)
+                        .map_or(0, |b| b.len())
+                        .saturating_add(k.len())
+                })
+                .map(|(k, _)| k.clone())
+        });
+        let Some(khoa) = khoa_lon_nhat else {
+            break;
+        };
+        if let Some(Value::Object(map)) = dong.get_mut("them") {
+            map.remove(&khoa);
+        }
+    }
+    if co_du_kien(dong, bat_chuoi).is_some_and(|c| c <= tran) {
+        return true;
+    }
+    let Some(goc) = dong.get("tom_tat").and_then(Value::as_str).map(str::to_owned) else {
+        return false;
+    };
+    let tong_ky_tu = goc.chars().count();
+    if tong_ky_tu == 0 {
+        return false;
+    }
+    dong.insert("tom_tat", Value::String(String::new()));
+    if !co_du_kien(dong, bat_chuoi).is_some_and(|c| c <= tran) {
+        return false;
+    }
+    dong.insert("tom_tat", Value::String("…".to_owned()));
+    if !co_du_kien(dong, bat_chuoi).is_some_and(|c| c <= tran) {
+        dong.insert("tom_tat", Value::String(String::new()));
+        return co_du_kien(dong, bat_chuoi).is_some_and(|c| c <= tran);
+    }
+    let mut lo: usize = 0;
+    let mut hi: usize = tong_ky_tu;
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        dong.insert("tom_tat", Value::String(cat_theo_ky_tu(&goc, mid, true)));
+        if co_du_kien(dong, bat_chuoi).is_some_and(|c| c <= tran) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    dong.insert("tom_tat", Value::String(cat_theo_ky_tu(&goc, lo, true)));
+    co_du_kien(dong, bat_chuoi).is_some_and(|c| c <= tran)
 }
 
 fn duong_nhat_ky_an_toan(data_dir: &Path, chi_so: Option<usize>) -> std::io::Result<PathBuf> {
@@ -773,5 +875,124 @@ mod tests {
         assert!(la_ten_bien_moi_truong("WEB2API_NHAT_KY_TOI_DA_MB"));
         assert!(!la_ten_bien_moi_truong("AIzaSyUI-TOT-0000000000000000000000tot1"));
         assert!(!la_ten_bien_moi_truong("ABC"));
+    }
+
+    #[test]
+    fn gioi_han_co_ban_ghi_giu_nguyen_ban_ghi_nho_va_cat_khi_khong_bam() {
+        let mut nho: BTreeMap<&'static str, Value> = BTreeMap::new();
+        let mut them_nho = Map::new();
+        them_nho.insert("ten_dang_nhap".to_owned(), Value::String("admin-mau".to_owned()));
+        nho.insert("kenh", Value::String("quan_tri".to_owned()));
+        nho.insert("luc", Value::String("2026-12-19T00:00:00.000000Z".to_owned()));
+        nho.insert("ms", Value::Null);
+        nho.insert("muc", Value::String("thong_tin".to_owned()));
+        nho.insert("them", Value::Object(them_nho));
+        nho.insert("tom_tat", Value::String("Bản ghi nhỏ".to_owned()));
+        assert!(gioi_han_co_ban_ghi(&mut nho, true, 4_194_304));
+        assert_eq!(nho["tom_tat"], Value::String("Bản ghi nhỏ".to_owned()));
+        assert_eq!(nho["them"]["ten_dang_nhap"], Value::String("admin-mau".to_owned()));
+
+        let mut lon: BTreeMap<&'static str, Value> = BTreeMap::new();
+        let mut them_lon = Map::new();
+        them_lon.insert("ten_dang_nhap".to_owned(), Value::String("ộ".repeat(250)));
+        them_lon.insert("chi_tiet".to_owned(), Value::String("ắ".repeat(250)));
+        lon.insert("kenh", Value::String("quan_tri".to_owned()));
+        lon.insert("luc", Value::String("2026-12-19T00:00:00.000000Z".to_owned()));
+        lon.insert("ms", Value::Null);
+        lon.insert("muc", Value::String("canh_bao".to_owned()));
+        lon.insert("them", Value::Object(them_lon));
+        lon.insert("tom_tat", Value::String("ệ".repeat(280)));
+        assert!(gioi_han_co_ban_ghi(&mut lon, false, 512));
+        let co_khong_bam = serde_json::to_vec(&lon).unwrap().len() + 1;
+        assert!(co_khong_bam <= 512, "bản ghi không băm vượt trần 512 byte: {co_khong_bam}");
+        assert!(lon["tom_tat"].as_str().unwrap().ends_with('…'));
+    }
+
+    #[tokio::test]
+    async fn ban_ghi_vuot_tran_duoc_cat_truoc_khi_bam_va_giu_tran_byte() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        struct ThuMucTam(PathBuf);
+        impl ThuMucTam {
+            fn tao() -> Self {
+                static DEM: AtomicU64 = AtomicU64::new(0);
+                let so = DEM.fetch_add(1, Ordering::Relaxed);
+                let goc = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .canonicalize()
+                    .unwrap();
+                let p = goc
+                    .join(".pytest-tmp-rust-nhat-ky")
+                    .join(format!("{}-{so}", std::process::id()));
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::create_dir(&p).unwrap();
+                Self(p)
+            }
+        }
+        impl Drop for ThuMucTam {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+                if let Ok(goc) = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .canonicalize()
+                {
+                    let _ = fs::remove_dir(goc.join(".pytest-tmp-rust-nhat-ky"));
+                }
+            }
+        }
+
+        let tam = ThuMucTam::tao();
+        let cau_hinh = crate::cau_hinh::CauHinh::tu_tra_cuu(|ten| match ten {
+            "WEB2API_DATA" => Some(tam.0.to_string_lossy().into_owned()),
+            "WEB2API_NHAT_KY_TOI_DA_MB" => Some("0.001".to_owned()),
+            _ => None,
+        });
+        let state = AppState::moi(cau_hinh).unwrap();
+        let mut kho = KhoNhatKy::default();
+        let mut them = BTreeMap::new();
+        them.insert("chi_tiet_1".to_owned(), Value::String("ộ".repeat(250)));
+        them.insert("chi_tiet_2".to_owned(), Value::String("ắ".repeat(250)));
+        let tom_tat = format!("Nhật ký dài vượt trần: {}", "ệ".repeat(280));
+
+        // Lần 1 ghi vào tệp rỗng; lần 2 kích hoạt xoay vòng rồi ghi vào tệp mới rỗng.
+        kho.ghi(&state, "quan_tri", "canh_bao", &tom_tat, them.clone());
+        kho.ghi(&state, "quan_tri", "canh_bao", &tom_tat, them);
+
+        let dir = tam.0.join("nhat_ky");
+        let tep_cu_1 = dir.join("nhat_ky.1.jsonl");
+        let tep_hien_tai = dir.join("nhat_ky.jsonl");
+        assert!(tep_cu_1.is_file(), "phải xoay sang nhat_ky.1.jsonl");
+        assert!(tep_hien_tai.is_file(), "tệp hiện tại phải tồn tại");
+
+        let mut tong_byte: u64 = 0;
+        let mut bam_truoc: Option<String> = None;
+        let mut so_dong: usize = 0;
+        for tep in [&tep_cu_1, &tep_hien_tai] {
+            let co = fs::metadata(tep).unwrap().len();
+            assert!(co > 0 && co <= 512, "{} vượt trần 512 byte: {co}", tep.display());
+            tong_byte += co;
+            let raw = fs::read_to_string(tep).unwrap();
+            let cac_dong: Vec<&str> = raw.lines().filter(|d| !d.trim().is_empty()).collect();
+            assert!(!cac_dong.is_empty(), "{} không được rỗng", tep.display());
+            for dong in cac_dong {
+                let mut rec: BTreeMap<String, Value> = serde_json::from_str(dong).unwrap();
+                let bam = rec.remove("bam").unwrap().as_str().unwrap().to_owned();
+                let truoc = rec.get("truoc").unwrap().as_str().unwrap().to_owned();
+                let tom_tat_ghi = rec.get("tom_tat").unwrap().as_str().unwrap();
+                assert!(tom_tat_ghi.ends_with('…'), "{tom_tat_ghi}");
+                let chuan = serde_json::to_string(&rec).unwrap();
+                let tinh_lai = crate::kho_web::bam_sha256(format!("{truoc}{chuan}").as_bytes());
+                assert_eq!(bam, tinh_lai, "băm bản ghi sau khi cắt không khớp");
+                if let Some(ref mong_doi) = bam_truoc {
+                    assert_eq!(&truoc, mong_doi, "chuỗi băm bị đứt qua ranh giới tệp");
+                } else {
+                    assert_eq!(truoc, "GOC");
+                }
+                bam_truoc = Some(bam);
+                so_dong += 1;
+            }
+        }
+        assert_eq!(so_dong, 2);
+        assert!(tong_byte <= 1048, "tổng dung lượng vượt trần 1048 byte: {tong_byte}");
     }
 }

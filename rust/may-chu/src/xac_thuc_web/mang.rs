@@ -192,9 +192,7 @@ fn phan_tich_xfp(req: &Request) -> TrangThaiXfp {
         let Ok(chuoi) = gia_tri.to_str() else {
             return TrangThaiXfp::MoHo;
         };
-        let mut co_phan = false;
-        for phan in chuoi.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            co_phan = true;
+        for phan in chuoi.split(',').map(str::trim) {
             if phan.eq_ignore_ascii_case("https") {
                 co_https = true;
             } else if phan.eq_ignore_ascii_case("http") {
@@ -202,9 +200,6 @@ fn phan_tich_xfp(req: &Request) -> TrangThaiXfp {
             } else {
                 return TrangThaiXfp::MoHo;
             }
-        }
-        if !co_phan {
-            return TrangThaiXfp::MoHo;
         }
     }
     if !co_header {

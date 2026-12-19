@@ -816,6 +816,10 @@ async fn proxy_tin_cay_xfp_mau_thuan_tu_choi_cap_phien() {
                 .header("x-forwarded-proto", "http"),
         ),
         ("giao_thuc_la", yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "ftp")),
+        ("phan_tu_rong_cuoi", yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "http,")),
+        ("phan_tu_rong_dau", yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", ",http")),
+        ("phan_tu_rong_giua", yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "https, , https")),
+        ("header_rong", yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "")),
     ] {
         let (ma, dau, j) = goi(
             &app_tin,
@@ -874,9 +878,13 @@ async fn dang_nhap_that_bai_che_bi_mat_trong_nhat_ky() {
     let app = tao_app(&tam.0, &[
         ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
         ("WEB2API_RL_LOI_XAC_THUC", "0"),
+        ("WEB2API_DANG_NHAP_SAI_TOI_DA", "100"),
+        ("WEB2API_DANG_NHAP_TOAN_CUC_SAI_TOI_DA", "100"),
     ]);
     let khoa_sk = "sk-lan-0000000000000000000000000000xyzw";
-    for ten in [khoa_sk, KHOA_QT_GIA] {
+    let khoa_ngan = "khoa-tu-xa-9876";
+    let khoa_giong_env = "KHOA_DICH_VU_TU_XA_2026";
+    for ten in [khoa_sk, KHOA_QT_GIA, khoa_ngan, khoa_giong_env] {
         let (ma, _, _) = goi(
             &app,
             yeu_cau("POST", "/api/dang-nhap"),
@@ -908,27 +916,50 @@ async fn dang_nhap_that_bai_che_bi_mat_trong_nhat_ky() {
     };
 
     let ds = doc_nhat_ky(&tam.0);
-    assert_eq!(ds.len(), 2);
-    for (rec, khoa, tien_to, duoi_che) in [
-        (&ds[0], khoa_sk, "sk-lan-", "…xyzw"),
-        (&ds[1], KHOA_QT_GIA, "AIzaSyKIEMNGHIEM", "…0009"),
+    assert_eq!(ds.len(), 4);
+    for (rec, khoa, tien_to, duoi) in [
+        (&ds[0], khoa_sk, "sk-lan-", "xyzw"),
+        (&ds[1], KHOA_QT_GIA, "AIzaSyKIEMNGHIEM", "0009"),
+        (&ds[2], khoa_ngan, "khoa-tu-xa", "9876"),
+        (&ds[3], khoa_giong_env, "KHOA_DICH_VU", "2026"),
     ] {
         let tom_tat = rec["tom_tat"].as_str().unwrap();
         let ten_log = rec["them"]["ten_dang_nhap"].as_str().unwrap();
-        assert!(!tom_tat.contains(khoa) && !tom_tat.contains(tien_to), "{tom_tat}");
-        assert!(!ten_log.contains(khoa) && !ten_log.contains(tien_to), "{ten_log}");
-        assert!(tom_tat.contains(duoi_che), "{tom_tat}");
-        assert_eq!(ten_log, duoi_che);
+        assert!(!tom_tat.contains(khoa) && !tom_tat.contains(tien_to) && !tom_tat.contains(duoi), "{tom_tat}");
+        assert!(!ten_log.contains(khoa) && !ten_log.contains(tien_to) && !ten_log.contains(duoi), "{ten_log}");
+        assert!(tom_tat.contains("«…»"), "{tom_tat}");
+        assert_eq!(ten_log, "…");
     }
 
     let ds_cach = doc_nhat_ky(&tam_cach.0);
     assert_eq!(ds_cach.len(), 1);
     let tom_tat = ds_cach[0]["tom_tat"].as_str().unwrap();
     let ten_log = ds_cach[0]["them"]["ten_dang_nhap"].as_str().unwrap();
-    assert!(!tom_tat.contains(khoa_co_cach) && !tom_tat.contains("khoa qt gia"), "{tom_tat}");
-    assert!(!ten_log.contains(khoa_co_cach) && !ten_log.contains("khoa qt gia"), "{ten_log}");
-    assert!(tom_tat.contains("…4321"), "{tom_tat}");
-    assert_eq!(ten_log, "…4321");
+    assert!(!tom_tat.contains(khoa_co_cach) && !tom_tat.contains("khoa qt gia") && !tom_tat.contains("4321"), "{tom_tat}");
+    assert!(!ten_log.contains(khoa_co_cach) && !ten_log.contains("khoa qt gia") && !ten_log.contains("4321"), "{ten_log}");
+    assert!(tom_tat.contains("«…»"), "{tom_tat}");
+    assert_eq!(ten_log, "…");
+
+    // Tài khoản thật đã tra được trong kho vẫn ghi định danh chuẩn của tài khoản khi sai mật khẩu.
+    let (ma, _, _) = goi(
+        &app,
+        yeu_cau("POST", "/api/thiet-lap"),
+        json!({"ma_thiet_lap": KHOA_QT_GIA, "ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let (ma, _, _) = goi(
+        &app,
+        yeu_cau("POST", "/api/dang-nhap"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": "SaiMatKhauMau-2026"}),
+    ).await;
+    assert_eq!(ma, 401);
+    let ds_sau = doc_nhat_ky(&tam.0);
+    let rec_that = ds_sau.last().unwrap();
+    let tom_tat_that = rec_that["tom_tat"].as_str().unwrap();
+    let ten_log_that = rec_that["them"]["ten_dang_nhap"].as_str().unwrap();
+    assert_eq!(ten_log_that, "admin-mau");
+    assert!(tom_tat_that.contains("Đăng nhập thất bại") && tom_tat_that.contains("«admin-mau»"), "{tom_tat_that}");
+    assert!(!tom_tat_that.contains("SaiMatKhauMau-2026"), "{tom_tat_that}");
 }
 
 #[tokio::test]
