@@ -28,7 +28,7 @@ use crate::loi::LoiApi;
 use crate::xac_thuc::{LoaiNguoiGoi, tim_khoa_khach_theo_bam, xac_thuc_bearer};
 
 use self::gioi_han::GioiHan;
-use self::mang::{DiaChiKhach, ip_khach_an_toan, la_https};
+use self::mang::{DiaChiKhach, ip_khach_an_toan, xac_dinh_https};
 pub use self::mang::{CauHinhWeb, la_proxy_tin_cay};
 
 type Than = Map<String, Value>;
@@ -293,9 +293,12 @@ fn kiem_phien(
     if req.headers().contains_key(header::AUTHORIZATION) {
         return Err(loi(401, "Cần đăng nhập phiên web bằng cookie để thực hiện thao tác này.", "unauthorized"));
     }
-    let phien = match lay_token(req, la_https(state, req)) {
-        Some(tok) => state.kho_web.xac_thuc_phien(&tok)?,
-        None => None,
+    let phien = match xac_dinh_https(state, req) {
+        Ok(https) => match lay_token(req, https) {
+            Some(tok) => state.kho_web.xac_thuc_phien(&tok)?,
+            None => None,
+        },
+        Err(_) => None,
     }
     .ok_or_else(|| {
         if cho_quan_tri { LoiApi::thieu_hoac_sai_khoa() }
@@ -322,7 +325,8 @@ fn ghi_canh_bao_dang_nhap_thanh_cong(
     la_2fa: bool,
 ) {
     let thiet_bi_moi = giu(&state.xac_thuc_web.gioi_han).kiem_va_ghi_nhan_thiet_bi(ten, ip, ua);
-    let ten_sach = loi_openai_thuan_rs::thuan::nhac_lai(ten, 128);
+    let ten_che = nhat_ky::che_chuoi(state, ten);
+    let ten_sach = loi_openai_thuan_rs::thuan::nhac_lai(&ten_che, 128);
     let mut them = BTreeMap::new();
     them.insert("ten_dang_nhap".to_owned(), Value::String(ten_sach.clone()));
     if let Some(addr) = ip.ip {
@@ -361,7 +365,8 @@ fn ghi_canh_bao_dang_nhap_thanh_cong(
 }
 
 fn ghi_canh_bao_dang_nhap_that_bai(state: &AppState, ten_tho: &str, sai_2fa: bool) {
-    let ten_sach = loi_openai_thuan_rs::thuan::nhac_lai(ten_tho, 128);
+    let ten_che = nhat_ky::che_chuoi(state, ten_tho);
+    let ten_sach = loi_openai_thuan_rs::thuan::nhac_lai(&ten_che, 128);
     let mut them = BTreeMap::new();
     them.insert("ten_dang_nhap".to_owned(), Value::String(ten_sach.clone()));
     let tom_tat = if sai_2fa {
@@ -451,7 +456,7 @@ async fn thiet_lap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     let cfg = &state.cau_hinh.xac_thuc_web;
     cfg.kiem_ip_quan_tri(&req)?;
     let ip = ip_khach(state, &req);
-    let https = la_https(state, &req);
+    let https = xac_dinh_https(state, &req)?;
     let (bam_khoa, co_bearer) = gioi_han::bam_khoa_thu(req.headers());
     giu(&state.xac_thuc_web.gioi_han).ip_kiem(cfg, ip, &bam_khoa, co_bearer)?;
     state.kho_web.nguoi_dung()?;
@@ -492,7 +497,7 @@ async fn thiet_lap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
 async fn dang_nhap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     let cfg = &state.cau_hinh.xac_thuc_web;
     let ip = ip_khach(state, &req);
-    let https = la_https(state, &req);
+    let https = xac_dinh_https(state, &req)?;
     let ua = header_chuoi(req.headers(), "user-agent").to_owned();
     let (bam_khoa, co_bearer) = gioi_han::bam_khoa_thu(req.headers());
     giu(&state.xac_thuc_web.gioi_han).ip_kiem(cfg, ip, &bam_khoa, co_bearer)?;
@@ -561,7 +566,7 @@ fn kiem_ma_2fa(state: &AppState, ip: DiaChiKhach, id: &str, ma: &str) -> Result<
 async fn dang_nhap_2fa(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     let cfg = &state.cau_hinh.xac_thuc_web;
     let ip = ip_khach(state, &req);
-    let https = la_https(state, &req);
+    let https = xac_dinh_https(state, &req)?;
     let ua = header_chuoi(req.headers(), "user-agent").to_owned();
     let (bam_khoa, co_bearer) = gioi_han::bam_khoa_thu(req.headers());
     let qua_cong_ip = cfg.kiem_ip_quan_tri(&req);

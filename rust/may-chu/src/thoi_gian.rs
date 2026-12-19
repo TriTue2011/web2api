@@ -94,7 +94,7 @@ fn doc_so_ascii(bytes: &[u8], so_chu_so: usize) -> Option<(i64, &[u8])> {
 pub fn parse_iso_utc_secs(s: &str) -> Option<i64> {
     let b = s.trim().as_bytes();
     let (y, rest) = doc_so_ascii(b, 4)?;
-    if rest.first().copied() != Some(b'-') {
+    if !(1..=9999).contains(&y) || rest.first().copied() != Some(b'-') {
         return None;
     }
     let (m, rest) = doc_so_ascii(&rest[1..], 2)?;
@@ -199,7 +199,16 @@ fn parse_iso_ngay_va_phut_khong_giay() {
     );
     assert!(la_tuong_lai("2030-01-01", 1_700_000_000));
     assert!(!la_tuong_lai("2020-01-01", 1_700_000_000));
-    for sai in ["2030-02-29", "2030-13-01", "2030-01-01X", "2030-01-01T25:00"] {
+    for sai in [
+        "0000-01-01",
+        "0000-01-01T00:00:00Z",
+        "2030-02-29",
+        "2030-13-01",
+        "2030-01-01X",
+        "2030-01-01T25:00",
+    ] {
         assert_eq!(parse_iso_utc_secs(sai), None, "{sai}");
     }
+    assert!(parse_iso_utc_secs("0001-01-01").is_some());
+    assert!(parse_iso_utc_secs("9999-12-31").is_some());
 }

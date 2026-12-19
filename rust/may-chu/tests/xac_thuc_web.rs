@@ -273,6 +273,13 @@ async fn kho_python_w2a1_scrypt_phien_hai_buoc_va_chong_leo_thang_idor() {
         json!({"nhan": "Khoa ngay hong", "pham_vi": ["chat"], "het_han": "2030-02-29"})).await;
     assert_eq!(ma, 400);
     assert_eq!(j_hong["error"]["code"], "invalid_value");
+    for nam_khong in ["0000-01-01", "0000-01-01T00:00:00Z"] {
+        let (ma, _, j_nam_khong) = goi(&app, yeu_cau("POST", "/api/toi/khoa")
+            .header(header::COOKIE, &cookie).header("x-csrf-token", gia_tri("csrf_an")),
+            json!({"nhan": "Khoa nam khong", "pham_vi": ["chat"], "het_han": nam_khong})).await;
+        assert_eq!(ma, 400, "{nam_khong}");
+        assert_eq!(j_nam_khong["error"]["code"], "invalid_value", "{nam_khong}");
+    }
 
     for duong in ["/api/nguoi-dung", "/api/modules"] {
         let (ma, _, j) = goi(&app, yeu_cau("GET", duong)
@@ -767,4 +774,234 @@ async fn nguoi_dung_cu_thieu_pham_vi_toi_da_khong_ghi_null() {
     let cu = sau["nguoi_dung"].as_array().unwrap().iter()
         .find(|m| m["id"] == "nd_cu0000000001").unwrap();
     assert!(cu.get("pham_vi_toi_da").is_none(), "{cu}");
+}
+
+#[tokio::test]
+async fn proxy_tin_cay_xfp_mau_thuan_tu_choi_cap_phien() {
+    let tam = ThuMucTam::tao();
+    let peer_ngoai = SocketAddr::from((Ipv4Addr::new(198, 51, 100, 2), 44321));
+    let yc_tu = |pp: &str, duong: &str, peer: SocketAddr| {
+        Request::builder()
+            .method(pp)
+            .uri(duong)
+            .header(header::HOST, "testserver")
+            .extension(ConnectInfo(peer))
+    };
+
+    // Chưa đặt URL công khai, bật WEB2API_TIN_PROXY=1: X-Forwarded-Proto mơ hồ phải bị từ chối khi cấp phiên.
+    let app_tin = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA), ("WEB2API_TIN_PROXY", "1")]);
+    let (ma, dau, j) = goi(
+        &app_tin,
+        yc_tu("POST", "/api/thiet-lap", peer_ngoai).header("x-forwarded-proto", "http, https"),
+        json!({"ma_thiet_lap": KHOA_QT_GIA, "ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 400);
+    assert!(dau.get(header::SET_COOKIE).is_none());
+    assert_eq!(j["error"]["code"], "invalid_forwarded_proto");
+
+    // Thiết lập hợp lệ rồi thử đăng nhập đúng với các dạng X-Forwarded-Proto mơ hồ/lạ.
+    let (ma, _, _) = goi(
+        &app_tin,
+        yc_tu("POST", "/api/thiet-lap", peer_ngoai).header("x-forwarded-proto", "https"),
+        json!({"ma_thiet_lap": KHOA_QT_GIA, "ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+
+    for (mo_ta, yc) in [
+        ("gop_mau_thuan", yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "http, https")),
+        (
+            "hai_header_mau_thuan",
+            yc_tu("POST", "/api/dang-nhap", peer_ngoai)
+                .header("x-forwarded-proto", "https")
+                .header("x-forwarded-proto", "http"),
+        ),
+        ("giao_thuc_la", yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "ftp")),
+    ] {
+        let (ma, dau, j) = goi(
+            &app_tin,
+            yc,
+            json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+        ).await;
+        assert_eq!(ma, 400, "{mo_ta}");
+        assert!(dau.get(header::SET_COOKIE).is_none(), "{mo_ta}");
+        assert_eq!(j["error"]["code"], "invalid_forwarded_proto", "{mo_ta}");
+    }
+
+    // Khi đã giới hạn WEB2API_TRUST_PROXY: chỉ từ chối peer tin cậy, bỏ qua header từ peer lạ.
+    let app_cidr = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_TIN_PROXY", "1"),
+        ("WEB2API_TRUST_PROXY", "203.0.113.0/24"),
+    ]);
+    let peer_tin = SocketAddr::from((Ipv4Addr::new(203, 0, 113, 2), 44322));
+    let (ma, dau, j) = goi(
+        &app_cidr,
+        yc_tu("POST", "/api/dang-nhap", peer_tin).header("x-forwarded-proto", "http, https"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 400);
+    assert!(dau.get(header::SET_COOKIE).is_none());
+    assert_eq!(j["error"]["code"], "invalid_forwarded_proto");
+
+    let (ma, dau_la, _) = goi(
+        &app_cidr,
+        yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "http, https"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let cookie_la = dau_la[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie_la.starts_with("w2a_phien=") && !cookie_la.to_ascii_lowercase().contains("; secure"));
+
+    // Khi đã đặt URL công khai HTTPS khớp Host thì vẫn cấp cookie Secure.
+    let app_url = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_TIN_PROXY", "1"),
+        ("WEB2API_PUBLIC_URL", "https://testserver"),
+    ]);
+    let (ma, dau_url, _) = goi(
+        &app_url,
+        yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "http, https"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let cookie_url = dau_url[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie_url.starts_with("__Host-w2a_phien=") && cookie_url.to_ascii_lowercase().contains("; secure"));
+}
+
+#[tokio::test]
+async fn dang_nhap_that_bai_che_bi_mat_trong_nhat_ky() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_RL_LOI_XAC_THUC", "0"),
+    ]);
+    let khoa_sk = "sk-lan-0000000000000000000000000000xyzw";
+    for ten in [khoa_sk, KHOA_QT_GIA] {
+        let (ma, _, _) = goi(
+            &app,
+            yeu_cau("POST", "/api/dang-nhap"),
+            json!({"ten_dang_nhap": ten, "mat_khau": "SaiMatKhauMau-2026"}),
+        ).await;
+        assert_eq!(ma, 401);
+    }
+
+    let tam_cach = ThuMucTam::tao();
+    let khoa_co_cach = "khoa qt gia co cach 4321";
+    let app_cach = tao_app(&tam_cach.0, &[
+        ("WEB2API_ADMIN_KEY", khoa_co_cach),
+        ("WEB2API_RL_LOI_XAC_THUC", "0"),
+    ]);
+    let (ma, _, _) = goi(
+        &app_cach,
+        yeu_cau("POST", "/api/dang-nhap"),
+        json!({"ten_dang_nhap": khoa_co_cach, "mat_khau": "SaiMatKhauMau-2026"}),
+    ).await;
+    assert_eq!(ma, 401);
+
+    let doc_nhat_ky = |dir: &Path| -> Vec<Value> {
+        fs::read_to_string(dir.join("nhat_ky").join("nhat_ky.jsonl"))
+            .unwrap()
+            .lines()
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| serde_json::from_str::<Value>(d).unwrap())
+            .collect()
+    };
+
+    let ds = doc_nhat_ky(&tam.0);
+    assert_eq!(ds.len(), 2);
+    for (rec, khoa, tien_to, duoi_che) in [
+        (&ds[0], khoa_sk, "sk-lan-", "…xyzw"),
+        (&ds[1], KHOA_QT_GIA, "AIzaSyKIEMNGHIEM", "…0009"),
+    ] {
+        let tom_tat = rec["tom_tat"].as_str().unwrap();
+        let ten_log = rec["them"]["ten_dang_nhap"].as_str().unwrap();
+        assert!(!tom_tat.contains(khoa) && !tom_tat.contains(tien_to), "{tom_tat}");
+        assert!(!ten_log.contains(khoa) && !ten_log.contains(tien_to), "{ten_log}");
+        assert!(tom_tat.contains(duoi_che), "{tom_tat}");
+        assert_eq!(ten_log, duoi_che);
+    }
+
+    let ds_cach = doc_nhat_ky(&tam_cach.0);
+    assert_eq!(ds_cach.len(), 1);
+    let tom_tat = ds_cach[0]["tom_tat"].as_str().unwrap();
+    let ten_log = ds_cach[0]["them"]["ten_dang_nhap"].as_str().unwrap();
+    assert!(!tom_tat.contains(khoa_co_cach) && !tom_tat.contains("khoa qt gia"), "{tom_tat}");
+    assert!(!ten_log.contains(khoa_co_cach) && !ten_log.contains("khoa qt gia"), "{ten_log}");
+    assert!(tom_tat.contains("…4321"), "{tom_tat}");
+    assert_eq!(ten_log, "…4321");
+}
+
+#[tokio::test]
+async fn nhat_ky_xoay_vong_theo_tran_mb_va_giu_chuoi_bam() {
+    use std::collections::BTreeMap;
+
+    let tam = ThuMucTam::tao();
+    let app = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_NHAT_KY_TOI_DA_MB", "0.001"),
+        ("WEB2API_RL_LOI_XAC_THUC", "0"),
+        ("WEB2API_DANG_NHAP_SAI_TOI_DA", "100"),
+        ("WEB2API_DANG_NHAP_TOAN_CUC_SAI_TOI_DA", "100"),
+    ]);
+    for i in 0..6_u32 {
+        let (ma, _, _) = goi(
+            &app,
+            yeu_cau("POST", "/api/dang-nhap"),
+            json!({"ten_dang_nhap": format!("ten-sai-{i}"), "mat_khau": "SaiMatKhauMau-2026"}),
+        ).await;
+        assert_eq!(ma, 401);
+    }
+
+    let dir = tam.0.join("nhat_ky");
+    let tep_cu_1 = dir.join("nhat_ky.1.jsonl");
+    let tep_cu_2 = dir.join("nhat_ky.2.jsonl");
+    let tep_hien_tai = dir.join("nhat_ky.jsonl");
+    assert!(tep_cu_1.is_file(), "phải xoay sang nhat_ky.1.jsonl");
+    assert!(!tep_cu_2.exists(), "tệp quá cũ nhat_ky.2.jsonl phải bị dọn theo trần tổng");
+    assert!(tep_hien_tai.is_file(), "tệp hiện tại phải tồn tại");
+
+    let mut tong_byte: u64 = 0;
+    let mut bam_truoc: Option<String> = None;
+    for tep in [&tep_cu_1, &tep_hien_tai] {
+        let co = fs::metadata(tep).unwrap().len();
+        assert!(co <= 512, "{} vượt trần 512 byte: {co}", tep.display());
+        tong_byte += co;
+        let raw = fs::read_to_string(tep).unwrap();
+        let cac_dong: Vec<&str> = raw.lines().filter(|d| !d.trim().is_empty()).collect();
+        assert!(!cac_dong.is_empty(), "{} không được rỗng", tep.display());
+        for dong in cac_dong {
+            let mut rec: BTreeMap<String, Value> = serde_json::from_str(dong).unwrap();
+            let bam = rec.remove("bam").unwrap().as_str().unwrap().to_owned();
+            let truoc = rec.get("truoc").unwrap().as_str().unwrap().to_owned();
+            let chuan = serde_json::to_string(&rec).unwrap();
+            let tinh_lai = may_chu::kho_web::bam_sha256(format!("{truoc}{chuan}").as_bytes());
+            assert_eq!(bam, tinh_lai, "băm bản ghi không khớp");
+            if let Some(ref mong_doi) = bam_truoc {
+                assert_eq!(&truoc, mong_doi, "chuỗi băm bị đứt qua ranh giới tệp");
+            }
+            bam_truoc = Some(bam);
+        }
+    }
+    assert!(tong_byte <= 1048, "tổng dung lượng nhật ký vượt trần 1048 byte: {tong_byte}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nhat_ky_tu_choi_lien_ket_tuong_trung() {
+    let tam = ThuMucTam::tao();
+    let dir = tam.0.join("nhat_ky");
+    fs::create_dir_all(&dir).unwrap();
+    let muc_tieu = tam.0.join("muc_tieu_ngoai.txt");
+    fs::write(&muc_tieu, "giu-nguyen").unwrap();
+    let lien_ket = dir.join("nhat_ky.jsonl");
+    std::os::unix::fs::symlink(&muc_tieu, &lien_ket).unwrap();
+
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let (ma, _, _) = goi(
+        &app,
+        yeu_cau("POST", "/api/dang-nhap"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": "SaiMatKhauMau-2026"}),
+    ).await;
+    assert_eq!(ma, 401);
+    assert_eq!(fs::read_to_string(&muc_tieu).unwrap(), "giu-nguyen");
 }

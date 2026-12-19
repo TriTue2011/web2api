@@ -42,6 +42,7 @@ pub struct CauHinhWeb {
     ip_quan_tri: Option<Vec<Mang>>,
     proxy_tin_cay: Option<Vec<Mang>>,
     pub(super) nhat_ky_chuoi_bam: bool,
+    pub(super) nhat_ky_toi_da_mb: f64,
     pub(super) sai_toi_da: u32,
     pub(super) sai_toan_cuc: u32,
     pub(super) khoa_phut: u32,
@@ -88,6 +89,10 @@ impl CauHinhWeb {
             .and_then(|s| s.trim().parse::<usize>().ok())
             .filter(|s| *s > 0)
             .unwrap_or(16);
+        let nhat_ky_toi_da_mb = tra("WEB2API_NHAT_KY_TOI_DA_MB")
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|v| *v > 0.0 && v.is_finite())
+            .unwrap_or(20.0);
         Self {
             tin_proxy: tra("WEB2API_TIN_PROXY")
                 .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")),
@@ -95,6 +100,7 @@ impl CauHinhWeb {
             ip_quan_tri: danh_sach("WEB2API_QT_IP_CHO_PHEP"),
             proxy_tin_cay: danh_sach("WEB2API_TRUST_PROXY"),
             nhat_ky_chuoi_bam: tra("WEB2API_NHAT_KY_CHUOI_BAM").is_none_or(|s| s.trim() != "0"),
+            nhat_ky_toi_da_mb,
             sai_toi_da: so("WEB2API_DANG_NHAP_SAI_TOI_DA", 5, 1),
             sai_toan_cuc: so("WEB2API_DANG_NHAP_TOAN_CUC_SAI_TOI_DA", 50, 1),
             khoa_phut: so("WEB2API_DANG_NHAP_KHOA_PHUT", 15, 1),
@@ -170,41 +176,78 @@ pub(super) fn ip_khach_an_toan(cau_hinh: &CauHinhWeb, req: &Request) -> DiaChiKh
     DiaChiKhach { ip, vong_lap_truc_tiep: false }
 }
 
-fn x_forwarded_proto_la_https(req: &Request) -> bool {
-    let mut co_gia_tri = false;
-    for gia_tri in req.headers().get_all("x-forwarded-proto").iter() {
-        let Ok(chuoi) = gia_tri.to_str() else {
-            return false;
-        };
-        for phan in chuoi.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            if !phan.eq_ignore_ascii_case("https") {
-                return false;
-            }
-            co_gia_tri = true;
-        }
-    }
-    co_gia_tri
+enum TrangThaiXfp {
+    KhongCo,
+    Http,
+    Https,
+    MoHo,
 }
 
-pub(super) fn la_https(state: &AppState, req: &Request) -> bool {
-    let cau_hinh = &state.cau_hinh.xac_thuc_web;
-    let chap_nhan_xfp = cau_hinh.tin_proxy
-        && (cau_hinh.proxy_tin_cay.is_none() || la_proxy_tin_cay(cau_hinh, req));
-    if req.uri().scheme_str() == Some("https")
-        || (chap_nhan_xfp && x_forwarded_proto_la_https(req))
-    {
-        return true;
+fn phan_tich_xfp(req: &Request) -> TrangThaiXfp {
+    let mut co_header = false;
+    let mut co_http = false;
+    let mut co_https = false;
+    for gia_tri in req.headers().get_all("x-forwarded-proto").iter() {
+        co_header = true;
+        let Ok(chuoi) = gia_tri.to_str() else {
+            return TrangThaiXfp::MoHo;
+        };
+        let mut co_phan = false;
+        for phan in chuoi.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            co_phan = true;
+            if phan.eq_ignore_ascii_case("https") {
+                co_https = true;
+            } else if phan.eq_ignore_ascii_case("http") {
+                co_http = true;
+            } else {
+                return TrangThaiXfp::MoHo;
+            }
+        }
+        if !co_phan {
+            return TrangThaiXfp::MoHo;
+        }
+    }
+    if !co_header {
+        TrangThaiXfp::KhongCo
+    } else if co_https && !co_http {
+        TrangThaiXfp::Https
+    } else if co_http && !co_https {
+        TrangThaiXfp::Http
+    } else {
+        TrangThaiXfp::MoHo
+    }
+}
+
+pub(super) fn xac_dinh_https(state: &AppState, req: &Request) -> Result<bool, LoiApi> {
+    if req.uri().scheme_str() == Some("https") {
+        return Ok(true);
     }
     let public = crate::host::dia_chi_cong_khai(state);
     let host = req.headers().get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<Authority>().ok());
-    match (public, host) {
-        (Some(public), Some(host)) if public.scheme() == "https" => {
-            public
-                .host_str()
-                .is_some_and(|s| s.trim_end_matches('.').eq_ignore_ascii_case(host.host().trim_end_matches('.')))
-        }
-        _ => false,
+    if let (Some(public), Some(host)) = (public, host)
+        && public.scheme() == "https"
+        && public
+            .host_str()
+            .is_some_and(|s| s.trim_end_matches('.').eq_ignore_ascii_case(host.host().trim_end_matches('.')))
+    {
+        return Ok(true);
+    }
+    let cau_hinh = &state.cau_hinh.xac_thuc_web;
+    let chap_nhan_xfp = cau_hinh.tin_proxy
+        && (cau_hinh.proxy_tin_cay.is_none() || la_proxy_tin_cay(cau_hinh, req));
+    if !chap_nhan_xfp {
+        return Ok(false);
+    }
+    match phan_tich_xfp(req) {
+        TrangThaiXfp::Https => Ok(true),
+        TrangThaiXfp::Http | TrangThaiXfp::KhongCo => Ok(false),
+        TrangThaiXfp::MoHo => Err(LoiApi::new(
+            400,
+            "Tiêu đề X-Forwarded-Proto từ proxy tin cậy không hợp lệ hoặc mâu thuẫn.",
+            Some("invalid_request_error"),
+            Some("invalid_forwarded_proto"),
+        )),
     }
 }
