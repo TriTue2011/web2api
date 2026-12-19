@@ -39,6 +39,41 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Ghi mốc giây Unix dưới dạng thời gian UTC có hậu tố `+00:00` như kho Python.
+pub fn ghi_iso_utc_secs(moc: i64) -> String {
+    let ngay = moc.div_euclid(86_400) + 719_468;
+    let chu_ky = ngay.div_euclid(146_097);
+    let ngay_trong_chu_ky = ngay.rem_euclid(146_097);
+    let nam_trong_chu_ky = (ngay_trong_chu_ky - ngay_trong_chu_ky / 1_460
+        + ngay_trong_chu_ky / 36_524
+        - ngay_trong_chu_ky / 146_096) / 365;
+    let nam = nam_trong_chu_ky + chu_ky * 400;
+    let ngay_trong_nam = ngay_trong_chu_ky
+        - (365 * nam_trong_chu_ky + nam_trong_chu_ky / 4 - nam_trong_chu_ky / 100);
+    let thang_tu_thang_ba = (5 * ngay_trong_nam + 2) / 153;
+    let ngay = ngay_trong_nam - (153 * thang_tu_thang_ba + 2) / 5 + 1;
+    let thang = if thang_tu_thang_ba < 10 { thang_tu_thang_ba + 3 } else { thang_tu_thang_ba - 9 };
+    let nam = nam + i64::from(thang <= 2);
+    let trong_ngay = moc.rem_euclid(86_400);
+    let gio = trong_ngay / 3_600;
+    let phut = trong_ngay / 60 % 60;
+    let giay = trong_ngay % 60;
+    format!("{nam:04}-{thang:02}-{ngay:02}T{gio:02}:{phut:02}:{giay:02}+00:00")
+}
+
+#[cfg(test)]
+#[test]
+fn ghi_iso_utc_khop_ngay_nhuan_va_moc_truoc_unix() {
+    for s in [
+        "1969-12-31T23:59:59+00:00",
+        "1970-01-01T00:00:00+00:00",
+        "2000-02-29T12:34:56+00:00",
+        "2100-03-01T00:00:00+00:00",
+    ] {
+        assert_eq!(ghi_iso_utc_secs(parse_iso_utc_secs(s).expect("mốc UTC hợp lệ")), s);
+    }
+}
+
 fn doc_so_ascii(bytes: &[u8], so_chu_so: usize) -> Option<(i64, &[u8])> {
     if bytes.len() < so_chu_so {
         return None;

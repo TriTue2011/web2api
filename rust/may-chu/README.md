@@ -43,6 +43,7 @@ W2A_GEMINI_COOKIES_FILE="./secrets/gemini-cookies.json" \
 | `WEB2API_BIND` | `127.0.0.1` | Địa chỉ IP lắng nghe (`0.0.0.0` nếu muốn mở ra mạng LAN) |
 | `WEB2API_PORT` | `8000` | Cổng TCP lắng nghe của máy chủ HTTP |
 | `WEB2API_DATA` | `/data` | Thư mục dữ liệu lưu cấu hình và kho bí mật |
+| `WEB2API_WEB_DIR` | `web/` cạnh tệp chạy hoặc `/app/web` | Thư mục tài nguyên công khai của giao diện. Trỏ tới `web/` của kho khi chạy bản dựng cục bộ. |
 | `W2A_GEMINI_COOKIES_FILE` | *(rỗng)* | Đường dẫn tới tệp chứa một hoặc nhiều bộ cookie `gemini.google.com` |
 | `W2A_GEMINI_DUONG_TRUYEN` | `cu` | Đường truyền `gemini-web`: `cu` (luồng `batchexecute` mặc định) hoặc `moi` (luồng qua BotGuard) |
 | `W2A_GEMINI_BOTGUARD_URL` | *(rỗng)* | Địa chỉ dịch vụ phụ BotGuard (chỉ dùng khi bật đường truyền `moi`) |
@@ -174,6 +175,7 @@ Trỏ cấu hình nhà cung cấp tương thích OpenAI của **Ralo** về:
 
 ## 6. Giới hạn hiện tại
 
+- Giao diện được phục vụ trực tiếp từ `WEB2API_WEB_DIR`, gồm các tuyến xác thực web `/api/thiet-lap`, `/api/dang-nhap*`, `/api/dang-xuat`, `/api/toi/*` (kể cả tạo/xem/thu hồi khoá khách và 2FA), `/api/nguoi-dung*` và `/api/bao-mat/*`. Các API quản trị ngoài phạm vi này vẫn trả `501 not_yet_ported` sau xác thực; giao diện bỏ qua dữ liệu chưa có khi khởi tạo trang.
 - **Chưa kiểm thử mạng thật với Google trong hộp cát:** môi trường dựng/kiểm thử không có kết nối ra ngoài, nên luồng `gemini-web` mới được xác minh bằng máy chủ giả cục bộ; giao thức web của Google không chính thức và có thể thay đổi bất cứ lúc nào.
 - **Đường truyền `moi` cần dịch vụ phụ BotGuard:** luồng mặc định `W2A_GEMINI_DUONG_TRUYEN=cu` gọi trực tiếp `batchexecute`; nếu chuyển sang `moi`, cần triển khai thêm dịch vụ phụ BotGuard chạy Chrome/Node riêng và khai báo `W2A_GEMINI_BOTGUARD_URL` cùng `W2A_GEMINI_BOTGUARD_KEY`. Lưu ý: lõi Rust áp kiểm tra chống SSRF cho `W2A_GEMINI_BOTGUARD_URL`, nên nếu chạy dịch vụ phụ trên `127.0.0.1` cùng máy khi thử nghiệm thì cần đặt `WEB2API_TEST_CHO_PHEP_LOOPBACK=1` (khuyến nghị đặt trên mạng nội bộ Docker/LAN ở môi trường thật).
 - **Cơ chế stream hiện tại:** khi phát SSE, máy chủ gom đủ và lọc sạch khung đáp án (đặc biệt khi dùng `tools` hoặc cần phát khung OpenAI SSE hợp lệ) rồi trả về cho client thay vì xả nguyên văn cú pháp thô của Google.

@@ -54,7 +54,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let app = tao_router(state);
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(cho_tin_hieu_dung())
         .await?;
 

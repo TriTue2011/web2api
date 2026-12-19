@@ -26,6 +26,7 @@ NGOAI_LE_DOCS_NGOAI_MA = {
     "WEB2API_DATA_DIR": "Chỉ đọc bởi docker-compose.yml: thư mục dữ liệu trên máy chủ gắn vào container",
     "WEB2API_DEMO_DIR": "Chỉ đọc bởi test dc-lite (test/test_web2api_dc_lite.py): thư mục HTML demo ngoài kho",
     "WEB2API_PORT": "Chỉ đọc bởi docker-compose.yml: cổng dịch vụ trên máy chủ",
+    "WEB2API_WEB_DIR": "Chỉ đọc bởi máy chủ Rust (rust/may-chu/src/cau_hinh.rs): thư mục giao diện tĩnh web/",
 }
 
 #: Ngoại lệ biến trong mã nhưng không cần có trong docs (nếu có; hiện tại rỗng vì mọi biến đều phải có trong docs).

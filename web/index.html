@@ -37,6 +37,9 @@
     } else if (err && err.ma === 403) {
       // 403 = đã đăng nhập nhưng không phải quản trị: đưa tới trang tự phục vụ (khoá/mật khẩu của chính mình).
       location.replace('He-thong-Bao-mat.dc.html');
+    } else if (err && err.ma === 501 && err.code === 'not_yet_ported') {
+      // Phiên quản trị đã được kiểm tra. Trang Hệ thống có thể mở khi danh mục tính năng chưa sẵn sàng.
+      location.replace('He-thong.dc.html');
     } else {
       // Lỗi tạm (500, 503, 429, đứt mạng...): ở lại trang «/», hiện thông báo kèm nút «Thử lại»
       const tt = document.getElementById('tt');

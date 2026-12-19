@@ -5102,6 +5102,7 @@ Xác minh mã 2FA dùng ngân sách lỗi chung, tách khỏi bộ đếm đăng
 | Biến môi trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `WEB2API_DATA` | `/data` | Thư mục dữ liệu (khoá, cấu hình, module cài thêm) |
+| `WEB2API_WEB_DIR` | `web/` cạnh tệp chạy hoặc `/app/web` | Chỉ dành cho máy chủ Rust. Thư mục tài nguyên công khai, trong đó `/` phục vụ `index.html`. |
 | `WEB2API_RUST_LOI_OPENAI` | `off` | Chuỗi đọc mỗi lần tạo hoặc làm sạch lỗi. `off` và giá trị lạ dùng Python, `shadow` so Rust với Python và giữ kết quả hoặc lỗi Python, `new` dùng Rust. Thiếu extension, lỗi nạp hoặc lệch bản Unicode thì lùi về Python. |
 | `WEB2API_RUST_MODULE_AI_SSE` | `off` | Chuỗi đọc mỗi lần chuyển dữ liệu sang SSE. `off` và giá trị lạ dùng Python, `shadow` đối chiếu và giữ kết quả hoặc lỗi Python, `new` dùng Rust và lùi về Python khi thiếu native, gọi lỗi hoặc sai kiểu trả về. |
 | `WEB2API_RUST_KIEU_CHAT` | `off` | Thử nghiệm đơn vị kiểm số nguyên Rust: `shadow` chạy đôi, trả kết quả Python và log mã cố định nếu lệch; `new` gọi Rust. Thiếu thư viện → cảnh báo cố định và lùi Python. Giá trị khác tắt; đọc mỗi lần gọi. Cách dựng và giới hạn: `docs/RUST-LO-TRINH.md`. |

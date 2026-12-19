@@ -7,6 +7,8 @@ use std::path::PathBuf;
 #[derive(Clone)]
 pub struct CauHinh {
     pub data_dir: PathBuf,
+    pub web_dir: PathBuf,
+    pub xac_thuc_web: crate::xac_thuc_web::CauHinhWeb,
     pub bind: String,
     pub port: u16,
     pub admin_key: Option<String>,
@@ -32,6 +34,7 @@ impl fmt::Debug for CauHinh {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CauHinh")
             .field("data_dir", &self.data_dir)
+            .field("web_dir", &self.web_dir)
             .field("bind", &self.bind)
             .field("port", &self.port)
             .field("admin_key", &self.admin_key.as_ref().map(|_| "***"))
@@ -98,6 +101,10 @@ impl CauHinh {
         let data_dir = chuoi_khac_rong(tra("WEB2API_DATA"))
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/data"));
+        let web_dir = chuoi_khac_rong(tra("WEB2API_WEB_DIR"))
+            .map(PathBuf::from)
+            .unwrap_or_else(crate::web::thu_muc_mac_dinh);
+        let xac_thuc_web = crate::xac_thuc_web::CauHinhWeb::tu_tra_cuu(&tra);
 
         // Mặc định nghe ở loopback 127.0.0.1 — không công bố 0.0.0.0 khi chưa cấu hình tường minh.
         let bind = chuoi_khac_rong(tra("WEB2API_BIND")).unwrap_or_else(|| "127.0.0.1".to_string());
@@ -146,6 +153,8 @@ impl CauHinh {
 
         Self {
             data_dir,
+            web_dir,
+            xac_thuc_web,
             bind,
             port,
             admin_key,

@@ -348,11 +348,15 @@ async fn test_trang_dc_html_khoa_khach_tra_403() {
             }]
         }),
     );
-    let app = app_voi_cau_hinh(cau_hinh_tu_map(tmp.path(), &[]));
+    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web");
+    let app = app_voi_cau_hinh(cau_hinh_tu_map(
+        tmp.path(),
+        &[("WEB2API_WEB_DIR", web.to_str().expect("đường thư mục web"))],
+    ));
 
     let req = Request::builder()
         .method(Method::GET)
-        .uri("/He-thong.dc.html")
+        .uri("/He-thong%2edc%2ehtml")
         .header("Authorization", format!("Bearer {KHOA_KHACH_1}"))
         .body(Body::empty())
         .expect("req");
@@ -360,13 +364,34 @@ async fn test_trang_dc_html_khoa_khach_tra_403() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"]["code"], json!("forbidden"));
 
+    let req_khong_co = Request::builder()
+        .method(Method::GET)
+        .uri("/Khong-ton-tai.dc.html")
+        .header("Authorization", format!("Bearer {KHOA_KHACH_1}"))
+        .body(Body::empty())
+        .expect("req");
+    let (status_kc, _, body_kc) = doc_json(app.clone().oneshot(req_khong_co).await.expect("resp")).await;
+    assert_eq!(status_kc, StatusCode::FORBIDDEN);
+    assert_eq!(body_kc["error"]["code"], json!("forbidden"));
+
+    let req_qt = Request::builder()
+        .method(Method::GET)
+        .uri("/He-thong.dc.html")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp_qt = app.clone().oneshot(req_qt).await.expect("resp");
+    assert_eq!(resp_qt.status(), StatusCode::OK);
+    assert!(resp_qt.headers()["content-type"].to_str().unwrap().starts_with("text/html"));
+
     let req_no_auth = Request::builder()
         .method(Method::GET)
         .uri("/He-thong.dc.html")
         .body(Body::empty())
         .expect("req");
-    let (status_no, _, _) = doc_json(app.oneshot(req_no_auth).await.expect("resp")).await;
-    assert_eq!(status_no, StatusCode::UNAUTHORIZED);
+    let resp = app.oneshot(req_no_auth).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.headers()["content-type"].to_str().unwrap().starts_with("text/html"));
 }
 
 #[tokio::test]

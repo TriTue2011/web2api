@@ -7,9 +7,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use axum::http::HeaderMap;
+use zeroize::Zeroizing;
 
 use crate::cau_hinh::CauHinh;
-use crate::crypto::{BoBamSha256, BoGiaiMaKhoa, so_bang_thoi_gian_hang};
+use crate::crypto::{BoBamSha256, BoGiaiMaKhoa, bam_sha256, so_bang_thoi_gian_hang};
 use crate::kho::{
     self, BanGhiKhoaKhach, BanGhiNguoiDung, ThongTinSnapshot, doc_admin_key_chi_doc,
     doc_khoa_khach_chi_doc, doc_nguoi_dung_chi_doc,
@@ -374,13 +375,23 @@ fn lay_stat_tep(p: &Path) -> Result<Option<StatTep>, String> {
 
 #[derive(Debug, Default)]
 struct CacheXacThuc {
+    admin: Option<(StatTep, KhoaAdminTrongCache)>,
+    admin_ro_di_tru_loi: Option<(StatTep, KhoaAdminTrongCache)>,
     khoa_khach_stat: Option<StatTep>,
     khoa_khach: Option<Result<Vec<BanGhiKhoaKhach>, String>>,
     nguoi_dung_stat: Option<StatTep>,
     nguoi_dung: Option<Result<Vec<BanGhiNguoiDung>, String>>,
 }
 
-/// Bộ nhớ đệm stat-cache chỉ-đọc cho `khoa_khach.json` và `nguoi_dung.json`.
+struct KhoaAdminTrongCache(Zeroizing<String>);
+
+impl std::fmt::Debug for KhoaAdminTrongCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+/// Bộ nhớ đệm theo stat cho các kho xác thực chỉ đọc ở đường nóng.
 #[derive(Debug, Default)]
 pub struct KhoXacThuc {
     cache: Mutex<CacheXacThuc>,
@@ -396,7 +407,58 @@ impl KhoXacThuc {
         cau_hinh: &CauHinh,
         bo_giai_ma: &dyn BoGiaiMaKhoa,
     ) -> Result<Option<String>, String> {
-        doc_admin_key_chi_doc(cau_hinh, bo_giai_ma)
+        if let Some(ref khoa) = cau_hinh.admin_key {
+            return Ok(Some(khoa.clone()));
+        }
+        let p = kho::duong_an_toan_trong_goc(&cau_hinh.data_dir, "admin_key")?;
+        let stat = lay_stat_tep(&p)?;
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cu, khoa)) = &cache.admin
+            && stat.as_ref() == Some(cu)
+        {
+            return Ok(Some(khoa.0.as_str().to_string()));
+        }
+        cache.admin = None;
+        if cache.admin_ro_di_tru_loi.as_ref().is_some_and(|(cu, _)| stat.as_ref() != Some(cu)) {
+            cache.admin_ro_di_tru_loi = None;
+        }
+        let kq = match doc_admin_key_chi_doc(cau_hinh, bo_giai_ma) {
+            Err(e) if cache.admin_ro_di_tru_loi.is_some() => {
+                let raw = Zeroizing::new(fs::read(&p).map_err(|_| e.clone())?);
+                let bam = bam_sha256(&raw);
+                if !cache.admin_ro_di_tru_loi.as_ref().is_some_and(|(_, cu)| {
+                    so_bang_thoi_gian_hang(cu.0.as_bytes(), bam.as_bytes())
+                }) {
+                    return Err(e);
+                }
+                let ro = std::str::from_utf8(&raw).map_err(|_| e)?.trim();
+                Some(ro.to_string())
+            }
+            kq => kq?,
+        };
+        if stat != lay_stat_tep(&p)? {
+            return Err("Tệp khoá quản trị vừa thay đổi trong lúc đọc.".into());
+        }
+        if let (Some(st), Some(khoa)) = (stat, &kq) {
+            cache.admin = Some((st, KhoaAdminTrongCache(Zeroizing::new(khoa.clone()))));
+        }
+        Ok(kq)
+    }
+
+    pub(crate) fn chap_nhan_admin_ro_khi_di_tru_loi(&self, p: &Path, raw_da_kiem: &[u8]) -> Result<(), String> {
+        let stat = lay_stat_tep(p)?.ok_or("Tệp khoá quản trị vừa bị xoá.")?;
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.admin = None;
+        cache.admin_ro_di_tru_loi = Some((stat, KhoaAdminTrongCache(Zeroizing::new(bam_sha256(raw_da_kiem)))));
+        Ok(())
+    }
+
+    pub fn xoa_cache_khoa_khach_va_nguoi_dung(&self) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.khoa_khach_stat = None;
+        cache.khoa_khach = None;
+        cache.nguoi_dung_stat = None;
+        cache.nguoi_dung = None;
     }
 
     pub fn lay_khoa_khach(&self, cau_hinh: &CauHinh) -> Result<Vec<BanGhiKhoaKhach>, String> {
@@ -444,7 +506,30 @@ impl KhoXacThuc {
     }
 }
 
-fn khoa_het_han_hoac_tu_tat(k: &BanGhiKhoaKhach, khach_tu_tat_ngay: u64, now: i64) -> bool {
+pub(crate) fn tim_khoa_khach_theo_bam<'a>(
+    ds: &'a [BanGhiKhoaKhach], bam: &str, now: i64,
+) -> Option<&'a BanGhiKhoaKhach> {
+    let zero_hash = [b'0'; 64];
+    let mut khop = None;
+    for k in ds {
+        let khop_moi = so_bang_thoi_gian_hang(bam.as_bytes(), k.bam.as_bytes());
+        let khop_cu = match (&k.bam_cu, &k.cu_het_han) {
+            (Some(bc), Some(chh)) if la_tuong_lai(chh, now) => {
+                so_bang_thoi_gian_hang(bam.as_bytes(), bc.as_bytes())
+            }
+            _ => {
+                let _ = so_bang_thoi_gian_hang(bam.as_bytes(), &zero_hash);
+                false
+            }
+        };
+        if (khop_moi || khop_cu) && khop.is_none() {
+            khop = Some(k);
+        }
+    }
+    khop
+}
+
+pub(crate) fn khoa_het_han_hoac_tu_tat(k: &BanGhiKhoaKhach, khach_tu_tat_ngay: u64, now: i64) -> bool {
     if let Some(ref hh) = k.het_han
         && !la_tuong_lai(hh, now)
     {
@@ -541,26 +626,7 @@ pub fn xac_thuc_bearer(
     };
 
     let now = unix_now_secs();
-    let zero_hash = [b'0'; 64];
-    let mut khop: Option<&BanGhiKhoaKhach> = None;
-
-    for k in &ds_khach {
-        let khop_moi = so_bang_thoi_gian_hang(bam_hex.as_bytes(), k.bam.as_bytes());
-        let khop_cu = match (&k.bam_cu, &k.cu_het_han) {
-            (Some(bc), Some(chh)) if la_tuong_lai(chh, now) => {
-                so_bang_thoi_gian_hang(bam_hex.as_bytes(), bc.as_bytes())
-            }
-            _ => {
-                let _ = so_bang_thoi_gian_hang(bam_hex.as_bytes(), &zero_hash);
-                false
-            }
-        };
-        if (khop_moi || khop_cu) && khop.is_none() {
-            khop = Some(k);
-        }
-    }
-
-    let Some(khach) = khop else {
+    let Some(khach) = tim_khoa_khach_theo_bam(&ds_khach, &bam_hex, now) else {
         return Err(LoiApi::thieu_hoac_sai_khoa());
     };
 
