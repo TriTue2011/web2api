@@ -125,7 +125,7 @@ pub(super) async fn doi_mat_khau(state: &AppState, req: Request) -> Result<Respo
     state.kho_web.thu_hoi_phien_nguoi_dung(&nd.id, Some(&phien.bam))?;
     giu(&state.xac_thuc_web.ve_2fa).thu_hoi(&nd.id);
     if !bat_2fa {
-        giu(&state.xac_thuc_web.gioi_han).ten_dung(ip, &nd.ten_dang_nhap);
+        let _ = giu(&state.xac_thuc_web.gioi_han).ten_dung(&state.cau_hinh.xac_thuc_web, ip, &nd.ten_dang_nhap);
     }
     Ok(json_tra(json!({"ok": true})))
 }
@@ -328,8 +328,10 @@ pub(super) async fn xac_nhan_lai(state: &AppState, req: Request) -> Result<Respo
         return Err(LoiApi::new(403, "Chỉ quản trị viên mới có thể xác nhận lại quyền thao tác nguy hiểm.",
             Some("permission_error"), Some("forbidden")));
     }
+    let cfg = &state.cau_hinh.xac_thuc_web;
     let ip = ip_khach(state, &req);
-    giu(&state.xac_thuc_web.gioi_han).ip_kiem(ip)?;
+    let (bam_khoa, co_bearer) = super::gioi_han::bam_khoa_thu(req.headers());
+    giu(&state.xac_thuc_web.gioi_han).ip_kiem(cfg, ip, &bam_khoa, co_bearer)?;
     let (req, than) = doc_than_giu(state, req).await?;
     let mk = super::chuoi_tuy_chon_str(&than, "mat_khau")?;
     let ma = super::chuoi_tuy_chon_str(&than, "ma_2fa")?;
@@ -339,11 +341,11 @@ pub(super) async fn xac_nhan_lai(state: &AppState, req: Request) -> Result<Respo
     }
     if !mk.is_empty() {
         if state.kho_web.trang_thai_2fa(&nd.id)?.0 {
-            giu(&state.xac_thuc_web.gioi_han).ip_sai(&state.cau_hinh.xac_thuc_web, ip);
+            giu(&state.xac_thuc_web.gioi_han).ip_sai(cfg, ip, &bam_khoa);
             return Err(loi(401, "Tài khoản đã bật 2FA: xác nhận lại bằng mã 2FA, không dùng mật khẩu.", "can_ma_2fa"));
         }
         if let Err(e) = kiem_mat_khau(state, &nd, mk, ip, loi_step_up).await {
-            giu(&state.xac_thuc_web.gioi_han).ip_sai(&state.cau_hinh.xac_thuc_web, ip);
+            giu(&state.xac_thuc_web.gioi_han).ip_sai(cfg, ip, &bam_khoa);
             return Err(e);
         }
     }
@@ -354,7 +356,9 @@ pub(super) async fn xac_nhan_lai(state: &AppState, req: Request) -> Result<Respo
     }
     let (hop_le, da_goi_2fa) = if !mk.is_empty() {
         let hop_le = hien_tai.bam_mat_khau == nd.bam_mat_khau && !state.kho_web.trang_thai_2fa(&nd.id)?.0;
-        if hop_le { giu(&state.xac_thuc_web.gioi_han).ten_dung(ip, &nd.ten_dang_nhap); }
+        if hop_le {
+            let _ = giu(&state.xac_thuc_web.gioi_han).ten_dung(cfg, ip, &nd.ten_dang_nhap);
+        }
         (hop_le, false)
     } else if !ma.is_empty() {
         if state.kho_web.trang_thai_2fa(&nd.id)?.0 {
@@ -367,7 +371,7 @@ pub(super) async fn xac_nhan_lai(state: &AppState, req: Request) -> Result<Respo
     };
     if !hop_le {
         if !da_goi_2fa {
-            giu(&state.xac_thuc_web.gioi_han).ip_sai(&state.cau_hinh.xac_thuc_web, ip);
+            giu(&state.xac_thuc_web.gioi_han).ip_sai(cfg, ip, &bam_khoa);
         }
         return Err(loi_step_up());
     }

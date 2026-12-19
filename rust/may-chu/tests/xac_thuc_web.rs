@@ -42,7 +42,7 @@ impl Drop for ThuMucTam {
     }
 }
 
-fn app(du_lieu: &Path, tuy_chon: &[(&str, &str)]) -> Router {
+fn tao_app(du_lieu: &Path, tuy_chon: &[(&str, &str)]) -> Router {
     let cau_hinh = CauHinh::tu_tra_cuu(|ten| {
         if ten == "WEB2API_DATA" {
             return Some(du_lieu.to_string_lossy().into_owned());
@@ -101,7 +101,7 @@ const CAN_PHIEN: &[(&str, &str)] = &[
 #[tokio::test]
 async fn moi_phuong_thuc_can_phien_hoac_quan_tri_tra_401_khi_thieu_xac_thuc() {
     let tam = ThuMucTam::tao();
-    let app = app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
     for &(pp, duong) in QUAN_TRI.iter().chain(CAN_PHIEN.iter()) {
         let (ma, _, _) = goi(&app, yeu_cau(pp, duong), json!({})).await;
         assert_eq!(ma, 401, "{pp} {duong}");
@@ -111,7 +111,7 @@ async fn moi_phuong_thuc_can_phien_hoac_quan_tri_tra_401_khi_thieu_xac_thuc() {
 #[tokio::test]
 async fn thiet_lap_mot_lan_cookie_https_csrf_va_dang_xuat() {
     let tam = ThuMucTam::tao();
-    let app = app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA), ("WEB2API_PUBLIC_URL", "https://testserver")]);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA), ("WEB2API_PUBLIC_URL", "https://testserver")]);
     let (ma, _, cai_dat) = goi(&app, yeu_cau("GET", "/api/thiet-lap"), Value::Null).await;
     assert_eq!(ma, 200);
     assert_eq!(cai_dat, json!({"can_thiet_lap": true}));
@@ -185,7 +185,7 @@ async fn kho_python_w2a1_scrypt_phien_hai_buoc_va_chong_leo_thang_idor() {
     let mau: Value = serde_json::from_slice(&fs::read(du_lieu.join("mau-test.json")).unwrap()).unwrap();
     let gia_tri = |ten: &str| mau[ten].as_str().unwrap();
     let chinh = (0_u8..32).map(|b| format!("{b:02x}")).collect::<String>();
-    let app = app(&du_lieu, &[("WEB2API_KHOA_CHINH", &chinh)]);
+    let app = tao_app(&du_lieu, &[("WEB2API_KHOA_CHINH", &chinh)]);
     let cookie = format!("w2a_phien={}", gia_tri("token_an"));
     let (ma, _, j) = goi(&app, yeu_cau("GET", "/api/toi").header(header::COOKIE, &cookie), Value::Null).await;
     assert_eq!(ma, 200);
@@ -247,6 +247,33 @@ async fn kho_python_w2a1_scrypt_phien_hai_buoc_va_chong_leo_thang_idor() {
         .header(header::AUTHORIZATION, format!("Bearer {khoa_an_tho}")), Value::Null).await;
     assert_eq!(ma, 401);
 
+    // Tương thích hạn khoá chỉ ghi ngày (YYYY-MM-DD, đầu ngày UTC).
+    let (ma, _, _) = goi(&app, yeu_cau("GET", "/v1/models")
+        .header(header::AUTHORIZATION, format!("Bearer {}", gia_tri("khoa_khach_ngay"))), Value::Null).await;
+    assert_eq!(ma, 200, "khoá Python lưu het_han dạng chỉ ngày phải được chấp nhận");
+    let (ma, _, j_ngay) = goi(&app, yeu_cau("POST", "/api/toi/khoa")
+        .header(header::COOKIE, &cookie).header("x-csrf-token", gia_tri("csrf_an")),
+        json!({"nhan": "Khoa han ngay", "pham_vi": ["chat"], "het_han": "2030-01-01"})).await;
+    assert_eq!(ma, 200);
+    assert_eq!(j_ngay["khoa"]["het_han"], "2030-01-01");
+    let khoa_ngay_tho = j_ngay["khoa_tho"].as_str().unwrap().to_owned();
+    let (ma, _, _) = goi(&app, yeu_cau("GET", "/v1/models")
+        .header(header::AUTHORIZATION, format!("Bearer {khoa_ngay_tho}")), Value::Null).await;
+    assert_eq!(ma, 200);
+    let (ma, _, j_cu) = goi(&app, yeu_cau("POST", "/api/toi/khoa")
+        .header(header::COOKIE, &cookie).header("x-csrf-token", gia_tri("csrf_an")),
+        json!({"nhan": "Khoa han qua khu", "pham_vi": ["chat"], "het_han": "2020-01-01"})).await;
+    assert_eq!(ma, 200);
+    let khoa_cu_tho = j_cu["khoa_tho"].as_str().unwrap().to_owned();
+    let (ma, _, _) = goi(&app, yeu_cau("GET", "/v1/models")
+        .header(header::AUTHORIZATION, format!("Bearer {khoa_cu_tho}")), Value::Null).await;
+    assert_eq!(ma, 401);
+    let (ma, _, j_hong) = goi(&app, yeu_cau("POST", "/api/toi/khoa")
+        .header(header::COOKIE, &cookie).header("x-csrf-token", gia_tri("csrf_an")),
+        json!({"nhan": "Khoa ngay hong", "pham_vi": ["chat"], "het_han": "2030-02-29"})).await;
+    assert_eq!(ma, 400);
+    assert_eq!(j_hong["error"]["code"], "invalid_value");
+
     for duong in ["/api/nguoi-dung", "/api/modules"] {
         let (ma, _, j) = goi(&app, yeu_cau("GET", duong)
             .header(header::AUTHORIZATION, format!("Bearer {}", gia_tri("khoa_qt"))), Value::Null).await;
@@ -288,7 +315,7 @@ async fn kho_python_w2a1_scrypt_phien_hai_buoc_va_chong_leo_thang_idor() {
 #[tokio::test]
 async fn host_mang_thieu_trung_hong_va_lech_dia_chi_cong_khai_bi_chan() {
     let tam = ThuMucTam::tao();
-    let app = app(&tam.0, &[("WEB2API_PUBLIC_URL", "https://may.example")]);
+    let app = tao_app(&tam.0, &[("WEB2API_PUBLIC_URL", "https://may.example")]);
     for (hosts, ma) in [(&[][..], 400), (&["a.example", "a.example"][..], 400),
         (&["a.example:99999"][..], 400), (&["a.example"][..], 421), (&["may.example"][..], 200)]
     {
@@ -311,7 +338,7 @@ async fn host_mang_thieu_trung_hong_va_lech_dia_chi_cong_khai_bi_chan() {
     let (ma_v6, _, _) = ket_qua(&app, req_v6_loopback).await;
     assert_eq!(ma_v6, 200);
 
-    let app_khong_public = app(&tam.0, &[]);
+    let app_khong_public = tao_app(&tam.0, &[]);
     let req_docker = Request::get("/api/thiet-lap")
         .header(header::HOST, "web2api_core:8000")
         .extension(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 12345))))
@@ -324,7 +351,7 @@ async fn host_mang_thieu_trung_hong_va_lech_dia_chi_cong_khai_bi_chan() {
 #[tokio::test]
 async fn step_up_admin_bat_bien_admin_cuoi_doi_mat_khau_2fa_va_bo_chan_dang_nhap() {
     let tam = ThuMucTam::tao();
-    let app = app(
+    let app = tao_app(
         &tam.0,
         &[
             ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
@@ -458,9 +485,90 @@ async fn step_up_admin_bat_bien_admin_cuoi_doi_mat_khau_2fa_va_bo_chan_dang_nhap
 }
 
 #[tokio::test]
-async fn ip_bi_khoa_khong_the_lach_bang_bearer_quan_tri() {
+async fn cau_hinh_nang_cap_tin_proxy_nhan_https_tu_proxy_khac_container() {
     let tam = ThuMucTam::tao();
-    let app = app(&tam.0, &[
+    let peer_ngoai = SocketAddr::from((Ipv4Addr::new(198, 51, 100, 2), 44321));
+    let yc_tu = |pp: &str, duong: &str, peer: SocketAddr| {
+        Request::builder()
+            .method(pp)
+            .uri(duong)
+            .header(header::HOST, "testserver")
+            .extension(ConnectInfo(peer))
+    };
+
+    // Cấu hình nâng cấp Python cũ: chỉ bật WEB2API_TIN_PROXY=1, chưa đặt WEB2API_TRUST_PROXY hay URL công khai.
+    let app_tin = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA), ("WEB2API_TIN_PROXY", "1")]);
+    let (ma, dau, _) = goi(
+        &app_tin,
+        yc_tu("POST", "/api/thiet-lap", peer_ngoai).header("x-forwarded-proto", "https"),
+        json!({"ma_thiet_lap": KHOA_QT_GIA, "ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let cookie = dau[header::SET_COOKIE].to_str().unwrap();
+    let low = cookie.to_ascii_lowercase();
+    assert!(cookie.starts_with("__Host-w2a_phien="), "{cookie}");
+    assert!(low.contains("; secure") && low.contains("; httponly") && low.contains("; path=/") && low.contains("; samesite=strict"), "{cookie}");
+    let cookie_pair = cookie.split(';').next().unwrap().to_owned();
+
+    let (ma, _, _) = ket_qua(
+        &app_tin,
+        yc_tu("GET", "/api/toi", peer_ngoai)
+            .header(header::COOKIE, &cookie_pair)
+            .header("x-forwarded-proto", "https")
+            .body(Body::empty()).unwrap(),
+    ).await;
+    assert_eq!(ma, 200);
+
+    let (ma, _, _) = ket_qua(
+        &app_tin,
+        yc_tu("GET", "/api/toi", peer_ngoai)
+            .header(header::COOKIE, &cookie_pair)
+            .header("x-forwarded-proto", "http, https")
+            .body(Body::empty()).unwrap(),
+    ).await;
+    assert_eq!(ma, 401, "X-Forwarded-Proto mơ hồ không được coi là HTTPS");
+
+    // Khi tắt WEB2API_TIN_PROXY phải bỏ qua X-Forwarded-Proto.
+    let app_tat = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let (ma, dau_tat, _) = goi(
+        &app_tat,
+        yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "https"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let cookie_tat = dau_tat[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie_tat.starts_with("w2a_phien=") && !cookie_tat.to_ascii_lowercase().contains("; secure"));
+
+    // Khi đã đặt WEB2API_TRUST_PROXY thì chỉ tin X-Forwarded-Proto từ loopback hoặc CIDR tin cậy.
+    let app_cidr = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_TIN_PROXY", "1"),
+        ("WEB2API_TRUST_PROXY", "203.0.113.0/24"),
+    ]);
+    let (ma, dau_la, _) = goi(
+        &app_cidr,
+        yc_tu("POST", "/api/dang-nhap", peer_ngoai).header("x-forwarded-proto", "https"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let cookie_la = dau_la[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie_la.starts_with("w2a_phien=") && !cookie_la.to_ascii_lowercase().contains("; secure"));
+
+    let peer_tin = SocketAddr::from((Ipv4Addr::new(203, 0, 113, 2), 44322));
+    let (ma, dau_tin, _) = goi(
+        &app_cidr,
+        yc_tu("POST", "/api/dang-nhap", peer_tin).header("x-forwarded-proto", "https"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let cookie_tin = dau_tin[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie_tin.starts_with("__Host-w2a_phien=") && cookie_tin.to_ascii_lowercase().contains("; secure"));
+}
+
+#[tokio::test]
+async fn sai_cung_mot_khoa_bearer_chi_khoa_cap_khong_chan_khoa_dung() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(&tam.0, &[
         ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
         ("WEB2API_RL_LOI_XAC_THUC", "1"),
         ("WEB2API_RL_KHOA_GIAY", "60"),
@@ -477,11 +585,159 @@ async fn ip_bi_khoa_khong_the_lach_bang_bearer_quan_tri() {
             .body(Body::empty()).unwrap()).await;
         assert_eq!(ma, 401);
     }
-    let (ma, _, j) = ket_qua(&app, tao_yc()
-        .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
+    let (ma, dau, j) = ket_qua(&app, tao_yc()
+        .header(header::AUTHORIZATION, "Bearer khoa-sai-mau-0000")
         .body(Body::empty()).unwrap()).await;
     assert_eq!(ma, 429);
     assert_eq!(j["error"]["code"], "rate_limit_exceeded");
+    assert!(dau.get(header::RETRY_AFTER).is_some());
+
+    let (ma, _, _) = ket_qua(&app, tao_yc()
+        .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(ma, 200, "sai lặp một khoá không được khoá khoá quản trị đúng cùng IP");
+
+    let (ma, _, _) = ket_qua(&app, tao_yc()
+        .header(header::AUTHORIZATION, "Bearer khoa-sai-khac-0001")
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(ma, 401, "chưa vượt ngưỡng khoá sai riêng biệt thì chưa khoá cả IP");
+}
+
+#[tokio::test]
+async fn ip_bi_khoa_khong_the_lach_bang_bearer_quan_tri() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_RL_LOI_XAC_THUC", "30"),
+        ("WEB2API_RL_KHOA_GIAY", "60"),
+    ]);
+    let ip_do = SocketAddr::from((Ipv4Addr::new(203, 0, 113, 11), 23456));
+    let ip_khac = SocketAddr::from((Ipv4Addr::new(203, 0, 113, 12), 23456));
+    let ip_tin = SocketAddr::from((Ipv4Addr::new(203, 0, 113, 13), 23456));
+    let tao_yc = |ip: SocketAddr| {
+        Request::builder().method("GET").uri("/api/nguoi-dung")
+            .header(header::HOST, "testserver")
+            .extension(ConnectInfo(ip))
+    };
+
+    for i in 0..11_u32 {
+        let (ma, _, _) = ket_qua(&app, tao_yc(ip_do)
+            .header(header::AUTHORIZATION, format!("Bearer khoa-do-{i:02}"))
+            .body(Body::empty()).unwrap()).await;
+        assert_eq!(ma, 401, "khoá sai riêng biệt thứ {i}");
+    }
+    let (ma, dau, j) = ket_qua(&app, tao_yc(ip_do)
+        .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(ma, 429, "khoá quản trị chưa tin cậy từ IP đang bị khoá phải nhận 429");
+    assert_eq!(j["error"]["code"], "rate_limit_exceeded");
+    assert!(dau.get(header::RETRY_AFTER).is_some());
+
+    let (ma, _, _) = ket_qua(&app, tao_yc(ip_khac)
+        .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(ma, 200, "IP khác không bị ảnh hưởng");
+
+    // Khoá đã xác thực thành công từ IP này không bị khoá lây khi kẻ khác dò nhiều khoá sai.
+    let (ma, _, _) = ket_qua(&app, tao_yc(ip_tin)
+        .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(ma, 200);
+    for i in 0..11_u32 {
+        let (ma, _, _) = ket_qua(&app, tao_yc(ip_tin)
+            .header(header::AUTHORIZATION, format!("Bearer khoa-tin-do-{i:02}"))
+            .body(Body::empty()).unwrap()).await;
+        assert_eq!(ma, 401);
+    }
+    let (ma, _, _) = ket_qua(&app, tao_yc(ip_tin)
+        .header(header::AUTHORIZATION, "Bearer khoa-tin-do-11")
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(ma, 429);
+    let (ma, _, _) = ket_qua(&app, tao_yc(ip_tin)
+        .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
+        .body(Body::empty()).unwrap()).await;
+    assert_eq!(ma, 200, "khoá đã tin cậy từ IP này vẫn đi qua được");
+}
+
+#[tokio::test]
+async fn canh_bao_dang_nhap_thiet_bi_moi_va_sau_nhieu_lan_sai() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_TRUST_PROXY", "127.0.0.1"),
+    ]);
+    let (ma, _, _) = goi(
+        &app,
+        yeu_cau("POST", "/api/thiet-lap"),
+        json!({"ma_thiet_lap": KHOA_QT_GIA, "ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+
+    let doc_canh_bao = || -> Vec<Value> {
+        let raw = fs::read_to_string(tam.0.join("nhat_ky").join("nhat_ky.jsonl")).unwrap_or_default();
+        raw.lines()
+            .filter(|dong| !dong.trim().is_empty())
+            .map(|dong| serde_json::from_str::<Value>(dong).unwrap())
+            .filter(|rec| rec["kenh"] == "quan_tri" && rec["muc"] == "canh_bao")
+            .collect()
+    };
+
+    let (ma, _, _) = goi(
+        &app,
+        yeu_cau("POST", "/api/dang-nhap")
+            .header("x-forwarded-for", "198.51.100.10")
+            .header(header::USER_AGENT, "TrinhDuyetMoi-Nv57/1.0"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let cb1 = doc_canh_bao();
+    assert!(!cb1.is_empty(), "đăng nhập từ thiết bị/IP mới phải ghi cảnh báo");
+    let moi1 = cb1.last().unwrap();
+    let tom_tat1 = moi1["tom_tat"].as_str().unwrap();
+    assert!(tom_tat1.contains("thiết bị/IP chưa từng thấy") && tom_tat1.contains("admin-mau"), "{tom_tat1}");
+    assert!(!moi1.to_string().contains(MK_ADMIN));
+    assert_eq!(moi1["truoc"].as_str(), Some("GOC"));
+    let bam1 = moi1["bam"].as_str().unwrap();
+    assert_eq!(bam1.len(), 64);
+
+    let so_sau_lan_1 = cb1.len();
+    let (ma, _, _) = goi(
+        &app,
+        yeu_cau("POST", "/api/dang-nhap")
+            .header("x-forwarded-for", "198.51.100.10")
+            .header(header::USER_AGENT, "TrinhDuyetMoi-Nv57/1.0"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    assert_eq!(doc_canh_bao().len(), so_sau_lan_1, "thiết bị đã biết không cảnh báo lại");
+
+    let mk_sai = "SaiMatKhauCanhBao-2026";
+    for _ in 0..3 {
+        let (ma, _, _) = goi(
+            &app,
+            yeu_cau("POST", "/api/dang-nhap")
+                .header("x-forwarded-for", "198.51.100.10")
+                .header(header::USER_AGENT, "TrinhDuyetMoi-Nv57/1.0"),
+            json!({"ten_dang_nhap": "admin-mau", "mat_khau": mk_sai}),
+        ).await;
+        assert_eq!(ma, 401);
+    }
+    let truoc_dung = doc_canh_bao().len();
+    let (ma, _, _) = goi(
+        &app,
+        yeu_cau("POST", "/api/dang-nhap")
+            .header("x-forwarded-for", "198.51.100.10")
+            .header(header::USER_AGENT, "TrinhDuyetMoi-Nv57/1.0"),
+        json!({"ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    ).await;
+    assert_eq!(ma, 200);
+    let cb2 = doc_canh_bao();
+    assert!(cb2.len() > truoc_dung, "đăng nhập đúng sau 3 lần sai phải ghi cảnh báo");
+    let moi2 = cb2.last().unwrap();
+    let tom_tat2 = moi2["tom_tat"].as_str().unwrap();
+    assert!(tom_tat2.contains("sau 3 lần đăng nhập thất bại") && tom_tat2.contains("admin-mau"), "{tom_tat2}");
+    let chuoi_moi2 = moi2.to_string();
+    assert!(!chuoi_moi2.contains(MK_ADMIN) && !chuoi_moi2.contains(mk_sai));
 }
 
 #[tokio::test]
@@ -502,7 +758,7 @@ async fn nguoi_dung_cu_thieu_pham_vi_toi_da_khong_ghi_null() {
         .to_string(),
     )
     .unwrap();
-    let app = app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
     let (ma, _, _) = goi(&app, yeu_cau("POST", "/api/nguoi-dung")
         .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}")),
         json!({"vai": "user", "ten_dang_nhap": "user-moi", "mat_khau": "MatKhauUserMoi-2026"})).await;

@@ -31,7 +31,13 @@ B. Băng rôn cổng IP quản trị trống (mục 3(f) báo cáo NV46 v2):
 from __future__ import annotations
 
 import asyncio
+import os
+import socket
+import subprocess
+import time
+from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -50,8 +56,26 @@ UA_MOI = "TrinhDuyetMoi-Nv57/1.0"
 UA_CU = "TrinhDuyetCu-Nv57/1.0"
 
 
-@pytest.fixture
-def moi_truong(tmp_path, monkeypatch):
+GOC = Path(__file__).resolve().parent.parent
+
+
+def _tim_tep_chay_rust() -> Path:
+    tu_bien = os.environ.get("WEB2API_RUST_BIN", "").strip()
+    if tu_bien:
+        return Path(tu_bien)
+    for ung_vien in (
+        GOC / "rust/may-chu/target/debug/web2api-may-chu",
+        GOC / "rust/may-chu/target/release/web2api-may-chu",
+    ):
+        if ung_vien.is_file():
+            return ung_vien
+    return GOC / "rust/may-chu/target/debug/web2api-may-chu"
+
+
+_TEP_CHAY_RUST = _tim_tep_chay_rust()
+
+
+def _tao_moi_truong_python(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("WEB2API_DATA", str(data_dir))
@@ -71,11 +95,86 @@ def moi_truong(tmp_path, monkeypatch):
     gioi_han.khoi_dong()
 
     asyncio.run(nguoi_dung.tao_nguoi_dung(vai="admin", ten_dang_nhap="admin", mat_khau=MK_CHUAN))
+    return data_dir
+
+
+@pytest.fixture
+def moi_truong(tmp_path, monkeypatch):
+    data_dir = _tao_moi_truong_python(tmp_path, monkeypatch)
     with TestClient(app) as client:
         client._transport.client = ("127.0.0.1", 1234)
         client.app.state.so = SoModule()
         client.cookies.clear()
         yield client, data_dir
+
+
+@pytest.fixture(
+    params=[
+        "python",
+        pytest.param(
+            "rust",
+            marks=pytest.mark.skipif(
+                not _TEP_CHAY_RUST.is_file(),
+                reason="chưa có bản dựng máy chủ Rust",
+            ),
+        ),
+    ]
+)
+def moi_truong_dang_nhap(request, tmp_path, monkeypatch):
+    if request.param == "python":
+        data_dir = _tao_moi_truong_python(tmp_path, monkeypatch)
+        with TestClient(app) as client:
+            client._transport.client = ("127.0.0.1", 1234)
+            client.app.state.so = SoModule()
+            client.cookies.clear()
+            yield client, data_dir
+        return
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("WEB2API_DATA", str(data_dir))
+    monkeypatch.delenv("WEB2API_QT_IP_CHO_PHEP", raising=False)
+    asyncio.run(nguoi_dung.tao_nguoi_dung(vai="admin", ten_dang_nhap="admin", mat_khau=MK_CHUAN))
+
+    with socket.socket() as nghe:
+        nghe.bind(("127.0.0.1", 0))
+        cong = nghe.getsockname()[1]
+    env_rust = {
+        "WEB2API_BIND": "127.0.0.1",
+        "WEB2API_PORT": str(cong),
+        "WEB2API_DATA": str(data_dir),
+        "WEB2API_ADMIN_KEY": KHOA_QT,
+        "WEB2API_RL_LOI_XAC_THUC": "30",
+        "WEB2API_RL_CUA_SO_GIAY": "60",
+        "WEB2API_RL_KHOA_GIAY": "60",
+        "WEB2API_DANG_NHAP_SAI_TOI_DA": "5",
+        "WEB2API_DANG_NHAP_TOAN_CUC_SAI_TOI_DA": "50",
+        "WEB2API_DANG_NHAP_KHOA_PHUT": "15",
+        "WEB2API_TRUST_PROXY": "127.0.0.1,::1,203.0.113.0/24",
+    }
+    goc = f"http://127.0.0.1:{cong}"
+    with subprocess.Popen([str(_TEP_CHAY_RUST)], env=env_rust, stdout=subprocess.DEVNULL) as may_chu:
+        try:
+            with httpx.Client(timeout=0.5, trust_env=False) as http:
+                han = time.monotonic() + 5
+                while time.monotonic() < han and may_chu.poll() is None:
+                    try:
+                        if http.get(f"{goc}/health").status_code == 200:
+                            break
+                    except httpx.TransportError:
+                        time.sleep(0.05)
+                else:
+                    pytest.fail("Máy chủ Rust kiểm thử không mở cổng.")
+
+            with httpx.Client(base_url=goc, trust_env=False) as client:
+                yield client, data_dir
+        finally:
+            if may_chu.poll() is None:
+                may_chu.terminate()
+                try:
+                    may_chu.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    may_chu.kill()
 
 
 def _dang_nhap(client, ten="admin", mat_khau=MK_CHUAN, ip=IP_MOI, ua=UA_MOI):
@@ -94,10 +193,10 @@ def _so_canh_bao() -> int:
 # A. Cảnh báo đăng nhập bất thường
 # ─────────────────────────────────────────────────────────────────────────────
 
-def test_01a_dang_nhap_tu_thiet_bi_moi_ghi_canh_bao(moi_truong):
+def test_01a_dang_nhap_tu_thiet_bi_moi_ghi_canh_bao(moi_truong_dang_nhap):
     """Đăng nhập thành công từ (IP, User-Agent) chưa từng thấy → có bản ghi
     quan_tri/canh_bao về thiết bị mới (hợp đồng đề xuất ở đầu tệp)."""
-    client, _ = moi_truong
+    client, _ = moi_truong_dang_nhap
     truoc = _so_canh_bao()
     r = _dang_nhap(client)
     assert r.status_code == 200
@@ -107,21 +206,22 @@ def test_01a_dang_nhap_tu_thiet_bi_moi_ghi_canh_bao(moi_truong):
     ban_ghi = moi[0]
     assert "admin" in ban_ghi.get("tom_tat", "")
     assert MK_CHUAN not in str(ban_ghi), "cảnh báo không được chứa mật khẩu"
+    assert nhat_ky.kiem_tra_chuoi()["ok"] is True
 
 
-def test_01b_dang_nhap_lai_thiet_bi_da_biet_khong_canh_bao(moi_truong):
+def test_01b_dang_nhap_lai_thiet_bi_da_biet_khong_canh_bao(moi_truong_dang_nhap):
     """Đăng nhập lại từ cùng (IP, User-Agent) → không thêm cảnh báo (tránh báo động giả)."""
-    client, _ = moi_truong
+    client, _ = moi_truong_dang_nhap
     assert _dang_nhap(client).status_code == 200
     giua = _so_canh_bao()
     assert _dang_nhap(client).status_code == 200
     assert _so_canh_bao() == giua
 
 
-def test_01c_dang_nhap_dung_sau_nhieu_lan_sai_ghi_canh_bao(moi_truong):
+def test_01c_dang_nhap_dung_sau_nhieu_lan_sai_ghi_canh_bao(moi_truong_dang_nhap):
     """3 lần sai rồi đăng nhập đúng → bản ghi cảnh báo cho lần đăng nhập thành công
     nêu rõ có lần thất bại trước đó (hợp đồng đề xuất ở đầu tệp)."""
-    client, _ = moi_truong
+    client, _ = moi_truong_dang_nhap
     for _ in range(3):
         assert _dang_nhap(client, mat_khau=MK_SAI).status_code == 401
     truoc = _so_canh_bao()
@@ -131,6 +231,7 @@ def test_01c_dang_nhap_dung_sau_nhieu_lan_sai_ghi_canh_bao(moi_truong):
     ban_ghi = nhat_ky.doc(kenh="quan_tri", muc="canh_bao", gioi_han=50)[0]
     assert "thất bại" in ban_ghi.get("tom_tat", ""), "cảnh báo phải nêu số lần thất bại trước đó"
     assert MK_CHUAN not in str(ban_ghi) and MK_SAI not in str(ban_ghi)
+    assert nhat_ky.kiem_tra_chuoi()["ok"] is True
 
 
 def test_01d_dang_nhap_sai_ghi_canh_bao(moi_truong):

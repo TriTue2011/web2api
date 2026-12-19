@@ -30,6 +30,9 @@ def test_tao_mau_kho_xac_thuc_rust(tmp_path, monkeypatch):
     admin, an, binh = asyncio.run(tao_nguoi_dung_mau())
     phien, token = phien_web.tao_phien(an["id"])
     khoa_binh, khoa_tho_binh = khoa_khach.tao_khoa("Khoá mẫu của Bình", ["chat"], chu_id=binh["id"])
+    khoa_ngay, khoa_tho_ngay = khoa_khach.tao_khoa(
+        "Khoá mẫu hạn chỉ ghi ngày", ["chat"], chu_id=binh["id"], het_han="2030-01-01"
+    )
     bi_mat, _ = xac_thuc_2fa.bat_dau_dang_ky(admin["id"], admin["ten_dang_nhap"])
     bi_mat_bytes = base64.b32decode(bi_mat + "=" * (-len(bi_mat) % 8))
     ok, cac_ma_khoi_phuc = xac_thuc_2fa.xac_nhan_dang_ky(admin["id"], xac_thuc_2fa.sinh_totp(bi_mat_bytes))
@@ -43,6 +46,7 @@ def test_tao_mau_kho_xac_thuc_rust(tmp_path, monkeypatch):
 
         kho.ghi_nguyen_tu(du_lieu / "mau-test.json", json.dumps({
             "khoa_qt": khoa_qt, "khoa_khach": khoa_tho_binh, "khoa_khach_id": khoa_binh["id"],
+            "khoa_khach_ngay": khoa_tho_ngay, "khoa_khach_ngay_id": khoa_ngay["id"],
             "an_id": an["id"], "binh_id": binh["id"], "token_an": token, "csrf_an": phien["csrf"],
             "ma_khoi_phuc": cac_ma_khoi_phuc[0],
         }), quyen=0o600)

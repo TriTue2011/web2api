@@ -40,7 +40,8 @@ pub struct CauHinhWeb {
     pub tin_proxy: bool,
     pub public_url: Option<String>,
     ip_quan_tri: Option<Vec<Mang>>,
-    proxy_tin_cay: Vec<Mang>,
+    proxy_tin_cay: Option<Vec<Mang>>,
+    pub(super) nhat_ky_chuoi_bam: bool,
     pub(super) sai_toi_da: u32,
     pub(super) sai_toan_cuc: u32,
     pub(super) khoa_phut: u32,
@@ -92,7 +93,8 @@ impl CauHinhWeb {
                 .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")),
             public_url: tra("WEB2API_PUBLIC_URL").filter(|s| !s.trim().is_empty()),
             ip_quan_tri: danh_sach("WEB2API_QT_IP_CHO_PHEP"),
-            proxy_tin_cay: danh_sach("WEB2API_TRUST_PROXY").unwrap_or_default(),
+            proxy_tin_cay: danh_sach("WEB2API_TRUST_PROXY"),
+            nhat_ky_chuoi_bam: tra("WEB2API_NHAT_KY_CHUOI_BAM").is_none_or(|s| s.trim() != "0"),
             sai_toi_da: so("WEB2API_DANG_NHAP_SAI_TOI_DA", 5, 1),
             sai_toan_cuc: so("WEB2API_DANG_NHAP_TOAN_CUC_SAI_TOI_DA", 50, 1),
             khoa_phut: so("WEB2API_DANG_NHAP_KHOA_PHUT", 15, 1),
@@ -107,7 +109,8 @@ impl CauHinhWeb {
     }
 
     fn tin_cay_ip(&self, ip: IpAddr) -> bool {
-        ip.is_loopback() || self.proxy_tin_cay.iter().any(|mang| mang.chua(ip))
+        ip.is_loopback()
+            || self.proxy_tin_cay.as_ref().is_some_and(|mangs| mangs.iter().any(|mang| mang.chua(ip)))
     }
 
     pub(super) fn kiem_ip_quan_tri(&self, req: &Request) -> Result<(), LoiApi> {
@@ -167,13 +170,28 @@ pub(super) fn ip_khach_an_toan(cau_hinh: &CauHinhWeb, req: &Request) -> DiaChiKh
     DiaChiKhach { ip, vong_lap_truc_tiep: false }
 }
 
+fn x_forwarded_proto_la_https(req: &Request) -> bool {
+    let mut co_gia_tri = false;
+    for gia_tri in req.headers().get_all("x-forwarded-proto").iter() {
+        let Ok(chuoi) = gia_tri.to_str() else {
+            return false;
+        };
+        for phan in chuoi.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if !phan.eq_ignore_ascii_case("https") {
+                return false;
+            }
+            co_gia_tri = true;
+        }
+    }
+    co_gia_tri
+}
+
 pub(super) fn la_https(state: &AppState, req: &Request) -> bool {
     let cau_hinh = &state.cau_hinh.xac_thuc_web;
+    let chap_nhan_xfp = cau_hinh.tin_proxy
+        && (cau_hinh.proxy_tin_cay.is_none() || la_proxy_tin_cay(cau_hinh, req));
     if req.uri().scheme_str() == Some("https")
-        || (cau_hinh.tin_proxy
-            && la_proxy_tin_cay(cau_hinh, req)
-            && req.headers().get("x-forwarded-proto").and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("https")))
+        || (chap_nhan_xfp && x_forwarded_proto_la_https(req))
     {
         return true;
     }
