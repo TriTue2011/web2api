@@ -882,8 +882,8 @@ async fn dang_nhap_that_bai_che_bi_mat_trong_nhat_ky() {
         ("WEB2API_DANG_NHAP_TOAN_CUC_SAI_TOI_DA", "100"),
     ]);
     let khoa_sk = "sk-lan-0000000000000000000000000000xyzw";
-    let khoa_ngan = "khoa-tu-xa-9876";
-    let khoa_giong_env = "KHOA_DICH_VU_TU_XA_2026";
+    let khoa_ngan = "WEB2API_X";
+    let khoa_giong_env = "WEB2API_NHAT_KY_TOI_DA_MB";
     for ten in [khoa_sk, KHOA_QT_GIA, khoa_ngan, khoa_giong_env] {
         let (ma, _, _) = goi(
             &app,
@@ -920,8 +920,8 @@ async fn dang_nhap_that_bai_che_bi_mat_trong_nhat_ky() {
     for (rec, khoa, tien_to, duoi) in [
         (&ds[0], khoa_sk, "sk-lan-", "xyzw"),
         (&ds[1], KHOA_QT_GIA, "AIzaSyKIEMNGHIEM", "0009"),
-        (&ds[2], khoa_ngan, "khoa-tu-xa", "9876"),
-        (&ds[3], khoa_giong_env, "KHOA_DICH_VU", "2026"),
+        (&ds[2], khoa_ngan, "WEB2API_", "_X"),
+        (&ds[3], khoa_giong_env, "WEB2API_NHAT_KY", "DA_MB"),
     ] {
         let tom_tat = rec["tom_tat"].as_str().unwrap();
         let ten_log = rec["them"]["ten_dang_nhap"].as_str().unwrap();
