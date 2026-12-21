@@ -227,7 +227,7 @@ pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> 
         .into_response()
 }
 
-fn kiem_tra_content_length(headers: &HeaderMap, tran_bytes: usize, tran_mb: f64) -> Result<(), LoiApi> {
+pub(crate) fn kiem_tra_content_length(headers: &HeaderMap, tran_bytes: usize, tran_mb: f64) -> Result<(), LoiApi> {
     let Some(val) = headers.get(header::CONTENT_LENGTH) else {
         return Ok(());
     };
@@ -759,55 +759,17 @@ pub async fn v1_khong_co(State(state): State<AppState>, req: Request) -> Respons
     .into_response()
 }
 
-fn kiem_tra_quyen_quan_tri(state: &AppState, headers: &HeaderMap) -> Result<(), LoiApi> {
-    let danh_tinh = xac_thuc_bearer(
-        &state.cau_hinh,
-        &state.kho_xac_thuc,
-        state.bo_giai_ma.as_ref(),
-        state.bo_bam.as_ref(),
-        headers,
-    )?;
-    if danh_tinh.loai != LoaiNguoiGoi::QuanTri {
-        return Err(LoiApi::cam_truy_cap());
-    }
-    Ok(())
-}
-
 /// Tuyến `/api/*` quản trị: thiếu khoá → 401; khoá khách → 403 `forbidden`; quản trị → 501 `not_yet_ported`.
 pub async fn api_quan_tri(State(state): State<AppState>, req: Request) -> Response {
-    match kiem_tra_quyen_quan_tri(&state, req.headers()) {
+    match crate::xac_thuc_web::can_quan_tri(&state, &req) {
         Ok(()) => LoiApi::new(
             501,
             "Đường quản trị /api/* chưa chuyển sang máy chủ Rust.",
             Some("api_error"),
             Some("not_yet_ported"),
         )
+        .voi_tieu_de("Cache-Control", "no-store")
         .into_response(),
         Err(e) => e.into_response(),
     }
-}
-
-/// Các đường ngoài `/v1` và `/api`: chặn `.dc.html` đối với khoá khách (403) / chưa xác thực (401).
-pub async fn duong_ngoai_v1(State(state): State<AppState>, req: Request) -> Response {
-    let path = req.uri().path();
-    if path.ends_with(".dc.html") {
-        return match kiem_tra_quyen_quan_tri(&state, req.headers()) {
-            Ok(()) => LoiApi::new(
-                501,
-                "Trang quản trị giao diện chưa chuyển sang máy chủ Rust.",
-                Some("api_error"),
-                Some("not_yet_ported"),
-            )
-            .into_response(),
-            Err(e) => e.into_response(),
-        };
-    }
-    let sach = nhac_lai(path, TRAN_TOKEN);
-    LoiApi::new(
-        404,
-        format!("Không tìm thấy đường {sach}."),
-        Some("not_found_error"),
-        Some("not_found"),
-    )
-    .into_response()
 }

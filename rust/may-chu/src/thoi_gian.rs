@@ -39,6 +39,41 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Ghi mốc giây Unix dưới dạng thời gian UTC có hậu tố `+00:00` như kho Python.
+pub fn ghi_iso_utc_secs(moc: i64) -> String {
+    let ngay = moc.div_euclid(86_400) + 719_468;
+    let chu_ky = ngay.div_euclid(146_097);
+    let ngay_trong_chu_ky = ngay.rem_euclid(146_097);
+    let nam_trong_chu_ky = (ngay_trong_chu_ky - ngay_trong_chu_ky / 1_460
+        + ngay_trong_chu_ky / 36_524
+        - ngay_trong_chu_ky / 146_096) / 365;
+    let nam = nam_trong_chu_ky + chu_ky * 400;
+    let ngay_trong_nam = ngay_trong_chu_ky
+        - (365 * nam_trong_chu_ky + nam_trong_chu_ky / 4 - nam_trong_chu_ky / 100);
+    let thang_tu_thang_ba = (5 * ngay_trong_nam + 2) / 153;
+    let ngay = ngay_trong_nam - (153 * thang_tu_thang_ba + 2) / 5 + 1;
+    let thang = if thang_tu_thang_ba < 10 { thang_tu_thang_ba + 3 } else { thang_tu_thang_ba - 9 };
+    let nam = nam + i64::from(thang <= 2);
+    let trong_ngay = moc.rem_euclid(86_400);
+    let gio = trong_ngay / 3_600;
+    let phut = trong_ngay / 60 % 60;
+    let giay = trong_ngay % 60;
+    format!("{nam:04}-{thang:02}-{ngay:02}T{gio:02}:{phut:02}:{giay:02}+00:00")
+}
+
+#[cfg(test)]
+#[test]
+fn ghi_iso_utc_khop_ngay_nhuan_va_moc_truoc_unix() {
+    for s in [
+        "1969-12-31T23:59:59+00:00",
+        "1970-01-01T00:00:00+00:00",
+        "2000-02-29T12:34:56+00:00",
+        "2100-03-01T00:00:00+00:00",
+    ] {
+        assert_eq!(ghi_iso_utc_secs(parse_iso_utc_secs(s).expect("mốc UTC hợp lệ")), s);
+    }
+}
+
 fn doc_so_ascii(bytes: &[u8], so_chu_so: usize) -> Option<(i64, &[u8])> {
     if bytes.len() < so_chu_so {
         return None;
@@ -52,12 +87,14 @@ fn doc_so_ascii(bytes: &[u8], so_chu_so: usize) -> Option<(i64, &[u8])> {
     Some((val, duoi))
 }
 
-/// Phân tích chuỗi ISO-8601 (`YYYY-MM-DDTHH:MM:SS[.fff][Z|+HH:MM|-HH:MM]`) thành giây Unix UTC.
-/// Chuỗi không có múi giờ được hiểu là UTC (khớp hành vi Python `khoa_khach._la_tuong_lai`).
+/// Phân tích chuỗi ISO-8601 (`YYYY-MM-DD` hoặc `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|+HH:MM|-HH:MM]`)
+/// thành giây Unix UTC.
+/// Chuỗi chỉ có ngày được hiểu là `00:00:00` UTC; chuỗi không có múi giờ được hiểu là UTC
+/// (khớp hành vi Python `khoa_khach._la_tuong_lai`).
 pub fn parse_iso_utc_secs(s: &str) -> Option<i64> {
     let b = s.trim().as_bytes();
     let (y, rest) = doc_so_ascii(b, 4)?;
-    if rest.first().copied() != Some(b'-') {
+    if !(1..=9999).contains(&y) || rest.first().copied() != Some(b'-') {
         return None;
     }
     let (m, rest) = doc_so_ascii(&rest[1..], 2)?;
@@ -69,6 +106,9 @@ pub fn parse_iso_utc_secs(s: &str) -> Option<i64> {
     if d < 1 || d > max_d {
         return None;
     }
+    if rest.is_empty() {
+        return days_from_civil(y, m, d).checked_mul(86_400);
+    }
 
     let sep = rest.first().copied()?;
     if !matches!(sep, b'T' | b't' | b' ') {
@@ -79,26 +119,30 @@ pub fn parse_iso_utc_secs(s: &str) -> Option<i64> {
         return None;
     }
     let (mm, rest) = doc_so_ascii(&rest[1..], 2)?;
-    if !(0..=59).contains(&mm) || rest.first().copied() != Some(b':') {
+    if !(0..=59).contains(&mm) {
         return None;
     }
-    let (ss, mut rest) = doc_so_ascii(&rest[1..], 2)?;
-    if !(0..=59).contains(&ss) {
-        return None;
-    }
-
-    // Phần thập phân giây tuỳ chọn (.123456)
-    if rest.first().copied() == Some(b'.') {
-        rest = &rest[1..];
-        let mut dem: usize = 0;
-        while rest.first().is_some_and(|c| c.is_ascii_digit()) {
-            rest = &rest[1..];
-            dem += 1;
-        }
-        if dem == 0 {
+    let (ss, rest) = if rest.first().copied() == Some(b':') {
+        let (ss, mut r) = doc_so_ascii(&rest[1..], 2)?;
+        if !(0..=59).contains(&ss) {
             return None;
         }
-    }
+        // Phần thập phân giây tuỳ chọn (.123456)
+        if r.first().copied() == Some(b'.') {
+            r = &r[1..];
+            let mut dem: usize = 0;
+            while r.first().is_some_and(|c| c.is_ascii_digit()) {
+                r = &r[1..];
+                dem += 1;
+            }
+            if dem == 0 {
+                return None;
+            }
+        }
+        (ss, r)
+    } else {
+        (0_i64, rest)
+    };
 
     let offset_secs: i64 = match rest {
         [] => 0,
@@ -140,4 +184,31 @@ pub fn parse_iso_utc_secs(s: &str) -> Option<i64> {
 /// Kiểm tra chuỗi thời điểm ISO còn ở tương lai so với `now` (giây Unix). Thiếu/hỏng/quá khứ → `false`.
 pub fn la_tuong_lai(s: &str, now: i64) -> bool {
     parse_iso_utc_secs(s).is_some_and(|t| t > now)
+}
+
+#[cfg(test)]
+#[test]
+fn parse_iso_ngay_va_phut_khong_giay() {
+    assert_eq!(
+        parse_iso_utc_secs("2030-01-01"),
+        parse_iso_utc_secs("2030-01-01T00:00:00Z")
+    );
+    assert_eq!(
+        parse_iso_utc_secs("2030-01-01T12:30"),
+        parse_iso_utc_secs("2030-01-01T12:30:00Z")
+    );
+    assert!(la_tuong_lai("2030-01-01", 1_700_000_000));
+    assert!(!la_tuong_lai("2020-01-01", 1_700_000_000));
+    for sai in [
+        "0000-01-01",
+        "0000-01-01T00:00:00Z",
+        "2030-02-29",
+        "2030-13-01",
+        "2030-01-01X",
+        "2030-01-01T25:00",
+    ] {
+        assert_eq!(parse_iso_utc_secs(sai), None, "{sai}");
+    }
+    assert!(parse_iso_utc_secs("0001-01-01").is_some());
+    assert!(parse_iso_utc_secs("9999-12-31").is_some());
 }

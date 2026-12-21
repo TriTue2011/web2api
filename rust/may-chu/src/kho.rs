@@ -9,10 +9,11 @@ use std::path::{Component, Path, PathBuf};
 
 use chon_model_rs::thuan::{MucModule, SnapshotSoModule, id_hop_le};
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::cau_hinh::CauHinh;
 use crate::crypto::{
-    BoGiaiMaKhoa, DO_DAI_KHOA, TIEN_TO_MA_HOA, co_the_la_base64_khoa, giai_ma_hex_32,
+    BoGiaiMaKhoa, DO_DAI_KHOA, TIEN_TO_MA_HOA, giai_ma_khoa_chinh,
     kiem_tra_khoa_hop_le, tach_goi_w2a1,
 };
 use crate::thoi_gian::parse_iso_utc_secs;
@@ -369,7 +370,7 @@ pub fn tinh_aad(p: &Path, goc: &Path) -> Result<String, String> {
     Ok(phan.join("/"))
 }
 
-/// Kiểm tra tệp khoá chính: ngoài `goc_data`, không symlink, là tệp thường, quyền 0600, đúng 32 byte hoặc hex 64 ký tự.
+/// Kiểm tra tệp khoá chính: ngoài `goc_data`, không symlink, là tệp thường, quyền 0600, dạng thô, hex hoặc base64.
 pub fn kiem_tra_tep_khoa_chinh(p: &Path, goc_data: &Path) -> Result<KhoaChinhTai, String> {
     let meta = fs::symlink_metadata(p)
         .map_err(|e| format!("Tệp khoá chính {} không tồn tại hoặc không đọc được: {e}", p.display()))?;
@@ -410,26 +411,15 @@ pub fn kiem_tra_tep_khoa_chinh(p: &Path, goc_data: &Path) -> Result<KhoaChinhTai
         }
     }
 
-    let raw = fs::read(p)
-        .map_err(|e| format!("Không đọc được nội dung tệp khoá chính {}: {e}", p.display()))?;
+    let raw = Zeroizing::new(fs::read(p)
+        .map_err(|e| format!("Không đọc được nội dung tệp khoá chính {}: {e}", p.display()))?);
     let khoa = if raw.len() == DO_DAI_KHOA {
         kiem_tra_khoa_hop_le(&raw)?
     } else {
         let txt = std::str::from_utf8(&raw)
             .map_err(|_| format!("Nội dung tệp khoá chính {} không phải UTF-8 hợp lệ", p.display()))?
             .trim();
-        if txt.len() == 64 {
-            giai_ma_hex_32(txt)?
-        } else if co_the_la_base64_khoa(txt) {
-            return Err(
-                "Tệp khoá chính ở dạng base64 cần phê duyệt crate `base64` để giải mã".to_string(),
-            );
-        } else {
-            return Err(format!(
-                "Nội dung tệp khoá chính {} không hợp lệ (cần 32 byte thô hoặc 64 ký tự hex)",
-                p.display()
-            ));
-        }
+        giai_ma_khoa_chinh(txt)?
     };
 
     Ok(KhoaChinhTai {
@@ -441,16 +431,7 @@ pub fn kiem_tra_tep_khoa_chinh(p: &Path, goc_data: &Path) -> Result<KhoaChinhTai
 /// Lấy khoá chính 32 byte theo thứ tự ưu tiên: `WEB2API_KHOA_CHINH`, `WEB2API_KHOA_CHINH_TEP`, hoặc `None`.
 pub fn lay_khoa_chinh(cau_hinh: &CauHinh) -> Result<Option<[u8; 32]>, String> {
     if let Some(ref tu_bien) = cau_hinh.khoa_chinh {
-        let s = tu_bien.trim();
-        if s.len() == 64 {
-            return giai_ma_hex_32(s).map(Some);
-        }
-        if co_the_la_base64_khoa(s) {
-            return Err(
-                "Khoá chính WEB2API_KHOA_CHINH dạng base64 cần phê duyệt crate `base64`".to_string(),
-            );
-        }
-        return Err("Khoá chính từ WEB2API_KHOA_CHINH không hợp lệ (cần 64 ký tự hex)".to_string());
+        return giai_ma_khoa_chinh(tu_bien).map(Some);
     }
 
     if let Some(ref tep) = cau_hinh.khoa_chinh_tep {
@@ -468,7 +449,7 @@ pub fn lay_khoa_chinh(cau_hinh: &CauHinh) -> Result<Option<[u8; 32]>, String> {
     Ok(None)
 }
 
-fn giai_ma_tep_bi_mat(
+pub(crate) fn giai_ma_tep_bi_mat(
     p: &Path,
     raw: &[u8],
     cau_hinh: &CauHinh,
@@ -490,6 +471,7 @@ fn giai_ma_tep_bi_mat(
             p.display()
         ));
     };
+    let k = Zeroizing::new(k);
     let (nonce, ban_ma) = tach_goi_w2a1(raw)?;
     let aad = tinh_aad(p, &cau_hinh.data_dir)?;
     bo_giai_ma.giai_ma(&k, nonce, ban_ma, aad.as_bytes())
