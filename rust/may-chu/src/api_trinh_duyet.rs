@@ -9,7 +9,7 @@ mod novnc;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -17,6 +17,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
+use base64::Engine as _;
 use chon_model_rs::thuan::id_hop_le;
 use rand::{RngCore, rngs::OsRng};
 use serde_json::{Map, Value, json};
@@ -25,9 +26,12 @@ use zeroize::Zeroizing;
 
 use crate::AppState;
 use crate::gemini_web::khoi_phuc::doc_cau_hinh_may_dang_nhap;
+use crate::gemini_web::luong_moi::tach_tat_ca_cookie;
 use crate::kho::{doc_manifest_nhom_va_loai_module, nap_snapshot_va_model};
 use crate::kho_web::{bam_sha256, sinh_token};
 use crate::loi::LoiApi;
+use crate::module_rust::trong_mang_nha;
+use crate::module_rust::vnc_xa::{HoSoMo, LoiTrinhDuyet, VncXa};
 use crate::ssrf::kiem_va_phan_giai_url;
 use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
 use crate::xac_thuc_web::{
@@ -46,7 +50,11 @@ const TRAN_TEN_WORKSPACE: usize = 100_usize;
 const TRAN_URL_BAT_DAU: usize = 2_048_usize;
 const CONG_NOVNC_MAC_DINH: u16 = 6080_u16;
 pub(crate) const MAY_DANG_NHAP_ID: &str = "may-dang-nhap";
-const LOAI_MAC_DINH: &str = "chromium";
+/// Chỉ hồ sơ Firefox đọc lại được cookie sau khi đóng.
+const LOAI_MAC_DINH: &str = "firefox";
+const TRAN_COOKIE: usize = 64 * 1024;
+/// Trường của một hồ sơ được trả ra ngoài; dịch vụ thêm gì khác thì bỏ.
+const TRUONG_HO_SO: [&str; 7] = ["ho_so", "ten", "loai", "trang_thai", "dang_mo", "thu_cong", "luc_mo"];
 
 #[derive(Debug, Clone)]
 struct VeNoVnc {
@@ -91,6 +99,8 @@ struct HoSoGhim {
     duong: String,
     ip: IpAddr,
     host_hdr: String,
+    /// `Authorization` riêng của màn hình này; đã đánh dấu nhạy cảm nên in ra cũng không thấy giá trị.
+    auth: Option<HeaderValue>,
     loai: String,
     chi_xem: bool,
     luc_mo: String,
@@ -250,6 +260,17 @@ impl TrangThaiTrinhDuyet {
         ve
     }
 
+    /// Ghi hồ sơ vừa mở. Màn hình đổi địa chỉ thì vé và phiên cũ bị thu hồi: phiên đang xem không bao giờ nhảy sang nơi khác.
+    fn ghi_ho_so_mo(&self, module: &str, ho_so: &str, ghim: HoSoGhim) {
+        let mut st = giu(&self.noi_bo);
+        let khoa = (module.to_owned(), ho_so.to_owned());
+        if st.ho_so.get(&khoa).is_some_and(|c| (&c.scheme, &c.host, c.port, c.ip) != (&ghim.scheme, &ghim.host, ghim.port, ghim.ip)) {
+            st.ve.retain(|_, v| !(v.module == module && v.ho_so == ho_so));
+            st.phien.retain(|_, p| !(p.module == module && p.ho_so == ho_so));
+        }
+        st.ho_so.insert(khoa, ghim);
+    }
+
     /// Nguyên tử: kiểm vé, kiểm trần, tiêu vé và tạo phiên trong một lần giữ khoá.
     fn doi_ve(&self, ve: &str, tran: usize) -> KetQuaDoiVe {
         let bam = bam_sha256(ve.as_bytes());
@@ -301,6 +322,14 @@ impl TrangThaiTrinhDuyet {
         st.phien
             .retain(|_, p| !(p.module == module && p.ho_so == ho_so));
         st.ho_so.remove(&(module.to_owned(), ho_so.to_owned()));
+    }
+
+    /// Module bị gỡ, tắt hay cài lại: mọi màn hình mở qua bản cũ đứt ngay.
+    pub(crate) fn thu_hoi_module(&self, module: &str) {
+        let mut st = giu(&self.noi_bo);
+        st.ve.retain(|_, v| v.module != module);
+        st.phien.retain(|_, p| p.module != module);
+        st.ho_so.retain(|(m, _), _| m != module);
     }
 
     fn thu_hoi_tat_ca_phien(&self) -> usize {
@@ -378,7 +407,7 @@ fn loi_khong_ho_tro(module: &str, viec: &str) -> LoiApi {
 
 fn loi_module_chua_ho_tro_ho_so(state: &AppState, module: &str, viec: &str) -> LoiApi {
     if module != MAY_DANG_NHAP_ID {
-        return loi_khong_tim_thay_module(module);
+        return if state.module_rust.tim(module).is_some() { loi_khong_ho_tro(module, viec) } else { loi_khong_tim_thay_module(module) };
     }
     match doc_cau_hinh_may_dang_nhap(&state.cau_hinh, state.bo_giai_ma.as_ref()) {
         Ok(Some(_)) => loi_khong_ho_tro(module, viec),
@@ -393,6 +422,70 @@ fn loi_module_chua_ho_tro_ho_so(state: &AppState, module: &str, viec: &str) -> L
             )
         }
     }
+}
+
+fn trinh_duyet_cua(state: &AppState, module: &str, viec: &str) -> Result<Arc<VncXa>, LoiApi> {
+    state.module_rust.tim(module).and_then(|m| m.trinh_duyet()).ok_or_else(|| loi_module_chua_ho_tro_ho_so(state, module, viec))
+}
+
+fn loi_trinh_duyet(e: LoiTrinhDuyet) -> LoiApi {
+    let loai = if e.ma < 500 { "invalid_request_error" } else { "server_error" };
+    LoiApi::new(e.ma, e.cau, Some(loai), None)
+}
+
+fn ghi_ho_so(state: &AppState, module: &str, ho_so: &str, hanh_dong: &str, dat: bool, chu: &str) {
+    let mut them = BTreeMap::new();
+    for (k, v) in [("module", module), ("ho_so", ho_so), ("hanh_dong", hanh_dong), ("ket_qua", if dat { "thanh_cong" } else { "that_bai" })] {
+        them.insert(k.to_owned(), Value::String(v.to_owned()));
+    }
+    ghi_nhat_ky(state, "trinh_duyet", if dat { "thong_tin" } else { "loi" }, chu, them);
+}
+
+/// Hồ sơ đã đóng có phiên Google không, xét theo cookie nó giữ. `None`: không kiểm được (hồ sơ đang mở, không phải Firefox…).
+pub(crate) async fn da_dang_nhap_google(td: &VncXa, ho_so: &str) -> Option<bool> {
+    let cookie = td.cookie(ho_so, "google.com").await.ok()?;
+    let co = tach_tat_ca_cookie(&cookie);
+    Some(["SID", "__Secure-1PSID"].iter().any(|k| co.contains_key(*k)))
+}
+
+/// Kiểm và ghim địa chỉ màn hình dịch vụ vừa trả; tách tài khoản trong địa chỉ thành tiêu đề riêng.
+async fn ghim_man_hinh(state: &AppState, mo: &HoSoMo) -> Result<HoSoGhim, LoiApi> {
+    let hong = || {
+        LoiApi::new(502_u16, "Địa chỉ màn hình do dịch vụ trình duyệt trả về không hợp lệ hoặc bị chặn.", Some("server_error"), None)
+    };
+    let mut u = reqwest::Url::parse(&mo.dich).map_err(|_| hong())?;
+    let auth = match (u.username(), u.password()) {
+        ("", None) => None,
+        // Mã hoá phần trăm nghĩa là có ký tự lạ: dịch vụ chỉ dùng chữ và số.
+        (ten, mk) if !ten.contains('%') && !mk.unwrap_or("").contains('%') => {
+            let tho = Zeroizing::new(format!("{ten}:{}", mk.unwrap_or("")));
+            let tho = Zeroizing::new(format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(tho.as_bytes())));
+            let mut v = HeaderValue::from_str(&tho).map_err(|_| hong())?;
+            v.set_sensitive(true);
+            Some(v)
+        }
+        _ => return Err(hong()),
+    };
+    if u.set_username("").is_err() || u.set_password(None).is_err() || u.query().is_some() || u.fragment().is_some() || u.path() != "/" {
+        return Err(hong());
+    }
+    let (url, host, port, ip) = kiem_va_phan_giai_url(u.as_str(), state.cau_hinh.cho_phep_loopback).await.map_err(|_| hong())?;
+    if !trong_mang_nha(ip) {
+        return Err(hong());
+    }
+    let host_hdr = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+    Ok(HoSoGhim {
+        scheme: url.scheme().to_owned(),
+        host,
+        port,
+        duong: String::new(),
+        ip,
+        host_hdr,
+        auth,
+        loai: mo.loai.clone(),
+        chi_xem: false,
+        luc_mo: ghi_iso_utc_secs(unix_now_secs()),
+    })
 }
 
 fn kiem_tra_ho_so_id(ho_so: &str) -> Result<(), LoiApi> {
@@ -867,21 +960,19 @@ async fn danh_sach_ho_so(
     Path(module): Path<String>,
     req: Request,
 ) -> Response {
-    bao_boc(xu_ly_danh_sach_ho_so(&state, &module, req))
+    bao_boc(xu_ly_danh_sach_ho_so(&state, &module, req).await)
 }
 
-fn xu_ly_danh_sach_ho_so(
+async fn xu_ly_danh_sach_ho_so(
     state: &AppState,
     module: &str,
     req: Request,
 ) -> Result<Response, LoiApi> {
     chan_khach(state, &req)?;
     let _phien = phien_quan_tri(state, &req)?;
-    Err(loi_module_chua_ho_tro_ho_so(
-        state,
-        module,
-        "liệt kê hồ sơ",
-    ))
+    let ds = trinh_duyet_cua(state, module, "liệt kê hồ sơ")?.danh_sach().await.map_err(loi_trinh_duyet)?;
+    let loc = |h: &Value| TRUONG_HO_SO.iter().filter_map(|k| Some(((*k).to_owned(), h.get(*k)?.clone()))).collect::<Map<String, Value>>();
+    Ok(json_tra(Value::Array(ds.iter().filter(|h| h.is_object()).map(|h| Value::Object(loc(h))).collect())))
 }
 
 async fn tao_workspace(
@@ -900,12 +991,13 @@ async fn xu_ly_tao_workspace(
     chan_khach(state, &req)?;
     let _phien = phien_quan_tri(state, &req)?;
     let than = doc_than(state, req).await?;
-    let _ten = kiem_ten_workspace(&than)?;
-    Err(loi_module_chua_ho_tro_ho_so(
-        state,
-        module,
-        "tạo workspace",
-    ))
+    let ten = kiem_ten_workspace(&than)?;
+    let ho_so = trinh_duyet_cua(state, module, "tạo workspace")?.tao(&ten).await.map_err(loi_trinh_duyet)?;
+    if kiem_tra_ho_so_id(&ho_so).is_err() {
+        return Err(LoiApi::new(502_u16, "Dịch vụ trình duyệt trả mã hồ sơ không hợp lệ.", Some("server_error"), None));
+    }
+    ghi_ho_so(state, module, &ho_so, "tao", true, &format!("Tạo workspace {ho_so} ({module})"));
+    Ok(json_tra(json!({ "ho_so": ho_so, "ten": ten })))
 }
 
 async fn mo_trinh_duyet(
@@ -922,14 +1014,12 @@ async fn xu_ly_mo_trinh_duyet(
     req: Request,
 ) -> Result<Response, LoiApi> {
     chan_khach(state, &req)?;
-    let _phien = phien_quan_tri(state, &req)?;
+    let phien = phien_quan_tri(state, &req)?;
     let than = doc_than(state, req).await?;
 
-    match than.get("loai") {
-        None | Some(Value::Null) => {
-            let _ = LOAI_MAC_DINH;
-        }
-        Some(Value::String(s)) if !s.trim().is_empty() => {}
+    let loai = match than.get("loai") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim()),
         Some(_) => {
             return Err(LoiApi::new(
                 400_u16,
@@ -938,11 +1028,14 @@ async fn xu_ly_mo_trinh_duyet(
                 None,
             ));
         }
-    }
+    };
 
-    match than.get("ho_so") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(s)) => kiem_tra_ho_so_id(s.trim())?,
+    let ho_so = match than.get("ho_so") {
+        None | Some(Value::Null) => sinh_ho_so_id(),
+        Some(Value::String(s)) => {
+            kiem_tra_ho_so_id(s.trim())?;
+            s.trim().to_owned()
+        }
         Some(_) => {
             return Err(LoiApi::new(
                 400_u16,
@@ -951,11 +1044,14 @@ async fn xu_ly_mo_trinh_duyet(
                 None,
             ));
         }
-    }
+    };
 
-    match than.get("url") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(s)) => kiem_url_bat_dau(s)?,
+    let url = match than.get("url") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            kiem_url_bat_dau(s)?;
+            Some(s.as_str()).filter(|s| !s.is_empty())
+        }
         Some(_) => {
             return Err(LoiApi::new(
                 400_u16,
@@ -966,13 +1062,27 @@ async fn xu_ly_mo_trinh_duyet(
                 None,
             ));
         }
-    }
+    };
 
-    Err(loi_module_chua_ho_tro_ho_so(
-        state,
-        module,
-        "mở trình duyệt",
-    ))
+    let td = trinh_duyet_cua(state, module, "mở trình duyệt")?;
+    let loai = match loai {
+        Some(l) => l.to_owned(),
+        // Không nêu loại thì hồ sơ có sẵn giữ đúng loại của nó: mở bằng trình duyệt khác là hỏng hồ sơ.
+        None => {
+            let ds = td.danh_sach().await.map_err(loi_trinh_duyet)?;
+            let co = ds.iter().find(|h| h["ho_so"] == ho_so.as_str()).and_then(|h| h["loai"].as_str());
+            co.unwrap_or(LOAI_MAC_DINH).to_owned()
+        }
+    };
+    let ghim = match td.mo(&ho_so, &loai, url).await.map_err(loi_trinh_duyet) {
+        Ok(mo) => ghim_man_hinh(state, &mo).await,
+        Err(e) => Err(e),
+    };
+    let ghim = ghim.inspect_err(|_| ghi_ho_so(state, module, &ho_so, "mo", false, &format!("Không mở được hồ sơ trình duyệt {ho_so} ({module})")))?;
+    state.api_trinh_duyet.ghi_ho_so_mo(module, &ho_so, ghim);
+    let ve = state.api_trinh_duyet.cap_ve(module, &ho_so, phien.map(|p| p.nguoi_dung_id));
+    ghi_ho_so(state, module, &ho_so, "mo", true, &format!("Mở hồ sơ trình duyệt {ho_so} ({module})"));
+    Ok(json_tra(json!({ "ho_so": ho_so, "ve": ve, "url": format!("/novnc/dang-nhap?ve={ve}") })))
 }
 
 async fn xem_trinh_duyet(
@@ -1092,6 +1202,7 @@ async fn xu_ly_xem_trinh_duyet(
         duong: String::new(),
         ip: ip_ghim,
         host_hdr,
+        auth: None,
         loai: "xem".to_owned(),
         chi_xem: true,
         luc_mo: ghi_iso_utc_secs(unix_now_secs()),
@@ -1221,19 +1332,13 @@ fn xu_ly_xin_ve(
     let phien = phien_quan_tri(state, &req)?;
     kiem_tra_ho_so_id(ho_so)?;
 
-    if module != MAY_DANG_NHAP_ID {
-        return Err(loi_khong_tim_thay_module(module));
+    if module == MAY_DANG_NHAP_ID {
+        doc_cau_hinh_may_dang_nhap(&state.cau_hinh, state.bo_giai_ma.as_ref())
+            .map_err(|_| LoiApi::new(502_u16, "Không đọc được cấu hình dịch vụ đăng nhập.", Some("server_error"), None))?
+            .ok_or_else(loi_khong_co_quan_ly_man_hinh)?;
+    } else {
+        trinh_duyet_cua(state, module, "mở trình duyệt")?;
     }
-    doc_cau_hinh_may_dang_nhap(&state.cau_hinh, state.bo_giai_ma.as_ref())
-        .map_err(|_| {
-            LoiApi::new(
-                502_u16,
-                "Không đọc được cấu hình dịch vụ đăng nhập.",
-                Some("server_error"),
-                None,
-            )
-        })?
-        .ok_or_else(loi_khong_co_quan_ly_man_hinh)?;
     let Some(chi_xem) = state.api_trinh_duyet.tim_ho_so(module, ho_so) else {
         return Err(LoiApi::new(
             404_u16,
@@ -1288,8 +1393,9 @@ async fn xu_ly_dong_trinh_duyet(
     kiem_tra_ho_so_id(ho_so)?;
 
     let than = doc_than_tuy_chon(state, req).await?;
-    match than.get("giu_phien") {
-        None | Some(Value::Bool(_)) => {}
+    let giu_phien = match than.get("giu_phien") {
+        None => true,
+        Some(Value::Bool(b)) => *b,
         Some(_) => {
             return Err(LoiApi::new(
                 400_u16,
@@ -1298,15 +1404,27 @@ async fn xu_ly_dong_trinh_duyet(
                 None,
             ));
         }
-    }
+    };
 
     // THU HỒI TRƯỚC: dù module thiếu hoặc lỗi, quyền truy cập cục bộ vẫn bị cắt ngay.
     state.api_trinh_duyet.thu_hoi_ho_so(module, ho_so);
-    Err(loi_module_chua_ho_tro_ho_so(
-        state,
-        module,
-        "đóng trình duyệt",
-    ))
+    let td = trinh_duyet_cua(state, module, "đóng trình duyệt")?;
+    if let Err(e) = td.dong(ho_so, giu_phien).await {
+        ghi_ho_so(state, module, ho_so, "dong", false, &format!("Đóng hồ sơ {ho_so} ({module}): dịch vụ lỗi, quyền xem đã thu hồi"));
+        let ma = StatusCode::from_u16(e.ma).unwrap_or(StatusCode::BAD_GATEWAY);
+        let cau = format!("{} Vé và phiên xem đã bị thu hồi.", e.cau);
+        let than = json!({"error": {"message": cau, "type": "server_error", "code": null}, "da_thu_hoi": true});
+        return Ok((ma, axum::Json(than)).into_response());
+    }
+    ghi_ho_so(state, module, ho_so, "dong", true, &format!("Đóng hồ sơ trình duyệt {ho_so} ({module})"));
+    let mut ra = json!({ "ok": true, "da_thu_hoi": true });
+    if giu_phien {
+        let dang_nhap = da_dang_nhap_google(&td, ho_so).await == Some(true);
+        if let Some(d) = crate::api_danh_tinh::sau_khi_dong_ho_so(state, ho_so, dang_nhap) {
+            ra["danh_tinh"] = d;
+        }
+    }
+    Ok(json_tra(ra))
 }
 
 async fn cookie_sang_module(
@@ -1365,7 +1483,7 @@ async fn xu_ly_cookie_sang_module(
         })?;
 
     let (_, _, manifests) = doc_manifest_nhom_va_loai_module(&state.cau_hinh.data_dir);
-    let mien_khai = manifests
+    let khai = manifests
         .get(module_dich)
         .and_then(|v| v.get("truong_cau_hinh"))
         .and_then(Value::as_array)
@@ -1379,11 +1497,12 @@ async fn xu_ly_cookie_sang_module(
             if !matches!(kieu, "bi_mat" | "danh_sach_bi_mat") {
                 return None;
             }
-            t.get("nhan_cookie")
+            let mien = t.get("nhan_cookie")
                 .and_then(Value::as_object)
                 .and_then(|nc| nc.get("mien"))
                 .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s.is_empty())?;
+            Some((mien, kieu == "danh_sach_bi_mat"))
         })
         .ok_or_else(|| {
             LoiApi::new(
@@ -1394,6 +1513,7 @@ async fn xu_ly_cookie_sang_module(
             )
         })?;
 
+    let (mien_khai, la_danh_sach) = khai;
     let mien_req = match than.get("mien") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s.is_empty() => None,
@@ -1418,9 +1538,35 @@ async fn xu_ly_cookie_sang_module(
         ));
     }
 
-    Err(loi_module_chua_ho_tro_ho_so(
-        state,
-        module,
-        "lấy cookie từ hồ sơ",
-    ))
+    let td = trinh_duyet_cua(state, module, "lấy cookie từ hồ sơ")?;
+    let viec = format!("Cookie hồ sơ {ho_so} ({module}) sang {module_dich}/{truong}");
+    let hong = |e: LoiApi| {
+        ghi_ho_so(state, module, ho_so, "cookie_sang_module", false, &format!("{viec}: {}", e.thong_diep));
+        e
+    };
+    let cookie = td.cookie(ho_so, mien_khai).await.map_err(|e| hong(loi_trinh_duyet(e)))?;
+    if cookie.is_empty() {
+        return Err(hong(LoiApi::new(
+            404_u16,
+            format!("Hồ sơ chưa có cookie nào của {mien_khai}. Mở trình duyệt, đăng nhập, bấm «Đóng · giữ phiên» rồi thử lại."),
+            Some("not_found_error"),
+            None,
+        )));
+    }
+    if cookie.len() > TRAN_COOKIE || !cookie.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        return Err(hong(LoiApi::new(502_u16, "Cookie dịch vụ trình duyệt trả về không hợp lệ.", Some("server_error"), None)));
+    }
+    let gia_tri = if la_danh_sach { json!({"them": [cookie.as_str()]}) } else { json!(cookie.as_str()) };
+    // Đi đúng đường cài của trang Module: nhà cung cấp kiểm cookie, đạt mới lưu và dùng ngay.
+    let cai = crate::api_modules::cai_module(state, module_dich, &Map::from_iter([(truong.to_owned(), gia_tri)])).await;
+    let ma = cai.status();
+    let tho = axum::body::to_bytes(cai.into_body(), TRAN_PHAN_HOI_JSON).await.unwrap_or_default();
+    let mut ra: Value = serde_json::from_slice(&tho).unwrap_or(Value::Null);
+    let dat = ra["ok"] == true;
+    if ra.get("ok").is_some() {
+        // Chỉ cookie MỚI mới có kết quả riêng: đã lưu từ trước thì đây là 0.
+        ra["da_them"] = json!(ra["ket_qua_tung_khoa"].as_array().map_or(0, |ds| ds.iter().filter(|k| k["ok"] == true).count()));
+    }
+    ghi_ho_so(state, module, ho_so, "cookie_sang_module", dat, &format!("{viec}: {}", if dat { "đã nhận" } else { "không nhận" }));
+    Ok((ma, axum::Json(ra)).into_response())
 }

@@ -42,7 +42,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `claude-web` (Claude Web, claude.ai) | Có — chat stream/không stream, xoay nhiều tài khoản theo mã lỗi, kiểm với máy chủ giả; gắn danh tính chung (NV80, cùng khuôn NV77); tái dùng hồ sơ Google NV93 (đi tắt sessionKey / «Continue with Google», org qua `/api/organizations`); **chưa kiểm với claude.ai thật** | 17/10/2026 |
 | Module `muse2api` (Muse Web, muse.ai direct protocol) | Có — chat qua giao thức web trực tiếp (WebSocket + Noise XX), kiểm với máy chủ giả; tái dùng hồ sơ Google NV93 (NV90-C: có thể không có Google SSO do SSO Meta → `khong_ho_tro` rõ); **chưa kiểm với muse.ai thật** | 17/10/2026 |
 | Module `antigravity` (Antigravity CLI trên máy chủ) | Có — tự làm mới model (NV108) + báo agy_phien_ban, kiểm với agy giả lập; **chưa kiểm với agy thật** (tránh tốn hạn mức) | 0.1.0-khung · 18/10/2026 |
-| Module `vnc-xa` (Workspace trình duyệt qua noVNC, cookie sang module) | Có — kiểm với dịch vụ giả + Chrome thật cho tab; **chưa kiểm với dịch vụ/Firefox thật** | 0.2.0 · 13/10/2026 |
+| Module `vnc-xa` (Workspace trình duyệt qua noVNC, cookie sang module) | Có — bản Rust đã chạy với dịch vụ và Firefox thật (tạo, mở, xem, đóng, đọc cookie); **chưa thử đưa một phiên đã đăng nhập sang module khác** | 0.2.0 · 13/10/2026 |
 | Phụ thuộc module (`can_module` + đếm tham chiếu): cài thì đề nghị cài cái thiếu (không tự cài lén), gỡ cái đang được cần → `409`, gỡ provider cuối thì hỏi giữ hay gỡ cái chung | Có — kiểm bằng test NV73 | 17/10/2026 |
 | Nguồn module từ git: báo module mới/bản mới, cài, tự cài module mới có điều kiện, bản mới của module đã cài luôn chờ duyệt | Có (chưa thử với GitHub thật) | 0.1.0-khung · 10–11/10/2026 |
 | Module `gemini-web` (Gemini bản web, cookie Google) | Thử nghiệm — chat stream/không stream + xoay vòng nhiều tài khoản, kiểm với máy chủ giả; tái dùng hồ sơ Google NV93 + model theo tài khoản (NV91-P3: mã ổn định, `available_cho`, định tuyến theo model); **chưa kiểm với dịch vụ thật**; ảnh/video chưa làm | 0.1.0 · 17/10/2026 |
@@ -1754,11 +1754,13 @@ curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json
   `Cache-Control: no-store`, `X-Frame-Options: DENY`. Đã kiểm noVNC 1.6.0 (bản Debian của dịch vụ) chạy được trong đó.
 - Header hai chiều theo danh sách cho phép; chỉ GET/HEAD; `dich` (có thể mang `http://w2a:<bí-mật>@máy:cổng`) được
   ghim lúc mở: phân giải một lần, mọi địa chỉ qua kiểm SSRF, kết nối thẳng tới IP đã kiểm; bí mật thành Basic auth,
-  chỉ trong RAM. Mở lại cùng hồ sơ mà đích đổi sang máy khác → `502`.
+  chỉ trong RAM. Mở lại cùng hồ sơ mà đích đổi sang máy khác → `502` (bản Rust thu hồi vé, phiên cũ rồi
+  cấp vé mới).
 - `POST …/dong` thu hồi vé, phiên, WebSocket TRƯỚC rồi mới gọi dịch vụ; dịch vụ lỗi vẫn trả `502` kèm `"da_thu_hoi": true`.
   Không gửi thân thì mặc định `giu_phien: true` (giữ hồ sơ đã đăng nhập).
 - Gỡ, tắt, cài lại hay nạp lại module đã mở hồ sơ: mỗi yêu cầu proxy và vòng kiểm định kỳ của WebSocket thấy module
-  không còn là đối tượng đang chạy → thu hồi cả hồ sơ (`401`, socket đóng mã `1008` trong tối đa 30 giây).
+  không còn là đối tượng đang chạy → thu hồi cả hồ sơ (`401`, socket đóng mã `1008` trong tối đa 30 giây). Bản Rust cắt
+  ngay lúc gỡ hoặc cài lại.
 - Đích trả chuyển hướng (3xx trừ `304`) → `502`; proxy không theo và không chuyển `Location`. Kiểm SSRF áp cả cho IPv4
   nhúng trong địa chỉ 6to4 (`2002::/16`) và Teredo.
 - **Log của reverse proxy phía trước**: phiên nằm trong đường dẫn, nên access log của Caddy/nginx/Traefik/Cloudflare
@@ -3528,6 +3530,10 @@ dịch vụ phụ riêng và không cần c2a. HOÀN TOÀN RIÊNG với module
 `youtube-phat` (module cũ, ĐÃ GỠ khỏi kho: nó chỉ là máy khách của dịch vụ phụ
 `dich-vu/youtube-phat`, dịch vụ đó vẫn còn cho Home Assistant). Mã nguồn:
 `modules/youtube/` (module) + khả năng lõi mới `app/duong_module.py`.
+
+Máy chủ bản Rust khác ở một điểm: không nhúng yt-dlp, mà nhờ `dich-vu/youtube-phat` tìm bài và nhờ
+module `home-assistant` phát ra loa. Hai trường `dia_chi` và `khoa_dich_vu` chỉ bản đó đọc; xem
+`docs/RUST-MAY-CHU.md`.
 
 **Khả năng lõi mới (module không tự gắn route).** Lõi sở hữu đường
 riêng theo tiền tố `/m/<id>/api/...`, đăng ký TRƯỚC route tĩnh tab web

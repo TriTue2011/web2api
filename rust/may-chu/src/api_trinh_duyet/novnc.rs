@@ -251,6 +251,9 @@ async fn tep(State(state): State<AppState>, Path((phien, duong)): Path<(String, 
             yc = yc.header(ten, v);
         }
     }
+    if let Some(a) = &mo.dich.auth {
+        yc = yc.header(header::AUTHORIZATION, a);
+    }
     let Ok(r) = yc.send().await else { return hong() };
     let ma = r.status();
     // Chuyển hướng không được theo; 401/407 của dịch vụ không được làm trình duyệt hiện ô hỏi mật khẩu.
@@ -293,6 +296,9 @@ async fn websockify(State(state): State<AppState>, Path(phien): Path<String>, mu
         if let Some(v) = req.headers().get(&ten) {
             yc = yc.header(ten, v);
         }
+    }
+    if let Some(a) = &mo.dich.auth {
+        yc = yc.header(header::AUTHORIZATION, a);
     }
     let Ok(Ok(r)) = tokio::time::timeout(CHO_NOI, yc.send()).await else { return hong() };
     if r.status() != StatusCode::SWITCHING_PROTOCOLS {

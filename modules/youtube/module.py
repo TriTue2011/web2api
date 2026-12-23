@@ -538,7 +538,11 @@ class Module:
                                      "maxLength": 64,
                                      "description": "Mã playlist trong kho"},
                      "chi_so": {"type": "integer", "minimum": 0,
-                                "description": "Vị trí bài bắt đầu (mặc định 0)"}}}},
+                                "description": "Vị trí bài bắt đầu (mặc định 0)"},
+                     "thiet_bi": {"type": "array", "minItems": 1, "maxItems": 32,
+                                  "items": {"type": "string", "minLength": 1,
+                                            "maxLength": 64},
+                                  "description": "Loa/tivi nhận phát (entity_id)"}}}},
             {"hanh_dong": "them_vao_playlist",
              "mo_ta": "Thêm một bài vào playlist trong kho",
              "tham_so": {
@@ -803,11 +807,13 @@ class Module:
                         return {"ok": False, "loi": "Playlist không có bài ở vị trí đó.",
                                 "ma_loi": "invalid_playlist_index"}
                     bai = items[chi_so]
+                    than = {"source": bai.get("source") or "youtube",
+                            "target": bai.get("id"),
+                            "playlist_id": muc["id"]}
+                    if tham_so.get("thiet_bi"):
+                        than["outputs"] = tham_so["thiet_bi"]
                     ma, _, nd = await self.tich_hop(
-                        "integration/play", "POST", {},
-                        {"source": bai.get("source") or "youtube",
-                         "target": bai.get("id"),
-                         "playlist_id": muc["id"]})
+                        "integration/play", "POST", {}, than)
                     if ma != 200:
                         return self._loi_hanh_dong(ma, nd)
                     return {"ok": True, "phien": nd.get("session"),

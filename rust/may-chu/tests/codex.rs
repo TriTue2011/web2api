@@ -1011,3 +1011,37 @@ async fn noi_kem_hong_thi_van_la_dang_nhap_xong_va_noi_ro_ly_do() {
         assert_eq!(duong_codex(&app).await, "chua_lien_ket");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dan_token_o_trang_module_dung_duoc_ngay_va_token_chet_khong_duoc_luu() {
+    let (t, g) = (ThuMucTam::tao("cx_dan"), Gia::default());
+    let cong = may_chu(g.clone()).await;
+    cai(t.path(), cong, &[]);
+    let mf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/openaicodex/manifest.json");
+    fs::copy(mf, t.path().join("modules/openaicodex/manifest.json")).expect("manifest");
+    let app = app_that(t.path());
+    let dan = async |rt: &str| api(&app, Method::POST, "/api/modules/openaicodex/cai", Some(KHOA_QT_GIA), json!({"cau_hinh": {"refresh_token": {"them": [rt]}}})).await;
+
+    let (st, v) = dan("rt-da-chet-lau-roi").await;
+    assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
+    assert!(!v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").is_empty() && !v.to_string().contains("rt-da"), "{v}");
+    assert!(!t.path().join("bi_mat/openaicodex.json").exists(), "token chết không được lưu");
+
+    let at = token("moi", XA, 1);
+    dat_oauth(&g, "rt-con-song", &at, "rt-moi-2");
+    dat(&g, &at, vec![tra_chu("chạy"), tra_chu("chạy")]);
+    let (st, v) = dan("rt-con-song").await;
+    assert_eq!((st, &v["ok"]), (StatusCode::OK, &json!(true)), "{v}");
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!((st, chu(&b).as_str()), (StatusCode::OK, "chạy"));
+
+    // Lưu lại và khởi động lại đều không đổi token lần nữa.
+    assert_eq!(dan("rt-con-song").await.0, StatusCode::OK);
+    assert_eq!(goi(&app_that(t.path()), hoi()).await.0, StatusCode::OK);
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), 2);
+    assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), 1);
+
+    // Xoá khoá chỉ bỏ token đã dán; tài khoản đã thêm là của trang Tài khoản.
+    assert_eq!(api(&app, Method::DELETE, "/api/modules/openaicodex/khoa", Some(KHOA_QT_GIA), Value::Null).await.0, StatusCode::OK);
+    assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), 1);
+}

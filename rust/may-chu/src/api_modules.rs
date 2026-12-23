@@ -32,6 +32,7 @@ use crate::kho_module::{
 use crate::loi::LoiApi;
 use crate::module_dung_san;
 use crate::module_rust;
+use crate::nha_cung_cap::ds_cookie;
 use crate::ssrf::kiem_va_phan_giai_url;
 use crate::thoi_gian::{format_iso_utc, unix_now_secs};
 use crate::tuyen::kiem_tra_content_length;
@@ -2133,12 +2134,13 @@ async fn api_cai(
 }
 
 /// Ghép cấu hình mới vào cấu hình cũ, gọi thật, đạt thì lưu và cho phục vụ ngay. Nơi gọi đã kiểm quyền quản trị và mã module.
-async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<String, Value>) -> Response {
+pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<String, Value>) -> Response {
     let (catalog, _loi) = kho_module::quet_catalog(&state.cau_hinh);
     let manifest = catalog.get(id).map(|m| &m.manifest);
     let la_module_rust = manifest.is_some() && module_rust::co_ban_rust(id);
     let dung_khoa_api = module_dung_san::co(id);
-    let cai_duoc = manifest.is_some() && (la_module_rust || dung_khoa_api);
+    let nhan_cookie = state.nha_cung_cap.nhan_cookie(id);
+    let cai_duoc = manifest.is_some() && (la_module_rust || dung_khoa_api || nhan_cookie.is_some());
     if !cai_duoc && state.nha_cung_cap.tim(id).is_none() {
         return loi_resp(if manifest.is_some() {
             loi_chua_co_rust()
@@ -2234,6 +2236,35 @@ async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<String, Value
         }
     }
 
+    // Cookie dán tay: cookie mới phải được nhà cung cấp nhận thì mới lưu.
+    if let Some((ncc, truong)) = &nhan_cookie {
+        let da_co = ds_cookie(cu.get(*truong));
+        let mut tot = Vec::new();
+        for c in ds_cookie(cau_hinh.day_du().get(*truong)) {
+            if !da_co.contains(&c) {
+                let kq = ncc.kiem_cookie(&c).await;
+                let ok = kq.is_ok();
+                tung_khoa.push(json!({"khoa": kho::che_bi_mat(&c), "ok": ok, "loi": kq.err()}));
+                if !ok {
+                    continue;
+                }
+            }
+            tot.push(json!(c));
+        }
+        let co = |ok: bool| tung_khoa.iter().any(|k| k["ok"] == ok);
+        if co(false) {
+            if !co(true) {
+                return json_ma(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "ok": false, "ket_qua_tung_khoa": tung_khoa, "loi": "Không mục nào vừa dán dùng được. Xem lý do ở từng mục." }),
+                );
+            }
+            if let Err(e) = cau_hinh.ghep(&Map::from_iter([(truong.to_string(), Value::Array(tot))]), kieu) {
+                return loi_resp(loi_bad_request(e, "invalid_request"));
+            }
+        }
+    }
+
     let _khoa = state
         .modules
         .khoa_ghi
@@ -2247,6 +2278,9 @@ async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<String, Value
     }
     if let Some(n) = ncc_moi {
         state.nha_cung_cap.dang_ky(n);
+    }
+    if let Some((ncc, truong)) = nhan_cookie {
+        ncc.nap_cookie(&ds_cookie(cau_hinh.day_du().get(truong)));
     }
     json_ok(json!({ "ok": true, "ket_qua_tung_khoa": tung_khoa, "loi": Value::Null }))
 }

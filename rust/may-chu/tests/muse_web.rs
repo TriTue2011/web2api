@@ -478,3 +478,19 @@ async fn ve_va_sua_anh() {
     let (st, t) = goi(&app, "POST", "/v1/images/generations", ve).await;
     assert!(st == 502 && t.contains("no_image"), "{t}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cookie_dan_tay_dung_duoc_ngay_du_chua_co_tai_khoan_nao() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = tao_router(trang_thai(&tam, &url, &[]));
+    let cai = async |ck: &str| goi(&app, "POST", "/api/modules/muse2api/cai", json!({"cau_hinh": {"cookies": {"them": [ck]}}})).await;
+    let (st, t) = cai("datr=d1; hatch_sess=la").await;
+    assert_eq!(st, 400, "{t}");
+    assert!(t.contains("Muse không nhận cookie này"), "{t}");
+    g.dat("tay", tra(&["Chào"]));
+    let (st, t) = cai("datr=d1; hatch_sess=tay").await;
+    assert_eq!(st, 200, "{t}");
+    let (st, v) = chat(&app, "hỏi").await;
+    assert_eq!((st, &v["choices"][0]["message"]["content"]), (200, &json!("Chào")), "{v}");
+}

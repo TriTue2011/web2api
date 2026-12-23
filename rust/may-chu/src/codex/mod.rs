@@ -437,6 +437,27 @@ impl Codex {
         }
     }
 
+    /// Đổi ngay một refresh token vừa dán. Token chỉ dùng được một lần nên đổi được cũng là đã thêm xong tài khoản.
+    async fn doi_token_dan_tay(&self, hat: &str) -> Result<(), String> {
+        let _giu = self.khoa_hat.lock().await;
+        {
+            let mut tt = self.khoa_tt();
+            if tt.hat_da_doi.contains(&bam_hat(hat)) {
+                return Ok(());
+            }
+            // Kho không ghi được thì không đổi: đổi xong mà không lưu là mất tài khoản.
+            self.luu(&mut tt).map_err(|_| "Không ghi được kho tài khoản nên chưa đổi token này.".to_string())?;
+        }
+        let t = self.doi_refresh(hat).await.map_err(|e| match e {
+            LoiLamMoi::Chet(ld) => ld.thong_diep().to_string(),
+            LoiLamMoi::Tam(e) => format!("Chưa đổi được token, hãy thử lại: {e}"),
+        })?;
+        self.nhan_token(&t).await;
+        let mut tt = self.khoa_tt();
+        tt.hat_da_doi.push(bam_hat(hat));
+        self.luu(&mut tt).map_err(|_| "Đã đổi token nhưng chưa ghi được kho tài khoản.".to_string())
+    }
+
     // ── Gọi chat ──
 
     fn dat_tieu_de(rb: reqwest::RequestBuilder, access: &str) -> reqwest::RequestBuilder {
@@ -938,6 +959,24 @@ impl NhaCungCapChat for Codex {
     /// Tài khoản bị OpenAI vô hiệu hẳn thì đăng nhập lại cũng không được, nên không tính.
     fn phien_hong(&self) -> Vec<String> {
         self.khoa_tt().ds.iter().filter(|t| t.chuoi("trang_thai") == "vo_hieu").map(|t| t.email().to_owned()).collect()
+    }
+
+    fn truong_cookie(&self) -> Option<&'static str> {
+        Some("refresh_token")
+    }
+
+    /// Chạy tách khỏi yêu cầu: người dùng đóng trang giữa chừng thì phiên mới vẫn được lưu.
+    fn kiem_cookie<'a>(&'a self, hat: &'a str) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
+        let (me, hat) = (self.tu_than.upgrade(), hat.to_string());
+        Box::pin(async move {
+            let Some(me) = me else { return Err("Máy chủ đang dừng.".into()) };
+            tokio::spawn(async move { me.doi_token_dan_tay(&hat).await }).await.unwrap_or_else(|_| Err("Lượt đổi token bị ngắt.".into()))
+        })
+    }
+
+    fn nap_cookie(&self, ds: &[String]) {
+        let mut tt = self.khoa_tt();
+        tt.hat_cho = ds.iter().filter(|h| !tt.hat_da_doi.contains(&bam_hat(h))).cloned().collect();
     }
 
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {

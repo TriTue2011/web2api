@@ -4,9 +4,12 @@
 //! Module đọc được thiết bị của module khác nên phải khai `chi_quan_tri` cho hành động nào trả lại dữ liệu đó, kẻo khoá khách chỉ
 //! được cấp một module lại nhìn thấy cả nhà.
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 
+use super::loa::Loa;
 use crate::AppState;
 use crate::quan_tri::{gui_ra, so_thiet_bi, thiet_bi};
 use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
@@ -54,6 +57,11 @@ impl CongNha {
             Ok(_) => Err("việc này đang chờ duyệt".into()),
             Err(e) => Err(e.thong_diep),
         }
+    }
+
+    /// Nơi điều khiển loa trong nhà. `None` là chưa cài module nào nối tới loa.
+    pub(super) fn loa(&self) -> Option<Arc<dyn Loa>> {
+        self.0.module_rust.tat_ca().into_iter().find_map(|(_, m)| m.loa())
     }
 
     /// Mọi nơi có thể gửi tin tới: (`module/mã nơi nhận`, tên).

@@ -15,6 +15,27 @@ use crate::kho::{MucCatalog, MucModelSo, ThongTinSnapshot};
 use crate::loi::LoiApi;
 use crate::yeu_cau_tep::YeuCauTep;
 
+/// Các cookie dán tay trong cấu hình. Một cookie có khoảng trắng và dấu phẩy bên trong nên chỉ tách theo phần tử hoặc theo dòng.
+pub fn ds_cookie(v: Option<&Value>) -> Vec<String> {
+    let tho: Vec<&str> = match v {
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(s)) => s.lines().collect(),
+        _ => Vec::new(),
+    };
+    let mut ra: Vec<String> = Vec::new();
+    for c in tho.into_iter().map(str::trim).filter(|c| !c.is_empty()) {
+        if !ra.iter().any(|r| r == c) {
+            ra.push(c.to_string());
+        }
+    }
+    ra
+}
+
+/// Gắn mã `cookie-<n>` cho từng cookie dán tay: chúng không có email.
+pub fn danh_ma_cookie(ds: &[String]) -> Vec<(String, String)> {
+    ds.iter().enumerate().map(|(i, c)| (format!("cookie-{}", i + 1), c.clone())).collect()
+}
+
 /// Thông tin một model do nhà cung cấp dựng sẵn công bố.
 #[derive(Debug, Clone)]
 pub struct ThongTinModel {
@@ -192,6 +213,16 @@ pub trait NhaCungCapChat: Send + Sync {
     fn kiem_phien<'a>(&'a self, _du_lieu: &'a Value) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
+    /// Trường cấu hình nhận phiên dán tay (cả chuỗi cookie, hoặc refresh token), mỗi phần tử là một tài khoản. `None`: không nhận.
+    fn truong_cookie(&self) -> Option<&'static str> {
+        None
+    }
+    /// Cookie vừa dán có dùng được không, kèm câu cho người dùng khi không. Lõi hỏi trước khi lưu.
+    fn kiem_cookie<'a>(&'a self, _cookie: &'a str) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Nhận TOÀN BỘ cookie dán tay đang lưu. Gọi ngay sau mỗi lần lưu hoặc xoá.
+    fn nap_cookie(&self, _ds: &[String]) {}
     /// Đã được cài hoặc đã có tài khoản. `false` = chỉ chờ liên kết: ẩn khỏi danh mục, model và định tuyến.
     fn dang_dung(&self) -> bool {
         true
@@ -257,6 +288,11 @@ impl SoNhaCungCap {
     /// Tìm nhà cung cấp ĐANG DÙNG theo mã `id`.
     pub fn tim(&self, id: &str) -> Option<Arc<dyn NhaCungCapChat>> {
         self.lay(id).filter(|n| n.dang_dung())
+    }
+
+    /// Nơi nhận cookie dán tay của module `id` cùng tên trường, kể cả khi đang ẩn vì chưa có tài khoản nào.
+    pub fn nhan_cookie(&self, id: &str) -> Option<(Arc<dyn NhaCungCapChat>, &'static str)> {
+        self.lay(id).and_then(|n| n.truong_cookie().map(|t| (n, t)))
     }
 
     /// Báo phiên của module `id` vừa đổi, kể cả khi nhà cung cấp đang ẩn vì chưa có tài khoản nào.

@@ -2099,6 +2099,48 @@ impl NhaCungCapChat for GeminiWebProvider {
         self.loi.thong_bao_model.notify_one();
     }
 
+    /// Quản trị trỏ sang tệp cookie riêng thì cookie nằm ở tệp đó, không nhận dán tay.
+    fn truong_cookie(&self) -> Option<&'static str> {
+        self.loi.cookies_file.is_none().then_some("cookies")
+    }
+
+    fn kiem_cookie<'a>(&'a self, cookie: &'a str) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let Some(tk) = tao_tai_khoan_tu_chuoi(cookie, self.loi.bat_buoc_cookie_day_du) else {
+                return Err("Cookie Gemini chưa đủ: chép cả dòng Cookie của một yêu cầu tới gemini.google.com đã đăng nhập.".into());
+            };
+            let (http, goc) = self.loi.tao_http_client_an_toan().await.map_err(|e| e.thong_diep)?;
+            let mut ck = tk.cookies;
+            let hoi = async {
+                let (snl, _) = init_cu_voi_cookies(&http, &goc, &mut ck, self.loi.timeout_dur).await?;
+                lay_trang_thai_nguoi_dung(&http, &goc, &mut ck, &snl, self.loi.timeout_dur).await
+            };
+            match hoi.await {
+                Ok(us) if us.trang_thai.la_san_sang() => Ok(()),
+                Ok(us) => Err(GeminiWebLoi::loi_tu_trang_thai_khong_san_sang(us.trang_thai).thong_diep),
+                Err(e) if e.ma == 401 => Err("Gemini không nhận cookie này. Đăng nhập lại gemini.google.com rồi lấy cookie mới.".into()),
+                Err(e) => Err(e.thong_diep),
+            }
+        })
+    }
+
+    fn nap_cookie(&self, ds: &[String]) {
+        let moi: Vec<_> = ds.iter().filter_map(|c| tao_tai_khoan_tu_chuoi(c, self.loi.bat_buoc_cookie_day_du)).collect();
+        let mut tk = self.loi.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
+        tk.retain(|t| t.phien.is_some() || moi.iter().any(|m| m.id_mo == t.id_mo));
+        for m in moi {
+            match tk.iter_mut().find(|t| t.id_mo == m.id_mo) {
+                // Đang chạy tốt thì cookie trong bộ nhớ mới hơn bản đã lưu.
+                Some(t) if t.phien.is_none() && !(t.khoe && t.trang_thai.la_san_sang()) => *t = m,
+                Some(_) => {}
+                None => tk.push(m),
+            }
+        }
+        drop(tk);
+        self.loi.thong_bao_xoay.notify_waiters();
+        self.loi.thong_bao_model.notify_one();
+    }
+
     /// Theo đúng thứ tự `thu_tu_tai_khoan` chọn khi chat: tài khoản khoẻ đứng trước thì được hỏi trước.
     fn vai_tro(&self, email: &str) -> Option<&'static str> {
         use crate::be_tai_khoan::VaiTro;

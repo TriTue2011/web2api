@@ -135,9 +135,11 @@ def test_manifest_hop_le():
     assert kiem_manifest(dict(manifest)) is None, kiem_manifest(dict(manifest))
     assert manifest["id"] == "youtube"
     assert manifest["tien_to"] == "youtube"
-    # NV289: không có bí mật nhập tay; khoá do lõi tự tạo (phạm vi tich_hop@youtube).
+    # NV289: bản Python không cần bí mật nhập tay; khoá do lõi tự tạo (phạm vi tich_hop@youtube).
+    # Hai trường còn lại chỉ máy chủ bản Rust đọc, nên không được bắt buộc ở bản Python.
     assert manifest["duong_module"] == {"lan_chi": True}
-    assert manifest["truong_cau_hinh"] == []
+    truong = {t["khoa"]: (t["kieu"], t["bat_buoc"]) for t in manifest["truong_cau_hinh"]}
+    assert truong == {"dia_chi": ("chuoi", False), "khoa_dich_vu": ("bi_mat", False)}
 
 
 def test_nap_cai_suc_khoe_khong_can_khoa():

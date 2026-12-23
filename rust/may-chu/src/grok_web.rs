@@ -25,12 +25,14 @@ use crate::anh_ai::yeu_cau::{self, YeuCau};
 use crate::be_tai_khoan::{Be, LyDo, NghiViec};
 use crate::cau_hinh::CauHinh;
 use crate::crypto::BoGiaiMaKhoa;
+use crate::gemini_web::luong_moi::tach_tat_ca_cookie;
 use crate::kho;
 use crate::loi::LoiApi;
 use crate::muse_web::cong::{Day, tls};
 use crate::muse_web::{doc_loi_nhan, noi_cookie};
 use crate::nha_cung_cap::{
-    BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, SoNhaCungCap, ThongTinModel,
+    BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, SoNhaCungCap,
+    ThongTinModel, danh_ma_cookie, ds_cookie,
 };
 use crate::ssrf::kiem_va_phan_giai_url;
 
@@ -352,7 +354,25 @@ type LuotThu<'a, T> = Pin<Box<dyn Future<Output = Result<T, Hong>> + Send + 'a>>
 pub struct GrokWeb {
     cho_phep_loopback: bool,
     goc: String,
+    /// Tài khoản từ cookie quản trị dán tay.
+    khai_tay: Mutex<Vec<TaiKhoan>>,
     tt: Mutex<TrangThai>,
+}
+
+/// Cookie dán tay thành tài khoản; chuỗi hỏng thì bỏ qua.
+fn cookie_tay(ds: &[String]) -> Vec<TaiKhoan> {
+    let doc = |(email, chuoi): (String, String)| match doc_phien(&tach_cookie(&chuoi)) {
+        Ok((cookie, nguoi)) => Some(TaiKhoan { email, cookie, nguoi }),
+        Err(e) => {
+            tracing::warn!(module = ID, ly_do = e, "bỏ qua một cookie dán tay");
+            None
+        }
+    };
+    danh_ma_cookie(ds).into_iter().filter_map(doc).collect()
+}
+
+fn tach_cookie(chuoi: &str) -> Map<String, Value> {
+    tach_tat_ca_cookie(chuoi).into_iter().map(|(k, v)| (k, v.into())).collect()
 }
 
 pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCungCap) {
@@ -368,7 +388,8 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
     let thu = cong_khai["goc_thu"].as_str().filter(|g| {
         cau_hinh.cho_phep_loopback && reqwest::Url::parse(g).is_ok_and(|u| u.host_str() == Some("127.0.0.1"))
     });
-    let g = GrokWeb { cho_phep_loopback: cau_hinh.cho_phep_loopback, goc: thu.unwrap_or(GOC).to_string(), tt: Mutex::default() };
+    let khai_tay = cookie_tay(&ds_cookie(bi_mat.get("tai_khoan")));
+    let g = GrokWeb { cho_phep_loopback: cau_hinh.cho_phep_loopback, goc: thu.unwrap_or(GOC).to_string(), khai_tay: Mutex::new(khai_tay), tt: Mutex::default() };
     g.nap_phien(bi_mat["phien_dang_nhap_tu_dong"].as_object().unwrap_or(&Map::new()));
     so.dang_ky(Arc::new(g));
 }
@@ -388,6 +409,34 @@ fn che_do(than: &Value) -> Result<(String, Vec<&str>), LoiApi> {
 }
 
 impl GrokWeb {
+    /// Khoá này luôn lấy TRƯỚC `khoa_tt`.
+    fn khoa_khai_tay(&self) -> MutexGuard<'_, Vec<TaiKhoan>> {
+        self.khai_tay.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Thay toàn bộ tài khoản; tài khoản giữ nguyên cookie thì giữ nguyên trạng thái.
+    fn dat_tai_khoan(&self, moi: Vec<TaiKhoan>) {
+        let mut tt = self.khoa_tt();
+        let bo: Vec<String> = tt.ds.iter().filter(|t| !moi.iter().any(|m| m.email == t.email)).map(|t| t.email.clone()).collect();
+        for e in bo {
+            tt.be.go(&e);
+            tt.ds.retain(|t| t.email != e);
+        }
+        for tk in moi {
+            if let Some(t) = tt.ds.iter_mut().find(|t| t.email == tk.email) {
+                if t.cookie != tk.cookie {
+                    let email = tk.email.clone();
+                    *t = tk;
+                    tt.be.xu_ly_xong(&email);
+                }
+            } else if tt.be.them(&tk.email).is_ok() {
+                tt.ds.push(tk);
+            } else {
+                tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
+            }
+        }
+    }
+
     fn khoa_tt(&self) -> MutexGuard<'_, TrangThai> {
         self.tt.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -577,25 +626,24 @@ impl NhaCungCapChat for GrokWeb {
             }
         }
         moi.sort_by_key(|(luc, _)| *luc);
-        let mut tt = self.khoa_tt();
-        let bo: Vec<String> = tt.ds.iter().filter(|t| !moi.iter().any(|(_, m)| m.email == t.email)).map(|t| t.email.clone()).collect();
-        for e in bo {
-            tt.be.go(&e);
-            tt.ds.retain(|t| t.email != e);
-        }
-        for (_, tk) in moi {
-            if let Some(t) = tt.ds.iter_mut().find(|t| t.email == tk.email) {
-                if t.cookie != tk.cookie {
-                    let email = tk.email.clone();
-                    *t = tk;
-                    tt.be.xu_ly_xong(&email);
-                }
-            } else if tt.be.them(&tk.email).is_ok() {
-                tt.ds.push(tk);
-            } else {
-                tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
-            }
-        }
+        let tay = self.khoa_khai_tay();
+        self.dat_tai_khoan(moi.into_iter().map(|(_, t)| t).chain(tay.iter().cloned()).collect());
+    }
+
+    fn truong_cookie(&self) -> Option<&'static str> {
+        Some("tai_khoan")
+    }
+
+    fn kiem_cookie<'a>(&'a self, cookie: &'a str) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { self.kiem_phien(&json!({"cookies": tach_cookie(cookie)})).await })
+    }
+
+    fn nap_cookie(&self, ds: &[String]) {
+        let mut tay = self.khoa_khai_tay();
+        let mut moi: Vec<TaiKhoan> = self.khoa_tt().ds.iter().filter(|t| !tay.iter().any(|m| m.email == t.email)).cloned().collect();
+        *tay = cookie_tay(ds);
+        moi.extend(tay.iter().cloned());
+        self.dat_tai_khoan(moi);
     }
 
     fn kiem_phien<'a>(&'a self, du_lieu: &'a Value) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {

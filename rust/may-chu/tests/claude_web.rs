@@ -454,3 +454,37 @@ async fn tim_web_tra_nguon_that() {
     assert_eq!((st, &v["answer"], &v["sources"]), (StatusCode::OK, &json!("Giá 80"), &json!([{"title": "Báo", "url": "https://bao.vn/1"}])), "{t}");
     assert_eq!(goi(&app, "POST", "/v1/search", json!({"prompt": " "})).await.0, StatusCode::BAD_REQUEST);
 }
+
+/// Cookie dán ở trang Module: kiểm thật rồi mới lưu, dùng được ngay không cần khởi động lại, xoá là thôi dùng.
+#[tokio::test(flavor = "multi_thread")]
+async fn cookie_dan_tay_kiem_roi_moi_luu_va_dung_duoc_ngay() {
+    let (g, url) = may_chu_gia().await;
+    let tam = Tam::tao();
+    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1)]));
+    let app = app(&tam, &url, &[]);
+    g.dat("sk-a", 200, noi(&["từ đăng nhập"]));
+    g.dat("sk-tay", 200, noi(&["từ cookie"]));
+    let cai = async |ck: Value| {
+        let (st, _, t) = goi(&app, "POST", "/api/modules/claude-web/cai", json!({"cau_hinh": {"cookies": {"them": ck}}})).await;
+        (st.as_u16(), serde_json::from_str::<Value>(&t).expect("json"))
+    };
+    let kho = || fs::read_to_string(tam.0.join("bi_mat/claude-web.json")).expect("kho");
+
+    let (st, v) = cai(json!(["sessionKey=sk-la-lam-day"])).await;
+    assert_eq!((st, &v["ok"], &v["ket_qua_tung_khoa"][0]["ok"]), (400, &json!(false), &json!(false)), "{v}");
+    assert!(v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").contains("không nhận cookie"), "{v}");
+    assert!(!v.to_string().contains("sk-la") && !kho().contains("sk-la"), "cookie hỏng không được lưu, cũng không lọt ra phản hồi");
+
+    // Cookie có dấu cách và nhiều phần vẫn là MỘT tài khoản; chỉ sessionKey được gửi đi.
+    let (st, v) = cai(json!(["anthropic-device-id=may-1; sessionKey=sk-tay; cf_clearance=bo", "sessionKey=sk-la-lam-day"])).await;
+    assert_eq!((st, &v["ok"]), (200, &json!(true)), "{v}");
+    assert!(kho().contains("sk-tay") && kho().contains("sk-a") && !kho().contains("sk-la"), "giữ cả phiên đăng nhập tự động");
+    g.tra.lock().expect("khoá").remove("sk-a");
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!((st, &v["choices"][0]["message"]["content"]), (StatusCode::OK, &json!("từ cookie")), "{v}");
+    assert_eq!(g.cac_goi("/completion").last().expect("có gọi").0["cookie"], "sessionKey=sk-tay");
+
+    assert_eq!(goi(&app, "DELETE", "/api/modules/claude-web/khoa", Value::Null).await.0, StatusCode::OK);
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!((st, &v["error"]["code"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("no_account_available")), "{v}");
+}

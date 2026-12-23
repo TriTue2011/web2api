@@ -28,6 +28,7 @@ mod kho_tep;
 pub mod khoa_cua;
 mod lich;
 pub mod lich_ics;
+mod loa;
 pub mod mikrotik;
 pub mod mqtt;
 mod mqtt_day;
@@ -48,6 +49,8 @@ pub mod tuya;
 mod tuya_lan;
 mod tuya_may;
 pub mod van_phong;
+pub mod vnc_xa;
+mod youtube;
 pub mod zalo_bot;
 mod zalo_ca_nhan;
 pub mod zte;
@@ -171,6 +174,13 @@ pub trait ModuleRust: Send + Sync {
     fn hoi_vong(&self) -> Option<BoxFuture<'_, (Vec<Value>, Duration)>> {
         None
     }
+    fn loa(self: Arc<Self>) -> Option<Arc<dyn loa::Loa>> {
+        None
+    }
+    /// Trình duyệt từ xa để người dùng tự đăng nhập.
+    fn trinh_duyet(self: Arc<Self>) -> Option<Arc<vnc_xa::VncXa>> {
+        None
+    }
     /// Các hộp thư module đọc được mã xác minh.
     fn hop_thu_ma(&self) -> Vec<String> {
         Vec::new()
@@ -209,6 +219,8 @@ const BANG: &[(&str, Dung)] = &[
     ("tuvanhanh", tu_van_hanh::dung),
     ("tuya", tuya::dung),
     ("van-phong", van_phong::dung),
+    ("vnc-xa", vnc_xa::dung),
+    ("youtube", youtube::dung),
     ("zalo-bot", zalo_bot::dung),
     ("zalo-ca-nhan", zalo_ca_nhan::dung),
     ("zte-e2633", zte::dung),
@@ -265,6 +277,11 @@ impl TrangThaiModuleRust {
         self.khoa().get(id).cloned()
     }
 
+    /// Module trình duyệt từ xa đang chạy, tìm theo khả năng chứ không theo tên.
+    pub(crate) fn trinh_duyet(&self) -> Option<Arc<vnc_xa::VncXa>> {
+        self.tat_ca().into_iter().find_map(|(_, m)| m.trinh_duyet())
+    }
+
     pub(crate) fn tat_ca(&self) -> Vec<(String, Arc<dyn ModuleRust>)> {
         self.khoa().iter().map(|(id, m)| (id.clone(), m.clone())).collect()
     }
@@ -318,6 +335,7 @@ pub fn dat(state: &AppState, id: &str, module: Arc<dyn ModuleRust>) {
         Some(w) => state.quan_tri.webhook.dang_ky(w),
         None => state.quan_tri.webhook.bo_dang_ky(id),
     }
+    state.api_trinh_duyet.thu_hoi_module(id);
     let (co_hoi_vong, co_nen) = (module.hoi_vong().is_some(), module.chay_nen().is_some());
     state.module_rust.khoa().insert(id.to_string(), module.clone());
     if co_nen {
@@ -366,10 +384,15 @@ pub fn go(state: &AppState, id: &str) {
     if crate::module_dung_san::co(id) {
         state.nha_cung_cap.bo_dang_ky(id);
     }
+    if let Some((ncc, _)) = state.nha_cung_cap.nhan_cookie(id) {
+        ncc.nap_phien(&Map::new());
+        ncc.nap_cookie(&[]);
+    }
     if state.module_rust.khoa().remove(id).is_some() {
         state.quan_tri.thiet_bi.bo_dang_ky_nguon(id);
         state.quan_tri.gui_ra.bo_dang_ky(id);
         state.quan_tri.webhook.bo_dang_ky(id);
+        state.api_trinh_duyet.thu_hoi_module(id);
     }
 }
 
@@ -447,7 +470,7 @@ impl TraVe {
     }
 }
 
-fn trong_mang_nha(ip: IpAddr) -> bool {
+pub(crate) fn trong_mang_nha(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v) => v.is_private() || v.is_loopback(),
         IpAddr::V6(v) => v.is_unique_local() || v.is_loopback(),

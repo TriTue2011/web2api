@@ -20,13 +20,14 @@ use serde_json::{Map, Value, json};
 
 use crate::be_tai_khoan::{Be, LyDo, NghiViec};
 use crate::cau_hinh::CauHinh;
-use crate::chuyen_tiep_openai::{ds_khoa, ket_noi_ghim};
+use crate::chuyen_tiep_openai::ket_noi_ghim;
 use crate::crypto::BoGiaiMaKhoa;
 use crate::doc_sse::DocSse;
 use crate::kho;
 use crate::loi::LoiApi;
 use crate::nha_cung_cap::{
     BoxFutureChat, BoxFutureLuong, KetQuaLuong, NhaCungCapChat, PhanHoiChat, SoNhaCungCap, ThongTinModel,
+    danh_ma_cookie, ds_cookie,
 };
 use crate::tuyen::{chuan_hoa_loi_thuong_nguon, doc_phan_hoi_co_tran};
 
@@ -301,8 +302,17 @@ fn doc_models(v: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Claude chỉ cần `sessionKey`; phần còn lại của chuỗi dán vào không gửi đi.
 fn cookie_day_du(s: &str) -> String {
-    if s.contains('=') { s.to_string() } else { format!("sessionKey={s}") }
+    match s.split(';').map(str::trim).find(|p| p.starts_with("sessionKey=")) {
+        Some(k) => k.to_string(),
+        None if s.contains('=') => s.to_string(),
+        None => format!("sessionKey={s}"),
+    }
+}
+
+fn cookie_tay(ds: &[String]) -> Vec<(String, String)> {
+    danh_ma_cookie(ds).into_iter().map(|(m, c)| (m, cookie_day_du(&c))).collect()
 }
 
 /// Các phiên đăng nhập tự động, tài khoản đăng nhập trước đứng trước.
@@ -323,8 +333,8 @@ pub struct ClaudeWeb {
     cau_hinh: CauHinh,
     da_cai: bool,
     goc: String,
-    /// Cookie quản trị khai lúc cài module.
-    khai_tay: Vec<(String, String)>,
+    /// Cookie quản trị dán tay.
+    khai_tay: Mutex<Vec<(String, String)>>,
     tt: Mutex<TrangThai>,
     tu_than: Weak<ClaudeWeb>,
 }
@@ -347,11 +357,7 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         tracing::warn!(module = ID, "«base_url» chỉ dùng được khi kiểm thử với 127.0.0.1, module không chạy");
         return;
     }
-    let khai_tay = ds_khoa(&bi_mat["cookies"])
-        .iter()
-        .enumerate()
-        .map(|(i, c)| (format!("cookie-{}", i + 1), cookie_day_du(c)))
-        .collect();
+    let khai_tay = Mutex::new(cookie_tay(&ds_cookie(bi_mat.get("cookies"))));
     let cw = Arc::new_cyclic(|tu_than| ClaudeWeb {
         cau_hinh: cau_hinh.clone(),
         da_cai: kho::co_cau_hinh_module(&cau_hinh.data_dir, ID),
@@ -375,6 +381,36 @@ enum Tiep {
 impl ClaudeWeb {
     fn khoa_tt(&self) -> MutexGuard<'_, TrangThai> {
         self.tt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Khoá này luôn lấy TRƯỚC `khoa_tt`.
+    fn khoa_khai_tay(&self) -> MutexGuard<'_, Vec<(String, String)>> {
+        self.khai_tay.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Thay toàn bộ tài khoản; tài khoản giữ nguyên cookie thì giữ nguyên trạng thái.
+    fn dat_tai_khoan(&self, moi: Vec<(String, String)>) {
+        let mut tt = self.khoa_tt();
+        let bo: Vec<String> =
+            tt.ds.iter().filter(|t| !moi.iter().any(|(m, _)| *m == t.ma)).map(|t| t.ma.clone()).collect();
+        for ma in bo {
+            tt.be.go(&ma);
+            tt.ds.retain(|t| t.ma != ma);
+        }
+        for (ma, cookie) in moi {
+            if let Some(t) = tt.ds.iter_mut().find(|t| t.ma == ma) {
+                if t.cookie != cookie {
+                    *t = TaiKhoan { ma: ma.clone(), cookie, to_chuc: None, models: Vec::new() };
+                    tt.hoi_models_luc = 0;
+                    tt.be.xu_ly_xong(&ma);
+                }
+            } else if tt.be.them(&ma).is_ok() {
+                tt.ds.push(TaiKhoan { ma, cookie, to_chuc: None, models: Vec::new() });
+                tt.hoi_models_luc = 0;
+            } else {
+                tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
+            }
+        }
     }
 
     fn bao_loi(&self, tk: &str, ly_do: LyDo, hoi_sau: Option<u64>) {
@@ -718,35 +754,43 @@ impl NhaCungCapChat for ClaudeWeb {
     }
 
     fn nap_phien(&self, phien: &Map<String, Value>) {
-        let moi: Vec<(String, String)> = ds_phien(phien).into_iter().chain(self.khai_tay.iter().cloned()).collect();
-        let mut tt = self.khoa_tt();
-        let bo: Vec<String> =
-            tt.ds.iter().filter(|t| !moi.iter().any(|(m, _)| *m == t.ma)).map(|t| t.ma.clone()).collect();
-        for ma in bo {
-            tt.be.go(&ma);
-            tt.ds.retain(|t| t.ma != ma);
-        }
-        for (ma, cookie) in moi {
-            if let Some(t) = tt.ds.iter_mut().find(|t| t.ma == ma) {
-                if t.cookie != cookie {
-                    *t = TaiKhoan { ma: ma.clone(), cookie, to_chuc: None, models: Vec::new() };
-                    tt.hoi_models_luc = 0;
-                    tt.be.xu_ly_xong(&ma);
-                }
-            } else if tt.be.them(&ma).is_ok() {
-                tt.ds.push(TaiKhoan { ma, cookie, to_chuc: None, models: Vec::new() });
-                tt.hoi_models_luc = 0;
-            } else {
-                tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
+        let tay = self.khoa_khai_tay();
+        self.dat_tai_khoan(ds_phien(phien).into_iter().chain(tay.iter().cloned()).collect());
+    }
+
+    fn truong_cookie(&self) -> Option<&'static str> {
+        Some("cookies")
+    }
+
+    fn nap_cookie(&self, ds: &[String]) {
+        let mut tay = self.khoa_khai_tay();
+        let mut moi: Vec<_> =
+            self.khoa_tt().ds.iter().filter(|t| !tay.iter().any(|(m, _)| *m == t.ma)).map(|t| (t.ma.clone(), t.cookie.clone())).collect();
+        *tay = cookie_tay(ds);
+        moi.extend(tay.iter().cloned());
+        self.dat_tai_khoan(moi);
+    }
+
+    fn kiem_cookie<'a>(&'a self, cookie: &'a str) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let (client, goc) = ket_noi_ghim(&self.goc, TEN, self.cau_hinh.cho_phep_loopback, Duration::from_secs(20), false)
+                .await
+                .map_err(|e| e.thong_diep)?;
+            // Mã rỗng: chưa thuộc tài khoản nào nên lỗi không ghi vào bể.
+            match self.to_chuc_cua(&client, &goc, "", &cookie_day_du(cookie)).await {
+                Ok(_) => Ok(()),
+                Err((_, Tiep::TaiKhoanKe)) => Err("Claude không nhận cookie này. Đăng nhập lại claude.ai rồi lấy cookie mới.".into()),
+                Err((e, _)) => Err(e.thong_diep),
             }
-        }
+        })
     }
 
     fn phien_hong(&self) -> Vec<String> {
+        let tay = self.khoa_khai_tay();
         let mut tt = self.khoa_tt();
         let hong = tt.be.trang_thai("chat", bay_gio());
         hong.into_iter()
-            .filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai) && !self.khai_tay.iter().any(|(m, _)| *m == s.id))
+            .filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai) && !tay.iter().any(|(m, _)| *m == s.id))
             .map(|s| s.id)
             .collect()
     }

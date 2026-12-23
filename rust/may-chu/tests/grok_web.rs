@@ -200,3 +200,19 @@ async fn chua_dang_nhap_thi_noi_ro() {
     assert_ne!(chat(&app, "grok/auto", json!("a")).await.0, 200);
     assert!(so.lock().expect("khoá").is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cookie_dan_tay_dung_duoc_ngay_du_chua_co_tai_khoan_nao() {
+    let (tam, _so, app) = dung(&[]).await;
+    let mf = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../modules/grok-web/manifest.json")).expect("manifest");
+    fs::create_dir_all(tam.0.join("modules/grok-web")).expect("thư mục");
+    tam.ghi("modules/grok-web/manifest.json", &serde_json::from_slice(&mf).expect("json"));
+    let cai = async |ck: &str| goi(&app, "/api/modules/grok-web/cai", json!({"cau_hinh": {"tai_khoan": {"them": [ck]}}})).await;
+    let (st, t) = cai("x-userid=u-an").await;
+    assert_eq!(st, 400, "{t}");
+    assert!(t.contains("thiếu «sso»"), "{t}");
+    let (st, t) = cai("sso=an; x-userid=u-an; cf_clearance=bo").await;
+    assert_eq!(st, 200, "{t}");
+    let (st, t) = chat(&app, "grok/auto", json!("chào")).await;
+    assert_eq!(st, 200, "{t}");
+}

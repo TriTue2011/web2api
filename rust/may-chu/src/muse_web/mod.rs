@@ -25,12 +25,12 @@ use tokio::time::Instant;
 use crate::anh_ai::yeu_cau::{self, AnhVao, YeuCau};
 use crate::be_tai_khoan::{Be, LyDo, NghiViec};
 use crate::cau_hinh::CauHinh;
-use crate::chuyen_tiep_openai::ds_khoa;
 use crate::crypto::BoGiaiMaKhoa;
 use crate::kho;
 use crate::loi::LoiApi;
 use crate::nha_cung_cap::{
-    BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, SoNhaCungCap, ThongTinModel, chi_nhan_chu,
+    BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, SoNhaCungCap,
+    ThongTinModel, chi_nhan_chu, danh_ma_cookie, ds_cookie,
 };
 use crate::tin_chat;
 use crate::yeu_cau_tep::YeuCauTep;
@@ -266,8 +266,8 @@ pub struct MuseWeb {
     da_cai: bool,
     goc: String,
     nhip: Nhip,
-    /// Cookie quản trị khai lúc cài module.
-    khai_tay: Vec<(String, String)>,
+    /// Cookie quản trị dán tay.
+    khai_tay: Mutex<Vec<(String, String)>>,
     tt: Mutex<TrangThai>,
 }
 
@@ -297,7 +297,7 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         da_cai: kho::co_cau_hinh_module(&cau_hinh.data_dir, ID),
         goc: goc.to_string(),
         nhip,
-        khai_tay: ds_khoa(&bi_mat["cookies"]).into_iter().enumerate().map(|(i, c)| (format!("cookie-{}", i + 1), c)).collect(),
+        khai_tay: Mutex::new(danh_ma_cookie(&ds_cookie(bi_mat.get("cookies")))),
         tt: Mutex::default(),
     };
     mw.nap_phien(bi_mat["phien_dang_nhap_tu_dong"].as_object().unwrap_or(&Map::new()));
@@ -322,6 +322,34 @@ fn phan_loai(e: &Hong) -> (LoiApi, Option<LyDo>) {
 impl MuseWeb {
     fn khoa_tt(&self) -> MutexGuard<'_, TrangThai> {
         self.tt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Khoá này luôn lấy TRƯỚC `khoa_tt`.
+    fn khoa_khai_tay(&self) -> MutexGuard<'_, Vec<(String, String)>> {
+        self.khai_tay.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Thay toàn bộ tài khoản; tài khoản giữ nguyên cookie thì giữ nguyên trạng thái.
+    fn dat_tai_khoan(&self, moi: Vec<(String, String)>) {
+        let mut tt = self.khoa_tt();
+        let bo: Vec<String> =
+            tt.ds.iter().filter(|t| !moi.iter().any(|(m, _)| *m == t.ma)).map(|t| t.ma.clone()).collect();
+        for ma in bo {
+            tt.be.go(&ma);
+            tt.ds.retain(|t| t.ma != ma);
+        }
+        for (ma, cookie) in moi {
+            if let Some(t) = tt.ds.iter_mut().find(|t| t.ma == ma) {
+                if t.cookie != cookie {
+                    t.cookie = cookie;
+                    tt.be.xu_ly_xong(&ma);
+                }
+            } else if tt.be.them(&ma).is_ok() {
+                tt.ds.push(TaiKhoan { ma, cookie, may: format!("{:016x}", rand::random::<u64>()), khoa: Arc::default() });
+            } else {
+                tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
+            }
+        }
     }
 
     fn loi_het_tai_khoan(&self, kn: &str) -> LoiApi {
@@ -515,32 +543,38 @@ impl NhaCungCapChat for MuseWeb {
     }
 
     fn nap_phien(&self, phien: &Map<String, Value>) {
-        let moi: Vec<(String, String)> = ds_phien(phien).into_iter().chain(self.khai_tay.iter().cloned()).collect();
-        let mut tt = self.khoa_tt();
-        let bo: Vec<String> =
-            tt.ds.iter().filter(|t| !moi.iter().any(|(m, _)| *m == t.ma)).map(|t| t.ma.clone()).collect();
-        for ma in bo {
-            tt.be.go(&ma);
-            tt.ds.retain(|t| t.ma != ma);
-        }
-        for (ma, cookie) in moi {
-            if let Some(t) = tt.ds.iter_mut().find(|t| t.ma == ma) {
-                if t.cookie != cookie {
-                    t.cookie = cookie;
-                    tt.be.xu_ly_xong(&ma);
-                }
-            } else if tt.be.them(&ma).is_ok() {
-                tt.ds.push(TaiKhoan { ma, cookie, may: format!("{:016x}", rand::random::<u64>()), khoa: Arc::default() });
-            } else {
-                tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
+        let tay = self.khoa_khai_tay();
+        self.dat_tai_khoan(ds_phien(phien).into_iter().chain(tay.iter().cloned()).collect());
+    }
+
+    fn truong_cookie(&self) -> Option<&'static str> {
+        Some("cookies")
+    }
+
+    fn nap_cookie(&self, ds: &[String]) {
+        let mut tay = self.khoa_khai_tay();
+        let mut moi: Vec<_> =
+            self.khoa_tt().ds.iter().filter(|t| !tay.iter().any(|(m, _)| *m == t.ma)).map(|t| (t.ma.clone(), t.cookie.clone())).collect();
+        *tay = danh_ma_cookie(ds);
+        moi.extend(tay.iter().cloned());
+        self.dat_tai_khoan(moi);
+    }
+
+    fn kiem_cookie<'a>(&'a self, cookie: &'a str) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            match cong::mo(&self.goc, self.cho_phep_loopback, cookie).await {
+                Ok(_) => Ok(()),
+                Err(Hong::Phien) => Err("Muse không nhận cookie này. Đăng nhập lại muse.ai rồi lấy cookie mới.".into()),
+                Err(e) => Err(phan_loai(&e).0.thong_diep),
             }
-        }
+        })
     }
 
     fn phien_hong(&self) -> Vec<String> {
+        let tay = self.khoa_khai_tay();
         let hong = self.khoa_tt().be.trang_thai("chat", bay_gio());
         hong.into_iter()
-            .filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai) && !self.khai_tay.iter().any(|(m, _)| *m == s.id))
+            .filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai) && !tay.iter().any(|(m, _)| *m == s.id))
             .map(|s| s.id)
             .collect()
     }

@@ -64,6 +64,21 @@ pub(crate) fn tim_theo_ho_so(
     Ok(None)
 }
 
+/// Hồ sơ vừa đóng có gắn danh tính thì cập nhật trạng thái đăng nhập. Chỉ nâng lên «dang_nhap», không kiểm được thì giữ nguyên.
+pub(crate) fn sau_khi_dong_ho_so(state: &AppState, ho_so: &str, dang_nhap: bool) -> Option<Value> {
+    let _ghi = state.xac_thuc_web.khoa_ghi();
+    let mut ds = doc_danh_tinh(&state.cau_hinh, state.bo_giai_ma.as_ref()).ok()?;
+    let d = ds.iter_mut().find(|d| lay_ho_so_hop_le(d) == ho_so)?;
+    if dang_nhap {
+        d.insert("trang_thai_dang_nhap".to_owned(), json!("dang_nhap"));
+    }
+    let ra = ban_ghi_cong_khai(d);
+    if dang_nhap {
+        ghi_danh_tinh(&state.cau_hinh, &ds).ok()?;
+    }
+    Some(json!({ "id": ra["id"], "trang_thai_dang_nhap": ra["trang_thai_dang_nhap"] }))
+}
+
 fn loi_kho_danh_tinh() -> LoiApi {
     LoiApi::new(
         503,
@@ -651,7 +666,7 @@ async fn nhan_ho_so(State(state): State<AppState>, req: Request) -> Response {
 }
 
 async fn nhan_ho_so_noi_bo(state: &AppState, req: Request) -> Result<Response, LoiApi> {
-    let _phien = xac_thuc_quan_tri(state, &req)?;
+    let phien = xac_thuc_quan_tri(state, &req)?;
     let than = doc_than(state, req).await?;
     let ho_so = chuoi_bat_buoc(&than, "ho_so")?;
     let email = chuoi_bat_buoc(&than, "email")?;
@@ -659,13 +674,73 @@ async fn nhan_ho_so_noi_bo(state: &AppState, req: Request) -> Result<Response, L
     if !la_ho_so_hop_le(ho_so) {
         return Err(loi(400, "«ho_so» không hợp lệ.", "invalid_value"));
     }
-    let _email_chuan = chuan_hoa_email(email)?;
-    let _nhan_chuan = kiem_nhan(nhan)?;
-    Err(LoiApi::new(
-        503,
-        "Chưa có module trình duyệt đang chạy hỗ trợ nhận hồ sơ.",
-        Some("api_error"),
-        Some("chua_co_trinh_duyet"),
+    let email_chuan = chuan_hoa_email(email)?;
+    let nhan_chuan = kiem_nhan(nhan)?;
+    let Some(td) = state.module_rust.trinh_duyet() else {
+        return Err(LoiApi::new(
+            503,
+            "Chưa có module trình duyệt đang chạy hỗ trợ nhận hồ sơ.",
+            Some("api_error"),
+            Some("chua_co_trinh_duyet"),
+        ));
+    };
+    let ds_ho_so = td.danh_sach().await.map_err(|e| LoiApi::new(502, e.cau, Some("api_error"), Some("loi_dich_vu_trinh_duyet")))?;
+    let Some(h) = ds_ho_so.iter().find(|h| h["ho_so"] == ho_so) else {
+        return Err(loi(404, "Hồ sơ trình duyệt này không có ở dịch vụ trình duyệt.", "ho_so_khong_co"));
+    };
+    if h["dang_mo"] == true {
+        return Err(loi(409, "Hồ sơ trình duyệt đang mở. Đóng trình duyệt (giữ phiên) rồi nhận lại.", "ho_so_dang_mo"));
+    }
+    let kiem = crate::api_trinh_duyet::da_dang_nhap_google(&td, ho_so).await;
+    let trang_thai = if kiem == Some(true) { "dang_nhap" } else { "chua_dang_nhap" };
+
+    let (cong_khai, da_co_san) = {
+        let _ghi = state.xac_thuc_web.khoa_ghi();
+        let mut ds = doc_danh_tinh(&state.cau_hinh, state.bo_giai_ma.as_ref())?;
+        let cua_email = |d: &Map<String, Value>| d.get("email").and_then(Value::as_str) == Some(email_chuan.as_str());
+        // Hai câu lỗi không nêu email hay hồ sơ của danh tính kia.
+        if ds.iter().any(|d| lay_ho_so_hop_le(d) == ho_so && !cua_email(d)) {
+            return Err(loi(409, "Hồ sơ trình duyệt này đã gắn với một danh tính khác.", "ho_so_da_gan"));
+        }
+        let vi_tri = ds.iter().position(cua_email);
+        let da_co_san = vi_tri.is_some();
+        let vi_tri = vi_tri.unwrap_or_else(|| {
+            ds.push(tao_ban_ghi_moi(&email_chuan, &nhan_chuan, Vec::new()));
+            ds.len() - 1
+        });
+        let d = &mut ds[vi_tri];
+        let cu = lay_ho_so_hop_le(d);
+        if !cu.is_empty() && cu != ho_so {
+            return Err(loi(409, "Email này đã gắn với một hồ sơ trình duyệt khác.", "email_da_gan_ho_so_khac"));
+        }
+        // Nhận lại đúng hồ sơ cũ thì trạng thái chỉ được nâng lên.
+        if cu.is_empty() || kiem == Some(true) {
+            d.insert("trang_thai_dang_nhap".to_owned(), json!(trang_thai));
+        }
+        d.insert("ho_so_trinh_duyet".to_owned(), json!(ho_so));
+        // Workspace có sẵn của người dùng: xoá danh tính chỉ gỡ gắn, không xoá hồ sơ.
+        d.insert("ho_so_do_nhan".to_owned(), json!(true));
+        let ra = ban_ghi_cong_khai(d);
+        ghi_danh_tinh(&state.cau_hinh, &ds)?;
+        (ra, da_co_san)
+    };
+    ghi_nhat_ky_dt(
+        state,
+        &phien,
+        &format!("Nhận workspace làm tài khoản: danh tính «{}»", nhac_lai(&email_chuan, TRAN_TOKEN)),
+        cong_khai["id"].as_str(),
+        None,
+    );
+    Ok(json_tra_status(
+        if da_co_san { StatusCode::OK } else { StatusCode::CREATED },
+        json!({
+            "ho_so": ho_so,
+            "trang_thai_dang_nhap": cong_khai["trang_thai_dang_nhap"],
+            "kiem_tin_hieu": if kiem.is_some() { "cookie_ho_so" } else { "khong_kiem_duoc" },
+            "da_co_san": da_co_san,
+            "danh_tinh": cong_khai,
+            "buoc_tiep_theo": "Vào Hệ thống → AI → Thêm tài khoản → Qua danh tính để dùng tài khoản này.",
+        }),
     ))
 }
 
@@ -688,12 +763,13 @@ fn lay_mot_noi_bo(state: &AppState, req: &Request) -> Result<Response, LoiApi> {
 }
 
 async fn xoa(State(state): State<AppState>, req: Request) -> Response {
-    tra_ve(xoa_noi_bo(&state, &req))
+    tra_ve(xoa_noi_bo(&state, req).await)
 }
 
-fn xoa_noi_bo(state: &AppState, req: &Request) -> Result<Response, LoiApi> {
-    let phien = xac_thuc_quan_tri(state, req)?;
+async fn xoa_noi_bo(state: &AppState, req: Request) -> Result<Response, LoiApi> {
+    let phien = xac_thuc_quan_tri(state, &req)?;
     let id = lay_id_tu_duong(req.uri().path(), None)?;
+    drop(req);
 
     let (ho_so, giu_phien) = {
         let _ghi = state.xac_thuc_web.khoa_ghi();
@@ -734,6 +810,12 @@ fn xoa_noi_bo(state: &AppState, req: &Request) -> Result<Response, LoiApi> {
         Some(&id),
         None,
     );
+    if !ho_so.is_empty()
+        && let Some(td) = state.module_rust.trinh_duyet()
+        && let Err(e) = td.dong(&ho_so, giu_phien).await
+    {
+        tracing::warn!(loi = %e.cau, "không đóng được hồ sơ trình duyệt của danh tính vừa xoá");
+    }
     let mut ket_qua = json!({ "ok": true });
     if !ho_so.is_empty() && giu_phien {
         ket_qua["canh_bao"] = Value::String(

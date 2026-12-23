@@ -784,7 +784,19 @@ noVNC hỏi mật khẩu xem riêng. Trang noVNC chạy trong CSP `sandbox` nên
 
 - Tối đa 4 màn hình cho một hồ sơ và `WEB2API_NOVNC_PHIEN_TOI_DA` (mặc định 16) trên cả máy chủ.
 - WebSocket chỉ bắt tay rồi chuyển nguyên byte; máy chủ web2api không đọc nội dung màn hình.
-- «Đăng nhập tay» của module `vnc-xa` chưa có ở bản Rust: giao diện chỉ hiện nút khi module đó đang chạy.
+
+**Trình duyệt riêng từng hồ sơ (module `vnc-xa`, `module_rust/vnc_xa.rs`).** Dịch vụ `dich-vu/trinh-duyet` giữ hồ sơ; máy chủ lo vé,
+phiên xem và quyền. Cài xong thì trang tài khoản AI có nút «Đăng nhập tay».
+
+- Mỗi lần mở, dịch vụ cấp một địa chỉ có tài khoản riêng. Máy chủ tách tài khoản đó thành `Authorization`, chỉ giữ trong RAM, không ghi
+  nhật ký, không trả ra ngoài. Địa chỉ phải nằm trong mạng nhà và không kèm đường dẫn, nếu không thì `502`.
+- Mở lại mà màn hình nằm ở cổng khác thì vé và phiên cũ bị thu hồi rồi mới cấp vé mới (bản Python trả `502`).
+- Không nêu `loai` thì giữ loại của hồ sơ đang có, hồ sơ mới dùng Firefox (bản Python luôn mở Chromium, cookie không đọc lại được).
+- «Lấy cookie sang module» đi qua đúng đường cài của trang Module: nhà cung cấp kiểm cookie, đạt mới lưu và dùng ngay.
+  `da_them` là số cookie mới vừa được nhận. Chưa dùng được cho Gemini: dịch vụ chỉ lấy cookie của đúng `gemini.google.com`, còn cookie đăng
+  nhập nằm ở `.google.com`. Với Gemini thì dùng đăng nhập tự động hoặc dán cả dòng Cookie.
+- «Nhận làm tài khoản» và lượt đóng hồ sơ xem cookie Google của hồ sơ đã đóng để biết đã đăng nhập chưa. Chỉ nâng trạng thái, không hạ.
+  Bản Python còn mở hẳn trình duyệt để kiểm khi không đọc được cookie; bản này báo `khong_kiem_duoc`.
 
 ## Đường nhận tệp bằng multipart (`/v1/audio/transcriptions`, `/v1/images/edits`)
 
@@ -1003,11 +1015,18 @@ Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một d
 | `thuthach` | nhận ra trang đang đòi CAPTCHA, mã OTP, mã hai lớp rồi báo cần người; không giải | cùng kết quả với bản Python trên 26 trang mẫu; không nhầm cách vẽ ô v2 theo lệnh (`render=explicit`) thành v3; nhật ký không ghi trang và địa chỉ đưa vào |
 | `tro-ly-giao-vien` | ra đề, chấm bài, gợi ý, giáo án, kho đề và kết quả chấm riêng từng người | câu có đáp án thì tự so, không tốn lượt AI; chủ đề ngân hàng không có, bài tự luận, gợi ý, giáo án mới nhờ AI và chỉ quản trị dùng được; không chấm được thì báo cần thầy cô xem, không đoán điểm; sửa các lệnh bản Python hỏng (ra câu tiếng Anh, suy lớp, mạch kiến thức, chấm đề đã lưu), không chấm «15» là đúng khi đáp án là «5», không ra bài chính tả cho môn Vật lí; đọc được kho đề cũ |
 | `zalo-ca-nhan` | gửi, nhận tin bằng tài khoản Zalo cá nhân qua `dich-vu/zalo-ca-nhan`; gửi được một tệp mỗi tin | API không chính thức, Zalo có thể khoá tài khoản; máy chủ khởi động lại thì bỏ qua tin cũ dịch vụ còn giữ (bản Python chạy lại lệnh cũ); nhiều tệp thì báo không hỗ trợ thay vì chỉ gửi tệp đầu | chưa thử với tài khoản thật |
+| `youtube` | tìm bài YouTube, Zing; phát ra loa, tạm dừng, chuyển bài, đổi loa, phát playlist; tạo, nhập, thêm, xoá playlist | cần hai nơi: `dich-vu/youtube-phat` (tìm bài, giải luồng, giữ playlist) và module `home-assistant` có tích hợp TriTue YouTube Player (ra lệnh cho loa, tự sang bài kế); loa phải được quản trị xác nhận ở trang Thiết bị; chỉ báo xong khi Home Assistant đã nhận lệnh (bản Python ghi «đang phát» mà không loa nào kêu); ra lệnh cho loa chỉ dành cho quản trị | tua và sửa hàng đợi: dịch vụ chưa có đường, trang tự ẩn nút; đường `/m/youtube/api/…` không có ở bản Rust, Home Assistant nối thẳng dịch vụ; chưa thử với loa thật |
 | `lich-ics` | xem sự kiện sắp tới của nhiều lịch ICS, tải lại ngay để kiểm; chỉ đọc | nhận cả `webcal://`; sự kiện cả ngày hôm nay và sự kiện đang diễn ra vẫn hiện; tính mọi kiểu lặp của RFC 5545, bỏ buổi đã huỷ, hiểu tên múi giờ của Outlook nhờ luật giờ trong tệp; một lịch hỏng không làm mất lịch khác, tải hỏng thì dùng bản cũ kèm ghi chú; mỗi chặng chuyển hướng đều kiểm lại địa chỉ; đường dẫn không vào lỗi hay nhật ký; tệp tối đa 10 MB, 20.000 sự kiện | — |
 | `rclone` | xem, đọc, tải về, tải lên, chuyển, xoá, cấu hình kho qua `dich-vu/rclone` | chưa bật `ghi_bat` thì không có thiết bị ghi, xoá, cấu hình; cấu hình kho chỉ dành cho quản trị; thư mục tải lên không được chứa hay nằm trong thư mục dữ liệu của máy chủ | — |
+| `vnc-xa` | tạo, mở, đóng hồ sơ trình duyệt riêng qua `dich-vu/trinh-duyet`; người dùng tự đăng nhập trên màn hình noVNC; đưa cookie sang module khác | xem mục «Màn hình trình duyệt từ xa» | máy tự điều khiển hồ sơ (việc đăng nhập tự động do `dich-vu/may-dang-nhap` làm) |
 
 `gemini-api` và `grok-api` cài theo cùng đường này: từng khoá được thử bằng `GET /models`, khoá mới bị từ chối thì bỏ, khoá đã
 lưu mà đang trục trặc thì giữ. Trước đây hai module này chỉ được nhận lúc khởi động, nên máy mới nhập khoá lần đầu bị trả 501.
+
+**Phiên dán tay** ở trang Module (`NhaCungCapChat::truong_cookie`): cookie của `claude-web`, `muse2api`, `grok-web`, `gemini-web` và refresh
+token của `openaicodex`. Mỗi dòng là một tài khoản. Nơi cung cấp phải nhận thì mới lưu, và dùng được ngay không cần khởi động lại; mục hỏng
+bị bỏ kèm lý do, mọi mục đều hỏng thì `400`. Xoá khoá hoặc gỡ module thì cookie dán tay thôi được dùng ngay. Refresh token chỉ đổi được một
+lần nên lượt kiểm cũng là lượt thêm tài khoản: xoá khoá chỉ bỏ token đã dán, tài khoản Codex đã thêm vẫn còn.
 
 **Thiết bị dùng chứng chỉ tự ký** (`tls_ghim.rs`): lượt cài đầu tiên do quản trị làm ghi nhớ vân tay SHA-256, từ đó vân tay sai là
 hỏng bắt tay trước khi mật khẩu đi ra; đọc nền không bao giờ tự tin chứng chỉ mới. Chứng chỉ đổi thì `cai` trả 400 kèm
@@ -1049,7 +1068,8 @@ gọi dạng `anh_ai/<nơi>/<tên model>`. Viết lại theo tài liệu của t
 - `tro-ly`: khối dựng sẵn cho một vòng lặp AI chưa từng được viết; không có hành động nào cho người dùng và không nơi nào gọi tới.
 - `maytram`: bản Python chưa dùng được với máy thật, vì lõi chưa có đường cho máy trạm nối vào và chưa có chương trình chạy trên máy trạm.
 - `register`: cần máy chủ thư riêng (Inbucket) để nhận mã; chưa chuyển.
-- `vnc-xa`, `nhaptaikhoan`, `youtube`: chưa chuyển.
+- `nhaptaikhoan`: bản Python chỉ cất tài khoản nhập từ 9router, sub2api, CPA vào kho (`loai: "nhap"`). Không module nào đọc chúng, còn
+  `app/duong_dung.py` thì chủ động bỏ qua (`grep -rn '"nhap"' app modules --include=*.py`), nên nhập xong vẫn không dùng được. Thay vào đó dán thẳng refresh token vào module `openaicodex` hoặc cookie vào module web tương ứng (mục dưới).
 
 **Ảnh gửi tới nguồn chỉ nhận chữ** (`agy`, `gemini-web`) bị trả 400 `unsupported_content`. Trước đây ảnh bị bỏ im và model trả lời như
 đã xem. Combo gặp lỗi này thì chuyển sang bước kế.

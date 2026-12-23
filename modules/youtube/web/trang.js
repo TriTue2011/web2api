@@ -69,6 +69,7 @@ async function goi(duong, than) {
 let thucTheXem = '';
 let thucTheDieuKhien = '';
 let ruiRoDieuKhien = '';
+let viecDuoc = null;       // các hành động máy chủ đang mở; bản Rust chưa có tua và sửa hàng đợi
 let phienHienTai = null;   // phiên đang hiển thị ở thẻ Đang phát
 let cacPhien = [];
 let phienChon = null;      // id phiên người dùng bấm ở «Nhóm đang phát»
@@ -89,6 +90,12 @@ async function timThucThe() {
   thucTheXem = xem.id;
   thucTheDieuKhien = dk.id;
   ruiRoDieuKhien = dk.rui_ro || '';
+  if (Array.isArray(dk.tinh_nang)) viecDuoc = new Set(dk.tinh_nang.map((h) => h.hanh_dong));
+  $('thanh-tien-do').style.cursor = coViec('tua') ? '' : 'default';
+}
+
+function coViec(ten) {
+  return !viecDuoc || viecDuoc.has(ten);
 }
 
 function loiTuPhanHoi(kq) {
@@ -161,6 +168,12 @@ async function hanhDong(ten, thamSo, xacNhan = false) {
 function loaDaChon() {
   return [...document.querySelectorAll('#ds-thiet-bi input[type="checkbox"]:checked')]
     .map((o) => o.value);
+}
+
+// Không chọn loa nào thì máy chủ tự dùng loa của phiên đang phát.
+function loaKem() {
+  const loa = loaDaChon();
+  return loa.length ? { thiet_bi: loa } : {};
 }
 
 function tenLoa(entityId) {
@@ -337,7 +350,8 @@ function veQueue() {
       }
     });
     const hangNut = el('div', 'hang-nut');
-    hangNut.append(nutPhatTuDay, nutXoa);
+    hangNut.append(nutPhatTuDay);
+    if (coViec('xoa_khoi_hang_doi')) hangNut.append(nutXoa);
     li.append(hangNut);
     o.append(li);
   });
@@ -487,7 +501,9 @@ function nutKetQua(muc) {
     }
   });
   const hangNut = el('div', 'hang-nut');
-  hangNut.append(nutPhat, nutQueue, nutPl);
+  hangNut.append(nutPhat);
+  if (coViec('them_vao_hang_doi')) hangNut.append(nutQueue);
+  hangNut.append(nutPl);
   li.append(hangNut);
   return li;
 }
@@ -547,7 +563,7 @@ async function taiPlaylist() {
       nutPhatPl.type = 'button';
       nutPhatPl.addEventListener('click', async () => {
         try {
-          const du = await hanhDong('phat_playlist', { playlist_id: p.id });
+          const du = await hanhDong('phat_playlist', { playlist_id: p.id, ...loaKem() });
           if (du.daHuy) return;
           await taiTrangThai();
         } catch (e) {
@@ -583,7 +599,7 @@ async function taiPlaylist() {
           nutTuDay.type = 'button';
           nutTuDay.addEventListener('click', async () => {
             try {
-              const du = await hanhDong('phat_playlist', { playlist_id: p.id, chi_so: i });
+              const du = await hanhDong('phat_playlist', { playlist_id: p.id, chi_so: i, ...loaKem() });
               if (du.daHuy) return;
               await taiTrangThai();
             } catch (e) {
@@ -717,7 +733,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('thanh-tien-do').addEventListener('click', async (e) => {
     try {
       const phien = phienHienTai;
-      if (!phien) return;
+      if (!phien || !coViec('tua')) return;
       const tong = Number(phien.duration || (phien.item && phien.item.duration) || 0);
       if (tong <= 0) return;
       const hcn = e.currentTarget.getBoundingClientRect();
