@@ -1,0 +1,636 @@
+//! tuya — thiết bị Tuya qua đám mây và thẳng trong mạng nhà (bản Rust của `modules/tuya`).
+//!
+//! Luật an toàn theo CẤU TRÚC (mã ngành của Tuya), không theo tên thiết bị:
+//! - điều khiển mặc định tắt (`cho_phep_dieu_khien`), và chỉ có ở ngành thuộc nhóm điều khiển được trong [`NGANH`];
+//! - khoá cửa, két, bếp, bình nóng lạnh, ngành lạ: không bao giờ có hành động;
+//! - ngành do đám mây báo thắng ngành tự khai cho đường mạng nhà. Đã nối đám mây mà chưa hỏi được lần nào thì coi là chưa rõ.
+//!
+//! Khác bản Python, có chủ ý:
+//! - giá trị có hệ số (`scale`) được đổi ra số thật: 253 với hệ số 1 là 25,3 °C, cả lúc đọc lẫn lúc đặt;
+//! - thiết bị có cả hai đường thì lệnh đi trong mạng nhà trước, không nối được mới qua đám mây;
+//! - mất Internet mà trước đó đã biết ngành từ đám mây thì đường mạng nhà vẫn điều khiển được;
+//! - hỏi nhiều thiết bị cùng lúc và giữ đệm, vì lõi chỉ chờ 5 giây và Tuya tính tiền theo lượt gọi;
+//! - điều khiển đang tắt thì không khai hành động, thay vì khai rồi từ chối lúc bấm.
+
+use std::collections::{BTreeMap, HashMap};
+use std::hash::Hash;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use futures_util::stream;
+use reqwest::Method;
+use serde_json::{Map, Value, json};
+
+use super::tuya_lan::{self, CONG_MAC_DINH, DiaChiLan, LoiLan};
+use super::tuya_may::{TuyaMay, ma_hop_le};
+use super::{BoiCanh, BoxFuture, ModuleRust, doc_mang, sach, dia_chi_ip_nha};
+use crate::quan_tri::thiet_bi::NguonThucThe;
+use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
+
+const TRANG_TOI_DA: usize = 25;
+const SONG_SONG: usize = 8;
+const DEM_DANH_SACH: Duration = Duration::from_secs(60);
+const DEM_TRANG_THAI: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Nhom {
+    Doc,
+    Ghi,
+    Cam,
+}
+
+/// Mã ngành Tuya → tên và nhóm. Bảng đóng do Tuya đặt mã; ngành không có ở đây thì không điều khiển được.
+const NGANH: &[(&str, &str, Nhom)] = &[
+    ("videolock", "Khoá cửa video", Nhom::Cam),
+    ("jtmspro", "Khoá cửa", Nhom::Cam),
+    ("ms", "Khoá cửa", Nhom::Cam),
+    ("mk", "Ổ khoá", Nhom::Cam),
+    ("bxx", "Két an toàn", Nhom::Cam),
+    ("rs", "Bình nóng lạnh", Nhom::Cam),
+    ("dcl", "Bếp từ", Nhom::Cam),
+    ("kx", "Lò nướng", Nhom::Cam),
+    ("kg", "Công tắc", Nhom::Ghi),
+    ("cz", "Ổ cắm", Nhom::Ghi),
+    ("pc", "Ổ cắm dài", Nhom::Ghi),
+    ("dj", "Đèn", Nhom::Ghi),
+    ("dd", "Dây đèn", Nhom::Ghi),
+    ("fwd", "Đèn không khí", Nhom::Ghi),
+    ("xdd", "Đèn trần", Nhom::Ghi),
+    ("dc", "Dây đèn", Nhom::Ghi),
+    ("wk", "Điều nhiệt", Nhom::Ghi),
+    ("ktkzq", "Điều hoà", Nhom::Ghi),
+    ("ks", "Quạt", Nhom::Ghi),
+    ("fs", "Quạt", Nhom::Ghi),
+    ("cl", "Rèm cửa", Nhom::Ghi),
+    ("clkg", "Công tắc rèm", Nhom::Ghi),
+    ("wsdcg", "Cảm biến nhiệt ẩm", Nhom::Doc),
+    ("ldcg", "Cảm biến ánh sáng", Nhom::Doc),
+    ("pir", "Cảm biến chuyển động", Nhom::Doc),
+    ("mcs", "Cảm biến cửa", Nhom::Doc),
+    ("sj", "Cảm biến nước", Nhom::Doc),
+    ("ywbj", "Báo khói", Nhom::Doc),
+    ("rqbj", "Báo gas", Nhom::Doc),
+    ("sp", "Camera", Nhom::Doc),
+    ("ipc", "Camera", Nhom::Doc),
+    ("qt", "Cảm biến khác", Nhom::Doc),
+    ("wg2", "Cổng kết nối", Nhom::Doc),
+];
+
+fn tra_nganh(ma: &str) -> (&'static str, Nhom) {
+    NGANH.iter().find(|(m, ..)| *m == ma).map_or(("Thiết bị Tuya", Nhom::Cam), |(_, ten, nhom)| (ten, *nhom))
+}
+
+/// Một điểm dữ liệu của thiết bị theo đặc tả Tuya.
+#[derive(Clone, Default)]
+struct Diem {
+    ma: String,
+    kieu: String,
+    /// Số điểm trong giao thức mạng nhà; không phải thiết bị nào cũng được khai.
+    dp: Option<String>,
+    he_so: i32,
+    don_vi: Option<String>,
+    bien: Option<(f64, f64)>,
+    lua_chon: Vec<Value>,
+}
+
+impl Diem {
+    fn doc(v: &Value) -> Option<Self> {
+        let ma = v["code"].as_str().filter(|m| ma_hop_le(m))?.to_string();
+        let gt: Value = v["values"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+        let he_so = gt["scale"].as_i64().filter(|n| (0..=6).contains(n)).unwrap_or(0) as i32;
+        let so = |k: &str| gt[k].as_f64().map(|n| n / 10_f64.powi(he_so));
+        Some(Self {
+            ma,
+            kieu: v["type"].as_str().unwrap_or("").to_string(),
+            dp: v["dp_id"].as_u64().map(|n| n.to_string()),
+            he_so,
+            don_vi: gt["unit"].as_str().map(|u| sach(u, 20)).filter(|u| !u.is_empty()),
+            bien: so("min").zip(so("max")),
+            lua_chon: gt["range"].as_array().cloned().unwrap_or_default(),
+        })
+    }
+
+    /// Giá trị thô của Tuya → giá trị cho người đọc.
+    fn hien(&self, tho: &Value) -> Value {
+        match tho {
+            Value::Bool(b) => json!(if *b { "on" } else { "off" }),
+            Value::Number(n) if self.he_so > 0 => n.as_f64().map_or(Value::Null, |n| json!(n / 10_f64.powi(self.he_so))),
+            Value::String(s) => json!(sach(s, 255)),
+            Value::Object(_) | Value::Array(_) => Value::Null,
+            v => v.clone(),
+        }
+    }
+
+    /// Tên cho người đọc. Tuya chỉ cho mã điểm bằng tiếng Anh nên chỉ thay được dấu gạch.
+    fn ten(&self) -> String {
+        self.ma.replace('_', " ")
+    }
+
+    /// Hành động khai cho lõi: (mã, mô tả, lược đồ tham số, giá trị cố định).
+    fn hanh_dong(&self) -> Vec<(String, String, Option<Value>, Option<bool>)> {
+        let luoc_do = |mut t: Value| {
+            t["description"] = json!("Giá trị");
+            Some(json!({"type": "object", "required": ["gia_tri"], "additionalProperties": false, "properties": {"gia_tri": t}}))
+        };
+        let dat = |t: Value| {
+            let don_vi = self.don_vi.as_ref().map(|d| format!(" ({d})")).unwrap_or_default();
+            vec![(format!("dat_{}", self.ma), format!("Đặt {}{don_vi}", self.ten()), luoc_do(t), None)]
+        };
+        match self.kieu.as_str() {
+            "Boolean" => [("bat", "Bật", true), ("tat", "Tắt", false)]
+                .map(|(t, ten, gt)| (format!("{t}_{}", self.ma), format!("{ten} {}", self.ten()), None, Some(gt)))
+                .to_vec(),
+            // Không biết biên hay lựa chọn thì không cho đặt: gửi số bừa vào thiết bị thật là rủi ro.
+            "Integer" | "Float" => self.bien.map_or_else(Vec::new, |(duoi, tren)| {
+                let nguyen = self.kieu == "Integer" && self.he_so == 0;
+                dat(if nguyen {
+                    json!({"type": "integer", "minimum": duoi as i64, "maximum": tren as i64})
+                } else {
+                    json!({"type": "number", "minimum": duoi, "maximum": tren})
+                })
+            }),
+            "Enum" if !self.lua_chon.is_empty() => dat(json!({"type": "string", "enum": self.lua_chon})),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Kiểm lại ở đây vì đặc tả có thể đổi giữa lúc xin và lúc được duyệt. Trả giá trị thô để gửi thiết bị.
+    fn gia_tri_gui(&self, v: &Value) -> Result<Value, String> {
+        if self.kieu == "Enum" {
+            return if self.lua_chon.contains(v) { Ok(v.clone()) } else { Err("Giá trị không nằm trong các lựa chọn của thiết bị.".into()) };
+        }
+        let n = v.as_f64().ok_or("«gia_tri» phải là số.")?;
+        let (duoi, tren) = self.bien.ok_or("Thiết bị không cho biết khoảng giá trị.")?;
+        if !(duoi..=tren).contains(&n) {
+            return Err(format!("«gia_tri» phải từ {duoi} đến {tren}."));
+        }
+        let tho = n * 10_f64.powi(self.he_so);
+        if self.kieu == "Float" {
+            return Ok(json!(tho));
+        }
+        if (tho - tho.round()).abs() > 1e-6 {
+            return Err(format!("«gia_tri» chỉ nhận tối đa {} chữ số lẻ.", self.he_so));
+        }
+        Ok(json!(tho.round() as i64))
+    }
+}
+
+#[derive(Default)]
+struct DacTa {
+    ghi: Vec<Diem>,
+    /// Điểm đầu tiên là giá trị chính của thiết bị.
+    doc: Vec<Diem>,
+}
+
+#[derive(Clone)]
+struct ThietBiMay {
+    ma: String,
+    ten: String,
+    nganh: String,
+    truc_tuyen: bool,
+}
+
+struct ThietBiLan {
+    dia_chi: DiaChiLan,
+    ten: String,
+    nganh: String,
+    khoa: String,
+}
+
+/// Bảng đệm nhỏ có hạn. Không giữ khoá qua điểm chờ mạng.
+struct Dem<K, V>(Mutex<HashMap<K, (Instant, V)>>);
+
+impl<K: Eq + Hash, V: Clone> Dem<K, V> {
+    fn moi() -> Self {
+        Self(Mutex::new(HashMap::new()))
+    }
+
+    fn lay(&self, k: &K, han: Duration) -> Option<V> {
+        let b = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        b.get(k).filter(|(luc, _)| luc.elapsed() < han).map(|(_, v)| v.clone())
+    }
+
+    fn dat(&self, k: K, v: V) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(k, (Instant::now(), v));
+    }
+
+    fn bo(&self, k: &K) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(k);
+    }
+}
+
+struct Tuya {
+    id: String,
+    tien_to: String,
+    may: Option<TuyaMay>,
+    lan: BTreeMap<String, ThietBiLan>,
+    dieu_khien: bool,
+    danh_sach: Dem<(), Arc<Vec<ThietBiMay>>>,
+    /// Lượt hỏi danh sách đang chạy: nhiều người xem cùng lúc cũng chỉ một lượt.
+    luot_danh_sach: tokio::sync::Mutex<()>,
+    dac_ta: Dem<String, Arc<DacTa>>,
+    trang_thai: Dem<String, Value>,
+    khoa_lan: Dem<String, String>,
+}
+
+pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
+    let may = TuyaMay::tu_cau_hinh(bc)?;
+    // Local key có thể chứa dấu phẩy: chỉ tách theo dòng.
+    let khoa: Vec<String> = match bc.cau_hinh.get("local_key_lan") {
+        Some(Value::String(s)) => s.lines().map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect(),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect(),
+        _ => Vec::new(),
+    };
+    let muc = doc_mang(bc.cau_hinh.get("thiet_bi_lan"), "thiet_bi_lan")?;
+    if !khoa.is_empty() && khoa.len() != muc.len() {
+        return Err(format!(
+            "Có {} local key cho {} thiết bị trong mạng nhà; phải đủ và cùng thứ tự, hoặc bỏ trống hết để tự lấy qua đám mây.",
+            khoa.len(),
+            muc.len()
+        ));
+    }
+    let mut lan = BTreeMap::new();
+    for (i, m) in muc.iter().enumerate() {
+        let ma = m["id"].as_str().map_or("", str::trim);
+        if !ma_hop_le(ma) {
+            return Err(format!("Thiết bị thứ {} trong «thiet_bi_lan» thiếu «id» hợp lệ.", i + 1));
+        }
+        let ip: IpAddr = m["ip"].as_str().and_then(|s| s.trim().parse().ok()).ok_or_else(|| format!("Thiết bị {ma}: «ip» phải là số IP."))?;
+        if dia_chi_ip_nha(&ip.to_string(), CONG_MAC_DINH, bc.cho_phep_loopback).is_err() {
+            return Err(format!("Thiết bị {ma}: «ip» phải là địa chỉ trong mạng nhà."));
+        }
+        let cong = match &m["cong"] {
+            Value::Null => Some(CONG_MAC_DINH),
+            v => v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()).and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0),
+        };
+        let ban = m["version"].as_str().or(m["phien_ban"].as_str()).unwrap_or("3.3").trim();
+        if !matches!(ban, "3.1" | "3.3") {
+            return Err(format!("Thiết bị {ma}: chưa hỗ trợ giao thức bản {}; dùng đường đám mây.", sach(ban, 10)));
+        }
+        let tb = ThietBiLan {
+            dia_chi: DiaChiLan {
+                ma: ma.into(),
+                ip,
+                cong: cong.ok_or_else(|| format!("Thiết bị {ma}: «cong» phải từ 1 đến 65535."))?,
+                ban_33: ban == "3.3",
+            },
+            ten: m["ten"].as_str().map(|t| sach(t, 100)).filter(|t| !t.is_empty()).unwrap_or_else(|| ma.into()),
+            nganh: m["nganh"].as_str().unwrap_or("").trim().into(),
+            khoa: khoa.get(i).cloned().unwrap_or_default(),
+        };
+        if lan.insert(ma.to_string(), tb).is_some() {
+            return Err(format!("Thiết bị {ma} bị khai hai lần."));
+        }
+    }
+    if may.is_none() {
+        if lan.is_empty() {
+            return Err("Cần Access ID và Access Secret (đám mây), hoặc ít nhất một thiết bị trong mạng nhà.".into());
+        }
+        if khoa.is_empty() {
+            return Err("Không nối đám mây thì phải nhập local key cho từng thiết bị trong mạng nhà.".into());
+        }
+    }
+    Ok(Arc::new(Tuya {
+        id: bc.id.into(),
+        tien_to: bc.tien_to.into(),
+        may,
+        lan,
+        dieu_khien: bc.chu("cho_phep_dieu_khien").eq_ignore_ascii_case("bat"),
+        danh_sach: Dem::moi(),
+        luot_danh_sach: tokio::sync::Mutex::default(),
+        dac_ta: Dem::moi(),
+        trang_thai: Dem::moi(),
+        khoa_lan: Dem::moi(),
+    }))
+}
+
+/// Một thiết bị sau khi gộp hai đường.
+struct ThietBi<'a> {
+    ma: &'a str,
+    ten: &'a str,
+    nganh: &'a str,
+    may: Option<&'a ThietBiMay>,
+    lan: Option<&'a ThietBiLan>,
+    dac_ta: Arc<DacTa>,
+}
+
+impl Tuya {
+    async fn hoi_danh_sach(&self, may: &TuyaMay) -> Result<Vec<ThietBiMay>, String> {
+        let mut ra = Vec::new();
+        let mut moc = String::new();
+        for _ in 0..TRANG_TOI_DA {
+            let dau = if moc.is_empty() { String::new() } else { format!("last_row_key={moc}&") };
+            let v = may.goi(Method::GET, &format!("/v2.0/cloud/thing/device?{dau}page_size=20"), None).await?;
+            for t in v["list"].as_array().into_iter().flatten() {
+                let Some(ma) = t["id"].as_str().filter(|m| ma_hop_le(m)) else { continue };
+                ra.push(ThietBiMay {
+                    ma: ma.into(),
+                    ten: t["name"].as_str().map(|n| sach(n, 100)).filter(|n| !n.is_empty()).unwrap_or_else(|| ma.into()),
+                    nganh: t["category"].as_str().unwrap_or("").into(),
+                    truc_tuyen: t["is_online"] == json!(true),
+                });
+            }
+            moc = v["last_row_key"].as_str().unwrap_or("").to_string();
+            if moc.is_empty() {
+                break;
+            }
+        }
+        Ok(ra)
+    }
+
+    /// Danh sách trên đám mây. Hỏi hỏng mà từng có danh sách thì dùng danh sách cũ: ngành của thiết bị không đổi, còn trạng
+    /// thái được hỏi riêng nên không thể thành số liệu cũ.
+    async fn ds_may(&self) -> Result<Arc<Vec<ThietBiMay>>, String> {
+        let Some(may) = &self.may else { return Ok(Arc::default()) };
+        if let Some(d) = self.danh_sach.lay(&(), DEM_DANH_SACH) {
+            return Ok(d);
+        }
+        let _luot = self.luot_danh_sach.lock().await;
+        if let Some(d) = self.danh_sach.lay(&(), DEM_DANH_SACH) {
+            return Ok(d);
+        }
+        match self.hoi_danh_sach(may).await {
+            Ok(d) => {
+                let d = Arc::new(d);
+                self.danh_sach.dat((), d.clone());
+                Ok(d)
+            }
+            Err(e) => {
+                tracing::warn!(loi = %e, "tuya: không lấy được danh sách thiết bị");
+                self.danh_sach.lay(&(), Duration::MAX).ok_or(e)
+            }
+        }
+    }
+
+    /// Đặc tả không đổi trong đời thiết bị. Hỏi hỏng thì KHÔNG đệm, kẻo thiết bị mất hành động tới lúc khởi động lại.
+    async fn lay_dac_ta(&self, ma: &str) -> Arc<DacTa> {
+        let khoa = ma.to_string();
+        if let Some(d) = self.dac_ta.lay(&khoa, Duration::MAX) {
+            return d;
+        }
+        let Some(may) = &self.may else { return Arc::default() };
+        let Ok(v) = may.goi(Method::GET, &format!("/v1.0/devices/{ma}/specifications"), None).await else {
+            return Arc::default();
+        };
+        let doc = |k: &str| v[k].as_array().into_iter().flatten().filter_map(Diem::doc).collect::<Vec<_>>();
+        let (mut ghi, doc) = (doc("functions"), doc("status"));
+        for g in &mut ghi {
+            if g.dp.is_none() {
+                g.dp = doc.iter().find(|d| d.ma == g.ma).and_then(|d| d.dp.clone());
+            }
+        }
+        let d = Arc::new(DacTa { ghi, doc });
+        self.dac_ta.dat(khoa, d.clone());
+        d
+    }
+
+    async fn gop<'a>(&'a self, ds: &'a Result<Arc<Vec<ThietBiMay>>, String>, ma: &'a str) -> Option<ThietBi<'a>> {
+        let lan = self.lan.get(ma);
+        let may = ds.as_ref().ok().and_then(|d| d.iter().find(|t| t.ma == ma));
+        let (ten, nganh) = match (may, lan) {
+            (Some(m), _) => (m.ten.as_str(), m.nganh.as_str()),
+            // Chưa hỏi được đám mây lần nào: ngành tự khai chưa được xác nhận nên coi là chưa rõ.
+            (None, Some(l)) => (l.ten.as_str(), if ds.is_ok() { l.nganh.as_str() } else { "" }),
+            (None, None) => return None,
+        };
+        let dac_ta = if may.is_some() { self.lay_dac_ta(ma).await } else { Arc::default() };
+        Some(ThietBi { ma, ten, nganh, may, lan, dac_ta })
+    }
+
+    /// Mọi điểm được phép ghi. Một cửa duy nhất quyết việc này, dùng cả lúc khai lẫn lúc thực hiện.
+    fn diem_ghi(&self, tb: &ThietBi<'_>) -> Vec<Diem> {
+        if !self.dieu_khien || tra_nganh(tb.nganh).1 != Nhom::Ghi {
+            return Vec::new();
+        }
+        if tb.may.is_none() && tb.dac_ta.ghi.is_empty() {
+            // Thiết bị chỉ khai trong mạng nhà không có đặc tả: điểm 1 là công tắc chính theo quy ước của Tuya.
+            return vec![Diem { ma: "1".into(), kieu: "Boolean".into(), dp: Some("1".into()), ..Diem::default() }];
+        }
+        tb.dac_ta.ghi.clone()
+    }
+
+    async fn khoa_cua(&self, l: &ThietBiLan) -> Option<String> {
+        if !l.khoa.is_empty() {
+            return Some(l.khoa.clone());
+        }
+        let ma = &l.dia_chi.ma;
+        if let Some(k) = self.khoa_lan.lay(ma, Duration::MAX) {
+            return Some(k);
+        }
+        let v = self.may.as_ref()?.goi(Method::GET, &format!("/v1.0/devices/{ma}"), None).await.ok()?;
+        let k = v["local_key"].as_str().filter(|k| !k.is_empty())?.to_string();
+        self.khoa_lan.dat(ma.clone(), k.clone());
+        Some(k)
+    }
+
+    async fn doc_lan(&self, tb: &ThietBi<'_>, l: &ThietBiLan) -> Result<Value, String> {
+        let khoa = self.khoa_cua(l).await.ok_or("chưa có local key")?;
+        let dps = tuya_lan::hoi(&l.dia_chi, &khoa).await.map_err(|e| {
+            if e == LoiLan::SaiKhoa {
+                self.khoa_lan.bo(&l.dia_chi.ma);
+            }
+            e.cau().to_string()
+        })?;
+        let chinh = tb.dac_ta.doc.iter().find(|d| d.dp.as_ref().is_some_and(|dp| dps.contains_key(dp)));
+        let khac = Diem::default();
+        let (diem, tho) = match chinh.and_then(|d| Some((d, dps.get(d.dp.as_ref()?)?))) {
+            Some(x) => x,
+            None => (&khac, dps.get("1").or_else(|| dps.values().next()).unwrap_or(&Value::Null)),
+        };
+        Ok(tot(diem, tho))
+    }
+
+    async fn doc_may(&self, tb: &ThietBi<'_>) -> Result<Value, String> {
+        let (Some(may), Some(m)) = (&self.may, tb.may) else { return Err("không có trên đám mây".into()) };
+        if !m.truc_tuyen {
+            return Err("thiết bị đang ngoại tuyến".into());
+        }
+        let v = may.goi(Method::GET, &format!("/v2.0/cloud/thing/{}/shadow/properties", tb.ma), None).await?;
+        let ds: Vec<&Value> = v["properties"].as_array().into_iter().flatten().collect();
+        let khac = Diem::default();
+        let chinh = tb.dac_ta.doc.iter().find_map(|d| Some((d, *ds.iter().find(|p| p["code"] == json!(d.ma))?)));
+        let (diem, p) = chinh.or_else(|| Some((&khac, *ds.first()?))).ok_or("Tuya không trả thuộc tính nào")?;
+        Ok(tot(diem, &p["value"]))
+    }
+
+    async fn doc_trang_thai(&self, tb: &ThietBi<'_>) -> Value {
+        let khoa = tb.ma.to_string();
+        if let Some(v) = self.trang_thai.lay(&khoa, DEM_TRANG_THAI) {
+            return v;
+        }
+        let lan = match tb.lan {
+            Some(l) => self.doc_lan(tb, l).await,
+            None => Err(String::new()),
+        };
+        let kq = match lan {
+            Err(_) if tb.may.is_some() => self.doc_may(tb).await,
+            kq => kq,
+        };
+        let v = kq.unwrap_or_else(|e| json!({"gia_tri": null, "don_vi": null, "luc": null, "hop_le": false, "mat_ket_noi": true, "loi": format!("Không đọc được: {e}.")}));
+        self.trang_thai.dat(khoa, v.clone());
+        v
+    }
+
+    fn ma<'a>(&self, id: &'a str) -> Option<&'a str> {
+        id.strip_prefix(&self.tien_to)?.strip_prefix('.')
+    }
+
+    async fn chay(&self, id: &str, hanh_dong: &str, ts: &Map<String, Value>) -> Result<(), String> {
+        let khong_co = || "Không thấy thiết bị này trong Tuya.".to_string();
+        let ds = self.ds_may().await;
+        let tb = self.gop(&ds, self.ma(id).ok_or_else(khong_co)?).await.ok_or_else(khong_co)?;
+        let diem = self.diem_ghi(&tb);
+        let (d, co_dinh) = diem
+            .iter()
+            .find_map(|d| d.hanh_dong().into_iter().find(|h| h.0 == hanh_dong).map(|h| (d, h.3)))
+            .ok_or("Thiết bị này không được phép hoặc không hỗ trợ hành động đó.")?;
+        let gia_tri = match co_dinh {
+            Some(b) => json!(b),
+            None => d.gia_tri_gui(ts.get("gia_tri").unwrap_or(&Value::Null))?,
+        };
+        let kq = self.gui_lenh(&tb, d, &gia_tri).await;
+        // Kể cả khi hỏng: không rõ thiết bị đã nhận chưa, lượt xem kế tiếp phải hỏi lại.
+        self.trang_thai.bo(&tb.ma.to_string());
+        kq
+    }
+
+    async fn gui_lenh(&self, tb: &ThietBi<'_>, d: &Diem, gia_tri: &Value) -> Result<(), String> {
+        if let (Some(l), Some(dp)) = (tb.lan, &d.dp)
+            && let Some(khoa) = self.khoa_cua(l).await
+        {
+            match tuya_lan::dat(&l.dia_chi, &khoa, dp, gia_tri).await {
+                Ok(()) => return Ok(()),
+                // Hai lỗi này chắc chắn thiết bị chưa làm gì, nên đi đường đám mây là an toàn.
+                Err(LoiLan::KhongNoiDuoc | LoiLan::SaiKhoa) if tb.may.is_some() => {}
+                Err(e) => return Err(format!("Không điều khiển được: {}.", e.cau())),
+            }
+        }
+        let (Some(may), Some(m)) = (&self.may, tb.may) else {
+            return Err("Không điều khiển được: chưa có local key cho thiết bị này.".into());
+        };
+        if !m.truc_tuyen {
+            return Err("Thiết bị đang ngoại tuyến.".into());
+        }
+        let than = json!({"commands": [{"code": d.ma, "value": gia_tri}]});
+        let v = may.goi(Method::POST, &format!("/v1.0/iot-03/devices/{}/commands", tb.ma), Some(&than)).await?;
+        if v == json!(false) { Err("Tuya không xác nhận lệnh.".into()) } else { Ok(()) }
+    }
+
+    /// Mã mọi thiết bị, mỗi thiết bị một lần dù có ở cả hai đường.
+    fn moi_ma<'a>(&'a self, ds: &'a Result<Arc<Vec<ThietBiMay>>, String>) -> Vec<&'a str> {
+        let may: Vec<&str> = ds.iter().flat_map(|d| d.iter()).map(|t| t.ma.as_str()).collect();
+        let chi_lan = self.lan.keys().map(String::as_str).filter(|m| !may.contains(m));
+        may.iter().copied().chain(chi_lan).collect()
+    }
+}
+
+fn tot(d: &Diem, tho: &Value) -> Value {
+    json!({"gia_tri": d.hien(tho), "don_vi": d.don_vi, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true})
+}
+
+impl ModuleRust for Tuya {
+    fn kiem(&self) -> BoxFuture<'_, Result<Map<String, Value>, String>> {
+        Box::pin(async move {
+            if let Some(may) = &self.may {
+                self.hoi_danh_sach(may).await?;
+                return Ok(Map::new());
+            }
+            // Chỉ có mạng nhà: ít nhất một thiết bị phải trả lời. Không đòi tất cả vì có cái đang rút điện.
+            let mut loi = String::new();
+            for l in self.lan.values() {
+                match tuya_lan::hoi(&l.dia_chi, &l.khoa).await {
+                    Ok(_) => return Ok(Map::new()),
+                    Err(e) => loi = format!("Không thiết bị nào trả lời; «{}»: {}.", l.ten, e.cau()),
+                }
+            }
+            Err(loi)
+        })
+    }
+
+    fn suc_khoe(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async move {
+            match &self.may {
+                None => json!({"ok": true, "so_thiet_bi_lan": self.lan.len()}),
+                Some(may) => match may.kiem().await {
+                    Ok(()) => json!({"ok": true, "so_thiet_bi_lan": self.lan.len()}),
+                    Err(e) => json!({"ok": false, "loi": e}),
+                },
+            }
+        })
+    }
+
+    fn thiet_bi(self: Arc<Self>) -> Option<Arc<dyn NguonThucThe>> {
+        Some(self)
+    }
+}
+
+impl NguonThucThe for Tuya {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn tien_to(&self) -> &str {
+        &self.tien_to
+    }
+
+    fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
+        Box::pin(async move {
+            let ds = self.ds_may().await;
+            if self.lan.is_empty() {
+                ds.as_ref().map_err(Clone::clone)?;
+            }
+            let ds = &ds;
+            let mut viec: Vec<BoxFuture<'_, Option<ThietBi<'_>>>> = Vec::new();
+            for ma in self.moi_ma(ds) {
+                viec.push(Box::pin(self.gop(ds, ma)));
+            }
+            let cac: Vec<Option<ThietBi<'_>>> = stream::iter(viec).buffered(SONG_SONG).collect().await;
+            Ok(cac
+                .into_iter()
+                .flatten()
+                .map(|tb| {
+                    let (loai, nhom) = tra_nganh(tb.nganh);
+                    let tinh_nang: Vec<Value> = self
+                        .diem_ghi(&tb)
+                        .iter()
+                        .flat_map(Diem::hanh_dong)
+                        .map(|(ma, mo_ta, luoc_do, _)| match luoc_do {
+                            Some(l) => json!({"hanh_dong": ma, "mo_ta": mo_ta, "tham_so": l}),
+                            None => json!({"hanh_dong": ma, "mo_ta": mo_ta}),
+                        })
+                        .collect();
+                    json!({
+                        "id": format!("{}.{}", self.tien_to, tb.ma), "ten": tb.ten, "loai": loai, "tinh_nang": tinh_nang,
+                        "rui_ro_mac_dinh": match nhom { Nhom::Doc => "doc", Nhom::Ghi => "ghi", Nhom::Cam => "nguy_hiem" },
+                        "thuoc_tinh": {"trong_mang_nha": tb.lan.is_some(), "dam_may": tb.may.is_some()},
+                    })
+                })
+                .collect())
+        })
+    }
+
+    fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
+        Box::pin(async move {
+            let ds = &self.ds_may().await;
+            let mut viec: Vec<BoxFuture<'_, Option<(String, Value)>>> = Vec::new();
+            for id in &ids {
+                viec.push(Box::pin(async move {
+                    let tb = self.gop(ds, self.ma(id)?).await?;
+                    Some((id.clone(), self.doc_trang_thai(&tb).await))
+                }));
+            }
+            Ok(stream::iter(viec).buffer_unordered(SONG_SONG).filter_map(std::future::ready).collect().await)
+        })
+    }
+
+    fn thuc_hien(&self, id: String, hanh_dong: String, tham_so: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move {
+            Ok(match self.chay(&id, &hanh_dong, &tham_so).await {
+                Ok(()) => json!({"ok": true}),
+                Err(e) => json!({"ok": false, "loi": e}),
+            })
+        })
+    }
+}

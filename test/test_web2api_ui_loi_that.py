@@ -76,8 +76,7 @@ def test_cai_gemini_tu_git_qua_giao_dien_voi_loi_that(trang, tmp_path, monkeypat
             trang.cho("location.pathname.endsWith('/He-thong-AI.dc.html') && document.querySelector('#form-them')?.dataset.module === 'gemini-api'"
                       " && !!document.querySelector(\"#form-them [data-truong='api_keys'] input\")", han=15, mo_ta="biểu mẫu Thêm API")
             # NV268: khối xổ provider cũ (tk-trong) đã bỏ theo spec; khu hiện nhóm trống.
-            trang.cho("document.querySelector('#k268').innerText.includes('Google')", han=15,
-                      mo_ta="khu tải xong nhóm")
+            trang.cho("!!document.querySelector('#k282-rong')", han=15, mo_ta="khu tải xong, chưa có tài khoản")
             assert "Chưa có tài khoản nào" in trang.js("document.querySelector('#k268').innerText")
             trang.js("window.__khongTaiLai = 1")
             trang.go("#form-them [data-truong='api_keys'] input", K_XAU)

@@ -21,9 +21,9 @@ dùng model mặc định; tên lạ bị chỉ đích danh → `400`.
 
 ## Cần gì
 
-- Một hoặc nhiều bộ cookie từ tab gemini.google.com đã đăng nhập
-  (DevTools F12 → Application → Cookies), dạng `k1=v1; k2=v2`.
-  Cần ít nhất `__Secure-1PSID`; `__Secure-1PSIDTS` giúp phiên bền hơn.
+- Một hoặc nhiều chuỗi cookie ĐẦY ĐỦ của một request đã đăng nhập tới gemini.google.com
+  (header `Cookie` ở tab Network, không phải Application → Cookies), dạng `k1=v1; k2=v2; ...`.
+  Chỉ `__Secure-1PSID` và `__Secure-1PSIDTS` là không đủ.
 - Mạng ra tới `gemini.google.com` (module tự cài đặt giao thức bằng `httpx`,
   không cần gói ngoài).
 
@@ -34,9 +34,14 @@ dùng model mặc định; tên lạ bị chỉ đích danh → `400`.
 | `cookies` | Có | Một hoặc nhiều bộ cookie Google, dạng `k1=v1; k2=v2`. Nhiều bộ thì xoay vòng khi lỗi. |
 | `co_so_url` | Không | **Chỉ dùng cho kiểm thử** với máy chủ giả. Để trống dùng `https://gemini.google.com`. |
 
-**Lấy cookie:** mở tab gemini.google.com đã đăng nhập → DevTools (F12) →
-Application → Cookies → copy `__Secure-1PSID` (và `__Secure-1PSIDTS` nếu có)
-ghép thành chuỗi `__Secure-1PSID=...; __Secure-1PSIDTS=...`.
+**Lấy cookie** (theo luuquangvu/Gemini-FastAPI):
+1. Mở cửa sổ ẩn danh, vào gemini.google.com và đăng nhập.
+2. Mở DevTools (F12) → tab **Network**, tải lại trang, chọn một request tới `gemini.google.com`.
+3. Ở **Request Headers**, chép NGUYÊN giá trị header `Cookie` (cả chuỗi `tên=giá trị; tên2=giá trị2; ...`, đủ mọi cookie của request đó).
+4. Đóng cửa sổ ẩn danh NGAY sau khi chép. Để trình duyệt đã đăng nhập mở thì Google xoay `__Secure-1PSIDTS` ngầm,
+   chuỗi vừa chép hết hiệu lực và gây lỗi xác thực.
+
+Đừng chép riêng từng cookie ở Application → Cookies: thiếu cookie thì Google trả trang đăng nhập, module báo thiếu mã phiên `SNlM0e`.
 
 Manifest khai `"nhan_cookie": {"mien": "gemini.google.com"}` trên trường
 `cookies`: chỉ trường này nhận cookie, và chỉ cookie của `gemini.google.com`.

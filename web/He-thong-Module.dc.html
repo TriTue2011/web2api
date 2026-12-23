@@ -13,12 +13,10 @@
 <helmet>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
 <style>
-main.pg{padding:16px 32px 24px;gap:12px;box-sizing:border-box}
-.khung-module{display:block;width:100%;border:1px solid var(--line);border-radius:10px;background:var(--nen,#fff);box-sizing:border-box;height:calc(100vh - 150px);min-height:520px}
+.khung-module{display:block;width:100%;border:1px solid var(--line);border-radius:14px;background:var(--card);box-sizing:border-box;height:calc(100vh - 150px);height:calc(100dvh - 150px);min-height:520px}
 .khong-thay{color:var(--mute);padding:24px;text-align:center}
 @media (max-width:1023px){
-main.pg{padding:8px 12px 16px}
-.khung-module{height:calc(100vh - 190px);min-height:480px}
+.khung-module{height:calc(100vh - 190px);height:calc(100dvh - 190px);min-height:420px}
 }
 </style>
 </helmet>
@@ -42,7 +40,8 @@ main.pg{padding:8px 12px 16px}
 
 <main class="pg">
 <h1 class="an-chu">Hệ thống — {{tenTab}}</h1>
-<sc-if value="{{coLoiTaiTrang}}"><p role="alert" class="bao bao-loi" style="display:flex;align-items:center;justify-content:space-between;gap:12px"><span>{{loiTaiTrang}}</span><button type="button" class="nut nut-nho" onClick="{{taiLai}}">Thử lại</button></p></sc-if>
+<sc-if value="{{coLoiTaiTrang}}"><div role="alert" class="loi-tai"><span>{{loiTaiTrang}}</span><button type="button" class="nut nut-nho" onClick="{{taiLai}}">Thử lại</button></div></sc-if>
+<sc-if value="{{tnChuaCo}}"><div class="rong"><span class="nhan-chua-co">{{chuaCoChu}}</span></div></sc-if>
 <sc-if value="{{coKhung}}"><iframe class="khung-module" title="{{tenTab}}" src="{{duongKhung}}" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"></iframe></sc-if>
 <sc-if value="{{khongCoKhung}}"><p class="khong-thay">{{loiKhung}}</p></sc-if>
 </main>
@@ -67,7 +66,7 @@ const K = window.Khung;
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { toi: null, tn: null, loiTaiTrang: '', soTb: 0, menuMo: null, daTai: false };
+    this.state = { toi: null, tn: null, loiTaiTrang: '', tnChuaCo: false, soTb: 0, menuMo: null, daTai: false };
   }
 
   async didMount() { await this.taiLai(); }
@@ -75,11 +74,14 @@ class Component extends DCLogic {
   async taiLai() {
     let toi;
     try { toi = await K.napToi(); }
-    catch (e) { this.setState({ loiTaiTrang: (e && e.message) || 'Lỗi kết nối máy chủ.' }); return; }
+    catch (e) { this.setState({ loiTaiTrang: (e && e.message) || 'Lỗi kết nối máy chủ.', tnChuaCo: false }); return; }
     if (!toi || !toi.id) { K.chuyenDangNhap(); return; }
-    this.setState({ toi, loiTaiTrang: '' });
-    try { this.setState({ tn: await K.taiTinhNang(), daTai: true }); }
-    catch (e) { this.setState({ daTai: true, loiTaiTrang: (e && e.message) || 'Không đọc được trạng thái.' }); }
+    this.setState({ toi, loiTaiTrang: '', tnChuaCo: false });
+    try { this.setState({ tn: await K.taiTinhNang(), daTai: true, tnChuaCo: false }); }
+    catch (e) {
+      if (K.laChuaCo(e)) this.setState({ daTai: true, tnChuaCo: true, loiTaiTrang: '' });
+      else this.setState({ daTai: true, tnChuaCo: false, loiTaiTrang: (e && e.message) || 'Không đọc được trạng thái.' });
+    }
   }
 
   maModule() { return new URLSearchParams(location.search).get('m') || ''; }
@@ -99,9 +101,10 @@ class Component extends DCLogic {
     const navHT = K.menuNav(this, K.navHeThong(s.tn, 'm-' + this.maModule(), s.soTb), null);
     const coQuayLai = !!K.quayLai(s.tn);
     let loiKhung = '';
-    if (s.daTai && !href && !s.loiTaiTrang) loiKhung = 'Module này không có trang riêng hoặc chưa được cài.';
+    if (s.daTai && !href && !s.loiTaiTrang && !s.tnChuaCo) loiKhung = 'Module này không có trang riêng hoặc chưa được cài.';
     return {
       hinh: K.BIEU_TUONG,
+      chuaCoChu: K.CHUA_CO_CHU,
       navHT,
       coQuayLai, khongQuayLai: !coQuayLai,
       quayLai: coQuayLai ? K.quayLai(s.tn) : {},
@@ -113,6 +116,7 @@ class Component extends DCLogic {
       dangXuat: () => K.dangXuat(),
       coLoiTaiTrang: !!s.loiTaiTrang,
       loiTaiTrang: s.loiTaiTrang,
+      tnChuaCo: !!s.tnChuaCo,
       taiLai: () => this.taiLai(),
       tenTab: tab ? tab.nhan : 'Module',
       coKhung: !!href, duongKhung: href || '',

@@ -1,0 +1,1050 @@
+//! Module `openaicodex`: trò chuyện bằng gói ChatGPT của người dùng qua Codex Responses API.
+//!
+//! Bản Rust của phần chat trong `modules/openaicodex` (Python). Đọc và ghi CÙNG tệp tài khoản
+//! `bi_mat/mo-dun/openaicodex/tai_khoan.json`, giữ nguyên trường lạ, nên tài khoản đã đăng nhập ở bản Python dùng
+//! tiếp được. KHÔNG chạy hai bản trên cùng thư mục dữ liệu: refresh token chỉ dùng một lần, hai bên cùng làm mới là
+//! mất phiên.
+//!
+//! Hợp đồng đối chiếu với mã nguồn `openai/codex` (codex-rs, 12/2026): danh sách model ở `models?client_version=`, làm
+//! mới token bằng JSON, các mã lỗi refresh token đã chết. Máy chủ xưng tên thật (`originator: web2api`).
+//!
+//! Chọn tài khoản theo [`crate::be_tai_khoan`] (tối đa 3, tài khoản 1 hồi lại thì quay về 1).
+//! Đăng nhập lần đầu bằng mã thiết bị: xem [`lien_ket`].
+
+mod dich;
+mod lien_ket;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::anh_ai::yeu_cau::{self, YeuCau};
+use crate::be_tai_khoan::{Be, LyDo, NghiViec, TOI_DA_MOI_LOAI};
+use crate::cau_hinh::CauHinh;
+use crate::chuyen_tiep_openai::{ds_khoa, ket_noi_ghim};
+use crate::crypto::BoGiaiMaKhoa;
+use crate::doc_sse::DocSse;
+use crate::kho;
+use crate::loi::LoiApi;
+use crate::nha_cung_cap::{
+    BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, SoNhaCungCap, ThongTinModel,
+};
+use crate::yeu_cau_tep::YeuCauTep;
+use crate::tuyen::{chuan_hoa_loi_thuong_nguon, doc_phan_hoi_co_tran};
+use dich::DichSse;
+
+const ID: &str = "openaicodex";
+const TEN: &str = "Codex";
+/// Tên tính năng tạo và sửa ảnh trong bể tài khoản.
+const ANH: &str = "anh";
+const TEP_TAI_KHOAN: &str = "bi_mat/mo-dun/openaicodex/tai_khoan.json";
+/// Client công khai của Codex CLI (không phải bí mật).
+const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const UA: &str = concat!("web2api/", env!("CARGO_PKG_VERSION"));
+/// Làm mới sớm khi token còn ít hơn chừng này giây.
+const LAM_MOI_SOM: u64 = 300;
+const TIMEOUT_NGAN: Duration = Duration::from_secs(45);
+const DEM_MODELS_GIAY: u64 = 3600;
+const DEM_PHIEN_BAN_GIAY: u64 = 24 * 3600;
+/// Phiên bản Codex dùng khi không hỏi được GitHub. Danh sách model lọc theo phiên bản nên bình thường lấy bản mới nhất.
+const PHIEN_BAN_CODEX: &str = "0.179.0";
+
+fn bay_gio() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Đọc payload của JWT do chính tài khoản này giữ. Không kiểm chữ ký: chỉ lấy email, mã tài khoản, hạn; không cấp quyền.
+fn claims(token: &str) -> Value {
+    token
+        .split('.')
+        .nth(1)
+        .and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p.trim_end_matches('=')).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null)
+}
+
+fn ma_tai_khoan_chatgpt(c: &Value) -> &str {
+    c["https://api.openai.com/auth"]["chatgpt_account_id"].as_str().unwrap_or("")
+}
+
+fn email_cua(c: &Value) -> &str {
+    c["email"].as_str().or_else(|| c["https://api.openai.com/profile"]["email"].as_str()).unwrap_or("")
+}
+
+fn che_email(e: &str) -> String {
+    match e.rsplit_once('@') {
+        Some((ten, mien)) => format!("{}***@{mien}", ten.chars().next().map(String::from).unwrap_or_default()),
+        None => String::new(),
+    }
+}
+
+fn bam_hat(rt: &str) -> String {
+    Sha256::digest(rt.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Một tài khoản, giữ nguyên bản ghi JSON của kho (kể cả trường bản Rust không dùng).
+struct TaiKhoan {
+    du: Map<String, Value>,
+    /// Mỗi tài khoản chỉ một lượt làm mới tại một thời điểm.
+    khoa_lam_moi: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl TaiKhoan {
+    fn chuoi(&self, k: &str) -> &str {
+        self.du.get(k).and_then(Value::as_str).unwrap_or("")
+    }
+
+    fn ma(&self) -> &str {
+        self.chuoi("ma_tai_khoan")
+    }
+
+    /// Hạn của access token; 0 = không biết.
+    fn het_han(&self) -> u64 {
+        claims(self.chuoi("access_token"))["exp"]
+            .as_u64()
+            .or_else(|| self.du.get("expires_at").and_then(Value::as_f64).map(|f| f as u64))
+            .unwrap_or(0)
+    }
+
+    fn email(&self) -> String {
+        match self.chuoi("email") {
+            "" => email_cua(&claims(self.chuoi("access_token"))).to_string(),
+            e => e.to_string(),
+        }
+    }
+
+    /// OpenAI đã từ chối phiên này: chỉ đăng nhập lại mới dùng tiếp được.
+    fn da_chet(&self) -> bool {
+        matches!(self.chuoi("trang_thai"), "deactivated" | "vo_hieu")
+    }
+
+    fn ap_token(&mut self, t: &TokenMoi) {
+        let c = claims(&t.access);
+        self.du.insert("access_token".into(), json!(t.access));
+        self.du.insert("refresh_token".into(), json!(t.refresh));
+        self.du.insert("expires_at".into(), json!(c["exp"].as_u64().unwrap_or(t.het_han)));
+        self.du.insert("trang_thai".into(), json!("hoat_dong"));
+        self.du.insert("so_401".into(), json!(0));
+        if !email_cua(&c).is_empty() {
+            self.du.insert("email".into(), json!(email_cua(&c)));
+        }
+        if let Some(p) = c["https://api.openai.com/auth"]["chatgpt_plan_type"].as_str() {
+            self.du.insert("plan".into(), json!(p));
+        }
+    }
+}
+
+struct TokenMoi {
+    access: String,
+    refresh: String,
+    het_han: u64,
+}
+
+#[derive(Debug)]
+enum LoiLamMoi {
+    /// Refresh token không dùng được nữa: chờ người đăng nhập lại.
+    Chet(LyDo),
+    /// Lỗi tạm (mạng, máy chủ OAuth, kho không ghi được): giữ nguyên tài khoản.
+    Tam(String),
+}
+
+#[derive(Default)]
+struct TrangThai {
+    ds: Vec<TaiKhoan>,
+    be: Be,
+    /// Băm các refresh token quản trị đã dán mà đã đổi xong; đổi lại lần hai sẽ làm mất phiên.
+    hat_da_doi: Vec<String>,
+    hat_cho: Vec<String>,
+    hat_thu_lai: u64,
+    /// Có token mới chưa ghi được xuống đĩa.
+    can_luu: bool,
+    han_muc: HashMap<String, Value>,
+    models: Option<(u64, Vec<ThongTinModel>)>,
+    dang_lam_moi_models: bool,
+    phien_ban: Option<(u64, String)>,
+}
+
+pub struct Codex {
+    cau_hinh: CauHinh,
+    /// Người dùng đã cài module này lúc khởi động.
+    da_cai: bool,
+    goc: String,
+    goc_oauth: String,
+    goc_github: String,
+    tt: Mutex<TrangThai>,
+    khoa_hat: tokio::sync::Mutex<()>,
+    lien_ket: lien_ket::SoLienKet,
+    tu_than: Weak<Self>,
+}
+
+/// Luôn đăng ký để liên kết được tài khoản đầu tiên mà không phải khởi động lại; chưa cài và chưa có tài khoản thì
+/// [`NhaCungCapChat::dang_dung`] giữ nó ẩn. Kho hỏng thì KHÔNG chạy, để không ghi đè tài khoản đang có.
+pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCungCap) {
+    let doc = kho::doc_tep_bi_mat_rel_json(cau_hinh, TEP_TAI_KHOAN, bo_giai_ma)
+        .and_then(|k| Ok((k, kho::doc_bi_mat_module_json(cau_hinh, ID, bo_giai_ma)?)));
+    let (kho_tk, bi_mat) = match doc {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(module = ID, loi = %e, "không đọc được kho tài khoản, module không chạy");
+            return;
+        }
+    };
+    let da_cai = kho::co_cau_hinh_module(&cau_hinh.data_dir, ID);
+    let thay = kho::doc_cau_hinh_cong_khai_module(&cau_hinh.data_dir, ID)
+        .and_then(|c| c["co_so_url"].as_str().map(|s| s.trim().trim_end_matches('/').to_string()))
+        .filter(|s| !s.is_empty());
+    // Token chỉ được gửi tới OpenAI; địa chỉ thay thế chỉ dành cho kiểm thử trên chính máy này.
+    if let Some(u) = &thay {
+        let noi_bo = reqwest::Url::parse(u).is_ok_and(|u| u.host_str() == Some("127.0.0.1"));
+        if !(noi_bo && cau_hinh.cho_phep_loopback) {
+            tracing::warn!(module = ID, "«co_so_url» chỉ dùng được khi kiểm thử với 127.0.0.1, module không chạy");
+            return;
+        }
+    }
+    let hat = ds_khoa(bi_mat.as_ref().and_then(|b| b.get("refresh_token")).unwrap_or(&Value::Null));
+    let cx = Codex::khoi_tao(cau_hinh.clone(), da_cai, thay, kho_tk, hat);
+    so.dang_ky(cx);
+}
+
+/// Kết quả một lần gọi hỏng đối với vòng chọn tài khoản.
+enum Tiep {
+    LamMoi,
+    TaiKhoanKe,
+    /// Lỗi phía máy chủ hoặc mạng: thử thêm đúng một tài khoản, không đổ lỗi cho tài khoản nào.
+    MayChu,
+    Dung,
+}
+
+/// Lượt gọi đã mở: phần đầu đã dịch (`ra`) và phần còn lại của luồng.
+struct DangMo {
+    /// Tài khoản đang trả lời.
+    ma: String,
+    doc: DocSse,
+    dich: DichSse,
+    ra: Vec<u8>,
+}
+
+impl Codex {
+    fn khoi_tao(
+        cau_hinh: CauHinh,
+        da_cai: bool,
+        thay: Option<String>,
+        kho_tk: Option<Value>,
+        hat: Vec<String>,
+    ) -> Arc<Self> {
+        let mut tt = TrangThai::default();
+        let da_co_kho = kho_tk.is_some();
+        let kho_tk = kho_tk.unwrap_or(Value::Null);
+        tt.hat_da_doi = match kho_tk["hat_giong_da_doi"].as_array() {
+            Some(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+            // Kho do bản Python tạo: nó đã đổi mọi token dán vào. Đổi lại lần hai sẽ làm OpenAI thu hồi phiên đang sống.
+            None if da_co_kho => hat.iter().map(|h| bam_hat(h)).collect(),
+            None => Vec::new(),
+        };
+        tt.hat_cho = hat.into_iter().filter(|h| !tt.hat_da_doi.contains(&bam_hat(h))).collect();
+        for d in kho_tk["tai_khoan"].as_array().into_iter().flatten() {
+            let Some(mut du) = d.as_object().cloned() else { continue };
+            if du.get("ma_tai_khoan").and_then(Value::as_str).is_none_or(str::is_empty) {
+                du.insert("ma_tai_khoan".into(), json!(format!("tk-{:016x}", rand::random::<u64>())));
+            }
+            tt.them_vao_be(TaiKhoan { du, khoa_lam_moi: Arc::default() });
+        }
+        let goc = thay.clone().unwrap_or_else(|| "https://chatgpt.com".into());
+        let cx = Arc::new_cyclic(|w| Self {
+            cau_hinh,
+            da_cai,
+            goc: format!("{goc}/backend-api/codex"),
+            goc_oauth: thay.clone().unwrap_or_else(|| "https://auth.openai.com".into()),
+            goc_github: thay.unwrap_or_else(|| "https://api.github.com".into()),
+            tt: Mutex::new(tt),
+            khoa_hat: tokio::sync::Mutex::new(()),
+            lien_ket: lien_ket::SoLienKet::default(),
+            tu_than: w.clone(),
+        });
+        cx.lam_moi_models_nen();
+        cx
+    }
+
+    fn khoa_tt(&self) -> MutexGuard<'_, TrangThai> {
+        self.tt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Ghi kho nguyên tử khi đang giữ `tt`, để bản ghi sau không bị bản ghi trước đè.
+    fn luu(&self, tt: &mut TrangThai) -> Result<(), String> {
+        let ds: Vec<&Map<String, Value>> = tt.ds.iter().map(|t| &t.du).collect();
+        let v = json!({"tai_khoan": ds, "hat_giong_da_doi": tt.hat_da_doi});
+        let kq = kho::ghi_tep_bi_mat_rel_json(&self.cau_hinh, TEP_TAI_KHOAN, &v, false).map_err(|e| e.to_string());
+        tt.can_luu = kq.is_err();
+        if let Err(e) = &kq {
+            tracing::error!(module = ID, loi = %e, "không ghi được kho tài khoản");
+        }
+        kq
+    }
+
+    async fn ket_noi(&self, goc: &str, timeout: Duration, luong: bool) -> Result<(reqwest::Client, String), LoiApi> {
+        ket_noi_ghim(goc, TEN, self.cau_hinh.cho_phep_loopback, timeout, luong).await
+    }
+
+    // ── Token ──
+
+    async fn doi_refresh(&self, rt: &str) -> Result<TokenMoi, LoiLamMoi> {
+        let (client, goc) =
+            self.ket_noi(&self.goc_oauth, TIMEOUT_NGAN, false).await.map_err(|e| LoiLamMoi::Tam(e.thong_diep))?;
+        Self::doc_token(
+            client
+                .post(format!("{goc}/oauth/token"))
+                .header("User-Agent", UA)
+                .json(&json!({"grant_type": "refresh_token", "client_id": CLIENT_ID, "refresh_token": rt})),
+            rt,
+        )
+        .await
+    }
+
+    /// Gửi một yêu cầu tới `/oauth/token` và đọc token. `rt_cu` dùng khi máy chủ không cấp refresh token mới.
+    async fn doc_token(rb: reqwest::RequestBuilder, rt_cu: &str) -> Result<TokenMoi, LoiLamMoi> {
+        let tam = |s: &str| LoiLamMoi::Tam(s.to_string());
+        let resp = rb
+            .send()
+            .await
+            .map_err(|_| tam("không nối được máy chủ đăng nhập OpenAI"))?;
+        let ma = resp.status().as_u16();
+        let raw = doc_phan_hoi_co_tran(resp, 1024 * 1024, 1.0, TEN).await.map_err(|e| LoiLamMoi::Tam(e.thong_diep))?;
+        let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        if ma == 200 {
+            let access = v["access_token"].as_str().filter(|s| !s.is_empty());
+            let access = access.ok_or_else(|| tam("máy chủ đăng nhập không trả access token"))?.to_string();
+            return Ok(TokenMoi {
+                access,
+                refresh: v["refresh_token"].as_str().filter(|s| !s.is_empty()).unwrap_or(rt_cu).to_string(),
+                het_han: v["expires_in"].as_u64().map_or(0, |s| bay_gio().saturating_add(s)),
+            });
+        }
+        let code = v["error"]["code"].as_str().or_else(|| v["error"].as_str()).or_else(|| v["code"].as_str());
+        let ly_do = code.map_or(LyDo::KhongRo, LyDo::tu_ma);
+        tracing::warn!(module = ID, ma, code = code.unwrap_or(""), "máy chủ đăng nhập từ chối cấp token");
+        match ly_do {
+            LyDo::CanDangNhapLai | LyDo::TaiKhoanBiKhoa => Err(LoiLamMoi::Chet(ly_do)),
+            _ if ma == 401 => Err(LoiLamMoi::Chet(LyDo::CanDangNhapLai)),
+            _ => Err(LoiLamMoi::Tam(format!("máy chủ đăng nhập trả HTTP {ma}"))),
+        }
+    }
+
+    /// Làm mới tài khoản `ma` khi access token `cu` hết hạn hoặc bị từ chối; trả access token dùng được.
+    ///
+    /// Chạy trong tác vụ riêng: khách ngắt giữa chừng không được làm mất refresh token vừa nhận.
+    async fn lam_moi(&self, ma: &str, cu: &str) -> Result<String, LoiLamMoi> {
+        let Some(me) = self.tu_than.upgrade() else { return Err(LoiLamMoi::Tam("đang tắt".into())) };
+        let (ma, cu) = (ma.to_string(), cu.to_string());
+        tokio::spawn(async move { me.lam_moi_that(&ma, &cu).await })
+            .await
+            .unwrap_or_else(|_| Err(LoiLamMoi::Tam("tác vụ làm mới hỏng".into())))
+    }
+
+    async fn lam_moi_that(&self, ma: &str, cu: &str) -> Result<String, LoiLamMoi> {
+        let mat = || LoiLamMoi::Tam("tài khoản vừa bị gỡ".to_string());
+        let khoa = self.khoa_tt().tim(ma).ok_or_else(mat)?.khoa_lam_moi.clone();
+        let _giu = khoa.lock().await;
+        let rt = {
+            let mut tt = self.khoa_tt();
+            let tk = tt.tim(ma).ok_or_else(mat)?;
+            let (at, rt) = (tk.chuoi("access_token").to_string(), tk.chuoi("refresh_token").to_string());
+            if at != cu {
+                return Ok(at); // lượt khác vừa làm mới xong
+            }
+            if rt.is_empty() {
+                tt.danh_dau_chet(ma, LyDo::CanDangNhapLai);
+                let _ = self.luu(&mut tt);
+                return Err(LoiLamMoi::Chet(LyDo::CanDangNhapLai));
+            }
+            // Refresh token chỉ dùng một lần: phải chắc kho ghi được TRƯỚC khi đốt nó.
+            self.luu(&mut tt).map_err(LoiLamMoi::Tam)?;
+            rt
+        };
+        let kq = self.doi_refresh(&rt).await;
+        let mut tt = self.khoa_tt();
+        match kq {
+            Ok(t) => {
+                tt.tim(ma).ok_or_else(mat)?.ap_token(&t);
+                self.luu(&mut tt).map_err(LoiLamMoi::Tam)?;
+                tracing::info!(module = ID, tai_khoan = ma, "đã làm mới token");
+                Ok(t.access)
+            }
+            Err(LoiLamMoi::Chet(ld)) => {
+                tt.danh_dau_chet(ma, ld);
+                let _ = self.luu(&mut tt);
+                Err(LoiLamMoi::Chet(ld))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Nhận phiên mới: cùng tài khoản thì thay phiên cũ. Chờ lượt làm mới đang chạy của tài khoản đó xong, để token cũ về
+    /// muộn không đè token mới.
+    async fn nhan_token(&self, t: &TokenMoi) {
+        let khoa = self.khoa_tt().cung_tai_khoan(t).map(|tk| tk.khoa_lam_moi.clone());
+        let _giu = match &khoa {
+            Some(k) => Some(k.lock().await),
+            None => None,
+        };
+        self.khoa_tt().them_hoac_cap_nhat(t);
+    }
+
+    /// Đổi các refresh token quản trị vừa dán thành tài khoản, mỗi token đúng một lần.
+    async fn doi_hat_giong(&self) {
+        let Some(me) = self.tu_than.upgrade() else { return };
+        let _ = tokio::spawn(async move { me.doi_hat_giong_that().await }).await;
+    }
+
+    async fn doi_hat_giong_that(&self) {
+        let _giu = self.khoa_hat.lock().await;
+        loop {
+            let hat = {
+                let mut tt = self.khoa_tt();
+                if tt.hat_thu_lai > bay_gio() {
+                    return;
+                }
+                let Some(h) = tt.hat_cho.first().cloned() else { return };
+                if self.luu(&mut tt).is_err() {
+                    return;
+                }
+                h
+            };
+            let kq = self.doi_refresh(&hat).await;
+            if let Ok(t) = &kq {
+                self.nhan_token(t).await;
+            }
+            let mut tt = self.khoa_tt();
+            match kq {
+                Ok(_) => {}
+                Err(LoiLamMoi::Chet(ld)) => {
+                    tracing::warn!(module = ID, ly_do = ld.thong_diep(), "refresh token dán vào không dùng được");
+                }
+                Err(LoiLamMoi::Tam(e)) => {
+                    tracing::warn!(module = ID, loi = %e, "chưa đổi được refresh token dán vào, sẽ thử lại");
+                    tt.hat_thu_lai = bay_gio().saturating_add(60);
+                    return;
+                }
+            }
+            tt.hat_cho.retain(|h| *h != hat);
+            tt.hat_da_doi.push(bam_hat(&hat));
+            if self.luu(&mut tt).is_err() {
+                return;
+            }
+        }
+    }
+
+    // ── Gọi chat ──
+
+    fn dat_tieu_de(rb: reqwest::RequestBuilder, access: &str) -> reqwest::RequestBuilder {
+        let rb = rb.header("originator", "web2api").header("User-Agent", UA).bearer_auth(access);
+        match ma_tai_khoan_chatgpt(&claims(access)) {
+            "" => rb,
+            id => rb.header("ChatGPT-Account-ID", id),
+        }
+    }
+
+    /// Bí mật của một tài khoản, để che khỏi mọi thông điệp lỗi.
+    fn nhay_cam(&self, ma: &str) -> Vec<String> {
+        self.khoa_tt().tim(ma).map_or_else(Vec::new, |t| {
+            ["access_token", "refresh_token"].iter().map(|k| t.chuoi(k).to_string()).filter(|s| !s.is_empty()).collect()
+        })
+    }
+
+    /// Phân loại lỗi theo mã trạng thái và mã có cấu trúc, báo cho bể tài khoản.
+    fn xu_ly_loi(&self, kn: &str, tk: &str, tieu_de: &reqwest::header::HeaderMap, raw: &[u8], loi: &mut LoiApi) -> Tiep {
+        let so = |k: &str| tieu_de.get(k).and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse::<f64>().ok());
+        let e = serde_json::from_slice::<Value>(raw).ok().map_or(Value::Null, |v| v["error"].clone());
+        let ly_do_ma = e["code"].as_str().map_or(LyDo::KhongRo, LyDo::tu_ma);
+        let now = bay_gio();
+        match loi.ma {
+            401 => Tiep::LamMoi,
+            403 => {
+                // 403 cũng đến từ lớp chặn mạng/vùng: chỉ coi là hỏng hẳn khi OpenAI nói rõ bằng mã.
+                let mut tt = self.khoa_tt();
+                if ly_do_ma == LyDo::TaiKhoanBiKhoa {
+                    tt.danh_dau_chet(tk, ly_do_ma);
+                    let _ = self.luu(&mut tt);
+                } else {
+                    tt.be.bao_loi(tk, LyDo::KhongRo, kn, None, now);
+                }
+                Tiep::TaiKhoanKe
+            }
+            402 | 429 => {
+                let het_goi = loi.ma == 402
+                    || matches!(e["type"].as_str(), Some("usage_limit_reached" | "usage_not_included"))
+                    || ly_do_ma == LyDo::HetHanMuc;
+                let hoi = e["resets_at"].as_u64().map(|m| m.saturating_sub(now)).or_else(|| {
+                    // Chỉ cửa sổ ĐÃ ĐẦY mới cho biết lúc hồi; cửa sổ còn chỗ hồi lúc khác.
+                    ["primary", "secondary"]
+                        .iter()
+                        .filter(|w| so(&format!("x-codex-{w}-used-percent")).is_some_and(|p| p >= 100.0))
+                        .filter_map(|w| so(&format!("x-codex-{w}-reset-at")))
+                        .map(|m| (m as u64).saturating_sub(now))
+                        .max()
+                });
+                let hoi = hoi.or_else(|| so("retry-after").map(|s| s as u64));
+                let ld = if het_goi { LyDo::HetHanMuc } else { LyDo::QuaTai };
+                self.khoa_tt().be.bao_loi(tk, ld, kn, hoi, now);
+                if let Some(h) = hoi {
+                    loi.tieu_de.push(("Retry-After".into(), h.max(1).to_string()));
+                }
+                Tiep::TaiKhoanKe
+            }
+            500..=599 => Tiep::MayChu,
+            _ => Tiep::Dung,
+        }
+    }
+
+    fn ghi_han_muc(&self, tk: &str, h: &reqwest::header::HeaderMap) {
+        let doc = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty());
+        let so = |k: &str| doc(k).and_then(|s| s.parse::<f64>().ok());
+        let mut ra = Map::new();
+        for (w, nhan) in [("primary", "chinh"), ("secondary", "phu")] {
+            if let Some(p) = so(&format!("x-codex-{w}-used-percent")) {
+                ra.insert(nhan.into(), json!({
+                    "da_dung_pct": p,
+                    "cua_so_phut": so(&format!("x-codex-{w}-window-minutes")),
+                    "hoi_luc": so(&format!("x-codex-{w}-reset-at"))
+                }));
+            }
+        }
+        if !ra.is_empty() {
+            ra.insert("luc_do".into(), json!(bay_gio()));
+            self.khoa_tt().han_muc.insert(tk.to_string(), Value::Object(ra));
+        }
+    }
+
+    /// Thứ tự thử: đang dùng, dự phòng, còn lại. Mọi tài khoản đều nghỉ thì vẫn thử một tài khoản sắp hồi nhất.
+    /// Tài khoản dùng được cho tính năng `kn`, theo thứ tự thử.
+    fn ung_vien(&self, kn: &str) -> Vec<String> {
+        let mut tt = self.khoa_tt();
+        let now = bay_gio();
+        let ra = tt.be.thu_tu_thu(kn, now);
+        ra
+    }
+
+    /// Mọi tài khoản đều không dùng được vì lý do cần người: nêu nguyên nhân từng tài khoản, không lộ email.
+    fn loi_het_tai_khoan(&self, kn: &str) -> LoiApi {
+        let ds = self.khoa_tt().be.trang_thai(kn, bay_gio());
+        let ly_do: Vec<String> = ds
+            .iter()
+            .filter_map(|s| Some(format!("tài khoản {}: {}", s.thu_tu, s.ly_do?.thong_diep())))
+            .collect();
+        let tin = if ds.is_empty() {
+            "Codex chưa có tài khoản nào.".to_string()
+        } else {
+            format!("Không còn tài khoản Codex dùng được ({}).", ly_do.join(" ; "))
+        };
+        LoiApi::new(503, tin, Some("api_error"), Some("no_account_available"))
+    }
+
+    /// Gọi Codex, đổi tài khoản tới khi nguồn BẮT ĐẦU trả lời.
+    async fn mo(&self, than: &Value) -> Result<DangMo, LoiApi> {
+        let model = than["model"].as_str().unwrap_or("");
+        let model = model.strip_prefix("openaicodex/").unwrap_or(model);
+        let yc = dich::yeu_cau(than, model)?;
+        self.mo_yeu_cau("chat", than, yc).await
+    }
+
+    /// `kn` là tính năng đang gọi: hết lượt vẽ không làm tài khoản ngừng trò chuyện, và ngược lại.
+    async fn mo_yeu_cau(&self, kn: &str, than: &Value, yc: Value) -> Result<DangMo, LoiApi> {
+        if !self.khoa_tt().hat_cho.is_empty() {
+            self.doi_hat_giong().await;
+        }
+        {
+            let mut tt = self.khoa_tt();
+            if tt.can_luu && self.luu(&mut tt).is_err() {
+                return Err(LoiApi::new(503, "Codex: không ghi được kho tài khoản", Some("api_error"), Some("storage_error")));
+            }
+        }
+        let (client, goc) = self.ket_noi(&self.goc, Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay), true).await?;
+        let url = format!("{goc}/responses");
+        let phien = yc["prompt_cache_key"].as_str().unwrap_or("").to_string();
+        let mut loi_cuoi: Option<LoiApi> = None;
+        let mut da_loi_may_chu = false;
+
+        'tai_khoan: for ma in self.ung_vien(kn) {
+            let doc = |me: &Self| me.khoa_tt().tim(&ma).map(|t| (t.chuoi("access_token").to_string(), t.het_han()));
+            let Some((mut access, het_han)) = doc(self) else { continue };
+            let mut da_lam_moi = false;
+            if access.is_empty() || (het_han > 0 && het_han <= bay_gio().saturating_add(LAM_MOI_SOM)) {
+                match self.lam_moi(&ma, &access).await {
+                    Ok(a) => (access, da_lam_moi) = (a, true),
+                    Err(LoiLamMoi::Tam(_)) if !access.is_empty() && het_han > bay_gio() => {} // token cũ còn hạn
+                    Err(LoiLamMoi::Chet(_)) => continue,
+                    Err(LoiLamMoi::Tam(e)) => {
+                        loi_cuoi = Some(loi_502(format!("Codex: chưa làm mới được phiên ({e})"), "session_refresh_failed"));
+                        continue;
+                    }
+                }
+            }
+            loop {
+                let rb = client.post(&url).header("Accept", "text/event-stream").header("session-id", &phien).json(&yc);
+                let mut loi;
+                let tiep = match Self::dat_tieu_de(rb, &access).send().await {
+                    Err(e) => {
+                        loi = if e.is_timeout() {
+                            LoiApi::new(504, "Codex không trả lời kịp", Some("api_error"), Some("timeout"))
+                        } else {
+                            loi_502("Không kết nối được Codex".into(), "upstream_unreachable")
+                        };
+                        Tiep::MayChu
+                    }
+                    Ok(resp) => {
+                        self.ghi_han_muc(&ma, resp.headers());
+                        let tieu_de = resp.headers().clone();
+                        let st = resp.status().as_u16();
+                        let tran = self.cau_hinh.phan_hoi_toi_da_bytes();
+                        let nhay_cam = self.nhay_cam(&ma);
+                        let raw = if st == 200 {
+                            let mut m = DangMo {
+                                ma: ma.clone(),
+                                doc: DocSse::moi(resp, tran),
+                                dich: DichSse::moi(than, bay_gio(), nhay_cam.clone()),
+                                ra: Vec::new(),
+                            };
+                            match m.cho_bat_dau().await {
+                                Ok(()) => return Ok(m),
+                                Err((code, tin)) => {
+                                    // Lỗi báo trong luồng nhưng trước chữ đầu: vẫn đổi tài khoản được như lỗi HTTP.
+                                    let het = matches!(LyDo::tu_ma(&code), LyDo::HetHanMuc | LyDo::QuaTai);
+                                    loi = LoiApi::new(if het { 429 } else { 502 }, tin.as_str(), None, Some(&code));
+                                    json!({"error": {"code": code, "message": tin}}).to_string().into_bytes()
+                                }
+                            }
+                        } else {
+                            let raw = doc_phan_hoi_co_tran(resp, tran, self.cau_hinh.phan_hoi_toi_da_mb, TEN).await?;
+                            loi = chuan_hoa_loi_thuong_nguon(st, &raw, TEN, &nhay_cam);
+                            raw
+                        };
+                        self.xu_ly_loi(kn, &ma, &tieu_de, &raw, &mut loi)
+                    }
+                };
+                match tiep {
+                    Tiep::Dung => return Err(loi),
+                    Tiep::LamMoi if !da_lam_moi => {
+                        da_lam_moi = true;
+                        match self.lam_moi(&ma, &access).await {
+                            Ok(a) => {
+                                access = a;
+                                continue;
+                            }
+                            Err(LoiLamMoi::Chet(_)) => {}
+                            Err(LoiLamMoi::Tam(e)) => {
+                                let tin = format!("Codex: chưa làm mới được phiên ({e})");
+                                loi_cuoi = Some(loi_502(tin, "session_refresh_failed"));
+                            }
+                        }
+                        continue 'tai_khoan;
+                    }
+                    Tiep::LamMoi => {
+                        self.khoa_tt().be.bao_loi(&ma, LyDo::PhienHetHan, kn, None, bay_gio());
+                        continue 'tai_khoan;
+                    }
+                    Tiep::MayChu => {
+                        loi_cuoi = Some(loi);
+                        if std::mem::replace(&mut da_loi_may_chu, true) {
+                            break 'tai_khoan;
+                        }
+                        continue 'tai_khoan;
+                    }
+                    Tiep::TaiKhoanKe => {
+                        // 403 của OpenAI không phải lỗi quyền của khách w2a: báo như hết tài khoản.
+                        if loi.ma != 403 {
+                            loi_cuoi = Some(loi);
+                        }
+                        continue 'tai_khoan;
+                    }
+                }
+            }
+        }
+        Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan(kn)))
+    }
+
+    /// Đọc trọn câu trả lời (không stream, hoặc combo cần xét chuyển nguồn).
+    async fn doc_tron(&self, than: &Value) -> Result<(DichSse, Vec<u8>), LoiApi> {
+        let mut m = self.mo(than).await?;
+        while !m.dich.xong() {
+            if let Err((code, tin)) = m.them().await {
+                return Err(LoiApi::new(502, tin, Some("api_error"), Some(&code)));
+            }
+        }
+        Ok((m.dich, m.ra))
+    }
+
+    // ── Ảnh ──
+
+    async fn ve_mot(&self, yc: &YeuCau) -> Result<Vec<u8>, LoiApi> {
+        let dau = |tt: &TrangThai| tt.models.as_ref().and_then(|(_, ds)| ds.first()).map(|m| m.id.clone());
+        let co_san = dau(&self.khoa_tt());
+        let model = match co_san {
+            Some(m) => m,
+            None => {
+                let ds = self.lay_models().await?;
+                let m = ds.first().map(|m| m.id.clone()).unwrap_or_default();
+                self.khoa_tt().models = Some((bay_gio(), ds));
+                m
+            }
+        };
+        let than = json!({"model": model});
+        let gui = dich::yeu_cau_anh(yc, model.strip_prefix("openaicodex/").unwrap_or(&model));
+        let mut loi_cuoi = None;
+        let so_tk = self.khoa_tt().ds.len();
+        for _ in 0..so_tk {
+            let mut m = match self.mo_yeu_cau(ANH, &than, gui.clone()).await {
+                Ok(m) => m,
+                Err(e) => return Err(loi_cuoi.unwrap_or(e)),
+            };
+            loop {
+                if m.dich.xong() {
+                    if let Some(a) = m.dich.anh.pop() {
+                        return Ok(a);
+                    }
+                    let noi: String = m.dich.chu().chars().take(300).collect();
+                    let tin = if noi.is_empty() { "Codex không vẽ ảnh nào.".into() } else { format!("Codex không vẽ: {noi}") };
+                    return Err(loi_502(tin, "no_image"));
+                }
+                if let Err((code, tin)) = m.them().await {
+                    // Hết lượt vẽ thường chỉ lộ ra khi model đã bắt đầu gọi công cụ.
+                    let ly_do = LyDo::tu_ma(&code);
+                    if !matches!(ly_do, LyDo::HetHanMuc | LyDo::QuaTai) {
+                        return Err(loi_502(tin, &code));
+                    }
+                    self.khoa_tt().be.bao_loi(&m.ma, ly_do, ANH, None, bay_gio());
+                    loi_cuoi = Some(LoiApi::new(429, tin, Some("api_error"), Some(&code)));
+                    break;
+                }
+            }
+        }
+        Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan(ANH)))
+    }
+
+    async fn ve(&self, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
+        let mut anh = Vec::new();
+        for _ in 0..yc.so {
+            match self.ve_mot(&yc).await {
+                Ok(a) => anh.push(a),
+                Err(e) if anh.is_empty() => return Err(e),
+                // Các ảnh đã vẽ đã tính vào hạn mức: trả về kèm lời báo thiếu, không bỏ đi.
+                Err(e) => {
+                    let thieu = format!("Chỉ vẽ được {}/{} ảnh: {}", anh.len(), yc.so, e.thong_diep);
+                    return Ok(yeu_cau::tra_anh(&anh, yc.tra_url, Some(thieu)));
+                }
+            }
+        }
+        Ok(yeu_cau::tra_anh(&anh, yc.tra_url, None))
+    }
+
+    // ── Danh sách model ──
+
+    fn lam_moi_models_nen(&self) {
+        let (Ok(rt), Some(me)) = (tokio::runtime::Handle::try_current(), self.tu_than.upgrade()) else { return };
+        {
+            let mut tt = self.khoa_tt();
+            if (tt.ds.is_empty() && tt.hat_cho.is_empty()) || std::mem::replace(&mut tt.dang_lam_moi_models, true) {
+                return;
+            }
+        }
+        rt.spawn(async move {
+            me.doi_hat_giong().await;
+            let kq = me.lay_models().await;
+            let mut tt = me.khoa_tt();
+            tt.dang_lam_moi_models = false;
+            match kq {
+                Ok(ds) => tt.models = Some((bay_gio(), ds)),
+                Err(e) => tracing::warn!(module = ID, loi = %e.thong_diep, "chưa lấy được danh sách model, giữ danh sách cũ"),
+            }
+        });
+    }
+
+    /// Phiên bản Codex mới nhất (hỏi GitHub một lần mỗi ngày): OpenAI chỉ liệt kê model mà phiên bản khai báo dùng được.
+    async fn phien_ban_codex(&self) -> String {
+        if let Some((luc, v)) = &self.khoa_tt().phien_ban
+            && bay_gio().saturating_sub(*luc) < DEM_PHIEN_BAN_GIAY
+        {
+            return v.clone();
+        }
+        let hoi = async {
+            let (client, goc) = self.ket_noi(&self.goc_github, TIMEOUT_NGAN, false).await.ok()?;
+            let url = format!("{goc}/repos/openai/codex/releases/latest");
+            let resp = client.get(url).header("User-Agent", "web2api").send().await.ok()?;
+            let raw = doc_phan_hoi_co_tran(resp, 8 * 1024 * 1024, 8.0, "GitHub").await.ok()?;
+            let v: Value = serde_json::from_slice(&raw).ok()?;
+            let so = v["tag_name"].as_str()?.strip_prefix("rust-v")?;
+            let hop_le = so.split('.').count() == 3 && so.split('.').all(|p| p.parse::<u32>().is_ok());
+            hop_le.then(|| so.to_string())
+        };
+        let v = hoi.await.unwrap_or_else(|| PHIEN_BAN_CODEX.to_string());
+        self.khoa_tt().phien_ban = Some((bay_gio(), v.clone()));
+        v
+    }
+
+    async fn lay_models(&self) -> Result<Vec<ThongTinModel>, LoiApi> {
+        let ma = self.ung_vien("chat").into_iter().next().ok_or_else(|| self.loi_het_tai_khoan("chat"))?;
+        let (mut access, het_han) = self
+            .khoa_tt()
+            .tim(&ma)
+            .map(|t| (t.chuoi("access_token").to_string(), t.het_han()))
+            .ok_or_else(|| self.loi_het_tai_khoan("chat"))?;
+        if access.is_empty() || (het_han > 0 && het_han <= bay_gio().saturating_add(LAM_MOI_SOM)) {
+            let loi = |_| loi_502("Codex: chưa làm mới được phiên".into(), "session_refresh_failed");
+            access = self.lam_moi(&ma, &access).await.map_err(loi)?;
+        }
+        let phien_ban = self.phien_ban_codex().await;
+        let (client, goc) = self.ket_noi(&self.goc, TIMEOUT_NGAN, false).await?;
+        let rb = client.get(format!("{goc}/models?client_version={phien_ban}"));
+        let resp = Self::dat_tieu_de(rb, &access)
+            .send()
+            .await
+            .map_err(|_| loi_502("Không kết nối được Codex".into(), "upstream_unreachable"))?;
+        let ma_http = resp.status().as_u16();
+        let raw = doc_phan_hoi_co_tran(resp, 8 * 1024 * 1024, 8.0, TEN).await?;
+        if ma_http != 200 {
+            return Err(chuan_hoa_loi_thuong_nguon(ma_http, &raw, TEN, &self.nhay_cam(&ma)));
+        }
+        let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        let mut ds: Vec<&Value> =
+            v["models"].as_array().into_iter().flatten().filter(|m| m["visibility"] == "list").collect();
+        ds.sort_by_key(|m| m["priority"].as_i64().unwrap_or(i64::MAX));
+        let ds: Vec<ThongTinModel> = ds
+            .into_iter()
+            .filter_map(|m| {
+                Some(ThongTinModel {
+                    id: format!("{ID}/{}", m["slug"].as_str().filter(|s| !s.is_empty())?),
+                    nhan: m["display_name"].as_str().map(str::to_string),
+                    kha_nang: vec!["chat".into()],
+                })
+            })
+            .collect();
+        if ds.is_empty() {
+            return Err(loi_502("Codex không liệt kê model nào cho tài khoản này".into(), "no_models"));
+        }
+        Ok(ds)
+    }
+}
+
+fn loi_502(tin: String, code: &str) -> LoiApi {
+    LoiApi::new(502, tin, Some("api_error"), Some(code))
+}
+
+impl DangMo {
+    /// Đọc và dịch thêm một đợt sự kiện.
+    async fn them(&mut self) -> Result<(), dich::LoiLuong> {
+        match self.doc.ke().await {
+            Ok(Some(ds)) => {
+                for sk in &ds {
+                    self.dich.nap(sk, &mut self.ra);
+                    if self.dich.xong() {
+                        return Ok(());
+                    }
+                    if let Some(l) = self.dich.loi.take() {
+                        return Err(l);
+                    }
+                }
+                Ok(())
+            }
+            Ok(None) => Err(self.dich.loi_dut("luồng dừng giữa chừng")),
+            Err(ly_do) => Err(self.dich.loi_dut(ly_do)),
+        }
+    }
+
+    async fn cho_bat_dau(&mut self) -> Result<(), dich::LoiLuong> {
+        while !self.dich.bat_dau {
+            self.them().await?;
+        }
+        Ok(())
+    }
+}
+
+impl TrangThai {
+    fn tim(&mut self, ma: &str) -> Option<&mut TaiKhoan> {
+        self.ds.iter_mut().find(|t| t.ma() == ma)
+    }
+
+    fn them_vao_be(&mut self, tk: TaiKhoan) {
+        let ma = tk.ma().to_string();
+        let ly_do = match tk.chuoi("trang_thai") {
+            "deactivated" => Some(LyDo::TaiKhoanBiKhoa),
+            "vo_hieu" => Some(LyDo::CanDangNhapLai),
+            _ => None,
+        };
+        self.ds.push(tk);
+        if self.be.them(&ma).is_err() {
+            tracing::warn!(module = ID, tai_khoan = %ma, "đã đủ {TOI_DA_MOI_LOAI} tài khoản, tài khoản này không được dùng");
+        } else if let Some(ld) = ly_do {
+            self.be.bao_loi(&ma, ld, "chat", None, bay_gio());
+        }
+    }
+
+    fn danh_dau_chet(&mut self, ma: &str, ly_do: LyDo) {
+        let tt = if ly_do == LyDo::TaiKhoanBiKhoa { "deactivated" } else { "vo_hieu" };
+        if let Some(t) = self.tim(ma) {
+            t.du.insert("trang_thai".into(), json!(tt));
+        }
+        self.be.bao_loi(ma, ly_do, "chat", None, bay_gio());
+        tracing::warn!(module = ID, tai_khoan = ma, ly_do = ly_do.thong_diep(), "tài khoản ngừng dùng");
+    }
+
+    fn cung_tai_khoan(&mut self, t: &TokenMoi) -> Option<&mut TaiKhoan> {
+        let c = claims(&t.access);
+        self.ds.iter_mut().find(|tk| {
+            let cu = claims(tk.chuoi("access_token"));
+            !email_cua(&c).is_empty()
+                && email_cua(&cu) == email_cua(&c)
+                && ma_tai_khoan_chatgpt(&cu) == ma_tai_khoan_chatgpt(&c)
+        })
+    }
+
+    /// Đăng nhập lại cùng tài khoản (cùng email và cùng không gian làm việc) thì thay phiên, không thêm dòng mới.
+    fn them_hoac_cap_nhat(&mut self, t: &TokenMoi) {
+        if let Some(tk) = self.cung_tai_khoan(t) {
+            tk.ap_token(t);
+            let ma = tk.ma().to_string();
+            self.be.xu_ly_xong(&ma);
+            return;
+        }
+        let ma = json!(format!("tk-{:016x}", rand::random::<u64>()));
+        let mut tk = TaiKhoan { du: Map::from_iter([("ma_tai_khoan".into(), ma)]), khoa_lam_moi: Arc::default() };
+        tk.ap_token(t);
+        self.them_vao_be(tk);
+    }
+}
+
+impl NhaCungCapChat for Codex {
+    fn id(&self) -> &str {
+        ID
+    }
+
+    fn ten(&self) -> &str {
+        "OpenAI Codex"
+    }
+
+    fn tien_to(&self) -> &str {
+        ID
+    }
+
+    fn nhan_pdf(&self) -> bool {
+        true
+    }
+
+    fn cung_cap(&self) -> Vec<String> {
+        vec!["chat".into(), ANH.into(), "anh_sua".into()]
+    }
+
+    /// Tài khoản bị OpenAI vô hiệu hẳn thì đăng nhập lại cũng không được, nên không tính.
+    fn phien_hong(&self) -> Vec<String> {
+        self.khoa_tt().ds.iter().filter(|t| t.chuoi("trang_thai") == "vo_hieu").map(|t| t.email().to_owned()).collect()
+    }
+
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        let (ds, cu) = match &self.khoa_tt().models {
+            Some((luc, ds)) => (ds.clone(), bay_gio().saturating_sub(*luc) > DEM_MODELS_GIAY),
+            None => (Vec::new(), true),
+        };
+        if cu {
+            self.lam_moi_models_nen();
+        }
+        let mut ds = ds;
+        if !ds.is_empty() {
+            let kha_nang = vec![ANH.into(), "anh_sua".into()];
+            ds.push(ThongTinModel { id: format!("{ID}/image"), nhan: Some("ChatGPT tạo ảnh".into()), kha_nang });
+        }
+        ds
+    }
+
+    fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
+        Box::pin(async move {
+            let (dich, ra) = self.doc_tron(than).await?;
+            Ok(if stream { PhanHoiChat::Sse(vec![ra]) } else { PhanHoiChat::Json(dich.tron().to_string().into_bytes()) })
+        })
+    }
+
+    fn goi_kha_nang<'a>(&'a self, _kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.ve(yeu_cau::tu_json(than, ID, ID)?).await })
+    }
+
+    fn goi_kha_nang_tep<'a>(&'a self, _kha_nang: &'a str, yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.ve(yeu_cau::tu_tep(yc, ID, ID)?).await })
+    }
+
+    fn chat_luong<'a>(&'a self, than: &'a Value) -> BoxFutureLuong<'a> {
+        Box::pin(async move {
+            let m = self.mo(than).await?;
+            Ok(KetQuaLuong::Luong(Box::pin(futures_util::stream::unfold(Some(m), |m| async move {
+                let mut m = m?;
+                loop {
+                    let ra = std::mem::take(&mut m.ra);
+                    if m.dich.xong() {
+                        return Some((Ok(ra.into()), None));
+                    }
+                    if !ra.is_empty() {
+                        return Some((Ok(ra.into()), Some(m)));
+                    }
+                    if let Err((code, tin)) = m.them().await {
+                        tracing::warn!(module = ID, %code, "stream chat dừng sớm");
+                        let loi = json!({"error": {"message": tin, "type": "api_error", "code": code}});
+                        let mut ra = std::mem::take(&mut m.ra);
+                        ra.extend_from_slice(format!("data: {loi}\n\n").as_bytes());
+                        return Some((Ok(ra.into()), None));
+                    }
+                }
+            }))))
+        })
+    }
+
+    fn dang_dung(&self) -> bool {
+        self.da_cai || !self.khoa_tt().ds.is_empty()
+    }
+
+    fn lien_ket(&self) -> Option<&dyn crate::nha_cung_cap::LienKetTaiKhoan> {
+        Some(self)
+    }
+
+    fn con_tra_loi(&self) -> bool {
+        self.khoa_tt().be.dang_dung("chat", bay_gio()).is_some()
+    }
+
+    fn vai_tro(&self, email: &str) -> Option<&'static str> {
+        let mut tt = self.khoa_tt();
+        let ma = tt.ds.iter().find(|t| t.email().eq_ignore_ascii_case(email.trim()))?.ma().to_owned();
+        tt.be.vai_tro("chat", &ma, bay_gio())
+    }
+
+    fn nghi(&self, email: &str) -> Vec<NghiViec> {
+        let mut tt = self.khoa_tt();
+        let Some(ma) = tt.ds.iter().find(|t| t.email().eq_ignore_ascii_case(email.trim())).map(|t| t.ma().to_owned()) else {
+            return Vec::new();
+        };
+        tt.be.nghi(&ma, bay_gio())
+    }
+
+    fn trang_thai_suc_khoe(&self) -> Option<Value> {
+        let mut tt = self.khoa_tt();
+        let vai = tt.be.trang_thai("chat", bay_gio());
+        let ds: Vec<Value> = tt
+            .ds
+            .iter()
+            .map(|t| {
+                let s = vai.iter().find(|s| s.id == t.ma());
+                json!({
+                    "tai_khoan": t.ma(),
+                    "email_che": che_email(t.chuoi("email")),
+                    "goi": t.chuoi("plan"),
+                    "vai_tro": s.map_or("ngoai_be", |s| s.vai_tro.ma()),
+                    "ly_do": s.and_then(|s| s.ly_do).map(LyDo::thong_diep),
+                    "hoi_luc": s.and_then(|s| s.het_luc),
+                    "han_muc": tt.han_muc.get(t.ma()),
+                })
+            })
+            .collect();
+        Some(json!({
+            "tai_khoan": ds,
+            "token_cho_doi": tt.hat_cho.len(),
+            "so_model": tt.models.as_ref().map(|(_, d)| d.len()),
+        }))
+    }
+}

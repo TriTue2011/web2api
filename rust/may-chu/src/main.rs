@@ -36,7 +36,8 @@ async fn cho_tin_hieu_dung() {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    // Không tô màu: mã màu chen giữa tên trường và giá trị làm lớp che không nhận ra bí mật.
+    tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(may_chu::che_log::DauRa(std::io::stdout)).init();
 
     let cau_hinh = CauHinh::tu_moi_truong();
     let dia_chi = cau_hinh.dia_chi_nghe();
@@ -53,10 +54,18 @@ async fn main() -> anyhow::Result<()> {
         "Khởi động web2api-may-chu"
     );
 
+    let git_task = tokio::spawn(may_chu::api_nguon_git::chay_nen(state.clone()));
+    let phien_task = tokio::spawn(may_chu::api_tai_khoan::tu_dang_nhap_lai::chay_nen(state.clone()));
     let app = tao_router(state);
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-        .with_graceful_shutdown(cho_tin_hieu_dung())
-        .await?;
+    let serve_kq = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(cho_tin_hieu_dung())
+    .await;
+    git_task.abort();
+    phien_task.abort();
+    serve_kq?;
 
     Ok(())
 }

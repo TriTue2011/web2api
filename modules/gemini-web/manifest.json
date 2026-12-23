@@ -50,7 +50,7 @@
       "khoa": "cookies",
       "kieu": "danh_sach_bi_mat",
       "mac_dinh": null,
-      "mo_ta": "Một hoặc nhiều bộ cookie từ tab gemini.google.com đã đăng nhập (DevTools F12 → Application → Cookies), dạng 'k1=v1; k2=v2'. Cần ít nhất __Secure-1PSID; __Secure-1PSIDTS giúp phiên bền hơn. Nhiều bộ thì xoay vòng; cookie hết hạn thì export lại.",
+      "mo_ta": "Một hoặc nhiều chuỗi cookie ĐẦY ĐỦ của một request đã đăng nhập tới gemini.google.com, dạng 'k1=v1; k2=v2; ...'. Cách lấy: cửa sổ ẩn danh → đăng nhập → DevTools F12 → Network → tải lại → chọn một request tới gemini.google.com → Request Headers → chép nguyên giá trị header Cookie (không chép riêng từng cookie ở Application → Cookies; chỉ __Secure-1PSID/__Secure-1PSIDTS là không đủ). Chép xong đóng ngay cửa sổ ẩn danh, vì để mở thì Google xoay __Secure-1PSIDTS làm chuỗi hết hiệu lực. Nhiều bộ thì xoay vòng; hết hạn thì lấy lại.",
       "nhan": "Cookie Google",
       "nhan_cookie": {
         "mien": "gemini.google.com"

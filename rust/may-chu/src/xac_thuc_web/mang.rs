@@ -119,6 +119,12 @@ impl CauHinhWeb {
             || self.proxy_tin_cay.as_ref().is_some_and(|mangs| mangs.iter().any(|mang| mang.chua(ip)))
     }
 
+    pub(crate) fn duoc_tin_proxy(&self, connect_addr: Option<SocketAddr>) -> bool {
+        self.tin_proxy
+            && (self.proxy_tin_cay.is_none()
+                || connect_addr.is_some_and(|addr| self.tin_cay_ip(addr.ip().to_canonical())))
+    }
+
     pub(super) fn kiem_ip_quan_tri(&self, req: &Request) -> Result<(), LoiApi> {
         let Some(mangs) = &self.ip_quan_tri else { return Ok(()); };
         let ip = ip_khach_an_toan(self, req);
@@ -142,7 +148,7 @@ pub fn la_proxy_tin_cay(cau_hinh: &CauHinhWeb, req: &Request) -> bool {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct DiaChiKhach {
+pub(crate) struct DiaChiKhach {
     pub ip: Option<IpAddr>,
     pub vong_lap_truc_tiep: bool,
 }
@@ -213,7 +219,7 @@ fn phan_tich_xfp(req: &Request) -> TrangThaiXfp {
     }
 }
 
-pub(super) fn xac_dinh_https(state: &AppState, req: &Request) -> Result<bool, LoiApi> {
+pub(crate) fn xac_dinh_https(state: &AppState, req: &Request) -> Result<bool, LoiApi> {
     if req.uri().scheme_str() == Some("https") {
         return Ok(true);
     }

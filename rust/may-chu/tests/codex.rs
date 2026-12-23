@@ -1,0 +1,1013 @@
+#![allow(dead_code)]
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::routing::post;
+use axum::Json;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use may_chu::cau_hinh::CauHinh;
+use may_chu::crypto::{
+    BoBamSha256, BoGiaiMaKhoa, PHIEN_BAN_MA_HOA, TIEN_TO_MA_HOA,
+};
+use may_chu::kho::{
+    doc_admin_key_chi_doc, duong_an_toan_trong_goc, kiem_tra_tep_khoa_chinh, tinh_aad,
+};
+use may_chu::ssrf::{kiem_va_phan_giai_url, la_ip_hop_le};
+use may_chu::xac_thuc::{BoDemDongThoi, DanhTinh, LoaiNguoiGoi, kiem_tra_pham_vi};
+use may_chu::{AppState, phien_ban, tao_router};
+
+const KHOA_QT_GIA: &str = "khoa-quan-tri-gia-0001";
+const KHOA_KHACH_1: &str = "w2a_0000000000000000000000000000000000000000001";
+const KHOA_KHACH_2: &str = "w2a_0000000000000000000000000000000000000000002";
+const KHOA_KHACH_CU: &str = "w2a_0000000000000000000000000000000000000000003";
+
+const BAM_1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const BAM_2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const BAM_CU: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+
+const KHOA_CHINH_HEX: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+struct ThuMucTam {
+    duong_dan: PathBuf,
+}
+
+impl ThuMucTam {
+    fn tao(nhan: &str) -> Self {
+        static DEM: AtomicU64 = AtomicU64::new(0);
+        let id = DEM.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("w2a-may-chu-test-{nhan}-{pid}-{id}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("tạo thư mục tạm");
+        Self { duong_dan: dir }
+    }
+
+    fn path(&self) -> &Path {
+        &self.duong_dan
+    }
+}
+
+impl Drop for ThuMucTam {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.duong_dan);
+    }
+}
+
+/// Stub băm ánh xạ các khoá giả trong test (không tự cài SHA-256).
+struct BoBamStub {
+    bang: BTreeMap<Vec<u8>, String>,
+}
+
+impl BoBamStub {
+    fn mac_dinh() -> Arc<Self> {
+        let mut bang = BTreeMap::new();
+        bang.insert(KHOA_KHACH_1.as_bytes().to_vec(), BAM_1.to_string());
+        bang.insert(KHOA_KHACH_2.as_bytes().to_vec(), BAM_2.to_string());
+        bang.insert(KHOA_KHACH_CU.as_bytes().to_vec(), BAM_CU.to_string());
+        Arc::new(Self { bang })
+    }
+}
+
+impl BoBamSha256 for BoBamStub {
+    fn bam_hex(&self, du_lieu: &[u8]) -> Result<String, String> {
+        if let Some(hex) = self.bang.get(du_lieu) {
+            return Ok(hex.clone());
+        }
+        Ok("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".to_string())
+    }
+}
+
+#[derive(Clone)]
+struct GoiMaStub {
+    khoa: [u8; 32],
+    nonce: [u8; 12],
+    aad: Vec<u8>,
+    ban_ma: Vec<u8>,
+    ban_ro: Vec<u8>,
+}
+
+/// Stub giải mã W2A1 kiểm đúng khoá + nonce + AAD + bản mã đã đăng ký (không tự cài AES-GCM).
+#[derive(Default)]
+struct BoGiaiMaStub {
+    danh_sach: Mutex<Vec<GoiMaStub>>,
+}
+
+impl BoGiaiMaStub {
+    fn moi() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn dong_goi(&self, khoa: &[u8; 32], nonce: &[u8; 12], aad: &[u8], ban_ro: &[u8]) -> Vec<u8> {
+        let mut ban_ma = ban_ro.to_vec();
+        ban_ma.extend_from_slice(&[0xaa_u8; 16]);
+        let mut out = Vec::with_capacity(17 + ban_ma.len());
+        out.extend_from_slice(TIEN_TO_MA_HOA);
+        out.push(PHIEN_BAN_MA_HOA);
+        out.extend_from_slice(nonce);
+        out.extend_from_slice(&ban_ma);
+        self.danh_sach
+            .lock()
+            .expect("lock")
+            .push(GoiMaStub {
+                khoa: *khoa,
+                nonce: *nonce,
+                aad: aad.to_vec(),
+                ban_ma,
+                ban_ro: ban_ro.to_vec(),
+            });
+        out
+    }
+}
+
+impl BoGiaiMaKhoa for BoGiaiMaStub {
+    fn giai_ma(
+        &self,
+        khoa: &[u8; 32],
+        nonce: &[u8; 12],
+        ban_ma_va_tag: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        let ds = self.danh_sach.lock().expect("lock");
+        for m in ds.iter() {
+            if &m.khoa == khoa
+                && &m.nonce == nonce
+                && m.ban_ma.as_slice() == ban_ma_va_tag
+                && m.aad.as_slice() == aad
+            {
+                return Ok(m.ban_ro.clone());
+            }
+        }
+        Err("Giải mã W2A1 stub thất bại (sai khoá, sai AAD hoặc dữ liệu hỏng)".to_string())
+    }
+}
+
+fn cau_hinh_tu_map(data_dir: &Path, them: &[(&str, &str)]) -> CauHinh {
+    let mut map: HashMap<String, String> = HashMap::new();
+    map.insert(
+        "WEB2API_DATA".to_string(),
+        data_dir.to_string_lossy().to_string(),
+    );
+    map.insert("WEB2API_ADMIN_KEY".to_string(), KHOA_QT_GIA.to_string());
+    for &(k, v) in them {
+        map.insert(k.to_string(), v.to_string());
+    }
+    CauHinh::tu_tra_cuu(|ten| map.get(ten).cloned())
+}
+
+fn app_voi_cau_hinh(ch: CauHinh) -> Router {
+    let state = AppState::voi_crypto(ch, BoGiaiMaStub::moi(), BoBamStub::mac_dinh())
+        .expect("khởi tạo AppState");
+    tao_router(state)
+}
+
+async fn doc_json(resp: axum::response::Response) -> (StatusCode, HeaderMap, Value) {
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .expect("đọc thân phản hồi");
+    let json: Value = serde_json::from_slice(&bytes).expect("phản hồi là JSON hợp lệ");
+    (status, headers, json)
+}
+
+fn ghi_khoa_khach(dir: &Path, gia_tri: Value) {
+    let raw = serde_json::to_vec_pretty(&gia_tri).expect("serialize");
+    fs::write(dir.join("khoa_khach.json"), raw).expect("ghi khoa_khach.json");
+}
+
+fn ghi_manifest_module(dir: &Path, id: &str, tien_to: &str, cung_cap: &[&str]) {
+    let mod_dir = dir.join("modules").join(id);
+    fs::create_dir_all(&mod_dir).expect("tạo thư mục module");
+    let mf = json!({
+        "id": id,
+        "ten": format!("Module {id}"),
+        "mo_ta": "Module giả lập kiểm thử",
+        "loai": "ai",
+        "giao_thuc": "openai",
+        "tien_to": tien_to,
+        "hang": "A",
+        "truong_cau_hinh": [],
+        "tai_nguyen": {"mang_ra": []},
+        "cung_cap": cung_cap
+    });
+    fs::write(
+        mod_dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&mf).expect("serialize"),
+    )
+    .expect("ghi manifest");
+}
+
+fn ghi_modules_da_cai(dir: &Path, ids: &[&str]) {
+    let ds: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            json!({
+                "id": id,
+                "cai_luc": "2026-01-01T00:00:00Z",
+                "cau_hinh_cong_khai": {}
+            })
+        })
+        .collect();
+    fs::write(
+        dir.join("modules.json"),
+        serde_json::to_vec_pretty(&json!({ "modules": ds })).expect("serialize"),
+    )
+    .expect("ghi modules.json");
+}
+
+
+
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use base64::Engine as _;
+
+/// Máy chủ OpenAI + GitHub giả. Token giả là JWT không chữ ký.
+#[derive(Clone, Default)]
+struct Gia {
+    /// access token → các câu trả lời lần lượt (mã, header thêm, thân); hết thì lặp câu cuối. Không có → 401.
+    tra: Arc<Mutex<HashMap<String, Vec<(u16, Vec<(&'static str, String)>, String)>>>>,
+    /// refresh token → (mã, thân). Không có → 400 refresh_token_reused.
+    oauth: Arc<Mutex<HashMap<String, (u16, Value)>>>,
+    goi: Arc<Mutex<Vec<(HeaderMap, Value)>>>,
+    lam_moi: Arc<Mutex<Vec<Value>>>,
+    models: Arc<Mutex<Vec<String>>>,
+}
+
+fn token(email: &str, exp: u64, so: u32) -> String {
+    let b = |v: Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string());
+    let c = json!({"exp": exp, "so": so, "https://api.openai.com/profile": {"email": email},
+        "https://api.openai.com/auth": {"chatgpt_account_id": format!("acc-{email}"), "chatgpt_plan_type": "plus"}});
+    format!("{}.{}.gia", b(json!({"alg":"none"})), b(c))
+}
+
+const XA: u64 = 4_000_000_000;
+
+async fn may_chu(g: Gia) -> u16 {
+    async fn responses(State(g): State<Gia>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+        let k = h["authorization"].to_str().expect("auth").trim_start_matches("Bearer ").to_string();
+        g.goi.lock().expect("lock").push((h, b));
+        let mut tra = g.tra.lock().expect("lock");
+        let Some(ds) = tra.get_mut(&k) else {
+            return (StatusCode::UNAUTHORIZED, Json(json!({"error":{"code":"token_expired","message":"hết hạn"}}))).into_response();
+        };
+        let (ma, hd, than) = if ds.len() > 1 { ds.remove(0) } else { ds[0].clone() };
+        // «|» trong thân = nghỉ 50 ms, để hai phần tới bằng hai gói mạng riêng.
+        let phan: Vec<String> = than.split('|').map(str::to_string).collect();
+        let than = Body::from_stream(futures_util::stream::unfold(phan.into_iter().enumerate(), |mut p| async move {
+            let (i, k) = p.next()?;
+            tokio::time::sleep(std::time::Duration::from_millis(if i > 0 { 50 } else { 0 })).await;
+            Some((Ok::<_, std::io::Error>(k), p))
+        }));
+        let mut r = (StatusCode::from_u16(ma).expect("mã"), than).into_response();
+        for (a, v) in hd {
+            r.headers_mut().insert(a, v.parse().expect("header"));
+        }
+        r
+    }
+    async fn oauth(State(g): State<Gia>, Json(b): Json<Value>) -> Response {
+        g.lam_moi.lock().expect("lock").push(b.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // Như thật: refresh token chỉ dùng được một lần.
+        let (ma, v) = g.oauth.lock().expect("lock").remove(b["refresh_token"].as_str().expect("rt"))
+            .unwrap_or((400, json!({"error": {"code": "refresh_token_reused"}})));
+        (StatusCode::from_u16(ma).expect("mã"), Json(v)).into_response()
+    }
+    async fn models(State(g): State<Gia>, req: axum::extract::Request) -> Json<Value> {
+        g.models.lock().expect("lock").push(req.uri().query().unwrap_or("").to_string());
+        Json(json!({"models": [
+            {"slug":"gpt-b","display_name":"B","visibility":"list","priority":2},
+            {"slug":"gpt-an","display_name":"Ẩn","visibility":"hide","priority":0},
+            {"slug":"gpt-a","display_name":"A","visibility":"list","priority":1}]}))
+    }
+    let app = Router::new()
+        .route("/backend-api/codex/responses", post(responses))
+        .route("/backend-api/codex/models", get(models))
+        .route("/oauth/token", post(oauth))
+        .route("/repos/openai/codex/releases/latest", get(|| async { Json(json!({"tag_name":"rust-v9.8.7"})) }))
+        .with_state(g);
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let cong = l.local_addr().expect("addr").port();
+    tokio::spawn(async move { let _ = axum::serve(l, app).await; });
+    cong
+}
+
+fn sse(ds: &[Value]) -> String {
+    ds.iter().map(|v| format!("event: {}\ndata: {v}\n\n", v["type"].as_str().unwrap_or(""))).collect()
+}
+
+fn tra_chu(chu: &str) -> (u16, Vec<(&'static str, String)>, String) {
+    (200, vec![], sse(&[
+        json!({"type":"response.created","response":{}}),
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message"}}),
+        json!({"type":"response.output_text.delta","output_index":0,"delta":chu}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"output_text","text":chu}]}}),
+        json!({"type":"response.completed","response":{"usage":{"input_tokens":7,"output_tokens":2,"total_tokens":9,"input_tokens_details":{"cached_tokens":4}}}}),
+    ]))
+}
+
+fn tep_tk(dir: &Path) -> PathBuf {
+    dir.join("bi_mat/mo-dun/openaicodex/tai_khoan.json")
+}
+
+fn doc_kho(dir: &Path) -> Value {
+    serde_json::from_slice(&fs::read(tep_tk(dir)).expect("đọc kho")).expect("json")
+}
+
+/// Kho như bản Python để lại: mỗi phần tử (mã, access, refresh).
+fn ghi_kho(dir: &Path, ds: &[(&str, &str, &str)]) {
+    let ds: Vec<Value> = ds.iter().map(|(m, a, r)| json!({"ma_tai_khoan":m,"access_token":a,"refresh_token":r,
+        "email":"","plan":"","expires_at":0,"trang_thai":"hoat_dong","device_id":"giu-nguyen","so_401":0,"restore_at":null})).collect();
+    fs::create_dir_all(tep_tk(dir).parent().expect("cha")).expect("thư mục");
+    fs::write(tep_tk(dir), json!({"tai_khoan": ds}).to_string()).expect("ghi kho");
+}
+
+fn cai(dir: &Path, cong: u16, hat: &[&str]) {
+    ghi_manifest_module(dir, "openaicodex", "openaicodex", &["chat"]);
+    fs::write(dir.join("modules.json"), json!({"modules":[{"id":"openaicodex","cai_luc":"2026-01-01T00:00:00Z",
+        "cau_hinh_cong_khai":{"co_so_url":format!("http://127.0.0.1:{cong}")}}]}).to_string()).expect("modules");
+    if !hat.is_empty() {
+        fs::create_dir_all(dir.join("bi_mat")).expect("bi_mat");
+        fs::write(dir.join("bi_mat/openaicodex.json"), json!({"refresh_token": hat}).to_string()).expect("hạt");
+    }
+}
+
+fn app(dir: &Path) -> Router {
+    app_voi_cau_hinh(cau_hinh_tu_map(dir, &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")]))
+}
+
+async fn goi(app: &Router, than: Value) -> (StatusCode, HeaderMap, String) {
+    let r = app.clone().oneshot(Request::builder().method(Method::POST).uri("/v1/chat/completions")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}")).body(Body::from(than.to_string())).expect("req")).await.expect("resp");
+    let (st, h) = (r.status(), r.headers().clone());
+    let b = to_bytes(r.into_body(), 1024 * 1024).await.expect("body");
+    (st, h, String::from_utf8_lossy(&b).to_string())
+}
+
+fn hoi() -> Value {
+    json!({"model":"openaicodex/gpt-a","messages":[{"role":"user","content":"chào"}]})
+}
+
+fn js(s: &str) -> Value {
+    serde_json::from_str(s).unwrap_or_else(|_| panic!("không phải JSON: {s}"))
+}
+
+fn chu(b: &str) -> String {
+    js(b)["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string()
+}
+
+/// Dựng máy với các tài khoản (email, exp) kèm refresh token `rt-<email>`; trả access token từng tài khoản.
+async fn dung(nhan: &str, tk: &[(&str, u64)]) -> (ThuMucTam, Gia, Vec<String>, u16) {
+    let (tmp, g) = (ThuMucTam::tao(nhan), Gia::default());
+    let at: Vec<String> = tk.iter().map(|(e, x)| token(e, *x, 1)).collect();
+    let rt: Vec<String> = tk.iter().map(|(e, _)| format!("rt-{e}")).collect();
+    let ma: Vec<String> = tk.iter().map(|(e, _)| format!("tk-{e}")).collect();
+    ghi_kho(tmp.path(), &(0..tk.len()).map(|i| (ma[i].as_str(), at[i].as_str(), rt[i].as_str())).collect::<Vec<_>>());
+    let cong = may_chu(g.clone()).await;
+    cai(tmp.path(), cong, &[]);
+    (tmp, g, at, cong)
+}
+
+fn dat(g: &Gia, at: &str, tra: Vec<(u16, Vec<(&'static str, String)>, String)>) {
+    g.tra.lock().expect("lock").insert(at.to_string(), tra);
+}
+
+fn dat_oauth(g: &Gia, rt: &str, at: &str, rt_moi: &str) {
+    g.oauth.lock().expect("lock").insert(rt.into(), (200, json!({"access_token":at,"refresh_token":rt_moi,"expires_in":3600})));
+}
+
+#[tokio::test]
+async fn dich_yeu_cau_va_cau_tra_loi_co_nhieu_loi_goi() {
+    let (_t, g, at, _) = dung("cx_dich", &[("a", XA)]).await;
+    dat(&g, &at[0], vec![(200, vec![], sse(&[
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}),
+        json!({"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"f","arguments":""}}),
+        json!({"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"x\""}),
+        json!({"type":"response.function_call_arguments.delta","output_index":1,"delta":":1}"}),
+        json!({"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"f","arguments":"{\"x\":1}"}}),
+        json!({"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"c2","name":"g","arguments":"{}"}}),
+        json!({"type":"response.completed","response":{"usage":{"input_tokens":3,"output_tokens":1}}}),
+    ]))]);
+    let than = json!({"model":"openaicodex/gpt-a","max_tokens":9,"temperature":0.1,"reasoning_effort":"low",
+        "tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}],
+        "tool_choice":{"type":"function","function":{"name":"f"}},
+        "response_format":{"type":"json_schema","json_schema":{"name":"k","schema":{}}},
+        "messages":[{"role":"system","content":"S1"},{"role":"developer","content":"S2"},
+            {"role":"user","content":[{"type":"text","text":"xem"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]},
+            {"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"f","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":"c0","content":"kq"}]});
+    let app = app(_t.path());
+    let (st, _, b) = goi(&app, than.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (h, gui) = g.goi.lock().expect("lock")[0].clone();
+    assert_eq!((h["originator"].as_bytes(), h["chatgpt-account-id"].as_bytes()), (&b"web2api"[..], &b"acc-a"[..]));
+    let mut gui_so = gui.clone();
+    let khoa_dem = gui_so.as_object_mut().expect("obj").remove("prompt_cache_key").expect("có khoá đệm");
+    assert_eq!(khoa_dem, json!(h["session-id"].to_str().expect("sid")));
+    assert_eq!(gui_so, json!({"model":"gpt-a","stream":true,"store":false,"instructions":"S1\n\nS2","reasoning":{"effort":"low"},
+        "tools":[{"type":"function","name":"f","parameters":{"type":"object"},"strict":false}],
+        "tool_choice":{"type":"function","name":"f"},"text":{"format":{"type":"json_schema","name":"k","schema":{}}},
+        "input":[
+            {"type":"message","role":"user","content":[{"type":"input_text","text":"xem"},{"type":"input_image","image_url":"data:image/png;base64,AA=="}]},
+            {"type":"function_call","call_id":"c0","name":"f","arguments":"{}"},
+            {"type":"function_call_output","call_id":"c0","output":"kq"}]}));
+    let c = js(&b)["choices"][0].clone();
+    assert_eq!(c["finish_reason"], json!("tool_calls"));
+    assert_eq!(c["message"]["tool_calls"], json!([
+        {"id":"c1","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}},
+        {"id":"c2","type":"function","function":{"name":"g","arguments":"{}"}}]), "hai lời gọi riêng, tham số không bị cộng đôi");
+
+    let mut s = than;
+    s["stream"] = json!(true);
+    s["stream_options"] = json!({"include_usage":true});
+    let (_, h, b) = goi(&app, s).await;
+    assert!(h["content-type"].to_str().expect("ct").starts_with("text/event-stream"));
+    let ds: Vec<Value> = b.split("\n\n").filter_map(|k| k.strip_prefix("data: ")).filter(|k| *k != "[DONE]").map(js).collect();
+    let goi_cc: Vec<&Value> = ds.iter().filter_map(|d| d["choices"][0]["delta"]["tool_calls"].get(0)).collect();
+    assert_eq!(goi_cc.iter().map(|t| t["index"].as_u64().expect("index")).collect::<Vec<_>>(), [0, 0, 0, 1, 1]);
+    assert_eq!(ds.last().expect("cuối")["usage"]["total_tokens"], json!(4));
+    assert!(b.ends_with("data: [DONE]\n\n"));
+}
+
+fn ve_xong(anh: &str) -> (u16, Vec<(&'static str, String)>, String) {
+    (200, vec![], sse(&[
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"image_generation_call"}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"image_generation_call","result":anh}}),
+        json!({"type":"response.completed","response":{}}),
+    ]))
+}
+
+#[tokio::test]
+async fn het_luot_ve_thi_doi_tai_khoan_ma_van_chat_bang_tai_khoan_cu() {
+    let (t, g, at, _) = dung("cx_anh", &[("a", XA), ("b", XA)]).await;
+    let het = (200, vec![], sse(&[
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"image_generation_call"}}),
+        json!({"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"hết lượt vẽ"}}}),
+    ]));
+    dat(&g, &at[0], vec![het, tra_chu("từ a")]);
+    dat(&g, &at[1], vec![ve_xong("iVBORw0KGgpnaWE=")]);
+    let app = app(t.path());
+    let ve = async |than: Value| {
+        let r = app.clone().oneshot(Request::builder().method(Method::POST).uri("/v1/images/generations")
+            .header("Authorization", format!("Bearer {KHOA_QT_GIA}")).body(Body::from(than.to_string())).expect("req")).await.expect("resp");
+        let st = r.status();
+        (st, js(&String::from_utf8_lossy(&to_bytes(r.into_body(), 1 << 20).await.expect("body"))))
+    };
+    let (st, v) = ve(json!({"model":"openaicodex/image","prompt":"con mèo"})).await;
+    assert_eq!((st, &v["data"]), (StatusCode::OK, &json!([{"b64_json":"iVBORw0KGgpnaWE="}])), "{v}");
+    let gui = g.goi.lock().expect("lock")[0].1.clone();
+    assert_eq!((&gui["model"], &gui["tools"]), (&json!("gpt-a"), &json!([{"type":"image_generation","size":"1536x1024","output_format":"png"}])));
+    assert_eq!(chu(&goi(&app, hoi()).await.2), "từ a", "hết lượt vẽ không làm tài khoản ngừng chat");
+}
+
+#[tokio::test]
+async fn pdf_gui_nguyen_con_tep_chu_thanh_loi_nhan() {
+    let (t, g, at, _) = dung("cx_tep", &[("a", XA)]).await;
+    dat(&g, &at[0], vec![tra_chu("ok")]);
+    let app = app(t.path());
+    let tep = |ten: &str, b: &str| json!({"model":"openaicodex/gpt-a","messages":[{"role":"user","content":[{"type":"file","file":{"filename":ten,"file_data":b}}]}]});
+    // «%PDF-1.7», «xin chào», và byte không phải tệp nào.
+    for (ten, b) in [("a.pdf", "JVBERi0xLjc="), ("b.txt", "eGluIGNow6Bv")] {
+        assert_eq!(goi(&app, tep(ten, b)).await.0, StatusCode::OK);
+    }
+    let phan: Vec<Value> = g.goi.lock().expect("lock").iter().map(|x| x.1["input"][0]["content"][0].clone()).collect();
+    assert_eq!(phan[0], json!({"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0xLjc="}));
+    assert!(phan[1]["type"] == "input_text" && phan[1]["text"].as_str().is_some_and(|c| c.contains("b.txt") && c.contains("xin chào")), "{}", phan[1]);
+    let (st, _, b) = goi(&app, tep("c.bin", "AAECAw==")).await;
+    assert!(st == StatusCode::BAD_REQUEST && b.contains("c.bin"), "{b}");
+}
+
+#[tokio::test]
+async fn hai_luot_401_cung_luc_chi_lam_moi_mot_lan_va_luu_refresh_moi_truoc_khi_dung() {
+    let (t, g, _, _) = dung("cx_401", &[("a", XA)]).await;
+    let moi = token("a", XA, 2);
+    dat_oauth(&g, "rt-a", &moi, "rt-a-2");
+    dat(&g, &moi, vec![tra_chu("xin chào")]);
+    let app = app(t.path());
+    let ((s1, _, b1), (s2, _, b2)) = tokio::join!(goi(&app, hoi()), goi(&app, hoi()));
+    assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK), "{b1} {b2}");
+    assert_eq!(chu(&b1), "xin chào");
+    let lm = g.lam_moi.lock().expect("lock").clone();
+    assert_eq!(lm.len(), 1, "refresh token chỉ được dùng một lần");
+    assert_eq!(lm[0]["grant_type"], json!("refresh_token"));
+    let k = doc_kho(t.path());
+    assert_eq!(k["tai_khoan"][0]["refresh_token"], json!("rt-a-2"));
+    assert_eq!(k["tai_khoan"][0]["access_token"], json!(moi));
+    assert_eq!(k["tai_khoan"][0]["device_id"], json!("giu-nguyen"), "trường của bản Python còn nguyên");
+    // Khởi động lại đọc được phiên mới, không làm mới thêm.
+    let (st, _, _) = goi(&self::app(t.path()), hoi()).await;
+    assert_eq!((st, g.lam_moi.lock().expect("lock").len()), (StatusCode::OK, 1));
+}
+
+#[tokio::test]
+async fn khach_ngat_giua_luc_lam_moi_van_luu_refresh_moi() {
+    let (t, g, _, _) = dung("cx_ngat", &[("a", XA)]).await;
+    dat_oauth(&g, "rt-a", &token("a", XA, 2), "rt-a-2");
+    let app = app(t.path());
+    // Token còn hạn nhưng bị từ chối: chỉ lượt chat này làm mới, không có tác vụ nền nào làm hộ.
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(20), goi(&app, hoi())).await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(doc_kho(t.path())["tai_khoan"][0]["refresh_token"], json!("rt-a-2"));
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), 1);
+}
+
+#[tokio::test]
+async fn kho_khong_ghi_duoc_thi_khong_dot_refresh_token() {
+    let (t, g, _, _) = dung("cx_kho", &[("a", XA)]).await;
+    let moi = token("a", XA, 2);
+    dat_oauth(&g, "rt-a", &moi, "rt-a-2");
+    dat(&g, &moi, vec![tra_chu("ok")]);
+    let app = app(t.path());
+    // Kho hỏng SAU khi máy đã chạy: một tệp thường chiếm chỗ thư mục.
+    let tm = tep_tk(t.path()).parent().expect("cha").to_path_buf();
+    fs::rename(&tm, tm.with_extension("cat")).expect("dời");
+    fs::write(&tm, b"chan").expect("chặn");
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert!(st.is_server_error(), "{st} {b}");
+    assert!(g.lam_moi.lock().expect("lock").is_empty(), "chưa chắc ghi được thì không gọi OAuth");
+    // Kho ghi được lại thì tự chạy tiếp, không cần khởi động lại.
+    fs::remove_file(&tm).expect("bỏ chặn");
+    fs::rename(tm.with_extension("cat"), &tm).expect("trả");
+    assert_eq!(goi(&app, hoi()).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn refresh_chet_thi_chuyen_tai_khoan_bao_nguyen_nhan_va_nho_qua_khoi_dong_lai() {
+    let (t, g, at, _) = dung("cx_chet", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[1], vec![tra_chu("từ b")]);
+    let app = app(t.path());
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!((st, chu(&b).as_str()), (StatusCode::OK, "từ b"));
+    assert_eq!(doc_kho(t.path())["tai_khoan"][0]["trang_thai"], json!("vo_hieu"));
+    let truoc = g.lam_moi.lock().expect("lock").len();
+    let app = self::app(t.path());
+    assert_eq!(goi(&app, hoi()).await.0, StatusCode::OK);
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), truoc, "tài khoản đã chết không bị thử lại");
+    g.tra.lock().expect("lock").clear();
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(js(&b)["error"]["code"], json!("no_account_available"));
+    assert!(b.contains("tài khoản 1") && b.contains("đăng nhập lại"), "{b}");
+    assert!(!b.contains("rt-") && !b.contains(&at[0]));
+}
+
+#[tokio::test]
+async fn het_han_muc_chuyen_tai_khoan_va_tra_retry_after_khi_het_ca_hai() {
+    let (t, g, at, _) = dung("cx_429", &[("a", XA), ("b", XA)]).await;
+    let het = |giay: u64| {
+        let luc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("giờ").as_secs() + giay;
+        (429, vec![("x-codex-primary-used-percent", "100".to_string())],
+            json!({"error":{"type":"usage_limit_reached","message":"hết lượt","resets_at":luc}}).to_string())
+    };
+    dat(&g, &at[0], vec![het(5000)]);
+    dat(&g, &at[1], vec![tra_chu("từ b"), tra_chu("từ b"), het(900)]);
+    let app = app(t.path());
+    let tinh_nang = || async {
+        let v = api(&app, Method::GET, "/api/tinh-nang", Some(KHOA_QT_GIA), Value::Null).await.1;
+        let m = v["modules"].as_array().expect("modules").iter().find(|m| m["id"] == "openaicodex").expect("codex").clone();
+        (m["het_luot"].clone(), v["kha_nang_lien_ket"]["anh"].clone(), m["cung_cap"].clone())
+    };
+    let (het_luot, anh, cc) = tinh_nang().await;
+    assert_eq!((het_luot, anh), (json!(false), json!(1)), "bản Rust vẽ được ảnh dù manifest chưa khai");
+    assert!(cc.as_array().is_some_and(|a| a.contains(&json!("anh"))), "{cc}");
+    assert_eq!(chu(&goi(&app, hoi()).await.2), "từ b");
+    assert_eq!(chu(&goi(&app, hoi()).await.2), "từ b");
+    assert_eq!(g.goi.lock().expect("lock").len(), 3, "lượt hai không gọi lại tài khoản đang hết hạn mức");
+    let (st, h, b) = goi(&app, hoi()).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{b}");
+    let cho: u64 = h["retry-after"].to_str().expect("ra").parse().expect("số");
+    assert!((800..=900).contains(&cho), "{cho}");
+    assert_eq!(tinh_nang().await.0, json!(true), "mọi tài khoản hết lượt thì các danh sách xếp nơi này xuống cuối");
+}
+
+#[tokio::test]
+async fn loi_trong_luong_truoc_chu_dau_thi_chuyen_sau_chu_dau_thi_bao_loi() {
+    let (t, g, at, _) = dung("cx_luong", &[("a", XA), ("b", XA)]).await;
+    let hong = json!({"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"chậm lại"}}});
+    dat(&g, &at[0], vec![(200, vec![], sse(&[json!({"type":"response.created","response":{}}), hong.clone()]))]);
+    dat(&g, &at[1], vec![(200, vec![],
+        format!("{}|{}", sse(&[json!({"type":"response.output_text.delta","output_index":0,"delta":"dở"})]), sse(&[hong])))]);
+    let app = app(t.path());
+    let mut y = hoi();
+    y["stream"] = json!(true);
+    let (st, _, b) = goi(&app, y).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(b.contains("dở") && b.contains("rate_limit_exceeded") && !b.contains("[DONE]"), "{b}");
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "không trả câu dở như câu đủ: {b}");
+}
+
+#[tokio::test]
+async fn yeu_cau_sai_tra_ngay_khong_do_loi_tai_khoan() {
+    let (t, g, at, _) = dung("cx_400", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![(400, vec![], json!({"error":{"message":format!("sai {}", at[0]),"code":"invalid_value"}}).to_string()), tra_chu("ổn")]);
+    let app = app(t.path());
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(!b.contains(&at[0]), "token bị lộ: {b}");
+    assert_eq!(chu(&goi(&app, hoi()).await.2), "ổn", "tài khoản đầu vẫn được dùng");
+}
+
+#[tokio::test]
+async fn token_dan_vao_doi_dung_mot_lan_va_model_lay_tu_openai() {
+    let (t, g) = (ThuMucTam::tao("cx_hat"), Gia::default());
+    let cong = may_chu(g.clone()).await;
+    cai(t.path(), cong, &["rt-moi", "rt-da-dung"]);
+    let at = token("moi", XA, 1);
+    dat_oauth(&g, "rt-moi", &at, "rt-moi-2");
+    dat(&g, &at, vec![tra_chu("chạy")]);
+    let app = app(t.path());
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!((st, chu(&b).as_str()), (StatusCode::OK, "chạy"));
+    let _ = goi(&self::app(t.path()), hoi()).await;
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), 2, "mỗi token dán vào chỉ đổi một lần, kể cả sau khởi động lại");
+    let k = doc_kho(t.path());
+    assert_eq!(k["tai_khoan"].as_array().expect("ds").len(), 1);
+    assert!(!k["hat_giong_da_doi"].to_string().contains("rt-"), "chỉ lưu băm");
+
+    let mut ids = Vec::new();
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let r = app.clone().oneshot(Request::builder().uri("/v1/models").header("Authorization", format!("Bearer {KHOA_QT_GIA}")).body(Body::empty()).expect("req")).await.expect("resp");
+        let (_, _, v) = doc_json(r).await;
+        ids = v["data"].as_array().expect("data").iter().map(|m| m["id"].as_str().expect("id").to_string()).collect();
+        if !ids.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(ids, ["openaicodex/gpt-a", "openaicodex/gpt-b", "openaicodex/image"]);
+    assert_eq!(g.models.lock().expect("lock")[0], "client_version=9.8.7");
+}
+
+#[tokio::test]
+async fn kho_cua_python_co_san_thi_khong_doi_lai_token_da_dan() {
+    let (t, g, at, cong) = dung("cx_py", &[("a", XA)]).await;
+    cai(t.path(), cong, &["rt-goc-da-doi-o-python"]);
+    dat(&g, &at[0], vec![tra_chu("ok")]);
+    assert_eq!(goi(&app(t.path()), hoi()).await.0, StatusCode::OK);
+    assert!(g.lam_moi.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
+async fn kho_hong_hoac_dia_chi_la_thi_khong_chay_va_khong_ghi_de() {
+    let (t, g, _, _) = dung("cx_hong", &[("a", XA)]).await;
+    fs::write(tep_tk(t.path()), b"{hong").expect("ghi");
+    assert_ne!(goi(&app(t.path()), hoi()).await.0, StatusCode::OK);
+    assert_eq!(fs::read(tep_tk(t.path())).expect("đọc"), b"{hong");
+    let (t2, g2, at2, cong2) = dung("cx_url", &[("a", XA)]).await;
+    dat(&g2, &at2[0], vec![tra_chu("ok")]);
+    let _ = cong2;
+    let khong_loopback = app_voi_cau_hinh(cau_hinh_tu_map(t2.path(), &[]));
+    assert_ne!(goi(&khong_loopback, hoi()).await.0, StatusCode::OK);
+    assert!(g.goi.lock().expect("lock").is_empty() && g2.goi.lock().expect("lock").is_empty());
+}
+
+// ── Liên kết bằng mã ────────────────────────────────────────────────────────
+
+/// OpenAI giả cho luồng mã thiết bị: `duyet` = kết quả hỏi mã; `doi` = câu trả lời đổi mã; ghi lại form đã gửi.
+#[derive(Clone, Default)]
+struct GiaMa {
+    duyet: Arc<Mutex<Option<(u16, Value)>>>,
+    doi: Arc<Mutex<Value>>,
+    form: Arc<Mutex<Vec<HashMap<String, String>>>>,
+    xin: Arc<AtomicU64>,
+}
+
+async fn may_chu_ma(g: GiaMa) -> u16 {
+    async fn usercode(State(g): State<GiaMa>, Json(b): Json<Value>) -> Json<Value> {
+        assert_eq!(b, json!({"client_id": "app_EMoamEEZ73f0CkXaXp7hrann"}));
+        let n = g.xin.fetch_add(1, Ordering::SeqCst);
+        Json(json!({"device_auth_id": format!("d{n}"), "user_code": format!("ABCD-{n}"), "interval": "1"}))
+    }
+    async fn hoi(State(g): State<GiaMa>, Json(b): Json<Value>) -> Response {
+        assert!(b["device_auth_id"].is_string() && b["user_code"].is_string(), "{b}");
+        let (ma, v) = g.duyet.lock().expect("lock").clone().unwrap_or((403, json!({})));
+        (StatusCode::from_u16(ma).expect("mã"), Json(v)).into_response()
+    }
+    // Đổi mã gửi form; làm mới gửi JSON và luôn bị từ chối như phiên đã thu hồi.
+    async fn doi(State(g): State<GiaMa>, f: Result<axum::Form<HashMap<String, String>>, axum::extract::rejection::FormRejection>) -> Response {
+        let Ok(axum::Form(f)) = f else {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response();
+        };
+        g.form.lock().expect("lock").push(f);
+        Json(g.doi.lock().expect("lock").clone()).into_response()
+    }
+    let app = Router::new()
+        .route("/api/accounts/deviceauth/usercode", post(usercode))
+        .route("/api/accounts/deviceauth/token", post(hoi))
+        .route("/oauth/token", post(doi))
+        .route("/backend-api/codex/responses", post(|| async { (StatusCode::OK, tra_chu("đã liên kết").2) }))
+        .route("/backend-api/codex/models", get(|| async { Json(json!({"models":[{"slug":"gpt-a","visibility":"list"}]})) }))
+        .with_state(g);
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let cong = l.local_addr().expect("addr").port();
+    tokio::spawn(async move { let _ = axum::serve(l, app).await; });
+    cong
+}
+
+/// Máy với mã hoá thật: lưu tài khoản cần khoá chính.
+fn cau_hinh_that(dir: &Path) -> CauHinh {
+    cau_hinh_tu_map(dir, &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"), ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX)])
+}
+
+fn app_that(dir: &Path) -> Router {
+    tao_router(AppState::moi(cau_hinh_that(dir)).expect("AppState"))
+}
+
+fn kho_that(dir: &Path) -> Value {
+    may_chu::kho::doc_tep_bi_mat_rel_json(&cau_hinh_that(dir), "bi_mat/mo-dun/openaicodex/tai_khoan.json", &may_chu::crypto::BoGiaiMaW2a1)
+        .expect("đọc").expect("có kho")
+}
+
+async fn api(app: &Router, pt: Method, duong: &str, khoa: Option<&str>, than: Value) -> (StatusCode, Value) {
+    let mut b = Request::builder().method(pt).uri(duong).header("Host", "testserver").header("Content-Type", "application/json")
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, 1234))));
+    if let Some(k) = khoa {
+        b = b.header("Authorization", format!("Bearer {k}"));
+    }
+    let r = app.clone().oneshot(b.body(Body::from(than.to_string())).expect("req")).await.expect("resp");
+    let st = r.status();
+    let b = to_bytes(r.into_body(), 1024 * 1024).await.expect("body");
+    (st, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+/// Máy có module Codex (chưa tài khoản nào) và một tài khoản ChatGPT đã lưu.
+/// Email riêng cho từng bài: sổ lượt đang chạy và trần số lần đăng nhập tính theo email, dùng chung cả tiến trình.
+fn email_cua_bai(nhan: &str) -> String {
+    format!("{nhan}@example.com")
+}
+
+async fn dung_lien_ket(nhan: &str) -> (ThuMucTam, GiaMa, Router, String) {
+    let (tmp, g) = (ThuMucTam::tao(nhan), GiaMa::default());
+    let cong = may_chu_ma(g.clone()).await;
+    cai(tmp.path(), cong, &[]);
+    for id in ["openaicodex", "chatgpt-web"] {
+        let nguon = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../modules/{id}/manifest.json"));
+        fs::create_dir_all(tmp.path().join(format!("modules/{id}"))).expect("thư mục");
+        fs::copy(nguon, tmp.path().join(format!("modules/{id}/manifest.json"))).expect("manifest");
+    }
+    let app = app_that(tmp.path());
+    let (st, v) = api(&app, Method::POST, "/api/tai-khoan/da-luu", Some(KHOA_QT_GIA),
+        json!({"email": email_cua_bai(nhan).to_uppercase(), "mat_khau": "mat-khau-gia", "module_id": "chatgpt-web"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["tai_khoan"]["id"].as_str().expect("id").to_string();
+    (tmp, g, app, id)
+}
+
+async fn duong_codex(app: &Router) -> Value {
+    let (_, v) = api(app, Method::GET, "/api/tai-khoan/duong-dung", Some(KHOA_QT_GIA), Value::Null).await;
+    v["tai_khoan"][0]["duong"].as_array().expect("đường").iter().find(|d| d["dich"] == "codex").expect("codex")["trang_thai"].clone()
+}
+
+async fn noi_them(app: &Router) -> Value {
+    api(app, Method::GET, "/api/tai-khoan/da-luu", Some(KHOA_QT_GIA), Value::Null).await.1["tai_khoan"][0]["noi_them"].clone()
+}
+
+async fn cho_xong(app: &Router, id: &str) -> Value {
+    for _ in 0..100 {
+        let (st, v) = api(app, Method::POST, &format!("/api/tai-khoan/da-luu/{id}/lien-ket-codex/hoan-tat"), Some(KHOA_QT_GIA), json!({})).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        if v["dang_cho"] != true {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("chờ mãi không xong");
+}
+
+fn duyet(g: &GiaMa, email: &str) -> String {
+    let at = token(email, XA, 9);
+    *g.doi.lock().expect("lock") = json!({"access_token": at, "refresh_token": "rt-moi", "id_token": "x"});
+    *g.duyet.lock().expect("lock") = Some((200, json!({"authorization_code":"ma-uy-quyen","code_challenge":"c","code_verifier":"kiem"})));
+    at
+}
+
+#[tokio::test]
+async fn lien_ket_bang_ma_roi_chat_ngay_khong_khoi_dong_lai() {
+    let (tmp, g, app, id) = dung_lien_ket("cx_lk").await;
+    let duong = format!("/api/tai-khoan/da-luu/{id}/lien-ket-codex");
+    // Quyền: không khoá, khoá khách, id lạ.
+    ghi_khoa_khach(tmp.path(), json!({"khoa":[{"id":"k1","nhan":"Khách","bat":true,"pham_vi":["chat"],
+        "bam":may_chu::kho_web::bam_sha256(KHOA_KHACH_1.as_bytes()),"so_luot":0}]}));
+    for d in [duong.clone(), format!("{duong}/hoan-tat")] {
+        assert_eq!(api(&app, Method::POST, &d, None, json!({})).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(api(&app, Method::POST, &d, Some(KHOA_KHACH_1), json!({})).await.0, StatusCode::FORBIDDEN);
+        let la = d.replace(&id, "tk-0000000000000000");
+        assert_eq!(api(&app, Method::POST, &la, Some(KHOA_QT_GIA), json!({})).await.0, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(g.xin.load(Ordering::SeqCst), 0);
+
+    assert_eq!(duong_codex(&app).await, "chua_lien_ket");
+    assert_eq!(noi_them(&app).await, Value::Null);
+    let (st, v) = api(&app, Method::POST, &duong, Some(KHOA_QT_GIA), json!({})).await;
+    assert_eq!((st, &v["ma_thiet_bi"]), (StatusCode::OK, &json!("ABCD-0")), "{v}");
+    assert!(v["auth_url"].as_str().expect("url").ends_with("/codex/device"));
+    // Bấm lại khi mã còn hạn: đưa đúng mã cũ, không xin mã mới.
+    assert_eq!(api(&app, Method::POST, &duong, Some(KHOA_QT_GIA), json!({})).await.1["ma_thiet_bi"], "ABCD-0");
+    assert_eq!(g.xin.load(Ordering::SeqCst), 1);
+    let (_, v) = api(&app, Method::POST, &format!("{duong}/hoan-tat"), Some(KHOA_QT_GIA), json!({})).await;
+    assert_eq!((&v["thanh_cong"], &v["dang_cho"]), (&json!(false), &json!(true)));
+
+    // Lỗi tạm của OpenAI không làm hỏng lượt đang chờ.
+    *g.duyet.lock().expect("lock") = Some((503, json!({})));
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let at = duyet(&g, &email_cua_bai("cx_lk"));
+    let v = cho_xong(&app, &id).await;
+    assert_eq!(v["thanh_cong"], true, "{v}");
+    let f = g.form.lock().expect("lock")[0].clone();
+    assert_eq!((f["grant_type"].as_str(), f["code"].as_str(), f["code_verifier"].as_str()), ("authorization_code", "ma-uy-quyen", "kiem"));
+    assert!(f["redirect_uri"].ends_with("/deviceauth/callback"));
+
+    assert_eq!(kho_that(tmp.path())["tai_khoan"][0]["refresh_token"], "rt-moi");
+    assert_eq!(duong_codex(&app).await, "san_sang");
+    let n = noi_them(&app).await;
+    assert_eq!((&n["module_id"], &n["duoc"]), (&json!("openaicodex"), &json!(true)), "{n}");
+    assert_eq!((&n["vai_tro"], &n["nghi"]), (&json!("dang_dung"), &json!([])), "{n}");
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!((st, chu(&b).as_str()), (StatusCode::OK, "đã liên kết"));
+    assert!(!v.to_string().contains(&at));
+    assert!(!fs::read(tep_tk(tmp.path())).expect("đọc").windows(6).any(|w| w == b"rt-moi"), "kho phải mã hoá");
+
+    // Xoá tài khoản đã lưu thì phiên Codex cũng bị bỏ, cả trên đĩa.
+    assert_eq!(api(&app, Method::DELETE, &format!("/api/tai-khoan/da-luu/{id}"), Some(KHOA_QT_GIA), Value::Null).await.0, StatusCode::OK);
+    assert_eq!(kho_that(tmp.path())["tai_khoan"], json!([]));
+    assert_eq!(goi(&app, hoi()).await.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn duyet_nham_tai_khoan_khac_thi_khong_nhan_phien() {
+    let (tmp, g, app, id) = dung_lien_ket("cx_lk_nham").await;
+    duyet(&g, "nguoi-khac@example.com");
+    api(&app, Method::POST, &format!("/api/tai-khoan/da-luu/{id}/lien-ket-codex"), Some(KHOA_QT_GIA), json!({})).await;
+    let v = cho_xong(&app, &id).await;
+    assert_eq!((&v["thanh_cong"], &v["ma_loi"]), (&json!(false), &json!("email_khong_khop")));
+    assert_eq!(kho_that(tmp.path())["tai_khoan"], json!([]));
+    assert_eq!(duong_codex(&app).await, "chua_lien_ket");
+}
+
+#[tokio::test]
+async fn phien_chet_thi_bao_can_dang_nhap_lai_va_lien_ket_lai_thay_dung_tai_khoan() {
+    let (tmp, g, app, id) = dung_lien_ket("cx_lk_lai").await;
+    let duong = format!("/api/tai-khoan/da-luu/{id}");
+    duyet(&g, &email_cua_bai("cx_lk_lai"));
+    // Phiên đầu có token đã hết hạn, và OpenAI từ chối làm mới.
+    g.doi.lock().expect("lock")["access_token"] = json!(token(&email_cua_bai("cx_lk_lai"), 1000, 1));
+    api(&app, Method::POST, &format!("{duong}/lien-ket-codex"), Some(KHOA_QT_GIA), json!({})).await;
+    assert_eq!(cho_xong(&app, &id).await["thanh_cong"], true);
+    let ma_cu = kho_that(tmp.path())["tai_khoan"][0]["ma_tai_khoan"].clone();
+    assert_eq!(goi(&app, hoi()).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(duong_codex(&app).await, "can_dang_nhap_lai");
+
+    duyet(&g, &email_cua_bai("cx_lk_lai"));
+    let (st, v) = api(&app, Method::POST, &format!("{duong}/thu-lai-codex"), Some(KHOA_QT_GIA), json!({})).await;
+    assert_eq!((st, &v["ma_thiet_bi"]), (StatusCode::OK, &json!("ABCD-1")), "{v}");
+    assert_eq!(cho_xong(&app, &id).await["thanh_cong"], true);
+    let kho = kho_that(tmp.path());
+    assert_eq!((kho["tai_khoan"].as_array().map(Vec::len), &kho["tai_khoan"][0]["ma_tai_khoan"]), (Some(1), &ma_cu));
+    assert_eq!(duong_codex(&app).await, "san_sang");
+    assert_eq!(goi(&app, hoi()).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn chua_cai_module_van_lien_ket_duoc_nhung_khong_hien_ra_ngoai() {
+    let tmp = ThuMucTam::tao("cx_lk_chua_cai");
+    for id in ["openaicodex", "chatgpt-web"] {
+        let nguon = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../modules/{id}/manifest.json"));
+        fs::create_dir_all(tmp.path().join(format!("modules/{id}"))).expect("thư mục");
+        fs::copy(nguon, tmp.path().join(format!("modules/{id}/manifest.json"))).expect("manifest");
+    }
+    let app = app_that(tmp.path());
+    let (st, v) = api(&app, Method::POST, "/api/tai-khoan/da-luu", Some(KHOA_QT_GIA),
+        json!({"email": email_cua_bai("cx_lk_lai"), "mat_khau": "mat-khau-gia", "module_id": "chatgpt-web"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["tai_khoan"]["id"].as_str().expect("id").to_string();
+    assert_eq!(duong_codex(&app).await, "chua_lien_ket");
+    let (st, v) = api(&app, Method::POST, &format!("/api/tai-khoan/da-luu/{id}/lien-ket-codex/hoan-tat"), Some(KHOA_QT_GIA), json!({})).await;
+    assert_eq!((st, &v["ma_loi"]), (StatusCode::OK, &json!("chua_bat_dau")), "{v}");
+    let (_, v) = api(&app, Method::GET, "/v1/models", Some(KHOA_QT_GIA), Value::Null).await;
+    assert!(!v.to_string().contains("openaicodex"), "{v}");
+    assert_ne!(goi(&app, hoi()).await.0, StatusCode::SERVICE_UNAVAILABLE, "chưa có tài khoản thì coi như không có module");
+}
+
+// ── Đăng nhập bằng mật khẩu rồi nối luôn ────────────────────────────────────
+
+/// Dịch vụ đăng nhập giả: ghi địa chỉ cấp quyền nhận được, trả địa chỉ quay về dựng từ `ve`.
+type DichVu = Arc<Mutex<(Vec<String>, fn(&str) -> Value, String)>>;
+
+async fn dich_vu_dang_nhap(ve: fn(&str) -> Value, email: String) -> (String, DichVu) {
+    let g: DichVu = Arc::new(Mutex::new((Vec::new(), ve, email)));
+    async fn onboard(State(g): State<DichVu>, Json(b): Json<Value>) -> Json<Value> {
+        g.lock().expect("lock").0.push(b["lien_ket_url"].as_str().unwrap_or("").to_string());
+        Json(json!({"state": "success"}))
+    }
+    async fn token_web(State(g): State<DichVu>) -> Json<Value> {
+        let g = g.lock().expect("lock");
+        let mut v = (g.1)(g.0.last().expect("đã gọi onboard"));
+        v["access_token"] = json!(token(&g.2, XA, 1));
+        Json(v)
+    }
+    let app = Router::new()
+        .route("/v1/openai-native/onboard", post(onboard))
+        .route("/v1/openai-native/{ho_so}/token", get(token_web))
+        .with_state(g.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", l.local_addr().expect("addr"));
+    tokio::spawn(async move { axum::serve(l, app).await });
+    (url, g)
+}
+
+fn thong_so(url: &str) -> HashMap<String, String> {
+    reqwest::Url::parse(url).expect("url").query_pairs().into_owned().collect()
+}
+
+fn quay_ve(url: &str) -> Value {
+    if url.is_empty() {
+        return json!({});
+    }
+    json!({"lien_ket_callback": format!("http://localhost:1455/auth/callback?code=ma-web&state={}", thong_so(url)["state"])})
+}
+
+async fn dung_dang_nhap(nhan: &str, ve: fn(&str) -> Value) -> (ThuMucTam, GiaMa, DichVu, Router, String) {
+    let (tmp, g, _, id) = dung_lien_ket(nhan).await;
+    fs::create_dir_all(tmp.path().join("modules/may-dang-nhap")).expect("thư mục");
+    let mf = json!({"id": "may-dang-nhap", "ten": "Máy đăng nhập", "tien_to": "mdn", "cung_cap": ["dang_nhap_trinh_duyet"]});
+    fs::write(tmp.path().join("modules/may-dang-nhap/manifest.json"), mf.to_string()).expect("manifest");
+    let (url, dv) = dich_vu_dang_nhap(ve, email_cua_bai(nhan)).await;
+    let ch = cau_hinh_tu_map(tmp.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"), ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX),
+        ("WEB2API_MAY_DANG_NHAP_URL", &url), ("WEB2API_MAY_DANG_NHAP_KEY", "khoa-dich-vu-gia")]);
+    let app = tao_router(AppState::moi(ch).expect("AppState"));
+    (tmp, g, dv, app, id)
+}
+
+/// Sổ lượt đang chạy dùng chung cả tiến trình theo mã tài khoản, mà các bài dưới dùng cùng một email.
+static LAN_LUOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn bam_dang_nhap(app: &Router, id: &str, noi_kem: bool) -> Value {
+    let duong = format!("/api/tai-khoan/da-luu/{id}/dang-nhap");
+    api(app, Method::POST, &duong, Some(KHOA_QT_GIA), json!({"module_id": "may-dang-nhap", "noi_kem": noi_kem})).await.1
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dang_nhap_mat_khau_xong_la_chat_duoc_khong_nhap_ma() {
+    let _giu = LAN_LUOT.lock().await;
+    let (tmp, g, dv, app, id) = dung_dang_nhap("cx_dn", quay_ve).await;
+    duyet(&g, &email_cua_bai("cx_dn"));
+    let v = bam_dang_nhap(&app, &id, true).await;
+    assert_eq!(v["thanh_cong"], true, "{v}");
+    let url = dv.lock().expect("lock").0[0].clone();
+    let q = thong_so(&url);
+    assert!(url.starts_with("https://auth.openai.com/oauth/authorize?"), "{url}");
+    assert_eq!((q["redirect_uri"].as_str(), q["code_challenge_method"].as_str()), ("http://localhost:1455/auth/callback", "S256"));
+    let f = g.form.lock().expect("lock")[0].clone();
+    let thach = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, sha2::Digest::finalize(sha2::Digest::chain_update(<sha2::Sha256 as sha2::Digest>::new(), &f["code_verifier"])));
+    assert_eq!((f["code"].as_str(), &f["redirect_uri"], &thach), ("ma-web", &q["redirect_uri"], &q["code_challenge"]));
+    assert_eq!((g.xin.load(Ordering::SeqCst), duong_codex(&app).await), (0, json!("san_sang")));
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!((st, chu(&b).as_str()), (StatusCode::OK, "đã liên kết"));
+    // Mã dùng một lần không nằm lại trong kho phiên web.
+    let kho = may_chu::kho::doc_tep_bi_mat_rel_json(&cau_hinh_that(tmp.path()), "bi_mat/chatgpt-web.json", &may_chu::crypto::BoGiaiMaW2a1).expect("đọc").expect("có");
+    assert!(!kho.to_string().contains("ma-web"));
+    // Phiên còn sống thì lần đăng nhập sau không xin cấp quyền lại.
+    assert_eq!(bam_dang_nhap(&app, &id, true).await["thanh_cong"], true);
+    assert_eq!(dv.lock().expect("lock").0[1], "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn khong_tich_noi_kem_thi_dang_nhap_xong_la_xong() {
+    let _giu = LAN_LUOT.lock().await;
+    let (_tmp, g, dv, app, id) = dung_dang_nhap("cx_dn_free", quay_ve).await;
+    let v = bam_dang_nhap(&app, &id, false).await;
+    assert_eq!((&v["thanh_cong"], &v["huong_dan"]), (&json!(true), &json!("")), "{v}");
+    assert_eq!(dv.lock().expect("lock").0, [""], "không được nhờ dịch vụ mở trang cấp quyền Codex");
+    assert_eq!((duong_codex(&app).await, g.form.lock().expect("lock").len()), (json!("chua_lien_ket"), 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn noi_kem_hong_thi_van_la_dang_nhap_xong_va_noi_ro_ly_do() {
+    let _giu = LAN_LUOT.lock().await;
+    let khac: fn(&str) -> Value = |_| json!({"lien_ket_callback": "http://localhost:1455/auth/callback?code=ma&state=la"});
+    let kem: fn(&str) -> Value = |_| json!({"lien_ket_loi": "trang dừng ở /trang-la"});
+    let sdt: fn(&str) -> Value = |_| json!({"lien_ket_loi": "can_so_dien_thoai"});
+    for (nhan, email, ve, chu) in [("cx_dn_state", "", khac, "hết hạn"), ("cx_dn_loi", "", kem, "/trang-la"),
+        ("cx_dn_sdt", "", sdt, "số điện thoại"),
+        ("cx_dn_nham", "nguoi-khac@example.com", quay_ve as fn(&str) -> Value, "tài khoản ChatGPT khác")] {
+        let (_tmp, g, _, app, id) = dung_dang_nhap(nhan, ve).await;
+        let chu_that = email_cua_bai(nhan);
+        duyet(&g, if email.is_empty() { &chu_that } else { email });
+        let v = bam_dang_nhap(&app, &id, true).await;
+        assert_eq!((&v["thanh_cong"], &v["can_nguoi"]), (&json!(true), &json!(false)), "{v}");
+        assert!(v["huong_dan"].as_str().is_some_and(|h| h.contains(chu)), "{v}");
+        assert_eq!(duong_codex(&app).await, "chua_lien_ket");
+    }
+}

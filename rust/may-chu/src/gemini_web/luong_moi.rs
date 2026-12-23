@@ -24,12 +24,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use reqwest::header::{AUTHORIZATION, ACCEPT, COOKIE, HeaderMap, LOCATION, REFERER, SET_COOKIE};
+use reqwest::header::{AUTHORIZATION, ACCEPT, COOKIE, HeaderMap, REFERER, SET_COOKIE, USER_AGENT};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
 use super::client::{LoaiLoiGemini, LoiGeminiWeb};
-use super::converter::{tao_rid_khoi_dau, tao_uuid_v4_hoa, tao_zx};
+use super::converter::{ModelKhaDung, tao_rid_khoi_dau, tao_uuid_v4_hoa, tao_zx};
+use super::tep::TepDaTai;
 use crate::ssrf::kiem_va_phan_giai_url;
 use crate::thoi_gian::unix_now_secs;
 
@@ -43,7 +44,7 @@ pub const KIEU_DO_DAI: u8 = 2;
 pub const KIEU_CO_DINH_32: u8 = 5;
 
 /// Các capability id chuẩn do client web khai báo trong header model.
-pub const KHA_NANG_CLIENT_MAC_DINH: &[u64] = &[4, 33, 22, 5, 6, 8, 16, 19, 20, 38, 41, 52];
+pub const KHA_NANG_CLIENT_MAC_DINH: &[u64] = &[4, 33, 22, 5, 6, 8, 16, 19, 20, 38, 41, 43, 52];
 
 /// Trần bộ đệm tối đa cho bộ tách khung WebChannel (16 MiB).
 pub const TOI_DA_BO_DEM_WEBCHANNEL: usize = 16 * 1024 * 1024;
@@ -52,7 +53,15 @@ pub const TOI_DA_BO_DEM_WEBCHANNEL: usize = 16 * 1024 * 1024;
 const GIOI_HAN_DO_SAU: usize = 64;
 
 /// Danh sách mã lỗi số biểu thị hết hạn mức trên khung WebChannel.
-const MA_HAN_MUC_SO: &[i64] = &[1037, 1058, 1061, 1062];
+const MA_HAN_MUC_SO: &[i64] = &[
+    1023, 1030, 1031, 1032, 1036, 1037, 1053, 1055, 1056, 1058, 1061, 1062, 1068, 1069, 1071,
+    1075, 1087, 1093, 1094, 1161, 1173, 1214,
+];
+
+/// Kiểm tra mã lỗi số có thuộc nhóm giới hạn hạn mức hay không.
+pub fn la_ma_han_muc(ma: i64) -> bool {
+    MA_HAN_MUC_SO.contains(&ma)
+}
 
 /// Trần đọc phản hồi HTTP nội bộ cho `/app`, `bind` và BotGuard (1 MiB cho JSON BotGuard).
 const TOI_DA_PHAN_HOI_BOTGUARD: usize = 1024 * 1024;
@@ -428,7 +437,12 @@ pub struct ThongTinPhienMoi {
     pub api_key: String,
     pub w3yyqf: String,
     pub process_session_base_url: Option<String>,
+    /// Nơi nhận tệp tải lên do trang khai.
+    pub tai_len_url: Option<String>,
+    pub kenh_tai_len: String,
+    pub client_pctx: String,
     pub model_slugs: Vec<String>,
+    pub rotation_settings: Option<super::client::CauHinhXoayCookie>,
 }
 
 impl fmt::Debug for ThongTinPhienMoi {
@@ -443,6 +457,7 @@ impl fmt::Debug for ThongTinPhienMoi {
             .field("w3yyqf", &"***")
             .field("process_session_base_url", &self.process_session_base_url)
             .field("model_slugs", &self.model_slugs)
+            .field("rotation_settings", &self.rotation_settings)
             .finish()
     }
 }
@@ -670,6 +685,15 @@ fn tim_model_slugs(html: &str) -> Vec<String> {
 ///
 /// Thiếu `SNlM0e` -> trả `None` để tầng gọi báo lỗi cấu trúc.
 pub fn trich_thong_tin_phien(html: &str) -> Option<ThongTinPhienMoi> {
+    trich_thong_tin_phien_voi_origin(html, NGUON_MAC_DINH, false)
+}
+
+/// Bóc thông tin phiên `WIZ_global_data` từ HTML `/app` với tuỳ chọn loopback cho URL xoay cookie.
+pub fn trich_thong_tin_phien_voi_origin(
+    html: &str,
+    origin: &str,
+    cho_phep_loopback: bool,
+) -> Option<ThongTinPhienMoi> {
     let snlm0e = tim_gia_tri_chuoi_json(html, "SNlM0e")?;
     let build_label = tim_gia_tri_chuoi_json(html, "cfb2h").unwrap_or_default();
     let session_id = tim_gia_tri_chuoi_json(html, "FdrFJe").unwrap_or_default();
@@ -682,6 +706,8 @@ pub fn trich_thong_tin_phien(html: &str) -> Option<ThongTinPhienMoi> {
     let process_session_base_url =
         tim_url_co_the_escape(html, "GK6dn").or_else(|| tim_url_co_the_escape(html, "HUGLxb"));
     let model_slugs = tim_model_slugs(html);
+    let rotation_settings =
+        super::client::phan_tich_cau_hinh_xoay_tu_html_voi_tuy_chon(html, origin, cho_phep_loopback);
 
     Some(ThongTinPhienMoi {
         snlm0e,
@@ -692,7 +718,11 @@ pub fn trich_thong_tin_phien(html: &str) -> Option<ThongTinPhienMoi> {
         api_key,
         w3yyqf,
         process_session_base_url,
+        tai_len_url: tim_url_co_the_escape(html, "h1eoVe"),
+        kenh_tai_len: tim_gia_tri_chuoi_json(html, "qKIAYe").filter(|s| chuoi_an_toan_header(s)).unwrap_or_default(),
+        client_pctx: tim_gia_tri_chuoi_json(html, "Ylro7b").filter(|s| chuoi_an_toan_header(s)).unwrap_or_default(),
         model_slugs,
+        rotation_settings,
     })
 }
 
@@ -797,80 +827,218 @@ fn goi_timestamp(epoch_ms: u64) -> BanTinProto {
     msg
 }
 
-/// Trả `(model_id, model_number, mode_category)` cho mã model ổn định.
-pub fn thong_so_model_moi(ten_model: &str) -> (&'static str, u64, u64) {
-    match ten_model {
-        "gemini-3-flash" => ("fbb127bbb056c959", 1_u64, 1_u64),
-        "gemini-3-pro" => ("9d8ca3786ebdfbea", 3_u64, 3_u64),
-        _ => ("fbb127bbb056c959", 6_u64, 6_u64),
+/// Mức suy luận do người dùng chọn (tương ứng trường protobuf `81`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MucSuyLuan {
+    Thap = 1,
+    TrungBinh = 4,
+    Cao = 2,
+}
+
+impl MucSuyLuan {
+    /// Trả giá trị số nguyên protobuf cho trường `81` (và header `15`/`16`).
+    pub fn gia_tri_proto(self) -> u64 {
+        match self {
+            Self::Thap => 1_u64,
+            Self::TrungBinh => 4_u64,
+            Self::Cao => 2_u64,
+        }
+    }
+
+    /// Chuẩn hoá chuỗi mức suy luận (`"low"`, `"medium"`, `"high"`, có thể kèm
+    /// tiền tố `"thinking_level_"`). Trả `None` cho chuỗi rỗng, `"auto"`, hoặc giá trị khác.
+    pub fn tu_chuoi(s: &str) -> Option<Self> {
+        let chuan = s.trim().to_ascii_lowercase();
+        let ten = chuan.strip_prefix("thinking_level_").unwrap_or(&chuan);
+        match ten {
+            "low" => Some(Self::Thap),
+            "medium" => Some(Self::TrungBinh),
+            "high" => Some(Self::Cao),
+            _ => None,
+        }
     }
 }
 
-/// Dựng 4 header `*-bin` chuẩn Protobuf dùng trong `$httpHeaders`.
-pub fn tao_header_model_moi(
-    ten_model: &str,
-    ngon_ngu: &str,
-    build_label: &str,
-    session_uuid: &str,
-    request_uuid: &str,
-    mui_gio: &str,
-) -> BTreeMap<String, String> {
-    let (model_id, model_number, _) = thong_so_model_moi(ten_model);
+/// Ngữ cảnh đầy đủ dùng để dựng cả header model JSPB lẫn Protobuf nhị phân.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NguCanhHeaderModel {
+    pub model_id: String,
+    pub model_number: u64,
+    pub capacity: u64,
+    pub capacity_field: u32,
+    pub thinking: bool,
+    pub thinking_level: u64,
+    pub temporary: bool,
+    pub language: String,
+    pub build_label: String,
+    pub session_uuid: String,
+    pub request_uuid: String,
+    pub timezone: String,
+    pub capability_ids: Vec<u64>,
+    pub slug: Option<String>,
+    pub slug_index: usize,
+}
+
+impl NguCanhHeaderModel {
+    /// Tạo ngữ cảnh từ model do tài khoản công bố và thông tin phiên.
+    pub fn tu_model(
+        model: &ModelKhaDung,
+        language: &str,
+        build_label: &str,
+        session_uuid: &str,
+        request_uuid: &str,
+        timezone: &str,
+    ) -> Self {
+        Self {
+            model_id: model.model_id.clone(),
+            model_number: model.model_number,
+            capacity: model.capacity,
+            capacity_field: model.capacity_field,
+            thinking: model.thinking,
+            thinking_level: 1_u64,
+            temporary: false,
+            language: language.to_string(),
+            build_label: build_label.to_string(),
+            session_uuid: session_uuid.to_string(),
+            request_uuid: request_uuid.to_string(),
+            timezone: timezone.to_string(),
+            capability_ids: KHA_NANG_CLIENT_MAC_DINH.to_vec(),
+            slug: None,
+            slug_index: 24_usize,
+        }
+    }
+}
+
+/// Dựng mảng JSON thưa 29 phần tử cho `x-goog-ext-525001261-jspb`.
+pub fn tao_header_model_jspb(ctx: &NguCanhHeaderModel, include_model: bool) -> String {
+    let mut header: Vec<Value> = vec![Value::Null; 29_usize];
+    header[0_usize] = Value::from(1_u64);
+    header[6_usize] = Value::String(ctx.language.clone());
+    if ctx.temporary {
+        header[7_usize] = Value::from(1_u64);
+    }
+    header[8_usize] =
+        Value::Array(ctx.capability_ids.iter().copied().map(Value::from).collect());
+    if include_model {
+        header[14_usize] = Value::from(ctx.model_number);
+        if ctx.thinking || ctx.thinking_level != 1_u64 {
+            header[15_usize] = Value::from(ctx.thinking_level);
+        }
+    }
+    if !ctx.session_uuid.is_empty() {
+        header[16_usize] = Value::String(ctx.session_uuid.clone());
+    }
+    if !ctx.build_label.is_empty() {
+        header[17_usize] = Value::Array(vec![Value::String(ctx.build_label.clone())]);
+    }
+    if include_model
+        && let Some(ref slug) = ctx.slug
+        && !slug.is_empty()
+        && ctx.slug_index < header.len()
+    {
+        header[ctx.slug_index] = Value::String(slug.clone());
+    }
+    header[27_usize] = Value::String(ctx.timezone.clone());
+    header[28_usize] = if include_model {
+        serde_json::json!([1_u64, null, null, null, 1_u64])
+    } else {
+        serde_json::json!([1_u64])
+    };
+    serde_json::to_string(&header).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Dựng header nhị phân base64 Protobuf cho `x-goog-ext-525001261-bin`.
+pub fn tao_header_model_bin(ctx: &NguCanhHeaderModel) -> String {
     let mut kha_nang_bytes = Vec::new();
-    for &k in KHA_NANG_CLIENT_MAC_DINH {
+    for &k in &ctx.capability_ids {
         kha_nang_bytes.extend_from_slice(&ma_hoa_varint(k));
     }
 
     let mut sub_18_5 = BanTinProto::new();
-    them_varint(&mut sub_18_5, 1, 3_u64);
+    them_varint(&mut sub_18_5, 1_u32, 3_u64);
     let mut sub_18 = BanTinProto::new();
-    them_chuoi(&mut sub_18, 1, build_label);
-    them_msg(&mut sub_18, 5, sub_18_5);
+    them_chuoi(&mut sub_18, 1_u32, &ctx.build_label);
+    them_msg(&mut sub_18, 5_u32, sub_18_5);
 
     let mut sub_20 = BanTinProto::new();
-    them_msg(&mut sub_20, 1, goi_duration_100ms());
-    them_msg(&mut sub_20, 2, goi_timestamp(now_millis()));
-    them_chuoi(&mut sub_20, 3, mui_gio);
+    them_msg(&mut sub_20, 1_u32, goi_duration_100ms());
+    them_msg(&mut sub_20, 2_u32, goi_timestamp(now_millis()));
+    them_chuoi(&mut sub_20, 3_u32, &ctx.timezone);
 
     let mut sub_29 = BanTinProto::new();
-    them_varint(&mut sub_29, 1, 1_u64);
-    them_varint(&mut sub_29, 5, 1_u64);
+    them_varint(&mut sub_29, 1_u32, 1_u64);
+    them_varint(&mut sub_29, 5_u32, 1_u64);
 
     let mut msg_chinh = BanTinProto::new();
-    them_varint(&mut msg_chinh, 1, 1_u64);
-    them_chuoi(&mut msg_chinh, 5, model_id);
-    them_chuoi(&mut msg_chinh, 7, ngon_ngu);
-    them_varint(&mut msg_chinh, 8, 0_u64);
-    them_bytes(&mut msg_chinh, 9, kha_nang_bytes);
-    them_varint(&mut msg_chinh, 12, 1_u64);
-    them_varint(&mut msg_chinh, 15, model_number);
-    them_chuoi(&mut msg_chinh, 17, session_uuid);
-    them_msg(&mut msg_chinh, 18, sub_18);
-    them_msg(&mut msg_chinh, 20, sub_20);
-    them_chuoi(&mut msg_chinh, 28, mui_gio);
-    them_msg(&mut msg_chinh, 29, sub_29);
+    them_varint(&mut msg_chinh, 1_u32, 1_u64);
+    them_chuoi(&mut msg_chinh, 5_u32, &ctx.model_id);
+    them_chuoi(&mut msg_chinh, 7_u32, &ctx.language);
+    them_varint(
+        &mut msg_chinh,
+        8_u32,
+        if ctx.temporary { 1_u64 } else { 0_u64 },
+    );
+    them_bytes(&mut msg_chinh, 9_u32, kha_nang_bytes);
+    let truong_dl = if ctx.capacity_field == 13_u32 {
+        13_u32
+    } else {
+        12_u32
+    };
+    them_varint(&mut msg_chinh, truong_dl, ctx.capacity);
+    them_varint(&mut msg_chinh, 15_u32, ctx.model_number);
+    if ctx.thinking || ctx.thinking_level != 1_u64 {
+        them_varint(&mut msg_chinh, 16_u32, ctx.thinking_level);
+    }
+    them_chuoi(&mut msg_chinh, 17_u32, &ctx.session_uuid);
+    them_msg(&mut msg_chinh, 18_u32, sub_18);
+    them_msg(&mut msg_chinh, 20_u32, sub_20);
+    them_chuoi(&mut msg_chinh, 28_u32, &ctx.timezone);
+    them_msg(&mut msg_chinh, 29_u32, sub_29);
 
+    STANDARD.encode(ma_hoa_proto(&msg_chinh))
+}
+
+/// Dựng đủ 7 header chọn model (JSPB và Protobuf nhị phân).
+pub fn tao_bo_header_model(
+    ctx: &NguCanhHeaderModel,
+    include_model: bool,
+) -> BTreeMap<String, String> {
     let mut msg_73010989 = BanTinProto::new();
-    them_varint(&mut msg_73010989, 1, 0_u64);
+    them_varint(&mut msg_73010989, 1_u32, 0_u64);
 
     let mut msg_73010990 = BanTinProto::new();
-    them_varint(&mut msg_73010990, 1, 0_u64);
-    them_varint(&mut msg_73010990, 2, 0_u64);
-    them_varint(&mut msg_73010990, 3, 0_u64);
+    them_varint(&mut msg_73010990, 1_u32, 0_u64);
+    them_varint(&mut msg_73010990, 2_u32, 0_u64);
+    them_varint(&mut msg_73010990, 3_u32, 0_u64);
 
-    let req_id = if request_uuid.is_empty() {
-        session_uuid
+    let req_id = if ctx.request_uuid.is_empty() {
+        ctx.session_uuid.as_str()
     } else {
-        request_uuid
+        ctx.request_uuid.as_str()
     };
     let mut msg_525005358 = BanTinProto::new();
-    them_chuoi(&mut msg_525005358, 1, req_id);
-    them_varint(&mut msg_525005358, 2, 1_u64);
+    them_chuoi(&mut msg_525005358, 1_u32, req_id);
+    them_varint(&mut msg_525005358, 2_u32, 1_u64);
+
+    let hdr_525005358_jspb = serde_json::to_string(&serde_json::json!([req_id, 1_u64]))
+        .unwrap_or_else(|_| "[]".to_string());
 
     let mut ket_qua = BTreeMap::new();
     ket_qua.insert(
+        "x-goog-ext-525001261-jspb".to_string(),
+        tao_header_model_jspb(ctx, include_model),
+    );
+    ket_qua.insert(
         "x-goog-ext-525001261-bin".to_string(),
-        STANDARD.encode(ma_hoa_proto(&msg_chinh)),
+        tao_header_model_bin(ctx),
+    );
+    ket_qua.insert(
+        "x-goog-ext-73010989-jspb".to_string(),
+        if include_model {
+            "[0]".to_string()
+        } else {
+            "[]".to_string()
+        },
     );
     ket_qua.insert(
         "x-goog-ext-73010989-bin".to_string(),
@@ -880,11 +1048,35 @@ pub fn tao_header_model_moi(
         "x-goog-ext-73010990-bin".to_string(),
         STANDARD.encode(ma_hoa_proto(&msg_73010990)),
     );
+    ket_qua.insert("x-goog-ext-525005358-jspb".to_string(), hdr_525005358_jspb);
     ket_qua.insert(
         "x-goog-ext-525005358-bin".to_string(),
         STANDARD.encode(ma_hoa_proto(&msg_525005358)),
     );
     ket_qua
+}
+
+/// Dựng 4 header `*-bin` chuẩn Protobuf dùng trong `$httpHeaders`.
+pub fn tao_header_model_moi(
+    model: &ModelKhaDung,
+    ngon_ngu: &str,
+    build_label: &str,
+    session_uuid: &str,
+    request_uuid: &str,
+    mui_gio: &str,
+) -> BTreeMap<String, String> {
+    let ctx = NguCanhHeaderModel::tu_model(
+        model,
+        ngon_ngu,
+        build_label,
+        session_uuid,
+        request_uuid,
+        mui_gio,
+    );
+    tao_bo_header_model(&ctx, true)
+        .into_iter()
+        .filter(|(k, _)| k.ends_with("-bin"))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -984,6 +1176,8 @@ pub struct SuKienPhienMoi {
     pub model_name: String,
     pub done: bool,
     pub conversation_token: String,
+    /// Địa chỉ các ảnh Gemini vừa vẽ.
+    pub anh: Vec<String>,
 }
 
 /// Kiểm tra khung có yêu cầu đóng kênh `[2, ["close"]]` hay không.
@@ -1123,7 +1317,7 @@ fn xu_ly_doi_tuong_loi(loi: &serde_json::Map<String, Value>) -> LoiGeminiWeb {
     match ma {
         Some(401) => LoiGeminiWeb::xac_thuc("phiên processSession bị từ chối (401)"),
         Some(429) => LoiGeminiWeb::han_muc("gemini.google.com giới hạn lượt gọi processSession"),
-        Some(n) if MA_HAN_MUC_SO.contains(&n) => {
+        Some(n) if la_ma_han_muc(n) => {
             LoiGeminiWeb::han_muc("gemini.google.com giới hạn lượt gọi processSession")
         }
         Some(n) => LoiGeminiWeb::may_chu(format!("processSession báo lỗi có cấu trúc (mã {n})")),
@@ -1206,12 +1400,133 @@ fn giai_ma_payload_chuoi(gia_tri: &str, su_kien: &mut SuKienPhienMoi) {
         if let Some(rcid) = lay_chuoi_proto(uv, &[1]).filter(|s| !s.is_empty()) {
             su_kien.rcid = rcid;
         }
+        if let Some(GiaTriProto::Message(ve)) = lay_duong_dan_proto(uv, &[13, 8]) {
+            let muc = ve.get(&1).into_iter().flatten().filter_map(|g| match g {
+                GiaTriProto::Bytes(b) => giai_ma_proto(b).ok(),
+                GiaTriProto::Message(m) => Some(m.clone()),
+                _ => None,
+            });
+            su_kien.anh = muc.filter_map(|m| lay_chuoi_proto(&m, &[1, 4, 4])).filter(|u| u.starts_with("http")).collect();
+        }
         if matches!(
             lay_duong_dan_proto(uv, &[9, 1]),
             Some(GiaTriProto::Varint(2))
         ) {
             su_kien.done = true;
         }
+    }
+}
+
+/// Bỏ dấu trích nguồn nội bộ (`[cite: 1, 2]`, `[cite_start]`) mà trang web tự đổi thành nút xem nguồn. Chưa xong thì giữ lại phần
+/// đuôi có thể là một dấu đang tới dở.
+fn bo_dau_trich_nguon(chu: &str, xong: bool) -> String {
+    const DAU: &str = "[cite";
+    let mut ra = String::new();
+    let mut con = chu;
+    while let Some(i) = con.find('[') {
+        let (truoc, tu) = con.split_at(i);
+        ra.push_str(truoc);
+        let trong = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | ':' | ',' | ' ');
+        let het = tu[1..].find(|c: char| !trong(c)).map(|j| j + 1);
+        match het {
+            Some(j) if tu.starts_with(DAU) && tu[j..].starts_with(']') => con = &tu[j + 1..],
+            None if !xong && (tu.starts_with(DAU) || DAU.starts_with(tu)) => return ra,
+            _ => {
+                ra.push('[');
+                con = &tu[1..];
+            }
+        }
+    }
+    ra.push_str(con);
+    ra
+}
+
+/// Bỏ các liên kết giữ chỗ (`http://googleusercontent.com/…_content/0`) mà trang web thay bằng ảnh. Chưa xong thì giữ lại phần
+/// đuôi có thể là đầu của một liên kết như vậy, để đoạn chữ đã phát không phải rút lại.
+fn bo_cho_dat_anh(chu: &str, xong: bool) -> String {
+    const DAU: [&str; 2] = ["http://googleusercontent.com/", "https://googleusercontent.com/"];
+    let chu = bo_dau_trich_nguon(chu, xong);
+    let mut ra = String::new();
+    let mut con = chu.as_str();
+    while let Some(i) = con.find("http") {
+        let (truoc, tu) = con.split_at(i);
+        let het = tu.find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '"')).unwrap_or(tu.len());
+        ra.push_str(truoc);
+        let la_cho_dat = DAU.iter().any(|d| tu.starts_with(d));
+        let do_dang = !xong && het == tu.len() && DAU.iter().any(|d| d.starts_with(&tu[..het]));
+        if do_dang || (la_cho_dat && !xong && het == tu.len()) {
+            return ra;
+        }
+        if !la_cho_dat {
+            ra.push_str(&tu[..het]);
+        }
+        con = &tu[het..];
+    }
+    ra.push_str(con);
+    ra
+}
+
+/// Phần chữ phát được khi câu còn đang viết: bỏ lại liên kết ở cuối. Đường dẫn viết dở thì Gemini tạm bọc nó thành một liên kết khác,
+/// viết xong lại sửa, nên phát sớm là phải rút lại.
+fn bo_lien_ket_dang_viet(chu: &str) -> &str {
+    let mut tu = 0;
+    while let Some(i) = chu[tu..].find(['[', 'h']).map(|i| i + tu) {
+        let con = &chu[i..];
+        let het = if con.starts_with('[') {
+            match con.find([']', '\n']) {
+                Some(j) if con[j..].starts_with("](") => {
+                    let mut sau = 0_i32;
+                    con[j + 1..].char_indices().find(|(_, c)| {
+                        sau += i32::from(*c == '(') - i32::from(*c == ')');
+                        sau == 0 || matches!(c, '\n' | ' ')
+                    }).map(|(k, c)| j + 1 + k + c.len_utf8())
+                }
+                Some(j) => Some(j + 1),
+                None => None,
+            }
+        } else if con.starts_with("http") {
+            con.find(char::is_whitespace)
+        } else {
+            tu = i + 1;
+            continue;
+        };
+        match het {
+            Some(h) if h < con.len() => tu = i + h,
+            _ => return &chu[..i],
+        }
+    }
+    chu
+}
+
+/// Ghép toàn văn Gemini gửi lại từng lượt thành các đoạn nối tiếp nhau.
+#[derive(Default)]
+pub(super) struct GhepChu {
+    da_phat: String,
+    moi_nhat: String,
+}
+
+impl GhepChu {
+    /// Nhận toàn văn mới, trả đoạn cần phát thêm.
+    pub(super) fn nap(&mut self, chu: &str, xong: bool) -> String {
+        self.moi_nhat = chu.to_string();
+        let sach = bo_cho_dat_anh(chu, xong);
+        let sach = if xong { sach.as_str() } else { bo_lien_ket_dang_viet(&sach) };
+        if self.da_phat.starts_with(sach) {
+            return String::new();
+        }
+        let chung: usize = self.da_phat.chars().zip(sach.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+        if chung < self.da_phat.len() {
+            tracing::warn!(da_phat = self.da_phat.len(), chung, "gemini-web: Gemini sửa đoạn chữ đã phát");
+        }
+        let them = sach[chung..].to_string();
+        self.da_phat = sach.to_string();
+        them
+    }
+
+    /// Hết luồng: phát nốt phần còn giữ lại.
+    pub(super) fn het(&mut self) -> String {
+        let cuoi = std::mem::take(&mut self.moi_nhat);
+        if cuoi.is_empty() { String::new() } else { self.nap(&cuoi, true) }
     }
 }
 
@@ -1290,6 +1605,7 @@ pub fn giai_ma_khung_webchannel(khung: &Value) -> Option<SuKienPhienMoi> {
         && su_kien.model_id.is_empty()
         && !su_kien.done
         && su_kien.conversation_token.is_empty()
+        && su_kien.anh.is_empty()
     {
         return None;
     }
@@ -1300,25 +1616,82 @@ pub fn giai_ma_khung_webchannel(khung: &Value) -> Option<SuKienPhienMoi> {
 // 6. Context/Prompt/End payload & Dịch vụ phụ BotGuard HTTP.
 // ---------------------------------------------------------------------------
 
+/// Tuỳ chọn mở rộng cho một lượt `processSession`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TuyChonLuotMoi {
+    pub temporary: bool,
+    pub thinking_level: Option<MucSuyLuan>,
+    pub personal_context_disabled: Option<bool>,
+    pub tep: Vec<TepDaTai>,
+    /// Chọn sẵn công cụ «Tạo hình ảnh».
+    pub ve: bool,
+}
+
+/// Số hiệu công cụ «Tạo hình ảnh» trên trang web.
+const CHE_DO_VE: u64 = 14;
+const CO_VE: u8 = 3;
+
+fn them_tep(ban_tin: &mut BanTinProto, so_truong: u32, tep: &[TepDaTai]) {
+    for t in tep {
+        let mut noi = BanTinProto::new();
+        them_chuoi(&mut noi, 1, &t.url);
+        them_varint(&mut noi, 2, 3);
+        them_chuoi(&mut noi, 4, t.kieu);
+        them_chuoi(&mut noi, 5, &t.uuid);
+        let mut cuoi = BanTinProto::new();
+        them_varint(&mut cuoi, 1, 0);
+        let mut muc = BanTinProto::new();
+        them_msg(&mut muc, 1, noi);
+        them_chuoi(&mut muc, 2, &t.ten);
+        them_msg(&mut muc, 9, cuoi);
+        them_msg(ban_tin, so_truong, muc);
+    }
+}
+
 /// Mã hoá khung ngữ cảnh (`ofs=0`) cho một lượt trò chuyện mới.
 pub fn tao_context_payload(
     prompt_in_meta: bool,
     prompt: &str,
-    ten_model: &str,
+    model: &ModelKhaDung,
     ngon_ngu: &str,
     request_uuid: &str,
     botguard_response: &str,
     botguard_salt: &str,
 ) -> Vec<u8> {
-    let (model_id, _, mode_category) = thong_so_model_moi(ten_model);
+    tao_context_payload_day_du(
+        prompt_in_meta,
+        prompt,
+        model,
+        ngon_ngu,
+        request_uuid,
+        botguard_response,
+        botguard_salt,
+        &TuyChonLuotMoi::default(),
+    )
+}
 
+/// Mã hoá khung ngữ cảnh (`ofs=0`) đầy đủ kèm tuỳ chọn temporary/thinking_level/personal_context.
+#[allow(clippy::too_many_arguments)]
+pub fn tao_context_payload_day_du(
+    prompt_in_meta: bool,
+    prompt: &str,
+    model: &ModelKhaDung,
+    ngon_ngu: &str,
+    request_uuid: &str,
+    botguard_response: &str,
+    botguard_salt: &str,
+    tuy_chon: &TuyChonLuotMoi,
+) -> Vec<u8> {
     let mut co_hoi_thoai = BanTinProto::new();
     them_varint(&mut co_hoi_thoai, 1, 1_u64);
+    if tuy_chon.ve {
+        them_bytes(&mut co_hoi_thoai, 3, vec![CO_VE]);
+    }
     them_varint(&mut co_hoi_thoai, 5, 1_u64);
 
     let mut app_info = BanTinProto::new();
     them_varint(&mut app_info, 1, 1_u64);
-    them_chuoi(&mut app_info, 2, model_id);
+    them_chuoi(&mut app_info, 2, &model.model_id);
     them_chuoi(&mut app_info, 3, ngon_ngu);
     them_chuoi(&mut app_info, 4, request_uuid);
     them_msg(&mut app_info, 5, co_hoi_thoai.clone());
@@ -1334,7 +1707,15 @@ pub fn tao_context_payload(
         },
     );
     them_varint(&mut meta, 2, 0_u64);
+    them_tep(&mut meta, 4, &tuy_chon.tep);
     them_varint(&mut meta, 7, 0_u64);
+    if tuy_chon.ve {
+        let mut chon = BanTinProto::new();
+        them_varint(&mut chon, 11, 3);
+        let mut cong_cu = BanTinProto::new();
+        them_msg(&mut cong_cu, 7, chon);
+        them_msg(&mut meta, 10, cong_cu);
+    }
 
     let mut msg_ngon_ngu = BanTinProto::new();
     them_chuoi(&mut msg_ngon_ngu, 1, ngon_ngu);
@@ -1372,13 +1753,32 @@ pub fn tao_context_payload(
     them_varint(&mut hoi_thoai, 28, 1_u64);
     them_bytes(&mut hoi_thoai, 31, vec![4, 52, 27, 28, 48, 16, 19, 12, 41]);
     them_msg(&mut hoi_thoai, 42, msg_42);
-    them_varint(&mut hoi_thoai, 50, 0_u64);
+    if tuy_chon.temporary {
+        them_varint(&mut hoi_thoai, 46_u32, 1_u64);
+    }
+    them_varint(&mut hoi_thoai, 50, if tuy_chon.ve { CHE_DO_VE } else { 0 });
     them_varint(&mut hoi_thoai, 54, 0_u64);
+    if tuy_chon.ve {
+        them_bytes(&mut hoi_thoai, 55, Vec::new());
+        them_bytes(&mut hoi_thoai, 56, Vec::new());
+    }
     them_chuoi(&mut hoi_thoai, 60, request_uuid);
     them_bytes(&mut hoi_thoai, 62, Vec::new());
-    them_varint(&mut hoi_thoai, 68, 0_u64);
+    let tat_ngu_canh = if !tuy_chon.temporary && tuy_chon.personal_context_disabled == Some(true) {
+        1_u64
+    } else {
+        0_u64
+    };
+    them_varint(&mut hoi_thoai, 68_u32, tat_ngu_canh);
     them_varint(&mut hoi_thoai, 69, 1_u64);
-    them_varint(&mut hoi_thoai, 80, mode_category);
+    if model.mode_category > 0_u64 {
+        them_varint(&mut hoi_thoai, 80, model.mode_category);
+    }
+    if let Some(lv) = tuy_chon.thinking_level {
+        them_varint(&mut hoi_thoai, 81_u32, lv.gia_tri_proto());
+    } else if model.thinking {
+        them_varint(&mut hoi_thoai, 81_u32, MucSuyLuan::Thap.gia_tri_proto());
+    }
     them_varint(&mut hoi_thoai, 92, 1_u64);
     them_varint(&mut hoi_thoai, 97, 0_u64);
     them_varint(&mut hoi_thoai, 99, 1_u64);
@@ -1401,9 +1801,14 @@ pub fn tao_context_payload(
 }
 
 /// Mã hoá khung prompt (`ofs=1`).
-pub fn tao_prompt_payload(prompt: &str) -> Vec<u8> {
+pub fn tao_prompt_payload(prompt: &str, tep: &[TepDaTai]) -> Vec<u8> {
     let mut msg_9 = BanTinProto::new();
     them_chuoi(&mut msg_9, 1, prompt);
+    if !tep.is_empty() {
+        let mut kem = BanTinProto::new();
+        them_tep(&mut kem, 3, tep);
+        them_msg(&mut msg_9, 3, kem);
+    }
 
     let mut msg_2 = BanTinProto::new();
     them_varint(&mut msg_2, 1, 1_u64);
@@ -1460,13 +1865,18 @@ pub async fn goi_botguard_snapshot(
 ) -> Result<KetQuaBotGuard, LoiGeminiWeb> {
     let Some(raw_url) = botguard_url_opt.map(str::trim).filter(|s| !s.is_empty()) else {
         return Err(LoiGeminiWeb::botguard_chua_cau_hinh(
-            "Đường truyền mới (processSession) yêu cầu dịch vụ phụ BotGuard — đặt W2A_GEMINI_BOTGUARD_URL hoặc dùng W2A_GEMINI_DUONG_TRUYEN=cu.",
+            "Đường truyền mới chưa được cấu hình dịch vụ BotGuard.",
         ));
     };
 
     if !account_id_hop_le(account_id) {
-        return Err(LoiGeminiWeb::botguard_loi(
-            "Mã tài khoản BotGuard không hợp lệ",
+        tracing::warn!(
+            ma_loai = "botguard_invalid_request",
+            "gemini-web: mã tài khoản BotGuard không hợp lệ"
+        );
+        return Err(LoiGeminiWeb::botguard_loi_voi_ma(
+            "botguard_invalid_request",
+            "Yêu cầu tới dịch vụ BotGuard không hợp lệ.",
         ));
     }
 
@@ -1476,7 +1886,15 @@ pub async fn goi_botguard_snapshot(
         kiem_va_phan_giai_url(&target_url, cho_phep_loopback)
             .await
             .map_err(|e| {
-                LoiGeminiWeb::botguard_loi(format!("Địa chỉ dịch vụ phụ BotGuard bị từ chối: {e}"))
+                tracing::warn!(
+                    ma_loai = "botguard_connection_error",
+                    chi_tiet = %e,
+                    "gemini-web: địa chỉ dịch vụ BotGuard bị từ chối"
+                );
+                LoiGeminiWeb::botguard_loi_voi_ma(
+                    "botguard_connection_error",
+                    "Không kết nối được dịch vụ BotGuard.",
+                )
             })?;
 
     let client = if host.parse::<IpAddr>().is_ok() {
@@ -1489,7 +1907,14 @@ pub async fn goi_botguard_snapshot(
             .resolve(&host, SocketAddr::new(resolved_ip, port))
             .build()
             .map_err(|_| {
-                LoiGeminiWeb::botguard_loi("Không khởi tạo được kết nối tới dịch vụ phụ BotGuard")
+                tracing::warn!(
+                    ma_loai = "botguard_connection_error",
+                    "gemini-web: không khởi tạo được kết nối HTTP tới dịch vụ BotGuard"
+                );
+                LoiGeminiWeb::botguard_loi_voi_ma(
+                    "botguard_connection_error",
+                    "Không kết nối được dịch vụ BotGuard.",
+                )
             })?
     };
 
@@ -1509,24 +1934,59 @@ pub async fn goi_botguard_snapshot(
 
     let resp = req.send().await.map_err(|e| {
         if e.is_timeout() {
-            LoiGeminiWeb::botguard_loi("Dịch vụ phụ BotGuard hết thời gian phản hồi")
+            tracing::warn!(
+                ma_loai = "botguard_timeout",
+                "gemini-web: dịch vụ BotGuard hết thời gian phản hồi"
+            );
+            LoiGeminiWeb::botguard_loi_voi_ma(
+                "botguard_timeout",
+                "Dịch vụ BotGuard hết thời gian phản hồi.",
+            )
         } else {
-            LoiGeminiWeb::botguard_loi("Không kết nối được dịch vụ phụ BotGuard")
+            tracing::warn!(
+                ma_loai = "botguard_connection_error",
+                "gemini-web: không kết nối được dịch vụ BotGuard"
+            );
+            LoiGeminiWeb::botguard_loi_voi_ma(
+                "botguard_connection_error",
+                "Không kết nối được dịch vụ BotGuard.",
+            )
         }
     })?;
 
     if !resp.status().is_success() {
-        return Err(LoiGeminiWeb::botguard_loi(format!(
-            "Dịch vụ phụ BotGuard trả về mã HTTP {}",
-            resp.status().as_u16()
-        )));
+        tracing::warn!(
+            ma_loai = "botguard_protocol_error",
+            ma_http = resp.status().as_u16(),
+            "gemini-web: dịch vụ BotGuard trả mã HTTP lỗi"
+        );
+        return Err(LoiGeminiWeb::botguard_loi_voi_ma(
+            "botguard_protocol_error",
+            "Dịch vụ BotGuard trả phản hồi không hợp lệ.",
+        ));
     }
 
     let text = doc_text_gioi_han(resp, TOI_DA_PHAN_HOI_BOTGUARD, "botguard_snapshot")
         .await
-        .map_err(|_| LoiGeminiWeb::botguard_loi("Không đọc được phản hồi dịch vụ phụ BotGuard"))?;
+        .map_err(|_| {
+            tracing::warn!(
+                ma_loai = "botguard_protocol_error",
+                "gemini-web: không đọc được phản hồi dịch vụ BotGuard"
+            );
+            LoiGeminiWeb::botguard_loi_voi_ma(
+                "botguard_protocol_error",
+                "Dịch vụ BotGuard trả phản hồi không hợp lệ.",
+            )
+        })?;
     let val: Value = serde_json::from_str(&text).map_err(|_| {
-        LoiGeminiWeb::botguard_loi("Phản hồi dịch vụ phụ BotGuard không phải JSON hợp lệ")
+        tracing::warn!(
+            ma_loai = "botguard_protocol_error",
+            "gemini-web: phản hồi dịch vụ BotGuard không phải JSON hợp lệ"
+        );
+        LoiGeminiWeb::botguard_loi_voi_ma(
+            "botguard_protocol_error",
+            "Dịch vụ BotGuard trả phản hồi không hợp lệ.",
+        )
     })?;
 
     let response = val
@@ -1535,14 +1995,28 @@ pub async fn goi_botguard_snapshot(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            LoiGeminiWeb::botguard_loi("Phản hồi dịch vụ phụ BotGuard thiếu trường response")
+            tracing::warn!(
+                ma_loai = "botguard_protocol_error",
+                "gemini-web: phản hồi dịch vụ BotGuard thiếu trường response"
+            );
+            LoiGeminiWeb::botguard_loi_voi_ma(
+                "botguard_protocol_error",
+                "Dịch vụ BotGuard trả phản hồi không hợp lệ.",
+            )
         })?
         .to_string();
     let salt = val
         .get("salt")
         .and_then(Value::as_str)
         .ok_or_else(|| {
-            LoiGeminiWeb::botguard_loi("Phản hồi dịch vụ phụ BotGuard thiếu trường salt")
+            tracing::warn!(
+                ma_loai = "botguard_protocol_error",
+                "gemini-web: phản hồi dịch vụ BotGuard thiếu trường salt"
+            );
+            LoiGeminiWeb::botguard_loi_voi_ma(
+                "botguard_protocol_error",
+                "Dịch vụ BotGuard trả phản hồi không hợp lệ.",
+            )
         })?
         .to_string();
 
@@ -1553,17 +2027,28 @@ pub async fn goi_botguard_snapshot(
 // 7. Vòng đời bootstrap_app & chay_luot_process_session.
 // ---------------------------------------------------------------------------
 
-fn kiem_ma_http(status: reqwest::StatusCode, buoc: &str) -> Result<(), LoiGeminiWeb> {
+fn kiem_ma_http_voi_headers(
+    status: reqwest::StatusCode,
+    headers: &HeaderMap,
+    buoc: &str,
+) -> Result<(), LoiGeminiWeb> {
     let ma = status.as_u16();
-    if ma == 401 || ma == 403 {
+    if ma == 401_u16 {
         return Err(LoiGeminiWeb::xac_thuc(format!(
-            "Xác thực bị từ chối ở bước {buoc} (HTTP {ma})"
+            "Xác thực bị từ chối ở bước {buoc} (HTTP 401)"
         )));
     }
-    if ma == 429 {
-        return Err(LoiGeminiWeb::han_muc(format!(
-            "Giới hạn lượt gọi ở bước {buoc} (HTTP 429)"
+    if ma == 403_u16 {
+        return Err(LoiGeminiWeb::bi_chan_truy_cap(format!(
+            "Truy cập bị từ chối ở bước {buoc} (HTTP 403)"
         )));
+    }
+    if ma == 429_u16 {
+        let cho_giay = LoiGeminiWeb::trich_retry_after_giay(headers);
+        return Err(LoiGeminiWeb::han_muc_voi_cho(
+            format!("Giới hạn lượt gọi ở bước {buoc} (HTTP 429)"),
+            cho_giay,
+        ));
     }
     if !status.is_success() {
         return Err(LoiGeminiWeb::may_chu(format!(
@@ -1571,6 +2056,22 @@ fn kiem_ma_http(status: reqwest::StatusCode, buoc: &str) -> Result<(), LoiGemini
         )));
     }
     Ok(())
+}
+
+fn la_url_loopback(url_str: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url_str) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let h = host.trim();
+    if let Some(v6) = h.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return v6
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 async fn doc_text_gioi_han(
@@ -1617,6 +2118,17 @@ pub async fn bootstrap_app(
     cookies: &mut BTreeMap<String, String>,
     timeout_dur: Duration,
 ) -> Result<ThongTinPhienMoi, LoiGeminiWeb> {
+    bootstrap_app_voi_ua(http_client, url_goc, cookies, timeout_dur, None).await
+}
+
+/// Tải trang `{url_goc}/app` kèm tuỳ chọn `User-Agent`, cập nhật `Set-Cookie` và trích xuất `ThongTinPhienMoi`.
+pub async fn bootstrap_app_voi_ua(
+    http_client: &reqwest::Client,
+    url_goc: &str,
+    cookies: &mut BTreeMap<String, String>,
+    timeout_dur: Duration,
+    user_agent: Option<&str>,
+) -> Result<ThongTinPhienMoi, LoiGeminiWeb> {
     let goc_sach = url_goc.trim().trim_end_matches('/');
     let goc = if goc_sach.is_empty() {
         NGUON_MAC_DINH
@@ -1632,7 +2144,12 @@ pub async fn bootstrap_app(
             "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         )
         .timeout(timeout_dur);
-    let cookie_header = tao_header_cookie(cookies);
+    if let Some(ua) = user_agent
+        && chuoi_an_toan_header(ua)
+    {
+        req = req.header(USER_AGENT, ua);
+    }
+    let cookie_header = super::client::tao_header_cookie_cho_url(cookies, &app_url);
     if chuoi_an_toan_header(&cookie_header) {
         req = req.header(COOKIE, cookie_header);
     }
@@ -1645,31 +2162,28 @@ pub async fn bootstrap_app(
         }
     })?;
 
-    cap_nhat_cookies_tu_set_cookie(resp.headers(), cookies);
-
     if resp.url().host_str().is_some_and(|h| h.eq_ignore_ascii_case("accounts.google.com")) {
         return Err(LoiGeminiWeb::xac_thuc(
             "Phiên cookie hết hạn: bị chuyển hướng tới accounts.google.com",
         ));
     }
+    if super::client::la_redirect_dang_nhap(resp.status(), resp.headers(), goc) {
+        return Err(LoiGeminiWeb::xac_thuc(
+            "Phiên cookie hết hạn: chuyển hướng tới accounts.google.com",
+        ));
+    }
     if resp.status().is_redirection() {
-        let sang_dang_nhap = resp
-            .headers()
-            .get(LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|loc| loc.to_ascii_lowercase().contains("accounts.google.com"));
-        if sang_dang_nhap {
-            return Err(LoiGeminiWeb::xac_thuc(
-                "Phiên cookie hết hạn: chuyển hướng tới accounts.google.com",
-            ));
-        }
         return Err(LoiGeminiWeb::may_chu(format!(
             "Trang /app chuyển hướng bất thường (HTTP {})",
             resp.status().as_u16()
         )));
     }
 
-    kiem_ma_http(resp.status(), "bootstrap_app")?;
+    let ma_http = resp.status().as_u16();
+    if ma_http != 401_u16 && ma_http != 403_u16 {
+        cap_nhat_cookies_tu_set_cookie(resp.headers(), cookies);
+    }
+    kiem_ma_http_voi_headers(resp.status(), resp.headers(), "bootstrap_app")?;
 
     let html = tokio::time::timeout(
         timeout_dur,
@@ -1678,7 +2192,8 @@ pub async fn bootstrap_app(
     .await
     .map_err(|_| LoiGeminiWeb::het_gio("Hết thời gian chờ khi đọc nội dung /app"))??;
 
-    trich_thong_tin_phien(&html).ok_or_else(|| {
+    let la_loopback = la_url_loopback(goc);
+    trich_thong_tin_phien_voi_origin(&html, goc, la_loopback).ok_or_else(|| {
         LoiGeminiWeb::may_chu("Trang /app thiếu mã phiên SNlM0e hoặc cấu trúc không hợp lệ")
     })
 }
@@ -1698,6 +2213,7 @@ async fn gui_khung_webchannel(
     http_client: &reqwest::Client,
     process_url: &str,
     base_headers: &[(reqwest::header::HeaderName, String)],
+    cookies_map: &mut BTreeMap<String, String>,
     gsessionid: &str,
     sid: &str,
     rid_str: String,
@@ -1740,7 +2256,19 @@ async fn gui_khung_webchannel(
             LoiGeminiWeb::may_chu(format!("Lỗi kết nối ở bước {buoc}"))
         }
     })?;
-    kiem_ma_http(resp.status(), &buoc)
+    let ma_http = resp.status().as_u16();
+    if ma_http != 401_u16 && ma_http != 403_u16 {
+        cap_nhat_cookies_tu_set_cookie(resp.headers(), cookies_map);
+    }
+    kiem_ma_http_voi_headers(resp.status(), resp.headers(), &buoc)
+}
+
+/// Người nhận bỏ đi giữa chừng thì thôi, không phải lỗi.
+pub(super) async fn phat_not(ghep: &mut GhepChu, tx: &tokio::sync::mpsc::Sender<String>) {
+    let con = ghep.het();
+    if !con.is_empty() {
+        let _ = tx.send(con).await;
+    }
 }
 
 /// Chạy trọn 1 lượt sinh nội dung qua WebChannel `processSession` và phát từng delta vào `tx`.
@@ -1751,7 +2279,7 @@ pub async fn chay_luot_process_session(
     thong_tin: &ThongTinPhienMoi,
     cookies_map: &BTreeMap<String, String>,
     prompt: &str,
-    ten_model: &str,
+    model: &ModelKhaDung,
     tx: tokio::sync::mpsc::Sender<String>,
     botguard_url: Option<&str>,
     botguard_key: Option<&str>,
@@ -1760,6 +2288,128 @@ pub async fn chay_luot_process_session(
     max_resp_bytes: usize,
     timeout_dur: Duration,
 ) -> Result<(), LoiGeminiWeb> {
+    chay_luot_process_session_voi_tuy_chon(
+        http_client,
+        url_goc_trang,
+        thong_tin,
+        cookies_map,
+        prompt,
+        model,
+        tx,
+        botguard_url,
+        botguard_key,
+        account_id,
+        cho_phep_loopback,
+        max_resp_bytes,
+        timeout_dur,
+        &TuyChonLuotMoi::default(),
+    )
+    .await
+}
+
+/// Chạy trọn 1 lượt `processSession` kèm tuỳ chọn `temporary`, `thinking_level`.
+#[allow(clippy::too_many_arguments)]
+pub async fn chay_luot_process_session_voi_tuy_chon(
+    http_client: &reqwest::Client,
+    url_goc_trang: &str,
+    thong_tin: &ThongTinPhienMoi,
+    cookies_map: &BTreeMap<String, String>,
+    prompt: &str,
+    model: &ModelKhaDung,
+    tx: tokio::sync::mpsc::Sender<String>,
+    botguard_url: Option<&str>,
+    botguard_key: Option<&str>,
+    account_id: &str,
+    cho_phep_loopback: bool,
+    max_resp_bytes: usize,
+    timeout_dur: Duration,
+    tuy_chon: &TuyChonLuotMoi,
+) -> Result<(), LoiGeminiWeb> {
+    chay_luot_process_session_voi_bang_chung(
+        http_client,
+        url_goc_trang,
+        thong_tin,
+        cookies_map,
+        prompt,
+        model,
+        tx,
+        botguard_url,
+        botguard_key,
+        account_id,
+        cho_phep_loopback,
+        max_resp_bytes,
+        timeout_dur,
+        tuy_chon,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Chạy trọn 1 lượt `processSession` kèm tuỳ chọn mở rộng, bằng chứng BotGuard có sẵn và `User-Agent`.
+#[allow(clippy::too_many_arguments)]
+pub async fn chay_luot_process_session_voi_bang_chung(
+    http_client: &reqwest::Client,
+    url_goc_trang: &str,
+    thong_tin: &ThongTinPhienMoi,
+    cookies_map: &BTreeMap<String, String>,
+    prompt: &str,
+    model: &ModelKhaDung,
+    tx: tokio::sync::mpsc::Sender<String>,
+    botguard_url: Option<&str>,
+    botguard_key: Option<&str>,
+    account_id: &str,
+    cho_phep_loopback: bool,
+    max_resp_bytes: usize,
+    timeout_dur: Duration,
+    tuy_chon: &TuyChonLuotMoi,
+    bang_chung_san: Option<&KetQuaBotGuard>,
+    user_agent: Option<&str>,
+) -> Result<(), LoiGeminiWeb> {
+    let mut ck = cookies_map.clone();
+    chay_luot_process_session_voi_cookies_mut(
+        http_client,
+        url_goc_trang,
+        thong_tin,
+        &mut ck,
+        prompt,
+        model,
+        tx,
+        botguard_url,
+        botguard_key,
+        account_id,
+        cho_phep_loopback,
+        max_resp_bytes,
+        timeout_dur,
+        tuy_chon,
+        bang_chung_san,
+        user_agent,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Chạy trọn 1 lượt `processSession` và cập nhật `Set-Cookie` trực tiếp vào `cookies_map`
+/// trước khi kiểm tra mã lỗi 429/5xx (bỏ qua 401/403). Trả địa chỉ các ảnh Gemini vẽ trong lượt.
+#[allow(clippy::too_many_arguments)]
+pub async fn chay_luot_process_session_voi_cookies_mut(
+    http_client: &reqwest::Client,
+    url_goc_trang: &str,
+    thong_tin: &ThongTinPhienMoi,
+    cookies_map: &mut BTreeMap<String, String>,
+    prompt: &str,
+    model: &ModelKhaDung,
+    tx: tokio::sync::mpsc::Sender<String>,
+    botguard_url: Option<&str>,
+    botguard_key: Option<&str>,
+    account_id: &str,
+    cho_phep_loopback: bool,
+    max_resp_bytes: usize,
+    timeout_dur: Duration,
+    tuy_chon: &TuyChonLuotMoi,
+    bang_chung_san: Option<&KetQuaBotGuard>,
+    user_agent: Option<&str>,
+) -> Result<Vec<String>, LoiGeminiWeb> {
     let process_url = kiem_url_process_session(
         url_goc_trang,
         thong_tin.process_session_base_url.as_deref(),
@@ -1774,14 +2424,23 @@ pub async fn chay_luot_process_session(
         rid.to_string()
     };
 
-    let model_headers = tao_header_model_moi(
-        ten_model,
+    let mut ctx = NguCanhHeaderModel::tu_model(
+        model,
         &thong_tin.ngon_ngu,
         &thong_tin.build_label,
         &session_uuid,
         &request_uuid,
         "UTC",
     );
+    ctx.temporary = tuy_chon.temporary;
+    if let Some(lv) = tuy_chon.thinking_level {
+        ctx.thinking = true;
+        ctx.thinking_level = lv.gia_tri_proto();
+    }
+    let model_headers: BTreeMap<String, String> = tao_bo_header_model(&ctx, true)
+        .into_iter()
+        .filter(|(k, _)| k.ends_with("-bin"))
+        .collect();
     let ma_nguon_opt = (!thong_tin.w3yyqf.is_empty()).then_some(thong_tin.w3yyqf.as_str());
     let uy_quyen = tao_header_uy_quyen(cookies_map, NGUON_MAC_DINH, ma_nguon_opt, None);
 
@@ -1822,7 +2481,12 @@ pub async fn chay_luot_process_session(
         (REFERER, format!("{NGUON_MAC_DINH}/")),
         (ACCEPT, "*/*".to_string()),
     ];
-    let cookie_header = tao_header_cookie(cookies_map);
+    if let Some(ua) = user_agent
+        && chuoi_an_toan_header(ua)
+    {
+        base_headers.push((USER_AGENT, ua.to_string()));
+    }
+    let cookie_header = super::client::tao_header_cookie_cho_url(cookies_map, &process_url);
     if chuoi_an_toan_header(&cookie_header) {
         base_headers.push((COOKIE, cookie_header));
     }
@@ -1856,7 +2520,11 @@ pub async fn chay_luot_process_session(
         }
     })?;
 
-    kiem_ma_http(r_bind.status(), "processSession_bind")?;
+    let bind_ma = r_bind.status().as_u16();
+    if bind_ma != 401_u16 && bind_ma != 403_u16 {
+        cap_nhat_cookies_tu_set_cookie(r_bind.headers(), cookies_map);
+    }
+    kiem_ma_http_voi_headers(r_bind.status(), r_bind.headers(), "processSession_bind")?;
 
     let gsessionid_opt = r_bind
         .headers()
@@ -1894,35 +2562,42 @@ pub async fn chay_luot_process_session(
         }
     }
 
-    // 2. Gọi BotGuard snapshot trước khi gửi khung ngữ cảnh ofs=0.
-    let bg = goi_botguard_snapshot(
-        http_client,
-        botguard_url,
-        botguard_key,
-        account_id,
-        prompt,
-        cho_phep_loopback,
-        timeout_dur,
-    )
-    .await?;
+    // 2. Dùng bằng chứng BotGuard có sẵn hoặc gọi dịch vụ phụ HTTP trước khi gửi khung ngữ cảnh ofs=0.
+    let bg = match bang_chung_san {
+        Some(bg_san) => bg_san.clone(),
+        None => {
+            goi_botguard_snapshot(
+                http_client,
+                botguard_url,
+                botguard_key,
+                account_id,
+                prompt,
+                cho_phep_loopback,
+                timeout_dur,
+            )
+            .await?
+        }
+    };
 
-    let context_bytes = tao_context_payload(
+    let context_bytes = tao_context_payload_day_du(
         false,
         "",
-        ten_model,
+        model,
         &thong_tin.ngon_ngu,
         &request_uuid,
         &bg.response,
         &bg.salt,
+        tuy_chon,
     );
-    let prompt_bytes = tao_prompt_payload(prompt);
+    let prompt_bytes = tao_prompt_payload(prompt, &tuy_chon.tep);
 
-    let ket_qua: Result<(), LoiGeminiWeb> = async {
+    let ket_qua: Result<Vec<String>, LoiGeminiWeb> = async {
         // 3. Gửi khung ngữ cảnh ofs=0
         gui_khung_webchannel(
             http_client,
             &process_url,
             &base_headers,
+            cookies_map,
             &gsessionid,
             &sid,
             rid_ke(),
@@ -1963,12 +2638,17 @@ pub async fn chay_luot_process_session(
             }
         })?;
 
-        kiem_ma_http(r_stream.status(), "processSession_stream")?;
+        let stream_ma = r_stream.status().as_u16();
+        if stream_ma != 401_u16 && stream_ma != 403_u16 {
+            cap_nhat_cookies_tu_set_cookie(r_stream.headers(), cookies_map);
+        }
+        kiem_ma_http_voi_headers(r_stream.status(), r_stream.headers(), "processSession_stream")?;
 
         gui_khung_webchannel(
             http_client,
             &process_url,
             &base_headers,
+            cookies_map,
             &gsessionid,
             &sid,
             rid_ke(),
@@ -1980,7 +2660,8 @@ pub async fn chay_luot_process_session(
         .await?;
 
         let mut bo_tach = BoTachKhungWebChannel::new();
-        let mut truoc = String::new();
+        let mut ghep = GhepChu::default();
+        let mut anh = Vec::new();
         let mut last_seq = -1_i64;
         let mut dem_su_kien = 0_usize;
         let mut done_seen = false;
@@ -2016,7 +2697,8 @@ pub async fn chay_luot_process_session(
                             "kênh processSession đóng trước khi có dữ liệu",
                         ));
                     }
-                    return Ok(());
+                    phat_not(&mut ghep, &tx).await;
+                    return Ok(anh);
                 }
                 if let Some(aid_moi) = lay_aid_lon_nhat(khung)
                     && aid_moi > last_aid
@@ -2033,15 +2715,13 @@ pub async fn chay_luot_process_session(
                 last_seq = su_kien.seq;
                 dem_su_kien += 1;
 
+                if !su_kien.anh.is_empty() {
+                    anh = su_kien.anh;
+                }
                 if !su_kien.text.is_empty() {
-                    let delta = if let Some(rest) = su_kien.text.strip_prefix(&truoc) {
-                        rest.to_string()
-                    } else {
-                        su_kien.text.clone()
-                    };
-                    truoc = su_kien.text;
+                    let delta = ghep.nap(&su_kien.text, su_kien.done);
                     if !delta.is_empty() && tx.send(delta).await.is_err() {
-                        return Ok(());
+                        return Ok(anh);
                     }
                 }
 
@@ -2049,7 +2729,8 @@ pub async fn chay_luot_process_session(
                     done_seen = true;
                 }
                 if done_seen && !su_kien.conversation_token.is_empty() {
-                    return Ok(());
+                    phat_not(&mut ghep, &tx).await;
+                    return Ok(anh);
                 }
             }
         }
@@ -2059,7 +2740,8 @@ pub async fn chay_luot_process_session(
                 "đáp án không đúng cấu trúc processSession",
             ));
         }
-        Ok(())
+        phat_not(&mut ghep, &tx).await;
+        Ok(anh)
     }
     .await;
 
@@ -2069,6 +2751,7 @@ pub async fn chay_luot_process_session(
         http_client,
         &process_url,
         &base_headers,
+        cookies_map,
         &gsessionid,
         &sid,
         rid_ke(),
@@ -2374,5 +3057,197 @@ mod tests {
             panic!("1058 phải trả lỗi");
         };
         assert!(matches!(err_1058.loai, LoaiLoiGemini::HanMuc));
+    }
+
+    #[test]
+    fn test_header_model_jspb_va_bin_voi_tuy_chon() {
+        assert!(KHA_NANG_CLIENT_MAC_DINH.contains(&43_u64));
+
+        let model = ModelKhaDung { model_id: "ma-la".into(), model_number: 3, ..Default::default() };
+        let mut ctx = NguCanhHeaderModel::tu_model(
+            &model,
+            "vi",
+            "boq_test",
+            "sess-1",
+            "req-1",
+            "UTC",
+        );
+        ctx.temporary = true;
+        ctx.capacity = 2_u64;
+        ctx.capacity_field = 13_u32;
+        ctx.thinking = true;
+        ctx.thinking_level = MucSuyLuan::TrungBinh.gia_tri_proto();
+
+        let jspb_str = tao_header_model_jspb(&ctx, true);
+        let jspb: Value = serde_json::from_str(&jspb_str).expect("JSPB phải là JSON hợp lệ");
+        assert_eq!(jspb[0_usize], Value::from(1_u64));
+        assert_eq!(jspb[6_usize], Value::from("vi"));
+        assert_eq!(jspb[7_usize], Value::from(1_u64));
+        assert_eq!(jspb[14_usize], Value::from(3_u64));
+        assert_eq!(jspb[15_usize], Value::from(4_u64));
+        assert_eq!(jspb[16_usize], Value::from("sess-1"));
+        assert_eq!(jspb[17_usize][0_usize], Value::from("boq_test"));
+        assert_eq!(jspb[27_usize], Value::from("UTC"));
+        assert_eq!(jspb[28_usize][0_usize], Value::from(1_u64));
+        assert_eq!(jspb[28_usize][4_usize], Value::from(1_u64));
+        let caps = jspb[8_usize].as_array().expect("JSPB[8] phải là mảng");
+        assert!(caps.iter().any(|v| v.as_u64() == Some(43_u64)));
+
+        let bin_b64 = tao_header_model_bin(&ctx);
+        let bin_bytes = STANDARD.decode(&bin_b64).expect("bin phải là base64 hợp lệ");
+        let decoded = giai_ma_proto(&bin_bytes).expect("bin phải là protobuf hợp lệ");
+        assert_eq!(
+            lay_duong_dan_proto(&decoded, &[8_u32]),
+            Some(GiaTriProto::Varint(1_u64))
+        );
+        assert!(!decoded.contains_key(&12_u32));
+        assert_eq!(
+            lay_duong_dan_proto(&decoded, &[13_u32]),
+            Some(GiaTriProto::Varint(2_u64))
+        );
+        assert_eq!(
+            lay_duong_dan_proto(&decoded, &[15_u32]),
+            Some(GiaTriProto::Varint(3_u64))
+        );
+        assert_eq!(
+            lay_duong_dan_proto(&decoded, &[16_u32]),
+            Some(GiaTriProto::Varint(4_u64))
+        );
+
+        let bo = tao_bo_header_model(&ctx, true);
+        assert_eq!(bo.len(), 7_usize);
+        assert!(bo.contains_key("x-goog-ext-525001261-jspb"));
+        assert!(bo.contains_key("x-goog-ext-525001261-bin"));
+        assert_eq!(bo.get("x-goog-ext-73010989-jspb").map(String::as_str), Some("[0]"));
+        assert!(bo.contains_key("x-goog-ext-73010989-bin"));
+        assert!(bo.contains_key("x-goog-ext-73010990-bin"));
+        assert!(bo.contains_key("x-goog-ext-525005358-jspb"));
+        assert!(bo.contains_key("x-goog-ext-525005358-bin"));
+
+        assert_eq!(decoded.get(&5_u32).and_then(|v| v.first()), Some(&GiaTriProto::Bytes(b"ma-la".to_vec())));
+        let bin_only = tao_header_model_moi(
+            &model,
+            "vi",
+            "boq_test",
+            "sess-1",
+            "req-1",
+            "UTC",
+        );
+        assert_eq!(bin_only.len(), 4_usize);
+        assert!(bin_only.keys().all(|k| k.ends_with("-bin")));
+    }
+
+    /// Dãy toàn văn đo trên Gemini thật 24/12/2026: đường dẫn viết dở bị bọc tạm thành liên kết khác rồi mới sửa lại.
+    #[test]
+    fn ghep_chu_khong_lap_khi_gemini_sua_duong_dan() {
+        let ds = ["Giá 134,5 theo [Bá", "Giá 134,5 theo [Báo Mới]([https://baomoi.com/gia-](https://baomoi.com/gia-)", "Giá 134,5 theo [Báo Mới](https://baomoi.com/gia-sjc.epi)",
+            "Giá 134,5 theo [Báo Mới](https://baomoi.com/gia-sjc.epi). Xem https://a.vn/x_(y)", "Giá 134,5 theo [Báo Mới](https://baomoi.com/gia-sjc.epi). Xem https://a.vn/x_(y)z và a[1], [ghi chú]"];
+        let mut g = GhepChu::default();
+        let mut ra: Vec<String> = ds.iter().map(|d| g.nap(d, false)).collect();
+        assert_eq!(ra[..4], ["Giá 134,5 theo ", "", "", "[Báo Mới](https://baomoi.com/gia-sjc.epi). Xem "]);
+        ra.push(g.het());
+        assert_eq!(ra.concat(), ds[4]);
+        assert_eq!(g.het(), "");
+        // Vẫn bị sửa ở đoạn đã phát: chỉ phát phần sau chỗ khác nhau, không lặp cả câu.
+        let mut g = GhepChu::default();
+        assert_eq!((g.nap("Một hai ba", false), g.nap("Một hai bốn", false)), ("Một hai ba".into(), "ốn".into()));
+        for (vao, ra) in [("a [b]", "a "), ("a [b] c", "a [b] c"), ("hhttp", "h"), ("mảng[i] = 1", "mảng[i] = 1"), ("[x](y z", "[x](y z"), ("- [ ] việc", "- [ ] việc")] {
+            assert_eq!(bo_lien_ket_dang_viet(vao), ra, "{vao}");
+        }
+    }
+
+    #[test]
+    fn cho_dat_anh_khong_lot_ra_chu() {
+        let g = "Đây:\n\nhttp://googleusercontent.com/image_generation_content/0";
+        assert_eq!(bo_cho_dat_anh(g, true), "Đây:\n\n");
+        assert_eq!(bo_cho_dat_anh(&format!("{g}\nxong"), false), "Đây:\n\n\nxong");
+        // Mỗi đoạn đã phát phải là phần đầu của đoạn sau.
+        let mut truoc = String::new();
+        for i in (0..=g.len()).filter(|i| g.is_char_boundary(*i)) {
+            let nay = bo_cho_dat_anh(&g[..i], false);
+            assert!(nay.starts_with(&truoc) || truoc.trim_end_matches(['h', 't']) == nay, "{truoc:?} {nay:?}");
+            truoc = nay;
+        }
+        assert_eq!(bo_cho_dat_anh("[cite_start]Mã 4711[cite: 1, 2].", true), "Mã 4711.");
+        assert_eq!(["Mã[", "Mã[cite: 1", "Mã[cite: 1]"].map(|c| bo_cho_dat_anh(c, false)), ["Mã", "Mã", "Mã"]);
+        for giu in ["a[0] và [ghi chú](x)", "[cite", "danh sách [1, 2]"] {
+            assert_eq!(bo_cho_dat_anh(giu, true), giu);
+        }
+        let that = "Xem https://vi-du.test/a và http://b.test";
+        assert_eq!(bo_cho_dat_anh(that, true), that);
+        assert_eq!(bo_cho_dat_anh(that, false), that);
+    }
+
+    #[test]
+    fn test_context_payload_day_du_temporary_va_thinking() {
+        let tuy_chon = TuyChonLuotMoi {
+            temporary: true,
+            thinking_level: Some(MucSuyLuan::Cao),
+            personal_context_disabled: Some(true),
+            ..Default::default()
+        };
+        let wire = tao_context_payload_day_du(
+            false,
+            "",
+            &ModelKhaDung { model_id: "ma-la".into(), mode_category: 9, ..Default::default() },
+            "vi",
+            "req-1",
+            "bg_resp",
+            "bg_salt",
+            &tuy_chon,
+        );
+        let decoded = giai_ma_proto(&wire).expect("context payload phải là protobuf hợp lệ");
+        let Some(GiaTriProto::Message(hoi_thoai)) =
+            lay_duong_dan_proto(&decoded, &[1_u32, 8_u32, 5_u32, 1_u32])
+        else {
+            panic!("không tìm thấy bản tin hoi_thoai trong context payload");
+        };
+        assert_eq!(
+            lay_duong_dan_proto(&hoi_thoai, &[46_u32]),
+            Some(GiaTriProto::Varint(1_u64))
+        );
+        assert_eq!(
+            lay_duong_dan_proto(&hoi_thoai, &[68_u32]),
+            Some(GiaTriProto::Varint(0_u64))
+        );
+        assert_eq!(lay_duong_dan_proto(&hoi_thoai, &[80_u32]), Some(GiaTriProto::Varint(9_u64)));
+        assert_eq!(
+            lay_duong_dan_proto(&hoi_thoai, &[81_u32]),
+            Some(GiaTriProto::Varint(2_u64))
+        );
+    }
+
+    #[test]
+    fn test_ma_han_muc_mo_rong() {
+        for ma in [1030_i64, 1056_i64, 1214_i64] {
+            let khung = serde_json::json!({
+                "error": {
+                    "code": 400,
+                    "details": [{"code": ma}]
+                }
+            });
+            let Err(err) = kiem_loi_khung_webchannel(&khung) else {
+                panic!("mã {ma} phải trả lỗi hạn mức");
+            };
+            assert!(matches!(err.loai, LoaiLoiGemini::HanMuc));
+        }
+        assert!(la_ma_han_muc(1037_i64));
+        assert!(!la_ma_han_muc(1060_i64));
+        assert!(!la_ma_han_muc(999_i64));
+    }
+
+    #[test]
+    fn test_muc_suy_luan_tu_chuoi() {
+        assert_eq!(MucSuyLuan::tu_chuoi("low"), Some(MucSuyLuan::Thap));
+        assert_eq!(MucSuyLuan::tu_chuoi("HIGH"), Some(MucSuyLuan::Cao));
+        assert_eq!(
+            MucSuyLuan::tu_chuoi("thinking_level_medium"),
+            Some(MucSuyLuan::TrungBinh)
+        );
+        assert_eq!(MucSuyLuan::tu_chuoi("auto"), None);
+        assert_eq!(MucSuyLuan::tu_chuoi(""), None);
+        assert_eq!(MucSuyLuan::Thap.gia_tri_proto(), 1_u64);
+        assert_eq!(MucSuyLuan::TrungBinh.gia_tri_proto(), 4_u64);
+        assert_eq!(MucSuyLuan::Cao.gia_tri_proto(), 2_u64);
     }
 }

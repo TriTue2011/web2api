@@ -109,3 +109,29 @@ def test_vong_tu_dang_nhap_tren_giao_dien(trang, tmp_path, monkeypatch):
         assert "Xong" in trang.chu("[data-ket-qua-tu-dong=\"a@x.com\"]")
         goi = app.state.so.dang_chay[MODULE_ID].da_goi_dang_nhap
         assert sorted(goi) == ["a@x.com", "c@x.com"] and "b@x.com" not in goi, goi
+
+
+@pytest.mark.skipif(not CO_CHROME, reason="cần Chrome")
+def test_dan_nhieu_tai_khoan_mot_lan_bam(trang, tmp_path, monkeypatch):
+    """Danh sách không có dòng lỗi: bấm «Đăng nhập tất cả» là chạy luôn; có dòng lỗi thì dừng ở bản xem trước."""
+    with loi_that(tmp_path, monkeypatch) as w:
+        dang_nhap_quan_tri(trang, w.url)
+        trang.di(f"{w.url}/He-thong-AI.dc.html")
+        mo_form(trang)
+        trang.cho("!!document.getElementById('khung-tu-dong')", mo_ta="khung đăng nhập")
+        mo_dan_nhieu_dong(trang)
+        assert trang.js("document.querySelector('[data-nhap-email]')") is None, "nhiều tài khoản thì không hiện ô email đơn"
+        nut = "document.getElementById('nut-chay-hang-nhap')"
+        assert trang.js(f"{nut}.innerText") == "Đăng nhập tất cả"
+
+        trang.go("#o-tu-dong", f"a@x.com|{MAT_KHAU_GIA}\nkhong-phai-email|x")
+        trang.bam(nut)
+        trang.cho("document.getElementById('xem-truoc-tu-dong')", mo_ta="dừng ở xem trước")
+        assert trang.js("document.getElementById('tien-do-tu-dong')") is None
+
+        trang.js("(() => { const o = document.getElementById('o-tu-dong'); o.value = ''; o.dispatchEvent(new Event('input', {bubbles: true})); })()")
+        trang.go("#o-tu-dong", f"a@x.com|{MAT_KHAU_GIA}\nc@x.com|{MAT_KHAU_GIA}")
+        trang.bam(nut)
+        trang.cho("/Đã xong/.test((document.getElementById('tom-tat-tu-dong') || {}).innerText)", han=20, mo_ta="lượt xong")
+        assert sorted(app.state.so.dang_chay[MODULE_ID].da_goi_dang_nhap) == ["a@x.com", "c@x.com"]
+        assert trang.js("document.getElementById('o-tu-dong').value") == ""

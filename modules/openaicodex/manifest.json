@@ -33,11 +33,12 @@
   "phien_ban": "0.1.2",
   "tai_nguyen": {
     "dia_mb": null,
-    "ghi_chu": "RAM/đĩa chưa đo. Cần mạng ra tới auth.openai.com (đổi mã, làm mới token) và chatgpt.com (Codex Responses API, wham/usage). Bộ nghe callback OAuth chỉ nghe trên 127.0.0.1:1455 và tự đóng sau khi xong.",
+    "ghi_chu": "RAM/đĩa chưa đo. Cần mạng ra tới auth.openai.com (đổi mã, làm mới token) và chatgpt.com (Codex Responses API, wham/usage). Bộ nghe callback OAuth chỉ nghe trên 127.0.0.1:1455 và tự đóng sau khi xong. Bản Rust hỏi thêm api.github.com một lần mỗi ngày để biết phiên bản Codex mới nhất (OpenAI lọc danh sách model theo phiên bản), không gửi kèm token.",
     "gpu": false,
     "mang_ra": [
       "auth.openai.com",
-      "chatgpt.com"
+      "chatgpt.com",
+      "api.github.com"
     ],
     "ram_them_mb": null
   },

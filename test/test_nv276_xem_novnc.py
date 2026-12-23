@@ -192,7 +192,7 @@ def test_module_that_may_dang_nhap_tra_dich_novnc_tu_dich_vu_url():
 def test_giao_dien_co_nut_theo_doi_novnc_rieng():
     assert 'id="k268-theo-doi-truc-tiep"' in HTML
     assert "khuTheoDoiTrucTiep" in HTML
-    assert "Xem trình duyệt đang đăng nhập; gặp CAPTCHA/xác minh thì tự xử lý rồi bấm Đăng nhập tự động lần nữa" in HTML
+    assert "Mở màn hình đang đăng nhập tự động ở tab mới" in HTML
     # nút ảnh chụp cũ vẫn còn nguyên, không bị đổi hành vi
     assert 'id="k268-theo-doi"' in HTML and 'id="k268-xem-anh"' in HTML
 
@@ -202,7 +202,7 @@ def test_giao_dien_nut_xuong_dong_khong_tran_ngang():
     (kiểm tĩnh; chưa đo bằng Chrome thật — xem báo cáo)."""
     import re
 
-    m = re.search(r"\.k282-hd\{([^}]*)\}", HTML)
+    m = re.search(r"(?m)^\.k282-hd\{([^}]*)\}", HTML)
     assert m and "flex-wrap:wrap" in m.group(1)
 
 

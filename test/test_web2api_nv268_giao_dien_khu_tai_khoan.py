@@ -118,9 +118,7 @@ def _vao_tab(trang, w, rong=1280, cao=800):
     trang.khung(rong, cao)
     trang.di(f"{w.url}/He-thong-AI.dc.html#tai-khoan")
     trang.cho("!!document.querySelector('#k268')", han=15, mo_ta="khu Tài khoản dựng")
-    trang.cho("document.querySelector('#k282-nha [data-nha=\"\"] .n') && document.querySelector('#k282-nha [data-nha=\"\"] .n').textContent === '3'", han=15,
-              mo_ta="đủ 3 tài khoản")
-    # Chờ bảng phân loại về (tên nhà/loại hiển thị đúng) — taiDlDs tải tuần tự.
+    trang.cho("document.querySelectorAll('#ds-tk .k282-tk').length === 3", han=15, mo_ta="đủ 3 tài khoản")
     trang.cho("document.querySelector('#k268').innerText.includes('Google')", han=15, mo_ta="tên nhà từ bảng phân loại")
 
 
@@ -138,27 +136,21 @@ def xac_nhan_lai_step_up(trang):
 
 
 def _chon(trang, ten, mo_ta=""):
-    """Mở ô chọn, bấm đúng dòng có địa chỉ/tên `ten` (dòng đậm), đợi bảng chi tiết đổi sang tài khoản đó."""
-    if not trang.js("!!document.querySelector('#ds-tk')"):
-        trang.bam("document.querySelector('#o-chon')", "mở ô chọn")
-        trang.cho("!!document.querySelector('#ds-tk')", han=5, mo_ta="danh sách mở")
-    trang.bam(f"[...document.querySelectorAll('#ds-tk [role=option]')].find(li => li.querySelector('.e').textContent === {ten!r})", mo_ta or f"tài khoản {ten}")
-    trang.cho(f"document.querySelector('#k268-ct h2') && document.querySelector('#k268-ct h2').textContent === {ten!r}", han=8, mo_ta=f"bảng chi tiết của {ten}")
+    """Bấm đúng dòng có địa chỉ/tên `ten` (dòng đậm), đợi chi tiết hiện dưới dòng đó rồi mở phần mật khẩu và khoá."""
+    trang.bam(f"[...document.querySelectorAll('#ds-tk .k282-tk-nut')].find(li => li.querySelector('.e').textContent === {ten!r})", mo_ta or f"tài khoản {ten}")
+    trang.cho(f"(document.querySelector('#ds-tk .k282-tk.mo .e') || {{}}).textContent === {ten!r} && !!document.querySelector('#k282-bi-mat')", han=8, mo_ta=f"chi tiết của {ten}")
+    trang.js("document.querySelector('#k282-bi-mat').open = true")
 
 
 # ── 1280px ────────────────────────────────────────────────────────────────
 
-def test_1280_khu_nha_o_chon(trang, tmp_path, monkeypatch):
+def test_1280_danh_sach_ba_tai_khoan(trang, tmp_path, monkeypatch):
     with loi_that(tmp_path, monkeypatch) as w:
         dang_nhap_quan_tri(trang, w.url)
         _vao_tab(trang, w)
-        chip = trang.js("document.querySelector('#k282-nha').innerText")
-        assert "Tất cả" in chip and "Google" in chip and "ChatGPT" in chip, "thiếu chip nhà từ dữ liệu"
-        # MỘT ô chọn; mở ra có đủ 3 tài khoản, mỗi dòng «nhà · loại · trạng thái»
-        assert trang.js("document.querySelectorAll('#k268 [role=combobox]').length") == 1
-        trang.bam("document.querySelector('#o-chon')", "mở ô chọn")
-        trang.cho("!!document.querySelector('#ds-tk')", han=5)
-        dong = trang.js("[...document.querySelectorAll('#ds-tk [role=option]')].map(li => [li.querySelector('.e').textContent, li.querySelector('.l').textContent])")
+        assert trang.js("!!document.querySelector('#k282-nha, #q-tk')") is False, "ba tài khoản thì chưa cần bộ lọc"
+        # Đủ 3 tài khoản, mỗi dòng «nhà · loại · trạng thái»
+        dong = trang.js("[...document.querySelectorAll('#ds-tk .k282-tk')].map(li => [li.querySelector('.e').textContent, li.querySelector('.l').textContent])")
         ten = sorted(d[0] for d in dong)
         assert EMAIL_GG in ten and "phu.nv268@example.com" in ten and len(dong) == 3, dong
         loai = {d[0]: d[1] for d in dong}
@@ -261,9 +253,6 @@ def test_390_mot_cot_khong_tran_ngang(trang, tmp_path, monkeypatch):
         assert info["cot"] == 1, f"390px phải một cột: {info}"
         assert info["nut"] >= 40
         assert trang.js(rong), "tab tràn ngang ở 390px"
-        trang.bam("document.querySelector('#o-chon')", "mở ô chọn")
-        trang.cho("!!document.querySelector('#ds-tk')", han=5)
-        assert trang.js(rong), "mở danh sách tràn ngang ở 390px"
         trang.chup("nv268-390")
 
 
@@ -275,9 +264,9 @@ def test_che_do_toi_khu_dung_du(trang, tmp_path, monkeypatch):
         trang.cdp.goi("Emulation.setEmulatedMedia",
                       {"features": [{"name": "prefers-color-scheme", "value": "dark"}]},
                       trang.s)
-        trang.cho("!!document.querySelector('#o-chon')", han=8, mo_ta="khu dựng ở chế độ tối")
+        trang.cho("!!document.querySelector('#ds-tk .k282-tk')", han=8, mo_ta="khu dựng ở chế độ tối")
         chu = trang.js("document.querySelector('#k268').innerText")
-        assert "Google" in chu and trang.js("document.querySelectorAll('#k282-nha button').length") >= 3
+        assert "Google" in chu and "ChatGPT" in chu
         trang.chup("nv268-khu-toi-1280")
         trang.cdp.goi("Emulation.setEmulatedMedia",
                       {"features": [{"name": "prefers-color-scheme", "value": "light"}]},

@@ -89,18 +89,17 @@ def _vao(trang, w):
 def _mo_lai_tab_tai_khoan(trang, w):
     """Tải lại trang (phiên cookie còn nguyên) — KHÔNG đăng nhập lại."""
     trang.di(f"{w.url}/He-thong-AI.dc.html#tai-khoan")
-    trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent && document.querySelector('#o-chon .ten').textContent !== 'Chưa có tài khoản'",
-              han=15, mo_ta="khu Tài khoản đã nạp tài khoản")
+    trang.cho("!!document.querySelector('#ds-tk .k282-tk-nut')", han=15, mo_ta="khu Tài khoản đã nạp tài khoản")
+    trang.bam("document.querySelector('#ds-tk .k282-tk-nut')", "mở dòng đầu")
 
 
 def _chon_tk(trang, id_tk: str):
-    """Chọn tài khoản `id_tk` trong ô chọn (nếu chưa là tài khoản đang chọn)."""
-    if trang.js(f"document.querySelector('#k268-ct').getAttribute('data-k268-ct') === {id_tk!r}"):
+    """Mở dòng của tài khoản `id_tk` (nếu chưa mở)."""
+    if trang.js(f"document.querySelector('#k268-ct')?.getAttribute('data-k268-ct') === {id_tk!r}"):
         return
-    trang.bam("document.querySelector('#o-chon')", "mở ô chọn")
     trang.cho(f"!!document.querySelector('#ds-tk [data-tk=\"{id_tk}\"]')", han=8, mo_ta="dòng tài khoản trong danh sách")
-    trang.bam(f"document.querySelector('#ds-tk [data-tk=\"{id_tk}\"]')", "chọn tài khoản")
-    trang.cho(f"document.querySelector('#k268-ct').getAttribute('data-k268-ct') === {id_tk!r}", han=8, mo_ta="bảng chi tiết đúng tài khoản")
+    trang.bam(f"document.querySelector('#ds-tk [data-tk=\"{id_tk}\"] .k282-tk-nut')", "mở dòng tài khoản")
+    trang.cho(f"document.querySelector('#k268-ct')?.getAttribute('data-k268-ct') === {id_tk!r}", han=8, mo_ta="bảng chi tiết đúng tài khoản")
 
 
 def _nut_tam_dung(id_tk: str) -> str:
@@ -136,21 +135,21 @@ def test_a_tam_dung_roi_bat_lai_qua_step_up_va_ben_sau_tai_lai(trang, tmp_path, 
         mk_admin = _vao(trang, w)
         trang.cho(_hang(id_tk), mo_ta="bảng chi tiết tài khoản đã gieo")
         # Trạng thái đầu: đang dùng, nút «Tạm dừng» hiện thật.
-        assert "Tạm dừng" not in trang.chu("#o-chon .phu")
+        assert "Tạm dừng" not in trang.chu("#ds-tk .k282-tk.mo .l")
         assert trang.js(_hien(_nut_tam_dung(id_tk))), "nút «Tạm dừng» phải hiện thật"
         # Phiên web chưa xác nhận lại → hộp thoại step-up PHẢI mở (kiểm đúng đường mới đòi step-up).
         assert trang.chu(f"[data-dl-tam-dung=\"{id_tk}\"]") == "Tạm dừng"
         trang.bam(_nut_tam_dung(id_tk))
         _xac_nhan_lai(trang, mk_admin)
-        trang.cho("document.querySelector('#o-chon .phu').textContent.includes('Tạm dừng')", han=10, mo_ta="ô chọn ghi «Tạm dừng»")
-        assert trang.js("document.querySelector('#o-chon .k282-cham').classList.contains('dung')"), "chấm xám gạch đứt"
+        trang.cho("document.querySelector('#ds-tk .k282-tk.mo .l').textContent.includes('Tạm dừng')", han=10, mo_ta="ô chọn ghi «Tạm dừng»")
+        assert trang.js("document.querySelector('#ds-tk .k282-tk.mo .k282-cham').classList.contains('dung')"), "chấm xám gạch đứt"
         trang.cho(f"{_nut_tam_dung(id_tk)}?.innerText === 'Bật lại'", mo_ta="nút đổi thành «Bật lại»")
         assert trang.js(_hien(_nut_tam_dung(id_tk)))
         assert trang.js("!!document.getElementById('k282-ct-loi')") is False, trang.chu("#k282-ct-loi")
         assert _trang_thai_api(w, id_tk) == "tam_dung"
         # Bền sau tải lại trang.
         _mo_lai_tab_tai_khoan(trang, w)
-        trang.cho("document.querySelector('#o-chon .phu').textContent.includes('Tạm dừng')", mo_ta="vẫn «Tạm dừng» sau tải lại")
+        trang.cho("document.querySelector('#ds-tk .k282-tk.mo .l').textContent.includes('Tạm dừng')", mo_ta="vẫn «Tạm dừng» sau tải lại")
         assert trang.chu(f"[data-dl-tam-dung=\"{id_tk}\"]") == "Bật lại"
         # Bấm «Bật lại» → bình thường. Hộp thoại có hoặc không tuỳ hạn step-up: chờ «hộp thoại hoặc nhãn đổi».
         trang.bam(_nut_tam_dung(id_tk))
@@ -159,13 +158,13 @@ def test_a_tam_dung_roi_bat_lai_qua_step_up_va_ben_sau_tai_lai(trang, tmp_path, 
         if trang.js("!!document.querySelector('dialog[open]')"):
             _xac_nhan_lai(trang, mk_admin)
         trang.cho(f"{_nut_tam_dung(id_tk)}?.innerText === 'Tạm dừng'", han=10, mo_ta="nút trở lại «Tạm dừng»")
-        assert "Tạm dừng" not in trang.chu("#o-chon .phu")
+        assert "Tạm dừng" not in trang.chu("#ds-tk .k282-tk.mo .l")
         assert trang.js("!!document.getElementById('k282-ct-loi')") is False, trang.chu("#k282-ct-loi")
         assert _trang_thai_api(w, id_tk) == ""
         _mo_lai_tab_tai_khoan(trang, w)
         trang.cho(_hang(id_tk), mo_ta="bảng chi tiết sau tải lại lần hai")
         assert trang.chu(f"[data-dl-tam-dung=\"{id_tk}\"]") == "Tạm dừng"
-        assert "Tạm dừng" not in trang.chu("#o-chon .phu")
+        assert "Tạm dừng" not in trang.chu("#ds-tk .k282-tk.mo .l")
 
 
 def test_a_huy_hop_thoai_xac_nhan_thi_khong_doi_trang_thai(trang, tmp_path, monkeypatch):
@@ -180,7 +179,7 @@ def test_a_huy_hop_thoai_xac_nhan_thi_khong_doi_trang_thai(trang, tmp_path, monk
         # Báo lỗi rõ cho người dùng (không im lặng) NGAY ở bảng chi tiết, nhãn không đổi, máy chủ không đổi.
         trang.cho("!!document.getElementById('k282-ct-loi')", mo_ta="thông báo lỗi sau khi huỷ xác nhận")
         assert trang.chu(f"[data-dl-tam-dung=\"{id_tk}\"]") == "Tạm dừng"
-        assert "Tạm dừng" not in trang.chu("#o-chon .phu")
+        assert "Tạm dừng" not in trang.chu("#ds-tk .k282-tk.mo .l")
         assert _trang_thai_api(w, id_tk) == ""
 
 
@@ -236,7 +235,7 @@ def test_a_dien_thoai_390_dong_tai_khoan_khong_tran(trang, tmp_path, monkeypatch
                 assert 0 <= n["trai"] and n["phai"] <= do["rong"], f"[{buoc}] nút «{n['chu']}» bị tràn/cắt: {do}"
                 assert n["cao"] >= 44, f"[{buoc}] nút «{n['chu']}» thấp hơn 44px: {do}"
             # Chữ trạng thái (nhãn tag «Tạm dừng» hoặc chấm của ô chọn) không bị cắt mất.
-            tt = trang.js("(() => { const s = document.querySelector('#o-chon .phu'); const r = s.getBoundingClientRect(); return {phai: Math.round(r.right), rong: Math.round(r.width), cuon: s.scrollWidth, chu: s.textContent}; })()")
+            tt = trang.js("(() => { const s = document.querySelector('#ds-tk .k282-tk.mo .l'); const r = s.getBoundingClientRect(); return {phai: Math.round(r.right), rong: Math.round(r.width), cuon: s.scrollWidth, chu: s.textContent}; })()")
             assert tt["phai"] <= do["rong"], f"[{buoc}] chữ trạng thái tràn: {tt}"
             assert ("Tạm dừng" in tt["chu"]) == tam_dung, tt
 

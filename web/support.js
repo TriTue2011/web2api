@@ -190,7 +190,11 @@
         if (a.namespaceURI) l.setAttributeNS(a.namespaceURI, a.name, a.value); else l.setAttribute(a.name, a.value);
       }
     }
-    for (const a of Array.from(l.attributes)) if (!f.hasAttribute(a.name)) l.removeAttribute(a.name);
+    for (const a of Array.from(l.attributes)) {
+      if (f.hasAttribute(a.name)) continue;
+      if (l.nodeName === 'DETAILS' && a.name === 'open' && !(l._dcOn && l._dcOn.toggle)) continue;
+      l.removeAttribute(a.name);
+    }
     ganSuKien(l, on);
     // Custom element đã đăng ký tự dựng con của nó (ý 6 ở đầu tệp) — chỉ vá thuộc tính.
     if (l.nodeName !== 'TEXTAREA' && !customElements.get(l.localName)) vaCon(l, f, ctx);

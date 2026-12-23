@@ -1,0 +1,380 @@
+//! Thay thông tin riêng trong câu hỏi bằng nhãn `[[LOẠI_1]]` rồi điền lại vào câu trả lời, để AI bên ngoài không thấy giá trị thật.
+//!
+//! Chỉ thay những thứ nhận ra được bằng CẤU TRÚC (số có kiểm tra, dạng địa chỉ, chuỗi ngẫu nhiên) và cụm chủ nhà tự khai. Tên người,
+//! địa chỉ viết bằng lời thì máy không tự nhận ra được: phải khai.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use regex::{Captures, Regex, RegexBuilder};
+use serde_json::{Value, json};
+
+const LOAI: &[&str] = &["KHOA_RIENG", "MAT_KHAU", "EMAIL", "MAC", "IP", "VI_TRI", "THE", "CCCD", "SDT", "KHOA"];
+
+/// Mỗi nhánh một nhóm đặt tên theo [`LOAI`]; nhánh trước thắng.
+static MAU: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?P<KHOA_RIENG>-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)",
+        // Chỉ phần giá trị bị thay. Đây là danh sách từ, vì chữ «mật khẩu» không có cấu trúc nào khác để nhận ra.
+        r#"|(?i:mật\s*khẩu|mat[_ ]?khau|password|passwd|passcode|otp|pin)["']?\s*(?:là|:|=)\s*["']?(?P<MAT_KHAU>[^\s"',;]{4,128})"#,
+        r"|(?P<EMAIL>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})",
+        r"|(?P<MAC>[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})",
+        r"|(?P<IP>(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3})",
+        r"|(?P<VI_TRI>-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,})",
+        r"|(?P<SDT>\+\d(?:[ .-]?\d){8,14}|0[235789](?:[ .-]?\d){8,9})",
+        r"|(?P<SO>\d(?:[ -]?\d){11,18})",
+        r"|(?P<KHOA>[A-Za-z0-9_-]{24,})",
+    ))
+    .expect("mẫu cố định")
+});
+static NHAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([A-Z_]+_\d+)\]\]").expect("mẫu cố định"));
+/// Đuôi có thể là một nhãn mới tới một nửa.
+static DO_DANG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(?:\[(?:[A-Z][A-Z_0-9]{0,30}\]?)?)?$").expect("mẫu cố định"));
+
+fn luhn(so: &[u8]) -> bool {
+    let tong: u32 = so.iter().rev().enumerate().map(|(i, c)| match (u32::from(c - b'0'), i % 2) {
+        (d, 0) => d,
+        (d, _) if d > 4 => d * 2 - 9,
+        (d, _) => d * 2,
+    }).sum();
+    tong % 10 == 0
+}
+
+/// Chuỗi trông như khoá sinh ngẫu nhiên: đủ chữ hoa, chữ thường và số. Tên hàm, mã băm viết thường, tên model không dính.
+fn ngau_nhien(s: &str) -> bool {
+    let dem = |f: fn(&u8) -> bool| s.as_bytes().iter().filter(|b| f(b)).count();
+    dem(u8::is_ascii_digit) >= 3 && dem(u8::is_ascii_uppercase) >= 3 && dem(u8::is_ascii_lowercase) >= 3
+}
+
+/// Loại của một chỗ khớp, sau khi kiểm bằng phép kiểm riêng của loại đó.
+fn xac_nhan(loai: &'static str, s: &str) -> Option<&'static str> {
+    let so: Vec<u8> = s.bytes().filter(u8::is_ascii_digit).collect();
+    let dung = match loai {
+        // `password: string` trong mã nguồn không phải mật khẩu.
+        "MAT_KHAU" => !s.starts_with("[[") && s.bytes().any(|b| b.is_ascii_digit() || b.is_ascii_punctuation()),
+        "IP" => s.split('.').count() == 4 && s.split('.').all(|p| p.parse::<u8>().is_ok()),
+        "KHOA" => ngau_nhien(s),
+        "SO" => {
+            // Căn cước: 12 số, ba số đầu là mã tỉnh 001–096.
+            let tinh = so.get(..3).and_then(|t| std::str::from_utf8(t).ok()?.parse::<u16>().ok());
+            return if so.len() == 12 && tinh.is_some_and(|t| (1..=96).contains(&t)) {
+                Some("CCCD")
+            } else {
+                (so.len() >= 13 && so[0] != b'0' && luhn(&so)).then_some("THE")
+            };
+        }
+        _ => true,
+    };
+    dung.then_some(loai)
+}
+
+/// Bảng nhãn của một lượt hỏi. Sống đúng một lượt, không ghi ra đâu.
+#[derive(Default, Clone)]
+pub struct Bang {
+    rieng: Vec<Regex>,
+    /// nhãn → giá trị thật.
+    that: BTreeMap<String, String>,
+    dem: BTreeMap<&'static str, usize>,
+}
+
+impl Bang {
+    /// `rieng`: các cụm chủ nhà khai, khớp không phân biệt hoa thường.
+    pub fn moi(rieng: &[String]) -> Self {
+        let mut ds: Vec<&String> = rieng.iter().filter(|s| !s.trim().is_empty()).collect();
+        // Cụm dài trước, kẻo «An» ăn mất một phần «An Bình».
+        ds.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        let rieng = ds.iter().filter_map(|s| RegexBuilder::new(&regex::escape(s.trim())).case_insensitive(true).build().ok()).collect();
+        Self { rieng, ..Self::default() }
+    }
+
+    pub fn trong(&self) -> bool {
+        self.that.is_empty()
+    }
+
+    /// Số chỗ đã che theo loại, để báo cho người dùng mà không lộ giá trị.
+    pub fn dem(&self) -> Value {
+        json!(self.dem)
+    }
+
+    fn nhan(&mut self, loai: &'static str, that: &str) -> String {
+        if let Some((n, _)) = self.that.iter().find(|(n, v)| *v == that && n.starts_with(loai)) {
+            return format!("[[{n}]]");
+        }
+        let so = self.dem.entry(loai).or_default();
+        *so += 1;
+        let n = format!("{loai}_{so}");
+        self.that.insert(n.clone(), that.to_string());
+        format!("[[{n}]]")
+    }
+
+    pub fn che(&mut self, s: &str) -> String {
+        let mut ra = s.to_string();
+        for r in self.rieng.clone() {
+            ra = thay(&r, &ra, |c| Some(self.nhan("RIENG", c.get(0)?.as_str())), 0);
+        }
+        thay(
+            &MAU,
+            &ra.clone(),
+            |c| {
+                let (loai, m) = LOAI.iter().chain(&["SO"]).find_map(|l| Some((*l, c.name(l)?)))?;
+                let loai = xac_nhan(loai, m.as_str())?;
+                let that = m.as_str();
+                let ca = c.get(0)?;
+                let truoc = &ca.as_str()[..m.start() - ca.start()];
+                Some(format!("{truoc}{}", self.nhan(loai, that)))
+            },
+            1,
+        )
+    }
+
+    /// Điền giá trị thật vào chỗ nhãn. `trong_json`: chuỗi đích là JSON viết trong chuỗi (đối số công cụ) nên giá trị phải thoát ký tự.
+    fn dien(&self, s: &str, trong_json: bool) -> String {
+        NHAN.replace_all(s, |c: &Captures<'_>| match self.that.get(&c[1]) {
+            Some(v) if trong_json => {
+                let s = json!(v).to_string();
+                s[1..s.len() - 1].to_string()
+            }
+            Some(v) => v.clone(),
+            None => c[0].to_string(),
+        })
+        .into_owned()
+    }
+
+    /// Điền lại mọi chuỗi trong một câu trả lời trọn.
+    pub fn dien_gia_tri(&self, v: &mut Value) {
+        match v {
+            Value::String(s) => *s = self.dien(s, false),
+            Value::Array(a) => a.iter_mut().for_each(|x| self.dien_gia_tri(x)),
+            Value::Object(o) => {
+                for (k, x) in o {
+                    match x {
+                        Value::String(s) if k == "arguments" => *s = self.dien(s, true),
+                        _ => self.dien_gia_tri(x),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Như `replace_all`, nhưng `f` trả `None` thì giữ nguyên; `bien` = 1 thì chỗ khớp phải đứng riêng (không dính chữ hay số hai bên).
+fn thay(r: &Regex, s: &str, mut f: impl FnMut(&Captures<'_>) -> Option<String>, bien: usize) -> String {
+    let mut ra = String::with_capacity(s.len());
+    let mut i = 0;
+    for c in r.captures_iter(s) {
+        let Some(m) = c.get(0) else { continue };
+        let dinh = |x: Option<char>| x.is_some_and(char::is_alphanumeric);
+        let dung_rieng = !dinh(s[..m.start()].chars().next_back()) && !dinh(s[m.end()..].chars().next());
+        if (bien == 0 || dung_rieng) && let Some(moi) = f(&c) {
+            ra.push_str(&s[i..m.start()]);
+            ra.push_str(&moi);
+            i = m.end();
+        }
+    }
+    ra.push_str(&s[i..]);
+    ra
+}
+
+/// Điền lại câu trả lời đang chảy. Nhãn hay bị cắt giữa hai khúc nên phần đuôi còn dở được giữ tới khúc sau.
+pub struct DienLuong {
+    bang: Bang,
+    /// (lựa chọn, đường tới chuỗi) → đuôi đang giữ.
+    giu: BTreeMap<(u64, String), String>,
+    /// Khúc gần nhất, làm khuôn cho khúc xả đuôi.
+    khuon: Value,
+}
+
+impl DienLuong {
+    pub fn moi(bang: Bang) -> Self {
+        Self { bang, giu: BTreeMap::new(), khuon: Value::Null }
+    }
+
+    fn mot_chuoi(&mut self, khoa: (u64, String), s: &mut String, het: bool) {
+        let du = self.giu.remove(&khoa).unwrap_or_default() + s;
+        let cat = if het { du.len() } else { DO_DANG.find(&du).map_or(du.len(), |m| m.start()) };
+        *s = self.bang.dien(&du[..cat], khoa.1.ends_with("arguments"));
+        if cat < du.len() {
+            self.giu.insert(khoa, du[cat..].to_string());
+        }
+    }
+
+    fn di(&mut self, chon: u64, duong: &str, v: &mut Value) {
+        match v {
+            Value::String(s) if !matches!(duong.rsplit('/').next(), Some("role" | "id" | "type" | "name")) => self.mot_chuoi((chon, duong.into()), s, false),
+            Value::Array(a) => {
+                for (i, x) in a.iter_mut().enumerate() {
+                    // Nhiều lời gọi công cụ chảy xen kẽ, phân biệt bằng `index`.
+                    let so = x["index"].as_u64().unwrap_or(i as u64);
+                    self.di(chon, &format!("{duong}/{so}"), x);
+                }
+            }
+            Value::Object(o) => o.iter_mut().for_each(|(k, x)| self.di(chon, &format!("{duong}/{k}"), x)),
+            _ => {}
+        }
+    }
+
+    /// Đuôi còn giữ mà câu đã hết: đuôi đó không phải nhãn, trả nguyên văn.
+    fn xa(&mut self) -> String {
+        let mut ra = String::new();
+        for ((chon, duong), du) in std::mem::take(&mut self.giu) {
+            let mut v = Value::String(du);
+            let phan: Vec<&str> = duong.split('/').filter(|p| !p.is_empty()).collect();
+            for p in phan.iter().rev() {
+                v = match p.parse::<u64>() {
+                    Ok(i) => {
+                        if let Some(o) = v.as_object_mut() {
+                            o.insert("index".into(), json!(i));
+                        }
+                        json!([v])
+                    }
+                    Err(_) => json!({*p: v}),
+                };
+            }
+            let mut k = self.khuon.clone();
+            k["choices"] = json!([{"index": chon, "delta": v, "finish_reason": null}]);
+            ra.push_str(&format!("data: {k}\n\n"));
+        }
+        ra
+    }
+
+    /// Một hay nhiều sự kiện SSE trọn vẹn.
+    pub fn khuc(&mut self, b: &[u8]) -> Vec<u8> {
+        let mut ra = String::new();
+        for dong in String::from_utf8_lossy(b).split_inclusive('\n') {
+            let Some(than) = dong.strip_prefix("data:").map(str::trim) else {
+                ra.push_str(dong);
+                continue;
+            };
+            let Ok(mut v) = serde_json::from_str::<Value>(than) else {
+                ra.push_str(&self.xa());
+                ra.push_str(dong);
+                continue;
+            };
+            let mut het = v.get("error").is_some();
+            for c in v.get_mut("choices").and_then(Value::as_array_mut).into_iter().flatten() {
+                let i = c["index"].as_u64().unwrap_or(0);
+                het |= !c["finish_reason"].is_null();
+                if let Some(d) = c.get_mut("delta") {
+                    self.di(i, "", d);
+                }
+            }
+            if v["choices"].is_array() {
+                self.khuon = v.clone();
+                if let Some(o) = self.khuon.as_object_mut() {
+                    o.remove("usage");
+                }
+            }
+            if het {
+                ra.push_str(&self.xa());
+            }
+            ra.push_str(&format!("data: {v}\n"));
+        }
+        ra.into_bytes()
+    }
+
+    /// Nguồn đóng luồng mà không báo hết.
+    pub fn ket(&mut self) -> Vec<u8> {
+        self.xa().into_bytes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn che(s: &str) -> (Bang, String) {
+        let mut b = Bang::moi(&["Ngõ Cây Đa".into(), "bé Bông".into()]);
+        let ra = b.che(s);
+        (b, ra)
+    }
+
+    #[test]
+    fn che_dung_thu_va_dien_lai_nguyen_van() {
+        for (vao, ra) in [
+            ("gọi 0912 345 678 hoặc +84912345678", "gọi [[SDT_1]] hoặc [[SDT_2]]"),
+            ("thư tới an.binh@example.com, rồi An.binh@example.com, rồi an.binh@example.com", "thư tới [[EMAIL_1]], rồi [[EMAIL_2]], rồi [[EMAIL_1]]"),
+            ("router 192.168.1.1 MAC aa:bb:cc:dd:ee:ff", "router [[IP_1]] MAC [[MAC_1]]"),
+            ("thẻ 4111 1111 1111 1111, căn cước 001099012345", "thẻ [[THE_1]], căn cước [[CCCD_1]]"),
+            ("nhà ở 21.028511, 105.804817", "nhà ở [[VI_TRI_1]]"),
+            ("mật khẩu là Conmeo@123 nhé", "mật khẩu là [[MAT_KHAU_1]] nhé"),
+            ("khoá sk-Abc123Def456Ghi789Jkl012", "khoá [[KHOA_1]]"),
+            ("đón BÉ BÔNG ở ngõ cây đa", "đón [[RIENG_2]] ở [[RIENG_1]]"),
+        ] {
+            let (b, da) = che(vao);
+            assert_eq!(da, ra);
+            assert_eq!(b.dien(&da, false), vao);
+        }
+    }
+
+    #[test]
+    fn khong_dung_vao_chu_thuong_va_ma_nguon() {
+        for s in [
+            "password: string, pin = null",
+            "getUserByIdFromDatabaseV2 trả về 200000000000",
+            "bản 1.2.3.4 ngày 2026-12-23 12:30:45, giá 1.250.000.000 đồng",
+            "commit 3f2a9c1be0d4a7f6581290aabbccddeeff001122",
+            "8.8.8.8 và 172.67.1.1, https://example.com/a/b",
+            "số đơn 1234567890123456, dãy 000000000000",
+            "ma trận [[1,2],[3,4]]",
+            "anh Bông và cây đa",
+        ] {
+            assert_eq!(che(s).1, s);
+        }
+    }
+
+    fn chu(b: &[u8], duong: &str) -> String {
+        String::from_utf8_lossy(b)
+            .lines()
+            .filter_map(|d| serde_json::from_str::<Value>(d.strip_prefix("data: ")?).ok())
+            .filter_map(|v| v.pointer(duong).and_then(Value::as_str).map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn nhan_bi_cat_o_moi_cho_van_dien_dung() {
+        let (b, da) = che("a@example.com");
+        assert_eq!(da, "[[EMAIL_1]]");
+        let cau = "Gửi [[EMAIL_1]] nhé, bảng [[1,2],[3]] và [[KHAC_9]] [";
+        let ds: Vec<char> = cau.chars().collect();
+        for n in 1..=ds.len() {
+            let mut l = DienLuong::moi(b.clone());
+            let mut ra = Vec::new();
+            for k in ds.chunks(n) {
+                let v = json!({"id": "x", "choices": [{"index": 0, "delta": {"content": k.iter().collect::<String>()}, "finish_reason": null}]});
+                ra.extend(l.khuc(format!("data: {v}\n\n").as_bytes()));
+            }
+            let v = json!({"id": "x", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
+            ra.extend(l.khuc(format!("data: {v}\n\ndata: [DONE]\n\n").as_bytes()));
+            ra.extend(l.ket());
+            assert_eq!(chu(&ra, "/choices/0/delta/content"), "Gửi a@example.com nhé, bảng [[1,2],[3]] và [[KHAC_9]] [", "cắt mỗi {n} ký tự");
+            assert!(ra.ends_with(b"data: [DONE]\n\n"));
+        }
+    }
+
+    #[test]
+    fn doi_so_cong_cu_van_la_json_dung() {
+        let mut b = Bang::moi(&["Quán \"Cây Đa\"".into()]);
+        assert_eq!(b.che("tới Quán \"Cây Đa\""), "tới [[RIENG_1]]");
+        let mut v = json!({"choices": [{"message": {"content": "[[RIENG_1]]", "tool_calls": [{"function": {"name": "di", "arguments": "{\"noi\":\"[[RIENG_1]]\"}"}}]}}]});
+        b.dien_gia_tri(&mut v);
+        let m = &v["choices"][0]["message"];
+        assert_eq!(m["content"], "Quán \"Cây Đa\"");
+        let ds: Value = serde_json::from_str(m["tool_calls"][0]["function"]["arguments"].as_str().expect("chuỗi")).expect("đối số vẫn là JSON");
+        assert_eq!(ds["noi"], "Quán \"Cây Đa\"");
+
+        let mut l = DienLuong::moi(b);
+        let mut ra = Vec::new();
+        for (i, k) in [(0, "{\"noi\":\"[[RI"), (1, "{\"x\":\"["), (0, "ENG_1]]\"}"), (1, "\"}")] {
+            let v = json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": i, "function": {"arguments": k}}]}}]});
+            ra.extend(l.khuc(format!("data: {v}\n\n").as_bytes()));
+        }
+        let mut gop: BTreeMap<u64, String> = BTreeMap::new();
+        for d in String::from_utf8_lossy(&ra).lines().filter_map(|d| serde_json::from_str::<Value>(d.strip_prefix("data: ")?).ok()) {
+            let t = &d["choices"][0]["delta"]["tool_calls"][0];
+            *gop.entry(t["index"].as_u64().expect("số")).or_default() += t["function"]["arguments"].as_str().expect("chuỗi");
+        }
+        assert_eq!(serde_json::from_str::<Value>(&gop[&0]).expect("JSON")["noi"], "Quán \"Cây Đa\"");
+        assert_eq!(gop[&1], "{\"x\":\"[\"}");
+    }
+}

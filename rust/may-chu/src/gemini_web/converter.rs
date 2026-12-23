@@ -5,7 +5,7 @@
 //! - Đầu ra: văn bản Gemini → JSON / SSE chuẩn OpenAI (có trích xuất `tool_calls` an toàn,
 //!   chống tiêm thẻ giao thức gián tiếp và lọc stream SSE theo thời gian thực).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,12 +17,6 @@ use super::schema_validator::{TOI_DA_KY_TU_THAM_SO, kiem_tra_json_schema};
 
 /// Tiền tố module dùng làm namespace trong `/v1/models` và yêu cầu chat.
 pub const TIEN_TO: &str = "gemini-web";
-
-/// Mã model ổn định mặc định khi không chỉ định hoặc chọn `"auto"`.
-pub const MODEL_MAC_DINH: &str = "gemini-3-flash";
-
-/// Danh sách mã model ổn định được hỗ trợ mặc định.
-pub const MO_HINH_HO_TRO: &[&str] = &["gemini-3-flash", "gemini-3-pro"];
 
 /// Trần độ dài tối đa (tính theo ký tự) cho prompt gửi tới web Gemini.
 pub const TOI_DA_KY_TU_PROMPT: usize = 120_000;
@@ -62,13 +56,371 @@ static BO_DEM_NGAU_NHIEN: AtomicU64 = AtomicU64::new(1);
 // Ánh xạ & giải quyết tên model
 // ---------------------------------------------------------------------------
 
-/// Trả về nhãn hiển thị của mã model ổn định.
-pub fn nhan_model(ma_on_dinh: &str) -> String {
-    match ma_on_dinh {
-        "gemini-3-flash" => "Gemini 3 Flash".to_string(),
-        "gemini-3-pro" => "Gemini 3 Pro".to_string(),
-        other => other.to_string(),
+/// Bỏ tiền tố phiên bản `gemini-(?:[0-9]+(?:\.[0-9]+)?-)?` (không phân biệt hoa/thường)
+/// và đổi `_` thành `-`.
+pub fn bo_tien_to_phien_ban_model(ten: &str) -> String {
+    let chuan = ten.trim().to_lowercase().replace('_', "-");
+    let Some(mut rest) = chuan.strip_prefix("gemini-") else {
+        return chuan;
+    };
+    let bytes = rest.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1_usize;
     }
+    if i > 0_usize {
+        if bytes.get(i) == Some(&b'.') {
+            let mut j = i + 1_usize;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1_usize;
+            }
+            if j > i + 1_usize {
+                i = j;
+            }
+        }
+        if bytes.get(i) == Some(&b'-') {
+            rest = &rest[i + 1_usize..];
+        }
+    }
+    rest.trim_matches('-').to_string()
+}
+
+fn bo_tien_to_phien_ban_display(disp: &str) -> String {
+    let trimmed = disp.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let bytes = trimmed.as_bytes();
+    let mut pos = 0_usize;
+    if bytes.len() >= 6_usize && bytes[..6_usize].eq_ignore_ascii_case(b"gemini") {
+        let mut p = 6_usize;
+        let p_start = p;
+        while p < bytes.len() && (bytes[p].is_ascii_whitespace() || bytes[p] == b'-') {
+            p += 1_usize;
+        }
+        if p > p_start {
+            pos = p;
+        }
+    }
+    // Bỏ tiền tố số phiên bản dạng `2.5 ` hoặc `3-` nếu có
+    let mut q = pos;
+    while q < bytes.len() && bytes[q].is_ascii_digit() {
+        q += 1_usize;
+    }
+    if q > pos {
+        if bytes.get(q) == Some(&b'.') {
+            let mut r = q + 1_usize;
+            while r < bytes.len() && bytes[r].is_ascii_digit() {
+                r += 1_usize;
+            }
+            if r > q + 1_usize {
+                q = r;
+            }
+        }
+        let sep_start = q;
+        while q < bytes.len() && (bytes[q].is_ascii_whitespace() || bytes[q] == b'-') {
+            q += 1_usize;
+        }
+        if q > sep_start {
+            pos = q;
+        }
+    }
+    trimmed[pos..].trim().to_string()
+}
+
+/// Thông tin một model khả dụng được phân tích từ phản hồi RPC của web Gemini.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelKhaDung {
+    pub model_id: String,
+    pub model_name: String,
+    pub display_name: String,
+    pub description: String,
+    pub capacity: u64,
+    pub capacity_field: u32,
+    pub model_number: u64,
+    pub mode_category: u64,
+    pub is_available: bool,
+    pub aliases: Vec<String>,
+    pub slug: String,
+    pub thinking: bool,
+}
+
+/// Tính `(capacity, capacity_field)` cho header model từ cờ tài khoản.
+pub fn tinh_dung_luong_model(tier_flags: &[i64], capability_flags: &[i64]) -> (u64, u32) {
+    let tier = if tier_flags.contains(&16_i64) || capability_flags.contains(&106_i64) {
+        3_u64
+    } else if capability_flags.contains(&198_i64) {
+        6_u64
+    } else if tier_flags.contains(&8_i64)
+        || (capability_flags.contains(&19_i64) && !capability_flags.contains(&106_i64))
+    {
+        2_u64
+    } else if capability_flags.contains(&115_i64) {
+        4_u64
+    } else {
+        1_u64
+    };
+
+    let promo = if tier_flags.contains(&21_i64) {
+        1_u64
+    } else if tier_flags.contains(&22_i64) {
+        2_u64
+    } else {
+        0_u64
+    };
+
+    if tier == 3_u64 || tier == 6_u64 {
+        (tier, 12_u32)
+    } else if promo != 0_u64 {
+        (promo, 13_u32)
+    } else {
+        (tier, 12_u32)
+    }
+}
+
+/// Suy ra tên model chuẩn (`model_name`) và danh sách bí danh (`aliases`) đã khử trùng, sắp xếp.
+pub fn suy_ten_va_bi_danh_model(
+    model_id: &str,
+    category_name: &str,
+    display_name: &str,
+    slug: &str,
+    model_number: u64,
+) -> (String, Vec<String>) {
+    let mut aliases_set: BTreeSet<String> = BTreeSet::new();
+
+    if !model_id.is_empty() {
+        aliases_set.insert(model_id.to_lowercase());
+    }
+
+    let cat_clean = category_name.trim();
+    let disp_clean = display_name.trim();
+    let slug_clean = slug.trim().to_lowercase();
+
+    let mode_label = match model_number {
+        1_u64 => Some("hydrogen"),
+        3_u64 => Some("neon"),
+        6_u64 => Some("auto"),
+        8_u64 => Some("carbon"),
+        _ => None,
+    };
+    if let Some(label) = mode_label {
+        aliases_set.insert(label.to_string());
+        aliases_set.insert(format!("gemini-{label}"));
+    }
+
+    let slug_short = if !slug_clean.is_empty() {
+        bo_tien_to_phien_ban_model(&slug_clean)
+    } else {
+        String::new()
+    };
+    if !slug_short.is_empty() {
+        aliases_set.insert(slug_short.clone());
+        aliases_set.insert(format!("gemini-{slug_short}"));
+    }
+
+    let cat_slug = cat_clean.to_lowercase().replace(' ', "-");
+    if !cat_clean.is_empty() {
+        aliases_set.insert(cat_clean.to_lowercase());
+        aliases_set.insert(cat_slug.clone());
+        aliases_set.insert(format!("gemini-{cat_slug}"));
+    }
+
+    let disp_base = bo_tien_to_phien_ban_display(disp_clean);
+    let disp_slug = if !disp_base.is_empty() {
+        let s = disp_base.to_lowercase().replace(' ', "-");
+        aliases_set.insert(disp_base.to_lowercase());
+        aliases_set.insert(s.clone());
+        aliases_set.insert(format!("gemini-{s}"));
+        s
+    } else {
+        String::new()
+    };
+
+    let primary_name = if let Some(label) = mode_label {
+        format!("gemini-{label}")
+    } else if !slug_short.is_empty() && slug_short.is_ascii() {
+        format!("gemini-{slug_short}")
+    } else if !cat_clean.is_empty() {
+        format!("gemini-{cat_slug}")
+    } else if !disp_base.is_empty() {
+        format!("gemini-{disp_slug}")
+    } else {
+        format!("gemini-{model_id}")
+    };
+
+    aliases_set.insert(primary_name.clone());
+    (primary_name, aliases_set.into_iter().collect())
+}
+
+fn mang_i64_tu_value(val: Option<&Value>) -> Vec<i64> {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter().filter_map(Value::as_i64).collect()
+}
+
+/// Phân tích danh sách [`ModelKhaDung`] từ thân RPC `part_body` (`part_body[15]`, `[16]`, `[17]`).
+///
+/// Khi `chua_xac_thuc` là `true` (phiên khách), chỉ model đầu tiên có `is_available = true`.
+pub fn phan_tich_models_tu_rpc(part_body: &Value, chua_xac_thuc: bool) -> Vec<ModelKhaDung> {
+    let Some(models_list) = part_body.get(15_usize).and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let tier_flags = mang_i64_tu_value(part_body.get(16_usize));
+    let capability_flags = mang_i64_tu_value(part_body.get(17_usize));
+    let (capacity, capacity_field) = tinh_dung_luong_model(&tier_flags, &capability_flags);
+
+    let mut ket_qua = Vec::new();
+    for m_data in models_list {
+        let Some(m_arr) = m_data.as_array() else {
+            continue;
+        };
+        let Some(model_id) = m_arr
+            .first()
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+
+        let category_name = m_arr
+            .get(1_usize)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| m_arr.get(10_usize).and_then(Value::as_str))
+            .unwrap_or("");
+        let display_name_raw = m_arr
+            .get(11_usize)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                m_arr
+                    .get(19_usize)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| m_arr.get(1_usize).and_then(Value::as_str))
+            .unwrap_or("");
+        let description = m_arr
+            .get(12_usize)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| m_arr.get(2_usize).and_then(Value::as_str))
+            .unwrap_or("");
+
+        let (model_number, mode_name_number) =
+            if let Some(n) = m_arr.get(17_usize).and_then(Value::as_i64) {
+                let n_u64 = u64::try_from(n.max(0_i64)).unwrap_or(0_u64);
+                (n_u64, n_u64)
+            } else {
+                let n_u64 = m_arr
+                    .get(9_usize)
+                    .and_then(Value::as_i64)
+                    .and_then(|n| u64::try_from(n).ok())
+                    .unwrap_or(1_u64);
+                (n_u64, 0_u64)
+            };
+
+        let is_available = !(chua_xac_thuc && !ket_qua.is_empty());
+        let (mut model_name, aliases) = suy_ten_va_bi_danh_model(
+            model_id,
+            category_name,
+            display_name_raw,
+            "",
+            mode_name_number,
+        );
+        // Hai model cùng loại: giữ cả hai, model sau gọi bằng mã riêng.
+        if ket_qua.iter().any(|m: &ModelKhaDung| m.model_name == model_name) {
+            model_name = format!("gemini-{model_id}");
+        }
+
+        let thinking = if let Some(b) = m_arr.get(15_usize).and_then(Value::as_bool) {
+            b
+        } else {
+            let combined = format!("{category_name} {display_name_raw}").to_lowercase();
+            combined.contains("neon")
+                || combined.contains("thinking")
+                || combined.contains("carbon")
+        };
+
+        let mode_category = if model_number > 0_u64 {
+            model_number
+        } else {
+            let mode_text = format!("{category_name} {display_name_raw}").to_lowercase();
+            if mode_text.contains("hydrogen") {
+                1_u64
+            } else if mode_text.contains("neon") {
+                3_u64
+            } else if mode_text.contains("carbon") {
+                8_u64
+            } else if mode_text.contains("auto") {
+                6_u64
+            } else {
+                0_u64
+            }
+        };
+
+        let display_name = if !display_name_raw.is_empty() {
+            display_name_raw.to_string()
+        } else if !category_name.is_empty() {
+            category_name.to_string()
+        } else {
+            model_id.to_string()
+        };
+
+        ket_qua.push(ModelKhaDung {
+            model_id: model_id.to_string(),
+            model_name,
+            display_name,
+            description: description.to_string(),
+            capacity,
+            capacity_field,
+            model_number,
+            mode_category,
+            is_available,
+            aliases,
+            slug: String::new(),
+            thinking,
+        });
+    }
+    ket_qua
+}
+
+/// Tìm model trong danh sách theo 3 mức ưu tiên:
+/// 1. Khớp chính xác `model_name`, `display_name`, hoặc `model_id`.
+/// 2. Khớp chính xác trong `aliases`.
+/// 3. Khớp chuẩn hoá không phân biệt phiên bản qua [`bo_tien_to_phien_ban_model`].
+pub fn tim_model_trong_danh_sach<'a>(
+    ds: &'a [ModelKhaDung],
+    ten: &str,
+) -> Option<&'a ModelKhaDung> {
+    let target = ten.trim().to_lowercase();
+    if target.is_empty() {
+        return None;
+    }
+    if let Some(m) = ds.iter().find(|m| {
+        m.model_name.to_lowercase() == target
+            || m.display_name.to_lowercase() == target
+            || m.model_id.to_lowercase() == target
+    }) {
+        return Some(m);
+    }
+    if let Some(m) = ds
+        .iter()
+        .find(|m| m.aliases.iter().any(|a| a.to_lowercase() == target))
+    {
+        return Some(m);
+    }
+    let target_norm = bo_tien_to_phien_ban_model(&target);
+    if target_norm.is_empty() {
+        return None;
+    }
+    ds.iter().find(|m| {
+        bo_tien_to_phien_ban_model(&m.model_name) == target_norm
+            || m.aliases
+                .iter()
+                .any(|a| bo_tien_to_phien_ban_model(a) == target_norm)
+    })
 }
 
 /// Bỏ tiền tố `"gemini-web/"` ở đầu tên model nếu có (sau khi cắt khoảng trắng).
@@ -80,64 +432,23 @@ pub fn tach_tien_to(model: Option<&str>) -> String {
         .to_string()
 }
 
-/// Giải quyết tên model (có hoặc không có tiền tố) sang mã ổn định.
+/// Chọn model theo tên người dùng gọi (có hoặc không có tiền tố module), chỉ trong những model tài khoản công bố.
 ///
-/// Chỉ chuỗi rỗng hoặc `"auto"` được rơi về `MODEL_MAC_DINH`. Tên lạ không nằm
-/// trong `biet_them` hay bảng bí danh sẽ trả về `Err` để caller phản hồi HTTP 400.
-pub fn giai_quyet_model(ten: Option<&str>, biet_them: &[String]) -> Result<String, String> {
-    const TIEN_TO_STRIP: &[&str] = &["gemini-web/", "gma/", "gemini_web_api/"];
-
-    let raw = ten.unwrap_or("").trim();
-    let raw_lower = raw.to_ascii_lowercase();
-    let mut m = raw;
-    for pfx in TIEN_TO_STRIP {
-        if raw_lower.starts_with(pfx) {
-            m = &raw[pfx.len()..];
-            break;
-        }
+/// Để trống hoặc `auto` thì lấy model tài khoản để đầu danh sách. Tên lạ trả `None`: không đoán, không đổi sang model khác.
+pub fn chon_model<'a>(ds: &'a [ModelKhaDung], ten: Option<&str>) -> Option<&'a ModelKhaDung> {
+    let ten = tach_tien_to(ten);
+    let dau_tien = || ds.iter().find(|m| m.is_available);
+    if ten.is_empty() {
+        return dau_tien();
     }
-
-    if m.is_empty() || m.eq_ignore_ascii_case("auto") {
-        return Ok(MODEL_MAC_DINH.to_string());
-    }
-    if biet_them.iter().any(|x| x == m) {
-        return Ok(m.to_string());
-    }
-
-    let m_lower = m.to_lowercase();
-    if biet_them.iter().any(|x| x == &m_lower) {
-        return Ok(m_lower);
-    }
-
-    match m_lower.as_str() {
-        "3.5-flash" | "3.5-flash-lite" | "flash" | "flash-lite" | "auto" | "gemini-3-flash"
-        | "gemini-flash-lite" => Ok("gemini-3-flash".to_string()),
-        "3.1-pro" | "pro" | "gemini-3-pro" => Ok("gemini-3-pro".to_string()),
-        _ => Err(format!("model '{raw}' không có trong danh sách hỗ trợ")),
-    }
-}
-
-/// Giải quyết tên model đầy đủ dạng `"gemini-web/<tên>"` sang mã ổn định.
-pub fn giai_quyet_model_day_du(
-    model: Option<&str>,
-    biet_them: &[String],
-) -> Result<String, String> {
-    let da_tach = tach_tien_to(model);
-    giai_quyet_model(Some(&da_tach), biet_them)
+    tim_model_trong_danh_sach(ds, &ten)
+        .filter(|m| m.is_available)
+        .or_else(|| ten.eq_ignore_ascii_case("auto").then(dau_tien).flatten())
 }
 
 /// Ghép tiền tố `"gemini-web/"` vào tên thân thiện để tạo ID đầy đủ.
 pub fn id_day_du(ten_than_thien: &str) -> String {
     format!("{TIEN_TO}/{ten_than_thien}")
-}
-
-/// Ánh xạ mã model ổn định sang tên chuẩn gửi trong payload `f.req` của web Gemini.
-pub fn ten_chuan_cua_model(ma_on_dinh: &str) -> String {
-    match ma_on_dinh {
-        "gemini-3-flash" => "gemini-3-flash".to_string(),
-        "gemini-3-pro" => "gemini-3-pro".to_string(),
-        other => other.to_string(),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -600,18 +911,37 @@ fn bo_hang_rao_markdown(s: &str) -> &str {
     cur.trim()
 }
 
-/// Phân tích đầu ra của model để trích xuất `tool_calls` an toàn.
+/// Kết quả chi tiết khi trích xuất `tool_calls` từ văn bản phản hồi model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KetQuaTrichXuatToolCalls {
+    pub van_ban_sach: String,
+    pub tool_calls: Vec<Value>,
+    pub cong_cu_khong_khai_bao: Vec<String>,
+}
+
+fn lam_sach_ten_cong_cu_log(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control())
+        .take(64_usize)
+        .collect()
+}
+
+/// Phân tích đầu ra của model để trích xuất `tool_calls` an toàn kèm danh sách công cụ không khai báo.
 ///
 /// Tuân thủ 5 luật bảo mật:
-/// - (a) Chỉ chấp nhận tên công cụ nằm trong `tools` đã khai báo.
+/// - (a) Chỉ chấp nhận tên công cụ nằm trong `tools` đã khai báo (ghi cảnh báo và bỏ qua tên lạ).
 /// - (b) Kiểm tra tham số theo JSON Schema của công cụ qua `kiem_tra_json_schema`.
 /// - (c) Kiểm tra tính cân xứng thẻ `[ToolCalls]`/`[/ToolCalls]`, `[Call:]`/`[/Call]`,
 ///   `[CallParameter:]`/`[/CallParameter]` (thiếu đóng → bỏ lời gọi dở dang).
 /// - (d) Giới hạn tối đa 16 lời gọi mỗi lượt và mỗi tham số `<= 65_536` ký tự.
 /// - (e) Sinh `id` ngẫu nhiên dạng `"call_"` + 24 ký tự hex cho mỗi lời gọi.
-pub fn trich_xuat_tool_calls(text: &str, tools: &[Value]) -> (String, Vec<Value>) {
+pub fn trich_xuat_tool_calls_chi_tiet(text: &str, tools: &[Value]) -> KetQuaTrichXuatToolCalls {
     if tools.is_empty() || text.is_empty() {
-        return (text.to_string(), Vec::new());
+        return KetQuaTrichXuatToolCalls {
+            van_ban_sach: text.to_string(),
+            tool_calls: Vec::new(),
+            cong_cu_khong_khai_bao: Vec::new(),
+        };
     }
 
     let empty_schema = json!({});
@@ -627,7 +957,11 @@ pub fn trich_xuat_tool_calls(text: &str, tools: &[Value]) -> (String, Vec<Value>
     }
 
     let Some((block_start, block_end)) = tim_khoi_tool_calls(text) else {
-        return (text.to_string(), Vec::new());
+        return KetQuaTrichXuatToolCalls {
+            van_ban_sach: text.to_string(),
+            tool_calls: Vec::new(),
+            cong_cu_khong_khai_bao: Vec::new(),
+        };
     };
 
     let block_content =
@@ -635,6 +969,8 @@ pub fn trich_xuat_tool_calls(text: &str, tools: &[Value]) -> (String, Vec<Value>
     let cleaned_text = xoa_tat_ca_khoi_tool_calls(text);
 
     let mut valid_calls: Vec<Value> = Vec::new();
+    let mut cong_cu_khong_khai_bao: Vec<String> = Vec::new();
+    let mut so_bo_cong_cu_la = 0_usize;
     let mut pos = 0_usize;
 
     while let Some(rel_call_mo) = tim_khong_phan_biet(&block_content[pos..], THE_MO_CALL) {
@@ -661,8 +997,15 @@ pub fn trich_xuat_tool_calls(text: &str, tools: &[Value]) -> (String, Vec<Value>
         let body = &block_content[body_start..body_start + body_end_rel];
         pos = body_start + body_end_rel + THE_DONG_CALL.len();
 
-        // (a) Tên công cụ bắt buộc nằm trong danh sách khai báo
+        // (a) Tên công cụ bắt buộc nằm trong danh sách khai báo; nếu lạ thì gom lại cảnh báo một lần và bỏ qua
         let Some(&schema) = ten_hop_le.get(name) else {
+            so_bo_cong_cu_la = so_bo_cong_cu_la.saturating_add(1_usize);
+            let ten_log = lam_sach_ten_cong_cu_log(name);
+            if cong_cu_khong_khai_bao.len() < TOI_DA_LOI_GOI_CONG_CU
+                && !cong_cu_khong_khai_bao.contains(&ten_log)
+            {
+                cong_cu_khong_khai_bao.push(ten_log);
+            }
             continue;
         };
 
@@ -759,7 +1102,27 @@ pub fn trich_xuat_tool_calls(text: &str, tools: &[Value]) -> (String, Vec<Value>
         }));
     }
 
-    (cleaned_text, valid_calls)
+    if so_bo_cong_cu_la > 0_usize {
+        tracing::warn!(
+            so_luong = so_bo_cong_cu_la,
+            danh_sach = %cong_cu_khong_khai_bao.join(","),
+            "gemini-web: bỏ các lời gọi công cụ không khai báo"
+        );
+    }
+
+    KetQuaTrichXuatToolCalls {
+        van_ban_sach: cleaned_text,
+        tool_calls: valid_calls,
+        cong_cu_khong_khai_bao,
+    }
+}
+
+/// Phân tích đầu ra của model để trích xuất `tool_calls` an toàn.
+///
+/// Bao bọc [`trich_xuat_tool_calls_chi_tiet`] để giữ tương thích chữ ký cũ.
+pub fn trich_xuat_tool_calls(text: &str, tools: &[Value]) -> (String, Vec<Value>) {
+    let kq = trich_xuat_tool_calls_chi_tiet(text, tools);
+    (kq.van_ban_sach, kq.tool_calls)
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,38 +1423,12 @@ mod tests {
     }
 
     #[test]
-    fn anh_xa_va_giai_quyet_model() {
-        assert_eq!(nhan_model("gemini-3-flash"), "Gemini 3 Flash");
-        assert_eq!(nhan_model("gemini-3-pro"), "Gemini 3 Pro");
-        assert_eq!(nhan_model("khac"), "khac");
-
+    fn tien_to_model() {
         assert_eq!(tach_tien_to(Some("gemini-web/3.5-flash")), "3.5-flash");
         assert_eq!(tach_tien_to(Some("  flash  ")), "flash");
         assert_eq!(tach_tien_to(None), "");
 
         assert_eq!(id_day_du("gemini-3-flash"), "gemini-web/gemini-3-flash");
-        assert_eq!(ten_chuan_cua_model("gemini-3-pro"), "gemini-3-pro");
-
-        let biet_them = ["model-moi".to_string()];
-        assert_eq!(giai_quyet_model(None, &biet_them).expect("rỗng -> mặc định"), MODEL_MAC_DINH);
-        assert_eq!(giai_quyet_model(Some("auto"), &biet_them).expect("auto"), MODEL_MAC_DINH);
-        assert_eq!(
-            giai_quyet_model(Some("GMA/3.1-pro"), &biet_them).expect("gma/3.1-pro"),
-            "gemini-3-pro"
-        );
-        assert_eq!(
-            giai_quyet_model(Some("gemini_web_api/flash-lite"), &biet_them).expect("flash-lite"),
-            "gemini-3-flash"
-        );
-        assert_eq!(
-            giai_quyet_model(Some("MODEL-MOI"), &biet_them).expect("case insensitive biet_them"),
-            "model-moi"
-        );
-        assert_eq!(
-            giai_quyet_model_day_du(Some("gemini-web/pro"), &biet_them).expect("day du"),
-            "gemini-3-pro"
-        );
-        assert!(giai_quyet_model(Some("gpt-4o-la"), &biet_them).is_err());
     }
 
     #[test]
@@ -1297,5 +1634,123 @@ mod tests {
         assert!(c_err.contains("lỗi thử"));
 
         assert_eq!(dong_done(), b"data: [DONE]\n\n");
+    }
+
+    #[test]
+    fn tinh_dung_luong_va_chuan_hoa_ten_model() {
+        assert_eq!(tinh_dung_luong_model(&[], &[]), (1_u64, 12_u32));
+        assert_eq!(tinh_dung_luong_model(&[], &[115_i64]), (4_u64, 12_u32));
+        assert_eq!(tinh_dung_luong_model(&[8_i64], &[]), (2_u64, 12_u32));
+        assert_eq!(tinh_dung_luong_model(&[], &[19_i64]), (2_u64, 12_u32));
+        assert_eq!(tinh_dung_luong_model(&[16_i64], &[]), (3_u64, 12_u32));
+        assert_eq!(tinh_dung_luong_model(&[], &[106_i64]), (3_u64, 12_u32));
+        assert_eq!(tinh_dung_luong_model(&[], &[198_i64]), (6_u64, 12_u32));
+        assert_eq!(tinh_dung_luong_model(&[21_i64], &[]), (1_u64, 13_u32));
+        assert_eq!(tinh_dung_luong_model(&[8_i64, 22_i64], &[]), (2_u64, 13_u32));
+        assert_eq!(tinh_dung_luong_model(&[16_i64, 21_i64], &[]), (3_u64, 12_u32));
+        assert_eq!(tinh_dung_luong_model(&[22_i64], &[198_i64]), (6_u64, 12_u32));
+
+        assert_eq!(bo_tien_to_phien_ban_model("gemini-2.5-pro"), "pro");
+        assert_eq!(bo_tien_to_phien_ban_model("gemini-3.0-flash"), "flash");
+        assert_eq!(bo_tien_to_phien_ban_model("GEMINI_3.1_FLASH_LITE"), "flash-lite");
+        assert_eq!(bo_tien_to_phien_ban_model("gemini-hydrogen"), "hydrogen");
+    }
+
+    #[test]
+    fn suy_ten_phan_tich_rpc_va_tim_model() {
+        let (ten, aliases) =
+            suy_ten_va_bi_danh_model("hex_auto", "自动", "自动", "", 6_u64);
+        assert_eq!(ten, "gemini-auto");
+        assert!(aliases.contains(&"auto".to_string()));
+        assert!(aliases.contains(&"gemini-auto".to_string()));
+        assert!(aliases.contains(&"hex_auto".to_string()));
+
+        let (ten_slug, _) =
+            suy_ten_va_bi_danh_model("hex_pro", "Pro", "Gemini 2.5 Pro", "gemini-2.5-pro", 0_u64);
+        assert_eq!(ten_slug, "gemini-pro");
+
+        let mut m1 = vec![Value::Null; 20_usize];
+        m1[0_usize] = json!("id_auto");
+        m1[1_usize] = json!("自动");
+        m1[11_usize] = json!("自动");
+        m1[12_usize] = json!("Chế độ tự động");
+        m1[17_usize] = json!(6);
+
+        let mut m2 = vec![Value::Null; 20_usize];
+        m2[0_usize] = json!("id_neon");
+        m2[1_usize] = json!("Thinking");
+        m2[11_usize] = json!("Gemini Thinking");
+        m2[12_usize] = json!("Suy luận sâu");
+        m2[17_usize] = json!(3);
+
+        let mut part_body = vec![Value::Null; 18_usize];
+        part_body[15_usize] = Value::Array(vec![Value::Array(m1), Value::Array(m2)]);
+        part_body[16_usize] = json!([16]);
+        part_body[17_usize] = json!([]);
+
+        let ds = phan_tich_models_tu_rpc(&Value::Array(part_body), true);
+        assert_eq!(ds.len(), 2_usize);
+        assert_eq!(ds[0_usize].model_name, "gemini-auto");
+        assert!(ds[0_usize].is_available);
+        assert_eq!(ds[0_usize].capacity, 3_u64);
+        assert_eq!(ds[0_usize].capacity_field, 12_u32);
+        assert_eq!(ds[1_usize].model_name, "gemini-neon");
+        assert!(!ds[1_usize].is_available);
+        assert!(ds[1_usize].thinking);
+
+        assert_eq!(
+            tim_model_trong_danh_sach(&ds, "gemini-auto").map(|m| m.model_id.as_str()),
+            Some("id_auto")
+        );
+        assert_eq!(
+            tim_model_trong_danh_sach(&ds, "thinking").map(|m| m.model_id.as_str()),
+            Some("id_neon")
+        );
+        assert_eq!(
+            tim_model_trong_danh_sach(&ds, "gemini-2.5-neon").map(|m| m.model_id.as_str()),
+            Some("id_neon")
+        );
+
+        // Để trống lấy model đầu danh sách; tên lạ và model không được dùng thì không đổi sang model khác.
+        let chon = |ten| chon_model(&ds, ten).map(|m| m.model_id.as_str());
+        assert_eq!([None, Some(""), Some("auto"), Some("gemini-web/gemini-auto")].map(chon), [Some("id_auto"); 4]);
+        assert_eq!([Some("gemini-3-flash"), Some("gpt-4o"), Some("gemini-web/gemini-neon")].map(chon), [None; 3]);
+        assert!(chon_model(&[], None).is_none());
+
+        // Hai model cùng loại đều còn, mỗi model một tên.
+        let cung_loai = json!([null, null, null, null, null, null, null, null, null, null, null, null, null, null, 1000,
+            [["a1", "Fast"], ["b2", "Fast"]]]);
+        let ten: Vec<_> = phan_tich_models_tu_rpc(&cung_loai, false).into_iter().map(|m| m.model_name).collect();
+        assert_eq!(ten, ["gemini-fast", "gemini-b2"]);
+    }
+
+    #[test]
+    fn trich_xuat_tool_calls_bo_cong_cu_khong_khai_bao() {
+        let tools = [cong_cu_thoi_tiet()];
+
+        let hon_hop = "Kết quả:\n[ToolCalls]\
+            [Call:cong_cu_la][CallParameter:x]1[/CallParameter][/Call]\
+            [Call:lay_thoi_tiet][CallParameter:thanh_pho]Hà Nội[/CallParameter][/Call]\
+            [/ToolCalls]";
+        let kq = trich_xuat_tool_calls_chi_tiet(hon_hop, &tools);
+        assert_eq!(kq.van_ban_sach, "Kết quả:");
+        assert_eq!(kq.tool_calls.len(), 1_usize);
+        assert_eq!(kq.tool_calls[0_usize]["function"]["name"], "lay_thoi_tiet");
+        assert_eq!(kq.cong_cu_khong_khai_bao, vec!["cong_cu_la".to_string()]);
+
+        let chi_la = "Xin chào\n[ToolCalls][Call:khong_ton_tai][CallParameter:a]b[/CallParameter][/Call][/ToolCalls]";
+        let kq_la = trich_xuat_tool_calls_chi_tiet(chi_la, &tools);
+        assert_eq!(kq_la.van_ban_sach, "Xin chào");
+        assert!(kq_la.tool_calls.is_empty());
+        assert_eq!(kq_la.cong_cu_khong_khai_bao, vec!["khong_ton_tai".to_string()]);
+
+        let mut nhieu_la = String::from("[ToolCalls]");
+        for i in 0_usize..25_usize {
+            nhieu_la.push_str(&format!("[Call:la_{i}][/Call]"));
+        }
+        nhieu_la.push_str("[Call:la_0][/Call][/ToolCalls]");
+        let kq_nhieu = trich_xuat_tool_calls_chi_tiet(&nhieu_la, &tools);
+        assert!(kq_nhieu.tool_calls.is_empty());
+        assert_eq!(kq_nhieu.cong_cu_khong_khai_bao.len(), TOI_DA_LOI_GOI_CONG_CU);
     }
 }

@@ -19,7 +19,7 @@
     "ten": "Nhà cung cấp AI",
     "thu_tu": 2
   },
-  "mo_ta": "Trò chuyện với ChatGPT bản web qua giao thức nội bộ của chatgpt.com (/backend-api), xác thực bằng Bearer <redacted> do người dùng dán — miễn phí, không cần API key, không browser.",
+  "mo_ta": "Dùng chatgpt.com bằng tài khoản ChatGPT đã đăng nhập, kể cả bản Free: chuyển giọng nói thành chữ, đọc danh sách model và hạn mức thật. Trò chuyện và vẽ ảnh qua đường web chỉ chạy khi OpenAI không đòi mã xác minh; còn đòi thì w2a báo rõ, hãy liên kết Codex để trò chuyện bằng chính tài khoản đó.",
   "muc": [
     {
       "can": [
@@ -29,7 +29,7 @@
       "nhan": "Trò chuyện"
     }
   ],
-  "phien_ban": "0.1.3",
+  "phien_ban": "0.2.0",
   "tai_nguyen": {
     "dia_mb": null,
     "ghi_chu": "Dùng giao thức nội bộ của web app chatgpt.com (học luồng từ kho tham khảo chatgpt2api, không chính thức). OpenAI đổi web có thể làm module ngừng hoạt động; dùng cá nhân, tự chịu rủi ro. Giai đoạn này chưa gửi/nhận ảnh, video; chưa tự làm mới token (hết hạn thì dán lại).",
@@ -43,7 +43,7 @@
   "tien_to": "chatgpt-web",
   "truong_cau_hinh": [
     {
-      "bat_buoc": true,
+      "bat_buoc": false,
       "khoa": "tai_khoan",
       "kieu": "danh_sach_bi_mat",
       "mac_dinh": null,

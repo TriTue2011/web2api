@@ -105,3 +105,16 @@ def test_chromium_nhan_proxy_khi_da_cau_hinh(monkeypatch):
 def test_chromium_khong_proxy_khi_chua_cau_hinh(monkeypatch):
     kwargs = _mo_context("chromium", False, monkeypatch)
     assert "proxy" not in kwargs
+
+
+def test_chromium_khong_dang_nhap_vao_chinh_trinh_duyet(monkeypatch):
+    # Thiếu cờ này, lần mở sau Chrome tự đăng xuất mọi phiên Google trên web.
+    kwargs = _mo_context("chromium", False, monkeypatch)
+    assert "--allow-browser-signin=false" in kwargs["args"]
+
+
+@pytest.mark.parametrize("engine", ["chromium", "firefox"])
+def test_trinh_duyet_tu_khai_dung_no_la_gi(engine, monkeypatch):
+    # Từng ép khai «Windows» trên máy Linux: trang nào đối chiếu cũng thấy khai sai.
+    kwargs = _mo_context(engine, False, monkeypatch)
+    assert "user_agent" not in kwargs and not [a for a in kwargs.get("args", []) if a.startswith("--user-agent")]

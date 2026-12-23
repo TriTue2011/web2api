@@ -68,9 +68,9 @@ def test_hai_tab_admin_va_user(trang, tmp_path, monkeypatch):
         trang.cho("document.getElementById('tab-bao-mat') && document.getElementById('tab-nguoi-dung')", mo_ta="hai tab")
         sel = lambda t: trang.js(f"document.getElementById('{t}').getAttribute('aria-selected')")  # noqa: E731
         assert sel("tab-bao-mat") == "true" and sel("tab-nguoi-dung") == "false", "mặc định Bảo mật"
-        trang.cho("document.querySelectorAll('[data-mo-muc]').length === 6", mo_ta="mục tab Bảo mật")
+        trang.cho("document.querySelectorAll('[data-mo-muc]').length === 8", mo_ta="mục tab Bảo mật")
         bm = _muc(trang)
-        assert set(bm) == {"hai-buoc", "khoa-dang-nhap", "sao-luu-khoi-phuc", "tao-khoa-toi", "danh-sach-khoa-toi", "doi-mat-khau"}, bm
+        assert set(bm) == {"khoa-dich-vu-ngoai", "hai-buoc", "mat-khau-xem-trinh-duyet", "khoa-dang-nhap", "sao-luu-khoi-phuc", "tao-khoa-toi", "danh-sach-khoa-toi", "doi-mat-khau"}, bm
 
         # bấm tab Người dùng: nội dung tách biệt, địa chỉ ghi nhớ tab
         trang.bam("document.getElementById('tab-nguoi-dung')")

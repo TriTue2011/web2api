@@ -81,6 +81,18 @@ class _DinhViGia:
     async def click(self, timeout=None, force=False):
         self._trang._da_click.append(self._sel)
 
+    def locator(self, sel):
+        return self._trang.locator(sel)
+
+    async def element_handle(self):
+        return self
+
+    async def evaluate(self, ma, doi_so=None):
+        return True  # nút giả luôn cùng form với ô
+
+    async def press(self, phim, timeout=None):
+        await self._trang.keyboard.press(phim)
+
 
 class _TrangGia:
     def __init__(self, *, status_goto=200, headers_goto=None, co_iframe_cf=False,

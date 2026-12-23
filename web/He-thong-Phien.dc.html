@@ -13,24 +13,22 @@
 <helmet>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
 <style>
-main.pg{padding:32px 32px 48px;gap:20px}
 .phien-tom-tat{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#tom-tat-phien{white-space:normal;min-height:26px;padding:3px 10px;line-height:1.35;background:#EEECE7;color:var(--ink)}
 .luoi-phien{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));gap:12px}
-.the-phien{border:1px solid #E4E2DC;border-radius:14px;background:#fff;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
-.phien-dau{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.the-phien{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.phien-dau{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .phien-ten{font-weight:600;font-size:15px;line-height:1.3;margin:0;overflow-wrap:anywhere}
 .phien-chi-tiet{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:4px}
 .phien-hanh-dong{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:auto}
-.huy-trang-thai{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--line)}
+.huy-trang-thai{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
 .tt-song{background:#EEF7F1;border-color:#B7DDD5;color:#0B5A53}
 .tt-can{background:#FEF6E7;border-color:#F5C96B;color:#8A5A00}
 .tt-chua-ro{background:var(--bg);color:var(--mute)}
-.nhom-mo{display:flex;flex-direction:column;gap:12px;margin-top:4px}
-.nut-nhom{width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);font:inherit;text-align:left;cursor:pointer;padding:14px 16px}
-.nut-nhom:hover{border-color:#C9C6BC}
-.nhom-tieu-de{font-weight:600;font-size:16px;margin:0}
-.nhom-phu{font-size:12px;color:var(--mute)}
-@media (max-width:1023px){main.pg{padding:12px 16px 24px}}
+.nhom-phien{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden}
+.nhom-mo{display:flex;flex-direction:column;gap:12px;padding:12px 16px 16px;border-top:1px solid var(--line)}
+.nhom-tieu-de{font-weight:600;font-size:13.5px;overflow-wrap:anywhere}
+@media (max-width:1023px){.nhom-mo{padding:12px 14px 14px}}
 </style>
 </helmet>
 <div class="goc">
@@ -53,7 +51,7 @@ main.pg{padding:32px 32px 48px;gap:20px}
 
 <main class="pg">
 <h1 class="an-chu">Hệ thống — Phiên tài khoản</h1>
-<sc-if value="{{coLoiTaiTrang}}"><p role="alert" class="bao bao-loi" style="display:flex;align-items:center;justify-content:space-between;gap:12px"><span>{{loiTaiTrang}}</span><button type="button" class="nut nut-nho" onClick="{{taiLai}}">Thử lại</button></p></sc-if>
+<sc-if value="{{coLoiTaiTrang}}"><div role="alert" class="loi-tai"><span>{{loiTaiTrang}}</span><button type="button" class="nut nut-nho" onClick="{{taiLai}}">Thử lại</button></div></sc-if>
 
 <sc-if value="{{laAdmin}}">
 <div class="phien-tom-tat">
@@ -61,17 +59,19 @@ main.pg{padding:32px 32px 48px;gap:20px}
 <button type="button" class="nut nut-nho" id="nut-tai-lai" onClick="{{taiLai}}" disabled="{{dangTai}}">Tải lại</button>
 </div>
 
-<sc-if value="{{tinNhan}}"><div role="status" class="tin"><span>{{tinNhan}}</span><button type="button" onClick="{{dongTinNhan}}">×</button></div></sc-if>
+<sc-if value="{{tinNhan}}"><div role="status" class="tin"><span>{{tinNhan}}</span><button type="button" aria-label="Đóng thông báo" onClick="{{dongTinNhan}}">×</button></div></sc-if>
 <sc-if value="{{loiNhan}}"><p role="alert" class="bao bao-loi">{{loiNhan}}</p></sc-if>
 
 <sc-if value="{{dangTai}}"><p role="status" class="bao-cho">Đang đọc danh sách phiên…</p></sc-if>
-<sc-if value="{{khongCoPhien}}"><div class="bang-tb-rong" id="trang-thai-rong">Chưa có phiên tài khoản nào. Phiên xuất hiện khi một module cần đăng nhập (ví dụ module dùng cookie trình duyệt) đã được liên kết — hãy vào Hệ thống → AI hoặc Hệ thống → Module để thêm tài khoản.</div></sc-if>
+<sc-if value="{{phienChuaCo}}"><div class="rong"><span class="nhan-chua-co">{{chuaCoChu}}</span></div></sc-if>
+<sc-if value="{{khongCoPhien}}"><div class="rong" id="trang-thai-rong">Chưa có phiên tài khoản nào. Thêm tài khoản ở Hệ thống → AI hoặc Module.</div></sc-if>
 
 <sc-for list="{{cacNhom}}" as="m">
 <section class="nhom-phien" data-nhom="{{m.id}}">
-<button type="button" class="nut-nhom" id="{{m.idNut}}" data-mo-nhom="{{m.id}}" aria-expanded="{{m.moChu}}" aria-controls="{{m.idVung}}" onClick="{{m.batTat}}">
-<span><span class="nhom-tieu-de">{{m.ten}}</span><br><span class="nhom-phu">{{m.soPhien}} phiên · {{m.soCanXuLy}} cần xử lý</span></span>
-<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="{{m.muiTen}}"><path d="M6 9l6 6 6-6"></path></svg>
+<button type="button" class="nut-nhom muc-gap-nut" id="{{m.idNut}}" data-mo-nhom="{{m.id}}" aria-expanded="{{m.moChu}}" aria-controls="{{m.idVung}}" onClick="{{m.batTat}}">
+<span class="nhom-tieu-de">{{m.ten}}</span>
+<span class="dem-phai">{{m.soPhien}} phiên · {{m.soCanXuLy}} cần xử lý</span>
+<span class="mui" aria-hidden="true"></span>
 </button>
 <sc-if value="{{m.mo}}">
 <div class="nhom-mo" id="{{m.idVung}}" role="region" aria-labelledby="{{m.idNut}}">
@@ -112,7 +112,8 @@ main.pg{padding:32px 32px 48px;gap:20px}
 
 <nav aria-label="Điều hướng Hệ thống (điện thoại)" class="bn"><sc-for list="{{navHT}}" as="t">
 <sc-if value="{{t.khongCon}}"><a href="{{t.href}}" data-nav-duoi="{{t.id}}" aria-current="{{t.ac}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg><span>{{t.nhan}}</span><sc-if value="{{t.cham}}"><span class="cham" aria-hidden="true"></span></sc-if></a></sc-if>
-<sc-if value="{{t.coCon}}"><button type="button" data-nav-duoi="{{t.id}}" aria-current="{{t.ac}}" aria-haspopup="menu" aria-expanded="{{t.moChu}}" aria-label="{{t.nhan}}" onClick="{{t.bat}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg><span>{{t.nhan}}</span></button></sc-if>
+<sc-if value="{{t.coCon}}"><button type="button" data-nav-duoi="{{t.id}}" aria-current="{{t.ac}}" aria-haspopup="menu" aria-expanded="{{t.moChu}}" aria-label="{{t.nhan}}" onClick="{{t.bat}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg><span>{{t.nhan}}</span></button>
+<sc-if value="{{t.mo}}"><div class="bn-mui" aria-hidden="true" style="{{t.viTriMui}}"></div><div class="bn-menu" role="menu" aria-label="Mục trong {{t.nhan}}" style="{{t.viTri}}"><sc-for list="{{t.con}}" as="c"><a role="menuitem" href="{{c.href}}" data-nav-con-duoi="{{c.id}}" aria-current="{{c.ac}}" onClick="{{c.dong}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.d}}"></path></svg><span>{{c.nhan}}</span></a></sc-for></div></sc-if></sc-if>
 </sc-for></nav>
 
 </div>
@@ -145,6 +146,7 @@ class Component extends DCLogic {
       soTb: 0,
       menuMo: null,
       loiTaiTrang: '',
+      phienChuaCo: false,
       dangTai: false,
       cacPhien: [],
       tongPhien: 0,
@@ -163,7 +165,7 @@ class Component extends DCLogic {
   }
 
   async taiLai() {
-    this.setState({ dangTai: true, loiTaiTrang: '', loiNhan: '' });
+    this.setState({ dangTai: true, loiTaiTrang: '', phienChuaCo: false, loiNhan: '' });
     let toi;
     try {
       toi = await K.napToi();
@@ -192,10 +194,14 @@ class Component extends DCLogic {
       tong = (j && j.tong) || 0;
       canXuLy = (j && j.can_dang_nhap_tong) || 0;
     } catch (e) {
-      this.setState({ dangTai: false, loiTaiTrang: (e && e.message) || 'Không đọc được danh sách phiên.' });
+      if (K.laChuaCo(e)) {
+        this.setState({ tn, dangTai: false, phienChuaCo: true, cacPhien: [], tongPhien: 0, canDangNhapTong: 0 });
+        return;
+      }
+      this.setState({ tn, dangTai: false, loiTaiTrang: (e && e.message) || 'Không đọc được danh sách phiên.' });
       return;
     }
-    this.setState({ tn, dangTai: false, cacPhien: ds, tongPhien: tong, canDangNhapTong: canXuLy });
+    this.setState({ tn, dangTai: false, phienChuaCo: false, cacPhien: ds, tongPhien: tong, canDangNhapTong: canXuLy });
   }
 
   async kiemNgay(module, taiKhoan) {
@@ -288,12 +294,13 @@ class Component extends DCLogic {
       };
     });
 
+    const ql = K.quayLai(tn);
     return {
       hinh: K.BIEU_TUONG,
       navHT,
-      coQuayLai: false,
-      khongQuayLai: true,
-      quayLai: K.quayLai(tn),
+      coQuayLai: !!ql,
+      khongQuayLai: !ql,
+      quayLai: ql || {},
       menuMo: !!s.menuMo,
       dongMenu: () => this.setState({ menuMo: null }),
       phimNav: (e) => { if (e.key === 'Escape') this.setState({ menuMo: null }); },
@@ -307,6 +314,8 @@ class Component extends DCLogic {
       coLoiTaiTrang: !!s.loiTaiTrang,
       loiTaiTrang: s.loiTaiTrang,
       taiLai: () => this.taiLai(),
+      phienChuaCo: !!s.phienChuaCo,
+      chuaCoChu: K.CHUA_CO_CHU,
 
       tongPhien: s.tongPhien,
       canDangNhapTong: s.canDangNhapTong,
@@ -315,7 +324,7 @@ class Component extends DCLogic {
       loiNhan: s.loiNhan,
 
       dangTai: s.dangTai,
-      khongCoPhien: cacNhom.length === 0 && !s.dangTai && laAdmin,
+      khongCoPhien: cacNhom.length === 0 && !s.dangTai && laAdmin && !s.loiTaiTrang && !s.phienChuaCo,
       cacNhom,
     };
   }

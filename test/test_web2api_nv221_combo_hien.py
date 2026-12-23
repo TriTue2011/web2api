@@ -10,7 +10,7 @@
 LÀM (b): bỏ cờ `chua_co`; combo hiện khi ≥ 2 module AI đã LIÊN KẾT (đếm theo dữ
 liệu thật qua DIEU_KIEN có sẵn: can=[ai], toi_thieu=2, pham_vi mặc định
 'lien_ket' — không cờ cứng); tab Combo trong Hệ thống → AI: liệt kê combo,
-tạo/xoá combo, thứ tự bậc, ô «Đang dùng #1», nút «Gợi ý combo mặc định»
+tạo/xoá combo, thứ tự và trạng thái từng bậc, nút «Gợi ý»
 (GET /api/combo/goi-y: Codex trước → web sau, cùng nhóm).
 """
 

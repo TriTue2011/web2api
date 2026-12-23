@@ -1404,7 +1404,7 @@ class Module:
                         False, ma_loi="tham_so_khong_hop_le")
                 if not isinstance(google_mk, BiMatTam) or google_mk.da_xoa():
                     return _ket_qua_dang_nhap(
-                        False, ma_loi="thieu_tai_khoan_google", can_nguoi=True,
+                        False, ma_loi="thieu_tai_khoan_nho", can_nguoi=True,
                         huong_dan="Tài khoản khai đăng nhập qua Google nhưng "
                                   "chưa gắn được tài khoản Google đã lưu — "
                                   "kiểm tra lại trường «Đăng nhập bằng».")
@@ -1858,11 +1858,11 @@ class Module:
             return _ket_qua_dang_nhap(
                 False, ma_loi="cho_2fa", cho_2fa=True,
                 huong_dan="Mã xác nhận đã được gửi về email của tài khoản — "
-                          "mở hộp thư, nhập mã vào ô «Mã 2FA» rồi bấm gửi.")
+                          "mở hộp thư, nhập mã vào ô «Mã xác minh» rồi bấm gửi.")
         if trang_thai == "need_code":
             return _ket_qua_dang_nhap(
                 False, ma_loi="cho_2fa", cho_2fa=True,
-                huong_dan="Dịch vụ đang chờ mã 2FA — nhập mã vào ô «Mã 2FA» "
+                huong_dan="Dịch vụ đang chờ mã 2FA — nhập mã vào ô «Mã xác minh» "
                           "rồi bấm gửi (dịch vụ tự điền mã TOTP nếu tài "
                           "khoản đăng nhập đã lưu khoá TOTP).")
         if trang_thai == "need_captcha":
@@ -1922,7 +1922,7 @@ class Module:
         if trang_thai == "need_code":
             return _ket_qua_dang_nhap(
                 False, ma_loi="cho_2fa", cho_2fa=True,
-                huong_dan="ChatGPT đang chờ mã 2FA — nhập mã vào ô «Mã 2FA» "
+                huong_dan="ChatGPT đang chờ mã 2FA — nhập mã vào ô «Mã xác minh» "
                            "rồi bấm gửi (dịch vụ tự điền mã TOTP nếu tài khoản "
                            "đã lưu khoá TOTP).")
         if trang_thai == "need_captcha":
@@ -2025,7 +2025,7 @@ class Module:
         if trang_thai == "need_code":
             return _ket_qua_dang_nhap(
                 False, ma_loi="cho_2fa", cho_2fa=True,
-                huong_dan="Google đang chờ mã 2FA — nhập mã vào ô «Mã 2FA» rồi "
+                huong_dan="Google đang chờ mã 2FA — nhập mã vào ô «Mã xác minh» rồi "
                            "bấm gửi (dịch vụ tự điền mã TOTP nếu tài khoản đã "
                            "lưu khoá TOTP).")
         if trang_thai == "need_captcha":

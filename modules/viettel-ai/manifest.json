@@ -1,0 +1,40 @@
+{
+  "cung_cap": ["chat", "noi", "nghe", "nhung", "xep_hang"],
+  "giao_thuc": "openai",
+  "hang": "A",
+  "id": "viettel-ai",
+  "loai": "ai",
+  "loai_ten": "AI",
+  "loai_thu_tu": 25,
+  "nhom_con": {"id": "nha-cung-cap", "ten": "Nhà cung cấp AI", "thu_tu": 2},
+  "mo_ta": "Đọc tiếng Việt ra tiếng, nghe ra chữ, đọc giấy tờ và biển số xe, trò chuyện bằng Viettel AI. Có hai nguồn, nhập một hoặc cả hai: token gói Trải nghiệm (có lượt miễn phí) và khoá API Model Hub. Khi đọc và nghe, w2a dùng gói Trải nghiệm trước, hết lượt thì tự sang Model Hub.",
+  "phien_ban": "0.1.0",
+  "tai_nguyen": {
+    "dia_mb": null,
+    "ghi_chu": "Chỉ chạy trên lõi Rust, gọi thẳng viettelai.vn, không cần dịch vụ phụ.",
+    "gpu": false,
+    "mang_ra": ["viettelai.vn"],
+    "ram_them_mb": null
+  },
+  "ten": "Viettel AI",
+  "tien_to": "viettel-ai",
+  "truong_cau_hinh": [
+    {
+      "bat_buoc": false,
+      "khoa": "token_trai_nghiem",
+      "kieu": "danh_sach_bi_mat",
+      "mac_dinh": null,
+      "mo_ta": "Đăng nhập https://viettelai.vn, mở mục Token rồi tạo token. Dùng để đọc, nghe và nhận biển số xe. Mỗi token được kiểm bằng một câu đọc rất ngắn, tốn 8 ký tự hạn mức.",
+      "nhan": "Token gói Trải nghiệm"
+    },
+    {
+      "bat_buoc": false,
+      "khoa": "api_keys",
+      "kieu": "danh_sach_bi_mat",
+      "mac_dinh": null,
+      "mo_ta": "Khoá API tạo ở mục Model Hub của https://viettelai.vn. Cần khoá này để trò chuyện và đọc giấy tờ xe. Nhập nhiều khoá thì khoá hết lượt được cho nghỉ, w2a dùng khoá kế.",
+      "nhan": "Khoá API Model Hub"
+    }
+  ],
+  "yeu_cau_goi": []
+}

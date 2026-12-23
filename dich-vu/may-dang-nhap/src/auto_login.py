@@ -21,10 +21,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from .browser_pool import HoSoDangBan, pool
 
@@ -312,7 +313,7 @@ async def click_google_oauth_consent(page, timeout: float = 8.0) -> bool:
             url = page.url
         except Exception:
             url = ""
-        if "accounts.google.com" not in url:
+        if not tren_accounts(url):
             return False
         try:
             body_text = (await page.locator("body").inner_text(timeout=800)).lower()
@@ -517,16 +518,31 @@ async def start_auto_login(
     return session
 
 
-# URL fragments that mean an interactive Google sign-in / challenge is still
-# in progress. The persistent profile keeps __Secure-1PSID/SID cookies even
-# after Google signs the account out server-side, so cookie presence ALONE is
-# a false "logged in". If a live page is parked on one of these, a real
-# re-login is required regardless of leftover cookies.
-_SIGNIN_URL_MARKERS = (
-    "/signin/identifier", "/signin/v2", "/signin/challenge", "/challenge/pwd",
-    "/challenge/", "/signin/rejected", "/signin/selectchallenge",
-    "accountchooser", "/speedbump", "servicelogin",
-)
+def tren_accounts(url: str) -> bool:
+    """W2A: trang đang ở máy chủ đăng nhập của Google. So TÊN MÁY CHỦ: địa chỉ trang khác vẫn mang «accounts.google.com» trong
+    tham số ``continue``, dò cả dòng thì tưởng chưa đăng nhập xong (đo 23/12/2026 ở trang mời thêm ảnh hồ sơ)."""
+    return (urlparse(url or "").hostname or "") == "accounts.google.com"
+
+
+def _dang_hoi_dong_y(url: str) -> bool:
+    """W2A: trang hỏi đồng ý cho ứng dụng khác dùng tài khoản. Google chỉ hiện trang này sau khi đã đăng nhập xong."""
+    return re.fullmatch(r"/signin/oauth/(id|(\w+/)*consent\w*)", urlparse(url or "").path) is not None
+
+
+async def _qua_trang_moi_chao(page) -> None:
+    """W2A: đăng nhập xong, Google có thể chen trang mời thêm ảnh hồ sơ, số khôi phục… ở ``gds.google.com``. Trang này mang sẵn
+    đích thật trong ``continue``: đi thẳng tới đó, không bấm hay khai gì."""
+    try:
+        u = urlparse(page.url or "")
+        if u.hostname != "gds.google.com":
+            return
+        dich = (parse_qs(u.query).get("continue") or [""])[0]
+        d = urlparse(dich)
+        if d.scheme == "https" and (d.hostname or "").endswith(".google.com"):
+            logger.info("auto_login: bỏ qua trang mời chào của Google")
+            await page.goto(dich, wait_until="domcontentloaded", timeout=30_000)
+    except Exception:
+        logger.debug("auto_login: chưa qua được trang mời chào", exc_info=True)
 
 
 async def _co_phien_google(ctx) -> bool:
@@ -591,7 +607,9 @@ async def _already_logged_in(ctx) -> bool:
                 u = (pg.url or "").lower()
             except Exception:
                 continue
-            if "accounts.google.com" in u and any(m in u for m in _SIGNIN_URL_MARKERS):
+            # W2A: còn ở máy chủ đăng nhập là Google còn đang chuyển trang cấp phiên (CheckCookie, SetSID…), dù địa chỉ không
+            # mang chữ «signin». Coi là xong ở đây thì trình duyệt bị đóng giữa chừng và phiên vừa cấp chết sau vài giây.
+            if tren_accounts(u) and not _dang_hoi_dong_y(u):
                 return False
         return True
     except Exception:
@@ -711,7 +729,7 @@ async def _detect_state(page) -> tuple[str, Optional[str]]:
     # after sign-in, typically to myaccount.google.com or service URL.
     if "myaccount.google.com" in url or "google.com/accounts/Logout" in url:
         return "success", None
-    if "accounts.google.com" not in url and "ServiceLogin" not in url:
+    if not tren_accounts(url):
         return "success", None
 
     # Generic error banner
@@ -800,7 +818,8 @@ async def do_google_login_steps(
                 the enrolled number, then shows a code input (need_code).
 
     Updates `session.state` / `.message` / `.error` in-place. Returns
-    True on success, False on failure. Caller decides what to do next
+    True on success, False on failure. W2A: success keeps `state="running"`:
+    only the caller knows when the whole sign-in is done. Caller decides what to do next
     (e.g. scrape session cookies, navigate elsewhere, etc).
     """
     if not password:
@@ -1114,7 +1133,7 @@ async def do_google_login_steps(
         # myaccount mà vẫn dò ô email tới hết giờ rồi báo "BotGuard chặn gắt",
         # kéo cả thang khôi phục Codex trượt theo.
         if await _already_logged_in(ctx):
-            session.state = "success"
+            session.state = "running"
             session.message = "Google login OK (đã đăng nhập sẵn)"
             session.completed_at = time.time()
             logger.info("auto_login: đã đăng nhập sẵn (%s) — xong sau %d vòng",
@@ -1248,6 +1267,9 @@ async def do_google_login_steps(
         session.state = "running"
         session.message = "Điền mật khẩu..."
         await asyncio.sleep(0.6)
+        # W2A: Google đã hỏi mật khẩu thì phiên cũ hết giá trị. Bỏ cookie của nó: từ đây hễ có cookie phiên là phiên MỚI
+        # thật, không nhầm cookie cũ thành «đăng nhập xong»; mã xoay (PSIDTS) cũ cũng không đi cùng phiên mới.
+        await page.context.clear_cookies(name=re.compile(r"^(SID|__Secure-\dPSID(TS)?)$"))
         await pwd_input.fill("")
         await pwd_input.press_sequentially(password, delay=40)
         await asyncio.sleep(0.6)
@@ -1354,7 +1376,7 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                 and thu_thach_som[0].startswith("xac_minh_")
                 and await _co_phien_google(ctx)):
             ma_loi_som = thu_thach_som[0]
-            session.state = "success"
+            session.state = "running"
             session.message = ("Đăng nhập Google thành công — bỏ qua trang "
                                "xác minh danh tính khi phiên đã đăng nhập")
             session.completed_at = time.time()
@@ -1365,10 +1387,11 @@ async def _vong_2fa(session: LoginSession, page, ctx,
 
         if await _already_logged_in(ctx):
             session.message = "Google login OK"
-            session.state = "success"
+            session.state = "running"
             session.completed_at = time.time()
             logger.info("auto_login: vòng 2FA — đã đăng nhập (trang=%s) cho %s",
                         duong_trang or "?", session.profile)
+            await _qua_trang_moi_chao(page)
             return True
 
         # Google bung reCAPTCHA SAU mật khẩu. Vòng trước-mật-khẩu có hẳn một
@@ -1536,7 +1559,7 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                 secret = session.totp_secret.replace(' ', '')
                 code = pyotp.TOTP(secret).now()
                 session.message = "Da tu sinh ma 2FA"
-                logger.info("auto_login: TOTP auto for %s code=%s", session.profile, code)
+                logger.info("auto_login: TOTP auto for %s", session.profile)
                 await asyncio.sleep(1.0)
             else:
                 session.message = "Can ma 2FA"
@@ -1544,7 +1567,7 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                 while time.time() < code_deadline and not session.pending_code:
                     await asyncio.sleep(1.0)
                     if await _already_logged_in(ctx):
-                        session.state = "success"
+                        session.state = "running"
                         session.message = "Google login OK"
                         return True
                     if not picker_clicked:
@@ -1564,7 +1587,7 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                             pass
                 if not session.pending_code:
                     if await _already_logged_in(ctx):
-                        session.state = "success"
+                        session.state = "running"
                         session.message = "Google login OK"
                         return True
                     session.state = "failed"

@@ -1,0 +1,581 @@
+//! Module `muse2api`: trò chuyện, vẽ và sửa ảnh bằng tài khoản muse.ai của người dùng.
+//!
+//! Phiên lấy từ kết quả đăng nhập tự động (`phien_dang_nhap_tu_dong` trong `bi_mat/muse2api.json`) hoặc cookie quản trị đã khai
+//! (`cookies`). Mỗi lượt mở một kết nối mới tới máy ảo của tài khoản, gửi lời nhắn rồi hỏi lịch sử tới khi trợ lý trả lời xong:
+//! giao thức web của Muse không có tín hiệu «hết», nên coi là xong khi 10 giây không có chữ mới.
+//!
+//! Ảnh cũng là một lượt trò chuyện: trợ lý vẽ xong thì tin trả lời kèm đường dẫn tệp trong máy ảo (đo 24/12/2026).
+//!
+//! Muse chỉ có một cuộc trò chuyện chính cho mỗi tài khoản, nên các lượt trên cùng tài khoản xếp hàng.
+
+pub(crate) mod cong;
+mod khung;
+mod noise;
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use serde_json::{Map, Value, json};
+use tokio::sync::OwnedMutexGuard;
+use tokio::time::Instant;
+
+use crate::anh_ai::yeu_cau::{self, AnhVao, YeuCau};
+use crate::be_tai_khoan::{Be, LyDo, NghiViec};
+use crate::cau_hinh::CauHinh;
+use crate::chuyen_tiep_openai::ds_khoa;
+use crate::crypto::BoGiaiMaKhoa;
+use crate::kho;
+use crate::loi::LoiApi;
+use crate::nha_cung_cap::{
+    BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, SoNhaCungCap, ThongTinModel, chi_nhan_chu,
+};
+use crate::tin_chat;
+use crate::yeu_cau_tep::YeuCauTep;
+use cong::{Cong, Hong};
+
+const ID: &str = "muse2api";
+const TEN: &str = "Muse";
+const TIEN_TO: &str = "muse2api";
+const MODEL: &str = "muse2api/muse";
+const MODEL_ANH: &str = "muse2api/muse-anh";
+const GOC: &str = "https://muse.ai";
+const LICH_SU: &str = "/chat/history?limit=15";
+const CHAT: &str = "chat";
+/// Tính năng tạo ảnh trong bể tài khoản, tách khỏi chat vì có thể hết lượt riêng.
+const ANH: &str = "anh";
+/// Muse nhận mỗi yêu cầu gần 16 MB, ảnh gửi dạng base64 nên dài thêm một phần ba.
+const TONG_ANH_VAO: usize = 12_000_000;
+
+/// Các mốc chờ của một lượt.
+#[derive(Clone, Copy)]
+struct Nhip {
+    hoi: Duration,
+    /// Im lặng bấy lâu sau chữ cuối thì coi là trả lời xong.
+    lang: Duration,
+    toi_da: Duration,
+}
+
+fn bay_gio() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn loi_400(ten: &str, tin: &str) -> LoiApi {
+    LoiApi::new(400, format!("{ten}: {tin}"), Some("invalid_request_error"), Some("invalid_request"))
+}
+
+// ── Lời nhắn ──
+
+/// Một lời nhắn và các ảnh gửi kèm, theo khuôn của Muse.
+fn cac_muc(chu: &str, anh: &[AnhVao]) -> Result<Value, LoiApi> {
+    if anh.iter().map(|a| a.du_lieu.len()).sum::<usize>() > TONG_ANH_VAO {
+        return Err(yeu_cau::sai(format!("{TEN} nhận tối đa {} MB ảnh mỗi lượt.", TONG_ANH_VAO / 1_000_000), "image_too_large"));
+    }
+    let mut muc = vec![json!({"type": "text", "text": chu})];
+    for (i, a) in anh.iter().enumerate() {
+        let duoi = a.kieu.rsplit('/').next().unwrap_or("png");
+        muc.push(json!({"type": "image", "mime_type": a.kieu, "data_base64": B64.encode(&a.du_lieu), "filename": format!("image-{}.{duoi}", i + 1)}));
+    }
+    Ok(Value::Array(muc))
+}
+
+/// Trang chat giữ trí nhớ riêng, nên cả cuộc trò chuyện của khách gộp thành một lời nhắn có ghi vai.
+pub(crate) fn doc_loi_nhan(than: &Value, ten: &str) -> Result<String, LoiApi> {
+    chi_nhan_chu(than)?;
+    Ok(tin_chat::gop(&tin_chat::doc(than, ten)?.0))
+}
+
+// ── Câu trả lời ──
+
+fn so_thu_tu(sk: &Value) -> u64 {
+    sk["seq"].as_u64().unwrap_or(0)
+}
+
+fn co(v: &Value) -> bool {
+    !v.is_null() && v != ""
+}
+
+/// Các tin trợ lý trả lời lượt này: bỏ tin trước mốc và tin Muse tự đẩy (chúng trỏ tới một tin khác).
+fn tin_tra_loi(lich_su: &Value, moc: u64) -> impl Iterator<Item = &Value> {
+    lich_su["chat_events"].as_array().into_iter().flatten().filter(move |sk| {
+        sk["event_name"] == "message.assistant"
+            && so_thu_tu(sk) > moc
+            && !co(&sk["reply_to_message_id"])
+            && !co(&sk["payload"]["reply_to_message_id"])
+    })
+}
+
+/// Địa chỉ tải các ảnh trợ lý gửi kèm, theo thứ tự.
+fn duong_anh(lich_su: &Value, moc: u64) -> Vec<String> {
+    let mut ds = Vec::new();
+    for sk in tin_tra_loi(lich_su, moc) {
+        for r in [&sk["resources"], &sk["payload"]["resources"]].into_iter().filter_map(Value::as_array).flatten() {
+            let tep = r["uri"].as_str().and_then(|u| u.strip_prefix("sandbox://")).filter(|t| r["kind"] == "image" && t.starts_with("workspace/"));
+            let Some(tep) = tep.filter(|t| !t.split('/').any(|p| p == "..")) else { continue };
+            let mut url = reqwest::Url::parse("https://muse.ai/media/raw").expect("hằng số");
+            if let Ok(mut p) = url.path_segments_mut() {
+                p.extend(tep.split('/'));
+            }
+            let duong = url.path().to_string();
+            if !ds.contains(&duong) {
+                ds.push(duong);
+            }
+        }
+    }
+    ds
+}
+
+fn gom_tra_loi(lich_su: &Value, moc: u64, biet: &mut BTreeMap<String, (u64, String)>) {
+    for sk in tin_tra_loi(lich_su, moc) {
+        let p = &sk["payload"];
+        let Some(chu) = [&p["display_text"], &p["content"]].into_iter().filter_map(Value::as_str).find(|s| !s.is_empty()) else {
+            continue;
+        };
+        let ma = [&p["message_id"], &sk["message_id"]].into_iter().find(|v| co(v)).unwrap_or(&sk["seq"]).to_string();
+        biet.insert(ma, (so_thu_tu(sk), chu.to_string()));
+    }
+}
+
+/// Lượt đã gửi lời nhắn, đang chờ trợ lý. Giữ khoá của tài khoản tới khi xong hoặc khách ngắt.
+struct Luot {
+    cong: Cong,
+    _giu: OwnedMutexGuard<()>,
+    nhip: Nhip,
+    moc: u64,
+    biet: BTreeMap<String, (u64, String)>,
+    da_phat: String,
+    chu_cuoi: Option<Instant>,
+    het_han: Instant,
+}
+
+impl Luot {
+    fn tron(&self) -> String {
+        let mut ds: Vec<&(u64, String)> = self.biet.values().collect();
+        ds.sort();
+        ds.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// Chờ trợ lý gửi ảnh rồi tải về. Muse có thể nhắn vài chữ trước khi vẽ, nên chờ lâu hơn lúc trò chuyện.
+    async fn cho_anh(&mut self) -> Result<Vec<Vec<u8>>, Hong> {
+        loop {
+            let nay = Instant::now();
+            if nay >= self.het_han || self.chu_cuoi.is_some_and(|l| nay - l >= self.nhip.lang * 5) {
+                return Err(if self.chu_cuoi.is_some() { Hong::KhongAnh } else { Hong::HetGio });
+            }
+            tokio::time::sleep(self.nhip.hoi).await;
+            let v = self.cong.hoi(LICH_SU).await?;
+            let ds = duong_anh(&v, self.moc);
+            if !ds.is_empty() {
+                let mut anh = Vec::new();
+                for d in &ds {
+                    let b = self.cong.tai(d).await?;
+                    yeu_cau::kieu_anh(&b).ok_or(Hong::Dang("tệp Muse gửi không phải ảnh"))?;
+                    anh.push(b);
+                }
+                return Ok(anh);
+            }
+            gom_tra_loi(&v, self.moc, &mut self.biet);
+            let du = self.tron();
+            if du != self.da_phat {
+                self.da_phat = du;
+                self.chu_cuoi = Some(nay);
+            }
+        }
+    }
+
+    /// Phần chữ mới; `None` khi trợ lý đã trả lời xong.
+    async fn ke(&mut self) -> Result<Option<String>, Hong> {
+        let mut loi_lien_tiep = 0;
+        loop {
+            let nay = Instant::now();
+            if self.chu_cuoi.is_some_and(|l| nay - l >= self.nhip.lang) {
+                return Ok(None);
+            }
+            if nay >= self.het_han {
+                return if self.chu_cuoi.is_some() { Ok(None) } else { Err(Hong::HetGio) };
+            }
+            tokio::time::sleep(self.nhip.hoi).await;
+            match self.cong.hoi(LICH_SU).await {
+                Ok(v) => {
+                    loi_lien_tiep = 0;
+                    gom_tra_loi(&v, self.moc, &mut self.biet);
+                }
+                // Máy ảo bận thì hỏi lại; mất kết nối hay mất phiên thì hỏi lại cũng vô ích.
+                Err(Hong::Ma(500..=599, _)) if loi_lien_tiep < 2 => {
+                    loi_lien_tiep += 1;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
+            let du = self.tron();
+            if du == self.da_phat {
+                continue;
+            }
+            // Muse viết lại chữ đã phát thì không rút lại được: gửi nguyên bản mới thành đoạn sau.
+            let moi = du.strip_prefix(self.da_phat.as_str()).map_or_else(|| format!("\n\n{du}"), str::to_string);
+            self.da_phat = du;
+            self.chu_cuoi = Some(Instant::now());
+            return Ok(Some(moi));
+        }
+    }
+}
+
+// ── Tài khoản ──
+
+struct TaiKhoan {
+    /// Email, hoặc `cookie-<n>` khi là cookie quản trị khai.
+    ma: String,
+    cookie: String,
+    /// Mã thiết bị gửi kèm lời nhắn, giữ nguyên trong một lần chạy.
+    may: String,
+    khoa: Arc<tokio::sync::Mutex<()>>,
+}
+
+#[derive(Default)]
+struct TrangThai {
+    ds: Vec<TaiKhoan>,
+    be: Be,
+}
+
+/// `{tên: giá trị}` → tiêu đề Cookie. Bỏ mục có ký tự làm vỡ tiêu đề.
+pub(crate) fn noi_cookie(ds: &Map<String, Value>) -> Option<String> {
+    let sach = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic() && b != b';');
+    let ra: Vec<String> =
+        ds.iter().filter_map(|(k, v)| v.as_str().filter(|v| sach(k) && sach(v)).map(|v| format!("{k}={v}"))).collect();
+    (!ra.is_empty()).then(|| ra.join("; "))
+}
+
+/// Các phiên đăng nhập tự động, tài khoản đăng nhập trước đứng trước.
+fn ds_phien(phien: &Map<String, Value>) -> Vec<(String, String)> {
+    let mut ds: Vec<_> = phien
+        .iter()
+        .filter_map(|(email, p)| {
+            let cookie = noi_cookie(p["du_lieu"]["cookies"].as_object()?)?;
+            let luc = p["luc_dau"].as_u64().or_else(|| p["luc"].as_u64()).unwrap_or(0);
+            Some((luc, email.clone(), cookie))
+        })
+        .collect();
+    ds.sort();
+    ds.into_iter().map(|(_, e, c)| (e, c)).collect()
+}
+
+pub struct MuseWeb {
+    cho_phep_loopback: bool,
+    da_cai: bool,
+    goc: String,
+    nhip: Nhip,
+    /// Cookie quản trị khai lúc cài module.
+    khai_tay: Vec<(String, String)>,
+    tt: Mutex<TrangThai>,
+}
+
+pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCungCap) {
+    let bi_mat = match kho::doc_bi_mat_module_json(cau_hinh, ID, bo_giai_ma) {
+        Ok(v) => v.unwrap_or(Value::Null),
+        Err(e) => {
+            tracing::warn!(module = ID, loi = %e, "không đọc được kho phiên, module không chạy");
+            return;
+        }
+    };
+    let cong_khai = kho::doc_cau_hinh_cong_khai_module(&cau_hinh.data_dir, ID).unwrap_or(Value::Null);
+    let goc = cong_khai["base_url"].as_str().map(|s| s.trim().trim_end_matches('/')).filter(|s| !s.is_empty()).unwrap_or(GOC);
+    // Phiên chỉ được gửi tới muse.ai; địa chỉ khác chỉ dành cho kiểm thử trên chính máy này.
+    let noi_bo = reqwest::Url::parse(goc).is_ok_and(|u| u.host_str() == Some("127.0.0.1"));
+    if goc != GOC && !(noi_bo && cau_hinh.cho_phep_loopback) {
+        tracing::warn!(module = ID, "«base_url» chỉ dùng được khi kiểm thử với 127.0.0.1, module không chạy");
+        return;
+    }
+    let nhip = if noi_bo {
+        Nhip { hoi: Duration::from_millis(20), lang: Duration::from_millis(200), toi_da: Duration::from_secs(3) }
+    } else {
+        Nhip { hoi: Duration::from_secs(2), lang: Duration::from_secs(10), toi_da: Duration::from_secs(300) }
+    };
+    let mw = MuseWeb {
+        cho_phep_loopback: cau_hinh.cho_phep_loopback,
+        da_cai: kho::co_cau_hinh_module(&cau_hinh.data_dir, ID),
+        goc: goc.to_string(),
+        nhip,
+        khai_tay: ds_khoa(&bi_mat["cookies"]).into_iter().enumerate().map(|(i, c)| (format!("cookie-{}", i + 1), c)).collect(),
+        tt: Mutex::default(),
+    };
+    mw.nap_phien(bi_mat["phien_dang_nhap_tu_dong"].as_object().unwrap_or(&Map::new()));
+    so.dang_ky(Arc::new(mw));
+}
+
+/// Lỗi trả khách, và lý do ghi cho tài khoản nếu lỗi thuộc về tài khoản.
+fn phan_loai(e: &Hong) -> (LoiApi, Option<LyDo>) {
+    let loi = |ma: u16, tin: String, code: &str| LoiApi::new(ma, format!("{TEN}: {tin}"), Some("api_error"), Some(code));
+    match e {
+        Hong::Phien => (loi(503, LyDo::CanDangNhapLai.thong_diep().into(), "no_account_available"), Some(LyDo::CanDangNhapLai)),
+        Hong::CanXacMinh => (loi(503, LyDo::CanXacMinh.thong_diep().into(), "no_account_available"), Some(LyDo::CanXacMinh)),
+        Hong::Ma(429, _) => (loi(429, LyDo::QuaTai.thong_diep().into(), "rate_limit_exceeded"), Some(LyDo::QuaTai)),
+        Hong::HetGio => (loi(504, "không trả lời kịp".into(), "timeout"), None),
+        Hong::Ma(ma, buoc) => (loi(502, format!("{buoc} trả mã {ma}"), "upstream_error"), None),
+        Hong::KetNoi(buoc) => (loi(502, format!("mất kết nối ở bước {buoc}"), "upstream_unreachable"), None),
+        Hong::Dang(tin) => (loi(502, (*tin).into(), "upstream_shape_changed"), None),
+        Hong::KhongAnh => (loi(502, "trả lời mà không vẽ ảnh nào cho yêu cầu này".into(), "no_image"), None),
+    }
+}
+
+impl MuseWeb {
+    fn khoa_tt(&self) -> MutexGuard<'_, TrangThai> {
+        self.tt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn loi_het_tai_khoan(&self, kn: &str) -> LoiApi {
+        let ds = self.khoa_tt().be.trang_thai(kn, bay_gio());
+        let ly_do: Vec<String> =
+            ds.iter().filter_map(|s| Some(format!("tài khoản {}: {}", s.thu_tu, s.ly_do?.thong_diep()))).collect();
+        let tin = if ds.is_empty() {
+            format!("{TEN} chưa có tài khoản nào.")
+        } else {
+            format!("Không còn tài khoản {TEN} dùng được ({}).", ly_do.join(" ; "))
+        };
+        LoiApi::new(503, tin, Some("api_error"), Some("no_account_available"))
+    }
+
+    /// Mã các tài khoản theo thứ tự thử. Mọi tài khoản đều nghỉ thì vẫn thử tài khoản sắp hồi nhất.
+    fn ung_vien(&self, kn: &str) -> Vec<String> {
+        let mut tt = self.khoa_tt();
+        let now = bay_gio();
+        let ma = tt.be.thu_tu_thu(kn, now);
+        ma
+    }
+
+    async fn mo_voi(&self, tk: &str, muc: &Value) -> Result<Luot, Hong> {
+        let khoa = self.khoa_tt().ds.iter().find(|t| t.ma == tk).map(|t| Arc::clone(&t.khoa)).ok_or(Hong::Phien)?;
+        let giu = khoa.lock_owned().await;
+        // Đọc cookie SAU khi tới lượt: trong lúc xếp hàng có thể đã đăng nhập lại.
+        let (cookie, may) =
+            self.khoa_tt().ds.iter().find(|t| t.ma == tk).map(|t| (t.cookie.clone(), t.may.clone())).ok_or(Hong::Phien)?;
+        let mut cong = cong::mo(&self.goc, self.cho_phep_loopback, &cookie).await?;
+        let truoc = cong.hoi(LICH_SU).await?;
+        let moc = truoc["chat_events"].as_array().into_iter().flatten().map(so_thu_tu).max().unwrap_or(0);
+        let than = json!({"items": muc, "node_id": may, "capabilities": {}});
+        cong.gui("POST", "/chat/stream", Some(&than)).await?;
+        Ok(Luot {
+            cong,
+            _giu: giu,
+            nhip: self.nhip,
+            moc,
+            biet: BTreeMap::new(),
+            da_phat: String::new(),
+            chu_cuoi: None,
+            het_han: Instant::now() + self.nhip.toi_da,
+        })
+    }
+
+    /// Gửi lời nhắn, đổi tài khoản tới khi có tài khoản GỬI ĐƯỢC. Sau đó không đổi nữa để khỏi hỏi Muse hai lần.
+    async fn mo(&self, kn: &str, muc: Value) -> Result<Luot, LoiApi> {
+        let mut loi_cuoi = None;
+        let mut da_loi_may_chu = false;
+        for tk in self.ung_vien(kn) {
+            let e = match self.mo_voi(&tk, &muc).await {
+                Ok(l) => return Ok(l),
+                Err(e) => e,
+            };
+            tracing::warn!(module = ID, loi = ?e, "chưa gửi được lời nhắn");
+            let (loi, ly_do) = phan_loai(&e);
+            if let Some(l) = ly_do {
+                self.khoa_tt().be.bao_loi(&tk, l, kn, None, bay_gio());
+                loi_cuoi = Some(if loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { loi });
+                continue;
+            }
+            loi_cuoi = Some(loi);
+            // Lỗi phía Muse hoặc mạng: thử thêm đúng một tài khoản.
+            if std::mem::replace(&mut da_loi_may_chu, true) {
+                break;
+            }
+        }
+        Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan(kn)))
+    }
+
+    async fn mo_chat(&self, than: &Value) -> Result<Luot, LoiApi> {
+        let (tin, anh) = tin_chat::doc(than, TEN)?;
+        self.mo(CHAT, cac_muc(&tin_chat::gop(&tin), &anh)?).await
+    }
+
+    async fn ve(&self, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
+        if yc.mat_na.is_some() {
+            return Err(yeu_cau::sai(format!("{TEN} chưa nhận «mask». Hãy mô tả chỗ cần sửa trong «prompt»."), "unsupported_parameter"));
+        }
+        let (muc, so) = (cac_muc(&yeu_cau::loi_ve(&yc), &yc.anh)?, yc.so as usize);
+        let mut anh = Vec::new();
+        while anh.len() < so {
+            let kq = match self.mo(ANH, muc.clone()).await {
+                Ok(mut l) => l.cho_anh().await.map_err(|e| phan_loai(&e).0),
+                Err(e) => Err(e),
+            };
+            match kq {
+                Ok(a) => anh.extend(a),
+                Err(e) if anh.is_empty() => return Err(e),
+                Err(e) => {
+                    let thieu = format!("Chỉ vẽ được {}/{so} ảnh: {}", anh.len(), e.thong_diep);
+                    return Ok(yeu_cau::tra_anh(&anh, yc.tra_url, Some(thieu)));
+                }
+            }
+        }
+        anh.truncate(so);
+        Ok(yeu_cau::tra_anh(&anh, yc.tra_url, None))
+    }
+}
+
+fn khuc(id: &str, luc: u64, delta: &Value, ket: Option<&str>) -> String {
+    let k = json!({
+        "id": id, "object": "chat.completion.chunk", "created": luc, "model": MODEL,
+        "choices": [{"index": 0, "delta": delta, "finish_reason": ket}]
+    });
+    format!("data: {k}\n\n")
+}
+
+impl NhaCungCapChat for MuseWeb {
+    fn id(&self) -> &str {
+        ID
+    }
+
+    fn ten(&self) -> &str {
+        "Muse Web (muse.ai)"
+    }
+
+    fn tien_to(&self) -> &str {
+        TIEN_TO
+    }
+
+    fn tim_web(&self) -> bool {
+        true
+    }
+
+    fn cung_cap(&self) -> Vec<String> {
+        [CHAT, ANH, "anh_sua"].map(str::to_string).to_vec()
+    }
+
+    /// Ứng dụng web của Muse không cho chọn model, nên chỉ có một, và chỉ khi có tài khoản.
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        if self.khoa_tt().ds.is_empty() {
+            return Vec::new();
+        }
+        vec![
+            ThongTinModel { id: MODEL.into(), nhan: Some(TEN.into()), kha_nang: vec![CHAT.into()] },
+            ThongTinModel { id: MODEL_ANH.into(), nhan: Some("Vẽ và sửa ảnh".into()), kha_nang: vec![ANH.into(), "anh_sua".into()] },
+        ]
+    }
+
+    fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
+        Box::pin(async move {
+            let mut l = self.mo_chat(than).await?;
+            while l.ke().await.map_err(|e| phan_loai(&e).0)?.is_some() {}
+            let (id, luc, chu) = (format!("chatcmpl-{:032x}", rand::random::<u128>()), bay_gio(), l.tron());
+            if stream {
+                let dau = khuc(&id, luc, &json!({"role": "assistant", "content": chu}), None);
+                let cuoi = khuc(&id, luc, &json!({}), Some("stop"));
+                return Ok(PhanHoiChat::Sse(vec![format!("{dau}{cuoi}data: [DONE]\n\n").into_bytes()]));
+            }
+            let tron = json!({
+                "id": id, "object": "chat.completion", "created": luc, "model": MODEL,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": chu}, "finish_reason": "stop"}],
+                // Muse không báo số token.
+                "usage": null
+            });
+            Ok(PhanHoiChat::Json(tron.to_string().into_bytes()))
+        })
+    }
+
+    fn chat_luong<'a>(&'a self, than: &'a Value) -> BoxFutureLuong<'a> {
+        Box::pin(async move {
+            let l = self.mo_chat(than).await?;
+            let (id, luc) = (format!("chatcmpl-{:032x}", rand::random::<u128>()), bay_gio());
+            Ok(KetQuaLuong::Luong(Box::pin(futures_util::stream::unfold(Some((l, id, luc)), |tt| async move {
+                let (mut l, id, luc) = tt?;
+                let dau = l.da_phat.is_empty();
+                Some(match l.ke().await {
+                    Ok(Some(chu)) => {
+                        let d = if dau { json!({"role": "assistant", "content": chu}) } else { json!({"content": chu}) };
+                        (Ok(khuc(&id, luc, &d, None).into()), Some((l, id, luc)))
+                    }
+                    Ok(None) => (Ok(format!("{}data: [DONE]\n\n", khuc(&id, luc, &json!({}), Some("stop"))).into()), None),
+                    Err(e) => {
+                        tracing::warn!(module = ID, loi = ?e, "stream chat dừng sớm");
+                        let loi = phan_loai(&e).0;
+                        let v = json!({"error": {"message": loi.thong_diep, "type": loi.loai, "code": loi.code}});
+                        (Ok(format!("data: {v}\n\n").into()), None)
+                    }
+                })
+            }))))
+        })
+    }
+
+    fn goi_kha_nang<'a>(&'a self, _kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.ve(yeu_cau::tu_json(than, TIEN_TO, TIEN_TO)?).await })
+    }
+
+    fn goi_kha_nang_tep<'a>(&'a self, _kha_nang: &'a str, yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.ve(yeu_cau::tu_tep(yc, TIEN_TO, TIEN_TO)?).await })
+    }
+
+    fn nap_phien(&self, phien: &Map<String, Value>) {
+        let moi: Vec<(String, String)> = ds_phien(phien).into_iter().chain(self.khai_tay.iter().cloned()).collect();
+        let mut tt = self.khoa_tt();
+        let bo: Vec<String> =
+            tt.ds.iter().filter(|t| !moi.iter().any(|(m, _)| *m == t.ma)).map(|t| t.ma.clone()).collect();
+        for ma in bo {
+            tt.be.go(&ma);
+            tt.ds.retain(|t| t.ma != ma);
+        }
+        for (ma, cookie) in moi {
+            if let Some(t) = tt.ds.iter_mut().find(|t| t.ma == ma) {
+                if t.cookie != cookie {
+                    t.cookie = cookie;
+                    tt.be.xu_ly_xong(&ma);
+                }
+            } else if tt.be.them(&ma).is_ok() {
+                tt.ds.push(TaiKhoan { ma, cookie, may: format!("{:016x}", rand::random::<u64>()), khoa: Arc::default() });
+            } else {
+                tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
+            }
+        }
+    }
+
+    fn phien_hong(&self) -> Vec<String> {
+        let hong = self.khoa_tt().be.trang_thai("chat", bay_gio());
+        hong.into_iter()
+            .filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai) && !self.khai_tay.iter().any(|(m, _)| *m == s.id))
+            .map(|s| s.id)
+            .collect()
+    }
+
+    fn dang_dung(&self) -> bool {
+        self.da_cai || !self.khoa_tt().ds.is_empty()
+    }
+
+    fn con_tra_loi(&self) -> bool {
+        self.khoa_tt().be.dang_dung("chat", bay_gio()).is_some()
+    }
+
+    fn vai_tro(&self, email: &str) -> Option<&'static str> {
+        self.khoa_tt().be.vai_tro("chat", email, bay_gio())
+    }
+
+    fn nghi(&self, email: &str) -> Vec<NghiViec> {
+        self.khoa_tt().be.nghi(email, bay_gio())
+    }
+
+    fn trang_thai_suc_khoe(&self) -> Option<Value> {
+        let ds: Vec<Value> = self
+            .khoa_tt()
+            .be
+            .trang_thai("chat", bay_gio())
+            .into_iter()
+            .map(|s| {
+                json!({
+                    "thu_tu": s.thu_tu,
+                    "vai_tro": s.vai_tro.ma(),
+                    "ly_do": s.ly_do.map(LyDo::thong_diep),
+                    "hoi_luc": s.het_luc,
+                })
+            })
+            .collect();
+        Some(json!({"tai_khoan": ds}))
+    }
+}

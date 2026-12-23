@@ -156,6 +156,7 @@ def test_bat_va_tat_2fa_cap_nhat_nguoi_dung_chung(trang, api_gia):
 def test_step_up_doc_lai_loai_bang_chung_truoc_khi_hoi(trang, api_gia):
     url, trang_thai, yeu_cau = api_gia
     mo_bao_mat(trang, url)
+    bam(trang, '[data-mo-muc="mat-khau-xem-trinh-duyet"]')
     trang.cho("!!document.querySelector('#o-bat-tat-man-hinh:not(:disabled)')")
     # Tài khoản bật 2FA sau khi trang hiện tại đã tải, như khi thao tác ở tab khác.
     assert trang.js("window.Khung.layNguoiDung().bat_2fa") is False
@@ -172,6 +173,7 @@ def test_vnc_hien_an_va_bat_tat_qua_step_up(trang, api_gia, rong, bat_2fa):
     trang_thai["2fa"] = bat_2fa
     trang.khung(rong, 800)
     mo_bao_mat(trang, url)
+    bam(trang, '[data-mo-muc="mat-khau-xem-trinh-duyet"]')
     trang.cho("!!document.querySelector('#nut-hien-mat-khau-vnc:not(:disabled)')")
     assert trang.js("document.querySelector('#o-mat-khau-vnc').value") == ""
     bam(trang, "#nut-hien-mat-khau-vnc")
@@ -193,6 +195,7 @@ def test_vnc_hien_an_va_bat_tat_qua_step_up(trang, api_gia, rong, bat_2fa):
     assert trang_thai["man_hinh"] is True
 
     mo_bao_mat(trang, url)
+    bam(trang, '[data-mo-muc="mat-khau-xem-trinh-duyet"]')
     trang.cho("!!document.querySelector('#o-bat-tat-man-hinh:checked:not(:disabled)')")
     bam(trang, "#o-bat-tat-man-hinh")
     trang.cho("!!document.querySelector('#o-bat-tat-man-hinh:not(:checked):not(:disabled)')")

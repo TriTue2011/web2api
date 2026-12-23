@@ -132,7 +132,7 @@ def test_ui_dang_nhap_va_xoa_sach_bi_mat_khoi_dom(trang, tmp_path, monkeypatch):
         trang.bam(nut, "nút Xác nhận")
 
         # Mật khẩu và OTP phải bị xoá sạch khỏi DOM và state ngay sau khi gửi
-        trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent === 'testuser@example.com'", han=20, mo_ta="tài khoản mới được chọn")
+        trang.cho("(document.querySelector('#ds-tk .k282-tk.mo .e') || {}).textContent === 'testuser@example.com'", han=20, mo_ta="tài khoản mới được chọn")
         html_toan_bo = trang.js("document.documentElement.outerHTML")
         local_store = trang.js("JSON.stringify(localStorage)")
         session_store = trang.js("JSON.stringify(sessionStorage)")
@@ -143,7 +143,7 @@ def test_ui_dang_nhap_va_xoa_sach_bi_mat_khoi_dom(trang, tmp_path, monkeypatch):
         assert OTP_BASE32_UI not in local_store and OTP_BASE32_UI not in session_store
 
         # Đăng nhập xong: lõi ghi sổ, chấm chuyển xanh (kết quả thật), email hiển thị đầy đủ theo quy tắc quản trị
-        trang.cho("document.querySelector('#o-chon .k282-cham').classList.contains('ok')", han=25, mo_ta="chấm xanh sau khi đăng nhập xong")
+        trang.cho("document.querySelector('#ds-tk .k282-tk.mo .k282-cham').classList.contains('ok')", han=25, mo_ta="chấm xanh sau khi đăng nhập xong")
 
 
 @pytest.mark.skipif(not CO_CHROME, reason="chưa chạy vì không có Chrome")

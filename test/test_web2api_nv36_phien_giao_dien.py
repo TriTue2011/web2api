@@ -115,7 +115,7 @@ def test_ui_phien_rong_giai_thich(trang, tmp_path, monkeypatch):
         trang.di(f"{w.url}/He-thong-Phien.dc.html")
         _cho_san_sang(trang, rong=True)
         txt = trang.js("document.getElementById('trang-thai-rong').textContent")
-        assert "cần đăng nhập" in txt
+        assert "Thêm tài khoản" in txt
         # Không nút vô nghĩa khi rỗng
         assert trang.js("document.querySelectorAll('[data-phien]').length") == 0
         assert trang.js("document.querySelectorAll('[data-kiem]').length") == 0

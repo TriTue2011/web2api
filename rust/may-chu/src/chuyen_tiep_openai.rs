@@ -1,0 +1,802 @@
+//! Động cơ chuyển tiếp OpenAI dùng chung cho các module «API chính thức» (grok-api, gemini-api…).
+//!
+//! Bản Rust của `app/chuyen_tiep.py::ChuyenTiepOpenAI` (phần chat + danh sách model + sức khoẻ). Việc của động cơ:
+//! xoay vòng nhiều khoá, cho khoá nghỉ khi bị từ chối/hết hạn mức (đọc `Retry-After`), phân xử 400/404 mơ hồ
+//! (chỉ kết luận khoá hỏng khi một khoá khác trả 200 cho CÙNG thân yêu cầu), thử thêm đúng một khoá khi 5xx/lỗi mạng,
+//! che khoá khỏi mọi thông điệp, chặn SSRF lúc kết nối (ghim IP đã kiểm), lấy danh sách model từ nhà cung cấp.
+//!
+//! Stream: `chat_luong` chuyển từng khúc ngay khi nguồn gửi (chỉ đổi khoá trước byte đầu); `chat(.., true)` gom trọn, chỉ
+//! dành cho combo. Chưa port (so với Python): bộ đếm dùng từng khoá.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use chuan_hoa_chat_rs::thuan::chuan_hoa_khuc_stream;
+use chuyen_tiep_thuan_rs::thuan::{nhan_khoa, phan_loai_loi_mac_dinh};
+use serde_json::{Value, json};
+
+use crate::loi::LoiApi;
+use crate::nha_cung_cap::{
+    BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, LuongByte, NhaCungCapChat, PhanHoiChat, PhanHoiTho,
+    ThongTinModel,
+};
+use crate::ssrf::kiem_va_phan_giai_url;
+use crate::tuyen::{chuan_hoa_loi_thuong_nguon, doc_phan_hoi_co_tran};
+use crate::yeu_cau_tep::YeuCauTep;
+
+const NGHI_429_MAC_DINH: f64 = 60.0;
+const NGHI_429_TRAN: f64 = 600.0;
+const NGHI_KHOA_HONG: f64 = 3600.0;
+const NGHI_MODEL_KHONG_CO: f64 = 6.0 * 3600.0;
+const DEM_MODELS_GIAY: f64 = 600.0;
+const MODEL_KHOA_TOI_DA: usize = 256;
+const TIMEOUT_KET_NOI: Duration = Duration::from_secs(10);
+
+/// Cấu hình một thể hiện động cơ.
+#[derive(Clone)]
+pub struct CauHinhChuyenTiep {
+    pub id: String,
+    pub ten: String,
+    pub tien_to: String,
+    pub base_url: String,
+    pub khoa: Vec<String>,
+    pub cho_phep_loopback: bool,
+    pub timeout_doc: Duration,
+    pub toi_da_bytes: usize,
+    pub toi_da_mb: f64,
+    /// Hook phân loại lỗi (mã HTTP, thông điệp đã che khoá); `None` → dùng mặc định (`phan_loai_loi_mac_dinh`).
+    pub phan_loai: fn(u16, &str) -> Option<&'static str>,
+    /// Header gửi kèm mọi lời gọi tới nhà cung cấp (vd `X-Proxy-Token`); GIÁ TRỊ được che khỏi lỗi.
+    pub header_them: Vec<(String, String)>,
+    /// Khả năng ngoài chat module khai (`anh`, `nhung`, `xep_hang`, `noi`, `nghe`, `tai_lieu`) — mỗi khả năng nghỉ khoá riêng.
+    pub kha_nang: Vec<&'static str>,
+    /// Đổi id model sau khi bỏ tiền tố (vd gemini bỏ `models/`).
+    pub doi_id_model: fn(&str) -> String,
+    /// Gợi ý nối vào thông điệp khi hook trả `chan_vung`.
+    pub goi_y_chan_vung: Option<&'static str>,
+}
+
+/// `kha_nang` → đường con sau `base_url` (khuôn OpenAI).
+fn duong_kha_nang(kn: &str) -> Option<&'static str> {
+    match kn {
+        "anh" => Some("images/generations"),
+        "nhung" => Some("embeddings"),
+        "xep_hang" => Some("rerank"),
+        "noi" => Some("audio/speech"),
+        "nghe" => Some("audio/transcriptions"),
+        "tai_lieu" => Some("ocr"),
+        _ => None,
+    }
+}
+
+/// Thân của một lời gọi ngoài chat. Thân có tệp phải dựng lại cho mỗi khoá.
+enum ThanGoi {
+    Json(Value),
+    Tep(YeuCauTep),
+}
+
+const NGHI_KHA_NANG: f64 = 24.0 * 3600.0;
+
+#[derive(Default)]
+struct TrangThai {
+    vi_tri: usize,
+    nghi: HashMap<String, f64>,
+    nghi_ma: HashMap<String, u16>,
+    chat_duoc: HashSet<String>,
+    model_duoc: HashSet<(String, String)>,
+    khong_co: HashMap<(String, String), f64>,
+    /// (khoá, khả năng) → (đã từng dùng được, hết nghỉ).
+    kn: HashMap<(String, String), (bool, f64)>,
+    models: Option<(f64, Vec<ThongTinModel>)>,
+    dang_lam_moi_models: bool,
+}
+
+pub struct ChuyenTiepOpenai {
+    cfg: CauHinhChuyenTiep,
+    tt: Mutex<TrangThai>,
+    tu_than: Weak<Self>,
+}
+
+fn bay_gio() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Số giây nghỉ từ `Retry-After` (giây); thiếu/hỏng → 60; trần 600; tối thiểu 1.
+fn doc_retry_after(gia_tri: Option<&str>) -> f64 {
+    let Some(s) = gia_tri.map(str::trim).filter(|s| !s.is_empty()) else {
+        return NGHI_429_MAC_DINH;
+    };
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() => v.clamp(1.0, NGHI_429_TRAN),
+        _ => NGHI_429_MAC_DINH,
+    }
+}
+
+/// Danh sách khoá từ list hoặc chuỗi (xuống dòng/dấu phẩy/khoảng trắng), bỏ trùng giữ thứ tự.
+pub fn ds_khoa(v: &Value) -> Vec<String> {
+    let tho: Vec<String> = match v {
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        Value::String(s) => vec![s.clone()],
+        _ => Vec::new(),
+    };
+    let mut kq: Vec<String> = Vec::new();
+    for chuoi in tho {
+        for phan in chuoi.split(|c: char| c == ',' || c.is_whitespace()) {
+            let p = phan.trim();
+            if !p.is_empty() && !kq.iter().any(|k| k == p) {
+                kq.push(p.to_string());
+            }
+        }
+    }
+    kq
+}
+
+impl ChuyenTiepOpenai {
+    pub fn khoi_tao(mut cfg: CauHinhChuyenTiep) -> Arc<Self> {
+        cfg.base_url = cfg.base_url.trim_end_matches('/').to_string();
+        if cfg.khoa.is_empty() {
+            cfg.khoa.push(String::new());
+        }
+        let nguon = Arc::new_cyclic(|w| Self {
+            cfg,
+            tt: Mutex::new(TrangThai::default()),
+            tu_than: w.clone(),
+        });
+        nguon.lam_moi_models_nen();
+        nguon
+    }
+
+    fn khoa_tt(&self) -> std::sync::MutexGuard<'_, TrangThai> {
+        self.tt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn chuoi_nhay_cam(&self) -> Vec<String> {
+        self.cfg
+            .khoa
+            .iter()
+            .filter(|k| !k.is_empty())
+            .cloned()
+            .chain(self.cfg.header_them.iter().map(|(_, v)| v.clone()).filter(|v| !v.is_empty()))
+            .collect()
+    }
+
+    /// Gắn khoá + header thêm vào một lời gọi.
+    fn gan_tieu_de(&self, mut rb: reqwest::RequestBuilder, khoa: &str) -> reqwest::RequestBuilder {
+        if !khoa.is_empty() {
+            rb = rb.header("Authorization", format!("Bearer {khoa}"));
+        }
+        for (k, v) in &self.cfg.header_them {
+            rb = rb.header(k.as_str(), v.as_str());
+        }
+        rb
+    }
+
+    /// Số giây đến khi một khoá sớm nhất hết nghỉ (≥ 1).
+    fn con_nghi(&self, now: f64) -> u64 {
+        let tt = self.khoa_tt();
+        let som = tt
+            .nghi
+            .values()
+            .copied()
+            .filter(|h| *h > now)
+            .fold(f64::INFINITY, f64::min);
+        if som.is_finite() { (som - now).ceil().max(1.0) as u64 } else { 1 }
+    }
+
+    async fn ket_noi(&self, timeout: Duration, luong: bool) -> Result<(reqwest::Client, String), LoiApi> {
+        ket_noi_ghim(&self.cfg.base_url, &self.cfg.ten, self.cfg.cho_phep_loopback, timeout, luong).await
+    }
+
+    fn phan_loai(&self, ma: u16, tin: &str) -> &'static str {
+        (self.cfg.phan_loai)(ma, tin).unwrap_or_else(|| phan_loai_loi_mac_dinh(ma))
+    }
+
+    /// Bỏ tiền tố `<tien_to>/` rồi đổi id model của nhà cung cấp.
+    fn doi_model(&self, than: &mut Value) {
+        let tien_to = format!("{}/", self.cfg.tien_to);
+        if let Some(obj) = than.as_object_mut()
+            && let Some(m) = obj.get("model").and_then(Value::as_str).map(str::to_string)
+        {
+            let sach = m.strip_prefix(&tien_to).unwrap_or(&m);
+            obj.insert("model".to_string(), Value::String((self.cfg.doi_id_model)(sach)));
+        }
+    }
+
+    async fn chat_noi_bo(&self, than: Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        let resp = self.chat_mo(than, false).await?;
+        let raw = doc_phan_hoi_co_tran(resp, self.cfg.toi_da_bytes, self.cfg.toi_da_mb, &self.cfg.ten).await?;
+        Ok(if stream { PhanHoiChat::Sse(vec![raw]) } else { PhanHoiChat::Json(raw) })
+    }
+
+    /// Gọi chat, xoay khoá tới khi có phản hồi 200; trả phản hồi CHƯA đọc thân.
+    async fn chat_mo(&self, mut than: Value, luong: bool) -> Result<reqwest::Response, LoiApi> {
+        self.doi_model(&mut than);
+        let model = than.get("model").map_or_else(|| "null".to_string(), |v| v.as_str().map_or_else(|| v.to_string(), str::to_string));
+        if model.chars().count() > MODEL_KHOA_TOI_DA {
+            return Err(LoiApi::new(
+                400,
+                format!("Tên model quá dài ({} ký tự, tối đa {MODEL_KHOA_TOI_DA}).", model.chars().count()),
+                Some("invalid_request_error"),
+                Some("invalid_request"),
+            ));
+        }
+        let now = bay_gio();
+        let n = self.cfg.khoa.len();
+        let mut ung_vien: Vec<String> = {
+            let mut tt = self.khoa_tt();
+            let dau = tt.vi_tri % n;
+            tt.vi_tri = (dau + 1) % n;
+            (0..n)
+                .map(|i| self.cfg.khoa[(dau + i) % n].clone())
+                .filter(|k| tt.nghi.get(k).copied().unwrap_or(0.0) <= now)
+                .collect()
+        };
+        if ung_vien.is_empty() {
+            let con = self.con_nghi(now);
+            return Err(LoiApi::new(
+                429,
+                format!(
+                    "Mọi khoá của {} ({n}) đang nghỉ vì hết hạn mức; khoá sớm nhất dùng lại sau {con} s.",
+                    self.cfg.ten
+                ),
+                Some("rate_limit_error"),
+                Some("rate_limit_exceeded"),
+            )
+            .voi_tieu_de("Retry-After", con.to_string()));
+        }
+        {
+            // Cặp (khoá, model) trong sổ «model không có» bị bỏ qua — trừ khi chỉ còn chúng.
+            let tt = self.khoa_tt();
+            let loc: Vec<String> = ung_vien
+                .iter()
+                .filter(|k| tt.khong_co.get(&((*k).clone(), model.clone())).copied().unwrap_or(0.0) <= now)
+                .cloned()
+                .collect();
+            if !loc.is_empty() {
+                ung_vien = loc;
+            }
+        }
+
+        let timeout = self.cfg.timeout_doc;
+        let (client, goc) = self.ket_noi(timeout, luong).await?;
+        let url = format!("{goc}/chat/completions");
+        let nhay_cam = self.chuoi_nhay_cam();
+
+        let mut loi_cuoi: Option<LoiApi> = None;
+        let mut loi_so_sanh: Option<LoiApi> = None;
+        let mut nghi_ngo: Vec<String> = Vec::new();
+        let mut khong_co: Vec<String> = Vec::new();
+        let mut da_thu_lai = false;
+
+        for khoa in ung_vien {
+            let rb = self.gan_tieu_de(client.post(&url).json(&than), &khoa);
+            match rb.send().await {
+                Err(e) => {
+                    loi_cuoi = Some(if e.is_timeout() {
+                        LoiApi::new(504, format!("{} không trả lời kịp", self.cfg.ten), Some("api_error"), Some("timeout"))
+                    } else {
+                        LoiApi::new(502, format!("Không kết nối được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable"))
+                    });
+                }
+                Ok(resp) => {
+                    let ma = resp.status().as_u16();
+                    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
+                    if ma == 200 {
+                        {
+                            let mut tt = self.khoa_tt();
+                            tt.chat_duoc.insert(khoa.clone());
+                            tt.model_duoc.insert((khoa.clone(), model.clone()));
+                            tt.khong_co.remove(&(khoa.clone(), model.clone()));
+                            for k in &nghi_ngo {
+                                tt.nghi.insert(k.clone(), now + NGHI_KHOA_HONG);
+                                tt.nghi_ma.insert(k.clone(), 400);
+                                tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(k), "khoá bị coi là hỏng (400 trong khi khoá khác trả 200)");
+                            }
+                            for k in &khong_co {
+                                tt.khong_co.insert((k.clone(), model.clone()), now + NGHI_MODEL_KHONG_CO);
+                            }
+                        }
+                        return Ok(resp);
+                    }
+                    let raw = doc_phan_hoi_co_tran(resp, self.cfg.toi_da_bytes, self.cfg.toi_da_mb, &self.cfg.ten).await?;
+                    let mut loi = chuan_hoa_loi_thuong_nguon(ma, &raw, &self.cfg.ten, &nhay_cam);
+                    let loai = self.phan_loai(ma, &loi.thong_diep);
+                    if loai == "chan_vung"
+                        && let Some(goi_y) = self.cfg.goi_y_chan_vung
+                        && !loi.thong_diep.contains(goi_y)
+                    {
+                        loi.thong_diep = format!("{} — {goi_y}", loi.thong_diep);
+                    }
+                    loi_cuoi = Some(clone_loi(&loi));
+                    match loai {
+                        "chan_vung" | "yeu_cau_sai" => return Err(loi),
+                        "het_han_muc" => {
+                            let nghi = doc_retry_after(retry_after.as_deref());
+                            let mut tt = self.khoa_tt();
+                            tt.nghi.insert(khoa.clone(), now + nghi);
+                            tt.nghi_ma.insert(khoa.clone(), 429);
+                            tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), nghi, "khoá hết hạn mức (429)");
+                            continue;
+                        }
+                        "khoa_hong" => {
+                            let mut tt = self.khoa_tt();
+                            tt.nghi.insert(khoa.clone(), now + NGHI_KHOA_HONG);
+                            tt.nghi_ma.insert(khoa.clone(), ma);
+                            tt.chat_duoc.remove(&khoa);
+                            tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), ma, "khoá bị từ chối");
+                            continue;
+                        }
+                        "khong_co_o_khoa" => {
+                            self.khoa_tt().khong_co.insert((khoa.clone(), model.clone()), now + NGHI_MODEL_KHONG_CO);
+                            continue;
+                        }
+                        "khong_ro" => {
+                            if ma == 400 {
+                                let tung_chay = self.khoa_tt().chat_duoc.contains(&khoa);
+                                if !tung_chay {
+                                    nghi_ngo.push(khoa.clone());
+                                    loi_so_sanh = Some(clone_loi(&loi));
+                                    continue;
+                                }
+                                self.khoa_tt().chat_duoc.remove(&khoa);
+                            } else if ma == 404 {
+                                let tung_chay = self.khoa_tt().model_duoc.contains(&(khoa.clone(), model.clone()));
+                                if !tung_chay {
+                                    khong_co.push(khoa.clone());
+                                    loi_so_sanh = Some(clone_loi(&loi));
+                                    continue;
+                                }
+                                self.khoa_tt().model_duoc.remove(&(khoa.clone(), model.clone()));
+                            } else if ma < 500 {
+                                return Err(loi);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if loai != "may_chu_loi" && ma < 500 {
+                        return Err(loi);
+                    }
+                }
+            }
+            // 5xx hoặc lỗi mạng: thử thêm đúng một khoá.
+            if da_thu_lai {
+                break;
+            }
+            da_thu_lai = true;
+        }
+
+        let mut loi = loi_cuoi.unwrap_or_else(|| LoiApi::new(502, format!("Không gọi được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable")));
+        if loi.ma < 500
+            && let Some(ss) = loi_so_sanh
+        {
+            return Err(ss);
+        }
+        if loi.ma == 429 {
+            loi = loi.voi_tieu_de("Retry-After", self.con_nghi(now).to_string());
+        }
+        Err(loi)
+    }
+
+    /// Gọi một khả năng ngoài chat. Khoá nghỉ THEO (khoá, khả năng): khoá bị từ chối ảnh vẫn dùng được cho chat.
+    /// 401/403/404 → nghỉ 24 giờ cho riêng việc này; 429 → nghỉ theo `Retry-After` nếu khoá từng dùng được việc này,
+    /// ngược lại 24 giờ; 400 chưa rõ → nghi ngờ, chỉ kết luận khi khoá khác trả 2xx cho cùng thân; 5xx thử thêm một khoá.
+    async fn goi_kha_nang_noi_bo(&self, kn: &str, mut than: ThanGoi) -> Result<PhanHoiTho, LoiApi> {
+        let Some(duong) = duong_kha_nang(kn).filter(|_| self.cfg.kha_nang.contains(&kn)) else {
+            return Err(LoiApi::new(
+                501,
+                format!("Module «{}» không hỗ trợ khả năng «{kn}».", self.cfg.id),
+                Some("api_error"),
+                Some("capability_not_supported"),
+            ));
+        };
+        match &mut than {
+            ThanGoi::Json(v) => self.doi_model(v),
+            ThanGoi::Tep(yc) => yc.bo_tien_to_model(&self.cfg.tien_to),
+        }
+        let now = bay_gio();
+        let n = self.cfg.khoa.len();
+        let ung_vien: Vec<String> = {
+            let mut tt = self.khoa_tt();
+            let dau = tt.vi_tri % n;
+            tt.vi_tri = (dau + 1) % n;
+            (0..n)
+                .map(|i| self.cfg.khoa[(dau + i) % n].clone())
+                .filter(|k| tt.kn.get(&(k.clone(), kn.to_string())).map_or(0.0, |x| x.1) <= now)
+                .collect()
+        };
+        if ung_vien.is_empty() {
+            let con = {
+                let tt = self.khoa_tt();
+                let som = tt.kn.iter().filter(|((_, k), v)| k == kn && v.1 > now).map(|(_, v)| v.1).fold(f64::INFINITY, f64::min);
+                if som.is_finite() { (som - now).ceil().max(1.0) as u64 } else { 1 }
+            };
+            return Err(LoiApi::new(
+                429,
+                format!("Mọi khoá của {} đều đang nghỉ cho việc «{kn}»; dùng lại sớm nhất sau {con} s.", self.cfg.ten),
+                Some("rate_limit_error"),
+                Some("rate_limit_exceeded"),
+            )
+            .voi_tieu_de("Retry-After", con.to_string()));
+        }
+        let timeout = self.cfg.timeout_doc;
+        let (client, goc) = self.ket_noi(timeout, false).await?;
+        let url = format!("{goc}/{duong}");
+        let nhay_cam = self.chuoi_nhay_cam();
+        let mut loi_cuoi: Option<LoiApi> = None;
+        let mut loi_400: Option<LoiApi> = None;
+        let mut nghi_ngo: Vec<String> = Vec::new();
+        let mut da_thu_lai = false;
+        for khoa in ung_vien {
+            let rb = client.post(&url).timeout(timeout);
+            let rb = match &than {
+                ThanGoi::Json(v) => rb.json(v),
+                ThanGoi::Tep(yc) => rb.multipart(yc.thanh_form()),
+            };
+            let rb = self.gan_tieu_de(rb, &khoa);
+            match rb.send().await {
+                Err(e) => {
+                    loi_cuoi = Some(if e.is_timeout() {
+                        LoiApi::new(504, format!("{} không trả lời kịp", self.cfg.ten), Some("api_error"), Some("timeout"))
+                    } else {
+                        LoiApi::new(502, format!("Không kết nối được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable"))
+                    });
+                }
+                Ok(resp) => {
+                    let ma = resp.status().as_u16();
+                    let kieu = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
+                    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
+                    let raw = doc_phan_hoi_co_tran(resp, self.cfg.toi_da_bytes, self.cfg.toi_da_mb, &self.cfg.ten).await?;
+                    let khoa_kn = (khoa.clone(), kn.to_string());
+                    if (200..300).contains(&ma) {
+                        let mut tt = self.khoa_tt();
+                        tt.kn.insert(khoa_kn, (true, 0.0));
+                        for k in &nghi_ngo {
+                            tt.kn.insert((k.clone(), kn.to_string()), (false, now + NGHI_KHA_NANG));
+                        }
+                        let kieu = chuyen_tiep_thuan_rs::thuan::lam_sach_content_type(
+                            kieu.as_deref().map_or("application/json", |c| c.split(';').next().unwrap_or(c).trim()),
+                        );
+                        return Ok(PhanHoiTho { ma, kieu, than: raw, retry_after });
+                    }
+                    let mut loi = chuan_hoa_loi_thuong_nguon(ma, &raw, &self.cfg.ten, &nhay_cam);
+                    let loai = self.phan_loai(ma, &loi.thong_diep);
+                    if loai == "chan_vung"
+                        && let Some(goi_y) = self.cfg.goi_y_chan_vung
+                        && !loi.thong_diep.contains(goi_y)
+                    {
+                        loi.thong_diep = format!("{} — {goi_y}", loi.thong_diep);
+                    }
+                    loi_cuoi = Some(clone_loi(&loi));
+                    match loai {
+                        "chan_vung" | "yeu_cau_sai" => return Err(loi),
+                        "khoa_hong" | "khong_co_o_khoa" => {
+                            self.khoa_tt().kn.insert(khoa_kn, (false, now + NGHI_KHA_NANG));
+                            tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), ma, kn, "khoá bị từ chối khả năng này");
+                            continue;
+                        }
+                        "het_han_muc" => {
+                            let mut tt = self.khoa_tt();
+                            let da_duoc = tt.kn.get(&khoa_kn).is_some_and(|x| x.0);
+                            let nghi = if da_duoc { doc_retry_after(retry_after.as_deref()) } else { NGHI_KHA_NANG };
+                            tt.kn.insert(khoa_kn, (da_duoc, now + nghi));
+                            continue;
+                        }
+                        "khong_ro" => {
+                            let da_duoc = self.khoa_tt().kn.get(&khoa_kn).is_some_and(|x| x.0);
+                            if ma == 400 && !da_duoc {
+                                nghi_ngo.push(khoa.clone());
+                                loi_400 = Some(clone_loi(&loi));
+                                continue;
+                            }
+                            if ma < 500 {
+                                return Err(loi);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if loai != "may_chu_loi" && ma < 500 {
+                        return Err(loi);
+                    }
+                }
+            }
+            if da_thu_lai {
+                break;
+            }
+            da_thu_lai = true;
+        }
+        let loi = loi_cuoi.unwrap_or_else(|| LoiApi::new(502, format!("Không gọi được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable")));
+        if loi.ma >= 500 {
+            return Err(loi);
+        }
+        if let Some(mut l400) = loi_400 {
+            l400.thong_diep = format!(
+                "{} — {} trả 400 cho mọi khoá đã thử ({}): nếu yêu cầu đúng thì có thể không khoá nào được dùng tính năng này.",
+                l400.thong_diep, self.cfg.ten, nghi_ngo.len()
+            );
+            return Err(l400);
+        }
+        Err(loi)
+    }
+
+    /// Lấy danh sách model từ nhà cung cấp (GET /models), dùng khoá đầu tiên đang không nghỉ.
+    pub async fn lam_moi_models(&self) -> Result<Vec<ThongTinModel>, LoiApi> {
+        let now = bay_gio();
+        let khoa = {
+            let tt = self.khoa_tt();
+            self.cfg.khoa.iter().find(|k| tt.nghi.get(*k).copied().unwrap_or(0.0) <= now).cloned()
+        }
+        .unwrap_or_default();
+        let (client, goc) = self.ket_noi(Duration::from_secs(15), false).await?;
+        let rb = self.gan_tieu_de(client.get(format!("{goc}/models")), &khoa);
+        let resp = rb.send().await.map_err(|_| {
+            LoiApi::new(502, format!("Không kết nối được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable"))
+        })?;
+        let ma = resp.status().as_u16();
+        let raw = doc_phan_hoi_co_tran(resp, self.cfg.toi_da_bytes, self.cfg.toi_da_mb, &self.cfg.ten).await?;
+        if ma != 200 {
+            return Err(chuan_hoa_loi_thuong_nguon(ma, &raw, &self.cfg.ten, &self.chuoi_nhay_cam()));
+        }
+        let j: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        let ds: Vec<ThongTinModel> = j
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|m| m.get("id").and_then(Value::as_str))
+                    .map(|id| ThongTinModel { id: (self.cfg.doi_id_model)(id), nhan: None, kha_nang: vec!["chat".to_string()] })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.khoa_tt().models = Some((bay_gio(), ds.clone()));
+        Ok(ds)
+    }
+
+    /// Kiểm một khoá bằng `GET /models` thật (không tốn token): `{khoa (che), ok, do_tre_ms, so_model, loi}`.
+    pub async fn kiem_khoa(&self, khoa: &str) -> Value {
+        let luc = std::time::Instant::now();
+        let kq = async {
+            let (client, goc) = self.ket_noi(Duration::from_secs(15), false).await?;
+            let rb = self.gan_tieu_de(client.get(format!("{goc}/models")), khoa);
+            let resp = rb.send().await.map_err(|_| {
+                LoiApi::new(502, format!("Không kết nối được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable"))
+            })?;
+            let ma = resp.status().as_u16();
+            let raw = doc_phan_hoi_co_tran(resp, self.cfg.toi_da_bytes, self.cfg.toi_da_mb, &self.cfg.ten).await?;
+            if ma != 200 {
+                return Err(chuan_hoa_loi_thuong_nguon(ma, &raw, &self.cfg.ten, &self.chuoi_nhay_cam()));
+            }
+            // 200 mà không phải danh sách model thường là trang đăng nhập của proxy, không phải dịch vụ thật.
+            serde_json::from_slice::<Value>(&raw)
+                .ok()
+                .and_then(|j| j.get("data").and_then(Value::as_array).map(Vec::len))
+                .ok_or_else(|| LoiApi::new(502, "trả 200 nhưng không phải danh sách model OpenAI", None, None))
+        }
+        .await;
+        let (so_model, loi) = match kq {
+            Ok(n) => (n, None),
+            Err(e) => (0, Some(e.thong_diep)),
+        };
+        json!({
+            "khoa": nhan_khoa(khoa), "ok": loi.is_none(), "do_tre_ms": luc.elapsed().as_millis() as u64,
+            "so_model": so_model, "loi": loi,
+        })
+    }
+
+    /// Làm mới danh sách model ở nền (nếu đang trong runtime tokio và chưa có lượt nào đang chạy).
+    fn lam_moi_models_nen(&self) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
+        {
+            let mut tt = self.khoa_tt();
+            if tt.dang_lam_moi_models {
+                return;
+            }
+            tt.dang_lam_moi_models = true;
+        }
+        let Some(me) = self.tu_than.upgrade() else {
+            self.khoa_tt().dang_lam_moi_models = false;
+            return;
+        };
+        handle.spawn(async move {
+            let kq = me.lam_moi_models().await;
+            if let Err(e) = kq {
+                tracing::debug!(module = %me.cfg.id, loi = %e.thong_diep, "không lấy được danh sách model");
+            }
+            me.khoa_tt().dang_lam_moi_models = false;
+        });
+    }
+}
+
+/// Kết nối đã kiểm SSRF, ghim IP vừa phân giải (chống DNS rebinding).
+pub(crate) async fn ket_noi_ghim(
+    base_url: &str,
+    ten: &str,
+    cho_phep_loopback: bool,
+    timeout: Duration,
+    luong: bool,
+) -> Result<(reqwest::Client, String), LoiApi> {
+    let (url, host, port, ip) = kiem_va_phan_giai_url(base_url, cho_phep_loopback)
+        .await
+        .map_err(|_| {
+            LoiApi::new(
+                502,
+                format!("{ten}: đích trỏ vào dải bị chặn lúc kết nối"),
+                Some("api_error"),
+                Some("ssrf_blocked"),
+            )
+        })?;
+    let mut b = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(TIMEOUT_KET_NOI);
+    // Luồng: giới hạn khoảng IM LẶNG giữa hai lần đọc, không giới hạn cả lượt — câu trả lời dài không bị cắt ngang.
+    b = if luong { b.read_timeout(timeout) } else { b.timeout(timeout) };
+    if host.parse::<IpAddr>().is_err() {
+        b = b.resolve(&host, SocketAddr::new(ip, port));
+    }
+    let client = b.build().map_err(|_| {
+        LoiApi::new(
+            502,
+            format!("Không khởi tạo được kết nối tới {ten}"),
+            Some("api_error"),
+            Some("upstream_unreachable"),
+        )
+    })?;
+    Ok((client, url.as_str().trim_end_matches('/').to_string()))
+}
+
+fn clone_loi(l: &LoiApi) -> LoiApi {
+    LoiApi {
+        ma: l.ma,
+        thong_diep: l.thong_diep.clone(),
+        loai: l.loai.clone(),
+        code: l.code.clone(),
+        tieu_de: l.tieu_de.clone(),
+    }
+}
+
+/// Vị trí ngay SAU sự kiện trọn vẹn cuối cùng trong `dem` (dòng trống kết thúc, LF hoặc CRLF); chỉ dò từ `tu`.
+fn cuoi_su_kien(dem: &[u8], tu: usize) -> Option<usize> {
+    (tu..dem.len()).rev().find_map(|i| {
+        let truoc = &dem[..i];
+        (dem[i] == b'\n' && (truoc.ends_with(b"\n") || truoc.ends_with(b"\n\r"))).then_some(i + 1)
+    })
+}
+
+struct DangChay {
+    resp: reqwest::Response,
+    dem: Vec<u8>,
+    da_nhan: usize,
+    co_tool: BTreeSet<i64>,
+}
+
+/// Phản hồi SSE của nguồn → luồng, mỗi phần tử là một hay nhiều SỰ KIỆN trọn vẹn (đã chuẩn hoá `finish_reason` khi có
+/// gọi công cụ). Nguồn đứt, im quá lâu hoặc vượt trần: bỏ sự kiện dở, gửi một sự kiện lỗi rồi đóng, KHÔNG gửi
+/// `[DONE]` — khách phân biệt được câu trả lời dở với câu trả lời đủ.
+pub(crate) fn luong_sse(resp: reqwest::Response, tran: usize, ten: String) -> LuongByte {
+    let dau = DangChay { resp, dem: Vec::new(), da_nhan: 0, co_tool: BTreeSet::new() };
+    Box::pin(futures_util::stream::unfold(Some(dau), move |tt| {
+        let ten = ten.clone();
+        async move {
+            let mut c = tt?;
+            let ly_do = loop {
+                match c.resp.chunk().await {
+                    Ok(Some(khuc)) => {
+                        c.da_nhan = c.da_nhan.saturating_add(khuc.len());
+                        if c.da_nhan > tran {
+                            break "phản hồi vượt trần dung lượng";
+                        }
+                        let tu = c.dem.len();
+                        c.dem.extend_from_slice(&khuc);
+                        if let Some(het) = cuoi_su_kien(&c.dem, tu) {
+                            let du = c.dem.split_off(het);
+                            let ra = chuan_hoa_khuc_stream(&c.dem, &mut c.co_tool);
+                            c.dem = du;
+                            return Some((Ok(ra.into()), Some(c)));
+                        }
+                    }
+                    Ok(None) if c.dem.is_empty() => return None,
+                    Ok(None) => {
+                        let ra = chuan_hoa_khuc_stream(&c.dem, &mut c.co_tool);
+                        return Some((Ok(ra.into()), None));
+                    }
+                    Err(e) if e.is_timeout() => break "im lặng quá lâu giữa chừng",
+                    Err(_) => break "luồng đứt giữa chừng",
+                }
+            };
+            tracing::warn!(nguon = %ten, ly_do, "stream chat dừng sớm");
+            let loi = json!({"error": {
+                "message": format!("{ten}: {ly_do}"), "type": "api_error", "code": "stream_interrupted"
+            }});
+            Some((Ok(format!("data: {loi}\n\n").into()), None))
+        }
+    }))
+}
+
+impl NhaCungCapChat for ChuyenTiepOpenai {
+    fn id(&self) -> &str {
+        &self.cfg.id
+    }
+
+    fn ten(&self) -> &str {
+        &self.cfg.ten
+    }
+
+    fn tien_to(&self) -> &str {
+        &self.cfg.tien_to
+    }
+
+    fn cung_cap(&self) -> Vec<String> {
+        std::iter::once("chat")
+            .chain(self.cfg.kha_nang.iter().copied())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        let (ds, cu) = {
+            let tt = self.khoa_tt();
+            match &tt.models {
+                Some((luc, ds)) => (ds.clone(), bay_gio() - luc > DEM_MODELS_GIAY),
+                None => (Vec::new(), true),
+            }
+        };
+        if cu {
+            self.lam_moi_models_nen();
+        }
+        ds
+    }
+
+    fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
+        Box::pin(async move { self.chat_noi_bo(than.clone(), stream).await })
+    }
+
+    fn chat_luong<'a>(&'a self, than: &'a Value) -> BoxFutureLuong<'a> {
+        Box::pin(async move {
+            let resp = self.chat_mo(than.clone(), true).await?;
+            Ok(KetQuaLuong::Luong(luong_sse(resp, self.cfg.toi_da_bytes, self.cfg.ten.clone())))
+        })
+    }
+
+    fn goi_kha_nang<'a>(&'a self, kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.goi_kha_nang_noi_bo(kha_nang, ThanGoi::Json(than.clone())).await })
+    }
+
+    fn goi_kha_nang_tep<'a>(&'a self, kha_nang: &'a str, yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.goi_kha_nang_noi_bo(kha_nang, ThanGoi::Tep(yc.clone())).await })
+    }
+
+    fn trang_thai_suc_khoe(&self) -> Option<Value> {
+        let now = bay_gio();
+        let tt = self.khoa_tt();
+        let khoa: Vec<Value> = self
+            .cfg
+            .khoa
+            .iter()
+            .map(|k| {
+                let den = tt.nghi.get(k).copied().unwrap_or(0.0);
+                json!({
+                    "khoa": nhan_khoa(k),
+                    "dang_nghi": den > now,
+                    "nghi_con_giay": if den > now { (den - now).ceil() as i64 } else { 0 },
+                    "ma_nghi": tt.nghi_ma.get(k),
+                })
+            })
+            .collect();
+        Some(json!({ "khoa": khoa, "so_model": tt.models.as_ref().map(|(_, d)| d.len()) }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cuoi_su_kien;
+
+    #[test]
+    fn cuoi_su_kien_nhan_lf_crlf_va_ranh_gioi_nam_giua_hai_khuc() {
+        assert_eq!(cuoi_su_kien(b"data: a\n\ndata: b", 0), Some(9));
+        assert_eq!(cuoi_su_kien(b"data: a\r\n\r\ndata: b", 0), Some(11));
+        assert_eq!(cuoi_su_kien(b"data: a\n\ndata: b\n\n", 0), Some(18));
+        assert_eq!(cuoi_su_kien(b"data: a\n\n", 8), Some(9), "khúc mới chỉ có dòng trống");
+        assert_eq!(cuoi_su_kien(b"data: a\n", 0), None);
+    }
+}

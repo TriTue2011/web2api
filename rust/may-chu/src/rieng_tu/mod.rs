@@ -1,0 +1,348 @@
+//! Cổng riêng tư: mọi thứ gửi cho AI ngoài nhà đi qua đây.
+//!
+//! - Ảnh luôn được gỡ thông tin ẩn (vị trí, máy chụp), không có công tắc tắt.
+//! - Chữ: thay số điện thoại, email, khoá… bằng nhãn rồi điền lại vào câu trả lời ([`che`]). Mặc định bật.
+//! - Chủ nhà có thể cấm hẳn ảnh, tệp và giọng nói ra ngoài; AI chạy trong nhà vẫn nhận bình thường.
+//!
+//! Không che được: tên và địa chỉ chưa khai, chữ nằm trong ảnh hay tệp, chữ gửi để đọc, vẽ hoặc nhúng.
+//!
+//! Nhà cung cấp dựng sẵn đều là dịch vụ trên mạng. Module từ xa có địa chỉ trong mạng nhà thì không bị lọc.
+//!
+//! Đường quản trị `/api/rieng-tu`: đổi cài đặt cần xác nhận lại. Cụm từ riêng chỉ trả cho quản trị, lưu ở kho bí mật.
+
+pub mod anh;
+pub mod che;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::response::Response;
+use axum::routing::{get, post};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+
+use crate::AppState;
+use crate::kho::{doc_tep_bi_mat_rel_json, ghi_tep_bi_mat_rel_json};
+use crate::loi::LoiApi;
+use crate::nha_cung_cap::{KetQuaLuong, LuongByte, NhaCungCapChat, PhanHoiChat, PhanHoiTho};
+use crate::quan_tri::tien_ich::{doc_than_json_tuy_chon, json_no_store, loi_no_store};
+use crate::xac_thuc_web::{can_quan_tri, ghi_nhat_ky, kiem_step_up, nguoi_goi_quan_tri, nguoi_thuc_hien_tu_phien};
+use crate::yeu_cau_tep::YeuCauTep;
+use che::{Bang, DienLuong};
+
+const TEP: &str = "bi_mat/_rieng_tu.json";
+const TU_TOI_DA: usize = 200;
+const TU_DAI: std::ops::RangeInclusive<usize> = 2..=200;
+const DAN: &str = "Các nhãn dạng [[LOẠI_1]] là chỗ thay thông tin riêng. Cần nhắc tới thì chép nguyên nhãn, đừng đoán giá trị thật.";
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CaiDat {
+    che_chu: bool,
+    tep_ra_ngoai: bool,
+    tu_rieng: Vec<String>,
+}
+
+impl CaiDat {
+    fn json(&self) -> Value {
+        json!({"che_chu": self.che_chu, "tep_ra_ngoai": self.tep_ra_ngoai, "tu_rieng": self.tu_rieng})
+    }
+}
+
+/// Đọc hỏng thì dừng lượt gọi: thà không trả lời còn hơn gửi đi thứ chủ nhà đã cấm.
+fn doc(state: &AppState) -> Result<CaiDat, LoiApi> {
+    let v = doc_tep_bi_mat_rel_json(&state.cau_hinh, TEP, state.bo_giai_ma.as_ref()).map_err(|e| {
+        tracing::error!(loi = %e, "không đọc được cài đặt riêng tư");
+        LoiApi::new(503, "Không đọc được cài đặt riêng tư nên chưa gửi gì cho AI. Hãy lưu lại ở mục Riêng tư.", Some("server_error"), Some("store_unreadable"))
+    })?;
+    let v = v.unwrap_or(Value::Null);
+    Ok(CaiDat {
+        che_chu: v["che_chu"].as_bool().unwrap_or(true),
+        tep_ra_ngoai: v["tep_ra_ngoai"].as_bool().unwrap_or(true),
+        tu_rieng: v["tu_rieng"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
+    })
+}
+
+fn cam_tep() -> LoiApi {
+    LoiApi::new(403, "Chủ nhà đã đặt không gửi ảnh, tệp và giọng nói cho AI ngoài nhà. Hãy chọn AI chạy trong nhà.", Some("permission_error"), Some("privacy_blocked"))
+}
+
+fn anh_hong(cau: &str) -> LoiApi {
+    LoiApi::new(400, cau, Some("invalid_request_error"), Some("image_metadata"))
+}
+
+/// Gỡ thông tin ẩn khỏi mọi ảnh `data:` nằm ở bất kỳ đâu trong thân.
+fn go_anh(v: &mut Value) -> Result<(), LoiApi> {
+    match v {
+        Value::String(s) => {
+            // Base64 hỏng để nguyên: nơi nhận tự báo lỗi, và không giải ra được thì cũng không lộ gì.
+            if let Some((dau, b64)) = s.split_once(";base64,").filter(|(d, _)| d.starts_with("data:image/"))
+                && let Ok(du) = B64.decode(b64.trim())
+            {
+                let sach = anh::go(du).map_err(anh_hong)?;
+                *s = format!("{dau};base64,{}", B64.encode(sach));
+            }
+            Ok(())
+        }
+        Value::Array(a) => a.iter_mut().try_for_each(go_anh),
+        Value::Object(o) => o.values_mut().try_for_each(go_anh),
+        _ => Ok(()),
+    }
+}
+
+/// Lọc thân của một lượt trò chuyện. Trả bảng nhãn để điền lại câu trả lời.
+fn loc_chat(than: &mut Value, cd: &CaiDat) -> Result<Bang, LoiApi> {
+    let mut bang = Bang::moi(&cd.tu_rieng);
+    // Chỉ sửa trường đã có: thêm trường rỗng vào thân là vài nơi từ chối cả yêu cầu.
+    for m in than.get_mut("messages").and_then(Value::as_array_mut).into_iter().flatten() {
+        match m.get_mut("content") {
+            Some(Value::String(s)) if cd.che_chu => *s = bang.che(s),
+            Some(Value::Array(ds)) => {
+                for p in ds {
+                    if !cd.tep_ra_ngoai && !matches!(p["type"].as_str(), Some("text" | "refusal")) {
+                        return Err(cam_tep());
+                    }
+                    if cd.che_chu
+                        && let Some(Value::String(s)) = p.get_mut("text")
+                    {
+                        *s = bang.che(s);
+                    }
+                }
+            }
+            _ => {}
+        }
+        for t in m.get_mut("tool_calls").and_then(Value::as_array_mut).into_iter().flatten().filter(|_| cd.che_chu) {
+            if let Some(Value::String(s)) = t.pointer_mut("/function/arguments") {
+                *s = bang.che(s);
+            }
+        }
+    }
+    if !bang.trong()
+        && let Some(ds) = than.get_mut("messages").and_then(Value::as_array_mut)
+    {
+        match ds.first_mut().filter(|m| m["role"] == "system").and_then(|m| m.get_mut("content")) {
+            Some(Value::String(s)) => *s = format!("{s}\n\n{DAN}"),
+            _ => ds.insert(0, json!({"role": "system", "content": DAN})),
+        }
+    }
+    go_anh(than)?;
+    Ok(bang)
+}
+
+fn loc_tep(yc: &mut YeuCauTep, cd: &CaiDat) -> Result<(), LoiApi> {
+    if !cd.tep_ra_ngoai && !yc.tep.is_empty() {
+        return Err(cam_tep());
+    }
+    for t in &mut yc.tep {
+        t.du_lieu = anh::go(std::mem::take(&mut t.du_lieu)).map_err(anh_hong)?;
+    }
+    Ok(())
+}
+
+/// Thân không phải trò chuyện (vẽ ảnh, nhúng, đọc): giữ nguyên chữ, vì nhãn sẽ bị đọc to hay vẽ ra; chỉ lọc ảnh.
+fn loc_khac(than: &mut Value, cd: &CaiDat) -> Result<(), LoiApi> {
+    fn co_anh(v: &Value) -> bool {
+        match v {
+            Value::String(s) => s.starts_with("data:"),
+            Value::Array(a) => a.iter().any(co_anh),
+            Value::Object(o) => o.values().any(co_anh),
+            _ => false,
+        }
+    }
+    if !cd.tep_ra_ngoai && co_anh(than) {
+        return Err(cam_tep());
+    }
+    go_anh(than)
+}
+
+/// Gỡ ảnh lớn tốn CPU nên chạy ngoài luồng phục vụ.
+async fn ngoai_luong<T: Send + 'static>(f: impl FnOnce() -> Result<T, LoiApi> + Send + 'static) -> Result<T, LoiApi> {
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err(LoiApi::new(500, "Không chuẩn bị được nội dung gửi AI.", Some("server_error"), Some("internal_error"))))
+}
+
+fn dien_tho(bang: &Bang, raw: Vec<u8>) -> Vec<u8> {
+    if bang.trong() {
+        return raw;
+    }
+    if let Ok(mut v) = serde_json::from_slice::<Value>(&raw) {
+        bang.dien_gia_tri(&mut v);
+        return v.to_string().into_bytes();
+    }
+    let mut l = DienLuong::moi(bang.clone());
+    let mut ra = l.khuc(&raw);
+    ra.extend(l.ket());
+    ra
+}
+
+fn dien_luong(bang: Bang, luong: LuongByte) -> LuongByte {
+    if bang.trong() {
+        return luong;
+    }
+    Box::pin(futures_util::stream::unfold(Some((luong, DienLuong::moi(bang))), |tt| async move {
+        let (mut luong, mut d) = tt?;
+        match luong.next().await {
+            Some(Ok(b)) => Some((Ok(d.khuc(&b).into()), Some((luong, d)))),
+            Some(Err(e)) => Some((Err(e), None)),
+            None => Some((Ok(d.ket().into()), None)).filter(|(r, _): &(Result<axum::body::Bytes, std::io::Error>, _)| r.as_ref().is_ok_and(|b| !b.is_empty())),
+        }
+    }))
+}
+
+/// Một nhà cung cấp dựng sẵn đã đặt sau cổng riêng tư.
+pub(crate) struct CongRa {
+    trong: Arc<dyn NhaCungCapChat>,
+    cd: Result<CaiDat, LoiApi>,
+}
+
+/// Mọi lượt gọi của người dùng tới nhà cung cấp dựng sẵn phải lấy qua đây.
+pub(crate) fn cong_ra(state: &AppState, id: &str) -> Option<CongRa> {
+    let trong = state.nha_cung_cap.tim(id)?;
+    Some(CongRa { trong, cd: doc(state) })
+}
+
+impl CongRa {
+    async fn loc_chat(self, than: &Value) -> Result<(Arc<dyn NhaCungCapChat>, Value, Bang), LoiApi> {
+        let (cd, mut than) = (self.cd?, than.clone());
+        if !self.trong.nhan_pdf() {
+            than = crate::tep_dinh_kem::pdf_thanh_chu(than).await?;
+        }
+        let (than, bang) = ngoai_luong(move || loc_chat(&mut than, &cd).map(|b| (than, b))).await?;
+        Ok((self.trong, than, bang))
+    }
+
+    pub(crate) async fn chat(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        let (ncc, than, bang) = self.loc_chat(than).await?;
+        Ok(match ncc.chat(&than, stream).await? {
+            PhanHoiChat::Json(raw) => PhanHoiChat::Json(dien_tho(&bang, raw)),
+            PhanHoiChat::Sse(ds) if bang.trong() => PhanHoiChat::Sse(ds),
+            PhanHoiChat::Sse(ds) => PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat())]),
+        })
+    }
+
+    pub(crate) async fn chat_luong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
+        let (ncc, than, bang) = self.loc_chat(than).await?;
+        Ok(match ncc.chat_luong(&than).await? {
+            KetQuaLuong::Luong(l) => KetQuaLuong::Luong(dien_luong(bang, l)),
+            KetQuaLuong::Dem(PhanHoiChat::Sse(ds)) if !bang.trong() => KetQuaLuong::Dem(PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat())])),
+            KetQuaLuong::Dem(PhanHoiChat::Json(raw)) => KetQuaLuong::Dem(PhanHoiChat::Json(dien_tho(&bang, raw))),
+            dem => dem,
+        })
+    }
+
+    pub(crate) async fn goi_kha_nang(self, kha_nang: &str, than: &Value) -> Result<PhanHoiTho, LoiApi> {
+        let (cd, mut than) = (self.cd?, than.clone());
+        let than = ngoai_luong(move || loc_khac(&mut than, &cd).map(|()| than)).await?;
+        self.trong.goi_kha_nang(kha_nang, &than).await
+    }
+
+    pub(crate) async fn goi_kha_nang_tep(self, kha_nang: &str, mut yc: YeuCauTep) -> Result<PhanHoiTho, LoiApi> {
+        let cd = self.cd?;
+        let yc = ngoai_luong(move || loc_tep(&mut yc, &cd).map(|()| yc)).await?;
+        self.trong.goi_kha_nang_tep(kha_nang, &yc).await
+    }
+}
+
+/// Cổng cho module từ xa có địa chỉ ngoài nhà. Trả bảng nhãn để điền lại.
+pub(crate) async fn loc_tu_xa(state: &AppState, la_chat: bool, than: crate::tuyen::ThanGui) -> Result<(crate::tuyen::ThanGui, Bang), LoiApi> {
+    use crate::tuyen::ThanGui;
+    let cd = doc(state)?;
+    ngoai_luong(move || match than {
+        ThanGui::Json(mut v) if la_chat => loc_chat(&mut v, &cd).map(|b| (ThanGui::Json(v), b)),
+        ThanGui::Json(mut v) => loc_khac(&mut v, &cd).map(|()| (ThanGui::Json(v), Bang::default())),
+        ThanGui::Tep(mut yc) => loc_tep(&mut yc, &cd).map(|()| (ThanGui::Tep(yc), Bang::default())),
+    })
+    .await
+}
+
+pub(crate) fn dien_tu_xa(bang: &Bang, raw: Vec<u8>) -> Vec<u8> {
+    dien_tho(bang, raw)
+}
+
+pub(crate) fn dien_luong_tu_xa(bang: Bang, luong: LuongByte) -> LuongByte {
+    dien_luong(bang, luong)
+}
+
+// ── Đường quản trị ──
+
+pub fn tao_router() -> Router<AppState> {
+    Router::new().route("/api/rieng-tu", get(xem).put(dat)).route("/api/rieng-tu/thu", post(thu))
+}
+
+fn tra(kq: Result<Value, LoiApi>) -> Response {
+    kq.map_or_else(loi_no_store, json_no_store)
+}
+
+async fn xem(State(state): State<AppState>, req: Request) -> Response {
+    tra(can_quan_tri(&state, &req).and_then(|()| doc(&state)).map(|c| c.json()))
+}
+
+fn sai(cau: String) -> LoiApi {
+    LoiApi::new(400, cau, Some("invalid_request_error"), Some("invalid_value"))
+}
+
+/// Trường không gửi thì giữ giá trị đang lưu; kho hỏng thì phải gửi đủ cả ba.
+async fn dat(State(state): State<AppState>, req: Request) -> Response {
+    let kq = async {
+        let (_, phien) = nguoi_goi_quan_tri(&state, &req)?;
+        kiem_step_up(&state, &phien)?;
+        let than = doc_than_json_tuy_chon(&state, req).await?.unwrap_or_default();
+        let co = |k: &str| match than.get(k) {
+            None => Ok(None),
+            Some(Value::Bool(b)) => Ok(Some(*b)),
+            Some(_) => Err(sai(format!("Trường «{k}» phải là true hoặc false."))),
+        };
+        let tu = match than.get("tu_rieng") {
+            None => None,
+            Some(Value::Array(a)) if a.len() <= TU_TOI_DA => {
+                let mut ds: Vec<String> = Vec::new();
+                for v in a {
+                    let s = v.as_str().map(str::trim).filter(|s| TU_DAI.contains(&s.chars().count()) && !s.contains(['[', ']']) && !s.chars().any(char::is_control));
+                    let s = s.ok_or_else(|| sai(format!("Mỗi cụm từ riêng dài từ {} tới {} ký tự, không có dấu ngoặc vuông.", TU_DAI.start(), TU_DAI.end())))?;
+                    if !ds.iter().any(|x| x == s) {
+                        ds.push(s.to_string());
+                    }
+                }
+                Some(ds)
+            }
+            Some(_) => return Err(sai(format!("«tu_rieng» phải là danh sách tối đa {TU_TOI_DA} cụm từ."))),
+        };
+        let (che_chu, tep) = (co("che_chu")?, co("tep_ra_ngoai")?);
+        let moi = match (che_chu, tep, tu) {
+            (Some(che_chu), Some(tep_ra_ngoai), Some(tu_rieng)) => CaiDat { che_chu, tep_ra_ngoai, tu_rieng },
+            (a, b, c) => {
+                let cu = doc(&state)?;
+                CaiDat { che_chu: a.unwrap_or(cu.che_chu), tep_ra_ngoai: b.unwrap_or(cu.tep_ra_ngoai), tu_rieng: c.unwrap_or(cu.tu_rieng) }
+            }
+        };
+        ghi_tep_bi_mat_rel_json(&state.cau_hinh, TEP, &moi.json(), false).map_err(|e| {
+            tracing::error!(loi = %e, "không ghi được cài đặt riêng tư");
+            LoiApi::new(500, "Không lưu được cài đặt riêng tư.", Some("server_error"), Some("store_write_failed"))
+        })?;
+        let bat = |b: bool| if b { "bật" } else { "tắt" };
+        ghi_nhat_ky(
+            &state,
+            "quan_tri",
+            "thong_tin",
+            &format!("Đổi cài đặt riêng tư: che thông tin riêng {}, gửi tệp ra ngoài {}, {} cụm từ riêng", bat(moi.che_chu), bat(moi.tep_ra_ngoai), moi.tu_rieng.len()),
+            std::collections::BTreeMap::from([("nguoi_thuc_hien".to_string(), json!(nguoi_thuc_hien_tu_phien(&phien)))]),
+        );
+        Ok(moi.json())
+    }
+    .await;
+    tra(kq)
+}
+
+/// Cho chủ nhà xem đúng những chữ AI bên ngoài sẽ nhận. Không gọi AI nào.
+async fn thu(State(state): State<AppState>, req: Request) -> Response {
+    let kq = async {
+        can_quan_tri(&state, &req)?;
+        let than = doc_than_json_tuy_chon(&state, req).await?.unwrap_or_default();
+        let chu = than.get("van_ban").and_then(Value::as_str).filter(|s| s.len() <= 200_000).ok_or_else(|| sai("Thiếu «van_ban» hoặc quá dài.".into()))?;
+        let mut b = Bang::moi(&doc(&state)?.tu_rieng);
+        Ok(json!({"gui_di": b.che(chu), "da_che": b.dem()}))
+    }
+    .await;
+    tra(kq)
+}

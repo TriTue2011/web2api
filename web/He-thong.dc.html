@@ -18,11 +18,10 @@
    chọn, thẻ trắng viền mảnh bo 14 (ô đang chọn viền 2px #0F766E), nút biểu tượng 44×44 bo 12 (tải về / xoá — hình của
    demo), bảng chi tiết bên phải bo 18 đệm 22 (ô biểu tượng 48px, tên chữ có chân 24px, «phiên bản · loại», nhãn mục in
    hoa 12px). Điện thoại (≤ 1023px, mốc của demo): bảng chi tiết xuống DƯỚI lưới như demo ở 390px. */
-main.pg{padding:32px 32px 48px;gap:20px}
+main.pg{gap:16px}
 .cong-cu{display:flex;flex-direction:column;gap:10px}
 .hang-cc{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-/* Như demo: kích thước theo hộp nội dung (cao 44 + viền = 46px, rộng tối đa 340 + đệm = 370px). */
-.tim{flex:1 1 240px;max-width:340px;height:44px;box-sizing:content-box;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;align-items:center;gap:8px;color:var(--mute)}
+.tim{flex:1 1 240px;width:100%;max-width:min(340px,100%);height:44px;box-sizing:border-box;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;align-items:center;gap:8px;color:var(--mute)}
 .tim input{flex:1;min-width:0;height:100%;border:0;background:transparent;color:var(--ink);font-size:14px}
 .tim input:focus{outline:none}
 .tim:focus-within{outline:2px solid #0F766E;outline-offset:2px}
@@ -124,6 +123,9 @@ main.pg{padding:32px 32px 48px;gap:20px}
 .gon-hang .gia-tri-gon{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-size:13px}
 .nut-dong{flex:0 0 auto;width:40px;height:40px;border-radius:20px;border:1px solid var(--line);background:var(--card);display:flex;align-items:center;justify-content:center;padding:0;margin-left:auto}
 .ket-noi{border-color:#B7DDD5;background:#F1F7F5}
+.ket-noi .muc-gap-nut{background:#EAF3F0;color:#0B5A53}
+.ket-noi .muc-gap-nut:hover{background:#E2F0ED}
+.ket-noi .muc-gap-nd{border-top-color:#CFE0DB}
 /* NV259: dòng chia trong bảng TỔNG (nhóm/nhóm con/module) + danh sách «Dùng nhiều nhất» + nền mờ popup. */
 .dong-tong{display:flex;width:100%;box-sizing:border-box;align-items:center;justify-content:space-between;gap:10px;font:inherit;font-size:13px;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);padding:8px 2px;cursor:pointer;color:var(--ink)}
 .dong-tong:disabled{cursor:not-allowed;opacity:.55}
@@ -147,10 +149,13 @@ main.pg{padding:32px 32px 48px;gap:20px}
 .chi-tiet .bang-dong dd{margin:0;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .chi-tiet .bang-dong dd .nut-chu{margin-right:6px}
 .chi-tiet .nut-chu{min-height:32px;padding:0 12px;font-size:12.5px}
+.chi-tiet .nut.nut-nho{font-size:12.5px}
 .chi-tiet .dong-tong,.chi-tiet .ds-dung-nhieu li{padding:6px 2px;font-size:12.5px}
 .nen-mo{display:none}
-@media (max-width:1023px){
-main.pg{padding:12px 16px 24px}
+@media (max-width:560px){
+.lanes{margin-left:8px;padding-left:14px}
+.lane::before{left:-14px;width:14px}
+.chi-tiet .bang-dong{grid-template-columns:minmax(0,1fr)}
 }
 /* NV259: ≥720px HAI CỘT — bảng chi tiết cột phải ~320px sticky, luôn trong tầm nhìn cùng danh sách;
    <720px bảng chi tiết là POPUP giữa màn hình (position: fixed), nền mờ phía sau, cao vừa nội dung. */
@@ -192,17 +197,27 @@ main.pg{padding:12px 16px 24px}
 <h1 class="an-chu">Hệ thống — Module</h1>
 
 <sc-if value="{{thieuChu}}"><p role="alert" class="bao bao-vang" id="thieu">{{thieuChu}}</p></sc-if>
-<sc-if value="{{tnLoi}}"><div role="alert" class="bao bao-loi dong-nut"><span style="flex:1 1 200px;min-width:0">Không đọc được dữ liệu module: {{tnLoi}}</span><button type="button" class="nut nut-nho nut-nguy" onClick="{{taiLai}}">Thử lại</button></div></sc-if>
+<sc-if value="{{coChuaCoCoBan}}"><div class="dong-nut"><span class="nhan-chua-co" id="chua-co-module">{{chuaCoChu}}</span></div></sc-if>
+<sc-if value="{{coLoiTaiChung}}"><div role="alert" class="loi-tai" id="loi-tai-module"><span>Không đọc được dữ liệu module: {{loiTaiChung}}</span><button type="button" class="nut nut-nho" onClick="{{taiLai}}">Thử lại</button></div></sc-if>
 
 <sc-if value="{{hienKetNoi}}">
-<section class="the ket-noi" aria-labelledby="h-ket-noi" id="ket-noi">
-<h2 id="h-ket-noi" class="nhan-muc" style="color:#0B5A53">Kết nối với web2api</h2>
-<p class="phu" style="color:var(--ink)">web2api nói chuẩn OpenAI: ứng dụng nào gọi được OpenAI chỉ cần đổi địa chỉ gốc và khoá. Khối này tự ẩn sau khi module đầu tiên được liên kết.</p>
+<section class="the ket-noi muc-gap" aria-labelledby="h-ket-noi" id="ket-noi">
+<h2 id="h-ket-noi" class="muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="ket-noi" aria-expanded="{{mKetNoi.moChu}}" aria-controls="nd-ket-noi" onClick="{{mKetNoi.bat}}"><span>Kết nối với web2api</span><span class="dem-phai">Hướng dẫn</span><span class="mui" aria-hidden="true"></span></button></h2>
+<sc-if value="{{mKetNoi.mo}}">
+<div class="muc-gap-nd" id="nd-ket-noi">
+<p class="phu" style="color:var(--ink)">web2api nói chuẩn OpenAI: đổi địa chỉ gốc và khoá API để kết nối.</p>
 <dl class="bang">
-<div class="bang-dong"><dt>Địa chỉ gốc (base URL)</dt><dd><span class="ma" id="dia-chi-v1">{{diaChiV1}}</span><span class="phu" style="display:block">Suy từ địa chỉ trình duyệt đang mở trang này. Gọi từ máy khác thì thay bằng IP trong mạng nhà hoặc tên miền của bạn.</span></dd></div>
-<div class="bang-dong"><dt>Khoá API</dt><dd>Chính là khoá quản trị. Lấy trên máy chủ bằng <code class="ma">docker exec web2api cat /data/admin_key</code> (đổi «web2api» thành tên container của bạn, hoặc dùng giá trị biến WEB2API_ADMIN_KEY nếu bạn tự đặt).</dd></div>
+<div class="bang-dong"><dt>Địa chỉ gốc (base URL)</dt><dd><span class="ma" id="dia-chi-v1">{{diaChiV1}}</span></dd></div>
+<div class="bang-dong"><dt>Khoá API</dt><dd>Dùng khoá quản trị của web2api.</dd></div>
 </dl>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd">
+<span>Khối này tự ẩn sau khi module đầu tiên được liên kết.</span>
+<span>Địa chỉ gốc suy từ trình duyệt đang mở. Gọi từ máy khác thì thay bằng IP trong mạng nhà hoặc tên miền của bạn.</span>
+<span>Lấy khoá trên máy chủ bằng <code class="ma">docker exec web2api cat /data/admin_key</code> (đổi «web2api» thành tên container của bạn, hoặc dùng giá trị biến WEB2API_ADMIN_KEY nếu bạn tự đặt).</span>
+</div></details>
 <pre class="ma" id="lenh-mau">{{lenhMau}}</pre>
+</div>
+</sc-if>
 </section>
 </sc-if>
 
@@ -222,7 +237,11 @@ main.pg{padding:12px 16px 24px}
 <span class="vach" aria-hidden="true"></span>
 <div class="loc" role="group" aria-label="Lọc theo trạng thái" id="loc-tt"><sc-for list="{{chipTT}}" as="c"><button type="button" class="chip" data-loc-tt="{{c.ma}}" aria-pressed="{{c.on}}" onClick="{{c.chon}}">{{c.ten}}</button></sc-for></div>
 </div>
-<p class="mo-ta-trang">Mỗi module mang một nguồn AI hay một tiện ích vào web2api. web2api ở giữa, các làn bên dưới chia theo nhóm — bấm tên nhóm để lọc chỉ nhóm đó. Bấm một ô để xem module cần gì để chạy, rồi bấm «Cài» trong bảng chi tiết — module không cần khoá thì cài là chạy; module cần khoá hay tài khoản thì nhập ở tab «Kết nối» ngay trong bảng chi tiết.</p>
+<p class="mo-ta-trang">Chọn một module để xem chi tiết, cài đặt hoặc kết nối.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd">
+<span>Mỗi module mang một nguồn AI hay một tiện ích vào web2api. web2api ở giữa, các làn bên dưới chia theo nhóm — bấm tên nhóm để lọc chỉ nhóm đó.</span>
+<span>Bấm một ô để xem module cần gì để chạy, rồi bấm «Cài» trong bảng chi tiết — module không cần khoá thì cài là chạy; module cần khoá hay tài khoản thì nhập ở tab «Kết nối» ngay trong bảng chi tiết.</span>
+</div></details>
 </div>
 
 <div class="bo-cuc">
@@ -292,9 +311,11 @@ main.pg{padding:12px 16px 24px}
 <div class="chi-tiet-dau"><h2 id="chi-tiet-ten" tabindex="-1">Thêm module</h2><button type="button" class="nut-dong" aria-label="Đóng" onClick="{{dongChiTiet}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12 M18 6L6 18"></path></svg></button></div>
 <section class="muc-ct" id="nguon-git" aria-labelledby="h-ng">
 <h3 id="h-ng">Từ git</h3>
-<p class="phu">web2api tự kiểm repo theo chu kỳ; module trên git hiện ở lưới với trạng thái «Chưa cài» để bạn bấm cài.</p>
+<p class="phu">Tự động lấy danh sách module từ repo GitHub để bạn bấm cài.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><span>web2api tự kiểm repo theo chu kỳ; module trên git hiện ở lưới với trạng thái «Chưa cài» để bạn bấm cài.</span></div></details>
 <sc-if value="{{dangTaiNg}}"><p role="status" class="bao-cho">Đang đọc cấu hình nguồn git…</p></sc-if>
-<sc-if value="{{ngLoiTai}}"><p role="alert" class="bao bao-loi">Không đọc được cấu hình nguồn git: {{ngLoiTai}}</p></sc-if>
+<sc-if value="{{ngChuaCo}}"><div class="dong-nut"><span class="nhan-chua-co">{{chuaCoChu}}</span></div></sc-if>
+<sc-if value="{{ngLoiTai}}"><div role="alert" class="loi-tai"><span>Không đọc được cấu hình nguồn git: {{ngLoiTai}}</span><button type="button" class="nut nut-nho" onClick="{{taiLaiQuanTri}}">Thử lại</button></div></sc-if>
 <sc-if value="{{coNgTomTat}}"><dl class="bang"><sc-for list="{{ngTomTat}}" as="r"><div class="bang-dong"><dt>{{r.nhan}}</dt><dd>{{r.giaTri}}</dd></div></sc-for></dl></sc-if>
 <form novalidate onSubmit="{{luuNg}}" class="form-ng" style="display:flex;flex-direction:column;gap:12px">
 <div class="truong"><label for="ng-repo">Repo GitHub</label><input id="ng-repo" class="o" type="text" autocomplete="off" spellcheck="false" placeholder="chu-so-huu/ten-repo" value="{{ngForm.repo}}" onInput="{{ngGo.repo}}"></div>
@@ -308,12 +329,13 @@ main.pg{padding:12px 16px 24px}
 <div class="truong"><label for="{{ngIdToken}}">Token GitHub (tuỳ chọn)</label><input id="{{ngIdToken}}" class="o" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{ngGoiYToken}}" onInput="{{ngGoToken}}"><span class="phu">Chỉ cần với repo riêng tư hoặc khi hạn mức GitHub không đủ. Để trống thì giữ token cũ.</span></div>
 <sc-if value="{{ngLoi}}"><p role="alert" class="bao bao-loi">{{ngLoi}}</p></sc-if>
 <sc-if value="{{ngTin}}"><p role="status" class="bao bao-tot">{{ngTin}}</p></sc-if>
-<div class="dong-nut"><button type="submit" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" disabled="{{dangLuuNg}}">{{nhanLuuNg}}</button></div>
+<div class="dong-nut"><button type="submit" class="nut nut-chinh nut-nho" disabled="{{dangLuuNg}}">{{nhanLuuNg}}</button></div>
 </form>
 </section>
 <section class="muc-ct" id="tu-xa" aria-labelledby="h-tx">
 <h3 id="h-tx">Từ xa</h3>
-<p class="phu">Có sẵn một dịch vụ nói chuẩn OpenAI ở máy khác (ví dụ máy có GPU trong mạng nhà)? Đăng ký bằng địa chỉ của nó: web2api chuyển tiếp các model có tiền tố bạn đặt sang đó, không cài mã nào.</p>
+<p class="phu">Đăng ký dịch vụ chuẩn OpenAI chạy ở máy khác qua địa chỉ gốc.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><span>web2api chuyển tiếp các model có tiền tố bạn đặt sang dịch vụ đó, không cài thêm mã nào.</span></div></details>
 <form novalidate onSubmit="{{themTuXa}}" class="form-tu-xa" style="display:flex;flex-direction:column;gap:12px">
 <sc-if value="{{txCoPreset}}">
 <div class="truong"><label for="tx-preset">Thêm nhà cung cấp</label>
@@ -336,12 +358,13 @@ main.pg{padding:12px 16px 24px}
 <sc-if value="{{txLoi}}"><p role="alert" class="bao bao-loi">{{txLoi}}</p></sc-if>
 <sc-if value="{{txTin}}"><p role="status" class="{{txLopTin}}">{{txTin}}</p></sc-if>
 <sc-if value="{{txKtKq}}"><p role="status" class="{{txKtLop}}">{{txKtKq}}</p></sc-if>
-<div class="dong-nut" style="gap:8px"><button type="button" class="nut-chu" onClick="{{txKiemTra}}" disabled="{{dangKtTx}}">{{nhanKtTx}}</button><button type="submit" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" disabled="{{dangTx}}">{{nhanTx}}</button></div>
+<div class="dong-nut" style="gap:8px"><button type="button" class="nut nut-nho" onClick="{{txKiemTra}}" disabled="{{dangKtTx}}">{{nhanKtTx}}</button><button type="submit" class="nut nut-chinh nut-nho" disabled="{{dangTx}}">{{nhanTx}}</button></div>
 </form>
 </section>
 <section class="muc-ct" id="may-gpu" aria-labelledby="h-gpu">
 <h3 id="h-gpu">Máy GPU</h3>
-<p class="phu">Máy tính có card đồ hoạ (GPU) ở máy khác trong mạng nhà? Khám phá khả năng (chat, nghe, nói, vẽ ảnh...), theo dõi VRAM/nhiệt độ và giới hạn số lượt gọi đồng thời chống tràn card.</p>
+<p class="phu">Kết nối máy có card đồ hoạ (GPU) trong mạng nhà để dùng chung.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><span>Khám phá khả năng (chat, nghe, nói, vẽ ảnh…), theo dõi VRAM/nhiệt độ và giới hạn số lượt gọi đồng thời chống tràn card.</span></div></details>
 <div class="form-gpu" style="display:flex;flex-direction:column;gap:12px">
 <div class="buoc-gpu" style="border:1px solid var(--line);border-radius:12px;padding:12px">
 <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="vien" style="background:#181816;color:#fff;font-weight:700">1</span><strong style="font-size:13px">Địa chỉ máy GPU</strong></div>
@@ -391,7 +414,7 @@ main.pg{padding:12px 16px 24px}
 <sc-if value="{{gpuLoiB3}}"><p role="alert" class="bao bao-loi">{{gpuLoiB3}}</p></sc-if>
 <sc-if value="{{gpuTinB3}}"><p role="status" class="bao bao-tot">{{gpuTinB3}}</p></sc-if>
 <div class="dong-nut" style="margin-top:10px">
-<button type="button" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" onClick="{{gpuHoanTat}}" disabled="{{dangGpuB3}}">{{nhanGpuB3}}</button>
+<button type="button" class="nut nut-chinh nut-nho" onClick="{{gpuHoanTat}}" disabled="{{dangGpuB3}}">{{nhanGpuB3}}</button>
 </div>
 </div>
 </sc-if>
@@ -440,10 +463,10 @@ main.pg{padding:12px 16px 24px}
 <sc-if value="{{ct.coPhuThuoc}}">
 <section class="muc-ct" id="phu-thuoc" aria-label="Phụ thuộc">
 <h3>Cần cài trước</h3>
-<sc-if value="{{ct.coCan}}"><p class="phu" style="color:var(--ink)"><sc-for list="{{ct.can}}" as="d"><span style="margin-right:8px;white-space:nowrap"><button type="button" class="lk" data-chon-nen="{{d.id}}" onClick="{{d.chon}}">{{d.ten}}</button><span class="{{d.lop}}">{{d.nhan}}</span></span></sc-for></p></sc-if>
+<sc-if value="{{ct.coCan}}"><p class="phu" style="color:var(--ink)"><sc-for list="{{ct.can}}" as="d"><span style="margin-right:8px"><button type="button" class="lk" data-chon-nen="{{d.id}}" onClick="{{d.chon}}">{{d.ten}}</button><span class="{{d.lop}}">{{d.nhan}}</span></span></sc-for></p></sc-if>
 <sc-if value="{{ct.khongCan}}"><p class="phu" id="khong-can">Không cần module nào khác.</p></sc-if>
 <h3>Được cần bởi</h3>
-<sc-if value="{{ct.coDuocCan}}"><p class="phu" style="color:var(--ink)" id="duoc-can-boi"><sc-for list="{{ct.duocCan}}" as="u"><span style="margin-right:8px;white-space:nowrap">{{u}}</span></sc-for></p></sc-if>
+<sc-if value="{{ct.coDuocCan}}"><p class="phu" style="color:var(--ink)" id="duoc-can-boi"><sc-for list="{{ct.duocCan}}" as="u"><span style="margin-right:8px">{{u}}</span></sc-for></p></sc-if>
 <sc-if value="{{ct.khongDuocCan}}"><p class="phu" id="khong-duoc-can">Chưa module nào cần module này.</p></sc-if>
 <sc-if value="{{ct.coKeHoachChuaDu}}"><p class="phu" style="color:var(--ink)">Còn thiếu {{ct.keHoachThieu}}: {{ct.keHoachNhan}}</p>
 <div class="dong-nut"><button type="button" class="nut-chu" onClick="{{ct.layKeHoach}}" disabled="{{ct.dangKeHoach}}">{{ct.nhanKeHoach}}</button></div></sc-if>
@@ -452,7 +475,7 @@ main.pg{padding:12px 16px 24px}
 <div role="alertdialog" aria-label="Xác nhận cài phụ thuộc" class="bao bao-vang" style="display:flex;flex-direction:column;gap:10px">
 <div>Kế hoạch cài (theo thứ tự): <strong>{{ct.keHoachNhan2}}</strong></div>
 <div class="phu" style="color:var(--ink)">Bấm «Cài tất cả» để cài từng cái theo đúng thứ tự, rồi cài module này. Dừng ngay nếu một cái hỏng — không cài lén tiếp.</div>
-<div class="dong-nut"><button type="button" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" onClick="{{ct.caiTheoKeHoach}}" disabled="{{ct.dangCaiKeHoach}}">{{ct.nhanCaiKeHoach}}</button><button type="button" class="nut-chu" onClick="{{ct.huyKeHoach}}">Huỷ</button></div>
+<div class="dong-nut"><button type="button" class="nut nut-chinh nut-nho" onClick="{{ct.caiTheoKeHoach}}" disabled="{{ct.dangCaiKeHoach}}">{{ct.nhanCaiKeHoach}}</button><button type="button" class="nut nut-nho" onClick="{{ct.huyKeHoach}}">Huỷ</button></div>
 </div>
 </sc-if>
 <sc-if value="{{ct.keHoachTin}}"><p role="status" class="bao bao-tot">{{ct.keHoachTin}}</p></sc-if>
@@ -497,9 +520,8 @@ main.pg{padding:12px 16px 24px}
 </section>
 </sc-if>
 
-<sc-if value="{{ct.caiCanKhoa}}"><p class="rong">Dán khoá quản trị ở khối «Khoá quản trị» để cài hay thêm khoá.</p></sc-if>
 <sc-if value="{{ct.coNutCai}}">
-<div class="dong-nut"><button type="button" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" id="nut-cai" onClick="{{ct.cai}}" disabled="{{ct.dangCai}}">{{ct.nhanCai}}</button><span class="phu">{{ct.goiYCai}}</span></div>
+<div class="dong-nut"><button type="button" class="nut nut-chinh nut-nho" id="nut-cai" onClick="{{ct.cai}}" disabled="{{ct.dangCai}}">{{ct.nhanCai}}</button><span class="phu">{{ct.goiYCai}}</span></div>
 </sc-if>
 <sc-if value="{{ct.dangHoiCai}}">
 <div role="alertdialog" aria-label="Xác nhận cài module" class="bao bao-vang" id="xac-nhan-cai" style="display:flex;flex-direction:column;gap:10px">
@@ -532,8 +554,8 @@ main.pg{padding:12px 16px 24px}
 </div>
 <sc-if value="{{ct.hoiCai.loi}}"><p role="alert" class="bao bao-loi">{{ct.hoiCai.loi}}</p></sc-if>
 <div class="dong-nut">
-<button type="button" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" id="nut-dong-y-cai" onClick="{{ct.dongYCai}}" disabled="{{ct.hoiCai.dang}}">{{ct.hoiCai.nutDongY}}</button>
-<button type="button" class="nut-chu" id="nut-huy-cai" onClick="{{ct.huyCai}}">Huỷ</button>
+<button type="button" class="nut nut-chinh nut-nho" id="nut-dong-y-cai" onClick="{{ct.dongYCai}}" disabled="{{ct.hoiCai.dang}}">{{ct.hoiCai.nutDongY}}</button>
+<button type="button" class="nut nut-nho" id="nut-huy-cai" onClick="{{ct.huyCai}}">Huỷ</button>
 </div>
 </div>
 </sc-if>
@@ -546,7 +568,8 @@ main.pg{padding:12px 16px 24px}
 <h3 id="h-lien-ket">Kết nối</h3>
 <sc-if value="{{ct.buocTiep}}"><p class="phu" id="buoc-tiep">Bấm «Kiểm tra và lưu» để liên kết.</p></sc-if>
 <sc-if value="{{f.dangTai}}"><p role="status" class="bao-cho">Đang đọc cấu hình đã lưu…</p></sc-if>
-<sc-if value="{{f.loiTai}}"><p role="alert" class="bao bao-loi">Không đọc được cấu hình: {{f.loiTai}}</p></sc-if>
+<sc-if value="{{f.chuaCoTai}}"><div role="status"><span class="nhan-chua-co">{{chuaCoChu}}</span></div></sc-if>
+<sc-if value="{{f.loiTai}}"><div role="alert" class="loi-tai"><span>Không đọc được cấu hình: {{f.loiTai}}</span><button type="button" class="nut nut-nho" onClick="{{ct.taiLaiCauHinh}}">Thử lại</button></div></sc-if>
 <sc-if value="{{f.coForm}}">
 <form class="form-cau-hinh" novalidate onSubmit="{{f.luu}}" style="display:flex;flex-direction:column;gap:12px">
 <sc-if value="{{f.khongTruong}}"><p class="phu">Module này không cần khoá hay cấu hình gì — bấm «Kiểm tra và lưu» để liên kết.</p></sc-if>
@@ -572,21 +595,21 @@ main.pg{padding:12px 16px 24px}
 </sc-for>
 <sc-if value="{{f.coNangCao}}"><div class="dong-nut"><button type="button" class="nut-chu" id="nut-nang-cao" aria-expanded="{{f.nangCaoMo}}" onClick="{{f.bamNangCao}}">{{f.nhanNangCao}}</button></div></sc-if>
 <sc-if value="{{f.loi}}"><p role="alert" class="bao bao-loi loi-form">{{f.loi}}</p></sc-if>
-<sc-if value="{{f.coNutLuu}}"><div class="dong-nut"><button type="submit" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" id="nut-luu-cau-hinh" disabled="{{f.dang}}">{{f.nhanNut}}</button></div></sc-if>
+<sc-if value="{{f.coNutLuu}}"><div class="dong-nut"><button type="submit" class="nut nut-chinh nut-nho" id="nut-luu-cau-hinh" disabled="{{f.dang}}">{{f.nhanNut}}</button></div></sc-if>
 </form>
 </sc-if>
 <sc-if value="{{f.coKq}}">
 <div class="ket-qua-cai" style="display:flex;flex-direction:column;gap:8px">
 <sc-if value="{{f.kqOk}}"><p role="status" class="bao bao-tot" id="kq-ok">Đã liên kết {{ct.ten}}. Chỉ khoá dùng được mới được lưu.{{ct.tabMoi}}</p></sc-if>
 <sc-if value="{{f.kqLoi}}"><p role="alert" class="bao bao-loi" id="kq-loi">Chưa lưu được: {{f.kqLoi}}</p></sc-if>
-<sc-if value="{{f.kqGoLai}}"><p class="phu">Khoá đã gửi được xoá khỏi trang vì an toàn — dán lại nếu muốn thử lần nữa.</p></sc-if><sc-if value="{{f.coTinChungChi}}"><div role="note" class="bao bao-vang" style="display:flex;flex-direction:column;gap:8px"><p style="margin:0">{{f.tinThongBao}}</p><div class="dong-nut"><button type="button" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" onClick="{{f.bamTinChungChi}}" disabled="{{f.dang}}">Tin chứng chỉ này</button></div><p class="phu" style="margin:0">Bấm là lưu mã nhận dạng trên và kiểm lại kết nối ngay.</p></div></sc-if>
+<sc-if value="{{f.kqGoLai}}"><p class="phu">Khoá đã gửi được xoá khỏi trang vì an toàn — dán lại nếu muốn thử lần nữa.</p></sc-if><sc-if value="{{f.coTinChungChi}}"><div role="note" class="bao bao-vang" style="display:flex;flex-direction:column;gap:8px"><p style="margin:0">{{f.tinThongBao}}</p><div class="dong-nut"><button type="button" class="nut nut-chinh nut-nho" onClick="{{f.bamTinChungChi}}" disabled="{{f.dang}}">Tin chứng chỉ này</button></div><p class="phu" style="margin:0">Bấm là lưu mã nhận dạng trên và kiểm lại kết nối ngay.</p></div></sc-if>
 <ul class="ds-kq"><sc-for list="{{f.kqDs}}" as="k"><li class="{{k.lop}}"><span class="{{k.lopDau}}" aria-hidden="true"><sc-if value="{{k.ok}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"></path></svg></sc-if><sc-if value="{{k.hong}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M6 6l12 12 M18 6L6 18"></path></svg></sc-if></span><span class="kq-than"><span><span class="ma">{{k.khoa}}</span> · {{k.trangThai}}</span><span class="phu">{{k.chiTiet}}</span></span></li></sc-for></ul>
 </div>
 </sc-if>
 <sc-if value="{{ct.coXoaKhoa}}">
 <div class="dong-nut" style="gap:8px;flex-wrap:wrap">
-<sc-if value="{{ct.chuaHoiXoaKhoa}}"><button type="button" class="nut-chu" style="border-color:#E2A59D;color:#8A1C12" id="nut-xoa-khoa" onClick="{{ct.hoiXoaKhoa}}">Xoá khoá đã lưu</button></sc-if>
-<sc-if value="{{ct.dangHoiXoaKhoa}}"><span class="phu" style="color:var(--ink)">Module sẽ dừng và về «Chờ khoá»; mã vẫn còn trên đĩa.</span><button type="button" class="nut-chu" style="border-color:#E2A59D;color:#8A1C12" id="nut-xoa-khoa-han" onClick="{{ct.xoaKhoa}}" disabled="{{ct.dangXoaKhoa}}">Xác nhận xoá</button><button type="button" class="nut-chu" onClick="{{ct.thoiXoaKhoa}}">Thôi</button></sc-if>
+<sc-if value="{{ct.chuaHoiXoaKhoa}}"><button type="button" class="nut nut-nguy nut-nho" id="nut-xoa-khoa" onClick="{{ct.hoiXoaKhoa}}">Xoá khoá đã lưu</button></sc-if>
+<sc-if value="{{ct.dangHoiXoaKhoa}}"><span class="phu" style="color:var(--ink)">Module sẽ dừng và về «Chờ khoá»; mã vẫn còn trên đĩa.</span><button type="button" class="nut nut-nguy nut-nho" id="nut-xoa-khoa-han" onClick="{{ct.xoaKhoa}}" disabled="{{ct.dangXoaKhoa}}">Xác nhận xoá</button><button type="button" class="nut nut-nho" onClick="{{ct.thoiXoaKhoa}}">Thôi</button></sc-if>
 </div>
 <sc-if value="{{ct.xoaKhoaLoi}}"><p role="alert" class="bao bao-loi">{{ct.xoaKhoaLoi}}</p></sc-if>
 </sc-if>
@@ -595,11 +618,11 @@ main.pg{padding:12px 16px 24px}
 
 <sc-if value="{{ct.coGo}}">
 <sc-if value="{{ct.coChanGo}}"><p class="bao bao-vang" role="note" id="chan-go">Chưa gỡ được: {{ct.chanGoNhan}} đang cần module này. Gỡ chúng trước.</p></sc-if>
-<div class="dong-nut"><button type="button" class="nut-chu" style="border-color:#E2A59D;color:#8A1C12" id="nut-go" onClick="{{ct.hoiGo}}" disabled="{{ct.coChanGo}}">Gỡ</button></div>
+<div class="dong-nut"><button type="button" class="nut nut-nguy nut-nho" id="nut-go" onClick="{{ct.hoiGo}}" disabled="{{ct.coChanGo}}">Gỡ</button></div>
 <sc-if value="{{ct.dangHoiGo}}">
 <div role="alertdialog" aria-label="Xác nhận gỡ" class="bao bao-vang" id="xac-nhan-go" style="display:flex;flex-direction:column;gap:10px">
 <span>Gỡ <strong>{{ct.ten}}</strong>? Mã, cấu hình và khoá đã lưu của module này bị xoá; ứng dụng đang gọi model của nó sẽ nhận lỗi.</span>
-<div class="dong-nut"><button type="button" class="nut-chu" style="border-color:#E2A59D;color:#8A1C12" id="nut-go-han" onClick="{{ct.go}}" disabled="{{ct.dangGo}}">Gỡ hẳn</button><button type="button" class="nut-chu" onClick="{{ct.thoiGo}}">Thôi</button></div>
+<div class="dong-nut"><button type="button" class="nut nut-nguy nut-nho" id="nut-go-han" onClick="{{ct.go}}" disabled="{{ct.dangGo}}">Gỡ hẳn</button><button type="button" class="nut nut-nho" onClick="{{ct.thoiGo}}">Thôi</button></div>
 </div>
 </sc-if>
 <sc-if value="{{ct.goLoi}}"><p role="alert" class="bao bao-loi">Chưa gỡ được: {{ct.goLoi}}</p></sc-if>
@@ -666,12 +689,13 @@ class Component extends DCLogic {
     const q = new URLSearchParams(location.search);
     this.state = {
       nguoiDung: null,
-      tn: null, tnLoi: '', cat: [], loiKhamPha: [], mods: [], he: null, tb: null, ng: null,
+      tn: null, tnLoi: '', tnChuaCo: false, cat: [], catChuaCo: false, catLoi: '', loiKhamPha: [], mods: [], modsChuaCo: false, modsLoi: '', he: null, tb: null, ng: null,
+      moMuc: { 'ket-noi': true },
       dangTai: true, thieu: q.get('thieu') || '',
       tim: '', locLoai: null, menuMo: null, locTT: 'tat-ca', chon: (location.hash.match(/^#module-(.+)$/) || [])[1] || null,
       cf: {}, tabCt: {}, hoiXoaKhoa: null, dangXoaKhoa: null, xoaKhoaLoi: '', caiGit: {}, hoiGo: null, dangGo: null, goLoi: {}, tin: '', xoaO: null, tabMoi: {},
       hoiCai: null,
-      dangTaiNg: false, ngLoiTai: '', ngSua: false,
+      dangTaiNg: false, ngLoiTai: '', ngChuaCo: false, ngSua: false,
       ngForm: { repo: '', nhanh: 'main', thu_muc: 'modules', chu_ky_giay: '300', tu_dong: false, yeu_cau_chu_ky: false },
       ngToken: '', ngLan: 0, dangLuuNg: false, ngLoi: '', ngTin: '',
       txForm: { id: '', ten: '', tien_to: '', base_url: '', model: '' }, txKhoa: '', txLan: 0, dangTx: false, txLoi: '', txKq: null,
@@ -696,8 +720,8 @@ class Component extends DCLogic {
     if (this.state.chon) this.state.bangMo = true;
   }
 
-  loiKhoa(e) {
-    if (!e) return;
+  loiKhoa(e, coNoiTaiCho) {
+    if (!e || coNoiTaiCho) return;
     const ma = e.ma || e.status;
     if (ma === 401) {
       this.setState({ tin: 'Cần khoá quản trị để thực hiện thao tác này.' });
@@ -730,26 +754,36 @@ class Component extends DCLogic {
     const [tn, cat, mods, he] = await Promise.allSettled([K.taiTinhNang(), K.goi('api/modules/catalog'),
       K.goi('api/modules'), K.goi('api/he-thong')]);
     const them = { dangTai: false };
-    if (tn.status === 'fulfilled') { them.tn = tn.value; them.tnLoi = ''; } else them.tnLoi = tn.reason.message;
-    if (cat.status === 'fulfilled') { them.cat = (cat.value.j && cat.value.j.modules) || []; them.loiKhamPha = (cat.value.j && cat.value.j.loi) || []; }
-    if (mods.status === 'fulfilled') { them.mods = (mods.value.j && mods.value.j.modules) || []; them.soTb = (mods.value.j && mods.value.j.thong_bao_so) || 0; }
+    if (tn.status === 'fulfilled') { them.tn = tn.value; them.tnLoi = ''; them.tnChuaCo = false; }
+    else if (K.laChuaCo(tn.reason)) { them.tnLoi = ''; them.tnChuaCo = true; }
+    else { them.tnLoi = K.tomTatLoi(tn.reason, 'Không tải được dữ liệu module.').tin; them.tnChuaCo = false; }
+    if (cat.status === 'fulfilled') { them.cat = (cat.value.j && cat.value.j.modules) || []; them.loiKhamPha = (cat.value.j && cat.value.j.loi) || []; them.catChuaCo = false; them.catLoi = ''; }
+    else if (K.laChuaCo(cat.reason)) { them.cat = []; them.catChuaCo = true; them.catLoi = ''; }
+    else { them.catChuaCo = false; them.catLoi = K.tomTatLoi(cat.reason, 'Không tải được danh mục module.').tin; }
+    if (mods.status === 'fulfilled') { them.mods = (mods.value.j && mods.value.j.modules) || []; them.soTb = (mods.value.j && mods.value.j.thong_bao_so) || 0; them.modsChuaCo = false; them.modsLoi = ''; }
+    else if (K.laChuaCo(mods.reason)) { them.mods = []; them.modsChuaCo = true; them.modsLoi = ''; }
+    else { them.modsChuaCo = false; them.modsLoi = K.tomTatLoi(mods.reason, 'Không tải được danh sách module đã cài.').tin; }
     them.he = he.status === 'fulfilled' ? he.value.j : null;
     this.setState(them);
   }
   async taiQuanTri() {
-    this.setState({ dangTaiNg: true, ngLoiTai: '' });
+    this.setState({ dangTaiNg: true, ngLoiTai: '', ngChuaCo: false });
     const [tb, ng] = await Promise.allSettled([K.goi('api/modules/thong-bao'), K.goi('api/nguon-git')]);
     const them = { dangTaiNg: false };
     if (tb.status === 'fulfilled') them.tb = tb.value.j; else { them.tb = null; }
     if (ng.status === 'fulfilled') {
       const j = ng.value.j || {};
-      them.ng = j;
+      them.ng = j; them.ngChuaCo = false; them.ngLoiTai = '';
       const cfg = j.cau_hinh;
       if (cfg && !this.state.ngSua) {
         them.ngForm = { repo: cfg.repo || '', nhanh: cfg.nhanh || 'main', thu_muc: cfg.thu_muc || '',
           chu_ky_giay: cfg.chu_ky_giay != null ? String(cfg.chu_ky_giay) : '300', tu_dong: !!cfg.tu_dong, yeu_cau_chu_ky: !!cfg.yeu_cau_chu_ky };
       }
-    } else { them.ng = null; them.ngLoiTai = ng.reason.ma === 401 ? '' : ng.reason.message; }
+    } else if (K.laChuaCo(ng.reason)) {
+      them.ng = null; them.ngChuaCo = true; them.ngLoiTai = '';
+    } else {
+      them.ng = null; them.ngChuaCo = false; them.ngLoiTai = ng.reason.ma === 401 ? '' : K.tomTatLoi(ng.reason, 'Không đọc được cấu hình nguồn git.').tin;
+    }
     this.setState(them);
   }
   taiLai() {
@@ -1034,7 +1068,7 @@ class Component extends DCLogic {
     try {
       res = await K.goi('api/nguon-git/cai/' + encodeURIComponent(id), { method: 'POST', chapNhan: [409] });
     } catch (e) {
-      this.loiKhoa(e);
+      this.loiKhoa(e, true);
       this.setState((s) => ({ caiGit: Object.assign({}, s.caiGit, { [id]: { dang: false, loi: e.message } }) }));
       if (this.state.chon !== id) this.chonO(id);   // bấm từ ô: mở bảng chi tiết để thấy lý do
       return;
@@ -1119,7 +1153,7 @@ class Component extends DCLogic {
         chapNhan: [409]
       });
     } catch (e) {
-      this.loiKhoa(e);
+      this.loiKhoa(e, true);
       window.__dangCaiNV255 = false;
       this.setState((s) => ({
         hoiCai: s.hoiCai ? Object.assign({}, s.hoiCai, { dang: false, loi: e.message }) : null
@@ -1186,8 +1220,11 @@ class Component extends DCLogic {
         cf: Object.assign({}, s.cf, { [id]: undefined }), caiGit: Object.assign({}, s.caiGit, { [id]: undefined }) }));
       this.taiLai();
     } catch (e) {
-      this.loiKhoa(e);
-      this.setState((s) => ({ dangGo: null, xoaO: null, tin: 'Chưa gỡ được «' + ten + '»: ' + e.message, goLoi: Object.assign({}, s.goLoi, { [id]: e.message }) }));
+      const dangMo = this.state.chon === id;
+      this.loiKhoa(e, dangMo);
+      this.setState((s) => ({ dangGo: null, xoaO: null,
+        tin: dangMo ? '' : ('Chưa gỡ được «' + ten + '»: ' + e.message),
+        goLoi: Object.assign({}, s.goLoi, { [id]: e.message }) }));
     }
   }
 
@@ -1209,7 +1246,7 @@ class Component extends DCLogic {
       this.setState({ ng: j || {}, dangLuuNg: false, ngSua: false, ngTin: 'Đã lưu. web2api kiểm repo ngay; module trên git sẽ hiện ở lưới.' });
       setTimeout(() => this.taiQuanTri(), 1500);
     } catch (err) {
-      this.loiKhoa(err);
+      this.loiKhoa(err, true);
       this.setState({ dangLuuNg: false, ngLoi: 'Chưa lưu được: ' + err.message + (token ? ' Token đã gửi được xoá khỏi trang — dán lại nếu cần.' : '') });
     }
   }
@@ -1228,7 +1265,7 @@ class Component extends DCLogic {
       this.setState({ dangTx: false, txKq: j || {}, txForm: { id: '', ten: '', tien_to: '', base_url: '', model: '' } });
       this.taiLai();
     } catch (err) {
-      this.loiKhoa(err);
+      this.loiKhoa(err, true);
       this.setState({ dangTx: false, txLoi: 'Chưa đăng ký được: ' + err.message + (k ? ' Khoá đã gửi được xoá khỏi trang — dán lại nếu cần.' : '') });
     }
   }
@@ -1277,7 +1314,7 @@ class Component extends DCLogic {
         this.setState({ dangKtTx: false, txKtLop: 'bao bao-loi', txKtKq: 'Chưa dùng được: ' + ((j && j.thong_diep) || 'không rõ nguyên nhân.') });
       }
     } catch (err) {
-      this.loiKhoa(err);
+      this.loiKhoa(err, true);
       this.setState({ dangKtTx: false, txKtLop: 'bao bao-loi', txKtKq: 'Kiểm tra thất bại: ' + err.message });
     }
   }
@@ -1324,7 +1361,7 @@ class Component extends DCLogic {
       });
       this.setState(updates);
     } catch (err) {
-      this.loiKhoa(err);
+      this.loiKhoa(err, true);
       this.setState({ dangGpuB1: false, gpuLoiB1: 'Không kết nối được: ' + err.message });
     }
   }
@@ -1360,7 +1397,7 @@ class Component extends DCLogic {
         })
       });
     } catch (err) {
-      this.loiKhoa(err);
+      this.loiKhoa(err, true);
       this.setState({ dangGpuB2: false, gpuLoiB2: 'Lỗi kiểm tra nút: ' + err.message });
     }
   }
@@ -1394,7 +1431,7 @@ class Component extends DCLogic {
       await this.taiLai();
       await this.lamMoiTelemetry();
     } catch (err) {
-      this.loiKhoa(err);
+      this.loiKhoa(err, true);
       this.setState({ dangGpuB3: false, gpuLoiB3: 'Chưa đăng ký được: ' + err.message });
     }
   }
@@ -1405,7 +1442,7 @@ class Component extends DCLogic {
       const { j } = await K.goi('api/modules/' + encodeURIComponent(id) + '/ke-hoach-cai');
       this.setState({ dangKeHoach: false, keHoach: j });
     } catch (e) {
-      this.loiKhoa(e);
+      this.loiKhoa(e, true);
       this.setState({ dangKeHoach: false, keHoachLoi: 'Không lấy được kế hoạch: ' + e.message });
     }
   }
@@ -1428,7 +1465,7 @@ class Component extends DCLogic {
         keHoachTin: 'Đã cài xong ' + kh.id + ' cùng ' + (kh.ke_hoach || []).length + ' phụ thuộc.' });
       await this.taiLai();
     } catch (e) {
-      this.loiKhoa(e);
+      this.loiKhoa(e, true);
       this.setState({ dangCaiKeHoach: false, keHoachLoi: 'Chưa cài được: ' + e.message });
     }
   }
@@ -1799,7 +1836,7 @@ class Component extends DCLogic {
       taiNguyen, coTaiNguyen: !chiHoiCai && taiNguyen.length > 0 && !x.laNutGpu,
       idTaiNguyen: x.daCai ? 'dang-dung' : 'can-gi', nhanTaiNguyen: x.daCai ? 'Đang dùng' : 'Cần có', huongDan: x.daCai ? '' : ((tn && tn.ghi_chu) || ''), mayNay: x.daCai ? '' : mayNay, lopMayNay,
       coMuc: !chiHoiCai && muc.length > 0, coMucDu: mucDu.length > 0, mucDu, mucThieu,
-      caiCanKhoa: !coKhoa && x.tt !== 'loi', coNutCai,
+      coNutCai, taiLaiCauHinh: () => K.cauHinh.tai(this, x.id),
       nhanCai: cg.dang ? (x.tt === 'ban-moi' ? 'Đang cập nhật…' : 'Đang cài…') : (x.tt === 'ban-moi' ? 'Cập nhật' : 'Cài'),
       goiYCai: x.tt === 'ban-moi' ? 'Thay mã bằng bản mới trên git; cấu hình và khoá giữ nguyên.' : '',
       cai: () => this.caiTuGit(x.id, x.tt === 'chua-cai'), dangCai: !!cg.dang, caiLoi: cg.loi ? 'Chưa ' + (x.tt === 'ban-moi' ? 'cập nhật' : 'cài') + ' được: ' + cg.loi : '',
@@ -1946,12 +1983,11 @@ class Component extends DCLogic {
         };
       })
       .filter((l) => l.dem > 0);
-    // Chú thích chữ cái nền dưới các làn — chữ có thể dịch chuyển khi có nền mới nên nói rõ là chấp nhận.
     const csDep = [...pt.chuCai.keys()].sort((a, b) => pt.chuCai.get(a).localeCompare(pt.chuCai.get(b)));
     const coChuThichDep = csDep.length > 0;
-    const chuThichDep = 'Cách đọc phụ thuộc: số trong vòng tròn là bước cài (1 cài trước, 2 cài sau). '
+    const chuThichDep = 'Phụ thuộc: '
       + csDep.map((id) => pt.chuCai.get(id) + ' = ' + pt.tenHien(id)).join('; ')
-      + '. Chữ có thể dịch chuyển khi có nền mới — chấp nhận.';
+      + ' (số trong vòng tròn là bước cài).';
     const chipTT = LOC_TT.map(([ma, ten]) => ({ ma, ten, on: s.locTT === ma, chon: () => this.setState({ locTT: ma }) }));
 
     // Chi tiết / tổng theo TIÊU ĐIỂM (NV259): module → chi tiết; nhóm con/nhóm/gốc → bảng tổng tương ứng.
@@ -2006,12 +2042,20 @@ class Component extends DCLogic {
     const ql = tn ? K.quayLai(tn) : null;
     const coLienKet = !!tn && (tn.modules || []).some((m) => m.da_lien_ket);
     const diaChiV1 = K.diaChiV1();
+    const moKetNoi = !!(s.moMuc && s.moMuc['ket-noi']);
+    const loiTaiDs = K.gomLoi([s.tnLoi, s.catLoi, s.modsLoi]);
     return {
       hinh: K.BIEU_TUONG, navHT: K.menuNav(this, K.navHeThong(tn, 'module', s.tb ? s.tb.so_moi : s.soTb), ''), menuMo: !!s.menuMo,
       dongMenu: () => this.setState({ menuMo: null }), phimNav: (e) => { if (e.key === 'Escape') this.setState({ menuMo: null }); },
       coQuayLai: !!ql, khongQuayLai: !ql, quayLai: ql || {},
-      thieuChu: tn && s.thieu ? K.loiThieu(s.thieu, tn) : '', tnLoi: s.tnLoi, taiLai: () => this.taiLai(),
+      thieuChu: tn && s.thieu ? K.loiThieu(s.thieu, tn) : '',
+      chuaCoChu: K.CHUA_CO_CHU,
+      coChuaCoCoBan: !!(s.tnChuaCo || s.catChuaCo || s.modsChuaCo),
+      coLoiTaiChung: loiTaiDs.length > 0, loiTaiChung: loiTaiDs.join(' · '),
+      tnLoi: s.tnLoi, taiLai: () => this.taiLai(), taiLaiQuanTri: () => this.taiQuanTri(),
       hienKetNoi: !!tn && !coLienKet, diaChiV1,
+      mKetNoi: { mo: moKetNoi, moChu: moKetNoi ? 'true' : 'false',
+        bat: () => this.setState((st) => ({ moMuc: Object.assign({}, st.moMuc, { 'ket-noi': !(st.moMuc && st.moMuc['ket-noi']) }) })) },
       lenhMau: 'curl ' + diaChiV1 + '/models \\\n  -H "Authorization: Bearer <KHOÁ_API>"',
       // tài khoản
       tenNguoiDung: K.tenNguoiDung(s.nguoiDung),
@@ -2032,7 +2076,7 @@ class Component extends DCLogic {
       phimChiTiet: (e) => { if (e.key === 'Escape') { e.preventDefault(); this.dongChiTiet(); } },
       coTin: !!s.tin, tin: s.tin, dongTin: () => this.setState({ tin: '', xoaO: null }),
       // nguồn git
-      dangTaiNg: s.dangTaiNg, ngLoiTai: s.ngLoiTai, coNgTomTat: ngTomTat.length > 0, ngTomTat,
+      dangTaiNg: s.dangTaiNg, ngChuaCo: !!s.ngChuaCo, ngLoiTai: s.ngLoiTai, coNgTomTat: ngTomTat.length > 0, ngTomTat,
       ngForm: s.ngForm, ngGo, ngChon, ngIdToken: 'ng-token-' + s.ngLan,
       ngGoiYToken: cfg && cfg.token ? 'Đang có ' + cfg.token + ' — nhập để thay' : 'ghp_…',
       ngGoToken: (e) => this.setState({ ngToken: e.target.value }), luuNg: (e) => this.luuNg(e),

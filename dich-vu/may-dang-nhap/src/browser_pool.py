@@ -46,26 +46,8 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_VIEWPORT = {"width": 1366, "height": 768}
 
-# W2A: Chrome UA — used only for Chromium.
-# The major version is detected from the actual Chrome binary so the UA string
-# always matches navigator.userAgentData / sec-ch-ua (Client Hints). A mismatch
-# — e.g. UA claims Chrome 130 while the binary (and Client Hints) report 148 —
-# is a reCAPTCHA Enterprise bot signal that Google began enforcing more strictly.
-def _detect_chrome_major(default: str = "148") -> str:
-    import re as _re
-    import subprocess as _sp
-    for _bin in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
-        try:
-            _out = _sp.run([_bin, "--version"], capture_output=True, text=True, timeout=5).stdout
-            _m = _re.search(r"\b(\d+)\.\d+", _out)
-            if _m:
-                return _m.group(1)
-        except Exception:
-            continue
-    return default
-
-
-_CHROME_MAJOR = _detect_chrome_major()
+# W2A: KHÔNG đặt user_agent. Trước đây máy khai «Windows NT 10.0» trong khi trình duyệt chạy Linux: navigator.platform vẫn là
+# «Linux x86_64», nên trang nào đối chiếu cũng thấy khai sai (đo 23/12/2026). Để trình duyệt tự khai đúng nó là gì.
 
 # Google Chrome is amd64-only; on arm64 the image ships Debian chromium instead.
 #
@@ -90,25 +72,6 @@ def _chrome_launch_kwargs() -> dict[str, str]:
 
 
 _CHROME_LAUNCH_KWARGS = _chrome_launch_kwargs()
-
-_CHROME_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    f"Chrome/{_CHROME_MAJOR}.0.0.0 Safari/537.36"
-)
-
-# Firefox UA — used when settings.browser == "firefox" so Google serves
-# the Firefox-compatible page variant, not a Chrome-optimized one.
-_FIREFOX_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:138.0) "
-    "Gecko/20100101 Firefox/138.0"
-)
-
-
-def _get_user_agent() -> str:
-    """Return user-agent appropriate for the configured browser engine."""
-    return _FIREFOX_USER_AGENT if settings.browser.lower() == "firefox" else _CHROME_USER_AGENT
-
 
 # W2A: Ranh giới cứng — không tiêm script giả vân tay hay ẩn cờ tự động hoá.
 
@@ -657,7 +620,6 @@ class BrowserPool:
                 viewport=_DEFAULT_VIEWPORT,
                 locale="vi-VN",
                 timezone_id="Asia/Ho_Chi_Minh",
-                user_agent=_get_user_agent(),
                 env=env,
                 **({"proxy": proxy_cfg} if proxy_cfg else {}),
             )
@@ -671,10 +633,12 @@ class BrowserPool:
                 viewport=_DEFAULT_VIEWPORT,
                 locale="vi-VN",
                 timezone_id="Asia/Ho_Chi_Minh",
-                user_agent=_get_user_agent(),
                 env=env,
                 args=[
                     "--no-first-run",
+                    # W2A: chỉ đăng nhập trang web, không đăng nhập vào chính Chrome. Để bật, Chrome xin token cho trình duyệt, bị
+                    # Google từ chối, rồi lần mở sau tự đăng xuất mọi phiên Google vì không có token (đo 23/12/2026).
+                    "--allow-browser-signin=false",
                     "--password-store=basic",
                     "--disable-session-crashed-bubble",
                     "--disable-infobars",
@@ -688,6 +652,7 @@ class BrowserPool:
                 **({"proxy": proxy_cfg} if proxy_cfg else {}),
             )
 
+        await self._ap_cookie_moi(profile, context)  # W2A
         self._attach_close_handler(profile, context)
         chan_doan.gan_ngu_canh(context)  # Q-D: ghi điều hướng cho mọi nhà cung cấp tại MỘT chỗ
         pages = context.pages
@@ -698,6 +663,33 @@ class BrowserPool:
             mode = "patchright-chromium (via real Chrome)"
         logger.info("opened context profile=%s headless=%s engine=%s", profile, headless, mode)
         return context, page
+
+    async def nhan_cookie_moi(self, profile: str, cookies: dict[str, str]) -> None:
+        """W2A: web2api dùng chung phiên Google với hồ sơ này và đã được Google đổi cookie. Mở lại hồ sơ bằng cookie cũ thì
+        Google coi là đã đăng xuất, nên bản mới được đưa vào ngay khi hồ sơ đang mở, hoặc lúc mở lần tới."""
+        if not (_PROFILE_SLUG.fullmatch(profile) and (settings.data_dir / "profiles" / profile).is_dir()):
+            return
+        self.__dict__.setdefault("_cookie_moi", {})[profile] = cookies
+        if (entry := self._contexts.get(profile)) is not None:
+            await self._ap_cookie_moi(profile, entry.ctx)
+
+    async def _ap_cookie_moi(self, profile: str, ctx: BrowserContext) -> None:
+        moi = self.__dict__.get("_cookie_moi", {}).pop(profile, None)
+        if not moi:
+            return
+        co = [c for c in await ctx.cookies() if c.get("domain") == ".google.com"]
+        # Chỉ làm mới đúng phiên đang có: hồ sơ đã đăng nhập phiên khác thì để nguyên.
+        if any(c["name"] == "__Secure-1PSID" and c["value"] != moi.get("__Secure-1PSID") for c in co):
+            logger.info("cookie mới thuộc phiên khác, bỏ qua profile=%s", profile)
+            return
+        doi = [{**c, "value": moi[c["name"]]} for c in co if moi.get(c["name"], c["value"]) != c["value"]]
+        thieu = set(moi) - {c["name"] for c in co} if co else set()
+        # Cookie phiên bảo mật đã rơi khỏi hồ sơ (Google xoá khi coi là đăng xuất) thì thêm lại.
+        doi += [{"name": t, "value": moi[t], "domain": ".google.com", "path": "/", "secure": True, "httpOnly": True,
+                 "sameSite": "None", "expires": time.time() + 180 * 86400} for t in thieu if t.startswith("__Secure-") and "PSID" in t]
+        if doi:
+            await ctx.add_cookies(doi)
+            logger.info("đưa %d cookie mới vào profile=%s", len(doi), profile)
 
     async def _evict(self, profile: str) -> None:
         """Drop + close a cached context (called when stale or mode-mismatched)."""
@@ -802,7 +794,8 @@ class BrowserPool:
             entry = self._contexts.get(profile)
             if entry is not None:
                 return await entry.ctx.cookies(url)
-            ctx, _ = await self._open_context(profile, headless=True)
+            # W2A: cùng chế độ có màn hình như lúc đăng nhập, để mỗi hồ sơ chỉ có một cách mở.
+            ctx, _ = await self._open_context(profile, headless=False)
             try:
                 return await ctx.cookies(url)
             finally:

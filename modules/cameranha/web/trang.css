@@ -5,3 +5,5 @@
 .the-cam .hang-nut { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
 .ds-cb { list-style: none; padding: 0; margin: 0.5rem 0 0; }
 .ds-cb li { padding: 0.25rem 0; border-bottom: 1px dashed var(--vien, #ddd); }
+.the-cam img[hidden] { display: none; }
+@media (max-width: 760px) { .trang-tb { padding-inline: 12px; } }

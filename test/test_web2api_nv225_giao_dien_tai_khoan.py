@@ -89,7 +89,7 @@ def test_bang_phan_loai_do_dung_3_bang(moi_truong):
     assert r.status_code == 200, r.text
     j = r.json()
     assert list(j["nhom"]) == list(kho.NHOM_AI)
-    assert set(j["nhom"]) == {"google", "chatgpt", "grok", "claude", "muse"}
+    assert set(j["nhom"]) == {"google", "chatgpt", "grok", "claude", "muse", "meta"}
     assert j["loai_theo_nhom"] == {
         n: list(ds) for n, ds in kho.LOAI_TAI_KHOAN_THEO_NHOM.items()
     }
@@ -198,12 +198,11 @@ def test_trang_gom_theo_nhom_loai():
     # NV282: chip nhà (`data-nha`) + loại hiển thị do lõi trả (`loai_hien_thi`) thay cho khối gom nhóm → loại cũ.
     assert "data-nha" in s, "thiếu chip nhà trong template"
     assert "loai_hien_thi" in s, "loại phải lấy từ lõi (`loai_hien_thi`), không tự suy"
-    assert "Đang giữ #1" in s, "thiếu dải «Đang giữ #1»"
+    assert "Giữ #1: " in s, "thiếu nhãn tài khoản đang giữ #1"
     assert "Chưa phân nhóm" in s, "thiếu xô cho tài khoản ngoài 5 nhóm"
     assert "chưa rõ" in s, "hạn mức khong_biet phải hiện «chưa rõ», không bịa số"
     # Dữ liệu đổ từ API, không tự dựng bảng trong trang:
-    assert "api/tai-khoan/nhom-loai" in s
-    assert "api/tai-khoan/bang-phan-loai" in s
+    assert "'bang-phan-loai'" in s
     # Tên hiển thị cũng lấy từ bảng API (ten_nhom/ten_loai/ten_dich_dung);
     # trang lõi không chứa tên nhà cung cấp (luật NV101 — trừ fonts).
     # NV235: MIỄN TRỪ khối «Đăng nhập bằng» (NV223) — nhãn «qua tài khoản

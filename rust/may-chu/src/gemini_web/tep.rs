@@ -1,0 +1,243 @@
+//! Tệp gửi kèm và ảnh do Gemini vẽ.
+//!
+//! Tệp được tải lên kho tạm của Google rồi gắn địa chỉ vào lượt chat, đúng cách trang gemini.google.com làm. Ảnh vẽ xong nằm ở
+//! máy chủ ảnh của Google, phải tải về bằng chính phiên đó.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use reqwest::header::{COOKIE, LOCATION, REFERER};
+use serde_json::{Value, json};
+
+use super::client::{LoiGeminiWeb, MAY_CHU_MAC_DINH, tao_header_cookie_cho_url};
+use super::converter::tao_uuid_v4_hoa;
+use super::luong_moi::ThongTinPhienMoi;
+use crate::anh_ai::yeu_cau::kieu_anh;
+use crate::loi::LoiApi;
+
+const TOI_DA_TEP: usize = 10;
+const TOI_DA_BYTE: usize = 20 << 20;
+const TOI_DA_ANH_VE: usize = 30 << 20;
+const TOI_DA_CHUYEN_HUONG: usize = 5;
+const TAI_LEN_MAC_DINH: &str = "https://push.clients6.google.com/upload/";
+/// Kênh tải lên của trang web khi trang không khai kênh riêng.
+const KENH_MAC_DINH: &str = "feeds/mcudyrk2a4khkz";
+
+/// Một tệp khách gửi kèm.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TepVao {
+    pub ten: String,
+    pub kieu: &'static str,
+    pub du_lieu: Vec<u8>,
+}
+
+/// Tệp đã nằm ở kho tạm của Google.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TepDaTai {
+    pub url: String,
+    pub ten: String,
+    pub kieu: &'static str,
+    pub uuid: String,
+}
+
+fn loi_400(tin: &str, ma: &str) -> LoiApi {
+    LoiApi::new(400, tin, Some("invalid_request_error"), Some(ma))
+}
+
+fn doc_data_url(s: &str) -> Option<Vec<u8>> {
+    let (dau, b64) = s.strip_prefix("data:")?.split_once(',')?;
+    dau.ends_with(";base64").then(|| B64.decode(b64.trim()).ok()).flatten().filter(|d| !d.is_empty())
+}
+
+/// Tách ảnh và PDF khỏi tin nhắn. Phần chữ giữ nguyên chỗ.
+pub fn tach(than: &Value) -> Result<(Value, Vec<TepVao>), LoiApi> {
+    let mut than = than.clone();
+    let mut ra = Vec::new();
+    let tin = than["messages"].as_array_mut().map(|a| a.iter_mut()).into_iter().flatten();
+    for phan in tin.filter_map(|m| m.get_mut("content").and_then(Value::as_array_mut)).flatten() {
+        let du = match phan["type"].as_str() {
+            Some("image_url") => phan["image_url"]["url"].as_str().or_else(|| phan["image_url"].as_str()),
+            Some("file") => phan["file"]["file_data"].as_str(),
+            _ => continue,
+        };
+        let du = du
+            .and_then(doc_data_url)
+            .ok_or_else(|| loi_400("Ảnh và tệp phải gửi kèm nội dung dạng «data:…;base64,…»; chưa nhận đường dẫn.", "invalid_file"))?;
+        let kieu = kieu_anh(&du)
+            .or_else(|| du.starts_with(b"%PDF-").then_some("application/pdf"))
+            .ok_or_else(|| loi_400("Tệp gửi kèm không phải ảnh PNG, JPEG, WebP, GIF hay PDF.", "invalid_file"))?;
+        if du.len() > TOI_DA_BYTE {
+            return Err(loi_400(&format!("Mỗi tệp tối đa {} MB.", TOI_DA_BYTE >> 20), "file_too_large"));
+        }
+        let mac_dinh = format!("tep-{}.{}", ra.len() + 1, kieu.rsplit('/').next().unwrap_or("bin"));
+        let ten: String = phan["file"]["filename"].as_str().unwrap_or("").chars().filter(|c| !c.is_control() && !"/\\\"".contains(*c)).take(120).collect();
+        let ten = if ten.trim().is_empty() { mac_dinh } else { ten };
+        // Model cần biết tệp nào ứng với chỗ nào trong câu hỏi.
+        *phan = json!({"type": "text", "text": format!("[Tệp gửi kèm: {ten}]")});
+        ra.push(TepVao { ten, kieu, du_lieu: du });
+        if ra.len() > TOI_DA_TEP {
+            return Err(loi_400(&format!("Mỗi lượt gửi tối đa {TOI_DA_TEP} tệp."), "too_many_files"));
+        }
+    }
+    Ok((than, ra))
+}
+
+/// Địa chỉ do Google trả về chỉ được trỏ tới máy chủ của Google (hoặc đúng máy chủ giả khi kiểm thử).
+fn kiem_dich(goc: &str, dich: &str) -> Option<reqwest::Url> {
+    let u = reqwest::Url::parse(dich).ok()?;
+    let goc = reqwest::Url::parse(goc).ok()?;
+    if !u.username().is_empty() || u.password().is_some() {
+        return None;
+    }
+    let hop_le = if goc.as_str().trim_end_matches('/') == MAY_CHU_MAC_DINH {
+        let h = u.host_str()?;
+        u.scheme() == "https"
+            && u.port_or_known_default() == Some(443)
+            && [".google.com", ".googleapis.com", ".googleusercontent.com"].iter().any(|d| h.ends_with(d))
+    } else {
+        u.origin() == goc.origin()
+    };
+    hop_le.then_some(u)
+}
+
+fn loi_gui(e: &reqwest::Error, viec: &str) -> LoiGeminiWeb {
+    if e.is_timeout() { LoiGeminiWeb::het_gio(format!("hết giờ khi {viec}")) } else { LoiGeminiWeb::may_chu(format!("không kết nối được khi {viec}")) }
+}
+
+/// Tải một tệp lên kho tạm của Google.
+pub async fn tai_len(
+    http: &reqwest::Client,
+    goc: &str,
+    phien: &ThongTinPhienMoi,
+    cookies: &BTreeMap<String, String>,
+    tep: &TepVao,
+    han: Duration,
+) -> Result<TepDaTai, LoiGeminiWeb> {
+    let mac_dinh = if goc == MAY_CHU_MAC_DINH { TAI_LEN_MAC_DINH.to_string() } else { format!("{goc}/upload/") };
+    let dich = kiem_dich(goc, phien.tai_len_url.as_deref().unwrap_or(&mac_dinh))
+        .ok_or_else(|| LoiGeminiWeb::may_chu("địa chỉ tải tệp lên không thuộc Google"))?;
+    let phan = reqwest::multipart::Part::bytes(tep.du_lieu.clone())
+        .file_name(tep.ten.clone())
+        .mime_str(tep.kieu)
+        .map_err(|_| LoiGeminiWeb::may_chu("kiểu tệp không hợp lệ"))?;
+    let kenh = if phien.kenh_tai_len.is_empty() { KENH_MAC_DINH } else { &phien.kenh_tai_len };
+    let mut rb = http
+        .post(dich.clone())
+        .header(COOKIE, tao_header_cookie_cho_url(cookies, dich.as_str()))
+        .header(REFERER, format!("{MAY_CHU_MAC_DINH}/"))
+        .header("X-Tenant-Id", "bard-storage")
+        .header("Push-ID", kenh);
+    if !phien.client_pctx.is_empty() {
+        rb = rb.header("X-Client-Pctx", &phien.client_pctx);
+    }
+    let resp = rb
+        .multipart(reqwest::multipart::Form::new().part("file", phan))
+        .timeout(han)
+        .send()
+        .await
+        .map_err(|e| loi_gui(&e, "tải tệp lên Gemini"))?;
+    LoiGeminiWeb::kiem_ma_http_voi_headers(resp.status().as_u16(), resp.headers(), "tải tệp lên")?;
+    let ok = resp.status().is_success();
+    let url = doc_co_tran(resp, 4096, "nhận địa chỉ tệp").await?;
+    let url = String::from_utf8(url).unwrap_or_default().trim().to_string();
+    if !ok || !url.starts_with('/') || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(LoiGeminiWeb::may_chu("Google không trả địa chỉ tệp vừa tải lên"));
+    }
+    Ok(TepDaTai { url, ten: tep.ten.clone(), kieu: tep.kieu, uuid: tao_uuid_v4_hoa().to_lowercase() })
+}
+
+async fn doc_co_tran(mut resp: reqwest::Response, tran: usize, viec: &str) -> Result<Vec<u8>, LoiGeminiWeb> {
+    let mut ra = Vec::new();
+    while let Some(m) = resp.chunk().await.map_err(|e| loi_gui(&e, viec))? {
+        if ra.len() + m.len() > tran {
+            return Err(LoiGeminiWeb::may_chu(format!("phản hồi quá lớn khi {viec}")));
+        }
+        ra.extend_from_slice(&m);
+    }
+    Ok(ra)
+}
+
+/// Địa chỉ mặc định là bản xem trước 1024 điểm ảnh; xin bản 2048.
+fn ban_lon(url: &str) -> String {
+    if url.contains("=s1024-rj") { url.replace("=s1024-rj", "=s2048-rj") } else if url.contains("=s2048-rj") { url.to_string() } else { format!("{url}=s2048-rj") }
+}
+
+/// Tải một ảnh Gemini vừa vẽ. Tự đi theo chuyển hướng để kiểm từng đích và chỉ gửi cookie đúng miền.
+pub async fn tai_anh_ve(
+    http: &reqwest::Client,
+    goc: &str,
+    cookies: &BTreeMap<String, String>,
+    url: &str,
+    han: Duration,
+) -> Result<Vec<u8>, LoiGeminiWeb> {
+    let mut dich = kiem_dich(goc, &ban_lon(url));
+    for _ in 0..=TOI_DA_CHUYEN_HUONG {
+        let u = dich.ok_or_else(|| LoiGeminiWeb::may_chu("địa chỉ ảnh không thuộc Google"))?;
+        let ck = tao_header_cookie_cho_url(cookies, u.as_str());
+        let mut rb = http.get(u.clone()).header(REFERER, format!("{MAY_CHU_MAC_DINH}/")).timeout(han);
+        if !ck.is_empty() {
+            rb = rb.header(COOKIE, ck);
+        }
+        let resp = rb.send().await.map_err(|e| loi_gui(&e, "tải ảnh Gemini vẽ"))?;
+        if resp.status().is_redirection() {
+            let toi = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()).and_then(|l| u.join(l).ok());
+            dich = toi.and_then(|t| kiem_dich(goc, t.as_str()));
+            continue;
+        }
+        if !resp.status().is_success() {
+            return Err(LoiGeminiWeb::may_chu(format!("máy chủ ảnh trả mã {}", resp.status().as_u16())));
+        }
+        let anh = doc_co_tran(resp, TOI_DA_ANH_VE, "tải ảnh Gemini vẽ").await?;
+        return if kieu_anh(&anh).is_some() { Ok(anh) } else { Err(LoiGeminiWeb::may_chu("máy chủ ảnh không trả ảnh")) };
+    }
+    Err(LoiGeminiWeb::may_chu("máy chủ ảnh chuyển hướng quá nhiều lần"))
+}
+
+/// Ảnh chèn vào câu trả lời chat.
+pub fn anh_markdown(anh: &[u8]) -> String {
+    format!("\n\n![Ảnh]({})", data_url(anh))
+}
+
+fn data_url(anh: &[u8]) -> String {
+    format!("data:{};base64,{}", kieu_anh(anh).unwrap_or("image/png"), B64.encode(anh))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1];
+
+    #[test]
+    fn tach_anh_va_pdf_giu_chu() {
+        let pdf = format!("data:application/pdf;base64,{}", B64.encode(b"%PDF-1.7 x"));
+        let than = json!({"messages": [{"role": "user", "content": [
+            {"type": "text", "text": "So sánh"},
+            {"type": "image_url", "image_url": {"url": data_url(PNG)}},
+            {"type": "file", "file": {"filename": "../hop\"dong.pdf", "file_data": pdf}},
+        ]}]});
+        let (sach, tep) = tach(&than).expect("tách");
+        assert_eq!(tep.iter().map(|t| (t.ten.as_str(), t.kieu)).collect::<Vec<_>>(), [("tep-1.png", "image/png"), ("..hopdong.pdf", "application/pdf")]);
+        assert_eq!(sach["messages"][0]["content"][0]["text"], "So sánh");
+        assert_eq!(sach["messages"][0]["content"][2]["text"], "[Tệp gửi kèm: ..hopdong.pdf]");
+        assert!(crate::nha_cung_cap::chi_nhan_chu(&sach).is_ok());
+
+        for url in ["https://vi-du.test/a.png", "data:image/png;base64,", "data:text/plain;base64,YWJj"] {
+            let than = json!({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}]});
+            assert_eq!(tach(&than).expect_err(url).ma, 400, "{url}");
+        }
+    }
+
+    #[test]
+    fn chi_tai_tu_may_chu_google() {
+        let g = |u: &str| kiem_dich(MAY_CHU_MAC_DINH, u).is_some();
+        assert!(g("https://lh3.googleusercontent.com/a=s2048-rj") && g("https://push.clients6.google.com/upload/"));
+        for la in ["http://lh3.google.com/a", "https://google.com.ke-xau.test/", "https://evilgoogle.com/", "https://a:b@lh3.google.com/", "https://lh3.google.com:8443/", "https://127.0.0.1/"] {
+            assert!(!g(la), "{la}");
+        }
+        assert!(kiem_dich("http://127.0.0.1:9", "http://127.0.0.1:9/x").is_some());
+        assert!(kiem_dich("http://127.0.0.1:9", "https://lh3.google.com/x").is_none());
+    }
+}

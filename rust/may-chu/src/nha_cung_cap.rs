@@ -6,12 +6,14 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use crate::be_tai_khoan::NghiViec;
 use crate::kho::{MucCatalog, MucModelSo, ThongTinSnapshot};
 use crate::loi::LoiApi;
+use crate::yeu_cau_tep::YeuCauTep;
 
 /// Thông tin một model do nhà cung cấp dựng sẵn công bố.
 #[derive(Debug, Clone)]
@@ -28,8 +30,104 @@ pub enum PhanHoiChat {
     Sse(Vec<Vec<u8>>),
 }
 
+/// Luồng SSE đang chảy từ nhà cung cấp. Mỗi phần tử phải là SỰ KIỆN trọn vẹn: lõi chen `: keep-alive` vào giữa.
+pub type LuongByte =
+    Pin<Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send>>;
+
+/// Kết quả của một lượt chat stream: chảy từng khúc, hoặc đã gom sẵn (nhà cung cấp chưa làm luồng thật).
+pub enum KetQuaLuong {
+    Luong(LuongByte),
+    Dem(PhanHoiChat),
+}
+
+/// Kiểu tương lai đóng hộp cho [`NhaCungCapChat::chat_luong`].
+pub type BoxFutureLuong<'a> = Pin<Box<dyn Future<Output = Result<KetQuaLuong, LoiApi>> + Send + 'a>>;
+
 /// Kiểu tương lai đóng hộp cho phương thức bất đồng bộ của [`NhaCungCapChat`].
 pub type BoxFutureChat<'a> = Pin<Box<dyn Future<Output = Result<PhanHoiChat, LoiApi>> + Send + 'a>>;
+
+/// Nhà cung cấp chỉ gửi được chữ gọi hàm này trước mỗi lượt. Bỏ im tấm ảnh thì model vẫn trả lời như đã xem; báo lỗi thì khách biết,
+/// còn combo chuyển sang nguồn nhận được ảnh.
+pub fn chi_nhan_chu(than: &Value) -> Result<(), LoiApi> {
+    let tin = than["messages"].as_array().map_or(&[][..], Vec::as_slice);
+    let khoi = tin.iter().filter_map(|m| m["content"].as_array()).flatten();
+    let la = |k: &Value| matches!(k["type"].as_str(), Some("text" | "refusal"));
+    match khoi.into_iter().find(|k| !la(k)) {
+        None => Ok(()),
+        Some(k) => Err(LoiApi::new(
+            400,
+            format!("Model này chỉ nhận chữ, không nhận «{}». Hãy chọn model khác hoặc bỏ tệp đính kèm.", k["type"].as_str().unwrap_or("khối không rõ loại").chars().take(40).collect::<String>()),
+            Some("invalid_request_error"),
+            Some("unsupported_content"),
+        )),
+    }
+}
+
+/// Phản hồi thô của một khả năng ngoài chat (ảnh, nhúng, xếp hạng, âm thanh): trả NGUYÊN byte để âm thanh nhị phân đi qua được.
+#[derive(Debug, Clone)]
+pub struct PhanHoiTho {
+    pub ma: u16,
+    pub kieu: String,
+    pub than: Vec<u8>,
+    pub retry_after: Option<String>,
+}
+
+/// Kiểu tương lai đóng hộp cho khả năng ngoài chat.
+pub type BoxFutureTho<'a> = Pin<Box<dyn Future<Output = Result<PhanHoiTho, LoiApi>> + Send + 'a>>;
+
+/// Mã để người dùng tự duyệt ở trang của nhà cung cấp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaLienKet {
+    pub url: String,
+    pub ma: String,
+    /// Lúc mã hết hạn (giây epoch).
+    pub het_luc: u64,
+}
+
+/// Tiến độ một lượt liên kết.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TienDoLienKet {
+    ChuaBatDau,
+    Cho(MaLienKet),
+    Xong,
+    Loi { ma_loi: String, huong_dan: String },
+}
+
+pub type BoxFutureMo<'a> = Pin<Box<dyn Future<Output = Result<Option<String>, LoiApi>> + Send + 'a>>;
+pub type BoxFutureNhan<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+pub type BoxFutureLienKet<'a> = Pin<Box<dyn Future<Output = Result<MaLienKet, LoiApi>> + Send + 'a>>;
+
+/// Nhà cung cấp cho tài khoản đã lưu «liên kết» bằng mã: người dùng nhập mã ở trang của nhà cung cấp, máy chủ tự nhận
+/// phiên. Mỗi lượt gắn với email của tài khoản đã lưu; duyệt bằng tài khoản khác thì không nhận.
+pub trait LienKetTaiKhoan: Send + Sync {
+    /// Tên đường dùng trên giao diện (`codex`…).
+    fn duong(&self) -> &'static str;
+    /// Tên hiện cho người dùng: «Liên kết …».
+    fn ten_duong(&self) -> &'static str;
+    /// Có đường nối bằng mã người dùng tự nhập. `false` = chỉ nối trong lúc đăng nhập tự động, giao diện không hiện nút.
+    fn bang_ma(&self) -> bool {
+        true
+    }
+    fn bat_dau<'a>(&'a self, email: &'a str) -> BoxFutureLienKet<'a>;
+    fn tien_do(&self, email: &str) -> TienDoLienKet;
+    /// `None` = chưa liên kết; `Some(false)` = đã liên kết nhưng phiên hỏng, cần liên kết lại.
+    fn dung_duoc(&self, email: &str) -> Option<bool>;
+    /// Hạn mức thật của tài khoản cho đường này: {goi, da_dung_pct, hoi_luc, het, luot, token, luc_do}; số nào nhà cung cấp
+    /// không cho biết thì để `null`.
+    fn han_muc(&self, _email: &str) -> Option<Value> {
+        None
+    }
+    /// Bỏ phiên của tài khoản khỏi nhà cung cấp.
+    fn go(&self, email: &str);
+    /// Địa chỉ cấp quyền để trình duyệt đã đăng nhập sẵn mở và đồng ý thay cho nhập mã. `None` = không cần hoặc không có.
+    fn mo_dang_nhap<'a>(&'a self, _email: &'a str) -> BoxFutureMo<'a> {
+        Box::pin(async { Ok(None) })
+    }
+    /// Đổi địa chỉ quay về của [`Self::mo_dang_nhap`] lấy phiên. Lỗi trả lời giải thích cho người dùng.
+    fn nhan_dang_nhap<'a>(&'a self, _email: &'a str, _url: &'a str) -> BoxFutureNhan<'a> {
+        Box::pin(async { Err("Nhà cung cấp này chưa hỗ trợ.".to_string()) })
+    }
+}
 
 /// Hợp đồng cho một nhà cung cấp chat thuần Rust dựng sẵn ở Tầng 1.
 pub trait NhaCungCapChat: Send + Sync {
@@ -37,21 +135,103 @@ pub trait NhaCungCapChat: Send + Sync {
     fn ten(&self) -> &str;
     fn tien_to(&self) -> &str;
     fn cung_cap(&self) -> Vec<String>;
+    /// Tra được web thật khi trả lời. Nơi không tra được thì hỏi tin mới nó dễ bịa cả số lẫn nguồn.
+    fn tim_web(&self) -> bool {
+        false
+    }
+    /// Tự đọc được PDF. Không thì lõi lấy chữ trong PDF ra trước khi gọi [`Self::chat`].
+    fn nhan_pdf(&self) -> bool {
+        false
+    }
     fn danh_sach_models(&self) -> Vec<ThongTinModel>;
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a>;
+    /// Chat stream chuyển TỪNG KHÚC tới khách. Đổi khoá/nguồn chỉ xảy ra trước khi trả về (trước byte đầu).
+    /// Mặc định: gom trọn bằng [`Self::chat`]. Combo vẫn dùng `chat` vì cần trọn thân để xét chuyển nguồn.
+    fn chat_luong<'a>(&'a self, than: &'a Value) -> BoxFutureLuong<'a> {
+        Box::pin(async move { self.chat(than, true).await.map(KetQuaLuong::Dem) })
+    }
+    /// Gọi một khả năng ngoài chat theo mã phạm vi (`anh`, `nhung`, `xep_hang`, `noi`). Mặc định: chưa hỗ trợ.
+    fn goi_kha_nang<'a>(&'a self, kha_nang: &'a str, _than: &'a Value) -> BoxFutureTho<'a> {
+        let kn = kha_nang.to_string();
+        Box::pin(async move {
+            Err(LoiApi::new(
+                501,
+                format!("Nhà cung cấp này chưa hỗ trợ khả năng «{kn}»."),
+                Some("api_error"),
+                Some("capability_not_supported"),
+            ))
+        })
+    }
+    /// Như [`Self::goi_kha_nang`] nhưng cho khả năng nhận TỆP (`nghe`, `anh_sua`): lõi đã đọc multipart thành
+    /// [`YeuCauTep`]. Mặc định: chưa hỗ trợ.
+    fn goi_kha_nang_tep<'a>(&'a self, kha_nang: &'a str, _yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
+        let kn = kha_nang.to_string();
+        Box::pin(async move {
+            Err(LoiApi::new(
+                501,
+                format!("Nhà cung cấp này chưa hỗ trợ khả năng «{kn}»."),
+                Some("api_error"),
+                Some("capability_not_supported"),
+            ))
+        })
+    }
+    /// Nhận TOÀN BỘ phiên đăng nhập tự động đang lưu của module này, email → bản ghi (`du_lieu` là phần máy đăng nhập
+    /// trả; riêng Google là chuỗi cookie). Gọi ngay sau mỗi lần lưu hoặc xoá; phiên không còn trong danh sách thì phải
+    /// thôi dùng.
+    fn nap_phien(&self, _phien: &Map<String, Value>) {}
+    /// Email các tài khoản đăng nhập tự động mà nhà cung cấp dịch vụ không còn nhận phiên: cần đăng nhập lại.
+    fn phien_hong(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Phiên nhà cung cấp dịch vụ đã đổi trong lúc chạy (cookie xoay vòng) mà đĩa chưa có: email → bản mới, cùng dạng với
+    /// [`Self::nap_phien`]. Lưu xong thì gọi lại `nap_phien`.
+    fn phien_doi(&self) -> Map<String, Value> {
+        Map::new()
+    }
+    /// Phiên vừa đăng nhập tay có dùng được không, kèm câu cho người dùng khi không. Mặc định: không có cách kiểm, cứ nhận.
+    fn kiem_phien<'a>(&'a self, _du_lieu: &'a Value) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Đã được cài hoặc đã có tài khoản. `false` = chỉ chờ liên kết: ẩn khỏi danh mục, model và định tuyến.
+    fn dang_dung(&self) -> bool {
+        true
+    }
+    /// Nhóm tài khoản dùng chung cho nhà cung cấp không có manifest riêng. Mặc định: đọc nhóm từ manifest theo mã.
+    fn nhom(&self) -> Option<&str> {
+        None
+    }
+    /// Liên kết tài khoản đã lưu bằng mã. Mặc định: không có.
+    fn lien_ket(&self) -> Option<&dyn LienKetTaiKhoan> {
+        None
+    }
+    /// Trạng thái sức khoẻ công khai (chỉ dành cho quản trị; mặc định không cung cấp).
+    fn trang_thai_suc_khoe(&self) -> Option<Value> {
+        None
+    }
+    /// Còn tài khoản trả lời chat được lúc này, theo hạn mức và lỗi đã biết. `false` thì các danh sách xếp nơi này xuống cuối.
+    fn con_tra_loi(&self) -> bool {
+        true
+    }
+    /// Vai trò của tài khoản `email` khi trả lời chat (mã của [`crate::be_tai_khoan::VaiTro`]). `None` = tài khoản không ở đây.
+    fn vai_tro(&self, _email: &str) -> Option<&'static str> {
+        None
+    }
+    /// Tài khoản `email` đang nghỉ việc gì, vì sao, tới khi nào. Rỗng = không nghỉ việc nào.
+    fn nghi(&self, _email: &str) -> Vec<NghiViec> {
+        Vec::new()
+    }
 }
 
-/// Sổ đăng ký các nhà cung cấp chat dựng sẵn theo mã `id`.
+/// Sổ đăng ký các nhà cung cấp chat dựng sẵn theo mã `id`. Thêm, thay, gỡ được trong lúc chạy.
 #[derive(Default)]
 pub struct SoNhaCungCap {
-    ds: BTreeMap<String, Arc<dyn NhaCungCapChat>>,
+    ds: RwLock<BTreeMap<String, Arc<dyn NhaCungCapChat>>>,
 }
 
 impl std::fmt::Debug for SoNhaCungCap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SoNhaCungCap")
-            .field("ids", &self.ds.keys().collect::<Vec<&String>>())
-            .finish()
+        let ids: Vec<String> = self.tat_ca().iter().map(|n| n.id().to_string()).collect();
+        f.debug_struct("SoNhaCungCap").field("ids", &ids).finish()
     }
 }
 
@@ -61,26 +241,79 @@ impl SoNhaCungCap {
         Self::default()
     }
 
-    /// Đăng ký một nhà cung cấp mới vào sổ.
-    pub fn dang_ky(&mut self, ncc: Arc<dyn NhaCungCapChat>) {
-        self.ds.insert(ncc.id().to_string(), ncc);
+    /// Đăng ký một nhà cung cấp; bản cùng mã đang có thì được thay (lượt gọi đang dở vẫn chạy nốt trên bản cũ).
+    pub fn dang_ky(&self, ncc: Arc<dyn NhaCungCapChat>) {
+        self.ds.write().unwrap_or_else(PoisonError::into_inner).insert(ncc.id().to_string(), ncc);
     }
 
-    /// Tìm nhà cung cấp theo mã `id`.
+    pub fn bo_dang_ky(&self, id: &str) {
+        self.ds.write().unwrap_or_else(PoisonError::into_inner).remove(id);
+    }
+
+    fn lay(&self, id: &str) -> Option<Arc<dyn NhaCungCapChat>> {
+        self.ds.read().unwrap_or_else(PoisonError::into_inner).get(id).cloned()
+    }
+
+    /// Tìm nhà cung cấp ĐANG DÙNG theo mã `id`.
     pub fn tim(&self, id: &str) -> Option<Arc<dyn NhaCungCapChat>> {
-        self.ds.get(id).cloned()
+        self.lay(id).filter(|n| n.dang_dung())
+    }
+
+    /// Báo phiên của module `id` vừa đổi, kể cả khi nhà cung cấp đang ẩn vì chưa có tài khoản nào.
+    pub fn nap_phien(&self, id: &str, phien: &Map<String, Value>) {
+        if let Some(n) = self.lay(id) {
+            n.nap_phien(phien);
+        }
+    }
+
+    /// Mọi nhà cung cấp, kể cả nơi đang ẩn.
+    pub fn tat_ca(&self) -> Vec<Arc<dyn NhaCungCapChat>> {
+        self.ds.read().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
+    }
+
+    fn dang_dung(&self) -> impl Iterator<Item = Arc<dyn NhaCungCapChat>> {
+        self.tat_ca().into_iter().filter(|n| n.dang_dung())
+    }
+
+    /// Các nhà cung cấp cho liên kết tài khoản đã lưu bằng mã, kể cả nơi chưa có tài khoản nào.
+    pub fn co_lien_ket(&self) -> impl Iterator<Item = Arc<dyn NhaCungCapChat>> {
+        self.tat_ca().into_iter().filter(|n| n.lien_ket().is_some())
+    }
+
+    /// Gom trạng thái sức khoẻ của các nhà cung cấp dựng sẵn có báo cáo.
+    pub fn trang_thai_tat_ca(&self) -> serde_json::Map<String, Value> {
+        let mut out = serde_json::Map::new();
+        for ncc in self.dang_dung() {
+            let id = ncc.id();
+            if let Some(val) = ncc.trang_thai_suc_khoe() {
+                out.insert(id.to_string(), val);
+            }
+        }
+        out
     }
 
     /// Hợp nhất danh mục, trạng thái chạy và model của các nhà cung cấp dựng sẵn vào snapshot.
     pub fn gop_vao_snapshot(&self, snap: &mut ThongTinSnapshot) {
-        for (id, ncc) in &self.ds {
-            snap.catalog.entry(id.clone()).or_insert_with(|| MucCatalog {
+        for ncc in self.dang_dung() {
+            let id = ncc.id().to_string();
+            // Manifest viết cho bản Python; bản Rust làm được thêm gì thì khai thêm.
+            let muc = snap.catalog.entry(id.clone()).or_insert_with(|| MucCatalog {
                 id: id.clone(),
                 ten: ncc.ten().to_string(),
                 tien_to: ncc.tien_to().to_string(),
                 cung_cap: ncc.cung_cap(),
                 nguy_hiem: Vec::new(),
+                loai: Some("ai".to_string()),
+                so_do_tim_kiem: Vec::new(),
+                webhook: None,
+                dich_vu_phu: Vec::new(),
+                can_gpu: false,
             });
+            for kn in ncc.cung_cap() {
+                if !muc.cung_cap.contains(&kn) {
+                    muc.cung_cap.push(kn);
+                }
+            }
             snap.dang_chay.insert(id.clone());
 
             snap.model_so.entry(id.clone()).or_insert_with(|| {
@@ -94,6 +327,22 @@ impl SoNhaCungCap {
                     })
                     .collect()
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chi_nhan_chu;
+    use serde_json::json;
+
+    #[test]
+    fn khong_bo_im_khoi_khong_phai_chu() {
+        let hoi = |nd: serde_json::Value| chi_nhan_chu(&json!({"messages": [{"role": "system", "content": "a"}, {"role": "user", "content": nd}]}));
+        assert!(hoi(json!("chữ")).is_ok() && hoi(json!([{"type": "text", "text": "a"}])).is_ok() && hoi(json!(null)).is_ok() && chi_nhan_chu(&json!({})).is_ok());
+        for la in [json!([{"type": "text", "text": "a"}, {"type": "image_url", "image_url": {"url": "x"}}]), json!([{"type": "input_audio"}]), json!(["a"])] {
+            let e = hoi(la).expect_err("phải báo");
+            assert_eq!((e.ma, e.code.as_deref()), (400, Some("unsupported_content")));
         }
     }
 }

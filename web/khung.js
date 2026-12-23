@@ -242,6 +242,24 @@
   function docKhoa() { return ''; }
   function luuKhoa() { return false; }
 
+  const CHUA_CO_CHU = 'Chưa có trên bản này';
+  function laChuaCo(err) { return !!(err && err.ma === 501 && err.code === 'not_yet_ported'); }
+  function tomTatLoi(err, macDinh) {
+    if (laChuaCo(err)) return { chuaCo: true, tin: CHUA_CO_CHU };
+    return { chuaCo: false, tin: (err && err.message) || macDinh || 'Không tải được dữ liệu.' };
+  }
+  function gomLoi(ds) {
+    const thay = new Set();
+    const ra = [];
+    for (const x of ds || []) {
+      const s = String(x || '').trim();
+      if (!s || thay.has(s)) continue;
+      thay.add(s);
+      ra.push(s);
+    }
+    return ra;
+  }
+
   // ---------- gọi API ----------
   // Lỗi kiểu OpenAI {"error":{"message","code"}} là chuẩn của web2api; {"detail"} phòng khi FastAPI tự trả.
   const thongDiep = (j, ma) => (j && j.error && j.error.message) || (j && typeof j.detail === 'string' && j.detail)
@@ -262,9 +280,10 @@
       const td = document.createElement('p');
       td.id = 'step-up-hoi-bang-chung';
       td.textContent = dung2fa
-        ? 'Thao tác nguy hiểm cần xác nhận lại. Nhập mã 2FA (6 số, hoặc một mã khôi phục) để tiếp tục.'
-        : 'Thao tác nguy hiểm cần xác nhận lại. Nhập mật khẩu của bạn để tiếp tục.';
+        ? 'Nhập mã 2FA (6 số hoặc mã khôi phục) để xác nhận.'
+        : 'Nhập mật khẩu của bạn để xác nhận thao tác này.';
       const o = document.createElement('input');
+      o.className = 'o';
       o.setAttribute('aria-describedby', td.id);
       if (dung2fa) {
         o.type = 'text'; o.autocomplete = 'one-time-code'; o.setAttribute('aria-label', 'Mã 2FA');
@@ -274,8 +293,8 @@
       o.style.cssText = 'width:100%;box-sizing:border-box;min-height:44px;margin:8px 0';
       const hang = document.createElement('div');
       hang.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
-      const huy = document.createElement('button'); huy.type = 'button'; huy.textContent = 'Huỷ'; huy.style.minHeight = '44px';
-      const dong = document.createElement('button'); dong.type = 'button'; dong.textContent = 'Xác nhận'; dong.style.minHeight = '44px';
+      const huy = document.createElement('button'); huy.type = 'button'; huy.className = 'nut nut-nho'; huy.textContent = 'Huỷ';
+      const dong = document.createElement('button'); dong.type = 'button'; dong.className = 'nut nut-chinh nut-nho'; dong.textContent = 'Xác nhận';
       let kq = null;
       huy.onclick = () => hop.close();
       dong.onclick = () => {
@@ -477,12 +496,13 @@
   // đỏ khi không đọc được /api/tinh-nang; vàng khi có module đã cài mà chưa liên kết (chưa khoá) — bấm tới nơi thêm khoá;
   // xanh khi mọi module đã cài đều đã liên kết (khoá đã được thử bằng lời gọi thật lúc lưu).
   // `ma` (tuỳ chọn): dòng DIEU_KIEN của trang đang xem — chỉ xét module mang lại trang đó hay một phần của nó (Studio
-  // không vàng vì một module loại khác chưa liên kết).
+  // không vàng vì một module loại khác chưa liên kết), và chỉ vàng khi có chế độ của trang chưa nơi nào làm được.
   function trangThaiChung(tn, loi, ma) {
     if (loi) return { lop: 'tt-chung tt-do', chu: 'Không đọc được trạng thái', href: '' };
     if (!tn) return { lop: 'tt-chung tt-xam', chu: 'Đang đọc…', href: '' };
     const dong = ma ? Object.keys(DIEU_KIEN).filter((k) => k === ma || DIEU_KIEN[k].thuoc === ma) : null;
-    const cho = (tn.modules || []).filter((m) => m && !m.da_lien_ket && (!dong || dong.some((k) => moduleDapUng(m, k))));
+    const thieuNoi = dong && dong.filter((k) => !(tn.modules || []).some((m) => m && m.da_lien_ket && moduleDapUng(m, k)));
+    const cho = (tn.modules || []).filter((m) => m && !m.da_lien_ket && (!dong || thieuNoi.some((k) => moduleDapUng(m, k))));
     if (cho.length) {
       return { lop: 'tt-chung tt-vang', chu: 'Chờ khoá', tieu: cho.length + ' module chờ khoá: ' + cho.map((m) => m.ten || m.id).join(', '),
         href: noiThemKhoa(cho[0], tn).href };
@@ -583,8 +603,11 @@
     async tai(comp, id) {
       try {
         const { j } = await goi('api/modules/' + encodeURIComponent(id) + '/cau-hinh');
-        cauHinh.dat(comp, id, { ch: j, loiTai: '' });
-      } catch (e) { cauHinh.dat(comp, id, { loiTai: e.message }); }
+        cauHinh.dat(comp, id, { ch: j, loiTai: '', chuaCoTai: false });
+      } catch (e) {
+        if (laChuaCo(e)) cauHinh.dat(comp, id, { loiTai: '', chuaCoTai: true });
+        else cauHinh.dat(comp, id, { loiTai: (e && e.message) || 'Không đọc được cấu hình.', chuaCoTai: false });
+      }
     },
     /* tuyChon.thuGon (NV296, tab «Kết nối» của bảng chi tiết Module): đã kết nối thì MỖI trường chỉ hiện giá trị
      * đã lưu — bí mật là «••••• đã lưu» (không bao giờ vẽ lại, kể cả dạng che), trường thường là giá trị — kèm nút
@@ -643,7 +666,7 @@
         daKetNoi, coNangCao: soNangCao > 0, nangCaoMo: !!f.nangCao, nhanNangCao: f.nangCao ? 'Ẩn phần nâng cao' : 'Nâng cao (' + soNangCao + ')',
         bamNangCao: () => cauHinh.dat(comp, id, { nangCao: !cauHinh.cf(comp, id).nangCao }),
         coNutLuu: !thuGon || !daKetNoi || Object.keys(sua).some((k) => sua[k]),
-        coForm: !!ch, dangTai: !ch && !f.loiTai, loiTai: f.loiTai || '', truong, khongTruong: !!ch && truongTatCa.length === 0,
+        coForm: !!ch, dangTai: !ch && !f.loiTai && !f.chuaCoTai, loiTai: f.loiTai || '', chuaCoTai: !!f.chuaCoTai, taiLai: () => cauHinh.tai(comp, id), truong, khongTruong: !!ch && truongTatCa.length === 0,
         luu: (e) => cauHinh.luu(comp, id, e, daXong), dang: !!f.dang, nhanNut: f.dang ? 'Đang kiểm từng khoá…' : 'Kiểm tra và lưu',
         loi: f.loi || '', coKq: !!kq, kqOk: !!(kq && kq.ok), kqLoi: kq && !kq.ok ? kq.loi || 'không rõ lý do' : '',
         kqDs: kq ? (kq.ds || []).map(dongKhoa) : [], kqGoLai: !!(kq && kq.goLai),
@@ -774,7 +797,7 @@
   }
 
   // Chữ hiển thị của MỘT giá trị đo: tiếng Việt thường, không mã kỹ thuật. Chưa đọc được → «Chưa có dữ liệu» (không số giả).
-  const TT_CHU = { bat: 'Bật', tat: 'Tắt', on: 'Bật', off: 'Tắt', len: 'Đang nối', xuong: 'Mất kết nối' };
+  const TT_CHU = { bat: 'Bật', tat: 'Tắt', on: 'Bật', off: 'Tắt', len: 'Đang nối', xuong: 'Mất kết nối', khoa: 'Đã khoá', mo: 'Đang mở' };
   function giaTriHienThi(e) {
     const t = e && e.trang_thai;
     if (!t || t.hop_le === false || t.gia_tri == null || t.gia_tri === '') return { chu: 'Chưa có dữ liệu', coDL: false };
@@ -785,24 +808,69 @@
     const s = String(v);
     return { chu: (TT_CHU[s.toLowerCase()] || (/^[a-z0-9_]+$/.test(s) ? s.replace(/_/g, ' ') : s)) + dv, coDL: true };
   }
-  // Hành động của thực thể mà ô điều khiển vẽ được: chỉ loại MỘT tham số bắt buộc kiểu đúng/sai (bật/tắt). Loại khác để
-  // API/Studio — không vẽ ô nửa vời.
+  // Hành động MỘT tham số bắt buộc kiểu đúng/sai: vẽ thẳng hai nút Bật/Tắt.
   function hanhDongDon(e) {
     return ((e && e.tinh_nang) || []).filter((t) => t && typeof t === 'object' && t.hanh_dong).map((t) => {
       const sc = t.tham_so || {}; const bat = sc.required || []; const tt = sc.properties || {};
-      return bat.length === 1 && tt[bat[0]] && tt[bat[0]].type === 'boolean' ? { hd: t.hanh_dong, khoa: bat[0], moTa: String(t.mo_ta || '') } : null;
+      return bat.length === 1 && tt[bat[0]] && tt[bat[0]].type === 'boolean' ? { hd: t.hanh_dong, khoa: bat[0], moTa: String(t.mo_ta || ''), nguyHiem: t.rui_ro === 'nguy_hiem' } : null;
     }).filter(Boolean);
+  }
+  // Các hành động còn lại: vẽ theo lược đồ tham số mà module khai. Không tham số bắt buộc → một nút; có thì nút mở ô nhập.
+  // `lay_tu` trong lược đồ: giá trị do một hành động khác của CHÍNH thực thể cấp ngay trước khi chạy (mã xác nhận một lần), nên
+  // không bắt người dùng chép tay, và hành động cấp mã đó không hiện thành nút riêng. Tham số bắt buộc mà không vẽ được ô nhập
+  // (bí mật, mảng, đối tượng) → bỏ cả hành động, không vẽ nửa vời.
+  const laQuanTri = (comp) => !!comp.state.nguoiDung && comp.state.nguoiDung.vai === 'admin';
+  function hanhDongKhac(e, choQuanTri) {
+    const tn = ((e && e.tinh_nang) || []).filter((t) => t && typeof t === 'object' && t.hanh_dong);
+    const don = new Set(hanhDongDon(e).map((h) => h.hd));
+    const tt = (t) => (t.tham_so && t.tham_so.properties) || {};
+    const phu = new Set(tn.flatMap((t) => Object.values(tt(t)).map((p) => p && p.lay_tu).filter(Boolean)));
+    return tn.filter((t) => !don.has(t.hanh_dong) && !phu.has(t.hanh_dong) && (choQuanTri || t.chi_quan_tri !== true)).map((t) => {
+      const nhap = []; const lay = [];
+      for (const k of (t.tham_so && t.tham_so.required) || []) {
+        const p = tt(t)[k] || {};
+        if (p.lay_tu) { lay.push({ khoa: k, tu: String(p.lay_tu) }); continue; }
+        const chon = Array.isArray(p.enum) ? p.enum : p.type === 'boolean' ? [true, false] : null;
+        if (p.bi_mat || (!chon && !['integer', 'number', 'string'].includes(p.type))) return null;
+        nhap.push({ khoa: k, nhan: cauDau(p.description) || k.replace(/_/g, ' '), chon, so: !chon && p.type !== 'string', min: p.minimum, max: p.maximum, dai: p.maxLength });
+      }
+      return { hd: t.hanh_dong, moTa: String(t.mo_ta || ''), nhan: cauDau(t.mo_ta) || t.hanh_dong.replace(/_/g, ' '), nhap, lay, nguyHiem: t.rui_ro === 'nguy_hiem' };
+    }).filter(Boolean);
+  }
+  // Chữ người dùng nhập → tham số đúng kiểu; sai thì ném câu báo.
+  function docNhap(h, chu) {
+    const ra = {};
+    for (const n of h.nhap) {
+      const v = String(chu[n.khoa] == null ? '' : chu[n.khoa]).trim();
+      if (!v) throw new Error('Chưa nhập «' + n.nhan + '».');
+      if (n.chon) { ra[n.khoa] = n.chon[Number(v)]; continue; }
+      if (!n.so) { ra[n.khoa] = v; continue; }
+      const so = Number(v.replace(',', '.'));
+      if (!Number.isFinite(so) || (n.min != null && so < n.min) || (n.max != null && so > n.max)) throw new Error('«' + n.nhan + '» phải là số' + (n.min != null && n.max != null ? ' từ ' + n.min + ' đến ' + n.max : '') + '.');
+      ra[n.khoa] = so;
+    }
+    return ra;
+  }
+  // Kết quả dạng danh sách (`muc`) → từng dòng chữ: ghép các giá trị đọc được, bỏ ô trống.
+  function dongKetQua(j) {
+    if (!j || !Array.isArray(j.muc)) return null;
+    return j.muc.slice(0, 50).map((m) => (m && typeof m === 'object' ? Object.values(m) : [m])
+      .filter((v) => ['string', 'number'].includes(typeof v) && v !== '')
+      .map((v) => (/^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleString('vi-VN') : String(v))).join(' · ')).filter(Boolean);
   }
   // Lõi điền `ten` = id khi module không đặt tên: coi như chưa có tên (không để id kỹ thuật lộ ra cho người dùng).
   const tenThat = (e) => (e && e.ten && e.ten !== e.id ? e.ten : '');
   const cauDau = (s) => String(s || '').split(/[.\n]/)[0].trim();
 
   const khu = {
-    trangThaiDau: () => ({ nguoiDung: null, tn: null, tnLoi: '', dangTai: true, thucThe: null, thucTheLoi: '', hangCho: [], mucId: null, chipId: null,
-      cf: {}, hdDang: null, hdHoi: null, hdTin: '', hdLoi: '', menuMo: null, pdDang: null, tinNoi: '' }),
+    trangThaiDau: () => ({ nguoiDung: null, tn: null, tnLoi: '', tnChuaCo: false, dangTai: true, thucThe: null, thucTheLoi: '', thucTheChuaCo: false, hangCho: [], mucId: null, chipId: null,
+      cf: {}, hdDang: null, hdHoi: null, hdMo: null, hdKq: null, hdTin: '', hdLoi: '', menuMo: null, pdDang: null, tinNoi: '' }),
     async napDuLieu(comp) {
-      try { const { j } = await goi('api/thiet-bi'); comp.setState({ thucThe: (j && j.thuc_the) || [], thucTheLoi: '' }); }
-      catch (e) { comp.setState((s) => ({ thucThe: s.thucThe || [], thucTheLoi: e.message })); }
+      try { const { j } = await goi('api/thiet-bi'); comp.setState({ thucThe: (j && j.thuc_the) || [], thucTheLoi: '', thucTheChuaCo: false }); }
+      catch (e) {
+        if (laChuaCo(e)) comp.setState((s) => ({ thucThe: s.thucThe || [], thucTheLoi: '', thucTheChuaCo: true }));
+        else comp.setState((s) => ({ thucThe: s.thucThe || [], thucTheLoi: (e && e.message) || 'Chưa đọc được số liệu.', thucTheChuaCo: false }));
+      }
       try { const { j } = await goi('api/phe-duyet'); comp.setState({ hangCho: (j && j.hang_cho) || [] }); } catch (e) { /* người dùng thường không đọc được hàng chờ */ }
     },
     // Địa chỉ #<mục> chọn mục (menu ▾ của thanh trên); chưa chọn → mục đầu. Chip đầu là chip dữ liệu; mục mà MỌI module còn
@@ -818,34 +886,49 @@
     },
     async didMount(comp, ma) {
       comp._daTai = new Set();
-      napToi().then((nd) => { if (nd) comp.setState({ nguoiDung: nd }); }).catch(() => {});
-      let tn;
-      try { tn = await taiTinhNang(); } catch (e) { comp.setState({ tnLoi: e.message, dangTai: false }); return; }
-      if (chanNeuThieu(ma, tn)) return;
-      comp.setState({ tn, dangTai: false });
-      khu.chonTheoDiaChi(comp, ma);
-      window.addEventListener('hashchange', () => khu.chonTheoDiaChi(comp, ma));
+      window.addEventListener('hashchange', () => { if (comp.state.tn) khu.chonTheoDiaChi(comp, ma); });
       window.addEventListener('pageshow', (e) => { if (e.persisted) khu.lamMoi(comp, ma); });
-      await khu.napDuLieu(comp);
-      comp._dong = setInterval(() => khu.napDuLieu(comp), 20000);
+      await khu.lamMoi(comp, ma);
     },
     willUnmount(comp) { if (comp._dong) clearInterval(comp._dong); },
     async lamMoi(comp, ma) {
-      try { const tn = await taiTinhNang(); comp.setState({ tn, tnLoi: '' }); if (chanNeuThieu(ma, tn)) return; } catch (e) { comp.setState({ tnLoi: e.message }); }
+      const chuaKhoiTao = !comp.state.tn;
+      if (!comp.state.nguoiDung) {
+        napToi().then((nd) => { if (nd) comp.setState({ nguoiDung: nd }); }).catch(() => {});
+      }
+      let tn;
+      try { tn = await taiTinhNang(); }
+      catch (e) {
+        if (laChuaCo(e)) comp.setState({ tnLoi: '', tnChuaCo: true, dangTai: false });
+        else comp.setState({ tnLoi: (e && e.message) || 'Không đọc được dữ liệu.', tnChuaCo: false, dangTai: false });
+        return;
+      }
+      if (chanNeuThieu(ma, tn)) return;
+      comp.setState({ tn, tnLoi: '', tnChuaCo: false, dangTai: false });
+      if (chuaKhoiTao) khu.chonTheoDiaChi(comp, ma);
       await khu.napDuLieu(comp);
+      if (!comp._dong) comp._dong = setInterval(() => khu.napDuLieu(comp), 20000);
     },
     // Lưu kết nối xong: đọc lại «tính năng đang có» + số liệu rồi về chip dữ liệu đầu của mục, kèm MỘT dòng báo đã nối.
     async sauKetNoi(comp, id, ma) {
       await khu.lamMoi(comp, ma);
       const m = ((comp.state.tn && comp.state.tn.modules) || []).find((x) => x.id === id);
-      comp.setState({ chipId: null, tinNoi: 'Đã nối «' + tenGon(m || { id }) + '». Phần cài đặt đã thu gọn — bấm «Cài đặt» khi cần sửa.' });
+      comp.setState({ chipId: null, tinNoi: 'Đã nối «' + tenGon(m || { id }) + '».' });
     },
-    async chayHanhDong(comp, e, h, gt, xacNhan) {
-      const ten = tenThat(e) || 'thiết bị';
-      comp.setState({ hdDang: e.id, hdHoi: null, hdTin: '', hdLoi: '' });
+    async chayHanhDong(comp, e, h, thamSo, tinXong, xacNhan) {
+      const duong = 'api/thiet-bi/' + encodeURIComponent(e.id);
+      const lam = async (hanhDong, ts) => (await goi(duong + '/hanh-dong', { method: 'POST', json: { hanh_dong: hanhDong, tham_so: ts, xac_nhan: !!xacNhan } })).j || {};
+      comp.setState({ hdDang: e.id, hdHoi: null, hdKq: null, hdTin: '', hdLoi: '' });
       try {
-        await goi('api/thiet-bi/' + encodeURIComponent(e.id) + '/hanh-dong', { method: 'POST', json: { hanh_dong: h.hd, tham_so: { [h.khoa]: gt }, xac_nhan: !!xacNhan } });
-        comp.setState({ hdDang: null, hdTin: 'Đã ' + (gt ? 'bật' : 'tắt') + ' «' + ten + '».' });
+        // Thiết bị lần đầu được điều khiển: quản trị vừa bấm xác nhận nên ghi nhận luôn, lần sau không hỏi lại. Người thường không
+        // có quyền đó: gửi thẳng hành động, lõi đưa vào hàng chờ duyệt.
+        if (xacNhan && e.cho_xac_nhan && laQuanTri(comp)) await goi(duong + '/xac-nhan', { method: 'POST', json: {} });
+        const ts = Object.assign({}, thamSo);
+        for (const l of h.lay || []) ts[l.khoa] = (await lam(l.tu, {}))[l.khoa];
+        const j = await lam(h.hd, ts);
+        const dong = dongKetQua(j);
+        comp.setState({ hdDang: null, hdKq: dong ? { id: e.id, dong } : null,
+          hdTin: j.cho_phe_duyet ? 'Đã gửi yêu cầu, chờ quản trị duyệt.' : dong ? '' : (typeof j.thong_bao === 'string' && j.thong_bao) || tinXong });
       } catch (err) { comp.setState({ hdDang: null, hdLoi: 'Chưa làm được: ' + err.message }); }
       await khu.napDuLieu(comp);
     },
@@ -862,7 +945,7 @@
       const chips = muc ? muc.chip.concat([{ id: 'cai-dat', nhan: 'Cài đặt', loc: [] }]) : [];
       const chipId = chips.some((c) => c.id === s.chipId) ? s.chipId : (chips[0] ? chips[0].id : null);
       const laCaiDat = chipId === 'cai-dat';
-      const chon = (id) => () => comp.setState({ chipId: id, hdHoi: null, tinNoi: '' });
+      const chon = (id) => () => comp.setState({ chipId: id, hdHoi: null, hdKq: null, tinNoi: '' });
       const ds = s.thucThe || [];
       const tenThucThe = (id) => tenThat(ds.find((x) => x.id === id)) || 'Một thiết bị';
 
@@ -878,28 +961,54 @@
       const duongNhung = duongNhungGoc ? duongNhungGoc + (duongNhungGoc.includes('?') ? '&' : '?') + 'nhung=1' : null;
       const o = chip && !laCaiDat && !nhung ? thucTheCuaChip(chip, ds.filter((e) => noi.has(e.module))).map((e) => {
         const g = giaTriHienThi(e);
+        const nguyHiem = e.rui_ro === 'nguy_hiem';
         const hd = hanhDongDon(e).map((h) => {
           const ttV = e.trang_thai && e.trang_thai.gia_tri;
           return [[true, 'Bật', ttV === 'bat'], [false, 'Tắt', ttV === 'tat']].map(([gt, nhan, dang]) => ({
             nhan, dangChon: dang ? 'true' : 'false', khoa: s.hdDang === e.id,
             bam: () => {
-              if (e.rui_ro === 'nguy_hiem') comp.setState({ hdHoi: { id: e.id, h, gt, nhan }, hdTin: '', hdLoi: '' });
-              else khu.chayHanhDong(comp, e, h, gt, false);
+              const chay = (xn) => khu.chayHanhDong(comp, e, h, { [h.khoa]: gt }, 'Đã ' + (gt ? 'bật' : 'tắt') + ' «' + (tenThat(e) || 'thiết bị') + '».', xn);
+              if (nguyHiem || h.nguyHiem) comp.setState({ hdHoi: { id: e.id, h, nhan, chay }, hdTin: '', hdLoi: '' });
+              else chay(false);
             }
           }));
         }).reduce((a, b) => a.concat(b), []);
+        const khac = hanhDongKhac(e, laQuanTri(comp)).map((h) => ({
+          nhan: h.nhan, dangChon: 'false', khoa: s.hdDang === e.id,
+          bam: () => {
+            const chay = (xn, ts) => khu.chayHanhDong(comp, e, h, ts || {}, 'Đã làm «' + h.nhan + '» với «' + (tenThat(e) || 'thiết bị') + '».', xn);
+            if (nguyHiem || h.nguyHiem || h.nhap.length) { comp._nhap = {}; comp.setState({ hdHoi: { id: e.id, h, nhan: h.nhan, chay }, hdTin: '', hdLoi: '' }); }
+            else chay(false);
+          }
+        }));
+        // Nhiều nút quá thì gập bớt: đèn có thể khai cả chục hành động.
+        const moHet = s.hdMo === e.id || hd.length + khac.length <= 5;
+        hd.push(...(moHet ? khac : khac.slice(0, Math.max(0, 4 - hd.length))));
+        if (!moHet) hd.push({ nhan: 'Thêm…', dangChon: 'false', khoa: false, bam: () => comp.setState({ hdMo: e.id }) });
         const hoi = s.hdHoi && s.hdHoi.id === e.id ? s.hdHoi : null;
         return {
           ten: tenThat(e) || (e.loai === 'may_mang' ? 'Máy chưa đặt tên' : 'Thiết bị'),
           phu: (e.thuoc_tinh && e.thuoc_tinh.ip) || '', coPhu: !!(e.thuoc_tinh && e.thuoc_tinh.ip),
           giaTri: g.chu, lopGiaTri: g.coDL ? 'gia-tri' : 'gia-tri chua-co', luc: g.coDL && e.trang_thai.luc ? 'cập nhật ' + tuongDoi(e.trang_thai.luc) : '',
           hd, coHd: hd.length > 0,
-          hoiXn: !!hoi, xnChu: hoi ? 'Xác nhận «' + hoi.nhan + '» cho «' + (tenThat(e) || 'thiết bị') + '»? ' + (cauDau(hoi.h.moTa) ? cauDau(hoi.h.moTa) + '. ' : '') + 'Việc này chỉ hỏi một lần, ngay lúc làm.' : '',
-          xacNhan: () => khu.chayHanhDong(comp, e, hoi.h, hoi.gt, true),
+          hoiXn: !!hoi, xnChu: !hoi ? '' : (nguyHiem || hoi.h.nguyHiem ? 'Xác nhận «' + hoi.nhan + '» cho «' + (tenThat(e) || 'thiết bị') + '»?' : hoi.nhan)
+            + (cauDau(hoi.h.moTa) && cauDau(hoi.h.moTa) !== hoi.nhan ? ' ' + cauDau(hoi.h.moTa) + '.' : '') + (e.cho_xac_nhan ? ' Chỉ hỏi ở lần đầu điều khiển thiết bị này.' : ''),
+          nhap: ((hoi && hoi.h.nhap) || []).map((n) => ({
+            nhan: n.nhan, laChon: !!n.chon, laO: !n.chon, kieuBanPhim: n.so ? 'decimal' : 'text', dai: String(n.dai || 200),
+            goiY: n.so && n.min != null && n.max != null ? n.min + ' – ' + n.max : '',
+            chon: [{ v: '', chu: 'Chọn…' }].concat((n.chon || []).map((v, i) => ({ v: String(i), chu: v === true ? 'Bật' : v === false ? 'Tắt' : String(v) }))),
+            onInput: (ev) => { comp._nhap[n.khoa] = ev.target.value; }
+          })),
+          coKq: !!(s.hdKq && s.hdKq.id === e.id), kq: s.hdKq && s.hdKq.id === e.id ? (s.hdKq.dong.length ? s.hdKq.dong : ['Không có mục nào.']).map((chu) => ({ chu })) : [],
+          xacNhan: () => {
+            let ts;
+            try { ts = hoi.h.nhap ? docNhap(hoi.h, comp._nhap) : {}; } catch (loi) { comp.setState({ hdLoi: loi.message }); return; }
+            hoi.chay(nguyHiem || !!hoi.h.nguyHiem, ts);
+          },
           thoi: () => comp.setState({ hdHoi: null })
         };
       }) : [];
-      const chuaCo = !!chip && !laCaiDat && !nhung && s.thucThe !== null && o.length === 0 && chuaNoi.length === 0;
+      const chuaCo = !!chip && !laCaiDat && !nhung && s.thucThe !== null && !s.thucTheChuaCo && !s.thucTheLoi && o.length === 0 && chuaNoi.length === 0;
 
       // Chip «Cài đặt» (luôn ẩn tới khi bấm): từng module một khối, giá trị đã lưu thu gọn, bí mật «••••• đã lưu» + Đổi.
       const cd = laCaiDat && muc ? muc.modules.map((m) => {
@@ -911,7 +1020,7 @@
       const hangCho = (s.hangCho || []).map((pd) => {
         const e = ds.find((x) => x.id === pd.thuc_the);
         const h = e && (e.tinh_nang || []).find((t) => t && t.hanh_dong === pd.hanh_dong);
-        return { chu: 'Một ứng dụng dùng khoá khách muốn «' + (cauDau(h && h.mo_ta) || 'thực hiện một thao tác') + '» trên «' + tenThucThe(pd.thuc_the) + '».' + (pd.ly_do ? ' Lý do: ' + pd.ly_do : ''),
+        return { chu: 'Yêu cầu «' + (cauDau(h && h.mo_ta) || 'thao tác') + '» trên «' + tenThucThe(pd.thuc_the) + '».' + (pd.ly_do ? ' (' + pd.ly_do + ')' : ''),
           khoa: s.pdDang === pd.id, duyet: () => khu.xuLyHangCho(comp, pd.id, true), tuChoi: () => khu.xuLyHangCho(comp, pd.id, false) };
       });
       return {
@@ -919,7 +1028,8 @@
         nav: navTren(comp, tn, ma, muc && muc.id), navDuoi: navDuoiMenu(comp, tn, ma, muc && muc.id),
         menuMo: !!s.menuMo, dongMenu: () => comp.setState({ menuMo: null }),
         tenNguoiDung: tenNguoiDung(s.nguoiDung), nhanVai: s.nguoiDung ? (s.nguoiDung.vai === 'admin' ? 'Quản trị viên' : 'Người dùng') : '', dangXuat: () => dangXuat(),
-        tnLoi: s.tnLoi, thucTheLoi: s.thucTheLoi, dangTai: s.dangTai, tenMuc: muc ? muc.nhan : '',
+        tnLoi: s.tnLoi, tnChuaCo: !!s.tnChuaCo, thucTheLoi: s.thucTheLoi, thucTheChuaCo: !!s.thucTheChuaCo,
+        taiLai: () => khu.lamMoi(comp, ma), taiLaiDuLieu: () => khu.napDuLieu(comp), dangTai: s.dangTai, tenMuc: muc ? muc.nhan : '',
         hangChip: chips.map((c) => ({ id: c.id, nhan: c.nhan, on: c.id === chipId ? 'true' : 'false', chon: chon(c.id) })), coChip: chips.length > 0,
         laDuLieu: !!chip && !laCaiDat, laCaiDat, dangDoc: !!chip && !laCaiDat && !nhung && s.thucThe === null && mods.some((m) => m.da_lien_ket),
         coNhung: !!duongNhung, khongNhung: !duongNhung, nhungDuong: duongNhung || '', nhungNhan: nhung ? nhung.nhan : '',
@@ -1233,7 +1343,7 @@
     });
   }
 
-  window.Khung = { AI, DIEU_KIEN, khu, mucCua, tabNhungCua, navTren, navDuoiMenu, thieu, du, dungDuoc, dkMuc, tenMa, coMa, moduleDapUng, trangChinhCua, noiThemKhoa, chuaKhoaCho, docKhoa, luuKhoa, thongDiep, taoLoi, goi, taiTinhNang,
+  window.Khung = { AI, DIEU_KIEN, CHUA_CO_CHU, laChuaCo, tomTatLoi, gomLoi, khu, mucCua, tabNhungCua, hanhDongKhac, docNhap, navTren, navDuoiMenu, thieu, du, dungDuoc, dkMuc, tenMa, coMa, moduleDapUng, trangChinhCua, noiThemKhoa, chuaKhoaCho, docKhoa, luuKhoa, thongDiep, taoLoi, goi, taiTinhNang,
     BIEU_TUONG, navChinh, navDuoi, navHeThong, trangThaiChung, menuNav, quayLai, trangDau, chanNeuThieu, loiThieu, lienKetAnToan, dl, ngayGio, tuongDoi, boDau, diaChiV1,
     dongKhoa, cauHinh, mdLienKet, phanTichMarkdown, markdownRaDom,
     datCsrf, layCsrf, napToi, layNguoiDung, tenNguoiDung, dangXuat, duongVeHopLe, chuyenDangNhap };

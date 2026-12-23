@@ -1,0 +1,114 @@
+//! Module hỏi AI ngay trong máy chủ, không cần khoá khách hay địa chỉ của chính máy chủ. Đi đúng đường của `/v1/chat/completions`
+//! nên giữ nguyên định tuyến, combo, xoay tài khoản và trần số lượt cùng lúc.
+//!
+//! Lượt gọi mang danh nghĩa quản trị, nên hành động nào dùng cổng này phải khai `chi_quan_tri`, kẻo khoá khách chỉ có quyền thiết bị
+//! tiêu được hạn mức AI của chủ nhà; và nơi gọi phải tự đặt trần độ dài.
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use axum::http::{HeaderMap, StatusCode};
+use serde_json::{Value, json};
+
+use super::cong_nha::CongNha;
+use super::sach;
+use crate::kho;
+use crate::tuyen::{YeuCauJson, chay_chat, tao_danh_sach_models};
+use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
+
+const HET_GIO: Duration = Duration::from_secs(180);
+/// Khi module để máy chủ tự chọn: thử nhiều nhất ngần này nhà cung cấp.
+const THU_TOI_DA: usize = 3;
+
+pub(super) struct TraLoiAi {
+    pub chu: String,
+    pub model: String,
+    /// Model dừng vì hết độ dài cho phép: câu trả lời còn thiếu.
+    pub bi_cat: bool,
+}
+
+/// Model theo thứ tự nên thử: chủ nhà đặt mặc định, rồi combo, rồi model đầu của từng nhà cung cấp.
+fn thu_tu(ds: &[Value]) -> Vec<String> {
+    let chat: Vec<&Value> = ds.iter().filter(|m| m["kha_nang"].as_array().is_some_and(|k| k.contains(&json!("chat")))).collect();
+    let hang = |m: &Value| match m {
+        m if m["mac_dinh"] == true => 0,
+        m if m["owned_by"] == "combo" => 1,
+        _ => 2,
+    };
+    let mut xep = chat.clone();
+    xep.sort_by_key(|m| hang(m));
+    let mut da = BTreeSet::new();
+    xep.into_iter().filter(|m| da.insert(m["owned_by"].as_str().unwrap_or(""))).filter_map(|m| m["id"].as_str()).map(str::to_string).take(THU_TOI_DA).collect()
+}
+
+impl CongNha {
+    /// Hỏi AI. `model` rỗng thì máy chủ tự chọn và tự chuyển nhà cung cấp khi hỏng; nêu model thì chỉ dùng đúng model đó.
+    pub(super) async fn hoi_ai(&self, module: &str, model: &str, tin: Value) -> Result<TraLoiAi, String> {
+        self.hoi_ai_dat(module, model, tin, |_| Ok(())).await
+    }
+
+    /// Như [`Self::hoi_ai`], nhưng câu trả lời không qua được `dat` thì tính là model đó hỏng.
+    pub(super) async fn hoi_ai_dat(&self, module: &str, model: &str, tin: Value, dat: fn(&str) -> Result<(), &'static str>) -> Result<TraLoiAi, String> {
+        let ai = DanhTinh { loai: LoaiNguoiGoi::QuanTri, id: format!("module:{module}"), pham_vi: Vec::new() };
+        let thu = if model.is_empty() {
+            let mut snap = kho::nap_snapshot_va_model(&self.0.cau_hinh.data_dir);
+            self.0.nha_cung_cap.gop_vao_snapshot(&mut snap);
+            thu_tu(&tao_danh_sach_models(&snap, &ai))
+        } else {
+            vec![model.to_string()]
+        };
+        let mut loi = "Chưa có nguồn AI nào dùng được. Hãy thêm tài khoản ở Hệ thống → AI.".to_string();
+        for m in thu {
+            match tokio::time::timeout(HET_GIO, self.mot_luot(&ai, &m, &tin)).await {
+                Ok(Ok(t)) => match dat(&t.chu) {
+                    Ok(()) => return Ok(t),
+                    Err(e) => loi = format!("Model {m}: {e}"),
+                },
+                Ok(Err(e)) => loi = format!("Model {m}: {e}"),
+                Err(_) => loi = format!("Model {m}: quá {} giây chưa trả lời", HET_GIO.as_secs()),
+            }
+            tracing::warn!(module, model = %m, "hỏi AI không được");
+        }
+        Err(loi)
+    }
+
+    async fn mot_luot(&self, ai: &DanhTinh, model: &str, tin: &Value) -> Result<TraLoiAi, String> {
+        let giu = self.0.bo_dem_dong_thoi.giu_cho(None).map_err(|e| e.thong_diep)?;
+        let mut snap = kho::nap_snapshot_va_model(&self.0.cau_hinh.data_dir);
+        self.0.nha_cung_cap.gop_vao_snapshot(&mut snap);
+        let than = json!({"model": model, "messages": tin, "stream": false});
+        // Hộp lại: combo và module gọi lồng nhau làm khối tương lai rất lớn.
+        let r = Box::pin(chay_chat(&self.0, YeuCauJson { danh_tinh: ai.clone(), giu, snap, headers: HeaderMap::new(), than })).await;
+        let ma = r.status();
+        let tho = axum::body::to_bytes(r.into_body(), self.0.cau_hinh.phan_hoi_toi_da_bytes()).await.map_err(|_| "phản hồi quá dài")?;
+        let v: Value = serde_json::from_slice(&tho).unwrap_or(Value::Null);
+        if ma != StatusCode::OK {
+            return Err(v["error"]["message"].as_str().map_or_else(|| format!("lỗi HTTP {}", ma.as_u16()), |m| sach(m, 300)));
+        }
+        let c = &v["choices"][0];
+        let chu = match &c["message"]["content"] {
+            Value::String(s) => s.clone(),
+            Value::Array(ds) => ds.iter().filter_map(|p| p["text"].as_str()).collect(),
+            _ => String::new(),
+        };
+        if chu.trim().is_empty() {
+            return Err("trả về câu rỗng".into());
+        }
+        Ok(TraLoiAi { chu, model: model.to_string(), bi_cat: c["finish_reason"] == "length" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thu_tu_chon_model() {
+        let m = |id: &str, chu: &str, kn: &str| json!({"id": id, "owned_by": chu, "kha_nang": [kn]});
+        let mut md = m("b/2", "b", "chat");
+        md["mac_dinh"] = json!(true);
+        let ds = [m("a/1", "a", "chat"), m("a/2", "a", "chat"), m("b/1", "b", "chat"), md, m("c/1", "c", "anh"), m("combo/x", "combo", "chat"), m("d/1", "d", "chat")];
+        assert_eq!(thu_tu(&ds), ["b/2", "combo/x", "a/1"]);
+        assert!(thu_tu(&[]).is_empty());
+    }
+}

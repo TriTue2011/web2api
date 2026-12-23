@@ -13,8 +13,8 @@ use zeroize::Zeroizing;
 
 use crate::cau_hinh::CauHinh;
 use crate::crypto::{
-    BoGiaiMaKhoa, DO_DAI_KHOA, TIEN_TO_MA_HOA, giai_ma_khoa_chinh,
-    kiem_tra_khoa_hop_le, tach_goi_w2a1,
+    BoGiaiMaKhoa, DO_DAI_KHOA, TIEN_TO_MA_HOA, giai_ma_chuoi_khoa, kiem_tra_khoa_hop_le,
+    tach_goi_w2a1,
 };
 use crate::thoi_gian::parse_iso_utc_secs;
 
@@ -86,6 +86,11 @@ pub struct MucCatalog {
     pub tien_to: String,
     pub cung_cap: Vec<String>,
     pub nguy_hiem: Vec<String>,
+    pub loai: Option<String>,
+    pub so_do_tim_kiem: Vec<String>,
+    pub webhook: Option<Value>,
+    pub dich_vu_phu: Vec<String>,
+    pub can_gpu: bool,
 }
 
 /// Cài đặt bật/tắt và mặc định model cho một module trong `model.json`.
@@ -115,6 +120,7 @@ pub struct BuocCombo {
 #[derive(Debug, Clone)]
 pub struct MucCombo {
     pub ten: String,
+    pub mo_ta: String,
     pub kha_nang: Vec<String>,
     pub buoc: Vec<BuocCombo>,
 }
@@ -370,7 +376,7 @@ pub fn tinh_aad(p: &Path, goc: &Path) -> Result<String, String> {
     Ok(phan.join("/"))
 }
 
-/// Kiểm tra tệp khoá chính: ngoài `goc_data`, không symlink, là tệp thường, quyền 0600, dạng thô, hex hoặc base64.
+/// Kiểm tra tệp khoá chính: ngoài `goc_data`, không symlink, là tệp thường, quyền 0600, đúng 32 byte thô, hex 64 ký tự hoặc base64.
 pub fn kiem_tra_tep_khoa_chinh(p: &Path, goc_data: &Path) -> Result<KhoaChinhTai, String> {
     let meta = fs::symlink_metadata(p)
         .map_err(|e| format!("Tệp khoá chính {} không tồn tại hoặc không đọc được: {e}", p.display()))?;
@@ -419,7 +425,9 @@ pub fn kiem_tra_tep_khoa_chinh(p: &Path, goc_data: &Path) -> Result<KhoaChinhTai
         let txt = std::str::from_utf8(&raw)
             .map_err(|_| format!("Nội dung tệp khoá chính {} không phải UTF-8 hợp lệ", p.display()))?
             .trim();
-        giai_ma_khoa_chinh(txt)?
+        giai_ma_chuoi_khoa(txt).map_err(|e| {
+            format!("Nội dung tệp khoá chính {} không hợp lệ: {e}", p.display())
+        })?
     };
 
     Ok(KhoaChinhTai {
@@ -431,7 +439,9 @@ pub fn kiem_tra_tep_khoa_chinh(p: &Path, goc_data: &Path) -> Result<KhoaChinhTai
 /// Lấy khoá chính 32 byte theo thứ tự ưu tiên: `WEB2API_KHOA_CHINH`, `WEB2API_KHOA_CHINH_TEP`, hoặc `None`.
 pub fn lay_khoa_chinh(cau_hinh: &CauHinh) -> Result<Option<[u8; 32]>, String> {
     if let Some(ref tu_bien) = cau_hinh.khoa_chinh {
-        return giai_ma_khoa_chinh(tu_bien).map(Some);
+        return giai_ma_chuoi_khoa(tu_bien)
+            .map(Some)
+            .map_err(|e| format!("Khoá chính từ WEB2API_KHOA_CHINH không hợp lệ: {e}"));
     }
 
     if let Some(ref tep) = cau_hinh.khoa_chinh_tep {
@@ -475,6 +485,234 @@ pub(crate) fn giai_ma_tep_bi_mat(
     let (nonce, ban_ma) = tach_goi_w2a1(raw)?;
     let aad = tinh_aad(p, &cau_hinh.data_dir)?;
     bo_giai_ma.giai_ma(&k, nonce, ban_ma, aad.as_bytes())
+}
+
+/// Mã hoá nội dung tệp bí mật theo cùng chính sách W2A1 của kho (khớp `app/ham_khoa.py`).
+pub(crate) fn ma_hoa_tep_bi_mat(
+    p: &Path,
+    ban_ro: &[u8],
+    cau_hinh: &CauHinh,
+) -> Result<Vec<u8>, String> {
+    let khoa_chinh = lay_khoa_chinh(cau_hinh)?.map(Zeroizing::new);
+    ma_hoa_tep_bi_mat_voi_khoa(p, ban_ro, khoa_chinh.as_deref(), &cau_hinh.data_dir)
+}
+
+fn ma_hoa_tep_bi_mat_voi_khoa(
+    p: &Path,
+    ban_ro: &[u8],
+    khoa_chinh: Option<&[u8; 32]>,
+    data_dir: &Path,
+) -> Result<Vec<u8>, String> {
+    let Some(k) = khoa_chinh else {
+        use std::io::Read as _;
+        match fs::File::open(p) {
+            Ok(mut f) => {
+                let mut dau = [0_u8; 4];
+                let mut da_doc = 0_usize;
+                while da_doc < TIEN_TO_MA_HOA.len() {
+                    match f.read(&mut dau[da_doc..]) {
+                        Ok(0_usize) => break,
+                        Ok(n) => da_doc += n,
+                        Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                        Err(e) => {
+                            return Err(format!(
+                                "Không kiểm tra được tiêu đề mã hoá của {}: {e}",
+                                p.display()
+                            ));
+                        }
+                    }
+                }
+                if da_doc == TIEN_TO_MA_HOA.len() && &dau == TIEN_TO_MA_HOA {
+                    return Err(format!(
+                        "Không thể ghi đè tệp đã mã hoá W2A1 {} khi chưa có khoá chính hợp lệ",
+                        p.display()
+                    ));
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "Không kiểm tra được tệp bí mật cũ {}: {e}",
+                    p.display()
+                ));
+            }
+        }
+        return Ok(ban_ro.to_vec());
+    };
+    let aad = tinh_aad(p, data_dir)?;
+    crate::crypto::ma_hoa_goi_w2a1(k, ban_ro, aad.as_bytes())
+}
+
+/// Lỗi khi ghi tệp JSON bí mật theo chính sách mã hoá W2A1.
+#[derive(Debug, Clone)]
+pub(crate) enum LoiGhiBiMat {
+    ThieuKhoaChinh(String),
+    LoiKho(String),
+}
+
+impl std::fmt::Display for LoiGhiBiMat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ThieuKhoaChinh(s) | Self::LoiKho(s) => f.write_str(s),
+        }
+    }
+}
+
+/// Ghi JSON bí mật theo đường dẫn tương đối an toàn dưới `data_dir` (thư mục `0700`, tệp `0600`,
+/// mã hoá W2A1 + AAD khi có khoá chính, từ chối symlink và từ chối ghi đè tệp W2A1 khi thiếu khoá).
+pub(crate) fn ghi_tep_bi_mat_rel_json(
+    cau_hinh: &CauHinh,
+    rel: &str,
+    val: &Value,
+    yeu_cau_ma_hoa: bool,
+) -> Result<(), LoiGhiBiMat> {
+    let p = duong_an_toan_trong_goc(&cau_hinh.data_dir, rel).map_err(LoiGhiBiMat::LoiKho)?;
+    let khoa_chinh = lay_khoa_chinh(cau_hinh)
+        .map_err(LoiGhiBiMat::LoiKho)?
+        .map(Zeroizing::new);
+    if yeu_cau_ma_hoa && khoa_chinh.is_none() {
+        return Err(LoiGhiBiMat::ThieuKhoaChinh(
+            "Chưa cấu hình khoá chính (WEB2API_KHOA_CHINH) để mã hoá dữ liệu bí mật.".to_string(),
+        ));
+    }
+    let ban_ro = Zeroizing::new(
+        serde_json::to_vec_pretty(val)
+            .map_err(|_| LoiGhiBiMat::LoiKho("Không tuần tự hoá được dữ liệu JSON bí mật".to_string()))?,
+    );
+    let noi_dung = Zeroizing::new(
+        ma_hoa_tep_bi_mat_voi_khoa(&p, &ban_ro, khoa_chinh.as_deref(), &cau_hinh.data_dir)
+            .map_err(LoiGhiBiMat::LoiKho)?,
+    );
+
+    if let Some(cha) = p.parent() {
+        crate::kho_web::tao_thu_muc_rieng(cha)
+            .map_err(|e| LoiGhiBiMat::LoiKho(format!("Không tạo được thư mục bí mật: {e}")))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut hien_tai = cha;
+            while hien_tai.starts_with(&cau_hinh.data_dir) && hien_tai != cau_hinh.data_dir {
+                if let Ok(meta) = fs::symlink_metadata(hien_tai) {
+                    if meta.file_type().is_symlink() || !meta.is_dir() {
+                        return Err(LoiGhiBiMat::LoiKho(
+                            "Thư mục cha của tệp bí mật không phải thư mục thường hợp lệ"
+                                .to_string(),
+                        ));
+                    }
+                    fs::set_permissions(hien_tai, fs::Permissions::from_mode(0o700_u32))
+                        .map_err(|e| {
+                            LoiGhiBiMat::LoiKho(format!(
+                                "Không đặt được quyền 0700 cho thư mục bí mật: {e}"
+                            ))
+                        })?;
+                }
+                match hien_tai.parent() {
+                    Some(parent) => hien_tai = parent,
+                    None => break,
+                }
+            }
+        }
+    }
+
+    crate::kho_web::ghi_nguyen_tu(&p, &noi_dung)
+        .map_err(|e| LoiGhiBiMat::LoiKho(format!("Không ghi được tệp bí mật {rel}: {e}")))
+}
+
+/// Kiểm tra và chuẩn hoá URL địa chỉ (cho trường `dia_chi` trên tài khoản API).
+pub(crate) fn kiem_tra_va_chuan_hoa_url_dia_chi(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Địa chỉ URL không được rỗng.".to_string());
+    }
+    if trimmed.chars().count() > 2048_usize {
+        return Err("Địa chỉ URL vượt quá 2048 ký tự.".to_string());
+    }
+    if trimmed.chars().any(|c| c < ' ' || c == '\x7f') {
+        return Err("Địa chỉ URL chứa ký tự điều khiển không hợp lệ.".to_string());
+    }
+    let url = reqwest::Url::parse(trimmed).map_err(|_| "Địa chỉ URL không hợp lệ.".to_string())?;
+    let scheme = url.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err("Địa chỉ URL chỉ chấp nhận http hoặc https.".to_string());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Địa chỉ URL không được chứa tài khoản/mật khẩu.".to_string());
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err("Địa chỉ URL không được chứa query hoặc fragment.".to_string());
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err("Địa chỉ URL thiếu tên máy chủ.".to_string());
+    }
+    Ok(url.as_str().trim_end_matches('/').to_string())
+}
+
+/// Quét `modules/*/manifest.json` (bỏ qua symlink) để lấy ánh xạ:
+/// `(module_id -> nhom_id, module_id -> loai_tai_khoan_ten, module_id -> manifest Value)`.
+pub(crate) fn doc_manifest_nhom_va_loai_module(
+    data_dir: &Path,
+) -> (
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
+    BTreeMap<String, Value>,
+) {
+    let mut nhom_map = BTreeMap::new();
+    let mut loai_map = BTreeMap::new();
+    let mut manifest_map = BTreeMap::new();
+
+    if let Ok(tm_modules) = duong_an_toan_trong_goc(data_dir, "modules")
+        && let Ok(entries) = fs::read_dir(&tm_modules)
+    {
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_dir() || ft.is_symlink() {
+                continue;
+            }
+            let Some(dir_name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !id_hop_le(&dir_name) {
+                continue;
+            }
+            let rel_mf = format!("modules/{dir_name}/manifest.json");
+            let Some(val) = doc_json_tuy_chon(data_dir, &rel_mf) else {
+                continue;
+            };
+            let Some(obj) = val.as_object() else {
+                continue;
+            };
+            let Some(id) = obj
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| id_hop_le(s) && *s == dir_name)
+            else {
+                continue;
+            };
+            let nhom_id = obj
+                .get("nhom")
+                .and_then(|v| v.as_object())
+                .and_then(|n| n.get("id"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id)
+                .to_string();
+            nhom_map.insert(id.to_string(), nhom_id);
+            if let Some(ten_loai) = obj
+                .get("loai_tai_khoan_ten")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.chars().count() <= 40_usize)
+            {
+                loai_map.insert(id.to_string(), ten_loai.to_string());
+            }
+            manifest_map.insert(id.to_string(), val);
+        }
+    }
+
+    (nhom_map, loai_map, manifest_map)
 }
 
 /// Đọc khoá quản trị ở chế độ CHỈ-ĐỌC (không bao giờ sinh hoặc ghi tệp `admin_key`).
@@ -850,7 +1088,11 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
             let Some(obj) = val.as_object() else {
                 continue;
             };
-            let Some(id) = obj.get("id").and_then(|v| v.as_str()).filter(|s| id_hop_le(s)) else {
+            let Some(id) = obj
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| id_hop_le(s) && *s == dir_name)
+            else {
                 continue;
             };
             let Some(tien_to) = obj.get("tien_to").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
@@ -863,6 +1105,20 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                 .to_string();
             let cung_cap = mang_chuoi(obj.get("cung_cap"));
             let nguy_hiem = mang_chuoi(obj.get("nguy_hiem"));
+            let loai = obj
+                .get("loai")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let so_do_tim_kiem = mang_chuoi(obj.get("so_do_tim_kiem"));
+            let webhook = obj.get("webhook").filter(|v| v.is_object()).cloned();
+            let dich_vu_phu = mang_chuoi(obj.get("dich_vu_phu"));
+            let can_gpu = obj
+                .get("tai_nguyen")
+                .and_then(|v| v.as_object())
+                .and_then(|tn| tn.get("gpu"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             snap.catalog.insert(
                 id.to_string(),
                 MucCatalog {
@@ -871,6 +1127,11 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     tien_to: tien_to.to_string(),
                     cung_cap,
                     nguy_hiem,
+                    loai,
+                    so_do_tim_kiem,
+                    webhook,
+                    dich_vu_phu,
+                    can_gpu,
                 },
             );
         }
@@ -903,7 +1164,11 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
             let Some(obj) = muc.as_object() else {
                 continue;
             };
-            let Some(id) = obj.get("id").and_then(|v| v.as_str()).filter(|s| id_hop_le(s)) else {
+            let Some(id) = obj
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| id_hop_le(s))
+            else {
                 continue;
             };
             let Some(tien_to) = obj
@@ -1084,10 +1349,16 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     ds
                 }
             };
+            let mo_ta = muc
+                .get("mo_ta")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
             snap.combos.insert(
                 ten.clone(),
                 MucCombo {
                     ten: ten.clone(),
+                    mo_ta,
                     kha_nang,
                     buoc,
                 },
@@ -1164,6 +1435,48 @@ pub fn doc_bi_mat_module_json(
     let val: Value = serde_json::from_slice(&pt)
         .map_err(|_| "Tệp bí mật module hỏng định dạng JSON".to_string())?;
     Ok(Some(val))
+}
+
+/// Đọc JSON bí mật theo đường dẫn tương đối an toàn dưới `data_dir` (hỗ trợ W2A1 và chống symlink/bản rõ).
+pub fn doc_tep_bi_mat_rel_json(
+    cau_hinh: &CauHinh,
+    rel: &str,
+    bo_giai_ma: &dyn BoGiaiMaKhoa,
+) -> Result<Option<Value>, String> {
+    let p = duong_an_toan_trong_goc(&cau_hinh.data_dir, rel)?;
+    match fs::symlink_metadata(&p) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(format!("Tệp bí mật {rel} không phải tệp thường hợp lệ"));
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Không kiểm tra được tệp bí mật {rel}: {e}")),
+    }
+
+    let raw = match fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Không đọc được tệp bí mật {rel}: {e}")),
+    };
+
+    let pt = giai_ma_tep_bi_mat(&p, &raw, cau_hinh, bo_giai_ma)?;
+    let val: Value = serde_json::from_slice(&pt)
+        .map_err(|_| format!("Tệp bí mật {rel} hỏng định dạng JSON"))?;
+    Ok(Some(val))
+}
+
+/// Đọc khối `cau_hinh_cong_khai` của một module từ `modules.json` (CHỈ-ĐỌC).
+pub fn doc_cau_hinh_cong_khai_module(data_dir: &Path, id: &str) -> Option<Value> {
+    if !id_hop_le(id) {
+        return None;
+    }
+    let val = doc_json_tuy_chon(data_dir, "modules.json")?;
+    let arr = val.as_object()?.get("modules")?.as_array()?;
+    arr.iter()
+        .filter_map(Value::as_object)
+        .find(|o| o.get("id").and_then(Value::as_str) == Some(id))
+        .and_then(|o| o.get("cau_hinh_cong_khai").cloned())
 }
 
 /// Kiểm tra nhanh module có cấu hình bí mật hoặc đã liên kết trong `modules.json` hay không.
@@ -1289,4 +1602,112 @@ pub fn doc_tep_cookies_quan_tri(p: &Path) -> Result<Vec<String>, String> {
         ds.push(s.to_string());
     }
     Ok(ds)
+}
+
+/// Che giá trị bí mật để trả về API hoặc ghi log (khớp `app.kho.che`).
+pub fn che_bi_mat(val: &str) -> String {
+    if val.chars().count() >= 12 {
+        let duoi: String = val
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<Vec<char>>()
+            .into_iter()
+            .rev()
+            .collect();
+        format!("…{duoi}")
+    } else {
+        "…".to_string()
+    }
+}
+
+/// Ghi nguyên tử xuống tệp đích với quyền POSIX chỉ định (tệp tạm cùng thư mục + `sync_all` + `rename`).
+pub(crate) fn ghi_nguyen_tu_quyen(p: &Path, raw: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let cha = p
+        .parent()
+        .ok_or_else(|| std::io::Error::new(ErrorKind::InvalidInput, "Thiếu thư mục cha"))?;
+    if !cha.exists() {
+        let mut tao = fs::DirBuilder::new();
+        tao.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let dir_mode = if (mode & 0o077) == 0 { 0o700 } else { 0o755 };
+            tao.mode(dir_mode);
+        }
+        tao.create(cha)?;
+    }
+
+    let token = crate::kho_web::sinh_token();
+    let tam = cha.join(format!(".w2a-{token}"));
+    let mut tuy_chon = fs::OpenOptions::new();
+    tuy_chon.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        tuy_chon.mode(mode);
+    }
+    let mut tep = tuy_chon.open(&tam)?;
+    let kq = tep.write_all(raw).and_then(|()| tep.sync_all());
+    if kq.is_err() {
+        drop(tep);
+        let _ = fs::remove_file(&tam);
+        return kq;
+    }
+    drop(tep);
+    let kq_doi = fs::rename(&tam, p);
+    if kq_doi.is_err() {
+        let _ = fs::remove_file(&tam);
+    }
+    kq_doi
+}
+
+/// Ghi tệp JSON công khai (`0644`) an toàn dưới `data_dir`.
+pub(crate) fn ghi_tep_cong_khai_json(
+    data_dir: &Path,
+    rel: &str,
+    val: &Value,
+) -> Result<(), String> {
+    let p = duong_an_toan_trong_goc(data_dir, rel)?;
+    let raw = serde_json::to_vec_pretty(val)
+        .map_err(|e| format!("Không tuần tự hoá được JSON cho {rel}: {e}"))?;
+    ghi_nguyen_tu_quyen(&p, &raw, 0o644)
+        .map_err(|e| format!("Không ghi được tệp {rel}: {e}"))
+}
+
+/// Ghi tệp JSON bí mật (`0600`, mã hoá W2A1 khi có khoá chính) an toàn dưới `data_dir`.
+pub(crate) fn ghi_tep_bi_mat_json(
+    cau_hinh: &CauHinh,
+    rel: &str,
+    val: &Value,
+) -> Result<(), String> {
+    let p = duong_an_toan_trong_goc(&cau_hinh.data_dir, rel)?;
+    let ban_ro = Zeroizing::new(
+        serde_json::to_vec(val)
+            .map_err(|e| format!("Không tuần tự hoá được JSON bí mật cho {rel}: {e}"))?,
+    );
+    let du_lieu = Zeroizing::new(ma_hoa_tep_bi_mat(&p, &ban_ro, cau_hinh)?);
+    ghi_nguyen_tu_quyen(&p, &du_lieu, 0o600)
+        .map_err(|e| format!("Không ghi được tệp bí mật {rel}: {e}"))
+}
+
+/// Xoá tệp thường an toàn dưới `data_dir` (từ chối symlink; thiếu tệp trả `Ok(false)`).
+pub(crate) fn xoa_tep_an_toan(data_dir: &Path, rel: &str) -> Result<bool, String> {
+    let p = duong_an_toan_trong_goc(data_dir, rel)?;
+    match fs::symlink_metadata(&p) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(format!("Đường dẫn {rel} không phải tệp thường hợp lệ"));
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("Không kiểm tra được tệp {rel}: {e}")),
+    }
+    match fs::remove_file(&p) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Không xoá được tệp {rel}: {e}")),
+    }
 }

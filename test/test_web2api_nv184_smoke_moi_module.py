@@ -347,6 +347,8 @@ _DICH_VU_NGOAI = (
     "không liên lạc được", "không gọi được dịch vụ", "lỗi mạng",
     "không tài khoản nào dùng được", "máy chủ trả http",
     "access id", "user token", "chưa nhập cookie", "chưa có cấu hình nào dùng được",
+    # Module viết cho lõi Rust tự nói rõ điều đó ở lõi Python; phần chạy thật có bài thử riêng trong rust/may-chu/tests.
+    "chỉ chạy trên lõi rust",
 )
 
 

@@ -94,9 +94,11 @@ def test_khoa_api_da_luu_hien_loai_api_dia_chi_che_khong_lo_khoa(trang, tmp_path
         assert r.status_code == 200, r.text
         dang_nhap_quan_tri(trang, w.url)
         trang.di(w.url + "/He-thong-AI.dc.html#tai-khoan")
-        trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent && document.querySelector('#o-chon .ten').textContent !== 'Chưa có tài khoản'",
-                  han=15, mo_ta="tài khoản khoá API được chọn")
-        assert " API " in " " + trang.js("document.querySelector('#o-chon .phu').textContent") + " ", "ô chọn phải ghi loại «API»"
+        trang.cho("!!document.querySelector('#ds-tk .k282-tk-nut')", han=15, mo_ta="dòng tài khoản khoá API")
+        assert " API " in " " + trang.js("document.querySelector('#ds-tk .l').textContent") + " ", "dòng phải ghi loại «API»"
+        trang.bam("document.querySelector('#ds-tk .k282-tk-nut')", "mở chi tiết")
+        trang.cho("!!document.querySelector('#k282-bi-mat')", han=8)
+        trang.bam("document.querySelector('#k282-bi-mat summary')", "mở phần mật khẩu và khoá")
         chu = trang.js("document.body.innerText")
         html = trang.js("document.documentElement.outerHTML")
         assert KHOA_GIA not in chu and KHOA_GIA not in html, "KHÔNG được lộ khoá thô trên trang"
@@ -117,7 +119,7 @@ def test_390px_form_hien_day_du(trang, tmp_path, monkeypatch):
         trang.go("[data-nhap-mat-khau]", MK_GIA)
         trang.bam("document.querySelector('#nut-chay-hang-nhap')", "nút Đăng nhập")
         xac_nhan_lai_step_up(trang)  # POST tai-khoan/da-luu đòi step-up
-        trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent === 'rong-nv267@example.com'", han=20, mo_ta="tài khoản mới ở 390px")
+        trang.cho("(document.querySelector('#ds-tk .k282-tk.mo .e') || {}).textContent === 'rong-nv267@example.com'", han=20, mo_ta="tài khoản mới ở 390px")
         assert trang.js("document.documentElement.scrollWidth <= window.innerWidth")
 
 

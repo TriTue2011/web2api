@@ -1,0 +1,96 @@
+//! Đọc luồng SSE của nhà cung cấp thành các sự kiện JSON trọn vẹn.
+
+use serde_json::Value;
+
+/// Gom các dòng `data:` của một sự kiện tới dòng trống. Chuẩn SSE cho phép một JSON trải trên nhiều dòng; đọc rời từng dòng thì
+/// mất nội dung mà không báo gì. Mỗi dòng tự nó đã là JSON trọn vẹn thì nhận ngay, không bắt chờ dòng trống.
+#[derive(Default)]
+struct SuKien(Vec<u8>);
+
+impl SuKien {
+    fn nhan(&mut self, dong: &[u8], ra: &mut Vec<Value>) {
+        if dong.is_empty() {
+            self.0.clear();
+            return;
+        }
+        let Some(d) = dong.strip_prefix(b"data:") else { return };
+        if !self.0.is_empty() {
+            self.0.push(b'\n');
+        }
+        self.0.extend_from_slice(d.trim_ascii());
+        if let Ok(v) = serde_json::from_slice(&self.0) {
+            ra.push(v);
+            self.0.clear();
+        }
+    }
+}
+
+/// Phản hồi SSE đang mở, có trần tổng dung lượng.
+pub(crate) struct DocSse {
+    resp: reqwest::Response,
+    dem: Vec<u8>,
+    su_kien: SuKien,
+    da_nhan: usize,
+    tran: usize,
+}
+
+impl DocSse {
+    pub(crate) fn moi(resp: reqwest::Response, tran: usize) -> Self {
+        Self { resp, dem: Vec::new(), su_kien: SuKien::default(), da_nhan: 0, tran }
+    }
+
+    /// Các sự kiện trọn vẹn kế tiếp; `None` khi nguồn đóng.
+    pub(crate) async fn ke(&mut self) -> Result<Option<Vec<Value>>, &'static str> {
+        loop {
+            let khuc = self.resp.chunk().await.map_err(|e| {
+                if e.is_timeout() { "im lặng quá lâu giữa chừng" } else { "luồng đứt giữa chừng" }
+            })?;
+            let het = khuc.is_none();
+            match khuc {
+                Some(k) => {
+                    self.da_nhan = self.da_nhan.saturating_add(k.len());
+                    if self.da_nhan > self.tran {
+                        return Err("phản hồi vượt trần dung lượng");
+                    }
+                    self.dem.extend_from_slice(&k);
+                }
+                None => self.dem.push(b'\n'),
+            }
+            let mut ds = Vec::new();
+            while let Some(i) = self.dem.iter().position(|b| *b == b'\n') {
+                let du = self.dem.split_off(i + 1);
+                let dong = std::mem::replace(&mut self.dem, du);
+                self.su_kien.nhan(dong.trim_ascii(), &mut ds);
+            }
+            if het {
+                self.su_kien.nhan(b"", &mut ds);
+            }
+            if !ds.is_empty() {
+                return Ok(Some(ds));
+            }
+            if het {
+                return Ok(None);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn mot_su_kien_trai_nhieu_dong_khong_mat_noi_dung() {
+        let doc = |s: &str| {
+            let (mut sk, mut ra) = (SuKien::default(), Vec::new());
+            s.lines().for_each(|d| sk.nhan(d.trim().as_bytes(), &mut ra));
+            ra
+        };
+        assert_eq!(doc("event: x\ndata: {\"a\":\ndata: 1}\n\ndata: {\"b\":2}\n\n"), [json!({"a": 1}), json!({"b": 2})]);
+        assert_eq!(doc("data: {\"a\":1}\ndata: {\"b\":2}"), [json!({"a": 1}), json!({"b": 2})], "không có dòng trống vẫn nhận ngay");
+        assert_eq!(doc("data: [DONE]\n\ndata: {\"b\":2}\n\n"), [json!({"b": 2})], "dòng không phải JSON không dính sang sự kiện sau");
+        assert_eq!(doc(": giữ kết nối\ndata: {\"a\":\n\ndata: {\"b\":2}"), [json!({"b": 2})]);
+    }
+}

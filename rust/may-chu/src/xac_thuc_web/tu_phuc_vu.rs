@@ -25,7 +25,7 @@ fn doi_mat_khau_dong_thoi() -> LoiApi {
         "password_changed_concurrently")
 }
 
-fn chuan_hoa_pham_vi(
+pub(crate) fn chuan_hoa_pham_vi(
     state: &AppState, v: &Value, ten: &str, cho_phep_rong: bool,
 ) -> Result<Vec<String>, LoiApi> {
     let arr = v.as_array().filter(|arr| arr.len() <= 64).ok_or_else(|| {
@@ -73,7 +73,7 @@ pub(super) fn thong_tin(state: &AppState, req: &Request) -> Result<Response, Loi
     })))
 }
 
-async fn kiem_mat_khau(
+pub(crate) async fn kiem_mat_khau(
     state: &AppState, nd: &NguoiDung, mk: &str, ip: DiaChiKhach, loi_sai: impl Fn() -> LoiApi,
 ) -> Result<(), LoiApi> {
     if giu(&state.xac_thuc_web.gioi_han).ten_khoa(ip, &nd.ten_dang_nhap) {
@@ -123,6 +123,7 @@ pub(super) async fn doi_mat_khau(state: &AppState, req: Request) -> Result<Respo
     }
     state.kho_web.dat_bam_mat_khau(&nd.id, bam, Some(&nd.bam_mat_khau))?;
     state.kho_web.thu_hoi_phien_nguoi_dung(&nd.id, Some(&phien.bam))?;
+    state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(&nd.id);
     giu(&state.xac_thuc_web.ve_2fa).thu_hoi(&nd.id);
     if !bat_2fa {
         let _ = giu(&state.xac_thuc_web.gioi_han).ten_dung(&state.cau_hinh.xac_thuc_web, ip, &nd.ten_dang_nhap);
@@ -130,7 +131,7 @@ pub(super) async fn doi_mat_khau(state: &AppState, req: Request) -> Result<Respo
     Ok(json_tra(json!({"ok": true})))
 }
 
-fn van_tay(state: &AppState, bam: &str) -> String {
+pub(crate) fn van_tay(state: &AppState, bam: &str) -> String {
     let kq = (|| {
         let key = state.kho_web.lay_hoac_tao_khoa_van_tay()?;
         let mut hmac = Hmac::<Sha256>::new_from_slice(&*key).ok()?;
@@ -169,7 +170,7 @@ pub(super) fn danh_sach_khoa(state: &AppState, req: &Request) -> Result<Response
 
 const TOI_DA_NHAN_KHOA: usize = 200;
 
-fn kiem_nhan_khoa(v: Option<&Value>) -> Result<String, LoiApi> {
+pub(crate) fn kiem_nhan_khoa(v: Option<&Value>) -> Result<String, LoiApi> {
     let s = match v {
         None | Some(Value::Null) => "",
         Some(Value::String(s)) => s.as_str(),
@@ -477,6 +478,7 @@ pub(super) fn quan_tri_tat_2fa(state: &AppState, req: &Request) -> Result<Respon
     let da_tat = state.kho_web.trang_thai_2fa(&nd.id).map_or(true, |(bat, _)| bat);
     state.kho_web.tat_2fa(&nd.id)?;
     state.kho_web.thu_hoi_phien_nguoi_dung(&nd.id, None)?;
+    state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(&nd.id);
     giu(&state.xac_thuc_web.ve_2fa).thu_hoi(&nd.id);
     Ok(json_tra(json!({"ok": true, "da_tat": da_tat})))
 }
@@ -549,6 +551,7 @@ pub(super) async fn sua_nguoi_dung(state: &AppState, req: Request) -> Result<Res
     state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
     if !nd.bat || vai.is_some() {
         state.kho_web.thu_hoi_phien_nguoi_dung(id, None)?;
+        state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(id);
         giu(&state.xac_thuc_web.ve_2fa).thu_hoi(id);
     }
     Ok(json_tra(json!({"nguoi_dung": nd.sach()})))
@@ -564,6 +567,7 @@ pub(super) async fn dat_lai_mat_khau(state: &AppState, req: Request) -> Result<R
     kiem_step_up(state, &phien_quan_tri(state, &req)?)?;
     let nd = state.kho_web.dat_bam_mat_khau(&nd.id, bam, None)?;
     state.kho_web.thu_hoi_phien_nguoi_dung(&nd.id, None)?;
+    state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(&nd.id);
     giu(&state.xac_thuc_web.ve_2fa).thu_hoi(&nd.id);
     Ok(json_tra(json!({"nguoi_dung": nd.sach(), "mat_khau_moi": mat_khau})))
 }
@@ -578,6 +582,7 @@ pub(super) fn xoa_nguoi_dung(state: &AppState, req: &Request) -> Result<Response
     xoa_khoa_trong_tep(p, k, id, None)?;
     state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
     state.kho_web.thu_hoi_phien_nguoi_dung(id, None)?;
+    state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(id);
     giu(&state.xac_thuc_web.ve_2fa).thu_hoi(id);
     Ok(json_tra(json!({"ok": true})))
 }

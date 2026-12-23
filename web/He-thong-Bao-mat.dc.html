@@ -13,7 +13,6 @@
 <helmet>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
 <style>
-main.pg{padding:20px 40px 24px 32px;gap:12px}
 .khoa-khach-hang,.nguoi-dung-hang{display:flex;align-items:center;flex-wrap:nowrap;gap:10px;padding:6px 16px;min-height:40px;border-top:1px solid var(--line);min-width:0;box-sizing:border-box}
 .khoa-khach-hang:first-child,.nguoi-dung-hang:first-child{border-top:0}
 .khoa-thong-tin,.nguoi-dung-thong-tin{flex:1 1 0;min-width:0;display:flex;flex-direction:row;align-items:center;gap:10px;overflow:hidden}
@@ -29,32 +28,14 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 .tab-con-nut:hover{background:#FBFAF8}
 .tab-con-nut[aria-selected="true"]{background:#181816;border-color:#181816;color:#fff}
 #vung-tab-con{display:flex;flex-direction:column;gap:12px;min-width:0}
-.muc-gap{padding:0 !important;gap:0 !important;border-radius:14px !important;overflow:hidden}
-.muc-gap-tieu{margin:0;font-size:inherit;font-weight:inherit;text-transform:none;letter-spacing:0}
-.muc-gap-nut{width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:8px 16px;min-height:44px;background:#FBFAF8;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;color:var(--ink);text-align:left;text-transform:none;letter-spacing:0}
-.muc-gap-nut:hover{background:#F6F4EF}
-.muc-gap-nut .dem-phai{margin-left:auto;font-size:12px;font-weight:400;color:var(--mute);letter-spacing:0;text-transform:none}
-.muc-gap-nut .mui{flex:0 0 auto;width:7px;height:7px;margin-left:2px;border-right:2px solid currentColor;border-top:2px solid currentColor;transform:rotate(45deg);opacity:.6;overflow:hidden;font-size:0;transition:transform .15s}
-.muc-gap-nut:not(:has(.dem-phai)) .mui{margin-left:auto}
-.muc-gap-nut[aria-expanded="true"] .mui{transform:rotate(135deg);margin-top:-3px}
-.bang-tb .muc-gap-nut.bang-tb-dau{background:#FBFAF8;text-transform:none;letter-spacing:0;font-size:13px;font-weight:600;border-bottom:0}
-.bang-tb .muc-gap-nut.bang-tb-dau[aria-expanded="true"]{border-bottom:1px solid var(--line)}
-.muc-gap-nd{display:flex;flex-direction:column;gap:14px;padding:4px 16px 16px;border-top:1px solid var(--line)}
 .pham-vi-chon{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .the-ket-noi-moi{background:#F1F7F5;border-color:#B7DDD5}
-.acc-hop{flex:0 1 auto;margin-left:auto;display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
-@media (max-width:480px){
-.acc-hop{gap:4px 6px;flex-wrap:wrap}
-.acc-hop #nhan-vai-nguoi-dung{display:none}
-.acc-hop .ten-nd{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-}
 @media (max-width:1023px){
-main.pg{padding:12px 24px 24px 16px}
 .nguoi-dung-thong-tin[role="button"],.khoa-thong-tin[role="button"]{cursor:pointer}
 .khoa-khach-hang,.nguoi-dung-hang{flex-wrap:wrap;row-gap:6px;min-height:44px}
 .khoa-thong-tin,.nguoi-dung-thong-tin{flex:1 1 100%;flex-wrap:nowrap;overflow:hidden}
-.khoa-phu,.nguoi-dung-phu,.khoa-tac-vu,.nguoi-dung-tac-vu{display:none}
-.hang-mo .khoa-phu,.hang-mo .nguoi-dung-phu{display:flex;flex-wrap:wrap;white-space:normal}
+.khoa-phu,.nguoi-dung-phu,.khoa-tac-vu,.nguoi-dung-tac-vu,.khoa-khach-hang > .hang-chip{display:none}
+.hang-mo .khoa-phu,.hang-mo .nguoi-dung-phu,.hang-mo.khoa-khach-hang > .hang-chip{display:flex;flex-wrap:wrap;white-space:normal}
 .hang-mo .khoa-thong-tin,.hang-mo .nguoi-dung-thong-tin{flex-wrap:wrap;overflow:visible}
 .hang-mo .khoa-tac-vu,.hang-mo .nguoi-dung-tac-vu{display:flex;flex-wrap:wrap}
 }
@@ -100,7 +81,7 @@ main.pg{padding:12px 24px 24px 16px}
 <h2 id="h-nd-moi" class="nhan-muc" style="color:#0B5A53">Thông tin tài khoản vừa tạo</h2>
 <button type="button" class="nut nut-nho" id="nut-dong-nd-moi" onClick="{{dongNguoiDungMoi}}">Đóng</button>
 </div>
-<p class="phu" style="color:#0B5A53">Mật khẩu chỉ hiển thị <strong>MỘT LẦN DUY NHẤT</strong>. Hãy sao chép và gửi cho người dùng ngay.</p>
+<p class="phu" style="color:#0B5A53">Mật khẩu chỉ hiện <strong>một lần</strong>. Hãy sao chép và gửi ngay.</p>
 <dl class="bang">
 <div class="bang-dong"><dt>Tên đăng nhập</dt><dd><span class="ma" id="nd-moi-ten">{{nguoiDungMoi.ten}}</span></dd></div>
 <div class="bang-dong"><dt>Mật khẩu</dt><dd><span class="ma" id="nd-moi-mk">{{nguoiDungMoi.matKhau}}</span></dd></div>
@@ -118,7 +99,7 @@ main.pg{padding:12px 24px 24px 16px}
 <h2 id="h-mk-dat-lai" class="nhan-muc" style="color:#0B5A53">Mật khẩu mới đã đặt lại</h2>
 <button type="button" class="nut nut-nho" onClick="{{dongMatKhauDatLai}}">Đóng</button>
 </div>
-<p class="phu" style="color:#0B5A53">Mật khẩu mới chỉ hiển thị <strong>MỘT LẦN DUY NHẤT</strong>. Mọi phiên trước đó của tài khoản đã bị thu hồi.</p>
+<p class="phu" style="color:#0B5A53">Chỉ hiện <strong>một lần</strong>. Mọi phiên cũ của tài khoản đã bị thu hồi.</p>
 <dl class="bang">
 <div class="bang-dong"><dt>Tài khoản</dt><dd><span class="ma">{{matKhauDatLai.ten}}</span></dd></div>
 <div class="bang-dong"><dt>Mật khẩu mới</dt><dd><span class="ma" id="mk-dat-lai-moi">{{matKhauDatLai.matKhau}}</span></dd></div>
@@ -170,8 +151,15 @@ main.pg{padding:12px 24px 24px 16px}
 </section>
 
 <section class="bang-tb muc-gap" aria-labelledby="h-ds-nd" id="danh-sach-nguoi-dung">
-<h2 id="h-ds-nd" class="muc-gap-tieu"><button type="button" class="muc-gap-nut bang-tb-dau" data-mo-muc="danh-sach-nguoi-dung" aria-expanded="{{m.dsNd.moChu}}" aria-controls="nd-danh-sach-nguoi-dung" onClick="{{m.dsNd.bat}}" onKeyDown="{{m.dsNd.phim}}"><span>Danh sách tài khoản người dùng</span><span class="dem-phai">{{tongSoNd}} người dùng</span><span class="mui" aria-hidden="true">▾</span></button></h2>
+<h2 id="h-ds-nd" class="muc-gap-tieu"><button type="button" class="muc-gap-nut bang-tb-dau" data-mo-muc="danh-sach-nguoi-dung" aria-expanded="{{m.dsNd.moChu}}" aria-controls="nd-danh-sach-nguoi-dung" onClick="{{m.dsNd.bat}}" onKeyDown="{{m.dsNd.phim}}"><span>Danh sách tài khoản người dùng</span><span class="dem-phai"><sc-if value="{{ndChuaCo}}"><span class="nhan-chua-co">Chưa có trên bản này</span></sc-if><sc-if value="{{ndCoDem}}">{{tongSoNd}} người dùng</sc-if></span><span class="mui" aria-hidden="true">▾</span></button></h2>
 <sc-if value="{{m.dsNd.mo}}"><div id="nd-danh-sach-nguoi-dung">
+<sc-if value="{{ndChuaCo}}"><div class="bang-tb-rong"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
+<sc-if value="{{coLoiTaiNd}}">
+<div role="alert" class="loi-tai" id="loi-tai-nd" style="margin:8px 16px">
+  <span>{{ndLoiTai}}</span>
+  <button type="button" class="nut nut-nho" onClick="{{taiLaiDsNd}}">Thử lại</button>
+</div>
+</sc-if>
 <sc-if value="{{ndThaoTacLoi}}"><p role="alert" class="bao bao-loi" id="loi-thao-tac-nd" style="margin:8px 16px">{{ndThaoTacLoi}}</p></sc-if>
 <ul class="bang-tb-ds">
 <sc-for list="{{dsNdHienThi}}" as="u">
@@ -218,7 +206,8 @@ main.pg{padding:12px 24px 24px 16px}
      KHỐI QUẢN TRỊ VIÊN: TOÀN BỘ KHOÁ KHÁCH HỆ THỐNG
      ═══════════════════════════════════════════════════════════════ -->
 
-<p class="mo-ta-trang" style="margin-top:12px">Quản lý khoá khách (chuẩn OpenAI) cho từng người dùng hoặc ứng dụng trong mạng nhà. Mỗi khoá chỉ có quyền trong phạm vi được cấp và bị giới hạn trần đồng thời.</p>
+<p class="mo-ta-trang" style="margin-top:12px">Quản lý khoá khách cho từng người dùng hoặc ứng dụng trong mạng nhà.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><p>Mỗi khoá chuẩn OpenAI chỉ có quyền trong phạm vi được cấp và bị giới hạn trần đồng thời.</p></div></details>
 
 <sc-if value="{{coKhoaMoi}}">
 <section class="the the-ket-noi-moi" aria-labelledby="h-khoa-moi" id="the-thong-tin-khach">
@@ -226,7 +215,7 @@ main.pg{padding:12px 24px 24px 16px}
 <h2 id="h-khoa-moi" class="nhan-muc" style="color:#0B5A53">Thông tin gửi cho khách</h2>
 <button type="button" class="nut nut-nho" onClick="{{dongKhoaMoi}}">Đóng</button>
 </div>
-<p class="phu" style="color:var(--ink)">Khoá chỉ hiển thị <strong>MỘT LẦN DUY NHẤT</strong>. Hãy sao chép ngay và gửi cho khách cùng địa chỉ gốc bên dưới.</p>
+<p class="phu" style="color:var(--ink)">Khoá chỉ hiện <strong>một lần</strong>. Sao chép ngay cùng địa chỉ gốc bên dưới.</p>
 <dl class="bang">
 <div class="bang-dong"><dt>Địa chỉ gốc (base_url)</dt><dd><span class="ma" id="dia-chi-v1-khach">{{diaChiV1}}</span></dd></div>
 <div class="bang-dong"><dt>Khoá API (API key)</dt><dd><span class="ma" id="khoa-moi-gia-tri">{{khoaMoi.khoa}}</span></dd></div>
@@ -266,10 +255,11 @@ main.pg{padding:12px 24px 24px 16px}
 </section>
 
 <section class="bang-tb muc-gap" aria-labelledby="h-ds-khoa" id="danh-sach-khoa">
-<h2 id="h-ds-khoa" class="muc-gap-tieu"><button type="button" class="muc-gap-nut bang-tb-dau" data-mo-muc="danh-sach-khoa" aria-expanded="{{m.dsKhoa.moChu}}" aria-controls="nd-danh-sach-khoa" onClick="{{m.dsKhoa.bat}}" onKeyDown="{{m.dsKhoa.phim}}"><span>Danh sách khoá khách</span><span class="dem-phai">{{tongSoKhoa}} khoá</span><span class="mui" aria-hidden="true">▾</span></button></h2>
+<h2 id="h-ds-khoa" class="muc-gap-tieu"><button type="button" class="muc-gap-nut bang-tb-dau" data-mo-muc="danh-sach-khoa" aria-expanded="{{m.dsKhoa.moChu}}" aria-controls="nd-danh-sach-khoa" onClick="{{m.dsKhoa.bat}}" onKeyDown="{{m.dsKhoa.phim}}"><span>Danh sách khoá khách</span><span class="dem-phai"><sc-if value="{{dsKhoaChuaCo}}"><span class="nhan-chua-co">Chưa có trên bản này</span></sc-if><sc-if value="{{dsKhoaCoDem}}">{{tongSoKhoa}} khoá</sc-if></span><span class="mui" aria-hidden="true">▾</span></button></h2>
 <sc-if value="{{m.dsKhoa.mo}}"><div id="nd-danh-sach-khoa">
+<sc-if value="{{dsKhoaChuaCo}}"><div class="bang-tb-rong"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
 <sc-if value="{{coLoiDsKhoa}}">
-<div role="alert" class="bao bao-loi" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 12px">
+<div role="alert" class="loi-tai" style="margin:8px 12px">
   <span>{{dsKhoaLoi}}</span>
   <button type="button" class="nut nut-nho" onClick="{{taiLaiDsKhoa}}">Thử lại</button>
 </div>
@@ -314,17 +304,24 @@ main.pg{padding:12px 24px 24px 16px}
 </section>
 </sc-if>
 </sc-if>
+<sc-if value="{{tabBaoMat}}">
 <sc-if value="{{laAdmin}}">
-<!-- ═══ NV289: KHOÁ CHO DỊCH VỤ NGOÀI GỌI VÀO — khoá do w2a tự sinh (hiện một lần, lưu băm), chọn module được phép (giống khoá MCP) ═══ -->
-<section class="the" aria-labelledby="h-khoa-dich-vu-ngoai" id="khoa-dich-vu-ngoai">
-<h2 id="h-khoa-dich-vu-ngoai" class="nhan-muc">Khoá cho dịch vụ ngoài gọi vào</h2>
-<p class="phu">Dành cho thứ bên ngoài gọi VÀO web2api (ví dụ hệ thống nhà gọi một module phát nhạc). web2api tự tạo khoá, bạn không phải nghĩ ra hay dán khoá nào. Khoá chỉ hiện MỘT LẦN lúc tạo — chép thẳng vào ô khoá của dịch vụ đó. Chọn module nào được dùng khoá; khoá không dùng được cho module khác, cho trò chuyện hay cho trang quản trị. Mất khoá thì thu hồi và tạo lại. Khoá, địa chỉ, tài khoản hay mật khẩu mà module cần để kết nối thiết bị hoặc dịch vụ thì đặt ở Hệ thống → Module → chọn module → tab «Kết nối», không đặt ở đây (neo cũ #khoa-module-… tự chuyển tới đó).</p>
-<sc-if value="{{dvn.khongCoModule}}"><p class="phu" id="dvn-khong-co-module">Chưa có module nào mở đường cho dịch vụ ngoài gọi vào. Cài module đó trước, rồi quay lại đây.</p></sc-if>
+<!-- ═══ NV289: Khoá cho dịch vụ ngoài gọi vào (chọn module được phép, hiện một lần, lưu băm) ═══ -->
+<section class="the muc-gap" aria-labelledby="h-khoa-dich-vu-ngoai" id="khoa-dich-vu-ngoai">
+<h2 id="h-khoa-dich-vu-ngoai" class="nhan-muc muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="khoa-dich-vu-ngoai" aria-expanded="{{m.dvn.moChu}}" aria-controls="nd-khoa-dich-vu-ngoai" onClick="{{m.dvn.bat}}" onKeyDown="{{m.dvn.phim}}"><span>Khoá cho dịch vụ ngoài gọi vào</span><span class="dem-phai"><sc-if value="{{dvn.chuaCo}}"><span class="nhan-chua-co">Chưa có trên bản này</span></sc-if><sc-if value="{{dvn.coTomTat}}">{{dvn.tomTat}}</sc-if></span><span class="mui" aria-hidden="true">▾</span></button></h2>
+<sc-if value="{{m.dvn.mo}}"><div class="muc-gap-nd" id="nd-khoa-dich-vu-ngoai">
+<p class="phu">Tạo khoá cho dịch vụ bên ngoài gọi vào module đã chọn.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd">
+<p>Hệ thống tự tạo khoá, chỉ hiện một lần lúc tạo. Chọn đúng module được phép dùng khoá; khoá không dùng được cho module khác, trò chuyện hay trang quản trị. Mất khoá thì thu hồi và tạo lại.</p>
+<p>Khoá, địa chỉ hay tài khoản để module kết nối thiết bị hoặc dịch vụ đặt ở Hệ thống → Module → chọn module → tab «Kết nối».</p>
+</div></details>
+<sc-if value="{{dvn.chuaCo}}"><p class="phu"><span class="nhan-chua-co">Chưa có trên bản này</span></p></sc-if>
+<sc-if value="{{dvn.khongCoModule}}"><p class="phu" id="dvn-khong-co-module">Chưa có module nào hỗ trợ đường cho dịch vụ ngoài.</p></sc-if>
 <sc-if value="{{dvn.coModule}}">
 <sc-if value="{{dvn.coKhoaMoi}}">
 <div class="the the-ket-noi-moi" id="dvn-khoa-moi" style="margin:8px 0">
 <div class="dong-nut" style="justify-content:space-between"><strong>Khoá vừa tạo</strong><button type="button" class="nut nut-nho" onClick="{{dvn.dongKhoaMoi}}">Đóng</button></div>
-<p class="phu" style="color:var(--ink)">Chỉ hiện <strong>MỘT LẦN</strong>. Sao chép ngay và dán vào ô khoá của dịch vụ ngoài; đóng khung này là không xem lại được.</p>
+<p class="phu" style="color:var(--ink)">Chỉ hiện <strong>một lần</strong>. Sao chép ngay; đóng khung là không xem lại được.</p>
 <dl class="bang">
 <div class="bang-dong"><dt>Khoá</dt><dd><span class="ma" id="dvn-khoa-moi-gia-tri">{{dvn.khoaMoi.khoa}}</span></dd></div>
 <div class="bang-dong"><dt>Được dùng cho</dt><dd><sc-for list="{{dvn.khoaMoi.modules}}" as="mm"><span class="huy huy-lam" style="margin-right:4px">{{mm}}</span></sc-for></dd></div>
@@ -335,33 +332,38 @@ main.pg{padding:12px 24px 24px 16px}
 <form class="form-tao-khoa-dvn" novalidate onSubmit="{{dvn.taoSubmit}}" style="display:flex;flex-direction:column;gap:12px;margin:8px 0">
 <div class="truong">
 <label for="dvn-nhan">Tên gọi (tuỳ chọn)</label>
-<input id="dvn-nhan" class="o" type="text" autocomplete="off" spellcheck="false" placeholder="Ví dụ: Hệ thống nhà chính" value="{{dvn.nhan}}" onInput="{{dvn.goNhan}}">
+<input id="dvn-nhan" class="o" type="text" autocomplete="off" spellcheck="false" placeholder="Ví dụ: Hệ thống nhà chính" value="{{dvn.nhan}}" onInput="{{dvn.goNhan}}" disabled="{{dvn.chuaCo}}">
 </div>
 <div class="truong">
 <label>Module được phép dùng khoá này (chọn ít nhất 1)</label>
 <div class="pham-vi-chon">
 <sc-for list="{{dvn.dsModule}}" as="dm">
-<button type="button" class="chip" data-dvn-module="{{dm.id}}" aria-pressed="{{dm.chon}}" onClick="{{dm.toggle}}">{{dm.ten}}</button>
+<button type="button" class="chip" data-dvn-module="{{dm.id}}" aria-pressed="{{dm.chon}}" onClick="{{dm.toggle}}" disabled="{{dvn.chuaCo}}">{{dm.ten}}</button>
 </sc-for>
 </div>
 </div>
 <sc-if value="{{dvn.loiTao}}"><p role="alert" class="bao bao-loi" id="dvn-loi-tao">{{dvn.loiTao}}</p></sc-if>
-<div class="dong-nut"><button type="submit" class="nut nut-chinh" id="dvn-nut-tao" disabled="{{dvn.dangTao}}">Tạo khoá</button></div>
+<div class="dong-nut"><button type="submit" class="nut nut-chinh" id="dvn-nut-tao" disabled="{{dvn.khongTaoDuoc}}">Tạo khoá</button></div>
 </form>
 <h3 class="nhan-muc" style="font-size:13px">Khoá đã tạo ({{dvn.soKhoa}})</h3>
-<sc-if value="{{dvn.loiDs}}"><p role="alert" class="bao bao-loi" id="dvn-loi-ds">{{dvn.loiDs}}</p></sc-if>
+<sc-if value="{{dvn.loiDs}}">
+<div role="alert" class="loi-tai" id="dvn-loi-ds">
+  <span>{{dvn.loiDs}}</span>
+  <button type="button" class="nut nut-nho" onClick="{{taiLaiDsKhoa}}">Thử lại</button>
+</div>
+</sc-if>
 <sc-if value="{{dvn.khongCoKhoa}}"><p class="phu">Chưa có khoá nào.</p></sc-if>
 <ul class="bang-tb-ds" id="dvn-ds-khoa">
 <sc-for list="{{dvn.dsKhoa}}" as="dk">
-<li class="khoa-khach-hang" data-dvn-khoa-id="{{dk.id}}">
-<div class="khoa-thong-tin">
+<li class="khoa-khach-hang {{dk.lopHang}}" data-dvn-khoa-id="{{dk.id}}">
+<div class="khoa-thong-tin" role="button" tabindex="0" aria-expanded="{{dk.hangMoChu}}" onClick="{{dk.chuyenHang}}" onKeyDown="{{dk.phimHang}}">
 <div class="khoa-nhan"><span>{{dk.nhan}}</span>
 <sc-if value="{{dk.bat}}"><span class="huy huy-xanh">Đang bật</span></sc-if>
 <sc-if value="{{dk.tat}}"><span class="huy huy-xam">Đã tắt</span></sc-if></div>
 <div class="khoa-phu"><span class="ma">{{dk.id}}</span><span>{{dk.soLuot}}</span><span>{{dk.dungCuoi}}</span></div>
+</div>
 <div class="hang-chip" style="margin:2px 0 0" role="group" aria-label="Module được phép">
 <sc-for list="{{dk.modules}}" as="dkm"><button type="button" class="chip" data-dvn-khoa-module="{{dkm.id}}" aria-pressed="{{dkm.chon}}" onClick="{{dkm.toggle}}">{{dkm.ten}}</button></sc-for>
-</div>
 </div>
 <div class="khoa-tac-vu">
 <button type="button" class="nut nut-nho" data-hd="dvn-doi-trang-thai" onClick="{{dk.doiTrangThai}}" disabled="{{dk.dangDoi}}">{{dk.nhanDoi}}</button>
@@ -372,18 +374,53 @@ main.pg{padding:12px 24px 24px 16px}
 </sc-for>
 </ul>
 </sc-if>
+</div></sc-if>
 </section>
 </sc-if>
-<sc-if value="{{tabBaoMat}}">
+<sc-if value="{{rt.co}}">
+<!-- ═══ RIÊNG TƯ: cái gì được gửi cho AI ngoài nhà (chỉ quản trị; lõi chưa có đường này thì ẩn hẳn) ═══ -->
+<section class="the muc-gap" aria-labelledby="h-rieng-tu" id="rieng-tu">
+<h2 id="h-rieng-tu" class="nhan-muc muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="rieng-tu" aria-expanded="{{m.rt.moChu}}" aria-controls="nd-rieng-tu" onClick="{{m.rt.bat}}" onKeyDown="{{m.rt.phim}}"><span>Riêng tư khi hỏi AI ngoài nhà</span><span class="dem-phai">{{rt.tomTat}}</span><span class="mui" aria-hidden="true"></span></button></h2>
+<sc-if value="{{m.rt.mo}}"><div class="muc-gap-nd" id="nd-rieng-tu">
+<p class="phu">Nhà cung cấp AI đọc được mọi thứ gửi cho họ. Các mục dưới đây quyết định họ nhận được gì. AI chạy trong mạng nhà không bị giới hạn.</p>
+<p class="phu">Vị trí chụp, tên máy và giờ chụp luôn được xoá khỏi ảnh JPEG, PNG, WebP trước khi gửi.</p>
+<sc-if value="{{rt.loiTai}}"><div role="alert" class="loi-tai" id="rt-loi-tai"><span>{{rt.loiTai}}</span><button type="button" class="nut nut-nho" onClick="{{rt.taiLai}}">Thử lại</button></div></sc-if>
+<label class="chon" for="rt-che"><input type="checkbox" id="rt-che" checked="{{rt.che}}" onChange="{{rt.doiChe}}" disabled="{{rt.ban}}"><span>Che số điện thoại, email, số thẻ, căn cước, mật khẩu, khoá và địa chỉ mạng. Câu trả lời vẫn hiện đủ.</span></label>
+<label class="chon" for="rt-tep"><input type="checkbox" id="rt-tep" checked="{{rt.chanTep}}" onChange="{{rt.doiChanTep}}" disabled="{{rt.ban}}"><span>Không gửi ảnh, tệp và giọng nói ra ngoài nhà.</span></label>
+<div class="truong">
+<label for="rt-tu">Tên người, địa chỉ cần che (mỗi dòng một cụm)</label>
+<textarea id="rt-tu" class="o" rows="4" spellcheck="false" autocomplete="off" aria-describedby="rt-tu-gt" style="min-height:96px;resize:vertical" onInput="{{rt.goTu}}" disabled="{{rt.ban}}">{{rt.tu}}</textarea>
+<p class="phu" id="rt-tu-gt">Máy không tự nhận ra tên riêng và địa chỉ viết bằng lời, nên cần khai ở đây.</p>
+</div>
+<div class="dong-nut"><button type="button" class="nut nut-chinh" id="rt-luu" onClick="{{rt.luu}}" disabled="{{rt.ban}}">{{rt.nhanLuu}}</button></div>
+<sc-if value="{{rt.loi}}"><p role="alert" class="bao bao-loi" id="rt-loi">{{rt.loi}}</p></sc-if>
+<sc-if value="{{rt.tin}}"><p role="status" class="bao bao-tot" id="rt-tin">{{rt.tin}}</p></sc-if>
+<div class="truong">
+<label for="rt-thu">Thử xem AI nhận được gì</label>
+<textarea id="rt-thu" class="o" rows="2" spellcheck="false" autocomplete="off" placeholder="Gõ một câu có số điện thoại hoặc email" style="min-height:64px;resize:vertical" onInput="{{rt.goThu}}">{{rt.thu}}</textarea>
+<div class="dong-nut"><button type="button" class="nut" id="rt-nut-thu" onClick="{{rt.chayThu}}" disabled="{{rt.khongThu}}">Xem</button></div>
+<sc-if value="{{rt.coKq}}"><p class="ma" id="rt-kq" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0">{{rt.kq}}</p></sc-if>
+</div>
+</div></sc-if>
+</section>
+</sc-if>
 <!-- ═══ XÁC THỰC HAI BƯỚC (2FA) — tuỳ chọn, mặc định TẮT ═══ -->
 <section class="the muc-gap" aria-labelledby="h-hai-buoc" id="hai-buoc">
-<h2 id="h-hai-buoc" class="nhan-muc muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="hai-buoc" aria-expanded="{{m.hai.moChu}}" aria-controls="nd-hai-buoc" onClick="{{m.hai.bat}}" onKeyDown="{{m.hai.phim}}"><span>Xác thực hai bước (2FA)</span><span class="dem-phai">{{h2Nhan}}</span><span class="mui" aria-hidden="true"></span></button></h2>
+<h2 id="h-hai-buoc" class="nhan-muc muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="hai-buoc" aria-expanded="{{m.hai.moChu}}" aria-controls="nd-hai-buoc" onClick="{{m.hai.bat}}" onKeyDown="{{m.hai.phim}}"><span>Xác thực hai bước (2FA)</span><span class="dem-phai"><sc-if value="{{h2ChuaCo}}"><span class="nhan-chua-co">Chưa có trên bản này</span></sc-if><sc-if value="{{h2CoNhan}}">{{h2Nhan}}</sc-if></span><span class="mui" aria-hidden="true"></span></button></h2>
 <sc-if value="{{m.hai.mo}}"><div class="muc-gap-nd" id="nd-hai-buoc">
-<p class="phu">Tuỳ chọn, mặc định tắt. Khi bật, đăng nhập cần thêm mã 6 số từ ứng dụng xác thực trên điện thoại ngoài mật khẩu.</p>
+<p class="phu">Bật để yêu cầu thêm mã 6 số khi đăng nhập.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><p>Tuỳ chọn, mặc định tắt. Khi bật, ngoài mật khẩu bạn cần mã 6 số từ ứng dụng xác thực trên điện thoại. Lưu 10 mã khôi phục để dự phòng khi mất điện thoại.</p></div></details>
+<sc-if value="{{h2ChuaCo}}"><p class="phu"><span class="nhan-chua-co">Chưa có trên bản này</span></p></sc-if>
+<sc-if value="{{h2LoiTai}}">
+<div role="alert" class="loi-tai" id="loi-tai-2fa">
+  <span>{{h2LoiTai}}</span>
+  <button type="button" class="nut nut-nho" onClick="{{taiLai2fa}}">Thử lại</button>
+</div>
+</sc-if>
 
 <sc-if value="{{h2HienMa}}">
 <div class="the the-ket-noi-moi" id="the-ma-khoi-phuc" role="status">
-<p class="phu" style="color:#0B5A53"><strong>Lưu ngay 10 mã khôi phục này.</strong> Mỗi mã dùng một lần khi mất điện thoại; chỉ hiển thị MỘT LẦN DUY NHẤT, không xem lại được.</p>
+<p class="phu" style="color:#0B5A53"><strong>Lưu ngay 10 mã khôi phục này.</strong> Chỉ hiện <strong>một lần</strong>, mỗi mã dùng một lần.</p>
 <div class="hang-chip" id="ds-ma-khoi-phuc"><sc-for list="{{h2MaKP}}" as="mk"><span class="ma" style="padding:2px 8px;background:#fff;border-radius:6px">{{mk.ma}}</span></sc-for></div>
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="nut nut-nho" id="chep-ma-khoi-phuc" onClick="{{h2ChepMa}}">{{h2NhanChep}}</button><button type="button" class="nut nut-chinh nut-nho" id="da-luu-ma-khoi-phuc" onClick="{{h2DaLuu}}">Tôi đã lưu</button></div>
 </div>
@@ -396,7 +433,7 @@ main.pg{padding:12px 24px 24px 16px}
 </sc-if>
 
 <sc-if value="{{h2DangKy}}">
-<p class="phu"><strong>Bước 1.</strong> Thêm khoá này vào ứng dụng xác thực (chọn «nhập khoá thủ công», loại theo thời gian):</p>
+<p class="phu"><strong>Bước 1.</strong> Thêm khoá sau vào ứng dụng xác thực (nhập thủ công, theo thời gian):</p>
 <div class="ma" id="bi-mat-2fa" style="word-break:break-all;user-select:all;padding:8px 10px;background:var(--nen-nhat,#FBFAF8);border:1px solid var(--line);border-radius:8px">{{h2BiMat}}</div>
 <sc-if value="{{h2CoUri}}"><p class="phu"><a id="mo-ung-dung-2fa" href="{{h2Uri}}">Mở trong ứng dụng xác thực trên điện thoại này</a></p></sc-if>
 <p class="phu"><strong>Bước 2.</strong> Nhập mã 6 số ứng dụng đang hiện để xác nhận:</p>
@@ -419,16 +456,25 @@ main.pg{padding:12px 24px 24px 16px}
 </section>
 
 <sc-if value="{{laAdmin}}">
-<!-- ═══ NV305: MẬT KHẨU XEM TRÌNH DUYỆT (VNC) DO CHỦ MÁY TỰ ĐẶT — vị trí theo đặc tả NV305 + quy tắc 2
-     (bí mật do web2api quản để mở màn hình xem của chính nó, không phải kết nối ra ngoài nên không nằm
-     trong chip «Cài đặt» của module) ═══ -->
-<section class="the" aria-labelledby="h-mat-khau-xem" id="mat-khau-xem-trinh-duyet">
-<h2 id="h-mat-khau-xem" class="nhan-muc">Mật khẩu xem trình duyệt đăng nhập</h2>
-<p class="phu" id="huong-dan-vnc">Đặt mật khẩu để mở màn hình xem trình duyệt đang đăng nhập tự động. Khi mở màn hình xem, nhập mật khẩu này vào hộp nhập mật khẩu của màn hình xem. Dùng 1–8 ký tự ASCII in được (chữ, số hoặc dấu câu), không khoảng trắng, không dấu tiếng Việt. Giới hạn 8 ký tự là của giao thức VNC. Khi bấm «Đặt» hoặc «Đổi», bạn có thể được yêu cầu xác thực lại tài khoản web2api.</p>
-<p class="phu" id="huong-dan-hien-vnc">Để xem lại mật khẩu đã đặt, bấm «Hiện» rồi xác thực lại bằng mật khẩu admin (quản trị viên). Nếu đã bật xác thực hai bước, dùng mã 2FA hoặc một mã khôi phục. Bấm «Ẩn» khi xem xong.</p>
-<sc-if value="{{vncDaDat}}"><p class="phu" id="vnc-da-dat">••••• đã đặt — người đang xem phải nhập mật khẩu này ở hộp nhập của màn hình xem. Muốn đổi thì gõ mật khẩu mới rồi bấm «Đổi».</p></sc-if>
+<!-- ═══ NV305: MẬT KHẨU XEM TRÌNH DUYỆT DO CHỦ MÁY TỰ ĐẶT (chỉ quản trị) ═══ -->
+<section class="the muc-gap" aria-labelledby="h-mat-khau-xem" id="mat-khau-xem-trinh-duyet">
+<h2 id="h-mat-khau-xem" class="nhan-muc muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="mat-khau-xem-trinh-duyet" aria-expanded="{{m.vnc.moChu}}" aria-controls="nd-mat-khau-xem-trinh-duyet" onClick="{{m.vnc.bat}}" onKeyDown="{{m.vnc.phim}}"><span>Mật khẩu xem trình duyệt đăng nhập</span><span class="dem-phai"><sc-if value="{{vncCaHaiChuaCo}}"><span class="nhan-chua-co">Chưa có trên bản này</span></sc-if><sc-if value="{{vncCoTomTat}}">{{vncTomTat}}</sc-if></span><span class="mui" aria-hidden="true">▾</span></button></h2>
+<sc-if value="{{m.vnc.mo}}"><div class="muc-gap-nd" id="nd-mat-khau-xem-trinh-duyet">
+<p class="phu">Đặt mật khẩu (1–8 ký tự) và bật/tắt màn hình xem trình duyệt.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd">
+<p id="huong-dan-vnc">Dùng 1–8 ký tự không dấu, không khoảng trắng. Khi đặt hoặc đổi, hệ thống có thể yêu cầu xác nhận lại tài khoản.</p>
+<p id="huong-dan-hien-vnc">Để xem lại mật khẩu đã đặt, bấm «Hiện» rồi xác thực lại bằng mật khẩu admin (hoặc mã 2FA nếu đã bật).</p>
+<p id="huong-dan-man-hinh">Đặt mật khẩu trước khi bật màn hình xem. Tắt màn hình vẫn giữ mật khẩu đã đặt.</p>
+</div></details>
+<sc-if value="{{vncCaHaiChuaCo}}"><p class="phu"><span class="nhan-chua-co">Chưa có trên bản này</span></p></sc-if>
+<sc-if value="{{vncDaDat}}"><p class="phu" id="vnc-da-dat">••••• đã đặt — gõ mật khẩu mới và bấm «Đổi» nếu muốn thay.</p></sc-if>
 <sc-if value="{{vncChuaDat}}"><p class="phu" id="vnc-chua-dat">Chưa đặt qua giao diện này. Đặt mật khẩu mới ở dưới để dùng khi mở màn hình xem.</p></sc-if>
-<sc-if value="{{vncTrangThaiLoi}}"><p role="alert" class="bao bao-loi" id="loi-trang-thai-vnc">{{vncTrangThaiLoi}}</p></sc-if>
+<sc-if value="{{vncGopLoi}}">
+<div role="alert" class="loi-tai" id="loi-trang-thai-vnc">
+  <span>{{vncGopLoi}}</span>
+  <button type="button" class="nut nut-nho" onClick="{{taiLaiVnc}}">Thử lại</button>
+</div>
+</sc-if>
 <form class="form-mat-khau-vnc" novalidate onSubmit="{{vncDatSubmit}}" style="display:flex;flex-direction:column;gap:12px">
 <div class="truong">
 <label for="o-mat-khau-vnc">Mật khẩu xem trình duyệt (1–8 ký tự)</label>
@@ -450,24 +496,34 @@ main.pg{padding:12px 24px 24px 16px}
 </sc-if>
 <sc-if value="{{vncHienLoi}}"><p role="alert" class="bao bao-loi" id="loi-hien-mat-khau-vnc">{{vncHienLoi}}</p></sc-if>
 <div class="truong">
-<label for="o-bat-tat-man-hinh">Màn hình xem</label>
-<p class="phu" id="huong-dan-man-hinh">Đặt mật khẩu ở trên trước khi bật màn hình xem. Tắt màn hình vẫn giữ mật khẩu đã đặt. Khi trạng thái báo đang chạy, mở màn hình xem từ trang của module trình duyệt đăng nhập.</p>
-<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-<input type="checkbox" id="o-bat-tat-man-hinh" aria-describedby="huong-dan-man-hinh trang-thai-man-hinh" style="min-width:44px;min-height:44px;flex-shrink:0" checked="{{manXemBat}}" onChange="{{manXemDoiBam}}" disabled="{{manXemKhongTheDoi}}">
+<label>Màn hình xem</label>
+<label class="chon" for="o-bat-tat-man-hinh">
+<input type="checkbox" id="o-bat-tat-man-hinh" aria-describedby="huong-dan-man-hinh trang-thai-man-hinh" checked="{{manXemBat}}" onChange="{{manXemDoiBam}}" disabled="{{manXemKhongTheDoi}}">
 <span id="trang-thai-man-hinh" role="status">{{manXemTrangThai}}</span>
-</div>
-<sc-if value="{{manXemLoi}}"><p role="alert" class="bao bao-loi" id="loi-bat-tat-man-hinh">{{manXemLoi}}</p></sc-if>
+</label>
+<sc-if value="{{manXemLoiKhac}}"><p role="alert" class="bao bao-loi" id="loi-bat-tat-man-hinh">{{manXemLoi}}</p></sc-if>
 <sc-if value="{{manXemTin}}"><p role="status" class="bao bao-tot" id="tin-bat-tat-man-hinh">{{manXemTin}}</p></sc-if>
 </div>
+</div></sc-if>
 </section>
 </sc-if>
 
 <sc-if value="{{laAdmin}}">
 <!-- ═══ KHOÁ ĐĂNG NHẬP (ADMIN): bỏ chặn khi người dùng quên mật khẩu ═══ -->
 <section class="bang-tb muc-gap" aria-labelledby="h-khoa-dn" id="khoa-dang-nhap">
-<h2 id="h-khoa-dn" class="muc-gap-tieu"><button type="button" class="muc-gap-nut bang-tb-dau" data-mo-muc="khoa-dang-nhap" aria-expanded="{{m.khoaDn.moChu}}" aria-controls="nd-khoa-dang-nhap" onClick="{{m.khoaDn.bat}}" onKeyDown="{{m.khoaDn.phim}}"><span>Khoá đăng nhập</span><span class="dem-phai" id="dem-khoa-dn">{{kdSo}} đang chặn</span><span class="mui" aria-hidden="true"></span></button></h2>
+<h2 id="h-khoa-dn" class="muc-gap-tieu"><button type="button" class="muc-gap-nut bang-tb-dau" data-mo-muc="khoa-dang-nhap" aria-expanded="{{m.khoaDn.moChu}}" aria-controls="nd-khoa-dang-nhap" onClick="{{m.khoaDn.bat}}" onKeyDown="{{m.khoaDn.phim}}"><span>Khoá đăng nhập</span><span class="dem-phai" id="dem-khoa-dn"><sc-if value="{{kdChuaCo}}"><span class="nhan-chua-co">Chưa có trên bản này</span></sc-if><sc-if value="{{kdCoDem}}">{{kdSo}} đang chặn</sc-if></span><span class="mui" aria-hidden="true"></span></button></h2>
 <sc-if value="{{m.khoaDn.mo}}"><div id="nd-khoa-dang-nhap">
-<p class="phu" style="margin:8px 16px">Đăng nhập sai nhiều lần thì tài khoản (hoặc địa chỉ IP) bị chặn tạm thời. Màn hình đăng nhập cố ý không báo «đang bị chặn», nên người quên mật khẩu không tự biết — bỏ chặn ở đây rồi đặt lại mật khẩu cho họ ở tab Người dùng.</p>
+<div style="padding:10px 16px 0;display:flex;flex-direction:column;gap:8px">
+<p class="phu">Bỏ chặn tài khoản hoặc IP tạm khoá do đăng nhập sai nhiều lần.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><p>Màn hình đăng nhập cố ý không báo «đang bị chặn», nên người quên mật khẩu không tự biết — bỏ chặn ở đây rồi đặt lại mật khẩu cho họ ở tab Người dùng.</p></div></details>
+</div>
+<sc-if value="{{kdChuaCo}}"><div class="bang-tb-rong"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
+<sc-if value="{{kdLoiTai}}">
+<div role="alert" class="loi-tai" id="loi-tai-khoa-dn" style="margin:8px 16px">
+  <span>{{kdLoiTai}}</span>
+  <button type="button" class="nut nut-nho" onClick="{{kdLamMoi}}">Thử lại</button>
+</div>
+</sc-if>
 <sc-if value="{{kdLoi}}"><p role="alert" class="bao bao-loi" id="loi-khoa-dn" style="margin:8px 16px">{{kdLoi}}</p></sc-if>
 <sc-if value="{{kdTin}}"><p class="bao bao-tot" id="tin-khoa-dn" style="margin:8px 16px">{{kdTin}}</p></sc-if>
 <sc-if value="{{kdCoDs}}">
@@ -492,14 +548,17 @@ main.pg{padding:12px 24px 24px 16px}
      ═══════════════════════════════════════════════════════════════ -->
 
 <section class="the muc-gap" aria-labelledby="h-sao-luu" id="sao-luu-khoi-phuc">
-<h2 id="h-sao-luu" class="nhan-muc muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="sao-luu-khoi-phuc" aria-expanded="{{m.saoLuu.moChu}}" aria-controls="nd-sao-luu-khoi-phuc" onClick="{{m.saoLuu.bat}}" onKeyDown="{{m.saoLuu.phim}}"><span>Sao lưu &amp; Khôi phục cấu hình</span><span class="mui" aria-hidden="true">▾</span></button></h2>
+<h2 id="h-sao-luu" class="nhan-muc muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="sao-luu-khoi-phuc" aria-expanded="{{m.saoLuu.moChu}}" aria-controls="nd-sao-luu-khoi-phuc" onClick="{{m.saoLuu.bat}}" onKeyDown="{{m.saoLuu.phim}}"><span>Sao lưu &amp; Khôi phục cấu hình</span><sc-if value="{{saoLuuChuaCo}}"><span class="dem-phai"><span class="nhan-chua-co">Chưa có trên bản này</span></span></sc-if><span class="mui" aria-hidden="true">▾</span></button></h2>
 <sc-if value="{{m.saoLuu.mo}}"><div class="muc-gap-nd" id="nd-sao-luu-khoi-phuc">
-<p class="phu">Xuất hoặc nhập toàn bộ cấu hình hệ thống và khoá khách trong một tệp duy nhất (.w2a). Khi khôi phục, khoá khách cũ được giữ nguyên bản ghi băm để không làm gián đoạn ứng dụng đang kết nối.</p>
+<p class="phu">Xuất hoặc nhập toàn bộ cấu hình và khoá khách trong một tệp.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><p>Tệp sao lưu có định dạng <code class="ma">.w2a</code>. Khi khôi phục, khoá khách cũ được giữ nguyên bản ghi băm để không làm gián đoạn ứng dụng đang kết nối.</p></div></details>
+<sc-if value="{{saoLuuChuaCo}}"><p class="phu"><span class="nhan-chua-co">Chưa có trên bản này</span></p></sc-if>
 
-<div style="display:flex;flex-direction:column;gap:16px;margin-top:12px">
+<div style="display:flex;flex-direction:column;gap:16px;margin-top:4px">
 <div style="padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--card)">
 <h3 style="font-size:14px;font-weight:600;margin:0 0 8px">Xuất bản sao lưu</h3>
-<p class="phu" style="margin:0 0 12px">Đặt mật khẩu (≥ 12 ký tự) để mã hoá AES-256-GCM toàn bộ cấu hình kèm bí mật API. Nếu không đặt mật khẩu, bản sao lưu sẽ bỏ qua khoá API bí mật.</p>
+<p class="phu" style="margin:0 0 6px">Đặt mật khẩu (≥ 12 ký tự) nếu muốn kèm bí mật API.</p>
+<details class="giup" style="margin-bottom:10px"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><p>Có mật khẩu, toàn bộ cấu hình và bí mật API được mã hoá AES-256-GCM. Không đặt mật khẩu thì bản sao lưu sẽ bỏ qua khoá API bí mật.</p></div></details>
 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
 <div class="truong" style="flex:1 1 220px">
 <label for="o-mat-khau-sao-luu" class="an-chu">Mật khẩu sao lưu</label>
@@ -515,7 +574,8 @@ main.pg{padding:12px 24px 24px 16px}
 
 <div style="padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--card)">
 <h3 style="font-size:14px;font-weight:600;margin:0 0 8px">Khôi phục cấu hình</h3>
-<p class="phu" style="margin:0 0 12px">Chọn tệp sao lưu (.w2a) và nhập mật khẩu giải mã nếu có. Bấm «Kiểm tra» để xem những gì sẽ thay đổi; «Áp dụng» chỉ bật sau khi kiểm tra đạt với CHÍNH tệp đó, và luôn hỏi xác nhận trước khi ghi đè.</p>
+<p class="phu" style="margin:0 0 6px">Chọn tệp, bấm «Kiểm tra» rồi xác nhận trước khi «Áp dụng».</p>
+<details class="giup" style="margin-bottom:10px"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><p>Chọn tệp <code class="ma">.w2a</code> và nhập mật khẩu giải mã nếu có. «Áp dụng» chỉ bật sau khi kiểm tra đạt với chính tệp đó, và luôn hỏi xác nhận trước khi ghi đè.</p><p>Hệ thống đối chiếu sha256 của tệp trước khi cho phép áp dụng.</p></div></details>
 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
 <input type="file" id="o-tep-khoi-phuc" accept=".w2a" style="font-size:13px;max-width:100%" onChange="{{doiTepKhoiPhuc}}">
 <div class="truong" style="flex:1 1 200px">
@@ -527,7 +587,7 @@ main.pg{padding:12px 24px 24px 16px}
 </div>
 <sc-if value="{{coKetQuaKiem}}">
 <div id="khac-biet-khoi-phuc" style="margin-top:12px">
-<p class="phu" style="margin:0 0 6px">Kết quả kiểm tra — đây là ĐÚNG những gì «Áp dụng» sẽ ghi (sha256 tệp <span class="ma">{{kiemSha}}</span>):</p>
+<p class="phu" style="margin:0 0 6px">Kết quả kiểm tra (sha256 <span class="ma">{{kiemSha}}</span>):</p>
 <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.6;overflow-wrap:anywhere">
 <sc-for list="{{dongKhacBiet}}" as="d"><li data-loai="{{d.loai}}"><b>{{d.nhom}}:</b> {{d.chu}}</li></sc-for>
 </ul>
@@ -537,7 +597,7 @@ main.pg{padding:12px 24px 24px 16px}
 <sc-if value="{{xacNhanKhoiPhucMo}}">
 <div class="bao bao-vang" id="hop-xac-nhan-khoi-phuc" role="alertdialog" aria-labelledby="tieu-de-xac-nhan-khoi-phuc" style="margin-top:12px">
 <p id="tieu-de-xac-nhan-khoi-phuc" style="margin:0 0 8px;font-weight:600">Ghi đè cấu hình đang chạy bằng {{soTepSeGhi}} tệp từ bản sao lưu?</p>
-<p style="margin:0 0 10px">Các khác biệt ở trên (nguồn git, địa chỉ module từ xa, khoá khách, bí mật) sẽ có hiệu lực ngay. Cấu hình hiện tại được lưu một bản ở thư mục dữ liệu trước khi ghi.</p>
+<p style="margin:0 0 10px">Cấu hình hiện tại sẽ được sao lưu trước khi ghi đè.</p>
 <div style="display:flex;flex-wrap:wrap;gap:8px">
 <button type="button" class="nut nut-nguy" id="nut-xac-nhan-khoi-phuc" onClick="{{apDungKhoiPhuc}}" disabled="{{dangXuLyKhoiPhuc}}">Xác nhận ghi đè</button>
 <button type="button" class="nut" id="nut-huy-khoi-phuc" onClick="{{huyXacNhanKhoiPhuc}}">Huỷ</button>
@@ -564,7 +624,7 @@ main.pg{padding:12px 24px 24px 16px}
 <h2 id="h-khoa-toi-moi" class="nhan-muc" style="color:#0B5A53">Khoá API cá nhân mới tạo</h2>
 <button type="button" class="nut nut-nho" onClick="{{dongKhoaToiMoi}}">Đóng</button>
 </div>
-<p class="phu" style="color:#0B5A53">Khoá API chỉ hiển thị <strong>MỘT LẦN DUY NHẤT</strong>. Hãy sao chép ngay để sử dụng trong ứng dụng của bạn.</p>
+<p class="phu" style="color:#0B5A53">Khoá chỉ hiện <strong>một lần</strong>. Sao chép ngay để dùng trong ứng dụng.</p>
 <dl class="bang">
 <div class="bang-dong"><dt>Địa chỉ gốc (base_url)</dt><dd><span class="ma">{{diaChiV1}}</span></dd></div>
 <div class="bang-dong"><dt>Khoá API cá nhân</dt><dd><span class="ma" id="khoa-toi-moi-gia-tri">{{khoaToiMoi.khoa}}</span></dd></div>
@@ -605,10 +665,11 @@ main.pg{padding:12px 24px 24px 16px}
 </section>
 
 <section class="bang-tb muc-gap" aria-labelledby="h-ds-khoa-toi" id="danh-sach-khoa-toi">
-<h2 id="h-ds-khoa-toi" class="muc-gap-tieu"><button type="button" class="muc-gap-nut bang-tb-dau" data-mo-muc="danh-sach-khoa-toi" aria-expanded="{{m.dsKhoaToi.moChu}}" aria-controls="nd-danh-sach-khoa-toi" onClick="{{m.dsKhoaToi.bat}}" onKeyDown="{{m.dsKhoaToi.phim}}"><span>Danh sách khoá API của tôi</span><span class="dem-phai">{{tongSoKhoaToi}} / 10 khoá</span><span class="mui" aria-hidden="true">▾</span></button></h2>
+<h2 id="h-ds-khoa-toi" class="muc-gap-tieu"><button type="button" class="muc-gap-nut bang-tb-dau" data-mo-muc="danh-sach-khoa-toi" aria-expanded="{{m.dsKhoaToi.moChu}}" aria-controls="nd-danh-sach-khoa-toi" onClick="{{m.dsKhoaToi.bat}}" onKeyDown="{{m.dsKhoaToi.phim}}"><span>Danh sách khoá API của tôi</span><span class="dem-phai"><sc-if value="{{dsKhoaToiChuaCo}}"><span class="nhan-chua-co">Chưa có trên bản này</span></sc-if><sc-if value="{{dsKhoaToiCoDem}}">{{tongSoKhoaToi}} / 10 khoá</sc-if></span><span class="mui" aria-hidden="true">▾</span></button></h2>
 <sc-if value="{{m.dsKhoaToi.mo}}"><div id="nd-danh-sach-khoa-toi">
+<sc-if value="{{dsKhoaToiChuaCo}}"><div class="bang-tb-rong"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
 <sc-if value="{{coLoiKhoaToi}}">
-<div role="alert" class="bao bao-loi" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 12px">
+<div role="alert" class="loi-tai" style="margin:8px 12px">
   <span>{{dsKhoaToiLoi}}</span>
   <button type="button" class="nut nut-nho" onClick="{{taiLaiKhoaToi}}">Thử lại</button>
 </div>
@@ -654,7 +715,7 @@ main.pg{padding:12px 24px 24px 16px}
 <section class="the muc-gap" aria-labelledby="h-doi-mk" id="doi-mat-khau">
 <h2 id="h-doi-mk" class="nhan-muc muc-gap-tieu"><button type="button" class="muc-gap-nut" data-mo-muc="doi-mat-khau" aria-expanded="{{m.doiMk.moChu}}" aria-controls="nd-doi-mat-khau" onClick="{{m.doiMk.bat}}" onKeyDown="{{m.doiMk.phim}}"><span>Đổi mật khẩu tài khoản của tôi</span><span class="mui" aria-hidden="true">▾</span></button></h2>
 <sc-if value="{{m.doiMk.mo}}"><div class="muc-gap-nd" id="nd-doi-mat-khau">
-<p class="phu">Đổi mật khẩu sẽ tự động thu hồi mọi phiên đăng nhập web khác trên các thiết bị khác của bạn.</p>
+<p class="phu">Đổi mật khẩu sẽ thu hồi mọi phiên đăng nhập khác của bạn.</p>
 <form class="form-doi-mk" novalidate onSubmit="{{doiMkSubmit}}" style="display:flex;flex-direction:column;gap:12px;max-width:440px">
 <sc-if value="{{doiMkCanMkCu}}">
 <div class="truong">
@@ -685,8 +746,8 @@ main.pg{padding:12px 24px 24px 16px}
 </div></sc-if>
 </section>
 
-</div>
 </sc-if>
+</div>
 </main>
 
 <nav aria-label="Điều hướng Hệ thống (điện thoại)" class="bn"><sc-for list="{{navHT}}" as="t">
@@ -713,18 +774,21 @@ class Component extends DCLogic {
       menuMo: null,
       // Mục thu gọn: mã mục → true khi đang mở. Luôn đóng mỗi lần tải (quy ước giao diện 17/10).
       mucMo: {},
+      rt: null,
       // Tab con của trang: 'bao-mat' | 'nguoi-dung' (?tab=nguoi-dung mở thẳng tab Người dùng; user thường chỉ có Bảo mật)
       tabCon: (new URLSearchParams(location.search).get('tab') === 'nguoi-dung') ? 'nguoi-dung' : 'bao-mat',
       // 2FA của chính tôi (h2*)
       h2Bat: false, h2ConLai: 0, h2Pha: 'nghi', h2Mk: '', h2Ma: '', h2BiMat: '', h2Uri: '', h2MaKP: [], h2HienMa: false,
-      h2Loi: '', h2Tin: '', h2DangGui: false, h2ChepTin: false,
+      h2Loi: '', h2Tin: '', h2DangGui: false, h2ChepTin: false, h2ChuaCo: false, h2LoiTai: '',
       // Khoá đăng nhập (kd*) và nút «Tắt 2FA» hai lần bấm trong danh sách người dùng
-      kdDs: [], kdLoi: '', kdTin: '', kdDangBo: '', hoiTat2faId: null,
+      kdDs: [], kdLoi: '', kdLoiTai: '', kdTin: '', kdDangBo: '', kdChuaCo: false, hoiTat2faId: null,
       // Hàng danh sách đang mở chi tiết (điện thoại: hàng thu về MỘT dòng, bấm hàng mới hiện phụ + nút). 'nd:<id>' …
       hangMo: null,
 
       // Quản lý người dùng (admin)
       dsNguoiDung: [],
+      ndChuaCo: false,
+      ndLoiTai: '',
       tenNdMoi: '',
       mkNdMoi: '',
       vaiNdMoi: 'user',
@@ -760,6 +824,7 @@ class Component extends DCLogic {
       dangXoa: null,
       dangDoi: null,
       dsKhoaLoi: '',
+      dsKhoaChuaCo: false,
       dangTaiDsKhoa: false,
 
       // NV289: Khoá cho dịch vụ ngoài gọi vào (khoá khách phạm vi tich_hop@<module>)
@@ -779,6 +844,7 @@ class Component extends DCLogic {
       vncMk: '',
       vncDaDat: null,
       vncTrangThaiLoi: '',
+      vncChuaCo: false,
       vncDangDat: false,
       vncLoi: '',
       vncTin: '',
@@ -789,12 +855,15 @@ class Component extends DCLogic {
       vncDangHien: false,
       manXemBat: false,
       manXemDangChay: null,
+      manXemChuaCo: false,
+      manXemLoiTai: '',
       manXemDangDoi: false,
       manXemLoi: '',
       manXemTin: '',
 
       // Khoá API của tôi (mọi người dùng)
       dsKhoaToi: [],
+      dsKhoaToiChuaCo: false,
       nhanKhoaToiNhap: '',
       phamViKhoaToiChon: [],
       dangTaoKhoaToi: false,
@@ -817,6 +886,7 @@ class Component extends DCLogic {
       doiMkLoi: '',
 
       // Sao lưu & khôi phục (admin)
+      saoLuuChuaCo: false,
       matKhauSaoLuu: '',
       kemPhien: false,
       dangTaiSaoLuu: false,
@@ -899,7 +969,7 @@ class Component extends DCLogic {
     await this.taiKhoaToi();
     await this.tai2fa();
     if (laAdmin) {
-      const taiVnc = Promise.allSettled([this.taiVncTrangThai(), this.taiManXemTrangThai()]);
+      const taiVnc = Promise.allSettled([this.taiVncTrangThai(), this.taiManXemTrangThai(), this.taiRiengTu()]);
       await Promise.allSettled([this.taiDsNguoiDung(), this.taiDsKhoa(), this.taiKhoaDn()]);
       setTimeout(() => this.cuonToiNeoDvn(), 0);
       await taiVnc;
@@ -1009,11 +1079,15 @@ class Component extends DCLogic {
     }
   }
 
-  // Neo #khoa-dich-vu-ngoai (từ trang Module/Studio): trang vẽ bất đồng bộ nên neo trình duyệt nhảy tới trước khi khối có; nhảy lại bằng tay.
+  // Neo #khoa-dich-vu-ngoai (từ trang Module/Studio): trang vẽ bất đồng bộ và mục đóng mặc định nên mở mục rồi cuộn tới.
   cuonToiNeoDvn() {
     if ((location.hash || '') !== '#khoa-dich-vu-ngoai') return;
-    const el = document.getElementById('khoa-dich-vu-ngoai');
-    if (el) el.scrollIntoView({ block: 'start' });
+    const mucMo = Object.assign({}, this.state.mucMo, { dvn: true });
+    this.setState({ tabCon: 'bao-mat', mucMo });
+    requestAnimationFrame(() => {
+      const el = document.getElementById('khoa-dich-vu-ngoai');
+      if (el) el.scrollIntoView({ block: 'start' });
+    });
   }
 
   vmDichVuNgoai(s) {
@@ -1024,6 +1098,7 @@ class Component extends DCLogic {
       const duocPhep = k.pham_vi.map((p) => p.slice('tich_hop@'.length));
       const idTatCa = Array.from(new Set([...dsModule.map((m) => m.id), ...duocPhep]));
       return {
+        ...this.truongHang('dvn:' + k.id),
         id: k.id,
         nhan: k.nhan || 'Khoá cho dịch vụ ngoài',
         bat,
@@ -1043,23 +1118,30 @@ class Component extends DCLogic {
       };
     });
     const moi = s.dvnKhoaMoi ? { khoa: s.dvnKhoaMoi.khoa, modules: (s.dvnKhoaMoi.pham_vi || []).map((p) => tenCua(String(p).slice('tich_hop@'.length))) } : null;
+    const chuaCo = !!s.dsKhoaChuaCo;
+    const loiTai = chuaCo ? '' : (s.dsKhoaLoi || '');
+    const khongCoModule = dsModule.length === 0 && ds.length === 0;
     return {
+      chuaCo,
+      coTomTat: !chuaCo,
+      tomTat: loiTai ? 'Lỗi tải' : (khongCoModule ? 'Chưa có module' : ds.length + ' khoá'),
       coModule: dsModule.length > 0 || ds.length > 0,
-      khongCoModule: dsModule.length === 0 && ds.length === 0,
+      khongCoModule: !loiTai && khongCoModule,
       dsModule: dsModule.map((m) => ({ id: m.id, ten: m.ten, chon: s.dvnChon.includes(m.id), toggle: () => this.dvnBatTat(m.id) })),
       nhan: s.dvnNhan,
       goNhan: (e) => this.setState({ dvnNhan: e.target.value }),
       loiTao: s.dvnLoiTao,
       dangTao: s.dvnDangTao,
+      khongTaoDuoc: s.dvnDangTao || chuaCo,
       taoSubmit: (e) => this.dvnTao(e),
       coKhoaMoi: !!moi,
       khoaMoi: moi,
       dongKhoaMoi: () => this.setState({ dvnKhoaMoi: null }),
       chepKhoa: () => this.dvnChep(),
       nhanChep: s.dvnChepLoi || (s.dvnChepTin ? 'Đã sao chép ✓' : 'Sao chép khoá'),
-      loiDs: s.dvnLoiDs,
+      loiDs: chuaCo ? '' : (s.dvnLoiDs || loiTai),
       soKhoa: ds.length,
-      khongCoKhoa: ds.length === 0,
+      khongCoKhoa: !chuaCo && !loiTai && ds.length === 0,
       dsKhoa: ds,
     };
   }
@@ -1071,12 +1153,14 @@ class Component extends DCLogic {
   async taiDsNguoiDung() {
     try {
       const { j } = await K.goi('api/nguoi-dung');
-      this.setState({ dsNguoiDung: (j && j.nguoi_dung) || [], ndThaoTacLoi: '' });
+      this.setState({ dsNguoiDung: (j && j.nguoi_dung) || [], ndThaoTacLoi: '', ndLoiTai: '', ndChuaCo: false });
     } catch (e) {
       if (e && e.ma === 403) {
         // Không phải admin
+      } else if (K.laChuaCo(e)) {
+        this.setState({ ndChuaCo: true, ndLoiTai: '', ndThaoTacLoi: '' });
       } else {
-        this.setState({ ndThaoTacLoi: e.message || 'Không tải được danh sách người dùng.' });
+        this.setState({ ndChuaCo: false, ndLoiTai: (e && e.message) || 'Không tải được danh sách người dùng.' });
       }
     }
   }
@@ -1246,9 +1330,13 @@ class Component extends DCLogic {
     this.setState({ dangTaiDsKhoa: true, dsKhoaLoi: '' });
     try {
       const { j } = await K.goi('api/khoa-khach');
-      this.setState({ dsKhoa: (j && j.khoa) || [], dsKhoaLoi: '', dangTaiDsKhoa: false });
+      this.setState({ dsKhoa: (j && j.khoa) || [], dsKhoaLoi: '', dsKhoaChuaCo: false, dangTaiDsKhoa: false });
     } catch (e) {
-      this.setState({ dsKhoaLoi: e.message || 'Lỗi khi tải danh sách khoá khách.', dangTaiDsKhoa: false });
+      if (K.laChuaCo(e)) {
+        this.setState({ dsKhoaLoi: '', dsKhoaChuaCo: true, dangTaiDsKhoa: false });
+      } else {
+        this.setState({ dsKhoaLoi: e.message || 'Lỗi khi tải danh sách khoá khách.', dsKhoaChuaCo: false, dangTaiDsKhoa: false });
+      }
     }
   }
 
@@ -1334,25 +1422,82 @@ class Component extends DCLogic {
   // ở khoá riêng vncHien (ô nhập vncMk không bao giờ nhận giá trị từ máy chủ).
   // ═══════════════════════════════════════════════════════════════
 
+  // Riêng tư khi hỏi AI ngoài nhà: cài đặt ở api/rieng-tu. `rt` = null là lõi chưa có đường này: ẩn cả mục.
+  async taiRiengTu() {
+    try {
+      const { j } = await K.goi('api/rieng-tu');
+      this.setState({ rt: { cd: j, che: j.che_chu, chanTep: !j.tep_ra_ngoai, tu: j.tu_rieng.join('\n'), thu: '' } });
+    } catch (e) {
+      if (e.ma !== 404 && !K.laChuaCo(e)) this.setState({ rt: { loiTai: e.message || 'Chưa đọc được cài đặt.', tu: '', thu: '' } });
+    }
+  }
+  rtDoi(moi) { this.setState((s) => ({ rt: Object.assign({}, s.rt, moi) })); }
+  async rtLuu() {
+    const rt = this.state.rt;
+    this.rtDoi({ ban: true, loi: '', tin: '' });
+    const than = { che_chu: !!rt.che, tep_ra_ngoai: !rt.chanTep, tu_rieng: rt.tu.split('\n').map((x) => x.trim()).filter(Boolean) };
+    try {
+      const { j } = await K.goi('api/rieng-tu', { method: 'PUT', json: than });
+      this.rtDoi({ ban: false, cd: j, loiTai: '', tin: 'Đã lưu. Áp dụng từ câu hỏi kế tiếp.' });
+    } catch (e) {
+      this.rtDoi({ ban: false, loi: e.message || 'Chưa lưu được.' });
+    }
+  }
+  async rtThu() {
+    try {
+      const { j } = await K.goi('api/rieng-tu/thu', { method: 'POST', json: { van_ban: this.state.rt.thu } });
+      this.rtDoi({ kq: j.gui_di, loi: '' });
+    } catch (e) {
+      this.rtDoi({ kq: '', loi: e.message || 'Chưa thử được.' });
+    }
+  }
+  vmRiengTu(s) {
+    const rt = s.rt;
+    if (!rt) return { co: false };
+    const cd = rt.cd;
+    return {
+      co: true, che: !!rt.che, chanTep: !!rt.chanTep, tu: rt.tu, thu: rt.thu, kq: rt.kq || '', coKq: !!rt.kq,
+      loi: rt.loi || '', tin: rt.tin || '', loiTai: rt.loiTai || '', ban: !!rt.ban, khongThu: !rt.thu.trim(),
+      nhanLuu: rt.ban ? 'Đang lưu…' : 'Lưu',
+      tomTat: !cd ? '' : (cd.che_chu ? 'Đang che' : 'Không che') + (cd.tep_ra_ngoai ? '' : ' · Cấm gửi ảnh'),
+      taiLai: () => this.taiRiengTu(), luu: () => this.rtLuu(), chayThu: () => this.rtThu(),
+      doiChe: (e) => this.rtDoi({ che: e.target.checked, tin: '' }), doiChanTep: (e) => this.rtDoi({ chanTep: e.target.checked, tin: '' }),
+      goTu: (e) => this.rtDoi({ tu: e.target.value, tin: '' }), goThu: (e) => this.rtDoi({ thu: e.target.value, kq: '' }),
+    };
+  }
+
   async taiVncTrangThai() {
     try {
       const { j } = await K.goi('api/trinh-duyet/mat-khau-vnc/trang-thai');
-      if (!this.state.vncDangDat) this.setState({ vncDaDat: !!(j && j.da_dat), vncTrangThaiLoi: '' });
+      if (!this.state.vncDangDat) this.setState({ vncDaDat: !!(j && j.da_dat), vncTrangThaiLoi: '', vncChuaCo: false });
     } catch (e) {
-      if (!this.state.vncDangDat) this.setState({ vncDaDat: null, vncTrangThaiLoi: 'Chưa kiểm tra được trạng thái mật khẩu. '
-        + (e.message || 'Lỗi kết nối máy chủ.') + ' Tải lại trang để thử lại.' });
+      if (this.state.vncDangDat) return;
+      if (K.laChuaCo(e)) {
+        this.setState({ vncDaDat: null, vncTrangThaiLoi: '', vncChuaCo: true });
+      } else {
+        this.setState({ vncDaDat: null, vncChuaCo: false, vncTrangThaiLoi: 'Chưa kiểm tra được trạng thái mật khẩu. '
+          + (e.message || 'Lỗi kết nối máy chủ.') });
+      }
     }
   }
 
   async taiManXemTrangThai() {
     try {
       const { j } = await K.goi('api/trinh-duyet/man-hinh/trang-thai');
-      this.setState({ manXemBat: j.bat, manXemDangChay: j.dang_chay });
+      this.setState({ manXemBat: j.bat, manXemDangChay: j.dang_chay, manXemLoiTai: '', manXemChuaCo: false });
     } catch (e) {
-      this.setState({ manXemBat: false, manXemDangChay: null,
-        manXemLoi: 'Chưa kiểm tra được trạng thái màn hình xem. '
-          + (e.message || 'Lỗi kết nối máy chủ.') + ' Tải lại trang để thử lại.' });
+      if (K.laChuaCo(e)) {
+        this.setState({ manXemBat: false, manXemDangChay: null, manXemLoiTai: '', manXemChuaCo: true });
+      } else {
+        this.setState({ manXemBat: false, manXemDangChay: null, manXemChuaCo: false,
+          manXemLoiTai: 'Chưa kiểm tra được trạng thái màn hình xem. '
+            + (e.message || 'Lỗi kết nối máy chủ.') });
+      }
     }
+  }
+
+  async taiLaiVnc() {
+    await Promise.allSettled([this.taiVncTrangThai(), this.taiManXemTrangThai()]);
   }
 
   async manXemDoiBam(e) {
@@ -1383,24 +1528,25 @@ class Component extends DCLogic {
     return new Promise((xong) => {
       const hop = document.createElement('dialog');
       hop.setAttribute('aria-labelledby', 'vnc-hoi-bang-chung');
-      hop.style.cssText = 'max-width:min(92vw,360px);padding:16px;border-radius:12px;border:1px solid #8884';
+      hop.style.cssText = 'max-width:min(92vw,360px);padding:18px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink)';
       const td = document.createElement('p');
       td.id = 'vnc-hoi-bang-chung';
       td.textContent = dung2fa
         ? 'Nhập mã 2FA (6 số, hoặc một mã khôi phục) để hiển thị mật khẩu xem trình duyệt:'
         : 'Nhập lại mật khẩu quản trị viên để hiển thị mật khẩu xem trình duyệt:';
       const o = document.createElement('input');
+      o.className = 'o';
       o.setAttribute('aria-describedby', td.id);
       if (dung2fa) {
         o.type = 'text'; o.autocomplete = 'one-time-code'; o.setAttribute('aria-label', 'Mã 2FA');
       } else {
         o.type = 'password'; o.autocomplete = 'current-password'; o.setAttribute('aria-label', 'Mật khẩu quản trị viên');
       }
-      o.style.cssText = 'width:100%;box-sizing:border-box;min-height:44px;margin:8px 0';
+      o.style.cssText = 'margin:10px 0 12px';
       const hang = document.createElement('div');
       hang.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
-      const huy = document.createElement('button'); huy.type = 'button'; huy.textContent = 'Huỷ'; huy.style.minHeight = '44px';
-      const dong = document.createElement('button'); dong.type = 'button'; dong.textContent = 'Hiển thị'; dong.style.minHeight = '44px';
+      const huy = document.createElement('button'); huy.type = 'button'; huy.className = 'nut nut-nho'; huy.textContent = 'Huỷ';
+      const dong = document.createElement('button'); dong.type = 'button'; dong.className = 'nut nut-chinh nut-nho'; dong.textContent = 'Hiển thị';
       let kq = null;
       huy.onclick = () => hop.close();
       dong.onclick = () => {
@@ -1481,9 +1627,13 @@ class Component extends DCLogic {
     this.setState({ dangTaiKhoaToi: true, dsKhoaToiLoi: '' });
     try {
       const { j } = await K.goi('api/toi/khoa');
-      this.setState({ dsKhoaToi: (j && j.khoa) || [], dsKhoaToiLoi: '', dangTaiKhoaToi: false });
+      this.setState({ dsKhoaToi: (j && j.khoa) || [], dsKhoaToiLoi: '', dsKhoaToiChuaCo: false, dangTaiKhoaToi: false });
     } catch (e) {
-      this.setState({ dsKhoaToiLoi: e.message || 'Lỗi khi tải danh sách khoá API của bạn.', dangTaiKhoaToi: false });
+      if (K.laChuaCo(e)) {
+        this.setState({ dsKhoaToiLoi: '', dsKhoaToiChuaCo: true, dangTaiKhoaToi: false });
+      } else {
+        this.setState({ dsKhoaToiLoi: e.message || 'Lỗi khi tải danh sách khoá API của bạn.', dsKhoaToiChuaCo: false, dangTaiKhoaToi: false });
+      }
     }
   }
 
@@ -1667,7 +1817,10 @@ class Component extends DCLogic {
       });
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        throw new Error((errJson && errJson.error && errJson.error.message) || `Lỗi ${res.status}`);
+        const err = new Error((errJson && errJson.error && errJson.error.message) || `Lỗi ${res.status}`);
+        err.ma = res.status;
+        err.code = (errJson && errJson.error && errJson.error.code) || null;
+        throw err;
       }
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
@@ -1680,9 +1833,13 @@ class Component extends DCLogic {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-      this.setState({ dangTaiSaoLuu: false });
+      this.setState({ dangTaiSaoLuu: false, saoLuuChuaCo: false });
     } catch (err) {
-      this.setState({ dangTaiSaoLuu: false, saoLuuLoi: err.message || 'Lỗi tải sao lưu' });
+      if (K.laChuaCo(err)) {
+        this.setState({ dangTaiSaoLuu: false, saoLuuLoi: '', saoLuuChuaCo: true });
+      } else {
+        this.setState({ dangTaiSaoLuu: false, saoLuuLoi: err.message || 'Lỗi tải sao lưu' });
+      }
     }
   }
 
@@ -1715,7 +1872,10 @@ class Component extends DCLogic {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error((data && data.error && data.error.message) || `Lỗi ${res.status}`);
+      const err = new Error((data && data.error && data.error.message) || `Lỗi ${res.status}`);
+      err.ma = res.status;
+      err.code = (data && data.error && data.error.code) || null;
+      throw err;
     }
     return data;
   }
@@ -1732,9 +1892,13 @@ class Component extends DCLogic {
     try {
       const data = await this.guiKhoiPhuc(file, 'kiem', null);
       this.tepDaKiem = file;
-      this.setState({ dangXuLyKhoiPhuc: false, kiemKq: data });
+      this.setState({ dangXuLyKhoiPhuc: false, kiemKq: data, saoLuuChuaCo: false });
     } catch (err) {
-      this.setState({ dangXuLyKhoiPhuc: false, khoiPhucLoi: err.message || 'Lỗi kiểm tra bản sao lưu' });
+      if (K.laChuaCo(err)) {
+        this.setState({ dangXuLyKhoiPhuc: false, khoiPhucLoi: '', saoLuuChuaCo: true });
+      } else {
+        this.setState({ dangXuLyKhoiPhuc: false, khoiPhucLoi: err.message || 'Lỗi kiểm tra bản sao lưu' });
+      }
     }
   }
 
@@ -1766,7 +1930,11 @@ class Component extends DCLogic {
       });
       await this.taiDsKhoa();
     } catch (err) {
-      this.setState({ dangXuLyKhoiPhuc: false, xacNhanKhoiPhucMo: false, khoiPhucLoi: err.message || 'Lỗi khôi phục' });
+      if (K.laChuaCo(err)) {
+        this.setState({ dangXuLyKhoiPhuc: false, xacNhanKhoiPhucMo: false, khoiPhucLoi: '', saoLuuChuaCo: true });
+      } else {
+        this.setState({ dangXuLyKhoiPhuc: false, xacNhanKhoiPhucMo: false, khoiPhucLoi: err.message || 'Lỗi khôi phục' });
+      }
     }
   }
 
@@ -1838,7 +2006,8 @@ class Component extends DCLogic {
         if (!laAdmin || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
         this.chonTab(tab === 'bao-mat' ? 'nguoi-dung' : 'bao-mat');
       },
-      h2Nhan: s.h2Bat ? 'Đang bật' : 'Tắt',
+      h2Nhan: s.h2LoiTai ? 'Lỗi tải' : (s.h2Bat ? 'Đang bật' : 'Tắt'),
+      h2ChuaCo: s.h2ChuaCo, h2CoNhan: !s.h2ChuaCo, h2LoiTai: s.h2LoiTai, taiLai2fa: () => this.tai2fa(),
       h2Tat: pha === 'tat', h2DangKy: pha === 'dang_ky', h2Bat: pha === 'bat',
       h2ConLai: s.h2ConLai, h2BiMat: s.h2BiMat, h2Uri: s.h2Uri,
       h2CoUri: typeof s.h2Uri === 'string' && s.h2Uri.startsWith('otpauth://'),
@@ -1850,8 +2019,9 @@ class Component extends DCLogic {
       h2BatDau: () => this.h2BatDau(), h2XacNhan: () => this.h2XacNhan(), h2Huy: () => this.h2Huy(),
       h2DaLuu: () => this.h2DaLuu(), h2Tat2fa: () => this.h2Tat(), h2TaoLai: () => this.h2TaoLai(),
       h2ChepMa: () => this.chepChuoi(s.h2MaKP.join('\n'), 'h2ChepTin', 'h2Loi'),
-      kdSo: kdHang.length, kdHang, kdCoDs: kdHang.length > 0, kdKhongDs: kdHang.length === 0,
-      kdLoi: s.kdLoi, kdTin: s.kdTin,
+      kdSo: kdHang.length, kdHang, kdChuaCo: s.kdChuaCo, kdCoDem: !s.kdChuaCo && !s.kdLoiTai,
+      kdCoDs: !s.kdChuaCo && kdHang.length > 0, kdKhongDs: !s.kdChuaCo && !s.kdLoiTai && kdHang.length === 0,
+      kdLoi: s.kdLoi, kdLoiTai: s.kdLoiTai, kdTin: s.kdTin,
       kdLamMoi: () => this.taiKhoaDn(),
       kdBoTatCa: () => this.boChan({ loai: 'tat_ca' }, 'tat_ca')
     };
@@ -1866,8 +2036,14 @@ class Component extends DCLogic {
   async tai2fa() {
     try {
       const { j } = await K.goi('api/toi/2fa');
-      this.setState({ h2Bat: !!(j && j.bat), h2ConLai: (j && j.so_ma_khoi_phuc_con_lai) || 0 });
-    } catch (e) { /* không có 2FA thì thôi: mục hiện «Tắt» */ }
+      this.setState({ h2Bat: !!(j && j.bat), h2ConLai: (j && j.so_ma_khoi_phuc_con_lai) || 0, h2ChuaCo: false, h2LoiTai: '' });
+    } catch (e) {
+      if (K.laChuaCo(e)) {
+        this.setState({ h2ChuaCo: true, h2LoiTai: '' });
+      } else {
+        this.setState({ h2ChuaCo: false, h2LoiTai: (e && e.message) || 'Không tải được trạng thái xác thực hai bước.' });
+      }
+    }
   }
 
   async goiH2(duong, json, khiXong) {
@@ -1927,9 +2103,14 @@ class Component extends DCLogic {
   async taiKhoaDn() {
     try {
       const { j } = await K.goi('api/bao-mat/khoa-dang-nhap');
-      this.setState({ kdDs: (j && j.khoa) || [], kdLoi: '' });
+      this.setState({ kdDs: (j && j.khoa) || [], kdLoi: '', kdLoiTai: '', kdChuaCo: false });
     } catch (e) {
-      if (!(e && e.ma === 403)) this.setState({ kdLoi: (e && e.message) || 'Không tải được danh sách khoá đăng nhập.' });
+      if (e && e.ma === 403) return;
+      if (K.laChuaCo(e)) {
+        this.setState({ kdChuaCo: true, kdLoiTai: '', kdLoi: '' });
+      } else {
+        this.setState({ kdChuaCo: false, kdLoiTai: (e && e.message) || 'Không tải được danh sách khoá đăng nhập.' });
+      }
     }
   }
 
@@ -1959,10 +2140,14 @@ class Component extends DCLogic {
   // Trường dùng chung cho một hàng danh sách: lớp mở, thuộc tính a11y, bấm/phím (Enter/Space/Escape).
   truongHang(khoa) {
     const mo = this.state.hangMo === khoa;
-    const chuyen = () => this.setState({ hangMo: this.state.hangMo === khoa ? null : khoa });
+    const chuyen = (e) => {
+      if (e && e.target && e.target.closest && e.target.closest('button,a,input,select,textarea')) return;
+      this.setState({ hangMo: this.state.hangMo === khoa ? null : khoa });
+    };
     return {
       lopHang: mo ? 'hang-mo' : '', hangMoChu: mo ? 'true' : 'false', chuyenHang: chuyen,
       phimHang: (e) => {
+        if (e && e.target && e.target.closest && e.target.closest('button,a,input,select,textarea')) return;
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chuyen(); }
         else if (e.key === 'Escape' && mo) this.setState({ hangMo: null });
       }
@@ -1972,7 +2157,7 @@ class Component extends DCLogic {
   // Mỗi mục thu gọn: {mo, moChu, bat, phim} cho mẫu ({{m.<mã>.…}}). Enter/Space là của chính nút; Escape đóng mục.
   bangMuc() {
     const ra = {};
-    for (const k of ['taoNd', 'dsNd', 'taoKhoa', 'dsKhoa', 'saoLuu', 'taoKhoaToi', 'dsKhoaToi', 'doiMk', 'hai', 'khoaDn']) {
+    for (const k of ['taoNd', 'dsNd', 'taoKhoa', 'dsKhoa', 'dvn', 'rt', 'vnc', 'saoLuu', 'taoKhoaToi', 'dsKhoaToi', 'doiMk', 'hai', 'khoaDn']) {
       const mo = !!this.state.mucMo[k];
       ra[k] = {
         mo, moChu: mo ? 'true' : 'false',
@@ -2185,6 +2370,11 @@ class Component extends DCLogic {
       taoNdSubmit: (e) => this.taoNdSubmit(e),
 
       tongSoNd: dsNdHienThi.length,
+      ndChuaCo: s.ndChuaCo,
+      ndCoDem: !s.ndChuaCo && !s.ndLoiTai,
+      coLoiTaiNd: !s.ndChuaCo && !!s.ndLoiTai,
+      ndLoiTai: s.ndLoiTai,
+      taiLaiDsNd: () => this.taiDsNguoiDung(),
       dsNdHienThi,
       ndThaoTacLoi: s.ndThaoTacLoi,
 
@@ -2208,16 +2398,41 @@ class Component extends DCLogic {
       nhanTaoKhoa: s.dangTao ? 'Đang tạo…' : 'Tạo khoá',
       taoKhoaSubmit: (e) => this.taoKhoaSubmit(e),
 
-      coLoiDsKhoa: !!s.dsKhoaLoi,
+      coLoiDsKhoa: !s.dsKhoaChuaCo && !!s.dsKhoaLoi,
+      dsKhoaChuaCo: s.dsKhoaChuaCo,
+      dsKhoaCoDem: !s.dsKhoaChuaCo && !s.dsKhoaLoi,
       dsKhoaLoi: s.dsKhoaLoi,
       taiLaiDsKhoa: () => this.taiDsKhoa(),
-      coKhoaDs: !s.dsKhoaLoi && dsKhoaHienThi.length > 0,
-      khongCoKhoaDs: !s.dsKhoaLoi && dsKhoaHienThi.length === 0,
+      coKhoaDs: !s.dsKhoaChuaCo && !s.dsKhoaLoi && dsKhoaHienThi.length > 0,
+      khongCoKhoaDs: !s.dsKhoaChuaCo && !s.dsKhoaLoi && dsKhoaHienThi.length === 0,
       tongSoKhoa: dsKhoaHienThi.length,
       dsKhoaHienThi,
 
 
-      // NV305: Mật khẩu xem trình duyệt (VNC) do chủ máy tự đặt
+      // NV305: Mật khẩu xem trình duyệt do chủ máy tự đặt
+      vncCaHaiChuaCo: s.vncChuaCo && s.manXemChuaCo,
+      vncCoTomTat: !(s.vncChuaCo && s.manXemChuaCo),
+      vncTomTat: (() => {
+        if (s.vncDaDat === true) {
+          if (s.manXemChuaCo || s.manXemDangChay === null) return 'Đã đặt';
+          return s.manXemBat ? 'Đã đặt · Đang bật' : 'Đã đặt · Đang tắt';
+        }
+        if (s.vncDaDat === false) return 'Chưa đặt';
+        if (s.vncTrangThaiLoi || (s.manXemLoiTai && !s.manXemChuaCo)) return 'Lỗi tải';
+        return '';
+      })(),
+      vncGopLoi: (() => {
+        if (s.vncChuaCo && s.manXemChuaCo) return '';
+        const ds = K.gomLoi([s.vncTrangThaiLoi, s.manXemLoiTai]);
+        if (!ds.length) return '';
+        if (ds.length === 1) return ds[0];
+        const re = /^Chưa kiểm tra được trạng thái (?:mật khẩu|màn hình xem)\.\s*/;
+        const m1 = (s.vncTrangThaiLoi || '').replace(re, '').trim();
+        const m2 = (s.manXemLoiTai || '').replace(re, '').trim();
+        if (m1 && m1 === m2) return 'Chưa kiểm tra được trạng thái mật khẩu và màn hình xem. ' + m1;
+        return ds.join(' · ');
+      })(),
+      taiLaiVnc: () => this.taiLaiVnc(),
       vncDaDat: s.vncDaDat === true,
       vncChuaDat: s.vncDaDat === false,
       vncTrangThaiLoi: s.vncTrangThaiLoi,
@@ -2225,7 +2440,7 @@ class Component extends DCLogic {
       vncGoMk: (e) => this.vncGoMk(e),
       vncDatSubmit: (e) => this.vncDatSubmit(e),
       vncDangDat: s.vncDangDat,
-      vncKhongTheDat: s.vncDangDat || s.vncDangHien,
+      vncKhongTheDat: s.vncDangDat || s.vncDangHien || s.vncChuaCo,
       vncNhanNut: s.vncDangDat ? 'Đang đặt…' : (s.vncDaDat ? 'Đổi' : 'Đặt'),
       vncLoi: s.vncLoi,
       vncMkSai: s.vncLoi ? 'true' : 'false',
@@ -2239,17 +2454,20 @@ class Component extends DCLogic {
       vncNhanHien: s.vncDangHien ? 'Đang hiện…' : 'Hiện',
       vncAnBam: () => this.vncAnBam(),
       manXemBat: s.manXemBat,
-      manXemKhongTheDoi: s.manXemDangDoi || s.manXemDangChay === null,
+      manXemKhongTheDoi: s.manXemDangDoi || s.manXemDangChay === null || s.manXemChuaCo,
       manXemDoiBam: (e) => this.manXemDoiBam(e),
       manXemLoi: s.manXemLoi,
+      manXemLoiKhac: !!(s.manXemLoi && s.manXemLoi !== s.vncTrangThaiLoi),
       manXemTin: s.manXemTin,
-      manXemTrangThai: s.manXemDangChay === null ? 'Chưa rõ trạng thái màn hình xem.'
-        : (s.manXemBat
-          ? (s.manXemDangChay ? 'Đang bật — màn hình xem đang chạy.' : 'Đang bật — màn hình xem chưa chạy.')
-          : (s.manXemDangChay ? 'Đã lưu trạng thái tắt, nhưng màn hình xem vẫn đang chạy.'
-            : 'Đang tắt — không mở được màn hình xem.')),
+      manXemTrangThai: s.manXemChuaCo ? 'Chưa có trên bản này'
+        : (s.manXemDangChay === null ? 'Chưa rõ trạng thái màn hình xem.'
+          : (s.manXemBat
+            ? (s.manXemDangChay ? 'Đang bật — màn hình xem đang chạy.' : 'Đang bật — màn hình xem chưa chạy.')
+            : (s.manXemDangChay ? 'Đã lưu trạng thái tắt, nhưng màn hình xem vẫn đang chạy.'
+              : 'Đang tắt — không mở được màn hình xem.'))),
 
       // NV289: Khoá cho dịch vụ ngoài gọi vào
+      rt: this.vmRiengTu(s),
       dvn: this.vmDichVuNgoai(s),
 
       // Khoá API của tôi
@@ -2269,11 +2487,13 @@ class Component extends DCLogic {
       taoKhoaToiLoi: s.taoKhoaToiLoi,
       taoKhoaToiSubmit: (e) => this.taoKhoaToiSubmit(e),
 
-      coLoiKhoaToi: !!s.dsKhoaToiLoi,
+      coLoiKhoaToi: !s.dsKhoaToiChuaCo && !!s.dsKhoaToiLoi,
+      dsKhoaToiChuaCo: s.dsKhoaToiChuaCo,
+      dsKhoaToiCoDem: !s.dsKhoaToiChuaCo && !s.dsKhoaToiLoi,
       dsKhoaToiLoi: s.dsKhoaToiLoi,
       taiLaiKhoaToi: () => this.taiKhoaToi(),
-      coKhoaToiDs: !s.dsKhoaToiLoi && dsKhoaToiHienThi.length > 0,
-      khongCoKhoaToiDs: !s.dsKhoaToiLoi && dsKhoaToiHienThi.length === 0,
+      coKhoaToiDs: !s.dsKhoaToiChuaCo && !s.dsKhoaToiLoi && dsKhoaToiHienThi.length > 0,
+      khongCoKhoaToiDs: !s.dsKhoaToiChuaCo && !s.dsKhoaToiLoi && dsKhoaToiHienThi.length === 0,
       tongSoKhoaToi: dsKhoaToiHienThi.length,
       dsKhoaToiHienThi,
 
@@ -2295,6 +2515,7 @@ class Component extends DCLogic {
       doiMkSubmit: (e) => this.doiMkSubmit(e),
 
       // Sao lưu & khôi phục
+      saoLuuChuaCo: s.saoLuuChuaCo,
       matKhauSaoLuu: s.matKhauSaoLuu,
       goMatKhauSaoLuu: (e) => this.setState({ matKhauSaoLuu: e.target.value }),
       kemPhien: s.kemPhien,

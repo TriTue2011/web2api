@@ -10,6 +10,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Request, StatusCode, header};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use may_chu::{AppState, cau_hinh::CauHinh, tao_router};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -108,6 +109,30 @@ async fn moi_phuong_thuc_can_phien_hoac_quan_tri_tra_401_khi_thieu_xac_thuc() {
     }
 }
 
+/// Giao diện web chỉ gửi cookie phiên. `/v1/models` từng chỉ nhận Bearer → 401 `invalid_api_key` → khung.js
+/// chuyển về Đăng nhập → trang Đăng nhập thấy phiên còn sống nên quay lại: vòng lặp nháy (video 22/12).
+#[tokio::test]
+async fn v1_models_nhan_phien_quan_tri_khong_can_khoa_bearer() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let (ma, dau, _) = goi(&app, yeu_cau("POST", "/api/thiet-lap"),
+        json!({"ma_thiet_lap": KHOA_QT_GIA, "ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN})).await;
+    assert_eq!(ma, 200);
+    let cookie = dau[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    assert!(cookie.starts_with("w2a_phien="), "{cookie}");
+
+    let (ma, _, j) = goi(&app, yeu_cau("GET", "/v1/models").header(header::COOKIE, &cookie), Value::Null).await;
+    assert_eq!(ma, 200, "phiên quản trị hợp lệ phải đọc được danh sách model: {j}");
+    assert_eq!(j["object"], "list");
+
+    let (ma, _, j) = goi(&app, yeu_cau("GET", "/v1/models"), Value::Null).await;
+    assert_eq!(ma, 401, "không phiên, không khoá vẫn phải bị chặn");
+    assert_eq!(j["error"]["code"], "invalid_api_key");
+
+    let (ma, _, _) = goi(&app, yeu_cau("GET", "/v1/models").header(header::COOKIE, "w2a_phien=gia-mao"), Value::Null).await;
+    assert_eq!(ma, 401, "cookie phiên giả phải bị chặn");
+}
+
 #[tokio::test]
 async fn thiet_lap_mot_lan_cookie_https_csrf_va_dang_xuat() {
     let tam = ThuMucTam::tao();
@@ -160,6 +185,151 @@ async fn thiet_lap_mot_lan_cookie_https_csrf_va_dang_xuat() {
     assert_eq!(ma, 401);
 }
 
+const MAU_PYTHON_ADMIN_KEY_W2A1_B64: &str =
+    "VzJBMQHoaGJezLnowFZ+vBveYi5dRKwhHsz1nXn2m6el5+TEMOLBc6e59q1nVNCmwLMa27tH1KDBmFineoJ6BWFS8uNMSI1go9oo5g==";
+const MAU_PYTHON_HAI_BUOC_REL: &str = "bi_mat/2fa/u_nd_b9c40f6f3459.json";
+const MAU_PYTHON_HAI_BUOC_W2A1_B64: &str =
+    "VzJBMQHMUvT0rT56K7tPc54iUD3W1Mz6/jmV6KVtVHljMv4Rk+Ty5dHkfa5yYN9h6hfzxXnVYrIOOxH97qcJl/3v5UkN8TH8HXwkeoRO4It9DFdCbL5IbqS3k6QzO/+q9pD8vCR5sRv1GKKmhG9uQx8Iu28JbrYbAEgFz+NNP1twDMXVrmKHTjrk6E1udejbv67m4YzoCEukRAF61SDrdyMdSaeALEW1b27F0caOJ/1DyhfTk9Q5oxcrNvIN6ZSOaWs2MQQK4zvbC2E3xc3W0QUsN03Uh381oa5C9Pt9o2+vFYVn29N8VQ8okRWjvn3wwQQq1jlfj58IEJwzYg8xBVDh31YpfAwIOu6N6VQWRdqSAlFI5FELP2GAmksedE9Tf1gKp8+3dIO1g5QS/Sb0DkXnw+olF6HkfPOANgZmcjhhD56I+KFhayVk8lFgy/lPHgxT+euHQIUat418i3/ZP/dN8sVn+6RreOooQ5mrMxLT6mmuNzv4Tc/R23Q/gnIJtRLYu05ukBIC43GItYlFWzvNiOlyOqdTGzyRSOwXb5ehDlp0feweUJMecXMiGeoJp3QAMZqNIZI+qLzseMg8s5T7lu7Jl9dKGi5MZFBJe3cw0wAZp1Q8Vzryqa88EBvncxE4mtxRZdmGLVCveUhmy57pp03XuFrjho/5Y6u7nzSZcpeKFD77NajYqp7YmyF2ehp5cXaW+eL3f+vA5Rbxzru0AvWGS9ENofXVchHTQFW7Njt2dGhQWANOz0/cyrO5Pv33pYoJHlkQWf6QFeREK8sm8B3r88JI9V40q0y2nKhafRTv6bJCvnuoXYej4GRpn4eStwigtoFk266dTnn+F3o7QweD0J3Ozynp3MhfG8cpuQvthexRuPYEUAi8iAMNlw2ilwmTiHqIzOrqSzYGhMz35jbIFvjgC/s3djfNziq60hnSkpLE8hKDYjSSSCvYrU1dLESP2Vj03WkEnWexYbiW3gtuZRgfG4xT2m1LUSYbIvPixbVR2tTVS+GOuxWwmwVuY5ExtElrmi+Zxgd40rjiReovNH1r68irJe+9n1fRCq6QcbBOGVb8fjuJQiksw3lhijBMjwCLzJ6wSweRMJnqbJrXCw6EMIe6Px0/LwIYW1f+CwHiq+I5dsk5mV2gtZRrqd6LXJ7JsT0/6q0XDCaHfthSHbDVEAtG4aB+oXmH1Y/XAlnfVJXdfVZVFar40805/qSMvvYZGJ0=";
+const MAU_PYTHON_KHOA_VAN_TAY_B64: &str = "wKnzsrNAhuclAgYp3Nj8xGAMddOyyuzGh7D9cEyPzmo=";
+
+/// Ghi bộ dữ liệu mẫu thật do mã Python (`app/{khoa_khach,kho,nguoi_dung,phien_web,xac_thuc,xac_thuc_2fa}`)
+/// sinh ra, dùng dự phòng khi container dựng Rust không cài `pytest`/`fastapi`/`cryptography`.
+fn ghi_mau_kho_python_tinh(du_lieu: &Path) {
+    let admin_key = STANDARD
+        .decode(MAU_PYTHON_ADMIN_KEY_W2A1_B64)
+        .expect("giải mã base64 admin_key mẫu Python");
+    let hai_buoc = STANDARD
+        .decode(MAU_PYTHON_HAI_BUOC_W2A1_B64)
+        .expect("giải mã base64 2fa mẫu Python");
+    let khoa_van_tay = STANDARD
+        .decode(MAU_PYTHON_KHOA_VAN_TAY_B64)
+        .expect("giải mã base64 khoa_van_tay mẫu Python");
+    may_chu::kho_web::ghi_nguyen_tu(&du_lieu.join("admin_key"), &admin_key).unwrap();
+    may_chu::kho_web::ghi_nguyen_tu(&du_lieu.join(MAU_PYTHON_HAI_BUOC_REL), &hai_buoc).unwrap();
+    may_chu::kho_web::ghi_nguyen_tu(&du_lieu.join("bi_mat/khoa_van_tay"), &khoa_van_tay).unwrap();
+
+    let nguoi_dung = json!({
+        "nguoi_dung": [
+            {
+                "id": "nd_b9c40f6f3459",
+                "ten_dang_nhap": "admin-mau",
+                "vai": "admin",
+                "bam_mat_khau": "scrypt$14$8$1$doveVHiMk/jL6H93gDrtqw==$FP/1UeO/e6OTUT4/h2rwJg3YCrT97lOHD4D27dERUoI=",
+                "bat": true,
+                "pham_vi_toi_da": ["*"],
+                "tao_luc": "2026-12-19T09:49:44+00:00",
+            },
+            {
+                "id": "nd_348c4c7f0ba4",
+                "ten_dang_nhap": "an-mau",
+                "vai": "user",
+                "bam_mat_khau": "scrypt$14$8$1$quVJT72jfBd1Oq6dby7j3A==$KcuDITzD8UNOhBhZjzo+th+Fyia8rzGOf1vhJe4zHeE=",
+                "bat": true,
+                "pham_vi_toi_da": ["chat"],
+                "tao_luc": "2026-12-19T09:49:45+00:00",
+            },
+            {
+                "id": "nd_a18f92f775d2",
+                "ten_dang_nhap": "binh-mau",
+                "vai": "user",
+                "bam_mat_khau": "scrypt$14$8$1$TIEp7Y+QetdgvhdlJ4Ue9A==$gsXN1ysFcX662Yreej3nebT9TGZvsozBkOw3XflmJFg=",
+                "bat": true,
+                "pham_vi_toi_da": ["chat"],
+                "tao_luc": "2026-12-19T09:49:45+00:00",
+            },
+        ]
+    });
+    may_chu::kho_web::ghi_nguyen_tu(
+        &du_lieu.join("nguoi_dung.json"),
+        nguoi_dung.to_string().as_bytes(),
+    )
+    .unwrap();
+
+    let khoa_khach = json!({
+        "khoa": [
+            {
+                "id": "kk_cb8c269d69d7",
+                "nhan": "Khoá mẫu của Bình",
+                "bat": true,
+                "pham_vi": ["chat"],
+                "chu_id": "nd_a18f92f775d2",
+                "tao_luc": "2026-12-19T09:49:45+00:00",
+                "dung_cuoi": Value::Null,
+                "so_luot": 0,
+                "bam": "3cdb9fa74705a00df06733510c781e25f81841566d7a4bd0d34156adba206642",
+            },
+            {
+                "id": "kk_2948244e874e",
+                "nhan": "Khoá mẫu hạn chỉ ghi ngày",
+                "bat": true,
+                "pham_vi": ["chat"],
+                "chu_id": "nd_a18f92f775d2",
+                "tao_luc": "2026-12-19T09:49:45+00:00",
+                "dung_cuoi": Value::Null,
+                "so_luot": 0,
+                "bam": "e5b7d66639b82662981aeb1e75a0eef445c934d542f6846b7f1c573708e9289a",
+                "het_han": "2030-01-01",
+            },
+        ]
+    });
+    may_chu::kho_web::ghi_nguyen_tu(
+        &du_lieu.join("khoa_khach.json"),
+        khoa_khach.to_string().as_bytes(),
+    )
+    .unwrap();
+
+    let now = may_chu::thoi_gian::unix_now_secs();
+    let luc_tao = may_chu::thoi_gian::ghi_iso_utc_secs(now);
+    let het_han = may_chu::thoi_gian::ghi_iso_utc_secs(now.saturating_add(7_i64 * 86_400_i64));
+    let phien_web = json!({
+        "phien": [
+            {
+                "bam": "62b46e0f1cf3c9f1e1436b6baa158fe0255aa6e08144aa66a200ba3cf0a3610a",
+                "nguoi_dung_id": "nd_348c4c7f0ba4",
+                "tao_luc": luc_tao.as_str(),
+                "dung_cuoi": luc_tao.as_str(),
+                "het_han_tuyet_doi": het_han.as_str(),
+                "csrf": "N6HFV7M6Cw-qHkOremjYJ5Fa4e3OQhGv-AVUOQrulVk",
+            }
+        ]
+    });
+    may_chu::kho_web::ghi_nguyen_tu(
+        &du_lieu.join("phien_web.json"),
+        phien_web.to_string().as_bytes(),
+    )
+    .unwrap();
+
+    let nhat_ky = concat!(
+        r#"{"luc": "2026-12-19T09:49:45.152231Z", "kenh": "quan_tri", "muc": "thong_tin", "tom_tat": "Tạo khoá khách «Khoá mẫu của Bình» (id: kk_cb8c269d69d7)", "ms": null, "them": {"id_khoa": "kk_cb8c269d69d7", "khoa_van_tay": "77f93b230663f721", "nhan": "Khoá mẫu của Bình", "pham_vi": ["chat"], "chu_id": "nd_a18f92f775d2", "nguoi_thuc_hien": "quan_tri"}, "truoc": "GOC", "bam": "7dc0a1a9afdb3a829058c6d0fe14006f0042d2ffa7ccd44d8861313f0ca6f34f"}"#,
+        "\n",
+        r#"{"luc": "2026-12-19T09:49:45.154525Z", "kenh": "quan_tri", "muc": "thong_tin", "tom_tat": "Tạo khoá khách «Khoá mẫu hạn chỉ ghi ngày» (id: kk_2948244e874e)", "ms": null, "them": {"id_khoa": "kk_2948244e874e", "khoa_van_tay": "e3f82a8701424c26", "nhan": "Khoá mẫu hạn chỉ ghi ngày", "pham_vi": ["chat"], "chu_id": "nd_a18f92f775d2", "nguoi_thuc_hien": "quan_tri", "het_han": "2030-01-01"}, "truoc": "7dc0a1a9afdb3a829058c6d0fe14006f0042d2ffa7ccd44d8861313f0ca6f34f", "bam": "0fdbd1acfbe189374d7f7528ce67f641c2f666d25991367df7b2b6c4b91f2569"}"#,
+        "\n",
+    );
+    may_chu::kho_web::ghi_nguyen_tu(
+        &du_lieu.join("nhat_ky/nhat_ky.jsonl"),
+        nhat_ky.as_bytes(),
+    )
+    .unwrap();
+
+    let mau = json!({
+        "khoa_qt": "z3xUC5IGeM4M0Dd5Oo_zaZ2G-VTiOyn_lqIAnJ4OgHk",
+        "khoa_khach": "w2a_iJnRF91aKgTFd0LTfiMDjOTlO5Qz1UWF0wHFe9ieMfs",
+        "khoa_khach_id": "kk_cb8c269d69d7",
+        "khoa_khach_ngay": "w2a__dOSgrjBmH1OmAJCXaS-bO5bdC3sb6kmtT3lJz0JUsw",
+        "khoa_khach_ngay_id": "kk_2948244e874e",
+        "an_id": "nd_348c4c7f0ba4",
+        "binh_id": "nd_a18f92f775d2",
+        "token_an": "phien-mau-cua-an-00000000000000000000000001",
+        "csrf_an": "N6HFV7M6Cw-qHkOremjYJ5Fa4e3OQhGv-AVUOQrulVk",
+        "ma_khoi_phuc": "dpuy-5yvm-4z6g-xr55",
+    });
+    may_chu::kho_web::ghi_nguyen_tu(
+        &du_lieu.join("mau-test.json"),
+        mau.to_string().as_bytes(),
+    )
+    .unwrap();
+}
+
 #[tokio::test]
 async fn kho_python_w2a1_scrypt_phien_hai_buoc_va_chong_leo_thang_idor() {
     let tam = ThuMucTam::tao();
@@ -174,14 +344,32 @@ async fn kho_python_w2a1_scrypt_phien_hai_buoc_va_chong_leo_thang_idor() {
             venv.is_file().then_some(venv)
         })
         .unwrap_or_else(|| PathBuf::from("python3"));
-    let python = Command::new(python_bin)
+    let python = Command::new(&python_bin)
         .current_dir(goc_kho())
         .env("W2A_TEST_XUAT_MAU_RUST", &du_lieu)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .env("PYTEST_ADDOPTS", format!("--basetemp={}", pytest.display()))
         .args(["-m", "pytest", "test/test_web2api_mau_du_lieu_rust.py", "-q", "-p", "no:cacheprovider"])
-        .output().expect("cần môi trường Python kiểm thử của kho");
-    assert!(python.status.success(), "tạo dữ liệu mẫu Python thất bại: {}", python.status);
+        .output();
+    match python {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if stdout.contains("No module named") || stderr.contains("No module named") {
+                ghi_mau_kho_python_tinh(&du_lieu);
+            } else {
+                panic!(
+                    "tạo dữ liệu mẫu Python thất bại ({}):\nstdout:\n{}\nstderr:\n{}",
+                    out.status, stdout, stderr
+                );
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            ghi_mau_kho_python_tinh(&du_lieu);
+        }
+        Err(e) => panic!("không gọi được Python kiểm thử ({}): {e}", python_bin.display()),
+    }
     let mau: Value = serde_json::from_slice(&fs::read(du_lieu.join("mau-test.json")).unwrap()).unwrap();
     let gia_tri = |ten: &str| mau[ten].as_str().unwrap();
     let chinh = (0_u8..32).map(|b| format!("{b:02x}")).collect::<String>();
@@ -281,10 +469,13 @@ async fn kho_python_w2a1_scrypt_phien_hai_buoc_va_chong_leo_thang_idor() {
         assert_eq!(j_nam_khong["error"]["code"], "invalid_value", "{nam_khong}");
     }
 
-    for duong in ["/api/nguoi-dung", "/api/modules"] {
+    for duong in ["/api/nguoi-dung", "/api/modules", "/api/chua-chuyen-test"] {
         let (ma, _, j) = goi(&app, yeu_cau("GET", duong)
             .header(header::AUTHORIZATION, format!("Bearer {}", gia_tri("khoa_qt"))), Value::Null).await;
         if duong.ends_with("/modules") {
+            assert_eq!(ma, 200);
+            assert!(j["modules"].is_array());
+        } else if duong.ends_with("/chua-chuyen-test") {
             assert_eq!(ma, 501);
             assert_eq!(j["error"]["code"], "not_yet_ported");
         } else {

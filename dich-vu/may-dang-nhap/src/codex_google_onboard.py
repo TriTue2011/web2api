@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from .browser_pool import pool
-from .auto_login import click_google_oauth_consent
+from .auto_login import click_google_oauth_consent, tren_accounts
 from .chatgpt_login import _GOOGLE_BTN_SELECTORS
 from .claude_web_login import _pick_google_account
 
@@ -371,7 +371,7 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                 continue
 
             # ── Google accountchooser / consent ──
-            if "accounts.google.com" in url:
+            if tren_accounts(url):
                 # Màn TỪ CHỐI "Trình duyệt hoặc ứng dụng này có thể không an
                 # toàn" (/signin/rejected). Đo thật 30/07: vòng lặp cũ không có
                 # nhánh này nên rơi xuống consent-click vô nghĩa, đọc lại màn

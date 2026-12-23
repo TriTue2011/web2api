@@ -5,8 +5,8 @@
 //! bước 2FA nhận vé gắn IP, có hạn 5 phút và bị thu hồi ngay khi dùng.
 
 mod gioi_han;
-mod mang;
-mod nhat_ky;
+pub(crate) mod mang;
+pub(crate) mod nhat_ky;
 mod tu_phuc_vu;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -28,8 +28,10 @@ use crate::loi::LoiApi;
 use crate::xac_thuc::{LoaiNguoiGoi, tim_khoa_khach_theo_bam, xac_thuc_bearer};
 
 use self::gioi_han::GioiHan;
-use self::mang::{DiaChiKhach, ip_khach_an_toan, xac_dinh_https};
+pub(crate) use self::mang::xac_dinh_https;
+use self::mang::{DiaChiKhach, ip_khach_an_toan};
 pub use self::mang::{CauHinhWeb, la_proxy_tin_cay};
+pub(crate) use self::tu_phuc_vu::{chuan_hoa_pham_vi, kiem_nhan_khoa, van_tay};
 
 type Than = Map<String, Value>;
 
@@ -40,6 +42,31 @@ pub struct TrangThaiWeb {
     nhat_ky: Mutex<nhat_ky::KhoNhatKy>,
     // Chỉ giữ khi kiểm-rồi-ghi, sau khi đọc thân yêu cầu và băm mật khẩu.
     ghi: Mutex<()>,
+}
+
+impl TrangThaiWeb {
+    pub(crate) fn khoa_ghi(&self) -> MutexGuard<'_, ()> {
+        giu(&self.ghi)
+    }
+
+    pub(crate) fn ghi_nhat_ky(
+        &self,
+        state: &AppState,
+        kenh: &str,
+        muc: &str,
+        tom_tat: &str,
+        them: BTreeMap<String, Value>,
+    ) {
+        giu(&self.nhat_ky).ghi(state, kenh, muc, tom_tat, them);
+    }
+
+    pub(crate) fn khoa_nhat_ky(&self) -> MutexGuard<'_, nhat_ky::KhoNhatKy> {
+        giu(&self.nhat_ky)
+    }
+
+    pub(crate) fn che_chuoi_nhat_ky(&self, state: &AppState, van_ban: &str) -> String {
+        nhat_ky::che_chuoi_cong_khai(state, van_ban)
+    }
 }
 
 #[derive(Default)]
@@ -172,19 +199,36 @@ async fn xu_ly(state: &AppState, duong: &str, req: Request) -> Result<Response, 
     }
 }
 
-fn loi(ma: u16, thong_diep: &str, code: &str) -> LoiApi {
+pub(crate) fn loi(ma: u16, thong_diep: &str, code: &str) -> LoiApi {
     LoiApi::new(ma, thong_diep, None, Some(code))
 }
 
-fn json_tra(than: Value) -> Response {
+pub(crate) fn json_tra(than: Value) -> Response {
     Json(than).into_response()
+}
+
+pub(crate) fn ghi_nhat_ky(
+    state: &AppState,
+    kenh: &str,
+    muc: &str,
+    tom_tat: &str,
+    them: BTreeMap<String, Value>,
+) {
+    giu(&state.xac_thuc_web.nhat_ky).ghi(state, kenh, muc, tom_tat, them);
+}
+
+pub(crate) fn nguoi_thuc_hien_tu_phien(phien: &Option<PhienWeb>) -> String {
+    match phien {
+        None => "quan_tri".to_owned(),
+        Some(p) => format!("nguoi_dung:{}", p.nguoi_dung_id),
+    }
 }
 
 fn chuoi<'a>(than: &'a Than, ten: &str) -> &'a str {
     than.get(ten).and_then(Value::as_str).unwrap_or("")
 }
 
-pub(super) fn chuoi_tuy_chon_str<'a>(than: &'a Than, ten: &str) -> Result<&'a str, LoiApi> {
+pub(crate) fn chuoi_tuy_chon_str<'a>(than: &'a Than, ten: &str) -> Result<&'a str, LoiApi> {
     match than.get(ten) {
         None | Some(Value::Null) => Ok(""),
         Some(Value::String(s)) => Ok(s.as_str()),
@@ -209,11 +253,34 @@ fn kiem_json(req: &Request) -> Result<(), LoiApi> {
     Ok(())
 }
 
-async fn doc_than(state: &AppState, req: Request) -> Result<Than, LoiApi> {
+pub(crate) async fn doc_than(state: &AppState, req: Request) -> Result<Than, LoiApi> {
     doc_than_giu(state, req).await.map(|(_, than)| than)
 }
 
-async fn doc_than_giu(state: &AppState, req: Request) -> Result<(Request, Than), LoiApi> {
+pub(crate) async fn doc_than_tuy_chon(state: &AppState, req: Request) -> Result<Than, LoiApi> {
+    let gioi_han = state.cau_hinh.than_toi_da_bytes();
+    let mb = state.cau_hinh.than_toi_da_mb;
+    crate::tuyen::kiem_tra_content_length(req.headers(), gioi_han, mb)?;
+    let bytes = to_bytes(req.into_body(), gioi_han).await.map_err(|_| {
+        LoiApi::new(
+            413_u16,
+            format!("Thân yêu cầu vượt trần {mb} MB (thân JSON; người vận hành đổi bằng WEB2API_THAN_TOI_DA_MB)"),
+            None,
+            Some("request_too_large"),
+        )
+    })?;
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(Map::new());
+    }
+    let v: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| loi(400_u16, "Thân yêu cầu không phải JSON hợp lệ", "invalid_request"))?;
+    match v {
+        Value::Object(than) => Ok(than),
+        _ => Err(loi(400_u16, "Thân yêu cầu phải là đối tượng JSON", "invalid_request")),
+    }
+}
+
+pub(crate) async fn doc_than_giu(state: &AppState, req: Request) -> Result<(Request, Than), LoiApi> {
     let gioi_han = state.cau_hinh.than_toi_da_bytes();
     let mb = state.cau_hinh.than_toi_da_mb;
     crate::tuyen::kiem_tra_content_length(req.headers(), gioi_han, mb)?;
@@ -230,8 +297,97 @@ async fn doc_than_giu(state: &AppState, req: Request) -> Result<(Request, Than),
     }
 }
 
-fn ip_khach(state: &AppState, req: &Request) -> DiaChiKhach {
+pub(crate) fn ip_khach(state: &AppState, req: &Request) -> DiaChiKhach {
     ip_khach_an_toan(&state.cau_hinh.xac_thuc_web, req)
+}
+
+pub(crate) fn kiem_gioi_han_ip_xac_thuc(state: &AppState, req: &Request) -> Result<(), LoiApi> {
+    let cfg = &state.cau_hinh.xac_thuc_web;
+    let ip = ip_khach(state, req);
+    let (bam_khoa, co_bearer) = gioi_han::bam_khoa_thu(req.headers());
+    giu(&state.xac_thuc_web.gioi_han).ip_kiem(cfg, ip, &bam_khoa, co_bearer)
+}
+
+pub(crate) fn ghi_sai_ip_xac_thuc(state: &AppState, req: &Request) {
+    let cfg = &state.cau_hinh.xac_thuc_web;
+    let ip = ip_khach(state, req);
+    let (bam_khoa, _) = gioi_han::bam_khoa_thu(req.headers());
+    giu(&state.xac_thuc_web.gioi_han).ip_sai(cfg, ip, &bam_khoa);
+}
+
+pub(crate) fn xac_thuc_v1(
+    state: &AppState,
+    req: &Request,
+) -> Result<(crate::xac_thuc::DanhTinh, Option<PhienWeb>, crate::xac_thuc::GiuChoDongThoi), LoiApi> {
+    if req.headers().contains_key(header::AUTHORIZATION) {
+        let cfg = &state.cau_hinh.xac_thuc_web;
+        let ip = ip_khach(state, req);
+        let (bam_khoa, co_bearer) = gioi_han::bam_khoa_thu(req.headers());
+        giu(&state.xac_thuc_web.gioi_han).ip_kiem(cfg, ip, &bam_khoa, co_bearer)?;
+        let danh_tinh = match xac_thuc_bearer(
+            &state.cau_hinh,
+            &state.kho_xac_thuc,
+            state.bo_giai_ma.as_ref(),
+            state.bo_bam.as_ref(),
+            req.headers(),
+        ) {
+            Ok(dt) => {
+                giu(&state.xac_thuc_web.gioi_han).ip_dung(cfg, ip, &bam_khoa, co_bearer);
+                dt
+            }
+            Err(e) => {
+                if e.ma == 401 {
+                    giu(&state.xac_thuc_web.gioi_han).ip_sai(cfg, ip, &bam_khoa);
+                }
+                return Err(e);
+            }
+        };
+        let khach_id = if danh_tinh.loai == LoaiNguoiGoi::Khach {
+            Some(danh_tinh.id.as_str())
+        } else {
+            None
+        };
+        let giu_slot = state.bo_dem_dong_thoi.giu_cho(khach_id)?;
+        return Ok((danh_tinh, None, giu_slot));
+    }
+
+    let cfg = &state.cau_hinh.xac_thuc_web;
+    let ip = ip_khach(state, req);
+    let (bam_khoa, _) = gioi_han::bam_khoa_thu(req.headers());
+    giu(&state.xac_thuc_web.gioi_han).ip_kiem(cfg, ip, &bam_khoa, false)?;
+    let (nd, phien) = match kiem_phien(state, req, true) {
+        Ok(kq) => kq,
+        Err(loi) => {
+            if loi.ma == 401 {
+                giu(&state.xac_thuc_web.gioi_han).ip_sai(cfg, ip, &bam_khoa);
+            }
+            return Err(loi);
+        }
+    };
+    if nd.vai != "admin" {
+        return Err(LoiApi::cam_truy_cap());
+    }
+    let giu_slot = state.bo_dem_dong_thoi.giu_cho(None)?;
+    Ok((
+        crate::xac_thuc::DanhTinh {
+            loai: LoaiNguoiGoi::QuanTri,
+            id: format!("nguoi_dung:{}", nd.id),
+            pham_vi: vec!["*".to_string()],
+        },
+        Some(phien),
+        giu_slot,
+    ))
+}
+
+pub(crate) fn nguoi_goi_quan_tri(state: &AppState, req: &Request) -> Result<(String, Option<PhienWeb>), LoiApi> {
+    chan_khach(state, req)?;
+    let phien = phien_quan_tri(state, req)?;
+    let ten = if let Some(ref p) = phien {
+        format!("nguoi_dung:{}", p.nguoi_dung_id)
+    } else {
+        "quan_tri".to_string()
+    };
+    Ok((ten, phien))
 }
 
 fn bang_bearer(state: &AppState, req: &Request) -> Result<LoaiNguoiGoi, LoiApi> {
@@ -287,7 +443,7 @@ fn kiem_csrf(req: &Request, phien: &PhienWeb) -> Result<(), LoiApi> {
     Ok(())
 }
 
-fn kiem_phien(
+pub(crate) fn kiem_phien(
     state: &AppState, req: &Request, cho_quan_tri: bool,
 ) -> Result<(NguoiDung, PhienWeb), LoiApi> {
     if req.headers().contains_key(header::AUTHORIZATION) {
@@ -386,7 +542,7 @@ fn ghi_canh_bao_dang_nhap_that_bai(
     giu(&state.xac_thuc_web.nhat_ky).ghi(state, "quan_tri", "canh_bao", &tom_tat, them);
 }
 
-fn phien_quan_tri(state: &AppState, req: &Request) -> Result<Option<PhienWeb>, LoiApi> {
+pub(crate) fn phien_quan_tri(state: &AppState, req: &Request) -> Result<Option<PhienWeb>, LoiApi> {
     state.cau_hinh.xac_thuc_web.kiem_ip_quan_tri(req)?;
     let cfg = &state.cau_hinh.xac_thuc_web;
     let ip = ip_khach(state, req);
@@ -423,7 +579,7 @@ pub fn can_quan_tri(state: &AppState, req: &Request) -> Result<(), LoiApi> {
     phien_quan_tri(state, req).map(|_| ())
 }
 
-fn kiem_step_up(state: &AppState, phien: &Option<PhienWeb>) -> Result<(), LoiApi> {
+pub(crate) fn kiem_step_up(state: &AppState, phien: &Option<PhienWeb>) -> Result<(), LoiApi> {
     if phien
         .as_ref()
         .is_some_and(|p| !p.da_xac_nhan_lai(state.kho_web.stepup_cua_so_giay()))
@@ -565,7 +721,76 @@ async fn dang_nhap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     Ok(tra)
 }
 
-fn kiem_ma_2fa(state: &AppState, ip: DiaChiKhach, id: &str, ma: &str) -> Result<bool, LoiApi> {
+/// Xác minh bằng chứng tươi cho phiên web quản trị (từ chối Bearer admin).
+/// Dùng cho các thao tác tiết lộ bí mật nhạy cảm như `POST /api/trinh-duyet/mat-khau-vnc/hien`.
+///
+/// Toàn bộ thao tác đọc `req: &Request` (`!Sync` do `axum::body::Body`) được thực hiện đồng bộ
+/// trước khi dựng `async move`, bảo đảm `Future` trả về luôn `Send`.
+pub(crate) fn xac_thuc_bang_chung_tuoi_web<'a>(
+    state: &'a AppState,
+    req: &Request,
+    than: &Than,
+) -> impl std::future::Future<Output = Result<NguoiDung, LoiApi>> + Send + use<'a> {
+    let chuan_bi: Result<Result<(NguoiDung, DiaChiKhach, String, String), NguoiDung>, LoiApi> = (|| {
+        let (nd, _) = kiem_phien(state, req, true)?;
+        let ip = ip_khach(state, req);
+        let bat_2fa = state.kho_web.trang_thai_2fa(&nd.id)?.0;
+        if bat_2fa {
+            let ma = chuoi_tuy_chon_str(than, "ma_2fa")?.trim();
+            if ma.is_empty() {
+                return Err(loi(
+                    401_u16,
+                    "Tài khoản đã bật 2FA: cần cung cấp «ma_2fa» tươi để thực hiện thao tác này.",
+                    "can_ma_2fa",
+                ));
+            }
+            if !kiem_ma_2fa(state, ip, &nd.id, ma)? {
+                return Err(loi(
+                    401_u16,
+                    "Mã xác thực hai bước không chính xác.",
+                    "invalid_totp",
+                ));
+            }
+            return Ok(Err(nd));
+        }
+
+        let mk = chuoi_tuy_chon_str(than, "mat_khau")?;
+        if mk.is_empty() {
+            return Err(loi(
+                401_u16,
+                "Cần nhập mật khẩu quản trị viên để thực hiện thao tác này.",
+                "invalid_credentials",
+            ));
+        }
+        let (bam_khoa, _) = gioi_han::bam_khoa_thu(req.headers());
+        Ok(Ok((nd, ip, mk.to_owned(), bam_khoa)))
+    })();
+
+    async move {
+        let (nd, ip, mk, bam_khoa) = match chuan_bi {
+            Ok(Ok(v)) => v,
+            Ok(Err(nd_2fa)) => return Ok(nd_2fa),
+            Err(e) => return Err(e),
+        };
+        let cfg = &state.cau_hinh.xac_thuc_web;
+        if let Err(e) = tu_phuc_vu::kiem_mat_khau(state, &nd, &mk, ip, || {
+            loi(
+                401_u16,
+                "Mật khẩu quản trị viên không chính xác.",
+                "invalid_credentials",
+            )
+        })
+        .await
+        {
+            giu(&state.xac_thuc_web.gioi_han).ip_sai(cfg, ip, &bam_khoa);
+            return Err(e);
+        }
+        let _ = giu(&state.xac_thuc_web.gioi_han).ten_dung(cfg, ip, &nd.ten_dang_nhap);
+        Ok(nd)
+    }
+}
+
+pub(crate) fn kiem_ma_2fa(state: &AppState, ip: DiaChiKhach, id: &str, ma: &str) -> Result<bool, LoiApi> {
     giu(&state.xac_thuc_web.gioi_han).hai_buoc_kiem(ip, id)?;
     let dung = state.kho_web.xac_thuc_ma_2fa(id, ma)?;
     if !dung {
@@ -619,6 +844,7 @@ fn dang_xuat(state: &AppState, req: &Request) -> Result<Response, LoiApi> {
     let _ghi = giu(&state.xac_thuc_web.ghi);
     let (_, phien) = kiem_phien(state, req, false)?;
     state.kho_web.thu_hoi_phien(&phien.bam)?;
+    state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(&phien.nguoi_dung_id);
     let mut tra = json_tra(json!({"ok": true}));
     for cookie in [
         "__Host-w2a_phien=; Max-Age=0; HttpOnly; Path=/; SameSite=Strict; Secure",

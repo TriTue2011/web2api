@@ -1,0 +1,789 @@
+//! Module `meta-ai`: trò chuyện, vẽ và sửa ảnh bằng tài khoản meta.ai của người dùng.
+//!
+//! Trang meta.ai gửi câu hỏi qua một kết nối WebSocket tới `gateway.meta.ai`: khung nhị phân, bên trong là protobuf bọc JSON. Khoá truy
+//! cập nằm trong trang chủ sau khi đăng nhập, dịch vụ đăng nhập đọc giúp. Định dạng đo trên tài khoản thật ngày 23/12/2026.
+
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use futures_util::{SinkExt, StreamExt};
+use rustls::pki_types::ServerName;
+use serde_json::{Map, Value, json};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::{Error as LoiWs, Message};
+
+use crate::anh_ai::yeu_cau::{self, AnhVao, YeuCau};
+use crate::be_tai_khoan::{Be, LyDo, NghiViec};
+use crate::cau_hinh::CauHinh;
+use crate::chuyen_tiep_openai::ket_noi_ghim;
+use crate::crypto::BoGiaiMaKhoa;
+use crate::kho;
+use crate::loi::LoiApi;
+use crate::muse_web::cong::{Day, tls};
+use crate::nha_cung_cap::{
+    BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, SoNhaCungCap, ThongTinModel,
+};
+use crate::ssrf::kiem_va_phan_giai_url;
+use crate::tin_chat;
+use crate::tuyen::doc_phan_hoi_co_tran;
+use crate::yeu_cau_tep::YeuCauTep;
+
+const ID: &str = "meta-ai";
+const TEN: &str = "Meta AI";
+const TIEN_TO: &str = "meta-ai";
+const TRANG: &str = "https://www.meta.ai";
+const CONG: &str = "https://gateway.meta.ai";
+const TAI_LEN: &str = "https://rupload.meta.ai";
+const UA: &str = concat!("web2api/", env!("CARGO_PKG_VERSION"));
+/// Mã ứng dụng công khai của trang meta.ai, chung cho mọi người dùng.
+const UNG_DUNG: &str = "1522763855472543";
+const HAN_MO: Duration = Duration::from_secs(20);
+/// Im lặng tối đa giữa hai tin của máy chủ; lúc vẽ ảnh có quãng gần mười giây không có tin nào.
+const HAN_IM: Duration = Duration::from_secs(90);
+const ANH_TOI_DA_MB: usize = 25;
+const CHAT: &str = "chat";
+/// Tính năng tạo ảnh trong bể tài khoản, tách khỏi chat vì có thể hết lượt riêng.
+const ANH: &str = "anh";
+
+fn mili() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+fn bay_gio() -> u64 {
+    mili() / 1000
+}
+
+fn uuid() -> String {
+    let n = (rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62)) | (0x4 << 76) | (0x2 << 62);
+    let h = format!("{n:032x}");
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+// ── Protobuf ──
+
+/// Ghi protobuf: chỉ cần hai kiểu, số nguyên và chuỗi byte (gồm cả thông điệp con).
+#[derive(Default)]
+struct Ghi(Vec<u8>);
+
+impl Ghi {
+    fn vi(&mut self, mut n: u64) {
+        while n > 0x7f {
+            self.0.push((n & 0x7f) as u8 | 0x80);
+            n >>= 7;
+        }
+        self.0.push(n as u8);
+    }
+
+    fn so(mut self, truong: u64, n: u64) -> Self {
+        self.vi(truong << 3);
+        self.vi(n);
+        self
+    }
+
+    fn chu(mut self, truong: u64, b: impl AsRef<[u8]>) -> Self {
+        let b = b.as_ref();
+        self.vi(truong << 3 | 2);
+        self.vi(b.len() as u64);
+        self.0.extend_from_slice(b);
+        self
+    }
+
+    fn con(self, truong: u64, m: Self) -> Self {
+        self.chu(truong, m.0)
+    }
+}
+
+enum GiaTri<'a> {
+    So(u64),
+    Byte(&'a [u8]),
+}
+
+fn doc_vi(b: &mut &[u8]) -> Option<u64> {
+    let mut r = 0_u64;
+    for i in 0..10_u32 {
+        let (&c, sau) = b.split_first()?;
+        *b = sau;
+        r |= u64::from(c & 0x7f).checked_shl(7 * i)?;
+        if c < 0x80 {
+            return Some(r);
+        }
+    }
+    None
+}
+
+/// Các trường của một thông điệp; hỏng giữa chừng thì `None`.
+fn doc_pb(mut b: &[u8]) -> Option<Vec<(u64, GiaTri<'_>)>> {
+    let mut ds = Vec::new();
+    while !b.is_empty() {
+        let k = doc_vi(&mut b)?;
+        let dai = match k & 7 {
+            0 => {
+                ds.push((k >> 3, GiaTri::So(doc_vi(&mut b)?)));
+                continue;
+            }
+            1 => 8,
+            2 => usize::try_from(doc_vi(&mut b)?).ok()?,
+            5 => 4,
+            _ => return None,
+        };
+        let (dau, sau) = b.split_at_checked(dai)?;
+        b = sau;
+        ds.push((k >> 3, GiaTri::Byte(dau)));
+    }
+    Some(ds)
+}
+
+fn byte_cua<'a>(ds: &[(u64, GiaTri<'a>)], truong: u64) -> Option<&'a [u8]> {
+    ds.iter().find_map(|(k, v)| match v {
+        GiaTri::Byte(b) if *k == truong => Some(*b),
+        _ => None,
+    })
+}
+
+// ── Lỗi ──
+
+/// Vì sao một lượt hỏng.
+#[derive(Debug, PartialEq, Eq)]
+enum Hong {
+    Phien,
+    HetLuot,
+    /// Máy chủ đóng lượt mà chưa trả lời gì.
+    TuChoi,
+    HetGio,
+    Ma(u16),
+    KetNoi,
+    /// Meta trả lời bằng chữ thay cho ảnh; kèm lời của Meta.
+    KhongAnh(String),
+}
+
+/// Lỗi trả khách, và lý do ghi cho tài khoản nếu lỗi thuộc về tài khoản.
+fn phan_loai(e: &Hong) -> (LoiApi, Option<LyDo>) {
+    let loi = |ma: u16, tin: String, code: &str| LoiApi::new(ma, format!("{TEN}: {tin}"), Some("api_error"), Some(code));
+    match e {
+        Hong::Phien => (loi(503, LyDo::CanDangNhapLai.thong_diep().into(), "no_account_available"), Some(LyDo::CanDangNhapLai)),
+        Hong::HetLuot => (loi(429, LyDo::HetHanMuc.thong_diep().into(), "rate_limit_exceeded"), Some(LyDo::HetHanMuc)),
+        Hong::TuChoi => (loi(502, "đóng lượt này mà không trả lời".into(), "upstream_error"), None),
+        Hong::HetGio => (loi(504, "không trả lời kịp".into(), "timeout"), None),
+        Hong::Ma(ma) => (loi(502, format!("từ chối yêu cầu, mã {ma}"), "upstream_error"), None),
+        Hong::KetNoi => (loi(502, "mất kết nối".into(), "upstream_unreachable"), None),
+        Hong::KhongAnh(chu) => (loi(502, format!("không trả về ảnh. Lời của Meta AI: «{}»", chu.chars().take(300).collect::<String>()), "no_image"), None),
+    }
+}
+
+fn tu_ma_http(ma: u16) -> Hong {
+    match ma {
+        401 | 403 => Hong::Phien,
+        429 => Hong::HetLuot,
+        ma => Hong::Ma(ma),
+    }
+}
+
+// ── Kết nối ──
+
+/// Ba máy chủ của Meta; bài thử thay cả ba bằng một máy giả.
+#[derive(Clone)]
+struct Noi {
+    cong: String,
+    tai_len: String,
+    cho_phep_loopback: bool,
+}
+
+struct Ws(WebSocketStream<Box<dyn Day>>);
+
+const KHUNG_MO: u8 = 0x0f;
+const KHUNG_DU_LIEU: u8 = 0x0d;
+const KHUNG_HET: u8 = 0x0e;
+
+/// Đầu khung: loại, số luồng (2 byte), độ dài phần thân (3 byte, nhỏ trước).
+fn khung(loai: u8, than: &[u8]) -> Vec<u8> {
+    let dai = u32::try_from(than.len()).unwrap_or(u32::MAX).to_le_bytes();
+    [&[loai, 0, 0, dai[0], dai[1], dai[2]], than].concat()
+}
+
+impl Ws {
+    async fn mo(noi: &Noi, khoa: &str, hoi_thoai: &str) -> Result<Self, Hong> {
+        timeout(HAN_MO, Self::mo_khong_han(noi, khoa, hoi_thoai)).await.map_err(|_| Hong::HetGio)?
+    }
+
+    async fn mo_khong_han(noi: &Noi, khoa: &str, hoi_thoai: &str) -> Result<Self, Hong> {
+        let (url, host, port, ip) = kiem_va_phan_giai_url(&noi.cong, noi.cho_phep_loopback).await.map_err(|_| Hong::KetNoi)?;
+        let tcp = TcpStream::connect(SocketAddr::new(ip, port)).await.map_err(|_| Hong::KetNoi)?;
+        let day: Box<dyn Day> = if url.scheme() == "https" {
+            let ten = ServerName::try_from(host).map_err(|_| Hong::KetNoi)?;
+            Box::new(tls().connect(ten, tcp).await.map_err(|_| Hong::KetNoi)?)
+        } else {
+            Box::new(tcp)
+        };
+        let mut dia_chi = url;
+        dia_chi.set_path("/ws/clippy");
+        dia_chi.query_pairs_mut().extend_pairs([
+            ("x-dgw-appid", UNG_DUNG),
+            ("x-dgw-appversion", "1.0.0"),
+            ("x-dgw-authtype", "15:0"),
+            ("x-dgw-version", "5"),
+            ("x-dgw-uuid", "0"),
+            ("x-dgw-tier", "prod"),
+            ("Authorization", khoa),
+            ("x-dgw-app-origin", "meta.ai"),
+            ("x-dgw-app-clippy-request-id", &uuid()),
+        ]);
+        let mut yc = dia_chi.as_str().replacen("http", "ws", 1).into_client_request().map_err(|_| Hong::KetNoi)?;
+        yc.headers_mut().insert("User-Agent", HeaderValue::from_static(UA));
+        yc.headers_mut().insert("Origin", HeaderValue::from_static(TRANG));
+        let mut ws = match tokio_tungstenite::client_async(yc, day).await {
+            Ok((ws, _)) => Self(ws),
+            Err(LoiWs::Http(r)) => return Err(tu_ma_http(r.status().as_u16())),
+            Err(_) => return Err(Hong::KetNoi),
+        };
+        let gioi_thieu = json!({"x-dgw-app-x-ecto-conversation-id": hoi_thoai, "x-dgw-app-client-payload-type": "PROTO_INSIDE_JSON"});
+        ws.gui(khung(KHUNG_MO, gioi_thieu.to_string().as_bytes())).await?;
+        loop {
+            let b = ws.nhan().await?;
+            if b.first() == Some(&KHUNG_MO) {
+                let chu = String::from_utf8_lossy(&b);
+                if chu.contains("\"code\":200}") {
+                    return Ok(ws);
+                }
+                // Khoá hết hạn: «Unauthorized 401», không theo dạng JSON của lượt nhận.
+                return Err(tu_ma_http(chu.rsplit(|c: char| !c.is_ascii_digit()).find_map(|s| s.parse().ok()).unwrap_or(0)));
+            }
+        }
+    }
+
+    async fn gui(&mut self, b: Vec<u8>) -> Result<(), Hong> {
+        self.0.send(Message::binary(b)).await.map_err(|_| Hong::KetNoi)
+    }
+
+    async fn nhan(&mut self) -> Result<Vec<u8>, Hong> {
+        timeout(HAN_IM, async {
+            loop {
+                match self.0.next().await {
+                    Some(Ok(Message::Binary(b))) => return Ok(b.to_vec()),
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(Hong::KetNoi),
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await
+        .map_err(|_| Hong::HetGio)?
+    }
+}
+
+// ── Câu hỏi ──
+
+/// Ảnh đã tải lên Meta.
+struct DaTai {
+    ma: u64,
+    kieu: &'static str,
+}
+
+async fn tai_len(noi: &Noi, khoa: &str, a: &AnhVao) -> Result<DaTai, Hong> {
+    let (client, goc) = ket_noi_ghim(&noi.tai_len, TEN, noi.cho_phep_loopback, Duration::from_secs(60), false).await.map_err(|_| Hong::KetNoi)?;
+    let r = client
+        .post(format!("{goc}/gen_ai_document_gen_ai_tenant/{}", uuid()))
+        .header("User-Agent", UA)
+        .header("Authorization", format!("OAuth {khoa}"))
+        .header("desired_upload_handler", "genai_document")
+        .header("is_abra_user", "true")
+        .header("ecto_auth_token", "true")
+        .header("X-Entity-Length", a.du_lieu.len())
+        .header("X-Entity-Name", "image")
+        .header("X-Entity-Type", a.kieu)
+        .header("Offset", "0")
+        .body(a.du_lieu.clone())
+        .send()
+        .await
+        .map_err(|_| Hong::KetNoi)?;
+    if !r.status().is_success() {
+        return Err(tu_ma_http(r.status().as_u16()));
+    }
+    let v: Value = r.json().await.map_err(|_| Hong::KetNoi)?;
+    let ma = v["media_id"].as_u64().or_else(|| v["media_id"].as_str()?.parse().ok()).ok_or(Hong::TuChoi)?;
+    Ok(DaTai { ma, kieu: a.kieu })
+}
+
+fn cau_hoi(hoi_thoai: &str, che_do: &str, loi_nhan: &str, anh: &[DaTai]) -> Vec<u8> {
+    let yeu_cau = uuid();
+    let luc = mili();
+    let khach = Ghi::default()
+        .chu(2, UNG_DUNG)
+        .chu(10, "ECTO1")
+        .con(12, Ghi::default().con(3, Ghi::default().so(1, 1000).chu(2, che_do)).con(4, Ghi::default().so(1, 1)))
+        .chu(15, UA);
+    let dau: String = (0..anh.len()).map(|i| format!("<|attachment:{i}|> ")).collect();
+    let dinh_danh = Ghi::default()
+        .chu(1, uuid())
+        .con(2, Ghi::default().chu(1, hoi_thoai).so(2, luc).so(3, luc << 22 | u64::from(rand::random::<u32>() >> 10)))
+        .so(5, 1);
+    let mut tin = Ghi::default().con(1, dinh_danh).chu(2, format!("{dau}{loi_nhan}"));
+    for (i, a) in anh.iter().enumerate() {
+        tin = tin.con(3, Ghi::default().con(1, Ghi::default().so(1, a.ma)).so(2, 1).chu(3, "").so(5, i as u64).chu(6, a.kieu).chu(7, "image"));
+    }
+    tin = tin.con(4, Ghi::default().chu(1, "0"));
+    let goi = Ghi::default().con(1, Ghi::default().con(1, khach).chu(6, &yeu_cau)).con(2, tin);
+    let than = json!({"req-id": yeu_cau, "payload": B64.encode(goi.0)}).to_string();
+    khung(KHUNG_DU_LIEU, &[&[0x00, 0x80], than.as_bytes()].concat())
+}
+
+// ── Câu trả lời ──
+
+/// Một khung trả lời: chữ đọc được tới lúc này, và địa chỉ ảnh Meta vừa vẽ.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Tra {
+    chu: String,
+    anh: Vec<String>,
+    het: bool,
+}
+
+/// Khung giữa chừng chỉ có các mục hiển thị; khung cuối có thêm bản Markdown trọn vẹn (bảng, mã, công thức).
+fn doc_tra(b: &[u8]) -> Option<Tra> {
+    let ngoai = doc_pb(b)?;
+    let phan = doc_pb(byte_cua(&doc_pb(byte_cua(&ngoai, 1)?)?, 4)?)?;
+    let het = ngoai.iter().any(|(k, v)| *k == 3 && matches!(v, GiaTri::So(1)));
+    let v: Value = byte_cua(&phan, 10).and_then(|j| serde_json::from_slice(j).ok()).unwrap_or(Value::Null);
+    let muc: Vec<&Value> = v["sections"].as_array().map_or(&[][..], Vec::as_slice).iter().map(|s| &s["view_model"]["primitive"]).collect();
+    let anh = muc
+        .iter()
+        .filter(|m| m["source"]["source_type"] == "IMAGE_GEN")
+        .filter_map(|m| m["full_image"]["url"].as_str().map(str::to_string))
+        .collect();
+    let chu = if het {
+        String::from_utf8_lossy(byte_cua(&phan, 2).unwrap_or_default()).into_owned()
+    } else {
+        // Bảng, mã, công thức chỉ chắc chữ ở bản cuối, nên bản giữa chừng dừng ngay trước mục đầu tiên không phải chữ.
+        let mut chu = String::new();
+        for m in muc.iter().filter(|m| m["__typename"] != "GenAIBotThinkingStatusPrimitive") {
+            let Some(c) = m["text"].as_str().filter(|_| m["__typename"] == "GenAIMarkdownTextUXPrimitive") else { break };
+            if let Some((truoc, _)) = c.split_once("{{") {
+                chu.push_str(truoc);
+                break;
+            }
+            chu.push_str(c);
+            if muc.len() > 1 {
+                chu.push_str("\n\n");
+            }
+        }
+        chu.trim_end().to_string()
+    };
+    Some(Tra { chu, anh, het })
+}
+
+/// Bản cuối trỏ ảnh bằng đường nội bộ của Meta; thay bằng địa chỉ tải được, theo đúng thứ tự.
+fn thay_anh(chu: &str, anh: &[String]) -> String {
+    let mut ra = String::new();
+    let (mut con, mut ds) = (chu, anh.iter());
+    while let Some((truoc, sau)) = con.split_once("](container://") {
+        let Some((_, cuoi)) = sau.split_once(')') else { break };
+        ra.push_str(truoc);
+        ra.push_str("](");
+        ra.push_str(ds.next().map_or("", String::as_str));
+        ra.push(')');
+        con = cuoi;
+    }
+    ra + con
+}
+
+struct Luot {
+    ws: Ws,
+    /// Phần chữ đã phát.
+    da_phat: String,
+    /// Chữ đã nhận mà chưa phát: đọc trước để lỗi tới ngay từ đầu vẫn đổi được tài khoản.
+    cho: Option<String>,
+    anh: Vec<String>,
+    het: bool,
+}
+
+impl Luot {
+    async fn bat_dau(noi: &Noi, khoa: &str, che_do: &str, loi_nhan: &str, anh: &[AnhVao]) -> Result<Self, Hong> {
+        let mut da_tai = Vec::new();
+        for a in anh {
+            da_tai.push(tai_len(noi, khoa, a).await?);
+        }
+        let hoi_thoai = uuid();
+        let mut ws = Ws::mo(noi, khoa, &hoi_thoai).await?;
+        ws.gui(cau_hoi(&hoi_thoai, che_do, loi_nhan, &da_tai)).await?;
+        let mut l = Self { ws, da_phat: String::new(), cho: None, anh: Vec::new(), het: false };
+        l.cho = l.doc().await?;
+        Ok(l)
+    }
+
+    /// Phần chữ mới; `None` khi trả lời xong.
+    async fn ke(&mut self) -> Result<Option<String>, Hong> {
+        match self.cho.take() {
+            Some(c) => Ok(Some(c)),
+            None => self.doc().await,
+        }
+    }
+
+    async fn tron(&mut self) -> Result<String, Hong> {
+        while self.ke().await?.is_some() {}
+        Ok(std::mem::take(&mut self.da_phat))
+    }
+
+    async fn doc(&mut self) -> Result<Option<String>, Hong> {
+        while !self.het {
+            let b = self.ws.nhan().await?;
+            match b.first() {
+                Some(&KHUNG_HET) => return Err(Hong::TuChoi),
+                Some(&KHUNG_DU_LIEU) => {}
+                _ => continue,
+            }
+            let Some(mut t) = b.get(8..).and_then(doc_tra) else { continue };
+            self.het = t.het;
+            if t.anh.len() > self.anh.len() {
+                self.anh = t.anh;
+            }
+            if t.het {
+                t.chu = thay_anh(&t.chu, &self.anh);
+                if t.chu.is_empty() && self.da_phat.is_empty() {
+                    return Err(Hong::TuChoi);
+                }
+            }
+            // Bản sau thường nối dài bản trước. Bản cuối viết khác đi thì phát tiếp từ chỗ bắt đầu khác, để không mất chữ nào.
+            let chung: usize = self.da_phat.chars().zip(t.chu.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+            if chung == t.chu.len() || (!t.het && chung < self.da_phat.len()) {
+                continue;
+            }
+            let moi = t.chu.split_off(chung);
+            self.da_phat.push_str(&moi);
+            return Ok(Some(moi));
+        }
+        Ok(None)
+    }
+}
+
+// ── Ảnh ──
+
+/// Ảnh nằm ở kho ảnh công khai của Meta; chỉ nhận địa chỉ thuộc kho đó.
+async fn tai_ve(noi: &Noi, dia_chi: &str) -> Result<Vec<u8>, Hong> {
+    let url = reqwest::Url::parse(dia_chi).map_err(|_| Hong::KetNoi)?;
+    let may = url.host_str().unwrap_or("");
+    let cua_meta = url.scheme() == "https" && [".fbcdn.net", ".metaaiusercontent.com"].iter().any(|d| may.ends_with(d));
+    if !cua_meta && !(noi.cho_phep_loopback && may == "127.0.0.1") {
+        return Err(Hong::KetNoi);
+    }
+    let (client, _) = ket_noi_ghim(dia_chi, TEN, noi.cho_phep_loopback, Duration::from_secs(60), false).await.map_err(|_| Hong::KetNoi)?;
+    let r = client.get(url).header("User-Agent", UA).send().await.map_err(|_| Hong::KetNoi)?;
+    if !r.status().is_success() {
+        return Err(Hong::Ma(r.status().as_u16()));
+    }
+    let b = doc_phan_hoi_co_tran(r, ANH_TOI_DA_MB << 20, ANH_TOI_DA_MB as f64, TEN).await.map_err(|_| Hong::KetNoi)?;
+    yeu_cau::kieu_anh(&b).map(|_| b).ok_or(Hong::KetNoi)
+}
+
+async fn ve_mot(noi: &Noi, khoa: &str, yc: &YeuCau) -> Result<Vec<Vec<u8>>, Hong> {
+    let mut l = Luot::bat_dau(noi, khoa, "MODE_FAST", &yeu_cau::loi_ve(yc), &yc.anh).await?;
+    let chu = l.tron().await?;
+    if l.anh.is_empty() {
+        return Err(Hong::KhongAnh(chu));
+    }
+    let mut ds = Vec::new();
+    for a in &l.anh {
+        ds.push(tai_ve(noi, a).await?);
+    }
+    Ok(ds)
+}
+
+// ── Tài khoản ──
+
+#[derive(Clone)]
+struct TaiKhoan {
+    email: String,
+    khoa: String,
+}
+
+#[derive(Default)]
+struct TrangThai {
+    ds: Vec<TaiKhoan>,
+    be: Be,
+}
+
+fn doc_phien(du_lieu: &Value) -> Result<String, &'static str> {
+    du_lieu["access_token"]
+        .as_str()
+        .filter(|k| k.starts_with("ecto1:") && k.len() <= 4096 && k.bytes().all(|b| b.is_ascii_graphic()))
+        .map(str::to_string)
+        .ok_or("Phiên Meta AI thiếu khoá truy cập. Đăng nhập lại để lấy khoá mới.")
+}
+
+type LuotThu<'a, T> = Pin<Box<dyn Future<Output = Result<T, Hong>> + Send + 'a>>;
+
+pub struct MetaAi {
+    noi: Noi,
+    tt: Mutex<TrangThai>,
+}
+
+pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCungCap) {
+    let bi_mat = match kho::doc_bi_mat_module_json(cau_hinh, ID, bo_giai_ma) {
+        Ok(v) => v.unwrap_or(Value::Null),
+        Err(e) => {
+            tracing::warn!(module = ID, loi = %e, "không đọc được kho phiên, module không chạy");
+            return;
+        }
+    };
+    let cong_khai = kho::doc_cau_hinh_cong_khai_module(&cau_hinh.data_dir, ID).unwrap_or(Value::Null);
+    // Khoá chỉ được gửi tới Meta; địa chỉ khác chỉ dành cho kiểm thử trên chính máy này.
+    let thu = cong_khai["goc_thu"].as_str().filter(|g| {
+        cau_hinh.cho_phep_loopback && reqwest::Url::parse(g).is_ok_and(|u| u.host_str() == Some("127.0.0.1"))
+    });
+    let noi = Noi {
+        cong: thu.unwrap_or(CONG).to_string(),
+        tai_len: thu.unwrap_or(TAI_LEN).to_string(),
+        cho_phep_loopback: cau_hinh.cho_phep_loopback,
+    };
+    let m = MetaAi { noi, tt: Mutex::default() };
+    m.nap_phien(bi_mat["phien_dang_nhap_tu_dong"].as_object().unwrap_or(&Map::new()));
+    so.dang_ky(Arc::new(m));
+}
+
+/// Tên model → tên trả khách và chế độ của Meta.
+fn che_do(than: &Value) -> Result<(&'static str, &'static str), LoiApi> {
+    let model = than["model"].as_str().unwrap_or("");
+    match model.strip_prefix("meta-ai/").unwrap_or(model) {
+        "" | "auto" | "fast" => Ok(("meta-ai/fast", "MODE_FAST")),
+        "thinking" => Ok(("meta-ai/thinking", "MODE_THINKING")),
+        _ => Err(LoiApi::new(404, format!("{TEN} chỉ có model «fast» và «thinking»."), Some("invalid_request_error"), Some("model_not_found"))),
+    }
+}
+
+impl MetaAi {
+    fn khoa_tt(&self) -> MutexGuard<'_, TrangThai> {
+        self.tt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn loi_het_tai_khoan(&self, kn: &str) -> LoiApi {
+        let ds = self.khoa_tt().be.trang_thai(kn, bay_gio());
+        if ds.is_empty() {
+            return LoiApi::new(503, format!("{TEN} chưa có tài khoản nào đăng nhập."), Some("api_error"), Some("no_account_available"));
+        }
+        let ly_do: Vec<String> = ds.iter().filter_map(|s| Some(format!("tài khoản {}: {}", s.thu_tu, s.ly_do?.thong_diep()))).collect();
+        LoiApi::new(503, format!("Không còn tài khoản {TEN} dùng được ({}).", ly_do.join(" ; ")), Some("api_error"), Some("no_account_available"))
+    }
+
+    fn ung_vien(&self, kn: &str) -> Vec<TaiKhoan> {
+        let mut tt = self.khoa_tt();
+        let ma = tt.be.thu_tu_thu(kn, bay_gio());
+        ma.iter().filter_map(|m| tt.ds.iter().find(|t| t.email == *m).cloned()).collect()
+    }
+
+    /// Chạy `viec` với từng tài khoản tới khi có tài khoản làm được. Lỗi không thuộc về tài khoản thì không đổi tài khoản.
+    async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(String) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
+        let mut loi_cuoi = None;
+        for tk in self.ung_vien(kn) {
+            let e = match viec(tk.khoa).await {
+                Ok(v) => return Ok(v),
+                Err(e) => e,
+            };
+            let (loi, ly_do) = phan_loai(&e);
+            tracing::warn!(module = ID, tinh_nang = kn, ma = loi.code.as_deref().unwrap_or(""), "tài khoản không làm được lượt này");
+            let Some(l) = ly_do else { return Err(loi) };
+            self.khoa_tt().be.bao_loi(&tk.email, l, kn, None, bay_gio());
+            loi_cuoi = Some(if loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { loi });
+        }
+        Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan(kn)))
+    }
+
+    async fn mo(&self, than: &Value) -> Result<(&'static str, Luot), LoiApi> {
+        let (model, cd) = che_do(than)?;
+        let (tin, anh) = &tin_chat::doc(than, TEN)?;
+        let loi_nhan = &tin_chat::gop(tin);
+        let l = self.xoay(CHAT, |khoa| Box::pin(async move { Luot::bat_dau(&self.noi, &khoa, cd, loi_nhan, anh).await })).await?;
+        Ok((model, l))
+    }
+
+    async fn ve(&self, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
+        if yc.mat_na.is_some() {
+            return Err(yeu_cau::sai(format!("{TEN} chưa nhận «mask». Hãy mô tả chỗ cần sửa trong «prompt»."), "unsupported_parameter"));
+        }
+        let (yc, so) = (&yc, yc.so as usize);
+        let mut anh = Vec::new();
+        while anh.len() < so {
+            match self.xoay(ANH, |khoa| Box::pin(async move { ve_mot(&self.noi, &khoa, yc).await })).await {
+                Ok(a) => anh.extend(a),
+                Err(e) if anh.is_empty() => return Err(e),
+                Err(e) => {
+                    let thieu = format!("Chỉ vẽ được {}/{so} ảnh: {}", anh.len(), e.thong_diep);
+                    return Ok(yeu_cau::tra_anh(&anh, yc.tra_url, Some(thieu)));
+                }
+            }
+        }
+        anh.truncate(so);
+        Ok(yeu_cau::tra_anh(&anh, yc.tra_url, None))
+    }
+}
+
+fn khuc(id: &str, luc: u64, model: &str, delta: &Value, ket: Option<&str>) -> String {
+    let k = json!({
+        "id": id, "object": "chat.completion.chunk", "created": luc, "model": model,
+        "choices": [{"index": 0, "delta": delta, "finish_reason": ket}]
+    });
+    format!("data: {k}\n\n")
+}
+
+impl NhaCungCapChat for MetaAi {
+    fn id(&self) -> &str {
+        ID
+    }
+
+    fn ten(&self) -> &str {
+        "Meta AI (meta.ai)"
+    }
+
+    fn tien_to(&self) -> &str {
+        TIEN_TO
+    }
+
+    fn tim_web(&self) -> bool {
+        true
+    }
+
+    fn cung_cap(&self) -> Vec<String> {
+        [CHAT, ANH, "anh_sua"].map(str::to_string).to_vec()
+    }
+
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        if self.khoa_tt().ds.is_empty() {
+            return Vec::new();
+        }
+        let m = |id: &str, nhan: &str, kn: &[&str]| ThongTinModel {
+            id: id.into(),
+            nhan: Some(nhan.into()),
+            kha_nang: kn.iter().map(|k| (*k).to_string()).collect(),
+        };
+        vec![
+            m("meta-ai/fast", "Meta AI (nhanh)", &[CHAT]),
+            m("meta-ai/thinking", "Meta AI (suy nghĩ)", &[CHAT]),
+            m("meta-ai/imagine", "Vẽ và sửa ảnh", &[ANH, "anh_sua"]),
+        ]
+    }
+
+    fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
+        Box::pin(async move {
+            let (model, mut l) = self.mo(than).await?;
+            let chu = l.tron().await.map_err(|e| phan_loai(&e).0)?;
+            let (id, luc) = (format!("chatcmpl-{}", uuid()), bay_gio());
+            if stream {
+                let dau = khuc(&id, luc, model, &json!({"role": "assistant", "content": chu}), None);
+                let cuoi = khuc(&id, luc, model, &json!({}), Some("stop"));
+                return Ok(PhanHoiChat::Sse(vec![format!("{dau}{cuoi}data: [DONE]\n\n").into_bytes()]));
+            }
+            let tron = json!({
+                "id": id, "object": "chat.completion", "created": luc, "model": model,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": chu}, "finish_reason": "stop"}],
+                // meta.ai không báo số token.
+                "usage": null
+            });
+            Ok(PhanHoiChat::Json(tron.to_string().into_bytes()))
+        })
+    }
+
+    fn chat_luong<'a>(&'a self, than: &'a Value) -> BoxFutureLuong<'a> {
+        Box::pin(async move {
+            let (model, l) = self.mo(than).await?;
+            let (id, luc) = (format!("chatcmpl-{}", uuid()), bay_gio());
+            Ok(KetQuaLuong::Luong(Box::pin(futures_util::stream::unfold(Some((l, true)), move |tt| {
+                let id = id.clone();
+                async move {
+                    let (mut l, dau) = tt?;
+                    Some(match l.ke().await {
+                        Ok(Some(chu)) => {
+                            let d = if dau { json!({"role": "assistant", "content": chu}) } else { json!({"content": chu}) };
+                            (Ok(khuc(&id, luc, model, &d, None).into()), Some((l, false)))
+                        }
+                        Ok(None) => (Ok(format!("{}data: [DONE]\n\n", khuc(&id, luc, model, &json!({}), Some("stop"))).into()), None),
+                        Err(e) => {
+                            let loi = phan_loai(&e).0;
+                            tracing::warn!(module = ID, ma = loi.code.as_deref().unwrap_or(""), "stream chat dừng sớm");
+                            let v = json!({"error": {"message": loi.thong_diep, "type": loi.loai, "code": loi.code}});
+                            (Ok(format!("data: {v}\n\n").into()), None)
+                        }
+                    })
+                }
+            }))))
+        })
+    }
+
+    fn goi_kha_nang<'a>(&'a self, _kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.ve(yeu_cau::tu_json(than, TIEN_TO, TIEN_TO)?).await })
+    }
+
+    fn goi_kha_nang_tep<'a>(&'a self, _kha_nang: &'a str, yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.ve(yeu_cau::tu_tep(yc, TIEN_TO, TIEN_TO)?).await })
+    }
+
+    fn nap_phien(&self, phien: &Map<String, Value>) {
+        let mut moi: Vec<(u64, TaiKhoan)> = Vec::new();
+        for (email, p) in phien {
+            match doc_phien(&p["du_lieu"]) {
+                Ok(khoa) => {
+                    let luc = p["luc_dau"].as_u64().or_else(|| p["luc"].as_u64()).unwrap_or(0);
+                    moi.push((luc, TaiKhoan { email: email.clone(), khoa }));
+                }
+                Err(e) => tracing::warn!(module = ID, ly_do = e, "bỏ qua một phiên đã lưu"),
+            }
+        }
+        moi.sort_by_key(|(luc, _)| *luc);
+        let mut tt = self.khoa_tt();
+        let bo: Vec<String> = tt.ds.iter().filter(|t| !moi.iter().any(|(_, m)| m.email == t.email)).map(|t| t.email.clone()).collect();
+        for e in bo {
+            tt.be.go(&e);
+            tt.ds.retain(|t| t.email != e);
+        }
+        for (_, tk) in moi {
+            if let Some(t) = tt.ds.iter_mut().find(|t| t.email == tk.email) {
+                if t.khoa != tk.khoa {
+                    t.khoa = tk.khoa;
+                    tt.be.xu_ly_xong(&tk.email);
+                }
+            } else if tt.be.them(&tk.email).is_ok() {
+                tt.ds.push(tk);
+            } else {
+                tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
+            }
+        }
+    }
+
+    fn phien_hong(&self) -> Vec<String> {
+        let ds = self.khoa_tt().be.trang_thai(CHAT, bay_gio());
+        ds.into_iter().filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai)).map(|s| s.id).collect()
+    }
+
+    fn kiem_phien<'a>(&'a self, du_lieu: &'a Value) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            match Ws::mo(&self.noi, &doc_phien(du_lieu)?, &uuid()).await {
+                Ok(_) => Ok(()),
+                Err(Hong::Phien) => Err("Meta AI không nhận phiên này. Đăng nhập lại rồi thử tiếp.".into()),
+                Err(e) => Err(phan_loai(&e).0.thong_diep),
+            }
+        })
+    }
+
+    fn dang_dung(&self) -> bool {
+        !self.khoa_tt().ds.is_empty()
+    }
+
+    fn vai_tro(&self, email: &str) -> Option<&'static str> {
+        self.khoa_tt().be.vai_tro(CHAT, email, bay_gio())
+    }
+
+    fn nghi(&self, email: &str) -> Vec<NghiViec> {
+        self.khoa_tt().be.nghi(email, bay_gio())
+    }
+
+    fn trang_thai_suc_khoe(&self) -> Option<Value> {
+        let ds = self.khoa_tt().be.trang_thai(CHAT, bay_gio());
+        let ds: Vec<Value> = ds
+            .into_iter()
+            .map(|s| json!({"thu_tu": s.thu_tu, "vai_tro": s.vai_tro.ma(), "ly_do": s.ly_do.map(LyDo::thong_diep), "hoi_luc": s.het_luc}))
+            .collect();
+        Some(json!({"tai_khoan": ds}))
+    }
+}

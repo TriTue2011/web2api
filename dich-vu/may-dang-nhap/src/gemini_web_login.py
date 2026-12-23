@@ -27,6 +27,7 @@ from .auto_login import (
     _already_logged_in,
     click_google_oauth_consent,
     do_google_login_steps,
+    tren_accounts,
 )
 from .browser_pool import pool
 
@@ -41,7 +42,11 @@ _GEMINI_LOGIN_COOKIES = ("__Secure-1PSID", "__Secure-1PSIDTS", "__Secure-3PSID",
 @dataclass
 class GeminiWebLoginSession(LoginSession):
     """No access_token — Gemini Web only confirms the session is alive."""
-    pass
+
+    # W2A: trang cấp quyền Google của CLI cùng tài khoản, địa chỉ quay về của nó, và lý do khi không nối được.
+    lien_ket_url: str = ""
+    lien_ket_callback: str = ""
+    lien_ket_loi: str = ""
 
 
 _sessions: dict[str, GeminiWebLoginSession] = {}
@@ -61,7 +66,8 @@ def submit_2fa_code(profile: str, code: str) -> bool:
     return True
 
 
-async def start_gemini_web_login(profile: str, email: str, password: str, totp_secret: str = "", prefer_method: str = "auth") -> GeminiWebLoginSession:
+async def start_gemini_web_login(profile: str, email: str, password: str, totp_secret: str = "", prefer_method: str = "auth",
+                                 lien_ket_url: str = "") -> GeminiWebLoginSession:
     """Kick off background Gemini Web login.
 
     If the profile already has a valid Google session (from Flow or
@@ -79,12 +85,39 @@ async def start_gemini_web_login(profile: str, email: str, password: str, totp_s
         message="Khởi tạo Chrome",
         totp_secret=totp_secret,
         prefer_method=prefer_method,
+        lien_ket_url=lien_ket_url,
     )
     _sessions[profile] = session
 
     task = asyncio.create_task(_run(session, password))
     _tasks[profile] = task
     return session
+
+
+_NUT_DANG_NHAP = """() => Array.from(document.querySelectorAll('button, a')).find(b => {
+    if (b.offsetWidth === 0) return false;
+    const t = (b.innerText || b.getAttribute('aria-label') || '').trim().toLowerCase();
+    return t === 'đăng nhập' || t === 'sign in' || t === 'log in';
+})"""
+
+
+async def _cho_trang_ve(page, giay: float = 30.0) -> None:
+    """W2A: chờ trang vẽ xong, tức đã có nút đăng nhập hoặc dấu hiệu đã đăng nhập. Đo 23/12/2026: nút hiện sau 7,7 giây."""
+    han = time.time() + giay
+    while time.time() < han:
+        try:
+            if await page.evaluate(f"() => !!({_NUT_DANG_NHAP})()") or await _gemini_session_ready(page):
+                return
+        except Exception:
+            logger.debug("gemini_login: trang đang chuyển hướng", exc_info=True)
+        await asyncio.sleep(1.0)
+
+
+async def _bam_dang_nhap(page) -> bool:
+    try:
+        return bool(await page.evaluate(f"() => {{ const b = ({_NUT_DANG_NHAP})(); if (b) b.click(); return !!b; }}"))
+    except Exception:
+        return False
 
 
 async def _gemini_session_ready(page) -> bool:
@@ -222,17 +255,37 @@ async def _run(session: GeminiWebLoginSession, password: str) -> None:
     pool.dau_dang_nhap(session.profile)
     try:
         await _run_inner(session, password)
+        if session.state == "success" and session.lien_ket_url:
+            await _noi_cli(session, password)
     finally:
         pool.xong_dang_nhap(session.profile)
     # Đóng browser khi XONG (success HOẶC failed): cookies persist trên disk +
     # session lưu memory, không cần giữ cửa sổ headful trên noVNC (trước success
     # để mở → phải nhấn X tay). Reuse sau tự mở lại headless.
-    if session.state in ("success", "failed"):
+    if session.state in ("success", "failed", "need_human"):
         try:
             await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
             logger.info("closed browser after %s onboard profile=%s", session.state, session.profile)
         except Exception:
             logger.debug("close_profile after onboard skipped", exc_info=True)
+
+
+async def _noi_cli(session: GeminiWebLoginSession, password: str) -> None:
+    """W2A: cấp quyền cho CLI bằng chính phiên Google vừa có. Không nối được thì phiên Gemini vẫn giữ, kèm lý do."""
+    from .agy_login import noi_ngay
+
+    session.state = "running"
+    session.message = "Đang nối tài khoản với Antigravity..."
+    try:
+        session.lien_ket_callback = await noi_ngay(session.profile, session.email, password, session.lien_ket_url)
+    except RuntimeError as exc:
+        session.lien_ket_loi = str(exc)[:200]
+    except Exception as exc:  # noqa: BLE001 - lời lỗi của trình duyệt có thể chứa địa chỉ kèm mã
+        session.lien_ket_loi = f"Trình duyệt lỗi ({type(exc).__name__})"
+    logger.info("gemini_login: noi cli %s", session.lien_ket_loi or "xong")
+    session.state = "success"
+    session.message = "Đăng nhập Gemini xong" + (", đã nối Antigravity" if session.lien_ket_callback else f", chưa nối Antigravity: {session.lien_ket_loi}")
+    session.completed_at = time.time()
 
 
 async def _pick_google_account(page, email: str) -> bool:
@@ -241,7 +294,7 @@ async def _pick_google_account(page, email: str) -> bool:
     headless on VPS IPs). Mirrors claude_web_login._pick_google_account — this is
     exactly what lets Claude reuse the Google session while gma couldn't."""
     try:
-        if "accounts.google.com" not in (page.url or ""):
+        if not tren_accounts(page.url or ""):
             return False
         clicked = await page.evaluate(
             """(email) => {
@@ -301,7 +354,7 @@ async def _run_inner(session: GeminiWebLoginSession, password: str) -> None:
         session.state = "running"
         session.message = "Mở gemini.google.com..."
         await page.goto(_GEMINI_HOME, wait_until="domcontentloaded", timeout=30_000)
-        await asyncio.sleep(3.0)
+        await _cho_trang_ve(page)
         # W2A: Ranh giới cứng — chỉ phát hiện thụ động Cloudflare/Turnstile;
         # gặp thử thách thì dừng ngay need_captcha (can_nguoi), không tự bấm.
         try:
@@ -330,34 +383,24 @@ async def _run_inner(session: GeminiWebLoginSession, password: str) -> None:
         # Gemini renders preview mode for anonymous users — no auto-redirect
         # to login. Click the 'Đăng nhập' button to trigger the OAuth flow.
         session.message = "Click 'Đăng nhập' trên Gemini Web..."
-        clicked = await page.evaluate("""
-            () => {
-                const buttons = Array.from(document.querySelectorAll('button, a'));
-                const btn = buttons.find(b => {
-                    if (b.offsetWidth === 0) return false;
-                    const t = (b.innerText || b.getAttribute('aria-label') || '').trim().toLowerCase();
-                    return t === 'đăng nhập' || t === 'sign in' || t === 'log in';
-                });
-                if (!btn) return false;
-                btn.click();
-                return true;
-            }
-        """)
+        clicked = await _bam_dang_nhap(page)
         if not clicked:
             session.state = "failed"
             session.error = "Không tìm thấy nút 'Đăng nhập' trên gemini.google.com"
             session.completed_at = time.time()
             return
 
-        # Wait for redirect to accounts.google.com.
-        try:
-            await page.wait_for_url("**/accounts.google.com/**", timeout=20_000)
-            logger.info("gemini_login: at google login page %s", page.url)
-        except Exception:
-            logger.warning("gemini_login: no accounts.google.com redirect after login click")
+        # Nút vẽ ra trước khi trang gắn xong hành động cho nó, nên bấm chưa ăn thì bấm lại.
+        for _ in range(3):
+            try:
+                await page.wait_for_url("**/accounts.google.com/**", timeout=10_000)
+                break
+            except Exception:
+                logger.warning("gemini_login: chưa chuyển sang accounts.google.com, bấm lại")
+                await _bam_dang_nhap(page)
 
         try:
-            on_google = "accounts.google.com" in page.url
+            on_google = tren_accounts(page.url)
         except Exception:
             on_google = False
 
@@ -421,7 +464,7 @@ async def _run_inner(session: GeminiWebLoginSession, password: str) -> None:
             # run the email-optional login dance to fill password + 2FA, then
             # click consent and wait for the gemini redirect again.
             try:
-                still_google = "accounts.google.com" in (getattr(page, "url", "") or "")
+                still_google = tren_accounts(getattr(page, "url", "") or "")
             except Exception:
                 still_google = False
             if still_google:

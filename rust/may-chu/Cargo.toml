@@ -11,12 +11,12 @@ name = "web2api-may-chu"
 path = "src/main.rs"
 
 [dependencies]
-tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
-axum = "0.8"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "net", "signal", "sync", "time"] }
+axum = { version = "0.8", features = ["multipart"] }
 tower-http = { version = "0.6", features = ["fs", "trace"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 thiserror = "2"
@@ -25,11 +25,42 @@ base64 = "=0.22.1"
 sha1 = "0.10"
 aes-gcm = "=0.10.3"
 hmac = "=0.12.1"
+# Trao đổi khoá cho kênh mã hoá Noise của muse.ai; cùng họ digest/rand_core với aes-gcm và hmac ở trên.
+x25519-dalek = { version = "=2.0.1", default-features = false, features = ["static_secrets", "zeroize"] }
 rand = "=0.8.5"
 scrypt = { version = "=0.11.0", default-features = false, features = ["std"] }
 sha2 = "=0.10.9"
 subtle = "=2.6.1"
 zeroize = "=1.9.2"
+# Chuyển WebSocket của màn hình từ xa: đúng bản axum đang dùng, chỉ để lấy kết nối sau bắt tay.
+hyper = { version = "=1.13.1", default-features = false }
+hyper-util = { version = "=0.1.22", default-features = false, features = ["tokio"] }
+tokio-tungstenite = { version = "=0.26.2", default-features = false, features = ["connect", "handshake"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
+ring = "=0.17.14"
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+# Lịch ICS: bảng múi giờ IANA nằm trong bản dựng (ảnh chạy không có tzdata) và mở rộng RRULE theo RFC 5545.
+chrono = { version = "=0.4.46", default-features = false, features = ["std", "now"] }
+chrono-tz = "=0.10.4"
+rrule = "=0.14.0"
+# Sổ chi tiêu: cùng tệp SQLite với bản Python nên dữ liệu cũ dùng tiếp được, ghi theo giao dịch.
+rusqlite = { version = "=0.32.1", features = ["bundled"] }
+# Hộp thư: đọc và dựng thư MIME; bản 0.x vì bản 1.x của mail-parser cần Rust mới hơn bộ dựng.
+mail-parser = { version = "=0.11.3", default-features = false, features = ["full_encoding"] }
+mail-builder = { version = "=0.4.4", default-features = false }
+webpki-roots = "=1.0.12"
+# Mẫu tính giá trị (Jinja) trong bản tự khai của thiết bị MQTT; `fuel` chặn mẫu chạy mãi.
+minijinja = { version = "=3.1.0", default-features = false, features = ["builtins", "serde", "fuel"] }
+# Tệp Office (.xlsx, .docx) là zip chứa XML. zip dưới 9.0.5 có lỗ hổng đã công bố; roxmltree từ chối DTD nên không nổ thực thể.
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+roxmltree = "=0.21.2"
+# Lấy chữ trong PDF cho model không tự đọc được PDF.
+pdf-extract = "=0.12.1"
+# Chuẩn hoá chữ để đọc: khớp mẫu thời gian tuyến tính và dạng NFC. Cả hai đã nằm trong cây phụ thuộc (rrule, url).
+regex = "=1.13.2"
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 
 loi-openai-thuan-rs = { path = "../loi-openai-rs", default-features = false }
 chon-model-rs = { path = "../chon-model-rs", default-features = false }
@@ -38,6 +69,8 @@ chuyen-tiep-thuan-rs = { path = "../chuyen-tiep-thuan-rs", default-features = fa
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+# Bản Noise độc lập để đối chiếu phần bắt tay viết trong `muse_web/noise.rs`.
+snow = "=0.9.6"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

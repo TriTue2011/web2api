@@ -134,3 +134,61 @@ def test_chay_dong_trinh_duyet_khi_xong_hoac_loi_giu_khi_cho_nguoi(monkeypatch, 
     asyncio.run(gwl._chay(session, "mk-gia"))
     assert (da_dong == ["grok-vd"]) is dong
     assert not pool.dang_dang_nhap("grok-vd")        # cờ «đang đăng nhập» luôn được nhả
+
+
+def _chay_cho_nguoi(monkeypatch, kich_ban, cookie):
+    """Chạy một lượt với chuỗi trạng thái trang cho trước; ghi lại trạng thái lượt ở mỗi lần nhìn trang."""
+    thay, trang = [], _TrangGia()
+    session = gwl.GrokWebLoginSession(profile="grok-gia", email="chu@example.com", state="starting", message="", method="email")
+
+    async def nhin(page):
+        thay.append(session.state)
+        return kich_ban[min(len(thay) - 1, len(kich_ban) - 1)]
+
+    async def dien(page, email, mk):
+        return True
+
+    async def doc_cookie(profile):
+        return cookie(len(thay))
+
+    async def lay_ctx(**k):
+        return _CtxGia(trang)
+
+    async def ngu_nhanh(d, *a, **k):
+        return await _NGU_THAT(0)
+
+    monkeypatch.setattr(gwl, "_nhin_trang", nhin)
+    monkeypatch.setattr(gwl, "_dien_email_mat_khau", dien)
+    monkeypatch.setattr(gwl, "doc_cookie_phien", doc_cookie)
+    monkeypatch.setattr(pool, "get", lay_ctx)
+    monkeypatch.setattr(asyncio, "sleep", ngu_nhanh)
+    asyncio.run(gwl._chay_trong(session, "mat-khau-gia"))
+    return session, thay
+
+
+_CHAN = {"chan": True, "oSoan": False, "nutGoogle": False, "oEmail": False}
+_DANG_CHUYEN = {"chan": False, "oSoan": False, "nutGoogle": False, "oEmail": False}
+_FORM = {"chan": False, "oSoan": False, "nutGoogle": False, "oEmail": True}
+_VAO = {"chan": False, "oSoan": True, "nutGoogle": False, "oEmail": False}
+
+
+def test_nguoi_tich_xong_thi_may_tu_lam_tiep(monkeypatch):
+    session, thay = _chay_cho_nguoi(monkeypatch, [_CHAN, _CHAN, _DANG_CHUYEN, _FORM, _VAO], lambda _: {"sso": "gia"})
+    assert session.state == "success" and session.cookies == {"sso": "gia"}
+    # Đang chuyển trang chưa tính là qua; chỉ rời «cần người» sau khi thấy form.
+    assert thay == ["running", "need_manual", "need_manual", "need_manual", "running"]
+
+
+def test_o_xac_minh_tren_form_thi_cho_nguoi_bam_not(monkeypatch):
+    session, thay = _chay_cho_nguoi(monkeypatch, [_FORM] * 24 + [_VAO], lambda _: {"sso": "gia"})
+    assert "need_manual" in thay and session.state == "success"
+
+
+def test_khach_la_go_thu_khong_bi_nham_la_da_dang_nhap(monkeypatch):
+    session, _ = _chay_cho_nguoi(monkeypatch, [_VAO], lambda _: {"i18nextLng": "vi"})
+    assert session.state == "need_manual" and not session.cookies
+
+
+def test_het_gio_cho_nguoi_thi_van_la_can_nguoi(monkeypatch):
+    session, _ = _chay_cho_nguoi(monkeypatch, [_CHAN], lambda _: {})
+    assert session.state == "need_manual"

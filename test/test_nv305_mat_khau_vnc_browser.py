@@ -61,6 +61,10 @@ def loi_nv305(tmp_path, monkeypatch):
 
 def _mo_bao_mat(trang, w):
     trang.di(f"{w.url}/He-thong-Bao-mat.dc.html", mo_muc=False)
+    trang.cho("!!document.querySelector('[data-mo-muc=\"mat-khau-xem-trinh-duyet\"]')",
+              mo_ta="mục mật khẩu xem trình duyệt của quản trị")
+    assert trang.js("document.querySelector('[data-mo-muc=\"mat-khau-xem-trinh-duyet\"]').getAttribute('aria-expanded')") == "false"
+    trang.bam("document.querySelector('[data-mo-muc=\"mat-khau-xem-trinh-duyet\"]')")
     trang.cho("!!document.getElementById('o-mat-khau-vnc')", mo_ta="ô đặt mật khẩu VNC của quản trị")
 
 

@@ -146,7 +146,7 @@ def test_selfie_co_phien_thanh_success_khong_can_nguoi():
     phien = _phien()
     ok = _chay(auto_login._vong_2fa(phien, trang, ctx, han_giay=60))
     assert ok is True
-    assert phien.state == "success"
+    assert phien.state == "running"  # nơi gọi mới biết cả lượt đăng nhập đã xong
     assert "bỏ qua trang xác minh" in phien.message
 
 
@@ -157,7 +157,7 @@ def test_xac_minh_dien_thoai_ipp_co_phien_thanh_success():
     phien = _phien()
     ok = _chay(auto_login._vong_2fa(phien, trang, ctx, han_giay=60))
     assert ok is True
-    assert phien.state == "success"
+    assert phien.state == "running"  # nơi gọi mới biết cả lượt đăng nhập đã xong
 
 
 # ── (2) cùng trang, không phiên → need_human như NV209 ────────────────────────
@@ -198,7 +198,7 @@ def test_thu_thach_la_co_phien_thanh_success():
     phien = _phien()
     ok = _chay(auto_login._vong_2fa(phien, trang, ctx, han_giay=60))
     assert ok is True
-    assert phien.state == "success"
+    assert phien.state == "running"  # nơi gọi mới biết cả lượt đăng nhập đã xong
 
 
 def test_thu_thach_la_khong_phien_vai_vong_roi_need_human():

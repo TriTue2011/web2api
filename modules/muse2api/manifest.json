@@ -14,7 +14,7 @@
     "ten": "Nhà cung cấp AI",
     "thu_tu": 2
   },
-  "mo_ta": "Trò chuyện với Muse qua giao thức trực tiếp của web app muse.ai (WebSocket + Noise XX), xác thực bằng cookie — miễn phí, không cần API key, không browser.",
+  "mo_ta": "Trò chuyện, vẽ và sửa ảnh với Muse qua giao thức trực tiếp của web app muse.ai (WebSocket + Noise XX), bằng phiên của chính bạn: thêm tài khoản rồi bấm «Đăng nhập tự động», hoặc dán cookie. Không cần API key.",
   "muc": [
     {
       "can": [
@@ -24,7 +24,7 @@
       "nhan": "Trò chuyện"
     }
   ],
-  "phien_ban": "0.2.4",
+  "phien_ban": "0.2.5",
   "tai_nguyen": {
     "dia_mb": null,
     "ghi_chu": "Dùng giao thức nội bộ của web app muse.ai (đã reverse-engineer, không chính thức). Meta đổi web có thể làm module ngừng hoạt động; điều khoản của Muse cấm reverse engineering — dùng cá nhân, tự chịu rủi ro.",
@@ -46,7 +46,7 @@
       "khoa": "cookies",
       "kieu": "danh_sach_bi_mat",
       "mac_dinh": null,
-      "mo_ta": "Một hoặc nhiều bộ cookie từ tab muse.ai đã đăng nhập (DevTools F12 → Application → Cookies), dạng 'k1=v1; k2=v2'. Cần ít nhất hatch_sess. Nhiều bộ thì xoay vòng; cookie hết hạn thì export lại.",
+      "mo_ta": "Đã đăng nhập tự động ở «Tài khoản» thì không cần mục này. Một hoặc nhiều bộ cookie từ tab muse.ai đã đăng nhập (DevTools F12 → Application → Cookies), dạng 'k1=v1; k2=v2'. Cần ít nhất hatch_sess. Nhiều bộ thì xoay vòng; cookie hết hạn thì export lại.",
       "nhan": "Cookie muse.ai",
       "nhan_cookie": {
         "mien": "muse.ai"

@@ -39,39 +39,43 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Ghi mốc giây Unix dưới dạng thời gian UTC có hậu tố `+00:00` như kho Python.
-pub fn ghi_iso_utc_secs(moc: i64) -> String {
-    let ngay = moc.div_euclid(86_400) + 719_468;
-    let chu_ky = ngay.div_euclid(146_097);
-    let ngay_trong_chu_ky = ngay.rem_euclid(146_097);
-    let nam_trong_chu_ky = (ngay_trong_chu_ky - ngay_trong_chu_ky / 1_460
-        + ngay_trong_chu_ky / 36_524
-        - ngay_trong_chu_ky / 146_096) / 365;
-    let nam = nam_trong_chu_ky + chu_ky * 400;
-    let ngay_trong_nam = ngay_trong_chu_ky
-        - (365 * nam_trong_chu_ky + nam_trong_chu_ky / 4 - nam_trong_chu_ky / 100);
-    let thang_tu_thang_ba = (5 * ngay_trong_nam + 2) / 153;
-    let ngay = ngay_trong_nam - (153 * thang_tu_thang_ba + 2) / 5 + 1;
-    let thang = if thang_tu_thang_ba < 10 { thang_tu_thang_ba + 3 } else { thang_tu_thang_ba - 9 };
-    let nam = nam + i64::from(thang <= 2);
-    let trong_ngay = moc.rem_euclid(86_400);
-    let gio = trong_ngay / 3_600;
-    let phut = trong_ngay / 60 % 60;
-    let giay = trong_ngay % 60;
-    format!("{nam:04}-{thang:02}-{ngay:02}T{gio:02}:{phut:02}:{giay:02}+00:00")
+/// Chuyển số ngày kể từ 1970-01-01 sang ngày dương lịch `(y, m, d)` (nghịch đảo Hinnant).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (
+        y,
+        u32::try_from(m).unwrap_or(1),
+        u32::try_from(d).unwrap_or(1),
+    )
 }
 
-#[cfg(test)]
-#[test]
-fn ghi_iso_utc_khop_ngay_nhuan_va_moc_truoc_unix() {
-    for s in [
-        "1969-12-31T23:59:59+00:00",
-        "1970-01-01T00:00:00+00:00",
-        "2000-02-29T12:34:56+00:00",
-        "2100-03-01T00:00:00+00:00",
-    ] {
-        assert_eq!(ghi_iso_utc_secs(parse_iso_utc_secs(s).expect("mốc UTC hợp lệ")), s);
-    }
+fn format_iso_utc_voi_hau_to(secs: i64, hau_to: &str) -> String {
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    let hh = sod / 3_600;
+    let mm = (sod % 3_600) / 60;
+    let ss = sod % 60;
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}{hau_to}")
+}
+
+/// Ghi mốc giây Unix dưới dạng thời gian UTC có hậu tố `+00:00` như kho Python.
+pub fn ghi_iso_utc_secs(moc: i64) -> String {
+    format_iso_utc_voi_hau_to(moc, "+00:00")
+}
+
+/// Định dạng số giây Unix (UTC) thành chuỗi ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn format_iso_utc(secs: i64) -> String {
+    format_iso_utc_voi_hau_to(secs, "Z")
 }
 
 fn doc_so_ascii(bytes: &[u8], so_chu_so: usize) -> Option<(i64, &[u8])> {
@@ -187,28 +191,63 @@ pub fn la_tuong_lai(s: &str, now: i64) -> bool {
 }
 
 #[cfg(test)]
-#[test]
-fn parse_iso_ngay_va_phut_khong_giay() {
-    assert_eq!(
-        parse_iso_utc_secs("2030-01-01"),
-        parse_iso_utc_secs("2030-01-01T00:00:00Z")
-    );
-    assert_eq!(
-        parse_iso_utc_secs("2030-01-01T12:30"),
-        parse_iso_utc_secs("2030-01-01T12:30:00Z")
-    );
-    assert!(la_tuong_lai("2030-01-01", 1_700_000_000));
-    assert!(!la_tuong_lai("2020-01-01", 1_700_000_000));
-    for sai in [
-        "0000-01-01",
-        "0000-01-01T00:00:00Z",
-        "2030-02-29",
-        "2030-13-01",
-        "2030-01-01X",
-        "2030-01-01T25:00",
-    ] {
-        assert_eq!(parse_iso_utc_secs(sai), None, "{sai}");
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ghi_iso_utc_khop_ngay_nhuan_va_moc_truoc_unix() {
+        for s in [
+            "1969-12-31T23:59:59+00:00",
+            "1970-01-01T00:00:00+00:00",
+            "2000-02-29T12:34:56+00:00",
+            "2100-03-01T00:00:00+00:00",
+        ] {
+            assert_eq!(
+                ghi_iso_utc_secs(parse_iso_utc_secs(s).expect("mốc UTC hợp lệ")),
+                s
+            );
+        }
     }
-    assert!(parse_iso_utc_secs("0001-01-01").is_some());
-    assert!(parse_iso_utc_secs("9999-12-31").is_some());
+
+    #[test]
+    fn parse_iso_ngay_va_phut_khong_giay() {
+        assert_eq!(
+            parse_iso_utc_secs("2030-01-01"),
+            parse_iso_utc_secs("2030-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            parse_iso_utc_secs("2030-01-01T12:30"),
+            parse_iso_utc_secs("2030-01-01T12:30:00Z")
+        );
+        assert!(la_tuong_lai("2030-01-01", 1_700_000_000));
+        assert!(!la_tuong_lai("2020-01-01", 1_700_000_000));
+        for sai in [
+            "0000-01-01",
+            "0000-01-01T00:00:00Z",
+            "2030-02-29",
+            "2030-13-01",
+            "2030-01-01X",
+            "2030-01-01T25:00",
+        ] {
+            assert_eq!(parse_iso_utc_secs(sai), None, "{sai}");
+        }
+        assert!(parse_iso_utc_secs("0001-01-01").is_some());
+        assert!(parse_iso_utc_secs("9999-12-31").is_some());
+    }
+
+    #[test]
+    fn format_va_round_trip_iso_utc() {
+        let mau = [
+            (0_i64, "1970-01-01T00:00:00Z"),
+            (-1_i64, "1969-12-31T23:59:59Z"),
+            (951_782_400_i64, "2000-02-29T00:00:00Z"),
+            (1_709_209_845_i64, "2024-02-29T12:30:45Z"),
+            (1_797_644_103_i64, "2026-12-19T01:35:03Z"),
+        ];
+        for (secs, mong_doi) in mau {
+            let formatted = format_iso_utc(secs);
+            assert_eq!(formatted, mong_doi);
+            assert_eq!(parse_iso_utc_secs(&formatted), Some(secs));
+        }
+    }
 }

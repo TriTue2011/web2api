@@ -1,0 +1,172 @@
+#![forbid(unsafe_code)]
+//! Sổ chi tiêu chạy bằng Rust: mỗi người một sổ, cổng vượt tổng, tệp hỏng không bị ghi đè.
+
+mod chung_module;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use chung_module::{KHOA_QT, Tam, goi, khoa_khach, qt};
+use may_chu::AppState;
+use may_chu::kho_web::bam_sha256;
+use serde_json::{Value, json};
+
+const CAI: &str = "/api/modules/chitieu/cai";
+
+async fn lam(st: &AppState, khoa: &str, tb: &str, viec: &str, ts: Value) -> (u16, Value) {
+    let duong = format!("/api/thiet-bi/chi_tieu.{tb}/hanh-dong");
+    goi(st, "POST", &duong, Some(khoa), json!({"hanh_dong": viec, "tham_so": ts})).await
+}
+
+/// Hai khoá khách được dùng sổ chi tiêu.
+fn hai_khach(tam: &Tam) -> [String; 2] {
+    let a = khoa_khach(tam);
+    let b = format!("w2a_{}", "b".repeat(43));
+    let mut kho: Value = serde_json::from_str(&tam.doc("khoa_khach.json")).expect("JSON");
+    kho["khoa"][0]["pham_vi"] = json!(["thiet_bi:ghi@chitieu"]);
+    let mut hai = kho["khoa"][0].clone();
+    hai["id"] = json!("kh_2");
+    hai["bam"] = json!(bam_sha256(b.as_bytes()));
+    kho["khoa"].as_array_mut().expect("mảng").push(hai);
+    tam.ghi("khoa_khach.json", &kho);
+    [a, b]
+}
+
+async fn xac_nhan(st: &AppState) {
+    for (tb, rr) in [("doc", "doc"), ("ghi", "ghi")] {
+        let (ma, v) = qt(st, "POST", &format!("/api/thiet-bi/chi_tieu.{tb}/xac-nhan"), json!({"rui_ro": rr})).await;
+        assert_eq!(ma, 200, "{v}");
+    }
+}
+
+#[tokio::test]
+async fn moi_nguoi_mot_so_ke_ca_khi_quan_tri_duyet_ho() {
+    let tam = Tam::tao(&["chitieu"]);
+    let [a, b] = hai_khach(&tam);
+    let st = tam.trang_thai();
+    assert_eq!(goi(&st, "POST", CAI, None, json!({"cau_hinh": {}})).await.0, 401);
+    assert_eq!(goi(&st, "POST", CAI, Some(&a), json!({"cau_hinh": {}})).await.0, 403);
+    let (ma, v) = qt(&st, "POST", CAI, json!({"cau_hinh": {}})).await;
+    assert_eq!(ma, 200, "{v}");
+    let duong = "/api/thiet-bi/chi_tieu.ghi/hanh-dong";
+    assert_eq!(goi(&st, "POST", duong, None, json!({"hanh_dong": "giai_chi", "tham_so": {}})).await.0, 401);
+
+    // Chưa xác nhận thiết bị: khách phải chờ duyệt, tiền vào sổ của khách chứ không vào sổ người duyệt.
+    let (ma, v) = lam(&st, &a, "ghi", "ghi_chi", json!({"hu": "hưởng", "so_tien": 70_001, "ghi_chu": "bí mật của A"})).await;
+    assert_eq!(ma, 202, "{v}");
+    let pd = v["phe_duyet_id"].as_str().expect("mã").to_string();
+    let (_, v) = qt(&st, "GET", "/api/phe-duyet", Value::Null).await;
+    assert!(!v.to_string().contains("70001") && !v.to_string().contains("bí mật của A"), "{v}");
+    let bam = v.pointer("/phe_duyet/0/bam").or_else(|| v.pointer("/danh_sach/0/bam")).cloned().unwrap_or(Value::Null);
+    let (ma, v) = qt(&st, "POST", &format!("/api/phe-duyet/{pd}/duyet"), json!({"bam": bam})).await;
+    assert_eq!(ma, 200, "{v}");
+
+    xac_nhan(&st).await;
+    let (_, v) = lam(&st, &a, "doc", "xem_lich_su", json!({})).await;
+    assert_eq!((&v["so_luong"], &v["tong_tien"], &v["giao_dich"][0]["hu"]), (&json!(1), &json!(70_001), &json!("Hưởng Thụ")), "{v}");
+    let id = v["giao_dich"][0]["id"].clone();
+    for khac in [b.as_str(), KHOA_QT] {
+        let (_, v) = lam(&st, khac, "doc", "xem_lich_su", json!({})).await;
+        assert_eq!(v["so_luong"], 0, "{v}");
+        for (viec, ts) in [
+            ("sua_chi", json!({"id": id, "so_tien": 1})),
+            ("xoa_chi", json!({"id": id})),
+            ("tach_chi", json!({"id": id, "danh_sach": [{"hu": "Học Tập", "so_tien": 1}, {"hu": "Học Tập", "so_tien": 70_000}]})),
+        ] {
+            let (ma, v) = lam(&st, khac, "ghi", viec, ts).await;
+            assert!(ma == 502 && v.to_string().contains("Không có"), "{viec}: {ma} {v}");
+        }
+    }
+    // Hũ cũng thuộc riêng từng sổ.
+    let (_, v) = lam(&st, &a, "doc", "xem_hu", json!({})).await;
+    let hu_a = v["hu"][0]["id"].clone();
+    for (viec, ts) in [("sua_hu", json!({"id": hu_a, "ten": "x"})), ("xoa_hu", json!({"id": hu_a}))] {
+        assert_eq!(lam(&st, &b, "ghi", viec, ts).await.0, 502);
+    }
+    let (_, v) = qt(&st, "GET", "/api/nhat-ky?kenh=thiet_bi", Value::Null).await;
+    assert!(v.to_string().contains("ghi_chi") && !v.to_string().contains("70001") && !v.to_string().contains("bí mật của A"), "{v}");
+    let quyen = |t: &str| fs::metadata(st.cau_hinh.data_dir.join(t)).expect("tệp").permissions().mode() & 0o777;
+    assert_eq!((quyen("du_lieu/chi-tieu"), quyen("du_lieu/chi-tieu/chi_tieu.db")), (0o700, 0o600));
+}
+
+#[tokio::test]
+async fn ghi_sua_tach_va_cong_vuot_tong() {
+    let tam = Tam::tao(&["chitieu"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, json!({"cau_hinh": {}})).await.0, 200);
+    xac_nhan(&st).await;
+    let ghi = async |viec: &str, ts: Value| lam(&st, KHOA_QT, "ghi", viec, ts).await;
+    let doc = async |viec: &str, ts: Value| lam(&st, KHOA_QT, "doc", viec, ts).await.1;
+    assert_eq!(ghi("luu_cau_hinh", json!({"luong": 1_000_000, "ngay_bat_dau": 1, "nguong": [0.8, 0.5]})).await.0, 200);
+
+    // Hưởng Thụ có hạn mức 100.000: chi 150.000 thì được bù 50.000 từ Dự Phòng.
+    let (ma, v) = ghi("ghi_chi", json!({"hu": "huong thu", "so_tien": 150_000.0, "ghi_chu": "<b>phim</b>"})).await;
+    assert_eq!((ma, &v["duoc_bu"], &v["bu_tu"][0]["ten"], &v["con_lai"]), (200, &json!(50_000), &json!("Dự Phòng & Tiết Kiệm"), &json!(0)), "{v}");
+    let id = v["id"].clone();
+    // Còn 850.000: khoản lớn hơn phải hỏi lại và chưa ghi gì.
+    let (_, v) = ghi("ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 900_000})).await;
+    assert_eq!((&v["can_xac_nhan"], &v["da_ghi"], &v["vuot_tong_neu_ghi"]), (&json!(true), &json!(false), &json!(50_000)), "{v}");
+    assert_eq!(doc("xem_lich_su", json!({})).await["so_luong"], 1);
+    let (_, v) = ghi("sua_chi", json!({"id": id, "so_tien": 1_000_001})).await;
+    assert_eq!(v["can_xac_nhan"], true, "{v}");
+    // Hai khoản cùng lúc, mỗi khoản một mình thì vừa, cộng lại thì vượt: chỉ một khoản được ghi.
+    let mot = || ghi("ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 500_000}));
+    let (x, y) = tokio::join!(mot(), mot());
+    assert_eq!([&x.1, &y.1].iter().filter(|v| v["da_ghi"] == true).count(), 1, "{x:?} {y:?}");
+
+    for (ts, mong) in [
+        (json!({"hu": "không có", "so_tien": 1}), "Các hũ"),
+        (json!({"hu": "tiết", "so_tien": 0}), "từ 1 đồng"),
+        (json!({"hu": "tiết", "so_tien": 1.5}), "từ 1 đồng"),
+        (json!({"hu": "tiết", "so_tien": 1, "ghi_chu": "a".repeat(501)}), "quá dài"),
+        (json!({"hu": "tiết", "so_tien": 1, "ngay": "2999-01-01"}), "không ở tương lai"),
+        (json!({"hu": "t", "so_tien": 1}), "Không rõ hũ"),
+    ] {
+        let (ma, v) = ghi("ghi_chi", ts).await;
+        assert!(ma == 502 && v.to_string().contains(mong), "{mong}: {ma} {v}");
+    }
+    let (_, v) = ghi("tach_chi", json!({"id": id, "danh_sach": [{"hu": "Học Tập", "so_tien": 50_000}, {"hu": "Hưởng Thụ", "so_tien": 99_999}]})).await;
+    assert!(v.to_string().contains("phải bằng"), "{v}");
+    let (ma, _) = ghi("tach_chi", json!({"id": id, "danh_sach": [{"hu": "Học Tập", "so_tien": 50_000}, {"hu": "Hưởng Thụ", "so_tien": 100_000}]})).await;
+    assert_eq!(ma, 200);
+    assert_eq!(doc("xem_lich_su", json!({})).await["tong_tien"], 650_000);
+
+    // Xoá hũ còn khoản chi: tổng đã chi giữ nguyên, lịch sử vẫn đọc được tên.
+    let hoc = doc("xem_hu", json!({})).await["hu"][2]["id"].clone();
+    assert_eq!(ghi("xoa_hu", json!({"id": hoc})).await.0, 200);
+    let v = doc("xem_ngan_sach", json!({})).await;
+    assert_eq!((v["hu"].as_array().map(Vec::len), &v["tong_da_chi"]), (Some(5), &json!(650_000)), "{v}");
+    assert!(v["canh_bao"].to_string().contains("tổng ngân sách kỳ"), "{v}");
+    assert!(doc("xem_lich_su", json!({})).await.to_string().contains("Học Tập"));
+    assert_eq!(doc("thong_ke", json!({"so_ky": 2})).await["ky"][1]["tong_chi"], 650_000);
+    assert_eq!(lam(&st, KHOA_QT, "doc", "xem_ngan_sach", json!({"thang": "2026-13"})).await.0, 502);
+
+    // Khoản của ngày đã qua vào đúng kỳ của nó.
+    let cu = (chrono::Utc::now() - chrono::TimeDelta::days(62)).format("%Y-%m-%d").to_string();
+    let (_, v) = ghi("ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 7, "ngay": cu})).await;
+    assert_eq!(v["thang"], cu[..7], "{v}");
+    assert_eq!(doc("xem_lich_su", json!({"thang": &cu[..7]})).await["tong_tien"], 7);
+    assert!(doc("de_xuat", json!({})).await["co_du_lieu_ba_ky"] == true);
+
+    for (viec, ts) in [("cong_ty_tam_ung", json!({"so_tien": 500, "mo_ta": "ứng"})), ("cong_ty_chi", json!({"so_tien": 700, "mo_ta": "vé"}))] {
+        assert_eq!(ghi(viec, ts).await.0, 200);
+    }
+    let (_, v) = ghi("giai_chi", json!({})).await;
+    assert_eq!((&v["so_du"], &v["giai_chi"][0]["so_du"], &v["giao_dich"]), (&json!(0), &json!(-200), &json!([])), "{v}");
+    assert_eq!(ghi("giai_chi", json!({})).await.0, 502);
+    assert_eq!(ghi("cong_ty_xoa", json!({"id": 1})).await.0, 502, "đã giải chi thì không xoá được");
+}
+
+#[tokio::test]
+async fn tep_hong_khong_bi_ghi_de() {
+    let tam = Tam::tao(&["chitieu"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, json!({"cau_hinh": {}})).await.0, 200);
+    xac_nhan(&st).await;
+    let tep = st.cau_hinh.data_dir.join("du_lieu/chi-tieu/chi_tieu.db");
+    let hong = "không phải sqlite ".repeat(300);
+    fs::write(&tep, &hong).expect("ghi");
+    let (ma, v) = lam(&st, KHOA_QT, "ghi", "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 1})).await;
+    assert!(ma == 502 && v.to_string().contains("bị hỏng"), "{v}");
+    assert_eq!(fs::read_to_string(&tep).expect("đọc"), hong);
+}

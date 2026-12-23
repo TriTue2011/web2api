@@ -18,7 +18,7 @@ from typing import Optional
 # W2A: Q-D ghi kết quả thao tác chọn vào nhật ký chẩn đoán đã lọc.
 from . import chan_doan
 from .browser_pool import HoSoDangBan, pool
-from .auto_login import click_google_oauth_consent
+from .auto_login import click_google_oauth_consent, tren_accounts
 
 try:
     import pyotp
@@ -245,7 +245,7 @@ async def _wait_for_google_login(page, timeout: int = 60) -> bool:
                 u = (page.url or "").lower()
             except Exception:
                 u = ""
-            on_signin = "accounts.google.com" in u and any(
+            on_signin = tren_accounts(u) and any(
                 m in u for m in (
                     "/signin/identifier", "/signin/v2", "/signin/challenge",
                     "/challenge/pwd", "/challenge/", "accountchooser",
@@ -415,6 +415,10 @@ class ChatGPTOnboardSession:
     # When True + the profile already has a Google session, skip the Google
     # login (and the profile nuke) — ChatGPT rides the existing SSO cookie.
     reuse_session: bool = False
+    # W2A: nối Codex sau khi đăng nhập, như `openai_native_login`.
+    lien_ket_url: str = ""
+    lien_ket_callback: str = ""
+    lien_ket_loi: str = ""
     completed_at: Optional[float] = None
     started_at: float = field(default_factory=time.time)
 
@@ -472,6 +476,7 @@ async def start_chatgpt_onboard(
     totp_secret: str = "",
     prefer_method: str = "auth",
     reuse_session: bool = False,
+    lien_ket_url: str = "",
 ) -> ChatGPTOnboardSession:
     """Launch ChatGPT onboard in background. Returns immediately with initial state.
 
@@ -488,6 +493,7 @@ async def start_chatgpt_onboard(
         totp_secret=totp_secret,
         prefer_method=_prefer,
         reuse_session=reuse_session,
+        lien_ket_url=lien_ket_url,
         state="starting",
         message="Khoi dong trinh duyet...",
     )
@@ -598,7 +604,9 @@ async def _chay_onboard_co_han(session: ChatGPTOnboardSession, password: str) ->
                 break
         await asyncio.gather(viec, return_exceptions=True)
     finally:
-        if session.state not in ("success", "failed"):
+        # W2A: lượt tự dừng để chờ người (ô xác minh) thì giữ nguyên lý do và trình duyệt cho người thao tác.
+        cho_nguoi = viec.done() and not viec.cancelled() and session.state in _CHO_NGUOI
+        if not cho_nguoi and session.state not in ("success", "failed", "need_human"):
             session.state = "failed"
             session.error = (f"Quá {_NGAN_SACH_ONBOARD_S:.0f}s chưa xong — đã dừng và "
                              f"nhả trình duyệt để việc khác trên hồ sơ này chạy được")
@@ -606,10 +614,11 @@ async def _chay_onboard_co_han(session: ChatGPTOnboardSession, password: str) ->
         # `_run_onboard_v2` tự đóng ở đường bình thường; ở đường bị huỷ thì nó
         # không chạy tới đó, nên phải đóng tại đây. Đóng hai lần là vô hại —
         # nhưng đóng trúng lượt đăng nhập của việc khác thì không.
-        try:
-            await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
-        except Exception:
-            logger.debug("close_profile sau khi dừng onboard bỏ qua", exc_info=True)
+        if not cho_nguoi:
+            try:
+                await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
+            except Exception:
+                logger.debug("close_profile sau khi dừng onboard bỏ qua", exc_info=True)
 
 
 async def _nuke_profile(profile: str, max_wait: float = 10.0) -> None:
@@ -902,7 +911,7 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                     except Exception:
                         continue
                     pg_url = pg.url or ""
-                    if "accounts.google.com" in pg_url:
+                    if tren_accounts(pg_url):
                         google_clicked = True
                         _google_oauth_used = True
                         google_page = pg
@@ -1067,7 +1076,7 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                             continue
                     except Exception:
                         continue
-                    if "accounts.google.com" not in (pg.url or ""):
+                    if not tren_accounts(pg.url or ""):
                         continue
                     consent_clicked = await click_google_oauth_consent(pg, timeout=15.0)
                     if consent_clicked:
@@ -1519,7 +1528,7 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                                 if session.totp_secret and _HAS_PYOTP:
                                     secret = session.totp_secret.replace(" ", "")
                                     code = pyotp.TOTP(secret).now()
-                                    logger.info("chatgpt_login: TOTP code=%s (attempt %d)", code, code_attempt + 1)
+                                    logger.info("chatgpt_login: TOTP attempt %d", code_attempt + 1)
                                     session.state = "need_code"
                                     session.message = f"Da tu sinh ma 2FA (lan {code_attempt + 1})"
                                     # Wait for fresh window if retrying
@@ -1528,7 +1537,7 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                                         if remaining < 5:
                                             await asyncio.sleep(remaining + 2)
                                             code = pyotp.TOTP(secret).now()
-                                            logger.info("chatgpt_login: refreshed TOTP code=%s", code)
+                                            logger.info("chatgpt_login: refreshed TOTP")
                                     await asyncio.sleep(1.0)
                                 else:
                                     session.state = "need_code"
@@ -1712,7 +1721,7 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                     session.error = "Login OK nhung khong scrape duoc JWT"
                     logger.warning("chatgpt_login: login OK but no JWT found")
 
-            if session.state not in ("success", "failed"):
+            if session.state not in ("success", "failed", "need_human"):
                 session.state = "failed"
                 session.error = "Het thoi gian ma chua hoan tat"
 
@@ -1882,16 +1891,24 @@ async def _run_onboard_v2(session, password: str) -> None:
                 except Exception:
                     return False
             token = None; email = None; preview = None
+            da_vao_google = False
             for _poll in range(40):
                 _u = page.url or ""
                 # Early-exit nếu Google yêu cầu nhập mật khẩu — session hết hạn
                 if "/challenge/pwd" in _u or "/v3/signin/challenge" in _u or "/signin/identifier" in _u:
                     logger.warning("onboard_v2: Google session expired — redirected to login/challenge: %s", _u[:100])
-                    session.state = "failed"
-                    session.error = "Google session het han — can dang nhap lai qua noVNC truoc khi tai dung"
-                    session.completed_at = time.time()
-                    return
-                if "accounts.google.com" in _u:
+                    # W2A: hồ sơ chưa có (hoặc hết) phiên Google thì đăng nhập Google một lần rồi đi tiếp.
+                    if da_vao_google:
+                        session.state = "failed"
+                        session.error = "Google vẫn đòi đăng nhập lại sau khi đã đăng nhập"
+                        session.completed_at = time.time()
+                        return
+                    da_vao_google = True
+                    if not await do_google_login_steps(session, page, ctx, password,
+                                                       prefer_method=session.prefer_method or "auth"):
+                        return
+                    continue
+                if tren_accounts(_u):
                     try:
                         await page.evaluate(
                             """(em) => {
@@ -1911,6 +1928,12 @@ async def _run_onboard_v2(session, password: str) -> None:
                         await click_google_oauth_consent(page, timeout=3)
                     except Exception:
                         pass
+                # W2A: OpenAI đã nói rõ lý do thì báo ngay, không chờ hết vòng.
+                from .openai_native_login import _dat_loi_openai, _loi_openai
+                _loi = await _loi_openai(page)
+                if _loi:
+                    _dat_loi_openai(session, _loi)
+                    break
                 if "chatgpt.com" in _u:
                     try:
                         await page.evaluate(
@@ -1935,6 +1958,16 @@ async def _run_onboard_v2(session, password: str) -> None:
                 session.access_token = token
                 session.access_token_preview = preview
                 session.captured_email = email or session.email
+                # W2A: nối luôn Codex trong cùng trình duyệt, trước khi báo xong.
+                if session.lien_ket_url:
+                    from .openai_native_login import _dong_y_codex
+                    session.message = "Nối Codex..."
+                    try:
+                        session.lien_ket_callback = await _dong_y_codex(session, page, "")
+                    except RuntimeError as exc:
+                        session.lien_ket_loi = str(exc)[:200]
+                    except Exception as exc:      # noqa: BLE001 - lời lỗi có thể chứa địa chỉ kèm mã
+                        session.lien_ket_loi = f"Trình duyệt lỗi ({type(exc).__name__})"
                 session.state = "success"
                 session.message = "Dang nhap thanh cong"
                 try:
@@ -1942,7 +1975,7 @@ async def _run_onboard_v2(session, password: str) -> None:
                     await _upd(token)
                 except Exception:
                     pass
-            else:
+            elif session.state not in ("failed", "need_human"):
                 session.state = "failed"
                 session.error = "ChatGPT SSO chua hoan tat (token rac/khong co) - kiem tra noVNC"
             session.completed_at = time.time()
@@ -1956,7 +1989,7 @@ async def _run_onboard_v2(session, password: str) -> None:
     # `bo_qua_khi_dang_nhap=True`: đây CHÍNH LÀ dòng đã giết tầng T3 lúc
     # 05:48:57 ngày 10/08/2026 — lượt onboard này kết thúc và đóng hồ sơ đúng 2
     # giây sau khi lượt đăng nhập Google vừa nhận context.
-    if session.state in ("failed", "success"):
+    if session.state in ("failed", "success", "need_human"):
         try:
             await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
             logger.info("closed browser after chatgpt onboard profile=%s state=%s", session.profile, session.state)

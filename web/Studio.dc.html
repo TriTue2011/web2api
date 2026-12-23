@@ -44,6 +44,7 @@ textarea:focus{outline:none}
 .tai-ve{align-self:flex-start;font-size:13px;color:var(--acc);font-weight:500}
 @media (max-width:1023px){
 main.st{padding:12px 16px 0}
+.st-cot{padding:12px 0 16px!important}
 /* Bảng chọn model: demo neo ở mép chip nên bị cắt mép phải ở khổ hẹp — neo vào mép trái ô soạn. */
 .chon-model-goc{position:static !important}
 /* ĐÃ CÓ HỘI THOẠI trên điện thoại (main.co-luot; màn đầu giữ y demo). Bố cục demo để vùng hội thoại còn ≈1/3 màn hình
@@ -59,6 +60,10 @@ main.st.co-luot #o-soan{box-sizing:border-box;height:68px;padding:12px 16px 8px 
 main.st.co-luot .soan-duoi{padding:2px 10px 8px !important}
 main.st.co-luot .hang-viec{gap:6px !important}
 main.st.co-luot .hang-viec > button{padding:0 12px !important}
+}
+@media (max-width:560px){
+h1.st-tieu-de{font-size:28px!important}
+#bang-lich-su{bottom:76px!important}
 }
 @media (pointer:coarse){textarea{font-size:16px}}
 </style>
@@ -162,11 +167,13 @@ main.st.co-luot .hang-viec > button{padding:0 12px !important}
 </div>
 </sc-if>
 
-<sc-if value="{{tnLoi}}"><p role="alert" class="bao bao-loi" style="width:100%;box-sizing:border-box">Không đọc được dữ liệu: {{tnLoi}}</p></sc-if>
-<sc-if value="{{modelsLoi}}"><div role="alert" class="bao bao-loi dong-nut" style="width:100%;box-sizing:border-box"><span style="flex:1 1 200px;min-width:0">Không đọc được danh sách model: {{modelsLoi}}</span><button type="button" class="nut nut-nho nut-nguy" onClick="{{taiModels}}">Thử lại</button></div></sc-if>
+<sc-if value="{{tnChuaCo}}"><div role="status" style="width:100%;display:flex;justify-content:center"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
+<sc-if value="{{tnLoi}}"><div role="alert" class="loi-tai" style="width:100%;box-sizing:border-box"><span>Không đọc được dữ liệu: {{tnLoi}}</span><button type="button" class="nut nut-nho" onClick="{{taiLai}}">Thử lại</button></div></sc-if>
+<sc-if value="{{modelsChuaCo}}"><div role="status" style="width:100%;display:flex;justify-content:center"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
+<sc-if value="{{modelsLoi}}"><div role="alert" class="loi-tai" style="width:100%;box-sizing:border-box"><span>Không đọc được danh sách model: {{modelsLoi}}</span><button type="button" class="nut nut-nho" onClick="{{taiModels}}">Thử lại</button></div></sc-if>
 <sc-if value="{{loiDuoi}}"><div role="alert" class="bao bao-loi" id="loi-studio" style="width:100%;box-sizing:border-box"><sc-if value="{{loiThanThien}}"><strong style="display:block">{{loiThanThien}}</strong></sc-if><span>{{loi}}</span></div></sc-if>
 <sc-if value="{{coChuaKhoa}}"><div id="studio-chua-khoa" role="status" style="display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:4px 8px;max-width:100%;box-sizing:border-box;min-height:32px;padding:4px 12px;border:1px solid #EBD38F;border-radius:16px;background:#FDF6E3;color:#6B4E00;font-size:13px;overflow-wrap:anywhere;text-align:center"><span>{{chuKhoa}}</span><sc-for list="{{dsChuaKhoa}}" as="x"><a href="{{x.href}}" data-them-khoa="{{x.id}}" aria-label="{{x.aria}}" title="{{x.aria}}" style="color:#6B4E00;font-weight:600;text-decoration:underline;text-underline-offset:2px;white-space:nowrap">{{x.nhanNut}}</a></sc-for></div></sc-if>
-<sc-if value="{{tonTien}}"><p id="canh-bao-tien" style="margin:0;font-size:12px;color:var(--mute);text-align:center;text-wrap:pretty">Tạo ảnh/video thường tính tiền theo lượt ở nhà cung cấp; khoá hạng miễn phí thường không dùng được.</p></sc-if>
+<sc-if value="{{tonTien}}"><p id="canh-bao-tien" style="margin:0;font-size:12px;color:var(--mute);text-align:center;text-wrap:pretty">Tạo ảnh/video thường cần gói trả phí của nhà cung cấp.</p></sc-if>
 
 <form class="oNhap soan" novalidate onSubmit="{{gui}}" style="width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:0 1px 2px rgba(24,24,22,0.04),0 12px 32px rgba(24,24,22,0.06);display:flex;flex-direction:column;position:relative;margin:0">
 <label for="o-soan" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Lời nhắn</label>
@@ -195,8 +202,8 @@ main.st.co-luot .hang-viec > button{padding:0 12px !important}
 <sc-if value="{{m.spec}}"><span style="font-size:12px;color:var(--acc);font-weight:500">{{m.spec}}</span></sc-if>
 </button>
 </sc-for>
-<sc-if value="{{modelsRong}}"><p style="margin:0;font-size:12px;color:var(--mute)">Chưa có model nào cho chế độ này từ /v1/models.</p></sc-if>
-<sc-if value="{{coChuaKhoa}}"><p id="model-chua-khoa" style="margin:0;font-size:12px;color:var(--mute)">Chưa có model nào vì module của chế độ này chưa có khoá — /v1/models chỉ liệt kê model của module đã có khoá.</p></sc-if>
+<sc-if value="{{modelsRong}}"><p style="margin:0;font-size:12px;color:var(--mute)">Chưa có model nào cho chế độ này.</p></sc-if>
+<sc-if value="{{coChuaKhoa}}"><p id="model-chua-khoa" style="margin:0;font-size:12px;color:var(--mute)">Chưa có model vì module này chưa được kết nối khoá.</p></sc-if>
 </div>
 </div>
 </div>
@@ -305,8 +312,8 @@ const tenCuoc = (s) => { const x = s.replace(/\s+/g, ' ').trim(); return x.lengt
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { nguoiDung: null, tn: null, tnLoi: '', dangTai: true,
-      cheDo: 'chat', models: [], modelsLoi: '', chon: {}, nhap: '', luot: [], dangGui: false, moM: false,
+    this.state = { nguoiDung: null, tn: null, tnLoi: '', tnChuaCo: false, dangTai: true,
+      cheDo: 'chat', models: [], modelsLoi: '', modelsChuaCo: false, chon: {}, nhap: '', luot: [], dangGui: false, moM: false,
       trangThai: '', loi: '', loiCode: '', loiLuot: false,
       chatId: null, lsMo: false, lsQ: '', lichSu: docLichSu() };
     this._ac = null; this._chu = ''; this._soLuot = 0;
@@ -317,12 +324,23 @@ class Component extends DCLogic {
 
   async didMount() {
     K.napToi().then((nd) => { if (nd) this.setState({ nguoiDung: nd }); });
+    // Quay về bằng nút Back (trang lấy từ bộ nhớ đệm) sau khi thêm khoá ở trang khác: đọc lại «tính năng đang có».
+    window.addEventListener('pageshow', (e) => { if (e.persisted) this.lamMoi(); });
+    await this.khoiTao();
+  }
+  async khoiTao() {
+    this.setState({ dangTai: true, tnLoi: '', tnChuaCo: false });
     let tn;
-    try { tn = await K.taiTinhNang(); } catch (e) { this.setState({ tnLoi: e.message, dangTai: false }); return; }
+    try { tn = await K.taiTinhNang(); }
+    catch (e) {
+      if (K.laChuaCo(e)) { this.setState({ tnChuaCo: true, tnLoi: '', dangTai: false }); return; }
+      this.setState({ tnLoi: (e && e.message) || 'Không đọc được dữ liệu.', tnChuaCo: false, dangTai: false });
+      return;
+    }
     // Gõ tay /Studio.dc.html khi chưa có module chat đã cài → về trang Module kèm lời giải thích.
     if (K.chanNeuThieu('studio', tn)) return;
     const dau = CHE_DO.find(([, dk]) => K.du(dk, tn));
-    this.setState({ tn, dangTai: false, cheDo: dau ? dau[0] : 'chat' });
+    this.setState({ tn, tnLoi: '', tnChuaCo: false, dangTai: false, cheDo: dau ? dau[0] : 'chat' });
     // ?da_cai=<id>: trang Module vừa cài module đó. Dòng «Chưa có khoá …» đã nói đủ việc cần làm — chỉ bỏ tham số
     // khỏi địa chỉ để tải lại trang không mang theo.
     if (location.search.includes('da_cai=')) history.replaceState(null, '', location.pathname);
@@ -330,12 +348,15 @@ class Component extends DCLogic {
     const mo = docDangMo();
     const c = mo && this.state.lichSu.find((x) => x.id === mo);
     if (c) this.napCuoc(c);
-    // Quay về bằng nút Back (trang lấy từ bộ nhớ đệm) sau khi thêm khoá ở trang khác: đọc lại «tính năng đang có».
-    window.addEventListener('pageshow', (e) => { if (e.persisted) this.lamMoi(); });
     this.taiModels();
   }
   async lamMoi() {
-    try { this.setState({ tn: await K.taiTinhNang(), tnLoi: '' }); } catch (e) { this.setState({ tnLoi: e.message }); return; }
+    try { this.setState({ tn: await K.taiTinhNang(), tnLoi: '', tnChuaCo: false }); }
+    catch (e) {
+      if (K.laChuaCo(e)) { this.setState({ tnChuaCo: true, tnLoi: '' }); return; }
+      this.setState({ tnLoi: (e && e.message) || 'Không đọc được dữ liệu.', tnChuaCo: false });
+      return;
+    }
     this.taiModels();
   }
   // Chế độ chưa có module đã liên kết → {ds: module cần khoá + nơi thêm khoá, chu: lời nhắn}; dùng được → null.
@@ -350,28 +371,35 @@ class Component extends DCLogic {
   }
   async taiModels() {
     // Chưa chế độ nào gọi được /v1 (chưa khoá) → không hỏi /v1/models: chắc chắn rỗng.
-    if (!CHE_DO.some(([, dk]) => K.dungDuoc(dk, this.state.tn))) { this.setState({ models: [], modelsLoi: '' }); return; }
+    if (!CHE_DO.some(([, dk]) => K.dungDuoc(dk, this.state.tn))) { this.setState({ models: [], modelsLoi: '', modelsChuaCo: false }); return; }
     try {
       const { j } = await K.goi('v1/models');
-      this.setState({ models: ((j && j.data) || []).filter((m) => m && typeof m.id === 'string'), modelsLoi: '' });
-    } catch (e) { this.setState({ models: [], modelsLoi: e.message }); }
+      this.setState({ models: ((j && j.data) || []).filter((m) => m && typeof m.id === 'string'), modelsLoi: '', modelsChuaCo: false });
+    } catch (e) {
+      if (K.laChuaCo(e)) this.setState({ models: [], modelsLoi: '', modelsChuaCo: true });
+      else this.setState({ models: [], modelsLoi: (e && e.message) || 'Không đọc được danh sách model.', modelsChuaCo: false });
+    }
   }
 
   // Module đã liên kết khai mã chế độ `ma`.
   moduleCho(ma) {
     const tn = this.state.tn || {};
-    return (tn.modules || []).filter((m) => m.da_lien_ket && (m.loai === ma || (m.cung_cap || []).includes(ma)));
+    // Nơi đang hết lượt xếp cuối, để model mặc định là model trả lời được ngay.
+    return (tn.modules || []).filter((m) => m.da_lien_ket && (m.loai === ma || (m.cung_cap || []).includes(ma)))
+      .sort((a, b) => (a.het_luot ? 1 : 0) - (b.het_luot ? 1 : 0));
   }
   // Model của một chế độ: gom theo từng module đã liên kết khai mã đó. Trong mỗi module: nếu có model khai
   // `kha_nang` chứa mã chế độ thì chỉ những model đó; nếu không thì giữ model KHÔNG mang `kha_nang` (model khai
   // khả năng khác — vd chỉ video — không lọt vào chat; module không khai kha_nang vẫn giữ model chat bình thường).
   dsModel(ma) {
-    return this.moduleCho(ma).flatMap((m) => {
+    // Combo đứng đầu: người dùng đã tự xếp sẵn thứ tự chuyển nguồn.
+    const combo = this.state.models.filter((x) => x.owned_by === 'combo' && (x.kha_nang || []).includes(ma));
+    return combo.concat(this.moduleCho(ma).flatMap((m) => {
       const t = m.tien_to + '/';
       const ung = this.state.models.filter((x) => x.id.startsWith(t));
       const khai = ung.filter((x) => Array.isArray(x.kha_nang) && x.kha_nang.includes(ma));
       return khai.length ? khai : ung.filter((x) => !Array.isArray(x.kha_nang));
-    });
+    }));
   }
   modelChon() {
     const dsObj = this.dsModel(this.state.cheDo);
@@ -663,12 +691,12 @@ class Component extends DCLogic {
     const modTheoTienTo = this.moduleCho(s.cheDo);
     const models = dsM.map((m) => {
       const mod = modTheoTienTo.find((x) => m.id.startsWith(x.tien_to + '/'));
-      return { id: m.id, name: m.id, on: m.id === model, style: m.id === model ? M_ON : M_OFF,
-        note: mod ? 'Qua «' + (mod.ten || mod.id) + '»' : '',
+      return { id: m.id, name: m.nhan || (m.owned_by === 'combo' ? m.id.slice(6) : m.id), on: m.id === model, style: m.id === model ? M_ON : M_OFF,
+        note: (mod ? 'Qua «' + (mod.ten || mod.id) + '»' + (mod.het_luot ? ' · đang hết lượt' : '') : m.owned_by === 'combo' ? 'Combo · tự chuyển nguồn khi lỗi hoặc hết lượt' : '') + (m.nhan ? ' · ' + m.id : ''),
         spec: Array.isArray(m.kha_nang) ? m.kha_nang.join(' · ') : '',
         pick: () => { this.setState((st) => ({ moM: false, chon: Object.assign({}, st.chon, { [st.cheDo]: m.id }) })); const o = document.getElementById('chon-model'); if (o) o.focus(); } };
     });
-    const tt = K.trangThaiChung(tn, s.tnLoi, 'studio');
+    const tt = K.trangThaiChung(tn, s.tnLoi, (CHE_DO.find(([ma]) => ma === s.cheDo) || [])[1] || 'studio');
     const cuoi = s.luot.length ? s.luot[s.luot.length - 1] : null;
     const loiTrongLuot = !!s.loi && s.loiLuot && !!cuoi;
     const turns = s.luot.map((t) => {
@@ -699,7 +727,7 @@ class Component extends DCLogic {
       navDuoi: K.navDuoiMenu(this, tn, 'studio', null),
       menuMo: !!s.menuMo, dongMenu: () => this.setState({ menuMo: null }),
       tt: Object.assign({ tieu: '' }, tt, { coLink: !!tt.href, khongLink: !tt.href }),
-      tnLoi: s.tnLoi,
+      tnLoi: s.tnLoi, tnChuaCo: s.tnChuaCo, taiLai: () => (this.state.tn ? this.lamMoi() : this.khoiTao()),
       tenNguoiDung: K.tenNguoiDung(s.nguoiDung),
       nhanVai: s.nguoiDung ? (s.nguoiDung.vai === 'admin' ? 'Quản trị viên' : 'Người dùng') : '',
       dangXuat: () => K.dangXuat(),
@@ -718,19 +746,19 @@ class Component extends DCLogic {
       // «Vẽ ảnh» / «Tạo video» trong ô soạn như demo: chỉ khi có module đã cài khai khả năng đó.
       tog: [['anh', 'Vẽ ảnh', hinh.anh], ['video', 'Tạo video', hinh.video]].filter(([ma]) => coCheDo(ma)).map(([ma, label, d]) => ({
         ma, label, d, on: s.cheDo === ma, style: TOG(s.cheDo === ma), pick: () => this.chonCheDo(s.cheDo === ma ? 'chat' : ma) })),
-      model, modelLabel: model || 'Chưa có model', models, moM: s.moM, moMChu: s.moM ? 'true' : 'false', anModel: !s.moM,
+      model, modelLabel: (models.find((m) => m.id === model) || {}).name || 'Chưa có model', models, moM: s.moM, moMChu: s.moM ? 'true' : 'false', anModel: !s.moM,
       modelTitle: laChat ? 'Model trả lời' : s.cheDo === 'anh' ? 'Model vẽ ảnh' : 'Model tạo video',
       modelSub: laChat ? 'Chọn model sẽ trả lời' : s.cheDo === 'anh' ? 'Chọn model sẽ vẽ ảnh' : 'Chọn model sẽ tạo video',
       toggleModel: () => this.setState({ moM: !this.state.moM, lsMo: false }),
       phimModel: (e) => { if (e.key === 'Escape') { this.setState({ moM: false }); const o = document.getElementById('chon-model'); if (o) o.focus(); } },
-      modelsLoi: s.modelsLoi, taiModels: () => this.taiModels(),
-      modelsRong: !ck && !s.modelsLoi && s.models.length > 0 && dsM.length === 0,
+      modelsLoi: s.modelsLoi, modelsChuaCo: s.modelsChuaCo, taiModels: () => this.taiModels(),
+      modelsRong: !ck && !s.modelsLoi && !s.modelsChuaCo && s.models.length > 0 && dsM.length === 0,
       gui: (e) => this.gui(e), khongGui: s.dangGui || !!ck,
       nhanGui: laChat ? 'Gửi' : s.cheDo === 'anh' ? 'Vẽ ảnh' : 'Tạo video',
       coDung: s.dangGui && laChat, khongDung: !(s.dangGui && laChat), dung: () => { if (this._ac) this._ac.abort(); },
       loi: s.loi, loiDuoi: !!s.loi && !loiTrongLuot,
       // 403 no_key_permitted: khoá hiện có không được phép (thường là hạng miễn phí). Nhận theo MÃ lỗi, giữ nguyên lời nhắn.
-      loiThanThien: s.loiCode === 'no_key_permitted' ? 'Khoá hiện có không được phép dùng tính năng này — thường vì khoá thuộc hạng miễn phí. Thêm khoá trả phí ở Hệ thống → AI → Tài khoản. Lời nhắn nguyên văn:' : '',
+      loiThanThien: s.loiCode === 'no_key_permitted' ? 'Khoá hiện tại không hỗ trợ tính năng này. Thêm khoá ở Hệ thống → AI → Tài khoản.' : '',
       // Hàng việc dưới ô soạn: «Trò chuyện» (đang chọn khi ở chat/ảnh/video như demo) · «Tạo mới» · «Lịch sử».
       chatFam: true, chatStyle: TAB(true), chonChat: () => this.chonCheDo('chat'),
       reset: () => this.taoMoi(), moiStyle: TAB(false) + ';background:#181816;color:#fff;border-color:#181816',

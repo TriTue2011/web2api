@@ -1,0 +1,776 @@
+//! doc-viettat — đổi số, đơn vị, viết tắt, công thức thành chữ để máy đọc thành tiếng đúng. Chỉ tính toán, không gọi mạng, không lưu gì.
+//!
+//! Khác bản Python ở chỗ đọc sai nghĩa hoặc bỏ sót:
+//! - Đọc giờ, ngày tháng, số điện thoại có dấu cách, diện tích, giá theo đơn vị (30.000đ/kg).
+//! - Số lớn đọc đủ hàng: 1.000.000.005 không thành «một tỷ năm».
+//! - Dấu trừ là số âm hay gạch đầu dòng xét theo vị trí, không theo danh sách đơn vị đứng sau.
+//! - Chữ hoa đọc được thành tiếng Việt (SIM) thì đọc thành tiếng, không đánh vần.
+//! - Viết tắt tra một lượt với cụm dài trước (KH&CN không bị tách) và `vi_tri` tính trên chính `van_ban_doc` trả về.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, LazyLock};
+
+use regex::{Captures, Regex};
+use serde_json::{Map, Value, json};
+
+use super::chu_viet_tat::{DON_VI, MO_HO, MOT_NGHIA, NGUYEN_TO, TEN_CHU, TIEN_TE, VAN_BAN, XUNG_HO};
+use super::{BoiCanh, BoxFuture, ModuleRust};
+use crate::quan_tri::thiet_bi::NguonThucThe;
+use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
+
+const TRAN_KY_TU: usize = 20_000;
+/// Danh từ đếm: số đứng trước là số lượng, không phải số mục hay ngày tháng.
+const DEM_DUOC: &str = "giây|phút|giờ|tiếng|ngày|tuần|tháng|năm|tuổi|lần|người|học sinh|doanh nghiệp|triệu|tỷ|nghìn|đồng|độ|con|cái|quả|chiếc|bạn|em|nhà|hộ|bộ|căn|tầng|phòng|điểm|bước|trang|câu|bài|viên|ly|cốc|chai|gói|suất|mét|cân|ký|lít";
+
+struct DocVietTat {
+    id: String,
+    tien_to: String,
+}
+
+pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
+    Ok(Arc::new(DocVietTat { id: bc.id.into(), tien_to: bc.tien_to.into() }))
+}
+
+// ── Số thành chữ ──
+
+const SO: [&str; 10] = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
+
+/// `du_hang`: đứng sau một hàng lớn hơn nên phải đọc cả «không trăm».
+fn doc_ba_so(n: u64, du_hang: bool) -> String {
+    let s = |i: u64| SO[(i % 10) as usize];
+    let (tram, chuc, dv) = (n / 100, n / 10 % 10, n % 10);
+    let mut ra = Vec::new();
+    if tram > 0 || du_hang {
+        ra.extend([s(tram), "trăm"]);
+    }
+    match (chuc, dv) {
+        (0, 0) => {}
+        (0, _) if ra.is_empty() => ra.push(s(dv)),
+        (0, _) => ra.extend(["linh", s(dv)]),
+        _ => {
+            if chuc == 1 {
+                ra.push("mười");
+            } else {
+                ra.extend([s(chuc), "mươi"]);
+            }
+            match dv {
+                0 => {}
+                1 if chuc > 1 => ra.push("mốt"),
+                4 if chuc > 1 => ra.push("tư"),
+                5 => ra.push("lăm"),
+                _ => ra.push(s(dv)),
+            }
+        }
+    }
+    ra.join(" ")
+}
+
+fn doc_so(n: u64) -> String {
+    if n == 0 {
+        return SO[0].into();
+    }
+    let ty = n / 1_000_000_000;
+    let mut ra = Vec::new();
+    if ty > 0 {
+        ra.push(format!("{} tỷ", doc_so(ty)));
+    }
+    for (chia, ten) in [(1_000_000, " triệu"), (1000, " nghìn"), (1, "")] {
+        let nhom = n / chia % 1000;
+        if nhom > 0 {
+            ra.push(doc_ba_so(nhom, !ra.is_empty()) + ten);
+        }
+    }
+    ra.join(" ")
+}
+
+fn tung_so(s: &str) -> String {
+    s.chars().filter_map(|c| c.to_digit(10)).map(|c| SO[c as usize]).collect::<Vec<_>>().join(" ")
+}
+
+/// Số viết kiểu Việt: chấm chia hàng nghìn, phẩy (hoặc một dấu chấm không chia được hàng nghìn) là thập phân. `None` = để nguyên.
+fn doc_so_viet(s: &str) -> Option<String> {
+    let hang_nghin = |dau: char| {
+        let p: Vec<&str> = s.split(dau).collect();
+        (p.len() > 1 && (1..=3).contains(&p[0].len()) && p[0] != "0" && p[1..].iter().all(|x| x.len() == 3 && x.bytes().all(|b| b.is_ascii_digit())))
+            .then(|| p.concat().parse().ok().map(doc_so))
+            .flatten()
+    };
+    if s.contains('.') && let Some(x) = hang_nghin('.') {
+        return Some(x);
+    }
+    if s.matches(',').count() > 1 {
+        return hang_nghin(',');
+    }
+    let (nguyen, le) = s.rsplit_once([',', '.'])?;
+    let nguyen = match nguyen.parse::<u64>() {
+        Ok(n) => doc_so(n),
+        Err(_) => doc_so_viet(nguyen)?,
+    };
+    if le.is_empty() || !le.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let le = match le {
+        "25" => "hai lăm".into(),
+        _ if le.starts_with('0') || le.len() > 2 => tung_so(le),
+        _ => doc_so(le.parse().ok()?),
+    };
+    Some(format!("{nguyen} phẩy {le}"))
+}
+
+fn so_hoac_nguyen(s: &str) -> String {
+    doc_so_viet(s).unwrap_or_else(|| s.into())
+}
+
+/// Số La Mã 1–39 viết đúng cách.
+fn la_ma(s: &str) -> Option<u64> {
+    let x = s.len() - s.trim_start_matches('X').len();
+    let dv = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"].iter().position(|d| *d == &s[x..])?;
+    (x <= 3 && !s.is_empty()).then_some((x * 10 + dv) as u64)
+}
+
+// ── Chữ ──
+
+type Bang = HashMap<&'static str, &'static str>;
+static M_DON_VI: LazyLock<Bang> = LazyLock::new(|| DON_VI.iter().copied().collect());
+static M_TIEN: LazyLock<Bang> = LazyLock::new(|| TIEN_TE.iter().copied().collect());
+static M_MOT_NGHIA: LazyLock<Bang> = LazyLock::new(|| MOT_NGHIA.iter().copied().collect());
+static M_VAN_BAN: LazyLock<Bang> = LazyLock::new(|| VAN_BAN.iter().copied().collect());
+
+fn cac_nghia(s: &str) -> Option<&'static [&'static str]> {
+    MO_HO.iter().find(|(k, _)| *k == s).map(|(_, v)| *v)
+}
+
+fn danh_van(s: &str) -> String {
+    let mot = |c: char| {
+        let hoa = c.to_uppercase().next().unwrap_or(c);
+        match TEN_CHU.iter().find(|(k, _)| *k == hoa) {
+            Some((_, t)) => Some((*t).to_string()),
+            None => c.is_alphanumeric().then(|| c.to_string()),
+        }
+    };
+    s.chars().filter_map(mot).collect::<Vec<_>>().join(" ")
+}
+
+/// Âm đầu + vần không dấu hợp âm tiết tiếng Việt, từ ba chữ cái: đọc được thành tiếng (SIM, NAM) nên không đánh vần.
+fn doc_thanh_tieng(s: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:NGH|NG|NH|CH|GH|GI|KH|PH|QU|TH|TR|[BCDĐGHKLMNRSTVX])(?:[AEIOUY]|AI|AO|AU|AY|EO|IA|IE|IU|OA|OE|OI|UA|UE|UI|UO|UY|IEU|OAI|UOI|UYE)(?:CH|NG|NH|[CMNPT])?$")
+    });
+    s.chars().count() >= 3 && RE.is_match(s)
+}
+
+fn re(s: &str) -> Regex {
+    Regex::new(s).expect("mẫu cố định")
+}
+
+/// Các khoá của một bảng thành phép chọn, khoá dài đứng trước.
+fn chon<'a>(khoa: impl Iterator<Item = &'a str>) -> String {
+    let mut ds: Vec<&str> = khoa.collect();
+    ds.sort_by_key(|k| std::cmp::Reverse(k.len()));
+    ds.iter().map(|k| regex::escape(k)).collect::<Vec<_>>().join("|")
+}
+
+/// Khai mẫu dùng chung một lần dựng.
+macro_rules! mau {
+    ($s:expr) => {{
+        static RE: LazyLock<Regex> = LazyLock::new(|| re(&$s));
+        &*RE
+    }};
+}
+
+struct Dich {
+    t: String,
+    doi: usize,
+}
+
+impl Dich {
+    /// Thay nhóm 1 của mẫu; phần khớp ngoài nhóm 1 chỉ là ngữ cảnh. Ký tự cuối của lần khớp trước được dùng lại làm ngữ cảnh cho lần
+    /// sau. `f` nhận cả chuỗi gốc; trả `None` thì giữ nguyên.
+    fn thay(&mut self, re: &Regex, mut f: impl FnMut(&str, &Captures<'_>) -> Option<String>) {
+        let t = &self.t;
+        let (mut ra, mut da_chep, mut tu) = (String::new(), 0, 0);
+        while let Some(c) = re.captures_at(t, tu) {
+            let m = c.get(1).expect("nhóm 1");
+            if m.is_empty() {
+                break;
+            }
+            if m.start() < da_chep {
+                tu = da_chep;
+                continue;
+            }
+            ra.push_str(&t[da_chep..m.start()]);
+            match f(t, &c) {
+                Some(moi) => {
+                    ra.push_str(&moi);
+                    self.doi += 1;
+                }
+                None => ra.push_str(m.as_str()),
+            }
+            da_chep = m.end();
+            let cuoi = m.as_str().chars().next_back().map_or(0, char::len_utf8);
+            tu = if da_chep - cuoi > tu { da_chep - cuoi } else { da_chep }; // luôn tiến
+        }
+        if da_chep > 0 {
+            ra.push_str(&t[da_chep..]);
+            self.t = ra;
+        }
+    }
+
+    /// Thay nhóm 1 bằng nhóm 2 (bỏ dấu trình bày), hoặc bỏ hẳn khi mẫu không có nhóm 2.
+    fn bo(&mut self, re: &Regex) {
+        self.thay(re, |_, c| Some(c.get(2).map_or("", |m| m.as_str()).into()));
+    }
+
+    /// Dấu trình bày của câu trả lời AI: biểu tượng, Markdown, LaTeX.
+    fn trinh_bay(&mut self) {
+        self.bo(mau!(r"([\x{10000}-\x{10ffff}\x{2600}-\x{27bf}\x{2300}-\x{23ff}\x{2b50}-\x{2b55}\x{fe00}-\x{fe0f}\x{200d}]+)"));
+        self.thay(mau!(r"(?s)(\$\$(.+?)\$\$)"), |_, c| Some(latex(&c[2])));
+        // «$50 và $60» là tiền: chỉ coi là công thức khi bên trong có dấu của công thức hoặc chỉ là một ký hiệu.
+        self.thay(mau!(r"(\$([^$\n]+)\$)"), |_, c| {
+            let nd = c[2].trim();
+            (nd.contains(['\\', '=', '^', '_', '+', '<', '>', '*', '{']) || !nd.contains(|c: char| c.is_ascii_digit() || c == ' ')).then(|| latex(nd))
+        });
+        self.bo(mau!(r"(?m)^([ \t]*```[^\n]*(?:\n|\z))"));
+        self.thay(mau!(r"(?m)((?:^[ \t]*\|[^\n]+\|[ \t]*(?:\n|\z))+)"), |_, c| {
+            let vach = mau!(r"^\|\s*:?-[-| :]*\|$");
+            let dong = c[1].lines().map(str::trim).filter(|d| !vach.is_match(d));
+            let o = |d: &str| d.trim_matches('|').split('|').map(str::trim).filter(|o| !o.is_empty()).collect::<Vec<_>>().join(", ");
+            Some(dong.map(|d| o(d) + "\n").collect())
+        });
+        self.bo(mau!(r"(!?\[([^\]]+)\]\([^)]+\))"));
+        self.bo(mau!(r"(\*\*([^*]+)\*\*)"));
+        self.bo(mau!(r"(__([^_\n]+)__)"));
+        self.bo(mau!(r"(?:\A|[^\w*])(\*([^*\s](?:[^*\n]*[^*\s])?)\*)(?:[^\w*]|\z)"));
+        self.bo(mau!(r"(`([^`]+)`)"));
+        self.bo(mau!(r"(?m)^(#{1,6}[ \t]+)"));
+        self.bo(mau!(r"(?m)^([ \t]*>[ \t]*)"));
+        self.bo(mau!(r"(?m)^([ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*)$"));
+        self.thay(mau!(r"([₀-₉]+)"), |_, c| Some(c[1].chars().filter_map(|c| char::from_digit(c as u32 - '₀' as u32, 10)).collect()));
+        self.thay(mau!(r"([⁰¹²³⁴-⁹]*[⁺⁻])"), |_, c| {
+            Some(c[1].chars().map(|c| match c { '⁺' => '+', '⁻' => '-', c => so_mu(c) }).collect())
+        });
+    }
+
+    /// Gạch đầu dòng bỏ đi. «-5 quả» đứng một mình đầu dòng là số âm, nhưng nhiều dòng cùng mở bằng dấu trừ là danh sách.
+    fn gach_dau_dong(&mut self) {
+        self.bo(mau!(r"(?m)^([ \t]*[-–—•*+][ \t]+)"));
+        if mau!(r"(?m)^[ \t]*[-–—]\S").find_iter(&self.t).count() > 1 {
+            self.bo(mau!(r"(?m)^([ \t]*[-–—])[^\s-]"));
+        }
+        // Đứng trước số là dấu trừ khi phía trước không phải số hay chữ («trừ 5 -3» và «0-100» không phải số âm).
+        self.thay(mau!(r"(?:\A|[\s(:,])([-−])\d"), |t, c| {
+            let truoc = t[..c.get(1)?.start()].trim_end_matches([' ', '\t']);
+            (!truoc.ends_with(|c: char| c.is_ascii_digit())).then(|| "âm ".into())
+        });
+    }
+
+    fn dia_chi_mang(&mut self) {
+        self.thay(mau!(r"\b([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,10})\b"), |_, c| {
+            let (ten, mien) = c[1].split_once('@')?;
+            Some(format!("{} a còng {}", ten.split('.').collect::<Vec<_>>().join(" chấm "), mien.replace('.', " chấm ")))
+        });
+        self.thay(mau!(r#"(?i)((?:https?://|www\.)[^\s<>"'()]*[^\s<>"'().,;:!?])"#), |_, c| {
+            let u = mau!(r"(?i)^(?:https?://)?(?:www\.)?").replace(&c[1], "");
+            let u = u.split(['?', '#']).next()?;
+            let mut p = u.split('/').filter(|p| !p.is_empty());
+            let may = p.next()?.split('.').filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" chấm ");
+            Some(p.fold(may, |r, p| format!("{r} gạch chéo {}", p.replace(['-', '_', '.'], " "))))
+        });
+    }
+
+    /// Dòng tiêu đề viết hoa hết: hạ về chữ thường, trừ viết tắt và số La Mã.
+    fn tieu_de_hoa(&mut self) {
+        let hoa = |w: &str| w.chars().any(char::is_uppercase) && !w.chars().any(char::is_lowercase);
+        let mut doi = 0;
+        let dong = |d: &str| {
+            let tu: Vec<&str> = d.split_whitespace().collect();
+            let so_hoa = tu.iter().filter(|w| hoa(w) && w.chars().count() >= 2).count();
+            let co_dau = d.chars().any(|c| c.is_uppercase() && !c.is_ascii());
+            if so_hoa < 2 || so_hoa * 2 < tu.len() || !(co_dau || so_hoa + 1 >= tu.len()) {
+                return d.to_string();
+            }
+            let mot = |w: &str| {
+                let loi = w.trim_matches(|c: char| !c.is_alphanumeric());
+                let viet_tat = M_MOT_NGHIA.contains_key(w) || M_MOT_NGHIA.contains_key(loi) || cac_nghia(loi).is_some();
+                // «HÀNH VI», «XI MĂNG»: VI và XI là tiếng Việt.
+                let so = la_ma(loi).is_some() && loi.len() > 1 && !matches!(loi, "VI" | "XI");
+                let la = mau!(r"^[A-ZĐ]{3,5}$").is_match(loi) && !doc_thanh_tieng(loi) && !mau!(r"[AEIOUY]").is_match(loi)
+                    || mau!(r"^[A-Z]{3,5}$").is_match(loi) && !doc_thanh_tieng(loi) && co_dau;
+                (hoa(w) && !(viet_tat || so || la)).then(|| w.to_lowercase())
+            };
+            let moi: Vec<Cow<'_, str>> = tu.iter().map(|w| mot(w).map_or(Cow::Borrowed(*w), |x| { doi += 1; Cow::Owned(x) })).collect();
+            moi.join(" ")
+        };
+        self.t = self.t.lines().map(dong).collect::<Vec<_>>().join("\n");
+        self.doi += doi;
+        // Chữ hoa để nhấn mạnh trong câu thường («KHÔNG»): viết tắt không mang dấu thanh.
+        self.thay(mau!(r"\b(\p{Lu}{2,})\b"), |_, c| {
+            let w = &c[1];
+            (w.chars().any(|c| !c.is_ascii() && c != 'Đ') && !M_MOT_NGHIA.contains_key(w) && cac_nghia(w).is_none()).then(|| w.to_lowercase())
+        });
+        self.thay(mau!(r"(?:\A|[^\w.])((?:[A-ZĐ]\.)+[A-ZĐ])(?:\W|\z)"), |_, c| {
+            (!M_MOT_NGHIA.contains_key(&c[1])).then(|| danh_van(&c[1]))
+        });
+    }
+
+    fn dien_thoai(&mut self) {
+        self.thay(mau!(r"(?:\A|[^\w.,])((?:0|\+84[ .-]?)\d{2,3}(?:[ .-]?\d{3}[ .-]?\d{3,4}|(?:[ .-]\d{2}){3,4}))(?:[^\w.,]|[.,]*(?:\s|\z))"), |_, c| {
+            Some(if let Some(s) = c[1].strip_prefix("+84") { format!("không {}", tung_so(s)) } else { tung_so(&c[1]) })
+        });
+    }
+
+    fn ngay_gio(&mut self) {
+        self.thay(mau!(r"(?:\A|[^\w/])(\d{1,5}/(?:(?:19|20)\d{2}/)?[A-ZĐ][A-Za-zĐ0-9]*(?:-[A-ZĐ][A-Za-zĐ0-9]*)*)(?:[^\w/]|\z)"), |_, c| {
+            let mut p = c[1].split('/');
+            let (so, giua, cuoi) = (p.next()?, p.next()?, p.next());
+            let ky_hieu = cuoi.unwrap_or(giua);
+            // Không có năm thì phải là ký hiệu ghép («123/TB-UBND»), để «5/A» không thành số hiệu văn bản.
+            if cuoi.is_none() && !ky_hieu.contains('-') {
+                return None;
+            }
+            let nam = cuoi.map(|_| format!(" năm {giua}")).unwrap_or_default();
+            let mot = |k: &str| M_VAN_BAN.get(k).or_else(|| M_MOT_NGHIA.get(k)).map_or_else(|| k.to_string(), |v| v.to_string());
+            Some(format!("{so}{nam} {}", ky_hieu.split('-').map(mot).collect::<Vec<_>>().join(" ")))
+        });
+        let hop = |n: &str, t: &str| n.parse::<u8>().ok().zip(t.parse::<u8>().ok()).filter(|(n, t)| (1..=31).contains(n) && (1..=12).contains(t));
+        self.thay(mau!(r"(?:\A|[^\w/.-])((?:ngày\s+)?(\d{1,2})[-–](\d{1,2})/(\d{1,2})(?:/((?:19|20)\d{2}))?)(?:[^\w/-]|\z)"), |_, c| {
+            let (n1, (n2, th)) = (c[2].parse::<u8>().ok()?, hop(&c[3], &c[4])?);
+            let nam = c.get(5).map(|n| format!(" năm {}", n.as_str())).unwrap_or_default();
+            (n1 < n2).then(|| format!("{n1} đến ngày {n2} tháng {th}{nam}"))
+        });
+        self.thay(mau!(r"(?i)(?:\A|[^\w/.-])((ngày\s+|hôm\s+|mùng\s+|mồng\s+)?(\d{1,2})([-/.])(\d{1,2})([-/.])((?:19|20)\d{2}))(?:[^\w/-]|\z)"), |_, c| {
+            let (n, th) = hop(&c[3], &c[5]).filter(|_| c[4] == c[6])?;
+            Some(format!("{}{n} tháng {th} năm {}", c.get(2).map_or("ngày ", |m| m.as_str()), &c[7]))
+        });
+        self.thay(mau!(r"(?:\A|[^\w/.-])((?:ngày\s+)?((?:19|20)\d{2})-(\d{2})-(\d{2}))(?:[^\w/-]|\z)"), |_, c| {
+            hop(&c[4], &c[3]).map(|(n, th)| format!("ngày {n} tháng {th} năm {}", &c[2]))
+        });
+        self.thay(mau!(r"(?i)\bngày\s+(\d{1,2}[-/]\d{1,2})(?:[^\w/-]|\z)"), |_, c| {
+            let (n, th) = c[1].split_once(['-', '/']).and_then(|(n, t)| hop(n, t))?;
+            Some(format!("{n} tháng {th}"))
+        });
+        self.thay(mau!(r"(?i)\btháng\s+(\d{1,2}[-/](?:19|20)\d{2})(?:[^\w/-]|\z)"), |_, c| Some(c[1].replace(['-', '/'], " năm ")));
+        // Giờ. «tỉ lệ 1:20» và «tỉ số 2:10» không phải giờ.
+        let gio = |s: &str| {
+            let mut p = s.split(['h', ':']).filter(|p| !p.is_empty());
+            let g = p.next()?.parse::<u8>().ok().filter(|g| *g <= 24)?;
+            let mut ra = format!("{g} giờ");
+            for (p, ten) in p.zip(["phút", "giây"]) {
+                match p.parse::<u8>().ok().filter(|p| *p < 60)? {
+                    0 => {}
+                    p => ra += &format!(" {p} {ten}"),
+                }
+            }
+            Some(ra)
+        };
+        self.thay(mau!(r"(?:\A|[^\w.,:/-])((\d{1,2}(?:h(?:\d{2})?|(?::\d{2}){1,2}))(?:\s*[-–]\s*(\d{1,2}(?:h(?:\d{2})?|(?::\d{2}){1,2})))?)(?:[^\w:/-]|\z)"), |t, c| {
+            let truoc = t[..c.get(1)?.start()].trim_end().to_lowercase();
+            if c[2].contains(':') && (truoc.ends_with(" lệ") || truoc.ends_with(" số")) {
+                return None;
+            }
+            let a = gio(&c[2])?;
+            Some(match c.get(3) {
+                Some(b) => format!("{a} đến {}", gio(b.as_str())?),
+                None => a,
+            })
+        });
+    }
+
+    fn khoang(&mut self) {
+        self.thay(mau!(r"(?i)\b(?:trận\s+đấu|kết\s+quả|tỉ\s+số|tỷ\s+số|hòa|hoà|thắng|thua)\s+(\d{1,2}\s?[-–:]\s?\d{1,2})\b"), |_, c| {
+            let (a, b) = c[1].split_once(['-', '–', ':'])?;
+            Some(format!("{} {}", a.trim(), b.trim()))
+        });
+        // Phải có đơn vị hoặc danh từ đếm phía sau: «2-9 là Quốc khánh» là ngày tháng, không phải khoảng.
+        let khoang = mau!(format!(
+            r"(?:\A|[^\w/.,:-])((\d{{1,4}}(?:,\d+)?)\s?[-–]\s?(\d{{1,4}}(?:,\d+)?))\s*(?:{}|{DEM_DUOC})(?:[^\w]|\z)",
+            chon(DON_VI.iter().map(|d| d.0).filter(|d| *d != "A" && *d != "N"))
+        ));
+        self.thay(khoang, |t, c| {
+            let so = |s: &str| s.replace(',', ".").parse::<f64>().unwrap_or(0.0);
+            if so(&c[2]) >= so(&c[3]) {
+                return None;
+            }
+            let co_tu = t[..c.get(1)?.start()].trim_end().to_lowercase();
+            let tu = if &c[2] == "0" && !co_tu.ends_with("từ") { "từ " } else { "" };
+            Some(format!("{tu}{} đến {}", so_hoac_nguyen(&c[2]), &c[3]))
+        });
+    }
+
+    fn so_la_ma(&mut self) {
+        self.thay(mau!(r"\b([IVX]{1,6}/[IVX]{1,6})\b"), |_, c| {
+            let (a, b) = c[1].split_once('/')?;
+            Some(format!("{} phần {}", doc_so(la_ma(a)?), doc_so(la_ma(b)?)))
+        });
+        self.thay(mau!(r"(?i)\bquý\s+((?-i:[IV]{1,3}|[1-4])/(?:19|20)\d{2})\b"), |_, c| {
+            let (q, nam) = c[1].split_once('/')?;
+            Some(format!("{} năm {nam}", doc_so(la_ma(q).or_else(|| q.parse().ok())?)))
+        });
+        // Một chữ I, V, X đứng riêng còn là chữ cái, nên chỉ là số khi đứng sau từ đánh số thứ tự.
+        self.thay(mau!(r"(?i)\b(?:quý|kỷ|chương|phần|mục|khoá|khóa|kỳ|tập|hồi|loại|hạng|cấp|độ|giai\s+đoạn)\s+((?-i:[IVX]))\b"), |_, c| la_ma(&c[1]).map(doc_so));
+        self.thay(mau!(r"[\dA-Za-z](-[IVX]+)\b"), |_, c| la_ma(&c[1][1..]).map(|n| format!(" {n}")));
+        self.thay(mau!(r"(?:\A|[^\w/.&-])([IVX]{2,6})(?:[^\w/&-]|\z)"), |_, c| la_ma(&c[1]).map(doc_so));
+    }
+
+    /// Tiền và đơn vị đứng sau số, kể cả dạng «trên mỗi» (đ/kg, km/ngày).
+    fn tien_don_vi(&mut self) {
+        self.thay(mau!(r"(?:\A|[^\w$€£¥])([$€£¥]\s?(\d+(?:[.,]\d+)*))"), |_, c| {
+            let ten = M_TIEN.get(&*c[1].chars().next()?.to_string())?;
+            Some(format!("{} {ten}", so_hoac_nguyen(&c[2])))
+        });
+        let mau_so = mau!(format!(
+            r"(?:\A|[^\w.,])((\d+(?:[.,]\d+)*)(\s*)({}|{})(?:/({}|\p{{Ll}}+))?)(?:[^\w/-]|\z)",
+            chon(TIEN_TE.iter().map(|d| d.0)), chon(DON_VI.iter().map(|d| d.0)), chon(DON_VI.iter().map(|d| d.0))
+        ));
+        self.thay(mau_so, |_, c| {
+            let (so, cach, dv) = (&c[2], &c[3], &c[4]);
+            if dv == "K" && cach.is_empty() {
+                return None; // «4K» là độ phân giải
+            }
+            let tien = M_TIEN.get(dv);
+            let mut ra = format!("{} {}", so_hoac_nguyen(so), tien.or_else(|| M_DON_VI.get(dv))?);
+            if let Some(m) = c.get(5) {
+                let duoi = M_DON_VI.get(m.as_str()).copied().unwrap_or(m.as_str());
+                ra += &format!(" {} {duoi}", if tien.is_some() { "một" } else { "trên" });
+            }
+            Some(ra)
+        });
+        self.thay(mau!(r"(?:\A|[^\w.,])(\d{1,3}tr\d{1,3})(?:\W|\z)"), |_, c| Some(c[1].replace("tr", " triệu ")));
+        self.thay(mau!(format!(r"(?:triệu|tỷ|nghìn|trăm)\s+({})(?:[^\w/-]|\z)", chon(TIEN_TE.iter().map(|d| d.0)))), |_, c| {
+            M_TIEN.get(&c[1]).map(|s| s.to_string())
+        });
+        // Số còn lại: hàng nghìn và thập phân dấu phẩy. Dấu chấm kiểu «8.5» còn là số mục, số phiên bản nên chỉ đổi khi đếm được.
+        self.thay(mau!(format!(r"(?:\A|[^\w.,])(\d+\.\d{{1,2}})\s+(?:{DEM_DUOC})(?:\W|\z)")), |_, c| doc_so_viet(&c[1]));
+        self.thay(mau!(r"(?:\A|[^\w.,])(\d+(?:[.,]\d+)+)(?:[.,]*(?:[^\w.,]|\z))"), |_, c| {
+            let s = &c[1];
+            (s.contains(',') || s.split('.').skip(1).all(|p| p.len() == 3)).then(|| doc_so_viet(s)).flatten()
+        });
+        self.thay(mau!(r"\w([²³])"), |_, c| Some(if &c[1] == "²" { " bình phương" } else { " lập phương" }.into()));
+    }
+
+    fn hoa_hoc(&mut self) {
+        let ung_vien = mau!(r"(?:\A|[^\w°])(\d{0,4}[A-Z(][A-Za-z0-9()^+\-]{0,40}[A-Za-z0-9()+\-–])(?:\.[^A-Za-z]|\.\z|[^\w.]|\z)");
+        let mut ra = String::with_capacity(self.t.len());
+        let mut dau = 0;
+        let het = self.t.len();
+        let moc: Vec<usize> = mau!(r"[!?;\n]+|[^\d\s]\.\s+").find_iter(&self.t).map(|m| m.end()).chain([het]).collect();
+        for cuoi in moc {
+            let mut cau = Dich { t: self.t[dau..cuoi].to_string(), doi: 0 };
+            dau = cuoi;
+            let mut mui_ten = false;
+            for (k, v) in [('→', "tạo thành"), ('⟶', "tạo thành"), ('⇌', "thuận nghịch"), ('↑', "bay lên"), ('↓', "kết tủa")] {
+                // Mũi tên trong câu thường («Cài đặt → Mạng») không phải phản ứng.
+                if cau.t.contains(k) && ung_vien.captures_iter(&cau.t).any(|c| CongThuc::doc(&c[1]).is_some()) {
+                    cau.t = cau.t.replace(k, &format!(" {v} "));
+                    cau.doi += 1;
+                    mui_ten = true;
+                }
+            }
+            let co_hop_chat = ung_vien.captures_iter(&cau.t).any(|c| CongThuc::doc(&c[1]).is_some_and(|c| c.hop_chat));
+            if mui_ten || co_hop_chat && cau.t.to_lowercase().contains("phản ứng") {
+                cau.thay(mau!(r"[A-Za-z0-9)](\s+\+\s+)[A-Za-z0-9(]"), |_, _| Some(" cộng ".into()));
+            }
+            cau.thay(ung_vien, |_, c| CongThuc::doc(&c[1]).map(|c| c.doc));
+            cau.thay(mau!(r"(?i)\b(?:nguyên\s+tử|nguyên\s+tố|kim\s+loại|ion|hàm\s+lượng|nồng\s+độ)\s+((?-i:[A-Z][a-z]?))\b"), |_, c| {
+                NGUYEN_TO.iter().find(|n| n.0 == &c[1]).map(|n| n.1.into())
+            });
+            if co_hop_chat || mui_ten {
+                cau.thay(mau!(r"\b([A-Z][a-z]?)\b"), |t, c| {
+                    let m = c.get(1)?;
+                    let duoc = la_nguyen_to(&c[1]) && (mui_ten || &c[1] == "Ba" || !doc_thanh_tieng_ngan(&c[1])) && !la_ten_nguoi(t, m.start(), m.end());
+                    duoc.then(|| if &c[1] == "Ba" { "ba ri".into() } else { danh_van(&c[1]) })
+                });
+            }
+            ra.push_str(&cau.t);
+            self.doi += cau.doi;
+        }
+        self.t = ra;
+    }
+
+    /// Viết tắt, tra một lượt trên bản đã dọn khoảng trắng nên vị trí trả về đúng với văn bản cuối.
+    fn viet_tat(&mut self) -> Vec<Value> {
+        // «P.5», «Q. Bình Thạnh», «xã X. Y»: chỉ là đơn vị hành chính khi có số hoặc tên riêng theo sau và đứng đầu một phần địa chỉ.
+        self.thay(mau!(r"(?:\A|[,;:(\n]\s*|\bở\s+|\btại\s+)([PQHTX]\.\s*)(?:\d|\p{Lu}\p{Ll})"), |_, c| {
+            Some(match c[1].chars().next()? { 'P' => "phường ", 'Q' => "quận ", 'H' => "huyện ", 'T' => "tỉnh ", _ => "xã " }.into())
+        });
+        self.t = mau!(r"\s*\n\s*").replace_all(&mau!(r"[ \t\u{a0}]+").replace_all(&self.t, " "), "\n").trim().to_string();
+        let mau_vt = mau!(format!(
+            r"(?:\A|\W)((?:{})|[A-ZĐ]{{2,5}})(?:\W|\z)",
+            chon(MO_HO.iter().map(|m| m.0).chain(MOT_NGHIA.iter().map(|m| m.0)))
+        ));
+        let (mut mo_ho, mut lech) = (Vec::new(), 0isize);
+        // Đếm ký tự dồn theo chiều đi để không quét lại từ đầu ở mỗi lần khớp.
+        let (mut byte, mut ky_tu) = (0, 0isize);
+        self.thay(mau_vt, |t, c| {
+            let m = c.get(1)?;
+            let w = m.as_str();
+            let dai = |s: &str| s.chars().count() as isize;
+            ky_tu += dai(&t[byte..m.start()]);
+            byte = m.start();
+            let nghia = cac_nghia(w);
+            let moi = if nghia.is_some() {
+                danh_van(w)
+            } else if let Some(v) = M_MOT_NGHIA.get(w) {
+                // Khoá có dấu chấm cuối nuốt luôn khoảng cách («TP.HCM» đã là khoá riêng).
+                v.to_string()
+            } else if la_ma(w).is_some() {
+                return None;
+            } else if doc_thanh_tieng(w) {
+                w.to_lowercase()
+            } else {
+                danh_van(w)
+            };
+            if let Some(n) = nghia {
+                let tu = ky_tu + lech;
+                mo_ho.push(json!({"vi_tri": [tu, tu + dai(&moi)], "chuoi": w, "cac_nghia": n}));
+            }
+            lech += dai(&moi) - dai(w);
+            Some(moi)
+        });
+        mo_ho
+    }
+}
+
+fn so_mu(c: char) -> char {
+    match c {
+        '¹' => '1',
+        '²' => '2',
+        '³' => '3',
+        c => char::from_digit((c as u32).wrapping_sub('⁰' as u32), 10).unwrap_or(c),
+    }
+}
+
+fn latex(s: &str) -> String {
+    let t = mau!(r"\\d?frac\{([^{}]+)\}\{([^{}]+)\}").replace_all(s.trim(), "$1 phần $2");
+    let t = mau!(r"\\sqrt\{([^{}]+)\}").replace_all(&t, "căn bậc hai của $1");
+    let t = t.replace("\\times", " nhân ").replace("\\cdot", " nhân ").replace("\\div", " chia ");
+    mau!(r"\\([A-Za-z]+)").replace_all(&t, "$1").into_owned()
+}
+
+fn la_nguyen_to(s: &str) -> bool {
+    NGUYEN_TO.iter().any(|n| n.0 == s)
+}
+
+/// Ký hiệu trùng chữ thường gặp trong câu tiếng Việt hoặc chỉ một chữ cái («In», «No», «Na», «C»).
+fn doc_thanh_tieng_ngan(s: &str) -> bool {
+    s.len() == 1 || s.ends_with(['a', 'e', 'i', 'o', 'u', 'y']) || s.starts_with(['A', 'E', 'I', 'O', 'U'])
+}
+
+fn la_ten_nguoi(t: &str, dau: usize, cuoi: usize) -> bool {
+    let xung = |w: Option<&str>| {
+        let w = w.unwrap_or("").to_lowercase();
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        !w.is_empty() && XUNG_HO.split(' ').any(|x| x == w)
+    };
+    // Chỉ xét một từ mỗi bên, cắt cửa sổ để câu dài không bị quét lại.
+    let truoc = t[..dau].trim_end().rsplit(char::is_whitespace).next();
+    xung(truoc) || xung(t[cuoi..].split_whitespace().next())
+}
+
+struct CongThuc {
+    doc: String,
+    /// Từ hai nguyên tố khác nhau và không có chỉ số 1: chắc chắn là hoá học (H1N1 thì không phải).
+    hop_chat: bool,
+}
+
+impl CongThuc {
+    /// Nhận công thức theo cấu trúc: mọi phần đều là ký hiệu nguyên tố, chỉ số hoặc ngoặc.
+    fn doc(raw: &str) -> Option<Self> {
+        let dt = mau!(r"\^?\d*[+-]$").find(raw);
+        let than = &raw[..dt.map_or(raw.len(), |m| m.start())];
+        if M_MOT_NGHIA.contains_key(than) || cac_nghia(than).is_some() {
+            return None;
+        }
+        let phan: Vec<&str> = mau!(r"[A-Z][a-z]?|\(|\)|\d+").find_iter(than).map(|m| m.as_str()).collect();
+        let nt: Vec<&str> = phan.iter().copied().filter(|p| p.starts_with(|c: char| c.is_ascii_uppercase())).collect();
+        if nt.is_empty() || phan.concat() != than || !nt.iter().all(|n| la_nguyen_to(n)) {
+            return None;
+        }
+        let (mo, dong) = (than.matches('(').count(), than.matches(')').count());
+        let co_so = phan.iter().any(|p| p.starts_with(|c: char| c.is_ascii_digit()));
+        if mo != dong || !(co_so || mo > 0 || dt.is_some() || nt.len() > 1 && nt.iter().any(|n| n.len() == 2)) {
+            return None;
+        }
+        let mut doc = Vec::new();
+        for (i, p) in phan.iter().enumerate() {
+            match *p {
+                "(" | ")" => {}
+                "Ba" => doc.push("ba ri".into()),
+                p if p.starts_with(|c: char| c.is_ascii_digit()) => {
+                    let so = p.parse().map_or_else(|_| tung_so(p), doc_so);
+                    doc.push(if i > 0 && phan[i - 1] == ")" { so + " lần" } else { so });
+                }
+                p => doc.push(danh_van(p)),
+            }
+        }
+        if let Some(d) = dt {
+            let d = d.as_str().trim_start_matches('^');
+            let (so, dau) = d.split_at(d.len() - 1);
+            if let Ok(n) = so.parse() {
+                doc.push(doc_so(n));
+            }
+            doc.push(if dau == "+" { "cộng" } else { "trừ" }.into());
+        }
+        let hop_chat = nt.iter().any(|n| *n != nt[0]) && !phan.contains(&"1");
+        Some(Self { doc: doc.join(" "), hop_chat })
+    }
+}
+
+/// Văn bản để đọc, các viết tắt nhiều nghĩa kèm vị trí (theo ký tự, trên văn bản trả về), số chỗ đã đổi.
+fn chuan_hoa(van_ban: &str) -> (String, Vec<Value>, usize) {
+    let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+    let mut d = Dich { t: nfc.normalize(van_ban).replace("\r\n", "\n"), doi: 0 };
+    d.trinh_bay();
+    d.gach_dau_dong();
+    d.dia_chi_mang();
+    d.tieu_de_hoa();
+    d.dien_thoai();
+    d.ngay_gio();
+    d.khoang();
+    d.so_la_ma();
+    d.tien_don_vi();
+    d.hoa_hoc();
+    let mo_ho = d.viet_tat();
+    (d.t, mo_ho, d.doi)
+}
+
+impl ModuleRust for DocVietTat {
+    fn kiem(&self) -> BoxFuture<'_, Result<Map<String, Value>, String>> {
+        Box::pin(async { Ok(Map::new()) })
+    }
+
+    fn suc_khoe(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async { json!({"ok": true}) })
+    }
+
+    fn thiet_bi(self: Arc<Self>) -> Option<Arc<dyn NguonThucThe>> {
+        Some(self)
+    }
+}
+
+impl NguonThucThe for DocVietTat {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn tien_to(&self) -> &str {
+        &self.tien_to
+    }
+
+    fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
+        let ds = vec![json!({"id": format!("{}.chuan_hoa", self.tien_to), "ten": "Chuẩn hoá chữ đọc tiếng Việt", "loai": "cong_cu", "rui_ro_mac_dinh": "doc",
+            "tinh_nang": [{
+                "hanh_dong": "chuan_hoa_doc",
+                "mo_ta": "Đổi số, ngày giờ, tiền, đơn vị, viết tắt, công thức hoá học thành chữ để máy đọc thành tiếng đúng",
+                "tham_so": {"type": "object", "required": ["van_ban"], "additionalProperties": false, "properties": {
+                    "van_ban": {"type": "string", "maxLength": TRAN_KY_TU, "bi_mat": true, "description": "Văn bản tiếng Việt, tối đa 20.000 ký tự"}}}
+            }]})];
+        Box::pin(async move { Ok(ds) })
+    }
+
+    fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
+        let co = format!("{}.chuan_hoa", self.tien_to);
+        Box::pin(async move {
+            Ok(ids.into_iter().filter(|i| *i == co).map(|i| (i, json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true}))).collect())
+        })
+    }
+
+    fn thuc_hien(&self, _: String, _: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move {
+            let chu = ts.get("van_ban").and_then(Value::as_str).unwrap_or_default().to_string();
+            if chu.chars().count() > TRAN_KY_TU {
+                return Ok(json!({"ok": false, "loi": "Văn bản dài quá 20.000 ký tự, hãy chia nhỏ."}));
+            }
+            let (doc, mo_ho, doi) = tokio::task::spawn_blocking(move || chuan_hoa(&chu)).await.map_err(|_| "Không xử lý được văn bản này.")?;
+            Ok(json!({"ok": true, "ket_qua": {"van_ban_doc": doc, "mo_ho": mo_ho, "da_doi": doi}}))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    fn doc(s: &str) -> String {
+        chuan_hoa(s).0
+    }
+
+    /// Bộ câu của bản Python (`test/test_web2api_nv129_doc_viet_tat.py`), gồm cả ca bản đó chưa đạt.
+    #[test]
+    fn bo_cau_cua_ban_python() {
+        let sai: Vec<String> = include_str!("../../tests/du-lieu/doc-viet-tat.tsv")
+            .lines()
+            .filter_map(|d| d.split_once('\t'))
+            .map(|(a, b)| (a.replace("\\n", "\n"), b.replace("\\n", "\n")))
+            .filter_map(|(a, b)| Some(doc(&a)).filter(|c| *c != b).map(|c| format!("{a:?}\n  cần {b:?}\n  ra  {c:?}")))
+            .collect();
+        assert!(sai.is_empty(), "{} câu sai:\n{}", sai.len(), sai.join("\n"));
+    }
+
+    #[test]
+    fn cho_ban_python_doc_sai() {
+        for (a, b) in [
+            ("Bộ KH&CN họp lúc 14h30 ngày 21/11/2025", "Bộ Khoa học và Công nghệ họp lúc 14 giờ 30 phút ngày 21 tháng 11 năm 2025"),
+            ("Đường dài 1.500 km, giá 30.000đ/kg", "Đường dài một nghìn năm trăm ki lô mét, giá ba mươi nghìn đồng một ki lô gam"),
+            ("Tổng 1.500.000.", "Tổng một triệu năm trăm nghìn."),
+            ("Tổng 1.000.000.005 đồng", "Tổng một tỷ không trăm linh năm đồng"),
+            ("Ba cầu thủ U23 nhiễm H1N1", "Ba cầu thủ u hai mươi ba nhiễm hát một nờ một"),
+            ("Giá $50 và $60 một vé", "Giá 50 đô la Mỹ và 60 đô la Mỹ một vé"),
+            ("Nhà ở Q.1, P.5, TP.HCM rộng 50m2", "Nhà ở quận 1, phường 5, Thành phố Hồ Chí Minh rộng 50 mét vuông"),
+            ("Lạnh -3,5°C, lỗ -10 tỷ đồng", "Lạnh âm ba phẩy năm độ C, lỗ âm 10 tỷ đồng"),
+            ("XEM ngay mã QR và thẻ SIM", "xem ngay mã qui rờ và thẻ sim"),
+            ("CHƯƠNG IV: HÀNH VI, HƯỚNG DẪN CÀI SDK", "chương bốn: hành vi, hướng dẫn cài ét đê ca"),
+            ("Mua 2-3kg thịt, 100k một phần, 5*3*2", "Mua 2 đến 3 ki lô gam thịt, 100 nghìn một phần, 5*3*2"),
+            ("Gọi 0912.345.678 hoặc +84 912 345 678.", "Gọi không chín một hai ba bốn năm sáu bảy tám hoặc không chín một hai ba bốn năm sáu bảy tám."),
+            ("Đây là thế hệ X. Họ khác", "Đây là thế hệ X. Họ khác"),
+            ("Thứ 7 và CN nghỉ", "Thứ 7 và xê nờ nghỉ"),
+            ("Nước H₂O và ion Ca²⁺", "Nước hát hai ô và ion xê a hai cộng"),
+            ("Họp 8h-10h, 7:05 tháng 11/2025, chạy 36h", "Họp 8 giờ đến 10 giờ, 7 giờ 5 phút tháng 11 năm 2025, chạy 36 giờ"),
+            ("-5 quả trứng\n-3 quả cam", "5 quả trứng\n3 quả cam"),
+            ("Ngày lễ 2-9 là Quốc khánh, tỉ lệ 1:20", "Ngày lễ 2-9 là Quốc khánh, tỉ lệ 1:20"),
+            ("Cài đặt → Mạng, phiên bản 1.2.3, mục 8.5", "Cài đặt → Mạng, phiên bản 1.2.3, mục 8.5"),
+            ("Mua 2tr5, còn 1.200.500 đ", "Mua 2 triệu 5, còn một triệu hai trăm nghìn năm trăm đồng"),
+            ("Vua Louis XIV, Đại hội XIII, vitamin C", "Vua Louis mười bốn, Đại hội mười ba, vitamin C"),
+            ("Bạn KHÔNG được mở, gặp NSƯT nhé", "Bạn không được mở, gặp nghệ sĩ ưu tú nhé"),
+            ("Lãi quý III/2026 và quý 4/2026, mục III/a", "Lãi quý ba năm 2026 và quý bốn năm 2026, mục III/a"),
+            ("Phải 45/60, 45/13/2025 và 24/7", "Phải 45/60, 45/13/2025 và 24/7"),
+        ] {
+            assert_eq!(doc(a), b, "{a}");
+        }
+    }
+
+    #[test]
+    fn doc_so_du_hang() {
+        for (n, c) in [
+            (0, "không"), (15, "mười lăm"), (21, "hai mươi mốt"), (104, "một trăm linh bốn"), (1_000, "một nghìn"), (2_005, "hai nghìn không trăm linh năm"),
+            (10_014, "mười nghìn không trăm mười bốn"), (1_000_000_000_000, "một nghìn tỷ"), (5_000_020_000, "năm tỷ không trăm hai mươi nghìn"),
+        ] {
+            assert_eq!(doc_so(n), c);
+        }
+        assert!(doc_so(u64::MAX).ends_with("sáu trăm mười lăm"));
+        assert_eq!(doc_so_viet("99999999999999999999.5"), None, "số quá lớn thì để nguyên");
+    }
+
+    #[test]
+    fn vi_tri_mo_ho_tinh_tren_ban_tra_ve() {
+        let (doc, mo_ho, _) = chuan_hoa("**Gặp**   KH tại UBND, rồi KH&CN và BTC 😊 KH KH");
+        let cat = |m: &Value| doc.chars().skip(m["vi_tri"][0].as_u64().unwrap() as usize).take((m["vi_tri"][1].as_u64().unwrap() - m["vi_tri"][0].as_u64().unwrap()) as usize).collect::<String>();
+        let ds: Vec<_> = mo_ho.iter().map(|m| (m["chuoi"].as_str().unwrap(), cat(m))).collect();
+        let kh = ("KH", "ca hát".to_string());
+        assert_eq!(ds, [kh.clone(), ("BTC", "bê tê xê".into()), kh.clone(), kh], "{doc}");
+    }
+
+    #[test]
+    fn chuoi_xau_khong_treo() {
+        let hat = ["a", "9", ",.", " ", "-", "(", "A", "1.", "H2", "- ", "a1", "$", "$1", "|a|\n", "*", "`", "#", "[a](", "https://a.vn/ ", "a@b.vn ", "KH ", "UBND.", "IX/", "9:", "9h", "9/", "Ba ", "→", "²", "\u{301}", "😊", "P.", "0", "đ", "1đ/", "CỘNG HOÀ\n", "((---***###[[[1.4...a-b", "\\frac{1}{"];
+        for h in hat {
+            let s: String = h.chars().cycle().take(TRAN_KY_TU).collect();
+            let dau = Instant::now();
+            chuan_hoa(&s);
+            assert!(dau.elapsed().as_millis() < 1500, "{h:?} mất {:?}", dau.elapsed());
+        }
+    }
+}

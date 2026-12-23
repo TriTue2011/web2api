@@ -22,12 +22,44 @@ pub struct CauHinh {
     pub than_toi_da_mb: f64,
     pub phan_hoi_toi_da_mb: f64,
     pub phan_hoi_toi_da_giay: u64,
+    /// Số giây im lặng tối đa của stream chat trước khi chen `: keep-alive`.
+    pub sse_giu_giay: f64,
+    /// Trần số màn hình trình duyệt từ xa mở cùng lúc trên cả máy chủ.
+    pub novnc_phien_toi_da: usize,
     pub cho_phep_loopback: bool,
     pub gemini_cookies_file: Option<PathBuf>,
-    pub gemini_duong_truyen: String,
+    /// `cu` hoặc `moi`; `None` là không khai, module tự chọn.
+    pub gemini_duong_truyen: Option<String>,
     pub gemini_base_url: Option<String>,
     pub gemini_botguard_url: Option<String>,
     pub gemini_botguard_key: Option<String>,
+    pub gemini_lam_moi_giay: u64,
+    pub may_dang_nhap_url: Option<String>,
+    pub may_dang_nhap_key: Option<String>,
+    /// Tệp chứa khoá dịch vụ `may-dang-nhap` (chỉ-đọc, gắn từ volume khoá chung). Có tệp thì tự nối, không cần dán khoá.
+    pub may_dang_nhap_khoa_tep: PathBuf,
+    pub gemini_dang_nhap_toi_da_gio: usize,
+    pub gemini_dang_nhap_cho_giay: u64,
+    pub gemini_dang_nhap_poll_ms: u64,
+    pub may_ram_mb: Option<u64>,
+    pub may_cpu: Option<u64>,
+    pub tz: Option<String>,
+    pub mcp_bat: bool,
+    pub chu_ky_model_gio: f64,
+    pub thu_chat_gian_cach_giay: f64,
+    pub do_tai_nguyen_cua_so_giay: f64,
+    pub git_api_url: String,
+    pub git_repo: Option<String>,
+    pub git_nhanh: String,
+    pub git_thu_muc: String,
+    pub git_token: Option<String>,
+    pub git_xac_nhan_cai_giay: u64,
+    pub modules_anh_dir: Option<PathBuf>,
+    pub gemini_idle_reinit_giay: u64,
+    pub gemini_chat_tam: bool,
+    pub gemini_bat_buoc_cookie_day_du: bool,
+    /// Tệp chạy Grok CLI do quản trị tự đặt; trống thì w2a tự tải bản đã ghim.
+    pub grok_cli_bin: Option<PathBuf>,
 }
 
 impl fmt::Debug for CauHinh {
@@ -48,6 +80,8 @@ impl fmt::Debug for CauHinh {
             .field("than_toi_da_mb", &self.than_toi_da_mb)
             .field("phan_hoi_toi_da_mb", &self.phan_hoi_toi_da_mb)
             .field("phan_hoi_toi_da_giay", &self.phan_hoi_toi_da_giay)
+            .field("sse_giu_giay", &self.sse_giu_giay)
+            .field("novnc_phien_toi_da", &self.novnc_phien_toi_da)
             .field("cho_phep_loopback", &self.cho_phep_loopback)
             .field("gemini_cookies_file", &self.gemini_cookies_file)
             .field("gemini_duong_truyen", &self.gemini_duong_truyen)
@@ -57,6 +91,39 @@ impl fmt::Debug for CauHinh {
                 "gemini_botguard_key",
                 &self.gemini_botguard_key.as_ref().map(|_| "***"),
             )
+            .field("gemini_lam_moi_giay", &self.gemini_lam_moi_giay)
+            .field("may_dang_nhap_url", &self.may_dang_nhap_url)
+            .field(
+                "may_dang_nhap_key",
+                &self.may_dang_nhap_key.as_ref().map(|_| "***"),
+            )
+            .field(
+                "gemini_dang_nhap_toi_da_gio",
+                &self.gemini_dang_nhap_toi_da_gio,
+            )
+            .field("gemini_dang_nhap_cho_giay", &self.gemini_dang_nhap_cho_giay)
+            .field("gemini_dang_nhap_poll_ms", &self.gemini_dang_nhap_poll_ms)
+            .field("may_ram_mb", &self.may_ram_mb)
+            .field("may_cpu", &self.may_cpu)
+            .field("tz", &self.tz)
+            .field("mcp_bat", &self.mcp_bat)
+            .field("chu_ky_model_gio", &self.chu_ky_model_gio)
+            .field("thu_chat_gian_cach_giay", &self.thu_chat_gian_cach_giay)
+            .field("do_tai_nguyen_cua_so_giay", &self.do_tai_nguyen_cua_so_giay)
+            .field("git_api_url", &self.git_api_url)
+            .field("git_repo", &self.git_repo)
+            .field("git_nhanh", &self.git_nhanh)
+            .field("git_thu_muc", &self.git_thu_muc)
+            .field("git_token", &self.git_token.as_ref().map(|_| "***"))
+            .field("git_xac_nhan_cai_giay", &self.git_xac_nhan_cai_giay)
+            .field("modules_anh_dir", &self.modules_anh_dir)
+            .field("gemini_idle_reinit_giay", &self.gemini_idle_reinit_giay)
+            .field("gemini_chat_tam", &self.gemini_chat_tam)
+            .field(
+                "gemini_bat_buoc_cookie_day_du",
+                &self.gemini_bat_buoc_cookie_day_du,
+            )
+            .field("grok_cli_bin", &self.grok_cli_bin)
             .finish()
     }
 }
@@ -136,20 +203,90 @@ impl CauHinh {
             .filter(|&g| g > 0)
             .unwrap_or(120);
 
+        // Cùng luật «số dương hữu hạn, sai thì về mặc định» với các trần MB: đặt sai không tắt được keep-alive.
+        let sse_giu_giay = doc_mb(tra("WEB2API_SSE_GIU_GIAY"), 15.0);
+
+        let novnc_phien_toi_da = chuoi_khac_rong(tra("WEB2API_NOVNC_PHIEN_TOI_DA"))
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(16);
+
         let cho_phep_loopback =
             chuoi_khac_rong(tra("WEB2API_TEST_CHO_PHEP_LOOPBACK")).is_some_and(|s| s == "1");
 
         let gemini_cookies_file = chuoi_khac_rong(tra("W2A_GEMINI_COOKIES_FILE")).map(PathBuf::from);
-        let gemini_duong_truyen = match chuoi_khac_rong(tra("W2A_GEMINI_DUONG_TRUYEN"))
+        let gemini_duong_truyen = chuoi_khac_rong(tra("W2A_GEMINI_DUONG_TRUYEN"))
             .map(|s| s.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("moi") => "moi".to_string(),
-            _ => "cu".to_string(),
-        };
+            .filter(|s| s == "cu" || s == "moi");
         let gemini_base_url = chuoi_khac_rong(tra("W2A_GEMINI_BASE_URL"));
         let gemini_botguard_url = chuoi_khac_rong(tra("W2A_GEMINI_BOTGUARD_URL"));
         let gemini_botguard_key = chuoi_khac_rong(tra("W2A_GEMINI_BOTGUARD_KEY"));
+        let gemini_lam_moi_giay = chuoi_khac_rong(tra("WEB2API_GEMINI_LAM_MOI_GIAY"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(600_u64);
+        let may_dang_nhap_url = chuoi_khac_rong(tra("WEB2API_MAY_DANG_NHAP_URL"))
+            .or_else(|| chuoi_khac_rong(tra("W2A_MAY_DANG_NHAP_URL")));
+        let may_dang_nhap_khoa_tep = chuoi_khac_rong(tra("WEB2API_MAY_DANG_NHAP_KEY_FILE"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/run/web2api/may-dang-nhap/khoa-dich-vu"));
+        let may_dang_nhap_key = chuoi_khac_rong(tra("WEB2API_MAY_DANG_NHAP_KEY"))
+            .or_else(|| chuoi_khac_rong(tra("W2A_MAY_DANG_NHAP_KEY")));
+        let gemini_dang_nhap_toi_da_gio = chuoi_khac_rong(tra("WEB2API_GEMINI_DANG_NHAP_TOI_DA_GIO"))
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(3_usize);
+        let gemini_dang_nhap_cho_giay = chuoi_khac_rong(tra("WEB2API_GEMINI_DANG_NHAP_CHO_GIAY"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(|g| g.clamp(1_u64, 3600_u64))
+            .unwrap_or(180_u64);
+        let gemini_dang_nhap_poll_ms = chuoi_khac_rong(tra("WEB2API_GEMINI_DANG_NHAP_POLL_MS"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(|ms| ms.clamp(10_u64, 30_000_u64))
+            .unwrap_or(1000_u64);
+
+        let may_ram_mb = chuoi_khac_rong(tra("WEB2API_MAY_RAM_MB"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&v| v > 0_u64);
+        let may_cpu = chuoi_khac_rong(tra("WEB2API_MAY_CPU"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&v| v > 0_u64);
+        let tz = chuoi_khac_rong(tra("TZ"))
+            .map(|s| s.strip_prefix(':').unwrap_or(&s).trim().to_string())
+            .filter(|s| !s.is_empty());
+        let mcp_bat = chuoi_khac_rong(tra("WEB2API_MCP_BAT")).is_some_and(|s| s == "1");
+        let chu_ky_model_gio = chuoi_khac_rong(tra("WEB2API_CHU_KY_MODEL_GIO"))
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .unwrap_or(3.0);
+        let thu_chat_gian_cach_giay = chuoi_khac_rong(tra("WEB2API_THU_CHAT_GIAN_CACH_GIAY"))
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|&v| v.is_finite() && v >= 0.0)
+            .unwrap_or(5.0);
+        let do_tai_nguyen_cua_so_giay = chuoi_khac_rong(tra("WEB2API_DO_CUA_SO_GIAY"))
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|&v| v.is_finite() && (0.01..=10.0).contains(&v))
+            .unwrap_or(2.0);
+        let git_api_url = chuoi_khac_rong(tra("WEB2API_GITHUB_API"))
+            .map(|s| s.trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "https://api.github.com".to_string());
+        let git_repo = chuoi_khac_rong(tra("WEB2API_GIT_REPO"));
+        let git_nhanh =
+            chuoi_khac_rong(tra("WEB2API_GIT_NHANH")).unwrap_or_else(|| "main".to_string());
+        let git_thu_muc =
+            chuoi_khac_rong(tra("WEB2API_GIT_THU_MUC")).unwrap_or_else(|| "modules".to_string());
+        let git_token = chuoi_khac_rong(tra("WEB2API_GITHUB_TOKEN"))
+            .or_else(|| chuoi_khac_rong(tra("WEB2API_GIT_TOKEN")));
+        let git_xac_nhan_cai_giay = chuoi_khac_rong(tra("WEB2API_XAC_NHAN_CAI_GIAY"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(|g| g.clamp(30_u64, 3600_u64))
+            .unwrap_or(300_u64);
+        let modules_anh_dir = chuoi_khac_rong(tra("WEB2API_MODULES_ANH_DIR")).map(PathBuf::from);
+        let gemini_idle_reinit_giay = chuoi_khac_rong(tra("W2A_GEMINI_IDLE_REINIT_GIAY"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(86_400_u64);
+        let gemini_chat_tam = doc_co_logic(tra("W2A_GEMINI_CHAT_TAM"));
+        let gemini_bat_buoc_cookie_day_du = doc_co_logic(tra("W2A_GEMINI_BAT_BUOC_COOKIE_DAY_DU"));
+        let grok_cli_bin = chuoi_khac_rong(tra("GROK_CLI_BIN")).map(PathBuf::from);
 
         Self {
             data_dir,
@@ -168,12 +305,39 @@ impl CauHinh {
             than_toi_da_mb,
             phan_hoi_toi_da_mb,
             phan_hoi_toi_da_giay,
+            sse_giu_giay,
+            novnc_phien_toi_da,
             cho_phep_loopback,
             gemini_cookies_file,
             gemini_duong_truyen,
             gemini_base_url,
             gemini_botguard_url,
             gemini_botguard_key,
+            gemini_lam_moi_giay,
+            may_dang_nhap_url,
+            may_dang_nhap_key,
+            may_dang_nhap_khoa_tep,
+            gemini_dang_nhap_toi_da_gio,
+            gemini_dang_nhap_cho_giay,
+            gemini_dang_nhap_poll_ms,
+            may_ram_mb,
+            may_cpu,
+            tz,
+            mcp_bat,
+            chu_ky_model_gio,
+            thu_chat_gian_cach_giay,
+            do_tai_nguyen_cua_so_giay,
+            git_api_url,
+            git_repo,
+            git_nhanh,
+            git_thu_muc,
+            git_token,
+            git_xac_nhan_cai_giay,
+            modules_anh_dir,
+            gemini_idle_reinit_giay,
+            gemini_chat_tam,
+            gemini_bat_buoc_cookie_day_du,
+            grok_cli_bin,
         }
     }
 

@@ -1,0 +1,47 @@
+{
+  "cung_cap": [
+    "chat"
+  ],
+  "hang": "A",
+  "giao_thuc": "meta-ai",
+  "id": "meta-ai",
+  "loai": "ai",
+  "loai_ten": "AI",
+  "loai_tai_khoan_ten": "Web",
+  "loai_thu_tu": 22,
+  "nhom_con": {
+    "id": "nha-cung-cap",
+    "ten": "Nhà cung cấp AI",
+    "thu_tu": 2
+  },
+  "mo_ta": "Trò chuyện, vẽ và sửa ảnh bằng tài khoản Meta của bạn ở meta.ai. Thêm tài khoản rồi bấm «Đăng nhập»; đã lưu tài khoản đó cho Muse thì chỉ cần nhập email.",
+  "muc": [
+    {
+      "can": [
+        "chat"
+      ],
+      "id": "chat",
+      "nhan": "Trò chuyện"
+    }
+  ],
+  "phien_ban": "0.1.0",
+  "tai_nguyen": {
+    "dia_mb": null,
+    "ghi_chu": "Chỉ chạy trên lõi Rust. Dùng giao thức của trang meta.ai, không phải API chính thức: Meta đổi trang thì module có thể ngừng chạy.",
+    "gpu": false,
+    "mang_ra": [
+      "meta.ai",
+      "fbcdn.net"
+    ],
+    "ram_them_mb": null
+  },
+  "ten": "Meta AI (meta.ai)",
+  "tien_to": "meta-ai",
+  "model_tinh": [],
+  "truong_cau_hinh": [],
+  "yeu_cau_goi": [],
+  "nhom": {
+    "id": "meta",
+    "ten": "Meta AI"
+  }
+}

@@ -1,15 +1,17 @@
 //! Tuyến HTTP của máy chủ Rust thuần.
 //!
-//! Lý do mở không xác thực: CHỈ `/healthz` và `/health` được mở không cần khoá để phục vụ
-//! kiểm tra sống/chết của container; hai tuyến này chỉ trả `{ "ok": true, "phien_ban": ... }`
-//! và tuyệt đối không đọc kho bí mật hay cấu hình. Mọi tuyến `/v1/*`, `/api/*` và `*.dc.html`
-//! đều bắt buộc xác thực Bearer theo nguyên tắc đóng-khi-lỗi.
+//! Lý do mở không xác thực: CHỈ `/healthz` và `/health` (không kèm `chi_tiet=1`/`chi_tiet=true`)
+//! được mở không cần khoá để phục vụ kiểm tra sống/chết của container; phản hồi công khai chỉ trả
+//! `{ "ok": true, "phien_ban": ... }` và tuyệt đối không đọc kho bí mật hay cấu hình. Riêng
+//! `/health?chi_tiet=1` (hoặc `true`) bắt buộc xác thực khoá quản trị trước khi trả trạng thái
+//! nhà cung cấp. Mọi tuyến `/v1/*`, `/api/*` và `*.dc.html` đều bắt buộc xác thực Bearer theo
+//! nguyên tắc đóng-khi-lỗi.
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use axum::body::to_bytes;
+use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
@@ -21,12 +23,13 @@ use chuyen_tiep_thuan_rs::thuan::{che_khoa, lam_sach_content_type};
 use loi_openai_thuan_rs::thuan::{TRAN_TOKEN, nhac_lai};
 use serde_json::{Map, Value};
 
+use crate::chuyen_tiep_openai::luong_sse;
 use crate::kho::{self, ThongTinSnapshot};
 use crate::loi::LoiApi;
-use crate::nha_cung_cap::PhanHoiChat;
-use crate::ssrf::kiem_va_phan_giai_url;
+use crate::nha_cung_cap::{KetQuaLuong, LuongByte, PhanHoiChat};
+use crate::ssrf::{kiem_va_phan_giai_url, la_ip_cong_khai_hop_le};
 use crate::xac_thuc::{
-    DanhTinh, GiuChoDongThoi, LoaiNguoiGoi, khop_pham_vi, kiem_tra_pham_vi, xac_thuc_bearer,
+    DanhTinh, GiuChoDongThoi, LoaiNguoiGoi, khop_pham_vi, kiem_tra_pham_vi,
 };
 use crate::{AppState, phien_ban};
 
@@ -43,35 +46,56 @@ const HEADER_HOP_BY_HOP_VA_CAM: &[&str] = &[
     "content-length",
 ];
 
-/// Tuyến kiểm tra sống không xác thực (không đọc kho bí mật).
-pub async fn health() -> impl IntoResponse {
-    Json(serde_json::json!({
-        "ok": true,
-        "phien_ban": phien_ban(),
-    }))
+/// Tuyến kiểm tra sống không xác thực (riêng `chi_tiet=1`/`true` bắt buộc khoá quản trị).
+pub async fn health(State(state): State<AppState>, req: Request) -> Response {
+    let co_chi_tiet = req
+        .uri()
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .any(|cap| matches!(cap, "chi_tiet=1" | "chi_tiet=true"));
+
+    if !co_chi_tiet {
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "ok": true,
+                "phien_ban": phien_ban(),
+            })),
+        )
+            .into_response();
+    }
+
+    if let Err(e) = crate::xac_thuc_web::can_quan_tri(&state, &req) {
+        return e.voi_tieu_de("Cache-Control", "no-store").into_response();
+    }
+
+    let mut resp = (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "phien_ban": phien_ban(),
+            "nha_cung_cap": state.nha_cung_cap.trang_thai_tat_ca(),
+        })),
+    )
+        .into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
 }
 
-fn xac_thuc_va_giu_cho(
+/// Xác thực cho `/v1/*`: khoá Bearer HOẶC phiên quản trị (hợp đồng Python: «đòi khoá/phiên quản trị»).
+/// Giao diện web chỉ gửi cookie phiên, không có khoá; trước đây đường này chỉ nhận Bearer nên Studio gọi
+/// `/v1/models` bị 401 `invalid_api_key`, `khung.js` hiểu là phiên hết hạn và đá về Đăng nhập — vòng lặp nháy.
+pub(crate) fn xac_thuc_va_giu_cho(
     state: &AppState,
-    headers: &HeaderMap,
+    req: &Request,
 ) -> Result<(DanhTinh, GiuChoDongThoi), LoiApi> {
-    let danh_tinh = xac_thuc_bearer(
-        &state.cau_hinh,
-        &state.kho_xac_thuc,
-        state.bo_giai_ma.as_ref(),
-        state.bo_bam.as_ref(),
-        headers,
-    )?;
-    let khach_id = if danh_tinh.loai == LoaiNguoiGoi::Khach {
-        Some(danh_tinh.id.as_str())
-    } else {
-        None
-    };
-    let giu = state.bo_dem_dong_thoi.giu_cho(khach_id)?;
+    let (danh_tinh, _phien, giu) = crate::xac_thuc_web::xac_thuc_v1(state, req)?;
     Ok((danh_tinh, giu))
 }
 
-fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh) -> Vec<Value> {
+pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh) -> Vec<Value> {
     let mut data: Vec<Value> = Vec::new();
 
     for (mod_id, muc_list) in &snap.model_so {
@@ -199,7 +223,7 @@ fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh) -> Vec<Va
 
 /// Điều phối `GET /v1/models` (sai phương thức trả 405 kèm `Allow: GET`).
 pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> Response {
-    let (danh_tinh, _giu) = match xac_thuc_va_giu_cho(&state, req.headers()) {
+    let (danh_tinh, _giu) = match xac_thuc_va_giu_cho(&state, &req) {
         Ok(kq) => kq,
         Err(e) => return e.into_response(),
     };
@@ -269,7 +293,7 @@ pub(crate) fn kiem_tra_content_length(headers: &HeaderMap, tran_bytes: usize, tr
     Ok(())
 }
 
-async fn doc_phan_hoi_co_tran(
+pub(crate) async fn doc_phan_hoi_co_tran(
     mut resp: reqwest::Response,
     tran_bytes: usize,
     tran_mb: f64,
@@ -306,7 +330,7 @@ async fn doc_phan_hoi_co_tran(
     Ok(buf)
 }
 
-fn chuan_hoa_loi_thuong_nguon(
+pub(crate) fn chuan_hoa_loi_thuong_nguon(
     ma: u16,
     noi_dung: &[u8],
     ten_dich: &str,
@@ -353,74 +377,120 @@ fn chuan_hoa_loi_thuong_nguon(
     LoiApi::new(ma, tin_sach, None, code_str.as_deref())
 }
 
-/// Điều phối `POST /v1/chat/completions` (sai phương thức trả 405 kèm `Allow: POST`).
-pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Response {
-    let (danh_tinh, _giu) = match xac_thuc_va_giu_cho(&state, req.headers()) {
-        Ok(kq) => kq,
-        Err(e) => return e.into_response(),
-    };
+fn dat_tieu_de_sse(resp: &mut Response) {
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+}
+
+/// Trả luồng SSE từng khúc, chen `: keep-alive` khi nguồn im quá `nhip` để proxy ở giữa không cắt. Chỗ đồng thời
+/// `giu` sống CÙNG luồng: khách đang nhận chữ vẫn tính là một lượt đang chạy; khách ngắt thì thân bị huỷ, kết nối tới
+/// nguồn đóng và chỗ được trả lại.
+fn phan_hoi_luong(luong: LuongByte, giu: GiuChoDongThoi, nhip: Duration) -> Response {
+    let luong = futures_util::stream::unfold((luong, giu), move |(mut luong, giu)| async move {
+        let khuc = match tokio::time::timeout(nhip, futures_util::StreamExt::next(&mut luong)).await {
+            Ok(khuc) => khuc?,
+            Err(_) => Ok(axum::body::Bytes::from_static(b": keep-alive\n\n")),
+        };
+        Some((khuc, (luong, giu)))
+    });
+    let mut resp = Response::new(Body::from_stream(luong));
+    dat_tieu_de_sse(&mut resp);
+    resp
+}
+
+fn phan_hoi_chat(ph: PhanHoiChat) -> Response {
+    match ph {
+        PhanHoiChat::Json(raw) => {
+            let mut resp = (StatusCode::OK, chuan_hoa_chat_thuong(&raw)).into_response();
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
+            resp
+        }
+        PhanHoiChat::Sse(khucs) => {
+            let mut resp = (StatusCode::OK, khucs.concat()).into_response();
+            dat_tieu_de_sse(&mut resp);
+            resp
+        }
+    }
+}
+
+/// Một yêu cầu `/v1` thân JSON đã qua các cổng chung.
+pub(crate) struct YeuCauJson {
+    pub danh_tinh: DanhTinh,
+    pub giu: GiuChoDongThoi,
+    pub snap: ThongTinSnapshot,
+    pub headers: HeaderMap,
+    pub than: Value,
+}
+
+/// Cổng chung của các đường `/v1` thân JSON: 401 → 405 → phạm vi 403 → trần thân 413 → JSON đối tượng 400.
+pub(crate) async fn doc_yeu_cau_json(
+    state: &AppState,
+    req: Request,
+    duong: &str,
+    pham_vi: &[&str],
+) -> Result<YeuCauJson, LoiApi> {
+    let (danh_tinh, giu) = xac_thuc_va_giu_cho(state, &req)?;
     if *req.method() != Method::POST {
-        return LoiApi::new(
+        return Err(LoiApi::new(
             405,
-            format!(
-                "{} /v1/chat/completions: đường này chỉ nhận POST",
-                req.method()
-            ),
+            format!("{} {duong}: đường này chỉ nhận POST", req.method()),
             None,
             Some("method_not_allowed"),
         )
-        .voi_tieu_de("Allow", "POST")
-        .into_response();
+        .voi_tieu_de("Allow", "POST"));
     }
 
     let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
-    if let Err(e) = kiem_tra_pham_vi(&danh_tinh, &["chat"], None, Some(&snap)) {
-        return e.into_response();
-    }
+    kiem_tra_pham_vi(&danh_tinh, pham_vi, None, Some(&snap))?;
 
     let tran_bytes = state.cau_hinh.than_toi_da_bytes();
-    if let Err(e) = kiem_tra_content_length(req.headers(), tran_bytes, state.cau_hinh.than_toi_da_mb) {
-        return e.into_response();
-    }
-
-    let body_bytes = match to_bytes(req.into_body(), tran_bytes).await {
-        Ok(b) => b,
-        Err(_) => {
-            return LoiApi::new(
-                413,
-                format!(
-                    "Thân yêu cầu vượt trần {} MB (thân JSON; người vận hành đổi bằng WEB2API_THAN_TOI_DA_MB)",
-                    state.cau_hinh.than_toi_da_mb
-                ),
-                None,
-                Some("request_too_large"),
-            )
-            .into_response();
-        }
-    };
-
-    let mut than: Value = match serde_json::from_slice(&body_bytes) {
-        Ok(v) => v,
-        Err(_) => {
-            return LoiApi::new(
-                400,
-                "Thân yêu cầu không phải JSON hợp lệ",
-                None,
-                Some("invalid_request"),
-            )
-            .into_response();
-        }
-    };
-    if !than.is_object() {
-        return LoiApi::new(
-            400,
-            "Thân yêu cầu phải là đối tượng JSON",
+    kiem_tra_content_length(req.headers(), tran_bytes, state.cau_hinh.than_toi_da_mb)?;
+    let headers = req.headers().clone();
+    let Ok(body_bytes) = to_bytes(req.into_body(), tran_bytes).await else {
+        return Err(LoiApi::new(
+            413,
+            format!(
+                "Thân yêu cầu vượt trần {} MB (thân JSON; người vận hành đổi bằng WEB2API_THAN_TOI_DA_MB)",
+                state.cau_hinh.than_toi_da_mb
+            ),
             None,
-            Some("invalid_request"),
-        )
-        .into_response();
+            Some("request_too_large"),
+        ));
+    };
+    let loi_than = |tin: &str| LoiApi::new(400, tin, None, Some("invalid_request"));
+    let than: Value =
+        serde_json::from_slice(&body_bytes).map_err(|_| loi_than("Thân yêu cầu không phải JSON hợp lệ"))?;
+    if !than.is_object() {
+        return Err(loi_than("Thân yêu cầu phải là đối tượng JSON"));
     }
+    Ok(YeuCauJson { danh_tinh, giu, snap, headers, than })
+}
+
+/// Điều phối `POST /v1/chat/completions` (sai phương thức trả 405 kèm `Allow: POST`).
+pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Response {
+    match doc_yeu_cau_json(&state, req, "/v1/chat/completions", &["chat"]).await {
+        Ok(yc) => chay_chat(&state, yc).await,
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Chạy một lượt chat đã qua cổng chung (dùng bởi `/v1/chat/completions` và `/v1/responses`).
+pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
+    let YeuCauJson { danh_tinh, giu, snap, headers: req_headers, than } = yc;
+    let than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    let nhip = Duration::from_secs_f64(state.cau_hinh.sse_giu_giay);
 
     let stream = match than.get("stream") {
         None | Some(Value::Null) => false,
@@ -444,30 +514,20 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
         kq = chon_theo_model(&snap_rs, model_opt.as_deref(), Some(ton_tai), &[]);
     }
 
-    let la_ncc_dung_san = matches!(
-        &kq,
-        KetQuaChonModel::Module { id, .. } if state.nha_cung_cap.tim(id).is_some()
-    );
-    if stream && !la_ncc_dung_san {
-        return LoiApi::new(
-            501,
-            "Truyền dòng SSE cho /v1/chat/completions chưa hỗ trợ trên máy chủ Rust.",
-            Some("api_error"),
-            Some("not_yet_ported"),
-        )
-        .into_response();
-    }
-
     let (id, tien_to) = match kq {
         KetQuaChonModel::Module { id, tien_to, .. } => (id, tien_to),
-        KetQuaChonModel::Combo { .. } => {
-            return LoiApi::new(
-                501,
-                "Định tuyến combo chưa chuyển sang máy chủ Rust.",
-                Some("api_error"),
-                Some("not_yet_ported"),
+        KetQuaChonModel::Combo { ten, .. } => {
+            return crate::quan_tri::combo::chay_combo(
+                state,
+                &snap,
+                &danh_tinh,
+                &req_headers,
+                than,
+                stream,
+                &ten,
+                crate::quan_tri::combo::CHAT,
             )
-            .into_response();
+            .await;
         }
         KetQuaChonModel::Loi {
             ma,
@@ -510,32 +570,16 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
         }
     }
 
-    if let Some(ncc) = state.nha_cung_cap.tim(&id) {
-        return match ncc.chat(&than, stream).await {
-            Ok(PhanHoiChat::Json(raw)) => {
-                let than_chuan = chuan_hoa_chat_thuong(&raw);
-                let mut resp = (StatusCode::OK, than_chuan).into_response();
-                resp.headers_mut().insert(
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static("application/json"),
-                );
-                resp
-            }
-            Ok(PhanHoiChat::Sse(khucs)) => {
-                let mut than_sse = Vec::new();
-                for k in khucs {
-                    than_sse.extend_from_slice(&k);
-                }
-                let mut resp = (StatusCode::OK, than_sse).into_response();
-                let headers = resp.headers_mut();
-                headers.insert(
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static("text/event-stream; charset=utf-8"),
-                );
-                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-                headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-                resp
-            }
+    if let Some(ncc) = crate::rieng_tu::cong_ra(state, &id) {
+        if stream {
+            return match ncc.chat_luong(&than).await {
+                Ok(KetQuaLuong::Luong(luong)) => phan_hoi_luong(luong, giu, nhip),
+                Ok(KetQuaLuong::Dem(ph)) => phan_hoi_chat(ph),
+                Err(e) => e.into_response(),
+            };
+        }
+        return match ncc.chat(&than, false).await {
+            Ok(ph) => phan_hoi_chat(ph),
             Err(e) => e.into_response(),
         };
     }
@@ -550,27 +594,111 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
         .into_response();
     };
 
+    let (status, resp_headers, raw_bytes) =
+        match goi_tu_xa(state, tx, tien_to.as_deref(), "chat/completions", ThanGui::Json(than), stream).await {
+            Ok(TraLoiTuXa::Luong(luong)) => return phan_hoi_luong(luong, giu, nhip),
+            Ok(TraLoiTuXa::Du(status, headers, raw)) => (status, headers, raw),
+            Err(e) => return e.into_response(),
+        };
+
+    if status == 200 {
+        let ct_goc = resp_headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/json")
+            .split(';')
+            .next()
+            .unwrap_or("application/json")
+            .trim();
+        let ct_sach = lam_sach_content_type(ct_goc);
+        let than_chuan = chuan_hoa_chat_thuong(&raw_bytes);
+        let mut resp = (StatusCode::OK, than_chuan).into_response();
+        if let Ok(hv) = HeaderValue::from_str(&ct_sach) {
+            resp.headers_mut().insert(header::CONTENT_TYPE, hv);
+        }
+        return resp;
+    }
+
+    let st = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut resp = (st, raw_bytes).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if let Some(ra) = resp_headers.get("retry-after") {
+        resp.headers_mut().insert("retry-after", ra.clone());
+    }
+    resp
+}
+
+/// Gửi một lượt JSON không stream tới module từ xa, dùng cho mọi đường của chuẩn OpenAI: `duong_cuoi` là phần sau `base_url`
+/// (`chat/completions`, `embeddings`, `rerank`, `images/generations`, `audio/speech`). Thân thành công trả NGUYÊN
+/// byte (có thể nhị phân như âm thanh); thân lỗi được che khoá và chuẩn hoá về dạng lỗi OpenAI.
+pub(crate) async fn gui_json_tu_xa(
+    state: &AppState,
+    tx: &kho::MucTuXa,
+    tien_to: Option<&str>,
+    duong_cuoi: &str,
+    than: Value,
+) -> Result<(u16, HeaderMap, Vec<u8>), LoiApi> {
+    gui_tu_xa(state, tx, tien_to, duong_cuoi, ThanGui::Json(than)).await
+}
+
+/// Thân gửi tới module từ xa: JSON (hầu hết các đường) hoặc multipart (nghe, sửa ảnh).
+pub(crate) enum ThanGui {
+    Json(Value),
+    Tep(crate::yeu_cau_tep::YeuCauTep),
+}
+
+/// Như [`gui_json_tu_xa`] nhưng nhận cả thân multipart. Luôn đọc trọn phản hồi.
+pub(crate) async fn gui_tu_xa(
+    state: &AppState,
+    tx: &kho::MucTuXa,
+    tien_to: Option<&str>,
+    duong_cuoi: &str,
+    than: ThanGui,
+) -> Result<(u16, HeaderMap, Vec<u8>), LoiApi> {
+    match goi_tu_xa(state, tx, tien_to, duong_cuoi, than, false).await? {
+        TraLoiTuXa::Du(status, headers, raw) => Ok((status, headers, raw)),
+        TraLoiTuXa::Luong(_) => Err(LoiApi::new(500, "Lỗi nội bộ chuyển tiếp.", Some("server_error"), Some("internal_error"))),
+    }
+}
+
+/// Trả lời của module từ xa: đã đọc đủ, hoặc luồng SSE đang chảy (chỉ khi `luong` và nguồn trả 200 kiểu SSE).
+enum TraLoiTuXa {
+    Du(u16, HeaderMap, Vec<u8>),
+    Luong(LuongByte),
+}
+
+/// Lõi chung của mọi lượt gọi module từ xa: đọc bí mật, kiểm SSRF, ghim IP, che khoá, chuẩn hoá lỗi.
+async fn goi_tu_xa(
+    state: &AppState,
+    tx: &kho::MucTuXa,
+    tien_to: Option<&str>,
+    duong_cuoi: &str,
+    mut than: ThanGui,
+    luong: bool,
+) -> Result<TraLoiTuXa, LoiApi> {
     if !tx.bat {
-        return LoiApi::new(
+        return Err(LoiApi::new(
             503,
             "Module đang tắt",
             Some("server_error"),
             Some("module_disabled"),
-        )
-        .into_response();
+        ));
     }
 
-    let bi_mat = match kho::doc_bi_mat_tu_xa(&state.cau_hinh, &id, state.bo_giai_ma.as_ref()) {
+    let id = tx.id.as_str();
+    let bi_mat = match kho::doc_bi_mat_tu_xa(&state.cau_hinh, id, state.bo_giai_ma.as_ref()) {
         Ok(bm) => bm,
         Err(e) => {
             tracing::warn!(module = %id, loi = %e, "Không đọc được bí mật module từ xa");
-            return LoiApi::new(
+            return Err(LoiApi::new(
                 503,
                 "Không đọc được cấu hình bí mật của module từ xa.",
                 Some("server_error"),
                 Some("secret_store_unreadable"),
-            )
-            .into_response();
+            ));
         }
     };
 
@@ -579,57 +707,71 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
             Ok(kq_url) => kq_url,
             Err(e) => {
                 tracing::warn!(module = %id, loi = %e, "Chặn SSRF khi chuyển tiếp tới module từ xa");
-                return LoiApi::new(
+                return Err(LoiApi::new(
                     502,
                     format!("{}: đích trỏ vào dải bị chặn lúc kết nối", tx.ten),
                     Some("api_error"),
                     Some("ssrf_blocked"),
-                )
-                .into_response();
+                ));
             }
         };
 
+    // Địa chỉ ngoài nhà thì đi qua cổng riêng tư; máy trong mạng nhà nhận nguyên văn.
+    let mut bang = crate::rieng_tu::che::Bang::default();
+    if la_ip_cong_khai_hop_le(resolved_ip, false) {
+        (than, bang) = crate::rieng_tu::loc_tu_xa(state, duong_cuoi == "chat/completions", than).await?;
+    }
+
     // Bỏ tiền tố `<tien_to>/` trong `model`, giữ nguyên mọi trường lạ (như `thought_signature`).
-    if let Some(ref tt) = tien_to
-        && let Some(obj) = than.as_object_mut()
-        && let Some(m_val) = obj.get("model").and_then(|v| v.as_str()).map(str::to_string)
-    {
-        let prefix = format!("{tt}/");
-        if let Some(stripped) = m_val.strip_prefix(&prefix) {
-            obj.insert("model".to_string(), Value::String(stripped.to_string()));
+    if let Some(tt) = tien_to {
+        match &mut than {
+            ThanGui::Json(v) => {
+                if let Some(obj) = v.as_object_mut()
+                    && let Some(m_val) = obj.get("model").and_then(|v| v.as_str()).map(str::to_string)
+                {
+                    let prefix = format!("{tt}/");
+                    if let Some(stripped) = m_val.strip_prefix(&prefix) {
+                        obj.insert("model".to_string(), Value::String(stripped.to_string()));
+                    }
+                }
+            }
+            ThanGui::Tep(yc) => yc.bo_tien_to_model(tt),
         }
     }
 
     let target_url = format!(
-        "{}/chat/completions",
-        parsed_url.as_str().trim_end_matches('/')
+        "{}/{}",
+        parsed_url.as_str().trim_end_matches('/'),
+        duong_cuoi.trim_start_matches('/')
     );
     let timeout_dur = Duration::from_secs(state.cau_hinh.phan_hoi_toi_da_giay);
 
-    let client = if host.parse::<IpAddr>().is_ok() {
+    let client = if !luong && host.parse::<IpAddr>().is_ok() {
         state.http_client.clone()
     } else {
-        match reqwest::Client::builder()
+        let b = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(timeout_dur)
-            .resolve(&host, SocketAddr::new(resolved_ip, port))
+            .connect_timeout(Duration::from_secs(10));
+        // Luồng: giới hạn khoảng im lặng, không giới hạn cả lượt.
+        let b = if luong { b.read_timeout(timeout_dur) } else { b.timeout(timeout_dur) };
+        b.resolve(&host, SocketAddr::new(resolved_ip, port))
             .build()
-        {
-            Ok(c) => c,
-            Err(_) => {
-                return LoiApi::new(
+            .map_err(|_| {
+                LoiApi::new(
                     502,
                     format!("Không khởi tạo được kết nối tới {}", tx.ten),
                     Some("api_error"),
                     Some("upstream_unreachable"),
                 )
-                .into_response();
-            }
-        }
+            })?
     };
 
-    let mut req_builder = client.post(&target_url).timeout(timeout_dur).json(&than);
+    let req_builder = client.post(&target_url);
+    let req_builder = if luong { req_builder } else { req_builder.timeout(timeout_dur) };
+    let mut req_builder = match &than {
+        ThanGui::Json(v) => req_builder.json(v),
+        ThanGui::Tep(yc) => req_builder.multipart(yc.thanh_form()),
+    };
     let mut chuoi_nhay_cam: Vec<String> = Vec::new();
     if let Some(ref key) = bi_mat.api_key {
         req_builder = req_builder.header("Authorization", format!("Bearer {key}"));
@@ -671,16 +813,15 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
             }
         })?;
         let status = resp.status().as_u16();
-        let ct_goc = resp
-            .headers()
-            .get("content-type")
+        let resp_headers = resp.headers().clone();
+        let la_sse = resp_headers
+            .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
-            .unwrap_or("application/json")
-            .split(';')
-            .next()
-            .unwrap_or("application/json")
-            .trim()
-            .to_string();
+            .is_some_and(|ct| lam_sach_content_type(ct.split(';').next().unwrap_or(ct).trim()) == "text/event-stream");
+        if luong && status == 200 && la_sse {
+            let tran = state.cau_hinh.phan_hoi_toi_da_bytes();
+            return Ok(TraLoiTuXa::Luong(crate::rieng_tu::dien_luong_tu_xa(bang.clone(), luong_sse(resp, tran, tx.ten.clone()))));
+        }
         let bytes = doc_phan_hoi_co_tran(
             resp,
             state.cau_hinh.phan_hoi_toi_da_bytes(),
@@ -688,40 +829,53 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
             &tx.ten,
         )
         .await?;
-        Ok::<(u16, String, Vec<u8>), LoiApi>((status, ct_goc, bytes))
+        Ok::<TraLoiTuXa, LoiApi>(TraLoiTuXa::Du(status, resp_headers, bytes))
     })
     .await;
 
-    let (status, ct_goc, raw_bytes) = match kq_gui {
-        Ok(Ok(v)) => v,
-        Ok(Err(e)) => return e.into_response(),
+    let (status, resp_headers, raw_bytes) = match kq_gui {
+        Ok(Ok(TraLoiTuXa::Du(status, headers, raw))) => (status, headers, raw),
+        Ok(Ok(dang_chay)) => return Ok(dang_chay),
+        Ok(Err(e)) => return Err(e),
         Err(_) => {
-            return LoiApi::new(
+            return Err(LoiApi::new(
                 504,
                 format!("{} không trả lời kịp: quá thời gian đọc", tx.ten),
                 Some("api_error"),
                 Some("upstream_timeout"),
-            )
-            .into_response();
+            ));
         }
     };
 
     if status == 200 {
-        let ct_sach = lam_sach_content_type(&ct_goc);
-        let than_chuan = chuan_hoa_chat_thuong(&raw_bytes);
-        let mut resp = (StatusCode::OK, than_chuan).into_response();
-        if let Ok(hv) = HeaderValue::from_str(&ct_sach) {
-            resp.headers_mut().insert(header::CONTENT_TYPE, hv);
-        }
-        return resp;
+        return Ok(TraLoiTuXa::Du(status, resp_headers, crate::rieng_tu::dien_tu_xa(&bang, raw_bytes)));
     }
 
-    chuan_hoa_loi_thuong_nguon(status, &raw_bytes, &tx.ten, &chuoi_nhay_cam).into_response()
+    let loi = chuan_hoa_loi_thuong_nguon(status, &raw_bytes, &tx.ten, &chuoi_nhay_cam);
+    let tl = loi_openai_thuan_rs::thuan::than_loi(
+        loi.ma,
+        &loi.thong_diep,
+        loi.loai.as_deref(),
+        loi.code.as_deref(),
+    );
+    let code_json = match tl.code {
+        loi_openai_thuan_rs::thuan::MaLoi::Chuoi(s) => Value::String(s),
+        loi_openai_thuan_rs::thuan::MaLoi::So(n) => Value::Number(n.into()),
+    };
+    let body = serde_json::to_vec(&serde_json::json!({
+        "error": {
+            "message": tl.message,
+            "type": tl.kind,
+            "code": code_json,
+        }
+    }))
+    .unwrap_or_default();
+    Ok(TraLoiTuXa::Du(status, resp_headers, body))
 }
 
 /// Catch-all cho các đường `/v1` lạ hoặc sai phương thức.
 pub async fn v1_khong_co(State(state): State<AppState>, req: Request) -> Response {
-    if let Err(e) = xac_thuc_va_giu_cho(&state, req.headers()) {
+    if let Err(e) = xac_thuc_va_giu_cho(&state, &req) {
         return e.into_response();
     }
     let path = req.uri().path();
@@ -759,17 +913,22 @@ pub async fn v1_khong_co(State(state): State<AppState>, req: Request) -> Respons
     .into_response()
 }
 
-/// Tuyến `/api/*` quản trị: thiếu khoá → 401; khoá khách → 403 `forbidden`; quản trị → 501 `not_yet_ported`.
+/// Tuyến `/api/*` quản trị dự phòng cho các đường chưa chuyển sang máy chủ Rust:
+/// thiếu khoá → 401; khoá khách → 403 `forbidden`; khoá quản trị → 501 `not_yet_ported`.
 pub async fn api_quan_tri(State(state): State<AppState>, req: Request) -> Response {
-    match crate::xac_thuc_web::can_quan_tri(&state, &req) {
-        Ok(()) => LoiApi::new(
-            501,
-            "Đường quản trị /api/* chưa chuyển sang máy chủ Rust.",
-            Some("api_error"),
-            Some("not_yet_ported"),
-        )
-        .voi_tieu_de("Cache-Control", "no-store")
-        .into_response(),
-        Err(e) => e.into_response(),
+    if let Err(e) = crate::xac_thuc_web::can_quan_tri(&state, &req) {
+        return e.into_response();
     }
+
+    let mut resp = LoiApi::new(
+        501_u16,
+        "Đường quản trị /api/* chưa chuyển sang máy chủ Rust.",
+        Some("api_error"),
+        Some("not_yet_ported"),
+    )
+    .into_response();
+
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
 }

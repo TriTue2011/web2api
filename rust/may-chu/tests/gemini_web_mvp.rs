@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod chung_gemini;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -202,7 +204,7 @@ struct MockGeminiState {
 async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinHandle<()>) {
     let app = Router::new()
         .route(
-            "/",
+            "/app",
             get(|AxumState(st): AxumState<MockGeminiState>, headers: HeaderMap| async move {
                 let psid = tach_psid_tu_cookie_hdr(&headers);
                 if st.che_do_theo_psid.get(&psid).map(String::as_str) == Some("init_401") {
@@ -284,7 +286,7 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
         .expect("bind mock");
     let addr = listener.local_addr().expect("addr");
     let handle = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(listener, chung_gemini::co_model(app)).await;
     });
     (format!("http://127.0.0.1:{}", addr.port()), handle)
 }
@@ -319,14 +321,22 @@ async fn test_models_va_chat_khong_stream_va_stream_delta() {
     ));
 
     // 1. /v1/models liệt kê các model gemini-web thật
-    let req_models = Request::builder()
-        .method(Method::GET)
-        .uri("/v1/models")
-        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
-        .body(Body::empty())
-        .expect("req");
-    let (st_m, _, body_m) = doc_json(app.clone().oneshot(req_models).await.expect("resp")).await;
-    assert_eq!(st_m, StatusCode::OK);
+    let mut body_m = Value::Null;
+    for _ in 0..50 {
+        let req_models = Request::builder()
+            .method(Method::GET)
+            .uri("/v1/models")
+            .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+            .body(Body::empty())
+            .expect("req");
+        let (st_m, _, b) = doc_json(app.clone().oneshot(req_models).await.expect("resp")).await;
+        assert_eq!(st_m, StatusCode::OK);
+        body_m = b;
+        if body_m["data"].as_array().is_some_and(|d| !d.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     let ids: Vec<&str> = body_m["data"]
         .as_array()
         .expect("data array")
@@ -336,6 +346,19 @@ async fn test_models_va_chat_khong_stream_va_stream_delta() {
     assert!(ids.contains(&"gemini-web/gemini-3-flash"));
     assert!(ids.contains(&"gemini-web/gemini-3-pro"));
 
+    // Ảnh không được bỏ im: model sẽ trả lời như đã xem.
+    let anh = json!({"model": "gemini-web/gemini-3.5-flash", "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "tả ảnh"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]}]});
+    let req_anh = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/chat/completions")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(anh.to_string()))
+        .expect("req");
+    let (st_a, _, body_a) = doc_json(app.clone().oneshot(req_anh).await.expect("resp")).await;
+    assert_eq!((st_a, body_a["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("unsupported_content")), "{body_a}");
+
     // 2. Non-stream chat
     let req_chat = Request::builder()
         .method(Method::POST)
@@ -344,7 +367,7 @@ async fn test_models_va_chat_khong_stream_va_stream_delta() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "model": "gemini-web/3.5-flash",
+                "model": "gemini-web/gemini-3.5-flash",
                 "messages": [{"role": "user", "content": "Chào"}]
             })
             .to_string(),
@@ -901,6 +924,8 @@ async fn test_duong_truyen_moi_botguard_va_process_session() {
         &[
             ("W2A_GEMINI_COOKIES_FILE", &cookie_str),
             ("W2A_GEMINI_DUONG_TRUYEN", "moi"),
+            ("W2A_GEMINI_BASE_URL", &chung_gemini::may_google().await),
+            ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
         ],
     ));
     let req_no_bg = Request::builder()
@@ -999,7 +1024,7 @@ async fn test_duong_truyen_moi_botguard_va_process_session() {
         .expect("bind ps");
     let ps_addr = ps_listener.local_addr().expect("ps addr");
     let ps_srv = tokio::spawn(async move {
-        let _ = axum::serve(ps_listener, ps_app).await;
+        let _ = axum::serve(ps_listener, chung_gemini::co_model(ps_app)).await;
     });
     let ps_url = format!("http://127.0.0.1:{}", ps_addr.port());
 

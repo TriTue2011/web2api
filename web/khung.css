@@ -5,7 +5,8 @@ button{font:inherit;cursor:pointer}
 input,textarea,select{font:inherit;color:inherit}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:2px solid #0F766E;outline-offset:2px}
 h1,h2,h3,p,ol,dl,dd,ul,pre{margin:0}
-.goc{--ink:#181816;--mute:#66645F;--line:#E4E2DC;--bg:#F6F5F2;--card:#FFFFFF;--acc:#0F766E;--accsoft:#E2F0ED;min-height:100vh;min-height:100dvh;overflow-x:hidden;overflow-x:clip;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font-family:'Be Vietnam Pro',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.5}
+:root,.goc{--ink:#181816;--mute:#66645F;--line:#E4E2DC;--bg:#F6F5F2;--card:#FFFFFF;--acc:#0F766E;--accsoft:#E2F0ED}
+.goc{min-height:100vh;min-height:100dvh;overflow-x:hidden;overflow-x:clip;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font-family:'Be Vietnam Pro',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.5}
 .an-chu{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* ---------- thanh trên — chép từ `nav.tb` của Main.dc.html (trang chính) và He-thong.dc.html (Hệ thống: nền xanh
@@ -63,7 +64,7 @@ h1,h2,h3,p,ol,dl,dd,ul,pre{margin:0}
 @media (pointer:coarse){.menu-xo a,.bn-menu a{min-height:44px}}
 
 /* ---------- khung trang ---------- */
-main.pg{flex:1 1 auto;width:100%;box-sizing:border-box;margin:0 auto;padding:24px 32px 56px;display:flex;flex-direction:column;gap:20px}
+main.pg{flex:1 1 auto;width:100%;max-width:880px;box-sizing:border-box;margin:0 auto;padding:24px 24px 56px;display:flex;flex-direction:column;gap:16px}
 .tieu-de{font-family:Newsreader,Georgia,'Times New Roman',serif;font-weight:400;font-size:38px;line-height:1.1;letter-spacing:-0.02em;text-wrap:balance}
 .nhan-tren{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc)}
 .the{min-width:0;box-sizing:border-box;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 22px;display:flex;flex-direction:column;gap:14px}
@@ -102,6 +103,29 @@ textarea.o.ma{font-size:13px}
 .bao-tot{border:1px solid #B7DDD5;background:#E2F0ED;color:#0B5A53}
 .bao-vang{border:1px solid #EBD38F;background:#FDF6E3;color:#6B4E00}
 .bao-cho{color:var(--mute)}
+.loi-tai{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;border:1px solid #F3D1B0;background:#FFF7ED;color:#9A3412;font-size:13px;overflow-wrap:anywhere}
+.loi-tai > span{flex:1 1 180px;min-width:0}
+.nhan-chua-co{display:inline-flex;align-items:center;min-height:22px;padding:0 9px;border-radius:11px;font-size:12px;font-weight:500;background:#EEECE7;color:#55534E;white-space:nowrap}
+.tin{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:12px;border:1px solid #BFE0D9;background:#E8F4F1;color:#0B5A53;font-size:13px}
+.tin > span{flex:1 1 0;min-width:0;text-wrap:pretty}
+.tin > button{flex:0 0 auto;min-width:36px;min-height:36px;border:0;background:transparent;color:#0B5A53;font-size:18px;padding:0}
+.muc-gap{padding:0;gap:0;border-radius:14px;overflow:hidden}
+.muc-gap-tieu{margin:0;font-size:inherit;font-weight:inherit;text-transform:none;letter-spacing:0}
+.muc-gap-nut{width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:10px 16px;min-height:44px;background:#FBFAF8;border:0;cursor:pointer;font:inherit;font-size:13.5px;font-weight:600;color:var(--ink);text-align:left;text-transform:none;letter-spacing:0}
+.muc-gap-nut:hover{background:#F3F1EC}
+.muc-gap-nut .dem-phai{margin-left:auto;font-size:12px;font-weight:400;color:var(--mute);letter-spacing:0;text-transform:none;text-align:right}
+.muc-gap-nut .mui{flex:0 0 auto;width:7px;height:7px;margin-left:2px;border-right:2px solid currentColor;border-top:2px solid currentColor;transform:rotate(45deg);opacity:.6;overflow:hidden;font-size:0;transition:transform .15s}
+.muc-gap-nut:not(:has(.dem-phai)) .mui{margin-left:auto}
+.muc-gap-nut[aria-expanded="true"] .mui{transform:rotate(135deg);margin-top:-3px}
+.bang-tb .muc-gap-nut.bang-tb-dau{background:#FBFAF8;text-transform:none;letter-spacing:0;font-size:13.5px;font-weight:600;border-bottom:0}
+.bang-tb .muc-gap-nut.bang-tb-dau[aria-expanded="true"]{border-bottom:1px solid var(--line)}
+.muc-gap-nd{display:flex;flex-direction:column;gap:12px;padding:12px 16px 16px;border-top:1px solid var(--line)}
+.giup{font-size:13px;color:var(--mute)}
+.giup > summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--acc);font-weight:500;font-size:13px;list-style:none;user-select:none;padding:2px 0}
+.giup > summary::-webkit-details-marker{display:none}
+.giup > summary::before{content:'?';display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid #B7DDD5;background:var(--accsoft);color:#0B5A53;font-size:11px;font-weight:700;flex:0 0 auto}
+.giup[open] > summary{margin-bottom:6px}
+.giup-nd{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#FBFAF8;color:var(--mute);font-size:12.5px;line-height:1.55;display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
 .huy{display:inline-flex;align-items:center;min-height:22px;padding:0 9px;border-radius:11px;font-size:12px;font-weight:600;white-space:nowrap}
 .huy-xanh{background:#E2F0ED;color:#0B5A53}
 .huy-xam{background:#EEECE7;color:#55534E}
@@ -116,7 +140,7 @@ textarea.o.ma{font-size:13px}
 /* ---------- Hệ thống: hàng chip đầu trang, đoạn mô tả, bảng dạng thẻ (theo He-thong.dc.html của demo) ---------- */
 .hang-chip{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .vach{flex:0 0 auto;width:1px;height:28px;background:#CFCCC3}
-.mo-ta-trang{font-size:13px;color:var(--mute);text-wrap:pretty;max-width:110ch;overflow-wrap:anywhere}
+.mo-ta-trang{font-size:13px;color:var(--mute);text-wrap:pretty;overflow-wrap:anywhere}
 .bang-tb{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .bang-tb-dau{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;background:#FBFAF8;border-bottom:1px solid var(--line);font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 .bang-tb-dau .dem-phai{font-size:13px;font-weight:400;letter-spacing:0;text-transform:none}
@@ -173,13 +197,17 @@ textarea.o.ma{font-size:13px}
 
 /* Mốc điện thoại của demo (1023px) — cùng mốc với thanh trên/thanh dưới, không để khoảng 881–1023 lệch nhau. */
 @media (max-width:1023px){
-main.pg{padding:20px 16px 40px;gap:16px}
+main.pg{padding:14px 14px 32px;gap:14px}
 .tieu-de{font-size:30px}
 .the{padding:16px 14px}
 }
 @media (max-width:560px){
 .bang-dong{grid-template-columns:minmax(0,1fr)}
 .luoi-form{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:480px){
+.muc-gap-nut{flex-wrap:wrap}
+.muc-gap-nut > span:first-child{flex:1 1 160px;min-width:0}
 }
 @media (pointer:coarse){input,select,textarea{font-size:16px}}
 /* ---------- NV106: rà soát `adapt` mục 1+2 trên điện thoại — CHỈ CSS CHUNG, CHỈ CẢM ỨNG ----------

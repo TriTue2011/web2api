@@ -203,9 +203,9 @@ Mã nguồn được kế thừa nguyên văn từ thành phần `captcha-solver
 | 7 | `captcha-solver/src/codex_google_onboard.py` | `d879b03` | Chỉnh `# W2A:` | Chỉ kiểm tra thụ động thử thách để dừng `can_nguoi` + noVNC |
 | 8 | `captcha-solver/src/gemini_web_login.py` | `d879b03` | Chỉnh `# W2A:` | Bỏ ký tự BOM `\ufeff` ở đầu tệp tránh SyntaxError trên Python 3.13; chỉ kiểm tra thụ động thử thách |
 | 9 | `captcha-solver/src/github_codex_onboard.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
-| 10 | `captcha-solver/src/grok_web_login.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
+| 10 | `captcha-solver/src/grok_web_login.py` | `d879b03` | Chỉnh `# W2A:` | Gửi email, mật khẩu bằng nút của chính ô vừa điền (`nut_gui.py`) |
 | 11 | `captcha-solver/src/main.py` | `d879b03` | Chỉnh `# W2A:` | Xác thực Bearer `hmac.compare_digest`; kiểm tra fail-fast; kiểm soát nhóm tính năng `can_tinh_nang`; `GET /health` khai danh tính `may-dang-nhap` và cảnh báo thiếu khoá; dùng `_PROFILE_SLUG` + `resolve()` trong `api_delete_profile`; gỡ các route giải CAPTCHA |
-| 12 | `captcha-solver/src/openai_native_login.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
+| 12 | `captcha-solver/src/openai_native_login.py` | `d879b03` | Chỉnh `# W2A:` | Gửi bằng nút của chính ô vừa điền (trước đó bấm nhầm «Tiếp tục với Google»); nhận bước mã gửi về email |
 | 13 | `captcha-solver/src/settings.py` | `d879b03` | Chỉnh `# W2A:` | Bỏ khoá mặc định `change-me`; tách `key_dir` ra `/khoa`; thêm công tắc `tinh_nang_bat` và `bat_novnc`; gỡ nhóm `giai_captcha` cũ |
 | 14 | `captcha-solver/src/solvers/__init__.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |
 | 15 | `captcha-solver/src/solvers/browser_run.py` | `d879b03` | Giữ nguyên băm | Không sửa đổi |

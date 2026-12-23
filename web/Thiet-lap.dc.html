@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
 <style>
 body{margin:0;background:var(--bg);color:var(--ink);font-family:"Be Vietnam Pro",system-ui,sans-serif}
-.hop-giua{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px 16px;box-sizing:border-box}
+.hop-giua{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:32px 16px;box-sizing:border-box}
 .khung-thiet-lap{width:100%;max-width:480px;display:flex;flex-direction:column;gap:20px}
 .dau-trang{display:flex;align-items:center;gap:12px;justify-content:center}
 .form-tl{display:flex;flex-direction:column;gap:14px}
@@ -23,7 +23,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"Be Vietnam Pro"
 </style>
 </helmet>
 
-<div class="hop-giua">
+<div class="goc hop-giua">
   <main class="khung-thiet-lap">
     <div class="dau-trang">
       <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{hinh.logo}}"></path></svg></div>
@@ -32,14 +32,17 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"Be Vietnam Pro"
 
     <section class="the" aria-labelledby="h-thiet-lap" id="khung-tl">
       <h1 id="h-thiet-lap" class="nhan-muc" style="font-size:20px;margin:0 0 4px">Thiết lập quản trị viên lần đầu</h1>
-      <p class="phu" style="margin:0 0 10px">Hệ thống chưa có tài khoản quản trị. Hãy nhập mã thiết lập và tạo tài khoản admin đầu tiên.</p>
+      <p class="phu" style="margin:0 0 8px">Nhập mã thiết lập từ máy chủ để tạo tài khoản quản trị đầu tiên.</p>
 
-      <div style="margin-bottom:12px">
-        <span class="phu" style="display:block;margin-bottom:6px;font-weight:500">Lấy mã thiết lập từ máy chủ:</span>
-        <div class="lenh-hop">
-          <code>docker exec &lt;tên-container&gt; cat /data/ma_thiet_lap</code>
+      <details class="giup" style="margin-bottom:12px">
+        <summary>Cách lấy mã thiết lập</summary>
+        <div class="giup-nd">
+          <span>Chạy lệnh sau trên máy chủ để xem mã thiết lập:</span>
+          <div class="lenh-hop">
+            <code>docker exec &lt;tên-container&gt; cat /data/ma_thiet_lap</code>
+          </div>
         </div>
-      </div>
+      </details>
 
       <sc-if value="{{coThongTinNgauNhien}}">
         <section class="khoi-sinh-ngau-nhien" aria-labelledby="h-tt-sinh" id="thong-tin-sinh">

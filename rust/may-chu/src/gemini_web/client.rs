@@ -4,33 +4,55 @@
 //! Mọi lỗi đều được bọc thành [`LoiGeminiWeb`] có cấu trúc và tuyệt đối không
 //! mang cookie hay nội dung đáp án thô ra ngoài.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
+use std::fs;
+use std::io::Write;
+use std::net::IpAddr;
+use std::path::Path;
 use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{
-    ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, HeaderMap, LOCATION, ORIGIN, REFERER,
-    SET_COOKIE, USER_AGENT,
+    ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, LOCATION,
+    ORIGIN, REFERER, SET_COOKIE,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::luong_moi::{GhepChu, phat_not};
 use crate::loi::LoiApi;
 
 /// Địa chỉ máy chủ web Gemini mặc định.
 pub const MAY_CHU_MAC_DINH: &str = "https://gemini.google.com";
 
+/// Địa chỉ trang lấy ngữ cảnh xoay cookie mặc định.
+pub const URL_ROTATE_COOKIES_PAGE: &str = "https://accounts.google.com/RotateCookiesPage";
+
+/// Địa chỉ điểm cuối xoay cookie `__Secure-1PSIDTS` mặc định.
+pub const URL_ROTATE_COOKIES: &str = "https://accounts.google.com/RotateCookies";
+
+/// Chu kỳ xoay cookie mặc định (giây).
+pub const KHOANG_XOAY_COOKIE_MAC_DINH_GIAY: u64 = 600;
+
+/// Chu kỳ xoay cookie tối thiểu (giây).
+pub const KHOANG_XOAY_COOKIE_TOI_THIEU_GIAY: u64 = 60;
+
 /// Mã RPC tạo nội dung trong giao thức `batchexecute`.
 pub const RPC_TAO_NOI_DUNG: &str = "hNvQH";
 
+/// Mã RPC truy vấn trạng thái người dùng và danh sách model khả dụng.
+pub const RPC_GET_USER_STATUS: &str = "otAQ7b";
+
 /// Chuỗi `User-Agent` trình duyệt gửi kèm yêu cầu web Gemini.
+/// User-Agent khi không có trình duyệt BotGuard. Được gắn vào máy khách HTTP ở `tao_http_client_an_toan`, không gắn ở từng lời gọi.
 pub const USER_AGENT_WEB: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 /// Phân loại lỗi có cấu trúc của máy khách `gemini-web`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoaiLoiGemini {
     XacThuc,
+    BiChanTruyCap,
     HanMuc,
     MayChu,
     HetGio,
@@ -45,6 +67,7 @@ pub struct LoiGeminiWeb {
     pub loai: LoaiLoiGemini,
     pub code: &'static str,
     pub thong_diep: String,
+    pub thu_lai_sau_giay: Option<u64>,
 }
 
 impl LoiGeminiWeb {
@@ -55,6 +78,18 @@ impl LoiGeminiWeb {
             loai: LoaiLoiGemini::XacThuc,
             code: "gemini_auth_error",
             thong_diep: thong_diep.into(),
+            thu_lai_sau_giay: None,
+        }
+    }
+
+    /// Tạo lỗi bị từ chối truy cập (HTTP 403 — có thể do chặn IP/vùng hoặc quyền tài khoản).
+    pub fn bi_chan_truy_cap(thong_diep: impl Into<String>) -> Self {
+        Self {
+            ma: 403_u16,
+            loai: LoaiLoiGemini::BiChanTruyCap,
+            code: "gemini_forbidden",
+            thong_diep: thong_diep.into(),
+            thu_lai_sau_giay: None,
         }
     }
 
@@ -65,6 +100,18 @@ impl LoiGeminiWeb {
             loai: LoaiLoiGemini::HanMuc,
             code: "gemini_rate_limit",
             thong_diep: thong_diep.into(),
+            thu_lai_sau_giay: None,
+        }
+    }
+
+    /// Tạo lỗi giới hạn lượt gọi (HTTP 429) kèm thời gian chờ `Retry-After` đã kẹp `1..=3600` giây.
+    pub fn han_muc_voi_cho(thong_diep: impl Into<String>, giay: Option<u64>) -> Self {
+        Self {
+            ma: 429_u16,
+            loai: LoaiLoiGemini::HanMuc,
+            code: "gemini_rate_limit",
+            thong_diep: thong_diep.into(),
+            thu_lai_sau_giay: giay.map(|g| g.clamp(1_u64, 3600_u64)),
         }
     }
 
@@ -75,6 +122,7 @@ impl LoiGeminiWeb {
             loai: LoaiLoiGemini::MayChu,
             code: "gemini_upstream_error",
             thong_diep: thong_diep.into(),
+            thu_lai_sau_giay: None,
         }
     }
 
@@ -85,6 +133,7 @@ impl LoiGeminiWeb {
             loai: LoaiLoiGemini::HetGio,
             code: "gemini_timeout",
             thong_diep: thong_diep.into(),
+            thu_lai_sau_giay: None,
         }
     }
 
@@ -95,24 +144,47 @@ impl LoiGeminiWeb {
             loai: LoaiLoiGemini::BotGuardChuaCauHinh,
             code: "botguard_not_configured",
             thong_diep: thong_diep.into(),
+            thu_lai_sau_giay: None,
         }
     }
 
     /// Tạo lỗi từ dịch vụ phụ BotGuard (HTTP 502).
     pub fn botguard_loi(thong_diep: impl Into<String>) -> Self {
+        Self::botguard_loi_voi_ma("botguard_error", thong_diep)
+    }
+
+    /// Tạo lỗi từ dịch vụ phụ BotGuard kèm mã loại lỗi công khai (HTTP 502).
+    pub fn botguard_loi_voi_ma(code: &'static str, thong_diep: impl Into<String>) -> Self {
         Self {
             ma: 502_u16,
             loai: LoaiLoiGemini::BotGuardLoi,
-            code: "botguard_error",
+            code,
             thong_diep: thong_diep.into(),
+            thu_lai_sau_giay: None,
         }
+    }
+
+    /// Trích số giây chờ dương từ header `Retry-After` và kẹp trong khoảng `1..=3600`.
+    pub fn trich_retry_after_giay(headers: &HeaderMap) -> Option<u64> {
+        headers
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&n| n > 0_u64)
+            .map(|n| n.clamp(1_u64, 3600_u64))
     }
 
     /// Kiểm tra mã trạng thái HTTP từ thượng nguồn và quy đổi sang [`LoiGeminiWeb`].
     pub fn kiem_ma_http(ma: u16, buoc: &str) -> Result<(), LoiGeminiWeb> {
-        if ma == 401_u16 || ma == 403_u16 {
+        if ma == 401_u16 {
             return Err(Self::xac_thuc(format!(
-                "Cookie Google không được gemini.google.com chấp nhận ở bước {buoc} (HTTP {ma})"
+                "Cookie Google không được gemini.google.com chấp nhận ở bước {buoc} (HTTP 401)"
+            )));
+        }
+        if ma == 403_u16 {
+            return Err(Self::bi_chan_truy_cap(format!(
+                "Truy cập gemini.google.com bị từ chối ở bước {buoc} (HTTP 403)"
             )));
         }
         if ma == 429_u16 {
@@ -127,9 +199,25 @@ impl LoiGeminiWeb {
                 loai: LoaiLoiGemini::MayChu,
                 code: "gemini_upstream_error",
                 thong_diep: format!("gemini.google.com trả lỗi ở bước {buoc} (HTTP {ma})"),
+                thu_lai_sau_giay: None,
             });
         }
         Ok(())
+    }
+
+    /// Kiểm tra mã trạng thái HTTP kèm header phản hồi để bảo toàn `Retry-After` khi gặp HTTP 429.
+    pub fn kiem_ma_http_voi_headers(
+        ma: u16,
+        headers: &HeaderMap,
+        buoc: &str,
+    ) -> Result<(), LoiGeminiWeb> {
+        if ma == 429_u16 {
+            return Err(Self::han_muc_voi_cho(
+                format!("gemini.google.com giới hạn lượt gọi ở bước {buoc} (HTTP 429)"),
+                Self::trich_retry_after_giay(headers),
+            ));
+        }
+        Self::kiem_ma_http(ma, buoc)
     }
 }
 
@@ -145,6 +233,7 @@ impl From<LoiGeminiWeb> for LoiApi {
     fn from(err: LoiGeminiWeb) -> Self {
         let loai = match err.loai {
             LoaiLoiGemini::XacThuc => "authentication_error",
+            LoaiLoiGemini::BiChanTruyCap => "permission_error",
             LoaiLoiGemini::HanMuc => "rate_limit_error",
             LoaiLoiGemini::MayChu
             | LoaiLoiGemini::HetGio
@@ -153,9 +242,271 @@ impl From<LoiGeminiWeb> for LoiApi {
         };
         let mut api = Self::new(err.ma, err.thong_diep, Some(loai), Some(err.code));
         if err.loai == LoaiLoiGemini::HanMuc {
-            api = api.voi_tieu_de("Retry-After", "1");
+            api = api.voi_tieu_de(
+                "Retry-After",
+                err.thu_lai_sau_giay.unwrap_or(1_u64).to_string(),
+            );
         }
         api
+    }
+}
+
+/// Mã trạng thái tài khoản trả về từ RPC `GetUserStatus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrangThaiTaiKhoan {
+    SanSang = 1000,
+    TamKhongKhaDung = 1014,
+    ChuaXacThuc = 1016,
+    BiTuChoi = 1021,
+    KhongTinCay = 1033,
+    ChoDieuKhoan = 1040,
+    DieuKhoanCu = 1042,
+    BiGiamHoChan = 1054,
+    CanGiamHoDuyet = 1057,
+    KhuVucBiChan = 1060,
+}
+
+impl TrangThaiTaiKhoan {
+    /// Ánh xạ mã số từ RPC `GetUserStatus` sang [`TrangThaiTaiKhoan`].
+    pub fn tu_ma_so(ma: Option<i64>) -> Self {
+        match ma {
+            None | Some(1000_i64) => Self::SanSang,
+            Some(1014_i64) => Self::TamKhongKhaDung,
+            Some(1016_i64) => Self::ChuaXacThuc,
+            Some(1021_i64) => Self::BiTuChoi,
+            Some(1033_i64) => Self::KhongTinCay,
+            Some(1040_i64) => Self::ChoDieuKhoan,
+            Some(1042_i64) => Self::DieuKhoanCu,
+            Some(1054_i64) => Self::BiGiamHoChan,
+            Some(1057_i64) => Self::CanGiamHoDuyet,
+            Some(1060_i64) => Self::KhuVucBiChan,
+            _ => Self::BiTuChoi,
+        }
+    }
+
+    /// Trả về `true` khi tài khoản ở trạng thái sẵn sàng sử dụng.
+    pub fn la_san_sang(self) -> bool {
+        self == Self::SanSang
+    }
+
+    /// Trả về mô tả ngắn gọn cho trạng thái tài khoản.
+    pub fn mo_ta(self) -> &'static str {
+        match self {
+            Self::SanSang => "Tài khoản đã được uỷ quyền và hoạt động bình thường.",
+            Self::TamKhongKhaDung => "Quyền truy cập tạm thời không khả dụng.",
+            Self::ChuaXacThuc => "Phiên chưa xác thực hoặc cookie đã hết hạn.",
+            Self::BiTuChoi => "Quyền truy cập tài khoản bị từ chối.",
+            Self::KhongTinCay => "Tài khoản không vượt qua kiểm tra an toàn hoặc tin cậy.",
+            Self::ChoDieuKhoan => "Cần chấp nhận Điều khoản dịch vụ mới nhất để tiếp tục.",
+            Self::DieuKhoanCu => "Điều khoản dịch vụ đã cũ; cần chấp nhận bản mới.",
+            Self::BiGiamHoChan => "Quyền truy cập bị phụ huynh hoặc người giám hộ chặn.",
+            Self::CanGiamHoDuyet => "Quyền truy cập cần phụ huynh hoặc người giám hộ phê duyệt.",
+            Self::KhuVucBiChan => "Gemini hiện chưa được hỗ trợ tại quốc gia/khu vực này.",
+        }
+    }
+}
+
+/// Kiểm tra mã lỗi RPC ở phần tử thứ 6 (`index 5`) của khung `["wrb.fr", ...]`.
+///
+/// Đọc mã lỗi chi tiết ở `[5, 2, 0, 1, 0]` trước, và rơi về `[5, 0]`.
+pub fn kiem_khung_wrb_loi_rpc(khung: &Value) -> Result<(), LoiGeminiWeb> {
+    let Some(arr) = khung.as_array() else {
+        return Ok(());
+    };
+    if arr.first().and_then(Value::as_str) != Some("wrb.fr") {
+        return Ok(());
+    }
+    let Some(loi_val) = arr.get(5_usize) else {
+        return Ok(());
+    };
+    let co_loi_non_empty = match loi_val {
+        Value::Null => false,
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        _ => true,
+    };
+    if !co_loi_non_empty {
+        return Ok(());
+    }
+    let ma_chi_tiet = loi_val
+        .get(2_usize)
+        .and_then(|v| v.get(0_usize))
+        .and_then(|v| v.get(1_usize))
+        .and_then(|v| v.get(0_usize))
+        .and_then(Value::as_i64);
+    let ma_ngoai = loi_val
+        .as_array()
+        .and_then(|v| v.first())
+        .and_then(Value::as_i64);
+    for ma in [ma_chi_tiet, ma_ngoai].into_iter().flatten() {
+        if ma == 1060_i64 {
+            return Err(LoiGeminiWeb::bi_chan_truy_cap(
+                "RPC batchexecute bị chặn IP/khu vực (mã 1060)",
+            ));
+        }
+        if super::luong_moi::la_ma_han_muc(ma) {
+            return Err(LoiGeminiWeb::han_muc(format!(
+                "RPC batchexecute hết hạn mức (mã {ma})"
+            )));
+        }
+        if ma == 7_i64 {
+            return Err(LoiGeminiWeb::xac_thuc(
+                "RPC batchexecute bị từ chối quyền (mã 7)",
+            ));
+        }
+    }
+    if let Some(ma) = ma_chi_tiet.or(ma_ngoai) {
+        return Err(LoiGeminiWeb::may_chu(format!(
+            "RPC batchexecute trả lỗi (mã {ma})"
+        )));
+    }
+    Err(LoiGeminiWeb::may_chu(
+        "RPC batchexecute trả lỗi không xác định",
+    ))
+}
+
+/// Kết quả phân tích RPC `GetUserStatus` (`otAQ7b`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KetQuaTrangThaiNguoiDung {
+    pub trang_thai: TrangThaiTaiKhoan,
+    pub models: Vec<super::converter::ModelKhaDung>,
+    pub capacity_mac_dinh: Option<(u64, u32)>,
+    pub personal_context_disabled: Option<bool>,
+}
+
+/// Đọc trạng thái tắt Personal Context từ mục hồ sơ trong `GetUserStatus` (`part_body[21]`).
+///
+/// Phần tử thứ 5 (`index 4`) biểu thị `enabled`; hàm trả về `Some(!enabled)` nếu là bool.
+pub fn phan_tich_personal_context_disabled(val: Option<&Value>) -> Option<bool> {
+    let enabled = val?.as_array()?.get(4_usize)?.as_bool()?;
+    Some(!enabled)
+}
+
+/// Phân tích thân phản hồi `batchexecute` của RPC `GetUserStatus` (`otAQ7b`).
+pub fn phan_tich_ket_qua_get_user_status(body: &str) -> Result<KetQuaTrangThaiNguoiDung, LoiGeminiWeb> {
+    let mut bo_dem = body.to_string();
+    let khung_list = tach_khung_batchexecute(&mut bo_dem);
+    for val in &khung_list {
+        for wrb in trich_cac_khung_wrb(val) {
+            let Some(arr) = wrb.as_array() else {
+                continue;
+            };
+            if arr.get(1_usize).and_then(Value::as_str) != Some(RPC_GET_USER_STATUS) {
+                continue;
+            }
+            kiem_khung_wrb_loi_rpc(wrb)?;
+            let Some(json_str) = arr.get(2_usize).and_then(Value::as_str) else {
+                continue;
+            };
+            let part_body: Value = serde_json::from_str(json_str).map_err(|_| {
+                LoiGeminiWeb::may_chu("RPC GetUserStatus có nội dung JSON không hợp lệ")
+            })?;
+            let trang_thai =
+                TrangThaiTaiKhoan::tu_ma_so(part_body.get(14_usize).and_then(Value::as_i64));
+            let personal_context_disabled =
+                phan_tich_personal_context_disabled(part_body.get(21_usize));
+            let chua_xac_thuc = trang_thai == TrangThaiTaiKhoan::ChuaXacThuc;
+            let models = super::converter::phan_tich_models_tu_rpc(&part_body, chua_xac_thuc);
+            let tier_flags: Vec<i64> = part_body
+                .get(16_usize)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                .unwrap_or_default();
+            let capability_flags: Vec<i64> = part_body
+                .get(17_usize)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                .unwrap_or_default();
+            let capacity_mac_dinh = (!tier_flags.is_empty() || !capability_flags.is_empty())
+                .then(|| super::converter::tinh_dung_luong_model(&tier_flags, &capability_flags));
+            return Ok(KetQuaTrangThaiNguoiDung {
+                trang_thai,
+                models,
+                capacity_mac_dinh,
+                personal_context_disabled,
+            });
+        }
+    }
+    Err(LoiGeminiWeb::may_chu(
+        "Phản hồi GetUserStatus thiếu khung otAQ7b",
+    ))
+}
+
+/// Gọi RPC `GetUserStatus` (`otAQ7b`) để lấy trạng thái tài khoản, danh sách model và capacity.
+pub async fn lay_trang_thai_nguoi_dung(
+    http_client: &reqwest::Client,
+    base_url: &str,
+    cookies: &mut BTreeMap<String, String>,
+    snlm0e: &str,
+    timeout_dur: Duration,
+) -> Result<KetQuaTrangThaiNguoiDung, LoiGeminiWeb> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{base}/_/BardChatUi/data/batchexecute");
+    let cookie_hdr = tao_header_cookie_cho_url(cookies, &url);
+    let referer = format!("{MAY_CHU_MAC_DINH}/app");
+    let query_params = [
+        ("rpcids", RPC_GET_USER_STATUS),
+        ("source-path", "/app"),
+        ("hl", "vi"),
+        ("rt", "c"),
+    ];
+    let form_params = [
+        ("f.req", r#"[[["otAQ7b","[1]",null,"generic"]]]"#),
+        ("at", snlm0e),
+    ];
+
+    let tac_vu = async {
+        let resp = http_client
+            .post(&url)
+            .query(&query_params)
+            .header(COOKIE, cookie_hdr)
+            .header(ACCEPT_LANGUAGE, "vi-VN,vi;q=0.9,en;q=0.8")
+            .header("x-same-domain", "1")
+            .header(ORIGIN, MAY_CHU_MAC_DINH)
+            .header(REFERER, referer)
+            .header(
+                CONTENT_TYPE,
+                "application/x-www-form-urlencoded;charset=UTF-8",
+            )
+            .form(&form_params)
+            .timeout(timeout_dur)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    LoiGeminiWeb::het_gio("hết giờ gọi GetUserStatus")
+                } else {
+                    LoiGeminiWeb::may_chu("không kết nối được khi gọi GetUserStatus")
+                }
+            })?;
+
+        let status = resp.status();
+        let ma_http = status.as_u16();
+        let resp_headers = resp.headers().clone();
+
+        if la_redirect_dang_nhap(status, &resp_headers, base_url) {
+            return Err(LoiGeminiWeb::xac_thuc("trang chuyển về miền đăng nhập"));
+        }
+        if ma_http != 401_u16 && ma_http != 403_u16 {
+            super::luong_moi::cap_nhat_cookies_tu_set_cookie(&resp_headers, cookies);
+        }
+        LoiGeminiWeb::kiem_ma_http_voi_headers(ma_http, &resp_headers, "get_user_status")?;
+        if status != StatusCode::OK {
+            return Err(LoiGeminiWeb::may_chu(format!(
+                "GetUserStatus trả mã HTTP {ma_http}"
+            )));
+        }
+
+        const TOI_DA_USER_STATUS: usize = 4 * 1024 * 1024;
+        let body = doc_than_gioi_han(resp, TOI_DA_USER_STATUS, "GetUserStatus").await?;
+        phan_tich_ket_qua_get_user_status(&body)
+    };
+
+    match tokio::time::timeout(timeout_dur, tac_vu).await {
+        Ok(kq) => kq,
+        Err(_) => Err(LoiGeminiWeb::het_gio(
+            "hết giờ chờ phản hồi từ GetUserStatus",
+        )),
     }
 }
 
@@ -181,66 +532,6 @@ pub fn trich_snlm0e(html: &str) -> Option<String> {
         }
     }
     None
-}
-
-fn la_slug_model_hop_le(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 128_usize
-        && s.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
-        })
-}
-
-/// Trích danh sách mã model từ thẻ `<script id="model-list">` trong HTML trang chủ.
-///
-/// Mỗi tên model được chuẩn hoá qua [`super::converter::giai_quyet_model`], hoặc giữ nguyên
-/// nếu khớp slug hợp lệ `^[a-z0-9._-]+$`, loại bỏ trùng lặp và giới hạn tối đa 64 mục.
-pub fn trich_model_tu_html(html: &str) -> Vec<String> {
-    let lower = html.to_ascii_lowercase();
-    let tag_start = lower
-        .find("<script id=\"model-list\"")
-        .or_else(|| lower.find("<script id='model-list'"));
-    let Some(start) = tag_start else {
-        return Vec::new();
-    };
-    let Some(gt_rel) = lower[start..].find('>') else {
-        return Vec::new();
-    };
-    let content_start = start + gt_rel + 1_usize;
-    let Some(end_rel) = lower[content_start..].find("</script") else {
-        return Vec::new();
-    };
-    let noi_dung = html[content_start..content_start + end_rel].trim();
-    let Ok(val) = serde_json::from_str::<Value>(noi_dung) else {
-        return Vec::new();
-    };
-    let Some(ds) = val.get("models").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-
-    let mut ket_qua = Vec::new();
-    let mut da_thay = BTreeSet::new();
-    for muc in ds {
-        let Some(raw) = muc.as_str() else {
-            continue;
-        };
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.len() > 128_usize {
-            continue;
-        }
-        let ma = match super::converter::giai_quyet_model(Some(trimmed), &[]) {
-            Ok(on_dinh) => on_dinh,
-            Err(_) if la_slug_model_hop_le(trimmed) => trimmed.to_string(),
-            Err(_) => continue,
-        };
-        if da_thay.insert(ma.clone()) {
-            ket_qua.push(ma);
-            if ket_qua.len() >= 64_usize {
-                break;
-            }
-        }
-    }
-    ket_qua
 }
 
 /// Tách các khung JSON hoàn chỉnh từ bộ đệm phản hồi `batchexecute`.
@@ -427,6 +718,1061 @@ pub fn tao_header_cookie_day_du(cookies: &BTreeMap<String, String>) -> String {
     phan.join("; ")
 }
 
+/// Trả về miền cookie mặc định tương ứng với tên cookie Google.
+pub fn mien_mac_dinh_cookie(ten: &str) -> &'static str {
+    if ten.starts_with("__Host-") {
+        "accounts.google.com"
+    } else if ten == "OSID" || ten == "__Secure-OSID" {
+        "gemini.google.com"
+    } else if ten == "COMPASS" {
+        ".gemini.google.com"
+    } else {
+        ".google.com"
+    }
+}
+
+fn la_host_loopback(host: &str) -> bool {
+    let h = host.trim();
+    if let Some(v6) = h.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return v6
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn la_url_google_https(url: &reqwest::Url) -> bool {
+    url.scheme().eq_ignore_ascii_case("https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none_or(|p| p == 443_u16)
+        && url.host_str().is_some_and(|h| {
+            let l = h.to_ascii_lowercase();
+            l == "accounts.google.com" || l == "google.com" || l.ends_with(".google.com")
+        })
+}
+
+/// Kiểm tra cookie `ten` có khớp với `host` đích hay không.
+///
+/// Đóng an toàn (trả về `false`) khi `host` rỗng; chỉ miễn kiểm tra miền cho
+/// địa chỉ loopback (`localhost`, `127.0.0.1`, `::1`, `[::1]`) phục vụ máy chủ mock nội bộ.
+pub fn cookie_khop_host(ten: &str, host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() {
+        return false;
+    }
+    if la_host_loopback(&h) {
+        return true;
+    }
+    let domain = mien_mac_dinh_cookie(ten);
+    if let Some(suffix) = domain.strip_prefix('.') {
+        h == suffix || h.ends_with(domain)
+    } else {
+        h == domain
+    }
+}
+
+/// Tạo chuỗi header `Cookie` đã lọc theo phạm vi host của `url` (đóng an toàn khi URL không hợp lệ).
+pub fn tao_header_cookie_cho_url(cookies: &BTreeMap<String, String>, url: &str) -> String {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return String::new();
+    };
+    let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) else {
+        return String::new();
+    };
+    let mut phan = Vec::new();
+    for (k, v) in cookies {
+        let ten = lam_sach_gia_tri_cookie(k);
+        let gia_tri = lam_sach_gia_tri_cookie(v);
+        if !ten.is_empty() && !gia_tri.is_empty() && cookie_khop_host(&ten, host) {
+            phan.push(format!("{ten}={gia_tri}"));
+        }
+    }
+    phan.join("; ")
+}
+
+/// Kiểm tra bảng cookie có phải chỉ chứa `__Secure-1PSID` và/hoặc `__Secure-1PSIDTS` hay không.
+pub fn chi_co_psid_va_psidts(cookies: &BTreeMap<String, String>) -> bool {
+    !cookies.is_empty()
+        && cookies
+            .keys()
+            .all(|k| k == "__Secure-1PSID" || k == "__Secure-1PSIDTS")
+}
+
+/// Kiểm tra điều kiện cookie đầy đủ:
+/// - Thiếu hoặc rỗng `__Secure-1PSID` -> `Err(XacThuc)`.
+/// - Chỉ có `__Secure-1PSID` / `__Secure-1PSIDTS` -> `Ok(false)`.
+/// - Đã có thêm cookie Google khác -> `Ok(true)`.
+pub fn kiem_tra_cookie_day_du(cookies: &BTreeMap<String, String>) -> Result<bool, LoiGeminiWeb> {
+    let co_psid = cookies
+        .get("__Secure-1PSID")
+        .is_some_and(|v| !v.trim().is_empty());
+    if !co_psid {
+        return Err(LoiGeminiWeb::xac_thuc("Thiếu cookie __Secure-1PSID"));
+    }
+    if chi_co_psid_va_psidts(cookies) {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Tham số cấu hình xoay cookie trích từ đối tượng `gbar_ = { CONFIG: ... }` trong HTML trang chủ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CauHinhXoayCookie {
+    pub page_url: String,
+    pub og_pid: i64,
+    pub rot: i64,
+    pub exp_id: i64,
+}
+
+impl Default for CauHinhXoayCookie {
+    fn default() -> Self {
+        Self {
+            page_url: URL_ROTATE_COOKIES_PAGE.to_string(),
+            og_pid: 0_i64,
+            rot: 0_i64,
+            exp_id: 0_i64,
+        }
+    }
+}
+
+/// Ngữ cảnh xoay cookie thu được sau bước 1 (`GET RotateCookiesPage`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct NguCanhXoayCookie {
+    pub page_url_day_du: String,
+    pub og_pid: i64,
+    pub token: String,
+    pub khoang_giay: u64,
+}
+
+impl fmt::Debug for NguCanhXoayCookie {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NguCanhXoayCookie")
+            .field("page_url_day_du", &self.page_url_day_du)
+            .field("og_pid", &self.og_pid)
+            .field("token", &"***")
+            .field("khoang_giay", &self.khoang_giay)
+            .finish()
+    }
+}
+
+/// Kết quả xoay cookie sau bước 2 (`POST RotateCookies`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct KetQuaXoayCookie {
+    pub psidts_moi: Option<String>,
+    pub khoang_xoay_giay: Option<u64>,
+    pub ma_http: u16,
+    pub khoa_thay_doi: Vec<String>,
+}
+
+impl fmt::Debug for KetQuaXoayCookie {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KetQuaXoayCookie")
+            .field("psidts_moi", &self.psidts_moi.as_ref().map(|_| "***"))
+            .field("khoang_xoay_giay", &self.khoang_xoay_giay)
+            .field("ma_http", &self.ma_http)
+            .field("khoa_thay_doi", &self.khoa_thay_doi)
+            .finish()
+    }
+}
+
+fn json_sang_i64(val: &Value) -> Option<i64> {
+    match val {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(i)
+            } else if let Some(u) = n.as_u64() {
+                i64::try_from(u).ok()
+            } else {
+                let f = n.as_f64()?;
+                if f.is_finite() { Some(f as i64) } else { None }
+            }
+        }
+        Value::String(s) => {
+            let trimmed = s.trim();
+            trimmed.parse::<i64>().ok().or_else(|| {
+                trimmed
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|f| f.is_finite())
+                    .map(|f| f as i64)
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Trích [`CauHinhXoayCookie`] từ khối `gbar_ = { CONFIG: ... }` trong HTML trang chủ.
+pub fn phan_tich_cau_hinh_xoay_tu_html(html: &str) -> Option<CauHinhXoayCookie> {
+    phan_tich_cau_hinh_xoay_tu_html_voi_tuy_chon(html, MAY_CHU_MAC_DINH, false)
+}
+
+/// Trích [`CauHinhXoayCookie`] từ khối `gbar_ = { CONFIG: ... }` với tuỳ chọn cho phép loopback
+/// khi `origin` là địa chỉ loopback nội bộ.
+pub fn phan_tich_cau_hinh_xoay_tu_html_voi_tuy_chon(
+    html: &str,
+    origin: &str,
+    cho_phep_loopback: bool,
+) -> Option<CauHinhXoayCookie> {
+    let origin_sach = origin.trim().trim_end_matches('/');
+    let mut vi_tri = 0_usize;
+    while let Some(tim_thay) = html[vi_tri..].find("gbar_") {
+        let sau_gbar = vi_tri + tim_thay + "gbar_".len();
+        vi_tri = sau_gbar;
+        let Some(rest) = html[sau_gbar..].trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix('{') else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix("CONFIG") else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix(':') else {
+            continue;
+        };
+        let json_start = rest.trim_start();
+        let mut iter = serde_json::Deserializer::from_str(json_start).into_iter::<Value>();
+        let Some(Ok(config)) = iter.next() else {
+            continue;
+        };
+        let Some(cfg0) = config.get(0_usize) else {
+            continue;
+        };
+        let Some(og_pid) = cfg0
+            .get(0_usize)
+            .and_then(|v| v.get(5_usize))
+            .and_then(json_sang_i64)
+        else {
+            continue;
+        };
+        let Some(s23) = cfg0.get(23_usize) else {
+            continue;
+        };
+        let Some(page_url) = s23
+            .get(0_usize)
+            .and_then(|v| v.get(3_usize))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(rot) = s23.get(1_usize).and_then(json_sang_i64) else {
+            continue;
+        };
+        let Some(exp_id) = s23.get(5_usize).and_then(json_sang_i64) else {
+            continue;
+        };
+        let Ok(parsed_url) = reqwest::Url::parse(page_url) else {
+            return None;
+        };
+        let hop_le_google = la_url_google_https(&parsed_url);
+        let hop_le_loopback = cho_phep_loopback
+            && matches!(parsed_url.scheme(), "http" | "https")
+            && parsed_url.username().is_empty()
+            && parsed_url.password().is_none()
+            && reqwest::Url::parse(origin_sach).is_ok_and(|orig| {
+                orig.host_str().is_some_and(la_host_loopback)
+                    && (
+                        parsed_url.scheme(),
+                        parsed_url.host_str(),
+                        parsed_url.port_or_known_default(),
+                    ) == (
+                        orig.scheme(),
+                        orig.host_str(),
+                        orig.port_or_known_default(),
+                    )
+            });
+        if !hop_le_google && !hop_le_loopback {
+            return None;
+        }
+        return Some(CauHinhXoayCookie {
+            page_url: page_url.to_string(),
+            og_pid,
+            rot,
+            exp_id,
+        });
+    }
+    None
+}
+
+fn doc_so_thuc_ascii(s: &str) -> Option<(f64, &str)> {
+    let s = s.trim_start();
+    let bytes = s.as_bytes();
+    let mut i = 0_usize;
+    if bytes.get(i) == Some(&b'-') {
+        i += 1_usize;
+    }
+    let digit_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1_usize;
+    }
+    if i == digit_start {
+        return None;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1_usize;
+        let frac_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1_usize;
+        }
+        if i == frac_start {
+            return None;
+        }
+    }
+    let num = s[..i].parse::<f64>().ok()?;
+    if !num.is_finite() {
+        return None;
+    }
+    Some((num, &s[i..]))
+}
+
+/// Phân tích lời gọi `init('<token>', og_pid, arg3, arg4, interval)` trong HTML trang `RotateCookiesPage`.
+pub fn phan_tich_khoi_tao_trang_xoay(html: &str) -> Option<(String, i64, u64)> {
+    let mut vi_tri = 0_usize;
+    while let Some(tim_thay) = html[vi_tri..].find("init(") {
+        let pos = vi_tri + tim_thay;
+        let sau_mo = pos + "init(".len();
+        vi_tri = sau_mo;
+        if pos > 0_usize {
+            let truoc = html.as_bytes()[pos - 1_usize];
+            if truoc.is_ascii_alphanumeric() || truoc == b'_' || truoc == b'$' {
+                continue;
+            }
+        }
+        let rest = html[sau_mo..].trim_start();
+        let Some(quote) = rest.chars().next().filter(|&c| c == '\'' || c == '"') else {
+            continue;
+        };
+        let after_quote = &rest[quote.len_utf8()..];
+        let mut token = String::new();
+        let mut chars = after_quote.char_indices();
+        let mut end_idx = None;
+        let mut escaped = false;
+        for (idx, ch) in chars.by_ref() {
+            if escaped {
+                token.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == quote {
+                end_idx = Some(idx + ch.len_utf8());
+                break;
+            } else {
+                token.push(ch);
+            }
+        }
+        let Some(after_tok_idx) = end_idx else {
+            continue;
+        };
+        if token.is_empty() {
+            continue;
+        }
+        let Some(rest) = after_quote[after_tok_idx..].trim_start().strip_prefix(',') else {
+            continue;
+        };
+        let Some((og_pid_f, rest)) = doc_so_thuc_ascii(rest) else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix(',') else {
+            continue;
+        };
+        let Some((_, rest)) = doc_so_thuc_ascii(rest) else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix(',') else {
+            continue;
+        };
+        let Some((_, rest)) = doc_so_thuc_ascii(rest) else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix(',') else {
+            continue;
+        };
+        let Some((interval_f, rest)) = doc_so_thuc_ascii(rest) else {
+            continue;
+        };
+        if rest.trim_start().strip_prefix(')').is_none() {
+            continue;
+        }
+        let og_pid = og_pid_f as i64;
+        let interval = (interval_f.max(0.0) as u64).max(KHOANG_XOAY_COOKIE_TOI_THIEU_GIAY);
+        return Some((token, og_pid, interval));
+    }
+    None
+}
+
+fn tim_hfcr_trong_value(val: &Value, do_sau: u8) -> Option<u64> {
+    let arr = val.as_array()?;
+    if arr.len() >= 2_usize
+        && arr.first().and_then(Value::as_str) == Some("identity.hfcr")
+        && let Some(Value::Number(num)) = arr.get(1_usize)
+        && let Some(f) = num.as_f64()
+        && f.is_finite()
+    {
+        return Some((f.max(0.0) as u64).max(KHOANG_XOAY_COOKIE_TOI_THIEU_GIAY));
+    }
+    if do_sau >= 4_u8 {
+        return None;
+    }
+    for muc in arr {
+        if let Some(kq) = tim_hfcr_trong_value(muc, do_sau + 1_u8) {
+            return Some(kq);
+        }
+    }
+    None
+}
+
+/// Phân tích khoảng chờ xoay cookie tiếp theo từ phản hồi `["identity.hfcr", <giây>]`.
+pub fn phan_tich_khoang_xoay_cookie(body: &str) -> Option<u64> {
+    let mut s = body.trim_start();
+    if let Some(sau_tien_to) = s.strip_prefix(")]}'") {
+        s = sau_tien_to.trim_start();
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(s) {
+        return tim_hfcr_trong_value(&val, 0_u8);
+    }
+    let mut bo_dem = body.to_string();
+    for khung in tach_khung_batchexecute(&mut bo_dem) {
+        if let Some(kq) = tim_hfcr_trong_value(&khung, 0_u8) {
+            return Some(kq);
+        }
+    }
+    None
+}
+
+/// Tính chu kỳ xoay cookie tiếp theo sau một lượt gọi `xoay_1psidts`.
+pub fn tinh_khoang_xoay_tiep(
+    ket_qua: Result<&KetQuaXoayCookie, &LoiGeminiWeb>,
+    khoang_hien_tai: u64,
+) -> u64 {
+    match ket_qua {
+        Ok(kq) => kq
+            .khoang_xoay_giay
+            .unwrap_or(khoang_hien_tai)
+            .max(KHOANG_XOAY_COOKIE_TOI_THIEU_GIAY),
+        Err(_) => khoang_hien_tai
+            .saturating_mul(2_u64)
+            .max(KHOANG_XOAY_COOKIE_TOI_THIEU_GIAY),
+    }
+}
+
+/// Hợp nhất cookie hiện tại vào bản trên đĩa mà không ghi đè giá trị mới hơn trên đĩa bằng bản cũ.
+pub fn hop_nhat_cookie_khong_ghi_de_cu(
+    tren_dia: &BTreeMap<String, String>,
+    hien_tai: &BTreeMap<String, String>,
+    ban_chup_cu: Option<&BTreeMap<String, String>>,
+) -> BTreeMap<String, String> {
+    let mut kq = tren_dia.clone();
+    for (k, v) in hien_tai {
+        if v.is_empty() {
+            continue;
+        }
+        let bi_cu = ban_chup_cu.is_some_and(|prev| {
+            prev.get(k) == Some(v) && tren_dia.get(k).is_some_and(|disk_v| disk_v != v)
+        });
+        if !bi_cu {
+            kq.insert(k.clone(), v.clone());
+        }
+    }
+    kq
+}
+
+fn doc_cookies_tu_json_tren_dia(raw: &[u8]) -> Result<BTreeMap<String, String>, String> {
+    let val: Value = serde_json::from_slice(raw)
+        .map_err(|_| "Tệp cookie hiện có trên đĩa không phải JSON hợp lệ".to_string())?;
+    let Some(root_obj) = val.as_object() else {
+        return Err("Tệp cookie hiện có trên đĩa phải là đối tượng JSON".to_string());
+    };
+    let mut kq = BTreeMap::new();
+    match root_obj.get("cookies") {
+        Some(Value::Object(c)) => {
+            for (k, v) in c {
+                let Some(s) = v.as_str() else {
+                    return Err(
+                        "Giá trị cookie trong tệp JSON hiện có không phải chuỗi".to_string(),
+                    );
+                };
+                kq.insert(k.clone(), s.to_string());
+            }
+        }
+        Some(_) => {
+            return Err("Trường 'cookies' trong tệp cookie không phải đối tượng JSON".to_string());
+        }
+        None => {
+            for (k, v) in root_obj {
+                if let Some(s) = v.as_str() {
+                    kq.insert(k.clone(), s.to_string());
+                }
+            }
+        }
+    }
+    Ok(kq)
+}
+
+fn ghi_tep_cookie_nguyen_tu(path: &Path, payload: &[u8]) -> Result<(), String> {
+    let thu_muc = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let ten_tep = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("cookies.json");
+
+    let mut tep_tam = None;
+    for _ in 0_usize..8_usize {
+        let ten_tam = format!(
+            ".{ten_tep}.tmp-{}-{}",
+            std::process::id(),
+            super::converter::tao_zx()
+        );
+        let duong_dan_tam = thu_muc.join(ten_tam);
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&duong_dan_tam) {
+            Ok(f) => {
+                tep_tam = Some((duong_dan_tam, f));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                return Err("Không tạo được tệp tạm để đồng bộ cookie".to_string());
+            }
+        }
+    }
+
+    let Some((duong_dan_tam, mut file)) = tep_tam else {
+        return Err("Không tạo được tên tệp tạm duy nhất để đồng bộ cookie".to_string());
+    };
+
+    if file.write_all(payload).is_err() || file.flush().is_err() || file.sync_all().is_err() {
+        drop(file);
+        let _ = fs::remove_file(&duong_dan_tam);
+        return Err("Không ghi được nội dung tệp tạm cookie".to_string());
+    }
+    drop(file);
+
+    if fs::rename(&duong_dan_tam, path).is_err() {
+        let _ = fs::remove_file(&duong_dan_tam);
+        return Err("Không đổi tên được tệp tạm thành tệp cookie".to_string());
+    }
+
+    Ok(())
+}
+
+/// Đồng bộ thay đổi cookie xuống tệp JSON một cách nguyên tử với quyền `0o600` (trên Unix).
+///
+/// Đọc bản hiện có trên đĩa để không ghi đè giá trị mới hơn từ tiến trình khác.
+/// Không chạm đĩa nếu không có khoá nào thay đổi. Từ chối ghi nếu đường dẫn là symlink.
+pub fn dong_bo_tep_cookie_json(
+    path: &Path,
+    ban_goc: &BTreeMap<String, String>,
+    hien_tai: &BTreeMap<String, String>,
+) -> Result<Vec<String>, String> {
+    const TOI_DA_TEP_COOKIE: u64 = 1024_u64 * 1024_u64;
+
+    let tep_ton_tai = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err("Từ chối ghi đè tệp cookie dạng symlink".to_string());
+        }
+        Ok(meta) if !meta.is_file() => {
+            return Err("Đường dẫn tệp cookie không phải tệp thường".to_string());
+        }
+        Ok(meta) if meta.len() > TOI_DA_TEP_COOKIE => {
+            return Err("Tệp cookie vượt quá giới hạn 1 MiB".to_string());
+        }
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => {
+            return Err("Không thể kiểm tra siêu dữ liệu tệp cookie".to_string());
+        }
+    };
+
+    let tren_dia = if tep_ton_tai {
+        match fs::read(path) {
+            Ok(bytes) => {
+                if (bytes.len() as u64) > TOI_DA_TEP_COOKIE {
+                    return Err("Tệp cookie vượt quá giới hạn 1 MiB".to_string());
+                }
+                doc_cookies_tu_json_tren_dia(&bytes)?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ban_goc.clone(),
+            Err(_) => {
+                return Err("Không đọc được tệp cookie hiện có trên đĩa".to_string());
+            }
+        }
+    } else {
+        ban_goc.clone()
+    };
+
+    let merged = hop_nhat_cookie_khong_ghi_de_cu(&tren_dia, hien_tai, Some(ban_goc));
+    let changed: Vec<String> = merged
+        .iter()
+        .filter(|(k, v)| tren_dia.get(*k) != Some(*v))
+        .map(|(k, _)| k.clone())
+        .collect();
+    if changed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let payload = serde_json::to_vec(&json!({
+        "updated_at": crate::thoi_gian::unix_now_secs(),
+        "cookies": merged,
+    }))
+    .map_err(|_| "Không mã hoá được JSON tệp cookie".to_string())?;
+
+    ghi_tep_cookie_nguyen_tu(path, &payload)?;
+    Ok(changed)
+}
+
+fn cap_nhat_chuoi_cookie_cho_psid(
+    chuoi: &str,
+    psid: &str,
+    ban_goc: &BTreeMap<String, String>,
+    hien_tai: &BTreeMap<String, String>,
+) -> Option<(String, Vec<String>)> {
+    let tren_dia_tk = super::luong_moi::tach_tat_ca_cookie(chuoi);
+    if tren_dia_tk.get("__Secure-1PSID").map(String::as_str) != Some(psid) {
+        return None;
+    }
+    let merged = hop_nhat_cookie_khong_ghi_de_cu(&tren_dia_tk, hien_tai, Some(ban_goc));
+    let changed: Vec<String> = merged
+        .iter()
+        .filter(|(k, v)| tren_dia_tk.get(*k) != Some(*v))
+        .map(|(k, _)| k.clone())
+        .collect();
+    if changed.is_empty() {
+        return Some((chuoi.to_string(), Vec::new()));
+    }
+    Some((tao_header_cookie_day_du(&merged), changed))
+}
+
+/// Đồng bộ cookie xoay mới vào kho nhiều tài khoản (mảng JSON `["..."]`, đối tượng
+/// `{"cookies": ["..."]}`, đối tượng 1 tài khoản `{"cookies": {...}}`, map phẳng, hoặc
+/// văn bản thuần từng dòng).
+///
+/// Giữ nguyên định dạng gốc và mọi tài khoản khác. Chặn symlink, tệp không thường,
+/// tệp vượt 1 MiB và UTF-8 không hợp lệ. Không ghi đĩa nếu không có thay đổi.
+pub fn dong_bo_kho_cookie_da_tai_khoan(
+    path: &Path,
+    psid: &str,
+    ban_goc: &BTreeMap<String, String>,
+    hien_tai: &BTreeMap<String, String>,
+) -> Result<Vec<String>, String> {
+    const TOI_DA_TEP_COOKIE: u64 = 1024_u64 * 1024_u64;
+
+    let tep_ton_tai = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err("Từ chối ghi đè tệp cookie dạng symlink".to_string());
+        }
+        Ok(meta) if !meta.is_file() => {
+            return Err("Đường dẫn tệp cookie không phải tệp thường".to_string());
+        }
+        Ok(meta) if meta.len() > TOI_DA_TEP_COOKIE => {
+            return Err("Tệp cookie vượt quá giới hạn 1 MiB".to_string());
+        }
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => {
+            return Err("Không thể kiểm tra siêu dữ liệu tệp cookie".to_string());
+        }
+    };
+
+    if !tep_ton_tai {
+        return dong_bo_tep_cookie_json(path, ban_goc, hien_tai);
+    }
+
+    let raw = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return dong_bo_tep_cookie_json(path, ban_goc, hien_tai);
+        }
+        Err(_) => {
+            return Err("Không đọc được tệp cookie hiện có trên đĩa".to_string());
+        }
+    };
+    if (raw.len() as u64) > TOI_DA_TEP_COOKIE {
+        return Err("Tệp cookie vượt quá giới hạn 1 MiB".to_string());
+    }
+    let txt = std::str::from_utf8(&raw)
+        .map_err(|_| "Tệp cookie không phải UTF-8 hợp lệ".to_string())?;
+    let trimmed = txt.trim();
+    if trimmed.is_empty() {
+        return dong_bo_tep_cookie_json(path, ban_goc, hien_tai);
+    }
+    if psid.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+
+    if trimmed.starts_with('[') {
+        let mut val: Value = serde_json::from_str(trimmed)
+            .map_err(|_| "Tệp cookie JSON mảng không hợp lệ".to_string())?;
+        let arr = val
+            .as_array_mut()
+            .ok_or_else(|| "Tệp cookie phải là mảng chuỗi JSON".to_string())?;
+        let mut changed = Vec::new();
+        for muc in arr.iter_mut() {
+            let s = muc
+                .as_str()
+                .ok_or_else(|| "Mỗi phần tử trong tệp cookie JSON phải là chuỗi".to_string())?;
+            if let Some((chuoi_moi, da_doi)) =
+                cap_nhat_chuoi_cookie_cho_psid(s, psid, ban_goc, hien_tai)
+            {
+                if !da_doi.is_empty() {
+                    *muc = Value::String(chuoi_moi);
+                    changed = da_doi;
+                }
+                break;
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let payload = serde_json::to_vec(&val)
+            .map_err(|_| "Không mã hoá được JSON tệp cookie".to_string())?;
+        ghi_tep_cookie_nguyen_tu(path, &payload)?;
+        return Ok(changed);
+    }
+
+    if trimmed.starts_with('{') {
+        let mut val: Value = serde_json::from_str(trimmed)
+            .map_err(|_| "Tệp cookie JSON đối tượng không hợp lệ".to_string())?;
+        let is_mang_cookies = val
+            .as_object()
+            .and_then(|o| o.get("cookies"))
+            .is_some_and(Value::is_array);
+        if !is_mang_cookies {
+            return dong_bo_tep_cookie_json(path, ban_goc, hien_tai);
+        }
+        let arr = val
+            .as_object_mut()
+            .and_then(|o| o.get_mut("cookies"))
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| "Trường 'cookies' trong tệp cookie không phải mảng".to_string())?;
+        let mut changed = Vec::new();
+        for muc in arr.iter_mut() {
+            let s = muc
+                .as_str()
+                .ok_or_else(|| "Mỗi phần tử trong \"cookies\" phải là chuỗi".to_string())?;
+            if let Some((chuoi_moi, da_doi)) =
+                cap_nhat_chuoi_cookie_cho_psid(s, psid, ban_goc, hien_tai)
+            {
+                if !da_doi.is_empty() {
+                    *muc = Value::String(chuoi_moi);
+                    changed = da_doi;
+                }
+                break;
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let payload = serde_json::to_vec(&val)
+            .map_err(|_| "Không mã hoá được JSON tệp cookie".to_string())?;
+        ghi_tep_cookie_nguyen_tu(path, &payload)?;
+        return Ok(changed);
+    }
+
+    // Định dạng văn bản thuần từng dòng
+    let mut ket_qua = String::with_capacity(txt.len() + 64_usize);
+    let mut changed = Vec::new();
+    let mut da_tim_thay = false;
+    for dong_day_du in txt.split_inclusive('\n') {
+        let (noi_dung, ket_dong) = if let Some(s) = dong_day_du.strip_suffix("\r\n") {
+            (s, "\r\n")
+        } else if let Some(s) = dong_day_du.strip_suffix('\n') {
+            (s, "\n")
+        } else {
+            (dong_day_du, "")
+        };
+        let s_trim = noi_dung.trim();
+        if !da_tim_thay && !s_trim.is_empty() && !s_trim.starts_with('#')
+            && let Some((chuoi_moi, da_doi)) =
+                cap_nhat_chuoi_cookie_cho_psid(s_trim, psid, ban_goc, hien_tai)
+        {
+            da_tim_thay = true;
+            if !da_doi.is_empty() {
+                changed = da_doi;
+                ket_qua.push_str(&chuoi_moi);
+                ket_qua.push_str(ket_dong);
+                continue;
+            }
+        }
+        ket_qua.push_str(dong_day_du);
+    }
+
+    if changed.is_empty() {
+        return Ok(Vec::new());
+    }
+    ghi_tep_cookie_nguyen_tu(path, ket_qua.as_bytes())?;
+    Ok(changed)
+}
+
+async fn doc_than_gioi_han(
+    mut resp: reqwest::Response,
+    toi_da_bytes: usize,
+    nhan_buoc: &str,
+) -> Result<String, LoiGeminiWeb> {
+    if let Some(len) = resp.content_length()
+        && len > u64::try_from(toi_da_bytes).unwrap_or(u64::MAX)
+    {
+        return Err(LoiGeminiWeb::may_chu(format!(
+            "phản hồi {nhan_buoc} vượt giới hạn kích thước"
+        )));
+    }
+    let mut raw = Vec::new();
+    while let Some(manh) = resp.chunk().await.map_err(|e| {
+        if e.is_timeout() {
+            LoiGeminiWeb::het_gio(format!("hết giờ đọc phản hồi {nhan_buoc}"))
+        } else {
+            LoiGeminiWeb::may_chu(format!("lỗi đọc nội dung phản hồi {nhan_buoc}"))
+        }
+    })? {
+        let tong = raw
+            .len()
+            .checked_add(manh.len())
+            .ok_or_else(|| LoiGeminiWeb::may_chu(format!("phản hồi {nhan_buoc} tràn kích thước")))?;
+        if tong > toi_da_bytes {
+            return Err(LoiGeminiWeb::may_chu(format!(
+                "phản hồi {nhan_buoc} vượt giới hạn kích thước"
+            )));
+        }
+        raw.extend_from_slice(&manh);
+    }
+    Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
+/// Bước 1 xoay cookie: tải `RotateCookiesPage` và trích token + chu kỳ xoay ban đầu.
+pub async fn lay_ngu_canh_xoay_cookie(
+    http_client: &reqwest::Client,
+    cau_hinh: &CauHinhXoayCookie,
+    cookies: &mut BTreeMap<String, String>,
+    origin: &str,
+    timeout_dur: Duration,
+) -> Result<NguCanhXoayCookie, LoiGeminiWeb> {
+    let origin_sach = origin.trim_end_matches('/');
+    let mut url = reqwest::Url::parse(&cau_hinh.page_url)
+        .map_err(|_| LoiGeminiWeb::may_chu("URL RotateCookiesPage không hợp lệ"))?;
+    let hop_le_loopback = matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && reqwest::Url::parse(origin_sach).is_ok_and(|orig| {
+            orig.host_str().is_some_and(la_host_loopback)
+                && (url.scheme(), url.host_str(), url.port_or_known_default())
+                    == (orig.scheme(), orig.host_str(), orig.port_or_known_default())
+        });
+    if !la_url_google_https(&url) && !hop_le_loopback {
+        return Err(LoiGeminiWeb::may_chu(
+            "URL RotateCookiesPage bị từ chối vì không thuộc miền Google hợp lệ",
+        ));
+    }
+    {
+        let mut qp = url.query_pairs_mut();
+        qp.clear();
+        qp.append_pair("og_pid", &cau_hinh.og_pid.to_string());
+        qp.append_pair("rot", &cau_hinh.rot.to_string());
+        qp.append_pair("origin", origin_sach);
+        qp.append_pair("exp_id", &cau_hinh.exp_id.to_string());
+    }
+    let page_url_day_du = url.to_string();
+    let cookie_hdr = tao_header_cookie_cho_url(cookies, &page_url_day_du);
+    let referer = format!("{origin_sach}/");
+
+    let tac_vu = async {
+        let resp = http_client
+            .get(&page_url_day_du)
+            .header(COOKIE, cookie_hdr)
+            .header(
+                ACCEPT,
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            .header(REFERER, referer)
+            .header("sec-fetch-dest", "iframe")
+            .header("sec-fetch-mode", "navigate")
+            .header("sec-fetch-site", "same-site")
+            .timeout(timeout_dur)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    LoiGeminiWeb::het_gio("hết giờ kết nối tới RotateCookiesPage")
+                } else {
+                    LoiGeminiWeb::may_chu("không tải được RotateCookiesPage")
+                }
+            })?;
+
+        let status = resp.status();
+        let resp_headers = resp.headers().clone();
+
+        let ma_http = status.as_u16();
+        if ma_http == 401_u16 {
+            return Err(LoiGeminiWeb::xac_thuc(
+                "RotateCookiesPage từ chối xác thực (HTTP 401)",
+            ));
+        }
+        if ma_http == 403_u16 {
+            return Err(LoiGeminiWeb::bi_chan_truy_cap(
+                "RotateCookiesPage bị từ chối truy cập (HTTP 403)",
+            ));
+        }
+        if !la_redirect_dang_nhap(status, &resp_headers, origin_sach) {
+            super::luong_moi::cap_nhat_cookies_tu_set_cookie(&resp_headers, cookies);
+        }
+        LoiGeminiWeb::kiem_ma_http_voi_headers(ma_http, &resp_headers, "rotate_cookies_page")?;
+        if !status.is_success() {
+            return Err(LoiGeminiWeb::may_chu(format!(
+                "RotateCookiesPage trả mã HTTP {ma_http}"
+            )));
+        }
+
+        const TOI_DA_BODY_XOAY: usize = 1024 * 1024;
+        let body = doc_than_gioi_han(resp, TOI_DA_BODY_XOAY, "RotateCookiesPage").await?;
+        let Some((token, og_pid, khoang_giay)) = phan_tich_khoi_tao_trang_xoay(&body) else {
+            return Err(LoiGeminiWeb::may_chu(
+                "RotateCookiesPage thiếu lời gọi khởi tạo xoay cookie",
+            ));
+        };
+
+        Ok(NguCanhXoayCookie {
+            page_url_day_du,
+            og_pid,
+            token,
+            khoang_giay,
+        })
+    };
+
+    match tokio::time::timeout(timeout_dur, tac_vu).await {
+        Ok(kq) => kq,
+        Err(_) => Err(LoiGeminiWeb::het_gio(
+            "hết giờ chờ phản hồi từ RotateCookiesPage",
+        )),
+    }
+}
+
+/// Bước 2 xoay cookie: gọi `POST RotateCookies`, đồng bộ `Set-Cookie` và đọc `identity.hfcr`
+/// bất kể mã HTTP (trừ HTTP 401 báo lỗi xác thực ngay).
+pub async fn xoay_1psidts(
+    http_client: &reqwest::Client,
+    ngu_canh: &NguCanhXoayCookie,
+    cookies: &mut BTreeMap<String, String>,
+    timeout_dur: Duration,
+) -> Result<KetQuaXoayCookie, LoiGeminiWeb> {
+    let page_url = reqwest::Url::parse(&ngu_canh.page_url_day_du).map_err(|_| {
+        LoiGeminiWeb::may_chu("URL RotateCookies bị từ chối vì không thuộc miền Google hợp lệ")
+    })?;
+    let la_google = la_url_google_https(&page_url);
+    let la_loopback = matches!(page_url.scheme(), "http" | "https")
+        && page_url.username().is_empty()
+        && page_url.password().is_none()
+        && page_url.host_str().is_some_and(la_host_loopback);
+    if !la_google && !la_loopback {
+        return Err(LoiGeminiWeb::may_chu(
+            "URL RotateCookies bị từ chối vì không thuộc miền Google hợp lệ",
+        ));
+    }
+    let mut r_url = page_url.clone();
+    r_url.set_path("/RotateCookies");
+    r_url.set_query(None);
+    r_url.set_fragment(None);
+    let rotate_url = r_url.to_string();
+    let rotate_origin = page_url.origin().ascii_serialization();
+
+    let cookie_hdr = tao_header_cookie_cho_url(cookies, &rotate_url);
+    let body_gui = serde_json::to_string(&json!([ngu_canh.og_pid, ngu_canh.token]))
+        .map_err(|_| LoiGeminiWeb::may_chu("không mã hoá được thân RotateCookies"))?;
+
+    let tac_vu = async {
+        let resp = http_client
+            .post(&rotate_url)
+            .header(COOKIE, cookie_hdr)
+            .header(CONTENT_TYPE, "application/json")
+            .header(ORIGIN, rotate_origin)
+            .header(REFERER, &ngu_canh.page_url_day_du)
+            .header("cache-control", "no-cache")
+            .header("pragma", "no-cache")
+            .body(body_gui)
+            .timeout(timeout_dur)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    LoiGeminiWeb::het_gio("hết giờ gọi RotateCookies")
+                } else {
+                    LoiGeminiWeb::may_chu("không kết nối được tới RotateCookies")
+                }
+            })?;
+
+        let status = resp.status();
+        let ma_http = status.as_u16();
+        let resp_headers = resp.headers().clone();
+
+        if ma_http == 401_u16 {
+            return Err(LoiGeminiWeb::xac_thuc(
+                "RotateCookies thất bại (HTTP 401)",
+            ));
+        }
+
+        let cookies_truoc = cookies.clone();
+        if ma_http != 403_u16 {
+            super::luong_moi::cap_nhat_cookies_tu_set_cookie(&resp_headers, cookies);
+        }
+        let khoa_thay_doi: Vec<String> = cookies
+            .iter()
+            .filter(|(k, v)| cookies_truoc.get(*k) != Some(*v))
+            .map(|(k, _)| k.clone())
+            .collect();
+
+        const TOI_DA_BODY_XOAY: usize = 1024 * 1024;
+        let body = match doc_than_gioi_han(resp, TOI_DA_BODY_XOAY, "RotateCookies").await {
+            Ok(s) => s,
+            Err(err) if ma_http == 200_u16 => return Err(err),
+            Err(_) => String::new(),
+        };
+        let khoang_xoay_giay = phan_tich_khoang_xoay_cookie(&body);
+
+        if let Some(khoang) = khoang_xoay_giay {
+            if ma_http != 200_u16 {
+                tracing::warn!(
+                    ma_http,
+                    khoang_giay = khoang,
+                    "gemini-web: RotateCookies trả mã HTTP khác 200 nhưng có identity.hfcr; dùng khoảng chờ máy chủ"
+                );
+            }
+            return Ok(KetQuaXoayCookie {
+                psidts_moi: cookies.get("__Secure-1PSIDTS").cloned(),
+                khoang_xoay_giay: Some(khoang),
+                ma_http,
+                khoa_thay_doi,
+            });
+        }
+
+        if ma_http != 200_u16 {
+            LoiGeminiWeb::kiem_ma_http_voi_headers(ma_http, &resp_headers, "rotate_cookies")?;
+        }
+
+        Ok(KetQuaXoayCookie {
+            psidts_moi: cookies.get("__Secure-1PSIDTS").cloned(),
+            khoang_xoay_giay: None,
+            ma_http,
+            khoa_thay_doi,
+        })
+    };
+
+    match tokio::time::timeout(timeout_dur, tac_vu).await {
+        Ok(kq) => kq,
+        Err(_) => Err(LoiGeminiWeb::het_gio(
+            "hết giờ chờ phản hồi từ RotateCookies",
+        )),
+    }
+}
+
 /// Kiểm tra phản hồi 3xx có chuyển hướng tới trang đăng nhập `https://accounts.google.com` hay không.
 pub fn la_redirect_dang_nhap(status: StatusCode, headers: &HeaderMap, base_url: &str) -> bool {
     if !status.is_redirection() {
@@ -461,7 +1807,7 @@ pub async fn init_cu(
     timeout_dur: Duration,
 ) -> Result<(String, Option<String>), LoiGeminiWeb> {
     let base = base_url.trim_end_matches('/');
-    let url = format!("{base}/");
+    let url = format!("{base}/app");
     let cookie_hdr = tao_header_cookie_cu(psid, psidts);
     let referer = format!("{MAY_CHU_MAC_DINH}/");
 
@@ -469,7 +1815,6 @@ pub async fn init_cu(
         let resp = http_client
             .get(&url)
             .header(COOKIE, cookie_hdr)
-            .header(USER_AGENT, USER_AGENT_WEB)
             .header(
                 ACCEPT,
                 "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -534,7 +1879,8 @@ pub async fn init_cu(
         let html = String::from_utf8_lossy(&raw_html);
 
         let Some(snlm0e) = trich_snlm0e(&html) else {
-            return Err(LoiGeminiWeb::may_chu("trang chủ thiếu mã phiên"));
+            // Trang mở được mà không kèm mã phiên là trang dành cho khách: cookie không còn đăng nhập.
+            return Err(LoiGeminiWeb::xac_thuc("trang chủ thiếu mã phiên"));
         };
 
         Ok((snlm0e, psidts_moi))
@@ -580,30 +1926,261 @@ fn day_chunk_utf8(pending_utf8: &mut Vec<u8>, chunk: &[u8], bo_dem: &mut String)
 
 async fn xu_ly_khung_tu_bo_dem(
     bo_dem: &mut String,
-    truoc: &mut String,
+    ghep: &mut GhepChu,
     dem_khung: &mut usize,
     tx: &mpsc::Sender<String>,
-) -> bool {
+) -> Result<bool, LoiGeminiWeb> {
     let khung_moi = tach_khung_batchexecute(bo_dem);
     for val in &khung_moi {
         for wrb in trich_cac_khung_wrb(val) {
+            kiem_khung_wrb_loi_rpc(wrb)?;
             *dem_khung = dem_khung.saturating_add(1_usize);
             let hien_tai = trich_van_ban_khung(wrb);
             if hien_tai.is_empty() {
                 continue;
             }
-            let delta = if let Some(phan_moi) = hien_tai.strip_prefix(truoc.as_str()) {
-                phan_moi.to_string()
-            } else {
-                hien_tai.clone()
-            };
-            *truoc = hien_tai;
+            let delta = ghep.nap(&hien_tai, false);
             if !delta.is_empty() && tx.send(delta).await.is_err() {
-                return false;
+                return Ok(false);
             }
         }
     }
-    true
+    Ok(true)
+}
+
+/// Khởi tạo phiên luồng cũ với đầy đủ cookie (lọc theo host), cập nhật toàn bộ `Set-Cookie`
+/// và trích cấu hình xoay cookie nếu có trong HTML trang chủ.
+pub async fn init_cu_voi_cookies(
+    http_client: &reqwest::Client,
+    base_url: &str,
+    cookies: &mut BTreeMap<String, String>,
+    timeout_dur: Duration,
+) -> Result<(String, Option<CauHinhXoayCookie>), LoiGeminiWeb> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{base}/app");
+    let cookie_hdr = tao_header_cookie_cho_url(cookies, &url);
+    let referer = format!("{MAY_CHU_MAC_DINH}/");
+
+    let tac_vu = async {
+        let resp = http_client
+            .get(&url)
+            .header(COOKIE, cookie_hdr)
+            .header(
+                ACCEPT,
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            .header(ACCEPT_LANGUAGE, "vi-VN,vi;q=0.9,en;q=0.8")
+            .header("x-same-domain", "1")
+            .header(ORIGIN, MAY_CHU_MAC_DINH)
+            .header(REFERER, referer)
+            .timeout(timeout_dur)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    LoiGeminiWeb::het_gio("hết giờ kết nối tới trang chủ gemini.google.com")
+                } else {
+                    LoiGeminiWeb::may_chu("không tải được trang chủ gemini.google.com")
+                }
+            })?;
+
+        let status = resp.status();
+        let ma_http = status.as_u16();
+        let resp_headers = resp.headers().clone();
+
+        if la_redirect_dang_nhap(status, &resp_headers, base_url) {
+            return Err(LoiGeminiWeb::xac_thuc("trang chuyển về miền đăng nhập"));
+        }
+        if ma_http != 401_u16 && ma_http != 403_u16 {
+            super::luong_moi::cap_nhat_cookies_tu_set_cookie(&resp_headers, cookies);
+        }
+        LoiGeminiWeb::kiem_ma_http_voi_headers(ma_http, &resp_headers, "trang_chu")?;
+        if status != StatusCode::OK {
+            return Err(LoiGeminiWeb::may_chu(format!(
+                "trang chủ trả mã HTTP {ma_http}"
+            )));
+        }
+
+        const TOI_DA_HTML_TRANG_CHU: usize = 16 * 1024 * 1024;
+        let html =
+            doc_than_gioi_han(resp, TOI_DA_HTML_TRANG_CHU, "trang chủ gemini.google.com").await?;
+
+        let Some(snlm0e) = trich_snlm0e(&html) else {
+            // Trang mở được mà không kèm mã phiên là trang dành cho khách: cookie không còn đăng nhập.
+            return Err(LoiGeminiWeb::xac_thuc("trang chủ thiếu mã phiên"));
+        };
+        let la_loopback =
+            reqwest::Url::parse(base).is_ok_and(|u| u.host_str().is_some_and(la_host_loopback));
+        let cau_hinh_xoay = phan_tich_cau_hinh_xoay_tu_html_voi_tuy_chon(&html, base, la_loopback);
+
+        Ok((snlm0e, cau_hinh_xoay))
+    };
+
+    match tokio::time::timeout(timeout_dur, tac_vu).await {
+        Ok(kq) => kq,
+        Err(_) => Err(LoiGeminiWeb::het_gio(
+            "hết giờ chờ phản hồi trang chủ gemini.google.com",
+        )),
+    }
+}
+
+/// Gọi `batchexecute` ở luồng cũ với đầy đủ cookie (lọc theo host), cập nhật `Set-Cookie`,
+/// gửi kèm `header_them` đã lọc ký tự điều khiển và kiểm lỗi RPC `wrb.fr`.
+#[allow(clippy::too_many_arguments)]
+pub async fn generate_stream_cu_voi_cookies(
+    http_client: &reqwest::Client,
+    base_url: &str,
+    cookies: &mut BTreeMap<String, String>,
+    snlm0e: &str,
+    prompt: &str,
+    ten_model: &str,
+    header_them: Option<&BTreeMap<String, String>>,
+    max_resp_bytes: usize,
+    timeout_dur: Duration,
+    tx: mpsc::Sender<String>,
+) -> Result<(), LoiGeminiWeb> {
+    let req_arr = json!([[prompt], Value::Null, [ten_model]]);
+    let req_arr_str = serde_json::to_string(&req_arr)
+        .map_err(|_| LoiGeminiWeb::may_chu("không mã hoá được tham số yêu cầu"))?;
+    let f_req = serde_json::to_string(&json!([Value::Null, req_arr_str]))
+        .map_err(|_| LoiGeminiWeb::may_chu("không mã hoá được khung batchexecute"))?;
+
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{base}/_/BardChatUi/data/batchexecute");
+    let cookie_hdr = tao_header_cookie_cho_url(cookies, &url);
+    let referer = format!("{MAY_CHU_MAC_DINH}/");
+    let query_params = [
+        ("rpcids", RPC_TAO_NOI_DUNG),
+        ("source-path", "/"),
+        ("hl", "vi"),
+        ("rt", "c"),
+    ];
+    let form_params = [("f.req", f_req.as_str()), ("at", snlm0e)];
+
+    let tac_vu = async {
+        let mut req = http_client
+            .post(&url)
+            .query(&query_params)
+            .header(COOKIE, cookie_hdr)
+            .header(ACCEPT_LANGUAGE, "vi-VN,vi;q=0.9,en;q=0.8")
+            .header("x-same-domain", "1")
+            .header(ORIGIN, MAY_CHU_MAC_DINH)
+            .header(REFERER, referer)
+            .header(
+                CONTENT_TYPE,
+                "application/x-www-form-urlencoded;charset=UTF-8",
+            );
+
+        if let Some(them) = header_them {
+            for (k_raw, v_raw) in them {
+                let k = k_raw.trim();
+                let v = v_raw.trim();
+                if k.is_empty()
+                    || v.is_empty()
+                    || k.chars().any(char::is_control)
+                    || v.chars().any(char::is_control)
+                    || matches!(
+                        k.to_ascii_lowercase().as_str(),
+                        "cookie"
+                            | "origin"
+                            | "referer"
+                            | "host"
+                            | "content-type"
+                            | "content-length"
+                            | "authorization"
+                            | "transfer-encoding"
+                    )
+                {
+                    continue;
+                }
+                if let (Ok(h_name), Ok(h_val)) = (
+                    HeaderName::from_bytes(k.as_bytes()),
+                    HeaderValue::from_str(v),
+                ) {
+                    req = req.header(h_name, h_val);
+                }
+            }
+        }
+
+        let mut resp = req
+            .form(&form_params)
+            .timeout(timeout_dur)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    LoiGeminiWeb::het_gio("hết giờ chờ phản hồi chat từ gemini.google.com")
+                } else {
+                    LoiGeminiWeb::may_chu("không kết nối được tới gemini.google.com khi đang chat")
+                }
+            })?;
+
+        let status = resp.status();
+        let ma_http = status.as_u16();
+        let resp_headers = resp.headers().clone();
+
+        if la_redirect_dang_nhap(status, &resp_headers, base_url) {
+            return Err(LoiGeminiWeb::xac_thuc("trang chuyển về miền đăng nhập"));
+        }
+        if ma_http != 401_u16 && ma_http != 403_u16 {
+            super::luong_moi::cap_nhat_cookies_tu_set_cookie(&resp_headers, cookies);
+        }
+        LoiGeminiWeb::kiem_ma_http_voi_headers(ma_http, &resp_headers, "chat")?;
+        if status != StatusCode::OK {
+            return Err(LoiGeminiWeb::may_chu(format!(
+                "chat trả mã HTTP {ma_http}"
+            )));
+        }
+
+        let mut pending_utf8 = Vec::new();
+        let mut bo_dem = String::new();
+        let mut ghep = GhepChu::default();
+        let mut dem_khung = 0_usize;
+        let mut tong_bytes = 0_usize;
+
+        while let Some(chunk) = resp.chunk().await.map_err(|e| {
+            if e.is_timeout() {
+                LoiGeminiWeb::het_gio("hết giờ chờ luồng đáp án từ gemini.google.com")
+            } else {
+                LoiGeminiWeb::may_chu("mất kết nối khi đang đọc luồng chat gemini.google.com")
+            }
+        })? {
+            tong_bytes = tong_bytes.saturating_add(chunk.len());
+            if tong_bytes > max_resp_bytes {
+                return Err(LoiGeminiWeb::may_chu(format!(
+                    "phản hồi gemini.google.com vượt giới hạn {max_resp_bytes} byte"
+                )));
+            }
+            day_chunk_utf8(&mut pending_utf8, &chunk, &mut bo_dem);
+            if !xu_ly_khung_tu_bo_dem(&mut bo_dem, &mut ghep, &mut dem_khung, &tx).await? {
+                return Ok(());
+            }
+        }
+
+        if !pending_utf8.is_empty() {
+            bo_dem.push_str(&String::from_utf8_lossy(&pending_utf8));
+            pending_utf8.clear();
+            if !xu_ly_khung_tu_bo_dem(&mut bo_dem, &mut ghep, &mut dem_khung, &tx).await? {
+                return Ok(());
+            }
+        }
+
+        if dem_khung == 0_usize {
+            return Err(LoiGeminiWeb::may_chu(
+                "đáp án không đúng cấu trúc batchexecute",
+            ));
+        }
+
+        phat_not(&mut ghep, &tx).await;
+        Ok(())
+    };
+
+    match tokio::time::timeout(timeout_dur, tac_vu).await {
+        Ok(kq) => kq,
+        Err(_) => Err(LoiGeminiWeb::het_gio(
+            "hết giờ chờ luồng đáp án từ gemini.google.com",
+        )),
+    }
 }
 
 /// Gọi `batchexecute` ở luồng cũ và phát dần từng phần chênh văn bản qua kênh `tx`.
@@ -620,8 +2197,7 @@ pub async fn generate_stream_cu(
     timeout_dur: Duration,
     tx: mpsc::Sender<String>,
 ) -> Result<Option<String>, LoiGeminiWeb> {
-    let model_chuan = super::converter::ten_chuan_cua_model(ten_model);
-    let req_arr = json!([[prompt], Value::Null, [model_chuan]]);
+    let req_arr = json!([[prompt], Value::Null, [ten_model]]);
     let req_arr_str = serde_json::to_string(&req_arr)
         .map_err(|_| LoiGeminiWeb::may_chu("không mã hoá được tham số yêu cầu"))?;
     let f_req = serde_json::to_string(&json!([Value::Null, req_arr_str]))
@@ -644,7 +2220,6 @@ pub async fn generate_stream_cu(
             .post(&url)
             .query(&query_params)
             .header(COOKIE, cookie_hdr)
-            .header(USER_AGENT, USER_AGENT_WEB)
             .header(ACCEPT_LANGUAGE, "vi-VN,vi;q=0.9,en;q=0.8")
             .header("x-same-domain", "1")
             .header(ORIGIN, MAY_CHU_MAC_DINH)
@@ -681,7 +2256,7 @@ pub async fn generate_stream_cu(
 
         let mut pending_utf8 = Vec::new();
         let mut bo_dem = String::new();
-        let mut truoc = String::new();
+        let mut ghep = GhepChu::default();
         let mut dem_khung = 0_usize;
         let mut tong_bytes = 0_usize;
 
@@ -699,7 +2274,7 @@ pub async fn generate_stream_cu(
                 )));
             }
             day_chunk_utf8(&mut pending_utf8, &chunk, &mut bo_dem);
-            if !xu_ly_khung_tu_bo_dem(&mut bo_dem, &mut truoc, &mut dem_khung, &tx).await {
+            if !xu_ly_khung_tu_bo_dem(&mut bo_dem, &mut ghep, &mut dem_khung, &tx).await? {
                 return Ok(psidts_moi);
             }
         }
@@ -707,7 +2282,7 @@ pub async fn generate_stream_cu(
         if !pending_utf8.is_empty() {
             bo_dem.push_str(&String::from_utf8_lossy(&pending_utf8));
             pending_utf8.clear();
-            if !xu_ly_khung_tu_bo_dem(&mut bo_dem, &mut truoc, &mut dem_khung, &tx).await {
+            if !xu_ly_khung_tu_bo_dem(&mut bo_dem, &mut ghep, &mut dem_khung, &tx).await? {
                 return Ok(psidts_moi);
             }
         }
@@ -718,6 +2293,7 @@ pub async fn generate_stream_cu(
             ));
         }
 
+        phat_not(&mut ghep, &tx).await;
         Ok(psidts_moi)
     };
 
@@ -746,9 +2322,12 @@ mod tests {
         assert_eq!(loi_401.ma, 401_u16);
         assert_eq!(loi_401.loai, LoaiLoiGemini::XacThuc);
 
-        let loi_403 = LoiGeminiWeb::kiem_ma_http(403_u16, "chat").expect_err("phải báo 401");
-        assert_eq!(loi_403.ma, 401_u16);
-        assert_eq!(loi_403.loai, LoaiLoiGemini::XacThuc);
+        let loi_403 = LoiGeminiWeb::kiem_ma_http(403_u16, "chat").expect_err("phải báo 403");
+        assert_eq!(loi_403.ma, 403_u16);
+        assert_eq!(loi_403.loai, LoaiLoiGemini::BiChanTruyCap);
+        assert_eq!(loi_403.code, "gemini_forbidden");
+        let api_403: LoiApi = loi_403.into();
+        assert_eq!(api_403.ma, 403_u16);
 
         let loi_429 = LoiGeminiWeb::kiem_ma_http(429_u16, "chat").expect_err("phải báo 429");
         assert_eq!(loi_429.ma, 429_u16);
@@ -789,36 +2368,6 @@ mod tests {
 
         let html_thieu = r##"<html><body>không có mã</body></html>"##;
         assert_eq!(trich_snlm0e(html_thieu), None);
-    }
-
-    #[test]
-    fn test_trich_model_tu_html() {
-        let html = r##"
-            <html>
-            <SCRIPT ID="model-list" type="application/json">
-                {"models": ["gemini-3-flash", "gemini-2.5-pro", "gemini-3-flash", "bad model!", "", 123]}
-            </SCRIPT>
-            </html>
-        "##;
-        let ds = trich_model_tu_html(html);
-        assert_eq!(
-            ds,
-            vec![
-                "gemini-3-flash".to_string(),
-                "gemini-2.5-pro".to_string()
-            ]
-        );
-
-        let mut nhieu_model = Vec::new();
-        for i in 0_usize..80_usize {
-            nhieu_model.push(format!("model-slug-{i}"));
-        }
-        let html_nhieu = format!(
-            r##"<script id="model-list">{}</script>"##,
-            json!({"models": nhieu_model})
-        );
-        assert_eq!(trich_model_tu_html(&html_nhieu).len(), 64_usize);
-        assert!(trich_model_tu_html("<html></html>").is_empty());
     }
 
     #[test]
@@ -929,7 +2478,7 @@ mod tests {
     async fn test_init_cu_va_generate_stream_cu_mock() {
         let app = Router::new()
             .route(
-                "/",
+                "/app",
                 get(|| async {
                     let html = r##"<html><script>"SNlM0e":"snlm_test_123"</script></html>"##;
                     Response::builder()
@@ -1007,5 +2556,390 @@ mod tests {
         assert_eq!(deltas, vec!["Xin ".to_string(), "chào!".to_string()]);
 
         server.abort();
+    }
+
+    #[test]
+    fn test_retry_after_va_trang_thai_tai_khoan_va_loi_rpc() {
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert("retry-after", "120".parse().expect("ra"));
+        assert_eq!(LoiGeminiWeb::trich_retry_after_giay(&hdrs), Some(120_u64));
+        hdrs.insert("retry-after", "99999".parse().expect("ra"));
+        assert_eq!(LoiGeminiWeb::trich_retry_after_giay(&hdrs), Some(3600_u64));
+        hdrs.insert("retry-after", "0".parse().expect("ra"));
+        assert_eq!(LoiGeminiWeb::trich_retry_after_giay(&hdrs), None);
+
+        hdrs.insert("retry-after", "45".parse().expect("ra"));
+        let err_429 = LoiGeminiWeb::kiem_ma_http_voi_headers(429_u16, &hdrs, "chat")
+            .expect_err("phải trả 429");
+        assert_eq!(err_429.thu_lai_sau_giay, Some(45_u64));
+        let api_429: LoiApi = err_429.into();
+        assert!(
+            api_429
+                .tieu_de
+                .iter()
+                .any(|(k, v)| k == "Retry-After" && v == "45")
+        );
+
+        assert_eq!(TrangThaiTaiKhoan::tu_ma_so(None), TrangThaiTaiKhoan::SanSang);
+        assert!(TrangThaiTaiKhoan::tu_ma_so(Some(1000_i64)).la_san_sang());
+        assert_eq!(
+            TrangThaiTaiKhoan::tu_ma_so(Some(1016_i64)),
+            TrangThaiTaiKhoan::ChuaXacThuc
+        );
+        assert_eq!(
+            TrangThaiTaiKhoan::tu_ma_so(Some(1060_i64)),
+            TrangThaiTaiKhoan::KhuVucBiChan
+        );
+        assert_eq!(
+            TrangThaiTaiKhoan::tu_ma_so(Some(9999_i64)),
+            TrangThaiTaiKhoan::BiTuChoi
+        );
+        assert!(!TrangThaiTaiKhoan::BiTuChoi.mo_ta().is_empty());
+
+        let khung_ok = json!(["wrb.fr", "hNvQH", "[]"]);
+        assert!(kiem_khung_wrb_loi_rpc(&khung_ok).is_ok());
+
+        let khung_7 = json!(["wrb.fr", "hNvQH", null, null, null, [7]]);
+        let loi_7 = kiem_khung_wrb_loi_rpc(&khung_7).expect_err("mã 7 phải báo xác thực");
+        assert_eq!(loi_7.loai, LoaiLoiGemini::XacThuc);
+
+        let khung_1037 = json!(["wrb.fr", "hNvQH", null, null, null, [1037]]);
+        let loi_1037 = kiem_khung_wrb_loi_rpc(&khung_1037).expect_err("mã 1037 phải báo hạn mức");
+        assert_eq!(loi_1037.loai, LoaiLoiGemini::HanMuc);
+
+        let khung_1037_long =
+            json!(["wrb.fr", "hNvQH", null, null, null, [8, null, [[null, [1037]]]]]);
+        let loi_1037_long = kiem_khung_wrb_loi_rpc(&khung_1037_long)
+            .expect_err("mã 1037 tại [5,2,0,1,0] phải báo hạn mức");
+        assert_eq!(loi_1037_long.loai, LoaiLoiGemini::HanMuc);
+
+        let khung_1060 = json!(["wrb.fr", "hNvQH", null, null, null, [1060]]);
+        let loi_1060 =
+            kiem_khung_wrb_loi_rpc(&khung_1060).expect_err("mã 1060 phải báo chặn IP/khu vực");
+        assert_eq!(loi_1060.loai, LoaiLoiGemini::BiChanTruyCap);
+
+        let khung_1060_long =
+            json!(["wrb.fr", "hNvQH", null, null, null, [8, null, [[null, [1060]]]]]);
+        let loi_1060_long = kiem_khung_wrb_loi_rpc(&khung_1060_long)
+            .expect_err("mã 1060 tại [5,2,0,1,0] phải báo chặn IP/khu vực");
+        assert_eq!(loi_1060_long.loai, LoaiLoiGemini::BiChanTruyCap);
+
+        let khung_la = json!(["wrb.fr", "hNvQH", null, null, null, [8, null, [[null, [9999, null, "noi-dung-raw"]]]]]);
+        let loi_la = kiem_khung_wrb_loi_rpc(&khung_la).expect_err("mã lỗi lạ phải báo lỗi máy chủ");
+        assert_eq!(loi_la.loai, LoaiLoiGemini::MayChu);
+        assert!(loi_la.thong_diep.contains("9999"));
+        assert!(!loi_la.thong_diep.contains("noi-dung-raw"));
+
+        let khung_obj_la = json!(["wrb.fr", "hNvQH", null, null, null, {"error": "raw"}]);
+        let loi_obj_la =
+            kiem_khung_wrb_loi_rpc(&khung_obj_la).expect_err("đối tượng lỗi non-empty phải báo lỗi");
+        assert_eq!(loi_obj_la.loai, LoaiLoiGemini::MayChu);
+        assert!(!loi_obj_la.thong_diep.contains("raw"));
+
+        let khung_rong = json!(["wrb.fr", "hNvQH", "[]", null, null, []]);
+        assert!(kiem_khung_wrb_loi_rpc(&khung_rong).is_ok());
+    }
+
+    #[test]
+    fn test_cookie_pham_vi_host_va_kiem_tra_day_du() {
+        assert_eq!(mien_mac_dinh_cookie("__Host-GAPS"), "accounts.google.com");
+        assert_eq!(mien_mac_dinh_cookie("OSID"), "gemini.google.com");
+        assert_eq!(mien_mac_dinh_cookie("__Secure-OSID"), "gemini.google.com");
+        assert_eq!(mien_mac_dinh_cookie("COMPASS"), ".gemini.google.com");
+        assert_eq!(mien_mac_dinh_cookie("__Secure-1PSID"), ".google.com");
+
+        assert!(cookie_khop_host("__Host-GAPS", "accounts.google.com"));
+        assert!(!cookie_khop_host("__Host-GAPS", "gemini.google.com"));
+        assert!(cookie_khop_host("OSID", "gemini.google.com"));
+        assert!(!cookie_khop_host("OSID", "accounts.google.com"));
+        assert!(cookie_khop_host("COMPASS", "sub.gemini.google.com"));
+        assert!(cookie_khop_host("OSID", "127.0.0.1"));
+        assert!(cookie_khop_host("OSID", "[::1]"));
+        assert!(cookie_khop_host("__Host-GAPS", "localhost"));
+        assert!(!cookie_khop_host("OSID", "169.254.169.254"));
+        assert!(!cookie_khop_host("OSID", ""));
+
+        let mut cookies = BTreeMap::new();
+        cookies.insert("__Secure-1PSID".to_string(), "p1".to_string());
+        cookies.insert("__Secure-1PSIDTS".to_string(), "t1".to_string());
+        assert!(chi_co_psid_va_psidts(&cookies));
+        assert!(!kiem_tra_cookie_day_du(&cookies).expect("ok"));
+
+        cookies.insert("__Host-GAPS".to_string(), "g1".to_string());
+        cookies.insert("OSID".to_string(), "o1".to_string());
+        assert!(!chi_co_psid_va_psidts(&cookies));
+        assert!(kiem_tra_cookie_day_du(&cookies).expect("ok"));
+
+        let hdr_gemini = tao_header_cookie_cho_url(&cookies, "https://gemini.google.com/app");
+        assert!(hdr_gemini.contains("OSID=o1"));
+        assert!(hdr_gemini.contains("__Secure-1PSID=p1"));
+        assert!(!hdr_gemini.contains("__Host-GAPS=g1"));
+
+        let hdr_acc = tao_header_cookie_cho_url(&cookies, "https://accounts.google.com/RotateCookies");
+        assert!(hdr_acc.contains("__Host-GAPS=g1"));
+        assert!(!hdr_acc.contains("OSID=o1"));
+
+        let hdr_local = tao_header_cookie_cho_url(&cookies, "http://127.0.0.1:8080/app");
+        assert!(hdr_local.contains("__Host-GAPS=g1"));
+        assert!(hdr_local.contains("OSID=o1"));
+
+        assert_eq!(tao_header_cookie_cho_url(&cookies, "not-a-url"), "");
+
+        let thieu_psid = BTreeMap::new();
+        assert_eq!(
+            kiem_tra_cookie_day_du(&thieu_psid)
+                .expect_err("thiếu psid")
+                .loai,
+            LoaiLoiGemini::XacThuc
+        );
+    }
+
+    #[test]
+    fn test_phan_tich_xoay_cookie_va_debug_masking() {
+        let mut s23_arr = vec![Value::Null; 6_usize];
+        s23_arr[0_usize] = json!([
+            null,
+            null,
+            null,
+            "https://accounts.google.com/RotateCookiesPage"
+        ]);
+        s23_arr[1_usize] = json!(1);
+        s23_arr[5_usize] = json!(252);
+        let mut cfg0 = vec![Value::Null; 24_usize];
+        cfg0[0_usize] = json!([null, null, null, null, null, 658]);
+        cfg0[23_usize] = Value::Array(s23_arr);
+        let html = format!(
+            "<script>var gbar_ = {{ CONFIG: {} }};</script>",
+            Value::Array(vec![Value::Array(cfg0)])
+        );
+        let cfg = phan_tich_cau_hinh_xoay_tu_html(&html).expect("phải trích được cấu hình xoay");
+        assert_eq!(cfg.page_url, "https://accounts.google.com/RotateCookiesPage");
+        assert_eq!(cfg.og_pid, 658_i64);
+        assert_eq!(cfg.rot, 1_i64);
+        assert_eq!(cfg.exp_id, 252_i64);
+
+        let page_html = r##"<script>reinit('sai', 1, 2, 3, 4); init('tok_bi_mat_123', 658, 0, 0, 30);</script>"##;
+        let (tok, pid, iv) =
+            phan_tich_khoi_tao_trang_xoay(page_html).expect("phải trích được init(...)");
+        assert_eq!(tok, "tok_bi_mat_123");
+        assert_eq!(pid, 658_i64);
+        assert_eq!(iv, 60_u64);
+
+        let mut s23_evil = vec![Value::Null; 6_usize];
+        s23_evil[0_usize] = json!([null, null, null, "https://evil.example/RotateCookiesPage"]);
+        s23_evil[1_usize] = json!(1);
+        s23_evil[5_usize] = json!(252);
+        let mut cfg0_evil = vec![Value::Null; 24_usize];
+        cfg0_evil[0_usize] = json!([null, null, null, null, null, 658]);
+        cfg0_evil[23_usize] = Value::Array(s23_evil);
+        let html_evil = format!(
+            "<script>var gbar_ = {{ CONFIG: {} }};</script>",
+            Value::Array(vec![Value::Array(cfg0_evil)])
+        );
+        assert!(phan_tich_cau_hinh_xoay_tu_html(&html_evil).is_none());
+
+        let nc = NguCanhXoayCookie {
+            page_url_day_du: "https://accounts.google.com/RotateCookiesPage?og_pid=658".to_string(),
+            og_pid: 658_i64,
+            token: "bi_mat".to_string(),
+            khoang_giay: 600_u64,
+        };
+        assert!(!format!("{nc:?}").contains("bi_mat"));
+
+        let kq_dbg = KetQuaXoayCookie {
+            psidts_moi: Some("ts_bi_mat".to_string()),
+            khoang_xoay_giay: Some(900_u64),
+            ma_http: 200_u16,
+            khoa_thay_doi: vec!["__Secure-1PSIDTS".to_string()],
+        };
+        assert!(!format!("{kq_dbg:?}").contains("ts_bi_mat"));
+
+        assert_eq!(
+            phan_tich_khoang_xoay_cookie(")]}'\n[[\"identity.hfcr\", 30]]"),
+            Some(60_u64)
+        );
+        assert_eq!(
+            phan_tich_khoang_xoay_cookie("[\"identity.hfcr\", 900]"),
+            Some(900_u64)
+        );
+        assert_eq!(
+            phan_tich_khoang_xoay_cookie("[[\"identity.hfcr\", true]]"),
+            None
+        );
+        assert_eq!(
+            phan_tich_khoang_xoay_cookie(")]}'\n25\n[[\"identity.hfcr\", 480]]\n"),
+            Some(480_u64)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_xoay_1psidts_mock_200_429_va_401() {
+        let app = Router::new()
+            .route(
+                "/RotateCookiesPage",
+                get(|| async {
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .body(Body::from("<script>init('tok_mock', 658, 0, 0, 600);</script>"))
+                        .expect("resp")
+                }),
+            )
+            .route(
+                "/RotateCookies",
+                post(|req: axum::http::Request<Body>| async move {
+                    let mode = req
+                        .headers()
+                        .get(COOKIE)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if mode.contains("mode=429_hfcr") {
+                        return Response::builder()
+                            .status(StatusCode::TOO_MANY_REQUESTS)
+                            .header(SET_COOKIE, "__Secure-1PSIDTS=ts_429_moi; Path=/")
+                            .body(Body::from(")]}'\n[[\"identity.hfcr\", 720]]"))
+                            .expect("resp");
+                    }
+                    if mode.contains("mode=429_rong") {
+                        return Response::builder()
+                            .status(StatusCode::TOO_MANY_REQUESTS)
+                            .body(Body::from("rate limited"))
+                            .expect("resp");
+                    }
+                    if mode.contains("mode=401") {
+                        return Response::builder()
+                            .status(StatusCode::UNAUTHORIZED)
+                            .body(Body::from(")]}'\n[[\"identity.hfcr\", 900]]"))
+                            .expect("resp");
+                    }
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(SET_COOKIE, "__Secure-1PSIDTS=ts_200_moi; Path=/")
+                        .body(Body::from(")]}'\n[[\"identity.hfcr\", 600]]"))
+                        .expect("resp")
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client");
+
+        let cau_hinh = CauHinhXoayCookie {
+            page_url: format!("http://{addr}/RotateCookiesPage"),
+            og_pid: 658_i64,
+            rot: 1_i64,
+            exp_id: 252_i64,
+        };
+        let mut cookies = BTreeMap::new();
+        cookies.insert("__Secure-1PSID".to_string(), "p1".to_string());
+        cookies.insert("mode".to_string(), "429_hfcr".to_string());
+
+        let nc = lay_ngu_canh_xoay_cookie(
+            &client,
+            &cau_hinh,
+            &mut cookies,
+            &format!("http://{addr}"),
+            Duration::from_secs(5_u64),
+        )
+        .await
+        .expect("lay_ngu_canh_xoay_cookie");
+        assert_eq!(nc.token, "tok_mock");
+
+        let kq_429 = xoay_1psidts(&client, &nc, &mut cookies, Duration::from_secs(5_u64))
+            .await
+            .expect("429 có hfcr phải trả Ok");
+        assert_eq!(kq_429.ma_http, 429_u16);
+        assert_eq!(kq_429.khoang_xoay_giay, Some(720_u64));
+        assert_eq!(kq_429.psidts_moi.as_deref(), Some("ts_429_moi"));
+        assert_eq!(tinh_khoang_xoay_tiep(Ok(&kq_429), 600_u64), 720_u64);
+
+        cookies.insert("mode".to_string(), "429_rong".to_string());
+        let loi_429 = xoay_1psidts(&client, &nc, &mut cookies, Duration::from_secs(5_u64))
+            .await
+            .expect_err("429 không hfcr phải trả Err");
+        assert_eq!(loi_429.loai, LoaiLoiGemini::HanMuc);
+        assert_eq!(tinh_khoang_xoay_tiep(Err(&loi_429), 600_u64), 1200_u64);
+
+        cookies.insert("mode".to_string(), "401".to_string());
+        let loi_401 = xoay_1psidts(&client, &nc, &mut cookies, Duration::from_secs(5_u64))
+            .await
+            .expect_err("401 phải trả XacThuc");
+        assert_eq!(loi_401.loai, LoaiLoiGemini::XacThuc);
+
+        server.abort();
+    }
+
+    #[test]
+    fn test_hop_nhat_va_dong_bo_tep_cookie_json() {
+        let mut tren_dia = BTreeMap::new();
+        tren_dia.insert("__Secure-1PSID".to_string(), "psid_1".to_string());
+        tren_dia.insert("__Secure-1PSIDTS".to_string(), "ts_dia_moi".to_string());
+
+        let mut ban_chup_cu = BTreeMap::new();
+        ban_chup_cu.insert("__Secure-1PSID".to_string(), "psid_1".to_string());
+        ban_chup_cu.insert("__Secure-1PSIDTS".to_string(), "ts_cu".to_string());
+
+        let mut hien_tai = ban_chup_cu.clone();
+        hien_tai.insert("NID".to_string(), "nid_moi".to_string());
+
+        let merged = hop_nhat_cookie_khong_ghi_de_cu(&tren_dia, &hien_tai, Some(&ban_chup_cu));
+        assert_eq!(
+            merged.get("__Secure-1PSIDTS").map(String::as_str),
+            Some("ts_dia_moi")
+        );
+        assert_eq!(merged.get("NID").map(String::as_str), Some("nid_moi"));
+
+        let thu_muc = std::env::temp_dir().join(format!(
+            "w2a-cookie-sync-test-{}-{}",
+            std::process::id(),
+            super::super::converter::tao_zx()
+        ));
+        fs::create_dir_all(&thu_muc).expect("mkdir");
+        let tep = thu_muc.join("cookies.json");
+
+        let khong_doi = dong_bo_tep_cookie_json(&tep, &ban_chup_cu, &ban_chup_cu).expect("no-op");
+        assert!(khong_doi.is_empty());
+        assert!(!tep.exists());
+
+        let da_doi = dong_bo_tep_cookie_json(&tep, &ban_chup_cu, &hien_tai).expect("ghi mới");
+        assert_eq!(da_doi, vec!["NID".to_string()]);
+        assert!(tep.exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&tep).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Giả lập tiến trình khác ghi giá trị mới hơn lên đĩa trước khi ta đồng bộ lại.
+        fs::write(
+            &tep,
+            serde_json::to_vec(&json!({ "cookies": tren_dia })).expect("json dia"),
+        )
+        .expect("ghi dia");
+        let da_doi_lan_2 = dong_bo_tep_cookie_json(&tep, &ban_chup_cu, &hien_tai).expect("merge");
+        assert_eq!(da_doi_lan_2, vec!["NID".to_string()]);
+        let doc_lai = doc_cookies_tu_json_tren_dia(&fs::read(&tep).expect("doc lai"))
+            .expect("parse lai");
+        assert_eq!(
+            doc_lai.get("__Secure-1PSIDTS").map(String::as_str),
+            Some("ts_dia_moi")
+        );
+        assert_eq!(doc_lai.get("NID").map(String::as_str), Some("nid_moi"));
+
+        let khong_doi_lan_3 =
+            dong_bo_tep_cookie_json(&tep, &ban_chup_cu, &hien_tai).expect("no-op sau merge");
+        assert!(khong_doi_lan_3.is_empty());
+
+        let _ = fs::remove_dir_all(&thu_muc);
     }
 }

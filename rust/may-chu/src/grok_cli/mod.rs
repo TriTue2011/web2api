@@ -1,0 +1,822 @@
+//! Grok bằng Grok CLI chính hãng của xAI (`grok agent stdio`), dùng được với tài khoản miễn phí.
+//!
+//! Người dùng duyệt mã một lần trên trang xAI; CLI tự giữ và tự làm mới phiên. Mỗi lượt chat là một tiến trình CLI thật không
+//! có công cụ nào, chạy trong thư mục tạm xoá ngay khi xong. xAI chỉ cho mỗi tài khoản miễn phí vài lượt cùng lúc nên mỗi tài
+//! khoản chạy từng lượt một.
+//!
+//! Hạn mức: xAI cho biết gói và chu kỳ (`x.ai/billing`); phần trăm đã dùng chỉ có ở gói trả tiền nên không có thì không bịa.
+//! Hết lượt nhận bằng mã lỗi, nghỉ tới đầu chu kỳ sau rồi đổi tài khoản trước byte đầu tiên.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::OwnedMutexGuard;
+
+use crate::be_tai_khoan::{Be, LyDo, NghiViec, TOI_DA_MOI_LOAI};
+use crate::cau_hinh::CauHinh;
+use crate::crypto::BoGiaiMaKhoa;
+use crate::kho;
+use crate::loi::LoiApi;
+use crate::nha_cung_cap::{
+    BoxFutureChat, BoxFutureLienKet, BoxFutureLuong, BoxFutureMo, BoxFutureNhan, KetQuaLuong, LienKetTaiKhoan, MaLienKet, NhaCungCapChat, PhanHoiChat, SoNhaCungCap,
+    ThongTinModel, TienDoLienKet,
+};
+
+mod tien_trinh;
+use tien_trinh::{Acp, Hong, Su};
+
+const ID: &str = "grok-cli";
+const TEN: &str = "Grok";
+const THU_MUC: &str = "bi_mat/mo-dun/grok-cli";
+const TEP_TAI_KHOAN: &str = "bi_mat/mo-dun/grok-cli/tai_khoan.json";
+const DEM_MODELS_GIAY: u64 = 3600;
+const DEM_HAN_MUC_GIAY: u64 = 600;
+const HAN_MA_GIAY: u64 = 10 * 60;
+/// Trang xAI báo xong rồi mà CLI chưa nhận phiên thì chờ thêm chừng này: CLI hỏi lại vài giây một lần.
+const CHO_NHAN_GIAY: u32 = 40;
+/// `GROK_CLI_BIN` đặt giá trị này là không dùng Grok CLI và không tải về.
+const TAT: &str = "tat";
+/// Chờ một tài khoản đang bận trả lời xong lượt trước.
+const CHO_RANH: Duration = Duration::from_secs(120);
+
+fn bay_gio() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn loi(ma: u16, tin: impl Into<String>, code: &str) -> LoiApi {
+    let loai = if ma < 500 && ma != 429 { "invalid_request_error" } else { "api_error" };
+    LoiApi::new(ma, tin, Some(loai), Some(code))
+}
+
+/// Một tài khoản. `email` cũng là mã trong bể.
+#[derive(Clone)]
+struct TaiKhoan {
+    email: String,
+    /// xAI không còn nhận phiên; chỉ duyệt lại mới dùng tiếp được.
+    chet: bool,
+    /// Lượng w2a đã dùng trong chu kỳ hiện tại, đếm từ `usage` xAI trả: {den, luot, token}.
+    dung: Value,
+    khoa: Arc<tokio::sync::Mutex<()>>,
+}
+
+#[derive(Default)]
+struct TrangThai {
+    ds: Vec<TaiKhoan>,
+    be: Be,
+    /// Email → {goi, chu_ky_den, da_dung_pct, luc_do}.
+    han_muc: HashMap<String, Value>,
+    models: Option<(u64, Vec<ThongTinModel>)>,
+    dang_lam_moi_models: bool,
+    /// Email → (số hiệu lượt, tiến độ).
+    lien_ket: HashMap<String, (u64, TienDoLienKet)>,
+}
+
+pub struct GrokCli {
+    cau_hinh: CauHinh,
+    goc: PathBuf,
+    bin: Option<PathBuf>,
+    tt: Mutex<TrangThai>,
+    xin_ma: tokio::sync::Mutex<()>,
+    tu_than: Weak<Self>,
+}
+
+/// Luôn đăng ký để liên kết được tài khoản đầu tiên; chưa có tài khoản thì ẩn. Kho hỏng thì KHÔNG chạy để không ghi đè.
+pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCungCap) {
+    if cau_hinh.grok_cli_bin.as_deref() == Some(Path::new(TAT)) {
+        return;
+    }
+    let doc = kho::doc_tep_bi_mat_rel_json(cau_hinh, TEP_TAI_KHOAN, bo_giai_ma)
+        .and_then(|k| Ok((k.unwrap_or(Value::Null), kho::duong_an_toan_trong_goc(&cau_hinh.data_dir, THU_MUC)?)));
+    let (luu, goc) = match doc {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(module = ID, loi = %e, "không đọc được kho tài khoản, module không chạy");
+            return;
+        }
+    };
+    let mut tt = TrangThai::default();
+    for d in luu["tai_khoan"].as_array().into_iter().flatten() {
+        if let Some(email) = d["email"].as_str() {
+            tt.them(email, d["chet"] == true, d["dung"].clone());
+        }
+    }
+    let bin = cau_hinh.grok_cli_bin.clone();
+    let g = Arc::new_cyclic(|w| GrokCli { cau_hinh: cau_hinh.clone(), goc, bin, tt: Mutex::new(tt), xin_ma: Default::default(), tu_than: w.clone() });
+    g.lam_moi_models_nen();
+    so.dang_ky(g);
+}
+
+impl TrangThai {
+    fn tim(&mut self, email: &str) -> Option<&mut TaiKhoan> {
+        self.ds.iter_mut().find(|t| t.email == email)
+    }
+
+    fn them(&mut self, email: &str, chet: bool, dung: Value) {
+        if let Some(t) = self.tim(email) {
+            t.chet = chet;
+            self.be.xu_ly_xong(email);
+            return;
+        }
+        self.ds.push(TaiKhoan { email: email.to_string(), chet, dung, khoa: Arc::default() });
+        if self.be.them(email).is_err() {
+            tracing::warn!(module = ID, "đã đủ {TOI_DA_MOI_LOAI} tài khoản, tài khoản này không được dùng");
+        } else if chet {
+            self.be.bao_loi(email, LyDo::CanDangNhapLai, "chat", None, bay_gio());
+        }
+    }
+}
+
+// ── Lời nhắn ──
+
+/// Yêu cầu của khách sau khi dịch sang ACP.
+#[derive(Clone, Debug)]
+struct YeuCau {
+    model: String,
+    suy_nghi: &'static str,
+    he_thong: Option<String>,
+    khoi: Vec<Value>,
+}
+
+/// CLI nhận một lời nhắn mỗi phiên, nên cả cuộc trò chuyện của khách gộp thành một lời nhắn có ghi vai.
+fn doc_yeu_cau(than: &Value) -> Result<YeuCau, LoiApi> {
+    let sai = |t: &str| loi(400, format!("{TEN}: {t}"), "invalid_request");
+    if than["tools"].as_array().is_some_and(|a| !a.is_empty()) {
+        return Err(loi(501, format!("{TEN} chưa gọi được công cụ («tools»)."), "capability_not_supported"));
+    }
+    // CLI chỉ mở công cụ tìm web cho khoá API trả tiền; không báo thì Grok bịa cả số lẫn đường dẫn.
+    if than["web_search_options"].is_object() {
+        return Err(loi(501, format!("{TEN} không tìm web được bằng tài khoản đăng nhập. Hãy chọn Gemini, Meta AI, Claude hoặc Muse."), "capability_not_supported"));
+    }
+    let model = than["model"].as_str().unwrap_or("");
+    let model = model.strip_prefix("grok-cli/").unwrap_or(model);
+    if model.is_empty() || model.len() > 80 || !model.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)) {
+        return Err(sai("tên model không hợp lệ"));
+    }
+    // Suy nghĩ tính vào hạn mức, nên khách không nói gì thì dùng mức thấp nhất.
+    let suy_nghi = match than["reasoning_effort"].as_str() {
+        None | Some("none" | "minimal" | "low") => "low",
+        Some("medium") => "medium",
+        Some("high") => "high",
+        Some("xhigh" | "max") => "xhigh",
+        Some(_) => return Err(sai("«reasoning_effort» là low, medium, high hoặc xhigh")),
+    };
+    let tin = than["messages"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| sai("thiếu «messages»"))?;
+    let (mut he_thong, mut doan, mut anh) = (Vec::new(), Vec::new(), Vec::new());
+    for t in tin {
+        let mut chu = Vec::new();
+        match &t["content"] {
+            Value::String(s) => chu.push(s.clone()),
+            Value::Null => {}
+            Value::Array(ds) => {
+                for p in ds {
+                    match (p["type"].as_str(), p["text"].as_str()) {
+                        (Some("text"), Some(s)) => chu.push(s.to_string()),
+                        (Some("image_url"), _) => {
+                            let url = p["image_url"]["url"].as_str().unwrap_or("");
+                            anh.push(khoi_anh(url).ok_or_else(|| sai("ảnh phải gửi kèm nội dung dạng «data:image/…;base64,…»"))?);
+                        }
+                        (Some("file"), _) => return Err(sai("chưa đọc được PDF; hãy chọn model khác, hoặc gửi tệp chữ, Word, Excel, ảnh")),
+                        _ => return Err(sai("nội dung chỉ nhận phần «text», «image_url» và «file»")),
+                    }
+                }
+            }
+            _ => return Err(sai("«content» phải là chuỗi hoặc danh sách")),
+        }
+        let chu = chu.join("\n");
+        let co = !chu.trim().is_empty();
+        match t["role"].as_str() {
+            Some("system" | "developer") if co => he_thong.push(chu),
+            Some("user") if co => doan.push(("User", chu)),
+            Some("assistant") if co => doan.push(("Assistant", chu)),
+            Some("system" | "developer" | "user" | "assistant") => {}
+            _ => return Err(sai("«role» phải là system, developer, user hoặc assistant")),
+        }
+    }
+    let loi_nhan = match doan.as_slice() {
+        [] if anh.is_empty() => return Err(sai("«messages» không có nội dung")),
+        [] => String::new(),
+        [("User", c)] => c.clone(),
+        ds => ds.iter().map(|(v, c)| format!("{v}: {c}")).collect::<Vec<_>>().join("\n\n"),
+    };
+    let mut khoi = Vec::new();
+    if !loi_nhan.is_empty() {
+        khoi.push(json!({"type": "text", "text": loi_nhan}));
+    }
+    khoi.append(&mut anh);
+    Ok(YeuCau { model: model.to_string(), suy_nghi, he_thong: (!he_thong.is_empty()).then(|| he_thong.join("\n\n")), khoi })
+}
+
+/// `data:image/…;base64,…` → khối ảnh ACP. Kiểu ảnh xét theo byte, không tin kiểu khai báo.
+fn khoi_anh(url: &str) -> Option<Value> {
+    use base64::Engine as _;
+    let b64 = url.strip_prefix("data:")?.split_once(";base64,")?.1.trim();
+    let du = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+    let kieu = crate::anh_ai::yeu_cau::kieu_anh(&du)?;
+    Some(json!({"type": "image", "mimeType": kieu, "data": b64}))
+}
+
+// ── Một lượt trả lời ──
+
+/// Lượt đã có chữ đầu tiên (hoặc đã xong): từ đây không đổi tài khoản nữa.
+struct Luot {
+    acp: Acp,
+    giu: OwnedMutexGuard<()>,
+    email: String,
+    dau: String,
+    ket: Option<Value>,
+}
+
+struct KetThuc {
+    ly_do: &'static str,
+    dung: Value,
+}
+
+/// Dạng `usage` của OpenAI từ số liệu CLI trả ở cuối lượt.
+fn ket_thuc(v: &Value) -> KetThuc {
+    let m = &v["_meta"];
+    let so = |k: &str| m[k].as_u64().unwrap_or(0);
+    let (vao, ra) = (so("inputTokens"), so("outputTokens"));
+    KetThuc {
+        ly_do: match v["stopReason"].as_str() {
+            Some("max_tokens") => "length",
+            Some("refusal") => "content_filter",
+            _ => "stop",
+        },
+        dung: json!({"prompt_tokens": vao, "completion_tokens": ra, "total_tokens": vao + ra,
+            "prompt_tokens_details": {"cached_tokens": so("cachedReadTokens")}, "completion_tokens_details": {"reasoning_tokens": so("reasoningTokens")}}),
+    }
+}
+
+struct VoTraLoi {
+    ma: String,
+    tao: u64,
+    model: String,
+}
+
+impl VoTraLoi {
+    fn moi(model: &str) -> Self {
+        Self { ma: format!("chatcmpl-{:032x}", rand::random::<u128>()), tao: bay_gio(), model: format!("{ID}/{model}") }
+    }
+
+    fn khuc(&self, delta: Value, ly_do: Option<&str>) -> String {
+        let v = json!({"id": self.ma, "object": "chat.completion.chunk", "created": self.tao, "model": self.model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": ly_do}]});
+        format!("data: {v}\n\n")
+    }
+
+    fn cuoi(&self, k: &KetThuc, kem_dung: bool) -> String {
+        let mut ra = self.khuc(json!({}), Some(k.ly_do));
+        if kem_dung {
+            let v = json!({"id": self.ma, "object": "chat.completion.chunk", "created": self.tao, "model": self.model, "choices": [], "usage": k.dung});
+            ra.push_str(&format!("data: {v}\n\n"));
+        }
+        ra.push_str("data: [DONE]\n\n");
+        ra
+    }
+
+    fn tron(&self, chu: &str, k: &KetThuc) -> Value {
+        json!({"id": self.ma, "object": "chat.completion", "created": self.tao, "model": self.model, "usage": k.dung,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": chu}, "finish_reason": k.ly_do}]})
+    }
+}
+
+impl GrokCli {
+    fn khoa_tt(&self) -> MutexGuard<'_, TrangThai> {
+        self.tt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Tệp phiên của một tài khoản. CLI tự ghi tệp này ở dạng rõ (quyền 0600) nên nằm trong thư mục bí mật 0700.
+    fn tep_phien(&self, email: &str) -> PathBuf {
+        let bam: String = Sha256::digest(email.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect();
+        self.goc.join(bam).join("auth.json")
+    }
+
+    fn luu(&self, tt: &TrangThai) -> Result<(), String> {
+        let ds: Vec<Value> = tt.ds.iter().map(|t| json!({"email": t.email, "chet": t.chet, "dung": t.dung})).collect();
+        kho::ghi_tep_bi_mat_rel_json(&self.cau_hinh, TEP_TAI_KHOAN, &json!({"tai_khoan": ds}), false).map_err(|e| {
+            tracing::error!(module = ID, loi = %e, "không ghi được kho tài khoản");
+            e.to_string()
+        })
+    }
+
+    async fn cai(&self) -> Result<PathBuf, LoiApi> {
+        tien_trinh::cai(&self.cau_hinh.data_dir, self.bin.as_deref()).await.map_err(|e| loi(503, format!("{TEN}: {e}."), "cli_unavailable"))
+    }
+
+    fn ung_vien(&self) -> Vec<TaiKhoan> {
+        let mut tt = self.khoa_tt();
+        let now = bay_gio();
+        let ma = tt.be.thu_tu_thu("chat", now);
+        ma.iter().filter_map(|m| tt.tim(m).cloned()).collect()
+    }
+
+    /// Không còn tài khoản nào trả lời được: nêu nguyên nhân từng tài khoản, không lộ email.
+    fn loi_het_tai_khoan(&self) -> LoiApi {
+        let now = bay_gio();
+        let ds = self.khoa_tt().be.trang_thai("chat", now);
+        if ds.is_empty() {
+            return loi(503, format!("{TEN} chưa có tài khoản nào được liên kết."), "no_account_available");
+        }
+        let ly_do: Vec<String> = ds.iter().filter_map(|s| Some(format!("tài khoản {}: {}", s.thu_tu, s.ly_do?.thong_diep()))).collect();
+        let tin = format!("Không còn tài khoản {TEN} dùng được ({}).", ly_do.join(" ; "));
+        match ds.iter().filter_map(|s| s.het_luc).min().filter(|_| ds.iter().any(|s| matches!(s.ly_do, Some(LyDo::HetHanMuc | LyDo::QuaTai)))) {
+            Some(h) => {
+                let mut l = loi(429, tin, "rate_limit_exceeded");
+                l.tieu_de.push(("Retry-After".into(), h.saturating_sub(now).max(1).to_string()));
+                l
+            }
+            None => loi(503, tin, "no_account_available"),
+        }
+    }
+
+    /// Đọc gói và chu kỳ. Phần trăm đã dùng chỉ ghi khi xAI trả.
+    async fn doc_han_muc(&self, acp: &mut Acp, email: &str) -> Option<u64> {
+        let v = acp.hoi("_x.ai/billing", json!({})).await.ok()?;
+        let c = &v["config"];
+        let den = c["currentPeriod"]["end"].as_str().and_then(crate::thoi_gian::parse_iso_utc_secs).and_then(|t| u64::try_from(t).ok());
+        let goi = v["subscription_tier"].as_str().or_else(|| v["subscriptionTier"].as_str());
+        self.khoa_tt().han_muc.insert(
+            email.to_string(),
+            json!({"goi": goi, "chu_ky_den": den, "da_dung_pct": c["creditUsagePercent"].as_f64(), "luc_do": bay_gio()}),
+        );
+        den
+    }
+
+    /// Mở một lượt với một tài khoản, chờ tới chữ đầu tiên.
+    async fn mo_mot(&self, bin: &Path, tk: &TaiKhoan, giu: OwnedMutexGuard<()>, yc: &YeuCau) -> Result<Luot, Hong> {
+        let (mut acp, phien) = Acp::mo(bin, &self.tep_phien(&tk.email), Some(&yc.model), yc.suy_nghi, yc.he_thong.as_deref()).await?;
+        let ds = doc_models(&phien);
+        if !ds.is_empty() {
+            let co = ds.iter().any(|m| m.id == format!("{ID}/{}", yc.model));
+            self.khoa_tt().models = Some((bay_gio(), ds));
+            if !co {
+                return Err(Hong::YeuCau(format!("không có model «{}»", yc.model)));
+            }
+        }
+        let sid = phien["sessionId"].clone();
+        acp.gui("session/prompt", json!({"sessionId": sid, "prompt": yc.khoi}))?;
+        let han = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
+        let su = tokio::time::timeout(han, acp.nhan()).await.map_err(|_| Hong::HetGio)??;
+        let (dau, ket) = match su {
+            Su::Chu(c) => (c, None),
+            Su::Xong(Ok(v)) => (String::new(), Some(v)),
+            Su::Xong(Err(h)) => {
+                if h == Hong::HetLuot {
+                    self.doc_han_muc(&mut acp, &tk.email).await;
+                }
+                return Err(h);
+            }
+        };
+        Ok(Luot { acp, giu, email: tk.email.clone(), dau, ket })
+    }
+
+    /// Ghi nhận tài khoản hỏng vào bể; trả lỗi cho khách nếu không còn tài khoản nào.
+    fn bao_hong(&self, email: &str, h: &Hong) -> LoiApi {
+        let now = bay_gio();
+        let mut tt = self.khoa_tt();
+        let (ld, hoi) = match h {
+            Hong::HetLuot => {
+                let den = tt.han_muc.get(email).and_then(|m| m["chu_ky_den"].as_u64());
+                (LyDo::HetHanMuc, den.map(|d| d.saturating_sub(now)))
+            }
+            Hong::QuaTai => (LyDo::QuaTai, None),
+            // CLI chỉ bỏ phiên khỏi tệp khi xAI thu hồi hẳn. Phiên còn đó thì là gia hạn hỏng tạm thời (mất mạng): lát nữa thử lại.
+            Hong::Phien if tien_trinh::email_phien(&self.tep_phien(email)).is_some() => (LyDo::LoiMang, None),
+            Hong::Phien => {
+                if let Some(t) = tt.tim(email) {
+                    t.chet = true;
+                }
+                let _ = self.luu(&tt);
+                (LyDo::CanDangNhapLai, None)
+            }
+            Hong::YeuCau(t) => return loi(400, format!("{TEN}: {t}"), "invalid_request"),
+            Hong::BanCu => return loi(503, "xAI đòi bản Grok CLI mới hơn; cần cập nhật w2a.", "cli_outdated"),
+            Hong::HetGio => return loi(504, format!("{TEN} không trả lời kịp."), "timeout"),
+            Hong::May(t) => return loi(502, format!("{TEN}: {t}."), "upstream_error"),
+        };
+        tt.be.bao_loi(email, ld, "chat", hoi, now);
+        tracing::warn!(module = ID, ly_do = ld.thong_diep(), "một tài khoản tạm nghỉ, chuyển sang tài khoản kế");
+        drop(tt);
+        self.loi_het_tai_khoan()
+    }
+
+    async fn mo(&self, yc: &YeuCau) -> Result<Luot, LoiApi> {
+        let ds = self.ung_vien();
+        if ds.is_empty() {
+            return Err(self.loi_het_tai_khoan());
+        }
+        let bin = self.cai().await?;
+        // Tài khoản đang bận thì dùng tài khoản rảnh kế tiếp; tất cả đều bận mới chờ.
+        let mut hang: Vec<TaiKhoan> = Vec::new();
+        let mut ban: Vec<TaiKhoan> = Vec::new();
+        for t in ds {
+            if t.khoa.try_lock().is_ok() { hang.push(t) } else { ban.push(t) }
+        }
+        hang.append(&mut ban);
+        let mut loi_cuoi = None;
+        let mut da_loi_may_chu = false;
+        for tk in hang {
+            let Ok(giu) = tokio::time::timeout(CHO_RANH, tk.khoa.clone().lock_owned()).await else {
+                loi_cuoi = Some(loi(503, format!("Mọi tài khoản {TEN} đang bận trả lời; thử lại sau ít giây."), "accounts_busy"));
+                continue;
+            };
+            match self.mo_mot(&bin, &tk, giu, yc).await {
+                Ok(l) => return Ok(l),
+                Err(h) => {
+                    let l = self.bao_hong(&tk.email, &h);
+                    match h {
+                        Hong::YeuCau(_) | Hong::BanCu => return Err(l),
+                        // Lỗi phía máy chủ hoặc mạng: thử thêm đúng một tài khoản, không đổ lỗi cho tài khoản nào.
+                        Hong::HetGio | Hong::May(_) if std::mem::replace(&mut da_loi_may_chu, true) => return Err(l),
+                        _ => loi_cuoi = Some(l),
+                    }
+                }
+            }
+        }
+        Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan()))
+    }
+
+    /// Xong một lượt: cộng số đã dùng, thỉnh thoảng hỏi lại hạn mức. Chạy nền, giữ tài khoản tới khi hỏi xong.
+    fn xong_luot(&self, mut acp: Acp, giu: OwnedMutexGuard<()>, email: String, token: u64) {
+        let now = bay_gio();
+        let can_do = self.khoa_tt().han_muc.get(&email).is_none_or(|m| {
+            now.saturating_sub(m["luc_do"].as_u64().unwrap_or(0)) > DEM_HAN_MUC_GIAY || m["chu_ky_den"].as_u64().is_some_and(|d| d <= now)
+        });
+        let Some(me) = self.tu_than.upgrade() else { return };
+        tokio::spawn(async move {
+            if can_do {
+                me.doc_han_muc(&mut acp, &email).await;
+            }
+            drop((acp, giu));
+            let mut tt = me.khoa_tt();
+            let den = tt.han_muc.get(&email).map_or(Value::Null, |m| m["chu_ky_den"].clone());
+            if let Some(t) = tt.tim(&email) {
+                // Sang chu kỳ mới thì đếm lại từ đầu.
+                let cu = if t.dung["den"] == den { t.dung.clone() } else { Value::Null };
+                let so = |k: &str| cu[k].as_u64().unwrap_or(0);
+                t.dung = json!({"den": den, "luot": so("luot") + 1, "token": so("token") + token});
+                let _ = me.luu(&tt);
+            }
+        });
+    }
+
+    async fn doc_tron(&self, yc: &YeuCau) -> Result<(String, KetThuc), LoiApi> {
+        let mut l = self.mo(yc).await?;
+        let han = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
+        let mut chu = std::mem::take(&mut l.dau);
+        let ket = loop {
+            if let Some(k) = l.ket.take() {
+                break k;
+            }
+            match tokio::time::timeout(han, l.acp.nhan()).await.unwrap_or(Err(Hong::HetGio)) {
+                Ok(Su::Chu(c)) => chu.push_str(&c),
+                Ok(Su::Xong(Ok(v))) => l.ket = Some(v),
+                Ok(Su::Xong(Err(h))) | Err(h) => return Err(self.bao_hong(&l.email, &h)),
+            }
+        };
+        let k = ket_thuc(&ket);
+        self.xong_luot(l.acp, l.giu, l.email, k.dung["total_tokens"].as_u64().unwrap_or(0));
+        Ok((chu, k))
+    }
+
+    /// Đọc danh sách model bằng một phiên trống, không tốn lượt.
+    fn lam_moi_models_nen(&self) {
+        {
+            let mut tt = self.khoa_tt();
+            if tt.dang_lam_moi_models || tt.ds.iter().all(|t| t.chet) || tokio::runtime::Handle::try_current().is_err() {
+                return;
+            }
+            tt.dang_lam_moi_models = true;
+        }
+        let Some(me) = self.tu_than.upgrade() else {
+            self.khoa_tt().dang_lam_moi_models = false;
+            return;
+        };
+        tokio::spawn(async move {
+            if let (Some(tk), Ok(bin)) = (me.ung_vien().into_iter().next(), me.cai().await)
+                && let Ok(giu) = tokio::time::timeout(CHO_RANH, tk.khoa.clone().lock_owned()).await
+            {
+                match Acp::mo(&bin, &me.tep_phien(&tk.email), None, "low", None).await {
+                    Ok((mut acp, phien)) => {
+                        let ds = doc_models(&phien);
+                        if !ds.is_empty() {
+                            me.khoa_tt().models = Some((bay_gio(), ds));
+                        }
+                        me.doc_han_muc(&mut acp, &tk.email).await;
+                    }
+                    Err(Hong::Phien) => {
+                        me.bao_hong(&tk.email, &Hong::Phien);
+                    }
+                    Err(h) => tracing::warn!(module = ID, loi = ?h, "chưa đọc được danh sách model"),
+                }
+                drop(giu);
+            }
+            me.khoa_tt().dang_lam_moi_models = false;
+        });
+    }
+
+    // ── Liên kết ──
+
+    fn day(&self, email: &str) -> bool {
+        let tt = self.khoa_tt();
+        tt.ds.len() >= TOI_DA_MOI_LOAI && !tt.ds.iter().any(|t| t.email == email)
+    }
+
+    async fn xin_ma(&self, email: &str) -> Result<MaLienKet, LoiApi> {
+        let _giu = self.xin_ma.lock().await;
+        if let TienDoLienKet::Cho(m) = self.tien_do(email)
+            && m.het_luc > bay_gio().saturating_add(120)
+        {
+            return Ok(m);
+        }
+        if self.day(email) {
+            let tin = format!("{TEN} đã đủ {TOI_DA_MOI_LOAI} tài khoản; xoá bớt một tài khoản rồi liên kết lại.");
+            return Err(LoiApi::new(409, tin, None, Some("du_tai_khoan")));
+        }
+        let kho_hong = |_| loi(503, format!("{TEN}: không ghi được kho tài khoản"), "storage_error");
+        self.luu(&self.khoa_tt()).map_err(kho_hong)?;
+        let bin = self.cai().await?;
+        // Đăng nhập vào chỗ riêng: chỉ khi đúng email mới thay phiên đang dùng.
+        let so = rand::random::<u64>();
+        let cho = self.goc.join(format!("cho-{so:016x}"));
+        tao_thu_muc_kin(&cho).map_err(|e| kho_hong(e.to_string()))?;
+        let don = XoaThuMuc(cho.clone());
+        let auth = cho.join("auth.json");
+        let dn = tien_trinh::dang_nhap(&bin, &auth).await.map_err(|h| {
+            tracing::warn!(module = ID, loi = ?h, "chưa xin được mã liên kết");
+            loi(502, "xAI chưa cấp được mã liên kết; thử lại sau ít phút.", "device_code_failed")
+        })?;
+        let ra = MaLienKet { url: dn.url.clone(), ma: dn.ma.clone(), het_luc: bay_gio().saturating_add(HAN_MA_GIAY) };
+        self.khoa_tt().lien_ket.insert(email.to_string(), (so, TienDoLienKet::Cho(ra.clone())));
+        if let Some(me) = self.tu_than.upgrade() {
+            let email = email.to_string();
+            tokio::spawn(async move {
+                let _don = don;
+                let kq = if dn.cho(Duration::from_secs(HAN_MA_GIAY)).await {
+                    me.nhan_phien(&email, so, &auth).await
+                } else {
+                    Err(("ma_het_han", "Chưa được duyệt hoặc mã đã hết hạn; bấm liên kết để lấy mã mới."))
+                };
+                let tien_do = match kq {
+                    Ok(()) => TienDoLienKet::Xong,
+                    Err((ma, tin)) => {
+                        tracing::warn!(module = ID, ma_loi = ma, "liên kết tài khoản không thành");
+                        TienDoLienKet::Loi { ma_loi: ma.into(), huong_dan: tin.into() }
+                    }
+                };
+                if let Some(l) = me.khoa_tt().lien_ket.get_mut(&email).filter(|l| l.0 == so) {
+                    l.1 = tien_do;
+                }
+            });
+        }
+        Ok(ra)
+    }
+
+    /// Nhận phiên CLI vừa ghi: đúng email và lượt còn hiệu lực mới đưa vào dùng.
+    async fn nhan_phien(&self, email: &str, so: u64, auth: &Path) -> Result<(), (&'static str, &'static str)> {
+        if tien_trinh::email_phien(auth).as_deref() != Some(email) {
+            return Err(("email_khong_khop", "Bạn vừa duyệt bằng một tài khoản Grok khác. Mở liên kết trong cửa sổ ẩn danh, đăng nhập đúng tài khoản này rồi liên kết lại."));
+        }
+        const DAY: (&str, &str) = ("khong_luu_duoc", "Đã duyệt nhưng chưa ghi được xuống đĩa; kiểm tra dung lượng đĩa của w2a.");
+        // Đang có lượt chat dùng phiên cũ thì chờ nó xong rồi mới thay tệp.
+        let khoa = self.khoa_tt().tim(email).map(|t| t.khoa.clone()).unwrap_or_default();
+        let _giu = khoa.lock().await;
+        let dich = self.tep_phien(email);
+        {
+            let mut tt = self.khoa_tt();
+            if tt.lien_ket.get(email).is_none_or(|l| l.0 != so) {
+                return Err(("da_huy", "Lượt liên kết này đã bị huỷ."));
+            }
+            let ghi = dich.parent().map_or(Ok(()), tao_thu_muc_kin).and_then(|()| std::fs::rename(auth, &dich));
+            ghi.map_err(|_| DAY)?;
+            tt.them(email, false, Value::Null);
+            tt.models = None;
+            self.luu(&tt).map_err(|_| DAY)?;
+        }
+        tracing::info!(module = ID, "đã liên kết một tài khoản");
+        self.lam_moi_models_nen();
+        Ok(())
+    }
+}
+
+struct XoaThuMuc(PathBuf);
+
+impl Drop for XoaThuMuc {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tao_thu_muc_kin(p: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(p)
+}
+
+/// Model tài khoản đang được dùng, lấy từ thân `session/new`.
+fn doc_models(phien: &Value) -> Vec<ThongTinModel> {
+    let ds = phien["models"]["availableModels"].as_array().into_iter().flatten();
+    ds.filter_map(|m| {
+        let id = m["modelId"].as_str()?;
+        Some(ThongTinModel { id: format!("{ID}/{id}"), nhan: m["name"].as_str().map(str::to_string), kha_nang: vec!["chat".into()] })
+    })
+    .collect()
+}
+
+impl LienKetTaiKhoan for GrokCli {
+    fn duong(&self) -> &'static str {
+        "cli"
+    }
+
+    fn ten_duong(&self) -> &'static str {
+        TEN
+    }
+
+    fn bat_dau<'a>(&'a self, email: &'a str) -> BoxFutureLienKet<'a> {
+        Box::pin(async move { self.xin_ma(&email.trim().to_lowercase()).await })
+    }
+
+    /// Mã liên kết nằm sẵn trong địa chỉ, nên trình duyệt đã đăng nhập chỉ việc mở và đồng ý.
+    fn mo_dang_nhap<'a>(&'a self, email: &'a str) -> BoxFutureMo<'a> {
+        Box::pin(async move { self.xin_ma(&email.trim().to_lowercase()).await.map(|m| Some(m.url)) })
+    }
+
+    /// Trang xAI không quay về đâu cả: CLI đang chờ sẽ tự nhận phiên.
+    fn nhan_dang_nhap<'a>(&'a self, email: &'a str, _url: &'a str) -> BoxFutureNhan<'a> {
+        Box::pin(async move {
+            for _ in 0..CHO_NHAN_GIAY {
+                match self.tien_do(email) {
+                    TienDoLienKet::Xong => return Ok(()),
+                    TienDoLienKet::Loi { huong_dan, .. } => return Err(huong_dan),
+                    TienDoLienKet::ChuaBatDau => return Err("lượt liên kết đã bị huỷ".into()),
+                    TienDoLienKet::Cho(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                }
+            }
+            // Đo 23/12/2026: xAI trả «We could not verify this browser» cho trình duyệt của máy chủ ở đúng bước này.
+            Err("đã bấm «Allow» nhưng xAI không nhận trình duyệt của máy chủ. Bấm «Liên kết», mở địa chỉ hiện ra trên điện thoại hoặc máy tính của bạn rồi bấm «Allow» một lần; sau đó máy tự gia hạn".into())
+        })
+    }
+
+    fn tien_do(&self, email: &str) -> TienDoLienKet {
+        self.khoa_tt().lien_ket.get(&email.trim().to_lowercase()).map_or(TienDoLienKet::ChuaBatDau, |l| l.1.clone())
+    }
+
+    fn dung_duoc(&self, email: &str) -> Option<bool> {
+        self.khoa_tt().tim(&email.trim().to_lowercase()).map(|t| !t.chet)
+    }
+
+    fn han_muc(&self, email: &str) -> Option<Value> {
+        let email = email.trim().to_lowercase();
+        let now = bay_gio();
+        let mut tt = self.khoa_tt();
+        let vai = tt.be.trang_thai("chat", now).into_iter().find(|s| s.id == email)?;
+        let m = tt.han_muc.get(&email).cloned().unwrap_or(Value::Null);
+        let dung = tt.tim(&email).map_or(Value::Null, |t| t.dung.clone());
+        let het = vai.ly_do == Some(LyDo::HetHanMuc);
+        Some(json!({"goi": m["goi"], "da_dung_pct": m["da_dung_pct"], "hoi_luc": vai.het_luc.filter(|_| het).map(|h| json!(h)).unwrap_or(m["chu_ky_den"].clone()),
+            "het": het, "luot": dung["luot"], "token": dung["token"], "luc_do": m["luc_do"]}))
+    }
+
+    fn go(&self, email: &str) {
+        let email = email.trim().to_lowercase();
+        let mut tt = self.khoa_tt();
+        tt.lien_ket.remove(&email);
+        let truoc = tt.ds.len();
+        tt.ds.retain(|t| t.email != email);
+        tt.be.go(&email);
+        tt.han_muc.remove(&email);
+        if tt.ds.len() != truoc {
+            let _ = self.luu(&tt);
+        }
+        if let Some(p) = self.tep_phien(&email).parent() {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+}
+
+impl NhaCungCapChat for GrokCli {
+    fn id(&self) -> &str {
+        ID
+    }
+
+    fn ten(&self) -> &str {
+        TEN
+    }
+
+    fn tien_to(&self) -> &str {
+        ID
+    }
+
+    fn cung_cap(&self) -> Vec<String> {
+        vec!["chat".into()]
+    }
+
+    fn phien_hong(&self) -> Vec<String> {
+        self.khoa_tt().ds.iter().filter(|t| t.chet).map(|t| t.email.clone()).collect()
+    }
+
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        let (ds, cu) = match &self.khoa_tt().models {
+            Some((luc, ds)) => (ds.clone(), bay_gio().saturating_sub(*luc) > DEM_MODELS_GIAY),
+            None => (Vec::new(), true),
+        };
+        if cu {
+            self.lam_moi_models_nen();
+        }
+        ds
+    }
+
+    fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
+        Box::pin(async move {
+            let yc = doc_yeu_cau(than)?;
+            let vo = VoTraLoi::moi(&yc.model);
+            let (chu, k) = self.doc_tron(&yc).await?;
+            if !stream {
+                return Ok(PhanHoiChat::Json(vo.tron(&chu, &k).to_string().into_bytes()));
+            }
+            let ra = vo.khuc(json!({"role": "assistant", "content": chu}), None) + &vo.cuoi(&k, than["stream_options"]["include_usage"] == true);
+            Ok(PhanHoiChat::Sse(vec![ra.into_bytes()]))
+        })
+    }
+
+    fn chat_luong<'a>(&'a self, than: &'a Value) -> BoxFutureLuong<'a> {
+        Box::pin(async move {
+            let yc = doc_yeu_cau(than)?;
+            let kem = than["stream_options"]["include_usage"] == true;
+            let vo = VoTraLoi::moi(&yc.model);
+            let l = self.mo(&yc).await?;
+            let me = self.tu_than.upgrade().ok_or_else(|| loi(503, format!("{TEN} đang dừng"), "shutting_down"))?;
+            let han = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
+            Ok(KetQuaLuong::Luong(Box::pin(futures_util::stream::unfold(Some((me, vo, l, true)), move |st| async move {
+                let (me, vo, mut l, dau) = st?;
+                if dau {
+                    let ra = vo.khuc(json!({"role": "assistant", "content": std::mem::take(&mut l.dau)}), None);
+                    return Some((Ok(ra.into()), Some((me, vo, l, false))));
+                }
+                let su = match l.ket.take() {
+                    Some(k) => Ok(Su::Xong(Ok(k))),
+                    None => tokio::time::timeout(han, l.acp.nhan()).await.unwrap_or(Err(Hong::HetGio)),
+                };
+                match su {
+                    Ok(Su::Chu(c)) => Some((Ok(vo.khuc(json!({"content": c}), None).into()), Some((me, vo, l, false)))),
+                    Ok(Su::Xong(Ok(v))) => {
+                        let k = ket_thuc(&v);
+                        me.xong_luot(l.acp, l.giu, l.email, k.dung["total_tokens"].as_u64().unwrap_or(0));
+                        Some((Ok(vo.cuoi(&k, kem).into()), None))
+                    }
+                    Ok(Su::Xong(Err(h))) | Err(h) => {
+                        let e = me.bao_hong(&l.email, &h);
+                        tracing::warn!(module = ID, "stream chat dừng sớm");
+                        let v = json!({"error": {"message": e.thong_diep, "type": "api_error", "code": e.code}});
+                        Some((Ok(format!("data: {v}\n\n").into()), None))
+                    }
+                }
+            }))))
+        })
+    }
+
+    fn nhom(&self) -> Option<&str> {
+        Some("grok")
+    }
+
+    fn dang_dung(&self) -> bool {
+        !self.khoa_tt().ds.is_empty()
+    }
+
+    fn lien_ket(&self) -> Option<&dyn LienKetTaiKhoan> {
+        Some(self)
+    }
+
+    fn con_tra_loi(&self) -> bool {
+        self.khoa_tt().be.dang_dung("chat", bay_gio()).is_some()
+    }
+
+    fn vai_tro(&self, email: &str) -> Option<&'static str> {
+        self.khoa_tt().be.vai_tro("chat", email, bay_gio())
+    }
+
+    fn nghi(&self, email: &str) -> Vec<NghiViec> {
+        self.khoa_tt().be.nghi(email, bay_gio())
+    }
+
+    fn trang_thai_suc_khoe(&self) -> Option<Value> {
+        let mut tt = self.khoa_tt();
+        let vai = tt.be.trang_thai("chat", bay_gio());
+        let ds: Vec<Value> = vai
+            .iter()
+            .map(|s| {
+                let vai_tro = s.vai_tro.ma();
+                let mut m = Map::from_iter([("vai_tro".to_string(), json!(vai_tro))]);
+                m.insert("tai_khoan".into(), json!(format!("tài khoản {}", s.thu_tu)));
+                m.insert("ly_do".into(), json!(s.ly_do.map(LyDo::thong_diep)));
+                m.insert("hoi_luc".into(), json!(s.het_luc));
+                m.insert("han_muc".into(), tt.han_muc.get(&s.id).cloned().unwrap_or(Value::Null));
+                Value::Object(m)
+            })
+            .collect();
+        Some(json!({"tai_khoan": ds, "so_model": tt.models.as_ref().map(|(_, d)| d.len())}))
+    }
+}

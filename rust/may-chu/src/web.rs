@@ -14,7 +14,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use tower_http::services::ServeDir;
 
-use crate::AppState;
+use crate::{AppState, kho_module};
 use crate::loi::LoiApi;
 
 #[derive(Clone)]
@@ -179,6 +179,41 @@ pub async fn phuc_vu(State(state): State<AppState>, mut req: Request) -> Respons
             .insert(axum::http::header::CONTENT_SECURITY_POLICY, csp);
     }
     phan_hoi
+}
+
+/// Trang module chạy cùng gốc với trang quản trị nên CSP chặt hơn: chỉ mã và kiểu từ chính máy chủ, không eval, không inline.
+const CSP_TRANG_MODULE: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+    connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
+
+/// `GET /m/{id}/{đường}`: tệp trong `web/` của module có khai `tab_web`, kể cả khi module chưa cấu hình. Không cần khoá, như mọi
+/// tệp giao diện: trang không chứa dữ liệu, dữ liệu nằm sau các tuyến API có xác thực.
+pub async fn phuc_vu_module(State(state): State<AppState>, req: Request) -> Response {
+    let mut tra = tep_module(&state, req).await.unwrap_or_else(khong_tim_thay);
+    let dau = tra.headers_mut();
+    dau.insert(axum::http::header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP_TRANG_MODULE));
+    dau.insert(axum::http::header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+    dau.insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    tra
+}
+
+async fn tep_module(state: &AppState, mut req: Request) -> Option<Response> {
+    let duong = giai_ma_duong_dan(req.uri().path())?;
+    let (id, ten) = duong.strip_prefix("/m/")?.split_once('/')?;
+    // `duong_tep` chặn «..», «\\» và cả `api/…` (tuyến tích hợp, không phải tệp).
+    if !kho_module::id_module_hop_le(id) || ten.is_empty() || duong_tep(&format!("/{ten}"))? != ten {
+        return None;
+    }
+    let goc = kho_module::thu_muc_web(&state.cau_hinh, id)?;
+    let goc = tokio::fs::canonicalize(goc).await.ok()?;
+    let tep = tokio::fs::canonicalize(goc.join(ten)).await.ok()?;
+    if !tep.starts_with(&goc) || !tokio::fs::metadata(&tep).await.is_ok_and(|st| st.is_file()) {
+        return None;
+    }
+    // Giữ nguyên phần đường dẫn đã mã hoá, chỉ bỏ `/m/<id>`. «/» mã hoá trong mã module thì không khớp ở đây.
+    let con = req.uri().path().strip_prefix("/m/")?.strip_prefix(id)?;
+    *req.uri_mut() = Uri::builder().path_and_query(con.strip_prefix('/').map(|_| con)?).build().ok()?;
+    let tra = ServeDir::new(&goc).append_index_html_on_directories(false).try_call(req).await.ok()?;
+    (tra.status() != StatusCode::NOT_FOUND).then(|| tra.map(Body::new))
 }
 
 const DAU_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-eval'";

@@ -186,7 +186,7 @@ fn ghi_tep_moi(p: &Path, raw: &[u8]) -> io::Result<()> {
     kq
 }
 
-fn tao_thu_muc_rieng(p: &Path) -> io::Result<()> {
+pub(crate) fn tao_thu_muc_rieng(p: &Path) -> io::Result<()> {
     let mut tao = DirBuilder::new();
     tao.recursive(true);
     #[cfg(unix)]
@@ -209,7 +209,7 @@ pub fn ghi_nguyen_tu(p: &Path, raw: &[u8]) -> io::Result<()> {
     kq
 }
 
-fn doc_tep(p: &Path) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn doc_tep(p: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(p) {
         Ok(m) if m.is_file() => fs::read(p).map(Some),
         Ok(_) => Err(io::Error::new(ErrorKind::InvalidData, "Tệp kho không phải tệp thường")),
@@ -218,7 +218,7 @@ fn doc_tep(p: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-fn xoa_tep(p: &Path) -> io::Result<()> {
+pub(crate) fn xoa_tep(p: &Path) -> io::Result<()> {
     match fs::remove_file(p) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         kq => kq,
@@ -961,7 +961,7 @@ fn ma_base32(raw: &[u8]) -> String {
     kq
 }
 
-fn giai_base32(s: &str) -> Option<Zeroizing<Vec<u8>>> {
+pub(crate) fn giai_base32(s: &str) -> Option<Zeroizing<Vec<u8>>> {
     let mut dem: u32 = 0;
     let mut ky_tu: usize = 0;
     let mut bit: u16 = 0;
@@ -986,7 +986,7 @@ fn giai_base32(s: &str) -> Option<Zeroizing<Vec<u8>>> {
     Some(kq)
 }
 
-fn kiem_totp(bi_mat: &str, ma: &str, moc_cuoi: i64, thoi_gian: i64) -> Option<i64> {
+pub(crate) fn kiem_totp(bi_mat: &str, ma: &str, moc_cuoi: i64, thoi_gian: i64) -> Option<i64> {
     let ma = ma.trim();
     if ma.len() != 6 || !ma.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -1008,6 +1008,22 @@ fn kiem_totp(bi_mat: &str, ma: &str, moc_cuoi: i64, thoi_gian: i64) -> Option<i6
         }
     }
     None
+}
+
+/// Sinh mã TOTP RFC 6238 hiện tại (6 chữ số, chu kỳ 30 giây, HMAC-SHA1) từ khoá Base32.
+pub(crate) fn sinh_totp_hien_tai(bi_mat: &str, thoi_gian: i64) -> Option<String> {
+    let khoa = giai_base32(bi_mat)?;
+    let buoc = thoi_gian.div_euclid(30_i64);
+    if buoc < 0_i64 {
+        return None;
+    }
+    let mut hmac = Hmac::<Sha1>::new_from_slice(&khoa).ok()?;
+    hmac.update(&(buoc as u64).to_be_bytes());
+    let tag = hmac.finalize().into_bytes();
+    let offset = usize::from(tag[19] & 0x0f_u8);
+    let gia_tri =
+        u32::from_be_bytes(tag.get(offset..offset + 4)?.try_into().ok()?) & 0x7fff_ffff_u32;
+    Some(format!("{:06}", gia_tri % 1_000_000_u32))
 }
 
 fn chuan_hoa_ma_khoi_phuc(ma: &str) -> Zeroizing<String> {

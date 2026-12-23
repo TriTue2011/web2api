@@ -186,6 +186,9 @@ sudo chown 1000:1000 khoa-chinh           # container chạy uid 1000 phải đ�
 | `gemini-web` | Trò chuyện miễn phí bằng cookie Google | HTTP (batchexecute nội bộ) | Thử nghiệm, chưa kiểm với dịch vụ thật (giao thức web không chính thức; ảnh/video chưa làm; đăng nhập lại tự động + khôi phục nhiều tầng NV89; tái dùng hồ sơ Google NV93 + model theo tài khoản NV91-P3) |
 | `grok-web` | Trò chuyện miễn phí bằng cookie | WebSocket tới grok.com | Thử nghiệm, chưa kiểm với grok.com thật (cần cookie tài khoản thật; đăng nhập lại tự động + khôi phục nhiều tầng NV89; tái dùng hồ sơ Google NV93 — Cloudflare → `can_nguoi`, không tự tích/giải) |
 | `grok-api` | Trò chuyện bằng khoá API xAI | OpenAI HTTP | Có sẵn (API chính thức xAI, xoay nhiều khoá, cho khoá nghỉ khi hết hạn mức; chưa kiểm với api.x.ai thật) |
+| `viettel-ai` | Đọc, nghe tiếng Việt, đọc giấy tờ và biển số xe, trò chuyện bằng Viettel AI | HTTP | Chỉ chạy trên lõi Rust (gói Trải nghiệm trước, hết lượt thì sang Model Hub; chưa kiểm với khoá thật) |
+| `meta-ai` | Trò chuyện, tìm web, vẽ và sửa ảnh bằng tài khoản meta.ai | WebSocket (giao thức web của meta.ai) | Chỉ chạy trên lõi Rust (đã kiểm với meta.ai thật: chat, tìm web, vẽ ảnh; dùng chung tài khoản với Muse) |
+| `nhaptaikhoan` | Xem trước nhập tài khoản hàng loạt từ 9router (tệp `.json`/`.json.gz`), sub2api và CPA — chỉ xem trước dạng che, chỉ quản trị, chưa nối kho tài khoản (NV164) | HTTP tới máy chủ do quản trị nhập (`sub2api`/`CPA`) + tệp | Có sẵn (kiểm với máy chủ giả + tệp giả; `ap_dung` chưa nối kho nên từ chối rõ ràng; chưa kiểm với dịch vụ thật) |
 | `ho-so-google` | Đăng nhập Google một lần trong hồ sơ trình duyệt bền, tái dùng cho mọi provider | Điều khiển trình duyệt (Marionette) | Có sẵn (gặp CAPTCHA/xác minh → «cần người» + noVNC, không tự giải; chưa kiểm với Google thật) |
 | `zalo-bot` | Kênh Zalo Bot hai chiều: gửi tin nhắn văn bản ra qua Bot API (mỗi đích khai rõ bot; không «bot mặc định») + nhận tin vào qua webhook của lõi (NV117) | HTTPS (bot-api.zaloplatforms.com) | Có sẵn (kiểm với Zalo giả cục bộ; chưa kiểm với Zalo thật) |
 | `tuya` | Thiết bị Tuya chuẩn C1: đám mây (Open API ký HMAC, chỉ đúng 6 miền Tuya) + LAN (giao thức 6668 tự viết, chỉ IP riêng khai tường minh); điều khiển mặc định TẮT, khoá/bếp/bình nóng lạnh không bao giờ điều khiển được | Tuya Open API (HTTPS) + TCP/UDP nội bộ | Có sẵn (kiểm với máy chủ Tuya giả + thiết bị LAN giả; CHƯA kiểm với thiết bị Tuya thật) |
@@ -396,8 +399,6 @@ docker build -t web2api:latest .                          # Dựng thử ảnh D
 | `dich-vu/` | Dịch vụ phụ trợ chạy cạnh web2api: `antigravity-cau-noi` (cầu nối Antigravity CLI), `trinh-duyet` (trình duyệt noVNC), `van-phong-office` (OfficeCLI), `youtube-phat` (máy phát YouTube/Zing), `rclone` (cầu nối rclone), `gpu-node` (máy GPU từ xa), `muse-web` (CLI giao việc cho agent Muse) |
 | `scripts/` | Tiện ích hỗ trợ: `chup-man-hinh.sh`, `chan-lan-trinh-duyet.sh` |
 
-Quy định đóng góp chi tiết có tại [CONTRIBUTING.md](CONTRIBUTING.md).
-
 ### Giấy phép
 Bản quyền (c) 2026 `TriTue2011`. **Giữ toàn quyền** (*All rights reserved* / Độc quyền, xem [LICENSE](LICENSE)). Mã nguồn công khai trên GitHub nhằm mục đích minh bạch.
 
@@ -410,4 +411,3 @@ Bản quyền (c) 2026 `TriTue2011`. **Giữ toàn quyền** (*All rights reserv
 - [docs/CHUAN-BAO-MAT-MODULE.md](docs/CHUAN-BAO-MAT-MODULE.md): Quy chuẩn bảo mật khi xây dựng module.
 - [SECURITY.md](SECURITY.md): Chính sách bảo mật và kênh báo cáo lỗ hổng riêng tư.
 - [CONTRIBUTING.md](CONTRIBUTING.md): Hướng dẫn đóng góp cho dự án.
-| `nhaptaikhoan` | Xem trước nhập tài khoản hàng loạt từ 9router (tệp `.json`/`.json.gz`), sub2api và CPA — chỉ xem trước dạng che, chỉ quản trị, chưa nối kho tài khoản (NV164) | HTTP tới máy chủ do quản trị nhập (`sub2api`/`CPA`) + tệp | Có sẵn (kiểm với máy chủ giả + tệp giả; `ap_dung` chưa nối kho nên từ chối rõ ràng; chưa kiểm với dịch vụ thật) |

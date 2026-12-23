@@ -1,0 +1,308 @@
+//! Module dùng AI của máy chủ và module xử lý tệp, qua API thật của lõi, với nhà cung cấp AI giả.
+
+mod chung_module;
+
+use std::sync::{Arc, Mutex};
+
+use axum::response::IntoResponse;
+use chung_module::{Tam, goi, khoa_khach, qt};
+use may_chu::AppState;
+use may_chu::loi::LoiApi;
+use may_chu::nha_cung_cap::{BoxFutureChat, NhaCungCapChat, PhanHoiChat, ThongTinModel};
+use may_chu::quan_tri::gui_ra::{KenhDich, KenhRaProvider};
+use may_chu::quan_tri::thiet_bi::BoxFuture;
+use serde_json::{Value, json};
+
+type TraLoi = Box<dyn Fn(&str, &str, usize) -> Result<String, u16> + Send + Sync>;
+
+/// AI giả: `tra_loi(lời dặn, câu người dùng, lượt thứ mấy)`.
+struct AiGia {
+    ten: &'static str,
+    tra_loi: TraLoi,
+    goi: Mutex<Vec<Value>>,
+    suc_khoe: Mutex<Value>,
+}
+
+impl AiGia {
+    fn gan(st: &AppState, ten: &'static str, tra_loi: impl Fn(&str, &str, usize) -> Result<String, u16> + Send + Sync + 'static) -> Arc<Self> {
+        let a = Arc::new(Self { ten, tra_loi: Box::new(tra_loi), goi: Mutex::new(Vec::new()), suc_khoe: Mutex::new(Value::Null) });
+        st.nha_cung_cap.dang_ky(a.clone());
+        a
+    }
+    fn so_luot(&self) -> usize {
+        self.goi.lock().expect("khoá").len()
+    }
+}
+
+impl NhaCungCapChat for AiGia {
+    fn id(&self) -> &str {
+        self.ten
+    }
+    fn ten(&self) -> &str {
+        self.ten
+    }
+    fn tien_to(&self) -> &str {
+        self.ten
+    }
+    fn cung_cap(&self) -> Vec<String> {
+        vec!["chat".into()]
+    }
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        vec![ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()] }]
+    }
+    fn trang_thai_suc_khoe(&self) -> Option<Value> {
+        Some(self.suc_khoe.lock().expect("khoá").clone())
+    }
+    fn chat<'a>(&'a self, than: &'a Value, _: bool) -> BoxFutureChat<'a> {
+        Box::pin(async move {
+            let lan = {
+                let mut g = self.goi.lock().expect("khoá");
+                g.push(than.clone());
+                g.len()
+            };
+            let chu = |i: usize| than["messages"][i]["content"].as_str().unwrap_or("").to_string();
+            match (self.tra_loi)(&chu(0), &chu(1), lan) {
+                Ok(c) => Ok(PhanHoiChat::Json(json!({"choices": [{"message": {"role": "assistant", "content": c}, "finish_reason": "stop"}]}).to_string().into_bytes())),
+                Err(ma) => Err(LoiApi::new(ma, "hết hạn mức", None, Some("rate_limit"))),
+            }
+        })
+    }
+}
+
+async fn cai(st: &AppState, id: &str, ch: Value) {
+    let (ma, v) = qt(st, "POST", &format!("/api/modules/{id}/cai"), json!({"cau_hinh": ch})).await;
+    assert_eq!(ma, 200, "{v}");
+}
+
+async fn lam(st: &AppState, muc: &str, viec: &str, ts: Value) -> (u16, Value) {
+    qt(st, "POST", &format!("/api/thiet-bi/{muc}/hanh-dong"), json!({"hanh_dong": viec, "tham_so": ts, "xac_nhan": true})).await
+}
+
+#[tokio::test]
+async fn dich_tu_chon_model_giu_ma_va_dung_thuat_ngu() {
+    let tam = Tam::tao(&["dich"]);
+    let khach = khoa_khach(&tam);
+    let st = tam.trang_thai();
+    // Trang cài đặt không đòi khoá hay địa chỉ của chính máy chủ.
+    let (_, v) = qt(&st, "GET", "/api/modules/catalog", Value::Null).await;
+    let truong: Vec<&str> = v["modules"][0]["truong_cau_hinh"].as_array().expect("trường").iter().filter_map(|t| t["khoa"].as_str()).collect();
+    assert_eq!(truong, ["model_dich", "goc_thu"]);
+    cai(&st, "dich", json!({})).await;
+
+    let (ma, v) = lam(&st, "dich.dich_thuat", "dich", json!({"van_ban": "hello"})).await;
+    assert!(ma == 502 && v.to_string().contains("Chưa có nguồn AI"), "{v}");
+
+    // Nhà cung cấp đầu hỏng thì tự sang nhà sau. Lượt đầu nhà sau làm mất dấu nên bị nhờ dịch lại.
+    let hong = AiGia::gan(&st, "a", |_, _, _| Err(429));
+    let tot = AiGia::gan(&st, "b", |he, cau, lan| {
+        assert!(he.contains("sang tiếng Việt") && he.contains("- valve → van") && !he.contains("player"), "{he}");
+        assert!(!cau.contains("secret_cmd") && !cau.contains("http"), "{cau}");
+        Ok(if lan == 1 { "Mở van".into() } else { "Mở van bằng ⟦0⟧, xem ⟦1⟧".into() })
+    });
+    for (g, d) in [("valve", "van"), ("play", "chơi")] {
+        assert_eq!(lam(&st, "dich.tu_dien_ghi", "thuat_ngu_them", json!({"tu_goc": g, "tu_viet": d})).await.0, 200);
+    }
+    let (ma, v) = lam(&st, "dich.dich_thuat", "dich", json!({"van_ban": "Open the valve with `secret_cmd`, see https://vi-du.example/x\n", "song_ngu": true})).await;
+    assert_eq!((ma, v["ban_dich"].as_str(), v["model"].as_str()), (200, Some("Mở van bằng `secret_cmd`, xem https://vi-du.example/x\n"), Some("b/mot")), "{v}");
+    assert!(v["thuat_ngu_chua_dung"].is_null() && v["song_ngu"].as_array().is_some_and(|c| c.len() == 1), "{v}");
+    assert_eq!((hong.so_luot(), tot.so_luot()), (2, 2));
+    // Khoá khách không tiêu được hạn mức AI của chủ nhà qua đường thiết bị.
+    for (viec, ts) in [("dich", json!({"van_ban": "hello"})), ("tra_tu_dien", json!({"tu": "hello"}))] {
+        let than = json!({"hanh_dong": viec, "tham_so": ts, "xac_nhan": true});
+        assert_eq!(goi(&st, "POST", "/api/thiet-bi/dich.dich_thuat/hanh-dong", None, than.clone()).await.0, 401);
+        assert_eq!(goi(&st, "POST", "/api/thiet-bi/dich.dich_thuat/hanh-dong", Some(&khach), than).await.0, 403);
+    }
+    assert_eq!((hong.so_luot(), tot.so_luot()), (2, 2));
+
+    let (_, v) = qt(&st, "GET", "/api/nhat-ky", Value::Null).await;
+    assert!(!v.to_string().contains("Open the valve"), "văn bản không vào nhật ký");
+}
+
+#[tokio::test]
+async fn model_da_chon_thi_khong_tu_doi() {
+    let tam = Tam::tao(&["dich"]);
+    let st = tam.trang_thai();
+    cai(&st, "dich", json!({"model_dich": "a/mot"})).await;
+    let _a = AiGia::gan(&st, "a", |_, _, _| Err(429));
+    let b = AiGia::gan(&st, "b", |_, _, _| Ok("x".into()));
+    let (ma, v) = lam(&st, "dich.dich_thuat", "dich", json!({"van_ban": "hello"})).await;
+    assert!(ma == 502 && v.to_string().contains("a/mot") && v.to_string().contains("hết hạn mức") && b.so_luot() == 0, "{v}");
+
+    // Từ điển của người dùng dùng trước, không tốn lượt AI.
+    let nd = "{\"tu\": \"Stroke\", \"vi\": \"nét vẽ\", \"tu_loai\": \"danh từ\"}\nhỏng\n{\"tu\": \"stroke\", \"vi\": \"đột quỵ\"}";
+    let (_, v) = lam(&st, "dich.tu_dien_ghi", "tu_dien_nhap", json!({"noi_dung": nd})).await;
+    assert_eq!((v["so_muc"].as_u64(), v["bo_qua"].as_u64()), (Some(2), Some(1)), "{v}");
+    let (_, v) = lam(&st, "dich.dich_thuat", "tra_tu_dien", json!({"tu": "strokes"})).await;
+    assert_eq!((v["nguon"].as_str(), v["nghia"].as_array().map(Vec::len)), (Some("tu_dien"), Some(2)), "{v}");
+}
+
+#[tokio::test]
+async fn hoa_don_nhan_tep_lon_va_khong_vao_nhat_ky() {
+    let tam = Tam::tao(&["hoa-don"]);
+    let khach = khoa_khach(&tam);
+    let st = tam.trang_thai();
+    cai(&st, "hoa-don", json!({})).await;
+    let dong = "<HHDVu><THHDVu>Giấy A4</THHDVu><SLuong>2</SLuong><DGia>10.5</DGia><ThTien>21</ThTien></HHDVu>".repeat(500);
+    let xml = format!("<HDon><NMua><Ten>Nguoi Mua Bi Mat</Ten></NMua><DSHHDVu>{dong}</DSHHDVu></HDon>");
+    let (ma, v) = lam(&st, "hoa_don.cong_cu", "doc_hoa_don", json!({"xml": xml})).await;
+    assert_eq!((ma, v["hoa_don"]["dong"].as_array().map(Vec::len), v["phep_tinh_sai"].as_array().map(Vec::len)), (200, Some(500), Some(0)));
+    let (_, v) = qt(&st, "GET", "/api/nhat-ky", Value::Null).await;
+    assert!(!v.to_string().contains("Bi Mat"));
+    let than = json!({"hanh_dong": "doc_hoa_don", "tham_so": {"xml": "<a/>"}});
+    assert_eq!(goi(&st, "POST", "/api/thiet-bi/hoa_don.cong_cu/hanh-dong", None, than.clone()).await.0, 401);
+    assert_eq!(goi(&st, "POST", "/api/thiet-bi/hoa_don.cong_cu/hanh-dong", Some(&khach), than).await.0, 403);
+}
+
+#[tokio::test]
+async fn chuan_hoa_chu_doc_chan_khach_va_khong_vao_nhat_ky() {
+    let tam = Tam::tao(&["doc-viettat"]);
+    let khach = khoa_khach(&tam);
+    let st = tam.trang_thai();
+    cai(&st, "doc-viettat", json!({})).await;
+    let than = |s: &str| json!({"hanh_dong": "chuan_hoa_doc", "tham_so": {"van_ban": s}});
+    let duong = "/api/thiet-bi/doc_viettat.chuan_hoa/hanh-dong";
+    assert_eq!(goi(&st, "POST", duong, None, than("UBND")).await.0, 401);
+    assert_eq!(goi(&st, "POST", duong, Some(&khach), than("UBND")).await.0, 403);
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/doc_viettat.chuan_hoa/xac-nhan", json!({})).await.0, 200);
+    let (ma, v) = qt(&st, "POST", duong, than("UBND tỉnh họp lúc 14h30, bàn về KH")).await;
+    assert_eq!((ma, v["ket_qua"]["van_ban_doc"].as_str()), (200, Some("Ủy ban nhân dân tỉnh họp lúc 14 giờ 30 phút, bàn về ca hát")), "{v}");
+    assert_eq!(v["ket_qua"]["mo_ho"][0]["cac_nghia"][0], "kế hoạch");
+    // Tối đa 20.000 KÝ TỰ, chữ có dấu nhiều byte vẫn nhận.
+    assert_eq!(qt(&st, "POST", duong, than(&"ộ".repeat(20_000))).await.0, 200);
+    assert_ne!(qt(&st, "POST", duong, than(&"a".repeat(20_001))).await.0, 200);
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/doc_viettat.la/hanh-dong", than("a")).await.0, 404);
+    let (_, v) = qt(&st, "GET", "/api/nhat-ky", Value::Null).await;
+    assert!(!v.to_string().contains("tỉnh họp"), "văn bản không vào nhật ký");
+}
+
+struct Kenh {
+    hong: std::sync::atomic::AtomicBool,
+    tin: Mutex<Vec<String>>,
+}
+
+impl KenhRaProvider for Kenh {
+    fn id(&self) -> &str {
+        "kenh-gia"
+    }
+    fn kenh_ra(&self) -> Result<Vec<KenhDich>, String> {
+        Ok(vec![serde_json::from_value(json!({"kenh_id": "chu"})).expect("kênh")])
+    }
+    fn gui_tin(&self, _: KenhDich, noi_dung: Value) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move {
+            if self.hong.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("mất mạng".into());
+            }
+            self.tin.lock().expect("khoá").push(noi_dung["van_ban"].as_str().unwrap_or("").to_string());
+            Ok(json!({"ok": true}))
+        })
+    }
+}
+
+#[tokio::test]
+async fn tu_van_hanh_bao_tai_khoan_hong_mot_lan() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let tam = Tam::tao(&["tuvanhanh"]);
+    let khach = khoa_khach(&tam);
+    let st = tam.trang_thai();
+    cai(&st, "tuvanhanh", json!({"bat_don_dep": "0"})).await;
+    let kenh = Arc::new(Kenh { hong: true.into(), tin: Mutex::new(Vec::new()) });
+    st.quan_tri.gui_ra.dang_ky(kenh.clone());
+    let xau = Arc::new(AiGia {
+        ten: "xau",
+        tra_loi: Box::new(|_, _, _| Err(500)),
+        goi: Mutex::new(Vec::new()),
+        suc_khoe: Mutex::new(json!({"tai_khoan": [{"thu_tu": 1, "vai_tro": "loi", "ly_do": "bị khoá", "hoi_luc": null}, {"thu_tu": 0, "vai_tro": "dang_dung"}]})),
+    });
+    st.nha_cung_cap.dang_ky(xau.clone());
+
+    let (ma, v) = lam(&st, "tuvanhanh.canh", "dat_noi_nhan", json!({"noi_nhan": "kenh-gia/chu"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let (ma, v) = lam(&st, "tuvanhanh.canh", "kiem_ngay", json!({})).await;
+    assert_eq!((ma, v["dang_co"][0].as_str(), v["da_bao"].as_bool()), (200, Some("xau: tài khoản thứ 2 không dùng được, bị khoá"), Some(false)), "{v}");
+    // Kênh hỏng thì không coi là đã báo; kênh sống lại thì gửi đúng một lần.
+    let (_, v) = lam(&st, "tuvanhanh.canh", "kiem_ngay", json!({})).await;
+    assert!(v["chua_gui_duoc"].as_str().is_some_and(|s| s.contains("Gửi thất bại")), "{v}");
+    kenh.hong.store(false, SeqCst);
+    for _ in 0..3 {
+        lam(&st, "tuvanhanh.canh", "kiem_ngay", json!({})).await;
+    }
+    *xau.suc_khoe.lock().expect("khoá") = Value::Null;
+    for _ in 0..3 {
+        lam(&st, "tuvanhanh.canh", "kiem_ngay", json!({})).await;
+    }
+    let tin = kenh.tin.lock().expect("khoá").clone();
+    assert!(tin.len() == 2 && tin[0].contains("⚠️") && tin[0].contains("bị khoá") && tin[1].contains("✅"), "{tin:?}");
+
+    let than = json!({"hanh_dong": "kiem_ngay", "tham_so": {}});
+    assert_eq!(goi(&st, "POST", "/api/thiet-bi/tuvanhanh.canh/hanh-dong", None, than.clone()).await.0, 401);
+    assert_eq!(goi(&st, "POST", "/api/thiet-bi/tuvanhanh.canh/hanh-dong", Some(&khach), than).await.0, 403);
+}
+
+#[tokio::test]
+async fn van_phong_doc_soan_va_chep_anh() {
+    use axum::extract::Request;
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let tam = Tam::tao(&["van-phong"]);
+    let khach = khoa_khach(&tam);
+    let st = tam.trang_thai();
+    // Bật công cụ Office mà thiếu khoá thì nói ngay lúc cài; không bật thì không đòi gì.
+    let (ma, v) = qt(&st, "POST", "/api/modules/van-phong/cai", json!({"cau_hinh": {"office_bat": "1"}})).await;
+    assert!(ma == 400 && v.to_string().contains("Khoá dịch vụ"), "{v}");
+    let (_, v) = qt(&st, "GET", "/api/modules/catalog", Value::Null).await;
+    let m = v["modules"].as_array().expect("danh sách").iter().find(|m| m["id"] == "van-phong").expect("có").clone();
+    let truong: Vec<_> = m["truong_cau_hinh"].as_array().expect("trường").iter().map(|t| (t["khoa"].as_str().unwrap_or(""), t["bat_buoc"] == true)).collect();
+    assert!(truong.contains(&("khoa_dich_vu", false)) && !truong.iter().any(|t| t.1 || t.0 == "khoa_khach"), "{truong:?}");
+    cai(&st, "van-phong", json!({})).await;
+
+    let md = "# Nội dung Riêng Tư\n\n| Tên | Số |\n|---|---|\n| A | 1 |";
+    let (ma, v) = lam(&st, "van_phong.tai_lieu", "dung_word", json!({"markdown": md, "ten_tep": "Báo cáo"})).await;
+    assert_eq!((ma, v["ten_tep"].as_str()), (200, Some("Báo cáo.docx")), "{v}");
+    if let Ok(thu_muc) = std::env::var("W2A_GHI_TEP_THU") {
+        std::fs::write(format!("{thu_muc}/thu.docx"), b64.decode(v["tep_base64"].as_str().expect("tệp")).expect("base64")).expect("ghi");
+        let (_, x) = lam(&st, "van_phong.tai_lieu", "dung_excel", json!({"bang": "Tên;Số\nA;1.200.000\nB;-5"})).await;
+        std::fs::write(format!("{thu_muc}/thu.xlsx"), b64.decode(x["tep_base64"].as_str().expect("tệp")).expect("base64")).expect("ghi");
+    }
+    let (_, v) = lam(&st, "van_phong.tai_lieu", "doc_tai_lieu", json!({"tep_base64": v["tep_base64"]})).await;
+    assert_eq!(v["van_ban"].as_str(), Some(md), "{v}");
+
+    // Model đầu không nhận được ảnh thì sang model sau.
+    let mu = AiGia::gan(&st, "a", |_, _, _| Ok("KHONG_THAY_ANH".into()));
+    let sang = AiGia::gan(&st, "b", |_, _, _| Ok("```markdown\n# Đề thi\n```".into()));
+    let anh = b64.encode([&[0x89, b'P', b'N', b'G'][..], &[0; 20_000]].concat());
+    let (ma, v) = lam(&st, "van_phong.tai_lieu", "ocr_anh", json!({"anh_base64": anh})).await;
+    assert_eq!((ma, v["van_ban"].as_str(), v["model"].as_str(), mu.so_luot()), (200, Some("# Đề thi"), Some("b/mot"), 1), "{v}");
+    let gui = sang.goi.lock().expect("khoá")[0]["messages"][0]["content"][1]["image_url"]["url"].as_str().expect("ảnh").to_string();
+    assert_eq!(gui, format!("data:image/png;base64,{anh}"));
+    assert_eq!(lam(&st, "van_phong.tai_lieu", "ocr_anh", json!({"anh_base64": b64.encode("<svg>")})).await.0, 502);
+
+    let than = json!({"hanh_dong": "ocr_anh", "tham_so": {"anh_base64": anh}});
+    assert_eq!(goi(&st, "POST", "/api/thiet-bi/van_phong.tai_lieu/hanh-dong", None, than.clone()).await.0, 401);
+    assert_eq!(goi(&st, "POST", "/api/thiet-bi/van_phong.tai_lieu/hanh-dong", Some(&khach), than).await.0, 403);
+    let (_, v) = qt(&st, "GET", "/api/nhat-ky", Value::Null).await;
+    assert!(!v.to_string().contains("Riêng Tư"));
+
+    // Dịch vụ Office giả: kiểm khoá, chép lại lệnh nhận được.
+    let dv = axum::Router::new().fallback(|yc: Request| async move {
+        assert_eq!(yc.headers()["authorization"], "Bearer khoa-dich-vu-gia-0123456789");
+        let duong = yc.uri().path().to_string();
+        let than = axum::body::to_bytes(yc.into_body(), 1 << 20).await.expect("thân");
+        match duong.as_str() {
+            "/tai-len" => axum::Json(json!({"ok": true, "id": "0123456789abcdef", "ten": "0123456789abcdef.docx"})).into_response(),
+            "/tai-xuong/0123456789abcdef" => "TEP".into_response(),
+            _ => axum::Json(json!({"ok": true, "dau_ra": String::from_utf8_lossy(&than)})).into_response(),
+        }
+    });
+    let nghe = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("mở cổng");
+    let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+    tokio::spawn(async move { axum::serve(nghe, dv).await });
+    cai(&st, "van-phong", json!({"office_bat": "1", "dich_vu_url": goc, "khoa_dich_vu": "khoa-dich-vu-gia-0123456789"})).await;
+    let (_, v) = lam(&st, "van_phong.office_ghi", "office_tai_len", json!({"tep_base64": "eA==", "ten_tep": "a.docx"})).await;
+    assert_eq!(v["tep"].as_str(), Some("0123456789abcdef.docx"), "{v}");
+    let (_, v) = lam(&st, "van_phong.office_ghi", "office_set", json!({"tep": "0123456789abcdef.docx", "doi_so": "/body/p[1]\n--prop\ntext=Xin chào"})).await;
+    let nhan: Value = serde_json::from_str(v["dau_ra"].as_str().expect("đầu ra")).expect("JSON");
+    assert_eq!(nhan, json!({"lenh": "set", "doi_so": ["0123456789abcdef.docx", "/body/p[1]", "--prop", "text=Xin chào"]}));
+    let (_, v) = lam(&st, "van_phong.office_doc", "office_tai_ve", json!({"tep": "0123456789abcdef.docx"})).await;
+    assert_eq!(v["tep_base64"].as_str(), Some("VEVQ"), "{v}");
+    assert_eq!(lam(&st, "van_phong.office_doc", "office_tai_ve", json!({"tep": "../../lenh"})).await.0, 502);
+}

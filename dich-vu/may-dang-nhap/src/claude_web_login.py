@@ -25,8 +25,10 @@ from .auto_login import (
     _already_logged_in,
     click_google_oauth_consent,
     do_google_login_steps,
+    tren_accounts,
 )
 from .browser_pool import pool
+from .nut_gui import bam_nut_gui  # W2A: gửi bằng nút của chính ô vừa điền
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +94,13 @@ def submit_2fa_code(profile: str, code: str) -> bool:
     return True
 
 
+#: W2A: giây chờ popup Google chuyển kết quả sang trang chính.
+_CHO_POPUP_GIAY = 25
+#: W2A: hạn và nhịp chờ người trả lời câu hỏi xác minh, như `grok_web_login`.
+CHO_NGUOI_GIAY = 540
+NHIP_CHO_NGUOI_GIAY = 3.0
+
+
 async def _scrape_session_key(ctx) -> str:
     """Read the claude.ai `sessionKey` cookie value from the context."""
     try:
@@ -115,7 +124,7 @@ async def _pick_google_account(page, email: str) -> bool:
     (they show the email/name, not an affirmative button), so we need this.
     """
     try:
-        if "accounts.google.com" not in (page.url or ""):
+        if not tren_accounts(page.url or ""):
             return False
         clicked = await page.evaluate(
             """(email) => {
@@ -210,12 +219,41 @@ async def _run(session: ClaudeWebLoginSession, password: str) -> None:
         await _run_inner(session, password)
     finally:
         pool.xong_dang_nhap(session.profile)
-    if session.state in ("success", "failed"):
+    if session.state in ("success", "failed", "need_human"):
         try:
             await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
             logger.info("closed browser after %s onboard profile=%s", session.state, session.profile)
         except Exception:
             logger.debug("close_profile after onboard skipped", exc_info=True)
+
+async def _dung_cho_nguoi(session: ClaudeWebLoginSession, page) -> bool:
+    """W2A: claude.ai có thể hỏi «chọn ảnh» sau khi Google đã xác nhận. Máy không trả lời thay: giữ nguyên trang đang mở để người
+    chọn (tải lại trang là mất câu hỏi), lượt sau thấy phiên có sẵn thì xong ngay."""
+    from .solvers.turnstile import is_challenge_showing
+
+    if not await is_challenge_showing(page):
+        return False
+    session.state = "need_captcha"
+    session.message = "Google đã xác nhận, claude.ai hỏi thêm một câu chọn ảnh — mở màn hình trình duyệt trả lời rồi để yên: máy tự nhận phiên."
+    session.completed_at = time.time()
+    return True
+
+
+async def _cho_nguoi_xong(session: ClaudeWebLoginSession, ctx) -> None:
+    """W2A: người trả lời xong trong màn hình xem thì nhận phiên luôn, không bắt bấm đăng nhập lại. Chỉ nhìn cookie phiên, không
+    đụng vào trang. Hết hạn chờ thì giữ nguyên trạng thái cần người."""
+    logger.info("claude_login: chờ người xử lý, hồ sơ=%s", session.profile)
+    pool.ghi_nhan_xem()
+    for _ in range(int(CHO_NGUOI_GIAY / NHIP_CHO_NGUOI_GIAY)):
+        await asyncio.sleep(NHIP_CHO_NGUOI_GIAY)
+        key = await _scrape_session_key(ctx)
+        if key:
+            session.session_key = key
+            session.state = "success"
+            session.message = "Đăng nhập Claude Web thành công"
+            session.completed_at = time.time()
+            return
+
 
 async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
     try:
@@ -260,9 +298,10 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
             if await is_challenge_showing(page):
                 session.state = "need_captcha"
                 session.message = (
-                    "Cloudflare đang chặn — hãy mở noVNC để xác minh trực tiếp rồi thử lại."
+                    "Cloudflare đang chặn — mở màn hình trình duyệt, xác minh rồi đăng nhập ngay trong đó: máy tự nhận phiên."
                 )
                 session.completed_at = time.time()
+                await _cho_nguoi_xong(session, ctx)
                 return
         except Exception as exc:
             logger.debug("claude_login: bỏ qua bước kiểm Cloudflare: %s", type(exc).__name__)
@@ -349,7 +388,7 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
                     pass
                 logger.info("claude_login: OAuth popup captured url=%s", getattr(auth_page, "url", "?"))
                 break
-            if "accounts.google.com" in (page.url or ""):
+            if tren_accounts(page.url or ""):
                 auth_page = page
                 logger.info("claude_login: OAuth same-tab redirect")
                 break
@@ -366,7 +405,7 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
                             getattr(auth_page, "url", "?"))
 
         try:
-            on_google = "accounts.google.com" in (auth_page.url or "")
+            on_google = tren_accounts(auth_page.url or "")
         except Exception:
             on_google = False
 
@@ -391,7 +430,7 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
             for _ in range(8):
                 try:
                     u = auth_page.url or ""
-                    if "accounts.google.com" not in u:
+                    if not tren_accounts(u):
                         break  # already left Google (consent auto-granted)
                     if "challenge" in u or await auth_page.locator(
                             'input[type="password"], input[type="email"]').count() > 0:
@@ -413,35 +452,30 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
             # was the bug that left new accounts stuck without a sessionKey.
             for _ in range(12):
                 try:
-                    if auth_page.is_closed() or "accounts.google.com" not in (auth_page.url or ""):
+                    if auth_page.is_closed() or not tren_accounts(auth_page.url or ""):
                         break
                 except Exception:
                     break
                 await click_google_oauth_consent(auth_page, timeout=3.0)
                 await asyncio.sleep(1.5)
 
-        # Actively CLOSE the OAuth popup instead of relying on it auto-closing.
-        # claude.ai sometimes leaves the popup open → the opener never hydrates
-        # and a human has to press X to end the task ("báo thành công mà không
-        # kết thúc"). Only close a real popup, never the opener tab itself.
+        # W2A: cửa sổ phụ rời Google là về một trang của claude.ai, trang này còn phải chuyển kết quả sang trang chính. Đóng ngay
+        # hay tải lại trang chính lúc đó là mất lượt đăng nhập (đo 23/12/2026), nên chờ có phiên rồi mới đóng.
         if auth_page is not page:
-            for _ in range(6):  # popup may still be finishing the OAuth redirect
-                try:
-                    if auth_page.is_closed():
-                        break
-                    u = (auth_page.url or "")
-                    if "accounts.google.com" not in u:  # left Google → OAuth done
-                        await auth_page.close()
-                        logger.info("claude_login: closed OAuth popup after consent")
-                        break
-                except Exception:
+            session.message = "Chờ claude.ai nhận session..."
+            for _ in range(_CHO_POPUP_GIAY):
+                if await _scrape_session_key(ctx):
                     break
+                if await _dung_cho_nguoi(session, page):
+                    await _cho_nguoi_xong(session, ctx)
+                    return
                 await asyncio.sleep(1.0)
-            else:
-                try:
+            try:
+                if not auth_page.is_closed():
                     await auth_page.close()
-                except Exception:
-                    pass
+                    logger.info("claude_login: closed OAuth popup after consent")
+            except Exception:
+                pass
 
         # Wait for the opener tab (claude.ai) to hydrate the session, then scrape.
         session.message = "Chờ claude.ai nhận session..."
@@ -454,11 +488,12 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
         except Exception:
             logger.warning("claude_login: opener not on claude.ai (url=%s)", getattr(page, "url", "?"))
         # The opener may need a reload to pick up the post-OAuth cookie.
-        try:
-            await page.reload(wait_until="domcontentloaded", timeout=20_000)
-        except Exception:
-            pass
-        await asyncio.sleep(3.0)
+        if not await _scrape_session_key(ctx):
+            try:
+                await page.reload(wait_until="domcontentloaded", timeout=20_000)
+            except Exception:
+                pass
+            await asyncio.sleep(3.0)
 
         for _ in range(20):
             key = await _scrape_session_key(ctx)
@@ -552,7 +587,7 @@ async def _run_email(session: ClaudeWebLoginSession) -> None:
         pool.xong_dang_nhap(session.profile)
     # Ở trạng thái need_manual thì GIỮ cửa sổ (người vào noVNC xử lý).
     # Chỉ đóng trình duyệt khi đã xong hẳn (success hoặc failed).
-    if session.state in ("success", "failed"):
+    if session.state in ("success", "failed", "need_human"):
         try:
             await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
             logger.info("closed browser after %s email onboard profile=%s", session.state, session.profile)
@@ -647,29 +682,7 @@ async def _run_email_inner(session: ClaudeWebLoginSession) -> None:
         session.message = "Điền email đăng nhập..."
         await o_email.fill(session.email, timeout=8_000)
 
-        # Bấm nút tiếp tục bằng email
-        nut_gui = False
-        for sel in (
-            'button:has-text("Continue with email")',
-            'button:has-text("Tiếp tục với email")',
-            'button:has-text("Continue")',
-            'button:has-text("Tiếp tục")',
-            'button[type="submit"]',
-        ):
-            try:
-                loc = page.locator(sel).first
-                if await loc.count() > 0 and await loc.is_visible():
-                    await loc.click(timeout=5_000)
-                    nut_gui = True
-                    break
-            except Exception:
-                pass
-        if not nut_gui:
-            try:
-                await page.keyboard.press("Enter")
-            except Exception:
-                pass
-
+        await bam_nut_gui(page, o_email)
         await asyncio.sleep(2.0)
 
         # Kiểm tra thử thách sau khi điền email
@@ -687,6 +700,14 @@ async def _run_email_inner(session: ClaudeWebLoginSession) -> None:
         while time.time() < han_cho_ma:
             if session.pending_code:
                 break
+            # W2A: người có thể nhập mã thẳng trên màn hình trình duyệt.
+            key = await _scrape_session_key(ctx)
+            if key:
+                session.session_key = key
+                session.state = "success"
+                session.message = "Đăng nhập Claude Web thành công"
+                session.completed_at = time.time()
+                return
             await asyncio.sleep(0.5)
 
         if not session.pending_code:
@@ -728,22 +749,7 @@ async def _run_email_inner(session: ClaudeWebLoginSession) -> None:
 
         await o_ma.fill(ma_nhap, timeout=8_000)
 
-        # Bấm nút xác nhận mã nếu có
-        for sel in (
-            'button:has-text("Verify")',
-            'button:has-text("Xác nhận")',
-            'button:has-text("Continue")',
-            'button:has-text("Tiếp tục")',
-            'button[type="submit"]',
-        ):
-            try:
-                loc = page.locator(sel).first
-                if await loc.count() > 0 and await loc.is_visible():
-                    await loc.click(timeout=5_000)
-                    break
-            except Exception:
-                pass
-
+        await bam_nut_gui(page, o_ma)
         await asyncio.sleep(2.0)
 
         # Kiểm tra nếu trang đòi thêm bước lạ sau khi nhập mã

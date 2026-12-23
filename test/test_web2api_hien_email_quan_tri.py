@@ -94,10 +94,10 @@ def test_gom_theo_nhom_loai_mac_dinh_che_va_co_email_khi_quan_tri_xin(may):
     assert r3.status_code in (401, 403) and EMAIL_A not in r3.text
 
 
-def test_giao_dien_quan_tri_xin_email_o_ca_hai_danh_sach_va_hien_email_truoc_email_che():
+def test_giao_dien_quan_tri_xin_email_va_hien_email_truoc_email_che():
     import pathlib
     html = (pathlib.Path(__file__).resolve().parents[1] / "web" / "He-thong-AI.dc.html").read_text(encoding="utf-8")
-    assert "api/tai-khoan/da-luu?hien_email=true" in html and "api/tai-khoan/nhom-loai?hien_email=true" in html
+    assert "'da-luu?hien_email=true'" in html
     import re
     assert "t.email || t.email_che" in html
     # mọi chỗ đọc `email_che` đều phải đứng sau «<biến>.email ||»: không còn chỗ nào hiện thẳng bản che

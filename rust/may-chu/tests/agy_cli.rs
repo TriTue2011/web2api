@@ -1,0 +1,636 @@
+//! Nhà cung cấp Antigravity chạy THẲNG lệnh `agy` (không qua cầu nối HTTP), như lot-map/hàng đợi agy.
+//! Dùng `dich-vu/antigravity-cau-noi/agy_gia.py` làm `agy` để không tốn hạn mức tài khoản thật.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use serde_json::{Value, json};
+use may_chu::agy_cli::{AgyCli, CauHinhAgy, LOI_DAN};
+use may_chu::nha_cung_cap::{NhaCungCapChat, PhanHoiChat};
+
+static DEM: AtomicU32 = AtomicU32::new(0);
+
+struct Tam(PathBuf);
+impl Tam {
+    fn moi(ten: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("agy-test-{ten}-{}-{}", std::process::id(), DEM.fetch_add(1, Ordering::SeqCst)));
+        fs::create_dir_all(&p).expect("tạo thư mục tạm");
+        Tam(p)
+    }
+    fn home(&self, so: usize) -> String {
+        let h = self.0.join(format!("acc{so}"));
+        fs::create_dir_all(&h).expect("tạo HOME");
+        h.to_string_lossy().into_owned()
+    }
+}
+impl Drop for Tam {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn agy_gia() -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../dich-vu/antigravity-cau-noi/agy_gia.py")
+        .canonicalize()
+        .expect("agy_gia.py")
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn dieu_khien(home: &str, v: Value) {
+    fs::write(Path::new(home).join("_agy_gia.json"), serde_json::to_vec(&v).expect("ser")).expect("ghi điều khiển");
+}
+
+fn nhat_ky(home: &str) -> Vec<Value> {
+    fs::read_to_string(Path::new(home).join("_agy_gia_nhat_ky.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// Các lượt chat thật (có `--model`), bỏ lượt `models`/`/usage`.
+fn luot_chat(home: &str) -> Vec<Value> {
+    nhat_ky(home).into_iter().filter(|m| m["argv"].as_array().is_some_and(|a| a.iter().any(|x| x == "--model"))).collect()
+}
+
+fn cau_hinh(homes: Vec<String>) -> CauHinhAgy {
+    CauHinhAgy {
+        bin: agy_gia(),
+        homes,
+        toi_da_dong_thoi: 4,
+        han_gio_s: 20,
+        han_them_s: 5,
+        cho_tai_khoan_s: 0,
+        prompt_toi_da: 120 * 1024,
+        giu_bien: vec![],
+        ttl_models_s: 600,
+        ttl_usage_s: 60,
+        emails: vec![],
+        may_dang_nhap_url: None,
+        may_dang_nhap_khoa: None,
+        cho_phep_loopback: true,
+        han_dang_nhap_s: 10,
+        nhip_dang_nhap_ms: 50,
+        nghi_dang_nhap_s: 600,
+        kho: None,
+    }
+}
+
+async fn dung(cfg: CauHinhAgy) -> Arc<AgyCli> {
+    let a = AgyCli::khoi_tao(cfg);
+    a.lam_moi_models().await.expect("lấy danh mục model");
+    a
+}
+
+fn chat_body(model: &str) -> Value {
+    json!({"model": format!("antigravity/{model}"), "messages": [{"role": "system", "content": "Bạn là trợ lý."}, {"role": "user", "content": "chào"}]})
+}
+
+fn json_cua(ph: PhanHoiChat) -> Value {
+    match ph {
+        PhanHoiChat::Json(b) => serde_json::from_slice(&b).expect("JSON"),
+        PhanHoiChat::Sse(_) => panic!("cần JSON"),
+    }
+}
+
+#[tokio::test]
+async fn test_chat_thanh_cong_chay_dung_lenh_va_dich_model() {
+    let t = Tam::moi("ok");
+    let h = t.home(0);
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    let ids: Vec<String> = a.danh_sach_models().into_iter().map(|m| m.id).collect();
+    assert!(ids.contains(&"gemini-3.8-flash-high".to_string()), "{ids:?}");
+
+    let ph = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("chat");
+    let j = json_cua(ph);
+    assert_eq!(j["object"], "chat.completion");
+    assert_eq!(j["model"], "antigravity/gemini-3.8-flash-high");
+    assert_eq!(j["choices"][0]["message"]["content"], "Đây là câu trả lời giả từ agy.");
+    assert_eq!(j["usage"]["total_tokens"], 14742);
+
+    let l = luot_chat(&h);
+    assert_eq!(l.len(), 1);
+    let argv: Vec<&str> = l[0]["argv"].as_array().expect("argv").iter().filter_map(Value::as_str).collect();
+    let i = argv.iter().position(|x| *x == "-p").expect("-p");
+    assert!(argv[i + 1].starts_with(LOI_DAN), "prompt phải mở đầu bằng lời dặn");
+    assert!(argv[i + 1].contains("[user]\nchào"));
+    for can in ["--sandbox", "--output-format", "json", "--print-timeout"] {
+        assert!(argv.contains(&can), "thiếu {can}: {argv:?}");
+    }
+    let m = argv.iter().position(|x| *x == "--model").expect("--model");
+    assert_eq!(argv[m + 1], "gemini-3.8-flash-high", "tiền tố antigravity/ phải được bỏ");
+}
+
+#[tokio::test]
+async fn test_moi_truong_con_chi_nhan_danh_sach_cho_phep_va_chay_trong_thu_muc_tam_rong() {
+    let t = Tam::moi("env");
+    let h = t.home(0);
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("chat");
+    let l = luot_chat(&h);
+    let env: Vec<&str> = l[0]["env"].as_array().expect("env").iter().filter_map(Value::as_str).collect();
+    assert!(env.contains(&"HOME") && env.contains(&"PATH"), "{env:?}");
+    // Cargo luôn đặt CARGO_PKG_NAME cho tiến trình test: nó KHÔNG được lọt xuống agy (agent có công cụ chạy lệnh).
+    assert!(std::env::var("CARGO_PKG_NAME").is_ok());
+    assert!(!env.iter().any(|k| k.starts_with("CARGO") || k.starts_with("AGY_")), "lọt biến lạ: {env:?}");
+    assert_eq!(l[0]["cwd_rong"], true);
+    let cwd = l[0]["cwd"].as_str().expect("cwd");
+    assert_ne!(cwd, h, "không chạy trong HOME của tài khoản");
+    assert!(!Path::new(cwd).exists(), "thư mục tạm phải được dọn sau lượt");
+}
+
+#[tokio::test]
+async fn test_model_la_tra_404_va_khong_chay_agy() {
+    let t = Tam::moi("la");
+    let h = t.home(0);
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    for m in ["khong-co-trong-danh-muc", "--version", "-p"] {
+        let e = a.chat(&chat_body(m), false).await.expect_err("phải lỗi");
+        assert_eq!((e.ma, e.code.as_deref()), (404, Some("model_not_found")), "{m}");
+    }
+    assert!(luot_chat(&h).is_empty(), "model lạ không bao giờ tới dòng lệnh");
+}
+
+#[tokio::test]
+async fn test_kiem_dau_vao_messages_nul_va_qua_dai() {
+    let t = Tam::moi("vao");
+    let h = t.home(0);
+    let mut cfg = cau_hinh(vec![h.clone()]);
+    cfg.prompt_toi_da = 2048;
+    let a = dung(cfg).await;
+    let mut thieu = chat_body("gemini-3.8-flash-high");
+    thieu["messages"] = json!([]);
+    assert_eq!(a.chat(&thieu, false).await.expect_err("e").ma, 400);
+    let mut nul = chat_body("gemini-3.8-flash-high");
+    nul["messages"] = json!([{"role": "user", "content": "a\u{0}b"}]);
+    assert_eq!(a.chat(&nul, false).await.expect_err("e").ma, 400);
+    let mut vai = chat_body("gemini-3.8-flash-high");
+    vai["messages"] = json!([{"role": "--version", "content": "x"}]);
+    assert_eq!(a.chat(&vai, false).await.expect_err("e").ma, 400);
+    let mut dai = chat_body("gemini-3.8-flash-high");
+    dai["messages"] = json!([{"role": "user", "content": "x".repeat(4000)}]);
+    let e = a.chat(&dai, false).await.expect_err("e");
+    assert_eq!((e.ma, e.code.as_deref()), (400, Some("context_length_exceeded")));
+    // Ảnh không được bỏ im: model sẽ trả lời như đã xem.
+    let mut anh = chat_body("gemini-3.8-flash-high");
+    anh["messages"] = json!([{"role": "user", "content": [{"type": "text", "text": "tả ảnh"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]}]);
+    let e = a.chat(&anh, false).await.expect_err("e");
+    assert_eq!((e.ma, e.code.as_deref()), (400, Some("unsupported_content")));
+    assert!(luot_chat(&h).is_empty());
+}
+
+#[tokio::test]
+async fn test_mot_tai_khoan_can_han_muc_thi_chon_tai_khoan_con_hon() {
+    let t = Tam::moi("chon");
+    let (h0, h1) = (t.home(0), t.home(1));
+    let can = "Gemini Models\tWeekly Limit Remaining\t0%\t2099-01-01T00:00:00Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t2099-01-01T00:00:00Z";
+    dieu_khien(&h0, json!({"usage_table": can}));
+    let a = dung(cau_hinh(vec![h0.clone(), h1.clone()])).await;
+    a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("chat");
+    assert!(luot_chat(&h0).is_empty(), "acc0 cạn Gemini nên không được chọn");
+    assert_eq!(luot_chat(&h1).len(), 1);
+    // Cùng tài khoản đó vẫn dùng được cho họ khác (Claude/GPT còn 100%).
+    a.chat(&chat_body("claude-sonnet-4-6"), false).await.expect("chat claude");
+    assert_eq!(luot_chat(&h0).len() + luot_chat(&h1).len(), 2);
+}
+
+#[tokio::test]
+async fn test_moi_tai_khoan_can_tra_429_kem_retry_after_theo_moc_reset() {
+    let t = Tam::moi("can");
+    let h = t.home(0);
+    let moc = (std::time::SystemTime::now() + std::time::Duration::from_secs(600))
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("t")
+        .as_secs();
+    // Mốc ISO cách 10 phút nữa.
+    let iso = {
+        let (n, s) = (moc / 86400, moc % 86400);
+        // ngày dân sự từ số ngày kể từ 1970 (thuật toán Hinnant)
+        let z = n as i64 + 719468;
+        let era = z.div_euclid(146097);
+        let doe = z.rem_euclid(146097);
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", if m <= 2 { y + 1 } else { y }, m, d, s / 3600, s % 3600 / 60, s % 60)
+    };
+    dieu_khien(&h, json!({"usage_table": format!("Gemini Models\tWeekly Limit Remaining\t0%\t{iso}\nClaude and GPT models\tWeekly Limit Remaining\t0%\t{iso}")}));
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("phải 429");
+    assert_eq!((e.ma, e.code.as_deref()), (429, Some("rate_limit_exceeded")));
+    let ra: u64 = e.tieu_de.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after")).expect("Retry-After").1.parse().expect("số");
+    assert!((590..=601).contains(&ra), "Retry-After = {ra}");
+    assert!(luot_chat(&h).is_empty(), "cạn hạn mức thì không chạy agy");
+    assert!(!a.con_tra_loi());
+}
+
+#[tokio::test]
+async fn test_tai_khoan_dang_ban_thi_503_va_hai_lan_goi_khong_chay_chung_mot_home() {
+    let t = Tam::moi("ban");
+    let h = t.home(0);
+    dieu_khien(&h, json!({"tre": 2}));
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    let (a1, a2) = (a.clone(), a.clone());
+    let dau = tokio::spawn(async move { a1.chat(&chat_body("gemini-3.8-flash-high"), false).await });
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let e = a2.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("phải 503");
+    assert_eq!((e.ma, e.code.as_deref()), (503, Some("accounts_busy")));
+    assert!(e.tieu_de.iter().any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
+    dau.await.expect("join").expect("lượt đầu vẫn xong");
+    assert_eq!(luot_chat(&h).len(), 1, "lượt bị từ chối không được chạy agy");
+}
+
+#[tokio::test]
+async fn test_het_gio_tra_504_va_giet_ca_tien_trinh_chau() {
+    let t = Tam::moi("treo");
+    let h = t.home(0);
+    dieu_khien(&h, json!({"treo": true}));
+    let mut cfg = cau_hinh(vec![h.clone()]);
+    cfg.han_gio_s = 1;
+    cfg.han_them_s = 0;
+    let a = dung(cfg).await;
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("phải 504");
+    assert_eq!((e.ma, e.code.as_deref()), (504, Some("timeout")));
+    let chau = luot_chat(&h)[0]["pid_chau"].as_u64().expect("pid cháu");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let trang_thai = fs::read_to_string(format!("/proc/{chau}/stat")).unwrap_or_default();
+    // Đã chết hẳn hoặc chỉ còn xác chờ dọn (Z) — không còn chạy.
+    assert!(trang_thai.is_empty() || trang_thai.contains(") Z"), "tiến trình cháu {chau} còn sống: {trang_thai}");
+}
+
+#[tokio::test]
+async fn test_loi_cua_agy_phan_loai_theo_cau_truc() {
+    let t = Tam::moi("loi");
+    let h = t.home(0);
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+
+    dieu_khien(&h, json!({"ma_thoat": 7}));
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("e");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+
+    dieu_khien(&h, json!({"status": "ERROR"}));
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("e");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+
+    dieu_khien(&h, json!({"response": "", "denied_actions": [{"tool": "run_command"}]}));
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("e");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("agent_wanted_tool")));
+
+    dieu_khien(&h, json!({"stdout_tho": "đây không phải JSON"}));
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("e");
+    assert_eq!(e.ma, 502);
+    assert!(!e.thong_diep.contains(&h), "lỗi không được lộ đường HOME");
+}
+
+#[tokio::test]
+async fn test_stream_tra_khung_sse_chuan_openai_co_usage_khi_xin() {
+    let t = Tam::moi("sse");
+    let h = t.home(0);
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    let mut body = chat_body("gemini-3.8-flash-high");
+    body["stream"] = json!(true);
+    body["stream_options"] = json!({"include_usage": true});
+    let PhanHoiChat::Sse(khung) = a.chat(&body, true).await.expect("chat") else { panic!("cần SSE") };
+    let van_ban: String = khung.iter().map(|k| String::from_utf8_lossy(k).into_owned()).collect();
+    assert!(van_ban.contains("\"role\":\"assistant\""));
+    assert!(van_ban.contains("Đây là câu trả"), "{van_ban}");
+    assert!(van_ban.contains("\"finish_reason\":\"stop\""));
+    assert!(van_ban.contains("\"total_tokens\":14742"));
+    assert!(van_ban.trim_end().ends_with("data: [DONE]"));
+}
+
+#[tokio::test]
+async fn test_khong_mo_tep_nao_duoi_gemini_cua_agy() {
+    // Thư mục `.gemini` chứa token của agy: nhà cung cấp chỉ chạy lệnh, không bao giờ mở nó.
+    let t = Tam::moi("gem");
+    let h = t.home(0);
+    let g = Path::new(&h).join(".gemini/antigravity-cli");
+    fs::create_dir_all(&g).expect("mkdir");
+    fs::write(g.join("oauth_creds.json"), b"BI-MAT-KHONG-DUOC-DOC").expect("ghi");
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    let ph = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("chat");
+    assert!(!format!("{:?}", json_cua(ph)).contains("BI-MAT"));
+    let suc_khoe = a.trang_thai_suc_khoe().expect("sức khoẻ").to_string();
+    assert!(!suc_khoe.contains(&h) && !suc_khoe.contains("BI-MAT"), "{suc_khoe}");
+}
+
+#[tokio::test]
+async fn test_tai_khoan_can_giua_chung_thi_tu_doi_sang_tai_khoan_khac() {
+    let t = Tam::moi("doi");
+    let (h0, h1) = (t.home(0), t.home(1));
+    // acc0: lúc đọc đệm còn 100% nhưng lượt chat hỏng; hỏi lại /usage thì đã cạn → phải đổi sang acc1.
+    let can = "Gemini Models\tWeekly Limit Remaining\t0%\t2099-01-01T00:00:00Z";
+    dieu_khien(&h0, json!({"ma_thoat": 7, "usage_sau_chat": can}));
+    let a = dung(cau_hinh(vec![h0.clone(), h1.clone()])).await;
+    let j = json_cua(a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("phải tự đổi tài khoản"));
+    assert_eq!(j["choices"][0]["message"]["content"], "Đây là câu trả lời giả từ agy.");
+    assert_eq!(luot_chat(&h0).len(), 1, "acc0 được thử đúng một lần");
+    assert_eq!(luot_chat(&h1).len(), 1, "acc1 nhận lượt chạy lại");
+    // Lượt sau không còn thử acc0 (đệm đã ghi cạn).
+    a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("chat");
+    assert_eq!(luot_chat(&h0).len(), 1);
+    assert_eq!(luot_chat(&h1).len(), 2);
+}
+
+#[tokio::test]
+async fn test_luot_hong_ma_hang_muc_van_con_thi_khong_doi_va_tra_loi_nguyen_loi() {
+    let t = Tam::moi("khongdoi");
+    let (h0, h1) = (t.home(0), t.home(1));
+    dieu_khien(&h0, json!({"ma_thoat": 7}));
+    dieu_khien(&h1, json!({"ma_thoat": 7}));
+    let a = dung(cau_hinh(vec![h0.clone(), h1.clone()])).await;
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("phải 502");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+    assert_eq!(luot_chat(&h0).len() + luot_chat(&h1).len(), 1, "hạn mức còn nên không được thử tài khoản khác");
+}
+
+// ── tự đăng nhập lại (agy login --no-browser + dịch vụ đăng nhập tự động) ─────────────────────
+
+use axum::extract::{Path as DuongDan, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use std::sync::Mutex;
+
+const KHOA_DV: &str = "khoa-dich-vu-gia";
+
+#[derive(Clone, Default)]
+struct DvGia {
+    nhan: Arc<Mutex<Vec<(String, Value)>>>,
+    trang_thai: Arc<Mutex<Vec<String>>>,
+    auth_url: Arc<Mutex<String>>,
+    sai_state: bool,
+}
+
+fn xac_thuc(h: &HeaderMap) -> bool {
+    h.get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {KHOA_DV}"))
+}
+
+async fn dv_onboard(State(d): State<DvGia>, h: HeaderMap, Json(b): Json<Value>) -> (StatusCode, Json<Value>) {
+    if !xac_thuc(&h) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({})));
+    }
+    *d.auth_url.lock().expect("lock") = b["auth_url"].as_str().unwrap_or("").to_string();
+    d.nhan.lock().expect("lock").push(("onboard".into(), b));
+    (StatusCode::OK, Json(json!({"state": "starting"})))
+}
+
+async fn dv_status(State(d): State<DvGia>, h: HeaderMap, DuongDan(p): DuongDan<String>) -> (StatusCode, Json<Value>) {
+    if !xac_thuc(&h) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({})));
+    }
+    d.nhan.lock().expect("lock").push(("status".into(), json!({"profile": p})));
+    let tt = {
+        let mut v = d.trang_thai.lock().expect("lock");
+        if v.len() > 1 { v.remove(0) } else { v.first().cloned().unwrap_or_else(|| "running".into()) }
+    };
+    if tt == "success" {
+        let url = d.auth_url.lock().expect("lock").clone();
+        let state = url.split("state=").last().unwrap_or("").split('&').next().unwrap_or("").to_string();
+        let state = if d.sai_state { "GIAMAO".to_string() } else { state };
+        return (StatusCode::OK, Json(json!({"state": "success", "callback_url": format!("https://antigravity.google/oauth-callback?code=MA-DUNG-MOT-LAN&state={state}")})));
+    }
+    (StatusCode::OK, Json(json!({"state": tt})))
+}
+
+async fn dv_gia(trang_thai: &[&str], sai_state: bool) -> (String, DvGia) {
+    let d = DvGia { trang_thai: Arc::new(Mutex::new(trang_thai.iter().map(|s| s.to_string()).collect())), sai_state, ..Default::default() };
+    let app = Router::new()
+        .route("/v1/agy/onboard", post(dv_onboard))
+        .route("/v1/agy/{profile}/onboard-status", get(dv_status))
+        .with_state(d.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", l.local_addr().expect("addr"));
+    tokio::spawn(async move { axum::serve(l, app).await.expect("serve") });
+    (url, d)
+}
+
+fn cau_hinh_dang_nhap(home: &str, dv_url: Option<&str>) -> CauHinhAgy {
+    let mut c = cau_hinh(vec![home.to_string()]);
+    c.emails = vec!["ten.thu.nghiem@gmail.com".to_string()];
+    c.may_dang_nhap_url = dv_url.map(str::to_string);
+    c.may_dang_nhap_khoa = dv_url.map(|_| KHOA_DV.to_string());
+    c
+}
+
+#[tokio::test]
+async fn test_mat_phien_thi_tu_dang_nhap_khong_dan_tay_roi_chay_lai_luot() {
+    let t = Tam::moi("dn1");
+    let h = t.home(0);
+    let (dv, d) = dv_gia(&["running", "running", "success"], false).await;
+    let a = dung(cau_hinh_dang_nhap(&h, Some(&dv))).await;
+    dieu_khien(&h, json!({"da_dang_nhap": false})); // sau khi đã có danh mục model: phiên hết hạn
+    let j = json_cua(a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("phải tự đăng nhập lại rồi chạy được"));
+    assert_eq!(j["choices"][0]["message"]["content"], "Đây là câu trả lời giả từ agy.");
+
+    let nhan = d.nhan.lock().expect("lock").clone();
+    let onboard: Vec<&Value> = nhan.iter().filter(|(k, _)| k == "onboard").map(|(_, v)| v).collect();
+    assert_eq!(onboard.len(), 1);
+    assert!(onboard[0]["auth_url"].as_str().expect("url").starts_with("https://accounts.google.com/o/oauth2/auth"));
+    assert_eq!(onboard[0]["email"], "ten.thu.nghiem@gmail.com");
+    assert_eq!(onboard[0]["password"], "", "mật khẩu không bao giờ đi qua mã này; dịch vụ tự tra từ kho");
+    assert_eq!(onboard[0]["totp_secret"], "");
+    assert!(nhan.iter().any(|(k, v)| k == "status" && v["profile"] == "agy-ten-thu-nghiem-gmail-com"));
+    assert_eq!(luot_chat(&h).len(), 2, "một lượt hỏng vì mất phiên + một lượt chạy lại sau khi đăng nhập");
+    let dang_nhap: Vec<Value> = nhat_ky(&h).into_iter().filter(|m| m["argv"] == json!(["login", "--no-browser"])).collect();
+    assert_eq!(dang_nhap.len(), 1);
+    assert_eq!(dang_nhap[0]["da_nhan_ma_hop_le"], true);
+    assert!(!a.trang_thai_suc_khoe().expect("sk").to_string().contains("MA-DUNG-MOT-LAN"));
+}
+
+#[tokio::test]
+async fn test_khong_cau_hinh_dich_vu_thi_khong_tu_dang_nhap_va_tra_loi_nguyen_loi() {
+    let t = Tam::moi("dn2");
+    let h = t.home(0);
+    let a = dung(cau_hinh_dang_nhap(&h, None)).await;
+    dieu_khien(&h, json!({"da_dang_nhap": false}));
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("phải 502");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+    assert!(nhat_ky(&h).iter().all(|m| m["argv"] != json!(["login", "--no-browser"])));
+}
+
+#[tokio::test]
+async fn test_dich_vu_doi_nguoi_thi_dung_va_noi_ro_ly_do_khong_doan() {
+    let t = Tam::moi("dn3");
+    let h = t.home(0);
+    let (dv, _d) = dv_gia(&["running", "need_code"], false).await;
+    let a = dung(cau_hinh_dang_nhap(&h, Some(&dv))).await;
+    dieu_khien(&h, json!({"da_dang_nhap": false}));
+    assert_eq!(a.dang_nhap_tu_dong(0).await, Err("can_nguoi:need_code".to_string()));
+    // Vừa thử xong thì chưa thử lại ngay (tránh dồn Google bằng các lượt đăng nhập liên tiếp).
+    assert_eq!(a.dang_nhap_tu_dong(0).await, Err("vua_thu".to_string()));
+}
+
+#[tokio::test]
+async fn test_callback_sai_state_thi_agy_tu_choi_va_khong_coi_la_dang_nhap() {
+    let t = Tam::moi("dn4");
+    let h = t.home(0);
+    let (dv, _d) = dv_gia(&["success"], true).await;
+    let a = dung(cau_hinh_dang_nhap(&h, Some(&dv))).await;
+    dieu_khien(&h, json!({"da_dang_nhap": false}));
+    assert_eq!(a.dang_nhap_tu_dong(0).await, Err("agy_tu_choi_ma".to_string()));
+    assert!(!Path::new(&h).join("_agy_gia_da_dang_nhap").exists());
+}
+
+#[tokio::test]
+async fn test_sai_khoa_dich_vu_thi_loi_dich_vu_va_thieu_email_thi_khong_goi() {
+    let t = Tam::moi("dn5");
+    let h = t.home(0);
+    let (dv, d) = dv_gia(&["success"], false).await;
+    let mut cfg = cau_hinh_dang_nhap(&h, Some(&dv));
+    cfg.may_dang_nhap_khoa = Some("khoa-sai".to_string());
+    let a = dung(cfg).await;
+    dieu_khien(&h, json!({"da_dang_nhap": false}));
+    assert_eq!(a.dang_nhap_tu_dong(0).await, Err("dich_vu_loi".to_string()));
+
+    let t2 = Tam::moi("dn5b");
+    let h2 = t2.home(0);
+    let mut cfg2 = cau_hinh_dang_nhap(&h2, Some(&dv));
+    cfg2.emails = vec![String::new()];
+    let a2 = dung(cfg2).await;
+    assert_eq!(a2.dang_nhap_tu_dong(0).await, Err("thieu_email".to_string()));
+    assert!(d.nhan.lock().expect("lock").is_empty(), "khoá sai bị chặn từ cổng; thiếu email thì không gọi gì");
+}
+
+#[tokio::test]
+async fn test_dich_vu_dang_nhap_o_dia_chi_metadata_bi_chan_ssrf() {
+    let t = Tam::moi("dn_ssrf");
+    let h = t.home(0);
+    let cfg = cau_hinh_dang_nhap(&h, Some("http://169.254.169.254"));
+    let a = dung(cfg).await;
+    dieu_khien(&h, json!({"da_dang_nhap": false}));
+    assert_eq!(a.dang_nhap_tu_dong(0).await, Err("url_dich_vu_bi_chan".to_string()));
+}
+
+// ── tài khoản nối từ trang Tài khoản ──
+
+const CB: &str = "https://antigravity.google/oauth-callback?code=ma-gia&state=ST-GIA-1";
+
+struct Kho(Tam);
+
+impl Kho {
+    fn moi(ten: &str) -> Self {
+        Kho(Tam::moi(ten))
+    }
+
+    fn mo(&self) -> (may_chu::AppState, Arc<dyn NhaCungCapChat>) {
+        let dir = self.0.0.to_string_lossy().into_owned();
+        let st = may_chu::AppState::moi(may_chu::cau_hinh::CauHinh::tu_tra_cuu(|k| match k {
+            "WEB2API_DATA" => Some(dir.clone()),
+            "WEB2API_ADMIN_KEY" => Some("khoa-quan-tri-gia-agy-0001".into()),
+            _ => None,
+        }))
+        .expect("trạng thái");
+        let mut cfg = cau_hinh(vec![]);
+        cfg.ttl_models_s = 0;
+        may_chu::agy_cli::dang_ky(cfg, &st.cau_hinh, st.bo_giai_ma.as_ref(), &st.nha_cung_cap);
+        let a = st.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "antigravity").expect("đã đăng ký");
+        (st, a)
+    }
+
+    /// Các HOME đang có trên đĩa.
+    fn home(&self) -> Vec<String> {
+        let ds = fs::read_dir(self.0.0.join("bi_mat/mo-dun/antigravity")).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect::<Vec<_>>());
+        ds.unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+    }
+}
+
+async fn noi(a: &Arc<dyn NhaCungCapChat>, email: &str) {
+    let lk = a.lien_ket().expect("liên kết");
+    assert!(lk.mo_dang_nhap(email).await.expect("mở").is_some());
+    lk.nhan_dang_nhap(email, CB).await.expect("nối");
+}
+
+/// Đợi lượt lấy danh mục model chạy nền xong, kẻo nó đang giữ tài khoản.
+async fn doi_model(a: &Arc<dyn NhaCungCapChat>) {
+    for _ in 0..100 {
+        if !a.danh_sach_models().is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("không có danh mục model");
+}
+
+#[tokio::test]
+async fn test_noi_tai_khoan_roi_chat_mo_lai_van_con_va_go_thi_sach() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let k = Kho::moi("noi");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    assert!(!a.dang_dung() && !lk.bang_ma() && lk.dung_duoc("a@example.com").is_none(), "chưa có tài khoản thì ẩn");
+
+    // Địa chỉ quay về lạ, hoặc không phải của lượt này: không nhận và không để lại HOME.
+    for sai in ["https://antigravity.google.evil.example/oauth-callback?code=x&state=ST-GIA-1", "https://antigravity.google/oauth-callback?code=x&state=KHAC"] {
+        let url = lk.mo_dang_nhap("a@example.com").await.expect("mở").expect("địa chỉ");
+        assert!(url.starts_with("https://accounts.google.com/"));
+        assert!(lk.nhan_dang_nhap("a@example.com", sai).await.is_err());
+        assert!(k.home().is_empty() && lk.dung_duoc("a@example.com").is_none(), "{sai}");
+    }
+    assert!(lk.nhan_dang_nhap("a@example.com", CB).await.is_err(), "không có lượt nào đang chờ");
+
+    noi(&a, "A@example.com").await;
+    assert!(a.dang_dung() && lk.dung_duoc("a@example.com") == Some(true) && a.vai_tro("a@example.com") == Some("dang_dung"));
+    assert!(lk.mo_dang_nhap("a@example.com").await.expect("mở").is_none(), "đang dùng được thì không nối lại");
+    let home = k.home();
+    assert_eq!(home.len(), 1);
+    assert_eq!(fs::metadata(&home[0]).expect("HOME").permissions().mode() & 0o777, 0o700);
+    let cd: Value = serde_json::from_slice(&fs::read(Path::new(&home[0]).join(".gemini/antigravity-cli/settings.json")).expect("cài đặt")).expect("JSON");
+    assert!(cd["enableTerminalSandbox"] == true && cd["toolPermission"] == "proceed-in-sandbox");
+    doi_model(&a).await;
+    json_cua(a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("chat"));
+    let hm = lk.han_muc("a@example.com").expect("hạn mức");
+    assert!(hm["da_dung_pct"] == 0 && hm["het"] == false, "{hm}");
+    let kho = fs::read_to_string(k.0.0.join("bi_mat/mo-dun/antigravity/tai_khoan.json")).expect("kho");
+    assert!(!kho.contains("ma-gia") && !kho.contains("code="));
+
+    let (_st2, b) = k.mo();
+    assert_eq!(b.lien_ket().expect("liên kết").dung_duoc("a@example.com"), Some(true), "khởi động lại vẫn còn");
+    b.lien_ket().expect("liên kết").go("a@example.com");
+    assert!(k.home().is_empty() && !b.dang_dung());
+}
+
+#[tokio::test]
+async fn test_phien_chet_thi_sang_tai_khoan_ke_va_bao_can_dang_nhap_lai() {
+    let k = Kho::moi("chet");
+    let (_st, a) = k.mo();
+    noi(&a, "a@example.com").await;
+    let ha = k.home().remove(0);
+    noi(&a, "b@example.com").await;
+    doi_model(&a).await;
+    dieu_khien(&ha, json!({"da_dang_nhap": false}));
+    let _ = fs::remove_file(Path::new(&ha).join("_agy_gia_da_dang_nhap"));
+    json_cua(a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("tài khoản kế trả lời"));
+    assert_eq!(a.phien_hong(), ["a@example.com"]);
+    assert_eq!((a.vai_tro("a@example.com"), a.vai_tro("b@example.com")), (Some("loi"), Some("dang_dung")));
+    let nghi = a.nghi("a@example.com");
+    assert!(nghi.len() == 1 && nghi[0].viec.is_empty() && nghi[0].hoi_luc.is_none() && a.nghi("b@example.com").is_empty(), "{nghi:?}");
+
+    let (_st2, b) = k.mo();
+    assert_eq!(b.phien_hong(), ["a@example.com"], "khởi động lại vẫn nhớ phiên hỏng");
+    noi(&b, "a@example.com").await;
+    assert!(b.phien_hong().is_empty() && b.vai_tro("a@example.com") == Some("dang_dung"), "nối lại về đúng chỗ cũ");
+    assert_eq!(k.home().len(), 2, "HOME cũ đã dọn");
+}
+
+#[tokio::test]
+async fn test_nhieu_tai_khoan_chi_ba_cai_lam_viec() {
+    let k = Kho::moi("ba");
+    let (_st, a) = k.mo();
+    for i in 0..5 {
+        noi(&a, &format!("tk{i}@example.com")).await;
+    }
+    doi_model(&a).await;
+    json_cua(a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("chat"));
+    let da_hoi = k.home().iter().filter(|h| nhat_ky(h).iter().any(|m| m["argv"].as_array().is_some_and(|v| v.iter().any(|x| x == "/usage")))).count();
+    assert_eq!(da_hoi, 3);
+    let vai: Vec<_> = (0..5).map(|i| a.vai_tro(&format!("tk{i}@example.com")).unwrap_or("-")).collect();
+    assert_eq!(vai, ["dang_dung", "du_phong", "cho", "du_tru", "du_tru"]);
+}

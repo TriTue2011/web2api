@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 from pydantic import BaseModel
+from .auto_login import tren_accounts  # W2A: nhận trang Google theo tên máy chủ
 from .browser_pool import pool
 
 logger = logging.getLogger(__name__)
@@ -763,7 +764,7 @@ async def run_codex_onboard(req: CodexOnboardReq) -> dict[str, Any]:
 
             # ── Google accountchooser (after Tiếp tục với Google) ──
             # Same rule as OpenAI chooser: tile if present, else another account
-            if "accounts.google.com" in url and (
+            if tren_accounts(url) and (
                 "accountchooser" in url
                 or "Chọn tài khoản" in content
                 or "Choose an account" in content

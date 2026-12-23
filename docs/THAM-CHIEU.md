@@ -50,6 +50,11 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `openaicodex` (OpenAI Codex, đăng nhập OAuth PKCE) | Có — đăng nhập OAuth (state dùng một lần có hạn, redirect khớp tuyệt đối, bộ nghe callback chỉ loopback và tự đóng), lưu/làm mới token (khoá chống đua + lùi dần + phân loại lỗi theo cấu trúc), theo dõi hạn mức từ header `x-codex-*`/`/wham/usage`, tài khoản deactivated chờ duyệt; kiểm với máy chủ OAuth/Codex giả; **chưa kiểm với tài khoản thật** | 20/10/2026 |
 | Module `grok-web` (Grok Web qua giao thức web grok.com, cookie người dùng) | Thử nghiệm — kiểm với máy chủ WebSocket giả; gắn danh tính chung (NV80, cùng khuôn NV77); tái dùng hồ sơ Google NV93 (Cloudflare → nhận bằng cấu trúc → `can_nguoi`, không tự tích/giải); **chưa kiểm với grok.com thật** (cần cookie tài khoản thật) | 0.1.0 · 17/10/2026 |
 | Module `grok-api` (Grok API, khoá API chính thức xAI qua endpoint OpenAI) | Có — chat stream/không stream, xoay nhiều khoá + cho khoá nghỉ theo phân loại lỗi cấu trúc, kiểm với máy chủ giả; **chưa kiểm với api.x.ai thật** (cần khoá xAI thật) | 17/10/2026 |
+| Module `viettel-ai` (Viettel AI: gói Trải nghiệm và Model Hub) | Có trên lõi Rust — đọc, nghe, giấy tờ và biển số xe, trò chuyện; kiểm với máy chủ giả, **chưa kiểm với khoá thật** | 23/12/2026 |
+| Module `meta-ai` (Meta AI, meta.ai) | Có trên lõi Rust — trò chuyện, tìm web, vẽ và sửa ảnh; đã thử với tài khoản thật | 24/12/2026 |
+| Module `email` (Email, kênh gửi và nhận) | Có — gửi qua SMTP, nhận qua IMAP, nhiều hộp thư; chỉ nhận người gửi đã cho phép; có bản Rust | 22/11/2026 |
+| Module `nha-tien-ich` (Nhà tiện ích) | Có — kịch bản, cảnh báo, nhận diện tình huống, giám sát điện, cảm biến ghép; có bản Rust | 23/10/2026 |
+| Module `tuvanhanh` (Tự vận hành) | Có — làm mới phiên, theo dõi sức khoẻ nguồn, khôi phục module lỗi, báo và hỏi chủ nhà; có bản Rust | 22/11/2026 |
 | Module `ho-so-google` + API hồ sơ Google (`GET`/`POST /api/danh-tinh`, `GET …/{id}/trang-thai`, `POST …/{id}/ma-2fa`, `DELETE …/{id}`) và tái dùng provider (`POST /api/tai-khoan/tai-dung`): một hồ sơ = một tài khoản Google đã đăng nhập sống; provider «Đăng nhập bằng Google» trong hồ sơ; CAPTCHA/xác minh → «cần người» + noVNC | Có — kiểm với dịch vụ trình duyệt giả + trình duyệt giả (NV92); **chưa kiểm với Google/dịch vụ thật** | 17/10/2026 |
 | Module `telegram-bot` (Telegram, kênh gửi ra văn bản qua Bot API) | Có — chuẩn `kenh_ra` (`POST /api/gui/telegram-bot`): một bot token, nhiều đích do chủ máy khai (đích → chat, không «bot mặc định»); tin dài tách ở ranh giới dòng (tối đa 5 tin); token chặn rò qua log (logger httpx/httpcore nâng lên WARNING, không `str()` ngoại lệ); `kenh_ra()` không token/chat_id thô; kiểm với máy chủ Telegram giả; **chưa kiểm với api.telegram.org thật** | 18/10/2026 |
 | Module `zte-e2633` (nguồn máy mạng WiFi, chỉ đọc; **VAI TRÒ DỰ PHÒNG** — chỉ bật khi không có Home Assistant đọc ZTE, bộ phát có thể chỉ cho một phiên): đăng nhập bộ phát ZTE E2633, đọc danh sách máy WiFi thành thực thể C1 (`loai: may_mang`, `rui_ro_mac_dinh: doc`, `thuc_hien` luôn từ chối); `cai()` kiểm biên rồi lưu cấu hình ngay (đăng nhập thử chỉ sinh cảnh báo `ma_loi`/`canh_bao`); giữ MỘT phiên, hết phiên đăng nhập lại đúng 1 lần; `suc_khoe()` không đăng nhập lại mỗi lần (tối đa 1 lần mỗi `khoang_cach_dang_nhap_phut`, mặc định 10); bị từ chối → tạm ngừng 30 phút rồi tự hồi phục (trang lạ/token rỗng không tạm ngừng dài — phân loại bằng cấu trúc); đọc hỏng là lỗi, giữ dữ liệu cũ; `dia_chi` qua kiểm SSRF của `app/tu_xa.py` | Có — kiểm với bộ phát giả (đúng thứ tự trường + header `check`, hết phiên đăng nhập lại 1 lần, đọc hỏng giữ dữ liệu cũ, không trả «0 máy»); **chưa kiểm với bộ phát thật** (ánh xạ trường JSON suy từ tóm tắt giao thức) | 19/10/2026 |
@@ -210,7 +215,7 @@ module đã cài (`bat: false` để tạm tắt). Lưu ở `<WEB2API_DATA>/comb
 `/api/combo` (chỉ khoá quản trị). Trạng thái cầu chì, hạ bậc, dính tài khoản nằm trong bộ nhớ — khởi động lại là sạch.
 
 **Gọi.** `model: "combo/<tên>"` hoặc tên trần `"<tên>"` (không «/») trên `POST /v1/chat/completions` (cả stream) và
-`POST /v1/images/generations`; đường khác trả `501`. Thứ tự phân giải `model`: tiền tố thuộc một module (kể cả module
+`POST /v1/images/generations`; đường khác trả `501` (máy chủ Rust nhận thêm nói, nhúng, xếp hạng: `docs/RUST-MAY-CHU.md`). Thứ tự phân giải `model`: tiền tố thuộc một module (kể cả module
 mang tiền tố `combo` — module được ưu tiên, combo khi ấy gọi bằng tên trần) → `combo/<tên>` → tên trần trùng tên combo.
 Không tạo được combo trùng tiền tố module đang có, tên `combo`/`trang-thai`, hay lồng combo trong combo. Khoá khách
 cần phạm vi của ĐƯỜNG đang gọi (`chat` cho chat, `anh` cho ảnh). Lượt gọi module thường không đọc `combo.json`.
@@ -1658,7 +1663,7 @@ curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
 **Giới hạn.**
 - Chỉ hỗ trợ chat văn bản (chưa hỗ trợ ảnh, âm thanh, video hay gọi công cụ).
 - Tiêu tốn hạn mức token cao (tối thiểu ≈12.500 token/lượt) do khung agent của `agy` nạp ngữ cảnh hệ thống.
-- Chưa đo trên `agy` thật để tránh tiêu tốn hạn mức tài khoản của chủ máy.
+- Bản Python (cầu nối) chưa đo trên `agy` thật. Máy chủ Rust gọi thẳng `agy`, tự nối theo tài khoản Google đã đăng nhập: xem `docs/RUST-MAY-CHU.md`.
 
 ---
 
@@ -1814,8 +1819,11 @@ chỉ đọc lấy hiểu, tự viết lại). **Chưa kiểm với gemini.googl
 **Mô hình theo thực tế tài khoản (NV102).** Danh sách model lấy từ khối nhúng `<script id="model-list">` trong HTML trang chủ `gemini.google.com` của tài khoản đã đăng nhập qua `lay_model_kha_dung()`. Tên model được chuẩn hoá qua `chuan_hoa_ma_model`, lọc mã >128 ký tự hoặc chứa ký tự điều khiển, cắt tối đa `TOI_DA_MODEL`. Bảng tĩnh `gemini-3-flash`, `gemini-3-pro` chỉ là dự phòng khi không bóc được từ HTML. Hỗ trợ bổ sung hoặc ghi đè nhãn qua `model-bo-sung`. Người dùng chỉ đích danh model lạ trả lỗi 400 rõ ràng, không âm thầm chạy model khác. **CHƯA KIỂM với dịch vụ thật** (kiểm bằng máy chủ giả).
 
 **Cần gì.**
-- Một hoặc nhiều bộ cookie từ tab gemini.google.com đã đăng nhập (DevTools F12 → Application → Cookies), dạng
-  `k1=v1; k2=v2`. Cần ít nhất `__Secure-1PSID`; `__Secure-1PSIDTS` giúp phiên bền hơn. Cookie hết hạn thì export lại.
+- Một hoặc nhiều chuỗi cookie ĐẦY ĐỦ của một request đã đăng nhập tới gemini.google.com, dạng `k1=v1; k2=v2; ...`.
+  Cách lấy: cửa sổ ẩn danh → đăng nhập gemini.google.com → DevTools (F12) → Network → tải lại trang → chọn một request tới gemini.google.com → Request Headers → chép NGUYÊN giá trị header `Cookie`, gồm mọi cookie của request đó. Không chép riêng `__Secure-1PSID`/`__Secure-1PSIDTS`
+  từ Application → Cookies: Google đòi đủ bộ nên thiếu cookie là trang trả về thiếu mã phiên `SNlM0e`. Chép xong đóng
+  ngay cửa sổ ẩn danh, vì để mở thì Google xoay `__Secure-1PSIDTS` làm chuỗi vừa chép hết hiệu lực. Hết hạn thì lấy lại.
+  (Theo hướng dẫn của luuquangvu/Gemini-FastAPI.)
 - Mạng ra tới `gemini.google.com` (khớp `tai_nguyen.mang_ra` trong manifest).
 - RAM/đĩa: chưa đo.
 
@@ -1966,7 +1974,7 @@ nhập từ kho công khai TriTue2011/chatgpt2api
 (`captcha-solver/src/grok_web_login.py`, chỉ đọc lấy hiểu, tự viết lại).
 **Chưa kiểm với grok.com thật.**
 
-**Mô hình và model bổ sung (NV102).** grok.com không có điểm cuối lấy danh sách model qua web. Bốn chế độ mặc định: `grok/fast`, `grok/auto`, `grok/expert`, `grok/heavy`. Quản trị viên khai thêm model mới hoặc ghi đè nhãn hiển thị qua API `PUT /api/modules/grok-web/model-bo-sung` (lưu bền vững). Chat chỉ cho phép các chế độ tĩnh hoặc model bổ sung đã khai; gọi chế độ lạ trả lỗi 400 `invalid_request_error` (mã `model_not_found`), không tự rơi về `fast`. **CHƯA KIỂM với grok.com thật** (kiểm bằng máy chủ giả).
+**Mô hình và model bổ sung (NV102).** grok.com không có điểm cuối lấy danh sách model qua web. Trên máy chủ Rust, tên chế độ lạ (`grok/<tên>`) được gửi nguyên cho grok.com, nên chế độ mới của họ dùng được ngay. Bốn chế độ mặc định: `grok/fast`, `grok/auto`, `grok/expert`, `grok/heavy`. Quản trị viên khai thêm model mới hoặc ghi đè nhãn hiển thị qua API `PUT /api/modules/grok-web/model-bo-sung` (lưu bền vững). Chat chỉ cho phép các chế độ tĩnh hoặc model bổ sung đã khai; gọi chế độ lạ trả lỗi 400 `invalid_request_error` (mã `model_not_found`), không tự rơi về `fast`. **CHƯA KIỂM với grok.com thật** (kiểm bằng máy chủ giả).
 
 **Cần gì.**
 - Gói Python `websockets`, `httpx` phải có trong ảnh (đã nằm trong `requirements.txt`).
@@ -2252,6 +2260,63 @@ curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
 - Chỉ khả năng chat; chưa có ảnh/video (xAI chưa mở qua endpoint này).
 - **Chưa kiểm với api.x.ai thật** (cần khoá xAI thật) — mới kiểm với máy chủ giả
   (`test/test_web2api_nv90_grok_api.py`).
+
+### Module viettel-ai — Viettel AI
+
+**Mô tả.** Đọc tiếng Việt ra tiếng, nghe ra chữ, đọc biển số và giấy tờ xe, trò chuyện bằng Viettel AI. Có hai nguồn,
+nhập một hoặc cả hai: token gói Trải nghiệm (có lượt miễn phí) và khoá API Model Hub. Đọc và nghe dùng gói Trải nghiệm
+trước; hết lượt hoặc lỗi thì sang Model Hub. **Chỉ chạy trên lõi Rust** (`rust/may-chu/src/viettel_ai.rs`); lõi Python
+cài được nhưng báo rõ là không chạy. Tiền tố model: `viettel-ai`. Hạng: `A`.
+
+**Cần gì.** Tài khoản ở https://viettelai.vn; container ra được Internet tới `viettelai.vn`.
+
+**Cách cài.** `POST $W/api/modules/viettel-ai/cai` với `{"cau_hinh": {"token_trai_nghiem": ["…"], "api_keys": ["…"]}}`.
+Mỗi token được kiểm bằng một câu đọc rất ngắn, tốn 8 ký tự hạn mức.
+
+**Cấu hình.**
+
+| Trường | Bắt buộc | Ý nghĩa |
+|---|---|---|
+| `token_trai_nghiem` | Cần ít nhất một trong hai | Token gói Trải nghiệm: đọc, nghe, biển số xe |
+| `api_keys` | Cần ít nhất một trong hai | Khoá Model Hub: trò chuyện, đọc giấy tờ xe, dự phòng cho đọc và nghe |
+
+**Ví dụ dùng.**
+
+```bash
+curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
+  -d '{"model": "viettel-ai/<tên model>", "input": "Xin chào cả nhà"}' $W/v1/audio/speech -o chao.mp3
+```
+
+**Giới hạn.**
+- Gói Trải nghiệm đọc tối đa 500 ký tự mỗi lượt. Bài dài được chia theo câu, gọi nhiều lượt rồi nối thành một tệp; một
+  đoạn hỏng thì cả bài chuyển sang Model Hub, không trả bài thiếu đoạn.
+- Nghe qua Model Hub mà người gọi không nêu ngôn ngữ thì w2a khai tiếng Việt.
+- **Chưa kiểm với khoá thật** — mới kiểm với máy chủ giả (`rust/may-chu/tests/viettel_ai.rs`).
+
+### Module meta-ai — Meta AI (meta.ai)
+
+**Mô tả.** Trò chuyện, tìm web, vẽ và sửa ảnh bằng tài khoản Meta của bạn, qua đúng giao thức của trang meta.ai
+(WebSocket). **Chỉ chạy trên lõi Rust** (`rust/may-chu/src/meta_ai.rs`); lõi Python cài được nhưng báo rõ là không
+chạy. Tiền tố model: `meta-ai`. Hạng: `A`.
+
+**Cần gì.** Một tài khoản Meta vào được meta.ai (Muse dùng chung tài khoản này); dịch vụ `may-dang-nhap` để đăng nhập;
+container ra được Internet tới `meta.ai` và `fbcdn.net`.
+
+**Cách cài.** `POST $W/api/modules/meta-ai/cai` với `{"cau_hinh": {}}`, rồi vào **Hệ thống → AI** thêm tài khoản và bấm
+«Đăng nhập». Đã lưu tài khoản cho Muse thì chỉ cần nhập email.
+
+**Cấu hình.** Không có trường nào.
+
+**Ví dụ dùng.**
+
+```bash
+curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
+  -d '{"model": "meta-ai/<tên model>", "messages": [{"role": "user", "content": "Xin chào"}]}' $W/v1/chat/completions
+```
+
+**Giới hạn.**
+- Không phải API chính thức: Meta đổi trang thì module có thể ngừng chạy.
+- Meta đòi mã gửi về email lúc đăng nhập thì cần người nhập, trừ khi đã khai hộp thư cho `doc-ma-hop-thu`.
 
 ### Kho danh tính và API danh tính (lõi)
 
@@ -4924,7 +4989,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /` | Không | Trang nhỏ chọn trang đầu (Studio hoặc Hệ thống → Module) theo `/api/tinh-nang` |
 | `GET /health` | Không | `{"ok": true, "phien_ban": ...}` |
 | `GET /api/he-thong` | Có | RAM, CPU, đĩa, GPU của máy và container |
-| `GET /api/tinh-nang` | Có | «Tính năng đang có»: module đã cài (`loai`, `cung_cap`, `da_lien_ket`, `tu_xa`, `dang_nhap_tu_dong`, `tai_dung_ho_so`, `nhom`), thống kê theo loại, số module theo mã khả năng (đã cài / đã liên kết), `tab`, `muc` |
+| `GET /api/tinh-nang` | Có | «Tính năng đang có»: module đã cài (`loai`, `cung_cap`, `da_lien_ket`, `het_luot` (chỉ máy chủ Rust), `tu_xa`, `dang_nhap_tu_dong`, `tai_dung_ho_so`, `nhom`), thống kê theo loại, số module theo mã khả năng (đã cài / đã liên kết), `tab`, `muc` |
 | `GET /api/modules` | Có | Module đã cài (`nguon`, `can_cau_hinh`, `da_cau_hinh`, `tab_web`, `can_module`, cấu hình công khai với bí mật đã che), module từ xa, `thong_bao_so`, cờ `cho_duyet_quyen` (true khi có bản mới đang chờ duyệt quyền — chi tiết chỉ ở đường quản trị) |
 | `GET /api/modules/catalog` | Có | Mọi module khám phá được (kèm `loai_ten`, `loai_thu_tu`, `cung_cap`, `can_module`, `muc`, `truong_cau_hinh`, `tai_nguyen`) và `loi` của từng thư mục hỏng |
 | `GET /api/modules/thong-bao` | Có | Module mới / bản mới trên git, kèm tóm tắt manifest và `dung_luong`; `moi_nhat` = id các module đã cài đúng bản trên git («Đã là bản mới nhất») |
@@ -5065,6 +5130,8 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `POST /v1/images/generations` | Có | Tạo ảnh chuẩn OpenAI; `n` (nếu có) phải là số nguyên 1–10 như đặc tả OpenAI, sai → `400`; `501` nếu module không có |
 | `POST /v1/images/edits` | Có | Sửa ảnh chuẩn OpenAI (`multipart/form-data`: `image` hoặc `image[]`, `mask`, `prompt`…); `n` (nếu có) là chữ số 1–10, sai → `400`; `501` nếu module không có |
 | `POST /v1/responses` | Có | Responses API chuẩn OpenAI cho công cụ `image_generation` (tạo/sửa ảnh qua `anh`/`anh_sua`, có stream SSE); khoá khách cần `anh` (tạo) hoặc `anh_sua` (có ảnh đầu vào); `400` nếu công cụ khác, URL ảnh ngoài (chống SSRF) hoặc tham số sai kiểu, `501` nếu module không có |
+| `POST /v1/messages` | Có | Chỉ lõi Rust. Khuôn Anthropic Messages (`model`, `max_tokens`, `messages`, `system`, `stream`) cho mọi nhà cung cấp chat; nhận cả đầu `x-api-key`. |
+| `POST /v1/search` | Có | Chỉ lõi Rust. Thân `{"prompt", "model"?}`; trả `{"object": "search.result", "model", "answer", "sources": [{"title", "url"}]}`. Bỏ trống `model` thì lần lượt thử Gemini, Meta AI, Claude, Muse đang có tài khoản rảnh. Nguồn chỉ lấy từ thứ nhà cung cấp dẫn trong lượt đó; model không tra được web trả `400`. |
 | `POST /v1/audio/speech` | Có | Đọc văn bản thành giọng nói (thân JSON chuẩn OpenAI) → âm thanh nhị phân, có thể stream; `501` nếu module không có |
 | `POST /v1/audio/transcriptions` | Có | Nhận dạng giọng nói (`multipart/form-data`: `file`, `model`, `language`…); `501` nếu module không có |
 | `POST /v1/videos` | Có | Tạo video (không đồng bộ; thân JSON, hoặc multipart chỉ có trường chữ như SDK openai gửi) → `id` dạng `<tiền tố>:<mã>` |

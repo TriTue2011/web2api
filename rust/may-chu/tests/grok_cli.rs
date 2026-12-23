@@ -1,0 +1,346 @@
+#![forbid(unsafe_code)]
+//! Grok CLI: liên kết bằng mã, chat, đổi tài khoản, hạn mức; với một CLI GIẢ nói đúng dạng ACP đo từ bản 1.0.116.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request};
+use may_chu::cau_hinh::CauHinh;
+use may_chu::{AppState, tao_router};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const KHOA_QT: &str = "khoa-quan-tri-gia-grok-0002";
+const KHOA_KHACH: &str = "w2a_0000000000000000000000000000000000000000001";
+const KHOA_CHINH: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+/// Cư xử theo tên email: `het` hết lượt, `chet` bị thu hồi (CLI bỏ phiên khỏi tệp), `mang` gia hạn hỏng tạm thời.
+/// Duyệt mã: tệp `duyet` cạnh CLI chứa email vừa bấm đồng ý.
+const CLI: &str = r#"#!/usr/bin/env python3
+import json, os, sys, time
+goc = os.path.dirname(os.path.abspath(sys.argv[0])); tep = os.environ["GROK_AUTH_PATH"]
+def ghi(**k):
+    with open(os.path.join(goc, "so"), "a") as f: f.write(json.dumps(k) + "\n")
+if "login" in sys.argv:
+    print("Open this URL:\n  https://accounts.x.ai/oauth2/device?user_code=ABCD-1234", file=sys.stderr, flush=True)
+    while not os.path.exists(os.path.join(goc, "duyet")): time.sleep(0.05)
+    email = open(os.path.join(goc, "duyet")).read()
+    json.dump({"https://auth.x.ai::x": {"email": email, "key": "token-gia"}}, open(tep, "w")); sys.exit(0)
+email = list(json.load(open(tep)).values())[0]["email"].split("@")[0]
+ghi(env=sorted(os.environ), args=sys.argv[1:], cwd=os.getcwd())
+def gui(**k): print(json.dumps({"jsonrpc": "2.0", **k}), flush=True)
+def hong(i, ma, data): gui(id=i, error={"code": ma, "message": "x", "data": data})
+for dong in sys.stdin:
+    v = json.loads(dong); i, m, p = v.get("id"), v.get("method"), v.get("params")
+    if m is None:
+        ghi(tra_loi=v); continue
+    if m == "initialize": gui(id=i, result={"protocolVersion": 1})
+    elif m == "session/new":
+        ghi(phien=p)
+        if email == "chet": os.remove(tep); hong(i, -32000, "revoked"); continue
+        if email == "mang": hong(i, -32000, "refresh failed"); continue
+        gui(id=i, result={"sessionId": "s1", "models": {"currentModelId": "grok-4.7", "availableModels": [{"modelId": "grok-4.7", "name": "Grok 4.7"}]}})
+    elif m == "session/prompt":
+        ghi(hoi=p["prompt"], tk=email)
+        if email == "het": hong(i, -32003, {"http_status": 429, "message": "subscription:free-usage-exhausted"}); continue
+        gui(id=900, method="session/request_permission", params={})
+        sys.stdin.readline()
+        for c in ("chào ", email): gui(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": c}}})
+        gui(method="session/update", params={"update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "NGHI"}}})
+        gui(id=i, result={"stopReason": "end_turn", "_meta": {"inputTokens": 500, "outputTokens": 7, "reasoningTokens": 3}})
+    elif m == "_x.ai/billing":
+        gui(id=i, result={"config": {"currentPeriod": {"start": "2026-12-22T03:02:26Z", "end": "2099-12-29T03:02:26Z"}}, "subscription_tier": "Free"})
+"#;
+
+struct May {
+    goc: PathBuf,
+    app: Router,
+}
+
+impl Drop for May {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.goc);
+    }
+}
+
+impl May {
+    fn moi() -> Self {
+        static DEM: AtomicU64 = AtomicU64::new(0);
+        let goc = std::env::temp_dir().join(format!("w2a-grok-cli-{}-{}", std::process::id(), DEM.fetch_add(1, Ordering::Relaxed)));
+        for d in ["bin", "data/bi_mat", "data/modules/grok-web"] {
+            fs::create_dir_all(goc.join(d)).expect("thư mục");
+        }
+        fs::write(goc.join("bin/grok"), CLI).expect("cli");
+        fs::set_permissions(goc.join("bin/grok"), fs::Permissions::from_mode(0o755)).expect("quyền");
+        let mf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/grok-web/manifest.json");
+        fs::copy(mf, goc.join("data/modules/grok-web/manifest.json")).expect("manifest");
+        let khach = json!({"khoa": [{"id": "k1", "nhan": "Khách", "bat": true, "pham_vi": ["chat"], "so_luot": 0,
+            "bam": may_chu::kho_web::bam_sha256(KHOA_KHACH.as_bytes())}]});
+        fs::write(goc.join("data/khoa_khach.json"), khach.to_string()).expect("khoá khách");
+        let app = Self::mo(&goc);
+        Self { goc, app }
+    }
+
+    fn mo(goc: &std::path::Path) -> Router {
+        let tra = |ten: &str| match ten {
+            "WEB2API_DATA" => Some(goc.join("data").to_string_lossy().into_owned()),
+            "GROK_CLI_BIN" => Some(goc.join("bin/grok").to_string_lossy().into_owned()),
+            "WEB2API_ADMIN_KEY" => Some(KHOA_QT.into()),
+            "WEB2API_KHOA_CHINH" => Some(KHOA_CHINH.into()),
+            "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".into()),
+            "WEB2API_MAY_DANG_NHAP_KEY" => Some("khoa-dich-vu-gia-0003".into()),
+            "WEB2API_MAY_DANG_NHAP_URL" => fs::read_to_string(goc.join("dich-vu")).ok(),
+            _ => None,
+        };
+        tao_router(AppState::moi(CauHinh::tu_tra_cuu(tra)).expect("AppState"))
+    }
+
+    async fn goi(&self, pt: Method, duong: &str, khoa: Option<&str>, than: Value) -> (u16, String) {
+        let mut b = Request::builder().method(pt).uri(duong).header("Host", "testserver").header("Content-Type", "application/json")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1234))));
+        if let Some(k) = khoa {
+            b = b.header("Authorization", format!("Bearer {k}"));
+        }
+        let r = self.app.clone().oneshot(b.body(Body::from(than.to_string())).expect("req")).await.expect("resp");
+        let ma = r.status().as_u16();
+        (ma, String::from_utf8_lossy(&to_bytes(r.into_body(), 4 << 20).await.expect("thân")).into_owned())
+    }
+
+    async fn api(&self, pt: Method, duong: &str, than: Value) -> (u16, Value) {
+        let (ma, t) = self.goi(pt, duong, Some(KHOA_QT), than).await;
+        (ma, serde_json::from_str(&t).unwrap_or(Value::Null))
+    }
+
+    async fn chat(&self) -> (u16, Value) {
+        self.api(Method::POST, "/v1/chat/completions", json!({"model": "grok-cli/grok-4.7", "messages": [{"role": "user", "content": "hỏi"}]})).await
+    }
+
+    fn so(&self) -> Vec<Value> {
+        let t = fs::read_to_string(self.goc.join("bin/so")).unwrap_or_default();
+        t.lines().map(|d| serde_json::from_str(d).expect("sổ")).collect()
+    }
+
+    async fn luu_tk(&self, email: &str) -> String {
+        let (ma, v) = self.api(Method::POST, "/api/tai-khoan/da-luu", json!({"email": email, "mat_khau": "mat-khau-gia", "module_id": "grok-web"})).await;
+        assert_eq!(ma, 200, "{v}");
+        v["tai_khoan"]["id"].as_str().expect("id").to_string()
+    }
+
+    /// Liên kết tài khoản đã lưu, người duyệt đang đăng nhập bằng `duyet`.
+    async fn lien_ket(&self, id: &str, duyet: &str) -> Value {
+        let duong = format!("/api/tai-khoan/da-luu/{id}/lien-ket-codex");
+        let (ma, v) = self.api(Method::POST, &duong, json!({})).await;
+        assert_eq!((ma, v["ma_thiet_bi"].as_str(), v["auth_url"].as_str()),
+            (200, Some("ABCD-1234"), Some("https://accounts.x.ai/oauth2/device?user_code=ABCD-1234")), "{v}");
+        assert_eq!(self.api(Method::POST, &format!("{duong}/hoan-tat"), json!({})).await.1["dang_cho"], true);
+        fs::write(self.goc.join("bin/duyet.tam"), duyet).expect("duyệt");
+        fs::rename(self.goc.join("bin/duyet.tam"), self.goc.join("bin/duyet")).expect("duyệt");
+        for _ in 0..100 {
+            let (_, v) = self.api(Method::POST, &format!("{duong}/hoan-tat"), json!({})).await;
+            if v["dang_cho"] != true {
+                fs::remove_file(self.goc.join("bin/duyet")).expect("dọn");
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("chờ mãi không xong");
+    }
+
+    async fn them(&self, ten: &str) -> String {
+        let email = format!("{ten}@example.com");
+        let id = self.luu_tk(&email).await;
+        let v = self.lien_ket(&id, &email).await;
+        assert_eq!(v["thanh_cong"], true, "{v}");
+        id
+    }
+
+    async fn duong(&self, id: &str) -> Value {
+        let (_, v) = self.api(Method::GET, "/api/tai-khoan/duong-dung", Value::Null).await;
+        let tk = v["tai_khoan"].as_array().expect("tài khoản").iter().find(|t| t.to_string().contains(id)).expect("có tài khoản").clone();
+        tk["duong"].as_array().expect("đường").iter().find(|d| d["dich"] == "cli").cloned().unwrap_or(Value::Null)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lien_ket_roi_chat_ngay_khong_cong_cu_khong_lo_moi_truong() {
+    let m = May::moi();
+    let id = m.luu_tk("An@Example.com").await;
+    let d = m.duong(&id).await;
+    assert_eq!((d["trang_thai"].as_str(), d["lien_ket"].as_str()), (Some("chua_lien_ket"), Some("Grok")), "{d}");
+    assert_ne!(m.chat().await.0, 200, "chưa liên kết thì chưa chạy");
+    let lk = format!("/api/tai-khoan/da-luu/{id}/lien-ket-codex");
+    for (khoa, ma) in [(None, 401), (Some(KHOA_KHACH), 403)] {
+        assert_eq!(m.goi(Method::POST, &lk, khoa, json!({})).await.0, ma);
+    }
+    assert_eq!(m.goi(Method::POST, &lk.replace(&id, "tk-0000000000000000"), Some(KHOA_QT), json!({})).await.0, 404);
+
+    assert_eq!(m.lien_ket(&id, "an@example.com").await["thanh_cong"], true);
+    let (ma, v) = m.chat().await;
+    assert_eq!((ma, v["choices"][0]["message"]["content"].as_str(), v["usage"]["total_tokens"].as_u64()), (200, Some("chào an"), Some(507)), "{v}");
+    let (_, t) = m.goi(Method::POST, "/v1/chat/completions", Some(KHOA_KHACH),
+        json!({"model": "grok-cli/grok-4.7", "stream": true, "messages": [{"role": "user", "content": "hỏi"}]})).await;
+    assert!(t.contains("\"content\":\"an\"") && !t.contains("NGHI") && t.ends_with("data: [DONE]\n\n"), "{t}");
+
+    let so = m.so();
+    let mo = so.iter().find(|x| x["env"].is_array()).expect("có lượt chạy");
+    let env: Vec<&str> = mo["env"].as_array().expect("env").iter().filter_map(Value::as_str).collect();
+    let duoc = ["PATH", "LANG", "TZ", "HOME", "GROK_HOME", "GROK_AUTH_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "NO_PROXY", "LC_CTYPE", "PWD"];
+    assert!(env.iter().all(|e| duoc.contains(e)), "{env:?}");
+    let con_tam = || so.iter().filter_map(|x| x["cwd"].as_str()).any(|c| std::path::Path::new(c).exists());
+    for _ in 0..50 {
+        if !con_tam() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!con_tam(), "thư mục tạm phải được xoá");
+    let phien = so.iter().find(|x| x["phien"].is_object()).expect("phiên")["phien"].clone();
+    assert_eq!((&phien["mcpServers"], &phien["_meta"]["agentProfile"]["disallowedTools"][0]), (&json!([]), &json!("todo_write")));
+
+    // Sổ tài khoản không chứa email dạng rõ; phiên CLI chỉ chủ tiến trình đọc được.
+    let kho = m.goc.join("data/bi_mat/mo-dun/grok-cli");
+    assert!(!String::from_utf8_lossy(&fs::read(kho.join("tai_khoan.json")).expect("kho")).contains("example.com"));
+    let phien: Vec<_> = fs::read_dir(&kho).expect("kho").flatten().filter(|e| e.path().is_dir()).collect();
+    assert_eq!(phien.len(), 1, "chỗ chờ đăng nhập phải dọn");
+    assert_eq!(phien[0].metadata().expect("quyền").permissions().mode() & 0o777, 0o700);
+
+    // Hạn mức: gói và mốc làm mới lấy từ xAI, phần trăm không có thì để trống, số đã dùng do w2a đếm.
+    let mut h = Value::Null;
+    for _ in 0..50 {
+        h = m.duong(&id).await["han_muc"].clone();
+        if h["luot"] == 2 { break }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!((&h["goi"], &h["het"], &h["da_dung_pct"], &h["luot"], &h["token"]), (&json!("Free"), &json!(false), &Value::Null, &json!(2), &json!(1014)), "{h}");
+    assert!(h["hoi_luc"].as_u64().is_some_and(|x| x > 4_000_000_000), "{h}");
+
+    // Khởi động lại vẫn dùng được; xoá tài khoản thì phiên mất khỏi đĩa.
+    let m2 = May { goc: m.goc.clone(), app: May::mo(&m.goc) };
+    assert_eq!(m2.chat().await.0, 200);
+    assert_eq!(m2.api(Method::DELETE, &format!("/api/tai-khoan/da-luu/{id}"), Value::Null).await.0, 200);
+    assert!(fs::read_dir(&kho).expect("kho").flatten().all(|e| !e.path().is_dir()));
+    assert_ne!(m2.chat().await.0, 200);
+    std::mem::forget(m2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dang_nhap_tu_dong_hong_roi_nguoi_tu_lien_ket_thi_tai_khoan_bao_xanh() {
+    let m = May::moi();
+    let id = m.luu_tk("cuong@example.com").await;
+    m.api(Method::POST, &format!("/api/tai-khoan/da-luu/{id}/dang-nhap"), json!({"module_id": "grok-web"})).await;
+    let trang_thai = async || {
+        let (_, v) = m.api(Method::GET, "/api/tai-khoan/da-luu", Value::Null).await;
+        v["tai_khoan"][0]["dang_nhap"]["trang_thai"].as_str().unwrap_or("").to_owned()
+    };
+    assert!(["loi", "can_xu_ly"].contains(&trang_thai().await.as_str()), "chưa có dịch vụ đăng nhập thì phải hỏng");
+    assert_eq!(m.lien_ket(&id, "cuong@example.com").await["thanh_cong"], true);
+    assert_eq!(trang_thai().await, "ok");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn het_luot_hoac_bi_thu_hoi_thi_doi_tai_khoan() {
+    let m = May::moi();
+    let (het, chet, mang) = (m.them("het").await, m.them("chet").await, m.them("mang").await);
+    let (ma, v) = m.chat().await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (429, Some("rate_limit_exceeded")), "{v}");
+    assert!(!v.to_string().contains("example.com"), "không lộ email: {v}");
+    let d = m.duong(&het).await;
+    assert_eq!((&d["trang_thai"], &d["han_muc"]["het"]), (&json!("san_sang"), &json!(true)), "{d}");
+    assert_eq!(m.duong(&chet).await["trang_thai"], "can_dang_nhap_lai");
+    assert_eq!(m.duong(&mang).await["trang_thai"], "san_sang", "mất mạng lúc gia hạn không phải là mất phiên");
+
+    // Ba tài khoản đầu hỏng thì tài khoản dự trữ thêm vào là chạy ngay, không phải xoá cái nào.
+    m.them("tot").await;
+    let (ma, v) = m.chat().await;
+    assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("chào tot")), "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn duyet_nham_tai_khoan_thi_khong_nhan() {
+    let m = May::moi();
+    let id = m.luu_tk("an@example.com").await;
+    let v = m.lien_ket(&id, "khac@example.com").await;
+    assert_eq!((&v["thanh_cong"], &v["ma_loi"]), (&json!(false), &json!("email_khong_khop")), "{v}");
+    assert_eq!(m.duong(&id).await["trang_thai"], "chua_lien_ket");
+    assert_ne!(m.chat().await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn yeu_cau_sai_bao_ro_va_khong_do_loi_cho_tai_khoan() {
+    let m = May::moi();
+    m.them("an").await;
+    let hoi = |them: Value| {
+        let mut v = json!({"model": "grok-cli/grok-4.7", "messages": [{"role": "user", "content": "hỏi"}]});
+        v.as_object_mut().expect("json").extend(them.as_object().expect("json").clone());
+        v
+    };
+    let anh = |url: &str| json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "gì đây"}, {"type": "image_url", "image_url": {"url": url}}]}]});
+    for (than, cho) in [
+        (json!({"tools": [{"type": "function", "function": {"name": "x"}}]}), 501),
+        (json!({"model": "grok-cli/khong-co"}), 400),
+        (anh("https://example.com/a.png"), 400),
+    ] {
+        let (ma, v) = m.api(Method::POST, "/v1/chat/completions", hoi(than)).await;
+        assert_eq!(ma, cho, "{v}");
+    }
+    assert_eq!(m.api(Method::POST, "/v1/chat/completions", hoi(anh("data:image/png;base64,iVBORw0KGgpnaWE="))).await.0, 200);
+    let hoi_cuoi = m.so().into_iter().rfind(|x| x["hoi"].is_array()).expect("có lời nhắn");
+    assert_eq!(hoi_cuoi["hoi"][1]["mimeType"], "image/png");
+}
+
+/// Dịch vụ đăng nhập giả: mở địa chỉ được giao rồi bấm đồng ý bằng tài khoản `chu`.
+async fn dich_vu_dang_nhap(m: &mut May, chu: &'static str) -> std::sync::Arc<std::sync::Mutex<Vec<Value>>> {
+    use axum::{Json, routing::post};
+    let nhan = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (so, goc) = (nhan.clone(), m.goc.clone());
+    let r = Router::new().route("/v1/grok-web/onboard", post(move |Json(v): Json<Value>| async move {
+        so.lock().expect("sổ").push(v);
+        fs::write(goc.join("bin/duyet.tam"), chu).expect("duyệt");
+        fs::rename(goc.join("bin/duyet.tam"), goc.join("bin/duyet")).expect("duyệt");
+        Json(json!({"state": "success"}))
+    }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("cổng");
+    fs::write(m.goc.join("dich-vu"), format!("http://{}", l.local_addr().expect("địa chỉ"))).expect("ghi");
+    tokio::spawn(async move { axum::serve(l, r).await });
+    let mf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/may-dang-nhap/manifest.json");
+    fs::create_dir_all(m.goc.join("data/modules/may-dang-nhap")).expect("thư mục");
+    fs::copy(mf, m.goc.join("data/modules/may-dang-nhap/manifest.json")).expect("manifest");
+    m.app = May::mo(&m.goc);
+    nhan
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dang_nhap_tu_dong_thi_chat_duoc_ngay_khong_can_nguoi_duyet() {
+    let mut m = May::moi();
+    let nhan = dich_vu_dang_nhap(&mut m, "an@example.com").await;
+    let id = m.luu_tk("an@example.com").await;
+    let dn = |id: &str| format!("/api/tai-khoan/da-luu/{id}/dang-nhap");
+    let (ma, v) = m.api(Method::POST, &dn(&id), json!({"module_id": "may-dang-nhap"})).await;
+    assert_eq!((ma, &v["thanh_cong"]), (200, &json!(true)), "{v}");
+    assert_eq!(m.chat().await.0, 200);
+    {
+        let gui = nhan.lock().expect("sổ");
+        assert_eq!((gui[0]["lien_ket_url"].as_str(), gui[0]["method"].as_str()),
+            (Some("https://accounts.x.ai/oauth2/device?user_code=ABCD-1234"), Some("email")));
+    }
+    // Đang dùng được thì bấm lại không mở trình duyệt lần nữa.
+    let _ = fs::remove_file(m.goc.join("bin/duyet"));
+    assert_eq!(m.api(Method::POST, &dn(&id), json!({"module_id": "may-dang-nhap"})).await.1["thanh_cong"], true);
+    assert_eq!(nhan.lock().expect("sổ").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dang_nhap_tu_dong_nham_tai_khoan_thi_khong_nhan() {
+    let mut m = May::moi();
+    let _nhan = dich_vu_dang_nhap(&mut m, "khac@example.com").await;
+    // Email riêng: khoá «đang đăng nhập» dùng chung cả tiến trình, trùng email với bài khác thì hai bài chặn nhau.
+    let id = m.luu_tk("binh@example.com").await;
+    let (_, v) = m.api(Method::POST, &format!("/api/tai-khoan/da-luu/{id}/dang-nhap"), json!({"module_id": "may-dang-nhap"})).await;
+    assert_eq!((&v["thanh_cong"], v["ma_loi"].as_str()), (&json!(false), Some("chua_noi_ai")), "{v}");
+    assert_ne!(m.chat().await.0, 200);
+}

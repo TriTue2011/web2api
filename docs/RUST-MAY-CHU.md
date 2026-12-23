@@ -107,7 +107,7 @@ Quy ước cột **Xác thực** trong bảng dưới đây:
 | 54 | `GET` | `/m/{id_}/api/stream/{ve}` | `app/duong_module.py:224` | Riêng (chỉ LAN + vé ký HMAC `url_ky`) | `may-chu` | Chưa port | Kiểm IP nguồn LAN (`WEB2API_TRUST_PROXY`), kiểm HMAC vé ký, stream audio/Range tới loa |
 | 55 | `HEAD` | `/m/{id_}/api/stream/{ve}` | `app/duong_module.py:225` | Riêng (chỉ LAN + vé ký HMAC `url_ky`) | `may-chu` | Chưa port | Kiểm vé ký như GET, trả header Content-Type/Range cho loa |
 | 56 | `GET`, `POST` | `/m/{id_}/api/{duong:path}` | `app/duong_module.py:296` | Riêng (chỉ LAN + khoá khách `tich_hop@<id>`) | `may-chu` | Chưa port | Kiểm phạm vi đã lưu chỉ chứa `tich_hop@<mod>`, đọc thân ≤ 400.000 B, chuyển tiếp `tich_hop()` |
-| 57 | `GET` | `/m/{id_}/{duong:path}` | `app/tuyen.py:1839` | Mở (tab web của module đã cài) | `may-chu` | Chưa port | Phục vụ tệp trong `<module>/web/` chống thoát thư mục, gắn `HEADER_TRANG_MODULE` CSP chặt |
+| 57 | `GET` | `/m/{id_}/{duong:path}` | `app/tuyen.py:1839` | Mở (tab web của module đã cài) | `may-chu` | Đã port | Phục vụ tệp trong `<module>/web/` chống thoát thư mục, gắn `HEADER_TRANG_MODULE` CSP chặt |
 
 *(Lưu ý: đặt route `/m/{id_}/api/...` STT 54–56 **TRƯỚC** `/m/{id_}/{duong:path}` STT 57 trong router Axum để giữ đúng thứ tự ưu tiên của `app/main.py:451-452`.)*
 
@@ -250,9 +250,9 @@ Quy ước cột **Xác thực** trong bảng dưới đây:
 | 170 | `GET` | `/api/tai-khoan/nhom-loai` | `app/tuyen.py:3998` | QT | `may-chu` | Chưa port | Danh sách nhóm loại tài khoản từ catalog module |
 | 171 | `GET` | `/api/tai-khoan/bang-phan-loai` | `app/tuyen.py:4014` | QT | `may-chu` | Chưa port | Bảng phân loại đường dùng & provider hỗ trợ |
 | 172 | `GET` | `/api/tai-khoan/duong-dung` | `app/tuyen.py:4061` | QT | `may-chu` | Chưa port | Port `app/duong_dung.py`: trạng thái đường dùng theo tài khoản |
-| 173 | `POST` | `/api/tai-khoan/da-luu/{id}/lien-ket-codex` | `app/tuyen.py:4138` | QT + step-up | `may-chu` | Chưa port | Khởi tạo luồng liên kết OAuth Codex cho tài khoản |
-| 174 | `POST` | `/api/tai-khoan/da-luu/{id}/lien-ket-codex/hoan-tat` | `app/tuyen.py:4163` | QT + step-up | `may-chu` | Chưa port | Hoàn tất liên kết Codex từ callback/code |
-| 175 | `POST` | `/api/tai-khoan/da-luu/{id}/thu-lai-codex` | `app/tuyen.py:4229` | QT + step-up | `may-chu` | Chưa port | Thử lại liên kết Codex |
+| 173 | `POST` | `/api/tai-khoan/da-luu/{id}/lien-ket-codex` | `app/tuyen.py:4138` | QT + step-up | `may-chu` | Đã port | Xin mã liên kết: `{auth_url, ma_thiet_bi, het_luc}` |
+| 174 | `POST` | `/api/tai-khoan/da-luu/{id}/lien-ket-codex/hoan-tat` | `app/tuyen.py:4163` | QT + step-up | `may-chu` | Đã port | Hỏi tiến độ: `{thanh_cong, dang_cho, ma_loi, huong_dan}`; phiên do máy chủ tự nhận, `url_callback` không dùng |
+| 175 | `POST` | `/api/tai-khoan/da-luu/{id}/thu-lai-codex` | `app/tuyen.py:4229` | QT + step-up | `may-chu` | Đã port | Thử lại liên kết Codex |
 | 176 | `GET` | `/api/tai-khoan/han-muc` | `app/tuyen.py:4258` | QT | `may-chu` | Chưa port | Tổng hợp hạn mức các tài khoản |
 | 177 | `GET` | `/api/tai-khoan/luong-dung` | `app/tuyen.py:4272` | QT | `may-chu` | Chưa port | Port `app/luong_dung_tai_khoan.py` theo dõi lượt gọi/hạn mức |
 | 178 | `POST` | `/api/tai-khoan/da-luu` | `app/tuyen.py:4320` | QT + step-up | `may-chu` | Chưa port | Lưu tài khoản mới (`yeu_cau_ma_hoa=True` bắt buộc có khoá chính) |
@@ -336,7 +336,7 @@ Quy ước cột **Xác thực** trong bảng dưới đây:
 | `WEB2API_COMBO_DINH_GIAY` | `900.0` | `app/combo.py:94` | Thời gian dính bước combo theo hội thoại (giây) |
 | `WEB2API_COMBO_TOI_DA_GIAY` | `300.0` | `app/combo.py:98` | Trần thời gian tổng trước byte đầu của combo (giây) |
 | `WEB2API_COMBO_THU_LAI_NHANH_GIAY` | `10.0` | `app/combo.py:103` | Ngưỡng hồi phục nhanh cho combo |
-| `WEB2API_NOVNC_PHIEN_TOI_DA` | `4` *(khung novnc)* | `app/novnc.py:165` | Số phiên noVNC đồng thời tối đa |
+| `WEB2API_NOVNC_PHIEN_TOI_DA` | `16` | `app/novnc.py:165` | Số phiên noVNC đồng thời tối đa |
 | `WEB2API_MCP_BAT` | `0` | `app/cong_mcp.py:97` | `1` để bật cổng `POST /mcp` |
 | `WEB2API_MCP_THAN_TOI_DA_MB` | `0.0625` (64 KiB) | `app/cong_mcp.py:51` | Trần thân JSON-RPC của cổng `/mcp` |
 | `WEB2API_WEBHOOK_THAN_TOI_DA_MB` | `1.0` | `app/webhook.py:62` | Trần thân webhook (MB) |
@@ -697,3 +697,392 @@ docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}\
 # 4. Kiểm tra kích thước ảnh container lõi
 docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" web2api
 ```
+
+## Antigravity (`agy`) chạy thẳng trong máy chủ Rust
+
+Module `antigravity` (`rust/may-chu/src/agy_cli.rs`) gọi lệnh `agy` trên chính máy chạy máy chủ, không qua cầu nối HTTP. Đăng ký khi tìm thấy tệp thực thi `agy` (`AGY_BIN` hoặc `PATH`) hay khi đặt `AGY_HOMES`.
+
+**Không phải thêm tài khoản riêng.** Đăng nhập một tài khoản Google ở trang Tài khoản xong thì máy chủ nối luôn Antigravity bằng chính
+phiên đó: chạy `agy login --no-browser` lấy địa chỉ, dịch vụ `may-dang-nhap` mở trong trình duyệt còn đang mở, đưa địa chỉ trả về lại
+cho `agy`. HOME của mỗi tài khoản nằm trong `bi_mat/mo-dun/antigravity/` (quyền 0700, `agy` chạy trong sandbox của nó), danh sách ở
+`tai_khoan.json` cùng thư mục. Nối hỏng thì phiên Gemini vẫn dùng được, kèm lý do. Xoá tài khoản thì HOME cũng bị xoá.
+Tối đa 3 tài khoản cùng làm việc, còn lại chờ. Đã thử với tài khoản thật 23/12/2026: nối mất 12 giây, không bấm tay; lấy đủ model và
+hạn mức. Chưa đo được câu trả lời thật vì tài khoản thử đã hết hạn mức tuần.
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `AGY_HOMES` | *(rỗng)* | Khai tay thêm các HOME có sẵn, ngăn bằng `:`. Mỗi mục có thể kèm email để tự đăng nhập lại: `/srv/agy/acc1=ten@gmail.com` |
+| `AGY_BIN` | `agy` | Tệp thực thi `agy` |
+| `AGY_TOI_DA_DONG_THOI` | `4` | Trần số lượt `agy` chạy cùng lúc (mỗi tài khoản tối đa một lượt) |
+| `AGY_HAN_GIO_S` | `90` | Thời gian tối đa một lượt (`--print-timeout`); quá hạn thì giết cả nhóm tiến trình |
+| `AGY_CHO_TAI_KHOAN_S` | `20` | Mọi tài khoản còn hạn mức đều bận thì chờ tối đa bấy nhiêu giây, quá thì `503 accounts_busy` |
+| `AGY_PROMPT_TOI_DA_KB` | `120` | Trần hội thoại ghép (KiB); không nâng quá 120 |
+| `AGY_GIU_BIEN` | *(rỗng)* | Tên biến môi trường thêm cho phép truyền xuống `agy` (mặc định chỉ `PATH`, `LANG`, `LC_*`, `TZ`, `USER`, proxy) |
+| `AGY_TTL_MODELS_S` / `AGY_TTL_USAGE_S` | `600` / `60` | Thời gian đệm danh mục model / hạn mức |
+| `AGY_MAY_DANG_NHAP_URL`, `AGY_MAY_DANG_NHAP_KHOA` | *(rỗng)* | Chỉ còn là ghi đè. Bình thường lấy chung cấu hình máy đăng nhập khai ở trang Module (đọc lúc khởi động); có đủ địa chỉ và khoá thì mới tự đăng nhập lại. Gọi qua client chung có chặn SSRF |
+| `AGY_HAN_DANG_NHAP_S` / `AGY_NGHI_DANG_NHAP_S` | `240` / `600` | Hạn một lần tự đăng nhập / thời gian nghỉ trước khi thử lại cùng tài khoản |
+
+Hành vi:
+- **Hạn mức**: đọc bằng `agy -p /usage` (theo cấu trúc dòng «họ model ⇥ cửa sổ ⇥ N% ⇥ mốc ISO»), chọn tài khoản còn nhiều nhất cho họ model của yêu cầu. Mọi tài khoản cạn → `429` kèm `Retry-After` theo mốc reset.
+- **Tự đổi tài khoản**: lượt hỏng thì hỏi lại `/usage` của tài khoản đó; thấy vừa cạn thì chạy lại ngay bằng tài khoản kế (chưa gửi byte nào cho khách).
+- **Tự đăng nhập lại (không dán mã)**: lượt hỏng mà `agy login --status` báo chưa đăng nhập thì chạy `agy login --no-browser`, lấy URL OAuth, nhờ `may-dang-nhap` (`POST /v1/agy/onboard`, theo dõi `GET /v1/agy/{profile}/onboard-status`) mở URL bằng tài khoản đã lưu và trả URL callback `https://antigravity.google/oauth-callback?code=…&state=…`, đưa nó cho `agy`, kiểm lại bằng `agy login --status`, rồi chạy lại lượt. Mật khẩu và 2FA không đi qua máy chủ Rust (dịch vụ tự tra từ kho); cần người (mã 2FA, thử thách) thì dừng và báo đúng trạng thái.
+- **Mã cấp quyền chỉ về một nơi**: dịch vụ đăng nhập từ chối địa chỉ có `redirect_uri` khác trang nhận của Antigravity, vì máy tự bấm đồng ý.
+- Chưa có: stream từng khúc (đọc trọn rồi chia khúc).
+
+## Đăng nhập web tự động (Gemini, Antigravity, Grok, Claude, ChatGPT, Muse)
+
+Máy chủ Rust không chứa logic trình duyệt: nó gọi dịch vụ phụ `may-dang-nhap` (Bearer, khoá khai ở trang Module) theo
+luồng chung `POST …/onboard` → hỏi `…/{hồ sơ}/onboard-status` → (`…/onboard-2fa-code`) → lấy kết quả. Mã nằm ở
+`rust/may-chu/src/api_tai_khoan/may_dang_nhap.rs`; phần khác nhau giữa các trang là bảng `BANG_DUONG` (module sở hữu tài khoản ×
+cách đăng nhập → đường, tiền tố hồ sơ, kiểu kết quả). Tên hồ sơ có băm của cả email (trừ Gmail) để hai email khác miền không dùng
+chung phiên. Mỗi tài khoản một lượt tại một thời điểm; tài khoản bị xoá giữa lượt thì phiên vừa lấy bị bỏ, không lưu.
+
+| Trang | Cách | Dịch vụ gọi | Lưu ở |
+|---|---|---|---|
+| Gemini | Google | `/v1/gemini-web/*` → `/cookies` | `bi_mat/gemini-web.json`, khoá `cookies` (thay đúng bản cũ của tài khoản); nối luôn Antigravity |
+| ChatGPT | thẳng (mặc định) / Google | `/v1/openai-native/*` hoặc `/v1/chatgpt/*` | `bi_mat/chatgpt-web.json`, khoá `phien_dang_nhap_tu_dong`; token hết hạn thì không báo thành công; nối luôn Codex |
+| Claude | Google / email + mã | `/v1/claude-web/*` (`onboard` hoặc `onboard-email`) | `bi_mat/claude-web.json`, khoá `phien_dang_nhap_tu_dong` |
+| Grok | thẳng (mặc định) / Google | `/v1/grok-web/*`: đăng nhập ở `accounts.x.ai` rồi duyệt mã thiết bị của Grok CLI | phiên của Grok CLI trong `bi_mat/`, CLI tự gia hạn |
+| Muse | thẳng (email Meta; mật khẩu và khoá OTP nếu có, không có mật khẩu thì trang gửi mã về email) | `/v1/muse-web/*` | `bi_mat/muse2api.json`, khoá `phien_dang_nhap_tu_dong` |
+
+- Chạy khi giao diện gửi `module_id = may-dang-nhap` tới `POST /api/tai-khoan/da-luu/{id}/dang-nhap`, `…/ma-2fa`, `GET …/dang-nhap-trang-thai`.
+  Module thực thi khác vẫn trả `502 chua_ho_tro`.
+- **Dán nhiều tài khoản một lúc** (`POST /api/tai-khoan/dang-nhap-tu-dong/bat-dau`, hoặc `…/dang-nhap-hang-loat/bat-dau`): mỗi dòng
+  `email|mật khẩu` hoặc `email|mật khẩu|khoá OTP`. Lưu hết trong một lần ghi rồi đăng nhập lần lượt ở nền; tài khoản hỏng không
+  chặn tài khoản sau, đóng trang vẫn chạy. Dòng chỉ có email thì dùng mật khẩu đã lưu. Không nhận cookie dán tay. Mỗi lúc một
+  lượt (409 `da_co_luot_chay`); bấm «Dừng» thì tài khoản đang đăng nhập dở vẫn chạy nốt, phần còn lại bỏ qua. Vì có ghi mật khẩu
+  nên đòi xác nhận lại như khi lưu một tài khoản. «Đăng nhập tất cả» (`…/da-luu/dang-nhap-theo-module`) dùng chung lượt này.
+- Chống dồn dập: tối đa 3 lượt/giờ cho mỗi tài khoản, một lượt đăng nhập Google tại một thời điểm, thử thách/captcha thì dừng `can_nguoi`.
+- **Một tài khoản Google, nhiều nơi dùng.** Các nơi đăng nhập bằng cùng tài khoản Google dùng chung một hồ sơ trình duyệt, nên chỉ nhập mật
+  khẩu Google một lần. Tài khoản ChatGPT, Claude, Grok, Muse không dùng Google thì đăng nhập thẳng bằng email và mật khẩu riêng.
+- **Chrome không đăng nhập vào chính nó** (`--allow-browser-signin=false`). Để bật thì lần mở sau Chrome tự đăng xuất mọi phiên Google trên
+  web, vì không có token cho trình duyệt. Đo 23/12/2026: có cờ này thì mở lại hồ sơ vẫn còn phiên, không phải nhập lại mật khẩu.
+- **Mã xác nhận gửi về Gmail** thì dịch vụ mở hộp thư bằng chính phiên Google đó để đọc; hộp thư khác dùng module «Đọc mã xác minh từ Gmail».
+- **Gặp ô xác minh là người** (Cloudflare, hCaptcha, chọn ảnh): máy không tích, không trả lời thay và không vượt. Trang được giữ nguyên;
+  bấm «Theo dõi trực tiếp», trả lời trong màn hình đó rồi bấm «Kiểm tra lại». Phiên đã lưu dùng cho các lần sau. Cần đặt mật khẩu xem trình
+  duyệt một lần ở «Bảo mật & người dùng».
+- **Đo 23/12/2026 với tài khoản thật:** Gemini, Antigravity và Muse chạy trọn, không bấm tay. claude.ai xác nhận Google xong thì hỏi chọn ảnh,
+  cần người. ChatGPT qua Google tới được OpenAI, nhưng tài khoản thử đã bị OpenAI vô hiệu hoá; máy báo đúng lý do (`tai_khoan_bi_khoa`) và thôi
+  tự thử lại. grok.com chặn trình duyệt từ máy đã đo, kể cả khi người tự tích, nên Grok đi qua `accounts.x.ai`.
+- **Grok cần người bấm Allow một lần cho mỗi tài khoản.** Máy đăng nhập được `accounts.x.ai`, nhưng bước Allow trả lời «Request could not be
+  verified» với trình duyệt chạy trên máy chủ (đo 23/12/2026; không tên miền nào bị chặn). Bấm «Liên kết» ở tài khoản, mở địa chỉ hiện ra
+  trên điện thoại hoặc máy tính rồi Allow; sau đó Grok CLI tự gia hạn phiên.
+  Đo 23/12/2026 với tài khoản Free: phiên sống 6 giờ; gọi 11 giây sau lúc hết hạn vẫn trả 200 sau 8,9 giây và phiên có hạn mới thêm 6 giờ.
+  **Trình duyệt trên máy chủ tự Allow được** (đo 23/12/2026, tài khoản gắn Google, 28 giây). Trước đó bốn lần hỏng với «Request could not be
+  verified. We could not verify this browser»: dịch vụ khai User-Agent Windows trong khi trình duyệt chạy Linux, và bấm Allow trước khi trang
+  kiểm tra xong. Đã bỏ khai sai và chờ trang xong mới bấm; sửa cùng lúc nên chưa biết chỗ nào là chính. Tài khoản dùng mật khẩu riêng của xAI
+  còn gặp ô «Xác minh bạn là con người» ở bước mật khẩu: máy dừng cho người tích, hoặc dùng «Liên kết» bằng trình duyệt của người dùng.
+- **ChatGPT có thể đòi thêm mã gửi về hộp thư** sau khi đã nhận mã 2FA. Giao diện nói rõ đang chờ mã nào. Tài khoản dùng Gmail thì thêm chính
+  Gmail đó làm tài khoản Google, các lần sau máy tự đọc mã.
+
+## Màn hình trình duyệt từ xa (`/novnc/*`)
+
+`src/api_trinh_duyet/novnc.rs` thay phần `/novnc/*` của `app/novnc.py`. Mở bằng tab mới nên các đường này không có khoá quản trị;
+thay vào đó: quản trị (đã xác nhận lại) xin vé dùng một lần trong 60 giây → trang có một nút → phiên 8 giờ nằm trong đường dẫn →
+noVNC hỏi mật khẩu xem riêng. Trang noVNC chạy trong CSP `sandbox` nên không đọc được phiên web2api. Mở lượt xem mới, đóng hồ sơ,
+đăng xuất hay `DELETE /api/trinh-duyet/phien` đều làm màn hình đang mở đứt ngay.
+
+- Tối đa 4 màn hình cho một hồ sơ và `WEB2API_NOVNC_PHIEN_TOI_DA` (mặc định 16) trên cả máy chủ.
+- WebSocket chỉ bắt tay rồi chuyển nguyên byte; máy chủ web2api không đọc nội dung màn hình.
+- «Đăng nhập tay» của module `vnc-xa` chưa có ở bản Rust: giao diện chỉ hiện nút khi module đó đang chạy.
+
+## Đường nhận tệp bằng multipart (`/v1/audio/transcriptions`, `/v1/images/edits`)
+
+Máy chủ Rust đọc `multipart/form-data` MỘT lần (`src/yeu_cau_tep.rs`) rồi mới chọn module theo `model`; module không tự
+phân tích multipart. Thứ tự cổng: 401 → 405 (`Allow: POST`) → phạm vi toàn cục `nghe` / `anh_sua` (403) → trần thân
+`WEB2API_THAN_TOI_DA_MB` (413, mặc định 25) → không phải multipart (415 `unsupported_media_type`) → multipart hỏng /
+quá 20 tệp / quá 100 trường / trường chữ quá 1 MB / tên trường rỗng (400 `invalid_multipart`) → chọn module → phạm vi
+theo module → module có khả năng (501 `capability_not_supported`) → kiểm tệp (400 `missing_file`, `too_many_files`,
+`missing_prompt`, `invalid_value`) → chuyển tiếp. Tệp chỉ nằm trong RAM của một lượt, không ghi đĩa.
+
+- **Nghe**: đúng một tệp `file`. **Sửa ảnh**: ≥ 1 tệp `image` (hoặc `image[]`), ≤ 1 tệp `mask`, `prompt` khác rỗng,
+  `n` (nếu có) là số nguyên 1–10 viết dạng chuỗi.
+- **Khác bản Python (có chủ ý):** tên trường khách gửi đi NGUYÊN VĂN tới module từ xa (`image[]`,
+  `timestamp_granularities[]`). Máy chủ ngoài đời (OpenAI, Speaches…) khai đúng tên có hậu tố `[]`; bản Python bỏ hậu tố
+  nên danh sách một phần tử có thể không được nhận. Chỉ khi kiểm (đếm tệp, tìm trường) mới coi `image[]` và `image` là một.
+  Tên tệp được làm sạch (bỏ đường dẫn, ký tự điều khiển, dấu nháy; tối đa 120 ký tự).
+- Module từ xa dùng chung đường chuyển tiếp với các đường JSON (`tuyen::gui_tu_xa`): cùng kiểm SSRF + ghim IP, cùng che
+  khoá, cùng chuẩn hoá lỗi và giữ `Retry-After`. Nhà cung cấp dựng sẵn nhận qua `NhaCungCapChat::goi_kha_nang_tep`
+  (mặc định 501). Module Python cục bộ chưa có bản Rust vẫn trả 501 `not_yet_ported`.
+- Test: `tests/v1_tep.rs` (7 ca, đích giả ghi lại thân thô) và 3 test đơn vị trong `yeu_cau_tep.rs`.
+- Dùng với máy chủ cộng đồng nói chuẩn OpenAI (Speaches cho nghe/đọc, TEI hoặc Infinity cho nhúng/xếp hạng): khai module
+  từ xa trỏ tới chúng với `kha_nang` `nghe`/`noi`/`nhung`/`xep_hang` — không cần thêm mã vào lõi. Tên đường chính xác của
+  từng dự án phải đối chiếu README/`/docs` của dự án đó trước khi viết tài liệu module (chưa kiểm).
+
+## Stream chat từng khúc (`/v1/chat/completions`, `stream: true`)
+
+Khách nhận từng sự kiện SSE ngay khi nguồn gửi, với nhà cung cấp dựng sẵn đi qua động cơ chuyển tiếp (`gemini-api`,
+`grok-api`) và với module từ xa. `gemini-web`, `antigravity` và combo vẫn gom trọn rồi trả một lần.
+
+- Đổi khoá hay trả lỗi có mã HTTP đúng chỉ xảy ra TRƯỚC byte đầu. Sau đó nguồn đứt, im quá `WEB2API_PHAN_HOI_TOI_DA_GIAY`
+  giây hoặc vượt `WEB2API_PHAN_HOI_TOI_DA_MB` thì khách nhận sự kiện `{"error":{"code":"stream_interrupted"}}` và luồng
+  đóng, không có `[DONE]`. Trần giây tính theo khoảng im lặng, không theo cả lượt.
+- Nguồn im quá `WEB2API_SSE_GIU_GIAY` (mặc định 15) thì lõi chen `: keep-alive` giữa hai sự kiện.
+- Có `tool_calls` mà nguồn báo `finish_reason: "stop"` thì đổi thành `"tool_calls"`, như bản Python.
+- Lượt đang nhận chữ vẫn chiếm chỗ đồng thời; khách ngắt thì chỗ và kết nối tới nguồn được trả lại.
+
+## `/v1/responses` (trò chuyện, gọi công cụ, stream)
+
+`src/v1_responses.rs` dịch yêu cầu Responses sang một lượt `/v1/chat/completions` rồi dịch ngược, nên model nào trò
+chuyện được thì dùng được ở đây, kể cả combo. Phạm vi khoá: `chat`.
+
+- Nhận: `input` chuỗi hoặc danh sách (`message`, `function_call`, `function_call_output`, `reasoning` bị bỏ qua),
+  `input_text`/`output_text`/`input_image` có `image_url`, `input_file` có `file_data`, `instructions`, `tools` loại `function`, `tool_choice`,
+  `text.format`, `reasoning.effort`, `max_output_tokens`, `temperature`, `top_p`, `stream`.
+- Trả 400 thay vì lặng lẽ bỏ: `previous_response_id`, `conversation`, `background`, `item_reference` (máy chủ không lưu
+  hội thoại), công cụ khác `function`, ảnh hay tệp gửi bằng `file_id`.
+- Nguồn đứt giữa chừng → `response.failed`; hết token → `response.incomplete`.
+- **Khác bản Python:** bản Python chỉ nhận công cụ `image_generation` (vẽ ảnh); bản Rust chưa nhận công cụ đó (400
+  `unsupported_tool`), vẽ ảnh dùng `/v1/images/generations`.
+- Đã gọi thử bằng SDK `openai` 3.74.1 (Python) với nguồn giả; chưa thử với Codex CLI.
+
+## Module `openaicodex` (trò chuyện bằng gói ChatGPT)
+
+`src/codex/` là bản Rust của phần chat trong `modules/openaicodex`. Đọc và ghi cùng tệp tài khoản với bản Python
+(`bi_mat/mo-dun/openaicodex/tai_khoan.json`), nên tài khoản đã đăng nhập dùng tiếp được. **Không chạy hai bản trên cùng
+thư mục dữ liệu**: refresh token chỉ dùng một lần, hai bên cùng làm mới là mất phiên.
+
+- Kho tài khoản hỏng thì không chạy và không ghi đè.
+- Lưu tới 100 tài khoản, 3 tài khoản khoẻ làm việc, còn lại dự trữ (`be_tai_khoan.rs`). Hết hạn mức thì chuyển, tới giờ hồi (OpenAI cho biết) thì dùng lại.
+  Phiên không làm mới được nữa thì ngừng dùng cho tới khi đăng nhập lại; lý do có trong lỗi 503 và trạng thái module.
+- Model lấy từ OpenAI (`/backend-api/codex/models`) mỗi giờ. Đường này lọc theo phiên bản Codex nên máy chủ hỏi GitHub bản
+  phát hành mới nhất một lần mỗi ngày.
+- Xưng tên thật `originator: web2api`, không giả làm Codex CLI.
+- **Tài khoản ChatGPT không trả phí:** trang trợ giúp của OpenAI (đọc 23/12/2026) ghi Codex có trong mọi gói, kể cả Free và Go, hạn mức ít hơn.
+  Chưa gọi thử bằng tài khoản Free thật. Đăng nhập ChatGPT và nối Codex là hai việc riêng, gói nào cũng vậy: đăng nhập xong là
+  xong. Muốn nối thì bấm «Liên kết Codex», hoặc tích «Liên kết Codex luôn khi đăng nhập» (`noi_kem`); nối hỏng thì tài khoản vẫn là đã đăng nhập, kèm lý do. OpenAI có thể đòi mã gửi về hộp thư, rồi đòi gắn số điện thoại trước khi cấp quyền; gặp trang đòi số
+  thì máy dừng và báo `can_so_dien_thoai`, không điền gì.
+- `max_tokens`, `temperature`, `top_p` bị bỏ: Codex không nhận trần đầu ra, và Codex CLI không gửi hai trường còn lại.
+- Khác bản Python: nhiều lời gọi công cụ giữ `index` riêng, stream chảy từng khúc, lỗi trong luồng là lỗi (không phải
+  chữ «Codex error»), có `usage`, 403 không rõ nguyên nhân chỉ cho tài khoản nghỉ 5 phút thay vì tắt hẳn.
+- Đăng nhập: ở tài khoản ChatGPT đã lưu bấm «Liên kết Codex», mở trang OpenAI và nhập mã; máy chủ hỏi 5 giây một lần rồi
+  tự nhận phiên, chat được ngay. Đây là luồng `codex login --device-auth` của Codex CLI, không cần trình duyệt trên máy
+  chủ. Tài khoản cá nhân phải bật «device code authorization» trong phần Bảo mật của ChatGPT một lần. Duyệt nhầm bằng tài
+  khoản khác thì không nhận. Xoá tài khoản đã lưu thì phiên Codex của email đó cũng bị bỏ.
+- Liên kết được ngay khi module có trong danh mục, không cần bấm cài hay khởi động lại. Chưa cài và chưa có tài khoản thì
+  module không hiện ở danh sách model và không nhận lượt gọi.
+- Chưa có: hành động thiết bị, hỏi `/wham/usage`. Bước xin mã đã thử với OpenAI thật; chưa có ai duyệt một tài khoản thật.
+
+## Module `claude-web` (trò chuyện bằng tài khoản claude.ai)
+
+`src/claude_web.rs` thay phần chat của `modules/claude-web`. Phiên lấy từ kết quả đăng nhập tự động; đăng nhập xong là chat
+được ngay, không cài module, không khởi động lại, không dán cookie. Xoá tài khoản đã lưu thì phiên bị xoá khỏi đĩa.
+
+- 3 tài khoản khoẻ làm việc, còn lại dự trữ. Phiên hỏng, hết hạn mức (claude.ai cho biết giờ hồi) thì chuyển. Bị
+  Cloudflare chặn thì báo `upstream_blocked` và không đổ lỗi cho tài khoản.
+- Mỗi lượt là một hội thoại TẠM, không hiện trong lịch sử chat của người dùng.
+- claude.ai không có đường liệt kê model cho phiên web, nên chỉ hiện `clw/auto` và các tên claude.ai đã tự báo khi trả lời.
+  Tên khác sau `clw/` được gửi nguyên văn; bảng bí danh cố định của bản Python đã bỏ.
+- Nhận ảnh dạng `data:image/…;base64,…`. Chưa có gọi công cụ (`tools` trả 501). `max_tokens`, `temperature`, `response_format`
+  không có tác dụng, `usage` là `null` vì claude.ai không báo.
+- **Chạy qua HTTP/1.1.** Đo 23/12/2026 từ một máy chủ, chưa kèm phiên: HTTP/2 của curl bị Cloudflare chặn, HTTP/1.1 của
+  reqwest thì không. Bật `http2` cho reqwest phải đo lại.
+- Đây là giao thức web nội bộ, không chính thức: Anthropic đổi là hỏng, và có thể hạn chế tài khoản dùng cách này.
+- Chưa kiểm với phiên thật: claude.ai hỏi chọn ảnh khi đăng nhập từ máy đã đo (23/12/2026).
+
+## Module `muse2api` (trò chuyện bằng tài khoản muse.ai)
+
+`src/muse_web/` thay phần chat của `modules/muse2api`. Phiên lấy từ kết quả đăng nhập tự động, hoặc cookie đã khai ở cấu hình
+module. Đăng nhập xong là có model `muse2api/muse`, không khởi động lại.
+
+- Đường đi: `GET /api/session` → `POST /api/auth/check` → `POST /api/hatch/token` ở muse.ai, rồi WebSocket mã hoá Noise
+  (`Noise_XX_25519_AESGCM_SHA256`) tới máy ảo của tài khoản. Lời nhắn dài được chia mảnh; bản Python không chia nên bị hỏng.
+- Muse không báo «đã trả lời xong»: coi là xong khi 10 giây không có chữ mới, nên mỗi lượt chậm thêm chừng đó.
+- Mỗi tài khoản Muse chỉ có MỘT cuộc trò chuyện: các lượt xếp hàng, Muse nhớ cả lượt trước, và lời nhắn hiện trong app của bạn.
+- 3 tài khoản khoẻ làm việc, còn lại dự trữ. Lỗi trước khi gửi thì chuyển tài khoản; đã gửi rồi mới hỏng thì báo lỗi, không hỏi lại bằng tài khoản khác.
+- Meta đòi xác minh (checkpoint) thì dừng và báo cần người. Chưa nhận ảnh, chưa có gọi công cụ.
+- Test dùng máy ảo giả, phần mã hoá đối chiếu với thư viện `snow`. Đã chat được với tài khoản thật (23/12/2026,
+  18 giây một câu); muse.ai đòi đủ ba tiêu đề `Sec-Fetch-*`, thiếu là 403.
+- Giao thức nội bộ, không chính thức; điều khoản của Muse cấm dịch ngược, tài khoản có thể bị hạn chế.
+
+## Tự đăng nhập lại khi phiên hỏng
+
+`src/api_tai_khoan/tu_dang_nhap_lai.rs`, chạy nền từ `main.rs`. Nhà cung cấp báo email có phiên không còn được nhận
+(`NhaCungCapChat::phien_hong`); vòng nền tìm tài khoản đã lưu của đúng module đó rồi đăng nhập lại qua `may-dang-nhap` và nạp
+phiên mới vào nhà cung cấp đang chạy. Lượt chat gặp phiên hỏng chuyển tài khoản hoặc báo lỗi ngay, không chờ trình duyệt.
+Hiện có `gemini-web`, `claude-web` và `muse2api`.
+
+- Chỉ làm khi công tắc «Tự đăng nhập lại khi phiên hết hạn» bật (mặc định bật). Bỏ qua tài khoản tạm dừng, đang có người bấm
+  đăng nhập, hoặc đang bị chốt «cần người» (captcha, xác minh). Cookie dán tay không có tài khoản nên không tự làm được.
+- Mỗi tài khoản một lượt, lượt sau cách 1 giờ rồi giãn gấp đôi tới 24 giờ, kể cả khi đăng nhập được mà phiên lại hỏng. Dịch vụ
+  đăng nhập tắt thì thử lại sau 5 phút. Trang gửi mã về email (Claude đăng nhập bằng email) thì chờ người nhập mã. Đổi mật
+  khẩu của tài khoản thì được thử lại ngay. Trần 3 lượt mỗi giờ của đăng nhập tay vẫn áp dụng.
+- Cookie Google đổi liên tục khi đang chạy. Mỗi phút bản mới được ghi vào `bi_mat/gemini-web.json` (`phien_doi`), để khởi động
+  lại máy chủ không mất phiên.
+- `gemini-web` luôn được đăng ký, ẩn cho tới khi cài module, khai cookie hoặc có tài khoản đăng nhập tự động. Khai
+  `W2A_GEMINI_COOKIES_FILE` thì tài khoản đăng nhập tự động vẫn được dùng thêm.
+
+## Combo và danh sách chọn model
+
+- **Combo chạy cho mọi đường `/v1` nhận JSON:** trò chuyện, tạo ảnh, đọc thành giọng nói, nhúng, xếp hạng. Mỗi việc có cầu chì, hạn mức và
+  bước dính riêng: hết lượt vẽ ảnh không làm bước đó bị bỏ qua khi trò chuyện. Đường nhận tệp (`/v1/audio/transcriptions`, `/v1/images/edits`)
+  vẫn trả `501` khi gọi bằng combo.
+- **Model lấy từ nhà cung cấp**, không ghi sẵn trong mã. Hai ngoại lệ vì nhà cung cấp không cho hỏi: Grok web (tên chế độ lạ được gửi nguyên
+  cho họ) và ảnh NVIDIA (hai tên gợi ý, gõ tên khác vẫn gọi được). Muse không cho chọn model.
+- `GET /api/tinh-nang` tính cả khả năng bản Rust làm thêm ngoài manifest (Gemini và Codex vẽ ảnh). Trường `het_luot` của module là `true` khi
+  không còn tài khoản nào trả lời được (`NhaCungCapChat::con_tra_loi`); Studio và gợi ý combo xếp nơi đó xuống cuối.
+- **Hai tầng chuyển nguồn.** Trong một provider, các tài khoản thay nhau trước (3 làm việc, còn lại dự trữ, `be_tai_khoan.rs`); hết mọi tài
+  khoản của provider đó thì combo mới sang bậc kế. Trang Combo ghi mỗi bậc «Đang dùng», «dự phòng», «hết lượt, tạm bỏ qua»… theo
+  `GET /api/combo/trang-thai` và số tài khoản đang thay phiên; đã chọn một model thì danh sách thêm chỉ còn model làm được cùng việc.
+- **Vì sao một tài khoản nghỉ.** `GET /api/tai-khoan/da-luu` kèm `vai_tro` (`dang_dung`, `du_phong`, `cho`, `du_tru`, `loi`) và `nghi`
+  (`[{viec, ly_do, hoi_luc}]`; `viec` rỗng = nghỉ mọi việc, `hoi_luc` `null` = chờ người xử lý). Tài khoản dùng chung cho hai provider có bể
+  riêng ở mỗi nơi: vai ở nơi thứ hai nằm trong `noi_them`.
+
+## Danh sách model của `gemini-web`
+
+Không có tên model nào ghi sẵn trong mã. Máy chủ hỏi Google (`GetUserStatus`, RPC `otAQ7b`) từng tài khoản có model nào, giống bản
+`Gemini-FastAPI` của luuquangvu đang chạy, và dùng nguyên mã, số, bậc dung lượng Google trả về khi gửi yêu cầu.
+
+- Hỏi ngay khi có tài khoản, rồi mỗi 6 giờ; hỏng thì thử lại sau 5 phút, giãn dần tới 1 giờ. Đang chat mà chưa biết model thì hỏi luôn.
+- Chưa đăng nhập, hoặc cookie không còn được nhận: `/v1/models` không có dòng `gemini-web` nào. Trang chủ mở được mà không kèm mã
+  phiên (`SNlM0e`) là trang dành cho khách, tính là cookie hết hạn.
+- Tên không có trong tài khoản: 400 `invalid_model` kèm danh sách đang có, không gửi đi và không đổi ngầm sang model khác. Tên cũ khác
+  mỗi số phiên bản (`gemini-2.5-pro`) vẫn khớp model cùng loại. Để trống hoặc `auto`: model đầu tiên của tài khoản.
+- Đường truyền mặc định là `moi` khi đã khai `W2A_GEMINI_BOTGUARD_URL`, còn lại là `cu`; đặt `W2A_GEMINI_DUONG_TRUYEN` để ép.
+- **Giới hạn, đo 24/12/2026:** Google trả `400` cho đường `cu`, còn đường `moi` đòi mã chống bot mà kho này không kèm phần tạo.
+  Vì vậy bản Rust lấy kho này về chưa trò chuyện được bằng `gemini-web`; dùng `gemini-api` (khoá API) cho Gemini.
+
+## Cổng riêng tư: AI ngoài nhà nhận được gì (`src/rieng_tu/`)
+
+Mọi lượt gọi nhà cung cấp dựng sẵn (trò chuyện, combo, ảnh, nghe, đọc, nhúng) và module từ xa có địa chỉ Internet đều
+qua một chỗ là `rieng_tu::cong_ra` hoặc `loc_tu_xa`. Module từ xa trong mạng nhà nhận nguyên văn.
+
+| Việc | Mặc định | Cách làm |
+|---|---|---|
+| Xoá thông tin ẩn trong ảnh | Luôn bật | Gỡ EXIF, XMP, vị trí và phần nối đuôi của JPEG, PNG, WebP; giữ chiều xoay. HEIC, AVIF, TIFF có thông tin ẩn thì từ chối (`400 image_metadata`) |
+| Che chữ khi trò chuyện | Bật | Số điện thoại, email, thẻ, căn cước, mật khẩu, khoá, địa chỉ mạng, vị trí và cụm từ chủ nhà khai được thay bằng nhãn `[[LOẠI_n]]`; câu trả lời được điền lại, kể cả khi stream |
+| Cấm ảnh, tệp, giọng nói ra ngoài | Tắt | Bật thì trả `403 privacy_blocked`, không gửi gì |
+
+- `GET/PUT /api/rieng-tu`: `che_chu`, `tep_ra_ngoai`, `tu_rieng`. Chỉ quản trị; đổi phải xác nhận lại và được ghi nhật ký.
+- `POST /api/rieng-tu/thu {"van_ban"}`: cho xem đúng chữ sẽ rời máy, không gọi AI.
+- Cài đặt nằm ở `bi_mat/_rieng_tu.json`. Đọc hỏng thì dừng lượt gọi (`503`), không gửi như thể chưa cấm gì.
+
+**Không che được:** tên người và địa chỉ viết bằng lời mà chủ nhà chưa khai; chữ nằm trong ảnh, PDF, tệp ghi âm; chữ gửi
+để đọc thành tiếng, vẽ ảnh hay nhúng. Muốn chắc chắn thì cấm tệp ra ngoài và dùng AI chạy trong nhà.
+
+## Module chạy thẳng bằng Rust, không phải nguồn AI (`src/module_rust/`)
+
+Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một dòng trong `BANG` và một tệp; manifest vẫn đọc từ
+`modules/<id>/`, cấu hình vẫn ở `modules.json` + `bi_mat/<id>.json` như bản Python.
+
+- **Cài** (`POST /api/modules/{id}/cai`): ghép với cấu hình đã lưu, gọi thật một lần, ĐẠT mới lưu và thay bản đang chạy.
+  Hỏng thì trả 400 kèm lý do và không đổi gì. Cài, đổi, gỡ đều có hiệu lực ngay, không khởi động lại.
+- Hàm `kiem` được trả về giá trị muốn lưu thay cho giá trị người dùng nhập (Facebook đổi token ngắn hạn sang dài hạn).
+- `goi_http` có ba phạm vi: chỉ Internet, chỉ mạng nhà (thiết bị nhận mật khẩu), hoặc cả hai.
+- Trường vắng mặt hoặc gửi lại ở dạng che (`…abcd`) thì giữ giá trị cũ. `danh_sach_bi_mat` nhận `{"giu": [chỉ số], "them": [khoá]}`.
+- Mọi lời gọi HTTP đi qua `goi_http`: kiểm địa chỉ, ghim IP vừa kiểm, không theo chuyển hướng, có trần đọc. Lỗi trả về là mã
+  ngắn, không giữ lỗi gốc của thư viện vì câu lỗi đó in cả URL.
+- Module nói `{"ok": false, "loi": …}` khi điều khiển thì API trả 502 kèm câu đó và nhật ký ghi là lỗi (bản Python trả 200 và
+  ghi «thành công»).
+
+| Module | Làm được | Khác bản Python | Chưa có |
+|---|---|---|---|
+| `telegram-bot` | gửi chữ tới đích đã khai, tách tin dài, chủ đề | chỉ gửi lại khi chưa nối được (hết giờ thì không, tránh gửi trùng); bị giới hạn nhịp tới 10 giây thì chờ rồi gửi; đếm độ dài theo UTF-16 | gửi tệp (báo hỏng, không lặng lẽ bỏ tệp) |
+| `adguard` | số liệu, top miền bị chặn, top máy, bật/tắt bảo vệ | mất kết nối thì số liệu báo không hợp lệ, không giữ số cũ; cho biết còn bao lâu tự bật lại; tắt/bật xong hỏi lại trạng thái rồi mới báo xong; nhận cả `https://`; chỉ gọi địa chỉ mạng nhà | — |
+| `tuya` | đèn, ổ cắm, rèm, quạt, điều hoà, cảm biến; qua đám mây và thẳng trong mạng nhà (giao thức 3.1, 3.3) | giá trị có hệ số được đổi ra số thật (253 → 25,3 °C); lệnh đi trong nhà trước, không nối được mới qua đám mây; ngành tự khai chỉ được tin khi đám mây đã trả lời; giữ đệm vì Tuya tính lượt gọi | giao thức 3.4/3.5; dò thiết bị bằng gói quảng bá |
+| `khoa-cua` | trạng thái, ai mở cửa, đặt tên cho mã, mở/đóng (mặc định tắt) | **`lock_motor_state = true` là đang mở** theo tài liệu Tuya, bản Python hiểu ngược; đọc nhật ký hỏng thì báo hỏng; `lenh_mo` nhận `ve` để mở theo đường xin vé; nhật ký dùng chung của lõi (ghi ý định trước khi ra lệnh) | báo tin ngay khi có người mở cửa; chuỗi băm riêng của nhật ký |
+| `facebook` | đổi token, lấy Trang, đăng chữ, ảnh, video | tải đủ ảnh rồi mới đưa lên; bài «không rõ kết quả» cũng tính vào khoảng nghỉ 30 giây; mã Trang phải là số | ảnh chỉ kiểm byte đầu tệp, không giải mã thử |
+| `zalo-bot` | gửi chữ theo đích, nhận tin qua `/api/webhook/zalo-bot/<bí mật>` | kiểm từng token bằng `getMe` lúc cài; đích trùng bị từ chối; chưa nối được thì gửi lại một lần | gửi tệp; tự đăng ký webhook với Zalo (phải tự gọi `setWebhook`) |
+| `home-assistant` | liệt kê, trạng thái, điều khiển theo bảng miền, khu vực | đọc đúng `/api/template` (trả văn bản) nên có khu vực; miền ngoài nhóm được phép không khai hành động; thiết bị mất kết nối thì báo lỗi; đèn chỉ bật/tắt không khai chỉnh sáng; bình nóng lạnh đặt được nhiệt độ | khớp câu nói với thiết bị (`khop_nhanh.py`) |
+| `mikrotik-routeros` | máy trong mạng, cổng và tốc độ, CPU/RAM/nhiệt độ, WireGuard, Kid Control; chỉ đọc | máy có trạng thái nối/mất nối và lần cuối thấy; nhiệt độ đọc ở `/system/health` (RouterOS 7); bỏ MAC của chính router; tên ưu tiên ghi chú đặt trên router; không giới hạn 500 dòng | báo tin khi có máy lạ |
+| `zte-e2633` | máy đang nối WiFi (tên, IP, băng tần, sóng); chỉ đọc | cả tiến trình giữ một phiên, bấm Lưu lại dùng tiếp phiên đó; phiên bị người khác giành thì chờ đủ khoảng cách mới đăng nhập lại; bộ phát báo lỗi 5xx không bị coi là hết phiên; đọc nhiều nhất 30 giây một lần | — |
+| `cameranha` | chụp ảnh (go2rtc thẳng, hoặc go2rtc/RTSP qua `dich-vu/camera`), cảnh báo Frigate qua webhook, phát tiếng và bộ đàm qua loa | chưa bật `cho_ai_xem` thì không khai hành động chụp, bật lên thì phải xác nhận lại thiết bị; lưu là hỏi thật dịch vụ phụ hoặc danh sách luồng go2rtc; đăng ký bảng camera trước mỗi lượt gọi nên dịch vụ phụ khởi động lại vẫn chạy; mỗi camera chỉ trả cảnh báo của mình; chữ «đ» trong tên thành «d» nên mã thiết bị có thể khác bản Python | — |
+| `chitieu` | sổ chi tiêu theo hũ: ghi, sửa, tách, xoá khoản chi, ngân sách, thống kê, đề xuất, tạm ứng công ty | dùng tiếp tệp `du_lieu/chi-tieu/chi_tieu.db` của bản Python; sổ chọn theo mã người gọi (`NguonThucThe::thuc_hien_cho`), lệnh được duyệt hộ thì vào sổ người yêu cầu; mỗi hành động là một giao dịch nên hai khoản cùng lúc không cùng lọt cổng «vượt tổng»; ghi được khoản của ngày đã qua; tệp hỏng thì báo và giữ nguyên | đọc email ngân hàng để tự ghi |
+| `email` | gửi thư (kèm tệp) qua SMTP, nhận lệnh qua thư đến bằng IMAP, nhiều hộp thư | chỉ nhận lệnh khi máy chủ thư xác nhận đúng người gửi (DMARC, DKIM, SPF khớp tên miền), vì dòng «Từ» ai cũng ghi giả được; hộp thư không có dấu xác nhận thì bỏ qua mọi thư, trừ khi khai `nhan_khong_xac_thuc`; thư có trước khi cài không bị chạy; lệnh là dòng chữ đầu tiên và trả lời về đúng người gửi; không nêu người nhận thì gửi cho chính hộp thư; chứng chỉ tự ký (`verify_ssl: false`) được ghi nhớ vân tay lúc cài; sai mật khẩu ba lần thì tạm dừng, mất mạng thì tự nối lại | đọc chữ trong tệp đính kèm của thư đến |
+| `mqtt` | thiết bị tự khai theo chuẩn khám phá của Home Assistant (Zigbee2MQTT, Tasmota, ESPHome), camera Frigate, chủ đề chưa rõ; bật/tắt, độ sáng, rèm, số, lựa chọn, nút bấm, cảnh (mặc định tắt) | hiểu tên viết tắt, `~` và bản khai gộp cả thiết bị; tính giá trị theo mẫu Jinja của thiết bị nên cảm biến Zigbee2MQTT hiện số thay vì khối JSON; rèm nhận mở/đóng/dừng thay vì `ON`; thiết bị báo mất kết nối thì không nhận lệnh; hai thiết bị trùng tên thì mã mang đuôi theo chủ đề, không đánh số theo thứ tự; mã thiết bị toàn chữ thường nên có thể khác bản Python; mã phiên ngẫu nhiên nên hai máy chủ không đá nhau; nghe bản tự khai trước rồi mới nghe rộng, kẻo máy chủ đông chủ đề bỏ rơi bản khai; máy chủ từ chối chủ đề nào thì nói ra | kết nối mã hoá (`mqtts`); điều hoà |
+| `nha-tien-ich` | kịch bản nhiều thiết bị, cảnh báo cho chủ nhà, canh mất điện qua NUT, hỏi có người ở nhà, thiết bị mất kết nối và vì sao | bản Python không nối vào lõi nên không đọc được thiết bị và không gửi được tin; bản này chạy thật; bước cần xác nhận bị từ chối lúc lưu và cả lúc chạy; tin gửi hỏng thì giữ 24 giờ rồi gửi lại; chuyện nặng lên thì báo ngay; chỉ cảm biến hiện diện mới kết luận được là vắng nhà; hỏi về ngôi nhà chỉ dành cho quản trị; `hang_rao_bat: 0` bị từ chối | học tình huống lặp lại; cảm biến ghép (Home Assistant có sẵn) |
+| `tien-ich-doi-song` | chỉ đường, tìm địa điểm (tên, địa chỉ, toạ độ, link Google Maps), bản tin gom gửi theo giờ | máy chủ OSRM mẫu mà bản Python dùng chỉ có tuyến ô tô nên đi bộ cũng ra 5,8 phút cho 2,8 km; bản này dùng Valhalla có tuyến riêng cho xe máy, xe đạp, đi bộ và câu chỉ dẫn tiếng Việt; không khớp tên thì tìm gần đúng qua Photon; hai đầu ở hai tỉnh mà câu hỏi không nói thì nhắc hỏi lại thay vì từ chối; dịch vụ tìm đường hỏng vẫn có link bản đồ; nơi đi, nơi đến không vào nhật ký; bản tin do máy chủ tự gửi đúng giờ, gửi bù khi lỡ giờ, gửi hỏng thì giữ lại | vùng khoảng cách của radar, kiểm dấu câu, chia lô văn bản: không nơi nào trong kho gọi tới; tóm tắt bản tin bằng AI |
+| `dich` | dịch văn bản (giữ nguyên mã, link, Markdown), từ điển và thuật ngữ riêng | không còn hỏi khoá khách và địa chỉ của chính máy chủ; để trống model thì tự chọn và tự chuyển nhà cung cấp khi hỏng; gửi cả đoạn văn với dấu ⟦số⟧ thay cho mã và link rồi kiểm đủ dấu, bản Python cắt câu thành mảnh; thuật ngữ nằm trong lời dặn, từ nào chưa được dùng thì nêu tên; từ không có trong từ điển thì hỏi AI | tự nhận tiếng nguồn chỉ biết chắc tiếng Việt, tiếng khác để model tự nhận; dịch tệp |
+| `hoa-don` | đọc hoá đơn điện tử (XML, chữ từ PDF), tự kiểm phép tính và thuế, đối chiếu với danh mục (dán bảng hoặc tệp Excel) | số trong XML và Excel đọc theo kiểu máy (bản Python đọc `1.234` thành 1234); khác quy cách có chữ số thì không ghép (A4 với A3); đọc mọi sheet; quy đổi giá đã gồm thuế | nhận thẳng tệp PDF; ô chọn tệp trên giao diện |
+| `tuvanhanh` | canh máy chủ và báo chủ nhà: tài khoản AI hỏng vì sao, hết tài khoản dùng được, phiên hết hiệu lực, module lỗi, đĩa còn dưới 15% | chỉ báo, vì lõi Rust đã tự làm mới phiên, đăng nhập lại và chuyển tài khoản; chuyện còn ở hai lượt kiểm (5 phút một lượt) mới báo, báo một lần, hết hẳn thì báo thêm một tin, khởi động lại không báo lại; nơi nhận dùng chung cả nhà, đặt bằng «dat_noi_nhan»; bỏ ba công tắc không làm gì (tự cài module, giải CAPTCHA, tự đăng ký) | hỏi và nhận trả lời `cl <số>` (bản Python cũng chưa có nơi gọi) |
+| `van-phong` | đọc Word, Excel, PowerPoint thành Markdown; chép chữ trong ảnh bằng AI; soạn Word, Excel; sửa sâu tệp Office qua `dich-vu/van-phong-office` khi bật | đọc được tệp ngay trong máy chủ, không cần dịch vụ phụ; chép ảnh không hỏi khoá hay địa chỉ, model không nhận được ảnh hoặc lặp mãi một dòng thì sang model khác; tệp Word có kiểu tiêu đề thật và viền bảng; ô Excel là số thì ghi thành số, số đọc được hai cách («1.234») để dạng chữ và báo; tệp đã sửa ở dịch vụ Office lấy về được | đọc PDF; nhiều ảnh trong một lượt; ô chọn tệp trên giao diện |
+| `chay-ma` | soi lỗi mã Python, chạy thử qua `dich-vu/chay-ma` khi bật | mặc định không có thiết bị chạy mã; lần chạy nào cũng phải đồng ý và người duyệt đọc được trọn mã; mã chạy lỗi vẫn trả đủ stdout, stderr, phân biệt với «không chạy» | — |
+| `nhin-nha` | nhìn vật trong ảnh hoặc camera, nhận người quen, sổ khuôn mặt, qua `dich-vu/nhin-nha` | chỉ quản trị dùng được; nhận người mặc định tắt, tắt rồi vẫn xoá được dữ liệu; đọc được sổ của bản Python; hỏi mô hình bằng GET (bản Python gọi POST nên luôn hỏng); mặt lạ đã bỏ qua không hiện lại; đặt tên mặt lạ thì sự kiện cũ có tên theo | `chay-ma`, `nhin-nha`, `zalo-ca-nhan` cùng mặc định cổng 8703, chạy chung máy phải đổi |
+| `doc-ma-hop-thu` | đọc mã xác minh nhà cung cấp gửi về Gmail; lượt đăng nhập ChatGPT, Claude, Muse tự điền mã | không phải tích chọn từng tài khoản: có hộp thư khớp email là dùng, kể cả địa chỉ Gmail có thêm «+nhãn»; chỉ nhận thư tới sau lúc bắt đầu, gửi đúng tài khoản, và được Gmail xác nhận tên miền (bản Python tin dòng «Từ»); hai mã khác nhau thì không đoán | hộp thư ngoài Gmail; mã của Grok (có chữ cái); thư nằm trong mục Rác |
+| `doc-viettat` | đổi số, ngày giờ, tiền, đơn vị, viết tắt, công thức hoá học, Markdown thành chữ để máy đọc thành tiếng | đọc giờ, ngày tháng, số điện thoại có dấu cách, diện tích, giá trên mỗi đơn vị; số lớn đọc đủ hàng (bản Python đọc `1.000.000.005` thành «một tỷ năm»); dấu trừ xét theo vị trí; cụm viết tắt dài không bị tách (`KH&CN`); chữ hoa đọc được thành tiếng thì không đánh vần (SIM); `vi_tri` của viết tắt nhiều nghĩa tính trên chính văn bản trả về; `CN`, `CT`, `HP`, `MB`, `TT` là nhiều nghĩa; bỏ `tuy_chon` vì không làm gì | tự chạy trước `/v1/audio/speech` |
+| `lich-ics` | xem sự kiện sắp tới của nhiều lịch ICS, tải lại ngay để kiểm; chỉ đọc | nhận cả `webcal://`; sự kiện cả ngày hôm nay và sự kiện đang diễn ra vẫn hiện; tính mọi kiểu lặp của RFC 5545, bỏ buổi đã huỷ, hiểu tên múi giờ của Outlook nhờ luật giờ trong tệp; một lịch hỏng không làm mất lịch khác, tải hỏng thì dùng bản cũ kèm ghi chú; mỗi chặng chuyển hướng đều kiểm lại địa chỉ; đường dẫn không vào lỗi hay nhật ký; tệp tối đa 10 MB, 20.000 sự kiện | — |
+| `rclone` | xem, đọc, tải về, tải lên, chuyển, xoá, cấu hình kho qua `dich-vu/rclone` | chưa bật `ghi_bat` thì không có thiết bị ghi, xoá, cấu hình; cấu hình kho chỉ dành cho quản trị; thư mục tải lên không được chứa hay nằm trong thư mục dữ liệu của máy chủ | — |
+
+`gemini-api` và `grok-api` cài theo cùng đường này: từng khoá được thử bằng `GET /models`, khoá mới bị từ chối thì bỏ, khoá đã
+lưu mà đang trục trặc thì giữ. Trước đây hai module này chỉ được nhận lúc khởi động, nên máy mới nhập khoá lần đầu bị trả 501.
+
+**Thiết bị dùng chứng chỉ tự ký** (`tls_ghim.rs`): lượt cài đầu tiên do quản trị làm ghi nhớ vân tay SHA-256, từ đó vân tay sai là
+hỏng bắt tay trước khi mật khẩu đi ra; đọc nền không bao giờ tự tin chứng chỉ mới. Chứng chỉ đổi thì `cai` trả 400 kèm
+`tin_chung_chi` `{ly_do, ma_hien_thi, thong_bao, ve}`; quản trị bấm «Tin chứng chỉ này» là gọi `POST /api/modules/{id}/tin-chung-chi`.
+Vé dùng một lần, hết hạn sau 10 phút; vân tay đầy đủ giữ ở máy chủ, không gửi ra trình duyệt.
+
+**Module hỏi AI** qua `CongNha::hoi_ai` (`cong_ai.rs`), đi đúng đường của `/v1/chat/completions` trong cùng tiến trình nên không cần
+khoá khách hay địa chỉ của chính máy chủ; trang cài đặt không hỏi các trường đó nữa (`truong_thua`). Để trống model thì thử lần lượt
+model đặt mặc định, combo, rồi từng nhà cung cấp, nhiều nhất ba. Lượt gọi mang danh nghĩa quản trị nên hành động dùng nó phải khai
+`chi_quan_tri`.
+
+**`anh-ai` (tạo và sửa ảnh, `src/anh_ai/`)** cũng cài theo đường này, phục vụ `/v1/images/generations` và `/v1/images/edits`. Model
+gọi dạng `anh_ai/<nơi>/<tên model>`. Viết lại theo tài liệu của từng nơi, đọc ngày 23/12/2026:
+
+| Nơi (`nha_cung_cap`) | Tạo | Sửa | Ghi chú |
+|---|---|---|---|
+| `gemini` | có | có | `generateContent`; khoá đi ở header, không nằm trong địa chỉ |
+| `fal_ai` | có | tuỳ model | tham số theo lược đồ OpenAPI của từng model; hàng đợi |
+| `black_forest_labs` | có | tuỳ model | danh sách model và tham số lấy từ `openapi.json` của họ |
+| `cloudflare_ai` | có | FLUX.2 | cần thêm ID tài khoản; tự chọn JSON hay multipart theo lược đồ |
+| `huggingface` | có | không | qua `router.huggingface.co`, nơi chạy là hf-inference hoặc fal-ai |
+| `nvidia_nim_image` | có | không | bản dùng thử của họ không nhận ảnh tải lên |
+| `sdwebui` | có | có | máy trong nhà, bắt buộc khai địa chỉ; tên model là checkpoint |
+| `custom:<tên>` | có | có, kèm `mask` | máy chủ tương thích OpenAI; không có đường ảnh thì thử qua chat |
+
+- Khoá chỉ gửi tới nơi đã cài. Gọi tên nơi khác bị từ chối trước khi ra mạng; đổi nơi cung cấp phải nhập khoá mới.
+- `n` tối đa 4. Vẽ thiếu giữa chừng thì trả ảnh đã có kèm trường `canh_bao`. Ngoài lỗi về khoá, không tự gọi lại vì có thể bị tính tiền hai lần.
+- `b64_json` luôn là base64 trần; `response_format: "url"` trả dạng `data:`. Không khai `size` thì vẽ 16:9.
+- Không hỗ trợ `stability_ai` (đã đóng API ảnh, mọi đường trả 410) và `flow` (cần bộ giải CAPTCHA). Chưa có hàng đợi tác vụ và nhãn ảnh.
+- Mới thử với máy giả; với máy chủ thật chỉ thử bằng khoá giả (mọi nơi đều trả lời đúng là khoá sai).
+
+**Module không chuyển sang Rust:**
+
+- `chatgpt-web` (trò chuyện): đường chat của chatgpt.com đòi vượt bước kiểm tra chống bot. Máy chủ không vượt bước đó. Dùng gói ChatGPT
+  để trò chuyện thì liên kết Codex (`openaicodex`), là đường OpenAI mở cho ứng dụng ngoài. Phiên ChatGPT web lấy từ đăng nhập tự động
+  hiện chưa có nơi dùng; chưa đo được phiên đó có gọi được Codex hay không.
+  Đo 23/12/2026: `chat-requirements` (chế độ khách) trả `turnstile`, `proofofwork` và `so` đều bắt buộc.
+- `ho-so-google`: đăng nhập và giữ hồ sơ Google là việc của `dich-vu/may-dang-nhap`, máy chủ gọi thẳng dịch vụ đó.
+- `thuthach`: không nơi nào trong kho gọi tới.
+
+**Ảnh gửi tới nguồn chỉ nhận chữ** (`agy`, `gemini-web`) bị trả 400 `unsupported_content`. Trước đây ảnh bị bỏ im và model trả lời như
+đã xem. Combo gặp lỗi này thì chuyển sang bước kế.
+
+Không chuyển sang Rust: `thuthach`. Kho không có nơi nào gọi nó, và máy đăng nhập đã tự nhận ra trang đòi người xử lý.
+
+**Dịch vụ phụ** trong `dich-vu/` gọi qua `dich_vu_phu.rs`: khoá Bearer từ 24 ký tự, địa chỉ chỉ ở mạng nhà hoặc cùng máy, lỗi của
+dịch vụ (`loi` hoặc `error`) trả nguyên câu cho người dùng, trừ lỗi khoá.
+
+**Module tự hỏi tin mới** (hộp thư) trả một lượt hỏi ở `ModuleRust::hoi_vong` cùng thời gian nghỉ; khung chạy vòng đó, đưa từng tin
+qua cổng `kenh_vao::nhan_tin` như webhook (chống trùng, hạn mức, phân vai), và dừng khi module bị gỡ hoặc bị bản mới thay. Trả lời
+trong chat riêng mang thêm `nguoi_nhan`, để kênh nhiều người dùng chung một nơi gửi biết trả lời ai.
+
+**Việc nền của module** (giữ kết nối MQTT) đặt ở `ModuleRust::chay_nen`; khung chạy nó sau khi cài và bỏ ngang khi module bị gỡ hoặc
+bị thay, nên module không phải tự canh lúc nào dừng.
+
+**Module dùng thiết bị của module khác** (kịch bản nhà) đi qua `cong_nha.rs`: lệnh vẫn qua cổng hành động của lõi nên giữ nguyên
+kiểm tham số, mức rủi ro và nhật ký; việc nào cần người xác nhận thì không chạy được bằng đường này. Hành động trả lại dữ liệu của
+module khác phải khai `chi_quan_tri`. Trạng thái thiết bị có thêm cờ `mat_ket_noi` do module đặt khi không liên lạc được với thiết
+bị, để không phải đoán theo câu chữ. Nơi nhận báo tin dùng chung `cau_hinh_bao.dich` của sổ thiết bị (`PUT /api/so-thiet-bi/bao`,
+hoặc hành động `dat_noi_nhan` của `nha-tien-ich`).
+
+**Trần tham số hành động** là 8 KB. Chuỗi mà module khai `maxLength` lớn hơn (âm thanh cho loa, tệp cấu hình) thì theo mức khai đó.
+Yêu cầu của khách phải chờ duyệt vẫn giữ trần 8 KB vì được lưu vào kho.
+
+**Trang riêng của module** ở `/m/<id>/…` lấy từ `modules/<id>/web/`, chỉ khi manifest khai `tab_web`. Không cần khoá như mọi tệp
+giao diện, vì dữ liệu nằm sau `/api/*`. CSP không có `unsafe-*`, chỉ trang cùng gốc được nhúng.
+
+**Nút trên trang thiết bị** vẽ theo lược đồ `tham_so` mà module khai. Tham số khai `"lay_tu": "<hành động>"` được trang tự lấy bằng
+cách gọi hành động đó ngay trước khi chạy (mã xác nhận một lần), hành động cấp mã không hiện thành nút. Lần đầu quản trị bấm trên
+một thiết bị chưa xác nhận, trang hỏi rồi gọi `POST /api/thiet-bi/{id}/xac-nhan`; các lần sau hành động thường chạy ngay, hành động
+nguy hiểm vẫn hỏi mỗi lần. Hành động cần bí mật, mảng hay đối tượng mà không có `lay_tu` thì không vẽ nút.
+
+Hành động khai `"chi_quan_tri": true` thì khoá khách nhận 403 ngay, không vào hàng chờ phê duyệt. Hành động nguy hiểm được ghi
+vào nhật ký hai lần: ý định kèm tên người gọi trước khi chạm thiết bị, rồi kết quả. Hành động tự khai `"rui_ro": "nguy_hiem"`
+(mở, đóng khoá cửa) luôn đòi xác nhận từng lần, kể cả khi quản trị đã hạ mức rủi ro của thực thể.
+
+**Lệnh gõ qua kênh chat** (`may-la`, …) chỉ chạy trong tin nhắn riêng: module phải khai `"la_nhom": false`, thiếu cờ thì coi là
+nhóm và chỉ trả câu nhắc. Nhật ký HTTP ghi mẫu tuyến (`/api/webhook/{module}/{ma}`), không ghi đường thật vì bí mật nằm trong đường.
+
+Đã đo với máy chủ giả (`tests/module_rust_ai.rs`, `tests/module_rust.rs`, `tests/module_rust_kenh.rs`, `tests/module_rust_tuya.rs`, `tests/module_rust_mikrotik.rs`,
+`tests/module_rust_zte.rs`, `tests/module_rust_nha_tien_ich.rs`, `tests/module_rust_doi_song.rs`); chưa thử với thiết bị, bot và Trang thật.

@@ -321,16 +321,27 @@ async fn test_api_quan_tri_khoa_khach_tra_403() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"]["code"], json!("forbidden"));
 
-    // Khoá quản trị hợp lệ trả 501 not_yet_ported trên /api/...
+    // Khoá quản trị hợp lệ trả 200 trên /api/modules (đã chuyển sang máy chủ Rust)
     let req_qt = Request::builder()
         .method(Method::GET)
         .uri("/api/modules")
         .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
         .body(Body::empty())
         .expect("req");
-    let (status_qt, _, body_qt) = doc_json(app.oneshot(req_qt).await.expect("resp")).await;
-    assert_eq!(status_qt, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(body_qt["error"]["code"], json!("not_yet_ported"));
+    let (status_qt, _, body_qt) = doc_json(app.clone().oneshot(req_qt).await.expect("resp")).await;
+    assert_eq!(status_qt, StatusCode::OK);
+    assert!(body_qt["modules"].is_array());
+
+    // Khoá quản trị hợp lệ vẫn trả 501 not_yet_ported trên đường /api/* chưa chuyển
+    let req_chua = Request::builder()
+        .method(Method::GET)
+        .uri("/api/chua-chuyen-test")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+        .body(Body::empty())
+        .expect("req");
+    let (status_chua, _, body_chua) = doc_json(app.oneshot(req_chua).await.expect("resp")).await;
+    assert_eq!(status_chua, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(body_chua["error"]["code"], json!("not_yet_ported"));
 }
 
 #[tokio::test]
@@ -1066,7 +1077,7 @@ async fn test_v1_chat_chuyen_tiep_tu_xa_chuan_hoa_tool_calls() {
 }
 
 #[tokio::test]
-async fn test_v1_chat_stream_tra_501() {
+async fn test_v1_chat_stream_model_la_tra_loi_chon_model_khong_phai_501() {
     let tmp = ThuMucTam::tao("chat_stream_501");
     let app = app_voi_cau_hinh(cau_hinh_tu_map(tmp.path(), &[]));
 
@@ -1085,8 +1096,8 @@ async fn test_v1_chat_stream_tra_501() {
         ))
         .expect("req");
     let (status, _, body) = doc_json(app.oneshot(req).await.expect("resp")).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(body["error"]["code"], json!("not_yet_ported"));
+    assert_ne!(status, StatusCode::NOT_IMPLEMENTED, "stream đã hỗ trợ: {body}");
+    assert!(status.is_client_error() || status == StatusCode::SERVICE_UNAVAILABLE, "{status} {body}");
 }
 
 #[tokio::test]

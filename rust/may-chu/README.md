@@ -49,12 +49,18 @@ W2A_GEMINI_COOKIES_FILE="./secrets/gemini-cookies.json" \
 | `W2A_GEMINI_BOTGUARD_URL` | *(rỗng)* | Địa chỉ dịch vụ phụ BotGuard (chỉ dùng khi bật đường truyền `moi`) |
 | `W2A_GEMINI_BOTGUARD_KEY` | *(rỗng)* | Khoá Bearer xác thực khi lõi gọi tới dịch vụ phụ BotGuard |
 | `W2A_GEMINI_BASE_URL` | `https://gemini.google.com` | **Chỉ dùng cho kiểm thử** với máy chủ giả; để trống ở môi trường chạy thật |
+| `WEB2API_GEMINI_LAM_MOI_GIAY` | `600` | Chu kỳ vòng nền Tầng 0 giữ cookie sống và xoay `__Secure-1PSIDTS` (`0` = tắt vòng nền) |
+| `WEB2API_MAY_DANG_NHAP_URL` | *(từ `modules.json` / `bi_mat/may-dang-nhap.json` hoặc `http://web2api-may-dang-nhap:8010`)* | Địa chỉ HTTP dịch vụ `dich-vu/may-dang-nhap` (chấp nhận bí danh `W2A_MAY_DANG_NHAP_URL`) |
+| `WEB2API_MAY_DANG_NHAP_KEY` | *(từ `bi_mat/may-dang-nhap.json`)* | Khoá Bearer riêng của dịch vụ máy đăng nhập (chấp nhận bí danh `W2A_MAY_DANG_NHAP_KEY`; không bao giờ dùng `WEB2API_ADMIN_KEY`) |
+| `WEB2API_GEMINI_DANG_NHAP_TOI_DA_GIO` | `3` | Giới hạn số lượt đăng nhập lại tự động mỗi giờ cho mỗi tài khoản (`0` = tắt) |
+| `WEB2API_GEMINI_DANG_NHAP_CHO_GIAY` | `180` | Thời gian chờ tối đa cho một lượt đăng nhập lại qua dịch vụ máy đăng nhập |
+| `WEB2API_GEMINI_DANG_NHAP_POLL_MS` | `1000` | Chu kỳ hỏi tiến độ `/onboard-status` (mili giây, giới hạn `10..=30000`) |
 
 ---
 
 ## 3. Tạo tệp cookie (`chmod 600`)
 
-Lấy cookie từ tab `gemini.google.com` đã đăng nhập (DevTools `F12` → **Application** → **Cookies**): tối thiểu cần `__Secure-1PSID`, nên kèm thêm `__Secure-1PSIDTS` để phiên ổn định và tự xoay vòng lâu dài.
+Lấy NGUYÊN giá trị header `Cookie` của một request đã đăng nhập tới `gemini.google.com` (cửa sổ ẩn danh → đăng nhập → DevTools `F12` → **Network** → tải lại → chọn một request → **Request Headers** → `Cookie`), gồm mọi cookie của request đó. Chỉ `__Secure-1PSID` và `__Secure-1PSIDTS` (từ Application → Cookies) là không đủ vì Google đòi đủ bộ. Chép xong đóng ngay cửa sổ ẩn danh, vì để mở thì Google xoay `__Secure-1PSIDTS` làm chuỗi hết hiệu lực. (Theo luuquangvu/Gemini-FastAPI.)
 
 Máy chủ hỗ trợ **3 định dạng** cho tệp `W2A_GEMINI_COOKIES_FILE`:
 
@@ -92,7 +98,23 @@ chmod 600 ./secrets/gemini-cookies.json
 
 ---
 
-## 4. Kiểm tra nhanh bằng `curl`
+## 4. Khôi phục phiên nhiều tầng (Tầng 0 / a / b / c)
+
+- **Tầng 0 (làm mới nền):** vòng nền định kỳ gọi `GET /` (đường truyền `cu`) hoặc `GET /app` (đường truyền `moi`) để xoay `__Secure-1PSIDTS`, rồi ghi bền nguyên tử (ghi tệp tạm + đổi tên) vào `<WEB2API_DATA>/bi_mat/gemini-web/cookies_ben.json` với quyền `0600` (từ chối ghi bản rõ nếu bật `WEB2API_BAT_BUOC_MA_HOA=1` khi chưa có crate `aes-gcm`; lúc đọc vẫn hỗ trợ giải mã W2A1 khi có `BoGiaiMaKhoa`). Khi khởi động, máy chủ ưu tiên bản bền nếu mới hơn tệp cookie gốc (tệp gốc có thể đặt chỉ-đọc `0400`).
+- **Tầng a (làm mới ngay):** khi gặp lỗi xác thực (`401`/`403` do cookie), hệ thống làm mới ngay 1 lần rồi thử lại trước khi báo lỗi hoặc đổi tài khoản.
+- **Tầng b (đăng nhập lại tự động):** khi làm mới hỏng, máy chủ kích hoạt tác vụ nền gọi dịch vụ `dich-vu/may-dang-nhap` (`/v1/gemini-web/onboard`, `/onboard-status`, `/cookies`) bằng tài khoản lưu trong `<WEB2API_DATA>/bi_mat/_tai_khoan_da_luu.json` (tôn trọng công tắc `_tu_dang_nhap_lai.json`), có chống chạy chồng, giới hạn số lượt mỗi giờ, dừng ở trạng thái `can_nguoi` khi gặp CAPTCHA/2FA, và ghi nhật ký kênh `gemini_web` không lộ bí mật.
+- **Tầng c (chuyển tài khoản):** khi cấu hình nhiều tài khoản, hệ thống chuyển sang tài khoản khoẻ kế tiếp **trước byte đầu tiên của stream** và đánh dấu tài khoản hỏng có thời hạn; nếu tất cả tài khoản đều lỗi thì trả nguyên lỗi.
+
+**Xem trạng thái sức khoẻ** (yêu cầu khoá quản trị, không lộ cookie):
+
+- `GET /api/modules/gemini-web/suc-khoe`
+- `GET /health?chi_tiet=1`
+
+*(Đường `GET /health` không kèm `chi_tiet` vẫn mở không cần xác thực và chỉ trả `ok` cùng `phien_ban`.)*
+
+---
+
+## 5. Kiểm tra nhanh bằng `curl`
 
 Đặt biến tạm cho phiên shell kiểm thử:
 
@@ -148,7 +170,7 @@ curl -sN \
 
 ---
 
-## 5. Kết nối Ralo và Home Assistant
+## 6. Kết nối Ralo và Home Assistant
 
 Khi máy chủ chạy trong mạng nội bộ (cần đặt `WEB2API_BIND=0.0.0.0` hoặc đặt sau reverse proxy LAN):
 
@@ -173,7 +195,7 @@ Trỏ cấu hình nhà cung cấp tương thích OpenAI của **Ralo** về:
 
 ---
 
-## 6. Giới hạn hiện tại
+## 7. Giới hạn hiện tại
 
 - Giao diện được phục vụ trực tiếp từ `WEB2API_WEB_DIR`, gồm các tuyến xác thực web `/api/thiet-lap`, `/api/dang-nhap*`, `/api/dang-xuat`, `/api/toi/*` (kể cả tạo/xem/thu hồi khoá khách và 2FA), `/api/nguoi-dung*` và `/api/bao-mat/*`. Các API quản trị ngoài phạm vi này vẫn trả `501 not_yet_ported` sau xác thực; giao diện bỏ qua dữ liệu chưa có khi khởi tạo trang.
 - **Chưa kiểm thử mạng thật với Google trong hộp cát:** môi trường dựng/kiểm thử không có kết nối ra ngoài, nên luồng `gemini-web` mới được xác minh bằng máy chủ giả cục bộ; giao thức web của Google không chính thức và có thể thay đổi bất cứ lúc nào.

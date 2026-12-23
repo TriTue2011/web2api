@@ -47,15 +47,16 @@
     let j = null;
     try { j = await r.json(); } catch (e) {}
     if (!r.ok) {
-      const msg = (j && (j.loi || j.chi_tiet)) || ('Lỗi ' + r.status);
-      throw new Error(String(msg).slice(0, 300));
+      const l = (j && j.error) || {};
+      throw new Error(String(l.message || (j && j.loi) || ('Lỗi ' + r.status)).slice(0, 300));
     }
     return j;
   }
 
-  async function hanhDong(idTT, tenHD, thamSo) {
-    const kq = await goi('api/thiet-bi/' + encodeURIComponent(idTT) + '/hanh-dong',
-      { hanh_dong: tenHD, tham_so: thamSo || {}, xac_nhan: false, ly_do: '' });
+  const coHanhDong = (cam, ten) => (cam.tinh_nang || []).some((t) => t && (t.hanh_dong || t.ten) === ten);
+
+  async function hanhDong(idTT, tenHD) {
+    const kq = await goi('api/thiet-bi/' + encodeURIComponent(idTT) + '/hanh-dong', { hanh_dong: tenHD, tham_so: {} });
     return kq || {};
   }
 
@@ -63,14 +64,14 @@
     baoLoi('');
     dsCam = [];
     try {
-      const ds = await goi('api/thiet-bi?module=' + encodeURIComponent(MODULE));
-      dsCam = (Array.isArray(ds) ? ds : []).filter((e) => String(e.loai || '') === 'camera');
+      const kq = await goi('api/thiet-bi?module=' + encodeURIComponent(MODULE));
+      dsCam = ((kq && kq.thuc_the) || []).filter((e) => String(e.loai || '') === 'camera');
     } catch (e) {
       baoLoi('Không tải được danh sách camera: ' + e.message);
       return;
     }
     const vung = $('ds-cam');
-    vung.innerHTML = '';
+    vung.replaceChildren();
     if (!dsCam.length) {
       vung.appendChild(the('p', 'phu', 'Chưa có camera nào (module chưa được cấu hình).'));
     }
@@ -83,10 +84,24 @@
   function veTheCam(cam) {
     const hop = the('article', 'the-cam');
     hop.appendChild(the('h3', '', cam.ten || cam.id));
+    if (cam.cho_xac_nhan) {
+      // Hộp xác nhận (và nhập lại mật khẩu) chỉ có ở trang Nhà.
+      const p = the('p', 'phu nho', 'Camera mới, cần quản trị xác nhận một lần trước khi dùng. ');
+      const lk = the('a', '', 'Mở trang Nhà để xác nhận');
+      lk.href = '../../Nha.dc.html#' + MODULE;
+      lk.target = '_top';
+      p.appendChild(lk);
+      hop.appendChild(p);
+      return hop;
+    }
+    if (!coHanhDong(cam, 'chup')) {
+      hop.appendChild(the('p', 'phu nho', 'Chưa cho phép lấy ảnh. Bật «Cho phép tác nhân lấy ảnh cho AI» trong cấu hình module Camera nhà để chụp.'));
+      return hop;
+    }
     const hang = the('div', 'hang-nut');
     const nutChup = the('button', 'nut nut-nho', 'Chụp');
     nutChup.type = 'button';
-    nutChup.addEventListener('click', () => chup(cam, hop));
+    nutChup.addEventListener('click', () => chup(cam, hop, nutChup));
     hang.appendChild(nutChup);
     hop.appendChild(hang);
     const anh = the('img');
@@ -98,46 +113,47 @@
     return hop;
   }
 
-  async function chup(cam, hop) {
+  async function chup(cam, hop, nut) {
     const anh = hop.querySelector('img');
     const phu = hop.querySelector('p.phu');
     thongBao('');
+    nut.disabled = true;
+    nut.textContent = 'Đang chụp…';
     try {
-      const kq = await hanhDong(cam.id, 'chup', {});
+      const kq = await hanhDong(cam.id, 'chup');
       const tt = kq.trang_thai_moi || {};
-      if (kq.ok && tt.anh_base64) {
-        anh.src = 'data:image/jpeg;base64,' + tt.anh_base64;
-        anh.hidden = false;
-        const kt = Array.isArray(tt.kich_thuoc) ? tt.kich_thuoc.join('×') + ' px' : '';
-        phu.textContent = 'Chụp xong' + (kt ? ' — ' + kt : '');
-      } else {
-        thongBao('Chụp không được: ' + (kq.loi || 'lỗi không rõ'), 'loi');
-      }
+      if (!tt.anh_base64) throw new Error(kq.cho_phe_duyet ? 'đang chờ quản trị duyệt' : 'không có ảnh');
+      anh.src = 'data:image/jpeg;base64,' + tt.anh_base64;
+      anh.hidden = false;
+      phu.textContent = 'Chụp xong' + (Array.isArray(tt.kich_thuoc) ? ' — ' + tt.kich_thuoc.join('×') + ' px' : '');
     } catch (e) {
       thongBao('Chụp không được: ' + e.message, 'loi');
     }
+    nut.disabled = false;
+    nut.textContent = 'Chụp';
   }
 
   async function taiCanhBao() {
     const vung = $('ds-canh-bao');
-    vung.innerHTML = '';
-    const camDau = dsCam[0];
-    if (!camDau) { vung.appendChild(the('p', 'phu', 'Chưa có camera nào.')); return; }
-    try {
-      const kq = await hanhDong(camDau.id, 'canh_bao_moi_nhat', {});
-      const ds = (kq && kq.canh_bao) || [];
-      if (!ds.length) { vung.appendChild(the('p', 'phu', 'Chưa có cảnh báo nào.')); return; }
-      const ul = the('ul', 'ds-cb');
-      for (const cb of ds) {
-        const li = the('li');
-        li.textContent = (cb.luc || '') + ' · ' + (cb.loai || 'chuyen_dong') +
-          (cb.camera ? ' · ' + cb.camera : '');
-        ul.appendChild(li);
-      }
-      vung.appendChild(ul);
-    } catch (e) {
-      vung.appendChild(the('p', 'phu', 'Không tải được cảnh báo.'));
+    vung.replaceChildren();
+    const dung = dsCam.filter((c) => !c.cho_xac_nhan);
+    if (!dung.length) { vung.appendChild(the('p', 'phu', 'Chưa có camera nào dùng được.')); return; }
+    // Mỗi camera chỉ trả cảnh báo của mình; bản Python trả chung nên bỏ mục trùng.
+    const gom = new Map();
+    let loi = '';
+    for (const kq of await Promise.allSettled(dung.map((c) => hanhDong(c.id, 'canh_bao_moi_nhat')))) {
+      if (kq.status === 'rejected') { loi = 'Không tải được cảnh báo của một vài camera.'; continue; }
+      for (const cb of kq.value.canh_bao || []) gom.set([cb.id, cb.luc, cb.camera].join('|'), cb);
     }
+    const ds = [...gom.values()].sort((a, b) => String(b.luc).localeCompare(String(a.luc)));
+    if (loi || !ds.length) vung.appendChild(the('p', 'phu', loi || 'Chưa có cảnh báo nào.'));
+    if (!ds.length) return;
+    const ul = the('ul', 'ds-cb');
+    for (const cb of ds) {
+      const luc = new Date(cb.luc);
+      ul.appendChild(the('li', '', [isNaN(luc) ? '' : luc.toLocaleString('vi-VN'), cb.loai || 'chuyển động', cb.camera].filter(Boolean).join(' · ')));
+    }
+    vung.appendChild(ul);
   }
 
   $('lam-moi').addEventListener('click', taiDanhSach);

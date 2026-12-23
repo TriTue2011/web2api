@@ -1,0 +1,931 @@
+//! Cổng tin vào chung của lõi, sổ phân quyền `<DATA>/kenh_vao.json` và lệnh điều khiển tích hợp.
+//!
+//! Tuyến quản trị `/api/kenh-vao/*` yêu cầu quyền quản trị (`can_quan_tri`) và gắn
+//! `Cache-Control: no-store`. Nhật ký kênh `kenh_vao` băm `nguoi_gui` thành 12 ký tự hex
+//! SHA-256, không bao giờ ghi nội dung tin, đối số, tên tự khai hay ID thô.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::{Path, Request, State};
+use axum::response::Response;
+use axum::routing::{delete, get};
+use serde_json::{Value, json};
+
+use crate::AppState;
+use crate::crypto::sha256_hex;
+use crate::kho::{duong_an_toan_trong_goc, nap_snapshot_va_model};
+use crate::loi::LoiApi;
+use crate::quan_tri::gui_ra;
+use crate::quan_tri::so_thiet_bi;
+use crate::quan_tri::tien_ich::{
+    bo_dau, doc_than_json_mac_dinh, env_usize, ghi_nguyen_tu_quyen, json_no_store, loi_no_store,
+    percent_decode_path,
+};
+use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
+use crate::xac_thuc_web::can_quan_tri;
+
+const TEN_TEP_SO: &str = "kenh_vao.json";
+const TTL_PHAT_LAI: Duration = Duration::from_secs(600);
+const TRAN_PHAT_LAI: usize = 10_000;
+const TRAN_NGUOI_LA: usize = 200;
+const TRAN_VAN_BAN: usize = 4_000;
+const TRAN_TRA_LOI: usize = 1_000;
+const TRAN_BAO_NGUOI_LA: usize = 5;
+const CUA_SO_BAO_NGUOI_LA: Duration = Duration::from_secs(600);
+const CUA_SO_HAN_DONG: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone)]
+struct ThongTinLenh {
+    ten: String,
+    mo_ta: String,
+    vai_toi_thieu: String,
+}
+
+#[derive(Debug, Clone)]
+struct BanGhiNguoiLa {
+    module: String,
+    nguoi_id: String,
+    ten_tu_khai: Option<String>,
+    so_lan: u64,
+    lan_cuoi: String,
+    lan_cuoi_moc: Instant,
+}
+
+#[derive(Default)]
+struct BoDemKenhVao {
+    nhan: u64,
+    trung: u64,
+    vuot_han: u64,
+    tu_choi: u64,
+    lenh_chay: u64,
+}
+
+#[derive(Default)]
+struct BoNhoKenhVao {
+    da_thay: HashMap<(String, String), Instant>,
+    thu_tu_thay: VecDeque<(String, String)>,
+    han_dong_nguoi: HashMap<(String, String), VecDeque<Instant>>,
+    han_dong_module: HashMap<String, VecDeque<Instant>>,
+    han_dong_la_module: HashMap<String, VecDeque<Instant>>,
+    nguoi_la: HashMap<(String, String), BanGhiNguoiLa>,
+    da_bao_nguoi_la: HashSet<(String, String)>,
+    lan_bao_nguoi_la: VecDeque<Instant>,
+    dem: BoDemKenhVao,
+}
+
+/// Trạng thái cổng kênh vào (khoá ghi tệp, bộ nhớ chống trùng/hạn dòng/người lạ, bảng lệnh).
+pub struct TrangThaiKenhVao {
+    khoa_ghi: Mutex<()>,
+    bo_nho: Mutex<BoNhoKenhVao>,
+    lenh: Mutex<BTreeMap<String, ThongTinLenh>>,
+}
+
+impl Default for TrangThaiKenhVao {
+    fn default() -> Self {
+        Self::moi()
+    }
+}
+
+impl TrangThaiKenhVao {
+    /// Khởi tạo trạng thái cổng kênh vào kèm 3 lệnh tích hợp (`may-la`, `quen`, `bo-qua`).
+    pub fn moi() -> Self {
+        let mut bang = BTreeMap::new();
+        bang.insert(
+            "may-la".to_string(),
+            ThongTinLenh {
+                ten: "may-la".to_string(),
+                mo_ta: "Liệt kê tối đa 10 máy lạ đang chờ".to_string(),
+                vai_toi_thieu: "nguoi_dung".to_string(),
+            },
+        );
+        bang.insert(
+            "quen".to_string(),
+            ThongTinLenh {
+                ten: "quen".to_string(),
+                mo_ta: "Đánh dấu máy quen: quen <mac>".to_string(),
+                vai_toi_thieu: "quan_tri".to_string(),
+            },
+        );
+        bang.insert(
+            "bo-qua".to_string(),
+            ThongTinLenh {
+                ten: "bo-qua".to_string(),
+                mo_ta: "Đánh dấu bỏ qua máy: bo-qua <mac>".to_string(),
+                vai_toi_thieu: "quan_tri".to_string(),
+            },
+        );
+        Self {
+            khoa_ghi: Mutex::new(()),
+            bo_nho: Mutex::new(BoNhoKenhVao::default()),
+            lenh: Mutex::new(bang),
+        }
+    }
+
+    /// Xoá bộ nhớ runtime (chống trùng, hạn dòng, người lạ, bộ đếm) — dùng cho kiểm thử.
+    pub fn dat_lai_trang_thai(&self) {
+        let mut b = giu(&self.bo_nho);
+        *b = BoNhoKenhVao::default();
+    }
+}
+
+fn giu<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn cap_bac_vai(vai: &str) -> u8 {
+    match vai {
+        "quan_tri" => 3,
+        "nguoi_dung" => 2,
+        "chi_xem" => 1,
+        _ => 0,
+    }
+}
+
+fn mau_id_hop_le(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if !(2..=41).contains(&bytes.len()) {
+        return false;
+    }
+    let dau = bytes[0];
+    if !(dau.is_ascii_lowercase() || dau.is_ascii_digit()) {
+        return false;
+    }
+    bytes[1..]
+        .iter()
+        .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn mau_nguoi_gui(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    bytes.iter().all(|&b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'@' | b'-')
+    })
+}
+
+fn mau_vai(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 32 {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn lam_sach_van_ban(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t' | '\r'))
+        .collect()
+}
+
+fn lam_sach_ten(s: &str) -> Option<String> {
+    let loc: String = s.chars().filter(|c| !c.is_control()).collect();
+    let t = loc.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let cat: String = t.chars().take(60).collect();
+    let cuoi = cat.trim();
+    if cuoi.is_empty() {
+        None
+    } else {
+        Some(cuoi.to_string())
+    }
+}
+
+fn han_dong_nguoi_phut() -> usize {
+    env_usize("WEB2API_KENH_VAO_NGUOI_PHUT", 20).max(1)
+}
+
+fn han_dong_module_phut() -> usize {
+    env_usize("WEB2API_KENH_VAO_MODULE_PHUT", 200).max(1)
+}
+
+fn han_dong_la_phut() -> usize {
+    env_usize("WEB2API_KENH_VAO_LA_PHUT", 60).clamp(1, 10_000)
+}
+
+fn bat_bao_nguoi_la() -> bool {
+    match std::env::var("WEB2API_KENH_VAO_BAO_NGUOI_LA") {
+        Ok(v) => !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off"
+        ),
+        Err(_) => true,
+    }
+}
+
+fn loi_kho_hong() -> LoiApi {
+    LoiApi::new(
+        503_u16,
+        "Kho dữ liệu phân quyền bị hỏng.",
+        Some("server_error"),
+        Some("kho_loi"),
+    )
+}
+
+fn duong_dan_so(state: &AppState) -> Result<PathBuf, LoiApi> {
+    duong_an_toan_trong_goc(&state.cau_hinh.data_dir, TEN_TEP_SO).map_err(|_| loi_kho_hong())
+}
+
+fn doc_so_raw(state: &AppState) -> Result<Value, LoiApi> {
+    let p = duong_dan_so(state)?;
+    let raw = match fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(json!({ "nguoi": [] })),
+        Err(_) => return Err(loi_kho_hong()),
+    };
+    let val: Value = serde_json::from_slice(&raw).map_err(|_| loi_kho_hong())?;
+    if !val
+        .as_object()
+        .and_then(|o| o.get("nguoi"))
+        .is_some_and(Value::is_array)
+    {
+        return Err(loi_kho_hong());
+    }
+    Ok(val)
+}
+
+fn ghi_so_raw(state: &AppState, so: &Value) -> Result<(), LoiApi> {
+    let p = duong_dan_so(state)?;
+    let bytes = serde_json::to_vec_pretty(so).map_err(|_| loi_kho_hong())?;
+    ghi_nguyen_tu_quyen(&p, &bytes, 0o600).map_err(|_| loi_kho_hong())
+}
+
+fn doc_so(state: &AppState) -> Result<Value, LoiApi> {
+    let _g = giu(&state.quan_tri.kenh_vao.khoa_ghi);
+    doc_so_raw(state)
+}
+
+fn tra_vai(state: &AppState, module: &str, nguoi_id: &str) -> Result<String, LoiApi> {
+    let so = doc_so(state)?;
+    let Some(ds) = so.get("nguoi").and_then(Value::as_array) else {
+        return Err(loi_kho_hong());
+    };
+    for x in ds {
+        if x.get("module").and_then(Value::as_str) == Some(module)
+            && x.get("nguoi_id").and_then(Value::as_str) == Some(nguoi_id)
+        {
+            return Ok(x
+                .get("vai")
+                .and_then(Value::as_str)
+                .unwrap_or("la")
+                .to_string());
+        }
+    }
+    Ok("la".to_string())
+}
+
+fn ghi_nhat_ky(
+    state: &AppState,
+    module: &str,
+    nguoi_gui: &str,
+    ten_lenh: &str,
+    vai: &str,
+    ket_qua: &str,
+) {
+    let bam_day_du = sha256_hex(nguoi_gui.as_bytes());
+    let nguoi_bam = &bam_day_du[..12];
+    let muc = if ket_qua == "ok" {
+        "thong_tin"
+    } else {
+        "canh_bao"
+    };
+    let mut them = BTreeMap::new();
+    them.insert("module".to_string(), Value::String(module.to_string()));
+    them.insert("nguoi_gui".to_string(), Value::String(nguoi_bam.to_string()));
+    them.insert("lenh".to_string(), Value::String(ten_lenh.to_string()));
+    them.insert("vai".to_string(), Value::String(vai.to_string()));
+    them.insert("ket_qua".to_string(), Value::String(ket_qua.to_string()));
+    let tom_tat = format!("Kênh vào {module}: lệnh {ten_lenh} từ {nguoi_bam} ({vai}) -> {ket_qua}");
+    state
+        .xac_thuc_web
+        .ghi_nhat_ky(state, "kenh_vao", muc, &tom_tat, them);
+}
+
+fn kiem_chong_trung(state: &AppState, module: &str, id_tin: &str) -> bool {
+    let bay_gio = Instant::now();
+    let khoa = (module.to_string(), id_tin.to_string());
+    let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+    loop {
+        let nen_xoa = match b.thu_tu_thay.front() {
+            None => false,
+            Some(cu) => match b.da_thay.get(cu) {
+                Some(&moc) => bay_gio.saturating_duration_since(moc) >= TTL_PHAT_LAI,
+                None => true,
+            },
+        };
+        if !nen_xoa {
+            break;
+        }
+        if let Some(key) = b.thu_tu_thay.pop_front() {
+            b.da_thay.remove(&key);
+        }
+    }
+    if b.da_thay.contains_key(&khoa) {
+        return true;
+    }
+    while b.da_thay.len() >= TRAN_PHAT_LAI {
+        let Some(cu) = b.thu_tu_thay.pop_front() else {
+            break;
+        };
+        b.da_thay.remove(&cu);
+    }
+    b.thu_tu_thay.push_back(khoa.clone());
+    b.da_thay.insert(khoa, bay_gio);
+    false
+}
+
+fn cho_phep_nguoi_la(state: &AppState, module: &str) -> bool {
+    let bay_gio = Instant::now();
+    let gioi_han = han_dong_la_phut();
+    let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+    let q = b
+        .han_dong_la_module
+        .entry(module.to_string())
+        .or_default();
+    while let Some(&dau) = q.front() {
+        if bay_gio.saturating_duration_since(dau) > CUA_SO_HAN_DONG {
+            q.pop_front();
+        } else {
+            break;
+        }
+    }
+    if q.len() >= gioi_han {
+        return false;
+    }
+    q.push_back(bay_gio);
+    true
+}
+
+fn kiem_han_dong(state: &AppState, module: &str, nguoi_gui: &str) -> bool {
+    let bay_gio = Instant::now();
+    let tran_nguoi = han_dong_nguoi_phut();
+    let tran_mod = han_dong_module_phut();
+    let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+
+    let k_nguoi = (module.to_string(), nguoi_gui.to_string());
+    let len_nguoi = {
+        let q_nguoi = b.han_dong_nguoi.entry(k_nguoi.clone()).or_default();
+        while let Some(&dau) = q_nguoi.front() {
+            if bay_gio.saturating_duration_since(dau) > CUA_SO_HAN_DONG {
+                q_nguoi.pop_front();
+            } else {
+                break;
+            }
+        }
+        q_nguoi.len()
+    };
+    if len_nguoi >= tran_nguoi {
+        return false;
+    }
+
+    let len_mod = {
+        let q_mod = b.han_dong_module.entry(module.to_string()).or_default();
+        while let Some(&dau) = q_mod.front() {
+            if bay_gio.saturating_duration_since(dau) > CUA_SO_HAN_DONG {
+                q_mod.pop_front();
+            } else {
+                break;
+            }
+        }
+        q_mod.len()
+    };
+    if len_mod >= tran_mod {
+        return false;
+    }
+
+    if let Some(q_nguoi) = b.han_dong_nguoi.get_mut(&k_nguoi) {
+        q_nguoi.push_back(bay_gio);
+    }
+    if let Some(q_mod) = b.han_dong_module.get_mut(module) {
+        q_mod.push_back(bay_gio);
+    }
+    true
+}
+
+/// `nguoi_nhan` chỉ có ở chat riêng: kênh mà một nơi gửi phục vụ nhiều người (hộp thư) cần biết trả lời ai.
+async fn gui_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_nhan: Option<&str>, van_ban: &str) {
+    let mut noi_dung = json!({ "van_ban": van_ban });
+    if let Some(n) = nguoi_nhan {
+        noi_dung["nguoi_nhan"] = json!(n);
+    }
+    if let Err(e) = gui_ra::gui_den_dich(state, module, Some(noi_gui), noi_dung, "kenh_vao").await {
+        tracing::warn!(
+            module = %module,
+            ma_loi = e.code.as_deref().unwrap_or("loi"),
+            "Kênh vào không thể gửi trả lời"
+        );
+    }
+}
+
+async fn ghi_nhan_va_bao_nguoi_la(
+    state: &AppState,
+    module: &str,
+    nguoi_gui: &str,
+    ten_tu_khai: Option<&str>,
+) {
+    let bay_gio_moc = Instant::now();
+    let bay_gio_iso = ghi_iso_utc_secs(unix_now_secs());
+    let khoa = (module.to_string(), nguoi_gui.to_string());
+
+    let can_bao = {
+        let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+        if let Some(rec) = b.nguoi_la.get_mut(&khoa) {
+            rec.so_lan = rec.so_lan.saturating_add(1);
+            rec.lan_cuoi = bay_gio_iso;
+            rec.lan_cuoi_moc = bay_gio_moc;
+            if let Some(ten) = ten_tu_khai {
+                rec.ten_tu_khai = Some(ten.to_string());
+            }
+        } else {
+            if b.nguoi_la.len() >= TRAN_NGUOI_LA {
+                let mut ds_khoa: Vec<((String, String), Instant)> = b
+                    .nguoi_la
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.lan_cuoi_moc))
+                    .collect();
+                ds_khoa.sort_by_key(|(_, moc)| *moc);
+                for (cu_k, _) in ds_khoa.into_iter().take(10) {
+                    b.nguoi_la.remove(&cu_k);
+                    b.da_bao_nguoi_la.remove(&cu_k);
+                }
+            }
+            b.nguoi_la.insert(
+                khoa.clone(),
+                BanGhiNguoiLa {
+                    module: module.to_string(),
+                    nguoi_id: nguoi_gui.to_string(),
+                    ten_tu_khai: ten_tu_khai.map(str::to_string),
+                    so_lan: 1,
+                    lan_cuoi: bay_gio_iso,
+                    lan_cuoi_moc: bay_gio_moc,
+                },
+            );
+        }
+
+        while let Some(&dau) = b.lan_bao_nguoi_la.front() {
+            if bay_gio_moc.saturating_duration_since(dau) > CUA_SO_BAO_NGUOI_LA {
+                b.lan_bao_nguoi_la.pop_front();
+            } else {
+                break;
+            }
+        }
+        if !b.da_bao_nguoi_la.contains(&khoa) && b.lan_bao_nguoi_la.len() < TRAN_BAO_NGUOI_LA {
+            b.da_bao_nguoi_la.insert(khoa);
+            b.lan_bao_nguoi_la.push_back(bay_gio_moc);
+            true
+        } else {
+            false
+        }
+    };
+
+    if can_bao && bat_bao_nguoi_la() {
+        let Ok(so_tb) = so_thiet_bi::doc_so_thiet_bi(state) else {
+            return;
+        };
+        let Some(ch) = so_tb.get("cau_hinh_bao").and_then(Value::as_object) else {
+            return;
+        };
+        if !ch.get("bat").and_then(Value::as_bool).unwrap_or(false) {
+            return;
+        }
+        let Some(ds_dich) = ch.get("dich").and_then(Value::as_array) else {
+            return;
+        };
+        let ten_hien = ten_tu_khai.unwrap_or("không tên");
+        let tin_bao = json!({
+            "van_ban": format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}."),
+        });
+        for d in ds_dich {
+            let Some(mid) = d.get("module").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let kid = d.get("kenh_id").and_then(Value::as_str).filter(|s| !s.is_empty());
+            if gui_ra::gui_den_dich(state, mid, kid, tin_bao.clone(), "kenh_vao")
+                .await
+                .is_err()
+            {
+                tracing::warn!(module = %mid, "Gửi tin báo người lạ thất bại");
+            }
+        }
+    }
+}
+
+fn thuc_thi_lenh_tich_hop(state: &AppState, ten_lenh: &str, doi_so: &str) -> String {
+    match ten_lenh {
+        "may-la" => so_thiet_bi::danh_sach_may_la_cho_lenh(state),
+        "quen" => {
+            let Some((mac_chuan, _)) = so_thiet_bi::chuan_hoa_mac(doi_so) else {
+                return "MAC không hợp lệ.".to_string();
+            };
+            match so_thiet_bi::cap_nhat_trang_thai_thiet_bi(state, &mac_chuan, Some("quen"), None) {
+                Ok(Some(_)) => format!("Đã chuyển {mac_chuan} sang quen."),
+                Ok(None) => "Không thấy máy này.".to_string(),
+                Err(_) => "Kho dữ liệu sổ thiết bị bị hỏng.".to_string(),
+            }
+        }
+        "bo-qua" => {
+            let Some((mac_chuan, _)) = so_thiet_bi::chuan_hoa_mac(doi_so) else {
+                return "MAC không hợp lệ.".to_string();
+            };
+            match so_thiet_bi::cap_nhat_trang_thai_thiet_bi(state, &mac_chuan, Some("bo_qua"), None) {
+                Ok(Some(_)) => format!("Đã chuyển {mac_chuan} sang bo_qua."),
+                Ok(None) => "Không thấy máy này.".to_string(),
+                Err(_) => "Kho dữ liệu sổ thiết bị bị hỏng.".to_string(),
+            }
+        }
+        _ => "Lệnh lỗi.".to_string(),
+    }
+}
+
+/// Cổng nhận tin chuẩn hoá từ module kênh vào (webhook hoặc hỏi vòng).
+pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
+    let Some(obj) = tin.as_object() else {
+        return;
+    };
+    let Some(id_tin) = obj.get("id_tin").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+    let Some(nguoi_gui) = obj.get("nguoi_gui").and_then(Value::as_str).filter(|s| mau_nguoi_gui(s)) else {
+        return;
+    };
+    let Some(noi_gui) = obj.get("noi_gui").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+    let Some(van_ban_tho) = obj
+        .get("van_ban")
+        .and_then(Value::as_str)
+        .filter(|s| s.chars().count() <= TRAN_VAN_BAN)
+    else {
+        return;
+    };
+    let ten_tu_khai = obj
+        .get("ten_tu_khai")
+        .and_then(Value::as_str)
+        .and_then(lam_sach_ten);
+
+    {
+        let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+        b.dem.nhan = b.dem.nhan.saturating_add(1);
+    }
+
+    if kiem_chong_trung(state, module, id_tin) {
+        let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+        b.dem.trung = b.dem.trung.saturating_add(1);
+        return;
+    }
+
+    let van_ban_sach = lam_sach_van_ban(van_ban_tho);
+    let van_ban = van_ban_sach.trim();
+
+    // Phân quyền trước hạn dòng để người lạ không rút cạn ngân sách chủ máy.
+    let vai = match tra_vai(state, module, nguoi_gui) {
+        Ok(v) => v,
+        Err(_) => {
+            tracing::error!("Kho dữ liệu kenh_vao.json bị hỏng -> dừng xử lý tin");
+            return;
+        }
+    };
+    let cap_bac = cap_bac_vai(&vai);
+
+    if cap_bac == 0 {
+        {
+            let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+            b.dem.tu_choi = b.dem.tu_choi.saturating_add(1);
+        }
+        if !cho_phep_nguoi_la(state, module) {
+            return;
+        }
+        ghi_nhat_ky(state, module, nguoi_gui, "(khong)", "la", "tu_choi_nguoi_la");
+        ghi_nhan_va_bao_nguoi_la(state, module, nguoi_gui, ten_tu_khai.as_deref()).await;
+        return;
+    }
+
+    if !kiem_han_dong(state, module, nguoi_gui) {
+        let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+        b.dem.vuot_han = b.dem.vuot_han.saturating_add(1);
+        return;
+    }
+
+    if van_ban.is_empty() {
+        return;
+    }
+
+    // Câu trả lời của lệnh là chuyện trong nhà, mà ai trong nhóm cũng đọc được. Module không nói rõ là chat riêng thì coi là nhóm.
+    if obj.get("la_nhom") != Some(&Value::Bool(false)) {
+        gui_tra_loi(state, module, noi_gui, None, "Lệnh chỉ dùng trong tin nhắn riêng với bot.").await;
+        ghi_nhat_ky(state, module, nguoi_gui, "(trong_nhom)", &vai, "tu_choi_nhom");
+        return;
+    }
+
+    let (tok0_raw, doi_so) = match van_ban.split_once(char::is_whitespace) {
+        Some((a, b)) => (a, b.trim()),
+        None => (van_ban, ""),
+    };
+    let tok0 = tok0_raw.strip_prefix('/').unwrap_or(tok0_raw);
+    let tok0 = tok0.split_once('@').map_or(tok0, |(a, _)| a);
+    let ten_lenh = bo_dau(tok0).trim().to_string();
+
+    let (lenh_opt, ds_lenh_kha_dung) = {
+        let bang = giu(&state.quan_tri.kenh_vao.lenh);
+        let lenh_opt = bang.get(&ten_lenh).cloned();
+        let kha_dung: Vec<ThongTinLenh> = bang
+            .values()
+            .filter(|l| cap_bac >= cap_bac_vai(&l.vai_toi_thieu))
+            .cloned()
+            .collect();
+        (lenh_opt, kha_dung)
+    };
+
+    let Some(lenh_info) = lenh_opt else {
+        let tra_loi = if ds_lenh_kha_dung.is_empty() {
+            "Lệnh không hợp lệ. Bạn chưa có lệnh khả dụng nào.".to_string()
+        } else {
+            let mut dong = vec!["Lệnh không hợp lệ. Các lệnh bạn có thể dùng:".to_string()];
+            for l in ds_lenh_kha_dung {
+                dong.push(format!("• {}: {}", l.ten, l.mo_ta));
+            }
+            dong.join("\n")
+        };
+        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi).await;
+        ghi_nhat_ky(state, module, nguoi_gui, "(lenh_la)", &vai, "lenh_la");
+        return;
+    };
+
+    if cap_bac < cap_bac_vai(&lenh_info.vai_toi_thieu) {
+        {
+            let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+            b.dem.tu_choi = b.dem.tu_choi.saturating_add(1);
+        }
+        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), "Bạn không có quyền dùng lệnh này.").await;
+        ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, "khong_du_quyen");
+        return;
+    }
+
+    let kq_tho = thuc_thi_lenh_tich_hop(state, &ten_lenh, doi_so);
+    let tra_loi: String = kq_tho.chars().take(TRAN_TRA_LOI).collect();
+    {
+        let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+        b.dem.lenh_chay = b.dem.lenh_chay.saturating_add(1);
+    }
+    gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi).await;
+    ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, "ok");
+}
+
+async fn api_lay_danh_sach_nguoi(State(state): State<AppState>, req: Request) -> Response {
+    if let Err(loi) = can_quan_tri(&state, &req) {
+        return loi_no_store(loi);
+    }
+    match doc_so(&state) {
+        Ok(so) => json_no_store(so.get("nguoi").cloned().unwrap_or_else(|| json!([]))),
+        Err(loi) => loi_no_store(loi),
+    }
+}
+
+async fn api_cap_nhat_nguoi(State(state): State<AppState>, req: Request) -> Response {
+    match xu_ly_cap_nhat_nguoi(&state, req).await {
+        Ok(resp) => resp,
+        Err(loi) => loi_no_store(loi),
+    }
+}
+
+async fn xu_ly_cap_nhat_nguoi(state: &AppState, req: Request) -> Result<Response, LoiApi> {
+    can_quan_tri(state, &req)?;
+    let body = doc_than_json_mac_dinh(state, req).await?;
+
+    let mid = body
+        .get("module")
+        .and_then(Value::as_str)
+        .filter(|s| mau_id_hop_le(s))
+        .ok_or_else(|| {
+            LoiApi::new(
+                400_u16,
+                "Trường «module» không hợp lệ.",
+                Some("invalid_request_error"),
+                Some("invalid_request"),
+            )
+        })?;
+    let nid = body
+        .get("nguoi_id")
+        .and_then(Value::as_str)
+        .filter(|s| mau_nguoi_gui(s))
+        .ok_or_else(|| {
+            LoiApi::new(
+                400_u16,
+                "Trường «nguoi_id» không hợp lệ.",
+                Some("invalid_request_error"),
+                Some("invalid_request"),
+            )
+        })?;
+    let vai = body
+        .get("vai")
+        .and_then(Value::as_str)
+        .filter(|s| mau_vai(s))
+        .ok_or_else(|| {
+            LoiApi::new(
+                400_u16,
+                "Trường «vai» không hợp lệ (khuôn [a-z0-9_]{1,32}).",
+                Some("invalid_request_error"),
+                Some("invalid_request"),
+            )
+        })?;
+    let ten_sach = body
+        .get("ten")
+        .and_then(Value::as_str)
+        .and_then(lam_sach_ten)
+        .unwrap_or_default();
+
+    let snap = nap_snapshot_va_model(&state.cau_hinh.data_dir);
+    let co_provider = state.quan_tri.gui_ra.lay_provider(mid).is_some();
+    let co_cat = snap.catalog.contains_key(mid);
+    let co_dang_chay = snap.dang_chay.contains(mid);
+    if !co_provider && !co_cat && !co_dang_chay {
+        return Err(LoiApi::new(
+            404_u16,
+            format!("Không tìm thấy module «{mid}»."),
+            Some("invalid_request_error"),
+            Some("module_khong_co"),
+        ));
+    }
+    let co_kenh_ra = co_provider
+        || snap
+            .catalog
+            .get(mid)
+            .is_some_and(|c| c.cung_cap.iter().any(|k| k == "kenh_ra"));
+    if !co_kenh_ra {
+        return Err(LoiApi::new(
+            400_u16,
+            format!("Module «{mid}» không hỗ trợ gửi ra (kenh_ra)."),
+            Some("invalid_request_error"),
+            Some("khong_co_kenh_ra"),
+        ));
+    }
+
+    let muc = json!({
+        "module": mid,
+        "nguoi_id": nid,
+        "vai": vai,
+        "ten": ten_sach,
+    });
+    {
+        let _g = giu(&state.quan_tri.kenh_vao.khoa_ghi);
+        let mut so = doc_so_raw(state)?;
+        let Some(ds) = so.get_mut("nguoi").and_then(Value::as_array_mut) else {
+            return Err(loi_kho_hong());
+        };
+        if let Some(cu) = ds.iter_mut().find(|x| {
+            x.get("module").and_then(Value::as_str) == Some(mid)
+                && x.get("nguoi_id").and_then(Value::as_str) == Some(nid)
+        }) {
+            *cu = muc.clone();
+        } else {
+            ds.push(muc.clone());
+        }
+        ghi_so_raw(state, &so)?;
+    }
+    Ok(json_no_store(muc))
+}
+
+async fn api_xoa_nguoi(
+    State(state): State<AppState>,
+    Path((module_tho, nguoi_id_tho)): Path<(String, String)>,
+    req: Request,
+) -> Response {
+    if let Err(loi) = can_quan_tri(&state, &req) {
+        return loi_no_store(loi);
+    }
+    let module = percent_decode_path(&module_tho);
+    let nguoi_id = percent_decode_path(&nguoi_id_tho);
+    if !mau_id_hop_le(&module)
+        || !mau_nguoi_gui(&nguoi_id)
+        || module.contains("..")
+        || nguoi_id.contains("..")
+        || nguoi_id.contains('/')
+        || nguoi_id.contains('\\')
+    {
+        return loi_no_store(LoiApi::new(
+            400_u16,
+            "Định danh không hợp lệ.",
+            Some("invalid_request_error"),
+            Some("invalid_id"),
+        ));
+    }
+
+    let kq = (|| -> Result<(), LoiApi> {
+        let _g = giu(&state.quan_tri.kenh_vao.khoa_ghi);
+        let mut so = doc_so_raw(&state)?;
+        let Some(ds) = so.get_mut("nguoi").and_then(Value::as_array_mut) else {
+            return Err(loi_kho_hong());
+        };
+        let truoc = ds.len();
+        ds.retain(|x| {
+            !(x.get("module").and_then(Value::as_str) == Some(module.as_str())
+                && x.get("nguoi_id").and_then(Value::as_str) == Some(nguoi_id.as_str()))
+        });
+        if ds.len() == truoc {
+            return Err(LoiApi::new(
+                404_u16,
+                "Không tìm thấy người này trong sổ.",
+                Some("invalid_request_error"),
+                Some("nguoi_khong_co"),
+            ));
+        }
+        ghi_so_raw(&state, &so)
+    })();
+
+    match kq {
+        Ok(()) => json_no_store(json!({ "ok": true })),
+        Err(loi) => loi_no_store(loi),
+    }
+}
+
+async fn api_lay_nguoi_la(State(state): State<AppState>, req: Request) -> Response {
+    if let Err(loi) = can_quan_tri(&state, &req) {
+        return loi_no_store(loi);
+    }
+    let ds = {
+        let b = giu(&state.quan_tri.kenh_vao.bo_nho);
+        let mut items: Vec<&BanGhiNguoiLa> = b.nguoi_la.values().collect();
+        items.sort_by(|a, c| c.lan_cuoi.cmp(&a.lan_cuoi));
+        items
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "module": r.module,
+                    "nguoi_id": r.nguoi_id,
+                    "ten_tu_khai": r.ten_tu_khai,
+                    "so_lan": r.so_lan,
+                    "lan_cuoi": r.lan_cuoi,
+                })
+            })
+            .collect::<Vec<Value>>()
+    };
+    json_no_store(Value::Array(ds))
+}
+
+async fn api_lay_danh_sach_lenh(State(state): State<AppState>, req: Request) -> Response {
+    if let Err(loi) = can_quan_tri(&state, &req) {
+        return loi_no_store(loi);
+    }
+    let ds: Vec<Value> = {
+        let bang = giu(&state.quan_tri.kenh_vao.lenh);
+        bang.values()
+            .map(|l| {
+                json!({
+                    "ten": l.ten,
+                    "mo_ta": l.mo_ta,
+                    "vai_toi_thieu": l.vai_toi_thieu,
+                })
+            })
+            .collect()
+    };
+    json_no_store(Value::Array(ds))
+}
+
+async fn api_lay_trang_thai(State(state): State<AppState>, req: Request) -> Response {
+    if let Err(loi) = can_quan_tri(&state, &req) {
+        return loi_no_store(loi);
+    }
+    let loi_kho = doc_so(&state).is_err();
+    let (nhan, trung, vuot_han, tu_choi, lenh_chay) = {
+        let b = giu(&state.quan_tri.kenh_vao.bo_nho);
+        (
+            b.dem.nhan,
+            b.dem.trung,
+            b.dem.vuot_han,
+            b.dem.tu_choi,
+            b.dem.lenh_chay,
+        )
+    };
+    json_no_store(json!({
+        "nhan": nhan,
+        "trung": trung,
+        "vuot_han": vuot_han,
+        "tu_choi": tu_choi,
+        "lenh_chay": lenh_chay,
+        "loi_kho": loi_kho,
+    }))
+}
+
+/// Dựng router con cho `/api/kenh-vao/*`.
+pub fn tao_router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/kenh-vao/nguoi",
+            get(api_lay_danh_sach_nguoi).put(api_cap_nhat_nguoi),
+        )
+        .route("/api/kenh-vao/nguoi/{module}/{*nguoi_id}", delete(api_xoa_nguoi))
+        .route("/api/kenh-vao/la", get(api_lay_nguoi_la))
+        .route("/api/kenh-vao/lenh", get(api_lay_danh_sach_lenh))
+        .route("/api/kenh-vao/trang-thai", get(api_lay_trang_thai))
+}

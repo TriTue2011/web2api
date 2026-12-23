@@ -34,7 +34,9 @@
 .dau-cd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .dau-cd h2{margin:0;font-size:16px;font-weight:600}
 .o-gon .tb-hoi{padding:10px 12px;border-radius:12px;border:1px solid #EBD38F;background:#FDF6E3;color:#6B4E00;display:flex;flex-direction:column;gap:8px}
-@media (max-width:1023px){.goc.khu{min-height:100vh}}
+.o-gon .kq-hd{margin:4px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px;max-height:260px;overflow:auto;overflow-wrap:anywhere}
+.ds-khoa li .ma{min-width:0}
+@media (max-width:1023px){.goc.khu{min-height:100vh}.khung-module{min-height:440px}}
 </style>
 </helmet>
 <div class="goc khu">
@@ -59,7 +61,8 @@
 
 <main class="pg">
 <h1 class="an-chu">Nhà — {{tenMuc}}</h1>
-<sc-if value="{{tnLoi}}"><div role="alert" class="bao bao-loi">Không đọc được dữ liệu: {{tnLoi}}</div></sc-if>
+<sc-if value="{{tnChuaCo}}"><div role="status"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
+<sc-if value="{{tnLoi}}"><div role="alert" class="loi-tai"><span>Không đọc được dữ liệu: {{tnLoi}}</span><button type="button" class="nut nut-nho" onClick="{{taiLai}}">Thử lại</button></div></sc-if>
 <sc-if value="{{dangTai}}"><p role="status" class="bao-cho">Đang đọc…</p></sc-if>
 
 <sc-if value="{{coChip}}">
@@ -78,9 +81,10 @@
 </sc-if>
 
 <sc-if value="{{laDuLieu}}">
-<sc-if value="{{coChuaNoi}}"><sc-for list="{{chuaNoi}}" as="n"><div class="bao bao-vang dong-nut" id="chua-noi" style="gap:10px"><span style="flex:1 1 240px;min-width:0">Chưa nối {{n.ten}} nên chưa có số liệu.</span><button type="button" class="nut nut-nho nut-chinh" onClick="{{n.noiNgay}}">Nối ngay</button></div></sc-for></sc-if>
+<sc-if value="{{coChuaNoi}}"><sc-for list="{{chuaNoi}}" as="n"><div class="bao bao-vang dong-nut chua-noi" data-chua-noi style="gap:10px"><span style="flex:1 1 240px;min-width:0">Chưa nối {{n.ten}} nên chưa có số liệu.</span><button type="button" class="nut nut-nho nut-chinh" onClick="{{n.noiNgay}}">Nối ngay</button></div></sc-for></sc-if>
 <sc-if value="{{dangDoc}}"><p role="status" class="bao-cho">Đang đọc số liệu…</p></sc-if>
-<sc-if value="{{thucTheLoi}}"><p role="alert" class="bao bao-loi">Chưa đọc được số liệu: {{thucTheLoi}}</p></sc-if>
+<sc-if value="{{thucTheChuaCo}}"><div role="status"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
+<sc-if value="{{thucTheLoi}}"><div role="alert" class="loi-tai"><span>Chưa đọc được số liệu: {{thucTheLoi}}</span><button type="button" class="nut nut-nho" onClick="{{taiLaiDuLieu}}">Thử lại</button></div></sc-if>
 <sc-if value="{{coNhung}}"><section class="the" aria-label="{{nhungNhan}}"><iframe class="khung-module" title="{{nhungNhan}}" src="{{nhungDuong}}" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"></iframe></section></sc-if>
 <sc-if value="{{khongNhung}}"><div class="luoi-o" id="luoi-o"><sc-for list="{{o}}" as="x"><div class="o-gon" data-o>
 <span class="ten-o">{{x.ten}}</span>
@@ -88,7 +92,8 @@
 <span class="{{x.lopGiaTri}}">{{x.giaTri}}</span>
 <sc-if value="{{x.luc}}"><span class="phu">{{x.luc}}</span></sc-if>
 <sc-if value="{{x.coHd}}"><div class="dong-hd"><sc-for list="{{x.hd}}" as="h"><button type="button" class="nut-chu" aria-pressed="{{h.dangChon}}" onClick="{{h.bam}}" disabled="{{h.khoa}}">{{h.nhan}}</button></sc-for></div></sc-if>
-<sc-if value="{{x.hoiXn}}"><div class="tb-hoi" role="alertdialog" aria-label="Xác nhận"><span>{{x.xnChu}}</span><div class="dong-hd"><button type="button" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" onClick="{{x.xacNhan}}">Xác nhận</button><button type="button" class="nut-chu" onClick="{{x.thoi}}">Thôi</button></div></div></sc-if>
+<sc-if value="{{x.hoiXn}}"><div class="tb-hoi" role="alertdialog" aria-label="Xác nhận"><span>{{x.xnChu}}</span><sc-for list="{{x.nhap}}" as="n"><label class="truong" style="gap:4px"><span class="nhan-truong" style="font-size:13px">{{n.nhan}}</span><sc-if value="{{n.laChon}}"><select class="o" onChange="{{n.onInput}}"><sc-for list="{{n.chon}}" as="c"><option value="{{c.v}}">{{c.chu}}</option></sc-for></select></sc-if><sc-if value="{{n.laO}}"><input class="o" type="text" inputmode="{{n.kieuBanPhim}}" maxlength="{{n.dai}}" autocomplete="off" placeholder="{{n.goiY}}" onInput="{{n.onInput}}"></sc-if></label></sc-for><div class="dong-hd"><button type="button" class="nut nut-chinh nut-nho" onClick="{{x.xacNhan}}">Xác nhận</button><button type="button" class="nut-chu" onClick="{{x.thoi}}">Thôi</button></div></div></sc-if>
+<sc-if value="{{x.coKq}}"><ul class="kq-hd" role="status"><sc-for list="{{x.kq}}" as="d"><li>{{d.chu}}</li></sc-for></ul></sc-if>
 </div></sc-for></div></sc-if>
 <sc-if value="{{chuaCo}}"><p class="rong" id="chua-co-du-lieu">Chưa có dữ liệu.</p></sc-if>
 </sc-if>
@@ -98,7 +103,8 @@
 <section class="the" data-cai-dat="{{x.id}}">
 <div class="dau-cd"><h2>{{x.ten}}</h2><span class="{{x.lopTrang}}">{{x.trang}}</span></div>
 <sc-if value="{{x.f.dangTai}}"><p role="status" class="bao-cho">Đang đọc cấu hình đã lưu…</p></sc-if>
-<sc-if value="{{x.f.loiTai}}"><p role="alert" class="bao bao-loi">Không đọc được cấu hình: {{x.f.loiTai}}</p></sc-if>
+<sc-if value="{{x.f.chuaCoTai}}"><div role="status"><span class="nhan-chua-co">Chưa có trên bản này</span></div></sc-if>
+<sc-if value="{{x.f.loiTai}}"><div role="alert" class="loi-tai"><span>Không đọc được cấu hình: {{x.f.loiTai}}</span><button type="button" class="nut nut-nho" onClick="{{x.f.taiLai}}">Thử lại</button></div></sc-if>
 <sc-if value="{{x.f.coForm}}">
 <form class="form-cau-hinh" novalidate onSubmit="{{x.f.luu}}" style="display:flex;flex-direction:column;gap:12px">
 <sc-if value="{{x.f.khongTruong}}"><p class="phu">Không cần khoá hay cấu hình gì thêm.</p></sc-if>
@@ -123,13 +129,13 @@
 </sc-for>
 <sc-if value="{{x.f.coNangCao}}"><div class="dong-nut"><button type="button" class="nut-chu" aria-expanded="{{x.f.nangCaoMo}}" onClick="{{x.f.bamNangCao}}">{{x.f.nhanNangCao}}</button></div></sc-if>
 <sc-if value="{{x.f.loi}}"><p role="alert" class="bao bao-loi loi-form">{{x.f.loi}}</p></sc-if>
-<sc-if value="{{x.f.coNutLuu}}"><div class="dong-nut"><button type="submit" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" data-hd="luu" disabled="{{x.f.dang}}">{{x.f.nhanNut}}</button></div></sc-if>
+<sc-if value="{{x.f.coNutLuu}}"><div class="dong-nut"><button type="submit" class="nut nut-chinh nut-nho" data-hd="luu" disabled="{{x.f.dang}}">{{x.f.nhanNut}}</button></div></sc-if>
 </form>
 </sc-if>
 <sc-if value="{{x.f.coKq}}">
 <div class="ket-qua-cai" style="display:flex;flex-direction:column;gap:8px">
 <sc-if value="{{x.f.kqLoi}}"><p role="alert" class="bao bao-loi">Chưa lưu được: {{x.f.kqLoi}}</p></sc-if>
-<sc-if value="{{x.f.kqGoLai}}"><p class="phu">Mật khẩu đã gửi được xoá khỏi trang vì an toàn — nhập lại nếu muốn thử lần nữa.</p></sc-if><sc-if value="{{x.f.coTinChungChi}}"><div role="note" class="bao bao-vang" style="display:flex;flex-direction:column;gap:8px"><p style="margin:0">{{x.f.tinThongBao}}</p><div class="dong-nut"><button type="button" class="nut-chu" style="background:#181816;border-color:#181816;color:#fff" onClick="{{x.f.bamTinChungChi}}" disabled="{{x.f.dang}}">Tin chứng chỉ này</button></div><p class="phu" style="margin:0">Bấm là lưu mã nhận dạng trên và kiểm lại kết nối ngay.</p></div></sc-if>
+<sc-if value="{{x.f.kqGoLai}}"><p class="phu">Mật khẩu đã gửi được xoá khỏi trang vì an toàn — nhập lại nếu muốn thử lần nữa.</p></sc-if><sc-if value="{{x.f.coTinChungChi}}"><div role="note" class="bao bao-vang" style="display:flex;flex-direction:column;gap:8px"><p style="margin:0">{{x.f.tinThongBao}}</p><div class="dong-nut"><button type="button" class="nut nut-chinh nut-nho" onClick="{{x.f.bamTinChungChi}}" disabled="{{x.f.dang}}">Tin chứng chỉ này</button></div><p class="phu" style="margin:0">Bấm là lưu mã nhận dạng trên và kiểm lại kết nối ngay.</p></div></sc-if>
 </div>
 </sc-if>
 </section>

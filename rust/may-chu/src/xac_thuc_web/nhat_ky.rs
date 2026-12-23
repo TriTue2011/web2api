@@ -82,7 +82,7 @@ struct TrangThaiDem {
 }
 
 #[derive(Default)]
-pub(super) struct KhoNhatKy {
+pub(crate) struct KhoNhatKy {
     last_luc_us: u128,
     bam_cuoi: Option<TrangThaiBam>,
     dem_dong: Option<TrangThaiDem>,
@@ -97,7 +97,15 @@ pub(super) fn che_chuoi(state: &AppState, van_ban: &str) -> String {
     che_chuoi_voi_khoa(van_ban, khoa_qt.as_deref())
 }
 
+pub(crate) fn che_chuoi_cong_khai(state: &AppState, van_ban: &str) -> String {
+    che_chuoi(state, van_ban)
+}
+
 impl KhoNhatKy {
+    pub(crate) fn dat_lai_cache(&mut self) {
+        self.bam_cuoi = None;
+        self.dem_dong = None;
+    }
     fn sinh_luc(&mut self) -> String {
         let now_us = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -226,7 +234,7 @@ impl KhoNhatKy {
         Ok(())
     }
 
-    pub(super) fn ghi(
+    pub(crate) fn ghi(
         &mut self,
         state: &AppState,
         kenh: &str,

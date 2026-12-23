@@ -37,13 +37,18 @@ mới. `_ma_moi()` chờ hết cửa sổ hiện tại rồi mới lấy mã k�
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import parse_qs, urlsplit
 
 from .auto_login import LoginSession
 from .browser_pool import pool
+from .nut_gui import bam_nut_gui
 
 try:
     import pyotp
@@ -98,19 +103,12 @@ _NUT_MAN_CHAN = (
     'a:has-text("Log in")',
 )
 
-_NUT_TIEP_TUC = (
-    'button[type="submit"]',
-    'button:has-text("Tiếp tục")',
-    'button:has-text("Continue")',
-    'button:has-text("Đăng nhập")',
-    'button:has-text("Log in")',
-)
-
 # Chữ báo mã sai, để phân biệt "mã sai" với "trang chưa kịp chuyển".
 _BAO_MA_SAI = ("không chính xác", "incorrect", "invalid", "không hợp lệ",
                "try again", "thử lại")
 
 SO_LAN_THU_MA = 3
+_LOI_NHAN_MA_EMAIL = "OpenAI gửi mã về email của tài khoản — nhập mã 6 số rồi bấm gửi"
 
 
 @dataclass
@@ -119,6 +117,10 @@ class OpenAILoginSession(LoginSession):
     access_token: str = ""
     captured_email: str = ""
     access_token_preview: str = ""
+    # W2A: địa chỉ OAuth do w2a sinh để nối tài khoản với Codex, và địa chỉ quay về có mã (hoặc lý do chưa nối được).
+    lien_ket_url: str = ""
+    lien_ket_callback: str = ""
+    lien_ket_loi: str = ""
 
     def to_dict(self) -> dict:
         base = super().to_dict()
@@ -163,16 +165,18 @@ async def _ma_moi(seed: str) -> str:
 
 async def _dien(page, selectors: tuple[str, ...], gia_tri: str,
                 cho_giay: float = 20.0) -> bool:
-    """Chờ ô xuất hiện rồi điền. True nếu điền được."""
+    """Chờ ô xuất hiện, điền rồi gửi. True nếu điền được."""
     for sel in selectors:
         try:
             o = page.locator(sel).first
             await o.wait_for(state="visible", timeout=int(cho_giay * 1000))
             await o.click(timeout=3000)
             await o.fill(gia_tri)
-            return True
         except Exception:
             continue
+        # W2A: gửi bằng nút của chính ô vừa điền; bấm nút gửi đầu tiên của trang là bấm vào «Tiếp tục với Google».
+        await bam_nut_gui(page, o)
+        return True
     return False
 
 
@@ -208,23 +212,6 @@ async def _qua_man_chan(page) -> bool:
     return False
 
 
-async def _bam_tiep_tuc(page) -> bool:
-    for sel in _NUT_TIEP_TUC:
-        try:
-            nut = page.locator(sel).first
-            if await nut.count() > 0 and await nut.is_visible():
-                await nut.click(timeout=5000)
-                return True
-        except Exception:
-            continue
-    # Không thấy nút thì Enter — Auth0 submit form bằng phím Enter được.
-    try:
-        await page.keyboard.press("Enter")
-        return True
-    except Exception:
-        return False
-
-
 async def _co_o_ma(page) -> bool:
     for sel in _O_MA:
         try:
@@ -235,8 +222,24 @@ async def _co_o_ma(page) -> bool:
     return False
 
 
+def _duong(page) -> str:
+    return urlsplit(page.url or "").path.rstrip("/") or "/"
+
+
+async def _tieu_de(page) -> str:
+    """Tiêu đề trang, bỏ email và chữ số để an toàn khi ghi nhật ký."""
+    try:
+        chu = await page.locator("h1:visible, h2:visible").first.inner_text(timeout=2_000)
+    except Exception:
+        return "(không đọc được tiêu đề)"
+    return " ".join("…" if "@" in t or any(c.isdigit() for c in t) else t for t in chu.split())[:120]
+
+
 async def _bao_sai(page) -> bool:
     try:
+        # Trang đánh dấu ô nhập hỏng: không phụ thuộc ngôn ngữ.
+        if await page.locator('input[aria-invalid="true"]:visible').count() > 0:
+            return True
         chu = (await page.inner_text("body")).lower()
     except Exception:
         return False
@@ -248,6 +251,7 @@ async def start_openai_login(
     email: str,
     password: str,
     totp_secret: str = "",
+    lien_ket_url: str = "",
 ) -> OpenAILoginSession:
     """Chạy nền việc đăng nhập một tài khoản OpenAI gốc."""
     cu = _tasks.pop(profile, None)
@@ -260,6 +264,7 @@ async def start_openai_login(
         state="starting",
         message="Khởi tạo Chrome",
         totp_secret=totp_secret,
+        lien_ket_url=lien_ket_url,
     )
     _sessions[profile] = session
     _tasks[profile] = asyncio.create_task(_run(session, password))
@@ -273,6 +278,8 @@ async def _run(session: OpenAILoginSession, password: str) -> None:
     pool.dau_dang_nhap(session.profile)
     try:
         await _run_inner(session, password)
+        if session.state == "success" and session.lien_ket_url:
+            await _noi_codex(session, password)
     except asyncio.CancelledError:
         raise
     except Exception as exc:      # noqa: BLE001 - biên ngoài cùng của tác vụ nền
@@ -283,11 +290,21 @@ async def _run(session: OpenAILoginSession, password: str) -> None:
         logger.exception("openai_login: that bai profile=%s", session.profile)
     finally:
         pool.xong_dang_nhap(session.profile)
-    if session.state in ("success", "failed"):
+    if session.state in ("success", "failed", "need_human"):
         try:
             await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
         except Exception:
             logger.debug("close_profile sau onboard bo qua", exc_info=True)
+
+
+async def _phien_da_chet(page, token: str) -> bool:
+    """chatgpt.com vẫn đưa ra access token của phiên đã bị thu hồi (đo 23/12/2026: `token_revoked`), nên có token chưa phải là còn
+    đăng nhập. Chỉ 401 mới là chết; lỗi khác thì coi như còn, tránh bắt đăng nhập lại vì mạng chập chờn."""
+    try:
+        return await page.evaluate(
+            """async (t) => (await fetch('/backend-api/me', { headers: { Authorization: 'Bearer ' + t } })).status""", token) == 401
+    except Exception:      # noqa: BLE001 - trang đang chuyển hoặc mất mạng
+        return False
 
 
 async def _run_inner(session: OpenAILoginSession, password: str) -> None:
@@ -309,6 +326,11 @@ async def _run_inner(session: OpenAILoginSession, password: str) -> None:
     await page.goto(_CHATGPT_HOME, wait_until="domcontentloaded", timeout=45_000)
     await asyncio.sleep(3.0)
     token, captured, preview = await _scrape_chatgpt_token(page)
+    if token and await _phien_da_chet(page, token):
+        logger.info("openai_login: phien cu da bi thu hoi, dang nhap lai")
+        token = None
+        for mien in ("chatgpt.com", "openai.com"):
+            await ctx.clear_cookies(domain=re.compile(rf"(^|\.){re.escape(mien)}$"))
     if token:
         session.access_token = token
         session.captured_email = captured or session.email
@@ -335,17 +357,22 @@ async def _run_inner(session: OpenAILoginSession, password: str) -> None:
         raise RuntimeError(
             "Không tìm thấy ô email trên auth.openai.com — trang có thể đang "
             "chặn (Cloudflare) hoặc đã đổi giao diện. Mở noVNC xem màn hình.")
-    await _bam_tiep_tuc(page)
     await asyncio.sleep(3.0)
 
     # ── Màn hình 2: mật khẩu ──
-    session.message = "Điền mật khẩu..."
-    if not await _dien(page, _O_MAT_KHAU, password):
-        raise RuntimeError(
-            "Không tới được trang mật khẩu. Email có thể sai, hoặc tài khoản "
-            "này đăng nhập bằng Google/Apple chứ không có mật khẩu OpenAI. "
-            "Mở noVNC xem màn hình đang dừng ở đâu để biết là cái nào.")
-    await _bam_tiep_tuc(page)
+    session.message = "Chờ bước mật khẩu..."
+    # W2A: tài khoản đăng nhập bằng mã gửi về email thì sau email là ô MÃ, không có bước mật khẩu.
+    buoc = await _cho_mot_trong(page, _O_MAT_KHAU, _O_MA)
+    if buoc is _O_MA and password and await _chon_mat_khau(page):
+        buoc = await _cho_mot_trong(page, _O_MAT_KHAU)
+    if buoc is _O_MAT_KHAU:
+        session.message = "Điền mật khẩu..."
+        await _dien(page, _O_MAT_KHAU, password)
+    elif buoc is _O_MA:
+        await _cho_ma_nhap_tay(session, page, _LOI_NHAN_MA_EMAIL)
+    else:
+        dang_o = (page.url or "").split("?")[0]
+        raise RuntimeError(f"Sau bước email, trang không hỏi mật khẩu cũng không hỏi mã. Đang dừng ở {dang_o}")
     await asyncio.sleep(4.0)
 
     # ── Màn hình 3: mã xác thực (chỉ khi tài khoản bật 2FA) ──
@@ -363,7 +390,8 @@ async def _run_inner(session: OpenAILoginSession, password: str) -> None:
             # Trang lỗi của chính OpenAI (vd account_deactivated — tài khoản bị xoá/vô hiệu hoá). Đo
             # 30/09/2026: 17 tài khoản hotmail đứng ở trang này; code cũ bỏ qua nó, sang chatgpt.com, quét
             # nhầm cookie phiên rồi báo thành công.
-            raise RuntimeError(f"OpenAI báo lỗi error_code={loi[0]}: {loi[1]}")
+            _dat_loi_openai(session, loi)
+            return
         token, captured, preview = await _scrape_chatgpt_token(page)
         if token:
             session.access_token = token
@@ -391,20 +419,142 @@ async def _run_inner(session: OpenAILoginSession, password: str) -> None:
         "đang dừng ở đâu — thường là còn một bước xác minh nữa.")
 
 
+async def _noi_codex(session: OpenAILoginSession, password: str) -> None:
+    """W2A: mở trang cấp quyền Codex bằng chính phiên vừa đăng nhập, đồng ý, rồi giữ địa chỉ quay về cho w2a đổi lấy
+    phiên. Không nối được thì phiên ChatGPT vẫn giữ, kèm lý do."""
+    session.state = "running"
+    session.message = "Đang nối tài khoản với Codex..."
+    try:
+        ctx = await pool.get(profile=session.profile, headless=False)
+        page = await ctx.new_page()
+        session.lien_ket_callback = await _dong_y_codex(session, page, password)
+    except RuntimeError as exc:
+        session.lien_ket_loi = str(exc)[:200]
+    except Exception as exc:      # noqa: BLE001 - lời lỗi của trình duyệt có thể chứa địa chỉ kèm mã
+        session.lien_ket_loi = f"Trình duyệt lỗi ({type(exc).__name__})"
+    logger.info("openai_login: noi codex %s", session.lien_ket_loi or "xong")
+    session.state = "success"
+    session.message = "Đã nối Codex" if session.lien_ket_callback else session.lien_ket_loi
+    session.completed_at = time.time()
+
+
+# Mã trả về w2a khi OpenAI đòi gắn số điện thoại trước khi cấp quyền Codex: máy không có số để điền.
+CAN_SO_DIEN_THOAI = "can_so_dien_thoai"
+
+
+async def _dong_y_codex(session: OpenAILoginSession, page, password: str, cho_giay: float = 90.0) -> str:
+    from .codex_google_onboard import _bam_tiep_tuc, _pick_account_or_other
+    from .auto_login import click_google_oauth_consent, tren_accounts
+    from .claude_web_login import _pick_google_account
+    from .solvers.turnstile import is_challenge_showing
+
+    ve: list[str] = []
+
+    def _bat(yc) -> None:
+        # Không có gì nghe ở cổng này: chỉ cần địa chỉ mà OpenAI chuyển tới.
+        if yc.url.startswith("http://localhost:1455/auth/callback?"):
+            ve.append(yc.url)
+
+    page.on("request", _bat)
+    try:
+        await page.goto(session.lien_ket_url, wait_until="domcontentloaded", timeout=45_000)
+    except Exception:
+        if not ve:
+            raise
+    # Mỗi bước chỉ điền một lần: điền lại mật khẩu hay mã sai là đốt lượt thử của tài khoản.
+    da_lam: set[tuple[str, ...]] = set()
+    so_bam, duong_ma = 0, ""
+    han = time.time() + cho_giay
+    while time.time() < han and not ve:
+        await asyncio.sleep(1.0)
+        o = urlsplit(page.url or "")
+        if tren_accounts(page.url or ""):
+            # Tài khoản đăng nhập bằng Google: phiên Google có sẵn trong hồ sơ, chỉ chọn tài khoản và đồng ý.
+            await _pick_google_account(page, session.email)
+            await click_google_oauth_consent(page, timeout=2.0)
+            continue
+        if o.hostname != "auth.openai.com":
+            continue
+        if await is_challenge_showing(page):
+            raise RuntimeError("OpenAI đòi xác minh là người thật ở bước cấp quyền Codex")
+        loi = await _loi_openai(page)
+        if loi:
+            raise RuntimeError(f"OpenAI báo lỗi error_code={loi[0]}: {loi[1]}")
+        if o.path.rstrip("/").endswith("/add-phone"):
+            raise RuntimeError(CAN_SO_DIEN_THOAI)
+        buoc = await _cho_mot_trong(page, _O_MA, _O_MAT_KHAU, _O_EMAIL, cho_giay=0.5)
+        if buoc is not None:
+            if buoc in da_lam:
+                if buoc is _O_MA and _duong(page) != duong_ma:
+                    # Mã 2FA đã được nhận mà còn trang mã khác (tin nhắn, thư): máy không có mã đó.
+                    duong_ma = _duong(page)
+                    await _cho_ma_nhap_tay(session, page, f"OpenAI đòi thêm một mã nữa: {await _tieu_de(page)}")
+                    session.state = "running"
+                    han = time.time() + cho_giay
+                continue
+            da_lam.add(buoc)
+            if buoc is _O_EMAIL:
+                await _dien(page, _O_EMAIL, session.email)
+            elif buoc is _O_MAT_KHAU:
+                await _dien(page, _O_MAT_KHAU, password)
+            elif password and _O_MAT_KHAU not in da_lam and await _chon_mat_khau(page):
+                da_lam.discard(_O_MA)
+            else:
+                duong_ma = _duong(page)
+                await _qua_buoc_2fa(session, page)
+                session.state = "running"
+                han = time.time() + cho_giay
+        elif "choose-an-account" in o.path:
+            await _pick_account_or_other(page, session.email, where="openai-chooser")
+        elif "consent" in o.path and so_bam < 5:
+            nut = page.locator('button:has-text("Tiếp tục"), button:has-text("Continue"), button[type="submit"]')
+            if await nut.count():
+                so_bam += 1
+                await _bam_tiep_tuc(page, nut.last)
+        else:
+            continue
+        await asyncio.sleep(2.0)
+    if not ve:
+        raise RuntimeError(f"OpenAI chưa cấp quyền Codex; trang dừng ở {urlsplit(page.url or '').path or '/'}")
+    return ve[0]
+
+
 async def _loi_openai(page) -> tuple[str, str] | None:
-    """Trang lỗi của auth.openai.com ghi rõ ``error_code: <mã>`` — trả (mã, câu giải thích) nếu có."""
-    if "openai.com" not in (page.url or ""):
+    """Trang lỗi của auth.openai.com: mã nằm trong ``payload`` của địa chỉ hoặc ở dòng ``error_code: <mã>`` — trả (mã, câu giải thích)."""
+    o = urlsplit(page.url or "")
+    if o.hostname != "auth.openai.com":
         return None
+    ma = _ma_trong_payload(o.query) if o.path == "/error" else ""
     try:
         chu = await page.evaluate("() => (document.body && document.body.innerText) || ''")
     except Exception:
         return None
     import re
     m = re.search(r"error_code:\s*([A-Za-z0-9_.-]+)", str(chu or ""))
-    if not m:
+    ma = ma or (m.group(1) if m else "")
+    if not ma:
         return None
     giai_thich = next((d.strip() for d in str(chu).splitlines() if len(d.strip()) > 30), "")
-    return m.group(1), giai_thich[:160]
+    return ma, giai_thich[:160]
+
+
+def _ma_trong_payload(query: str) -> str:
+    try:
+        tho = parse_qs(query)["payload"][0]
+        ma = json.loads(base64.urlsafe_b64decode(tho + "=" * (-len(tho) % 4))).get("errorCode")
+    except Exception:
+        return ""
+    return ma[:80] if isinstance(ma, str) else ""
+
+
+def _dat_loi_openai(session, loi: tuple[str, str]) -> None:
+    """Tài khoản bị xoá hay vô hiệu hoá thì báo đích danh và thôi thử lại; lỗi khác giữ nguyên lời của OpenAI."""
+    if loi[0] == "account_deactivated":
+        session.state, session.error = "need_human", "tai_khoan_bi_khoa"
+        session.message = "OpenAI báo tài khoản này đã bị xoá hoặc vô hiệu hoá"
+    else:
+        session.state, session.error = "failed", f"OpenAI báo lỗi error_code={loi[0]}: {loi[1]}"
+    session.completed_at = time.time()
 
 
 async def _dua_phien_ve_chatgpt(page) -> bool:
@@ -444,27 +594,75 @@ async def _dua_phien_ve_chatgpt(page) -> bool:
     return True
 
 
+async def _cho_mot_trong(page, *nhom: tuple[str, ...], cho_giay: float = 30.0) -> tuple[str, ...] | None:
+    """Nhóm ô nào hiện ra trước."""
+    han = time.time() + cho_giay
+    while time.time() < han:
+        for ds in nhom:
+            for sel in ds:
+                try:
+                    if await page.locator(sel).first.is_visible():
+                        return ds
+                except Exception:
+                    break  # trang đang chuyển
+        await asyncio.sleep(0.5)
+    return None
+
+
+def _la_ma_email(page) -> bool:
+    return urlsplit(page.url or "").path.rstrip("/").endswith("/email-verification")
+
+
+async def _chon_mat_khau(page) -> bool:
+    """Trang chờ mã email có đường dẫn sang bước mật khẩu (đo trên trang thật 23/12/2026): bấm nó. True = đã bấm."""
+    nut = page.locator('a[href*="/log-in/password"]').first
+    try:
+        if not await nut.is_visible():
+            return False
+        await nut.click(timeout=5_000)
+        return True
+    except Exception:
+        logger.debug("openai_login: khong bam duoc loi mat khau", exc_info=True)
+        return False
+
+
+async def _cho_ma_nhap_tay(session: OpenAILoginSession, page, loi_nhan: str) -> None:
+    """Dừng ở `need_code` cho giao diện hiện ô nhập, tối đa 10 phút."""
+    session.state = "need_code"
+    session.message = loi_nhan
+    da_thay, vang = False, 0
+    for _ in range(600):
+        await asyncio.sleep(1.0)
+        # W2A: ô mã đã hiện rồi biến mất = người đã nhập thẳng trên màn hình trình duyệt.
+        co = await _co_o_ma(page)
+        da_thay, vang = da_thay or co, 0 if co else vang + 1
+        if da_thay and vang >= 3 and not session.pending_code:
+            session.state = "running"
+            return
+        if session.pending_code:
+            ma, session.pending_code = session.pending_code, None
+            session.state = "running"
+            await _dien(page, _O_MA, ma, cho_giay=5.0)
+            await asyncio.sleep(4.0)
+            if await _co_o_ma(page) and await _bao_sai(page):
+                raise RuntimeError("Mã vừa nhập không được nhận")
+            return
+    raise RuntimeError("Hết thời gian chờ nhập mã")
+
+
 async def _qua_buoc_2fa(session: OpenAILoginSession, page) -> None:
     """Điền mã 6 số. Có hạt giống thì tự sinh, không thì chờ người nhập."""
+    if _la_ma_email(page):
+        # W2A: ô này chờ mã trong hộp thư; điền mã TOTP vào là đốt lượt thử của tài khoản.
+        await _cho_ma_nhap_tay(session, page, _LOI_NHAN_MA_EMAIL)
+        return
     seed = (session.totp_secret or "").strip()
 
     if not seed or not _CO_PYOTP:
-        # Không có hạt giống: dừng ở `need_code` cho giao diện hiện ô nhập.
-        session.state = "need_code"
-        session.message = ("Tài khoản bật 2FA nhưng chưa có hạt giống TOTP — "
-                           "nhập mã 6 số thủ công")
-        for _ in range(120):          # chờ tối đa 10 phút
-            await asyncio.sleep(5.0)
-            if session.pending_code:
-                ma = session.pending_code
-                session.pending_code = None
-                session.state = "running"
-                await _dien(page, _O_MA, ma, cho_giay=5.0)
-                await _bam_tiep_tuc(page)
-                await asyncio.sleep(4.0)
-                return
-        raise RuntimeError("Hết thời gian chờ mã 2FA nhập tay")
+        await _cho_ma_nhap_tay(session, page, "Tài khoản bật 2FA nhưng chưa có hạt giống TOTP — nhập mã 6 số thủ công")
+        return
 
+    duong = _duong(page)
     for lan in range(SO_LAN_THU_MA):
         ma = _ma_hien_tai(seed) if lan == 0 else await _ma_moi(seed)
         session.message = f"Điền mã xác thực (lần {lan + 1})"
@@ -474,17 +672,15 @@ async def _qua_buoc_2fa(session: OpenAILoginSession, page) -> None:
                     lan + 1, session.profile)
         if not await _dien(page, _O_MA, ma, cho_giay=15.0):
             raise RuntimeError("Không tìm thấy ô nhập mã xác thực")
-        await _bam_tiep_tuc(page)
-        await asyncio.sleep(5.0)
-
-        # Qua được thì ô mã biến mất. Còn ô mã + báo sai ⇒ thử mã kế tiếp.
-        if not await _co_o_ma(page):
-            return
-        if not await _bao_sai(page):
-            # Ô còn đó mà không báo sai: trang chưa kịp chuyển, chờ thêm.
-            await asyncio.sleep(5.0)
-            if not await _co_o_ma(page):
+        # Qua được thì ô mã biến mất hoặc sang trang khác; chỉ thử mã kế khi trang thật sự báo sai.
+        for _ in range(12):
+            await asyncio.sleep(1.0)
+            if _duong(page) != duong or not await _co_o_ma(page):
                 return
+            if await _bao_sai(page):
+                break
+        else:
+            raise RuntimeError(f"OpenAI vẫn đòi mã sau khi đã điền mã 2FA; trang {duong} ghi: {await _tieu_de(page)}")
 
     raise RuntimeError(
         f"Sai mã TOTP {SO_LAN_THU_MA} lần liên tiếp. Hạt giống có thể không "

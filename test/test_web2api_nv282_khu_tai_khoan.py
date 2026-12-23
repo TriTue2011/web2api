@@ -173,15 +173,9 @@ def _gan_fx(w, fx: dict, thu_tu=None):
 
 def _vao(trang, w, rong=1280, cao=900, cho_ds=True):
     trang.khung(rong, cao)
-    trang.di(f"{w.url}/He-thong-AI.dc.html#tai-khoan", khi="!!document.querySelector('#o-chon')")
+    trang.di(f"{w.url}/He-thong-AI.dc.html#tai-khoan", khi="!!document.querySelector('#ds-tk')")
     if cho_ds:
-        trang.cho("Number(document.querySelector('#k282-nha [data-nha=\"\"] .n')?.textContent) > 0",
-                  han=20, mo_ta="danh sách đã nạp")
-        trang.cho("document.querySelector('#k268-ct')?.dataset.k268Ct", han=20,
-                  mo_ta="tài khoản đầu được chọn sẵn")
-        trang.cho("document.getElementById('k282-lim') && "
-                  "!document.getElementById('k282-lim-ghi')?.textContent.startsWith('Đang nạp')",
-                  han=20, mo_ta="đã nạp số liệu hạn mức của nhóm")
+        trang.cho("!!document.querySelector('#ds-tk .k282-tk')", han=20, mo_ta="danh sách đã nạp")
 
 
 MK_ADMIN = "MatKhauAdminBaoMat123456"  # khớp dang_nhap_quan_tri trong ui_chung
@@ -201,25 +195,35 @@ def _chon_chip_nha(trang, nha):
     time.sleep(0.3)
 
 
-def _mo_o_chon(trang):
-    trang.bam("document.querySelector('#o-chon')", "mở ô chọn")
-    trang.cho("!!document.querySelector('#ds-tk')", han=5, mo_ta="danh sách mở")
+
+
+
+DONG_MO = "document.querySelector('#ds-tk .k282-tk.mo')"
+DS_EMAIL = "[...document.querySelectorAll('#ds-tk .k282-tk .e')].map(e => e.textContent)"
+
+
+def _bam_dong(trang, email):
+    trang.bam(f"[...document.querySelectorAll('#ds-tk .k282-tk-nut')].find(b => b.querySelector('.e').textContent === {email!r})", f"dòng {email}")
 
 
 def _chon_tk(trang, email):
-    """Mở ô chọn, bấm đúng tài khoản `email`, đợi bảng chi tiết đổi sang tài khoản đó."""
-    if not trang.js("!!document.querySelector('#ds-tk')"):
-        _mo_o_chon(trang)
-    trang.bam(f"[...document.querySelectorAll('#ds-tk [role=option]')].find(li => li.querySelector('.e').textContent === {email!r})", f"tài khoản {email}")
-    trang.cho(f"document.querySelector('#k268-ct h2') && document.querySelector('#k268-ct h2').textContent === {email!r}", han=10, mo_ta=f"bảng chi tiết của {email}")
+    """Mở dòng của `email` (đang mở thì giữ nguyên), đợi chi tiết hiện ngay dưới dòng đó."""
+    if _ten_dang_chon(trang) != email:
+        _bam_dong(trang, email)
+    trang.cho(f"({DONG_MO}?.querySelector('.e') || {{}}).textContent === {email!r} && !!{DONG_MO}.querySelector('#k268-ct')", han=10, mo_ta=f"chi tiết của {email}")
+    trang.js("document.querySelector('#k282-bi-mat').open = true")      # phần gấp sẵn; người dùng bấm tiêu đề để mở
     time.sleep(0.2)
 
 
+def _dong_khac(trang, email):
+    """Tên dòng còn lại khi chỉ có hai tài khoản (tài khoản khoá API hiện theo địa chỉ, không có email)."""
+    return next(e for e in trang.js(DS_EMAIL) if e != email)
+
+
 def _ten_dang_chon(trang):
-    return trang.js("document.querySelector('#o-chon .ten').textContent")
+    return trang.js(f"({DONG_MO}?.querySelector('.e') || {{}}).textContent || ''")
 
 
-# ── Dữ liệu cho các ca (đi qua lõi THẬT: ghi sổ đăng nhập NV283, hạn mức module NV285) ──────────────
 GPT = [f"gpt{i}.nv282@example.com" for i in range(1, 7)]
 GG = ["gg1.nv282@example.com", "gg2.nv282@example.com"]
 CODEX = "codex1.nv282@example.com"
@@ -263,21 +267,16 @@ def _fx_google_co_muc():
 
 # ═══════════════════════ Dữ liệu THẬT của lõi hiện nay (chưa NV283/NV285) ═══════════════════════
 
-def test_mac_dinh_mot_o_chon_khong_o_tai_khoan_khac(trang, tmp_path, monkeypatch):
-    """DOM mặc định: đúng MỘT ô chọn, không có ô/danh sách tài khoản nào khác, form thêm chưa mở."""
+def test_mac_dinh_moi_tai_khoan_mot_dong_va_dong_het(trang, tmp_path, monkeypatch):
+    """Mặc định: mỗi tài khoản đúng một dòng, mọi dòng đều đóng, không ô chọn nào khác, form thêm chưa mở."""
     with loi_that(tmp_path, monkeypatch, TAI_KHOAN) as w:
         dang_nhap_quan_tri(trang, w.url)
         _vao(trang, w)
-        assert trang.js("document.querySelectorAll('#k268 [role=combobox]').length") == 1
-        assert trang.js("document.querySelectorAll('#k268 [role=option], #k268 [role=listbox]').length") == 0, "danh sách phải đóng sẵn"
-        assert trang.js("document.querySelectorAll('#k268 .k268-tk, #k268 [data-tk-da-luu], #k268 select, #dl-khoi').length") == 0
+        assert sorted(trang.js(DS_EMAIL)) == sorted(t[0] for t in TAI_KHOAN)
+        assert trang.js("document.querySelectorAll('#k268-ct, #k268 [role=combobox], #k268 [role=listbox], #k268 select').length") == 0
+        assert trang.js("[...document.querySelectorAll('.k282-tk-nut')].every(b => b.getAttribute('aria-expanded') === 'false')")
         assert trang.js("!!document.querySelector('#form-them')") is False
-        # Ô chọn ĐÓNG chỉ có chấm + địa chỉ + «nhà · loại · trạng thái» + mũi tên (KHÔNG huy hiệu).
-        assert trang.js("document.querySelectorAll('#o-chon .k282-huy').length") == 0
-        assert trang.js("document.querySelectorAll('#o-chon .k282-cham').length") == 1
-        assert trang.js("document.querySelectorAll('#o-chon svg').length") == 1
-        phu = trang.js("document.querySelector('#o-chon .phu').textContent")
-        assert phu.count(" · ") == 2, phu
+        assert trang.js("document.querySelector('#k282-tong-ghi').textContent") == f"{len(TAI_KHOAN)} tài khoản: {len(TAI_KHOAN)} chưa đăng nhập."
         _chup(trang, "sau-2-danh-sach-1280")
 
 
@@ -288,8 +287,7 @@ def test_khong_hien_chua_phan_loai_va_mot_khuon_cho_moi_nhom(trang, tmp_path, mo
         dang_nhap_quan_tri(trang, w.url)
         _vao(trang, w)
         _chon_chip_nha(trang, "chatgpt")
-        _mo_o_chon(trang)
-        dong = trang.js("[...document.querySelectorAll('#ds-tk [role=option]')].map(li => ({e: li.querySelector('.e').textContent, l: li.querySelector('.l').textContent, c: li.querySelector('.k282-cham').getAttribute('aria-label')}))")
+        dong = trang.js("[...document.querySelectorAll('#ds-tk .k282-tk')].map(li => ({e: li.querySelector('.e').textContent, l: li.querySelector('.l').textContent, c: li.querySelector('.k282-cham').getAttribute('aria-label')}))")
         assert len(dong) == 30
         loai = {d["l"].split(" · ")[1] for d in dong}
         assert len(loai) == 1, f"30 tài khoản cùng module phải CÙNG MỘT loại: {loai}"
@@ -297,54 +295,39 @@ def test_khong_hien_chua_phan_loai_va_mot_khuon_cho_moi_nhom(trang, tmp_path, mo
         for d in dong:                      # dòng đậm = email; dòng nhỏ = «nhà · loại · trạng thái» — một khuôn
             assert "@" in d["e"] and d["l"].count(" · ") == 2 and d["l"].startswith("ChatGPT · ")
             assert d["c"] == "Chưa đăng nhập", "chưa có `dang_nhap` thì chấm là «chưa biết», KHÔNG đoán xanh"
-        trang.js("document.querySelector('#o-chon').click()")
         _chon_chip_nha(trang, "google")
-        _mo_o_chon(trang)
-        gg = trang.js("[...document.querySelectorAll('#ds-tk [role=option]')].map(li => li.querySelector('.l').textContent)")
+        gg = trang.js("[...document.querySelectorAll('#ds-tk .k282-tk')].map(li => li.querySelector('.l').textContent)")
         assert gg and all(x.count(" · ") == 2 and x.startswith("Google · ") for x in gg), gg
 
 
 def test_chua_co_so_lieu_thi_khong_bia_so(trang, tmp_path, monkeypatch):
-    """Lõi chưa có `chi-tiet`: «Hết limit» chỉ một dòng giải thích (không số 0 giả), bảng nói «chưa có số liệu», #1 không xếp hạng."""
+    """Chưa có số liệu hạn mức: không chip «Hết lượt», không số 0 giả, chi tiết nói thật; trạng thái nào không có tài khoản thì không vẽ chip."""
     with loi_that(tmp_path, monkeypatch, TAI_KHOAN) as w:
         dang_nhap_quan_tri(trang, w.url)
         _vao(trang, w)
-        assert trang.js("document.querySelectorAll('#k282-lim [data-lim]').length") == 0
-        assert "chưa có số liệu hạn mức theo mục" in trang.js("document.querySelector('#k282-lim-ghi').textContent")
-        assert trang.js("document.querySelectorAll('#k282-h1 [data-h1]').length") == 0
-        assert "chưa xếp hạng #1" in trang.js("document.querySelector('#k282-h1-ghi').textContent")
+        assert trang.js("document.querySelectorAll('[data-lim]').length") == 0
+        _chon_tk(trang, GPT[0])
         assert "Chưa có số liệu hạn mức cho loại tài khoản này" in trang.js("document.querySelector('#k282-khong-so').textContent")
         assert trang.js("document.querySelectorAll('#k268-ct [role=progressbar]').length") == 0
-        # chấm đều xám: không có xanh/vàng/đỏ nào khi lõi chưa báo
-        assert trang.js("document.querySelector('#k282-tt [data-tt=ok] b').textContent") == "0"
-        assert trang.js("document.querySelector('#k282-tt [data-tt=chua] b').textContent") == str(len(TAI_KHOAN))
+        assert trang.js("[...document.querySelectorAll('#k282-tt [data-tt]')].map(b => [b.dataset.tt, b.querySelector('b').textContent])") == [["chua", str(len(TAI_KHOAN))]]
 
 
-def test_chip_nha_loc_that_va_tu_chon_tai_khoan_dau(trang, tmp_path, monkeypatch):
-    """Bấm chip nhà: đổi số đếm, danh sách VÀ tài khoản đang chọn (không còn «bấm Google mà bảng vẫn hiện ChatGPT»).
-    Nhà rỗng: không có bảng chi tiết, không giữ tài khoản của nhà khác."""
+def test_chip_nha_loc_that_va_dong_dong_nha_khac(trang, tmp_path, monkeypatch):
+    """Bấm chip nhà: đổi số đếm và danh sách; dòng đang mở của nhà khác phải đóng. Nhà không có tài khoản thì không có chip."""
     with loi_that(tmp_path, monkeypatch, TAI_KHOAN) as w:
         dang_nhap_quan_tri(trang, w.url)
         _vao(trang, w)
-        dau = _ten_dang_chon(trang)
-        assert dau in GG or dau in GPT + [CODEX]
+        _chon_tk(trang, GPT[0])
         _chon_chip_nha(trang, "chatgpt")
-        assert _ten_dang_chon(trang) in GPT + [CODEX]
-        assert trang.js("document.querySelector('#o-chon .phu').textContent").startswith("ChatGPT · ")
+        assert sorted(trang.js(DS_EMAIL)) == sorted(GPT + [CODEX])
+        assert _ten_dang_chon(trang) == GPT[0], "dòng đang mở còn thuộc nhà thì giữ nguyên"
         _chon_chip_nha(trang, "google")
-        assert _ten_dang_chon(trang) in GG, "bấm Google mà vẫn hiện tài khoản nhà khác"
-        assert trang.js("document.querySelector('#k268-ct h2').textContent") in GG
+        assert _ten_dang_chon(trang) == "", "bấm Google mà vẫn mở tài khoản nhà khác"
+        assert sorted(trang.js(DS_EMAIL)) == sorted(GG)
         assert trang.js("document.querySelector('#k282-tt [data-tt=chua] b').textContent") == str(len(GG)), "số đếm phải theo nhà"
-        _mo_o_chon(trang)
-        ds = trang.js("[...document.querySelectorAll('#ds-tk [role=option] .e')].map(e => e.textContent)")
-        assert sorted(ds) == sorted(GG)
-        trang.js("document.querySelector('#o-chon').click()")
-        _chon_chip_nha(trang, "grok")             # nhà RỖNG
-        assert trang.js("document.querySelectorAll('#k268-ct .k282-luoi').length") == 0, "nhà rỗng không được còn bảng của nhà khác"
-        assert trang.js("document.querySelector('#k268-ct').getAttribute('data-k268-ct')") == ""
-        assert "Chưa có tài khoản" in trang.js("document.querySelector('#o-chon .ten').textContent")
+        assert trang.js("document.querySelector('#k282-nha [data-nha=grok]')") is None
         _chon_chip_nha(trang, "")
-        assert _ten_dang_chon(trang) != "Chưa có tài khoản"
+        assert len(trang.js(DS_EMAIL)) == len(TAI_KHOAN)
 
 
 def test_chon_google_khong_so_lieu_han_muc_anh(trang, tmp_path, monkeypatch):
@@ -359,38 +342,32 @@ def test_chon_google_khong_so_lieu_han_muc_anh(trang, tmp_path, monkeypatch):
         assert trang.js("document.documentElement.scrollWidth <= window.innerWidth + 1"), "390px không được cuộn ngang"
 
 
-def test_ban_phim_o_chon(trang, tmp_path, monkeypatch):
-    """role combobox/listbox/option; mũi tên lên/xuống + Enter chọn; Esc đóng; ô tìm lọc không dấu."""
+def test_ban_phim_va_o_tim(trang, tmp_path, monkeypatch):
+    """Dòng là nút thật: bàn phím tới được, Enter mở/đóng, `aria-expanded` đúng; ô tìm lọc và báo khi không khớp."""
     with loi_that(tmp_path, monkeypatch, TAI_KHOAN) as w:
         dang_nhap_quan_tri(trang, w.url)
         _vao(trang, w)
-        assert trang.js("document.querySelector('#o-chon').getAttribute('role')") == "combobox"
-        assert trang.js("document.querySelector('#o-chon').getAttribute('aria-expanded')") == "false"
-        _chon_chip_nha(trang, "chatgpt")
-        _mo_o_chon(trang)
-        assert trang.js("document.querySelector('#o-chon').getAttribute('aria-expanded')") == "true"
-        assert trang.js("document.querySelector('#ds-tk').getAttribute('role')") == "listbox"
-        assert trang.js("document.querySelector('#q-tk') === document.activeElement"), "ô tìm phải được focus"
-        ds = trang.js("[...document.querySelectorAll('#ds-tk [role=option] .e')].map(e => e.textContent)")
-        phim = lambda k: trang.cdp.goi("Input.dispatchKeyEvent", {"type": "keyDown", "key": k, "code": k, "windowsVirtualKeyCode": {"ArrowDown": 40, "ArrowUp": 38, "Enter": 13, "Escape": 27}[k]}, trang.s)  # noqa: E731
-        phim("ArrowDown"); phim("ArrowDown"); time.sleep(0.2)
-        assert trang.js("[...document.querySelectorAll('#ds-tk [role=option]')].findIndex(o => o.getAttribute('aria-selected') === 'true')") == 2
-        phim("ArrowUp"); time.sleep(0.2)
-        assert trang.js("[...document.querySelectorAll('#ds-tk [role=option]')].findIndex(o => o.getAttribute('aria-selected') === 'true')") == 1
-        phim("Enter"); time.sleep(0.4)
-        assert trang.js("!!document.querySelector('#ds-tk')") is False
-        assert _ten_dang_chon(trang) == ds[1]
-        _mo_o_chon(trang)
-        phim("Escape"); time.sleep(0.3)
-        assert trang.js("!!document.querySelector('#ds-tk')") is False
-        # ô tìm lọc
-        _mo_o_chon(trang)
+        trang.cho(f"{DS_EMAIL}[0] === {GG[0]!r}", han=10, mo_ta="danh sách xếp theo nhà")
+        nut = "document.querySelector('#ds-tk .k282-tk-nut')"
+        dau = trang.js(f"{nut}.querySelector('.e').textContent")
+        trang.js(f"{nut}.focus()")
+
+        def enter():
+            for kieu in ("keyDown", "keyUp"):
+                trang.cdp.goi("Input.dispatchKeyEvent", {"type": kieu, "key": "Enter", "code": "Enter", "text": "\r" if kieu == "keyDown" else "", "windowsVirtualKeyCode": 13}, trang.s)
+            time.sleep(0.3)
+        enter()
+        assert _ten_dang_chon(trang) == dau and trang.js(f"{nut}.getAttribute('aria-expanded')") == "true"
+        assert trang.js(f"{nut} === document.activeElement"), "mở dòng không được làm mất tiêu điểm"
+        assert trang.js("document.querySelector('#k282-bi-mat').open") is False, "mật khẩu và khoá gấp sẵn"
+        enter()
+        assert _ten_dang_chon(trang) == "" and trang.js(f"{nut}.getAttribute('aria-expanded')") == "false"
         trang.go("#q-tk", "codex1")
         time.sleep(0.3)
-        assert trang.js("[...document.querySelectorAll('#ds-tk [role=option] .e')].map(e => e.textContent)") == [CODEX]
+        assert trang.js(DS_EMAIL) == [CODEX]
         trang.go("#q-tk", "zzz-khong-co")
         time.sleep(0.3)
-        assert "Không có tài khoản nào khớp" in trang.js("document.querySelector('#ds-tk').innerText")
+        assert "Không có tài khoản nào khớp" in trang.js("document.querySelector('#k282-rong').innerText")
 
 
 # ═══════════════════════ Dữ liệu theo HỢP ĐỒNG NV283 / NV285 (bộ chặn fetch của trang) ═══════════════════════
@@ -407,12 +384,11 @@ def test_cham_trang_thai_dung_lop_va_co_chu(trang, tmp_path, monkeypatch):
             assert r.status_code == 200, r.text
         _gan_fx(w, _fx())
         _vao(trang, w)
-        _mo_o_chon(trang)
-        mau = trang.js("""(() => { const r = {}; document.querySelectorAll('#ds-tk [role=option]').forEach(li => {
+        mau = trang.js("""(() => { const r = {}; document.querySelectorAll('#ds-tk .k282-tk').forEach(li => {
           const c = li.querySelector('.k282-cham'); r[li.querySelector('.e').textContent] = {cls: c.className, al: c.getAttribute('aria-label'), ti: c.getAttribute('title')}; }); return r; })()""")
         assert " ok" in mau[GPT[0]]["cls"] and mau[GPT[0]]["al"].startswith("Đăng nhập lúc ")
         assert " xl" in mau[GPT[5]]["cls"] and mau[GPT[5]]["al"].startswith("Cần xử lý: captcha")
-        assert " loi" in mau[GPT[2]]["cls"] and mau[GPT[2]]["al"].startswith("Lỗi: sai_mat_khau")
+        assert " loi" in mau[GPT[2]]["cls"] and mau[GPT[2]]["al"].startswith("Lỗi: sai mật khẩu")
         assert mau[GPT[3]]["cls"].strip() == "k282-cham" and mau[GPT[3]]["al"] == "Chưa đăng nhập"
         assert " dung" in mau[GG[1]]["cls"] and mau[GG[1]]["al"] == "Tạm dừng"
         for v in mau.values():
@@ -420,6 +396,7 @@ def test_cham_trang_thai_dung_lop_va_co_chu(trang, tmp_path, monkeypatch):
         # Dải trạng thái đếm đúng theo sổ đăng nhập của lõi
         dem = trang.js("Object.fromEntries([...document.querySelectorAll('#k282-tt [data-tt]')].map(b => [b.dataset.tt, b.querySelector('b').textContent]))")
         assert dem == {"ok": "4", "xl": "1", "loi": "1", "dung": "1", "chua": "2"}, dem
+        assert trang.js("document.querySelector('#k282-tong-ghi').textContent") == "9 tài khoản: 4 đang dùng được, 1 cần xử lý, 1 lỗi, 1 tạm dừng, 2 chưa đăng nhập."
 
 
 def test_loai_hien_thi_tu_api_lam_ten_loai(trang, tmp_path, monkeypatch):
@@ -428,30 +405,27 @@ def test_loai_hien_thi_tu_api_lam_ten_loai(trang, tmp_path, monkeypatch):
         _gan_fx(w, _fx())
         _vao(trang, w)
         _chon_chip_nha(trang, "chatgpt")
-        _mo_o_chon(trang)
         loai = trang.js("[...document.querySelectorAll('#ds-tk .l')].map(l => l.textContent.split(' · ')[1])")
         assert set(loai) == {"Web", "Codex"}, loai
 
 
-def test_o_chon_mo_co_cham_huy_hieu_1_dung_chu_va_het_limit(trang, tmp_path, monkeypatch):
+def test_dong_co_cham_huy_hieu_1_dung_chu_va_het_luot(trang, tmp_path, monkeypatch):
     with loi_that(tmp_path, monkeypatch, TAI_KHOAN) as w:
         dang_nhap_quan_tri(trang, w.url)
         _gan_fx(w, _fx_google_co_muc())
         _vao(trang, w)
         _chon_chip_nha(trang, "chatgpt")
-        trang.cho("document.querySelector('#k282-lim [data-lim]')", han=10, mo_ta="dải «hết limit» có số liệu")
+        trang.cho("document.querySelector('#k282-tt [data-lim]')", han=10, mo_ta="dải «hết limit» có số liệu")
         time.sleep(0.5)
-        assert trang.js("document.querySelectorAll('#o-chon .k282-huy').length") == 0, "ô đóng không có huy hiệu"
-        _mo_o_chon(trang)
-        huy = trang.js("""(() => { const r = {}; document.querySelectorAll('#ds-tk [role=option]').forEach(li => {
+        huy = trang.js("""(() => { const r = {}; document.querySelectorAll('#ds-tk .k282-tk').forEach(li => {
           r[li.querySelector('.e').textContent] = [...li.querySelectorAll('.k282-huy')].map(h => h.textContent); }); return r; })()""")
-        assert "#1 Tạo ảnh" in huy[GPT[0]] and "Hết limit 1" in huy[GPT[0]]
+        assert "#1 Tạo ảnh" in huy[GPT[0]] and "Hết lượt dán văn bản" in huy[GPT[0]]
         assert "#1 Dán văn bản" in huy[GPT[1]] and not any(h.startswith("#1 Tạo ảnh") for h in huy[GPT[1]])
         assert huy[GPT[2]] == [], "tài khoản lỗi đăng nhập không được xếp hạng và không hết limit"
-        assert "Hết limit 2" in huy[GPT[3]] and not any(h.startswith("#1") for h in huy[GPT[3]])
+        assert "Hết lượt tạo ảnh, dán văn bản" in huy[GPT[3]] and not any(h.startswith("#1") for h in huy[GPT[3]])
         assert "#1 Cửa sổ 5 giờ" in huy[CODEX]
         # mỗi dòng có chấm màu
-        assert trang.js("[...document.querySelectorAll('#ds-tk [role=option]')].every(li => !!li.querySelector('.k282-cham[aria-label]'))")
+        assert trang.js("[...document.querySelectorAll('#ds-tk .k282-tk')].every(li => !!li.querySelector('.k282-cham[aria-label]'))")
 
 
 def test_hang_1_theo_nha_duong_dung_muc_khong_tron(trang, tmp_path, monkeypatch):
@@ -462,13 +436,8 @@ def test_hang_1_theo_nha_duong_dung_muc_khong_tron(trang, tmp_path, monkeypatch)
         _vao(trang, w)
         _chon_chip_nha(trang, "chatgpt")
         # chọn tài khoản GPT[1] (hạng 2 ở «Tạo ảnh», hạng 1 ở «Dán văn bản»)
-        trang.cho(f"document.querySelector('#k282-lim [data-lim=\"image\"]')", han=10, mo_ta="dữ liệu mục đã nạp")
+        trang.cho(f"document.querySelector('#k282-tt [data-lim=\"image\"]')", han=10, mo_ta="dữ liệu mục đã nạp")
         _chon_tk(trang, GPT[1])
-        assert trang.js("document.querySelector('#k282-h1-nhan').textContent").startswith("Đang giữ #1 · ChatGPT · Web")
-        h1 = trang.js("Object.fromEntries([...document.querySelectorAll('#k282-h1 [data-h1]')].map(b => [b.dataset.h1, b.textContent]))")
-        assert "gpt1.nv282" in h1["image"], h1                     # #1 «Tạo ảnh» của ChatGPT·Web = GPT[0], KHÔNG phải Google
-        assert "gpt2.nv282" in h1["paste"], h1
-        assert "gg1" not in json.dumps(h1) and "codex" not in json.dumps(h1)
         # thanh «Tạo ảnh»: nhãn #2 + dòng «#1 trong ChatGPT · Web đang giữ: [email]» bấm được
         thanh = trang.js("""(() => { const t = document.querySelector('[data-muc=image]'); return {hang: t.querySelector('.tn .k282-huy') && t.querySelector('.tn .k282-huy').textContent,
           chu1: t.querySelector('.k282-chu1').textContent, nut: t.querySelector('[data-giu1]') && t.querySelector('[data-giu1]').textContent}; })()""")
@@ -481,32 +450,29 @@ def test_hang_1_theo_nha_duong_dung_muc_khong_tron(trang, tmp_path, monkeypatch)
         assert "Tài khoản này đang giữ hạng 1" in trang.js("document.querySelector('[data-muc=image] .k282-chu1').textContent")
         # Google·API có hạng 1 RIÊNG ở cùng mục «image»
         _chon_chip_nha(trang, "google")
-        assert _ten_dang_chon(trang) == GG[0]
+        _chon_tk(trang, GG[0])
         assert "Tài khoản này đang giữ hạng 1" in trang.js("document.querySelector('[data-muc=image] .k282-chu1').textContent")
-        assert trang.js("document.querySelector('#k282-h1-nhan').textContent").startswith("Đang giữ #1 · Google · API")
         _chon_chip_nha(trang, "chatgpt")
         _chon_tk(trang, CODEX)
         assert "Tài khoản này đang giữ hạng 1" in trang.js("document.querySelector('[data-muc=cua_so_5h] .k282-chu1').textContent")
         _chup(trang, "sau-4-chatgpt-co-han-muc-va-hang-1-1280")
 
 
-def test_het_limit_chi_ve_muc_co_so_lieu_va_loc_danh_sach(trang, tmp_path, monkeypatch):
+def test_het_luot_chi_ve_muc_da_can_va_loc_danh_sach(trang, tmp_path, monkeypatch):
     with loi_that(tmp_path, monkeypatch, TAI_KHOAN) as w:
         dang_nhap_quan_tri(trang, w.url)
         _gan_fx(w, _fx())            # Google không có số liệu theo mục
         _vao(trang, w)
         _chon_chip_nha(trang, "google")
         time.sleep(0.5)
-        assert trang.js("document.querySelectorAll('#k282-lim [data-lim]').length") == 0, "nhóm không có số liệu thì KHÔNG vẽ mục nào (không số 0 giả)"
-        assert "chưa có số liệu" in trang.js("document.querySelector('#k282-lim-ghi').textContent")
+        assert trang.js("document.querySelectorAll('[data-lim]').length") == 0, "nhóm không có mục nào cạn thì không vẽ chip (không số 0)"
         _chon_chip_nha(trang, "chatgpt")
-        trang.cho("document.querySelectorAll('#k282-lim [data-lim]').length >= 2", han=10, mo_ta="mục ChatGPT")
-        lim = trang.js("Object.fromEntries([...document.querySelectorAll('#k282-lim [data-lim]')].map(b => [b.dataset.lim, b.querySelector('b').textContent]))")
-        assert lim == {"image": "1", "paste": "2", "cua_so_5h": "0"}, lim
-        trang.bam("document.querySelector('#k282-lim [data-lim=paste]')", "lọc mục paste")
+        trang.cho("document.querySelectorAll('[data-lim]').length >= 2", han=10, mo_ta="mục ChatGPT")
+        lim = trang.js("Object.fromEntries([...document.querySelectorAll('[data-lim]')].map(b => [b.dataset.lim, b.querySelector('b').textContent]))")
+        assert lim == {"image": "1", "paste": "2"}, lim
+        trang.bam("document.querySelector('[data-lim=paste]')", "lọc mục paste")
         time.sleep(0.3)
-        assert trang.js("document.querySelector('#o-chon').getAttribute('aria-expanded')") == "true", "chip hết limit chỉ mở danh sách đã lọc"
-        ds = trang.js("[...document.querySelectorAll('#ds-tk [role=option] .e')].map(e => e.textContent)")
+        ds = trang.js(DS_EMAIL)
         assert sorted(ds) == sorted([GPT[0], GPT[3]]), ds
 
 
@@ -521,14 +487,12 @@ def test_so_lieu_tren_trang_khop_tong_quan_cua_loi(trang, tmp_path, monkeypatch)
         _vao(trang, w)
         _chon_chip_nha(trang, "chatgpt")
         _chon_tk(trang, GPT[1])
-        trang.cho("document.querySelectorAll('#k282-lim [data-lim]').length >= 3", han=15, mo_ta="dải hết limit nạp xong")
-        lim = trang.js("Object.fromEntries([...document.querySelectorAll('#k282-lim [data-lim]')].map(b => [b.dataset.lim, b.querySelector('b').textContent]))")
-        assert lim == {m["ten"]: str(m["so_tai_khoan_can"]) for m in tq["het_limit_theo_muc"]}, (lim, tq["het_limit_theo_muc"])
-        h1 = trang.js("Object.fromEntries([...document.querySelectorAll('#k282-h1 [data-h1]')].map(b => [b.dataset.h1, b.textContent]))")
+        trang.cho("document.querySelectorAll('#k282-tt [data-lim]').length >= 2", han=15, mo_ta="chip hết lượt nạp xong")
+        lim = trang.js("Object.fromEntries([...document.querySelectorAll('#k282-tt [data-lim]')].map(b => [b.dataset.lim, b.querySelector('b').textContent]))")
+        assert lim == {m["ten"]: str(m["so_tai_khoan_can"]) for m in tq["het_limit_theo_muc"] if m["so_tai_khoan_can"]}, (lim, tq["het_limit_theo_muc"])
         giu = {g["muc"]: g["email"] for g in tq_web["giu_hang_1"]}
-        for muc, chu in h1.items():
-            assert giu[muc].split("@")[0] in chu, (muc, chu, giu)
-        assert set(h1) == set(giu)
+        assert trang.js("document.querySelector('[data-muc=image] [data-giu1]').textContent") == giu["image"]
+        assert giu["paste"] == GPT[1] and "đang giữ hạng 1" in trang.js("document.querySelector('[data-muc=paste] .k282-chu1').textContent")
 
 
 def test_thanh_han_muc_progressbar_va_thieu_so_lieu(trang, tmp_path, monkeypatch):
@@ -549,7 +513,7 @@ def test_thanh_han_muc_progressbar_va_thieu_so_lieu(trang, tmp_path, monkeypatch
         # tài khoản không có số liệu → thông báo thật, không thanh
         _chon_tk(trang, GPT[4])
         assert trang.js("document.querySelectorAll('#k268-ct [role=progressbar]').length") == 0
-        assert "Trang không đoán số" in trang.js("document.querySelector('#k282-khong-so').textContent")
+        assert "Chưa có số liệu" in trang.js("document.querySelector('#k282-khong-so').textContent")
         # Codex: cửa sổ theo % đã dùng
         _chon_tk(trang, CODEX)
         cx = trang.js("(() => { const p = document.querySelector('#k268-ct [role=progressbar]'); return {n: p.getAttribute('aria-valuenow'), m: p.getAttribute('aria-valuemax'), t: document.querySelector('[data-muc=cua_so_5h]').innerText}; })()")
@@ -648,7 +612,6 @@ def test_form_tuy_chon_them_dong_san_chua_nhan_bac_goi_dan_nhieu_dong(trang, tmp
         time.sleep(0.3)
         assert trang.js(f"{d}.open") is True
         assert trang.js("!!document.querySelector('#tk-nhan') && !!document.querySelector('#tk-bac-goi')")
-        assert "Dán nhiều dòng" in trang.js(f"{d}.innerText")
         assert trang.js(DEM_O) > n0
         # dòng đếm kiểm thử KHÔNG nằm trong giao diện thật
         assert "Ô nhập đang hiện" not in trang.js("document.body.innerText")
@@ -673,19 +636,19 @@ def test_form_them_dang_nhap_goi_dung_api_cu_va_chon_tai_khoan_moi(trang, tmp_pa
         assert MAT_KHAU_GIA not in _html_tho(trang), "mật khẩu đang gõ không được nằm trong thuộc tính HTML"
         trang.bam("document.querySelector('#nut-chay-hang-nhap')", "Đăng nhập")
         _xac_nhan_lai_step_up(trang)
-        trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent === 'moi.nv282@example.com'", han=20, mo_ta="tài khoản mới được chọn")
+        trang.cho("(document.querySelector('#ds-tk .k282-tk.mo .e') || {}).textContent === 'moi.nv282@example.com'", han=20, mo_ta="tài khoản mới được chọn")
         yc = trang.js("window.__yc")
         post = [y for y in yc if y["m"] == "POST"]
         assert post[0]["u"].endswith("api/tai-khoan/da-luu")
         assert post[0]["b"] == {"email": "moi.nv282@example.com", "mat_khau": MAT_KHAU_GIA, "module_id": "claude-web", "nhan": "Nhãn thử", "bac_goi": "plus",
                                 "cach_dang_nhap": "email"}  # NV300: cách đăng nhập theo từng tài khoản
         dn = [y for y in post if "/dang-nhap" in y["u"] and "/da-luu/" in y["u"]]
-        assert dn and dn[0]["b"] == {"module_id": "claude-web", "kiem_tra_lai": False}, dn
+        assert dn and dn[0]["b"] == {"module_id": "claude-web", "kiem_tra_lai": True, "noi_kem": False}, dn
         # mật khẩu đã rời trang
         assert trang.js("document.querySelector('[data-nhap-mat-khau]') === null || document.querySelector('[data-nhap-mat-khau]').value") in (None, True, "")
         # kết quả thật: đăng nhập xong lõi ghi sổ NV283, chấm chuyển xanh
-        trang.cho("document.querySelector('#o-chon .k282-cham').classList.contains('ok')", han=25, mo_ta="chấm chuyển xanh theo kết quả thật")
-        assert trang.js("document.querySelector('#o-chon .k282-cham').getAttribute('aria-label')").startswith("Đăng nhập")
+        trang.cho("document.querySelector('#ds-tk .k282-tk.mo .k282-cham').classList.contains('ok')", han=25, mo_ta="chấm chuyển xanh theo kết quả thật")
+        assert trang.js("document.querySelector('#ds-tk .k282-tk.mo .k282-cham').getAttribute('aria-label')").startswith("Đăng nhập")
         assert trang.js("document.querySelector('#form-them') === null")
 
 
@@ -719,9 +682,9 @@ def test_chua_co_tai_khoan_nao_anh(trang, tmp_path, monkeypatch):
     with loi_that(tmp_path, monkeypatch, ()) as w:
         dang_nhap_quan_tri(trang, w.url)
         _vao(trang, w, cho_ds=False)
-        trang.cho("document.querySelector('#k268-ct #k282-rong')", han=15, mo_ta="trạng thái rỗng")
-        assert "Chưa có tài khoản nào" in trang.js("document.querySelector('#k268-ct').innerText")
-        assert trang.js("document.querySelector('#o-chon .ten').textContent") == "Chưa có tài khoản"
+        trang.cho("!!document.querySelector('#k282-rong')", han=15, mo_ta="trạng thái rỗng")
+        assert "Thêm tài khoản đầu tiên" in trang.js("document.querySelector('#k282-rong').innerText")
+        assert trang.js("document.querySelectorAll('#ds-tk .k282-tk, #k282-nha, #k282-tt, #q-tk').length") == 0, "chưa có gì thì không bày bộ lọc"
         _chup(trang, "sau-1-chua-co-tai-khoan-1280")
         trang.khung(390, 844)
         time.sleep(0.4)
@@ -760,8 +723,8 @@ def test_bi_mat_luon_an_chi_ghi_de_mat_khau(trang, tmp_path, monkeypatch):
         dang_nhap_quan_tri(trang, w.url)
         _ghi_yc(trang)
         _vao(trang, w)
-        _chon_chip_nha(trang, "claude")
-        card = "document.querySelector('[aria-label=\"Đăng nhập và bí mật\"]')"
+        _chon_tk(trang, EM_OTP)
+        card = "document.querySelector('#k282-bi-mat')"
         t = trang.js(f"{card}.innerText")
         assert "••••• đã lưu" in t and "mật khẩu" in t.lower()
         assert trang.js(f"[...{card}.querySelectorAll('button')].filter(b => ['Hiện', 'Ẩn', 'Chép'].includes(b.textContent.trim())).length") == 0
@@ -804,7 +767,7 @@ def test_sua_khoa_otp_va_dia_chi_can_nhap_lai_bi_mat_chinh(trang, tmp_path, monk
         dang_nhap_quan_tri(trang, w.url)
         _ghi_yc(trang)
         _vao(trang, w)
-        _chon_chip_nha(trang, "claude")
+        _chon_tk(trang, EM_OTP)
         assert trang.js("document.querySelector('[data-k268-gt=khoa-otp]').textContent") == "••••• đã lưu"
         trang.bam("document.querySelector('#k282-doi-otp')", "Đổi khoá OTP")
         trang.cho("!!document.querySelector('#k282-sua-totp')", han=5)
@@ -822,7 +785,7 @@ def test_sua_khoa_otp_va_dia_chi_can_nhap_lai_bi_mat_chinh(trang, tmp_path, monk
         assert luu["b"] == {"id": id_, "mat_khau": MAT_KHAU_GIA, "totp_secret": "GEZDGNBVGY3TQOJQ"}, luu
         assert _ban_ghi_noi_bo(EM_OTP).get("totp_secret") == "GEZDGNBVGY3TQOJQ"
         # tài khoản API: địa chỉ hiện dạng che, sửa kèm khoá nhập lại
-        _chon_chip_nha(trang, "google")
+        _chon_tk(trang, _dong_khac(trang, EM_OTP))
         assert trang.js("document.querySelector('[data-k268-gt=dia-chi]').textContent") != URL_GIA, "địa chỉ kết nối phải ẩn/che"
         assert URL_GIA not in _html_tho(trang) and KHOA_API_GIA not in _html_tho(trang)
         trang.bam("document.querySelector('#k282-sua-dia-chi')", "Sửa địa chỉ")
@@ -841,7 +804,7 @@ def test_ma_otp_chi_hien_khi_bam_va_khong_lo_khoa(trang, tmp_path, monkeypatch):
         dang_nhap_quan_tri(trang, w.url)
         _ghi_yc(trang)
         _vao(trang, w)
-        _chon_chip_nha(trang, "claude")
+        _chon_tk(trang, EM_OTP)
         assert trang.js("!!document.querySelector('.k282-otp-ma')") is False
         trang.bam("document.querySelector('#k268-hien-otp')", "Lấy mã OTP")
         try:
@@ -862,10 +825,10 @@ def test_tai_khoan_api_khong_co_nut_dang_nhap(trang, tmp_path, monkeypatch):
     with loi_that(tmp_path, monkeypatch, TK_BI_MAT) as w:
         dang_nhap_quan_tri(trang, w.url)
         _vao(trang, w)
-        _chon_chip_nha(trang, "google")
+        _chon_tk(trang, _dong_khac(trang, EM_OTP))
         assert trang.js("!!document.querySelector('#k268-dn-tu-dong, #k268-dn-tay')") is False, "khoá API không có đăng nhập mật khẩu"
         assert trang.js("!!document.querySelector('#k282-lam-moi')") is True
-        _chon_chip_nha(trang, "claude")
+        _chon_tk(trang, EM_OTP)
         assert trang.js("!!document.querySelector('#k268-dn-tu-dong')") is True
 
 
@@ -914,13 +877,13 @@ def test_dang_nhap_that_bai_cham_do_va_ben_sau_khi_tai_lai(trang, tmp_path, monk
         trang.go("[data-nhap-mat-khau]", "SaiMatKhau#001")
         trang.bam("document.querySelector('#nut-chay-hang-nhap')", "Đăng nhập")
         _xac_nhan_lai_step_up(trang)
-        trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent === 'sai.nv282@example.com'", han=20, mo_ta="tài khoản mới được chọn")
-        trang.cho("document.querySelector('#o-chon .k282-cham').classList.contains('loi')", han=25, mo_ta="chấm chuyển đỏ theo kết quả thật")
-        assert trang.js("document.querySelector('#o-chon .k282-cham').getAttribute('aria-label')").startswith("Lỗi")
+        trang.cho("(document.querySelector('#ds-tk .k282-tk.mo .e') || {}).textContent === 'sai.nv282@example.com'", han=20, mo_ta="tài khoản mới được chọn")
+        trang.cho("document.querySelector('#ds-tk .k282-tk.mo .k282-cham').classList.contains('loi')", han=25, mo_ta="chấm chuyển đỏ theo kết quả thật")
+        assert trang.js("document.querySelector('#ds-tk .k282-tk.mo .k282-cham').getAttribute('aria-label')").startswith("Lỗi")
         trang.di(f"{w.url}/He-thong-AI.dc.html#tai-khoan")                        # tải lại: kết quả nằm ở sổ của lõi
-        trang.cho("!!document.querySelector('#o-chon')", han=20)
-        _chon_tk(trang, "sai.nv282@example.com") if trang.js("document.querySelector('#o-chon .ten').textContent") != "sai.nv282@example.com" else None
-        assert trang.js("document.querySelector('#o-chon .k282-cham').classList.contains('loi')")
+        trang.cho("!!document.querySelector('#ds-tk .k282-tk')", han=20)
+        _chon_tk(trang, "sai.nv282@example.com")
+        assert trang.js("document.querySelector('#ds-tk .k282-tk.mo .k282-cham').classList.contains('loi')")
 
 
 # ═══════════════════════ Ảnh chụp đối chiếu demo (chỉ chạy khi đặt NV282_THU_MUC_ANH) ═══════════════════════
@@ -946,15 +909,12 @@ def test_chup_anh_doi_chieu_demo(trang, tmp_path, monkeypatch):
         dang_nhap_quan_tri(trang, w.url)
         _gan_fx(w, fx)
         _vao(trang, w)
-        trang.js("document.querySelector('#o-chon')")
         _chon_chip_nha(trang, "chatgpt")
         _chon_tk(trang, web[2]) if tt[2] == "ok" else _chon_tk(trang, web[0])
         time.sleep(1.5)
         _chup(trang, "demo-1-chatgpt-1280")
-        _mo_o_chon(trang)
         time.sleep(0.5)
         _chup(trang, "demo-2-ds-mo-1280")
-        trang.js("document.querySelector('#o-chon').click()")
         trang.bam("document.querySelector('#k282-doi-bi-mat')", "Đổi")
         time.sleep(0.4)
         _chup(trang, "demo-3-sua-de-1280")
@@ -974,7 +934,6 @@ def test_chup_anh_doi_chieu_demo(trang, tmp_path, monkeypatch):
         _chon_chip_nha(trang, "chatgpt")
         time.sleep(1.2)
         _chup(trang, "demo-6-chatgpt-390")
-        _mo_o_chon(trang)
         time.sleep(0.5)
         _chup(trang, "demo-7-ds-mo-390")
         assert trang.js("document.documentElement.scrollWidth <= window.innerWidth + 1")
@@ -992,19 +951,15 @@ def test_390_khong_cuon_ngang_o_chon_mo_form_mo_huy_hieu_xuong_dong(trang, tmp_p
         _gan_fx(w, fx)
         _vao(trang, w, rong=390, cao=844)
         _chon_chip_nha(trang, "chatgpt")
-        trang.cho("document.querySelector('#k282-lim [data-lim]')", han=15)
+        trang.cho("document.querySelector('#k282-tt [data-lim]')", han=15)
         time.sleep(0.8)
         _chup(trang, "sau-4-chatgpt-co-han-muc-va-hang-1-390")
-        _mo_o_chon(trang)
         time.sleep(0.3)
-        info = trang.js("""(() => { const li = document.querySelector('#ds-tk [role=option]'); const cs = getComputedStyle(li);
-          const the = li.querySelector('.k282-hy').getBoundingClientRect(); const e = li.querySelector('.e').getBoundingClientRect();
-          return {flex: cs.flexGrow + '/' + cs.flexShrink, theDuoiE: the.top >= e.bottom - 1, rong: document.documentElement.scrollWidth <= window.innerWidth + 1}; })()""")
-        assert info["flex"] == "0/0", "hàng trong danh sách KHÔNG được co (flex: none) để huy hiệu không chồng chữ"
+        info = trang.js("""(() => { const li = document.querySelector('#ds-tk .k282-tk'); const the = li.querySelector('.k282-hy').getBoundingClientRect(); const e = li.querySelector('.e').getBoundingClientRect();
+          return {theDuoiE: the.top >= e.bottom - 1, rong: document.documentElement.scrollWidth <= window.innerWidth + 1}; })()""")
         assert info["theDuoiE"], "màn ≤ 560px huy hiệu phải xuống dòng riêng"
         assert info["rong"], "390px không được cuộn ngang khi mở danh sách"
-        _chup(trang, "sau-2-o-chon-mo-390")
-        trang.js("document.querySelector('#o-chon').click()")
+        _chup(trang, "sau-2-danh-sach-390")
         trang.bam("document.querySelector('#nut-them')")
         trang.cho("!!document.querySelector('#form-them')", han=5)
         trang.bam("document.querySelector('[data-nhom-them=chatgpt]')")
@@ -1013,3 +968,39 @@ def test_390_khong_cuon_ngang_o_chon_mo_form_mo_huy_hieu_xuong_dong(trang, tmp_p
         time.sleep(0.3)
         assert trang.js("document.documentElement.scrollWidth <= window.innerWidth + 1"), "390px: form không được cuộn ngang"
         _chup(trang, "sau-4-form-co-o-nhap-390")
+
+
+# ═══════════════════════ Liên kết Codex bằng mã (lõi Rust) ═══════════════════════
+
+# Lõi Rust trả `ma_thiet_bi`; lõi Python trong test này chưa có nên hai đường liên kết trả lời giả ngay trong trang.
+GIA_LIEN_KET = """
+(() => {
+  const goc = window.fetch.bind(window); window.__hoi = 0;
+  const tra = (o) => Promise.resolve(new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  window.fetch = (u, o) => {
+    const url = typeof u === 'string' ? u : u.url;
+    if (/\\/lien-ket-codex\\/hoan-tat$/.test(url)) { window.__hoi += 1; return tra(window.__hoi < 2 ? { thanh_cong: false, dang_cho: true } : { thanh_cong: true, dang_cho: false }); }
+    if (/\\/lien-ket-codex$/.test(url)) return tra({ auth_url: 'https://auth.openai.com/codex/device', ma_thiet_bi: 'ABCD-12345' });
+    return goc(u, o);
+  };
+})();
+""".replace("\\\\", "\\")
+
+
+def test_lien_ket_codex_hien_ma_roi_tu_nhan(trang, tmp_path, monkeypatch):
+    with loi_that(tmp_path, monkeypatch, [(GPT[0], "chatgpt-web", None, {"loai_tai_khoan": "web"})]) as w:
+        dang_nhap_quan_tri(trang, w.url)
+        trang.cdp.goi("Page.enable", {}, trang.s)
+        trang.cdp.goi("Page.addScriptToEvaluateOnNewDocument", {"source": GIA_LIEN_KET}, trang.s)
+        _vao(trang, w)
+        _chon_tk(trang, GPT[0])
+        trang.cho("!!document.querySelector('[data-lien-ket-codex]')", han=10, mo_ta="nút Liên kết Codex")
+        trang.bam("document.querySelector('[data-lien-ket-codex]')")
+        trang.cho("document.querySelector('[data-ma-codex]')?.textContent === 'ABCD-12345'", han=10, mo_ta="mã liên kết")
+        khoi = "document.querySelector('[data-hoan-tat-codex]')"
+        assert trang.js(khoi + ".querySelector('a').href") == "https://auth.openai.com/codex/device"
+        assert trang.js(khoi + ".querySelectorAll('input').length") == 0, "liên kết bằng mã thì không có ô dán"
+        _chup(trang, "lien-ket-codex")
+        trang.cho("!document.querySelector('[data-ma-codex]')", han=20, mo_ta="tự nhận khi duyệt xong")
+        assert trang.js("window.__hoi") == 2
+        assert "Đã liên kết xong" in trang.js("document.querySelector('#k268-ct').innerText")

@@ -1,0 +1,332 @@
+//! email bản Rust với máy chủ IMAP và SMTP giả, có TLS thật.
+
+mod chung_module;
+#[path = "chung_module/tls_gia.rs"]
+mod tls_gia;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use chung_module::{Tam, khoa_khach, goi, qt};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
+
+const CAI: &str = "/api/modules/email/cai";
+const MAT_KHAU: &str = "mk gia \"0001\" \\ đ";
+const DAU: &str = "Authentication-Results: mx.vi-du.vn; dkim=pass header.d=cong-ty.vn; dmarc=pass header.from=cong-ty.vn\r\n";
+
+#[derive(Default)]
+struct Kho {
+    /// (UID, đã đọc, nội dung)
+    thu: Vec<(u32, bool, String)>,
+    lenh: Vec<String>,
+    da_gui: Vec<(String, String, String)>,
+    mat_khau_nhan: usize,
+}
+
+#[derive(Clone)]
+struct May {
+    kho: Arc<Mutex<Kho>>,
+    tls: Arc<Mutex<TlsAcceptor>>,
+    imap: u16,
+    smtp: u16,
+}
+
+trait Day: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Day for T {}
+
+async fn dong<S: Day>(s: &mut BufStream<S>) -> Option<String> {
+    let mut d = String::new();
+    (s.read_line(&mut d).await.ok()? > 0).then(|| d.trim_end().to_string())
+}
+
+async fn noi<S: Day>(s: &mut BufStream<S>, c: &str) -> Option<()> {
+    s.write_all(c.as_bytes()).await.ok()?;
+    s.flush().await.ok()
+}
+
+async fn khoi<S: Day>(s: &mut BufStream<S>, d: &str) -> Option<String> {
+    let n: usize = d.rsplit_once('{')?.1.trim_end_matches('}').parse().ok()?;
+    noi(s, "+ moi\r\n").await?;
+    let mut b = vec![0; n];
+    s.read_exact(&mut b).await.ok()?;
+    String::from_utf8(b).ok()
+}
+
+async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
+    let mut s = BufStream::new(s);
+    noi(&mut s, "* OK giả\r\n").await?;
+    let d = dong(&mut s).await?;
+    khoi(&mut s, &d).await?;
+    let d = dong(&mut s).await?;
+    let mk = khoi(&mut s, &d).await?;
+    dong(&mut s).await?;
+    kho.lock().unwrap().mat_khau_nhan += 1;
+    if mk != MAT_KHAU {
+        return noi(&mut s, "a0 NO [AUTHENTICATIONFAILED] sai\r\n").await;
+    }
+    noi(&mut s, "* CAPABILITY IMAP4rev1\r\na0 OK xong\r\n").await?;
+    while let Some(d) = dong(&mut s).await {
+        let (nhan, lenh) = d.split_once(' ')?;
+        let mut ra = String::new();
+        {
+            let mut k = kho.lock().unwrap();
+            k.lenh.push(lenh.to_string());
+            let so = |c: &str| c.split(|c: char| !c.is_ascii_digit()).find(|t| !t.is_empty()).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+            if lenh.starts_with("SELECT") || lenh.starts_with("EXAMINE") {
+                let toi = k.thu.last().map_or(1, |t| t.0 + 1);
+                ra = format!("* {} EXISTS\r\n* OK [UIDVALIDITY 7] x\r\n* OK [UIDNEXT {toi}] x\r\n", k.thu.len());
+            } else if let Some(c) = lenh.strip_prefix("UID SEARCH UID ") {
+                // Như máy chủ thật: `n:*` luôn gồm thư cuối.
+                let (n, cuoi) = (so(c), k.thu.last().map_or(0, |t| t.0));
+                let ds: Vec<String> = k.thu.iter().filter(|t| !t.1 && (t.0 >= n || t.0 == cuoi)).map(|t| t.0.to_string()).collect();
+                ra = format!("* SEARCH {}\r\n", ds.join(" "));
+            } else if let Some(c) = lenh.strip_prefix("UID FETCH ") {
+                let t = k.thu.iter().find(|t| t.0 == so(c));
+                if let Some(t) = t {
+                    ra = if c.contains("SIZE") {
+                        format!("* 1 FETCH (UID {} RFC822.SIZE {})\r\n", t.0, if t.2.contains("LON") { 9_000_000 } else { t.2.len() })
+                    } else {
+                        format!("* 1 FETCH (UID {} BODY[] {{{}}}\r\n{})\r\n", t.0, t.2.len(), t.2)
+                    };
+                }
+            } else if lenh.starts_with("FETCH ") {
+                for t in &k.thu {
+                    let dau = if t.2.starts_with("Authentication-Results") { DAU } else { "" };
+                    ra += &format!("* 1 FETCH (BODY[HEADER.FIELDS (AUTHENTICATION-RESULTS)] {{{}}}\r\n{dau}\r\n)\r\n", dau.len() + 2);
+                }
+            } else if let Some(c) = lenh.strip_prefix("UID STORE ") {
+                let n = so(c);
+                k.thu.iter_mut().filter(|t| t.0 == n).for_each(|t| t.1 = true);
+            }
+        }
+        noi(&mut s, &format!("{ra}{nhan} OK xong\r\n")).await?;
+    }
+    Some(())
+}
+
+async fn smtp(tcp: TcpStream, may: May) -> Option<()> {
+    let tls = may.tls.lock().unwrap().clone();
+    if may.smtp % 2 == 0 {
+        return smtp_noi(tls.accept(tcp).await.ok()?, may.kho, true).await;
+    }
+    let mut s = BufStream::new(tcp);
+    noi(&mut s, "220 giả\r\n").await?;
+    dong(&mut s).await?;
+    noi(&mut s, "250-giả\r\n250 STARTTLS\r\n").await?;
+    assert_eq!(dong(&mut s).await?, "STARTTLS", "không được nói gì khác trước khi có TLS");
+    noi(&mut s, "220 đi\r\n").await?;
+    smtp_noi(tls.accept(s.into_inner()).await.ok()?, may.kho, false).await
+}
+
+async fn smtp_noi<S: Day>(s: S, kho: Arc<Mutex<Kho>>, chao: bool) -> Option<()> {
+    let mut s = BufStream::new(s);
+    if chao {
+        noi(&mut s, "220 giả\r\n").await?;
+    }
+    let (mut tu, mut toi) = (String::new(), String::new());
+    while let Some(d) = dong(&mut s).await {
+        let tra = if d.starts_with("EHLO") {
+            "250-giả\r\n250 AUTH LOGIN PLAIN"
+        } else if let Some(m) = d.strip_prefix("AUTH PLAIN ") {
+            kho.lock().unwrap().mat_khau_nhan += 1;
+            let dung = STANDARD.decode(m).ok()? == format!("\0nha@vi-du.vn\0{MAT_KHAU}").as_bytes();
+            if dung { "235 vào" } else { "535 5.7.8 sai" }
+        } else if let Some(m) = d.strip_prefix("MAIL FROM:") {
+            tu = m.to_string();
+            "250 ok"
+        } else if let Some(m) = d.strip_prefix("RCPT TO:") {
+            toi = m.to_string();
+            if m.contains("khong-co") { "550 không có hộp thư này" } else { "250 ok" }
+        } else if d == "DATA" {
+            noi(&mut s, "354 gửi đi\r\n").await?;
+            let mut than = String::new();
+            loop {
+                let d = dong(&mut s).await?;
+                if d == "." {
+                    break;
+                }
+                than += d.strip_prefix('.').unwrap_or(&d);
+                than += "\r\n";
+            }
+            kho.lock().unwrap().da_gui.push((tu.clone(), toi.clone(), than));
+            "250 nhận"
+        } else {
+            "221 chào"
+        };
+        noi(&mut s, &format!("{tra}\r\n")).await?;
+    }
+    Some(())
+}
+
+async fn may(starttls: bool) -> May {
+    let nghe_imap = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // Hệ điều hành thường chỉ cấp cổng một loại chẵn hoặc lẻ, nên tự lấy cổng kế bên.
+    let nghe_smtp = loop {
+        let cong = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        if let Ok(n) = TcpListener::bind(("127.0.0.1", (cong & !1) | u16::from(starttls))).await {
+            break n;
+        }
+    };
+    let m = May {
+        kho: Arc::default(),
+        tls: Arc::new(Mutex::new(tls_gia::nhan_tls().0)),
+        imap: nghe_imap.local_addr().unwrap().port(),
+        smtp: nghe_smtp.local_addr().unwrap().port(),
+    };
+    let (a, b) = (m.clone(), m.clone());
+    tokio::spawn(async move {
+        while let Ok((s, _)) = nghe_imap.accept().await {
+            let (tls, kho) = (a.tls.lock().unwrap().clone(), a.kho.clone());
+            tokio::spawn(async move { imap(tls.accept(s).await.ok()?, kho).await });
+        }
+    });
+    tokio::spawn(async move {
+        while let Ok((s, _)) = nghe_smtp.accept().await {
+            tokio::spawn(smtp(s, b.clone()));
+        }
+    });
+    m
+}
+
+impl May {
+    fn cau_hinh(&self, them: Value) -> Value {
+        let mut h = json!({"id": "nha", "imap_host": "127.0.0.1", "imap_port": self.imap, "smtp_host": "127.0.0.1", "smtp_port": self.smtp,
+            "user": "nha@vi-du.vn", "verify_ssl": false, "allowed_senders": ["sep@cong-ty.vn"], "poll_seconds": 20});
+        for (k, v) in them.as_object().unwrap() {
+            h[k] = v.clone();
+        }
+        json!({"cau_hinh": {"tai_khoan": json!([h]).to_string(), "mat_khau": [MAT_KHAU]}})
+    }
+
+    fn them_thu(&self, uid: u32, dau: &str, than: &str) {
+        self.kho.lock().unwrap().thu.push((uid, false, format!("{dau}Subject: Viec nha\r\nMessage-ID: <{uid}@x>\r\n\r\n{than}\r\n")));
+    }
+
+    fn da_gui(&self) -> Vec<(String, String, String)> {
+        std::mem::take(&mut self.kho.lock().unwrap().da_gui)
+    }
+}
+
+/// Chờ tới khi điều kiện đúng, tối đa 10 giây.
+async fn cho(mut dk: impl FnMut() -> bool) -> bool {
+    for _ in 0..200 {
+        if dk() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+fn than_thu(tho: &str) -> String {
+    use mail_parser::MessageParser;
+    MessageParser::default().parse(tho.as_bytes()).unwrap().body_text(0).unwrap().trim().to_string()
+}
+
+#[tokio::test]
+async fn gui_thu_qua_tls_va_starttls() {
+    for starttls in [false, true] {
+        let m = may(starttls).await;
+        let tam = Tam::tao(&["email"]);
+        let st = tam.trang_thai();
+        let (ma, v) = qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await;
+        assert_eq!(ma, 200, "{v}");
+        let gui = |nd: Value| { let st = st.clone(); async move { qt(&st, "POST", "/api/gui/email", json!({"noi_dung": nd})).await } };
+        // Không nêu người nhận thì về chính hộp thư; dấu chấm đầu dòng phải tới nơi nguyên vẹn.
+        let (ma, v) = gui(json!({"van_ban": "Báo động\n.dòng chấm\n."})).await;
+        assert_eq!(ma, 200, "{v}");
+        let ds = m.da_gui();
+        assert_eq!((ds[0].0.as_str(), ds[0].1.as_str()), ("<nha@vi-du.vn>", "<nha@vi-du.vn>"));
+        assert_eq!(than_thu(&ds[0].2).replace("\r\n", "\n"), "Báo động\n.dòng chấm\n.");
+        assert!(ds[0].2.contains("Auto-Submitted: auto-generated"), "{}", ds[0].2);
+        // Tiêu đề chèn đầu thư giả thì chỉ thành chữ.
+        gui(json!({"van_ban": "a", "tieu_de": "x\r\nBcc: ke@gian.com", "nguoi_nhan": "ban@vi-du.vn"})).await;
+        let ds = m.da_gui();
+        assert!(ds.len() == 1 && !ds[0].2.lines().any(|d| d.starts_with("Bcc")), "{ds:?}");
+        for sai in [json!({"van_ban": ""}), json!({"van_ban": "a", "nguoi_nhan": "a@b.vn>\r\nRCPT TO:<c@d.vn"}), json!({"van_ban": "a", "nguoi_nhan": "khong-co@b.vn"})] {
+            let (ma, v) = gui(sai.clone()).await;
+            assert!(ma >= 400, "{sai} {v}");
+        }
+        assert!(m.da_gui().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn cai_kiem_that_va_khong_dua_mat_khau_cho_may_gia_mao() {
+    let m = may(true).await;
+    let tam = Tam::tao(&["email"]);
+    let st = tam.trang_thai();
+    let mut sai = m.cau_hinh(json!({}));
+    sai["cau_hinh"]["mat_khau"] = json!(["sai-zzzz"]);
+    let (ma, v) = qt(&st, "POST", CAI, sai).await;
+    assert!(ma == 400 && v.to_string().contains("mật khẩu ứng dụng") && !v.to_string().contains("zzzz"), "{v}");
+    let truoc = m.kho.lock().unwrap().mat_khau_nhan;
+    // Chứng chỉ tự ký mà vẫn đòi nhà cấp chứng chỉ xác nhận: hỏng trước khi mật khẩu đi ra.
+    assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({"verify_ssl": true}))).await.0, 400);
+    assert_eq!(m.kho.lock().unwrap().mat_khau_nhan, truoc);
+    for k in [json!({"imap_host": "169.254.169.254", "imap_port": 993}), json!({"smtp_host": "smtp.vi-du.vn", "smtp_port": 25}), json!({"user": "x"})] {
+        assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(k.clone())).await.0, 400, "{k}");
+    }
+    let truoc = m.kho.lock().unwrap().mat_khau_nhan;
+    let mut thieu = m.cau_hinh(json!({}));
+    thieu["cau_hinh"]["mat_khau"] = json!(["a", "b"]);
+    assert_eq!(qt(&st, "POST", CAI, thieu).await.0, 400);
+    assert_eq!(m.kho.lock().unwrap().mat_khau_nhan, truoc);
+
+    assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await.0, 200);
+    let truoc = m.kho.lock().unwrap().mat_khau_nhan;
+    *m.tls.lock().unwrap() = tls_gia::nhan_tls().0;
+    let (ma, v) = qt(&st, "POST", "/api/gui/email", json!({"noi_dung": {"van_ban": "a"}})).await;
+    assert!(ma >= 400, "{v}");
+    assert_eq!(m.kho.lock().unwrap().mat_khau_nhan, truoc, "chứng chỉ đổi thì mật khẩu không được đi ra");
+    // Khách không gửi được, không cài được.
+    let k = khoa_khach(&tam);
+    assert_eq!(goi(&st, "POST", CAI, Some(&k), m.cau_hinh(json!({}))).await.0, 403);
+    assert_eq!(goi(&st, "POST", CAI, None, m.cau_hinh(json!({}))).await.0, 401);
+}
+
+#[tokio::test]
+async fn nhan_lenh_dung_nguoi_mot_lan_va_tra_loi_ve_nguoi_gui() {
+    let m = may(false).await;
+    let sep = "From: Sep <sep@cong-ty.vn>\r\n";
+    for uid in 1..=3 {
+        m.them_thu(uid, &format!("{DAU}{sep}"), "may-la");
+    }
+    let tam = Tam::tao(&["email"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await.0, 200);
+    let dau = || serde_json::from_str::<Value>(&tam.doc("du_lieu/email/da_doc.json")).unwrap_or_default()["nha"]["uid"].as_u64();
+    assert!(cho(|| dau() == Some(3)).await, "lượt đầu chỉ ghi mốc");
+    let vai = json!({"module": "email", "nguoi_id": "sep@cong-ty.vn", "vai": "quan_tri", "ten": "Sếp"});
+    let (ma, v) = qt(&st, "PUT", "/api/kenh-vao/nguoi", vai).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(m.da_gui().is_empty(), "thư cũ chưa đọc không được chạy như lệnh");
+
+    m.them_thu(4, "From: Sep <sep@cong-ty.vn>\r\n", "may-la");
+    m.them_thu(5, &format!("{DAU}From: ke@gian.com\r\n"), "may-la");
+    m.them_thu(6, &format!("{DAU}{sep}"), "may-la\r\n\r\n> LON");
+    m.them_thu(7, &format!("{DAU}{sep}"), "may-la\r\n\r\nTrân trọng");
+    // Lưu lại cấu hình thì vòng hỏi mới chạy ngay, khỏi chờ 20 giây; vòng cũ phải tự dừng.
+    assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await.0, 200);
+    assert!(cho(|| dau() == Some(7)).await);
+    let mut ds = Vec::new();
+    assert!(cho(|| { ds.extend(m.da_gui()); !ds.is_empty() }).await, "không có trả lời");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    ds.extend(m.da_gui());
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].1, "<sep@cong-ty.vn>");
+    assert!(!than_thu(&ds[0].2).contains("Lệnh không hợp lệ"), "{}", ds[0].2);
+    let doc: Vec<u32> = m.kho.lock().unwrap().thu.iter().filter(|t| t.1).map(|t| t.0).collect();
+    assert_eq!(doc, [7], "chỉ thư đã chạy lệnh mới bị đánh dấu đã đọc");
+
+    // Gỡ module thì thôi hỏi thư.
+    assert_eq!(qt(&st, "DELETE", "/api/modules/email", Value::Null).await.0, 200);
+    let truoc = m.kho.lock().unwrap().lenh.len();
+    tokio::time::sleep(Duration::from_secs(21)).await;
+    assert_eq!(m.kho.lock().unwrap().lenh.len(), truoc);
+}

@@ -55,6 +55,11 @@ from .chatgpt_login import (
     start_chatgpt_onboard,
 )
 from .chatgpt_login import _sessions as chatgpt_sessions
+from .agy_login import (
+    get_session as get_agy_session,
+    start_agy_login,
+    submit_2fa_code as submit_agy_2fa_code,
+)
 from .gemini_web_login import (
     get_session as get_gemini_web_session,
     start_gemini_web_login,
@@ -79,7 +84,7 @@ from .solvers.gemini_web import (
     list_models as gemini_web_list_models,
     get_plan as gemini_web_get_plan,
 )
-from .browser_pool import HoSoDangBan, pool, _PROFILE_SLUG
+from .browser_pool import HoSoDangBan, TranNguCanh, pool, _PROFILE_SLUG
 from .settings import NHOM_TINH_NANG_HOP_LE, lay_cac_nhom_tinh_nang_bat, lay_khoa_dich_vu, settings  # W2A:
 from .solvers.browser_run import browser_run
 from .solvers.flow_google import (
@@ -474,6 +479,8 @@ class GeminiWebOnboardReq(BaseModel):
     email: str
     password: str
     totp_secret: str = ""
+    # W2A: trang cấp quyền Google do `agy login --no-browser` in ra; đăng nhập xong thì đồng ý luôn trong cùng trình duyệt.
+    lien_ket_url: str = ""
 
 
 class GeminiWebChatReq(BaseModel):
@@ -496,6 +503,19 @@ class ClaudeWebEmailOnboardReq(BaseModel):
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
 
 
+class MuseWebOnboardReq(BaseModel):
+    profile: str = "muse-web-default"
+    email: str = Field(min_length=3, max_length=254)
+    password: str = ""
+    totp_secret: str = ""
+
+
+def _kiem_lien_ket(url: str, dau: str) -> None:
+    """Chỉ mở đúng trang cấp quyền của nhà cung cấp trong trình duyệt đang giữ phiên của tài khoản."""
+    if url and not url.startswith(dau):
+        raise HTTPException(400, "Địa chỉ liên kết không phải trang cấp quyền của nhà cung cấp")
+
+
 class GrokWebOnboardReq(BaseModel):
     profile: str = "grok-web-default"
     email: str = ""
@@ -503,6 +523,8 @@ class GrokWebOnboardReq(BaseModel):
     totp_secret: str = ""
     # NV300: cách đăng nhập của tài khoản — "email" | "google" | "" (cách cũ).
     method: str = Field(default="", pattern=r"^(email|google)?$")
+    # W2A: trang cho phép Grok CLI dùng tài khoản. Có thì đăng nhập ở accounts.x.ai, không mở grok.com.
+    lien_ket_url: str = ""
 
 
 
@@ -1555,11 +1577,12 @@ async def api_gemini_web_models(profile: str, headless: bool = True, timeout: in
 
 @app.post("/v1/gemini-web/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_gemini_web_onboard(req: GeminiWebOnboardReq, request: Request) -> dict[str, Any]:
+    _kiem_lien_ket(req.lien_ket_url, "https://accounts.google.com/o/oauth2/")
     email_tk, mat_khau, hat_giong = bu_credential(req)
     prefer = getattr(req, "prefer_method", "auth" if hat_giong else "tap")
     session = await start_gemini_web_login(
         profile=req.profile, email=email_tk, password=mat_khau,
-        totp_secret=hat_giong, prefer_method=prefer,
+        totp_secret=hat_giong, prefer_method=prefer, lien_ket_url=req.lien_ket_url,
     )
     if req.email.strip() and str(req.password or "").strip():
         try: save_account(req.email, req.password, req.totp_secret, "")
@@ -1570,6 +1593,45 @@ async def api_gemini_web_onboard(req: GeminiWebOnboardReq, request: Request) -> 
         "note": "Theo dõi tiến trình ở /v1/gemini-web/{profile}/onboard-status. "
                 "Khi state=success, gọi /v1/gemini-web/chat để chat.",
     }
+
+
+class AgyOnboardReq(BaseModel):
+    """`auth_url` là URL OAuth do `agy login --no-browser` in ra; email/mật khẩu để trống thì tra từ kho theo hồ sơ."""
+    profile: str = "agy-default"
+    email: str = ""
+    password: str = ""
+    totp_secret: str = ""
+    auth_url: str
+
+
+@app.post("/v1/agy/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_agy_onboard(req: AgyOnboardReq, request: Request) -> dict[str, Any]:
+    """Đăng nhập `agy login` tự động: mở URL OAuth trong hồ sơ, chọn/đăng nhập tài khoản Google, bấm đồng ý, bắt URL callback.
+    Kết quả ở /v1/agy/{profile}/onboard-status (state=success kèm callback_url)."""
+    email_tk, mat_khau, hat_giong = bu_credential(req)
+    try:
+        session = await start_agy_login(
+            profile=req.profile, email=email_tk, password=mat_khau, auth_url=req.auth_url,
+            totp_secret=hat_giong, prefer_method="auth" if hat_giong else "tap",
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {**session.to_dict(), "novnc": _novnc_url(request)}
+
+
+@app.get("/v1/agy/{profile}/onboard-status", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_agy_onboard_status(profile: str) -> dict[str, Any]:
+    session = get_agy_session(profile)
+    if session is None:
+        return {"profile": profile, "state": "none", "message": "Chưa có phiên đăng nhập agy"}
+    return session.to_dict()
+
+
+@app.post("/v1/agy/{profile}/onboard-2fa-code", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_agy_onboard_2fa_code(profile: str, req: TwoFactorCodeReq) -> dict[str, Any]:
+    if not submit_agy_2fa_code(profile, req.code):
+        raise HTTPException(status_code=409, detail="Phiên không ở state=need_code")
+    return {"profile": profile, "submitted": True}
 
 
 @app.get("/v1/gemini-web/{profile}/onboard-status", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -1619,14 +1681,17 @@ class OpenAIOnboardReq(BaseModel):
     email: str = ""
     password: str = ""
     totp_secret: str = ""
+    # W2A: địa chỉ OAuth để nối luôn tài khoản với Codex sau khi đăng nhập.
+    lien_ket_url: str = ""
 
 
 @app.post("/v1/openai-native/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_openai_native_onboard(req: OpenAIOnboardReq, request: Request) -> dict[str, Any]:
+    _kiem_lien_ket(req.lien_ket_url, "https://auth.openai.com/oauth/authorize?")
     email_tk, mat_khau, hat_giong = bu_credential(req)
     session = await start_openai_login(
         profile=req.profile, email=email_tk, password=mat_khau,
-        totp_secret=hat_giong,
+        totp_secret=hat_giong, lien_ket_url=req.lien_ket_url,
     )
     if req.email.strip() and req.password.strip():
         try:
@@ -1667,7 +1732,9 @@ async def api_openai_native_token(profile: str) -> dict[str, Any]:
     if session is None or not session.access_token:
         raise HTTPException(404, "Chưa có token cho hồ sơ này")
     return {"profile": profile, "email": session.captured_email,
-            "access_token": session.access_token}
+            "access_token": session.access_token,
+            "lien_ket_callback": session.lien_ket_callback,
+            "lien_ket_loi": session.lien_ket_loi}
 
 
 # ── Claude Web (claude.ai) ──────────────────────────────────────────────
@@ -1752,6 +1819,7 @@ async def api_claude_web_session(profile: str) -> dict[str, Any]:
 @app.post("/v1/grok-web/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_grok_web_onboard(req: GrokWebOnboardReq, request: Request) -> dict[str, Any]:
     from .grok_web_login import start_grok_web_login
+    _kiem_lien_ket(req.lien_ket_url, "https://accounts.x.ai/oauth2/device?")
     novnc = _novnc_url(request)
     # Đi qua «bu_credential» như MỌI đường onboard khác: lấy thẳng trường email của
     # yêu cầu là bỏ qua kho tài khoản đã lưu, nên lần đăng nhập lại nào không kèm
@@ -1761,6 +1829,7 @@ async def api_grok_web_onboard(req: GrokWebOnboardReq, request: Request) -> dict
     session = await start_grok_web_login(
         profile=req.profile, email=email_tk, password=mat_khau,
         totp_secret=hat_giong, novnc_url=novnc, method=req.method,
+        lien_ket_url=req.lien_ket_url,
     )
     if req.email.strip() and req.password.strip():
         try: save_account(req.email, req.password, req.totp_secret, "")
@@ -1810,6 +1879,92 @@ async def api_grok_web_session(profile: str) -> dict[str, Any]:
     if not cookies:
         raise HTTPException(status_code=404, detail="Chưa có phiên Grok (onboard trước)")
     return {"profile": profile, "cookies": cookies, "cookie_names": sorted(cookies)}
+
+
+# ── Muse (muse.ai) — email, mật khẩu, mã xác minh của tài khoản Meta ──────
+
+@app.post("/v1/muse-web/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_muse_web_onboard(req: MuseWebOnboardReq, request: Request) -> dict[str, Any]:
+    from .muse_web_login import start_muse_web_login
+    novnc = _novnc_url(request)
+    email_tk, mat_khau, hat_giong = bu_credential(req)
+    session = await start_muse_web_login(
+        profile=req.profile, email=email_tk, password=mat_khau, totp_secret=hat_giong, novnc_url=novnc)
+    return {**session.to_dict(), "novnc": novnc}
+
+
+@app.get("/v1/muse-web/{profile}/onboard-status", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_muse_web_onboard_status(profile: str) -> dict[str, Any]:
+    from .muse_web_login import get_session as get_muse_session
+    session = get_muse_session(profile)
+    if session is None:
+        return {"profile": profile, "state": "none", "message": "Chưa có phiên onboard"}
+    return session.to_dict()
+
+
+@app.post("/v1/muse-web/{profile}/onboard-2fa-code", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_muse_web_onboard_2fa_code(profile: str, req: TwoFactorCodeReq) -> dict[str, Any]:
+    from .muse_web_login import submit_2fa_code as submit_muse_2fa
+    if not submit_muse_2fa(profile, req.code):
+        raise HTTPException(status_code=409, detail="Phiên không ở state=need_code")
+    return {"profile": profile, "submitted": True}
+
+
+@app.get("/v1/muse-web/{profile}/session", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_muse_web_session(profile: str) -> dict[str, Any]:
+    from .muse_web_login import doc_cookie_phien
+    try:
+        cookies = await doc_cookie_phien(profile)
+    except HoSoDangBan:
+        raise HTTPException(429, "Account Busy") from None
+    except ValueError:
+        raise HTTPException(400, "Tên hồ sơ không hợp lệ") from None
+    if not cookies:
+        raise HTTPException(status_code=404, detail="Chưa có phiên Muse (onboard trước)")
+    return {"profile": profile, "cookies": cookies}
+
+
+# ── Meta AI (meta.ai) — cùng tài khoản Meta, phiên riêng ──────
+
+@app.post("/v1/meta-ai/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_meta_ai_onboard(req: MuseWebOnboardReq, request: Request) -> dict[str, Any]:
+    from .meta_ai_login import start_meta_ai_login
+    novnc = _novnc_url(request)
+    email_tk, mat_khau, hat_giong = bu_credential(req)
+    session = await start_meta_ai_login(
+        profile=req.profile, email=email_tk, password=mat_khau, totp_secret=hat_giong, novnc_url=novnc)
+    return {**session.to_dict(), "novnc": novnc}
+
+
+@app.get("/v1/meta-ai/{profile}/onboard-status", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_meta_ai_onboard_status(profile: str) -> dict[str, Any]:
+    from .meta_ai_login import get_session as get_meta_session
+    session = get_meta_session(profile)
+    if session is None:
+        return {"profile": profile, "state": "none", "message": "Chưa có phiên onboard"}
+    return session.to_dict()
+
+
+@app.post("/v1/meta-ai/{profile}/onboard-2fa-code", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_meta_ai_onboard_2fa_code(profile: str, req: TwoFactorCodeReq) -> dict[str, Any]:
+    from .meta_ai_login import submit_2fa_code as submit_meta_2fa
+    if not submit_meta_2fa(profile, req.code):
+        raise HTTPException(status_code=409, detail="Phiên không ở state=need_code")
+    return {"profile": profile, "submitted": True}
+
+
+@app.get("/v1/meta-ai/{profile}/session", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_meta_ai_session(profile: str) -> dict[str, Any]:
+    from .meta_ai_login import doc_phien
+    try:
+        phien = await doc_phien(profile)
+    except HoSoDangBan:
+        raise HTTPException(429, "Account Busy") from None
+    except ValueError:
+        raise HTTPException(400, "Tên hồ sơ không hợp lệ") from None
+    if not phien:
+        raise HTTPException(status_code=404, detail="Chưa có phiên Meta AI (onboard trước)")
+    return {"profile": profile, **phien}
 
 
 @app.post("/v1/claude-web/{profile}/relogin-via-google", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -1969,9 +2124,11 @@ async def api_session_close(profile: str) -> dict[str, Any]:
 async def api_gemini_web_cookies(profile: str) -> dict[str, Any]:
     """Export Google session cookies từ profile đã login.
 
-    Trả __Secure-1PSID / __Secure-1PSIDTS để chatgpt2api (gma/ provider,
-    lib gemini_webapi) gọi thẳng HTTP API gemini.google.com — không cần DOM.
-    Pattern y hệt /v1/claude-web/{profile}/session của Claude.
+    Trả ĐỦ bộ cookie của phiên gemini.google.com (không chỉ __Secure-1PSID /
+    __Secure-1PSIDTS): từ ~19/11/2026 Google đòi đủ header Cookie, thiếu thì trang /app
+    chuyển sang đăng nhập và client không lấy được mã phiên SNlM0e. Người dùng gọi tay
+    cũng phải chép NGUYÊN header Cookie (xem luuquangvu/Gemini-FastAPI). Vẫn đòi có
+    __Secure-1PSID để biết hồ sơ đã đăng nhập.
     """
     try:
         cookies = await pool.read_cookies(profile, "https://gemini.google.com")
@@ -1981,15 +2138,52 @@ async def api_gemini_web_cookies(profile: str) -> dict[str, Any]:
         raise HTTPException(400, "Tên hồ sơ không hợp lệ") from None
     except Exception:
         raise HTTPException(503, "Không đọc được cookie của hồ sơ") from None
-    wanted = {"__Secure-1PSID", "__Secure-1PSIDTS"}
     out = {c["name"]: c["value"] for c in cookies
-           if c.get("name") in wanted and c.get("value")}
+           if c.get("name") and c.get("value")}
     if "__Secure-1PSID" not in out:
         raise HTTPException(
             status_code=404,
             detail="profile has no Google session (__Secure-1PSID missing) — onboard first",
         )
-    return {"profile": profile, "cookies": out}
+    session = get_gemini_web_session(profile)
+    return {"profile": profile, "cookies": out,
+            "lien_ket_callback": session.lien_ket_callback if session else "",
+            "lien_ket_loi": session.lien_ket_loi if session else ""}
+
+
+# W2A: mã xác minh gửi về Gmail, đọc bằng phiên Google của chính hồ sơ này.
+class MaXacMinhReq(BaseModel):
+    mien: list[str] = Field(min_length=1, max_length=8)
+    tu: float = Field(gt=0)
+
+
+class CookieMoiReq(BaseModel):
+    cookies: dict[str, str] = Field(min_length=1, max_length=64)
+
+
+@app.post("/v1/google/{profile}/cookie-moi", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_google_cookie_moi(profile: str, req: CookieMoiReq) -> dict[str, Any]:
+    await pool.nhan_cookie_moi(profile, req.cookies)
+    return {"ok": True}
+
+
+@app.post("/v1/google/{profile}/ma-xac-minh", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_google_ma_xac_minh(profile: str, req: MaXacMinhReq) -> dict[str, Any]:
+    from .gmail_ma import ChuaVaoGmail, doc_ma
+    try:
+        ma = await doc_ma(profile, [m.strip().lower() for m in req.mien if "." in m], req.tu)
+    except ChuaVaoGmail:
+        raise HTTPException(404, "Hồ sơ chưa đăng nhập Google hoặc phiên đã hết hạn") from None
+    except (HoSoDangBan, TranNguCanh):
+        raise HTTPException(429, "Account Busy") from None
+    except ValueError:
+        raise HTTPException(400, "Tên hồ sơ không hợp lệ") from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("đọc mã Gmail hỏng: %s", type(exc).__name__)
+        raise HTTPException(503, "Chưa đọc được Gmail") from None
+    return {"ma": ma or ""}
 
 
 # ── ChatGPT onboard ──────────────────────────────────────────────────────
@@ -2000,6 +2194,8 @@ class ChatGPTOnboardReq(BaseModel):
     password: str = ""
     totp_secret: str = ""
     reuse_session: bool = False
+    # W2A: địa chỉ OAuth để nối luôn tài khoản với Codex sau khi đăng nhập.
+    lien_ket_url: str = ""
 
 
 class ChatGPT2FACodeReq(BaseModel):
@@ -2009,6 +2205,7 @@ class ChatGPT2FACodeReq(BaseModel):
 @app.post("/v1/chatgpt/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_chatgpt_onboard(req: ChatGPTOnboardReq) -> dict[str, Any]:
     """Onboard ChatGPT via Google. If totp_secret provided, 2FA is automatic."""
+    _kiem_lien_ket(req.lien_ket_url, "https://auth.openai.com/oauth/authorize?")
     email_tk, mat_khau, hat_giong = bu_credential(req)
     prefer = getattr(req, "prefer_method", "auth" if hat_giong else "tap")
     session = await start_chatgpt_onboard(
@@ -2018,6 +2215,7 @@ async def api_chatgpt_onboard(req: ChatGPTOnboardReq) -> dict[str, Any]:
         totp_secret=hat_giong,
         prefer_method=prefer,
         reuse_session=req.reuse_session,
+        lien_ket_url=req.lien_ket_url,
     )
     if req.email.strip() and str(req.password or "").strip():
         try: save_account(req.email, req.password, req.totp_secret, "")
@@ -2035,6 +2233,18 @@ async def api_chatgpt_onboard_status(profile: str) -> dict[str, Any]:
     if not session:
         return {"profile": profile, "state": "none", "message": "Chua co phien onboard"}
     return session.to_dict()
+
+
+@app.get("/v1/chatgpt/{profile}/token", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_chatgpt_token(profile: str) -> dict[str, Any]:
+    """W2A: access token của lượt đăng nhập qua Google vừa xong, như ``/v1/openai-native/{profile}/token``."""
+    session = get_chatgpt_session(profile)
+    if session is None or session.state != "success" or not session.access_token:
+        raise HTTPException(404, "Chưa có token cho hồ sơ này")
+    return {"profile": profile, "email": session.captured_email,
+            "access_token": session.access_token,
+            "lien_ket_callback": session.lien_ket_callback,
+            "lien_ket_loi": session.lien_ket_loi}
 
 
 @app.post("/v1/chatgpt/{profile}/onboard-2fa-code", dependencies=[Depends(can_tinh_nang("dang_nhap"))])

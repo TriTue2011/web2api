@@ -1,0 +1,202 @@
+#![forbid(unsafe_code)]
+//! Grok web: chat và tạo ảnh qua hai đường WebSocket, với máy chủ Grok GIẢ chạy ngay trong bài thử.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::Request;
+use futures_util::{SinkExt, StreamExt};
+use may_chu::cau_hinh::CauHinh;
+use may_chu::{AppState, tao_router};
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request as YeuCauWs, Response as TraWs};
+use tower::ServiceExt;
+
+const KHOA_QT: &str = "khoa-quan-tri-gia-grok-0001";
+/// Ảnh PNG giả: đủ byte đầu tệp để nhận ra kiểu.
+const PNG_B64: &str = "iVBORw0KGgpnaWE=";
+
+struct Tam(PathBuf);
+
+impl Tam {
+    fn tao() -> Self {
+        static DEM: AtomicU64 = AtomicU64::new(0);
+        let p = std::env::temp_dir().join(format!("w2a-grok-{}-{}", std::process::id(), DEM.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(p.join("bi_mat")).expect("tạo thư mục");
+        Self(p)
+    }
+
+    fn ghi(&self, ten: &str, v: &Value) {
+        fs::write(self.0.join(ten), v.to_string()).expect("ghi");
+    }
+}
+
+impl Drop for Tam {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// (địa chỉ và tài khoản, tin khách gửi)
+type So = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// Cách cư xử theo tên tài khoản: `het-*` hết lượt chế độ fast và bản ảnh nét, `cat-*` trả lời nửa chừng, `chet-*` phiên bị từ chối.
+#[allow(clippy::result_large_err)]
+async fn phuc_vu(so: So, tcp: TcpStream) {
+    let (duong, tk) = (Arc::new(Mutex::new(String::new())), Arc::new(Mutex::new(String::new())));
+    let (d, t) = (duong.clone(), tk.clone());
+    let xem = move |r: &YeuCauWs, p: TraWs| {
+        let h = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let ck = h("cookie");
+        assert!(h("user-agent").starts_with("web2api/") && h("origin") == "https://grok.com" && !ck.contains("cf_"), "{ck}");
+        let ten = ck.split("; ").find_map(|c| c.strip_prefix("sso=")).unwrap_or("").to_string();
+        if ten.starts_with("chet") {
+            let mut r = ErrorResponse::new(None);
+            *r.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED;
+            return Err(r);
+        }
+        *d.lock().expect("khoá") = r.uri().to_string();
+        *t.lock().expect("khoá") = ten;
+        Ok(p)
+    };
+    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(tcp, xem).await else { return };
+    let (duong, tk) = (duong.lock().expect("khoá").clone(), tk.lock().expect("khoá").clone());
+    let mut che_do = String::new();
+    while let Some(Ok(Message::Text(m))) = ws.next().await {
+        let v: Value = serde_json::from_str(&m).expect("json");
+        so.lock().expect("khoá").push((format!("{duong} {tk}"), v.clone()));
+        let sk = |e: Value| json!({"session_id": "s1", "event": e});
+        let chu = |kenh: &str, c: &str| sk(json!({"type": "response.chunk", "chunk": {"text": {"channel": kenh, "text": c}}}));
+        let anh = |ma: &str, pt: u32, b: &str| json!({"type": "image", "image_id": ma, "percentage_complete": pt, "blob": format!("data:image/png;base64,{b}")});
+        let xong = |ma: &str, chan: bool| json!({"type": "json", "image_id": ma, "current_status": "completed", "moderated": chan});
+        let noi_dung = &v["item"]["content"][0];
+        let ra = match v["event"]["type"].as_str() {
+            Some("session.create") => {
+                che_do = v["event"]["session"]["model"].as_str().expect("chế độ").to_string();
+                vec![sk(json!({"type": "session.created"})), sk(json!({"type": "conversation.attached", "conversation": {"id": "s1"}}))]
+            }
+            Some("response.create") if tk.starts_with("het") && che_do == "fast" => {
+                vec![sk(json!({"type": "response.grok.output", "output": {"stream_error": {"kind": "usage_limit_reached"}}}))]
+            }
+            Some("response.create") => {
+                let tt = if tk.starts_with("cat") { "incomplete" } else { "completed" };
+                vec![chu("ANALYSIS", "đang nghĩ"), chu("", &format!("{che_do} ")), chu("", &tk), sk(json!({"type": "response.done", "response": {"status": tt}}))]
+            }
+            Some(_) => vec![],
+            None if noi_dung["type"] == "reset" => vec![],
+            None if tk.starts_with("het") && noi_dung["properties"]["enable_pro"] == true => vec![json!({"type": "error", "err_code": "rate_limit_exceeded"})],
+            None => {
+                let chan = noi_dung["text"] == "cấm";
+                vec![anh("a", 50, "bmhhcA=="), anh("a", 100, PNG_B64), xong("a", chan)]
+            }
+        };
+        for r in ra {
+            if ws.send(Message::text(r.to_string())).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+async fn dung(tk: &[&str]) -> (Tam, So, Router) {
+    let l = TcpListener::bind("127.0.0.1:0").await.expect("mở cổng");
+    let (so, goc) = (So::default(), format!("http://{}", l.local_addr().expect("địa chỉ")));
+    let s = so.clone();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = l.accept().await {
+            tokio::spawn(phuc_vu(s.clone(), tcp));
+        }
+    });
+    let tam = Tam::tao();
+    tam.ghi("modules.json", &json!({"modules": [{"id": "grok-web", "cau_hinh_cong_khai": {"goc_thu": goc}}]}));
+    let phien: serde_json::Map<String, Value> = tk
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (format!("{t}@example.com"), json!({"luc": i + 1, "du_lieu": {"cookies": {"sso": t, "x-userid": format!("u-{t}"), "cf_clearance": "bo"}}})))
+        .collect();
+    tam.ghi("bi_mat/grok-web.json", &json!({"phien_dang_nhap_tu_dong": phien}));
+    let dir = tam.0.to_string_lossy().into_owned();
+    let ch = CauHinh::tu_tra_cuu(|k| match k {
+        "WEB2API_DATA" => Some(dir.clone()),
+        "WEB2API_ADMIN_KEY" => Some(KHOA_QT.into()),
+        "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".into()),
+        _ => None,
+    });
+    (tam, so, tao_router(AppState::moi(ch).expect("AppState")))
+}
+
+async fn goi(app: &Router, duong: &str, than: Value) -> (u16, String) {
+    let yc = Request::post(duong)
+        .header("host", "testserver")
+        .header("authorization", format!("Bearer {KHOA_QT}"))
+        .header("content-type", "application/json")
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1234))))
+        .body(Body::from(than.to_string()))
+        .expect("yêu cầu");
+    let r = app.clone().oneshot(yc).await.expect("gọi");
+    let ma = r.status().as_u16();
+    (ma, String::from_utf8_lossy(&to_bytes(r.into_body(), 1 << 20).await.expect("thân")).into_owned())
+}
+
+async fn chat(app: &Router, model: &str, noi_dung: Value) -> (u16, String) {
+    let (ma, t) = goi(app, "/v1/chat/completions", json!({"model": model, "messages": [{"role": "user", "content": noi_dung}]})).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    (ma, v["choices"][0]["message"]["content"].as_str().or_else(|| v["error"]["code"].as_str()).unwrap_or("").to_string())
+}
+
+async fn anh(app: &Router, prompt: &str) -> (u16, Value) {
+    let (ma, t) = goi(app, "/v1/images/generations", json!({"model": "grok/imagine", "prompt": prompt, "size": "1024x1792"})).await;
+    (ma, serde_json::from_str(&t).expect("json"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_bo_phan_suy_nghi_va_doc_tep_gui_kem() {
+    let (_t, so, app) = dung(&["an"]).await;
+    // «ten,tuoi\nLan,7» mã base64.
+    let tep = json!([{"type": "text", "text": "Lan mấy tuổi?"}, {"type": "file", "file": {"filename": "ds.csv", "file_data": "data:text/csv;base64,dGVuLHR1b2kKTGFuLDc="}}]);
+    assert_eq!(chat(&app, "grok/auto", tep).await, (200, "fast an".into()));
+    let gui = so.lock().expect("khoá").clone();
+    assert_eq!(gui[0].0, "/ws/mgw/?uid=u-an an");
+    let loi_nhan = gui[1].1["event"]["item"]["x_grok"]["input_chunks"][0]["text"]["text"].as_str().expect("lời nhắn");
+    assert!(loi_nhan.contains("Lan mấy tuổi?") && loi_nhan.contains("ds.csv") && loi_nhan.contains("Lan,7"), "{loi_nhan}");
+    let (_, luong) = goi(&app, "/v1/chat/completions", json!({"model": "grok/fast", "stream": true, "messages": [{"role": "user", "content": "chào"}]})).await;
+    assert!(luong.contains("\"content\":\"an\"") && !luong.contains("đang nghĩ") && luong.ends_with("data: [DONE]\n\n"), "{luong}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn het_luot_thi_doi_tai_khoan_roi_doi_che_do() {
+    let (_t, _so, app) = dung(&["chet", "het-1", "tot"]).await;
+    assert_eq!(chat(&app, "grok/auto", json!("a")).await, (200, "fast tot".into()));
+    let (_t, _so, app) = dung(&["het-1", "het-2"]).await;
+    assert_eq!(chat(&app, "grok/auto", json!("a")).await, (200, "auto het-1".into()));
+    assert_eq!(chat(&app, "grok/fast", json!("a")).await.0, 429, "mọi tài khoản đang nghỉ vẫn thử tài khoản cuối và báo đúng hết lượt");
+    let (_t, _so, app) = dung(&["tot"]).await;
+    assert_eq!(chat(&app, "grok/che-do-moi", json!("a")).await, (200, "che-do-moi tot".into()), "chế độ Grok mới đặt ra dùng được ngay");
+    assert_eq!(chat(&app, "grok/a b", json!("a")).await.0, 400);
+    let (_t, _so, app) = dung(&["cat"]).await;
+    assert_eq!(chat(&app, "grok/auto", json!("a")).await, (502, "upstream_error".into()), "nửa câu không được coi là đã xong");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ve_anh_bo_ban_nhap_va_ha_net_khi_het_luot() {
+    let (_t, so, app) = dung(&["het-1"]).await;
+    let (ma, v) = anh(&app, "con mèo").await;
+    assert_eq!((ma, &v["data"]), (200, &json!([{"b64_json": PNG_B64}])), "{v}");
+    let net: Vec<Value> = so.lock().expect("khoá").iter().map(|x| x.1["item"]["content"][0]["properties"].clone()).filter(|p| !p.is_null()).collect();
+    assert_eq!(net.iter().map(|p| (p["enable_pro"].clone(), p["aspect_ratio"].clone())).collect::<Vec<_>>(), [(json!(true), json!("9:16")), (json!(false), json!("9:16"))]);
+    let (ma, v) = anh(&app, "cấm").await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (400, Some("content_policy_violation")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chua_dang_nhap_thi_noi_ro() {
+    let (_t, so, app) = dung(&[]).await;
+    assert_ne!(chat(&app, "grok/auto", json!("a")).await.0, 200);
+    assert!(so.lock().expect("khoá").is_empty());
+}

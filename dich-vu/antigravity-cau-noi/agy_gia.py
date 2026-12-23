@@ -11,7 +11,7 @@ Hỗ trợ:
 - ``agy -p "…" --output-format json …``   → JSON kết quả như agy thật
 
 Khoá điều khiển: ma_thoat, status, response, denied_actions, usage, models, models_ma_thoat, usage_table,
-usage_ma_thoat, stdout_tho (in nguyên chuỗi này thay JSON), tre (giây ngủ trước khi trả lời), treo (ngủ 1 giờ và
+usage_ma_thoat, stdout_tho (in nguyên chuỗi này thay JSON), usage_sau_chat (bảng /usage trả về SAU lượt chat đầu tiên — mô phỏng cạn giữa chừng), tre (giây ngủ trước khi trả lời), treo (ngủ 1 giờ và
 sinh một tiến trình CHÁU cũng ngủ — ghi pid cháu vào nhật ký), tu_het_gio (ngủ theo --print-timeout rồi thoát 1).
 """
 
@@ -50,6 +50,8 @@ _MAC_DINH = {
     "tre": 0,
     "treo": False,
     "tu_het_gio": False,
+    "da_dang_nhap": True,
+    "auth_url": "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=gia&response_type=code&state=ST-GIA-1",
 }
 
 
@@ -66,11 +68,39 @@ def _ghi(muc: dict) -> None:
         f.write(json.dumps(muc, ensure_ascii=False) + "\n")
 
 
+def _da_dang_nhap(ch: dict) -> bool:
+    return bool(ch["da_dang_nhap"]) or os.path.exists(os.path.join(HOME, "_agy_gia_da_dang_nhap"))
+
+
 def main():
     ch = _cau_hinh()
     args = sys.argv[1:]
     muc = {"argv": args, "env": sorted(os.environ), "cwd": os.getcwd(), "cwd_rong": not os.listdir("."),
            "pid": os.getpid(), "bat_dau": time.time()}
+
+    if args[:1] == ["login"]:
+        if "--status" in args:
+            _ghi(muc)
+            sys.exit(0 if _da_dang_nhap(ch) else 1)
+        # `agy login --no-browser`: in URL, chờ mã (hoặc URL callback đầy đủ) ở stdin. KHÔNG ghi mã vào nhật ký.
+        print("Open this URL in a browser to sign in with Google:\n\n  " + ch["auth_url"] + "\n")  # noqa: T201
+        print("Paste the authorization code (or full callback URL) and press Enter:", flush=True)  # noqa: T201
+        dong = sys.stdin.readline().strip()
+        state = ch["auth_url"].split("state=")[-1].split("&")[0]
+        nhan_ma = "code=" in dong and ("state=" + state) in dong
+        muc["da_nhan_ma_hop_le"] = nhan_ma
+        _ghi(muc)
+        if not nhan_ma:
+            sys.stderr.write("Error: login cancelled: no valid authorization code\n")
+            sys.exit(1)
+        open(os.path.join(HOME, "_agy_gia_da_dang_nhap"), "w").close()
+        print("Signed in")  # noqa: T201
+        return
+
+    if not _da_dang_nhap(ch):
+        _ghi(muc)
+        sys.stderr.write("Error: not signed in\n")
+        sys.exit(1)
 
     if args[:1] == ["models"]:
         _ghi(muc)
@@ -101,8 +131,16 @@ def main():
         _ghi(muc)
         if ch["usage_ma_thoat"]:
             sys.exit(ch["usage_ma_thoat"])
+        bang = ch["usage_table"]
+        if "usage_sau_chat" in ch:
+            try:
+                da_chat = any("--model" in json.loads(d).get("argv", []) for d in open(os.path.join(HOME, "_agy_gia_nhat_ky.jsonl"), encoding="utf-8") if d.strip())
+            except (OSError, ValueError):
+                da_chat = False
+            if da_chat:
+                bang = ch["usage_sau_chat"]
         sys.stdout.write(json.dumps({"conversation_id": "gia-usage", "status": "SUCCESS",
-                                     "response": ch["usage_table"], "denied_actions": []}, ensure_ascii=False))
+                                     "response": bang, "denied_actions": []}, ensure_ascii=False))
         return
 
     if ch["treo"]:

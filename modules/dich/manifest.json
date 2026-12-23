@@ -30,7 +30,7 @@
       "khoa": "model_dich",
       "kieu": "chuoi",
       "mac_dinh": null,
-      "mo_ta": "Model dùng để dịch, đúng dạng trong GET /v1/models (ví dụ tien_to/ten-model). Để trống = tính năng dịch tắt, vẫn tra từ điển/thuật ngữ được.",
+      "mo_ta": "Model dùng để dịch, đúng dạng trong GET /v1/models (ví dụ tien_to/ten-model). Để trống thì máy chủ tự chọn model đang dùng được (bản Python: để trống là tắt dịch, vẫn tra từ điển/thuật ngữ được).",
       "nhan": "Model dịch"
     },
     {

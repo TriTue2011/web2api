@@ -101,7 +101,7 @@ def _them_va_dang_nhap(trang, mk_admin):
     _go_email_va_mat_khau(trang)
     trang.bam("document.getElementById('nut-chay-hang-nhap')")
     _xac_nhan_lai(trang, mk_admin)
-    trang.cho(f"(document.querySelector('#o-chon .ten') || {{}}).textContent === {EMAIL_TEST_UI!r}", han=20, mo_ta="tài khoản mới được chọn")
+    trang.cho(f"(document.querySelector('#ds-tk .k282-tk.mo .e') || {{}}).textContent === {EMAIL_TEST_UI!r}", han=20, mo_ta="tài khoản mới được chọn")
 
 
 @pytest.mark.skipif(not CO_CHROME, reason="chưa chạy vì không có Chrome")
@@ -134,12 +134,12 @@ def test_ui_luu_roi_chon_lai_hien_dau_cham_va_mat_khau_roi_dom(trang, tmp_path, 
         _them_va_dang_nhap(trang, mk_admin)
         # Mật khẩu đã rời DOM: không còn trong outerHTML
         assert MK_TEST_UI not in trang.js("document.documentElement.outerHTML"), "Mật khẩu không được còn trong DOM sau khi gửi"
-        assert trang.js("document.querySelectorAll('#ds-tk').length") == 0
         # Bảng chi tiết: bí mật luôn ẩn, không đổ mật khẩu thật ra trang
+        trang.bam("document.querySelector('#k282-bi-mat summary')", "mở phần mật khẩu và khoá")
         assert "••••• đã lưu" in trang.chu("[data-k268-gt=bi-mat]")
         assert MK_TEST_UI not in trang.js("document.body.innerText")
         # Email ĐẦY ĐỦ (chủ máy 02/11/2026: bản che chỉ chừa tên miền nên không phân biệt được tài khoản) · «Đăng nhập» · «Xoá»
-        assert trang.js("document.querySelector('#k268-ct h2').textContent") == EMAIL_TEST_UI
+        assert trang.js("document.querySelector('#ds-tk .k282-tk.mo .e').textContent") == EMAIL_TEST_UI
         assert trang.js("!!document.getElementById('k268-dn-tu-dong')") is True
         assert trang.js("!!document.querySelector('[data-dl-xoa]')") is True
 
@@ -149,16 +149,16 @@ def test_ui_xoa_phai_bam_hai_lan_va_cong_tac_mac_dinh_bat(trang, tmp_path, monke
     with moi_truong_ui(tmp_path, monkeypatch) as w:
         mk_admin = _mo_tab_tai_khoan(trang, w)
         _them_va_dang_nhap(trang, mk_admin)
+        # Công tắc «Tự đăng nhập lại khi phiên hết hạn» mặc định BẬT
+        assert trang.js("document.getElementById('dl-tu-dong-lai').checked") is True
         # Bấm «Xoá» lần 1 → chỉ hỏi lại, chưa xoá
         trang.bam("document.querySelector('[data-dl-xoa]')")
         trang.cho("document.querySelector('[data-dl-xoa]').innerText.includes('lần nữa')", mo_ta="nút xoá chuyển sang hỏi lại")
-        assert trang.js("(document.querySelector('#o-chon .ten') || {}).textContent") == EMAIL_TEST_UI
+        assert trang.js("(document.querySelector('#ds-tk .k282-tk.mo .e') || {}).textContent") == EMAIL_TEST_UI
         # Bấm lần 2 → xoá thật (có thể cần xác nhận lại)
         trang.bam("document.querySelector('[data-dl-xoa]')")
         try:
-            trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent === 'Chưa có tài khoản'", han=4, mo_ta="tài khoản biến mất")
+            trang.cho("document.querySelectorAll('#ds-tk .k282-tk').length === 0", han=4, mo_ta="tài khoản biến mất")
         except AssertionError:
             _xac_nhan_lai(trang, mk_admin)
-            trang.cho("(document.querySelector('#o-chon .ten') || {}).textContent === 'Chưa có tài khoản'", han=15, mo_ta="tài khoản biến mất sau lần bấm thứ hai")
-        # Công tắc «Tự đăng nhập lại khi phiên hết hạn» mặc định BẬT
-        assert trang.js("document.getElementById('dl-tu-dong-lai').checked") is True
+            trang.cho("document.querySelectorAll('#ds-tk .k282-tk').length === 0", han=15, mo_ta="tài khoản biến mất sau lần bấm thứ hai")

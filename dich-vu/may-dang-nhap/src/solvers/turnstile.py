@@ -21,6 +21,12 @@ async def is_challenge_showing(page) -> bool:
         return bool(await page.evaluate(
             """() => {
                 if (document.querySelector('#cf-chl-widget, .cf-turnstile, #challenge-form')) return true;
+                // W2A: trang nào dùng hCaptcha cũng nạp sẵn khung ẩn; chỉ khung đang hiện trong màn hình mới là đang hỏi người.
+                for (const k of document.querySelectorAll('iframe[src*="hcaptcha.com"]')) {
+                    const o = k.getBoundingClientRect();
+                    if (o.width > 60 && o.height > 60 && o.bottom > 0 && o.right > 0 && o.top < innerHeight && o.left < innerWidth
+                        && k.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return true;
+                }
                 const t = (document.body && document.body.innerText || '').toLowerCase();
                 return t.includes('verify you are human')
                     || t.includes('xác minh bạn là con người')

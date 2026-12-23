@@ -19,66 +19,92 @@
    tiên #1» — vô nghĩa khi xoay vòng, bật/tắt và «Đặt mặc định» model, «Lưu thay đổi», dải «:text», dòng «Bản mẫu minh
    hoạ») KHÔNG được vẽ. Nhóm model thu gọn sẵn (chủ máy: «danh sách model thì luôn ẩn»).
    Khung trang như demo: main 20px 32px 0 + vùng cuộn có lề phải 8px, đáy 24px; điện thoại (≤ 1023px) 12px 16px 0. */
-main.pg{padding:20px 40px 24px 32px;gap:12px}
-@media (max-width:1023px){main.pg{padding:12px 24px 24px 16px;gap:12px}}
-@media (pointer:coarse){[role=option]{min-height:44px}}
-.luoi-md{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:6px;padding:8px 12px;border-top:1px solid #F0EEE9}
+main.pg{gap:12px;max-width:1120px}
+.luoi-md{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px;padding:8px 12px;border-top:1px solid #F0EEE9}
 .luoi-tk{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:8px;padding:10px 12px 12px;border-top:1px solid var(--line)}
-@media (max-width:480px){.luoi-md{grid-template-columns:1fr;padding:6px 8px}.luoi-tk{grid-template-columns:1fr;padding:8px}}
+.md-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:1px 8px;min-height:36px;box-sizing:border-box;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden;position:relative}
+@media (hover:hover){.md-dat{position:absolute;right:48px;opacity:0}.md-row:hover .md-dat,.md-dat:focus-visible{opacity:1}}
+.pv-khung{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;align-items:start;min-width:0}
+.pv-ds{display:flex;flex-direction:column;gap:6px;min-width:0}
+.pv-chinh{display:flex;flex-direction:column;gap:12px;min-width:0}
+.pv-ten{margin:0;font-size:18px;font-weight:600}
+.pv-o{font:inherit;display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 10px;align-items:center;text-align:left;width:100%;box-sizing:border-box;min-height:52px;padding:8px 14px;border:1px solid transparent;border-radius:12px;background:transparent;color:var(--ink);cursor:pointer}
+.pv-o .e{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-o .l{grid-column:2;font-size:12px;color:var(--mute)}
+.pv-o:hover{background:#EFEDE8}
+.pv-o[aria-pressed="true"],.pv-o.the{background:var(--card);border-color:var(--line)}
+.pv-o[aria-pressed="true"]{border-color:var(--ink)}
+.cb-form{display:flex;flex-direction:column;gap:12px}
+.cb-buoc{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;min-width:0}
+.cb-md{flex:1 1 auto;min-width:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cb-md b{display:block;font-family:inherit;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.cb-md{font-family:inherit}.cb-phu{display:block;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis}
+.cb-chon{max-height:300px;overflow:auto;padding:2px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.cb-them{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-height:48px;min-width:0;cursor:pointer;color:var(--ink);font:inherit;font-size:13px;overflow:hidden}
+.cb-them:hover{border-color:var(--ink)}
+.cb-hang{display:flex;align-items:center;gap:10px;font-size:13px;min-width:0}
+.cb-viec{flex:0 0 auto;font-size:12px;color:var(--mute);border:1px solid var(--line);border-radius:999px;padding:2px 9px;white-space:nowrap}
+@media (max-width:560px){.cb-chon{grid-template-columns:1fr}}
+.pv-chua>summary{cursor:pointer;font-size:13px;color:var(--mute);min-height:44px;display:flex;align-items:center;padding:0 14px}
+.pv-chua .pv-o{min-height:44px}.pv-chua .e{font-weight:400}
+@media (max-width:760px){.pv-khung{grid-template-columns:minmax(0,1fr);gap:14px}}
+.pv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:13px}
+@media (max-width:480px){.luoi-md{grid-template-columns:1fr;padding:6px 8px}.luoi-tk{grid-template-columns:1fr;padding:8px}.pv-kv{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:480px),(pointer:coarse){.md-row{height:auto;min-height:44px;max-height:none;flex-wrap:wrap;padding:6px 8px}}
 /* NV282: khu «Tài khoản» theo demo «Khu Tài khoản web2api» (bản 9, chủ máy chốt 02/11/2026): dải tổng hợp → chip nhà → MỘT ô chọn
    + «+ Thêm tài khoản» → bảng chi tiết hai thẻ + thẻ «Đăng nhập và bí mật». Màu: xanh = đăng nhập ok, vàng = cần xử lý, đỏ = lỗi,
    xám = chưa biết, xám gạch đứt = tạm dừng; luôn kèm chữ thay thế (title/aria-label), màu KHÔNG phải kênh duy nhất. */
-.k282{--tot:#0f766e;--canh:#b45309;--loi:#b42318;--xam:#8d8c84;display:flex;flex-direction:column;gap:14px;min-width:0}
+.k282,.pv-khung{--tot:#0f766e;--canh:#b45309;--loi:#b42318;--xam:#8d8c84}
+.k282{display:flex;flex-direction:column;gap:14px;min-width:0}
 .k282 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 :where(.k282) button{font:inherit}
 .k282-chips{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
 .k282-chip{font-size:13px;font-weight:500;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 14px;min-height:40px;cursor:pointer;display:inline-flex;gap:8px;align-items:center;color:var(--ink)}
-.k282-chip[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.k282-chip[aria-pressed="true"],.k282-chip[aria-selected="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
 .k282-chip .n{color:var(--mute);font-variant-numeric:tabular-nums}
-.k282-chip[aria-pressed="true"] .n{color:inherit;opacity:.75}
+.k282-chip[aria-pressed="true"] .n,.k282-chip[aria-selected="true"] .n{color:inherit;opacity:.75}
 .k282-cham{width:10px;height:10px;border-radius:50%;background:var(--xam);flex:none;display:inline-block}
 .k282-cham.ok{background:var(--tot)}.k282-cham.xl{background:var(--canh)}.k282-cham.loi{background:var(--loi)}
 .k282-cham.dung{background:transparent;border:1.5px dashed var(--xam)}
-.k282-tong{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:12px;min-width:0}
-.k282-hang{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;min-width:0}
-.k282-nhan{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);min-width:118px}
-.k282-tt{font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:5px 12px;min-height:40px;cursor:pointer;display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap;text-align:left;max-width:100%;color:var(--ink)}
-.k282-tt b{font-variant-numeric:tabular-nums;font-size:15px}
-.k282-tt[aria-pressed="true"]{border:2px solid var(--ink);padding:4px 11px}
-.k282-tt.cao b{color:var(--loi)}
-.k282-tt:disabled{opacity:.6;cursor:default}
+.k282-link{background:none;border:0;padding:0;min-height:40px;font:inherit;color:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.k282-dau{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+.k282-dau .k282-hd{margin-left:auto}
+.k282-tt-chu{margin:0;font-size:14px;overflow-wrap:anywhere}
+.k282-loc{display:flex;flex-direction:column;gap:8px;min-width:0}
+.k282-chip.nho{font-size:12.5px;padding:4px 11px;min-height:34px;gap:6px}
+.k282-chip b{font-variant-numeric:tabular-nums}
+.k282-tim{font:inherit;font-size:16px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:44px;width:100%;box-sizing:border-box}
 .k282-ghi{color:var(--mute);font-size:12px;margin:0;overflow-wrap:anywhere}
 .k282-dam{font-weight:600}
 .k282-cb{display:flex;align-items:center;gap:10px;font-size:13px;min-height:32px}
-.k282-hang-chon{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:start}
-@media (max-width:560px){.k282-hang-chon{grid-template-columns:minmax(0,1fr)}}
-.k282-chon{position:relative;min-width:0}
-.k282-chon-nut{width:100%;text-align:left;background:var(--card);border:1.5px solid var(--ink);border-radius:12px;padding:10px 14px;min-height:56px;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 12px;align-items:center}
-.k282-chon-nut .ten{grid-column:2;grid-row:1;font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.k282-chon-nut .phu{grid-column:2;grid-row:2;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.k282-chon-nut .k282-cham{grid-column:1;grid-row:1/span 2;width:12px;height:12px}
-.k282-chon-nut .mui{grid-column:3;grid-row:1/span 2;color:var(--mute)}
-.k282-hop{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:20;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px rgb(0 0 0/.22);padding:8px;display:flex;flex-direction:column;gap:8px}
-.k282-hop input{font:inherit;font-size:16px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-height:44px;width:100%;box-sizing:border-box}
-.k282-ds{max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
-.k282-dong{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:1px 10px;align-items:center;padding:7px 10px;border-radius:8px;cursor:pointer;min-height:44px}
-.k282-dong[aria-selected="true"]{background:color-mix(in srgb,var(--acc) 14%,var(--card))}
-.k282-dong:hover{background:var(--bg)}
-.k282-dong .k282-cham{grid-column:1;grid-row:1/span 2}
-.k282-dong .e{grid-column:2;grid-row:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.k282-dong .l{font-size:12px;color:var(--mute);grid-column:2;grid-row:2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.k282-dong .k282-hy{grid-row:1/span 2;grid-column:3;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.k282-rong{color:var(--mute);padding:14px 10px;margin:0;list-style:none}
+/* Danh sách: mỗi tài khoản một dòng, bấm mở chi tiết ngay dưới dòng */
+.k282-ds{display:flex;flex-direction:column;gap:8px;min-width:0}
+.k282-tk{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0}
+.k282-tk.mo{border-color:var(--ink)}
+.k282-tk-dau{display:flex;align-items:center;gap:10px;padding:0 12px 0 0;min-width:0}
+.k282-tk-dau .k282-nut{flex:none}
+.k282-tk-nut{flex:1 1 0;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:1px 12px;align-items:center;text-align:left;border:0;background:transparent;color:var(--ink);padding:10px 4px 10px 16px;min-height:62px;cursor:pointer;border-radius:14px}
+.k282-tk-nut .k282-cham{grid-column:1;grid-row:1/span 2}
+.k282-tk-nut .e{grid-column:2;grid-row:1;font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.k282-tk-nut .l{grid-column:2;grid-row:2;font-size:12.5px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.k282-tk-nut .k282-hy{grid-column:3;grid-row:1/span 2;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.k282-tk-nut .mui{grid-column:4;grid-row:1/span 2;color:var(--mute)}
+.k282-dv{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:0 16px 12px 38px}
+.k282-chip.trong{border-style:dashed;color:var(--mute)}
+.k282-chip:disabled{opacity:.6;cursor:default}
+@media (max-width:560px){.k282-tk-nut{padding-left:12px;gap:2px 10px;grid-template-columns:auto minmax(0,1fr) auto}.k282-tk-nut .l{white-space:normal}.k282-tk-nut .k282-hy{grid-column:2;grid-row:3;justify-content:flex-start}.k282-tk-nut .mui{grid-column:3}.k282-dv{padding:0 12px 12px 32px}.k282-chip.nho{min-height:40px}}
 .k282-huy{font-size:11px;font-weight:700;border-radius:6px;padding:1px 7px;background:var(--ink);color:#fff;white-space:nowrap}
 .k282-huy.hl{background:transparent;color:var(--canh);border:1px solid var(--canh)}
 @media (max-width:560px){.k282-dong{grid-template-columns:auto minmax(0,1fr)}.k282-dong .k282-hy{grid-row:3;grid-column:2;justify-content:flex-start;margin-top:3px}.k282-dong .k282-cham{grid-row:1/span 3}}
-.k282-nut-them{font-weight:600;font-size:14px;border-radius:12px;padding:0 18px;min-height:56px;cursor:pointer;border:1px solid var(--ink);background:var(--ink);color:#fff;white-space:nowrap}
-.k282-nut-them[aria-expanded="true"]{background:transparent;color:var(--ink)}
 /* Bảng chi tiết */
-.k282-ct{display:flex;flex-direction:column;gap:14px;min-width:0}
+.k282-ct{display:flex;flex-direction:column;gap:18px;min-width:0;border-top:1px solid var(--line);padding:16px}
 .k282-luoi{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:14px;align-items:start}
 @media (max-width:719px){.k282-luoi{grid-template-columns:minmax(0,1fr)}}
 .k282-the{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.k282-ct .k282-the{background:transparent;border:0;border-radius:0;padding:0}
+.k282-gap>summary{cursor:pointer;font-size:13px;font-weight:600;min-height:44px;display:flex;align-items:center;gap:6px}
+.k282-gap>summary::before{content:"▸";color:var(--mute)}.k282-gap[open]>summary::before{content:"▾"}
+.k282-gap-than{display:flex;flex-direction:column;gap:12px}
 .k282-the h2,.k282-them h2{font-size:16px;margin:0;overflow-wrap:anywhere}
 .k282-muc-nho{font-size:12px;color:var(--mute);margin:0;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 .k282-hang-tag{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -114,13 +140,13 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 .k282-vong{width:26px;height:26px;vertical-align:middle;flex:none}.k282-vong circle{fill:none;stroke-width:4}
 .k282-vong .nen{stroke:var(--line)}.k282-vong .tien{stroke:var(--acc);stroke-linecap:round;transform:rotate(-90deg);transform-origin:50% 50%}
 .k282-hd{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.k282-nut{font-weight:600;font-size:13px;border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer;border:1px solid var(--ink);background:var(--ink);color:#fff}
+.k282-nut{font-weight:500;font-size:13px;border-radius:22px;padding:8px 14px;min-height:44px;cursor:pointer;border:1px solid var(--ink);background:var(--ink);color:#fff}
 .k282-nut.phu{background:transparent;color:var(--ink);border-color:var(--line)}
 .k282-nut.nguy{background:transparent;color:var(--loi);border-color:var(--loi)}
 .k282-nut:disabled{opacity:.5;cursor:not-allowed}
 .k282-ghi a{color:var(--acc)}
 .k282-loi{font-size:12.5px;margin:0;padding:8px 10px;border-radius:8px;border:1px solid #F1C4BE;background:#FBE4E1;color:#8A1C12}
-.k282-o-nho{font:inherit;font-size:16px;min-height:44px;box-sizing:border-box;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:100%}
+.k282-o-nho{font:inherit;font-size:16px;width:100%;min-width:0;min-height:44px;box-sizing:border-box;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:100%}
 .k282-xem{margin:6px 0;display:flex;flex-direction:column;gap:6px}
 .k282-xem img{width:100%;border:1px solid var(--line);border-radius:8px;background:#f3f3f3;cursor:zoom-in;display:block}
 .k282-xem-cho{border:1px dashed var(--line);border-radius:8px;background:#f7f7f5;min-height:120px;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;font-size:13px}
@@ -139,7 +165,7 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 .k282-mk{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
 .k282-tuy{border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .k282-tuy-con{background:var(--card)}
-.k282-them summary{cursor:pointer;padding:9px 12px;font-size:12.5px;font-weight:600;color:var(--mute);min-height:44px;display:flex;align-items:center;box-sizing:border-box}
+.k282-them details:not(.giup) > summary{cursor:pointer;padding:9px 12px;font-size:12.5px;font-weight:600;color:var(--mute);min-height:44px;display:flex;align-items:center;box-sizing:border-box}
 .k282-tuy-than{padding:4px 12px 12px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .k282-xem-truoc{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
 .k282-xt-dau{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;background:#FBFAF8;border-bottom:1px solid var(--line);font-size:12px;font-weight:600;color:var(--mute)}
@@ -177,7 +203,8 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <main class="pg">
 <h1 class="an-chu">Hệ thống — AI · {{tieuMuc}}</h1>
 <sc-if value="{{dangTai}}"><p role="status" class="bao-cho">Đang đọc…</p></sc-if>
-<sc-if value="{{tnLoi}}"><p role="alert" class="bao bao-loi">Không đọc được dữ liệu: {{tnLoi}}</p></sc-if>
+<sc-if value="{{tnChuaCo}}"><div class="dong-nut"><span class="nhan-chua-co" id="chua-co-ai">{{chuaCoChu}}</span></div></sc-if>
+<sc-if value="{{tnLoi}}"><div role="alert" class="loi-tai" id="loi-tai-ai"><span>Không đọc được dữ liệu: {{tnLoi}}</span><button type="button" class="nut nut-nho" onClick="{{taiLaiTrang}}">Thử lại</button></div></sc-if>
 
 <sc-if value="{{coMsg}}"><div role="{{msgVai}}" id="tin-ai" style="{{msgSt}}"><span style="flex:1 1 0;min-width:0;text-wrap:pretty">{{msg}}</span><button type="button" aria-label="Đóng thông báo" onClick="{{dongMsg}}" style="{{msgNutSt}}">✕</button></div></sc-if>
 
@@ -188,32 +215,12 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <sc-if value="{{laTk}}">
 <div id="k268" class="k282" data-khu-tai-khoan>
 
-<section class="k282-tong" aria-label="Tổng hợp tài khoản">
-<div class="k282-hang"><span class="k282-nhan">Trạng thái</span>
-<div class="k282-chips" id="k282-tt" role="group" aria-label="Lọc theo trạng thái"><sc-for list="{{tong.tt}}" as="c"><button type="button" class="k282-tt{{c.cao}}" data-tt="{{c.id}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}"><span class="k282-cham {{c.cls}}" aria-hidden="true"></span>{{c.nhan}} <b>{{c.n}}</b></button></sc-for></div></div>
-<div class="k282-hang"><span class="k282-nhan">Hết limit theo mục</span>
-<div class="k282-chips" id="k282-lim" role="group" aria-label="Lọc theo mục đã hết limit"><sc-for list="{{tong.lim}}" as="c"><button type="button" class="k282-tt{{c.cao}}" data-lim="{{c.id}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}">{{c.nhan}} <b>{{c.n}}</b></button></sc-for><sc-if value="{{tong.coLimGhi}}"><span class="k282-ghi" id="k282-lim-ghi">{{tong.limGhi}}</span></sc-if></div></div>
-<div class="k282-hang"><span class="k282-nhan" id="k282-h1-nhan">{{tong.h1Nhan}}</span>
-<div class="k282-chips" id="k282-h1" role="group" aria-label="Tài khoản đang giữ hạng 1 theo mục"><sc-for list="{{tong.h1}}" as="c"><button type="button" class="k282-tt" data-h1="{{c.muc}}" disabled="{{c.tat}}" title="{{c.tieuDe}}" onClick="{{c.pick}}">{{c.nhan}}: <span>{{c.ai}}</span></button></sc-for><sc-if value="{{tong.coH1Ghi}}"><span class="k282-ghi" id="k282-h1-ghi">{{tong.h1Ghi}}</span></sc-if></div></div>
-<p class="k282-ghi" id="k282-tong-ghi">{{tong.ghi}}</p>
-<label class="k282-cb"><input type="checkbox" id="dl-tu-dong-lai" checked="{{tong.tuDongLai}}" onChange="{{tong.doiTuDongLai}}">Tự đăng nhập lại khi phiên hết hạn</label>
-<sc-if value="{{tong.coDnTatCa}}"><div class="k282-dn-tat-ca"><button type="button" id="nut-dl-dang-nhap-tat-ca" class="k282-nut phu" onClick="{{tong.dnTatCa}}" disabled="{{tong.dnTatCaDangChay}}">{{tong.nhanDnTatCa}}</button>
-<sc-if value="{{tong.dnTatCaDangChay}}"><span class="k282-ghi">Đang chạy…</span></sc-if>
-<div id="dl-dang-nhap-tat-ca-kq"><sc-for list="{{tong.dnTatCaKq}}" as="k"><div class="k282-kq-dong"><b>{{k.email}}</b><span>{{k.trang_thai}}</span><sc-if value="{{k.ma_loi}}"><span>({{k.ma_loi}})</span></sc-if></div></sc-for></div></div></sc-if>
-</section>
-
-<div class="k282-chips" id="k282-nha" role="group" aria-label="Lọc theo nhà"><sc-for list="{{nha}}" as="c"><button type="button" class="k282-chip" data-nha="{{c.id}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}">{{c.nhan}} <span class="n">{{c.dem}}</span></button></sc-for></div>
-
-<div class="k282-hang-chon">
-<div class="k282-chon" id="k282-chon">
-<button type="button" class="k282-chon-nut" id="o-chon" role="combobox" aria-haspopup="listbox" aria-expanded="{{chon.mo}}" aria-controls="ds-tk" aria-label="{{chon.aria}}" onClick="{{chon.bat}}"><span class="k282-cham {{chon.cls}}" role="img" aria-label="{{chon.ttChu}}" title="{{chon.ttChu}}"></span><span class="ten">{{chon.ten}}</span><span class="phu">{{chon.phu}}</span><svg class="mui" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="{{chon.mui}}"></path></svg></button>
-<sc-if value="{{chon.mo}}"><div class="k282-hop">
-<input id="q-tk" type="search" autocomplete="off" role="searchbox" aria-label="Tìm tài khoản" aria-controls="ds-tk" aria-activedescendant="{{chon.tro}}" placeholder="{{chon.goiY}}" value="{{chon.q}}" onInput="{{chon.doiQ}}" onKeyDown="{{chon.phim}}">
-<ul class="k282-ds" id="ds-tk" role="listbox" aria-label="Tài khoản"><sc-for list="{{chon.ds}}" as="x"><li class="k282-dong" role="option" id="{{x.domId}}" data-tk="{{x.id}}" aria-selected="{{x.tro}}" title="{{x.tieuDe}}" onClick="{{x.pick}}"><span class="k282-cham {{x.cls}}" role="img" aria-label="{{x.ttChu}}" title="{{x.ttChu}}"></span><span class="e">{{x.ten}}</span><span class="l">{{x.phu}}</span><span class="k282-hy"><sc-for list="{{x.huy}}" as="h"><span class="k282-huy{{h.hl}}">{{h.chu}}</span></sc-for></span></li></sc-for><sc-if value="{{chon.rong}}"><li class="k282-rong" role="presentation">{{chon.rongChu}}</li></sc-if></ul>
-</div></sc-if>
+<div class="k282-dau">
+<p class="k282-tt-chu" id="k282-tong-ghi">{{tong.ghi}}</p>
+<div class="k282-hd"><sc-if value="{{tong.coDnTatCa}}"><button type="button" id="nut-dl-dang-nhap-tat-ca" class="k282-nut phu" onClick="{{tong.dnTatCa}}" disabled="{{tong.dnTatCaDangChay}}">{{tong.nhanDnTatCa}}</button></sc-if>
+<button type="button" id="nut-them" class="k282-nut" aria-expanded="{{them.co}}" aria-controls="form-them" onClick="{{them.nut.pick}}">{{them.nut.nhan}}</button></div>
 </div>
-<button type="button" id="nut-them" class="k282-nut-them" aria-expanded="{{them.co}}" aria-controls="form-them" onClick="{{them.nut.pick}}">{{them.nut.nhan}}</button>
-</div>
+<div id="dl-dang-nhap-tat-ca-kq" aria-live="polite"><sc-for list="{{tong.dnTatCaKq}}" as="k"><div class="k282-kq-dong"><b>{{k.email}}</b><span>{{k.chu}}</span></div></sc-for></div>
 
 <sc-if value="{{them.co}}"><form id="form-them" class="k282-them" novalidate data-module="{{them.chonId}}" onSubmit="{{them.luu}}">
 <h2>Thêm tài khoản</h2>
@@ -232,11 +239,23 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <sc-if value="{{them.laDnHoSo}}"><p class="k282-muc-nho">Tài khoản hồ sơ đã lưu</p>
 <div class="k282-chips" role="group" aria-label="Tài khoản hồ sơ đã lưu"><sc-for list="{{them.dsHoSo}}" as="g"><button type="button" class="k282-chip" aria-pressed="{{g.on}}" onClick="{{g.pick}}">{{g.nhan}}</button></sc-for></div>
 <sc-if value="{{them.khongCoHoSo}}"><p class="k282-ghi">Chưa có tài khoản hồ sơ nào đã lưu. Thêm tài khoản hồ sơ ở module Hồ sơ trước rồi quay lại.</p></sc-if></sc-if>
-<sc-if value="{{them.laDnEmail}}"><label class="k282-o">Email<input type="email" autocomplete="off" spellcheck="false" placeholder="ten@example.com" value="{{them.hang.email}}" onInput="{{them.hang.doiEmail}}" data-nhap-email="0" aria-label="Email"></label>
-<label class="k282-o">Mật khẩu<span class="k282-mk"><input type="{{them.hang.kieuMk}}" autocomplete="new-password" spellcheck="false" placeholder="Mật khẩu" onInput="{{them.hang.doiMatKhau}}" data-nhap-mat-khau="0" aria-label="Mật khẩu"><button type="button" class="k282-nho" data-hien-mk="0" onClick="{{them.hang.doiHienMk}}" aria-label="{{them.hang.nhanHienMk}} mật khẩu">{{them.hang.nhanHienMk}}</button></span></label>
+<sc-if value="{{them.laDnEmail}}"><div class="k282-chips" role="group" aria-label="Số tài khoản"><sc-for list="{{them.dsSoTk}}" as="c"><button type="button" class="k282-chip" data-so-tk="{{c.id}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}">{{c.nhan}}</button></sc-for></div></sc-if>
+<sc-if value="{{them.laNhieu}}">
+<label class="k282-o">Danh sách tài khoản<textarea id="o-tu-dong" rows="8" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="ten@gmail.com|mat-khau&#10;ten2@gmail.com|mat-khau|khoa-otp" onFocus="{{them.td.focusVanBan}}" onInput="{{them.td.goVanBan}}"></textarea></label>
+<div class="k282-hd"><button type="button" id="nut-xem-truoc" class="k282-nut phu" disabled="{{them.td.dangXem}}" onClick="{{them.td.xem}}">Xem trước</button></div>
+<sc-if value="{{them.td.coXem}}"><div id="xem-truoc-tu-dong" class="k282-xem-truoc">
+<div class="k282-xt-dau">{{them.td.tomTat}}</div>
+<sc-for list="{{them.td.hang}}" as="h"><label data-tk-tu-dong="{{h.email}}" class="k282-xt-dong"><input type="checkbox" checked="{{h.on}}" onChange="{{h.doi}}" aria-label="Đăng nhập {{h.email}}"><span class="e">{{h.email}}</span><span class="l">{{h.loai}}</span></label></sc-for>
+<sc-for list="{{them.td.canhBao}}" as="c"><div class="k282-xt-canh">{{c.t}}</div></sc-for>
+<div class="k282-xt-chan"><button type="button" id="nut-chay-tu-dong" class="k282-nut" disabled="{{them.td.dangChay}}" onClick="{{them.td.chay}}">{{them.td.chayNhan}}</button></div>
+</div></sc-if>
+<p class="k282-ghi">Mỗi dòng một tài khoản: <code class="ma">email|mật khẩu</code>, có xác minh 2 bước thì <code class="ma">email|mật khẩu|khoá OTP</code>. Hệ thống lưu hết rồi tự đăng nhập lần lượt; đóng trang vẫn chạy tiếp.</p>
+</sc-if>
+<sc-if value="{{them.laMot}}"><label class="k282-o">Email<input type="email" autocomplete="off" spellcheck="false" placeholder="ten@example.com" value="{{them.hang.email}}" onInput="{{them.hang.doiEmail}}" data-nhap-email="0" aria-label="Email"></label>
+<label class="k282-o">Mật khẩu<span class="k282-mk"><input type="{{them.hang.kieuMk}}" autocomplete="new-password" spellcheck="false" placeholder="{{them.hang.phMk}}" onInput="{{them.hang.doiMatKhau}}" data-nhap-mat-khau="0" aria-label="Mật khẩu"><button type="button" class="k282-nho" data-hien-mk="0" onClick="{{them.hang.doiHienMk}}" aria-label="{{them.hang.nhanHienMk}} mật khẩu">{{them.hang.nhanHienMk}}</button></span></label>
 <sc-if value="{{them.hang.otpMo}}"><label class="k282-o">Khoá OTP (Base32)<input type="text" autocomplete="off" spellcheck="false" placeholder="Khoá Base32 của ứng dụng xác thực" onInput="{{them.hang.doiOtp}}" data-nhap-otp="0" aria-label="Khoá OTP"></label></sc-if>
 <sc-if value="{{them.hang.otpDong}}"><button type="button" class="k282-nho k282-nho-trai" id="nut-mo-otp" onClick="{{them.hang.moOtp}}">Có xác minh 2 bước? Thêm khoá OTP</button></sc-if></sc-if>
-<p class="k282-ghi">{{them.goiY}}</p>
+<sc-if value="{{them.coGoiY}}"><p class="k282-ghi">{{them.goiY}}</p></sc-if>
 </div></sc-if>
 <sc-if value="{{them.laApi}}"><div class="k282-buoc">
 <p class="k282-muc-nho">{{them.soNhap}}. Nhập thông tin</p>
@@ -264,22 +283,6 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 </ol>
 </details>
 </sc-if>
-<sc-if value="{{them.laDnEmail}}">
-<details open="{{them.td.moDan}}" onToggle="{{them.td.doiMoDan}}" class="k282-tuy-con">
-<summary onClick="{{them.td.bamSummary}}">Dán nhiều dòng</summary>
-<div class="k282-tuy-than">
-<p class="k282-ghi">Mỗi dòng một tài khoản: <code>email|mật khẩu</code>, có khoá OTP thì thêm <code>email|mật khẩu|khoá</code>, hoặc cookie <code>email|cookie=…</code>. Đăng nhập LẦN LƯỢT, cách nhau khoảng 30 giây; gặp CAPTCHA hoặc xác minh thì dừng tài khoản đó và báo bạn xử lý. Mật khẩu chỉ nằm trong ô này tới khi bấm đăng nhập rồi bị xoá khỏi trang.</p>
-<label class="k282-o">Danh sách tài khoản<textarea id="o-tu-dong" rows="5" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="ten@gmail.com|mat-khau&#10;ten2@gmail.com|mat-khau|khoa-otp" onFocus="{{them.td.focusVanBan}}" onInput="{{them.td.goVanBan}}"></textarea></label>
-<div class="k282-hd"><button type="button" id="nut-xem-truoc" class="k282-nut phu" disabled="{{them.td.dangXem}}" onClick="{{them.td.xem}}">Xem trước</button></div>
-<sc-if value="{{them.td.coXem}}"><div id="xem-truoc-tu-dong" class="k282-xem-truoc">
-<div class="k282-xt-dau">{{them.td.tomTat}}</div>
-<sc-for list="{{them.td.hang}}" as="h"><label data-tk-tu-dong="{{h.email}}" class="k282-xt-dong"><input type="checkbox" checked="{{h.on}}" onChange="{{h.doi}}" aria-label="Đăng nhập {{h.email}}"><span class="e">{{h.email}}</span><span class="l">{{h.loai}}</span></label></sc-for>
-<sc-for list="{{them.td.canhBao}}" as="c"><div class="k282-xt-canh">{{c.t}}</div></sc-for>
-<div class="k282-xt-chan"><button type="button" id="nut-chay-tu-dong" class="k282-nut" disabled="{{them.td.dangChay}}" onClick="{{them.td.chay}}">{{them.td.chayNhan}}</button></div>
-</div></sc-if>
-</div>
-</details>
-</sc-if>
 </div>
 </details>
 </sc-if>
@@ -288,7 +291,7 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <div class="k282-xt-dau"><span id="tom-tat-tu-dong">{{them.td.luotTomTat}}</span><sc-if value="{{them.td.dangChayLuot}}"><button type="button" id="nut-dung-tu-dong" class="k282-nho" onClick="{{them.td.dung}}">Dừng</button></sc-if></div>
 <sc-for list="{{them.td.luotHang}}" as="h"><div data-ket-qua-tu-dong="{{h.emailGoc}}" class="k282-kq-tk">
 <div class="k282-kq-dong"><b>{{h.emailChe}}</b><span style="color:{{h.mau}}">{{h.nhan}}</span></div>
-<sc-if value="{{h.canNguoi}}"><p class="k282-ghi">Cần xử lý tay: chọn tài khoản này ở ô chọn, bấm «Đăng nhập tay» rồi chạy lại.</p></sc-if>
+<sc-if value="{{h.canNguoi}}"><p class="k282-ghi">Cần xử lý tay: bấm vào tài khoản này trong danh sách, chọn «Đăng nhập tay» rồi chạy lại.</p></sc-if>
 </div></sc-for>
 </div></sc-if>
 <div class="k282-hd">
@@ -299,20 +302,62 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <sc-if value="{{them.coLoi}}"><p role="alert" id="loi-dl" class="k282-loi">{{them.loi}}</p></sc-if>
 </form></sc-if>
 
-<div id="k268-ct" data-k268-ct="{{ct.id}}" class="k282-ct" aria-live="polite">
-<sc-if value="{{ct.rong}}"><div class="k282-the" id="k282-rong"><h2>Tài khoản</h2><p class="k282-ghi">{{ct.rongChu}}</p></div></sc-if>
-<sc-if value="{{ct.co}}">
+<sc-if value="{{tong.coLoc}}"><div class="k282-loc">
+<div class="k282-chips" id="k282-nha" role="group" aria-label="Lọc theo nhà"><sc-for list="{{nha}}" as="c"><button type="button" class="k282-chip" data-nha="{{c.id}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}">{{c.nhan}} <span class="n">{{c.dem}}</span></button></sc-for></div>
+<sc-if value="{{tong.coTt}}"><div class="k282-chips" id="k282-tt" role="group" aria-label="Lọc theo trạng thái"><sc-for list="{{tong.tt}}" as="c"><button type="button" class="k282-chip nho" data-tt="{{c.id}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}"><span class="k282-cham {{c.cls}}" aria-hidden="true"></span>{{c.nhan}} <b>{{c.n}}</b></button></sc-for><sc-for list="{{tong.lim}}" as="c"><button type="button" class="k282-chip nho" data-lim="{{c.id}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}">Hết lượt {{c.nhan}} <b>{{c.n}}</b></button></sc-for></div></sc-if>
+<sc-if value="{{tong.coTim}}"><input id="q-tk" class="k282-tim" type="search" autocomplete="off" aria-label="Tìm tài khoản" aria-controls="ds-tk" placeholder="Tìm theo email…" value="{{tong.q}}" onInput="{{tong.doiQ}}"></sc-if>
+</div></sc-if>
+
+<div class="k282-ds" id="ds-tk" role="list" aria-label="Tài khoản">
+<sc-for list="{{hangTk}}" as="x"><div class="k282-tk{{x.moCls}}" role="listitem" id="{{x.domId}}" data-tk="{{x.id}}">
+<div class="k282-tk-dau"><button type="button" class="k282-tk-nut" aria-expanded="{{x.mo}}" title="{{x.tieuDe}}" onClick="{{x.bat}}"><span class="k282-cham {{x.cls}}" role="img" title="{{x.ttChu}}" aria-label="{{x.ttChu}}"></span><span class="e">{{x.ten}}</span><span class="l">{{x.phu}}</span><span class="k282-hy"><sc-for list="{{x.huy}}" as="h"><span class="k282-huy{{h.hl}}">{{h.chu}}</span></sc-for></span><svg class="mui" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="{{x.mui}}"></path></svg></button><sc-if value="{{x.coDn}}"><button type="button" class="k282-nut" data-dn-nhanh="{{x.id}}" disabled="{{x.dangDn}}" onClick="{{x.dn}}">{{x.nhanDn}}</button></sc-if></div>
+<sc-if value="{{x.coDv}}"><div class="k282-dv" role="group" aria-label="Dịch vụ dùng {{x.ten}}"><span class="k282-ghi">Dùng cho</span><sc-for list="{{x.dv}}" as="v"><button type="button" class="k282-chip nho{{v.cls}}" data-dv="{{v.id}}" aria-pressed="{{v.on}}" title="{{v.tieuDe}}" disabled="{{v.tat}}" onClick="{{v.pick}}"><span class="k282-cham {{v.cham}}" role="img" aria-label="{{v.ttChu}}"></span>{{v.ten}}</button></sc-for></div></sc-if>
+<sc-if value="{{x.mo}}"><div id="k268-ct" data-k268-ct="{{ct.id}}" class="k282-ct" aria-live="polite">
+<section class="k282-the k282-qt" aria-label="Đăng nhập">
+<sc-if value="{{ct.coDvTen}}"><h2>{{ct.dvTen}}</h2></sc-if>
+<p class="k282-tt-chu" id="k282-ct-tt"><span class="k282-cham {{ct.ttCls}}" aria-hidden="true"></span> {{ct.ttChu}}</p>
+<sc-if value="{{ct.coLoi}}"><p role="alert" id="k282-ct-loi" class="k282-loi">{{ct.loi}}</p></sc-if>
+<sc-if value="{{ct.coKq}}"><p role="status" id="k268-dn-kq" class="{{ct.lopKq}}">{{ct.kq}}</p></sc-if>
+<sc-if value="{{ct.coBuoc}}"><p role="status" id="k268-dn-buoc" class="k282-ghi k282-dam">{{ct.buoc}}</p></sc-if>
+<sc-if value="{{ct.dangXem}}"><div id="k268-xem" class="{{ct.lopXem}}">
+<sc-if value="{{ct.coAnh}}"><img id="k268-xem-anh" alt="Trang trình duyệt đang đăng nhập" src="{{ct.anhXem}}" onClick="{{ct.phongTo}}"></sc-if>
+<sc-if value="{{ct.chuaAnh}}"><div class="k282-xem-cho" id="k268-xem-cho">{{ct.chuXem}}</div></sc-if>
+<p class="k282-ghi"><sc-if value="{{ct.coAnh}}">{{ct.chuXem}} </sc-if><button type="button" id="k268-xem-to" class="k282-nho" onClick="{{ct.phongTo}}">{{ct.nhanTo}}</button></p>
+</div></sc-if>
+<sc-if value="{{ct.cho2fa}}"><div data-dl-nhap-2fa="{{ct.id}}" class="k282-hang-tag">
+<label class="k282-ghi">Mã xác minh <input type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" value="{{ct.ma2fa}}" onInput="{{ct.doiMa2fa}}" class="k282-o-nho"></label>
+<button type="button" data-dl-gui-2fa="{{ct.id}}" class="k282-nut" onClick="{{ct.guiMa2fa}}">Gửi mã</button></div></sc-if>
+<sc-if value="{{ct.choHoanTatCodex}}"><div data-hoan-tat-codex="{{ct.id}}" class="k282-hang-tag">
+<sc-if value="{{ct.authUrlCodex}}"><a href="{{ct.authUrlCodex}}" target="_blank" rel="noreferrer">Mở trang cho phép {{ct.tenLienKet}}</a></sc-if>
+<sc-if value="{{ct.maCodex}}"><span class="k282-ghi" role="status">Mã <b data-ma-codex="{{ct.id}}">{{ct.maCodex}}</b>: ở trang đó, đăng nhập đúng tài khoản này, nhập mã (hoặc kiểm mã hiện sẵn có khớp không) rồi đồng ý. Duyệt xong thì ở đây tự nhận, không phải dán gì. Có nhiều tài khoản thì mở trang bằng cửa sổ ẩn danh để khỏi duyệt nhầm.</span></sc-if>
+<sc-if value="{{ct.khongMaCodex}}"><label class="k282-ghi">URL điều hướng về: <input type="text" autocomplete="off" placeholder="https://…/callback?code=…" value="{{ct.callbackUrl}}" onInput="{{ct.doiCallbackUrl}}" class="k282-o-nho"></label>
+<button type="button" data-hoan-tat-codex-nut="{{ct.id}}" class="k282-nut" onClick="{{ct.hoanTatLienKet}}">Hoàn tất liên kết</button></sc-if>
+<button type="button" class="k282-nut phu" onClick="{{ct.huyHoanTat}}">Huỷ</button></div></sc-if>
+<sc-if value="{{ct.coViecLam}}"><p class="k282-ghi" id="k282-viec-lam" role="status">{{ct.viecLam}}</p></sc-if>
+<div class="k282-hd">
+<sc-if value="{{ct.coDangNhap}}"><button type="button" id="k268-dn-tu-dong" class="{{ct.lopDn}}" onClick="{{ct.dangNhapTuDong}}" disabled="{{ct.tatDangNhap}}">Đăng nhập tự động</button></sc-if>
+<sc-if value="{{ct.coNoiKem}}"><label class="k282-cb"><input type="checkbox" id="k282-noi-kem" checked="{{ct.noiKem}}" onChange="{{ct.doiNoiKem}}"> Liên kết {{ct.tenLienKet}} luôn khi đăng nhập</label></sc-if>
+<button type="button" id="k282-lam-moi" class="k282-nut phu" onClick="{{ct.lamMoiHanMuc}}" disabled="{{ct.dangLamMoi}}" title="Hỏi lại nhà cung cấp hạn mức của MỘT tài khoản này; mỗi lần cách nhau tối thiểu 60 giây">{{ct.nhanLamMoi}}</button>
+<sc-if value="{{ct.coDangNhap}}"><sc-if value="{{ct.coXem}}"><button type="button" id="k268-theo-doi" class="k282-nut phu" onClick="{{ct.moXem}}" title="Xem trang trình duyệt đang đăng nhập (ảnh làm mới liên tục; cần can thiệp thì dùng «Đăng nhập tay»)">{{ct.nhanXem}}</button></sc-if>
+<sc-if value="{{ct.coTay}}"><button type="button" id="k268-dn-tay" class="k282-nut phu" onClick="{{ct.dangNhapTay}}" title="Bật trình duyệt từ xa với hồ sơ riêng của tài khoản này để bạn tự đăng nhập">Đăng nhập tay</button></sc-if><sc-if value="{{ct.coTheoDoiTrucTiep}}"><button type="button" id="k268-theo-doi-truc-tiep" class="{{ct.lopTrucTiep}}" onClick="{{ct.theoDoiTrucTiep}}" title="Mở màn hình đang đăng nhập tự động ở tab mới (trình duyệt có thể hỏi mã truy cập một lần)">{{ct.nhanTrucTiep}}</button></sc-if></sc-if>
+<sc-if value="{{ct.coLienKetCodex}}"><button type="button" data-lien-ket-codex="{{ct.id}}" class="{{ct.lopLk}}" onClick="{{ct.lienKetCodex}}">Liên kết {{ct.tenLienKet}}</button></sc-if>
+<sc-if value="{{ct.coThuLaiCodex}}"><button type="button" data-thu-lai-codex="{{ct.id}}" class="k282-nut phu" onClick="{{ct.thuLaiCodex}}">Liên kết lại {{ct.tenLienKet}}</button></sc-if>
+<sc-if value="{{ct.coTamDung}}"><button type="button" data-dl-tam-dung="{{ct.id}}" class="k282-nut phu" onClick="{{ct.doiTamDung}}">{{ct.nhanTamDung}}</button></sc-if>
+<button type="button" data-dl-xoa="{{ct.id}}" class="k282-nut nguy" onClick="{{ct.xoa}}">{{ct.nhanXoa}}</button>
+</div>
+</section>
 <div class="k282-luoi">
 <section class="k282-the" id="k282-han-muc" aria-label="Hạn mức">
-<h2>{{ct.tieuDe}}</h2>
-<div class="k282-hang-tag"><span class="k282-tag {{ct.ttCls}}">{{ct.ttNhan}}</span><span class="k282-tag">{{ct.goi}}</span><span class="k282-tag">{{ct.theNhom}}</span><sc-if value="{{ct.coGiu1}}"><span class="k282-tag ok">{{ct.giu1Chu}}</span></sc-if></div>
+<p class="k282-muc-nho">Hạn mức</p>
+<div class="k282-hang-tag"><span class="k282-tag">{{ct.goi}}</span><sc-if value="{{ct.coGiu1}}"><span class="k282-tag ok">{{ct.giu1Chu}}</span></sc-if></div>
 <sc-if value="{{ct.coCu}}"><p class="k282-cu">{{ct.cu}}</p></sc-if>
 <sc-for list="{{ct.thanh}}" as="m"><div class="k282-thanh" data-muc="{{m.id}}">
 <span class="tn">{{m.ten}}<sc-if value="{{m.coHang}}"><span class="k282-huy">{{m.hangChu}}</span></sc-if></span><span class="hoi">{{m.hoi}}</span>
 <div class="k282-dai{{m.het}}" role="progressbar" aria-valuemin="0" aria-valuemax="{{m.max}}" aria-valuenow="{{m.now}}" aria-label="{{m.ten}}"><i style="{{m.st}}"></i></div>
 <div class="con{{m.hetCls}}"><span class="k282-chu1"><sc-if value="{{m.coChinMinh}}"><span class="k282-huy">#1</span>Tài khoản này đang giữ hạng 1</sc-if><sc-if value="{{m.coNguoiKhac}}"><span class="k282-huy">#1</span>trong {{m.nhomChu}} đang giữ:<button type="button" class="k282-nho" data-giu1="{{m.giu1Id}}" title="Xem tài khoản đang giữ #1 của «{{m.ten}}»" onClick="{{m.nhay}}">{{m.giu1Ten}}</button></sc-if><sc-if value="{{m.coKhongAi}}">Chưa tài khoản nào trong {{m.nhomChu}} còn lượt để giữ #1</sc-if></span><span class="so-con">{{m.soCon}}</span></div>
 </div></sc-for>
-<sc-if value="{{ct.khongSo}}"><p class="k282-ghi" id="k282-khong-so">Chưa có số liệu hạn mức cho loại tài khoản này (nhà cung cấp không gửi). Trang không đoán số.</p></sc-if>
+<sc-if value="{{ct.coHanMucDuong}}"><p class="k282-ghi" id="k282-han-muc-duong">{{ct.hanMucDuong}}</p></sc-if>
+<sc-if value="{{ct.khongSo}}"><p class="k282-ghi" id="k282-khong-so">Chưa có số liệu hạn mức cho loại tài khoản này.</p><details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><span>Nhà cung cấp không gửi số liệu hạn mức; trang không đoán số.</span></div></details></sc-if>
 <div class="k282-chan"><span>Dùng lần cuối</span><span id="k282-cuoi">{{ct.cuoi}}</span></div>
 </section>
 <section class="k282-the" id="k282-thong-ke" aria-label="Thống kê yêu cầu">
@@ -324,10 +369,9 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <sc-if value="{{ct.khongCot}}"><p class="k282-ghi">{{ct.khongCotChu}}</p></sc-if>
 </section>
 </div>
-
-<section class="k282-the k282-qt" aria-label="Đăng nhập và bí mật">
-<p class="k282-muc-nho">Đăng nhập và bí mật</p>
-<p class="k282-ghi" id="k282-ghi-bi-mat">Thông tin kết nối luôn ẩn. Máy chủ chỉ ghi đè, không bao giờ gửi lại giá trị đã lưu.</p>
+<details class="k282-the k282-gap" id="k282-bi-mat"><summary>Mật khẩu và khoá đã lưu</summary><div class="k282-gap-than">
+<p class="k282-ghi" id="k282-ghi-bi-mat">Thông tin kết nối luôn ẩn.</p>
+<details class="giup"><summary>Tìm hiểu thêm</summary><div class="giup-nd"><span>Máy chủ chỉ ghi đè khi bạn đổi, không bao giờ gửi lại giá trị đã lưu.</span></div></details>
 <sc-if value="{{ct.coDiaChi}}"><dl class="k282-truong"><dt>Địa chỉ API</dt><dd data-k268-gt="dia-chi">{{ct.diaChi}}</dd><div><button type="button" class="k282-nho" id="k282-sua-dia-chi" onClick="{{ct.suaDiaChi}}">Sửa</button></div></dl></sc-if>
 <dl class="k282-truong"><dt>{{ct.nhanBiMat}}</dt><dd data-k268-gt="bi-mat">{{ct.biMatChu}}</dd><div><button type="button" class="k282-nho" id="k282-doi-bi-mat" onClick="{{ct.doiBiMat}}">Đổi</button></div></dl>
 <sc-if value="{{ct.coKhoaOtp}}"><dl class="k282-truong"><dt>Khoá OTP</dt><dd data-k268-gt="khoa-otp">{{ct.otpKhoaChu}}</dd><div><button type="button" class="k282-nho" id="k282-doi-otp" onClick="{{ct.doiOtp}}">{{ct.nhanDoiOtp}}</button></div></dl></sc-if>
@@ -339,50 +383,30 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <sc-if value="{{ct.sua.coLoi}}"><p role="alert" id="k282-sua-loi" class="k282-loi">{{ct.sua.loi}}</p></sc-if>
 <div class="k282-hd"><button type="submit" id="k282-sua-luu" class="k282-nut" disabled="{{ct.sua.dang}}">Lưu (ghi đè)</button><button type="button" id="k282-sua-huy" class="k282-nut phu" onClick="{{ct.sua.huy}}">Huỷ</button></div>
 </form></sc-if>
-<sc-if value="{{ct.coLoi}}"><p role="alert" id="k282-ct-loi" class="k282-loi">{{ct.loi}}</p></sc-if>
-<sc-if value="{{ct.coKq}}"><p role="status" id="k268-dn-kq" class="{{ct.lopKq}}">{{ct.kq}}</p></sc-if>
-<sc-if value="{{ct.coBuoc}}"><p role="status" id="k268-dn-buoc" class="k282-ghi k282-dam">{{ct.buoc}}</p></sc-if>
-<sc-if value="{{ct.dangXem}}"><div id="k268-xem" class="{{ct.lopXem}}">
-<sc-if value="{{ct.coAnh}}"><img id="k268-xem-anh" alt="Trang trình duyệt đang đăng nhập" src="{{ct.anhXem}}" onClick="{{ct.phongTo}}"></sc-if>
-<sc-if value="{{ct.chuaAnh}}"><div class="k282-xem-cho" id="k268-xem-cho">{{ct.chuXem}}</div></sc-if>
-<p class="k282-ghi"><sc-if value="{{ct.coAnh}}">{{ct.chuXem}} </sc-if><button type="button" id="k268-xem-to" class="k282-nho" onClick="{{ct.phongTo}}">{{ct.nhanTo}}</button></p>
+</div></details>
 </div></sc-if>
-<sc-if value="{{ct.cho2fa}}"><div data-dl-nhap-2fa="{{ct.id}}" class="k282-hang-tag">
-<label class="k282-ghi">Mã 2FA <input type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" value="{{ct.ma2fa}}" onInput="{{ct.doiMa2fa}}" class="k282-o-nho"></label>
-<button type="button" data-dl-gui-2fa="{{ct.id}}" class="k282-nut" onClick="{{ct.guiMa2fa}}">Gửi mã</button></div></sc-if>
-<sc-if value="{{ct.choHoanTatCodex}}"><div data-hoan-tat-codex="{{ct.id}}" class="k282-hang-tag">
-<sc-if value="{{ct.authUrlCodex}}"><a href="{{ct.authUrlCodex}}" target="_blank" rel="noreferrer">Mở trang cho phép Codex</a></sc-if>
-<label class="k282-ghi">URL điều hướng về: <input type="text" autocomplete="off" placeholder="https://…/callback?code=…" value="{{ct.callbackUrl}}" onInput="{{ct.doiCallbackUrl}}" class="k282-o-nho"></label>
-<button type="button" data-hoan-tat-codex-nut="{{ct.id}}" class="k282-nut" onClick="{{ct.hoanTatLienKet}}">Hoàn tất liên kết</button>
-<button type="button" class="k282-nut phu" onClick="{{ct.huyHoanTat}}">Huỷ</button></div></sc-if>
-<div class="k282-hd">
-<sc-if value="{{ct.coDangNhap}}"><button type="button" id="k268-dn-tu-dong" class="k282-nut" onClick="{{ct.dangNhapTuDong}}" disabled="{{ct.tatDangNhap}}">Đăng nhập tự động</button></sc-if>
-<button type="button" id="k282-lam-moi" class="k282-nut phu" onClick="{{ct.lamMoiHanMuc}}" disabled="{{ct.dangLamMoi}}" title="Hỏi lại nhà cung cấp hạn mức của MỘT tài khoản này; mỗi lần cách nhau tối thiểu 60 giây">{{ct.nhanLamMoi}}</button>
-<sc-if value="{{ct.coDangNhap}}"><sc-if value="{{ct.coXem}}"><button type="button" id="k268-theo-doi" class="k282-nut phu" onClick="{{ct.moXem}}" title="Xem trang trình duyệt đang đăng nhập (ảnh làm mới liên tục; cần can thiệp thì dùng «Đăng nhập tay»)">{{ct.nhanXem}}</button></sc-if>
-<sc-if value="{{ct.coTay}}"><button type="button" id="k268-dn-tay" class="k282-nut phu" onClick="{{ct.dangNhapTay}}" title="Bật trình duyệt từ xa với hồ sơ riêng của tài khoản này để bạn tự đăng nhập">Đăng nhập tay</button></sc-if><sc-if value="{{ct.coTheoDoiTrucTiep}}"><button type="button" id="k268-theo-doi-truc-tiep" class="k282-nut phu" onClick="{{ct.theoDoiTrucTiep}}" title="Mở màn hình đang đăng nhập tự động ở tab mới (trình duyệt có thể hỏi mã truy cập một lần)">Theo dõi trực tiếp</button></sc-if></sc-if>
-<sc-if value="{{ct.coLienKetCodex}}"><button type="button" data-lien-ket-codex="{{ct.id}}" class="k282-nut phu" onClick="{{ct.lienKetCodex}}">Liên kết Codex</button></sc-if>
-<sc-if value="{{ct.coThuLaiCodex}}"><button type="button" data-thu-lai-codex="{{ct.id}}" class="k282-nut phu" onClick="{{ct.thuLaiCodex}}">Thử liên kết Codex lại</button></sc-if>
-<sc-if value="{{ct.coTamDung}}"><button type="button" data-dl-tam-dung="{{ct.id}}" class="k282-nut phu" onClick="{{ct.doiTamDung}}">{{ct.nhanTamDung}}</button></sc-if>
-<button type="button" data-dl-xoa="{{ct.id}}" class="k282-nut nguy" onClick="{{ct.xoa}}">{{ct.nhanXoa}}</button>
+</div></sc-for>
 </div>
-<sc-if value="{{ct.coTheoDoiTrucTiep}}"><p class="k282-ghi">Xem trình duyệt đang đăng nhập; gặp CAPTCHA/xác minh thì tự xử lý rồi bấm Đăng nhập tự động lần nữa</p></sc-if>
-</section>
-</sc-if>
-</div>
+<sc-if value="{{tong.rong}}"><div class="k282-the" id="k282-rong"><h2>{{tong.rongTieu}}</h2><sc-if value="{{dlChuaCo}}"><span class="nhan-chua-co">{{chuaCoChu}}</span></sc-if><p class="k282-ghi">{{tong.rongChu}}</p></div></sc-if>
+<sc-if value="{{tong.coKhoa}}"><p class="k282-ghi" id="k282-khoa-api">{{tong.khoaChu}} <button type="button" class="k282-link" onClick="{{tong.moProvider}}">Xem ở trang Provider</button></p></sc-if>
+<sc-if value="{{tong.coTk}}"><label class="k282-cb"><input type="checkbox" id="dl-tu-dong-lai" checked="{{tong.tuDongLai}}" onChange="{{tong.doiTuDongLai}}">Tự đăng nhập lại khi phiên hết hạn</label></sc-if>
 
 </div>
 </sc-if>
 
 
 <sc-if value="{{laPv}}">
-<div data-provider="{{pv.id}}" style="display:flex;flex-direction:column;gap:12px;min-width:0">
-<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;flex:0 0 auto"><div style="position:relative;flex:0 0 auto"><button type="button" id="chon-pv" aria-haspopup="listbox" aria-expanded="{{pvHang.open}}" aria-label="Provider: {{pvHang.cur}}" onClick="{{pvHang.toggle}}" style="{{pvHang.btn}}"><i style="{{pvHang.curDot}}"></i><span>{{pvHang.cur}}</span><span style="font-size:12px;opacity:.7">{{pvHang.curDem}}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="{{pvHang.chev}}"><path d="M6 9l6 6 6-6"></path></svg></button><sc-if value="{{pvHang.open}}"><div aria-hidden="true" onClick="{{pvHang.dong}}" style="position:fixed;inset:0;z-index:14"></div><div role="listbox" aria-label="Danh sách provider" style="position:absolute;top:calc(100% + 6px);left:0;z-index:15;min-width:240px;max-width:calc(100vw - 32px);box-sizing:border-box;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(24,24,22,0.14);padding:6px;display:flex;flex-direction:column;gap:2px"><sc-for list="{{pvHang.items}}" as="u"><button type="button" role="option" data-pv="{{u.id}}" aria-selected="{{u.on}}" onClick="{{u.pick}}" style="{{u.st}}"><i style="{{u.dot}}"></i><span style="flex:1 1 auto;text-align:left">{{u.nhan}}</span><span style="font-size:12px;color:var(--mute)">{{u.dem}}</span></button></sc-for></div></sc-if></div><span aria-hidden="true" style="flex:0 0 auto;width:1px;height:28px;background:#CFCCC3"></span><div role="tablist" aria-label="Mục trong provider" style="display:flex;gap:8px;flex:0 0 auto"><sc-for list="{{c3}}" as="c"><button type="button" role="tab" data-pv-tab="{{c.id}}" aria-selected="{{c.on}}" onClick="{{c.pick}}" style="{{c.st}}"><span>{{c.nhan}}</span><span style="font-size:12px;opacity:.7">{{c.dem}}</span></button></sc-for></div></div>
+<div data-provider="{{pv.id}}" class="pv-khung">
+<nav class="pv-ds" aria-label="Nhà cung cấp"><sc-for list="{{pvHang.items}}" as="u"><button type="button" class="pv-o" data-pv="{{u.id}}" aria-pressed="{{u.on}}" title="{{u.tieuDe}}" onClick="{{u.pick}}"><span class="k282-cham {{u.cham}}" aria-hidden="true"></span><span class="e">{{u.nhan}}</span><span class="l">{{u.phu}}</span></button></sc-for>
+<sc-if value="{{pvHang.coChua}}"><details class="pv-chua" id="pv-chua"><summary>Chưa dùng · {{pvHang.soChua}}</summary><div class="pv-chua-ds"><sc-for list="{{pvHang.chua}}" as="u"><button type="button" class="pv-o" data-pv-chua="{{u.id}}" aria-pressed="{{u.on}}" title="{{u.tieuDe}}" onClick="{{u.pick}}"><span class="k282-cham" aria-hidden="true"></span><span class="e">{{u.nhan}}</span></button></sc-for></div></details></sc-if></nav>
+<div class="pv-chinh">
+<div class="k282-dau"><div><h2 class="pv-ten">{{pv.ten}}</h2><p class="k282-ghi" id="pv-tt">{{pv.phu}}</p></div><div role="tablist" aria-label="Mục trong provider" class="k282-chips"><sc-for list="{{c3}}" as="c"><button type="button" role="tab" data-pv-tab="{{c.id}}" aria-selected="{{c.on}}" class="k282-chip" onClick="{{c.pick}}"><span>{{c.nhan}}</span><span class="n">{{c.dem}}</span></button></sc-for></div></div>
 
-<sc-if value="{{coMdDau}}"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-weight:600">{{pv.ten}} · model</span><div style="display:inline-flex;align-items:center;gap:6px"><input type="search" id="loc-md" placeholder="Lọc model…" aria-label="Lọc model…" value="{{md.tuKhoa}}" onInput="{{md.doiLoc}}" style="min-height:32px;box-sizing:border-box;border:1px solid var(--line);border-radius:16px;padding:0 12px;font:inherit;font-size:13px;background:var(--card);color:var(--ink);width:180px;max-width:100%"><span id="dem-loc-md" data-dem-loc="" style="font-size:12px;color:var(--mute);white-space:nowrap">{{md.demLoc}}</span></div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="nut-luu-md" onClick="{{md.luu}}" disabled="{{md.khongSua}}" style="{{md.luuSt}}">{{md.luuNhan}}</button><button type="button" id="nut-lam-moi-md" onClick="{{md.moi}}" disabled="{{md.dang}}" style="{{md.moiSt}}">{{md.moiNhan}}</button></div></div></sc-if>
+<sc-if value="{{coMdDau}}"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div style="display:inline-flex;align-items:center;gap:6px"><input type="search" id="loc-md" placeholder="Lọc model…" aria-label="Lọc model…" value="{{md.tuKhoa}}" onInput="{{md.doiLoc}}" style="min-height:32px;box-sizing:border-box;border:1px solid var(--line);border-radius:16px;padding:0 12px;font:inherit;font-size:13px;background:var(--card);color:var(--ink);width:180px;max-width:100%"><span id="dem-loc-md" data-dem-loc="" style="font-size:12px;color:var(--mute);white-space:nowrap">{{md.demLoc}}</span></div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="nut-luu-md" onClick="{{md.luu}}" disabled="{{md.khongSua}}" style="{{md.luuSt}}">{{md.luuNhan}}</button><button type="button" id="nut-lam-moi-md" onClick="{{md.moi}}" disabled="{{md.dang}}" style="{{md.moiSt}}">{{md.moiNhan}}</button></div></div></sc-if>
 <sc-if value="{{coMd}}">
 <sc-for list="{{md.nhom}}" as="g">
 <section data-nhom-md="{{g.ma}}" aria-label="{{g.ten}}" style="background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden">
-<div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 16px;min-height:44px;background:#FBFAF8;border-bottom:{{g.vienDuoi}}">
+<div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 16px;min-height:44px;background:#FBFAF8;border-bottom:{{g.vienDuoi}}">
 <button type="button" data-mo-nhom="{{g.ma}}" aria-expanded="{{g.mo}}" aria-label="{{g.ten}}: {{g.dem}}" onClick="{{g.bat}}" style="flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:8px;border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer;padding:4px 0">
 <span style="font-size:11px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)">{{g.ten}}</span>
 <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mute)"><span data-nhom-dem="{{g.ma}}">{{g.dem}}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="{{g.chev}}"><path d="M9 6l6 6-6 6"></path></svg></span>
@@ -395,11 +419,11 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <sc-if value="{{g.mo}}">
 <div data-danh-sach-md="{{g.ma}}" class="luoi-md" style="border-top:{{g.vienDuoi}}">
 <sc-for list="{{g.rows}}" as="m">
-<div data-model="{{m.id}}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 8px;height:36px;min-height:36px;max-height:38px;box-sizing:border-box;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden">
-<span style="flex:1 1 0;min-width:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:{{m.idColor}}" title="{{m.id}}">{{m.id}}</span>
+<div data-model="{{m.id}}" class="md-row">
+<span style="flex:1 1 0;min-width:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.25;overflow-wrap:anywhere;color:{{m.idColor}}">{{m.id}}</span>
 <div style="display:flex;align-items:center;gap:6px;flex:0 0 auto">
 <sc-if value="{{m.laMacDinh}}"><span data-mac-dinh="{{m.id}}" style="display:inline-flex;align-items:center;padding:1px 6px;border-radius:10px;font-size:11px;font-weight:600;background:#E2F0ED;color:#0B5A53;white-space:nowrap">Mặc định</span></sc-if>
-<sc-if value="{{m.coTheDatMacDinh}}"><button type="button" data-dat-mac-dinh="{{m.id}}" onClick="{{m.datMacDinh}}" title="Đặt làm model mặc định" style="box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);padding:1px 6px;font-size:11px;cursor:pointer;white-space:nowrap">Đặt mặc định</button></sc-if>
+<sc-if value="{{m.coTheDatMacDinh}}"><button type="button" class="md-dat" data-dat-mac-dinh="{{m.id}}" onClick="{{m.datMacDinh}}" title="Đặt làm model mặc định" style="box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);padding:1px 6px;font-size:11px;cursor:pointer;white-space:nowrap">Đặt mặc định</button></sc-if>
 <button type="button" role="switch" data-cong-tac="{{m.id}}" aria-checked="{{m.batChu}}" aria-label="Bật tắt model {{m.id}}" onClick="{{m.doiBat}}" style="{{m.switchSt}}"><span style="{{m.knobSt}}"></span></button>
 </div>
 </div>
@@ -410,6 +434,7 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 </sc-for>
 </sc-if>
 
+<sc-if value="{{coPvTk}}"><div class="k282-ds" id="pv-tk"><sc-if value="{{coXoay}}"><p class="k282-ghi" id="pv-xoay">Ba tài khoản thay phiên nhau: tài khoản đang trả lời hết lượt hoặc lỗi thì chuyển ngay sang «Dự phòng». Từ tài khoản thứ tư là dự trữ, tự lên thay khi có cái hỏng.</p></sc-if><sc-for list="{{pvTk}}" as="x"><button type="button" class="pv-o the" data-pv-tk="{{x.id}}" onClick="{{x.mo}}"><span class="k282-cham {{x.cls}}" aria-hidden="true"></span><span class="e">{{x.ten}}<sc-if value="{{x.coNghi}}"><span class="cb-phu" data-pv-nghi style="white-space:normal">{{x.nghi}}</span></sc-if></span><span class="l">{{x.phu}}</span></button></sc-for></div></sc-if>
 <sc-if value="{{coPvRows}}">
 <div style="display:flex;flex-direction:column;gap:8px">
 <sc-for list="{{pvRows}}" as="r">
@@ -428,7 +453,7 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 <div style="border:1px solid var(--line);border-radius:12px;background:#fff;padding:12px 14px;display:flex;flex-direction:column;gap:10px">
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-weight:600">{{r.b.ten}}</span><span style="{{r.pillSt}}">{{r.pill}}</span><sc-if value="{{r.coVt}}"><span style="{{r.vtSt}}">{{r.vt}}</span></sc-if><sc-if value="{{r.dangDung}}"><span style="{{r.ddSt}}">Đang dùng</span></sc-if></div>
 <sc-if value="{{r.b.coErr}}"><div role="alert" style="padding:8px 12px;border-radius:10px;background:#FBE4E1;color:#8A1C12;font-size:13px;text-wrap:pretty">{{r.b.err}}</div></sc-if>
-<div style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:13px"><sc-for list="{{r.b.kv}}" as="x"><span style="color:var(--mute)">{{x.k}}</span><span data-kv="{{x.ma}}" style="min-width:0;overflow-wrap:anywhere">{{x.v}}</span></sc-for></div>
+<div class="pv-kv"><sc-for list="{{r.b.kv}}" as="x"><span style="color:var(--mute)">{{x.k}}</span><span data-kv="{{x.ma}}" style="min-width:0;overflow-wrap:anywhere">{{x.v}}</span></sc-for></div>
 <sc-if value="{{r.coBars}}"><div style="display:flex;flex-direction:column;gap:8px"><sc-for list="{{r.bars}}" as="p">
 <div data-thanh-hm="{{p.ma}}" style="display:flex;flex-direction:column;gap:3px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute)"><span>{{p.ten}}</span><span>{{p.reset}}</span></div>
 <div style="display:flex;align-items:center;gap:8px"><div style="flex:1 1 0;height:6px;border-radius:4px;background:#EFEDE8;overflow:hidden"><span style="{{p.fill}}"></span></div><span style="font-size:12px;font-weight:600;min-width:64px;text-align:right">{{p.txt}}</span></div></div>
@@ -442,30 +467,37 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 </div>
 </sc-if>
 
-<sc-if value="{{pvTrong.co}}"><div id="pv-trong" style="border:1px dashed #CFCCC3;border-radius:14px;padding:32px 16px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;color:var(--mute)"><span style="text-wrap:pretty;max-width:52ch">{{pvTrong.ghi}}</span><sc-if value="{{pvTrong.coNut}}"><button type="button" id="nut-mo-tk" onClick="{{pvTrong.nut}}" style="min-height:40px;padding:0 18px;border-radius:20px;border:0;background:#181816;color:#fff;font:inherit;font-size:13px;font-weight:500">Mở tab Tài khoản</button></sc-if></div></sc-if>
+<sc-if value="{{pvTrong.co}}"><div id="pv-trong" style="border:1px dashed #CFCCC3;border-radius:14px;padding:32px 16px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;color:var(--mute)"><sc-if value="{{pvTrong.chuaCo}}"><span class="nhan-chua-co">{{chuaCoChu}}</span></sc-if><sc-if value="{{pvTrong.coGhi}}"><span style="text-wrap:pretty;max-width:52ch">{{pvTrong.ghi}}</span></sc-if><sc-if value="{{pvTrong.coNut}}"><button type="button" id="nut-mo-tk" class="nut nut-chinh nut-nho" onClick="{{pvTrong.nut}}">{{pvTrong.nhanNut}}</button></sc-if></div></sc-if>
+</div>
 </div>
 </sc-if>
 
 <sc-if value="{{laCb}}">
-<div data-combo-tab style="display:flex;flex-direction:column;gap:12px;min-width:0">
-<div style="display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap"><span style="font-weight:600">Combo</span><span style="font-size:12px;color:var(--mute)">Model ảo chạy lần lượt nhiều bậc, lùi theo mã HTTP. Gọi bằng model <span style="font-family:ui-monospace,Menlo,Consolas,monospace">combo/&lt;tên&gt;</span>.</span></div>
-<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="nut-goi-y-combo" onClick="{{cb.goiY}}" disabled="{{cb.dangGoiY}}" style="{{cb.goiYSt}}">{{cb.goiYnhan}}</button></div>
-<sc-if value="{{cb.coGoiY}}">
-<div data-goi-y-combo style="border:1px dashed #CFCCC3;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px">
-<div style="font-size:12px;color:var(--mute)">{{cb.nguyenTac}}</div>
-<div style="display:flex;flex-direction:column;gap:4px"><sc-for list="{{cb.goiYbuoc}}" as="b"><div style="display:flex;align-items:center;gap:8px;font-size:13px;flex-wrap:wrap"><span style="{{b.vtSt}}">{{b.vt}}</span><span style="font-family:ui-monospace,Menlo,Consolas,monospace">{{b.model}}</span><span style="color:var(--mute)">{{b.tenModule}}</span></div></sc-for></div>
-<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="ten-combo-moi" placeholder="Tên combo…" aria-label="Tên combo" value="{{cb.tenMoi}}" onInput="{{cb.doiTen}}" style="min-height:36px;box-sizing:border-box;border:1px solid var(--line);border-radius:16px;padding:0 12px;font:inherit;font-size:13px;background:var(--card);color:var(--ink);width:200px;max-width:100%"><button type="button" id="nut-tao-combo" onClick="{{cb.tao}}" disabled="{{cb.dangTao}}" style="{{cb.taoSt}}">Tạo combo</button></div>
-</div>
+<div data-combo-tab class="k282">
+<div class="k282-dau"><div><h2 class="pv-ten">Combo</h2><p class="k282-ghi">Một tên gọi, nhiều model phía sau: model đầu lỗi hoặc hết lượt thì tự chuyển sang model kế.</p></div><sc-if value="{{cb.dongForm}}"><div class="k282-hd"><button type="button" id="nut-goi-y-combo" class="k282-nut phu" onClick="{{cb.goiY}}" disabled="{{cb.dangGoiY}}">{{cb.goiYnhan}}</button><button type="button" id="nut-moi-combo" class="k282-nut" onClick="{{cb.moi}}">+ Tạo combo</button></div></sc-if></div>
+<sc-if value="{{cb.moForm}}">
+<form id="form-combo" class="k282-the cb-form" novalidate onSubmit="{{cb.tao}}">
+<h2>{{cb.tieuDe}}</h2>
+<label class="k282-o">Tên combo<input id="ten-combo-moi" autocomplete="off" spellcheck="false" placeholder="vd. hang-ngay" value="{{cb.tenMoi}}" onInput="{{cb.doiTen}}"></label>
+<div class="k282-ds" role="list" aria-label="Thứ tự model"><sc-for list="{{cb.buocMoi}}" as="b"><div class="cb-buoc" role="listitem" data-cb-buoc="{{b.model}}"><span class="k282-huy">{{b.vt}}</span><span class="cb-md" title="{{b.model}}"><b>{{b.ten}}</b><span class="cb-phu">{{b.phu}}</span></span><button type="button" class="k282-nho" data-cb-len="{{b.i}}" aria-label="Đưa {{b.model}} lên" disabled="{{b.dau}}" onClick="{{b.len}}">↑</button><button type="button" class="k282-nho" data-cb-xuong="{{b.i}}" aria-label="Đưa {{b.model}} xuống" disabled="{{b.cuoi}}" onClick="{{b.xuong}}">↓</button><button type="button" class="k282-nho" data-cb-bo="{{b.i}}" aria-label="Bỏ {{b.model}}" onClick="{{b.bo}}">Bỏ</button></div></sc-for></div>
+<sc-if value="{{cb.coThem}}"><div style="display:flex;flex-direction:column;gap:8px"><p class="k282-ghi">{{cb.themChu}}</p>
+<sc-if value="{{cb.coLoc}}"><div class="k282-chips" role="group" aria-label="Lọc model theo việc"><sc-for list="{{cb.loc}}" as="v"><button type="button" class="k282-chip nho" data-cb-viec="{{v.ma}}" aria-pressed="{{v.on}}" onClick="{{v.pick}}">{{v.ten}} <span class="n">{{v.n}}</span></button></sc-for></div></sc-if>
+<sc-if value="{{cb.coTim}}"><input id="cb-tim" type="search" aria-label="Tìm model" placeholder="Tìm model…" value="{{cb.tim}}" onInput="{{cb.doiTim}}" class="k282-tim"></sc-if>
+<div class="cb-chon"><sc-for list="{{cb.them}}" as="m"><button type="button" class="cb-them" data-cb-them="{{m.id}}" title="{{m.id}}" onClick="{{m.pick}}"><span class="cb-md"><b>{{m.ten}}</b><span class="cb-phu">{{m.phu}}</span></span></button></sc-for></div></div></sc-if>
+<sc-if value="{{cb.hetModel}}"><p class="k282-ghi" id="cb-het-model">Chưa có model nào để chọn. Đăng nhập một tài khoản hoặc thêm khoá API trước.</p></sc-if>
+<div class="k282-hd"><button type="submit" id="nut-tao-combo" class="k282-nut" disabled="{{cb.dangTao}}">{{cb.nhanTao}}</button><button type="button" id="nut-huy-combo" class="k282-nut phu" onClick="{{cb.huy}}">Huỷ</button></div>
+</form>
 </sc-if>
 <sc-if value="{{cb.coDs}}">
 <div style="display:flex;flex-direction:column;gap:8px"><sc-for list="{{cb.ds}}" as="c">
 <div data-combo="{{c.ten}}" style="background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px;display:flex;flex-direction:column;gap:8px">
-<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-weight:600">{{c.ten}}</span><span style="font-size:12px;color:var(--mute)">gọi: <span style="font-family:ui-monospace,Menlo,Consolas,monospace">combo/{{c.ten}}</span></span><span style="flex:1 1 auto"></span><button type="button" data-xoa-combo="{{c.ten}}" onClick="{{c.xoa}}" disabled="{{c.dangXoa}}" style="{{c.xoaSt}}">{{c.xoaNhan}}</button></div>
-<div style="display:flex;flex-direction:column;gap:4px"><sc-for list="{{c.buoc}}" as="b"><div style="display:flex;align-items:center;gap:8px;font-size:13px;flex-wrap:wrap"><span style="{{b.vtSt}}">{{b.vt}}</span><span style="font-family:ui-monospace,Menlo,Consolas,monospace">{{b.model}}</span><sc-if value="{{b.dau}}"><span data-dang-dung-1 style="{{b.ddSt}}">Đang dùng #1</span></sc-if></div></sc-for></div>
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-weight:600">{{c.ten}}</span><span class="cb-viec">{{c.tom}}</span><span style="font-size:12px;color:var(--mute)">gọi: <span style="font-family:ui-monospace,Menlo,Consolas,monospace">combo/{{c.ten}}</span></span><span style="flex:1 1 auto"></span><button type="button" data-sua-combo="{{c.ten}}" class="k282-nut phu" onClick="{{c.sua}}">Sửa</button><button type="button" data-xoa-combo="{{c.ten}}" onClick="{{c.xoa}}" disabled="{{c.dangXoa}}" style="{{c.xoaSt}}">{{c.xoaNhan}}</button></div>
+<div style="display:flex;flex-direction:column;gap:4px"><sc-for list="{{c.buoc}}" as="b"><div class="cb-hang" data-cb-bac="{{b.model}}"><span style="{{b.vtSt}}">{{b.vt}}</span><span class="cb-md" title="{{b.model}}"><b>{{b.ten}}</b><span class="cb-phu">{{b.phu}}</span></span><span data-cb-tt style="{{b.ttSt}}">{{b.tt}}</span></div></sc-for></div>
 </div>
 </sc-for></div>
 </sc-if>
-<sc-if value="{{cb.trong}}"><div style="border:1px dashed #CFCCC3;border-radius:14px;padding:32px 16px;text-align:center;color:var(--mute)">Chưa có combo nào — bấm «Gợi ý combo mặc định» rồi tạo.</div></sc-if>
+<sc-if value="{{cb.chuaCo}}"><div class="dong-nut"><span class="nhan-chua-co">{{chuaCoChu}}</span></div></sc-if>
+<sc-if value="{{cb.trong}}"><div style="border:1px dashed #CFCCC3;border-radius:14px;padding:32px 16px;text-align:center;color:var(--mute)">Chưa có combo nào. Bấm «Gợi ý» để lấy sẵn thứ tự từ các tài khoản đang chạy, hoặc «+ Tạo combo» để tự xếp.</div></sc-if>
 </div>
 </sc-if>
 
@@ -486,7 +518,7 @@ main.pg{padding:20px 40px 24px 32px;gap:12px}
 //   dùng cho dạng sửa {"giu","them"} của POST …/cai) — thêm / thay / xoá từng khoá; nhãn nhỏ = sức khoẻ thật (…/suc-khoe).
 //   Provider = mỗi nguồn AI ĐÃ CÀI (chưa khoá vẫn hiện, tab rỗng chỉ chỗ thêm khoá); Model = /v1/models theo tiền tố,
 //   chia nhóm thu gọn; Tài khoản = sức khoẻ + bộ đếm dùng từng khoá (trường tuỳ chọn — thiếu thì ẩn).
-//   Combo (NV221): tab riêng — liệt kê combo, tạo/xoá, thứ tự bậc, ô «Đang dùng #1», nút gợi ý thứ tự mặc định.
+//   Combo (NV221): tab riêng — liệt kê combo, tạo/xoá, thứ tự và trạng thái từng bậc, nút gợi ý thứ tự mặc định.
 // Tab chọn bằng bảng xổ «AI ▾» (như demo — trang không có hàng tab riêng) và neo #<neo> của dòng DIEU_KIEN; #tk-<id>
 // (Studio, trang Module trỏ về) mở Tài khoản với biểu mẫu thêm khoá của đúng module. Không tên module nào ở đây.
 const K = window.Khung;
@@ -495,7 +527,7 @@ const tabTheoNeo = () => TAB.find((ma) => K.DIEU_KIEN[ma].neo && location.hash =
 // ---- chép nguyên từ Bo-nao.dc.html ----
 const TONE = { ok: 'background:#E2F0ED;color:#0B5A53', warn: 'background:#FBEFD5;color:#7A4B00', bad: 'background:#FBE4E1;color:#B42318', mute: 'background:#EFEDE8;color:#66645F' };
 const pillSt = (t) => 'flex:0 0 auto;padding:3px 12px;border-radius:14px;font-size:12px;font-weight:500;white-space:nowrap;' + TONE[t];
-const btnSt = (o) => 'flex:0 0 auto;min-height:44px;padding:0 16px;border-radius:20px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;' + (o && o.pri ? 'background:#181816;border-color:#181816;color:#fff;' : '') + (o && o.bad ? 'background:#FBE4E1;border-color:#B42318;color:#B42318;' : '') + (o && o.off ? 'opacity:.45;' : '');
+const btnSt = (o) => 'flex:0 0 auto;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;' + (o && o.pri ? 'background:#181816;border-color:#181816;color:#fff;' : '') + (o && o.bad ? 'background:#FBE4E1;border-color:#B42318;color:#B42318;' : '') + (o && o.off ? 'opacity:.45;' : '');
 const chipSt = (on) => btnSt({ pri: on });
 const vSt = (x) => 'min-width:0;overflow-wrap:anywhere;font-size:14px;' + (x.mono ? 'font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;' : '') + (x.mute ? 'color:var(--mute);' : '');
 // Màu chấm của provider: demo tô màu thương hiệu từng nhà; provider không có trong bảng của demo thì dùng #6B7280 —
@@ -511,6 +543,7 @@ const NHOM = [['api', 'API']];
 // Nhóm chỉ có khi có model mang mã đó (như demo lọc nhóm rỗng): module khai `anh` mà không đánh dấu model nào thì không
 // có nhóm «Tạo ảnh» — chưa có dữ liệu thì ẩn, không dựng khung rỗng.
 const TEN_NHOM_MD = { chat: 'Trò chuyện', anh: 'Tạo ảnh', video: 'Video' };
+const TEN_VIEC_THEM = { tep: 'Gửi tệp' };
 // Chip «#n» (màu chip vị trí của demo) và «Đang dùng» (chip đen nổi bật, như chip đang chọn của demo); chip phụ của demo.
 const VT_ST = 'flex:0 0 auto;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600;background:#FBEFD5;color:#7A4B00;white-space:nowrap';
 const DD_ST = 'flex:0 0 auto;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600;background:#181816;color:#fff;white-space:nowrap';
@@ -518,7 +551,7 @@ const PHU_ST = 'flex:0 0 auto;font-size:12px;color:var(--mute);padding:3px 10px;
 // Trạng thái hạn mức theo việc (`han_muc[].trang_thai` của …/suc-khoe — hợp đồng ở app/kham_pha.py) → chữ + màu demo.
 const TT_HM = { dung_duoc: ['còn dùng được', 'ok'], het_han_muc: ['hết hạn mức', 'warn'], bi_tu_choi: ['bị từ chối', 'bad'],
   chua_ro: ['chưa rõ (chưa dùng thật lần nào)', 'mute'] };
-const tenViec = (ma) => TEN_NHOM_MD[ma] || ma;
+const tenViec = (ma) => TEN_NHOM_MD[ma] || TEN_VIEC_THEM[ma] || ma;
 function chuHm(h) {
   const [chu, tone] = TT_HM[h.trang_thai] || [String(h.trang_thai || 'không rõ'), 'mute'];
   let c = chu + (h.trang_thai === 'bi_tu_choi' && h.ma != null ? ' (HTTP ' + h.ma + ')' : '');
@@ -556,7 +589,7 @@ function suDung(k, soKhoa) {
       fill: 'display:block;height:100%;border-radius:4px;width:' + pct + '%;background:' + mau };
   });
   const kv = [];
-  if (vt) kv.push({ ma: 'thu-tu', k: 'Thứ tự khoá', v: '#' + vt + ' / ' + soKhoa + ' — xoay vòng: mỗi yêu cầu bắt đầu ở khoá kế tiếp, lỗi hoặc hết hạn mức thì chuyển khoá sau' });
+  if (vt) kv.push({ ma: 'thu-tu', k: 'Thứ tự khoá', v: '#' + vt + ' / ' + soKhoa + ' (xoay vòng)' });
   if (hm.length) kv.push({ ma: 'da-dung', k: 'Đã dùng', v: luot + ' lượt thành công' + (k.so_429 ? ' · ' + k.so_429 + ' lần hết hạn mức (429)' : '') + ' (từ lần khởi động / lưu khoá gần nhất)' });
   if (hm.length) kv.push({ ma: 'dung-cuoi', k: 'Lần dùng cuối', v: k.dung_cuoi ? K.tuongDoi(k.dung_cuoi) + ' (' + K.ngayGio(k.dung_cuoi) + ')' : 'chưa dùng' });
   for (const h of hm) { const c = chuHm(h); kv.push({ ma: 'kn-' + h.ten, k: tenViec(h.ten), v: (Number(h.da_dung) > 0 ? 'đã dùng ' + h.da_dung + ' lượt · ' : '') + c.chu }); }
@@ -587,10 +620,10 @@ function chuThuChat(tc) {
 }
 
 // ===== NV282: khu «Tài khoản» theo demo «Khu Tài khoản web2api» (bản 9, chủ máy chốt 02/11/2026) =====
-// Dữ liệu THẬT từ da-luu (kèm `dang_nhap`, `loai_hien_thi` của NV283) / bang-phan-loai / duong-dung / nhom-loai / luong-dung và
+// Dữ liệu THẬT từ da-luu (kèm `dang_nhap`, `loai_hien_thi` của NV283) / bang-phan-loai / duong-dung / luong-dung và
 // da-luu/{id}/chi-tiet (NV285: hạn mức từng mục, hạng #1, người giữ #1 của nhóm). Không bịa số, không đoán chấm xanh.
 const NHA_KHAC = '__chua_phan_nhom';
-const TT_DN = { ok: ['Bình thường', 'ok'], xl: ['Cần xử lý', 'xl'], loi: ['Lỗi đăng nhập', 'loi'], dung: ['Tạm dừng', 'dung'], chua: ['Chưa biết', ''] };
+const TT_DN = { ok: ['Bình thường', 'ok'], xl: ['Cần xử lý', 'xl'], loi: ['Lỗi đăng nhập', 'loi'], dung: ['Tạm dừng', 'dung'], chua: ['Chưa đăng nhập', ''] };
 const TT_THU_TU = ['ok', 'xl', 'loi', 'dung', 'chua'];
 const DN_HOP_DONG = { ok: 'ok', can_xu_ly: 'xl', loi: 'loi', chua: 'chua' }; // hợp đồng NV283: dang_nhap.trang_thai
 const TEN_KBM_MAC_DINH = { mat_khau: 'Mật khẩu', khoa_api: 'Khoá API', token: 'Token', cookie: 'Cookie' };
@@ -610,6 +643,20 @@ function tenCuaSo(phut, vai) {
 }
 // Loại hiển thị và trạng thái đăng nhập do LÕI trả (NV283): `loai_hien_thi` (không bao giờ rỗng) và `dang_nhap.trang_thai`
 // ∈ ok | can_xu_ly | loi | chua. Trang KHÔNG suy gì thêm: thiếu trường (lõi cũ) thì «chưa biết», không đoán xanh.
+// Vai trong bể tài khoản của nơi trả lời chat (lõi trả ở `vai_tro`); mã lạ hiện nguyên mã.
+const TEN_VAI = { dang_dung: 'Đang trả lời', du_phong: 'Dự phòng', cho: 'Chờ lượt', du_tru: 'Dự trữ', loi: 'Tạm nghỉ' };
+const VAI_THU_TU = Object.keys(TEN_VAI);
+// Vai của tài khoản ở ĐÚNG nơi đang xem: một tài khoản dùng chung có bể riêng ở từng nơi.
+const vaiTai = (t, id) => { const n = t.raw.noi_them, r = n && n.module_id === id ? { vai: n.vai_tro, nghi: n.nghi } : t; return Object.assign({}, t, { vai: r.vai || '', nghi: r.nghi || [] }); };
+const dangChay = (t) => ['dang_dung', 'du_phong', 'cho'].includes(t.vai);
+// «Hết hạn mức sử dụng (Tạo ảnh), dùng lại 24/12 22:57»: lý do do máy chủ trả, việc trống nghĩa là nghỉ mọi việc.
+const chuNghi = (n) => String(n.ly_do || '').replace(/[.\s]+$/, '') + (n.viec ? ' (' + tenViec(n.viec) + ')' : '') + (n.hoi_luc ? ', dùng lại lúc ' + K.ngayGio(n.hoi_luc) : '');
+const NHAN_TT = { cho: ['Đang chờ', 'var(--mute)'], dang_chay: ['Đang đăng nhập…', 'var(--mute)'], xong: ['Xong', '#0B5A53'], loi: ['Lỗi', '#8A2A1E'], bo_qua: ['Bỏ qua', 'var(--mute)'] };
+const NHAN_LOI = { can_nguoi: 'Cần bạn xử lý', cho_2fa: 'Cần mã 2FA', sai_mat_khau: 'Sai mật khẩu', gap_captcha: 'Gặp CAPTCHA, cần bạn xử lý', dang_nhap_that_bai: 'Không đăng nhập được',
+  dang_chay: 'Chưa xong, vẫn đang chạy', qua_tran_thu: 'Đã thử quá số lần trong giờ', thieu_tai_khoan_nho: 'Cần chọn tài khoản để đăng nhập nhờ', invalid_value: 'Thiếu mật khẩu', da_dung: 'Đã dừng', tam_dung: 'Đang tạm dừng', khong_nhan_cookie: 'Không nhận cookie, hãy dùng mật khẩu',
+  chua_noi_ai: 'Đăng nhập được nhưng chưa nối được để trò chuyện', can_so_dien_thoai: 'Nhà cung cấp đòi số điện thoại', dich_vu_loi: 'Máy đăng nhập báo lỗi', dich_vu_sap: 'Máy đăng nhập chưa chạy', sai_khoa_dich_vu: 'Khoá của máy đăng nhập không khớp', url_dich_vu_bi_chan: 'Địa chỉ máy đăng nhập không được phép',
+  khong_ho_tro: 'Cách đăng nhập này chưa hỗ trợ', tham_so_khong_hop_le: 'Thiếu email hoặc mật khẩu', thu_thach_truy_cap: 'Trang đòi xác minh, cần bạn xử lý', tai_khoan_bi_khoa: 'Tài khoản đã bị khoá hoặc xoá' };
+const laDanhTinh = (m) => !!m && ((m.cung_cap || []).includes('dang_nhap_danh_tinh') || !!m.giu_tai_khoan_chung);
 function loaiCua(t) { return (typeof t.loai_hien_thi === 'string' && t.loai_hien_thi.trim()) ? t.loai_hien_thi.trim() : 'Chưa rõ'; }
 function dangNhapCua(t) {
   if ((t.trang_thai || '') === 'tam_dung') return { tt: 'dung', luc: 0, ma: '' };
@@ -620,10 +667,25 @@ function dangNhapCua(t) {
 // Chữ thay thế cho chấm màu (màu KHÔNG phải kênh duy nhất): title + aria-label.
 function chuTrangThai(tt, luc, ma) {
   if (tt === 'ok') return luc ? 'Đăng nhập lúc ' + epGio(luc) : 'Đăng nhập thành công';
-  if (tt === 'xl') return 'Cần xử lý: ' + (ma || 'cần người hoặc phiên hết hạn');
-  if (tt === 'loi') return 'Lỗi: ' + (ma || 'đăng nhập thất bại');
+  if (tt === 'xl') return 'Cần xử lý: ' + (chuThuong(NHAN_LOI[ma] || '') || ma || 'cần người hoặc phiên hết hạn');
+  if (tt === 'loi') return 'Lỗi: ' + (chuThuong(NHAN_LOI[ma] || '') || ma || 'đăng nhập thất bại');
   if (tt === 'dung') return 'Tạm dừng';
   return 'Chưa đăng nhập';
+}
+// Trang đòi xác minh là người thật: người làm bước đó, máy làm phần còn lại.
+const CAN_XAC_MINH = ['can_nguoi', 'gap_captcha', 'thu_thach_truy_cap'];
+// Việc cần làm khi máy không tự đăng nhập xong. `noi` = tên đường nối bằng một lần cho phép (rỗng = không có đường đó);
+// `xemDuoc` = mở được màn hình trình duyệt của máy đăng nhập để người xác minh.
+function viecCanLam(t, tt, ma, noi, xemDuoc) {
+  if (tt === 'ok' && noi && !t.vai_tro) return 'Đã đăng nhập, nhưng chưa có đường gọi AI bằng tài khoản này. «Liên kết ' + noi + '» là một lượt cho phép riêng: trang của họ có thể hỏi thêm mã trong hộp thư hoặc số điện thoại, nhất là với gói miễn phí.';
+  if (tt !== 'xl' && tt !== 'loi') return '';
+  const bangTay = noi ? 'Bấm «Liên kết ' + noi + '»: trang của họ mở trong trình duyệt của bạn, đăng nhập đúng tài khoản này rồi đồng ý một lần; sau đó máy tự gia hạn.' : '';
+  if (ma === 'tai_khoan_bi_khoa') return 'Nhà cung cấp đã khoá tài khoản này, đăng nhập lại không được. Xoá đi rồi thêm tài khoản khác.';
+  if (ma === 'can_so_dien_thoai') return 'Đăng nhập được, nhưng nhà cung cấp đòi gắn số điện thoại vào tài khoản trước khi cho dùng AI; máy không có số để điền. Gắn số ở trang của họ rồi đăng nhập lại, hoặc xoá đi và thêm tài khoản khác.';
+  if (ma === 'cho_2fa' && t.co_totp) return 'Trang đòi một mã khác mã 2FA đã lưu, thường là mã gửi về hộp thư của tài khoản. ' + (bangTay || 'Bấm «Đăng nhập tự động» rồi nhập mã đó khi được hỏi.');
+  if ([...CAN_XAC_MINH, 'chua_noi_ai'].includes(ma) && noi) return 'Trang của họ không nhận trình duyệt chạy trên máy chủ, tích ô xác minh ở đó cũng bị từ chối. ' + bangTay;
+  if (xemDuoc) return 'Trang của họ cần bạn xác minh. Bấm «Xác minh trong trình duyệt»: máy mở trang và điền sẵn, bạn xử lý ô xác minh trong khoảng 9 phút rồi để yên, máy tự làm tiếp.';
+  return '';
 }
 // Mục hạn mức của chi-tiet (hợp đồng NV285): {ten, nhan, con_lai, tong, da_dung_pct, reset_luc, reset_sau_giay, hang}.
 function chuanHoaMuc(m) {
@@ -648,43 +710,47 @@ function thanhThuDong(hm) {
   return ra;
 }
 
+// Hạn mức đường liên kết đọc thẳng từ nhà cung cấp. Số nào họ không cho biết thì nói rõ là không có, không đoán.
+function chuHanMucDuong(hm) {
+  if (!hm || typeof hm !== 'object' || !('het' in hm)) return '';
+  const gio = (g) => new Date(g * 1000).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  const ra = [];
+  if (hm.goi) ra.push('Gói ' + hm.goi);
+  ra.push(hm.het ? 'đã hết lượt' : (so(hm.da_dung_pct) != null ? 'đã dùng ' + Math.round(hm.da_dung_pct) + '%' : 'còn dùng được'));
+  if (so(hm.hoi_luc) != null) ra.push('làm mới lúc ' + gio(hm.hoi_luc));
+  if (so(hm.luot) != null) ra.push('w2a đã hỏi ' + hm.luot + ' câu, ' + Number(hm.token || 0).toLocaleString('vi-VN') + ' token trong chu kỳ này');
+  return ra.join(' · ') + '.' + (hm.het || so(hm.da_dung_pct) != null ? '' : ' Nhà cung cấp không cho biết đã dùng bao nhiêu phần trăm.');
+}
+
 class Component extends DCLogic {
   constructor(props) {
     super(props);
     const den = this.neoTk();
-    this.state = { nguoiDung: null, tn: null, tnLoi: '', cat: [], mods: [], models: [], dangTai: true,
+    this.state = { nguoiDung: null, tn: null, tnLoi: '', tnChuaCo: false, cat: [], mods: [], modsChuaCo: false, models: [], mdChuaCo: false, dangTai: true,
       tab: den ? 'tai_khoan' : tabTheoNeo(), sk: {}, menuMo: null, ghi: '', ghiLoi: false,
       // NV212: kết quả «Thử chat» thật từng module AI (theo id module) — {dang, kq, loi}; chưa thử → «chưa thử chat».
       tc: {},
       // NV221: tab Combo — danh sách combo, gợi ý thứ tự mặc định, tạo/xoá.
-      cbDs: [], cbDangTai: false, cbGoiY: null, cbTenMoi: '', cbDangTao: false, cbDangGoiY: false, cbDangXoa: null,
+      cbDs: [], cbDangTai: false, cbChuaCo: false, cbSua: null, cbTenMoi: '', cbDangTao: false, cbDangGoiY: false, cbDangXoa: null,
       // NV282: lọc + chọn của khu «Tài khoản» (nhà · trạng thái · mục hết limit · ô tìm), tài khoản đang chọn, bộ nhớ
       // chi tiết (NV285) và thống kê yêu cầu theo id.
-      khuNhom: '', khuTt: '', khuLim: '', khuChon: '', khuMo: false, khuQ: '', khuTro: 0,
+      khuNhom: '', khuTt: '', khuLim: '', khuChon: '', khuQ: '',
       khuCt: {}, khuCtCo: null, khuTk: {},
       khuBiMatId: '', khuBiMatLoi: '', khuOtpMa: '', khuOtpConLai: 0, khuSua: null, khuSuaLoi: '', khuSuaDang: false, khuLamMoiId: '',
       // Form «Thêm tài khoản» (MỘT form): nhà → cách thêm (chỉ khi có hơn một) → ô bắt buộc; mọi thứ khác nằm trong «Tuỳ chọn thêm».
-      tkThem: !!den, chonMod: den, tkNhomThem: null, tkCachThem: null, tkTuyChon: false, tkNhan: '', tkBacGoi: '',
+      tkThem: !!den, chonMod: den, tkNhomThem: null, tkCachThem: null, tkTuyChon: false, tkNhieu: false, tkNhan: '', tkBacGoi: '',
       tkCachDn: null, tkHoSo: null,
       f: {}, lan: 0, dangThem: false, tkMo: null, tkSua: null, fSua: '', dangSua: false, xoa: null, dangXoa: null,
-      pvSel: null, pvDd: false, pvTab: 'model', pvMo: null, dangMd: false, mdMo: {},
+      pvSel: null, pvTab: 'model', pvMo: null, dangMd: false, mdMo: {},
       mdData: {}, mdTat: null, mdMacDinh: null, mdGocTat: null, mdGocMacDinh: null, dangLuuMd: false,
       mdLoc: '',
       tkPvMo: den ? { [den]: true } : {},
       // Tự đăng nhập (td*): văn bản dán, xem trước, bỏ chọn, lượt chạy; hàng nhập đăng nhập (đúng MỘT hàng).
       tkCheDo: 'khoa', tdVanBan: '', tdXem: null, tdBo: {}, tdDangXem: false, tdDangChay: false, tdLoi: '', tdLuot: null,
-      tdMoDan: false,
       tdHangNhap: [{ email: '', matKhau: '', otp: '', hienMk: false, otpMo: false }],
-      // NV225: bảng phân loại (từ /bang-phan-loai), gom nhóm→loại kèm cờ dang_dung (từ /nhom-loai).
-      dlBang: null, dlGom: null, dlDs: [], dlDuong: [] };
+      // NV225: bảng phân loại (từ /bang-phan-loai).
+      dlBang: null, dlDs: [], dlChuaCo: false, dlDuong: [] };
     this._den = den;
-    // NV282: Esc đóng ô chọn; bấm ra ngoài ô chọn thì đóng danh sách.
-    this._khuEsc = (e) => { if (e && e.key === 'Escape' && this.state.khuMo) this.setState({ khuMo: false }); };
-    this._khuNgoai = (e) => { if (this.state.khuMo && e && e.target && e.target.closest && !e.target.closest('#k282-chon, #k282-tt, #k282-lim')) this.setState({ khuMo: false }); };
-    if (typeof document !== 'undefined' && document.addEventListener) {
-      document.addEventListener('keydown', this._khuEsc);
-      document.addEventListener('click', this._khuNgoai);
-    }
   }
   neoTk() { const m = location.hash.match(/^#tk-(.+)$/); return m ? decodeURIComponent(m[1]) : null; }
   // #tk-<id>: biểu mẫu thêm khoá của module đó, focus vào ô khoá đầu tiên (đợi biểu mẫu dựng xong).
@@ -708,14 +774,31 @@ class Component extends DCLogic {
     setTimeout(thu, 50);
   }
 
-  async didMount() {
-    K.napToi().then((nd) => { if (nd) this.setState({ nguoiDung: nd }); });
+  async taiLaiTrang() {
+    this.setState({ dangTai: true, tnLoi: '', tnChuaCo: false });
+    if (!this.state.nguoiDung) {
+      K.napToi().then((nd) => { if (nd) this.setState({ nguoiDung: nd }); }).catch(() => {});
+    }
     let tn;
-    try { tn = await K.taiTinhNang(); } catch (e) { this.setState({ tnLoi: e.message, dangTai: false }); return; }
-    // Gõ tay trang/tab chưa đủ điều kiện → về trang Module kèm lời giải thích; không dựng gì của tab đó.
+    try { tn = await K.taiTinhNang(); } catch (e) {
+      if (K.laChuaCo(e)) { this.setState({ tnChuaCo: true, tnLoi: '', dangTai: false }); return; }
+      this.setState({ tnChuaCo: false, tnLoi: K.tomTatLoi(e, 'Không đọc được dữ liệu.').tin, dangTai: false });
+      return;
+    }
     if (K.chanNeuThieu('ai', tn) || K.chanNeuThieu(this.state.tab, tn)) return;
-    this.setState({ tn });
+    this.setState({ tn, tnChuaCo: false, tnLoi: '' });
+    await this.taiLai();
+    this.taiDlDs();
+    if (this.state.tab === 'combo') this.taiCombo();
+    if (this._den && !this._daMoDen) {
+      this._daMoDen = true;
+      this.denForm();
+      this.denKhoi(this._den);
+    }
+  }
+  async didMount() {
     window.addEventListener('hashchange', () => {
+      if (!this.state.tn) return;
       const den = this.neoTk();
       if (den) {
         this.setState((st) => ({
@@ -730,18 +813,15 @@ class Component extends DCLogic {
       this.setState({ menuMo: null });
       if (!K.chanNeuThieu(tab, this.state.tn)) this.chonTab(tab);
     });
-    await this.taiLai();
-    if (this.state.tab === 'tai_khoan') this.taiDlDs(); // NV268: vẽ khu ngay khi mở tab
-    if (this._den) {
-      this.denForm();
-      this.denKhoi(this._den);
-    }
+    await this.taiLaiTrang();
   }
   async taiLai() {
     const [tn, cat, mods] = await Promise.allSettled([K.taiTinhNang(), K.goi('api/modules/catalog'), K.goi('api/modules')]);
+    const modsChuaCo = mods.status === 'rejected' && K.laChuaCo(mods.reason);
     this.setState({ tn: tn.status === 'fulfilled' ? tn.value : this.state.tn,
       cat: cat.status === 'fulfilled' ? ((cat.value.j && cat.value.j.modules) || []) : this.state.cat,
       mods: mods.status === 'fulfilled' ? ((mods.value.j && mods.value.j.modules) || []) : this.state.mods,
+      modsChuaCo,
       soTb: mods.status === 'fulfilled' ? (mods.value.j.thong_bao_so || 0) : 0, dangTai: false });
     for (const m of this.dsAi()) if (m.da_lien_ket) {
       this.kiem(m.id);
@@ -753,9 +833,12 @@ class Component extends DCLogic {
   async taiModel() {
     try {
       const { j } = await K.goi('v1/models');
-      this.setState({ models: ((j && j.data) || []).filter((m) => m && typeof m.id === 'string') });
+      this.setState({ models: ((j && j.data) || []).filter((m) => m && typeof m.id === 'string'), mdChuaCo: false });
       return true;
-    } catch (e) { this.loi(e); return false; }
+    } catch (e) {
+      if (K.laChuaCo(e)) { this.setState({ models: [], mdChuaCo: true }); return false; }
+      this.loi(e); return false;
+    }
   }
   async taiModelModule(id) {
     if (!id) return;
@@ -849,32 +932,38 @@ class Component extends DCLogic {
   loi(e) {}
   // ---- Combo (NV221): liệt kê / gợi ý / tạo / xoá ----
   async taiCombo() {
-    this.setState({ cbDangTai: true });
+    this.setState({ cbDangTai: true, cbChuaCo: false });
     try {
-      const { j } = await K.goi('api/combo');
-      this.setState({ cbDs: (j && j.combos) || [], cbDangTai: false });
-    } catch (e) { this.setState({ cbDangTai: false }); this.msg('Không tải được danh sách combo: ' + (e && e.message), true); }
+      const [{ j }, tt] = await Promise.all([K.goi('api/combo'), K.goi('api/combo/trang-thai').catch(() => ({ j: null }))]);
+      this.setState({ cbDs: (j && j.combos) || [], cbTt: (tt.j && tt.j.trang_thai) || [], cbDangTai: false, cbChuaCo: false });
+    } catch (e) {
+      if (K.laChuaCo(e)) { this.setState({ cbDs: [], cbDangTai: false, cbChuaCo: true }); return; }
+      this.setState({ cbDangTai: false, cbChuaCo: false }); this.msg('Không tải được danh sách combo: ' + (e && e.message), true);
+    }
   }
   async cbGoiY() {
     this.setState({ cbDangGoiY: true });
     try {
       const { j } = await K.goi('api/combo/goi-y');
-      this.setState({ cbGoiY: j || null, cbDangGoiY: false });
-      if (!((j && j.goi_y) || []).length) this.msg('Không có provider nào dùng được để gợi ý combo.', true);
+      const buoc = ((j && j.goi_y) || []).map((g) => ({ model: g.model }));
+      this.setState({ cbDangGoiY: false, cbSua: buoc.length ? { goc: '', buoc } : null });
+      if (!buoc.length) this.msg('Chưa có model nào chạy được để gợi ý. Đăng nhập một tài khoản hoặc thêm khoá API trước.', true);
     } catch (e) { this.setState({ cbDangGoiY: false }); this.msg('Không gợi ý được combo: ' + (e && e.message), true); }
   }
   async cbTao() {
     const ten = (this.state.cbTenMoi || '').trim();
-    const buoc = ((this.state.cbGoiY && this.state.cbGoiY.goi_y) || []).map((g) => ({ model: g.model }));
+    const sua = this.state.cbSua || { goc: '', buoc: [] }, buoc = sua.buoc;
     if (!ten) { this.msg('Nhập tên combo trước khi tạo.', true); return; }
-    if (!buoc.length) { this.msg('Chưa có bước nào — bấm «Gợi ý combo mặc định» trước.', true); return; }
+    if (!buoc.length) { this.msg('Chọn ít nhất một model.', true); return; }
     this.setState({ cbDangTao: true });
     try {
       await K.goi('api/combo/' + encodeURIComponent(ten), { method: 'PUT', json: { buoc } });
-      this.setState({ cbTenMoi: '', cbGoiY: null, cbDangTao: false });
-      this.msg('Đã tạo combo «' + ten + '» với ' + buoc.length + ' bậc.');
+      // Đổi tên = lưu tên mới rồi mới bỏ tên cũ, để hỏng giữa chừng vẫn còn bản cũ.
+      if (sua.goc && sua.goc !== ten) await K.goi('api/combo/' + encodeURIComponent(sua.goc), { method: 'DELETE' });
+      this.setState({ cbTenMoi: '', cbSua: null, cbDangTao: false });
+      this.msg('Đã lưu combo «' + ten + '» với ' + buoc.length + ' bậc.');
       await this.taiCombo();
-    } catch (e) { this.setState({ cbDangTao: false }); this.msg('Không tạo được combo: ' + (e && e.message), true); }
+    } catch (e) { this.setState({ cbDangTao: false }); this.msg('Không lưu được combo: ' + (e && e.message), true); }
   }
   async cbXoa(ten) {
     if (this.state.cbDangXoa) return;
@@ -888,31 +977,15 @@ class Component extends DCLogic {
   }
   // ===== Tài khoản đã lưu (NV144) + khu «Tài khoản» (NV268, làm lại theo demo ở NV282) =====
   async taiDlDs() {
-    try {
-      const { j } = await K.goi('api/tai-khoan/da-luu?hien_email=true');
-      this.setState({ dlDs: (j && Array.isArray(j.tai_khoan)) ? j.tai_khoan : [] });
-    } catch (e) {
-      this.setState({ dlDs: [] });
-    }
-    // NV225: gom nhóm → loại kèm cờ «được chọn đầu» (dang_dung) + bảng phân loại (tên nhà/loại/đích dùng).
-    // Lõi cũ chưa có hai đường này → trang vẫn chạy: tên nhóm hiện id thô, không có cờ.
-    try {
-      const { j } = await K.goi('api/tai-khoan/nhom-loai?hien_email=true');
-      this.setState({ dlGom: (j && j.nhom_loai) || null });
-    } catch (e) { /* lõi cũ chưa có — bỏ qua */ }
-    try {
-      const { j } = await K.goi('api/tai-khoan/bang-phan-loai');
-      this.setState({ dlBang: j || null });
-    } catch (e) { /* lõi cũ chưa có — bỏ qua */ }
-    // NV232: trạng thái từng đường dùng (codex/web…). Lõi cũ chưa có đường này → nút liên kết ẩn đi.
-    try {
-      const { j } = await K.goi('api/tai-khoan/duong-dung');
-      this.setState({ dlDuong: (j && Array.isArray(j.tai_khoan)) ? j.tai_khoan : [] });
-    } catch (e) { this.setState({ dlDuong: [] }); }
-    try {
-      const { j } = await K.goi('api/tai-khoan/tu-dang-nhap-lai');
-      if (j && typeof j.bat === 'boolean') this.setState({ dlTuDongLai: j.bat });
-    } catch (e) { /* giữ mặc định BẬT */ }
+    // Bốn đường hỏi cùng lúc rồi vẽ MỘT lần, để danh sách không đổi chỗ khi tên nhà tới sau. Lõi cũ thiếu đường nào thì phần đó
+    // giữ mặc định: tên nhóm hiện id thô, nút liên kết ẩn, tự đăng nhập lại coi như BẬT.
+    const hoi = (u) => K.goi('api/tai-khoan/' + u).then((r) => r.j, (e) => ({ _loi: e }));
+    const [ds, bang, duong, lai] = await Promise.all(['da-luu?hien_email=true', 'bang-phan-loai', 'duong-dung', 'tu-dang-nhap-lai'].map(hoi));
+    const moi = { dlDs: (ds && Array.isArray(ds.tai_khoan)) ? ds.tai_khoan : [], dlChuaCo: !!(ds && ds._loi) && K.laChuaCo(ds._loi),
+      dlDuong: (duong && Array.isArray(duong.tai_khoan)) ? duong.tai_khoan : [] };
+    if (bang && !bang._loi) moi.dlBang = bang;
+    if (lai && typeof lai.bat === 'boolean') moi.dlTuDongLai = lai.bat;
+    this.setState(moi);
     this.khuDongBo();
   }
   // Mô hình chuẩn hoá của khu «Tài khoản»: MỌI chỗ vẽ (chip, ô chọn, bảng) đọc từ đây — loại và chấm do lõi trả (loaiCua / dangNhapCua).
@@ -932,31 +1005,35 @@ class Component extends DCLogic {
       const loai = loaiCua(t);
       return { id: t.id, raw: t, ten: t.email || t.email_che || t.dia_chi_che || t.nhan || t.id, nha, nhaTen: tenNha(nha), loai,
         nhomXH: nha + '|' + loai, tt: dn.tt, luc: dn.luc, ma: dn.ma, ttNhan: TT_DN[dn.tt][0], ttCls: TT_DN[dn.tt][1],
-        ttChu: chuTrangThai(dn.tt, dn.luc, dn.ma), ct, muc, mod };
+        ttChu: dn.ma === 'cho_2fa' && t.co_totp ? 'Cần xử lý: cần mã gửi về hộp thư' : chuTrangThai(dn.tt, dn.luc, dn.ma), ct, muc, mod, goc: '', vai: String(t.vai_tro || ''), nghi: Array.isArray(t.nghi) ? t.nghi : [] };
+    });
+    // Tài khoản dịch vụ đăng nhập NHỜ một tài khoản danh tính thì nằm dưới dòng của tài khoản đó. Dịch vụ chỉ cần email
+    // (không mật khẩu) nối bằng chính email.
+    const danhTinh = moi.filter((x) => laDanhTinh(x.mod));
+    moi.forEach((x) => {
+      if (laDanhTinh(x.mod)) return;
+      const g = danhTinh.find((y) => y.id === x.raw.tai_khoan_goc) || (x.mod && x.mod.khong_can_mat_khau ? danhTinh.find((y) => y.ten === x.ten) : null);
+      if (g) x.goc = g.id;
     });
     const vt = (n) => { const i = thuTuNha.indexOf(n); return i < 0 ? 999 : i; };
     moi.sort((a, b) => vt(a.nha) - vt(b.nha));
     const nhaIds = [...new Set([...thuTuNha, ...moi.map((x) => x.nha)])];
     return { ds: moi, nhaIds, tenNha };
   }
-  // Danh sách trong ô chọn: nhà → trạng thái → mục hết limit → ô tìm (không dấu).
+  // Danh sách: nhà → trạng thái → mục hết lượt → ô tìm (không dấu).
   khuLoc(s, mo) {
     const q = K.boDau(s.khuQ || '');
     return mo.ds.filter((x) => (!s.khuNhom || x.nha === s.khuNhom) && (!s.khuTt || x.tt === s.khuTt)
       && (!s.khuLim || (x.muc || []).some((m) => m.k === s.khuLim && mucHet(m)))
       && (!q || K.boDau(x.ten + ' ' + x.loai + ' ' + x.nhaTen).includes(q)));
   }
-  // Giữ tài khoản đang chọn hợp lệ với bộ lọc nhà (không hợp lệ → tài khoản ĐẦU của nhà; nhà rỗng → không chọn gì),
-  // rồi nạp chi tiết + thống kê của tài khoản đó.
+  // Dòng đang mở mà không còn trong nhà đang lọc thì đóng lại; còn thì nạp chi tiết + thống kê của nó.
   khuDongBo() {
     const s = this.state, mo = this.khuMoHinh(s);
-    const nhaLoc = mo.ds.filter((x) => !s.khuNhom || x.nha === s.khuNhom);
-    let chon = s.khuChon;
-    if (!nhaLoc.some((x) => x.id === chon)) chon = (nhaLoc[0] || {}).id || '';
-    if (chon !== s.khuChon) {
-      this.khuXoaHen();
-      this.setState({ khuChon: chon, khuBiMatId: '', khuBiMatLoi: '', khuOtpMa: '', khuOtpConLai: 0, khuSua: null, khuSuaLoi: '' });
-    }
+    const trongNha = (id) => mo.ds.some((x) => x.id === id && (!s.khuNhom || x.nha === s.khuNhom));
+    const dang = mo.ds.find((x) => x.id === s.khuChon);
+    const chon = dang && (trongNha(dang.id) || trongNha(dang.goc)) ? dang.id : '';
+    if (chon !== s.khuChon) this.khuChonTk('');
     if (chon) this.khuTaiChon(chon);
     this.khuNapTatCa(mo.ds.map((x) => x.id), chon);
   }
@@ -1025,35 +1102,28 @@ class Component extends DCLogic {
     if (this._khuHenBiMat) { clearTimeout(this._khuHenBiMat); this._khuHenBiMat = null; }
     if (this._khuHenOtp) { clearInterval(this._khuHenOtp); this._khuHenOtp = null; }
   }
-  // Bấm một dòng trong ô chọn / nhảy sang tài khoản đang giữ #1: bí mật rời state ngay khi đổi tài khoản (NV268).
+  // Mở một dòng ('' = đóng hết): bí mật rời state ngay khi đổi tài khoản (NV268).
   khuChonTk(id) {
     this.khuXoaHen();
     if (this.state.xemId && this.state.xemId !== id) this.khuDungXem();
-    this.setState({ khuChon: id, khuMo: false, khuQ: '', khuTro: 0, khuBiMatId: '', khuBiMatLoi: '', khuOtpMa: '', khuOtpConLai: 0, khuSua: null, khuSuaLoi: '' });
+    this.setState({ khuChon: id, khuBiMatId: '', khuBiMatLoi: '', khuOtpMa: '', khuOtpConLai: 0, khuSua: null, khuSuaLoi: '' });
     this.khuTaiChon(id);
+    this.khuDoLuot(id);
   }
-  // Chip nhà LỌC thật: đổi số đếm, danh sách trong ô chọn VÀ tài khoản đang chọn (không thuộc nhà đó → tài khoản đầu của nhà).
+  // Lượt đăng nhập có thể do nơi khác mở (máy chủ tự đăng nhập lại, thiết bị khác): hỏi trạng thái THẬT để hiện tiến độ và ô nhập mã,
+  // không dựa vào danh sách đã tải trước đó.
+  async khuDoLuot(id) {
+    const tk = (this.state.dlDs || []).find((t) => t && t.id === id);
+    if (!tk || !tk.module_id) return;
+    let j = null;
+    try { j = (await K.goi('api/tai-khoan/da-luu/' + encodeURIComponent(id) + '/dang-nhap-trang-thai?module_id=' + encodeURIComponent(tk.module_id), { chapNhan: [400, 404, 405, 409, 422, 502, 503] })).j; } catch (e) { return; }
+    if (this.state.khuChon !== id || !j) return;
+    if (j.giai_doan === 'cho_2fa' || (j.giai_doan === 'dang_chay' && j.dang_co_luot)) this.dlHoiTrangThai(id, tk.module_id, 0);
+  }
+  // Chip nhà LỌC thật: đổi số đếm và danh sách.
   khuChonNha(n) {
-    this.setState({ khuNhom: n, khuMo: false, khuQ: '', khuTro: 0 });
+    this.setState({ khuNhom: n, khuQ: '' });
     this.khuDongBo();
-  }
-  khuBatChon() {
-    const s = this.state;
-    if (s.khuMo) { this.setState({ khuMo: false }); return; }
-    const ds = this.khuLoc(Object.assign({}, s, { khuQ: '' }), this.khuMoHinh(s));
-    this.setState({ khuMo: true, khuQ: '', khuTro: Math.max(0, ds.findIndex((x) => x.id === s.khuChon)) });
-    setTimeout(() => { const o = document.getElementById('q-tk'); if (o) o.focus(); }, 0);
-  }
-  khuPhim(e) {
-    const s = this.state, ds = this.khuLoc(s, this.khuMoHinh(s));
-    const lenTro = (tro) => {
-      this.setState({ khuTro: tro });
-      setTimeout(() => { const el = ds[tro] && document.getElementById('opt-' + ds[tro].id); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }, 0);
-    };
-    if (e.key === 'ArrowDown') { lenTro(Math.min(ds.length - 1, (s.khuTro | 0) + 1)); e.preventDefault(); }
-    else if (e.key === 'ArrowUp') { lenTro(Math.max(0, (s.khuTro | 0) - 1)); e.preventDefault(); }
-    else if (e.key === 'Enter') { const x = ds[Math.min(s.khuTro | 0, ds.length - 1)]; if (x) this.khuChonTk(x.id); e.preventDefault(); setTimeout(() => { const b = document.getElementById('o-chon'); if (b) b.focus(); }, 0); }
-    else if (e.key === 'Escape') { this.setState({ khuMo: false }); e.preventDefault(); setTimeout(() => { const b = document.getElementById('o-chon'); if (b) b.focus(); }, 0); }
   }
   khuDong() {
     this.khuDungXem();
@@ -1089,14 +1159,18 @@ class Component extends DCLogic {
       this.setState({ khuBiMatLoi: (e && e.message) || "Không mở được trình duyệt từ xa." });
     }
   }
-  async khuTheoDoiTrucTiep(modId) {
+  async khuTheoDoiTrucTiep(modId, chon, id) {
     // «Theo dõi trực tiếp» (NV276): mở màn hình dùng chung đang đăng nhập tự động ở tab mới, qua vé một lần của lõi.
     // Mở cửa sổ NGAY trong cú bấm để trình duyệt không chặn cửa sổ bật lên. Đường /xem có step-up: K.goi tự mở hộp thoại
     // xác nhận lại. Mã truy cập màn hình (nếu trình duyệt hỏi) do người xem tự nhập một lần — trang không nhận mật khẩu đó.
+    // Máy chỉ giữ trình duyệt chờ người vài phút: đã đóng thì chạy lại lượt đăng nhập, không mở một màn hình trống.
     if (!modId) return;
     this.setState({ khuBiMatLoi: "" });
     const w = (typeof window !== "undefined" && window.open) ? window.open("about:blank", "_blank") : null;
     try {
+      // `chon` chỉ có khi bấm để xác minh; bấm «Theo dõi trực tiếp» thì chỉ xem, không tự chạy đăng nhập.
+      const tt = chon && (await K.goi("api/tai-khoan/da-luu/" + encodeURIComponent(id) + "/dang-nhap-trang-thai?module_id=" + encodeURIComponent(chon.id), {})).j;
+      if (tt && ["loi", "khong_co_luot"].includes(tt.giai_doan)) this.dlDangNhapDaLuu(chon, id);
       const { j } = await K.goi("api/trinh-duyet/" + encodeURIComponent(modId) + "/xem", { method: "POST", json: {} });
       if (j && j.url && w) { w.location.href = j.url; }
       else if (j && j.url) { window.open(j.url, "_blank"); }
@@ -1218,6 +1292,23 @@ class Component extends DCLogic {
     if (typeof document === 'undefined') return;
     document.querySelectorAll('[data-nhap-mat-khau], [data-nhap-otp], #o-tu-dong').forEach((i) => { i.value = ''; });
   }
+  // Bấm một dịch vụ chưa nối trên dòng tài khoản danh tính: tạo bản ghi dùng chính tài khoản đó rồi đăng nhập luôn.
+  async dlThemDichVu(goc, m, cach) {
+    if (this.state.dlDangLuu) return;
+    this.setState({ dlDangLuu: true, dlLoi: '' });
+    let tk = null;
+    try {
+      const than = cach === 'email' ? { email: goc.ten, module_id: m.id, cach_dang_nhap: cach } : { module_id: m.id, cach_dang_nhap: cach, ho_so: goc.id };
+      const { j } = await K.goi('api/tai-khoan/da-luu', { method: 'POST', json: than });
+      tk = j && j.tai_khoan;
+    } catch (e) {
+      this.khuChonTk(goc.id);
+      this.dlBao(goc.id, m.ten + ': ' + ((e && e.message) || 'không lưu được tài khoản.'), true);
+    }
+    await this.taiDlDs();
+    this.setState({ dlDangLuu: false });
+    if (tk && tk.id) { this.khuChonTk(tk.id); await this.dlDangNhapDaLuu(m, tk.id); }
+  }
   // Thêm tài khoản kiểu ĐĂNG NHẬP (form duy nhất): lưu vào kho (POST da-luu) rồi đăng nhập tài khoản vừa lưu
   // (POST da-luu/{id}/dang-nhap) — đúng hai lời gọi của nút «Lưu và đăng nhập» ở form cũ. Tài khoản mới được chọn ngay,
   // chấm xám «chưa biết» rồi chuyển theo kết quả thật. Bí mật rời state và DOM ngay khi gửi.
@@ -1241,8 +1332,10 @@ class Component extends DCLogic {
       // khóa chuẩn (xem _cach_va_ho_so) — khung không gõ tên trường chuẩn.
       payload = { module_id: chon.id, cach_dang_nhap: cachDn, ho_so: hoSo };
     } else {
-      if (!email || !mk) { this.setState({ dlLoi: 'Nhập email và mật khẩu.' }); return; }
-      payload = { email, mat_khau: mk, module_id: chon.id, cach_dang_nhap: 'email' };
+      // Module khai không cần mật khẩu: trang gửi mã về email.
+      if (!email || (!mk && !chon.khong_can_mat_khau)) { this.setState({ dlLoi: chon.khong_can_mat_khau ? 'Nhập email.' : 'Nhập email và mật khẩu.' }); return; }
+      payload = { email, module_id: chon.id, cach_dang_nhap: 'email' };
+      if (mk) payload.mat_khau = mk;
       if (otp) payload.totp_secret = otp;
     }
     const nhan = (s.tkNhan || '').trim();
@@ -1260,7 +1353,7 @@ class Component extends DCLogic {
       return;
     }
     await this.taiDlDs();
-    this.setState({ dlDangLuu: false, tkThem: false, tkNhan: '', tkBacGoi: '', tkNhomThem: null, tkCachThem: null, tkCachDn: null, tkHoSo: null, chonMod: null, tkTuyChon: false });
+    this.setState({ dlDangLuu: false, tkThem: false, tkNhan: '', tkBacGoi: '', tkNhomThem: null, tkCachThem: null, tkCachDn: null, tkHoSo: null, chonMod: null, tkTuyChon: false, tkNhieu: false });
     if (tk && tk.id) {
       // Tài khoản mới phải thấy được ngay: bỏ các bộ lọc không còn khớp rồi chọn nó.
       const nha = tk.nhom || (chon.nhom && chon.nhom.id) || NHA_KHAC;
@@ -1369,19 +1462,16 @@ class Component extends DCLogic {
   async dlDangNhapDaLuuLoi(chon, id) {
     this.setState({ dlLoi: '', dlCho2faId: '', dlCho2faModule: '', dlMa2fa: '' });
     try {
-      // NV248: lần bấm lại sau khi nhận «cần người» gửi cờ tường minh
-      // kiem_tra_lai để server bỏ qua cooldown theo tài khoản.
-      const s0 = this.state || {};
-      const canNguoiTruoc = !!((s0.dlCanNguoi || {})[id]);
+      // Chốt «cần người» chỉ để chặn lượt máy tự chạy; ở đây là người bấm nên luôn được thử lại, kể cả sau khi tải lại trang.
       const { j } = await K.goi('api/tai-khoan/da-luu/' + encodeURIComponent(id) + '/dang-nhap', {
-        method: 'POST', json: { module_id: chon.id, kiem_tra_lai: canNguoiTruoc }
+        method: 'POST', json: { module_id: chon.id, kiem_tra_lai: true, noi_kem: this.state.dlNoiKem === id }
       });
       const cn = Object.assign({}, (this.state || {}).dlCanNguoi);
-      if (j && j.thanh_cong) { this.khuDungXem(); delete cn[id]; this.setState({ dlCanNguoi: cn }); this.dlBao(id, 'Đã đăng nhập bằng tài khoản đã lưu.', false); await this.taiDlDs(); this.khuLamMoiCt(id); }
+      if (j && j.thanh_cong) { this.khuDungXem(); delete cn[id]; this.setState({ dlCanNguoi: cn }); this.dlBao(id, j.huong_dan || 'Đã đăng nhập bằng tài khoản đã lưu.', false); await this.taiDlDs(); this.khuLamMoiCt(id); }
       else if (j && j.cho_2fa) {
         // NV145b: dịch vụ chờ mã 2FA → hiện ô nhập mã cho tài khoản này
         this.setState({ dlCho2faId: id, dlCho2faModule: chon.id });
-        this.dlGhiDn(id); this.dlBao(id, 'Nơi đăng nhập đang chờ mã 2FA — nhập mã rồi bấm «Gửi mã».', false);
+        this.dlGhiDn(id); this.dlBao(id, j.huong_dan || 'Nơi đăng nhập đang chờ mã xác minh, nhập mã rồi bấm «Gửi mã».', false);
       }
       else if (j && j.ma_loi === 'dang_chay') {
         // NV145b: lượt đăng nhập nền vẫn chạy → hỏi trạng thái định kỳ
@@ -1389,10 +1479,12 @@ class Component extends DCLogic {
         this.dlHoiTrangThai(id, chon.id, 0);
         return true;
       }
-      else if (j && j.can_nguoi) { cn[id] = true; this.setState({ dlCanNguoi: cn }); this.dlGhiDn(id); this.dlBao(id, 'Cần bạn xử lý thêm' + (j.huong_dan ? ': ' + j.huong_dan : '.'), true); }
-      else { const t = 'Đăng nhập chưa được' + (j && j.ma_loi ? ' (' + j.ma_loi + ').' : '.') + (j && j.huong_dan ? ' ' + j.huong_dan : ''); this.setState({ dlLoi: t }); this.dlGhiDn(id); this.dlBao(id, t, true, true); }
+      else if (j && j.can_nguoi) { cn[id] = true; this.setState({ dlCanNguoi: cn }); this.dlGhiDn(id); this.dlBao(id, 'Cần bạn xử lý thêm' + (j.huong_dan ? ': ' + j.huong_dan : '.'), true);
+        // Bạn xử lý xong trong màn hình xem thì lượt đó tự chạy tiếp: vẫn hỏi để báo ngay khi có phiên.
+        this.dlHoiTrangThai(id, chon.id, 0, true); }
+      else { const t = 'Đăng nhập chưa được' + (j && j.ma_loi ? ' (' + j.ma_loi + ').' : '.') + (j && j.huong_dan ? ' ' + j.huong_dan : ''); this.setState({ dlLoi: '' }); this.dlGhiDn(id); this.dlBao(id, t, true, this.state.khuChon === id && !this.state.tkThem); }
     } catch (e) {
-      { const t = (e && e.message) || 'Không đăng nhập được.'; this.setState({ dlLoi: t }); this.dlBao(id, t, true, true); }
+      { const t = (e && e.message) || 'Không đăng nhập được.'; this.setState({ dlLoi: '' }); this.dlBao(id, t, true, this.state.khuChon === id && !this.state.tkThem); }
     }
   }
   async dlGuiMa2fa() {
@@ -1417,74 +1509,68 @@ class Component extends DCLogic {
       this.setState({ dlLoi: (e && e.message) || 'Không gửi được mã.' });
     }
   }
-  async dlHoiTrangThai(id, moduleId, lan) {
-    // NV145b: hỏi trạng thái lượt đăng nhập nền (mỗi 5 giây, tối đa ~5 phút)
-    if (lan > 60) { this.dlXoaBuoc(id); this.setState({ dlLoi: 'Lượt đăng nhập quá lâu — bấm «Đăng nhập» để kiểm tra lại.' }); return; }
+  async dlHoiTrangThai(id, moduleId, lan, choNguoi) {
+    // NV145b: hỏi trạng thái lượt đăng nhập nền (mỗi 5 giây, tối đa ~5 phút; đang chờ người thì ~10 phút, không báo lặp)
+    if (choNguoi && lan > 120) return;
+    if (!choNguoi && lan > 60) { this.dlXoaBuoc(id); this.setState({ dlLoi: 'Lượt đăng nhập quá lâu — bấm «Đăng nhập» để kiểm tra lại.' }); return; }
     try {
       const { j } = await K.goi('api/tai-khoan/da-luu/' + encodeURIComponent(id) + '/dang-nhap-trang-thai?module_id=' + encodeURIComponent(moduleId), {});
       const gd = j && j.giai_doan;
       if (gd === 'dang_chay' && j.buoc) this.setState((s) => ({ dlBuoc: Object.assign({}, s.dlBuoc, { [id]: String(j.buoc) }) }));
       if (gd && gd !== 'dang_chay') this.dlXoaBuoc(id);
       if (gd === 'thanh_cong') { this.dlBao(id, 'Đã đăng nhập bằng tài khoản đã lưu.', false); await this.taiDlDs(); this.khuLamMoiCt(id); return; }
+      if (gd === 'khong_co_luot') return;
       if (gd === 'cho_2fa') {
         this.setState({ dlCho2faId: id, dlCho2faModule: moduleId });
-        this.dlGhiDn(id); this.dlBao(id, 'Nơi đăng nhập đang chờ mã 2FA — nhập mã rồi bấm «Gửi mã».', false);
+        this.dlGhiDn(id); this.dlBao(id, j.huong_dan || 'Nơi đăng nhập đang chờ mã xác minh, nhập mã rồi bấm «Gửi mã».', false);
         return;
       }
-      if (gd === 'can_nguoi') { this.dlGhiDn(id); this.dlBao(id, 'Cần bạn xử lý thêm' + (j.huong_dan ? ': ' + j.huong_dan : '.'), true); return; }
-      if (gd === 'loi') { { const t = 'Đăng nhập chưa được' + (j.ma_loi ? ' (' + j.ma_loi + ').' : '.'); this.setState({ dlLoi: t }); this.dlGhiDn(id); this.dlBao(id, t, true, true); } return; }
+      if (gd === 'can_nguoi' && !choNguoi) { choNguoi = true; lan = 0; this.dlGhiDn(id); this.dlBao(id, 'Cần bạn xử lý thêm' + (j.huong_dan ? ': ' + j.huong_dan : '.'), true); }
+      if (gd === 'loi') { { const t = 'Đăng nhập chưa được' + (j.huong_dan ? ': ' + j.huong_dan : (j.ma_loi ? ' (' + j.ma_loi + ').' : '.')); this.setState({ dlLoi: '' }); this.dlGhiDn(id); this.dlBao(id, t, true, this.state.khuChon === id && !this.state.tkThem); } return; }
     } catch (e) { /* hỏi lại lần sau */ }
-    setTimeout(() => this.dlHoiTrangThai(id, moduleId, lan + 1), 5000);
+    setTimeout(() => this.dlHoiTrangThai(id, moduleId, lan + 1, choNguoi), 5000);
+  }
+  // Tài khoản đăng nhập bằng mật khẩu/hồ sơ mà chưa có phiên tốt, thuộc nhà đang lọc.
+  dlCanDangNhap(s, mo) {
+    return mo.ds.filter((x) => x.mod && x.mod.dang_nhap_tu_dong && x.tt !== 'ok' && x.tt !== 'dung' && (!s.khuNhom || x.nha === s.khuNhom)
+      && (x.raw.kieu_bi_mat || 'mat_khau') === 'mat_khau');
   }
   async dlDangNhapTatCaNhom() {
-    // NV210: đăng nhập tất cả tài khoản đã lưu của nhóm đang lọc mà module sở
-    // hữu chưa có hồ sơ. Xác nhận trước, nêu số lượng; chạy tuần tự giãn cách
-    // phía máy chủ; hiển thị trạng thái từng tài khoản bên dưới.
+    // Đăng nhập lần lượt mọi tài khoản chưa có phiên để biết ngay cái nào lỗi. Máy chủ chạy từng module một, giãn cách giữa hai
+    // tài khoản; tài khoản danh tính chạy trước vì dịch vụ khác đăng nhập nhờ nó.
     const s = this.state;
     if (s.dlDnTatCaDangChay) return;
-    const nhom = s.khuNhom || '';
-    const ds = (s.dlDs || []).filter((t) => t && (t.nhom || '') === nhom
-      && (t.module_id || '') && (t.trang_thai || '') !== 'tam_dung');
-    if (!ds.length) { this.setState({ dlLoi: 'Không có tài khoản nào trong nhóm này để đăng nhập.' }); return; }
-    const dem = {};
-    ds.forEach((t) => { dem[t.module_id] = (dem[t.module_id] || 0) + 1; });
-    const moduleSoHuu = Object.keys(dem).sort((a, b) => dem[b] - dem[a])[0];
-    const thucHien = (s.mods || []).find((m) => m && Array.isArray(m.cung_cap)
-      && m.cung_cap.includes('dang_nhap_trinh_duyet'));
-    if (!thucHien) { this.setState({ dlLoi: 'Chưa cài module đăng nhập qua dịch vụ.' }); return; }
-    if (!window.confirm('Đăng nhập ' + ds.length + ' tài khoản nhóm «' + nhom + '» chưa có hồ sơ? Các tài khoản đăng nhập tuần tự, giãn cách.')) return;
-    this.setState({ dlDnTatCaDangChay: true, dlLoi: '', dlDnTatCaKq: [] });
+    const ds = this.dlCanDangNhap(s, this.khuMoHinh(s));
+    if (!ds.length) return;
+    const thucHien = (s.mods || []).find((m) => m && Array.isArray(m.cung_cap) && m.cung_cap.includes('dang_nhap_trinh_duyet'));
+    if (!thucHien) { this.msg('Chưa cài module đăng nhập qua dịch vụ.', true); return; }
+    if (!window.confirm('Đăng nhập lần lượt ' + ds.length + ' tài khoản?')) return;
+    const mods = [...new Map(ds.map((x) => [x.mod.id, x.mod])).values()].sort((a, b) => Number(laDanhTinh(b)) - Number(laDanhTinh(a)));
+    this.setState({ dlDnTatCaDangChay: true, dlDnTatCaKq: [] });
+    let xong = 0, tong = 0;
     try {
-      const { j } = await K.goi('api/tai-khoan/da-luu/dang-nhap-theo-module', {
-        method: 'POST',
-        json: { module_id: thucHien.id, module_so_huu: moduleSoHuu, chi_chua_co_ho_so: true }
-      });
-      this.msg('Đã bắt đầu lượt đăng nhập ' + (j.tong || ds.length) + ' tài khoản — theo dõi bên dưới.', false);
-      this.dlHoiTrangThaiHangLoat(0);
-    } catch (e) {
-      this.setState({ dlDnTatCaDangChay: false, dlLoi: (e && e.message) || 'Không bắt đầu được lượt đăng nhập.' });
-    }
-  }
-  async dlHoiTrangThaiHangLoat(lan) {
-    // NV210: hỏi tiến độ lượt đăng nhập hàng loạt (mỗi 5 giây, tối đa ~10 phút)
-    if (lan > 120) { this.setState({ dlDnTatCaDangChay: false }); return; }
-    try {
-      const { j } = await K.goi('api/tai-khoan/dang-nhap-hang-loat/trang-thai', {});
-      const kq = (j && Array.isArray(j.ket_qua)) ? j.ket_qua : [];
-      this.setState({
-        dlDnTatCaKq: kq.map((r) => ({
-          email: r.email || '', trang_thai: r.trang_thai || '', ma_loi: r.ma_loi || ''
-        }))
-      });
-      if (j && j.trang_thai_luot === 'hoan_thanh') {
-        this.setState({ dlDnTatCaDangChay: false });
-        const t = j.tom_tat || {};
-        this.msg('Xong lượt đăng nhập: ' + (t.xong | 0) + '/' + (t.tong | 0) + ' thành công.', false);
-        await this.taiDlDs();
-        return;
+      for (const m of mods) {
+        await K.goi('api/tai-khoan/da-luu/dang-nhap-theo-module', { method: 'POST', json: { module_id: thucHien.id, module_so_huu: m.id, chi_chua_co_ho_so: true } });
+        const t = await this.dlChoHangLoat(m);
+        xong += t.xong | 0; tong += t.tong | 0;
       }
-    } catch (e) { /* hỏi lại lần sau */ }
-    setTimeout(() => this.dlHoiTrangThaiHangLoat(lan + 1), 5000);
+      this.msg('Xong: ' + xong + '/' + tong + ' tài khoản đăng nhập được.', xong < tong);
+    } catch (e) {
+      this.msg((e && e.message) || 'Không chạy được lượt đăng nhập.', true);
+    }
+    this.setState({ dlDnTatCaDangChay: false });
+    await this.taiDlDs();
+    this.khuDongBo();
+  }
+  async dlChoHangLoat(m) {
+    // Hỏi tiến độ mỗi 5 giây tới khi lượt của module này xong; kết quả các module trước giữ nguyên trên màn hình.
+    const truoc = this.state.dlDnTatCaKq || [];
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 5000));
+      const { j } = await K.goi('api/tai-khoan/dang-nhap-hang-loat/trang-thai', {});
+      this.setState({ dlDnTatCaKq: truoc.concat(((j && j.ket_qua) || []).map((r) => ({ email: r.email || '', noi: m.ten, trang_thai: r.trang_thai || '', ma_loi: r.ma_loi || '' }))) });
+      if (!j || j.trang_thai_luot !== 'dang_chay') return (j && j.tom_tat) || {};
+    }
   }
   async dlDoiTamDung(id, tam_dung) {
     // NV197b: Tạm dừng / Bật lại tài khoản đã lưu. Máy chủ cũ chưa có đường
@@ -1504,10 +1590,14 @@ class Component extends DCLogic {
       this.setState({ dlLoi: (e && e.message) || 'Không đổi được trạng thái.' });
     }
   }
-  // NV232: liên kết Codex cho tài khoản đã lưu (mở OAuth → dán callback URL
+  // NV232: liên kết tài khoản đã lưu với nhà cung cấp AI cùng nhóm (mở OAuth → dán callback URL
   // → hoàn tất). Lõi cũ chưa có đường này (404/405 không kèm mã lỗi) → ẩn
   // nút, không báo lỗi ầm ĩ.
   async dlLienKetCodex(id, thuLai) {
+    // Mở cửa sổ NGAY trong cú bấm để trình duyệt không chặn. Địa chỉ đã kèm mã thì đi thẳng tới đó; chưa kèm thì người dùng
+    // phải đọc mã ở trang này trước nên đóng lại.
+    const w = (typeof window !== "undefined" && window.open) ? window.open("about:blank", "_blank") : null;
+    let daMo = false;
     try {
       const duong = thuLai ? 'thu-lai-codex' : 'lien-ket-codex';
       const { ma, j } = await K.goi('api/tai-khoan/da-luu/' + encodeURIComponent(id) + '/' + duong, {
@@ -1518,14 +1608,34 @@ class Component extends DCLogic {
         return;
       }
       if (j && j.auth_url) {
-        this.setState({ dlHoanTatCodexId: id, dlCallbackUrl: '', dlAuthUrl: j.auth_url });
-        this.msg('Đã mở luồng liên kết Codex — mở trang cho phép, dán URL điều hướng về rồi bấm «Hoàn tất liên kết».', false);
+        this.setState({ dlHoanTatCodexId: id, dlCallbackUrl: '', dlAuthUrl: j.auth_url, dlMaCodex: j.ma_thiet_bi || '' });
+        if (w && j.ma_thiet_bi && j.auth_url.includes(j.ma_thiet_bi)) { w.opener = null; w.location.href = j.auth_url; daMo = true; }
+        if (j.ma_thiet_bi) { this.dlChoLienKet(id, j.ma_thiet_bi, 0); return; }
+        this.msg('Mở trang cho phép, dán URL điều hướng về rồi bấm «Hoàn tất liên kết».', false);
       } else {
         this.msg('Không mở được luồng liên kết: ' + ((j && j.error && j.error.message) || 'không rõ'), true);
       }
     } catch (e) {
-      this.msg('Không mở được liên kết Codex: ' + (e && e.message), true);
+      this.msg('Không mở được liên kết: ' + (e && e.message), true);
+    } finally {
+      if (w && !daMo) w.close();
     }
+  }
+  // Lõi liên kết bằng mã: người dùng duyệt ở trang nhà cung cấp, trang này hỏi 5 giây/lần tới khi xong (mã sống 15 phút).
+  async dlChoLienKet(id, ma, lan) {
+    await new Promise((r) => setTimeout(r, 5000));
+    const s = this.state || {};
+    if (s.dlHoanTatCodexId !== id || s.dlMaCodex !== ma) return; // đã huỷ hoặc xin mã khác
+    let j = null;
+    try {
+      j = (await K.goi('api/tai-khoan/da-luu/' + encodeURIComponent(id) + '/lien-ket-codex/hoan-tat', { method: 'POST', json: {} })).j;
+    } catch (e) { /* mất mạng: hỏi lại lần sau */ }
+    if ((!j || j.dang_cho) && lan < 190) return this.dlChoLienKet(id, ma, lan + 1);
+    this.setState({ dlHoanTatCodexId: '', dlAuthUrl: '', dlMaCodex: '' });
+    if (j && j.thanh_cong) this.dlBao(id, 'Đã liên kết xong, tài khoản dùng được ngay.', false);
+    else this.dlBao(id, 'Chưa liên kết được: ' + ((j && (j.huong_dan || j.ma_loi)) || 'không hỏi được máy chủ'), true);
+    await this.taiDlDs();
+    this.khuLamMoiCt(id);
   }
   async dlHoanTatLienKet(id) {
     try {
@@ -1533,14 +1643,14 @@ class Component extends DCLogic {
         method: 'POST', json: { url_callback: this.state.dlCallbackUrl || '' }
       });
       if (j && j.thanh_cong) {
-        this.msg('Đã liên kết Codex cho tài khoản.', false);
+        this.msg('Đã liên kết xong, tài khoản dùng được ngay.', false);
         this.setState({ dlHoanTatCodexId: '', dlCallbackUrl: '', dlAuthUrl: '' });
       } else {
         this.msg('Chưa liên kết được: ' + ((j && (j.huong_dan || j.ma_loi)) || 'không rõ'), true);
       }
       await this.taiDlDs();
     } catch (e) {
-      this.msg('Không hoàn tất được liên kết Codex: ' + (e && e.message), true);
+      this.msg('Không hoàn tất được liên kết: ' + (e && e.message), true);
     }
   }
   async dlXoa(id) {
@@ -1600,11 +1710,18 @@ class Component extends DCLogic {
   async tdXemTruoc(m) {
     const van_ban = this.layVanBanGop();
     if (!van_ban.trim()) { this.tdDatLoi('Dán ít nhất một dòng tài khoản hoặc chọn tài khoản có sẵn.'); return; }
-    this.setState({ tdDangXem: true, tdMoDan: true, tdLoi: '' });
+    this.setState({ tdDangXem: true, tdLoi: '' });
     try {
       const { j } = await K.goi('api/tai-khoan/dan-hang-loat', { method: 'POST', json: { module_id: m.id, van_ban } });
-      this.setState({ tdXem: j || { tai_khoan: [], loi: [], bo_trung: [] }, tdBo: {}, tdDangXem: false, tdMoDan: true });
+      this.setState({ tdXem: j || { tai_khoan: [], loi: [], bo_trung: [] }, tdBo: {}, tdDangXem: false });
     } catch (e) { this.setState({ tdDangXem: false, tdXem: null, tdLoi: (e && e.message) || 'Không tách được danh sách.' }); }
+  }
+  // Một lần bấm: dòng nào cũng đúng thì lưu và chạy luôn; có dòng lỗi hay trùng thì dừng ở bản xem trước cho người dùng quyết.
+  async tdLuuVaChay(m) {
+    if (this.state.tdDangXem || this.state.tdDangChay) return;
+    await this.tdXemTruoc(m);
+    const x = this.state.tdXem;
+    if (x && x.tai_khoan.length && !x.loi.length && !x.bo_trung.length) await this.tdChay(m);
   }
   async tdChay(m) {
     const van_ban = this.layVanBanGop();
@@ -1623,6 +1740,7 @@ class Component extends DCLogic {
       });
       this.setState({ tdDangChay: false, tdLuot: { trang_thai_luot: 'dang_chay', ket_qua: [], tom_tat: { tong: giu.length, xong: 0, loi: 0, bo_qua: 0 } } });
       this.tdTheoDoi();
+      this.taiDlDs();
     } catch (e) { this.setState({ tdDangChay: false, tdLoi: (e && e.message) || 'Không bắt đầu được lượt đăng nhập.' }); }
   }
   tdTheoDoi() {
@@ -1633,6 +1751,7 @@ class Component extends DCLogic {
       if (tt) this.setState({ tdLuot: tt });
       if (tt && tt.trang_thai_luot === 'hoan_thanh') {
         await this.taiLai();
+        await this.taiDlDs();
         return;
       }
       this._tdHen = setTimeout(vong, 2000);
@@ -1642,7 +1761,12 @@ class Component extends DCLogic {
   async tdDung() {
     try { await K.goi('api/tai-khoan/dang-nhap-hang-loat/dung', { method: 'POST' }); } catch (e) { this.tdDatLoi((e && e.message) || 'Không dừng được.'); }
   }
-  dsAi() { return ((this.state.tn && this.state.tn.modules) || []).filter((m) => K.coMa(m, K.AI)); }
+  // Tên module khai kèm chú thích kỹ thuật sau dấu gạch dài hoặc trong ngoặc; trang chỉ cần phần tên, chú thích nằm ở `tenDay`.
+  dsAi() {
+    const goc = (this.state.tn && this.state.tn.modules) || [];
+    if (this._aiGoc !== goc) { this._aiGoc = goc; this._ai = goc.filter((m) => K.coMa(m, K.AI)).map((m) => Object.assign({}, m, { ten: String(m.ten || m.id).split(/\s+[—(]/)[0], tenDay: m.ten })); }
+    return this._ai;
+  }
   async kiem(id) {
     this.setState((s) => ({ sk: Object.assign({}, s.sk, { [id]: Object.assign({}, s.sk[id], { dang: true }) }) }));
     let v;
@@ -1672,10 +1796,10 @@ class Component extends DCLogic {
     catch (e) { this.setState((s) => ({ jwt: Object.assign({}, s.jwt, { [id]: { loi: e.message } }) })); }
   }
   chonTab(id) {
-    this.setState({ tab: id, ghi: '', xoa: null, pvDd: false, mdLoc: '' });
+    this.setState({ tab: id, ghi: '', xoa: null, mdLoc: '' });
     history.replaceState(null, '', id === TAB[0] ? location.pathname : '#' + K.DIEU_KIEN[id].neo);
     if (id === 'combo') this.taiCombo();
-    if (id === 'tai_khoan') this.taiDlDs(); // NV268: khu cần dữ liệu tài khoản đã lưu
+    if (id === 'tai_khoan' || id === 'provider') this.taiDlDs();
   }
   msg(chu, loi) { this.setState({ ghi: chu, ghiLoi: !!loi }); }
 
@@ -1734,7 +1858,10 @@ class Component extends DCLogic {
     const mod = (this.state.mods || []).find((x) => x && x.id === m.id) || {};
     const ck = mod.cau_hinh_cong_khai || {};
     if (m.tu_xa) return m.da_lien_ket ? [{ m, t: null, i: 0, che: ck.api_key || '', chiSo: [0], key: m.id + '|0', ck }] : [];
-    const tr = ((this.state.cat || []).find((x) => x && x.id === m.id) || {}).truong_cau_hinh || [];
+    // Nguồn dựng sẵn không có trong danh mục thì chạy bằng tài khoản đã lưu, không có khoá nào để kể.
+    const muc = (this.state.cat || []).find((x) => x && x.id === m.id);
+    if (!muc) return [];
+    const tr = muc.truong_cau_hinh || [];
     const ra = [];
     for (const t of tr.filter(laBiMat)) {
       const v = ck[t.khoa];
@@ -1773,8 +1900,7 @@ class Component extends DCLogic {
     const bangTk = s.dlBang || null;
     const mo = this.khuMoHinh(s);
     const nhaLoc = mo.ds.filter((x) => !s.khuNhom || x.nha === s.khuNhom);
-    const hieuLuc = nhaLoc.some((x) => x.id === s.khuChon) ? s.khuChon : ((nhaLoc[0] || {}).id || '');
-    const tkChon = mo.ds.find((x) => x.id === hieuLuc) || null;
+    const tkChon = mo.ds.find((x) => x.id === s.khuChon) || null;
     const locDs = this.khuLoc(s, mo);
     const mucGiu1 = (x) => (x.muc || []).filter((m) => m.hang === 1);   // máy chủ chỉ xếp hạng tài khoản đăng nhập ok còn lượt
     const mucHetCua = (x) => (x.muc || []).filter(mucHet);
@@ -1787,74 +1913,67 @@ class Component extends DCLogic {
       const o = mo.ds.find((y) => y.id === g.tai_khoan_id);
       return { id: String(g.tai_khoan_id), ten: o ? o.ten : String(g.email || g.tai_khoan_id), chinMinh: false };
     };
-    const dangNapNha = s.khuCtCo !== false && nhaLoc.some((x) => !(x.id in (s.khuCt || {})));
-
-    // Dải tổng hợp
-    const tt = TT_THU_TU.map((k) => {
-      const n = nhaLoc.filter((x) => x.tt === k).length;
-      return { id: k, nhan: TT_DN[k][0], n: String(n), cls: TT_DN[k][1], cao: (k === 'loi' && n) ? ' cao' : '', on: s.khuTt === k,
-        pick: () => this.setState((st) => ({ khuTt: st.khuTt === k ? '' : k, khuMo: true, khuQ: '', khuTro: 0 })) };
-    });
+    // Lọc: chỉ hiện mục có tài khoản (hoặc đang bật).
+    const loc1 = (id, nhan, n, on, dat, cls) => ({ id, nhan, n: String(n), cls: cls || '', on, pick: () => this.setState(dat) });
+    const tt = TT_THU_TU.map((k) => loc1(k, TT_DN[k][0], nhaLoc.filter((x) => x.tt === k).length, s.khuTt === k, { khuTt: s.khuTt === k ? '' : k }, TT_DN[k][1]))
+      .filter((c) => c.on || c.n !== '0');
     const mucCo = new Map();
-    nhaLoc.forEach((x) => (x.muc || []).forEach((m) => { if (!mucCo.has(m.k)) mucCo.set(m.k, m.ten); }));
-    const lim = [...mucCo].map(([k, ten]) => {
-      const n = nhaLoc.filter((x) => (x.muc || []).some((m) => m.k === k && mucHet(m))).length;
-      return { id: k, nhan: ten, n: String(n), cao: n ? ' cao' : '', on: s.khuLim === k,
-        pick: () => this.setState((st) => ({ khuLim: st.khuLim === k ? '' : k, khuMo: true, khuQ: '', khuTro: 0 })) };
-    });
-    const limGhi = !lim.length
-      ? (dangNapNha ? 'Đang nạp số liệu hạn mức theo mục…' : 'Nhóm này chưa có số liệu hạn mức theo mục (nhà cung cấp không gửi), nên không có số «hết limit».')
-      : (dangNapNha ? 'Đang nạp thêm số liệu…' : '');
-    const h1Nhan = tkChon ? 'Đang giữ #1 · ' + tkChon.nhaTen + ' · ' + tkChon.loai : 'Đang giữ #1';
-    const h1 = [];
-    let h1Ghi = '';
-    if (!tkChon) h1Ghi = 'Chưa chọn tài khoản nào.';
-    else if (!tkChon.muc || !tkChon.muc.length) h1Ghi = 'Nhóm ' + tkChon.nhaTen + ' · ' + tkChon.loai + ' chưa có số liệu hạn mức theo mục nên chưa xếp hạng #1.';
-    else tkChon.muc.forEach((m) => {
-      const c = nguoiGiu1(tkChon, m);
-      h1.push({ muc: m.k, nhan: m.ten, ai: c ? c.ten.replace(/@.*/, '') : 'chưa có', tat: !c, tieuDe: c ? 'Xem ' + c.ten : '',
-        pick: () => { if (c) this.khuChonTk(c.id); } });
-    });
-    const coSoMuc = nhaLoc.filter((x) => x.muc && x.muc.length).length;
-    const dlTrangThai = Array.isArray(s.dlDs) ? s.dlDs : [];
-    const dnTatCaDs = dlTrangThai.filter((t) => t && (t.nhom || '') === (s.khuNhom || '\u0000') && (t.module_id || '') && (t.trang_thai || '') !== 'tam_dung');
+    nhaLoc.forEach((x) => mucHetCua(x).forEach((m) => mucCo.set(m.k, m.ten)));
+    const lim = [...mucCo].map(([k, ten]) => loc1(k, chuThuong(ten), nhaLoc.filter((x) => mucHetCua(x).some((m) => m.k === k)).length, s.khuLim === k, { khuLim: s.khuLim === k ? '' : k }));
+    const soKhoa = [...khoa.values()].reduce((n, d) => n + d.length, 0);
+    const dnTatCaDs = this.dlCanDangNhap(s, mo);
+    const coGoc = new Set(nhaLoc.map((x) => x.id));
+    const soGoc = nhaLoc.filter((x) => !coGoc.has(x.goc)).length;   // tài khoản dùng chung nằm trong một dòng, khớp số dòng đang thấy
+    const TOM = { ok: 'đang dùng được', xl: 'cần xử lý', loi: 'lỗi', dung: 'tạm dừng', chua: 'chưa đăng nhập' };
     const tong = {
-      tt, lim, coLimGhi: !!limGhi, limGhi, h1Nhan, h1, coH1Ghi: !!h1Ghi, h1Ghi,
-      ghi: nhaLoc.length + ' tài khoản' + (coSoMuc ? ' · số liệu hạn mức theo mục có ở ' + coSoMuc + ' tài khoản (nhà cung cấp nào không gửi thì không tính vào «hết limit»)' : '') + '. Bấm một số để lọc danh sách trong ô chọn.',
+      tt, lim, coTk: mo.ds.length > 0, coLoc: mo.ds.length > 3 || !!s.khuNhom, coTt: mo.ds.length > 6 || lim.length > 0 || !!s.khuTt || !!s.khuLim,
+      ghi: nhaLoc.length ? soGoc + ' tài khoản' + (soGoc < nhaLoc.length ? ', ' + nhaLoc.length + ' nơi đăng nhập' : '') + ': ' + TT_THU_TU.map((k) => [nhaLoc.filter((x) => x.tt === k).length, TOM[k]]).filter((c) => c[0]).map((c) => c.join(' ')).join(', ') + '.' : 'Chưa có tài khoản nào.',
+      coTim: mo.ds.length > 6 || !!s.khuQ, q: s.khuQ || '', doiQ: (e) => this.setState({ khuQ: e.target.value }),
+      coKhoa: soKhoa > 0, khoaChu: 'Ngoài ra có ' + soKhoa + ' khoá API đã nhập cho module.', moProvider: () => this.chonTab('provider'),
       tuDongLai: s.dlTuDongLai !== false, doiTuDongLai: (e) => this.dlDoiTuDongLai(e.target.checked),
-      coDnTatCa: !!s.khuNhom && dnTatCaDs.length > 0, dnTatCa: () => this.dlDangNhapTatCaNhom(), dnTatCaDangChay: !!s.dlDnTatCaDangChay,
-      nhanDnTatCa: 'Đăng nhập tất cả (' + dnTatCaDs.length + ') — ' + mo.tenNha(s.khuNhom || ''),
-      dnTatCaKq: Array.isArray(s.dlDnTatCaKq) ? s.dlDnTatCaKq : []
+      coDnTatCa: dnTatCaDs.length > 1 || !!s.dlDnTatCaDangChay, dnTatCa: () => this.dlDangNhapTatCaNhom(), dnTatCaDangChay: !!s.dlDnTatCaDangChay,
+      nhanDnTatCa: s.dlDnTatCaDangChay ? 'Đang đăng nhập lần lượt…' : 'Đăng nhập cả ' + dnTatCaDs.length + ' nơi chưa vào được',
+      dnTatCaKq: (s.dlDnTatCaKq || []).map((k) => ({ email: k.email, chu: k.noi + ': ' + chuThuong(k.trang_thai === 'loi' ? (NHAN_LOI[k.ma_loi] || 'Lỗi' + (k.ma_loi ? ' (' + k.ma_loi + ')' : '')) : (NHAN_TT[k.trang_thai] || [k.trang_thai])[0]) })),
+      rong: locDs.length === 0, rongTieu: mo.ds.length ? 'Không có tài khoản nào khớp' : 'Thêm tài khoản đầu tiên',
+      rongChu: mo.ds.length ? 'Bỏ bớt điều kiện lọc hoặc chọn nhà khác.' : 'Mỗi tài khoản chỉ cần thêm một lần. Hệ thống tự đăng nhập, giữ phiên và đăng nhập lại khi phiên hết hạn.'
     };
     // Chip nhà: LỌC thật.
-    const nha = [{ id: '', nhan: 'Tất cả', dem: String(mo.ds.length) }].concat(mo.nhaIds.map((n) => ({ id: n, nhan: mo.tenNha(n), dem: String(mo.ds.filter((x) => x.nha === n).length) })))
+    const nha = [{ id: '', nhan: 'Tất cả', dem: String(mo.ds.length) }].concat(mo.nhaIds.map((n) => ({ id: n, nhan: mo.tenNha(n), dem: String(mo.ds.filter((x) => x.nha === n).length) })).filter((c) => c.dem !== '0' || c.id === s.khuNhom))
       .map((c) => ({ id: c.id, nhan: c.nhan, dem: c.dem, on: (s.khuNhom || '') === c.id, pick: () => this.khuChonNha(c.id) }));
-    // MỘT ô chọn: đóng = chấm + địa chỉ + «nhà · loại · trạng thái» + mũi tên (KHÔNG huy hiệu); mở = ô tìm + danh sách có huy hiệu.
-    const troIdx = Math.max(0, Math.min(s.khuTro | 0, locDs.length - 1));
     const huyCua = (x) => {
       const ra = [], g = mucGiu1(x);
       g.slice(0, 2).forEach((m) => ra.push({ chu: '#1 ' + m.ten, hl: '' }));
       if (g.length > 2) ra.push({ chu: '+' + (g.length - 2), hl: '' });
       const h = mucHetCua(x);
-      if (h.length) ra.push({ chu: 'Hết limit ' + h.length, hl: ' hl' });
+      if (h.length) ra.push({ chu: 'Hết lượt ' + h.map((m) => chuThuong(m.ten)).join(', '), hl: ' hl' });
       return ra;
     };
-    const chon = {
-      mo: !!s.khuMo, aria: tkChon ? 'Chọn tài khoản. Đang chọn: ' + tkChon.ten : 'Chọn tài khoản. Chưa có tài khoản nào',
-      bat: () => this.khuBatChon(), cls: tkChon ? tkChon.ttCls : '', ttChu: tkChon ? tkChon.ttChu : 'Chưa có tài khoản',
-      ten: tkChon ? tkChon.ten : 'Chưa có tài khoản',
-      phu: tkChon ? tkChon.nhaTen + ' · ' + tkChon.loai + ' · ' + tkChon.ttNhan : (s.khuNhom ? 'Nhà này chưa có tài khoản nào' : 'Bấm «+ Thêm tài khoản» để thêm'),
-      mui: s.khuMo ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6',
-      goiY: 'Tìm trong ' + locDs.length + ' tài khoản…', q: s.khuQ || '',
-      doiQ: (e) => this.setState({ khuQ: e.target.value, khuTro: 0 }), phim: (e) => this.khuPhim(e),
-      tro: locDs[troIdx] ? 'opt-' + locDs[troIdx].id : '',
-      ds: locDs.map((x, i) => ({
-        id: x.id, domId: 'opt-' + x.id, ten: x.ten, phu: x.nhaTen + ' · ' + x.loai + ' · ' + x.ttNhan, cls: x.ttCls, ttChu: x.ttChu, tro: i === troIdx,
-        tieuDe: x.ttNhan + (mucGiu1(x).length ? ' · giữ #1: ' + mucGiu1(x).map((m) => m.ten).join(', ') : '') + (mucHetCua(x).length ? ' · hết limit: ' + mucHetCua(x).map((m) => m.ten).join(', ') : ''),
-        huy: huyCua(x), pick: () => this.khuChonTk(x.id)
-      })),
-      rong: locDs.length === 0, rongChu: 'Không có tài khoản nào khớp bộ lọc.'
+    // Dịch vụ dùng được bằng một tài khoản danh tính: mọi module AI nhận cách đăng nhập khác «email», và module chỉ cần email.
+    const dichVu = ai.filter((m) => m.dang_nhap_tu_dong && !laDanhTinh(m)).map((m) => ({ m, cach: (m.cach_dang_nhap_ho_tro || []).find((c) => c !== 'email') || (m.khong_can_mat_khau ? 'email' : '') })).filter((v) => v.cach);
+    const coTrongLoc = new Set(locDs.map((x) => x.id));
+    const chipDv = (x) => {
+      const loiCua = (y) => (y.tt === 'loi' || y.tt === 'xl') && NHAN_LOI[y.ma] ? ' · ' + chuThuong(NHAN_LOI[y.ma]) : '';
+      const chip = (y, ten) => ({ id: y.mod ? y.mod.id : y.id, ten: ten + loiCua(y), cls: '', cham: y.ttCls, ttChu: y.ttChu, tieuDe: ten + ': ' + chuThuong(y.ttNhan), on: s.khuChon === y.id, tat: false, pick: () => this.khuChonTk(s.khuChon === y.id ? '' : y.id) });
+      const nt = x.raw.noi_them;
+      const noi = nt ? [{ id: nt.module_id, ten: nt.ten + (nt.duoc ? '' : ' · cần đăng nhập lại'), cls: '', cham: nt.duoc ? 'ok' : 'loi', ttChu: nt.duoc ? 'Đã nối' : 'Cần đăng nhập lại', tieuDe: nt.ten + ': đã nối bằng tài khoản này', on: false, tat: false, pick: () => this.khuChonTk(x.id) }] : [];
+      return [chip(x, x.mod.ten)].concat(noi, dichVu.map((v) => {
+        const con = mo.ds.find((y) => y.goc === x.id && y.mod === v.m);
+        return con ? chip(con, v.m.ten) : { id: v.m.id, ten: '+ ' + v.m.ten, cls: ' trong', cham: '', ttChu: 'Chưa dùng', tieuDe: 'Đăng nhập ' + v.m.ten + ' bằng ' + x.ten, on: false, tat: !!s.dlDangLuu, pick: () => this.dlThemDichVu(x, v.m, v.cach) };
+      }));
     };
+    const hangTk = locDs.filter((x) => !coTrongLoc.has(x.goc)).map((x) => {
+      const dv = laDanhTinh(x.mod) ? chipDv(x) : [];
+      const moDong = !!tkChon && (tkChon.id === x.id || (dv.length > 0 && tkChon.goc === x.id));
+      const buoc = (s.dlBuoc || {})[x.id];
+      return {
+        id: x.id, domId: 'tk-' + x.id, ten: x.ten, cls: x.ttCls, ttChu: x.ttChu, mo: moDong, moCls: moDong ? ' mo' : '',
+        phu: [x.nhaTen, x.loai, buoc || x.ttNhan].concat(x.vai ? [TEN_VAI[x.vai] || x.vai] : []).join(' · '),
+        tieuDe: x.ttChu, huy: huyCua(x), mui: moDong ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6', bat: () => this.khuChonTk(moDong ? '' : x.id),
+        coDn: !!x.mod && !!x.mod.dang_nhap_tu_dong && (x.raw.kieu_bi_mat || 'mat_khau') === 'mat_khau' && x.tt !== 'ok' && x.tt !== 'dung' && !moDong,
+        dangDn: !!buoc, nhanDn: buoc ? 'Đang đăng nhập…' : 'Đăng nhập', dn: () => { this.khuChonTk(x.id); this.dlDangNhapDaLuu(x.mod, x.id); },
+        coDv: dv.length > 1, dv
+      };
+    });
 
     // ----- Form «Thêm tài khoản» (MỘT form) -----
     const coTrucTiep = (m) => !!m.dang_nhap_tu_dong;
@@ -1867,7 +1986,7 @@ class Component extends DCLogic {
       if (!nhomMap.has(nid)) nhomMap.set(nid, { id: nid, ten: (m.nhom && m.nhom.ten) || 'Khác', modules: [] });
       nhomMap.get(nid).modules.push(m);
     }
-    const dsNhomList = Array.from(nhomMap.values()).sort((a, b) => (a.id === 'khac') - (b.id === 'khac') || (a.ten || '').localeCompare(b.ten || '', 'vi'));
+    const dsNhomList = Array.from(nhomMap.values()).sort((a, b) => (a.id === 'khac') - (b.id === 'khac') || Number(b.modules.some(laDanhTinh)) - Number(a.modules.some(laDanhTinh)) || (a.ten || '').localeCompare(b.ten || '', 'vi'));
     // #tk-<id> (Studio, trang Module): mở form với module đó, ưu tiên cách «khoá API».
     const nhomTheoModule = s.chonMod ? dsNhomList.find((n) => n.modules.some((m) => m.id === s.chonMod)) : null;
     let nhomDuocChon = null;
@@ -1917,7 +2036,7 @@ class Component extends DCLogic {
     const chuThichCachDn = thieuCach.length ? ('Module này chưa hỗ trợ đăng nhập bằng ' + thieuCach.map(vietHoa).join(' / ') + '.') : '';
     // Tài khoản hồ sơ đã lưu = tài khoản của module cung cấp khả năng hồ sơ
     // (dữ liệu API: cung_cap của module, không gõ tên module ở khung).
-    const idModHoSo = new Set(((s.tn && s.tn.modules) || []).filter((m) => (m.cung_cap || []).includes('dang_nhap_danh_tinh')).map((m) => m.id));
+    const idModHoSo = new Set(((s.tn && s.tn.modules) || []).filter(laDanhTinh).map((m) => m.id));
     const dsHoSo = (s.dlDs || []).filter((t) => t && idModHoSo.has(t.module_id)).map((t) => ({ id: t.id, nhan: t.email || t.nhan || t.id, on: s.tkHoSo === t.id, pick: () => { this.setState({ tkHoSo: t.id }); } }));
     const trChon = modChon ? truongCua(modChon) : [];
     const ckChon = modChon ? ((s.mods.find((x) => x && x.id === modChon.id) || {}).cau_hinh_cong_khai || {}) : {};
@@ -1938,8 +2057,6 @@ class Component extends DCLogic {
     const moTuyChon = !!s.tkTuyChon;
     // Dán nhiều dòng (lối phụ, nằm trong «Tuỳ chọn thêm»): xem trước → chạy lần lượt.
     const NHAN_LOAI = { mat_khau: 'mật khẩu', cookie: 'cookie', dang_nhap_lai: 'đăng nhập lại' };
-    const NHAN_TT = { cho: ['Đang chờ', 'var(--mute)'], dang_chay: ['Đang đăng nhập…', 'var(--mute)'], xong: ['Xong', '#0B5A53'], loi: ['Lỗi', '#8A2A1E'], bo_qua: ['Bỏ qua', 'var(--mute)'] };
-    const NHAN_LOI = { can_nguoi: 'Cần bạn xử lý', cho_2fa: 'Cần mã 2FA', sai_mat_khau: 'Sai mật khẩu' };
     const cheEmail = (email) => {
       if (!email || typeof email !== 'string') return '';
       const at = email.indexOf('@');
@@ -1950,18 +2067,14 @@ class Component extends DCLogic {
       doi: (e) => { const on = !!e.target.checked; this.setState((st) => ({ tdBo: Object.assign({}, st.tdBo, { [t.email.toLowerCase()]: !on }) })); } }));
     const tdChon = tdHang.filter((h) => h.on).length;
     const luot = s.tdLuot;
-    const modTd = (tn && tn.modules || []).find((m) => (m.cung_cap || []).includes('trinh_duyet'));
+    const modTd = (tn && tn.modules || []).find((m) => (m.cung_cap || []).includes('trinh_duyet') && m.da_lien_ket);
     // Module cho XEM trình duyệt đang đăng nhập tự động (suy từ cấu trúc, đang chạy): có thì bấm «Đăng nhập tự động» sẽ mở khung xem.
     const modXem = (tn && tn.modules || []).find((m) => m.man_hinh && m.da_lien_ket);
     // Module cho THEO DÕI trực tiếp (NV276, khác nút ảnh chụp «Theo dõi»): khai khả năng trinh_duyet_xem và đã liên kết.
     const modXemTrucTiep = (tn && tn.modules || []).find((m) => (m.cung_cap || []).includes('trinh_duyet_xem') && m.da_lien_ket);
-    const moDan = !!(s.tdMoDan || (s.tdVanBan && s.tdVanBan.trim()) || s.tdXem || s.tdDangXem);
+    const laNhieu = laDnEmail && !!s.tkNhieu;
     const td = {
-      moDan,
-      bamSummary: () => this.setState({ tdMoDan: !moDan }),
-      doiMoDan: (e) => { const m = !!e.target.open; if (!!s.tdMoDan !== m) this.setState({ tdMoDan: m }); },
-      focusVanBan: () => { if (!s.tdMoDan) this.setState({ tdMoDan: true }); },
-      vanBan: s.tdVanBan, goVanBan: (e) => { const v = e.target.value; this.setState({ tdVanBan: v, tdMoDan: true, tdXem: null, tdBo: {}, tdLoi: '' }); },
+      vanBan: s.tdVanBan, goVanBan: (e) => { const v = e.target.value; this.setState({ tdVanBan: v, tdXem: null, tdBo: {}, tdLoi: '' }); },
       dangXem: s.tdDangXem, xem: () => { if (modChon) this.tdXemTruoc(modChon); },
       coLoi: !!s.tdLoi, loi: s.tdLoi,
       coXem: !!xem, hang: tdHang,
@@ -1974,9 +2087,9 @@ class Component extends DCLogic {
         + ' · bỏ qua ' + ((luot.tom_tat || {}).bo_qua || 0) + ' / tổng ' + ((luot.tom_tat || {}).tong || 0)) : '',
       luotHang: luot ? (luot.ket_qua || []).map((b) => {
         const t = NHAN_TT[b.trang_thai] || [b.trang_thai, 'var(--mute)'];
-        const nhan = b.trang_thai === 'loi' ? (NHAN_LOI[b.ma_loi] || ('Lỗi' + (b.ma_loi ? ' (' + b.ma_loi + ')' : ''))) : t[0];
+        const nhan = b.trang_thai === 'loi' ? (NHAN_LOI[b.ma_loi] || ('Lỗi' + (b.ma_loi ? ' (' + b.ma_loi + ')' : ''))) : t[0] + (NHAN_LOI[b.ma_loi] ? ': ' + NHAN_LOI[b.ma_loi] : '');
         const em = b.email || '';
-        return { emailGoc: em, emailChe: cheEmail(em), mau: t[1], nhan, canNguoi: b.trang_thai === 'loi' && (b.ma_loi === 'can_nguoi' || b.ma_loi === 'cho_2fa') };
+        return { emailGoc: em, emailChe: cheEmail(em), mau: t[1], nhan, canNguoi: b.trang_thai === 'loi' && ['can_nguoi', 'cho_2fa', 'gap_captcha'].includes(b.ma_loi) };
       }) : [],
       dung: () => this.tdDung()
     };
@@ -1984,8 +2097,8 @@ class Component extends DCLogic {
       co: s.tkThem, chonId: modChon ? modChon.id : '', dang: !!(s.dangThem || s.dlDangLuu),
       nut: { nhan: s.tkThem ? 'Đóng' : '+ Thêm tài khoản', pick: () => {
         const mo2 = !s.tkThem;
-        this.setState({ tkThem: mo2, f: {}, chonMod: null, tkNhomThem: null, tkCachThem: null, tkCachDn: null, tkHoSo: null, tkTuyChon: false, tkNhan: '', tkBacGoi: '',
-          tdHangNhap: [{ email: '', matKhau: '', otp: '', hienMk: false, otpMo: false }], tdVanBan: '', tdXem: null, tdBo: {}, tdLoi: '', tdMoDan: false, dlLoi: '' });
+        this.setState({ tkThem: mo2, f: {}, chonMod: null, tkNhomThem: null, tkCachThem: null, tkCachDn: null, tkHoSo: null, tkTuyChon: false, tkNhieu: false, tkNhan: '', tkBacGoi: '',
+          tdHangNhap: [{ email: '', matKhau: '', otp: '', hienMk: false, otpMo: false }], tdVanBan: '', tdXem: null, tdBo: {}, tdLoi: '', dlLoi: '' });
       } },
       khongCoNguon: dsNhomList.length === 0,
       hienNhom, dsNhom, chuaChonNhom: dsNhomList.length > 1 && !nhomDuocChon,
@@ -1994,10 +2107,15 @@ class Component extends DCLogic {
       dsCachDn, chuThichCachDn, coChuThichCachDn: !!chuThichCachDn, laDnHoSo, laDnEmail, dsHoSo, khongCoHoSo: laDnHoSo && dsHoSo.length === 0,
       soNhap: hienGiaoThuc + (hienCach ? 1 : 0) + 1,
       hang: { email: hang0.email || '', matKhau: hang0.matKhau || '', otp: hang0.otp || '', kieuMk: hang0.hienMk ? 'text' : 'password',
+        phMk: modChon && modChon.khong_can_mat_khau ? 'Bỏ trống thì trang gửi mã về email' : 'Mật khẩu',
         nhanHienMk: hang0.hienMk ? 'Ẩn' : 'Hiện', otpMo: !!hang0.otpMo, otpDong: !hang0.otpMo,
         doiEmail: (e) => doiHang('email', e.target.value), doiMatKhau: (e) => doiHang('matKhau', e.target.value), doiOtp: (e) => doiHang('otp', e.target.value),
         doiHienMk: () => this.doiHienMk(0), moOtp: () => doiHang('otpMo', true) },
-      goiY: 'Hệ thống đăng nhập tự động; gặp CAPTCHA hoặc xác minh 2 bước sẽ báo bạn xử lý.',
+      laNhieu, laMot: laDnEmail && !laNhieu, coGoiY: !laNhieu,
+      dsSoTk: [{ id: 'mot', nhan: 'Một tài khoản', on: !laNhieu }, { id: 'nhieu', nhan: 'Nhiều tài khoản', on: laNhieu }].map((c) => Object.assign(c, {
+        pick: () => { this.xoaONhap(); this.setState({ tkNhieu: c.id === 'nhieu', tdVanBan: '', tdXem: null, tdBo: {}, tdLoi: '', dlLoi: '' }); } })),
+      goiY: laDanhTinh(modChon) && dichVu.length ? 'Chỉ cần thêm một lần. Xong thì chọn dịch vụ muốn dùng ngay trên dòng tài khoản: ' + dichVu.map((v) => v.m.ten).join(', ') + '.'
+        : 'Hệ thống tự đăng nhập; gặp CAPTCHA hoặc xác minh 2 bước sẽ báo bạn xử lý.',
       chinh: chinhT.map(veTruong), phu: trChon.filter((t) => !chinhT.includes(t)).map(veTruong),
       mota: modChon ? ((trBm && trBm.mo_ta) || (catId.get(modChon.id) || {}).mo_ta || '') : '',
       nhan: s.tkNhan || '', doiNhan: (e) => this.setState({ tkNhan: e.target.value }),
@@ -2005,10 +2123,10 @@ class Component extends DCLogic {
       tuyChon: { mo: moTuyChon, bam: () => this.setState({ tkTuyChon: !moTuyChon }), doi: (e) => { const m = !!e.target.open; if (moTuyChon !== m) this.setState({ tkTuyChon: m }); } },
       td,
       anNutDn: !laDn, anNutApi: !laApi,
-      dnChay: () => { if (modChon && laDn) this.themDangNhap(modChon); },
-      dnNhan: s.dlDangLuu ? 'Đang lưu…' : 'Đăng nhập',
+      dnChay: () => { if (modChon && laDn) (laNhieu ? this.tdLuuVaChay(modChon) : this.themDangNhap(modChon)); },
+      dnNhan: s.dlDangLuu ? 'Đang lưu…' : (laNhieu ? 'Đăng nhập tất cả' : 'Đăng nhập'),
       ok: { nhan: s.dangThem ? 'Đang kiểm…' : 'Lưu' },
-      huy: { pick: () => this.setState({ tkThem: false, f: {}, chonMod: null, tkNhomThem: null, tkCachThem: null, tkCachDn: null, tkHoSo: null, tkTuyChon: false, tkNhan: '', tkBacGoi: '',
+      huy: { pick: () => this.setState({ tkThem: false, f: {}, chonMod: null, tkNhomThem: null, tkCachThem: null, tkCachDn: null, tkHoSo: null, tkTuyChon: false, tkNhieu: false, tkNhan: '', tkBacGoi: '',
         tdHangNhap: [{ email: '', matKhau: '', otp: '', hienMk: false, otpMo: false }], dlLoi: '' }) },
       coLoi: !!s.dlLoi, loi: s.dlLoi || '',
       luu: (e) => {
@@ -2021,14 +2139,20 @@ class Component extends DCLogic {
 
     // ----- Bảng chi tiết của tài khoản đang chọn (hai thẻ + thẻ «Đăng nhập và bí mật») -----
     const ct = (() => {
-      if (!tkChon) return { co: false, rong: true, id: '', rongChu: s.khuNhom ? 'Nhà này chưa có tài khoản nào. Bấm «+ Thêm tài khoản» để thêm.' : 'Chưa có tài khoản nào. Bấm «+ Thêm tài khoản» để thêm.' };
+      if (!tkChon) return { id: '' };
       const t = tkChon.raw, id = tkChon.id;
       const laKhoa = (t.kieu_bi_mat || 'mat_khau') !== 'mat_khau';       // khoá API / token / cookie: không có đăng nhập bằng mật khẩu
       const nhanBm = tenTrongBangTk(bangTk, 'ten_kieu_bi_mat', t.kieu_bi_mat || '') || 'Mật khẩu';
       const dangHienOtp = s.khuBiMatId === id && !!s.khuOtpMa;
       const duongTk = (Array.isArray(s.dlDuong) ? s.dlDuong : []).find((x) => x && x.id === id);
       const dsDuong = (duongTk && Array.isArray(duongTk.duong)) ? duongTk.duong : [];
-      const codex = dsDuong.find((d) => d && d.dich === 'codex');
+      // Đường nối được bằng mã: lõi trả kèm tên hiện (`lien_ket`); lõi cũ chỉ có một đường như vậy và không trả tên.
+      const codex = dsDuong.find((d) => d && (d.lien_ket || d.dich === 'codex'));
+      const hanMucDuong = chuHanMucDuong(codex && codex.han_muc);
+      // Nối được bằng trình duyệt của người dùng thì đó là đường chính; màn hình máy chủ chỉ là chính khi không có đường nào khác.
+      const noiDuoc = !!(codex && codex.trang_thai === 'chua_lien_ket');
+      const canXacMinh = !noiDuoc && !!modXemTrucTiep && !!tkChon.mod && (tkChon.tt === 'xl' || tkChon.tt === 'loi') && CAN_XAC_MINH.includes(tkChon.ma);
+      const viecLam = viecCanLam(t, tkChon.tt, tkChon.ma, codex && codex.trang_thai === 'chua_lien_ket' ? codex.lien_ket || 'Codex' : '', canXacMinh);
       const nhomChu = tkChon.nhaTen + ' · ' + tkChon.loai;
       const giu = mucGiu1(tkChon);
       // Thanh hạn mức: mục từ chi-tiet (NV285) nếu có; không thì hạn mức thụ động đã đọc từ nhà cung cấp; không có gì → nói thật.
@@ -2082,14 +2206,14 @@ class Component extends DCLogic {
       if (!cuoi) cuoi = tk || dung ? 'chưa có lượt nào được ghi' : '';
       const ttNhan = tkChon.ttNhan;
       return {
-        co: true, rong: false, id,
+        id, coDvTen: !!tkChon.goc || (laDanhTinh(tkChon.mod) && dichVu.length > 0), dvTen: tkChon.mod ? tkChon.mod.ten : tkChon.nhaTen, ttChu: tkChon.ttChu,
         tieuDe: tkChon.ten, ttNhan, ttCls: tkChon.ttCls,
         goi: ((tkChon.ct && tkChon.ct.goi) || t.bac_goi) && ((tkChon.ct && tkChon.ct.goi) || t.bac_goi) !== 'khong_biet' ? 'Gói ' + ((tkChon.ct && tkChon.ct.goi) || t.bac_goi) : 'Gói chưa rõ',
         theNhom: nhomChu,
         coGiu1: giu.length > 0, giu1Chu: 'Giữ #1: ' + giu.map((m) => m.ten).join(', '),
         coCu: (tkChon.tt === 'xl' || tkChon.tt === 'loi') && thanh.length > 0,
         cu: tkChon.tt === 'xl' ? 'Phiên đã hết hạn hoặc cần xử lý, số liệu bên dưới là lần đo gần nhất.' : 'Lần đăng nhập gần nhất thất bại, số liệu bên dưới là lần đo gần nhất.',
-        thanh, khongSo: thanh.length === 0, cuoi: cuoi || 'chưa rõ',
+        thanh, khongSo: thanh.length === 0 && !hanMucDuong, coHanMucDuong: !!hanMucDuong, hanMucDuong, cuoi: cuoi || 'chưa rõ',
         thanhCong: tc == null ? '—' : String(tc), thatBai: tb == null ? '—' : String(tb),
         coCot: coSoLieuNgay, cot, khongCot: !coSoLieuNgay,
         khongCotChu: (tk || dung) ? 'Chưa có lượt nào được ghi trong 14 ngày gần nhất.' : 'Chưa có thống kê yêu cầu của tài khoản này.',
@@ -2104,10 +2228,12 @@ class Component extends DCLogic {
         coDangNhap: !laKhoa, dangLamMoi: s.khuLamMoiId === id, nhanLamMoi: s.khuLamMoiId === id ? 'Đang kiểm tra…' : 'Kiểm tra lại hạn mức',
         lamMoiHanMuc: () => this.khuKiemLaiHanMuc(id),
         // Lỗi của thao tác trên tài khoản (tạm dừng, xoá, liên kết…) cũng hiện NGAY ở bảng chi tiết khi form thêm đang đóng (trước đây chỉ form mới thấy).
-        coLoi: !!(s.khuBiMatLoi || (!s.tkThem && s.dlLoi)), loi: s.khuBiMatLoi || (!s.tkThem ? s.dlLoi : '') || '',
+        coLoi: (() => { const kqC = (s.khuKq && s.khuKq.id === id) ? s.khuKq.chu : ''; const lC = s.khuBiMatLoi || (!s.tkThem ? s.dlLoi : '') || ''; return !!(lC && lC !== kqC); })(),
+        loi: (() => { const kqC = (s.khuKq && s.khuKq.id === id) ? s.khuKq.chu : ''; const lC = s.khuBiMatLoi || (!s.tkThem ? s.dlLoi : '') || ''; return (lC && lC !== kqC) ? lC : ''; })(),
         dangNhapTuDong: () => this.dlDangNhapDaLuu(tkChon.mod, id), tatDangNhap: !tkChon.mod,
         coBuoc: !!(s.dlBuoc || {})[id], buoc: (s.dlBuoc || {})[id] || '',
-        coTheoDoiTrucTiep: !!modXemTrucTiep, theoDoiTrucTiep: () => this.khuTheoDoiTrucTiep(modXemTrucTiep && modXemTrucTiep.id),
+        coTheoDoiTrucTiep: !!modXemTrucTiep, theoDoiTrucTiep: () => this.khuTheoDoiTrucTiep(modXemTrucTiep && modXemTrucTiep.id, canXacMinh ? tkChon.mod : null, id),
+        nhanTrucTiep: canXacMinh ? 'Xác minh trong trình duyệt' : 'Theo dõi trực tiếp', lopTrucTiep: canXacMinh ? 'k282-nut' : 'k282-nut phu',
         coXem: !!modXem, moXem: () => this.khuBatXem(modXem && modXem.id), nhanXem: s.xemId === id ? 'Ẩn trình duyệt' : 'Theo dõi',
         dangXem: s.xemId === id, anhXem: s.xemId === id ? (s.xemAnh || '') : '',
         coAnh: s.xemId === id && !!s.xemAnh, chuaAnh: s.xemId === id && !s.xemAnh,       // chưa có ảnh thì KHÔNG dựng thẻ ảnh (tránh biểu tượng ảnh hỏng)
@@ -2117,10 +2243,14 @@ class Component extends DCLogic {
         lopKq: (s.khuKq && s.khuKq.loi) ? 'k282-loi' : 'k282-ok',
         coTay: !!modTd, dangNhapTay: () => this.khuDangNhapTay(id, modTd && modTd.id),
         cho2fa: s.dlCho2faId === id, ma2fa: s.dlMa2fa || '', doiMa2fa: (e) => this.setState({ dlMa2fa: e.target.value }), guiMa2fa: () => this.dlGuiMa2fa(),
-        choHoanTatCodex: s.dlHoanTatCodexId === id, authUrlCodex: s.dlAuthUrl || '', callbackUrl: s.dlCallbackUrl || '',
+        choHoanTatCodex: s.dlHoanTatCodexId === id, maCodex: s.dlMaCodex || '', khongMaCodex: !s.dlMaCodex, authUrlCodex: s.dlAuthUrl || '', callbackUrl: s.dlCallbackUrl || '',
         doiCallbackUrl: (e) => this.setState({ dlCallbackUrl: e.target.value }), hoanTatLienKet: () => this.dlHoanTatLienKet(id),
-        huyHoanTat: () => this.setState({ dlHoanTatCodexId: '', dlCallbackUrl: '', dlAuthUrl: '' }),
+        huyHoanTat: () => this.setState({ dlHoanTatCodexId: '', dlCallbackUrl: '', dlAuthUrl: '', dlMaCodex: '' }),
+        tenLienKet: (codex && codex.lien_ket) || 'Codex',
         coLienKetCodex: !!(codex && codex.trang_thai === 'chua_lien_ket'),
+        // Đăng nhập và liên kết là hai việc riêng: mặc định không tích.
+        coNoiKem: !!(codex && codex.noi_kem && codex.trang_thai !== 'san_sang'), noiKem: s.dlNoiKem === id, doiNoiKem: (e) => this.setState({ dlNoiKem: e.target.checked ? id : '' }),
+        viecLam, coViecLam: !!viecLam, lopDn: viecLam ? 'k282-nut phu' : 'k282-nut', lopLk: viecLam && !canXacMinh && !['tai_khoan_bi_khoa', 'can_so_dien_thoai'].includes(tkChon.ma) ? 'k282-nut' : 'k282-nut phu',
         coThuLaiCodex: !!(codex && (codex.trang_thai === 'can_xac_minh_dien_thoai' || codex.trang_thai === 'can_dang_nhap_lai')),
         lienKetCodex: () => this.dlLienKetCodex(id, false), thuLaiCodex: () => this.dlLienKetCodex(id, true),
         coTamDung: s.dlCoTamDung !== false, doiTamDung: () => this.dlDoiTamDung(id, t.trang_thai !== 'tam_dung'),
@@ -2132,9 +2262,25 @@ class Component extends DCLogic {
     // Quy tắc sắp xếp ổn định cho khối provider (tab Tài khoản) và ô chọn (tab Provider):
     // theo TÊN HIỂN THỊ (localeCompare 'vi'), hòa thì theo id.
     const soSanhPv = (a, b) => (a.ten || '').localeCompare(b.ten || '', 'vi') || (a.id || '').localeCompare(b.id || '');
-    const aiCoKhoa = ai.filter((m) => (khoa.get(m.id) || []).length > 0).sort(soSanhPv);
+    // Nơi gọi được: có khoá API, hoặc đang có model để gọi (đăng nhập bằng tài khoản thì không có khoá nào).
+    const coModel = (m) => (s.models || []).some((x) => x.id.startsWith(m.tien_to + '/'));
+    // Tài khoản lưu cho chính module; module dùng chung tài khoản của nhà (không có bản ghi riêng) thì tính theo nhà.
+    const tkCuaPv = (m) => { const r = mo.ds.filter((x) => x.raw.module_id === m.id); return r.length || !coModel(m) || !m.nhom ? r : mo.ds.filter((x) => x.nha === m.nhom.id); };
+    const soTkCua = (m) => (khoa.get(m.id) || []).length || tkCuaPv(m).length;
+    const soMdCua = (m) => (s.models || []).filter((x) => x.id.startsWith(m.tien_to + '/')).length;
+    // Nơi gọi được đứng trước, rồi nơi đã có tài khoản nhưng chưa vào được; chưa có gì thì nằm trong «Chưa dùng».
+    const goiDuoc = (m) => (khoa.get(m.id) || []).length > 0 || coModel(m);
+    // Tài khoản lưu ở nơi này nhưng nơi khác cùng nhà đang dùng chúng để trả lời: chỉ hiện nơi trả lời, không hiện hai mục cho một thứ.
+    const daGop = (m) => !goiDuoc(m) && !!m.nhom && tkCuaPv(m).length > 0 && ai.some((p) => p !== m && p.nhom && p.nhom.id === m.nhom.id && coModel(p) && !(khoa.get(p.id) || []).length && !mo.ds.some((x) => x.raw.module_id === p.id));
+    const aiCoKhoa = ai.filter((m) => goiDuoc(m) || (tkCuaPv(m).length > 0 && !daGop(m))).sort((a, b) => goiDuoc(b) - goiDuoc(a) || soSanhPv(a, b));
+    // «Chưa dùng» chỉ kể nơi cho model; module công cụ, đăng nhập… thuộc trang Module.
+    const aiChua = ai.filter((m) => !aiCoKhoa.includes(m) && !daGop(m) && (m.cung_cap || []).some((c) => TEN_NHOM_MD[c])).sort(soSanhPv);
+    const phuPv = (m) => {
+      const k = (khoa.get(m.id) || []).length, tk = tkCuaPv(m), t = tk.length, n = soMdCua(m);
+      return (n ? [n + ' model'] : []).concat(k ? [k + ' khoá API'] : [], !k && t ? [t + ' tài khoản'] : [], !n && !k ? [t ? (tk.some((x) => x.tt === 'ok') ? 'đã đăng nhập, chưa có model' : 'chưa đăng nhập được') : 'Chưa có tài khoản'] : []).join(' · ');
+    };
     // ===== Provider =====
-    const pvCur = aiCoKhoa.find((m) => m.id === s.pvSel) || aiCoKhoa[0] || ai[0] || null;
+    const pvCur = ai.find((m) => m.id === s.pvSel) || aiCoKhoa[0] || aiChua[0] || null;
     const pvTab = s.pvTab === 'tk' ? 'tk' : 'model';
     const curPvData = pvCur && s.mdData && s.mdData[pvCur.id];
     const mdCur = (curPvData && (curPvData.models || curPvData.danh_muc)) || (pvCur ? s.models.filter((x) => x.id.startsWith(pvCur.tien_to + '/')) : []);
@@ -2150,21 +2296,18 @@ class Component extends DCLogic {
     const mdKhac = [...mdKeys].some((k) => macDinhMap[k] !== gocMacDinhMap[k]);
     const coThayDoi = tatKhac || mdKhac;
 
-    const items = aiCoKhoa.map((m) => ({ id: m.id, nhan: m.ten, dem: String((khoa.get(m.id) || []).length), on: !!pvCur && pvCur.id === m.id, dot: CHAM + ';flex:0 0 auto',
-      st: 'display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;min-height:44px;padding:0 12px;border:0;border-radius:10px;font:inherit;font-size:14px;cursor:pointer;color:#181816;background:' + (pvCur && pvCur.id === m.id ? '#EFEDE8' : 'transparent'),
+    const mucPv = (m) => ({ id: m.id, nhan: m.ten, phu: phuPv(m), tieuDe: m.tenDay, on: !!pvCur && pvCur.id === m.id, cham: goiDuoc(m) ? 'ok' : 'xl',
       pick: () => {
         const d = this.state.mdData && this.state.mdData[m.id];
         const tat = d ? (d.tat || []).slice() : null;
         const md = d ? Object.assign({}, d.mac_dinh || {}) : null;
-        this.setState({ pvSel: m.id, pvDd: false, pvMo: null, pvTab: 'model', mdMo: {}, mdLoc: '',
+        this.setState({ pvSel: m.id, pvMo: null, pvTab: 'model', mdMo: {}, mdLoc: '',
           mdTat: tat, mdMacDinh: md, mdGocTat: tat, mdGocMacDinh: md });
         this.taiModelModule(m.id);
-      } }));
-    const pvHang = { open: !!s.pvDd, toggle: () => this.setState({ pvDd: !s.pvDd }), dong: () => this.setState({ pvDd: false }),
-      cur: pvCur ? pvCur.ten : '', curDem: String(tkCur.length), curDot: CHAM + ';flex:0 0 auto',
-      btn: chipSt(true) + 'gap:8px;', chev: 'flex:0 0 auto;transition:transform .15s;transform:rotate(' + (s.pvDd ? 180 : 0) + 'deg)', items };
-    const c3 = pvCur ? [{ id: 'model', nhan: 'Model', dem: String(mdCur.length), on: pvTab === 'model', st: chipSt(pvTab === 'model'), pick: () => this.setState({ pvTab: 'model' }) },
-      { id: 'tk', nhan: 'Tài khoản', dem: String(tkCur.length), on: pvTab === 'tk', st: chipSt(pvTab === 'tk'), pick: () => this.setState({ pvTab: 'tk', pvMo: null }) }] : [];
+      } });
+    const pvHang = { items: aiCoKhoa.map(mucPv), chua: aiChua.map(mucPv), coChua: aiChua.length > 0, soChua: String(aiChua.length) };
+    const c3 = pvCur ? [{ id: 'model', nhan: 'Model', dem: String(mdCur.length), on: pvTab === 'model', pick: () => this.setState({ pvTab: 'model' }) },
+      { id: 'tk', nhan: 'Tài khoản', dem: String(soTkCua(pvCur)), on: pvTab === 'tk', pick: () => this.setState({ pvTab: 'tk', pvMo: null }) }] : [];
     // Nhóm model theo khả năng mà module khai cho từng model (`kha_nang`); model không khai thuộc nhóm trò chuyện.
     // Nhóm LUÔN THU GỌN khi vào trang (chủ máy: «danh sách model thì luôn ẩn») — trạng thái mở chỉ sống trong thành phần,
     // không lưu localStorage hay neo, đổi provider là gọn lại.
@@ -2218,8 +2361,8 @@ class Component extends DCLogic {
       khongSua: !coThayDoi || s.dangLuuMd,
       luuNhan: s.dangLuuMd ? 'Đang lưu…' : 'Lưu thay đổi',
       luuSt: coThayDoi
-        ? 'box-sizing:border-box;min-height:36px;padding:0 16px;border-radius:18px;border:1px solid #181816;background:#181816;color:#fff;font-weight:500;cursor:pointer;'
-        : 'box-sizing:border-box;min-height:36px;padding:0 16px;border-radius:18px;border:1px solid #E4E2DC;background:#EFEDE8;color:#8C887B;font-weight:500;cursor:not-allowed;opacity:.6;',
+        ? 'box-sizing:border-box;min-height:40px;padding:0 16px;border-radius:20px;border:1px solid #181816;background:#181816;color:#fff;font-weight:500;cursor:pointer;'
+        : 'box-sizing:border-box;min-height:40px;padding:0 16px;border-radius:20px;border:1px solid #E4E2DC;background:#EFEDE8;color:#8C887B;font-weight:500;cursor:not-allowed;opacity:.6;',
       luu: () => this.luuThayDoiModel(pvCur ? pvCur.id : null),
       moi: async () => {
         this.setState({ dangMd: true });
@@ -2264,24 +2407,33 @@ class Component extends DCLogic {
         pill, pillSt: pillSt(tone), open, pick: () => this.setState({ pvMo: open ? null : r.key }),
         b: { ten: r.m.ten, coErr: !!(k && !k.ok), err: k && !k.ok ? 'Không dùng được — ' + (k.loi || 'không rõ lý do') : '', kv, acts } };
     }) : [];
-    // Trạng thái rỗng (đã cài, chưa có khoá): khung dashed + nút đen của demo, chỉ tới chỗ thêm khoá.
-    const pvTrong = !pvCur ? { co: false }
-      : !tkCur.length ? (pvTab === 'tk'
-          ? { co: true, coNut: true, nut: moTk, ghi: 'Chưa có khoá nào cho «' + pvCur.ten + '». Thêm khoá ở tab Tài khoản, tình trạng từng khoá sẽ hiện ở đây.' }
-          : { co: true, coNut: true, nut: moTk, ghi: 'Chưa có khoá nào nên chưa có model của «' + pvCur.ten + '». Thêm một khoá API ở tab Tài khoản, model tương ứng sẽ tự hiện ở đây.' })
-      : pvTab === 'model' && !lienKet ? { co: true, coNut: true, nut: moTk, ghi: 'Chưa có khoá nào nên chưa có model của «' + pvCur.ten + '». Thêm một khoá API ở tab Tài khoản, model tương ứng sẽ tự hiện ở đây.' }
-        : pvTab === 'model' && !mdCur.length ? { co: true, coNut: false, ghi: coKhoaQt ? 'Chưa đọc được model nào của «' + pvCur.ten + '» từ /v1/models — bấm «Làm mới danh sách».' : 'Dán khoá quản trị ở khối phía trên để xem model.' }
-          : pvTab === 'tk' && !tkCur.length ? { co: true, coNut: true, nut: moTk, ghi: 'Chưa có khoá nào cho «' + pvCur.ten + '». Thêm khoá ở tab Tài khoản, tình trạng từng khoá sẽ hiện ở đây.' }
-            : { co: false };
+    // Nơi chạy bằng tài khoản: ai đang trả lời, ai dự phòng; bấm thì mở đúng tài khoản đó ở trang Tài khoản.
+    const tkPv = pvCur && !tkCur.length ? tkCuaPv(pvCur).map((x) => vaiTai(x, pvCur.id)) : [];
+    const vt = (x) => { const i = VAI_THU_TU.indexOf(x.vai); return i < 0 ? VAI_THU_TU.length : i; };
+    const pvTk = pvTab === 'tk' ? tkPv.slice().sort((a, b) => vt(a) - vt(b)).map((x) => ({ id: x.id, ten: x.ten, cls: x.vai === 'loi' ? 'loi' : x.ttCls,
+      phu: x.vai ? (TEN_VAI[x.vai] || x.vai) : x.ttNhan, nghi: x.nghi.map(chuNghi).join('; '), coNghi: x.nghi.length > 0,
+      mo: () => { this.chonTab('tai_khoan'); this.khuChonTk(x.id); } })) : [];
+    // Trạng thái rỗng: nói đúng cái đang thiếu, kèm một nút đi thẳng tới chỗ làm.
+    const pvTrong = (() => {
+      const co = (ghi, nut, nhanNut) => ({ co: true, chuaCo: false, coGhi: true, ghi, coNut: !!nut, nut: nut || (() => {}), nhanNut: nhanNut || '' });
+      if (!pvCur) return { co: false };
+      if ((pvTab === 'tk' && s.modsChuaCo) || (pvTab === 'model' && s.mdChuaCo)) return { co: true, chuaCo: true, coGhi: false, coNut: false, ghi: '' };
+      if (!tkCur.length && !tkPv.length && !coModel(pvCur)) return co('Chưa có tài khoản hay khoá nào cho «' + pvCur.ten + '».', moTk, '+ Thêm tài khoản');
+      if (pvTab === 'tk') return tkCur.length || tkPv.length ? { co: false } : co('«' + pvCur.ten + '» đang chạy mà không cần tài khoản riêng.');
+      if (mdCur.length) return { co: false };
+      if (!tkCur.length) return co(tkPv.some((x) => x.tt === 'ok') ? '«' + pvCur.ten + '» đã đăng nhập nhưng chưa trả về model nào. Bấm «Đăng nhập tự động» ở tài khoản để nối lại.' : 'Chưa tài khoản nào của «' + pvCur.ten + '» đăng nhập được, nên chưa có model.', () => { this.chonTab('tai_khoan'); if (tkPv[0]) this.khuChonTk(tkPv[0].id); }, 'Xem tài khoản');
+      return co(coKhoaQt ? 'Chưa đọc được model của «' + pvCur.ten + '» — bấm «Làm mới danh sách».' : 'Cần quyền quản trị để xem model.');
+    })();
 
     const ql = tn ? K.quayLai(tn) : null;
     const tieuMuc = (K.DIEU_KIEN[s.tab] || {}).nhan || '';
     const laTk = !!tn && s.tab === 'tai_khoan';
     return {
       hinh: K.BIEU_TUONG, navHT: K.menuNav(this, K.navHeThong(tn, 'ai', s.soTb), s.tab), menuMo: !!s.menuMo,
-      dongMenu: () => this.setState({ menuMo: null }), phimNav: (e) => { if (e.key === 'Escape') this.setState({ menuMo: null, pvDd: false }); },
+      dongMenu: () => this.setState({ menuMo: null }), phimNav: (e) => { if (e.key === 'Escape') this.setState({ menuMo: null }); },
       coQuayLai: !!ql, khongQuayLai: !ql, quayLai: ql || {},
-      dangTai: s.dangTai, tnLoi: s.tnLoi,
+      dangTai: s.dangTai, tnChuaCo: !!s.tnChuaCo, tnLoi: s.tnLoi, chuaCoChu: K.CHUA_CO_CHU,
+      dlChuaCo: !!s.dlChuaCo, hienRongTk: !s.dlChuaCo, taiLaiTrang: () => this.taiLaiTrang(),
       tenNguoiDung: K.tenNguoiDung(s.nguoiDung),
       nhanVai: s.nguoiDung ? (s.nguoiDung.vai === 'admin' ? 'Quản trị viên' : 'Người dùng') : '',
       dangXuat: () => K.dangXuat(),
@@ -2289,37 +2441,62 @@ class Component extends DCLogic {
       msgSt: 'display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;font-size:13px;' + (s.ghiLoi ? 'border:1px solid #F1C4BE;background:#FBE4E1;color:#8A1C12' : 'border:1px solid #BFE0D9;background:#E8F4F1;color:#0B5A53'),
       msgNutSt: 'flex:0 0 auto;width:32px;height:32px;border:0;border-radius:50%;background:transparent;font-size:16px;line-height:1;padding:0;color:' + (s.ghiLoi ? '#8A1C12' : '#0B5A53'),
       coBang: !!tn && !s.dangTai, tab: s.tab, tieuMuc,
-      laTk, tong, nha, chon, them, ct,
-      laPv: !!tn && s.tab === 'provider' && !!pvCur, pv: { id: pvCur ? pvCur.id : '', ten: pvCur ? pvCur.ten : '' }, pvHang, c3,
+      laTk, tong, nha, hangTk, them, ct,
+      laPv: !!tn && s.tab === 'provider' && !!pvCur, pv: { id: pvCur ? pvCur.id : '', ten: pvCur ? pvCur.ten : '', phu: pvCur ? phuPv(pvCur) : '' }, pvHang, c3,
       // ---- Combo (NV221) ----
       laCb: !!tn && s.tab === 'combo',
       cb: (() => {
-        const ds = s.cbDs || [];
+        const ds = s.cbDs || [], buocMoi = (s.cbSua && s.cbSua.buoc) || [];
+        const dat = (buoc) => this.setState((t) => ({ cbSua: Object.assign({}, t.cbSua, { buoc }) }));
+        const doi = (a, b) => { const v = buocMoi.slice(); [v[a], v[b]] = [v[b], v[a]]; dat(v); };
+        // Mọi bước phải làm được cùng một việc: chọn model vẽ ảnh rồi thì chỉ còn thấy model vẽ ảnh.
+        const viecCua = (m) => (Array.isArray(m.kha_nang) && m.kha_nang.length ? m.kha_nang : ['chat']);
+        const chung = buocMoi.map((b) => (s.models || []).find((m) => m.id === b.model)).filter(Boolean).map(viecCua)
+          .reduce((a, b) => (a ? a.filter((x) => b.includes(x)) : b), null);
+        const conLai = s.cbSua ? (s.models || []).filter((m) => !m.id.startsWith('combo/') && !buocMoi.some((b) => b.model === m.id)
+          && (!chung || viecCua(m).some((x) => chung.includes(x)))) : [];
+        // Tên người đọc được và nơi cung cấp; model đã biến mất khỏi nhà cung cấp thì còn đúng mã của nó.
+        const noiCua = (id) => (tn.modules || []).find((m) => id.startsWith(m.tien_to + '/'));
+        const ta = (id) => { const m = (s.models || []).find((x) => x.id === id), n = noiCua(id), ten = m && m.nhan;
+          return { ten: ten || id, phu: [n && String(n.ten || n.id).split(' (')[0], ten && id].filter(Boolean).join(' · ') }; };
+        // Trong một bậc, các tài khoản của nơi đó thay nhau hết rồi mới sang bậc kế.
+        const xoay = (id) => { const n = noiCua(id), co = n ? tkCuaPv(n).map((x) => vaiTai(x, n.id)).filter(dangChay).length : 0; return co > 1 ? ' · ' + co + ' tài khoản thay phiên' : ''; };
+        const cacViec = [...new Set(conLai.flatMap(viecCua))].filter((v) => TEN_NHOM_MD[v]);
+        const viec = cacViec.includes(s.cbLoc) ? s.cbLoc : '', tim = (s.cbTim || '').trim().toLowerCase();
+        const hienThem = conLai.filter((m) => (!viec || viecCua(m).includes(viec)) && (!tim || (m.id + ' ' + (m.nhan || '')).toLowerCase().includes(tim)));
+        const ttBac = (c) => { const t = (s.cbTt || []).find((x) => x.ten === c.ten); let dang = false;
+          return (c.buoc || []).map((b, i) => { const x = (t && t.buoc && t.buoc[i]) || {}, n = noiCua(b.model);
+            const chu = !t ? '' : !x.dung_duoc ? (b.bat === false ? 'đang tắt' : 'chưa dùng được')
+              : (n && n.het_luot) || Object.keys(x.ha_bac || {}).length ? 'hết lượt, tạm bỏ qua'
+              : Object.values(x.cau_chi || {}).some((v) => v && v.trang_thai === 'mo') ? 'đang lỗi, sẽ tự thử lại' : dang ? 'dự phòng' : 'Đang dùng';
+            if (chu === 'Đang dùng') dang = true; return chu; }); };
         return {
-          goiYnhan: s.cbDangGoiY ? 'Đang gợi ý…' : 'Gợi ý combo mặc định',
-          goiYSt: btnSt({ pri: true, off: !!s.cbDangGoiY }),
-          goiY: () => this.cbGoiY(), dangGoiY: !!s.cbDangGoiY,
-          coGoiY: !!(s.cbGoiY && (s.cbGoiY.goi_y || []).length),
-          nguyenTac: (s.cbGoiY && s.cbGoiY.nguyen_tac) || '',
-          goiYbuoc: ((s.cbGoiY && s.cbGoiY.goi_y) || []).map((g, i) => ({
-            vt: '#' + (i + 1), vtSt: VT_ST, model: g.model, tenModule: g.ten_module || '',
-          })),
+          goiYnhan: s.cbDangGoiY ? 'Đang gợi ý…' : 'Gợi ý', goiY: () => this.cbGoiY(), dangGoiY: !!s.cbDangGoiY,
+          moi: () => this.setState({ cbSua: { goc: '', buoc: [] }, cbTenMoi: '' }), huy: () => this.setState({ cbSua: null, cbTenMoi: '' }),
+          moForm: !!s.cbSua, dongForm: !s.cbSua, tieuDe: s.cbSua && s.cbSua.goc ? 'Sửa «' + s.cbSua.goc + '»' : 'Combo mới',
+          buocMoi: buocMoi.map((b, i) => ({ i: String(i), vt: '#' + (i + 1), model: b.model, ten: ta(b.model).ten, phu: ta(b.model).phu, dau: i === 0, cuoi: i === buocMoi.length - 1,
+            len: () => doi(i, i - 1), xuong: () => doi(i, i + 1), bo: () => dat(buocMoi.filter((_, k) => k !== i)) })),
+          them: hienThem.map((m) => Object.assign({ id: m.id, pick: () => dat(buocMoi.concat([{ model: m.id }])) }, ta(m.id))),
+          themChu: buocMoi.length ? 'Bấm để thêm model dự phòng vào cuối:' : 'Bấm model muốn dùng trước nhất:',
+          coLoc: cacViec.length > 1, loc: cacViec.map((v) => ({ ma: v, ten: TEN_NHOM_MD[v], n: String(conLai.filter((m) => viecCua(m).includes(v)).length), on: viec === v ? 'true' : 'false', pick: () => this.setState({ cbLoc: viec === v ? '' : v }) })),
+          coTim: conLai.length > 8 || !!s.cbTim, tim: s.cbTim || '', doiTim: (e) => this.setState({ cbTim: e.target.value }), coThem: conLai.length > 0, hetModel: !conLai.length && !buocMoi.length,
           tenMoi: s.cbTenMoi || '', doiTen: (e) => this.setState({ cbTenMoi: e.target.value }),
-          taoSt: btnSt({ pri: true, off: !!s.cbDangTao }), tao: () => this.cbTao(), dangTao: !!s.cbDangTao,
-          coDs: ds.length > 0, trong: !s.cbDangTai && ds.length === 0,
+          nhanTao: s.cbDangTao ? 'Đang lưu…' : 'Lưu combo', tao: (e) => { if (e) e.preventDefault(); this.cbTao(); }, dangTao: !!s.cbDangTao,
+          coDs: ds.length > 0, chuaCo: !!s.cbChuaCo, trong: !!s.cbDs && !s.cbDangTai && !s.cbChuaCo && ds.length === 0,
           ds: ds.map((c) => ({
             ten: c.ten,
-            buoc: (c.buoc || []).map((b, i) => ({
-              vt: '#' + (i + 1), vtSt: VT_ST, model: b.model, dau: i === 0, ddSt: DD_ST,
-            })),
+            tom: (c.buoc || []).length + ' model · ' + tenViec((((s.models || []).find((m) => m.id === 'combo/' + c.ten) || {}).kha_nang || c.kha_nang || ['chat'])[0]),
+            buoc: ((tt) => (c.buoc || []).map((b, i) => Object.assign({ vt: '#' + (i + 1), vtSt: VT_ST, model: b.model, tt: tt[i],
+              ttSt: tt[i] === 'Đang dùng' ? DD_ST : 'flex:0 0 auto;font-size:12px;color:var(--mute)' }, ta(b.model), { phu: ta(b.model).phu + xoay(b.model) })))(ttBac(c)),
             xoaNhan: s.cbDangXoa === c.ten ? 'Đang xoá…' : 'Xoá',
             xoaSt: btnSt({ bad: true, off: !!s.cbDangXoa }),
+            sua: () => this.setState({ cbSua: { goc: c.ten, buoc: (c.buoc || []).slice() }, cbTenMoi: c.ten }),
             xoa: () => this.cbXoa(c.ten), dangXoa: s.cbDangXoa === c.ten,
           })),
         };
       })(),
-      coMdDau: pvTab === 'model' && lienKet && tkCur.length > 0, coMd: pvTab === 'model' && lienKet && tkCur.length > 0 && nhomDs.length > 0, md,
-      pvRows, coPvRows: pvRows.length > 0, pvTrong
+      coMdDau: pvTab === 'model' && lienKet && (tkCur.length > 0 || coModel(pvCur)), coMd: pvTab === 'model' && lienKet && (tkCur.length > 0 || coModel(pvCur)) && nhomDs.length > 0, md,
+      pvRows, coPvRows: pvRows.length > 0, pvTk, coPvTk: pvTk.length > 0, coXoay: tkPv.some((x) => x.vai), pvTrong
     };
   }
 }

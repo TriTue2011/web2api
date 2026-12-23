@@ -402,13 +402,13 @@ def _noi_dung_trang() -> str:
 
 def test_trang_co_duong_dung_va_nut_lien_ket():
     s = _noi_dung_trang()
-    assert "api/tai-khoan/duong-dung" in s, "trang phải đọc trạng thái từng đường (NV282: qua /duong-dung)"
+    assert "K.goi('api/tai-khoan/' + u)" in s and "'duong-dung'" in s, "trang phải đọc trạng thái từng đường (NV282: qua /duong-dung)"
     assert "dlDuong" in s and "codex.trang_thai" in s, "bảng chi tiết phải dựng nút theo trạng thái đường codex"
     assert "lien-ket-codex" in s, "thiếu gọi API liên kết Codex"
     assert "thu-lai-codex" in s, "thiếu gọi API thử liên kết lại"
     assert "hoan-tat" in s, "thiếu gọi API hoàn tất liên kết"
     assert "Liên kết" in s
-    assert "Thử liên kết" in s
+    assert "Liên kết lại" in s
 
 
 def test_trang_js_hop_le_node_check_nv232(tmp_path):

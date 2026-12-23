@@ -35,8 +35,6 @@ def chon_cach(trang, kieu: str, module: str = ""):
 
 
 def mo_dan_nhieu_dong(trang):
-    """Mở «Tuỳ chọn thêm» rồi «Dán nhiều dòng» (hai mục thu gọn lồng nhau, đóng sẵn)."""
-    trang.js("(() => { const t = document.querySelector('#tuy-chon-them'); if (t && !t.open) t.querySelector('summary').click(); return !!t; })()")
-    trang.cho("document.querySelector('#tuy-chon-them') && document.querySelector('#tuy-chon-them').open", han=5, mo_ta="Tuỳ chọn thêm mở")
-    trang.js("(() => { const d = document.querySelector('#o-tu-dong').closest('details'); if (d && !d.open) d.querySelector('summary').click(); return true; })()")
-    trang.cho("document.querySelector('#o-tu-dong').closest('details').open", han=5, mo_ta="Dán nhiều dòng mở")
+    """Chọn «Nhiều tài khoản»: ô dán hiện ngay trên form, không nằm trong mục thu gọn."""
+    trang.bam("document.querySelector('[data-so-tk=\"nhieu\"]')", "Nhiều tài khoản")
+    trang.cho("!!document.querySelector('#o-tu-dong')", han=5, mo_ta="ô danh sách tài khoản")

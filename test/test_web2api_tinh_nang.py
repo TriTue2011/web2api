@@ -457,6 +457,9 @@ def test_loi_khong_mang_dac_thu_nha_cung_cap():
     # đầu. Loại riêng như «gmail» ở test khung dưới; tên NCC thật (tuya...)
     # vẫn bị quét như cũ.
     ten = ten - {"open"}
+    # «github» là kho nguồn module của chính lõi (`app/nguon_git.py`), có trước khi module openaicodex khai
+    # api.github.com trong mang_ra để hỏi bản Codex mới nhất.
+    ten = ten - {"github"}
     # NV171: «chay_ma» được lõi phân loại TĨNH là khả năng nguy hiểm
     # (app/xac_thuc.py la_kha_nang_nguy_hiem — fail-closed SEC-004f, nền
     # chuẩn bị từ 340267f trước khi module chay-ma tồn tại): cổng phê duyệt
@@ -513,6 +516,11 @@ def test_khung_giao_dien_khong_mang_ten_module():
     # NV169: «open» — xem chú thích ở test_loi_khong_mang_dac_thu_nha_cung_cap
     # (mảnh chung của «OpenAPI», khớp thuộc tính open/js thông thường).
     ten = ten - {"open"}
+    # «github» là kho nguồn module của chính lõi (`app/nguon_git.py`), có trước khi module openaicodex khai
+    # api.github.com trong mang_ra để hỏi bản Codex mới nhất.
+    ten = ten - {"github"}
+    # «meta» là thẻ HTML <meta …> và tên trường chung trong trang, có trước module meta-ai.
+    ten = ten - {"meta"}
     # NV173: «openai» trong khung giao diện là chữ «chuẩn OpenAI» (giao thức
     # tương thích của chính lõi, có từ trước NV173) ở các trang Hệ thống và
     # khung.js — không phải tên module/nhà cung cấp cứng. Module openaicodex
