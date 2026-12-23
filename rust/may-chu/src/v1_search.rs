@@ -8,11 +8,9 @@ use axum::response::{IntoResponse, Json, Response};
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::hoi_ai::NguoiHoi;
 use crate::loi::LoiApi;
-use crate::nha_cung_cap::PhanHoiChat;
-use crate::rieng_tu;
 use crate::tuyen::{YeuCauJson, doc_yeu_cau_json};
-use crate::v1_khac::chon_va_kiem;
 
 const DUONG: &str = "/v1/search";
 const TRAN_HOI: usize = 20_000;
@@ -32,46 +30,13 @@ async fn chay(state: &AppState, req: Request) -> Result<Value, LoiApi> {
         return Err(sai("«prompt» quá dài.", "prompt_too_long"));
     }
     let neu = than["model"].as_str().filter(|m| !matches!(*m, "" | "auto"));
-    let ds: Vec<String> = match neu {
-        Some(m) => vec![m.to_string()],
-        None => {
-            let mut co: Vec<_> = state.nha_cung_cap.tat_ca().into_iter().filter(|n| n.tim_web() && n.dang_dung()).collect();
-            // Nơi còn tài khoản rảnh đứng trước.
-            co.sort_by_key(|n| !n.con_tra_loi());
-            co.iter().filter_map(|n| n.danh_sach_models().into_iter().find(|m| m.kha_nang.iter().any(|k| k == "chat")).map(|m| m.id)).collect()
-        }
-    };
-    let mut loi = LoiApi::new(503, "Chưa có nhà cung cấp nào tra được web. Hãy thêm tài khoản Gemini, Meta AI, Claude hoặc Muse.".to_string(), Some("api_error"), Some("no_account_available"));
-    for model in ds {
-        let (id, _) = match chon_va_kiem(&danh_tinh, &snap, "chat", "tìm web", DUONG, Some(&model)) {
-            Ok(v) => v,
-            Err(e) if neu.is_some() => return Err(e),
-            Err(e) => {
-                loi = e;
-                continue;
-            }
-        };
-        if !state.nha_cung_cap.tim(&id).is_some_and(|n| n.tim_web()) {
-            return Err(sai("Model này không tra web được. Hãy bỏ trống «model» hoặc chọn Gemini, Meta AI, Claude, Muse.", "capability_not_supported"));
-        }
-        let Some(ncc) = rieng_tu::cong_ra(state, &id) else { continue };
-        let than = json!({"model": model, "web_search_options": {}, "messages": [
-            {"role": "system", "content": "Search the web before answering. Answer in the language of the question. Cite every source you used as a Markdown link with its full URL. If the web gives no answer, say so; never invent a source."},
-            {"role": "user", "content": hoi}]});
-        match ncc.chat(&than, false).await {
-            Ok(PhanHoiChat::Json(raw)) => {
-                let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-                let tin = &v["choices"][0]["message"];
-                if let Some(chu) = tin["content"].as_str().filter(|c| !c.trim().is_empty()) {
-                    return Ok(json!({"object": "search.result", "model": model, "answer": chu, "sources": nguon(chu, &tin["annotations"])}));
-                }
-                loi = LoiApi::new(502, "Nhà cung cấp không trả lời.".to_string(), Some("api_error"), Some("upstream_error"));
-            }
-            Ok(PhanHoiChat::Sse(_)) => loi = LoiApi::new(502, "Nhà cung cấp trả sai dạng.".to_string(), Some("api_error"), Some("upstream_shape_changed")),
-            Err(e) => loi = e,
-        }
-    }
-    Err(loi)
+    let gui = json!({"web_search_options": {}, "messages": [
+        {"role": "system", "content": "Search the web before answering. Answer in the language of the question. Cite every source you used as a Markdown link with its full URL. If the web gives no answer, say so; never invent a source."},
+        {"role": "user", "content": hoi}]});
+    let nguoi = NguoiHoi { state: state.clone(), danh_tinh, snap, duong: DUONG };
+    let nhan = |tin: &Value| tin["content"].as_str().filter(|c| !c.trim().is_empty()).map(|c| (c.trim().to_string(), nguon(c, &tin["annotations"])));
+    let (model, (chu, ds)) = nguoi.chat(neu, "tra web", |n| n.tim_web(), gui, nhan).await?;
+    Ok(json!({"object": "search.result", "model": model, "answer": chu, "sources": ds}))
 }
 
 /// Nguồn từ `annotations`, rồi các đường dẫn nằm trong câu trả lời; mỗi địa chỉ một lần.

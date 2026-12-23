@@ -1,0 +1,559 @@
+//! Tạo tệp sửa được: `POST /v1/ppt/generations`, `POST /v1/psd/generations` và `/v1/editable-file-tasks`; tải về ở `/files/…`.
+//!
+//! Mỗi lượt là một tác vụ chạy nền: gửi xong nhận mã ngay, hỏi lại bằng `GET /v1/editable-file-tasks?ids=…`. AI chỉ soạn nội dung, chỉ
+//! ra các phần trong ảnh và vẽ; tệp do w2a dựng. Mỗi tác vụ nằm trong một thư mục `<data>/tep_tao/<mã>` và tự xoá sau bảy ngày.
+//!
+//! **Đường không cần khoá:** `GET /files/<loại>/<mã>/<tên>`, để mở link bằng trình duyệt hay ứng dụng không gửi được khoá. Mã dài 256 bit
+//! ngẫu nhiên, chỉ chủ tác vụ nhận được, hết hạn cùng tác vụ; sai ở đâu cũng trả cùng một lỗi 404.
+
+mod pptx;
+mod psd;
+
+use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+
+use axum::extract::{Path as DuongDan, Request, State};
+use axum::http::{Method, header};
+use axum::response::{IntoResponse, Json, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+use crate::AppState;
+use crate::anh_ai::yeu_cau::kieu_anh;
+use crate::hoi_ai::{NguoiHoi, json_trong_cau};
+use crate::kho;
+use crate::kho_web::{ghi_nguyen_tu, la_dang_token, sinh_token};
+use crate::loi::LoiApi;
+use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
+use crate::tuyen::{YeuCauJson, doc_yeu_cau_json, xac_thuc_va_giu_cho};
+use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi, kiem_tra_pham_vi};
+
+const DUONG: &str = "/v1/editable-file-tasks";
+const SO_TAC_VU: &str = "tac_vu.json";
+const HAN_GIU: i64 = 7 * 86_400;
+const HAN_CHAY: Duration = Duration::from_secs(20 * 60);
+const DANG_CHAY_TOI_DA: usize = 3;
+const GIU_TOI_DA: usize = 50;
+const ANH_VAO_TOI_DA: usize = 10;
+const CANH_TOI_DA: u32 = 8192;
+const TRANG_TOI_DA: usize = 30;
+/// Số trang được vẽ minh hoạ, không kể ảnh người dùng gửi: mỗi ảnh tốn một lượt vẽ của tài khoản.
+const VE_TOI_DA: usize = 3;
+const PHAN_TOI_DA: usize = 12;
+/// Tách lớp giữ mỗi phần một bản điểm ảnh, nên ảnh lớn hơn số điểm này sẽ ngốn quá nhiều bộ nhớ.
+const DIEM_PSD_TOI_DA: u64 = 16_000_000;
+
+/// Lần khởi động này. Tác vụ dở dang mang số khác là của lần chạy trước, không còn ai làm tiếp.
+static LAN_CHAY: LazyLock<String> = LazyLock::new(sinh_token);
+static KHOA: Mutex<()> = Mutex::new(());
+/// Mỗi lúc chỉ dựng một tệp, để nhiều người gửi cùng lúc không cộng dồn bộ nhớ.
+static DUNG_TEP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Loai {
+    Ppt,
+    Psd,
+}
+
+impl Loai {
+    fn ma(self) -> &'static str {
+        if self == Loai::Ppt { "ppt" } else { "psd" }
+    }
+
+    /// Khoá phải có đủ các quyền này.
+    fn pham_vi(self) -> &'static [&'static str] {
+        if self == Loai::Ppt { &["chat"] } else { &["chat", "anh_sua"] }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TrangThai {
+    Running,
+    Success,
+    Error,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct TacVu {
+    /// Tên thư mục và phần bí mật của link tải.
+    ma: String,
+    /// Mã khách đặt hoặc máy chủ sinh; chỉ duy nhất trong các tác vụ của cùng một người.
+    id: String,
+    chu: String,
+    loai: Loai,
+    trang_thai: TrangThai,
+    lan_chay: String,
+    tao: i64,
+    sua: i64,
+    #[serde(default)]
+    model: Option<String>,
+    /// Tệp chính rồi tới tệp .zip.
+    #[serde(default)]
+    tep: Vec<String>,
+    #[serde(default)]
+    canh_bao: Option<String>,
+    #[serde(default)]
+    loi: Option<String>,
+}
+
+impl TacVu {
+    fn json(&self, state: &AppState) -> Value {
+        let chay = self.trang_thai == TrangThai::Running;
+        let het = if chay { unix_now_secs() } else { self.sua };
+        let mut v = json!({
+            "id": self.id, "kind": self.loai, "status": self.trang_thai, "is_active": chay,
+            "created_at": ghi_iso_utc_secs(self.tao), "updated_at": ghi_iso_utc_secs(self.sua), "expires_at": ghi_iso_utc_secs(self.tao + HAN_GIU),
+            "elapsed_seconds": (het - self.tao).max(0), "can_download": !self.tep.is_empty(), "can_delete": !chay,
+        });
+        if let [chinh, zip] = self.tep.as_slice() {
+            let goc = crate::host::dia_chi_cong_khai(state).map(|u| u.as_str().trim_end_matches('/').to_string()).unwrap_or_default();
+            let link = |ten: &str| format!("{goc}/files/{}/{}/{ten}", self.loai.ma(), self.ma);
+            v["result"] = json!({"primary_url": link(chinh), "zip_url": link(zip), "model": self.model});
+            if let Some(c) = &self.canh_bao {
+                v["result"]["warning"] = json!(c);
+            }
+        }
+        if let Some(l) = &self.loi {
+            v["error"] = json!(l);
+        }
+        v
+    }
+}
+
+fn kho_tac_vu(state: &AppState) -> PathBuf {
+    state.cau_hinh.data_dir.join("tep_tao")
+}
+
+fn ghi(goc: &Path, t: &TacVu) -> Result<(), LoiApi> {
+    let raw = serde_json::to_vec(t).unwrap_or_default();
+    ghi_nguyen_tu(&goc.join(&t.ma).join(SO_TAC_VU), &raw).map_err(|e| {
+        tracing::error!(loi = %e, "không ghi được sổ tác vụ tạo tệp");
+        LoiApi::new(503, "Không ghi được vào kho dữ liệu.", Some("server_error"), Some("store_unwritable"))
+    })
+}
+
+/// Đọc một tác vụ còn hạn. Tác vụ dở dang của lần chạy trước được chốt là hỏng.
+fn doc(goc: &Path, ma: &str) -> Option<TacVu> {
+    let thu_muc = goc.join(ma);
+    let mut t: TacVu = serde_json::from_slice(&std::fs::read(thu_muc.join(SO_TAC_VU)).ok()?).ok()?;
+    if t.tao + HAN_GIU < unix_now_secs() {
+        // Chỉ xoá đúng thư mục của tác vụ: `ma` luôn là tên đã kiểm dạng.
+        let _ = std::fs::remove_dir_all(&thu_muc);
+        return None;
+    }
+    if t.trang_thai == TrangThai::Running && t.lan_chay != *LAN_CHAY {
+        t.trang_thai = TrangThai::Error;
+        t.loi = Some("Máy chủ khởi động lại khi đang làm. Hãy gửi lại yêu cầu.".into());
+        let _ = ghi(goc, &t);
+    }
+    Some(t)
+}
+
+/// Mọi tác vụ của `chu`, mới nhất trước.
+fn cua(goc: &Path, chu: &str) -> Vec<TacVu> {
+    let mut ds: Vec<TacVu> = std::fs::read_dir(goc).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().into_string().ok()).filter(|t| la_dang_token(t))
+        .filter_map(|ma| doc(goc, &ma)).filter(|t| t.chu == chu).collect();
+    ds.sort_by_key(|t| std::cmp::Reverse(t.tao));
+    ds
+}
+
+fn chu_cua(d: &DanhTinh) -> String {
+    format!("{}:{}", if d.loai == LoaiNguoiGoi::QuanTri { "quan_tri" } else { "khach" }, d.id)
+}
+
+fn sai(tin: impl Into<String>, ma: &'static str) -> LoiApi {
+    LoiApi::new(400, tin.into(), Some("invalid_request_error"), Some(ma))
+}
+
+fn khong_co() -> LoiApi {
+    LoiApi::new(404, "Không có tác vụ này.", Some("invalid_request_error"), Some("not_found"))
+}
+
+fn tra(kq: Result<Value, LoiApi>) -> Response {
+    let mut r = kq.map_or_else(LoiApi::into_response, |v| Json(v).into_response());
+    r.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    r
+}
+
+pub async fn v1_ppt(State(state): State<AppState>, req: Request) -> Response {
+    tra(gui(&state, req, "/v1/ppt/generations", Some(Loai::Ppt)).await)
+}
+
+pub async fn v1_psd(State(state): State<AppState>, req: Request) -> Response {
+    tra(gui(&state, req, "/v1/psd/generations", Some(Loai::Psd)).await)
+}
+
+/// `GET ?ids=a,b&limit=n` liệt kê, `POST` gửi tác vụ mới.
+pub async fn v1_tac_vu(State(state): State<AppState>, req: Request) -> Response {
+    tra(if req.method() == Method::GET { liet_ke(&state, &req) } else { gui(&state, req, DUONG, None).await })
+}
+
+fn nguoi_goi(state: &AppState, req: &Request) -> Result<String, LoiApi> {
+    let (danh_tinh, _giu) = xac_thuc_va_giu_cho(state, req)?;
+    let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
+    state.nha_cung_cap.gop_vao_snapshot(&mut snap);
+    kiem_tra_pham_vi(&danh_tinh, &["chat"], None, Some(&snap))?;
+    Ok(chu_cua(&danh_tinh))
+}
+
+fn liet_ke(state: &AppState, req: &Request) -> Result<Value, LoiApi> {
+    let chu = nguoi_goi(state, req)?;
+    let url = reqwest::Url::parse(&format!("http://w2a/?{}", req.uri().query().unwrap_or(""))).map_err(|_| sai("Tham số không hợp lệ.", "invalid_request"))?;
+    let lay = |ten: &str| url.query_pairs().find(|(k, _)| k == ten).map(|(_, v)| v.into_owned());
+    let mut ds = cua(&kho_tac_vu(state), &chu);
+    let ids: Vec<String> = lay("ids").unwrap_or_default().split(',').map(str::trim).filter(|i| !i.is_empty()).map(str::to_string).collect();
+    let thieu: Vec<&String> = ids.iter().filter(|i| !ds.iter().any(|t| t.id == **i)).collect();
+    let thieu = json!(thieu);
+    if !ids.is_empty() {
+        ds.retain(|t| ids.contains(&t.id));
+    }
+    match lay("limit").map(|l| l.parse::<usize>()) {
+        None | Some(Ok(0)) => {}
+        Some(Ok(n)) if n <= 100 => ds.truncate(n),
+        Some(_) => return Err(sai("«limit» phải là số từ 0 đến 100.", "invalid_limit")),
+    }
+    Ok(json!({"items": ds.iter().map(|t| t.json(state)).collect::<Vec<_>>(), "missing_ids": thieu}))
+}
+
+pub async fn v1_xoa(State(state): State<AppState>, DuongDan(id): DuongDan<String>, req: Request) -> Response {
+    tra(xoa(&state, &id, &req))
+}
+
+fn xoa(state: &AppState, id: &str, req: &Request) -> Result<Value, LoiApi> {
+    let chu = nguoi_goi(state, req)?;
+    let goc = kho_tac_vu(state);
+    let t = cua(&goc, &chu).into_iter().find(|t| t.id == id).ok_or_else(khong_co)?;
+    if t.trang_thai == TrangThai::Running {
+        return Err(LoiApi::new(409, "Tác vụ đang chạy, chờ xong rồi xoá.", Some("invalid_request_error"), Some("task_running")));
+    }
+    std::fs::remove_dir_all(goc.join(&t.ma)).map_err(|_| LoiApi::new(503, "Không xoá được tệp của tác vụ.", Some("server_error"), Some("store_unwritable")))?;
+    Ok(json!({"task_id": t.id, "deleted": true}))
+}
+
+/// Tải tệp. Không cần khoá, xem đầu tệp.
+pub async fn tai(State(state): State<AppState>, DuongDan((loai, ma, ten)): DuongDan<(String, String, String)>) -> Response {
+    let mo = || {
+        let goc = kho_tac_vu(&state);
+        let t = la_dang_token(&ma).then(|| doc(&goc, &ma)).flatten().filter(|t| t.loai.ma() == loai)?;
+        let ten = t.tep.iter().find(|x| **x == ten)?;
+        Some((ten.clone(), std::fs::read(goc.join(&t.ma).join(ten)).ok()?))
+    };
+    let Some((ten, than)) = mo() else { return khong_co().into_response() };
+    let kieu = match ten.rsplit('.').next() {
+        Some("pptx") => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        Some("psd") => "image/vnd.adobe.photoshop",
+        _ => "application/zip",
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kieu.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ten}\"")),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()), (header::CACHE_CONTROL, "private, no-store".into()),
+        ],
+        than,
+    ).into_response()
+}
+
+// ── Nhận yêu cầu ──
+
+/// Ảnh PNG hoặc JPEG đã kiểm, chèn được vào PowerPoint.
+#[derive(Clone)]
+struct Anh {
+    duoi: &'static str,
+    byte: Vec<u8>,
+    rong: u32,
+    cao: u32,
+}
+
+fn mo_anh(b: &[u8]) -> Result<DynamicImage, String> {
+    let mut d = ImageReader::new(Cursor::new(b)).with_guessed_format().map_err(|_| "Không đọc được ảnh.")?;
+    let mut han = Limits::default();
+    (han.max_image_width, han.max_image_height, han.max_alloc) = (Some(CANH_TOI_DA), Some(CANH_TOI_DA), Some(300 << 20));
+    d.limits(han);
+    d.decode().map_err(|_| format!("Ảnh hỏng, quá lớn (mỗi cạnh tối đa {CANH_TOI_DA} điểm) hoặc không phải PNG, JPEG, WebP."))
+}
+
+fn png(a: &DynamicImage) -> Result<Vec<u8>, String> {
+    let mut ra = Cursor::new(Vec::new());
+    a.write_to(&mut ra, ImageFormat::Png).map_err(|_| "Không ghi được ảnh.")?;
+    Ok(ra.into_inner())
+}
+
+impl Anh {
+    /// Đọc trọn ảnh để chắc nó mở được; WebP đổi sang PNG vì PowerPoint không nhận.
+    fn tu(b: Vec<u8>) -> Result<Self, String> {
+        let a = mo_anh(&b)?;
+        let (duoi, byte) = match kieu_anh(&b) {
+            Some("image/jpeg") => ("jpeg", b),
+            Some("image/png") => ("png", b),
+            _ => ("png", png(&a)?),
+        };
+        Ok(Self { duoi, byte, rong: a.width(), cao: a.height() })
+    }
+
+    fn data_url(&self) -> String {
+        format!("data:image/{};base64,{}", self.duoi, B64.encode(&self.byte))
+    }
+}
+
+fn anh_vao(than: &Value) -> Result<Vec<Vec<u8>>, LoiApi> {
+    let ds = match &than["base64_images"] {
+        Value::Null => return Ok(vec![]),
+        Value::Array(a) if a.len() <= ANH_VAO_TOI_DA => a,
+        _ => return Err(sai(format!("«base64_images» phải là danh sách tối đa {ANH_VAO_TOI_DA} ảnh."), "invalid_images")),
+    };
+    ds.iter().map(|a| {
+        let a = a.as_str().unwrap_or("").trim();
+        let b = if a.starts_with("data:") { a.split_once(";base64,").map_or("", |(_, b)| b) } else { a };
+        B64.decode(b).ok().filter(|b| kieu_anh(b).is_some()).ok_or_else(|| sai("«base64_images» có ảnh không đọc được.", "invalid_images"))
+    }).collect()
+}
+
+struct DauVao {
+    loi_nhan: String,
+    model: Option<String>,
+    anh: Vec<Vec<u8>>,
+}
+
+async fn gui(state: &AppState, req: Request, duong: &'static str, loai: Option<Loai>) -> Result<Value, LoiApi> {
+    let YeuCauJson { danh_tinh, giu, snap, than, .. } = doc_yeu_cau_json(state, req, duong, &["chat"]).await?;
+    let loai = match (loai, than["kind"].as_str().unwrap_or("ppt")) {
+        (Some(l), _) => l,
+        (None, "ppt") => Loai::Ppt,
+        (None, "psd") => Loai::Psd,
+        _ => return Err(sai("«kind» phải là ppt hoặc psd.", "invalid_kind")),
+    };
+    for pv in loai.pham_vi() {
+        kiem_tra_pham_vi(&danh_tinh, &[pv], None, Some(&snap))?;
+    }
+    let vao = DauVao {
+        loi_nhan: than["prompt"].as_str().unwrap_or("").trim().to_string(),
+        model: than["model"].as_str().filter(|m| !matches!(*m, "" | "auto")).map(str::to_string),
+        anh: anh_vao(&than)?,
+    };
+    if vao.loi_nhan.is_empty() && (loai == Loai::Ppt || vao.anh.is_empty()) {
+        return Err(sai("Thiếu «prompt».", "missing_prompt"));
+    }
+    if vao.loi_nhan.chars().count() > 20_000 {
+        return Err(sai("«prompt» quá dài.", "prompt_too_long"));
+    }
+    let dat = than["client_task_id"].as_str().unwrap_or("").trim();
+    if dat.len() > 160 || !dat.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) || matches!(dat, "." | "..") {
+        return Err(sai("«client_task_id» chỉ gồm chữ không dấu, số, «.», «_», «-», dài tối đa 160.", "invalid_task_id"));
+    }
+
+    let (goc, chu, luc) = (kho_tac_vu(state), chu_cua(&danh_tinh), unix_now_secs());
+    let mut t = {
+        let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
+        let ds = cua(&goc, &chu);
+        // Gửi lại cùng mã thì nhận lại đúng tác vụ cũ, không làm hai lần.
+        if let Some(cu) = ds.iter().find(|t| !dat.is_empty() && t.id == dat) {
+            return Ok(cu.json(state));
+        }
+        if ds.iter().filter(|t| t.trang_thai == TrangThai::Running).count() >= DANG_CHAY_TOI_DA {
+            return Err(LoiApi::new(429, format!("Đang có {DANG_CHAY_TOI_DA} tác vụ chạy, chờ xong rồi gửi tiếp."), Some("rate_limit_error"), Some("too_many_tasks")));
+        }
+        if ds.len() >= GIU_TOI_DA {
+            return Err(LoiApi::new(409, format!("Đã giữ {GIU_TOI_DA} tác vụ. Hãy xoá bớt tác vụ cũ."), Some("invalid_request_error"), Some("too_many_tasks")));
+        }
+        let ma = sinh_token();
+        let t = TacVu {
+            id: if dat.is_empty() { ma[..22].to_string() } else { dat.to_string() },
+            ma, chu, loai, trang_thai: TrangThai::Running, lan_chay: LAN_CHAY.clone(), tao: luc, sua: luc, model: None, tep: vec![], canh_bao: None, loi: None,
+        };
+        ghi(&goc, &t)?;
+        t
+    };
+    let dau = t.json(state);
+    let hoi = NguoiHoi { state: state.clone(), danh_tinh, snap, duong };
+    tokio::spawn(async move {
+        // Giữ chỗ đồng thời của người gọi tới khi làm xong.
+        let _giu = giu;
+        let lam = async {
+            match loai {
+                Loai::Ppt => lam_ppt(&hoi, vao).await,
+                Loai::Psd => lam_psd(&hoi, vao).await,
+            }
+        };
+        let kq = tokio::time::timeout(HAN_CHAY, lam).await.unwrap_or_else(|_| Err("Quá 20 phút chưa xong nên đã dừng.".into()));
+        t.sua = unix_now_secs();
+        let luu = kq.and_then(|x| {
+            for (ten, b) in &x.tep {
+                ghi_nguyen_tu(&goc.join(&t.ma).join(ten), b).map_err(|_| "Không ghi được tệp vào kho dữ liệu.")?;
+            }
+            Ok(x)
+        });
+        match luu {
+            Ok(x) => (t.trang_thai, t.model, t.canh_bao, t.tep) = (TrangThai::Success, Some(x.model), x.canh_bao, x.tep.into_iter().map(|(ten, _)| ten.to_string()).collect()),
+            Err(e) => (t.trang_thai, t.loi) = (TrangThai::Error, Some(e)),
+        }
+        let _ = ghi(&goc, &t);
+    });
+    Ok(dau)
+}
+
+// ── Làm tệp ──
+
+struct Xong {
+    model: String,
+    /// Tệp chính rồi tới tệp .zip.
+    tep: Vec<(&'static str, Vec<u8>)>,
+    canh_bao: Option<String>,
+}
+
+fn goi_zip(ds: &[(String, &[u8])]) -> Result<Vec<u8>, String> {
+    let mut z = ZipWriter::new(Cursor::new(Vec::new()));
+    for (ten, b) in ds {
+        z.start_file(ten.as_str(), SimpleFileOptions::default()).and_then(|()| Ok(z.write_all(b)?)).map_err(|_| "Không đóng gói được tệp.")?;
+    }
+    z.finish().map(Cursor::into_inner).map_err(|_| "Không đóng gói được tệp.".into())
+}
+
+/// Việc nặng (đọc, nén ảnh) chạy ngoài luồng phục vụ, lần lượt từng việc.
+async fn nang<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let _luot = DUNG_TEP.lock().await;
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err("Lỗi khi dựng tệp.".into()))
+}
+
+const DAN_PPT: &str = "You write slide decks. Reply with ONE JSON object and nothing else:\n\
+{\"title\": \"…\", \"subtitle\": \"…\", \"cover\": \"…\", \"slides\": [{\"title\": \"…\", \"bullets\": [\"…\"], \"image\": \"…\", \"photo\": 1}]}\n\
+Rules: write in the language of the request. Make 5 to 8 slides unless the request says otherwise; each covers one idea with 3 to 5 complete, concrete bullets of at most 20 words. \
+Plain text only, no Markdown. Never invent figures, quotes or sources: leave out what you do not know. \
+\"cover\" is an English description of a background picture for the title slide. \"image\" is an English description of an illustration without any text; give it to at most 3 slides that gain from a picture and omit it elsewhere. \
+\"photo\" is the number of an attached picture to show on that slide, only when pictures are attached; use each picture once.";
+
+struct DeCuong {
+    ten: String,
+    phu: String,
+    bia: Option<String>,
+    trang: Vec<(pptx::Trang, Option<String>, Option<usize>)>,
+}
+
+fn doc_de_cuong(tin: &Value) -> Option<DeCuong> {
+    let v = json_trong_cau(tin)?;
+    let chu = |v: &Value, tran: usize| v.as_str().map(|s| s.trim().chars().take(tran).collect::<String>()).filter(|s| !s.is_empty());
+    let trang: Vec<_> = v["slides"].as_array()?.iter().take(TRANG_TOI_DA).filter_map(|t| {
+        let y = t["bullets"].as_array().into_iter().flatten().take(10).filter_map(|b| chu(b, 400)).collect();
+        let so = t["photo"].as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|n| n.checked_sub(1));
+        Some((pptx::Trang { tieu_de: chu(&t["title"], 200)?, y, anh: None }, chu(&t["image"], 1000), so))
+    }).collect();
+    (!trang.is_empty()).then_some(DeCuong { ten: chu(&v["title"], 200)?, phu: chu(&v["subtitle"], 300).unwrap_or_default(), bia: chu(&v["cover"], 1000), trang })
+}
+
+async fn lam_ppt(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
+    let anh: Vec<Anh> = nang(move || vao.anh.into_iter().map(Anh::tu).collect()).await?;
+    let mut noi_dung = vec![json!({"type": "text", "text": vao.loi_nhan})];
+    noi_dung.extend(anh.iter().map(|a| json!({"type": "image_url", "image_url": {"url": a.data_url()}})));
+    let noi_dung = if anh.is_empty() { json!(vao.loi_nhan) } else { json!(noi_dung) };
+    let than = json!({"messages": [{"role": "system", "content": DAN_PPT}, {"role": "user", "content": noi_dung}]});
+    let (model, mut dc) = hoi.chat(vao.model.as_deref(), "soạn trang chiếu", |_| true, than, doc_de_cuong).await.map_err(|e| e.thong_diep)?;
+
+    // Khoá không có quyền vẽ, hoặc hết lượt vẽ, thì vẫn ra tệp chữ và báo thiếu ảnh.
+    let ve = async |ta: &str, kieu: &str| -> Result<Anh, String> {
+        let b = hoi.ve(&format!("{ta}\n\n{kieu} No text, letters or numbers in the picture."), None).await.map_err(|e| e.thong_diep)?;
+        nang(move || Anh::tu(b)).await
+    };
+    let mut thieu: Option<String> = None;
+    let mut can: Vec<(usize, String)> = Vec::new();
+    for (i, (trang, ta, so)) in dc.trang.iter_mut().enumerate() {
+        trang.anh = so.and_then(|k| anh.get(k)).cloned();
+        if let Some(ta) = ta.take().filter(|_| trang.anh.is_none() && can.len() < VE_TOI_DA) {
+            can.push((i, ta));
+        }
+    }
+    let mut bia = None;
+    if let Some(ta) = &dc.bia {
+        match ve(ta, "Wide 16:9 background photograph or illustration.").await {
+            Ok(a) => bia = Some(a),
+            Err(e) => thieu = Some(e),
+        }
+    }
+    for (i, ta) in can {
+        // Một lần vẽ hỏng là đã thử hết các nơi vẽ được, thử tiếp chỉ tốn thời gian.
+        if thieu.is_some() {
+            break;
+        }
+        match ve(&ta, "Portrait 3:4 illustration.").await {
+            Ok(a) => dc.trang[i].0.anh = Some(a),
+            Err(e) => thieu = Some(e),
+        }
+    }
+    let canh_bao = thieu.map(|e| format!("Tệp thiếu ảnh minh hoạ: {e}"));
+    nang(move || {
+        let trang: Vec<_> = dc.trang.into_iter().map(|t| t.0).collect();
+        let tep = pptx::dung(&dc.ten, &dc.phu, bia.as_ref(), &trang)?;
+        let mut ds: Vec<(String, &[u8])> = vec![("trinh-chieu.pptx".into(), &tep)];
+        for (i, a) in std::iter::once(bia.as_ref()).chain(trang.iter().map(|t| t.anh.as_ref())).enumerate() {
+            if let Some(a) = a {
+                ds.push((format!("anh/trang-{}.{}", i + 1, a.duoi), &a.byte));
+            }
+        }
+        let zip = goi_zip(&ds)?;
+        Ok(Xong { model, tep: vec![("trinh-chieu.pptx", tep), ("trinh-chieu.zip", zip)], canh_bao })
+    }).await
+}
+
+const DAN_PSD: &str = "You prepare a picture for layered editing. Find every separate foreground element a designer would want to move: each block of text, logo, person, object. \
+Do not list the background, nor any mark showing that the picture was made by AI: that mark must stay in place. Reply with ONE JSON object and nothing else: {\"elements\": [{\"name\": \"…\", \"box_2d\": [ymin, xmin, ymax, xmax]}]}. \
+Coordinates are integers from 0 to 1000 relative to the picture height and width, and the box must fully contain the element. For text, name is the text itself. \
+At most 12 elements; merge small ones that belong together.";
+
+/// Khung `[ymin, xmin, ymax, xmax]` thang 0–1000 thành điểm ảnh, nới nhẹ để không cắt mất viền.
+fn doc_phan(tin: &Value, rong: u32, cao: u32) -> Option<Vec<psd::Phan>> {
+    let v = json_trong_cau(tin)?;
+    let ds: Vec<_> = v["elements"].as_array()?.iter().filter_map(|p| {
+        let b: Vec<f64> = p["box_2d"].as_array()?.iter().filter_map(Value::as_f64).collect();
+        let [y0, x0, y1, x1] = b[..] else { return None };
+        let diem = |v: f64, noi: f64, canh: u32| ((v + noi).clamp(0.0, 1000.0) / 1000.0 * f64::from(canh)).round() as u32;
+        let khung = (diem(x0, -8.0, rong), diem(y0, -8.0, cao), diem(x1, 8.0, rong), diem(y1, 8.0, cao));
+        let ten: String = p["name"].as_str()?.trim().chars().take(80).collect();
+        (khung.2 > khung.0 && khung.3 > khung.1 && !ten.is_empty()).then_some(psd::Phan { ten, khung })
+    }).take(PHAN_TOI_DA).collect();
+    (!ds.is_empty()).then_some(ds)
+}
+
+async fn lam_psd(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
+    let mut anh = vao.anh.into_iter();
+    let goc = match anh.next() {
+        Some(a) => a,
+        None => hoi.ve(&vao.loi_nhan, None).await.map_err(|e| e.thong_diep)?,
+    };
+    let canh_bao = (anh.len() > 0).then(|| "Mỗi tệp PSD làm từ một ảnh, chỉ ảnh đầu được dùng.".to_string());
+    let (goc, diem): (Anh, RgbaImage) = nang(move || {
+        let a = Anh::tu(goc)?;
+        if u64::from(a.rong) * u64::from(a.cao) > DIEM_PSD_TOI_DA {
+            return Err(format!("Ảnh quá lớn để tách lớp: tối đa {} triệu điểm ảnh. Hãy thu nhỏ rồi gửi lại.", DIEM_PSD_TOI_DA / 1_000_000));
+        }
+        let d = mo_anh(&a.byte)?.into_rgba8();
+        Ok((a, d))
+    }).await?;
+    let (rong, cao) = (goc.rong, goc.cao);
+    let them = if vao.loi_nhan.is_empty() { String::new() } else { format!("Request about this picture: {}", vao.loi_nhan) };
+    let than = json!({"messages": [{"role": "system", "content": DAN_PSD}, {"role": "user", "content": [
+        {"type": "text", "text": format!("List the elements of this picture. {them}")}, {"type": "image_url", "image_url": {"url": goc.data_url()}}]}]});
+    let (model, phan) = hoi.chat(vao.model.as_deref(), "đọc ảnh", |_| true, than, |t| doc_phan(t, rong, cao)).await.map_err(|e| e.thong_diep)?;
+    let ten: Vec<&str> = phan.iter().map(|p| p.ten.as_str()).collect();
+    let nen = hoi.ve(&format!("Remove these elements from the picture and fill the space with the background behind them: {}. Keep everything else, the framing and the size exactly as they are. Add nothing new.", ten.join("; ")), Some(&goc.byte))
+        .await.map_err(|e| e.thong_diep)?;
+    nang(move || {
+        let lop = psd::tach(&diem, &mo_anh(&nen)?.into_rgba8(), phan);
+        if lop.len() < 3 {
+            return Err("AI chưa bỏ được phần nào khỏi nền nên không tách lớp được. Hãy thử lại.".into());
+        }
+        let tep = psd::ghi(&diem, &lop);
+        let roi = lop.into_iter().map(|l| png(&DynamicImage::ImageRgba8(l.anh))).collect::<Result<Vec<_>, _>>()?;
+        let mut ds: Vec<(String, &[u8])> = vec![("anh-lop.psd".into(), &tep)];
+        ds.extend(roi.iter().enumerate().map(|(i, b)| (format!("lop/{:02}.png", i + 1), b.as_slice())));
+        let zip = goi_zip(&ds)?;
+        Ok(Xong { model, tep: vec![("anh-lop.psd", tep), ("anh-lop.zip", zip)], canh_bao })
+    }).await
+}

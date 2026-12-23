@@ -56,6 +56,8 @@ minijinja = { version = "=3.1.0", default-features = false, features = ["builtin
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 roxmltree = "=0.21.2"
+# Đọc và ghi ảnh khi dựng tệp .pptx, .psd. Rust thuần, chỉ ba định dạng nhà cung cấp trả về.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # Lấy chữ trong PDF cho model không tự đọc được PDF.
 pdf-extract = "=0.12.1"
 # Chuẩn hoá chữ để đọc: khớp mẫu thời gian tuyến tính và dạng NFC. Cả hai đã nằm trong cây phụ thuộc (rrule, url).

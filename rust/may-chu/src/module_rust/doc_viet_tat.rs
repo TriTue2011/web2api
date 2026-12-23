@@ -618,7 +618,7 @@ impl CongThuc {
 }
 
 /// Văn bản để đọc, các viết tắt nhiều nghĩa kèm vị trí (theo ký tự, trên văn bản trả về), số chỗ đã đổi.
-fn chuan_hoa(van_ban: &str) -> (String, Vec<Value>, usize) {
+pub(super) fn chuan_hoa(van_ban: &str) -> (String, Vec<Value>, usize) {
     let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
     let mut d = Dich { t: nfc.normalize(van_ban).replace("\r\n", "\n"), doi: 0 };
     d.trinh_bay();

@@ -30,8 +30,10 @@ pub mod anh_ai;
 pub mod module_rust;
 pub mod grok_cli;
 pub mod grok_web;
+mod hoi_ai;
 pub mod meta_ai;
 mod tep_dinh_kem;
+pub mod tao_tep;
 pub mod muse_web;
 pub mod nen_tar_gz;
 pub mod nha_cung_cap;
@@ -62,7 +64,7 @@ use axum::body::Body;
 use axum::extract::DefaultBodyLimit;
 use axum::http::Request;
 use axum::middleware::{from_fn, from_fn_with_state};
-use axum::routing::{any, get};
+use axum::routing::{any, delete, get};
 use tower_http::trace::TraceLayer;
 
 use crate::cau_hinh::CauHinh;
@@ -209,6 +211,11 @@ pub fn tao_router(state: AppState) -> Router {
         .route("/v1/responses", any(v1_responses::v1_responses))
         .route("/v1/messages", any(v1_messages::v1_messages))
         .route("/v1/search", any(v1_search::v1_search))
+        .route("/v1/ppt/generations", any(tao_tep::v1_ppt))
+        .route("/v1/psd/generations", any(tao_tep::v1_psd))
+        .route("/v1/editable-file-tasks", any(tao_tep::v1_tac_vu))
+        .route("/v1/editable-file-tasks/{id}", delete(tao_tep::v1_xoa))
+        .route("/files/{loai}/{ma}/{ten}", get(tao_tep::tai))
         .route("/v1/embeddings", any(v1_khac::v1_embeddings))
         .route("/v1/rerank", any(v1_khac::v1_rerank))
         .route("/v1/images/generations", any(v1_khac::v1_anh))

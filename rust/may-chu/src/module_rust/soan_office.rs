@@ -13,12 +13,12 @@ const TRAN_CHU: usize = 400_000;
 const DONG_TOI_DA: usize = 5000;
 const COT_TOI_DA: usize = 100;
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const QH: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const GOI: &str = "http://schemas.openxmlformats.org/package/2006";
-const DAU: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+pub(crate) const QH: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub(crate) const GOI: &str = "http://schemas.openxmlformats.org/package/2006";
+pub(crate) const DAU: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
 
 /// Chữ đặt được trong XML: thoát ký tự đặc biệt, bỏ ký tự điều khiển mà XML 1.0 cấm.
-fn thoat(s: &str) -> String {
+pub(crate) fn thoat(s: &str) -> String {
     let mut ra = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -34,20 +34,22 @@ fn thoat(s: &str) -> String {
     ra
 }
 
-fn dong_goi(phan: &[(&str, &str, String)], chinh: &str) -> Result<Vec<u8>, String> {
-    let loai: String = phan.iter().filter(|p| !p.1.is_empty()).map(|(ten, kieu, _)| format!("<Override PartName=\"/{ten}\" ContentType=\"application/vnd.openxmlformats-officedocument.{kieu}+xml\"/>")).collect();
+/// `phan`: (đường trong gói, loại nội dung, nội dung). Loại rỗng cho liên kết và ảnh.
+pub(crate) fn dong_goi<T: AsRef<str>, B: AsRef<[u8]>>(phan: &[(T, &str, B)], chinh: &str) -> Result<Vec<u8>, String> {
+    let loai: String = phan.iter().filter(|p| !p.1.is_empty()).map(|(ten, kieu, _)| format!("<Override PartName=\"/{}\" ContentType=\"application/vnd.openxmlformats-officedocument.{kieu}+xml\"/>", ten.as_ref())).collect();
     let kieu = format!("{DAU}<Types xmlns=\"{GOI}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
-        <Default Extension=\"xml\" ContentType=\"application/xml\"/>{loai}</Types>");
+        <Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/>\
+        <Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>{loai}</Types>");
     let goc = format!("{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId1\" Type=\"{QH}/officeDocument\" Target=\"{chinh}\"/></Relationships>");
     let mut z = ZipWriter::new(Cursor::new(Vec::new()));
-    let mut ghi = |ten: &str, chu: &str| {
+    let mut ghi = |ten: &str, nd: &[u8]| {
         z.start_file(ten, SimpleFileOptions::default()).map_err(|_| "Không đóng gói được tệp.")?;
-        z.write_all(chu.as_bytes()).map_err(|_| "Không đóng gói được tệp.")
+        z.write_all(nd).map_err(|_| "Không đóng gói được tệp.")
     };
-    ghi("[Content_Types].xml", &kieu)?;
-    ghi("_rels/.rels", &goc)?;
-    for (ten, _, chu) in phan {
-        ghi(ten, chu)?;
+    ghi("[Content_Types].xml", kieu.as_bytes())?;
+    ghi("_rels/.rels", goc.as_bytes())?;
+    for (ten, _, nd) in phan {
+        ghi(ten.as_ref(), nd.as_ref())?;
     }
     z.finish().map(Cursor::into_inner).map_err(|_| "Không đóng gói được tệp.".into())
 }

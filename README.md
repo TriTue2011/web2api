@@ -29,6 +29,7 @@ flowchart LR
 - **Cổng chuẩn OpenAI toàn diện**:
   - Trò chuyện: `POST /v1/chat/completions` (hỗ trợ stream SSE, keep-alive, chuẩn hoá `finish_reason` khi gọi công cụ).
   - Danh mục mô hình: `GET /v1/models` và `GET /v1/models/{model}` (tự động gom mô hình từ các module đã liên kết và combo).
+  - Lõi Rust có thêm: tìm web `POST /v1/search`; tạo PowerPoint sửa được `POST /v1/ppt/generations`, tách ảnh thành lớp Photoshop `POST /v1/psd/generations`.
   - Hình ảnh: Tạo ảnh `POST /v1/images/generations`, sửa ảnh `POST /v1/images/edits`, Responses API `POST /v1/responses` với công cụ `image_generation` (hỗ trợ stream SSE).
   - Video: Tạo video bất đồng bộ `POST /v1/videos`, kiểm tra trạng thái `GET /v1/videos/{id}`, tải tệp `GET /v1/videos/{id}/content`.
   - Âm thanh: Đọc văn bản thành giọng nói `POST /v1/audio/speech` (stream nhị phân), nhận dạng giọng nói `POST /v1/audio/transcriptions` (lõi cung cấp đường chuẩn; cần module có khả năng tương ứng, hiện chưa có module đi kèm).

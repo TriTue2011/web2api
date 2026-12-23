@@ -6,7 +6,7 @@ use std::time::Duration;
 use reqwest::Method;
 use serde_json::Value;
 
-use super::{BoiCanh, CachGoi, PhamVi, TraVe, goi_http, sach};
+use super::{BoiCanh, CachGoi, LoiGoi, PhamVi, TraVe, goi_http, sach};
 
 const KHOA_NGAN_NHAT: usize = 24;
 
@@ -48,6 +48,17 @@ impl DichVuPhu {
         Ok(Some(Self { goc, khoa: khoa.into() }))
     }
 
+    /// Một lượt gọi kèm khoá, trả nguyên mã trạng thái cho module tự hiểu.
+    pub async fn gui(
+        &self,
+        pt: Method,
+        duong: &str,
+        cach: CachGoi,
+        gan: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+    ) -> Result<TraVe, LoiGoi> {
+        goi_http(cach, pt, &format!("{}{duong}", self.goc), |yc| gan(yc.bearer_auth(&self.khoa))).await
+    }
+
     pub async fn goi_tho(
         &self,
         pt: Method,
@@ -55,7 +66,8 @@ impl DichVuPhu {
         cach: CachGoi,
         gan: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
     ) -> Result<TraVe, String> {
-        let tra = goi_http(cach, pt, &format!("{}{duong}", self.goc), |yc| gan(yc.bearer_auth(&self.khoa)))
+        let tra = self
+            .gui(pt, duong, cach, gan)
             .await
             .map_err(|e| format!("Dịch vụ phụ: {}.", e.cau()))?;
         if tra.ma == 200 {

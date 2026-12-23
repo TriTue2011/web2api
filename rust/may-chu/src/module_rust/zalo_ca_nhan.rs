@@ -1,0 +1,236 @@
+//! zalo-ca-nhan — gửi và nhận tin bằng tài khoản Zalo cá nhân, qua dịch vụ phụ `dich-vu/zalo-ca-nhan`.
+//!
+//! Đây là API không chính thức, Zalo có thể khoá tài khoản. Chứng chỉ đăng nhập chỉ nằm ở dịch vụ phụ, module không bao giờ thấy.
+//! Chỉ nhận tin của người trong danh sách cho phép; danh sách trống là không nhận ai.
+//!
+//! Khác bản Python, có chủ ý: máy chủ vừa khởi động lại thì bỏ qua tin cũ dịch vụ còn giữ, để lệnh đã làm (như «tắt đèn») không chạy
+//! lần nữa; gửi nhiều tệp một lúc thì báo không hỗ trợ thay vì lặng lẽ chỉ gửi tệp đầu; tin bị cắt vì quá dài có dấu «…».
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use reqwest::Method;
+use serde_json::{Map, Value, json};
+
+use super::dich_vu_phu::{DichVuPhu, cach_goi_noi_bo};
+use super::{BoiCanh, BoxFuture, ModuleRust, doc_mang, sach, tach_tin};
+use crate::quan_tri::gui_ra::{KenhDich, KenhRaProvider};
+
+/// Trần của cả dịch vụ lẫn cổng kênh vào.
+const VAN_BAN_TOI_DA: usize = 4000;
+const NHIP: Duration = Duration::from_secs(5);
+const NGHI_TOI_DA: Duration = Duration::from_secs(120);
+const TUOI_DICH: Duration = Duration::from_secs(30);
+
+struct Dich {
+    id: String,
+    ten: String,
+    nhom: bool,
+}
+
+#[derive(Default)]
+struct TrangThai {
+    dich: Vec<Dich>,
+    dich_luc: Option<Instant>,
+    /// Nhãn lần chạy của dịch vụ và số thứ tự tin cuối đã xem; `None` là chưa hỏi lần nào.
+    da_xem: Option<(String, u64)>,
+    so_loi: u32,
+    loi: Option<&'static str>,
+}
+
+struct ZaloCaNhan {
+    id: String,
+    /// `None` khi quản trị chưa bật: không gọi mạng, không có đích.
+    dich_vu: Option<DichVuPhu>,
+    cho_phep: Vec<String>,
+    tt: Mutex<TrangThai>,
+    bo_qua_nguoi_la: AtomicU64,
+}
+
+pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
+    let dich_vu = DichVuPhu::doc(bc, "dich_vu_url", "http://127.0.0.1:8703", "khoa_dich_vu")?;
+    let cho_phep = doc_mang(bc.cau_hinh.get("danh_sach_cho_phep"), "danh_sach_cho_phep")?
+        .iter()
+        .map(|v| v.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("Danh sách người gửi phải là các mã đặt trong ngoặc kép, ví dụ [\"1234567890\"].")?;
+    let dich_vu = match bc.dung("bat", false)? {
+        true => Some(dich_vu.ok_or("Bật kênh thì phải nhập khoá dịch vụ (khoa_dich_vu), giống ZALO_KHOA của dịch vụ.")?),
+        false => None,
+    };
+    Ok(Arc::new(ZaloCaNhan { id: bc.id.into(), dich_vu, cho_phep, tt: Mutex::default(), bo_qua_nguoi_la: AtomicU64::new(0) }))
+}
+
+impl ZaloCaNhan {
+    fn khoa(&self) -> MutexGuard<'_, TrangThai> {
+        self.tt.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn goi(&self, pt: Method, duong: &str, than: Option<&Value>) -> Result<Value, &'static str> {
+        let dv = self.dich_vu.as_ref().ok_or("chua_bat")?;
+        let cach = cach_goi_noi_bo(Duration::from_secs(if than.is_some() { 60 } else { 20 }), 2 << 20);
+        let tra = dv.gui(pt, duong, cach, |yc| match than {
+            Some(t) => yc.json(t),
+            None => yc,
+        }).await.map_err(|_| "khong_noi_duoc_dich_vu")?;
+        let v = tra.json();
+        match tra.ma {
+            200 if v["ok"] == true => Ok(v),
+            401 => Err("sai_khoa"),
+            409 => Err("chua_dang_nhap"),
+            429 => Err("het_han_muc"),
+            400 => Err("noi_dung_sai"),
+            500.. => Err("may_chu_loi"),
+            _ => Err("phan_hoi_sai"),
+        }
+    }
+
+    async fn lam_moi_dich(&self) -> Result<(), &'static str> {
+        let v = self.goi(Method::GET, "/hop-thoai", None).await?;
+        let ds = v["hop_thoai"].as_array().ok_or("phan_hoi_sai")?;
+        let dich = ds.iter().filter_map(|h| {
+            let id = chu(&h["thread_id"]).filter(|i| i.len() <= 64)?;
+            let ten = Some(sach(h["ten"].as_str().unwrap_or(""), 100)).filter(|t| !t.is_empty()).unwrap_or_else(|| id.clone());
+            Some(Dich { id, ten, nhom: h["loai"] == 1 })
+        }).collect();
+        let mut t = self.khoa();
+        (t.dich, t.dich_luc) = (dich, Some(Instant::now()));
+        Ok(())
+    }
+
+    /// Dịch vụ đánh số tin từ 1 mỗi lần chạy, nên số thứ tự chỉ có nghĩa kèm nhãn lần chạy.
+    async fn tin_moi(&self) -> Result<Vec<Value>, &'static str> {
+        let da_xem = self.khoa().da_xem.clone();
+        let tu = da_xem.as_ref().map_or(0, |d| d.1);
+        let mut v = self.goi(Method::GET, &format!("/tin-moi?tu={tu}"), None).await?;
+        let nhan = |v: &Value| chu(&v["phien"]).unwrap_or_default();
+        let den = |v: &Value| v["tu_moi"].as_u64().ok_or("phan_hoi_sai");
+        let Some((phien, _)) = da_xem else {
+            self.khoa().da_xem = Some((nhan(&v), den(&v)?));
+            return Ok(Vec::new());
+        };
+        if nhan(&v) != phien || den(&v)? < tu {
+            v = self.goi(Method::GET, "/tin-moi?tu=0", None).await?;
+        }
+        let phien = nhan(&v);
+        let tin = v["tin"].as_array().map_or(&[][..], Vec::as_slice);
+        // Mỗi lượt dịch vụ trả tối đa 100 tin: chỉ tính là đã xem tới tin cuối thật sự nhận được.
+        let toi = tin.iter().filter_map(|t| t["seq"].as_u64()).max().map_or_else(|| den(&v), Ok)?;
+        let ra = tin.iter().filter_map(|t| self.chuan_hoa(t, &phien)).collect();
+        self.khoa().da_xem = Some((phien, toi));
+        Ok(ra)
+    }
+
+    fn chuan_hoa(&self, t: &Value, phien: &str) -> Option<Value> {
+        let nguoi = chu(&t["nguoi_gui"])?;
+        if !self.cho_phep.contains(&nguoi) {
+            self.bo_qua_nguoi_la.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        let noi = chu(&t["thread_id"]).filter(|n| n.len() <= 64)?;
+        let van_ban: String = t["van_ban"].as_str()?.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+        let van_ban: String = van_ban.trim().chars().take(VAN_BAN_TOI_DA).collect();
+        (!van_ban.is_empty()).then(|| json!({
+            "id_tin": format!("{noi}:{phien}:{}", t["seq"]), "nguoi_gui": nguoi, "noi_gui": noi, "la_nhom": t["loai"] == 1,
+            "ten_tu_khai": sach(t["ten_tu_khai"].as_str().unwrap_or(""), 60), "van_ban": van_ban, "luc": t["luc"],
+        }))
+    }
+
+    async fn gui(&self, id: &str, noi_dung: &Value) -> Result<(), &'static str> {
+        let tim = || self.khoa().dich.iter().find(|d| d.id == id).map(|d| d.nhom);
+        let nhom = match tim() {
+            Some(n) => n,
+            None => {
+                self.lam_moi_dich().await?;
+                tim().ok_or("dich_sai")?
+            }
+        };
+        let tep = noi_dung["_tep"].as_array().map_or(&[][..], Vec::as_slice);
+        if tep.len() > 1 {
+            return Err("chi_gui_mot_tep");
+        }
+        let van_ban = tach_tin(noi_dung["van_ban"].as_str().unwrap_or(""), VAN_BAN_TOI_DA, 1).pop().unwrap_or_default();
+        if van_ban.is_empty() && tep.is_empty() {
+            return Err("noi_dung_sai");
+        }
+        let mut than = json!({"thread_id": id, "loai": i32::from(nhom), "van_ban": van_ban});
+        if let Some(t) = tep.first() {
+            than["tep"] = json!({"ten": sach(t["ten"].as_str().unwrap_or("tep"), 100), "kieu": t["kieu"].as_str().unwrap_or("application/octet-stream"), "du_lieu_base64": t["du_lieu"]});
+        }
+        // Không tự gửi lại: đứt giữa chừng thì tin có thể đã tới nơi.
+        self.goi(Method::POST, "/gui-tin", Some(&than)).await.map(|_| ())
+    }
+}
+
+fn chu(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+impl ModuleRust for ZaloCaNhan {
+    fn kiem(&self) -> BoxFuture<'_, Result<Map<String, Value>, String>> {
+        Box::pin(async move {
+            if self.dich_vu.is_none() {
+                return Ok(Map::new());
+            }
+            match self.goi(Method::GET, "/suc-khoe", None).await {
+                Ok(_) => Ok(Map::new()),
+                Err("sai_khoa") => Err("Dịch vụ Zalo cá nhân không nhận khoá; kiểm lại khoá đã đặt ở hai bên.".into()),
+                Err(ma) => Err(format!("Chưa dùng được dịch vụ Zalo cá nhân ({ma}). Kiểm lại dịch vụ đang chạy và địa chỉ.")),
+            }
+        })
+    }
+
+    /// Không gọi mạng: sức khoẻ được hỏi thường xuyên, vòng hỏi tin đã biết dịch vụ còn sống hay không.
+    fn suc_khoe(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async move {
+            let t = self.khoa();
+            json!({"ok": t.loi.is_none(), "bat": self.dich_vu.is_some(), "so_dich": t.dich.len(), "loi_cuoi": t.loi,
+                "bo_qua_nguoi_la": self.bo_qua_nguoi_la.load(Ordering::Relaxed)})
+        })
+    }
+
+    fn kenh_ra(self: Arc<Self>) -> Option<Arc<dyn KenhRaProvider>> {
+        Some(self)
+    }
+
+    fn hoi_vong(&self) -> Option<BoxFuture<'_, (Vec<Value>, Duration)>> {
+        self.dich_vu.as_ref()?;
+        Some(Box::pin(async move {
+            let cu = self.khoa().dich_luc.is_none_or(|l| l.elapsed() >= TUOI_DICH);
+            let dich = if cu { self.lam_moi_dich().await } else { Ok(()) };
+            // Không cho phép ai thì khỏi đọc tin của họ.
+            let tin = if self.cho_phep.is_empty() { Ok(Vec::new()) } else { self.tin_moi().await };
+            let mut t = self.khoa();
+            t.loi = tin.as_ref().err().copied().or(dich.err());
+            t.so_loi = if t.loi.is_some() { t.so_loi + 1 } else { 0 };
+            (tin.unwrap_or_default(), (NHIP * 2_u32.pow(t.so_loi.min(5))).min(NGHI_TOI_DA))
+        }))
+    }
+}
+
+impl KenhRaProvider for ZaloCaNhan {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn kenh_ra(&self) -> Result<Vec<KenhDich>, String> {
+        Ok(self.khoa().dich.iter().map(|d| KenhDich { kenh_id: d.id.clone(), ten: Some(d.ten.clone()) }).collect())
+    }
+
+    fn gui_tin(&self, dich: KenhDich, noi_dung: Value) -> crate::quan_tri::gui_ra::BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move {
+            Ok(match self.gui(&dich.kenh_id, &noi_dung).await {
+                Ok(()) => json!({"ok": true}),
+                Err(ma) => {
+                    tracing::warn!(ma, "zalo-ca-nhan: gửi không thành công");
+                    json!({"ok": false, "ma": ma})
+                }
+            })
+        })
+    }
+}

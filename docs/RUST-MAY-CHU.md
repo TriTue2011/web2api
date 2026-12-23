@@ -1000,6 +1000,9 @@ Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một d
 | `nhin-nha` | nhìn vật trong ảnh hoặc camera, nhận người quen, sổ khuôn mặt, qua `dich-vu/nhin-nha` | chỉ quản trị dùng được; nhận người mặc định tắt, tắt rồi vẫn xoá được dữ liệu; đọc được sổ của bản Python; hỏi mô hình bằng GET (bản Python gọi POST nên luôn hỏng); mặt lạ đã bỏ qua không hiện lại; đặt tên mặt lạ thì sự kiện cũ có tên theo | `chay-ma`, `nhin-nha`, `zalo-ca-nhan` cùng mặc định cổng 8703, chạy chung máy phải đổi |
 | `doc-ma-hop-thu` | đọc mã xác minh nhà cung cấp gửi về Gmail; lượt đăng nhập ChatGPT, Claude, Muse tự điền mã | không phải tích chọn từng tài khoản: có hộp thư khớp email là dùng, kể cả địa chỉ Gmail có thêm «+nhãn»; chỉ nhận thư tới sau lúc bắt đầu, gửi đúng tài khoản, và được Gmail xác nhận tên miền (bản Python tin dòng «Từ»); hai mã khác nhau thì không đoán | hộp thư ngoài Gmail; mã của Grok (có chữ cái); thư nằm trong mục Rác |
 | `doc-viettat` | đổi số, ngày giờ, tiền, đơn vị, viết tắt, công thức hoá học, Markdown thành chữ để máy đọc thành tiếng | đọc giờ, ngày tháng, số điện thoại có dấu cách, diện tích, giá trên mỗi đơn vị; số lớn đọc đủ hàng (bản Python đọc `1.000.000.005` thành «một tỷ năm»); dấu trừ xét theo vị trí; cụm viết tắt dài không bị tách (`KH&CN`); chữ hoa đọc được thành tiếng thì không đánh vần (SIM); `vi_tri` của viết tắt nhiều nghĩa tính trên chính văn bản trả về; `CN`, `CT`, `HP`, `MB`, `TT` là nhiều nghĩa; bỏ `tuy_chon` vì không làm gì | tự chạy trước `/v1/audio/speech` |
+| `thuthach` | nhận ra trang đang đòi CAPTCHA, mã OTP, mã hai lớp rồi báo cần người; không giải | cùng kết quả với bản Python trên 26 trang mẫu; không nhầm cách vẽ ô v2 theo lệnh (`render=explicit`) thành v3; nhật ký không ghi trang và địa chỉ đưa vào |
+| `tro-ly-giao-vien` | ra đề, chấm bài, gợi ý, giáo án, kho đề và kết quả chấm riêng từng người | câu có đáp án thì tự so, không tốn lượt AI; chủ đề ngân hàng không có, bài tự luận, gợi ý, giáo án mới nhờ AI và chỉ quản trị dùng được; không chấm được thì báo cần thầy cô xem, không đoán điểm; sửa các lệnh bản Python hỏng (ra câu tiếng Anh, suy lớp, mạch kiến thức, chấm đề đã lưu), không chấm «15» là đúng khi đáp án là «5», không ra bài chính tả cho môn Vật lí; đọc được kho đề cũ |
+| `zalo-ca-nhan` | gửi, nhận tin bằng tài khoản Zalo cá nhân qua `dich-vu/zalo-ca-nhan`; gửi được một tệp mỗi tin | API không chính thức, Zalo có thể khoá tài khoản; máy chủ khởi động lại thì bỏ qua tin cũ dịch vụ còn giữ (bản Python chạy lại lệnh cũ); nhiều tệp thì báo không hỗ trợ thay vì chỉ gửi tệp đầu | chưa thử với tài khoản thật |
 | `lich-ics` | xem sự kiện sắp tới của nhiều lịch ICS, tải lại ngay để kiểm; chỉ đọc | nhận cả `webcal://`; sự kiện cả ngày hôm nay và sự kiện đang diễn ra vẫn hiện; tính mọi kiểu lặp của RFC 5545, bỏ buổi đã huỷ, hiểu tên múi giờ của Outlook nhờ luật giờ trong tệp; một lịch hỏng không làm mất lịch khác, tải hỏng thì dùng bản cũ kèm ghi chú; mỗi chặng chuyển hướng đều kiểm lại địa chỉ; đường dẫn không vào lỗi hay nhật ký; tệp tối đa 10 MB, 20.000 sự kiện | — |
 | `rclone` | xem, đọc, tải về, tải lên, chuyển, xoá, cấu hình kho qua `dich-vu/rclone` | chưa bật `ghi_bat` thì không có thiết bị ghi, xoá, cấu hình; cấu hình kho chỉ dành cho quản trị; thư mục tải lên không được chứa hay nằm trong thư mục dữ liệu của máy chủ | — |
 
@@ -1043,12 +1046,13 @@ gọi dạng `anh_ai/<nơi>/<tên model>`. Viết lại theo tài liệu của t
   hiện chưa có nơi dùng; chưa đo được phiên đó có gọi được Codex hay không.
   Đo 23/12/2026: `chat-requirements` (chế độ khách) trả `turnstile`, `proofofwork` và `so` đều bắt buộc.
 - `ho-so-google`: đăng nhập và giữ hồ sơ Google là việc của `dich-vu/may-dang-nhap`, máy chủ gọi thẳng dịch vụ đó.
-- `thuthach`: không nơi nào trong kho gọi tới.
+- `tro-ly`: khối dựng sẵn cho một vòng lặp AI chưa từng được viết; không có hành động nào cho người dùng và không nơi nào gọi tới.
+- `maytram`: bản Python chưa dùng được với máy thật, vì lõi chưa có đường cho máy trạm nối vào và chưa có chương trình chạy trên máy trạm.
+- `register`: cần máy chủ thư riêng (Inbucket) để nhận mã; chưa chuyển.
+- `vnc-xa`, `nhaptaikhoan`, `youtube`: chưa chuyển.
 
 **Ảnh gửi tới nguồn chỉ nhận chữ** (`agy`, `gemini-web`) bị trả 400 `unsupported_content`. Trước đây ảnh bị bỏ im và model trả lời như
 đã xem. Combo gặp lỗi này thì chuyển sang bước kế.
-
-Không chuyển sang Rust: `thuthach`. Kho không có nơi nào gọi nó, và máy đăng nhập đã tự nhận ra trang đòi người xử lý.
 
 **Dịch vụ phụ** trong `dich-vu/` gọi qua `dich_vu_phu.rs`: khoá Bearer từ 24 ký tự, địa chỉ chỉ ở mạng nhà hoặc cùng máy, lỗi của
 dịch vụ (`loi` hoặc `error`) trả nguyên câu cho người dùng, trừ lỗi khoá.

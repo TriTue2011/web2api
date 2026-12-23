@@ -1,0 +1,279 @@
+{
+ "ghi_chu": "Mỗi câu: [lớp từ, lớp đến, đề, các đáp án chấp nhận]. Không có đáp án là câu tự luận.",
+ "anh": [
+  {"id": "greet", "ten": "Chào hỏi", "cau": [
+   [1, 5, "Answer in a full sentence: What is your name?", ["my name is", "my name's", "I am", "I'm"]],
+   [1, 5, "Answer in a full sentence: How are you?", ["I am fine", "I'm fine", "I am good", "I'm good", "I am well", "I'm well", "fine, thank you", "fine, thanks"]],
+   [1, 5, "Put the words in order: you / Nice / meet / to", ["nice to meet you"]],
+   [2, 6, "Complete the question: _____ are you from?", ["where"]],
+   [2, 6, "Complete the question: How _____ are you? — I am eight years old.", ["old"]],
+   [3, 12, "Write a 4-line dialogue between two new classmates. They ask names and where they are from.", []]
+  ]},
+  {"id": "number", "ten": "Số đếm", "cau": [
+   [1, 3, "Write the number in words: 7", ["seven"]],
+   [1, 3, "Write the number in words: 12", ["twelve"]],
+   [1, 3, "What number comes after nine? Write the word.", ["ten"]],
+   [1, 3, "How many days are there in a week? Write the word.", ["seven"]],
+   [2, 6, "Write the number in words: 15", ["fifteen"]],
+   [3, 6, "Write the number in words: 40", ["forty"]],
+   [3, 6, "Write in words: 21st", ["twenty-first", "twenty first"]],
+   [4, 9, "Write the number in words: 365", ["three hundred and sixty-five", "three hundred sixty-five", "three hundred and sixty five"]]
+  ]},
+  {"id": "animal", "ten": "Động vật", "cau": [
+   [1, 4, "This animal says «meow». What is it?", ["cat"]],
+   [1, 4, "This animal says «woof» and guards the house. What is it?", ["dog"]],
+   [1, 4, "This animal lives in water and swims. It has fins. What is it?", ["fish"]],
+   [1, 5, "This bird gives us eggs. What is it?", ["chicken", "hen", "duck"]],
+   [2, 6, "This animal is very big and has a long trunk. What is it?", ["elephant"]],
+   [2, 6, "This animal has a very long neck and eats leaves. What is it?", ["giraffe"]],
+   [3, 7, "Find the odd one out: tiger, lion, cow, table", ["table"]],
+   [4, 12, "Write 4 sentences about an animal you like: what it looks like, what it eats and what it can do.", []]
+  ]},
+  {"id": "color", "ten": "Màu sắc", "cau": [
+   [1, 4, "What colour is a ripe banana?", ["yellow"]],
+   [1, 4, "What colour is the sky on a sunny day?", ["blue"]],
+   [1, 4, "What colour is grass?", ["green"]],
+   [1, 4, "What colour is snow?", ["white"]],
+   [2, 6, "Red and yellow make _____.", ["orange"]],
+   [2, 6, "Blue and yellow make _____.", ["green"]],
+   [2, 6, "Put the words in order: a / have / bag / I / red", ["I have a red bag"]]
+  ]},
+  {"id": "classroom", "ten": "Tiếng Anh trong lớp", "cau": [
+   [1, 5, "Dịch sang tiếng Anh: «Đứng dậy.»", ["stand up"]],
+   [1, 5, "Dịch sang tiếng Anh: «Ngồi xuống.»", ["sit down"]],
+   [1, 5, "Dịch sang tiếng Anh: «Mở sách ra.»", ["open your book", "open your books", "open the book"]],
+   [2, 6, "Dịch sang tiếng Anh: «Giơ tay lên.»", ["raise your hand", "raise your hands", "put your hand up", "put up your hand"]],
+   [2, 6, "Complete: May I _____ out, please? (go / goes)", ["go"]],
+   [3, 6, "Complete: Please _____ quiet. (be / is)", ["be"]]
+  ]},
+  {"id": "family", "ten": "Gia đình", "cau": [
+   [1, 5, "Your mother's mother is your _____.", ["grandmother", "grandma"]],
+   [2, 6, "Your father's brother is your _____.", ["uncle"]],
+   [2, 6, "Your mother's sister is your _____.", ["aunt"]],
+   [2, 6, "Complete: This is my father. _____ is a doctor. (He / She)", ["he"]],
+   [2, 6, "Complete: These _____ my parents. (is / are)", ["are"]],
+   [3, 9, "Write 4 sentences about your family.", []]
+  ]},
+  {"id": "food", "ten": "Đồ ăn", "cau": [
+   [1, 5, "Which one is a fruit? apple, bread, milk", ["apple"]],
+   [1, 5, "Which one do you drink? rice, milk, egg", ["milk"]],
+   [2, 6, "Complete: I _____ like carrots. (don't / doesn't)", ["don't", "do not"]],
+   [2, 6, "Complete: Would you like _____ egg? (a / an)", ["an"]],
+   [3, 7, "Complete: How _____ apples do you want? (many / much)", ["many"]],
+   [3, 7, "Complete: How _____ milk do you want? (many / much)", ["much"]],
+   [3, 9, "Write 3 sentences about your favourite food and why you like it.", []]
+  ]},
+  {"id": "daily", "ten": "Sinh hoạt hằng ngày", "cau": [
+   [2, 6, "Complete: I _____ up at six o'clock. (get / gets)", ["get"]],
+   [2, 6, "Complete: She _____ breakfast at 6:30. (have / has)", ["has"]],
+   [3, 7, "Put the words in order: go / I / seven / to / at / school", ["I go to school at seven"]],
+   [3, 7, "Complete the question: What time _____ you go to bed? (do / does)", ["do"]],
+   [3, 7, "Complete: He usually _____ his homework in the evening. (do)", ["does"]],
+   [3, 9, "Write 5 sentences about your daily routine.", []]
+  ]},
+  {"id": "present", "ten": "Hiện tại đơn", "cau": [
+   [3, 9, "Fill in the correct form: She _____ to school every day. (go)", ["goes"]],
+   [3, 9, "Fill in the correct form: They _____ football on Sundays. (play)", ["play"]],
+   [3, 9, "Fill in the blank: He _____ not like spinach. (do / does)", ["does"]],
+   [3, 9, "Fill in the blank: _____ you live in Ha Noi? (Do / Does)", ["do"]],
+   [4, 9, "Fill in the correct form: The sun _____ in the east. (rise)", ["rises"]],
+   [4, 9, "Fill in the correct form: My brother _____ TV after dinner. (watch)", ["watches"]],
+   [4, 9, "Make it negative: Lan speaks French.", ["Lan does not speak French", "Lan doesn't speak French"]],
+   [4, 9, "Make a question: They work in a hospital.", ["do they work in a hospital"]]
+  ]},
+  {"id": "past", "ten": "Quá khứ đơn", "cau": [
+   [4, 9, "Fill in the past form: Yesterday I _____ to the park. (go)", ["went"]],
+   [4, 9, "Fill in the past form: She _____ a movie last night. (see)", ["saw"]],
+   [4, 9, "Fill in the past form: We _____ dinner at 7 p.m. (have)", ["had"]],
+   [4, 9, "Fill in the blank: What _____ you do yesterday? (do / did)", ["did"]],
+   [4, 9, "Fill in the past form: He _____ happy yesterday. (be)", ["was"]],
+   [4, 9, "Fill in the past form: They _____ football last Sunday. (play)", ["played"]],
+   [5, 9, "Make it negative: She bought a hat.", ["she did not buy a hat", "she didn't buy a hat"]],
+   [5, 12, "Write 5 sentences about what you did last weekend. Use the past simple.", []]
+  ]},
+  {"id": "future", "ten": "Tương lai", "cau": [
+   [5, 9, "Fill in the blank: I think it _____ rain tomorrow. (will / is)", ["will"]],
+   [5, 9, "Complete with «going to»: Look at the clouds! It _____ rain.", ["is going to", "'s going to"]],
+   [5, 9, "Make it negative: They will arrive at 8.", ["they will not arrive at 8", "they won't arrive at 8"]],
+   [6, 9, "Complete with «going to»: She _____ visit her grandma this Sunday.", ["is going to", "'s going to"]],
+   [6, 9, "Fill in the correct form: I will call you when I _____ home. (get)", ["get"]]
+  ]},
+  {"id": "continuous", "ten": "Hiện tại tiếp diễn", "cau": [
+   [4, 9, "Fill in the correct form: She _____ a book now. (read)", ["is reading", "'s reading"]],
+   [4, 9, "Fill in the correct form: They _____ football at the moment. (play)", ["are playing", "'re playing"]],
+   [5, 9, "Fill in the correct form: I _____ now. (not / sleep)", ["am not sleeping", "'m not sleeping"]],
+   [5, 9, "Make a question: You are watching TV.", ["are you watching TV"]],
+   [6, 9, "Choose the correct verb: Listen! Someone _____ at the door. (knocks / is knocking)", ["is knocking"]]
+  ]},
+  {"id": "perfect", "ten": "Hiện tại hoàn thành", "cau": [
+   [7, 12, "Fill in the blank: She has lived here _____ 2019. (since / for)", ["since"]],
+   [7, 12, "Fill in the blank: They have been friends _____ ten years. (since / for)", ["for"]],
+   [7, 12, "Fill in the correct form: I _____ just _____ my homework. (finish) — write the full sentence.", ["I have just finished my homework", "I've just finished my homework"]],
+   [7, 12, "Make a question with «ever»: you / be / to Da Nang", ["have you ever been to Da Nang"]],
+   [8, 12, "Choose: I _____ him yesterday. (have seen / saw)", ["saw"]],
+   [8, 12, "Fill in the correct form: He _____ three books so far this year. (read)", ["has read", "'s read"]]
+  ]},
+  {"id": "compare", "ten": "So sánh", "cau": [
+   [5, 9, "Fill in the correct form: My house is _____ than yours. (big)", ["bigger"]],
+   [5, 9, "Fill in the correct form: He is the _____ student in the class. (tall)", ["tallest"]],
+   [6, 9, "Fill in the correct form: This book is _____ than that one. (interesting)", ["more interesting"]],
+   [6, 9, "Fill in the correct form: Her English is _____ than mine. (good)", ["better"]],
+   [6, 9, "Fill in the correct form: It was the _____ film I have ever seen. (bad)", ["worst"]],
+   [7, 12, "Rewrite with «not as … as»: Maths is more difficult than English. → English is …", ["English is not as difficult as Maths", "English isn't as difficult as Maths", "not as difficult as"]]
+  ]},
+  {"id": "modal", "ten": "Động từ khuyết thiếu", "cau": [
+   [5, 9, "Fill in the blank: You _____ wear a helmet when you ride a motorbike. It is the law. (must / might)", ["must"]],
+   [5, 9, "Fill in the blank: You look tired. You _____ go to bed early. (should / can't)", ["should"]],
+   [5, 9, "Fill in the blank: She _____ swim when she was five. (can / could)", ["could"]],
+   [6, 9, "Fill in the blank: Tomorrow is a holiday, so you _____ get up early. (don't have to / mustn't)", ["don't have to"]],
+   [7, 12, "Fill in the blank: The lights are off. They _____ be out. (must / can)", ["must"]]
+  ]},
+  {"id": "conditional", "ten": "Câu điều kiện", "cau": [
+   [7, 12, "Fill in the correct form: If it rains, we _____ at home. (stay)", ["will stay", "'ll stay"]],
+   [7, 12, "Fill in the correct form: If you heat ice, it _____. (melt)", ["melts"]],
+   [8, 12, "Fill in the correct form: If I _____ rich, I would travel the world. (be)", ["were", "was"]],
+   [8, 12, "Fill in the correct form: If I knew the answer, I _____ you. (tell)", ["would tell", "'d tell"]],
+   [10, 12, "Fill in the correct form: If she _____ harder, she would have passed. (study)", ["had studied", "'d studied"]],
+   [8, 12, "Rewrite with «unless»: If you don't hurry, you will be late.", ["unless you hurry"]]
+  ]},
+  {"id": "passive", "ten": "Câu bị động", "cau": [
+   [7, 12, "Change into the passive: They build houses. → Houses …", ["are built"]],
+   [7, 12, "Change into the passive: Someone stole my bike. → My bike …", ["was stolen"]],
+   [7, 12, "Change into the passive: People speak English here. → English …", ["is spoken"]],
+   [8, 12, "Change into the passive: They will open the new bridge next month. → The new bridge …", ["will be opened"]],
+   [9, 12, "Change into the passive: Someone has cleaned the room. → The room …", ["has been cleaned"]]
+  ]},
+  {"id": "reported", "ten": "Câu tường thuật", "cau": [
+   [8, 12, "Complete: Tom said, \"I am tired.\" → Tom said that he _____ tired.", ["was"]],
+   [8, 12, "Complete: She said, \"I like tea.\" → She said that she _____ tea.", ["liked"]],
+   [8, 12, "Complete: He said, \"I will go.\" → He said that he _____ go.", ["would"]],
+   [9, 12, "Rewrite: \"Where do you live?\" she asked me. → She asked me where …", ["where I lived", "I lived"]],
+   [9, 12, "Rewrite: \"Close the door,\" he told me. → He told me …", ["to close the door"]]
+  ]},
+  {"id": "preposition", "ten": "Giới từ", "cau": [
+   [3, 9, "Fill in the blank: I get up _____ 6 a.m. (on / in / at)", ["at"]],
+   [3, 9, "Fill in the blank: Her birthday is _____ May. (on / in / at)", ["in"]],
+   [3, 9, "Fill in the blank: We don't go to school _____ Sunday. (on / in / at)", ["on"]],
+   [3, 9, "Fill in the blank: He lives _____ Ha Noi. (on / in / at)", ["in"]],
+   [5, 12, "Fill in the blank: She is good _____ maths. (at / in / on)", ["at"]],
+   [6, 12, "Fill in the blank: I am interested _____ music. (in / on / at)", ["in"]]
+  ]},
+  {"id": "vocab", "ten": "Từ vựng", "cau": [
+   [1, 2, "You read it. It has many pages. (book / ball / hat)", ["book"]],
+   [1, 2, "You wear them on your feet. (shoes / hat / gloves)", ["shoes"]],
+   [1, 2, "It gives us light in the day. (sun / moon / tree)", ["sun"]],
+   [1, 3, "Where do children learn every day? (school / river / kitchen)", ["school"]],
+   [3, 5, "Work your teacher gives you to do at home is called _____.", ["homework"]],
+   [3, 5, "Something you enjoy doing in your free time is a _____. (hobby / weather)", ["hobby"]],
+   [3, 5, "Rain, sun, wind and snow are kinds of _____. (weather / hobby)", ["weather"]],
+   [6, 9, "The air, water and land around us: the e_____t", ["environment"]],
+   [6, 9, "Write the noun form of «pollute».", ["pollution"]],
+   [6, 9, "Write the opposite of «possible».", ["impossible"]],
+   [6, 9, "Write the adjective form of «danger».", ["dangerous"]],
+   [10, 12, "Write the noun form of «analyse».", ["analysis"]],
+   [10, 12, "Write the adverb form of «significant».", ["significantly"]],
+   [10, 12, "Write one word that means «a result of an action», starting with «c».", ["consequence"]]
+  ]},
+  {"id": "reading", "ten": "Đọc hiểu", "cau": [
+   [2, 6, "Read: «Lan has a small dog. Every morning she walks the dog in the park. The dog likes to play with a ball.»\nWhere does Lan walk the dog?", ["in the park", "park"]],
+   [2, 6, "Read: «Minh goes to school by bus. Classes start at 7:00. After school he plays football.»\nHow does Minh go to school?", ["by bus", "bus"]],
+   [2, 6, "Read: «Minh goes to school by bus. Classes start at 7:00. After school he plays football.»\nWhat does he do after school?", ["plays football", "play football", "football"]],
+   [5, 9, "Read: «Plastic pollution is a big problem. Many animals eat plastic by mistake. We should reuse bags and bottles to protect the ocean.»\nWhat should we reuse?", ["bags and bottles", "bottles and bags"]],
+   [7, 12, "Read: «Online learning helps students review lessons at home. However, too much screen time can hurt their eyes. A good plan is to take a break every 30 minutes.»\nHow often should students take a break?", ["every 30 minutes", "every thirty minutes", "30 minutes"]],
+   [7, 12, "Read: «Online learning helps students review lessons at home. However, too much screen time can hurt their eyes. A good plan is to take a break every 30 minutes.»\nWhat is the writer's main idea? Answer in one or two sentences.", []]
+  ]},
+  {"id": "listening", "ten": "Nghe", "cau": [
+   [1, 5, "Đọc to cho học sinh nghe: «I have a red bag and a blue pen.»\nWhat colour is the bag?", ["red"]],
+   [2, 6, "Đọc to cho học sinh nghe: «Tom gets up at six and goes to school at seven.»\nWhat time does Tom get up?", ["six", "6"]],
+   [2, 6, "Đọc to cho học sinh nghe: «There are three cats under the table.»\nWhere are the cats?", ["under the table"]],
+   [4, 9, "Đọc to cho học sinh nghe: «She will visit her grandmother tomorrow morning.»\nWhen will she visit her grandmother?", ["tomorrow morning"]]
+  ]},
+  {"id": "speaking", "ten": "Nói", "cau": [
+   [2, 9, "Write what you would say: introduce yourself (name, age, school, hobby) in 4 sentences.", []],
+   [3, 9, "Write what you would say: describe your bedroom in 4 sentences.", []],
+   [4, 9, "Write what you would say: order food at a restaurant (4 to 6 lines of dialogue).", []],
+   [8, 12, "Write what you would say in one minute: is homework useful? Give two reasons.", []]
+  ]},
+  {"id": "writing", "ten": "Viết", "cau": [
+   [2, 4, "Write 3 sentences about your school.", []],
+   [2, 4, "Write 3 sentences about your best friend.", []],
+   [5, 7, "Write a paragraph (5 to 6 sentences) about a trip you remember. Use the past tense.", []],
+   [5, 7, "Write 5 sentences about why reading books is good for you.", []],
+   [8, 12, "Write an opinion paragraph (8 to 10 sentences): should students use phones in class? Give two reasons and an example.", []],
+   [8, 12, "Write an email (80 to 100 words) to a friend about your last holiday.", []],
+   [9, 12, "Write a short essay (120 to 150 words): how can teenagers protect the environment?", []]
+  ]},
+  {"id": "grammar", "ten": "Sửa lỗi ngữ pháp", "cau": [
+   [4, 9, "Rewrite the sentence correctly: «She go to school every day.»", ["she goes to school every day"]],
+   [5, 9, "Rewrite the sentence correctly: «I am play football now.»", ["I am playing football now", "I'm playing football now"]],
+   [5, 9, "Rewrite the sentence correctly: «There is many books on the table.»", ["there are many books on the table"]],
+   [6, 12, "Rewrite the sentence correctly: «He didn't went home.»", ["he didn't go home", "he did not go home"]],
+   [7, 12, "Rewrite the sentence correctly: «I have saw that movie.»", ["I have seen that movie", "I've seen that movie"]],
+   [8, 12, "Rewrite the sentence correctly: «If I will see him, I will tell him.»", ["if I see him, I will tell him", "if I see him, I'll tell him"]]
+  ]},
+  {"id": "exam", "ten": "Kỹ năng thi", "cau": [
+   [9, 12, "Choose the correct form: People should _____ more trees to reduce pollution. (plant / planting / planted)", ["plant"]],
+   [9, 12, "Rewrite: «They built this bridge in 2010.» → This bridge …", ["was built in 2010"]],
+   [9, 12, "Choose the closest meaning: «I can manage.» — I can _____. (handle it / ignore it)", ["handle it"]],
+   [9, 12, "Rewrite with «such»: «The film was so good that I watched it twice.» → It was …", ["such a good film that I watched it twice"]],
+   [10, 12, "Combine with «although»: It rained heavily. We went out.", ["although it rained heavily, we went out", "we went out although it rained heavily"]]
+  ]}
+ ],
+ "viet": [
+  {"id": "chinhta", "ten": "Chính tả", "cau": [
+   [1, 5, "Điền «ch» hoặc «tr», viết lại cả từ: buổi …ưa", ["trưa", "buổi trưa"]],
+   [1, 5, "Điền «ch» hoặc «tr», viết lại cả từ: …ăm chỉ", ["chăm chỉ"]],
+   [1, 5, "Điền «s» hoặc «x», viết lại cả từ: …ạch sẽ", ["sạch sẽ"]],
+   [1, 5, "Điền «s» hoặc «x», viết lại cả từ: mùa …uân", ["mùa xuân", "xuân"]],
+   [1, 5, "Điền «l» hoặc «n», viết lại cả từ: …ắng nghe", ["lắng nghe"]],
+   [1, 5, "Điền «l» hoặc «n», viết lại cả từ: trời …ắng", ["trời nắng", "nắng"]],
+   [2, 5, "Điền «d», «gi» hoặc «r», viết lại cả từ: …a đình", ["gia đình"]],
+   [2, 5, "Điền dấu hỏi hoặc dấu ngã cho chữ in hoa, viết lại cả từ: suy NGHI", ["suy nghĩ"]],
+   [2, 5, "Điền dấu hỏi hoặc dấu ngã cho chữ in hoa, viết lại cả từ: NGHI ngơi", ["nghỉ ngơi"]],
+   [3, 5, "Viết lại cho đúng chính tả: «sắp sếp»", ["sắp xếp"]]
+  ]},
+  {"id": "daucau", "ten": "Dấu câu", "cau": [
+   [1, 4, "Câu «Em tên là gì» phải kết thúc bằng dấu gì? Viết tên dấu.", ["dấu chấm hỏi", "chấm hỏi", "dấu hỏi", "?"]],
+   [1, 4, "Câu «Hôm nay em đi học» phải kết thúc bằng dấu gì? Viết tên dấu.", ["dấu chấm", "chấm", "."]],
+   [2, 5, "Câu «Ôi, bông hoa đẹp quá» phải kết thúc bằng dấu gì? Viết tên dấu.", ["dấu chấm than", "chấm than", "dấu chấm cảm", "!"]],
+   [2, 5, "Đặt dấu phẩy vào đúng chỗ và viết lại cả câu: «Mẹ mua cam táo và nho.»", ["mẹ mua cam, táo và nho"]],
+   [3, 5, "Đặt dấu phẩy vào đúng chỗ và viết lại cả câu: «Buổi sáng em tập thể dục.»", ["buổi sáng, em tập thể dục"]]
+  ]},
+  {"id": "tuloai", "ten": "Từ loại", "cau": [
+   [2, 5, "Trong câu «Bạn Nam học chăm.», từ «học» là danh từ, động từ hay tính từ?", ["động từ"]],
+   [2, 5, "Trong câu «Con mèo nằm im.», từ «mèo» là danh từ, động từ hay tính từ?", ["danh từ"]],
+   [2, 5, "Trong câu «Hoa hồng rất đẹp.», từ «đẹp» là danh từ, động từ hay tính từ?", ["tính từ"]],
+   [3, 5, "Tìm động từ trong câu: «Đàn chim bay về tổ.»", ["bay"]],
+   [3, 5, "Tìm tính từ trong câu: «Dòng sông rộng chảy qua làng.»", ["rộng"]],
+   [3, 5, "Viết một từ trái nghĩa với «chăm chỉ».", ["lười biếng", "lười", "lười nhác", "biếng nhác"]],
+   [4, 5, "Tìm chủ ngữ trong câu: «Các bạn học sinh đang trồng cây.»", ["các bạn học sinh"]]
+  ]},
+  {"id": "doc", "ten": "Đọc hiểu", "cau": [
+   [1, 4, "Đọc: «Lan có một chú mèo trắng. Mỗi sáng, mèo nằm sưởi nắng trước cửa.»\nChú mèo của Lan màu gì?", ["trắng", "màu trắng"]],
+   [1, 4, "Đọc: «Lan có một chú mèo trắng. Mỗi sáng, mèo nằm sưởi nắng trước cửa.»\nMỗi sáng chú mèo làm gì?", ["sưởi nắng", "nằm sưởi nắng"]],
+   [2, 5, "Đọc: «Sáng nay mưa to. Trên đường đến trường, Minh giúp một em nhỏ nhặt hộp bút rơi.»\nMinh đã giúp em nhỏ việc gì?", ["nhặt hộp bút", "nhặt hộp bút rơi", "nhặt giúp hộp bút"]],
+   [3, 5, "Đọc: «Vườn nhà bà có cây ổi và cây xoài. Hè đến, quả chín vàng. Các cháu hái quả, rửa sạch rồi mới ăn.»\nVì sao các cháu rửa quả trước khi ăn? Trả lời bằng một câu.", []],
+   [4, 5, "Đọc: «Sáng nay mưa to. Trên đường đến trường, Minh giúp một em nhỏ nhặt hộp bút rơi.»\nViết 2 câu nêu nhận xét của em về bạn Minh.", []]
+  ]},
+  {"id": "viet", "ten": "Viết câu, viết đoạn", "cau": [
+   [1, 3, "Sắp xếp thành câu đúng: học / em / đi / sáng / buổi", ["buổi sáng em đi học", "buổi sáng, em đi học", "em đi học buổi sáng"]],
+   [1, 3, "Sắp xếp thành câu đúng: cơm / nấu / mẹ / ngon / rất", ["mẹ nấu cơm rất ngon", "cơm mẹ nấu rất ngon"]],
+   [2, 3, "Viết 3 câu kể về một người bạn của em.", []],
+   [2, 5, "Viết 5 câu kể về việc nhà em thường làm.", []],
+   [3, 5, "Viết đoạn văn 5 đến 7 câu tả một con vật em yêu thích.", []],
+   [4, 5, "Viết đoạn văn 6 đến 8 câu kể về một việc em đã làm để giúp ông bà hoặc bố mẹ.", []]
+  ]}
+ ],
+ "ky_nang_anh": [
+  [1, 2, ["greet", "number", "animal", "color", "classroom", "vocab"]],
+  [3, 5, ["family", "daily", "present", "past", "food", "preposition", "reading", "writing", "speaking"]],
+  [6, 9, ["present", "past", "future", "continuous", "compare", "modal", "conditional", "passive", "reading", "writing", "grammar", "vocab"]],
+  [10, 12, ["perfect", "conditional", "passive", "reported", "reading", "writing", "exam", "grammar", "vocab"]]
+ ],
+ "mach_toan": [
+  [1, 2, ["Cộng trong phạm vi 100, có nhớ", "Trừ trong phạm vi 100, có mượn", "Đọc, viết và so sánh số"]],
+  [3, 5, ["Nhân, bảng cửu chương", "Chia", "Cộng và trừ số lớn", "Đo độ dài, xem đồng hồ", "Làm quen phân số, số thập phân"]],
+  [6, 9, ["Phân số, số thập phân", "Tỉ lệ, phần trăm", "Phương trình", "Hình học: chu vi, diện tích, chứng minh"]],
+  [10, 12, ["Hàm số và đồ thị", "Lượng giác", "Đạo hàm, tích phân", "Hình học không gian"]]
+ ]
+}

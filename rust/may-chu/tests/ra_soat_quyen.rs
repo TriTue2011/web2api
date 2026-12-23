@@ -35,7 +35,7 @@ fn gom(thu_muc: &Path, ra: &mut String) {
 fn moi_duong() -> BTreeSet<String> {
     let mut ma = String::new();
     gom(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut ma);
-    let chuoi = Regex::new(r#""(/(?:api|v1|m|novnc)(?:/[A-Za-z0-9_\-{}*/.]*)?)""#).expect("mẫu");
+    let chuoi = Regex::new(r#""(/(?:api|v1|m|novnc|files)(?:/[A-Za-z0-9_\-{}*/.]*)?)""#).expect("mẫu");
     let bien = Regex::new(r"\{\*?[a-z_]*\}").expect("mẫu");
     chuoi.captures_iter(&ma).map(|c| bien.replace_all(&c[1], "x").trim_end_matches('/').to_string()).collect()
 }

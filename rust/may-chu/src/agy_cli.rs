@@ -470,6 +470,8 @@ pub struct AgyCli {
     tran: tokio::sync::Semaphore,
     giai_phong: Notify,
     dang_lam_moi: AtomicBool,
+    /// Giữ trong lúc đọc hạn mức nền: lượt chat tới giữa chừng chờ đọc xong, như khi chính nó phải đọc, chứ không nhận 503.
+    doc_nen: tokio::sync::Mutex<()>,
     tu_than: Weak<Self>,
     /// Lượt nối đang chờ trang cấp quyền, theo email.
     dang_mo: Mutex<HashMap<String, (LuotMo, HomeMoi)>>,
@@ -514,6 +516,7 @@ impl AgyCli {
             tran,
             giai_phong: Notify::new(),
             dang_lam_moi: AtomicBool::new(false),
+            doc_nen: tokio::sync::Mutex::new(()),
             tu_than: w.clone(),
             dang_mo: Mutex::default(),
         })
@@ -602,6 +605,31 @@ impl AgyCli {
         h.spawn(async move {
             let _ = me.lam_moi_models().await;
             me.dang_lam_moi.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// Đọc hạn mức ngay khi khởi động và khi vừa nối tài khoản: chưa đọc thì tài khoản cạn vẫn bị coi là còn, nên trang Provider báo xanh sai.
+    fn doc_han_muc_nen(&self) {
+        let (Some(me), Ok(h)) = (self.tu_than.upgrade(), tokio::runtime::Handle::try_current()) else { return };
+        h.spawn(async move {
+            loop {
+                let cho = me.giai_phong.notified();
+                tokio::pin!(cho);
+                cho.as_mut().enable();
+                {
+                    let _giu = me.doc_nen.lock().await;
+                    me.cap_nhat_han_muc("").await;
+                }
+                // Tài khoản đang bận (thường là đang lấy danh mục model) thì vừa rồi bị bỏ qua: đợi nó rảnh rồi đọc.
+                let con = {
+                    let tt = me.khoa();
+                    tt.lam_viec("").into_iter().any(|i| tt.tk[i].ban && tt.tk[i].han_muc.is_none())
+                };
+                if !con {
+                    return;
+                }
+                cho.await;
+            }
         });
     }
 
@@ -894,6 +922,7 @@ impl AgyCli {
         let mut da_thu = 0usize;
         let mut da_dang_nhap_lai: HashSet<usize> = HashSet::new();
         let (phan_hoi, usage) = loop {
+            drop(self.doc_nen.lock().await);
             self.cap_nhat_han_muc(&model).await;
             let giu = match self.muon(&model).await {
                 Ok(g) => g,
@@ -1055,6 +1084,7 @@ impl AgyCli {
         home.0 = None;
         drop(tt);
         self.lam_moi_models_nen();
+        self.doc_han_muc_nen();
         Ok(())
     }
 }
@@ -1079,6 +1109,7 @@ pub fn dang_ky(mut cfg: CauHinhAgy, cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiM
     }
     let a = AgyCli::khoi_tao_voi(cfg, quan_ly);
     a.lam_moi_models_nen();
+    a.doc_han_muc_nen();
     so.dang_ky(a);
 }
 

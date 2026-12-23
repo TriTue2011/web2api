@@ -1,0 +1,184 @@
+[
+ {
+  "ten": "HTML_RECAPTCHA_V2",
+  "html": "<html><body>\n<div class=\"g-recaptcha\" data-sitekey=\"6LeFAKE0000000000000000000000000AA\"></div>\n<iframe src=\"https://www.google.com/recaptcha/api2/anchor?ar=1&k=6LeFAKE\"\n        title=\"reCAPTCHA\"></iframe>\n</body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "recaptcha_v2",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_RECAPTCHA_V3",
+  "html": "<html><head>\n<script src=\"https://www.google.com/recaptcha/api.js?render=6LeFAKE\"></script>\n<script>grecaptcha.ready(function(){ grecaptcha.execute('6LeFAKE', {action:'submit'}); });</script>\n</head><body><form>Đăng nhập</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "recaptcha_v3",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_TURNSTILE",
+  "html": "<html><body>\n<iframe src=\"https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/ov2\"\n        style=\"border:none\"></iframe>\n<div class=\"cf-turnstile\" data-sitekey=\"0x4FAKE\"></div>\n</body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "turnstile",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_CAPTCHA_CHU",
+  "html": "<html><body><form>\n<img src=\"/captcha/image/abc123/\" alt=\"captcha\">\n<label>Nhập mã trong hình <input type=\"text\" name=\"captcha_code\"></label>\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "captcha_chu",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_2FA",
+  "html": "<html><body><form>\n<input type=\"tel\" name=\"totpPin\" autocomplete=\"one-time-code\">\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "xac_thuc_hai_lop",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_CHON_HINH",
+  "html": "<html><body>\n<div class=\"rc-imageselect\"><div class=\"rc-imageselect-target\">\n<img src=\"/recaptcha/image?t=1\"><img src=\"/recaptcha/image?t=2\">\n</div><div class=\"rc-imageselect-instructions\">Chọn tất cả hình có xe buýt</div></div>\n<iframe src=\"https://www.google.com/recaptcha/api2/bframe?hl=vi&v=xyz&k=6LeFAKE\"\n        title=\"recaptcha challenge\"></iframe>\n</body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "chon_hinh",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_OTP_SMS",
+  "html": "<html><body><form>\n<p>Nhập mã xác minh 6 số chúng tôi vừa gửi qua SMS tới số của bạn</p>\n<input type=\"text\" name=\"otp\" inputmode=\"numeric\">\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "ma_otp",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_OTP_EMAIL",
+  "html": "<html><body><form>\n<p>Nhập mã xác minh gửi tới email của bạn</p>\n<input type=\"text\" name=\"ma_xac_minh\" autocomplete=\"one-time-code\">\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "ma_otp",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_OTP_PIN",
+  "html": "<html><body><form>\n<p>Mã xác minh</p>\n<input type=\"tel\" name=\"pin_xac_nhan\" inputmode=\"numeric\" maxlength=\"6\">\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "ma_otp",
+  "tin_cay": "thap"
+ },
+ {
+  "ten": "HTML_CAPTCHA_VA_OTP",
+  "html": "<html><body><form>\n<img src=\"/captcha/image/abc123/\" alt=\"captcha\">\n<label>Nhập mã trong hình <input type=\"text\" name=\"captcha_code\"></label>\n<p>Nhập mã xác minh gửi qua SMS</p>\n<input type=\"text\" name=\"otp\" inputmode=\"numeric\">\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "ma_otp",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "HTML_SACH",
+  "html": "<html><body><h1>Trang thường</h1>\n<form><input type=\"text\" name=\"q\"><button>Tìm</button></form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "HTML_FP_DANG_NHAP",
+  "html": "<html><head><title>Đăng nhập</title></head><body>\n<header><img src=\"/logo.png\" alt=\"Logo cửa hàng\"></header>\n<form method=\"post\" action=\"/dang-nhap\">\n<label>Email <input type=\"email\" name=\"email\"></label>\n<label>Mật khẩu <input type=\"password\" name=\"mat_khau\"></label>\n<button>Đăng nhập</button>\n</form>\n<!-- Ghi chú của lập trình viên: trang này KHÔNG nhúng recaptcha -->\n<footer><p>protected by reCAPTCHA — trang chính sách của chúng tôi nhắc tới\ncaptcha như một biện pháp chống bot nói chung.</p></footer>\n</body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "HTML_FP_BLOG",
+  "html": "<html><body><article>\n<h1>Cloudflare Turnstile là gì?</h1>\n<p>Turnstile dùng miền challenges.cloudflare.com để hiển thị widget kiểm tra\ntrình duyệt. Khi so sánh, người ta hay nhắc grecaptcha.execute của reCAPTCHA\nv3 và các dịch vụ captcha nói chung.</p>\n<pre>grecaptcha.execute('sitekey', {action: 'login'})</pre>\n</article></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "HTML_FP_BAI_HUONG_DAN",
+  "html": "<html><body><article>\n<h1>Hướng dẫn nhúng reCAPTCHA v2</h1>\n<p>Trang web của bạn sẽ tải khung có địa chỉ như sau (chỉ là mã trích dẫn):</p>\n<pre>&lt;iframe src=\"https://www.google.com/recaptcha/api2/anchor?k=SITEKEY\"&gt;&lt;/iframe&gt;</pre>\n</article></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "HTML_FP_BUU_DIEN",
+  "html": "<html><body><form>\n<label>Mã bưu điện <input type=\"text\" name=\"ma_buu_dien\"\n       inputmode=\"numeric\" maxlength=\"5\"></label>\n<label>Họ tên <input type=\"text\" name=\"ho_ten\"></label>\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "HTML_FP_BUU_DIEN_AUTOCOMPLETE",
+  "html": "<html><body><form>\n<label>Mã bưu chính <input type=\"text\" name=\"postal_code\"\n       autocomplete=\"postal-code\" inputmode=\"numeric\" maxlength=\"6\"></label>\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "HTML_FP_HAI_O_KHAC_NHAU",
+  "html": "<html><body><form>\n<label>Số điện thoại <input type=\"tel\" name=\"dien_thoai\"\n       inputmode=\"numeric\"></label>\n<label>Mã giảm giá <input type=\"text\" name=\"ma_giam_gia\"\n       maxlength=\"6\"></label>\n</form></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "HTML_TURNSTILE_SCRIPT",
+  "html": "<html><head>\n<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\" async></script>\n</head><body><p>Đang kiểm tra trình duyệt…</p></body></html>",
+  "url": "https://host.example.invalid/x",
+  "loai": "turnstile",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "URL_BOTGUARD",
+  "html": "",
+  "url": "https://accounts.google.com/signin/v2/challenge/botguard?flowName=GlifWebSignIn",
+  "loai": "botguard",
+  "tin_cay": "trung_binh"
+ },
+ {
+  "ten": "URL_RECAPTCHA",
+  "html": "",
+  "url": "https://accounts.google.com/v3/signin/challenge/recaptcha",
+  "loai": "recaptcha_v2",
+  "tin_cay": "trung_binh"
+ },
+ {
+  "ten": "v2+v3",
+  "html": "<html><body>\n<div class=\"g-recaptcha\" data-sitekey=\"6LeFAKE0000000000000000000000000AA\"></div>\n<iframe src=\"https://www.google.com/recaptcha/api2/anchor?ar=1&k=6LeFAKE\"\n        title=\"reCAPTCHA\"></iframe>\n</body></html><html><head>\n<script src=\"https://www.google.com/recaptcha/api.js?render=6LeFAKE\"></script>\n<script>grecaptcha.ready(function(){ grecaptcha.execute('6LeFAKE', {action:'submit'}); });</script>\n</head><body><form>Đăng nhập</form></body></html>",
+  "url": "",
+  "loai": "recaptcha_v2",
+  "tin_cay": "cao"
+ },
+ {
+  "ten": "rỗng",
+  "html": "",
+  "url": "",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "tài liệu",
+  "html": "",
+  "url": "https://host.example.invalid/tai-lieu/recaptcha/huong-dan",
+  "loai": null,
+  "tin_cay": null
+ },
+ {
+  "ten": "totp url",
+  "html": "",
+  "url": "https://accounts.google.com/signin/challenge/totp",
+  "loai": "thu_thach_khac",
+  "tin_cay": "trung_binh"
+ },
+ {
+  "ten": "cloudflare",
+  "html": "",
+  "url": "https://host.example.invalid/cdn-cgi/challenge-platform/h/b",
+  "loai": "turnstile",
+  "tin_cay": "trung_binh"
+ },
+ {
+  "ten": "turnstile url",
+  "html": "",
+  "url": "https://challenges.cloudflare.com/x",
+  "loai": "turnstile",
+  "tin_cay": "trung_binh"
+ }
+]

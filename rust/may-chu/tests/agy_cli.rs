@@ -597,6 +597,31 @@ async fn test_noi_tai_khoan_roi_chat_mo_lai_van_con_va_go_thi_sach() {
     assert!(k.home().is_empty() && !b.dang_dung());
 }
 
+/// Vừa khởi động, chưa ai chat: trang Provider phải biết ngay tài khoản đã cạn, và lượt chat tới giữa lúc đang đọc hạn mức
+/// thì chờ chứ không bị từ chối vì «đang bận».
+#[tokio::test]
+async fn test_khoi_dong_xong_biet_ngay_tai_khoan_can() {
+    let k = Kho::moi("can-som");
+    let (_st, a) = k.mo();
+    noi(&a, "a@example.com").await;
+    let h = k.home().remove(0);
+    dieu_khien(&h, json!({"tre": 1}));
+    let (_st2, b) = k.mo();
+    json_cua(b.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("chờ đọc xong rồi trả lời"));
+
+    dieu_khien(&h, json!({"usage_table": "Gemini Models\tWeekly Limit Remaining\t0%\t2099-01-01T00:00:00Z\nClaude and GPT models\tWeekly Limit Remaining\t0%\t2099-01-01T00:00:00Z"}));
+    let truoc = luot_chat(&h).len();
+    let (_st3, c) = k.mo();
+    for _ in 0..100 {
+        if !c.con_tra_loi() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!c.con_tra_loi() && c.vai_tro("a@example.com") == Some("loi") && !c.nghi("a@example.com").is_empty());
+    assert_eq!(luot_chat(&h).len(), truoc, "biết mà không tốn lượt chat nào");
+}
+
 #[tokio::test]
 async fn test_phien_chet_thi_sang_tai_khoan_ke_va_bao_can_dang_nhap_lai() {
     let k = Kho::moi("chet");

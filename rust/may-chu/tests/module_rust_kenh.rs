@@ -321,3 +321,97 @@ async fn khoa_khach_khong_dung_toi_module_kenh() {
     assert_ne!(ma, 200, "khách không được đăng thẳng");
     assert!(gia.lan("/123/feed").is_empty());
 }
+
+const ZCN: &str = "khoa-zalo-ca-nhan-gia-khong-that";
+
+/// Dịch vụ `dich-vu/zalo-ca-nhan` giả: nhãn lần chạy, các tin đang giữ, các tin đã gửi.
+#[derive(Clone, Default)]
+struct ZcnGia {
+    phien: Arc<Mutex<(String, Vec<Value>)>>,
+    gui: Arc<Mutex<Vec<Value>>>,
+    thoat: Arc<Mutex<bool>>,
+}
+
+async fn zcn_tra_loi(State(g): State<ZcnGia>, uri: Uri, h: HeaderMap, b: Bytes) -> Response {
+    if h.get("authorization").and_then(|a| a.to_str().ok()) != Some(&format!("Bearer {ZCN}")) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"ok": false, "ma": "sai_khoa"}))).into_response();
+    }
+    match uri.path() {
+        "/suc-khoe" => Json(json!({"ok": true})).into_response(),
+        "/hop-thoai" => Json(json!({"ok": true, "hop_thoai": [{"thread_id": "500", "ten": "Người\u{7} thử", "loai": 0}, {"thread_id": "900", "ten": "", "loai": 1}, {"ten": "thiếu mã"}]})).into_response(),
+        "/tin-moi" => {
+            let tu: usize = uri.query().and_then(|q| q.strip_prefix("tu=")).and_then(|t| t.parse().ok()).expect("tu");
+            let p = g.phien.lock().expect("khoá");
+            let tin: Vec<Value> = p.1.iter().enumerate().skip(tu).map(|(i, t)| {
+                let mut t = t.clone();
+                t["seq"] = json!(i + 1);
+                t
+            }).collect();
+            Json(json!({"ok": true, "phien": p.0, "tu_moi": p.1.len(), "tin": tin})).into_response()
+        }
+        "/gui-tin" if *g.thoat.lock().expect("khoá") => (StatusCode::CONFLICT, Json(json!({"ok": false, "ma": "chua_dang_nhap"}))).into_response(),
+        "/gui-tin" => {
+            g.gui.lock().expect("khoá").push(serde_json::from_slice(&b).expect("JSON"));
+            Json(json!({"ok": true})).into_response()
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::test]
+async fn zalo_ca_nhan_gui_nhan_va_khong_lam_lai_lenh_cu() {
+    let g = ZcnGia::default();
+    let tin = |nguoi: &str, chu: &str| json!({"nguoi_gui": nguoi, "thread_id": "500", "van_ban": chu, "loai": 0, "luc": "2026-12-24T00:00:00Z"});
+    *g.phien.lock().expect("khoá") = ("lan-1".into(), vec![tin("70001", "tin cũ trước khi máy chủ chạy")]);
+    let nghe = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("mở cổng");
+    let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+    let app = Router::new().fallback(zcn_tra_loi).with_state(g.clone());
+    tokio::spawn(async move { axum::serve(nghe, app).await });
+
+    let tam = Tam::tao(&["zalo-ca-nhan"]);
+    let khach = khoa_khach(&tam);
+    let st = tam.trang_thai();
+    let duong = "/api/modules/zalo-ca-nhan/cai";
+    let cai = |url: &str, khoa: &str| json!({"cau_hinh": {"bat": "1", "dich_vu_url": url, "khoa_dich_vu": khoa, "danh_sach_cho_phep": "[\"70001\", \"70002\"]"}});
+    for (url, khoa) in [(goc.as_str(), ""), (goc.as_str(), "ngan"), (goc.as_str(), "khoa-sai-nhung-du-dai-000000"), ("http://8.8.8.8:8703", ZCN)] {
+        let (ma, v) = qt(&st, "POST", duong, cai(url, khoa)).await;
+        assert!(ma == 400 && !v.to_string().contains("khoa-sai-nhung"), "{url} {khoa}: {ma} {v}");
+    }
+    assert_eq!(qt(&st, "POST", duong, cai(&goc, ZCN)).await.0, 200);
+
+    // Gửi: đúng cuộc chat, đúng loại; đích lạ và người không có quyền thì không tới Zalo.
+    let gui = |dich: &str| json!({"kenh_id": dich, "noi_dung": {"van_ban": "xin chào"}});
+    for _ in 0..50 {
+        if qt(&st, "POST", "/api/gui/zalo-ca-nhan", gui("900")).await.0 == 200 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(*g.gui.lock().expect("khoá"), [json!({"thread_id": "900", "loai": 1, "van_ban": "xin chào"})]);
+    assert_eq!(qt(&st, "POST", "/api/gui/zalo-ca-nhan", gui("la")).await.0, 404);
+    assert_eq!(goi(&st, "POST", "/api/gui/zalo-ca-nhan", None, gui("900")).await.0, 401);
+    assert_eq!(goi(&st, "POST", "/api/gui/zalo-ca-nhan", Some(&khach), gui("900")).await.0, 403);
+    *g.thoat.lock().expect("khoá") = true;
+    let (ma, v) = qt(&st, "POST", "/api/gui/zalo-ca-nhan", gui("500")).await;
+    assert_eq!(ma, 502, "Zalo đã đăng xuất thì không được báo gửi xong: {v}");
+    assert_eq!(g.gui.lock().expect("khoá").len(), 1);
+
+    // Nhận: tin có sẵn từ trước không chạy lại; tin mới của người được phép thì tới, của người lạ thì bỏ.
+    let da_nhan = async |so: u64| {
+        for _ in 0..200 {
+            if qt(&st, "GET", "/api/kenh-vao/trang-thai", Value::Null).await.1["nhan"] == so {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        false
+    };
+    g.phien.lock().expect("khoá").1.extend([tin("66666", "người lạ"), tin("70001", "tin mới")]);
+    assert!(da_nhan(1).await);
+    // Dịch vụ khởi động lại, đánh số từ đầu: tin sau đó không bị coi là tin cũ.
+    *g.phien.lock().expect("khoá") = ("lan-2".into(), vec![tin("70002", "sau khi dịch vụ chạy lại")]);
+    assert!(da_nhan(2).await);
+    let (_, v) = qt(&st, "GET", "/api/kenh-vao/la", Value::Null).await;
+    assert!(v.to_string().contains("70001") && v.to_string().contains("70002") && !v.to_string().contains("66666"), "{v}");
+    assert!(!tam.doc("modules.json").contains(ZCN), "khoá nằm ở kho bí mật");
+}

@@ -5,6 +5,7 @@
 //! Cài xong là dùng ngay, đổi cấu hình là thay ngay, gỡ là hết ngay — không khởi động lại máy chủ.
 
 pub mod adguard;
+mod bai_tap;
 pub mod cameranha;
 pub mod chay_ma;
 mod chi_duong;
@@ -20,6 +21,7 @@ pub mod doi_song;
 pub mod email;
 mod email_day;
 pub mod facebook;
+mod giao_vien;
 pub mod home_assistant;
 pub mod hoa_don;
 mod kho_tep;
@@ -39,6 +41,7 @@ mod so_mat;
 mod so_tien;
 pub(crate) mod soan_office;
 pub mod telegram_bot;
+mod thu_thach;
 mod tls_ghim;
 pub mod tu_van_hanh;
 pub mod tuya;
@@ -46,6 +49,7 @@ mod tuya_lan;
 mod tuya_may;
 pub mod van_phong;
 pub mod zalo_bot;
+mod zalo_ca_nhan;
 pub mod zte;
 
 use std::collections::BTreeMap;
@@ -199,11 +203,14 @@ const BANG: &[(&str, Dung)] = &[
     ("nhin-nha", nhin_nha::dung),
     ("rclone", rclone::dung),
     ("telegram-bot", telegram_bot::dung),
+    ("thuthach", thu_thach::dung),
     ("tien-ich-doi-song", doi_song::dung),
+    ("tro-ly-giao-vien", giao_vien::dung),
     ("tuvanhanh", tu_van_hanh::dung),
     ("tuya", tuya::dung),
     ("van-phong", van_phong::dung),
     ("zalo-bot", zalo_bot::dung),
+    ("zalo-ca-nhan", zalo_ca_nhan::dung),
     ("zte-e2633", zte::dung),
 ];
 
@@ -215,7 +222,7 @@ fn tim_dung(id: &str) -> Option<Dung> {
 /// nên trang cài đặt không hỏi các trường này.
 pub fn truong_thua(id: &str) -> &'static [&'static str] {
     match id {
-        "dich" => &["khoa_khach", "dia_chi_v1"],
+        "dich" | "tro-ly-giao-vien" => &["khoa_khach", "dia_chi_v1"],
         // «api_keys» nhận một hay nhiều khoá; trần mỗi người đã có ở lõi; chưa có hàng đợi; Google Flow cần bộ giải CAPTCHA.
         "anh-ai" => &["api_key", "dong_thoi_moi_nguoi", "giu_tac_vu_ngay", "solver_url", "flow_accounts"],
         "van-phong" => &["khoa_khach", "diem_chat_url"],
