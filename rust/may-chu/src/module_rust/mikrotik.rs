@@ -1,5 +1,8 @@
 //! mikrotik-routeros — máy trong mạng, cổng, tài nguyên, WireGuard và Kid Control đọc từ router MikroTik (bản Rust của
-//! `modules/mikrotik-routeros`). CHỈ ĐỌC: xem [`super::routeros`].
+//! `modules/mikrotik-routeros`), kèm chẩn đoán cài đặt làm điện thoại rớt mạng ([`chan_doan`]).
+//!
+//! Mặc định CHỈ ĐỌC: xem [`super::routeros`]. Nhập thêm tài khoản điều khiển thì mới có duyệt máy lạ, chặn, giới hạn tốc độ
+//! ([`dieu_khien`]); tài khoản đọc không bao giờ dùng để ghi và ngược lại.
 //!
 //! Bảo mật: chỉ nối địa chỉ IP trong mạng nhà (không phân giải tên miền); chứng chỉ được ghi nhớ ở lượt CÀI đầu tiên do quản
 //! trị làm, từ đó vân tay phải khớp trước khi mật khẩu đi ra. Lượt đọc nền không bao giờ tự tin chứng chỉ mới.
@@ -10,6 +13,9 @@
 //! - bỏ địa chỉ MAC của chính router khỏi danh sách máy; bảng hơn 500 dòng vẫn đọc được;
 //! - bộ đếm giảm thì coi là router vừa đặt lại, không đoán tràn số;
 //! - nối không mã hoá mà không nêu cổng thì dùng 8728; sổ máy vắng chỉ ghi đĩa khi có máy mới hoặc sau mỗi giờ.
+
+mod chan_doan;
+mod dieu_khien;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -22,6 +28,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::{timeout, timeout_at};
 
+use self::dieu_khien::{Cong, TaiKhoan, Viec};
+use super::cong_nha::CongNha;
 use super::routeros::{Hang, Lenh, LoiRos, Phien};
 use super::tls_ghim::{self, LoiNoi, VanTay};
 use super::{BoiCanh, BoxFuture, DeNghiTin, ModuleRust, dia_chi_ip_nha, sach};
@@ -44,7 +52,15 @@ const NGAY: i64 = 86_400;
 const WG_CON_NOI: u64 = 180;
 
 const NHOM_NHANH: [Lenh; 2] = [Lenh::Cong, Lenh::KidControl];
-const NHOM_CHAM: [Lenh; 5] = [Lenh::TaiNguyen, Lenh::SucKhoe, Lenh::WireGuard, Lenh::Lease, Lenh::Host];
+const NHOM_CHAM: [Lenh; 11] = [
+    Lenh::TaiNguyen, Lenh::SucKhoe, Lenh::WireGuard, Lenh::Lease, Lenh::Host, Lenh::MayChuDhcp, Lenh::MangDhcp, Lenh::Cau, Lenh::HangDoi,
+    Lenh::Ipv6, Lenh::Luat,
+];
+/// Số danh sách chặn được đọc, và số mục mỗi danh sách được giữ.
+const TRAN_DANH_SACH: usize = 12;
+const TRAN_MUC: usize = 2000;
+const CHO_CANH: Duration = Duration::from_secs(45);
+const NHIP_CANH: Duration = Duration::from_secs(60);
 
 trait Kenh: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Kenh for T {}
@@ -83,6 +99,8 @@ struct DuLieu {
     mau: HashMap<String, MauCong>,
     /// Mbit/s (nhận, gửi) của từng cổng.
     toc_do: HashMap<String, (f64, f64)>,
+    /// Mục của những danh sách đang bị luật nào đó chặn đường ra.
+    danh_sach: BTreeMap<String, Vec<Hang>>,
     dang_noi: BTreeSet<String>,
     thay_cuoi: BTreeMap<String, i64>,
     ghi_so: Option<Instant>,
@@ -103,11 +121,17 @@ struct Ruot {
     luot: tokio::sync::Mutex<()>,
     /// Vân tay lạ vừa thấy lúc kiểm.
     la: Mutex<Option<VanTay>>,
+    dieu_khien: Option<TaiKhoan>,
+    /// Phiên đọc giữ lại cho lượt sau: mỗi lần đăng nhập là hai dòng nhật ký trên router, đọc đều đặn sẽ đẩy trôi nhật ký thật.
+    phien: Mutex<Option<PhienRouter>>,
+    /// Mỗi lúc chỉ một việc ghi lên router.
+    luot_ghi: tokio::sync::Mutex<()>,
 }
 
 struct MikroTik {
     id: String,
     tien_to: String,
+    nha: Option<CongNha>,
     r: Arc<Ruot>,
 }
 
@@ -128,6 +152,22 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     } else {
         MaHoa::KhongKiem
     };
+    // Không cắt khoảng trắng: có thể là một phần của mật khẩu.
+    let mat_khau = |k: &str| bc.cau_hinh.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let dieu_khien = match (bc.chu("tai_khoan_dieu_khien"), mat_khau("mat_khau_dieu_khien")) {
+        ("", _) => None,
+        (_, m) if m.is_empty() => return Err("Đã nhập tài khoản điều khiển thì phải nhập mật khẩu của nó.".into()),
+        (ten, mat_khau) => {
+            let may_chu = match bc.chu("dia_chi_web2api") {
+                "" => None,
+                s => match dia_chi_ip_nha(s, 3031, bc.cho_phep_loopback)? {
+                    SocketAddr::V4(a) => Some((*a.ip(), a.port())),
+                    SocketAddr::V6(_) => return Err("Địa chỉ web2api nhìn từ router phải là IPv4.".into()),
+                },
+            };
+            Some(TaiKhoan { ten: ten.into(), mat_khau, may_chu })
+        }
+    };
     let cong = if ma_hoa == MaHoa::ChuTron { 8728 } else { 8729 };
     let nhanh = bc.so("chu_ky_nhanh_giay", 15, 10..=3600)?;
     let tep_so = bc.thu_muc.join("thay_lan_cuoi.json");
@@ -135,11 +175,11 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     Ok(Arc::new(MikroTik {
         id: bc.id.into(),
         tien_to: bc.tien_to.into(),
+        nha: bc.nha.clone(),
         r: Arc::new(Ruot {
             dia_chi: dia_chi_ip_nha(bc.chu("dia_chi"), cong, bc.cho_phep_loopback)?,
             tai_khoan: bc.chu("tai_khoan").into(),
-            // Không cắt khoảng trắng: có thể là một phần của mật khẩu.
-            mat_khau: bc.cau_hinh.get("mat_khau").and_then(Value::as_str).unwrap_or("").into(),
+            mat_khau: mat_khau("mat_khau"),
             ma_hoa,
             nhanh: Duration::from_secs(nhanh),
             cham: Duration::from_secs(bc.so("chu_ky_cham_giay", 120, 30..=3600)?.max(nhanh)),
@@ -149,6 +189,9 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
             du_lieu: Mutex::new(DuLieu { thay_cuoi, ..DuLieu::default() }),
             luot: tokio::sync::Mutex::default(),
             la: Mutex::default(),
+            dieu_khien,
+            phien: Mutex::default(),
+            luot_ghi: tokio::sync::Mutex::default(),
         }),
     }))
 }
@@ -216,6 +259,45 @@ fn dung_sai(h: &Hang, k: &str) -> bool {
     matches!(chu(h, k), "true" | "yes")
 }
 
+/// Câu ngắn hiện cạnh địa chỉ IP: máy đang bị chờ, chặn hay giới hạn. Máy bình thường thì không có.
+fn ghi_chu_may(quyen: Option<(&str, Option<u64>)>, toc_do: Option<(f64, f64)>) -> Option<String> {
+    let chan = match quyen {
+        Some(("cho_duyet", _)) => Some("chờ duyệt, chưa ra Internet".to_string()),
+        Some(("chan", None)) => Some("đang chặn".into()),
+        Some(("chan", Some(g))) => Some(format!("đang chặn, còn {} phút", g.div_ceil(60))),
+        Some(("tu_choi_dia_chi", _)) => Some("router từ chối cấp địa chỉ".into()),
+        _ => None,
+    };
+    let mot = |ten: &str, v: f64| if v > 0.0 { format!("{ten} {} Mbit/s", v.to_string().replace('.', ",")) } else { format!("{ten} không giới hạn") };
+    let cham = toc_do.filter(|t| t.0 > 0.0 || t.1 > 0.0).map(|(len, xuong)| format!("{}, {}", mot("tải xuống", xuong), mot("tải lên", len)));
+    let ds: Vec<String> = chan.into_iter().chain(cham).collect();
+    (!ds.is_empty()).then(|| ds.join(" · "))
+}
+
+/// Tên hiện cho người dùng: ghi chú quản trị đặt trên router, rồi tới tên máy tự khai, cuối cùng là MAC.
+fn ten_lease(h: &Hang) -> String {
+    ["comment", "host-name", "mac-address"].iter().map(|k| sach(chu(h, k), 40)).find(|s| !s.is_empty()).unwrap_or_else(|| "máy chưa có tên".into())
+}
+
+/// `512k/20M` hoặc số bit mỗi giây → (tải lên, tải xuống) Mbit/s; 0 là không giới hạn.
+fn doc_toc_do(s: &str) -> Option<(f64, f64)> {
+    let mot = |p: &str| {
+        let p = p.trim();
+        let (so, he) = match p.char_indices().last()? {
+            (i, 'k') => (&p[..i], 1e3),
+            (i, 'M') => (&p[..i], 1e6),
+            (i, 'G') => (&p[..i], 1e9),
+            _ => (p, 1.0),
+        };
+        so.parse::<u32>().ok().map(|n| lam_tron(f64::from(n) * he / 1e6, 3))
+    };
+    let dau = s.split_whitespace().next()?;
+    match dau.split_once('/') {
+        Some((len, xuong)) => Some((mot(len)?, mot(xuong)?)),
+        None => mot(dau).map(|v| (v, v)),
+    }
+}
+
 fn lam_tron(v: f64, so_le: i32) -> f64 {
     let m = 10_f64.powi(so_le);
     (v * m).round() / m
@@ -228,6 +310,10 @@ impl Ruot {
 
     /// Nối, kiểm chứng chỉ rồi mới đăng nhập. `cai` là lượt cài do quản trị làm: chỉ lúc đó mới được tin chứng chỉ chưa ghim.
     async fn mo(&self, cai: bool) -> Result<(PhienRouter, Option<VanTay>), String> {
+        self.mo_voi(cai, &self.tai_khoan, &self.mat_khau).await
+    }
+
+    async fn mo_voi(&self, cai: bool, tai_khoan: &str, mat_khau: &str) -> Result<(PhienRouter, Option<VanTay>), String> {
         let noi = async {
             let ghim = match self.ma_hoa {
                 MaHoa::ChuTron => {
@@ -255,12 +341,27 @@ impl Ruot {
             }
         })?;
         let mut p = Phien::moi(kenh);
-        timeout(HET_GIO_NOI, p.dang_nhap(&self.tai_khoan, &self.mat_khau)).await.unwrap_or(Err(LoiRos::Dut)).map_err(|e| match e {
+        timeout(HET_GIO_NOI, p.dang_nhap(tai_khoan, mat_khau)).await.unwrap_or(Err(LoiRos::Dut)).map_err(|e| match e {
             LoiRos::TuChoi(_) => "Router từ chối đăng nhập: kiểm lại tài khoản, mật khẩu và quyền «api» của nhóm người dùng.".to_string(),
             LoiRos::QuaCu => "RouterOS quá cũ (trước 6.43), cần nâng cấp.".into(),
             LoiRos::Dut | LoiRos::QuaLon => "Router ngắt kết nối khi đăng nhập.".into(),
         })?;
         Ok((p, vt))
+    }
+
+    /// Phiên đọc của lượt trước nếu router còn trả lời trên đó, không thì mở phiên mới.
+    async fn phien_doc(&self) -> Result<PhienRouter, String> {
+        let cu = self.phien.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(mut p) = cu
+            && matches!(timeout(HET_GIO_NOI, p.doc(Lenh::TaiNguyen)).await, Ok(Ok(_)))
+        {
+            return Ok(p);
+        }
+        self.mo(false).await.map(|(p, _)| p)
+    }
+
+    fn cat_phien(&self, p: PhienRouter) {
+        *self.phien.lock().unwrap_or_else(PoisonError::into_inner) = Some(p);
     }
 
     /// Đọc các nhóm tới hạn trong một phiên. Lỗi giữa chừng thì bỏ phiên, phần đã đọc vẫn giữ.
@@ -282,9 +383,9 @@ impl Ruot {
         }
         let han = tokio::time::Instant::now() + HET_GIO_LUOT;
         let mut hong = None;
-        match self.mo(false).await {
+        match self.phien_doc().await {
             Err(e) => hong = Some(e),
-            Ok((mut p, _)) => {
+            Ok(mut p) => {
                 while let Some(l) = can.first().copied() {
                     let kq = timeout_at(han, p.doc(l)).await.unwrap_or(Err(LoiRos::Dut));
                     let mut d = self.khoa();
@@ -305,6 +406,30 @@ impl Ruot {
                         break;
                     }
                     can.remove(0);
+                }
+                let mut giu = hong.is_none();
+                if cham && giu {
+                    let ten = chan_doan::danh_sach_bi_chan(self.khoa().hang(Lenh::Luat));
+                    let mut moi = BTreeMap::new();
+                    for t in ten.into_iter().take(TRAN_DANH_SACH) {
+                        // Danh sách không đọc được thì chỉ mất phần chẩn đoán của nó.
+                        match timeout_at(han, p.doc_theo(Lenh::DanhSach, &t)).await {
+                            Ok(Ok(mut muc)) => {
+                                muc.truncate(TRAN_MUC);
+                                moi.insert(t, muc);
+                            }
+                            Ok(Err(LoiRos::TuChoi(_))) => {}
+                            // Bỏ dở giữa câu trả lời: phiên này lệch câu, không dùng tiếp được.
+                            _ => {
+                                giu = false;
+                                break;
+                            }
+                        }
+                    }
+                    self.khoa().danh_sach = moi;
+                }
+                if giu {
+                    self.cat_phien(p);
                 }
             }
         }
@@ -364,6 +489,7 @@ impl Ruot {
             })
         };
         json!({
+            "dhcp": mot(Lenh::MayChuDhcp), "firewall": mot(Lenh::Luat),
             "interface": mot(Lenh::Cong), "kid_control": mot(Lenh::KidControl), "resource": mot(Lenh::TaiNguyen),
             "health": mot(Lenh::SucKhoe), "wireguard": mot(Lenh::WireGuard), "lease": mot(Lenh::Lease), "host": mot(Lenh::Host),
         })
@@ -454,6 +580,23 @@ struct Muc<'a> {
     thuoc_tinh: Value,
     gia_tri: Value,
     don_vi: Option<&'a str>,
+    /// Hành động của thực thể; rỗng là chỉ xem.
+    tinh_nang: Value,
+}
+
+impl Default for Muc<'_> {
+    fn default() -> Self {
+        Self {
+            ma: String::new(),
+            ten: String::new(),
+            loai: "cam_bien",
+            nhom: "router",
+            thuoc_tinh: json!({}),
+            gia_tri: Value::Null,
+            don_vi: None,
+            tinh_nang: json!([]),
+        }
+    }
 }
 
 impl Gom<'_> {
@@ -471,8 +614,8 @@ impl Gom<'_> {
             tt["loi"] = json!(e);
             tt["mat_ket_noi"] = json!(true);
         }
-        let tb = json!({"id": id, "ten": m.ten, "loai": m.loai, "nhom": m.nhom, "thuoc_tinh": m.thuoc_tinh, "tinh_nang": [],
-            "rui_ro_mac_dinh": "doc"});
+        let tb = json!({"id": id, "ten": m.ten, "loai": m.loai, "nhom": m.nhom, "thuoc_tinh": m.thuoc_tinh,
+            "tinh_nang": m.tinh_nang, "rui_ro_mac_dinh": "doc"});
         self.ra.push((tb, tt));
     }
 }
@@ -484,6 +627,38 @@ fn ma_tu_ten(ten: &str) -> String {
         "" => "khong_ten".into(),
         s => s.into(),
     }
+}
+
+fn hd(ten: &str, mo_ta: &str, nguy_hiem: bool, can: &[&str], thuoc: Value) -> Value {
+    json!({"hanh_dong": ten, "mo_ta": mo_ta, "chi_quan_tri": true, "rui_ro": if nguy_hiem { "nguy_hiem" } else { "ghi" },
+        "tham_so": {"type": "object", "required": can, "additionalProperties": false, "properties": thuoc}})
+}
+
+fn hanh_dong_may() -> Value {
+    let mbit = |chieu: &str| json!({"type": "number", "minimum": 0, "maximum": 10_000, "description": format!("Mbit/s {chieu}, 0 là không giới hạn")});
+    json!([
+        hd("cho_phep", "Cho ra Internet", false, &[], json!({})),
+        hd("chan", "Chặn ra Internet", true, &["phut"],
+            json!({"phut": {"type": "integer", "minimum": 0, "maximum": 43_200, "description": "Số phút, 0 là tới khi cho phép lại"}})),
+        hd("gioi_han_toc_do", "Giới hạn tốc độ", false, &["tai_xuong", "tai_len"], json!({"tai_xuong": mbit("tải xuống"), "tai_len": mbit("tải lên")})),
+        hd("dat_ten", "Đặt tên", false, &["ten"], json!({"ten": {"type": "string", "minLength": 1, "maxLength": 60, "description": "Tên máy"}})),
+        hd("xoa_khoi_router", "Xoá khỏi router", true, &[], json!({})),
+    ])
+}
+
+fn hanh_dong_cong() -> Value {
+    json!([
+        hd("bat", "Bật", true, &[], json!({})),
+        hd("tat", "Tắt", true, &[], json!({})),
+    ])
+}
+
+fn hanh_dong_chan_doan(co_quyen: bool) -> Value {
+    let mut ra = vec![hd("xem", "Xem từng chỗ", false, &[], json!({}))];
+    if co_quyen {
+        ra.push(hd("sua_arp", "Sửa kiểu ARP của cổng LAN", true, &[], json!({})));
+    }
+    json!(ra)
 }
 
 impl MikroTik {
@@ -519,6 +694,7 @@ impl MikroTik {
                     thuoc_tinh: json!({"ten_cong": ten}),
                     gia_tri,
                     don_vi,
+                    ..Muc::default()
                 });
             }
         }
@@ -535,7 +711,7 @@ impl MikroTik {
                 ("router_ram_phan_tram", "Router RAM", json!(ram), "%"),
                 ("router_thoi_gian_chay_giay", "Router thời gian chạy", json!(giay(chu(h, "uptime"))), "s"),
             ] {
-                g.them(n, r.cham, Muc { ma: ma.into(), ten: ten.into(), loai: "cam_bien", nhom: "router", thuoc_tinh: json!({}), gia_tri, don_vi: Some(don_vi) });
+                g.them(n, r.cham, Muc { ma: ma.into(), ten: ten.into(), loai: "cam_bien", nhom: "router", thuoc_tinh: json!({}), gia_tri, don_vi: Some(don_vi), ..Muc::default() });
             }
         }
 
@@ -555,6 +731,7 @@ impl MikroTik {
                 thuoc_tinh: json!({}),
                 gia_tri: json!(v),
                 don_vi: Some("°C"),
+                ..Muc::default()
             });
         }
 
@@ -581,6 +758,7 @@ impl MikroTik {
                     thuoc_tinh: json!({"ten_peer": ten}),
                     gia_tri,
                     don_vi,
+                    ..Muc::default()
                 });
             }
         }
@@ -598,6 +776,35 @@ impl MikroTik {
                     thuoc_tinh: json!({"mac_may": mac, "ten_may": ten}),
                     gia_tri: json!(lam_tron(chu(h, k).parse::<u64>().unwrap_or(0) as f64 / 1e6, 3)),
                     don_vi: Some("Mbit/s"),
+                    ..Muc::default()
+                });
+            }
+        }
+
+        let n = nguon(Lenh::MayChuDhcp);
+        if n.luc.is_some() {
+            let co_quyen = r.dieu_khien.is_some();
+            let so = chan_doan::soi(&d).len();
+            g.them(n, r.cham, Muc {
+                ma: "de_rot_mang".into(),
+                ten: "Cài đặt dễ làm điện thoại rớt mạng".into(),
+                gia_tri: json!(if so == 0 { "Không thấy".to_string() } else { format!("{so} chỗ") }),
+                tinh_nang: hanh_dong_chan_doan(co_quyen),
+                ..Muc::default()
+            });
+            if co_quyen {
+                let gia_tri = match d.cong() {
+                    Cong::Tat => "Đang tắt",
+                    Cong::Bat => "Đang bật",
+                    Cong::TamMo => "Tạm mở vì router từng mất liên lạc với web2api",
+                };
+                g.them(n, r.cham, Muc {
+                    ma: "cho_duyet".into(),
+                    nhom: "cho_duyet",
+                    ten: "Máy lạ phải chờ duyệt".into(),
+                    gia_tri: json!(gia_tri),
+                    tinh_nang: hanh_dong_cong(),
+                    ..Muc::default()
                 });
             }
         }
@@ -615,12 +822,15 @@ impl MikroTik {
                 may.entry(m).or_default().1 = Some(h);
             }
         }
+        let hanh_dong_may = if r.dieu_khien.is_some() { hanh_dong_may() } else { json!([]) };
         let nay = g.nay;
         let con = may.into_iter().filter(|(m, _)| d.thay_cuoi.get(m).is_none_or(|t| nay - t <= r.giu_giay));
         for (mac, (lease, host)) in con.take(TRAN_MAY) {
             let lay = |h: Option<&Hang>, k| h.map(|h| sach(chu(h, k), 40)).filter(|s| !s.is_empty());
             let tu_khai = lay(lease, "host-name");
             let noi = d.dang_noi.contains(&mac);
+            let quyen = lease.map(|l| d.quyen_ra_mang(l));
+            let toc_do = lease.and_then(|l| doc_toc_do(chu(l, "rate-limit")));
             g.them(if lease.is_some() { nl } else { nh }, r.cham, Muc {
                 ma: mac.replace(':', ""),
                 ten: lay(lease, "comment").or_else(|| tu_khai.clone()).unwrap_or_default(),
@@ -633,12 +843,58 @@ impl MikroTik {
                     "cong": lay(host, "on-interface"),
                     "nguon": if lease.is_some() { "dhcp" } else { "host" },
                     "lan_cuoi_thay": d.thay_cuoi.get(&mac).copied().map(ghi_iso_utc_secs),
+                    "quyen_ra_mang": quyen.map(|q| q.0),
+                    "ghi_chu": ghi_chu_may(quyen, toc_do),
+                    "chan_con_lai_giay": quyen.and_then(|q| q.1),
+                    "gioi_han_mbit": toc_do.map(|(len, xuong)| json!({"tai_len": len, "tai_xuong": xuong})),
                 }),
                 gia_tri: json!(if noi { "len" } else { "xuong" }),
                 don_vi: None,
+                tinh_nang: if lease.is_some() { hanh_dong_may.clone() } else { json!([]) },
             });
         }
         g.ra
+    }
+}
+
+/// `aabbcc001122` (phần tên của thực thể) → `aa:bb:cc:00:11:22`.
+fn mac_tu_ma(ma: &str) -> Option<String> {
+    let dung = ma.len() == 12 && ma.bytes().all(|b| b.is_ascii_hexdigit());
+    dung.then(|| mac_chuan(&ma.as_bytes().chunks(2).map(|c| String::from_utf8_lossy(c)).collect::<Vec<_>>().join(":"))).flatten()
+}
+
+impl MikroTik {
+    async fn chay(&self, id: &str, hanh_dong: &str, ts: &Map<String, Value>) -> Result<Value, String> {
+        let ma = id.strip_prefix(&self.tien_to).and_then(|s| s.strip_prefix('.')).unwrap_or("");
+        let kbit = |k: &str| ts.get(k).and_then(Value::as_f64).map_or(0, |v| (v.clamp(0.0, 10_000.0) * 1000.0).round() as u32);
+        let viec = match (ma, hanh_dong) {
+            ("de_rot_mang", "xem") => {
+                self.r.lam_moi().await;
+                let ds = chan_doan::soi(&self.r.khoa());
+                return Ok(json!({"ok": true, "muc": ds.iter().map(|c| json!({"ma": c.ma, "chu": c.chu, "lenh": c.lenh})).collect::<Vec<_>>()}));
+            }
+            ("de_rot_mang", "sua_arp") => Viec::SuaArp,
+            ("cho_duyet", "bat") => Viec::BatChoDuyet,
+            ("cho_duyet", "tat") => Viec::TatChoDuyet,
+            _ => {
+                let mac = mac_tu_ma(ma).ok_or("Không có hành động này.")?;
+                match hanh_dong {
+                    "cho_phep" => Viec::ChoPhep(mac),
+                    "chan" => Viec::Chan(mac, ts.get("phut").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()).ok_or("Thiếu số phút.")?),
+                    "gioi_han_toc_do" => Viec::TocDo(mac, kbit("tai_xuong"), kbit("tai_len")),
+                    "dat_ten" => {
+                        let ten = sach(ts.get("ten").and_then(Value::as_str).unwrap_or(""), 60);
+                        if ten.is_empty() {
+                            return Err("Chưa nhập tên.".into());
+                        }
+                        Viec::DatTen(mac, ten)
+                    }
+                    "xoa_khoi_router" => Viec::Xoa(mac),
+                    _ => return Err("Không có hành động này.".into()),
+                }
+            }
+        };
+        self.r.lam(viec).await
     }
 }
 
@@ -650,6 +906,9 @@ impl ModuleRust for MikroTik {
                 LoiRos::TuChoi(m) => format!("Đăng nhập được nhưng router không cho đọc: {m}. Tài khoản cần quyền «read» và «api»."),
                 _ => "Đăng nhập được nhưng router không trả lời lệnh đọc.".to_string(),
             })?;
+            if let Some(tk) = &self.r.dieu_khien {
+                self.r.mo_voi(true, &tk.ten, &tk.mat_khau).await.map_err(|e| format!("Tài khoản điều khiển: {e}"))?;
+            }
             let mut luu = Map::new();
             if let (MaHoa::Ghim(None), Some(vt)) = (self.r.ma_hoa, vt) {
                 luu.insert("van_tay_tls".into(), json!(vt.hex()));
@@ -674,8 +933,11 @@ impl ModuleRust for MikroTik {
 
     fn suc_khoe(&self) -> BoxFuture<'_, Value> {
         Box::pin(async move {
-            match self.r.mo(false).await {
-                Ok(_) => json!({"ok": true, "nguon": self.r.tinh_trang_nguon()}),
+            match self.r.phien_doc().await {
+                Ok(p) => {
+                    self.r.cat_phien(p);
+                    json!({"ok": true, "nguon": self.r.tinh_trang_nguon()})
+                }
                 Err(e) => json!({"ok": false, "loi": e, "nguon": self.r.tinh_trang_nguon()}),
             }
         })
@@ -683,6 +945,30 @@ impl ModuleRust for MikroTik {
 
     fn thiet_bi(self: Arc<Self>) -> Option<Arc<dyn NguonThucThe>> {
         Some(self)
+    }
+
+    /// Báo khi router đã tự mở cổng chờ duyệt. Không tự đóng lại: đóng hay không là việc của chủ nhà.
+    fn chay_nen(&self) -> Option<BoxFuture<'_, ()>> {
+        let nha = self.nha.as_ref().filter(|_| self.r.dieu_khien.is_some())?;
+        Some(Box::pin(async move {
+            tokio::time::sleep(CHO_CANH).await;
+            let mut da_bao = false;
+            loop {
+                self.r.lam_moi().await;
+                let mo = self.r.khoa().cong() == Cong::TamMo;
+                if mo && !da_bao {
+                    let tin = "⚠️ Router từng mất liên lạc với web2api nên đã tạm mở cổng chờ duyệt: máy lạ đang ra được Internet. Mở Nhà → Mạng, \
+                               bấm «Bật» ở «Máy lạ phải chờ duyệt» để đóng lại.";
+                    match nha.bao(&self.id, tin).await {
+                        Ok(()) => da_bao = true,
+                        Err(e) => tracing::warn!(ly_do = %e, "router tạm mở cổng chờ duyệt mà chưa báo được"),
+                    }
+                } else if !mo {
+                    da_bao = false;
+                }
+                tokio::time::sleep(NHIP_CANH).await;
+            }
+        }))
     }
 }
 
@@ -718,8 +1004,8 @@ impl NguonThucThe for MikroTik {
         })
     }
 
-    fn thuc_hien(&self, _: String, _: String, _: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async { Ok(json!({"ok": false, "loi": "Module MikroTik chỉ đọc, không có hành động nào."})) })
+    fn thuc_hien(&self, id: String, hanh_dong: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { Ok(self.chay(&id, &hanh_dong, &ts).await.unwrap_or_else(|e| json!({"ok": false, "loi": e}))) })
     }
 }
 

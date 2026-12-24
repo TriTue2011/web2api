@@ -21,6 +21,7 @@ use self::xac_minh::{ChuaCo, Doi, XacMinh};
 use crate::anh_ai::yeu_cau::{self, AnhVao, YeuCau};
 use crate::be_tai_khoan::{Be, LyDo, NghiViec};
 use crate::cau_hinh::CauHinh;
+use crate::codex::claims;
 use crate::crypto::BoGiaiMaKhoa;
 use crate::doc_sse::DocSse;
 use crate::kho;
@@ -42,6 +43,8 @@ const NGHE: &str = "nghe";
 /// Bao lâu hỏi lại model và hạn mức; hỏi hỏng thì hỏi lại sớm hơn.
 const LAM_MOI_GIAY: u64 = 1800;
 const LAM_MOI_KHI_HONG_GIAY: u64 = 120;
+/// Phiên còn dưới chừng này thì đọc lại sớm, để khách không gặp lượt hỏng vì hết hạn.
+const SAP_HET_GIAY: u64 = 2 * 86_400;
 const CHO_ANH: Duration = Duration::from_secs(240);
 
 fn bay_gio() -> u64 {
@@ -60,6 +63,13 @@ struct TaiKhoan {
     models: Vec<(String, String)>,
     /// (việc, số lượt còn, lúc đặt lại) theo lời OpenAI.
     con_lai: Vec<(String, i64, String)>,
+}
+
+impl TaiKhoan {
+    /// Lúc phiên hết hạn, đọc từ chính khoá phiên.
+    fn het_han(&self) -> Option<u64> {
+        claims(&self.khoa)["exp"].as_u64()
+    }
 }
 
 #[derive(Default)]
@@ -516,6 +526,13 @@ impl NhaCungCapChat for ChatGptWeb {
         ds.into_iter().filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai)).map(|s| s.id).collect()
     }
 
+    fn phien_sap_het(&self) -> Vec<String> {
+        let hong = self.phien_hong();
+        let moc = bay_gio() + SAP_HET_GIAY;
+        let tt = self.khoa_tt();
+        tt.ds.iter().filter(|t| t.het_han().is_some_and(|h| h < moc) && !hong.contains(&t.email)).map(|t| t.email.clone()).collect()
+    }
+
     fn kiem_phien<'a>(&'a self, du_lieu: &'a Value) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
         Box::pin(async move { self.hoi_mot(&doc_phien(du_lieu)?).await.map(|_| ()).map_err(|h| h.loi.thong_diep) })
     }
@@ -542,8 +559,11 @@ impl NhaCungCapChat for ChatGptWeb {
         let ds: Vec<Value> = ds
             .into_iter()
             .map(|s| {
-                let con: Vec<Value> = tt.ds.iter().filter(|t| t.email == s.id).flat_map(|t| &t.con_lai).map(|(v, n, l)| json!({"viec": v, "con_lai": n, "dat_lai": l})).collect();
-                json!({"thu_tu": s.thu_tu, "vai_tro": s.vai_tro.ma(), "ly_do": s.ly_do.map(LyDo::thong_diep), "hoi_luc": s.het_luc, "han_muc": con})
+                let t = tt.ds.iter().find(|t| t.email == s.id);
+                let con: Vec<Value> = t.iter().flat_map(|t| &t.con_lai).map(|(v, n, l)| json!({"viec": v, "con_lai": n, "dat_lai": l})).collect();
+                let goi = t.map(|t| claims(&t.khoa)["https://api.openai.com/auth"]["chatgpt_plan_type"].clone());
+                json!({"thu_tu": s.thu_tu, "vai_tro": s.vai_tro.ma(), "ly_do": s.ly_do.map(LyDo::thong_diep), "hoi_luc": s.het_luc,
+                    "goi": goi, "phien_het_luc": t.and_then(TaiKhoan::het_han), "han_muc": con})
             })
             .collect();
         Some(json!({"tai_khoan": ds, "gui_tin_duoc": tt.gui_duoc}))

@@ -1,0 +1,432 @@
+//! Điều khiển router: máy lạ chờ duyệt, chặn, giới hạn tốc độ, đặt tên, xoá máy. Chỉ có khi quản trị nhập tài khoản điều khiển riêng.
+//!
+//! Nguyên tắc: không việc nào ở đây được làm một máy ĐÃ được phép rớt mạng, kể cả khi web2api chết giữa chừng.
+//! - Máy lạ vẫn được cấp địa chỉ và giữ WiFi, chỉ chưa ra Internet; duyệt xong là có mạng ngay, không phải tắt bật WiFi.
+//! - Mọi thứ gắn với MAC qua bảng cấp địa chỉ của router. Thứ duy nhất ghi theo IP là chặn có hạn, và chỉ khi địa chỉ đó đã giữ riêng cho
+//!   đúng máy; router tự gỡ khi hết hạn.
+//! - Bật chờ duyệt thì duyệt sẵn mọi máy đang có TRƯỚC: lease không có danh sách riêng sẽ nhận danh sách chờ của máy chủ DHCP, kể cả lease
+//!   tĩnh (đã đo trên RouterOS 7.20.5), nên làm ngược thứ tự là cả nhà mất mạng.
+//! - Router tự tắt luật chờ duyệt nếu không gọi được web2api quá 90 giây.
+//!
+//! Trạng thái nằm trên router, không có bản sao ở đây để lệch.
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
+
+use super::super::routeros::ghi::{CHAN, CHO, LenhGhi, Luat, MaDong, NHAN_CANH, NHAN_XOA, QUEN};
+use super::super::routeros::{Hang, Lenh, LoiRos};
+use super::{DuLieu, PhienRouter, Ruot, chu, dung_sai, giay, mac_chuan, ten_lease};
+
+const HET_GIO: Duration = Duration::from_secs(90);
+const TRAN_KET_NOI: usize = 500;
+
+pub(super) struct TaiKhoan {
+    pub ten: String,
+    pub mat_khau: String,
+    /// Địa chỉ web2api nhìn từ router, để router tự mở cổng khi web2api chết.
+    pub may_chu: Option<(Ipv4Addr, u16)>,
+}
+
+pub(super) enum Viec {
+    BatChoDuyet,
+    TatChoDuyet,
+    SuaArp,
+    ChoPhep(String),
+    Chan(String, u32),
+    /// MAC, tải xuống, tải lên (kbit/s; 0 là không giới hạn).
+    TocDo(String, u32, u32),
+    DatTen(String, String),
+    Xoa(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cong {
+    Tat,
+    Bat,
+    /// Đã bật nhưng luật đang tắt: router từng không gọi được web2api nên tự mở.
+    TamMo,
+}
+
+pub(super) fn danh_sach_rieng(h: &Hang) -> Vec<String> {
+    chu(h, "address-lists").split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
+fn thay(h: &Hang, bo: &[&str], them: &str) -> Vec<String> {
+    let mut ds: Vec<String> = danh_sach_rieng(h).into_iter().filter(|t| !bo.contains(&t.as_str()) && t != them).collect();
+    ds.push(them.into());
+    ds
+}
+
+fn co(h: &Hang, ten: &str) -> bool {
+    danh_sach_rieng(h).iter().any(|t| t == ten)
+}
+
+fn dang_chay(ds: &[Hang]) -> impl Iterator<Item = &Hang> {
+    ds.iter().filter(|h| !dung_sai(h, "disabled"))
+}
+
+fn tinh_cong(may_chu: &[Hang], luat: &[Hang]) -> Cong {
+    if !dang_chay(may_chu).any(|s| co(s, CHO)) {
+        Cong::Tat
+    } else if dang_chay(luat).any(|l| chu(l, "comment") == Luat::ChoDuyet.nhan()) {
+        Cong::Bat
+    } else {
+        Cong::TamMo
+    }
+}
+
+impl DuLieu {
+    pub(super) fn cong(&self) -> Cong {
+        tinh_cong(self.hang(Lenh::MayChuDhcp), self.hang(Lenh::Luat))
+    }
+
+    /// Máy này đang được router cho đi đâu, và còn bao nhiêu giây nếu chặn có hạn.
+    pub(super) fn quyen_ra_mang(&self, lease: &Hang) -> (&'static str, Option<u64>) {
+        let ip = chu(lease, "address");
+        let han = self.danh_sach.get(CHAN).into_iter().flatten().find(|m| chu(m, "address") == ip && !chu(m, "timeout").is_empty());
+        let cho_chung = self.cong() != Cong::Tat && danh_sach_rieng(lease).is_empty();
+        if dung_sai(lease, "block-access") {
+            ("tu_choi_dia_chi", None)
+        } else if co(lease, CHAN) {
+            ("chan", None)
+        } else if let Some(m) = han.filter(|m| chu(m, "comment") != NHAN_XOA) {
+            ("chan", giay(chu(m, "timeout")))
+        } else if co(lease, CHO) || cho_chung || han.is_some() {
+            ("cho_duyet", None)
+        } else {
+            ("duoc_phep", None)
+        }
+    }
+}
+
+fn cau_loi(e: LoiRos) -> String {
+    match e {
+        LoiRos::TuChoi(m) => format!("Router từ chối: {m}. Tài khoản điều khiển cần quyền read, write và api."),
+        LoiRos::QuaLon => "Router trả dữ liệu lớn hơn mức cho phép.".into(),
+        LoiRos::Dut | LoiRos::QuaCu => "Mất kết nối với router giữa chừng; mở lại trang để xem kết quả.".into(),
+    }
+}
+
+/// Một phiên đăng nhập bằng tài khoản điều khiển.
+struct Tay<'a> {
+    p: PhienRouter,
+    tk: &'a TaiKhoan,
+}
+
+impl Tay<'_> {
+    async fn doc(&mut self, l: Lenh) -> Result<Vec<Hang>, String> {
+        self.p.doc(l).await.map_err(cau_loi)
+    }
+
+    async fn ghi(&mut self, l: LenhGhi) -> Result<(), String> {
+        self.p.ghi(&l).await.map_err(cau_loi)
+    }
+
+    async fn cong(&mut self) -> Result<Cong, String> {
+        Ok(tinh_cong(&self.doc(Lenh::MayChuDhcp).await?, &self.doc(Lenh::Luat).await?))
+    }
+
+    async fn lease(&mut self, mac: &str) -> Result<Hang, String> {
+        let ds = self.doc(Lenh::Lease).await?;
+        ds.into_iter().find(|h| mac_chuan(chu(h, "mac-address")).as_deref() == Some(mac)).ok_or_else(|| {
+            "Router chưa cấp địa chỉ cho máy này (máy tự đặt địa chỉ, hoặc đã rời mạng) nên không điều khiển được.".to_string()
+        })
+    }
+
+    /// Có luật này và đang chạy. Đặt trên cùng để không bị luật cho qua nào đứng trước.
+    async fn co_luat(&mut self, luat: Luat) -> Result<(), String> {
+        let ds = self.doc(Lenh::Luat).await?;
+        match ds.iter().find(|h| chu(h, "comment") == luat.nhan()) {
+            Some(h) if !dung_sai(h, "disabled") => Ok(()),
+            Some(h) => self.ghi(LenhGhi::LuatBat(ma(h)?)).await,
+            None => {
+                let dau = ds.iter().find(|h| !dung_sai(h, "dynamic")).and_then(MaDong::cua);
+                self.ghi(LenhGhi::LuatThem(luat, dau)).await
+            }
+        }
+    }
+
+    /// Giữ địa chỉ đang dùng cho riêng máy này. Máy đang chờ duyệt thì ghi rõ là đang chờ, để lần bật cổng sau không duyệt nhầm.
+    async fn giu_dia_chi(&mut self, h: &Hang) -> Result<MaDong, String> {
+        let m = ma(h)?;
+        if dung_sai(h, "dynamic") {
+            self.ghi(LenhGhi::LeaseTinh(m.clone())).await?;
+            if danh_sach_rieng(h).is_empty() && self.cong().await? != Cong::Tat {
+                self.ghi(LenhGhi::LeaseDanhSach(m.clone(), vec![CHO.into()])).await?;
+            }
+        }
+        Ok(m)
+    }
+
+    /// Gỡ các mục chặn có hạn của một địa chỉ.
+    async fn go_muc(&mut self, ip: &str) -> Result<(), String> {
+        let muc = self.p.doc_theo(Lenh::DanhSach, CHAN).await.map_err(cau_loi)?;
+        for m in muc.iter().filter(|m| chu(m, "address") == ip && !chu(m, "timeout").is_empty()) {
+            self.ghi(LenhGhi::MucXoa(ma(m)?)).await?;
+        }
+        Ok(())
+    }
+
+    /// Luật chỉ xét gói mới; kết nối đang mở phải cắt riêng.
+    async fn cat_ket_noi(&mut self, ip: Ipv4Addr) -> Result<(), String> {
+        let ds = self.p.doc_theo(Lenh::KetNoi, &ip.to_string()).await.map_err(cau_loi)?;
+        for h in ds.iter().take(TRAN_KET_NOI) {
+            match self.p.ghi(&LenhGhi::KetNoiXoa(ma(h)?)).await {
+                // Kết nối tự đóng trong lúc đang cắt.
+                Ok(()) | Err(LoiRos::TuChoi(_)) => {}
+                Err(e) => return Err(cau_loi(e)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Chặn nhầm một trong các máy này là cả nhà mất mạng hoặc mất luôn đường sửa.
+    async fn khong_phai_may_chu(&mut self, ip: Ipv4Addr) -> Result<(), String> {
+        let mang = self.doc(Lenh::MangDhcp).await?;
+        let cung: Vec<IpAddr> = mang.iter().flat_map(|h| [chu(h, "gateway"), chu(h, "dns-server")]).flat_map(|s| s.split(',')).filter_map(|s| s.trim().parse().ok()).collect();
+        if cung.contains(&ip.into()) {
+            return Err("Cả nhà đang dùng máy này làm máy chủ DNS hoặc cổng ra mạng, chặn là cả nhà mất mạng.".into());
+        }
+        let ds = match self.p.doc(Lenh::DangNhap).await {
+            Ok(ds) => ds,
+            Err(LoiRos::TuChoi(_)) => Vec::new(),
+            Err(e) => return Err(cau_loi(e)),
+        };
+        let minh = ds.iter().filter(|h| chu(h, "name") == self.tk.ten).any(|h| chu(h, "address").parse() == Ok(ip));
+        if minh || self.tk.may_chu.is_some_and(|(m, _)| m == ip) {
+            return Err("Đây là máy đang chạy web2api, chặn là mất đường điều khiển router.".into());
+        }
+        Ok(())
+    }
+
+    async fn dat_canh(&mut self) -> Result<Option<&'static str>, String> {
+        let Some((ip, cong)) = self.tk.may_chu else {
+            return Ok(Some("Chưa khai địa chỉ web2api nên router không tự mở được nếu web2api chết: máy mới sẽ phải chờ tới khi web2api chạy lại."));
+        };
+        let cu = self.doc(Lenh::Canh).await?;
+        for h in cu.iter().filter(|h| chu(h, "comment") == NHAN_CANH) {
+            if chu(h, "host") == ip.to_string() && chu(h, "port") == cong.to_string() {
+                return Ok(None);
+            }
+            self.ghi(LenhGhi::CanhXoa(ma(h)?)).await?;
+        }
+        self.ghi(LenhGhi::CanhThem { ip, cong }).await?;
+        for _ in 0..12 {
+            sleep(Duration::from_secs(1)).await;
+            let ds = self.doc(Lenh::Canh).await?;
+            let Some(h) = ds.iter().find(|h| chu(h, "comment") == NHAN_CANH) else { break };
+            match chu(h, "status") {
+                "up" => return Ok(None),
+                "down" => {
+                    self.ghi(LenhGhi::CanhXoa(ma(h)?)).await?;
+                    return Err(format!("Router không gọi được web2api ở {ip}:{cong}. Sửa «Địa chỉ web2api» rồi bật lại; chưa đổi gì trên router."));
+                }
+                _ => {}
+            }
+        }
+        Ok(Some("Router vừa khởi động nên chưa kiểm được đường tới web2api; vài phút nữa router tự kiểm."))
+    }
+
+    async fn bat_cho_duyet(&mut self) -> Result<Value, String> {
+        match self.cong().await? {
+            Cong::Bat => return Ok(xong("Đang bật rồi.")),
+            Cong::TamMo => {
+                self.co_luat(Luat::ChoDuyet).await?;
+                return Ok(xong("Đã bật lại. Máy lạ vào trong lúc tạm mở vẫn phải chờ duyệt."));
+            }
+            Cong::Tat => {}
+        }
+        let may_chu: Vec<Hang> = dang_chay(&self.doc(Lenh::MayChuDhcp).await?).cloned().collect();
+        if may_chu.is_empty() {
+            return Err("Router này không cấp địa chỉ (DHCP) nên không biết máy nào mới vào.".into());
+        }
+        let luu_y = self.dat_canh().await?;
+
+        let mut da_duyet = 0;
+        // Máy mới vào đúng lúc đang duyệt thì lượt sau duyệt nốt.
+        for luot in 0.. {
+            let con: Vec<Hang> = self.doc(Lenh::Lease).await?.into_iter().filter(|h| danh_sach_rieng(h).is_empty()).collect();
+            if con.is_empty() {
+                break;
+            }
+            if luot == 3 {
+                return Err("Chưa duyệt sẵn được hết máy đang có nên chưa bật: bật lúc này là có máy mất mạng.".into());
+            }
+            for h in &con {
+                let m = ma(h)?;
+                if dung_sai(h, "dynamic") {
+                    self.ghi(LenhGhi::LeaseTinh(m.clone())).await?;
+                }
+                self.ghi(LenhGhi::LeaseDanhSach(m, vec![QUEN.into()])).await?;
+                da_duyet += 1;
+            }
+        }
+        self.co_luat(Luat::ChoDuyet).await?;
+        // Bước cuối cùng: từ đây máy mới mới bị xếp vào hàng chờ.
+        for s in &may_chu {
+            self.ghi(LenhGhi::MayChuDanhSach(ma(s)?, thay(s, &[], CHO))).await?;
+        }
+        if self.cong().await? != Cong::Bat {
+            return Err("Router nhận lệnh nhưng chưa ở trạng thái chờ duyệt; mở lại trang để kiểm.".into());
+        }
+        let them = if da_duyet > 0 { format!(", trong đó {da_duyet} máy vừa được duyệt sẵn") } else { String::new() };
+        let mut cau = format!("Đã bật. Mọi máy đang có vẫn vào Internet như trước{them}; từ giờ máy mới có WiFi nhưng chờ bạn duyệt mới ra Internet.");
+        let ipv6 = self.p.doc(Lenh::Ipv6).await.unwrap_or_default();
+        if dang_chay(&ipv6).any(|h| co_ipv6_ra_mang(chu(h, "address"))) {
+            cau += " Lưu ý: router có IPv6, máy chờ duyệt vẫn ra được bằng IPv6.";
+        }
+        if let Some(l) = luu_y {
+            cau = format!("{cau} {l}");
+        }
+        Ok(xong(&cau))
+    }
+
+    async fn tat_cho_duyet(&mut self) -> Result<Value, String> {
+        for s in self.doc(Lenh::MayChuDhcp).await?.iter().filter(|s| co(s, CHO)) {
+            let con = danh_sach_rieng(s).into_iter().filter(|t| t != CHO).collect();
+            self.ghi(LenhGhi::MayChuDanhSach(ma(s)?, con)).await?;
+        }
+        for h in self.doc(Lenh::Luat).await?.iter().filter(|h| chu(h, "comment") == Luat::ChoDuyet.nhan()) {
+            self.ghi(LenhGhi::LuatXoa(ma(h)?)).await?;
+        }
+        for h in self.doc(Lenh::Canh).await?.iter().filter(|h| chu(h, "comment") == NHAN_CANH) {
+            self.ghi(LenhGhi::CanhXoa(ma(h)?)).await?;
+        }
+        for m in self.p.doc_theo(Lenh::DanhSach, CHAN).await.map_err(cau_loi)?.iter().filter(|m| chu(m, "comment") == NHAN_XOA) {
+            self.ghi(LenhGhi::MucXoa(ma(m)?)).await?;
+        }
+        Ok(xong("Đã tắt. Máy mới vào WiFi là có Internet ngay. Máy bạn đã chặn vẫn bị chặn."))
+    }
+
+    async fn sua_arp(&mut self) -> Result<Value, String> {
+        let may_chu = self.doc(Lenh::MayChuDhcp).await?;
+        let cau = self.doc(Lenh::Cau).await?;
+        let can: Vec<&Hang> = cau.iter().filter(|c| chu(c, "arp") == "reply-only" && may_chu.iter().any(|s| chu(s, "interface") == chu(c, "name"))).collect();
+        for c in &can {
+            self.ghi(LenhGhi::CauArpThuong(ma(c)?)).await?;
+        }
+        Ok(xong(if can.is_empty() { "Không có cổng LAN nào cần sửa." } else { "Đã sửa. Điện thoại ngủ dậy có mạng ngay, không phải tắt bật WiFi." }))
+    }
+
+    async fn cho_phep(&mut self, mac: &str) -> Result<Value, String> {
+        let h = self.lease(mac).await?;
+        let m = ma(&h)?;
+        if dung_sai(&h, "dynamic") {
+            self.ghi(LenhGhi::LeaseTinh(m.clone())).await?;
+        }
+        if dung_sai(&h, "block-access") {
+            self.ghi(LenhGhi::LeaseThoiTuChoi(m.clone())).await?;
+        }
+        self.ghi(LenhGhi::LeaseDanhSach(m, thay(&h, &[CHO, CHAN], QUEN))).await?;
+        self.go_muc(chu(&h, "address")).await?;
+        Ok(xong(&format!("«{}» được ra Internet.", ten_lease(&h))))
+    }
+
+    async fn chan(&mut self, mac: &str, phut: u32) -> Result<Value, String> {
+        let h = self.lease(mac).await?;
+        let ip = dia_chi(&h)?;
+        self.khong_phai_may_chu(ip).await?;
+        self.co_luat(Luat::Chan).await?;
+        let m = self.giu_dia_chi(&h).await?;
+        self.go_muc(&ip.to_string()).await?;
+        if phut == 0 {
+            self.ghi(LenhGhi::LeaseDanhSach(m, thay(&h, &[CHO, QUEN], CHAN))).await?;
+        } else {
+            self.ghi(LenhGhi::MucThem { danh_sach: CHAN, ip, giay: phut * 60, ghi_chu: "" }).await?;
+        }
+        self.cat_ket_noi(ip).await?;
+        let toi = if phut == 0 { "cho tới khi bạn cho phép lại".to_string() } else { format!("trong {phut} phút, router tự mở lại") };
+        Ok(xong(&format!("«{}» không ra được Internet {toi}. Máy vẫn giữ WiFi.", ten_lease(&h))))
+    }
+
+    async fn toc_do(&mut self, mac: &str, xuong: u32, len: u32) -> Result<Value, String> {
+        let h = self.lease(mac).await?;
+        let m = self.giu_dia_chi(&h).await?;
+        let bo = xuong == 0 && len == 0;
+        self.ghi(LenhGhi::LeaseTocDo(m, (!bo).then_some((len, xuong)))).await?;
+        Ok(xong(&format!("«{}» {}.", ten_lease(&h), if bo { "không còn bị giới hạn tốc độ" } else { "đã được giới hạn tốc độ" })))
+    }
+
+    async fn dat_ten(&mut self, mac: &str, ten: &str) -> Result<Value, String> {
+        let h = self.lease(mac).await?;
+        let m = self.giu_dia_chi(&h).await?;
+        self.ghi(LenhGhi::LeaseTen(m, ten.into())).await?;
+        Ok(xong("Đã đặt tên."))
+    }
+
+    /// Xoá máy khỏi bảng cấp địa chỉ để vào lại từ đầu. Máy còn giữ địa chỉ cũ tới hết hạn thuê, nên cổng đang bật thì chặn địa chỉ đó
+    /// trong quãng ấy; không thì xoá xong máy lại ra mạng mà không phải chờ duyệt.
+    async fn xoa(&mut self, mac: &str) -> Result<Value, String> {
+        let h = self.lease(mac).await?;
+        let cong = self.cong().await?;
+        if let Ok(ip) = dia_chi(&h) {
+            self.khong_phai_may_chu(ip).await?;
+            self.go_muc(&ip.to_string()).await?;
+            if cong != Cong::Tat && chu(&h, "status") == "bound" {
+                self.co_luat(Luat::Chan).await?;
+                let con = giay(chu(&h, "expires-after")).and_then(|g| u32::try_from(g).ok()).unwrap_or(600).clamp(60, 86_400);
+                self.ghi(LenhGhi::MucThem { danh_sach: CHAN, ip, giay: con, ghi_chu: NHAN_XOA }).await?;
+            }
+        }
+        self.ghi(LenhGhi::LeaseXoa(ma(&h)?)).await?;
+        if let Ok(ip) = dia_chi(&h) {
+            self.cat_ket_noi(ip).await?;
+        }
+        Ok(xong(&format!("Đã xoá «{}» khỏi router. Vào lại thì {}.", ten_lease(&h), if cong == Cong::Tat { "được cấp địa chỉ mới" } else { "phải chờ duyệt như máy lạ" })))
+    }
+}
+
+/// Địa chỉ IPv6 công cộng (2000::/3); địa chỉ nội bộ thì máy không ra Internet bằng nó được.
+fn co_ipv6_ra_mang(s: &str) -> bool {
+    s.split('/').next().and_then(|a| a.parse::<std::net::Ipv6Addr>().ok()).is_some_and(|a| a.segments()[0] & 0xe000 == 0x2000)
+}
+
+fn xong(cau: &str) -> Value {
+    json!({"ok": true, "thong_bao": cau})
+}
+
+fn ma(h: &Hang) -> Result<MaDong, String> {
+    MaDong::cua(h).ok_or_else(|| "Router trả dòng không có mã nên không sửa được.".into())
+}
+
+fn dia_chi(h: &Hang) -> Result<Ipv4Addr, String> {
+    chu(h, "address").trim().parse().map_err(|_| "Máy này chưa có địa chỉ IP.".into())
+}
+
+impl Ruot {
+    /// Chạy ở tác vụ riêng: người bấm đóng trang giữa chừng thì việc trên router vẫn làm trọn.
+    pub(super) async fn lam(self: &Arc<Self>, viec: Viec) -> Result<Value, String> {
+        let r = self.clone();
+        tokio::spawn(async move { r.lam_that(viec).await }).await.unwrap_or_else(|_| Err("Việc trên router bị ngắt giữa chừng.".into()))
+    }
+
+    async fn lam_that(self: Arc<Self>, viec: Viec) -> Result<Value, String> {
+        let tk = self.dieu_khien.as_ref().ok_or("Chưa nhập tài khoản điều khiển ở Cài đặt nên module chỉ xem.")?;
+        let kq = {
+            let _giu = self.luot_ghi.lock().await;
+            let (p, _) = self.mo_voi(false, &tk.ten, &tk.mat_khau).await?;
+            let mut t = Tay { p, tk };
+            let viec = async {
+                match &viec {
+                    Viec::BatChoDuyet => t.bat_cho_duyet().await,
+                    Viec::TatChoDuyet => t.tat_cho_duyet().await,
+                    Viec::SuaArp => t.sua_arp().await,
+                    Viec::ChoPhep(m) => t.cho_phep(m).await,
+                    Viec::Chan(m, phut) => t.chan(m, *phut).await,
+                    Viec::TocDo(m, xuong, len) => t.toc_do(m, *xuong, *len).await,
+                    Viec::DatTen(m, ten) => t.dat_ten(m, ten).await,
+                    Viec::Xoa(m) => t.xoa(m).await,
+                }
+            };
+            timeout(HET_GIO, viec).await.unwrap_or_else(|_| Err("Router trả lời quá chậm; mở lại trang để xem kết quả.".into()))
+        };
+        // Hỏng giữa chừng cũng đọc lại: trang phải hiện đúng thứ đang có trên router.
+        self.khoa().han_cham = None;
+        self.lam_moi().await;
+        kq
+    }
+}

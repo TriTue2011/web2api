@@ -815,6 +815,7 @@ async def lay_cau_hinh_bao(request: Request):
     ch = dict(so.get("cau_hinh_bao", {"bat": False, "dich": [], "bao_mac_ngau_nhien": "gop"}))
     ds_dich, _ = _trich_dich_hop_le_cau_hinh(so_mod, ch.get("dich", []))
     ch["dich"] = ds_dich
+    ch["co_the_chon"] = [{"module": m, **k} for m in getattr(so_mod, "dang_chay", {}) for k in gui_ra.kenh_cua(so_mod, m)]
     return ch
 
 

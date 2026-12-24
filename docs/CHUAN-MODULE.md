@@ -405,6 +405,13 @@ Lõi web2api cung cấp tính năng quản lý sổ thiết bị mạng bền v�
   - Đích nào lỗi thì chỉ thử lại đích đó ở các chu kỳ sau (tối đa 5 lần).
   - Chống bão: máy mới xuất hiện đột biến (> max(5, nửa số máy thấy được)) sẽ gửi 1 tin cảnh báo và tạm dừng báo cho tới khi quản trị gọi tiếp tục.
 
+### 11.4. Trang «Chờ duyệt»
+- Module mạng khai chip mã `cho_duyet` trong `giao_dien.chip` thì trang khu hiện sổ máy (`<so-may-mang>` trong `web/khung.js`) cho quản trị, dưới các thực thể của chip.
+- Router giữ được máy lạ lại thì thực thể máy khai thêm:
+  - `thuoc_tinh.quyen_ra_mang`: `duoc_phep` · `cho_duyet` · `chan` · mã khác. `cho_duyet` thì máy luôn nằm ở mục «Máy lạ».
+  - hành động `cho_phep` không tham số: nút «Cho phép» của sổ gọi nó trước, xong mới ghi máy là quen.
+- `thuoc_tinh.ghi_chu`: một câu ngắn hiện cạnh địa chỉ IP, dùng được cho mọi thực thể.
+
 ---
 
 ## 12. Chuẩn Tin vào, phân quyền người gửi và lệnh (NV115)

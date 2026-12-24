@@ -58,7 +58,7 @@ fn bay_gio() -> u64 {
 }
 
 /// Đọc payload của JWT do chính tài khoản này giữ. Không kiểm chữ ký: chỉ lấy email, mã tài khoản, hạn; không cấp quyền.
-fn claims(token: &str) -> Value {
+pub(crate) fn claims(token: &str) -> Value {
     token
         .split('.')
         .nth(1)

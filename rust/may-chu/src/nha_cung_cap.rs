@@ -204,6 +204,10 @@ pub trait NhaCungCapChat: Send + Sync {
     fn phien_hong(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Email các tài khoản mà phiên còn được nhận nhưng sắp hết hạn: đọc lại phiên trong hồ sơ trình duyệt là đủ, chưa phải đăng nhập.
+    fn phien_sap_het(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Phiên nhà cung cấp dịch vụ đã đổi trong lúc chạy (cookie xoay vòng) mà đĩa chưa có: email → bản mới, cùng dạng với
     /// [`Self::nap_phien`]. Lưu xong thì gọi lại `nap_phien`.
     fn phien_doi(&self) -> Map<String, Value> {

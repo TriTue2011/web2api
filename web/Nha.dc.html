@@ -95,6 +95,7 @@
 <sc-if value="{{x.hoiXn}}"><div class="tb-hoi" role="alertdialog" aria-label="Xác nhận"><span>{{x.xnChu}}</span><sc-for list="{{x.nhap}}" as="n"><label class="truong" style="gap:4px"><span class="nhan-truong" style="font-size:13px">{{n.nhan}}</span><sc-if value="{{n.laChon}}"><select class="o" onChange="{{n.onInput}}"><sc-for list="{{n.chon}}" as="c"><option value="{{c.v}}">{{c.chu}}</option></sc-for></select></sc-if><sc-if value="{{n.laO}}"><input class="o" type="text" inputmode="{{n.kieuBanPhim}}" maxlength="{{n.dai}}" autocomplete="off" placeholder="{{n.goiY}}" onInput="{{n.onInput}}"></sc-if></label></sc-for><div class="dong-hd"><button type="button" class="nut nut-chinh nut-nho" onClick="{{x.xacNhan}}">Xác nhận</button><button type="button" class="nut-chu" onClick="{{x.thoi}}">Thôi</button></div></div></sc-if>
 <sc-if value="{{x.coKq}}"><ul class="kq-hd" role="status"><sc-for list="{{x.kq}}" as="d"><li>{{d.chu}}</li></sc-for></ul></sc-if>
 </div></sc-for></div></sc-if>
+<sc-if value="{{coSo}}"><so-may-mang></so-may-mang></sc-if>
 <sc-if value="{{chuaCo}}"><p class="rong" id="chua-co-du-lieu">Chưa có dữ liệu.</p></sc-if>
 </sc-if>
 

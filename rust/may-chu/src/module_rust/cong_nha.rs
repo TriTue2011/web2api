@@ -66,11 +66,7 @@ impl CongNha {
 
     /// Mọi nơi có thể gửi tin tới: (`module/mã nơi nhận`, tên).
     fn noi_co_the_gui(&self) -> Vec<(String, String)> {
-        let mot = |m: String| {
-            let ds = gui_ra::lay_danh_sach_kenh(&self.0, &m).unwrap_or_default();
-            ds.into_iter().map(move |k| (format!("{m}/{}", k.kenh_id), k.ten.unwrap_or(k.kenh_id)))
-        };
-        self.0.quan_tri.gui_ra.ds_id().into_iter().flat_map(mot).collect()
+        gui_ra::moi_kenh(&self.0).into_iter().map(|(m, k)| (format!("{m}/{}", k.kenh_id), k.ten.unwrap_or(k.kenh_id))).collect()
     }
 
     /// Câu trả lời của hành động `xem_noi_nhan`.

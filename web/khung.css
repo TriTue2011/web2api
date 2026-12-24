@@ -97,6 +97,13 @@ textarea.o.ma{font-size:13px}
 .chon input{width:20px;height:20px;margin:0;flex:0 0 auto}
 .luoi-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 
+/* ---------- sổ máy trong mạng <so-may-mang> ---------- */
+.so-may .dau-so,.so-may .khoi-bao{display:flex;flex-direction:column;gap:10px}
+.so-may .gian{flex:1 1 200px;width:auto}
+.ds-may{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.ds-may > li:not(.rong){display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.ds-may .ten-o{font-weight:500;overflow-wrap:anywhere}
+
 /* ---------- báo, huy hiệu ---------- */
 .bao{padding:10px 14px;border-radius:12px;overflow-wrap:anywhere;text-wrap:pretty}
 .bao-loi{border:1px solid #F1C4BE;background:#FDECEA;color:#8A1C12}

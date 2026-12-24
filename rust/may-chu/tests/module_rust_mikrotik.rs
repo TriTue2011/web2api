@@ -61,7 +61,12 @@ async fn nhan_cau(s: &mut (impl AsyncRead + Unpin)) -> Option<Vec<String>> {
 }
 
 async fn phuc_vu(mut s: impl AsyncRead + AsyncWrite + Unpin, r: Router) {
+    let van_tay = r.van_tay.lock().expect("khoá").clone();
     while let Some(c) = nhan_cau(&mut s).await {
+        // Router đổi chứng chỉ thì khởi động lại dịch vụ api-ssl, phiên cũ bị ngắt.
+        if *r.van_tay.lock().expect("khoá") != van_tay {
+            return;
+        }
         r.nhan.lock().expect("khoá").push(c.clone());
         let xong = cau(&["!done"]);
         let tra: Vec<Vec<u8>> = match c[0].as_str() {
@@ -93,6 +98,8 @@ async fn phuc_vu(mut s: impl AsyncRead + AsyncWrite + Unpin, r: Router) {
                 cau(&["!re", "=mac-address=AA:00:00:00:00:FF", "=on-interface=bridge", "=local=true"]),
                 xong,
             ],
+            // Lệnh đọc router này không có (bản cũ, thiếu gói): từ chối rồi vẫn dùng tiếp phiên.
+            l if l.ends_with("/print") => vec![cau(&["!trap", "=message=no such command"]), xong],
             _ => vec![cau(&["!fatal", "la"])],
         };
         // Cắt vụn để chắc bên nhận biết gom.
@@ -192,6 +199,8 @@ async fn cai_ghi_nho_chung_chi_doc_du_bang_va_chi_gui_lenh_doc() {
 
     let nhan = r.da_nhan();
     assert_eq!(nhan.iter().filter(|c| c[0] == "/login").count(), 1, "một phiên cho cả lượt, xem danh sách và trạng thái không đọc lại");
+    qt(&st, "GET", "/api/modules/mikrotik-routeros/suc-khoe", Value::Null).await;
+    assert!(!r.da_nhan().iter().any(|c| c[0] == "/login"), "lượt sau dùng lại phiên cũ");
     assert!(nhan.iter().all(|c| c[0] == "/login" || (c[0].ends_with("/print") && c.len() == 2 && c[1].starts_with("=.proplist="))));
     let so = tam.doc("du_lieu/mikrotik-routeros/thay_lan_cuoi.json");
     assert!(so.contains("aa:00:00:00:00:01"), "{so}");

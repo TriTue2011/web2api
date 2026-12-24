@@ -1,8 +1,11 @@
 //! Giao thức API của RouterOS (câu gồm các từ có độ dài đứng trước, câu kết thúc bằng từ rỗng), chỉ phần ĐỌC.
 //!
-//! Chỉ đọc theo cấu tạo: ngoài `/login`, câu gửi đi chỉ dựng được từ [`Lenh`], mà mỗi `Lenh` là một đường `…/print` cùng tập trường
-//! được hỏi. Không có hàm nào nhận chuỗi lệnh. Trường ngoài tập (kể cả khi router tự gửi thêm) bị bỏ.
+//! Chỉ đọc theo cấu tạo: ngoài `/login`, câu gửi đi ở tệp này chỉ dựng được từ [`Lenh`], mà mỗi `Lenh` là một đường `…/print` cùng tập
+//! trường được hỏi. Không có hàm nào nhận chuỗi lệnh. Trường ngoài tập (kể cả khi router tự gửi thêm) bị bỏ.
+//! Lệnh ghi nằm riêng ở [`ghi`], cũng là một bảng đóng, và chỉ `mikrotik::dieu_khien` dùng.
 //! Tài liệu: <https://manual.mikrotik.com/docs/developer-guides/api/>
+
+pub mod ghi;
 
 use std::collections::HashMap;
 
@@ -21,6 +24,19 @@ pub enum Lenh {
     WireGuard,
     Lease,
     Host,
+    MayChuDhcp,
+    MangDhcp,
+    Cau,
+    Luat,
+    HangDoi,
+    /// Mục của một danh sách địa chỉ; phải nêu tên danh sách, vì danh sách theo quốc gia có thể dài hàng nghìn dòng.
+    DanhSach,
+    /// Kết nối đang mở của một máy; phải nêu địa chỉ IP.
+    KetNoi,
+    Canh,
+    Ipv6,
+    /// Ai đang đăng nhập router: để biết router thấy máy chủ này ở địa chỉ nào.
+    DangNhap,
 }
 
 impl Lenh {
@@ -32,14 +48,42 @@ impl Lenh {
             // RouterOS 7 trả mỗi số đo một câu (name/value/type); bản 6 trả một câu có sẵn trường nhiệt độ.
             Self::SucKhoe => ("/system/health/print", &["name", "value", "temperature", "cpu-temperature"]),
             Self::WireGuard => ("/interface/wireguard/peers/print", &["name", "comment", "public-key", "last-handshake", "disabled"]),
-            Self::Lease => ("/ip/dhcp-server/lease/print", &["mac-address", "address", "host-name", "comment", "status", "last-seen"]),
+            Self::Lease => ("/ip/dhcp-server/lease/print", &[
+                ".id", "mac-address", "address", "host-name", "comment", "status", "last-seen", "expires-after", "dynamic", "server",
+                "address-lists", "rate-limit", "block-access",
+            ]),
             Self::Host => ("/interface/bridge/host/print", &["mac-address", "on-interface", "local"]),
+            Self::MayChuDhcp => (
+                "/ip/dhcp-server/print",
+                &[".id", "name", "interface", "address-pool", "address-lists", "add-arp", "lease-time", "disabled"],
+            ),
+            Self::MangDhcp => ("/ip/dhcp-server/network/print", &["address", "gateway", "dns-server"]),
+            Self::Cau => ("/interface/bridge/print", &[".id", "name", "arp"]),
+            Self::Luat => (
+                "/ip/firewall/filter/print",
+                &[".id", "chain", "action", "comment", "disabled", "dynamic", "src-address-list"],
+            ),
+            Self::HangDoi => ("/queue/simple/print", &["name", "target", "max-limit", "dynamic", "disabled"]),
+            Self::DanhSach => ("/ip/firewall/address-list/print", &[".id", "list", "address", "timeout", "comment", "dynamic", "disabled"]),
+            Self::KetNoi => ("/ip/firewall/connection/print", &[".id"]),
+            Self::Canh => ("/tool/netwatch/print", &[".id", "comment", "host", "port", "status"]),
+            Self::Ipv6 => ("/ipv6/address/print", &["address", "interface", "disabled"]),
+            Self::DangNhap => ("/user/active/print", &["name", "address"]),
+        }
+    }
+
+    /// Trường phải lọc theo khi hỏi lệnh này.
+    fn khoa_loc(self) -> Option<&'static str> {
+        match self {
+            Self::DanhSach => Some("list"),
+            Self::KetNoi => Some("src-address"),
+            _ => None,
         }
     }
 
     /// Router có thể không có tính năng này: bị từ chối thì coi là «không có», không phải lỗi.
     pub fn tuy_chon(self) -> bool {
-        matches!(self, Self::KidControl | Self::SucKhoe | Self::WireGuard)
+        !matches!(self, Self::Cong | Self::TaiNguyen | Self::Lease | Self::Host)
     }
 }
 
@@ -147,8 +191,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Phien<S> {
     }
 
     pub async fn doc(&mut self, lenh: Lenh) -> Result<Vec<Hang>, LoiRos> {
+        debug_assert!(lenh.khoa_loc().is_none(), "lệnh này phải lọc");
+        self.doc_loc(lenh, None).await
+    }
+
+    /// Đọc các dòng có trường lọc đúng bằng `gia_tri`.
+    pub async fn doc_theo(&mut self, lenh: Lenh, gia_tri: &str) -> Result<Vec<Hang>, LoiRos> {
+        let khoa = lenh.khoa_loc().ok_or(LoiRos::Dut)?;
+        self.doc_loc(lenh, Some(format!("?{khoa}={gia_tri}"))).await
+    }
+
+    async fn doc_loc(&mut self, lenh: Lenh, loc: Option<String>) -> Result<Vec<Hang>, LoiRos> {
         let (duong, truong) = lenh.dac_ta();
-        let (hang, _) = self.hoi(&[duong, &format!("=.proplist={}", truong.join(","))]).await?;
+        let hoi = format!("=.proplist={}", truong.join(","));
+        let cau: Vec<&str> = [duong, &hoi].into_iter().chain(loc.as_deref()).collect();
+        let (hang, _) = self.hoi(&cau).await?;
         Ok(hang.into_iter().map(|mut h| truong.iter().filter_map(|k| Some((*k, h.remove(*k)?))).collect()).collect())
     }
 }
@@ -159,7 +216,10 @@ mod tests {
 
     #[test]
     fn moi_lenh_chi_doc_va_khong_hoi_bi_mat() {
-        for l in [Lenh::Cong, Lenh::KidControl, Lenh::TaiNguyen, Lenh::SucKhoe, Lenh::WireGuard, Lenh::Lease, Lenh::Host] {
+        for l in [
+            Lenh::Cong, Lenh::KidControl, Lenh::TaiNguyen, Lenh::SucKhoe, Lenh::WireGuard, Lenh::Lease, Lenh::Host, Lenh::MayChuDhcp,
+            Lenh::MangDhcp, Lenh::Cau, Lenh::Luat, Lenh::HangDoi, Lenh::DanhSach, Lenh::KetNoi, Lenh::Canh, Lenh::Ipv6, Lenh::DangNhap,
+        ] {
             let (duong, truong) = l.dac_ta();
             assert!(duong.starts_with('/') && duong.ends_with("/print"), "{duong}");
             assert!(!truong.iter().any(|t| t.contains("private") || t.contains("shared") || t.contains("password")), "{duong}");

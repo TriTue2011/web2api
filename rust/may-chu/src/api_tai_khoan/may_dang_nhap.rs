@@ -11,12 +11,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
 use reqwest::header::AUTHORIZATION;
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
 use crate::AppState;
+use crate::codex::claims;
 use crate::gemini_web::khoi_phuc::{
     CauHinhMayDangNhap, doc_cau_hinh_may_dang_nhap, doc_json_co_tran, doc_state_tu_json,
     lam_sach_ma_loi_ngan, phan_loai_ma_http_dv, tao_client_dich_vu, trich_cookies_tu_json,
@@ -1296,14 +1296,35 @@ async fn noi_ai(state: &AppState, ban_ghi: &Map<String, Value>, email: &str, ve:
 
 // ── Lưu kết quả ──────────────────────────────────────────────────────────────
 
-fn han_con_lai_jwt(token: &str) -> Option<i64> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .ok()?;
-    let v: Value = serde_json::from_slice(&bytes).ok()?;
-    let exp = v.get("exp").and_then(Value::as_i64)?;
-    Some(exp.saturating_sub(unix_now_secs()))
+/// Đường đọc lại phiên ChatGPT đang mở sẵn trong hồ sơ; không nhập gì, không phải một lượt đăng nhập.
+const DOC_LAI_JWT: &str = "/v1/chatgpt/{ho_so}/refresh-jwt?ngan_sach=28";
+
+/// Lấy khoá phiên mới từ hồ sơ trình duyệt mà lượt đăng nhập trước đã để lại. Chỉ nhận khoá của đúng người dùng cũ và có hạn xa hơn.
+pub(super) async fn doc_lai_phien(state: &AppState, id: &str, ban_ghi: &Map<String, Value>) -> Result<(), String> {
+    let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
+    let duong = chon_duong(&bang, ban_ghi).filter(|d| d.kieu == KieuKetQua::TokenJwt).ok_or("khong_co_duong")?;
+    let chu = str_cua(ban_ghi, "module_id").trim();
+    let email = str_cua(ban_ghi, "email").trim().to_ascii_lowercase();
+    let _giu = DangChay::giu(id).ok_or("dang_chay")?;
+    let _google = duong.qua_google.then(|| khoa_google().try_lock()).transpose().map_err(|_| "dang_chay")?;
+    let cu = Value::Object(doc_tep_module(state, chu)?)["phien_dang_nhap_tu_dong"][email.as_str()].clone();
+    // Phiên dán tay, hoặc tài khoản vừa đổi cách đăng nhập: hồ sơ hiện tại không phải nơi phiên này được tạo ra.
+    let ho_so = ho_so_cua(state, &bang, duong, ban_ghi).filter(|h| cu["ho_so"] == h.as_str()).ok_or("khong_co_ho_so")?;
+    let kn = ket_noi(state).await.map_err(|k| k.ma_loi)?;
+    let v = goi(&kn, reqwest::Method::GET, &duong_voi_ho_so(DOC_LAI_JWT, &ho_so), None).await?;
+    let Some(moi) = v["access_token"].as_str().filter(|_| v["ok"] == true) else {
+        return Err(lam_sach_ma_loi_ngan(v["ma_loi"].as_str().unwrap_or(""), "phan_hoi_dv_khong_hop_le"));
+    };
+    let (truoc, sau) = (claims(cu["du_lieu"]["access_token"].as_str().unwrap_or("")), claims(moi));
+    if !sau["sub"].is_string() || sau["sub"] != truoc["sub"] {
+        return Err("phien_cua_nguoi_khac".into());
+    }
+    if sau["exp"].as_i64() <= truoc["exp"].as_i64() {
+        return Err("phien_chua_doi".into());
+    }
+    let mut du_lieu = cu["du_lieu"].clone();
+    du_lieu["access_token"] = json!(moi);
+    Ok(luu_ket_qua(state, duong, chu, &email, &ho_so, &du_lieu)?)
 }
 
 fn doc_tep_module(state: &AppState, id: &str) -> Result<Map<String, Value>, &'static str> {
@@ -1438,7 +1459,7 @@ fn luu_ket_qua(
                     .filter(|t| !t.is_empty())
                     .ok_or("khong_lay_duoc_jwt")?;
                 // Token hết hạn thì phiên đã chết: không báo thành công giả.
-                if han_con_lai_jwt(token).is_some_and(|s| s <= 0_i64) {
+                if claims(token)["exp"].as_i64().is_some_and(|h| h <= unix_now_secs()) {
                     return Err("phien_chet");
                 }
             } else if let KieuKetQua::PhienWeb(truong) = duong.kieu

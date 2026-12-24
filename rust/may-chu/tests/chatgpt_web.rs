@@ -11,8 +11,9 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
+use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
 use may_chu::cau_hinh::CauHinh;
+use may_chu::crypto::bam_sha256;
 use may_chu::{AppState, tao_router};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -41,6 +42,17 @@ fn khoa(ten: &str) -> String {
     format!("khoa-phien-gia-dung-de-thu-{ten}")
 }
 
+fn ma_tk(ten: &str) -> String {
+    format!("tk-{}", &bam_sha256(format!("{ten}@example.com").as_bytes())[..16])
+}
+
+/// Khoá phiên có hạn sau `ngay` ngày.
+fn jwt(sub: &str, ngay: u64) -> String {
+    let nay = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("giờ").as_secs();
+    let c = json!({"sub": sub, "exp": nay + ngay * 86_400, "https://api.openai.com/auth": {"chatgpt_plan_type": "free"}});
+    format!("e30.{}.chu-ky-gia", URL_SAFE_NO_PAD.encode(c.to_string()))
+}
+
 fn png() -> Vec<u8> {
     [&[0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 13][..], b"IHDR", &[0, 0, 0, 5, 0, 0, 1, 0]].concat()
 }
@@ -50,6 +62,12 @@ async fn gia(k: Kich, goc: String, uri: Uri, h: HeaderMap, than: axum::body::Byt
     k.so.lock().expect("sổ").push((uri.path().to_string(), bearer.clone(), than.to_vec()));
     if bearer == khoa("chet") {
         return (StatusCode::UNAUTHORIZED, r#"{"detail":"hết hạn"}"#).into_response();
+    }
+    if let Some((ho_so, "refresh-jwt")) = uri.path().strip_prefix("/v1/chatgpt/").and_then(|d| d.split_once('/')) {
+        assert_eq!(bearer, "khoa-dich-vu-gia");
+        // Hồ sơ của tài khoản «lac» đang mở phiên của người khác.
+        let sub = if ho_so.starts_with("openai-lac-") { "nguoi-khac" } else { "a" };
+        return axum::Json(json!({"ok": true, "access_token": jwt(sub, 9)})).into_response();
     }
     let v = match uri.path() {
         "/backend-api/sentinel/chat-requirements" => json!({"token": "ma-luot", "turnstile": {"required": k.doi}, "proofofwork": {"required": k.doi}}),
@@ -75,6 +93,13 @@ async fn gia(k: Kich, goc: String, uri: Uri, h: HeaderMap, than: axum::body::Byt
 }
 
 async fn dung(doi: bool, tk: &[&str]) -> (Tam, So, Router) {
+    let ds = tk.iter().map(|t| (*t, khoa(t), "")).collect::<Vec<_>>();
+    let (tam, so, st) = dung_voi(doi, &ds).await;
+    (tam, so, tao_router(st))
+}
+
+/// Mỗi tài khoản: (tên, khoá phiên, hồ sơ trình duyệt đã tạo ra phiên).
+async fn dung_voi(doi: bool, tk: &[(&str, String, &str)]) -> (Tam, So, AppState) {
     static DEM: AtomicU64 = AtomicU64::new(0);
     let tam = Tam(std::env::temp_dir().join(format!("w2a-gpt-{}-{}", std::process::id(), DEM.fetch_add(1, Ordering::Relaxed))));
     fs::create_dir_all(tam.0.join("bi_mat")).expect("tạo thư mục");
@@ -85,7 +110,9 @@ async fn dung(doi: bool, tk: &[&str]) -> (Tam, So, Router) {
     let (so, g) = (Arc::clone(&k.so), goc.clone());
     let may = Router::new().fallback(move |_: Method, uri, h, than| gia(k.clone(), g.clone(), uri, h, than));
     tokio::spawn(async move { axum::serve(nghe, may).await });
-    let phien: Value = tk.iter().enumerate().map(|(i, t)| (format!("{t}@example.com"), json!({"luc": i + 1, "du_lieu": {"access_token": khoa(t)}}))).collect::<serde_json::Map<_, _>>().into();
+    let phien: Value = tk.iter().enumerate().map(|(i, (t, k, h))| (format!("{t}@example.com"), json!({"luc": i + 1, "ho_so": h, "du_lieu": {"access_token": k}}))).collect::<serde_json::Map<_, _>>().into();
+    let luu: Value = tk.iter().map(|(t, _, _)| (ma_tk(t), json!({"id": ma_tk(t), "email": format!("{t}@example.com"), "mat_khau": "mk-gia", "bi_mat": "mk-gia", "module_id": "chatgpt-web"}))).collect::<serde_json::Map<_, _>>().into();
+    ghi("bi_mat/_tai_khoan_da_luu.json", luu);
     ghi("bi_mat/chatgpt-web.json", json!({"phien_dang_nhap_tu_dong": phien}));
     ghi("modules.json", json!({"modules": [{"id": "chatgpt-web", "cai_luc": "2026-01-01T00:00:00Z", "cau_hinh_cong_khai": {"co_so_url": goc}}]}));
     let d = tam.0.to_string_lossy().to_string();
@@ -93,9 +120,11 @@ async fn dung(doi: bool, tk: &[&str]) -> (Tam, So, Router) {
         "WEB2API_DATA" => Some(d.clone()),
         "WEB2API_ADMIN_KEY" => Some(KHOA_QT.to_string()),
         "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".to_string()),
+        "WEB2API_MAY_DANG_NHAP_URL" => Some(goc.clone()),
+        "WEB2API_MAY_DANG_NHAP_KEY" => Some("khoa-dich-vu-gia".to_string()),
         _ => None,
     });
-    (tam, so, tao_router(AppState::moi(ch).expect("AppState")))
+    (tam, so, AppState::moi(ch).expect("AppState"))
 }
 
 async fn gui(app: &Router, duong: &str, kieu: &str, than: Vec<u8>) -> (u16, String) {
@@ -163,4 +192,32 @@ async fn giong_noi_thanh_chu_va_danh_sach_model_dung_thuc_te() {
     let r = app.clone().oneshot(Request::get("/v1/models").header("Authorization", format!("Bearer {KHOA_QT}")).body(Body::empty()).expect("yêu cầu")).await.expect("phản hồi");
     let b = String::from_utf8_lossy(&to_bytes(r.into_body(), 1 << 20).await.expect("thân")).to_string();
     assert!(b.contains("chatgpt-web/transcribe") && !b.contains("chatgpt-web/gpt-x"), "{b}");
+}
+
+/// Phiên sắp hết hạn được thay từ hồ sơ trình duyệt, không đăng nhập lại; phiên của người khác hay phiên dán tay thì không đụng.
+#[tokio::test(flavor = "multi_thread")]
+async fn phien_sap_het_han_thi_doc_lai_tu_ho_so_va_chi_nhan_dung_nguoi() {
+    let ho_so = |t: &str| format!("openai-{t}--{}", &bam_sha256(format!("{t}@example.com").as_bytes())[..12]);
+    let (cu, xa) = (jwt("a", 1), jwt("a", 8));
+    let tk = [("a", cu.clone(), &*ho_so("a")), ("lac", cu.clone(), &*ho_so("lac")), ("tay", cu.clone(), ""), ("xa", xa.clone(), &*ho_so("xa"))];
+    let (tam, so, st) = dung_voi(true, &tk).await;
+    tokio::spawn(may_chu::api_tai_khoan::tu_dang_nhap_lai::chay_nen(st.clone()));
+    let luu = || -> Value { serde_json::from_slice(&fs::read(tam.0.join("bi_mat/chatgpt-web.json")).expect("đọc")).expect("json") };
+    let khoa_cua = |v: &Value, t: &str| v["phien_dang_nhap_tu_dong"][format!("{t}@example.com")]["du_lieu"]["access_token"].as_str().expect("khoá").to_string();
+    for _ in 0..80 {
+        if duong(&so).iter().filter(|d| d.ends_with("/refresh-jwt")).count() == 2 && khoa_cua(&luu(), "a") != cu {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let v = luu();
+    assert_eq!((khoa_cua(&v, "lac"), khoa_cua(&v, "tay"), khoa_cua(&v, "xa")), (cu.clone(), cu.clone(), xa));
+    let moi = khoa_cua(&v, "a");
+    assert_ne!(moi, cu);
+    assert!(!duong(&so).iter().any(|d| d.contains("onboard")), "đọc lại phiên không phải đăng nhập");
+
+    let sk = st.nha_cung_cap.tat_ca().iter().find(|n| n.id() == "chatgpt-web").and_then(|n| n.trang_thai_suc_khoe()).expect("sức khoẻ");
+    let a = &sk["tai_khoan"][0];
+    assert_eq!(a["goi"], "free");
+    assert!(a["phien_het_luc"].as_u64() > sk["tai_khoan"][1]["phien_het_luc"].as_u64(), "phiên mới được dùng ngay, không phải khởi động lại: {sk}");
 }

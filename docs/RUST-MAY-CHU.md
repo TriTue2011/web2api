@@ -875,6 +875,26 @@ thư mục dữ liệu**: refresh token chỉ dùng một lần, hai bên cùng 
   module không hiện ở danh sách model và không nhận lượt gọi.
 - Chưa có: hành động thiết bị, hỏi `/wham/usage`. Bước xin mã đã thử với OpenAI thật; chưa có ai duyệt một tài khoản thật.
 
+## Module `chatgpt-web` (tài khoản ChatGPT, kể cả gói Free)
+
+`src/chatgpt_web/` gọi chatgpt.com bằng khoá phiên từ đăng nhập tự động, khai đúng tên `web2api`. Đo trên tài khoản Free thật 24/12/2026:
+
+| Chức năng | Kết quả |
+|---|---|
+| Danh sách model, hạn mức còn lại | Chạy |
+| Tải tệp lên | Chạy |
+| Chuyển giọng nói thành chữ (`/v1/audio/transcriptions`, model `chatgpt-web/transcribe`) | Chạy |
+| Trò chuyện, vẽ ảnh, sửa ảnh | Đã viết đủ, nhưng OpenAI đòi ba mã xác minh do trang chatgpt.com tự sinh (`turnstile`, `proofofwork`, `so`) và trả 403 khi thiếu |
+
+- **Mã xác minh:** w2a không tạo và không lấy các mã này. Mỗi lượt vẫn hỏi lại OpenAI, không bị đòi thì gửi luôn. Bị đòi thì trả
+  501 `verification_required`, nêu tên các mã, và model trò chuyện không hiện trong `/v1/models`. Chỗ nối là `chatgpt_web/xac_minh.rs`.
+- **Đường OpenAI mở cho ứng dụng ngoài** là Codex (`openaicodex`). «Sign in with ChatGPT» cần gói Go trở lên theo trang trợ giúp của OpenAI
+  (đọc 24/12/2026).
+- Nhiều tài khoản: 3 làm việc, còn lại dự trữ; hết hạn mức hoặc phiên hỏng thì chuyển. Sức khoẻ module có tên gói (`goi`), lúc phiên hết
+  hạn (`phien_het_luc`) và hạn mức từng việc.
+- Phiên còn dưới 2 ngày thì được đọc lại từ hồ sơ trình duyệt của lần đăng nhập trước, không nhập mật khẩu (xem «Tự đăng nhập lại»).
+  Bài thử: `tests/chatgpt_web.rs`, với máy chủ giả.
+
 ## Module `claude-web` (trò chuyện bằng tài khoản claude.ai)
 
 `src/claude_web.rs` thay phần chat của `modules/claude-web`. Phiên lấy từ kết quả đăng nhập tự động; đăng nhập xong là chat
@@ -912,13 +932,16 @@ module. Đăng nhập xong là có model `muse2api/muse`, không khởi động 
 `src/api_tai_khoan/tu_dang_nhap_lai.rs`, chạy nền từ `main.rs`. Nhà cung cấp báo email có phiên không còn được nhận
 (`NhaCungCapChat::phien_hong`); vòng nền tìm tài khoản đã lưu của đúng module đó rồi đăng nhập lại qua `may-dang-nhap` và nạp
 phiên mới vào nhà cung cấp đang chạy. Lượt chat gặp phiên hỏng chuyển tài khoản hoặc báo lỗi ngay, không chờ trình duyệt.
-Hiện có `gemini-web`, `claude-web` và `muse2api`.
+Hiện có `gemini-web`, `claude-web`, `chatgpt-web` và `muse2api`.
 
 - Chỉ làm khi công tắc «Tự đăng nhập lại khi phiên hết hạn» bật (mặc định bật). Bỏ qua tài khoản tạm dừng, đang có người bấm
   đăng nhập, hoặc đang bị chốt «cần người» (captcha, xác minh). Cookie dán tay không có tài khoản nên không tự làm được.
 - Mỗi tài khoản một lượt, lượt sau cách 1 giờ rồi giãn gấp đôi tới 24 giờ, kể cả khi đăng nhập được mà phiên lại hỏng. Dịch vụ
   đăng nhập tắt thì thử lại sau 5 phút. Trang gửi mã về email (Claude đăng nhập bằng email) thì chờ người nhập mã. Đổi mật
   khẩu của tài khoản thì được thử lại ngay. Trần 3 lượt mỗi giờ của đăng nhập tay vẫn áp dụng.
+- **Phiên ChatGPT sắp hết hạn** (`phien_sap_het`, còn dưới 2 ngày): hỏi `GET /v1/chatgpt/{hồ sơ}/refresh-jwt` của `may-dang-nhap` để đọc
+  phiên đang mở sẵn trong hồ sơ. Chỉ nhận khoá mới của đúng người dùng cũ (`sub`) và có hạn xa hơn; phiên dán tay thì bỏ qua. Không được
+  thì thử lại sau 1 giờ, giãn dần tới 24 giờ, phiên cũ vẫn dùng tới khi hết hạn.
 - Cookie Google đổi liên tục khi đang chạy. Mỗi phút bản mới được ghi vào `bi_mat/gemini-web.json` (`phien_doi`), để khởi động
   lại máy chủ không mất phiên.
 - `gemini-web` luôn được đăng ký, ẩn cho tới khi cài module, khai cookie hoặc có tài khoản đăng nhập tự động. Khai
@@ -996,7 +1019,7 @@ Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một d
 | `facebook` | đổi token, lấy Trang, đăng chữ, ảnh, video | tải đủ ảnh rồi mới đưa lên; bài «không rõ kết quả» cũng tính vào khoảng nghỉ 30 giây; mã Trang phải là số | ảnh chỉ kiểm byte đầu tệp, không giải mã thử |
 | `zalo-bot` | gửi chữ theo đích, nhận tin qua `/api/webhook/zalo-bot/<bí mật>` | kiểm từng token bằng `getMe` lúc cài; đích trùng bị từ chối; chưa nối được thì gửi lại một lần | gửi tệp; tự đăng ký webhook với Zalo (phải tự gọi `setWebhook`) |
 | `home-assistant` | liệt kê, trạng thái, điều khiển theo bảng miền, khu vực | đọc đúng `/api/template` (trả văn bản) nên có khu vực; miền ngoài nhóm được phép không khai hành động; thiết bị mất kết nối thì báo lỗi; đèn chỉ bật/tắt không khai chỉnh sáng; bình nóng lạnh đặt được nhiệt độ | khớp câu nói với thiết bị (`khop_nhanh.py`) |
-| `mikrotik-routeros` | máy trong mạng, cổng và tốc độ, CPU/RAM/nhiệt độ, WireGuard, Kid Control; chỉ đọc | máy có trạng thái nối/mất nối và lần cuối thấy; nhiệt độ đọc ở `/system/health` (RouterOS 7); bỏ MAC của chính router; tên ưu tiên ghi chú đặt trên router; không giới hạn 500 dòng | báo tin khi có máy lạ |
+| `mikrotik-routeros` | máy trong mạng, cổng và tốc độ, CPU/RAM/nhiệt độ, WireGuard, Kid Control; chỉ ra cài đặt làm điện thoại rớt mạng; khi có tài khoản điều khiển: máy lạ chờ duyệt, chặn có hạn hoặc không, giới hạn tốc độ, đặt tên, xoá máy | mọi việc ghi đều chỉ có ở bản Rust (xem `THAM-CHIEU.md`); máy có trạng thái nối/mất nối và lần cuối thấy; nhiệt độ đọc ở `/system/health` (RouterOS 7); bỏ MAC của chính router; tên ưu tiên ghi chú đặt trên router; không giới hạn 500 dòng; báo máy lạ là việc của sổ thiết bị ở lõi | bật/tắt VPN; ép DNS; nhóm máy |
 | `zte-e2633` | máy đang nối WiFi (tên, IP, băng tần, sóng); chỉ đọc | cả tiến trình giữ một phiên, bấm Lưu lại dùng tiếp phiên đó; phiên bị người khác giành thì chờ đủ khoảng cách mới đăng nhập lại; bộ phát báo lỗi 5xx không bị coi là hết phiên; đọc nhiều nhất 30 giây một lần | — |
 | `cameranha` | chụp ảnh (go2rtc thẳng, hoặc go2rtc/RTSP qua `dich-vu/camera`), cảnh báo Frigate qua webhook, phát tiếng và bộ đàm qua loa | chưa bật `cho_ai_xem` thì không khai hành động chụp, bật lên thì phải xác nhận lại thiết bị; lưu là hỏi thật dịch vụ phụ hoặc danh sách luồng go2rtc; đăng ký bảng camera trước mỗi lượt gọi nên dịch vụ phụ khởi động lại vẫn chạy; mỗi camera chỉ trả cảnh báo của mình; chữ «đ» trong tên thành «d» nên mã thiết bị có thể khác bản Python | — |
 | `chitieu` | sổ chi tiêu theo hũ: ghi, sửa, tách, xoá khoản chi, ngân sách, thống kê, đề xuất, tạm ứng công ty | dùng tiếp tệp `du_lieu/chi-tieu/chi_tieu.db` của bản Python; sổ chọn theo mã người gọi (`NguonThucThe::thuc_hien_cho`), lệnh được duyệt hộ thì vào sổ người yêu cầu; mỗi hành động là một giao dịch nên hai khoản cùng lúc không cùng lọt cổng «vượt tổng»; ghi được khoản của ngày đã qua; tệp hỏng thì báo và giữ nguyên | đọc email ngân hàng để tự ghi |
@@ -1060,10 +1083,6 @@ gọi dạng `anh_ai/<nơi>/<tên model>`. Viết lại theo tài liệu của t
 
 **Module không chuyển sang Rust:**
 
-- `chatgpt-web` (trò chuyện): đường chat của chatgpt.com đòi vượt bước kiểm tra chống bot. Máy chủ không vượt bước đó. Dùng gói ChatGPT
-  để trò chuyện thì liên kết Codex (`openaicodex`), là đường OpenAI mở cho ứng dụng ngoài. Phiên ChatGPT web lấy từ đăng nhập tự động
-  hiện chưa có nơi dùng; chưa đo được phiên đó có gọi được Codex hay không.
-  Đo 23/12/2026: `chat-requirements` (chế độ khách) trả `turnstile`, `proofofwork` và `so` đều bắt buộc.
 - `ho-so-google`: đăng nhập và giữ hồ sơ Google là việc của `dich-vu/may-dang-nhap`, máy chủ gọi thẳng dịch vụ đó.
 - `tro-ly`: khối dựng sẵn cho một vòng lặp AI chưa từng được viết; không có hành động nào cho người dùng và không nơi nào gọi tới.
 - `maytram`: bản Python chưa dùng được với máy thật, vì lõi chưa có đường cho máy trạm nối vào và chưa có chương trình chạy trên máy trạm.
@@ -1114,4 +1133,5 @@ vào nhật ký hai lần: ý định kèm tên người gọi trước khi ch�
 nhóm và chỉ trả câu nhắc. Nhật ký HTTP ghi mẫu tuyến (`/api/webhook/{module}/{ma}`), không ghi đường thật vì bí mật nằm trong đường.
 
 Đã đo với máy chủ giả (`tests/module_rust_ai.rs`, `tests/module_rust.rs`, `tests/module_rust_kenh.rs`, `tests/module_rust_tuya.rs`, `tests/module_rust_mikrotik.rs`,
+`tests/module_rust_mikrotik_dieu_khien.rs`,
 `tests/module_rust_zte.rs`, `tests/module_rust_nha_tien_ich.rs`, `tests/module_rust_doi_song.rs`); chưa thử với thiết bị, bot và Trang thật.

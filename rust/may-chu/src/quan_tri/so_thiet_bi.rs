@@ -535,6 +535,8 @@ fn lay_cau_hinh_bao(state: &AppState) -> Result<Response, LoiApi> {
         .unwrap_or_default();
     let (ds_dich, _) = trich_dich_hop_le(state, &raw_dich);
     ch.insert("dich".to_string(), Value::Array(ds_dich));
+    let co_the_chon = gui_ra::moi_kenh(state).into_iter().map(|(m, k)| json!({"module": m, "ten": k.ten.as_ref().unwrap_or(&k.kenh_id), "kenh_id": k.kenh_id}));
+    ch.insert("co_the_chon".to_string(), co_the_chon.collect());
     Ok(json_no_store(Value::Object(ch)))
 }
 

@@ -76,13 +76,11 @@ pub(crate) fn phien_hong(state: &AppState) -> Vec<PhienHong> {
 }
 
 async fn mot_vong(state: &AppState, so: &mut SoThu) {
-    let hong: Vec<(String, String)> = state
-        .nha_cung_cap
-        .tat_ca()
-        .iter()
-        .flat_map(|n| n.phien_hong().into_iter().map(|email| (n.id().to_owned(), email)))
-        .collect();
-    if hong.is_empty() || !tu_dang_nhap_lai_bat(&state.cau_hinh, state.bo_giai_ma.as_ref()) {
+    let gom = |lay: fn(&dyn crate::nha_cung_cap::NhaCungCapChat) -> Vec<String>| -> Vec<(String, String)> {
+        state.nha_cung_cap.tat_ca().iter().flat_map(|n| lay(n.as_ref()).into_iter().map(|email| (n.id().to_owned(), email))).collect()
+    };
+    let (hong, sap_het) = (gom(|n| n.phien_hong()), gom(|n| n.phien_sap_het()));
+    if (hong.is_empty() && sap_het.is_empty()) || !tu_dang_nhap_lai_bat(&state.cau_hinh, state.bo_giai_ma.as_ref()) {
         return;
     }
     let Ok(kho) = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()) else { return };
@@ -92,6 +90,28 @@ async fn mot_vong(state: &AppState, so: &mut SoThu) {
             thu(state, so, str_cua(ban_ghi, "module_id").trim(), id, ban_ghi).await;
         }
     }
+    for (module, email) in sap_het {
+        if let Some((id, ban_ghi)) = tim(state, &bang, &kho, &module, &email) {
+            doc_lai(state, so, id, ban_ghi).await;
+        }
+    }
+}
+
+/// Phiên sắp hết hạn: đọc lại từ hồ sơ trình duyệt. Không được thì thôi, tới lúc hết hạn thật đã có đăng nhập lại.
+async fn doc_lai(state: &AppState, so: &mut SoThu, id: &str, ban_ghi: &Map<String, Value>) {
+    let khoa = format!("doc-lai:{id}");
+    let cap_nhat = ban_ghi.get("cap_nhat").cloned().unwrap_or(Value::Null);
+    let truoc = so.get(&khoa).filter(|l| l.cap_nhat == cap_nhat);
+    if truoc.is_some_and(|l| l.luc.elapsed() < l.cho) || str_cua(ban_ghi, "trang_thai") == "tam_dung" {
+        return;
+    }
+    let cho = truoc.map_or(CHO_LAI, |l| (l.cho * 2).min(CHO_LAI_TOI_DA));
+    let (module, email) = (str_cua(ban_ghi, "module_id").trim(), che_email(str_cua(ban_ghi, "email")));
+    match may_dang_nhap::doc_lai_phien(state, id, ban_ghi).await {
+        Ok(()) => tracing::info!(module, %email, "đã lấy phiên mới trước khi phiên cũ hết hạn"),
+        Err(ma_loi) => tracing::info!(module, %email, %ma_loi, "chưa lấy được phiên mới, phiên cũ vẫn đang dùng"),
+    }
+    so.insert(khoa, LanThu { luc: Instant::now(), cho, cap_nhat });
 }
 
 /// Tài khoản đã lưu của phiên hỏng: thuộc chính module đó, hoặc được nối tới nó (đăng nhập ở một nơi, gọi AI ở nơi khác cùng nhóm).

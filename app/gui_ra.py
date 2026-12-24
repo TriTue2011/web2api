@@ -144,6 +144,16 @@ def _ds_kenh_hop_le(ds) -> list[dict] | None:
     return ra
 
 
+def kenh_cua(so, module_id: str) -> list[dict]:
+    """Đích đang gửi được của một module; rỗng khi module không gửi ra được hoặc đọc hỏng."""
+    tim = _lay_module(so, module_id)
+    try:
+        return (_ds_kenh_hop_le(tim[0].kenh_ra()) or []) if tim else []
+    except Exception as e:
+        log.warning("module %s.kenh_ra() ném %s", module_id, type(e).__name__)
+        return []
+
+
 def _ghi_nhat_ky(module: str, kenh_id: str | None, ket_qua: str, do_dai: int) -> None:
     muc = "thong_tin" if ket_qua == "ok" else "canh_bao"
     kenh_bam = hashlib.sha256(f"{module}:{kenh_id}".encode()).hexdigest()[:16] if kenh_id else None

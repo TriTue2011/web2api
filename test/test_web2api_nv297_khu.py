@@ -292,11 +292,11 @@ def test_nha_mang_chip_dung_demo_du_lieu_that_cua_module_khong_id_ky_thuat_cai_d
         assert "12.345" in chu and "17,5 %" in chu and "Tổng truy vấn DNS" in chu and "Bảo vệ DNS" in chu
         trang.chup("nha-mang-dns")
         assert trang.js("[...document.querySelectorAll('[data-o]')].find((o) => o.textContent.includes('Thời gian xử lý')).textContent").count("Chưa có dữ liệu") == 1
-        # chip «Chờ duyệt»: không module nào cấp → báo thẳng, không mục giả
+        # chip «Chờ duyệt»: sổ chưa có máy nào → báo thẳng, không mục giả
         trang.bam("document.querySelector('[data-chip=\"cho_duyet\"]')", "chip Chờ duyệt")
-        trang.cho("document.querySelector('#chua-co-du-lieu')", mo_ta="trạng thái rỗng thật")
+        trang.cho("(document.querySelector('so-may-mang .rong') || {}).textContent === 'Không có máy lạ.'", mo_ta="sổ rỗng thật")
         # KHÔNG id kỹ thuật, KHÔNG phân loại rủi ro, KHÔNG «Thiết bị» chung ở bất kỳ chip nào
-        for chip in ("thiet_bi", "dns", "vpn", "cho_duyet"):
+        for chip in ("cho_duyet", "thiet_bi", "dns", "vpn"):
             trang.bam(f"document.querySelector('[data-chip=\"{chip}\"]')", chip)
             time.sleep(0.2)
             chu = chu_trang(trang)
@@ -380,6 +380,56 @@ def test_hang_cho_phe_duyet_khach_van_hien_de_quan_tri_duyet(trang, tmp_path, mo
         except AssertionError:
             xac_nhan_lai_step_up(trang)
             trang.cho("!document.querySelector('#hang-cho')", han=20, mo_ta="hàng chờ rỗng sau step-up")
+
+
+@chrome
+def test_so_may_mang_cho_phep_mo_ca_router_va_ten_may_la_khong_chay_duoc(trang, tmp_path, monkeypatch):
+    """Chip «Chờ duyệt»: tên máy lạ tự khai chỉ là chữ; «Cho phép» mở đường ở router rồi mới ghi sổ; chọn kênh báo; khổ 375."""
+    doc_hai = "<img src=x onerror=window.__hong=1>"
+    may = {"id": "0211aa000001", "ten": "", "loai": "may_mang", "nhom": "may", "rui_ro_mac_dinh": "doc",
+           "thuoc_tinh": {"mac": "02:11:aa:00:00:01", "ip": "192.0.2.41", "quyen_ra_mang": "cho_duyet", "ghi_chu": "chờ duyệt, chưa ra Internet"},
+           "tinh_nang": [{"hanh_dong": "cho_phep", "mo_ta": "Cho ra Internet", "chi_quan_tri": True, "rui_ro": "ghi",
+                          "tham_so": {"type": "object", "required": [], "additionalProperties": False, "properties": {}}}]}
+    mod = tao_module("mang-gia", "mg", loai="thiet_bi", giao_dien=GD_MANG, thuc_the=[may], trang_thai={may["id"]: {"gia_tri": "len", "don_vi": None, "luc": None, "hop_le": True}})
+    mod["module.py"] = mod["module.py"].replace(b'        TRANG_THAI["bao_ve"] =', b'        open(__file__ + ".goi", "a").write(hanh_dong + "\\n")\n        THUC_THE[0]["thuoc_tinh"].update(quyen_ra_mang="duoc_phep", ghi_chu=None)\n        TRANG_THAI["bao_ve"] =')
+
+    def dong_so(mac, trang_thai, ten=None, tu_khai=None):
+        return {"mac": mac, "ten": ten, "ten_tu_khai": tu_khai, "trang_thai": trang_thai, "lan_dau": "2026-12-24T01:00:00Z", "lan_cuoi": "2026-12-24T01:00:00Z",
+                "nguon": "mg", "ip": "192.0.2.41", "ngau_nhien": True, "da_bao": {}, "lan_loi_bao": {}}
+    with loi_that(tmp_path, monkeypatch, {"mang-gia": mod}) as w:
+        cai(w, "mang-gia")
+        (tmp_path / "so_thiet_bi.json").write_text(json.dumps({"da_chot": True, "tam_dung": False, "trang_thai_nguon": {},
+            "cau_hinh_bao": {"bat": False, "dich": [], "bao_mac_ngau_nhien": "gop"},
+            "thiet_bi": {m["mac"]: m for m in (dong_so("02:11:aa:00:00:01", "quen", tu_khai=doc_hai), dong_so("02:11:aa:00:00:02", "la", tu_khai="may-hai"), dong_so("02:11:aa:00:00:03", "quen", ten="Tivi"))}}))
+        dang_nhap_quan_tri(trang, w.url)
+        trang.khung(375, 800, dien_thoai=True)
+        vao(trang, w, "Nha.dc.html#mang")
+        trang.bam("document.querySelector('[data-chip=\"cho_duyet\"]')", "chip Chờ duyệt")
+        trang.cho("document.querySelectorAll('.ds-may > li').length === 2", han=15, mo_ta="máy router đang giữ lại cũng nằm ở «Máy lạ»")
+        chu = trang.js("document.querySelector('.ds-may').innerText")
+        assert doc_hai in chu and "chờ duyệt, chưa ra Internet" in chu and trang.js("window.__hong === undefined && !document.querySelector('.ds-may img')")
+        assert trang.js("document.documentElement.scrollWidth <= window.innerWidth"), "tràn ngang ở 375px"
+        trang.chup("nha-mang-cho-duyet-375")
+        nut = "[...[...document.querySelectorAll('.ds-may > li')].find((l) => l.innerText.includes('%s')).querySelectorAll('button')].find((b) => b.textContent === '%s')"
+        trang.bam(nut % ("onerror", "Cho phép"), "Cho phép")
+        try:
+            trang.cho("document.querySelectorAll('.ds-may > li').length === 1", han=5, mo_ta="còn một máy lạ")
+        except AssertionError:
+            xac_nhan_lai_step_up(trang)
+            trang.cho("document.querySelectorAll('.ds-may > li').length === 1", han=20, mo_ta="còn một máy lạ sau step-up")
+        assert (tmp_path / "modules" / "mang-gia" / "module.py.goi").read_text() == "cho_phep\n"
+        trang.bam(nut % ("may-hai", "Đặt tên"), "Đặt tên")
+        trang.go(".ds-may input", "Máy của khách")
+        trang.bam(nut.replace("l.innerText", "l.innerHTML") % ("Tên cho may-hai", "Lưu"), "Lưu tên")
+        trang.cho("document.querySelector('.ds-may').innerText.includes('Máy của khách')", mo_ta="tên mới")
+        trang.bam(nut % ("Máy của khách", "Xoá khỏi sổ"), "Xoá khỏi sổ")
+        assert "02:11:aa:00:00:02" in json.loads((tmp_path / "so_thiet_bi.json").read_text())["thiet_bi"], "chưa xác nhận thì chưa xoá"
+        trang.bam(nut % ("Máy của khách", "Xoá"), "Xoá")
+        trang.cho("document.querySelector('.ds-may').innerText.includes('Không có máy lạ.')", mo_ta="hết máy lạ")
+        so = json.loads((tmp_path / "so_thiet_bi.json").read_text())["thiet_bi"]
+        assert set(so) == {"02:11:aa:00:00:01", "02:11:aa:00:00:03"} and so["02:11:aa:00:00:01"]["trang_thai"] == "quen"
+        trang.bam("document.querySelector('.khoi-bao button')", "Đổi báo tin")
+        assert "Chưa có kênh nhắn tin nào" in trang.js("document.querySelector('.khoi-bao').innerText")
 
 
 @chrome

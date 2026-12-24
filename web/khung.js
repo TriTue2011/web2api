@@ -860,6 +860,8 @@
   }
   // Lõi điền `ten` = id khi module không đặt tên: coi như chưa có tên (không để id kỹ thuật lộ ra cho người dùng).
   const tenThat = (e) => (e && e.ten && e.ten !== e.id ? e.ten : '');
+  // Dòng phụ dưới tên: địa chỉ và câu ghi chú module tự đặt.
+  const phuCua = (e) => [e.thuoc_tinh && e.thuoc_tinh.ip, e.thuoc_tinh && e.thuoc_tinh.ghi_chu].filter((x) => x && typeof x === 'string').join(' · ');
   const cauDau = (s) => String(s || '').split(/[.\n]/)[0].trim();
 
   const khu = {
@@ -988,7 +990,7 @@
         const hoi = s.hdHoi && s.hdHoi.id === e.id ? s.hdHoi : null;
         return {
           ten: tenThat(e) || (e.loai === 'may_mang' ? 'Máy chưa đặt tên' : 'Thiết bị'),
-          phu: (e.thuoc_tinh && e.thuoc_tinh.ip) || '', coPhu: !!(e.thuoc_tinh && e.thuoc_tinh.ip),
+          phu: phuCua(e), coPhu: !!phuCua(e),
           giaTri: g.chu, lopGiaTri: g.coDL ? 'gia-tri' : 'gia-tri chua-co', luc: g.coDL && e.trang_thai.luc ? 'cập nhật ' + tuongDoi(e.trang_thai.luc) : '',
           hd, coHd: hd.length > 0,
           hoiXn: !!hoi, xnChu: !hoi ? '' : (nguyHiem || hoi.h.nguyHiem ? 'Xác nhận «' + hoi.nhan + '» cho «' + (tenThat(e) || 'thiết bị') + '»?' : hoi.nhan)
@@ -1008,6 +1010,7 @@
           thoi: () => comp.setState({ hdHoi: null })
         };
       }) : [];
+      const coSo = chipId === 'cho_duyet' && laQuanTri(comp);
       const chuaCo = !!chip && !laCaiDat && !nhung && s.thucThe !== null && !s.thucTheChuaCo && !s.thucTheLoi && o.length === 0 && chuaNoi.length === 0;
 
       // Chip «Cài đặt» (luôn ẩn tới khi bấm): từng module một khối, giá trị đã lưu thu gọn, bí mật «••••• đã lưu» + Đổi.
@@ -1033,7 +1036,7 @@
         hangChip: chips.map((c) => ({ id: c.id, nhan: c.nhan, on: c.id === chipId ? 'true' : 'false', chon: chon(c.id) })), coChip: chips.length > 0,
         laDuLieu: !!chip && !laCaiDat, laCaiDat, dangDoc: !!chip && !laCaiDat && !nhung && s.thucThe === null && mods.some((m) => m.da_lien_ket),
         coNhung: !!duongNhung, khongNhung: !duongNhung, nhungDuong: duongNhung || '', nhungNhan: nhung ? nhung.nhan : '',
-        chuaNoi, coChuaNoi: chuaNoi.length > 0, o, coO: o.length > 0, chuaCo,
+        chuaNoi, coChuaNoi: chuaNoi.length > 0, o, coO: o.length > 0, chuaCo: chuaCo && !coSo, coSo,
         tinNoi: s.tinNoi, hdTin: s.hdTin, hdLoi: s.hdLoi, cd,
         hangCho, coHangCho: hangCho.length > 0, soHangCho: hangCho.length
       };
@@ -1340,6 +1343,126 @@
     customElements.define('md-chu', class extends HTMLElement {
       static get observedAttributes() { return ['chu']; }
       attributeChangedCallback() { this.replaceChildren(markdownRaDom(this.getAttribute('chu') || '')); }
+    });
+  }
+
+  // ---------- Sổ máy trong mạng: <so-may-mang> ----------
+  // Chip mang mã `cho_duyet` của bất kỳ module mạng nào cũng hiện sổ này. Tên máy, tên kênh là chữ do máy lạ tự khai: chỉ
+  // dựng bằng createElement/textContent. Máy có thực thể khai hành động `cho_phep` (router điều khiển được) thì «Cho phép»
+  // mở luôn đường ra Internet, không chỉ đánh dấu trong sổ.
+  const NHAN_SO = [['la', 'Máy lạ'], ['quen', 'Đã quen'], ['bo_qua', 'Bỏ qua']];
+  const nut = (chu, bam, lop) => { const b = document.createElement('button'); b.type = 'button'; b.className = lop || 'nut-chu'; b.textContent = chu; b.onclick = bam; return b; };
+  const the = (ten, lop, ...con) => { const e = document.createElement(ten); if (lop) e.className = lop; e.append(...con.filter((c) => c != null && c !== '')); return e; };
+  if (typeof customElements !== 'undefined' && !customElements.get('so-may-mang')) {
+    customElements.define('so-may-mang', class extends HTMLElement {
+      connectedCallback() {
+        if (this.vung) return;
+        this.loc = 'la'; this.tim = ''; this.moBao = false; this.so = []; this.tt = null; this.bao = null; this.router = new Map(); this.tin = null;
+        this.o = the('input', 'o'); this.o.type = 'search'; this.o.placeholder = 'Tìm tên, IP, MAC'; this.o.maxLength = 60;
+        this.o.setAttribute('aria-label', 'Tìm máy trong sổ');
+        this.o.oninput = () => { this.tim = boDau(this.o.value.trim()); this.veDong(); };
+        this.dau = the('div', 'dau-so'); this.dong = the('ul', 'ds-may'); this.khoiBao = the('div', 'khoi-bao');
+        this.vung = the('section', 'the so-may', this.dau, this.o, this.dong, this.khoiBao);
+        this.replaceChildren(this.vung);
+        this.tai();
+      }
+      async tai() {
+        try {
+          const [so, tt, bao, tb] = await Promise.all(['api/so-thiet-bi', 'api/so-thiet-bi/trang-thai', 'api/so-thiet-bi/bao', 'api/thiet-bi'].map((d) => goi(d)));
+          this.so = Array.isArray(so.j) ? so.j : []; this.tt = tt.j || {}; this.bao = bao.j || {};
+          this.router = new Map(((tb.j && tb.j.thuc_the) || []).filter((e) => e.thuoc_tinh && e.thuoc_tinh.mac
+            && (e.tinh_nang || []).some((t) => t && t.hanh_dong === 'cho_phep')).map((e) => [e.thuoc_tinh.mac, e]));
+        } catch (e) { this.tin = { loi: true, chu: 'Chưa đọc được sổ máy: ' + e.message }; }
+        this.ve();
+      }
+      async lam(viec, chu) {
+        if (this.dangLam) return;
+        this.dangLam = true; this.tin = null; this.vung.setAttribute('aria-busy', 'true');
+        try { const r = await viec(); this.tin = { chu: typeof r === 'string' ? r : chu }; }
+        catch (e) { this.tin = { loi: true, chu: 'Chưa làm được: ' + e.message }; }
+        this.dangLam = false; this.vung.removeAttribute('aria-busy');
+        await this.tai();
+      }
+      // Máy đang bị router giữ lại chờ duyệt luôn nằm ở mục «Máy lạ», kể cả khi sổ từng ghi là quen.
+      nhomCua(m) { const e = this.router.get(m.mac); return e && e.thuoc_tinh.quyen_ra_mang === 'cho_duyet' ? 'la' : m.trang_thai; }
+      doi(m, json) { return goi('api/so-thiet-bi/' + encodeURIComponent(m.mac), { method: 'PATCH', json }); }
+      async choPhep(m) {
+        const e = this.router.get(m.mac); const dang = e && e.thuoc_tinh.quyen_ra_mang;
+        // Mở đường ra Internet trước: hỏng thì máy vẫn nằm ở mục «Máy lạ» để bấm lại.
+        if (e && dang && dang !== 'duoc_phep') {
+          const d = 'api/thiet-bi/' + encodeURIComponent(e.id);
+          if (e.cho_xac_nhan) await goi(d + '/xac-nhan', { method: 'POST', json: {} });
+          await goi(d + '/hanh-dong', { method: 'POST', json: { hanh_dong: 'cho_phep', tham_so: {}, xac_nhan: true } });
+        }
+        await this.doi(m, { trang_thai: 'quen' });
+      }
+      ve() {
+        const t = this.tt || {}; const con = [];
+        if (this.tin) { const p = the('p', 'bao ' + (this.tin.loi ? 'bao-loi' : 'bao-tot'), this.tin.chu); p.setAttribute('role', this.tin.loi ? 'alert' : 'status'); con.push(p); }
+        if (t.loi_kho) con.push(the('p', 'bao bao-loi', 'Tệp sổ máy đang hỏng nên không đọc được.'));
+        const hong = Object.entries(t.trang_thai_nguon || {}).filter(([, v]) => v && v.trang_thai && !['ok', 'trong'].includes(v.trang_thai));
+        if (hong.length) con.push(the('p', 'bao bao-vang', 'Chưa đọc được máy từ: ' + hong.map(([k]) => k).join(', ') + '. Sổ có thể thiếu máy mới.'));
+        if (t.tam_dung) con.push(the('div', 'bao bao-vang dong-nut', the('span', 'gian', 'Có quá nhiều máy lạ cùng lúc nên đã tạm dừng báo tin.'),
+          nut('Tiếp tục báo', () => this.lam(() => goi('api/so-thiet-bi/tiep-tuc', { method: 'POST', json: {} }), 'Đã báo tin trở lại.'), 'nut nut-nho')));
+        if (!t.da_chot && this.so.length) con.push(the('div', 'bao bao-vang dong-nut', the('span', 'gian', 'Lần đầu dùng: bấm nếu mọi máy đang có đều là của nhà. Từ đó máy mới mới tính là lạ.'),
+          nut('Tất cả là máy nhà', () => this.lam(() => goi('api/so-thiet-bi/chot', { method: 'POST', json: {} }), 'Đã ghi mọi máy đang có là máy quen.'), 'nut nut-nho nut-chinh')));
+        const chip = the('div', 'dong-nut', ...NHAN_SO.map(([ma, nhan]) => {
+          const b = nut(nhan + ' (' + this.so.filter((m) => this.nhomCua(m) === ma).length + ')', () => { this.loc = ma; this.ve(); });
+          b.setAttribute('aria-pressed', String(this.loc === ma)); return b;
+        }));
+        this.dau.replaceChildren(...con, chip);
+        this.veDong(); this.veBao();
+      }
+      veDong() {
+        const ds = this.so.filter((m) => this.nhomCua(m) === this.loc && (!this.tim || boDau([m.ten, m.ten_tu_khai, m.ip, m.mac].filter(Boolean).join(' ')).includes(this.tim)))
+          .sort((a, b) => String(b.lan_dau || '').localeCompare(String(a.lan_dau || '')));
+        this.dong.replaceChildren(...(ds.length ? ds.map((m) => this.motMay(m)) : [the('li', 'rong', this.tim ? 'Không có máy nào khớp.' : this.loc === 'la' ? 'Không có máy lạ.' : 'Chưa có máy nào.')]));
+      }
+      motMay(m) {
+        const ten = m.ten || m.ten_tu_khai || 'Máy chưa có tên'; const e = this.router.get(m.mac); const cho = e && e.thuoc_tinh.ghi_chu;
+        const luc = m.lan_dau ? 'thấy lần đầu ' + tuongDoi(m.lan_dau) : ''; const nhom = this.nhomCua(m);
+        const li = the('li', '', the('span', 'ten-o', ten),
+          the('span', 'phu', [m.ip, m.mac, luc, m.ngau_nhien ? 'máy tự đổi địa chỉ MAC' : '', cho].filter(Boolean).join(' · ')));
+        const hang = the('div', 'dong-nut');
+        const xoa = (chu) => { hang.replaceChildren(the('span', 'gian', 'Xoá «' + ten + '» khỏi sổ? Máy vào lại sẽ tính là máy lạ.'),
+          nut('Xoá', () => this.lam(() => goi('api/so-thiet-bi/' + encodeURIComponent(m.mac), { method: 'DELETE' }), chu), 'nut nut-nguy nut-nho'), nut('Thôi', () => this.veDong())); };
+        const datTen = () => {
+          const o = the('input', 'o gian'); o.maxLength = 60; o.value = m.ten || ''; o.setAttribute('aria-label', 'Tên cho ' + ten);
+          const luu = () => this.lam(() => this.doi(m, { ten: o.value.trim() || null }), 'Đã đổi tên.');
+          o.onkeydown = (ev) => { if (ev.key === 'Enter') luu(); };
+          hang.replaceChildren(o, nut('Lưu', luu, 'nut nut-chinh nut-nho'), nut('Thôi', () => this.veDong())); o.focus();
+        };
+        if (nhom !== 'quen') hang.append(nut('Cho phép', () => this.lam(() => this.choPhep(m), 'Đã cho phép «' + ten + '».'), 'nut nut-chinh nut-nho'));
+        hang.append(nut('Đặt tên', datTen));
+        if (nhom === 'la') hang.append(nut('Bỏ qua', () => this.lam(() => this.doi(m, { trang_thai: 'bo_qua' }), 'Sẽ không báo «' + ten + '» nữa.')));
+        if (nhom === 'quen') hang.append(nut('Coi là lạ', () => this.lam(() => this.doi(m, { trang_thai: 'la' }), 'Đã chuyển «' + ten + '» về máy lạ.')));
+        hang.append(nut('Xoá khỏi sổ', () => xoa('Đã xoá «' + ten + '» khỏi sổ.')));
+        li.append(hang); return li;
+      }
+      veBao() {
+        const b = this.bao; if (!b) return;
+        const dich = b.dich || []; const khoa = (d) => d.module + '/' + d.kenh_id; const dang = new Set(dich.map(khoa));
+        const tom = b.bat && dich.length ? 'Báo tin khi có máy lạ: đang bật, gửi tới ' + dich.length + ' nơi.' : b.bat ? 'Báo tin khi có máy lạ: đã bật nhưng chưa chọn nơi nhận.' : 'Báo tin khi có máy lạ: đang tắt.';
+        const mo = nut(this.moBao ? 'Đóng' : 'Đổi', () => { this.moBao = !this.moBao; this.veBao(); }); mo.setAttribute('aria-expanded', String(this.moBao));
+        const con = [the('div', 'gon-hang', the('span', 'gia-tri-gon', tom), mo)];
+        if (this.moBao) {
+          const danhDau = (chu, bat) => { const o = document.createElement('input'); o.type = 'checkbox'; o.checked = bat; return [the('label', 'chon', o, the('span', '', chu)), o]; };
+          const [hBat, oBat] = danhDau('Bật báo tin', !!b.bat);
+          const kenh = (b.co_the_chon || []).map((k) => { const [h, o] = danhDau(k.ten + ' (' + k.module + ')', dang.has(khoa(k))); return { k, h, o }; });
+          const nn = the('select', 'o', ...[['gop', 'Gộp lại một tin'], ['co', 'Báo từng máy'], ['khong', 'Không báo']].map(([v, chu]) => { const o = the('option', '', chu); o.value = v; return o; }));
+          nn.value = b.bao_mac_ngau_nhien || 'gop';
+          const luu = () => goi('api/so-thiet-bi/bao', { method: 'PUT', json: { bat: oBat.checked, bao_mac_ngau_nhien: nn.value, dich: kenh.filter((x) => x.o.checked).map((x) => ({ module: x.k.module, kenh_id: x.k.kenh_id })) } });
+          con.push(hBat, ...(kenh.length ? kenh.map((x) => x.h) : [the('p', 'phu', 'Chưa có kênh nhắn tin nào. Cài một module nhắn tin ở trang Module trước.')]),
+            the('label', 'truong', the('span', 'nhan-truong', 'Máy tự đổi địa chỉ MAC (iPhone, Android)'), nn),
+            the('div', 'dong-nut', nut('Lưu', () => this.lam(luu, 'Đã lưu.'), 'nut nut-chinh nut-nho'),
+              nut('Lưu và gửi thử', () => this.lam(async () => {
+                await luu(); const { j } = await goi('api/so-thiet-bi/bao/thu', { method: 'POST', json: {} });
+                if (!j.ok) throw new Error('có nơi không nhận được tin thử.');
+                return 'Đã gửi tin thử tới ' + j.ket_qua.length + ' nơi.';
+              }))));
+        }
+        this.khoiBao.replaceChildren(...con);
+      }
     });
   }
 

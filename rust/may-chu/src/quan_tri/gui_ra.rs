@@ -373,6 +373,12 @@ pub async fn gui_http_ra_ngoai(
 }
 
 /// Lấy danh sách đích gửi hợp lệ của một module kênh ra đã đăng ký.
+/// Mọi kênh đang gửi được, kèm module của nó. Module đọc kênh hỏng thì bỏ qua module đó.
+pub(crate) fn moi_kenh(state: &AppState) -> Vec<(String, KenhDich)> {
+    let mot = |m: String| lay_danh_sach_kenh(state, &m).unwrap_or_default().into_iter().map(move |k| (m.clone(), k));
+    state.quan_tri.gui_ra.ds_id().into_iter().flat_map(mot).collect()
+}
+
 pub(crate) fn lay_danh_sach_kenh(state: &AppState, module: &str) -> Result<Vec<KenhDich>, LoiApi> {
     let provider = state.quan_tri.gui_ra.lay_provider(module).ok_or_else(|| {
         LoiApi::new(

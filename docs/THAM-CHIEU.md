@@ -46,7 +46,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Phụ thuộc module (`can_module` + đếm tham chiếu): cài thì đề nghị cài cái thiếu (không tự cài lén), gỡ cái đang được cần → `409`, gỡ provider cuối thì hỏi giữ hay gỡ cái chung | Có — kiểm bằng test NV73 | 17/10/2026 |
 | Nguồn module từ git: báo module mới/bản mới, cài, tự cài module mới có điều kiện, bản mới của module đã cài luôn chờ duyệt | Có (chưa thử với GitHub thật) | 0.1.0-khung · 10–11/10/2026 |
 | Module `gemini-web` (Gemini bản web, cookie Google) | Thử nghiệm — chat stream/không stream + xoay vòng nhiều tài khoản, kiểm với máy chủ giả; tái dùng hồ sơ Google NV93 + model theo tài khoản (NV91-P3: mã ổn định, `available_cho`, định tuyến theo model); **chưa kiểm với dịch vụ thật**; ảnh/video chưa làm | 0.1.0 · 17/10/2026 |
-| Module `chatgpt-web` (ChatGPT bản web, Bearer token) | Thử nghiệm — chat stream/không stream + xoay vòng nhiều token theo mã lỗi, gắn danh_tinh_id của kho danh tính, kiểm với máy chủ giả; tái dùng hồ sơ Google NV93 (gói Free/Plus/Pro suy từ `/backend-api/accounts/check`, model theo gói); **chưa kiểm với dịch vụ thật**; ảnh/video chưa làm | 0.1.0 · 17/10/2026 |
+| Module `chatgpt-web` (ChatGPT bản web, Bearer token) | Thử nghiệm — chat stream/không stream + xoay vòng nhiều token theo mã lỗi, gắn danh_tinh_id của kho danh tính, kiểm với máy chủ giả; tái dùng hồ sơ Google NV93 (gói Free/Plus/Pro suy từ `/backend-api/accounts/check`, model theo gói); **chưa kiểm với dịch vụ thật**; ảnh/video chưa làm. Bản Rust đo với tài khoản Free thật 24/12/2026: model, hạn mức, tải tệp, giọng nói thành chữ chạy; trò chuyện và vẽ bị OpenAI đòi mã xác minh | 0.1.0 · 17/10/2026 |
 | Module `openaicodex` (OpenAI Codex, đăng nhập OAuth PKCE) | Có — đăng nhập OAuth (state dùng một lần có hạn, redirect khớp tuyệt đối, bộ nghe callback chỉ loopback và tự đóng), lưu/làm mới token (khoá chống đua + lùi dần + phân loại lỗi theo cấu trúc), theo dõi hạn mức từ header `x-codex-*`/`/wham/usage`, tài khoản deactivated chờ duyệt; kiểm với máy chủ OAuth/Codex giả; **chưa kiểm với tài khoản thật** | 20/10/2026 |
 | Module `grok-web` (Grok Web qua giao thức web grok.com, cookie người dùng) | Thử nghiệm — kiểm với máy chủ WebSocket giả; gắn danh tính chung (NV80, cùng khuôn NV77); tái dùng hồ sơ Google NV93 (Cloudflare → nhận bằng cấu trúc → `can_nguoi`, không tự tích/giải); **chưa kiểm với grok.com thật** (cần cookie tài khoản thật) | 0.1.0 · 17/10/2026 |
 | Module `grok-api` (Grok API, khoá API chính thức xAI qua endpoint OpenAI) | Có — chat stream/không stream, xoay nhiều khoá + cho khoá nghỉ theo phân loại lỗi cấu trúc, kiểm với máy chủ giả; **chưa kiểm với api.x.ai thật** (cần khoá xAI thật) | 17/10/2026 |
@@ -77,7 +77,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Công cụ khôi phục quản trị dòng lệnh (`python3 -m app.khoi_phuc_quan_tri dat-lai-mat-khau|tat-2fa`): đặt lại mật khẩu/tắt 2FA trên máy chủ, không đường web tương đương, ghi nhật ký `quan_tri` mỗi lần dùng | Có — kiểm với thư mục dữ liệu tạm (NV67 nhóm 5, việc 13) | 17/10/2026 |
 | API dán hàng loạt + tiến độ đăng nhập lần lượt (`POST /api/tai-khoan/dan-hang-loat`, `POST /api/tai-khoan/dang-nhap-hang-loat/bat-dau`, `GET …/trang-thai`, `POST …/dung`): tách dòng không lộ mật khẩu, một lượt chạy một lúc (lượt thứ hai → `409`), module chưa hỗ trợ thì dòng `bo_qua` (không phải lỗi), chạy tiếp bằng `bo_qua_email` | Có — kiểm với module giả (NV67 nhóm 3, việc 7); **chưa có giao diện** | 17/10/2026 |
 | `zalo-bot` — kênh Zalo Bot hai chiều (chuẩn `kenh_ra` + nhận tin qua webhook của lõi, chuẩn `tin_vao` NV117): gửi ra mỗi đích khai rõ `id → bot → chat_id` (không «bot mặc định»), tin dài tách ở ranh giới dòng tối đa 5 tin, token trong URL → chặn log URL, mã lỗi ngắn không lộ `description` thô; nhận vào phiên dịch payload Zalo (`result.message`) → tin chuẩn, nhiều bot chung một URL webhook nên ánh xạ `chat.id` → đích đã khai, chat lạ bị bỏ (đếm `bo_qua_chat_la`) | Có — kiểm với Zalo giả cục bộ (NV114 chiều gửi, NV117 chiều nhận); **chưa kiểm với Zalo thật** | 19/10/2026 |
-| Module `mikrotik-routeros` (kiểm soát mạng LAN từ router MikroTik, CHỈ ĐỌC) | Có (0.2.0) — đọc DHCP lease + bảng host, cổng mạng, tài nguyên router, WireGuard, Kid Control qua RouterOS API (TLS 8729); tự động dọn máy vắng; chỉ đọc theo cấu tạo, kiểm với máy chủ RouterOS giả; **chưa kiểm với router thật** | 02/11/2026 |
+| Module `mikrotik-routeros` (kiểm soát mạng LAN từ router MikroTik, mặc định chỉ đọc) | Có (0.3.0) — đọc DHCP lease + bảng host, cổng mạng, tài nguyên router, WireGuard, Kid Control qua RouterOS API (TLS 8729); tự động dọn máy vắng; máy chủ Rust thêm chẩn đoán rớt mạng và điều khiển (duyệt máy lạ, chặn, giới hạn tốc độ); kiểm với RouterOS giả và RouterOS 7.20.5 chạy ảo; **chưa kiểm với router thật** | 24/12/2026 |
 | Module `adguard` (AdGuard Home trong LAN: thống kê DNS chặn quảng cáo + bật/tắt bảo vệ, NV278) | Có (0.1.0) — tổng truy vấn, số bị chặn, tỉ lệ chặn, thời gian xử lý trung bình, số bộ lọc đang bật, top miền bị chặn, top máy khách qua `/control/stats`; hành động `bao_ve` duy nhất là `nguy_hiem` theo cấu trúc, qua phê duyệt của lõi; chỉ IP riêng LAN, ghim IP chống DNS rebinding; không trả nguyên nhật ký truy vấn; kiểm với máy chủ AdGuard giả + test leo thang quyền ở tầng lõi; **chưa kiểm với AdGuard thật** | 02/11/2026 |
 | Module `khoa-cua` (khoá cửa Tuya qua Open API — thiết bị nhà, chuẩn C1): trạng thái khoá + nhật ký mở/đóng + học tên người từ mã mở; mở khoá LUÔN `nguy_hiem` theo cấu trúc, quản trị phải qua cửa sổ xác nhận lại (mã dùng một lần, hết hạn 120 giây), mọi lần mở ghi nhật ký bất biến, điều khiển mặc định TẮT | Có — kiểm với khoá giả + MockTransport (NV169); **chưa kiểm với khoá cửa thật** | 20/10/2026 |
 | Module `home-assistant` (Home Assistant, thiết bị nhà — chuẩn C1): đọc `GET /api/states`, điều khiển `POST /api/services/<miền>/<dịch vụ>` theo bảng ánh xạ nội bộ, khu vực qua `POST /api/template` theo lô; địa chỉ kiểm bằng `app/tu_xa.py` + ghim IP chống DNS rebinding; rủi ro theo cấu trúc miền (lock/alarm/water_heater/valve/cover-garage → `nguy_hiem`); miền chạy mã tuỳ ý không bao giờ điều khiển được | Có — kiểm với máy chủ HA giả (NV118); **chưa kiểm với Home Assistant thật** | 18/10/2026 |
@@ -2657,9 +2657,9 @@ chối → tạm ngừng 30 phút rồi tự hồi phục; đọc hỏng là l�
 | `van_tay_tls` | không | — | 64 ký tự hex (SHA-256 của chứng chỉ bộ phát) để ghim |
 | `khoang_cach_dang_nhap_phut` | không | `"10"` | số phút 1–1440: giãn cách tối thiểu giữa các lần đăng nhập lại |
 
-### Module mikrotik-routeros — Nguồn máy mạng từ router MikroTik (chỉ đọc)
+### Module mikrotik-routeros — Nguồn máy mạng từ router MikroTik
 
-**Mô tả.** Nguồn kiểm soát mạng LAN cho sổ thiết bị (phiên bản 0.2.0): đọc bảng DHCP lease
+**Mô tả.** Nguồn kiểm soát mạng LAN cho sổ thiết bị (phiên bản 0.3.0): đọc bảng DHCP lease
 (`/ip/dhcp-server/lease/print`) và bảng host (`/interface/bridge/host/print`) của
 router MikroTik qua RouterOS API (giao thức câu-từ nhị phân, TLS cổng `8729` mặc
 định), gộp theo địa chỉ MAC thành thực thể chuẩn thiết bị C1 (`loai="may_mang"`,
@@ -2676,8 +2676,9 @@ giao thức tự viết, không thêm gói). Hạng: `A` (mã của dự án). T
 **Cần gì.**
 - Router MikroTik trong LAN bật dịch vụ `api-ssl` (cổng `8729` mặc định), hoặc
   `api` (cổng `8728`) nếu bật cờ `cho_phep_khong_ma_hoa` (không khuyến nghị).
-- Tài khoản RouterOS — khuyến nghị tạo tài khoản chỉ có quyền đọc (nhóm `read`)
-  trong `/user`, vì module chỉ gọi các lệnh `.../print`.
+- Tài khoản RouterOS — khuyến nghị tạo tài khoản chỉ có quyền đọc (nhóm có `read` và `api`)
+  trong `/user`, vì phần đọc chỉ gọi các lệnh `.../print`.
+- Muốn điều khiển (chỉ máy chủ Rust): một tài khoản THỨ HAI, nhóm có `read,write,api`.
 - Mạng ra tới địa chỉ RouterOS API của router (khớp `tai_nguyen.mang_ra`).
 - RAM/đĩa: chưa đo (chỉ socket ngắn hạn mỗi lần đọc).
 
@@ -2723,6 +2724,9 @@ giao thức tự viết, không thêm gói). Hạng: `A` (mã của dự án). T
 | `chu_ky_nhanh_giay` | Không | Mặc định `15`. Chu kỳ đọc nhanh cho cổng và Kid Control (giây, kẹp 10–3600). |
 | `chu_ky_cham_giay` | Không | Mặc định `120`. Chu kỳ đọc chậm cho tài nguyên, WireGuard và bảng máy (giây, kẹp 30–3600). |
 | `ngay_giu_may_vang` | Không | Mặc định `14`. Số ngày giữ máy vắng mặt khỏi mạng (kẹp 1–365) trước khi ngừng báo trong sổ thiết bị. |
+| `tai_khoan_dieu_khien` | Không | Chỉ máy chủ Rust. Để trống thì module chỉ xem. |
+| `mat_khau_dieu_khien` | Không | Mật khẩu của tài khoản điều khiển; lưu riêng trong kho bí mật. |
+| `dia_chi_web2api` | Không | `IP:cổng` của web2api nhìn từ router. Router gọi thử mỗi 30 giây; hỏng quá 90 giây thì tự tắt luật chờ duyệt. |
 | `bat_kid_control` | Không | Mặc định `true`. «true» đọc tốc độ từng máy qua /ip/kid-control/device/print nếu router hỗ trợ. |
 | `bot_token` | Có | Token bot từ @BotFather. Lưu riêng dạng bí mật, không trả lại; trong lúc gọi, logger `httpx`/`httpcore` bị nâng lên WARNING vì token nằm trong URL. |
 | `dich` | Không | Danh sách đích dạng JSON: `[{"id", "ten", "chat_id", "chu_de"?}]`. `id` do chủ máy đặt, duy nhất; `chat_id` là id chat Telegram; `chu_de` là id chủ đề (topic) trong nhóm, tuỳ chọn. Đích nào gửi tới chat nào do đích đã khai quyết định — không có «bot mặc định». |
@@ -2763,8 +2767,34 @@ curl -s -H "Authorization: Bearer $K" $W/api/thiet-bi | \
 - Dọn máy vắng mặt: mốc thời gian vắng mặt lưu tại `<WEB2API_DATA>/du_lieu/mikrotik-routeros/thay_lan_cuoi.json` quyền 0600.
 
 **Giới hạn.**
-- CHỈ ĐỌC: `thuc_hien` luôn từ chối; muốn điều khiển router thì dùng module khác.
-- Chưa kiểm với router MikroTik thật (chỉ kiểm với máy chủ RouterOS giả dựng bằng thư viện chuẩn trong test).
+- Bản Python CHỈ ĐỌC: `thuc_hien` luôn từ chối.
+- Chưa kiểm với router MikroTik thật.
+- Máy tự đặt địa chỉ tĩnh, không xin DHCP, thì không có trong bảng cấp địa chỉ nên không điều khiển được. Máy chờ duyệt vẫn ra được
+  bằng IPv6 nếu router cấp IPv6.
+
+**Cài đặt làm điện thoại rớt mạng (chỉ máy chủ Rust, chỉ đọc).** Thực thể `mikrotikrouteros.de_rot_mang` đếm số chỗ; hành động `xem`
+trả từng chỗ kèm lệnh sửa. Các chỗ được soi, đều là thứ nằm lại trên router dù phần mềm đặt ra nó đã tắt:
+
+| Mã | Chuyện gì xảy ra |
+|---|---|
+| `arp_reply_only` | Cổng LAN để ARP «reply-only»: điện thoại ngủ quá hạn thuê hoặc bị xoá khỏi bảng cấp địa chỉ thì có WiFi mà không có mạng |
+| `chi_cap_may_da_khai` | DHCP «static-only»: iPhone, Android tự đổi MAC thì không được cấp địa chỉ |
+| `tu_choi_dia_chi` | Lease `block-access=yes`: máy không được cấp địa chỉ nên tự ngắt WiFi |
+| `chan_theo_ip` | Luật chặn theo danh sách IP mà địa chỉ đó nay thuộc máy khác |
+| `bop_toc_do_theo_ip` | Hàng đợi tĩnh theo IP mà địa chỉ đó nay thuộc máy khác |
+| `han_thue_ngan` | Hạn thuê dưới 10 phút |
+
+**Điều khiển (chỉ máy chủ Rust, chỉ quản trị).** Có khi đã nhập tài khoản điều khiển. Trên từng máy: `cho_phep`, `chan`
+(`phut`; 0 là tới khi cho phép lại), `gioi_han_toc_do` (`tai_xuong`, `tai_len` Mbit/s; 0 là không giới hạn), `dat_ten`,
+`xoa_khoi_router`. Trên `mikrotikrouteros.cho_duyet` («Máy lạ phải chờ duyệt»): `bat`, `tat`. Trên `de_rot_mang`: `sua_arp`.
+
+- Máy chờ duyệt hoặc bị chặn vẫn giữ địa chỉ và WiFi, chỉ không ra Internet; cho phép là có mạng ngay. Duyệt ở Nhà → Mạng → «Chờ duyệt».
+- Máy lạ lọt được 0,1–0,2 giây ngay sau khi nhận địa chỉ, trước khi router xếp nó vào danh sách chờ (đo trên RouterOS 7.20.5).
+- Bật chờ duyệt thì mọi máy đang có được duyệt sẵn trước, danh sách chờ đặt cho máy chủ DHCP là bước cuối cùng.
+- Router tự tắt luật chờ duyệt khi không gọi được web2api (đo: 120 giây sau khi web2api chết); web2api chạy lại thì báo quản trị, không tự đóng cổng lại.
+- Từ chối chặn hay xoá cổng ra mạng, máy chủ DNS của mạng DHCP và máy đang chạy web2api.
+- Trên router chỉ thêm: danh sách `w2a-cho`, `w2a-quen`, `w2a-chan`, hai luật và một mục Netwatch có ghi chú bắt đầu bằng `w2a:`.
+  `tat` gỡ luật chờ duyệt, Netwatch và danh sách chờ; địa chỉ đã giữ riêng cho từng máy thì để nguyên.
 
 ### Module adguard — AdGuard Home trong LAN (NV278)
 
@@ -5108,7 +5138,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `POST /api/so-thiet-bi/chot` | Có | Chốt sổ lần đầu: đánh dấu mọi máy `la` thành `quen` và đặt `da_chot=true` |
 | `POST /api/so-thiet-bi/tiep-tuc` | Có | Tiếp tục báo tự động sau khi bị tạm dừng chống bão |
 | `PUT /api/so-thiet-bi/bao` | Có | Cấu hình kênh báo máy lạ: `bat`, `dich: [{module, kenh_id}]`, `bao_mac_ngau_nhien: "gop"|"co"|"khong"` |
-| `GET /api/so-thiet-bi/bao` | Có | Xem cấu hình kênh báo máy lạ hiện tại kèm trạng thái hợp lệ của các đích |
+| `GET /api/so-thiet-bi/bao` | Có | Xem cấu hình kênh báo máy lạ hiện tại kèm trạng thái hợp lệ của các đích; `co_the_chon` là mọi kênh đang gửi được |
 | `POST /api/so-thiet-bi/bao/thu` | Có | Thử nghiệm gửi tin tới các đích báo máy lạ đã cấu hình |
 | `GET /api/kenh-vao/nguoi` | Có | Danh sách người trong sổ phân quyền kênh vào |
 | `PUT /api/kenh-vao/nguoi` | Có | Thêm hoặc sửa vai trò của một người trong sổ phân quyền (`module`, `nguoi_id`, `vai`, `ten`) |
