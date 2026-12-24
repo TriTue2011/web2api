@@ -4,6 +4,8 @@
 //! Khi kho hỏng → trả `503 kho_loi` (riêng `GET /trang-thai` trả `200` với `loi_kho: true`).
 //! Mọi tuyến yêu cầu quyền quản trị (`can_quan_tri`) và gắn `Cache-Control: no-store`.
 
+pub mod quet;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;

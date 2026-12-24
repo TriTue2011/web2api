@@ -158,15 +158,15 @@ Quy ước cột **Xác thực** trong bảng dưới đây:
 | 93 | `GET` | `/api/tim-kiem/nguon` | `app/tuyen.py:2365` | QT | `may-chu` | Chưa port | Liệt kê nguồn tri thức & `so_do_tim_kiem` |
 | 94 | `POST` | `/api/tim-kiem` | `app/tuyen.py:2371` | V1_AUTH (`tim_kiem`) | `may-chu` | Chưa port | Port `app/tri_thuc.py` + `app/quy_trinh.py` (RRF k=60, lọc nhiều mặt, cây, phễu ≤ 8 tầng) |
 | 95 | `POST` | `/api/tim-kiem/muc-luc` | `app/tuyen.py:2381` | V1_AUTH (`tim_kiem`) | `may-chu` | Chưa port | Gọi `muc_luc()` của module, giới hạn độ sâu 6 & 2000 nút |
-| 96 | `GET` | `/api/so-thiet-bi` | `app/so_thiet_bi.py:601` | QT | `may-chu` | Chưa port | Port `app/so_thiet_bi.py`: đọc `so_thiet_bi.json` (KhoHong → 503) |
-| 97 | `GET` | `/api/so-thiet-bi/trang-thai` | `app/so_thiet_bi.py:629` | QT | `may-chu` | Chưa port | Trạng thái vòng quét & cờ chống bão máy lạ |
-| 98 | `POST` | `/api/so-thiet-bi/chot` | `app/so_thiet_bi.py:688` | QT | `may-chu` | Chưa port | Chốt danh sách thiết bị đã biết |
-| 99 | `POST` | `/api/so-thiet-bi/tiep-tuc` | `app/so_thiet_bi.py:710` | QT | `may-chu` | Chưa port | Tiếp tục báo sau khi tạm dừng do bão máy lạ |
-| 100 | `PUT` | `/api/so-thiet-bi/bao` | `app/so_thiet_bi.py:724` | QT | `may-chu` | Chưa port | Cấu hình đích báo máy lạ qua `gui_ra` |
-| 101 | `GET` | `/api/so-thiet-bi/bao` | `app/so_thiet_bi.py:806` | QT | `may-chu` | Chưa port | Xem cấu hình đích báo máy lạ |
-| 102 | `POST` | `/api/so-thiet-bi/bao/thu` | `app/so_thiet_bi.py:821` | QT | `may-chu` | Chưa port | Gửi tin thử tới đích báo máy lạ |
-| 103 | `PATCH` | `/api/so-thiet-bi/{mac:path}` | `app/so_thiet_bi.py:875` | QT | `may-chu` | Chưa port | Chuẩn hoá MAC, cập nhật tên/trạng thái `quen`/`la`/`bo_qua` |
-| 104 | `DELETE` | `/api/so-thiet-bi/{mac:path}` | `app/so_thiet_bi.py:972` | QT | `may-chu` | Chưa port | Xoá bản ghi MAC khỏi `so_thiet_bi.json` |
+| 96 | `GET` | `/api/so-thiet-bi` | `app/so_thiet_bi.py:601` | QT | `may-chu` | Đã port | Port `app/so_thiet_bi.py`: đọc `so_thiet_bi.json` (KhoHong → 503) |
+| 97 | `GET` | `/api/so-thiet-bi/trang-thai` | `app/so_thiet_bi.py:629` | QT | `may-chu` | Đã port | Trạng thái vòng quét & cờ chống bão máy lạ |
+| 98 | `POST` | `/api/so-thiet-bi/chot` | `app/so_thiet_bi.py:688` | QT | `may-chu` | Đã port | Chốt danh sách thiết bị đã biết |
+| 99 | `POST` | `/api/so-thiet-bi/tiep-tuc` | `app/so_thiet_bi.py:710` | QT | `may-chu` | Đã port | Tiếp tục báo sau khi tạm dừng do bão máy lạ |
+| 100 | `PUT` | `/api/so-thiet-bi/bao` | `app/so_thiet_bi.py:724` | QT | `may-chu` | Đã port | Cấu hình đích báo máy lạ qua `gui_ra` |
+| 101 | `GET` | `/api/so-thiet-bi/bao` | `app/so_thiet_bi.py:806` | QT | `may-chu` | Đã port | Xem cấu hình đích báo máy lạ |
+| 102 | `POST` | `/api/so-thiet-bi/bao/thu` | `app/so_thiet_bi.py:821` | QT | `may-chu` | Đã port | Gửi tin thử tới đích báo máy lạ |
+| 103 | `PATCH` | `/api/so-thiet-bi/{mac:path}` | `app/so_thiet_bi.py:875` | QT | `may-chu` | Đã port | Chuẩn hoá MAC, cập nhật tên/trạng thái `quen`/`la`/`bo_qua` |
+| 104 | `DELETE` | `/api/so-thiet-bi/{mac:path}` | `app/so_thiet_bi.py:972` | QT | `may-chu` | Đã port | Xoá bản ghi MAC khỏi `so_thiet_bi.json` |
 | 105 | `GET` | `/api/kenh-vao/nguoi` | `app/kenh_vao.py:725` | QT | `may-chu` | Chưa port | Đọc `kenh_vao.json` (KhoHong → 503) |
 | 106 | `PUT` | `/api/kenh-vao/nguoi` | `app/kenh_vao.py:735` | QT | `may-chu` | Chưa port | Cấp quyền người gửi (`quan_tri`/`nguoi_dung`/`chi_xem`) |
 | 107 | `DELETE` | `/api/kenh-vao/nguoi/{module}/{nguoi_id:path}` | `app/kenh_vao.py:780` | QT | `may-chu` | Chưa port | Xoá quyền người gửi |
@@ -1015,7 +1015,7 @@ Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một d
 | `thuthach` | nhận ra trang đang đòi CAPTCHA, mã OTP, mã hai lớp rồi báo cần người; không giải | cùng kết quả với bản Python trên 26 trang mẫu; không nhầm cách vẽ ô v2 theo lệnh (`render=explicit`) thành v3; nhật ký không ghi trang và địa chỉ đưa vào |
 | `tro-ly-giao-vien` | ra đề, chấm bài, gợi ý, giáo án, kho đề và kết quả chấm riêng từng người | câu có đáp án thì tự so, không tốn lượt AI; chủ đề ngân hàng không có, bài tự luận, gợi ý, giáo án mới nhờ AI và chỉ quản trị dùng được; không chấm được thì báo cần thầy cô xem, không đoán điểm; sửa các lệnh bản Python hỏng (ra câu tiếng Anh, suy lớp, mạch kiến thức, chấm đề đã lưu), không chấm «15» là đúng khi đáp án là «5», không ra bài chính tả cho môn Vật lí; đọc được kho đề cũ |
 | `zalo-ca-nhan` | gửi, nhận tin bằng tài khoản Zalo cá nhân qua `dich-vu/zalo-ca-nhan`; gửi được một tệp mỗi tin | API không chính thức, Zalo có thể khoá tài khoản; máy chủ khởi động lại thì bỏ qua tin cũ dịch vụ còn giữ (bản Python chạy lại lệnh cũ); nhiều tệp thì báo không hỗ trợ thay vì chỉ gửi tệp đầu | chưa thử với tài khoản thật |
-| `youtube` | tìm bài YouTube, Zing; phát ra loa, tạm dừng, chuyển bài, đổi loa, phát playlist; tạo, nhập, thêm, xoá playlist | cần hai nơi: `dich-vu/youtube-phat` (tìm bài, giải luồng, giữ playlist) và module `home-assistant` có tích hợp TriTue YouTube Player (ra lệnh cho loa, tự sang bài kế); loa phải được quản trị xác nhận ở trang Thiết bị; chỉ báo xong khi Home Assistant đã nhận lệnh (bản Python ghi «đang phát» mà không loa nào kêu); ra lệnh cho loa chỉ dành cho quản trị | tua và sửa hàng đợi: dịch vụ chưa có đường, trang tự ẩn nút; đường `/m/youtube/api/…` không có ở bản Rust, Home Assistant nối thẳng dịch vụ; chưa thử với loa thật |
+| `youtube` | tìm bài YouTube, Zing; phát ra loa, tạm dừng, chuyển bài, tua, âm lượng cả nhóm, chỉ tiếng hay có hình trên tivi, đổi loa, chỉnh lệch loa, phát playlist lần lượt hoặc trộn; hàng đợi chung của nhà (cùng danh sách với thẻ Home Assistant, cần tích hợp 0.27.19 trở lên); tạo, nhập, thêm, xoá playlist | cần hai nơi: `dich-vu/youtube-phat` (tìm bài, giải luồng, giữ playlist) và module `home-assistant` có tích hợp TriTue YouTube Player (ra lệnh cho loa, tự sang bài kế); loa phải được quản trị xác nhận ở trang Thiết bị; chỉ báo xong khi Home Assistant đã nhận lệnh (bản Python ghi «đang phát» mà không loa nào kêu); ra lệnh cho loa chỉ dành cho quản trị | tua chỉ chạy trên loa có nhận lệnh tua; sửa hàng đợi của phiên (thêm, bỏ bài giữa playlist đang phát) chưa có, dùng hàng đợi chung; đường `/m/youtube/api/…` không có ở bản Rust, Home Assistant nối thẳng dịch vụ; chưa thử với loa thật |
 | `lich-ics` | xem sự kiện sắp tới của nhiều lịch ICS, tải lại ngay để kiểm; chỉ đọc | nhận cả `webcal://`; sự kiện cả ngày hôm nay và sự kiện đang diễn ra vẫn hiện; tính mọi kiểu lặp của RFC 5545, bỏ buổi đã huỷ, hiểu tên múi giờ của Outlook nhờ luật giờ trong tệp; một lịch hỏng không làm mất lịch khác, tải hỏng thì dùng bản cũ kèm ghi chú; mỗi chặng chuyển hướng đều kiểm lại địa chỉ; đường dẫn không vào lỗi hay nhật ký; tệp tối đa 10 MB, 20.000 sự kiện | — |
 | `rclone` | xem, đọc, tải về, tải lên, chuyển, xoá, cấu hình kho qua `dich-vu/rclone` | chưa bật `ghi_bat` thì không có thiết bị ghi, xoá, cấu hình; cấu hình kho chỉ dành cho quản trị; thư mục tải lên không được chứa hay nằm trong thư mục dữ liệu của máy chủ | — |
 | `vnc-xa` | tạo, mở, đóng hồ sơ trình duyệt riêng qua `dich-vu/trinh-duyet`; người dùng tự đăng nhập trên màn hình noVNC; đưa cookie sang module khác | xem mục «Màn hình trình duyệt từ xa» | máy tự điều khiển hồ sơ (việc đăng nhập tự động do `dich-vu/may-dang-nhap` làm) |
@@ -1089,6 +1089,11 @@ kiểm tham số, mức rủi ro và nhật ký; việc nào cần người xác
 module khác phải khai `chi_quan_tri`. Trạng thái thiết bị có thêm cờ `mat_ket_noi` do module đặt khi không liên lạc được với thiết
 bị, để không phải đoán theo câu chữ. Nơi nhận báo tin dùng chung `cau_hinh_bao.dich` của sổ thiết bị (`PUT /api/so-thiet-bi/bao`,
 hoặc hành động `dat_noi_nhan` của `nha-tien-ich`).
+
+**Vòng quét máy trong mạng nhà** (`quan_tri/so_thiet_bi/quet.rs`) chạy mỗi 60 giây (`WEB2API_CHU_KY_SO_THIET_BI_GIAY`): gom máy từ các
+module có khai địa chỉ MAC, ghi vào sổ và nhắn tin khi có máy lạ. Lần nạp sổ đầu tiên không báo. Vòng này chỉ đọc và nhắn tin, không
+chặn máy nào. Nhiều máy lạ cùng lúc (hơn 5 máy và hơn nửa số máy đang có) thì gửi một tin rồi tạm dừng. Hỏi router và gửi tin đều ở ngoài
+khoá sổ, nên việc quản trị duyệt trong lúc quét không bị ghi đè như bản Python.
 
 **Trần tham số hành động** là 8 KB. Chuỗi mà module khai `maxLength` lớn hơn (âm thanh cho loa, tệp cấu hình) thì theo mức khai đó.
 Yêu cầu của khách phải chờ duyệt vẫn giữ trần 8 KB vì được lưu vào kho.

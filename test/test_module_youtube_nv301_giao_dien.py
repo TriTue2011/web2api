@@ -47,6 +47,7 @@ THU_MUC_MODULE = GOC / "modules" / "youtube"
 MODULE_PY = THU_MUC_MODULE / "module.py"
 TRANG_HTML = THU_MUC_MODULE / "web" / "index.html"
 TRANG_JS = THU_MUC_MODULE / "web" / "trang.js"
+RUST_YOUTUBE = pathlib.Path(__file__).resolve().parents[1] / "rust/may-chu/src/module_rust/youtube.rs"
 
 VIDEO_1 = "dQw4w9WgXcQ"
 VIDEO_2 = "9bZkp7q19f0"
@@ -325,6 +326,12 @@ def test_trang_tab_du_id_chu_va_khong_dung_inner_html():
     khai = set()
     for e in asyncio.run(m.thuc_the()):
         khai.update(t["hanh_dong"] for t in e["tinh_nang"])
-    goi = set(re.findall(r"hanhDong(?:Doc)?\('([^']+)'", js))
-    assert goi <= khai, f"trang.js gọi hành động module không khai: {goi - khai}"
+    # Hai máy chủ dùng chung trang này: việc chỉ bản Rust có thì bản Rust phải khai,
+    # và nút của nó ẩn sẵn (data-can), chỉ hiện khi máy chủ khai.
+    khai_rust = set(re.findall(r'\bhanh_dong\("([a-z_]+)"', RUST_YOUTUBE.read_text(encoding="utf-8")))
+    goi = set(re.findall(r"(?:hanhDong(?:Doc)?|lamHangChung)\('([^']+)'", js))
     assert goi, "không tìm thấy lời gọi hành động nào trong trang.js"
+    assert goi <= khai | khai_rust, f"trang.js gọi hành động không máy chủ nào khai: {goi - khai - khai_rust}"
+    can = re.findall(r'<[^>]*data-can="([a-z_]+)"[^>]*>', html)
+    assert can and set(can) <= khai_rust - khai
+    assert all(" hidden" in the for the in re.findall(r"<[^>]*data-can=[^>]*>", html))

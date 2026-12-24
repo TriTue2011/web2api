@@ -312,7 +312,7 @@ impl TrangThaiThietBi {
         self.bo_phat.phat(sk, snap);
     }
 
-    fn danh_sach_nguon(&self) -> Vec<Arc<dyn NguonThucThe>> {
+    pub(crate) fn danh_sach_nguon(&self) -> Vec<Arc<dyn NguonThucThe>> {
         khoa(&self.nguon).clone()
     }
 

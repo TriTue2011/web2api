@@ -139,6 +139,10 @@
       <div id="tien-do"></div>
     </div>
     <p class="phu" id="thoi-gian" aria-live="off"></p>
+    <div data-can="am_luong" hidden>
+      <label class="phu" for="o-am-luong-nhom">Âm lượng mọi loa của nhóm này: <span id="so-am-luong">chưa đặt</span></label>
+      <input id="o-am-luong-nhom" type="range" min="0" max="100" step="1" value="30" disabled style="width:100%;min-height:40px">
+    </div>
     <div class="hang-nut">
       <button class="nut-tron" id="nut-truoc" type="button" disabled aria-label="Bài trước" title="Bài trước"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14 M19 5l-11 7 11 7z"></path></svg></button>
       <button class="nut-tron nut-chinh nut-lon" id="nut-phat-tam-dung" type="button" disabled aria-label="Phát" title="Phát"><svg id="nut-phat-play" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5l11 7-11 7z"></path></svg><svg id="nut-phat-pause" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M7 5h4v14H7z M13 5h4v14h-4z"></path></svg></button>
@@ -192,6 +196,18 @@
     <ul class="ds-kq" id="ds-queue" aria-live="polite"></ul>
   </section>
 
+<section class="the" aria-labelledby="tieu-de-hang-chung" data-can="phat_hang_doi" hidden>
+    <h2 id="tieu-de-hang-chung">Hàng đợi chung của nhà</h2>
+    <p class="phu" id="hang-chung-tom-tat">Chưa có bài nào.</p>
+    <div class="hang-nut">
+      <button class="nut nut-chinh" id="nut-phat-hang-chung" type="button">Phát</button>
+      <button class="nut" id="nut-tron-hang-chung" type="button">Phát trộn</button>
+      <button class="nut" id="nut-xoa-hang-chung" type="button">Xoá hết</button>
+    </div>
+    <p class="bao bao-loi" id="loi-hang-chung" role="alert" hidden></p>
+    <ul class="ds-kq" id="ds-hang-chung" aria-live="polite"></ul>
+  </section>
+
 <section class="the" aria-labelledby="tieu-de-loa">
     <h2 id="tieu-de-loa">Loa &amp; tivi</h2>
     <p class="phu">Chọn loa/tivi rồi bấm «Phát» ở kết quả tìm kiếm hoặc playlist.
@@ -201,6 +217,25 @@
     <div class="ds-chon" id="ds-thiet-bi" role="group" aria-label="Chọn loa/tivi"></div>
     <div class="hang-nut">
       <button class="nut" id="nut-doi-loa" type="button">Áp dụng cho phiên đang chạy</button>
+    </div>
+    <div data-can="phat_hang_doi" hidden>
+      <label class="phu" for="o-am-luong">Âm lượng khi phát, 0–100 (để trống là giữ nguyên)</label>
+      <input class="o" id="o-am-luong" type="number" min="0" max="100" step="1" inputmode="numeric">
+      <label class="phu" for="o-che-do">Bài YouTube trên tivi</label>
+      <select class="o" id="o-che-do">
+        <option value="">Theo từng loa/tivi</option>
+        <option value="tieng">Chỉ tiếng</option>
+        <option value="hinh">Có hình</option>
+      </select>
+    </div>
+    <div data-can="chinh_lech_loa" hidden>
+      <label class="phu" for="o-lech">Loa vang trước hay sau loa khác: chọn đúng một loa ở trên rồi nhập
+        mili giây (âm là phát sớm hơn, 0 là bỏ chỉnh)</label>
+      <div class="hang-nut">
+        <input class="o" id="o-lech" type="number" min="-10000" max="10000" step="10" value="0">
+        <button class="nut" id="nut-lech" type="button">Lưu độ lệch</button>
+      </div>
+      <p class="bao" id="bao-lech" hidden></p>
     </div>
     <p class="bao bao-loi" id="loi-loa" role="alert" hidden></p>
   </section>

@@ -22,8 +22,8 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
-use super::loa::{LenhNhac, Loa, LoaDangPhat};
-use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, goi_http, sach};
+use super::loa::{CachPhat, LenhNhac, Loa, LoaDangPhat};
+use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, TraVe, goi_http, sach};
 use crate::quan_tri::thiet_bi::NguonThucThe;
 use crate::thoi_gian::{ghi_iso_utc_secs, parse_iso_utc_secs, unix_now_secs};
 
@@ -40,6 +40,8 @@ const MAU_TRINH_PHAT: &str =
     "{{ integration_entities('tritue_youtube_player') | map('config_entry_id') | reject('none') | unique | list | to_json }}";
 /// Tích hợp giải xong luồng rồi mới trả lời.
 const CHO_PHAT_NHAC: Duration = Duration::from_secs(100);
+/// Bit «tua được» trong `supported_features` của `media_player`.
+const TUA_DUOC: u64 = 2;
 
 /// Tham số số học duy nhất của một hành động.
 struct ThamSo {
@@ -116,6 +118,18 @@ fn hanh_dong_cua(mien: &str) -> &'static [HanhDong] {
                         he_so: 0.01,
                     }),
                 },
+                HanhDong {
+                    ma: "tua",
+                    mo_ta: "Tua tới giây chọn",
+                    dich_vu: "media_seek",
+                    tham_so: Some(ThamSo {
+                        ten: "giay",
+                        truong_ha: "seek_position",
+                        bien: Some((0.0, 86_400.0)),
+                        nguyen: true,
+                        he_so: 1.0,
+                    }),
+                },
             ];
             DS
         }
@@ -165,6 +179,10 @@ fn rui_ro(mien: &str, device_class: &str) -> &'static str {
     }
 }
 
+fn tua_duoc(attrs: &Value) -> bool {
+    attrs["supported_features"].as_u64().unwrap_or(0) & TUA_DUOC != 0
+}
+
 /// Hành động dùng được trên đúng thiết bị này, kèm biên của tham số.
 fn hanh_dong_duoc(mien: &str, attrs: &Value) -> Vec<(&'static HanhDong, Option<(f64, f64)>)> {
     // Đèn chỉ bật/tắt khai duy nhất chế độ «onoff»: chỉnh sáng không có tác dụng.
@@ -175,7 +193,7 @@ fn hanh_dong_duoc(mien: &str, attrs: &Value) -> Vec<(&'static HanhDong, Option<(
         .iter()
         .filter_map(|h| {
             let Some(t) = &h.tham_so else { return Some((h, None)) };
-            if t.truong_ha == "brightness_pct" && chi_bat_tat {
+            if t.truong_ha == "brightness_pct" && chi_bat_tat || t.truong_ha == "seek_position" && !tua_duoc(attrs) {
                 return None;
             }
             let bien = t.bien.or_else(|| Some((attrs["min_temp"].as_f64()?, attrs["max_temp"].as_f64()?)))?;
@@ -284,6 +302,13 @@ impl HomeAssistant {
     }
 
     async fn goi_cho(&self, het_gio: Duration, pt: Method, duong: &str, than: Option<&Value>) -> Result<Vec<u8>, String> {
+        match self.goi_tho(het_gio, pt, duong, than).await? {
+            t if matches!(t.ma, 200 | 201) => Ok(t.than),
+            t => Err(format!("Home Assistant trả HTTP {}.", t.ma)),
+        }
+    }
+
+    async fn goi_tho(&self, het_gio: Duration, pt: Method, duong: &str, than: Option<&Value>) -> Result<TraVe, String> {
         let url = format!("{}{duong}", self.goc);
         let gan = |yc: reqwest::RequestBuilder| {
             let yc = yc.bearer_auth(&self.token);
@@ -293,9 +318,8 @@ impl HomeAssistant {
             }
         };
         match goi_http(CachGoi { het_gio, ..self.cach }, pt, &url, gan).await {
-            Ok(t) if matches!(t.ma, 200 | 201) => Ok(t.than),
             Ok(t) if t.ma == 401 => Err("Home Assistant không nhận token (401). Tạo token mới rồi cài lại.".into()),
-            Ok(t) => Err(format!("Home Assistant trả HTTP {}.", t.ma)),
+            Ok(t) => Ok(t),
             Err(LoiGoi::KhongNoiDuoc) if self.goc.starts_with("https") && self.cach.kiem_tls => {
                 Err("Không nối được Home Assistant. Nếu chứng chỉ tự ký, đặt «Kiểm chứng chỉ TLS» thành false.".into())
             }
@@ -417,7 +441,7 @@ impl Loa for HomeAssistant {
                 let troi = luc.filter(|_| trang_thai == "playing").map_or(0, |l| unix_now_secs().saturating_sub(l).max(0));
                 v + troi as f64
             });
-            Some(LoaDangPhat { trang_thai, vi_tri })
+            Some(LoaDangPhat { trang_thai, vi_tri, tua_duoc: tua_duoc(a) })
         })
     }
 
@@ -427,8 +451,8 @@ impl Loa for HomeAssistant {
             let ma = serde_json::from_slice::<Vec<String>>(&ma).ok().and_then(|ds| ds.into_iter().next());
             let ma = ma.ok_or("Home Assistant chưa cài tích hợp «TriTue YouTube Player» nên chưa phát ra loa được.")?;
             let (dich_vu, mut than) = match lenh {
-                LenhNhac::Phat { nguon, bai, loa, phien, them_loa, playlist } => {
-                    let mut than = json!({"source": nguon, "target": bai, "entity_id": loa, "join": them_loa});
+                LenhNhac::Phat { nguon, bai, loa, phien, them_loa, playlist, cach } => {
+                    let mut than = kem_cach(json!({"source": nguon, "target": bai, "entity_id": loa, "join": them_loa}), &cach);
                     for (khoa, v) in [("session_id", phien), ("playlist_id", playlist)] {
                         if let Some(v) = v {
                             than[khoa] = json!(v);
@@ -436,6 +460,17 @@ impl Loa for HomeAssistant {
                     }
                     ("play_on_players", than)
                 }
+                LenhNhac::TronPlaylist { playlist, loa, cach } => {
+                    ("play_playlist", kem_cach(json!({"playlist_code": playlist, "entity_id": loa, "shuffle": true}), &cach))
+                }
+                LenhNhac::HangDoiChung { loa, tron, cach } => {
+                    let mut than = kem_cach(json!({"entity_id": loa}), &cach);
+                    if let Some(t) = tron {
+                        than["shuffle"] = json!(t);
+                    }
+                    ("play_queue", than)
+                }
+                LenhNhac::ChinhLech { loa, mili_giay } => ("set_sync_adjust", json!({"entity_id": loa, "adjust_ms": mili_giay})),
                 LenhNhac::ChuyenBai { phien, buoc } => ("skip", json!({"session_id": phien, "step": buoc})),
                 LenhNhac::Dung { phien } => ("stop_session", json!({"session_id": phien})),
                 LenhNhac::BoLoa(loa) => ("remove_players", json!({"entity_id": loa})),
@@ -446,6 +481,32 @@ impl Loa for HomeAssistant {
             kq.map(drop)
         })
     }
+
+    fn hang_doi(&self, doi: Option<Value>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move {
+            let pt = if doi.is_some() { Method::POST } else { Method::GET };
+            let t = self.goi_tho(self.cach.het_gio, pt, &format!("/api/{TICH_HOP_NHAC}/queue"), doi.as_ref()).await?;
+            let v = t.json();
+            match (t.ma, v["error"].as_str()) {
+                (200, _) if v["queue"].is_object() => Ok(v),
+                (400, Some("item_not_found")) => Err("Bài này không còn trong hàng đợi chung.".into()),
+                (400, Some("queue_full")) => Err("Hàng đợi chung đã đầy, xoá bớt bài rồi thêm lại.".into()),
+                (400, Some(e)) => Err(format!("Hàng đợi chung không nhận yêu cầu này ({}).", sach(e, 60))),
+                (404, _) => Err("Tích hợp «TriTue YouTube Player» trong Home Assistant là bản cũ, chưa có hàng đợi chung.".into()),
+                (ma, _) => Err(format!("Home Assistant trả HTTP {ma} khi hỏi hàng đợi chung.")),
+            }
+        })
+    }
+}
+
+fn kem_cach(mut than: Value, cach: &CachPhat) -> Value {
+    if let Some(m) = cach.am_luong {
+        than["volume_level"] = json!(m);
+    }
+    if let Some(h) = cach.co_hinh {
+        than["mode"] = json!(if h { "video" } else { "audio" });
+    }
+    than
 }
 
 fn doc_khu(van_ban: &str) -> HashMap<String, String> {

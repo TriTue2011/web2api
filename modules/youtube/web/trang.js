@@ -69,7 +69,7 @@ async function goi(duong, than) {
 let thucTheXem = '';
 let thucTheDieuKhien = '';
 let ruiRoDieuKhien = '';
-let viecDuoc = null;       // các hành động máy chủ đang mở; bản Rust chưa có tua và sửa hàng đợi
+let viecDuoc = null;       // các hành động máy chủ đang mở; phần nào máy chủ chưa có thì ẩn
 let phienHienTai = null;   // phiên đang hiển thị ở thẻ Đang phát
 let cacPhien = [];
 let phienChon = null;      // id phiên người dùng bấm ở «Nhóm đang phát»
@@ -92,6 +92,12 @@ async function timThucThe() {
   ruiRoDieuKhien = dk.rui_ro || '';
   if (Array.isArray(dk.tinh_nang)) viecDuoc = new Set(dk.tinh_nang.map((h) => h.hanh_dong));
   $('thanh-tien-do').style.cursor = coViec('tua') ? '' : 'default';
+  document.querySelectorAll('[data-can]').forEach((o) => { o.hidden = !coHan(o.getAttribute('data-can')); });
+}
+
+// Khác coViec: chưa biết máy chủ có gì thì coi như không có.
+function coHan(ten) {
+  return !!viecDuoc && viecDuoc.has(ten);
 }
 
 function coViec(ten) {
@@ -173,7 +179,12 @@ function loaDaChon() {
 // Không chọn loa nào thì máy chủ tự dùng loa của phiên đang phát.
 function loaKem() {
   const loa = loaDaChon();
-  return loa.length ? { thiet_bi: loa } : {};
+  const kem = loa.length ? { thiet_bi: loa } : {};
+  if (!coHan('phat_hang_doi')) return kem;
+  const muc = $('o-am-luong').value.trim();
+  if (muc !== '') kem.am_luong = Math.round(Number(muc));
+  if ($('o-che-do').value) kem.che_do = $('o-che-do').value;
+  return kem;
 }
 
 function tenLoa(entityId) {
@@ -208,6 +219,7 @@ function veDangPhat() {
     nutPhat.title = 'Phát';
     $('nut-phat-play').toggleAttribute('hidden', false); $('nut-phat-pause').toggleAttribute('hidden', true);
     nutPhat.disabled = true;
+    $('o-am-luong-nhom').disabled = true;
     nutTruoc.disabled = true; nutSau.disabled = true; nutDung.disabled = true;
     $('thoi-gian').textContent = '';
     $('tien-do').style.width = '0%';
@@ -237,6 +249,7 @@ function veDangPhat() {
   const dangPhat = phien.state === 'playing' || phien.status === 'playing';
   const tamDung = phien.state === 'paused' || phien.status === 'paused';
   nutPhat.disabled = false;
+  $('o-am-luong-nhom').disabled = false;
   nutPhat.setAttribute('aria-label', dangPhat ? 'Tạm dừng' : 'Phát');
   nutPhat.title = dangPhat ? 'Tạm dừng' : 'Phát';
   $('nut-phat-play').toggleAttribute('hidden', dangPhat);
@@ -473,10 +486,15 @@ function nutKetQua(muc) {
   nutQueue.addEventListener('click', async () => {
     try {
       const thamSo = { muc_tieu: mucTieu, nguon: muc.source };
-      if (phienHienTai) thamSo.phien = phienHienTai.session_id;
+      const chung = coHan('phat_hang_doi');
       if (muc.title) thamSo.tieu_de = muc.title;
+      if (chung) {
+        if (muc.channel || muc.artist) thamSo.kenh = String(muc.channel || muc.artist).slice(0, 256);
+        if (Number(muc.duration) > 0) thamSo.thoi_luong = Number(muc.duration);
+      } else if (phienHienTai) thamSo.phien = phienHienTai.session_id;
       const du = await hanhDong('them_vao_hang_doi', thamSo);
       if (du.daHuy) return;
+      if (chung) { veHangChung(du.hang_doi); return; }
       await taiTrangThai();
     } catch (e) {
       if (String(e.message) !== 'het_phien') hienLoi('loi-tim', e.message);
@@ -570,6 +588,17 @@ async function taiPlaylist() {
           if (String(e.message) !== 'het_phien') hienLoi('loi-playlist', e.message);
         }
       });
+      const nutTronPl = el('button', 'nut nut-nho', 'Phát trộn');
+      nutTronPl.type = 'button';
+      nutTronPl.addEventListener('click', async () => {
+        try {
+          const du = await hanhDong('phat_playlist', { playlist_id: p.id, tron: true, ...loaKem() });
+          if (du.daHuy) return;
+          await taiTrangThai();
+        } catch (e) {
+          if (String(e.message) !== 'het_phien') hienLoi('loi-playlist', e.message);
+        }
+      });
       const nutXoa = el('button', 'nut nut-nho', 'Xoá');
       nutXoa.type = 'button';
       nutXoa.addEventListener('click', async () => {
@@ -612,12 +641,66 @@ async function taiPlaylist() {
         li.append(ul);
       });
       const hangNut = el('div', 'hang-nut');
-      hangNut.append(nutPhatPl, nutMo, nutXoa);
+      hangNut.append(nutPhatPl);
+      if (coHan('phat_hang_doi')) hangNut.append(nutTronPl);
+      hangNut.append(nutMo, nutXoa);
       li.append(hangNut);
       o.append(li);
     });
   } catch (e) {
     if (String(e.message) !== 'het_phien') hienLoi('loi-playlist', e.message);
+  }
+}
+
+/* ── hàng đợi chung của nhà ───────────────────────────────────────── */
+async function lamHangChung(viec, thamSo) {
+  try {
+    const du = await hanhDong(viec, thamSo || {});
+    if (du.daHuy) return;
+    hienLoi('loi-hang-chung', '');
+    if (du.hang_doi) { veHangChung(du.hang_doi); return; }
+    await Promise.all([taiTrangThai(), taiHangChung()]);
+  } catch (e) {
+    if (String(e.message) !== 'het_phien') hienLoi('loi-hang-chung', e.message);
+  }
+}
+
+function veHangChung(hang) {
+  const ds = (hang && hang.items) || [];
+  $('hang-chung-tom-tat').textContent = ds.length ? ds.length + ' bài.' : 'Chưa có bài nào.';
+  ['nut-phat-hang-chung', 'nut-tron-hang-chung', 'nut-xoa-hang-chung'].forEach((id) => { $(id).disabled = !ds.length; });
+  const o = $('ds-hang-chung');
+  o.replaceChildren();
+  ds.forEach((muc) => {
+    const li = el('li', 'hang-kq');
+    const nd = el('div', 'nd');
+    nd.append(el('div', 'tieu-de-bai', (muc.uid === hang.current ? '▶ ' : '') + (muc.title || muc.id)));
+    nd.append(el('div', 'kenh', (muc.artist || '') +
+      (muc.duration_seconds ? ' · ' + dinhDangGiay(muc.duration_seconds) : '')));
+    li.append(nd);
+    const nutPhat = el('button', 'nut nut-nho', 'Phát từ đây');
+    nutPhat.type = 'button';
+    nutPhat.addEventListener('click', () => lamHangChung('phat_hang_doi', { ma_bai: muc.uid, ...loaKem() }));
+    const nutBo = el('button', 'nut nut-nho', 'Bỏ');
+    nutBo.type = 'button';
+    nutBo.addEventListener('click', () => lamHangChung('bo_khoi_hang_doi', { ma_bai: muc.uid }));
+    const hangNut = el('div', 'hang-nut');
+    hangNut.append(nutPhat, nutBo);
+    li.append(hangNut);
+    o.append(li);
+  });
+}
+
+async function taiHangChung() {
+  try {
+    await timThucThe();
+    if (!coHan('phat_hang_doi')) return;
+    const du = await hanhDongDoc('hang_doi_chung', {}, false, true);
+    if (du.daHuy) return;
+    veHangChung(du.hang_doi);
+    hienLoi('loi-hang-chung', '');
+  } catch (e) {
+    if (String(e.message) !== 'het_phien') hienLoi('loi-hang-chung', e.message);
   }
 }
 
@@ -811,9 +894,43 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  $('nut-phat-hang-chung').addEventListener('click', () => lamHangChung('phat_hang_doi', { tron: false, ...loaKem() }));
+  $('nut-tron-hang-chung').addEventListener('click', () => lamHangChung('phat_hang_doi', { tron: true, ...loaKem() }));
+  $('nut-xoa-hang-chung').addEventListener('click', () => {
+    if (window.confirm('Xoá hết hàng đợi chung của nhà?')) lamHangChung('xoa_het_hang_doi');
+  });
+  $('o-am-luong-nhom').addEventListener('input', () => { $('so-am-luong').textContent = $('o-am-luong-nhom').value; });
+  $('o-am-luong-nhom').addEventListener('change', async () => {
+    try {
+      if (!phienHienTai) return;
+      await hanhDong('am_luong', { phien: phienHienTai.session_id, muc: Number($('o-am-luong-nhom').value) });
+      hienLoi('loi-chung', '');
+    } catch (e) {
+      if (String(e.message) !== 'het_phien') hienLoi('loi-chung', e.message);
+    }
+  });
+  $('nut-lech').addEventListener('click', async () => {
+    try {
+      const loa = loaDaChon();
+      const lech = Math.round(Number($('o-lech').value));
+      if (loa.length !== 1 || Number.isNaN(lech)) {
+        hienLoi('loi-loa', 'Chọn đúng một loa và nhập số mili giây.');
+        return;
+      }
+      const du = await hanhDong('chinh_lech_loa', { loa: loa[0], mili_giay: lech });
+      if (du.daHuy) return;
+      hienLoi('loi-loa', '');
+      $('bao-lech').hidden = false;
+      $('bao-lech').textContent = 'Đã lưu ' + lech + ' ms cho «' + tenLoa(loa[0]) + '».';
+    } catch (e) {
+      if (String(e.message) !== 'het_phien') hienLoi('loi-loa', e.message);
+    }
+  });
+
   taiTrangThai(true);
+  taiHangChung();
   taiPlaylist();
   napLoa();
   batDongHoTick();
-  setInterval(() => taiTrangThai(true), 20000);
+  setInterval(() => { taiTrangThai(true); taiHangChung(); }, 20000);
 });

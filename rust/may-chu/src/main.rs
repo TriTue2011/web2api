@@ -56,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
 
     let git_task = tokio::spawn(may_chu::api_nguon_git::chay_nen(state.clone()));
     let phien_task = tokio::spawn(may_chu::api_tai_khoan::tu_dang_nhap_lai::chay_nen(state.clone()));
+    let quet_task = tokio::spawn(may_chu::quan_tri::so_thiet_bi::quet::chay_nen(state.clone()));
     let app = tao_router(state);
     let serve_kq = axum::serve(
         listener,
@@ -65,6 +66,7 @@ async fn main() -> anyhow::Result<()> {
     .await;
     git_task.abort();
     phien_task.abort();
+    quet_task.abort();
     serve_kq?;
 
     Ok(())

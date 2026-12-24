@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use chung_module::{Tam, goi, khoa_khach, qt};
+use may_chu::AppState;
 use serde_json::{Value, json};
 
 const TOKEN_TG: &str = "100200:TOKEN-GIA-khong-that-aaaa";
@@ -308,6 +309,9 @@ struct NhacGia {
     loa: Arc<Mutex<&'static str>>,
     hong: Arc<Mutex<bool>>,
     goi: Arc<Mutex<Vec<(String, Value)>>>,
+    /// Hàng đợi chung, `null` là tích hợp bản cũ chưa có.
+    hang_doi: Arc<Mutex<Value>>,
+    dang_tron: Arc<Mutex<bool>>,
 }
 
 impl NhacGia {
@@ -344,11 +348,47 @@ async fn nhac_tra_loi(State(g): State<NhacGia>, m: Method, uri: Uri, h: HeaderMa
     if khoa != format!("Bearer {TOKEN_HA}") {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let loa = |ten: &str| json!({"entity_id": ten, "state": *g.loa.lock().expect("khoá"), "attributes": {"friendly_name": "Loa", "media_position": 42}});
+    // Chỉ loa phòng ngủ tua được.
+    let loa = |ten: &str| json!({"entity_id": ten, "state": *g.loa.lock().expect("khoá"), "attributes": {
+        "friendly_name": "Loa", "media_position": 42, "supported_features": if ten.ends_with("ngu") { 6 } else { 4 }}});
     match uri.path() {
         "/api/" => Json(json!({"message": "API running."})).into_response(),
         "/api/template" if than.to_string().contains("tritue_youtube_player") => "[\"muc-1\"]".into_response(),
         "/api/template" => "".into_response(),
+        "/api/tritue_youtube_player/queue" => {
+            let mut q = g.hang_doi.lock().expect("khoá");
+            if q.is_null() {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            if m == Method::GET {
+                return Json(json!({"queue": *q, "code": "abcdef012345"})).into_response();
+            }
+            g.goi.lock().expect("khoá").push(("hang_doi".into(), than.clone()));
+            let bai = q["items"].as_array().expect("danh sách").clone();
+            let o = |uid: &Value| bai.iter().position(|b| b["uid"] == *uid);
+            let mut item = Value::Null;
+            match than["action"].as_str().unwrap_or("") {
+                "add" => {
+                    let mut b = than["items"][0].clone();
+                    b["uid"] = json!(format!("{:08x}", bai.len() + 1));
+                    q["items"].as_array_mut().expect("danh sách").push(b);
+                }
+                "clear" => *q = json!({"items": [], "current": null}),
+                viec @ ("select" | "remove") => match o(&than["uid"]) {
+                    None => return (StatusCode::BAD_REQUEST, Json(json!({"error": "item_not_found"}))).into_response(),
+                    Some(i) if viec == "remove" => drop(q["items"].as_array_mut().expect("danh sách").remove(i)),
+                    Some(_) => q["current"] = than["uid"].clone(),
+                },
+                viec => {
+                    let ke = o(&q["current"]).map_or(Some(0), |i| if viec == "next" { Some(i + 1) } else { i.checked_sub(1) });
+                    if let Some(b) = ke.and_then(|i| bai.get(i)) {
+                        q["current"] = b["uid"].clone();
+                        item = b.clone();
+                    }
+                }
+            }
+            Json(json!({"queue": *q, "item": item, "code": "abcdef012345"})).into_response()
+        }
         "/api/states" => Json(json!([loa("media_player.bep"), loa("media_player.ngu"), loa("light.tran")])).into_response(),
         d => {
             let Some(viec) = d.strip_prefix("/api/services/") else { return StatusCode::NOT_FOUND.into_response() };
@@ -359,6 +399,19 @@ async fn nhac_tra_loi(State(g): State<NhacGia>, m: Method, uri: Uri, h: HeaderMa
             let mut ds = g.phien.lock().expect("khoá");
             match viec.rsplit('/').next().unwrap_or("") {
                 "play_on_players" => *ds = vec![phien_gia(&than["entity_id"], 0)],
+                "play_playlist" => {
+                    *g.dang_tron.lock().expect("khoá") = than["shuffle"] == true;
+                    *ds = vec![phien_gia(&than["entity_id"], 1)];
+                }
+                "play_queue" => {
+                    let q = g.hang_doi.lock().expect("khoá");
+                    let b = q["items"].as_array().and_then(|a| a.iter().find(|b| b["uid"] == q["current"]).or(a.first())).cloned();
+                    let mut p = phien_gia(&than["entity_id"], 0);
+                    (p["item"], p["queue"]) = (b.expect("hàng đợi có bài"), json!({"index": -1, "items": []}));
+                    *ds = vec![p];
+                }
+                // Thật: hết bài thì tích hợp báo lỗi, trừ khi đang trộn (thứ tự nằm ở tích hợp).
+                "skip" if ds[0]["queue"]["index"] == 1 && !*g.dang_tron.lock().expect("khoá") => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
                 "skip" => *ds = vec![phien_gia(&ds[0]["output_entity_ids"], 1)],
                 "stop_session" => ds.clear(),
                 "media_pause" => *g.loa.lock().expect("khoá") = "paused",
@@ -442,6 +495,7 @@ async fn youtube_phat_ra_loa_that_va_khong_bao_xong_khi_loa_chua_keu() {
     assert_eq!(g.lenh(), [("tritue_youtube_player/skip".to_string(), json!({"entry_id": "muc-1", "session_id": "s1", "step": 1}))]);
     let (ma, v) = lam("dieu_khien", "bai_ke", json!({})).await;
     assert!(ma == 502 && v.to_string().contains("hết hàng đợi"), "{v}");
+    g.lenh();
     assert_eq!(lam("dieu_khien", "bai_ke", json!({"phien": "khac"})).await.0, 502);
     assert!(g.lenh().is_empty());
 
@@ -474,4 +528,113 @@ async fn youtube_phat_ra_loa_that_va_khong_bao_xong_khi_loa_chua_keu() {
     assert_eq!(g.lenh()[0], ("tritue_youtube_player/stop_session".to_string(), json!({"entry_id": "muc-1", "session_id": "s1"})));
     let (_, v) = lam("xem", "trang_thai", json!({})).await;
     assert_eq!((&v["trang_thai"], &v["phien"]), (&json!("dung"), &Value::Null));
+}
+
+/// Module YouTube nối vào nhà giả, hai loa đã được quản trị xác nhận.
+async fn dung_nhac(g: &NhacGia, tam: &Tam) -> AppState {
+    let nghe = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("mở cổng");
+    let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+    let app = Router::new().fallback(nhac_tra_loi).with_state(g.clone());
+    tokio::spawn(async move { axum::serve(nghe, app).await });
+    let st = tam.trang_thai();
+    let cai = json!({"cau_hinh": {"dia_chi": goc, "khoa_dich_vu": KHOA_YT}});
+    assert_eq!(qt(&st, "POST", "/api/modules/youtube/cai", cai).await.0, 200);
+    assert_eq!(qt(&st, "POST", "/api/modules/home-assistant/cai", cau_hinh_ha(&goc)).await.0, 200);
+    for id in ["youtube.xem", "youtube.dieu_khien", "home_assistant.media_player.bep", "home_assistant.media_player.ngu"] {
+        assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/{id}/xac-nhan"), json!({})).await.0, 200, "{id}");
+    }
+    st
+}
+
+#[tokio::test]
+async fn youtube_tron_tua_am_luong_va_hang_doi_chung() {
+    let g = NhacGia { loa: Arc::new(Mutex::new("playing")), ..NhacGia::default() };
+    let tam = Tam::tao(&["youtube", "home-assistant"]);
+    let khach = khoa_khach(&tam);
+    let mut kho: Value = serde_json::from_str(&tam.doc("khoa_khach.json")).expect("JSON");
+    kho["khoa"][0]["pham_vi"] = json!(["*", "thiet_bi:ghi"]);
+    tam.ghi("khoa_khach.json", &kho);
+    let st = dung_nhac(&g, &tam).await;
+    let duong = |muc: &str| format!("/api/thiet-bi/youtube.{muc}/hanh-dong");
+    let lam = async |muc: &str, viec: &str, ts: Value| qt(&st, "POST", &duong(muc), json!({"hanh_dong": viec, "tham_so": ts})).await;
+    let dk = async |viec: &str, ts: Value| lam("dieu_khien", viec, ts).await;
+    let (bep, ngu) = ("media_player.bep", "media_player.ngu");
+
+    // Âm lượng và tiếng/hình đi kèm lệnh phát.
+    let ts = json!({"muc_tieu": "aaaaaaaaaaa", "thiet_bi": [bep, ngu], "am_luong": 35, "che_do": "hinh"});
+    assert_eq!(dk("phat", ts).await.0, 200);
+    let l = g.lenh();
+    assert_eq!((&l[0].1["volume_level"], &l[0].1["mode"]), (&json!(0.35), &json!("video")));
+    for sai in [json!({"muc_tieu": "aaaaaaaaaaa", "am_luong": 101}), json!({"muc_tieu": "aaaaaaaaaaa", "che_do": "video"})] {
+        assert_eq!(dk("phat", sai).await.0, 400);
+    }
+
+    // Chỉ loa tua được mới nhận lệnh tua; không loa nào tua được thì nói thẳng.
+    assert_eq!(dk("tua", json!({"giay": 90})).await.0, 200);
+    assert_eq!(g.lenh(), [("media_player/media_seek".to_string(), json!({"entity_id": ngu, "seek_position": 90}))]);
+    assert_eq!(dk("am_luong", json!({"muc": 20})).await.0, 200);
+    assert_eq!(g.lenh().iter().map(|(v, t)| (v.as_str(), t["volume_level"].clone())).collect::<Vec<_>>(), vec![("media_player/volume_set", json!(0.2)); 2]);
+    g.phien.lock().expect("khoá")[0]["output_entity_ids"] = json!([bep]);
+    let (ma, v) = dk("tua", json!({"giay": 5})).await;
+    assert!(ma == 502 && v.to_string().contains("không nhận lệnh tua"), "{v}");
+    assert!(g.lenh().is_empty());
+
+    // Trộn: bài đang phát đứng cuối playlist nhưng vẫn còn bài kế.
+    assert_eq!(dk("phat_playlist", json!({"playlist_id": "p1", "tron": true, "am_luong": 10})).await.0, 200);
+    let than = json!({"entry_id": "muc-1", "playlist_code": "p1", "entity_id": [bep], "shuffle": true, "volume_level": 0.1});
+    assert_eq!(g.lenh(), [("tritue_youtube_player/play_playlist".to_string(), than)]);
+    assert_eq!(dk("bai_ke", json!({})).await.0, 200);
+    *g.dang_tron.lock().expect("khoá") = false;
+
+    assert_eq!(dk("chinh_lech_loa", json!({"loa": ngu, "mili_giay": -250})).await.0, 200);
+    let than = json!({"entry_id": "muc-1", "entity_id": ngu, "adjust_ms": -250});
+    assert_eq!(g.lenh().last(), Some(&("tritue_youtube_player/set_sync_adjust".to_string(), than)));
+    assert_eq!(dk("chinh_lech_loa", json!({"loa": "light.tran", "mili_giay": 5})).await.0, 502);
+
+    // Tích hợp bản cũ chưa có hàng đợi chung.
+    let (ma, v) = lam("xem", "hang_doi_chung", json!({})).await;
+    assert!(ma == 502 && v.to_string().contains("bản cũ"), "{v}");
+    *g.hang_doi.lock().expect("khoá") = json!({"items": [], "current": null});
+    assert!(dk("phat_hang_doi", json!({"thiet_bi": [bep]})).await.1.to_string().contains("trống"));
+    let bai = json!({"muc_tieu": "https://youtu.be/ccccccccccc", "tieu_de": "Bài C", "thoi_luong": 61});
+    let (ma, v) = dk("them_vao_hang_doi", bai).await;
+    assert_eq!((ma, &v["hang_doi"]["items"][0]["id"], &v["hang_doi"]["items"][0]["duration"]), (200, &json!("ccccccccccc"), &json!(61)), "{v}");
+    let zing = "https://zingmp3.vn/bai-hat/Ru-Con/ZW6ABCDE.html";
+    assert_eq!(dk("them_vao_hang_doi", json!({"muc_tieu": zing, "nguon": "zing"})).await.0, 502, "Zing thiếu tên bài");
+    let (ma, v) = dk("them_vao_hang_doi", json!({"muc_tieu": zing, "nguon": "zing", "tieu_de": "Ru con"})).await;
+    assert_eq!((ma, &v["hang_doi"]["items"][1]["id"]), (200, &json!("ZW6ABCDE")), "{v}");
+    // Không kèm tên thì tên do dịch vụ tra.
+    let (ma, v) = dk("them_vao_hang_doi", json!({"muc_tieu": "ddddddddddd"})).await;
+    assert_eq!((ma, &v["hang_doi"]["items"][2]["title"], &v["hang_doi"]["items"][2]["source"]), (200, &json!("Bài"), &json!("youtube")), "{v}");
+    g.lenh();
+
+    // Phát từ bài chọn, rồi bài kế / bài trước đi theo hàng đợi chung chứ không theo phiên.
+    let (ma, v) = dk("phat_hang_doi", json!({"ma_bai": "00000002", "thiet_bi": [bep], "tron": false})).await;
+    assert_eq!((ma, &v["bai"]["title"]), (200, &json!("Ru con")), "{v}");
+    let l = g.lenh();
+    assert_eq!(l[0].1, json!({"action": "select", "uid": "00000002", "order": "sequential", "reset_played": true}));
+    assert_eq!(l[1], ("tritue_youtube_player/play_queue".to_string(), json!({"entry_id": "muc-1", "entity_id": [bep]})));
+    assert_eq!(dk("bai_ke", json!({})).await.1["bai"]["uid"], "00000003");
+    let (ma, v) = dk("bai_ke", json!({})).await;
+    assert!(ma == 502 && v.to_string().contains("hết hàng đợi"), "{v}");
+    assert_eq!(dk("bai_truoc", json!({})).await.1["bai"]["uid"], "00000002");
+    assert!(g.lenh().iter().all(|(v, _)| !v.ends_with("/skip")));
+
+    assert_eq!(dk("bo_khoi_hang_doi", json!({"ma_bai": "00000009"})).await.0, 502);
+    let (ma, v) = dk("bo_khoi_hang_doi", json!({"ma_bai": "00000001"})).await;
+    assert_eq!((ma, v["hang_doi"]["items"].as_array().map(Vec::len)), (200, Some(2)), "{v}");
+
+    // Khoá khách không xem, không sửa được hàng đợi của nhà.
+    g.lenh();
+    for (muc, viec, ts) in [("xem", "hang_doi_chung", json!({})), ("dieu_khien", "xoa_het_hang_doi", json!({})),
+        ("dieu_khien", "them_vao_hang_doi", json!({"muc_tieu": "ccccccccccc"})), ("dieu_khien", "phat_hang_doi", json!({})),
+        ("dieu_khien", "tua", json!({"giay": 1})), ("dieu_khien", "am_luong", json!({"muc": 100})),
+        ("dieu_khien", "chinh_lech_loa", json!({"loa": ngu, "mili_giay": 1}))] {
+        for (khoa, mong) in [(Some(khach.as_str()), 403), (None, 401)] {
+            let ma = goi(&st, "POST", &duong(muc), khoa, json!({"hanh_dong": viec, "tham_so": ts})).await.0;
+            assert_eq!(ma, mong, "{viec}");
+        }
+    }
+    assert!(g.lenh().is_empty());
+    assert_eq!(dk("xoa_het_hang_doi", json!({})).await.1["hang_doi"]["items"], json!([]));
 }
