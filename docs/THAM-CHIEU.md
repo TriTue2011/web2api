@@ -51,7 +51,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `grok-web` (Grok Web qua giao thức web grok.com, cookie người dùng) | Thử nghiệm — kiểm với máy chủ WebSocket giả; gắn danh tính chung (NV80, cùng khuôn NV77); tái dùng hồ sơ Google NV93 (Cloudflare → nhận bằng cấu trúc → `can_nguoi`, không tự tích/giải); **chưa kiểm với grok.com thật** (cần cookie tài khoản thật) | 0.1.0 · 17/10/2026 |
 | Module `grok-api` (Grok API, khoá API chính thức xAI qua endpoint OpenAI) | Có — chat stream/không stream, xoay nhiều khoá + cho khoá nghỉ theo phân loại lỗi cấu trúc, kiểm với máy chủ giả; **chưa kiểm với api.x.ai thật** (cần khoá xAI thật) | 17/10/2026 |
 | Module `viettel-ai` (Viettel AI: gói Trải nghiệm và Model Hub) | Có trên lõi Rust — đọc, nghe, giấy tờ và biển số xe, trò chuyện; kiểm với máy chủ giả, **chưa kiểm với khoá thật** | 23/12/2026 |
-| Module `meta-ai` (Meta AI, meta.ai) | Có trên lõi Rust — trò chuyện, tìm web, vẽ và sửa ảnh; đã thử với tài khoản thật | 24/12/2026 |
+| Module `meta-ai` (Meta AI, meta.ai) | Có trên lõi Rust — trò chuyện, tìm web, vẽ và sửa ảnh, tạo video; đã thử với tài khoản thật | 24/12/2026 |
 | Module `email` (Email, kênh gửi và nhận) | Có — gửi qua SMTP, nhận qua IMAP, nhiều hộp thư; chỉ nhận người gửi đã cho phép; có bản Rust | 22/11/2026 |
 | Module `nha-tien-ich` (Nhà tiện ích) | Có — kịch bản, cảnh báo, nhận diện tình huống, giám sát điện, cảm biến ghép; có bản Rust | 23/10/2026 |
 | Module `tuvanhanh` (Tự vận hành) | Có — làm mới phiên, theo dõi sức khoẻ nguồn, khôi phục module lỗi, báo và hỏi chủ nhà; có bản Rust | 22/11/2026 |
@@ -77,7 +77,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Công cụ khôi phục quản trị dòng lệnh (`python3 -m app.khoi_phuc_quan_tri dat-lai-mat-khau|tat-2fa`): đặt lại mật khẩu/tắt 2FA trên máy chủ, không đường web tương đương, ghi nhật ký `quan_tri` mỗi lần dùng | Có — kiểm với thư mục dữ liệu tạm (NV67 nhóm 5, việc 13) | 17/10/2026 |
 | API dán hàng loạt + tiến độ đăng nhập lần lượt (`POST /api/tai-khoan/dan-hang-loat`, `POST /api/tai-khoan/dang-nhap-hang-loat/bat-dau`, `GET …/trang-thai`, `POST …/dung`): tách dòng không lộ mật khẩu, một lượt chạy một lúc (lượt thứ hai → `409`), module chưa hỗ trợ thì dòng `bo_qua` (không phải lỗi), chạy tiếp bằng `bo_qua_email` | Có — kiểm với module giả (NV67 nhóm 3, việc 7); **chưa có giao diện** | 17/10/2026 |
 | `zalo-bot` — kênh Zalo Bot hai chiều (chuẩn `kenh_ra` + nhận tin qua webhook của lõi, chuẩn `tin_vao` NV117): gửi ra mỗi đích khai rõ `id → bot → chat_id` (không «bot mặc định»), tin dài tách ở ranh giới dòng tối đa 5 tin, token trong URL → chặn log URL, mã lỗi ngắn không lộ `description` thô; nhận vào phiên dịch payload Zalo (`result.message`) → tin chuẩn, nhiều bot chung một URL webhook nên ánh xạ `chat.id` → đích đã khai, chat lạ bị bỏ (đếm `bo_qua_chat_la`) | Có — kiểm với Zalo giả cục bộ (NV114 chiều gửi, NV117 chiều nhận); **chưa kiểm với Zalo thật** | 19/10/2026 |
-| Module `mikrotik-routeros` (kiểm soát mạng LAN từ router MikroTik, mặc định chỉ đọc) | Có (0.3.0) — đọc DHCP lease + bảng host, cổng mạng, tài nguyên router, WireGuard, Kid Control qua RouterOS API (TLS 8729); tự động dọn máy vắng; máy chủ Rust thêm chẩn đoán rớt mạng và điều khiển (duyệt máy lạ, chặn, giới hạn tốc độ); kiểm với RouterOS giả và RouterOS 7.20.5 chạy ảo; **chưa kiểm với router thật** | 24/12/2026 |
+| Module `mikrotik-routeros` (kiểm soát mạng LAN từ router MikroTik, mặc định chỉ đọc) | Có (0.4.0) — đọc DHCP lease + bảng host, cổng mạng, tài nguyên router, WireGuard, Kid Control qua RouterOS API (TLS 8729); tự động dọn máy vắng; máy chủ Rust thêm chẩn đoán rớt mạng và điều khiển (duyệt máy lạ, nhóm máy, chặn, giới hạn tốc độ, VPN, đưa DNS về máy của nhà); kiểm với RouterOS giả và RouterOS 7.20.5 chạy ảo; **chưa kiểm với router thật** | 24/12/2026 |
 | Module `adguard` (AdGuard Home trong LAN: thống kê DNS chặn quảng cáo + bật/tắt bảo vệ, NV278) | Có (0.1.0) — tổng truy vấn, số bị chặn, tỉ lệ chặn, thời gian xử lý trung bình, số bộ lọc đang bật, top miền bị chặn, top máy khách qua `/control/stats`; hành động `bao_ve` duy nhất là `nguy_hiem` theo cấu trúc, qua phê duyệt của lõi; chỉ IP riêng LAN, ghim IP chống DNS rebinding; không trả nguyên nhật ký truy vấn; kiểm với máy chủ AdGuard giả + test leo thang quyền ở tầng lõi; **chưa kiểm với AdGuard thật** | 02/11/2026 |
 | Module `khoa-cua` (khoá cửa Tuya qua Open API — thiết bị nhà, chuẩn C1): trạng thái khoá + nhật ký mở/đóng + học tên người từ mã mở; mở khoá LUÔN `nguy_hiem` theo cấu trúc, quản trị phải qua cửa sổ xác nhận lại (mã dùng một lần, hết hạn 120 giây), mọi lần mở ghi nhật ký bất biến, điều khiển mặc định TẮT | Có — kiểm với khoá giả + MockTransport (NV169); **chưa kiểm với khoá cửa thật** | 20/10/2026 |
 | Module `home-assistant` (Home Assistant, thiết bị nhà — chuẩn C1): đọc `GET /api/states`, điều khiển `POST /api/services/<miền>/<dịch vụ>` theo bảng ánh xạ nội bộ, khu vực qua `POST /api/template` theo lô; địa chỉ kiểm bằng `app/tu_xa.py` + ghim IP chống DNS rebinding; rủi ro theo cấu trúc miền (lock/alarm/water_heater/valve/cover-garage → `nguy_hiem`); miền chạy mã tuỳ ý không bao giờ điều khiển được | Có — kiểm với máy chủ HA giả (NV118); **chưa kiểm với Home Assistant thật** | 18/10/2026 |
@@ -1414,6 +1414,11 @@ curl -s -H "Authorization: Bearer $K" $W/v1/videos/$ID             # hỏi mỗi
 curl -s -H "Authorization: Bearer $K" -o video.mp4 $W/v1/videos/$ID/content   # tải (stream, không nạp cả tệp vào RAM)
 ```
 
+- **Lõi Rust** (`rust/may-chu/src/tao_video.rs`): hiện `meta-ai/video` làm được. Nhận `prompt`, `aspect_ratio` (`16:9`) hoặc
+  `size` (`1280x720`), ảnh mở đầu ở `input_reference`/`image` (data URL trong JSON, hoặc **tệp** trong biểu mẫu). Trạng thái chỉ
+  có `in_progress`, `completed`, `failed`. Tệp cất ở `<data>/video`, tự xoá sau **2 ngày**; mỗi người giữ tối đa 20 video, chạy
+  cùng lúc tối đa 3 (quá thì `429`), mỗi video tối đa 15 phút và 200 MB. Chỉ khoá đã tạo mới hỏi và tải được, khoá khác nhận
+  `404`. Các dòng dưới đây nói về lõi Python với Veo.
 - Tham số video: `prompt` (bắt buộc), `seconds` hoặc `duration_seconds` (4, 6, 8), `aspect_ratio` (`16:9`,
   `9:16`) hoặc `size` kiểu OpenAI (`1280x720` → 16:9), `resolution` (`720p`, `1080p`, `4k` — 1080p/4k chỉ với 8
   giây), `image` (ảnh đầu: base64 hoặc data URL), `last_frame`, và các tham số khác của Veo viết kiểu
@@ -2297,7 +2302,7 @@ curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
 
 ### Module meta-ai — Meta AI (meta.ai)
 
-**Mô tả.** Trò chuyện, tìm web, vẽ và sửa ảnh bằng tài khoản Meta của bạn, qua đúng giao thức của trang meta.ai
+**Mô tả.** Trò chuyện, tìm web, vẽ và sửa ảnh, tạo video bằng tài khoản Meta của bạn, qua đúng giao thức của trang meta.ai
 (WebSocket). **Chỉ chạy trên lõi Rust** (`rust/may-chu/src/meta_ai.rs`); lõi Python cài được nhưng báo rõ là không
 chạy. Tiền tố model: `meta-ai`. Hạng: `A`.
 
@@ -2316,8 +2321,11 @@ curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
   -d '{"model": "meta-ai/<tên model>", "messages": [{"role": "user", "content": "Xin chào"}]}' $W/v1/chat/completions
 ```
 
+Tạo video: model `meta-ai/video` ở `/v1/videos`, cách gọi ở mục «Tạo video» phía trên.
+
 **Giới hạn.**
 - Không phải API chính thức: Meta đổi trang thì module có thể ngừng chạy.
+- Video luôn dài 10 giây dù xin khác; khung hình theo tỉ lệ gần nhất trong 16:9, 9:16, 1:1.
 - Meta đòi mã gửi về email lúc đăng nhập thì cần người nhập, trừ khi đã khai hộp thư cho `doc-ma-hop-thu`.
 
 ### Kho danh tính và API danh tính (lõi)
@@ -2659,7 +2667,7 @@ chối → tạm ngừng 30 phút rồi tự hồi phục; đọc hỏng là l�
 
 ### Module mikrotik-routeros — Nguồn máy mạng từ router MikroTik
 
-**Mô tả.** Nguồn kiểm soát mạng LAN cho sổ thiết bị (phiên bản 0.3.0): đọc bảng DHCP lease
+**Mô tả.** Nguồn kiểm soát mạng LAN cho sổ thiết bị (phiên bản 0.4.0): đọc bảng DHCP lease
 (`/ip/dhcp-server/lease/print`) và bảng host (`/interface/bridge/host/print`) của
 router MikroTik qua RouterOS API (giao thức câu-từ nhị phân, TLS cổng `8729` mặc
 định), gộp theo địa chỉ MAC thành thực thể chuẩn thiết bị C1 (`loai="may_mang"`,
@@ -2783,10 +2791,35 @@ trả từng chỗ kèm lệnh sửa. Các chỗ được soi, đều là thứ 
 | `chan_theo_ip` | Luật chặn theo danh sách IP mà địa chỉ đó nay thuộc máy khác |
 | `bop_toc_do_theo_ip` | Hàng đợi tĩnh theo IP mà địa chỉ đó nay thuộc máy khác |
 | `han_thue_ngan` | Hạn thuê dưới 10 phút |
+| `mot_may_dns` | DHCP chỉ phát một máy DNS trong nhà: máy đó tắt thì điện thoại có WiFi mà báo không có Internet |
 
 **Điều khiển (chỉ máy chủ Rust, chỉ quản trị).** Có khi đã nhập tài khoản điều khiển. Trên từng máy: `cho_phep`, `chan`
 (`phut`; 0 là tới khi cho phép lại), `gioi_han_toc_do` (`tai_xuong`, `tai_len` Mbit/s; 0 là không giới hạn), `dat_ten`,
 `xoa_khoi_router`. Trên `mikrotikrouteros.cho_duyet` («Máy lạ phải chờ duyệt»): `bat`, `tat`. Trên `de_rot_mang`: `sua_arp`.
+
+**Nhóm máy (chỉ máy chủ Rust).** `cho_phep` nhận thêm `nhom` (không bắt buộc), `xep_nhom` đổi nhóm. Sáu nhóm: Chủ nhà, Người nhà,
+Khách, IoT, Camera, Dùng nhờ. Tốc độ đặt theo nhóm (`mikrotikrouteros.nhom_<mã>`, hành động `dat_toc_do`), máy đã có nhóm thì không đặt
+tốc độ riêng. Mặc định Khách ↓20 ↑5, IoT ↓2 ↑0,512, Dùng nhờ ↓5 ↑2 Mbit/s, ba nhóm còn lại không giới hạn. Máy dùng nhờ tự bị ngắt sau
+24 giờ tính từ lúc cho phép (`nhom_nho`, `dat_gio`; 0 là không hết hạn): về hàng chờ duyệt, hoặc bị chặn nếu nhà không bật chờ duyệt.
+Nhóm và giờ hết hạn ghi trong danh sách riêng của máy trên router (`w2a-n-<mã>`, `w2a-han-<phút Unix>`), không có bản sao ở web2api.
+
+**Tự xoá (chỉ máy chủ Rust, mặc định tắt).** `don_may_vang` (`dat_ngay`, tối đa 300) xoá máy đã rời mạng quá số ngày đó, một mức chung
+cho mọi nhóm; `don_may_cho` (`dat_gio`) xoá máy chờ duyệt đã rời mạng. Mỗi phút xoá tối đa 10 máy, chỉ khi vừa đọc được bảng máy; không
+xoá máy đang nối, máy bị chặn, hay dòng không phải do web2api duyệt.
+
+**VPN (chỉ máy chủ Rust).** Mỗi giao diện WireGuard có nơi để gọi tới là một `mikrotikrouteros.vpn_<tên>` với `bat`, `tat`; đường chỉ chờ máy
+khác gọi vào thì không hiện. Bật thì router phải bắt tay được với máy chủ VPN trong 15 giây rồi mới đưa máy qua, không được thì trả lại
+đường cũ. Bật đường này thì đường kia tự tắt, trừ khi bật `vpn_song_song`. Module không tạo VPN mới, chỉ bật tắt giao diện, luật đánh dấu
+định tuyến (`mark-routing`) và NAT đã có sẵn trên router. VPN đang dẫn máy mà gửi đi không nhận về thì báo tin; bật `vpn_tu_ve` thì tự tắt nó để
+cả nhà về đường mạng chính.
+
+**Đưa DNS về máy của nhà (chỉ máy chủ Rust).** `mikrotikrouteros.ep_dns` hiện khi DHCP phát một máy DNS trong nhà khác router. Bật thì máy nào
+tự đặt DNS riêng (cổng 53) cũng được đưa về máy đó; chỉ áp cho cổng LAN của mạng được phát máy DNS này. Router tự gọi thử mỗi 10 giây,
+máy DNS không trả lời thì tự bỏ luật, sống lại thì tự bật lại, không cần web2api. DNS mã hoá (DoH, DoT) không đưa về được.
+
+**Tự báo (chỉ máy chủ Rust).** Internet có lại sau khi mất (tin gửi lúc có lại, kèm số phút), VPN chết, router tạm mở cổng chờ duyệt. Mất
+Internet được nhận ra khi router không còn đường ra mặc định nào đang dùng; nhà mạng hỏng ở xa mà đường ra vẫn «đang dùng» thì không
+nhận ra được.
 
 - Máy chờ duyệt hoặc bị chặn vẫn giữ địa chỉ và WiFi, chỉ không ra Internet; cho phép là có mạng ngay. Duyệt ở Nhà → Mạng → «Chờ duyệt».
 - Máy lạ lọt được 0,1–0,2 giây ngay sau khi nhận địa chỉ, trước khi router xếp nó vào danh sách chờ (đo trên RouterOS 7.20.5).

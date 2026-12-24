@@ -121,7 +121,7 @@ def test_shadow_mismatch_and_panic_keep_original(monkeypatch, caplog):
     assert loi_openai.lam_sach_thong_diep('KHONG_LOG') == 'KHONG_LOG'
     with pytest.raises(TypeError):
         loi_openai.loai_theo_ma(None)
-    assert len(caplog.records) == 2
+    assert len([r for r in caplog.records if r.name == 'web2api.rust_loi_openai']) == 2
     assert 'KHONG_LOG' not in caplog.text
 
 

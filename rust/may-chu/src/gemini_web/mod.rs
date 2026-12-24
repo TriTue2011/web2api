@@ -32,7 +32,7 @@ use crate::crypto::BoGiaiMaKhoa;
 use crate::kho;
 use crate::loi::LoiApi;
 use crate::anh_ai::yeu_cau::{self, YeuCau};
-use crate::nha_cung_cap::{BoxFutureChat, BoxFutureTho, NhaCungCapChat, PhanHoiChat, PhanHoiTho, ThongTinModel};
+use crate::nha_cung_cap::{BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, ThongTinModel};
 use crate::yeu_cau_tep::YeuCauTep;
 use crate::ssrf::kiem_va_phan_giai_url;
 
@@ -159,6 +159,29 @@ impl TuyChonChat {
         } else {
             VIEC_TEP
         }
+    }
+}
+
+/// Nơi nhận các khúc SSE của một lượt: đẩy ngay cho khách nếu có kênh, không thì gom lại. Khúc `dau` luôn đi trước khúc đầu tiên.
+struct RaSse {
+    kenh: Option<mpsc::Sender<Vec<u8>>>,
+    gom: Vec<Vec<u8>>,
+    dau: Option<Vec<u8>>,
+}
+
+impl RaSse {
+    /// `false` khi khách đã ngắt.
+    async fn phat(&mut self, khuc: Vec<u8>) -> bool {
+        for k in self.dau.take().into_iter().chain([khuc]) {
+            let Some(tx) = &self.kenh else {
+                self.gom.push(k);
+                continue;
+            };
+            if tx.send(k).await.is_err() {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -1578,7 +1601,7 @@ impl GeminiWebLoi {
         }
     }
 
-    async fn thuc_hien_chat(&self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+    async fn thuc_hien_chat(&self, than: &Value, stream: bool, kenh: Option<mpsc::Sender<Vec<u8>>>) -> Result<PhanHoiChat, LoiApi> {
         if let Some(ref err_msg) = self.loi_kho {
             tracing::warn!(loi = %err_msg, "gemini-web: kho cookie không đọc được");
             return Err(LoiApi::new(
@@ -1804,10 +1827,10 @@ impl GeminiWebLoi {
         let mut retry_after_max: Option<u64> = None;
         let mut cac_tk_bi_403: Vec<(usize, String)> = Vec::new();
 
+        let mut ra = RaSse { kenh, gom: Vec::new(), dau: Some(chunk_vai_tro(&model_id, &hoan_thanh_id, tao_luc)) };
         for tk in &ds {
             let (tx, mut rx) = mpsc::channel::<String>(64_usize);
             let mut loc_opt = tools_hieu_luc.map(|_| LocToolCallStream::moi());
-            let mut chunks_luot: Vec<Vec<u8>> = Vec::new();
             let mut da_ra_du_lieu = false;
 
             let (kq_luot, _) = tokio::join!(
@@ -1823,23 +1846,10 @@ impl GeminiWebLoi {
                 async {
                     while let Some(delta) = rx.recv().await {
                         da_ra_du_lieu = true;
-                        if let Some(ref mut loc) = loc_opt {
-                            let phat = loc.feed(&delta);
-                            if !phat.is_empty() {
-                                chunks_luot.push(chunk_delta(
-                                    &model_id,
-                                    &hoan_thanh_id,
-                                    tao_luc,
-                                    &phat,
-                                ));
-                            }
-                        } else if !delta.is_empty() {
-                            chunks_luot.push(chunk_delta(
-                                &model_id,
-                                &hoan_thanh_id,
-                                tao_luc,
-                                &delta,
-                            ));
+                        let phat = loc_opt.as_mut().map_or_else(|| delta.clone(), |loc| loc.feed(&delta));
+                        if !phat.is_empty() && !ra.phat(chunk_delta(&model_id, &hoan_thanh_id, tao_luc, &phat)).await {
+                            // Khách đã đi: đóng kênh để lượt với Gemini kết thúc gọn.
+                            rx.close();
                         }
                     }
                 }
@@ -1850,46 +1860,43 @@ impl GeminiWebLoi {
                     if !cac_tk_bi_403.is_empty() {
                         self.danh_dau_403_chua_xac_thuc(&cac_tk_bi_403);
                     }
-                    let mut out = vec![chunk_vai_tro(&model_id, &hoan_thanh_id, tao_luc)];
-                    out.extend(chunks_luot);
-
                     if let (Some(mut loc), Some(tools)) = (loc_opt, tools_hieu_luc) {
                         let duoi = loc.flush();
                         if !duoi.is_empty() {
-                            out.push(chunk_delta(&model_id, &hoan_thanh_id, tao_luc, &duoi));
+                            ra.phat(chunk_delta(&model_id, &hoan_thanh_id, tao_luc, &duoi)).await;
                         }
                         let kq_tc = trich_xuat_tool_calls_chi_tiet(&loc.van_ban_day_du(), tools);
                         let tool_calls = kq_tc.tool_calls;
                         let phan_chua_phat = loc.phan_chua_phat_sau_loc();
                         if !phan_chua_phat.is_empty() {
-                            out.push(chunk_delta(
+                            ra.phat(chunk_delta(
                                 &model_id,
                                 &hoan_thanh_id,
                                 tao_luc,
                                 &phan_chua_phat,
-                            ));
+                            )).await;
                         }
                         if !tool_calls.is_empty() {
-                            out.push(chunk_delta_tool_calls(
+                            ra.phat(chunk_delta_tool_calls(
                                 &model_id,
                                 &hoan_thanh_id,
                                 tao_luc,
                                 &tool_calls,
-                            ));
-                            out.push(chunk_ket_thuc(
+                            )).await;
+                            ra.phat(chunk_ket_thuc(
                                 &model_id,
                                 &hoan_thanh_id,
                                 tao_luc,
                                 "tool_calls",
-                            ));
+                            )).await;
                         } else {
-                            out.push(chunk_ket_thuc(&model_id, &hoan_thanh_id, tao_luc, "stop"));
+                            ra.phat(chunk_ket_thuc(&model_id, &hoan_thanh_id, tao_luc, "stop")).await;
                         }
                     } else {
-                        out.push(chunk_ket_thuc(&model_id, &hoan_thanh_id, tao_luc, "stop"));
+                        ra.phat(chunk_ket_thuc(&model_id, &hoan_thanh_id, tao_luc, "stop")).await;
                     }
-                    out.push(dong_done());
-                    return Ok(PhanHoiChat::Sse(out));
+                    ra.phat(dong_done()).await;
+                    return Ok(PhanHoiChat::Sse(ra.gom));
                 }
                 Err(e) => {
                     tracing::warn!(ma = e.ma, ma_loi = e.code, thong_diep = %e.thong_diep, "gemini-web: lỗi từ lượt gọi Gemini");
@@ -1901,11 +1908,9 @@ impl GeminiWebLoi {
                         retry_after_max = Some(retry_after_max.map_or(giay, |cu| cu.max(giay)));
                     }
                     if da_ra_du_lieu {
-                        let mut out = vec![chunk_vai_tro(&model_id, &hoan_thanh_id, tao_luc)];
-                        out.extend(chunks_luot);
-                        out.push(chunk_loi(&e.thong_diep));
-                        out.push(dong_done());
-                        return Ok(PhanHoiChat::Sse(out));
+                        ra.phat(chunk_loi(&e.thong_diep)).await;
+                        ra.phat(dong_done()).await;
+                        return Ok(PhanHoiChat::Sse(ra.gom));
                     }
                     if matches!(
                         e.loai,
@@ -2063,7 +2068,29 @@ impl NhaCungCapChat for GeminiWebProvider {
     }
 
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
-        Box::pin(self.loi.thuc_hien_chat(than, stream))
+        Box::pin(self.loi.thuc_hien_chat(than, stream, None))
+    }
+
+    fn chat_luong<'a>(&'a self, than: &'a Value) -> BoxFutureLuong<'a> {
+        Box::pin(async move {
+            let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64_usize);
+            let (loi, than) = (Arc::clone(&self.loi), than.clone());
+            let viec = tokio::spawn(async move { loi.thuc_hien_chat(&than, true, Some(tx)).await });
+            // Chưa có chữ nào thì lỗi vẫn trả bằng mã HTTP để combo đổi được sang nguồn khác.
+            let Some(dau) = rx.recv().await else {
+                return match viec.await {
+                    Ok(kq) => kq.map(KetQuaLuong::Dem),
+                    Err(_) => Err(LoiApi::new(500_u16, "Lượt hỏi Gemini dừng bất ngờ.", Some("server_error"), Some("internal_error"))),
+                };
+            };
+            Ok(KetQuaLuong::Luong(Box::pin(futures_util::stream::unfold((Some(dau), rx), |(dau, mut rx)| async move {
+                let k = match dau {
+                    Some(k) => k,
+                    None => rx.recv().await?,
+                };
+                Some((Ok(k.into()), (None, rx)))
+            }))))
+        })
     }
 
     fn dang_dung(&self) -> bool {

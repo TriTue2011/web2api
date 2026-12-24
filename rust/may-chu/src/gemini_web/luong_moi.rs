@@ -2665,6 +2665,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
         let mut last_seq = -1_i64;
         let mut dem_su_kien = 0_usize;
         let mut done_seen = false;
+        let mo_luong = std::time::Instant::now();
         let mut tong_bytes = 0_usize;
         let han_luong = tokio::time::Instant::now() + timeout_dur;
 
@@ -2717,6 +2718,9 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
 
                 if !su_kien.anh.is_empty() {
                     anh = su_kien.anh;
+                }
+                if dem_su_kien == 1 {
+                    tracing::info!(ms = mo_luong.elapsed().as_millis(), "gemini-web: Gemini bắt đầu trả lời");
                 }
                 if !su_kien.text.is_empty() {
                     let delta = ghep.nap(&su_kien.text, su_kien.done);

@@ -1,7 +1,7 @@
-//! Module `meta-ai`: trò chuyện, vẽ và sửa ảnh bằng tài khoản meta.ai của người dùng.
+//! Module `meta-ai`: trò chuyện, vẽ và sửa ảnh, tạo video bằng tài khoản meta.ai của người dùng.
 //!
 //! Trang meta.ai gửi câu hỏi qua một kết nối WebSocket tới `gateway.meta.ai`: khung nhị phân, bên trong là protobuf bọc JSON. Khoá truy
-//! cập nằm trong trang chủ sau khi đăng nhập, dịch vụ đăng nhập đọc giúp. Định dạng đo trên tài khoản thật ngày 23/12/2026.
+//! cập nằm trong trang chủ sau khi đăng nhập, dịch vụ đăng nhập đọc giúp. Định dạng đo trên tài khoản thật ngày 23 và 24/12/2026.
 
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -32,6 +32,7 @@ use crate::nha_cung_cap::{
     BoxFutureChat, BoxFutureLuong, BoxFutureTho, KetQuaLuong, NhaCungCapChat, PhanHoiChat, PhanHoiTho, SoNhaCungCap, ThongTinModel,
 };
 use crate::ssrf::kiem_va_phan_giai_url;
+use crate::tao_video::{VIDEO, VIDEO_TOI_DA_MB, YeuCauVideo};
 use crate::tin_chat;
 use crate::tuyen::doc_phan_hoi_co_tran;
 use crate::yeu_cau_tep::YeuCauTep;
@@ -160,8 +161,8 @@ enum Hong {
     HetGio,
     Ma(u16),
     KetNoi,
-    /// Meta trả lời bằng chữ thay cho ảnh; kèm lời của Meta.
-    KhongAnh(String),
+    /// Meta trả lời bằng chữ thay cho ảnh hay video; kèm lời của Meta.
+    KhongCo(&'static str, String),
 }
 
 /// Lỗi trả khách, và lý do ghi cho tài khoản nếu lỗi thuộc về tài khoản.
@@ -174,7 +175,10 @@ fn phan_loai(e: &Hong) -> (LoiApi, Option<LyDo>) {
         Hong::HetGio => (loi(504, "không trả lời kịp".into(), "timeout"), None),
         Hong::Ma(ma) => (loi(502, format!("từ chối yêu cầu, mã {ma}"), "upstream_error"), None),
         Hong::KetNoi => (loi(502, "mất kết nối".into(), "upstream_unreachable"), None),
-        Hong::KhongAnh(chu) => (loi(502, format!("không trả về ảnh. Lời của Meta AI: «{}»", chu.chars().take(300).collect::<String>()), "no_image"), None),
+        Hong::KhongCo(gi, chu) => {
+            let ma = if *gi == "ảnh" { "no_image" } else { "no_video" };
+            (loi(502, format!("không trả về {gi}. Lời của Meta AI: «{}»", chu.chars().take(300).collect::<String>()), ma), None)
+        }
     }
 }
 
@@ -335,11 +339,12 @@ fn cau_hoi(hoi_thoai: &str, che_do: &str, loi_nhan: &str, anh: &[DaTai]) -> Vec<
 
 // ── Câu trả lời ──
 
-/// Một khung trả lời: chữ đọc được tới lúc này, và địa chỉ ảnh Meta vừa vẽ.
+/// Một khung trả lời: chữ đọc được tới lúc này, và địa chỉ ảnh, video Meta vừa làm.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Tra {
     chu: String,
     anh: Vec<String>,
+    video: Vec<String>,
     het: bool,
 }
 
@@ -355,6 +360,7 @@ fn doc_tra(b: &[u8]) -> Option<Tra> {
         .filter(|m| m["source"]["source_type"] == "IMAGE_GEN")
         .filter_map(|m| m["full_image"]["url"].as_str().map(str::to_string))
         .collect();
+    let video = muc.iter().filter_map(|m| m["video"]["url"].as_str().map(str::to_string)).collect();
     let chu = if het {
         String::from_utf8_lossy(byte_cua(&phan, 2).unwrap_or_default()).into_owned()
     } else {
@@ -373,18 +379,23 @@ fn doc_tra(b: &[u8]) -> Option<Tra> {
         }
         chu.trim_end().to_string()
     };
-    Some(Tra { chu, anh, het })
+    Some(Tra { chu, anh, video, het })
 }
 
-/// Bản cuối trỏ ảnh bằng đường nội bộ của Meta; thay bằng địa chỉ tải được, theo đúng thứ tự.
-fn thay_anh(chu: &str, anh: &[String]) -> String {
+/// Bản cuối trỏ ảnh, video bằng đường nội bộ của Meta; thay bằng địa chỉ tải được, theo đúng thứ tự.
+fn thay_tep(chu: &str, anh: &[String], video: &[String]) -> String {
     let mut ra = String::new();
-    let (mut con, mut ds) = (chu, anh.iter());
+    let (mut con, mut anh, mut video) = (chu, anh.iter(), video.iter());
     while let Some((truoc, sau)) = con.split_once("](container://") {
-        let Some((_, cuoi)) = sau.split_once(')') else { break };
+        let Some((duong, cuoi)) = sau.split_once(')') else { break };
         ra.push_str(truoc);
+        let la_video = duong.ends_with(".mp4");
+        // Khung chat không nhúng được video như ảnh, nên để thành link.
+        if la_video && let Some(i) = ra.rfind("![") {
+            ra.remove(i);
+        }
         ra.push_str("](");
-        ra.push_str(ds.next().map_or("", String::as_str));
+        ra.push_str(if la_video { video.next() } else { anh.next() }.map_or("", String::as_str));
         ra.push(')');
         con = cuoi;
     }
@@ -398,6 +409,7 @@ struct Luot {
     /// Chữ đã nhận mà chưa phát: đọc trước để lỗi tới ngay từ đầu vẫn đổi được tài khoản.
     cho: Option<String>,
     anh: Vec<String>,
+    video: Vec<String>,
     het: bool,
 }
 
@@ -410,7 +422,7 @@ impl Luot {
         let hoi_thoai = uuid();
         let mut ws = Ws::mo(noi, khoa, &hoi_thoai).await?;
         ws.gui(cau_hoi(&hoi_thoai, che_do, loi_nhan, &da_tai)).await?;
-        let mut l = Self { ws, da_phat: String::new(), cho: None, anh: Vec::new(), het: false };
+        let mut l = Self { ws, da_phat: String::new(), cho: None, anh: Vec::new(), video: Vec::new(), het: false };
         l.cho = l.doc().await?;
         Ok(l)
     }
@@ -441,8 +453,11 @@ impl Luot {
             if t.anh.len() > self.anh.len() {
                 self.anh = t.anh;
             }
+            if !t.video.is_empty() {
+                self.video = t.video;
+            }
             if t.het {
-                t.chu = thay_anh(&t.chu, &self.anh);
+                t.chu = thay_tep(&t.chu, &self.anh, &self.video);
                 if t.chu.is_empty() && self.da_phat.is_empty() {
                     return Err(Hong::TuChoi);
                 }
@@ -460,36 +475,56 @@ impl Luot {
     }
 }
 
-// ── Ảnh ──
+// ── Ảnh, video ──
 
-/// Ảnh nằm ở kho ảnh công khai của Meta; chỉ nhận địa chỉ thuộc kho đó.
-async fn tai_ve(noi: &Noi, dia_chi: &str) -> Result<Vec<u8>, Hong> {
+/// Ảnh, video nằm ở kho công khai của Meta; chỉ nhận địa chỉ thuộc kho đó.
+async fn tai_ve(noi: &Noi, dia_chi: &str, tran_mb: usize) -> Result<Vec<u8>, Hong> {
     let url = reqwest::Url::parse(dia_chi).map_err(|_| Hong::KetNoi)?;
     let may = url.host_str().unwrap_or("");
     let cua_meta = url.scheme() == "https" && [".fbcdn.net", ".metaaiusercontent.com"].iter().any(|d| may.ends_with(d));
     if !cua_meta && !(noi.cho_phep_loopback && may == "127.0.0.1") {
         return Err(Hong::KetNoi);
     }
-    let (client, _) = ket_noi_ghim(dia_chi, TEN, noi.cho_phep_loopback, Duration::from_secs(60), false).await.map_err(|_| Hong::KetNoi)?;
+    let (client, _) = ket_noi_ghim(dia_chi, TEN, noi.cho_phep_loopback, Duration::from_secs(120), false).await.map_err(|_| Hong::KetNoi)?;
     let r = client.get(url).header("User-Agent", UA).send().await.map_err(|_| Hong::KetNoi)?;
     if !r.status().is_success() {
         return Err(Hong::Ma(r.status().as_u16()));
     }
-    let b = doc_phan_hoi_co_tran(r, ANH_TOI_DA_MB << 20, ANH_TOI_DA_MB as f64, TEN).await.map_err(|_| Hong::KetNoi)?;
-    yeu_cau::kieu_anh(&b).map(|_| b).ok_or(Hong::KetNoi)
+    doc_phan_hoi_co_tran(r, tran_mb << 20, tran_mb as f64, TEN).await.map_err(|_| Hong::KetNoi)
 }
 
 async fn ve_mot(noi: &Noi, khoa: &str, yc: &YeuCau) -> Result<Vec<Vec<u8>>, Hong> {
     let mut l = Luot::bat_dau(noi, khoa, "MODE_FAST", &yeu_cau::loi_ve(yc), &yc.anh).await?;
     let chu = l.tron().await?;
     if l.anh.is_empty() {
-        return Err(Hong::KhongAnh(chu));
+        return Err(Hong::KhongCo("ảnh", chu));
     }
     let mut ds = Vec::new();
     for a in &l.anh {
-        ds.push(tai_ve(noi, a).await?);
+        let b = tai_ve(noi, a, ANH_TOI_DA_MB).await?;
+        yeu_cau::kieu_anh(&b).ok_or(Hong::KetNoi)?;
+        ds.push(b);
     }
     Ok(ds)
+}
+
+/// Lời nhờ làm video. Meta theo đúng khung hình được xin; độ dài thì luôn là 10 giây dù xin khác.
+fn loi_video(yc: &YeuCauVideo) -> String {
+    let viec = if yc.anh.is_some() { "Create a video that brings the attached image to life." } else { "Create a video." };
+    let khung = yc.ti_le.map_or("", |t| {
+        let lech = |x: f64| (x.ln() - t.ln()).abs();
+        [(" Aspect ratio 16:9.", 16.0 / 9.0), (" Aspect ratio 9:16.", 9.0 / 16.0), (" Aspect ratio 1:1.", 1.0)].into_iter().min_by(|a, b| lech(a.1).total_cmp(&lech(b.1))).map_or("", |x| x.0)
+    });
+    format!("{viec}{khung}\n\n{}", yc.prompt)
+}
+
+async fn lam_video(noi: &Noi, khoa: &str, yc: &YeuCauVideo) -> Result<Vec<u8>, Hong> {
+    let mut l = Luot::bat_dau(noi, khoa, "MODE_FAST", &loi_video(yc), yc.anh.as_slice()).await?;
+    let chu = l.tron().await?;
+    let Some(dia_chi) = l.video.first() else { return Err(Hong::KhongCo("video", chu)) };
+    let b = tai_ve(noi, dia_chi, VIDEO_TOI_DA_MB).await?;
+    // Tệp MP4 luôn mở đầu bằng hộp `ftyp`.
+    if b.get(4..8) == Some(b"ftyp") { Ok(b) } else { Err(Hong::KetNoi) }
 }
 
 // ── Tài khoản ──
@@ -646,7 +681,7 @@ impl NhaCungCapChat for MetaAi {
     }
 
     fn cung_cap(&self) -> Vec<String> {
-        [CHAT, ANH, "anh_sua"].map(str::to_string).to_vec()
+        [CHAT, ANH, "anh_sua", VIDEO].map(str::to_string).to_vec()
     }
 
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
@@ -662,6 +697,7 @@ impl NhaCungCapChat for MetaAi {
             m("meta-ai/fast", "Meta AI (nhanh)", &[CHAT]),
             m("meta-ai/thinking", "Meta AI (suy nghĩ)", &[CHAT]),
             m("meta-ai/imagine", "Vẽ và sửa ảnh", &[ANH, "anh_sua"]),
+            m("meta-ai/video", "Tạo video", &[VIDEO]),
         ]
     }
 
@@ -711,7 +747,14 @@ impl NhaCungCapChat for MetaAi {
         })
     }
 
-    fn goi_kha_nang<'a>(&'a self, _kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
+    fn goi_kha_nang<'a>(&'a self, kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
+        if kha_nang == VIDEO {
+            return Box::pin(async move {
+                let yc = &YeuCauVideo::tu(than)?;
+                let than = self.xoay(VIDEO, |khoa| Box::pin(async move { lam_video(&self.noi, &khoa, yc).await })).await?;
+                Ok(PhanHoiTho { ma: 200, kieu: "video/mp4".into(), than, retry_after: None })
+            });
+        }
         Box::pin(async move { self.ve(yeu_cau::tu_json(than, TIEN_TO, TIEN_TO)?).await })
     }
 

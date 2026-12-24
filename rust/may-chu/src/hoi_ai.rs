@@ -42,7 +42,7 @@ impl NguoiHoi {
     }
 
     fn cong(&self, kn: &str, viec: &str, model: &str, loc: fn(&dyn NhaCungCapChat) -> bool) -> Result<CongRa, LoiApi> {
-        let (id, _) = chon_va_kiem(&self.danh_tinh, &self.snap, kn, viec, self.duong, Some(model))?;
+        let (id, _) = chon_va_kiem(&self.danh_tinh, &self.snap, &[kn], viec, self.duong, Some(model))?;
         self.state.nha_cung_cap.tim(&id).filter(|n| loc(&**n)).and_then(|_| rieng_tu::cong_ra(&self.state, &id))
             .ok_or_else(|| LoiApi::new(400, format!("Model «{model}» không {viec} được ở đường này. Hãy bỏ trống «model» để w2a tự chọn."), Some("invalid_request_error"), Some("capability_not_supported")))
     }

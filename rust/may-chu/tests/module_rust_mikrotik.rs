@@ -201,7 +201,7 @@ async fn cai_ghi_nho_chung_chi_doc_du_bang_va_chi_gui_lenh_doc() {
     assert_eq!(nhan.iter().filter(|c| c[0] == "/login").count(), 1, "một phiên cho cả lượt, xem danh sách và trạng thái không đọc lại");
     qt(&st, "GET", "/api/modules/mikrotik-routeros/suc-khoe", Value::Null).await;
     assert!(!r.da_nhan().iter().any(|c| c[0] == "/login"), "lượt sau dùng lại phiên cũ");
-    assert!(nhan.iter().all(|c| c[0] == "/login" || (c[0].ends_with("/print") && c.len() == 2 && c[1].starts_with("=.proplist="))));
+    assert!(nhan.iter().all(|c| c[0] == "/login" || (c[0].ends_with("/print") && c[1].starts_with("=.proplist=") && c.len() == if c[0] == "/ip/route/print" { 3 } else { 2 })));
     let so = tam.doc("du_lieu/mikrotik-routeros/thay_lan_cuoi.json");
     assert!(so.contains("aa:00:00:00:00:01"), "{so}");
 

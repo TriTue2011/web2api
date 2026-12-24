@@ -283,20 +283,20 @@ def test_shadow_detects_mismatch_and_logs_no_input(monkeypatch, caplog):
         with pytest.raises(TypeError):
             bridge.goi("phan_loai_loi_mac_dinh", None)
 
-        assert len(caplog.records) == 7
+        assert len([r for r in caplog.records if r.name == 'web2api.rust_chuyen_tiep_thuan']) == 7
         assert "rust_chuyen_tiep_thuan_lech" in caplog.text
         assert "PRIVATE" not in caplog.text
 
         # NaN vs NaN ở doc_retry_after_so không báo lệch giả
         res_nan = bridge.goi("doc_retry_after_so", "nan", float("nan"), 600.0)
         assert math.isnan(res_nan)
-        assert len(caplog.records) == 7
+        assert len([r for r in caplog.records if r.name == 'web2api.rust_chuyen_tiep_thuan']) == 7
 
         # Lệch kiểu True vs 1 khi đầu vào chứa "PRIVATE"
         monkeypatch.setattr(legacy, "che_khoa", lambda *_a: True)
         monkeypatch.setattr(bridge, "_nap_rust", lambda: SimpleNamespace(che_khoa=lambda *_a: 1))
         assert bridge.goi("che_khoa", "PRIVATE", ["PRIVATE"]) is True
-        assert len(caplog.records) == 8
+        assert len([r for r in caplog.records if r.name == 'web2api.rust_chuyen_tiep_thuan']) == 8
         assert "rust_chuyen_tiep_thuan_lech" in caplog.text
         assert "PRIVATE" not in caplog.text
 

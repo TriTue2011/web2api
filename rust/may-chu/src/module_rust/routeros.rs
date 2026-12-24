@@ -35,6 +35,13 @@ pub enum Lenh {
     KetNoi,
     Canh,
     Ipv6,
+    /// Đường ra mặc định, mỗi bảng định tuyến một dòng. Chỉ hỏi `0.0.0.0/0`: router lớn có cả triệu tuyến.
+    Tuyen,
+    GiaoDienWg,
+    /// Luật đánh dấu, để biết máy nào được đưa qua VPN nào.
+    DanhDau,
+    Nat,
+    DnsRouter,
     /// Ai đang đăng nhập router: để biết router thấy máy chủ này ở địa chỉ nào.
     DangNhap,
 }
@@ -47,7 +54,9 @@ impl Lenh {
             Self::TaiNguyen => ("/system/resource/print", &["uptime", "cpu-load", "free-memory", "total-memory"]),
             // RouterOS 7 trả mỗi số đo một câu (name/value/type); bản 6 trả một câu có sẵn trường nhiệt độ.
             Self::SucKhoe => ("/system/health/print", &["name", "value", "temperature", "cpu-temperature"]),
-            Self::WireGuard => ("/interface/wireguard/peers/print", &["name", "comment", "public-key", "last-handshake", "disabled"]),
+            Self::WireGuard => ("/interface/wireguard/peers/print", &[
+                ".id", "name", "comment", "public-key", "last-handshake", "disabled", "interface", "endpoint-address", "rx", "tx",
+            ]),
             Self::Lease => ("/ip/dhcp-server/lease/print", &[
                 ".id", "mac-address", "address", "host-name", "comment", "status", "last-seen", "expires-after", "dynamic", "server",
                 "address-lists", "rate-limit", "block-access",
@@ -68,6 +77,11 @@ impl Lenh {
             Self::KetNoi => ("/ip/firewall/connection/print", &[".id"]),
             Self::Canh => ("/tool/netwatch/print", &[".id", "comment", "host", "port", "status"]),
             Self::Ipv6 => ("/ipv6/address/print", &["address", "interface", "disabled"]),
+            Self::Tuyen => ("/ip/route/print", &["dst-address", "gateway", "active", "disabled", "routing-table"]),
+            Self::GiaoDienWg => ("/interface/wireguard/print", &[".id", "name", "disabled"]),
+            Self::DanhDau => ("/ip/firewall/mangle/print", &[".id", "action", "new-routing-mark", "out-interface", "dynamic", "disabled"]),
+            Self::Nat => ("/ip/firewall/nat/print", &[".id", "out-interface", "comment", "dynamic", "disabled"]),
+            Self::DnsRouter => ("/ip/dns/print", &["allow-remote-requests"]),
             Self::DangNhap => ("/user/active/print", &["name", "address"]),
         }
     }
@@ -79,6 +93,10 @@ impl Lenh {
             Self::KetNoi => Some("src-address"),
             _ => None,
         }
+    }
+
+    fn loc_san(self) -> Option<&'static str> {
+        (self == Self::Tuyen).then_some("?dst-address=0.0.0.0/0")
     }
 
     /// Router có thể không có tính năng này: bị từ chối thì coi là «không có», không phải lỗi.
@@ -192,7 +210,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Phien<S> {
 
     pub async fn doc(&mut self, lenh: Lenh) -> Result<Vec<Hang>, LoiRos> {
         debug_assert!(lenh.khoa_loc().is_none(), "lệnh này phải lọc");
-        self.doc_loc(lenh, None).await
+        self.doc_loc(lenh, lenh.loc_san().map(String::from)).await
     }
 
     /// Đọc các dòng có trường lọc đúng bằng `gia_tri`.
@@ -219,6 +237,7 @@ mod tests {
         for l in [
             Lenh::Cong, Lenh::KidControl, Lenh::TaiNguyen, Lenh::SucKhoe, Lenh::WireGuard, Lenh::Lease, Lenh::Host, Lenh::MayChuDhcp,
             Lenh::MangDhcp, Lenh::Cau, Lenh::Luat, Lenh::HangDoi, Lenh::DanhSach, Lenh::KetNoi, Lenh::Canh, Lenh::Ipv6, Lenh::DangNhap,
+            Lenh::Tuyen, Lenh::GiaoDienWg, Lenh::DanhDau, Lenh::Nat, Lenh::DnsRouter,
         ] {
             let (duong, truong) = l.dac_ta();
             assert!(duong.starts_with('/') && duong.ends_with("/print"), "{duong}");

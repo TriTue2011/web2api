@@ -1386,13 +1386,13 @@
       // Máy đang bị router giữ lại chờ duyệt luôn nằm ở mục «Máy lạ», kể cả khi sổ từng ghi là quen.
       nhomCua(m) { const e = this.router.get(m.mac); return e && e.thuoc_tinh.quyen_ra_mang === 'cho_duyet' ? 'la' : m.trang_thai; }
       doi(m, json) { return goi('api/so-thiet-bi/' + encodeURIComponent(m.mac), { method: 'PATCH', json }); }
-      async choPhep(m) {
+      async choPhep(m, nhom) {
         const e = this.router.get(m.mac); const dang = e && e.thuoc_tinh.quyen_ra_mang;
         // Mở đường ra Internet trước: hỏng thì máy vẫn nằm ở mục «Máy lạ» để bấm lại.
         if (e && dang && dang !== 'duoc_phep') {
           const d = 'api/thiet-bi/' + encodeURIComponent(e.id);
           if (e.cho_xac_nhan) await goi(d + '/xac-nhan', { method: 'POST', json: {} });
-          await goi(d + '/hanh-dong', { method: 'POST', json: { hanh_dong: 'cho_phep', tham_so: {}, xac_nhan: true } });
+          await goi(d + '/hanh-dong', { method: 'POST', json: { hanh_dong: 'cho_phep', tham_so: nhom ? { nhom } : {}, xac_nhan: true } });
         }
         await this.doi(m, { trang_thai: 'quen' });
       }
@@ -1432,7 +1432,14 @@
           o.onkeydown = (ev) => { if (ev.key === 'Enter') luu(); };
           hang.replaceChildren(o, nut('Lưu', luu, 'nut nut-chinh nut-nho'), nut('Thôi', () => this.veDong())); o.focus();
         };
-        if (nhom !== 'quen') hang.append(nut('Cho phép', () => this.lam(() => this.choPhep(m), 'Đã cho phép «' + ten + '».'), 'nut nut-chinh nut-nho'));
+        if (nhom !== 'quen') {
+          // Router chia máy theo nhóm thì chọn nhóm ngay lúc cho phép.
+          const hd = e && e.thuoc_tinh.quyen_ra_mang !== 'duoc_phep' && e.tinh_nang.find((t) => t && t.hanh_dong === 'cho_phep');
+          const ds = (((hd && hd.tham_so && hd.tham_so.properties) || {}).nhom || {}).enum;
+          const chon = Array.isArray(ds) ? the('select', 'o', ...['', ...ds].map((v) => { const o = the('option', '', v || 'Chưa xếp nhóm'); o.value = v; return o; })) : null;
+          if (chon) { chon.setAttribute('aria-label', 'Nhóm cho ' + ten); hang.append(chon); }
+          hang.append(nut('Cho phép', () => this.lam(() => this.choPhep(m, chon && chon.value), 'Đã cho phép «' + ten + '».'), 'nut nut-chinh nut-nho'));
+        }
         hang.append(nut('Đặt tên', datTen));
         if (nhom === 'la') hang.append(nut('Bỏ qua', () => this.lam(() => this.doi(m, { trang_thai: 'bo_qua' }), 'Sẽ không báo «' + ten + '» nữa.')));
         if (nhom === 'quen') hang.append(nut('Coi là lạ', () => this.lam(() => this.doi(m, { trang_thai: 'la' }), 'Đã chuyển «' + ten + '» về máy lạ.')));
@@ -1467,7 +1474,7 @@
   }
 
   window.Khung = { AI, DIEU_KIEN, CHUA_CO_CHU, laChuaCo, tomTatLoi, gomLoi, khu, mucCua, tabNhungCua, hanhDongKhac, docNhap, navTren, navDuoiMenu, thieu, du, dungDuoc, dkMuc, tenMa, coMa, moduleDapUng, trangChinhCua, noiThemKhoa, chuaKhoaCho, docKhoa, luuKhoa, thongDiep, taoLoi, goi, taiTinhNang,
-    BIEU_TUONG, navChinh, navDuoi, navHeThong, trangThaiChung, menuNav, quayLai, trangDau, chanNeuThieu, loiThieu, lienKetAnToan, dl, ngayGio, tuongDoi, boDau, diaChiV1,
+    BIEU_TUONG, tenGon, navChinh, navDuoi, navHeThong, trangThaiChung, menuNav, quayLai, trangDau, chanNeuThieu, loiThieu, lienKetAnToan, dl, ngayGio, tuongDoi, boDau, diaChiV1,
     dongKhoa, cauHinh, mdLienKet, phanTichMarkdown, markdownRaDom,
     datCsrf, layCsrf, napToi, layNguoiDung, tenNguoiDung, dangXuat, duongVeHopLe, chuyenDangNhap };
 })();

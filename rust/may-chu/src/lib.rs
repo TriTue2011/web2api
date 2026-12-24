@@ -34,6 +34,7 @@ mod hoi_ai;
 pub mod meta_ai;
 mod tep_dinh_kem;
 pub mod tao_tep;
+pub mod tao_video;
 pub mod muse_web;
 pub mod nen_tar_gz;
 pub mod nha_cung_cap;
@@ -221,6 +222,9 @@ pub fn tao_router(state: AppState) -> Router {
         .route("/v1/images/generations", any(v1_khac::v1_anh))
         .route("/v1/audio/speech", any(v1_khac::v1_noi))
         // Multipart: trần thân do chính handler đếm (WEB2API_THAN_TOI_DA_MB); tắt trần mặc định 2 MB của axum.
+        .route("/v1/videos", any(tao_video::v1_tao).layer(DefaultBodyLimit::disable()))
+        .route("/v1/videos/{ma}", any(tao_video::v1_trang_thai))
+        .route("/v1/videos/{ma}/content", any(tao_video::v1_noi_dung))
         .route("/v1/audio/transcriptions", any(v1_tep::v1_nghe).layer(DefaultBodyLimit::disable()))
         .route("/v1/images/edits", any(v1_tep::v1_anh_sua).layer(DefaultBodyLimit::disable()))
         .route("/v1", any(tuyen::v1_khong_co))

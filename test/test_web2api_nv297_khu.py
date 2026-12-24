@@ -389,9 +389,10 @@ def test_so_may_mang_cho_phep_mo_ca_router_va_ten_may_la_khong_chay_duoc(trang, 
     may = {"id": "0211aa000001", "ten": "", "loai": "may_mang", "nhom": "may", "rui_ro_mac_dinh": "doc",
            "thuoc_tinh": {"mac": "02:11:aa:00:00:01", "ip": "192.0.2.41", "quyen_ra_mang": "cho_duyet", "ghi_chu": "chờ duyệt, chưa ra Internet"},
            "tinh_nang": [{"hanh_dong": "cho_phep", "mo_ta": "Cho ra Internet", "chi_quan_tri": True, "rui_ro": "ghi",
-                          "tham_so": {"type": "object", "required": [], "additionalProperties": False, "properties": {}}}]}
+                          "tham_so": {"type": "object", "required": [], "additionalProperties": False,
+                                      "properties": {"nhom": {"type": "string", "enum": ["Người nhà", "Khách"], "description": "Nhóm"}}}}]}
     mod = tao_module("mang-gia", "mg", loai="thiet_bi", giao_dien=GD_MANG, thuc_the=[may], trang_thai={may["id"]: {"gia_tri": "len", "don_vi": None, "luc": None, "hop_le": True}})
-    mod["module.py"] = mod["module.py"].replace(b'        TRANG_THAI["bao_ve"] =', b'        open(__file__ + ".goi", "a").write(hanh_dong + "\\n")\n        THUC_THE[0]["thuoc_tinh"].update(quyen_ra_mang="duoc_phep", ghi_chu=None)\n        TRANG_THAI["bao_ve"] =')
+    mod["module.py"] = mod["module.py"].replace(b'        TRANG_THAI["bao_ve"] =', b'        open(__file__ + ".goi", "a").write(hanh_dong + " " + str(tham_so.get("nhom")) + "\\n")\n        THUC_THE[0]["thuoc_tinh"].update(quyen_ra_mang="duoc_phep", ghi_chu=None)\n        TRANG_THAI["bao_ve"] =')
 
     def dong_so(mac, trang_thai, ten=None, tu_khai=None):
         return {"mac": mac, "ten": ten, "ten_tu_khai": tu_khai, "trang_thai": trang_thai, "lan_dau": "2026-12-24T01:00:00Z", "lan_cuoi": "2026-12-24T01:00:00Z",
@@ -411,13 +412,15 @@ def test_so_may_mang_cho_phep_mo_ca_router_va_ten_may_la_khong_chay_duoc(trang, 
         assert trang.js("document.documentElement.scrollWidth <= window.innerWidth"), "tràn ngang ở 375px"
         trang.chup("nha-mang-cho-duyet-375")
         nut = "[...[...document.querySelectorAll('.ds-may > li')].find((l) => l.innerText.includes('%s')).querySelectorAll('button')].find((b) => b.textContent === '%s')"
+        assert trang.js("[...document.querySelectorAll('.ds-may select')].length") == 1, "chỉ máy router điều khiển được mới có chỗ chọn nhóm"
+        trang.js("(() => { const s = document.querySelector('.ds-may select'); s.value = 'Khách'; })()")
         trang.bam(nut % ("onerror", "Cho phép"), "Cho phép")
         try:
             trang.cho("document.querySelectorAll('.ds-may > li').length === 1", han=5, mo_ta="còn một máy lạ")
         except AssertionError:
             xac_nhan_lai_step_up(trang)
             trang.cho("document.querySelectorAll('.ds-may > li').length === 1", han=20, mo_ta="còn một máy lạ sau step-up")
-        assert (tmp_path / "modules" / "mang-gia" / "module.py.goi").read_text() == "cho_phep\n"
+        assert (tmp_path / "modules" / "mang-gia" / "module.py.goi").read_text() == "cho_phep Khách\n"
         trang.bam(nut % ("may-hai", "Đặt tên"), "Đặt tên")
         trang.go(".ds-may input", "Máy của khách")
         trang.bam(nut.replace("l.innerText", "l.innerHTML") % ("Tên cho may-hai", "Lưu"), "Lưu tên")

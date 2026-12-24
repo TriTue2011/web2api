@@ -74,7 +74,7 @@ def test_kieu_chat_shadow_khop_ca_loi(monkeypatch, native, caplog):
         assert kieu_chat.so_nguyen_chat(7, "n") == 7
         with pytest.raises(LoiOpenAI):
             kieu_chat.so_nguyen_chat(False, "n")
-    assert not caplog.records
+    assert not [r for r in caplog.records if r.name == 'web2api.rust_kieu_chat']
 
 
 def test_kieu_chat_shadow_lech_giu_python_khong_log_dau_vao(monkeypatch, caplog):
@@ -83,9 +83,9 @@ def test_kieu_chat_shadow_lech_giu_python_khong_log_dau_vao(monkeypatch, caplog)
     assert kieu_chat.so_nguyen_chat(7, "NOI_DUNG_KHONG_LOG") == 7
     with pytest.raises(LoiOpenAI):
         kieu_chat.so_nguyen_chat(False, "NOI_DUNG_KHONG_LOG")
-    assert len(caplog.records) == 2
+    ghi = [r.getMessage() for r in caplog.records if r.name == 'web2api.rust_kieu_chat']
+    assert ghi == ["rust_kieu_chat_lech: giữ kết quả Python"] * 2
     assert "NOI_DUNG_KHONG_LOG" not in caplog.text
-    assert all(r.message == "rust_kieu_chat_lech: giữ kết quả Python" for r in caplog.records)
 
 
 def test_kieu_chat_int_subclass_giu_doi_tuong(native):

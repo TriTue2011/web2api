@@ -78,9 +78,11 @@ def _la_dich_loopback(host: str | None) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def chan_mang_that(monkeypatch):
+def chan_mang_that(monkeypatch, tmp_path):
     for k, v in MOI_TRUONG_CHAN_MANG.items():
         monkeypatch.setenv(k, v)
+    # Bài quên đặt thư mục dữ liệu thì không được đọc hay ghi vào `/data` thật của máy chạy thử.
+    monkeypatch.setenv("WEB2API_DATA", str(tmp_path / "data_rieng"))
     for k in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
         monkeypatch.delenv(k, raising=False)
     for k in ("WEB2API_GIT_REPO", "WEB2API_GIT_NHANH", "WEB2API_GIT_THU_MUC", "WEB2API_GIT_TOKEN",

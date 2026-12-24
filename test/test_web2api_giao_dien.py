@@ -775,6 +775,43 @@ class Module:
     }
 
 
+def test_studio_nhieu_model_thi_gap_theo_noi_cung_cap_va_tim_duoc(trang, tmp_path, monkeypatch):
+    """Nhiều model: mỗi nơi cung cấp một dòng, các mức của cùng một model nằm chung dòng, có ô tìm; chọn trong nhóm gập vẫn được."""
+    def ds(tt, ten):
+        return [{"id": f"{tt}/{i}", "object": "model", "nhan": n, "kha_nang": ["chat"]} for i, n in enumerate(ten)]
+    a = _module_gia_model("ai-a", "a", ("chat",), ds("a", ["Sao (Low)", "Sao (High)", "Trăng (Low)", "Trăng (High)"]))
+    b = _module_gia_model("ai-b", "b", ("chat",), ds("b", ["Tự chọn", "Gió 5", "Gió 4", "Mưa 3"]))
+    c = _module_gia_model("ai-c", "c", ("chat",), ds("c", ["Núi"]))
+    with loi_that(tmp_path, monkeypatch, modules={"ai-a": a, "ai-b": b, "ai-c": c}) as w:
+        for m in ("ai-a", "ai-b", "ai-c"):
+            lien_ket(w, m, {"api_keys": [K_TOT]})
+        _mo_studio(trang, w)
+        trang.bam("document.getElementById('chon-model')")
+        trang.cho("!document.getElementById('bang-model').hidden", mo_ta="mở bảng model")
+        hien = "[...document.querySelectorAll('[data-model-chon]')].filter((x) => x.offsetParent).map((x) => x.dataset.modelChon)"
+        assert trang.js("document.querySelectorAll('[data-model-chon]').length") == 9
+        assert trang.js(hien) == ["a/0", "a/1", "a/2", "a/3", "c/0"], "chỉ mở nhóm đang chọn; nơi có một model hiện thẳng"
+        assert trang.js("[...document.querySelectorAll('.nhieu-muc')].map((x) => [x.querySelector('.chinh').textContent, x.querySelectorAll('button').length])") == [["Sao", 2], ["Trăng", 2]]
+        trang.chup("studio-chon-model")
+        trang.bam("document.querySelector('[data-nhom-model=\"ai-b\"]')")
+        trang.cho(f"{hien}.join() === 'b/0,b/1,b/2,b/3,c/0'", mo_ta="mở nhóm khác thì nhóm cũ gập lại")
+        trang.go("#tim-model", "gio")
+        trang.cho(f"{hien}.join() === 'b/1,b/2'", mo_ta="gõ không dấu vẫn tìm ra")
+        trang.go("#tim-model", "zzz")
+        trang.cho("document.querySelector('.ds-model').textContent.includes('Không có model nào khớp')", mo_ta="không khớp")
+        trang.js("document.getElementById('bang-model').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+        trang.khung(375, 740, True)
+        trang.bam("document.getElementById('chon-model')")
+        trang.cho("!document.getElementById('bang-model').hidden && document.getElementById('tim-model').value === ''", mo_ta="mở lại thì ô tìm trống")
+        r = trang.js("(() => { const r = document.getElementById('bang-model').getBoundingClientRect(); return [r.left, r.right]; })()")
+        assert r[0] >= 0 and r[1] <= 375, r
+        assert trang.js("(() => { const o = document.getElementById('tim-model'), r = o.getBoundingClientRect(); return r.height === 40 && document.elementFromPoint(r.left + 20, r.top + 4) === o; })()"), "ô tìm bị che"
+        trang.chup("studio-chon-model-375")
+        trang.bam("document.querySelector('[data-nhom-model=\"ai-b\"]')")
+        bam_chuot(trang, "document.querySelector('[data-model-chon=\"b/1\"]')", "model trong nhóm vừa mở")
+        trang.cho("document.getElementById('bang-model').hidden && document.getElementById('chon-model').dataset.model === 'b/1'", mo_ta="chọn được")
+
+
 def test_studio_chon_duoc_combo_va_khong_vang_khi_da_co_noi_tra_loi(trang, tmp_path, monkeypatch):
     """Combo đứng đầu danh sách và là model mặc định của đúng chế độ nó làm được; một module còn chờ khoá không làm viên
     trạng thái vàng khi chế độ của nó đã có nơi khác làm được."""

@@ -75,6 +75,20 @@ pub(super) fn soi(d: &DuLieu) -> Vec<CanhBao> {
         }
     }
 
+    for h in d.hang(Lenh::MangDhcp) {
+        let (dns, router) = (sach(chu(h, "dns-server"), 40), sach(chu(h, "gateway"), 20));
+        if dns.contains(',') || super::duong_ra::may_dns(std::slice::from_ref(h)).is_none() {
+            continue;
+        }
+        // Chỉ gợi ý dùng router làm máy thứ hai khi nó đang trả lời DNS sẵn: tự mở cho router trả lời có thể mở luôn ra Internet.
+        let co_san = d.hang(Lenh::DnsRouter).iter().any(|r| dung_sai(r, "allow-remote-requests"));
+        ra.push(CanhBao {
+            ma: "mot_may_dns",
+            chu: format!("Cả nhà chỉ có một máy DNS ({dns}). Máy đó tắt thì điện thoại vẫn có WiFi mà báo không có Internet; nên phát thêm máy DNS thứ hai."),
+            lenh: if co_san { format!("/ip/dhcp-server/network/set [find dns-server=\"{0}\"] dns-server={0},{router}", trich(&dns)) } else { String::new() },
+        });
+    }
+
     let tu_choi: Vec<String> = lease.iter().filter(|h| dung_sai(h, "block-access")).map(ten_lease).collect();
     if !tu_choi.is_empty() {
         ra.push(CanhBao {

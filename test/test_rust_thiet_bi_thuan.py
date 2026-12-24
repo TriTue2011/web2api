@@ -63,7 +63,7 @@ def test_dot7_shadow_giu_ban_goc_va_chi_log_ma(monkeypatch, caplog):
     monkeypatch.setattr(adapter, "_nap_rust", lambda: SimpleNamespace(dong_sse=lambda s: s))
     noi_dung = '{"gia_tri":"mã mới"}'
     assert adapter.goi("dong_sse", noi_dung) == f"data: {noi_dung}\n\n"
-    assert [r.getMessage() for r in caplog.records] == ["rust_thiet_bi_thuan_lech"]
+    assert [r.getMessage() for r in caplog.records if r.name == _LOGGER] == ["rust_thiet_bi_thuan_lech"]
 
 
 def test_dot7_chuoi_ngoai_mien_utf8_lui_python(monkeypatch, caplog):
@@ -73,7 +73,7 @@ def test_dot7_chuoi_ngoai_mien_utf8_lui_python(monkeypatch, caplog):
     monkeypatch.setenv(CO, "new")
     monkeypatch.setattr(adapter, "_nap_rust", lambda: SimpleNamespace(ly_do_qua_dai=khong_ma_hoa))
     assert adapter.goi("ly_do_qua_dai", "\ud800" * 501) is True
-    assert not caplog.records
+    assert not [r for r in caplog.records if r.name == _LOGGER]
 
 
 @pytest.mark.skipif(

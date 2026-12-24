@@ -2169,3 +2169,62 @@ fn test_cookies_xuat_bootstrap_khong_de_psidts_moi() {
         Some("nid-tu-browser")
     );
 }
+
+/// Chữ phải tới khách ngay khi Gemini gửi: khúc đầu tới được trong lúc Gemini còn đang viết dở khúc sau.
+#[tokio::test]
+async fn test_stream_chu_toi_ngay_khong_doi_viet_xong() {
+    let cho_viet_tiep = Arc::new(tokio::sync::Notify::new());
+    let app_mock = Router::new()
+        .route("/app", get(|| async { r##"<html>"SNlM0e":"snl-chay-ngay"</html>"## }))
+        .route(
+            "/_/BardChatUi/data/batchexecute",
+            post(|AxumState(cho): AxumState<Arc<tokio::sync::Notify>>| async move {
+                let dau = format!(")]}}'\n{}\n", tao_khung_wrb("Câu một."));
+                let sau = format!("{}\n", tao_khung_wrb("Câu một. Câu hai."));
+                let luong = futures_util::stream::unfold(0_u8, move |i| {
+                    let (dau, sau, cho) = (dau.clone(), sau.clone(), cho.clone());
+                    async move {
+                        match i {
+                            0 => Some((Ok::<_, std::io::Error>(dau), 1)),
+                            1 => {
+                                cho.notified().await;
+                                Some((Ok(sau), 2))
+                            }
+                            _ => None,
+                        }
+                    }
+                });
+                Response::new(Body::from_stream(luong))
+            }),
+        )
+        .with_state(Arc::clone(&cho_viet_tiep));
+    let (base_url, mock_srv) = khoi_chay_router(app_mock).await;
+    let tmp = ThuMucTam::tao("chu_chay_ngay");
+    let cookie = ghi_tep_cookie_0600(tmp.path(), "cookies.json", br#"["__Secure-1PSID=psid-chay-ngay-1; __Secure-1PSIDTS=ts-1"]"#);
+    let cookie = cookie.to_string_lossy().to_string();
+    let app = app_voi_cau_hinh(cau_hinh_tu_map(
+        tmp.path(),
+        &[("W2A_GEMINI_COOKIES_FILE", &cookie), ("W2A_GEMINI_BASE_URL", &base_url), ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")],
+    ));
+    let resp = app
+        .oneshot(tao_yeu_cau_chat(json!({
+            "model": "gemini-web/gemini-3-flash", "stream": true, "messages": [{"role": "user", "content": "Viết hai câu"}]
+        })))
+        .await
+        .expect("resp");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut than = resp.into_body().into_data_stream();
+    let mut chu = String::new();
+    while !chu.contains("Câu một.") {
+        let k = tokio::time::timeout(Duration::from_secs(5), futures_util::StreamExt::next(&mut than)).await;
+        chu.push_str(std::str::from_utf8(&k.expect("chữ đầu phải tới trước khi Gemini viết xong").expect("còn").expect("đọc")).expect("utf8"));
+    }
+    assert!(!chu.contains("Câu hai") && !chu.contains("[DONE]"));
+    cho_viet_tiep.notify_one();
+    while let Some(k) = futures_util::StreamExt::next(&mut than).await {
+        chu.push_str(std::str::from_utf8(&k.expect("đọc")).expect("utf8"));
+    }
+    assert!(chu.contains("Câu hai") && chu.trim_end().ends_with("data: [DONE]"));
+    assert_eq!(chu.matches("\"role\":\"assistant\"").count(), 1);
+    mock_srv.abort();
+}

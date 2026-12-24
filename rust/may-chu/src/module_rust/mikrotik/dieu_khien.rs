@@ -17,8 +17,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
+use crate::thoi_gian::unix_now_secs;
+
 use super::super::routeros::ghi::{CHAN, CHO, LenhGhi, Luat, MaDong, NHAN_CANH, NHAN_XOA, QUEN};
 use super::super::routeros::{Hang, Lenh, LoiRos};
+use super::nhom::{self, CaiDat, Nhom};
 use super::{DuLieu, PhienRouter, Ruot, chu, dung_sai, giay, mac_chuan, ten_lease};
 
 const HET_GIO: Duration = Duration::from_secs(90);
@@ -35,7 +38,15 @@ pub(super) enum Viec {
     BatChoDuyet,
     TatChoDuyet,
     SuaArp,
-    ChoPhep(String),
+    ChoPhep(String, Option<&'static Nhom>),
+    XepNhom(String, &'static Nhom),
+    /// Áp tốc độ đang đặt của nhóm cho mọi máy trong nhóm.
+    TocDoNhom(&'static Nhom),
+    /// (máy hết giờ dùng nhờ, máy lâu không dùng)
+    Don(Vec<String>, Vec<String>),
+    /// Tên giao diện, bật hay tắt.
+    Vpn(String, bool),
+    EpDns(bool),
     Chan(String, u32),
     /// MAC, tải xuống, tải lên (kbit/s; 0 là không giới hạn).
     TocDo(String, u32, u32),
@@ -55,6 +66,11 @@ pub(super) fn danh_sach_rieng(h: &Hang) -> Vec<String> {
     chu(h, "address-lists").split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
+/// Danh sách riêng của máy sau khi bỏ mọi thứ web2api từng đặt, thêm `moi`. Danh sách của người khác đặt thì giữ.
+fn dat_lai(h: &Hang, moi: impl IntoIterator<Item = String>) -> Vec<String> {
+    danh_sach_rieng(h).into_iter().filter(|t| ![CHO, QUEN, CHAN].contains(&t.as_str()) && !nhom::thuoc_nhom(t)).chain(moi).collect()
+}
+
 fn thay(h: &Hang, bo: &[&str], them: &str) -> Vec<String> {
     let mut ds: Vec<String> = danh_sach_rieng(h).into_iter().filter(|t| !bo.contains(&t.as_str()) && t != them).collect();
     ds.push(them.into());
@@ -65,7 +81,7 @@ fn co(h: &Hang, ten: &str) -> bool {
     danh_sach_rieng(h).iter().any(|t| t == ten)
 }
 
-fn dang_chay(ds: &[Hang]) -> impl Iterator<Item = &Hang> {
+pub(super) fn dang_chay(ds: &[Hang]) -> impl Iterator<Item = &Hang> {
     ds.iter().filter(|h| !dung_sai(h, "disabled"))
 }
 
@@ -112,17 +128,18 @@ fn cau_loi(e: LoiRos) -> String {
 }
 
 /// Một phiên đăng nhập bằng tài khoản điều khiển.
-struct Tay<'a> {
+pub(super) struct Tay<'a> {
     p: PhienRouter,
     tk: &'a TaiKhoan,
+    cd: CaiDat,
 }
 
 impl Tay<'_> {
-    async fn doc(&mut self, l: Lenh) -> Result<Vec<Hang>, String> {
+    pub(super) async fn doc(&mut self, l: Lenh) -> Result<Vec<Hang>, String> {
         self.p.doc(l).await.map_err(cau_loi)
     }
 
-    async fn ghi(&mut self, l: LenhGhi) -> Result<(), String> {
+    pub(super) async fn ghi(&mut self, l: LenhGhi) -> Result<(), String> {
         self.p.ghi(&l).await.map_err(cau_loi)
     }
 
@@ -312,7 +329,7 @@ impl Tay<'_> {
         Ok(xong(if can.is_empty() { "Không có cổng LAN nào cần sửa." } else { "Đã sửa. Điện thoại ngủ dậy có mạng ngay, không phải tắt bật WiFi." }))
     }
 
-    async fn cho_phep(&mut self, mac: &str) -> Result<Value, String> {
+    async fn cho_phep(&mut self, mac: &str, nhom: Option<&Nhom>) -> Result<Value, String> {
         let h = self.lease(mac).await?;
         let m = ma(&h)?;
         if dung_sai(&h, "dynamic") {
@@ -321,9 +338,85 @@ impl Tay<'_> {
         if dung_sai(&h, "block-access") {
             self.ghi(LenhGhi::LeaseThoiTuChoi(m.clone())).await?;
         }
-        self.ghi(LenhGhi::LeaseDanhSach(m, thay(&h, &[CHO, CHAN], QUEN))).await?;
+        // Không chọn nhóm thì giữ nhóm cũ; máy dùng nhờ được tính giờ lại từ lần cho phép này.
+        match nhom.or_else(|| Nhom::cua(&h)) {
+            Some(n) => self.vao_nhom(&h, &m, n, QUEN).await?,
+            None => self.ghi(LenhGhi::LeaseDanhSach(m, thay(&h, &[CHO, CHAN], QUEN))).await?,
+        }
         self.go_muc(chu(&h, "address")).await?;
-        Ok(xong(&format!("«{}» được ra Internet.", ten_lease(&h))))
+        let vao = nhom.map(|n| format!(", nhóm «{}»", n.ten)).unwrap_or_default();
+        Ok(xong(&format!("«{}» được ra Internet{vao}.", ten_lease(&h))))
+    }
+
+    /// Máy trong nhóm thì theo tốc độ của nhóm, không còn giới hạn riêng.
+    async fn vao_nhom(&mut self, h: &Hang, m: &MaDong, n: &Nhom, quyen: &str) -> Result<(), String> {
+        let ds = dat_lai(h, std::iter::once(quyen.to_string()).chain(n.danh_sach(&self.cd, unix_now_secs())));
+        self.ghi(LenhGhi::LeaseDanhSach(m.clone(), ds)).await?;
+        self.toc_do_theo(m.clone(), n).await
+    }
+
+    async fn toc_do_theo(&mut self, m: MaDong, n: &Nhom) -> Result<(), String> {
+        let t = self.cd.toc_do(n);
+        self.ghi(LenhGhi::LeaseTocDo(m, (t != (0, 0)).then_some(t))).await
+    }
+
+    async fn xep_nhom(&mut self, mac: &str, n: &Nhom) -> Result<Value, String> {
+        let h = self.lease(mac).await?;
+        let m = self.giu_dia_chi(&h).await?;
+        // Đổi nhóm không đổi quyền ra mạng.
+        let (quyen, them) = if co(&h, CHAN) {
+            (CHAN, ", vẫn đang bị chặn")
+        } else if co(&h, CHO) || danh_sach_rieng(&h).is_empty() && self.cong().await? != Cong::Tat {
+            (CHO, ", vẫn đang chờ duyệt")
+        } else {
+            (QUEN, "")
+        };
+        self.vao_nhom(&h, &m, n, quyen).await?;
+        Ok(xong(&format!("«{}» vào nhóm «{}»{them}.", ten_lease(&h), n.ten)))
+    }
+
+    async fn toc_do_nhom(&mut self, n: &'static Nhom) -> Result<Value, String> {
+        let ds: Vec<Hang> = self.doc(Lenh::Lease).await?.into_iter().filter(|h| Nhom::cua(h) == Some(n)).collect();
+        for h in &ds {
+            self.toc_do_theo(ma(h)?, n).await?;
+        }
+        Ok(xong(&format!("Đã đổi tốc độ nhóm «{}», {} máy trong nhóm theo ngay.", n.ten, ds.len())))
+    }
+
+    /// Trả máy về như lúc mới vào: chờ duyệt, hoặc bị chặn nếu nhà không bật chờ duyệt.
+    async fn het_gio(&mut self, mac: &str) -> Result<(), String> {
+        let h = self.lease(mac).await?;
+        // Vừa được gia hạn hay đổi nhóm thì thôi.
+        if nhom::het_han_luc(&h).is_none_or(|t| t > unix_now_secs()) || co(&h, CHAN) {
+            return Ok(());
+        }
+        let ip = dia_chi(&h)?;
+        self.khong_phai_may_chu(ip).await?;
+        let ve = if self.cong().await? == Cong::Tat { CHAN } else { CHO };
+        if ve == CHAN {
+            self.co_luat(Luat::Chan).await?;
+        }
+        let m = ma(&h)?;
+        self.ghi(LenhGhi::LeaseDanhSach(m.clone(), dat_lai(&h, [ve.to_string()]))).await?;
+        self.ghi(LenhGhi::LeaseTocDo(m, None)).await?;
+        self.cat_ket_noi(ip).await
+    }
+
+    async fn don(&mut self, het: &[String], xoa: &[String]) -> Result<Value, String> {
+        for m in het {
+            match self.het_gio(m).await {
+                Ok(()) => tracing::info!("mikrotik: một máy dùng nhờ hết giờ"),
+                Err(e) => tracing::warn!(ly_do = %e, "mikrotik: chưa ngắt được máy dùng nhờ hết giờ"),
+            }
+        }
+        for m in xoa {
+            // Vừa vào lại mạng thì thôi.
+            let vang = self.lease(m).await.is_ok_and(|h| chu(&h, "status") != "bound");
+            if vang && let Err(e) = self.xoa(m).await {
+                tracing::warn!(ly_do = %e, "mikrotik: chưa xoá được máy lâu không dùng");
+            }
+        }
+        Ok(xong("Đã dọn."))
     }
 
     async fn chan(&mut self, mac: &str, phut: u32) -> Result<Value, String> {
@@ -345,6 +438,9 @@ impl Tay<'_> {
 
     async fn toc_do(&mut self, mac: &str, xuong: u32, len: u32) -> Result<Value, String> {
         let h = self.lease(mac).await?;
+        if let Some(n) = Nhom::cua(&h) {
+            return Err(format!("Máy này theo tốc độ của nhóm «{}». Đổi tốc độ ở «Nhóm máy», hoặc xếp máy sang nhóm khác.", n.ten));
+        }
         let m = self.giu_dia_chi(&h).await?;
         let bo = xuong == 0 && len == 0;
         self.ghi(LenhGhi::LeaseTocDo(m, (!bo).then_some((len, xuong)))).await?;
@@ -385,11 +481,11 @@ fn co_ipv6_ra_mang(s: &str) -> bool {
     s.split('/').next().and_then(|a| a.parse::<std::net::Ipv6Addr>().ok()).is_some_and(|a| a.segments()[0] & 0xe000 == 0x2000)
 }
 
-fn xong(cau: &str) -> Value {
+pub(super) fn xong(cau: &str) -> Value {
     json!({"ok": true, "thong_bao": cau})
 }
 
-fn ma(h: &Hang) -> Result<MaDong, String> {
+pub(super) fn ma(h: &Hang) -> Result<MaDong, String> {
     MaDong::cua(h).ok_or_else(|| "Router trả dòng không có mã nên không sửa được.".into())
 }
 
@@ -409,13 +505,18 @@ impl Ruot {
         let kq = {
             let _giu = self.luot_ghi.lock().await;
             let (p, _) = self.mo_voi(false, &tk.ten, &tk.mat_khau).await?;
-            let mut t = Tay { p, tk };
+            let mut t = Tay { p, tk, cd: self.cai_dat() };
             let viec = async {
                 match &viec {
                     Viec::BatChoDuyet => t.bat_cho_duyet().await,
                     Viec::TatChoDuyet => t.tat_cho_duyet().await,
                     Viec::SuaArp => t.sua_arp().await,
-                    Viec::ChoPhep(m) => t.cho_phep(m).await,
+                    Viec::ChoPhep(m, n) => t.cho_phep(m, *n).await,
+                    Viec::XepNhom(m, n) => t.xep_nhom(m, n).await,
+                    Viec::TocDoNhom(n) => t.toc_do_nhom(n).await,
+                    Viec::Don(het, xoa) => t.don(het, xoa).await,
+                    Viec::Vpn(c, bat) => t.dat_vpn(c, *bat, t.cd.vpn_song_song).await,
+                    Viec::EpDns(bat) => t.dat_ep_dns(*bat).await,
                     Viec::Chan(m, phut) => t.chan(m, *phut).await,
                     Viec::TocDo(m, xuong, len) => t.toc_do(m, *xuong, *len).await,
                     Viec::DatTen(m, ten) => t.dat_ten(m, ten).await,

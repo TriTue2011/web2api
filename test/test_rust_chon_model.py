@@ -213,7 +213,7 @@ def test_shadow_detects_mismatch_and_logs_no_input(monkeypatch, caplog):
         with pytest.raises(TypeError):
             bridge.goi("kiem_kha_nang", ["chat"], "PRIVATE", "PRIVATE", [123])
 
-    assert len(caplog.records) == 4
+    assert len([r for r in caplog.records if r.name == 'web2api.rust_chon_model']) == 4
     assert "rust_chon_model_lech" in caplog.text
     assert "PRIVATE" not in caplog.text
 

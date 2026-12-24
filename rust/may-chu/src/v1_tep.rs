@@ -179,7 +179,7 @@ async fn xu_ly(state: &AppState, req: Request, duong: DuongTep) -> Response {
     let (id, tien_to) = match chon_va_kiem(
         &danh_tinh,
         &snap,
-        duong.pham_vi(),
+        &[duong.pham_vi()],
         duong.viec(),
         duong.duong_v1(),
         yc.truong_dau("model"),

@@ -22,6 +22,11 @@ pub const NHAN_CANH: &str = "w2a: tu mo khi may chu chet";
 /// Ghi chú của mục giữ địa chỉ cũ của máy vừa bị xoá, tới khi hết hạn thuê.
 pub const NHAN_XOA: &str = "w2a: may vua xoa";
 
+/// Luật đưa câu hỏi DNS gửi đi nơi khác về máy DNS của nhà.
+pub const NHAN_DNS: &str = "w2a: chuyen dns";
+/// Nhãn của mục Netwatch tắt các luật đó khi máy DNS chết.
+pub const NHAN_CANH_DNS: &str = "w2a: canh may dns";
+
 /// Mã một dòng trên router (`*1F`). Chỉ lấy được từ chính câu trả lời của router.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaDong(String);
@@ -78,6 +83,44 @@ pub enum LenhGhi {
     KetNoiXoa(MaDong),
     CanhThem { ip: Ipv4Addr, cong: u16 },
     CanhXoa(MaDong),
+    /// Bật (`true`) hoặc tắt một dòng có sẵn. Không đổi gì khác của nó.
+    WgDat(MaDong, bool),
+    PeerDat(MaDong, bool),
+    DanhDauDat(MaDong, bool),
+    NatDat(MaDong, bool),
+    /// Câu hỏi DNS từ cổng LAN này gửi ra ngoài thì đưa về máy DNS của nhà. Hỏi chính router thì không đụng. Thêm ở trạng thái TẮT:
+    /// `CanhDnsThem` để router tự bật khi thấy máy DNS trả lời.
+    DnsChuyen { tcp: bool, dns: Ipv4Addr, cong: String },
+    /// Đi kèm: máy cùng mạng với máy DNS thì câu trả lời phải quay lại qua router, không thì máy hỏi không nhận.
+    DnsVe { tcp: bool, dns: Ipv4Addr, mang: MangCon },
+    NatXoa(MaDong),
+    CanhDnsThem(Ipv4Addr),
+}
+
+/// Dải địa chỉ dạng `192.0.2.0/24`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MangCon(Ipv4Addr, u32);
+
+impl MangCon {
+    pub fn doc(s: &str) -> Option<Self> {
+        let (ip, dai) = s.trim().split_once('/')?;
+        let dai = dai.parse().ok().filter(|d| (1..=32).contains(d))?;
+        Some(Self(ip.parse().ok()?, dai))
+    }
+
+    pub fn co(self, ip: Ipv4Addr) -> bool {
+        let cat = |a: Ipv4Addr| u32::from(a) >> (32 - self.1);
+        cat(self.0) == cat(ip)
+    }
+}
+
+/// Script Netwatch bật tắt luật đưa DNS về nhà. Luật chỉ xét kết nối mới, nên phải dọn kết nối DNS đang mở: máy nào hỏi mãi từ một cổng sẽ
+/// kẹt vào máy DNS đã chết dù luật đã tắt. Luật đổi xong chừng một giây mới có hiệu lực nên phải chờ rồi mới dọn (đo trên RouterOS 7.20.5).
+fn script_dns(tat: &str) -> String {
+    format!(
+        ":foreach i in=[/ip/firewall/nat/find comment=\"{NHAN_DNS}\"] do={{ /ip/firewall/nat/set $i disabled={tat} }}; :delay 2s; /ip/firewall/connection/remove \
+         [find dst-port=53]"
+    )
 }
 
 /// Script Netwatch chạy khi không gọi được máy chủ. Chờ 90 giây rồi kiểm lại, để khởi động lại máy chủ không làm mở cổng. Chỉ TẮT luật
@@ -93,6 +136,8 @@ fn script_mo() -> String {
 impl LenhGhi {
     fn cau(&self) -> Vec<String> {
         let id = |m: &MaDong| format!("=.id={}", m.0);
+        let dat = |duong: &str, m: &MaDong, bat: bool| vec![duong.into(), id(m), format!("=disabled={}", if bat { "no" } else { "yes" })];
+        let giao_thuc = |tcp: bool| format!("=protocol={}", if tcp { "tcp" } else { "udp" });
         let kbit = |n: u32| if n == 0 { "0".to_string() } else { format!("{n}k") };
         match self {
             Self::LeaseTinh(m) => vec!["/ip/dhcp-server/lease/make-static".into(), id(m)],
@@ -142,6 +187,48 @@ impl LenhGhi {
                 format!("=down-script={}", script_mo()),
             ],
             Self::CanhXoa(m) => vec!["/tool/netwatch/remove".into(), id(m)],
+            Self::WgDat(m, bat) => dat("/interface/wireguard/set", m, *bat),
+            Self::PeerDat(m, bat) => dat("/interface/wireguard/peers/set", m, *bat),
+            Self::DanhDauDat(m, bat) => dat("/ip/firewall/mangle/set", m, *bat),
+            Self::NatDat(m, bat) => dat("/ip/firewall/nat/set", m, *bat),
+            Self::DnsChuyen { tcp, dns, cong } => vec![
+                "/ip/firewall/nat/add".into(),
+                "=chain=dstnat".into(),
+                "=action=dst-nat".into(),
+                format!("=to-addresses={dns}"),
+                giao_thuc(*tcp),
+                "=dst-port=53".into(),
+                format!("=in-interface={cong}"),
+                format!("=src-address=!{dns}"),
+                format!("=dst-address=!{dns}"),
+                "=dst-address-type=!local".into(),
+                "=disabled=yes".into(),
+                format!("=comment={NHAN_DNS}"),
+            ],
+            Self::DnsVe { tcp, dns, mang } => vec![
+                "/ip/firewall/nat/add".into(),
+                "=chain=srcnat".into(),
+                "=action=masquerade".into(),
+                giao_thuc(*tcp),
+                "=dst-port=53".into(),
+                format!("=src-address={}/{}", mang.0, mang.1),
+                format!("=dst-address={dns}"),
+                "=disabled=yes".into(),
+                format!("=comment={NHAN_DNS}"),
+            ],
+            Self::NatXoa(m) => vec!["/ip/firewall/nat/remove".into(), id(m)],
+            Self::CanhDnsThem(dns) => vec![
+                "/tool/netwatch/add".into(),
+                format!("=comment={NHAN_CANH_DNS}"),
+                format!("=host={dns}"),
+                "=port=53".into(),
+                "=type=tcp-conn".into(),
+                "=interval=10s".into(),
+                "=timeout=3s".into(),
+                "=startup-delay=0s".into(),
+                format!("=down-script={}", script_dns("yes")),
+                format!("=up-script={}", script_dns("no")),
+            ],
         }
     }
 }
@@ -165,6 +252,10 @@ mod tests {
             LenhGhi::MayChuDanhSach(m(), vec![CHO.into()]), LenhGhi::CauArpThuong(m()), LenhGhi::LuatThem(Luat::ChoDuyet, Some(m())),
             LenhGhi::LuatThem(Luat::Chan, None), LenhGhi::LuatBat(m()), LenhGhi::LuatXoa(m()), LenhGhi::MucThem { danh_sach: CHAN, ip: Ipv4Addr::new(192, 0, 2, 9), giay: 60, ghi_chu: NHAN_XOA },
             LenhGhi::MucXoa(m()), LenhGhi::KetNoiXoa(m()), LenhGhi::CanhThem { ip: Ipv4Addr::new(192, 0, 2, 1), cong: 3031 }, LenhGhi::CanhXoa(m()),
+            LenhGhi::WgDat(m(), true), LenhGhi::PeerDat(m(), true), LenhGhi::DanhDauDat(m(), false), LenhGhi::NatDat(m(), true), LenhGhi::NatXoa(m()),
+            LenhGhi::DnsChuyen { tcp: false, dns: Ipv4Addr::new(192, 0, 2, 5), cong: "lan".into() },
+            LenhGhi::DnsVe { tcp: true, dns: Ipv4Addr::new(192, 0, 2, 5), mang: MangCon(Ipv4Addr::new(192, 0, 2, 0), 24) },
+            LenhGhi::CanhDnsThem(Ipv4Addr::new(192, 0, 2, 5)),
         ]
     }
 
@@ -174,13 +265,23 @@ mod tests {
             let c = l.cau();
             let duong = &c[0];
             assert!(
-                ["/ip/dhcp-server/", "/interface/bridge/set", "/ip/firewall/filter/", "/ip/firewall/address-list/", "/ip/firewall/connection/remove", "/tool/netwatch/"]
+                ["/ip/dhcp-server/", "/interface/bridge/set", "/ip/firewall/filter/", "/ip/firewall/address-list/", "/ip/firewall/connection/remove", "/tool/netwatch/",
+                    "/interface/wireguard/set", "/interface/wireguard/peers/set", "/ip/firewall/mangle/set", "/ip/firewall/nat/"]
                     .iter().any(|p| duong.starts_with(p)),
                 "{duong}"
             );
             // Ba thứ làm điện thoại có WiFi mà mất mạng: không bao giờ được đặt.
             assert!(!c.iter().any(|t| t.contains("static-only") || t.contains("reply-only") || t.contains("block-access=yes")), "{c:?}");
             assert!(c[1..].iter().all(|t| t.starts_with('=') && !t.contains('\n')), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn dai_dia_chi() {
+        let m = MangCon::doc("192.0.2.0/25").expect("đúng khuôn");
+        assert!(m.co(Ipv4Addr::new(192, 0, 2, 5)) && !m.co(Ipv4Addr::new(192, 0, 2, 200)));
+        for s in ["", "192.0.2.0", "192.0.2.0/0", "192.0.2.0/33", "192.0.2/24", "2001:db8::/32"] {
+            assert_eq!(MangCon::doc(s), None, "{s}");
         }
     }
 

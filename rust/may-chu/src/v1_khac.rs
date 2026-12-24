@@ -170,7 +170,7 @@ async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
     let (id, tien_to) = match chon_va_kiem(
         &danh_tinh,
         &snap,
-        duong.pham_vi(),
+        &[duong.pham_vi()],
         duong.viec(),
         duong.duong_v1(),
         model_opt.as_deref(),
@@ -207,12 +207,13 @@ fn combo_cua_model(snap: &kho::ThongTinSnapshot, model: Option<&str>) -> Option<
 }
 
 /// Chọn module theo `model` rồi kiểm mọi cổng của một đường `/v1` (dùng chung với đường multipart): combo → 501,
-/// model không có/mơ hồ → lỗi của bộ chọn, model bị tắt, phạm vi khoá theo module, module có khả năng `pham_vi`.
+/// model không có/mơ hồ → lỗi của bộ chọn, model bị tắt, phạm vi khoá theo module (có một trong `pham_vi` là đủ), module có
+/// khả năng `pham_vi[0]`.
 /// Trả `(id module, tiền tố)`.
 pub(crate) fn chon_va_kiem(
     danh_tinh: &DanhTinh,
     snap: &kho::ThongTinSnapshot,
-    pham_vi: &str,
+    pham_vi: &[&str],
     viec: &str,
     duong_v1: &str,
     model_opt: Option<&str>,
@@ -246,10 +247,10 @@ pub(crate) fn chon_va_kiem(
     {
         return Err(LoiApi::new(ma, thong_diep, None, Some(code)));
     }
-    kiem_tra_pham_vi(danh_tinh, &[pham_vi], Some(&id), Some(snap))?;
+    kiem_tra_pham_vi(danh_tinh, pham_vi, Some(&id), Some(snap))?;
     if let Some((cung_cap, _)) = snap.kha_nang_module(&id) {
         let co_refs: Vec<&str> = cung_cap.iter().map(String::as_str).collect();
-        if let Err((ma, code, thong_diep)) = kiem_kha_nang(&co_refs, &id, viec, &[pham_vi]) {
+        if let Err((ma, code, thong_diep)) = kiem_kha_nang(&co_refs, &id, viec, &pham_vi[..1]) {
             return Err(LoiApi::new(ma, thong_diep, None, Some(code)));
         }
     }
