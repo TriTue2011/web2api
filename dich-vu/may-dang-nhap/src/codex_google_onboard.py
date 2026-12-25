@@ -16,31 +16,10 @@ from pydantic import BaseModel
 
 from .browser_pool import pool
 from .auto_login import click_google_oauth_consent, tren_accounts
-from .chatgpt_login import _GOOGLE_BTN_SELECTORS
+from .chatgpt_login import _GOOGLE_BTN_SELECTORS, _openai_error_kind
 from .claude_web_login import _pick_google_account
 
 logger = logging.getLogger(__name__)
-
-
-def _openai_error_kind(url: str) -> str:
-    """`kind` trong payload base64 của https://auth.openai.com/error?payload=…
-
-    Ví dụ payload giải mã: {"kind": "AccountDeactivated", "requestId": "…"}.
-    Trả "" nếu không đọc được — người gọi còn nhánh đối chiếu chữ trên trang.
-    """
-    import base64
-    import json
-    from urllib.parse import urlparse, parse_qs
-
-    raw = (parse_qs(urlparse(url).query).get("payload") or [""])[0]
-    if not raw:
-        return ""
-    try:
-        pad = "=" * (-len(raw) % 4)
-        data = json.loads(base64.urlsafe_b64decode(raw + pad))
-        return str(data.get("kind") or "")
-    except Exception:
-        return ""
 
 
 class CodexGoogleOnboardReq(BaseModel):

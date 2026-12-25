@@ -20,6 +20,8 @@ use tower::ServiceExt;
 
 const KHOA_QT: &str = "khoa-quan-tri-gia-gpt-0001";
 
+const KHOA_DV: &str = "khoa-gia-cua-dich-vu-gui-tin-0123456789";
+
 struct Tam(PathBuf);
 
 impl Drop for Tam {
@@ -85,8 +87,13 @@ async fn gia(k: Kich, goc: String, uri: Uri, h: HeaderMap, than: axum::body::Byt
         "/kho/ve.png" => return png().into_response(),
         "/backend-api/files" => json!({"file_id": "file_1", "upload_url": format!("{goc}/kho/len?sig=1")}),
         "/backend-api/transcribe" => json!({"text": "xin chào"}),
-        "/backend-api/models" => json!({"models": [{"slug": "gpt-x", "title": "GPT X"}]}),
+        "/backend-api/models" => json!({"models": [{"slug": "gpt-x", "title": "GPT X"}, {"slug": format!("rieng-{}", ten_trong(&bearer)), "title": "Riêng"}]}),
         "/backend-api/conversation/init" => json!({"limits_progress": [{"feature_name": "image_gen", "remaining": 25, "reset_after": "2027"}]}),
+        // Tài khoản «nho» bật bộ nhớ và không tắt được; tài khoản «tat» bật nhưng tắt được.
+        "/backend-api/settings/user" => {
+            let da_tat = k.so.lock().expect("sổ").iter().any(|(d, b, _)| d.ends_with("/account_user_setting") && *b == bearer);
+            json!({"settings": {"m3m": bearer == khoa("nho") || (bearer == khoa("tat") && !da_tat)}})
+        }
         _ => json!({}),
     };
     axum::Json(v).into_response()
@@ -100,6 +107,10 @@ async fn dung(doi: bool, tk: &[&str]) -> (Tam, So, Router) {
 
 /// Mỗi tài khoản: (tên, khoá phiên, hồ sơ trình duyệt đã tạo ra phiên).
 async fn dung_voi(doi: bool, tk: &[(&str, String, &str)]) -> (Tam, So, AppState) {
+    dung_kem_dich_vu(doi, tk, None).await
+}
+
+async fn dung_kem_dich_vu(doi: bool, tk: &[(&str, String, &str)], dich_vu: Option<String>) -> (Tam, So, AppState) {
     static DEM: AtomicU64 = AtomicU64::new(0);
     let tam = Tam(std::env::temp_dir().join(format!("w2a-gpt-{}-{}", std::process::id(), DEM.fetch_add(1, Ordering::Relaxed))));
     fs::create_dir_all(tam.0.join("bi_mat")).expect("tạo thư mục");
@@ -116,12 +127,16 @@ async fn dung_voi(doi: bool, tk: &[(&str, String, &str)]) -> (Tam, So, AppState)
     ghi("bi_mat/chatgpt-web.json", json!({"phien_dang_nhap_tu_dong": phien}));
     ghi("modules.json", json!({"modules": [{"id": "chatgpt-web", "cai_luc": "2026-01-01T00:00:00Z", "cau_hinh_cong_khai": {"co_so_url": goc}}]}));
     let d = tam.0.to_string_lossy().to_string();
+    let khoa_tep = tam.0.join("khoa-dich-vu-gui-tin");
+    fs::write(&khoa_tep, KHOA_DV).expect("ghi khoá");
     let ch = CauHinh::tu_tra_cuu(|k| match k {
         "WEB2API_DATA" => Some(d.clone()),
         "WEB2API_ADMIN_KEY" => Some(KHOA_QT.to_string()),
         "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".to_string()),
         "WEB2API_MAY_DANG_NHAP_URL" => Some(goc.clone()),
         "WEB2API_MAY_DANG_NHAP_KEY" => Some("khoa-dich-vu-gia".to_string()),
+        "WEB2API_CHATGPT2API_URL" => dich_vu.clone(),
+        "WEB2API_CHATGPT2API_KEY_FILE" => Some(khoa_tep.to_string_lossy().to_string()),
         _ => None,
     });
     (tam, so, AppState::moi(ch).expect("AppState"))
@@ -220,4 +235,43 @@ async fn phien_sap_het_han_thi_doc_lai_tu_ho_so_va_chi_nhan_dung_nguoi() {
     let a = &sk["tai_khoan"][0];
     assert_eq!(a["goi"], "free");
     assert!(a["phien_het_luc"].as_u64() > sk["tai_khoan"][1]["phien_het_luc"].as_u64(), "phiên mới được dùng ngay, không phải khởi động lại: {sk}");
+}
+
+fn ten_trong(khoa: &str) -> String {
+    let c = khoa.split('.').nth(1).and_then(|p| URL_SAFE_NO_PAD.decode(p).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    c.and_then(|c| Some(c["sub"].as_str()?.to_string())).unwrap_or_default()
+}
+
+/// Bộ nhớ ChatGPT bật thì câu của người gọi này hiện ra ở câu trả lời cho người gọi khác: phải tắt, không tắt được thì không dùng.
+#[tokio::test(flavor = "multi_thread")]
+async fn bo_nho_chatgpt_phai_tat_khong_tat_duoc_thi_khong_dung() {
+    let (_t, so, app) = dung(false, &["nho", "tat"]).await;
+    // Lượt đầu chạy làm mới nền; chờ cả hai tài khoản đã được xét.
+    goi(&app, "/v1/chat/completions", json!({"model": "chatgpt-web/auto", "messages": [{"role": "user", "content": "hi"}]})).await;
+    let doc = |t: &str| so.lock().expect("sổ").iter().filter(|(d, b, _)| d.ends_with("/settings/user") && *b == khoa(t)).count();
+    for _ in 0..100 {
+        if doc("nho") >= 2 && doc("tat") >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    so.lock().expect("sổ").clear();
+    for _ in 0..3 {
+        let (ma, b) = goi(&app, "/v1/chat/completions", json!({"model": "chatgpt-web/auto", "messages": [{"role": "user", "content": "hi"}]})).await;
+        assert_eq!(ma, 200, "{b}");
+    }
+    let gui: Vec<String> = so.lock().expect("sổ").iter().filter(|(d, _, _)| d.ends_with("/f/conversation")).map(|(_, b, _)| b.clone()).collect();
+    assert!(gui.len() == 3 && gui.iter().all(|b| *b == khoa("tat")), "chỉ gửi bằng tài khoản đã tắt được bộ nhớ: {gui:?}");
+
+    let (_t, so, app) = dung(false, &["nho"]).await;
+    goi(&app, "/v1/chat/completions", json!({"model": "chatgpt-web/auto", "messages": [{"role": "user", "content": "hi"}]})).await;
+    for _ in 0..100 {
+        if so.lock().expect("sổ").iter().filter(|(d, _, _)| d.ends_with("/settings/user")).count() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let (ma, b) = goi(&app, "/v1/chat/completions", json!({"model": "chatgpt-web/auto", "messages": [{"role": "user", "content": "hi"}]})).await;
+    assert!(ma == 503 && b.contains("account_memory_on"), "{ma} {b}");
 }

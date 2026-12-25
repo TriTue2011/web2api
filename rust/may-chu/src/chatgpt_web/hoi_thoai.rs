@@ -68,6 +68,12 @@ pub(super) struct Doc {
     tho: String,
     da_phat: String,
     pub loi: Option<String>,
+    /// Chỉ số (trường `c`) của tin trả lời: mẩu vá mang `c` thuộc đúng tin có chỉ số đó, mẩu không mang `c` thuộc tin mở gần nhất.
+    c_tra_loi: Option<i64>,
+    c_mo_gan: Option<i64>,
+    /// Bản sao ẩn kênh `final` của từng khúc câu trả lời (chỉ số, chữ), theo thứ tự mở. Chỉ dùng khi luồng không phát ra chữ nào.
+    ban_an: Vec<(Option<i64>, String)>,
+    an_dang_mo: Option<usize>,
 }
 
 impl Doc {
@@ -81,10 +87,14 @@ impl Doc {
                 self.hoi_thoai = Some(id.to_string());
             }
         }
+        let co_c = v["c"].as_i64();
         if let Some(tin) = [&v["message"], &v["v"]["message"]].into_iter().find(|m| m.is_object()) {
+            self.c_mo_gan = co_c.or(self.c_mo_gan);
             self.nhan_tin(tin);
-        } else if self.dang_nhan {
+        } else if co_c.map_or(self.dang_nhan, |c| self.c_tra_loi == Some(c)) {
             va(&mut self.tho, v);
+        } else if let Some(i) = co_c.map_or(self.an_dang_mo, |c| self.ban_an.iter().position(|(x, _)| *x == Some(c))) {
+            va(&mut self.ban_an[i].1, v);
         }
         let sach = bo_dau_trich(&self.tho);
         let moi = sach.strip_prefix(self.da_phat.as_str())?;
@@ -95,9 +105,29 @@ impl Doc {
 
     fn nhan_tin(&mut self, tin: &Value) {
         let kenh = tin["channel"].as_str().unwrap_or("");
-        let an = tin["metadata"]["is_visually_hidden_from_conversation"] == true && kenh != "final";
-        let cho_khach = tin["author"]["role"] == "assistant" && !an && matches!(tin["recipient"].as_str(), None | Some("all")) && matches!(kenh, "" | "final");
+        let an = tin["metadata"]["is_visually_hidden_from_conversation"] == true;
+        let cho_khach = tin["author"]["role"] == "assistant" && matches!(tin["recipient"].as_str(), None | Some("all")) && matches!(kenh, "" | "final");
         let ma = tin["id"].as_str();
+        self.an_dang_mo = None;
+        if cho_khach && an && kenh == "final" {
+            // Bản sao ẩn của một khúc câu trả lời: chữ của nó cũng nằm trong tin trả lời hiển thị, nên chỉ giữ riêng để dự phòng.
+            let chu = chu_cua(tin);
+            let c = self.c_mo_gan;
+            let i = match self.ban_an.iter().position(|(x, _)| c.is_some() && *x == c) {
+                Some(i) => i,
+                None => {
+                    self.ban_an.push((c, String::new()));
+                    self.ban_an.len() - 1
+                }
+            };
+            if !chu.is_empty() {
+                self.ban_an[i].1 = chu;
+            }
+            self.an_dang_mo = Some(i);
+            self.dang_nhan = false;
+            return;
+        }
+        let cho_khach = cho_khach && !an;
         // Tin của công cụ hay phần suy nghĩ cũng được vá bằng cùng khuôn mẩu: ngừng nhận tới khi có lại đúng tin trả lời.
         let khac = self.ma_tin.is_some() && ma.is_some() && self.ma_tin.as_deref() != ma;
         self.dang_nhan = cho_khach && !khac;
@@ -106,14 +136,30 @@ impl Doc {
         }
         if self.ma_tin.is_none() {
             self.ma_tin = ma.map(str::to_string);
+            self.c_tra_loi = self.c_mo_gan;
         }
-        let nd = &tin["content"];
-        let chu: String = nd["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let chu = if chu.is_empty() { nd["text"].as_str().unwrap_or("").to_string() } else { chu };
+        let chu = chu_cua(tin);
         if !chu.is_empty() {
             self.tho = chu;
         }
     }
+
+    /// Hết luồng: chưa phát ra chữ nào thì câu trả lời là các bản sao ẩn nối lại.
+    pub(super) fn het(&mut self) -> Option<String> {
+        if !self.da_phat.is_empty() {
+            return None;
+        }
+        let chu = bo_dau_trich(&self.ban_an.drain(..).map(|(_, c)| c).collect::<String>());
+        self.da_phat.clone_from(&chu);
+        (!chu.is_empty()).then_some(chu)
+    }
+}
+
+/// Chữ một tin mang theo khi được gửi nguyên tin.
+fn chu_cua(tin: &Value) -> String {
+    let nd = &tin["content"];
+    let chu: String = nd["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if chu.is_empty() { nd["text"].as_str().unwrap_or("").to_string() } else { chu }
 }
 
 /// Áp một mẩu vá: nối vào cuối, thay cả đoạn, hoặc một danh sách mẩu.
@@ -124,6 +170,57 @@ fn va(chu: &mut String, v: &Value) {
         (Value::String(s), None | Some("/message/content/parts/0")) => chu.push_str(s),
         _ => {}
     }
+}
+
+const MO_BOC: &str = "<escape>";
+const DONG_BOC: &str = "</escape>";
+
+/// ChatGPT có lúc bọc NGUYÊN câu trả lời trong `<escape>…</escape>`: đo trên c2a 828 trong 1671 lượt nhìn ảnh qua ChatGPT Free,
+/// lần nào cũng bọc trọn từ chữ đầu tới chữ cuối; bắt lại được với câu «Trả về đúng một khối JSON…». Khách gọi API nhận nguyên
+/// thẻ thì đọc JSON hỏng. Chỉ gỡ cặp thẻ bọc trọn; thẻ ở giữa câu giữ nguyên. Đặt sau mọi đường (gọi thẳng, qua dịch vụ).
+#[derive(Default)]
+pub(super) struct BoBoc {
+    tho: String,
+    da_phat: usize,
+    xong: bool,
+}
+
+impl BoBoc {
+    /// Nhận một khúc chữ (`None` là hết luồng), trả phần phát được ngay. Phần có thể còn là thẻ thì giữ lại chờ khúc sau.
+    pub(super) fn qua(&mut self, khuc: Option<&str>) -> Option<String> {
+        if self.xong {
+            return None;
+        }
+        match khuc {
+            Some(k) => self.tho.push_str(k),
+            None => self.xong = true,
+        }
+        // Chữ đã gỡ của các lần sau luôn nối dài chữ của lần trước, nên phần mới là phần đuôi.
+        let sach = bo_boc(&self.tho, self.xong);
+        let moi = sach.get(self.da_phat..).unwrap_or("").to_string();
+        self.da_phat = sach.len();
+        (!moi.is_empty()).then_some(moi)
+    }
+
+    pub(super) fn xong(&self) -> bool {
+        self.xong
+    }
+}
+
+/// `het`: luồng đã hết. Chưa hết thì giữ lại phần đầu có thể là thẻ mở, và phần đuôi có thể là thẻ đóng.
+fn bo_boc(chu: &str, het: bool) -> String {
+    if !het && MO_BOC.starts_with(chu) {
+        return String::new();
+    }
+    let Some(trong) = chu.strip_prefix(MO_BOC) else { return chu.to_string() };
+    if het {
+        return trong.strip_suffix(DONG_BOC).unwrap_or(trong).to_string();
+    }
+    let giu = (1..=DONG_BOC.len().min(trong.len()))
+        .rev()
+        .find(|&n| trong.is_char_boundary(trong.len() - n) && DONG_BOC.starts_with(&trong[trong.len() - n..]))
+        .unwrap_or(0);
+    trong[..trong.len() - giu].to_string()
 }
 
 /// Bỏ dấu trích nguồn nội bộ (U+E200 … U+E201). Dấu chưa đóng thì giữ lại từ đó, chờ phần sau.
@@ -182,6 +279,70 @@ mod tests {
         assert_eq!(ra, ["Xin ", "chào", " anh"]);
         assert_eq!((d.hoi_thoai.as_deref(), d.loi), (Some("c1"), None));
         assert_eq!(chay(&[json!({"error": {"message": "quá tải"}})]).1.loi.as_deref(), Some("quá tải"));
+    }
+
+    fn tin_final(ma: &str, an: bool, chu: &str, c: i64) -> Value {
+        json!({"v": {"message": {"id": ma, "author": {"role": "assistant"}, "channel": "final", "recipient": "all",
+            "metadata": {"is_visually_hidden_from_conversation": an}, "status": "in_progress", "content": {"content_type": "text", "parts": [chu]}}}, "c": c})
+    }
+
+    /// Tin trả lời hiển thị (c=11) chảy song song với các bản sao ẩn của từng khúc (c=10, rồi c=15 sau lượt gọi công cụ).
+    /// Chỉ chữ của tin hiển thị được phát, đúng một lần.
+    #[test]
+    fn bo_ban_sao_an_cua_cau_tra_loi() {
+        let (ra, _) = chay(&[
+            tin_final("an-1", true, "#", 10),
+            tin_final("tra-loi", false, "#", 11),
+            json!({"p": "/message/content/parts/0", "o": "append", "v": " một", "c": 10}),
+            json!({"p": "", "o": "patch", "v": [{"p": "/message/update_time", "o": "replace", "v": 1}, {"p": "/message/content/parts/0", "o": "append", "v": " một"}]}),
+            json!({"v": {"message": {"id": "goi", "author": {"role": "assistant"}, "channel": "commentary", "recipient": "tool.x", "content": {"content_type": "code", "text": ""}}}, "c": 12, "o": "add", "p": ""}),
+            json!({"p": "/message/content/text", "o": "append", "v": "{\"n\":1}"}),
+            json!({"v": [{"p": "/message/status", "o": "replace", "v": "finished_successfully"}, {"p": "/message/end_turn", "o": "replace", "v": false}], "c": 11}),
+            json!({"v": {"message": {"id": "cong-cu", "author": {"role": "tool"}, "channel": "commentary", "recipient": "all", "content": {"content_type": "multimodal_text", "parts": []}}}, "c": 13, "o": "add", "p": ""}),
+            json!({"v": {"message": {"id": "tom-tat", "author": {"role": "assistant"}, "recipient": "all", "status": "finished_successfully", "content": {"content_type": "reasoning_recap", "content": "Đã nghĩ"}}}, "c": 14}),
+            tin_final("an-2", true, "##", 15),
+            json!({"o": "patch", "v": [{"p": "/message/metadata/streaming_parent_id", "o": "replace", "v": "an-1"}], "c": 12}),
+            json!({"v": [{"p": "/message/content/parts/0", "o": "append", "v": "##"}], "c": 11}),
+            json!({"p": "/message/content/parts/0", "o": "append", "v": " hai", "c": 15}),
+            json!({"p": "/message/content/parts/0", "o": "append", "v": " hai", "c": 11}),
+        ]);
+        assert_eq!(ra.concat(), "# một## hai");
+    }
+
+    /// Gỡ lớp bọc escape trọn câu dù thẻ bị chẻ ra nhiều khúc; thẻ ở giữa câu, câu không bọc thì giữ nguyên.
+    #[test]
+    fn go_lop_boc_escape_tron_cau() {
+        let chay = |khuc: &[&str]| {
+            let mut b = BoBoc::default();
+            let mut ra: Vec<String> = khuc.iter().filter_map(|k| b.qua(Some(k))).collect();
+            ra.extend(b.qua(None));
+            assert_eq!(b.qua(None), None);
+            ra.concat()
+        };
+        assert_eq!(chay(&["<esc", "ape>{\"co_nguoi\"", ": true}</esc", "ape>"]), "{\"co_nguoi\": true}");
+        assert_eq!(chay(&["<escape>{\"a\": 1}</escape>"]), "{\"a\": 1}");
+        assert_eq!(chay(&["Dùng thẻ <escape>x</escape> nhé"]), "Dùng thẻ <escape>x</escape> nhé");
+        assert_eq!(chay(&["<b>đậm</b>"]), "<b>đậm</b>");
+        assert_eq!(chay(&["<escape>a</escape> và b"]), "a</escape> và b");
+        assert_eq!(chay(&["<escape>chưa đóng </esc"]), "chưa đóng </esc");
+        assert_eq!(chay(&["<", "esc"]), "<esc");
+        assert_eq!(chay(&["Tiếng Việt có dấu ở cuối ể"]), "Tiếng Việt có dấu ở cuối ể");
+    }
+
+    /// Chỉ có bản sao ẩn thì chữ của chúng vẫn là câu trả lời, phát ra khi hết luồng.
+    #[test]
+    fn chi_co_ban_sao_an_thi_dung_chung_khi_het_luong() {
+        let (ra, mut d) = chay(&[
+            tin_final("an-1", true, "a", 3),
+            json!({"p": "/message/content/parts/0", "o": "append", "v": "b", "c": 3}),
+            tin_final("an-2", true, "c", 4),
+            json!({"v": "d"}),
+        ]);
+        assert!(ra.is_empty());
+        assert_eq!(d.het().as_deref(), Some("abcd"));
+        assert_eq!(d.het(), None);
+        let (ra, mut d) = chay(&[tin_final("an", true, "x", 1), tin_final("tra-loi", false, "y", 2)]);
+        assert_eq!((ra.concat(), d.het()), ("y".to_string(), None));
     }
 
     #[test]

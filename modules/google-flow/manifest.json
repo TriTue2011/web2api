@@ -1,0 +1,45 @@
+{
+  "cung_cap": [
+    "video"
+  ],
+  "giao_thuc": "google-flow",
+  "hang": "A",
+  "id": "google-flow",
+  "loai": "ai",
+  "loai_ten": "AI",
+  "loai_thu_tu": 26,
+  "nhom_con": {
+    "id": "nha-cung-cap",
+    "ten": "Nhà cung cấp AI",
+    "thu_tu": 2
+  },
+  "mo_ta": "Tạo video bằng Google Flow với tài khoản Google của bạn. Mỗi video trừ điểm Flow của tài khoản. Máy đăng nhập mở trang Flow rồi bấm như người dùng. Google chặn thì w2a dừng và báo, không tìm cách vượt.",
+  "phien_ban": "0.1.0",
+  "tai_nguyen": {
+    "dia_mb": null,
+    "ghi_chu": "Chỉ chạy trên lõi Rust, cần máy đăng nhập bật nhóm «luong_anh». Flow không có API chính thức: Google đổi trang thì module có thể ngừng chạy, và Google có thể hạn chế tài khoản dùng tự động.",
+    "gpu": false,
+    "mang_ra": [
+      "flow.google.com",
+      "accounts.google.com"
+    ],
+    "ram_them_mb": null
+  },
+  "ten": "Google Flow",
+  "tien_to": "google-flow",
+  "truong_cau_hinh": [
+    {
+      "bat_buoc": true,
+      "khoa": "tai_khoan",
+      "kieu": "chuoi",
+      "mac_dinh": null,
+      "mo_ta": "Email Google đã đăng nhập ở máy đăng nhập. Nhiều tài khoản thì cách nhau bằng dấu phẩy: tài khoản hết điểm sẽ nghỉ và dùng tài khoản kế.",
+      "nhan": "Tài khoản Google"
+    }
+  ],
+  "yeu_cau_goi": [],
+  "nhom": {
+    "id": "google",
+    "ten": "Google"
+  }
+}

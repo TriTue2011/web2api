@@ -96,6 +96,9 @@ def kiem_ten_ho_so(txt: str) -> list[str]:
         # Cho phép các tên cố định
         if val in TEN_HO_SO_CHO_PHEP:
             continue
+        # Mã module có thật trong kho (`modules/<id>/manifest.json`) là tên công khai, không phải hồ sơ của ai.
+        if (GOC_REPO / "modules" / val / "manifest.json").is_file():
+            continue
         loi.append(val)
     return loi
 
@@ -222,6 +225,9 @@ def test_toan_kho_khong_email_ca_nhan_that():
 def test_dot_bien_quet_toan_kho_bat_dinh_danh_ca_nhan():
     """Mutation testing: nếu lọt định danh kiểu google-<id> hoặc email cá nhân thật -> bị bắt ngay."""
     assert kiem_ten_ho_so("tài khoản " + "google-" + "ca" + "nhan99")
+    # Trùng tên một module có thật mới được bỏ qua; thêm đuôi vào mã module thì vẫn bị bắt.
+    assert not kiem_ten_ho_so("module " + "google-" + "flow")
+    assert kiem_ten_ho_so("hồ sơ " + "google-" + "flow" + "-nguoi99")
     assert kiem_email_ca_nhan_kho("liên hệ " + "nguoi.that.99@" + "gmail.com")
     assert not kiem_email_ca_nhan_kho("ví dụ ten@gmail.com và nguoi.a@example.com")
 

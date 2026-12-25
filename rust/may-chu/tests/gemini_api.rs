@@ -380,3 +380,111 @@ async fn test_moi_khoa_bi_tu_choi_anh_tra_loi_ro_ma_khong_goi_lai() {
     let txt = format!("{}{}", String::from_utf8_lossy(&b), String::from_utf8_lossy(&b2));
     assert!(!txt.contains("khoa-aaaa-0001") && !txt.contains("khoa-bbbb-0002"), "lộ khoá: {txt}");
 }
+
+/// Máy Google giả cho Veo: ghi (phương thức, đường, query, khoá ở `x-goog-api-key`).
+type VetVeo = Arc<Mutex<Vec<(String, String, String, String)>>>;
+
+const MP4_GIA: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom-video-gia";
+
+async fn may_veo_gia(vet: VetVeo) -> u16 {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let cong = l.local_addr().expect("addr").port();
+    // Máy thứ hai (khác máy của base_url) cho chặng chuyển hướng: khoá phải bị bỏ khi sang đây.
+    let l2 = tokio::net::TcpListener::bind("127.0.0.2:0").await.expect("bind 2");
+    let cong2 = l2.local_addr().expect("addr 2").port();
+    let hoi = Arc::new(AtomicU64::new(0));
+    let app = Router::new().fallback(axum::routing::any(move |m: Method, uri: axum::http::Uri, h: HeaderMap| {
+        let (vet, hoi) = (vet.clone(), hoi.clone());
+        async move {
+            let khoa = h.get("x-goog-api-key").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            let duong = uri.path().to_string();
+            vet.lock().expect("lock").push((m.to_string(), duong.clone(), uri.query().unwrap_or("").to_string(), khoa.clone()));
+            let j = |ma: u16, v: Value| (StatusCode::from_u16(ma).expect("ma"), [("content-type", "application/json")], v.to_string()).into_response();
+            match (duong.as_str(), khoa.as_str()) {
+                ("/v1beta/models/veo-gia:predictLongRunning", "khoa-aaaa-0001") => {
+                    j(429, json!({"error": {"code": 429, "message": "Quota exceeded, limit: 0", "status": "RESOURCE_EXHAUSTED"}}))
+                }
+                ("/v1beta/models/veo-gia:predictLongRunning", "khoa-bbbb-0002") => j(200, json!({"name": "models/veo-gia/operations/op-1"})),
+                ("/v1beta/models/veo-gia/operations/op-1", "khoa-bbbb-0002") => {
+                    if hoi.fetch_add(1, Ordering::SeqCst) == 0 {
+                        j(200, json!({"name": "models/veo-gia/operations/op-1"}))
+                    } else {
+                        let uri = format!("http://127.0.0.1:{cong}/v1beta/files/v1:download?alt=media");
+                        j(200, json!({"done": true, "response": {"generateVideoResponse": {"generatedSamples": [{"video": {"uri": uri}}]}}}))
+                    }
+                }
+                // Cùng máy với base_url → có khoá; chuyển hướng sang máy khác thì khoá phải bị bỏ.
+                ("/v1beta/files/v1:download", "khoa-bbbb-0002") => {
+                    (StatusCode::FOUND, [("location", format!("http://127.0.0.2:{cong2}/cdn/v1.mp4"))]).into_response()
+                }
+                ("/cdn/v1.mp4", "") => (StatusCode::OK, [("content-type", "video/mp4")], MP4_GIA.to_vec()).into_response(),
+                ("/v1beta/openai/models", _) => j(200, json!({"data": [{"id": "models/gemini-2.5-flash"}]})),
+                ("/v1beta/models", k) if !k.is_empty() => j(200, json!({"models": [
+                    {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/veo-gia", "supportedGenerationMethods": ["predictLongRunning"]},
+                ]})),
+                _ => j(404, json!({"error": {"message": "không có"}})),
+            }
+        }
+    }));
+    let app2 = app.clone();
+    tokio::spawn(async move { let _ = axum::serve(l, app).await; });
+    tokio::spawn(async move { let _ = axum::serve(l2, app2).await; });
+    cong
+}
+
+async fn lay_g(app: &Router, uri: &str) -> (StatusCode, Vec<u8>) {
+    let resp = app.clone().oneshot(Request::builder().method(Method::GET).uri(uri)
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}")).body(Body::empty()).expect("req")).await.expect("resp");
+    let st = resp.status();
+    (st, to_bytes(resp.into_body(), 1024 * 1024).await.expect("body").to_vec())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_veo_xoay_khoa_hoi_thao_tac_va_tai_bo_khoa_khi_sang_may_khac() {
+    let tmp = ThuMucTam::tao("g_veo");
+    let vet = VetVeo::default();
+    let cong = may_veo_gia(vet.clone()).await;
+    ghi_module_gemini(tmp.path(), &format!("http://127.0.0.1:{cong}"), &["khoa-aaaa-0001", "khoa-bbbb-0002"], None);
+    let app = app_g(tmp.path());
+    let (st, _, b) = post_g(&app, "/v1/videos", json!({"model": "gemini-api/veo-gia", "prompt": "mèo chạy", "seconds": "8", "size": "1280x720"})).await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    let id = serde_json::from_slice::<Value>(&b).expect("json")["id"].as_str().expect("id").to_string();
+    let mut v = Value::Null;
+    for _ in 0..120 {
+        let (_, b) = lay_g(&app, &format!("/v1/videos/{id}")).await;
+        v = serde_json::from_slice(&b).expect("json");
+        if v["status"] != "in_progress" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(v["status"], "completed", "{v} — các lượt gọi: {:?}", vet.lock().expect("lock"));
+    assert_eq!(lay_g(&app, &format!("/v1/videos/{id}/content")).await, (StatusCode::OK, MP4_GIA.to_vec()));
+    let ds = vet.lock().expect("lock").clone();
+    let goi: Vec<(&str, &str)> = ds.iter().filter(|x| !x.1.ends_with("/models")).map(|x| (x.1.as_str(), x.3.as_str())).collect();
+    assert_eq!(goi, vec![
+        ("/v1beta/models/veo-gia:predictLongRunning", "khoa-aaaa-0001"),
+        ("/v1beta/models/veo-gia:predictLongRunning", "khoa-bbbb-0002"),
+        ("/v1beta/models/veo-gia/operations/op-1", "khoa-bbbb-0002"),
+        ("/v1beta/models/veo-gia/operations/op-1", "khoa-bbbb-0002"),
+        ("/v1beta/files/v1:download", "khoa-bbbb-0002"),
+        ("/cdn/v1.mp4", ""),
+    ]);
+    assert!(ds.iter().all(|x| !x.2.contains("khoa-")), "khoá không bao giờ vào URL: {ds:?}");
+    // Danh sách model: model Veo (chỉ có ở API gốc) hiện với khả năng «video», model chat giữ nguyên.
+    // Danh sách nạp ở nền: hỏi lại tới khi có.
+    let mut m = Value::Null;
+    for _ in 0..40 {
+        let (st, b) = lay_g(&app, "/v1/models").await;
+        assert_eq!(st, StatusCode::OK);
+        m = serde_json::from_slice(&b).expect("json");
+        if m.to_string().contains("gemini-api/veo-gia") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    let tim = |id: &str| m["data"].as_array().and_then(|a| a.iter().find(|x| x["id"] == id).cloned()).unwrap_or(Value::Null);
+    assert!(tim("gemini-api/veo-gia").to_string().contains("video"), "{m}");
+    assert!(!tim("gemini-api/gemini-2.5-flash").to_string().contains("video"), "{m}");
+}

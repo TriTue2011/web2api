@@ -85,11 +85,130 @@ pub(crate) fn gop(tin: &[Tin]) -> String {
     co.iter().map(|t| format!("{}: {}", ten(t.vai), t.chu)).collect::<Vec<_>>().join("\n\n")
 }
 
+/// Đưa lời dặn đứng SAU ảnh lên TRƯỚC ảnh, trong từng tin `user` dạng danh sách phần, cho nút AI local.
+///
+/// Đo 24/12/2026 trên Qwen3.6-35B-A3B qua llama.cpp với ảnh camera thật: lời dặn lọc NGẮN đặt sau ảnh bị bỏ qua
+/// (6/6, mô hình viết bài thay vì trả JSON), đặt trước ảnh thì đúng (4/4); lời dặn dài có cấu trúc đúng ở cả hai thứ
+/// tự (4/4, kể cả xen kẽ) nên việc đưa lên trước không làm hỏng ca đang đúng. Chỉ sắp tin dạng «toàn ảnh rồi tới
+/// chữ»; có chữ trước hay xen giữa các ảnh (nhãn khung, «ảnh trên…») thì giữ nguyên. Hình dạng lạ thì bỏ qua, không
+/// bao giờ báo lỗi.
+/// Trả về số tin đã sắp lại.
+pub(crate) fn sap_loi_dan_truoc_anh(than: &mut Value) -> usize {
+    let la_anh = |p: &Value| matches!(p.get("type").and_then(Value::as_str), Some("image_url" | "input_image"));
+    let la_chu = |p: &Value| p.get("type").and_then(Value::as_str) == Some("text");
+    let Some(ds) = than.get_mut("messages").and_then(Value::as_array_mut) else {
+        return 0;
+    };
+    let mut dem = 0;
+    for tin in ds.iter_mut() {
+        if tin.get("role").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let Some(phan) = tin.get_mut("content").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let Some(anh_cuoi) = phan.iter().rposition(la_anh) else {
+            continue;
+        };
+        // Chỉ dạng «toàn ảnh rồi tới chữ» (như HA gửi): có chữ trước hoặc xen giữa các ảnh thì chữ cuối có thể đang
+        // nói về ảnh ngay trên nó («ảnh trên…»), đưa lên đầu là đổi nghĩa — giữ nguyên.
+        let (dau, duoi) = phan.split_at(anh_cuoi + 1);
+        if duoi.is_empty() || !duoi.iter().all(la_chu) || !dau.iter().all(la_anh) {
+            continue;
+        }
+        let khoi: Vec<Value> = phan.drain(anh_cuoi + 1..).collect();
+        phan.splice(0..0, khoi);
+        dem += 1;
+    }
+    dem
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+
+    fn anh(n: u8) -> Value {
+        json!({"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{n}")}})
+    }
+    fn chu(t: &str) -> Value {
+        json!({"type": "text", "text": t})
+    }
+
+    #[test]
+    fn loi_dan_sau_anh_duoc_dua_len_truoc() {
+        // Đúng hình dạng custom local_openai của HA gửi: ảnh trước, lời dặn sau, kèm tin hệ thống.
+        let mut than = json!({"messages": [
+            {"role": "system", "content": "You are a Home Assistant expert."},
+            {"role": "user", "content": [anh(1), chu("Is there a person? Return JSON only.")]},
+        ]});
+        assert_eq!(sap_loi_dan_truoc_anh(&mut than), 1);
+        assert_eq!(than["messages"][1]["content"], json!([chu("Is there a person? Return JSON only."), anh(1)]));
+        assert_eq!(than["messages"][0], json!({"role": "system", "content": "You are a Home Assistant expert."}));
+    }
+
+    #[test]
+    fn nhieu_anh_va_nhieu_doan_chu_o_duoi_giu_thu_tu() {
+        let mut than = json!({"messages": [{"role": "user", "content": [anh(1), anh(2), anh(3), chu("a"), chu("b")]}]});
+        assert_eq!(sap_loi_dan_truoc_anh(&mut than), 1);
+        assert_eq!(than["messages"][0]["content"], json!([chu("a"), chu("b"), anh(1), anh(2), anh(3)]));
+    }
+
+    #[test]
+    fn co_chu_truoc_hoac_xen_giua_anh_thi_giu_nguyen() {
+        // Chữ cuối có thể đang nói về ảnh ngay trên nó: đưa lên đầu là đổi nghĩa (Codex 2 soát 9c9524c).
+        for content in [
+            json!([anh(1), chu("Frame 1 above."), anh(2), chu("Đếm người.")]),
+            json!([chu("Đây là camera cổng."), anh(1), chu("Ảnh trên có người không?")]),
+        ] {
+            let mut than = json!({"messages": [{"role": "user", "content": content.clone()}]});
+            assert_eq!(sap_loi_dan_truoc_anh(&mut than), 0);
+            assert_eq!(than["messages"][0]["content"], content);
+        }
+    }
+
+    #[test]
+    fn input_image_cung_tinh_la_anh() {
+        let mut than = json!({"messages": [{"role": "user", "content": [{"type": "input_image", "image_url": "x"}, chu("hỏi")]}]});
+        assert_eq!(sap_loi_dan_truoc_anh(&mut than), 1);
+        assert_eq!(than["messages"][0]["content"][0], chu("hỏi"));
+    }
+
+    #[test]
+    fn khong_doi_khi_khong_can_hoac_hinh_dang_la() {
+        let giu_nguyen = [
+            json!({"messages": [{"role": "user", "content": "chuỗi thường"}]}),
+            json!({"messages": [{"role": "user", "content": [chu("chỉ chữ")]}]}),
+            json!({"messages": [{"role": "user", "content": [chu("dặn trước"), anh(1)]}]}),
+            json!({"messages": [{"role": "user", "content": [anh(1)]}]}),
+            json!({"messages": [{"role": "user", "content": [anh(1), chu("x"), {"type": "input_audio"}]}]}),
+            json!({"messages": [{"role": "assistant", "content": [anh(1), chu("x")]}]}),
+            json!({"messages": [{"role": "user", "content": [anh(1), 5]}]}),
+            json!({"messages": "không phải danh sách"}),
+            json!({"model": "x"}),
+            json!(["không phải object"]),
+        ];
+        for goc in giu_nguyen {
+            let mut than = goc.clone();
+            assert_eq!(sap_loi_dan_truoc_anh(&mut than), 0, "{goc}");
+            assert_eq!(than, goc);
+        }
+    }
+
+    #[test]
+    fn nhieu_tin_user_moi_tin_xet_rieng() {
+        let mut than = json!({"messages": [
+            {"role": "user", "content": [anh(1), chu("lượt 1")]},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": [chu("lượt 2"), anh(2)]},
+            {"role": "user", "content": [anh(3), chu("lượt 3")]},
+        ]});
+        assert_eq!(sap_loi_dan_truoc_anh(&mut than), 2);
+        assert_eq!(than["messages"][0]["content"][0], chu("lượt 1"));
+        assert_eq!(than["messages"][2]["content"][0], chu("lượt 2"));
+        assert_eq!(than["messages"][3]["content"][0], chu("lượt 3"));
+    }
 
     #[test]
     fn tach_anh_khoi_chu_va_gop_theo_vai() {

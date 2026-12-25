@@ -17,7 +17,7 @@ from typing import Optional
 
 # W2A: Q-D ghi kết quả thao tác chọn vào nhật ký chẩn đoán đã lọc.
 from . import chan_doan
-from .browser_pool import HoSoDangBan, pool
+from .browser_pool import HoSoDangBan, ma_loi_ban, pool
 from .auto_login import click_google_oauth_consent, tren_accounts
 
 try:
@@ -91,11 +91,11 @@ async def _safe_click(page, *selectors: str, timeout: int = 5000) -> bool:
             loc = page.locator(sel).first
             if await loc.count() > 0:
                 await loc.click(timeout=timeout)
-                chan_doan.ghi("bam", selector=sel, ket_qua="bam_duoc")
+                chan_doan.ghi("bam", page=page, selector=sel, ket_qua="bam_duoc")
                 return True
-            chan_doan.ghi("bam", selector=sel, ket_qua="khong_thay")
+            chan_doan.ghi("bam", page=page, selector=sel, ket_qua="khong_thay")
         except Exception:
-            chan_doan.ghi("bam", selector=sel, ket_qua="loi")
+            chan_doan.ghi("bam", page=page, selector=sel, ket_qua="loi")
             continue
     return False
 
@@ -396,6 +396,50 @@ async def _scrape_chatgpt_token(page) -> tuple[Optional[str], Optional[str], Opt
     return access_token, captured_email, access_token_preview
 
 
+def _openai_error_kind(url: str) -> str:
+    """`kind` trong payload base64 của https://auth.openai.com/error?payload=…
+
+    Ví dụ payload giải mã: {"kind": "AccountDeactivated", "requestId": "…"}.
+    Trả "" nếu không đọc được — người gọi còn nhánh đối chiếu chữ trên trang.
+    """
+    import base64
+    import json
+    from urllib.parse import urlparse, parse_qs
+
+    raw = (parse_qs(urlparse(url).query).get("payload") or [""])[0]
+    if not raw:
+        return ""
+    try:
+        pad = "=" * (-len(raw) % 4)
+        data = json.loads(base64.urlsafe_b64decode(raw + pad))
+        return str(data.get("kind") or "")
+    except Exception:
+        return ""
+
+
+def _tai_khoan_bi_vo_hieu(url: str) -> bool:
+    """W2A: OpenAI báo tài khoản bị cấm (vô hiệu hoá) bằng mã có cấu trúc trên trang lỗi của chính họ.
+
+    Chỉ tin URL đúng máy auth.openai.com, đường /error: trang khác đặt «payload» giống vậy không làm tài khoản bị xoá."""
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(url or "")
+    except ValueError:
+        return False
+    if not (u.scheme == "https" and u.hostname == "auth.openai.com" and u.path.rstrip("/") == "/error"):
+        return False
+    import base64
+    import json
+    from urllib.parse import parse_qs
+    tho = (parse_qs(u.query).get("payload") or [""])[0]
+    try:
+        v = json.loads(base64.urlsafe_b64decode(tho + "=" * (-len(tho) % 4)))
+    except Exception:
+        return False
+    # Hai dạng đã gặp thật: {"errorCode": "account_deactivated"} (đăng nhập email) và {"kind": "AccountDeactivated"} (Codex).
+    return isinstance(v, dict) and (v.get("errorCode") == "account_deactivated" or v.get("kind") == "AccountDeactivated")
+
+
 @dataclass
 class ChatGPTOnboardSession:
     profile: str = "chatgpt-default"
@@ -405,6 +449,8 @@ class ChatGPTOnboardSession:
     tap_number: Optional[str] = None
     elapsed_sec: float = 0.0
     error: Optional[str] = None
+    # W2A: mã máy đọc được cho lỗi vĩnh viễn (vd. "account_deactivated"); rỗng với lỗi thường.
+    error_code: str = ""
     access_token: Optional[str] = None
     expires: Optional[str] = None
     captured_email: Optional[str] = None
@@ -431,6 +477,7 @@ class ChatGPTOnboardSession:
             "tap_number": self.tap_number,
             "elapsed_sec": int(time.time() - self.started_at),
             "error": self.error,
+            "error_code": self.error_code,
             "access_token": self.access_token,
             "expires": self.expires,
             "captured_email": self.captured_email,
@@ -544,6 +591,7 @@ async def start_chatgpt_onboard(
             await pool.close_profile(profile, cho_toi_da=_HAN_DONG_HO_SO_S)
         except HoSoDangBan as exc:
             session.state = "failed"
+            session.error_code = ma_loi_ban(exc)
             session.error = f"{exc} — thử lại sau khi việc kia xong."
             session.completed_at = time.time()
             logger.warning("chatgpt_login: %s đang bận, không xoá hồ sơ giữa chừng", profile)
@@ -612,8 +660,9 @@ async def _chay_onboard_co_han(session: ChatGPTOnboardSession, password: str) ->
                              f"nhả trình duyệt để việc khác trên hồ sơ này chạy được")
             session.completed_at = time.time()
         # `_run_onboard_v2` tự đóng ở đường bình thường; ở đường bị huỷ thì nó
-        # không chạy tới đó, nên phải đóng tại đây. Đóng hai lần là vô hại —
-        # nhưng đóng trúng lượt đăng nhập của việc khác thì không.
+        # không chạy tới đó (kể cả gỡ dấu đang đăng nhập), nên gỡ dấu và đóng tại đây.
+        pool.xong_dang_nhap(session.profile)
+        # Đóng hai lần là vô hại — nhưng đóng trúng lượt đăng nhập của việc khác thì không.
         if not cho_nguoi:
             try:
                 await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
@@ -1031,6 +1080,7 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                     except Exception as exc:
                         logger.error("chatgpt_login: accounts.google.com navigation failed: %s", exc)
                         session.state = "failed"
+                        session.error_code = ma_loi_ban(exc) or session.error_code
                         session.error = "Khong the mo Google — Auth0 widget khong load, thu lai sau"
                         return
 
@@ -1728,6 +1778,7 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
     except Exception as exc:
         logger.exception("chatgpt_login: onboard failed")
         session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
         session.error = str(exc)[:200]
 
 
@@ -1737,8 +1788,13 @@ async def _run_onboard_v2(session, password: str) -> None:
     auto_login.do_google_login_steps) then ChatGPT SSO (Continue-with-Google,
     no captcha since Google already logged in) then scrape token. Replaces the
     Auth0-first flow that hit Cloudflare. Proven flow from account #1."""
+    # Đánh dấu hồ sơ ĐANG ĐĂNG NHẬP như mọi luồng đăng nhập khác (gemini/claude/grok/openai/auto_login): xem
+    # màn hình theo hồ sơ (/v1/man-hinh, header X-W2a-Ho-So) và việc khác (không đóng giữa chừng) dựa vào dấu này. Gỡ dấu
+    # TRƯỚC bước đóng hồ sơ cuối (đóng dùng bo_qua_khi_dang_nhap=True). Đánh dấu SAU khi mở được trang:
+    # `pool.page()` từ chối (429) chính hồ sơ đang mang dấu, đánh dấu trước thì luồng tự chặn mình.
     try:
         async with pool.page(profile=session.profile, headless=False) as page:
+            pool.dau_dang_nhap(session.profile)
             ctx = page.context
             from .auto_login import do_google_login_steps, click_google_oauth_consent
             # Step 1: Google login DIRECT — skipped in reuse_session mode, where
@@ -1894,6 +1950,14 @@ async def _run_onboard_v2(session, password: str) -> None:
             da_vao_google = False
             for _poll in range(40):
                 _u = page.url or ""
+                # W2A: tài khoản bị cấm là lỗi vĩnh viễn — dừng ngay, báo mã để w2a xoá tài khoản và báo người dùng.
+                if _tai_khoan_bi_vo_hieu(_u):
+                    logger.warning("onboard_v2: OpenAI báo tài khoản đã bị vô hiệu hoá")
+                    session.state = "failed"
+                    session.error = "OpenAI báo tài khoản đã bị vô hiệu hoá"
+                    session.error_code = "account_deactivated"
+                    session.completed_at = time.time()
+                    return
                 # Early-exit nếu Google yêu cầu nhập mật khẩu — session hết hạn
                 if "/challenge/pwd" in _u or "/v3/signin/challenge" in _u or "/signin/identifier" in _u:
                     logger.warning("onboard_v2: Google session expired — redirected to login/challenge: %s", _u[:100])
@@ -1981,10 +2045,12 @@ async def _run_onboard_v2(session, password: str) -> None:
             session.completed_at = time.time()
     except Exception as exc:
         session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
         session.error = ("onboard_v2 error: %s" % exc)[:200]
         session.completed_at = time.time()
         logger.exception("onboard_v2 failed")
     
+    pool.xong_dang_nhap(session.profile)
     # Close browser after SSO so it doesn't linger in noVNC.
     # `bo_qua_khi_dang_nhap=True`: đây CHÍNH LÀ dòng đã giết tầng T3 lúc
     # 05:48:57 ngày 10/08/2026 — lượt onboard này kết thúc và đóng hồ sơ đúng 2

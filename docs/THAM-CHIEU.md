@@ -46,11 +46,12 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Phụ thuộc module (`can_module` + đếm tham chiếu): cài thì đề nghị cài cái thiếu (không tự cài lén), gỡ cái đang được cần → `409`, gỡ provider cuối thì hỏi giữ hay gỡ cái chung | Có — kiểm bằng test NV73 | 17/10/2026 |
 | Nguồn module từ git: báo module mới/bản mới, cài, tự cài module mới có điều kiện, bản mới của module đã cài luôn chờ duyệt | Có (chưa thử với GitHub thật) | 0.1.0-khung · 10–11/10/2026 |
 | Module `gemini-web` (Gemini bản web, cookie Google) | Thử nghiệm — chat stream/không stream + xoay vòng nhiều tài khoản, kiểm với máy chủ giả; tái dùng hồ sơ Google NV93 + model theo tài khoản (NV91-P3: mã ổn định, `available_cho`, định tuyến theo model); **chưa kiểm với dịch vụ thật**; ảnh/video chưa làm | 0.1.0 · 17/10/2026 |
-| Module `chatgpt-web` (ChatGPT bản web, Bearer token) | Thử nghiệm — chat stream/không stream + xoay vòng nhiều token theo mã lỗi, gắn danh_tinh_id của kho danh tính, kiểm với máy chủ giả; tái dùng hồ sơ Google NV93 (gói Free/Plus/Pro suy từ `/backend-api/accounts/check`, model theo gói); **chưa kiểm với dịch vụ thật**; ảnh/video chưa làm. Bản Rust đo với tài khoản Free thật 24/12/2026: model, hạn mức, tải tệp, giọng nói thành chữ chạy; trò chuyện và vẽ bị OpenAI đòi mã xác minh | 0.1.0 · 17/10/2026 |
+| Module `chatgpt-web` (ChatGPT bản web, Bearer token) | Thử nghiệm — chat stream/không stream + xoay vòng nhiều token theo mã lỗi, gắn danh_tinh_id của kho danh tính, kiểm với máy chủ giả; tái dùng hồ sơ Google NV93 (gói Free/Plus/Pro suy từ `/backend-api/accounts/check`, model theo gói); **chưa kiểm với dịch vụ thật**; ảnh/video chưa làm. Bản Rust đo với tài khoản Free thật 24/12/2026: model, hạn mức, tải tệp, giọng nói thành chữ chạy; trò chuyện và vẽ bị OpenAI đòi mã xác minh, nên đi qua `chatgpt2api` do w2a tự chạy (`dich-vu/chatgpt2api`, nhiều tài khoản; trò chuyện đã chạy với tài khoản thật, vẽ ảnh **mới thử với chatgpt.com giả**) | 0.1.0 · 17/10/2026 |
 | Module `openaicodex` (OpenAI Codex, đăng nhập OAuth PKCE) | Có — đăng nhập OAuth (state dùng một lần có hạn, redirect khớp tuyệt đối, bộ nghe callback chỉ loopback và tự đóng), lưu/làm mới token (khoá chống đua + lùi dần + phân loại lỗi theo cấu trúc), theo dõi hạn mức từ header `x-codex-*`/`/wham/usage`, tài khoản deactivated chờ duyệt; kiểm với máy chủ OAuth/Codex giả; **chưa kiểm với tài khoản thật** | 20/10/2026 |
 | Module `grok-web` (Grok Web qua giao thức web grok.com, cookie người dùng) | Thử nghiệm — kiểm với máy chủ WebSocket giả; gắn danh tính chung (NV80, cùng khuôn NV77); tái dùng hồ sơ Google NV93 (Cloudflare → nhận bằng cấu trúc → `can_nguoi`, không tự tích/giải); **chưa kiểm với grok.com thật** (cần cookie tài khoản thật) | 0.1.0 · 17/10/2026 |
 | Module `grok-api` (Grok API, khoá API chính thức xAI qua endpoint OpenAI) | Có — chat stream/không stream, xoay nhiều khoá + cho khoá nghỉ theo phân loại lỗi cấu trúc, kiểm với máy chủ giả; **chưa kiểm với api.x.ai thật** (cần khoá xAI thật) | 17/10/2026 |
 | Module `viettel-ai` (Viettel AI: gói Trải nghiệm và Model Hub) | Có trên lõi Rust — đọc, nghe, giấy tờ và biển số xe, trò chuyện; kiểm với máy chủ giả, **chưa kiểm với khoá thật** | 23/12/2026 |
+| Module `google-flow` (Google Flow, chỉ tạo video) | Phần lõi Rust có, kiểm với máy đăng nhập giả; **chưa chạy được thật** vì máy đăng nhập chưa có đường bấm trang Flow mới | 24/12/2026 |
 | Module `meta-ai` (Meta AI, meta.ai) | Có trên lõi Rust — trò chuyện, tìm web, vẽ và sửa ảnh, tạo video; đã thử với tài khoản thật | 24/12/2026 |
 | Module `email` (Email, kênh gửi và nhận) | Có — gửi qua SMTP, nhận qua IMAP, nhiều hộp thư; chỉ nhận người gửi đã cho phép; có bản Rust | 22/11/2026 |
 | Module `nha-tien-ich` (Nhà tiện ích) | Có — kịch bản, cảnh báo, nhận diện tình huống, giám sát điện, cảm biến ghép; có bản Rust | 23/10/2026 |
@@ -87,7 +88,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `tuya` (Thiết bị Tuya chuẩn C1, đám mây + LAN, NV157) | Có — port từ c2a: ký HMAC-SHA256 chép nguyên công thức (đo bằng mock kiểm chữ ký thật), danh sách phân trang `last_row_key`, local_key qua Open API; LAN giao thức 6668 tự viết (khung 55AA + AES-128-ECB đo vector NIST + CRC32), chỉ IP riêng khai tường minh, lỗi giải mã báo «local_key đã đổi»; điều khiển mặc định TẮT, ngành khoá/bếp/bình nóng lạnh theo cấu trúc KHÔNG có hành động ghi; kiểm bằng máy chủ Tuya giả + thiết bị LAN giả loopback, đột biến trên bản sao; **chưa kiểm với thiết bị Tuya thật**, dò quảng bá UDP chỉ kiểm tầng phân tích (sandbox chặn UDP) | 20/10/2026 |
 | Module `tien-ich-doi-song` (Tiện ích đời sống, chuẩn C2 `thiet_bi`, NV165) | Có — bản tin tóm tắt theo nguồn/mốc giờ (chống trùng, mỗi mốc 1 lần/ngày), chỉ đường và tra địa điểm qua Nominatim/OpenStreetMap + OSRM (không khoá; đường cào Google không chính thức của c2a KHÔNG port), vùng khoảng cách tự học từ dữ liệu thu thập (chưa học đủ thì luôn báo có mặt), kiểm tra/chia lô dấu câu lời thoại; địa chỉ không vào log, tắt được gọi mạng (`bat_tim_duong`); kiểm với dịch vụ GIẢ; **chưa kiểm Nominatim/OSRM thật**; KHÔNG port lớp gửi Zalo/Telegram và `trong_xe` (phụ thuộc camera) | 20/10/2026 |
 | Module `tro-ly-giao-vien` (Trợ lý giáo viên, đợt 1 — chuẩn C2 `thiet_bi`) | Có — port thuần từ c2a: ra đề + chấm heuristic (không gọi mô hình), rubric theo môn/lớp, gợi ý bậc thang không đập đáp án, giáo án 6 pha, tiếng Anh theo cấp CEFR, xác định lớp từ năm sinh (chỉ dùng một lần, không lưu hồ sơ), mục lục từ markdown SGK (dữ liệu không tin); kho đề 0600 ghi nguyên tử cách ly theo danh tính (không IDOR), bài làm học sinh không log, trần 100 đề/danh tính; kiểm với dịch vụ giả. **Đợt 2 (20/10/2026):** chấm tự luận bằng model của lõi qua loopback (barem giáo viên tự khai, điểm model là ĐỀ XUẤT cho giáo viên xác nhận; bài làm rào như dữ liệu không tin trong prompt, điểm tổng tự cộng từ barem; kết quả chấm 0600 theo danh tính, không chứa bài làm) — kiểm với model GIẢ trên test | 20/10/2026 |
-| Module `tro-ly` (Trợ lý — dựng prompt theo ngân sách + chọn công cụ theo tầng, NV136) | Có — mảnh prompt theo tầng/ưu tiên/ngân sách (vượt trần bỏ nguyên mảnh, chống trùng, tiền tố ổn định byte-by-byte), prompt nền ≤ 400 token; chọn công cụ nhiều tín hiệu thuần Python + cổng biên (`mo_ho` khi điểm thấp/biên hẹp/đối nghịch/chồng chéo), danh mục chỉ qua `tim_cong_cu`; X-quang chỉ-thêm có lọc bí mật + phân quyền hồ sơ; sổ lỗi tối đa 3 dòng liên quan; **chưa đo trên nhật ký thật, chưa có vòng lặp gọi mô hình (NV135)** | 18/10/2026 |
+| Module `tro-ly` (Trợ lý trả lời tin nhắn) | Có trên máy chủ bản Rust — trả lời tin nhắn riêng bằng AI, dùng thiết bị và công cụ của mọi module đang chạy, nhớ và học theo từng người, việc nguy hiểm luôn chờ duyệt; đã thử với AI thật (Claude) và một ngôi nhà giả 296 thiết bị. Lõi Python chỉ có các khối dựng prompt, chọn công cụ (NV136), chưa có vòng hỏi AI | 24/12/2026 |
 | Module `youtube` (Máy phát YouTube/Zing chạy thẳng trong web2api, NV277) + khả năng lõi `/m/<id>/api/...` | Có — đường integration `/m/youtube/api/integration/*` (Bearer bằng khoá khách phạm vi module, thiếu → 401, khoá sai phạm vi → 403) + đường luồng mở bằng vé ký `app/url_ky` hạn 3600 giây; rơ-le nối lại tối đa 5 lần từ đúng byte, dừng là dừng hẳn; YouTube/Facebook giải bằng yt-dlp; Zing có tìm kiếm, nhập playlist và giải luồng qua API web có ký; kiểm bằng nguồn giả cục bộ; **chưa kiểm YouTube/Facebook/Zing, loa hay HA thật; chưa đo RSS/kích thước ảnh** | 02/11/2026 |
 | Module `lich-ics` (Đọc lịch ICS, chỉ đọc — chuẩn C2 `thiet_bi`) | Có — đọc nhiều lịch qua link ICS bí mật (Google/Outlook/Nextcloud), công cụ `lich_ics.lich` rủi ro `doc` (sự kiện sắp tới + kiểm tra lịch, gắn `nguon_ngoai`); tôn trọng TZID/DST, RRULE có trần 500 mốc, trần tệp 2 MiB/5000 sự kiện; URL bí mật không vào log (bộ lọc mẫu NV116), tải qua kiểm SSRF của lõi kể cả chuyển hướng; kiểm với máy chủ ICS giả; **chưa kiểm với lịch thật** | 20/10/2026 |
 | Module `chitieu` (Sổ chi tiêu theo hũ JARS, NV160) | Có — ghi/xem chi tiêu theo kỳ, tự bù hũ vượt theo thứ tự, cổng xác nhận khi vượt tổng ngân sách, cảnh báo ngưỡng, tạm ứng công ty; mỗi danh tính đăng nhập một sổ riêng; port từ c2a; **chưa kiểm với dữ liệu thật** | 20/10/2026 |
@@ -1834,6 +1835,13 @@ chỉ đọc lấy hiểu, tự viết lại). **Chưa kiểm với gemini.googl
 - Mạng ra tới `gemini.google.com` (khớp `tai_nguyen.mang_ra` trong manifest).
 - RAM/đĩa: chưa đo.
 
+**Gỡ dấu ngôi sao trên ảnh (bản Rust).** Trường `xoa_dau_anh` (mặc định `true`; `false`/`0`/`tat` là tắt): ảnh Gemini vẽ được
+gỡ dấu ngôi sao ở góc trước khi trả về, chỉ khi dò thấy dấu; ảnh không có dấu giữ nguyên. Chi tiết ở `docs/RUST-MAY-CHU.md`.
+
+**Tạo video (bản Rust).** Model `gemini-web/video` cho `POST /v1/videos` dùng công cụ «Tạo video» của trang Gemini (khung 16:9
+hoặc 9:16). Tài khoản không có gói Google AI được tạo video thì lượt hỏng với mã `video_not_available` kèm câu Gemini trả lời.
+Chi tiết ở `docs/RUST-MAY-CHU.md`.
+
 **Gắn danh tính chung (NV77).** Mỗi tài khoản có thể gắn một danh tính trong sổ danh tính của lõi bằng khoá phụ
 `danh_tinh` gửi kèm khi cài — danh sách cùng thứ tự với `cookies`, mỗi phần tử là id danh tính (`dt-…`) hoặc
 `null` (không gắn). Tài khoản chưa gắn chạy y như trước. Gắn rồi thì tên hiển thị theo danh tính (nhãn, không thì
@@ -2300,6 +2308,40 @@ curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
 - Nghe qua Model Hub mà người gọi không nêu ngôn ngữ thì w2a khai tiếng Việt.
 - **Chưa kiểm với khoá thật** — mới kiểm với máy chủ giả (`rust/may-chu/tests/viettel_ai.rs`).
 
+### Module google-flow — Google Flow
+
+**Mô tả.** Tạo video bằng Google Flow (flow.google.com) với tài khoản Google của bạn. Mỗi video trừ điểm Flow của tài
+khoản. **Chỉ chạy trên lõi Rust** (`rust/may-chu/src/google_flow.rs`). Model: `google-flow/video`. Hạng: `A`.
+
+**Cần gì.** Máy đăng nhập (`dich-vu/may-dang-nhap`) đã nối, đã bật nhóm `luong_anh`, và tài khoản Google đã đăng nhập ở đó.
+
+**Cách cài.** `POST $W/api/modules/google-flow/cai` với `{"cau_hinh": {"tai_khoan": "ten@gmail.com, ten2@gmail.com"}}`. Lúc cài
+chỉ kiểm dạng email, không mở trang Flow.
+
+**Cấu hình.**
+
+| Trường | Bắt buộc | Ý nghĩa |
+|---|---|---|
+| `tai_khoan` | Có | Email Google, nhiều email thì cách nhau bằng dấu phẩy |
+
+**Ví dụ dùng.**
+
+```bash
+curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
+  -d '{"model": "google-flow/video", "prompt": "Mèo đi dạo trên bãi biển", "aspect_ratio": "9:16"}' $W/v1/videos
+```
+
+Hỏi trạng thái và tải tệp như mọi model video khác. Kèm `image` để làm video từ ảnh.
+
+**Giới hạn.**
+- **Chưa chạy được thật.** Lõi Rust gọi `POST /v1/google/flow/video` của máy đăng nhập; đường đó chưa viết, nên hiện báo
+  «máy đăng nhập bản này chưa có phần tạo video». Đường `/v1/google/flow/generate-video` cũ viết cho giao diện labs.google
+  mà Google đã bỏ, nên không dùng lại.
+- Khung hình chỉ có 16:9 và 9:16.
+- Tài khoản hết điểm nghỉ 1 giờ, hết phiên thì nghỉ ngắn rồi được thử lại; cả hai đều chuyển sang tài khoản kế. Đăng nhập lại
+  ở máy đăng nhập là dùng tiếp được, không phải cài lại module. Google chặn, lời mô tả bị từ chối hoặc quá 12 phút thì dừng hẳn, không gửi lại và không thử tài khoản khác, vì có thể đã trừ điểm.
+- Flow không có API chính thức: Google đổi trang thì module có thể ngừng chạy, và Google có thể hạn chế tài khoản dùng tự động.
+
 ### Module meta-ai — Meta AI (meta.ai)
 
 **Mô tả.** Trò chuyện, tìm web, vẽ và sửa ảnh, tạo video bằng tài khoản Meta của bạn, qua đúng giao thức của trang meta.ai
@@ -2620,6 +2662,12 @@ thiết bị, không trò chuyện).
 - Máy chủ Home Assistant trong mạng nhà (vd `http://192.0.2.10:8123`) + Long-Lived
   Access Token (Hồ sơ → Bảo mật → Token truy cập dài hạn).
 - Mạng ra tới địa chỉ HA đó (khớp `tai_nguyen.mang_ra` trong manifest).
+- Trên máy chủ bản Rust, token nên là của tài khoản quản trị Home Assistant: `/api/template` chỉ trả lời quản trị, thiếu nó thì không
+  có tên khu vực và mọi công tắc (`switch`) đều phải duyệt.
+
+**Mức rủi ro (bản Rust).** Khoá, báo động, van, bình nóng lạnh, cửa cuốn, cổng: nguy hiểm. Công tắc, đèn, loa nằm **chung một máy** với
+camera, báo động hay khoá trong Home Assistant (tắt ghi hình, tắt phát hiện chuyển động…): cũng nguy hiểm. Còn lại là việc thường. Ổ
+cắm cấp điện cho camera là một máy riêng nên không nhận ra được; hãy tự đặt mức «nguy hiểm» cho nó (`PUT /api/thiet-bi/{id}/rui-ro`).
 
 ### Module zte-e2633 — ZTE E2633 (máy mạng WiFi, chỉ đọc)
 
@@ -3418,7 +3466,46 @@ curl -s -H "Authorization: Bearer $K" $W/api/modules/chay-ma/suc-khoe
 
 ---
 
-### Module tro-ly — Trợ lý: dựng prompt theo ngân sách + chọn công cụ theo tầng (NV136)
+### Module tro-ly — Trợ lý trả lời tin nhắn
+
+**Trên máy chủ bản Rust** (`rust/may-chu/src/module_rust/tro_ly.rs` và thư mục `tro_ly/`). Tin nhắn RIÊNG của người có trong
+sổ `/api/kenh-vao/nguoi`, gửi qua bất kỳ kênh nào, được trả lời như sau:
+
+1. Tin bắt đầu bằng một lệnh của lõi (`may-la`, `quen <MAC>`, `bo-qua <MAC>`) và đúng dạng của lệnh đó thì chạy lệnh.
+2. Đang có câu hỏi chờ chọn («1. Làm 2. Thôi») thì chọn theo số hoặc theo chữ, hạn 10 phút, chỉ đúng người được hỏi mới chọn được.
+3. Câu quen, tức đúng câu ấy đã ba lần dẫn tới cùng một việc bật/tắt đơn giản, thì làm ngay, không hỏi AI. Báo «sai» là bỏ.
+4. Còn lại hỏi AI, tối đa 7 vòng trong 170 giây. AI thấy: giờ hiện tại, hồ sơ và điều đã nhớ của người đó, bản tóm tắt chuyện cũ,
+   40 tin gần nhất, bài học từ lần sai trước, và 12 thiết bị/công cụ khớp câu nhất. Chưa đủ thì tự tìm thêm.
+
+Không có danh sách tiếng lóng hay từ khoá: câu không dấu, viết tắt, gõ sai do AI tự hiểu; phần xếp hạng thiết bị so từng tiếng,
+bỏ dấu và chấp nhận lệch một ký tự.
+
+**Quyền.** Vai lấy từ sổ kênh vào, không lấy từ lời tự xưng.
+
+| Vai | Dùng được |
+|---|---|
+| Quản trị | Mọi thiết bị, công cụ. Việc nguy hiểm vẫn vào hàng chờ duyệt trên web, không duyệt qua tin nhắn |
+| Người dùng | Module ghi ở `module_nguoi_nha`, trừ việc dành riêng quản trị |
+| Chỉ xem | Như trên nhưng chỉ phần đọc |
+| Người lạ, tin trong nhóm | Không tới AI |
+
+- Thiết bị mới phải được quản trị xác nhận một lần trên web; trước đó mọi việc với nó đều chờ duyệt.
+- Đã đọc dữ liệu từ ngoài (thư, trang web, tên bài hát…) trong lượt này thì việc ghi sau đó phải hỏi lại người nhắn, và không ghi nhớ gì.
+- Khoá, mật khẩu, mã thẻ, số căn cước bị che trước khi ghi vào trí nhớ và nhật ký.
+
+**Nhớ và học**, riêng từng người, trong `du_lieu/tro-ly/tro_ly.sqlite` (quyền `0600`): từ 20 tin trở lên hoặc nghỉ quá hai giờ thì gộp
+phần cũ thành bản tóm tắt; sau 3 giờ sáng rút hồ sơ và tối đa 5 điều đáng nhớ từ chính lời người đó (tắt bằng `tu_hoc: false`); câu
+bị nói là sai thành bài học, giữ 180 ngày.
+
+**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `module_nguoi_nha`, `tu_hoc`.
+
+**Thực thể** (chỉ quản trị): `tro_ly.hoi_dap` có `hoi {cau}` để hỏi thử ngay trên web và `xoa_tri_nho {nguoi?}`;
+`tro_ly.tri_nho` có `xem_tri_nho {nguoi?}` và `nhat_ky {so?}` (đường đi, model, số vòng, thời gian, việc đã làm). `nguoi` viết dạng
+`<module kênh>:<mã người gửi>`.
+
+**Giới hạn.** Chưa trả lời trong nhóm, chưa đọc ảnh, tệp hay ghi âm gửi kèm. Model phải trả lời được bằng JSON trong chữ.
+
+**Khối dựng sẵn ở lõi Python (NV136).** Lõi Python không trả lời tin.
 
 **Mô tả.** Khối xây dựng cho vòng lặp agent (NV135 dùng): mọi phần của prompt
 là một *mảnh* (`ManhPrompt`: id, nguon ∈ {loi, ho_so, skill, module, bo_nho,
@@ -3442,7 +3529,7 @@ chỉ-thêm (mảnh vào/loại + lý do, token theo tầng, công cụ có sche
 mục), lọc bí mật theo tên trường và mẫu `key=value`, đọc phân quyền theo hồ
 sơ. Sổ lỗi: tối đa 3 dòng gần nhất của ĐÚNG công cụ đang xét vào mảnh
 `hay_doi`. Mã nguồn: `modules/tro-ly/` (thuần thư viện chuẩn, không thêm gói).
-Hạng: `B`. Chưa có vòng lặp gọi mô hình (NV135) và API HTTP (NV135/lõi nối sau).
+Hạng: `B`.
 
 **Dùng.**
 ```python
@@ -5361,6 +5448,9 @@ Xác minh mã 2FA dùng ngân sách lỗi chung, tách khỏi bộ đếm đăng
 | `WEB2API_DEMO_DIR` | không | Chỉ cho test dc-lite: thư mục các trang demo thiết kế (nằm ngoài kho) |
 | `WEB2API_CHROME` | `/usr/bin/google-chrome` | Chỉ cho test giao diện và `scripts/chup-man-hinh.sh`: đường tới Chrome |
 | `WEB2API_PORT`, `WEB2API_DATA_DIR`, `WEB2API_BIND` | `3031`, volume, `127.0.0.1` | Chỉ đọc bởi `docker-compose.yml` (mục 5; địa chỉ IP máy chủ để container lắng nghe) |
+| `WEB2API_CHATGPT2API_BIN` | `/usr/local/bin/chatgpt2api` | Tệp chạy chatgpt2api cho module `chatgpt-web` (chỉ máy chủ Rust `rust/may-chu` đọc). Có tệp thì w2a tự chạy nó làm tiến trình con khi có tài khoản ChatGPT; không có thì trò chuyện và vẽ gọi thẳng chatgpt.com, vốn đang bị đòi mã xác minh. Đọc lúc khởi động |
+| `WEB2API_CHATGPT2API_URL` | không | Địa chỉ chatgpt2api chạy ở container riêng, thường là `http://chatgpt2api:8080`; khai thì w2a không tự chạy nữa. Chỉ khai được ở môi trường vì nó nhận khoá phiên của tài khoản. Đọc lúc khởi động |
+| `WEB2API_CHATGPT2API_KEY_FILE` | `/run/web2api/chatgpt2api/khoa-quan-tri` | Chỉ dùng cùng `WEB2API_CHATGPT2API_URL`: tệp khoá nối do container đó tự sinh (volume `web2api_chatgpt2api_khoa`, gắn chỉ-đọc). Đọc lại ở mỗi lượt gọi nên đổi khoá không phải khởi động lại w2a |
 
 ## 9. Phát triển
 

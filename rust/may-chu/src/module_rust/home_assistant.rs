@@ -9,12 +9,13 @@
 //! Khác bản Python, có chủ ý:
 //! - `/api/template` trả VĂN BẢN chứ không phải JSON `{"result"}`; bản Python đọc sai nên khu vực luôn trống;
 //! - miền ngoài nhóm được phép thì không khai hành động nào, thay vì khai ra rồi từ chối lúc bấm;
+//! - công tắc nằm chung máy với camera, báo động hay khoá (tắt ghi hình, tắt phát hiện…) là việc nguy hiểm, phải duyệt;
 //! - thiết bị đang mất kết nối thì báo lỗi (Home Assistant trả 200 dù không làm gì);
 //! - không lấy được danh sách thì báo lỗi, không trả danh sách rỗng như thể nhà không có thiết bị.
 //!
 //! Chưa có: khớp câu nói với thiết bị (`khop_nhanh.py`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -32,8 +33,11 @@ const DEM_TRANG_THAI: Duration = Duration::from_secs(20);
 const DEM_KHU: Duration = Duration::from_secs(600);
 const DEM_KHU_KHI_LOI: Duration = Duration::from_secs(60);
 const NHOM_MAC_DINH: &str = "light,switch,fan,scene,media_player,input_boolean,climate";
-/// Mỗi khu vực một dòng JSON `["tên khu", ["entity_id", …]]`; mẫu cố định, không ghép chữ từ ngoài vào.
-const MAU_KHU: &str = "{% for a in areas() %}{{ [area_name(a), area_entities(a) | list] | to_json }}\n{% endfor %}";
+/// Mỗi khu vực một dòng JSON `["tên khu", ["entity_id", …]]`; rồi mỗi máy an ninh một dòng `["entity_id", …]` gồm mọi thực thể của máy
+/// đó, và một dòng `true` ở cuối để biết đã đọc hết. Mẫu cố định, không ghép chữ từ ngoài vào.
+const MAU_KHU: &str = "{% for a in areas() %}{{ [area_name(a), area_entities(a) | list] | to_json }}\n{% endfor %}\
+{% for m in ['camera', 'alarm_control_panel', 'lock'] %}{% for s in states[m] %}{% set d = device_id(s.entity_id) %}\
+{% if d %}{{ device_entities(d) | list | to_json }}\n{% endif %}{% endfor %}{% endfor %}true\n";
 /// Tích hợp phát YouTube/Zing trong Home Assistant (kho TriTue2011/youtube) và mẫu lấy mã cấu hình của nó.
 const TICH_HOP_NHAC: &str = "tritue_youtube_player";
 const MAU_TRINH_PHAT: &str =
@@ -246,7 +250,7 @@ struct HomeAssistant {
     cach: CachGoi,
     dem_states: Dem<Vec<Value>>,
     /// `Instant` là lúc HẾT hạn (lượt hỏng hết hạn sớm hơn).
-    dem_khu: Dem<HashMap<String, String>>,
+    dem_khu: Dem<Nha>,
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
@@ -349,8 +353,8 @@ impl HomeAssistant {
         Ok(ds)
     }
 
-    /// entity_id → tên khu vực. Không lấy được thì để trống: thiết bị vẫn dùng được.
-    async fn khu_vuc(&self) -> Arc<HashMap<String, String>> {
+    /// Khu vực và máy an ninh. Không lấy được thì dùng lần đọc trước; chưa đọc được lần nào thì khu vực để trống.
+    async fn khu_vuc(&self) -> Arc<Nha> {
         let mut dem = self.dem_khu.lock().await;
         if let Some((het_han, ds)) = &*dem
             && Instant::now() < *het_han
@@ -363,8 +367,8 @@ impl HomeAssistant {
             Ok(Ok(tho)) => (doc_khu(&String::from_utf8_lossy(&tho)), DEM_KHU),
             kq => {
                 let loi = kq.map_or_else(|_| "quá 3 giây".to_string(), |r| r.err().unwrap_or_default());
-                tracing::warn!(loi = %loi, "home-assistant: không lấy được khu vực");
-                (HashMap::new(), DEM_KHU_KHI_LOI)
+                tracing::warn!(loi = %loi, "home-assistant: không lấy được khu vực và danh sách máy an ninh");
+                (dem.as_ref().map(|d| (*d.1).clone()).unwrap_or_default(), DEM_KHU_KHI_LOI)
             }
         };
         let ds = Arc::new(ds);
@@ -380,7 +384,7 @@ impl HomeAssistant {
         id.strip_prefix(&self.tien_to)?.strip_prefix('.')
     }
 
-    fn mo_ta(&self, s: &Value, khu: &HashMap<String, String>) -> Value {
+    fn mo_ta(&self, s: &Value, nha: &Nha) -> Value {
         let eid = s["entity_id"].as_str().unwrap_or("");
         let mien = eid.split('.').next().unwrap_or("");
         let attrs = &s["attributes"];
@@ -395,9 +399,12 @@ impl HomeAssistant {
             "id": format!("{}.{eid}", self.tien_to),
             "ten": ten.unwrap_or_else(|| sach(eid, 100)),
             "loai": mien,
-            "khu": khu.get(eid).cloned().unwrap_or_default(),
+            "khu": nha.khu.get(eid).cloned().unwrap_or_default(),
             "tinh_nang": self.hanh_dong(mien, attrs).into_iter().map(|(h, b)| khai_hanh_dong(h, b)).collect::<Vec<_>>(),
-            "rui_ro_mac_dinh": rui_ro(mien, attrs["device_class"].as_str().unwrap_or("")),
+            "rui_ro_mac_dinh": match rui_ro(mien, attrs["device_class"].as_str().unwrap_or("")) {
+                "ghi" if nha.la_an_ninh(mien, eid) => "nguy_hiem",
+                r => r,
+            },
             "thuoc_tinh": thuoc_tinh,
         })
     }
@@ -509,12 +516,35 @@ fn kem_cach(mut than: Value, cach: &CachPhat) -> Value {
     than
 }
 
-fn doc_khu(van_ban: &str) -> HashMap<String, String> {
-    let mut ra = HashMap::new();
+/// Điều Home Assistant biết về chỗ đặt và máy chứa từng thực thể.
+#[derive(Clone, Default)]
+struct Nha {
+    khu: HashMap<String, String>,
+    /// Mọi thực thể nằm chung máy với camera, báo động hay khoá.
+    an_ninh: HashSet<String>,
+    /// Đã đọc trọn danh sách trên ít nhất một lần.
+    ro: bool,
+}
+
+impl Nha {
+    /// Công tắc «ghi hình» của camera trông y như công tắc đèn; chỉ biết nó thuộc camera nhờ hỏi chung máy với ai. Chưa hỏi được thì
+    /// coi mọi công tắc là nguy hiểm.
+    fn la_an_ninh(&self, mien: &str, eid: &str) -> bool {
+        self.an_ninh.contains(eid) || (!self.ro && mien == "switch")
+    }
+}
+
+fn doc_khu(van_ban: &str) -> Nha {
+    let mut ra = Nha::default();
     for dong in van_ban.lines() {
-        let Ok((Some(ten), ds)) = serde_json::from_str::<(Option<String>, Vec<String>)>(dong) else { continue };
-        let ten = sach(&ten, 60);
-        ra.extend(ds.into_iter().map(|e| (e, ten.clone())));
+        if let Ok((ten, ds)) = serde_json::from_str::<(Option<String>, Vec<String>)>(dong) {
+            let Some(ten) = ten.map(|t| sach(&t, 60)) else { continue };
+            ra.khu.extend(ds.into_iter().map(|e| (e, ten.clone())));
+        } else if let Ok(ds) = serde_json::from_str::<Vec<String>>(dong) {
+            ra.an_ninh.extend(ds);
+        } else if dong.trim() == "true" {
+            ra.ro = true;
+        }
     }
     ra
 }

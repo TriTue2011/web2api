@@ -162,7 +162,9 @@ async fn ngoai_luong<T: Send + 'static>(f: impl FnOnce() -> Result<T, LoiApi> + 
     tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err(LoiApi::new(500, "Không chuẩn bị được nội dung gửi AI.", Some("server_error"), Some("internal_error"))))
 }
 
-fn dien_tho(bang: &Bang, raw: Vec<u8>) -> Vec<u8> {
+/// `json`: khách xin `response_format`, nội dung câu trả lời là JSON (luồng SSE cần biết trước; câu trả lời trọn thì
+/// `dien_gia_tri` tự nhận chuỗi là JSON).
+fn dien_tho(bang: &Bang, raw: Vec<u8>, json: bool) -> Vec<u8> {
     if bang.trong() {
         return raw;
     }
@@ -170,17 +172,17 @@ fn dien_tho(bang: &Bang, raw: Vec<u8>) -> Vec<u8> {
         bang.dien_gia_tri(&mut v);
         return v.to_string().into_bytes();
     }
-    let mut l = DienLuong::moi(bang.clone());
+    let mut l = DienLuong::moi_json(bang.clone(), json);
     let mut ra = l.khuc(&raw);
     ra.extend(l.ket());
     ra
 }
 
-fn dien_luong(bang: Bang, luong: LuongByte) -> LuongByte {
+fn dien_luong(bang: Bang, luong: LuongByte, json: bool) -> LuongByte {
     if bang.trong() {
         return luong;
     }
-    Box::pin(futures_util::stream::unfold(Some((luong, DienLuong::moi(bang))), |tt| async move {
+    Box::pin(futures_util::stream::unfold(Some((luong, DienLuong::moi_json(bang, json))), |tt| async move {
         let (mut luong, mut d) = tt?;
         match luong.next().await {
             Some(Ok(b)) => Some((Ok(d.khuc(&b).into()), Some((luong, d)))),
@@ -194,12 +196,15 @@ fn dien_luong(bang: Bang, luong: LuongByte) -> LuongByte {
 pub(crate) struct CongRa {
     trong: Arc<dyn NhaCungCapChat>,
     cd: Result<CaiDat, LoiApi>,
+    /// Để ghi sổ lượng dùng theo tài khoản (`crate::luong_dung`) sau mỗi lượt.
+    state: AppState,
+    module: String,
 }
 
 /// Mọi lượt gọi của người dùng tới nhà cung cấp dựng sẵn phải lấy qua đây.
 pub(crate) fn cong_ra(state: &AppState, id: &str) -> Option<CongRa> {
     let trong = state.nha_cung_cap.tim(id)?;
-    Some(CongRa { trong, cd: doc(state) })
+    Some(CongRa { trong, cd: doc(state), state: state.clone(), module: id.to_owned() })
 }
 
 impl CongRa {
@@ -212,36 +217,98 @@ impl CongRa {
         Ok((self.trong, than, bang))
     }
 
+    /// Chạy một lượt gọi nhà cung cấp rồi ghi sổ lượng dùng cho tài khoản nó báo đã phục vụ.
+    async fn ghi_so<T>(state: AppState, module: String, f: impl std::future::Future<Output = Result<T, LoiApi>>, ma_ok: impl Fn(&T) -> (u16, Option<i64>)) -> Result<T, LoiApi> {
+        let (kq, bc) = crate::luong_dung::trong_luot(f).await;
+        let (ma, hoi_sau) = match &kq {
+            Ok(t) => ma_ok(t),
+            Err(e) => (e.ma, crate::luong_dung::giay(e.tieu_de.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after")).map(|(_, v)| v.as_str()))),
+        };
+        crate::luong_dung::ghi(&state, &module, bc, ma, hoi_sau).await;
+        kq
+    }
+
     pub(crate) async fn chat(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        let (state, module) = (self.state.clone(), self.module.clone());
+        Self::ghi_so(state, module, self.chat_trong(than, stream), |_| (200, None)).await
+    }
+
+    async fn chat_trong(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        if let Some(khuon) = crate::hop_dong_json::doc_yeu_cau(than).filter(|_| !self.trong.bao_dam_response_format(than["model"].as_str().unwrap_or(""))) {
+            return self.chat_json(than, khuon, stream).await;
+        }
+        let json = crate::hop_dong_json::doc_yeu_cau(than).is_some();
         let (ncc, than, bang) = self.loc_chat(than).await?;
         Ok(match ncc.chat(&than, stream).await? {
-            PhanHoiChat::Json(raw) => PhanHoiChat::Json(dien_tho(&bang, raw)),
+            PhanHoiChat::Json(raw) => PhanHoiChat::Json(dien_tho(&bang, raw, json)),
             PhanHoiChat::Sse(ds) if bang.trong() => PhanHoiChat::Sse(ds),
-            PhanHoiChat::Sse(ds) => PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat())]),
+            PhanHoiChat::Sse(ds) => PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat(), json)]),
         })
     }
 
+    /// Khách xin JSON (`response_format`) mà nguồn không tự bảo đảm: dặn TRƯỚC bộ lọc (khuôn khách gửi cũng được che), gọi không stream, điền lại chỗ
+    /// đã che rồi mới kiểm JSON; khách xin stream thì phát lại cả câu một lần.
+    async fn chat_json(self, than: &Value, khuon: Option<Value>, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        let module = self.module.clone();
+        let mut than = than.clone();
+        crate::hop_dong_json::chen_loi_dan(&mut than, khuon.as_ref());
+        let (ncc, than, bang) = self.loc_chat(&than).await?;
+        let raw = match ncc.chat(&than, false).await? {
+            // Gỡ khối ``` TRƯỚC khi điền: lúc còn nhãn, JSON bên trong vẫn đúng; điền vào JSON thuần thì giá trị được thoát ký tự.
+            PhanHoiChat::Json(raw) => dien_tho(&bang, crate::hop_dong_json::sua_phan_hoi(raw, &module), true),
+            PhanHoiChat::Sse(ds) if bang.trong() => return Ok(PhanHoiChat::Sse(ds)),
+            PhanHoiChat::Sse(ds) => return Ok(PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat(), true)])),
+        };
+        let kem_usage = than["stream_options"]["include_usage"] == true;
+        Ok(match stream.then(|| crate::hop_dong_json::thanh_sse(&raw, kem_usage)).flatten() {
+            Some(ds) => PhanHoiChat::Sse(ds),
+            None => PhanHoiChat::Json(raw),
+        })
+    }
+
+    /// Luồng trả về là lúc nhà cung cấp đã nhận lượt: tính là một lượt thành công (lỗi giữa luồng không đếm lại).
     pub(crate) async fn chat_luong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
+        let (state, module) = (self.state.clone(), self.module.clone());
+        Self::ghi_so(state, module, self.chat_luong_trong(than), |_| (200, None)).await
+    }
+
+    async fn chat_luong_trong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
+        if let Some(khuon) = crate::hop_dong_json::doc_yeu_cau(than).filter(|_| !self.trong.bao_dam_response_format(than["model"].as_str().unwrap_or(""))) {
+            return Ok(KetQuaLuong::Dem(self.chat_json(than, khuon, true).await?));
+        }
+        let json = crate::hop_dong_json::doc_yeu_cau(than).is_some();
         let (ncc, than, bang) = self.loc_chat(than).await?;
         Ok(match ncc.chat_luong(&than).await? {
-            KetQuaLuong::Luong(l) => KetQuaLuong::Luong(dien_luong(bang, l)),
-            KetQuaLuong::Dem(PhanHoiChat::Sse(ds)) if !bang.trong() => KetQuaLuong::Dem(PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat())])),
-            KetQuaLuong::Dem(PhanHoiChat::Json(raw)) => KetQuaLuong::Dem(PhanHoiChat::Json(dien_tho(&bang, raw))),
+            KetQuaLuong::Luong(l) => KetQuaLuong::Luong(dien_luong(bang, l, json)),
+            KetQuaLuong::Dem(PhanHoiChat::Sse(ds)) if !bang.trong() => KetQuaLuong::Dem(PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat(), json)])),
+            KetQuaLuong::Dem(PhanHoiChat::Json(raw)) => KetQuaLuong::Dem(PhanHoiChat::Json(dien_tho(&bang, raw, json))),
             dem => dem,
         })
     }
 
     pub(crate) async fn goi_kha_nang(self, kha_nang: &str, than: &Value) -> Result<PhanHoiTho, LoiApi> {
-        let (cd, mut than) = (self.cd?, than.clone());
-        let than = ngoai_luong(move || loc_khac(&mut than, &cd).map(|()| than)).await?;
-        self.trong.goi_kha_nang(kha_nang, &than).await
+        let (state, module) = (self.state.clone(), self.module.clone());
+        let lam = async move {
+            let (cd, mut than) = (self.cd?, than.clone());
+            let than = ngoai_luong(move || loc_khac(&mut than, &cd).map(|()| than)).await?;
+            self.trong.goi_kha_nang(kha_nang, &than).await
+        };
+        Self::ghi_so(state, module, lam, ma_tho).await
     }
 
     pub(crate) async fn goi_kha_nang_tep(self, kha_nang: &str, mut yc: YeuCauTep) -> Result<PhanHoiTho, LoiApi> {
-        let cd = self.cd?;
-        let yc = ngoai_luong(move || loc_tep(&mut yc, &cd).map(|()| yc)).await?;
-        self.trong.goi_kha_nang_tep(kha_nang, &yc).await
+        let (state, module) = (self.state.clone(), self.module.clone());
+        let lam = async move {
+            let cd = self.cd?;
+            let yc = ngoai_luong(move || loc_tep(&mut yc, &cd).map(|()| yc)).await?;
+            self.trong.goi_kha_nang_tep(kha_nang, &yc).await
+        };
+        Self::ghi_so(state, module, lam, ma_tho).await
     }
+}
+
+fn ma_tho(ph: &PhanHoiTho) -> (u16, Option<i64>) {
+    (ph.ma, crate::luong_dung::giay(ph.retry_after.as_deref()))
 }
 
 /// Cổng cho module từ xa có địa chỉ ngoài nhà. Trả bảng nhãn để điền lại.
@@ -257,11 +324,11 @@ pub(crate) async fn loc_tu_xa(state: &AppState, la_chat: bool, than: crate::tuye
 }
 
 pub(crate) fn dien_tu_xa(bang: &Bang, raw: Vec<u8>) -> Vec<u8> {
-    dien_tho(bang, raw)
+    dien_tho(bang, raw, false)
 }
 
 pub(crate) fn dien_luong_tu_xa(bang: Bang, luong: LuongByte) -> LuongByte {
-    dien_luong(bang, luong)
+    dien_luong(bang, luong, false)
 }
 
 // ── Đường quản trị ──

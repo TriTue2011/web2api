@@ -10,6 +10,7 @@ pub(crate) mod nhat_ky;
 mod tu_phuc_vu;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -42,11 +43,20 @@ pub struct TrangThaiWeb {
     nhat_ky: Mutex<nhat_ky::KhoNhatKy>,
     // Chỉ giữ khi kiểm-rồi-ghi, sau khi đọc thân yêu cầu và băm mật khẩu.
     ghi: Mutex<()>,
+    the_he_khoa_khach: AtomicU64,
 }
 
 impl TrangThaiWeb {
     pub(crate) fn khoa_ghi(&self) -> MutexGuard<'_, ()> {
         giu(&self.ghi)
+    }
+
+    pub(crate) fn the_he_khoa_khach(&self) -> u64 {
+        self.the_he_khoa_khach.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn tang_the_he_khoa_khach(&self) {
+        self.the_he_khoa_khach.fetch_add(1_u64, Ordering::Release);
     }
 
     pub(crate) fn ghi_nhat_ky(

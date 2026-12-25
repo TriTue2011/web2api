@@ -9,6 +9,7 @@
 
 mod luoc_do;
 mod nha;
+pub(crate) mod xoa_dau;
 pub(crate) mod yeu_cau;
 
 use std::collections::HashMap;

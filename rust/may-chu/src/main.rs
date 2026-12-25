@@ -35,6 +35,17 @@ async fn cho_tin_hieu_dung() {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Lệnh con khôi phục quản trị: chạy một lần rồi thoát, không mở cổng. Nhật ký vận hành ra stderr để stdout chỉ
+    // còn kết quả cho người vận hành.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(may_chu::khoi_phuc_quan_tri::LENH) {
+        tracing_subscriber::fmt().with_env_filter(EnvFilter::new("warn")).with_ansi(false)
+            .with_writer(may_chu::che_log::DauRa(std::io::stderr)).init();
+        let state = AppState::moi(CauHinh::tu_moi_truong())?;
+        let ma = may_chu::khoi_phuc_quan_tri::chay(&state, &args[1..], &mut std::io::stdout(), &mut std::io::stderr()).await;
+        std::process::exit(ma);
+    }
+
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     // Không tô màu: mã màu chen giữa tên trường và giá trị làm lớp che không nhận ra bí mật.
     tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(may_chu::che_log::DauRa(std::io::stdout)).init();

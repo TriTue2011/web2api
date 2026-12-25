@@ -76,6 +76,16 @@ class Module:
     async def dung(self) -> None:
         return None
 
+    # ── thiết bị: chỉ máy chủ bản Rust trả lời tin, nên ở đây không có thực thể nào ──
+    async def thuc_the(self, _bo_loc=None) -> list:
+        return []
+
+    async def trang_thai(self, _ids) -> dict:
+        return {}
+
+    async def thuc_hien(self, _id: str, _hanh_dong: str, _tham_so: dict) -> dict:
+        return {"ok": False, "loi": "Trợ lý chỉ trả lời tin trên máy chủ bản Rust."}
+
     # ── A/B: dựng prompt ──────────────────────────────────────────────
     def manh_nen(self) -> _mp.ManhPrompt:
         """Mảnh prompt nền tối giản (B): danh tính + quy tắc cốt lõi."""

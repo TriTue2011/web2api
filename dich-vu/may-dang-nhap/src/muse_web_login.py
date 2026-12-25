@@ -23,7 +23,7 @@ from typing import Any, Optional
 import pyotp
 
 from .auto_login import LoginSession
-from .browser_pool import pool
+from .browser_pool import ma_loi_ban, pool
 
 logger = logging.getLogger(__name__)
 
@@ -308,6 +308,7 @@ async def _chay_mot_minh(session: MuseWebLoginSession, password: str) -> None:
         # Lỗi của Playwright chép lại cả giá trị vừa gõ, nên chỉ giữ tên loại lỗi.
         logger.error("muse_web_login hỏng, hồ sơ=%s, lỗi=%s", session.profile, type(exc).__name__)
         _ket(session, "failed", f"Trình duyệt gặp lỗi khi đăng nhập ({type(exc).__name__})")
+        session.error_code = ma_loi_ban(exc)
     finally:
         pool.xong_dang_nhap(session.profile)
     # «need_manual» thì giữ cửa sổ lại cho người xử lý.

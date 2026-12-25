@@ -39,7 +39,7 @@ impl XacMinh for ChuaCo {
             Err(LoiApi::new(
                 501,
                 format!(
-                    "ChatGPT Web: OpenAI đòi mã xác minh do trang chatgpt.com tự sinh ({}), w2a không tạo mã này. Hãy liên kết Codex để trò chuyện bằng chính tài khoản đó.",
+                    "ChatGPT Web: OpenAI đòi mã xác minh do trang chatgpt.com tự sinh ({}), w2a không tạo mã này. Hãy đặt tệp chạy chatgpt2api cạnh w2a (xem dich-vu/chatgpt2api) hoặc liên kết Codex cho tài khoản đó.",
                     doi.0.join(", ")
                 ),
                 Some("api_error"),

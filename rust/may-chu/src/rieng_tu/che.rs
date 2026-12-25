@@ -15,8 +15,8 @@ const LOAI: &[&str] = &["KHOA_RIENG", "MAT_KHAU", "EMAIL", "MAC", "IP", "VI_TRI"
 static MAU: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?P<KHOA_RIENG>-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)",
-        // Chỉ phần giá trị bị thay. Đây là danh sách từ, vì chữ «mật khẩu» không có cấu trúc nào khác để nhận ra.
-        r#"|(?i:mật\s*khẩu|mat[_ ]?khau|password|passwd|passcode|otp|pin)["']?\s*(?:là|:|=)\s*["']?(?P<MAT_KHAU>[^\s"',;]{4,128})"#,
+        // Chỉ phần giá trị bị thay; giữa hai bên có thể có vài từ («mật khẩu wifi nhà em là …»). Đây là danh sách từ, vì chữ «mật khẩu» không có cấu trúc nào khác để nhận ra.
+        r#"|(?i:(?:mật\s*khẩu|mat[_ ]?khau)(?:\s+[\p{L}\d]{1,15}){0,3}?|password|passwd|passcode|otp|pin)["']?\s*(?:là|:|=)\s*["']?(?P<MAT_KHAU>[^\s"',;]{4,128})"#,
         r"|(?P<EMAIL>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})",
         r"|(?P<MAC>[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})",
         r"|(?P<IP>(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3})",
@@ -51,7 +51,7 @@ fn xac_nhan(loai: &'static str, s: &str) -> Option<&'static str> {
     let so: Vec<u8> = s.bytes().filter(u8::is_ascii_digit).collect();
     let dung = match loai {
         // `password: string` trong mã nguồn không phải mật khẩu.
-        "MAT_KHAU" => !s.starts_with("[[") && s.bytes().any(|b| b.is_ascii_digit() || b.is_ascii_punctuation()),
+        "MAT_KHAU" => !s.starts_with("[[") && !s.starts_with("http") && s.bytes().any(|b| b.is_ascii_digit() || b.is_ascii_punctuation()),
         "IP" => s.split('.').count() == 4 && s.split('.').all(|p| p.parse::<u8>().is_ok()),
         "KHOA" => ngau_nhien(s),
         "SO" => {
@@ -140,14 +140,16 @@ impl Bang {
         .into_owned()
     }
 
-    /// Điền lại mọi chuỗi trong một câu trả lời trọn.
+    /// Điền lại mọi chuỗi trong một câu trả lời trọn. Chuỗi nào tự nó là JSON (đối số công cụ, câu trả lời khi khách xin
+    /// `response_format`) thì giá trị điền vào phải thoát ký tự, không thì dấu nháy hay xuống dòng trong giá trị làm hỏng JSON.
     pub fn dien_gia_tri(&self, v: &mut Value) {
         match v {
-            Value::String(s) => *s = self.dien(s, false),
+            Value::String(s) => *s = self.dien(s, la_json_trong_chuoi(s)),
             Value::Array(a) => a.iter_mut().for_each(|x| self.dien_gia_tri(x)),
             Value::Object(o) => {
                 for (k, x) in o {
                     match x {
+                        // Đối số công cụ luôn là JSON viết trong chuỗi, kể cả khi mô hình viết hỏng.
                         Value::String(s) if k == "arguments" => *s = self.dien(s, true),
                         _ => self.dien_gia_tri(x),
                     }
@@ -156,6 +158,22 @@ impl Bang {
             _ => {}
         }
     }
+}
+
+/// Chuỗi là JSON (đối tượng hoặc mảng) khi còn nhãn: nhãn chỉ nằm trong chuỗi JSON nên parse được trước khi điền.
+fn la_json_trong_chuoi(s: &str) -> bool {
+    s.trim_start().starts_with(['{', '[']) && serde_json::from_str::<Value>(s).is_ok_and(|v| v.is_object() || v.is_array())
+}
+
+/// Xoá hẳn khoá, mật khẩu, số thẻ, số căn cước khỏi chữ sắp cất lâu dài. Email, số điện thoại để nguyên: người ta hay nhờ nhớ hộ.
+pub(crate) fn an_bi_mat(s: &str) -> String {
+    let che = |c: &Captures<'_>| {
+        let (loai, m) = LOAI.iter().chain(&["SO"]).find_map(|l| Some((*l, c.name(l)?)))?;
+        matches!(xac_nhan(loai, m.as_str())?, "KHOA_RIENG" | "MAT_KHAU" | "THE" | "CCCD" | "KHOA").then_some(())?;
+        let ca = c.get(0)?;
+        Some(format!("{}[đã ẩn]", &ca.as_str()[..m.start() - ca.start()]))
+    };
+    thay(&MAU, s, che, 1)
 }
 
 /// Như `replace_all`, nhưng `f` trả `None` thì giữ nguyên; `bien` = 1 thì chỗ khớp phải đứng riêng (không dính chữ hay số hai bên).
@@ -183,17 +201,24 @@ pub struct DienLuong {
     giu: BTreeMap<(u64, String), String>,
     /// Khúc gần nhất, làm khuôn cho khúc xả đuôi.
     khuon: Value,
+    /// Khách xin `response_format`: nội dung câu trả lời là JSON nên giá trị điền vào phải thoát ký tự như đối số công cụ.
+    noi_dung_json: bool,
 }
 
 impl DienLuong {
     pub fn moi(bang: Bang) -> Self {
-        Self { bang, giu: BTreeMap::new(), khuon: Value::Null }
+        Self::moi_json(bang, false)
+    }
+
+    pub fn moi_json(bang: Bang, noi_dung_json: bool) -> Self {
+        Self { bang, giu: BTreeMap::new(), khuon: Value::Null, noi_dung_json }
     }
 
     fn mot_chuoi(&mut self, khoa: (u64, String), s: &mut String, het: bool) {
         let du = self.giu.remove(&khoa).unwrap_or_default() + s;
         let cat = if het { du.len() } else { DO_DANG.find(&du).map_or(du.len(), |m| m.start()) };
-        *s = self.bang.dien(&du[..cat], khoa.1.ends_with("arguments"));
+        let trong_json = khoa.1.ends_with("arguments") || (self.noi_dung_json && khoa.1.ends_with("content"));
+        *s = self.bang.dien(&du[..cat], trong_json);
         if cat < du.len() {
             self.giu.insert(khoa, du[cat..].to_string());
         }
@@ -290,6 +315,20 @@ mod tests {
     }
 
     #[test]
+    fn an_bi_mat_giu_so_dien_thoai() {
+        let r = an_bi_mat("mật khẩu wifi: Abc@12345, thợ nước 0901234567, thẻ 4111 1111 1111 1111");
+        assert!(!r.contains("Abc@12345") && !r.contains("4111") && r.contains("0901234567") && r.contains("mật khẩu wifi: [đã ẩn]"), "{r}");
+    }
+
+    #[test]
+    fn hoi_ve_mat_khau_thi_khong_che() {
+        for cau in ["mật khẩu wifi nhà em là gì", "quên mật khẩu wifi rồi", "đổi mật khẩu xong là được", "mật khẩu đăng nhập trang này là: https://vi-du.vn/dang-nhap", "password hint: abcd", "mật khẩu wifi phòng khách là đâu"] {
+            assert_eq!(che(cau).1, cau);
+        }
+        assert_eq!(che("mật khẩu wifi nhà em là Conmeo@123 nhé").1, "mật khẩu wifi nhà em là [[MAT_KHAU_1]] nhé");
+    }
+
+    #[test]
     fn che_dung_thu_va_dien_lai_nguyen_van() {
         for (vao, ra) in [
             ("gọi 0912 345 678 hoặc +84912345678", "gọi [[SDT_1]] hoặc [[SDT_2]]"),
@@ -350,6 +389,19 @@ mod tests {
             assert_eq!(chu(&ra, "/choices/0/delta/content"), "Gửi a@example.com nhé, bảng [[1,2],[3]] và [[KHAC_9]] [", "cắt mỗi {n} ký tự");
             assert!(ra.ends_with(b"data: [DONE]\n\n"));
         }
+    }
+
+    /// Câu trả lời là JSON (khách xin `response_format`): điền giá trị có dấu nháy, xuống dòng mà JSON vẫn đúng; văn xuôi
+    /// điền nguyên như cũ.
+    #[test]
+    fn cau_tra_loi_json_van_dung_sau_khi_dien() {
+        let mut b = Bang::moi(&["Quán \"Cây Đa\"\nngõ 3".into()]);
+        assert_eq!(b.che("tới Quán \"Cây Đa\"\nngõ 3"), "tới [[RIENG_1]]");
+        let mut v = json!({"choices": [{"message": {"content": "{\"noi\": \"[[RIENG_1]]\"}"}}, {"message": {"content": "Tới [[RIENG_1]]."}}]});
+        b.dien_gia_tri(&mut v);
+        let j: Value = serde_json::from_str(v["choices"][0]["message"]["content"].as_str().expect("chuỗi")).expect("vẫn là JSON");
+        assert_eq!(j["noi"], "Quán \"Cây Đa\"\nngõ 3");
+        assert_eq!(v["choices"][1]["message"]["content"], "Tới Quán \"Cây Đa\"\nngõ 3.");
     }
 
     #[test]
