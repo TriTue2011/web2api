@@ -48,6 +48,7 @@ pub mod nha_cung_cap;
 pub mod quan_tri;
 pub mod rieng_tu;
 pub mod ssrf;
+mod so_chu;
 pub mod thoi_gian;
 mod tin_chat;
 pub mod tuyen;

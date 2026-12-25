@@ -64,6 +64,8 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 pdf-extract = "=0.12.1"
 # Chuẩn hoá chữ để đọc: khớp mẫu thời gian tuyến tính và dạng NFC. Cả hai đã nằm trong cây phụ thuộc (rrule, url).
 regex = "=1.13.2"
+# Đã có sẵn trong Cargo.lock (gián tiếp); dùng trực tiếp đúng bản đó để so chữ tiếng Việt dạng NFC/NFD (src/so_chu.rs).
+unicode-normalization = "=0.1.26"
 icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 
 loi-openai-thuan-rs = { path = "../loi-openai-rs", default-features = false }

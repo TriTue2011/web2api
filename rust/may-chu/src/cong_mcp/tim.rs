@@ -17,15 +17,12 @@
 //! trong `CONG_CU_TEN` và đang bật, kiểm tham số, giữ chỗ đồng thời, kiểm lại khoá sát lúc chạy, làm sạch đầu ra, kiểm
 //! toán) là mã dùng chung với gọi thẳng, nên không thể gọi được thứ mà gọi thẳng không gọi được.
 //!
-//! Xếp hạng: `module_rust/tro_ly/xep_hang.rs` có sẵn bộ chấm BM25 chịu gõ sai nhưng hàm là `pub(super)` trong module
-//! riêng tư của trợ lý (ngoài vùng của gói này), nên đây là bản rút gọn cùng thuật toán và cùng ngưỡng giống chữ. Nếu
-//! A mở `xep_hang` ra `pub(crate)` thì nên dùng chung và xoá phần chấm điểm ở đây.
-
-use std::collections::{HashMap, HashSet};
+//! Xếp hạng: bộ so chữ dùng chung `crate::so_chu` (BM25, chịu gõ sai và không dấu, so CÓ dấu khi cả hai bên có dấu) — cùng
+//! cách trợ lý chọn thiết bị.
 
 use serde_json::{Map, Value, json};
 
-use crate::quan_tri::tien_ich::bo_dau;
+use crate::so_chu::{cham, tach_tu_dau};
 
 use super::CauHinhMcp;
 use super::cong_cu::{
@@ -43,12 +40,6 @@ const KET_QUA_MAC_DINH: i64 = 5_i64;
 const KET_QUA_TOI_DA: i64 = 10_i64;
 /// Tên công cụ nhắc ba lần trong tài liệu chấm điểm: gõ đúng tên phải thắng lời mô tả dài.
 const TRONG_SO_TEN: usize = 3_usize;
-
-const K1: f64 = 1.5_f64;
-const B: f64 = 0.75_f64;
-/// Từ gõ sai vẫn tính là từ kia khi giống nhau từ mức này; từ càng ngắn càng phải giống (cùng bảng với trợ lý).
-const GIONG: [(usize, f64); 3] = [(2_usize, 1.0_f64), (4_usize, 0.75_f64), (7_usize, 0.7_f64)];
-const GIONG_DAI: f64 = 0.65_f64;
 
 /// Số công cụ đang bật theo cấu hình hiện tại.
 pub(crate) fn so_dang_bat(cfg: &CauHinhMcp) -> usize {
@@ -161,7 +152,7 @@ pub(crate) fn thuc_hien(cfg: &CauHinhMcp, args: &Map<String, Value>) -> Map<Stri
         .filter_map(|&t| mo_ta_cong_cu(t).map(|d| (t, d)))
         .collect();
     let tai_lieu: Vec<Vec<String>> = bat.iter().map(|(t, d)| tu_cua_cong_cu(t, d)).collect();
-    let diem = cham(&tach_tu(truy_van), &tai_lieu);
+    let diem = cham(&tach_tu_dau(truy_van), &tai_lieu);
     let mut thu_tu: Vec<usize> = (0_usize..bat.len()).filter(|&i| diem[i] > 0.0_f64).collect();
     thu_tu.sort_by(|&a, &b| diem[b].total_cmp(&diem[a]));
     thu_tu.truncate(so_luong);
@@ -186,105 +177,17 @@ pub(crate) fn thuc_hien(cfg: &CauHinhMcp, args: &Map<String, Value>) -> Map<Stri
 fn tu_cua_cong_cu(ten: &str, dinh_nghia: &Value) -> Vec<String> {
     let mut tu = Vec::new();
     for _ in 0..TRONG_SO_TEN {
-        tu.extend(tach_tu(ten));
+        tu.extend(tach_tu_dau(ten));
     }
     if let Some(m) = dinh_nghia.get("description").and_then(Value::as_str) {
-        tu.extend(tach_tu(m));
+        tu.extend(tach_tu_dau(m));
     }
     if let Some(Value::Object(tt)) = dinh_nghia.pointer("/inputSchema/properties") {
         for k in tt.keys() {
-            tu.extend(tach_tu(k));
+            tu.extend(tach_tu_dau(k));
         }
     }
     tu
-}
-
-/// Bỏ dấu, bỏ dấu câu, tách từ.
-fn tach_tu(s: &str) -> Vec<String> {
-    bo_dau(s)
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .map(str::to_lowercase)
-        .collect()
-}
-
-/// Độ giống hai từ theo dãy con chung dài nhất: 2·chung / (dài a + dài b).
-fn giong(a: &str, b: &str) -> f64 {
-    if a == b {
-        return 1.0_f64;
-    }
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut h = vec![0_usize; b.len() + 1_usize];
-    for x in &a {
-        let mut cheo = 0_usize;
-        for (j, y) in b.iter().enumerate() {
-            let cu = h[j + 1_usize];
-            h[j + 1_usize] = if x == y { cheo + 1_usize } else { cu.max(h[j]) };
-            cheo = cu;
-        }
-    }
-    2.0_f64 * h[b.len()] as f64 / (a.len() + b.len()).max(1_usize) as f64
-}
-
-/// Từ `go` có thể là `that` gõ sai không; trả độ giống, 0 là không. Có chữ số là mã: sai một chữ số là thứ khác.
-fn la_go_sai(go: &str, that: &str) -> f64 {
-    let dai = go.chars().count().max(that.chars().count());
-    if go != that
-        && (go.chars().chain(that.chars()).any(|c| c.is_ascii_digit())
-            || go.chars().count().abs_diff(that.chars().count()) > 2_usize)
-    {
-        return 0.0_f64;
-    }
-    let can = GIONG.iter().find(|(d, _)| dai <= *d).map_or(GIONG_DAI, |g| g.1);
-    Some(giong(go, that)).filter(|g| *g >= can).unwrap_or(0.0_f64)
-}
-
-/// Điểm BM25 của câu trên từng tài liệu, đưa về 0–1 theo tài liệu cao nhất. Từ hiếm nặng hơn từ hay gặp.
-fn cham(cau: &[String], muc: &[Vec<String>]) -> Vec<f64> {
-    let mut diem = vec![0.0_f64; muc.len()];
-    let tong: usize = muc.iter().map(Vec::len).sum();
-    if cau.is_empty() || tong == 0_usize {
-        return diem;
-    }
-    let tb = tong as f64 / muc.len() as f64;
-    let mut so_muc: HashMap<&str, usize> = HashMap::new();
-    for m in muc {
-        for t in m.iter().map(String::as_str).collect::<HashSet<_>>() {
-            *so_muc.entry(t).or_default() += 1_usize;
-        }
-    }
-    for q in cau.iter().collect::<HashSet<_>>() {
-        // Từ có thật trong bộ công cụ thì chỉ tính đúng từ đó, không kéo theo từ gần giống.
-        let gan: HashMap<&str, f64> = if so_muc.contains_key(q.as_str()) {
-            HashMap::from([(q.as_str(), 1.0_f64)])
-        } else {
-            so_muc
-                .keys()
-                .map(|t| (*t, la_go_sai(q, t)))
-                .filter(|(_, g)| *g > 0.0_f64)
-                .collect()
-        };
-        if gan.is_empty() {
-            continue;
-        }
-        let co = |m: &Vec<String>| {
-            m.iter()
-                .filter_map(|t| gan.get(t.as_str()))
-                .copied()
-                .fold((0.0_f64, 0.0_f64), |(n, g), x| (n + 1.0_f64, g.max(x)))
-        };
-        let co_muc: Vec<(f64, f64)> = muc.iter().map(co).collect();
-        let df = co_muc.iter().filter(|c| c.0 > 0.0_f64).count() as f64;
-        let idf = (1.0_f64 + (muc.len() as f64 - df + 0.5_f64) / (df + 0.5_f64)).ln();
-        for (i, (tf, g)) in co_muc.into_iter().enumerate().filter(|(_, c)| c.0 > 0.0_f64) {
-            diem[i] += g * idf * (K1 + 1.0_f64) * tf / (tf + K1 * (1.0_f64 - B + B * muc[i].len() as f64 / tb));
-        }
-    }
-    let cao = diem.iter().copied().fold(0.0_f64, f64::max);
-    if cao > 0.0_f64 {
-        diem.iter_mut().for_each(|d| *d /= cao);
-    }
-    diem
 }
 
 #[cfg(test)]

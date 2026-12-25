@@ -1181,6 +1181,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
  "webpki-roots",
  "x25519-dalek",
  "zeroize",

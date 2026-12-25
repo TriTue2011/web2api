@@ -2338,6 +2338,13 @@ impl NhaCungCapChat for GeminiWebProvider {
     }
 }
 
+/// Tài khoản Gemini dùng chung cho mọi người gọi: chưa biết CHẮC «ngữ cảnh cá nhân» (Gemini đọc lại hội thoại cũ) đã tắt thì
+/// mọi lượt đi bằng chat tạm, kẻo người này được trả lời theo hội thoại của người khác. Khách không tắt được điều này bằng
+/// `temporary: false`; tài khoản đã tắt ngữ cảnh cá nhân thì theo yêu cầu/mặc định như cũ.
+fn phai_chat_tam(tat_ngu_canh: Option<bool>) -> bool {
+    tat_ngu_canh != Some(true)
+}
+
 #[cfg(test)]
 mod tests {
 

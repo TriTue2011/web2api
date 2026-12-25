@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 
 use self::giao_thuc::{Lenh, cac_viec, dong_muc, ten_muc, ten_viec};
 use self::kho::Kho;
-use self::xep_hang::{cham, tach_tu};
+use self::xep_hang::{cham, cham_chac, tach_tu, tach_tu_dau};
 use super::cong_nha::CongNha;
 use super::{BoiCanh, BoxFuture, ModuleRust, TinRieng, TraLoiTin};
 use crate::crypto::sha256_hex;
@@ -290,7 +290,7 @@ impl Luot {
     fn moi(muc: Vec<Map<String, Value>>) -> Self {
         let mut chu = Vec::new();
         for (i, m) in muc.iter().enumerate() {
-            let ten: Vec<String> = ["ten", "khu", "nhom", "id"].iter().filter_map(|k| m.get(*k)?.as_str()).flat_map(tach_tu).collect();
+            let ten: Vec<String> = ["ten", "khu", "nhom", "id"].iter().filter_map(|k| m.get(*k)?.as_str()).flat_map(tach_tu_dau).collect();
             let viec = cac_viec(m);
             if viec.is_empty() {
                 chu.push((i, None, ten));
@@ -298,8 +298,8 @@ impl Luot {
             }
             for v in viec {
                 let mut c = ten.clone();
-                c.extend(tach_tu(&v));
-                c.extend(tach_tu(&ten_viec(m, &v)));
+                c.extend(tach_tu_dau(&v));
+                c.extend(tach_tu_dau(&ten_viec(m, &v)));
                 chu.push((i, Some(v), c));
             }
         }
@@ -309,7 +309,7 @@ impl Luot {
     /// Những mục hợp câu nhất cùng `kem` (thiết bị vừa dùng), viết cho AI xem. Mục đã hiện giữ nguyên mã cũ.
     fn liet_ke(&mut self, cau: &str, kem: &[String]) -> String {
         let chu: Vec<Vec<String>> = self.chu.iter().map(|c| c.2.clone()).collect();
-        let diem = cham(&tach_tu(cau), &chu);
+        let diem = cham(&tach_tu_dau(cau), &chu);
         let mut cua_muc: HashMap<usize, Vec<(f64, String)>> = HashMap::new();
         for ((i, v, _), d) in self.chu.iter().zip(&diem) {
             let o = cua_muc.entry(*i).or_default();
@@ -323,8 +323,8 @@ impl Luot {
         // tên VIỆC («bằng» gần «sáng» của «Độ sáng»), thì không: câu ngoài lề như «1 inch bằng bao nhiêu cm» không bị đem so với
         // trạng thái thiết bị.
         let ten_muc_tu: Vec<Vec<String>> =
-            self.muc.iter().map(|m| ["ten", "khu", "nhom", "id"].iter().filter_map(|k| m.get(*k)?.as_str()).flat_map(tach_tu).collect()).collect();
-        let diem_ten = cham(&tach_tu(cau), &ten_muc_tu);
+            self.muc.iter().map(|m| ["ten", "khu", "nhom", "id"].iter().filter_map(|k| m.get(*k)?.as_str()).flat_map(tach_tu_dau).collect()).collect();
+        let diem_ten = cham_chac(&tach_tu_dau(cau), &ten_muc_tu);
         let hop: Vec<usize> = chon.iter().copied().filter(|i| diem_ten[*i] > 0.0).collect();
         for (i, m) in self.muc.iter().enumerate() {
             if !chon.contains(&i) && m.get("id").and_then(Value::as_str).is_some_and(|id| kem.iter().any(|k| k == id)) {
@@ -611,7 +611,8 @@ impl TroLy {
         let ra = self.xu_ly(nha, ng, cau_goc, &mut ghi).await;
         ghi["ms"] = json!(luc.elapsed().as_millis() as u64);
         let bay_gio = unix_now_secs();
-        for kq in [self.kho.them_tin(&ng.khoa, cau_goc, &ra, bay_gio), self.kho.ghi_luot(&ng.khoa, bay_gio, &ghi)] {
+        let ngoai = ghi["ngoai"].as_bool() == Some(true);
+        for kq in [self.kho.them_tin(&ng.khoa, cau_goc, &ra, bay_gio, ngoai), self.kho.ghi_luot(&ng.khoa, bay_gio, &ghi)] {
             if let Err(e) = kq {
                 tracing::warn!(loi = %e, "tro-ly: không ghi được trí nhớ");
             }
@@ -735,9 +736,18 @@ impl TroLy {
     async fn hoi_ai(&self, nha: &CongNha, ng: &Nguoi, cau: &str, ghi: &mut Value) -> (String, Option<ViecRo>) {
         let het = tokio::time::Instant::now() + HAN_LUOT;
         let mut l = Luot::moi(self.cac_muc(nha, ng).await);
+        let ra = self.hoi_ai_voi(nha, ng, cau, ghi, het, &mut l).await;
+        // Câu trả lời viết sau khi đọc chữ từ ngoài: kho đánh dấu để lượt sau không nạp nguyên văn (xem kho::THAY_NGOAI).
+        if l.da_doc_ngoai {
+            ghi["ngoai"] = json!(true);
+        }
+        ra
+    }
+
+    async fn hoi_ai_voi(&self, nha: &CongNha, ng: &Nguoi, cau: &str, ghi: &mut Value, het: tokio::time::Instant, l: &mut Luot) -> (String, Option<ViecRo>) {
         let gan: Vec<String> = khoa(&self.gan).get(&ng.khoa).into_iter().flatten().cloned().collect();
         let ds = l.liet_ke(cau, &gan);
-        let loi = self.loi_da_gap(ng, &l);
+        let loi = self.loi_da_gap(ng, l);
         let mut tin = vec![json!({"role": "system", "content": self.loi_he(ng)}), json!({"role": "user", "content": self.boi_canh(ng, cau, &ds, &loi)})];
         ghi["duong"] = json!("ai");
         for vong in 1..=VONG {
@@ -764,7 +774,7 @@ impl TroLy {
                 .collect::<Vec<_>>()
                 .join("\n");
             let doc = match giao_thuc::doc(&t.chu) {
-                Ok(lenh) => match self.mot_vong(nha, ng, cau, &mut l, lenh).await {
+                Ok(lenh) => match self.mot_vong(nha, ng, cau, l, lenh).await {
                     Ok(chu) => {
                         ghi["viec"] = l.da_lam.iter().map(|v| json!([v.0, v.1])).collect();
                         return (chu, if vong == 1 { l.viec_quen(cau) } else { None });
@@ -798,9 +808,10 @@ impl TroLy {
         }
         for t in &lenh.tim_lai {
             let ds = self.kho.tim_cu(&ng.khoa, t, 8).unwrap_or_default();
+            l.da_doc_ngoai |= ds.iter().any(|x| x.3);
             let ds: Vec<String> = ds
                 .iter()
-                .map(|(luc, vai, chu)| {
+                .map(|(luc, vai, chu, _)| {
                     let ngay = chrono::DateTime::from_timestamp(*luc, 0).map(|d| d.with_timezone(&NHA).format("%d/%m/%Y").to_string()).unwrap_or_default();
                     format!("{ngay} {}: {}", if vai == "user" { "Người dùng" } else { "Em" }, chu.chars().take(400).collect::<String>())
                 })

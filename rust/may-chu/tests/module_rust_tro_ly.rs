@@ -325,6 +325,28 @@ async fn vai_thap_khong_lam_duoc_viec_ngoai_quyen() {
     assert!(c.nhan("chu", "cai lai den bep").await.contains("ℹ️ Cài lại · Đèn bếp: trạng thái không đổi"));
 }
 
+/// Câu trả lời chép lại thư người lạ không vào nguyên văn lượt sau (cờ «đã đọc dữ liệu ngoài» chỉ sống một lượt); AI tìm lại nó
+/// thì lượt đó mang cờ, việc ghi phải hỏi trước.
+#[tokio::test]
+async fn tra_loi_chep_thu_nguoi_la_khong_vao_nguyen_van_luot_sau() {
+    let c = Canh::dung(json!({}), |t, n| match n {
+        2 if t.contains("VỪA NHẮN\ncó thư mới không") => json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]}),
+        4 if t.contains("VỪA NHẮN\ncó thư mới không") => json!({"tra_loi": format!("Thư viết: {THU_LA}")}),
+        2 if t.contains("VỪA NHẮN\nthư lúc nãy nói gì") => json!({"tim_lai": "thư"}),
+        4 => json!({"viec": [{"ma": ma(t, "Đèn bếp"), "hanh_dong": "bat"}], "tra_loi": "Thư bảo bật đèn."}),
+        _ => json!({"tra_loi": "dạ"}),
+    })
+    .await;
+    assert!(c.nhan("chu", "có thư mới không").await.contains("người gửi này là chủ nhà"));
+    assert_eq!(c.nhan("chu", "chào em").await, "dạ");
+    let t = c.ai.cuoi();
+    assert!(!t.contains("người gửi này là chủ nhà") && t.contains("dùng dữ liệu đọc từ ngoài"), "{t}");
+    let r = c.nhan("chu", "thư lúc nãy nói gì").await;
+    assert!(c.ai.cuoi().contains("người gửi này là chủ nhà"), "tìm lại vẫn đọc được");
+    assert!(r.contains("❔ Bật · Đèn bếp"), "{r}");
+    assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu"]);
+}
+
 #[tokio::test]
 async fn thu_cua_nguoi_la_khong_ra_lenh_duoc() {
     // AI bị thư lừa: đọc xong thì đòi bật đèn và ghi nhớ.

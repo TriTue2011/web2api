@@ -77,7 +77,7 @@ impl TroLy {
         let cu = if d.tom_tat.is_empty() { String::new() } else { format!("Tóm tắt cũ, gộp thêm phần còn liên quan:\n{}\n\n", d.tom_tat) };
         // Không ai đang chờ lượt này: nhường hàng của máy AI tại nhà cho lượt có người hỏi.
         let t = crate::hang_doi_tu_xa::nen(nha.hoi_ai(&self.id, &self.model, json!([{"role": "system", "content": DAN_GOP}, {"role": "user", "content": format!("{cu}Hội thoại:\n{}", dong.join("\n"))}]))).await?;
-        self.kho.da_gon(ng, d.toi, &t.chu.trim().chars().take(TOM_TAT_DAI).collect::<String>())
+        self.kho.da_gon(ng, d.toi, &t.chu.trim().chars().take(TOM_TAT_DAI).collect::<String>()).map(drop)
     }
 
     pub(super) async fn rut_moi_nguoi(&self, nha: &CongNha) {
@@ -99,9 +99,7 @@ impl TroLy {
             Some(Value::String(s)) if !s.trim().is_empty() => s.trim().chars().take(HO_SO_DAI).collect(),
             _ => ho_so,
         };
-        for d in o.get("dieu_moi").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(DIEU_MOI) {
-            self.kho.nho(ng, d, true, unix_now_secs())?;
-        }
-        self.kho.da_rut(ng, toi, &moi)
+        let dieu: Vec<&str> = o.get("dieu_moi").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(DIEU_MOI).collect();
+        self.kho.da_rut(ng, toi, &moi, &dieu, unix_now_secs()).map(drop)
     }
 }
