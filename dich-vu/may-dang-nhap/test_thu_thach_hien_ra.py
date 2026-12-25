@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from unittest.mock import Mock
 
 import pytest
 
 import _gia_goi  # noqa: F401
 
 pw = pytest.importorskip("playwright.async_api")
+CHROMIUM = "/usr/bin/chromium"
+# _gia_goi thay playwright bằng mô-đun giả khi máy không cài: importorskip khi đó không bỏ qua, test chạy trên đồ giả và hỏng oan.
+if isinstance(pw, Mock) or not os.path.exists(CHROMIUM):
+    pytest.skip("cần playwright thật và Chromium ở /usr/bin/chromium (có trong ảnh máy đăng nhập)", allow_module_level=True)
 
 from src import claude_web_login as cl  # noqa: E402
 from src.solvers.turnstile import is_challenge_showing  # noqa: E402
@@ -18,7 +24,7 @@ HIEN = "left:200px;top:50px;width:400px;height:600px"
 
 async def _voi_trang(kieu, viec):
     async with pw.async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/chromium", args=["--no-sandbox"])
+        b = await p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
         try:
             page = await b.new_page()
             await page.route("**/*", lambda r: r.fulfill(body="<p>khung</p>", content_type="text/html"))

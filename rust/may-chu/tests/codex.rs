@@ -619,6 +619,73 @@ async fn yeu_cau_sai_tra_ngay_khong_do_loi_tai_khoan() {
     assert_eq!(chu(&goi(&app, hoi()).await.2), "ổn", "tài khoản đầu vẫn được dùng");
 }
 
+/// Cờ `het_luot` của Codex trên trang tính năng: true khi không còn tài khoản nào trả lời được.
+async fn codex_het_luot(app: &Router) -> Value {
+    let v = api(app, Method::GET, "/api/tinh-nang", Some(KHOA_QT_GIA), Value::Null).await.1;
+    v["modules"].as_array().expect("modules").iter().find(|m| m["id"] == "openaicodex").expect("codex")["het_luot"].clone()
+}
+
+fn chan_tron() -> (u16, Vec<(&'static str, String)>, String) {
+    (403, vec![], "<html>Access denied</html>".to_string())
+}
+
+#[tokio::test]
+async fn moi_tai_khoan_cung_403_tron_thi_khong_ai_bi_ghi_nghi() {
+    let (t, g, at, _) = dung("cx_403_het", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![chan_tron()]);
+    dat(&g, &at[1], vec![(403, vec![], json!({"error":{"message":"blocked"}}).to_string())]);
+    let app = app(t.path());
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{b}");
+    assert_eq!(js(&b)["error"]["code"], json!("upstream_forbidden"), "{b}");
+    assert!(!b.contains(&at[0]) && !b.contains(&at[1]), "token bị lộ: {b}");
+    assert_eq!(g.goi.lock().expect("lock").len(), 2, "thử cả hai tài khoản");
+    assert_eq!(codex_het_luot(&app).await, json!(false), "403 trơn ở mọi tài khoản không được làm cả bể nghỉ");
+    // IP hết bị chặn: lượt sau dùng lại ngay tài khoản đầu, không chờ 300 s.
+    dat(&g, &at[0], vec![tra_chu("từ a")]);
+    dat(&g, &at[1], vec![tra_chu("từ b")]);
+    assert_eq!(chu(&goi(&app, hoi()).await.2), "từ a");
+    assert_eq!(g.goi.lock().expect("lock").len(), 3);
+}
+
+#[tokio::test]
+async fn tai_khoan_sau_thanh_cong_thi_moi_ghi_so_cac_tai_khoan_403_truoc() {
+    let (t, g, at, _) = dung("cx_403_sau", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![chan_tron()]);
+    dat(&g, &at[1], vec![tra_chu("từ b")]);
+    let app = app(t.path());
+    assert_eq!(chu(&goi(&app, hoi()).await.2), "từ b");
+    assert_eq!(g.goi.lock().expect("lock").len(), 2);
+    // b trả lời được ⇒ lỗi nằm ở a: a nghỉ, lượt sau đi thẳng b.
+    assert_eq!(chu(&goi(&app, hoi()).await.2), "từ b");
+    assert_eq!(g.goi.lock().expect("lock").len(), 3, "a đã bị ghi nghỉ nên không được gọi lại");
+}
+
+/// Soát 26/12: 403 trơn ở a, 403 kèm mã ở b (b bị đánh dấu) ⇒ không được báo «chưa tài khoản nào bị đánh dấu».
+#[tokio::test]
+async fn tron_403_tron_va_403_co_ma_thi_bao_het_tai_khoan() {
+    let (t, g, at, _) = dung("cx_403_tron_ma", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![chan_tron()]);
+    dat(&g, &at[1], vec![(403, vec![], json!({"error":{"code":"account_deactivated","message":"khoá"}}).to_string())]);
+    let app = app(t.path());
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{b}");
+    assert_eq!(js(&b)["error"]["code"], json!("no_account_available"), "{b}");
+}
+
+#[tokio::test]
+async fn bon_403_kem_ma_cau_truc_van_danh_dau_ngay_nhu_cu() {
+    let (t, g, at, _) = dung("cx_403_ma", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![(403, vec![], json!({"error":{"code":"account_deactivated","message":"khoá"}}).to_string())]);
+    dat(&g, &at[1], vec![(403, vec![], json!({"error":{"code":"verification_required","message":"xác minh"}}).to_string())]);
+    let app = app(t.path());
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{b}");
+    assert_eq!(js(&b)["error"]["code"], json!("no_account_available"), "{b}");
+    assert_eq!(codex_het_luot(&app).await, json!(true), "có mã thật thì đánh dấu ngay, không cần chờ tài khoản khác");
+    assert_eq!(g.goi.lock().expect("lock").len(), 2);
+}
+
 #[tokio::test]
 async fn token_dan_vao_doi_dung_mot_lan_va_model_lay_tu_openai() {
     let (t, g) = (ThuMucTam::tao("cx_hat"), Gia::default());

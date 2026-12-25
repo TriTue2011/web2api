@@ -154,7 +154,12 @@ fn byte_cua<'a>(ds: &[(u64, GiaTri<'a>)], truong: u64) -> Option<&'a [u8]> {
 /// Vì sao một lượt hỏng.
 #[derive(Debug, PartialEq, Eq)]
 enum Hong {
+    /// 401: khoá truy cập không còn hiệu lực.
     Phien,
+    /// 403 kèm `type == "checkpointRequired"` (cùng dấu hiệu với Muse): Meta đòi người dùng xác minh trên trang.
+    XacMinh,
+    /// 403 trơn, không kèm dấu hiệu xác minh: lỗi thoáng qua hoặc của nguồn (IP, chống bot), chưa chứng tỏ lỗi của tài khoản.
+    Chan,
     HetLuot,
     /// Máy chủ đóng lượt mà chưa trả lời gì.
     TuChoi,
@@ -170,6 +175,8 @@ fn phan_loai(e: &Hong) -> (LoiApi, Option<LyDo>) {
     let loi = |ma: u16, tin: String, code: &str| LoiApi::new(ma, format!("{TEN}: {tin}"), Some("api_error"), Some(code));
     match e {
         Hong::Phien => (loi(503, LyDo::CanDangNhapLai.thong_diep().into(), "no_account_available"), Some(LyDo::CanDangNhapLai)),
+        Hong::XacMinh => (loi(503, LyDo::CanXacMinh.thong_diep().into(), "no_account_available"), Some(LyDo::CanXacMinh)),
+        Hong::Chan => (loi(502, "từ chối yêu cầu (403)".into(), "upstream_forbidden"), None),
         Hong::HetLuot => (loi(429, LyDo::HetHanMuc.thong_diep().into(), "rate_limit_exceeded"), Some(LyDo::HetHanMuc)),
         Hong::TuChoi => (loi(502, "đóng lượt này mà không trả lời".into(), "upstream_error"), None),
         Hong::HetGio => (loi(504, "không trả lời kịp".into(), "timeout"), None),
@@ -182,9 +189,20 @@ fn phan_loai(e: &Hong) -> (LoiApi, Option<LyDo>) {
     }
 }
 
-fn tu_ma_http(ma: u16) -> Hong {
+/// Đọc giá trị JSON đầu tiên trong `than` (bỏ phần đứng trước dấu `{`); không phải JSON thì `Null`.
+fn json_dau(than: &[u8]) -> Value {
+    let than = &than[..than.len().min(64 * 1024)];
+    let Some(dau) = than.iter().position(|&c| c == b'{') else { return Value::Null };
+    serde_json::Deserializer::from_slice(&than[dau..]).into_iter::<Value>().next().and_then(Result::ok).unwrap_or(Value::Null)
+}
+
+/// Mã HTTP (và thân lỗi nếu có) thành lỗi. Chỉ 401 là «phiên hết hiệu lực»; 403 phân loại theo CẤU TRÚC thân,
+/// như `muse_web::cong`: kèm `checkpointRequired` mới là xác minh, còn lại là 403 trơn, không đổ lỗi cho tài khoản.
+fn tu_ma_http(ma: u16, than: &[u8]) -> Hong {
     match ma {
-        401 | 403 => Hong::Phien,
+        401 => Hong::Phien,
+        403 if json_dau(than)["type"] == "checkpointRequired" => Hong::XacMinh,
+        403 => Hong::Chan,
         429 => Hong::HetLuot,
         ma => Hong::Ma(ma),
     }
@@ -244,7 +262,7 @@ impl Ws {
         yc.headers_mut().insert("Origin", HeaderValue::from_static(TRANG));
         let mut ws = match tokio_tungstenite::client_async(yc, day).await {
             Ok((ws, _)) => Self(ws),
-            Err(LoiWs::Http(r)) => return Err(tu_ma_http(r.status().as_u16())),
+            Err(LoiWs::Http(r)) => return Err(tu_ma_http(r.status().as_u16(), r.body().as_deref().unwrap_or_default())),
             Err(_) => return Err(Hong::KetNoi),
         };
         let gioi_thieu = json!({"x-dgw-app-x-ecto-conversation-id": hoi_thoai, "x-dgw-app-client-payload-type": "PROTO_INSIDE_JSON"});
@@ -257,7 +275,7 @@ impl Ws {
                     return Ok(ws);
                 }
                 // Khoá hết hạn: «Unauthorized 401», không theo dạng JSON của lượt nhận.
-                return Err(tu_ma_http(chu.rsplit(|c: char| !c.is_ascii_digit()).find_map(|s| s.parse().ok()).unwrap_or(0)));
+                return Err(tu_ma_http(chu.rsplit(|c: char| !c.is_ascii_digit()).find_map(|s| s.parse().ok()).unwrap_or(0), &b));
             }
         }
     }
@@ -307,7 +325,9 @@ async fn tai_len(noi: &Noi, khoa: &str, a: &AnhVao) -> Result<DaTai, Hong> {
         .await
         .map_err(|_| Hong::KetNoi)?;
     if !r.status().is_success() {
-        return Err(tu_ma_http(r.status().as_u16()));
+        let ma = r.status().as_u16();
+        let than = doc_phan_hoi_co_tran(r, 64 * 1024, 1.0, TEN).await.unwrap_or_default();
+        return Err(tu_ma_http(ma, &than));
     }
     let v: Value = r.json().await.map_err(|_| Hong::KetNoi)?;
     let ma = v["media_id"].as_u64().or_else(|| v["media_id"].as_str()?.parse().ok()).ok_or(Hong::TuChoi)?;
@@ -411,6 +431,8 @@ struct Luot {
     anh: Vec<String>,
     video: Vec<String>,
     het: bool,
+    /// Chữ trọn vẹn của khung cuối, đã thay liên kết ảnh, video; có khi khung cuối viết khác phần đã phát.
+    cuoi: Option<String>,
 }
 
 impl Luot {
@@ -422,7 +444,7 @@ impl Luot {
         let hoi_thoai = uuid();
         let mut ws = Ws::mo(noi, khoa, &hoi_thoai).await?;
         ws.gui(cau_hoi(&hoi_thoai, che_do, loi_nhan, &da_tai)).await?;
-        let mut l = Self { ws, da_phat: String::new(), cho: None, anh: Vec::new(), video: Vec::new(), het: false };
+        let mut l = Self { ws, da_phat: String::new(), cho: None, anh: Vec::new(), video: Vec::new(), het: false, cuoi: None };
         l.cho = l.doc().await?;
         Ok(l)
     }
@@ -435,9 +457,12 @@ impl Luot {
         }
     }
 
+    /// Cả câu trả lời cho đường không stream. Trả chữ của khung cuối: phần đã phát (`da_phat`) chỉ là bản nháp, còn khung
+    /// cuối có thêm liên kết ảnh, video nên không nối nó lên `da_phat` (sẽ lặp chữ); chỉ stream mới phải nối vì chữ đã gửi đi.
     async fn tron(&mut self) -> Result<String, Hong> {
         while self.ke().await?.is_some() {}
-        Ok(std::mem::take(&mut self.da_phat))
+        let da_phat = std::mem::take(&mut self.da_phat);
+        Ok(self.cuoi.take().filter(|c| !c.is_empty()).unwrap_or(da_phat))
     }
 
     async fn doc(&mut self) -> Result<Option<String>, Hong> {
@@ -458,6 +483,7 @@ impl Luot {
             }
             if t.het {
                 t.chu = thay_tep(&t.chu, &self.anh, &self.video);
+                self.cuoi = Some(t.chu.clone());
                 if t.chu.is_empty() && self.da_phat.is_empty() {
                     return Err(Hong::TuChoi);
                 }
@@ -612,14 +638,29 @@ impl MetaAi {
     /// Chạy `viec` với từng tài khoản tới khi có tài khoản làm được. Lỗi không thuộc về tài khoản thì không đổi tài khoản.
     async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(String) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
         let mut loi_cuoi = None;
+        // Tài khoản bị 403 trơn: chưa biết lỗi của tài khoản hay của nguồn, nên chỉ ghi sổ khi tài khoản sau làm được.
+        let mut bi_chan: Vec<String> = Vec::new();
         for tk in self.ung_vien(kn) {
             crate::luong_dung::bao_phuc_vu(&tk.email);
             let e = match viec(tk.khoa).await {
-                Ok(v) => return Ok(v),
+                Ok(v) => {
+                    if !bi_chan.is_empty() {
+                        let mut tt = self.khoa_tt();
+                        for email in &bi_chan {
+                            tt.be.bao_loi(email, LyDo::KhongRo, kn, None, bay_gio());
+                        }
+                    }
+                    return Ok(v);
+                }
                 Err(e) => e,
             };
             let (loi, ly_do) = phan_loai(&e);
             tracing::warn!(module = ID, tinh_nang = kn, ma = loi.code.as_deref().unwrap_or(""), "tài khoản không làm được lượt này");
+            if e == Hong::Chan {
+                bi_chan.push(tk.email);
+                loi_cuoi = Some(loi);
+                continue;
+            }
             let Some(l) = ly_do else { return Err(loi) };
             self.khoa_tt().be.bao_loi(&tk.email, l, kn, None, bay_gio());
             loi_cuoi = Some(if loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { loi });

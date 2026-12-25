@@ -197,6 +197,16 @@ pub(super) fn ten_viec(muc: &Map<String, Value>, viec: &str) -> String {
     khai.map(|t| mot_dong(&t["mo_ta"], 80)).filter(|s| !s.is_empty()).unwrap_or_else(|| viec.to_string())
 }
 
+/// Tham số của việc sắp hỏi, viết cho người duyệt đọc: thiếu nó thì «Làm» là đồng ý với điều mình không thấy (độ sáng bao nhiêu, gửi
+/// chữ gì, cho ai). Rỗng khi việc không có tham số.
+pub(super) fn ta_tham_so(ts: &Map<String, Value>) -> String {
+    if ts.is_empty() {
+        return String::new();
+    }
+    let ds: Vec<String> = ts.iter().map(|(k, v)| format!("{k}: {}", mot_dong(v, 120))).collect();
+    format!(" ({})", sach(&ds.join(", "), 400))
+}
+
 pub(super) fn ten_muc(muc: &Map<String, Value>) -> String {
     muc.get("ten").map(|t| mot_dong(t, 80)).unwrap_or_default()
 }

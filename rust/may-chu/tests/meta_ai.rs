@@ -87,7 +87,21 @@ fn chu(c: &str) -> Value {
     json!({"__typename": "GenAIMarkdownTextUXPrimitive", "text": c})
 }
 
-/// Cách cư xử theo khoá: `chet` không còn hiệu lực, `tuchoi` nhận câu hỏi rồi đóng lượt.
+/// Dấu ghi vào sổ khi một lượt bị từ chối ngay từ bắt tay hoặc tải ảnh lên (trước khi có câu hỏi).
+const TU_CHOI_403: &[u8] = b"403";
+
+/// Thân của lỗi 403 theo khoá: `kiem*` kèm dấu hiệu xác minh; `cam403` trơn không thân; `cam403json` có thân JSON nhưng khác loại.
+fn than_403(khoa: &str) -> Option<&'static str> {
+    match khoa {
+        "kiem" | "kiem2" => Some(r#"{"type":"checkpointRequired"}"#),
+        "cam403json" => Some(r#"{"type":"khac","message":"checkpointRequired"}"#),
+        "cam403" | "cam403b" => Some(""),
+        _ => None,
+    }
+}
+
+/// Cách cư xử theo khoá: `chet` không còn hiệu lực, `tuchoi` nhận câu hỏi rồi đóng lượt, `kiem*` và `cam403*` bị 403
+/// (có và không có dấu hiệu xác minh) ngay từ bắt tay hoặc từ lúc tải ảnh lên.
 #[allow(clippy::result_large_err)]
 async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
     let mut dau = [0_u8; 8];
@@ -105,6 +119,13 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
             let n = tcp.read(&mut buf).await.expect("đọc");
             b.extend_from_slice(&buf[..n]);
         }
+        let dau = String::from_utf8_lossy(&b).into_owned();
+        if let Some(khoa) = dau.split("ecto1:").nth(1).and_then(|s| s.split(|c: char| c.is_whitespace()).next()).and_then(|k| than_403(k).map(|t| (k.to_string(), t))) {
+            so.lock().expect("khoá").push((khoa.0, TU_CHOI_403.to_vec()));
+            let r = format!("HTTP/1.1 403 Forbidden\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", khoa.1.len(), khoa.1);
+            let _ = tcp.write_all(r.as_bytes()).await;
+            return;
+        }
         let than = if b.starts_with(b"GET /anh") { B64.decode(PNG_B64).expect("png") } else if b.starts_with(b"GET /video") { MP4.to_vec() } else { br#"{"media_id":"987654321"}"#.to_vec() };
         so.lock().expect("khoá").push((String::new(), b));
         let r = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", than.len());
@@ -113,14 +134,20 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
     }
     let khoa = Arc::new(Mutex::new(String::new()));
     let k = khoa.clone();
+    let so_bat_tay = so.clone();
     let xem = move |r: &YeuCauWs, p: TraWs| {
         let h = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         assert!(h("user-agent").starts_with("web2api/") && h("origin") == "https://www.meta.ai" && h("cookie").is_empty());
         let q = r.uri().query().unwrap_or("").to_string();
-        *k.lock().expect("khoá") = q.split("Authorization=ecto1%3A").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").to_string();
+        let ten = q.split("Authorization=ecto1%3A").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").to_string();
+        if let Some(than) = than_403(&ten) {
+            so_bat_tay.lock().expect("khoá").push((ten, TU_CHOI_403.to_vec()));
+            return Err(tokio_tungstenite::tungstenite::http::Response::builder().status(403).body(Some(than.to_string())).expect("lỗi"));
+        }
+        *k.lock().expect("khoá") = ten;
         Ok(p)
     };
-    let mut ws = tokio_tungstenite::accept_hdr_async(tcp, xem).await.expect("bắt tay");
+    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(tcp, xem).await else { return };
     let khoa = khoa.lock().expect("khoá").clone();
     let _ = ws.send(Message::binary(vec![b'\n'])).await;
     while let Some(Ok(Message::Binary(b))) = ws.next().await {
@@ -142,6 +169,9 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
         } else if hoi.contains("Create a video") {
             let video = json!({"__typename": "GenAIVideoPrimitive", "video": {"url": format!("{goc}/video.mp4?a=1"), "mime_type": "video/mp4"}});
             vec![tra(&json!([nghi, video]), None), tra(&json!([nghi, video, chu("Xong.")]), Some("![video](container:///mnt/a.mp4)\n\nXong."))]
+        } else if hoi.contains("kèm ảnh") {
+            // Giữa chừng chữ đứng trước ảnh; khung cuối viết lại với liên kết ảnh ở đầu ⇒ không nối dài khung trước.
+            vec![tra(&json!([nghi, chu("Xong.")]), None), tra(&json!([nghi, chu("Xong."), anh]), None), tra(&json!([nghi, chu("Xong."), anh]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
         } else if hoi.contains("image") {
             vec![tra(&json!([nghi, anh]), None), tra(&json!([nghi, anh, chu("Xong.")]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
         } else {
@@ -389,4 +419,129 @@ async fn video_chi_nguoi_tao_moi_xem_duoc() {
     fs::write(&so, v.to_string()).expect("ghi");
     assert_eq!(gui(&app, &hoi, Some(&a), "", None).await.0, 404);
     assert!(!so.exists());
+}
+
+// ── 403 và lặp chữ (25/12) ──
+
+/// Số lần khoá `k` bị từ chối 403 (bắt tay hoặc tải ảnh lên).
+fn bi_403(so: &So, k: &str) -> usize {
+    so.lock().expect("khoá").iter().filter(|(t, b)| t == k && b == TU_CHOI_403).count()
+}
+
+/// Số câu hỏi đã tới được máy chủ giả bằng khoá `k`.
+fn da_hoi(so: &So, k: &str) -> usize {
+    so.lock().expect("khoá").iter().filter(|(t, b)| t == k && b != TU_CHOI_403 && !b.is_empty()).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tu_choi_403_tron_thi_thu_tai_khoan_sau_va_chi_ghi_so_khi_tai_khoan_sau_lam_duoc() {
+    for loai in ["cam403", "cam403json"] {
+        let (_tam, so, app) = dung(&[loai, "tot"]).await;
+        let (ma, t) = goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await;
+        assert_eq!(ma, 200, "{loai}: 403 trơn không được chặn lựa chọn cuối: {t}");
+        assert_eq!((bi_403(&so, loai), da_hoi(&so, "tot")), (1, 1), "{loai}");
+        // Tài khoản sau làm được ⇒ tài khoản bị 403 mới ghi sổ nghỉ: lượt sau không thử lại nó.
+        assert_eq!(goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await.0, 200);
+        assert_eq!((bi_403(&so, loai), da_hoi(&so, "tot")), (1, 2), "{loai}: đã ghi sổ nghỉ thì không thử lại ở lượt sau");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moi_tai_khoan_cung_403_tron_thi_tra_loi_goc_va_khong_danh_dau_ai() {
+    for tk in [&["cam403", "cam403b"][..], &["cam403"][..]] {
+        let (_tam, so, app) = dung(tk).await;
+        for lan in 1..=2 {
+            let (ma, t) = goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await;
+            assert!(ma == 502 && t.contains("403") && t.contains("upstream_forbidden"), "{tk:?} lần {lan}: {ma} {t}");
+            assert!(!t.contains("tự làm mới") && !t.contains("xác minh"), "403 trơn không được đổ cho phiên hay xác minh: {t}");
+            // Không ai bị đánh dấu ⇒ lần sau vẫn thử đủ mọi tài khoản.
+            for k in tk {
+                assert_eq!(bi_403(&so, k), lan, "{tk:?} {k} lần {lan}");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tu_choi_403_kem_checkpoint_la_can_xac_minh_khac_voi_phien_het_han() {
+    let (_tam, so, app) = dung(&["kiem", "tot"]).await;
+    assert_eq!(goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await.0, 200);
+    assert_eq!(goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await.0, 200);
+    assert_eq!(bi_403(&so, "kiem"), 1, "cần xác minh là việc của người: ghi sổ ngay, không thử lại ở lượt sau");
+
+    let (_tam, so, app) = dung(&["kiem", "kiem2"]).await;
+    for _ in 0..2 {
+        let (ma, t) = goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await;
+        assert!(ma == 503 && t.contains("xác minh") && !t.contains("tự làm mới"), "{ma} {t}");
+    }
+    assert_eq!((bi_403(&so, "kiem"), bi_403(&so, "kiem2")), (1, 1), "đã ghi sổ thì không gọi lại Meta");
+
+    // Khoá hết hiệu lực (401) vẫn là «đăng nhập lại», không lẫn với xác minh.
+    let (_tam, _, app) = dung(&["chet"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await;
+    assert!(ma == 503 && t.contains("tự làm mới") && !t.contains("xác minh"), "{ma} {t}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tai_anh_len_bi_403_cung_phan_loai_theo_cau_truc() {
+    let sua = |app: &Router| {
+        let than = b"--ranh\r\ncontent-disposition: form-data; name=\"model\"\r\n\r\nmeta-ai/imagine\r\n--ranh\r\ncontent-disposition: form-data; name=\"prompt\"\r\n\r\nxanh\r\n--ranh\r\ncontent-disposition: form-data; name=\"image\"; filename=\"a.png\"\r\ncontent-type: image/png\r\n\r\n"
+            .iter()
+            .chain(&B64.decode(PNG_B64).expect("png"))
+            .chain(b"\r\n--ranh--\r\n")
+            .copied()
+            .collect::<Vec<u8>>();
+        let yc = Request::post("/v1/images/edits")
+            .header("host", "testserver")
+            .header("authorization", format!("Bearer {KHOA_QT}"))
+            .header("content-type", "multipart/form-data; boundary=ranh")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1234))))
+            .body(Body::from(than))
+            .expect("yêu cầu");
+        let app = app.clone();
+        async move {
+            let r = app.oneshot(yc).await.expect("gọi");
+            (r.status().as_u16(), String::from_utf8_lossy(&to_bytes(r.into_body(), 1 << 20).await.expect("thân")).into_owned())
+        }
+    };
+    let (_tam, so, app) = dung(&["cam403", "tot"]).await;
+    let (ma, t) = sua(&app).await;
+    assert_eq!((ma, bi_403(&so, "cam403")), (200, 1), "{t}");
+    let (_tam, so, app) = dung(&["kiem"]).await;
+    for _ in 0..2 {
+        let (ma, t) = sua(&app).await;
+        assert!(ma == 503 && t.contains("xác minh"), "{ma} {t}");
+    }
+    assert_eq!(bi_403(&so, "kiem"), 1);
+}
+
+/// Câu trả lời có ảnh: khung cuối là «![image](container://…)\n\nXong.», còn chữ đã phát chỉ là «Xong.».
+fn hoi_co_anh(stream: bool) -> Value {
+    json!({"model": "meta-ai/fast", "stream": stream, "messages": [{"role": "user", "content": "vẽ giúp, kèm ảnh"}]})
+}
+
+fn la_cuoi(c: &str) -> bool {
+    c.starts_with("![image](http://127.0.0.1:") && c.ends_with("/anh.png?a=1)\n\nXong.")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_khong_stream_co_anh_tra_chu_cuoi_khong_lap_chu() {
+    let (_tam, _, app) = dung(&["tot"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_co_anh(false)).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    let c = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
+    assert!(ma == 200 && la_cuoi(c) && c.matches("Xong.").count() == 1, "{ma} {t}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_stream_co_anh_phat_dan_roi_dua_ca_lien_ket_o_khung_cuoi() {
+    let (_tam, _, app) = dung(&["tot"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_co_anh(true)).await;
+    let ds: Vec<String> = t
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("data: ")?).ok()?["choices"][0]["delta"]["content"].as_str().map(str::to_string))
+        .collect();
+    // Chữ đã gửi đi không rút lại được: khung cuối phát đủ chữ cuối (kèm liên kết ảnh); không mất chữ nào.
+    assert!(ma == 200 && ds.len() == 2 && ds[0] == "Xong." && la_cuoi(&ds[1]), "{ma} {ds:?}");
+    assert!(t.ends_with("data: [DONE]\n\n"));
 }
