@@ -145,7 +145,7 @@ impl KenhRaProvider for Kenh {
         "kenh-gia"
     }
     fn kenh_ra(&self) -> Result<Vec<KenhDich>, String> {
-        Ok(["chu", "me", "khach", "la"].iter().map(|k| serde_json::from_value(json!({"kenh_id": k})).expect("kênh")).collect())
+        Ok(["chu", "bo", "me", "khach", "la"].iter().map(|k| serde_json::from_value(json!({"kenh_id": k})).expect("kênh")).collect())
     }
     fn gui_tin(&self, k: KenhDich, nd: Value) -> BoxFuture<'_, Result<Value, String>> {
         self.0.lock().expect("khoá").push((k.kenh_id, nd["van_ban"].as_str().unwrap_or("").to_string()));
@@ -180,7 +180,7 @@ impl Canh {
     async fn dung(cau_hinh: Value, kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) -> Self {
         let tam = Tam::tao(&["tro-ly"]);
         let nguoi = |id: &str, vai: &str| json!({"module": "kenh-gia", "nguoi_id": id, "vai": vai});
-        tam.ghi("kenh_vao.json", &json!({"nguoi": [nguoi("chu", "quan_tri"), nguoi("me", "nguoi_dung"), nguoi("khach", "chi_xem")]}));
+        tam.ghi("kenh_vao.json", &json!({"nguoi": [nguoi("chu", "quan_tri"), nguoi("bo", "quan_tri"), nguoi("me", "nguoi_dung"), nguoi("khach", "chi_xem")]}));
         tam.ghi("bi_mat/kenh-gia.json", &json!({"webhook_secret": CUA}));
         let st = tam.trang_thai();
         let (ma, v) = qt(&st, "POST", "/api/modules/tro-ly/cai", json!({"cau_hinh": cau_hinh})).await;
@@ -713,4 +713,36 @@ async fn cong_tac_dung_va_tran_moi_gio_chan_viec_lam_thay() {
     }
     assert_eq!(c.nha.da_lam().len(), 2);
     assert!(c.ai.cuoi().contains("chạm trần"), "{}", c.ai.cuoi());
+    // Trần tính từng người: chủ nhà chạm trần không chặn người khác.
+    c.nha.tat_tay();
+    let r = c.nhan("bo", "bat den bep").await;
+    assert!(r.contains('✅'), "{r}");
+    assert_eq!(c.nha.da_lam().len(), 3);
+}
+
+/// Câu ngoài lề không bị đem so với trạng thái của thiết bị chỉ được kèm vì vừa dùng.
+#[tokio::test]
+async fn cau_ngoai_le_khong_bi_doi_chieu_voi_thiet_bi_vua_dung() {
+    let ai = |t: &str, _: usize| if t.contains("VỪA NHẮN\nbat den bep") { bat_den(t) } else { json!({"tra_loi": "1 inch bằng 2,54 cm anh nhé."}) };
+    let c = Canh::dung(json!({}), ai).await;
+    assert!(c.nhan("chu", "bat den bep").await.contains('✅'));
+    assert_eq!(c.nhan("chu", "1 inch bang bao nhieu cm").await, "1 inch bằng 2,54 cm anh nhé.");
+}
+
+/// Công tắc dừng và trần chỉ chặn việc có tác động: việc đọc vẫn làm (trò chuyện vẫn chạy).
+#[tokio::test]
+async fn cong_tac_dung_khong_chan_viec_doc() {
+    let doc = |t: &str, _: usize| {
+        if t.contains("KẾT QUẢ") {
+            json!({"tra_loi": "Dạ có thư."})
+        } else {
+            json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}], "tra_loi": "Để em xem."})
+        }
+    };
+    let c = Canh::dung(json!({"dung_lam_viec": "true", "tran_viec_gio": "1"}), doc).await;
+    for _ in 0..2 {
+        let r = c.nhan("chu", "doc thu moi").await;
+        assert!(!c.ai.cuoi().contains("công tắc dừng") && !c.ai.cuoi().contains("chạm trần"), "{r}\n--- {}", c.ai.cuoi());
+    }
+    assert_eq!(c.nha.da_lam(), vec!["nha.thu/doc_thu".to_string(), "nha.thu/doc_thu".to_string()]);
 }

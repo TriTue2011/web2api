@@ -34,7 +34,11 @@ jobs:
       # Một số test giả máy chủ cục bộ và gọi python3 (có sẵn trên máy GitHub).
       RUST_BACKTRACE: "1"
     steps:
+      # Không lưu token vào .git/config: mã build.rs của crate phụ thuộc chạy trong cargo test/build không đọc được token có quyền
+      # actions: write. Bước xoá cache tự nhận token qua GH_TOKEN, chỉ ở bước đó.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Bộ công cụ Rust (đúng bản dựng ở nhà)
         run: |
           rustup toolchain install 1.91.1 --profile minimal

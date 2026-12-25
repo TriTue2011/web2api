@@ -67,7 +67,8 @@ struct TaiKhoan {
     models: Vec<(String, String)>,
     /// (việc, số lượt còn, lúc đặt lại) theo lời OpenAI.
     con_lai: Vec<(String, i64, String)>,
-    /// Đã đọc được bộ nhớ ChatGPT của tài khoản vẫn bật sau khi tắt: không dùng (xem `tat_bo_nho`).
+    /// CHƯA xác nhận bộ nhớ ChatGPT của tài khoản đã tắt (mới nạp, chưa đọc được, hoặc vẫn bật sau khi tắt): không dùng (xem
+    /// `tat_bo_nho`). Mặc định là chưa: lượt đầu sau khi nạp không được đi trước bước kiểm.
     nho_bat: bool,
 }
 
@@ -230,7 +231,7 @@ impl ChatGptWeb {
             if !hop.is_empty() && hop.iter().all(|t| t.nho_bat) {
                 return Err(loi(
                     503,
-                    "bộ nhớ ChatGPT đang bật ở mọi tài khoản và không tắt được; w2a không gửi để câu của người này khỏi lộ sang người khác (tắt ở Cài đặt → Cá nhân hoá → Bộ nhớ).",
+                    "chưa xác nhận được bộ nhớ ChatGPT đã tắt ở tài khoản nào (đang kiểm, hoặc bật mà không tắt được); w2a không gửi để câu của người này khỏi lộ sang người khác. Thử lại sau ít giây; vẫn vậy thì tắt ở Cài đặt → Cá nhân hoá → Bộ nhớ.",
                     "account_memory_on",
                 )
                 .loi);
@@ -606,7 +607,7 @@ impl NhaCungCapChat for ChatGptWeb {
             match doc_phien(&p["du_lieu"]) {
                 Ok(khoa) => {
                     let luc = p["luc_dau"].as_u64().or_else(|| p["luc"].as_u64()).unwrap_or(0);
-                    moi.push((luc, TaiKhoan { email: email.clone(), khoa, models: Vec::new(), con_lai: Vec::new(), nho_bat: false }));
+                    moi.push((luc, TaiKhoan { email: email.clone(), khoa, models: Vec::new(), con_lai: Vec::new(), nho_bat: true }));
                 }
                 Err(e) => tracing::warn!(module = ID, ly_do = e, "bỏ qua một phiên đã lưu"),
             }

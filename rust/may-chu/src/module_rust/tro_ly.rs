@@ -119,8 +119,9 @@ pub struct TroLy {
     /// Công tắc dừng: bật thì mọi việc trợ lý làm thay (chat, câu quen, việc hẹn giờ) đều bị chặn; trò chuyện, nhớ, nhắc tin vẫn chạy.
     dung_lam: bool,
     tran_gio: usize,
-    /// Lúc của các việc đã cho làm trong giờ qua.
-    da_lam_gio: Mutex<VecDeque<Instant>>,
+    /// Lúc của các việc có tác động đã cho làm trong giờ qua, TỪNG người: một người (kể cả vòng lặp của chính họ) không làm
+    /// cạn trần của người khác.
+    da_lam_gio: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
 
 fn khoa<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -147,8 +148,9 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     }))
 }
 
-/// Các số trong một đoạn chữ, kèm số chữ số thập phân đã viết: «21,5» và «21.5» là một số; «17:35», «25/12» tách thành từng số.
-fn cac_so(chu: &str) -> Vec<(f64, i32)> {
+/// Các số trong một đoạn chữ, mỗi số kèm các CÁCH ĐỌC có thể (giá trị, số chữ số thập phân đã viết): «21,5» và «21.5» là một số;
+/// «1.200» có thể là 1,2 hoặc 1200 (dấu chấm hàng nghìn kiểu Việt) nên mang cả hai; «17:35», «25/12» tách thành từng số.
+fn cac_so(chu: &str) -> Vec<Vec<(f64, i32)>> {
     let k: Vec<char> = chu.chars().collect();
     let mut ra = Vec::new();
     let mut i = 0;
@@ -161,16 +163,29 @@ fn cac_so(chu: &str) -> Vec<(f64, i32)> {
         while i < k.len() && k[i].is_ascii_digit() {
             i += 1;
         }
-        let mut le = 0;
-        if i + 1 < k.len() && (k[i] == '.' || k[i] == ',') && k[i + 1].is_ascii_digit() {
+        let mut nhom: Vec<String> = vec![k[dau..i].iter().collect()];
+        let mut dau_cach: Option<char> = None;
+        while i + 1 < k.len() && (k[i] == '.' || k[i] == ',') && k[i + 1].is_ascii_digit() && dau_cach.is_none_or(|c| c == k[i]) {
+            dau_cach = Some(k[i]);
             i += 1;
+            let b = i;
             while i < k.len() && k[i].is_ascii_digit() {
                 i += 1;
-                le += 1;
+            }
+            nhom.push(k[b..i].iter().collect());
+        }
+        let mut cach = Vec::new();
+        if nhom.len() <= 2 {
+            let le = nhom.get(1).map_or(0, |g| g.len() as i32);
+            if let Ok(n) = nhom.join(".").parse() {
+                cach.push((n, le));
             }
         }
-        if let Ok(n) = k[dau..i].iter().collect::<String>().replace(',', ".").parse() {
-            ra.push((n, le));
+        if nhom.len() >= 2 && nhom[1..].iter().all(|g| g.len() == 3) && let Ok(n) = nhom.concat().parse() {
+            cach.push((n, 0));
+        }
+        if !cach.is_empty() {
+            ra.push(cach);
         }
     }
     ra
@@ -302,6 +317,9 @@ impl Luot {
         let mut chon: Vec<usize> = (0..self.muc.len()).filter(|i| cao(*i) > 0.0).collect();
         chon.sort_by(|a, b| cao(*b).total_cmp(&cao(*a)));
         chon.truncate(MUC_HIEN);
+        // Chỉ mục khớp câu hỏi mới là dữ liệu để kiểm số; mục kèm vì vừa dùng thì không (câu ngoài lề như «1 inch bao nhiêu cm»
+        // không bị đem so với bảng thiết bị).
+        let hop = chon.clone();
         for (i, m) in self.muc.iter().enumerate() {
             if !chon.contains(&i) && m.get("id").and_then(Value::as_str).is_some_and(|id| kem.iter().any(|k| k == id)) {
                 chon.push(i);
@@ -325,7 +343,7 @@ impl Luot {
                 .filter(|s| !s.is_empty() && s != "{}")
                 .collect();
             let d = (ten_muc(m), dang.join(" · "));
-            if !d.1.is_empty() && !self.du_lieu.contains(&d) {
+            if hop.contains(&i) && !d.1.is_empty() && !self.du_lieu.contains(&d) {
                 self.du_lieu.push(d);
             }
         }
@@ -376,13 +394,13 @@ impl Luot {
         if self.du_lieu.is_empty() {
             return tra_loi;
         }
-        let nguon: Vec<f64> = std::iter::once(&self.nguon).chain(self.du_lieu.iter().flat_map(|(nhan, chu)| [nhan, chu])).flat_map(|c| cac_so(c)).map(|x| x.0).collect();
+        let nguon: Vec<f64> = std::iter::once(&self.nguon).chain(self.du_lieu.iter().flat_map(|(nhan, chu)| [nhan, chu])).flat_map(|c| cac_so(c)).flatten().map(|x| x.0).collect();
         // Viết n với `le` chữ số thập phân: khớp khi số nguồn làm tròn hay cắt tới `le` chữ số ra đúng n (19.52 → «19,5», 21.6 → «22»).
         let co_nguon = |(n, le): (f64, i32)| {
             let p = 10f64.powi(le);
             (le == 0 && n <= self.du_lieu.len() as f64) || nguon.iter().any(|s| ((s * p).round() / p - n).abs() < 1e-9 || ((s * p).trunc() / p - n).abs() < 1e-9)
         };
-        let la: Vec<f64> = cac_so(&tra_loi).into_iter().filter(|x| !co_nguon(*x)).map(|x| x.0).collect();
+        let la: Vec<f64> = cac_so(&tra_loi).into_iter().filter(|cach| !cach.iter().any(|x| co_nguon(*x))).map(|cach| cach[0].0).collect();
         if la.is_empty() {
             return tra_loi;
         }
@@ -444,9 +462,6 @@ impl TroLy {
     /// Làm một việc thay người nhắn. Đọc lại thiết bị ngay trước khi làm: quyền và mức rủi ro có thể vừa đổi.
     /// Việc hỏng vì chính nó thì vào sổ lỗi của người nhắn; làm được thì lỗi cũ của đúng việc ấy bỏ đi.
     async fn lam(&self, nha: &CongNha, ng: &Nguoi, ro: &ViecRo, cau: &str) -> Kq {
-        if let Some(chan) = self.chan_lam() {
-            return Kq::Hong(chan, false);
-        }
         let kq = self.lam_mot(nha, ng, ro, cau).await;
         let (id, viec, _) = ro;
         let ghi = match &kq {
@@ -460,15 +475,18 @@ impl TroLy {
         kq
     }
 
-    /// Mọi việc làm thay đều đi qua `lam`, nên công tắc dừng và trần mỗi giờ đặt ở đây là đủ cho mọi đường. Lượt bị chặn vẫn tính
-    /// vào trần: một vòng lặp cứ thử lại cũng phải dừng.
-    fn chan_lam(&self) -> Option<String> {
+    /// Mọi việc làm thay đều qua `lam_mot`; công tắc dừng và trần mỗi giờ đặt ở đó, SAU bước kiểm quyền và chỉ cho việc có tác
+    /// động: việc đọc vẫn chạy khi dừng, lượt bị từ chối quyền không ăn suất. Lượt chạm trần vẫn tính: vòng lặp cứ thử lại cũng dừng.
+    fn chan_lam(&self, nguoi: &str) -> Option<String> {
         if self.dung_lam {
             return Some("công tắc dừng của trợ lý đang bật, mọi việc trợ lý làm thay đều tạm chặn (quản trị tắt ở cấu hình module)".into());
         }
-        let mut g = khoa(&self.da_lam_gio);
+        let mut bang = khoa(&self.da_lam_gio);
         let bay_gio = Instant::now();
-        while g.front().is_some_and(|t| bay_gio.duration_since(*t) >= Duration::from_secs(3600)) {
+        let gio = Duration::from_secs(3600);
+        bang.retain(|_, g| g.back().is_some_and(|t| bay_gio.duration_since(*t) < gio));
+        let g = bang.entry(nguoi.to_string()).or_default();
+        while g.front().is_some_and(|t| bay_gio.duration_since(*t) >= gio) {
             g.pop_front();
         }
         if g.len() >= self.tran_gio {
@@ -495,6 +513,11 @@ impl TroLy {
         let tn = m.get("tinh_nang").cloned().unwrap_or_else(|| json!([]));
         if let Err(e) = thiet_bi::kiem_tra_tham_so(&tn, viec, ts) {
             return Kq::Hong(e.thong_diep, true);
+        }
+        if m.get("rui_ro_mac_dinh").and_then(Value::as_str) != Some("doc")
+            && let Some(chan) = self.chan_lam(&ng.khoa)
+        {
+            return Kq::Hong(chan, false);
         }
         let ly_do: String = format!("Nhắn cho trợ lý: «{}»", an_bi_mat(cau)).chars().take(300).collect();
         let kq = if thiet_bi::hanh_dong_nguy_hiem(&m, viec) {
@@ -1105,7 +1128,10 @@ mod tests {
 
     #[test]
     fn so_trong_cau_tra_loi_phai_co_nguon() {
-        assert_eq!(cac_so("17:35 ngày 25/12, 21,5 độ, 3.20 kW, h2"), vec![(17.0, 0), (35.0, 0), (25.0, 0), (12.0, 0), (21.5, 1), (3.2, 2), (2.0, 0)]);
+        let mot = |v: Vec<(f64, i32)>| v.into_iter().map(|x| vec![x]).collect::<Vec<_>>();
+        assert_eq!(cac_so("17:35 ngày 25/12, 21,5 độ, 3.20 kW, h2"), mot(vec![(17.0, 0), (35.0, 0), (25.0, 0), (12.0, 0), (21.5, 1), (3.2, 2), (2.0, 0)]));
+        // Dấu chấm/phẩy hàng nghìn: mang cả hai cách đọc; nhiều nhóm 3 chữ số chỉ có cách đọc hàng nghìn.
+        assert_eq!(cac_so("1.200 W, 1.234.567 đ"), vec![vec![(1.2, 3), (1200.0, 0)], vec![(1_234_567.0, 0)]]);
         let mut l = Luot::moi(Vec::new());
         // Chưa đọc dữ liệu nào: không xét (trò chuyện thường có số tuỳ ý).
         assert_eq!(l.kiem_so("2 cộng 2 bằng 4".into()), "2 cộng 2 bằng 4");
@@ -1118,6 +1144,8 @@ mod tests {
             let ra = l.kiem_so(bia.into());
             assert!(ra.starts_with("Dữ liệu em đọc được") && ra.contains("21.64") && !ra.contains("60"), "{ra}");
         }
+        l.du_lieu.push(("Đọc · Công suất".into(), "1200 W".into()));
+        assert_eq!(l.kiem_so("Đang chạy 1.200 W.".into()), "Đang chạy 1.200 W.", "dấu chấm hàng nghìn bị chặn oan");
     }
 
     #[test]

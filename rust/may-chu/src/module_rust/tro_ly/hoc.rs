@@ -40,11 +40,22 @@ Chỉ ghi điều người đó tự nói về mình hay nhà mình, không suy 
 impl TroLy {
     pub(super) async fn nen(&self) {
         let Some(nha) = &self.nha else { return };
+        // Nhắc hẹn chạy vòng RIÊNG: lượt gộp/rút gọi AI có thể mất vài phút (thử 3 nguồn × 180 s, chờ hàng nền), chạy nối đuôi
+        // thì việc hẹn trễ quá 15 phút sẽ bị bỏ.
+        let hen = async {
+            loop {
+                tokio::time::sleep(NHIP).await;
+                self.chay_hen(nha).await;
+            }
+        };
+        tokio::join!(hen, self.vong_hoc(nha));
+    }
+
+    async fn vong_hoc(&self, nha: &CongNha) {
         let mut hoan: HashMap<String, Instant> = HashMap::new();
         let mut da_rut = None;
         loop {
             tokio::time::sleep(NHIP).await;
-            self.chay_hen(nha).await;
             hoan.retain(|_, luc| luc.elapsed() < THU_LAI);
             for ng in self.kho.can_gon(GOP_TU, unix_now_secs() - NGHI).unwrap_or_default() {
                 if !hoan.contains_key(&ng) && let Err(e) = self.gop(nha, &ng).await {

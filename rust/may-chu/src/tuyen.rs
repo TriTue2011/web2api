@@ -695,7 +695,7 @@ async fn goi_tu_xa(
             let _tra = state.bo_dem_dong_thoi.tam_tra_cho_chung();
             let hang = crate::hang_doi_tu_xa::hang_hien_tai();
             // Để đo trên chạy thật rằng hạng nền tới được đây (một tokio::spawn ở giữa sẽ âm thầm đưa về gấp).
-            tracing::debug!(module = %tx.id, ?hang, "xếp hàng module từ xa");
+            tracing::info!(module = %tx.id, ?hang, "xếp hàng module từ xa");
             state.hang_doi_tu_xa.vao(&tx.id, tx.gioi_han_dong_thoi, hang).await?
         }
     };
