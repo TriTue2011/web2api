@@ -66,6 +66,7 @@ Các biến khác (đều có mặc định an toàn; đọc mỗi lượt gọi
 | `WEB2API_MCP_NHAT_KY_KENH` | `trinh_duyet,mcp` | Kênh nhật ký được đọc. `quan_tri` và `cuoc_goi` bị loại cứng dù cấu hình thêm; `he_thong` (có dòng chứa chuỗi do khách điều khiển) và `phien` (định danh module/tài khoản) không nằm trong mặc định |
 | `WEB2API_MCP_DANG_NHAP_CHO_PHEP` | rỗng | Tài khoản được đăng nhập thật, dạng `id_tai_khoan@id_module` |
 | `WEB2API_MCP_DANG_NHAP_NGHI_GIAY` | `3600` | Nghỉ tối thiểu giữa hai lần bắt đầu đăng nhập thật |
+| `WEB2API_MCP_NGUONG_TIM` | `12` | Số công cụ đang bật VƯỢT số này thì `tools/list` chỉ bày cặp `tim_cong_cu` (tìm định nghĩa theo truy vấn) + `goi_cong_cu` (chạy công cụ đã tìm, cùng mọi bước kiểm như gọi thẳng) thay cả danh sách. Số nguyên ≥ 1; giá trị khác (kể cả `0`) về mặc định `12`. Đặt `1` để luôn dùng cách tìm khi có từ 2 công cụ bật |
 | `WEB2API_MCP_DANG_NHAP_THANH_CONG_NGAY` | `3` | Trần số lần đăng nhập THÀNH CÔNG của một tài khoản trong 24 giờ; vượt → `het_luot_ngay` (mỗi lần thành công ghi đè token/cookie của module và là một lần đăng nhập thật tới nhà cung cấp) |
 | `WEB2API_MCP_DANG_NHAP_HONG_TOI_DA` | `2` | Số lần không thành công liên tiếp trước khi chặn tài khoản đó |
 | `WEB2API_MCP_DANG_NHAP_HOI_GIAY` | `5` | Chu kỳ hỏi tiến độ lượt nền |

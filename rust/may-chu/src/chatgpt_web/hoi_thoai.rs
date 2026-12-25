@@ -97,8 +97,9 @@ impl Doc {
             va(&mut self.ban_an[i].1, v);
         }
         let sach = bo_dau_trich(&self.tho);
-        let moi = sach.strip_prefix(self.da_phat.as_str())?;
-        let moi = (!moi.is_empty()).then(|| moi.to_string());
+        // Chữ bị viết lại (vá «replace», tin mới thay tin cũ) thì không còn nối dài phần đã phát: không phát lặp, nhưng mốc phải
+        // theo chữ mới — giữ mốc cũ thì mọi khúc sau đều bị bỏ, câu trả lời cụt mà vẫn báo «stop».
+        let moi = sach.strip_prefix(self.da_phat.as_str()).filter(|m| !m.is_empty()).map(str::to_string);
         self.da_phat = sach;
         moi
     }
@@ -279,6 +280,18 @@ mod tests {
         assert_eq!(ra, ["Xin ", "chào", " anh"]);
         assert_eq!((d.hoi_thoai.as_deref(), d.loi), (Some("c1"), None));
         assert_eq!(chay(&[json!({"error": {"message": "quá tải"}})]).1.loi.as_deref(), Some("quá tải"));
+    }
+
+    /// Chữ bị viết lại (vá «replace») không còn nối dài phần đã phát: không phát lặp, và các khúc SAU vẫn phải được phát.
+    #[test]
+    fn chu_bi_viet_lai_thi_cac_khuc_sau_van_phat() {
+        let (ra, _) = chay(&[
+            json!({"v": {"message": {"id": "a", "author": {"role": "assistant"}, "recipient": "all", "channel": "final", "content": {"parts": [""]}}}}),
+            json!({"p": "/message/content/parts/0", "o": "append", "v": "Xin chào"}),
+            json!({"p": "/message/content/parts/0", "o": "replace", "v": "Chào anh"}),
+            json!({"p": "/message/content/parts/0", "o": "append", "v": ", đèn đã bật"}),
+        ]);
+        assert_eq!(ra, ["Xin chào", ", đèn đã bật"]);
     }
 
     fn tin_final(ma: &str, an: bool, chu: &str, c: i64) -> Value {

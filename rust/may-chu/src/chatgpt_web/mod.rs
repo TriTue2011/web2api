@@ -69,7 +69,9 @@ struct TaiKhoan {
     con_lai: Vec<(String, i64, String)>,
     /// CHƯA xác nhận bộ nhớ ChatGPT của tài khoản đã tắt (mới nạp, chưa đọc được, hoặc vẫn bật sau khi tắt): không dùng (xem
     /// `tat_bo_nho`). Mặc định là chưa: lượt đầu sau khi nạp không được đi trước bước kiểm.
-    nho_bat: bool,
+    /// Bộ nhớ ChatGPT của tài khoản: None = chưa kiểm được, Some(true) = bật mà không tắt được, Some(false) = đã tắt.
+    /// Chỉ Some(false) mới được gửi câu của người gọi.
+    nho_bat: Option<bool>,
 }
 
 impl TaiKhoan {
@@ -225,10 +227,20 @@ impl ChatGptWeb {
     /// `model` khác «auto» thì chỉ thử tài khoản có model đó: gói khác nhau có model khác nhau.
     async fn xoay<'a, T>(&self, kn: &str, model: &str, viec: impl Fn(TaiKhoan) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
         let co = |t: &TaiKhoan| model == "auto" || t.models.is_empty() || t.models.iter().any(|(m, _)| m == model);
+        // Tài khoản chưa kiểm bộ nhớ (vừa nạp phiên, việc nền chưa tới lượt) thì kiểm NGAY trong lượt này: chờ việc nền thì lượt
+        // đầu sau mỗi lần khởi động hay thêm tài khoản luôn hỏng 503.
+        let chua_kiem: Vec<String> = self.khoa_tt().ds.iter().filter(|t| co(t) && t.nho_bat.is_none()).map(|t| t.khoa.clone()).collect();
+        for k in chua_kiem {
+            if let Some(bat) = self.tat_bo_nho(&k).await
+                && let Some(x) = self.khoa_tt().ds.iter_mut().find(|x| x.khoa == k)
+            {
+                x.nho_bat = Some(bat);
+            }
+        }
         let ds: Vec<TaiKhoan> = {
             let mut tt = self.khoa_tt();
             let hop: Vec<TaiKhoan> = tt.ds.iter().filter(|t| co(t)).cloned().collect();
-            if !hop.is_empty() && hop.iter().all(|t| t.nho_bat) {
+            if !hop.is_empty() && hop.iter().all(|t| t.nho_bat != Some(false)) {
                 return Err(loi(
                     503,
                     "chưa xác nhận được bộ nhớ ChatGPT đã tắt ở tài khoản nào (đang kiểm, hoặc bật mà không tắt được); w2a không gửi để câu của người này khỏi lộ sang người khác. Thử lại sau ít giây; vẫn vậy thì tắt ở Cài đặt → Cá nhân hoá → Bộ nhớ.",
@@ -236,7 +248,7 @@ impl ChatGptWeb {
                 )
                 .loi);
             }
-            let hop: Vec<TaiKhoan> = hop.into_iter().filter(|t| !t.nho_bat).collect();
+            let hop: Vec<TaiKhoan> = hop.into_iter().filter(|t| t.nho_bat == Some(false)).collect();
             // 404 chỉ khi không tài khoản nào có model này; có mà đang nghỉ thì để lỗi nói đúng lý do nghỉ.
             if hop.is_empty() && !tt.ds.is_empty() {
                 return Err(loi(404, &format!("không tài khoản nào có model «{model}»."), "model_not_found").loi);
@@ -424,7 +436,7 @@ impl ChatGptWeb {
                 if let Some(bat) = me.tat_bo_nho(&t.khoa).await
                     && let Some(x) = me.khoa_tt().ds.iter_mut().find(|x| x.khoa == t.khoa)
                 {
-                    x.nho_bat = bat;
+                    x.nho_bat = Some(bat);
                 }
                 match me.hoi_mot(&t.khoa).await {
                     Ok((models, con_lai, duoc)) => {
@@ -607,7 +619,7 @@ impl NhaCungCapChat for ChatGptWeb {
             match doc_phien(&p["du_lieu"]) {
                 Ok(khoa) => {
                     let luc = p["luc_dau"].as_u64().or_else(|| p["luc"].as_u64()).unwrap_or(0);
-                    moi.push((luc, TaiKhoan { email: email.clone(), khoa, models: Vec::new(), con_lai: Vec::new(), nho_bat: true }));
+                    moi.push((luc, TaiKhoan { email: email.clone(), khoa, models: Vec::new(), con_lai: Vec::new(), nho_bat: None }));
                 }
                 Err(e) => tracing::warn!(module = ID, ly_do = e, "bỏ qua một phiên đã lưu"),
             }

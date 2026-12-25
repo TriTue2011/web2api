@@ -1462,3 +1462,349 @@ async fn luot_429_khong_ghi_kho_khoa_va_gop_ghi_dung_cuoi() {
     }
     // Phần 429 dang_ban_toan_cong: src/cong_mcp/mod.rs (het_cho_dong_thoi_tra_429_va_khong_ghi_kho_khoa).
 }
+
+// ───────────── «Tìm rồi chạy»: tim_cong_cu + goi_cong_cu (kế hoạch W2A mục 19a) ─────────────
+
+/// Đặt ngưỡng 1 để 4 công cụ đang bật (> 1) chuyển cổng sang chế độ «tìm rồi chạy».
+const NGUONG_TIM_1: (&str, &str) = ("WEB2API_MCP_NGUONG_TIM", "1");
+
+fn ten_trong_danh_sach(j: &Value) -> Vec<String> {
+    j["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+async fn goi_boc(app: &Router, khoa: &str, ten: &str, tham_so: Value) -> (StatusCode, HeaderMap, Value) {
+    rpc_call(app, khoa, "goi_cong_cu", json!({ "ten": ten, "tham_so": tham_so })).await
+}
+
+#[tokio::test]
+async fn tim_cong_cu_mac_dinh_khong_doi_va_chi_bay_cap_khi_vuot_nguong() {
+    let tam = ThuMucTam::tao();
+    // Mặc định (ngưỡng 12): 4 công cụ bật, danh sách cũ giữ nguyên, hai công cụ vỏ KHÔNG tồn tại.
+    let app = tao_app_mcp(&tam.0, &[]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-tim-mac-dinh").await;
+    let (_, _, ls) = rpc(&app, Some(&khoa), "tools/list", None).await;
+    let ten = ten_trong_danh_sach(&ls);
+    assert_eq!(ten.len(), 4_usize);
+    assert!(!ten.iter().any(|t| t == "tim_cong_cu" || t == "goi_cong_cu"));
+    for vo in ["tim_cong_cu", "goi_cong_cu"] {
+        let (ma, _, j) = rpc_call(&app, &khoa, vo, json!({ "truy_van": "a", "ten": "tong_quan" })).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(j["error"]["code"], -32602_i64, "{vo} phải không tồn tại khi dưới ngưỡng");
+        assert_eq!(j["error"]["message"], "Công cụ không có");
+    }
+
+    // Vượt ngưỡng: danh sách chỉ còn đúng hai công cụ vỏ, mỗi cái có lược đồ chặt.
+    let tam2 = ThuMucTam::tao();
+    let app2 = tao_app_mcp(&tam2.0, &[NGUONG_TIM_1]);
+    let khoa2 = tao_khoa_khach(&app2, &["mcp"], "mcp-tim-cap").await;
+    let (_, _, ls2) = rpc(&app2, Some(&khoa2), "tools/list", None).await;
+    assert_eq!(ten_trong_danh_sach(&ls2), vec!["tim_cong_cu".to_owned(), "goi_cong_cu".to_owned()]);
+    for t in ls2["result"]["tools"].as_array().unwrap() {
+        assert_eq!(t["inputSchema"]["type"], "object");
+        assert_eq!(t["inputSchema"]["additionalProperties"], false);
+    }
+    // Dưới ngưỡng thì chưa đổi chế độ: ngưỡng bằng đúng số công cụ bật (4) vẫn là danh sách cũ.
+    let tam3 = ThuMucTam::tao();
+    let app3 = tao_app_mcp(&tam3.0, &[("WEB2API_MCP_NGUONG_TIM", "4")]);
+    let khoa3 = tao_khoa_khach(&app3, &["mcp"], "mcp-tim-bien").await;
+    let (_, _, ls3) = rpc(&app3, Some(&khoa3), "tools/list", None).await;
+    assert_eq!(ten_trong_danh_sach(&ls3).len(), 4_usize);
+}
+
+#[tokio::test]
+async fn tim_cong_cu_tra_dinh_nghia_khop_nhat_va_khong_lo_cong_cu_tat() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[NGUONG_TIM_1]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-tim").await;
+
+    let (ma, _, j) = rpc_call(&app, &khoa, "tim_cong_cu", json!({ "truy_van": "nhat ky gan day", "so_luong": 2 })).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j["result"]["isError"], false, "{j}");
+    let sc = &j["result"]["structuredContent"];
+    let cc = sc["cong_cu"].as_array().unwrap();
+    assert!(!cc.is_empty() && cc.len() <= 2_usize);
+    assert_eq!(cc[0]["name"], "nhat_ky_gan_day");
+    assert_eq!(cc[0]["inputSchema"]["type"], "object");
+    assert_eq!(sc["tong_so_cong_cu"], 4_u64);
+    assert_eq!(sc["du_lieu_khong_tin_cay"], true);
+
+    // Gõ sai nhẹ, không dấu vẫn ra.
+    let (_, _, j2) = rpc_call(&app, &khoa, "tim_cong_cu", json!({ "truy_van": "tai khoanf" })).await;
+    assert_eq!(j2["result"]["structuredContent"]["cong_cu"][0]["name"], "tai_khoan");
+
+    // Công cụ ĐANG TẮT không bao giờ hiện ra, dù truy vấn gõ đúng tên và mô tả của nó.
+    for cau in ["chan_doan_dang_nhap", "man_hinh_dang_nhap", "tu_kiem_dang_nhap", "dang_nhap_bat_dau", "chẩn đoán màn hình tự kiểm"] {
+        let (_, _, jt) = rpc_call(&app, &khoa, "tim_cong_cu", json!({ "truy_van": cau, "so_luong": 10 })).await;
+        let tat = ["chan_doan_dang_nhap", "man_hinh_dang_nhap", "tu_kiem_dang_nhap", "dang_nhap_bat_dau"];
+        let thay: Vec<&str> = jt["result"]["structuredContent"]["cong_cu"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|d| d["name"].as_str())
+            .collect();
+        assert!(!thay.iter().any(|t| tat.contains(t)), "truy vấn «{cau}» làm lộ công cụ tắt: {thay:?}");
+    }
+
+    // Không khớp thì không phải lỗi: danh sách rỗng kèm tên mọi công cụ đang bật để chọn lại.
+    let (_, _, jr) = rpc_call(&app, &khoa, "tim_cong_cu", json!({ "truy_van": "zzz qqq xxx" })).await;
+    assert_eq!(jr["result"]["isError"], false);
+    assert!(jr["result"]["structuredContent"]["cong_cu"].as_array().unwrap().is_empty());
+    assert_eq!(jr["result"]["structuredContent"]["ten_cong_cu"].as_array().unwrap().len(), 4_usize);
+
+    // Tham số sai -> -32602 như mọi công cụ khác.
+    for sai in [
+        json!({}),
+        json!({ "truy_van": "" }),
+        json!({ "truy_van": "x".repeat(201) }),
+        json!({ "truy_van": "a", "so_luong": 0 }),
+        json!({ "truy_van": "a", "so_luong": 11 }),
+        json!({ "truy_van": "a", "la": 1 }),
+    ] {
+        let (_, _, js) = rpc_call(&app, &khoa, "tim_cong_cu", sai.clone()).await;
+        assert_eq!(js["error"]["code"], -32602_i64, "{sai}");
+    }
+}
+
+/// Định nghĩa `tim_cong_cu` trả về phải BẰNG ĐÚNG mục cùng tên ở `tools/list` (dưới ngưỡng): bộ làm sạch đầu ra không được
+/// cắt enum hay mô tả của lược đồ do chính mã sinh ra.
+#[tokio::test]
+async fn tim_cong_cu_tra_dinh_nghia_y_het_tools_list() {
+    let tam = ThuMucTam::tao();
+    let app_du = tao_app_mcp(&tam.0, &[]);
+    let khoa_du = tao_khoa_khach(&app_du, &["mcp"], "mcp-du").await;
+    let (_, _, j_ls) = rpc(&app_du, Some(&khoa_du), "tools/list", None).await;
+    let ds = j_ls["result"]["tools"].as_array().unwrap().clone();
+    assert!(ds.len() >= 2_usize, "{j_ls}");
+
+    let tam2 = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam2.0, &[NGUONG_TIM_1]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-tim-dn").await;
+    for d in &ds {
+        let ten = d["name"].as_str().unwrap();
+        let (_, _, j) = rpc_call(&app, &khoa, "tim_cong_cu", json!({ "truy_van": ten, "so_luong": 10 })).await;
+        let sc = &j["result"]["structuredContent"]["cong_cu"];
+        let thay = sc.as_array().unwrap().iter().find(|x| x["name"] == ten).unwrap_or_else(|| panic!("không tìm ra {ten}: {j}"));
+        assert_eq!(thay, d, "định nghĩa «{ten}» qua tim_cong_cu khác tools/list");
+        // Bản chữ (content[0].text) cũng phải chở định nghĩa nguyên văn.
+        let chu: Value = serde_json::from_str(j["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(&chu["cong_cu"], sc);
+    }
+}
+
+#[tokio::test]
+async fn goi_cong_cu_chay_dung_cong_cu_va_cung_loi_nhu_goi_thang() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[NGUONG_TIM_1]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-goi").await;
+
+    // Thành công: cùng hình dạng kết quả với gọi thẳng (đều đã qua làm sạch, đều đánh dấu dữ liệu không tin cậy).
+    for (ten, args) in [
+        ("tong_quan", json!({})),
+        ("tai_khoan", json!({})),
+        ("dang_nhap_trang_thai", json!({})),
+        ("nhat_ky_gan_day", json!({ "so_dong": 3 })),
+    ] {
+        let (ma_t, _, thang) = rpc_call(&app, &khoa, ten, args.clone()).await;
+        let (ma_b, _, boc) = goi_boc(&app, &khoa, ten, args).await;
+        assert_eq!((ma_t, ma_b), (StatusCode::OK, StatusCode::OK));
+        assert_eq!(thang["result"]["isError"], boc["result"]["isError"], "{ten}");
+        assert_eq!(boc["result"]["structuredContent"]["du_lieu_khong_tin_cay"], true, "{ten}");
+        let khoa_thang: BTreeSet<&str> = thang["result"]["structuredContent"].as_object().unwrap().keys().map(String::as_str).collect();
+        let khoa_boc: BTreeSet<&str> = boc["result"]["structuredContent"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(khoa_thang, khoa_boc, "{ten}: vỏ đổi hình dạng kết quả");
+    }
+
+    // Lỗi: mọi trường hợp bị từ chối khi gọi thẳng thì qua vỏ phải bị từ chối Y HỆT (cùng mã, cùng thông điệp).
+    let ca_loi = [
+        ("tool_la", json!({})),
+        ("dang_nhap_bat_dau", json!({ "tai_khoan_id": "a" })),
+        ("chan_doan_dang_nhap", json!({})),
+        ("man_hinh_dang_nhap", json!({})),
+        ("tu_kiem_dang_nhap", json!({})),
+        ("tong_quan", json!({ "tham_so_la": 1 })),
+        ("nhat_ky_gan_day", json!({ "so_dong": "nam_dong" })),
+        ("nhat_ky_gan_day", json!({ "so_dong": 1_000_000_000_i64 })),
+        ("tai_khoan", json!({ "nhom": "co dau cach!" })),
+    ];
+    for (ten, args) in ca_loi {
+        let (_, _, thang) = rpc_call(&app, &khoa, ten, args.clone()).await;
+        let (_, _, boc) = goi_boc(&app, &khoa, ten, args.clone()).await;
+        assert_eq!(thang["error"]["code"], -32602_i64, "gọi thẳng {ten} {args}");
+        assert_eq!(boc["error"], thang["error"], "vỏ khác gọi thẳng với {ten} {args}");
+    }
+}
+
+#[tokio::test]
+async fn goi_cong_cu_khong_chay_ten_ngoai_danh_sach_va_khong_long_nhau() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[NGUONG_TIM_1]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-goi-ten").await;
+
+    // Tên do người gọi điền chỉ chạy khi KHỚP NGUYÊN VĂN một công cụ đang bật; mọi biến thể đều là «Công cụ không có».
+    for ten in [
+        "goi_cong_cu",
+        "tim_cong_cu",
+        "TONG_QUAN",
+        "Tong_Quan",
+        " tong_quan",
+        "tong_quan ",
+        "tong_quan\n",
+        "tong_quan\u{0}",
+        "tong_quan;tai_khoan",
+        "tong_quan/../tai_khoan",
+        "../tong_quan",
+        "tong_quan*",
+        "tong",
+        "",
+        "tong_quan\u{200b}",
+    ] {
+        let (ma, _, j) = goi_boc(&app, &khoa, ten, json!({})).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(j["error"]["code"], -32602_i64, "tên {ten:?} lẽ ra phải bị từ chối");
+        assert_eq!(j["error"]["message"], "Công cụ không có", "tên {ten:?}");
+    }
+
+    // Vỏ lồng nhau: goi_cong_cu bọc goi_cong_cu, và goi_cong_cu bọc tim_cong_cu đều bị từ chối.
+    let (_, _, long) = rpc_call(
+        &app,
+        &khoa,
+        "goi_cong_cu",
+        json!({ "ten": "goi_cong_cu", "tham_so": { "ten": "tong_quan" } }),
+    )
+    .await;
+    assert_eq!(long["error"]["message"], "Công cụ không có");
+    let (_, _, long2) = rpc_call(
+        &app,
+        &khoa,
+        "goi_cong_cu",
+        json!({ "ten": "tim_cong_cu", "tham_so": { "truy_van": "tong quan" } }),
+    )
+    .await;
+    assert_eq!(long2["error"]["message"], "Công cụ không có");
+
+    // Hình dạng vỏ sai -> -32602, không chạy gì.
+    for sai in [
+        json!({}),
+        json!({ "ten": 5 }),
+        json!({ "ten": "tong_quan", "tham_so": [1] }),
+        json!({ "ten": "tong_quan", "la": 1 }),
+        json!({ "tham_so": {} }),
+    ] {
+        let (_, _, j) = rpc_call(&app, &khoa, "goi_cong_cu", sai.clone()).await;
+        assert_eq!(j["error"]["code"], -32602_i64, "{sai}");
+    }
+}
+
+#[tokio::test]
+async fn goi_cong_cu_leo_thang_quyen_cung_cua_xac_thuc_nhu_goi_thang() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[NGUONG_TIM_1]);
+    let khoa_mcp = tao_khoa_khach(&app, &["mcp"], "mcp-ok").await;
+    let khoa_sao = tao_khoa_khach(&app, &["*"], "sao").await;
+    let khoa_hon_hop = tao_khoa_khach(&app, &["mcp", "chat"], "mcp-chat").await;
+
+    // Không khoá, sai khoá, khoá quản trị, khoá phạm vi khác: vỏ nhận ĐÚNG mã trạng thái và thân lỗi như gọi thẳng,
+    // cho cả hai công cụ vỏ; công cụ đích không bao giờ chạy.
+    let cac_khoa: [(&str, Option<&str>); 5] = [
+        ("không khoá", None),
+        ("sai khoá", Some(KHOA_SAI)),
+        ("khoá quản trị", Some(KHOA_QT_GIA)),
+        ("khoá phạm vi *", Some(&khoa_sao)),
+        ("khoá mcp+chat", Some(&khoa_hon_hop)),
+    ];
+    for (nhan, khoa) in cac_khoa {
+        let (ma_t, _, thang) = rpc(
+            &app,
+            khoa,
+            "tools/call",
+            Some(json!({ "name": "tong_quan", "arguments": {} })),
+        )
+        .await;
+        assert!(
+            ma_t == StatusCode::UNAUTHORIZED || ma_t == StatusCode::FORBIDDEN,
+            "{nhan}: gọi thẳng phải bị từ chối, nhận {ma_t}"
+        );
+        for (vo, tham_so) in [
+            ("goi_cong_cu", json!({ "ten": "tong_quan", "tham_so": {} })),
+            ("tim_cong_cu", json!({ "truy_van": "tong quan" })),
+        ] {
+            let (ma_b, _, boc) = rpc(
+                &app,
+                khoa,
+                "tools/call",
+                Some(json!({ "name": vo, "arguments": tham_so })),
+            )
+            .await;
+            assert_eq!(ma_b, ma_t, "{nhan}/{vo}: mã trạng thái khác gọi thẳng");
+            assert_eq!(boc["loi"], thang["loi"], "{nhan}/{vo}: thân lỗi khác gọi thẳng");
+            assert!(boc.get("result").is_none(), "{nhan}/{vo}: vẫn có kết quả");
+        }
+    }
+
+    // Khoá hợp lệ vẫn dùng được cả hai đường.
+    let (ma_ok, _, ok) = goi_boc(&app, &khoa_mcp, "tong_quan", json!({})).await;
+    assert_eq!(ma_ok, StatusCode::OK);
+    assert_eq!(ok["result"]["isError"], false, "{ok}");
+}
+
+#[tokio::test]
+async fn goi_cong_cu_chiu_chung_gioi_han_toc_do_voi_goi_thang() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[NGUONG_TIM_1, ("WEB2API_MCP_TOC_DO_PHUT", "2")]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-toc-do").await;
+    // Hai lượt (một vỏ + một gọi thẳng) dùng hết hạn mức; lượt thứ ba qua vỏ phải 429 như gọi thẳng.
+    let (m1, _, _) = goi_boc(&app, &khoa, "tong_quan", json!({})).await;
+    let (m2, _, _) = rpc_call(&app, &khoa, "tong_quan", json!({})).await;
+    let (m3, dau, j3) = goi_boc(&app, &khoa, "tong_quan", json!({})).await;
+    assert_eq!((m1, m2), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(m3, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(j3["loi"], "vuot_toc_do");
+    assert!(dau.get(header::RETRY_AFTER).is_some());
+}
+
+#[tokio::test]
+async fn goi_cong_cu_ghi_kiem_toan_theo_cong_cu_that_khong_lo_khoa() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[NGUONG_TIM_1]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-kiem-toan").await;
+    let (ma, _, _) = goi_boc(&app, &khoa, "tong_quan", json!({})).await;
+    assert_eq!(ma, StatusCode::OK);
+    let nd = doc_tat_ca_nhat_ky(&tam.0);
+    let co_cong_cu_that = nd.lines().filter_map(|d| serde_json::from_str::<Value>(d).ok()).any(|v| {
+        v["kenh"].as_str() == Some("mcp") && v["them"]["ket_qua"].as_str() == Some("ok") && v["them"]["cong_cu"].as_str() == Some("tong_quan")
+    });
+    assert!(co_cong_cu_that, "kiểm toán phải ghi tên công cụ THẬT (tong_quan), không chỉ tên vỏ\n{nd}");
+    assert!(!nd.contains(&khoa), "nhật ký làm lộ khoá");
+}
+
+#[tokio::test]
+async fn kich_thuoc_tools_list_truoc_va_sau_va_tim_cong_cu_khong_phinh_ra() {
+    let tam = ThuMucTam::tao();
+    let app_cu = tao_app_mcp(&tam.0, &[]);
+    let khoa_cu = tao_khoa_khach(&app_cu, &["mcp"], "mcp-do-cu").await;
+    let (_, _, ls_cu) = rpc(&app_cu, Some(&khoa_cu), "tools/list", None).await;
+    let tam2 = ThuMucTam::tao();
+    let app_moi = tao_app_mcp(&tam2.0, &[NGUONG_TIM_1]);
+    let khoa_moi = tao_khoa_khach(&app_moi, &["mcp"], "mcp-do-moi").await;
+    let (_, _, ls_moi) = rpc(&app_moi, Some(&khoa_moi), "tools/list", None).await;
+    let (_, _, tim) = rpc_call(&app_moi, &khoa_moi, "tim_cong_cu", json!({ "truy_van": "nhat ky" })).await;
+
+    let (byte_cu, byte_moi) = (ls_cu["result"]["tools"].to_string().len(), ls_moi["result"]["tools"].to_string().len());
+    let byte_tim = tim["result"]["structuredContent"].to_string().len();
+    let (so_ky_tu_cu, so_ky_tu_moi) = (
+        ls_cu["result"]["tools"].to_string().chars().count(),
+        ls_moi["result"]["tools"].to_string().chars().count(),
+    );
+    eprintln!(
+        "DO_KICH_THUOC danh_sach_cu(4 cong cu)={byte_cu}B/{so_ky_tu_cu}ky_tu cap_moi(2 cong cu vo)={byte_moi}B/{so_ky_tu_moi}ky_tu mot_ket_qua_tim(truy van «nhat ky», toi da 5 cong cu)={byte_tim}B tb_moi_cong_cu_cu={}B",
+        byte_cu / 4_usize
+    );
+    // Chốt chặn: hai khai báo vỏ phải nhỏ gọn (nếu phình ra thì «tìm rồi chạy» mất lý do tồn tại).
+    assert!(byte_moi < 2200_usize, "cặp vỏ phình tới {byte_moi} byte (danh sách cũ {byte_cu} byte)");
+    assert!(byte_tim < 4000_usize, "một kết quả tìm phình tới {byte_tim} byte");
+}

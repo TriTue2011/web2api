@@ -7,6 +7,7 @@
 
 pub(crate) mod cong_cu;
 pub(crate) mod lam_sach;
+pub(crate) mod tim;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::IpAddr;
@@ -59,6 +60,8 @@ pub struct CauHinhMcp {
     pub tu_kiem_toi_da_giay: f64,
     pub quan_sat_module: String,
     pub man_hinh_het_han: String,
+    /// Số công cụ đang bật mà LỚN HƠN mức này thì `tools/list` chỉ bày cặp `tim_cong_cu` + `goi_cong_cu` (xem `tim.rs`).
+    pub nguong_tim_cong_cu: usize,
 }
 
 fn doc_usize_duong<F: Fn(&str) -> Option<String>>(tra: &F, ten: &str, mac_dinh: usize) -> usize {
@@ -155,6 +158,7 @@ impl CauHinhMcp {
             ),
             quan_sat_module: doc_chuoi_mac_dinh(tra, "WEB2API_MCP_QUAN_SAT_MODULE", ""),
             man_hinh_het_han: doc_chuoi_mac_dinh(tra, "WEB2API_MCP_MAN_HINH_HET_HAN", ""),
+            nguong_tim_cong_cu: doc_usize_duong(tra, "WEB2API_MCP_NGUONG_TIM", tim::NGUONG_MAC_DINH),
         }
     }
 
@@ -1163,7 +1167,11 @@ async fn mcp_post(State(state): State<AppState>, req: Request) -> Response {
                     "jsonrpc": "2.0",
                     "id": msg_id,
                     "result": {
-                        "tools": cong_cu::liet_ke_cong_cu(&state.cau_hinh.mcp),
+                        "tools": if tim::che_do_tim(&state.cau_hinh.mcp) {
+                            tim::liet_ke_cap()
+                        } else {
+                            cong_cu::liet_ke_cong_cu(&state.cau_hinh.mcp)
+                        },
                     },
                 }),
                 &[],
@@ -1199,11 +1207,35 @@ async fn xu_ly_goi_cong_cu(
     ip_nhat_ky: &str,
     t0: Instant,
 ) -> Response {
-    let Some(ten) = params
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|t| cong_cu::CONG_CU_TEN.contains(t) && cong_cu::dang_bat(t, &state.cau_hinh.mcp))
-    else {
+    // `goi_cong_cu` chỉ là VỎ: bóc ra tên + tham số thật rồi đi CÙNG đường với gọi thẳng (kiểm tên, kiểm tham số, giữ chỗ,
+    // kiểm lại khoá, chạy, làm sạch, kiểm toán). Không có đường chạy riêng nên không thể gọi được thứ gọi thẳng không gọi được.
+    let che_do_tim = tim::che_do_tim(&state.cau_hinh.mcp);
+    let ten_ngoai = params.get("name").and_then(Value::as_str);
+    let (ten_yeu_cau, tham_so_yeu_cau, da_boc): (Option<String>, Option<Value>, bool) = match ten_ngoai {
+        Some(tim::GOI) if che_do_tim => match tim::mo_goi(params.get("arguments")) {
+            Ok((t, a)) => (Some(t), a, true),
+            Err(e) => {
+                kiem_toan(
+                    state,
+                    "loi_giao_thuc",
+                    Some(khoa_id),
+                    ip_nhat_ky,
+                    "tools/call",
+                    tim::GOI,
+                    None,
+                    Some(t0),
+                );
+                return loi_rpc(200_u16, msg_id, -32602, &e);
+            }
+        },
+        _ => (ten_ngoai.map(str::to_owned), params.get("arguments").cloned(), false),
+    };
+    // Tên lạ, công cụ đang tắt và tên vỏ lồng nhau (`goi_cong_cu` gọi `goi_cong_cu`/`tim_cong_cu`) đều rơi vào đây và nhận
+    // đúng lỗi «Công cụ không có» như gọi thẳng một tên lạ; `tim_cong_cu` chỉ chạy khi được GỌI THẲNG ở chế độ tìm.
+    let Some(ten) = ten_yeu_cau.as_deref().filter(|t| {
+        (cong_cu::CONG_CU_TEN.contains(t) && cong_cu::dang_bat(t, &state.cau_hinh.mcp))
+            || (!da_boc && che_do_tim && *t == tim::TIM)
+    }) else {
         kiem_toan(
             state,
             "loi_giao_thuc",
@@ -1217,7 +1249,11 @@ async fn xu_ly_goi_cong_cu(
         return loi_rpc(200_u16, msg_id, -32602, "Công cụ không có");
     };
 
-    let args = match cong_cu::kiem_tham_so(ten, params.get("arguments")) {
+    let args = match if ten == tim::TIM {
+        tim::kiem_tham_so(tham_so_yeu_cau.as_ref())
+    } else {
+        cong_cu::kiem_tham_so(ten, tham_so_yeu_cau.as_ref())
+    } {
         Ok(a) => a,
         Err(e) => {
             kiem_toan(
@@ -1282,7 +1318,13 @@ async fn xu_ly_goi_cong_cu(
         .lay_admin_key(&state.cau_hinh, state.bo_giai_ma.as_ref())
         .ok()
         .flatten();
-    let obj_sach = lam_sach::lam_sach_dau_ra(Value::Object(obj), khoa_qt.as_deref(), 0_usize);
+    // Định nghĩa công cụ mà `tim_cong_cu` trả do chính mã sinh ra (không phải dữ liệu ngoài): giữ NGUYÊN VĂN, kẻo bộ làm sạch
+    // cắt enum ở độ sâu > TRAN_DO_SAU thành "..." và cắt mô tả dài ⇒ mô hình nhận lược đồ khác với `tools/list`.
+    let dinh_nghia = if ten == tim::TIM && !la_loi { obj.get("cong_cu").cloned() } else { None };
+    let mut obj_sach = lam_sach::lam_sach_dau_ra(Value::Object(obj), khoa_qt.as_deref(), 0_usize);
+    if let (Some(d), Value::Object(m)) = (dinh_nghia, &mut obj_sach) {
+        m.insert("cong_cu".to_owned(), d);
+    }
 
     let mut noi_dung = vec![json!({
         "type": "text",

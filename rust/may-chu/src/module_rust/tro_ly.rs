@@ -319,9 +319,13 @@ impl Luot {
         let mut chon: Vec<usize> = (0..self.muc.len()).filter(|i| cao(*i) > 0.0).collect();
         chon.sort_by(|a, b| cao(*b).total_cmp(&cao(*a)));
         chon.truncate(MUC_HIEN);
-        // Chỉ mục khớp câu hỏi mới là dữ liệu để kiểm số; mục kèm vì vừa dùng thì không (câu ngoài lề như «1 inch bao nhiêu cm»
-        // không bị đem so với bảng thiết bị).
-        let hop = chon.clone();
+        // Chỉ mục mà câu hỏi nhắc tới TÊN (tên, khu, nhóm, mã) mới là dữ liệu để kiểm số. Mục kèm vì vừa dùng, hay chỉ khớp qua
+        // tên VIỆC («bằng» gần «sáng» của «Độ sáng»), thì không: câu ngoài lề như «1 inch bằng bao nhiêu cm» không bị đem so với
+        // trạng thái thiết bị.
+        let ten_muc_tu: Vec<Vec<String>> =
+            self.muc.iter().map(|m| ["ten", "khu", "nhom", "id"].iter().filter_map(|k| m.get(*k)?.as_str()).flat_map(tach_tu).collect()).collect();
+        let diem_ten = cham(&tach_tu(cau), &ten_muc_tu);
+        let hop: Vec<usize> = chon.iter().copied().filter(|i| diem_ten[*i] > 0.0).collect();
         for (i, m) in self.muc.iter().enumerate() {
             if !chon.contains(&i) && m.get("id").and_then(Value::as_str).is_some_and(|id| kem.iter().any(|k| k == id)) {
                 chon.push(i);
@@ -406,7 +410,8 @@ impl Luot {
         if la.is_empty() {
             return tra_loi;
         }
-        tracing::info!(so = ?la, "tro-ly: câu trả lời có số không có trong dữ liệu, gửi nguyên dữ liệu");
+        // Chỉ ghi SỐ LƯỢNG: số trong câu trả lời có thể là dữ liệu riêng (mã, số điện thoại) không được vào nhật ký.
+        tracing::info!(so_luong = la.len(), "tro-ly: câu trả lời có số không có trong dữ liệu, gửi nguyên dữ liệu");
         let dong: Vec<String> = self.du_lieu.iter().map(|(nhan, chu)| format!("- {nhan}: {chu}")).collect();
         format!("Dữ liệu em đọc được (gửi nguyên vì câu em định trả lời có số không khớp dữ liệu):\n{}", dong.join("\n"))
     }

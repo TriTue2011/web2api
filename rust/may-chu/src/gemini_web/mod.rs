@@ -1230,6 +1230,7 @@ impl GeminiWebLoi {
                 let (model, tat_ngu_canh) =
                     self.model_cua_tk(http_client, base_url, tk, &mut cookies_cap_nhat, &thong_tin.snlm0e, ten_model).await?;
                 tuy_chon_moi.personal_context_disabled = tat_ngu_canh;
+                tuy_chon_moi.temporary |= phai_chat_tam(tat_ngu_canh);
                 for t in &tuy_chon.tep {
                     let da_tai = tep::tai_len(http_client, base_url, &thong_tin, &cookies_cap_nhat, t, self.timeout_dur).await?;
                     tuy_chon_moi.tep.push(da_tai);
@@ -1351,7 +1352,7 @@ impl GeminiWebLoi {
                 da_khoi_tao_lai = true;
             }
             let snl_str = snlm0e.as_deref().unwrap_or("");
-            let (model, _) = self.model_cua_tk(http_client, base_url, tk, &mut cookies_cap_nhat, snl_str, ten_model).await?;
+            let (model, tat_ngu_canh) = self.model_cua_tk(http_client, base_url, tk, &mut cookies_cap_nhat, snl_str, ten_model).await?;
             let mut ctx = NguCanhHeaderModel::tu_model(
                 &model,
                 "en",
@@ -1360,7 +1361,7 @@ impl GeminiWebLoi {
                 "",
                 "UTC",
             );
-            ctx.temporary = tuy_chon.temporary;
+            ctx.temporary = tuy_chon.temporary || phai_chat_tam(tat_ngu_canh);
             ctx.thinking |= tuy_chon.thinking_level.is_some();
             ctx.thinking_level = tuy_chon
                 .thinking_level

@@ -532,7 +532,7 @@ fn hen_trong_kho(c: &Canh) -> Vec<(String, String, String)> {
 }
 
 /// Câu trả lời có số: số bịa (không có trong thứ hệ thống đưa AI) thì gửi nguyên dữ liệu; số lấy từ giờ hiện tại hay từ kết quả
-/// xem nhắc thì gửi nguyên câu. Hỏi bằng chủ nhà (người nhà không thấy thiết bị nào ở bộ giả này); đèn bếp hiện kèm trạng thái trong danh sách nên bước kiểm chạy thật.
+/// xem nhắc thì gửi nguyên câu. Hỏi bằng chủ nhà (người nhà không thấy thiết bị nào ở bộ giả này); câu hỏi nhắc TÊN đèn bếp nên trạng thái của nó là dữ liệu để kiểm số.
 #[tokio::test]
 async fn so_trong_cau_tra_loi_bia_thi_gui_du_lieu_dung_thi_giu() {
     let c = Canh::dung(json!({}), |t, _| {
@@ -550,16 +550,16 @@ async fn so_trong_cau_tra_loi_bia_thi_gui_du_lieu_dung_thi_giu() {
             json!({"tra_loi": format!("Dạ, bây giờ là {gio}.")})
         } else {
             // Số không thể trùng giờ/ngày ở dòng «Bây giờ là»: trùng thì lọt — bỏ sót chấp nhận khi lấy nguồn rộng.
-            json!({"tra_loi": "Phòng khách đang 87,3 độ anh nhé."})
+            json!({"tra_loi": "Đèn bếp đang sáng 87,3% anh nhé."})
         }
     })
     .await;
-    let tra = c.nhan("chu", "nhiet do phong khach").await;
+    let tra = c.nhan("chu", "den bep the nao").await;
     assert!(tra.starts_with("Dữ liệu em đọc được") && tra.contains("Đèn bếp: off") && !tra.contains("87"), "{tra}");
-    let tra = c.nhan("chu", "may gio roi, nhiet do phong khach").await;
+    let tra = c.nhan("chu", "may gio roi, den bep the nao").await;
     assert!(tra.starts_with("Dạ, bây giờ là "), "giờ lấy từ dòng hệ thống không được chặn: {tra}");
     assert!(c.nhan("chu", "nhac em tuoi cay").await.contains("⏰ Đã hẹn"));
-    let tra = c.nhan("chu", "xem nhac va nhiet do phong khach").await;
+    let tra = c.nhan("chu", "xem nhac va den bep the nao").await;
     assert!(tra.starts_with("Anh có nhắc - h1: ") && tra.contains("tưới cây"), "số lấy từ kết quả xem nhắc không được chặn: {tra}");
 }
 

@@ -5368,6 +5368,7 @@ Xác minh mã 2FA dùng ngân sách lỗi chung, tách khỏi bộ đếm đăng
 | `WEB2API_MCP_DANG_NHAP_NGHI_GIAY` | `3600` | Nghỉ tối thiểu (giây) giữa hai lần BẮT ĐẦU đăng nhập thật qua cổng (toàn cổng) |
 | `WEB2API_MCP_DANG_NHAP_HONG_TOI_DA` | `2` | Số lần không thành công liên tiếp (thất bại hoặc cần người) của một tài khoản thì cổng từ chối tài khoản đó cho tới khi khởi động lại |
 | `WEB2API_MCP_DANG_NHAP_HOI_GIAY` | `5` | Chu kỳ hỏi tiến độ khi module báo lượt đăng nhập nền còn chạy |
+| `WEB2API_MCP_NGUONG_TIM` | `12` | Số công cụ đang bật VƯỢT ngưỡng này thì `tools/list` chỉ bày cặp `tim_cong_cu` + `goi_cong_cu` (tìm rồi chạy; vỏ đi chung mọi bước kiểm của gọi thẳng). Số nguyên ≥ 1, giá trị khác về `12` |
 | `WEB2API_MCP_DANG_NHAP_TOI_DA_GIAY` | `300` | Trần tổng thời gian một phiên đăng nhập qua cổng; hết giờ → `that_bai`, `ma_loi: het_gio` |
 | `WEB2API_KHOA_DANG_NHAP_GIAN_CACH_GIAY` | `25` | Giãn cách tối thiểu giữa hai lượt đăng nhập; giá trị âm hoặc không hữu hạn bị bỏ qua |
 | `WEB2API_KHOA_DANG_NHAP_TOI_DA_GIAY` | `1800` | Trần một lượt đăng nhập giữ khóa serial; giá trị âm hoặc không hữu hạn bị bỏ qua |
