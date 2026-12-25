@@ -135,6 +135,7 @@ pub(crate) fn cham(cau: &[String], muc: &[Vec<String>]) -> Vec<f64> {
 }
 
 /// Như [`cham`] nhưng mỗi từ so bằng [`khop_chac`]: cho chỗ lọc «điểm > 0 là có liên quan».
+#[cfg(test)]
 pub(crate) fn cham_chac(cau: &[String], muc: &[Vec<String>]) -> Vec<f64> {
     cham_voi(cau, muc, khop_chac)
 }

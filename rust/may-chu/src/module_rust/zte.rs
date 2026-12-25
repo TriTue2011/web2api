@@ -23,7 +23,7 @@ use tokio::time::timeout;
 
 use super::mikrotik::mac_chuan;
 use super::tls_ghim::{self, Kiem, VanTay};
-use super::{BoiCanh, BoxFuture, DeNghiTin, ModuleRust, dia_chi_ip_nha, sach};
+use super::{BoiCanh, BoxFuture, DeNghiTin, ModuleRust, dia_chi_ip_nha, ten_may_tu_khai};
 use crate::kho_web::bam_sha256;
 use crate::quan_tri::thiet_bi::NguonThucThe;
 use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
@@ -199,7 +199,7 @@ fn doc_may(v: &Value) -> Option<May> {
     };
     Some(May {
         mac: mac_chuan(&chu("MACAddress").replace('-', ":"))?,
-        ten: super::ten_may_tu_khai(&chu("HostName"), 40),
+        ten: ten_may_tu_khai(&chu("HostName"), 40),
         ip: chu("IPAddress").parse().ok(),
         bang_tan: match chu("AccessType").as_str() {
             "1" => Some("2.4G"),

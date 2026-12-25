@@ -3,7 +3,7 @@
 //!
 //! Đây chỉ là bước rút gọn. AI thấy thiếu thì tự tìm tiếp, nên bỏ sót không làm hỏng lượt.
 
-pub(super) use crate::so_chu::{cham, cham_chac, tach_tu, tach_tu_dau};
+pub(super) use crate::so_chu::{cham, khop_chac, tach_tu, tach_tu_dau};
 
 /// Vị trí `k` mục điểm cao nhất, bỏ mục không có điểm; bằng điểm thì giữ thứ tự cũ. Từ của mục lấy bằng [`tach_tu_dau`].
 #[cfg(test)]
