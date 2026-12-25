@@ -1,0 +1,62 @@
+# Máy chủ Rust (rust/may-chu): chạy trọn bộ test và dựng tệp chạy trên máy của GitHub, để máy chủ ở nhà không phải gánh việc dựng
+# (chủ kho chốt 25/12/2026). Chạy khi đẩy `main`, hoặc nhánh `kiem/*` — cây đã tách sạch cần kiểm trước khi gộp vào main.
+# Không dùng action của bên thứ ba: bộ công cụ Rust cài bằng rustup có sẵn trên máy GitHub, bộ nhớ đệm là action chính chủ.
+name: Rust
+
+on:
+  push:
+    branches: [main, "kiem/**"]
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  may-chu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: rust/may-chu
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      # Một số test giả máy chủ cục bộ và gọi python3 (có sẵn trên máy GitHub).
+      RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Bộ công cụ Rust (đúng bản dựng ở nhà)
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup default 1.91.1
+          cargo --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/may-chu/target
+          key: rust-may-chu-${{ hashFiles('rust/**/Cargo.lock', 'rust/**/Cargo.toml') }}
+          restore-keys: rust-may-chu-
+      # `--lib` chạy bản tối ưu: vài bài đo có giới hạn thời gian, bản gỡ lỗi chạy chậm sẽ báo hỏng oan.
+      - name: Test thư viện
+        run: cargo test --release --lib
+      - name: Test tích hợp
+        run: cargo test --release --tests
+      - name: Dựng tệp chạy
+        run: |
+          cargo build --release --bin web2api-may-chu
+          sha256sum target/release/web2api-may-chu | tee target/release/web2api-may-chu.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web2api-may-chu-linux-amd64-${{ github.sha }}
+          path: |
+            rust/may-chu/target/release/web2api-may-chu
+            rust/may-chu/target/release/web2api-may-chu.sha256
+          retention-days: 14

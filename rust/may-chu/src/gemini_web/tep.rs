@@ -195,6 +195,80 @@ pub async fn tai_anh_ve(
     Err(LoiGeminiWeb::may_chu("máy chủ ảnh chuyển hướng quá nhiều lần"))
 }
 
+/// Byte đầu là MP4/MOV (hộp `ftyp`) hoặc WebM (EBML).
+pub fn kieu_video(b: &[u8]) -> Option<&'static str> {
+    if b.get(4..8) == Some(b"ftyp") {
+        Some("video/mp4")
+    } else if b.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        Some("video/webm")
+    } else {
+        None
+    }
+}
+
+/// Mỗi lần hỏi lại khi máy chủ còn đang dựng video (mã 206), và số lần hỏi tối đa. Đường gọi tự dừng ở hạn 15 phút của `/v1/videos`.
+const CHO_VIDEO: Duration = Duration::from_secs(10);
+const LAN_CHO_VIDEO: usize = 90;
+
+/// Tải video Gemini vừa tạo. `ds_url` là mọi địa chỉ trong khối video (có cả ảnh xem trước): lấy địa chỉ đầu tiên trả về
+/// byte video thật (kiểm bằng [`kieu_video`]). Mã 206 nghĩa là còn đang dựng: bỏ phần thân, chờ rồi hỏi lại.
+pub async fn tai_video_ve(
+    http: &reqwest::Client,
+    goc: &str,
+    cookies: &BTreeMap<String, String>,
+    ds_url: &[String],
+    han: Duration,
+) -> Result<Vec<u8>, LoiGeminiWeb> {
+    let tran = crate::tao_video::VIDEO_TOI_DA_MB << 20;
+    let mut loi = LoiGeminiWeb::may_chu("Gemini không trả địa chỉ video nào");
+    'url: for url in ds_url {
+        for _ in 0..LAN_CHO_VIDEO {
+            let mut dich = kiem_dich(goc, url);
+            let mut resp = None;
+            for _ in 0..=TOI_DA_CHUYEN_HUONG {
+                let Some(u) = dich.take() else { break };
+                let ck = tao_header_cookie_cho_url(cookies, u.as_str());
+                let mut rb = http.get(u.clone()).header(REFERER, format!("{MAY_CHU_MAC_DINH}/")).timeout(han);
+                if !ck.is_empty() {
+                    rb = rb.header(COOKIE, ck);
+                }
+                let r = rb.send().await.map_err(|e| loi_gui(&e, "tải video Gemini"))?;
+                if r.status().is_redirection() {
+                    let toi = r.headers().get(LOCATION).and_then(|v| v.to_str().ok()).and_then(|l| u.join(l).ok());
+                    dich = toi.and_then(|t| kiem_dich(goc, t.as_str()));
+                    continue;
+                }
+                resp = Some(r);
+                break;
+            }
+            let Some(r) = resp else {
+                loi = LoiGeminiWeb::may_chu("địa chỉ video không thuộc Google hoặc chuyển hướng quá nhiều lần");
+                continue 'url;
+            };
+            match r.status().as_u16() {
+                206 => {
+                    drop(r);
+                    tokio::time::sleep(CHO_VIDEO).await;
+                }
+                200 => {
+                    let b = doc_co_tran(r, tran, "tải video Gemini").await?;
+                    if kieu_video(&b).is_some() {
+                        return Ok(b);
+                    }
+                    loi = LoiGeminiWeb::may_chu("địa chỉ trong khối video không trả về video");
+                    continue 'url;
+                }
+                m => {
+                    loi = LoiGeminiWeb::may_chu(format!("máy chủ video trả mã {m}"));
+                    continue 'url;
+                }
+            }
+        }
+        loi = LoiGeminiWeb::het_gio("Gemini dựng video quá lâu");
+    }
+    Err(loi)
+}
+
 /// Ảnh chèn vào câu trả lời chat.
 pub fn anh_markdown(anh: &[u8]) -> String {
     format!("\n\n![Ảnh]({})", data_url(anh))

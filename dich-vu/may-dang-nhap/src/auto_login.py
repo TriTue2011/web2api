@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
-from .browser_pool import HoSoDangBan, pool
+from .browser_pool import HoSoDangBan, TranNguCanh, ma_loi_ban, pool
 
 try:
     import pyotp
@@ -377,6 +377,8 @@ class LoginSession:
     started_at: float = field(default_factory=time.time)
     completed_at: Optional[float] = None
     error: Optional[str] = None
+    # W2A: mã máy đọc được cho lỗi có cấu trúc (vd. "dang_ban" — xem `browser_pool.ma_loi_ban`); rỗng với lỗi thường.
+    error_code: str = ""
     # Selects how to satisfy a 2FA challenge when Google offers a picker.
     # "auth" → click Authenticator → state=need_code, user POSTs 6-digit.
     # "tap"  → skip picker, fall through to tap-on-phone (state=need_tap).
@@ -393,6 +395,7 @@ class LoginSession:
             "completed_at": self.completed_at,
             "elapsed_sec": int((self.completed_at or time.time()) - self.started_at),
             "error": self.error,
+            "error_code": self.error_code,
         }
 
 
@@ -1298,6 +1301,7 @@ async def do_google_login_steps(
             }""")
     except Exception as exc:
         session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
         session.error = f"Không điền được mật khẩu: {exc}"
         session.completed_at = time.time()
         return False
@@ -1721,8 +1725,9 @@ async def _run_inner(session: LoginSession, password: str) -> None:
         try:
             ctx = await pool.get(profile=session.profile, headless=False,
                                  force_recreate=False, cho_toi_da=120.0)
-        except HoSoDangBan as exc:
+        except (HoSoDangBan, TranNguCanh) as exc:
             session.state = "failed"
+            session.error_code = ma_loi_ban(exc)
             session.message = "Hồ sơ đang bận — chưa tới lượt"
             session.error = (f"{exc} — việc khác (khôi phục ChatGPT / tạo ảnh Flow) "
                              f"đang dùng trình duyệt của hồ sơ này. Thử lại sau.")
@@ -1781,5 +1786,6 @@ async def _run_inner(session: LoginSession, password: str) -> None:
     except Exception as exc:
         logger.exception("auto-login crashed profile=%s", session.profile)
         session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
         session.error = str(exc)
         session.completed_at = time.time()

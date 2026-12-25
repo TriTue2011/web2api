@@ -63,6 +63,14 @@
       "mac_dinh": null,
       "mo_ta": "Địa chỉ gốc thay cho https://gemini.google.com — CHỈ dùng cho kiểm thử với máy chủ giả. Để trống dùng địa chỉ thật.",
       "nhan": "Địa chỉ gốc (kiểm thử)"
+    },
+    {
+      "bat_buoc": false,
+      "khoa": "xoa_dau_anh",
+      "kieu": "chuoi",
+      "mac_dinh": "true",
+      "nhan": "Gỡ dấu ngôi sao trên ảnh",
+      "mo_ta": "true (mặc định): gỡ dấu ngôi sao NHÌN THẤY ở góc ảnh Gemini vẽ, chỉ khi dò chắc chắn thấy dấu; không thấy thì giữ nguyên ảnh. Dấu chìm SynthID vẫn còn. false để giữ nguyên mọi ảnh."
     }
   ],
   "yeu_cau_goi": [],

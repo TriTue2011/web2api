@@ -22,6 +22,9 @@ THAM_CHIEU_PATH = GOC / "docs" / "THAM-CHIEU.md"
 #: Mỗi biến bắt buộc phải có chú thích lý do cụ thể.
 NGOAI_LE_DOCS_NGOAI_MA = {
     "WEB2API_BIND": "Chỉ đọc bởi docker-compose.yml: địa chỉ IP máy chủ để container lắng nghe",
+    "WEB2API_CHATGPT2API_BIN": "Chỉ đọc bởi máy chủ Rust (rust/may-chu): tệp chạy chatgpt2api mà w2a tự bật",
+    "WEB2API_CHATGPT2API_KEY_FILE": "Chỉ đọc bởi máy chủ Rust (rust/may-chu): tệp khoá nối khi chatgpt2api chạy ở container riêng",
+    "WEB2API_CHATGPT2API_URL": "Chỉ đọc bởi máy chủ Rust (rust/may-chu): địa chỉ chatgpt2api chạy ở container riêng",
     "WEB2API_CHROME": "Chỉ đọc bởi test giao diện (test/ui_chung.py) và kịch bản scripts/chup-man-hinh.sh: đường tới Chrome",
     "WEB2API_DATA_DIR": "Chỉ đọc bởi docker-compose.yml: thư mục dữ liệu trên máy chủ gắn vào container",
     "WEB2API_DEMO_DIR": "Chỉ đọc bởi test dc-lite (test/test_web2api_dc_lite.py): thư mục HTML demo ngoài kho",

@@ -3,7 +3,10 @@
 //! Đo trên tài khoản Free thật ngày 24/12/2026, khai đúng tên `web2api`: danh sách model, hạn mức, tải tệp và chuyển giọng nói thành
 //! chữ chạy được. Gửi tin thì máy chủ đòi mã xác minh do trang web tự sinh; phần đó tách ở [`xac_minh`]. Mỗi lượt đều hỏi lại máy
 //! chủ, nên khi nó không đòi nữa thì trò chuyện và vẽ ảnh chạy mà không phải sửa gì.
+//!
+//! Có chatgpt2api ([`dich_vu`]) thì trò chuyện và vẽ ảnh đi qua dịch vụ đó; phần còn lại vẫn gọi thẳng.
 
+mod dich_vu;
 mod goi;
 mod hoi_thoai;
 pub mod xac_minh;
@@ -15,8 +18,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
+use self::dich_vu::{DichVu, LuongDv, than_chat};
 use self::goi::{Hong, Noi, loi, ma_sach};
-use self::hoi_thoai::{Doc, anh_da_ve, than_gui};
+use self::hoi_thoai::{BoBoc, Doc, anh_da_ve, than_gui};
 use self::xac_minh::{ChuaCo, Doi, XacMinh};
 use crate::anh_ai::yeu_cau::{self, AnhVao, YeuCau};
 use crate::be_tai_khoan::{Be, LyDo, NghiViec};
@@ -63,6 +67,8 @@ struct TaiKhoan {
     models: Vec<(String, String)>,
     /// (việc, số lượt còn, lúc đặt lại) theo lời OpenAI.
     con_lai: Vec<(String, i64, String)>,
+    /// Đã đọc được bộ nhớ ChatGPT của tài khoản vẫn bật sau khi tắt: không dùng (xem `tat_bo_nho`).
+    nho_bat: bool,
 }
 
 impl TaiKhoan {
@@ -88,6 +94,7 @@ pub struct ChatGptWeb {
     im_lang: Duration,
     tran: usize,
     xac_minh: Box<dyn XacMinh>,
+    dich_vu: Option<DichVu>,
     tt: Mutex<TrangThai>,
     tu_than: Weak<Self>,
 }
@@ -119,6 +126,7 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         im_lang: Duration::from_secs(cau_hinh.phan_hoi_toi_da_giay),
         tran: cau_hinh.phan_hoi_toi_da_bytes(),
         xac_minh: Box::new(ChuaCo),
+        dich_vu: DichVu::tu_cau_hinh(cau_hinh),
         tt: Mutex::default(),
         tu_than: tu_than.clone(),
     });
@@ -145,15 +153,31 @@ impl Luot {
                 return Ok(Some(moi));
             }
         }
-        Ok(None)
+        Ok(self.tin.het())
     }
+}
 
-    async fn tron(&mut self) -> Result<String, LoiApi> {
-        let mut chu = String::new();
-        while let Some(m) = self.ke().await? {
-            chu += &m;
+/// Câu trả lời đang chảy về, gọi thẳng hoặc qua dịch vụ.
+enum Nguon {
+    Thang(Box<Luot>),
+    DichVu(LuongDv),
+}
+
+/// Câu trả lời đã gỡ lớp bọc escape (xem `BoBoc`), chung cho mọi đường.
+struct TraLoi(Nguon, BoBoc);
+
+impl TraLoi {
+    async fn ke(&mut self) -> Result<Option<String>, LoiApi> {
+        while !self.1.xong() {
+            let m = match &mut self.0 {
+                Nguon::Thang(l) => l.ke().await?,
+                Nguon::DichVu(l) => l.ke().await.map_err(|h| h.loi)?,
+            };
+            if let Some(chu) = self.1.qua(m.as_deref()) {
+                return Ok(Some(chu));
+            }
         }
-        Ok(chu)
+        Ok(None)
     }
 }
 
@@ -197,28 +221,59 @@ impl ChatGptWeb {
     }
 
     /// Chạy `viec` với từng tài khoản tới khi có tài khoản làm được. Lỗi không thuộc về tài khoản thì không đổi tài khoản.
-    async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(Noi) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
+    /// `model` khác «auto» thì chỉ thử tài khoản có model đó: gói khác nhau có model khác nhau.
+    async fn xoay<'a, T>(&self, kn: &str, model: &str, viec: impl Fn(TaiKhoan) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
+        let co = |t: &TaiKhoan| model == "auto" || t.models.is_empty() || t.models.iter().any(|(m, _)| m == model);
         let ds: Vec<TaiKhoan> = {
             let mut tt = self.khoa_tt();
-            let ma = tt.be.thu_tu_thu(kn, bay_gio());
-            ma.iter().filter_map(|m| tt.ds.iter().find(|t| t.email == *m).cloned()).collect()
+            let hop: Vec<TaiKhoan> = tt.ds.iter().filter(|t| co(t)).cloned().collect();
+            if !hop.is_empty() && hop.iter().all(|t| t.nho_bat) {
+                return Err(loi(
+                    503,
+                    "bộ nhớ ChatGPT đang bật ở mọi tài khoản và không tắt được; w2a không gửi để câu của người này khỏi lộ sang người khác (tắt ở Cài đặt → Cá nhân hoá → Bộ nhớ).",
+                    "account_memory_on",
+                )
+                .loi);
+            }
+            let hop: Vec<TaiKhoan> = hop.into_iter().filter(|t| !t.nho_bat).collect();
+            // 404 chỉ khi không tài khoản nào có model này; có mà đang nghỉ thì để lỗi nói đúng lý do nghỉ.
+            if hop.is_empty() && !tt.ds.is_empty() {
+                return Err(loi(404, &format!("không tài khoản nào có model «{model}»."), "model_not_found").loi);
+            }
+            let ma = tt.be.thu_tu_thu_trong(kn, bay_gio(), |id| hop.iter().any(|t| t.email == id));
+            ma.iter().filter_map(|m| hop.iter().find(|t| t.email == *m).cloned()).collect()
         };
         let mut loi_cuoi = None;
         for tk in ds {
-            let kq = match Noi::mo(&self.goc, &tk.khoa, self.cho_phep_loopback, self.im_lang).await {
-                Ok(noi) => viec(noi).await,
-                Err(e) => Err(e),
-            };
-            let h = match kq {
+            let email = tk.email.clone();
+            crate::luong_dung::bao_phuc_vu(&email);
+            let h = match viec(tk).await {
                 Ok(v) => return Ok(v),
                 Err(h) => h,
             };
             tracing::warn!(module = ID, tinh_nang = kn, ma = h.loi.code.as_deref().unwrap_or(""), "tài khoản không làm được lượt này");
             let Some(l) = h.ly_do else { return Err(h.loi) };
-            self.khoa_tt().be.bao_loi(&tk.email, l, kn, h.hoi_sau, bay_gio());
+            self.khoa_tt().be.bao_loi(&email, l, kn, h.hoi_sau, bay_gio());
             loi_cuoi = Some(if h.loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { h.loi });
         }
         Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan(kn)))
+    }
+
+    fn go_khoi_dich_vu(&self, bo: Vec<TaiKhoan>) {
+        let Some(me) = self.tu_than.upgrade().filter(|m| m.dich_vu.is_some()) else { return };
+        if bo.is_empty() || tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        tokio::spawn(async move {
+            let Some(dv) = &me.dich_vu else { return };
+            for t in &bo {
+                dv.go(t).await;
+            }
+        });
+    }
+
+    async fn noi(&self, tk: &TaiKhoan) -> Result<Noi, Hong> {
+        Noi::mo(&self.goc, &tk.khoa, self.cho_phep_loopback, self.im_lang).await
     }
 
     /// Hỏi máy chủ lượt này cần xác minh gì, đáp ứng nếu làm được, rồi gửi tin.
@@ -248,20 +303,28 @@ impl ChatGptWeb {
         Ok(Luot { doc: DocSse::moi(r, self.tran), tin: Doc::default(), noi })
     }
 
-    async fn mo(&self, than: &Value) -> Result<(String, Luot), LoiApi> {
+    async fn mo(&self, than: &Value) -> Result<(String, TraLoi), LoiApi> {
         let (tin, anh) = &tin_chat::doc(than, TEN)?;
         let model = ten_model(than);
-        let goi_y: &[&str] = if than["web_search_options"].is_object() { &["search"] } else { &[] };
-        let g = &Gui { tin, anh, model, suy_nghi: than["reasoning_effort"].as_str(), goi_y };
-        let l = self.xoay(CHAT, |noi| Box::pin(self.gui_tin(noi, g))).await?;
-        Ok((format!("{TIEN_TO}/{model}"), l))
+        let (tim, suy_nghi) = (than["web_search_options"].is_object(), than["reasoning_effort"].as_str());
+        let l = if let Some(dv) = &self.dich_vu {
+            let than = &than_chat(tin, anh, model, suy_nghi, tim);
+            Nguon::DichVu(self.xoay(CHAT, model, |tk| Box::pin(async move { dv.chat(&tk, than, self.im_lang, self.tran).await })).await?)
+        } else {
+            let g = &Gui { tin, anh, model, suy_nghi, goi_y: if tim { &["search"] } else { &[] } };
+            Nguon::Thang(Box::new(self.xoay(CHAT, model, |tk| Box::pin(async move { self.gui_tin(self.noi(&tk).await?, g).await })).await?))
+        };
+        Ok((format!("{TIEN_TO}/{model}"), TraLoi(l, BoBoc::default())))
     }
 
     /// Vẽ một lượt: gửi lời nhờ, chờ công cụ vẽ ghi ảnh vào hội thoại, rồi tải về.
     async fn ve_mot(&self, noi: Noi, yc: &YeuCau, tin: &[Tin]) -> Result<Vec<Vec<u8>>, Hong> {
         let model = if yc.model.is_empty() { "auto" } else { &yc.model };
         let mut l = self.gui_tin(noi, &Gui { tin, anh: &yc.anh, model, suy_nghi: None, goi_y: &["picture_v2"] }).await?;
-        let chu = l.tron().await?;
+        let mut chu = String::new();
+        while let Some(m) = l.ke().await? {
+            chu += &m;
+        }
         let hoi_thoai = l.tin.hoi_thoai.take().filter(|h| ma_sach(h)).ok_or_else(|| loi(502, "không cho biết hội thoại vừa mở", "upstream_shape_changed"))?;
         let han = tokio::time::Instant::now() + CHO_ANH;
         loop {
@@ -293,7 +356,15 @@ impl ChatGptWeb {
         let (yc, so) = (&yc, yc.so as usize);
         let mut anh = Vec::new();
         while anh.len() < so {
-            match self.xoay(ANH, |noi| Box::pin(self.ve_mot(noi, yc, tin))).await {
+            let kq = self.xoay(ANH, "auto", |tk| {
+                Box::pin(async move {
+                    match &self.dich_vu {
+                        Some(dv) => dv.ve(&tk, yc).await,
+                        None => self.ve_mot(self.noi(&tk).await?, yc, tin).await,
+                    }
+                })
+            });
+            match kq.await {
                 Ok(a) => anh.extend(a),
                 Err(e) if anh.is_empty() => return Err(e),
                 Err(e) => {
@@ -315,8 +386,9 @@ impl ChatGptWeb {
         // Tên tệp khách gửi có thể chứa thông tin riêng; OpenAI chỉ cần đuôi để đoán dạng.
         let duoi = tep.ten_tep.rsplit_once('.').map(|(_, d)| d).filter(|d| (1..=5).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("mp3");
         let v = self
-            .xoay(NGHE, |noi| {
+            .xoay(NGHE, "auto", |tk| {
                 Box::pin(async move {
+                    let noi = self.noi(&tk).await?;
                     let phan = reqwest::multipart::Part::bytes(tep.du_lieu.clone())
                         .file_name(format!("audio.{duoi}"))
                         .mime_str(&tep.kieu)
@@ -346,8 +418,13 @@ impl ChatGptWeb {
         let Some(me) = self.tu_than.upgrade() else { return };
         tokio::spawn(async move {
             let ds = me.khoa_tt().ds.clone();
-            let (mut du, mut gui_duoc) = (true, false);
+            let (mut du, mut gui_duoc, co_tk) = (true, false, !ds.is_empty());
             for t in ds {
+                if let Some(bat) = me.tat_bo_nho(&t.khoa).await
+                    && let Some(x) = me.khoa_tt().ds.iter_mut().find(|x| x.khoa == t.khoa)
+                {
+                    x.nho_bat = bat;
+                }
                 match me.hoi_mot(&t.khoa).await {
                     Ok((models, con_lai, duoc)) => {
                         let mut tt = me.khoa_tt();
@@ -366,10 +443,41 @@ impl ChatGptWeb {
                     }
                 }
             }
+            // Không có tài khoản nào thì không bật chatgpt2api lên làm gì.
+            if let Some(dv) = me.dich_vu.as_ref().filter(|_| co_tk) {
+                gui_duoc = dv.song().await;
+                du &= gui_duoc;
+            }
             let mut tt = me.khoa_tt();
             tt.hoi_lai_luc = bay_gio() + if du { LAM_MOI_GIAY } else { LAM_MOI_KHI_HONG_GIAY };
             (tt.dang_hoi, tt.gui_duoc) = (false, gui_duoc);
         });
+    }
+
+    /// Tài khoản w2a dùng chung cho mọi người gọi API, nên bộ nhớ ChatGPT (công tắc tổng `m3m`, gồm cả «tham khảo lịch sử trò
+    /// chuyện») phải tắt: đo 25/12 trên 3034, bộ nhớ bật thì hỏi «trạng thái đèn» ở hội thoại mới tinh vẫn ra trạng thái thiết bị mà
+    /// trợ lý đã gửi qua tài khoản này từ trước — ai cầm khoá gọi chatgpt-web cũng đọc được. Cờ «trò chuyện tạm» và xoá hội thoại sau
+    /// lượt không ngăn được. Đang bật thì tắt rồi đọc lại. Trả `Some(true)` khi vẫn bật, `None` khi chưa đọc được (giữ kết luận cũ).
+    async fn tat_bo_nho(&self, khoa: &str) -> Option<bool> {
+        let noi = Noi::mo(&self.goc, khoa, self.cho_phep_loopback, Duration::from_secs(30)).await.ok()?;
+        let doc = async || noi.json(noi.yeu_cau(Method::GET, "/backend-api/settings/user")).await.ok().map(|v| v["settings"]["m3m"].as_bool());
+        match doc().await? {
+            Some(false) => return Some(false),
+            Some(true) => {}
+            None => {
+                tracing::warn!(module = ID, "chatgpt.com không trả công tắc bộ nhớ theo khuôn đã biết, chưa kiểm được");
+                return None;
+            }
+        }
+        let tat = noi.yeu_cau(Method::PATCH, "/backend-api/settings/account_user_setting?feature=m3m&value=false");
+        if let Err(h) = noi.json(tat).await {
+            tracing::warn!(module = ID, ma = h.loi.code.as_deref().unwrap_or(""), "chưa tắt được bộ nhớ ChatGPT của tài khoản");
+        }
+        let con_bat = doc().await? != Some(false);
+        if con_bat {
+            tracing::warn!(module = ID, "bộ nhớ ChatGPT của tài khoản vẫn bật: không dùng tài khoản này");
+        }
+        Some(con_bat)
     }
 
     #[allow(clippy::type_complexity)]
@@ -381,6 +489,9 @@ impl ChatGptWeb {
         let v = noi.json(noi.yeu_cau(Method::POST, "/backend-api/conversation/init").json(&than)).await?;
         let muc = v["limits_progress"].as_array().into_iter().flatten();
         let con = muc.filter_map(|l| Some((l["feature_name"].as_str()?.to_string(), l["remaining"].as_i64()?, l["reset_after"].as_str().unwrap_or("").to_string()))).collect();
+        if self.dich_vu.is_some() {
+            return Ok((models, con, true));
+        }
         let v = noi.json(noi.yeu_cau(Method::POST, "/backend-api/sentinel/chat-requirements").json(&json!({}))).await?;
         Ok((models, con, Doi::doc(&v).0.is_empty() || self.xac_minh.san_sang()))
     }
@@ -431,7 +542,10 @@ impl NhaCungCapChat for ChatGptWeb {
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
         Box::pin(async move {
             let (model, mut l) = self.mo(than).await?;
-            let chu = l.tron().await?;
+            let mut chu = String::new();
+            while let Some(m) = l.ke().await? {
+                chu += &m;
+            }
             if chu.is_empty() {
                 return Err(loi(502, "đóng lượt mà không trả lời", "upstream_error").loi);
             }
@@ -493,18 +607,19 @@ impl NhaCungCapChat for ChatGptWeb {
             match doc_phien(&p["du_lieu"]) {
                 Ok(khoa) => {
                     let luc = p["luc_dau"].as_u64().or_else(|| p["luc"].as_u64()).unwrap_or(0);
-                    moi.push((luc, TaiKhoan { email: email.clone(), khoa, models: Vec::new(), con_lai: Vec::new() }));
+                    moi.push((luc, TaiKhoan { email: email.clone(), khoa, models: Vec::new(), con_lai: Vec::new(), nho_bat: false }));
                 }
                 Err(e) => tracing::warn!(module = ID, ly_do = e, "bỏ qua một phiên đã lưu"),
             }
         }
         moi.sort_by_key(|(luc, _)| *luc);
         let mut tt = self.khoa_tt();
-        let bo: Vec<String> = tt.ds.iter().filter(|t| !moi.iter().any(|(_, m)| m.email == t.email)).map(|t| t.email.clone()).collect();
-        for e in bo {
-            tt.be.go(&e);
-            tt.ds.retain(|t| t.email != e);
+        let (giu, bo) = std::mem::take(&mut tt.ds).into_iter().partition(|t| moi.iter().any(|(_, m)| m.email == t.email));
+        tt.ds = giu;
+        for t in &bo {
+            tt.be.go(&t.email);
         }
+        self.go_khoi_dich_vu(bo);
         for (_, tk) in moi {
             if let Some(t) = tt.ds.iter_mut().find(|t| t.email == tk.email) {
                 if t.khoa != tk.khoa {
@@ -551,6 +666,12 @@ impl NhaCungCapChat for ChatGptWeb {
 
     fn nghi(&self, email: &str) -> Vec<NghiViec> {
         self.khoa_tt().be.nghi(email, bay_gio())
+    }
+
+    fn goi_tai_khoan(&self, email: &str) -> Option<String> {
+        let tt = self.khoa_tt();
+        let t = tt.ds.iter().find(|t| t.email.eq_ignore_ascii_case(email.trim()))?;
+        claims(&t.khoa)["https://api.openai.com/auth"]["chatgpt_plan_type"].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
     }
 
     fn trang_thai_suc_khoe(&self) -> Option<Value> {

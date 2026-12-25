@@ -387,7 +387,7 @@ main.pg{gap:12px;max-width:1120px}
 </div></sc-if>
 </div></sc-for>
 </div>
-<sc-if value="{{tong.rong}}"><div class="k282-the" id="k282-rong"><h2>{{tong.rongTieu}}</h2><sc-if value="{{dlChuaCo}}"><span class="nhan-chua-co">{{chuaCoChu}}</span></sc-if><p class="k282-ghi">{{tong.rongChu}}</p></div></sc-if>
+<sc-if value="{{tong.rong}}"><div class="k282-the" id="k282-rong"><h2>{{tong.rongTieu}}</h2><sc-if value="{{dlChuaCo}}"><span class="nhan-chua-co">{{chuaCoChu}}</span></sc-if><p class="k282-ghi">{{tong.rongChu}}</p><sc-if value="{{tong.docLoi}}"><button type="button" class="nut nut-nho" onClick="{{tong.taiLai}}">Thử lại</button></sc-if></div></sc-if>
 <sc-if value="{{tong.coKhoa}}"><p class="k282-ghi" id="k282-khoa-api">{{tong.khoaChu}} <button type="button" class="k282-link" onClick="{{tong.moProvider}}">Xem ở trang Provider</button></p></sc-if>
 <sc-if value="{{tong.coTk}}"><label class="k282-cb"><input type="checkbox" id="dl-tu-dong-lai" checked="{{tong.tuDongLai}}" onChange="{{tong.doiTuDongLai}}">Tự đăng nhập lại khi phiên hết hạn</label></sc-if>
 
@@ -625,6 +625,8 @@ function chuThuChat(tc) {
 const NHA_KHAC = '__chua_phan_nhom';
 const TT_DN = { ok: ['Bình thường', 'ok'], xl: ['Cần xử lý', 'xl'], loi: ['Lỗi đăng nhập', 'loi'], dung: ['Tạm dừng', 'dung'], chua: ['Chưa đăng nhập', ''] };
 const TT_THU_TU = ['ok', 'xl', 'loi', 'dung', 'chua'];
+// Mốc (giây) tài khoản bị cấm mới nhất người dùng đã đóng thông báo. Tiền tố web2api_ để đăng xuất là dọn (khung.js).
+const KHOA_BI_CAM_DA_XEM = 'web2api_bi_cam_da_xem';
 const DN_HOP_DONG = { ok: 'ok', can_xu_ly: 'xl', loi: 'loi', chua: 'chua' }; // hợp đồng NV283: dang_nhap.trang_thai
 const TEN_KBM_MAC_DINH = { mat_khau: 'Mật khẩu', khoa_api: 'Khoá API', token: 'Token', cookie: 'Cookie' };
 const so = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
@@ -749,7 +751,7 @@ class Component extends DCLogic {
       tkCheDo: 'khoa', tdVanBan: '', tdXem: null, tdBo: {}, tdDangXem: false, tdDangChay: false, tdLoi: '', tdLuot: null,
       tdHangNhap: [{ email: '', matKhau: '', otp: '', hienMk: false, otpMo: false }],
       // NV225: bảng phân loại (từ /bang-phan-loai).
-      dlBang: null, dlDs: [], dlChuaCo: false, dlDuong: [] };
+      dlBang: null, dlDs: null, dlDocLoi: '', dlChuaCo: false, dlDuong: [] };
     this._den = den;
   }
   neoTk() { const m = location.hash.match(/^#tk-(.+)$/); return m ? decodeURIComponent(m[1]) : null; }
@@ -981,8 +983,25 @@ class Component extends DCLogic {
     // giữ mặc định: tên nhóm hiện id thô, nút liên kết ẩn, tự đăng nhập lại coi như BẬT.
     const hoi = (u) => K.goi('api/tai-khoan/' + u).then((r) => r.j, (e) => ({ _loi: e }));
     const [ds, bang, duong, lai] = await Promise.all(['da-luu?hien_email=true', 'bang-phan-loai', 'duong-dung', 'tu-dang-nhap-lai'].map(hoi));
-    const moi = { dlDs: (ds && Array.isArray(ds.tai_khoan)) ? ds.tai_khoan : [], dlChuaCo: !!(ds && ds._loi) && K.laChuaCo(ds._loi),
-      dlDuong: (duong && Array.isArray(duong.tai_khoan)) ? duong.tai_khoan : [] };
+    // Đọc hỏng thì giữ danh sách đang có và nói là hỏng: «chưa đọc được» khác hẳn «chưa có tài khoản».
+    const docDuoc = !!(ds && Array.isArray(ds.tai_khoan));
+    const moi = { dlChuaCo: !!(ds && ds._loi) && K.laChuaCo(ds._loi),
+      dlDocLoi: docDuoc ? '' : String((ds && ds._loi && ds._loi.message) || 'máy chủ trả dữ liệu lạ') };
+    if (docDuoc) moi.dlDs = ds.tai_khoan;
+    // Tài khoản máy chủ đã tự xoá vì nhà cung cấp cấm (7 ngày gần nhất): báo một lần, bấm đóng thì nhớ mốc đã xem.
+    const biCam = docDuoc && Array.isArray(ds.bi_cam_gan_day) ? ds.bi_cam_gan_day : [];
+    let daXem = 0;
+    try { daXem = Number(localStorage.getItem(KHOA_BI_CAM_DA_XEM)) || 0; } catch (_) { /* storage bị chặn: báo mỗi lần mở */ }
+    const moiCam = biCam.filter((x) => Number(x.luc) > daXem);
+    if (moiCam.length) {
+      const tenMod = (id) => (this.dsAi().find((m) => m.id === id) || {}).ten || id;
+      moi.ghi = 'Đã tự xoá ' + moiCam.length + ' tài khoản vì bị nhà cung cấp cấm: '
+        + moiCam.map((x) => String(x.email || x.email_che || '') + ' (' + tenMod(String(x.module_id || '')) + ')').join(', ')
+        + '. Các lượt đang chạy đã chuyển sang tài khoản khác.';
+      moi.ghiLoi = true;
+      moi.biCamLuc = Math.max.apply(null, moiCam.map((x) => Number(x.luc) || 0));
+    }
+    if (duong && Array.isArray(duong.tai_khoan)) moi.dlDuong = duong.tai_khoan;
     if (bang && !bang._loi) moi.dlBang = bang;
     if (lai && typeof lai.bat === 'boolean') moi.dlTuDongLai = lai.bat;
     this.setState(moi);
@@ -1927,15 +1946,16 @@ class Component extends DCLogic {
     const TOM = { ok: 'đang dùng được', xl: 'cần xử lý', loi: 'lỗi', dung: 'tạm dừng', chua: 'chưa đăng nhập' };
     const tong = {
       tt, lim, coTk: mo.ds.length > 0, coLoc: mo.ds.length > 3 || !!s.khuNhom, coTt: mo.ds.length > 6 || lim.length > 0 || !!s.khuTt || !!s.khuLim,
-      ghi: nhaLoc.length ? soGoc + ' tài khoản' + (soGoc < nhaLoc.length ? ', ' + nhaLoc.length + ' nơi đăng nhập' : '') + ': ' + TT_THU_TU.map((k) => [nhaLoc.filter((x) => x.tt === k).length, TOM[k]]).filter((c) => c[0]).map((c) => c.join(' ')).join(', ') + '.' : 'Chưa có tài khoản nào.',
+      ghi: nhaLoc.length ? soGoc + ' tài khoản' + (soGoc < nhaLoc.length ? ', ' + nhaLoc.length + ' nơi đăng nhập' : '') + ': ' + TT_THU_TU.map((k) => [nhaLoc.filter((x) => x.tt === k).length, TOM[k]]).filter((c) => c[0]).map((c) => c.join(' ')).join(', ') + '.' : s.dlDocLoi ? 'Chưa đọc được danh sách tài khoản.' : s.dlDs ? 'Chưa có tài khoản nào.' : 'Đang tải danh sách tài khoản…',
       coTim: mo.ds.length > 6 || !!s.khuQ, q: s.khuQ || '', doiQ: (e) => this.setState({ khuQ: e.target.value }),
       coKhoa: soKhoa > 0, khoaChu: 'Ngoài ra có ' + soKhoa + ' khoá API đã nhập cho module.', moProvider: () => this.chonTab('provider'),
       tuDongLai: s.dlTuDongLai !== false, doiTuDongLai: (e) => this.dlDoiTuDongLai(e.target.checked),
       coDnTatCa: dnTatCaDs.length > 1 || !!s.dlDnTatCaDangChay, dnTatCa: () => this.dlDangNhapTatCaNhom(), dnTatCaDangChay: !!s.dlDnTatCaDangChay,
       nhanDnTatCa: s.dlDnTatCaDangChay ? 'Đang đăng nhập lần lượt…' : 'Đăng nhập cả ' + dnTatCaDs.length + ' nơi chưa vào được',
       dnTatCaKq: (s.dlDnTatCaKq || []).map((k) => ({ email: k.email, chu: k.noi + ': ' + chuThuong(k.trang_thai === 'loi' ? (NHAN_LOI[k.ma_loi] || 'Lỗi' + (k.ma_loi ? ' (' + k.ma_loi + ')' : '')) : (NHAN_TT[k.trang_thai] || [k.trang_thai])[0]) })),
-      rong: locDs.length === 0, rongTieu: mo.ds.length ? 'Không có tài khoản nào khớp' : 'Thêm tài khoản đầu tiên',
-      rongChu: mo.ds.length ? 'Bỏ bớt điều kiện lọc hoặc chọn nhà khác.' : 'Mỗi tài khoản chỉ cần thêm một lần. Hệ thống tự đăng nhập, giữ phiên và đăng nhập lại khi phiên hết hạn.'
+      rong: locDs.length === 0 && (!!s.dlDs || !!s.dlDocLoi), docLoi: !!s.dlDocLoi, taiLai: () => this.taiDlDs(),
+      rongTieu: s.dlDocLoi ? 'Chưa đọc được danh sách' : mo.ds.length ? 'Không có tài khoản nào khớp' : 'Thêm tài khoản đầu tiên',
+      rongChu: s.dlDocLoi ? 'Tài khoản đã lưu không bị xoá. Lý do: ' + s.dlDocLoi : mo.ds.length ? 'Bỏ bớt điều kiện lọc hoặc chọn nhà khác.' : 'Mỗi tài khoản chỉ cần thêm một lần. Hệ thống tự đăng nhập, giữ phiên và đăng nhập lại khi phiên hết hạn.'
     };
     // Chip nhà: LỌC thật.
     const nha = [{ id: '', nhan: 'Tất cả', dem: String(mo.ds.length) }].concat(mo.nhaIds.map((n) => ({ id: n, nhan: mo.tenNha(n), dem: String(mo.ds.filter((x) => x.nha === n).length) })).filter((c) => c.dem !== '0' || c.id === s.khuNhom))
@@ -1961,13 +1981,25 @@ class Component extends DCLogic {
         return con ? chip(con, v.m.ten) : { id: v.m.id, ten: '+ ' + v.m.ten, cls: ' trong', cham: '', ttChu: 'Chưa dùng', tieuDe: 'Đăng nhập ' + v.m.ten + ' bằng ' + x.ten, on: false, tat: !!s.dlDangLuu, pick: () => this.dlThemDichVu(x, v.m, v.cach) };
       }));
     };
+    // Gói thật (module đọc từ phiên) và đường nối bằng mã đã liên kết, để biết tài khoản nào Free, tài khoản nào có Codex.
+    const goiVaLienKet = (id) => {
+      const d = (Array.isArray(s.dlDuong) ? s.dlDuong : []).find((y) => y && y.id === id);
+      if (!d) return [];
+      const ra = d.goi ? ['Gói ' + String(d.goi).charAt(0).toUpperCase() + String(d.goi).slice(1)] : [];
+      (Array.isArray(d.duong) ? d.duong : []).filter((y) => y && y.lien_ket && y.trang_thai !== 'chua_lien_ket').forEach((y) => {
+        const het = y.trang_thai === 'het_han_muc' || (y.han_muc && typeof y.han_muc === 'object' && y.han_muc.het);
+        const song = y.trang_thai === 'san_sang' || y.trang_thai === 'het_han_muc';   // hết lượt mà phiên còn sống
+        ra.push(y.lien_ket + (song ? (het ? ' hết lượt' : ' đã nối') : ' cần liên kết lại'));
+      });
+      return ra;
+    };
     const hangTk = locDs.filter((x) => !coTrongLoc.has(x.goc)).map((x) => {
       const dv = laDanhTinh(x.mod) ? chipDv(x) : [];
       const moDong = !!tkChon && (tkChon.id === x.id || (dv.length > 0 && tkChon.goc === x.id));
       const buoc = (s.dlBuoc || {})[x.id];
       return {
         id: x.id, domId: 'tk-' + x.id, ten: x.ten, cls: x.ttCls, ttChu: x.ttChu, mo: moDong, moCls: moDong ? ' mo' : '',
-        phu: [x.nhaTen, x.loai, buoc || x.ttNhan].concat(x.vai ? [TEN_VAI[x.vai] || x.vai] : []).join(' · '),
+        phu: [x.nhaTen, x.loai, buoc || x.ttNhan].concat(x.vai ? [TEN_VAI[x.vai] || x.vai] : [], goiVaLienKet(x.id)).join(' · '),
         tieuDe: x.ttChu, huy: huyCua(x), mui: moDong ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6', bat: () => this.khuChonTk(moDong ? '' : x.id),
         coDn: !!x.mod && !!x.mod.dang_nhap_tu_dong && (x.raw.kieu_bi_mat || 'mat_khau') === 'mat_khau' && x.tt !== 'ok' && x.tt !== 'dung' && !moDong,
         dangDn: !!buoc, nhanDn: buoc ? 'Đang đăng nhập…' : 'Đăng nhập', dn: () => { this.khuChonTk(x.id); this.dlDangNhapDaLuu(x.mod, x.id); },
@@ -2437,7 +2469,11 @@ class Component extends DCLogic {
       tenNguoiDung: K.tenNguoiDung(s.nguoiDung),
       nhanVai: s.nguoiDung ? (s.nguoiDung.vai === 'admin' ? 'Quản trị viên' : 'Người dùng') : '',
       dangXuat: () => K.dangXuat(),
-      coMsg: !!s.ghi, msg: s.ghi, msgVai: s.ghiLoi ? 'alert' : 'status', dongMsg: () => this.setState({ ghi: '' }),
+      coMsg: !!s.ghi, msg: s.ghi, msgVai: s.ghiLoi ? 'alert' : 'status',
+      dongMsg: () => {
+        if (s.biCamLuc) { try { localStorage.setItem(KHOA_BI_CAM_DA_XEM, String(s.biCamLuc)); } catch (_) { /* storage bị chặn */ } }
+        this.setState({ ghi: '', biCamLuc: 0 });
+      },
       msgSt: 'display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;font-size:13px;' + (s.ghiLoi ? 'border:1px solid #F1C4BE;background:#FBE4E1;color:#8A1C12' : 'border:1px solid #BFE0D9;background:#E8F4F1;color:#0B5A53'),
       msgNutSt: 'flex:0 0 auto;width:32px;height:32px;border:0;border-radius:50%;background:transparent;font-size:16px;line-height:1;padding:0;color:' + (s.ghiLoi ? '#8A1C12' : '#0B5A53'),
       coBang: !!tn && !s.dangTai, tab: s.tab, tieuMuc,

@@ -273,6 +273,9 @@ fn tao_client_ghim_ip(
         .map_err(|_| "Không khởi tạo được kết nối HTTP".to_string())
 }
 
+/// Độ dài tối thiểu để một khoá/giá trị header được coi là bí mật khi lọc tên model của nguồn từ xa.
+const DO_DAI_BI_MAT_LOC_MODEL: usize = 8;
+
 fn gan_header_tu_xa(
     mut rb: reqwest::RequestBuilder,
     api_key: Option<&str>,
@@ -438,7 +441,19 @@ async fn goi_probe_models(
                 }
             };
             match trich_danh_sach_models_tu_json(&body) {
-                Ok(models) => {
+                Ok(mut models) => {
+                    // Tên model được lưu và trả nguyên ở /v1/models: nguồn phản chiếu khoá hay giá trị header bí mật vào id/nhãn
+                    // thì bỏ model đó (so với chính bí mật đã khai, như `che_khoa`, không dò từ khoá). Bỏ model là mất thật,
+                    // nên chỉ xét bí mật đủ dài: giá trị header ngắn («1», «vn») trùng tình cờ với tên model thường.
+                    let truoc = models.len();
+                    let bi_mat: Vec<&str> =
+                        nhay_cam.iter().map(String::as_str).filter(|b| b.chars().count() >= DO_DAI_BI_MAT_LOC_MODEL).collect();
+                    models.retain(|(mid, nhan)| {
+                        !bi_mat.iter().any(|b| mid.contains(b) || nhan.as_deref().is_some_and(|n| n.contains(b)))
+                    });
+                    if models.len() < truoc {
+                        tracing::warn!(bo = truoc - models.len(), "bỏ model có tên chứa bí mật của nguồn từ xa");
+                    }
                     return Ok(KetQuaProbeModels {
                         ok: true,
                         status: Some(status),
@@ -1655,12 +1670,30 @@ async fn api_them_tu_xa(State(state): State<AppState>, req: Request) -> Response
     )
     .await;
     let suc_khoe = match probe {
-        Ok(kq) => json!({
-            "ok": kq.ok,
-            "do_tre_ms": kq.do_tre_ms,
-            "so_model": kq.models.len(),
-            "loi": kq.loi,
-        }),
+        Ok(kq) => {
+            // Ghi luôn danh sách vừa thăm dò vào sổ model như «làm mới model», để model hiện ở /v1/models ngay
+            // khi đăng ký xong thay vì phải bấm tay (đo 24/12: đăng ký Qwen xong /v1/models không có gì).
+            let ghi_so = if kq.ok && !kq.models.is_empty() {
+                let _khoa = state.modules.khoa_ghi.lock().unwrap_or_else(|e| e.into_inner());
+                // Trong lúc thăm dò, nguồn có thể đã bị xoá hoặc đăng ký lại cùng id với địa chỉ khác: chỉ ghi khi bản ghi
+                // còn đúng là nguồn vừa thăm dò, không thì bỏ qua (danh sách đó không còn của ai).
+                match tim_ban_ghi_tu_xa(&state.cau_hinh.data_dir, &id) {
+                    Ok(Some(bg)) if bg.get("base_url").and_then(Value::as_str) == Some(base_url.as_str()) => {
+                        kho_module::cap_nhat_model_so_module(&state.cau_hinh.data_dir, &id, &kq.models).err()
+                    }
+                    Ok(_) => None,
+                    Err(e) => Some(e),
+                }
+            } else {
+                None
+            };
+            json!({
+                "ok": kq.ok,
+                "do_tre_ms": kq.do_tre_ms,
+                "so_model": kq.models.len(),
+                "loi": kq.loi.or(ghi_so.map(|e| format!("Không lưu được sổ model: {e}"))),
+            })
+        }
         Err(e) => json!({
             "ok": false,
             "do_tre_ms": Value::Null,

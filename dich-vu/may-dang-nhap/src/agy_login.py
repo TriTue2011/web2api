@@ -31,7 +31,7 @@ from .auto_login import (
     do_google_login_steps,
     tren_accounts,
 )
-from .browser_pool import pool
+from .browser_pool import ma_loi_ban, pool
 from .gemini_web_login import _pick_google_account
 
 logger = logging.getLogger(__name__)
@@ -259,6 +259,7 @@ async def _run_inner(session: AgyLoginSession, password: str, auth_url: str, sta
     except Exception as exc:
         logger.exception("agy_login lỗi profile=%s", session.profile)
         session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
         # Thông báo lỗi của trình duyệt có thể chứa URL (kèm mã) — chỉ giữ tên kiểu lỗi.
         session.error = f"Lỗi trình duyệt: {type(exc).__name__}"
         session.completed_at = time.time()

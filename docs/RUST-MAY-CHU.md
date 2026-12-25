@@ -504,6 +504,23 @@ Mỗi tệp mã hoá trên đĩa tuân theo cấu trúc nhị phân chính xác 
 
 ---
 
+### 9. Lệnh khôi phục quản trị (`src/khoi_phuc_quan_tri.rs`, bản Rust của `app/khoi_phuc_quan_tri.py`)
+
+Mất mật khẩu hoặc thiết bị 2FA của admin thì người vận hành vào máy chủ chạy
+`web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau <mật khẩu>]` hoặc
+`web2api-may-chu khoi-phuc-quan-tri tat-2fa [--ten <tên>]` (tên tệp chạy tuỳ cách đóng gói; trong container:
+`docker exec -it -u <người dùng của máy chủ> <container> <tệp chạy> khoi-phuc-quan-tri …`).
+Không có đường web tương đương (test `khong_co_duong_web_goi_toi` ghim: chỉ `main.rs` gọi tới mô-đun). Đặt lại mật khẩu
+thì bật lại tài khoản, tắt 2FA và thu hồi phiên đăng nhập web của admin đó; `tat-2fa` cũng thu hồi phiên web. Kho phiên
+hỏng thì dừng trước khi đổi gì; mật khẩu tự sinh in ra stdout một lần ngay khi đã đổi, không vào nhật ký. Khoá ghi kho chỉ
+có trong một tiến trình, nên lệnh chờ 1 giây rồi đọc lại kho: máy chủ đang chạy ghi đè cùng lúc thì báo lỗi để chạy lại.
+Mỗi lần dùng ghi một dòng kênh `quan_tri`. Mã thoát 0 xong; 2 lỗi dự kiến (sai cú pháp, không có hoặc nhiều admin mà thiếu
+`--ten`, mật khẩu yếu, không đọc được thư mục dữ liệu, bị ghi đè); 1 lỗi bất ngờ (không in được kết quả). Không chạm được:
+phiên màn hình trình duyệt từ xa (noVNC) và khoá đăng nhập sai, vì nằm trong bộ nhớ tiến trình máy chủ; lệnh nói rõ điều
+này ở kết quả, nghi bị chiếm thì khởi động lại máy chủ. Chạy bằng đúng người dùng của tiến trình máy chủ
+(`docker inspect --format '{{.Config.User}}' <container>`): chạy bằng root khi máy chủ chạy bằng uid khác sẽ ghi lại tệp
+kho thuộc root, máy chủ không đọc được nữa.
+
 ## (c) Hệ module KHÔNG Python
 
 Hiện tại `modules/` có **47 thư mục module** (theo khảo sát thực tế):
@@ -814,9 +831,15 @@ theo module → module có khả năng (501 `capability_not_supported`) → ki�
   nên danh sách một phần tử có thể không được nhận. Chỉ khi kiểm (đếm tệp, tìm trường) mới coi `image[]` và `image` là một.
   Tên tệp được làm sạch (bỏ đường dẫn, ký tự điều khiển, dấu nháy; tối đa 120 ký tự).
 - Module từ xa dùng chung đường chuyển tiếp với các đường JSON (`tuyen::gui_tu_xa`): cùng kiểm SSRF + ghim IP, cùng che
-  khoá, cùng chuẩn hoá lỗi và giữ `Retry-After`. Nhà cung cấp dựng sẵn nhận qua `NhaCungCapChat::goi_kha_nang_tep`
+  khoá, cùng chuẩn hoá lỗi và giữ `Retry-After`. Mọi lượt qua đường này (trừ danh sách model) chiếm một chỗ trong hàng của
+  module (`hang_doi_tu_xa.rs`, như `HangDoiDongThoi` bản Python): `gioi_han_dong_thoi` lượt cùng lúc (1–8, thiếu thì 1),
+  lượt dư xếp hàng theo thứ tự đến, tối đa 64 chỗ chờ TỔNG trên mọi module và 30 s; quá thì 429 `rate_limit_exceeded` +
+  `Retry-After: 30`. Lượt đang chờ trả tạm chỗ đồng thời chung của `/v1` (để một máy chậm không làm nghẽn nguồn khác) nhưng vẫn
+  giữ thân yêu cầu, nên trần chờ tổng là thứ chặn bộ nhớ. Luồng SSE giữ chỗ tới khi hết luồng hoặc khách ngắt. Chưa có mạch ngắt như bản Python. Nhà cung cấp dựng sẵn nhận qua `NhaCungCapChat::goi_kha_nang_tep`
   (mặc định 501). Module Python cục bộ chưa có bản Rust vẫn trả 501 `not_yet_ported`.
-- Test: `tests/v1_tep.rs` (7 ca, đích giả ghi lại thân thô) và 3 test đơn vị trong `yeu_cau_tep.rs`.
+- Thân đã đọc (sau trần `WEB2API_THAN_TOI_DA_MB`) được tách bằng `multer` trực tiếp, không qua extractor `Multipart` của axum:
+  extractor đó áp lại trần mặc định 2 MB của axum nên ảnh sửa trên 2 MB từng bị trả `invalid_multipart`.
+- Test: `tests/v1_tep.rs` (7 ca, đích giả ghi lại thân thô) và 5 test đơn vị trong `yeu_cau_tep.rs` (kể cả thân 3 MB).
 - Dùng với máy chủ cộng đồng nói chuẩn OpenAI (Speaches cho nghe/đọc, TEI hoặc Infinity cho nhúng/xếp hạng): khai module
   từ xa trỏ tới chúng với `kha_nang` `nghe`/`noi`/`nhung`/`xep_hang` — không cần thêm mã vào lõi. Tên đường chính xác của
   từng dự án phải đối chiếu README/`/docs` của dự án đó trước khi viết tài liệu module (chưa kiểm).
@@ -884,16 +907,23 @@ thư mục dữ liệu**: refresh token chỉ dùng một lần, hai bên cùng 
 | Danh sách model, hạn mức còn lại | Chạy |
 | Tải tệp lên | Chạy |
 | Chuyển giọng nói thành chữ (`/v1/audio/transcriptions`, model `chatgpt-web/transcribe`) | Chạy |
-| Trò chuyện, vẽ ảnh, sửa ảnh | Đã viết đủ, nhưng OpenAI đòi ba mã xác minh do trang chatgpt.com tự sinh (`turnstile`, `proofofwork`, `so`) và trả 403 khi thiếu |
+| Trò chuyện, vẽ ảnh, sửa ảnh | Gọi thẳng thì OpenAI đòi ba mã xác minh do trang chatgpt.com tự sinh (`turnstile`, `proofofwork`, `so`) và trả 403 khi thiếu. Đi qua chatgpt2api (xem dưới); trò chuyện chạy (24/12/2026, 16,5 giây lượt đầu); vẽ và sửa ảnh **mới thử với máy chủ giả** |
 
-- **Mã xác minh:** w2a không tạo và không lấy các mã này. Mỗi lượt vẫn hỏi lại OpenAI, không bị đòi thì gửi luôn. Bị đòi thì trả
+- **chatgpt2api** (`chatgpt_web/tu_chay.rs`, `dich_vu.rs`): có tệp `/usr/local/bin/chatgpt2api` thì w2a tự chạy dự án basketikun/chatgpt2api làm
+  tiến trình con, và trò chuyện, vẽ, sửa ảnh đi qua đó. Dựng tệp, cập nhật hoặc tách ra container riêng: `dich-vu/chatgpt2api/README.md`.
+  w2a giữ tài khoản và việc đổi tài khoản; mỗi tài khoản được ghim bằng một `type` và một
+  khoá người dùng riêng trong dịch vụ, nên lượt nào cũng ra đúng tài khoản w2a chọn. Mất ghim thì bị từ chối rồi w2a nạp lại, không ra
+  nhầm tài khoản. Dịch vụ mở luồng bằng mã 200 trước khi biết có gửi được không, nên w2a đợi chữ đầu tiên rồi mới trả lời khách; hỏng trước
+  lúc đó thì đổi tài khoản, hỏng sau đó thì báo lỗi. Lời của dịch vụ chỉ vào nhật ký vì có thể là tiếng Trung.
+- **Model theo tài khoản:** gọi đích danh một model thì chỉ thử những tài khoản có model đó; không tài khoản nào có thì trả 404.
+- **Không có chatgpt2api:** w2a không tạo và không lấy các mã xác minh. Mỗi lượt vẫn hỏi lại OpenAI, không bị đòi thì gửi luôn. Bị đòi thì trả
   501 `verification_required`, nêu tên các mã, và model trò chuyện không hiện trong `/v1/models`. Chỗ nối là `chatgpt_web/xac_minh.rs`.
 - **Đường OpenAI mở cho ứng dụng ngoài** là Codex (`openaicodex`). «Sign in with ChatGPT» cần gói Go trở lên theo trang trợ giúp của OpenAI
   (đọc 24/12/2026).
 - Nhiều tài khoản: 3 làm việc, còn lại dự trữ; hết hạn mức hoặc phiên hỏng thì chuyển. Sức khoẻ module có tên gói (`goi`), lúc phiên hết
   hạn (`phien_het_luc`) và hạn mức từng việc.
 - Phiên còn dưới 2 ngày thì được đọc lại từ hồ sơ trình duyệt của lần đăng nhập trước, không nhập mật khẩu (xem «Tự đăng nhập lại»).
-  Bài thử: `tests/chatgpt_web.rs`, với máy chủ giả.
+  Bài thử: `tests/chatgpt_web.rs`, với chatgpt.com giả và dịch vụ gửi tin giả.
 
 ## Module `claude-web` (trò chuyện bằng tài khoản claude.ai)
 
@@ -946,6 +976,19 @@ Hiện có `gemini-web`, `claude-web`, `chatgpt-web` và `muse2api`.
   lại máy chủ không mất phiên.
 - `gemini-web` luôn được đăng ký, ẩn cho tới khi cài module, khai cookie hoặc có tài khoản đăng nhập tự động. Khai
   `W2A_GEMINI_COOKIES_FILE` thì tài khoản đăng nhập tự động vẫn được dùng thêm.
+- **Tài khoản bị nhà cung cấp cấm thì tự xoá.** Chỉ dựa vào mã có cấu trúc trên trang lỗi của chính nhà cung cấp: `may-dang-nhap`
+  đọc payload của `https://auth.openai.com/error` (`errorCode = account_deactivated` hoặc `kind = AccountDeactivated`) và trả
+  `error_code: "account_deactivated"` trong trạng thái phiên, ở cả đường email lẫn đường qua Google. w2a thấy mã đó (dù trạng
+  thái là `failed` hay `need_human`) thì coi là kết quả cuối `tai_khoan_bi_cam`: xoá tài khoản như khi quản trị bấm xoá (phiên,
+  sổ thử lại, chốt «cần người» đi theo), ghi nhật ký quản trị mức `canh_bao` và gửi một câu tới các nơi nhận báo của sổ thiết bị
+  (`cau_hinh_bao`, nếu đang bật). Tài khoản bị cấm giữa lúc đang dùng đi đúng đường này: lượt chat đổi tài khoản khác ngay, phiên
+  hỏng kích vòng tự đăng nhập lại, trang lỗi trả mã, tài khoản bị xoá. Lỗi khác (hết giờ, sai mật khẩu, captcha, mã lạ) không
+  bao giờ làm xoá tài khoản.
+  Vì tài khoản đã xoá không còn dòng nào để hiện lỗi, máy chủ giữ một sổ riêng `bi_mat/_tai_khoan_bi_cam.json` (7 ngày, tối đa
+  50 mục, chỉ email, `module_id` và mốc giây). `GET /api/tai-khoan/da-luu` trả thêm `bi_cam_gan_day: [{email_che, module_id,
+  luc}]` (có `email` khi gọi kèm `hien_email=true`), mới nhất trước. Trang AI hiện một thông báo đỏ «Đã tự xoá N tài khoản vì
+  bị nhà cung cấp cấm…» cho tới khi người dùng bấm đóng; trình duyệt chỉ nhớ mốc `luc` đã xem trong `localStorage`
+  (`web2api_bi_cam_da_xem`, bị dọn khi đăng xuất), không nhớ email.
 
 ## Combo và danh sách chọn model
 
@@ -976,6 +1019,19 @@ Không có tên model nào ghi sẵn trong mã. Máy chủ hỏi Google (`GetUse
 - Đường truyền mặc định là `moi` khi đã khai `W2A_GEMINI_BOTGUARD_URL`, còn lại là `cu`; đặt `W2A_GEMINI_DUONG_TRUYEN` để ép.
 - **Giới hạn, đo 24/12/2026:** Google trả `400` cho đường `cu`, còn đường `moi` đòi mã chống bot mà kho này không kèm phần tạo.
   Vì vậy bản Rust lấy kho này về chưa trò chuyện được bằng `gemini-web`; dùng `gemini-api` (khoá API) cho Gemini.
+- **Gỡ dấu ngôi sao trên ảnh Gemini** (`src/anh_ai/xoa_dau.rs`, trường `xoa_dau_anh` của module, mặc định bật; `false`, `0`, `tat`
+  là tắt). Ảnh Gemini vẽ được gỡ dấu bằng cách đảo phép trộn alpha với mặt nạ dấu đã biết (48, 96 px và dấu mờ đời 2), chỉ khi dò
+  thấy dấu bằng tương quan chuẩn hoá và khớp năng lượng biên; không thấy thì trả nguyên ảnh. Nhận PNG, JPEG, WebP tĩnh; ảnh
+  động để nguyên; giữ kênh trong suốt. Thuật toán và mặt nạ lấy từ bản Python của c2a (giấy phép MIT, allenk và GargantuaX).
+- **Tạo video** (model `gemini-web/video`, khả năng `video`, chỉ ở đường truyền `moi`): `POST /v1/videos` chọn sẵn công cụ «Tạo
+  video» của trang (cờ 4 ở trường 3 của cờ hội thoại, chế độ 11 ở trường 50, khung ở `meta[10][7][1][4]` và mã tính năng ở
+  trường 56: 16:9 = 1/16, 9:16 = 2/17; `aspect_ratio`/`size` có rộng < cao thì chọn dọc, còn lại ngang; ảnh mở đầu gửi kèm như
+  tệp). Khối video là trường 60 của nội dung giàu (đo trên chạy thật 24/12: có cả khi tài khoản không được tạo video, khi đó
+  không có địa chỉ nào). Máy chủ gom mọi địa chỉ http(s) trong khối, tải lần lượt qua bộ kiểm miền Google (cookie chỉ gửi đúng
+  miền, kiểm từng lần chuyển hướng), mã 206 nghĩa là còn đang dựng nên chờ 10 giây rồi hỏi lại, và chỉ nhận tệp có byte đầu là
+  MP4 (`ftyp`) hoặc WebM; ảnh xem trước bị bỏ. Trần tệp `VIDEO_TOI_DA_MB`. Hết lượt video chỉ cho tài khoản nghỉ việc `video`.
+  Chỉ đổi tài khoản khi Gemini chưa nhận việc; Gemini trả lời bằng chữ (ví dụ tài khoản không có gói được tạo video) thì báo
+  `video_not_available` kèm nguyên văn câu trả lời.
 
 ## Cổng riêng tư: AI ngoài nhà nhận được gì (`src/rieng_tu/`)
 
@@ -994,6 +1050,22 @@ qua một chỗ là `rieng_tu::cong_ra` hoặc `loc_tu_xa`. Module từ xa trong
 
 **Không che được:** tên người và địa chỉ viết bằng lời mà chủ nhà chưa khai; chữ nằm trong ảnh, PDF, tệp ghi âm; chữ gửi
 để đọc thành tiếng, vẽ ảnh hay nhúng. Muốn chắc chắn thì cấm tệp ra ngoài và dùng AI chạy trong nhà.
+
+## Sổ lượng dùng theo tài khoản (`src/luong_dung.rs`)
+
+Bản Rust của `app/luong_dung_tai_khoan.py` (NV197d), cùng khuôn tệp `<data>/luong_dung_tai_khoan.json` nên cột «dùng hôm nay /
+7 ngày» và «đang dùng» của danh sách tài khoản đọc chung. Ghi ở một điểm: cổng riêng tư (`rieng_tu::CongRa`) bọc mọi lượt
+`chat`, `chat_luong`, `goi_kha_nang`, `goi_kha_nang_tep` trong một ngữ cảnh riêng của lượt (`tokio::task_local`); nhà cung cấp
+gọi `luong_dung::bao_phuc_vu(email)` ngay khi chọn tài khoản (đổi tài khoản thì gọi lại, tài khoản cuối được tính). Hiện có ở
+`chatgpt-web`, `gemini-web`, `grok-web`, `meta-ai`, `claude-web`, `muse2api`. Sau lượt, cổng đổi (module, email) sang mã tài
+khoản đã lưu và ghi: 2xx là một lượt, lỗi theo mã HTTP (429 hạn mức kèm `het_han_muc_den` theo `retry-after` hoặc 1 giờ,
+401/403 hết phiên, còn lại khác). Như bản Python ghi mỗi lần thử, tài khoản hỏng giữa lượt rồi đổi sang tài khoản khác cũng được ghi lỗi của nó (hai điểm chung:
+`be_tai_khoan::Be::bao_loi` cho mọi nguồn dùng bể chung, `danh_dau_loi` của gemini-web), nên tài khoản vừa hết lượt có ngay
+`het_han_muc_den` dù tài khoản sau phục vụ được. Việc đưa sang `tokio::spawn` trong lượt phải bọc `luong_dung::mang_theo`, không thì
+tài khoản nó báo bị mất. Luồng tính là thành công lúc nhà cung cấp trả luồng. Không khớp tài khoản đã lưu nào (khai
+cookie tay, việc nền) thì không ghi. Giữ 90 ngày mỗi tài khoản, tối đa 500 tài khoản; sổ hỏng thì ghi lại từ đầu; mọi lỗi sổ
+chỉ vào nhật ký, không làm hỏng lượt gọi. Chưa có: số token và hạn mức đọc từ tiêu đề nhà cung cấp (bản Python đọc ở bộ chuyển
+tiếp OpenAI dùng chung).
 
 ## Module chạy thẳng bằng Rust, không phải nguồn AI (`src/module_rust/`)
 
@@ -1029,6 +1101,7 @@ Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một d
 | `tien-ich-doi-song` | chỉ đường, tìm địa điểm (tên, địa chỉ, toạ độ, link Google Maps), bản tin gom gửi theo giờ | máy chủ OSRM mẫu mà bản Python dùng chỉ có tuyến ô tô nên đi bộ cũng ra 5,8 phút cho 2,8 km; bản này dùng Valhalla có tuyến riêng cho xe máy, xe đạp, đi bộ và câu chỉ dẫn tiếng Việt; không khớp tên thì tìm gần đúng qua Photon; hai đầu ở hai tỉnh mà câu hỏi không nói thì nhắc hỏi lại thay vì từ chối; dịch vụ tìm đường hỏng vẫn có link bản đồ; nơi đi, nơi đến không vào nhật ký; bản tin do máy chủ tự gửi đúng giờ, gửi bù khi lỡ giờ, gửi hỏng thì giữ lại | vùng khoảng cách của radar, kiểm dấu câu, chia lô văn bản: không nơi nào trong kho gọi tới; tóm tắt bản tin bằng AI |
 | `dich` | dịch văn bản (giữ nguyên mã, link, Markdown), từ điển và thuật ngữ riêng | không còn hỏi khoá khách và địa chỉ của chính máy chủ; để trống model thì tự chọn và tự chuyển nhà cung cấp khi hỏng; gửi cả đoạn văn với dấu ⟦số⟧ thay cho mã và link rồi kiểm đủ dấu, bản Python cắt câu thành mảnh; thuật ngữ nằm trong lời dặn, từ nào chưa được dùng thì nêu tên; từ không có trong từ điển thì hỏi AI | tự nhận tiếng nguồn chỉ biết chắc tiếng Việt, tiếng khác để model tự nhận; dịch tệp |
 | `hoa-don` | đọc hoá đơn điện tử (XML, chữ từ PDF), tự kiểm phép tính và thuế, đối chiếu với danh mục (dán bảng hoặc tệp Excel) | số trong XML và Excel đọc theo kiểu máy (bản Python đọc `1.234` thành 1234); khác quy cách có chữ số thì không ghép (A4 với A3); đọc mọi sheet; quy đổi giá đã gồm thuế | nhận thẳng tệp PDF; ô chọn tệp trên giao diện |
+| `tro-ly` | trả lời tin nhắn riêng từ mọi kênh: hiểu câu không dấu, viết tắt, gõ sai; làm việc bằng thiết bị và công cụ của mọi module; nhớ, tóm tắt, rút hồ sơ, học từ lần sai | bản Python chưa có vòng hỏi AI nên đây là phần viết mới; việc nguy hiểm vào hàng chờ kể cả khi quản trị nhắn; đọc dữ liệu từ ngoài rồi thì việc ghi phải hỏi lại; câu quen làm ngay không qua AI; đo 24/12 với Claude: 1,7–4,7 giây một câu, trên nhà giả 296 thiết bị | trả lời trong nhóm; ảnh, tệp, ghi âm gửi kèm; nhắc hẹn |
 | `tuvanhanh` | canh máy chủ và báo chủ nhà: tài khoản AI hỏng vì sao, hết tài khoản dùng được, phiên hết hiệu lực, module lỗi, đĩa còn dưới 15% | chỉ báo, vì lõi Rust đã tự làm mới phiên, đăng nhập lại và chuyển tài khoản; chuyện còn ở hai lượt kiểm (5 phút một lượt) mới báo, báo một lần, hết hẳn thì báo thêm một tin, khởi động lại không báo lại; nơi nhận dùng chung cả nhà, đặt bằng «dat_noi_nhan»; bỏ ba công tắc không làm gì (tự cài module, giải CAPTCHA, tự đăng ký) | hỏi và nhận trả lời `cl <số>` (bản Python cũng chưa có nơi gọi) |
 | `van-phong` | đọc Word, Excel, PowerPoint thành Markdown; chép chữ trong ảnh bằng AI; soạn Word, Excel; sửa sâu tệp Office qua `dich-vu/van-phong-office` khi bật | đọc được tệp ngay trong máy chủ, không cần dịch vụ phụ; chép ảnh không hỏi khoá hay địa chỉ, model không nhận được ảnh hoặc lặp mãi một dòng thì sang model khác; tệp Word có kiểu tiêu đề thật và viền bảng; ô Excel là số thì ghi thành số, số đọc được hai cách («1.234») để dạng chữ và báo; tệp đã sửa ở dịch vụ Office lấy về được | đọc PDF; nhiều ảnh trong một lượt; ô chọn tệp trên giao diện |
 | `chay-ma` | soi lỗi mã Python, chạy thử qua `dich-vu/chay-ma` khi bật | mặc định không có thiết bị chạy mã; lần chạy nào cũng phải đồng ý và người duyệt đọc được trọn mã; mã chạy lỗi vẫn trả đủ stdout, stderr, phân biệt với «không chạy» | — |
@@ -1045,6 +1118,14 @@ Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một d
 
 `gemini-api` và `grok-api` cài theo cùng đường này: từng khoá được thử bằng `GET /models`, khoá mới bị từ chối thì bỏ, khoá đã
 lưu mà đang trục trặc thì giữ. Trước đây hai module này chỉ được nhận lúc khởi động, nên máy mới nhập khoá lần đầu bị trả 501.
+
+**Video Veo của `gemini-api`** (`src/gemini_veo.rs`, móc `video` của bộ chuyển tiếp): Veo không có đường tương thích OpenAI, nên
+một lượt `/v1/videos` chạy trọn ba bước ở API gốc — tạo việc (`POST …/v1beta/models/<model>:predictLongRunning`), hỏi thao tác mỗi
+10 giây tới khi `done`, tải tệp — rồi trả tệp như mọi nguồn video khác (hạn 15 phút và sổ việc ở `tao_video`). Tạo việc đi qua vòng
+xoay khoá chung (khoá hạng miễn phí bị từ chối thì nghỉ riêng việc «video», chat không ảnh hưởng); hỏi và tải dùng đúng khoá đã tạo.
+Khoá chỉ đi ở `x-goog-api-key`, chỉ gửi tới máy của `base_url`: tệp ở máy Google thật thì tải qua máy của `base_url` (proxy), chuyển
+hướng sang máy khác thì bỏ khoá, mỗi chặng qua bộ kiểm SSRF công khai và ghim IP. Danh sách model gắn nhãn «video»/«anh» từ danh sách
+API gốc (`supportedGenerationMethods`, như `_kha_nang` của bản Python). Chưa kiểm với Google thật (cần khoá dự án có thanh toán).
 
 **Phiên dán tay** ở trang Module (`NhaCungCapChat::truong_cookie`): cookie của `claude-web`, `muse2api`, `grok-web`, `gemini-web` và refresh
 token của `openaicodex`. Mỗi dòng là một tài khoản. Nơi cung cấp phải nhận thì mới lưu, và dùng được ngay không cần khởi động lại; mục hỏng
@@ -1084,7 +1165,6 @@ gọi dạng `anh_ai/<nơi>/<tên model>`. Viết lại theo tài liệu của t
 **Module không chuyển sang Rust:**
 
 - `ho-so-google`: đăng nhập và giữ hồ sơ Google là việc của `dich-vu/may-dang-nhap`, máy chủ gọi thẳng dịch vụ đó.
-- `tro-ly`: khối dựng sẵn cho một vòng lặp AI chưa từng được viết; không có hành động nào cho người dùng và không nơi nào gọi tới.
 - `maytram`: bản Python chưa dùng được với máy thật, vì lõi chưa có đường cho máy trạm nối vào và chưa có chương trình chạy trên máy trạm.
 - `register`: cần máy chủ thư riêng (Inbucket) để nhận mã; chưa chuyển.
 - `nhaptaikhoan`: bản Python chỉ cất tài khoản nhập từ 9router, sub2api, CPA vào kho (`loai: "nhap"`). Không module nào đọc chúng, còn

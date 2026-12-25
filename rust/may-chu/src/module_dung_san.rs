@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use crate::anh_ai;
+use crate::google_flow;
 use crate::viettel_ai;
 use crate::cau_hinh::CauHinh;
 use crate::chuyen_tiep_openai::{CauHinhChuyenTiep, ChuyenTiepOpenai, ds_khoa};
@@ -31,6 +32,9 @@ struct MucDungSan {
     goi_y_chan_vung: Option<&'static str>,
     /// Khoá trong `bi_mat/<id>.json` chứa token của proxy, gửi thành header `X-Proxy-Token`.
     truong_proxy_token: Option<&'static str>,
+    /// Việc «video» riêng của nhà cung cấp (phải có «video» trong `kha_nang`).
+    video: Option<crate::chuyen_tiep_openai::HamVideo>,
+    nhan_model: Option<crate::chuyen_tiep_openai::HamNhanModel>,
 }
 
 /// grok-api: 401/403 khoá sai, 404 model không có ở khoá này, 429 hết hạn mức, 5xx lỗi máy chủ (như `modules/grok-api/module.py`).
@@ -95,6 +99,8 @@ const BANG: &[MucDungSan] = &[
         doi_id_model: khong_doi,
         goi_y_chan_vung: None,
         truong_proxy_token: None,
+        video: None,
+        nhan_model: None,
     },
     MucDungSan {
         id: "gemini-api",
@@ -102,10 +108,12 @@ const BANG: &[MucDungSan] = &[
         base_mac_dinh: "https://generativelanguage.googleapis.com/v1beta/openai",
         chuan_hoa_base: chuan_hoa_base_gemini,
         phan_loai: phan_loai_gemini,
-        kha_nang: &["anh"],
+        kha_nang: &["anh", "video"],
         doi_id_model: bo_models,
         goi_y_chan_vung: Some(GOI_Y_CHAN_VUNG),
         truong_proxy_token: Some("proxy_token"),
+        video: Some(crate::gemini_veo::lam),
+        nhan_model: Some(crate::gemini_veo::nhan_model),
     },
 ];
 
@@ -135,7 +143,7 @@ fn tim_muc(id: &str) -> Option<&'static MucDungSan> {
 
 /// Module này là API chính thức dùng khoá, cài được trong lúc chạy.
 pub fn co(id: &str) -> bool {
-    id == anh_ai::ID || id == viettel_ai::ID || tim_muc(id).is_some()
+    id == anh_ai::ID || id == viettel_ai::ID || id == google_flow::ID || tim_muc(id).is_some()
 }
 
 /// Dựng nhà cung cấp từ cấu hình đầy đủ (bí mật là giá trị thật). Không gọi mạng.
@@ -168,6 +176,8 @@ fn dung(muc: &MucDungSan, cau_hinh: &CauHinh, day_du: &Map<String, Value>) -> Re
         kha_nang: muc.kha_nang.to_vec(),
         doi_id_model: muc.doi_id_model,
         goi_y_chan_vung: muc.goi_y_chan_vung,
+        video: muc.video,
+        nhan_model: muc.nhan_model,
     });
     Ok((ncc, khoa))
 }
@@ -190,6 +200,9 @@ pub async fn kiem(cau_hinh: &CauHinh, id: &str, cu: &Map<String, Value>, day_du:
     }
     if id == viettel_ai::ID {
         return viettel_ai::kiem(cau_hinh, cu, day_du).await;
+    }
+    if id == google_flow::ID {
+        return google_flow::kiem(cau_hinh, day_du);
     }
     let khoa_cu = ds_khoa(cu.get("api_keys").unwrap_or(&Value::Null));
     let mut tung_khoa = Vec::new();
@@ -219,13 +232,14 @@ pub async fn kiem(cau_hinh: &CauHinh, id: &str, cu: &Map<String, Value>, day_du:
 }
 
 pub fn dang_ky_tat_ca(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCungCap) {
-    for id in BANG.iter().map(|m| m.id).chain([anh_ai::ID, viettel_ai::ID]) {
+    for id in BANG.iter().map(|m| m.id).chain([anh_ai::ID, viettel_ai::ID, google_flow::ID]) {
         if !kho::co_cau_hinh_module(&cau_hinh.data_dir, id) {
             continue;
         }
         let kq = CauHinhGhep::doc(cau_hinh, bo_giai_ma, id).and_then(|c| match tim_muc(id) {
             Some(muc) => dung(muc, cau_hinh, &c.day_du()).map(|(n, _)| n as Arc<dyn NhaCungCapChat>),
             None if id == viettel_ai::ID => viettel_ai::tu_dia(cau_hinh, &c.day_du()),
+            None if id == google_flow::ID => google_flow::tu_dia(cau_hinh, &c.day_du()),
             None => anh_ai::tu_dia(cau_hinh, &c.day_du()),
         });
         match kq {

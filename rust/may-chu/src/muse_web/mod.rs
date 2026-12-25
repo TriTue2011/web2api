@@ -2,7 +2,8 @@
 //!
 //! Phiên lấy từ kết quả đăng nhập tự động (`phien_dang_nhap_tu_dong` trong `bi_mat/muse2api.json`) hoặc cookie quản trị đã khai
 //! (`cookies`). Mỗi lượt mở một kết nối mới tới máy ảo của tài khoản, gửi lời nhắn rồi hỏi lịch sử tới khi trợ lý trả lời xong:
-//! giao thức web của Muse không có tín hiệu «hết», nên coi là xong khi 10 giây không có chữ mới.
+//! tin trả lời mang `status = completed` khi viết xong (đo 25/12/2026), nên coi là xong khi hai lần hỏi liên tiếp thấy mọi tin đã
+//! xong mà không thêm chữ; tin nào không mang trường đó thì vẫn dựa vào 10 giây không có chữ mới.
 //!
 //! Ảnh cũng là một lượt trò chuyện: trợ lý vẽ xong thì tin trả lời kèm đường dẫn tệp trong máy ảo (đo 24/12/2026).
 //!
@@ -127,6 +128,19 @@ fn duong_anh(lich_su: &Value, moc: u64) -> Vec<String> {
     ds
 }
 
+/// Mọi tin trả lời lượt này đều đã được Muse đánh dấu `status = completed` (đo 25/12/2026: trường này có mặt khi tin trả
+/// lời xong, vắng khi đang viết). Chưa có tin nào thì chưa xong.
+fn tat_ca_xong(lich_su: &Value, moc: u64) -> bool {
+    let mut co_tin = false;
+    for sk in tin_tra_loi(lich_su, moc) {
+        co_tin = true;
+        if sk["payload"]["status"] != "completed" {
+            return false;
+        }
+    }
+    co_tin
+}
+
 fn gom_tra_loi(lich_su: &Value, moc: u64, biet: &mut BTreeMap<String, (u64, String)>) {
     for sk in tin_tra_loi(lich_su, moc) {
         let p = &sk["payload"];
@@ -148,6 +162,9 @@ struct Luot {
     da_phat: String,
     chu_cuoi: Option<Instant>,
     het_han: Instant,
+    /// Lần hỏi trước đã thấy mọi tin trả lời mang `status = completed`.
+    xong_truoc: bool,
+    bat_dau: Instant,
 }
 
 impl Luot {
@@ -191,16 +208,22 @@ impl Luot {
         loop {
             let nay = Instant::now();
             if self.chu_cuoi.is_some_and(|l| nay - l >= self.nhip.lang) {
+                tracing::info!(module = ID, ms = self.bat_dau.elapsed().as_millis(), "muse: xong vì im lặng");
                 return Ok(None);
             }
             if nay >= self.het_han {
                 return if self.chu_cuoi.is_some() { Ok(None) } else { Err(Hong::HetGio) };
             }
             tokio::time::sleep(self.nhip.hoi).await;
-            match self.cong.hoi(LICH_SU).await {
+            // Hai lần hỏi liên tiếp đều thấy mọi tin đã xong, và lần sau không thêm chữ: Muse không viết tiếp tin nào nữa.
+            let xong_lien = match self.cong.hoi(LICH_SU).await {
                 Ok(v) => {
                     loi_lien_tiep = 0;
                     gom_tra_loi(&v, self.moc, &mut self.biet);
+                    let xong = tat_ca_xong(&v, self.moc);
+                    let lien = xong && self.xong_truoc;
+                    self.xong_truoc = xong;
+                    lien
                 }
                 // Máy ảo bận thì hỏi lại; mất kết nối hay mất phiên thì hỏi lại cũng vô ích.
                 Err(Hong::Ma(500..=599, _)) if loi_lien_tiep < 2 => {
@@ -208,9 +231,13 @@ impl Luot {
                     continue;
                 }
                 Err(e) => return Err(e),
-            }
+            };
             let du = self.tron();
             if du == self.da_phat {
+                if xong_lien && self.chu_cuoi.is_some() {
+                    tracing::info!(module = ID, ms = self.bat_dau.elapsed().as_millis(), "muse: xong theo status");
+                    return Ok(None);
+                }
                 continue;
             }
             // Muse viết lại chữ đã phát thì không rút lại được: gửi nguyên bản mới thành đoạn sau.
@@ -392,6 +419,8 @@ impl MuseWeb {
             da_phat: String::new(),
             chu_cuoi: None,
             het_han: Instant::now() + self.nhip.toi_da,
+            xong_truoc: false,
+            bat_dau: Instant::now(),
         })
     }
 
@@ -400,6 +429,7 @@ impl MuseWeb {
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
         for tk in self.ung_vien(kn) {
+            crate::luong_dung::bao_phuc_vu(&tk);
             let e = match self.mo_voi(&tk, &muc).await {
                 Ok(l) => return Ok(l),
                 Err(e) => e,

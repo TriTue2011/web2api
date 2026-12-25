@@ -174,14 +174,7 @@ pub fn la_ip_cong_khai_hop_le(ip: IpAddr, cho_phep_loopback: bool) -> bool {
     }
 }
 
-async fn kiem_va_phan_giai_url_voi_bo_loc<F>(
-    raw: &str,
-    cho_phep_loopback: bool,
-    hop_le: F,
-) -> Result<(reqwest::Url, String, u16, IpAddr), String>
-where
-    F: Fn(IpAddr, bool) -> bool,
-{
+fn tach_url_ssrf(raw: &str) -> Result<(reqwest::Url, String, u16), String> {
     let trimmed = raw.trim();
     let url = reqwest::Url::parse(trimmed)
         .map_err(|e| format!("URL không hợp lệ: {e}"))?;
@@ -203,6 +196,44 @@ where
         .port_or_known_default()
         .ok_or_else(|| "URL thiếu cổng hợp lệ".to_string())?;
 
+    Ok((url, host_sach, port))
+}
+
+fn kiem_ds_ip_voi_bo_loc<F>(
+    host_sach: &str,
+    ds_addr: &[std::net::SocketAddr],
+    cho_phep_loopback: bool,
+    hop_le: F,
+) -> Result<IpAddr, String>
+where
+    F: Fn(IpAddr, bool) -> bool,
+{
+    if ds_addr.is_empty() {
+        return Err(format!("Không tìm thấy địa chỉ IP cho {host_sach}"));
+    }
+
+    for addr in ds_addr {
+        if !hop_le(addr.ip(), cho_phep_loopback) {
+            return Err(format!(
+                "Tên máy {host_sach} phân giải ra IP bị chặn ({})",
+                addr.ip()
+            ));
+        }
+    }
+
+    Ok(ds_addr[0].ip())
+}
+
+async fn kiem_va_phan_giai_url_voi_bo_loc<F>(
+    raw: &str,
+    cho_phep_loopback: bool,
+    hop_le: F,
+) -> Result<(reqwest::Url, String, u16, IpAddr), String>
+where
+    F: Fn(IpAddr, bool) -> bool,
+{
+    let (url, host_sach, port) = tach_url_ssrf(raw)?;
+
     if let Ok(ip) = host_sach.parse::<IpAddr>() {
         if !hop_le(ip, cho_phep_loopback) {
             return Err(format!("Địa chỉ IP {ip} bị chặn theo chính sách chống SSRF"));
@@ -215,20 +246,32 @@ where
         .map_err(|e| format!("Không phân giải được tên máy {host_sach}: {e}"))?
         .collect();
 
-    if ds_addr.is_empty() {
-        return Err(format!("Không tìm thấy địa chỉ IP cho {host_sach}"));
-    }
+    let ip = kiem_ds_ip_voi_bo_loc(&host_sach, &ds_addr, cho_phep_loopback, hop_le)?;
+    Ok((url, host_sach, port, ip))
+}
 
-    for addr in &ds_addr {
-        if !hop_le(addr.ip(), cho_phep_loopback) {
-            return Err(format!(
-                "Tên máy {host_sach} phân giải ra IP bị chặn ({})",
-                addr.ip()
-            ));
+/// Kiểm tra URL và phân giải DNS đồng bộ (`ToSocketAddrs`), dùng khi bên gọi tự chạy
+/// bên trong `spawn_blocking` để giữ slot đồng thời tới khi phân giải DNS xong thật.
+pub fn kiem_va_phan_giai_url_blocking(
+    raw: &str,
+    cho_phep_loopback: bool,
+) -> Result<(reqwest::Url, String, u16, IpAddr), String> {
+    let (url, host_sach, port) = tach_url_ssrf(raw)?;
+
+    if let Ok(ip) = host_sach.parse::<IpAddr>() {
+        if !la_ip_hop_le(ip, cho_phep_loopback) {
+            return Err(format!("Địa chỉ IP {ip} bị chặn theo chính sách chống SSRF"));
         }
+        return Ok((url, host_sach, port, ip));
     }
 
-    Ok((url, host_sach, port, ds_addr[0].ip()))
+    let ds_addr: Vec<std::net::SocketAddr> =
+        std::net::ToSocketAddrs::to_socket_addrs(&(host_sach.as_str(), port))
+            .map_err(|e| format!("Không phân giải được tên máy {host_sach}: {e}"))?
+            .collect();
+
+    let ip = kiem_ds_ip_voi_bo_loc(&host_sach, &ds_addr, cho_phep_loopback, la_ip_hop_le)?;
+    Ok((url, host_sach, port, ip))
 }
 
 /// Kiểm tra URL (chỉ `http`/`https`, không userinfo) và phân giải/kiểm tra mọi IP đích.
@@ -245,4 +288,36 @@ pub async fn kiem_va_phan_giai_url_cong_khai(
     cho_phep_loopback: bool,
 ) -> Result<(reqwest::Url, String, u16, IpAddr), String> {
     kiem_va_phan_giai_url_voi_bo_loc(raw, cho_phep_loopback, la_ip_cong_khai_hop_le).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use super::kiem_va_phan_giai_url_blocking;
+
+    #[test]
+    fn blocking_kiem_loopback_metadata_scheme_va_userinfo() {
+        let (_url, host, port, ip) =
+            kiem_va_phan_giai_url_blocking("http://127.0.0.1:8010", true).unwrap();
+        assert_eq!(host, "127.0.0.1");
+        assert_eq!(port, 8010_u16);
+        assert_eq!(ip, IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert!(kiem_va_phan_giai_url_blocking("http://127.0.0.1:8010", false).is_err());
+
+        let (_url_lh, host_lh, port_lh, ip_lh) =
+            kiem_va_phan_giai_url_blocking("http://localhost:8010", true).unwrap();
+        assert_eq!(host_lh, "localhost");
+        assert_eq!(port_lh, 8010_u16);
+        assert!(ip_lh.is_loopback());
+        assert!(kiem_va_phan_giai_url_blocking("http://localhost:8010", false).is_err());
+
+        assert!(kiem_va_phan_giai_url_blocking("http://169.254.169.254/", true).is_err());
+        assert!(kiem_va_phan_giai_url_blocking("http://169.254.169.254/", false).is_err());
+
+        assert!(kiem_va_phan_giai_url_blocking("ftp://example.com", true).is_err());
+        assert!(kiem_va_phan_giai_url_blocking("file:///etc/passwd", true).is_err());
+
+        assert!(kiem_va_phan_giai_url_blocking("http://user:pass@127.0.0.1:8010", true).is_err());
+    }
 }

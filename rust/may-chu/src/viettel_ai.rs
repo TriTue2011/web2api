@@ -453,6 +453,13 @@ impl ViettelAi {
 }
 
 impl NhaCungCapChat for ViettelAi {
+    /// Model Hub là API chuẩn OpenAI: `response_format` đi qua bộ chuyển tiếp chung tới thẳng nguồn. Model đọc ảnh do w2a
+    /// dựng (biển số, giấy tờ) trả chữ thường, không bảo đảm.
+    fn bao_dam_response_format(&self, model: &str) -> bool {
+        let m = model.strip_prefix("viettel-ai/").unwrap_or(model);
+        m != M_BIEN_SO && !GIAY_TO.contains(&m)
+    }
+
     fn id(&self) -> &str {
         ID
     }
@@ -554,6 +561,8 @@ fn dung(cau_hinh: &CauHinh, v: &Map<String, Value>) -> Result<Arc<ViettelAi>, St
             kha_nang: vec!["noi", "nghe", "nhung", "xep_hang", "tai_lieu"],
             doi_id_model: str::to_string,
             goi_y_chan_vung: None,
+            video: None,
+            nhan_model: None,
         })
     });
     Ok(Arc::new(ViettelAi { hub, token, goc, cho_phep_loopback: cau_hinh.cho_phep_loopback, het_gio, tran, nghi: Mutex::default() }))

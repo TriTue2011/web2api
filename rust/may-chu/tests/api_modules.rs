@@ -1197,3 +1197,160 @@ async fn module_python_501_phu_thuoc_409_va_path_traversal() {
     assert_eq!(st_go_con, StatusCode::OK);
     assert_eq!(body_go_con["hoi_giu_phu_thuoc"], json!(["mod-cha"]));
 }
+
+/// Máy OpenAI giả ghi lại thân `chat/completions` cuối cùng nó nhận.
+async fn khoi_dong_mock_ghi_than() -> (String, std::sync::Arc<std::sync::Mutex<Option<Value>>>) {
+    let ghi: std::sync::Arc<std::sync::Mutex<Option<Value>>> = std::sync::Arc::default();
+    let g = ghi.clone();
+    let app = Router::new()
+        .route("/v1/models", get(|| async { Json(json!({"object": "list", "data": [{"id": "mo-hinh-nha"}]})) }))
+        .route(
+            "/v1/chat/completions",
+            post(move |Json(than): Json<Value>| {
+                let g = g.clone();
+                async move {
+                    *g.lock().expect("khoá") = Some(than);
+                    Json(json!({"id": "c", "object": "chat.completion", "choices": [
+                        {"index": 0_u64, "message": {"role": "assistant", "content": "{\"co_nguoi\":true}"}, "finish_reason": "stop"}
+                    ]}))
+                }
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}/v1"), ghi)
+}
+
+#[tokio::test]
+async fn nut_ai_tai_nha_nhan_loi_dan_truoc_anh_va_model_hien_ngay_khi_dang_ky() {
+    let tm = ThuMucTam::tao("noi-ai-local");
+    let app = tao_app(tm.path(), &[]);
+    let anh = json!({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}});
+    let dan = json!({"type": "text", "text": "Có người không? Chỉ trả JSON."});
+    for (id, tien_to, nut_gpu) in [("ai-nha", "nha", true), ("ai-xa", "xa", false)] {
+        let (url, ghi) = khoi_dong_mock_ghi_than().await;
+        let (st, _, body) = doc_resp(
+            app.clone()
+                .oneshot(tao_req(
+                    Method::POST,
+                    "/api/modules/tu-xa",
+                    Some(KHOA_QT),
+                    Some(json!({"id": id, "ten": id, "tien_to": tien_to, "base_url": url, "la_nut_gpu": nut_gpu})),
+                ))
+                .await
+                .expect("đăng ký"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+
+        // Model hiện ngay ở /v1/models, không cần gọi «làm mới model».
+        let (st_m, _, models) =
+            doc_resp(app.clone().oneshot(tao_req(Method::GET, "/v1/models", Some(KHOA_QT), None)).await.expect("models")).await;
+        assert_eq!(st_m, StatusCode::OK);
+        let can = format!("{tien_to}/mo-hinh-nha");
+        assert!(models["data"].as_array().expect("data").iter().any(|m| m["id"] == json!(can)), "{models}");
+
+        // Gửi đúng hình dạng HA: ảnh trước, lời dặn sau.
+        let (st_c, _, tl) = doc_resp(
+            app.clone()
+                .oneshot(tao_req(
+                    Method::POST,
+                    "/v1/chat/completions",
+                    Some(KHOA_QT),
+                    Some(json!({"model": can, "messages": [
+                        {"role": "system", "content": "hệ thống"},
+                        {"role": "user", "content": [anh.clone(), dan.clone()]},
+                    ]})),
+                ))
+                .await
+                .expect("chat"),
+        )
+        .await;
+        assert_eq!(st_c, StatusCode::OK, "{tl}");
+        let nhan = ghi.lock().expect("khoá").clone().expect("máy giả phải nhận thân");
+        let mong = if nut_gpu { json!([dan.clone(), anh.clone()]) } else { json!([anh.clone(), dan.clone()]) };
+        assert_eq!(nhan["messages"][1]["content"], mong, "{id}");
+        assert_eq!(nhan["messages"][0]["content"], json!("hệ thống"));
+
+        // Đường combo cũng phải qua cùng lớp nối.
+        let ten_combo = format!("cb-{tien_to}");
+        let (st_cb, _, cb) = doc_resp(
+            app.clone()
+                .oneshot(tao_req(
+                    Method::PUT,
+                    &format!("/api/combo/{ten_combo}"),
+                    Some(KHOA_QT),
+                    Some(json!({"buoc": [{"model": can}]})),
+                ))
+                .await
+                .expect("combo"),
+        )
+        .await;
+        assert_eq!(st_cb, StatusCode::OK, "{cb}");
+        *ghi.lock().expect("khoá") = None;
+        let (st_c2, _, tl2) = doc_resp(
+            app.clone()
+                .oneshot(tao_req(
+                    Method::POST,
+                    "/v1/chat/completions",
+                    Some(KHOA_QT),
+                    Some(json!({"model": format!("combo/{ten_combo}"), "messages": [{"role": "user", "content": [anh.clone(), dan.clone()]}]})),
+                ))
+                .await
+                .expect("chat combo"),
+        )
+        .await;
+        assert_eq!(st_c2, StatusCode::OK, "{tl2}");
+        let nhan2 = ghi.lock().expect("khoá").clone().expect("máy giả phải nhận thân qua combo");
+        assert_eq!(nhan2["messages"][0]["content"], mong, "combo {id}");
+    }
+}
+
+/// Nguồn từ xa phản chiếu khoá vào tên model: tên model được lưu và trả nguyên ở `/v1/models`, nên model đó phải bị bỏ
+/// ngay lúc thăm dò (Codex 2 soát 9c9524c: đăng ký nay tự ghi sổ model, đường lộ không cần quản trị bấm thêm).
+#[tokio::test]
+async fn model_co_ten_chua_khoa_cua_nguon_khong_hien_o_v1_models() {
+    const KHOA_NGUON: &str = "khoa-gia-nguon-tu-xa-0001";
+    let app_gia = Router::new().route(
+        "/v1/models",
+        get(|| async {
+            Json(json!({"object": "list", "data": [
+                {"id": "mo-hinh-sach"},
+                {"id": format!("lo-{KHOA_NGUON}")},
+                {"id": "mo-hinh-nhan-lo", "name": format!("nhãn {KHOA_NGUON}")},
+            ]}))
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app_gia).await;
+    });
+    let tm = ThuMucTam::tao("ten-model-chua-khoa");
+    let app = tao_app(tm.path(), &[]);
+    let (st, _, body) = doc_resp(
+        app.clone()
+            .oneshot(tao_req(
+                Method::POST,
+                "/api/modules/tu-xa",
+                Some(KHOA_QT),
+                Some(json!({"id": "nguon-lo", "ten": "nguon-lo", "tien_to": "lo", "base_url": format!("http://{addr}/v1"), "api_key": KHOA_NGUON,
+                    // Giá trị header ngắn trùng tình cờ với tên model thường: không được làm mất «mo-hinh-sach».
+                    "header_them": {"X-Vung": "sach"}})),
+            ))
+            .await
+            .expect("đăng ký"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(!body.to_string().contains(KHOA_NGUON), "{body}");
+    let (_, _, models) =
+        doc_resp(app.clone().oneshot(tao_req(Method::GET, "/v1/models", Some(KHOA_QT), None)).await.expect("models")).await;
+    let ds = models["data"].as_array().expect("data");
+    assert!(ds.iter().any(|m| m["id"] == json!("lo/mo-hinh-sach")), "{models}");
+    assert!(!models.to_string().contains(KHOA_NGUON), "khoá không được lộ ở /v1/models: {models}");
+    assert!(!ds.iter().any(|m| m["id"] == json!("lo/mo-hinh-nhan-lo")), "{models}");
+}

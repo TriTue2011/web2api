@@ -1489,6 +1489,13 @@ pub(crate) async fn lay_mot_thuc_the(
     )))
 }
 
+/// Chỉ trạng thái hiện tại của một thực thể, không đọc lại cả danh sách. `None`: không có nguồn, nguồn lỗi hay quá 3 giây.
+pub(crate) async fn doc_trang_thai(state: &AppState, id_thuc_the: &str) -> Option<Value> {
+    let nguon = tim_nguon_theo_id(state, id_thuc_the)?;
+    let mut tt = tokio::time::timeout(Duration::from_secs(3), nguon.trang_thai(vec![id_thuc_the.to_string()])).await.ok()?.ok()?;
+    tt.remove(id_thuc_the)
+}
+
 /// Gọi trực tiếp `NguonThucThe::thuc_hien_cho` cho thực thể (dùng lại bởi `phe_duyet.rs`).
 pub(crate) async fn goi_module_thuc_hien(
     state: &AppState,

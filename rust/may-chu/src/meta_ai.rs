@@ -613,6 +613,7 @@ impl MetaAi {
     async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(String) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
         let mut loi_cuoi = None;
         for tk in self.ung_vien(kn) {
+            crate::luong_dung::bao_phuc_vu(&tk.email);
             let e = match viec(tk.khoa).await {
                 Ok(v) => return Ok(v),
                 Err(e) => e,
