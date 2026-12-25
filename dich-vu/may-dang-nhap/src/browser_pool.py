@@ -245,6 +245,16 @@ class TranNguCanh(RuntimeError):
         self.dang_mo = dang_mo
 
 
+#: W2A: mã máy đọc cho «trình duyệt đang bận» (đủ trần hoặc hồ sơ đang dùng việc khác). Đây là tình trạng TẠM của máy
+#: đăng nhập, không phải tài khoản hỏng: bên gọi thử lại sau, không ghi «thất bại», không đòi người.
+MA_LOI_BAN = "dang_ban"
+
+
+def ma_loi_ban(exc: BaseException) -> str:
+    """Mã có cấu trúc cho lỗi bận, xét theo KIỂU ngoại lệ chứ không theo chữ; lỗi khác trả chuỗi rỗng."""
+    return MA_LOI_BAN if isinstance(exc, (HoSoDangBan, TranNguCanh)) else ""
+
+
 @dataclass
 class _PoolEntry:
     ctx: BrowserContext
@@ -298,22 +308,87 @@ class BrowserPool:
         return profile in self._manual_profiles
 
     def dau_dang_nhap(self, profile: str) -> None:
-        """Đánh dấu hồ sơ đang đăng nhập — việc khác đừng đóng trình duyệt."""
+        """Đánh dấu hồ sơ đang đăng nhập — việc khác đừng đóng trình duyệt. Mỗi lần đánh dấu là một LƯỢT mới
+        (số tăng dần): ảnh chụp theo hồ sơ gắn với lượt + ngữ cảnh, không trả ảnh của lượt đã kết thúc."""
         self._dang_dang_nhap.add(profile)
+        luot = getattr(self, "_luot_dang_nhap", None)
+        if luot is None:
+            luot = self._luot_dang_nhap = {}
+        luot[profile] = luot.get(profile, 0) + 1
 
     def xong_dang_nhap(self, profile: str) -> None:
         self._dang_dang_nhap.discard(profile)
+        cache_ho_so = getattr(self, "_anh_cuoi_theo_ho_so", None)
+        if cache_ho_so is not None:
+            cache_ho_so.pop(profile, None)
 
     def dang_dang_nhap(self, profile: str) -> bool:
         return profile in self._dang_dang_nhap
 
-    async def chup_man_hinh(self) -> bytes | None:
+    async def chup_man_hinh(self, profile: str | None = None) -> bytes | None:
         """Ảnh JPEG của trang trình duyệt đang ĐĂNG NHẬP (nếu có), không thì của hồ sơ vừa dùng gần nhất; ``None`` khi chưa có trình
         duyệt nào đang mở.
+
+        Khi truyền ``profile``: CHỈ chụp đúng hồ sơ đó khi nó đang đăng nhập và đang có ngữ cảnh mở, dùng cache riêng theo hồ sơ (không
+        dùng chung ``_anh_cuoi`` toàn cục, không rơi về hồ sơ khác).
 
         Để chủ máy XEM lỗi nằm ở đâu khi đăng nhập tự động (28/10/2026, như c2a mở noVNC) mà KHÔNG phải mở thêm dịch vụ nào ra mạng:
         đi qua API có khoá sẵn của dịch vụ. Chỉ chụp khi có người hỏi, có hạn thời gian, và MỘT lần chụp tại một thời điểm (hỏi dồn thì
         dùng lại ảnh vừa chụp trong 0,8 giây) nên không làm nghẽn trình duyệt đang đăng nhập."""
+        if profile is not None:
+            ho_so = profile.strip() if isinstance(profile, str) else ""
+            if not ho_so:
+                return None
+            cache_ho_so = getattr(self, "_anh_cuoi_theo_ho_so", None)
+            if cache_ho_so is None:
+                cache_ho_so = self._anh_cuoi_theo_ho_so = {}
+            now = time.monotonic()
+            for k in [k for k, v in cache_ho_so.items() if now - v[0] >= 5.0]:
+                cache_ho_so.pop(k, None)
+            if ho_so not in self._dang_dang_nhap or ho_so not in self._contexts:
+                cache_ho_so.pop(ho_so, None)
+                return None
+            self.ghi_nhan_xem(ho_so)  # W2A: NV300 — chỉ kéo dài ĐÚNG hồ sơ đang được xem
+            def _dinh_danh() -> tuple:
+                # (lượt đăng nhập, ngữ cảnh) hiện tại của hồ sơ — đổi lượt hoặc thay context ⇒ ảnh cũ không còn đúng.
+                entry_hien = self._contexts.get(ho_so)
+                return (getattr(self, "_luot_dang_nhap", {}).get(ho_so, 0),
+                        id(entry_hien.ctx) if entry_hien is not None else None)
+            dinh_danh = _dinh_danh()
+            anh_cu_ho_so = cache_ho_so.get(ho_so)
+            if anh_cu_ho_so is not None and now - anh_cu_ho_so[0] < 0.8 and anh_cu_ho_so[2] == dinh_danh:
+                return anh_cu_ho_so[1]
+            khoa = getattr(self, "_khoa_chup", None)
+            if khoa is None:
+                khoa = self._khoa_chup = asyncio.Lock()
+            if khoa.locked():
+                return None
+            async with khoa:
+                if ho_so not in self._dang_dang_nhap or ho_so not in self._contexts:
+                    cache_ho_so.pop(ho_so, None)
+                    return None
+                now_trong = time.monotonic()
+                dinh_danh = _dinh_danh()
+                anh_cu_ho_so = cache_ho_so.get(ho_so)
+                if anh_cu_ho_so is not None and now_trong - anh_cu_ho_so[0] < 0.8 and anh_cu_ho_so[2] == dinh_danh:
+                    return anh_cu_ho_so[1]
+                ctx = self._contexts[ho_so].ctx
+                try:
+                    trang = [p for p in ctx.pages if not p.is_closed()]
+                    if not trang:
+                        return None
+                    anh = await asyncio.wait_for(trang[-1].screenshot(type="jpeg", quality=55, timeout=3000), timeout=4)
+                except Exception as exc:  # noqa: BLE001 - trình duyệt đóng giữa chừng / trang đang chuyển: coi như chưa có ảnh
+                    logger.info("chụp màn hình trình duyệt không được: %s", type(exc).__name__)
+                    return None
+                # Sau khi chờ chụp: lượt cũ kết thúc / lượt mới cùng hồ sơ bắt đầu / context bị thay ⇒ ảnh này
+                # thuộc lượt khác, KHÔNG trả và không đưa vào cache.
+                if ho_so not in self._dang_dang_nhap or ho_so not in self._contexts or _dinh_danh() != dinh_danh:
+                    cache_ho_so.pop(ho_so, None)
+                    return None
+                cache_ho_so[ho_so] = (time.monotonic(), anh, dinh_danh)
+                return anh
+
         self.ghi_nhan_xem()  # W2A: NV300 — có người xem → không đóng giữa chừng
         now = time.monotonic()
         anh_cu = getattr(self, "_anh_cuoi", None)
@@ -391,9 +466,15 @@ class BrowserPool:
             except Exception as e:
                 logger.error("eviction loop error: %s", e)
 
-    def ghi_nhan_xem(self) -> None:
-        """W2A: NV300 — có người đang XEM màn hình (chủ máy mở khung xem trực tiếp): kéo dài hạn chờ người."""
+    def ghi_nhan_xem(self, profile: str | None = None) -> None:
+        """W2A: NV300 — có người đang XEM màn hình (chủ máy mở khung xem trực tiếp): kéo dài hạn chờ người.
+        Có ``profile`` (xem đúng một hồ sơ) thì CHỈ kéo dài hồ sơ đó — không giữ sống hồ sơ khác."""
         bay_gio = time.time()
+        if profile is not None:
+            entry = self._contexts.get(profile)
+            if entry is not None:
+                entry.last_view = bay_gio
+            return
         for entry in self._contexts.values():
             entry.last_view = bay_gio
 
@@ -654,7 +735,7 @@ class BrowserPool:
 
         await self._ap_cookie_moi(profile, context)  # W2A
         self._attach_close_handler(profile, context)
-        chan_doan.gan_ngu_canh(context)  # Q-D: ghi điều hướng cho mọi nhà cung cấp tại MỘT chỗ
+        chan_doan.gan_ngu_canh(context, profile)  # Q-D: ghi điều hướng cho mọi nhà cung cấp tại MỘT chỗ
         pages = context.pages
         page = pages[0] if pages else await context.new_page()
         if browser == "firefox":

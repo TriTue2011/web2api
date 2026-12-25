@@ -43,7 +43,12 @@ fn loi_cua_nguon(raw: &[u8]) -> Option<String> {
     Some(chu.chars().filter(|c| !c.is_control()).take(200).collect())
 }
 
-fn phan_loai(ma: u16, cho: Option<u64>, raw: &[u8]) -> Hong {
+/// Số giây tới lúc dùng lại được mà OpenAI ghi trong thân lỗi 429.
+pub(super) fn cho_trong_than(than: &Value) -> Option<u64> {
+    than["detail"]["clears_in"].as_u64()
+}
+
+pub(super) fn phan_loai(ma: u16, cho: Option<u64>, raw: &[u8]) -> Hong {
     let ke = loi_cua_nguon(raw).map(|c| format!(" OpenAI báo: «{c}»")).unwrap_or_default();
     let (mut h, ly_do) = match ma {
         401 => (loi(503, &format!("{}{ke}", LyDo::CanDangNhapLai.thong_diep()), "no_account_available"), Some(LyDo::CanDangNhapLai)),
@@ -84,6 +89,7 @@ impl Noi {
         let ma = r.status().as_u16();
         let cho = r.headers().get("retry-after").and_then(|v| v.to_str().ok()?.trim().parse().ok());
         let raw = doc_phan_hoi_co_tran(r, 64 * 1024, 5.0, TEN).await.unwrap_or_default();
+        let cho = cho.or_else(|| cho_trong_than(&serde_json::from_slice(&raw).ok()?));
         Err(phan_loai(ma, cho, &raw))
     }
 

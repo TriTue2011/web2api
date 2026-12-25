@@ -17,7 +17,7 @@ from typing import Optional
 
 import pyotp
 
-from .browser_pool import pool
+from .browser_pool import ma_loi_ban, pool
 from .muse_web_login import MuseWebLoginSession, _hien, _ket, _thanh_dict, khoa_ho_so
 
 logger = logging.getLogger(__name__)
@@ -127,6 +127,20 @@ async def _cho_nguoi_lam(session: MuseWebLoginSession, ctx, vi_sao: str) -> bool
     return False
 
 
+async def _qua_hop_thoai(page) -> bool:
+    """Sau khi nhận mã, Meta hiện hộp thoại (đo 25/12/2026: «Lưu thông tin đăng nhập?») và chỉ ghi phiên khi hộp được trả lời.
+    Bấm nút có CHỮ CÁI đầu tiên của hộp thoại — nút chính; nút đóng chỉ là biểu tượng (✕, svg). «Lưu» chỉ ghi vào hồ sơ
+    trình duyệt riêng của tài khoản này (/data/profiles/<loại>-<email>), không tài khoản nào khác thấy."""
+    hop = page.get_by_role("dialog").filter(visible=True)
+    if not await hop.count():
+        return False
+    for nut in await hop.last.get_by_role("button").all():
+        if await nut.is_visible() and any(c.isalpha() for c in await nut.inner_text()):
+            await nut.click(timeout=5_000)
+            return True
+    return False
+
+
 async def _mo_o_email(page) -> bool:
     """auth.meta.com hiện ba cách: Facebook, Instagram, rồi email. Cách email là nút cuối trong ba nút đó."""
     if await _o_dang_hien(page):
@@ -149,12 +163,16 @@ async def _dang_nhap(session: MuseWebLoginSession, ctx, page, password: str) -> 
     await asyncio.sleep(3.0)
     if not await _mo_o_email(page):
         return await _cho_nguoi_lam(session, ctx, "Trang đăng nhập của Meta không có lối nhập email. Mở màn hình trình duyệt để làm bước này.")
-    truoc = ""
+    truoc, da_qua_hop = "", 0
     for _ in range(_TOI_DA_BUOC):
         buoc = await _cho(ctx, page, truoc)
         logger.info("meta_ai_login: bước=%s ở %s", buoc or "không rõ", (page.url or "").split("?")[0])
         if buoc == "xong":
             return True
+        if (not buoc or buoc == truoc) and da_qua_hop < 2 and await _qua_hop_thoai(page):
+            da_qua_hop += 1
+            logger.info("meta_ai_login: đã trả lời hộp thoại sau bước %s", truoc or "không rõ")
+            continue
         if not buoc or buoc == truoc:
             # Trang vẫn hiện đúng ô vừa điền mới là bị từ chối; hết ô thì là bước khác, như chọn một trong nhiều tài khoản Meta.
             vi_sao = {"mat_khau": "Meta không nhận mật khẩu này.", "ma": "Meta không nhận mã vừa nhập."}.get(
@@ -220,6 +238,7 @@ async def _chay_mot_minh(session: MuseWebLoginSession, password: str) -> None:
         # Lỗi của Playwright chép lại cả giá trị vừa gõ, nên chỉ giữ tên loại lỗi.
         logger.error("meta_ai_login hỏng, hồ sơ=%s, lỗi=%s", session.profile, type(exc).__name__)
         _ket(session, "failed", f"Trình duyệt gặp lỗi khi đăng nhập ({type(exc).__name__})")
+        session.error_code = ma_loi_ban(exc)
     finally:
         pool.xong_dang_nhap(session.profile)
     try:

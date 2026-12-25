@@ -47,7 +47,7 @@ from typing import Optional
 from urllib.parse import parse_qs, urlsplit
 
 from .auto_login import LoginSession
-from .browser_pool import pool
+from .browser_pool import ma_loi_ban, pool
 from .nut_gui import bam_nut_gui
 
 try:
@@ -121,9 +121,12 @@ class OpenAILoginSession(LoginSession):
     lien_ket_url: str = ""
     lien_ket_callback: str = ""
     lien_ket_loi: str = ""
+    # W2A: mã máy đọc được cho lỗi vĩnh viễn (vd. "account_deactivated"); rỗng với lỗi thường.
+    error_code: str = ""
 
     def to_dict(self) -> dict:
         base = super().to_dict()
+        base["error_code"] = self.error_code
         base["access_token_preview"] = self.access_token_preview
         base["captured_email"] = self.captured_email
         base["has_token"] = bool(self.access_token)
@@ -284,6 +287,7 @@ async def _run(session: OpenAILoginSession, password: str) -> None:
         raise
     except Exception as exc:      # noqa: BLE001 - biên ngoài cùng của tác vụ nền
         session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
         session.error = str(exc)[:300]
         session.message = "Đăng nhập lỗi"
         session.completed_at = time.time()
@@ -551,6 +555,7 @@ def _dat_loi_openai(session, loi: tuple[str, str]) -> None:
     """Tài khoản bị xoá hay vô hiệu hoá thì báo đích danh và thôi thử lại; lỗi khác giữ nguyên lời của OpenAI."""
     if loi[0] == "account_deactivated":
         session.state, session.error = "need_human", "tai_khoan_bi_khoa"
+        session.error_code = "account_deactivated"
         session.message = "OpenAI báo tài khoản này đã bị xoá hoặc vô hiệu hoá"
     else:
         session.state, session.error = "failed", f"OpenAI báo lỗi error_code={loi[0]}: {loi[1]}"

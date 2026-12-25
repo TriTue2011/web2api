@@ -306,6 +306,34 @@ impl BoDemDongThoi {
     }
 }
 
+impl BoDemDongThoi {
+    /// Trả tạm một chỗ chung khi lượt đang giữ chỗ phải xếp hàng chờ việc khác (hàng chờ module từ xa): lượt đang chờ
+    /// không làm gì nên không được chiếm chỗ của lượt khác. Chỗ được lấy lại khi tay cầm bị huỷ, kể cả khi khách ngắt
+    /// giữa lúc chờ; lấy lại không xét trần vì lượt đã được nhận từ trước. Đếm theo khoá khách giữ nguyên.
+    pub fn tam_tra_cho_chung(self: &Arc<Self>) -> TamTraChoChung {
+        let mut st = self.trang_thai.lock().unwrap_or_else(|e| e.into_inner());
+        let da_tra = st.toan_cuc > 0;
+        if da_tra {
+            st.toan_cuc -= 1;
+        }
+        TamTraChoChung { bo_dem: Arc::clone(self), da_tra }
+    }
+}
+
+/// Chỗ chung đang được trả tạm; huỷ thì lấy lại.
+pub struct TamTraChoChung {
+    bo_dem: Arc<BoDemDongThoi>,
+    da_tra: bool,
+}
+
+impl Drop for TamTraChoChung {
+    fn drop(&mut self) {
+        if self.da_tra {
+            self.bo_dem.trang_thai.lock().unwrap_or_else(|e| e.into_inner()).toan_cuc += 1;
+        }
+    }
+}
+
 /// Tay cầm giữ slot đồng thời; giải phóng ngay khi bị huỷ/drop.
 pub struct GiuChoDongThoi {
     bo_dem: Arc<BoDemDongThoi>,

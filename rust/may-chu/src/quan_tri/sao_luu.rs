@@ -3556,13 +3556,11 @@ fn loi_hoan_tac(ly_do: &str, loi: &[String], ten_truoc: &str) -> LoiApi {
 fn ghi_ke_hoach_ra_dia(
     cau_hinh: &CauHinh,
     ghi: &BTreeMap<String, Value>,
-    combo_khoa: &Mutex<()>,
 ) -> Result<NhatKyGhi, LoiApi> {
     let goc = &cau_hinh.data_dir;
     for rel in ghi.keys() {
         duong_du_lieu(goc, rel)?;
     }
-    let _combo_guard = giu_khoa_combo(combo_khoa);
     let (ten_truoc, so_ban) = sao_luu_truoc_khi_ap_dung(goc).map_err(|e| {
         LoiApi::new(
             500_u16,
@@ -3693,6 +3691,50 @@ fn kiem_chung_sau_ghi(state: &AppState, ghi: &BTreeMap<String, Value>) -> Option
         }
     }
     None
+}
+
+enum KetQuaApDungKhoiPhuc {
+    ThanhCong(NhatKyGhi),
+    LoiGhi(LoiApi),
+    HoanTacSauKiemChung {
+        ly_do: String,
+        loi_hoan_tac: Vec<String>,
+        ten_truoc: String,
+    },
+}
+
+fn ap_dung_va_kiem_chung_khoi_phuc(
+    state: &AppState,
+    ghi: &BTreeMap<String, Value>,
+) -> KetQuaApDungKhoiPhuc {
+    // Thứ tự khoá cố định: xac_thuc_web.khoa_ghi() -> quan_tri.combo.khoa_tep
+    let _ghi_web = state.xac_thuc_web.khoa_ghi();
+    let _combo_guard = giu_khoa_combo(&state.quan_tri.combo.khoa_tep);
+    let mut nk = match ghi_ke_hoach_ra_dia(&state.cau_hinh, ghi) {
+        Ok(nk) => nk,
+        Err(e) => {
+            state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
+            state.xac_thuc_web.tang_the_he_khoa_khach();
+            state.cong_mcp.xoa_bo_dem_dung_cuoi_cho();
+            return KetQuaApDungKhoiPhuc::LoiGhi(e);
+        }
+    };
+    state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
+    state.xac_thuc_web.tang_the_he_khoa_khach();
+    state.cong_mcp.xoa_bo_dem_dung_cuoi_cho();
+    if let Some(ly_do) = kiem_chung_sau_ghi(state, ghi) {
+        let ten_truoc = nk.ten_truoc.clone();
+        let loi_ht = hoan_tac(&mut nk);
+        state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
+        state.xac_thuc_web.tang_the_he_khoa_khach();
+        state.cong_mcp.xoa_bo_dem_dung_cuoi_cho();
+        return KetQuaApDungKhoiPhuc::HoanTacSauKiemChung {
+            ly_do,
+            loi_hoan_tac: loi_ht,
+            ten_truoc,
+        };
+    }
+    KetQuaApDungKhoiPhuc::ThanhCong(nk)
 }
 
 // ───────────── handler POST /api/khoi-phuc ─────────────
@@ -3848,40 +3890,36 @@ async fn xu_ly_khoi_phuc(state: &AppState, req: Request) -> Result<Response, Loi
         return Err(err);
     }
 
-    let cau_hinh = state.cau_hinh.clone();
-    let quan_tri = state.quan_tri.clone();
+    let state_bg = state.clone();
     let ghi = kh.ghi;
     let ghi_clone = ghi.clone();
-    let nk = tokio::task::spawn_blocking(move || {
-        ghi_ke_hoach_ra_dia(&cau_hinh, &ghi_clone, &quan_tri.combo.khoa_tep)
+    let kq_ap_dung = tokio::task::spawn_blocking(move || {
+        ap_dung_va_kiem_chung_khoi_phuc(&state_bg, &ghi_clone)
     })
     .await
-    .map_err(|_| loi_khong_hop_le_chung())??;
+    .map_err(|_| loi_khong_hop_le_chung())?;
 
-    state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
-    if let Some(ly_do) = kiem_chung_sau_ghi(state, &ghi) {
-        let ten_truoc = nk.ten_truoc.clone();
-        let quan_tri_ht = state.quan_tri.clone();
-        let mut nk_ht = nk;
-        let loi = tokio::task::spawn_blocking(move || {
-            let _combo_guard = giu_khoa_combo(&quan_tri_ht.combo.khoa_tep);
-            hoan_tac(&mut nk_ht)
-        })
-        .await
-        .unwrap_or_else(|_| vec!["spawn_blocking lỗi khi hoàn tác".to_string()]);
-        state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
-        ghi_nhat_ky_qt(
-            state,
-            "loi",
-            &format!("Khôi phục bị hoàn tác: {ly_do}"),
-            BTreeMap::new(),
-        );
-        return Err(loi_hoan_tac(
-            &format!("kiểm chứng sau ghi không đạt: {ly_do}"),
-            &loi,
-            &ten_truoc,
-        ));
-    }
+    let nk = match kq_ap_dung {
+        KetQuaApDungKhoiPhuc::ThanhCong(nk) => nk,
+        KetQuaApDungKhoiPhuc::LoiGhi(e) => return Err(e),
+        KetQuaApDungKhoiPhuc::HoanTacSauKiemChung {
+            ly_do,
+            loi_hoan_tac: loi,
+            ten_truoc,
+        } => {
+            ghi_nhat_ky_qt(
+                state,
+                "loi",
+                &format!("Khôi phục bị hoàn tác: {ly_do}"),
+                BTreeMap::new(),
+            );
+            return Err(loi_hoan_tac(
+                &format!("kiểm chứng sau ghi không đạt: {ly_do}"),
+                &loi,
+                &ten_truoc,
+            ));
+        }
+    };
 
     let da_ap_dung: Vec<String> = ghi.keys().cloned().collect();
     let co_bm = ghi.keys().any(|k| k.starts_with("bi_mat/"));
@@ -3919,4 +3957,180 @@ async fn xu_ly_khoi_phuc(state: &AppState, req: Request) -> Result<Response, Loi
             "toi_da": TOI_DA_BAN_TRUOC,
         },
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Mutex, mpsc};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use serde_json::{Value, json};
+
+    use super::{KetQuaApDungKhoiPhuc, ap_dung_va_kiem_chung_khoi_phuc};
+    use crate::AppState;
+    use crate::cau_hinh::CauHinh;
+    use crate::kho::doc_khoa_khach_chi_doc;
+    use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
+
+    const KHOA_CHINH_HEX: &str =
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+    fn goc_kho() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap()
+    }
+
+    struct ThuMucTam(PathBuf);
+
+    static KHOA_TM: Mutex<()> = Mutex::new(());
+
+    impl ThuMucTam {
+        fn tao() -> Self {
+            let _g = KHOA_TM.lock().unwrap_or_else(|e| e.into_inner());
+            static DEM: AtomicU64 = AtomicU64::new(0_u64);
+            let so = DEM.fetch_add(1_u64, Ordering::Relaxed);
+            let p = goc_kho()
+                .join(".pytest-tmp-rust-sao-luu-khoa-ghi")
+                .join(format!("{}-{so}", std::process::id()));
+            fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+    }
+
+    impl Drop for ThuMucTam {
+        fn drop(&mut self) {
+            let _g = KHOA_TM.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = fs::remove_dir_all(&self.0);
+            let _ = fs::remove_dir(goc_kho().join(".pytest-tmp-rust-sao-luu-khoa-ghi"));
+        }
+    }
+
+    #[test]
+    fn khoi_phuc_dung_chung_khoa_ghi_va_chan_ghi_de_dung_cuoi_cu() {
+        let tm = ThuMucTam::tao();
+        let cau_hinh = CauHinh::tu_tra_cuu(|ten| match ten {
+            "WEB2API_DATA" => Some(tm.0.to_string_lossy().into_owned()),
+            "WEB2API_KHOA_CHINH" => Some(KHOA_CHINH_HEX.to_owned()),
+            _ => None,
+        });
+        let state = AppState::moi(cau_hinh).unwrap();
+        let now = unix_now_secs();
+        let tao_luc = ghi_iso_utc_secs(now);
+        let bam_a = "a".repeat(64_usize);
+        let bam_b = "b".repeat(64_usize);
+
+        let ban_dau = json!({
+            "khoa": [
+                {
+                    "id": "kk_a",
+                    "nhan": "Khoa A",
+                    "bat": true,
+                    "pham_vi": ["mcp"],
+                    "tao_luc": tao_luc,
+                    "dung_cuoi": Value::Null,
+                    "so_luot": 2_u64,
+                    "bam": bam_a,
+                },
+                {
+                    "id": "kk_b",
+                    "nhan": "Khoa B",
+                    "bat": true,
+                    "pham_vi": ["chat"],
+                    "tao_luc": tao_luc,
+                    "dung_cuoi": Value::Null,
+                    "so_luot": 5_u64,
+                    "bam": bam_b,
+                }
+            ]
+        });
+        fs::write(
+            tm.0.join("khoa_khach.json"),
+            serde_json::to_vec_pretty(&ban_dau).unwrap(),
+        )
+        .unwrap();
+
+        let khoi_phuc = json!({
+            "khoa": [
+                {
+                    "id": "kk_b",
+                    "nhan": "Khoa B khoi phuc",
+                    "bat": true,
+                    "pham_vi": ["mcp"],
+                    "tao_luc": tao_luc,
+                    "dung_cuoi": Value::Null,
+                    "so_luot": 0_u64,
+                    "bam": bam_b,
+                }
+            ]
+        });
+        let mut ghi = BTreeMap::new();
+        ghi.insert("khoa_khach.json".to_owned(), khoi_phuc);
+
+        let the_he_truoc = state.xac_thuc_web.the_he_khoa_khach();
+        let _ = state.cong_mcp.ghi_nhan_hoac_lay_dot_ghi_dung_cuoi(
+            "kk_a",
+            Instant::now(),
+            now,
+            Duration::from_secs(60_u64),
+        );
+        assert_eq!(state.cong_mcp.so_khoa_dung_cuoi_cho(), 1_usize);
+
+        let ghi_guard = state.xac_thuc_web.khoa_ghi();
+        let (tx_xong, rx_xong) = mpsc::channel::<KetQuaApDungKhoiPhuc>();
+        let state_thread = state.clone();
+        let ghi_thread = ghi.clone();
+        let luong = thread::spawn(move || {
+            let kq = ap_dung_va_kiem_chung_khoi_phuc(&state_thread, &ghi_thread);
+            let _ = tx_xong.send(kq);
+        });
+
+        assert!(matches!(
+            rx_xong.recv_timeout(Duration::from_millis(120_u64)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        let ds_giua = doc_khoa_khach_chi_doc(&state.cau_hinh.data_dir).unwrap();
+        assert_eq!(ds_giua.len(), 2_usize);
+        assert!(ds_giua.iter().any(|k| k.id == "kk_a"));
+
+        drop(ghi_guard);
+        let kq = rx_xong.recv_timeout(Duration::from_secs(5_u64)).unwrap();
+        luong.join().unwrap();
+        assert!(matches!(kq, KetQuaApDungKhoiPhuc::ThanhCong(_)));
+
+        assert!(state.xac_thuc_web.the_he_khoa_khach() > the_he_truoc);
+        assert_eq!(state.cong_mcp.so_khoa_dung_cuoi_cho(), 0_usize);
+
+        assert!(!crate::api_khoa_phien::ghi_nhan_su_dung_khoa_khach(
+            &state,
+            "kk_a",
+            3_u64,
+            now.saturating_add(10_i64),
+            the_he_truoc,
+        ));
+        let ds_sau = doc_khoa_khach_chi_doc(&state.cau_hinh.data_dir).unwrap();
+        assert_eq!(ds_sau.len(), 1_usize);
+        assert_eq!(ds_sau[0].id, "kk_b");
+        assert_eq!(ds_sau[0].pham_vi, vec!["mcp".to_owned()]);
+        assert_eq!(ds_sau[0].so_luot, 0_u64);
+
+        let the_he_moi = state.xac_thuc_web.the_he_khoa_khach();
+        assert!(crate::api_khoa_phien::ghi_nhan_su_dung_khoa_khach(
+            &state,
+            "kk_b",
+            1_u64,
+            now.saturating_add(20_i64),
+            the_he_moi,
+        ));
+        let ds_cuoi = doc_khoa_khach_chi_doc(&state.cau_hinh.data_dir).unwrap();
+        assert_eq!(ds_cuoi.len(), 1_usize);
+        assert_eq!(ds_cuoi[0].id, "kk_b");
+        assert_eq!(ds_cuoi[0].so_luot, 1_u64);
+    }
 }

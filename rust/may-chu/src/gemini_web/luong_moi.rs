@@ -1178,6 +1178,8 @@ pub struct SuKienPhienMoi {
     pub conversation_token: String,
     /// Địa chỉ các ảnh Gemini vừa vẽ.
     pub anh: Vec<String>,
+    /// Mọi địa chỉ http(s) nằm trong khối video (trường 60 của nội dung giàu), theo thứ tự gặp.
+    pub video: Vec<String>,
 }
 
 /// Kiểm tra khung có yêu cầu đóng kênh `[2, ["close"]]` hay không.
@@ -1408,12 +1410,34 @@ fn giai_ma_payload_chuoi(gia_tri: &str, su_kien: &mut SuKienPhienMoi) {
             });
             su_kien.anh = muc.filter_map(|m| lay_chuoi_proto(&m, &[1, 4, 4])).filter(|u| u.starts_with("http")).collect();
         }
+        if let Some(khoi) = lay_duong_dan_proto(uv, &[13, 60]) {
+            gom_url(&khoi, 0, &mut su_kien.video);
+        }
         if matches!(
             lay_duong_dan_proto(uv, &[9, 1]),
             Some(GiaTriProto::Varint(2))
         ) {
             su_kien.done = true;
         }
+    }
+}
+
+/// Gom mọi chuỗi http(s) trong một giá trị protobuf (trường con có thể đã giải hoặc còn ở dạng bytes).
+fn gom_url(g: &GiaTriProto, do_sau: usize, ra: &mut Vec<String>) {
+    if do_sau > GIOI_HAN_DO_SAU {
+        return;
+    }
+    match g {
+        GiaTriProto::Message(m) => m.values().flatten().for_each(|x| gom_url(x, do_sau + 1, ra)),
+        GiaTriProto::Bytes(b) => match std::str::from_utf8(b) {
+            Ok(u) if u.starts_with("https://") || u.starts_with("http://") => ra.push(u.to_string()),
+            _ => {
+                if let Ok(m) = giai_ma_proto(b) {
+                    gom_url(&GiaTriProto::Message(m), do_sau + 1, ra);
+                }
+            }
+        },
+        _ => {}
     }
 }
 
@@ -1623,13 +1647,31 @@ pub struct TuyChonLuotMoi {
     pub thinking_level: Option<MucSuyLuan>,
     pub personal_context_disabled: Option<bool>,
     pub tep: Vec<TepDaTai>,
-    /// Chọn sẵn công cụ «Tạo hình ảnh».
-    pub ve: bool,
+    /// Công cụ chọn sẵn trên trang web cho lượt này.
+    pub cong_cu: CongCu,
 }
 
-/// Số hiệu công cụ «Tạo hình ảnh» trên trang web.
-const CHE_DO_VE: u64 = 14;
-const CO_VE: u8 = 3;
+/// Công cụ chọn sẵn trên trang Gemini (nút «Tạo hình ảnh», «Tạo video»).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CongCu {
+    #[default]
+    Khong,
+    Ve,
+    /// `doc`: khung dọc 9:16; không thì ngang 16:9 (trang web chỉ có hai khung này).
+    Video { doc: bool },
+}
+
+impl CongCu {
+    /// (cờ ở trường 3 của cờ hội thoại, chế độ ở trường 50). Số hiệu theo trang web, đối chiếu luuquangvu/gemini_webapi
+    /// `utils/media_tools.py` (`_TOOL_FLAG`, `_TOOL_MODE`).
+    fn so_hieu(self) -> Option<(u8, u64)> {
+        match self {
+            Self::Khong => None,
+            Self::Ve => Some((3, 14)),
+            Self::Video { .. } => Some((4, 11)),
+        }
+    }
+}
 
 fn them_tep(ban_tin: &mut BanTinProto, so_truong: u32, tep: &[TepDaTai]) {
     for t in tep {
@@ -1684,8 +1726,9 @@ pub fn tao_context_payload_day_du(
 ) -> Vec<u8> {
     let mut co_hoi_thoai = BanTinProto::new();
     them_varint(&mut co_hoi_thoai, 1, 1_u64);
-    if tuy_chon.ve {
-        them_bytes(&mut co_hoi_thoai, 3, vec![CO_VE]);
+    let so_hieu = tuy_chon.cong_cu.so_hieu();
+    if let Some((co, _)) = so_hieu {
+        them_bytes(&mut co_hoi_thoai, 3, vec![co]);
     }
     them_varint(&mut co_hoi_thoai, 5, 1_u64);
 
@@ -1709,8 +1752,14 @@ pub fn tao_context_payload_day_du(
     them_varint(&mut meta, 2, 0_u64);
     them_tep(&mut meta, 4, &tuy_chon.tep);
     them_varint(&mut meta, 7, 0_u64);
-    if tuy_chon.ve {
+    if so_hieu.is_some() {
         let mut chon = BanTinProto::new();
+        if let CongCu::Video { doc } = tuy_chon.cong_cu {
+            // Khung hình video: 1 = 16:9, 2 = 9:16.
+            let mut khung = BanTinProto::new();
+            them_varint(&mut khung, 4, if doc { 2 } else { 1 });
+            them_msg(&mut chon, 1, khung);
+        }
         them_varint(&mut chon, 11, 3);
         let mut cong_cu = BanTinProto::new();
         them_msg(&mut cong_cu, 7, chon);
@@ -1756,11 +1805,18 @@ pub fn tao_context_payload_day_du(
     if tuy_chon.temporary {
         them_varint(&mut hoi_thoai, 46_u32, 1_u64);
     }
-    them_varint(&mut hoi_thoai, 50, if tuy_chon.ve { CHE_DO_VE } else { 0 });
+    them_varint(&mut hoi_thoai, 50, so_hieu.map_or(0, |(_, che_do)| che_do));
     them_varint(&mut hoi_thoai, 54, 0_u64);
-    if tuy_chon.ve {
+    if so_hieu.is_some() {
         them_bytes(&mut hoi_thoai, 55, Vec::new());
-        them_bytes(&mut hoi_thoai, 56, Vec::new());
+        if let CongCu::Video { doc } = tuy_chon.cong_cu {
+            // Mã tính năng đã chọn: 16 = khung ngang, 17 = khung dọc.
+            let mut tinh_nang = BanTinProto::new();
+            them_bytes(&mut tinh_nang, 1, vec![if doc { 17 } else { 16 }]);
+            them_msg(&mut hoi_thoai, 56, tinh_nang);
+        } else {
+            them_bytes(&mut hoi_thoai, 56, Vec::new());
+        }
     }
     them_chuoi(&mut hoi_thoai, 60, request_uuid);
     them_bytes(&mut hoi_thoai, 62, Vec::new());
@@ -2716,7 +2772,11 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
                 last_seq = su_kien.seq;
                 dem_su_kien += 1;
 
-                if !su_kien.anh.is_empty() {
+                if matches!(tuy_chon.cong_cu, CongCu::Video { .. }) {
+                    if !su_kien.video.is_empty() {
+                        anh = su_kien.video;
+                    }
+                } else if !su_kien.anh.is_empty() {
                     anh = su_kien.anh;
                 }
                 if dem_su_kien == 1 {
@@ -3219,6 +3279,47 @@ mod tests {
             lay_duong_dan_proto(&hoi_thoai, &[81_u32]),
             Some(GiaTriProto::Varint(2_u64))
         );
+    }
+
+    #[test]
+    fn test_context_payload_theo_cong_cu() {
+        // Trường lá ở dạng thô: `lay_duong_dan_proto` luôn cố giải bytes thành message, kể cả ở phần tử cuối.
+        fn tho(m: &BanTinProto, cha: &[u32], k: u32) -> Option<GiaTriProto> {
+            match lay_duong_dan_proto(m, cha)? {
+                GiaTriProto::Message(x) => x.get(&k)?.first().cloned(),
+                _ => None,
+            }
+        }
+        let wire = |cong_cu| {
+            let tc = TuyChonLuotMoi { cong_cu, ..Default::default() };
+            let m = giai_ma_proto(&tao_context_payload_day_du(false, "", &ModelKhaDung::default(), "vi", "r", "b", "s", &tc)).expect("proto");
+            let ht = [1, 8, 5, 1];
+            [tho(&m, &[1, 1, 5], 3), tho(&m, &ht, 50), tho(&m, &ht, 55), tho(&m, &ht, 56), tho(&m, &[1, 8, 5, 1, 56], 1), tho(&m, &[1, 8, 5, 1, 1, 10, 7, 1], 4), tho(&m, &[1, 8, 5, 1, 1, 10, 7], 11)]
+        };
+        let b = |x: &[u8]| Some(GiaTriProto::Bytes(x.to_vec()));
+        let v = |x: u64| Some(GiaTriProto::Varint(x));
+        // Chat thường: không cờ công cụ, chế độ 0, không trường 55/56/10.
+        assert_eq!(wire(CongCu::Khong), [None, v(0), None, None, None, None, None]);
+        // Vẽ ảnh giữ nguyên như trước khi có video.
+        assert_eq!(wire(CongCu::Ve), [b(&[3]), v(14), b(&[]), b(&[]), None, None, v(3)]);
+        let ngang = wire(CongCu::Video { doc: false });
+        assert_eq!([&ngang[0], &ngang[1], &ngang[2], &ngang[4], &ngang[5], &ngang[6]], [&b(&[4]), &v(11), &b(&[]), &b(&[16]), &v(1), &v(3)]);
+        let doc = wire(CongCu::Video { doc: true });
+        assert_eq!([&doc[4], &doc[5]], [&b(&[17]), &v(2)]);
+    }
+
+    #[test]
+    fn test_gom_url_trong_khoi_video() {
+        let mut trong = BanTinProto::new();
+        them_chuoi(&mut trong, 8, "https://a.test/xem-truoc");
+        them_chuoi(&mut trong, 8, "https://a.test/v.mp4");
+        them_chuoi(&mut trong, 2, "khong-phai-url");
+        let mut ngoai = BanTinProto::new();
+        them_bytes(&mut ngoai, 1, ma_hoa_proto(&trong));
+        them_varint(&mut ngoai, 3, 7);
+        let mut ra = Vec::new();
+        gom_url(&GiaTriProto::Message(ngoai), 0, &mut ra);
+        assert_eq!(ra, ["https://a.test/xem-truoc", "https://a.test/v.mp4"]);
     }
 
     #[test]

@@ -675,6 +675,9 @@ pub async fn dang_nhap_theo_module(State(state): State<AppState>, req: Request) 
 
 /// Nghỉ giữa hai tài khoản để trình duyệt của lượt trước đóng hẳn.
 const NGHI_GIUA_HAI_TAI_KHOAN: Duration = Duration::from_secs(5);
+/// Máy đăng nhập báo bận: chờ bấy nhiêu rồi thử lại cùng tài khoản, tối đa `THU_LAI_KHI_MAY_BAN` lần.
+const CHO_KHI_MAY_BAN: Duration = Duration::from_secs(30);
+const THU_LAI_KHI_MAY_BAN: usize = 3;
 
 /// Lưu mọi tài khoản của danh sách rồi đăng nhập lần lượt ở nền; tài khoản hỏng không chặn tài khoản sau.
 fn chay_lan_luot(
@@ -740,7 +743,21 @@ fn chay_lan_luot(
             }
             da_chay = true;
             so.ghi_dong(luot, i, "dang_chay", "");
-            let kq = may_dang_nhap::chay_mot_luot(&st, &id, &module, &ban_ghi, false).await;
+            let mut kq = may_dang_nhap::chay_mot_luot(&st, &id, &module, &ban_ghi, false).await;
+            // Máy đăng nhập bận (việc khác đang giữ trình duyệt) là chuyện của máy ta, không phải của tài khoản: chờ rồi thử
+            // lại chính tài khoản này, có hạn — bỏ qua thì tài khoản mới dán không ai đăng nhập hộ (vòng tự đăng nhập lại
+            // chỉ quét phiên đang có mà hỏng).
+            for _ in 0..THU_LAI_KHI_MAY_BAN {
+                if kq.ma_loi != may_dang_nhap::MA_MAY_BAN || !so.luot_con_chay(luot) {
+                    break;
+                }
+                tokio::time::sleep(CHO_KHI_MAY_BAN).await;
+                // Bấm «Dừng» trong lúc chờ thì không đăng nhập thêm lượt nào.
+                if !so.luot_con_chay(luot) {
+                    break;
+                }
+                kq = may_dang_nhap::chay_mot_luot(&st, &id, &module, &ban_ghi, false).await;
+            }
             if kq.thanh_cong {
                 so.ghi_dong(luot, i, "xong", "");
             } else {

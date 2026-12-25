@@ -653,6 +653,7 @@ impl ClaudeWeb {
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
         for (tk, cookie) in self.ung_vien(yc.model.as_deref()) {
+            crate::luong_dung::bao_phuc_vu(&tk);
             match self.mo_voi(&client, &goc, &tk, &cookie, &yc, model).await {
                 Ok(m) => return Ok(m),
                 Err((l, Tiep::Dung)) => return Err(l),

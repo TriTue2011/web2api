@@ -9,9 +9,8 @@
 //! Trần: tổng thân đã bị chặn ở tầng gọi (`WEB2API_THAN_TOI_DA_MB`, kiểm Content-Length trước, rồi đếm byte thật);
 //! ở đây thêm trần SỐ phần để không bị gửi hàng nghìn phần nhỏ.
 
-use axum::body::{Body, Bytes};
-use axum::extract::{FromRequest, Multipart};
-use axum::http::{HeaderMap, Request, header};
+use axum::body::Bytes;
+use axum::http::{HeaderMap, header};
 use chuyen_tiep_thuan_rs::thuan::lam_sach_content_type;
 
 use crate::loi::LoiApi;
@@ -131,11 +130,15 @@ pub async fn doc(headers: &HeaderMap, than: Bytes) -> Result<YeuCauTep, LoiApi> 
     let Some(kieu) = headers.get(header::CONTENT_TYPE) else {
         return Err(loi_mp("Thiếu Content-Type multipart/form-data"));
     };
-    let mut req = Request::new(Body::from(than));
-    req.headers_mut().insert(header::CONTENT_TYPE, kieu.clone());
-    let mut mp = Multipart::from_request(req, &())
-        .await
-        .map_err(|_| loi_mp("Thân multipart không hợp lệ (thiếu boundary hoặc sai khuôn)"))?;
+    // Thân đã gom đủ và đã qua trần của từng đường. Không dùng extractor `Multipart` của axum trên một Request dựng mới: Request đó
+    // không mang `DefaultBodyLimit::disable()` của route nên axum áp lại trần mặc định 2 MB — ảnh sửa hay tệp tiếng trên 2 MB
+    // bị trả «Thân multipart không hợp lệ» (đo 24/12/2026 với ảnh 2,97 MB). multer chính là bộ đọc axum dùng bên dưới.
+    let boundary = kieu
+        .to_str()
+        .ok()
+        .and_then(|k| multer::parse_boundary(k).ok())
+        .ok_or_else(|| loi_mp("Thân multipart không hợp lệ (thiếu boundary hoặc sai khuôn)"))?;
+    let mut mp = multer::Multipart::new(futures_util::stream::once(async move { Ok::<_, std::convert::Infallible>(than) }), boundary);
 
     let mut kq = YeuCauTep::default();
     while let Some(truong) = mp
@@ -148,7 +151,7 @@ pub async fn doc(headers: &HeaderMap, than: Bytes) -> Result<YeuCauTep, LoiApi> 
             return Err(loi_mp("Tên trường multipart rỗng, quá dài hoặc có ký tự điều khiển"));
         }
         let ten_tep = truong.file_name().map(str::to_string);
-        let kieu_phan = truong.content_type().map(str::to_string);
+        let kieu_phan = truong.content_type().map(ToString::to_string);
         let du_lieu = truong
             .bytes()
             .await
@@ -185,6 +188,28 @@ pub async fn doc(headers: &HeaderMap, than: Bytes) -> Result<YeuCauTep, LoiApi> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn doc_than_lon_hon_2mb_khong_bi_tran_mac_dinh_cua_axum() {
+        let tep = vec![7_u8; 3 * 1024 * 1024];
+        let mut than = b"--b0\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nm\r\n--b0\r\nContent-Disposition: form-data; name=\"image\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
+        than.extend_from_slice(&tep);
+        than.extend_from_slice(b"\r\n--b0--\r\n");
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, "multipart/form-data; boundary=b0".parse().unwrap());
+        let yc = doc(&h, Bytes::from(than)).await.expect("thân 3 MB phải đọc được");
+        assert_eq!(yc.truong_dau("model"), Some("m"));
+        assert_eq!(yc.tep.len(), 1);
+        assert_eq!(yc.tep[0].du_lieu.len(), tep.len());
+        assert_eq!(yc.tep[0].kieu, "image/png");
+    }
+
+    #[tokio::test]
+    async fn thieu_boundary_bao_loi_ro() {
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, "multipart/form-data".parse().unwrap());
+        assert!(doc(&h, Bytes::from_static(b"x")).await.is_err());
+    }
 
     #[test]
     fn lam_sach_ten_tep_bo_duong_dan_dieu_khien_va_nhay() {

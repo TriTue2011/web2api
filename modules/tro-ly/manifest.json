@@ -1,6 +1,6 @@
 {
   "id": "tro-ly",
-  "ten": "Trợ lý (vòng lặp agent)",
+  "ten": "Trợ lý",
   "tien_to": "tro_ly",
   "loai": "ai",
   "loai_ten": "AI",
@@ -10,10 +10,12 @@
     "ten": "Trợ lý và công cụ dùng AI",
     "thu_tu": 3
   },
-  "mo_ta": "Vòng lặp agent: bộ dựng prompt theo ngân sách, bộ chọn công cụ theo tầng, X-quang prompt và sổ lỗi công cụ (NV136). Chưa gồm vòng lặp gọi mô hình (NV135).",
-  "phien_ban": "0.1.0",
+  "mo_ta": "Trả lời tin nhắn riêng của người trong nhà bằng AI, làm việc bằng thiết bị và công cụ của mọi module đang chạy, nhớ và học theo từng người. Việc nguy hiểm luôn chờ duyệt trên web. Phần trả lời tin chỉ chạy trên máy chủ bản Rust.",
+  "phien_ban": "0.2.0",
   "hang": "B",
-  "cung_cap": [],
+  "cung_cap": [
+    "thiet_bi"
+  ],
   "giao_thuc": "noi-bo",
   "yeu_cau_goi": [],
   "tai_nguyen": {
@@ -21,7 +23,64 @@
     "dia_mb": null,
     "gpu": false,
     "mang_ra": [],
-    "ghi_chu": "Thuần Python, không gọi mạng. RAM/đĩa chưa đo (null = chưa đo)."
+    "ghi_chu": "Hỏi AI qua chính máy chủ; trí nhớ là một tệp SQLite trong thư mục dữ liệu của module."
   },
-  "truong_cau_hinh": []
+  "truong_cau_hinh": [
+    {
+      "khoa": "model",
+      "nhan": "Model",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": null,
+      "mo_ta": "Model dùng để trả lời, đúng dạng trong danh sách model. Để trống thì máy chủ tự chọn và tự đổi khi hỏng."
+    },
+    {
+      "khoa": "loi_dan",
+      "nhan": "Dặn riêng",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": null,
+      "mo_ta": "Cách xưng hô, giọng điệu, điều cần nhớ khi trả lời. Áp dụng cho mọi người nhắn."
+    },
+    {
+      "khoa": "module_nguoi_nha",
+      "nhan": "Module mở cho người nhà",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": null,
+      "mo_ta": "Mã các module mà người có vai «Người dùng» hoặc «Chỉ xem» được dùng qua trợ lý, ngăn bằng dấu phẩy, ví dụ home-assistant, youtube. Để trống thì họ chỉ trò chuyện được."
+    },
+    {
+      "khoa": "tu_hoc",
+      "nhan": "Tự rút hồ sơ mỗi đêm",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": "true",
+      "mo_ta": "true hoặc false. Sau 3 giờ sáng, đọc lại những câu mỗi người đã nhắn để ghi thói quen, cách gọi tên và điều đáng nhớ."
+    },
+    {
+      "khoa": "cua_so_token",
+      "nhan": "Cửa sổ ngữ cảnh (token)",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": "32768",
+      "mo_ta": "Số token model nhận được trong một lần hỏi. Trợ lý cắt lịch sử và kết quả dài cho vừa, chừa 4096 token cho câu trả lời. Model nhỏ hay AI chạy tại nhà thì để đúng số đã đặt khi chạy model; model lớn trên mây có thể đặt cao hơn."
+    },
+    {
+      "khoa": "dung_lam_viec",
+      "nhan": "Công tắc dừng",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": "false",
+      "mo_ta": "true thì trợ lý không làm việc gì thay người (bật tắt thiết bị, việc hẹn giờ, câu quen); vẫn trò chuyện, nhớ và gửi nhắc tin. Dùng khi thấy trợ lý làm sai hoặc lặp."
+    },
+    {
+      "khoa": "tran_viec_gio",
+      "nhan": "Trần việc mỗi giờ",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": "60",
+      "mo_ta": "Số việc tối đa trợ lý làm thay trong một giờ, mọi người gộp lại. Chạm trần thì việc mới bị chặn và trợ lý báo lại, để một vòng lặp hỏng không bật tắt thiết bị liên tục."
+    }
+  ]
 }

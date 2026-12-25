@@ -137,10 +137,27 @@ impl CauHinhWeb {
     pub(super) fn trang_thai_cong_ip(&self) -> (bool, usize) {
         (self.ip_quan_tri.is_none(), self.ip_quan_tri.as_ref().map_or(0, Vec::len))
     }
+
+    pub(crate) fn co_proxy_tin_cay(&self) -> bool {
+        self.proxy_tin_cay.as_ref().is_some_and(|v| !v.is_empty())
+    }
+
+    pub(crate) fn thong_so_rl(&self) -> (u32, u32, u32) {
+        (self.rl_loi, self.rl_cua_so, self.rl_khoa)
+    }
 }
 
 fn ip_peer(req: &Request) -> Option<IpAddr> {
     req.extensions().get::<ConnectInfo<SocketAddr>>().map(|x| x.0.ip().to_canonical())
+}
+
+pub(crate) fn ip_peer_va_hieu_luc(
+    cau_hinh: &CauHinhWeb,
+    req: &Request,
+) -> (Option<IpAddr>, Option<IpAddr>) {
+    let peer = ip_peer(req);
+    let ip_hieu_luc = ip_khach_an_toan(cau_hinh, req).ip;
+    (peer, ip_hieu_luc)
 }
 
 pub fn la_proxy_tin_cay(cau_hinh: &CauHinhWeb, req: &Request) -> bool {

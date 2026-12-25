@@ -86,3 +86,21 @@ def test_doc_khoa_trong_trang_chu():
     trang = '<script>self.push([1,"{\\"viewerId\\":\\"1\\",\\"accessToken\\":\\"' + khoa + '\\",\\"x\\":1}"])</script>'
     assert mt._KHOA.search(trang)[1] == khoa
     assert not mt._KHOA.search('"accessToken":null') and not mt._KHOA.search('\\"accessToken\\":\\"\\"')
+
+
+def test_hop_thoai_sau_ma_thi_bam_nut_chinh(monkeypatch):
+    """Đo thật 25/12/2026: nhận mã xong Meta hiện «Lưu thông tin đăng nhập?» trên chính trang mã, chỉ ghi phiên khi hộp được
+    trả lời. Nút đóng chỉ có biểu tượng; nút chính có chữ."""
+    async def ma(session, ctx):
+        return "445566"
+
+    monkeypatch.setattr(mt, "_cho_ma_nguoi_nhap", ma)
+    monkeypatch.setattr(mt, "_CHO_NGUOI_GIAY", 1.0)
+    goc = mt._cho
+    monkeypatch.setattr(mt, "_cho", lambda ctx, page, khac="": goc(ctx, page, khac, 3.0))
+    hop = ("<div role=dialog hidden id=h><button aria-label=Đóng onclick=\"h.hidden=true\">✕</button>"
+           f"<button onclick=\"location.href='{XONG}?v=luu'\">Lưu</button><button>Lúc khác</button></div>")
+    trang_ma = ("<form onsubmit=\"event.preventDefault();h.hidden=false\"><input name=x type=text aria-label=Mã>"
+                "<button>Tiếp</button></form>" + hop)
+    ok, _, di = asyncio.run(_chay({**TRANG, "/mk": trang_ma}))
+    assert ok and di[-1] == "xong?v=luu"

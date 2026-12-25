@@ -462,6 +462,7 @@ impl GrokWeb {
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
         for tk in self.ung_vien(kn) {
+            crate::luong_dung::bao_phuc_vu(&tk.email);
             let e = match viec(tk.clone()).await {
                 Ok(v) => return Ok(v),
                 Err(e) => e,

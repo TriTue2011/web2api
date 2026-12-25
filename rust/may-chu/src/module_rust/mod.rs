@@ -44,6 +44,7 @@ pub(crate) mod soan_office;
 pub mod telegram_bot;
 mod thu_thach;
 mod tls_ghim;
+mod tro_ly;
 pub mod tu_van_hanh;
 pub mod tuya;
 mod tuya_lan;
@@ -177,6 +178,9 @@ pub trait ModuleRust: Send + Sync {
     fn loa(self: Arc<Self>) -> Option<Arc<dyn loa::Loa>> {
         None
     }
+    fn tra_loi_tin(self: Arc<Self>) -> Option<Arc<dyn TraLoiTin>> {
+        None
+    }
     /// Trình duyệt từ xa để người dùng tự đăng nhập.
     fn trinh_duyet(self: Arc<Self>) -> Option<Arc<vnc_xa::VncXa>> {
         None
@@ -189,6 +193,22 @@ pub trait ModuleRust: Send + Sync {
     fn canh_ma<'a>(&'a self, _email: &'a str) -> Option<BoxFuture<'a, Result<doc_ma::CanhMa, String>>> {
         None
     }
+}
+
+/// Tin nhắn riêng của người đã có vai trong sổ kênh vào, không phải lệnh có sẵn.
+pub struct TinRieng {
+    pub module: String,
+    pub nguoi_gui: String,
+    /// `quan_tri`, `nguoi_dung` hoặc `chi_xem`, do lõi tra từ sổ.
+    pub vai: String,
+    pub van_ban: String,
+    /// Nơi tin này tới (cuộc trò chuyện riêng của người gửi): chỗ gửi lại câu trả lời, và câu nhắc hẹn sau này.
+    pub noi_gui: String,
+}
+
+/// Module trả lời được tin nhắn bằng lời. Câu rỗng là không trả lời.
+pub trait TraLoiTin: Send + Sync {
+    fn tra_loi(&self, tin: TinRieng) -> BoxFuture<'_, String>;
 }
 
 type Dung = fn(&BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String>;
@@ -215,6 +235,7 @@ const BANG: &[(&str, Dung)] = &[
     ("telegram-bot", telegram_bot::dung),
     ("thuthach", thu_thach::dung),
     ("tien-ich-doi-song", doi_song::dung),
+    ("tro-ly", tro_ly::dung),
     ("tro-ly-giao-vien", giao_vien::dung),
     ("tuvanhanh", tu_van_hanh::dung),
     ("tuya", tuya::dung),
@@ -280,6 +301,11 @@ impl TrangThaiModuleRust {
     /// Module trình duyệt từ xa đang chạy, tìm theo khả năng chứ không theo tên.
     pub(crate) fn trinh_duyet(&self) -> Option<Arc<vnc_xa::VncXa>> {
         self.tat_ca().into_iter().find_map(|(_, m)| m.trinh_duyet())
+    }
+
+    /// Module nhận trả lời tin nhắn, cũng tìm theo khả năng.
+    pub(crate) fn tra_loi_tin(&self) -> Option<Arc<dyn TraLoiTin>> {
+        self.tat_ca().into_iter().find_map(|(_, m)| m.tra_loi_tin())
     }
 
     pub(crate) fn tat_ca(&self) -> Vec<(String, Arc<dyn ModuleRust>)> {

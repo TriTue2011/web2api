@@ -26,6 +26,7 @@ struct Gia {
     tele: Arc<Mutex<Vec<(u16, Value)>>>,
     den: Arc<Mutex<&'static str>>,
     khoa_tot: Arc<Mutex<Vec<&'static str>>>,
+    khong_khu: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gia {
@@ -63,13 +64,16 @@ async fn tra_loi(State(g): State<Gia>, _m: Method, uri: Uri, h: HeaderMap, b: By
     match duong.as_str() {
         "/api/" => Json(json!({"message": "API running."})).into_response(),
         // Home Assistant thật trả văn bản thuần, không phải {"result": …}.
-        "/api/template" => "[\"Phòng khách\", [\"light.tran\", \"lock.cua\"]]\n[null, []]\n".into_response(),
+        // `switch.cam_ghi_hinh` nằm chung máy với một camera.
+        "/api/template" if g.khong_khu.load(std::sync::atomic::Ordering::SeqCst) => StatusCode::UNAUTHORIZED.into_response(),
+        "/api/template" => "[\"Phòng khách\", [\"light.tran\", \"lock.cua\"]]\n[null, []]\n[\"camera.san\", \"switch.cam_ghi_hinh\"]\ntrue\n".into_response(),
         "/api/states" => Json(json!([
             {"entity_id": "light.tran", "state": *g.den.lock().expect("khoá"), "last_updated": "2026-12-23T01:00:00+00:00",
              "attributes": {"friendly_name": "Đèn\u{7} trần", "supported_color_modes": ["brightness"]}},
             {"entity_id": "light.san", "state": "off", "attributes": {"supported_color_modes": ["onoff"]}},
             {"entity_id": "climate.ngu", "state": "cool", "attributes": {"min_temp": 16, "max_temp": 30}},
             {"entity_id": "switch.hong", "state": "unavailable", "attributes": {}},
+            {"entity_id": "switch.cam_ghi_hinh", "state": "on", "attributes": {}},
             {"entity_id": "script.xoa_het", "state": "off", "attributes": {}},
             {"entity_id": "lock.cua", "state": "locked", "attributes": {}},
             {"entity_id": "sensor.nhiet", "state": "27.5", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}}
@@ -163,7 +167,7 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     let (ma, v) = qt(&st, "GET", "/api/thiet-bi", Value::Null).await;
     assert_eq!(ma, 200);
     let ds = v["thuc_the"].as_array().or_else(|| v["thiet_bi"].as_array()).unwrap_or_else(|| panic!("{v}")).clone();
-    assert_eq!(ds.len(), 7, "{v}");
+    assert_eq!(ds.len(), 8, "{v}");
     let tb = |id: &str| ds.iter().find(|x| x["id"] == json!(format!("home_assistant.{id}"))).cloned().expect("có thiết bị");
     let cac_hd = |x: &Value| x["tinh_nang"].as_array().expect("mảng").iter().map(|t| t["hanh_dong"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
 
@@ -174,6 +178,7 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     assert_eq!(tb("climate.ngu")["tinh_nang"][0]["tham_so"]["properties"]["muc"]["maximum"], json!(30.0));
     assert!(cac_hd(&tb("lock.cua")).is_empty() && tb("lock.cua")["rui_ro_mac_dinh"] == "nguy_hiem");
     assert!(cac_hd(&tb("sensor.nhiet")).is_empty() && tb("sensor.nhiet")["rui_ro_mac_dinh"] == "doc");
+    assert!(tb("switch.hong")["rui_ro_mac_dinh"] == "ghi" && tb("switch.cam_ghi_hinh")["rui_ro_mac_dinh"] == "nguy_hiem", "công tắc của camera phải duyệt");
 
     let lam = |id: &str| format!("/api/thiet-bi/home_assistant.{id}/hanh-dong");
     // Thiết bị mới phải được quản trị xác nhận một lần rồi mới điều khiển được.
@@ -195,6 +200,20 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     assert_eq!(ma, 502);
     assert!(v.to_string().contains("mất kết nối"), "{v}");
     assert!(gia.lan("/switch/turn_on").is_empty());
+}
+
+/// Chưa hỏi được công tắc nào thuộc camera thì công tắc nào cũng phải duyệt; đèn vẫn như thường.
+#[tokio::test]
+async fn home_assistant_chua_biet_may_an_ninh_thi_cong_tac_phai_duyet() {
+    let (goc, gia) = may_gia().await;
+    gia.khong_khu.store(true, std::sync::atomic::Ordering::SeqCst);
+    let tam = Tam::tao(&["home-assistant"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", "/api/modules/home-assistant/cai", cau_hinh_ha(&goc)).await.0, 200);
+    for (id, muc) in [("switch.hong", "nguy_hiem"), ("switch.cam_ghi_hinh", "nguy_hiem"), ("light.tran", "ghi")] {
+        let (_, v) = qt(&st, "GET", &format!("/api/thiet-bi/home_assistant.{id}"), Value::Null).await;
+        assert!(v.to_string().contains(&format!("\"rui_ro_mac_dinh\":\"{muc}\"")), "{id}: {v}");
+    }
 }
 
 #[tokio::test]

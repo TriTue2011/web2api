@@ -19,7 +19,7 @@
     "ten": "Nhà cung cấp AI",
     "thu_tu": 2
   },
-  "mo_ta": "Dùng chatgpt.com bằng tài khoản ChatGPT đã đăng nhập, kể cả bản Free: chuyển giọng nói thành chữ, đọc danh sách model và hạn mức thật. Trò chuyện và vẽ ảnh qua đường web chỉ chạy khi OpenAI không đòi mã xác minh; còn đòi thì w2a báo rõ, hãy liên kết Codex để trò chuyện bằng chính tài khoản đó.",
+  "mo_ta": "Dùng chatgpt.com bằng tài khoản ChatGPT đã đăng nhập, kể cả bản Free: chuyển giọng nói thành chữ, đọc danh sách model và hạn mức thật. Trò chuyện, vẽ và sửa ảnh chạy qua chatgpt2api, w2a tự bật khi có tệp chạy (cách lấy: thư mục dich-vu/chatgpt2api). Đăng nhập bao nhiêu tài khoản cũng được: tài khoản hết lượt hoặc hỏng phiên thì w2a tự chuyển sang tài khoản kế.",
   "muc": [
     {
       "can": [
@@ -29,10 +29,10 @@
       "nhan": "Trò chuyện"
     }
   ],
-  "phien_ban": "0.2.0",
+  "phien_ban": "0.3.0",
   "tai_nguyen": {
     "dia_mb": null,
-    "ghi_chu": "Dùng giao thức nội bộ của web app chatgpt.com (học luồng từ kho tham khảo chatgpt2api, không chính thức). OpenAI đổi web có thể làm module ngừng hoạt động; dùng cá nhân, tự chịu rủi ro. Giai đoạn này chưa gửi/nhận ảnh, video; chưa tự làm mới token (hết hạn thì dán lại).",
+    "ghi_chu": "Dùng giao thức nội bộ của web app chatgpt.com (học luồng từ kho tham khảo chatgpt2api, không chính thức). OpenAI đổi web có thể làm module ngừng hoạt động; dùng cá nhân, tự chịu rủi ro. Nên dùng tài khoản phụ vì OpenAI có thể hạn chế hoặc khoá tài khoản dùng cách này.",
     "gpu": false,
     "mang_ra": [
       "chatgpt.com"

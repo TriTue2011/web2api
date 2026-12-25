@@ -256,6 +256,22 @@ impl LienKetTaiKhoan for Codex {
         Some(ds.any(|t| !t.da_chet()))
     }
 
+    /// Theo mẫu grok-cli: cửa sổ đầy nhất trong hai cửa sổ Codex báo qua header; `het` và lúc hồi lấy từ bể tài khoản (lỗi
+    /// 402/429 đã ghi `retry-after`/`resets_at`), không đoán.
+    fn han_muc(&self, email: &str) -> Option<Value> {
+        let mut tt = self.khoa_tt();
+        let (ma, goi) = tt.ds.iter().find(|t| t.email().eq_ignore_ascii_case(email.trim())).map(|t| (t.ma().to_owned(), t.chuoi("plan").to_owned()))?;
+        let vai = tt.be.trang_thai("chat", bay_gio()).into_iter().find(|s| s.id == ma);
+        let het = vai.as_ref().is_some_and(|v| v.ly_do == Some(crate::be_tai_khoan::LyDo::HetHanMuc));
+        let m = tt.han_muc.get(&ma).cloned().unwrap_or(Value::Null);
+        let day = ["chinh", "phu"].iter().map(|w| &m[*w]).filter(|c| c["da_dung_pct"].is_number()).max_by(|a, b| {
+            a["da_dung_pct"].as_f64().unwrap_or(0.0).total_cmp(&b["da_dung_pct"].as_f64().unwrap_or(0.0))
+        });
+        let hoi_luc = vai.and_then(|v| v.het_luc).filter(|_| het).map(|h| json!(h)).unwrap_or_else(|| day.map_or(Value::Null, |c| c["hoi_luc"].clone()));
+        Some(json!({"goi": if goi.is_empty() { Value::Null } else { json!(goi) }, "da_dung_pct": day.map_or(Value::Null, |c| c["da_dung_pct"].clone()),
+            "hoi_luc": hoi_luc, "het": het, "luot": Value::Null, "token": Value::Null, "luc_do": m["luc_do"]}))
+    }
+
     fn mo_dang_nhap<'a>(&'a self, email: &'a str) -> BoxFutureMo<'a> {
         Box::pin(async move {
             let email = email.trim().to_lowercase();

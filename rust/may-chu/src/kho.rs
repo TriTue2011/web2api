@@ -74,6 +74,8 @@ pub struct MucTuXa {
     pub base_url: String,
     pub bat: bool,
     pub la_nut_gpu: bool,
+    /// Số lượt được chạy cùng lúc (1..=8, thiếu thì 1 như bản Python).
+    pub gioi_han_dong_thoi: usize,
     pub kha_nang: Option<Vec<String>>,
     pub kha_nang_bat: Option<Vec<String>>,
 }
@@ -1195,6 +1197,11 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                 .get("la_nut_gpu")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let gioi_han_dong_thoi = obj
+                .get("gioi_han_dong_thoi")
+                .and_then(|v| v.as_u64())
+                .map_or(1, |n| usize::try_from(n).unwrap_or(usize::MAX))
+                .clamp(1, crate::hang_doi_tu_xa::TRAN_DONG_THOI);
             let kha_nang = obj.get("kha_nang").and_then(|v| v.as_array()).map(|a| {
                 a.iter()
                     .filter_map(|x| x.as_str().map(str::to_string))
@@ -1214,6 +1221,7 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     base_url: base_url.to_string(),
                     bat,
                     la_nut_gpu,
+                    gioi_han_dong_thoi,
                     kha_nang,
                     kha_nang_bat,
                 },

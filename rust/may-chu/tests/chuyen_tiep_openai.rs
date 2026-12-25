@@ -616,6 +616,73 @@ async fn test_stream_module_tu_xa_tung_khuc_va_giu_cho_dong_thoi_toi_khi_khach_n
     assert_eq!(ba.status(), StatusCode::OK);
 }
 
+/// `gioi_han_dong_thoi` của module từ xa: lượt quá giới hạn xếp hàng (không bị từ chối ngay), và chỉ được chạy khi
+/// lượt trước trả chỗ — luồng đang chảy vẫn giữ chỗ tới khi khách ngắt.
+#[tokio::test]
+async fn test_module_tu_xa_qua_gioi_han_dong_thoi_thi_xep_hang_toi_khi_luong_truoc_xong() {
+    use futures_util::StreamExt;
+    let han = std::time::Duration::from_secs(5);
+    let tmp = ThuMucTam::tao("tu_xa_hang_doi");
+    let mo = Arc::new(tokio::sync::Notify::new());
+    let (cong, _h) = may_chu_nho_giot(Arc::clone(&mo), false).await;
+    ghi_tu_xa(tmp.path(), cong);
+    let p = tmp.path().join("tu_xa.json");
+    let mut v: Value = serde_json::from_slice(&fs::read(&p).expect("đọc")).expect("json");
+    v["modules"][0]["gioi_han_dong_thoi"] = json!(1);
+    fs::write(&p, serde_json::to_vec(&v).expect("ser")).expect("ghi");
+    let app = app_voi_cau_hinh(cau_hinh_tu_map(tmp.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")]));
+
+    let mot = tokio::time::timeout(han, app.clone().oneshot(req_tu_xa())).await.expect("tiêu đề ngay").expect("resp");
+    assert_eq!(mot.status(), StatusCode::OK);
+    let mut luong = mot.into_body().into_data_stream();
+    tokio::time::timeout(han, luong.next()).await.expect("khúc đầu").expect("có").expect("tốt");
+
+    let app2 = app.clone();
+    let hai = tokio::spawn(async move { app2.oneshot(req_tu_xa()).await.expect("resp").status() });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!hai.is_finished(), "lượt thứ hai phải chờ trong hàng khi lượt đầu còn đang chảy");
+    drop(luong);
+    let ma = tokio::time::timeout(han, hai).await.expect("lượt hai chạy khi lượt đầu trả chỗ").expect("join");
+    assert_eq!(ma, StatusCode::OK);
+}
+
+/// Lượt đang xếp hàng chờ một module chậm không được giữ chỗ chung của /v1: nguồn khác vẫn phải gọi được.
+#[tokio::test]
+async fn test_luot_xep_hang_module_tu_xa_tra_tam_cho_chung_cho_nguon_khac() {
+    use futures_util::StreamExt;
+    let han = std::time::Duration::from_secs(5);
+    let tmp = ThuMucTam::tao("tu_xa_hang_doi_cho_chung");
+    let mo = Arc::new(tokio::sync::Notify::new());
+    let (cong, _h) = may_chu_nho_giot(Arc::clone(&mo), false).await;
+    ghi_tu_xa(tmp.path(), cong);
+    let p = tmp.path().join("tu_xa.json");
+    let mut v: Value = serde_json::from_slice(&fs::read(&p).expect("đọc")).expect("json");
+    v["modules"][0]["gioi_han_dong_thoi"] = json!(1);
+    fs::write(&p, serde_json::to_vec(&v).expect("ser")).expect("ghi");
+    let app = app_voi_cau_hinh(cau_hinh_tu_map(tmp.path(), &[
+        ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
+        ("WEB2API_V1_DONG_THOI_TOAN_CUC", "2"),
+    ]));
+
+    let mot = tokio::time::timeout(han, app.clone().oneshot(req_tu_xa())).await.expect("tiêu đề ngay").expect("resp");
+    let mut luong = mot.into_body().into_data_stream();
+    tokio::time::timeout(han, luong.next()).await.expect("khúc đầu").expect("có").expect("tốt");
+    let app2 = app.clone();
+    let hai = tokio::spawn(async move { app2.oneshot(req_tu_xa()).await.expect("resp").status() });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!hai.is_finished(), "lượt hai phải đang xếp hàng");
+
+    let khac = Request::builder().method(Method::POST).uri("/v1/chat/completions")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}")).header("Content-Type", "application/json")
+        .body(Body::from(json!({"model":"nguon-khac/x","messages":[{"role":"user","content":"hi"}]}).to_string()))
+        .expect("req");
+    let ma = tokio::time::timeout(han, app.clone().oneshot(khac)).await.expect("không treo").expect("resp").status();
+    assert_ne!(ma, StatusCode::TOO_MANY_REQUESTS, "lượt đang chờ module chậm không được chiếm chỗ chung");
+
+    drop(luong);
+    assert_eq!(tokio::time::timeout(han, hai).await.expect("lượt hai chạy").expect("join"), StatusCode::OK);
+}
+
 #[tokio::test]
 async fn test_stream_module_tu_xa_loi_truoc_byte_dau_tra_dung_ma_va_che_khoa() {
     let tmp = ThuMucTam::tao("sse_tu_xa_loi");

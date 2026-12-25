@@ -29,7 +29,7 @@ from .auto_login import (
     do_google_login_steps,
     tren_accounts,
 )
-from .browser_pool import pool
+from .browser_pool import ma_loi_ban, pool
 
 logger = logging.getLogger(__name__)
 
@@ -517,6 +517,7 @@ async def _run_inner(session: GeminiWebLoginSession, password: str) -> None:
     except Exception as exc:
         logger.exception("gemini_web_login crashed profile=%s", session.profile)
         session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
         session.error = str(exc)
         session.completed_at = time.time()
 

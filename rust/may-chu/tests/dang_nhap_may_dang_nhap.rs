@@ -1549,3 +1549,59 @@ async fn bam_dung_thi_tai_khoan_con_lai_khong_dang_nhap() {
     let (ma, _, _) = goi(&app, yc("POST", "/api/tai-khoan/dang-nhap-tu-dong/bat-dau"), Some(than)).await;
     assert_eq!(ma, StatusCode::UNAUTHORIZED);
 }
+
+/// Máy đăng nhập bận (đủ trần trình duyệt) giữa lượt dán nhiều tài khoản: thử lại chính tài khoản đó thay vì ghi «thất bại»
+/// rồi bỏ đi (đo 24/12/2026: tài khoản thứ ba trở đi nhận «Đã mở 2 trình duyệt», thử lại lúc rảnh thì được ngay).
+#[tokio::test(flavor = "multi_thread")]
+async fn dan_nhieu_tai_khoan_gap_may_ban_thi_cho_roi_thu_lai_chinh_tai_khoan_do() {
+    let tam = ThuMucTam::tao();
+    cai_module_chu(&tam.0, "grok-web");
+    let (url, g) = dung_dich_vu_gia(vec![
+        ("POST /v1/grok-web/onboard", 200, json!({"ok": true, "state": "failed",
+            "error": "Đã mở 2 trình duyệt (trần 2) — thử lại sau.", "error_code": "dang_ban"})),
+        ("POST /v1/grok-web/onboard", 200, json!({"ok": true, "state": "success"})),
+        ("GET /v1/grok-web/grok-banloat/session", 200, json!({"ok": true, "cookies": {"sso": "sso-mot"}})),
+    ])
+    .await;
+    // Email riêng: trần thử mỗi giờ là sổ chung của cả tiến trình test, dùng chung email với test khác thì cạn oan.
+    let app = tao_app_ma_hoa(&tam.0, &url);
+    let than = json!({"module_id": "grok-web", "van_ban": format!("banloat@example.com|{MK_GIA}")});
+    let (ma, tho, _) = goi(&app, yc_admin("POST", "/api/tai-khoan/dang-nhap-tu-dong/bat-dau"), Some(than)).await;
+    assert_eq!(ma, StatusCode::OK, "{tho}");
+    let mut tt = Value::Null;
+    for _ in 0..900 {
+        let (_, _, t) = goi(&app, yc_admin("GET", "/api/tai-khoan/dang-nhap-hang-loat/trang-thai"), None).await;
+        if t["trang_thai_luot"] == "hoan_thanh" {
+            tt = t;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!((&tt["ket_qua"][0]["trang_thai"], &tt["ket_qua"][0]["ma_loi"]), (&json!("xong"), &json!("")), "{tt}");
+    assert_eq!(goi_den(&g, "POST", "/v1/grok-web/onboard").len(), 2);
+}
+
+/// Bấm «Dừng» đúng lúc đang chờ máy đăng nhập hết bận: hết giờ chờ cũng không đăng nhập thêm.
+#[tokio::test(flavor = "multi_thread")]
+async fn bam_dung_luc_dang_cho_may_ban_thi_khong_thu_lai() {
+    let tam = ThuMucTam::tao();
+    cai_module_chu(&tam.0, "grok-web");
+    let (url, g) = dung_dich_vu_gia(vec![
+        ("POST /v1/grok-web/onboard", 200, json!({"ok": true, "state": "failed",
+            "error": "Đã mở 2 trình duyệt (trần 2) — thử lại sau.", "error_code": "dang_ban"})),
+        ("POST /v1/grok-web/onboard", 200, json!({"ok": true, "state": "success"})),
+    ])
+    .await;
+    // Email riêng: trần thử mỗi giờ là sổ chung của cả tiến trình test.
+    let app = tao_app_ma_hoa(&tam.0, &url);
+    let than = json!({"module_id": "grok-web", "van_ban": format!("dungcho@example.com|{MK_GIA}")});
+    let (ma, tho, _) = goi(&app, yc_admin("POST", "/api/tai-khoan/dang-nhap-tu-dong/bat-dau"), Some(than)).await;
+    assert_eq!(ma, StatusCode::OK, "{tho}");
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(goi_den(&g, "POST", "/v1/grok-web/onboard").len(), 1);
+    let (ma, _, _) = goi(&app, yc_admin("POST", "/api/tai-khoan/dang-nhap-hang-loat/dung"), None).await;
+    assert_eq!(ma, StatusCode::OK);
+    // Quá giờ chờ máy bận (30 giây) một chút.
+    tokio::time::sleep(std::time::Duration::from_secs(32)).await;
+    assert_eq!(goi_den(&g, "POST", "/v1/grok-web/onboard").len(), 1);
+}
