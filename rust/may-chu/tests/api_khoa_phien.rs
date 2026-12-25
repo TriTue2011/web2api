@@ -287,6 +287,20 @@ async fn step_up_bat_buoc_voi_phien_web_admin() {
     assert_eq!(j_patch["khoa"]["nhan"], "Đã sửa không step-up");
     kiem_no_store(&dau, "PATCH /api/khoa-khach/{id}");
 
+    // Leo thang quyền: phiên quá hạn xác nhận lại không được nới phạm vi, bật lại hay đổi hạn của khoá (chỉ nhãn là được).
+    for than in [json!({ "pham_vi": ["*"] }), json!({ "bat": true }), json!({ "het_han": null, "pham_vi": ["thiet_bi:ghi"] })] {
+        let (ma, _, j) = goi(
+            &app,
+            yeu_cau("PATCH", &format!("/api/khoa-khach/{id}"))
+                .header(header::COOKIE, &cookie)
+                .header("x-csrf-token", &csrf),
+            than.clone(),
+        )
+        .await;
+        assert_eq!(ma, StatusCode::FORBIDDEN, "{than}");
+        assert_eq!(j["error"]["code"], "step_up_required", "{than}");
+    }
+
     // Xác nhận lại step-up -> POST/xoay/DELETE hoạt động bình thường.
     let (ma, _, _) = goi(
         &app,

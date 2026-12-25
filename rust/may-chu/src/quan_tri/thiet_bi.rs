@@ -746,6 +746,15 @@ fn hanh_dong_khai(tinh_nang: &Value, hanh_dong: &str, truong: &str, gia_tri: &Va
     })
 }
 
+/// Việc này chỉ đọc không. Xét theo TỪNG hành động: hành động tự khai `rui_ro` thì theo đó (một mục khai «doc» vẫn có thể có việc
+/// ghi, vd máy trong mạng có «Cho ra Internet»); không khai thì theo mức module khai cho cả mục.
+pub(crate) fn viec_chi_doc(item: &Map<String, Value>, hanh_dong: &str) -> bool {
+    let khai = item.get("tinh_nang").and_then(Value::as_array).into_iter().flatten().find_map(|tn| {
+        cac_hanh_dong_ho_tro(&json!([tn])).iter().any(|h| h == hanh_dong).then(|| tn.get("rui_ro").and_then(Value::as_str)).flatten()
+    });
+    khai.or_else(|| item.get("rui_ro_mac_dinh").and_then(Value::as_str)) == Some("doc")
+}
+
 pub(crate) fn hanh_dong_chi_quan_tri(tinh_nang: &Value, hanh_dong: &str) -> bool {
     hanh_dong_khai(tinh_nang, hanh_dong, "chi_quan_tri", &Value::Bool(true))
 }
@@ -2060,10 +2069,14 @@ async fn lay_chi_tiet(state: &AppState, id_thuc_the: &str, req: Request) -> Resp
 }
 
 async fn dat_rui_ro(state: &AppState, id_thuc_the: &str, req: Request) -> Response {
-    let (nguoi_goi, _phien) = match nguoi_goi_quan_tri(state, &req) {
+    let (nguoi_goi, phien) = match nguoi_goi_quan_tri(state, &req) {
         Ok(v) => v,
         Err(e) => return loi_no_store(e),
     };
+    // Hạ mức rủi ro / xác nhận mục mới bỏ được cổng hỏi lại và hàng chờ duyệt (vốn đòi xác nhận lại) ⇒ cũng đòi xác nhận lại.
+    if let Err(e) = kiem_step_up(state, &phien) {
+        return loi_no_store(e);
+    }
     let than = match doc_than_json_mac_dinh(state, req).await {
         Ok(t) => t,
         Err(e) => return loi_no_store(e),
@@ -2119,10 +2132,14 @@ async fn dat_rui_ro(state: &AppState, id_thuc_the: &str, req: Request) -> Respon
 }
 
 async fn xac_nhan(state: &AppState, id_thuc_the: &str, req: Request) -> Response {
-    let (nguoi_goi, _phien) = match nguoi_goi_quan_tri(state, &req) {
+    let (nguoi_goi, phien) = match nguoi_goi_quan_tri(state, &req) {
         Ok(v) => v,
         Err(e) => return loi_no_store(e),
     };
+    // Hạ mức rủi ro / xác nhận mục mới bỏ được cổng hỏi lại và hàng chờ duyệt (vốn đòi xác nhận lại) ⇒ cũng đòi xác nhận lại.
+    if let Err(e) = kiem_step_up(state, &phien) {
+        return loi_no_store(e);
+    }
     let item = match lay_mot_thuc_the(state, id_thuc_the).await {
         Ok(Some(v)) => v,
         Ok(None) => {

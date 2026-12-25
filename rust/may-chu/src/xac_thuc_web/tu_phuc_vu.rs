@@ -472,6 +472,7 @@ fn id_nguoi_dung(req: &Request) -> &str {
 pub(super) fn quan_tri_tat_2fa(state: &AppState, req: &Request) -> Result<Response, LoiApi> {
     let _ghi = giu(&state.xac_thuc_web.ghi);
     can_quan_tri(state, req)?;
+    kiem_step_up(state, &phien_quan_tri(state, req)?)?;
     let nd = state.kho_web.tim_id(id_nguoi_dung(req))?
         .ok_or_else(|| loi(404, "Không tìm thấy người dùng.", "not_found"))?;
     state.kho_web.kiem_tra_kho_phien()?;
@@ -540,7 +541,8 @@ pub(super) async fn sua_nguoi_dung(state: &AppState, req: Request) -> Result<Res
     let bat = than.get("bat").filter(|v| !v.is_null());
     let _ghi = giu(&state.xac_thuc_web.ghi);
     let phien = phien_quan_tri(state, &req)?;
-    if vai.is_some() || bat.is_some() { kiem_step_up(state, &phien)?; }
+    // Đổi trần quyền cũng mở rộng quyền của mọi khoá người đó (giao_pham_vi tính lại mỗi yêu cầu) ⇒ xác nhận lại như đổi vai.
+    if vai.is_some() || bat.is_some() || than.get("pham_vi_toi_da").is_some_and(|v| !v.is_null()) { kiem_step_up(state, &phien)?; }
     let vai = vai.map(kiem_vai).transpose()?;
     let bat = bat.map(|v| v.as_bool().ok_or_else(|| loi(400, "Trường «bat» phải là true/false.", "invalid_value"))).transpose()?;
     let tran = than.get("pham_vi_toi_da").filter(|v| !v.is_null())

@@ -515,6 +515,11 @@ fn sua_khoa_chung(
     id: &str,
     than: &Map<String, Value>,
 ) -> Result<Response, LoiApi> {
+    // Chỉ đổi nhãn thì không cần xác nhận lại; đổi phạm vi, bật lại, hạn dùng là mở rộng quyền của khoá ⇒ phải xác nhận lại như
+    // tạo/xoay/xoá khoá.
+    if than.iter().any(|(k, v)| k != "nhan" && k != "id" && !v.is_null()) {
+        kiem_step_up(state, phien)?;
+    }
     let bat_moi = match than.get("bat") {
         None | Some(Value::Null) => None,
         Some(Value::Bool(b)) => Some(*b),
