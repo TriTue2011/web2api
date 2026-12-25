@@ -301,7 +301,10 @@ fn cau_nhom(h: &Hang, nay: i64) -> Option<String> {
 
 /// Tên hiện cho người dùng: ghi chú quản trị đặt trên router, rồi tới tên máy tự khai, cuối cùng là MAC.
 fn ten_lease(h: &Hang) -> String {
-    ["comment", "host-name", "mac-address"].iter().map(|k| sach(chu(h, k), 40)).find(|s| !s.is_empty()).unwrap_or_else(|| "máy chưa có tên".into())
+    [sach(chu(h, "comment"), 40), super::ten_may_tu_khai(chu(h, "host-name"), 40), sach(chu(h, "mac-address"), 40)]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| "máy chưa có tên".into())
 }
 
 /// `512k/20M` hoặc số bit mỗi giây → (tải lên, tải xuống) Mbit/s; 0 là không giới hạn.
@@ -881,7 +884,7 @@ impl MikroTik {
         let con = may.into_iter().filter(|(m, _)| d.thay_cuoi.get(m).is_none_or(|t| nay - t <= r.giu_giay));
         for (mac, (lease, host)) in con.take(TRAN_MAY) {
             let lay = |h: Option<&Hang>, k| h.map(|h| sach(chu(h, k), 40)).filter(|s| !s.is_empty());
-            let tu_khai = lay(lease, "host-name");
+            let tu_khai = lease.map(|h| super::ten_may_tu_khai(chu(h, "host-name"), 40)).filter(|s| !s.is_empty());
             let noi = d.dang_noi.contains(&mac);
             let quyen = lease.map(|l| d.quyen_ra_mang(l));
             let toc_do = lease.and_then(|l| doc_toc_do(chu(l, "rate-limit")));

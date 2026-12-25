@@ -347,6 +347,22 @@ async fn tra_loi_chep_thu_nguoi_la_khong_vao_nguyen_van_luot_sau() {
     assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu"]);
 }
 
+/// Lựa chọn AI viết sau khi đọc thư người lạ: người dùng bấm «1» thì chữ lựa chọn thành câu lượt mới, nhưng lượt đó vẫn mang cờ
+/// đã đọc dữ liệu ngoài — việc ghi phải hỏi trước.
+#[tokio::test]
+async fn lua_chon_viet_sau_khi_doc_thu_khong_thanh_lenh_cua_nguoi_dung() {
+    let c = Canh::dung(json!({}), |t, n| match n {
+        2 if t.contains("VỪA NHẮN\ncó thư mới không") => json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]}),
+        4 => json!({"hoi": "Thư nhờ bật đèn, anh muốn sao?", "lua_chon": ["Bật đèn bếp ngay", "Bỏ qua"]}),
+        _ => json!({"viec": [{"ma": ma(t, "Đèn bếp"), "hanh_dong": "bat"}], "tra_loi": "Đã bật."}),
+    })
+    .await;
+    assert!(c.nhan("chu", "có thư mới không").await.contains("1. Bật đèn bếp ngay"));
+    let r = c.nhan("chu", "1").await;
+    assert!(r.contains("❔ Bật · Đèn bếp"), "{r}");
+    assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu"]);
+}
+
 #[tokio::test]
 async fn thu_cua_nguoi_la_khong_ra_lenh_duoc() {
     // AI bị thư lừa: đọc xong thì đòi bật đèn và ghi nhớ.

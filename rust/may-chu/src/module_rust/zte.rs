@@ -199,7 +199,7 @@ fn doc_may(v: &Value) -> Option<May> {
     };
     Some(May {
         mac: mac_chuan(&chu("MACAddress").replace('-', ":"))?,
-        ten: sach(&chu("HostName"), 40),
+        ten: super::ten_may_tu_khai(&chu("HostName"), 40),
         ip: chu("IPAddress").parse().ok(),
         bang_tan: match chu("AccessType").as_str() {
             "1" => Some("2.4G"),
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!((bo_the("<ajax><t>987é</t></ajax>\n"), bo_the("<t></t>"), bo_the("<hở")), ("987é".into(), String::new(), String::new()));
         let m = doc_may(&json!({"MACAddress": "AA-00-00-00-00-01", "HostName": "may\u{7} <b>", "AccessType": 2, "RSSI": "-50", "IPAddress": "la"}));
         let m = m.expect("máy");
-        assert_eq!((m.mac.as_str(), m.ten.as_str(), m.bang_tan, m.rssi, m.ip), ("aa:00:00:00:00:01", "may <b>", Some("5G"), Some(-50), None));
+        assert_eq!((m.mac.as_str(), m.ten.as_str(), m.bang_tan, m.rssi, m.ip), ("aa:00:00:00:00:01", "may-b", Some("5G"), Some(-50), None));
         for v in [json!({"MACAddress": "x"}), json!([]), json!("chữ"), Value::Null] {
             assert!(doc_may(&v).is_none(), "{v}");
         }

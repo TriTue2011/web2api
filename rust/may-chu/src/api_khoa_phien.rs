@@ -515,11 +515,6 @@ fn sua_khoa_chung(
     id: &str,
     than: &Map<String, Value>,
 ) -> Result<Response, LoiApi> {
-    // Chỉ đổi nhãn thì không cần xác nhận lại; đổi phạm vi, bật lại, hạn dùng là mở rộng quyền của khoá ⇒ phải xác nhận lại như
-    // tạo/xoay/xoá khoá.
-    if than.iter().any(|(k, v)| k != "nhan" && k != "id" && !v.is_null()) {
-        kiem_step_up(state, phien)?;
-    }
     let bat_moi = match than.get("bat") {
         None | Some(Value::Null) => None,
         Some(Value::Bool(b)) => Some(*b),
@@ -572,6 +567,12 @@ fn sua_khoa_chung(
             ));
         }
     };
+
+    // Chỉ đổi nhãn thì không cần xác nhận lại; đổi phạm vi, bật/tắt, hạn dùng là đổi quyền của khoá ⇒ phải xác nhận lại như
+    // tạo/xoay/xoá khoá. Xét theo TÁC DỤNG đã đọc ra, không theo JSON thô: «het_han»: null là XOÁ hạn dùng (khoá thành vĩnh viễn).
+    if bat_moi.is_some() || pham_vi_moi.is_some() || !matches!(het_han_moi, CapNhatHetHan::GiuNguyen) {
+        kiem_step_up(state, phien)?;
+    }
 
     let nguoi_thuc_hien = nguoi_thuc_hien_tu_phien(phien);
     let ghi = state.xac_thuc_web.khoa_ghi();

@@ -85,9 +85,18 @@ fn khop_voi(q: &str, t: &str, sai_dau: f64) -> f64 {
     let ((qc, qt), (tc, tt)) = (chu_va_thanh(q), chu_va_thanh(t));
     if qc == tc {
         if qt == tt { 1.0 } else { sai_dau }
+    } else if la_tu_tran(q) && bo_dau(q) == bo_dau(t) {
+        // Từ trần trong vế có dấu («bật den bếp»): có thể quên dấu, có thể là từ thanh ngang thật — gần, không chắc.
+        sai_dau
     } else {
         la_go_sai(&qc, &tc)
     }
+}
+
+/// Từ không mang dấu nào (kể cả mũ, móc, «đ»), đã bỏ đuôi [`CHUA_RO`].
+fn la_tu_tran(t: &str) -> bool {
+    let t = t.trim_end_matches(CHUA_RO);
+    bo_dau(t) == t
 }
 
 /// Độ giống hai từ theo dãy con chung dài nhất: 2·chung / (dài a + dài b).
@@ -170,7 +179,10 @@ fn cham_voi(cau: &[String], muc: &[Vec<String>], khop: fn(&str, &str) -> f64) ->
 /// [`khop_chac`] (không đoán gõ sai: đây là quyết định có/không, không phải xếp hạng). So theo TỪ, không theo chuỗi con: «ha nam» không khớp giữa «thanh nam».
 pub(crate) fn co_cum(cau: &str, cum: &[String]) -> bool {
     let tu = tach_tu_dau(cau);
-    !cum.is_empty() && tu.windows(cum.len()).any(|w| w.iter().zip(cum).all(|(a, b)| khop_chac(a, b) >= 1.0))
+    // Từ HAI từ liền nhau trở lên đều trần mà khớp sau khi bỏ dấu («Hồ Tây ha noi»): đó là kiểu gõ không dấu, không phải thanh ngang.
+    // Một từ trần đứng riêng («đi sang nhà») thì không đủ để nói vậy.
+    let tran = |w: &[String]| cum.len() >= 2 && w.iter().zip(cum).all(|(a, b)| la_tu_tran(a) && bo_dau(a.trim_end_matches(CHUA_RO)) == bo_dau(b.trim_end_matches(CHUA_RO)));
+    !cum.is_empty() && tu.windows(cum.len()).any(|w| w.iter().zip(cum).all(|(a, b)| khop_chac(a, b) >= 1.0) || tran(w))
 }
 
 #[cfg(test)]
@@ -205,6 +217,10 @@ mod tests {
         assert_eq!(khop(sang_ngang, &mot("sáng")), SAI_DAU, "xếp hạng vẫn coi là gần");
         assert_eq!(khop_chac(&mot("sang"), &mot("sáng")), 1.0, "cả câu không dấu thì chưa rõ thanh");
         assert_eq!(khop_chac(&tu("Hồ Tây, ha noi")[2], &mot("hà")), 1.0, "vế sau dấu phẩy gõ không dấu");
+        // Từ trần trong vế có dấu: xếp hạng coi là gần, quyết có/không thì không tự nhận.
+        let den = &tu("bật den bếp")[1];
+        assert_eq!((khop(den, &mot("đèn")), khop_chac(den, &mot("đèn"))), (SAI_DAU, 0.0));
+        assert!(cham(&tu("bật den bếp"), &[tu("Đèn bếp"), tu("Quạt trần")])[0] > 0.0);
         assert_eq!(khop_chac(&mot("nha.den_bep"), &mot("bếp")), 0.0);
         assert_eq!(khop_chac(&tu("nha.den_bep")[2], &mot("bếp")), 1.0, "mã không dấu khớp chữ có dấu");
         let do_sang = vec![tu("Độ sáng")];
@@ -240,6 +256,8 @@ mod tests {
         assert!(co_cum("thoi tiet ha nam", &tu("Hà Nam")));
         assert!(!co_cum("đi thanh nam", &tu("Hà Nam")), "chuỗi con «ha nam» trong «thanh nam» không tính");
         assert!(!co_cum("hà nội", &tu("Hà Nam")));
+        assert!(co_cum("Hồ Tây ha noi", &tu("Hà Nội")), "cả cụm gõ trần trong câu có dấu");
+        assert!(!co_cum("đi sang nhà", &tu("Sáng")) && co_cum("thoi tiet sang", &tu("Sáng")));
         assert!(!co_cum("bất cứ", &[]));
     }
 }

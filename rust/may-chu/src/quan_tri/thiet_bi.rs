@@ -747,8 +747,14 @@ fn hanh_dong_khai(tinh_nang: &Value, hanh_dong: &str, truong: &str, gia_tri: &Va
 }
 
 /// Việc này chỉ đọc không. Xét theo TỪNG hành động: hành động tự khai `rui_ro` thì theo đó (một mục khai «doc» vẫn có thể có việc
-/// ghi, vd máy trong mạng có «Cho ra Internet»); không khai thì theo mức module khai cho cả mục.
+/// ghi, vd máy trong mạng có «Cho ra Internet»); không khai thì theo mức module khai cho cả mục. Lời khai của module chỉ dùng khi
+/// mức HIỆU LỰC (`rui_ro`, xem [`tinh_rui_ro_hieu_luc`]) vẫn là mức module khai: quản trị đã đặt đè, hay module chưa được xác nhận,
+/// thì mọi hành động theo mức hiệu lực.
 pub(crate) fn viec_chi_doc(item: &Map<String, Value>, hanh_dong: &str) -> bool {
+    let hieu_luc = item.get("rui_ro").and_then(Value::as_str);
+    if let Some(r) = hieu_luc.filter(|r| Some(*r) != item.get("rui_ro_mac_dinh").and_then(Value::as_str)) {
+        return r == "doc";
+    }
     let khai = item.get("tinh_nang").and_then(Value::as_array).into_iter().flatten().find_map(|tn| {
         cac_hanh_dong_ho_tro(&json!([tn])).iter().any(|h| h == hanh_dong).then(|| tn.get("rui_ro").and_then(Value::as_str)).flatten()
     });
@@ -2316,6 +2322,22 @@ async fn tuyen_hanh_dong(state: &AppState, id_thuc_the: &str, req: Request) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lời khai của module (cả mục lẫn từng hành động) chỉ dùng khi quản trị chưa đặt đè; đặt đè hay chưa xác nhận thì theo hiệu lực.
+    #[test]
+    fn viec_chi_doc_theo_muc_quan_tri_dat_de() {
+        let muc = |md: &str, hl: Option<&str>| {
+            let mut m = json!({"rui_ro_mac_dinh": md, "tinh_nang": [{"hanh_dong": "xem", "rui_ro": "doc"}, {"hanh_dong": "bat"}]});
+            if let Some(h) = hl {
+                m["rui_ro"] = json!(h);
+            }
+            m.as_object().cloned().unwrap_or_default()
+        };
+        assert!(viec_chi_doc(&muc("doc", None), "bat") && viec_chi_doc(&muc("ghi", None), "xem") && !viec_chi_doc(&muc("ghi", None), "bat"));
+        assert!(viec_chi_doc(&muc("ghi", Some("ghi")), "xem"), "chưa đặt đè: theo khai từng hành động");
+        assert!(!viec_chi_doc(&muc("doc", Some("ghi")), "bat"), "quản trị nâng lên ghi");
+        assert!(!viec_chi_doc(&muc("ghi", Some("nguy_hiem")), "xem"), "chưa xác nhận / nâng lên nguy hiểm: lời khai «doc» không dùng");
+    }
 
     #[test]
     fn kiem_5_ham_thuan() {
