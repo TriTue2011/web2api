@@ -64,7 +64,8 @@ impl TroLy {
         let Some(d) = self.kho.doan_cu(ng, CHUA_DUOI, unix_now_secs() - NGHI)? else { return Ok(()) };
         let dong: Vec<String> = d.tin.iter().map(|(v, c)| format!("{}: {}", if v == "user" { "Người dùng" } else { "Trợ lý" }, c.chars().take(600).collect::<String>())).collect();
         let cu = if d.tom_tat.is_empty() { String::new() } else { format!("Tóm tắt cũ, gộp thêm phần còn liên quan:\n{}\n\n", d.tom_tat) };
-        let t = nha.hoi_ai(&self.id, &self.model, json!([{"role": "system", "content": DAN_GOP}, {"role": "user", "content": format!("{cu}Hội thoại:\n{}", dong.join("\n"))}])).await?;
+        // Không ai đang chờ lượt này: nhường hàng của máy AI tại nhà cho lượt có người hỏi.
+        let t = crate::hang_doi_tu_xa::nen(nha.hoi_ai(&self.id, &self.model, json!([{"role": "system", "content": DAN_GOP}, {"role": "user", "content": format!("{cu}Hội thoại:\n{}", dong.join("\n"))}]))).await?;
         self.kho.da_gon(ng, d.toi, &t.chu.trim().chars().take(TOM_TAT_DAI).collect::<String>())
     }
 
@@ -81,7 +82,7 @@ impl TroLy {
         let (tin, ho_so, toi) = self.kho.chat_lieu(ng, 120)?;
         let cau: Vec<String> = tin.iter().filter(|t| t.0 == "user").map(|t| format!("- {}", t.1.chars().take(400).collect::<String>())).collect();
         let hoi = format!("Hôm nay {}.\n\nHồ sơ hiện có:\n{}\n\nCác câu đã nhắn:\n{}", super::bay_gio(), if ho_so.is_empty() { "(chưa có)" } else { &ho_so }, cau.join("\n"));
-        let t = nha.hoi_ai(&self.id, &self.model, json!([{"role": "system", "content": DAN_RUT}, {"role": "user", "content": hoi}])).await?;
+        let t = crate::hang_doi_tu_xa::nen(nha.hoi_ai(&self.id, &self.model, json!([{"role": "system", "content": DAN_RUT}, {"role": "user", "content": hoi}]))).await?;
         let o = khoi_json(&t.chu, &["ho_so", "dieu_moi"]).ok_or("AI trả sai khuôn")?;
         let moi = match o.get("ho_so") {
             Some(Value::String(s)) if !s.trim().is_empty() => s.trim().chars().take(HO_SO_DAI).collect(),
