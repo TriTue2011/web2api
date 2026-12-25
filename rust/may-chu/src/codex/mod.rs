@@ -214,6 +214,9 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
 enum Tiep {
     LamMoi,
     TaiKhoanKe,
+    /// 403 không kèm mã cấu trúc: có thể do lớp chặn mạng/vùng chứ không do tài khoản. Đổi tài khoản kế nhưng CHƯA đánh dấu
+    /// ai; chỉ ghi sổ các tài khoản này khi một tài khoản sau trả lời được (xem `ghi_so_403`).
+    Chan403,
     /// Lỗi phía máy chủ hoặc mạng: thử thêm đúng một tài khoản, không đổ lỗi cho tài khoản nào.
     MayChu,
     Dung,
@@ -485,6 +488,11 @@ impl Codex {
             401 => Tiep::LamMoi,
             403 => {
                 // 403 cũng đến từ lớp chặn mạng/vùng: chỉ coi là hỏng hẳn khi OpenAI nói rõ bằng mã.
+                if ly_do_ma == LyDo::KhongRo {
+                    // Không có mã cấu trúc (hoặc mã lạ): chưa biết lỗi của tài khoản hay của đường mạng, nên không đánh dấu
+                    // ở đây. Mọi tài khoản cùng 403 là lỗi chung (IP bị chặn), đánh dấu là cả bể nghỉ oan.
+                    return Tiep::Chan403;
+                }
                 let mut tt = self.khoa_tt();
                 if ly_do_ma == LyDo::TaiKhoanBiKhoa {
                     tt.danh_dau_chet(tk, ly_do_ma);
@@ -517,6 +525,16 @@ impl Codex {
             }
             500..=599 => Tiep::MayChu,
             _ => Tiep::Dung,
+        }
+    }
+
+    /// Một tài khoản sau đã trả lời được trong khi các tài khoản trước nhận 403 không mã: lúc này mới biết lỗi nằm ở chính
+    /// các tài khoản đó, ghi sổ nghỉ như mọi lỗi lạ (cùng quy tắc `nghi_ngo` của `chuyen_tiep_openai::chat_mo`).
+    fn ghi_so_403(&self, kn: &str, cac: &[String]) {
+        let now = bay_gio();
+        let mut tt = self.khoa_tt();
+        for tk in cac {
+            tt.be.bao_loi(tk, LyDo::KhongRo, kn, None, now);
         }
     }
 
@@ -587,6 +605,9 @@ impl Codex {
         let phien = yc["prompt_cache_key"].as_str().unwrap_or("").to_string();
         let mut loi_cuoi: Option<LoiApi> = None;
         let mut da_loi_may_chu = false;
+        // Tài khoản nhận 403 không mã trong lượt này, chờ biết tài khoản khác có trả lời được không mới ghi sổ.
+        let mut nghi_403: Vec<String> = Vec::new();
+        let mut co_403_co_ma = false;
 
         'tai_khoan: for ma in self.ung_vien(kn) {
             let doc = |me: &Self| me.khoa_tt().tim(&ma).map(|t| (t.chuoi("access_token").to_string(), t.het_han()));
@@ -629,7 +650,10 @@ impl Codex {
                                 ra: Vec::new(),
                             };
                             match m.cho_bat_dau().await {
-                                Ok(()) => return Ok(m),
+                                Ok(()) => {
+                                    self.ghi_so_403(kn, &nghi_403);
+                                    return Ok(m);
+                                }
                                 Err((code, tin)) => {
                                     // Lỗi báo trong luồng nhưng trước chữ đầu: vẫn đổi tài khoản được như lỗi HTTP.
                                     let het = matches!(LyDo::tu_ma(&code), LyDo::HetHanMuc | LyDo::QuaTai);
@@ -673,15 +697,30 @@ impl Codex {
                         }
                         continue 'tai_khoan;
                     }
+                    Tiep::Chan403 => {
+                        nghi_403.push(ma.clone());
+                        continue 'tai_khoan;
+                    }
                     Tiep::TaiKhoanKe => {
                         // 403 của OpenAI không phải lỗi quyền của khách w2a: báo như hết tài khoản.
                         if loi.ma != 403 {
                             loi_cuoi = Some(loi);
+                        } else {
+                            co_403_co_ma = true;
                         }
                         continue 'tai_khoan;
                     }
                 }
             }
+        }
+        // Có tài khoản 403 kèm mã (đã bị đánh dấu) thì câu «chưa ai bị đánh dấu» là sai: báo hết tài khoản như cũ.
+        if loi_cuoi.is_none() && !nghi_403.is_empty() && !co_403_co_ma {
+            // Mọi tài khoản thử đều 403 không mã: nói đúng chuyện đó, không bịa lý do «hết tài khoản».
+            let tin = format!(
+                "{TEN}: OpenAI từ chối (403) ở cả {} tài khoản đã thử, có thể địa chỉ máy chủ bị chặn; chưa tài khoản nào bị đánh dấu hỏng.",
+                nghi_403.len()
+            );
+            return Err(LoiApi::new(502, tin, Some("api_error"), Some("upstream_forbidden")));
         }
         Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan(kn)))
     }

@@ -76,9 +76,9 @@ class Module:
     async def dung(self) -> None:
         return None
 
-    # ── thiết bị: chỉ máy chủ bản Rust trả lời tin, nên ở đây không có thực thể nào ──
+    # ── thiết bị: chỉ máy chủ bản Rust trả lời tin. Nói rõ thay vì trả danh sách rỗng: rỗng trông như module chết. ──
     async def thuc_the(self, _bo_loc=None) -> list:
-        return []
+        raise RuntimeError("Phần trả lời tin của Trợ lý chỉ chạy trên lõi Rust")
 
     async def trang_thai(self, _ids) -> dict:
         return {}

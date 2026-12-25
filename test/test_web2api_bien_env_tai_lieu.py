@@ -26,6 +26,7 @@ NGOAI_LE_DOCS_NGOAI_MA = {
     "WEB2API_DATA_DIR": "Chỉ đọc bởi docker-compose.yml: thư mục dữ liệu trên máy chủ gắn vào container",
     "WEB2API_DEMO_DIR": "Chỉ đọc bởi test dc-lite (test/test_web2api_dc_lite.py): thư mục HTML demo ngoài kho",
     "WEB2API_PORT": "Chỉ đọc bởi docker-compose.yml: cổng dịch vụ trên máy chủ",
+    "WEB2API_MCP_NGUONG_TIM": "Chỉ đọc bởi máy chủ Rust (rust/may-chu/src/cong_mcp/mod.rs): ngưỡng số công cụ bật để /mcp chuyển sang cặp tìm rồi gọi",
     "WEB2API_WEB_DIR": "Chỉ đọc bởi máy chủ Rust (rust/may-chu/src/cau_hinh.rs): thư mục giao diện tĩnh web/",
 }
 

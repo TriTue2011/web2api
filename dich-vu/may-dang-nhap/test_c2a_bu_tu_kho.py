@@ -15,7 +15,7 @@ sys.modules.setdefault("pyotp", MagicMock())  # môi trường test có thể th
 import _gia_goi  # noqa: F401  (dữ liệu tạm + mô-đun giả; xem _gia_goi.py)
 from src import main
 
-BAN_GHI_GOOGLE = {"email": "nguoi.gia@example.com", "password": "mat-khau-google-gia", "totp_secret": "JBSWY3DPEHPK3PXP"}
+BAN_GHI_GOOGLE = {"email": "nguoi.gia@example.com", "password": "mat-khau-gia", "totp_secret": "JBSWY3DPEHPK3PXP"}
 
 
 class _Req:
@@ -28,8 +28,8 @@ class _Req:
 
 def test_bu_tu_kho_khi_duoc_phep():
     with patch.object(main, "resolve_account", return_value=BAN_GHI_GOOGLE):
-        assert main.bu_credential(_Req(profile="google-nguoi-gia", email="nguoi.gia@example.com")) == (
-            "nguoi.gia@example.com", "mat-khau-google-gia", "JBSWY3DPEHPK3PXP")
+        assert main.bu_credential(_Req(profile="google-nguoi-g", email="nguoi.gia@example.com")) == (
+            "nguoi.gia@example.com", "mat-khau-gia", "JBSWY3DPEHPK3PXP")
 
 
 def test_khong_bu_khi_danh_tinh_khac():
@@ -60,3 +60,23 @@ def test_meta_muse_khong_nhan_bi_mat_google(duong, mo_dun, ham, tmp_path, monkey
     assert r.status_code == 200, r.text
     kw = phien.call_args.kwargs
     assert kw["password"] == "" and kw["totp_secret"] == "", "không được mượn mật khẩu/TOTP Google"
+
+
+@pytest.mark.parametrize("cach,phai_bu", [("google", True), ("email", False), ("", False)])
+def test_grok_chi_bu_bi_mat_google_khi_noi_ro_qua_google(cach, phai_bu, tmp_path, monkeypatch):
+    # Soát 26/12: «method» rỗng (giá trị mặc định) từng được coi là qua Google ⇒ mật khẩu Google có thể bị gõ vào form email x.ai.
+    monkeypatch.setenv("CAPTCHA_SOLVER_API_KEY", KHOA_TEST)
+    monkeypatch.setenv("CAPTCHA_SOLVER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCOUNTS_DB", str(tmp_path / "accounts.db"))
+    from fastapi.testclient import TestClient
+
+    phien = AsyncMock()
+    phien.return_value.to_dict = lambda: {"state": "starting"}
+    with patch.object(main, "resolve_account", return_value=BAN_GHI_GOOGLE), \
+            patch("src.grok_web_login.start_grok_web_login", phien), patch.object(main, "save_account") as ghi:
+        r = TestClient(main.app).post("/v1/grok-web/onboard", json={
+            "profile": "grok-nguoi-gia", "email": "nguoi.gia@example.com", "password": "mat-khau-x-gia", "method": cach},
+            headers={"Authorization": f"Bearer {KHOA_TEST}"})
+    assert r.status_code == 200, r.text
+    assert (phien.call_args.kwargs["totp_secret"] == BAN_GHI_GOOGLE["totp_secret"]) == phai_bu
+    assert ghi.called == phai_bu, "mật khẩu không qua Google không được ghi đè bản ghi Google"

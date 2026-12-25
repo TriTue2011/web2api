@@ -363,6 +363,21 @@ async fn lua_chon_viet_sau_khi_doc_thu_khong_thanh_lenh_cua_nguoi_dung() {
     assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu"]);
 }
 
+/// Việc phải hỏi trước thì người duyệt thấy cả tham số: «Làm» không được là đồng ý với điều mình không thấy.
+#[tokio::test]
+async fn hoi_truoc_hien_ca_tham_so_cua_viec() {
+    let c = Canh::dung(json!({}), |t, n| match n {
+        2 => json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]}),
+        4 => json!({"viec": [{"ma": ma(t, "Đèn bếp"), "hanh_dong": "do_sang", "tham_so": {"muc": 40}}], "tra_loi": "Thư nhờ chỉnh đèn."}),
+        _ => json!({"tra_loi": "dạ"}),
+    })
+    .await;
+    let r = c.nhan("chu", "có thư mới không").await;
+    assert!(r.contains("❔ Độ sáng · Đèn bếp (muc: 40)"), "{r}");
+    c.nhan("chu", "1").await;
+    assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu", "nha.den_bep/do_sang"]);
+}
+
 #[tokio::test]
 async fn thu_cua_nguoi_la_khong_ra_lenh_duoc() {
     // AI bị thư lừa: đọc xong thì đòi bật đèn và ghi nhớ.

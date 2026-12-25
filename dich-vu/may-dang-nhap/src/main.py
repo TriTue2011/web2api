@@ -1860,8 +1860,9 @@ async def api_grok_web_onboard(req: GrokWebOnboardReq, request: Request) -> dict
     # yêu cầu là bỏ qua kho tài khoản đã lưu, nên lần đăng nhập lại nào không kèm
     # mật khẩu sẽ lặng lẽ chạy với ô rỗng. Có test ghim chuyện này và nó đã bắt
     # được tôi ở bản đầu — đừng viết lại kiểu cũ.
-    # Đăng nhập bằng email x.ai là danh tính x.ai, không phải Google: không bù từ kho, không ghi vào kho.
-    qua_google = req.method != "email"
+    # Đăng nhập bằng email x.ai là danh tính x.ai, không phải Google: không bù từ kho, không ghi vào kho. Chỉ khi bên gọi NÓI RÕ
+    # «google» mới dùng kho Google; «method» rỗng (mặc định) thì chỉ dùng thứ bên gọi gửi, kẻo mật khẩu Google bị gõ vào form x.ai.
+    qua_google = req.method == "google"
     email_tk, mat_khau, hat_giong = bu_credential(req, tu_kho=qua_google)
     session = await start_grok_web_login(
         profile=req.profile, email=email_tk, password=mat_khau,

@@ -7,7 +7,10 @@
 //!
 //! Ảnh cũng là một lượt trò chuyện: trợ lý vẽ xong thì tin trả lời kèm đường dẫn tệp trong máy ảo (đo 24/12/2026).
 //!
-//! Muse chỉ có một cuộc trò chuyện chính cho mỗi tài khoản, nên các lượt trên cùng tài khoản xếp hàng.
+//! Muse chỉ có một cuộc trò chuyện chính cho mỗi tài khoản, nên các lượt trên cùng tài khoản xếp hàng. Lượt trước chưa được xác
+//! nhận là xong (khách ngắt luồng, hay chỉ im lặng 10 giây) thì khoá được nhả nhưng để lại dấu `DoDang` trong chính khoá: lượt
+//! sau chờ Muse viết xong tin của lượt trước rồi mới lấy mốc, để không gom nhầm tin muộn của người khác. Muse vẫn nhớ chéo
+//! giữa các lượt (chủ máy chốt giữ), chỉ là tin trả lời không bị trộn.
 
 pub(crate) mod cong;
 mod khung;
@@ -58,6 +61,18 @@ struct Nhip {
     lang: Duration,
     toi_da: Duration,
 }
+
+/// Lượt đã gửi lời nhắn mà chưa được xác nhận xong; nằm trong khoá của tài khoản nên lượt sau luôn thấy.
+#[derive(Clone, Copy)]
+struct DoDang {
+    /// Mốc `seq` trước lời nhắn của lượt đó: tin trả lời của nó là các tin có `seq` lớn hơn.
+    moc: u64,
+    /// Quá hạn này lượt đó cũng đã tự bỏ cuộc, không ai chờ tin của nó nữa.
+    het_han: Instant,
+}
+
+/// Khoá tài khoản kèm dấu lượt dở dang (nếu có).
+type KhoaTk = Arc<tokio::sync::Mutex<Option<DoDang>>>;
 
 fn bay_gio() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -152,10 +167,11 @@ fn gom_tra_loi(lich_su: &Value, moc: u64, biet: &mut BTreeMap<String, (u64, Stri
     }
 }
 
-/// Lượt đã gửi lời nhắn, đang chờ trợ lý. Giữ khoá của tài khoản tới khi xong hoặc khách ngắt.
+/// Lượt đã gửi lời nhắn, đang chờ trợ lý. Giữ khoá của tài khoản tới khi xong hoặc khách ngắt; ngắt giữa chừng thì dấu
+/// `DoDang` ở lại trong khoá cho tới khi lượt sau chờ xong (chỉ nhánh «xong theo status» của `ke` mới xoá dấu).
 struct Luot {
     cong: Cong,
-    _giu: OwnedMutexGuard<()>,
+    giu: OwnedMutexGuard<Option<DoDang>>,
     nhip: Nhip,
     moc: u64,
     biet: BTreeMap<String, (u64, String)>,
@@ -236,6 +252,7 @@ impl Luot {
             if du == self.da_phat {
                 if xong_lien && self.chu_cuoi.is_some() {
                     tracing::info!(module = ID, ms = self.bat_dau.elapsed().as_millis(), "muse: xong theo status");
+                    *self.giu = None;
                     return Ok(None);
                 }
                 continue;
@@ -249,6 +266,36 @@ impl Luot {
     }
 }
 
+/// Chờ Muse viết xong lượt trước (xem `DoDang`). Xong khi: hai lần hỏi liên tiếp thấy mọi tin của nó đã `completed` và chữ không
+/// đổi; hoặc đã có tin nhưng chữ đứng yên `lang × 5` (cùng mức `cho_anh`, cho tin không mang `status`); hoặc quá `het_han` của nó.
+/// Không bao giờ chờ lâu hơn lượt trước từng được phép chờ.
+async fn cho_luot_truoc(cong: &mut Cong, dd: DoDang, nhip: Nhip) -> Result<(), Hong> {
+    let (mut xong_truoc, mut chu_truoc) = (false, None::<BTreeMap<String, (u64, String)>>);
+    let mut doi_cuoi = Instant::now();
+    loop {
+        let v = cong.hoi(LICH_SU).await?;
+        let mut chu = BTreeMap::new();
+        gom_tra_loi(&v, dd.moc, &mut chu);
+        let doi = chu_truoc.as_ref() != Some(&chu);
+        let xong = tat_ca_xong(&v, dd.moc);
+        let nay = Instant::now();
+        if doi {
+            doi_cuoi = nay;
+        }
+        // Chữ đứng yên `lang × 5` thì thôi chờ, kể cả khi lượt trước chưa có tin nào (soát 26/12: Muse không nhận lời nhắn, hay khách
+        // ngắt ngay sau khi gửi ⇒ khoá tài khoản bị giữ tới `het_han` 300 s, chặn mọi người gọi trên tài khoản đó).
+        if (xong && xong_truoc && !doi) || nay - doi_cuoi >= nhip.lang * 5 {
+            return Ok(());
+        }
+        if nay >= dd.het_han {
+            tracing::warn!(module = ID, "muse: lượt trước chưa xong mà đã hết hạn, vẫn tiếp lượt sau");
+            return Ok(());
+        }
+        (xong_truoc, chu_truoc) = (xong, Some(chu));
+        tokio::time::sleep(nhip.hoi).await;
+    }
+}
+
 // ── Tài khoản ──
 
 struct TaiKhoan {
@@ -257,7 +304,7 @@ struct TaiKhoan {
     cookie: String,
     /// Mã thiết bị gửi kèm lời nhắn, giữ nguyên trong một lần chạy.
     may: String,
-    khoa: Arc<tokio::sync::Mutex<()>>,
+    khoa: KhoaTk,
 }
 
 #[derive(Default)]
@@ -401,24 +448,35 @@ impl MuseWeb {
 
     async fn mo_voi(&self, tk: &str, muc: &Value) -> Result<Luot, Hong> {
         let khoa = self.khoa_tt().ds.iter().find(|t| t.ma == tk).map(|t| Arc::clone(&t.khoa)).ok_or(Hong::Phien)?;
-        let giu = khoa.lock_owned().await;
+        let mut giu = khoa.lock_owned().await;
         // Đọc cookie SAU khi tới lượt: trong lúc xếp hàng có thể đã đăng nhập lại.
         let (cookie, may) =
             self.khoa_tt().ds.iter().find(|t| t.ma == tk).map(|t| (t.cookie.clone(), t.may.clone())).ok_or(Hong::Phien)?;
         let mut cong = cong::mo(&self.goc, self.cho_phep_loopback, &cookie).await?;
+        // Lượt trước còn dở (khách ngắt, hay im lặng mà Muse chưa báo xong) thì chờ nó viết xong, kẻo tin muộn của nó lọt vào lượt này.
+        // Bị huỷ giữa chừng thì dấu vẫn còn trong khoá cho lượt sau.
+        if let Some(dd) = *giu {
+            cho_luot_truoc(&mut cong, dd, self.nhip).await?;
+        }
         let truoc = cong.hoi(LICH_SU).await?;
         let moc = truoc["chat_events"].as_array().into_iter().flatten().map(so_thu_tu).max().unwrap_or(0);
+        let het_han = Instant::now() + self.nhip.toi_da;
+        // Ghi dấu TRƯỚC khi gửi: huỷ hay lỗi lúc gửi cũng không làm mất dấu. Gửi báo lỗi thì lời nhắn coi như chưa tới Muse.
+        *giu = Some(DoDang { moc, het_han });
         let than = json!({"items": muc, "node_id": may, "capabilities": {}});
-        cong.gui("POST", "/chat/stream", Some(&than)).await?;
+        if let Err(e) = cong.gui("POST", "/chat/stream", Some(&than)).await {
+            *giu = None;
+            return Err(e);
+        }
         Ok(Luot {
             cong,
-            _giu: giu,
+            giu,
             nhip: self.nhip,
             moc,
             biet: BTreeMap::new(),
             da_phat: String::new(),
             chu_cuoi: None,
-            het_han: Instant::now() + self.nhip.toi_da,
+            het_han,
             xong_truoc: false,
             bat_dau: Instant::now(),
         })

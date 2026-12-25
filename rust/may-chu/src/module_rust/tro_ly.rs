@@ -24,7 +24,7 @@ use axum::http::StatusCode;
 use chrono::{Datelike, Timelike, Utc, Weekday};
 use serde_json::{Map, Value, json};
 
-use self::giao_thuc::{Lenh, cac_viec, dong_muc, ten_muc, ten_viec};
+use self::giao_thuc::{Lenh, cac_viec, dong_muc, ta_tham_so, ten_muc, ten_viec};
 use self::kho::Kho;
 use self::xep_hang::{cham, khop_chac, tach_tu, tach_tu_dau};
 use super::cong_nha::CongNha;
@@ -862,8 +862,8 @@ impl TroLy {
                 continue;
             }
             if phai_hoi && !la_doc {
+                l.bao(format!("❔ {nhan}{}", an_bi_mat(&ta_tham_so(&ro.2))));
                 hoi_truoc.push(ro);
-                l.bao(format!("❔ {nhan}"));
                 continue;
             }
             match self.lam(nha, ng, &ro, cau).await {
