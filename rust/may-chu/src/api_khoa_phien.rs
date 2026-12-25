@@ -147,6 +147,64 @@ fn ghi_kho_khoa_khach(state: &AppState, p: &Path, kho: &Value) -> Result<(), Loi
     Ok(())
 }
 
+/// Ghi nhận lượt sử dụng khoá khách: cộng `so_luot_them` và cập nhật `dung_cuoi` nếu thế hệ kho
+/// không đổi và khoá vẫn đang bật. Trả `true` nếu đã ghi thành công xuống đĩa.
+pub(crate) fn ghi_nhan_su_dung_khoa_khach(
+    state: &AppState,
+    khoa_id: &str,
+    so_luot_them: u64,
+    dung_cuoi_secs: i64,
+    the_he_truoc: u64,
+) -> bool {
+    if so_luot_them == 0_u64 {
+        return false;
+    }
+    let _ghi = state.xac_thuc_web.khoa_ghi();
+    if state.xac_thuc_web.the_he_khoa_khach() != the_he_truoc {
+        return false;
+    }
+    let (p, mut kho) = match doc_kho_khoa_khach_tho(state) {
+        Ok(cap) => cap,
+        Err(e) => {
+            tracing::warn!(loi = %e, "Không đọc được kho khoá khách để cập nhật dung_cuoi");
+            return false;
+        }
+    };
+    let Some(ds) = kho.get_mut("khoa").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let Some(obj) = ds
+        .iter_mut()
+        .find(|k| k.get("id").and_then(Value::as_str) == Some(khoa_id))
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    if obj.get("bat").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let so_luot_moi = obj
+        .get("so_luot")
+        .and_then(Value::as_u64)
+        .unwrap_or(0_u64)
+        .saturating_add(so_luot_them);
+    let dung_cuoi_moi = obj
+        .get("dung_cuoi")
+        .and_then(Value::as_str)
+        .and_then(parse_iso_utc_secs)
+        .map_or(dung_cuoi_secs, |cu| cu.max(dung_cuoi_secs));
+    obj.insert("so_luot".to_owned(), json!(so_luot_moi));
+    obj.insert(
+        "dung_cuoi".to_owned(),
+        Value::String(ghi_iso_utc_secs(dung_cuoi_moi)),
+    );
+    if let Err(e) = ghi_kho_khoa_khach(state, &p, &kho) {
+        tracing::warn!(loi = %e, "Không ghi được dung_cuoi khoá khách");
+        return false;
+    }
+    true
+}
+
 fn sach_khoa_tu_ban_ghi(state: &AppState, k: &BanGhiKhoaKhach, now: i64) -> Value {
     let co_khoa_cu = k.bam_cu.is_some()
         && k.cu_het_han
@@ -509,6 +567,12 @@ fn sua_khoa_chung(
             ));
         }
     };
+
+    // Chỉ đổi nhãn thì không cần xác nhận lại; đổi phạm vi, bật/tắt, hạn dùng là đổi quyền của khoá ⇒ phải xác nhận lại như
+    // tạo/xoay/xoá khoá. Xét theo TÁC DỤNG đã đọc ra, không theo JSON thô: «het_han»: null là XOÁ hạn dùng (khoá thành vĩnh viễn).
+    if bat_moi.is_some() || pham_vi_moi.is_some() || !matches!(het_han_moi, CapNhatHetHan::GiuNguyen) {
+        kiem_step_up(state, phien)?;
+    }
 
     let nguoi_thuc_hien = nguoi_thuc_hien_tu_phien(phien);
     let ghi = state.xac_thuc_web.khoa_ghi();

@@ -1,4 +1,4 @@
-//! `gemini-web`: gửi ảnh, PDF; vẽ và sửa ảnh. Google và BotGuard đều là máy giả.
+//! `gemini-web`: gửi ảnh, PDF; vẽ và sửa ảnh; tạo video. Google và BotGuard đều là máy giả.
 #![forbid(unsafe_code)]
 
 mod chung_gemini;
@@ -25,6 +25,7 @@ use may_chu::{AppState, tao_router};
 
 const KHOA_QT: &str = "khoa-quan-tri-gia-anh-0001";
 const PNG_B64: &str = "iVBORw0KGgpnaWE=";
+const MP4: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom-video-gia";
 
 struct Tam(PathBuf);
 
@@ -42,6 +43,8 @@ struct So {
     luot: Vec<(String, &'static str)>,
     tai_len: Vec<String>,
     loi_nhan: Vec<BanTinProto>,
+    /// Số lần tải địa chỉ video: lần đầu trả 206 (đang dựng).
+    tai_video: usize,
 }
 
 type Chung = Arc<Mutex<So>>;
@@ -63,11 +66,17 @@ fn chu(s: &str) -> GiaTriProto {
     GiaTriProto::Bytes(s.as_bytes().to_vec())
 }
 
-fn su_kien(van_ban: &str, anh: &[String]) -> String {
+fn su_kien(van_ban: &str, anh: &[String], video: &[String]) -> String {
     let mut uv = vec![(1, chu("rc_1")), (2, msg(vec![(1, chu(van_ban))])), (9, msg(vec![(1, GiaTriProto::Varint(2))]))];
     if !anh.is_empty() {
         let muc = anh.iter().map(|u| (1, msg(vec![(1, msg(vec![(4, msg(vec![(4, chu(u))]))]))]))).collect();
         uv.push((13, msg(vec![(8, msg(muc))])));
+    }
+    if !video.is_empty() {
+        // Khối video lồng nhiều tầng; tầng trong cùng còn ở dạng bytes như Google gửi.
+        let trong = msg(video.iter().map(|u| (8, chu(u))).collect());
+        let GiaTriProto::Message(m) = msg(vec![(1, trong)]) else { unreachable!() };
+        uv.push((13, msg(vec![(60, msg(vec![(1, msg(vec![(1, GiaTriProto::Bytes(ma_hoa_proto(&m)))]))]))])));
     }
     let hop = msg(vec![(2, msg(vec![(1, chu("c_1")), (2, chu("r_1"))])), (5, msg(uv)), (26, chu("ma-hoi-thoai"))]);
     let boc = [4, 4, 1, 7, 2].into_iter().fold(hop, |trong, k| msg(vec![(k, trong)]));
@@ -88,7 +97,7 @@ fn dem(m: &BanTinProto, duong: &[u32], cuoi: u32) -> usize {
 }
 
 fn google(so: &Chung) -> Router {
-    let (s1, s2, s3) = (so.clone(), so.clone(), so.clone());
+    let (s1, s2, s3, s4) = (so.clone(), so.clone(), so.clone(), so.clone());
     let gui = move |Query(q): Query<HashMap<String, String>>, h: HeaderMap, Form(f): Form<HashMap<String, String>>| async move {
         if q.contains_key("$httpHeaders") {
             return ([("x-http-session-id", "gs-1")], khung(&json!([[0, ["c", "sid-1"]]]))).into_response();
@@ -110,15 +119,24 @@ fn google(so: &Chung) -> Router {
         let mut s = s2.lock().expect("khoá");
         let nc = s.ngu_canh.get(&ten).cloned().unwrap_or_default();
         let ve = matches!(lay_duong_dan_proto(&nc, &[1, 8, 5, 1, 50]), Some(GiaTriProto::Varint(14)));
+        let video = matches!(lay_duong_dan_proto(&nc, &[1, 8, 5, 1, 50]), Some(GiaTriProto::Varint(11)));
         let tep = dem(&nc, &[1, 8, 5, 1, 1], 4);
-        s.luot.push((ten.clone(), if ve { "ve" } else { "chat" }));
+        s.luot.push((ten.clone(), if ve { "ve" } else if video { "video" } else { "chat" }));
+        if video {
+            let ds = if ten.starts_with("chu") {
+                vec![]
+            } else {
+                vec!["https://vi-du.test/ngoai.mp4".to_string(), format!("{goc}/video/xem-truoc"), format!("{goc}/video/1")]
+            };
+            return khung(&json!([[1, [su_kien("Video của bạn đây.", &[], &ds)]]]));
+        }
         let giu_cho = "http://googleusercontent.com/image_generation_content/0";
         if ve && ten.starts_with("het") {
             return khung(&json!({"error": {"code": 400, "details": [{"code": 1056}]}}));
         }
         let anh = if ve || tep > 0 { vec![format!("{goc}/anh/1")] } else { vec![] };
         let van_ban = if ve { giu_cho.to_string() } else { format!("có {tep} tệp {giu_cho}") };
-        khung(&json!([[1, [su_kien(&van_ban, &anh)]]]))
+        khung(&json!([[1, [su_kien(&van_ban, &anh, &[])]]]))
     };
     let tai_len = move |h: HeaderMap, than: axum::body::Bytes| async move {
         assert!(h["x-tenant-id"] == "bard-storage" && h["push-id"] == "feeds/thu" && tk(&h).contains('-'));
@@ -134,7 +152,13 @@ fn google(so: &Chung) -> Router {
             assert_eq!(p.0, "1=s2048-rj", "xin bản lớn");
             Redirect::temporary("/anh-that")
         }))
-        .route("/anh-that", get(|| async { STANDARD.decode(PNG_B64).expect("b64") }));
+        .route("/anh-that", get(|| async { STANDARD.decode(PNG_B64).expect("b64") }))
+        .route("/video/xem-truoc", get(|| async { STANDARD.decode(PNG_B64).expect("b64") }))
+        .route("/video/1", get(move || async move {
+            let mut s = s4.lock().expect("khoá");
+            s.tai_video += 1;
+            if s.tai_video == 1 { (axum::http::StatusCode::PARTIAL_CONTENT, b"dang-dung".to_vec()) } else { (axum::http::StatusCode::OK, MP4.to_vec()) }
+        }));
     chung_gemini::co_model(app)
 }
 
@@ -252,4 +276,82 @@ async fn khong_khoa_thi_khong_ve_duoc() {
         assert_eq!(gui(&app, "/v1/images/generations", khoa, "application/json", ve("a").to_string().into_bytes()).await.0, 401);
     }
     assert!(so.lock().expect("khoá").luot.is_empty());
+}
+
+/// Trường lá ở dạng thô (bytes ngắn như `[4]` không phải message con).
+fn tho(m: &BanTinProto, cha: &[u32], k: u32) -> Option<GiaTriProto> {
+    match lay_duong_dan_proto(m, cha)? {
+        GiaTriProto::Message(x) => x.get(&k)?.first().cloned(),
+        _ => None,
+    }
+}
+
+async fn lay(app: &Router, duong: &str) -> (u16, Vec<u8>) {
+    let yc = Request::get(duong)
+        .header("host", "testserver")
+        .header("authorization", format!("Bearer {KHOA_QT}"))
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1234))));
+    let r: Response = app.clone().oneshot(yc.body(Body::empty()).expect("yêu cầu")).await.expect("gọi");
+    let ma = r.status().as_u16();
+    (ma, to_bytes(r.into_body(), 1 << 20).await.expect("thân").to_vec())
+}
+
+/// Gửi yêu cầu tạo video rồi hỏi tới khi xong; trả bản ghi cuối.
+async fn tao_video(app: &Router, than: Value) -> Value {
+    let (ma, v) = goi(app, "/v1/videos", than).await;
+    assert_eq!(ma, 200, "{v}");
+    let id = v["id"].as_str().expect("mã video").to_string();
+    for _ in 0..80 {
+        let (_, b) = lay(app, &format!("/v1/videos/{id}")).await;
+        let v: Value = serde_json::from_slice(&b).expect("json");
+        if v["status"] != "in_progress" {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    panic!("video chưa xong");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tao_video_khung_doc_cho_dung_xong_va_bo_dia_chi_khong_phai_video() {
+    let (_t, so, app) = dung(&["tk-1"]).await;
+    let (_, b) = lay(&app, "/v1/models").await;
+    assert!(String::from_utf8_lossy(&b).contains("gemini-web/video"));
+    let v = tao_video(&app, json!({"model": "gemini-web/video", "prompt": "con mèo chạy", "aspect_ratio": "9:16"})).await;
+    assert_eq!(v["status"], "completed", "{v}");
+    let id = v["id"].as_str().expect("mã");
+    assert_eq!(lay(&app, &format!("/v1/videos/{id}/content")).await, (200, MP4.to_vec()));
+    let s = so.lock().expect("khoá");
+    // Lần đầu 206 (đang dựng) thì chờ rồi hỏi lại; ảnh xem trước và địa chỉ ngoài Google bị bỏ.
+    assert_eq!((s.tai_video, s.luot.clone()), (2, vec![("tk-1".to_string(), "video")]));
+    let nc = &s.ngu_canh["tk-1"];
+    assert_eq!(tho(nc, &[1, 1, 5], 3), Some(GiaTriProto::Bytes(vec![4])), "cờ công cụ video");
+    assert_eq!(tho(nc, &[1, 8, 5, 1, 56], 1), Some(GiaTriProto::Bytes(vec![17])), "mã tính năng khung dọc");
+    assert_eq!(tho(nc, &[1, 8, 5, 1, 1, 10, 7, 1], 4), Some(GiaTriProto::Varint(2)), "khung 9:16");
+    assert_eq!(tho(nc, &[1, 8, 5, 1, 1, 10, 7], 11), Some(GiaTriProto::Varint(3)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gemini_chi_tra_chu_thi_bao_khong_tao_duoc_video() {
+    let (_t, so, app) = dung(&["chu-1"]).await;
+    let v = tao_video(&app, json!({"model": "gemini-web/video", "prompt": "a"})).await;
+    assert_eq!((&v["status"], &v["error"]["code"]), (&json!("failed"), &json!("video_not_available")), "{v}");
+    let s = so.lock().expect("khoá");
+    // Không xin khung thì mặc định ngang 16:9.
+    assert_eq!(tho(&s.ngu_canh["chu-1"], &[1, 8, 5, 1, 1, 10, 7, 1], 4), Some(GiaTriProto::Varint(1)));
+    assert_eq!(s.tai_video, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tai_khoan_khong_tao_duoc_video_thi_thu_tai_khoan_ke() {
+    let (_t, so, app) = dung(&["chu-1", "tk-2"]).await;
+    let v = tao_video(&app, json!({"model": "gemini-web/video", "prompt": "a"})).await;
+    assert_eq!(v["status"], "completed", "{v}");
+    let s = so.lock().expect("khoá");
+    assert_eq!(s.luot, vec![("chu-1".to_string(), "video"), ("tk-2".to_string(), "video")]);
+    drop(s);
+    // Không đánh dấu tài khoản chỉ trả chữ: lượt sau vẫn thử nó trước.
+    let v = tao_video(&app, json!({"model": "gemini-web/video", "prompt": "b"})).await;
+    assert_eq!(v["status"], "completed", "{v}");
+    assert_eq!(so.lock().expect("khoá").luot[2].0, "chu-1");
 }

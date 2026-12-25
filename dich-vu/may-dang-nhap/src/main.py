@@ -405,7 +405,7 @@ class MultiOnboardReq(BaseModel):
     headless: bool = True
 
 
-def bu_credential(req) -> tuple[str, str, str]:
+def bu_credential(req, tu_kho: bool = True) -> tuple[str, str, str]:
     """Trả (email, mật khẩu, hạt giống TOTP) — lấy từ kho khi request gửi rỗng.
 
     Từ 08/08/2026 máy chủ KHÔNG trả mật khẩu và hạt giống về trình duyệt nữa
@@ -444,7 +444,10 @@ def bu_credential(req) -> tuple[str, str, str]:
     email = str(getattr(req, "email", "") or "").strip()
     mk = str(getattr(req, "password", "") or "").strip()
     tt = str(getattr(req, "totp_secret", "") or "").strip()
-    if email and mk and tt:
+    # Kho chỉ giữ danh tính Google và OpenAI. Trang đăng nhập bằng danh tính KHÁC (tài khoản Meta, email x.ai) mà bù từ
+    # kho thì tra theo email trúng bản ghi Google cùng địa chỉ: mã TOTP Google bị gõ vào ô mã Meta (đo thật 25/12/2026),
+    # và ô mật khẩu trống mà người gọi cố ý để trống (đi đường mã gửi về email) bị điền mật khẩu Google.
+    if not tu_kho or (email and mk and tt):
         return email, mk, tt
     ho_so = str(getattr(req, "profile", "") or "").strip()
     khoa = email or ho_so
@@ -1493,8 +1496,31 @@ async def api_auto_login_sessions() -> dict[str, Any]:
 
 
 @app.get("/v1/man-hinh", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
-async def api_man_hinh() -> Response:
-    """Ảnh JPEG của trang trình duyệt đang đăng nhập (xem lỗi ở đâu). 404 khi chưa có trình duyệt nào mở. Không lộ tên hồ sơ."""
+async def api_man_hinh(
+    profile: str | None = Header(default=None, alias="X-W2a-Ho-So"),
+    profile_query: str | None = Query(default=None, alias="profile"),
+) -> Response:
+    """Ảnh JPEG của trang trình duyệt đang đăng nhập (xem lỗi ở đâu). 404 khi chưa có trình duyệt nào mở. Không lộ tên hồ sơ.
+
+    Hồ sơ đi trong header, không trong query: access log của uvicorn ghi cả query string, mà tên hồ sơ mang phần trước @ của email.
+    Bên gọi cũ còn gửi ``?profile=`` thì từ chối hẳn, không lặng lẽ trả ảnh của trình duyệt bất kỳ.
+    """
+    if profile_query is not None:
+        raise HTTPException(status_code=400, detail="Gửi tên hồ sơ trong header X-W2a-Ho-So, không trong địa chỉ")
+    if profile is not None:
+        if len(profile) > 128 or any(ord(c) < 32 or ord(c) == 127 for c in profile):
+            raise HTTPException(status_code=400, detail="Tên hồ sơ không hợp lệ")
+        profile_sach = profile.strip()
+        if not profile_sach:
+            raise HTTPException(status_code=400, detail="Tên hồ sơ không hợp lệ")
+        anh = await pool.chup_man_hinh(profile=profile_sach)
+        if anh is None:
+            raise HTTPException(status_code=404, detail="Chưa có trình duyệt nào đang mở")
+        return Response(
+            content=anh,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store", "X-W2a-Man-Hinh-Ho-So": "khop"},
+        )
     anh = await pool.chup_man_hinh()
     if anh is None:
         raise HTTPException(status_code=404, detail="Chưa có trình duyệt nào đang mở")
@@ -1502,9 +1528,18 @@ async def api_man_hinh() -> Response:
 
 
 @app.get("/v1/chan-doan", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
-async def api_chan_doan(so: int = 50) -> dict[str, Any]:
-    """Các bước đăng nhập gần nhất (điều hướng, bấm/điền kèm selector và kết quả). Không bí mật, không tên hồ sơ — xem ``src/chan_doan.py``."""
-    return {"ok": True, "buoc": chan_doan.doc(max(1, min(so, 100)))}
+async def api_chan_doan(
+    response: Response, so: int = 50, ho_so: str | None = Header(default=None, alias="X-W2a-Ho-So")
+) -> dict[str, Any]:
+    """Các bước đăng nhập gần nhất (điều hướng, bấm/điền kèm selector và kết quả). Không bí mật, không tên hồ sơ — xem ``src/chan_doan.py``.
+
+    Có header ``X-W2a-Ho-So`` thì chỉ trả bước của đúng hồ sơ đó (cổng MCP luôn gửi); không có thì cả vòng đệm (trang quản trị).
+    """
+    if ho_so is not None and (len(ho_so) > 128 or any(ord(c) < 32 or ord(c) == 127 for c in ho_so)):
+        raise HTTPException(status_code=400, detail="Tên hồ sơ không hợp lệ")
+    if ho_so is not None:
+        response.headers["X-W2a-Chan-Doan-Ho-So"] = "khop"  # bên gọi biết chắc kết quả đã lọc theo hồ sơ
+    return {"ok": True, "buoc": chan_doan.doc(max(1, min(so, 100)), ho_so.strip() if ho_so is not None else None)}
 
 
 @app.get("/v1/session/{profile}/warmup", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -1825,13 +1860,16 @@ async def api_grok_web_onboard(req: GrokWebOnboardReq, request: Request) -> dict
     # yêu cầu là bỏ qua kho tài khoản đã lưu, nên lần đăng nhập lại nào không kèm
     # mật khẩu sẽ lặng lẽ chạy với ô rỗng. Có test ghim chuyện này và nó đã bắt
     # được tôi ở bản đầu — đừng viết lại kiểu cũ.
-    email_tk, mat_khau, hat_giong = bu_credential(req)
+    # Đăng nhập bằng email x.ai là danh tính x.ai, không phải Google: không bù từ kho, không ghi vào kho. Chỉ khi bên gọi NÓI RÕ
+    # «google» mới dùng kho Google; «method» rỗng (mặc định) thì chỉ dùng thứ bên gọi gửi, kẻo mật khẩu Google bị gõ vào form x.ai.
+    qua_google = req.method == "google"
+    email_tk, mat_khau, hat_giong = bu_credential(req, tu_kho=qua_google)
     session = await start_grok_web_login(
         profile=req.profile, email=email_tk, password=mat_khau,
         totp_secret=hat_giong, novnc_url=novnc, method=req.method,
         lien_ket_url=req.lien_ket_url,
     )
-    if req.email.strip() and req.password.strip():
+    if qua_google and req.email.strip() and req.password.strip():
         try: save_account(req.email, req.password, req.totp_secret, "")
         except Exception: pass
     return {
@@ -1887,7 +1925,7 @@ async def api_grok_web_session(profile: str) -> dict[str, Any]:
 async def api_muse_web_onboard(req: MuseWebOnboardReq, request: Request) -> dict[str, Any]:
     from .muse_web_login import start_muse_web_login
     novnc = _novnc_url(request)
-    email_tk, mat_khau, hat_giong = bu_credential(req)
+    email_tk, mat_khau, hat_giong = bu_credential(req, tu_kho=False)
     session = await start_muse_web_login(
         profile=req.profile, email=email_tk, password=mat_khau, totp_secret=hat_giong, novnc_url=novnc)
     return {**session.to_dict(), "novnc": novnc}
@@ -1930,7 +1968,7 @@ async def api_muse_web_session(profile: str) -> dict[str, Any]:
 async def api_meta_ai_onboard(req: MuseWebOnboardReq, request: Request) -> dict[str, Any]:
     from .meta_ai_login import start_meta_ai_login
     novnc = _novnc_url(request)
-    email_tk, mat_khau, hat_giong = bu_credential(req)
+    email_tk, mat_khau, hat_giong = bu_credential(req, tu_kho=False)
     session = await start_meta_ai_login(
         profile=req.profile, email=email_tk, password=mat_khau, totp_secret=hat_giong, novnc_url=novnc)
     return {**session.to_dict(), "novnc": novnc}

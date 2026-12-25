@@ -167,7 +167,7 @@ fn parse_ban_ghi(raw: &[u8]) -> Option<serde_json::Map<String, Value>> {
     }
 }
 
-fn doc_nhat_ky_blocking(
+pub(crate) fn doc_nhat_ky_blocking(
     state: &AppState,
     kenh_loc: Option<&str>,
     muc_loc: Option<&str>,

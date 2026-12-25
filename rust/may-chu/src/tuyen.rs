@@ -687,6 +687,26 @@ async fn goi_tu_xa(
             Some("module_disabled"),
         ));
     }
+    // Giữ chỗ chạy tới khi trả lời xong; với luồng thì tới khi luồng hết hoặc khách ngắt.
+    // Phải xếp hàng thì trả tạm chỗ chung của /v1 trong lúc chờ: lượt dồn vào một máy chậm không được làm nghẽn nguồn khác.
+    let ve = match state.hang_doi_tu_xa.thu_vao(&tx.id, tx.gioi_han_dong_thoi) {
+        Some(ve) => ve,
+        None => {
+            let _tra = state.bo_dem_dong_thoi.tam_tra_cho_chung();
+            let hang = crate::hang_doi_tu_xa::hang_hien_tai();
+            // Để đo trên chạy thật rằng hạng nền tới được đây (một tokio::spawn ở giữa sẽ âm thầm đưa về gấp).
+            tracing::info!(module = %tx.id, ?hang, "xếp hàng module từ xa");
+            state.hang_doi_tu_xa.vao(&tx.id, tx.gioi_han_dong_thoi, hang).await?
+        }
+    };
+    if tx.la_nut_gpu
+        && duong_cuoi == "chat/completions"
+        && let ThanGui::Json(v) = &mut than
+    {
+        // Mô hình mở chạy tại nhà bỏ qua lời dặn ngắn đặt sau ảnh (đo 24/12). Đặt ở đây để mọi đường chat tới nút
+        // AI tại nhà (gọi thẳng, combo) đều qua; nguồn đám mây giữ nguyên thân.
+        crate::tin_chat::sap_loi_dan_truoc_anh(v);
+    }
 
     let id = tx.id.as_str();
     let bi_mat = match kho::doc_bi_mat_tu_xa(&state.cau_hinh, id, state.bo_giai_ma.as_ref()) {
@@ -820,7 +840,12 @@ async fn goi_tu_xa(
             .is_some_and(|ct| lam_sach_content_type(ct.split(';').next().unwrap_or(ct).trim()) == "text/event-stream");
         if luong && status == 200 && la_sse {
             let tran = state.cau_hinh.phan_hoi_toi_da_bytes();
-            return Ok(TraLoiTuXa::Luong(crate::rieng_tu::dien_luong_tu_xa(bang.clone(), luong_sse(resp, tran, tx.ten.clone()))));
+            let luong = crate::rieng_tu::dien_luong_tu_xa(bang.clone(), luong_sse(resp, tran, tx.ten.clone()));
+            let luong = futures_util::stream::unfold((luong, ve), |(mut luong, ve)| async move {
+                let khuc = futures_util::StreamExt::next(&mut luong).await?;
+                Some((khuc, (luong, ve)))
+            });
+            return Ok(TraLoiTuXa::Luong(Box::pin(luong)));
         }
         let bytes = doc_phan_hoi_co_tran(
             resp,

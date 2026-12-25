@@ -164,6 +164,12 @@ pub trait NhaCungCapChat: Send + Sync {
     fn nhan_pdf(&self) -> bool {
         false
     }
+    /// Đưa `response_format` (`json_object`, `json_schema`) vào chế độ JSON GỐC của API nguồn nên tự bảo đảm JSON: lõi để
+    /// nguyên. Không thì lõi nối lời dặn trả JSON vào tin người dùng cuối, gọi không stream và kiểm đầu ra
+    /// (`hop_dong_json`). Chỉ dặn bằng lời nhắc thì KHÔNG phải bảo đảm (đo 25/12/2026: vẫn bọc ``` khi stream).
+    fn bao_dam_response_format(&self, _model: &str) -> bool {
+        false
+    }
     fn danh_sach_models(&self) -> Vec<ThongTinModel>;
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a>;
     /// Chat stream chuyển TỪNG KHÚC tới khách. Đổi khoá/nguồn chỉ xảy ra trước khi trả về (trước byte đầu).
@@ -246,6 +252,10 @@ pub trait NhaCungCapChat: Send + Sync {
     /// Còn tài khoản trả lời chat được lúc này, theo hạn mức và lỗi đã biết. `false` thì các danh sách xếp nơi này xuống cuối.
     fn con_tra_loi(&self) -> bool {
         true
+    }
+    /// Gói thật của tài khoản `email` do nhà cung cấp tự báo trong phiên (ví dụ `free`, `plus`). `None` = không biết.
+    fn goi_tai_khoan(&self, _email: &str) -> Option<String> {
+        None
     }
     /// Vai trò của tài khoản `email` khi trả lời chat (mã của [`crate::be_tai_khoan::VaiTro`]). `None` = tài khoản không ở đây.
     fn vai_tro(&self, _email: &str) -> Option<&'static str> {

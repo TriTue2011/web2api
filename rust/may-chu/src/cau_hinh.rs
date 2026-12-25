@@ -45,6 +45,7 @@ pub struct CauHinh {
     pub may_cpu: Option<u64>,
     pub tz: Option<String>,
     pub mcp_bat: bool,
+    pub mcp: crate::cong_mcp::CauHinhMcp,
     pub chu_ky_model_gio: f64,
     pub thu_chat_gian_cach_giay: f64,
     pub do_tai_nguyen_cua_so_giay: f64,
@@ -107,6 +108,7 @@ impl fmt::Debug for CauHinh {
             .field("may_cpu", &self.may_cpu)
             .field("tz", &self.tz)
             .field("mcp_bat", &self.mcp_bat)
+            .field("mcp", &self.mcp)
             .field("chu_ky_model_gio", &self.chu_ky_model_gio)
             .field("thu_chat_gian_cach_giay", &self.thu_chat_gian_cach_giay)
             .field("do_tai_nguyen_cua_so_giay", &self.do_tai_nguyen_cua_so_giay)
@@ -253,6 +255,7 @@ impl CauHinh {
             .map(|s| s.strip_prefix(':').unwrap_or(&s).trim().to_string())
             .filter(|s| !s.is_empty());
         let mcp_bat = chuoi_khac_rong(tra("WEB2API_MCP_BAT")).is_some_and(|s| s == "1");
+        let mcp = crate::cong_mcp::CauHinhMcp::tu_tra_cuu(&tra);
         let chu_ky_model_gio = chuoi_khac_rong(tra("WEB2API_CHU_KY_MODEL_GIO"))
             .and_then(|s| s.parse::<f64>().ok())
             .filter(|&v| v.is_finite() && v > 0.0)
@@ -324,6 +327,7 @@ impl CauHinh {
             may_cpu,
             tz,
             mcp_bat,
+            mcp,
             chu_ky_model_gio,
             thu_chat_gian_cach_giay,
             do_tai_nguyen_cua_so_giay,

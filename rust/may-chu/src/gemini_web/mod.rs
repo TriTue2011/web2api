@@ -12,6 +12,7 @@ pub mod khoi_phuc;
 pub mod luong_moi;
 pub mod schema_validator;
 mod tep;
+pub(crate) use tep::kieu_video;
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
@@ -50,7 +51,7 @@ use self::converter::{
     tao_uuid_v4_hoa, trich_xuat_tool_calls_chi_tiet,
 };
 use self::luong_moi::{
-    MucSuyLuan, NguCanhHeaderModel, ThongTinPhienMoi, TuyChonLuotMoi,
+    CongCu, MucSuyLuan, NguCanhHeaderModel, ThongTinPhienMoi, TuyChonLuotMoi,
     bootstrap_app, chay_luot_process_session_voi_cookies_mut,
     tach_tat_ca_cookie, tao_bo_header_model,
 };
@@ -134,30 +135,33 @@ struct BanSaoTaiKhoan {
     models_kha_dung: Vec<ModelKhaDung>,
     personal_context_disabled: Option<bool>,
     da_goi_user_status: bool,
+    /// Email của phiên đăng nhập (tài khoản khai cookie tay thì không có): để báo sổ lượng dùng.
+    email: Option<String>,
 }
 
 const VIEC_CHAT: &str = "chat";
 const VIEC_TEP: &str = "tep";
 const VIEC_VE: &str = "ve";
+const VIEC_VIDEO: &str = "video";
 const MODEL_ANH: &str = "gemini-web/image";
+const MODEL_VIDEO: &str = "gemini-web/video";
 
 #[derive(Clone, Default)]
 struct TuyChonChat {
     temporary: bool,
     thinking_level: Option<MucSuyLuan>,
     tep: Vec<TepVao>,
-    ve: bool,
+    cong_cu: CongCu,
 }
 
 impl TuyChonChat {
     /// Google tính lượt riêng cho từng việc.
     fn viec(&self) -> &'static str {
-        if self.ve {
-            VIEC_VE
-        } else if self.tep.is_empty() {
-            VIEC_CHAT
-        } else {
-            VIEC_TEP
+        match self.cong_cu {
+            CongCu::Ve => VIEC_VE,
+            CongCu::Video { .. } => VIEC_VIDEO,
+            CongCu::Khong if self.tep.is_empty() => VIEC_CHAT,
+            CongCu::Khong => VIEC_TEP,
         }
     }
 }
@@ -315,6 +319,8 @@ struct GeminiWebLoi {
     idle_reinit_dur: Option<Duration>,
     chat_tam_mac_dinh: bool,
     bat_buoc_cookie_day_du: bool,
+    /// Gỡ dấu ngôi sao nhìn thấy trên ảnh Gemini vẽ (trường cấu hình `xoa_dau_anh`, mặc định bật).
+    xoa_dau_anh: bool,
 }
 
 /// Nhà cung cấp `gemini_web` thuần Rust tích hợp vào lõi `may-chu`.
@@ -437,6 +443,7 @@ impl GeminiWebProvider {
         let mut ds_cookie_tho: Vec<String> = Vec::new();
         let mut co_so_url_tu_kho: Option<String> = None;
         let mut duong_truyen_tu_kho: Option<String> = None;
+        let mut xoa_dau_anh = true;
         let mut tu_dong = Map::new();
 
         let bi_mat = kho::doc_bi_mat_module_json(cau_hinh, TIEN_TO, bo_giai_ma);
@@ -473,6 +480,12 @@ impl GeminiWebProvider {
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .map(str::to_string);
+                        // Cùng nghĩa với `BoiCanh::dung` của module Rust: chỉ «false»/«0»/«tat» mới tắt.
+                        xoa_dau_anh = match obj.get("xoa_dau_anh") {
+                            Some(Value::Bool(b)) => *b,
+                            Some(Value::String(c)) => !matches!(c.trim().to_lowercase().as_str(), "false" | "0" | "tat"),
+                            _ => true,
+                        };
                         duong_truyen_tu_kho = obj
                             .get("duong_truyen")
                             .and_then(Value::as_str)
@@ -526,6 +539,7 @@ impl GeminiWebProvider {
             idle_reinit_dur,
             chat_tam_mac_dinh: cau_hinh.gemini_chat_tam,
             bat_buoc_cookie_day_du: cau_hinh.gemini_bat_buoc_cookie_day_du,
+            xoa_dau_anh,
         });
 
         let tac_vu_nen = tokio::runtime::Handle::try_current().map_or_else(
@@ -960,6 +974,7 @@ impl GeminiWebLoi {
                 models_kha_dung: tk.models_kha_dung.clone(),
                 personal_context_disabled: tk.personal_context_disabled,
                 da_goi_user_status: tk.da_goi_user_status,
+                email: tk.phien.as_ref().map(|p| p.email.clone()),
             };
             if can_khoi_tao_lai_ranh {
                 ban_sao.snlm0e = None;
@@ -1078,6 +1093,14 @@ impl GeminiWebLoi {
         );
         let mut ds = self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tk) = theo_so(&mut ds, idx) {
+            if let Some(p) = &tk.phien {
+                let (ly_do, cho) = match loai {
+                    LoaiLoiGemini::XacThuc | LoaiLoiGemini::BiChanTruyCap => (LyDo::PhienHetHan, None),
+                    LoaiLoiGemini::HanMuc => (LyDo::HetHanMuc, Some(giay_nghi)),
+                    _ => (LyDo::LoiMang, None),
+                };
+                crate::luong_dung::bao_loi(&p.email, ly_do, cho);
+            }
             if loai == LoaiLoiGemini::XacThuc {
                 if tk.trang_thai == TrangThaiTaiKhoan::SanSang {
                     tracing::warn!(
@@ -1151,6 +1174,9 @@ impl GeminiWebLoi {
         tuy_chon: &TuyChonChat,
         tx: mpsc::Sender<String>,
     ) -> Result<AnhVe, LoiGeminiWeb> {
+        if let Some(e) = &tk.email {
+            crate::luong_dung::bao_phuc_vu(e);
+        }
         if tk.can_khoi_tao_lai_ranh {
             tracing::info!(
                 tai_khoan = %tk.che_psid,
@@ -1165,7 +1191,7 @@ impl GeminiWebLoi {
                 thinking_level: tuy_chon.thinking_level,
                 personal_context_disabled: None,
                 tep: Vec::new(),
-                ve: tuy_chon.ve,
+                cong_cu: tuy_chon.cong_cu,
             };
             let tx_anh = tx.clone();
 
@@ -1204,6 +1230,7 @@ impl GeminiWebLoi {
                 let (model, tat_ngu_canh) =
                     self.model_cua_tk(http_client, base_url, tk, &mut cookies_cap_nhat, &thong_tin.snlm0e, ten_model).await?;
                 tuy_chon_moi.personal_context_disabled = tat_ngu_canh;
+                tuy_chon_moi.temporary |= phai_chat_tam(tat_ngu_canh);
                 for t in &tuy_chon.tep {
                     let da_tai = tep::tai_len(http_client, base_url, &thong_tin, &cookies_cap_nhat, t, self.timeout_dur).await?;
                     tuy_chon_moi.tep.push(da_tai);
@@ -1234,12 +1261,30 @@ impl GeminiWebLoi {
             match kq {
                 Ok(ds_url) => {
                     let mut anh = AnhVe::new();
-                    for u in &ds_url {
-                        let kq = tep::tai_anh_ve(http_client, base_url, &cookies_cap_nhat, u, self.timeout_dur).await;
+                    let la_video = matches!(tuy_chon.cong_cu, CongCu::Video { .. });
+                    if la_video && !ds_url.is_empty() {
+                        let kq = tep::tai_video_ve(http_client, base_url, &cookies_cap_nhat, &ds_url, self.timeout_dur).await;
+                        if let Err(e) = &kq {
+                            tracing::warn!(chi_tiet = %e.thong_diep, "gemini-web: đã tạo video nhưng không tải về được");
+                        }
+                        anh.push(kq);
+                    }
+                    for u in ds_url.iter().filter(|_| !la_video) {
+                        let mut kq = tep::tai_anh_ve(http_client, base_url, &cookies_cap_nhat, u, self.timeout_dur).await;
+                        if self.xoa_dau_anh
+                            && let Ok(a) = &kq
+                        {
+                            let a = a.clone();
+                            // Giải mã và mã lại ảnh 2048 điểm tốn CPU: không chạy trên luồng async.
+                            if let Ok(Some(sach)) = tokio::task::spawn_blocking(move || crate::anh_ai::xoa_dau::go_dau(&a)).await {
+                                tracing::info!("gemini-web: đã gỡ dấu ngôi sao trên ảnh vẽ");
+                                kq = Ok(sach);
+                            }
+                        }
                         if let Err(e) = &kq {
                             tracing::warn!(chi_tiet = %e.thong_diep, "gemini-web: đã vẽ ảnh nhưng không tải về được");
                         }
-                        if !tuy_chon.ve {
+                        if tuy_chon.cong_cu == CongCu::Khong {
                             let chu = kq.as_ref().map_or_else(|_| "\n\n(Gemini đã vẽ ảnh nhưng không tải về được.)".to_string(), |a| tep::anh_markdown(a));
                             let _ = tx_anh.send(chu).await;
                         }
@@ -1307,7 +1352,7 @@ impl GeminiWebLoi {
                 da_khoi_tao_lai = true;
             }
             let snl_str = snlm0e.as_deref().unwrap_or("");
-            let (model, _) = self.model_cua_tk(http_client, base_url, tk, &mut cookies_cap_nhat, snl_str, ten_model).await?;
+            let (model, tat_ngu_canh) = self.model_cua_tk(http_client, base_url, tk, &mut cookies_cap_nhat, snl_str, ten_model).await?;
             let mut ctx = NguCanhHeaderModel::tu_model(
                 &model,
                 "en",
@@ -1316,7 +1361,7 @@ impl GeminiWebLoi {
                 "",
                 "UTC",
             );
-            ctx.temporary = tuy_chon.temporary;
+            ctx.temporary = tuy_chon.temporary || phai_chat_tam(tat_ngu_canh);
             ctx.thinking |= tuy_chon.thinking_level.is_some();
             ctx.thinking_level = tuy_chon
                 .thinking_level
@@ -1698,7 +1743,7 @@ impl GeminiWebLoi {
             temporary,
             thinking_level,
             tep,
-            ve: false,
+            cong_cu: CongCu::Khong,
         };
         // Tài khoản biết chắc là không có model này thì bỏ qua, không đổi sang model khác.
         let ds: Vec<BanSaoTaiKhoan> = self
@@ -1956,7 +2001,7 @@ impl GeminiWebLoi {
             kieu: a.kieu,
             du_lieu: a.du_lieu.clone(),
         });
-        let tuy_chon = TuyChonChat { temporary: self.chat_tam_mac_dinh, tep: tep.collect(), ve: true, ..Default::default() };
+        let tuy_chon = TuyChonChat { temporary: self.chat_tam_mac_dinh, tep: tep.collect(), cong_cu: CongCu::Ve, ..Default::default() };
         let (mut loi_cuoi, mut cho) = (None, None);
         for tk in self.thu_tu_tai_khoan(VIEC_VE) {
             let (tx, mut rx) = mpsc::channel::<String>(64);
@@ -1992,6 +2037,61 @@ impl GeminiWebLoi {
                     loi_cuoi = Some(e);
                 }
             }
+        }
+        Err(Self::chuyen_loi_het_tai_khoan(loi_cuoi, cho))
+    }
+
+    /// Tạo một video bằng công cụ «Tạo video» của trang Gemini; trả trọn tệp cho `/v1/videos`.
+    /// Đã có địa chỉ video mà tải hỏng thì báo lỗi luôn, không tốn thêm lượt của tài khoản khác. Gemini chỉ trả chữ (khối video
+    /// không có địa chỉ nào, ví dụ tài khoản không có gói được tạo video) là thuộc tính của tài khoản đó: thử tài khoản kế, không
+    /// đánh dấu ai; mọi tài khoản đều vậy thì trả nguyên văn câu trả lời cuối.
+    async fn tao_video(&self, than: &Value) -> Result<PhanHoiTho, LoiApi> {
+        if self.duong_truyen != "moi" {
+            return Err(LoiApi::new(501, "Đường truyền Gemini đang chọn không tạo được video; hãy đổi sang đường truyền mới.", Some("api_error"), Some("capability_not_supported")));
+        }
+        let yc = crate::tao_video::YeuCauVideo::tu(than)?;
+        if self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return Err(LoiApi::new(401, "Chưa có tài khoản Gemini nào đăng nhập.", Some("authentication_error"), Some("can_dang_nhap")));
+        }
+        let (http, goc) = self.tao_http_client_an_toan().await?;
+        let ten_model = self.giai_ten_model(None).await?;
+        let tep = yc.anh.iter().map(|a| TepVao { ten: format!("anh-dau.{}", a.kieu.trim_start_matches("image/")), kieu: a.kieu, du_lieu: a.du_lieu.clone() });
+        let cong_cu = CongCu::Video { doc: yc.ti_le.is_some_and(|r| r < 1.0) };
+        let tuy_chon = TuyChonChat { temporary: self.chat_tam_mac_dinh, tep: tep.collect(), cong_cu, ..Default::default() };
+        let (mut loi_cuoi, mut cho, mut chi_chu) = (None, None, None::<String>);
+        for tk in self.thu_tu_tai_khoan(VIEC_VIDEO) {
+            let (tx, mut rx) = mpsc::channel::<String>(64);
+            let gom = async {
+                let mut chu = String::new();
+                while let Some(d) = rx.recv().await {
+                    chu.push_str(&d);
+                }
+                chu
+            };
+            let (kq, chu) = tokio::join!(self.chay_mot_luot_tk(&http, &goc, &tk, &yc.prompt, &ten_model, &tuy_chon, tx), gom);
+            match kq {
+                Ok(ds) => match ds.into_iter().next() {
+                    Some(Ok(than)) => {
+                        let kieu = tep::kieu_video(&than).unwrap_or("video/mp4").to_string();
+                        return Ok(PhanHoiTho { ma: 200, kieu, than, retry_after: None });
+                    }
+                    Some(Err(e)) => return Err(e.into()),
+                    None => chi_chu = Some(chu.trim().chars().take(300).collect()),
+                },
+                Err(e) => {
+                    tracing::warn!(ma = e.ma, ma_loi = e.code, thong_diep = %e.thong_diep, "gemini-web: chưa tạo được video bằng tài khoản này");
+                    self.danh_dau_loi(tk.idx, &tk.che_psid, e.loai, e.thu_lai_sau_giay, VIEC_VIDEO);
+                    if matches!(e.loai, LoaiLoiGemini::BotGuardChuaCauHinh | LoaiLoiGemini::BotGuardLoi) {
+                        return Err(e.into());
+                    }
+                    cho = cho.max(e.thu_lai_sau_giay);
+                    loi_cuoi = Some(e);
+                }
+            }
+        }
+        if let Some(noi) = chi_chu {
+            let tin = if noi.is_empty() { "Gemini không tạo video nào.".to_string() } else { format!("Gemini không tạo video: {noi}") };
+            return Err(LoiApi::new(502, tin, Some("api_error"), Some("video_not_available")));
         }
         Err(Self::chuyen_loi_het_tai_khoan(loi_cuoi, cho))
     }
@@ -2047,7 +2147,7 @@ impl NhaCungCapChat for GeminiWebProvider {
     }
 
     fn cung_cap(&self) -> Vec<String> {
-        ["chat", "anh", "anh_sua"].map(str::to_string).to_vec()
+        ["chat", "anh", "anh_sua", crate::tao_video::VIDEO].map(str::to_string).to_vec()
     }
 
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
@@ -2055,12 +2155,18 @@ impl NhaCungCapChat for GeminiWebProvider {
         if !ds.is_empty() && self.loi.duong_truyen == "moi" {
             let kha_nang = vec!["anh".to_string(), "anh_sua".to_string()];
             ds.push(ThongTinModel { id: MODEL_ANH.to_string(), nhan: Some("Vẽ và sửa ảnh".to_string()), kha_nang });
+            ds.push(ThongTinModel { id: MODEL_VIDEO.to_string(), nhan: Some("Tạo video".to_string()), kha_nang: vec![crate::tao_video::VIDEO.to_string()] });
         }
         ds
     }
 
-    fn goi_kha_nang<'a>(&'a self, _kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
-        Box::pin(async move { self.loi.ve(yeu_cau::tu_json(than, TIEN_TO, TIEN_TO)?).await })
+    fn goi_kha_nang<'a>(&'a self, kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
+        Box::pin(async move {
+            if kha_nang == crate::tao_video::VIDEO {
+                return self.loi.tao_video(than).await;
+            }
+            self.loi.ve(yeu_cau::tu_json(than, TIEN_TO, TIEN_TO)?).await
+        })
     }
 
     fn goi_kha_nang_tep<'a>(&'a self, _kha_nang: &'a str, yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
@@ -2075,7 +2181,7 @@ impl NhaCungCapChat for GeminiWebProvider {
         Box::pin(async move {
             let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64_usize);
             let (loi, than) = (Arc::clone(&self.loi), than.clone());
-            let viec = tokio::spawn(async move { loi.thuc_hien_chat(&than, true, Some(tx)).await });
+            let viec = tokio::spawn(crate::luong_dung::mang_theo(async move { loi.thuc_hien_chat(&than, true, Some(tx)).await }));
             // Chưa có chữ nào thì lỗi vẫn trả bằng mã HTTP để combo đổi được sang nguồn khác.
             let Some(dau) = rx.recv().await else {
                 return match viec.await {
@@ -2230,6 +2336,13 @@ impl NhaCungCapChat for GeminiWebProvider {
         }
         ra
     }
+}
+
+/// Tài khoản Gemini dùng chung cho mọi người gọi: chưa biết CHẮC «ngữ cảnh cá nhân» (Gemini đọc lại hội thoại cũ) đã tắt thì
+/// mọi lượt đi bằng chat tạm, kẻo người này được trả lời theo hội thoại của người khác. Khách không tắt được điều này bằng
+/// `temporary: false`; tài khoản đã tắt ngữ cảnh cá nhân thì theo yêu cầu/mặc định như cũ.
+fn phai_chat_tam(tat_ngu_canh: Option<bool>) -> bool {
+    tat_ngu_canh != Some(true)
 }
 
 #[cfg(test)]

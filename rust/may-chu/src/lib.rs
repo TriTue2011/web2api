@@ -19,18 +19,25 @@ pub mod claude_web;
 pub mod codex;
 mod doc_sse;
 pub mod cau_hinh;
+pub mod cong_mcp;
 pub mod crypto;
+pub mod gemini_veo;
 pub mod gemini_web;
+pub mod google_flow;
 pub mod kho;
 pub mod kho_module;
 pub mod kho_web;
 pub mod loi;
+pub mod luong_dung;
 pub mod module_dung_san;
 pub mod anh_ai;
 pub mod module_rust;
 pub mod grok_cli;
 pub mod grok_web;
+pub mod hang_doi_tu_xa;
+pub mod khoi_phuc_quan_tri;
 mod hoi_ai;
+mod hop_dong_json;
 pub mod meta_ai;
 mod tep_dinh_kem;
 pub mod tao_tep;
@@ -41,6 +48,7 @@ pub mod nha_cung_cap;
 pub mod quan_tri;
 pub mod rieng_tu;
 pub mod ssrf;
+mod so_chu;
 pub mod thoi_gian;
 mod tin_chat;
 pub mod tuyen;
@@ -91,6 +99,8 @@ pub struct AppState {
     pub quan_tri: Arc<quan_tri::TrangThaiQuanTri>,
     pub web: web::Web,
     pub bo_dem_dong_thoi: Arc<BoDemDongThoi>,
+    /// Hàng chờ theo từng module từ xa (`gioi_han_dong_thoi`).
+    pub hang_doi_tu_xa: Arc<hang_doi_tu_xa::HangDoiTuXa>,
     pub http_client: reqwest::Client,
     pub bo_giai_ma: Arc<dyn BoGiaiMaKhoa>,
     pub bo_bam: Arc<dyn BoBamSha256>,
@@ -99,6 +109,7 @@ pub struct AppState {
     pub modules: Arc<kho_module::TrangThaiModule>,
     pub module_rust: Arc<module_rust::TrangThaiModuleRust>,
     pub nguon_git: Arc<api_nguon_git::TrangThaiNguonGit>,
+    pub cong_mcp: Arc<cong_mcp::TrangThaiMcp>,
 }
 
 impl AppState {
@@ -170,6 +181,7 @@ impl AppState {
             quan_tri: Arc::new(quan_tri::TrangThaiQuanTri::moi()),
             web,
             bo_dem_dong_thoi,
+            hang_doi_tu_xa: hang_doi_tu_xa::HangDoiTuXa::moi(),
             http_client,
             bo_giai_ma,
             bo_bam,
@@ -178,6 +190,7 @@ impl AppState {
             modules,
             nguon_git,
             module_rust: Arc::default(),
+            cong_mcp: Arc::new(cong_mcp::TrangThaiMcp::default()),
         };
         module_rust::nap_tu_dia(&state);
         Ok(state)
@@ -239,6 +252,7 @@ pub fn tao_router(state: AppState) -> Router {
         .merge(api_nguon_git::tao_router())
         .merge(quan_tri::tao_router())
         .merge(rieng_tu::tao_router())
+        .merge(cong_mcp::tao_router())
         .route("/api", any(tuyen::api_quan_tri))
         .route("/api/{*duong}", any(tuyen::api_quan_tri))
         .route("/m/{id}/{*duong}", get(web::phuc_vu_module))

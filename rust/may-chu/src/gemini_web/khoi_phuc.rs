@@ -549,7 +549,7 @@ impl fmt::Debug for CauHinhMayDangNhap {
 /// Đọc khoá dịch vụ từ tệp chung. Không có tệp → `Ok(None)` (đi tiếp nguồn khác). Có tệp mà hỏng/lạ → lỗi, KHÔNG im lặng
 /// bỏ qua (khoá sai khiến mọi lời gọi 401 khó truy). Chỉ nhận tệp thường (không theo liên kết), cỡ nhỏ, đúng luật khoá
 /// của dịch vụ (≥ 24 ký tự, ≥ 10 ký tự khác nhau). Không bao giờ ghi giá trị khoá vào lỗi hay log.
-fn doc_khoa_dich_vu_tu_tep(duong: &Path) -> Result<Option<String>, String> {
+pub(crate) fn doc_khoa_dich_vu_tu_tep(duong: &Path) -> Result<Option<String>, String> {
     let meta = match fs::symlink_metadata(duong) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),

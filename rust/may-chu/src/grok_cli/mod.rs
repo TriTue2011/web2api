@@ -348,7 +348,9 @@ impl GrokCli {
 
     /// Mở một lượt với một tài khoản, chờ tới chữ đầu tiên.
     async fn mo_mot(&self, bin: &Path, tk: &TaiKhoan, giu: OwnedMutexGuard<()>, yc: &YeuCau) -> Result<Luot, Hong> {
+        let bat_dau = std::time::Instant::now();
         let (mut acp, phien) = Acp::mo(bin, &self.tep_phien(&tk.email), Some(&yc.model), yc.suy_nghi, yc.he_thong.as_deref()).await?;
+        let ms_mo = bat_dau.elapsed().as_millis();
         let ds = doc_models(&phien);
         if !ds.is_empty() {
             let co = ds.iter().any(|m| m.id == format!("{ID}/{}", yc.model));
@@ -361,6 +363,8 @@ impl GrokCli {
         acp.gui("session/prompt", json!({"sessionId": sid, "prompt": yc.khoi}))?;
         let han = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
         let su = tokio::time::timeout(han, acp.nhan()).await.map_err(|_| Hong::HetGio)??;
+        // Đo để biết chờ ở đâu: mở tiến trình + bắt tay ACP + tạo phiên, rồi từ lúc gửi câu hỏi tới tín hiệu đầu tiên.
+        tracing::info!(module = ID, ms_mo, ms_chu_dau = bat_dau.elapsed().as_millis() - ms_mo, "grok-cli: tới chữ đầu");
         let (dau, ket) = match su {
             Su::Chu(c) => (c, None),
             Su::Xong(Ok(v)) => (String::new(), Some(v)),

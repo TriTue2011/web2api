@@ -71,3 +71,92 @@ def test_url_che_jwt_dau_cham_dau_bang_va_noi_dung_data():
     assert chan_doan.lam_sach_url("https://x.example/a%3Db=c;d/ok") == "x.example/«dai»/ok"
     assert chan_doan.lam_sach_url("data:text/html;base64,PGh0bWw+bWF0LWtoYXU=") == "data:«noi-dung»"
     assert chan_doan.lam_sach_url("blob:https://x.example/uuid") == "blob:«noi-dung»"
+
+
+class _NguCanh:
+    """Context giả: có ``pages``, ``on`` như Playwright; ``dong()`` gọi các hàm nghe «close»."""
+
+    def __init__(self):
+        self.pages, self.nghe = [], {}
+
+    def on(self, ten, fn):
+        self.nghe.setdefault(ten, []).append(fn)
+
+    def dong(self):
+        for fn in self.nghe.get("close", []):
+            fn(self)
+
+
+class _TrangCua:
+    def __init__(self, ctx):
+        self.context, self.nghe = ctx, {}
+
+    def on(self, ten, fn):
+        self.nghe[ten] = fn
+
+
+def test_doc_theo_ho_so_chi_tra_buoc_cua_ho_so_do_va_khong_lo_ten_ho_so():
+    # Lỗi Codex 2 (24/12): cổng MCP từng đọc được bước đăng nhập của hồ sơ khác (kể cả lượt của chủ máy).
+    a, b = _NguCanh(), _NguCanh()
+    chan_doan.gan_ngu_canh(a, "ho-so-a")
+    chan_doan.gan_ngu_canh(b, "ho-so-b")
+    chan_doan.ghi("bam", page=_TrangCua(a), selector="#cua-a", ket_qua="bam_duoc")
+    chan_doan.ghi("bam", page=_TrangCua(b), selector="#cua-b", ket_qua="khong_thay")
+    chan_doan.ghi("bam", selector="#khong-ro", ket_qua="loi")  # không biết trang ⇒ không thuộc hồ sơ nào
+
+    assert [m["selector"] for m in chan_doan.doc(10, "ho-so-a")] == ["#cua-a"]
+    assert [m["selector"] for m in chan_doan.doc(10, "ho-so-b")] == ["#cua-b"]
+    assert chan_doan.doc(10, "") == []  # hồ sơ rỗng không khớp bước «không rõ hồ sơ»
+    tat_ca = chan_doan.doc(10)
+    assert len(tat_ca) == 3 and all("ho_so" not in m for m in tat_ca)
+    assert "ho-so-a" not in str(tat_ca)
+
+
+def test_dieu_huong_gan_ho_so_va_go_khi_context_dong():
+    ctx = _NguCanh()
+    t = _TrangCua(ctx)
+    ctx.pages.append(t)
+    chan_doan.gan_ngu_canh(ctx, "ho-so-c")
+
+    class Khung:
+        url, parent_frame = "https://accounts.google.com/signin", None
+
+    t.nghe["framenavigated"](Khung())
+    assert [m["url"] for m in chan_doan.doc(10, "ho-so-c")] == ["accounts.google.com/signin"]
+    ctx.dong()
+    assert id(ctx) not in chan_doan._ho_so_cua
+
+
+def test_tuyen_nhan_ho_so_qua_header_khong_qua_query():
+    # Access log của uvicorn ghi cả query string, mà tên hồ sơ mang phần trước @ của email.
+    import ast
+
+    cay = ast.parse((Path(__file__).resolve().parent / "src" / "main.py").read_text(encoding="utf-8"))
+    ham = {n.name: n for n in cay.body if isinstance(n, ast.AsyncFunctionDef)}
+    for ten in ("api_man_hinh", "api_chan_doan"):
+        nguon = ast.unparse(ham[ten].args)
+        assert "alias='X-W2a-Ho-So'" in nguon and "Header(" in nguon, (ten, nguon)
+
+
+def test_tuyen_tu_choi_profile_trong_query_va_xac_nhan_da_loc():
+    from fastapi.testclient import TestClient
+
+    from src import main
+
+    app = main.app
+    app.dependency_overrides = {}
+    goi = TestClient(app)
+    # Bỏ qua lớp khoá dịch vụ/nhóm tính năng: thứ cần kiểm là cách tuyến xử lý hồ sơ.
+    for r in app.routes:
+        if getattr(r, "path", "") in ("/v1/man-hinh", "/v1/chan-doan"):
+            for d in r.dependant.dependencies:
+                app.dependency_overrides[d.call] = lambda: None
+    try:
+        assert goi.get("/v1/man-hinh?profile=ho-so-a").status_code == 400
+        chan_doan.gan_ngu_canh(_NguCanh(), "ho-so-a")
+        r = goi.get("/v1/chan-doan", headers={"X-W2a-Ho-So": "ho-so-a"})
+        assert r.status_code == 200 and r.headers.get("X-W2a-Chan-Doan-Ho-So") == "khop"
+        r2 = goi.get("/v1/chan-doan")
+        assert r2.status_code == 200 and "X-W2a-Chan-Doan-Ho-So" not in r2.headers
+    finally:
+        app.dependency_overrides = {}

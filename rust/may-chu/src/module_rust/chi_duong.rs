@@ -12,7 +12,6 @@ use reqwest::{Method, Url};
 use serde_json::{Value, json};
 
 use super::{BoiCanh, CachGoi, PhamVi, goi_http, sach};
-use crate::quan_tri::tien_ich::bo_dau;
 
 const NOMINATIM: &str = "https://nominatim.openstreetmap.org";
 const PHOTON: &str = "https://photon.komoot.io";
@@ -104,11 +103,16 @@ fn doc_link(u: &Url) -> Option<Result<(f64, f64), String>> {
     (!ten.is_empty()).then_some(Err(ten))
 }
 
-/// Câu hỏi có nhắc tên tỉnh này không.
+/// Câu hỏi có nhắc tên tỉnh này không: so theo TỪ (bộ so chữ chung, có dấu khi cả hai bên có dấu), không theo chuỗi con —
+/// «ha nam» không được khớp giữa «thanh nam».
 fn co_nhac(hoi: &str, tinh: &str) -> bool {
-    let t = bo_dau(tinh).to_lowercase();
-    let gon = t.strip_prefix("thanh pho ").or_else(|| t.strip_prefix("tinh ")).unwrap_or(&t);
-    bo_dau(hoi).to_lowercase().contains(gon)
+    let tu = crate::so_chu::tach_tu_dau(tinh);
+    let bo = match crate::so_chu::tach_tu(tinh).as_slice() {
+        [a, b, ..] if a == "thanh" && b == "pho" => 2,
+        [a, ..] if a == "tinh" => 1,
+        _ => 0,
+    };
+    crate::so_chu::co_cum(hoi, &tu[bo.min(tu.len())..])
 }
 
 fn do_dai(km: f64) -> String {
@@ -368,5 +372,6 @@ mod tests {
             assert_eq!(toa_do(s), None, "{s}");
         }
         assert!(co_nhac("Hồ Tây, ha noi", "Thành phố Hà Nội") && !co_nhac("chợ Bến Thành", "Thành phố Hồ Chí Minh"));
+        assert!(co_nhac("đi Hà Nam", "Tỉnh Hà Nam") && !co_nhac("ra Thanh Nam", "Tỉnh Hà Nam"), "so theo từ, không theo chuỗi con");
     }
 }

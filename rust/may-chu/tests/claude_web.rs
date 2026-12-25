@@ -233,7 +233,7 @@ async fn dang_nhap_tu_dong_xong_chat_ngay_roi_xoa_tai_khoan_la_het_phien() {
     assert_eq!(v["choices"][0]["finish_reason"], "stop");
 
     let tao = g.cac_goi("/chat_conversations");
-    assert_eq!(tao[0].1["is_temporary"], true, "không để lại hội thoại trong lịch sử của người dùng");
+    assert_eq!(tao[0].1["is_temporary"], true, "hội thoại phải TẠM: không để lại lịch sử và không dính trí nhớ chéo của claude.ai giữa những người gọi");
     let gui = &g.cac_goi("/completion")[0];
     assert_eq!((gui.1["prompt"].as_str(), gui.1.get("model")), (Some("chào"), None));
     assert!(gui.0["user-agent"].to_str().expect("ua").starts_with("web2api/"));

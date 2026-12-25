@@ -952,6 +952,10 @@ impl NhaCungCapChat for Codex {
         true
     }
 
+    fn bao_dam_response_format(&self, _model: &str) -> bool {
+        true
+    }
+
     fn cung_cap(&self) -> Vec<String> {
         vec!["chat".into(), ANH.into(), "anh_sua".into()]
     }
@@ -1045,6 +1049,11 @@ impl NhaCungCapChat for Codex {
 
     fn con_tra_loi(&self) -> bool {
         self.khoa_tt().be.dang_dung("chat", bay_gio()).is_some()
+    }
+
+    fn goi_tai_khoan(&self, email: &str) -> Option<String> {
+        let tt = self.khoa_tt();
+        Some(tt.ds.iter().find(|t| t.email().eq_ignore_ascii_case(email.trim()))?.chuoi("plan").to_owned()).filter(|s| !s.is_empty())
     }
 
     fn vai_tro(&self, email: &str) -> Option<&'static str> {

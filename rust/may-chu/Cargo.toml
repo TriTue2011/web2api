@@ -36,6 +36,8 @@ zeroize = "=1.9.2"
 hyper = { version = "=1.13.1", default-features = false }
 hyper-util = { version = "=0.1.22", default-features = false, features = ["tokio"] }
 tokio-tungstenite = { version = "=0.26.2", default-features = false, features = ["connect", "handshake"] }
+# Bộ đọc multipart axum dùng bên dưới (đã có trong Cargo.lock qua axum); gọi thẳng để không dính trần 2 MB mặc định.
+multer = { version = "=3.1.0", default-features = false }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
 ring = "=0.17.14"
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
@@ -62,6 +64,8 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 pdf-extract = "=0.12.1"
 # Chuẩn hoá chữ để đọc: khớp mẫu thời gian tuyến tính và dạng NFC. Cả hai đã nằm trong cây phụ thuộc (rrule, url).
 regex = "=1.13.2"
+# Đã có sẵn trong Cargo.lock (gián tiếp); dùng trực tiếp đúng bản đó để so chữ tiếng Việt dạng NFC/NFD (src/so_chu.rs).
+unicode-normalization = "=0.1.26"
 icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 
 loi-openai-thuan-rs = { path = "../loi-openai-rs", default-features = false }

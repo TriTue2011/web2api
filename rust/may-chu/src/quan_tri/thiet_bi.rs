@@ -746,6 +746,21 @@ fn hanh_dong_khai(tinh_nang: &Value, hanh_dong: &str, truong: &str, gia_tri: &Va
     })
 }
 
+/// Việc này chỉ đọc không. Xét theo TỪNG hành động: hành động tự khai `rui_ro` thì theo đó (một mục khai «doc» vẫn có thể có việc
+/// ghi, vd máy trong mạng có «Cho ra Internet»); không khai thì theo mức module khai cho cả mục. Lời khai của module chỉ dùng khi
+/// mức HIỆU LỰC (`rui_ro`, xem [`tinh_rui_ro_hieu_luc`]) vẫn là mức module khai: quản trị đã đặt đè, hay module chưa được xác nhận,
+/// thì mọi hành động theo mức hiệu lực.
+pub(crate) fn viec_chi_doc(item: &Map<String, Value>, hanh_dong: &str) -> bool {
+    let hieu_luc = item.get("rui_ro").and_then(Value::as_str);
+    if let Some(r) = hieu_luc.filter(|r| Some(*r) != item.get("rui_ro_mac_dinh").and_then(Value::as_str)) {
+        return r == "doc";
+    }
+    let khai = item.get("tinh_nang").and_then(Value::as_array).into_iter().flatten().find_map(|tn| {
+        cac_hanh_dong_ho_tro(&json!([tn])).iter().any(|h| h == hanh_dong).then(|| tn.get("rui_ro").and_then(Value::as_str)).flatten()
+    });
+    khai.or_else(|| item.get("rui_ro_mac_dinh").and_then(Value::as_str)) == Some("doc")
+}
+
 pub(crate) fn hanh_dong_chi_quan_tri(tinh_nang: &Value, hanh_dong: &str) -> bool {
     hanh_dong_khai(tinh_nang, hanh_dong, "chi_quan_tri", &Value::Bool(true))
 }
@@ -1489,6 +1504,13 @@ pub(crate) async fn lay_mot_thuc_the(
     )))
 }
 
+/// Chỉ trạng thái hiện tại của một thực thể, không đọc lại cả danh sách. `None`: không có nguồn, nguồn lỗi hay quá 3 giây.
+pub(crate) async fn doc_trang_thai(state: &AppState, id_thuc_the: &str) -> Option<Value> {
+    let nguon = tim_nguon_theo_id(state, id_thuc_the)?;
+    let mut tt = tokio::time::timeout(Duration::from_secs(3), nguon.trang_thai(vec![id_thuc_the.to_string()])).await.ok()?.ok()?;
+    tt.remove(id_thuc_the)
+}
+
 /// Gọi trực tiếp `NguonThucThe::thuc_hien_cho` cho thực thể (dùng lại bởi `phe_duyet.rs`).
 pub(crate) async fn goi_module_thuc_hien(
     state: &AppState,
@@ -2053,10 +2075,14 @@ async fn lay_chi_tiet(state: &AppState, id_thuc_the: &str, req: Request) -> Resp
 }
 
 async fn dat_rui_ro(state: &AppState, id_thuc_the: &str, req: Request) -> Response {
-    let (nguoi_goi, _phien) = match nguoi_goi_quan_tri(state, &req) {
+    let (nguoi_goi, phien) = match nguoi_goi_quan_tri(state, &req) {
         Ok(v) => v,
         Err(e) => return loi_no_store(e),
     };
+    // Hạ mức rủi ro / xác nhận mục mới bỏ được cổng hỏi lại và hàng chờ duyệt (vốn đòi xác nhận lại) ⇒ cũng đòi xác nhận lại.
+    if let Err(e) = kiem_step_up(state, &phien) {
+        return loi_no_store(e);
+    }
     let than = match doc_than_json_mac_dinh(state, req).await {
         Ok(t) => t,
         Err(e) => return loi_no_store(e),
@@ -2112,10 +2138,14 @@ async fn dat_rui_ro(state: &AppState, id_thuc_the: &str, req: Request) -> Respon
 }
 
 async fn xac_nhan(state: &AppState, id_thuc_the: &str, req: Request) -> Response {
-    let (nguoi_goi, _phien) = match nguoi_goi_quan_tri(state, &req) {
+    let (nguoi_goi, phien) = match nguoi_goi_quan_tri(state, &req) {
         Ok(v) => v,
         Err(e) => return loi_no_store(e),
     };
+    // Hạ mức rủi ro / xác nhận mục mới bỏ được cổng hỏi lại và hàng chờ duyệt (vốn đòi xác nhận lại) ⇒ cũng đòi xác nhận lại.
+    if let Err(e) = kiem_step_up(state, &phien) {
+        return loi_no_store(e);
+    }
     let item = match lay_mot_thuc_the(state, id_thuc_the).await {
         Ok(Some(v)) => v,
         Ok(None) => {
@@ -2292,6 +2322,22 @@ async fn tuyen_hanh_dong(state: &AppState, id_thuc_the: &str, req: Request) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lời khai của module (cả mục lẫn từng hành động) chỉ dùng khi quản trị chưa đặt đè; đặt đè hay chưa xác nhận thì theo hiệu lực.
+    #[test]
+    fn viec_chi_doc_theo_muc_quan_tri_dat_de() {
+        let muc = |md: &str, hl: Option<&str>| {
+            let mut m = json!({"rui_ro_mac_dinh": md, "tinh_nang": [{"hanh_dong": "xem", "rui_ro": "doc"}, {"hanh_dong": "bat"}]});
+            if let Some(h) = hl {
+                m["rui_ro"] = json!(h);
+            }
+            m.as_object().cloned().unwrap_or_default()
+        };
+        assert!(viec_chi_doc(&muc("doc", None), "bat") && viec_chi_doc(&muc("ghi", None), "xem") && !viec_chi_doc(&muc("ghi", None), "bat"));
+        assert!(viec_chi_doc(&muc("ghi", Some("ghi")), "xem"), "chưa đặt đè: theo khai từng hành động");
+        assert!(!viec_chi_doc(&muc("doc", Some("ghi")), "bat"), "quản trị nâng lên ghi");
+        assert!(!viec_chi_doc(&muc("ghi", Some("nguy_hiem")), "xem"), "chưa xác nhận / nâng lên nguy hiểm: lời khai «doc» không dùng");
+    }
 
     #[test]
     fn kiem_5_ham_thuan() {

@@ -148,7 +148,7 @@ async fn thu(state: &AppState, so: &mut SoThu, module: &str, id: &str, ban_ghi: 
     tracing::info!(module, %email, "phiên không còn được nhận, tự đăng nhập lại");
     let kq = may_dang_nhap::chay_mot_luot(state, id, module, ban_ghi, false).await;
     let cho = match kq.ma_loi.as_str() {
-        "dich_vu_sap" | "chua_cau_hinh" => CHO_DICH_VU,
+        "dich_vu_sap" | "chua_cau_hinh" | may_dang_nhap::MA_MAY_BAN => CHO_DICH_VU,
         // Mã gửi về email: thử lại chỉ gửi thêm thư, chờ người nhập mã.
         "cho_2fa" => CHO_LAI_TOI_DA,
         _ => cho_truoc.map_or(CHO_LAI, |c| c.saturating_mul(2)).clamp(CHO_LAI, CHO_LAI_TOI_DA),
@@ -173,6 +173,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use super::super::kho_tk::ghi_kho_tai_khoan;
     use crate::cau_hinh::CauHinh;
     use crate::loi::LoiApi;
     use crate::nha_cung_cap::{BoxFutureChat, NhaCungCapChat, SoNhaCungCap, ThongTinModel};
@@ -235,7 +236,13 @@ mod tests {
         fn tai_khoan(&self, them: Value) {
             let mut b = json!({"id": self.id, "email": self.ncc.email, "mat_khau": "mk-gia", "bi_mat": "mk-gia", "module_id": "gemini-web"});
             b.as_object_mut().unwrap().extend(them.as_object().unwrap().clone());
-            self.ghi("bi_mat/_tai_khoan_da_luu.json", &json!({(self.id.clone()): b}));
+            if self.state.cau_hinh.khoa_chinh.is_some() {
+                let mut kho = Map::new();
+                kho.insert(self.id.clone(), b);
+                ghi_kho_tai_khoan(&self.state.cau_hinh, &kho).unwrap();
+            } else {
+                self.ghi("bi_mat/_tai_khoan_da_luu.json", &json!({(self.id.clone()): b}));
+            }
         }
         fn dem(&self) -> usize {
             self.so_onboard.load(Ordering::SeqCst)
@@ -253,14 +260,27 @@ mod tests {
     /// Máy đăng nhập giả trả `trang_thai` cho mọi lượt; đếm số lượt mở đăng nhập.
     /// Sổ «đang chạy» và trần thử mỗi giờ là toàn cục theo tài khoản, nên mỗi test một email.
     async fn dung(email: &'static str, trang_thai: &'static str) -> Bo {
+        dung_than(email, json!({"ok": true, "state": trang_thai,
+            "cookies": {"__Secure-1PSID": "p-moi", "__Secure-1PSIDTS": "t", "SAPISID": "s"}}))
+        .await
+    }
+
+    /// Như [`dung`], máy đăng nhập giả trả nguyên `than` cho mọi lượt.
+    async fn dung_than(email: &'static str, than: Value) -> Bo {
+        dung_than_voi(email, than, false).await
+    }
+
+    async fn dung_than_voi(email: &'static str, than: Value, co_khoa: bool) -> Bo {
         let dem = Arc::new(AtomicUsize::new(0));
         let app = Router::new()
-            .fallback(move |State(d): State<Arc<AtomicUsize>>, uri: Uri| async move {
-                if uri.path().ends_with("/onboard") {
-                    d.fetch_add(1, Ordering::SeqCst);
+            .fallback(move |State(d): State<Arc<AtomicUsize>>, uri: Uri| {
+                let than = than.clone();
+                async move {
+                    if uri.path().ends_with("/onboard") {
+                        d.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Json(than)
                 }
-                Json(json!({"ok": true, "state": trang_thai,
-                    "cookies": {"__Secure-1PSID": "p-moi", "__Secure-1PSIDTS": "t", "SAPISID": "s"}}))
             })
             .with_state(dem.clone());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -276,6 +296,8 @@ mod tests {
             "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".into()),
             "WEB2API_MAY_DANG_NHAP_URL" => Some(url.clone()),
             "WEB2API_MAY_DANG_NHAP_KEY" => Some("khoa-dich-vu-gia".into()),
+            // Có khoá chính như máy thật: kho tài khoản còn bí mật (tạm dừng thay vì xoá) mới ghi lại được.
+            "WEB2API_KHOA_CHINH" if co_khoa => Some("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f".into()),
             _ => None,
         });
         let mut state = AppState::moi(ch).unwrap();
@@ -366,6 +388,123 @@ mod tests {
         assert!(b.ncc.nhan.lock().unwrap().is_empty());
         for tep in std::fs::read_dir(b.goc.join("bi_mat")).unwrap().flatten().filter(|t| t.path().is_file()) {
             assert!(!std::fs::read_to_string(tep.path()).unwrap_or_default().contains(&b.id), "{:?}", tep.path());
+        }
+    }
+
+    fn con_tai_khoan(b: &Bo) -> bool {
+        doc_kho_tai_khoan(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref()).unwrap().contains_key(&b.id)
+    }
+
+    /// Tệp nào dưới thư mục dữ liệu chứa `chu` (nhật ký quản trị nằm ở đó).
+    fn co_tep_chua(goc: &std::path::Path, chu: &str) -> bool {
+        let mut hang = vec![goc.to_path_buf()];
+        while let Some(d) = hang.pop() {
+            for t in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = t.path();
+                if p.is_dir() {
+                    hang.push(p);
+                } else if std::fs::read(&p).is_ok_and(|b| String::from_utf8_lossy(&b).contains(chu)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn nha_cung_cap_bao_bi_cam_thi_xoa_tai_khoan_ghi_canh_bao_va_khong_dang_nhap_nua() {
+        let b = dung_than("cam@example.com", json!({"ok": true, "state": "failed", "error": "OpenAI báo tài khoản đã bị vô hiệu hoá",
+            "error_code": "account_deactivated"}))
+        .await;
+        mot_vong(&b.state, &mut SoThu::new()).await;
+        assert_eq!(b.dem(), 1);
+        assert!(!con_tai_khoan(&b), "tài khoản bị cấm phải bị xoá");
+        assert!(co_tep_chua(&b.goc, "đã bị nhà cung cấp cấm"), "phải có nhật ký báo người dùng");
+        // Trang AI đọc sổ này để báo: email che khi không xin xem, đủ khi quản trị xin xem.
+        let ds = may_dang_nhap::so_bi_cam_gan_day(&b.state, false);
+        assert_eq!((ds.len(), ds[0]["module_id"].as_str()), (1, Some("gemini-web")));
+        assert!(ds[0].get("email").is_none() && !ds[0]["email_che"].as_str().unwrap().contains("cam@"));
+        assert_eq!(may_dang_nhap::so_bi_cam_gan_day(&b.state, true)[0]["email"], "cam@example.com");
+        // Phiên vẫn báo hỏng, sổ thử lại mới (như sau khởi động lại): không còn tài khoản nên không đăng nhập nữa.
+        mot_vong(&b.state, &mut SoThu::new()).await;
+        assert_eq!(b.dem(), 1);
+    }
+
+    #[tokio::test]
+    async fn bi_cam_bao_dang_can_nguoi_cung_xoa() {
+        // Đường đăng nhập bằng email trả «need_human» kèm mã: mã quyết định, không phải trạng thái.
+        let b = dung_than("cam2@example.com", json!({"ok": true, "state": "need_human", "error": "tai_khoan_bi_khoa",
+            "error_code": "account_deactivated"}))
+        .await;
+        mot_vong(&b.state, &mut SoThu::new()).await;
+        assert!(!con_tai_khoan(&b));
+        assert!(ly_do_dung_khoi_phuc(&b.state, "gemini-web", &b.id).is_none(), "đã xoá thì không để lại chốt mang tên nó");
+    }
+
+    #[tokio::test]
+    async fn gmail_bi_cam_thi_tam_dung_giu_ban_ghi_bao_nguoi_dung_va_khong_dang_nhap_nua() {
+        // Hộp thư Gmail còn phục vụ đường khác (đọc mã xác minh, đăng nhập Google): nhà cung cấp cấm thì thôi dùng
+        // ở nhà đó, không xoá bản ghi mang mật khẩu Gmail. googlemail.com là cùng hộp thư.
+        for email in ["cam.gia@gmail.com", "cam.gia2@GoogleMail.com"] {
+            let b = dung_than_voi(email, json!({"ok": true, "state": "failed", "error": "x",
+                "error_code": "account_deactivated"}), true)
+            .await;
+            mot_vong(&b.state, &mut SoThu::new()).await;
+            assert_eq!(b.dem(), 1, "{email}");
+            let kho = doc_kho_tai_khoan(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref()).unwrap();
+            let bg = kho.get(&b.id).and_then(Value::as_object).unwrap_or_else(|| panic!("{email}: Gmail bị cấm không được xoá"));
+            assert_eq!(str_cua(bg, "trang_thai"), "tam_dung", "{email}");
+            assert_eq!(str_cua(bg, "mat_khau"), "mk-gia", "{email}: giữ nguyên bí mật Gmail");
+            assert!(co_tep_chua(&b.goc, "đã bị nhà cung cấp cấm"), "{email}: phải báo người dùng");
+            assert!(co_tep_chua(&b.goc, "tạm dừng"), "{email}: lời báo nói rõ là tạm dừng, không phải đã xoá");
+            assert_eq!(may_dang_nhap::so_bi_cam_gan_day(&b.state, false).len(), 1, "{email}");
+            assert!(ly_do_dung_khoi_phuc(&b.state, "gemini-web", &b.id).is_none(), "{email}");
+            mot_vong(&b.state, &mut SoThu::new()).await;
+            assert_eq!(b.dem(), 1, "{email}: đã tạm dừng thì vòng sau không đăng nhập lại");
+        }
+    }
+
+    #[tokio::test]
+    async fn may_dang_nhap_ban_thi_khong_ghi_that_bai_khong_doi_nguoi_va_thu_lai_som() {
+        let b = dung_than("ban@example.com", json!({"ok": true, "state": "failed",
+            "error": "Đã mở 2 trình duyệt (trần 2) — thử lại sau.", "error_code": "dang_ban"}))
+        .await;
+        let mut so = SoThu::new();
+        mot_vong(&b.state, &mut so).await;
+        assert_eq!(b.dem(), 1);
+        assert!(con_tai_khoan(&b));
+        assert!(ly_do_dung_khoi_phuc(&b.state, "gemini-web", &b.id).is_none(), "bận không phải cần người");
+        assert!(may_dang_nhap::so_bi_cam_gan_day(&b.state, true).is_empty());
+        let so_kq = crate::kho::doc_tep_bi_mat_rel_json(&b.state.cau_hinh, super::super::kho_tk::REL_KET_QUA_DANG_NHAP, b.state.bo_giai_ma.as_ref())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        assert!(so_kq.get(&b.id).is_none(), "bận không được ghi thành kết quả đăng nhập: {so_kq}");
+        assert_eq!(so.get(&b.id).map(|l| l.cho), Some(CHO_DICH_VU), "máy bận thì thử lại theo nhịp dịch vụ, không giãn tới giờ");
+        // Lượt bận chưa chạm nhà cung cấp nên không được ăn vào trần thử mỗi giờ: bận nhiều hơn trần vẫn còn được thử tiếp.
+        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
+            .expect("đọc kho")
+            .expect("còn bản ghi");
+        for lan in 2..=4 {
+            let kq = may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false).await;
+            assert_eq!(kq.ma_loi, may_dang_nhap::MA_MAY_BAN, "lần {lan}: {:?}", kq.huong_dan);
+            assert_eq!(b.dem(), lan, "lần {lan} phải tới được máy đăng nhập");
+        }
+    }
+
+    #[tokio::test]
+    async fn loi_thuong_hay_ma_la_thi_giu_tai_khoan() {
+        for (email, than) in [
+            ("loi1@example.com", json!({"ok": true, "state": "failed", "error": "Het thoi gian ma chua hoan tat"})),
+            ("loi2@example.com", json!({"ok": true, "state": "failed", "error": "x", "error_code": "rate_limited"})),
+            ("loi3@example.com", json!({"ok": true, "state": "need_human", "error": "can_nguoi"})),
+        ] {
+            let b = dung_than(email, than).await;
+            mot_vong(&b.state, &mut SoThu::new()).await;
+            assert_eq!(b.dem(), 1, "{email}");
+            assert!(con_tai_khoan(&b), "{email}: lỗi không phải bị cấm thì không được xoá");
+            assert!(!co_tep_chua(&b.goc, "đã bị nhà cung cấp cấm"), "{email}");
+            assert!(may_dang_nhap::so_bi_cam_gan_day(&b.state, true).is_empty(), "{email}");
         }
     }
 }

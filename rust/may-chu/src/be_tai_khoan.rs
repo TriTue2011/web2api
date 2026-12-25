@@ -317,10 +317,16 @@ impl Be {
 
     /// Các tài khoản cần thử cho một yêu cầu, theo thứ tự. Mọi tài khoản đều nghỉ thì thử một tài khoản sắp hồi nhất.
     pub fn thu_tu_thu(&mut self, kn: &str, bay_gio: u64) -> Vec<String> {
+        self.thu_tu_thu_trong(kn, bay_gio, |_| true)
+    }
+
+    /// Như [`Self::thu_tu_thu`] nhưng chỉ xét tài khoản mà `hop` nhận (ví dụ có model được gọi). Lọc trước khi giới hạn số lần
+    /// thử, nên tài khoản hợp nằm ở cuối hàng dự trữ vẫn được dùng.
+    pub fn thu_tu_thu_trong(&mut self, kn: &str, bay_gio: u64, hop: impl Fn(&str) -> bool) -> Vec<String> {
         self.chot(kn, bay_gio);
-        let ra: Vec<String> =
-            self.vong(kn, bay_gio).into_iter().take(THU_MOI_YEU_CAU).filter_map(|i| self.slots.get(i)).map(|s| s.id.clone()).collect();
-        if ra.is_empty() { self.thu_cuoi(kn, bay_gio).map(str::to_string).into_iter().collect() } else { ra }
+        let khoe = self.vong(kn, bay_gio).into_iter().filter_map(|i| self.slots.get(i)).map(|s| s.id.as_str());
+        let ra: Vec<String> = khoe.filter(|id| hop(id)).take(THU_MOI_YEU_CAU).map(str::to_string).collect();
+        if ra.is_empty() { self.cuoi(kn, hop).map(str::to_string).into_iter().collect() } else { ra }
     }
 
     /// Tài khoản đang dùng cho tính năng `kn`. `None` khi không còn tài khoản nào dùng được cho nó.
@@ -344,6 +350,7 @@ impl Be {
     /// Tài khoản không có trong bể thì bỏ qua (`None`).
     pub fn bao_loi(&mut self, id: &str, ly_do: LyDo, kn: &str, hoi_sau: Option<u64>, bay_gio: u64) -> Option<KetQuaBaoLoi> {
         let vt = self.slots.iter().position(|s| s.id == id)?;
+        crate::luong_dung::bao_loi(id, ly_do, hoi_sau);
         self.chot(kn, bay_gio);
         let truoc = self.dang_dung.get(kn).copied();
         if ly_do.theo_tinh_nang() {
@@ -408,9 +415,13 @@ impl Be {
     /// Lỗi vĩnh viễn hoặc cần người thì không đưa ra (thử lại sai mật khẩu nhiều lần dễ làm nhà cung cấp khoá tài khoản).
     pub fn thu_cuoi(&mut self, kn: &str, bay_gio: u64) -> Option<&str> {
         self.chot(kn, bay_gio);
+        self.cuoi(kn, |_| true)
+    }
+
+    fn cuoi(&self, kn: &str, hop: impl Fn(&str) -> bool) -> Option<&str> {
         self.slots
             .iter()
-            .filter(|s| s.loi.as_ref().is_none_or(|l| l.het_luc.is_some()))
+            .filter(|s| hop(&s.id) && s.loi.as_ref().is_none_or(|l| l.het_luc.is_some()))
             .filter_map(|s| {
                 let a = s.loi.as_ref().and_then(|l| l.het_luc).unwrap_or(0_u64);
                 let b = s.han_muc.get(kn).map_or(0_u64, |(_, h)| *h);
@@ -550,6 +561,12 @@ mod tests {
         }
         assert_eq!(b.them("thua"), Err(LoiBe::DaDay));
         assert_eq!(b.thu_tu_thu(CHAT, 0_u64).len(), THU_MOI_YEU_CAU, "một yêu cầu không kéo qua hết tài khoản");
+        let cuoi = format!("tk{TOI_DA_MOI_LOAI}");
+        assert_eq!(b.thu_tu_thu_trong(CHAT, 0_u64, |id| id == cuoi), [cuoi.clone()], "tài khoản hợp ở cuối hàng vẫn được thử");
+        b.bao_loi(&cuoi, LyDo::HetHanMuc, CHAT, Some(100_u64), 0_u64);
+        assert_eq!(b.thu_tu_thu_trong(CHAT, 1_u64, |id| id == cuoi), [cuoi.clone()], "đang nghỉ thì vẫn là nó, không lấy tài khoản không hợp");
+        b.bao_loi(&cuoi, LyDo::SaiMatKhau, CHAT, None, 1_u64);
+        assert!(b.thu_tu_thu_trong(CHAT, 1_u64, |id| id == cuoi).is_empty());
         let mut b2 = Be::moi();
         b2.them("a").expect("a");
         assert_eq!(b2.them("a"), Err(LoiBe::DaCo));

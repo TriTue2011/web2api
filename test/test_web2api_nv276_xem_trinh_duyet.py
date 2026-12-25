@@ -182,6 +182,110 @@ def test_hoi_don_thi_dung_lai_anh_vua_chup_khong_chup_chong():
     assert asyncio.run(p.chup_man_hinh()) == JPEG and t.so_lan == 1      # trong 0,8 giây dùng lại ảnh cũ
 
 
+def test_chup_theo_ho_so_chi_tra_dung_ho_so_dang_dang_nhap():
+    a = _Trang(anh=b"\xff\xd8X")
+    b = _Trang(anh=b"\xff\xd8Y")
+    p = _pool_gia(x=(_Ctx(a), 100.0), y=(_Ctx(b), 50.0))
+    p.dau_dang_nhap("y")
+    assert asyncio.run(p.chup_man_hinh(profile="y")) == b"\xff\xd8Y"
+    assert asyncio.run(p.chup_man_hinh(profile="x")) is None             # không lộ ảnh hồ sơ gần nhất
+    assert asyncio.run(p.chup_man_hinh(profile="z")) is None             # không rơi về dang[0]
+    assert asyncio.run(p.chup_man_hinh(profile="")) is None
+    assert asyncio.run(p.chup_man_hinh(profile="   ")) is None
+    assert a.so_lan == 0 and b.so_lan == 1
+
+
+def test_chup_theo_ho_so_co_lap_cache():
+    a = _Trang(anh=b"\xff\xd8X")
+    b = _Trang(anh=b"\xff\xd8Y")
+    p = _pool_gia(x=(_Ctx(a), 100.0), y=(_Ctx(b), 50.0))
+    p.dau_dang_nhap("x")
+    p.dau_dang_nhap("y")
+    assert asyncio.run(p.chup_man_hinh(profile="y")) == b"\xff\xd8Y"
+    assert asyncio.run(p.chup_man_hinh(profile="x")) == b"\xff\xd8X"     # không dùng lại cache của "y"
+    assert asyncio.run(p.chup_man_hinh(profile="y")) == b"\xff\xd8Y"     # trong 0,8 giây dùng cache của "y"
+    assert b.so_lan == 1 and a.so_lan == 1
+
+
+def test_chup_theo_ho_so_khong_tra_cache_sau_khi_xong_dang_nhap():
+    b = _Trang(anh=b"\xff\xd8Y")
+    p = _pool_gia(y=(_Ctx(b), 50.0))
+    p.dau_dang_nhap("y")
+    assert asyncio.run(p.chup_man_hinh(profile="y")) == b"\xff\xd8Y"
+    p.xong_dang_nhap("y")
+    assert asyncio.run(p.chup_man_hinh(profile="y")) is None
+
+
+def test_chup_theo_ho_so_ket_thuc_trong_luc_chup_tra_none():
+    p_ref = {}
+
+    class _TrangKetThuc(_Trang):
+        async def screenshot(self, **kw):
+            self.so_lan += 1
+            p_ref["p"].xong_dang_nhap("y")
+            return self.anh
+
+    b = _TrangKetThuc(anh=b"\xff\xd8Y")
+    p = _pool_gia(y=(_Ctx(b), 50.0))
+    p_ref["p"] = p
+    p.dau_dang_nhap("y")
+    assert asyncio.run(p.chup_man_hinh(profile="y")) is None
+
+
+def test_chup_theo_ho_so_luot_cu_ket_thuc_luot_moi_bat_dau_trong_luc_chup_tra_none():
+    """Codex 2 (f9056db): lượt cũ kết thúc và lượt MỚI cùng hồ sơ bắt đầu trong lúc chụp ⇒ ảnh của lượt cũ không được
+    trả, không vào cache (trước đây chỉ kiểm tên hồ sơ còn trong tập đang đăng nhập)."""
+    p_ref = {}
+
+    class _TrangDoiLuot(_Trang):
+        async def screenshot(self, **kw):
+            self.so_lan += 1
+            p_ref["p"].xong_dang_nhap("y")
+            p_ref["p"].dau_dang_nhap("y")   # lượt mới cùng hồ sơ
+            return self.anh
+
+    b = _TrangDoiLuot(anh=b"\xff\xd8CU")
+    p = _pool_gia(y=(_Ctx(b), 50.0))
+    p_ref["p"] = p
+    p.dau_dang_nhap("y")
+    assert asyncio.run(p.chup_man_hinh(profile="y")) is None
+    assert "y" not in getattr(p, "_anh_cuoi_theo_ho_so", {})
+
+
+def test_chup_theo_ho_so_context_bi_thay_khong_dung_cache_cu():
+    from types import SimpleNamespace
+    b1 = _Trang(anh=b"\xff\xd8C1")
+    b2 = _Trang(anh=b"\xff\xd8C2")
+    p = _pool_gia(y=(_Ctx(b1), 50.0))
+    p.dau_dang_nhap("y")
+    assert asyncio.run(p.chup_man_hinh(profile="y")) == b"\xff\xd8C1"
+    p._contexts["y"] = SimpleNamespace(ctx=_Ctx(b2), page=None, headless=False, last_used=60.0)
+    assert asyncio.run(p.chup_man_hinh(profile="y")) == b"\xff\xd8C2"   # không trả ảnh của context cũ
+
+
+def test_xem_mot_ho_so_khong_giu_song_ho_so_khac():
+    """Codex 2 (f9056db): chụp theo hồ sơ từng cập nhật last_view của MỌI context ⇒ hồ sơ mở tay quá hạn vẫn chiếm chỗ."""
+    p = _pool_gia(x=(_Ctx(_Trang(anh=b"\xff\xd8X")), 1.0), y=(_Ctx(_Trang(anh=b"\xff\xd8Y")), 1.0))
+    p._contexts["x"].last_view = 0.0
+    p._contexts["y"].last_view = 0.0
+    p.dau_dang_nhap("y")
+    asyncio.run(p.chup_man_hinh(profile="y"))
+    assert p._contexts["y"].last_view > 0.0
+    assert p._contexts["x"].last_view == 0.0
+
+
+def test_luong_chatgpt_qua_google_danh_dau_dang_dang_nhap():
+    """Codex 2 (f9056db): luồng onboard ChatGPT qua Google mở trang bằng pool.page() mà không đánh dấu đang đăng nhập
+    ⇒ chụp theo hồ sơ luôn 404. Kiểm cấu trúc: _run_onboard_v2 đánh dấu và gỡ dấu (trước bước đóng hồ sơ)."""
+    src = (GOC / "dich-vu" / "may-dang-nhap" / "src" / "chatgpt_login.py").read_text(encoding="utf-8")
+    than = src[src.index("async def _run_onboard_v2"):]
+    than = than[:than.index("\nasync def ", 10)] if "\nasync def " in than[10:] else than
+    assert "pool.dau_dang_nhap(session.profile)" in than
+    i_go = than.index("pool.xong_dang_nhap(session.profile)")
+    i_dong = than.index("await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)")
+    assert i_go < i_dong, "phải gỡ dấu trước khi đóng hồ sơ (đóng bỏ qua hồ sơ đang đăng nhập)"
+
+
 # ── module may-dang-nhap: chuyển ảnh, chỉ nhận JPEG ───────────────────────────────────────────
 def _lop_module():
     spec = importlib.util.spec_from_file_location("may_dang_nhap_nv276", str(GOC / "modules" / "may-dang-nhap" / "module.py"))

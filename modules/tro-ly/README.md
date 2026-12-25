@@ -1,9 +1,13 @@
-# Module tro-ly — Trợ lý (vòng lặp agent)
+# Module tro-ly — Trợ lý trả lời tin nhắn
 
-Khối xây dựng cho vòng lặp agent của web2api (NV136 G1.5): bộ dựng prompt
-theo ngân sách, bộ chọn công cụ theo tầng, X-quang prompt và sổ lỗi công cụ.
-Module này CHƯA có vòng lặp gọi mô hình — đó là NV135 (đang làm song song);
-NV135 sẽ gọi các hàm của module này để dựng prompt mỗi lượt.
+Trên máy chủ bản Rust, module trả lời tin nhắn riêng của người trong nhà bằng AI. Cách hoạt động, phân quyền và cấu hình: mục «Module
+tro-ly» trong `docs/THAM-CHIEU.md`.
+
+1. Cài module ở **Hệ thống → Module**, không bắt buộc điền gì.
+2. Cho phép từng người ở sổ kênh vào (`/api/kenh-vao/nguoi`). Người chưa có trong sổ không được trả lời.
+3. Muốn người nhà dùng được thiết bị thì ghi mã module vào «Module mở cho người nhà».
+
+Phần dưới đây là các khối dựng prompt của lõi Python (NV136); lõi Python không trả lời tin.
 
 ## Cài đặt từng bước
 

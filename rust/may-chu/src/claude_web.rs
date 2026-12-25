@@ -4,6 +4,10 @@
 //! đã khai (`cookies`). Đăng nhập xong là dùng được ngay: lõi gọi [`NhaCungCapChat::nap_phien`].
 //!
 //! Mỗi lượt tạo một hội thoại TẠM (`is_temporary`) nên không để lại gì trong lịch sử chat của người dùng.
+//! Hội thoại tạm cũng là thứ chặn nhớ chéo: tài khoản dùng chung cho mọi người gọi API, nên claude.ai không được đưa câu của
+//! người này sang người khác. Đo 25/12/2026 trên 3034 (mã bịa «cam-7N-xyz» ở lượt 1, hỏi lại ở hội thoại mới tinh): 0/3 lần
+//! trả lại mã; hỏi thẳng có trí nhớ riêng của tài khoản trong ngữ cảnh không: 0/3 lần. Khác chatgpt-web (phải tắt công tắc bộ
+//! nhớ của tài khoản): ở đây giữ `is_temporary` là đủ, bỏ nó thì phải đo lại.
 //! claude.ai không có đường liệt kê model cho phiên web: chỉ công bố `clw/auto` và các tên model claude.ai đã tự báo khi
 //! trả lời; tên khác sau `clw/` được gửi nguyên văn.
 //!
@@ -653,6 +657,7 @@ impl ClaudeWeb {
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
         for (tk, cookie) in self.ung_vien(yc.model.as_deref()) {
+            crate::luong_dung::bao_phuc_vu(&tk);
             match self.mo_voi(&client, &goc, &tk, &cookie, &yc, model).await {
                 Ok(m) => return Ok(m),
                 Err((l, Tiep::Dung)) => return Err(l),

@@ -21,6 +21,7 @@ use crate::AppState;
 use crate::crypto::sha256_hex;
 use crate::kho::{duong_an_toan_trong_goc, nap_snapshot_va_model};
 use crate::loi::LoiApi;
+use crate::module_rust::TinRieng;
 use crate::quan_tri::gui_ra;
 use crate::quan_tri::so_thiet_bi;
 use crate::quan_tri::tien_ich::{
@@ -36,6 +37,10 @@ const TRAN_PHAT_LAI: usize = 10_000;
 const TRAN_NGUOI_LA: usize = 200;
 const TRAN_VAN_BAN: usize = 4_000;
 const TRAN_TRA_LOI: usize = 1_000;
+/// Câu trả lời của trợ lý; kênh tự tách thành nhiều tin.
+const TRAN_TRO_LY: usize = 9_000;
+/// Lâu hơn mức này mà chưa có câu trả lời thì báo cho người nhắn biết là đang làm.
+const BAO_DANG_LAM: Duration = Duration::from_secs(12);
 const TRAN_BAO_NGUOI_LA: usize = 5;
 const CUA_SO_BAO_NGUOI_LA: Duration = Duration::from_secs(600);
 const CUA_SO_HAN_DONG: Duration = Duration::from_secs(60);
@@ -266,7 +271,7 @@ fn doc_so(state: &AppState) -> Result<Value, LoiApi> {
     doc_so_raw(state)
 }
 
-fn tra_vai(state: &AppState, module: &str, nguoi_id: &str) -> Result<String, LoiApi> {
+pub(crate) fn tra_vai(state: &AppState, module: &str, nguoi_id: &str) -> Result<String, LoiApi> {
     let so = doc_so(state)?;
     let Some(ds) = so.get("nguoi").and_then(Value::as_array) else {
         return Err(loi_kho_hong());
@@ -548,6 +553,35 @@ fn thuc_thi_lenh_tich_hop(state: &AppState, ten_lenh: &str, doi_so: &str) -> Str
     }
 }
 
+/// Tin gõ đúng dạng của lệnh hay chỉ là câu nói bắt đầu bằng chữ giống tên lệnh («quên mật khẩu wifi rồi»).
+fn dung_dang_lenh(ten_lenh: &str, doi_so: &str) -> bool {
+    if ten_lenh == "may-la" { doi_so.is_empty() } else { so_thiet_bi::chuan_hoa_mac(doi_so).is_some() }
+}
+
+/// Đưa tin cho module trả lời được bằng lời, làm ở nền để không giữ webhook hay vòng hỏi tin. `false` là chưa cài module nào như vậy.
+fn chuyen_tro_ly(state: &AppState, tin: TinRieng, noi_gui: &str) -> bool {
+    let Some(tro_ly) = state.module_rust.tra_loi_tin() else { return false };
+    let (state, noi_gui) = (state.clone(), noi_gui.to_string());
+    tokio::spawn(async move {
+        let (module, nguoi_gui, vai) = (tin.module.clone(), tin.nguoi_gui.clone(), tin.vai.clone());
+        let viec = tro_ly.tra_loi(tin);
+        tokio::pin!(viec);
+        let chu = tokio::select! {
+            c = &mut viec => c,
+            () = tokio::time::sleep(BAO_DANG_LAM) => {
+                gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), "Em đang xem, chờ em một chút nhé.").await;
+                viec.await
+            }
+        };
+        let chu: String = chu.chars().take(TRAN_TRO_LY).collect();
+        if !chu.trim().is_empty() {
+            gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), &chu).await;
+        }
+        ghi_nhat_ky(&state, &module, &nguoi_gui, "(tro_ly)", &vai, "ok");
+    });
+    true
+}
+
 /// Cổng nhận tin chuẩn hoá từ module kênh vào (webhook hoặc hỏi vòng).
 pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
     let Some(obj) = tin.as_object() else {
@@ -646,6 +680,12 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
             .collect();
         (lenh_opt, kha_dung)
     };
+
+    let la_lenh = lenh_opt.is_some() && (tok0_raw.starts_with('/') || dung_dang_lenh(&ten_lenh, doi_so));
+    let tin = || TinRieng { module: module.into(), nguoi_gui: nguoi_gui.into(), vai: vai.clone(), van_ban: van_ban.into(), noi_gui: noi_gui.into() };
+    if !la_lenh && chuyen_tro_ly(state, tin(), noi_gui) {
+        return;
+    }
 
     let Some(lenh_info) = lenh_opt else {
         let tra_loi = if ds_lenh_kha_dung.is_empty() {

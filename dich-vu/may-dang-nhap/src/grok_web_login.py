@@ -42,7 +42,7 @@ from .auto_login import (
     tren_accounts,
 )
 from . import chan_doan
-from .browser_pool import pool
+from .browser_pool import ma_loi_ban, pool
 from .nut_gui import bam_nut_gui  # W2A: gửi bằng nút của chính ô vừa điền
 
 logger = logging.getLogger(__name__)
@@ -204,11 +204,11 @@ async def _bam_nut_google(page) -> bool:
             if await loc.count() > 0 and await loc.is_visible():
                 await loc.click(timeout=5_000)
                 logger.info("grok_login: bấm nút Google qua %s", sel)
-                chan_doan.ghi("bam", selector=sel, ket_qua="bam_duoc")
+                chan_doan.ghi("bam", page=page, selector=sel, ket_qua="bam_duoc")
                 return True
-            chan_doan.ghi("bam", selector=sel, ket_qua="khong_thay")
+            chan_doan.ghi("bam", page=page, selector=sel, ket_qua="khong_thay")
         except Exception:
-            chan_doan.ghi("bam", selector=sel, ket_qua="loi")
+            chan_doan.ghi("bam", page=page, selector=sel, ket_qua="loi")
             continue
     try:
         return bool(await page.evaluate(
@@ -446,5 +446,6 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
     except Exception as exc:
         logger.exception("grok_web_login hỏng, hồ sơ=%s", session.profile)
         session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
         session.error = str(exc)
         session.completed_at = time.time()

@@ -400,6 +400,23 @@ pub(crate) fn lay_danh_sach_kenh(state: &AppState, module: &str) -> Result<Vec<K
     chuan_hoa_ds_kenh(ds)
 }
 
+/// Gửi một câu báo tới mọi nơi nhận báo quản trị đã cấu hình (`cau_hinh_bao` của sổ thiết bị, như báo người lạ). Chưa bật hoặc
+/// chưa có nơi nhận thì thôi: người gọi đã ghi nhật ký, báo qua kênh chỉ là thêm. Không bao giờ trả lỗi cho người gọi.
+pub(crate) async fn bao_noi_nhan_bao(state: &AppState, van_ban: &str, nguoi_goi: &str) {
+    let Ok(so) = super::so_thiet_bi::doc_so_thiet_bi(state) else { return };
+    let Some(ch) = so.get("cau_hinh_bao").and_then(Value::as_object) else { return };
+    if !ch.get("bat").and_then(Value::as_bool).unwrap_or(false) {
+        return;
+    }
+    for d in ch.get("dich").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
+        let Some(mid) = d.get("module").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
+        let kid = d.get("kenh_id").and_then(Value::as_str).filter(|s| !s.is_empty());
+        if gui_den_dich(state, mid, kid, json!({"van_ban": van_ban}), nguoi_goi).await.is_err() {
+            tracing::warn!(module = %mid, "gửi câu báo quản trị thất bại");
+        }
+    }
+}
+
 /// Gửi tin đến đích qua module chỉ định — hàm nội bộ dùng chung cho API, sổ thiết bị và kênh vào.
 pub(crate) async fn gui_den_dich(
     state: &AppState,

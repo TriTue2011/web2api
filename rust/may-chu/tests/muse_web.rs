@@ -116,6 +116,9 @@ fn so(ds: &[(u64, u64, Vec<u8>)], t: u64) -> u64 {
 enum Kieu {
     /// Trả lời dần: mỗi phần tử là bản đầy đủ hơn của cùng một tin.
     TraLoi(Vec<String>),
+    /// Như `TraLoi`, rồi một lần hỏi sau bản cuối thì tin mang `status = completed` — đúng thứ tự đo trên Muse thật 25/12/2026
+    /// (chữ đủ trước, cờ xong tới sau).
+    TraLoiXong(Vec<String>),
     /// Nhắn một câu trước, rồi gửi ảnh ở tin sau.
     Ve,
     /// Nhận lời nhắn rồi ngắt kết nối.
@@ -131,6 +134,8 @@ struct Gia {
     web: Arc<Mutex<Vec<(String, HeaderMap, Value)>>>,
     /// Lời nhắn máy ảo nhận được, kèm tên tài khoản.
     nhan: Arc<Mutex<Vec<(String, Value)>>>,
+    /// Số lần máy ảo bị hỏi lịch sử.
+    so_lan_hoi: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Gia {
@@ -241,14 +246,18 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
             ANH.to_vec()
         } else {
             assert_eq!(duong, "/chat/history?limit=15");
+            g.so_lan_hoi.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let mut sk = vec![json!({"event_name": "message.assistant", "seq": 7, "payload": {"message_id": "cu", "content": "tin cũ"}})];
-            if let (true, Kieu::TraLoi(ds)) = (da_hoi, &kieu) {
+            if let (true, Kieu::TraLoi(ds) | Kieu::TraLoiXong(ds)) = (da_hoi, &kieu) {
                 sk.push(json!({"event_name": "message.user", "seq": 8, "payload": {"message_id": "u", "content": "lời khách"}}));
                 sk.push(json!({"event_name": "message.assistant", "seq": 9,
                     "payload": {"message_id": "tu-day", "reply_to_message_id": "cu", "content": "Muse tự nhắn"}}));
                 if buoc > 0 {
-                    sk.push(json!({"event_name": "message.assistant", "seq": 9 + buoc,
-                        "payload": {"message_id": "moi", "display_text": ds[(buoc as usize - 1).min(ds.len() - 1)]}}));
+                    let mut p = json!({"message_id": "moi", "display_text": ds[(buoc as usize - 1).min(ds.len() - 1)]});
+                    if matches!(kieu, Kieu::TraLoiXong(_)) && buoc as usize > ds.len() {
+                        p["status"] = json!("completed");
+                    }
+                    sk.push(json!({"event_name": "message.assistant", "seq": 9 + buoc, "payload": p}));
                 }
                 buoc += 1;
             }
@@ -409,6 +418,20 @@ async fn stream_tung_phan_va_loi_nhan_dai_chia_manh() {
     assert_eq!(khuc.last().expect("khúc cuối")["choices"][0]["finish_reason"], "stop");
     assert!(t.trim_end().ends_with("data: [DONE]"));
     assert_eq!(g.da_nhan()[0].1, dai);
+}
+
+/// Tin mang `status = completed` thì lượt kết thúc sau đúng một lần hỏi xác nhận, không chờ hết thời gian im lặng.
+#[tokio::test(flavor = "multi_thread")]
+async fn xong_theo_status_khong_cho_im_lang() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", Kieu::TraLoiXong(vec!["Một".into(), "Một hai".into()]));
+    let (st, v) = chat(&app, "đếm").await;
+    assert_eq!((st, &v["choices"][0]["message"]["content"]), (200, &json!("Một hai")), "{v}");
+    // Hỏi trước khi gửi 1 lần, rồi: chưa có tin, «Một», «Một hai», cờ completed, một lần xác nhận = 6.
+    // Bỏ lần xác nhận thì 5; chờ im lặng (200 ms) thì nhiều hơn.
+    assert_eq!(g.so_lan_hoi.load(Ordering::SeqCst), 6, "số lần hỏi lịch sử");
 }
 
 #[tokio::test(flavor = "multi_thread")]

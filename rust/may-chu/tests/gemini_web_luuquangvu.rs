@@ -642,6 +642,56 @@ async fn test_auth_error_danh_dau_chua_xac_thuc_va_bo_qua_o_luot_sau() {
     assert_eq!(h.get("psid-tot-auth-2").copied().unwrap_or(0_usize), 3_usize);
 }
 
+/// Tài khoản dùng chung chưa biết chắc «ngữ cảnh cá nhân» đã tắt ⇒ lượt vẫn đi bằng chat tạm dù khách gửi `temporary: false`,
+/// kẻo người này được Gemini trả lời theo hội thoại cũ của người khác.
+#[tokio::test]
+async fn khach_khong_tat_duoc_chat_tam_khi_chua_biet_ngu_canh_ca_nhan_da_tat() {
+    let jspb_captured: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let app_cu = Router::new()
+        .route(
+            "/app",
+            get(|| async {
+                Response::builder().status(StatusCode::OK).body(Body::from(r##"<html>"SNlM0e":"snl-cu-hdr"</html>"##)).expect("resp")
+            }),
+        )
+        .route(
+            "/_/BardChatUi/data/batchexecute",
+            post(|AxumState(cap): AxumState<Arc<Mutex<Option<String>>>>, headers: HeaderMap| async move {
+                *cap.lock().expect("lock") =
+                    headers.get("x-goog-ext-525001261-jspb").and_then(|v| v.to_str().ok()).map(str::to_string);
+                let out = format!(")]}}'\n{}\n", tao_khung_wrb("ok-cu-temp"));
+                Response::builder().status(StatusCode::OK).body(Body::from(out)).expect("resp")
+            }),
+        )
+        .with_state(Arc::clone(&jspb_captured));
+    let (cu_url, cu_srv) = khoi_chay_router(app_cu).await;
+    let tmp = ThuMucTam::tao("chat_tam_bat_buoc");
+    let cookie_path = ghi_tep_cookie_0600(
+        tmp.path(),
+        "cookies_hdr.json",
+        br#"["__Secure-1PSID=psid-hdr-1; __Secure-1PSIDTS=ts-1; SAPISID=sapi-hdr-1"]"#,
+    );
+    let cookie_str = cookie_path.to_string_lossy().to_string();
+    let app = app_voi_cau_hinh(cau_hinh_tu_map(
+        tmp.path(),
+        &[("W2A_GEMINI_COOKIES_FILE", &cookie_str), ("W2A_GEMINI_BASE_URL", &cu_url), ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")],
+    ));
+    let (st, _, _) = doc_json(
+        app.oneshot(tao_yeu_cau_chat(json!({
+            "model": "gemini-web/gemini-hydrogen",
+            "temporary": false,
+            "messages": [{"role": "user", "content": "câu của người A"}]
+        })))
+        .await
+        .expect("resp"),
+    )
+    .await;
+    cu_srv.abort();
+    assert_eq!(st, StatusCode::OK);
+    let jspb: Value = serde_json::from_str(&jspb_captured.lock().expect("lock").clone().expect("thiếu jspb")).expect("jspb json");
+    assert_eq!(jspb[7_usize], json!(1_u64), "phải là chat tạm: {jspb}");
+}
+
 #[tokio::test]
 async fn test_chuan_hoa_model_header_dung_luong_va_chat_tam() {
     // 1. Kiểm tra tinh_dung_luong_model và phan_tich_models_tu_rpc

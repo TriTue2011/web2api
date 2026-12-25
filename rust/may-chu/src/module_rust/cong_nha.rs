@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::loa::Loa;
 use crate::AppState;
-use crate::quan_tri::{gui_ra, so_thiet_bi, thiet_bi};
+use crate::quan_tri::{gui_ra, kenh_vao, so_thiet_bi, thiet_bi};
 use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
 
 #[derive(Clone)]
@@ -94,6 +94,18 @@ impl CongNha {
         moi.insert("dich".into(), dich);
         so_thiet_bi::dat_cau_hinh_bao(&self.0, &moi).map_err(|e| e.thong_diep)?;
         Ok(json!({"ok": true, "noi_nhan": muon}))
+    }
+
+    /// Vai hiện tại của một người trong sổ kênh vào («la» khi không có trong sổ). `Err`: chưa đọc được sổ — không biết, đừng coi
+    /// như mất quyền.
+    pub fn vai(&self, module: &str, nguoi: &str) -> Result<String, String> {
+        kenh_vao::tra_vai(&self.0, module, nguoi).map_err(|e| e.thong_diep)
+    }
+
+    /// Gửi riêng cho một người, về đúng nơi người đó đã nhắn. Nơi gọi phải lấy `noi_gui` và `nguoi` từ tin người đó gửi, không
+    /// từ chữ của AI.
+    pub async fn gui_nguoi(&self, module: &str, noi_gui: &str, nguoi: &str, van_ban: &str) -> Result<(), String> {
+        gui_ra::gui_den_dich(&self.0, module, Some(noi_gui), json!({"van_ban": van_ban, "nguoi_nhan": nguoi}), "tro-ly").await.map(drop).map_err(|e| e.thong_diep)
     }
 
     /// Báo tin cho chủ nhà qua các nơi nhận đã khai ở sổ thiết bị (`cau_hinh_bao.dich`). Tới được một nơi là đạt.
