@@ -18,11 +18,11 @@ Mỗi lần trả về ĐÚNG MỘT khối JSON, không viết gì ngoài khối
 "tim": "…" tìm thêm thiết bị, công cụ khi danh sách chưa có thứ cần.
 "tim_lai": "…" tìm trong các cuộc nói chuyện cũ với người này.
 "doc_tiep": "k1" đọc phần còn lại của một kết quả dài.
-"nho": ["…"] khi người này bảo nhớ điều gì. "quen": [số] khi bảo quên. "xem_nho": true khi hỏi em đang nhớ những gì.
+"nho": ["…"] khi người này bảo nhớ điều gì. "quen": ["n3"] mã điều nhớ (n…) khi bảo quên. "xem_nho": true khi hỏi em đang nhớ những gì.
 "bai_hoc": "…" khi người này nói câu trả lời ngay trước của em sai: một câu ghi lần sau phải hiểu hay làm khác thế nào.
 "hen": {"luc":"YYYY-MM-DD HH:MM","noi_dung":"…","lap":…} khi người này nhờ nhắc: đến giờ hệ thống gửi đúng "noi_dung" cho chính người này ở đây. "luc" theo giờ ở dòng «Bây giờ là»; nói «… phút nữa» thì dùng "sau_phut": số thay cho "luc". "lap" bỏ trống là một lần; "ngay" mỗi ngày; ["T2","T4","CN"] các thứ đó hằng tuần; {"ngay_thang": 15} ngày 15 hằng tháng.
 Nhờ tới giờ thì làm một việc (tắt đèn lúc 23:00…): thêm "viec": {"ma":"t1","hanh_dong":"…","tham_so":{}} vào "hen", đúng như một việc trong "viec".
-"huy_hen": [số] khi bảo bỏ nhắc. "xem_hen": true khi hỏi đang hẹn những gì.
+"huy_hen": ["h2"] mã nhắc (h…) khi bảo bỏ nhắc. Mỗi danh sách có chữ đầu riêng: «xoá 1» thì xem người này đang nói tới danh sách nào rồi dùng đúng mã đang hiện. "xem_hen": true khi hỏi đang hẹn những gì.
 "hoi": "…" kèm "lua_chon": ["…","…"] khi phải hỏi lại.
 "tra_loi": "…" câu trả lời.
 
@@ -55,11 +55,11 @@ pub(super) struct Lenh {
     pub tim_lai: Vec<String>,
     pub doc_tiep: Vec<String>,
     pub nho: Vec<String>,
-    pub quen: Vec<i64>,
+    pub quen: Vec<String>,
     pub xem_nho: bool,
     pub bai_hoc: Vec<String>,
     pub hen: Vec<Map<String, Value>>,
-    pub huy_hen: Vec<i64>,
+    pub huy_hen: Vec<String>,
     pub xem_hen: bool,
     pub hoi: Option<String>,
     pub lua_chon: Vec<String>,
@@ -84,9 +84,31 @@ fn cac_chu(o: &Map<String, Value>, khoa: &str) -> Vec<String> {
     ds.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
 }
 
+/// Chữ đầu mã của mỗi danh sách đánh số mà người dùng xoá được bằng lời: điều nhớ `n3`, nhắc hẹn `h2`.
+pub(super) const MA_NHO: char = 'n';
+pub(super) const MA_HEN: char = 'h';
+
+/// Đổi mã AI gửi thành số dòng của đúng danh sách `dau`. Mã của danh sách khác hay số trần («xoá 1» khi hai danh sách cùng có số 1)
+/// thì không đoán: trả lời để AI hỏi lại hoặc dùng đúng mã.
+pub(super) fn ma_danh_sach(ma: &str, dau: char) -> Result<i64, String> {
+    let ma = ma.trim();
+    let ten = |c: char| if c == MA_NHO { "điều nhớ" } else { "nhắc" };
+    let mut k = ma.chars();
+    match (k.next().map(|c| c.to_ascii_lowercase()), k.as_str().parse::<i64>()) {
+        (Some(c), Ok(so)) if c == dau && so > 0 => Ok(so),
+        (Some(c), Ok(_)) if [MA_NHO, MA_HEN].contains(&c) => {
+            Err(format!("«{ma}» là mã {}, không phải {}: không làm gì; dùng đúng mã {dau}… đang hiện.", ten(c), ten(dau)))
+        }
+        _ => Err(format!("«{ma}» không phải mã {}: mã {} có dạng {dau}3; không làm gì, xem lại danh sách hoặc hỏi lại người dùng.", ten(dau), ten(dau))),
+    }
+}
+
 /// Đọc câu trả lời của AI. Chữ thường không có khối nào thì coi cả câu là lời đáp; `Err` là có khối nhưng viết hỏng.
 pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
-    let Some(o) = khoi_json(chu, &KHOA) else {
+    // Model nhỏ hay quên cặp ngoặc ngoài («"tra_loi": "…"»): bọc lại rồi đọc như một khối.
+    let tran = chu.trim();
+    let boc = (!tran.starts_with('{') && tran.starts_with('"')).then(|| format!("{{{tran}}}"));
+    let Some(o) = khoi_json(chu, &KHOA).or_else(|| khoi_json(boc.as_deref()?, &KHOA)) else {
         let hong = chu.contains('{') && KHOA.iter().any(|k| chu.contains(&format!("\"{k}\"")));
         return if hong { Err(()) } else { Ok(Lenh { tra_loi: Some(chu.trim().to_string()), ..Lenh::default() }) };
     };
@@ -105,10 +127,15 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
             })
         })
         .collect();
-    let so = |v: &Value| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok());
-    let cac_so = |k: &str| match o.get(k) {
-        Some(Value::Array(a)) => a.iter().filter_map(so).collect(),
-        Some(v) => so(v).into_iter().collect(),
+    // Giữ nguyên mã AI viết (cả số trần): `ma_danh_sach` mới quyết mã thuộc danh sách nào.
+    let chu_ma = |v: &Value| match v {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) => Some(s.trim().to_string()),
+        _ => None,
+    };
+    let cac_ma = |k: &str| match o.get(k) {
+        Some(Value::Array(a)) => a.iter().filter_map(chu_ma).collect(),
+        Some(v) => chu_ma(v).into_iter().collect(),
         None => Vec::new(),
     };
     let hen = match o.get("hen") {
@@ -123,11 +150,11 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
         tim_lai: cac_chu(&o, "tim_lai"),
         doc_tiep: cac_chu(&o, "doc_tiep"),
         nho: cac_chu(&o, "nho"),
-        quen: cac_so("quen"),
+        quen: cac_ma("quen"),
         xem_nho: o.get("xem_nho") == Some(&Value::Bool(true)),
         bai_hoc: cac_chu(&o, "bai_hoc"),
         hen,
-        huy_hen: cac_so("huy_hen"),
+        huy_hen: cac_ma("huy_hen"),
         xem_hen: o.get("xem_hen") == Some(&Value::Bool(true)),
         hoi: mot("hoi"),
         lua_chon: cac_chu(&o, "lua_chon"),
@@ -228,14 +255,27 @@ mod tests {
         assert_eq!(tt(json!("on")), "on");
     }
 
+    /// «xoá 1» khi điều nhớ số 1 và nhắc số 1 cùng có: mã của danh sách kia hay số trần đều không xoá gì.
+    #[test]
+    fn ma_danh_sach_khong_nham_giua_hai_danh_sach() {
+        assert_eq!(ma_danh_sach("n3", MA_NHO), Ok(3));
+        assert_eq!(ma_danh_sach(" H12 ", MA_HEN), Ok(12));
+        for (ma, dau) in [("h3", MA_NHO), ("n3", MA_HEN), ("3", MA_NHO), ("1", MA_HEN), ("n0", MA_NHO), ("n-2", MA_NHO), ("t1", MA_HEN), ("", MA_NHO)] {
+            assert!(ma_danh_sach(ma, dau).is_err(), "{ma} {dau}");
+        }
+        assert!(ma_danh_sach("h3", MA_NHO).unwrap_err().contains("mã nhắc"));
+    }
+
     #[test]
     fn doc_khoi_json_du_ai_viet_them_hay_viet_kieu_khac() {
-        let l = doc("Dạ đây ạ:\n```json\n{\"viec\":{\"ma\":\"t1\",\"hanh_dong\":\"bat\"},\"nho\":\"một\",\"quen\":[3,\"4\"],\"tra_loi\":\"Dạ, {em} bật\"}\n```").ok().unwrap();
-        assert_eq!((l.viec[0].ma.as_str(), l.viec[0].hanh_dong.as_str(), l.nho.len(), l.quen), ("t1", "bat", 1, vec![3, 4]));
+        let l = doc("Dạ đây ạ:\n```json\n{\"viec\":{\"ma\":\"t1\",\"hanh_dong\":\"bat\"},\"nho\":\"một\",\"quen\":[\"n3\",4],\"tra_loi\":\"Dạ, {em} bật\"}\n```").ok().unwrap();
+        assert_eq!((l.viec[0].ma.as_str(), l.viec[0].hanh_dong.as_str(), l.nho.len(), l.quen), ("t1", "bat", 1, vec!["n3".to_string(), "4".to_string()]));
         assert_eq!(l.tra_loi.as_deref(), Some("Dạ, {em} bật"));
         // Khối không phải của mình thì bỏ qua, chữ thường là lời đáp.
         assert_eq!(doc("Dùng {x: 1} nhé").ok().unwrap().tra_loi.as_deref(), Some("Dùng {x: 1} nhé"));
         assert!(doc("{\"viec\": [{\"ma\": \"t1\", ").is_err());
+        // Quên cặp ngoặc ngoài (đo 25/12 với qwen ở 3034: người dùng thấy nguyên chữ «"tra_loi": …»).
+        assert_eq!(doc("\"tra_loi\": \"Độ ẩm 76.8% anh nhé.\"").ok().unwrap().tra_loi.as_deref(), Some("Độ ẩm 76.8% anh nhé."));
     }
 
     #[test]

@@ -149,7 +149,7 @@ pub(super) fn doc_hen(o: &Map<String, Value>, bay_gio: i64) -> Result<(i64, Lap,
 
 /// Dòng hệ thống báo cho người dùng — viết từ giờ code đã tính, để AI hiểu sai giờ thì người dùng thấy ngay.
 pub(super) fn dong_hen(id: i64, luc: i64, lap: &Lap, noi_dung: &str, tu_lam: bool) -> String {
-    format!("⏰ Đã hẹn (số {id}) lúc {}, {}{}: {noi_dung}", ta_gio(luc), ta_lap(lap), if tu_lam { ", tới giờ tự làm" } else { "" })
+    format!("⏰ Đã hẹn ({}{id}) lúc {}, {}{}: {noi_dung}", super::giao_thuc::MA_HEN, ta_gio(luc), ta_lap(lap), if tu_lam { ", tới giờ tự làm" } else { "" })
 }
 
 /// Một lần tới hạn phải làm gì.

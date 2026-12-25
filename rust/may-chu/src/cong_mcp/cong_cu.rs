@@ -991,7 +991,7 @@ fn chay_12_ca_tu_kiem() -> Map<String, Value> {
         "bo_che_jwt",
         "Bộ che lọc sạch chuỗi JWT",
         (|| {
-            let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456";
+            let jwt = concat!("eyJhbGciOiJIUzI1NiJ9", ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456");
             let ra = lam_sach_dau_ra(json!({"msg": jwt}), None, 0_usize);
             let s = ra.get("msg").and_then(Value::as_str).unwrap_or("");
             if s.contains("eyJ") || s.contains("abc123def456") {

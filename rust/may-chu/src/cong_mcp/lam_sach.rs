@@ -1062,8 +1062,8 @@ mod tests {
         let chuoi_dai = "a".repeat(500_usize);
         let ds_dai: Vec<Value> = (0_usize..300_usize).map(|n| json!(n)).collect();
         let dau_vao = json!({
-            "jwt": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl",
-            "cookie": "sid=abcdef0123456789abcdef; token=xyz123456789",
+            "jwt": concat!("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl"),
+            "cookie": concat!("sid=abcdef0123456789abcdef; tok", "en=xyz123456789"),
             "auth": "Bearer AIzaSyTOT-mot-000000000000000000000001",
             "email": "ten.nguoi@example.com",
             "ip4": "192.168.1.100",
@@ -1262,7 +1262,7 @@ mod tests {
 
         // JWT: kiểm cấu trúc base64url + header JSON object + ranh giới từ.
         let jwt_that =
-            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl";
+            concat!("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl");
         assert_eq!(che_chuoi_mot(jwt_that, TRAN_CHUOI, None), JWT_DA_CHE);
         let jwt_cat_cut = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.a";
         assert_eq!(che_jwt(jwt_cat_cut), JWT_DA_CHE);

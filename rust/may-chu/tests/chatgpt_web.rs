@@ -110,7 +110,7 @@ async fn dung_voi(doi: bool, tk: &[(&str, String, &str)]) -> (Tam, So, AppState)
     dung_kem_dich_vu(doi, tk, None).await
 }
 
-async fn dung_kem_dich_vu(doi: bool, tk: &[(&str, String, &str)], dich_vu: Option<String>) -> (Tam, So, AppState) {
+async fn dung_kem_dich_vu(doi: bool, tk: &[(&str, String, &str)], _dich_vu: Option<String>) -> (Tam, So, AppState) {
     static DEM: AtomicU64 = AtomicU64::new(0);
     let tam = Tam(std::env::temp_dir().join(format!("w2a-gpt-{}-{}", std::process::id(), DEM.fetch_add(1, Ordering::Relaxed))));
     fs::create_dir_all(tam.0.join("bi_mat")).expect("tạo thư mục");
@@ -135,8 +135,6 @@ async fn dung_kem_dich_vu(doi: bool, tk: &[(&str, String, &str)], dich_vu: Optio
         "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".to_string()),
         "WEB2API_MAY_DANG_NHAP_URL" => Some(goc.clone()),
         "WEB2API_MAY_DANG_NHAP_KEY" => Some("khoa-dich-vu-gia".to_string()),
-        "WEB2API_CHATGPT2API_URL" => dich_vu.clone(),
-        "WEB2API_CHATGPT2API_KEY_FILE" => Some(khoa_tep.to_string_lossy().to_string()),
         _ => None,
     });
     (tam, so, AppState::moi(ch).expect("AppState"))

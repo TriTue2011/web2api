@@ -5448,9 +5448,6 @@ Xác minh mã 2FA dùng ngân sách lỗi chung, tách khỏi bộ đếm đăng
 | `WEB2API_DEMO_DIR` | không | Chỉ cho test dc-lite: thư mục các trang demo thiết kế (nằm ngoài kho) |
 | `WEB2API_CHROME` | `/usr/bin/google-chrome` | Chỉ cho test giao diện và `scripts/chup-man-hinh.sh`: đường tới Chrome |
 | `WEB2API_PORT`, `WEB2API_DATA_DIR`, `WEB2API_BIND` | `3031`, volume, `127.0.0.1` | Chỉ đọc bởi `docker-compose.yml` (mục 5; địa chỉ IP máy chủ để container lắng nghe) |
-| `WEB2API_CHATGPT2API_BIN` | `/usr/local/bin/chatgpt2api` | Tệp chạy chatgpt2api cho module `chatgpt-web` (chỉ máy chủ Rust `rust/may-chu` đọc). Có tệp thì w2a tự chạy nó làm tiến trình con khi có tài khoản ChatGPT; không có thì trò chuyện và vẽ gọi thẳng chatgpt.com, vốn đang bị đòi mã xác minh. Đọc lúc khởi động |
-| `WEB2API_CHATGPT2API_URL` | không | Địa chỉ chatgpt2api chạy ở container riêng, thường là `http://chatgpt2api:8080`; khai thì w2a không tự chạy nữa. Chỉ khai được ở môi trường vì nó nhận khoá phiên của tài khoản. Đọc lúc khởi động |
-| `WEB2API_CHATGPT2API_KEY_FILE` | `/run/web2api/chatgpt2api/khoa-quan-tri` | Chỉ dùng cùng `WEB2API_CHATGPT2API_URL`: tệp khoá nối do container đó tự sinh (volume `web2api_chatgpt2api_khoa`, gắn chỉ-đọc). Đọc lại ở mỗi lượt gọi nên đổi khoá không phải khởi động lại w2a |
 
 ## 9. Phát triển
 

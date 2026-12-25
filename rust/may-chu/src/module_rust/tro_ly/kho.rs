@@ -357,12 +357,12 @@ impl Kho {
         let c = self.mo()?;
         let (tom_tat, ho_so): (String, String) = c.query_row("SELECT tom_tat, ho_so FROM nguoi WHERE nguoi = ?1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(hong)?.unwrap_or_default();
         let nho = Self::hang(&c, "SELECT id, chu, tu_rut, luc FROM nho WHERE nguoi = ?1 ORDER BY id DESC", [nguoi], |r| {
-            Ok(json!({"ma": r.get::<_, i64>(0)?, "dieu": r.get::<_, String>(1)?, "tu_rut": r.get::<_, bool>(2)?, "luc": r.get::<_, i64>(3)?}))
+            Ok(json!({"ma": format!("{}{}", super::giao_thuc::MA_NHO, r.get::<_, i64>(0)?), "dieu": r.get::<_, String>(1)?, "tu_rut": r.get::<_, bool>(2)?, "luc": r.get::<_, i64>(3)?}))
         })?;
         let bai = Self::hang(&c, "SELECT cau, bai FROM bai_hoc WHERE nguoi = ?1 ORDER BY id DESC LIMIT 50", [nguoi], |r| Ok(json!({"cau": r.get::<_, String>(0)?, "bai_hoc": r.get::<_, String>(1)?})))?;
         let so_tin: i64 = c.query_row("SELECT COUNT(*) FROM tin WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
         // Sổ lỗi không ra đây: AI cũng gọi «xem_nho», mà sổ mang mã thiết bị người này có thể không còn được thấy.
-        let hen: Vec<Value> = self.cac_hen(nguoi)?.into_iter().map(|(ma, chu, toi, lap)| json!({"ma": ma, "noi_dung": chu, "luc_toi": toi, "lap": lap})).collect();
+        let hen: Vec<Value> = self.cac_hen(nguoi)?.into_iter().map(|(ma, chu, toi, lap)| json!({"ma": format!("{}{ma}", super::giao_thuc::MA_HEN), "noi_dung": chu, "luc_toi": toi, "lap": lap})).collect();
         Ok(json!({"tom_tat": tom_tat, "ho_so": ho_so, "nho": nho, "bai_hoc": bai, "so_tin": so_tin, "hen": hen}))
     }
 

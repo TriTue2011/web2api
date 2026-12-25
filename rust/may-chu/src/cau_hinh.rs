@@ -38,12 +38,6 @@ pub struct CauHinh {
     pub may_dang_nhap_key: Option<String>,
     /// Tệp chứa khoá dịch vụ `may-dang-nhap` (chỉ-đọc, gắn từ volume khoá chung). Có tệp thì tự nối, không cần dán khoá.
     pub may_dang_nhap_khoa_tep: PathBuf,
-    /// Địa chỉ dịch vụ chatgpt2api gửi tin hộ module ChatGPT; không khai thì module không dùng. Dịch vụ này nhận khoá phiên của
-    /// tài khoản, nên địa chỉ chỉ khai được ở môi trường, không sửa được từ giao diện.
-    pub chatgpt2api_url: Option<String>,
-    pub chatgpt2api_khoa_tep: PathBuf,
-    /// Tệp chạy chatgpt2api. Không khai địa chỉ riêng mà có tệp này thì w2a tự chạy nó làm tiến trình con.
-    pub chatgpt2api_bin: PathBuf,
     pub gemini_dang_nhap_toi_da_gio: usize,
     pub gemini_dang_nhap_cho_giay: u64,
     pub gemini_dang_nhap_poll_ms: u64,
@@ -104,9 +98,6 @@ impl fmt::Debug for CauHinh {
                 "may_dang_nhap_key",
                 &self.may_dang_nhap_key.as_ref().map(|_| "***"),
             )
-            .field("chatgpt2api_url", &self.chatgpt2api_url)
-            .field("chatgpt2api_khoa_tep", &self.chatgpt2api_khoa_tep)
-            .field("chatgpt2api_bin", &self.chatgpt2api_bin)
             .field(
                 "gemini_dang_nhap_toi_da_gio",
                 &self.gemini_dang_nhap_toi_da_gio,
@@ -242,13 +233,6 @@ impl CauHinh {
             .unwrap_or_else(|| PathBuf::from("/run/web2api/may-dang-nhap/khoa-dich-vu"));
         let may_dang_nhap_key = chuoi_khac_rong(tra("WEB2API_MAY_DANG_NHAP_KEY"))
             .or_else(|| chuoi_khac_rong(tra("W2A_MAY_DANG_NHAP_KEY")));
-        let chatgpt2api_url = chuoi_khac_rong(tra("WEB2API_CHATGPT2API_URL"));
-        let chatgpt2api_khoa_tep = chuoi_khac_rong(tra("WEB2API_CHATGPT2API_KEY_FILE"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/run/web2api/chatgpt2api/khoa-quan-tri"));
-        let chatgpt2api_bin = chuoi_khac_rong(tra("WEB2API_CHATGPT2API_BIN"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/usr/local/bin/chatgpt2api"));
         let gemini_dang_nhap_toi_da_gio = chuoi_khac_rong(tra("WEB2API_GEMINI_DANG_NHAP_TOI_DA_GIO"))
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(3_usize);
@@ -336,9 +320,6 @@ impl CauHinh {
             may_dang_nhap_url,
             may_dang_nhap_key,
             may_dang_nhap_khoa_tep,
-            chatgpt2api_url,
-            chatgpt2api_khoa_tep,
-            chatgpt2api_bin,
             gemini_dang_nhap_toi_da_gio,
             gemini_dang_nhap_cho_giay,
             gemini_dang_nhap_poll_ms,

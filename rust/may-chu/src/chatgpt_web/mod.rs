@@ -4,7 +4,7 @@
 //! chữ chạy được. Gửi tin thì máy chủ đòi mã xác minh do trang web tự sinh; phần đó tách ở [`xac_minh`]. Mỗi lượt đều hỏi lại máy
 //! chủ, nên khi nó không đòi nữa thì trò chuyện và vẽ ảnh chạy mà không phải sửa gì.
 //!
-//! Có chatgpt2api ([`dich_vu`]) thì trò chuyện và vẽ ảnh đi qua dịch vụ đó; phần còn lại vẫn gọi thẳng.
+//! Mọi lượt gọi thẳng chatgpt.com ([`dich_vu`] ở bản này là rỗng).
 
 mod dich_vu;
 mod goi;
@@ -443,7 +443,6 @@ impl ChatGptWeb {
                     }
                 }
             }
-            // Không có tài khoản nào thì không bật chatgpt2api lên làm gì.
             if let Some(dv) = me.dich_vu.as_ref().filter(|_| co_tk) {
                 gui_duoc = dv.song().await;
                 du &= gui_duoc;

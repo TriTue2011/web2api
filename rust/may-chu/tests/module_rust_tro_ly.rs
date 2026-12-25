@@ -531,6 +531,38 @@ fn hen_trong_kho(c: &Canh) -> Vec<(String, String, String)> {
     lenh.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).expect("đọc").map(|x| x.expect("dòng")).collect()
 }
 
+/// Câu trả lời có số: số bịa (không có trong thứ hệ thống đưa AI) thì gửi nguyên dữ liệu; số lấy từ giờ hiện tại hay từ kết quả
+/// xem nhắc thì gửi nguyên câu. Hỏi bằng chủ nhà (người nhà không thấy thiết bị nào ở bộ giả này); đèn bếp hiện kèm trạng thái trong danh sách nên bước kiểm chạy thật.
+#[tokio::test]
+async fn so_trong_cau_tra_loi_bia_thi_gui_du_lieu_dung_thi_giu() {
+    let c = Canh::dung(json!({}), |t, _| {
+        if t.contains("VỪA NHẮN\nnhac") && !t.contains("KẾT QUẢ") {
+            json!({"hen": {"sau_phut": 47, "noi_dung": "tưới cây"}, "tra_loi": "Dạ."})
+        } else if t.contains("VỪA NHẮN\nxem nhac") && !t.contains("KẾT QUẢ") {
+            json!({"xem_hen": true})
+        } else if t.contains("VỪA NHẮN\nxem nhac") {
+            // Chép đúng dòng nhắc trong KẾT QUẢ: số giờ, ngày đến từ dữ liệu hệ thống.
+            let dong = t.lines().find(|d| d.starts_with("- h")).unwrap_or("").to_string();
+            json!({"tra_loi": format!("Anh có nhắc {dong}")})
+        } else if t.contains("VỪA NHẮN\nmay gio") {
+            // Đọc giờ từ dòng «Bây giờ là …» hệ thống ghi.
+            let gio = t.split("Bây giờ là ").nth(1).and_then(|s| s.split('.').next()).unwrap_or("").to_string();
+            json!({"tra_loi": format!("Dạ, bây giờ là {gio}.")})
+        } else {
+            // Số không thể trùng giờ/ngày ở dòng «Bây giờ là»: trùng thì lọt — bỏ sót chấp nhận khi lấy nguồn rộng.
+            json!({"tra_loi": "Phòng khách đang 87,3 độ anh nhé."})
+        }
+    })
+    .await;
+    let tra = c.nhan("chu", "nhiet do phong khach").await;
+    assert!(tra.starts_with("Dữ liệu em đọc được") && tra.contains("Đèn bếp: off") && !tra.contains("87"), "{tra}");
+    let tra = c.nhan("chu", "may gio roi, nhiet do phong khach").await;
+    assert!(tra.starts_with("Dạ, bây giờ là "), "giờ lấy từ dòng hệ thống không được chặn: {tra}");
+    assert!(c.nhan("chu", "nhac em tuoi cay").await.contains("⏰ Đã hẹn"));
+    let tra = c.nhan("chu", "xem nhac va nhiet do phong khach").await;
+    assert!(tra.starts_with("Anh có nhắc - h1: ") && tra.contains("tưới cây"), "số lấy từ kết quả xem nhắc không được chặn: {tra}");
+}
+
 /// Nhắc về đúng người, đúng nơi đã nhắn; nơi gửi AI tự ghi vào khối bị bỏ qua; xem, bỏ, xoá hết đều theo người.
 #[tokio::test]
 async fn nhac_hen_ve_dung_nguoi_dung_noi_khong_theo_chu_ai() {
@@ -543,15 +575,22 @@ async fn nhac_hen_ve_dung_nguoi_dung_noi_khong_theo_chu_ai() {
     })
     .await;
     let tra = c.nhan("me", "nhac em uong thuoc").await;
-    assert!(tra.contains("⏰ Đã hẹn (số 1)") && tra.contains("một lần: uống thuốc"), "{tra}");
+    assert!(tra.contains("⏰ Đã hẹn (h1)") && tra.contains("một lần: uống thuốc"), "{tra}");
     assert_eq!(hen_trong_kho(&c), vec![("me".into(), "me".into(), "uống thuốc".into())]);
 
     // Người khác xem không thấy, bỏ số của người khác không được.
-    c.ai.dat(|t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"xem_hen": true, "huy_hen": [1]}) });
+    c.ai.dat(|t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"xem_hen": true, "huy_hen": ["h1"]}) });
     c.nhan("chu", "xem va bo nhac").await;
     let thay = c.ai.cuoi();
-    assert!(thay.contains("chưa có nhắc nào") && thay.contains("Không có nhắc số 1"), "{thay}");
+    assert!(thay.contains("chưa có nhắc nào") && thay.contains("Không có nhắc h1"), "{thay}");
     assert_eq!(hen_trong_kho(&c).len(), 1);
+    // «xoá 1»: AI đưa mã nhắc vào chỗ quên điều nhớ, và số trần vào chỗ bỏ nhắc ⇒ không xoá gì, AI được báo vì sao.
+    c.ai.dat(|t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"quen": ["h1"], "huy_hen": [1]}) });
+    c.nhan("me", "xoa 1").await;
+    let thay = c.ai.cuoi();
+    assert!(thay.contains("«h1» là mã nhắc, không phải điều nhớ") && thay.contains("«1» không phải mã nhắc"), "{thay}");
+    assert_eq!(hen_trong_kho(&c).len(), 1, "mã nhầm danh sách hay số trần không được xoá nhắc");
+    c.ai.dat(|t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"xem_hen": true, "huy_hen": ["h1"]}) });
     let tra = c.nhan("me", "xem va bo nhac").await;
     assert!(tra.contains("🗑 Đã bỏ nhắc: uống thuốc"), "{tra}");
     assert!(hen_trong_kho(&c).is_empty(), "chính người đặt thì bỏ được");

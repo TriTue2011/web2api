@@ -147,6 +147,35 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     }))
 }
 
+/// Các số trong một đoạn chữ, kèm số chữ số thập phân đã viết: «21,5» và «21.5» là một số; «17:35», «25/12» tách thành từng số.
+fn cac_so(chu: &str) -> Vec<(f64, i32)> {
+    let k: Vec<char> = chu.chars().collect();
+    let mut ra = Vec::new();
+    let mut i = 0;
+    while i < k.len() {
+        if !k[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let dau = i;
+        while i < k.len() && k[i].is_ascii_digit() {
+            i += 1;
+        }
+        let mut le = 0;
+        if i + 1 < k.len() && (k[i] == '.' || k[i] == ',') && k[i + 1].is_ascii_digit() {
+            i += 1;
+            while i < k.len() && k[i].is_ascii_digit() {
+                i += 1;
+                le += 1;
+            }
+        }
+        if let Ok(n) = k[dau..i].iter().collect::<String>().replace(',', ".").parse() {
+            ra.push((n, le));
+        }
+    }
+    ra
+}
+
 fn bam(kenh: &str, nguoi: &str) -> String {
     sha256_hex(format!("{kenh}:{nguoi}").as_bytes())[..24].to_string()
 }
@@ -232,6 +261,12 @@ struct Luot {
     da_lam: Vec<ViecRo>,
     /// Trần ký tự mỗi kết quả ở vòng này, co theo phần ngân sách prompt còn lại.
     tran_kq: usize,
+    /// Dữ liệu đã đọc trong lượt (nhãn, chữ đã đưa AI): câu trả lời nói số thì số phải từ đây hoặc từ lời nhắc.
+    du_lieu: Vec<(String, String)>,
+    /// Mọi chữ hệ thống đã đưa AI tới vòng này (bối cảnh, giờ, điều nhớ, lịch sử, mọi khối KẾT QUẢ), trừ lời dặn tĩnh và chữ do
+    /// chính AI viết. Rộng thì có lúc bỏ sót số bịa trùng một số nào đó; hẹp thì chặn oan câu đúng (đo 25/12 trên 3034: hỏi giờ
+    /// bị thay bằng bảng thiết bị) — chặn oan tệ hơn, nên lấy rộng.
+    nguon: String,
 }
 
 impl Luot {
@@ -251,7 +286,7 @@ impl Luot {
                 chu.push((i, Some(v), c));
             }
         }
-        Self { muc, chu, hien: Vec::new(), dai: Vec::new(), da_doc_ngoai: false, dong: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI }
+        Self { muc, chu, hien: Vec::new(), dai: Vec::new(), da_doc_ngoai: false, dong: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
     }
 
     /// Những mục hợp câu nhất cùng `kem` (thiết bị vừa dùng), viết cho AI xem. Mục đã hiện giữ nguyên mã cũ.
@@ -282,6 +317,17 @@ impl Luot {
             viec.sort_by(|a, b| b.0.total_cmp(&a.0));
             let viec: Vec<String> = viec.into_iter().map(|x| x.1).filter(|v| !v.is_empty()).collect();
             dong.push(dong_muc(&format!("t{}", vt + 1), &self.muc[i], &viec));
+            // Trạng thái hiện trong danh sách là dữ liệu AI được đọc như kết quả một việc đọc.
+            let m = &self.muc[i];
+            let dang: Vec<String> = [m.get("trang_thai").map(|v| giao_thuc::ta_trang_thai(v, 200)), m.get("thuoc_tinh").map(|v| giao_thuc::mot_dong(v, 160))]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty() && s != "{}")
+                .collect();
+            let d = (ten_muc(m), dang.join(" · "));
+            if !d.1.is_empty() && !self.du_lieu.contains(&d) {
+                self.du_lieu.push(d);
+            }
         }
         dong.join("\n")
     }
@@ -324,6 +370,27 @@ impl Luot {
     }
 
     /// Câu cuối cho người dùng: lời của AI, rồi các dòng ghi từ kết quả thật.
+    /// Câu trả lời sau khi đã đọc dữ liệu mà có số không lấy từ đâu (AI tự nghĩ ra hoặc nhớ nhầm) thì không gửi câu đó: gửi nguyên
+    /// dữ liệu đã đọc. Nguồn là mọi chữ hệ thống đã đưa AI (`nguon`) cộng dữ liệu đã đọc. Số được làm tròn, và số nguyên không quá số kết quả đã đọc (để đếm), vẫn tính là có nguồn.
+    fn kiem_so(&self, tra_loi: String) -> String {
+        if self.du_lieu.is_empty() {
+            return tra_loi;
+        }
+        let nguon: Vec<f64> = std::iter::once(&self.nguon).chain(self.du_lieu.iter().flat_map(|(nhan, chu)| [nhan, chu])).flat_map(|c| cac_so(c)).map(|x| x.0).collect();
+        // Viết n với `le` chữ số thập phân: khớp khi số nguồn làm tròn hay cắt tới `le` chữ số ra đúng n (19.52 → «19,5», 21.6 → «22»).
+        let co_nguon = |(n, le): (f64, i32)| {
+            let p = 10f64.powi(le);
+            (le == 0 && n <= self.du_lieu.len() as f64) || nguon.iter().any(|s| ((s * p).round() / p - n).abs() < 1e-9 || ((s * p).trunc() / p - n).abs() < 1e-9)
+        };
+        let la: Vec<f64> = cac_so(&tra_loi).into_iter().filter(|x| !co_nguon(*x)).map(|x| x.0).collect();
+        if la.is_empty() {
+            return tra_loi;
+        }
+        tracing::info!(so = ?la, "tro-ly: câu trả lời có số không có trong dữ liệu, gửi nguyên dữ liệu");
+        let dong: Vec<String> = self.du_lieu.iter().map(|(nhan, chu)| format!("- {nhan}: {chu}")).collect();
+        format!("Dữ liệu em đọc được (gửi nguyên vì câu em định trả lời có số không khớp dữ liệu):\n{}", dong.join("\n"))
+    }
+
     fn ket(&self, loi: &str) -> String {
         let mut ra: Vec<&str> = vec![loi.trim()];
         ra.extend(self.dong.iter().map(String::as_str));
@@ -608,7 +675,7 @@ impl TroLy {
             })
             .collect();
         hoi_thoai.reverse();
-        let nho: Vec<String> = n.nho.iter().map(|(i, c)| format!("[{i}] {c}")).collect();
+        let nho: Vec<String> = n.nho.iter().map(|(i, c)| format!("[{}{i}] {c}", giao_thuc::MA_NHO)).collect();
         let mut ra = format!("Bây giờ là {}.\n", bay_gio());
         for (ten, chu) in [
             ("HỒ SƠ NGƯỜI NÀY", n.ho_so),
@@ -651,6 +718,13 @@ impl TroLy {
             ghi["model"] = json!(t.model);
             let da_dung: usize = tin.iter().filter_map(|m| m["content"].as_str()).map(|s| s.chars().count()).sum::<usize>() + t.chu.chars().count();
             l.tran_kq = (self.ngan_sach.saturating_sub(da_dung) / VIEC_MOT_VONG).clamp(KET_QUA_IT_NHAT, KET_QUA_DAI);
+            l.nguon = tin
+                .iter()
+                .filter(|m| m["role"] != "assistant")
+                .filter_map(|m| m["content"].as_str())
+                .map(|c| c.replace(giao_thuc::LOI_DAN, ""))
+                .collect::<Vec<_>>()
+                .join("\n");
             let doc = match giao_thuc::doc(&t.chu) {
                 Ok(lenh) => match self.mot_vong(nha, ng, cau, &mut l, lenh).await {
                     Ok(chu) => {
@@ -732,6 +806,7 @@ impl TroLy {
                         bo_khoi_ma(&mut kq);
                         let chu = l.cat(kq.to_string());
                         doc.push(format!("{} {nhan}: xong, {chu}", v.ma));
+                        l.du_lieu.push((nhan.clone(), chu));
                     } else {
                         xong.push(format!("{} {nhan}: đã làm xong", v.ma));
                     }
@@ -767,7 +842,7 @@ impl TroLy {
             return Err(doc.join("\n\n"));
         }
         match lenh.tra_loi {
-            Some(t) => Ok(l.ket(&t)),
+            Some(t) => Ok(l.ket(&l.kiem_so(t))),
             None if !l.dong.is_empty() => Ok(l.ket("")),
             None => Err("Khối vừa rồi không có gì để làm. Hãy trả lời người dùng.".into()),
         }
@@ -793,9 +868,9 @@ impl TroLy {
             }
         }
         for q in lenh.quen.iter().take(10) {
-            match self.kho.quen(&ng.khoa, *q) {
+            match giao_thuc::ma_danh_sach(q, giao_thuc::MA_NHO).and_then(|so| self.kho.quen(&ng.khoa, so)) {
                 Ok(Some(c)) => l.bao(format!("🗑 Đã quên: {c}")),
-                Ok(None) => doc.push(format!("Không có điều nhớ số {q}.")),
+                Ok(None) => doc.push(format!("Không có điều nhớ {q}.")),
                 Err(e) => doc.push(e),
             }
         }
@@ -849,10 +924,10 @@ impl TroLy {
                 }
             }
         }
-        for id in lenh.huy_hen.iter().take(10) {
-            match self.kho.huy_hen(&ng.khoa, *id) {
+        for ma in lenh.huy_hen.iter().take(10) {
+            match giao_thuc::ma_danh_sach(ma, giao_thuc::MA_HEN).and_then(|so| self.kho.huy_hen(&ng.khoa, so)) {
                 Ok(Some(c)) => l.bao(format!("🗑 Đã bỏ nhắc: {c}")),
-                Ok(None) => doc.push(format!("Không có nhắc số {id}.")),
+                Ok(None) => doc.push(format!("Không có nhắc {ma}.")),
                 Err(e) => doc.push(e),
             }
         }
@@ -860,7 +935,7 @@ impl TroLy {
             doc.push(match self.kho.cac_hen(&ng.khoa) {
                 Ok(ds) if ds.is_empty() => "Người này chưa có nhắc nào.".into(),
                 Ok(ds) => {
-                    let dong: Vec<String> = ds.iter().map(|(id, c, t, lap)| format!("- số {id}: {} ({}) {c}", hen::ta_gio(*t), hen::ta_lap(&hen::tu_ma(lap)))).collect();
+                    let dong: Vec<String> = ds.iter().map(|(id, c, t, lap)| format!("- {}{id}: {} ({}) {c}", giao_thuc::MA_HEN, hen::ta_gio(*t), hen::ta_lap(&hen::tu_ma(lap)))).collect();
                     format!("Nhắc đang chờ:\n{}", dong.join("\n"))
                 }
                 Err(e) => e,
@@ -1025,6 +1100,23 @@ mod tests {
         let ds: Vec<String> = ["Phòng khách".into(), "Phòng ngủ 2".into()].into();
         for (cau, ra) in [("1", Some(0)), (" cl 2 ", Some(1)), ("phong khach", Some(0)), ("Phòng ngủ 2.", Some(1)), ("3", None), ("0", None), ("bật đèn 1", None), ("", None)] {
             assert_eq!(chon_so(cau, &ds), ra, "{cau}");
+        }
+    }
+
+    #[test]
+    fn so_trong_cau_tra_loi_phai_co_nguon() {
+        assert_eq!(cac_so("17:35 ngày 25/12, 21,5 độ, 3.20 kW, h2"), vec![(17.0, 0), (35.0, 0), (25.0, 0), (12.0, 0), (21.5, 1), (3.2, 2), (2.0, 0)]);
+        let mut l = Luot::moi(Vec::new());
+        // Chưa đọc dữ liệu nào: không xét (trò chuyện thường có số tuỳ ý).
+        assert_eq!(l.kiem_so("2 cộng 2 bằng 4".into()), "2 cộng 2 bằng 4");
+        l.nguon = "nhiet do phong khach luc 17:35 the nao".into();
+        l.du_lieu.push(("Đọc · Nhiệt độ phòng khách".into(), "{\"trang_thai\":\"21.64\",\"don_vi\":\"°C\"}".into()));
+        for dung in ["Phòng khách đang 21,6 độ anh nhé.", "Khoảng 22 độ.", "Tầm 21 độ lúc 17:35.", "Có 1 cảm biến, đang 21.64 độ."] {
+            assert_eq!(l.kiem_so(dung.into()), dung, "số có nguồn bị chặn oan");
+        }
+        for bia in ["Phòng khách đang 25 độ anh nhé.", "21.6 độ, độ ẩm 60%.", "Đang 21,7 độ."] {
+            let ra = l.kiem_so(bia.into());
+            assert!(ra.starts_with("Dữ liệu em đọc được") && ra.contains("21.64") && !ra.contains("60"), "{ra}");
         }
     }
 

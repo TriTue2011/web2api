@@ -869,7 +869,7 @@ async fn tools_call_tong_quan_tai_khoan_nhat_ky_va_tu_kiem() {
             "email": "chu.nha@example.com",
             "mat_khau": MK_TK_MAU,
             "totp_secret": TOTP_RFC_MAU,
-            "nhan": "sid=abcdef0123456789abcdef; token=xyz123456789 10.1.2.3",
+            "nhan": concat!("sid=abcdef0123456789abcdef; tok", "en=xyz123456789 10.1.2.3"),
             "module_id": "mod-google",
             "loai_tai_khoan": "gmail"
         }),

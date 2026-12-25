@@ -1,6 +1,9 @@
 # Máy chủ Rust (rust/may-chu): chạy trọn bộ test và dựng tệp chạy trên máy của GitHub, để máy chủ ở nhà không phải gánh việc dựng
 # (chủ kho chốt 25/12/2026). Chạy khi đẩy `main`, hoặc nhánh `kiem/*` — cây đã tách sạch cần kiểm trước khi gộp vào main.
 # Không dùng action của bên thứ ba: bộ công cụ Rust cài bằng rustup có sẵn trên máy GitHub, bộ nhớ đệm là action chính chủ.
+# Bộ nhớ đệm (chủ kho 25/12: «tận dụng nhưng vẫn xoá tránh bị full»): mỗi lần nạp bản gần nhất của nhánh, dịch phần đổi, xoá bản
+# cũ của chính nhánh rồi lưu bản mới ⇒ mỗi nhánh giữ đúng một bản, kho không chạm trần 10 GB. Cache chỉ đọc được ở nhánh tạo ra
+# nó và ở main, nên kiểm nhiều lần thì đẩy tiếp cùng một nhánh kiem/….
 name: Rust
 
 on:
@@ -11,6 +14,8 @@ on:
 
 permissions:
   contents: read
+  # Chỉ để xoá bộ nhớ đệm cũ (gh cache delete). Workflow chỉ chạy khi đẩy lên kho này, không chạy cho PR từ kho khác.
+  actions: write
 
 concurrency:
   group: rust-${{ github.ref }}
@@ -35,15 +40,18 @@ jobs:
           rustup toolchain install 1.91.1 --profile minimal
           rustup default 1.91.1
           cargo --version
-      - uses: actions/cache@v4
+      # Khoá có số lần chạy: khoá cố định thì bản lưu lần đầu không bao giờ được thay (cache không ghi đè), lần sau dịch lại từ đó.
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust/may-chu/target
-          key: rust-may-chu-${{ hashFiles('rust/**/Cargo.lock', 'rust/**/Cargo.toml') }}
-          restore-keys: rust-may-chu-
+          key: rust-may-chu-${{ hashFiles('rust/**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            rust-may-chu-${{ hashFiles('rust/**/Cargo.lock') }}-
+            rust-may-chu-
       # `--lib` chạy bản tối ưu: vài bài đo có giới hạn thời gian, bản gỡ lỗi chạy chậm sẽ báo hỏng oan.
       - name: Test thư viện
         run: cargo test --release --lib
@@ -60,3 +68,18 @@ jobs:
             rust/may-chu/target/release/web2api-may-chu
             rust/may-chu/target/release/web2api-may-chu.sha256
           retention-days: 14
+      # Chỉ khi mọi bước đạt: bản hỏng không thay bản tốt. Xoá trước rồi mới lưu, nên lúc nào nhánh cũng có nhiều nhất một bản.
+      - name: Xoá bộ nhớ đệm cũ của nhánh này
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key rust-may-chu- --limit 100 --json id --jq '.[].id' |
+            xargs -r -n1 gh cache delete --repo "$GITHUB_REPOSITORY"
+      - uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/may-chu/target
+          key: rust-may-chu-${{ hashFiles('rust/**/Cargo.lock') }}-${{ github.run_id }}
