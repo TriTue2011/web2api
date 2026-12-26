@@ -28,6 +28,7 @@ use crate::AppState;
 use crate::crypto::sha256_hex;
 use crate::kho::nap_snapshot_va_model;
 use crate::loi::LoiApi;
+use crate::module_rust::sach;
 use crate::quan_tri::tien_ich::{
     TepMultipart, doc_multipart, env_f64, env_usize, json_no_store, la_multipart_header,
     loi_no_store,
@@ -43,6 +44,8 @@ const MAC_DINH_NOI_DUNG_BYTE: usize = 16 * 1024;
 const MAC_DINH_THOI_GIAN_GIAY: f64 = 60.0;
 const TRAN_THOI_GIAN_GIAY: f64 = 3600.0;
 const MAC_DINH_TEP_MB: f64 = 25.0;
+/// Tin gửi từ việc chạy nền gặp trần gửi ra thì chờ tối đa chừng này rồi mới báo hỏng.
+pub(crate) const CHO_LUOT_NEN: Duration = Duration::from_secs(180);
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -53,11 +56,63 @@ pub struct KenhDich {
     pub ten: Option<String>,
 }
 
+/// Tin không gửi được, cho người gọi trong máy cần biết có nên gửi lại hay không.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{thong_diep}")]
+pub struct LoiGui {
+    /// `true`: biết chắc tin chưa tới nơi nhận và gửi lại có ích (chưa nối được, bị trần, máy chủ báo lỗi tạm thời). `false`: không rõ
+    /// đã tới chưa (hết giờ, đứt giữa chừng), hoặc bị từ chối hẳn: đừng gửi lại.
+    pub chac_chua_gui: bool,
+    pub thong_diep: String,
+}
+
+/// Lỗi của lõi gửi: câu trả cho khách, kèm phần chỉ dùng trong máy. Module kênh báo `chac_chua_gui` và `ma` cạnh `ok: false`.
+pub(crate) struct LoiGuiRa {
+    pub api: LoiApi,
+    chac_chua_gui: bool,
+    ma_module: String,
+}
+
+impl LoiGuiRa {
+    fn chac(api: LoiApi) -> Self {
+        Self { api, chac_chua_gui: true, ma_module: String::new() }
+    }
+}
+
+impl From<LoiApi> for LoiGuiRa {
+    fn from(api: LoiApi) -> Self {
+        Self { api, chac_chua_gui: false, ma_module: String::new() }
+    }
+}
+
+impl From<LoiGuiRa> for LoiGui {
+    fn from(e: LoiGuiRa) -> Self {
+        let cau = e.api.thong_diep;
+        let thong_diep = if e.ma_module.is_empty() { cau } else { format!("{cau} ({})", e.ma_module) };
+        Self { chac_chua_gui: e.chac_chua_gui, thong_diep }
+    }
+}
+
+/// Một bot của module kênh ra. Cả hai trường đều hiện được cho người gọi: không bao giờ chứa token.
+pub struct BotRa {
+    /// Mã nhà cung cấp cấp cho bot (phần trước dấu hai chấm của token).
+    pub ma: String,
+    pub ten: String,
+}
+
 /// Giao diện trừu tượng cho module cung cấp kênh gửi ra (`kenh_ra`).
 pub trait KenhRaProvider: Send + Sync {
     fn id(&self) -> &str;
     fn kenh_ra(&self) -> Result<Vec<KenhDich>, String>;
     fn gui_tin(&self, dich: KenhDich, noi_dung: Value) -> BoxFuture<'_, Result<Value, String>>;
+    /// Các bot module đang giữ. Rỗng là module không có khái niệm bot.
+    fn cac_bot(&self) -> Vec<BotRa> {
+        Vec::new()
+    }
+    /// Đích này do bot nào gửi (vị trí trong [`Self::cac_bot`]).
+    fn bot_cua(&self, _kenh_id: &str) -> Option<usize> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -400,21 +455,73 @@ pub(crate) fn lay_danh_sach_kenh(state: &AppState, module: &str) -> Result<Vec<K
     chuan_hoa_ds_kenh(ds)
 }
 
-/// Gửi một câu báo tới mọi nơi nhận báo quản trị đã cấu hình (`cau_hinh_bao` của sổ thiết bị, như báo người lạ). Chưa bật hoặc
-/// chưa có nơi nhận thì thôi: người gọi đã ghi nhật ký, báo qua kênh chỉ là thêm. Không bao giờ trả lỗi cho người gọi.
-pub(crate) async fn bao_noi_nhan_bao(state: &AppState, van_ban: &str, nguoi_goi: &str) {
-    let Ok(so) = super::so_thiet_bi::doc_so_thiet_bi(state) else { return };
-    let Some(ch) = so.get("cau_hinh_bao").and_then(Value::as_object) else { return };
-    if !ch.get("bat").and_then(Value::as_bool).unwrap_or(false) {
-        return;
-    }
-    for d in ch.get("dich").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
-        let Some(mid) = d.get("module").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
-        let kid = d.get("kenh_id").and_then(Value::as_str).filter(|s| !s.is_empty());
-        if gui_den_dich(state, mid, kid, json!({"van_ban": van_ban}), nguoi_goi).await.is_err() {
-            tracing::warn!(module = %mid, "gửi câu báo quản trị thất bại");
+/// Báo một chuyện của lõi cho quản trị qua sổ thông báo; `su_kien` là mã sự kiện trong sổ. Tắt hoặc chưa có nơi nhận thì thôi: người
+/// gọi đã ghi nhật ký, báo qua kênh chỉ là thêm. Không bao giờ trả lỗi cho người gọi.
+pub(crate) async fn bao_noi_nhan_bao(state: &AppState, van_ban: &str, su_kien: &str) {
+    super::thong_bao::bao_loi(state, su_kien, van_ban).await;
+}
+
+/// Chọn đúng một đích. Nêu bot thì đích phải là của bot đó; module nhiều bot mà không nêu bot cũng không nêu đích thì từ chối: đoán
+/// bot là tin đi nhầm người mà vẫn báo gửi xong.
+fn chon_dich(provider: &dyn KenhRaProvider, module: &str, kenh_id: Option<&str>, bot: Option<&str>) -> Result<KenhDich, LoiApi> {
+    let sai = |ma: u16, cau: &str, code: &str| Err(LoiApi::new(ma, cau, Some("invalid_request_error"), Some(code)));
+    let (kenh_id, bot) = (kenh_id.map(str::trim).filter(|s| !s.is_empty()), bot.map(str::trim).filter(|s| !s.is_empty()));
+    let mut ds = chuan_hoa_ds_kenh(provider.kenh_ra().map_err(|_| {
+        tracing::warn!(module = %module, "module.kenh_ra() trả lỗi");
+        LoiApi::new(502_u16, "Module gửi ra lỗi.", Some("server_error"), Some("module_loi"))
+    })?)?;
+    let cac_bot = provider.cac_bot();
+    if let Some(b) = bot {
+        let khop: Vec<usize> = (0..cac_bot.len()).filter(|i| cac_bot[*i].ten == b || cac_bot[*i].ma == b).collect();
+        let [chon] = khop[..] else {
+            return if khop.is_empty() {
+                sai(404, "Module này không có bot nào mang tên hoặc mã đó.", "bot_khong_co")
+            } else {
+                sai(400, "Có nhiều bot cùng tên; hãy nêu mã bot (phần số đứng trước dấu hai chấm của token).", "bot_trung_ten")
+            };
+        };
+        let cua_bot = |d: &KenhDich| provider.bot_cua(&d.kenh_id) == Some(chon);
+        if !ds.iter().any(cua_bot) {
+            return sai(400, "Bot này chưa có người nhận nào: hãy khai đích cho nó trước.", "bot_chua_co_nguoi_nhan");
         }
+        if ds.iter().any(|d| Some(d.kenh_id.as_str()) == kenh_id && !cua_bot(d)) {
+            return sai(400, "Đích này do bot khác gửi.", "bot_khong_khop");
+        }
+        ds.retain(cua_bot);
     }
+    if ds.is_empty() {
+        return Err(LoiApi::new(503_u16, "Module chưa có đích gửi nào.", Some("server_error"), Some("chua_co_kenh")));
+    }
+    match kenh_id {
+        Some(k) => match ds.into_iter().find(|d| d.kenh_id == k) {
+            Some(d) => Ok(d),
+            None => sai(404, "Không có đích gửi này.", "kenh_khong_co"),
+        },
+        None if bot.is_none() && cac_bot.len() > 1 => {
+            sai(400, "Module có nhiều bot: phải nêu rõ «kenh_id» hoặc «bot».", "bot_required")
+        }
+        None if ds.len() > 1 => sai(400, "Phải nêu rõ «kenh_id» khi module có nhiều đích gửi.", "kenh_required"),
+        None => Ok(ds.remove(0)),
+    }
+}
+
+/// Kiểm một nơi nhận quản trị vừa khai, trả `kenh_id` thật của nó. Chưa gửi gì.
+pub(crate) fn kiem_dich(state: &AppState, module: &str, kenh_id: Option<&str>, bot: Option<&str>) -> Result<String, LoiApi> {
+    let provider = state.quan_tri.gui_ra.lay_provider(module).ok_or_else(|| {
+        LoiApi::new(404_u16, "Không có module gửi ra này.", Some("invalid_request_error"), Some("module_khong_co"))
+    })?;
+    chon_dich(provider.as_ref(), module, kenh_id, bot).map(|d| d.kenh_id)
+}
+
+/// Tên bot gửi cho một đích; `None` khi module không có khái niệm bot.
+pub(crate) fn ten_bot(state: &AppState, module: &str, kenh_id: &str) -> Option<String> {
+    let p = state.quan_tri.gui_ra.lay_provider(module)?;
+    let i = p.bot_cua(kenh_id)?;
+    p.cac_bot().into_iter().nth(i).map(|b| b.ten)
+}
+
+fn do_dai_json(v: &Value) -> usize {
+    serde_json::to_vec(v).map_or(0, |v| v.len())
 }
 
 /// Gửi tin đến đích qua module chỉ định — hàm nội bộ dùng chung cho API, sổ thiết bị và kênh vào.
@@ -425,12 +532,12 @@ pub(crate) async fn gui_den_dich(
     noi_dung: Value,
     nguoi_goi: &str,
 ) -> Result<String, LoiApi> {
-    let do_dai = serde_json::to_vec(&noi_dung).map(|v| v.len()).unwrap_or(0);
-    gui_den_dich_voi_do_dai(state, module, kenh_id, noi_dung, nguoi_goi, do_dai).await
+    let do_dai = do_dai_json(&noi_dung);
+    gui_den_dich_voi_do_dai(state, module, kenh_id, None, noi_dung, nguoi_goi, do_dai).await.map_err(|e| e.api)
 }
 
 /// Như [`gui_den_dich`], nhưng gặp trần của chính cổng này (429) thì chờ tới lượt, tối đa `cho`. Trần chặn TRƯỚC khi tin rời máy nên
-/// gửi lại không thể thành hai tin, còn bỏ là mất tin. Dùng cho tin có người đang đợi: câu trả lời, nhắc hẹn.
+/// gửi lại không thể thành hai tin, còn bỏ là mất tin. Dùng cho tin có người đang đợi: câu trả lời, nhắc hẹn, tin báo.
 pub(crate) async fn gui_cho_luot(
     state: &AppState,
     module: &str,
@@ -438,16 +545,17 @@ pub(crate) async fn gui_cho_luot(
     noi_dung: Value,
     nguoi_goi: &str,
     cho: Duration,
-) -> Result<String, LoiApi> {
+) -> Result<String, LoiGuiRa> {
     let han = Instant::now() + cho;
+    let do_dai = do_dai_json(&noi_dung);
     loop {
-        let e = match gui_den_dich(state, module, kenh_id, noi_dung.clone(), nguoi_goi).await {
+        let e = match gui_den_dich_voi_do_dai(state, module, kenh_id, None, noi_dung.clone(), nguoi_goi, do_dai).await {
             Ok(k) => return Ok(k),
             Err(e) => e,
         };
-        let sau = e.tieu_de.iter().find(|(k, _)| k == "Retry-After").and_then(|(_, v)| v.parse().ok()).map(Duration::from_secs);
+        let sau = e.api.tieu_de.iter().find(|(k, _)| k == "Retry-After").and_then(|(_, v)| v.parse().ok()).map(Duration::from_secs);
         match sau {
-            Some(d) if e.ma == 429 && Instant::now() + d <= han => tokio::time::sleep(d).await,
+            Some(d) if e.api.ma == 429 && Instant::now() + d <= han => tokio::time::sleep(d).await,
             _ => return Err(e),
         }
     }
@@ -457,68 +565,27 @@ async fn gui_den_dich_voi_do_dai(
     state: &AppState,
     module: &str,
     kenh_id: Option<&str>,
+    bot: Option<&str>,
     noi_dung: Value,
     nguoi_goi: &str,
     do_dai: usize,
-) -> Result<String, LoiApi> {
+) -> Result<String, LoiGuiRa> {
     let provider = state.quan_tri.gui_ra.lay_provider(module).ok_or_else(|| {
-        LoiApi::new(
+        // Module kênh đang tắt hoặc chưa khởi động xong: chưa có gì rời máy.
+        LoiGuiRa::chac(LoiApi::new(
             404_u16,
             "Không có module gửi ra này.",
             Some("invalid_request_error"),
             Some("module_khong_co"),
-        )
+        ))
     })?;
 
-    let ds_kenh = chuan_hoa_ds_kenh(provider.kenh_ra().map_err(|_| {
-        tracing::warn!(module = %module, "module.kenh_ra() trả lỗi");
-        LoiApi::new(
-            502_u16,
-            "Module gửi ra lỗi.",
-            Some("server_error"),
-            Some("module_loi"),
-        )
-    })?)?;
-
-    if ds_kenh.is_empty() {
-        return Err(LoiApi::new(
-            503_u16,
-            "Module chưa có đích gửi nào.",
-            Some("server_error"),
-            Some("chua_co_kenh"),
-        ));
-    }
-
-    let k_id = match kenh_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(id) => id.to_string(),
-        None => {
-            if ds_kenh.len() > 1 {
-                return Err(LoiApi::new(
-                    400_u16,
-                    "Phải nêu rõ «kenh_id» khi module có nhiều đích gửi.",
-                    Some("invalid_request_error"),
-                    Some("kenh_required"),
-                ));
-            }
-            ds_kenh[0].kenh_id.clone()
-        }
-    };
-
-    let dich = ds_kenh
-        .into_iter()
-        .find(|d| d.kenh_id == k_id)
-        .ok_or_else(|| {
-            LoiApi::new(
-                404_u16,
-                "Không có đích gửi này.",
-                Some("invalid_request_error"),
-                Some("kenh_khong_co"),
-            )
-        })?;
+    let dich = chon_dich(provider.as_ref(), module, kenh_id, bot)?;
+    let k_id = dich.kenh_id.clone();
 
     // Giữ chỗ trước, tính suất sau: lượt bị từ chối vì đang đầy không được ăn mất suất tin mỗi phút.
-    let giu_slot = giu_cho_dong_thoi(&state.quan_tri.gui_ra)?;
-    kiem_han_dong(&state.quan_tri.gui_ra, nguoi_goi, module)?;
+    let giu_slot = giu_cho_dong_thoi(&state.quan_tri.gui_ra).map_err(LoiGuiRa::chac)?;
+    kiem_han_dong(&state.quan_tri.gui_ra, nguoi_goi, module).map_err(LoiGuiRa::chac)?;
 
     let timeout = Duration::try_from_secs_f64(thoi_gian_giay())
         .unwrap_or_else(|_| Duration::from_secs_f64(MAC_DINH_THOI_GIAN_GIAY));
@@ -535,7 +602,7 @@ async fn gui_den_dich_voi_do_dai(
                 "Gửi thất bại.",
                 Some("server_error"),
                 Some("gui_that_bai"),
-            ));
+            ).into());
         }
         Err(_) => {
             ghi_nhat_ky(state, module, Some(&k_id), "timeout", do_dai);
@@ -544,7 +611,7 @@ async fn gui_den_dich_voi_do_dai(
                 "Module gửi ra quá thời gian.",
                 Some("server_error"),
                 Some("gui_timeout"),
-            ));
+            ).into());
         }
     };
 
@@ -556,7 +623,7 @@ async fn gui_den_dich_voi_do_dai(
             "Gửi thất bại.",
             Some("server_error"),
             Some("gui_that_bai"),
-        ));
+        ).into());
     };
     match obj.get("ok") {
         Some(Value::Bool(true)) => {
@@ -565,12 +632,11 @@ async fn gui_den_dich_voi_do_dai(
         }
         Some(Value::Bool(false)) => {
             ghi_nhat_ky(state, module, Some(&k_id), "that_bai", do_dai);
-            Err(LoiApi::new(
-                502_u16,
-                "Gửi thất bại.",
-                Some("server_error"),
-                Some("gui_that_bai"),
-            ))
+            Err(LoiGuiRa {
+                api: LoiApi::new(502_u16, "Gửi thất bại.", Some("server_error"), Some("gui_that_bai")),
+                chac_chua_gui: obj.get("chac_chua_gui") == Some(&Value::Bool(true)),
+                ma_module: obj.get("ma").and_then(Value::as_str).map_or_else(String::new, |m| sach(m, 60)),
+            })
         }
         _ => {
             ghi_nhat_ky(state, module, Some(&k_id), "ok_sai", do_dai);
@@ -579,7 +645,8 @@ async fn gui_den_dich_voi_do_dai(
                 "Gửi thất bại.",
                 Some("server_error"),
                 Some("gui_that_bai"),
-            ))
+            )
+            .into())
         }
     }
 }
@@ -621,7 +688,15 @@ fn kiem_content_length_byte(headers: &HeaderMap, tran: usize, thong_diep: &str) 
     Ok(())
 }
 
-async fn doc_than_gui(req: Request) -> Result<(Option<String>, Value, usize), LoiApi> {
+/// Thân `POST /api/gui/{module}` đã đọc.
+struct ThanGui {
+    kenh_id: Option<String>,
+    bot: Option<String>,
+    noi_dung: Value,
+    do_dai: usize,
+}
+
+async fn doc_than_gui(req: Request) -> Result<ThanGui, LoiApi> {
     if la_multipart_header(req.headers()) {
         let tran_tong_mb = env_f64("WEB2API_TEP_TOI_DA_MB", MAC_DINH_TEP_MB);
         let tran_tong_bytes = mb_sang_byte(tran_tong_mb);
@@ -647,7 +722,7 @@ async fn doc_than_gui(req: Request) -> Result<(Option<String>, Value, usize), Lo
             ));
         }
 
-        let kenh_id = yc.lay_truong("kenh_id").map(str::to_string);
+        let (kenh_id, bot) = (yc.lay_truong("kenh_id").map(str::to_string), yc.lay_truong("bot").map(str::to_string));
         let tho = yc.lay_truong("noi_dung").unwrap_or("{}");
         let parsed: Value = serde_json::from_str(tho).map_err(|_| {
             LoiApi::new(
@@ -682,7 +757,7 @@ async fn doc_than_gui(req: Request) -> Result<(Option<String>, Value, usize), Lo
             map.insert("_tep".to_string(), Value::Array(mang_tep));
         }
         let do_dai = tho.len().saturating_add(tong_tep);
-        return Ok((kenh_id, Value::Object(map), do_dai));
+        return Ok(ThanGui { kenh_id, bot, noi_dung: Value::Object(map), do_dai });
     }
 
     let tran = noi_dung_toi_da_byte();
@@ -719,18 +794,17 @@ async fn doc_than_gui(req: Request) -> Result<(Option<String>, Value, usize), Lo
         }
     };
 
-    let kenh_id = match obj.remove("kenh_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s),
-        Some(_) => {
-            return Err(LoiApi::new(
-                400_u16,
-                "Trường «kenh_id» phải là chuỗi.",
-                Some("invalid_request_error"),
-                Some("invalid_request"),
-            ));
-        }
+    let mut chuoi = |khoa: &str| match obj.remove(khoa) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => Err(LoiApi::new(
+            400_u16,
+            format!("Trường «{khoa}» phải là chuỗi."),
+            Some("invalid_request_error"),
+            Some("invalid_request"),
+        )),
     };
+    let (kenh_id, bot) = (chuoi("kenh_id")?, chuoi("bot")?);
 
     let noi_dung = match obj.remove("noi_dung") {
         None => Value::Object(Map::new()),
@@ -745,7 +819,7 @@ async fn doc_than_gui(req: Request) -> Result<(Option<String>, Value, usize), Lo
         }
     };
 
-    Ok((kenh_id, noi_dung, bytes.len()))
+    Ok(ThanGui { kenh_id, bot, noi_dung, do_dai: bytes.len() })
 }
 
 /// Xử lý `POST /api/gui/{module}`.
@@ -778,21 +852,24 @@ async fn xu_ly_gui_ra(state: &AppState, module: &str, req: Request) -> Result<Re
     }
 
     let id_khoa = danh_tinh.id.clone();
-    let (kenh_id, noi_dung, do_dai) = doc_than_gui(req).await?;
+    let than = doc_than_gui(req).await?;
     let kenh = gui_den_dich_voi_do_dai(
         state,
         module,
-        kenh_id.as_deref(),
-        noi_dung,
+        than.kenh_id.as_deref(),
+        than.bot.as_deref(),
+        than.noi_dung,
         &id_khoa,
-        do_dai,
+        than.do_dai,
     )
-    .await?;
+    .await
+    .map_err(|e| e.api)?;
 
-    Ok(json_no_store(json!({
-        "ok": true,
-        "kenh": kenh,
-    })))
+    let mut ra = json!({"ok": true, "kenh": kenh});
+    if let Some(b) = ten_bot(state, module, &kenh) {
+        ra["bot"] = json!(b);
+    }
+    Ok(json_no_store(ra))
 }
 
 /// Dựng router con cho `/api/gui/{module}`.

@@ -5,32 +5,21 @@
 //! được cấp một module lại nhìn thấy cả nhà.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 
 use super::loa::Loa;
 use crate::AppState;
-use crate::quan_tri::{gui_ra, kenh_vao, so_thiet_bi, thiet_bi};
+use crate::quan_tri::gui_ra::LoiGui;
+use crate::quan_tri::{gui_ra, kenh_vao, so_thiet_bi, thiet_bi, thong_bao};
 use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
-
-/// Tin gửi cho một người gặp trần gửi ra thì chờ tối đa chừng này rồi mới bỏ.
-const CHO_LUOT_GUI: Duration = Duration::from_secs(180);
-
-/// Gửi cho một người không xong. `chac_chua_gui`: biết chắc tin chưa tới nơi nhận và gửi lại có ích; `false` khi không biết (hết giờ
-/// chờ, đứt giữa chừng) hoặc nơi nhận từ chối hẳn, lúc đó gửi lại có thể thành hai tin hoặc vô ích.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LoiGui {
-    pub chac_chua_gui: bool,
-    pub thong_diep: String,
-}
 
 #[derive(Clone)]
 pub struct CongNha(pub(super) AppState);
 
 impl CongNha {
-    pub(super) fn moi(state: &AppState) -> Self {
+    pub fn moi(state: &AppState) -> Self {
         Self(state.clone())
     }
 
@@ -115,28 +104,15 @@ impl CongNha {
     }
 
     /// Gửi riêng cho một người, về đúng nơi người đó đã nhắn. Nơi gọi phải lấy `noi_gui` và `nguoi` từ tin người đó gửi, không
-    /// từ chữ của AI.
+    /// từ chữ của AI. Lỗi nói rõ có chắc tin chưa đi để nơi gọi biết gửi lại có sinh tin đôi không.
     pub async fn gui_nguoi(&self, module: &str, noi_gui: &str, nguoi: &str, van_ban: &str) -> Result<(), LoiGui> {
         let tin = json!({"van_ban": van_ban, "nguoi_nhan": nguoi});
-        // Bản tạm: mới phân biệt được trần của cổng. Lỗi của chính kênh (chưa nối được, 429/5xx của API) đều coi là không chắc.
-        let kq = gui_ra::gui_cho_luot(&self.0, module, Some(noi_gui), tin, "tro-ly", CHO_LUOT_GUI).await;
-        kq.map(drop).map_err(|e| LoiGui { chac_chua_gui: e.ma == 429, thong_diep: e.thong_diep })
+        gui_ra::gui_cho_luot(&self.0, module, Some(noi_gui), tin, "tro-ly", gui_ra::CHO_LUOT_NEN).await.map(drop).map_err(LoiGui::from)
     }
 
-    /// Báo tin cho chủ nhà qua các nơi nhận đã khai ở sổ thiết bị (`cau_hinh_bao.dich`). Tới được một nơi là đạt.
+    /// Báo tin cho chủ nhà; mã module là mã sự kiện trong sổ thông báo, nơi quản trị bật/tắt và chọn kênh riêng. Tới được một nơi là
+    /// đạt. `Err` là chưa tin nào đi: người gọi giữ tin lại để thử sau.
     pub async fn bao(&self, module: &str, van_ban: &str) -> Result<(), String> {
-        let so = so_thiet_bi::doc_so_thiet_bi(&self.0).map_err(|e| e.thong_diep)?;
-        let dich = so["cau_hinh_bao"]["dich"].as_array().cloned().unwrap_or_default();
-        let mut loi = "chưa khai nơi nhận báo tin".to_string();
-        let mut toi = false;
-        for d in dich {
-            let Some(kenh) = d["module"].as_str().filter(|s| !s.is_empty()) else { continue };
-            let noi = d["kenh_id"].as_str().filter(|s| !s.is_empty());
-            match gui_ra::gui_den_dich(&self.0, kenh, noi, json!({"van_ban": van_ban}), module).await {
-                Ok(_) => toi = true,
-                Err(e) => loi = format!("{kenh}: {}", e.thong_diep),
-            }
-        }
-        if toi { Ok(()) } else { Err(loi) }
+        thong_bao::gui(&self.0, module, van_ban).await
     }
 }

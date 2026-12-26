@@ -24,6 +24,7 @@ use crate::loi::LoiApi;
 use crate::module_rust::TinRieng;
 use crate::quan_tri::gui_ra;
 use crate::quan_tri::so_thiet_bi;
+use crate::quan_tri::thong_bao;
 use crate::quan_tri::tien_ich::{
     bo_dau, doc_than_json_mac_dinh, env_usize, ghi_nguyen_tu_quyen, json_no_store, loi_no_store,
     percent_decode_path,
@@ -431,7 +432,7 @@ async fn gui_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_nhan: 
     if let Err(e) = gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", cho).await {
         tracing::warn!(
             module = %module,
-            ma_loi = e.code.as_deref().unwrap_or("loi"),
+            ma_loi = e.api.code.as_deref().unwrap_or("loi"),
             "Kênh vào không thể gửi trả lời"
         );
     }
@@ -499,34 +500,9 @@ async fn ghi_nhan_va_bao_nguoi_la(
     };
 
     if can_bao && bat_bao_nguoi_la() {
-        let Ok(so_tb) = so_thiet_bi::doc_so_thiet_bi(state) else {
-            return;
-        };
-        let Some(ch) = so_tb.get("cau_hinh_bao").and_then(Value::as_object) else {
-            return;
-        };
-        if !ch.get("bat").and_then(Value::as_bool).unwrap_or(false) {
-            return;
-        }
-        let Some(ds_dich) = ch.get("dich").and_then(Value::as_array) else {
-            return;
-        };
         let ten_hien = ten_tu_khai.unwrap_or("không tên");
-        let tin_bao = json!({
-            "van_ban": format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}."),
-        });
-        for d in ds_dich {
-            let Some(mid) = d.get("module").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let kid = d.get("kenh_id").and_then(Value::as_str).filter(|s| !s.is_empty());
-            if gui_ra::gui_den_dich(state, mid, kid, tin_bao.clone(), "kenh_vao")
-                .await
-                .is_err()
-            {
-                tracing::warn!(module = %mid, "Gửi tin báo người lạ thất bại");
-            }
-        }
+        let cau = format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}.");
+        thong_bao::bao_loi(state, thong_bao::NGUOI_LA, &cau).await;
     }
 }
 

@@ -386,7 +386,8 @@ impl Email {
     async fn gui(&self, kenh: &str, nd: &Value) -> Result<(), String> {
         let hop = self.ds.iter().find(|h| h.id == kenh && h.bat).ok_or("Không có hộp thư này.")?;
         let chu = |k: &str| nd.get(k).and_then(Value::as_str).unwrap_or("");
-        let than = chu("van_ban");
+        let kieu = super::kieu_chu::doc(chu("van_ban"));
+        let than = kieu.chu.as_str();
         let tep = nd.get("_tep").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         if than.trim().is_empty() && tep.is_empty() {
             return Err("Chưa có nội dung thư.".into());

@@ -1084,7 +1084,7 @@ Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một d
 
 | Module | Làm được | Khác bản Python | Chưa có |
 |---|---|---|---|
-| `telegram-bot` | gửi chữ tới đích đã khai, tách tin dài, chủ đề | chỉ gửi lại khi chưa nối được (hết giờ thì không, tránh gửi trùng); bị giới hạn nhịp tới 10 giây thì chờ rồi gửi; đếm độ dài theo UTF-16 | gửi tệp (báo hỏng, không lặng lẽ bỏ tệp) |
+| `telegram-bot` | gửi chữ tới đích đã khai, tách tin dài, chủ đề; nhận tin bằng hỏi vòng hoặc webhook (mặc định tắt) | chỉ gửi lại khi chưa nối được (hết giờ thì không, tránh gửi trùng); mốc đã nhận được ghi xuống đĩa trước khi xử lý nên khởi động lại không chạy lại lệnh cũ; bị giới hạn nhịp tới 10 giây thì chờ rồi gửi; đếm độ dài theo UTF-16 | gửi tệp (báo hỏng, không lặng lẽ bỏ tệp) |
 | `adguard` | số liệu, top miền bị chặn, top máy, bật/tắt bảo vệ | mất kết nối thì số liệu báo không hợp lệ, không giữ số cũ; cho biết còn bao lâu tự bật lại; tắt/bật xong hỏi lại trạng thái rồi mới báo xong; nhận cả `https://`; chỉ gọi địa chỉ mạng nhà | — |
 | `tuya` | đèn, ổ cắm, rèm, quạt, điều hoà, cảm biến; qua đám mây và thẳng trong mạng nhà (giao thức 3.1, 3.3) | giá trị có hệ số được đổi ra số thật (253 → 25,3 °C); lệnh đi trong nhà trước, không nối được mới qua đám mây; ngành tự khai chỉ được tin khi đám mây đã trả lời; giữ đệm vì Tuya tính lượt gọi | giao thức 3.4/3.5; dò thiết bị bằng gói quảng bá |
 | `khoa-cua` | trạng thái, ai mở cửa, đặt tên cho mã, mở/đóng (mặc định tắt) | **`lock_motor_state = true` là đang mở** theo tài liệu Tuya, bản Python hiểu ngược; đọc nhật ký hỏng thì báo hỏng; `lenh_mo` nhận `ve` để mở theo đường xin vé; nhật ký dùng chung của lõi (ghi ý định trước khi ra lệnh) | báo tin ngay khi có người mở cửa; chuỗi băm riêng của nhật ký |
@@ -1187,7 +1187,12 @@ bị thay, nên module không phải tự canh lúc nào dừng.
 kiểm tham số, mức rủi ro và nhật ký; việc nào cần người xác nhận thì không chạy được bằng đường này. Hành động trả lại dữ liệu của
 module khác phải khai `chi_quan_tri`. Trạng thái thiết bị có thêm cờ `mat_ket_noi` do module đặt khi không liên lạc được với thiết
 bị, để không phải đoán theo câu chữ. Nơi nhận báo tin dùng chung `cau_hinh_bao.dich` của sổ thiết bị (`PUT /api/so-thiet-bi/bao`,
-hoặc hành động `dat_noi_nhan` của `nha-tien-ich`).
+hoặc hành động `dat_noi_nhan` của `nha-tien-ich`); từng sự kiện có thể tắt hay chọn kênh riêng ở `/api/thong-bao`
+(`quan_tri/thong_bao.rs`, mã sự kiện là mã module). Tin gặp trần gửi ra thì chờ tới lượt, tối đa 180 giây, không bỏ.
+
+**Kiểu chữ của tin gửi** (`module_rust/kieu_chu.rs`): module viết một khuôn chung (`# tiêu đề`, `---`, `1.`, `**đậm**`), mỗi kênh đổi
+sang kiểu của mình bằng danh sách vị trí UTF-16 kèm chữ thuần: Telegram `entities` (đậm), Zalo Bot `text_styles` và Zalo cá nhân
+`styles` (đỏ, đậm, cỡ lớn). Không gửi HTML/Markdown của kênh nên chữ từ ngoài không thành thẻ hay liên kết giả.
 
 **Model chat riêng của module** (`ModuleRust::model_chat()` → `ModelChat`, tìm theo khả năng như `tra_loi_tin()`; lõi ở `v1_model_module.rs`
 không nêu tên module nào): trợ lý nhà hiện thành model `tro-ly/nha`. Khác nhà cung cấp trong `nha_cung_cap`: model này KHÔNG vào sổ model

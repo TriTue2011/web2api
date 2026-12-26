@@ -26,6 +26,7 @@ pub mod home_assistant;
 pub mod hoa_don;
 mod kho_tep;
 pub mod khoa_cua;
+pub mod kieu_chu;
 mod lich;
 pub mod lich_ics;
 mod loa;

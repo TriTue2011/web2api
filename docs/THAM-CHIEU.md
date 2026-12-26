@@ -57,7 +57,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `nha-tien-ich` (Nhà tiện ích) | Có — kịch bản, cảnh báo, nhận diện tình huống, giám sát điện, cảm biến ghép; có bản Rust | 23/10/2026 |
 | Module `tuvanhanh` (Tự vận hành) | Có — làm mới phiên, theo dõi sức khoẻ nguồn, khôi phục module lỗi, báo và hỏi chủ nhà; có bản Rust | 22/11/2026 |
 | Module `ho-so-google` + API hồ sơ Google (`GET`/`POST /api/danh-tinh`, `GET …/{id}/trang-thai`, `POST …/{id}/ma-2fa`, `DELETE …/{id}`) và tái dùng provider (`POST /api/tai-khoan/tai-dung`): một hồ sơ = một tài khoản Google đã đăng nhập sống; provider «Đăng nhập bằng Google» trong hồ sơ; CAPTCHA/xác minh → «cần người» + noVNC | Có — kiểm với dịch vụ trình duyệt giả + trình duyệt giả (NV92); **chưa kiểm với Google/dịch vụ thật** | 17/10/2026 |
-| Module `telegram-bot` (Telegram, kênh gửi ra văn bản qua Bot API) | Có — chuẩn `kenh_ra` (`POST /api/gui/telegram-bot`): một bot token, nhiều đích do chủ máy khai (đích → chat, không «bot mặc định»); tin dài tách ở ranh giới dòng (tối đa 5 tin); token chặn rò qua log (logger httpx/httpcore nâng lên WARNING, không `str()` ngoại lệ); `kenh_ra()` không token/chat_id thô; kiểm với máy chủ Telegram giả; **chưa kiểm với api.telegram.org thật** | 18/10/2026 |
+| Module `telegram-bot` (Telegram, kênh gửi ra văn bản qua Bot API) | Có — chuẩn `kenh_ra` (`POST /api/gui/telegram-bot`): một bot token, nhiều đích do chủ máy khai (đích → chat, không «bot mặc định»); tin dài tách ở ranh giới dòng (tối đa 5 tin); token chặn rò qua log (logger httpx/httpcore nâng lên WARNING, không `str()` ngoại lệ); `kenh_ra()` không token/chat_id thô; bản Rust nhận được tin bằng hỏi vòng hoặc webhook, mặc định tắt; kiểm với máy chủ Telegram giả; **chưa kiểm với api.telegram.org thật** | 18/10/2026 |
 | Module `zte-e2633` (nguồn máy mạng WiFi, chỉ đọc; **VAI TRÒ DỰ PHÒNG** — chỉ bật khi không có Home Assistant đọc ZTE, bộ phát có thể chỉ cho một phiên): đăng nhập bộ phát ZTE E2633, đọc danh sách máy WiFi thành thực thể C1 (`loai: may_mang`, `rui_ro_mac_dinh: doc`, `thuc_hien` luôn từ chối); `cai()` kiểm biên rồi lưu cấu hình ngay (đăng nhập thử chỉ sinh cảnh báo `ma_loi`/`canh_bao`); giữ MỘT phiên, hết phiên đăng nhập lại đúng 1 lần; `suc_khoe()` không đăng nhập lại mỗi lần (tối đa 1 lần mỗi `khoang_cach_dang_nhap_phut`, mặc định 10); bị từ chối → tạm ngừng 30 phút rồi tự hồi phục (trang lạ/token rỗng không tạm ngừng dài — phân loại bằng cấu trúc); đọc hỏng là lỗi, giữ dữ liệu cũ; `dia_chi` qua kiểm SSRF của `app/tu_xa.py` | Có — kiểm với bộ phát giả (đúng thứ tự trường + header `check`, hết phiên đăng nhập lại 1 lần, đọc hỏng giữ dữ liệu cũ, không trả «0 máy»); **chưa kiểm với bộ phát thật** (ánh xạ trường JSON suy từ tóm tắt giao thức) | 19/10/2026 |
 | Dịch vụ trình duyệt: các đường điều khiển có khoá (`/ho-so/{id}/dieu-khien/gianh|nha`, `/dieu-huong`, `/dien`, `/bam`, `/cho`, `/tin-hieu`, `/cookie-truc-tiep`, `/chup-trang-thai`) qua máy khách Marionette thư viện chuẩn (`dich-vu/trinh-duyet/marionette.py`); cổng Marionette chỉ loopback trong container; `TrinhDuyetThat` trong module `vnc-xa`; cầu nối lõi `app/khoi_phuc_phien.lay_trinh_duyet_that` | Có — kiểm với máy chủ giả (NV92); **chưa kiểm với Firefox thật** | 17/10/2026 |
 | Nguồn module từ git: báo module mới/bản mới, cài, tự cập nhật có điều kiện, lần đầu thêm nguồn thì cập nhật module đang có | Có (chưa thử với GitHub thật) | 0.1.0-khung · 10–11/10/2026 |
@@ -2576,8 +2576,8 @@ cắt 4000, bỏ ký tự điều khiển). Mã nguồn: `modules/zalo-ca-nhan/`
 **Mô tả.** Kênh gửi ra văn bản qua Bot API công khai của Telegram (`POST
 https://api.telegram.org/bot<TOKEN>/sendMessage`), theo chuẩn `kenh_ra`
 (docs/CHUAN-MODULE.md mục 8): sổ thiết bị (NV107) và mọi chỗ khác gửi qua
-`POST /api/gui/telegram-bot`. Chỉ GỬI RA — không nhận tin vào, không webhook,
-không bot trả lời. Mã nguồn: `modules/telegram-bot/`. Tiền tố model: `telegram`
+`POST /api/gui/telegram-bot`. Bản Python chỉ gửi ra; bản Rust nhận tin nếu quản trị
+bật `nhan_tin` (mặc định tắt). Mã nguồn: `modules/telegram-bot/`. Tiền tố model: `telegram`
 (module tiện ích, không trò chuyện). Hạng: `A` (mã của dự án).
 
 **Cần gì.**
@@ -2787,6 +2787,8 @@ giao thức tự viết, không thêm gói). Hạng: `A` (mã của dự án). T
 | `bat_kid_control` | Không | Mặc định `true`. «true» đọc tốc độ từng máy qua /ip/kid-control/device/print nếu router hỗ trợ. |
 | `bot_token` | Có | Token bot từ @BotFather. Lưu riêng dạng bí mật, không trả lại; trong lúc gọi, logger `httpx`/`httpcore` bị nâng lên WARNING vì token nằm trong URL. |
 | `dich` | Không | Danh sách đích dạng JSON: `[{"id", "ten", "chat_id", "chu_de"?}]`. `id` do chủ máy đặt, duy nhất; `chat_id` là id chat Telegram; `chu_de` là id chủ đề (topic) trong nhóm, tuỳ chọn. Đích nào gửi tới chat nào do đích đã khai quyết định — không có «bot mặc định». |
+| `nhan_tin` | Không | Cách nhận tin (bản Rust): trống hoặc `tat` là không nhận; `hoi_vong` là máy tự hỏi Telegram; `webhook` là Telegram gọi vào `/api/webhook/telegram-bot/<bi_mat_webhook>`. Một token chỉ một nơi nhận được: đang có webhook hoặc máy khác đang hỏi thì báo lỗi, không tự gỡ của nơi kia |
+| `bi_mat_webhook` | Khi `webhook` | Chuỗi khó đoán từ 16 ký tự `[A-Za-z0-9_-]` nằm trong đường webhook; sai là `404` |
 | `dia_chi` | Có | URL gốc HA, http/https |
 | `token` | Có | Long-Lived Access Token — lưu riêng kho bí mật, không trả lại |
 | `kiem_chung_chi_tls` | Không | `true` (mặc định) kiểm chứng chỉ khi dùng https |
@@ -2938,7 +2940,10 @@ curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json
 
 **Giới hạn.**
 - Tin dài quá 4096 ký tự tự tách ở ranh giới dòng (tối đa 5 tin, phần dư cắt kèm
-  «…»); không gửi `parse_mode` (văn bản thuần).
+  «…»); không gửi `parse_mode`. Bản Rust đổi `# tiêu đề`, `**đậm**`, `1.` thành chữ
+  đậm bằng `entities`; Telegram từ chối thì gửi lại chữ thuần một lần.
+- Nhận tin (bản Rust): chỉ chữ, chỉ chat riêng của người đã được cấp vai; tin nhóm, tin
+  của bot, tin gửi thay mặt kênh và tin cũ hơn 10 phút bị bỏ (đếm ở trạng thái module).
 - Lỗi mạng thử lại tối đa 1 lần; 429 (`retry_after`) báo thất bại, không ngủ dài.
 - **Chưa kiểm với api.telegram.org thật** (kiểm với máy chủ Telegram giả cục bộ).
 
@@ -5320,6 +5325,9 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/kenh-vao/la` | Có | Danh sách người lạ gần đây nhắn tin tới bot |
 | `GET /api/kenh-vao/lenh` | Có | Danh sách các lệnh đã đăng ký trong lõi kèm vai tối thiểu |
 | `GET /api/kenh-vao/trang-thai` | Có | Thống kê số liệu kênh vào: `nhan`, `trung`, `vuot_han`, `tu_choi`, `lenh_chay`, `loi_kho` |
+| `GET /api/thong-bao` | Có | Sổ thông báo: mỗi sự kiện (mã module phát, hoặc `nguoi_la`, `tai_khoan` của lõi) đang bật/tắt, gửi tới đâu, vì sao không gửi (`khong_gui_vi`), lần cuối ra sao; `nguon` là `rieng` hoặc `dung_chung` (theo `PUT /api/so-thiet-bi/bao`); kèm mọi kênh chọn được và bot của nó |
+| `PUT /api/thong-bao/{ma}` | Có | Đặt riêng một sự kiện: `{"bat": bool, "dich": [{"module", "kenh_id"?, "bot"?}]}`. Bật mà không chọn nơi nhận → `400`; đã đặt riêng thì không rơi về nơi nhận chung, kể cả khi tắt |
+| `DELETE /api/thong-bao/{ma}` | Có | Bỏ phần đặt riêng, sự kiện lại theo nơi nhận chung |
 | `GET /api/phe-duyet` | Có | Danh sách yêu cầu hành động đang chờ phê duyệt |
 | `POST /api/phe-duyet/{id}/duyet` | Có | Quản trị phê duyệt và thực thi yêu cầu trong hàng chờ |
 | `POST /api/phe-duyet/{id}/tu-choi` | Có | Quản trị từ chối và huỷ bỏ yêu cầu trong hàng chờ |
@@ -5373,7 +5381,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /novnc/s/{phien}/{duong:path}` | Không (phiên trong đường dẫn) | Proxy ngược HTTP (chỉ GET/HEAD, khác → `405`) tới đích đã ghim của hồ sơ suy ra từ phiên; mọi phản hồi mang CSP `sandbox` (origin mờ) |
 | `GET /novnc/s/{phien}/websockify` | Không (phiên trong đường dẫn) | Proxy WebSocket hai chiều tới đích; bị đóng khi thu hồi/đóng hồ sơ/phiên hết hạn |
 | `* /v1/{duong:path}` | Có | Bắt mọi đường `/v1` chưa có: `404` `unknown_endpoint` đúng khuôn OpenAI; sai phương thức thì `405` kèm `Allow` suy từ router; thừa `/` cuối mà bỏ đi thì khớp một đường có thật (cả phương thức) thì `307` sang đường đó, giữ query |
-| `POST /api/gui/{module}` | Có (khoá quản trị/khách + phạm vi `gui:<module>`) | Cổng gửi ra đích danh của lõi: module khai `cung_cap: ["kenh_ra"]`, liệt kê đích qua `kenh_ra()` (`[{id, ten}]`), gửi qua `gui_tin(dich, noi_dung)`. `kenh_id` BẮT BUỘC khi module có > 1 đích (`400` `kenh_required`, không đoán đích đầu); đích lạ → `404`. Trần 20 tin/phút theo (khoá, module) và 8 lượt đồng thời toàn cục (vượt → `429` + `Retry-After`); nội dung ≤ 16 KiB (`413`). Kết quả module phải là dict có `ok` là bool thật (sai → `502`); lỗi thô nhà cung cấp không lộ ra phản hồi. Phản hồi `{"ok": true, "kenh": "<id>"}`; nhật ký kênh `gui_ra` chỉ ghi module, `kenh_id` đã băm, mã kết quả, độ dài — không nội dung, không token |
+| `POST /api/gui/{module}` | Có (khoá quản trị/khách + phạm vi `gui:<module>`) | Cổng gửi ra đích danh của lõi: module khai `cung_cap: ["kenh_ra"]`, liệt kê đích qua `kenh_ra()` (`[{id, ten}]`), gửi qua `gui_tin(dich, noi_dung)`. `kenh_id` BẮT BUỘC khi module có > 1 đích (`400` `kenh_required`, không đoán đích đầu); `bot` (tên hoặc mã bot, tuỳ chọn) nêu đích danh bot gửi: không có → `404` `bot_khong_co`, chưa có người nhận → `400` `bot_chua_co_nguoi_nhan`, đích của bot khác → `400` `bot_khong_khop`; module nhiều bot mà không nêu cả hai → `400` `bot_required`; phản hồi kèm `bot` đã gửi; đích lạ → `404`. Trần 20 tin/phút theo (khoá, module) và 8 lượt đồng thời toàn cục (vượt → `429` + `Retry-After`); nội dung ≤ 16 KiB (`413`). Kết quả module phải là dict có `ok` là bool thật (sai → `502`); lỗi thô nhà cung cấp không lộ ra phản hồi. Phản hồi `{"ok": true, "kenh": "<id>"}`; nhật ký kênh `gui_ra` chỉ ghi module, `kenh_id` đã băm, mã kết quả, độ dài — không nội dung, không token |
 
 Năm route mật khẩu VNC và công tắc noVNC (NV305) chọn **chung một tập ứng viên** trong các module đang chạy: module có ít nhất một phương thức callable trong `dat_mat_khau_vnc`, `trang_thai_mat_khau_vnc`, `hien_mat_khau_vnc`, `bat_tat_novnc`, `trang_thai_novnc`, bất kể ID. Không có ứng viên → `404`; nhiều hơn một → `409`, kể cả khi một module chỉ đọc và module kia chỉ ghi, hoặc một module đủ cả năm và module kia chỉ hỗ trợ một phần; không gọi module nào khi mơ hồ. Đúng một ứng viên nhưng thiếu phương thức cần gọi → `501`. Không tự chọn module đầu tiên, không chọn riêng theo route, không nhận lựa chọn controller từ body/query. Module cũ chỉ hỗ trợ đặt/đọc trạng thái vẫn dùng được hai route cũ. Không xác thực → `401`; tài khoản thường hoặc khoá khách → `403`.
 

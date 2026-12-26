@@ -11,8 +11,9 @@ use super::giao_thuc::ta_trang_thai;
 use super::kho::{CHUA_GUI, Giao, Hen, KHONG_CHAC, Kho, Tin};
 use super::doc_lai::DocLai;
 use super::{Kq, NHA, TroLy, ViecRo, ket_qua_ngoai, loi_ngoai};
-use crate::module_rust::cong_nha::{CongNha, LoiGui};
+use crate::module_rust::cong_nha::CongNha;
 use crate::module_rust::sach;
+use crate::quan_tri::gui_ra::LoiGui;
 use crate::rieng_tu::che::an_bi_mat;
 use crate::thoi_gian::unix_now_secs;
 
