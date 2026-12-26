@@ -18,6 +18,9 @@ use chung_module::{KHOA_QT, Tam, goi, khoa_khach, qt};
 const T_HET: &str = "token-gia-het-luot-0001";
 const T_TOT: &str = "token-gia-con-luot-0002";
 const T_SAI: &str = "token-gia-sai-000000003";
+// Hai token mà lúc cài (kiểm bằng câu «xin chào») còn dùng được, sau đó máy giả trả 403 trơn như lớp chặn mạng.
+const T_CHAN_A: &str = "token-gia-chan-a-0000005";
+const T_CHAN_B: &str = "token-gia-chan-b-0000006";
 const HUB: &str = "khoa-gia-model-hub-0001";
 const ANH: &str = "data:image/png;base64,iVBORw0KGgoH";
 
@@ -51,6 +54,10 @@ fn tra(duong: &str, khoa: &str, than: &str) -> Response {
     let het = than.contains(T_HET);
     match duong {
         _ if than.contains(T_SAI) => js(200, json!({"code": 401, "vi_message": format!("Token {T_SAI} không hợp lệ")})),
+        // 403 trơn (không mã cấu trúc): giống lớp chặn mạng/vùng, không nói gì về token.
+        "/tts/speech_synthesis" if (than.contains(T_CHAN_A) || than.contains(T_CHAN_B)) && !than.contains("xin chào") => {
+            js(403, json!({"code": 403, "vi_message": "Forbidden"}))
+        }
         // Lúc cài token này còn lượt, sau đó mới hết.
         "/tts/speech_synthesis" if het && !than.contains("xin chào") => js(429, json!({"code": 429, "vi_message": "Hết lượt"})),
         "/tts/speech_synthesis" => tieng("TRAI-NGHIEM"),
@@ -206,4 +213,57 @@ async fn chi_co_mot_nguon() {
     assert!(nghe(&st, KHOA_QT).await.2.contains("từ hub"));
     let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("bien-so", true)).await;
     assert!(ma == 501 && v.to_string().contains("Trải nghiệm"), "{ma} {v}");
+}
+
+/// Token đã gọi (theo thứ tự) cho việc đọc, bỏ `bo_qua` lượt đầu (các lượt kiểm khi cài).
+fn token_da_goi_doc(so: &So, bo_qua: usize) -> Vec<String> {
+    da_goi(so, "/tts/speech_synthesis")
+        .iter()
+        .skip(bo_qua)
+        .map(|t| serde_json::from_str::<Value>(t).expect("JSON")["token"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn token_403_tron_chi_nghi_khi_token_sau_doc_duoc() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_CHAN_A, T_TOT]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    for _ in 0..2 {
+        assert_eq!(doc(&st, Value::Null).await, (200, "audio/mpeg".into(), "TRAI-NGHIEM".into()));
+    }
+    // Lượt 1: A bị 403 rồi T_TOT đọc được ⇒ lúc đó mới cho A nghỉ; lượt 2 không gọi A nữa.
+    assert_eq!(token_da_goi_doc(&so, truoc), [T_CHAN_A, T_TOT, T_TOT]);
+}
+
+#[tokio::test]
+async fn moi_token_cung_403_tron_thi_khong_token_nao_bi_ghi_nghi() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_CHAN_A, T_CHAN_B]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    for _ in 0..2 {
+        let (ma, _, than) = doc(&st, Value::Null).await;
+        assert_eq!(ma, 502, "{than}");
+        assert!(than.contains("upstream_forbidden"), "mọi token cùng 403 phải báo upstream_forbidden: {than}");
+        assert!(!than.contains(T_CHAN_A) && !than.contains(T_CHAN_B), "lộ token: {than}");
+    }
+    // Không ai bị đánh dấu: lượt 2 vẫn thử lại cả hai token (trước đây lượt 2 trả 429 «đang nghỉ» mà không gọi).
+    assert_eq!(token_da_goi_doc(&so, truoc), [T_CHAN_A, T_CHAN_B, T_CHAN_A, T_CHAN_B]);
+}
+
+#[tokio::test]
+async fn token_403_roi_token_sau_het_luot_thi_token_403_khong_bi_ghi() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_CHAN_A, T_HET]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    assert_eq!(doc(&st, Value::Null).await.0, 429);
+    assert_eq!(doc(&st, Value::Null).await.0, 502);
+    // T_HET (429) nghỉ ngay; T_CHAN_A chưa có bằng chứng nên lượt 2 vẫn được thử lại.
+    assert_eq!(token_da_goi_doc(&so, truoc), [T_CHAN_A, T_HET, T_CHAN_A]);
 }

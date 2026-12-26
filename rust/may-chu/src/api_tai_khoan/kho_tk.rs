@@ -1493,6 +1493,7 @@ pub(crate) fn ban_cong_khai(
         ra.insert("nhan".to_owned(), json!(nhan_esc));
         ra.insert("co_bi_mat".to_owned(), json!(!str_cua(ban_ghi, "bi_mat").is_empty()));
         ra.insert("trang_thai".to_owned(), json!(str_cua(ban_ghi, "trang_thai")));
+        ra.insert("bi_cam".to_owned(), json!(bi_cam(ban_ghi)));
         ra.insert("cap_nhat".to_owned(), json!(cap_nhat));
         ra.insert("dung".to_owned(), dung);
         ra.insert("han_muc".to_owned(), han_muc);
@@ -1555,6 +1556,7 @@ pub(crate) fn ban_cong_khai(
             json!(!str_cua(ban_ghi, "totp_secret").is_empty()),
         );
         ra.insert("trang_thai".to_owned(), json!(str_cua(ban_ghi, "trang_thai")));
+        ra.insert("bi_cam".to_owned(), json!(bi_cam(ban_ghi)));
         ra.insert("cap_nhat".to_owned(), json!(cap_nhat));
         ra.insert("dung".to_owned(), dung);
         ra.insert("han_muc".to_owned(), han_muc);
@@ -2025,6 +2027,11 @@ pub(crate) fn ap_dung_luu(
     ban_ghi.insert("kieu_bi_mat".to_owned(), json!(kieu_moi));
     ban_ghi.insert("dia_chi".to_owned(), json!(dia_chi_moi));
     ban_ghi.insert("totp_secret".to_owned(), json!(totp_cuoi));
+    // Sửa hay lưu đè tài khoản đã bị nhà cung cấp khoá không mở khoá nó.
+    if let Some(luc) = cu_hieu_luc.filter(|c| bi_cam(c) && str_cua(c, "module_id") == module_moi).and_then(|c| c.get(BI_CAM_LUC)) {
+        TRANG_THAI_TAM_DUNG.clone_into(&mut tt_moi);
+        ban_ghi.insert(BI_CAM_LUC.to_owned(), luc.clone());
+    }
     ban_ghi.insert("trang_thai".to_owned(), json!(tt_moi));
     ban_ghi.insert("module_id".to_owned(), json!(module_moi));
     ban_ghi.insert("nhom".to_owned(), json!(nhom_moi));
@@ -2041,6 +2048,13 @@ pub(crate) fn ap_dung_luu(
 
     du_lieu.insert(id_final.clone(), Value::Object(ban_ghi.clone()));
     Ok((ban_ghi, id_final, thong_tin_doi))
+}
+
+/// Lúc nhà cung cấp khoá tài khoản mà bản ghi được giữ lại; có nó thì bản ghi dừng vĩnh viễn, chỉ gỡ bằng cách xoá.
+pub(crate) const BI_CAM_LUC: &str = "bi_cam_luc";
+
+pub(crate) fn bi_cam(ban_ghi: &Map<String, Value>) -> bool {
+    ban_ghi.get(BI_CAM_LUC).is_some_and(Value::is_number)
 }
 
 pub(crate) fn lay_thoi_gian_hien_tai() -> i64 {

@@ -484,6 +484,17 @@ class BrowserPool:
     def _han_khong_hoat_dong(self, profile: str) -> float:
         return HAN_KHONG_HOAT_DONG_TAY_GIAY if self.is_manual(profile) else HAN_KHONG_HOAT_DONG_GIAY
 
+    async def len_tren(self, profile: str) -> bool:
+        """W2A: đưa cửa sổ của hồ sơ lên trước. Các trình duyệt cùng nằm chồng kín trên một màn hình, không gọi thì người mở màn
+        hình có thể thấy cửa sổ của tài khoản khác. Chỉ đụng trình duyệt đang mở; tính là có người xem nên gia hạn chờ."""
+        entry = self._contexts.get(profile)
+        trang = [p for p in entry.ctx.pages if not p.is_closed()] if entry is not None else []
+        if not trang:
+            return False
+        await asyncio.wait_for(trang[-1].bring_to_front(), timeout=5)
+        self.ghi_nhan_xem(profile)
+        return True
+
     async def _quet_nhan_roi(self, now: float) -> list:
         """Một lượt quét đóng trình duyệt nhàn rỗi/quá hạn. Trả danh sách hồ sơ đã đóng.
 
