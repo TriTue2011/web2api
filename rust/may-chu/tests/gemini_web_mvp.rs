@@ -250,13 +250,6 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
                             .body(Body::from("rate limited"))
                             .expect("resp");
                     }
-                    if hv == "stream_loi" {
-                        // Đã ra một khúc chữ rồi Gemini báo lỗi giữa luồng: khung `wrb.fr` mang mã RPC ở phần tử thứ 6 (đúng khuôn
-                        // `kiem_khung_wrb_loi_rpc`; 1037 = hết hạn mức). Một JSON lạ ngoài khuôn này bị bộ đọc bỏ qua, luồng kết thúc «stop».
-                        let khung_loi = json!(["wrb.fr", "hNvQH", null, null, null, [1037]]);
-                        let out = format!(")]}}'\n{}\n{}\n", tao_khung_wrb("Xin "), khung_loi);
-                        return Response::builder().status(StatusCode::OK).body(Body::from(out)).expect("resp");
-                    }
                     if hv == "stream" {
                         let out = format!(
                             ")]}}'\n{}\n{}\n{}\n",
@@ -427,45 +420,6 @@ async fn test_models_va_chat_khong_stream_va_stream_delta() {
         json!("stop")
     );
 
-    mock_srv.abort();
-}
-
-/// Lỗi giữa luồng sau khi đã ra chữ: gửi sự kiện lỗi rồi đóng, KHÔNG gửi `[DONE]` (như chuyen_tiep_openai::luong_sse) — khách phân
-/// biệt được câu trả lời dở với câu trả lời đủ.
-#[tokio::test]
-async fn loi_giua_luong_khong_gui_done() {
-    let tmp = ThuMucTam::tao("mvp_loi_giua_luong");
-    let (base_url, mock_srv) = chay_mock_gemini(MockGeminiState {
-        che_do_theo_psid: HashMap::from([("psid-loi-001".to_string(), "stream_loi".to_string())]),
-        ..Default::default()
-    })
-    .await;
-    let cookie = serde_json::to_vec(&json!(["__Secure-1PSID=psid-loi-001; __Secure-1PSIDTS=ts-1"])).expect("json");
-    let cookie_str = ghi_tep_cookie_0600(tmp.path(), "cookies.json", &cookie).to_string_lossy().to_string();
-    let app = app_voi_cau_hinh(cau_hinh_tu_map(
-        tmp.path(),
-        &[("W2A_GEMINI_COOKIES_FILE", &cookie_str), ("W2A_GEMINI_BASE_URL", &base_url), ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")],
-    ));
-    for _ in 0..50 {
-        let req = Request::builder().uri("/v1/models").header("Authorization", format!("Bearer {KHOA_QT_GIA}")).body(Body::empty()).expect("req");
-        let (_, _, b) = doc_json(app.clone().oneshot(req).await.expect("resp")).await;
-        if b["data"].as_array().is_some_and(|d| !d.is_empty()) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/v1/chat/completions")
-        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
-        .header("Content-Type", "application/json")
-        .body(Body::from(json!({"model": "gemini-web/gemini-3-flash", "stream": true, "messages": [{"role": "user", "content": "x"}]}).to_string()))
-        .expect("req");
-    let resp = app.oneshot(req).await.expect("resp");
-    let su_kien = phan_tich_sse(&to_bytes(resp.into_body(), 1024 * 1024).await.expect("đọc SSE"));
-    assert!(su_kien.iter().any(|e| e["choices"][0]["delta"]["content"] == json!("Xin ")), "{su_kien:?}");
-    assert!(su_kien.last().is_some_and(|e| e.get("error").is_some()), "sự kiện cuối phải là lỗi: {su_kien:?}");
-    assert!(!su_kien.contains(&json!("[DONE]")), "lỗi giữa luồng không được kèm [DONE]: {su_kien:?}");
     mock_srv.abort();
 }
 

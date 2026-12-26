@@ -16,7 +16,7 @@ pub(crate) mod cong;
 mod khung;
 mod noise;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -113,20 +113,33 @@ fn co(v: &Value) -> bool {
     !v.is_null() && v != ""
 }
 
-/// Các tin trợ lý trả lời lượt này: bỏ tin trước mốc và tin Muse tự đẩy (chúng trỏ tới một tin khác).
-fn tin_tra_loi(lich_su: &Value, moc: u64) -> impl Iterator<Item = &Value> {
+/// Mã của một tin; thiếu mã thì dùng số thứ tự (không bao giờ trùng tin khác).
+fn ma_tin(sk: &Value) -> String {
+    [&sk["payload"]["message_id"], &sk["message_id"]].into_iter().find(|v| co(v)).unwrap_or(&sk["seq"]).to_string()
+}
+
+/// Mã các tin trợ lý đã có trong lịch sử. Muse cập nhật tin đang viết TẠI CHỖ (cùng mã, `seq` mới), nên tin viết dở của lượt
+/// trước mà viết tiếp sau khi lượt này đã gửi sẽ mang `seq` lớn hơn mốc: phải loại theo mã, không chỉ theo `seq`.
+fn ma_tin_da_co(lich_su: &Value) -> HashSet<String> {
+    lich_su["chat_events"].as_array().into_iter().flatten().filter(|sk| sk["event_name"] == "message.assistant").map(ma_tin).collect()
+}
+
+/// Các tin trợ lý trả lời lượt này: bỏ tin trước mốc, tin đã có từ trước lời nhắn (`cu`, xem `ma_tin_da_co`) và tin Muse tự đẩy
+/// (chúng trỏ tới một tin khác). Tin trả lời một lời nhắn không thể có trước lời nhắn đó.
+fn tin_tra_loi<'a>(lich_su: &'a Value, moc: u64, cu: &'a HashSet<String>) -> impl Iterator<Item = &'a Value> {
     lich_su["chat_events"].as_array().into_iter().flatten().filter(move |sk| {
         sk["event_name"] == "message.assistant"
             && so_thu_tu(sk) > moc
+            && !cu.contains(&ma_tin(sk))
             && !co(&sk["reply_to_message_id"])
             && !co(&sk["payload"]["reply_to_message_id"])
     })
 }
 
 /// Địa chỉ tải các ảnh trợ lý gửi kèm, theo thứ tự.
-fn duong_anh(lich_su: &Value, moc: u64) -> Vec<String> {
+fn duong_anh(lich_su: &Value, moc: u64, cu: &HashSet<String>) -> Vec<String> {
     let mut ds = Vec::new();
-    for sk in tin_tra_loi(lich_su, moc) {
+    for sk in tin_tra_loi(lich_su, moc, cu) {
         for r in [&sk["resources"], &sk["payload"]["resources"]].into_iter().filter_map(Value::as_array).flatten() {
             let tep = r["uri"].as_str().and_then(|u| u.strip_prefix("sandbox://")).filter(|t| r["kind"] == "image" && t.starts_with("workspace/"));
             let Some(tep) = tep.filter(|t| !t.split('/').any(|p| p == "..")) else { continue };
@@ -145,9 +158,9 @@ fn duong_anh(lich_su: &Value, moc: u64) -> Vec<String> {
 
 /// Mọi tin trả lời lượt này đều đã được Muse đánh dấu `status = completed` (đo 25/12/2026: trường này có mặt khi tin trả
 /// lời xong, vắng khi đang viết). Chưa có tin nào thì chưa xong.
-fn tat_ca_xong(lich_su: &Value, moc: u64) -> bool {
+fn tat_ca_xong(lich_su: &Value, moc: u64, cu: &HashSet<String>) -> bool {
     let mut co_tin = false;
-    for sk in tin_tra_loi(lich_su, moc) {
+    for sk in tin_tra_loi(lich_su, moc, cu) {
         co_tin = true;
         if sk["payload"]["status"] != "completed" {
             return false;
@@ -156,24 +169,26 @@ fn tat_ca_xong(lich_su: &Value, moc: u64) -> bool {
     co_tin
 }
 
-fn gom_tra_loi(lich_su: &Value, moc: u64, biet: &mut BTreeMap<String, (u64, String)>) {
-    for sk in tin_tra_loi(lich_su, moc) {
+fn gom_tra_loi(lich_su: &Value, moc: u64, cu: &HashSet<String>, biet: &mut BTreeMap<String, (u64, String)>) {
+    for sk in tin_tra_loi(lich_su, moc, cu) {
         let p = &sk["payload"];
         let Some(chu) = [&p["display_text"], &p["content"]].into_iter().filter_map(Value::as_str).find(|s| !s.is_empty()) else {
             continue;
         };
-        let ma = [&p["message_id"], &sk["message_id"]].into_iter().find(|v| co(v)).unwrap_or(&sk["seq"]).to_string();
-        biet.insert(ma, (so_thu_tu(sk), chu.to_string()));
+        biet.insert(ma_tin(sk), (so_thu_tu(sk), chu.to_string()));
     }
 }
 
 /// Lượt đã gửi lời nhắn, đang chờ trợ lý. Giữ khoá của tài khoản tới khi xong hoặc khách ngắt; ngắt giữa chừng thì dấu
-/// `DoDang` ở lại trong khoá cho tới khi lượt sau chờ xong (chỉ nhánh «xong theo status» của `ke` mới xoá dấu).
+/// `DoDang` ở lại trong khoá cho tới khi lượt sau chờ xong (chỉ nhánh «xong theo status» của `ke`, và `cho_anh` khi ảnh đã
+/// tới mà mọi tin đã `completed`, mới xoá dấu).
 struct Luot {
     cong: Cong,
     giu: OwnedMutexGuard<Option<DoDang>>,
     nhip: Nhip,
     moc: u64,
+    /// Tin trợ lý đã có trước lời nhắn của lượt này (xem `ma_tin_da_co`).
+    cu: HashSet<String>,
     biet: BTreeMap<String, (u64, String)>,
     da_phat: String,
     chu_cuoi: Option<Instant>,
@@ -184,10 +199,31 @@ struct Luot {
 }
 
 impl Luot {
+    /// Chữ vừa tăng thêm: hạn tổng `toi_da` chỉ là trần cho lúc CHƯA có chữ nào hoặc Muse đứng im, nên mỗi lần có chữ mới thì tính
+    /// lại từ bây giờ (trả lời dài mà chữ vẫn ra đều không bị cắt giữa chừng). Dấu trong khoá đổi theo, kẻo lượt sau tưởng lượt này
+    /// đã quá hạn mà bỏ qua bước chờ.
+    fn co_chu_moi(&mut self, nay: Instant) {
+        self.chu_cuoi = Some(nay);
+        self.het_han = nay + self.nhip.toi_da;
+        *self.giu = Some(DoDang { moc: self.moc, het_han: self.het_han });
+    }
+
     fn tron(&self) -> String {
         let mut ds: Vec<&(u64, String)> = self.biet.values().collect();
         ds.sort();
         ds.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// Hỏi lịch sử thêm một lần (không chờ): chữ và ảnh của lượt này y như `truoc` và mọi tin vẫn `completed`. Hỏi lỗi thì
+    /// coi như chưa chắc ⇒ `false`, giữ dấu (an toàn: lượt sau tự chờ).
+    async fn con_nguyen(&mut self, truoc: &Value) -> bool {
+        let Ok(sau) = self.cong.hoi(LICH_SU).await else { return false };
+        let chup = |v: &Value| {
+            let mut chu = BTreeMap::new();
+            gom_tra_loi(v, self.moc, &self.cu, &mut chu);
+            (chu, duong_anh(v, self.moc, &self.cu))
+        };
+        tat_ca_xong(&sau, self.moc, &self.cu) && chup(&sau) == chup(truoc)
     }
 
     /// Chờ trợ lý gửi ảnh rồi tải về. Muse có thể nhắn vài chữ trước khi vẽ, nên chờ lâu hơn lúc trò chuyện.
@@ -199,7 +235,7 @@ impl Luot {
             }
             tokio::time::sleep(self.nhip.hoi).await;
             let v = self.cong.hoi(LICH_SU).await?;
-            let ds = duong_anh(&v, self.moc);
+            let ds = duong_anh(&v, self.moc, &self.cu);
             if !ds.is_empty() {
                 let mut anh = Vec::new();
                 for d in &ds {
@@ -207,13 +243,17 @@ impl Luot {
                     yeu_cau::kieu_anh(&b).ok_or(Hong::Dang("tệp Muse gửi không phải ảnh"))?;
                     anh.push(b);
                 }
+                // Ảnh đã tới và Muse báo mọi tin đã xong: lượt sau không cần chờ lượt này nữa (cùng tiêu chí `ke`).
+                if tat_ca_xong(&v, self.moc, &self.cu) && self.con_nguyen(&v).await {
+                    *self.giu = None;
+                }
                 return Ok(anh);
             }
-            gom_tra_loi(&v, self.moc, &mut self.biet);
+            gom_tra_loi(&v, self.moc, &self.cu, &mut self.biet);
             let du = self.tron();
             if du != self.da_phat {
                 self.da_phat = du;
-                self.chu_cuoi = Some(nay);
+                self.co_chu_moi(nay);
             }
         }
     }
@@ -235,8 +275,8 @@ impl Luot {
             let xong_lien = match self.cong.hoi(LICH_SU).await {
                 Ok(v) => {
                     loi_lien_tiep = 0;
-                    gom_tra_loi(&v, self.moc, &mut self.biet);
-                    let xong = tat_ca_xong(&v, self.moc);
+                    gom_tra_loi(&v, self.moc, &self.cu, &mut self.biet);
+                    let xong = tat_ca_xong(&v, self.moc, &self.cu);
                     let lien = xong && self.xong_truoc;
                     self.xong_truoc = xong;
                     lien
@@ -260,7 +300,7 @@ impl Luot {
             // Muse viết lại chữ đã phát thì không rút lại được: gửi nguyên bản mới thành đoạn sau.
             let moi = du.strip_prefix(self.da_phat.as_str()).map_or_else(|| format!("\n\n{du}"), str::to_string);
             self.da_phat = du;
-            self.chu_cuoi = Some(Instant::now());
+            self.co_chu_moi(Instant::now());
             return Ok(Some(moi));
         }
     }
@@ -272,12 +312,14 @@ impl Luot {
 async fn cho_luot_truoc(cong: &mut Cong, dd: DoDang, nhip: Nhip) -> Result<(), Hong> {
     let (mut xong_truoc, mut chu_truoc) = (false, None::<BTreeMap<String, (u64, String)>>);
     let mut doi_cuoi = Instant::now();
+    // Không lọc theo mã: ở đây chỉ để biết Muse còn viết hay không, tin viết dở của lượt trước viết tiếp thì càng phải chờ.
+    let khong = HashSet::new();
     loop {
         let v = cong.hoi(LICH_SU).await?;
         let mut chu = BTreeMap::new();
-        gom_tra_loi(&v, dd.moc, &mut chu);
+        gom_tra_loi(&v, dd.moc, &khong, &mut chu);
         let doi = chu_truoc.as_ref() != Some(&chu);
-        let xong = tat_ca_xong(&v, dd.moc);
+        let xong = tat_ca_xong(&v, dd.moc, &khong);
         let nay = Instant::now();
         if doi {
             doi_cuoi = nay;
@@ -460,6 +502,7 @@ impl MuseWeb {
         }
         let truoc = cong.hoi(LICH_SU).await?;
         let moc = truoc["chat_events"].as_array().into_iter().flatten().map(so_thu_tu).max().unwrap_or(0);
+        let cu = ma_tin_da_co(&truoc);
         let het_han = Instant::now() + self.nhip.toi_da;
         // Ghi dấu TRƯỚC khi gửi: huỷ hay lỗi lúc gửi cũng không làm mất dấu. Gửi báo lỗi thì lời nhắn coi như chưa tới Muse.
         *giu = Some(DoDang { moc, het_han });
@@ -473,6 +516,7 @@ impl MuseWeb {
             giu,
             nhip: self.nhip,
             moc,
+            cu,
             biet: BTreeMap::new(),
             da_phat: String::new(),
             chu_cuoi: None,
