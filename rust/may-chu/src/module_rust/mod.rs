@@ -26,9 +26,11 @@ pub mod home_assistant;
 pub mod hoa_don;
 mod kho_tep;
 pub mod khoa_cua;
+pub mod kieu_chu;
 mod lich;
 pub mod lich_ics;
 mod loa;
+pub mod mcp_ngoai;
 pub mod mikrotik;
 pub mod mqtt;
 mod mqtt_day;
@@ -145,6 +147,8 @@ struct VeTin {
 }
 
 const HAN_VE_TIN: Duration = Duration::from_secs(600);
+/// Module bị thay hay gỡ lúc việc nền đang làm dở: chờ việc đó xong nhiều nhất bấy lâu.
+const HAN_VIEC_DO: Duration = Duration::from_secs(120);
 
 /// Một module đang chạy. Mọi câu lỗi trả ra đều hiện cho người dùng: không được chứa khoá, token hay URL kèm token.
 pub trait ModuleRust: Send + Sync {
@@ -170,6 +174,10 @@ pub trait ModuleRust: Send + Sync {
     fn chay_nen(&self) -> Option<BoxFuture<'_, ()>> {
         None
     }
+    /// Module đã bị thay hay gỡ: thôi nhận việc nền mới. `false` là còn việc đang làm dở, khung chờ tới [`HAN_VIEC_DO`] rồi mới bỏ ngang.
+    fn ngung_nen(&self) -> bool {
+        true
+    }
     /// Kênh phải tự đi hỏi tin mới (hộp thư): một lượt hỏi, trả các tin chuẩn cho `kenh_vao::nhan_tin` và bao lâu nữa hỏi lại.
     /// `None` là module không có tin vào kiểu này.
     fn hoi_vong(&self) -> Option<BoxFuture<'_, (Vec<Value>, Duration)>> {
@@ -179,6 +187,10 @@ pub trait ModuleRust: Send + Sync {
         None
     }
     fn tra_loi_tin(self: Arc<Self>) -> Option<Arc<dyn TraLoiTin>> {
+        None
+    }
+    /// Model chat riêng của module, hiện ở `/v1/models` và gọi qua `/v1/chat/completions` — chỉ cho quản trị.
+    fn model_chat(self: Arc<Self>) -> Option<Arc<dyn ModelChat>> {
         None
     }
     /// Trình duyệt từ xa để người dùng tự đăng nhập.
@@ -211,6 +223,18 @@ pub trait TraLoiTin: Send + Sync {
     fn tra_loi(&self, tin: TinRieng) -> BoxFuture<'_, String>;
 }
 
+/// Module cung cấp MỘT model chat riêng cho `/v1` (trợ lý nhà trả lời qua `/v1/chat/completions`). Khác nhà cung cấp trong
+/// `nha_cung_cap`: model này không vào sổ model chung, nên khách, combo và định tuyến tự động không thấy và không chọn được; chỉ
+/// khi người gọi đã xác thực là quản trị thì lõi mới đưa vào danh sách và gọi.
+pub trait ModelChat: Send + Sync {
+    /// Mã model đầy đủ trong `/v1` (ví dụ `tro-ly/nha`).
+    fn ma_model(&self) -> String;
+    fn nhan(&self) -> String;
+    /// Trả lời một lượt cho quản trị `nguoi_goi` (mã danh tính do lõi xác thực, không lấy từ thân yêu cầu). `cau` là tin cuối của
+    /// người dùng; lịch sử là việc của module. `Err` là lượt hỏng, lõi báo lỗi cho khách.
+    fn tra_loi<'a>(&'a self, nguoi_goi: &'a str, cau: &'a str) -> BoxFuture<'a, Result<String, String>>;
+}
+
 type Dung = fn(&BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String>;
 
 const BANG: &[(&str, Dung)] = &[
@@ -227,6 +251,7 @@ const BANG: &[(&str, Dung)] = &[
     ("hoa-don", hoa_don::dung),
     ("khoa-cua", khoa_cua::dung),
     ("lich-ics", lich_ics::dung),
+    ("mcp-ngoai", mcp_ngoai::dung),
     ("mikrotik-routeros", mikrotik::dung),
     ("mqtt", mqtt::dung),
     ("nha-tien-ich", nha_tien_ich::dung),
@@ -282,6 +307,8 @@ pub fn co_ban_rust(id: &str) -> bool {
 
 #[derive(Default)]
 pub struct TrangThaiModuleRust {
+    /// Việc nền của mỗi module: bản mới chỉ chạy sau khi bản cũ dừng hẳn, để không có hai vòng cùng làm một việc.
+    nen: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
     dang_chay: Mutex<BTreeMap<String, Arc<dyn ModuleRust>>>,
     /// Giữ suốt một lượt cài (đọc cấu hình cũ, gọi thật, lưu, thay bản đang chạy) để hai lượt cài không đè nhau.
     pub(crate) khoa_cai: tokio::sync::Mutex<()>,
@@ -306,6 +333,11 @@ impl TrangThaiModuleRust {
     /// Module nhận trả lời tin nhắn, cũng tìm theo khả năng.
     pub(crate) fn tra_loi_tin(&self) -> Option<Arc<dyn TraLoiTin>> {
         self.tat_ca().into_iter().find_map(|(_, m)| m.tra_loi_tin())
+    }
+
+    /// Các model chat riêng của module đang chạy, tìm theo khả năng chứ không theo tên.
+    pub(crate) fn cac_model_chat(&self) -> Vec<Arc<dyn ModelChat>> {
+        self.tat_ca().into_iter().filter_map(|(_, m)| m.model_chat()).collect()
     }
 
     pub(crate) fn tat_ca(&self) -> Vec<(String, Arc<dyn ModuleRust>)> {
@@ -366,7 +398,9 @@ pub fn dat(state: &AppState, id: &str, module: Arc<dyn ModuleRust>) {
     state.module_rust.khoa().insert(id.to_string(), module.clone());
     if co_nen {
         let (state, id, module) = (state.clone(), id.to_string(), module.clone());
+        let khoa_nen = state.module_rust.nen.lock().unwrap_or_else(PoisonError::into_inner).entry(id.clone()).or_default().clone();
         tokio::spawn(async move {
+            let _giu = khoa_nen.lock().await;
             let nen = async {
                 if let Some(viec) = module.chay_nen() {
                     viec.await;
@@ -375,6 +409,10 @@ pub fn dat(state: &AppState, id: &str, module: Arc<dyn ModuleRust>) {
             let bi_thay = async {
                 while state.module_rust.tim(&id).is_some_and(|m| Arc::ptr_eq(&m, &module)) {
                     tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                let het = Instant::now() + HAN_VIEC_DO;
+                while !module.ngung_nen() && Instant::now() < het {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
                 }
             };
             tokio::select! { () = nen => {}, () = bi_thay => {} }
@@ -518,14 +556,9 @@ fn dia_chi_ip_nha(s: &str, cong_mac_dinh: u16, cho_phep_loopback: bool) -> Resul
     Ok(dc)
 }
 
-/// Gọi HTTP một lượt: kiểm địa chỉ, ghim đúng IP vừa kiểm (chống đổi DNS giữa chừng), không theo chuyển hướng, có trần đọc.
-/// `gan` thêm xác thực và thân vào yêu cầu.
-pub async fn goi_http(
-    cach: CachGoi,
-    phuong_thuc: reqwest::Method,
-    url: &str,
-    gan: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
-) -> Result<TraVe, LoiGoi> {
+/// Dựng khách HTTP cho MỘT lượt gọi: kiểm địa chỉ, ghim đúng IP vừa kiểm (chống đổi DNS giữa chừng), không theo chuyển hướng.
+/// Chia sẻ giữa `goi_http` (đọc hết thân) và những chỗ cần đọc dở dang (luồng SSE còn mở).
+pub(crate) async fn khach_http(cach: CachGoi, url: &str) -> Result<(reqwest::Client, reqwest::Url), LoiGoi> {
     let kiem = if cach.pham_vi == PhamVi::Internet {
         kiem_va_phan_giai_url_cong_khai(url, cach.cho_phep_loopback).await
     } else {
@@ -544,19 +577,32 @@ pub async fn goi_http(
     if may.parse::<IpAddr>().is_err() {
         b = b.resolve(&may, SocketAddr::new(ip, cong));
     }
-    let phan_loai = |e: reqwest::Error| {
-        if e.is_connect() {
-            LoiGoi::KhongNoiDuoc
-        } else if e.is_timeout() {
-            LoiGoi::HetGio
-        } else {
-            LoiGoi::DutGiuaChung
-        }
-    };
-    let yc = gan(b.build().map_err(|_| LoiGoi::KhongNoiDuoc)?.request(phuong_thuc, url));
-    let mut tra = yc.send().await.map_err(phan_loai)?;
+    Ok((b.build().map_err(|_| LoiGoi::KhongNoiDuoc)?, url))
+}
+
+/// Lỗi của reqwest thành loại lỗi không giữ URL.
+pub(crate) fn phan_loai_loi(e: &reqwest::Error) -> LoiGoi {
+    if e.is_connect() {
+        LoiGoi::KhongNoiDuoc
+    } else if e.is_timeout() {
+        LoiGoi::HetGio
+    } else {
+        LoiGoi::DutGiuaChung
+    }
+}
+
+/// Gọi HTTP một lượt: kiểm địa chỉ, ghim đúng IP vừa kiểm (chống đổi DNS giữa chừng), không theo chuyển hướng, có trần đọc.
+/// `gan` thêm xác thực và thân vào yêu cầu.
+pub async fn goi_http(
+    cach: CachGoi,
+    phuong_thuc: reqwest::Method,
+    url: &str,
+    gan: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<TraVe, LoiGoi> {
+    let (khach, url) = khach_http(cach, url).await?;
+    let mut tra = gan(khach.request(phuong_thuc, url)).send().await.map_err(|e| phan_loai_loi(&e))?;
     let mut than = Vec::new();
-    while let Some(khuc) = tra.chunk().await.map_err(phan_loai)? {
+    while let Some(khuc) = tra.chunk().await.map_err(|e| phan_loai_loi(&e))? {
         if than.len().saturating_add(khuc.len()) > cach.tran_byte {
             return Err(LoiGoi::QuaLon);
         }
@@ -569,6 +615,11 @@ pub async fn goi_http(
 pub fn sach(s: &str, toi_da: usize) -> String {
     let s: String = s.chars().filter(|c| !c.is_control()).collect();
     s.trim().chars().take(toi_da).collect()
+}
+
+/// Ký tự không nhìn thấy nhưng đọc được bằng máy (độ rộng bằng không, đổi chiều chữ, thẻ Unicode): dùng để giấu lời ra lệnh.
+pub(crate) fn vo_hinh(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{034F}' | '\u{180E}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E01EF}')
 }
 
 /// Tên máy TỰ KHAI qua mạng (DHCP `host-name`, tên máy khách trên router wifi): máy nào trong mạng cũng tự đặt được, kể cả một câu
