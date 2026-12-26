@@ -75,7 +75,7 @@ struct Nho {
     cong_cu: Vec<CongCu>,
     loi: Option<String>,
     het_han: Option<Instant>,
-    luc: Option<u64>,
+    luc: Option<i64>,
 }
 
 struct McpNgoai {
