@@ -308,6 +308,12 @@ impl DangNhap {
 }
 
 /// Email của phiên CLI vừa ghi.
+/// Mã người dùng của phiên đang lưu.
+pub(super) fn ma_nguoi(auth: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(auth).ok()?).ok()?;
+    v.as_object()?.values().find_map(|p| p["user_id"].as_str()).filter(|m| !m.is_empty()).map(str::to_owned)
+}
+
 pub(super) fn email_phien(auth: &Path) -> Option<String> {
     let v: Value = serde_json::from_slice(&std::fs::read(auth).ok()?).ok()?;
     v.as_object()?.values().find_map(|p| p["email"].as_str()).filter(|e| e.contains('@')).map(str::to_lowercase)

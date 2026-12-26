@@ -1097,6 +1097,12 @@ def test_xac_minh_trong_trinh_duyet_mo_lai_luot_khi_trinh_duyet_da_dong(trang, t
         trang.bam("document.getElementById('k282-noi-kem')")
         trang.bam("document.getElementById('k268-dn-tu-dong')")
         trang.cho("window.__noi === true", han=5, mo_ta="tích thì nhờ nối luôn")
+        trang.bam("document.getElementById('k282-noi-kem')")
+        trang.js("(window.__noi = null, 1)")
+        trang.cho("!document.querySelector('[data-thu-lai-codex]').disabled", han=5)
+        trang.bam("document.querySelector('[data-thu-lai-codex]')")
+        trang.cho("window.__noi === true", han=5, mo_ta="nút liên kết tự nối trong trình duyệt của tài khoản, không cần tích ô")
+        assert trang.js("!!document.querySelector('[data-noi-bang-ma]')"), "vẫn còn đường nhập mã khi máy không tự nối được"
 
 
 def test_lien_ket_mo_thang_trinh_duyet_cua_nguoi_dung_khi_dia_chi_kem_ma(trang, tmp_path, monkeypatch):
@@ -1135,3 +1141,40 @@ def test_lien_ket_mo_thang_trinh_duyet_cua_nguoi_dung_khi_dia_chi_kem_ma(trang, 
         trang.js("(window.__url = 'https://example.com/thiet-bi', 1)")
         trang.bam(nut)
         trang.cho("window.__tab.dong === true", han=5, mo_ta="chưa kèm mã thì phải ở lại để đọc mã")
+
+
+def test_dang_nhap_ca_loat_tim_dung_module_va_khong_dung_vi_mot_nha_da_xong(trang, tmp_path, monkeypatch):
+    """Module biết đăng nhập chỉ khai khả năng ở /api/tinh-nang. Nhà nào không còn tài khoản cần đăng nhập thì sang nhà sau."""
+    def tk(so, mod):
+        return {"id": f"tk-{so}", "email": f"tk{so}@example.com", "module_id": mod, "nhom": "google", "loai_hien_thi": "Web", "kieu_bi_mat": "mat_khau",
+                "co_mat_khau": True, "dang_nhap": {"trang_thai": "chua", "luc": 0}}
+    ds = [tk(1, "ai-mot"), tk(2, "ai-hai")]
+    gia = """(() => {
+      const f = window.fetch, tra = (v, ma) => new Response(JSON.stringify(v), {status: ma || 200, headers: {'content-type': 'application/json'}});
+      window.__goi = []; window.confirm = () => true;
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/da-luu?')) return tra({tai_khoan: DS});
+        if (u.includes('/dang-nhap-theo-module')) { const b = JSON.parse(o.body); window.__goi.push([b.module_id, b.module_so_huu]);
+          return window.__goi.length === 1 ? tra({error: {code: 'khong_co_tai_khoan', message: 'x'}}, 400) : tra({ok: true}); }
+        if (u.includes('/dang-nhap-hang-loat/trang-thai')) return tra({trang_thai_luot: 'xong', ket_qua: [], tom_tat: {xong: 1, tong: 1}});
+        const r = await f(u, o);
+        if (!u.includes('api/tinh-nang')) return r;
+        const j = await r.json();
+        j.modules.forEach((m) => { if (m.id.startsWith('ai-')) m.dang_nhap_tu_dong = true; });
+        j.modules.push({id: 'may-dn', ten: 'Máy đăng nhập', loai: 'ai', cung_cap: ['dang_nhap_trinh_duyet'], da_lien_ket: true});
+        return tra(j);
+      };
+    })()""".replace("DS", json.dumps(ds))
+    with moi_truong_ba_nguon(tmp_path, monkeypatch) as w:
+        lien_ket_khoa(w, "ai-hai", [K2])
+        trang.cdp.goi("Page.enable", {}, trang.s)
+        trang.cdp.goi("Page.addScriptToEvaluateOnNewDocument", {"source": gia}, trang.s)
+        dang_nhap_quan_tri(trang, w.url)
+        trang.di(w.url + "/He-thong-AI.dc.html#tai-khoan")
+        trang.cho("!!document.getElementById('nut-dl-dang-nhap-tat-ca')", han=15, mo_ta="nút đăng nhập cả loạt")
+        trang.bam("document.getElementById('nut-dl-dang-nhap-tat-ca')")
+        trang.cho("window.__goi.length === 2", han=10, mo_ta="gọi đủ hai nhà")
+        assert trang.js("window.__goi.map((x) => x[0])") == ["may-dn", "may-dn"]
+        assert sorted(trang.js("window.__goi.map((x) => x[1])")) == ["ai-hai", "ai-mot"]
+        trang.cho("document.body.innerText.includes('Xong: 1/1')", han=15)

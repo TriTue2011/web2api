@@ -18,7 +18,11 @@ use chung_module::{KHOA_QT, Tam, goi, khoa_khach, qt};
 const T_HET: &str = "token-gia-het-luot-0001";
 const T_TOT: &str = "token-gia-con-luot-0002";
 const T_SAI: &str = "token-gia-sai-000000003";
+// Hai token mà lúc cài (kiểm bằng câu «xin chào») còn dùng được, sau đó máy giả trả 403 trơn như lớp chặn mạng.
+const T_CHAN_A: &str = "token-gia-chan-a-0000005";
+const T_CHAN_B: &str = "token-gia-chan-b-0000006";
 const HUB: &str = "khoa-gia-model-hub-0001";
+const HUB_B: &str = "khoa-gia-model-hub-0002";
 const ANH: &str = "data:image/png;base64,iVBORw0KGgoH";
 
 type So = Arc<Mutex<Vec<(String, String)>>>;
@@ -33,10 +37,27 @@ fn tieng(chu: &'static str) -> Response {
 
 fn tra(duong: &str, khoa: &str, than: &str) -> Response {
     if let Some(d) = duong.strip_prefix("/model-as-a-service/v1") {
-        if khoa != format!("Bearer {HUB}") {
+        let khoa_b = khoa == format!("Bearer {HUB_B}");
+        if khoa != format!("Bearer {HUB}") && !khoa_b {
             return js(401, json!({"error": {"message": "Authentication Error.", "code": "401"}}));
         }
         let v: Value = serde_json::from_str(than).unwrap_or(Value::Null);
+        if d == "/audio/speech" {
+            let hen = match v["input"].as_str() {
+                Some("hết lượt") => Some(if khoa_b { "10" } else { "30" }),
+                Some("lỗi rồi hết lượt") if !khoa_b => return js(503, json!({"error": {"message": "Bảo trì"}})),
+                Some("lỗi rồi hết lượt") => Some("600"),
+                Some("hết nghỉ giữa lượt") => Some(if khoa_b { "600" } else { "1" }),
+                Some("hẹn dài") => Some("900"),
+                Some("còn một khoá") if !khoa_b => Some("30"),
+                _ => None,
+            };
+            if let Some(hen) = hen {
+                let mut r = js(429, json!({"error": {"message": "Hết lượt ở Hub", "code": "rate_limit_exceeded"}}));
+                r.headers_mut().insert("retry-after", hen.parse().expect("tiêu đề"));
+                return r;
+            }
+        }
         return match d {
             "/models" => js(200, json!({"data": [{"id": "VAI-1.3"}, {"id": "vai-tts"}, {"id": "vai/VT-Embed-1B-v2"}, {"id": "BAAI/bge-reranker-v2-m3"}]})),
             // Model Hub thật trả 500 khi thiếu giọng.
@@ -51,6 +72,10 @@ fn tra(duong: &str, khoa: &str, than: &str) -> Response {
     let het = than.contains(T_HET);
     match duong {
         _ if than.contains(T_SAI) => js(200, json!({"code": 401, "vi_message": format!("Token {T_SAI} không hợp lệ")})),
+        // 403 trơn (không mã cấu trúc): giống lớp chặn mạng/vùng, không nói gì về token.
+        "/tts/speech_synthesis" if (than.contains(T_CHAN_A) || than.contains(T_CHAN_B)) && !than.contains("xin chào") => {
+            js(403, json!({"code": 403, "vi_message": "Forbidden"}))
+        }
         // Lúc cài token này còn lượt, sau đó mới hết.
         "/tts/speech_synthesis" if het && !than.contains("xin chào") => js(429, json!({"code": 429, "vi_message": "Hết lượt"})),
         "/tts/speech_synthesis" => tieng("TRAI-NGHIEM"),
@@ -71,6 +96,9 @@ async fn may() -> (String, So) {
         async move {
             let khoa = dau.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
             let than = String::from_utf8_lossy(&than).into_owned();
+            if khoa == format!("Bearer {HUB_B}") && than.contains("hết nghỉ giữa lượt") {
+                tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+            }
             let r = tra(uri.path(), &khoa, &than);
             s.lock().expect("khoá").push((uri.to_string(), than));
             r
@@ -90,9 +118,13 @@ async fn cai(st: &AppState, goc: &str, ch: Value) -> (u16, Value) {
     qt(st, "POST", "/api/modules/viettel-ai/cai", json!({"cau_hinh": ch})).await
 }
 
-async fn tho(st: &AppState, duong: &str, kieu: &str, khoa: &str, than: Vec<u8>) -> (u16, String, String) {
+async fn phan_hoi(st: &AppState, duong: &str, kieu: &str, khoa: &str, than: Vec<u8>) -> Response {
     let b = Request::builder().method("POST").uri(duong).header("host", "127.0.0.1").header("content-type", kieu).header("authorization", format!("Bearer {khoa}"));
-    let r = tao_router(st.clone()).oneshot(b.body(Body::from(than)).expect("yêu cầu")).await.expect("gọi");
+    tao_router(st.clone()).oneshot(b.body(Body::from(than)).expect("yêu cầu")).await.expect("gọi")
+}
+
+async fn tho(st: &AppState, duong: &str, kieu: &str, khoa: &str, than: Vec<u8>) -> (u16, String, String) {
+    let r = phan_hoi(st, duong, kieu, khoa, than).await;
     let ma = r.status().as_u16();
     let kieu = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     (ma, kieu, String::from_utf8_lossy(&to_bytes(r.into_body(), 4 << 20).await.expect("thân")).into_owned())
@@ -102,6 +134,119 @@ async fn doc(st: &AppState, them: Value) -> (u16, String, String) {
     let mut v = json!({"model": "viettel-ai/vai-tts", "input": "chào cả nhà", "voice": "alloy"});
     v.as_object_mut().expect("đối tượng").extend(them.as_object().cloned().unwrap_or_default());
     tho(st, "/v1/audio/speech", "application/json", KHOA_QT, v.to_string().into_bytes()).await
+}
+
+async fn doc_co_tieu_de(st: &AppState, chu: &str) -> Response {
+    let v = json!({"model": "viettel-ai/vai-tts", "input": chu});
+    phan_hoi(st, "/v1/audio/speech", "application/json", KHOA_QT, v.to_string().into_bytes()).await
+}
+
+fn kiem_hen(r: &Response, han: u64) -> u64 {
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+    let giay = r.headers().get("retry-after").expect("có Retry-After")
+        .to_str().expect("chuỗi").parse::<u64>().expect("số giây");
+    assert!((han - 2..=han).contains(&giay), "nhận {giay} s, hạn {han} s");
+    giay
+}
+
+#[tokio::test]
+async fn khoa_429_hen_theo_so_nghi_cua_viec() {
+    let (goc, _) = may().await;
+    for (da_dung, chu, han) in [
+        (true, "hết lượt", 10),
+        (true, "hẹn dài", 600),
+        (false, "hết lượt", 86400),
+    ] {
+        let tam = Tam::tao(&["viettel-ai"]);
+        let st = tam.trang_thai();
+        assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB, HUB_B]})).await.0, 200);
+        if da_dung {
+            for _ in 0..2 {
+                assert_eq!(doc(&st, Value::Null).await.0, 200);
+            }
+        }
+        // Lượt đầu vừa hết khoá; lượt sau mọi khoá đã nghỉ.
+        for _ in 0..2 {
+            kiem_hen(&doc_co_tieu_de(&st, chu).await, han);
+        }
+    }
+}
+
+#[tokio::test]
+async fn khoa_429_con_khoa_khong_nghi_hoac_vua_het_nghi() {
+    let (goc, so) = may().await;
+    for (chu, da_dung) in [("lỗi rồi hết lượt", false), ("hết nghỉ giữa lượt", true)] {
+        let tam = Tam::tao(&["viettel-ai"]);
+        let st = tam.trang_thai();
+        assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB, HUB_B]})).await.0, 200);
+        if da_dung {
+            for _ in 0..2 {
+                assert_eq!(doc(&st, Value::Null).await.0, 200);
+            }
+        }
+        let duong = "/model-as-a-service/v1/audio/speech";
+        let truoc = da_goi(&so, duong).len();
+        let r = doc_co_tieu_de(&st, chu).await;
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(da_goi(&so, duong).len(), truoc + 2);
+        // Khoá trả 503 không bị ghi nghỉ nên cũng dùng lại được ngay.
+        let giay = r.headers().get("retry-after").expect("có Retry-After").to_str().expect("chuỗi").parse::<u64>().expect("số giây");
+        assert_eq!(giay, 1, "đã có khoá dùng lại được");
+        assert_eq!(doc(&st, Value::Null).await.0, 200);
+    }
+}
+
+#[tokio::test]
+async fn con_khoa_dung_duoc_thi_khong_hen() {
+    let (goc, _) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB, HUB_B]})).await.0, 200);
+    let r = doc_co_tieu_de(&st, "còn một khoá").await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(!r.headers().contains_key("retry-after"));
+}
+
+#[tokio::test]
+async fn token_429_hen_theo_so_nghi_bo_qua_token_chua_nghi() {
+    let (goc, _) = may().await;
+    for token in [json!([T_HET]), json!([T_CHAN_A, T_HET])] {
+        let tam = Tam::tao(&["viettel-ai"]);
+        let st = tam.trang_thai();
+        assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": token})).await.0, 200);
+        kiem_hen(&doc_co_tieu_de(&st, "hết lượt").await, 60);
+        if token == json!([T_HET]) {
+            kiem_hen(&doc_co_tieu_de(&st, "hết lượt").await, 60);
+        }
+    }
+}
+
+#[tokio::test]
+async fn hub_429_chi_doi_hen_khi_token_het_nghi_som_hon() {
+    let (goc, _) = may().await;
+    for (token, chu, han, doi) in [
+        (T_HET, "hết lượt", 30, false),
+        (T_HET, "hẹn dài", 60, true),
+        (T_CHAN_A, "hẹn dài", 600, false),
+    ] {
+        let tam = Tam::tao(&["viettel-ai"]);
+        let st = tam.trang_thai();
+        assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB], "token_trai_nghiem": [token]})).await.0, 200);
+        // Cho khoá Hub đọc được trước, không dùng token.
+        assert_eq!(doc(&st, json!({"response_format": "opus"})).await.2, "HUB");
+        for luot in 0..2 {
+            let r = doc_co_tieu_de(&st, chu).await;
+            let giay = kiem_hen(&r, han);
+            let than = to_bytes(r.into_body(), 4 << 20).await.expect("thân");
+            let v: Value = serde_json::from_slice(&than).expect("JSON");
+            let cau = v["error"]["message"].as_str().expect("thông điệp");
+            if doi || luot == 1 {
+                assert!(cau.contains(&format!("sau {giay} s")), "{cau}");
+            } else {
+                assert!(cau.contains("Hết lượt ở Hub"), "{cau}");
+            }
+        }
+    }
 }
 
 async fn nghe(st: &AppState, khoa: &str) -> (u16, String, String) {
@@ -206,4 +351,57 @@ async fn chi_co_mot_nguon() {
     assert!(nghe(&st, KHOA_QT).await.2.contains("từ hub"));
     let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("bien-so", true)).await;
     assert!(ma == 501 && v.to_string().contains("Trải nghiệm"), "{ma} {v}");
+}
+
+/// Token đã gọi (theo thứ tự) cho việc đọc, bỏ `bo_qua` lượt đầu (các lượt kiểm khi cài).
+fn token_da_goi_doc(so: &So, bo_qua: usize) -> Vec<String> {
+    da_goi(so, "/tts/speech_synthesis")
+        .iter()
+        .skip(bo_qua)
+        .map(|t| serde_json::from_str::<Value>(t).expect("JSON")["token"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn token_403_tron_chi_nghi_khi_token_sau_doc_duoc() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_CHAN_A, T_TOT]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    for _ in 0..2 {
+        assert_eq!(doc(&st, Value::Null).await, (200, "audio/mpeg".into(), "TRAI-NGHIEM".into()));
+    }
+    // Lượt 1: A bị 403 rồi T_TOT đọc được ⇒ lúc đó mới cho A nghỉ; lượt 2 không gọi A nữa.
+    assert_eq!(token_da_goi_doc(&so, truoc), [T_CHAN_A, T_TOT, T_TOT]);
+}
+
+#[tokio::test]
+async fn moi_token_cung_403_tron_thi_khong_token_nao_bi_ghi_nghi() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_CHAN_A, T_CHAN_B]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    for _ in 0..2 {
+        let (ma, _, than) = doc(&st, Value::Null).await;
+        assert_eq!(ma, 502, "{than}");
+        assert!(than.contains("upstream_forbidden"), "mọi token cùng 403 phải báo upstream_forbidden: {than}");
+        assert!(!than.contains(T_CHAN_A) && !than.contains(T_CHAN_B), "lộ token: {than}");
+    }
+    // Không ai bị đánh dấu: lượt 2 vẫn thử lại cả hai token (trước đây lượt 2 trả 429 «đang nghỉ» mà không gọi).
+    assert_eq!(token_da_goi_doc(&so, truoc), [T_CHAN_A, T_CHAN_B, T_CHAN_A, T_CHAN_B]);
+}
+
+#[tokio::test]
+async fn token_403_roi_token_sau_het_luot_thi_token_403_khong_bi_ghi() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_CHAN_A, T_HET]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    assert_eq!(doc(&st, Value::Null).await.0, 429);
+    assert_eq!(doc(&st, Value::Null).await.0, 502);
+    // T_HET (429) nghỉ ngay; T_CHAN_A chưa có bằng chứng nên lượt 2 vẫn được thử lại.
+    assert_eq!(token_da_goi_doc(&so, truoc), [T_CHAN_A, T_HET, T_CHAN_A]);
 }

@@ -40,7 +40,9 @@ const TRAN_PHAN_HOI: usize = 1024_usize * 1024_usize;
 const TRAN_COOKIE_BYTE: usize = 16_384_usize;
 const TRAN_DU_LIEU_PHIEN_BYTE: usize = 64_usize * 1024_usize;
 const TOI_DA_COOKIE_GEMINI: usize = 32_usize;
-const HAN_CHO_GIAY: u64 = 150_u64;
+/// Dịch vụ luôn tự kết thúc lượt của nó; trần này chỉ để không treo mãi. Đo 27/12/2026: OpenAI hay cần hơn 150 giây, hết hạn
+/// sớm hơn dịch vụ thì kết quả cuối (kể cả «bị khoá») không bao giờ vào sổ.
+const HAN_CHO_GIAY: u64 = 600_u64;
 const NHIP_DAU_MS: u64 = 2_000_u64;
 const NHIP_TOI_DA_MS: u64 = 10_000_u64;
 const CUA_SO_THU_GIAY: u64 = 3_600_u64;
@@ -101,6 +103,10 @@ impl Duong {
 }
 
 const HO_SO_GOOGLE: &str = "google";
+/// Mã máy đăng nhập báo khi mật khẩu hoặc khoá 2FA đã lưu bị nhà cung cấp từ chối.
+pub(super) const MA_SAI_THONG_TIN: [&str; 2] = ["sai_mat_khau", "sai_khoa_2fa"];
+/// Hồ sơ trình duyệt mà chính người dùng đã đăng nhập một lần ([`super::dang_nhap_tay`]).
+pub(super) const HO_SO_TAY: &str = "grok-tay";
 const BANG_DUONG: &[Duong] = &[
     Duong {
         module_chu: "gemini-web",
@@ -360,6 +366,25 @@ impl KetQuaDn {
         }
     }
 
+    /// Mã riêng: chính tài khoản được đăng nhập không bị dừng nên không được báo là «tam_dung».
+    fn google_tam_dung() -> Self {
+        Self {
+            ma_loi: "google_tam_dung".to_owned(),
+            huong_dan: "Tài khoản Google dùng để đăng nhập đang tạm dừng — bật lại nó trước.".to_owned(),
+            chua_thu: true,
+            ..Self::default()
+        }
+    }
+
+    fn tam_dung() -> Self {
+        Self {
+            ma_loi: "tam_dung".to_owned(),
+            huong_dan: "Đã tạm dừng tài khoản nên huỷ lượt đăng nhập.".to_owned(),
+            chua_thu: true,
+            ..Self::default()
+        }
+    }
+
     fn loi(ma: &str) -> Self {
         Self {
             ma_loi: ma.to_owned(),
@@ -494,10 +519,14 @@ fn anh_xa_phien(duong: &Duong, phien: &Value) -> Option<KetQuaDn> {
             );
             Some(KetQuaDn::can_nguoi(&ma, huong_dan_ma_can_nguoi(&ma)).chot())
         }
-        "failed" | "error" => Some(KetQuaDn {
-            huong_dan: ly_do_hong(phien.get("error").and_then(Value::as_str).unwrap_or("")),
-            ..KetQuaDn::loi("dang_nhap_that_bai")
-        }),
+        "failed" | "error" => {
+            let ly_do = ly_do_hong(phien.get("error").and_then(Value::as_str).unwrap_or(""));
+            // Trang nói rõ thông tin đã lưu sai: đăng nhập lại y như cũ chỉ đốt lượt thử, phải sửa tài khoản trước.
+            Some(match phien.get("error_code").and_then(Value::as_str).and_then(|m| MA_SAI_THONG_TIN.iter().find(|s| **s == m)) {
+                Some(ma) => KetQuaDn { huong_dan: format!("{ly_do}. Sửa lại thông tin của tài khoản này rồi đăng nhập; máy không tự thử nữa."), ..KetQuaDn::loi(ma) },
+                None => KetQuaDn { huong_dan: ly_do, ..KetQuaDn::loi("dang_nhap_that_bai") },
+            })
+        }
         "" | "none" | "starting" | "running" | "pending" => None,
         _ => Some(KetQuaDn::loi("trang_thai_khong_hop_le")),
     }
@@ -505,14 +534,14 @@ fn anh_xa_phien(duong: &Duong, phien: &Value) -> Option<KetQuaDn> {
 
 // ── Dịch vụ và HTTP ──────────────────────────────────────────────────────────
 
-struct KetNoi {
+pub(super) struct KetNoi {
     client: reqwest::Client,
     base: String,
     khoa: Zeroizing<String>,
 }
 
 /// Đọc cấu hình và dựng client qua bộ chặn SSRF chung. Lỗi trả về dạng kết quả giao diện (không ném).
-async fn ket_noi(state: &AppState) -> Result<KetNoi, KetQuaDn> {
+pub(super) async fn ket_noi(state: &AppState) -> Result<KetNoi, KetQuaDn> {
     let cau_hinh: CauHinhMayDangNhap =
         match doc_cau_hinh_may_dang_nhap(&state.cau_hinh, state.bo_giai_ma.as_ref()) {
             Ok(Some(c)) => c,
@@ -539,7 +568,7 @@ async fn ket_noi(state: &AppState) -> Result<KetNoi, KetQuaDn> {
 }
 
 /// Gọi một đường của dịch vụ, trả JSON hoặc mã lỗi đã phân loại (không lộ nội dung phản hồi lỗi).
-async fn goi(
+pub(super) async fn goi(
     kn: &KetNoi,
     method: reqwest::Method,
     duong: &str,
@@ -591,6 +620,145 @@ fn duong_voi_ho_so(mau: &str, ho_so: &str) -> String {
     mau.replace("{ho_so}", ho_so)
 }
 
+/// Đọc bản ghi hiện tại, không dùng trạng thái cũ giữ từ đầu lượt.
+pub(super) fn da_tam_dung(state: &AppState, id: &str) -> bool {
+    !id.is_empty()
+        && matches!(
+            tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), id),
+            Ok(Some(bg)) if str_cua(&bg, "trang_thai") == super::kho_tk::TRANG_THAI_TAM_DUNG
+        )
+}
+
+type ChuLuot = std::sync::Arc<str>;
+type KhoaHoSo = std::sync::Arc<tokio::sync::Mutex<Option<ChuLuot>>>;
+
+/// Tuần tự hoá việc mở và đóng trên từng hồ sơ, kể cả đường Google trực tiếp.
+fn chu_luot(state: &AppState, ho_so: &str) -> KhoaHoSo {
+    static SO: OnceLock<Mutex<HashMap<(std::path::PathBuf, String), KhoaHoSo>>> = OnceLock::new();
+    SO.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry((state.cau_hinh.data_dir.to_path_buf(), ho_so.to_owned()))
+        .or_default()
+        .clone()
+}
+
+fn dung_chu_luot(chu: &Option<ChuLuot>, id: &str) -> bool {
+    chu.as_deref() == Some(id)
+}
+
+/// Chỉ giao hồ sơ sau khi dịch vụ nhận lượt, không giành chủ khi máy báo bận.
+async fn mo_luot_co_khoa(
+    khoa: &KhoaHoSo,
+    luot: &ChuLuot,
+    da_dung: impl Fn() -> bool,
+    mo: impl std::future::Future<Output = Result<Value, String>>,
+    dong: impl std::future::Future<Output = bool>,
+) -> Result<Value, KetQuaDn> {
+    let mut chu = khoa.lock().await;
+    if da_dung() {
+        return Err(KetQuaDn::tam_dung());
+    }
+    let phien = mo.await;
+    let dung = da_dung();
+    let phien = match phien {
+        Ok(v) => v,
+        Err(_) if dung => return Err(KetQuaDn::tam_dung()),
+        Err(ma) => return Err(ket_qua_tu_ma_http(&ma)),
+    };
+    let ma = phien.get("error_code").and_then(Value::as_str);
+    if ma == Some(MA_MAY_BAN) || ma == Some("ho_so_dang_ban") {
+        return if dung { Err(KetQuaDn::tam_dung()) } else { Ok(phien) };
+    }
+    *chu = Some(luot.clone());
+    if dung {
+        if dong.await {
+            *chu = None;
+        }
+        if ma != Some("account_deactivated") {
+            return Err(KetQuaDn::tam_dung());
+        }
+    }
+    Ok(phien)
+}
+
+async fn dong_ho_so(kn: &KetNoi, ho_so: &str, duong: &Duong) -> bool {
+    let url = duong_voi_ho_so("/v1/session/{ho_so}/close", ho_so);
+    if let Err(ma) = goi(kn, reqwest::Method::POST, &url, None).await {
+        tracing::warn!(module = duong.module_chu, %ma, "không đóng được lượt đăng nhập khi tạm dừng");
+        return false;
+    }
+    true
+}
+
+/// Phân biệt cả hai lượt liên tiếp của cùng tài khoản để tác vụ cũ không đóng lượt mới.
+async fn tu_dong_luot(state: &AppState, kn: &KetNoi, duong: &Duong, ho_so: &str, luot: &ChuLuot) {
+    let khoa = chu_luot(state, ho_so);
+    let mut chu = khoa.lock().await;
+    if chu.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, luot))
+        && dong_ho_so(kn, ho_so, duong).await
+    {
+        *chu = None;
+    }
+}
+
+/// Chỉ đóng lượt đang chờ của chính đường đăng nhập; hộp thư tự đóng ở nơi giữ nó.
+pub(crate) async fn huy_luot(state: &AppState, ban_ghi: &Map<String, Value>) {
+    if da_tam_dung(state, str_cua(ban_ghi, "id")) {
+        dong_luot(state, ban_ghi, true).await;
+    }
+}
+
+/// Đóng trình duyệt của lượt đang chờ mà không còn ai theo dõi. `chi_khi_tam_dung`: người dùng bật lại tài khoản trong lúc
+/// đang hỏi máy đăng nhập thì thôi, để lượt đó chạy tiếp.
+pub(crate) async fn dong_luot(state: &AppState, ban_ghi: &Map<String, Value>, chi_khi_tam_dung: bool) {
+    let id = str_cua(ban_ghi, "id");
+    let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
+    let Some(duong) = chon_duong(&bang, ban_ghi) else { return };
+    let Some(ho_so) = ho_so_cua(state, &bang, duong, ban_ghi) else { return };
+    let khoa = chu_luot(state, &ho_so);
+    let luot = {
+        let chu = khoa.lock().await;
+        if !dung_chu_luot(&chu, id) {
+            return;
+        }
+        chu.clone()
+    };
+    let dang_chay = DangChay::co(id);
+    if !dang_chay {
+        match tien_do(state, id, ban_ghi).await {
+            Ok(v) if v["ok"] == true
+                && matches!(v["giai_doan"].as_str(), Some("dang_chay" | "cho_2fa" | "can_nguoi")) => {}
+            Ok(v) if v["ok"] == false => {
+                tracing::warn!(module = duong.module_chu, "không hỏi được tiến độ để huỷ lượt đăng nhập");
+                return;
+            }
+            Err(kq) => {
+                tracing::warn!(module = duong.module_chu, ma = %kq.ma_loi, "không hỏi được tiến độ để huỷ lượt đăng nhập");
+                return;
+            }
+            _ => return,
+        }
+    }
+    let kn = match ket_noi(state).await {
+        Ok(kn) => kn,
+        Err(kq) => {
+            tracing::warn!(module = duong.module_chu, ma = %kq.ma_loi, "không kết nối được để huỷ lượt đăng nhập");
+            return;
+        }
+    };
+    let mut chu = khoa.lock().await;
+    if (chi_khi_tam_dung && !da_tam_dung(state, id))
+        || !dung_chu_luot(&chu, id)
+        || !chu.as_ref().zip(luot.as_ref()).is_some_and(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+    {
+        return;
+    }
+    if dong_ho_so(&kn, &ho_so, duong).await {
+        *chu = None;
+    }
+}
+
 /// Tài khoản Google mà tài khoản này đăng nhập nhờ: chọn ở «Đăng nhập bằng», hoặc hồ sơ của cách tái dùng hồ sơ.
 fn tai_khoan_google(state: &AppState, bang: &BangPhanLoaiAi, ban_ghi: &Map<String, Value>) -> Option<Map<String, Value>> {
     let ho_so = if nho_ho_so(bang, ban_ghi) { super::kho_tk::ho_so_cua(bang, ban_ghi) } else { "" };
@@ -617,7 +785,7 @@ pub(crate) fn ho_so_google(email: &str) -> Option<String> {
 /// Băm để hai email khác nhau không bao giờ chung hồ sơ: dịch vụ thấy hồ sơ có sẵn phiên thì trả luôn phiên đó. Riêng Gmail chỉ
 /// gồm chữ, số, dấu chấm thì bỏ băm, vì phần trước @ đã đủ phân biệt (Gmail cấm hai dấu chấm liền nên không trùng dạng có «--»)
 /// và để hồ sơ Google đã đăng nhập trước đây còn dùng được.
-fn ten_ho_so(tien_to: &str, email: &str) -> Option<String> {
+pub(super) fn ten_ho_so(tien_to: &str, email: &str) -> Option<String> {
     let thuong = email.trim().to_ascii_lowercase();
     let (local, mien) = thuong.split_once('@')?;
     let gmail = mien == "gmail.com" && local.len() <= 36 && local.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.');
@@ -721,7 +889,9 @@ const HAN_CHO_NGUOI: Duration = Duration::from_secs(9 * 60);
 const NHIP_CHO_NGUOI: Duration = Duration::from_secs(2);
 
 /// Tài khoản bị xoá trong lúc đang đăng nhập: bỏ kết quả, không ghi gì mang tên nó nữa.
-const TAI_KHOAN_DA_XOA: &str = "tai_khoan_da_xoa";
+pub(super) const TAI_KHOAN_DA_XOA: &str = "tai_khoan_da_xoa";
+/// Phiên vừa nhận thuộc về một tài khoản khác đã lưu: người dùng đăng nhập nhầm, không gắn bừa.
+pub(super) const PHIEN_CUA_TAI_KHOAN_KHAC: &str = "phien_cua_tai_khoan_khac";
 /// Nhà cung cấp báo tài khoản bị cấm: lỗi vĩnh viễn, khác hẳn phiên hết hạn hay lỗi mạng (chủ máy 24/12/2026: «bị cấm acc chứ
 /// không phải lỗi» thì mới xoá).
 pub(crate) const TAI_KHOAN_BI_CAM: &str = "tai_khoan_bi_cam";
@@ -782,9 +952,11 @@ pub(crate) fn so_bi_cam_gan_day(state: &AppState, hien_email: bool) -> Vec<Value
 async fn xu_ly_bi_cam(state: &AppState, id: &str, ban_ghi: &Map<String, Value>) {
     let module = str_cua(ban_ghi, "module_id").trim().to_owned();
     let email = str_cua(ban_ghi, "email").trim().to_owned();
-    // Hộp thư Gmail còn phục vụ đường khác (đọc mã xác minh, đăng nhập Google cho nhà khác): một nhà cấm thì chỉ thôi
-    // dùng ở nhà đó, giữ bản ghi mang bí mật Gmail. Nhận Gmail bằng đúng phép chuẩn hoá đường đọc mã dùng.
-    let giu = chuan_gmail(&email).ends_with("@gmail.com");
+    // Chỉ giữ bản ghi gắn với chính hộp thư Gmail (đăng nhập qua Google, hoặc mật khẩu đang lưu là của hộp thư): nó còn phục vụ đường
+    // khác. Đăng nhập bằng email và mật khẩu riêng của nhà cung cấp thì bị cấm là hết dùng, địa chỉ có là Gmail cũng xoá.
+    let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
+    let giu = chuan_gmail(&email).ends_with("@gmail.com")
+        && chon_duong(&bang, ban_ghi).is_none_or(|d| d.qua_google || d.ma_gui_ve_email);
     let kq = if giu {
         super::tuyen_luu::tam_dung_vi_bi_cam(state, id)
     } else {
@@ -798,12 +970,12 @@ async fn xu_ly_bi_cam(state: &AppState, id: &str, ban_ghi: &Map<String, Value>) 
             return;
         }
     }
-    let lam = if giu { "đã tạm dừng" } else { "đã tự xoá" };
+    let lam = if giu { "đã khoá hẳn đường đăng nhập này" } else { "đã tự xoá" };
     tracing::warn!(%module, email = %crate::gemini_web::khoi_phuc::che_email(&email), "tài khoản bị nhà cung cấp cấm — {lam}");
     ghi_so_bi_cam(state, &email, &module);
     let van_ban = if giu {
         format!(
-            "Tài khoản {email} của {module} đã bị nhà cung cấp cấm. Đây là hộp thư Gmail còn dùng cho đường khác nên w2a giữ lại và tạm dừng nó ở {module}; các lượt đang chạy chuyển sang tài khoản khác. Muốn bỏ hẳn thì xoá tay."
+            "Tài khoản {email} của {module} đã bị nhà cung cấp cấm. Đây là hộp thư Gmail còn dùng cho đường khác nên w2a giữ lại, nhưng khoá hẳn việc đăng nhập nó ở {module}; các lượt đang chạy chuyển sang tài khoản khác. Muốn bỏ hẳn thì xoá tay."
         )
     } else {
         format!(
@@ -856,6 +1028,89 @@ fn so_vua_xong() -> std::sync::MutexGuard<'static, HashMap<String, KetQuaDn>> {
     SO.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Tài khoản → hồ sơ trình duyệt đang cần người, khi đó không phải cửa sổ của chính tài khoản (hộp thư Gmail chờ tích ô).
+pub(super) fn so_cua_so() -> std::sync::MutexGuard<'static, HashMap<String, String>> {
+    static SO: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    SO.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Đưa cửa sổ đang cần người của tài khoản lên trước màn hình dùng chung. Không có cửa sổ nào đang mở thì thôi.
+pub(crate) async fn dua_len_tren(state: &AppState, ban_ghi: &Map<String, Value>) {
+    let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
+    let cua_so = so_cua_so().get(str_cua(ban_ghi, "id")).cloned();
+    let Some(ho_so) = cua_so.or_else(|| ho_so_cua(state, &bang, chon_duong(&bang, ban_ghi)?, ban_ghi)) else { return };
+    let Ok(kn) = ket_noi(state).await else { return };
+    if let Err(ma) = goi(&kn, reqwest::Method::POST, &duong_voi_ho_so("/v1/session/{ho_so}/len-tren", &ho_so), None).await {
+        tracing::info!(%ma, "không đưa được cửa sổ đăng nhập lên trước");
+    }
+}
+
+/// Người dùng đang ngồi trước màn hình thì thường làm xong trong lúc này, khỏi báo.
+const CHO_TRUOC_KHI_BAO: Duration = Duration::from_secs(20);
+/// Hai tin «cần người» cách nhau ít nhất chừng này: đăng nhập hàng loạt gom vào một tin.
+const GOM_TIN_CAN_NGUOI: Duration = Duration::from_secs(600);
+const DONG_MOI_TIN: usize = 5;
+
+/// Tài khoản đang đợi người, theo thư mục dữ liệu. Có mặt = đang có tác vụ lo gửi.
+type SoChoBao = HashMap<std::path::PathBuf, BTreeMap<String, String>>;
+
+fn so_cho_bao() -> std::sync::MutexGuard<'static, SoChoBao> {
+    static SO: OnceLock<Mutex<SoChoBao>> = OnceLock::new();
+    SO.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Báo quản trị rằng một lượt đăng nhập đang đợi người.
+fn bao_can_nguoi(state: &AppState, id: &str, ban_ghi: &Map<String, Value>, kq: &KetQuaDn) {
+    let dong = format!(
+        "• {} {}: {}",
+        str_cua(ban_ghi, "module_id"),
+        super::kho_tk::che_email(str_cua(ban_ghi, "email")),
+        kq.huong_dan.chars().take(200).collect::<String>()
+    );
+    let goc = state.cau_hinh.data_dir.clone();
+    {
+        let mut so = so_cho_bao();
+        if let Some(cho) = so.get_mut(&goc) {
+            cho.insert(id.to_owned(), dong);
+            return;
+        }
+        so.insert(goc.clone(), BTreeMap::from([(id.to_owned(), dong)]));
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut cho = CHO_TRUOC_KHI_BAO;
+        loop {
+            tokio::time::sleep(cho).await;
+            cho = GOM_TIN_CAN_NGUOI;
+            let cac = {
+                let mut so = so_cho_bao();
+                match so.get_mut(&goc) {
+                    Some(c) if !c.is_empty() => std::mem::take(c),
+                    _ => {
+                        so.remove(&goc);
+                        return;
+                    }
+                }
+            };
+            let xong = super::kho_tk::doc_ket_qua_dang_nhap(&state.cau_hinh, state.bo_giai_ma.as_ref());
+            let con: Vec<_> = cac.into_iter().filter(|(id, _)| xong.get(id).is_none_or(|k| k["trang_thai"] != "ok")).map(|(_, d)| d).collect();
+            if !con.is_empty() {
+                crate::quan_tri::gui_ra::bao_noi_nhan_bao(&state, &tin_can_nguoi(&con), "can_nguoi").await;
+            }
+        }
+    });
+}
+
+fn tin_can_nguoi(cac: &[String]) -> String {
+    let them = cac.len().saturating_sub(DONG_MOI_TIN);
+    let them = if them > 0 { format!("\n… và {them} tài khoản khác") } else { String::new() };
+    format!(
+        "Có {} tài khoản cần người làm nốt bước đăng nhập:\n{}{them}\nMở w2a, chọn tài khoản rồi bấm «Xác minh trong trình duyệt»: đúng cửa sổ của tài khoản đó hiện lên trước. Lâu không thao tác thì trình duyệt tự đóng, bấm lại là mở lại.",
+        cac.len(),
+        cac[..cac.len().min(DONG_MOI_TIN)].join("\n")
+    )
+}
+
 /// Một lượt đăng nhập trọn vẹn: giữ chỗ, đăng nhập, ghi sổ, đặt chốt «cần người» khi trang đòi người xử lý.
 pub(crate) async fn chay_mot_luot(state: &AppState, id: &str, module_chot: &str, ban_ghi: &Map<String, Value>, noi: bool) -> KetQuaDn {
     let Some(_dang_chay) = DangChay::giu(id) else {
@@ -865,8 +1120,12 @@ pub(crate) async fn chay_mot_luot(state: &AppState, id: &str, module_chot: &str,
         };
     };
     so_vua_xong().remove(id);
+    so_cua_so().remove(id);
+    if da_tam_dung(state, id) {
+        return KetQuaDn::tam_dung();
+    }
     let kq = dang_nhap(state, ban_ghi, noi).await;
-    if kq.ma_loi == TAI_KHOAN_DA_XOA {
+    if kq.ma_loi == TAI_KHOAN_DA_XOA || kq.ma_loi == "tam_dung" {
         return kq;
     }
     if kq.ma_loi == TAI_KHOAN_BI_CAM {
@@ -885,6 +1144,10 @@ pub(crate) async fn chay_mot_luot(state: &AppState, id: &str, module_chot: &str,
     if kq.chot {
         let ma = if kq.ma_loi == "gap_captcha" { "thu_thach_truy_cap" } else { "can_nguoi" };
         let _ = dat_can_nguoi_khoi_phuc(state, module_chot, id, ma);
+    }
+    if kq.can_nguoi || kq.cho_2fa {
+        dua_len_tren(state, ban_ghi).await;
+        bao_can_nguoi(state, id, ban_ghi, &kq);
     }
     kq
 }
@@ -906,6 +1169,7 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
         return KetQuaDn::loi("tham_so_khong_hop_le");
     }
     // Bí mật dùng để đăng nhập: của chính tài khoản, hoặc của tài khoản Google được chọn «đăng nhập bằng».
+    let mut id_google = None;
     let bi_mat = if duong.nho_google() {
         let Some(dnh) = tai_khoan_google(state, &bang, ban_ghi) else {
             return KetQuaDn::can_nguoi(
@@ -913,11 +1177,19 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
                 "Tài khoản khai đăng nhập qua Google nhưng chưa gắn được tài khoản Google đã lưu — kiểm tra lại trường «Đăng nhập bằng».",
             );
         };
+        id_google = Some(str_cua(&dnh, "id").to_owned());
         doc_bi_mat(&dnh)
     } else {
         let rieng = doc_bi_mat(ban_ghi);
         if rieng.mat_khau.is_empty() { muon_tai_khoan_meta(state, duong, &email_dich).unwrap_or(rieng) } else { rieng }
     };
+    // Lượt này dùng cả tài khoản được đăng nhập lẫn tài khoản Google nhờ: một trong hai bị tạm dừng lúc nào thì dừng lúc đó.
+    let id = str_cua(ban_ghi, "id");
+    let dung = || da_tam_dung(state, id) || id_google.as_deref().is_some_and(|g| da_tam_dung(state, g));
+    let kq_dung = || if da_tam_dung(state, id) { KetQuaDn::tam_dung() } else { KetQuaDn::google_tam_dung() };
+    if dung() {
+        return kq_dung();
+    }
     let Some(ho_so) = ho_so_cua(state, &bang, duong, ban_ghi) else {
         return KetQuaDn::loi("tham_so_khong_hop_le");
     };
@@ -942,6 +1214,9 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
         None
     };
 
+    if dung() {
+        return kq_dung();
+    }
     let khoa_thu = format!("{}|{}|{}", duong.module_chu, duong.cach, email_dich.to_ascii_lowercase());
     if !ghi_luot_thu(&khoa_thu) {
         return KetQuaDn {
@@ -959,8 +1234,11 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
             dua_cookie_google(state, &kn, &bi_mat.email, &ho_so).await;
         }
 
-        // Mở hộp thư TRƯỚC khi nhà cung cấp gửi mã, để chỉ nhận thư tới sau lúc này.
-        let mut hop_thu = mo_hop_thu_ma(state, &kn, duong, &email_dich, &bi_mat).await;
+        // Chỉ nhận thư tới sau lúc này, dù hộp thư mở bây giờ hay mở sau.
+        let tu = unix_now_secs();
+        let mut hop_thu = mo_hop_thu_ma(state, &kn, duong, &email_dich, &bi_mat, tu).await;
+        // Trang hỏi mật khẩu thì mã qua thư là ngoại lệ: vào thẳng trang đó, tới lúc nó đòi mã trong thư mới mở Gmail.
+        let mut mo_sau = hop_thu.is_none() && !duong.ma_gui_ve_email && !duong.mien_gui_ma.is_empty() && tai_khoan_gmail_da_luu(state, &email_dich).is_some();
         let (mut da_dien_ma, mut cho_ma) = (false, None);
         // Trang nhận mã qua email và w2a tự đọc được hộp thư: đi thẳng đường mã. Mật khẩu đã lưu khi đó thường là của hộp thư, không phải của trang.
         let bo_mat_khau = duong.ma_gui_ve_email && hop_thu.as_ref().is_some_and(|h| !h.cho_nguoi());
@@ -977,6 +1255,11 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
                 Ok(Some(url)) => {
                     than.insert("lien_ket_url".to_owned(), json!(url));
                 }
+                // Người dùng bấm liên kết mà nơi nhận không còn chỗ: nói ngay, đừng đăng nhập xong rồi báo thành công.
+                Ok(None) if duong.noi_tu_chon() && lk.dung_duoc(&email_dich) != Some(true) => {
+                    let huong_dan = format!("{} không nhận thêm tài khoản: đã đủ số lượng. Bỏ bớt một tài khoản rồi liên kết lại.", lk.ten_duong());
+                    return KetQuaDn { huong_dan, chua_thu: true, ..KetQuaDn::loi("chua_noi_ai") };
+                }
                 Ok(None) => {}
                 Err(e) if duong.chi_noi_ai || duong.noi_tu_chon() => {
                     return KetQuaDn { huong_dan: e.thong_diep, chua_thu: duong.noi_tu_chon(), ..KetQuaDn::loi("chua_noi_ai") };
@@ -988,14 +1271,33 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
             than.insert((*k).to_owned(), if *v == "true" { json!(true) } else { json!(v) });
         }
         let than = Value::Object(than);
-        let bat_dau = goi(&kn, reqwest::Method::POST, duong.bat_dau, Some(&than)).await;
+        if dung() {
+            if let Some(h) = hop_thu.take() {
+                h.dong(state, &kn).await;
+            }
+            return kq_dung();
+        }
+        let khoa = chu_luot(state, &ho_so);
+        let luot = ChuLuot::from(id);
+        let bat_dau = mo_luot_co_khoa(
+            &khoa,
+            &luot,
+            dung,
+            goi(&kn, reqwest::Method::POST, duong.bat_dau, Some(&than)),
+            dong_ho_so(&kn, &ho_so, duong),
+        ).await;
         drop(than);
         let bat_dau = match bat_dau {
             Ok(v) => v,
-            Err(ma) => return ket_qua_tu_ma_http(&ma),
+            Err(kq) => {
+                if let Some(h) = hop_thu.take() {
+                    h.dong(state, &kn).await;
+                }
+                return if kq.ma_loi == "tam_dung" { kq_dung() } else { kq };
+            }
         };
         if let Some(kq) = anh_xa_phien(duong, &bat_dau)
-            && !(kq.cho_2fa && hop_thu.is_some())
+            && !(kq.cho_2fa && (hop_thu.is_some() || mo_sau))
         {
             return hoan_tat(state, &kn, duong, ban_ghi, &ho_so, kq).await;
         }
@@ -1005,8 +1307,27 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
         let url_tt = duong_voi_ho_so(duong.trang_thai, &ho_so);
         let mut loi_lien_tiep = 0_u8;
         loop {
-            // Hỏi ngay lần đầu: lỗi nhanh (sai mật khẩu) trả về sớm; các lần sau nghỉ tăng dần.
-            match goi(&kn, reqwest::Method::GET, &url_tt, None).await {
+            if dung() {
+                tu_dong_luot(state, &kn, duong, &ho_so, &luot).await;
+                if let Some(h) = hop_thu.take() {
+                    h.dong(state, &kn).await;
+                }
+                return kq_dung();
+            }
+            let tt = goi(&kn, reqwest::Method::GET, &url_tt, None).await;
+            if dung() {
+                tu_dong_luot(state, &kn, duong, &ho_so, &luot).await;
+                if let Some(h) = hop_thu.take() {
+                    h.dong(state, &kn).await;
+                }
+                if let Some(kq) = tt.as_ref().ok().and_then(|v| anh_xa_phien(duong, v))
+                    && kq.ma_loi == TAI_KHOAN_BI_CAM
+                {
+                    return kq;
+                }
+                return kq_dung();
+            }
+            match tt {
                 Ok(tt) => {
                     loi_lien_tiep = 0_u8;
                     let kq = anh_xa_phien(duong, &tt);
@@ -1015,18 +1336,44 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
                     }
                     // Vừa điền mã thì dịch vụ còn báo chờ mã cho tới khi trang nhận xong.
                     if let Some(kq) = kq.filter(|_| !da_dien_ma) {
+                        if std::mem::take(&mut mo_sau) && tt["ma_qua_email"] != false {
+                            hop_thu = mo_gmail_da_luu(state, &kn, duong, &email_dich, tu).await;
+                        }
                         let Some(h) = hop_thu.as_mut() else { return kq };
-                        match h.hoi(&kn, duong.mien_gui_ma).await {
+                        let ma_thu = h.hoi(&kn, duong.mien_gui_ma).await;
+                        if dung() {
+                            tu_dong_luot(state, &kn, duong, &ho_so, &luot).await;
+                            if let Some(h) = hop_thu.take() {
+                                h.dong(state, &kn).await;
+                            }
+                            return kq_dung();
+                        }
+                        match ma_thu {
                             Ok(None) if h.cho_nguoi() => {
                                 let huong_dan = format!("{HUONG_DAN_TICH_GMAIL} {}", kq.huong_dan);
                                 if let Some(h) = hop_thu.take() {
-                                    tokio::spawn(canh_ma_nen(state.clone(), kn, duong, ban_ghi.clone(), ho_so, h));
+                                    if let HopThu::Google { ho_so, .. } = &h {
+                                        so_cua_so().insert(str_cua(ban_ghi, "id").to_owned(), ho_so.clone());
+                                    }
+                                    tokio::spawn(canh_ma_nen(state.clone(), kn, duong, ban_ghi.clone(), ho_so, luot, h));
                                 }
                                 return KetQuaDn { huong_dan, ..kq };
                             }
                             Ok(None) => cho_ma = Some(kq),
                             Ok(Some(ma)) => {
                                 let gui = goi(&kn, reqwest::Method::POST, &duong_voi_ho_so(duong.ma_2fa, &ho_so), Some(&json!({ "code": ma }))).await;
+                                if dung() {
+                                    tu_dong_luot(state, &kn, duong, &ho_so, &luot).await;
+                                    if let Some(h) = hop_thu.take() {
+                                        h.dong(state, &kn).await;
+                                    }
+                                    if let Some(kq) = gui.as_ref().ok().and_then(|v| anh_xa_phien(duong, v))
+                                        && kq.ma_loi == TAI_KHOAN_BI_CAM
+                                    {
+                                        return kq;
+                                    }
+                                    return kq_dung();
+                                }
                                 // Dịch vụ không còn chờ mã nghĩa là người dùng đã nhập trước: cứ chờ kết quả.
                                 da_dien_ma = gui.is_ok() || gui.is_err_and(|e| e == "ho_so_dang_ban");
                                 tracing::info!(module = duong.module_chu, da_dien_ma, "đã đọc mã xác minh từ hộp thư");
@@ -1075,7 +1422,16 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
         }
     }
     .await;
-    if kq.ma_loi == MA_MAY_BAN {
+    let kq = if !kq.thanh_cong
+        && kq.ma_loi != TAI_KHOAN_DA_XOA
+        && kq.ma_loi != TAI_KHOAN_BI_CAM
+        && dung()
+    {
+        kq_dung()
+    } else {
+        kq
+    };
+    if kq.ma_loi == MA_MAY_BAN || ["tam_dung", "google_tam_dung"].contains(&kq.ma_loi.as_str()) {
         hoan_luot_thu(&khoa_thu);
     }
     kq
@@ -1084,17 +1440,42 @@ pub(crate) async fn dang_nhap(state: &AppState, ban_ghi: &Map<String, Value>, no
 const HUONG_DAN_TICH_GMAIL: &str = "Google muốn người thật tích ô xác minh ở cửa sổ Gmail: mở «Theo dõi trực tiếp», tích ô rồi bấm «Tiếp theo»; phần còn lại máy tự làm.";
 
 /// Người dùng đang mở khoá Gmail trên màn hình: chờ ở nền, có mã thì điền giúp rồi lưu phiên, dù trang quản trị đã đóng.
-async fn canh_ma_nen(state: AppState, kn: KetNoi, duong: &'static Duong, ban_ghi: Map<String, Value>, ho_so: String, mut hop: HopThu) {
+async fn canh_ma_nen(state: AppState, kn: KetNoi, duong: &'static Duong, ban_ghi: Map<String, Value>, ho_so: String, luot: ChuLuot, mut hop: HopThu) {
     let id = str_cua(&ban_ghi, "id").to_owned();
     let han = Instant::now() + HAN_CHO_NGUOI;
     let mut da_dien = false;
-    while Instant::now() < han {
+    let mut bi_cam = false;
+    let mut dung = da_tam_dung(&state, &id);
+    while !dung && Instant::now() < han {
         tokio::time::sleep(NHIP_CHO_NGUOI).await;
+        dung = da_tam_dung(&state, &id);
+        if dung {
+            break;
+        }
         if !da_dien {
-            match hop.hoi(&kn, duong.mien_gui_ma).await {
+            let ma_thu = hop.hoi(&kn, duong.mien_gui_ma).await;
+            dung = da_tam_dung(&state, &id);
+            if dung {
+                break;
+            }
+            match ma_thu {
                 Ok(None) => {}
                 Ok(Some(ma)) => {
+                    // Hồ sơ đã sang lượt khác thì mã này không phải của lượt đó.
+                    // Giữ khoá tới khi điền xong để lượt khác không chiếm hồ sơ giữa chừng.
+                    let khoa = chu_luot(&state, &ho_so);
+                    let chu = khoa.lock().await;
+                    if !chu.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &luot)) {
+                        break;
+                    }
                     let gui = goi(&kn, reqwest::Method::POST, &duong_voi_ho_so(duong.ma_2fa, &ho_so), Some(&json!({ "code": ma }))).await;
+                    drop(chu);
+                    dung = da_tam_dung(&state, &id);
+                    bi_cam = gui.as_ref().ok().and_then(|v| anh_xa_phien(duong, v))
+                        .is_some_and(|k| k.ma_loi == TAI_KHOAN_BI_CAM);
+                    if dung || bi_cam {
+                        break;
+                    }
                     da_dien = true;
                     tracing::info!(module = duong.module_chu, nhan = gui.is_ok(), "đã đọc mã xác minh sau khi người dùng mở khoá Gmail");
                     // Đợi trang nhận mã rồi mới hỏi, không thì còn thấy trạng thái chờ mã cũ.
@@ -1102,21 +1483,38 @@ async fn canh_ma_nen(state: AppState, kn: KetNoi, duong: &'static Duong, ban_ghi
                 }
                 Err(loi) => {
                     tracing::warn!(module = duong.module_chu, %loi, "người dùng chưa mở khoá được Gmail");
-                    return;
+                    break;
                 }
             }
         }
         // `tien_do` lưu phiên và nối AI khi dịch vụ báo xong; người dùng tự nhập mã cũng đi qua đây.
-        match tien_do(&state, &id, &ban_ghi).await {
+        let tt = tien_do(&state, &id, &ban_ghi).await;
+        dung = da_tam_dung(&state, &id);
+        match tt {
+            Ok(v) if v["ma_loi"] == TAI_KHOAN_BI_CAM => {
+                bi_cam = true;
+                break;
+            }
             Ok(v) if v["giai_doan"] == "dang_chay" || v["giai_doan"] == "cho_2fa" || v["ok"] == false => {}
             _ => break,
         }
+    }
+    if dung {
+        tu_dong_luot(&state, &kn, duong, &ho_so, &luot).await;
+        if !bi_cam {
+            let email = str_cua(&ban_ghi, "email").trim().to_ascii_lowercase();
+            hoan_luot_thu(&format!("{}|{}|{}", duong.module_chu, duong.cach, email));
+            so_vua_xong().insert(id.clone(), KetQuaDn::tam_dung());
+        }
+    }
+    if bi_cam {
+        xu_ly_bi_cam(&state, &id, &ban_ghi).await;
     }
     hop.dong(&state, &kn).await;
 }
 
 /// Hộp thư nhận mã xác minh của tài khoản, khi có module đọc được nó. Không mở được thì đăng nhập như thường, người dùng tự nhập mã.
-async fn mo_hop_thu_ma(state: &AppState, kn: &KetNoi, duong: &Duong, email: &str, bi_mat: &BiMatDn) -> Option<HopThu> {
+async fn mo_hop_thu_ma(state: &AppState, kn: &KetNoi, duong: &Duong, email: &str, bi_mat: &BiMatDn, tu: i64) -> Option<HopThu> {
     if duong.mien_gui_ma.is_empty() {
         return None;
     }
@@ -1127,19 +1525,32 @@ async fn mo_hop_thu_ma(state: &AppState, kn: &KetNoi, duong: &Duong, email: &str
             Err(loi) => tracing::warn!(module = duong.module_chu, %loi, "không mở được hộp thư nhận mã"),
         }
     }
-    // Chính tài khoản Google đó đã lưu trong w2a: đọc bằng phiên Google của nó.
+    // Địa chỉ Gmail không nói lên cách đăng nhập: trang có mật khẩu riêng thì chưa đụng tới Google.
+    if !duong.ma_gui_ve_email {
+        return None;
+    }
+    if tai_khoan_gmail_da_luu(state, email).is_some() {
+        return mo_gmail_da_luu(state, kn, duong, email, tu).await;
+    }
+    mo_gmail_bang_mat_khau(kn, duong, email, bi_mat, tu).await
+}
+
+/// Tài khoản Google đã lưu trong w2a có đúng địa chỉ này: (địa chỉ, hồ sơ trình duyệt).
+fn tai_khoan_gmail_da_luu(state: &AppState, email: &str) -> Option<(String, String)> {
     let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
     let kho = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()).ok()?;
-    let da_luu = kho.values().filter_map(Value::as_object).find_map(|b| {
+    kho.values().filter_map(Value::as_object).find_map(|b| {
         let cua_google = chon_duong(&bang, b).is_some_and(|d| d.tien_to == HO_SO_GOOGLE);
         let dia_chi = str_cua(b, "email");
         (cua_google && chuan_gmail(dia_chi) == chuan_gmail(email)).then(|| Some((dia_chi.to_owned(), ten_ho_so(HO_SO_GOOGLE, dia_chi)?))).flatten()
-    });
-    let Some((dia_chi, ho_so)) = da_luu else {
-        return mo_gmail_bang_mat_khau(kn, duong, email, bi_mat).await;
-    };
+    })
+}
+
+/// Đọc hộp thư bằng phiên Google có sẵn; không đăng nhập gì vào Google.
+async fn mo_gmail_da_luu(state: &AppState, kn: &KetNoi, duong: &Duong, email: &str, tu: i64) -> Option<HopThu> {
+    let (dia_chi, ho_so) = tai_khoan_gmail_da_luu(state, email)?;
     dua_cookie_google(state, kn, &dia_chi, &ho_so).await;
-    let mut hop = HopThu::Google { email: dia_chi, ho_so, tu: unix_now_secs(), da_luu: true, cho: None };
+    let mut hop = HopThu::Google { email: dia_chi, ho_so, tu, da_luu: true, cho: None };
     // Đọc thử: hộp thư chưa mở được thì đăng nhập bằng mật khẩu như thường, đừng chờ một mã không ai đọc.
     match hop.hoi(kn, duong.mien_gui_ma).await {
         Ok(_) => Some(hop),
@@ -1150,16 +1561,17 @@ async fn mo_hop_thu_ma(state: &AppState, kn: &KetNoi, duong: &Duong, email: &str
     }
 }
 
-/// Tài khoản đăng ký bằng Gmail mà w2a chưa có tài khoản Google cùng địa chỉ: mở hộp thư bằng chính email và mật khẩu đang lưu.
+/// Trang chỉ nhận mã qua thư, đăng ký bằng Gmail mà w2a chưa có tài khoản Google cùng địa chỉ: mở hộp thư bằng chính email và mật khẩu
+/// đang lưu. Trang có mật khẩu riêng thì không bao giờ tới đây: gửi mật khẩu đó cho Google vừa sai vừa làm Google nghi ngờ.
 /// Mật khẩu của trang và của hộp thư có thể khác nhau, nên cặp nào Google đã từ chối thì không thử lại, tránh làm khoá hộp thư.
-async fn mo_gmail_bang_mat_khau(kn: &KetNoi, duong: &Duong, email: &str, bi_mat: &BiMatDn) -> Option<HopThu> {
+async fn mo_gmail_bang_mat_khau(kn: &KetNoi, duong: &Duong, email: &str, bi_mat: &BiMatDn, tu: i64) -> Option<HopThu> {
     let google = BANG_DUONG.iter().find(|d| d.tien_to == HO_SO_GOOGLE)?;
-    if duong.qua_google || bi_mat.mat_khau.is_empty() || !chuan_gmail(email).ends_with("@gmail.com") {
+    if bi_mat.mat_khau.is_empty() || !chuan_gmail(email).ends_with("@gmail.com") {
         return None;
     }
     let ho_so = ten_ho_so(HO_SO_GOOGLE, email)?;
     let _luot_google = khoa_google().lock().await;
-    let mut hop = HopThu::Google { email: email.to_owned(), ho_so: ho_so.clone(), tu: unix_now_secs(), da_luu: false, cho: None };
+    let mut hop = HopThu::Google { email: email.to_owned(), ho_so: ho_so.clone(), tu, da_luu: false, cho: None };
     // Lần trước đã mở được thì hồ sơ còn phiên, không cần mật khẩu.
     if hop.hoi(kn, duong.mien_gui_ma).await.is_ok() {
         return Some(hop);
@@ -1534,6 +1946,33 @@ pub(super) fn luu_phien_doi(state: &AppState) {
     }
 }
 
+/// Người dùng tự đăng nhập hay tự dán thì có thể nhầm tài khoản: cùng mã người dùng hoặc cùng phiên với tài khoản khác là nhầm.
+fn cung_nguoi_voi_tai_khoan_khac(tat_ca: &Map<String, Value>, email: &str, phien: &Map<String, Value>) -> bool {
+    let trung = |cu: &Value, ten: &str| {
+        phien.get("cookies").and_then(|c| c[ten].as_str()).is_some_and(|m| !m.is_empty() && cu["du_lieu"]["cookies"][ten] == m)
+    };
+    tat_ca.iter().any(|(e, cu)| e != email && (trung(cu, "x-userid") || trung(cu, "sso")))
+}
+
+fn ma_nguoi_da_biet(state: &AppState, email: &str) -> Option<String> {
+    state.nha_cung_cap.tat_ca().iter().find_map(|n| n.ma_nguoi(email))
+}
+
+/// Phiên có mã người dùng thì so với mã mà cửa khác của các tài khoản đã lưu đang giữ: khác mã của `email`, hoặc trùng mã của email khác.
+fn khac_nguoi_o_cua_khac(state: &AppState, kho: &Map<String, Value>, email: &str, phien: &Map<String, Value>) -> bool {
+    let Some(ma) = phien.get("cookies").and_then(|c| c["x-userid"].as_str()).filter(|m| !m.is_empty()) else { return false };
+    if let Some(cua_minh) = ma_nguoi_da_biet(state, email) {
+        return cua_minh != ma;
+    }
+    let khac: std::collections::BTreeSet<String> = kho.values().filter_map(|b| b["email"].as_str()).map(|e| e.trim().to_ascii_lowercase()).filter(|e| e != email).collect();
+    khac.iter().any(|e| ma_nguoi_da_biet(state, e).as_deref() == Some(ma))
+}
+
+/// Phiên vừa nhận đã đối chiếu được với danh tính đã biết của `email`. `false`: người dùng phải tự chắc mình vào đúng tài khoản.
+pub(super) fn da_doi_chieu_nguoi(state: &AppState, email: &str, du_lieu: &Value) -> bool {
+    du_lieu["cookies"]["x-userid"].as_str().is_some_and(|ma| ma_nguoi_da_biet(state, email).as_deref() == Some(ma))
+}
+
 /// Lưu kết quả đăng nhập đúng nơi nhà cung cấp/ module đọc. Không bao giờ ghi bí mật vào log.
 fn luu_ket_qua(
     state: &AppState,
@@ -1551,10 +1990,9 @@ fn luu_ket_qua(
     }
     let _giu = khoa_kho_phien();
     // Đọc lại TRONG khoá: bên xoá gỡ bản ghi trước rồi mới lấy khoá này để xoá phiên, nên không lọt kẽ nào.
-    let con = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()).is_ok_and(|kho| {
-        kho.values().filter_map(Value::as_object).any(|b| {
-            str_cua(b, "module_id").trim() == chu && str_cua(b, "email").trim().eq_ignore_ascii_case(email)
-        })
+    let kho = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()).unwrap_or_default();
+    let con = kho.values().filter_map(Value::as_object).any(|b| {
+        str_cua(b, "module_id").trim() == chu && str_cua(b, "email").trim().eq_ignore_ascii_case(email)
     });
     if !con {
         return Err(TAI_KHOAN_DA_XOA);
@@ -1620,6 +2058,9 @@ fn luu_ket_qua(
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
+            if duong.chi_noi_ai && (cung_nguoi_voi_tai_khoan_khac(&tat_ca, email, &phien) || khac_nguoi_o_cua_khac(state, &kho, email, &phien)) {
+                return Err(PHIEN_CUA_TAI_KHOAN_KHAC);
+            }
             let luc = unix_now_secs();
             // Lần đăng nhập ĐẦU giữ thứ tự tài khoản: đăng nhập lại không đẩy tài khoản xuống cuối bể.
             let luc_dau = tat_ca.get(email).and_then(|p| p["luc_dau"].as_i64().or_else(|| p["luc"].as_i64())).unwrap_or(luc);
@@ -1633,6 +2074,64 @@ fn luu_ket_qua(
             Ok(())
         }
     }
+}
+
+/// Đường đăng nhập của module mà phiên là bộ cookie, nên người dùng dán cookie của mình vào cũng dùng được.
+fn duong_cookie(chu: &str) -> Option<&'static Duong> {
+    BANG_DUONG.iter().find(|d| d.module_chu == chu && d.kieu == KieuKetQua::PhienWeb("cookies"))
+}
+
+pub(crate) fn nhan_phien_web(chu: &str) -> bool {
+    duong_cookie(chu).is_some()
+}
+
+/// Cửa web riêng của module chỉ nối AI khi đăng nhập.
+pub(super) fn co_cua_web_rieng(chu: &str) -> bool {
+    BANG_DUONG.iter().any(|d| d.module_chu == chu && d.chi_noi_ai && d.kieu == KieuKetQua::PhienWeb("cookies"))
+}
+
+/// Chỉ lấy email có phiên, không giữ nội dung phiên trong danh sách.
+pub(super) fn email_co_phien_web(state: &AppState, chu: &str) -> Result<HashSet<String>, &'static str> {
+    let m = doc_tep_module(state, chu)?;
+    Ok(m.get("phien_dang_nhap_tu_dong")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|ds| ds.iter())
+        .filter(|(_, p)| p["du_lieu"]["cookies"].as_object().is_some_and(|c| !c.is_empty()))
+        .map(|(email, _)| email.trim().to_ascii_lowercase())
+        .collect())
+}
+
+/// Lưu phiên người dùng dán cho `email`, cùng chỗ và cùng dạng với phiên do máy đăng nhập lấy về.
+pub(crate) fn luu_phien_web(state: &AppState, chu: &str, email: &str, cookie: &str) -> Result<(), &'static str> {
+    let duong = duong_cookie(chu).ok_or("khong_luu_duoc")?;
+    luu_ket_qua(state, duong, chu, email, "", &json!({"cookies": crate::gemini_web::luong_moi::tach_tat_ca_cookie(cookie)}))
+}
+
+/// Phiên người dùng tự đăng nhập ở hồ sơ `ho_so`; tên hồ sơ lưu kèm là dấu để lần sau máy tự làm mới.
+pub(super) fn luu_phien_tay(state: &AppState, chu: &str, email: &str, ho_so: &str, du_lieu: &Value) -> Result<(), &'static str> {
+    let duong = duong_cookie(chu).ok_or("khong_luu_duoc")?;
+    luu_ket_qua(state, duong, chu, email, ho_so, du_lieu)
+}
+
+fn la_ho_so_tay(phien: &Value) -> bool {
+    phien["ho_so"].as_str().and_then(|h| h.strip_prefix(HO_SO_TAY)).is_some_and(|c| c.starts_with('-'))
+}
+
+/// Phiên của tài khoản này do người dùng tự đăng nhập ở máy đăng nhập, nên làm mới được không cần người.
+pub(super) fn da_dang_nhap_tay(state: &AppState, chu: &str, email: &str) -> bool {
+    let email = email.trim().to_ascii_lowercase();
+    doc_tep_module(state, chu).is_ok_and(|m| m.get("phien_dang_nhap_tu_dong").is_some_and(|t| la_ho_so_tay(&t[&email])))
+}
+
+/// Hồ sơ không còn tự làm mới được: bỏ dấu để thôi thử tới khi người dùng đăng nhập lại.
+pub(super) fn bo_dau_ho_so_tay(state: &AppState, chu: &str, email: &str) -> Result<(), &'static str> {
+    let _giu = khoa_kho_phien();
+    let mut m = doc_tep_module(state, chu)?;
+    let email = email.trim().to_ascii_lowercase();
+    let Some(p) = m.get_mut("phien_dang_nhap_tu_dong").and_then(|t| t.get_mut(&email)) else { return Ok(()) };
+    p["ho_so"] = json!("");
+    ghi_tep_module(state, chu, m)
 }
 
 /// Xoá phiên đăng nhập tự động của tài khoản khỏi đĩa và khỏi nhà cung cấp đang chạy.
@@ -1653,8 +2152,9 @@ pub(crate) fn xoa_phien(state: &AppState, chu: &str, email: &str) -> Result<(), 
         return Ok(());
     }
     let con = tat_ca.clone();
+    ghi_tep_module(state, chu, m)?;
     state.nha_cung_cap.nap_phien(chu, &con);
-    ghi_tep_module(state, chu, m)
+    Ok(())
 }
 
 /// Ghi kết quả vào sổ để giao diện hiện «đã đăng nhập/lỗi/cần xử lý». Lỗi ghi sổ không làm hỏng kết quả.
@@ -1769,7 +2269,7 @@ pub(super) fn ghi_lien_ket_xong(state: &AppState, bang: &BangPhanLoaiAi, id: &st
 /// Dịch vụ báo xong ở một lượt không còn ai chờ (vừa nhập mã 2FA, hoặc quá hạn chờ): lấy và lưu phiên ở nền, mỗi lượt một
 /// lần dù hỏi nhiều lần hay mở hai tab. `None` = chưa xong, lần hỏi sau sẽ có.
 async fn luu_luot_nen(state: &AppState, kn: KetNoi, duong: &'static Duong, ban_ghi: &Map<String, Value>, id: &str, ho_so: &str) -> Option<KetQuaDn> {
-    if let Some(kq) = so_vua_xong().get(id).cloned() {
+    if let Some(kq) = so_vua_xong().get(id).filter(|k| k.ma_loi != "tam_dung").cloned() {
         return Some(kq);
     }
     if da_ghi_thanh_cong(state, id) {
@@ -1816,7 +2316,16 @@ pub(crate) async fn tien_do(state: &AppState, id: &str, ban_ghi: &Map<String, Va
     };
     // Dịch vụ vừa khởi động lại hoặc chưa chạy lượt nào: đừng báo «đang chạy» mãi.
     let khong_co_luot = doc_state_tu_json(&tt) == "none" && !DangChay::co(id);
+    let da_huy = so_vua_xong().get(id).is_some_and(|k| k.ma_loi == "tam_dung");
+    let kq = if da_huy && da_tam_dung(state, id)
+        && !kq.as_ref().is_some_and(|k| k.thanh_cong || k.ma_loi == TAI_KHOAN_BI_CAM)
+    {
+        Some(KetQuaDn::tam_dung())
+    } else {
+        kq
+    };
     let (giai_doan, cho_2fa, can_nguoi, ma_loi, huong_dan) = match kq {
+        Some(k) if k.ma_loi == "tam_dung" => ("tam_dung", false, false, k.ma_loi, k.huong_dan),
         None if khong_co_luot => {
             ("khong_co_luot", false, false, "khong_co_luot".to_owned(), "Chưa có lượt đăng nhập nào đang chạy.".to_owned())
         }
@@ -1848,6 +2357,79 @@ pub(crate) async fn tien_do(state: &AppState, id: &str, ban_ghi: &Map<String, Va
 #[cfg(test)]
 mod tests {
     use super::{hoa_cookie_google, tach_cookie, ten_ho_so};
+
+    #[tokio::test]
+    async fn tam_dung_khi_post_dang_bay_thi_tu_dong_phien() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let khoa = super::KhoaHoSo::default();
+        let luot = super::ChuLuot::from("A");
+        let dung = AtomicBool::new(false);
+        let so_lan_dong = AtomicUsize::new(0);
+        let (da_gui, cho_gui) = tokio::sync::oneshot::channel();
+        let (tra_ve, cho_tra) = tokio::sync::oneshot::channel();
+        let mo = super::mo_luot_co_khoa(
+            &khoa,
+            &luot,
+            || dung.load(Ordering::SeqCst),
+            async {
+                da_gui.send(()).unwrap();
+                cho_tra.await.unwrap();
+                Ok(serde_json::json!({"state": "running"}))
+            },
+            async {
+                so_lan_dong.fetch_add(1, Ordering::SeqCst);
+                true
+            },
+        );
+        let tam_dung = async {
+            cho_gui.await.unwrap();
+            dung.store(true, Ordering::SeqCst);
+            tra_ve.send(()).unwrap();
+        };
+        let (kq, ()) = tokio::join!(mo, tam_dung);
+        assert_eq!(kq.unwrap_err().ma_loi, "tam_dung");
+        assert_eq!(so_lan_dong.load(Ordering::SeqCst), 1);
+        assert!(khoa.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn dung_b_khong_dong_luot_a_chung_ho_so_google() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let khoa = super::KhoaHoSo::default();
+        let a = super::ChuLuot::from("A");
+        let b = super::ChuLuot::from("B");
+        let da_dong = AtomicBool::new(false);
+        super::mo_luot_co_khoa(
+            &khoa,
+            &a,
+            || false,
+            async { Ok(serde_json::json!({"state": "running"})) },
+            async { false },
+        ).await.unwrap();
+
+        // B đi đường Google trực tiếp nhưng dịch vụ chưa giao hồ sơ của A.
+        let dung_b = AtomicBool::new(false);
+        let kq = super::mo_luot_co_khoa(
+            &khoa,
+            &b,
+            || dung_b.load(Ordering::SeqCst),
+            async {
+                dung_b.store(true, Ordering::SeqCst);
+                Err("ho_so_dang_ban".to_owned())
+            },
+            async {
+                da_dong.store(true, Ordering::SeqCst);
+                true
+            },
+        ).await;
+        assert_eq!(kq.unwrap_err().ma_loi, "tam_dung");
+        let chu = khoa.lock().await;
+        assert!(super::dung_chu_luot(&chu, "A"));
+        assert!(!super::dung_chu_luot(&chu, "B"));
+        assert!(!da_dong.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn hoa_cookie_khong_de_ban_cu_cua_trinh_duyet_len_ban_moi_cua_w2a() {

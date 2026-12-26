@@ -1443,9 +1443,89 @@ pub(crate) fn han_muc_chi_tiet_tu_so(so_luong: &Map<String, Value>, id: &str) ->
         && !hm.is_empty()
     {
         let luc_doc = hm.get("luc_doc").and_then(Value::as_i64).unwrap_or(0_i64);
-        return json!({"nguon": "tieu_de", "cap_nhat_luc": luc_doc, "muc": []});
+        return json!({"nguon": "tieu_de", "cap_nhat_luc": luc_doc, "muc": [], "hoi_duoc": false, "lien_ket": null});
     }
-    json!({"nguon": "khong_biet", "cap_nhat_luc": 0_i64, "muc": []})
+    json!({"nguon": "khong_biet", "cap_nhat_luc": 0_i64, "muc": [], "hoi_duoc": false, "lien_ket": null})
+}
+
+pub(crate) fn gan_muc_da_do(
+    han_muc: &mut Value,
+    mut muc: Vec<Value>,
+    duong: &str,
+    ten_duong: &str,
+    now: i64,
+) {
+    muc.retain(Value::is_object);
+    if muc.is_empty() {
+        return;
+    }
+    let mut moi_nhat = 0_i64;
+    for m in &mut muc {
+        m["duong"] = json!(duong);
+        m["ten_duong"] = json!(ten_duong);
+        moi_nhat = moi_nhat.max(m["luc_do"].as_i64().unwrap_or(0_i64));
+        if m["reset_luc"].as_i64().is_some_and(|luc| luc > 0_i64 && luc <= now) {
+            m["cu"] = Value::Bool(true);
+        }
+    }
+    han_muc["nguon"] = json!("nha_cung_cap");
+    han_muc["cap_nhat_luc"] = json!(moi_nhat);
+    han_muc["muc"] = Value::Array(muc);
+}
+
+/// Chỉ đọc khai báo của module, không chuyển số đo giữa các đường.
+pub(crate) fn han_muc_dung_chung(khai: Option<&Value>, goi: &str) -> Value {
+    let Some(ds) = khai.and_then(Value::as_array) else {
+        return json!([]);
+    };
+    let goi = goi.trim().to_ascii_lowercase();
+    let tra_phi = match goi.as_str() {
+        "" | BAC_GOI_KHONG_BIET => None,
+        "free" => Some(false),
+        _ => Some(true),
+    };
+    let mut ra = Vec::new();
+    for muc in ds {
+        let Some(m) = muc.as_object() else {
+            continue;
+        };
+        let voi = str_cua(m, "voi");
+        let khi = str_cua(m, "khi");
+        let ghi_chu = str_cua(m, "ghi_chu").trim();
+        let nguon = str_cua(m, "nguon");
+        if !id_hop_le(voi) || ghi_chu.is_empty() {
+            continue;
+        }
+        let Ok(url) = reqwest::Url::parse(nguon) else {
+            continue;
+        };
+        if url.scheme() != "https" || url.host_str().is_none()
+            || !url.username().is_empty() || url.password().is_some()
+        {
+            continue;
+        }
+        let ap_dung = match khi {
+            "luon" => Some(true),
+            "goi_tra_phi" => match m.get("goi_ap_dung") {
+                None => tra_phi,
+                Some(Value::Array(ds_goi)) => tra_phi.map(|tra_phi| {
+                    tra_phi && ds_goi.iter().any(|g| {
+                        g.as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case(&goi))
+                    })
+                }),
+                Some(_) => continue,
+            },
+            _ => continue,
+        };
+        ra.push(json!({
+            "voi": voi,
+            "khi": khi,
+            "ghi_chu": ghi_chu,
+            "nguon": nguon,
+            "ap_dung": ap_dung,
+        }));
+    }
+    Value::Array(ra)
 }
 
 pub(crate) fn ban_cong_khai(
@@ -1493,6 +1573,7 @@ pub(crate) fn ban_cong_khai(
         ra.insert("nhan".to_owned(), json!(nhan_esc));
         ra.insert("co_bi_mat".to_owned(), json!(!str_cua(ban_ghi, "bi_mat").is_empty()));
         ra.insert("trang_thai".to_owned(), json!(str_cua(ban_ghi, "trang_thai")));
+        ra.insert("bi_cam".to_owned(), json!(bi_cam(ban_ghi)));
         ra.insert("cap_nhat".to_owned(), json!(cap_nhat));
         ra.insert("dung".to_owned(), dung);
         ra.insert("han_muc".to_owned(), han_muc);
@@ -1555,6 +1636,7 @@ pub(crate) fn ban_cong_khai(
             json!(!str_cua(ban_ghi, "totp_secret").is_empty()),
         );
         ra.insert("trang_thai".to_owned(), json!(str_cua(ban_ghi, "trang_thai")));
+        ra.insert("bi_cam".to_owned(), json!(bi_cam(ban_ghi)));
         ra.insert("cap_nhat".to_owned(), json!(cap_nhat));
         ra.insert("dung".to_owned(), dung);
         ra.insert("han_muc".to_owned(), han_muc);
@@ -2025,6 +2107,11 @@ pub(crate) fn ap_dung_luu(
     ban_ghi.insert("kieu_bi_mat".to_owned(), json!(kieu_moi));
     ban_ghi.insert("dia_chi".to_owned(), json!(dia_chi_moi));
     ban_ghi.insert("totp_secret".to_owned(), json!(totp_cuoi));
+    // Sửa hay lưu đè tài khoản đã bị nhà cung cấp khoá không mở khoá nó.
+    if let Some(luc) = cu_hieu_luc.filter(|c| bi_cam(c) && str_cua(c, "module_id") == module_moi).and_then(|c| c.get(BI_CAM_LUC)) {
+        TRANG_THAI_TAM_DUNG.clone_into(&mut tt_moi);
+        ban_ghi.insert(BI_CAM_LUC.to_owned(), luc.clone());
+    }
     ban_ghi.insert("trang_thai".to_owned(), json!(tt_moi));
     ban_ghi.insert("module_id".to_owned(), json!(module_moi));
     ban_ghi.insert("nhom".to_owned(), json!(nhom_moi));
@@ -2043,6 +2130,127 @@ pub(crate) fn ap_dung_luu(
     Ok((ban_ghi, id_final, thong_tin_doi))
 }
 
+/// Lúc nhà cung cấp khoá tài khoản mà bản ghi được giữ lại; có nó thì bản ghi dừng vĩnh viễn, chỉ gỡ bằng cách xoá.
+pub(crate) const BI_CAM_LUC: &str = "bi_cam_luc";
+
+pub(crate) fn bi_cam(ban_ghi: &Map<String, Value>) -> bool {
+    ban_ghi.get(BI_CAM_LUC).is_some_and(Value::is_number)
+}
+
 pub(crate) fn lay_thoi_gian_hien_tai() -> i64 {
     unix_now_secs()
+}
+
+#[cfg(test)]
+mod thu_han_muc_chi_tiet {
+    use super::*;
+
+    struct NhaCungCapGia;
+
+    impl NhaCungCapGia {
+        fn cac_muc(&self) -> Vec<Value> {
+            vec![
+                json!({
+                    "ten": "tuan", "nhan": "Tuần", "con_lai": 7, "tong": 10,
+                    "da_dung_pct": 30, "reset_luc": 200, "reset_sau_giay": 110,
+                    "hang": 1, "luc_do": 90
+                }),
+                json!({
+                    "ten": "gio", "nhan": "Giờ", "con_lai": 0, "tong": 5,
+                    "da_dung_pct": 100, "reset_luc": 95, "reset_sau_giay": 15,
+                    "hang": 2, "luc_do": 80
+                }),
+            ]
+        }
+    }
+
+    #[test]
+    fn giu_du_truong_dung_duong_va_danh_dau_so_cu() {
+        let nha = NhaCungCapGia;
+        let mut hm = han_muc_chi_tiet_tu_so(&Map::new(), "tk-gia");
+        gan_muc_da_do(&mut hm, nha.cac_muc(), "duong-gia", "Đường giả", 100);
+        assert_eq!(hm["nguon"], "nha_cung_cap");
+        assert_eq!(hm["cap_nhat_luc"], 90);
+        assert_eq!(hm["muc"].as_array().unwrap().len(), 2);
+        assert_eq!(hm["muc"][0], json!({
+            "ten": "tuan", "nhan": "Tuần", "con_lai": 7, "tong": 10,
+            "da_dung_pct": 30, "reset_luc": 200, "reset_sau_giay": 110,
+            "hang": 1, "luc_do": 90, "duong": "duong-gia", "ten_duong": "Đường giả"
+        }));
+        assert_eq!(hm["muc"][1], json!({
+            "ten": "gio", "nhan": "Giờ", "con_lai": 0, "tong": 5,
+            "da_dung_pct": 100, "reset_luc": 95, "reset_sau_giay": 15,
+            "hang": 2, "luc_do": 80, "duong": "duong-gia", "ten_duong": "Đường giả",
+            "cu": true
+        }));
+    }
+
+    #[test]
+    fn khong_co_so_do_thi_giu_nguon_cu() {
+        let so = json!({"tk-gia": {"han_muc": {"luc_doc": 50, "con_lai": 3}}});
+        let mut hm = han_muc_chi_tiet_tu_so(so.as_object().unwrap(), "tk-gia");
+        gan_muc_da_do(&mut hm, Vec::new(), "duong-gia", "Đường giả", 100);
+        assert_eq!(hm, json!({
+            "nguon": "tieu_de", "cap_nhat_luc": 50, "muc": [],
+            "hoi_duoc": false, "lien_ket": null
+        }));
+    }
+
+    #[test]
+    fn dung_chung_theo_goi_khong_chep_so() {
+        let khai = json!([
+            {
+                "voi": "cua-b", "khi": "goi_tra_phi",
+                "ghi_chu": "Dùng chung với cửa B.", "nguon": "https://example.invalid/b",
+                "con_lai": 99
+            },
+            {
+                "voi": "cua-c", "khi": "luon",
+                "ghi_chu": "Dùng chung với cửa C.", "nguon": "https://example.invalid/c"
+            },
+            {
+                "voi": "cua-d", "khi": "luon",
+                "ghi_chu": "Nguồn sai.", "nguon": "javascript:void(0)"
+            }
+        ]);
+        for (goi, ap_dung) in [
+            ("plus", json!(true)),
+            ("free", json!(false)),
+            (BAC_GOI_KHONG_BIET, Value::Null),
+            ("", Value::Null),
+        ] {
+            let ds = han_muc_dung_chung(Some(&khai), goi);
+            assert_eq!(ds.as_array().unwrap().len(), 2);
+            assert_eq!(ds[0]["ap_dung"], ap_dung);
+            assert_eq!(ds[0]["voi"], "cua-b");
+            assert_eq!(ds[0]["ghi_chu"], "Dùng chung với cửa B.");
+            assert_eq!(ds[0]["nguon"], "https://example.invalid/b");
+            assert!(ds[0].get("con_lai").is_none());
+            assert_eq!(ds[1]["ap_dung"], true);
+        }
+        assert_eq!(han_muc_dung_chung(None, "plus"), json!([]));
+    }
+
+    #[test]
+    fn dung_chung_chi_ap_dung_cho_goi_da_khai() {
+        let khai = json!([{
+            "voi": "cua-b",
+            "khi": "goi_tra_phi",
+            "goi_ap_dung": ["goi-a", "goi-b"],
+            "ghi_chu": "Hai gói này dùng chung với cửa B.",
+            "nguon": "https://example.invalid/han-muc"
+        }]);
+        for (goi, ap_dung) in [
+            ("goi-a", json!(true)),
+            (" GOI-B ", json!(true)),
+            ("goi-c", json!(false)),
+            ("free", json!(false)),
+            (BAC_GOI_KHONG_BIET, Value::Null),
+            ("", Value::Null),
+        ] {
+            let ds = han_muc_dung_chung(Some(&khai), goi);
+            assert_eq!(ds.as_array().unwrap().len(), 1);
+            assert_eq!(ds[0]["ap_dung"], ap_dung, "Gói: {goi}");
+        }
+    }
 }

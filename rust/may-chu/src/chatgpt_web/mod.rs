@@ -215,7 +215,11 @@ impl ChatGptWeb {
     }
 
     fn loi_het_tai_khoan(&self, kn: &str) -> LoiApi {
-        let ds = self.khoa_tt().be.trang_thai(kn, bay_gio());
+        let mut tt = self.khoa_tt();
+        if tt.be.tat_ca_tam_dung() {
+            return loi(503, "mọi tài khoản đang tạm dừng.", "accounts_paused").loi;
+        }
+        let ds = tt.be.trang_thai(kn, bay_gio());
         if ds.is_empty() {
             return loi(503, "chưa có tài khoản nào đăng nhập.", "no_account_available").loi;
         }
@@ -229,7 +233,13 @@ impl ChatGptWeb {
         let co = |t: &TaiKhoan| model == "auto" || t.models.is_empty() || t.models.iter().any(|(m, _)| m == model);
         // Tài khoản chưa kiểm bộ nhớ (vừa nạp phiên, việc nền chưa tới lượt) thì kiểm NGAY trong lượt này: chờ việc nền thì lượt
         // đầu sau mỗi lần khởi động hay thêm tài khoản luôn hỏng 503.
-        let chua_kiem: Vec<String> = self.khoa_tt().ds.iter().filter(|t| co(t) && t.nho_bat.is_none()).map(|t| t.khoa.clone()).collect();
+        let chua_kiem: Vec<String> = {
+            let tt = self.khoa_tt();
+            tt.ds.iter().filter(|t| co(t) && t.nho_bat.is_none() && !tt.be.dang_tam_dung(&t.email)).map(|t| t.khoa.clone()).collect()
+        };
+        if self.khoa_tt().be.tat_ca_tam_dung() {
+            return Err(self.loi_het_tai_khoan(kn));
+        }
         for k in chua_kiem {
             if let Some(bat) = self.tat_bo_nho(&k).await
                 && let Some(x) = self.khoa_tt().ds.iter_mut().find(|x| x.khoa == k)
@@ -239,7 +249,7 @@ impl ChatGptWeb {
         }
         let ds: Vec<TaiKhoan> = {
             let mut tt = self.khoa_tt();
-            let hop: Vec<TaiKhoan> = tt.ds.iter().filter(|t| co(t)).cloned().collect();
+            let hop: Vec<TaiKhoan> = tt.ds.iter().filter(|t| co(t) && !tt.be.dang_tam_dung(&t.email)).cloned().collect();
             if !hop.is_empty() && hop.iter().all(|t| t.nho_bat != Some(false)) {
                 return Err(loi(
                     503,
@@ -259,6 +269,10 @@ impl ChatGptWeb {
         let mut loi_cuoi = None;
         for tk in ds {
             let email = tk.email.clone();
+            // Danh sách chụp từ đầu lượt: tài khoản có thể vừa bị tạm dừng trong lúc thử tài khoản trước.
+            if self.khoa_tt().be.dang_tam_dung(&email) {
+                continue;
+            }
             crate::luong_dung::bao_phuc_vu(&email);
             let h = match viec(tk).await {
                 Ok(v) => return Ok(v),
@@ -613,6 +627,10 @@ impl NhaCungCapChat for ChatGptWeb {
         })
     }
 
+    fn dat_tam_dung(&self, email: &std::collections::BTreeSet<String>) {
+        self.khoa_tt().be.dat_tam_dung_email(email);
+    }
+
     fn nap_phien(&self, phien: &Map<String, Value>) {
         let mut moi: Vec<(u64, TaiKhoan)> = Vec::new();
         for (email, p) in phien {
@@ -639,7 +657,7 @@ impl NhaCungCapChat for ChatGptWeb {
                     tt.be.xu_ly_xong(&tk.email);
                     tt.hoi_lai_luc = 0;
                 }
-            } else if tt.be.them(&tk.email).is_ok() {
+            } else if tt.be.them_email(&tk.email).is_ok() {
                 tt.ds.push(tk);
                 tt.hoi_lai_luc = 0;
             } else {
