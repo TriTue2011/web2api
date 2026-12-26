@@ -251,7 +251,7 @@ def _fx():
         GPT[4]: {},
         GPT[5]: {"dn": ("can_xu_ly", "captcha"), "ct": {"goi": "free", "muc": [_muc("image", "Tạo ảnh", 4, 5), _muc("paste", "Dán văn bản", 2, 3)]}},
         CODEX: {"dn": OK, "ct": {"goi": "plus", "muc": [
-            {"ten": "cua_so_5h", "nhan": "Cửa sổ 5 giờ", "con_lai": None, "tong": None, "da_dung_pct": 42, "reset_luc": None, "reset_sau_giay": 7800}]}},
+            {"ten": "cua_so_5h", "nhan": "Cửa sổ 5 giờ", "con_lai": None, "tong": None, "da_dung_pct": 42, "reset_luc": None, "reset_sau_giay": 7800}], "cap_nhat_luc": int(time.time()) - 120}},
         GG[0]: {"dn": OK},
         GG[1]: {},
     }
@@ -307,7 +307,7 @@ def test_chua_co_so_lieu_thi_khong_bia_so(trang, tmp_path, monkeypatch):
         _vao(trang, w)
         assert trang.js("document.querySelectorAll('[data-lim]').length") == 0
         _chon_tk(trang, GPT[0])
-        assert "Chưa có số liệu hạn mức cho loại tài khoản này" in trang.js("document.querySelector('#k282-khong-so').textContent")
+        assert "nhà cung cấp không cho biết còn bao nhiêu" in trang.js("document.querySelector('#k282-khong-so').textContent")
         assert trang.js("document.querySelectorAll('#k268-ct [role=progressbar]').length") == 0
         assert trang.js("[...document.querySelectorAll('#k282-tt [data-tt]')].map(b => [b.dataset.tt, b.querySelector('b').textContent])") == [["chua", str(len(TAI_KHOAN))]]
 
@@ -517,7 +517,8 @@ def test_thanh_han_muc_progressbar_va_thieu_so_lieu(trang, tmp_path, monkeypatch
         # Codex: cửa sổ theo % đã dùng
         _chon_tk(trang, CODEX)
         cx = trang.js("(() => { const p = document.querySelector('#k268-ct [role=progressbar]'); return {n: p.getAttribute('aria-valuenow'), m: p.getAttribute('aria-valuemax'), t: document.querySelector('[data-muc=cua_so_5h]').innerText}; })()")
-        assert (cx["n"], cx["m"]) == ("42", "100") and "Đã dùng 42%" in cx["t"]
+        assert (cx["n"], cx["m"]) == ("58", "100") and "Còn 58%" in cx["t"] and "Hồi sau 2 giờ" in cx["t"]
+        assert "Đo lúc" in trang.js("document.querySelector('#k282-han-muc').innerText")
 
 
 # ═══════════════════════ Form «+ Thêm tài khoản» (MỘT form) ═══════════════════════
@@ -980,6 +981,7 @@ GIA_LIEN_KET = """
   window.fetch = (u, o) => {
     const url = typeof u === 'string' ? u : u.url;
     if (/\\/lien-ket-codex\\/hoan-tat$/.test(url)) { window.__hoi += 1; return tra(window.__hoi < 2 ? { thanh_cong: false, dang_cho: true } : { thanh_cong: true, dang_cho: false }); }
+    if (/\\/tai-khoan\\/duong-dung/.test(url)) return goc(u, o).then((r) => r.json()).then((j) => { j.tai_khoan.forEach((t) => t.duong.forEach((d) => { if (d.dich === 'codex') Object.assign(d, { lien_ket: 'Codex', noi_kem: true }); })); return tra(j); });
     if (/\\/lien-ket-codex$/.test(url)) return tra({ auth_url: 'https://auth.openai.com/codex/device', ma_thiet_bi: 'ABCD-12345' });
     return goc(u, o);
   };
@@ -995,7 +997,12 @@ def test_lien_ket_codex_hien_ma_roi_tu_nhan(trang, tmp_path, monkeypatch):
         _vao(trang, w)
         _chon_tk(trang, GPT[0])
         trang.cho("!!document.querySelector('[data-lien-ket-codex]')", han=10, mo_ta="nút Liên kết Codex")
-        trang.bam("document.querySelector('[data-lien-ket-codex]')")
+        dong = "document.querySelector('#k282-noi-tt').innerText"
+        assert "Codex: chưa liên kết. Bấm «Liên kết Codex»" in trang.js(dong)
+        trang.bam("document.querySelector('#k282-noi-kem')")
+        trang.cho(dong + ".includes('lần bấm «Đăng nhập tự động» tới')", han=5, mo_ta="nói rõ ô tích chỉ có tác dụng ở lần đăng nhập tới")
+        _chup(trang, "noi-codex-chua")
+        trang.bam("document.querySelector('[data-noi-bang-ma]')")
         trang.cho("document.querySelector('[data-ma-codex]')?.textContent === 'ABCD-12345'", han=10, mo_ta="mã liên kết")
         khoi = "document.querySelector('[data-hoan-tat-codex]')"
         assert trang.js(khoi + ".querySelector('a').href") == "https://auth.openai.com/codex/device"

@@ -24,6 +24,7 @@ use crate::loi::LoiApi;
 use crate::module_rust::TinRieng;
 use crate::quan_tri::gui_ra;
 use crate::quan_tri::so_thiet_bi;
+use crate::quan_tri::thong_bao;
 use crate::quan_tri::tien_ich::{
     bo_dau, doc_than_json_mac_dinh, env_usize, ghi_nguyen_tu_quyen, json_no_store, loi_no_store,
     percent_decode_path,
@@ -41,6 +42,10 @@ const TRAN_TRA_LOI: usize = 1_000;
 const TRAN_TRO_LY: usize = 9_000;
 /// Lâu hơn mức này mà chưa có câu trả lời thì báo cho người nhắn biết là đang làm.
 const BAO_DANG_LAM: Duration = Duration::from_secs(12);
+/// Cổng gửi ra đang đầy thì câu trả lời chờ tới lượt tối đa chừng này: trả lời lệnh còn giữ webhook hay vòng hỏi tin nên chờ ngắn; câu
+/// của trợ lý chạy ở nền nên chờ được lâu.
+const CHO_TRA_LOI: Duration = Duration::from_secs(5);
+const CHO_TRA_LOI_NEN: Duration = Duration::from_secs(180);
 const TRAN_BAO_NGUOI_LA: usize = 5;
 const CUA_SO_BAO_NGUOI_LA: Duration = Duration::from_secs(600);
 const CUA_SO_HAN_DONG: Duration = Duration::from_secs(60);
@@ -419,15 +424,15 @@ fn kiem_han_dong(state: &AppState, module: &str, nguoi_gui: &str) -> bool {
 }
 
 /// `nguoi_nhan` chỉ có ở chat riêng: kênh mà một nơi gửi phục vụ nhiều người (hộp thư) cần biết trả lời ai.
-async fn gui_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_nhan: Option<&str>, van_ban: &str) {
+async fn gui_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_nhan: Option<&str>, van_ban: &str, cho: Duration) {
     let mut noi_dung = json!({ "van_ban": van_ban });
     if let Some(n) = nguoi_nhan {
         noi_dung["nguoi_nhan"] = json!(n);
     }
-    if let Err(e) = gui_ra::gui_den_dich(state, module, Some(noi_gui), noi_dung, "kenh_vao").await {
+    if let Err(e) = gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", cho).await {
         tracing::warn!(
             module = %module,
-            ma_loi = e.code.as_deref().unwrap_or("loi"),
+            ma_loi = e.api.code.as_deref().unwrap_or("loi"),
             "Kênh vào không thể gửi trả lời"
         );
     }
@@ -495,34 +500,9 @@ async fn ghi_nhan_va_bao_nguoi_la(
     };
 
     if can_bao && bat_bao_nguoi_la() {
-        let Ok(so_tb) = so_thiet_bi::doc_so_thiet_bi(state) else {
-            return;
-        };
-        let Some(ch) = so_tb.get("cau_hinh_bao").and_then(Value::as_object) else {
-            return;
-        };
-        if !ch.get("bat").and_then(Value::as_bool).unwrap_or(false) {
-            return;
-        }
-        let Some(ds_dich) = ch.get("dich").and_then(Value::as_array) else {
-            return;
-        };
         let ten_hien = ten_tu_khai.unwrap_or("không tên");
-        let tin_bao = json!({
-            "van_ban": format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}."),
-        });
-        for d in ds_dich {
-            let Some(mid) = d.get("module").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let kid = d.get("kenh_id").and_then(Value::as_str).filter(|s| !s.is_empty());
-            if gui_ra::gui_den_dich(state, mid, kid, tin_bao.clone(), "kenh_vao")
-                .await
-                .is_err()
-            {
-                tracing::warn!(module = %mid, "Gửi tin báo người lạ thất bại");
-            }
-        }
+        let cau = format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}.");
+        thong_bao::bao_loi(state, thong_bao::NGUOI_LA, &cau).await;
     }
 }
 
@@ -569,13 +549,15 @@ fn chuyen_tro_ly(state: &AppState, tin: TinRieng, noi_gui: &str) -> bool {
         let chu = tokio::select! {
             c = &mut viec => c,
             () = tokio::time::sleep(BAO_DANG_LAM) => {
-                gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), "Em đang xem, chờ em một chút nhé.").await;
-                viec.await
+                // Chạy cùng lúc: tin báo phải chờ lượt gửi thì việc chính vẫn tiến, không giữ khoá của người này lâu thêm. Có hạn vì
+                // kênh chậm không được giữ câu trả lời đã xong; bỏ dở tin báo không hại gì.
+                let bao = gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), "Em đang xem, chờ em một chút nhé.", CHO_TRA_LOI);
+                tokio::join!(viec, tokio::time::timeout(CHO_TRA_LOI, bao)).0
             }
         };
         let chu: String = chu.chars().take(TRAN_TRO_LY).collect();
         if !chu.trim().is_empty() {
-            gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), &chu).await;
+            gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), &chu, CHO_TRA_LOI_NEN).await;
         }
         ghi_nhat_ky(&state, &module, &nguoi_gui, "(tro_ly)", &vai, "ok");
     });
@@ -657,7 +639,7 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
 
     // Câu trả lời của lệnh là chuyện trong nhà, mà ai trong nhóm cũng đọc được. Module không nói rõ là chat riêng thì coi là nhóm.
     if obj.get("la_nhom") != Some(&Value::Bool(false)) {
-        gui_tra_loi(state, module, noi_gui, None, "Lệnh chỉ dùng trong tin nhắn riêng với bot.").await;
+        gui_tra_loi(state, module, noi_gui, None, "Lệnh chỉ dùng trong tin nhắn riêng với bot.", CHO_TRA_LOI).await;
         ghi_nhat_ky(state, module, nguoi_gui, "(trong_nhom)", &vai, "tu_choi_nhom");
         return;
     }
@@ -697,7 +679,7 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
             }
             dong.join("\n")
         };
-        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi).await;
+        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi, CHO_TRA_LOI).await;
         ghi_nhat_ky(state, module, nguoi_gui, "(lenh_la)", &vai, "lenh_la");
         return;
     };
@@ -707,7 +689,7 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
             let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
             b.dem.tu_choi = b.dem.tu_choi.saturating_add(1);
         }
-        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), "Bạn không có quyền dùng lệnh này.").await;
+        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), "Bạn không có quyền dùng lệnh này.", CHO_TRA_LOI).await;
         ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, "khong_du_quyen");
         return;
     }
@@ -718,7 +700,7 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
         let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
         b.dem.lenh_chay = b.dem.lenh_chay.saturating_add(1);
     }
-    gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi).await;
+    gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi, CHO_TRA_LOI).await;
     ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, "ok");
 }
 

@@ -167,7 +167,18 @@ impl Codex {
         self.nhan_va_luu(&t).await.map(|()| true)
     }
 
+    /// Tài khoản vừa tạm dừng: mã và trang cấp quyền đang chờ hết hiệu lực.
+    pub(super) fn huy_lien_ket(&self, email: &std::collections::BTreeSet<String>) {
+        self.lien_ket.khoa_web().retain(|_, l| !email.contains(&l.email));
+        self.lien_ket.khoa().retain(|e, l| !(matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase())));
+    }
+
+    /// Chỗ chung của cả hai cách liên kết, nên chặn tài khoản đang tạm dừng ở đây.
     async fn nhan_va_luu(&self, t: &TokenMoi) -> Result<(), Dung> {
+        let email = email_cua(&claims(&t.access)).to_lowercase();
+        if self.khoa_tt().tam_dung.contains(&email) {
+            return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
+        }
         self.nhan_token(t).await;
         let kq = {
             let mut tt = self.khoa_tt();
@@ -185,6 +196,7 @@ impl Codex {
         self.doi_ma_tho(ma, kiem, ve).await.map_err(|e| {
             let ly_do = match e {
                 LoiLamMoi::Tam(s) => s,
+                LoiLamMoi::TamDung => "Tài khoản đang tạm dừng.".into(),
                 LoiLamMoi::Chet(l) => l.thong_diep().to_string(),
             };
             ("doi_ma_that_bai", format!("Đã duyệt nhưng chưa lấy được phiên ({ly_do}); bấm liên kết để thử lại."))
@@ -256,20 +268,58 @@ impl LienKetTaiKhoan for Codex {
         Some(ds.any(|t| !t.da_chet()))
     }
 
-    /// Theo mẫu grok-cli: cửa sổ đầy nhất trong hai cửa sổ Codex báo qua header; `het` và lúc hồi lấy từ bể tài khoản (lỗi
-    /// 402/429 đã ghi `retry-after`/`resets_at`), không đoán.
+    /// Chọn cửa sổ đầy nhất còn hiệu lực; khi hết lượt vẫn lấy lúc hồi từ bể tài khoản.
     fn han_muc(&self, email: &str) -> Option<Value> {
         let mut tt = self.khoa_tt();
-        let (ma, goi) = tt.ds.iter().find(|t| t.email().eq_ignore_ascii_case(email.trim())).map(|t| (t.ma().to_owned(), t.chuoi("plan").to_owned()))?;
-        let vai = tt.be.trang_thai("chat", bay_gio()).into_iter().find(|s| s.id == ma);
+        let email = email.trim();
+        let tk = tt.ds.iter()
+            .filter(|t| !email.is_empty() && t.email().eq_ignore_ascii_case(email))
+            .min_by_key(|t| t.da_chet())?;
+        let (ma, goi) = (tk.ma().to_owned(), tk.chuoi("plan").to_owned());
+        let nay = bay_gio();
+        let vai = tt.be.trang_thai("chat", nay).into_iter().find(|s| s.id == ma);
         let het = vai.as_ref().is_some_and(|v| v.ly_do == Some(crate::be_tai_khoan::LyDo::HetHanMuc));
         let m = tt.han_muc.get(&ma).cloned().unwrap_or(Value::Null);
-        let day = ["chinh", "phu"].iter().map(|w| &m[*w]).filter(|c| c["da_dung_pct"].is_number()).max_by(|a, b| {
-            a["da_dung_pct"].as_f64().unwrap_or(0.0).total_cmp(&b["da_dung_pct"].as_f64().unwrap_or(0.0))
-        });
+        let day = ["chinh", "phu"].iter().map(|w| &m[*w])
+            .filter(|c| c["da_dung_pct"].is_number() && c["hoi_luc"].as_f64().is_none_or(|h| h > nay as f64))
+            .max_by(|a, b| {
+                a["da_dung_pct"].as_f64().unwrap_or(0.0).total_cmp(&b["da_dung_pct"].as_f64().unwrap_or(0.0))
+            });
         let hoi_luc = vai.and_then(|v| v.het_luc).filter(|_| het).map(|h| json!(h)).unwrap_or_else(|| day.map_or(Value::Null, |c| c["hoi_luc"].clone()));
         Some(json!({"goi": if goi.is_empty() { Value::Null } else { json!(goi) }, "da_dung_pct": day.map_or(Value::Null, |c| c["da_dung_pct"].clone()),
-            "hoi_luc": hoi_luc, "het": het, "luot": Value::Null, "token": Value::Null, "luc_do": m["luc_do"]}))
+            "hoi_luc": hoi_luc, "het": het, "luot": Value::Null, "token": Value::Null, "luc_do": day.map(|c| &c["luc_do"])}))
+    }
+
+    fn cac_muc(&self, email: &str) -> Vec<Value> {
+        let tt = self.khoa_tt();
+        let email = email.trim();
+        let Some(tk) = tt.ds.iter()
+            .filter(|t| !email.is_empty() && t.email().eq_ignore_ascii_case(email))
+            .min_by_key(|t| t.da_chet()) else {
+            return Vec::new();
+        };
+        let Some(m) = tt.han_muc.get(tk.ma()) else { return Vec::new() };
+        let mut ra = Vec::new();
+        for ten in ["chinh", "phu"] {
+            let Some(w) = m.get(ten) else { continue };
+            let nhan = match w["cua_so_phut"].as_f64().filter(|p| *p > 0.0) {
+                Some(p) if p % 1440.0 == 0.0 => format!("{} ngày", p / 1440.0),
+                Some(p) if p % 60.0 == 0.0 => format!("{} giờ", p / 60.0),
+                Some(p) => format!("{p} phút"),
+                None if ten == "chinh" => "Cửa sổ chính".into(),
+                None => "Cửa sổ phụ".into(),
+            };
+            let reset = w["hoi_luc"].as_f64().filter(|s| *s >= 0.0 && s.fract() == 0.0).map(|s| s as u64);
+            ra.push(json!({
+                "ten": ten, "nhan": nhan, "con_lai": null, "tong": null,
+                "da_dung_pct": w["da_dung_pct"], "reset_luc": reset, "luc_do": w["luc_do"]
+            }));
+        }
+        ra
+    }
+
+    fn do_lai<'a>(&'a self, email: &'a str) -> Option<BoxFutureNhan<'a>> {
+        Some(Box::pin(self.do_han_muc(email)))
     }
 
     fn mo_dang_nhap<'a>(&'a self, email: &'a str) -> BoxFutureMo<'a> {

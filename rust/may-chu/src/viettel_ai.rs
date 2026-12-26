@@ -246,6 +246,32 @@ impl ViettelAi {
         self.nghi.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Chỉ đổi lời hẹn của Model Hub khi có token hết nghỉ sớm hơn.
+    fn hen_thu_lai(&self, viec: &'static str, mut loi: LoiApi) -> LoiApi {
+        if loi.ma != 429 {
+            return loi;
+        }
+        let now = bay_gio();
+        let som = {
+            let nghi = self.nghi_tt();
+            self.token.iter()
+                .filter_map(|t| nghi.get(&(t.clone(), viec)).copied())
+                .reduce(f64::min)
+        };
+        let Some(som) = som else { return loi };
+        let con = (som - now).ceil().max(1.0) as u64;
+        for (ten, gia_tri) in &mut loi.tieu_de {
+            if ten.eq_ignore_ascii_case("Retry-After") {
+                if gia_tri.parse::<u64>().is_ok_and(|h| con < h) {
+                    *gia_tri = con.to_string();
+                    loi.thong_diep = format!("{TEN} hết hạn mức cho việc này; dùng lại sớm nhất sau {con} s.");
+                }
+                return loi;
+            }
+        }
+        loi.voi_tieu_de("Retry-After", con.to_string())
+    }
+
     /// Gọi gói Trải nghiệm bằng một token. `Err((mã, câu))`: câu đã che token.
     async fn goi(&self, duong: &str, token: &str, than: Than) -> Result<TraVe, (u16, String)> {
         let (client, goc) = ket_noi_ghim(&self.goc, TEN, self.cho_phep_loopback, self.het_gio, false).await.map_err(|e| (e.ma, e.thong_diep))?;
@@ -268,20 +294,35 @@ impl ViettelAi {
         Err((hong, cau))
     }
 
-    /// Thử lần lượt các token chưa nghỉ cho việc này. Token bị từ chối hay hết lượt thì nghỉ riêng việc đó.
+    /// Thử lần lượt các token chưa nghỉ cho việc này. Token bị từ chối (401/402) hay hết lượt thì nghỉ riêng việc đó; 403
+    /// chưa phân loại được (có thể do lớp chặn mạng chứ không do token) chỉ nghỉ khi token khác trả lời được.
     /// `None`: không có token nào để thử.
     async fn goi_tung_token(&self, viec: &'static str, duong: &str, dung: impl Fn(&str) -> Than) -> Option<Result<TraVe, LoiApi>> {
         let mut cuoi = None;
+        let mut nghi_403: Vec<(String, &'static str)> = Vec::new();
+        // Lời của token 403 gần nhất: chỉ trả khi không có lỗi nào khác (429 hết lượt đáng trả hơn).
+        let mut loi_403 = None;
         for t in &self.token {
             let khoa = (t.clone(), viec);
             if self.nghi_tt().get(&khoa).is_some_and(|h| *h > bay_gio()) {
                 continue;
             }
             match self.goi(duong, t, dung(t)).await {
-                Ok(r) => return Some(Ok(r)),
+                Ok(r) => {
+                    let sau = bay_gio() + NGHI_TOKEN;
+                    for k in nghi_403 {
+                        self.nghi_tt().insert(k, sau);
+                    }
+                    return Some(Ok(r));
+                }
+                Err((403, cau)) => {
+                    tracing::warn!(module = ID, khoa = %nhan_khoa(t), viec, "gói Trải nghiệm trả 403, thử token kế trước khi kết luận");
+                    nghi_403.push(khoa.clone());
+                    loi_403 = Some(LoiApi::new(502, cau, Some("api_error"), Some("upstream_forbidden")));
+                }
                 Err((ma, cau)) => {
                     let nghi = match ma {
-                        401..=403 => NGHI_TOKEN,
+                        401 | 402 => NGHI_TOKEN,
                         429 => NGHI_DON_DAP,
                         _ => 0.0,
                     };
@@ -290,14 +331,14 @@ impl ViettelAi {
                         self.nghi_tt().insert(khoa, bay_gio() + nghi);
                     }
                     cuoi = Some(match ma {
-                        401 | 403 => LoiApi::new(502, cau, Some("api_error"), Some("upstream_key_rejected")),
+                        401 => LoiApi::new(502, cau, Some("api_error"), Some("upstream_key_rejected")),
                         402 | 429 => LoiApi::new(429, cau, Some("rate_limit_error"), Some("rate_limit_exceeded")),
                         m => LoiApi::new(m, cau, Some(if m < 500 { "invalid_request_error" } else { "api_error" }), Some("upstream_error")),
                     });
                 }
             }
         }
-        cuoi.map(Err)
+        cuoi.or(loi_403).map(Err)
     }
 
     fn het_nguon(&self, viec: &str) -> LoiApi {
@@ -354,11 +395,12 @@ impl ViettelAi {
         if let Some(h) = &self.hub {
             let mut than = than.clone();
             than["voice"] = json!(giong(&than));
-            return h.goi_kha_nang("noi", &than).await;
+            let kq = h.goi_kha_nang("noi", &than).await;
+            return if dang.is_some() { kq.map_err(|e| self.hen_thu_lai("noi", e)) } else { kq };
         }
         Err(match dang {
             None => sai(format!("Gói Trải nghiệm của {TEN} chỉ trả mp3 hoặc wav."), "unsupported_format"),
-            Some(_) => loi.unwrap_or_else(|| self.het_nguon("Đọc ra tiếng")),
+            Some(_) => self.hen_thu_lai("noi", loi.unwrap_or_else(|| self.het_nguon("Đọc ra tiếng"))),
         })
     }
 
@@ -395,6 +437,7 @@ impl ViettelAi {
             }
             None => Err(loi.unwrap_or_else(|| self.het_nguon("Nghe ra chữ"))),
         }
+        .map_err(|e| self.hen_thu_lai("nghe", e))
     }
 
     async fn bien_so(&self, than: &Value) -> Result<String, LoiApi> {
@@ -406,7 +449,8 @@ impl ViettelAi {
                 Than::Tep(Form::new().text("token", t.to_string()).part("file", phan.mime_str(kieu).unwrap_or_else(|_| Part::bytes(anh.clone()).file_name("anh.jpg"))))
             })
             .await
-            .unwrap_or_else(|| Err(self.het_nguon("Nhận biển số")))?;
+            .unwrap_or_else(|| Err(self.het_nguon("Nhận biển số")))
+            .map_err(|e| self.hen_thu_lai("bien_so", e))?;
         let v = doc_json(&r.than).ok_or_else(|| LoiApi::new(502, format!("{TEN} trả lời không đọc được ({}).", r.kieu), Some("api_error"), Some("upstream_error")))?;
         let so = v["number"].as_str().map(str::trim).unwrap_or("");
         if so.is_empty() {
@@ -458,6 +502,11 @@ impl NhaCungCapChat for ViettelAi {
     fn bao_dam_response_format(&self, model: &str) -> bool {
         let m = model.strip_prefix("viettel-ai/").unwrap_or(model);
         m != M_BIEN_SO && !GIAY_TO.contains(&m)
+    }
+
+    fn cong_cu_goc(&self, model: &str) -> bool {
+        let m = model.strip_prefix("viettel-ai/").unwrap_or(model);
+        m != M_BIEN_SO && !GIAY_TO.contains(&m) && self.hub.as_ref().is_some_and(|h| h.cong_cu_goc(model))
     }
 
     fn id(&self) -> &str {
@@ -615,6 +664,27 @@ pub async fn kiem(cau_hinh: &CauHinh, cu: &Map<String, Value>, moi: &Map<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_het_nghi_trong_luc_cho_hub() {
+        let m = ViettelAi {
+            hub: None,
+            token: vec!["token-gia".into()],
+            goc: String::new(),
+            cho_phep_loopback: false,
+            het_gio: Duration::from_secs(5),
+            tran: (1024, 1.0),
+            nghi: Mutex::default(),
+        };
+        m.nghi_tt().insert(("token-gia".into(), "noi"), bay_gio() - 2.0);
+        let loi = LoiApi::new(429, "Hết lượt ở Hub", Some("rate_limit_error"), Some("rate_limit_exceeded"))
+            .voi_tieu_de("Retry-After", "600".to_string());
+        let loi = m.hen_thu_lai("noi", loi);
+        let giay = loi.tieu_de.iter().find(|(ten, _)| ten.eq_ignore_ascii_case("Retry-After"))
+            .expect("có Retry-After").1.parse::<u64>().expect("số giây");
+        assert_eq!(giay, 1, "token đã dùng lại được");
+        assert!(loi.thong_diep.contains(&format!("sau {giay} s")));
+    }
 
     #[test]
     fn chu_nghe_lay_dung_cho() {

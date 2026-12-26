@@ -37,6 +37,8 @@ pub enum Hong {
     /// Meta đòi chủ tài khoản kiểm tra tài khoản.
     CanXacMinh,
     HetGio,
+    /// Đang gửi thì máy ảo ngừng nhận: không biết lời nhắn đã tới hay chưa.
+    GuiDo,
     /// Mã HTTP khác 2xx, kèm tên bước.
     Ma(u16, &'static str),
     KetNoi(&'static str),
@@ -50,6 +52,7 @@ pub(crate) trait Day: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Day for T {}
 
 pub struct Cong {
+    pub(super) vm_id: String,
     ws: WebSocketStream<Box<dyn Day>>,
     gui: MatMa,
     nhan: MatMa,
@@ -155,7 +158,7 @@ async fn bat_tay(cong: &str, cho_phep_loopback: bool, vm: &str, token: &str) -> 
     let tin2 = nhan(&mut ws).await?;
     let (tin3, gui, nhan) = bt.ket_thuc(&tin2).map_err(|_| Hong::KetNoi("bắt tay mã hoá"))?;
     ws.send(Message::binary(tin3)).await.map_err(|_| ket())?;
-    Ok(Cong { ws, gui, nhan, ghep: Ghep::default(), luong: 1 })
+    Ok(Cong { vm_id: vm.to_string(), ws, gui, nhan, ghep: Ghep::default(), luong: 1 })
 }
 
 async fn nhan(ws: &mut WebSocketStream<Box<dyn Day>>) -> Result<Vec<u8>, Hong> {
@@ -169,15 +172,16 @@ async fn nhan(ws: &mut WebSocketStream<Box<dyn Day>>) -> Result<Vec<u8>, Hong> {
 }
 
 impl Cong {
-    /// Gửi một yêu cầu, trả số luồng. Không chờ trả lời.
-    pub async fn gui(&mut self, dong_tu: &str, duong: &str, than: Option<&Value>) -> Result<u64, Hong> {
+    /// Gửi một yêu cầu, trả số luồng. Không chờ trả lời. `han` là hạn cho TỪNG tin mã hoá: máy ảo giữ kết nối mà ngừng đọc thì thôi,
+    /// còn đường truyền chậm mà vẫn nhích thì không bị cắt.
+    pub async fn gui(&mut self, dong_tu: &str, duong: &str, than: Option<&Value>, han: Duration) -> Result<u64, Hong> {
         let luong = self.luong;
         self.luong += 1;
         let than = than.map(|t| t.to_string().into_bytes());
         for m in yeu_cau(luong, dong_tu, duong, than.as_deref()) {
             debug_assert!(m.len() <= TIN_TOI_DA);
             let kin = self.gui.ma_hoa(&m).map_err(|_| Hong::KetNoi("mã hoá"))?;
-            self.ws.send(Message::binary(kin)).await.map_err(|_| Hong::KetNoi("cổng máy ảo"))?;
+            timeout(han, self.ws.send(Message::binary(kin))).await.map_err(|_| Hong::GuiDo)?.map_err(|_| Hong::KetNoi("cổng máy ảo"))?;
         }
         Ok(luong)
     }
@@ -205,7 +209,7 @@ impl Cong {
     }
 
     async fn lay(&mut self, duong: &str) -> Result<Vec<u8>, Hong> {
-        let luong = self.gui("GET", duong, None).await?;
+        let luong = self.gui("GET", duong, None, HAN_HOI).await.map_err(|e| if e == Hong::GuiDo { Hong::HetGio } else { e })?;
         let (mut ma, mut du) = (None, Vec::new());
         loop {
             let kin = nhan(&mut self.ws).await?;

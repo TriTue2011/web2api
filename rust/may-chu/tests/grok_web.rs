@@ -54,9 +54,9 @@ async fn phuc_vu(so: So, tcp: TcpStream) {
     let xem = move |r: &YeuCauWs, p: TraWs| {
         let h = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         let ck = h("cookie");
-        assert!(h("user-agent").starts_with("web2api/") && h("origin") == "https://grok.com" && !ck.contains("cf_"), "{ck}");
+        assert!(h("user-agent").starts_with("web2api/") && h("origin") == "https://grok.com" && !ck.contains("cf_"), "Sai tiêu đề kết nối");
         let ten = ck.split("; ").find_map(|c| c.strip_prefix("sso=")).unwrap_or("").to_string();
-        if ten.starts_with("chet") {
+        if ten.starts_with("chet") || (ten.starts_with("ve-chet") && r.uri().path() == "/ws/imagine/listen") {
             let mut r = ErrorResponse::new(None);
             *r.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED;
             return Err(r);
@@ -76,6 +76,28 @@ async fn phuc_vu(so: So, tcp: TcpStream) {
         let anh = |ma: &str, pt: u32, b: &str| json!({"type": "image", "image_id": ma, "percentage_complete": pt, "blob": format!("data:image/png;base64,{b}")});
         let xong = |ma: &str, chan: bool| json!({"type": "json", "image_id": ma, "current_status": "completed", "moderated": chan});
         let noi_dung = &v["item"]["content"][0];
+        if v["event"]["type"].as_str() == Some("response.create") && (tk.starts_with("vo-nghia") || tk.starts_with("lap-nghi")) {
+            // Chỉ gửi tin vô nghĩa hoặc lặp y nguyên một khung suy nghĩ, không bao giờ trả lời.
+            let tin = if tk.starts_with("lap-nghi") { chu("ANALYSIS", "đang nghĩ") } else { sk(json!({"type": "nhip"})) };
+            for _ in 0..100 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                if ws.send(Message::text(tin.to_string())).await.is_err() {
+                    return;
+                }
+            }
+            return;
+        }
+        if v["event"]["type"].as_str() == Some("response.create") && tk.starts_with("thua-chu") {
+            // Chữ thưa nhưng đều: tổng lâu hơn hạn 1 s của máy giả, từng quãng ngắn hơn hạn.
+            for c in ["Một ", "hai ", "ba"] {
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                if ws.send(Message::text(chu("", c).to_string())).await.is_err() {
+                    return;
+                }
+            }
+            let _ = ws.send(Message::text(sk(json!({"type": "response.done", "response": {"status": "completed"}})).to_string())).await;
+            continue;
+        }
         let ra = match v["event"]["type"].as_str() {
             Some("session.create") => {
                 che_do = v["event"]["session"]["model"].as_str().expect("chế độ").to_string();
@@ -105,6 +127,11 @@ async fn phuc_vu(so: So, tcp: TcpStream) {
 }
 
 async fn dung(tk: &[&str]) -> (Tam, So, Router) {
+    dung_khoa(tk, None).await
+}
+
+/// Có khoá chính thì kho bí mật do máy chủ tự ghi (mã hoá), không đặt sẵn bản rõ.
+async fn dung_khoa(tk: &[&str], khoa: Option<&'static str>) -> (Tam, So, Router) {
     let l = TcpListener::bind("127.0.0.1:0").await.expect("mở cổng");
     let (so, goc) = (So::default(), format!("http://{}", l.local_addr().expect("địa chỉ")));
     let s = so.clone();
@@ -120,19 +147,26 @@ async fn dung(tk: &[&str]) -> (Tam, So, Router) {
         .enumerate()
         .map(|(i, t)| (format!("{t}@example.com"), json!({"luc": i + 1, "du_lieu": {"cookies": {"sso": t, "x-userid": format!("u-{t}"), "cf_clearance": "bo"}}})))
         .collect();
-    tam.ghi("bi_mat/grok-web.json", &json!({"phien_dang_nhap_tu_dong": phien}));
+    if khoa.is_none() {
+        tam.ghi("bi_mat/grok-web.json", &json!({"phien_dang_nhap_tu_dong": phien}));
+    }
     let dir = tam.0.to_string_lossy().into_owned();
     let ch = CauHinh::tu_tra_cuu(|k| match k {
         "WEB2API_DATA" => Some(dir.clone()),
         "WEB2API_ADMIN_KEY" => Some(KHOA_QT.into()),
         "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".into()),
+        "WEB2API_KHOA_CHINH" => khoa.map(str::to_owned),
         _ => None,
     });
     (tam, so, tao_router(AppState::moi(ch).expect("AppState")))
 }
 
 async fn goi(app: &Router, duong: &str, than: Value) -> (u16, String) {
-    let yc = Request::post(duong)
+    goi_pt(app, "POST", duong, than).await
+}
+
+async fn goi_pt(app: &Router, pt: &str, duong: &str, than: Value) -> (u16, String) {
+    let yc = Request::builder().method(pt).uri(duong)
         .header("host", "testserver")
         .header("authorization", format!("Bearer {KHOA_QT}"))
         .header("content-type", "application/json")
@@ -215,4 +249,90 @@ async fn cookie_dan_tay_dung_duoc_ngay_du_chua_co_tai_khoan_nao() {
     assert_eq!(st, 200, "{t}");
     let (st, t) = chat(&app, "grok/auto", json!("chào")).await;
     assert_eq!(st, 200, "{t}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phien_web_gan_dung_tai_khoan_va_ve_duoc_khi_chi_co_sso() {
+    let (tam, so, app) = dung_khoa(&[], Some("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")).await;
+    let mf = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../modules/grok-web/manifest.json")).expect("manifest");
+    fs::create_dir_all(tam.0.join("modules/grok-web")).expect("thư mục");
+    tam.ghi("modules/grok-web/manifest.json", &serde_json::from_slice(&mf).expect("json"));
+    let mut ids = Vec::new();
+    for e in ["mot@example.com", "hai@example.com"] {
+        let (ma, t) = goi(&app, "/api/tai-khoan/da-luu", json!({"email": e, "mat_khau": "mat-khau-gia", "module_id": "grok-web"})).await;
+        assert_eq!(ma, 200, "{t}");
+        let v: Value = serde_json::from_str(&t).expect("json");
+        ids.push(v["tai_khoan"]["id"].as_str().or_else(|| v["id"].as_str()).expect("id").to_string());
+    }
+    let dan = async |i: usize, ck: &str| goi_pt(&app, "PUT", &format!("/api/tai-khoan/da-luu/{}/phien-web", ids[i]), json!({"cookie": ck})).await;
+    let web = async || {
+        let v: Value = serde_json::from_str(&goi_pt(&app, "GET", "/api/tai-khoan/duong-dung", Value::Null).await.1).expect("json");
+        ids.iter().map(|id| {
+            let tk = v["tai_khoan"].as_array().expect("tài khoản").iter().find(|t| t["id"] == **id).expect("tài khoản").clone();
+            tk["duong"].as_array().expect("đường").iter().find(|d| d["dich"] == "web").expect("cửa web")["trang_thai"].as_str().expect("chữ").to_string()
+        }).collect::<Vec<_>>()
+    };
+    let (ma, t) = dan(0, "sso=mat-mot; cf_clearance=bo").await;
+    assert_eq!(ma, 200, "{t}");
+    assert!(!t.contains("mat-mot"));
+    assert_eq!(web().await, ["san_sang", "chua_co_phien"]);
+    let kho = || fs::read(tam.0.join("bi_mat/grok-web.json")).expect("kho");
+    let truoc = kho();
+    assert!(!String::from_utf8_lossy(&truoc).contains("mat-mot"), "phiên phải nằm trong kho ở dạng mã hoá");
+    for sai in ["x-userid=u-hai", "sso=chet-hai"] {
+        let (ma, t) = dan(1, sai).await;
+        assert_eq!(ma, 400, "{t}");
+        assert!(!t.contains("chet-hai"));
+        assert_eq!(kho(), truoc, "phiên sai không được đụng vào kho");
+    }
+    assert!(goi_pt(&app, "GET", "/v1/models", Value::Null).await.1.contains("grok/imagine"));
+    assert_eq!(anh(&app, "con mèo").await.0, 200);
+    assert_eq!(chat(&app, "grok/fast", json!("chào")).await, (200, "fast mat-mot".into()));
+    assert!(so.lock().expect("khoá").iter().any(|x| x.0 == "/ws/mgw/ mat-mot"), "không có mã người dùng thì không gửi «uid»");
+    // Phiên bị từ chối giữa chừng: báo đúng cửa của đúng tài khoản, dán phiên mới thì dùng lại được.
+    assert_eq!(dan(0, "sso=ve-chet").await.0, 200);
+    assert_eq!(anh(&app, "con mèo").await.0, 503);
+    assert_eq!(web().await, ["can_phien_moi", "chua_co_phien"]);
+    assert_eq!(dan(0, "sso=mat-moi").await.0, 200);
+    assert_eq!(web().await, ["san_sang", "chua_co_phien"]);
+    assert_eq!(goi_pt(&app, "DELETE", &format!("/api/tai-khoan/da-luu/{}/phien-web", ids[0]), Value::Null).await.0, 200);
+    assert_eq!(web().await, ["chua_co_phien", "chua_co_phien"]);
+}
+
+/// Máy chủ chỉ gửi tin vô nghĩa đều đặn: phải báo hết giờ (hạn 1 s ở máy giả; 15 phút thật), không để khách chờ mãi.
+#[tokio::test(flavor = "multi_thread")]
+async fn chi_co_tin_vo_nghia_thi_het_gio() {
+    let (_t, _so, app) = dung(&["vo-nghia"]).await;
+    let cho = std::time::Duration::from_secs(5);
+    let (ma, t) = tokio::time::timeout(cho, chat(&app, "grok/auto", json!("a"))).await.expect("tin vô nghĩa làm khách chờ mãi");
+    assert_eq!((ma, t.as_str()), (504, "timeout"));
+}
+
+/// Đã gửi câu hỏi cho tài khoản đầu thì hết giờ cũng không gửi lại bằng tài khoản khác.
+#[tokio::test(flavor = "multi_thread")]
+async fn da_gui_cau_hoi_thi_het_gio_khong_doi_tai_khoan() {
+    let (_t, so, app) = dung(&["vo-nghia-a", "tot-b"]).await;
+    let cho = std::time::Duration::from_secs(3);
+    let (ma, t) = tokio::time::timeout(cho, chat(&app, "grok/auto", json!("a"))).await.expect("tin vô nghĩa làm khách chờ mãi");
+    assert_eq!((ma, t.as_str()), (504, "timeout"));
+    let gui = so.lock().expect("khoá");
+    let nhan: Vec<&str> = gui.iter().filter(|(_, v)| v["event"]["type"] == "response.create").map(|(d, _)| d.as_str()).collect();
+    assert_eq!(nhan, ["/ws/mgw/?uid=u-vo-nghia-a vo-nghia-a"]);
+    assert!(!gui.iter().any(|(d, v)| d.ends_with(" tot-b") && v["event"]["type"] == "conversation.item.create"));
+}
+
+/// Khung suy nghĩ lặp y nguyên phải hết giờ theo hạn dữ liệu, không chờ tới trần tuyệt đối.
+#[tokio::test(flavor = "multi_thread")]
+async fn lap_y_nguyen_khung_suy_nghi_thi_het_gio() {
+    let (_t, _so, app) = dung(&["lap-nghi"]).await;
+    let cho = std::time::Duration::from_secs(3);
+    let (ma, t) = tokio::time::timeout(cho, chat(&app, "grok/auto", json!("a"))).await.expect("khung suy nghĩ lặp làm lùi hạn");
+    assert_eq!((ma, t.as_str()), (504, "timeout"));
+}
+
+/// Chữ tới thưa nhưng đều, tổng lâu hơn hạn, thì vẫn nhận đủ câu.
+#[tokio::test(flavor = "multi_thread")]
+async fn chu_thua_nhung_deu_van_nhan_du() {
+    let (_t, _so, app) = dung(&["thua-chu"]).await;
+    assert_eq!(chat(&app, "grok/auto", json!("a")).await, (200, "Một hai ba".into()));
 }

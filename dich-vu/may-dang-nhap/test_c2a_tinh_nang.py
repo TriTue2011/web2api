@@ -40,7 +40,14 @@ BANG_NHOM_MONG_MUON = {
     ("GET", "/v1/session/list"): "dang_nhap",
     ("GET", "/v1/session/{profile}/status"): "dang_nhap",
     ("POST", "/v1/session/{profile}/close"): "dang_nhap",
+    ("POST", "/v1/session/{profile}/len-tren"): "dang_nhap",
     ("GET", "/v1/profiles"): "dang_nhap",
+    ("POST", "/v1/grok-tay/{profile}/mo"): "dang_nhap",
+    ("GET", "/v1/grok-tay/{profile}/trang-thai"): "dang_nhap",
+    ("POST", "/v1/grok-tay/{profile}/nhan-san"): "dang_nhap",
+    ("GET", "/v1/grok-tay/{profile}/phien"): "dang_nhap",
+    ("POST", "/v1/grok-tay/{profile}/huy"): "dang_nhap",
+    ("DELETE", "/v1/grok-tay/{profile}"): "dang_nhap",
     ("DELETE", "/v1/profiles/{profile}"): "dang_nhap",
     ("GET", "/v1/accounts/saved"): "dang_nhap",
     ("POST", "/v1/accounts/saved"): "dang_nhap",
@@ -484,3 +491,36 @@ def test_e3_dot_bien_2_va_3_get_account_khong_ro_password_va_totp(monkeypatch: p
     assert totp_bi_mat not in str(du_lieu), "Hạt giống TOTP bị rò rỉ trong phản hồi!"
     cac_khoa_cam = {"password", "totp_secret", "khoa", "secret", "private_key", "salt"}
     assert not any(k in du_lieu for k in cac_khoa_cam), f"Phát hiện trường nhạy cảm trong phản hồi: {du_lieu}"
+
+
+def test_duong_grok_tay_noi_dung_dich_vu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("CAPTCHA_SOLVER_API_KEY", KHOA_TEST)
+    monkeypatch.setenv("CAPTCHA_SOLVER_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("CAPTCHA_SOLVER_TINH_NANG_BAT", raising=False)
+
+    from fastapi.testclient import TestClient
+    from src import main
+    from src.grok_tay import GrokTay
+
+    firefox = tmp_path / "firefox-gia"
+    firefox.write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
+    firefox.chmod(0o700)
+    dv = GrokTay(tmp_path / "grok-tay", firefox=str(firefox))
+    monkeypatch.setattr(main, "grok_tay", dv)
+    client = TestClient(main.app)
+    khoa = {"Authorization": f"Bearer {KHOA_TEST}"}
+    try:
+        assert client.post("/v1/grok-tay/mau/mo", json={}).status_code == 401
+        assert not (tmp_path / "grok-tay").exists()
+        r = client.post("/v1/grok-tay/mau/mo", json={}, headers=khoa)
+        assert (r.status_code, r.json()) == (200, {"state": "cho_nguoi", "ma": None})
+        assert client.post("/v1/grok-tay/khac/mo", json={}, headers=khoa).status_code == 409
+        assert client.post("/v1/grok-tay/mau/nhan-san", headers=khoa).status_code == 409
+        assert client.get("/v1/grok-tay/khac/trang-thai", headers=khoa).status_code == 404
+        assert client.get("/v1/grok-tay/mau/phien", headers=khoa).status_code == 404
+        assert client.post("/v1/grok-tay/Sai.Ten/mo", json={}, headers=khoa).status_code == 400
+        assert client.post("/v1/grok-tay/mau/huy", headers=khoa).json()["state"] == "da_dong"
+        assert client.delete("/v1/grok-tay/mau", headers=khoa).json() == {"ok": True}
+        assert not (tmp_path / "grok-tay" / "mau").exists()
+    finally:
+        dv.dong()
