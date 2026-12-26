@@ -14,7 +14,7 @@ use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::ServerName;
 use serde_json::{Map, Value, json};
 use tokio::net::TcpStream;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -49,8 +49,6 @@ const UNG_DUNG: &str = "1522763855472543";
 const HAN_MO: Duration = Duration::from_secs(20);
 /// Im lặng tối đa giữa hai tin của máy chủ; lúc vẽ ảnh có quãng gần mười giây không có tin nào.
 const HAN_IM: Duration = Duration::from_secs(90);
-/// Máy chủ vẫn gửi khung nhịp mà không có khung trả lời nào: chờ tối đa bấy lâu, bằng trần chờ một video của `/v1/videos`.
-const HAN_DU_LIEU: Duration = Duration::from_secs(15 * 60);
 const ANH_TOI_DA_MB: usize = 25;
 const CHAT: &str = "chat";
 /// Tính năng tạo ảnh trong bể tài khoản, tách khỏi chat vì có thể hết lượt riêng.
@@ -218,8 +216,6 @@ struct Noi {
     cong: String,
     tai_len: String,
     cho_phep_loopback: bool,
-    /// Xem [`HAN_DU_LIEU`]; máy giả dùng hạn ngắn.
-    han_du_lieu: Duration,
 }
 
 struct Ws(WebSocketStream<Box<dyn Day>>);
@@ -285,7 +281,7 @@ impl Ws {
     }
 
     async fn gui(&mut self, b: Vec<u8>) -> Result<(), Hong> {
-        timeout(HAN_MO, self.0.send(Message::binary(b))).await.map_err(|_| Hong::HetGio)?.map_err(|_| Hong::KetNoi)
+        self.0.send(Message::binary(b)).await.map_err(|_| Hong::KetNoi)
     }
 
     async fn nhan(&mut self) -> Result<Vec<u8>, Hong> {
@@ -441,7 +437,6 @@ fn chen_truoc(da: &str, cuoi: &str) -> Option<String> {
 
 struct Luot {
     ws: Ws,
-    han_du_lieu: Duration,
     /// Phần chữ đã phát.
     da_phat: String,
     /// Chữ đã nhận mà chưa phát: đọc trước để lỗi tới ngay từ đầu vẫn đổi được tài khoản.
@@ -462,7 +457,7 @@ impl Luot {
         let hoi_thoai = uuid();
         let mut ws = Ws::mo(noi, khoa, &hoi_thoai).await?;
         ws.gui(cau_hoi(&hoi_thoai, che_do, loi_nhan, &da_tai)).await?;
-        let mut l = Self { ws, han_du_lieu: noi.han_du_lieu, da_phat: String::new(), cho: None, anh: Vec::new(), video: Vec::new(), het: false, cuoi: None };
+        let mut l = Self { ws, da_phat: String::new(), cho: None, anh: Vec::new(), video: Vec::new(), het: false, cuoi: None };
         l.cho = l.doc().await?;
         Ok(l)
     }
@@ -484,17 +479,14 @@ impl Luot {
     }
 
     async fn doc(&mut self) -> Result<Option<String>, Hong> {
-        // Khung nhịp chỉ chứng minh kết nối còn sống, nên không được lùi hạn này.
-        let mut han = Instant::now() + self.han_du_lieu;
         while !self.het {
-            let b = timeout_at(han, self.ws.nhan()).await.map_err(|_| Hong::HetGio)??;
+            let b = self.ws.nhan().await?;
             match b.first() {
                 Some(&KHUNG_HET) => return Err(Hong::TuChoi),
                 Some(&KHUNG_DU_LIEU) => {}
                 _ => continue,
             }
             let Some(mut t) = b.get(8..).and_then(doc_tra) else { continue };
-            han = Instant::now() + self.han_du_lieu;
             self.het = t.het;
             if t.anh.len() > self.anh.len() {
                 self.anh = t.anh;
@@ -624,7 +616,6 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         cong: thu.unwrap_or(CONG).to_string(),
         tai_len: thu.unwrap_or(TAI_LEN).to_string(),
         cho_phep_loopback: cau_hinh.cho_phep_loopback,
-        han_du_lieu: if thu.is_some() { Duration::from_secs(1) } else { HAN_DU_LIEU },
     };
     let m = MetaAi { noi, tt: Mutex::default() };
     m.nap_phien(bi_mat["phien_dang_nhap_tu_dong"].as_object().unwrap_or(&Map::new()));
