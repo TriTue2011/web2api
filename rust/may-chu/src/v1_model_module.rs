@@ -41,7 +41,7 @@ type Doi = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 pub(crate) fn tim(state: &AppState, danh_tinh: &DanhTinh, than: &Value) -> Option<Arc<dyn ModelChat>> {
     // `module:<mã>` là chính các module gọi AI qua cổng nhà (`CongNha::hoi_ai`, mang danh tính quản trị): để chúng chọn model này thì
     // trợ lý tự hỏi trợ lý. Model này chỉ dành cho người đã xác thực qua khoá hoặc phiên quản trị.
-    if danh_tinh.loai != LoaiNguoiGoi::QuanTri || danh_tinh.id.starts_with("module:") {
+    if danh_tinh.id.starts_with("module:") {
         return None;
     }
     let model = than.get("model")?.as_str()?;
