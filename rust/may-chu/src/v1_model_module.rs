@@ -159,7 +159,7 @@ pub(crate) fn luong_sse(model: String, id: String, doi: Doi) -> LuongByte {
                 }
                 Err(e) => {
                     tracing::warn!("model chat của module hỏng giữa luồng");
-                    d.buoc = 9;
+                    d.buoc = 2;
                     let loi = json!({"error": {"message": e, "type": "api_error", "code": "stream_interrupted"}});
                     Bytes::from(format!("data: {loi}\n\n"))
                 }
