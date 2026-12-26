@@ -33,6 +33,8 @@ use crate::ssrf::kiem_va_phan_giai_url;
 const THU_TOI_DA: usize = 2 * 1024 * 1024;
 const THU_MOI_LUOT: usize = 10;
 const TEP_GUI_TOI_DA: usize = 20 * 1024 * 1024;
+/// Mặc định của `poll_toi_thieu_giay`: sàn bảo vệ máy chủ thư thật khỏi bị hỏi dồn (và tài khoản khỏi bị khoá vì hỏi quá dày).
+const SAN_POLL_GIAY: u64 = 20;
 const SAI_MAT_KHAU_TOI_DA: u32 = 3;
 
 struct Hop {
@@ -123,9 +125,10 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     if khai.len() != mat_khau.len() {
         return Err(format!("Có {} hộp thư nhưng {} mật khẩu; hai danh sách phải cùng số lượng và cùng thứ tự.", khai.len(), mat_khau.len()));
     }
+    let san_poll = bc.so("poll_toi_thieu_giay", SAN_POLL_GIAY, 1..=3600)?;
     let mut ds: Vec<Hop> = Vec::new();
     for (i, (h, mk)) in khai.into_iter().zip(mat_khau).enumerate() {
-        let hop = dung_hop(h, mk, bc.cho_phep_loopback).map_err(|e| format!("Hộp thư thứ {}: {e}", i + 1))?;
+        let hop = dung_hop(h, mk, bc.cho_phep_loopback, san_poll).map_err(|e| format!("Hộp thư thứ {}: {e}", i + 1))?;
         if ds.iter().any(|d| d.id == hop.id) {
             return Err(format!("Hộp thư thứ {}: trùng mã «{}» với hộp khác.", i + 1, sach(&hop.id, 40)));
         }
@@ -140,7 +143,8 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     }))
 }
 
-fn dung_hop(h: Value, mat_khau: String, thu: bool) -> Result<Hop, String> {
+/// `san_poll`: số giây nhỏ nhất giữa hai lần hỏi thư (thiết lập module `poll_toi_thieu_giay`, mặc định 20).
+fn dung_hop(h: Value, mat_khau: String, thu: bool, san_poll: u64) -> Result<Hop, String> {
     let chu = |k: &str| h.get(k).and_then(Value::as_str).map_or("", str::trim);
     let co = |k: &str, md: bool| h.get(k).and_then(Value::as_bool).unwrap_or(md);
     let user = dia_chi(chu("user")).ok_or("«user» phải là địa chỉ thư.")?;
@@ -163,7 +167,7 @@ fn dung_hop(h: Value, mat_khau: String, thu: bool) -> Result<Hop, String> {
         // Cổng khác chỉ dành cho test với máy giả.
         n.filter(|n| duoc.contains(n) || (thu && may == "127.0.0.1")).ok_or_else(|| format!("«{k}» chỉ nhận {duoc:?}: các cổng khác không bắt buộc mã hoá."))
     };
-    let moi = h.get("poll_seconds").and_then(Value::as_u64).unwrap_or(60).clamp(20, 3600);
+    let moi = h.get("poll_seconds").and_then(Value::as_u64).unwrap_or(60).clamp(san_poll, 3600);
     let van_tay = |k: &str| match chu(k) {
         "" => Ok(None),
         s => VanTay::doc(s).map(Some).ok_or_else(|| format!("«{k}» không phải vân tay SHA-256.")),
@@ -531,7 +535,7 @@ mod tests {
 
     fn hop() -> Hop {
         let h = json!({"user": "nha@vi-du.vn", "imap_host": "imap.vi-du.vn", "allowed_senders": ["sep@cong-ty.vn"], "dong_dau": true});
-        dung_hop(h, "x".into(), false).expect("hộp")
+        dung_hop(h, "x".into(), false, SAN_POLL_GIAY).expect("hộp")
     }
 
     fn thu(dau: &str, than: &str) -> Vec<u8> {
@@ -576,7 +580,7 @@ mod tests {
             assert_eq!(dia_chi(sai), None, "{sai}");
         }
         assert_eq!(ds_mat_khau(Some(&json!(["abcd efgh", "a,b\nabcd efgh", " "]))), ["abcd efgh", "a,b", "abcd efgh"]);
-        let dung = |v: Value| dung_hop(v, "x".into(), false);
+        let dung = |v: Value| dung_hop(v, "x".into(), false, SAN_POLL_GIAY);
         assert_eq!(hop().smtp, ("smtp.vi-du.vn".into(), 465));
         assert!(dung(json!({"user": "a@b.vn", "imap_host": "i.b.vn", "imap_port": 143})).is_err());
         assert!(dung(json!({"user": "a@b.vn", "imap_host": "i.b.vn", "smtp_port": 25})).is_err());

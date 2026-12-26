@@ -81,6 +81,14 @@
       "bat_buoc": false,
       "mac_dinh": "60",
       "mo_ta": "Số việc tối đa trợ lý làm thay trong một giờ, mọi người gộp lại. Chạm trần thì việc mới bị chặn và trợ lý báo lại, để một vòng lặp hỏng không bật tắt thiết bị liên tục."
+    },
+    {
+      "khoa": "nhip_hen_giay",
+      "nhan": "Nhịp xét việc hẹn (giây)",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": "60",
+      "mo_ta": "Cứ chừng này giây trợ lý xét một lần xem có hẹn nào tới giờ để nhắc hay làm. Hẹn tới giờ được xử lý trễ nhất một nhịp (hẹn trễ quá 15 phút thì bị bỏ, nên chỉ cho đặt từ 1 đến 60, không thưa hơn). Thường để nguyên 60; hạ khi kiểm thử."
     }
   ]
 }

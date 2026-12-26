@@ -711,11 +711,11 @@ async fn viec_hen_gio_kiem_ngay_luc_dat() {
     assert!(c.nha.da_lam().is_empty(), "đặt hẹn không làm gì ngay");
 }
 
-/// Đường tới giờ thật (vòng nền 60 s của module, chậm): nhắc tin tới đúng người đã đặt, việc hẹn được làm qua cổng thiết bị và báo
-/// lại người đặt; người khác không nhận gì; nhắc một lần xong thì hết.
+/// Đường tới giờ thật (vòng nền của module, nhịp đặt 1 s bằng thiết lập `nhip_hen_giay` thay vì chờ 60 s): nhắc tin tới đúng người
+/// đã đặt, việc hẹn được làm qua cổng thiết bị và báo lại người đặt; người khác không nhận gì; nhắc một lần xong thì hết.
 #[tokio::test]
 async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
-    let c = Canh::dung(json!({}), |t, _| {
+    let c = Canh::dung(json!({"nhip_hen_giay": "1"}), |t, _| {
         if t.contains("KẾT QUẢ") {
             json!({"tra_loi": "Dạ."})
         } else if t.contains("VỪA NHẮN\nhen bat den") {
@@ -733,14 +733,15 @@ async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
     rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
     let truoc = c.kenh.0.lock().expect("khoá").len();
     let mut moi = Vec::new();
-    for _ in 0..800 {
+    for _ in 0..200 {
         moi = c.kenh.0.lock().expect("khoá")[truoc..].to_vec();
         if moi.len() >= 2 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Chờ hơn một nhịp (1 s) để một lượt xét nữa chạy mà không gửi thêm gì: «nhắc một lần xong thì hết».
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let moi_het = c.kenh.0.lock().expect("khoá")[truoc..].to_vec();
     assert_eq!(moi_het.len(), 2, "đúng hai tin, mỗi người một: {moi_het:?} / {moi:?}");
     assert!(moi_het.contains(&("me".into(), "⏰ Nhắc: uống thuốc".into())), "{moi_het:?}");

@@ -55,9 +55,6 @@ pub enum LoiNha {
     Dung(LoiApi),
     /// Khoá này không dùng được lúc này: cho nghỉ `nghi` giây rồi thử khoá kế.
     Khoa { ma: u16, nghi: f64 },
-    /// 403 không kèm mã cấu trúc của khoá sai: có thể do lớp chặn mạng/vùng chứ không do khoá. Chưa cho khoá nghỉ; đổi khoá
-    /// kế, chỉ ghi nghỉ `nghi` giây khi khoá sau vẽ được. Mọi khoá cùng 403 thì trả `loi` (nguyên văn nơi cung cấp), không ai bị ghi.
-    Chan403 { loi: LoiApi, nghi: f64 },
 }
 
 impl From<LoiApi> for LoiNha {
@@ -181,19 +178,8 @@ impl Phien<'_> {
             _ => false,
         };
         match t.ma {
-            // Mã cấu trúc của «khoá sai» (Gemini/Cloudflare) đi trước: có mã thì đánh dấu ngay, kể cả khi mã HTTP là 403.
+            401 | 403 => return LoiNha::Khoa { ma: t.ma, nghi: NGHI_KHOA_HONG },
             _ if khoa_sai => return LoiNha::Khoa { ma: t.ma, nghi: NGHI_KHOA_HONG },
-            401 => return LoiNha::Khoa { ma: 401, nghi: NGHI_KHOA_HONG },
-            403 => {
-                let cau = self.sach(&cau_loi(&v).unwrap_or_else(|| "trả HTTP 403".to_string()));
-                let loi = LoiApi::new(
-                    502,
-                    format!("{}: {cau} — có thể địa chỉ máy chủ bị chặn, chưa khoá nào bị đánh dấu hỏng.", self.ten()),
-                    Some("api_error"),
-                    Some("upstream_forbidden"),
-                );
-                return LoiNha::Chan403 { loi, nghi: NGHI_KHOA_HONG };
-            }
             // Hết tiền trong tài khoản: nghỉ như khoá hỏng, nạp tiền xong cài lại là dùng được ngay.
             402 => return LoiNha::Khoa { ma: 402, nghi: NGHI_KHOA_HONG },
             429 => {
@@ -294,7 +280,7 @@ impl Phien<'_> {
                     hong_lien += 1;
                     if hong_lien >= HONG_LIEN_TIEP {
                         return Err(match e {
-                            LoiNha::Khoa { .. } | LoiNha::Chan403 { .. } => hong(self.ten(), "không cho xem kết quả của việc đã gửi.", "upstream_error"),
+                            LoiNha::Khoa { .. } => hong(self.ten(), "không cho xem kết quả của việc đã gửi.", "upstream_error"),
                             e => e,
                         });
                     }
@@ -620,7 +606,6 @@ impl Phien<'_> {
             LoiNha::Khoa { ma: 402, .. } => format!("{}: tài khoản hết tiền (HTTP 402).", self.ten()),
             LoiNha::Khoa { ma: 429, .. } => format!("{}: khoá đang bị giới hạn (HTTP 429).", self.ten()),
             LoiNha::Khoa { ma, .. } => format!("{} không nhận khoá này (HTTP {ma}).", self.ten()),
-            LoiNha::Chan403 { loi, .. } => loi.thong_diep,
         })
     }
 

@@ -64,6 +64,9 @@ const KET_QUA_IT_NHAT: usize = 600;
 const DOC_LAI: u32 = 3;
 /// Trần mặc định số việc trợ lý làm thay trong một giờ (mọi người, mọi đường gộp lại): chống vòng lặp bật tắt khi AI hay nhắc hẹn hỏng.
 const TRAN_VIEC_GIO: u64 = 60;
+/// Nhịp vòng nền nhắc hẹn (giây): hẹn tới hạn được làm/nhắc trong vòng một nhịp. Thiết lập `nhip_hen_giay` chỉ hạ được xuống 1, KHÔNG nâng quá 60:
+/// hẹn trễ quá 15 phút bị bỏ, nên nhịp quá thưa sẽ làm mất nhắc hẹn trong im lặng.
+const NHIP_HEN_GIAY: u64 = 60;
 const NHIP_DOC_LAI: Duration = Duration::from_millis(400);
 
 /// Người đang nhắn.
@@ -121,6 +124,8 @@ pub struct TroLy {
     /// Công tắc dừng: bật thì mọi việc trợ lý làm thay (chat, câu quen, việc hẹn giờ) đều bị chặn; trò chuyện, nhớ, nhắc tin vẫn chạy.
     dung_lam: bool,
     tran_gio: usize,
+    /// Nghỉ giữa hai lần vòng nền xét việc hẹn tới hạn (thiết lập `nhip_hen_giay`).
+    nhip_hen: Duration,
     /// Lúc của các việc có tác động đã cho làm trong giờ qua, TỪNG người: một người (kể cả vòng lặp của chính họ) không làm
     /// cạn trần của người khác.
     da_lam_gio: Mutex<HashMap<String, VecDeque<Instant>>>,
@@ -146,6 +151,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         gan: Mutex::default(),
         dung_lam: bc.dung("dung_lam_viec", false)?,
         tran_gio: bc.so("tran_viec_gio", TRAN_VIEC_GIO, 1..=10_000)? as usize,
+        nhip_hen: Duration::from_secs(bc.so("nhip_hen_giay", NHIP_HEN_GIAY, 1..=NHIP_HEN_GIAY)?),
         da_lam_gio: Mutex::default(),
     }))
 }
