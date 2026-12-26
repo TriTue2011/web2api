@@ -257,7 +257,7 @@ impl Kho {
     /// Các câu gần đây để chấm (`None`: chưa chấm) hoặc đã chấm đúng/sai.
     pub fn cau_hoi(&self, dung: Option<bool>, so: usize) -> Kq<Vec<Value>> {
         let c = self.mo()?;
-        let doc = |r: &rusqlite::Row<'_>| {
+        let doc = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Value> {
             Ok(json!({"ma": r.get::<_, i64>(0)?, "hoi": r.get::<_, String>(1)?, "dap": r.get::<_, String>(2)?, "model": r.get::<_, Option<String>>(3)?, "ghi_chu": r.get::<_, String>(4)?}))
         };
         match dung {

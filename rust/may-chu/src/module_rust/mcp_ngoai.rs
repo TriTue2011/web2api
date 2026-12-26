@@ -53,7 +53,7 @@ impl May {
     fn che(&self, s: &str) -> String {
         let goc = reqwest::Url::parse(&self.url).ok();
         // Phần sau tên miền chỉ che khi đủ dài để là mã: «/mcp» là chữ thường gặp trong tài liệu.
-        let duoi = goc.as_ref().map(|u| u[reqwest::Url::BeforePath..].to_string()).filter(|d| d.len() >= 16);
+        let duoi = goc.as_ref().map(|u| u.query().map_or_else(|| u.path().to_string(), |q| format!("{}?{q}", u.path()))).filter(|d| d.len() >= 16);
         [Some(self.url.clone()), duoi, self.token.clone()].into_iter().flatten().fold(s.to_string(), |s, m| s.replace(&m, "***"))
     }
 
@@ -403,7 +403,8 @@ impl ModuleRust for McpNgoai {
     /// không lưu cấu hình.
     fn kiem(&self) -> BoxFuture<'_, Result<Map<String, Value>, String>> {
         Box::pin(async {
-            let loi: Vec<String> = join_all(self.may.iter().map(|m| self.nap(m))).await.into_iter().filter_map(Result::err).collect();
+            let viec: Vec<_> = self.may.iter().map(|m| self.nap(m)).collect();
+            let loi: Vec<String> = join_all(viec).await.into_iter().filter_map(Result::err).collect();
             if loi.is_empty() { Ok(Map::new()) } else { Err(loi.join(" ")) }
         })
     }
@@ -429,7 +430,8 @@ impl ModuleRust for McpNgoai {
         Some(Box::pin(async {
             loop {
                 // Lỗi của từng máy đã nằm ở `suc_khoe`.
-                let _ = join_all(self.may.iter().filter(|m| self.can_nap(&m.ten)).map(|m| self.nap(m))).await;
+                let viec: Vec<_> = self.may.iter().filter(|m| self.can_nap(&m.ten)).map(|m| self.nap(m)).collect();
+                let _ = join_all(viec).await;
                 tokio::time::sleep(Duration::from_secs(15)).await;
             }
         }))
