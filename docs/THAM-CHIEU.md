@@ -57,7 +57,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `nha-tien-ich` (Nhà tiện ích) | Có — kịch bản, cảnh báo, nhận diện tình huống, giám sát điện, cảm biến ghép; có bản Rust | 23/10/2026 |
 | Module `tuvanhanh` (Tự vận hành) | Có — làm mới phiên, theo dõi sức khoẻ nguồn, khôi phục module lỗi, báo và hỏi chủ nhà; có bản Rust | 22/11/2026 |
 | Module `ho-so-google` + API hồ sơ Google (`GET`/`POST /api/danh-tinh`, `GET …/{id}/trang-thai`, `POST …/{id}/ma-2fa`, `DELETE …/{id}`) và tái dùng provider (`POST /api/tai-khoan/tai-dung`): một hồ sơ = một tài khoản Google đã đăng nhập sống; provider «Đăng nhập bằng Google» trong hồ sơ; CAPTCHA/xác minh → «cần người» + noVNC | Có — kiểm với dịch vụ trình duyệt giả + trình duyệt giả (NV92); **chưa kiểm với Google/dịch vụ thật** | 17/10/2026 |
-| Module `telegram-bot` (Telegram, kênh gửi ra văn bản qua Bot API) | Có — chuẩn `kenh_ra` (`POST /api/gui/telegram-bot`): một bot token, nhiều đích do chủ máy khai (đích → chat, không «bot mặc định»); tin dài tách ở ranh giới dòng (tối đa 5 tin); token chặn rò qua log (logger httpx/httpcore nâng lên WARNING, không `str()` ngoại lệ); `kenh_ra()` không token/chat_id thô; kiểm với máy chủ Telegram giả; **chưa kiểm với api.telegram.org thật** | 18/10/2026 |
+| Module `telegram-bot` (Telegram, kênh gửi ra văn bản qua Bot API) | Có — chuẩn `kenh_ra` (`POST /api/gui/telegram-bot`): một bot token, nhiều đích do chủ máy khai (đích → chat, không «bot mặc định»); tin dài tách ở ranh giới dòng (tối đa 5 tin); token chặn rò qua log (logger httpx/httpcore nâng lên WARNING, không `str()` ngoại lệ); `kenh_ra()` không token/chat_id thô; bản Rust nhận được tin bằng hỏi vòng hoặc webhook, mặc định tắt; kiểm với máy chủ Telegram giả; **chưa kiểm với api.telegram.org thật** | 18/10/2026 |
 | Module `zte-e2633` (nguồn máy mạng WiFi, chỉ đọc; **VAI TRÒ DỰ PHÒNG** — chỉ bật khi không có Home Assistant đọc ZTE, bộ phát có thể chỉ cho một phiên): đăng nhập bộ phát ZTE E2633, đọc danh sách máy WiFi thành thực thể C1 (`loai: may_mang`, `rui_ro_mac_dinh: doc`, `thuc_hien` luôn từ chối); `cai()` kiểm biên rồi lưu cấu hình ngay (đăng nhập thử chỉ sinh cảnh báo `ma_loi`/`canh_bao`); giữ MỘT phiên, hết phiên đăng nhập lại đúng 1 lần; `suc_khoe()` không đăng nhập lại mỗi lần (tối đa 1 lần mỗi `khoang_cach_dang_nhap_phut`, mặc định 10); bị từ chối → tạm ngừng 30 phút rồi tự hồi phục (trang lạ/token rỗng không tạm ngừng dài — phân loại bằng cấu trúc); đọc hỏng là lỗi, giữ dữ liệu cũ; `dia_chi` qua kiểm SSRF của `app/tu_xa.py` | Có — kiểm với bộ phát giả (đúng thứ tự trường + header `check`, hết phiên đăng nhập lại 1 lần, đọc hỏng giữ dữ liệu cũ, không trả «0 máy»); **chưa kiểm với bộ phát thật** (ánh xạ trường JSON suy từ tóm tắt giao thức) | 19/10/2026 |
 | Dịch vụ trình duyệt: các đường điều khiển có khoá (`/ho-so/{id}/dieu-khien/gianh|nha`, `/dieu-huong`, `/dien`, `/bam`, `/cho`, `/tin-hieu`, `/cookie-truc-tiep`, `/chup-trang-thai`) qua máy khách Marionette thư viện chuẩn (`dich-vu/trinh-duyet/marionette.py`); cổng Marionette chỉ loopback trong container; `TrinhDuyetThat` trong module `vnc-xa`; cầu nối lõi `app/khoi_phuc_phien.lay_trinh_duyet_that` | Có — kiểm với máy chủ giả (NV92); **chưa kiểm với Firefox thật** | 17/10/2026 |
 | Nguồn module từ git: báo module mới/bản mới, cài, tự cập nhật có điều kiện, lần đầu thêm nguồn thì cập nhật module đang có | Có (chưa thử với GitHub thật) | 0.1.0-khung · 10–11/10/2026 |
@@ -91,6 +91,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `tro-ly` (Trợ lý trả lời tin nhắn) | Có trên máy chủ bản Rust — trả lời tin nhắn riêng bằng AI, dùng thiết bị và công cụ của mọi module đang chạy, nhớ và học theo từng người, việc nguy hiểm luôn chờ duyệt; đã thử với AI thật (Claude) và một ngôi nhà giả 296 thiết bị. Lõi Python chỉ có các khối dựng prompt, chọn công cụ (NV136), chưa có vòng hỏi AI | 24/12/2026 |
 | Module `youtube` (Máy phát YouTube/Zing chạy thẳng trong web2api, NV277) + khả năng lõi `/m/<id>/api/...` | Có — đường integration `/m/youtube/api/integration/*` (Bearer bằng khoá khách phạm vi module, thiếu → 401, khoá sai phạm vi → 403) + đường luồng mở bằng vé ký `app/url_ky` hạn 3600 giây; rơ-le nối lại tối đa 5 lần từ đúng byte, dừng là dừng hẳn; YouTube/Facebook giải bằng yt-dlp; Zing có tìm kiếm, nhập playlist và giải luồng qua API web có ký; kiểm bằng nguồn giả cục bộ; **chưa kiểm YouTube/Facebook/Zing, loa hay HA thật; chưa đo RSS/kích thước ảnh** | 02/11/2026 |
 | Module `lich-ics` (Đọc lịch ICS, chỉ đọc — chuẩn C2 `thiet_bi`) | Có — đọc nhiều lịch qua link ICS bí mật (Google/Outlook/Nextcloud), công cụ `lich_ics.lich` rủi ro `doc` (sự kiện sắp tới + kiểm tra lịch, gắn `nguon_ngoai`); tôn trọng TZID/DST, RRULE có trần 500 mốc, trần tệp 2 MiB/5000 sự kiện; URL bí mật không vào log (bộ lọc mẫu NV116), tải qua kiểm SSRF của lõi kể cả chuyển hướng; kiểm với máy chủ ICS giả; **chưa kiểm với lịch thật** | 20/10/2026 |
+| Module `mcp-ngoai` (MCP ngoài — công cụ của máy chủ MCP bên thứ ba, chuẩn C2 `thiet_bi`) | Có trên máy chủ bản Rust — mỗi công cụ của máy chủ MCP ngoài thành một thực thể `cong_cu` rủi ro `ghi` trong sổ thiết bị: thực thể mới chờ xác nhận, băm định nghĩa nguyên bản cộng địa chỉ máy chủ nằm trong `tinh_nang` nên đổi một trong hai là duyệt lại; bỏ qua `readOnlyHint`; địa chỉ qua bộ kiểm SSRF (https, không chuyển hướng, ghim IP); đọc cả JSON lẫn SSE, dừng ở đúng câu trả lời; `tools/call` không tự gửi lại; kết quả gắn `nguon_ngoai`. **Mới kiểm với máy chủ MCP giả**, chưa đo với máy chủ thật | 26/12/2026 |
 | Module `chitieu` (Sổ chi tiêu theo hũ JARS, NV160) | Có — ghi/xem chi tiêu theo kỳ, tự bù hũ vượt theo thứ tự, cổng xác nhận khi vượt tổng ngân sách, cảnh báo ngưỡng, tạm ứng công ty; mỗi danh tính đăng nhập một sổ riêng; port từ c2a; **chưa kiểm với dữ liệu thật** | 20/10/2026 |
 | Module `rclone` (Cầu nối lưu trữ đám mây qua rclone) + dịch vụ `dich-vu/rclone` | Có — liệt kê/đọc/tải về (`liet_ke`, `doc_chu`, `tai_ve`, rủi ro `doc`, mặc định) và tải lên/xoá/chuyển tệp (`gui_len`, `chuyen_tep` rủi ro `ghi`; `xoa` rủi ro `nguy_hiem`) — hành động GHI mặc định TẮT (bật bằng `ghi_bat`), tắt thì báo `chua_bat_ghi` và không gọi mạng; cấu hình rclone ở dịch vụ (0600, API chỉ trả bản đã che), khoá Bearer dịch vụ ≥ 24 ký tự; dịch vụ HTTP nội bộ gọi rclone v1.75.2 trong hộp cát (tập lệnh đóng 16 op, đường cục bộ `resolve()` dưới thư mục làm việc, không bao giờ qua shell, hết giờ 30/600 s, tải lên/xuống ≤ 25 MB, tên tệp hệ thống sinh); địa chỉ dịch vụ kiểm SSRF; kiểm với nhị phân rclone giả + kiểm tĩnh Dockerfile; **chưa kiểm với dịch vụ đám mây thật** (chưa dựng ảnh Docker thật) | 20/10/2026 |
 | Module `hoa-don` (Đối chiếu hoá đơn điện tử với danh mục, NV162) | Có — hai công cụ rủi ro `doc`: `doc_hoa_don` và `doi_chieu_hoa_don`; đọc XML TT78 (tìm thẻ theo tên ở mọi tầng) + văn bản Markdown đã trích từ PDF (điểm nối module `van-phong` NV156), danh mục từ mảng dòng đã đọc hoặc .xlsx base64 đọc bằng zipfile (trần giải nén chống zip bomb, công thức không thực thi); XML chống nổ thực thể (từ chối DOCTYPE/ENTITY, trần kích thước/độ sâu); số tiền là Decimal; port từ c2a `services/hoa_don.py` (d879b03); kiểm với hoá đơn giả đúng khuôn TT78; **chưa kiểm với hoá đơn thật của nhà phát hành** | 20/10/2026 |
@@ -2575,8 +2576,8 @@ cắt 4000, bỏ ký tự điều khiển). Mã nguồn: `modules/zalo-ca-nhan/`
 **Mô tả.** Kênh gửi ra văn bản qua Bot API công khai của Telegram (`POST
 https://api.telegram.org/bot<TOKEN>/sendMessage`), theo chuẩn `kenh_ra`
 (docs/CHUAN-MODULE.md mục 8): sổ thiết bị (NV107) và mọi chỗ khác gửi qua
-`POST /api/gui/telegram-bot`. Chỉ GỬI RA — không nhận tin vào, không webhook,
-không bot trả lời. Mã nguồn: `modules/telegram-bot/`. Tiền tố model: `telegram`
+`POST /api/gui/telegram-bot`. Bản Python chỉ gửi ra; bản Rust nhận tin nếu quản trị
+bật `nhan_tin` (mặc định tắt). Mã nguồn: `modules/telegram-bot/`. Tiền tố model: `telegram`
 (module tiện ích, không trò chuyện). Hạng: `A` (mã của dự án).
 
 **Cần gì.**
@@ -2786,6 +2787,8 @@ giao thức tự viết, không thêm gói). Hạng: `A` (mã của dự án). T
 | `bat_kid_control` | Không | Mặc định `true`. «true» đọc tốc độ từng máy qua /ip/kid-control/device/print nếu router hỗ trợ. |
 | `bot_token` | Có | Token bot từ @BotFather. Lưu riêng dạng bí mật, không trả lại; trong lúc gọi, logger `httpx`/`httpcore` bị nâng lên WARNING vì token nằm trong URL. |
 | `dich` | Không | Danh sách đích dạng JSON: `[{"id", "ten", "chat_id", "chu_de"?}]`. `id` do chủ máy đặt, duy nhất; `chat_id` là id chat Telegram; `chu_de` là id chủ đề (topic) trong nhóm, tuỳ chọn. Đích nào gửi tới chat nào do đích đã khai quyết định — không có «bot mặc định». |
+| `nhan_tin` | Không | Cách nhận tin (bản Rust): trống hoặc `tat` là không nhận; `hoi_vong` là máy tự hỏi Telegram; `webhook` là Telegram gọi vào `/api/webhook/telegram-bot/<bi_mat_webhook>`. Một token chỉ một nơi nhận được: đang có webhook hoặc máy khác đang hỏi thì báo lỗi, không tự gỡ của nơi kia |
+| `bi_mat_webhook` | Khi `webhook` | Chuỗi khó đoán từ 16 ký tự `[A-Za-z0-9_-]` nằm trong đường webhook; sai là `404` |
 | `dia_chi` | Có | URL gốc HA, http/https |
 | `token` | Có | Long-Lived Access Token — lưu riêng kho bí mật, không trả lại |
 | `kiem_chung_chi_tls` | Không | `true` (mặc định) kiểm chứng chỉ khi dùng https |
@@ -2937,7 +2940,10 @@ curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json
 
 **Giới hạn.**
 - Tin dài quá 4096 ký tự tự tách ở ranh giới dòng (tối đa 5 tin, phần dư cắt kèm
-  «…»); không gửi `parse_mode` (văn bản thuần).
+  «…»); không gửi `parse_mode`. Bản Rust đổi `# tiêu đề`, `**đậm**`, `1.` thành chữ
+  đậm bằng `entities`; Telegram từ chối thì gửi lại chữ thuần một lần.
+- Nhận tin (bản Rust): chỉ chữ, chỉ chat riêng của người đã được cấp vai; tin nhóm, tin
+  của bot, tin gửi thay mặt kênh và tin cũ hơn 10 phút bị bỏ (đếm ở trạng thái module).
 - Lỗi mạng thử lại tối đa 1 lần; 429 (`retry_after`) báo thất bại, không ngủ dài.
 - **Chưa kiểm với api.telegram.org thật** (kiểm với máy chủ Telegram giả cục bộ).
 
@@ -3497,11 +3503,35 @@ bỏ dấu và chấp nhận lệch một ký tự.
 phần cũ thành bản tóm tắt; sau 3 giờ sáng rút hồ sơ và tối đa 5 điều đáng nhớ từ chính lời người đó (tắt bằng `tu_hoc: false`); câu
 bị nói là sai thành bài học, giữ 180 ngày.
 
-**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `module_nguoi_nha`, `tu_hoc`.
+**Hỏi lại khi mơ hồ.** AI chọn một thiết bị mà câu hợp với thiết bị khác không kém thì mã chặn việc ghi và hỏi chọn 1, 2…; gọi đủ
+tên, vừa dùng xong, hay lượt trước vừa nói rõ thì không hỏi. Câu hỏi nằm trong kho nên khởi động lại vẫn chọn tiếp được, hạn 10 phút.
 
-**Thực thể** (chỉ quản trị): `tro_ly.hoi_dap` có `hoi {cau}` để hỏi thử ngay trên web và `xoa_tri_nho {nguoi?}`;
-`tro_ly.tri_nho` có `xem_tri_nho {nguoi?}` và `nhat_ky {so?}` (đường đi, model, số vòng, thời gian, việc đã làm). `nguoi` viết dạng
+**Kết quả dài.** Phần chưa đọc của một kết quả dài được giữ một giờ cho đúng người đã hỏi (nhiều nhất 5 kết quả), nên lượt sau bảo «đọc
+tiếp» là đọc được. Khoá, mật khẩu bị che trước khi cất; người đó mất quyền với thiết bị hay công cụ thì không đọc tiếp được nữa.
+
+**Nhắc hẹn.** Mỗi lời nhắc báo ở các mốc `nhac_truoc_phut` (mặc định `60,30,15,0`, 0 là đúng giờ), đổi được ngay lúc nhờ («nhắc trước
+2 tiếng», «chỉ nhắc đúng giờ») hoặc sau khi đã đặt. Mốc đã qua thì bỏ; máy tắt qua nhiều mốc thì chỉ một tin theo lúc bật lại. Việc hẹn
+giờ làm một lần, đúng giờ. Danh sách nhắc và điều nhớ do mã dựng, đánh số 1, 2, 3; «bỏ nhắc số 2», «quên số 1» trỏ đúng danh sách vừa hiện.
+Nhắc cùng lúc của một người gộp một tin. Kênh báo chắc chắn chưa gửi được thì gửi lại thưa dần tới mốc kế hoặc 6 giờ; không chắc đã tới
+(hết giờ chờ, máy tắt lúc đang gửi) thì không gửi lại mà ghi ở danh sách nhắc trong 3 ngày.
+
+**Đọc lại sau khi làm.** Việc trong `tinh_nang` khai được giá trị phải đạt: `"sau_khi_lam": {"gia_tri": ["on"]}`, hoặc theo tham số của
+lệnh: `{"nhiet_do_dat": {"tham_so": "muc", "sai": 0.5, "ten": "nhiệt độ"}}` (tên trường là trường của `trang_thai()`). Trợ lý đọc lại rồi
+nói đúng một trong: đã đổi, vốn đã như vậy, chưa xác nhận được, không làm được. Không khai thì chỉ biết trạng thái có đổi hay không.
+
+**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `module_nguoi_nha`, `tu_hoc`, `nhac_truoc_phut`.
+
+**Thực thể** (chỉ quản trị): `tro_ly.hoi_dap` có `hoi {cau}` để hỏi thử ngay trên web, `cham {ma, ket_qua: dung|sai, ghi_chu?}`,
+`day_ky_nang {ten, khi_nao, noi_dung, chi_chu_nha?}`, `xoa_ky_nang {ten}` và `xoa_tri_nho {nguoi?}`;
+`tro_ly.tri_nho` có `xem_tri_nho {nguoi?}` và `nhat_ky {so?}` (đường đi, model, số vòng, thời gian, việc đã làm), `cau_hoi {loc?: chua_cham|dung|sai, so?}`
+trả các câu cùng câu trả lời và bảng `theo_model` (số lượt, thời gian trung bình, lượt lỗi, đúng, sai). Người nhắn nói câu vừa rồi sai thì
+lượt đó tự vào sổ là «sai»; quản trị chấm đè lên được. Câu đã chấm giữ 2000 câu gần nhất kể cả khi nhật ký 30 ngày hết hạn, làm bộ câu
+thật để so model; xoá trí nhớ của ai thì xoá cả câu đã chấm của người đó. `nguoi` viết dạng
 `<module kênh>:<mã người gửi>`.
+
+**Kỹ năng** (`day_ky_nang`, xem bằng `tro_ly.tri_nho` → `xem_ky_nang`): chủ nhà viết cách làm một loại việc bằng md. Câu nào gần với tên và
+`khi_nao` thì tối đa 2 kỹ năng vào ngữ cảnh của câu đó; câu khác không tốn token. Mặc định chỉ dùng khi chủ nhà nhắn, `chi_chu_nha: false` mới
+mở cho người nhà. Kỹ năng không thêm quyền: việc AI làm theo nó vẫn qua cùng cổng quyền và xác nhận. Mỗi kỹ năng có số câu được chấm đúng, sai.
 
 **Giới hạn.** Chưa trả lời trong nhóm, chưa đọc ảnh, tệp hay ghi âm gửi kèm. Model phải trả lời được bằng JSON trong chữ.
 
@@ -3614,6 +3644,35 @@ Hạng: `A`.
 - RRULE chỉ hỗ trợ tập thường gặp; chưa hỗ trợ BYSETPOS/BYWEEKNO/BYYEARDAY và
   RDATE (sự kiện vẫn hiện ở lần xuất hiện đầu tiên).
 - Chưa kiểm với lịch Google/Outlook/Nextcloud thật; chưa đo RAM/đĩa thật.
+### Module mcp-ngoai — MCP ngoài: công cụ của máy chủ MCP bên thứ ba
+
+**Mô tả.** Nối một hay nhiều máy chủ MCP (Streamable HTTP) do quản trị khai và đưa từng công cụ của chúng vào sổ thiết bị như một
+thực thể loại `cong_cu` (`mcp_ngoai.<ten-may>__<ten-cong-cu>`, một hành động `goi`, rủi ro `ghi`). Chỉ chạy trên lõi Rust
+(`rust/may-chu/src/module_rust/mcp_ngoai.rs`). Máy chủ ngoài là **không tin được**, nên mọi thứ nó nói đi qua cùng cổng duyệt của các thiết
+bị khác: thực thể mới ở trạng thái chờ xác nhận; `dau_van_tay` (băm định nghĩa nguyên bản cộng địa chỉ máy chủ) nằm trong `tinh_nang` nên
+đổi định nghĩa hay đổi địa chỉ dưới cùng một tên đều phải duyệt lại, không có kho duyệt thứ hai; `readOnlyHint` tự khai bị bỏ qua; mô tả bị
+làm sạch (ký tự điều khiển, ký tự vô hình) và cắt 300 ký tự; kết quả cắt 6000 ký tự và luôn có `nguon_ngoai: true`; `tools/call` không bao giờ
+tự gửi lại. Mã nguồn: `modules/mcp-ngoai/`. Tiền tố thiết bị: `mcp`. Hạng: `A`.
+
+**Cần gì.** Địa chỉ `https://…` của máy chủ MCP (ví dụ tài liệu Cloudflare, DeepWiki), và mã truy cập nếu máy chủ đòi. Mạng ra chỉ tới đúng
+các máy chủ đã khai, qua bộ kiểm SSRF (không theo chuyển hướng, ghim IP). RAM/đĩa thêm: chưa đo.
+
+**Cách cài.** `POST /api/modules/mcp-ngoai/cai` với thân `{"cau_hinh": {"danh_sach_may": "[{\"ten\": \"cloudflare-docs\", \"url\": \"https://docs.mcp.cloudflare.com/mcp\"}]"}}`
+(chỉ quản trị). Module gọi thật `initialize` và `tools/list` mọi máy cùng lúc; sai địa chỉ hay mã thì không lưu. Sau đó xác nhận từng công cụ ở trang
+Đời sống → Công cụ ngoài, hoặc `POST /api/thiet-bi/<id>/xac-nhan` kèm `bam_dinh_nghia` lấy ở `GET /api/thiet-bi`: mục có `nguon_ngoai` mà băm thiếu hay
+lệch thì trả 409 `definition_changed` (cả `PUT …/rui-ro`), để không duyệt nhầm bản vừa bị đổi. Trợ lý không thấy công cụ chưa duyệt.
+
+**Cấu hình.**
+
+| Trường | Bắt buộc | Ý nghĩa |
+|---|---|---|
+| `danh_sach_may` | Có | Mảng JSON (trường bí mật): `ten` (chữ thường, số, «-», tối đa 32), `url` (https, không chứa tên đăng nhập), `token` (tuỳ chọn, gửi kiểu Bearer). Tối đa 8 máy. |
+
+**Trần.** 64 công cụ mỗi máy (đi theo `nextCursor` tối đa 5 trang), phản hồi 2 MiB, nạp một máy 45 giây, một lượt gọi 60 giây (cộng tối đa 40 giây mở phiên), nạp lại mỗi 10 phút
+(hỏng thì thử lại sau 60 giây và giữ danh sách cũ). Tên công cụ ngoài chỉ nhận chữ, số, «_», «-», tối đa 64 ký tự; tên trùng bị bỏ.
+
+**Chưa kiểm.** Mới kiểm với máy chủ MCP giả cục bộ; chưa đo với máy chủ thật. Không nối `mcp.cloudflare.com` (công cụ thực thi) nếu chủ máy chưa quyết.
+
 ### Module maytram — Máy trạm (điều khiển từ xa qua agent, rủi ro cao)
 
 **Mô tả.** Module `maytram` điều khiển **máy trạm** ở xa (máy khác sau NAT/wifi/4G):
@@ -5266,6 +5325,9 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/kenh-vao/la` | Có | Danh sách người lạ gần đây nhắn tin tới bot |
 | `GET /api/kenh-vao/lenh` | Có | Danh sách các lệnh đã đăng ký trong lõi kèm vai tối thiểu |
 | `GET /api/kenh-vao/trang-thai` | Có | Thống kê số liệu kênh vào: `nhan`, `trung`, `vuot_han`, `tu_choi`, `lenh_chay`, `loi_kho` |
+| `GET /api/thong-bao` | Có | Sổ thông báo: mỗi sự kiện (mã module phát, hoặc `nguoi_la`, `tai_khoan` của lõi) đang bật/tắt, gửi tới đâu, vì sao không gửi (`khong_gui_vi`), lần cuối ra sao; `nguon` là `rieng` hoặc `dung_chung` (theo `PUT /api/so-thiet-bi/bao`); kèm mọi kênh chọn được và bot của nó |
+| `PUT /api/thong-bao/{ma}` | Có | Đặt riêng một sự kiện: `{"bat": bool, "dich": [{"module", "kenh_id"?, "bot"?}]}`. Bật mà không chọn nơi nhận → `400`; đã đặt riêng thì không rơi về nơi nhận chung, kể cả khi tắt |
+| `DELETE /api/thong-bao/{ma}` | Có | Bỏ phần đặt riêng, sự kiện lại theo nơi nhận chung |
 | `GET /api/phe-duyet` | Có | Danh sách yêu cầu hành động đang chờ phê duyệt |
 | `POST /api/phe-duyet/{id}/duyet` | Có | Quản trị phê duyệt và thực thi yêu cầu trong hàng chờ |
 | `POST /api/phe-duyet/{id}/tu-choi` | Có | Quản trị từ chối và huỷ bỏ yêu cầu trong hàng chờ |
@@ -5319,7 +5381,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /novnc/s/{phien}/{duong:path}` | Không (phiên trong đường dẫn) | Proxy ngược HTTP (chỉ GET/HEAD, khác → `405`) tới đích đã ghim của hồ sơ suy ra từ phiên; mọi phản hồi mang CSP `sandbox` (origin mờ) |
 | `GET /novnc/s/{phien}/websockify` | Không (phiên trong đường dẫn) | Proxy WebSocket hai chiều tới đích; bị đóng khi thu hồi/đóng hồ sơ/phiên hết hạn |
 | `* /v1/{duong:path}` | Có | Bắt mọi đường `/v1` chưa có: `404` `unknown_endpoint` đúng khuôn OpenAI; sai phương thức thì `405` kèm `Allow` suy từ router; thừa `/` cuối mà bỏ đi thì khớp một đường có thật (cả phương thức) thì `307` sang đường đó, giữ query |
-| `POST /api/gui/{module}` | Có (khoá quản trị/khách + phạm vi `gui:<module>`) | Cổng gửi ra đích danh của lõi: module khai `cung_cap: ["kenh_ra"]`, liệt kê đích qua `kenh_ra()` (`[{id, ten}]`), gửi qua `gui_tin(dich, noi_dung)`. `kenh_id` BẮT BUỘC khi module có > 1 đích (`400` `kenh_required`, không đoán đích đầu); đích lạ → `404`. Trần 20 tin/phút theo (khoá, module) và 8 lượt đồng thời toàn cục (vượt → `429` + `Retry-After`); nội dung ≤ 16 KiB (`413`). Kết quả module phải là dict có `ok` là bool thật (sai → `502`); lỗi thô nhà cung cấp không lộ ra phản hồi. Phản hồi `{"ok": true, "kenh": "<id>"}`; nhật ký kênh `gui_ra` chỉ ghi module, `kenh_id` đã băm, mã kết quả, độ dài — không nội dung, không token |
+| `POST /api/gui/{module}` | Có (khoá quản trị/khách + phạm vi `gui:<module>`) | Cổng gửi ra đích danh của lõi: module khai `cung_cap: ["kenh_ra"]`, liệt kê đích qua `kenh_ra()` (`[{id, ten}]`), gửi qua `gui_tin(dich, noi_dung)`. `kenh_id` BẮT BUỘC khi module có > 1 đích (`400` `kenh_required`, không đoán đích đầu); `bot` (tên hoặc mã bot, tuỳ chọn) nêu đích danh bot gửi: không có → `404` `bot_khong_co`, chưa có người nhận → `400` `bot_chua_co_nguoi_nhan`, đích của bot khác → `400` `bot_khong_khop`; module nhiều bot mà không nêu cả hai → `400` `bot_required`; phản hồi kèm `bot` đã gửi; đích lạ → `404`. Trần 20 tin/phút theo (khoá, module) và 8 lượt đồng thời toàn cục (vượt → `429` + `Retry-After`); nội dung ≤ 16 KiB (`413`). Kết quả module phải là dict có `ok` là bool thật (sai → `502`); lỗi thô nhà cung cấp không lộ ra phản hồi. Phản hồi `{"ok": true, "kenh": "<id>"}`; nhật ký kênh `gui_ra` chỉ ghi module, `kenh_id` đã băm, mã kết quả, độ dài — không nội dung, không token |
 
 Năm route mật khẩu VNC và công tắc noVNC (NV305) chọn **chung một tập ứng viên** trong các module đang chạy: module có ít nhất một phương thức callable trong `dat_mat_khau_vnc`, `trang_thai_mat_khau_vnc`, `hien_mat_khau_vnc`, `bat_tat_novnc`, `trang_thai_novnc`, bất kể ID. Không có ứng viên → `404`; nhiều hơn một → `409`, kể cả khi một module chỉ đọc và module kia chỉ ghi, hoặc một module đủ cả năm và module kia chỉ hỗ trợ một phần; không gọi module nào khi mơ hồ. Đúng một ứng viên nhưng thiếu phương thức cần gọi → `501`. Không tự chọn module đầu tiên, không chọn riêng theo route, không nhận lựa chọn controller từ body/query. Module cũ chỉ hỗ trợ đặt/đọc trạng thái vẫn dùng được hai route cũ. Không xác thực → `401`; tài khoản thường hoặc khoá khách → `403`.
 
@@ -5418,6 +5480,7 @@ Xác minh mã 2FA dùng ngân sách lỗi chung, tách khỏi bộ đếm đăng
 | `WEB2API_THIET_BI_TRAN_PHUT` | `30` | Trần tần suất hành động thiết bị (lần/phút) cho mỗi cặp (khoá/danh tính, thực thể) (vượt trần trả `429`) |
 | `WEB2API_QUY_TRINH_GIAY` | `60` | Trần thời gian tối đa cho một quy trình nối tầng (giây), vượt trần trả `504` |
 | `WEB2API_SSE_GIU_GIAY` | `15` | Số giây im lặng tối đa trước khi stream SSE gửi dòng chú thích `: keep-alive` (chỉ chen giữa hai sự kiện) chống proxy ngắt kết nối; không phải số dương hữu hạn → `15` |
+| `WEB2API_MAY_DANG_NHAP_CHO_BAN_GIAY` | `30` | Số giây lượt «dán nhiều tài khoản» (máy chủ Rust) chờ khi máy đăng nhập báo bận rồi mới thử lại chính tài khoản đó (tối đa 3 lần); không phải số dương hữu hạn → `30`. Chỉ nên đổi khi kiểm thử |
 | `WEB2API_SSE_DEM_TOI_DA_KB` | `1024` | Trần bộ đệm tối đa của luồng stream SSE chat (KiB, mặc định 1024 = 1 MiB) trước khi phát nguyên văn chống cạn bộ nhớ; giá trị không phải số dương hữu hạn → `1024` |
 | `WEB2API_SSE_NGHE_TOI_DA_MOI_DANH_TINH` | `8` | Số nguyên (>0): trần người nghe luồng sự kiện thiết bị SSE (`GET /api/thiet-bi/su-kien`) đồng thời cho một danh tính (quản trị hoặc từng khoá khách); vượt trần trả `429` kèm `Retry-After: 30`. Không phải số nguyên > 0 → `8`. Đọc mỗi lượt gọi |
 | `WEB2API_SSE_NGHE_TOI_DA_TOAN_CUC` | `256` | Số nguyên (>0): trần người nghe luồng sự kiện thiết bị SSE (`GET /api/thiet-bi/su-kien`) đồng thời TOÀN CỤC; vượt trần trả `429` kèm `Retry-After: 30`. Không phải số nguyên > 0 → `256`. Đọc mỗi lượt gọi |

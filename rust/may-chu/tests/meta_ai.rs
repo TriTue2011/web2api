@@ -160,7 +160,36 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
         let pb = B64.decode(v["payload"].as_str().expect("payload")).expect("b64");
         let hoi = String::from_utf8_lossy(&pb).into_owned();
         so.lock().expect("khoá").push((khoa.clone(), pb));
+        if hoi.contains("chỉ nhịp") || hoi.contains("nhịp xen chữ") {
+            // Khung nhịp đều đặn; «xen chữ» thì cứ 0,6 s có thêm một khung trả lời, xong sau 1,8 s.
+            for i in 1..=100 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                if ws.send(khung(0x0c, &[0, 0])).await.is_err() {
+                    return;
+                }
+                if hoi.contains("nhịp xen chữ") && i % 6 == 0 {
+                    let c = "Một hai ba".split(' ').take(i / 6).collect::<Vec<_>>().join(" ");
+                    let _ = ws.send(tra(&json!([chu(&c)]), (i == 18).then_some(c.as_str()))).await;
+                    if i == 18 {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
         let nghi = json!({"__typename": "GenAIBotThinkingStatusPrimitive", "title": "đang nghĩ"});
+        if hoi.contains("lặp y nguyên") || hoi.contains("chữ xen suy nghĩ") {
+            // Lặp cùng một chữ, có thể xen khung chỉ báo trạng thái suy nghĩ.
+            let xen = hoi.contains("chữ xen suy nghĩ");
+            for i in 0..100 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                let muc = if xen && i % 2 == 1 { json!([nghi]) } else { json!([chu("Chào")]) };
+                if ws.send(tra(&muc, None)).await.is_err() {
+                    return;
+                }
+            }
+            continue;
+        }
         let anh = json!({"__typename": "GenAIImagePrimitive", "source": {"source_type": "IMAGE_GEN"}, "full_image": {"url": format!("{goc}/anh.png?a=1")}});
         let ra = if khoa == "tuchoi" {
             vec![Message::binary(vec![0x0e, 0, 0])]
@@ -172,6 +201,21 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
         } else if hoi.contains("kèm ảnh") {
             // Giữa chừng chữ đứng trước ảnh; khung cuối viết lại với liên kết ảnh ở đầu ⇒ không nối dài khung trước.
             vec![tra(&json!([nghi, chu("Xong.")]), None), tra(&json!([nghi, chu("Xong."), anh]), None), tra(&json!([nghi, chu("Xong."), anh]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
+        } else if hoi.contains("khung lặp") {
+            // Cùng tiền tố gửi lặp qua nhiều khung, có khung lùi về bản ngắn hơn, và khung cuối trùng chữ đã phát.
+            vec![
+                tra(&json!([nghi]), None),
+                tra(&json!([nghi, chu("Chào")]), None),
+                tra(&json!([nghi, chu("Chào")]), None),
+                tra(&json!([nghi, chu("Chào anh")]), None),
+                tra(&json!([nghi, chu("Chào anh")]), None),
+                tra(&json!([nghi, chu("Chào")]), None),
+                tra(&json!([nghi, chu("Chào anh")]), None),
+                tra(&json!([nghi, chu("Chào anh")]), Some("Chào anh")),
+            ]
+        } else if hoi.contains("ảnh dở") {
+            // Chữ đã phát mới là phần đầu của câu cuối (cắt giữa chữ); khung cuối chèn liên kết ảnh lên trước.
+            vec![tra(&json!([nghi, chu("Xon")]), None), tra(&json!([nghi, chu("Xong."), anh]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
         } else if hoi.contains("image") {
             vec![tra(&json!([nghi, anh]), None), tra(&json!([nghi, anh, chu("Xong.")]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
         } else {
@@ -533,15 +577,100 @@ async fn chat_khong_stream_co_anh_tra_chu_cuoi_khong_lap_chu() {
     assert!(ma == 200 && la_cuoi(c) && c.matches("Xong.").count() == 1, "{ma} {t}");
 }
 
+/// Các `delta.content` của một luồng SSE, theo thứ tự.
+fn cac_delta(t: &str) -> Vec<String> {
+    t.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("data: ")?).ok()?["choices"][0]["delta"]["content"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn hoi_theo(chu: &str, stream: bool) -> Value {
+    json!({"model": "meta-ai/fast", "stream": stream, "messages": [{"role": "user", "content": chu}]})
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn chat_stream_co_anh_phat_dan_roi_dua_ca_lien_ket_o_khung_cuoi() {
+async fn chat_stream_co_anh_khong_lap_chu_va_van_du_lien_ket() {
     let (_tam, _, app) = dung(&["tot"]).await;
     let (ma, t) = goi(&app, "/v1/chat/completions", hoi_co_anh(true)).await;
-    let ds: Vec<String> = t
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("data: ")?).ok()?["choices"][0]["delta"]["content"].as_str().map(str::to_string))
-        .collect();
-    // Chữ đã gửi đi không rút lại được: khung cuối phát đủ chữ cuối (kèm liên kết ảnh); không mất chữ nào.
-    assert!(ma == 200 && ds.len() == 2 && ds[0] == "Xong." && la_cuoi(&ds[1]), "{ma} {ds:?}");
+    let ds = cac_delta(&t);
+    // Chữ đã gửi đi không rút lại được: khung cuối chỉ phát phần chèn (liên kết ảnh) sau chữ đã gửi; mỗi chữ đúng một lần.
+    let ca = ds.concat();
+    let url = ca.split_once("![image](").and_then(|(_, s)| s.split_once(')')).map_or("", |(u, _)| u);
+    assert!(ma == 200 && ds.len() == 2 && ds[0] == "Xong.", "{ma} {ds:?}");
+    assert!(ca.matches("Xong.").count() == 1 && url.starts_with("http://127.0.0.1:") && url.ends_with("/anh.png?a=1"), "{ca}");
+    assert!(ca == format!("Xong.\n\n![image]({url})"), "{ca}");
     assert!(t.ends_with("data: [DONE]\n\n"));
+}
+
+/// Chữ đã phát mới là phần đầu của câu cuối: vẫn không nhân đôi, phần còn lại của câu rồi liên kết ảnh nối sau.
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_stream_chu_da_phat_moi_la_mot_phan_cua_cau_cuoi_khong_lap_chu() {
+    let (_tam, _, app) = dung(&["tot"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("vẽ giúp, ảnh dở", true)).await;
+    let ds = cac_delta(&t);
+    let ca = ds.concat();
+    assert!(ma == 200 && ds[0] == "Xon", "{ma} {ds:?}");
+    assert!(ca.starts_with("Xong.\n\n![image](http://127.0.0.1:") && ca.ends_with("/anh.png?a=1)") && ca.matches("Xon").count() == 1, "{ca}");
+    // Đường không stream không đổi: chữ của khung cuối.
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("vẽ giúp, ảnh dở", false)).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    let c = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
+    assert!(ma == 200 && c.starts_with("![image](http://127.0.0.1:") && c.ends_with("\n\nXong.") && c.matches("Xong.").count() == 1, "{ma} {t}");
+}
+
+/// Khung gửi lặp (cùng tiền tố nhiều lần, lùi về bản ngắn, khung cuối trùng chữ đã phát) không làm khách nhận chữ hai lần.
+#[tokio::test(flavor = "multi_thread")]
+async fn khung_gui_lap_khong_lam_nhan_doi_chu() {
+    let (_tam, _, app) = dung(&["tot"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("xin chào, khung lặp", true)).await;
+    assert_eq!((ma, cac_delta(&t)), (200, vec!["Chào".to_string(), " anh".into()]), "{t}");
+    assert!(t.ends_with("data: [DONE]\n\n"));
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("xin chào, khung lặp", false)).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Chào anh")), "{t}");
+}
+
+fn hoi_chu(c: &str, stream: bool) -> Value {
+    json!({"model": "meta-ai/fast", "stream": stream, "messages": [{"role": "user", "content": c}]})
+}
+
+/// Máy chủ chỉ gửi khung nhịp, không bao giờ trả lời: phải báo hết giờ (hạn 1 s ở máy giả; 15 phút thật), không để khách chờ mãi.
+#[tokio::test(flavor = "multi_thread")]
+async fn chi_co_khung_nhip_thi_het_gio() {
+    let (_tam, so, app) = dung(&["tot", "du-phong"]).await;
+    let cho = std::time::Duration::from_secs(5);
+    let (ma, t) = tokio::time::timeout(cho, goi(&app, "/v1/chat/completions", hoi_chu("chỉ nhịp", false))).await.expect("khung nhịp làm khách chờ mãi");
+    assert!(ma == 504 && t.contains("timeout"), "{ma} {t}");
+    assert_eq!(so.lock().expect("khoá").len(), 1, "câu hỏi đã gửi thì không hỏi lại bằng tài khoản khác");
+}
+
+/// Trả lời dài hơn hạn mà chữ vẫn tới trong từng quãng ngắn hơn hạn thì nhận đủ.
+#[tokio::test(flavor = "multi_thread")]
+async fn nhip_xen_chu_dai_hon_han_van_nhan_du() {
+    let (_tam, _, app) = dung(&["tot"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_chu("nhịp xen chữ", false)).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Một hai ba")), "{t}");
+}
+
+/// Chữ lặp xen khung chỉ có trạng thái suy nghĩ phải hết giờ trước trần tuyệt đối.
+#[tokio::test(flavor = "multi_thread")]
+async fn chu_lap_xen_khung_suy_nghi_thi_het_gio() {
+    let (_tam, so, app) = dung(&["tot", "du-phong"]).await;
+    let cho = std::time::Duration::from_secs(3);
+    let (ma, t) = tokio::time::timeout(cho, goi(&app, "/v1/chat/completions", hoi_chu("chữ xen suy nghĩ", false)))
+        .await
+        .expect("khung suy nghĩ xen chữ lặp làm lùi hạn");
+    assert!(ma == 504 && t.contains("timeout"), "{ma} {t}");
+    assert_eq!(so.lock().expect("khoá").len(), 1, "câu hỏi đã gửi thì không hỏi lại bằng tài khoản khác");
+}
+
+/// Máy chủ lặp y nguyên một khung có chữ, không bao giờ xong: phải báo hết giờ, không để khách chờ mãi.
+#[tokio::test(flavor = "multi_thread")]
+async fn lap_y_nguyen_mot_khung_chu_thi_het_gio() {
+    let (_tam, so, app) = dung(&["tot", "du-phong"]).await;
+    let cho = std::time::Duration::from_secs(5);
+    let (ma, t) = tokio::time::timeout(cho, goi(&app, "/v1/chat/completions", hoi_chu("lặp y nguyên", false))).await.expect("khung lặp làm khách chờ mãi");
+    assert!(ma == 504 && t.contains("timeout"), "{ma} {t}");
+    assert_eq!(so.lock().expect("khoá").len(), 1, "câu hỏi đã gửi thì không hỏi lại bằng tài khoản khác");
 }

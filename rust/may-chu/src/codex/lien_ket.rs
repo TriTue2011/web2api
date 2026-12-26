@@ -167,7 +167,18 @@ impl Codex {
         self.nhan_va_luu(&t).await.map(|()| true)
     }
 
+    /// Tài khoản vừa tạm dừng: mã và trang cấp quyền đang chờ hết hiệu lực.
+    pub(super) fn huy_lien_ket(&self, email: &std::collections::BTreeSet<String>) {
+        self.lien_ket.khoa_web().retain(|_, l| !email.contains(&l.email));
+        self.lien_ket.khoa().retain(|e, l| !(matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase())));
+    }
+
+    /// Chỗ chung của cả hai cách liên kết, nên chặn tài khoản đang tạm dừng ở đây.
     async fn nhan_va_luu(&self, t: &TokenMoi) -> Result<(), Dung> {
+        let email = email_cua(&claims(&t.access)).to_lowercase();
+        if self.khoa_tt().tam_dung.contains(&email) {
+            return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
+        }
         self.nhan_token(t).await;
         let kq = {
             let mut tt = self.khoa_tt();
