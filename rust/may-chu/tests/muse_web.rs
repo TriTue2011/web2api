@@ -280,6 +280,11 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
                     for (cho, chu, xong) in buoc_kb {
                         tokio::time::sleep(Duration::from_millis(cho)).await;
                         let mut p = json!({"message_id": ma, "display_text": chu});
+                        // Bước mở đầu bằng `[anh]` mang kèm một ảnh (bỏ tiền tố khỏi chữ), như tin vẽ xong của Muse.
+                        if let Some(chu) = chu.strip_prefix("[anh]") {
+                            p["display_text"] = json!(chu);
+                            p["resources"] = json!([{"kind": "image", "uri": "sandbox://workspace/imagine_media/táo đỏ.webp"}]);
+                        }
                         if xong {
                             p["status"] = json!("completed");
                         }
@@ -684,4 +689,99 @@ async fn luot_truoc_da_xong_theo_status_thi_luot_sau_khong_cho() {
     let sau_a = g.so_lan_hoi.load(Ordering::SeqCst);
     assert_eq!(noi_dung(&chat(&app, "B").await.1), "B một hai");
     assert_eq!(g.luc_gui.lock().expect("khoá")[1], (sau_a + 1, 1), "B chỉ hỏi một lần để lấy mốc rồi gửi");
+}
+
+// ── Lượt vẽ ảnh xong thì lượt sau không phải chờ ──
+
+/// Yêu cầu vẽ một ảnh rồi trả `(số lần hỏi lịch sử sau khi vẽ, lời gọi chat kế)`; ảnh phải ra đúng một tệp.
+async fn ve_roi_chat(g: &Gia, app: &Router, tin_ve_xong: bool) -> (usize, usize, String) {
+    g.dat("a", kich_ban_chung(move |chu| {
+        if chu.contains("Generate an image") {
+            vec![(30, "Đang vẽ".into(), false), (30, "[anh]Xong".into(), tin_ve_xong)]
+        } else {
+            vec![(30, "B một".into(), false), (30, "B xong".into(), true)]
+        }
+    }));
+    let ve = json!({"model": "muse2api/muse-anh", "prompt": "quả táo", "size": "1024x1024"});
+    let (st, t) = goi(app, "POST", "/v1/images/generations", ve).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    assert_eq!((st, v["data"][0]["b64_json"].as_str()), (200, Some("iVBORw0KGgpnaWE=")), "{t}");
+    let sau_ve = g.so_lan_hoi.load(Ordering::SeqCst);
+    let (st, b) = chat(app, "B").await;
+    assert_eq!((st, noi_dung(&b)), (200, "B xong"), "{b}");
+    let (hoi_truoc_khi_gui, _) = g.luc_gui.lock().expect("khoá")[1];
+    (sau_ve, hoi_truoc_khi_gui, noi_dung(&b).to_string())
+}
+
+fn kich_ban_chung(f: impl Fn(&str) -> Vec<(u64, String, bool)> + Send + Sync + 'static) -> Kieu {
+    Kieu::Chung(Arc::new(f))
+}
+
+/// Ảnh đã tới và mọi tin của lượt vẽ đã `completed`, không đổi qua lần hỏi xác nhận: lượt chat kế chỉ hỏi một lần lấy mốc.
+#[tokio::test(flavor = "multi_thread")]
+async fn luot_ve_anh_da_xong_theo_status_thi_luot_sau_khong_cho() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    let (sau_ve, hoi_truoc_khi_gui, _) = ve_roi_chat(&g, &app, true).await;
+    assert_eq!(hoi_truoc_khi_gui, sau_ve + 1, "chat kế phải chỉ hỏi một lần lấy mốc rồi gửi");
+}
+
+/// Đối chứng: tin vẽ không mang `status` thì chưa chắc Muse hết viết, dấu ở lại và lượt sau vẫn chờ (không nới an toàn).
+#[tokio::test(flavor = "multi_thread")]
+async fn luot_ve_anh_chua_co_status_thi_luot_sau_van_cho() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    let (sau_ve, hoi_truoc_khi_gui, _) = ve_roi_chat(&g, &app, false).await;
+    assert!(hoi_truoc_khi_gui > sau_ve + 1, "dấu phải còn: chat kế hỏi {hoi_truoc_khi_gui} lần, sau vẽ là {sau_ve}");
+}
+
+// ── Muse dừng quá ngưỡng chờ rồi viết tiếp; trả lời dài mà chữ vẫn ra đều ──
+
+/// Lượt A viết dở rồi im lâu hơn «chữ đứng yên `lang × 5`» (1 s ở nhịp test; 50 s thật), nên lượt B không chờ nữa mà gửi đi. Sau đó Muse
+/// viết nốt tin dở của A (cùng mã tin, `seq` mới lớn hơn mốc của B) giữa lúc B đang trả lời: chữ của A không được lọt vào câu trả lời của B.
+#[tokio::test(flavor = "multi_thread")]
+async fn tin_dang_viet_cua_luot_truoc_viet_tiep_sau_khi_luot_sau_da_gui_khong_lot_sang() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban_chung(|chu| {
+        if chu == "A" {
+            vec![(30, "A dở".into(), false), (2200, "A dở rồi viết nốt".into(), true)]
+        } else {
+            let mut b = vec![(30, "B 1".to_string(), false)];
+            b.extend((2..=10).map(|i| (150, format!("B {i}"), false)));
+            b.push((150, "B xong".into(), true));
+            b
+        }
+    }));
+    let (st, a) = chat(&app, "A").await;
+    assert_eq!((st, noi_dung(&a)), (200, "A dở"), "{a}");
+    let (st, b) = chat(&app, "B").await;
+    assert_eq!((st, noi_dung(&b)), (200, "B xong"), "chữ của A lọt sang B: {b}");
+}
+
+/// Trả lời dài hơn hạn tổng `toi_da` (3 s ở nhịp test; 300 s thật) mà chữ vẫn ra đều thì phải nhận đủ: hết giờ tính theo im lặng, không theo
+/// tổng thời gian.
+#[tokio::test(flavor = "multi_thread")]
+async fn tra_loi_dai_hon_han_tong_ma_chu_van_ra_deu_thi_nhan_du() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    let buoc: Vec<(u64, String, bool)> = (1..=36)
+        .scan(String::new(), |acc, i| {
+            if i > 1 {
+                acc.push(' ');
+            }
+            acc.push_str(&format!("c{i}"));
+            Some((100, acc.clone(), i == 36))
+        })
+        .collect();
+    let day_du = buoc.last().expect("bước cuối").1.clone();
+    g.dat("a", kich_ban_chung(move |_| buoc.clone()));
+    let bat_dau = std::time::Instant::now();
+    let (st, v) = chat(&app, "dài").await;
+    assert!(bat_dau.elapsed() > Duration::from_secs(3), "câu trả lời phải dài hơn hạn tổng 3 s: {:?}", bat_dau.elapsed());
+    assert_eq!((st, noi_dung(&v)), (200, day_du.as_str()), "bị cắt giữa chừng: {v}");
 }

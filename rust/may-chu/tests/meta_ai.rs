@@ -172,6 +172,21 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
         } else if hoi.contains("kèm ảnh") {
             // Giữa chừng chữ đứng trước ảnh; khung cuối viết lại với liên kết ảnh ở đầu ⇒ không nối dài khung trước.
             vec![tra(&json!([nghi, chu("Xong.")]), None), tra(&json!([nghi, chu("Xong."), anh]), None), tra(&json!([nghi, chu("Xong."), anh]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
+        } else if hoi.contains("khung lặp") {
+            // Cùng tiền tố gửi lặp qua nhiều khung, có khung lùi về bản ngắn hơn, và khung cuối trùng chữ đã phát.
+            vec![
+                tra(&json!([nghi]), None),
+                tra(&json!([nghi, chu("Chào")]), None),
+                tra(&json!([nghi, chu("Chào")]), None),
+                tra(&json!([nghi, chu("Chào anh")]), None),
+                tra(&json!([nghi, chu("Chào anh")]), None),
+                tra(&json!([nghi, chu("Chào")]), None),
+                tra(&json!([nghi, chu("Chào anh")]), None),
+                tra(&json!([nghi, chu("Chào anh")]), Some("Chào anh")),
+            ]
+        } else if hoi.contains("ảnh dở") {
+            // Chữ đã phát mới là phần đầu của câu cuối (cắt giữa chữ); khung cuối chèn liên kết ảnh lên trước.
+            vec![tra(&json!([nghi, chu("Xon")]), None), tra(&json!([nghi, chu("Xong."), anh]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
         } else if hoi.contains("image") {
             vec![tra(&json!([nghi, anh]), None), tra(&json!([nghi, anh, chu("Xong.")]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
         } else {
@@ -533,15 +548,55 @@ async fn chat_khong_stream_co_anh_tra_chu_cuoi_khong_lap_chu() {
     assert!(ma == 200 && la_cuoi(c) && c.matches("Xong.").count() == 1, "{ma} {t}");
 }
 
+/// Các `delta.content` của một luồng SSE, theo thứ tự.
+fn cac_delta(t: &str) -> Vec<String> {
+    t.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("data: ")?).ok()?["choices"][0]["delta"]["content"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn hoi_theo(chu: &str, stream: bool) -> Value {
+    json!({"model": "meta-ai/fast", "stream": stream, "messages": [{"role": "user", "content": chu}]})
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn chat_stream_co_anh_phat_dan_roi_dua_ca_lien_ket_o_khung_cuoi() {
+async fn chat_stream_co_anh_khong_lap_chu_va_van_du_lien_ket() {
     let (_tam, _, app) = dung(&["tot"]).await;
     let (ma, t) = goi(&app, "/v1/chat/completions", hoi_co_anh(true)).await;
-    let ds: Vec<String> = t
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("data: ")?).ok()?["choices"][0]["delta"]["content"].as_str().map(str::to_string))
-        .collect();
-    // Chữ đã gửi đi không rút lại được: khung cuối phát đủ chữ cuối (kèm liên kết ảnh); không mất chữ nào.
-    assert!(ma == 200 && ds.len() == 2 && ds[0] == "Xong." && la_cuoi(&ds[1]), "{ma} {ds:?}");
+    let ds = cac_delta(&t);
+    // Chữ đã gửi đi không rút lại được: khung cuối chỉ phát phần chèn (liên kết ảnh) sau chữ đã gửi; mỗi chữ đúng một lần.
+    let ca = ds.concat();
+    let url = ca.split_once("![image](").and_then(|(_, s)| s.split_once(')')).map_or("", |(u, _)| u);
+    assert!(ma == 200 && ds.len() == 2 && ds[0] == "Xong.", "{ma} {ds:?}");
+    assert!(ca.matches("Xong.").count() == 1 && url.starts_with("http://127.0.0.1:") && url.ends_with("/anh.png?a=1"), "{ca}");
+    assert!(ca == format!("Xong.\n\n![image]({url})"), "{ca}");
     assert!(t.ends_with("data: [DONE]\n\n"));
+}
+
+/// Chữ đã phát mới là phần đầu của câu cuối: vẫn không nhân đôi, phần còn lại của câu rồi liên kết ảnh nối sau.
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_stream_chu_da_phat_moi_la_mot_phan_cua_cau_cuoi_khong_lap_chu() {
+    let (_tam, _, app) = dung(&["tot"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("vẽ giúp, ảnh dở", true)).await;
+    let ds = cac_delta(&t);
+    let ca = ds.concat();
+    assert!(ma == 200 && ds[0] == "Xon", "{ma} {ds:?}");
+    assert!(ca.starts_with("Xong.\n\n![image](http://127.0.0.1:") && ca.ends_with("/anh.png?a=1)") && ca.matches("Xon").count() == 1, "{ca}");
+    // Đường không stream không đổi: chữ của khung cuối.
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("vẽ giúp, ảnh dở", false)).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    let c = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
+    assert!(ma == 200 && c.starts_with("![image](http://127.0.0.1:") && c.ends_with("\n\nXong.") && c.matches("Xong.").count() == 1, "{ma} {t}");
+}
+
+/// Khung gửi lặp (cùng tiền tố nhiều lần, lùi về bản ngắn, khung cuối trùng chữ đã phát) không làm khách nhận chữ hai lần.
+#[tokio::test(flavor = "multi_thread")]
+async fn khung_gui_lap_khong_lam_nhan_doi_chu() {
+    let (_tam, _, app) = dung(&["tot"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("xin chào, khung lặp", true)).await;
+    assert_eq!((ma, cac_delta(&t)), (200, vec!["Chào".to_string(), " anh".into()]), "{t}");
+    assert!(t.ends_with("data: [DONE]\n\n"));
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("xin chào, khung lặp", false)).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Chào anh")), "{t}");
 }

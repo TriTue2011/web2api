@@ -182,6 +182,10 @@ pub trait ModuleRust: Send + Sync {
     fn tra_loi_tin(self: Arc<Self>) -> Option<Arc<dyn TraLoiTin>> {
         None
     }
+    /// Model chat riêng của module, hiện ở `/v1/models` và gọi qua `/v1/chat/completions` — chỉ cho quản trị.
+    fn model_chat(self: Arc<Self>) -> Option<Arc<dyn ModelChat>> {
+        None
+    }
     /// Trình duyệt từ xa để người dùng tự đăng nhập.
     fn trinh_duyet(self: Arc<Self>) -> Option<Arc<vnc_xa::VncXa>> {
         None
@@ -210,6 +214,18 @@ pub struct TinRieng {
 /// Module trả lời được tin nhắn bằng lời. Câu rỗng là không trả lời.
 pub trait TraLoiTin: Send + Sync {
     fn tra_loi(&self, tin: TinRieng) -> BoxFuture<'_, String>;
+}
+
+/// Module cung cấp MỘT model chat riêng cho `/v1` (trợ lý nhà trả lời qua `/v1/chat/completions`). Khác nhà cung cấp trong
+/// `nha_cung_cap`: model này không vào sổ model chung, nên khách, combo và định tuyến tự động không thấy và không chọn được; chỉ
+/// khi người gọi đã xác thực là quản trị thì lõi mới đưa vào danh sách và gọi.
+pub trait ModelChat: Send + Sync {
+    /// Mã model đầy đủ trong `/v1` (ví dụ `tro-ly/nha`).
+    fn ma_model(&self) -> String;
+    fn nhan(&self) -> String;
+    /// Trả lời một lượt cho quản trị `nguoi_goi` (mã danh tính do lõi xác thực, không lấy từ thân yêu cầu). `cau` là tin cuối của
+    /// người dùng; lịch sử là việc của module. `Err` là lượt hỏng, lõi báo lỗi cho khách.
+    fn tra_loi<'a>(&'a self, nguoi_goi: &'a str, cau: &'a str) -> BoxFuture<'a, Result<String, String>>;
 }
 
 type Dung = fn(&BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String>;
@@ -308,6 +324,11 @@ impl TrangThaiModuleRust {
     /// Module nhận trả lời tin nhắn, cũng tìm theo khả năng.
     pub(crate) fn tra_loi_tin(&self) -> Option<Arc<dyn TraLoiTin>> {
         self.tat_ca().into_iter().find_map(|(_, m)| m.tra_loi_tin())
+    }
+
+    /// Các model chat riêng của module đang chạy, tìm theo khả năng chứ không theo tên.
+    pub(crate) fn cac_model_chat(&self) -> Vec<Arc<dyn ModelChat>> {
+        self.tat_ca().into_iter().filter_map(|(_, m)| m.model_chat()).collect()
     }
 
     pub(crate) fn tat_ca(&self) -> Vec<(String, Arc<dyn ModuleRust>)> {

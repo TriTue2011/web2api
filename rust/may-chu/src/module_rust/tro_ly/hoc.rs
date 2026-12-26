@@ -44,7 +44,7 @@ impl TroLy {
         // thì việc hẹn trễ quá 15 phút sẽ bị bỏ.
         let hen = async {
             loop {
-                tokio::time::sleep(NHIP).await;
+                tokio::time::sleep(self.nhip_hen).await;
                 self.chay_hen(nha).await;
             }
         };

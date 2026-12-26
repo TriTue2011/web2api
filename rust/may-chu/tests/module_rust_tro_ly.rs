@@ -7,8 +7,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chung_module::{Tam, goi, khoa_khach, qt};
-use may_chu::AppState;
+use axum::body::{Body, to_bytes};
+use axum::http::Request;
+use chung_module::{KHOA_QT, Tam, goi, khoa_khach, qt};
+use may_chu::kho_web::bam_sha256;
+use may_chu::{AppState, tao_router};
+use tower::ServiceExt;
 use may_chu::loi::LoiApi;
 use may_chu::nha_cung_cap::{BoxFutureChat, NhaCungCapChat, PhanHoiChat, ThongTinModel};
 use may_chu::quan_tri::gui_ra::{KenhDich, KenhRaProvider};
@@ -732,11 +736,11 @@ async fn viec_hen_gio_kiem_ngay_luc_dat() {
     assert!(c.nha.da_lam().is_empty(), "đặt hẹn không làm gì ngay");
 }
 
-/// Đường tới giờ thật (vòng nền 60 s của module, chậm): nhắc tin tới đúng người đã đặt, việc hẹn được làm qua cổng thiết bị và báo
-/// lại người đặt; người khác không nhận gì; nhắc một lần xong thì hết.
+/// Đường tới giờ thật (vòng nền của module, nhịp đặt 1 s bằng thiết lập `nhip_hen_giay` thay vì chờ 60 s): nhắc tin tới đúng người
+/// đã đặt, việc hẹn được làm qua cổng thiết bị và báo lại người đặt; người khác không nhận gì; nhắc một lần xong thì hết.
 #[tokio::test]
 async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
-    let c = Canh::dung(json!({}), |t, _| {
+    let c = Canh::dung(json!({"nhip_hen_giay": "1"}), |t, _| {
         if t.contains("KẾT QUẢ") {
             json!({"tra_loi": "Dạ."})
         } else if t.contains("VỪA NHẮN\nhen bat den") {
@@ -754,14 +758,15 @@ async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
     rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
     let truoc = c.kenh.0.lock().expect("khoá").len();
     let mut moi = Vec::new();
-    for _ in 0..800 {
+    for _ in 0..200 {
         moi = c.kenh.0.lock().expect("khoá")[truoc..].to_vec();
         if moi.len() >= 2 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Chờ hơn một nhịp (1 s) để một lượt xét nữa chạy mà không gửi thêm gì: «nhắc một lần xong thì hết».
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let moi_het = c.kenh.0.lock().expect("khoá")[truoc..].to_vec();
     assert_eq!(moi_het.len(), 2, "đúng hai tin, mỗi người một: {moi_het:?} / {moi:?}");
     assert!(moi_het.contains(&("me".into(), "⏰ Nhắc: uống thuốc".into())), "{moi_het:?}");
@@ -895,4 +900,115 @@ async fn ket_qua_ngan_cua_cong_cu_ngoai_toi_ai_va_toi_nguoi_bam_lam() {
     assert!(r.contains("Việc này em chưa làm"), "lượt gọi thứ hai phải hỏi: {r}");
     let r = c.nhan("chu", "1").await;
     assert!(r.contains("25 nghìn"), "{r}");
+}
+
+/// Gọi thô, trả (mã, thân dạng chữ): luồng SSE không phải JSON nên `goi` không đọc được.
+async fn goi_tho(st: &AppState, duong: &str, khoa: &str, than: Value) -> (u16, String) {
+    let yc = Request::builder()
+        .method("POST")
+        .uri(duong)
+        .header("host", "127.0.0.1")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {khoa}"))
+        .body(Body::from(than.to_string()))
+        .expect("yêu cầu");
+    let r = tao_router(st.clone()).oneshot(yc).await.expect("gọi");
+    let ma = r.status().as_u16();
+    let tho = to_bytes(r.into_body(), 4 << 20).await.expect("thân");
+    (ma, String::from_utf8_lossy(&tho).into_owned())
+}
+
+fn ids_models(v: &Value) -> Vec<String> {
+    v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_string)).collect()
+}
+
+fn ai_bat_den(t: &str, _: usize) -> Value {
+    if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ em bật rồi ạ."}) } else { bat_den(t) }
+}
+
+/// Model `tro-ly/nha`: quản trị thấy và hỏi được (việc làm thật qua đúng cổng của trợ lý); khách (phạm vi chat hoặc `*`) không thấy,
+/// gọi thẳng hay qua combo đều như model lạ và không chạm AI lẫn thiết bị; không khoá thì 401.
+#[tokio::test]
+async fn model_tro_ly_nha_chi_quan_tri_thay_va_hoi_duoc() {
+    let c = Canh::dung(json!({}), ai_bat_den).await;
+    let (moi, chi_chat) = (format!("w2a_{}", "k".repeat(43)), format!("w2a_{}", "c".repeat(43)));
+    let kh = |id: &str, k: &str, pv: &str| json!({"id": id, "nhan": "khách", "bat": true, "pham_vi": [pv], "bam": bam_sha256(k.as_bytes()), "so_luot": 0});
+    c.tam.ghi("khoa_khach.json", &json!({"khoa": [kh("kh_1", &moi, "*"), kh("kh_2", &chi_chat, "chat")]}));
+    let hoi = |model: &str| json!({"model": model, "messages": [{"role": "user", "content": "bat den bep"}]});
+
+    // Không khoá: 401 cả danh sách lẫn chat.
+    assert_eq!(goi(&c.st, "GET", "/v1/models", None, json!({})).await.0, 401);
+    assert_eq!(goi(&c.st, "POST", "/v1/chat/completions", None, hoi("tro-ly/nha")).await.0, 401);
+
+    // Quản trị thấy model.
+    let (ma, v) = qt(&c.st, "GET", "/v1/models", json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(ids_models(&v).contains(&"tro-ly/nha".to_string()), "{v}");
+
+    // Khách: không thấy, gọi thẳng bị từ chối y như model lạ, qua combo cũng không.
+    c.tam.ghi("combo.json", &json!({"x": {"ten": "x", "mo_ta": "", "kha_nang": ["chat"], "buoc": [{"model": "tro-ly/nha", "bat": true}]}}));
+    let (ma_la, la_mau) = goi(&c.st, "POST", "/v1/chat/completions", Some(&moi), hoi("tro-ly/khong-co")).await;
+    for k in [&moi, &chi_chat] {
+        let (ma, v) = goi(&c.st, "GET", "/v1/models", Some(k), json!({})).await;
+        assert_eq!(ma, 200, "{v}");
+        assert!(!ids_models(&v).iter().any(|m| m.starts_with("tro-ly/")), "khách không được thấy: {v}");
+        let (ma, v) = goi(&c.st, "POST", "/v1/chat/completions", Some(k), hoi("tro-ly/nha")).await;
+        assert_eq!((ma, &v["error"]["code"]), (ma_la, &la_mau["error"]["code"]), "{v}");
+        assert!(ma >= 400, "{v}");
+        let (ma, v) = goi(&c.st, "POST", "/v1/chat/completions", Some(k), hoi("combo/x")).await;
+        assert!(ma >= 400, "combo chứa trợ lý không được chạy cho khách: {v}");
+    }
+    assert!(c.nha.da_lam().is_empty() && c.ai.so() == 0, "khách không được chạm AI hay thiết bị: {:?}", c.nha.da_lam());
+
+    // Quản trị: combo cũng không lén chọn được model này (danh sách không có và gọi không chạy).
+    let (_, v) = qt(&c.st, "GET", "/v1/models", json!({})).await;
+    assert!(ids_models(&v).contains(&"combo/x".to_string()));
+    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", hoi("combo/x")).await;
+    assert!(ma >= 400 && c.nha.da_lam().is_empty() && c.ai.so() == 0, "{ma} {v}");
+
+    // Quản trị hỏi được: câu trả lời chuẩn chat.completion và việc làm thật qua cổng của trợ lý.
+    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", hoi("tro-ly/nha")).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!((v["object"].as_str(), v["model"].as_str(), v["choices"][0]["finish_reason"].as_str()), (Some("chat.completion"), Some("tro-ly/nha"), Some("stop")));
+    assert!(v["choices"][0]["message"]["content"].as_str().is_some_and(|t| t.contains('✅')), "{v}");
+    assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat".to_string()]);
+    // Thân sai: không có tin user.
+    let (ma, _) = qt(&c.st, "POST", "/v1/chat/completions", json!({"model": "tro-ly/nha", "messages": [{"role": "system", "content": "x"}]})).await;
+    assert_eq!(ma, 400);
+}
+
+/// Stream: khung vai, câu trả lời, `stop`, rồi `[DONE]`.
+#[tokio::test]
+async fn model_tro_ly_nha_stream_ket_thuc_bang_done() {
+    let c = Canh::dung(json!({}), ai_bat_den).await;
+    let (ma, t) = goi_tho(&c.st, "/v1/chat/completions", KHOA_QT, json!({"model": "tro-ly/nha", "stream": true, "messages": [{"role": "user", "content": "bat den bep"}]})).await;
+    assert_eq!(ma, 200, "{t}");
+    assert!(t.contains("\"role\":\"assistant\"") && t.contains('✅') && t.contains("\"finish_reason\":\"stop\""), "{t}");
+    assert!(t.trim_end().ends_with("data: [DONE]"), "{t}");
+    assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat".to_string()]);
+}
+
+/// Đi qua công tắc dừng của trợ lý như tin nhắn thường: quản trị hỏi qua /v1 cũng không làm được việc khi công tắc bật.
+#[tokio::test]
+async fn model_tro_ly_nha_theo_cong_tac_dung() {
+    let ai = |t: &str, _: usize| if t.contains("KHÔNG làm được") { json!({"tra_loi": "Dạ em chưa làm được ạ."}) } else { bat_den(t) };
+    let c = Canh::dung(json!({"dung_lam_viec": "true"}), ai).await;
+    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", json!({"model": "tro-ly/nha", "messages": [{"role": "user", "content": "bat den bep"}]})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(c.nha.da_lam().is_empty() && !v["choices"][0]["message"]["content"].as_str().unwrap_or("").contains('✅'), "{v}");
+    assert!(c.ai.cuoi().contains("công tắc dừng"), "{}", c.ai.cuoi());
+}
+
+/// Module chưa cài: model không hiện và gọi thì 404 như model lạ.
+#[tokio::test]
+async fn model_tro_ly_nha_khong_co_khi_chua_cai_module() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let (ma, v) = qt(&st, "GET", "/v1/models", json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!ids_models(&v).iter().any(|m| m.starts_with("tro-ly/")), "{v}");
+    let hoi = |m: &str| json!({"model": m, "messages": [{"role": "user", "content": "chào"}]});
+    let (ma_la, la_mau) = qt(&st, "POST", "/v1/chat/completions", hoi("tro-ly/khong-co")).await;
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("tro-ly/nha")).await;
+    assert!(ma >= 400 && (ma, &v["error"]["code"]) == (ma_la, &la_mau["error"]["code"]), "{ma} {v}");
 }

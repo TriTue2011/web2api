@@ -240,7 +240,11 @@ pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> 
 
     let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
-    let data = tao_danh_sach_models(&snap, &danh_tinh);
+    let mut data = tao_danh_sach_models(&snap, &danh_tinh);
+    // Model riêng của module vào SAU khi danh sách chung (kể cả combo) đã dựng xong, và chỉ cho quản trị.
+    if danh_tinh.loai == LoaiNguoiGoi::QuanTri {
+        data.extend(crate::v1_model_module::muc_models(&state));
+    }
     (
         StatusCode::OK,
         Json(serde_json::json!({
@@ -390,7 +394,7 @@ fn dat_tieu_de_sse(resp: &mut Response) {
 /// Trả luồng SSE từng khúc, chen `: keep-alive` khi nguồn im quá `nhip` để proxy ở giữa không cắt. Chỗ đồng thời
 /// `giu` sống CÙNG luồng: khách đang nhận chữ vẫn tính là một lượt đang chạy; khách ngắt thì thân bị huỷ, kết nối tới
 /// nguồn đóng và chỗ được trả lại.
-fn phan_hoi_luong(luong: LuongByte, giu: GiuChoDongThoi, nhip: Duration) -> Response {
+pub(crate) fn phan_hoi_luong(luong: LuongByte, giu: GiuChoDongThoi, nhip: Duration) -> Response {
     let luong = futures_util::stream::unfold((luong, giu), move |(mut luong, giu)| async move {
         let khuc = match tokio::time::timeout(nhip, futures_util::StreamExt::next(&mut luong)).await {
             Ok(khuc) => khuc?,
@@ -505,6 +509,11 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
             .into_response();
         }
     };
+
+    // Model do module cung cấp riêng (trợ lý nhà): chỉ quản trị khớp mã mới vào đây; còn lại đi đường thường, nơi nó là model lạ.
+    if let Some(m) = crate::v1_model_module::tim(state, &danh_tinh, &than) {
+        return crate::v1_model_module::tra_loi(m, &danh_tinh, &than, stream, giu, nhip).await;
+    }
 
     let snap_rs = snap.thanh_snapshot_chon_model();
     let model_opt = than.get("model").and_then(|v| v.as_str()).map(str::to_string);
