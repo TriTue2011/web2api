@@ -376,7 +376,11 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
 
 /// Lỗi một lần gọi đối với vòng chọn tài khoản.
 enum Tiep {
+    TamDung,
     TaiKhoanKe,
+    /// 403 không kèm mã cấu trúc: có thể do lớp chặn mạng/vùng chứ không do tài khoản. Đổi tài khoản kế nhưng CHƯA đánh dấu
+    /// ai; chỉ ghi sổ khi một tài khoản sau trả lời được (xem `ghi_so_403`).
+    Chan403,
     /// Lỗi phía claude.ai hoặc mạng: thử thêm đúng một tài khoản, không đổ lỗi cho tài khoản nào.
     MayChu,
     Dung,
@@ -408,7 +412,7 @@ impl ClaudeWeb {
                     tt.hoi_models_luc = 0;
                     tt.be.xu_ly_xong(&ma);
                 }
-            } else if tt.be.them(&ma).is_ok() {
+            } else if tt.be.them_email(&ma).is_ok() {
                 tt.ds.push(TaiKhoan { ma, cookie, to_chuc: None, models: Vec::new() });
                 tt.hoi_models_luc = 0;
             } else {
@@ -435,7 +439,8 @@ impl ClaudeWeb {
         match ma {
             401 => self.bao_loi(tk, LyDo::CanDangNhapLai, None),
             403 if e["details"]["error_code"] == "account_session_invalid" => self.bao_loi(tk, LyDo::CanDangNhapLai, None),
-            403 => self.bao_loi(tk, LyDo::KhongRo, None),
+            // Không có mã cấu trúc: chưa biết lỗi của tài khoản hay của đường mạng, nên chưa đánh dấu (xem `mo`).
+            403 => return (loi, Tiep::Chan403),
             429 => {
                 // «message» là chuỗi JSON có «resetsAt» (giây epoch) khi hết hạn mức.
                 let trong = e["message"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
@@ -458,8 +463,28 @@ impl ClaudeWeb {
         (loi, Tiep::TaiKhoanKe)
     }
 
+    /// Một tài khoản sau đã trả lời được trong khi các tài khoản trước nhận 403 không mã: lúc này mới biết lỗi nằm ở chính
+    /// các tài khoản đó, ghi nghỉ có hạn như mọi lỗi lạ (cùng luật `chuyen_tiep_openai::chat_mo`).
+    fn ghi_so_403(&self, cac: &[String]) {
+        for tk in cac {
+            self.bao_loi(tk, LyDo::KhongRo, None);
+        }
+    }
+
+    fn cookie_duoc_dung(&self, tk: &str) -> Option<String> {
+        let tt = self.khoa_tt();
+        if tt.be.dang_tam_dung(tk) {
+            return None;
+        }
+        tt.ds.iter().find(|t| t.ma == tk).map(|t| t.cookie.clone())
+    }
+
     fn loi_het_tai_khoan(&self) -> LoiApi {
-        let ds = self.khoa_tt().be.trang_thai("chat", bay_gio());
+        let mut tt = self.khoa_tt();
+        if tt.be.tat_ca_tam_dung() {
+            return LoiApi::new(503, format!("Mọi tài khoản {TEN} đang tạm dừng."), Some("api_error"), Some("accounts_paused"));
+        }
+        let ds = tt.be.trang_thai("chat", bay_gio());
         let ly_do: Vec<String> =
             ds.iter().filter_map(|s| Some(format!("tài khoản {}: {}", s.thu_tu, s.ly_do?.thong_diep()))).collect();
         let tin = if ds.is_empty() {
@@ -472,6 +497,9 @@ impl ClaudeWeb {
 
     /// Gửi một yêu cầu; `Ok` khi claude.ai trả 2xx.
     async fn gui(&self, tk: &str, rb: reqwest::RequestBuilder, cookie: &str) -> Result<reqwest::Response, (LoiApi, Tiep)> {
+        if !tk.is_empty() && self.khoa_tt().be.dang_tam_dung(tk) {
+            return Err((self.loi_het_tai_khoan(), Tiep::TamDung));
+        }
         let rb = rb
             .header("Cookie", cookie)
             .header("User-Agent", UA)
@@ -540,11 +568,14 @@ impl ClaudeWeb {
         tokio::spawn(async move {
             // Danh sách model cũng được đọc ở đầu mỗi lượt chat: nhường lượt đó đi trước, khỏi gõ claude.ai hai lần cùng lúc.
             tokio::time::sleep(Duration::from_secs(1)).await;
-            let ds: Vec<_> = me.khoa_tt().ds.iter().map(|t| (t.ma.clone(), t.cookie.clone())).collect();
+            let ds: Vec<_> = me.khoa_tt().ds.iter().map(|t| t.ma.clone()).collect();
             let mut du = true;
-            for (tk, cookie) in ds {
+            for tk in ds {
+                let Some(cookie) = me.cookie_duoc_dung(&tk) else { continue };
                 let Some(moi) = me.hoi_models(&tk, &cookie).await else {
-                    du = false;
+                    if !me.khoa_tt().be.dang_tam_dung(&tk) {
+                        du = false;
+                    }
                     continue;
                 };
                 if let Some(t) = me.khoa_tt().ds.iter_mut().find(|t| t.ma == tk && t.cookie == cookie) {
@@ -563,6 +594,9 @@ impl ClaudeWeb {
     async fn hoi_models(&self, tk: &str, cookie: &str) -> Option<Vec<(String, String)>> {
         let (client, goc) = ket_noi_ghim(&self.goc, TEN, self.cau_hinh.cho_phep_loopback, Duration::from_secs(30), true).await.ok()?;
         let to_chuc = self.to_chuc_cua(&client, &goc, tk, cookie).await.ok()?;
+        if self.khoa_tt().be.dang_tam_dung(tk) {
+            return None;
+        }
         let resp = client
             .get(format!("{goc}/api/bootstrap/{to_chuc}/app_start"))
             .header("Cookie", cookie)
@@ -638,30 +672,42 @@ impl ClaudeWeb {
 
     /// Thứ tự thử: đang dùng, dự phòng, còn lại. Mọi tài khoản đều nghỉ thì vẫn thử tài khoản sắp hồi nhất.
     /// Có chỉ định model thì tài khoản được dùng model đó đứng trước.
-    fn ung_vien(&self, model: Option<&str>) -> Vec<(String, String)> {
+    fn ung_vien(&self, model: Option<&str>) -> Vec<String> {
         let mut tt = self.khoa_tt();
         let now = bay_gio();
         let mut ma = tt.be.thu_tu_thu("chat", now);
         if let Some(model) = model {
             ma.sort_by_key(|m| !tt.ds.iter().any(|t| t.ma == *m && t.models.iter().any(|(id, _)| id == model)));
         }
-        ma.into_iter().filter_map(|m| tt.ds.iter().find(|t| t.ma == m).map(|t| (m, t.cookie.clone()))).collect()
+        ma
     }
 
     /// Gọi claude.ai, đổi tài khoản tới khi nguồn BẮT ĐẦU trả lời.
     async fn mo(&self, than: &Value) -> Result<DangMo, LoiApi> {
         let yc = doc_yeu_cau(than)?;
         let model = than["model"].as_str().unwrap_or("");
+        if self.khoa_tt().be.tat_ca_tam_dung() {
+            return Err(self.loi_het_tai_khoan());
+        }
         let timeout = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
         let (client, goc) = ket_noi_ghim(&self.goc, TEN, self.cau_hinh.cho_phep_loopback, timeout, true).await?;
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
-        for (tk, cookie) in self.ung_vien(yc.model.as_deref()) {
+        // Tài khoản nhận 403 không mã trong lượt này, chờ biết tài khoản khác có trả lời được không mới ghi sổ.
+        let mut nghi_403: Vec<String> = Vec::new();
+        for tk in self.ung_vien(yc.model.as_deref()) {
+            let Some(cookie) = self.cookie_duoc_dung(&tk) else { continue };
             crate::luong_dung::bao_phuc_vu(&tk);
             match self.mo_voi(&client, &goc, &tk, &cookie, &yc, model).await {
-                Ok(m) => return Ok(m),
+                Ok(m) => {
+                    self.ghi_so_403(&nghi_403);
+                    return Ok(m);
+                }
+                Err((_, Tiep::TamDung)) => continue,
                 Err((l, Tiep::Dung)) => return Err(l),
                 Err((l, Tiep::TaiKhoanKe)) => loi_cuoi = Some(l),
+                // 403 không mã không ghi đè lỗi của tài khoản khác (429 giữ giờ hồi, 401 giữ «cần đăng nhập lại»).
+                Err((_, Tiep::Chan403)) => nghi_403.push(tk.clone()),
                 Err((l, Tiep::MayChu)) => {
                     loi_cuoi = Some(l);
                     if std::mem::replace(&mut da_loi_may_chu, true) {
@@ -670,11 +716,26 @@ impl ClaudeWeb {
                 }
             }
         }
+        if self.khoa_tt().be.tat_ca_tam_dung() {
+            return Err(self.loi_het_tai_khoan());
+        }
+        if loi_cuoi.is_none() && !nghi_403.is_empty() {
+            // Mọi tài khoản thử đều 403 không mã: nói đúng chuyện đó, không bịa lý do «hết tài khoản» và không ghi ai.
+            let tin = format!(
+                "{TEN} từ chối (403) ở cả {} tài khoản đã thử, có thể địa chỉ máy chủ bị chặn; chưa tài khoản nào bị đánh dấu hỏng.",
+                nghi_403.len()
+            );
+            return Err(LoiApi::new(502, tin, Some("api_error"), Some("upstream_forbidden")));
+        }
         Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan()))
     }
 }
 
 impl NhaCungCapChat for ClaudeWeb {
+    fn dat_tam_dung(&self, email: &BTreeSet<String>) {
+        self.khoa_tt().be.dat_tam_dung_email(email);
+    }
+
     fn id(&self) -> &str {
         ID
     }
@@ -785,6 +846,7 @@ impl NhaCungCapChat for ClaudeWeb {
             match self.to_chuc_cua(&client, &goc, "", &cookie_day_du(cookie)).await {
                 Ok(_) => Ok(()),
                 Err((_, Tiep::TaiKhoanKe)) => Err("Claude không nhận cookie này. Đăng nhập lại claude.ai rồi lấy cookie mới.".into()),
+                // 403 trơn: claude.ai từ chối nhưng không nói vì cookie — có thể IP máy chủ bị chặn, không bảo «đăng nhập lại».
                 Err((e, _)) => Err(e.thong_diep),
             }
         })

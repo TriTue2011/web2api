@@ -3,7 +3,7 @@
 //! Lõi định tuyến (`/v1/models`, `/v1/chat/completions`) chỉ làm việc qua trait
 //! [`NhaCungCapChat`] và sổ [`SoNhaCungCap`], không gắn cứng tên nhà cung cấp cụ thể.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -170,6 +170,10 @@ pub trait NhaCungCapChat: Send + Sync {
     fn bao_dam_response_format(&self, _model: &str) -> bool {
         false
     }
+    /// Nguồn nhận `tools` và trả `tool_calls` gốc của API, không cần lõi giả lập.
+    fn cong_cu_goc(&self, _model: &str) -> bool {
+        false
+    }
     fn danh_sach_models(&self) -> Vec<ThongTinModel>;
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a>;
     /// Chat stream chuyển TỪNG KHÚC tới khách. Đổi khoá/nguồn chỉ xảy ra trước khi trả về (trước byte đầu).
@@ -206,6 +210,8 @@ pub trait NhaCungCapChat: Send + Sync {
     /// trả; riêng Google là chuỗi cookie). Gọi ngay sau mỗi lần lưu hoặc xoá; phiên không còn trong danh sách thì phải
     /// thôi dùng.
     fn nap_phien(&self, _phien: &Map<String, Value>) {}
+    /// Danh sách email (chữ thường) người dùng đang tạm dừng, thay trọn danh sách cũ; phiên vẫn giữ.
+    fn dat_tam_dung(&self, _email: &BTreeSet<String>) {}
     /// Email các tài khoản đăng nhập tự động mà nhà cung cấp dịch vụ không còn nhận phiên: cần đăng nhập lại.
     fn phien_hong(&self) -> Vec<String> {
         Vec::new()
@@ -271,6 +277,7 @@ pub trait NhaCungCapChat: Send + Sync {
 #[derive(Default)]
 pub struct SoNhaCungCap {
     ds: RwLock<BTreeMap<String, Arc<dyn NhaCungCapChat>>>,
+    tam_dung: RwLock<BTreeMap<String, BTreeSet<String>>>,
 }
 
 impl std::fmt::Debug for SoNhaCungCap {
@@ -286,8 +293,21 @@ impl SoNhaCungCap {
         Self::default()
     }
 
+    /// Thay toàn bộ sổ tạm dừng và báo cả những nơi không còn email nào bị dừng.
+    pub fn dat_tam_dung(&self, moi: BTreeMap<String, BTreeSet<String>>) {
+        let mut tam_dung = self.tam_dung.write().unwrap_or_else(PoisonError::into_inner);
+        *tam_dung = moi;
+        let rong = BTreeSet::new();
+        for ncc in self.tat_ca() {
+            ncc.dat_tam_dung(tam_dung.get(ncc.id()).unwrap_or(&rong));
+        }
+    }
+
     /// Đăng ký một nhà cung cấp; bản cùng mã đang có thì được thay (lượt gọi đang dở vẫn chạy nốt trên bản cũ).
     pub fn dang_ky(&self, ncc: Arc<dyn NhaCungCapChat>) {
+        // Giữ khoá đọc tới khi đăng ký xong để không bỏ lỡ lần thay sổ đồng thời.
+        let tam_dung = self.tam_dung.read().unwrap_or_else(PoisonError::into_inner);
+        ncc.dat_tam_dung(tam_dung.get(ncc.id()).unwrap_or(&BTreeSet::new()));
         self.ds.write().unwrap_or_else(PoisonError::into_inner).insert(ncc.id().to_string(), ncc);
     }
 
@@ -383,8 +403,71 @@ impl SoNhaCungCap {
 
 #[cfg(test)]
 mod tests {
-    use super::chi_nhan_chu;
-    use serde_json::json;
+    use super::{BoxFutureChat, NhaCungCapChat, SoNhaCungCap, ThongTinModel, chi_nhan_chu};
+    use serde_json::{Value, json};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::{Arc, Mutex};
+
+    struct NoiThu {
+        ma: &'static str,
+        da_nhan: Mutex<Vec<BTreeSet<String>>>,
+    }
+
+    impl NhaCungCapChat for NoiThu {
+        fn id(&self) -> &str {
+            self.ma
+        }
+
+        fn ten(&self) -> &str {
+            self.ma
+        }
+
+        fn tien_to(&self) -> &str {
+            self.ma
+        }
+
+        fn cung_cap(&self) -> Vec<String> {
+            vec!["chat".into()]
+        }
+
+        fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+            Vec::new()
+        }
+
+        fn chat<'a>(&'a self, _than: &'a Value, _stream: bool) -> BoxFutureChat<'a> {
+            Box::pin(async { unreachable!("không gọi chat trong phép thử này") })
+        }
+
+        fn dang_dung(&self) -> bool {
+            false
+        }
+
+        fn dat_tam_dung(&self, email: &BTreeSet<String>) {
+            self.da_nhan.lock().expect("khoá").push(email.clone());
+        }
+    }
+
+    #[test]
+    fn thay_nha_cung_cap_van_nhan_tam_dung_va_xoa_so_bao_moi_noi() {
+        let so = SoNhaCungCap::moi();
+        let tao = |ma| Arc::new(NoiThu { ma, da_nhan: Mutex::default() });
+        let a = tao("a");
+        let b = tao("b");
+        let rong = BTreeSet::new();
+        let email = BTreeSet::from(["a@example.com".to_string()]);
+        so.dang_ky(a.clone());
+        so.dang_ky(b.clone());
+        so.dat_tam_dung(BTreeMap::from([("a".into(), email.clone())]));
+        assert_eq!(*a.da_nhan.lock().expect("khoá"), [rong.clone(), email.clone()]);
+        assert_eq!(*b.da_nhan.lock().expect("khoá"), [rong.clone(), rong.clone()]);
+        let moi = tao("a");
+        so.dang_ky(moi.clone());
+        assert_eq!(*moi.da_nhan.lock().expect("khoá"), [email.clone()]);
+        so.dat_tam_dung(BTreeMap::new());
+        assert_eq!(*moi.da_nhan.lock().expect("khoá"), [email, rong.clone()]);
+        assert_eq!(*b.da_nhan.lock().expect("khoá"), [rong.clone(), rong.clone(), rong]);
+        assert_eq!(a.da_nhan.lock().expect("khoá").len(), 2);
+    }
 
     #[test]
     fn khong_bo_im_khoi_khong_phai_chu() {

@@ -50,14 +50,26 @@ impl NhaCungCapChat for Gia {
         self.bao_dam
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        vec![ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()] }]
+        vec![
+            ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()] },
+            ThongTinModel { id: format!("{}/ve", self.ten), nhan: None, kha_nang: vec!["anh".into()] },
+        ]
     }
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
         Box::pin(async move {
             self.nhan.lock().expect("khoá").push(than.clone());
-            let tra = json!({"id": "c1", "choices": [{"index": 0, "message": {"role": "assistant", "content": self.tra_loi}, "finish_reason": "stop"}]});
+            let dau = than["messages"].as_array().into_iter().flatten().rev()
+                .filter(|m| m["role"] == "user")
+                .filter_map(|m| m["content"].as_str())
+                .find_map(|s| s.split_once("```command-").and_then(|(_, du)| du.get(..8)))
+                .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()));
+            let noi_dung = match dau {
+                Some(dau) => self.tra_loi.replace("```command\n", &format!("```command-{dau}\n")),
+                None => self.tra_loi.to_owned(),
+            };
+            let tra = json!({"id": "c1", "choices": [{"index": 0, "message": {"role": "assistant", "content": noi_dung}, "finish_reason": "stop"}]});
             Ok(if stream {
-                let khuc = json!({"choices": [{"index": 0, "delta": {"content": self.tra_loi}, "finish_reason": "stop"}]});
+                let khuc = json!({"choices": [{"index": 0, "delta": {"content": noi_dung}, "finish_reason": "stop"}]});
                 PhanHoiChat::Sse(vec![format!("data: {khuc}\n\n").into_bytes(), b"data: [DONE]\n\n".to_vec()])
             } else {
                 PhanHoiChat::Json(tra.to_string().into_bytes())
@@ -76,14 +88,20 @@ fn than(model: &str, rf: Option<Value>, stream: bool) -> Value {
     t
 }
 
-/// Gọi stream, gom chữ trong các khúc.
-async fn goi_stream(st: &AppState, t: Value) -> (u16, String, bool) {
+/// Gọi stream, giữ cả các khúc công cụ và lượng dùng để kiểm tra.
+async fn goi_stream_tho(st: &AppState, t: Value) -> (u16, String) {
     let yc = Request::builder().method("POST").uri("/v1/chat/completions").header("host", "127.0.0.1")
         .header("content-type", "application/json").header("authorization", format!("Bearer {KHOA_QT}"))
         .body(Body::from(t.to_string())).expect("yêu cầu");
     let r = tao_router(st.clone()).oneshot(yc).await.expect("gọi");
     let ma = r.status().as_u16();
     let tho = String::from_utf8(to_bytes(r.into_body(), 1 << 20).await.expect("thân").to_vec()).expect("utf8");
+    (ma, tho)
+}
+
+/// Gọi stream, gom chữ trong các khúc.
+async fn goi_stream(st: &AppState, t: Value) -> (u16, String, bool) {
+    let (ma, tho) = goi_stream_tho(st, t).await;
     let chu = tho.lines().filter_map(|l| l.strip_prefix("data: ")).filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .filter_map(|k| k["choices"][0]["delta"]["content"].as_str().map(str::to_string)).collect();
     (ma, chu, tho.trim_end().ends_with("data: [DONE]"))
@@ -159,4 +177,156 @@ async fn dien_nhan_rieng_tu_van_ra_json_dung() {
     let (ma, chu, _) = goi_stream(&st, t).await;
     let j: Value = serde_json::from_str(&chu).unwrap_or_else(|_| panic!("luồng vẫn là JSON: {chu}"));
     assert_eq!((ma, j["noi"].as_str()), (200, Some("Quán \"Cây Đa\"")));
+}
+
+#[tokio::test]
+async fn cong_cu_qua_router_hai_luot_va_usage() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let a = Gia::gan(&st, "lenh", false, "```command\n{\"name\":\"doc\",\"arguments\":{\"x\":1}}\n```\n```command\n{\"name\":\"ghi\",\"arguments\":{}}\n```");
+    let mut t = than("lenh/mot", None, false);
+    t["tools"] = json!([
+        {"type": "function", "function": {"name": "doc", "description": "Đọc", "parameters": {"type": "object"}}},
+        {"type": "function", "function": {"name": "ghi", "description": "Ghi", "parameters": {"type": "object"}}}
+    ]);
+    t["tool_choice"] = json!("required");
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", t.clone()).await;
+    assert_eq!(ma, 200, "{v}");
+    let c = &v["choices"][0];
+    assert_eq!(c["finish_reason"], "tool_calls");
+    let m = &c["message"];
+    assert!(m["content"].is_null());
+    let ds = m["tool_calls"].as_array().expect("lời gọi");
+    assert_eq!(ds.len(), 2);
+    assert_eq!(ds[0]["function"]["name"], "doc");
+    assert_eq!(ds[0]["function"]["arguments"], "{\"x\":1}");
+    assert_eq!(ds[1]["function"]["name"], "ghi");
+    assert_eq!(v["usage"]["uoc_tinh"], true);
+    assert!(v["usage"]["prompt_tokens"].as_u64().is_some_and(|n| n > 0));
+    assert!(v["usage"]["completion_tokens"].as_u64().is_some_and(|n| n > 0));
+    let gui = a.nhan.lock().expect("khoá").last().cloned().expect("đã gọi");
+    assert!(gui.get("tools").is_none() && gui.get("tool_choice").is_none());
+    assert_eq!(gui["stream"], false);
+    assert!(a.tin_cuoi().starts_with("[Output protocol]"));
+    assert!(a.tin_cuoi().contains("You must run at least one command in this reply."));
+
+    t["stream"] = json!(true);
+    t["stream_options"] = json!({"include_usage": true});
+    t["parallel_tool_calls"] = json!(false);
+    t["tool_choice"] = json!({"type": "function", "function": {"name": "doc"}});
+    t["response_format"] = json!({"type": "json_object"});
+    let (ma, tho) = goi_stream_tho(&st, t.clone()).await;
+    assert_eq!(ma, 200, "{tho}");
+    assert!(tho.trim_end().ends_with("data: [DONE]"));
+    let khuc: Vec<Value> = tho.lines().filter_map(|s| s.strip_prefix("data: "))
+        .filter_map(|s| serde_json::from_str(s).ok()).collect();
+    let goi = khuc[0]["choices"][0]["delta"]["tool_calls"].as_array().expect("lời gọi");
+    assert_eq!(goi.len(), 1);
+    assert_eq!(goi[0]["index"], 0);
+    assert_eq!(goi[0]["function"]["name"], "doc");
+    assert_eq!(khuc[1]["choices"][0]["finish_reason"], "tool_calls");
+    assert_eq!(khuc.last().expect("lượng dùng")["usage"]["uoc_tinh"], true);
+    assert_eq!(khuc.last().expect("lượng dùng")["choices"], json!([]));
+    assert!(a.tin_cuoi().contains("You must run the command \"doc\" in this reply."));
+    assert!(a.tin_cuoi().contains("Run at most one command in this reply."));
+    assert!(a.tin_cuoi().contains("final answer"));
+    assert_eq!(a.nhan.lock().expect("khoá").len(), 2, "mỗi lượt chỉ hỏi nguồn một lần");
+
+    let b = Gia::gan(&st, "ketqua", false, BOC);
+    t["model"] = json!("ketqua/mot");
+    t["stream"] = json!(false);
+    t.as_object_mut().expect("thân").remove("stream_options");
+    let tin = t["messages"].as_array_mut().expect("tin");
+    tin.push(m.clone());
+    tin.push(json!({"role": "tool", "tool_call_id": ds[0]["id"], "content": "một"}));
+    tin.push(json!({"role": "tool", "tool_call_id": ds[1]["id"], "content": "hai"}));
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", t.clone()).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "{\"ten\": \"Mướp\"}");
+    let cuoi = b.tin_cuoi();
+    assert!(cuoi.starts_with("[Output protocol]"));
+    assert!(cuoi.contains("Command result 1 (doc):\nmột\nCommand result 2 (ghi):\nhai\nContinue."));
+    assert!(cuoi.contains("final answer"));
+    let gui = b.nhan.lock().expect("khoá").last().cloned().expect("đã gọi");
+    assert!(gui["messages"].as_array().expect("tin").iter().all(|m| m["role"] != "tool" && m.get("tool_calls").is_none()));
+    let dau = cuoi.split_once("```command-").expect("dấu lượt").1.get(..8).expect("8 ký tự");
+    assert!(gui["messages"].as_array().expect("tin").iter().any(|m| {
+        m["role"] == "assistant" && m["content"].as_str().is_some_and(|s| s.matches(&format!("```command-{dau}")).count() == 2)
+    }));
+
+    t["tool_choice"] = json!("none");
+    t.as_object_mut().expect("thân").remove("response_format");
+    let (ma, _) = qt(&st, "POST", "/v1/chat/completions", t.clone()).await;
+    assert_eq!(ma, 200);
+    assert_eq!(b.tin_cuoi(), "Command result 1 (doc):\nmột\nCommand result 2 (ghi):\nhai\nContinue.");
+    for k in ["tools", "tool_choice", "parallel_tool_calls"] {
+        t.as_object_mut().expect("thân").remove(k);
+    }
+    t["stream"] = json!(true);
+    t["stream_options"] = json!({"include_usage": true});
+    let (ma, tho) = goi_stream_tho(&st, t).await;
+    assert_eq!(ma, 200, "{tho}");
+    assert!(tho.contains("\"uoc_tinh\":true"));
+    assert!(tho.trim_end().ends_with("data: [DONE]"));
+    assert_eq!(b.tin_cuoi(), "Command result 1 (doc):\nmột\nCommand result 2 (ghi):\nhai\nContinue.");
+    assert_eq!(b.nhan.lock().expect("khoá").len(), 3);
+}
+
+/// Giá trị riêng tư có dấu nháy và tên công cụ bị che: tách lời gọi lúc còn nhãn rồi mới điền, đối số vẫn là JSON đúng.
+#[tokio::test]
+async fn cong_cu_dien_nhan_rieng_tu_sau_khi_tach() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "PUT", "/api/rieng-tu", json!({"tu_rieng": ["Quán \"Cây Đa\"", "bep_nha"]})).await.0, 200);
+    let g = Gia::gan(&st, "g", false, "Xem [[RIENG_1]]\n```command\n{\"name\":\"[[RIENG_2]]\",\"arguments\":{\"noi\":\"[[RIENG_1]]\"}}\n```");
+    for stream in [false, true] {
+        let mut t = than("g/mot", None, stream);
+        t["messages"][1]["content"] = json!("tới Quán \"Cây Đa\" bằng bep_nha");
+        t["tools"] = json!([{"type": "function", "function": {"name": "bep_nha", "parameters": {"type": "object"}}}]);
+        let m = if stream {
+            t["stream_options"] = json!({"include_usage": true});
+            let (_, tho) = goi_stream_tho(&st, t).await;
+            let gui = g.nhan.lock().expect("khoá").last().cloned().expect("đã gọi");
+            assert_eq!(gui["stream"], true);
+            assert_eq!(gui["stream_options"], json!({"include_usage": true}));
+            let khuc: Vec<Value> = tho.lines()
+                .filter_map(|l| serde_json::from_str(l.strip_prefix("data: ")?).ok()).collect();
+            let mut chu = String::new();
+            let mut goi = Vec::new();
+            for k in &khuc {
+                let d = &k["choices"][0]["delta"];
+                if let Some(s) = d["content"].as_str() {
+                    chu.push_str(s);
+                }
+                if let Some(ds) = d["tool_calls"].as_array() {
+                    goi.extend(ds.iter().cloned());
+                }
+            }
+            assert_eq!(goi.len(), 1);
+            assert_eq!(goi[0]["index"], 0);
+            assert!(khuc.iter().any(|k| k["choices"][0]["finish_reason"] == "tool_calls"));
+            assert!(khuc.iter().any(|k| k["usage"]["uoc_tinh"] == true));
+            json!({"content": chu, "tool_calls": goi})
+        } else {
+            qt(&st, "POST", "/v1/chat/completions", t).await.1["choices"][0]["message"].clone()
+        };
+        let f = &m["tool_calls"][0]["function"];
+        assert_eq!(f["name"], "bep_nha", "{m}");
+        let a: Value = serde_json::from_str(f["arguments"].as_str().expect("đối số")).expect("đối số là JSON");
+        assert_eq!(a["noi"], "Quán \"Cây Đa\"");
+        assert!(m["content"].as_str().is_some_and(|c| c.starts_with("Xem Quán \"Cây Đa\"")), "{m}");
+        assert!(!g.tin_cuoi().contains("Cây Đa") && !g.tin_cuoi().contains("bep_nha"), "nguồn chỉ thấy nhãn");
+    }
+}
+
+/// Phần mềm gửi `tools` ở mọi lượt, kể cả lượt vẽ: lời dặn không được lẫn vào lời tả ảnh.
+#[tokio::test]
+async fn model_ve_anh_khong_nhan_loi_dan_cong_cu() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let h = Gia::gan(&st, "h", false, "xong");
+    let mut t = than("h/ve", None, false);
+    t["tools"] = json!([{"type": "function", "function": {"name": "doc"}}]);
+    assert_eq!(qt(&st, "POST", "/v1/chat/completions", t).await.0, 200);
+    assert_eq!(h.tin_cuoi(), "mèo");
 }

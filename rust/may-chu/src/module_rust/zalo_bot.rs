@@ -15,9 +15,10 @@ use std::time::Duration;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
-use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, doc_mang, goi_http, sach, tach_tin};
+use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, doc_mang, goi_http, kieu_chu, sach};
+use super::telegram_bot::{HongGui, ma_bot, tu_choi_tam_thoi};
 use crate::chuyen_tiep_openai::ds_khoa;
-use crate::quan_tri::gui_ra::{KenhDich, KenhRaProvider};
+use crate::quan_tri::gui_ra::{BotRa, KenhDich, KenhRaProvider};
 use crate::quan_tri::webhook::{CauHinhWebhook, WebhookProvider};
 use crate::thoi_gian::ghi_iso_utc_secs;
 
@@ -99,6 +100,10 @@ fn doc_dich(v: Option<&Value>, bots: &[Bot]) -> Result<Vec<Dich>, String> {
         if id.is_empty() || chat_id.is_empty() {
             return Err(format!("Đích thứ {} thiếu «id» hoặc «chat_id».", i + 1));
         }
+        // Hai bot cùng tên mà lặng lẽ lấy bot đầu là gửi nhầm bot.
+        if bots.iter().filter(|b| b.ten == ten_bot).count() > 1 {
+            return Err(format!("Đích «{id}» nêu bot «{ten_bot}» nhưng có nhiều bot cùng tên đó; hãy đặt tên khác nhau hoặc nêu số thứ tự."));
+        }
         let bot = bots
             .iter()
             .position(|b| b.ten == ten_bot)
@@ -128,28 +133,36 @@ impl ZaloBot {
         tra.map(|t| (t.ma, t.json()))
     }
 
-    async fn gui(&self, dich: &Dich, van_ban: &str) -> Result<(), &'static str> {
-        let phan = tach_tin(van_ban, GIOI_HAN_TIN, TIN_TOI_DA);
+    /// Lỗi kèm số phần của tin đã đi trước đó.
+    async fn gui(&self, dich: &Dich, van_ban: &str) -> Result<(), (HongGui, usize)> {
+        let phan = kieu_chu::tach(van_ban, GIOI_HAN_TIN, TIN_TOI_DA);
         if phan.is_empty() {
-            return Err("noi_dung_sai");
+            return Err((HongGui { ma: "noi_dung_sai", chac_chua_gui: false }, 0));
         }
-        for p in phan {
-            let than = json!({"chat_id": dich.chat_id, "text": p});
-            let (ma, v) = self.goi(dich.bot, "sendMessage", Some(&than)).await.map_err(|e| match e {
-                LoiGoi::HetGio => "het_gio",
-                _ => "mang_loi",
-            })?;
+        for (i, p) in phan.iter().enumerate() {
+            let mut than = json!({"chat_id": dich.chat_id, "text": p.chu});
+            if p.co_kieu() {
+                than["text_styles"] = p.zalo_bot();
+            }
+            let mang = |e| (HongGui::mang(e), i);
+            let (mut ma, mut v) = self.goi(dich.bot, "sendMessage", Some(&than)).await.map_err(mang)?;
+            // Zalo nói yêu cầu sai là chắc chắn chưa gửi: có thể do kiểu chữ, gửi lại chữ thuần một lần còn hơn mất tin.
+            if (ma == 400 || v["error_code"] == json!(400)) && than.as_object_mut().is_some_and(|t| t.remove("text_styles").is_some()) {
+                (ma, v) = self.goi(dich.bot, "sendMessage", Some(&than)).await.map_err(mang)?;
+            }
             if ma == 200 && v["ok"] == json!(true) {
                 continue;
             }
             // Zalo để mã lỗi trong thân, nhiều khi HTTP vẫn là 200.
-            return Err(match (ma, v["error_code"].as_i64().unwrap_or(0)) {
+            let ly_do = match (ma, v["error_code"].as_i64().unwrap_or(0)) {
                 (429, _) | (_, 429) => "het_han_muc",
                 (410, _) | (_, 410) => "chat_sai",
+                (403, _) | (_, 403) => "nguoi_nhan_tu_choi",
                 (500.., _) | (_, 500..) => "may_chu_loi",
                 (400..=499, _) | (_, 400..=499) => "yeu_cau_sai",
                 _ => "phan_hoi_sai",
-            });
+            };
+            return Err((HongGui { ma: ly_do, chac_chua_gui: tu_choi_tam_thoi(ma, &v) }, i));
         }
         Ok(())
     }
@@ -244,19 +257,27 @@ impl KenhRaProvider for ZaloBot {
         Ok(self.dich.iter().map(|d| KenhDich { kenh_id: d.id.clone(), ten: Some(d.ten.clone()) }).collect())
     }
 
+    fn cac_bot(&self) -> Vec<BotRa> {
+        self.bots.iter().map(|b| BotRa { ma: ma_bot(&b.token).into(), ten: b.ten.clone() }).collect()
+    }
+
+    fn bot_cua(&self, kenh_id: &str) -> Option<usize> {
+        self.dich.iter().find(|d| d.id == kenh_id).map(|d| d.bot)
+    }
+
     fn gui_tin(&self, dich: KenhDich, noi_dung: Value) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move {
             let kq = match self.dich.iter().find(|d| d.id == dich.kenh_id) {
-                None => Err("dich_sai"),
+                None => Err((HongGui { ma: "dich_sai", chac_chua_gui: false }, 0)),
                 // Chưa gửi được tệp: báo hỏng, đừng gửi mỗi phần chữ rồi báo thành công.
-                Some(_) if !noi_dung["_tep"].is_null() => Err("chua_ho_tro_tep"),
+                Some(_) if !noi_dung["_tep"].is_null() => Err((HongGui { ma: "chua_ho_tro_tep", chac_chua_gui: false }, 0)),
                 Some(d) => self.gui(d, noi_dung["van_ban"].as_str().unwrap_or("")).await,
             };
             Ok(match kq {
                 Ok(()) => json!({"ok": true}),
-                Err(ma) => {
-                    tracing::warn!(ma, "zalo-bot: gửi không thành công");
-                    json!({"ok": false, "ma": ma})
+                Err((h, da_gui)) => {
+                    tracing::warn!(ma = h.ma, "zalo-bot: gửi không thành công");
+                    h.tra(da_gui)
                 }
             })
         })

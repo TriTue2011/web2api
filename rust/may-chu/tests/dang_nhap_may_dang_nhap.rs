@@ -89,7 +89,7 @@ fn cai_module_dn(data_dir: &Path) {
 fn ghi_kho_tk(data_dir: &Path, ban_ghi: &[Value]) {
     let mut m = serde_json::Map::new();
     for b in ban_ghi {
-        let id = ma_tk_tu_email(b["email"].as_str().unwrap());
+        let id = b["id"].as_str().map_or_else(|| ma_tk_tu_email(b["email"].as_str().unwrap()), str::to_owned);
         let mut b = b.clone();
         b["id"] = json!(id);
         m.insert(id, b);
@@ -98,6 +98,13 @@ fn ghi_kho_tk(data_dir: &Path, ban_ghi: &[Value]) {
         &data_dir.join("bi_mat/_tai_khoan_da_luu.json"),
         serde_json::to_vec(&Value::Object(m)).unwrap().as_slice(),
     );
+}
+
+/// Lưu qua API như người dùng (kho mã hoá), trả mã tài khoản.
+async fn luu_tk(app: &Router, than: Value) -> String {
+    let (ma, tho, b) = goi(app, yc_admin("POST", "/api/tai-khoan/da-luu"), Some(than)).await;
+    assert_eq!(ma, StatusCode::OK, "{tho}");
+    b["tai_khoan"]["id"].as_str().unwrap().to_owned()
 }
 
 // ── Dịch vụ giả ──────────────────────────────────────────────────────────────
@@ -396,6 +403,46 @@ async fn claude_qua_google_dung_tai_khoan_va_ho_so_cua_google_da_chon() {
     assert!(!tho.contains("sk-ant-gia-777") && !tho.contains("mk-dich-gia-0001"));
     let kho = doc_module_bi_mat(&tam.0, "claude-web");
     assert_eq!(kho["phien_dang_nhap_tu_dong"][dich]["du_lieu"]["session_key"], "sk-ant-gia-777");
+}
+
+/// Tài khoản Google cho đăng nhập nhờ bị tạm dừng: giữa lượt thì đóng phiên và dừng, dừng từ trước thì không gửi gì của nó đi.
+#[tokio::test(flavor = "multi_thread")]
+async fn tam_dung_google_cho_nho_thi_luot_dang_nhap_dung_theo() {
+    let tam = ThuMucTam::tao();
+    cai_module_dn(&tam.0);
+    let (dich, google) = ("claude.dich@example.com", "google.chu@example.com");
+    for id in ["claude-web", "gemini-web"] {
+        cai_module_chu(&tam.0, id);
+    }
+    let tt = "/v1/claude-web/google-google-chu/onboard-status";
+    let (url, g) = dung_dich_vu_gia(vec![
+        ("POST /v1/claude-web/onboard", 200, json!({"ok": true, "state": "running"})),
+        (&format!("GET {tt}"), 200, json!({"ok": true, "state": "running"})),
+        ("POST /v1/session/google-google-chu/close", 200, json!({"ok": true})),
+    ])
+    .await;
+    let app = tao_app_ma_hoa(&tam.0, &url);
+    let id_google = luu_tk(&app, json!({"email": google, "mat_khau": "mk-google-gia-0001", "module_id": "gemini-web"})).await;
+    let id_dich = luu_tk(&app, json!({"email": dich, "module_id": "claude-web", "dang_nhap_bang": "google", "tai_khoan_dnh_id": id_google})).await;
+    let luot = tokio::spawn({
+        let (app, id) = (app.clone(), id_dich.clone());
+        async move { dang_nhap(&app, &id).await }
+    });
+    for _ in 0..200 {
+        if !goi_den(&g, "GET", tt).is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let duong = format!("/api/tai-khoan/da-luu/{id_google}/tam-dung");
+    assert_eq!(goi(&app, yc_admin("POST", &duong), Some(json!({"tam_dung": true}))).await.0, StatusCode::OK);
+    let (_, tho, body) = tokio::time::timeout(std::time::Duration::from_secs(20), luot).await.expect("lượt phải dừng").unwrap();
+    assert_eq!(body["ma_loi"], "google_tam_dung", "{tho}");
+    assert_eq!(goi_den(&g, "POST", "/v1/session/google-google-chu/close").len(), 1, "phải đóng phiên trình duyệt");
+
+    let (_, tho, body) = dang_nhap(&app, &id_dich).await;
+    assert_eq!(body["ma_loi"], "google_tam_dung", "{tho}");
+    assert_eq!(goi_den(&g, "POST", "/v1/claude-web/onboard").len(), 1, "không gửi thêm lượt nào");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1297,24 +1344,136 @@ async fn meta_ai_dung_mat_khau_da_luu_cho_muse_cung_email() {
     assert_eq!((gui[0]["email"].as_str(), gui[0]["password"].as_str()), (Some("chu@example.com"), Some("mk-muse")));
 }
 
-/// Mã gửi về Gmail mà chưa có tài khoản Google cùng địa chỉ: mở hộp thư bằng chính email và mật khẩu đang lưu. Google từ chối thì chờ
-/// người nhập mã, và không gửi lại mật khẩu đó cho Google.
+/// Địa chỉ Gmail không nói lên cách đăng nhập ChatGPT: vào thẳng trang ChatGPT, không gửi mật khẩu của nó cho Google. Chỉ khi ChatGPT đòi mã
+/// trong thư mới mở Gmail, và chỉ bằng phiên Google đã lưu sẵn.
 #[tokio::test(flavor = "multi_thread")]
-async fn chatgpt_doc_ma_trong_gmail_bang_mat_khau_dang_luu() {
-    for (ten, google_nhan) in [("nhan", true), ("tuchoi", false)] {
+async fn chatgpt_dung_dia_chi_gmail_thi_khong_dang_nhap_google_truoc() {
+    // (có tài khoản Google cùng địa chỉ, dịch vụ báo gì, số lần mở Gmail, mã được điền)
+    let ca = [
+        ("a", false, json!({"ok": true, "state": "need_code", "ma_qua_email": true}), false),
+        ("b", true, json!({"ok": true, "state": "success"}), false),
+        ("c", true, json!({"ok": true, "state": "need_code", "ma_qua_email": false}), false),
+        ("d", true, json!({"ok": true, "state": "need_code", "ma_qua_email": true}), true),
+    ];
+    for (ten, co_google, bao, mo_gmail) in ca {
         let tam = ThuMucTam::tao();
         cai_module_dn(&tam.0);
         cai_module_chu(&tam.0, "chatgpt-web");
+        let email = format!("thang.vao.{ten}@gmail.com");
+        let mut kho = vec![json!({"email": email, "mat_khau": MK_GIA, "module_id": "chatgpt-web", "cach_dang_nhap": "email"})];
+        if co_google {
+            kho.push(json!({"id": "tk-00000000000000aa", "email": email, "mat_khau": "mk-google-gia-0002", "module_id": "gemini-web", "cach_dang_nhap": "email"}));
+        }
+        ghi_kho_tk(&tam.0, &kho);
+        let hs = format!("thang-vao-{ten}");
+        let doc_ma = format!("/v1/google/google-{hs}/ma-xac-minh");
+        let (tt, ma2) = (format!("GET /v1/openai-native/openai-{hs}/onboard-status"), format!("/v1/openai-native/openai-{hs}/onboard-2fa-code"));
+        let (url, g) = dung_dich_vu_gia(vec![
+            (&format!("POST {doc_ma}"), 200, json!({"ma": "246810"})),
+            ("POST /v1/gemini-web/onboard", 200, json!({"ok": true, "state": "success"})),
+            ("POST /v1/openai-native/onboard", 200, json!({"ok": true, "state": "running"})),
+            (&tt, 200, bao),
+            (&tt, 200, json!({"ok": true, "state": "failed"})),
+            (&format!("POST {ma2}"), 200, json!({"ok": true})),
+        ])
+        .await;
+        let truoc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        dang_nhap(&tao_app(&tam.0, Some(&url)), &ma_tk_tu_email(&email)).await;
+        assert_eq!(goi_den(&g, "POST", "/v1/openai-native/onboard").len(), 1, "{ten}");
+        assert!(goi_den(&g, "POST", "/v1/gemini-web/onboard").is_empty(), "{ten}: không được đăng nhập Google");
+        let doc = goi_den(&g, "POST", &doc_ma);
+        assert_eq!(!doc.is_empty(), mo_gmail, "{ten}: chỉ mở Gmail khi ChatGPT đòi mã trong thư");
+        assert!(doc.iter().all(|d| d["tu"].as_u64().is_some_and(|t| t.abs_diff(truoc) <= 2)), "{ten}: mốc thư là lúc bắt đầu lượt: {doc:?}");
+        assert_eq!(goi_den(&g, "POST", &ma2).len(), usize::from(mo_gmail), "{ten}");
+    }
+}
+
+/// ChatGPT khoá tài khoản: đăng nhập bằng email thì xoá, địa chỉ là Gmail cũng xoá. Đăng nhập qua Google thì giữ Gmail nhưng khoá hẳn
+/// đường ChatGPT: không bật lại, không đăng nhập lại, lưu đè cũng không mở; hộp thư Gmail vẫn dùng bình thường.
+#[tokio::test(flavor = "multi_thread")]
+async fn chatgpt_khoa_tai_khoan_thi_xoa_neu_dang_nhap_bang_email_va_khoa_han_neu_qua_google() {
+    let tam = ThuMucTam::tao();
+    cai_module_dn(&tam.0);
+    for id in ["chatgpt-web", "gemini-web"] {
+        cai_module_chu(&tam.0, id);
+    }
+    let khoa = json!({"ok": true, "state": "failed", "error": "x", "error_code": "account_deactivated"});
+    let (url, g) = dung_dich_vu_gia(vec![("POST /v1/openai-native/onboard", 200, khoa.clone()), ("POST /v1/chatgpt/onboard", 200, khoa)]).await;
+    let app = tao_app_ma_hoa(&tam.0, &url);
+    let bang_email = luu_tk(&app, json!({"email": "bi.khoa.a@gmail.com", "mat_khau": MK_GIA, "module_id": "chatgpt-web", "cach_dang_nhap": "email"})).await;
+    let hop_thu = luu_tk(&app, json!({"email": "bi.khoa.b@gmail.com", "mat_khau": "mk-google-gia-0003", "module_id": "gemini-web"})).await;
+    let than = json!({"email": "bi.khoa.b@gmail.com", "module_id": "chatgpt-web", "dang_nhap_bang": "google", "tai_khoan_dnh_id": hop_thu});
+    let qua_google = luu_tk(&app, than.clone()).await;
+    let xem = async || {
+        let (_, tho, ds) = goi(&app, yc_admin("GET", "/api/tai-khoan/da-luu"), None).await;
+        let cac = ds["tai_khoan"].as_array().unwrap_or_else(|| panic!("{tho}")).clone();
+        [&bang_email, &qua_google, &hop_thu].map(|id| cac.iter().find(|t| t["id"] == **id).map(|t| (t["bi_cam"] == true, t["trang_thai"] == "tam_dung")))
+    };
+    dang_nhap(&app, &bang_email).await;
+    dang_nhap(&app, &qua_google).await;
+    let mong = [None, Some((true, true)), Some((false, false))];
+    assert_eq!(xem().await, mong);
+
+    let (ma, _, b) = goi(&app, yc_admin("POST", &format!("/api/tai-khoan/da-luu/{qua_google}/tam-dung")), Some(json!({"tam_dung": false}))).await;
+    assert_eq!((ma, &b["error"]["code"]), (StatusCode::CONFLICT, &json!("tai_khoan_bi_cam")));
+    let mut mo = than;
+    mo["trang_thai"] = json!("");
+    luu_tk(&app, mo).await;
+    dang_nhap(&app, &qua_google).await;
+    assert_eq!(xem().await, mong, "lưu đè không mở khoá");
+    assert_eq!(goi_den(&g, "POST", "/v1/chatgpt/onboard").len(), 1, "đã khoá thì không mở trình duyệt nữa");
+}
+
+/// Mở màn hình từ một tài khoản thì đúng cửa sổ của tài khoản đó được đưa lên trước; lượt vừa cần người cũng tự đưa cửa sổ của nó lên.
+/// Tài khoản không có thật thì không gọi gì; không khoá hay khoá khách thì bị chặn trước đó.
+#[tokio::test(flavor = "multi_thread")]
+async fn mo_man_hinh_thi_dua_dung_cua_so_can_nguoi_len_tren() {
+    let tam = ThuMucTam::tao();
+    cai_module_dn(&tam.0);
+    cai_module_chu(&tam.0, "chatgpt-web");
+    let (url, g) = dung_dich_vu_gia(vec![
+        ("POST /v1/openai-native/onboard", 200, json!({"ok": true, "state": "need_code", "ma_qua_email": false})),
+        ("GET /v1/novnc/mat-khau/trang-thai", 200, json!({"ok": true, "da_dat": true})),
+        ("POST /v1/session/openai-len-mot/len-tren", 200, json!({"ok": true})),
+        ("POST /v1/session/openai-len-hai/len-tren", 200, json!({"ok": true})),
+    ])
+    .await;
+    let app = tao_app_ma_hoa(&tam.0, &url);
+    let mut id = Vec::new();
+    for ten in ["len.mot", "len.hai"] {
+        id.push(luu_tk(&app, json!({"email": format!("{ten}@example.com"), "mat_khau": MK_GIA, "module_id": "chatgpt-web", "cach_dang_nhap": "email"})).await);
+    }
+    let len = |ten: &str| goi_den(&g, "POST", &format!("/v1/session/openai-{ten}/len-tren")).len();
+    dang_nhap(&app, &id[0]).await;
+    dang_nhap(&app, &id[1]).await;
+    assert_eq!((len("len-mot"), len("len-hai")), (1, 1), "vừa cần người thì cửa sổ đó lên trước");
+    let xem = "/api/trinh-duyet/may-dang-nhap/xem";
+    let (ma, tho, _) = goi(&app, yc_admin("POST", xem), Some(json!({"tai_khoan_id": id[0]}))).await;
+    assert_eq!(ma, StatusCode::OK, "{tho}");
+    assert_eq!((len("len-mot"), len("len-hai")), (2, 1));
+    goi(&app, yc_admin("POST", xem), Some(json!({"tai_khoan_id": "tk-khong-co"}))).await;
+    goi(&app, yc("POST", xem), Some(json!({"tai_khoan_id": id[1]}))).await;
+    assert_eq!((len("len-mot"), len("len-hai")), (2, 1));
+}
+
+/// Mã gửi về Gmail mà chưa có tài khoản Google cùng địa chỉ: mở hộp thư bằng chính email và mật khẩu đang lưu. Google từ chối thì chờ
+/// người nhập mã, và không gửi lại mật khẩu đó cho Google.
+#[tokio::test(flavor = "multi_thread")]
+async fn muse_doc_ma_trong_gmail_bang_mat_khau_dang_luu() {
+    for (ten, google_nhan) in [("nhan", true), ("tuchoi", false)] {
+        let tam = ThuMucTam::tao();
+        cai_module_dn(&tam.0);
+        cai_module_chu(&tam.0, "muse2api");
         let email = format!("mo.thu.{ten}@googlemail.com");
-        ghi_kho_tk(&tam.0, &[json!({"email": email, "mat_khau": MK_GIA, "module_id": "chatgpt-web", "cach_dang_nhap": "email"})]);
+        ghi_kho_tk(&tam.0, &[json!({"email": email, "mat_khau": MK_GIA, "module_id": "muse2api", "cach_dang_nhap": "email"})]);
         let hs = format!("mo-thu-{ten}");
         let doc_ma = format!("POST /v1/google/google-{hs}/ma-xac-minh");
-        let (tt, ma2) = (format!("GET /v1/openai-native/openai-{hs}/onboard-status"), format!("POST /v1/openai-native/openai-{hs}/onboard-2fa-code"));
+        let (tt, ma2) = (format!("GET /v1/muse-web/muse-{hs}/onboard-status"), format!("POST /v1/muse-web/muse-{hs}/onboard-2fa-code"));
         let (url, g) = dung_dich_vu_gia(vec![
             (&doc_ma, 404, json!({"detail": "chưa đăng nhập"})),
             (&doc_ma, if google_nhan { 200 } else { 404 }, json!({"ma": "123456"})),
             ("POST /v1/gemini-web/onboard", 200, json!({"ok": true, "state": if google_nhan { "success" } else { "failed" }, "error": "wrong_password"})),
-            ("POST /v1/openai-native/onboard", 200, json!({"ok": true, "state": "running"})),
+            ("POST /v1/muse-web/onboard", 200, json!({"ok": true, "state": "running"})),
             (&tt, 200, json!({"ok": true, "state": "need_code"})),
             (&tt, 200, json!({"ok": true, "state": if google_nhan { "failed" } else { "need_code" }})),
             (&ma2, 200, json!({"ok": true})),
@@ -1339,13 +1498,13 @@ async fn chatgpt_doc_ma_trong_gmail_bang_mat_khau_dang_luu() {
 async fn nguoi_dung_tich_o_gmail_xong_thi_may_tu_lam_not() {
     let tam = ThuMucTam::tao();
     cai_module_dn(&tam.0);
-    cai_module_chu(&tam.0, "chatgpt-web");
+    cai_module_chu(&tam.0, "muse2api");
     let email = "mo.thu.tich@googlemail.com";
-    ghi_kho_tk(&tam.0, &[json!({"email": email, "mat_khau": MK_GIA, "module_id": "chatgpt-web", "cach_dang_nhap": "email"})]);
+    ghi_kho_tk(&tam.0, &[json!({"email": email, "mat_khau": MK_GIA, "module_id": "muse2api", "cach_dang_nhap": "email"})]);
     let doc_ma = "POST /v1/google/google-mo-thu-tich/ma-xac-minh";
     let gg = "GET /v1/gemini-web/google-mo-thu-tich/onboard-status";
-    let tt = "GET /v1/openai-native/openai-mo-thu-tich/onboard-status";
-    let ma2 = "/v1/openai-native/openai-mo-thu-tich/onboard-2fa-code";
+    let tt = "GET /v1/muse-web/muse-mo-thu-tich/onboard-status";
+    let ma2 = "/v1/muse-web/muse-mo-thu-tich/onboard-2fa-code";
     let (url, g) = dung_dich_vu_gia(vec![
         (doc_ma, 404, json!({"detail": "chưa đăng nhập"})),
         (doc_ma, 200, json!({"ma": "654321"})),
@@ -1353,7 +1512,7 @@ async fn nguoi_dung_tich_o_gmail_xong_thi_may_tu_lam_not() {
         (gg, 200, json!({"ok": true, "state": "need_captcha"})),
         (gg, 200, json!({"ok": true, "state": "running"})),
         (gg, 200, json!({"ok": true, "state": "success"})),
-        ("POST /v1/openai-native/onboard", 200, json!({"ok": true, "state": "running"})),
+        ("POST /v1/muse-web/onboard", 200, json!({"ok": true, "state": "running"})),
         (tt, 200, json!({"ok": true, "state": "need_code"})),
         (&format!("POST {ma2}"), 200, json!({"ok": true})),
     ])
@@ -1468,6 +1627,9 @@ async fn co_module_doc_hop_thu_thi_tu_dien_ma_claude_roi_luu_phien() {
 const KHOA_CHINH_GIA: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 
 /// Như [`tao_app`] nhưng có khoá chính, vì lưu tài khoản thì kho phải mã hoá được.
+/// Giây chờ khi máy đăng nhập báo bận, đặt cho app dựng bởi `tao_app_ma_hoa`.
+const CHO_BAN_GIAY: u64 = 2;
+
 fn tao_app_ma_hoa(du_lieu: &Path, url_dv: &str) -> Router {
     let cau_hinh = CauHinh::tu_tra_cuu(|ten| match ten {
         "WEB2API_DATA" => Some(du_lieu.to_string_lossy().into_owned()),
@@ -1477,6 +1639,8 @@ fn tao_app_ma_hoa(du_lieu: &Path, url_dv: &str) -> Router {
         "GROK_CLI_BIN" => Some("tat".to_owned()),
         "WEB2API_MAY_DANG_NHAP_URL" => Some(url_dv.to_owned()),
         "WEB2API_MAY_DANG_NHAP_KEY" => Some(KHOA_DV_GIA.to_owned()),
+        // Máy bận thì chờ 2 giây (thật là 30) rồi thử lại chính tài khoản đó.
+        "WEB2API_MAY_DANG_NHAP_CHO_BAN_GIAY" => Some(CHO_BAN_GIAY.to_string()),
         _ => None,
     });
     tao_router(AppState::moi(cau_hinh).unwrap())
@@ -1597,11 +1761,22 @@ async fn bam_dung_luc_dang_cho_may_ban_thi_khong_thu_lai() {
     let than = json!({"module_id": "grok-web", "van_ban": format!("dungcho@example.com|{MK_GIA}")});
     let (ma, tho, _) = goi(&app, yc_admin("POST", "/api/tai-khoan/dang-nhap-tu-dong/bat-dau"), Some(than)).await;
     assert_eq!(ma, StatusCode::OK, "{tho}");
-    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    // Chờ lần gọi đầu (máy báo bận) tới nơi, rồi bấm «Dừng» khi lượt còn đang chờ máy hết bận (CHO_BAN_GIAY giây).
+    let mut den = 0;
+    for _ in 0..400 {
+        den = goi_den(&g, "POST", "/v1/grok-web/onboard").len();
+        if den >= 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(den, 1, "lần gọi đầu chưa tới máy giả");
+    // Cho phản hồi «bận» về tới lượt đăng nhập (lượt đang ngủ chờ máy hết bận) rồi mới bấm «Dừng».
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(goi_den(&g, "POST", "/v1/grok-web/onboard").len(), 1);
     let (ma, _, _) = goi(&app, yc_admin("POST", "/api/tai-khoan/dang-nhap-hang-loat/dung"), None).await;
     assert_eq!(ma, StatusCode::OK);
-    // Quá giờ chờ máy bận (30 giây) một chút.
-    tokio::time::sleep(std::time::Duration::from_secs(32)).await;
+    // Quá giờ chờ máy bận (CHO_BAN_GIAY giây) hai giây: nếu «Dừng» không có tác dụng thì lần thử lại đã tới.
+    tokio::time::sleep(std::time::Duration::from_secs(CHO_BAN_GIAY + 2)).await;
     assert_eq!(goi_den(&g, "POST", "/v1/grok-web/onboard").len(), 1);
 }

@@ -18,7 +18,7 @@ phơi một HTTP nội bộ nhỏ cho module `modules/zalo-ca-nhan` của web2ap
 | `POST /tai-khoan/dang-nhap-qr` | Bắt đầu đăng nhập QR → `{ok, url_qr, het_han_giay: 120}` |
 | `GET /qr/<token>` | Trang quét QR (HTML, CSP `default-src 'none'`); token trong URL chỉ dùng **một lần** |
 | `GET /hop-thoai` | `[{thread_id, loai: 0\|1, ten}]` — bạn bè + nhóm của tài khoản |
-| `POST /gui-tin` | `{thread_id, loai, van_ban, tep?: {ten, kieu, du_lieu_base64}}` — hạn tốc độ: ≥2 s/lần, ≤20/phút |
+| `POST /gui-tin` | `{thread_id, loai, van_ban, kieu_chu?: [{start, len, st}], tep?: {ten, kieu, du_lieu_base64}}` (`kieu_chu` tính theo UTF-16, `st` như `"c_db342e,b"`; Zalo từ chối kiểu thì gửi lại chữ thuần) — hạn tốc độ: ≥2 s/lần, ≤20/phút |
 | `GET /tin-moi?tu=<seq>` | Đệm vòng 200 tin nhận mới nhất (chỉ tin của người khác); phản hồi kèm `tu_moi` và `phien` (nhãn phiên khởi động — module dùng để phát hiện dịch vụ khởi động lại, seq bị đặt lại) |
 | `POST /dang-xuat` | Đăng xuất + xoá chứng chỉ lưu `cred_*.json` |
 

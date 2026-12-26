@@ -316,6 +316,7 @@ main.pg{gap:12px;max-width:1120px}
 <section class="k282-the k282-qt" aria-label="Đăng nhập">
 <sc-if value="{{ct.coDvTen}}"><h2>{{ct.dvTen}}</h2></sc-if>
 <p class="k282-tt-chu" id="k282-ct-tt"><span class="k282-cham {{ct.ttCls}}" aria-hidden="true"></span> {{ct.ttChu}}</p>
+<sc-if value="{{ct.coNoiTt}}"><p class="k282-tt-chu" id="k282-noi-tt"><span class="k282-cham {{ct.noiTtCls}}" aria-hidden="true"></span> {{ct.noiTtChu}}</p></sc-if>
 <sc-if value="{{ct.coLoi}}"><p role="alert" id="k282-ct-loi" class="k282-loi">{{ct.loi}}</p></sc-if>
 <sc-if value="{{ct.coKq}}"><p role="status" id="k268-dn-kq" class="{{ct.lopKq}}">{{ct.kq}}</p></sc-if>
 <sc-if value="{{ct.coBuoc}}"><p role="status" id="k268-dn-buoc" class="k282-ghi k282-dam">{{ct.buoc}}</p></sc-if>
@@ -342,6 +343,7 @@ main.pg{gap:12px;max-width:1120px}
 <sc-if value="{{ct.coTay}}"><button type="button" id="k268-dn-tay" class="k282-nut phu" onClick="{{ct.dangNhapTay}}" title="Bật trình duyệt từ xa với hồ sơ riêng của tài khoản này để bạn tự đăng nhập">Đăng nhập tay</button></sc-if><sc-if value="{{ct.coTheoDoiTrucTiep}}"><button type="button" id="k268-theo-doi-truc-tiep" class="{{ct.lopTrucTiep}}" onClick="{{ct.theoDoiTrucTiep}}" title="Mở màn hình đang đăng nhập tự động ở tab mới (trình duyệt có thể hỏi mã truy cập một lần)">{{ct.nhanTrucTiep}}</button></sc-if></sc-if>
 <sc-if value="{{ct.coLienKetCodex}}"><button type="button" data-lien-ket-codex="{{ct.id}}" class="{{ct.lopLk}}" onClick="{{ct.lienKetCodex}}">Liên kết {{ct.tenLienKet}}</button></sc-if>
 <sc-if value="{{ct.coThuLaiCodex}}"><button type="button" data-thu-lai-codex="{{ct.id}}" class="k282-nut phu" onClick="{{ct.thuLaiCodex}}">Liên kết lại {{ct.tenLienKet}}</button></sc-if>
+<sc-if value="{{ct.coNoiBangMa}}"><button type="button" data-noi-bang-ma="{{ct.id}}" class="k282-nut phu" onClick="{{ct.noiBangMa}}" title="Dùng khi máy không tự liên kết được: trang cho phép mở ở trình duyệt của bạn, bạn nhập mã rồi đồng ý">Liên kết bằng mã</button></sc-if>
 <sc-if value="{{ct.coTamDung}}"><button type="button" data-dl-tam-dung="{{ct.id}}" class="k282-nut phu" onClick="{{ct.doiTamDung}}">{{ct.nhanTamDung}}</button></sc-if>
 <button type="button" data-dl-xoa="{{ct.id}}" class="k282-nut nguy" onClick="{{ct.xoa}}">{{ct.nhanXoa}}</button>
 </div>
@@ -678,10 +680,10 @@ function chuTrangThai(tt, luc, ma) {
 const CAN_XAC_MINH = ['can_nguoi', 'gap_captcha', 'thu_thach_truy_cap'];
 // Việc cần làm khi máy không tự đăng nhập xong. `noi` = tên đường nối bằng một lần cho phép (rỗng = không có đường đó);
 // `xemDuoc` = mở được màn hình trình duyệt của máy đăng nhập để người xác minh.
-function viecCanLam(t, tt, ma, noi, xemDuoc) {
+function viecCanLam(t, tt, ma, noi, xemDuoc, tuNoi) {
   if (tt === 'ok' && noi && !t.vai_tro) return 'Đã đăng nhập, nhưng chưa có đường gọi AI bằng tài khoản này. «Liên kết ' + noi + '» là một lượt cho phép riêng: trang của họ có thể hỏi thêm mã trong hộp thư hoặc số điện thoại, nhất là với gói miễn phí.';
   if (tt !== 'xl' && tt !== 'loi') return '';
-  const bangTay = noi ? 'Bấm «Liên kết ' + noi + '»: trang của họ mở trong trình duyệt của bạn, đăng nhập đúng tài khoản này rồi đồng ý một lần; sau đó máy tự gia hạn.' : '';
+  const bangTay = noi ? 'Bấm «' + (tuNoi ? 'Liên kết bằng mã' : 'Liên kết ' + noi) + '»: trang của họ mở trong trình duyệt của bạn, đăng nhập đúng tài khoản này rồi đồng ý một lần; sau đó máy tự gia hạn.' : '';
   if (ma === 'tai_khoan_bi_khoa') return 'Nhà cung cấp đã khoá tài khoản này, đăng nhập lại không được. Xoá đi rồi thêm tài khoản khác.';
   if (ma === 'can_so_dien_thoai') return 'Đăng nhập được, nhưng nhà cung cấp đòi gắn số điện thoại vào tài khoản trước khi cho dùng AI; máy không có số để điền. Gắn số ở trang của họ rồi đăng nhập lại, hoặc xoá đi và thêm tài khoản khác.';
   if (ma === 'cho_2fa' && t.co_totp) return 'Trang đòi một mã khác mã 2FA đã lưu, thường là mã gửi về hộp thư của tài khoản. ' + (bangTay || 'Bấm «Đăng nhập tự động» rồi nhập mã đó khi được hỏi.');
@@ -694,6 +696,15 @@ function chuanHoaMuc(m) {
   return { k: String(m.ten || ''), ten: String(m.nhan || m.ten || ''), con: so(m.con_lai), tong: so(m.tong), pct: so(m.da_dung_pct),
     hoiLuc: so(m.reset_luc), hoiSau: so(m.reset_sau_giay), hang: Number.isInteger(m.hang) && m.hang > 0 ? m.hang : null,
     giu1: (m.giu_hang_1_cua_nhom && typeof m.giu_hang_1_cua_nhom === 'object') ? m.giu_hang_1_cua_nhom : null };
+}
+// Trạng thái đường nối thêm (Codex…) nói thành chữ cả khi CHƯA nối: đăng nhập web và nối là hai việc riêng. Mã lạ hiện nguyên mã.
+function chuNoi(d, tich) {
+  const ten = d.lien_ket || 'Codex', het = d.trang_thai === 'het_han_muc' || !!(d.han_muc && typeof d.han_muc === 'object' && d.han_muc.het);
+  if (d.trang_thai === 'san_sang' || d.trang_thai === 'het_han_muc') return { cls: het ? 'xl' : 'ok', chu: ten + ': đã liên kết' + (het ? ', đang hết lượt' : '') };
+  if (d.trang_thai === 'chua_lien_ket') return { cls: '', chu: ten + ': chưa liên kết. ' + (tich ? 'Ô đang tích chỉ có tác dụng ở lần bấm «Đăng nhập tự động» tới; muốn nối ngay thì bấm «Liên kết ' + ten + '».' : 'Bấm «Liên kết ' + ten + '»' + (d.noi_kem ? ': máy mở trình duyệt của tài khoản này và tự đồng ý.' : ' để nối.')) };
+  if (d.trang_thai === 'can_dang_nhap_lai') return { cls: 'loi', chu: ten + ': phiên đã hết hạn, cần liên kết lại' };
+  if (d.trang_thai === 'can_xac_minh_dien_thoai') return { cls: 'xl', chu: ten + ': cần xác minh số điện thoại rồi liên kết lại' };
+  return { cls: '', chu: ten + ': ' + (d.trang_thai || 'chưa rõ') };
 }
 const mucHet = (m) => m.con === 0 || (m.con == null && m.pct != null && m.pct >= 100);
 // Hạn mức THỤ ĐỘNG đã đọc từ tiêu đề nhà cung cấp (da-luu.han_muc): cửa sổ Codex theo % đã dùng + hạn mức chung của tài khoản.
@@ -1023,7 +1034,7 @@ class Component extends DCLogic {
         ? ct.han_muc.muc.filter((m) => m && typeof m.ten === 'string').map(chuanHoaMuc) : null;
       const loai = loaiCua(t);
       return { id: t.id, raw: t, ten: t.email || t.email_che || t.dia_chi_che || t.nhan || t.id, nha, nhaTen: tenNha(nha), loai,
-        nhomXH: nha + '|' + loai, tt: dn.tt, luc: dn.luc, ma: dn.ma, ttNhan: TT_DN[dn.tt][0], ttCls: TT_DN[dn.tt][1],
+        nhomXH: nha + '|' + loai, tt: dn.tt, luc: dn.luc, ma: dn.ma, ttNhan: t.bi_cam ? 'Bị khoá' : TT_DN[dn.tt][0], ttCls: TT_DN[dn.tt][1],
         ttChu: dn.ma === 'cho_2fa' && t.co_totp ? 'Cần xử lý: cần mã gửi về hộp thư' : chuTrangThai(dn.tt, dn.luc, dn.ma), ct, muc, mod, goc: '', vai: String(t.vai_tro || ''), nghi: Array.isArray(t.nghi) ? t.nghi : [] };
     });
     // Tài khoản dịch vụ đăng nhập NHỜ một tài khoản danh tính thì nằm dưới dòng của tài khoản đó. Dịch vụ chỉ cần email
@@ -1190,7 +1201,7 @@ class Component extends DCLogic {
       // `chon` chỉ có khi bấm để xác minh; bấm «Theo dõi trực tiếp» thì chỉ xem, không tự chạy đăng nhập.
       const tt = chon && (await K.goi("api/tai-khoan/da-luu/" + encodeURIComponent(id) + "/dang-nhap-trang-thai?module_id=" + encodeURIComponent(chon.id), {})).j;
       if (tt && ["loi", "khong_co_luot"].includes(tt.giai_doan)) this.dlDangNhapDaLuu(chon, id);
-      const { j } = await K.goi("api/trinh-duyet/" + encodeURIComponent(modId) + "/xem", { method: "POST", json: {} });
+      const { j } = await K.goi("api/trinh-duyet/" + encodeURIComponent(modId) + "/xem", { method: "POST", json: id ? { tai_khoan_id: id } : {} });
       if (j && j.url && w) { w.location.href = j.url; }
       else if (j && j.url) { window.open(j.url, "_blank"); }
       else { if (w) w.close(); this.setState({ khuBiMatLoi: "Không mở được cửa sổ theo dõi." }); }
@@ -1445,7 +1456,8 @@ class Component extends DCLogic {
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
-  async dlDangNhapDaLuu(chon, id) {
+  // `noi`: nối luôn đường gọi AI (Codex…) trong trình duyệt của chính tài khoản, tự bấm đồng ý.
+  async dlDangNhapDaLuu(chon, id, noi) {
     if (!chon) { this.setState({ dlLoi: 'Chọn một nguồn AI trước.' }); return; }
     const tnX = this.state.tn;
     const modXem = (tnX && tnX.modules || []).find((m) => m.man_hinh && m.da_lien_ket);
@@ -1458,7 +1470,7 @@ class Component extends DCLogic {
     this.dlHienBuoc(id, bep.id, luot);
     let giaoNen = false;
     try {
-      giaoNen = await this.dlDangNhapDaLuuLoi(bep, id);
+      giaoNen = await this.dlDangNhapDaLuuLoi(bep, id, noi);
     } finally {
       luot.xong = true;
       if (!giaoNen) this.dlXoaBuoc(id);          // lượt chạy nền thì dlHoiTrangThai giữ và xoá dòng trạng thái khi xong
@@ -1478,12 +1490,12 @@ class Component extends DCLogic {
   dlXoaBuoc(id) {
     this.setState((s) => { const b = Object.assign({}, s.dlBuoc); delete b[id]; return { dlBuoc: b }; });
   }
-  async dlDangNhapDaLuuLoi(chon, id) {
+  async dlDangNhapDaLuuLoi(chon, id, noi) {
     this.setState({ dlLoi: '', dlCho2faId: '', dlCho2faModule: '', dlMa2fa: '' });
     try {
       // Chốt «cần người» chỉ để chặn lượt máy tự chạy; ở đây là người bấm nên luôn được thử lại, kể cả sau khi tải lại trang.
       const { j } = await K.goi('api/tai-khoan/da-luu/' + encodeURIComponent(id) + '/dang-nhap', {
-        method: 'POST', json: { module_id: chon.id, kiem_tra_lai: true, noi_kem: this.state.dlNoiKem === id }
+        method: 'POST', json: { module_id: chon.id, kiem_tra_lai: true, noi_kem: !!noi || this.state.dlNoiKem === id }
       });
       const cn = Object.assign({}, (this.state || {}).dlCanNguoi);
       if (j && j.thanh_cong) { this.khuDungXem(); delete cn[id]; this.setState({ dlCanNguoi: cn }); this.dlBao(id, j.huong_dan || 'Đã đăng nhập bằng tài khoản đã lưu.', false); await this.taiDlDs(); this.khuLamMoiCt(id); }
@@ -1539,6 +1551,7 @@ class Component extends DCLogic {
       if (gd && gd !== 'dang_chay') this.dlXoaBuoc(id);
       if (gd === 'thanh_cong') { this.dlBao(id, 'Đã đăng nhập bằng tài khoản đã lưu.', false); await this.taiDlDs(); this.khuLamMoiCt(id); return; }
       if (gd === 'khong_co_luot') return;
+      if (gd === 'tam_dung') { this.dlGhiDn(id); return; }
       if (gd === 'cho_2fa') {
         this.setState({ dlCho2faId: id, dlCho2faModule: moduleId });
         this.dlGhiDn(id); this.dlBao(id, j.huong_dan || 'Nơi đăng nhập đang chờ mã xác minh, nhập mã rồi bấm «Gửi mã».', false);
@@ -1603,8 +1616,12 @@ class Component extends DCLogic {
         this.setState({ dlCoTamDung: false });
         return;
       }
+      if (tam_dung) {
+        this.dlXoaBuoc(id);
+        if (this.state.dlCho2faId === id) this.setState({ dlCho2faId: '', dlCho2faModule: '' });
+      }
       await this.taiDlDs();
-      this.msg(tam_dung ? 'Đã tạm dừng tài khoản.' : 'Đã bật lại tài khoản.', false);
+      this.msg(tam_dung ? 'Đã tạm dừng: không dùng tài khoản này nữa, phiên đăng nhập vẫn giữ.' : 'Đã bật lại tài khoản.', false);
     } catch (e) {
       this.setState({ dlLoi: (e && e.message) || 'Không đổi được trạng thái.' });
     }
@@ -2183,8 +2200,9 @@ class Component extends DCLogic {
       const hanMucDuong = chuHanMucDuong(codex && codex.han_muc);
       // Nối được bằng trình duyệt của người dùng thì đó là đường chính; màn hình máy chủ chỉ là chính khi không có đường nào khác.
       const noiDuoc = !!(codex && codex.trang_thai === 'chua_lien_ket');
+      const tuNoi = !!(codex && codex.noi_kem && tkChon.mod);
       const canXacMinh = !noiDuoc && !!modXemTrucTiep && !!tkChon.mod && (tkChon.tt === 'xl' || tkChon.tt === 'loi') && CAN_XAC_MINH.includes(tkChon.ma);
-      const viecLam = viecCanLam(t, tkChon.tt, tkChon.ma, codex && codex.trang_thai === 'chua_lien_ket' ? codex.lien_ket || 'Codex' : '', canXacMinh);
+      const viecLam = viecCanLam(t, tkChon.tt, tkChon.ma, codex && codex.trang_thai === 'chua_lien_ket' ? codex.lien_ket || 'Codex' : '', canXacMinh, tuNoi);
       const nhomChu = tkChon.nhaTen + ' · ' + tkChon.loai;
       const giu = mucGiu1(tkChon);
       // Thanh hạn mức: mục từ chi-tiet (NV285) nếu có; không thì hạn mức thụ động đã đọc từ nhà cung cấp; không có gì → nói thật.
@@ -2279,13 +2297,17 @@ class Component extends DCLogic {
         doiCallbackUrl: (e) => this.setState({ dlCallbackUrl: e.target.value }), hoanTatLienKet: () => this.dlHoanTatLienKet(id),
         huyHoanTat: () => this.setState({ dlHoanTatCodexId: '', dlCallbackUrl: '', dlAuthUrl: '', dlMaCodex: '' }),
         tenLienKet: (codex && codex.lien_ket) || 'Codex',
+        coNoiTt: !!codex, noiTtCls: codex ? chuNoi(codex).cls : '', noiTtChu: codex ? chuNoi(codex, s.dlNoiKem === id).chu : '',
         coLienKetCodex: !!(codex && codex.trang_thai === 'chua_lien_ket'),
         // Đăng nhập và liên kết là hai việc riêng: mặc định không tích.
         coNoiKem: !!(codex && codex.noi_kem && codex.trang_thai !== 'san_sang'), noiKem: s.dlNoiKem === id, doiNoiKem: (e) => this.setState({ dlNoiKem: e.target.checked ? id : '' }),
         viecLam, coViecLam: !!viecLam, lopDn: viecLam ? 'k282-nut phu' : 'k282-nut', lopLk: viecLam && !canXacMinh && !['tai_khoan_bi_khoa', 'can_so_dien_thoai'].includes(tkChon.ma) ? 'k282-nut' : 'k282-nut phu',
         coThuLaiCodex: !!(codex && (codex.trang_thai === 'can_xac_minh_dien_thoai' || codex.trang_thai === 'can_dang_nhap_lai')),
-        lienKetCodex: () => this.dlLienKetCodex(id, false), thuLaiCodex: () => this.dlLienKetCodex(id, true),
-        coTamDung: s.dlCoTamDung !== false, doiTamDung: () => this.dlDoiTamDung(id, t.trang_thai !== 'tam_dung'),
+        // Máy tự nối được thì nút chính chạy ngay trong trình duyệt của tài khoản; duyệt bằng mã là đường dự phòng.
+        lienKetCodex: () => tuNoi ? this.dlDangNhapDaLuu(tkChon.mod, id, true) : this.dlLienKetCodex(id, false),
+        thuLaiCodex: () => tuNoi ? this.dlDangNhapDaLuu(tkChon.mod, id, true) : this.dlLienKetCodex(id, true),
+        coNoiBangMa: tuNoi && codex.trang_thai !== 'san_sang' && codex.trang_thai !== 'het_han_muc', noiBangMa: () => this.dlLienKetCodex(id, codex.trang_thai !== 'chua_lien_ket'),
+        coTamDung: s.dlCoTamDung !== false && !t.bi_cam, doiTamDung: () => this.dlDoiTamDung(id, t.trang_thai !== 'tam_dung'),
         nhanTamDung: t.trang_thai === 'tam_dung' ? 'Bật lại' : 'Tạm dừng',
         xoa: () => this.dlXoa(id), nhanXoa: (s.dlXoaChon || '') === id ? 'Bấm lần nữa để xoá' : 'Xoá'
       };

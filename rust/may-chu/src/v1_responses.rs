@@ -7,6 +7,7 @@
 //! vì bị bỏ qua, vì bỏ qua thì model trả lời thiếu ngữ cảnh mà khách không biết. Công cụ chạy phía OpenAI
 //! (`web_search`, `file_search`…) cũng trả 400: ở đây không có gì chạy chúng.
 
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, Bytes, to_bytes};
@@ -27,12 +28,12 @@ pub async fn v1_responses(State(state): State<AppState>, req: Request) -> Respon
         Ok(yc) => yc,
         Err(e) => return e.into_response(),
     };
-    let chat = match thanh_chat(&yc.than) {
+    let (chat, bang_ten) = match thanh_chat(&yc.than) {
         Ok(c) => c,
         Err(e) => return e.into_response(),
     };
     let stream = chat["stream"] == json!(true);
-    let bo_dich = BoDich::moi(&yc.than);
+    let bo_dich = BoDich::moi(&yc.than, bang_ten);
     yc.than = chat;
 
     let resp = chay_chat(&state, yc).await;
@@ -92,7 +93,121 @@ pub(crate) fn co(v: Option<&Value>) -> Option<&Value> {
     v.filter(|v| !v.is_null())
 }
 
-fn thanh_chat(than: &Value) -> Result<Value, LoiApi> {
+#[derive(Clone)]
+struct TenCongCu {
+    namespace: Option<String>,
+    ten: String,
+    custom: bool,
+}
+
+type BangTen = HashMap<String, TenCongCu>;
+
+fn ten_phang(namespace: Option<&str>, ten: &str, trung: bool) -> String {
+    match namespace {
+        Some(ns) if trung => format!("{ns}__{ten}"),
+        _ => ten.to_string(),
+    }
+}
+
+/// Gom mọi khai báo trước khi đặt tên để kết quả không phụ thuộc vị trí của `additional_tools`.
+fn gom_cong_cu(than: &Value) -> Result<(Vec<Value>, BangTen), LoiApi> {
+    let mut nhom = Vec::new();
+    if let Some(v) = co(than.get("tools")) {
+        nhom.push(v);
+    }
+    for muc in than["input"].as_array().into_iter().flatten() {
+        if muc["type"] == "additional_tools" {
+            nhom.push(&muc["tools"]);
+        }
+    }
+
+    let mut ds = Vec::new();
+    for v in nhom {
+        let tools = v.as_array().ok_or_else(|| loi_400("invalid_value", "«tools» phải là danh sách"))?;
+        for tool in tools {
+            if tool["type"] == "namespace" {
+                let ns = tool["name"].as_str()
+                    .ok_or_else(|| loi_400("invalid_value", "Công cụ «namespace» thiếu «name»"))?;
+                let con = tool["tools"].as_array()
+                    .ok_or_else(|| loi_400("invalid_value", "«namespace.tools» phải là danh sách"))?;
+                for t in con {
+                    ds.push((Some(ns), t));
+                }
+            } else {
+                ds.push((None, tool));
+            }
+        }
+    }
+
+    let mut dem = HashMap::new();
+    for (_, tool) in &ds {
+        if let Some(ten) = tool["name"].as_str() {
+            *dem.entry(ten).or_insert(0_usize) += 1;
+        }
+    }
+    let mut tools = Vec::with_capacity(ds.len());
+    let mut bang = BangTen::new();
+    for (namespace, tool) in ds {
+        let mut ham = doi_cong_cu(tool)?;
+        let ten = tool["name"].as_str().unwrap_or_default();
+        let phang = ten_phang(namespace, ten, dem[ten] > 1);
+        if namespace.is_some() && phang.chars().count() > 64 {
+            return Err(loi_400("invalid_value", format!("Tên công cụ sau khi trải phẳng «{phang}» vượt quá 64 ký tự")));
+        }
+        if bang.get(&phang).is_some_and(|cu| {
+            namespace.is_some() || cu.namespace.is_some() || cu.custom || tool["type"] == "custom"
+        }) {
+            return Err(loi_400("invalid_value", format!("Tên công cụ «{phang}» vẫn trùng sau khi trải phẳng")));
+        }
+        ham["function"]["name"] = json!(phang);
+        bang.insert(phang, TenCongCu {
+            namespace: namespace.map(str::to_string),
+            ten: ten.to_string(),
+            custom: tool["type"] == "custom",
+        });
+        tools.push(ham);
+    }
+    Ok((tools, bang))
+}
+
+/// Ưu tiên tên đã gửi sang chat; công cụ cũ không còn khai báo thì xét cả các tên trong lịch sử.
+fn ten_lich_su(bang: &BangTen, ds: &[Value]) -> HashMap<(Option<String>, String), String> {
+    let mut ten = HashMap::new();
+    let mut nhom: HashMap<&str, HashSet<Option<&str>>> = HashMap::new();
+    for (phang, goc) in bang {
+        ten.insert((goc.namespace.clone(), goc.ten.clone()), phang.clone());
+        nhom.entry(&goc.ten).or_default().insert(goc.namespace.as_deref());
+    }
+    for muc in ds {
+        if matches!(muc["type"].as_str(), Some("function_call" | "custom_tool_call")) {
+            if let Some(t) = muc["name"].as_str() {
+                nhom.entry(t).or_default().insert(muc["namespace"].as_str());
+            }
+        }
+    }
+    let mut da_dung: HashSet<String> = bang.keys().cloned().collect();
+    // Đặt tên theo thứ tự lịch sử để hậu tố không phụ thuộc thứ tự duyệt bảng băm.
+    for muc in ds {
+        if !matches!(muc["type"].as_str(), Some("function_call" | "custom_tool_call")) {
+            continue;
+        }
+        let Some(t) = muc["name"].as_str() else { continue };
+        let ns = muc["namespace"].as_str();
+        ten.entry((ns.map(str::to_string), t.to_string())).or_insert_with(|| {
+            let goc = ten_phang(ns, t, nhom[t].len() > 1);
+            let mut phang = goc.clone();
+            let mut so = 1;
+            while !da_dung.insert(phang.clone()) {
+                phang = format!("{goc}__{so}");
+                so += 1;
+            }
+            phang
+        });
+    }
+    ten
+}
+
+fn thanh_chat(than: &Value) -> Result<(Value, BangTen), LoiApi> {
     for ten in ["previous_response_id", "conversation"] {
         if co(than.get(ten)).is_some() {
             return Err(loi_400(
@@ -117,11 +232,13 @@ fn thanh_chat(than: &Value) -> Result<Value, LoiApi> {
         Some(Value::String(s)) => tin.push(json!({"role": "system", "content": s})),
         Some(_) => return Err(loi_400("invalid_value", "«instructions» phải là chuỗi")),
     }
+    let (tools, bang_ten) = gom_cong_cu(than)?;
     match co(than.get("input")) {
         Some(Value::String(s)) => tin.push(json!({"role": "user", "content": s})),
         Some(Value::Array(ds)) => {
+            let ten = ten_lich_su(&bang_ten, ds);
             for muc in ds {
-                them_muc(&mut tin, muc)?;
+                them_muc(&mut tin, muc, &ten)?;
             }
         }
         _ => return Err(loi_400("invalid_input", "Thiếu hoặc sai trường «input» (chuỗi hoặc danh sách)")),
@@ -158,11 +275,6 @@ fn thanh_chat(than: &Value) -> Result<Value, LoiApi> {
             _ => return Err(loi_400("invalid_value", "«text.format.type» phải là text, json_object hoặc json_schema")),
         }
     }
-    let tools = match co(than.get("tools")) {
-        None => Vec::new(),
-        Some(Value::Array(ds)) => ds.iter().map(doi_cong_cu).collect::<Result<Vec<_>, _>>()?,
-        Some(_) => return Err(loi_400("invalid_value", "«tools» phải là danh sách")),
-    };
     if !tools.is_empty() {
         chat.insert("tools".into(), Value::Array(tools));
         match co(than.get("tool_choice")) {
@@ -170,11 +282,16 @@ fn thanh_chat(than: &Value) -> Result<Value, LoiApi> {
             Some(v @ Value::String(_)) => {
                 chat.insert("tool_choice".into(), v.clone());
             }
-            Some(v) if v["type"] == "function" && v["name"].is_string() => {
-                chat.insert("tool_choice".into(), json!({"type": "function", "function": {"name": v["name"]}}));
+            Some(v) if matches!(v["type"].as_str(), Some("function" | "custom")) && v["name"].is_string() => {
+                let ten = v["name"].as_str().unwrap_or_default();
+                let ns = v["namespace"].as_str();
+                let phang = bang_ten.iter()
+                    .find(|(_, goc)| goc.ten == ten && goc.namespace.as_deref() == ns)
+                    .map_or(ten, |(k, _)| k.as_str());
+                chat.insert("tool_choice".into(), json!({"type": "function", "function": {"name": phang}}));
             }
             Some(_) => {
-                return Err(loi_400("invalid_value", "«tool_choice» phải là chuỗi hoặc {type: \"function\", name}"));
+                return Err(loi_400("invalid_value", "«tool_choice» phải là chuỗi hoặc công cụ «function» hay «custom» có «name»"));
             }
         }
     }
@@ -183,20 +300,37 @@ fn thanh_chat(than: &Value) -> Result<Value, LoiApi> {
     if stream {
         chat.insert("stream_options".into(), json!({"include_usage": true}));
     }
-    Ok(Value::Object(chat))
+    Ok((Value::Object(chat), bang_ten))
 }
 
 fn doi_cong_cu(tool: &Value) -> Result<Value, LoiApi> {
     let kieu = tool.get("type").and_then(Value::as_str).unwrap_or("");
-    if kieu != "function" {
+    if !matches!(kieu, "function" | "custom") {
         let kieu: String = kieu.chars().filter(|c| !c.is_control()).take(40).collect();
         return Err(loi_400(
             "unsupported_tool",
-            format!("Công cụ loại «{kieu}» chưa hỗ trợ ở {DUONG}: chỉ nhận công cụ «function» do bên gọi tự chạy"),
+            format!("Công cụ loại «{kieu}» chưa hỗ trợ ở {DUONG}: chỉ nhận công cụ «function» hoặc «custom» do bên gọi tự chạy"),
         ));
     }
     if !tool["name"].is_string() {
-        return Err(loi_400("invalid_value", "Công cụ «function» thiếu «name»"));
+        return Err(loi_400("invalid_value", format!("Công cụ «{kieu}» thiếu «name»")));
+    }
+    if kieu == "custom" {
+        let mut mo_ta = tool["description"].as_str().unwrap_or_default().to_string();
+        if let Some(f) = co(tool.get("format")) {
+            mo_ta.push_str("\n\nCú pháp của input:\n");
+            mo_ta.push_str(&f.to_string());
+        }
+        return Ok(json!({"type": "function", "function": {
+            "name": tool["name"],
+            "description": mo_ta,
+            "parameters": {
+                "type": "object",
+                "properties": {"input": {"type": "string"}},
+                "required": ["input"],
+                "additionalProperties": false
+            }
+        }}));
     }
     let mut ham = Map::new();
     for k in ["name", "description", "parameters", "strict"] {
@@ -208,7 +342,11 @@ fn doi_cong_cu(tool: &Value) -> Result<Value, LoiApi> {
 }
 
 /// Thêm một mục của `input` vào danh sách tin nhắn chat.
-fn them_muc(tin: &mut Vec<Value>, muc: &Value) -> Result<(), LoiApi> {
+fn them_muc(
+    tin: &mut Vec<Value>,
+    muc: &Value,
+    ten: &HashMap<(Option<String>, String), String>,
+) -> Result<(), LoiApi> {
     let chuoi = |k: &str| {
         muc.get(k)
             .and_then(Value::as_str)
@@ -230,10 +368,18 @@ fn them_muc(tin: &mut Vec<Value>, muc: &Value) -> Result<(), LoiApi> {
             let nd = doi_noi_dung(muc.get("content"))?;
             tin.push(json!({"role": vai, "content": nd}));
         }
-        "function_call" => {
+        "function_call" | "custom_tool_call" => {
+            let goc = chuoi("name")?;
+            let ns = muc["namespace"].as_str().map(str::to_string);
+            let phang = ten.get(&(ns, goc.to_string())).map_or(goc, String::as_str);
+            let tham_so = if muc["type"] == "custom_tool_call" {
+                json!({"input": chuoi("input")?}).to_string()
+            } else {
+                chuoi("arguments")?.to_string()
+            };
             let goi = json!({
                 "id": chuoi("call_id")?, "type": "function",
-                "function": {"name": chuoi("name")?, "arguments": chuoi("arguments")?}
+                "function": {"name": phang, "arguments": tham_so}
             });
             // Chuẩn chat gom chữ và mọi lời gọi của CÙNG một lượt vào một tin assistant.
             if let Some(cuoi) = tin.last_mut().filter(|t| t["role"] == "assistant") {
@@ -245,10 +391,12 @@ fn them_muc(tin: &mut Vec<Value>, muc: &Value) -> Result<(), LoiApi> {
                 tin.push(json!({"role": "assistant", "content": null, "tool_calls": [goi]}));
             }
         }
-        "function_call_output" => {
+        "function_call_output" | "custom_tool_call_output" => {
             let nd = doi_noi_dung(muc.get("output"))?;
             tin.push(json!({"role": "tool", "tool_call_id": chuoi("call_id")?, "content": nd}));
         }
+        // Khai báo công cụ đã được gom trước khi dịch lịch sử.
+        "additional_tools" => {}
         // Suy nghĩ của lượt trước: chuẩn chat không có chỗ nhận lại, và bên gọi không cần nó để đúng nghĩa.
         "reasoning" => {}
         khac => {
@@ -311,7 +459,24 @@ fn ma(tien_to: &str) -> String {
 
 enum Muc {
     Tin { id: String, chu: String },
-    Goi { id: String, chi_so: i64, call_id: String, ten: String, tham_so: String },
+    Goi {
+        id: String,
+        call_id: String,
+        ten: TenCongCu,
+        tham_so: String,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum ViTriGoi {
+    DaPhat(usize),
+    ChoCustom(usize),
+}
+
+fn input_custom(tham_so: &str) -> String {
+    serde_json::from_str::<Value>(tham_so).ok()
+        .and_then(|v| v["input"].as_str().map(str::to_string))
+        .unwrap_or_else(|| tham_so.to_string())
 }
 
 impl Muc {
@@ -322,9 +487,24 @@ impl Muc {
                 let nd = if xong { json!([phan_chu(chu)]) } else { json!([]) };
                 json!({"type": "message", "id": id, "status": tt, "role": "assistant", "content": nd})
             }
-            Self::Goi { id, call_id, ten, tham_so, .. } => json!({
-                "type": "function_call", "id": id, "status": tt, "call_id": call_id, "name": ten, "arguments": tham_so
-            }),
+            Self::Goi { id, call_id, ten, tham_so, .. } => {
+                let mut muc = if ten.custom {
+                    let input = if xong { input_custom(tham_so) } else { String::new() };
+                    json!({
+                        "type": "custom_tool_call", "id": id, "status": tt, "call_id": call_id,
+                        "name": ten.ten, "input": input
+                    })
+                } else {
+                    json!({
+                        "type": "function_call", "id": id, "status": tt, "call_id": call_id,
+                        "name": ten.ten, "arguments": tham_so
+                    })
+                };
+                if let Some(ns) = &ten.namespace {
+                    muc["namespace"] = json!(ns);
+                }
+                muc
+            }
         }
     }
 }
@@ -337,10 +517,17 @@ fn phan_chu(chu: &str) -> Value {
 /// (coi cả câu trả lời là một khúc) nên hai cách gọi luôn cho cùng một kết quả.
 struct BoDich {
     khung: Map<String, Value>,
+    bang_ten: BangTen,
     so: u64,
+    /// Chỉ chứa các mục đã phát `output_item.added`, theo thứ tự phát.
     muc: Vec<Muc>,
-    /// Mục cuối còn đang mở (chưa phát `output_item.done`).
-    dang_mo: bool,
+    /// Lời gọi custom chưa có `output_index`, theo thứ tự tạo.
+    cho_custom: Vec<Muc>,
+    goi_theo_id: HashMap<String, ViTriGoi>,
+    /// Vị trí lời gọi mới nhất của từng chỉ số bên nguồn.
+    vi_tri_goi: HashMap<i64, ViTriGoi>,
+    /// Mục chữ còn đang mở.
+    tin_mo: Option<usize>,
     ly_do: Option<String>,
     da_done: bool,
     usage: Value,
@@ -348,7 +535,7 @@ struct BoDich {
 }
 
 impl BoDich {
-    fn moi(yc: &Value) -> Self {
+    fn moi(yc: &Value, bang_ten: BangTen) -> Self {
         let mut khung = Map::new();
         let luc = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         khung.insert("id".into(), json!(ma("resp")));
@@ -375,9 +562,13 @@ impl BoDich {
         khung.insert("truncation".into(), json!("disabled"));
         Self {
             khung,
+            bang_ten,
             so: 0,
             muc: Vec::new(),
-            dang_mo: false,
+            cho_custom: Vec::new(),
+            goi_theo_id: HashMap::new(),
+            vi_tri_goi: HashMap::new(),
+            tin_mo: None,
             ly_do: None,
             da_done: false,
             usage: Value::Null,
@@ -418,7 +609,11 @@ impl BoDich {
     }
 
     fn doi_tuong(&self) -> Value {
-        self.doi_tuong_voi(self.trang_thai_cuoi(), self.muc.iter().map(|m| m.json(true)).collect())
+        let output = self.muc.iter()
+            .filter(|m| self.loi.is_none() || matches!(m, Muc::Tin { .. }))
+            .map(|m| m.json(true))
+            .collect();
+        self.doi_tuong_voi(self.trang_thai_cuoi(), output)
     }
 
     fn phat_mo_dau(&mut self) -> Vec<u8> {
@@ -429,24 +624,23 @@ impl BoDich {
         ra
     }
 
-    fn mo_muc(&mut self, muc: Muc, ra: &mut Vec<u8>) {
-        self.dong_muc(ra);
-        let (i, item) = (self.muc.len(), muc.json(false));
-        let tin = matches!(muc, Muc::Tin { .. }).then(|| item["id"].clone());
+    fn mo_muc(&mut self, muc: Muc, ra: &mut Vec<u8>) -> usize {
+        if let Some(i) = self.tin_mo.take() {
+            self.dong_muc(i, ra);
+        }
+        let i = self.muc.len();
+        let item = muc.json(false);
         self.muc.push(muc);
-        self.dang_mo = true;
         self.phat(ra, "response.output_item.added", json!({"output_index": i, "item": item}));
-        if let Some(id) = tin {
+        if let Muc::Tin { id, .. } = &self.muc[i] {
+            self.tin_mo = Some(i);
             let d = json!({"item_id": id, "output_index": i, "content_index": 0, "part": phan_chu("")});
             self.phat(ra, "response.content_part.added", d);
         }
+        i
     }
 
-    fn dong_muc(&mut self, ra: &mut Vec<u8>) {
-        if !std::mem::take(&mut self.dang_mo) {
-            return;
-        }
-        let i = self.muc.len() - 1;
+    fn dong_muc(&mut self, i: usize, ra: &mut Vec<u8>) {
         let item = self.muc[i].json(true);
         let id = &item["id"];
         if item["type"] == "message" {
@@ -459,6 +653,16 @@ impl BoDich {
             let mut d = vi_tri;
             d["part"] = phan;
             self.phat(ra, "response.content_part.done", d);
+        } else if item["type"] == "custom_tool_call" {
+            // Chờ đủ JSON mới tháo lớp bọc để không phát từng mảnh chuỗi còn ký tự thoát.
+            let d = json!({
+                "item_id": id, "call_id": item["call_id"], "output_index": i, "delta": item["input"]
+            });
+            self.phat(ra, "response.custom_tool_call_input.delta", d);
+            let d = json!({
+                "item_id": id, "call_id": item["call_id"], "output_index": i, "input": item["input"]
+            });
+            self.phat(ra, "response.custom_tool_call_input.done", d);
         } else {
             let d = json!({"item_id": id, "output_index": i, "name": item["name"], "arguments": item["arguments"]});
             self.phat(ra, "response.function_call_arguments.done", d);
@@ -467,7 +671,7 @@ impl BoDich {
     }
 
     fn them_chu(&mut self, them: &str, ra: &mut Vec<u8>) {
-        if !(self.dang_mo && matches!(self.muc.last(), Some(Muc::Tin { .. }))) {
+        if self.tin_mo.is_none() {
             self.mo_muc(Muc::Tin { id: ma("msg"), chu: String::new() }, ra);
         }
         let i = self.muc.len() - 1;
@@ -482,28 +686,59 @@ impl BoDich {
         let so = tc.get("index").and_then(Value::as_i64).unwrap_or(0);
         let id_moi = tc["id"].as_str().filter(|s| !s.is_empty());
         let ten_moi = tc["function"]["name"].as_str().filter(|s| !s.is_empty());
-        // Có nguồn đánh cùng `index` cho nhiều lời gọi: `id` khác cũng là lời gọi mới.
-        let cung = self.dang_mo
-            && matches!(self.muc.last(), Some(Muc::Goi { chi_so, call_id, .. })
-                if *chi_so == so && id_moi.is_none_or(|id| id == call_id));
-        if !cung {
+        // Có `id` thì tìm trong cả lượt, chỉ dùng `index` khi mảnh không có `id`.
+        let cu = match id_moi {
+            Some(id) => self.goi_theo_id.get(id),
+            None => self.vi_tri_goi.get(&so),
+        }.copied();
+        let vi_tri = if let Some(vi_tri) = cu {
+            vi_tri
+        } else {
+            let phang = ten_moi.unwrap_or("");
+            let ten = self.bang_ten.get(phang).cloned().unwrap_or_else(|| TenCongCu {
+                namespace: None,
+                ten: phang.to_string(),
+                custom: false,
+            });
+            let custom = ten.custom;
+            let call_id = id_moi.map_or_else(|| ma("call"), str::to_string);
             let muc = Muc::Goi {
-                id: ma("fc"),
-                chi_so: so,
-                call_id: id_moi.map_or_else(|| ma("call"), str::to_string),
-                ten: ten_moi.unwrap_or("").to_string(),
+                id: ma(if custom { "ctc" } else { "fc" }),
+                call_id: call_id.clone(),
+                ten,
                 tham_so: String::new(),
             };
-            self.mo_muc(muc, ra);
-        }
-        let Some(them) = tc["function"]["arguments"].as_str().filter(|s| !s.is_empty()) else {
-            return;
+            let vi_tri = if custom {
+                // Chữ tới sau lời gọi là một mục chữ khác.
+                if let Some(i) = self.tin_mo.take() {
+                    self.dong_muc(i, ra);
+                }
+                let i = self.cho_custom.len();
+                self.cho_custom.push(muc);
+                ViTriGoi::ChoCustom(i)
+            } else {
+                ViTriGoi::DaPhat(self.mo_muc(muc, ra))
+            };
+            self.goi_theo_id.insert(call_id, vi_tri);
+            self.vi_tri_goi.insert(so, vi_tri);
+            vi_tri
         };
-        let i = self.muc.len() - 1;
-        if let Some(Muc::Goi { id, tham_so, .. }) = self.muc.last_mut() {
-            tham_so.push_str(them);
-            let d = json!({"item_id": id, "output_index": i, "delta": them});
-            self.phat(ra, "response.function_call_arguments.delta", d);
+        // Nguồn đổi chỉ số của lời gọi đang dở: mảnh sau không có `id` ở chỉ số mới vẫn về đúng lời gọi đó.
+        self.vi_tri_goi.entry(so).or_insert(vi_tri);
+        let Some(them) = tc["function"]["arguments"].as_str().filter(|s| !s.is_empty()) else { return };
+        match vi_tri {
+            ViTriGoi::ChoCustom(i) => {
+                if let Muc::Goi { tham_so, .. } = &mut self.cho_custom[i] {
+                    tham_so.push_str(them);
+                }
+            }
+            ViTriGoi::DaPhat(i) => {
+                if let Muc::Goi { id, tham_so, .. } = &mut self.muc[i] {
+                    tham_so.push_str(them);
+                    let d = json!({"item_id": id, "output_index": i, "delta": them});
+                    self.phat(ra, "response.function_call_arguments.delta", d);
+                }
+            }
         }
     }
 
@@ -588,7 +823,25 @@ impl DichKhuc for BoDich {
         if self.loi.is_none() && !self.da_done && self.ly_do.is_none() {
             self.loi = Some(json!({"code": "server_error", "message": "Nguồn dừng giữa chừng"}));
         }
-        self.dong_muc(ra);
+        if let Some(i) = self.tin_mo.take() {
+            self.dong_muc(i, ra);
+        }
+        // Khi nguồn lỗi, tuyệt đối không xác nhận lời gọi có thể còn thiếu tham số.
+        if self.loi.is_none() {
+            for i in 0..self.muc.len() {
+                if matches!(self.muc[i], Muc::Goi { .. }) {
+                    self.dong_muc(i, ra);
+                }
+            }
+        }
+        // Chỉ phát custom khi lượt hoàn tất, bỏ tham số có thể bị cắt giữa chừng.
+        let cho_custom = std::mem::take(&mut self.cho_custom);
+        if self.trang_thai_cuoi() == "completed" {
+            for muc in cho_custom {
+                let i = self.mo_muc(muc, ra);
+                self.dong_muc(i, ra);
+            }
+        }
         let ten = format!("response.{}", self.trang_thai_cuoi());
         let r = self.doi_tuong();
         self.phat(ra, &ten, json!({"response": r}));

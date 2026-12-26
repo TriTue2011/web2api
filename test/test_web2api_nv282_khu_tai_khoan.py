@@ -980,6 +980,7 @@ GIA_LIEN_KET = """
   window.fetch = (u, o) => {
     const url = typeof u === 'string' ? u : u.url;
     if (/\\/lien-ket-codex\\/hoan-tat$/.test(url)) { window.__hoi += 1; return tra(window.__hoi < 2 ? { thanh_cong: false, dang_cho: true } : { thanh_cong: true, dang_cho: false }); }
+    if (/\\/tai-khoan\\/duong-dung/.test(url)) return goc(u, o).then((r) => r.json()).then((j) => { j.tai_khoan.forEach((t) => t.duong.forEach((d) => { if (d.dich === 'codex') Object.assign(d, { lien_ket: 'Codex', noi_kem: true }); })); return tra(j); });
     if (/\\/lien-ket-codex$/.test(url)) return tra({ auth_url: 'https://auth.openai.com/codex/device', ma_thiet_bi: 'ABCD-12345' });
     return goc(u, o);
   };
@@ -995,7 +996,12 @@ def test_lien_ket_codex_hien_ma_roi_tu_nhan(trang, tmp_path, monkeypatch):
         _vao(trang, w)
         _chon_tk(trang, GPT[0])
         trang.cho("!!document.querySelector('[data-lien-ket-codex]')", han=10, mo_ta="nút Liên kết Codex")
-        trang.bam("document.querySelector('[data-lien-ket-codex]')")
+        dong = "document.querySelector('#k282-noi-tt').innerText"
+        assert "Codex: chưa liên kết. Bấm «Liên kết Codex»" in trang.js(dong)
+        trang.bam("document.querySelector('#k282-noi-kem')")
+        trang.cho(dong + ".includes('lần bấm «Đăng nhập tự động» tới')", han=5, mo_ta="nói rõ ô tích chỉ có tác dụng ở lần đăng nhập tới")
+        _chup(trang, "noi-codex-chua")
+        trang.bam("document.querySelector('[data-noi-bang-ma]')")
         trang.cho("document.querySelector('[data-ma-codex]')?.textContent === 'ABCD-12345'", han=10, mo_ta="mã liên kết")
         khoi = "document.querySelector('[data-hoan-tat-codex]')"
         assert trang.js(khoi + ".querySelector('a').href") == "https://auth.openai.com/codex/device"
