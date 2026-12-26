@@ -125,6 +125,29 @@ pub struct MucCombo {
     pub mo_ta: String,
     pub kha_nang: Vec<String>,
     pub buoc: Vec<BuocCombo>,
+    /// Có thì đây là combo code: `buoc` là người viết, các vị trí còn lại ở đây.
+    pub nhom: Option<NhomCode>,
+}
+
+/// Các vị trí quanh người viết của một combo code. Danh sách rỗng là bỏ vị trí ấy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NhomCode {
+    pub ke_hoach: Vec<String>,
+    pub kiem: Vec<String>,
+    pub soat: Vec<String>,
+    /// Số lần người viết được sửa theo góp ý.
+    pub so_vong: u8,
+}
+
+impl NhomCode {
+    pub const VI_TRI: [&str; 3] = ["ke_hoach", "kiem", "soat"];
+    pub const SO_VONG: u8 = 2;
+
+    fn doc(v: Option<&Value>) -> Option<Self> {
+        let o = v?.as_object()?;
+        let so_vong = o.get("so_vong").and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok()).unwrap_or(Self::SO_VONG);
+        Some(Self { ke_hoach: mang_chuoi(o.get("ke_hoach")), kiem: mang_chuoi(o.get("kiem")), soat: mang_chuoi(o.get("soat")), so_vong })
+    }
 }
 
 /// Bí mật giải mã từ `bi_mat/<id>.json` cho module từ xa.
@@ -1369,6 +1392,7 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     mo_ta,
                     kha_nang,
                     buoc,
+                    nhom: NhomCode::doc(muc.get("nhom")),
                 },
             );
         }

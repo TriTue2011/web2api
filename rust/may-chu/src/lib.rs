@@ -27,6 +27,7 @@ pub mod google_flow;
 pub mod kho;
 pub mod kho_module;
 pub mod kho_web;
+pub mod ky_nang;
 pub mod loi;
 pub mod luong_dung;
 pub mod module_dung_san;
@@ -37,6 +38,7 @@ pub mod grok_web;
 pub mod hang_doi_tu_xa;
 pub mod khoi_phuc_quan_tri;
 mod hoi_ai;
+mod cong_cu_gia_lap;
 mod hop_dong_json;
 pub mod meta_ai;
 mod tep_dinh_kem;
@@ -47,6 +49,7 @@ pub mod nen_tar_gz;
 pub mod nha_cung_cap;
 pub mod quan_tri;
 pub mod rieng_tu;
+mod sach_dau_ra;
 pub mod ssrf;
 mod so_chu;
 pub mod thoi_gian;
@@ -54,6 +57,7 @@ mod tin_chat;
 pub mod tuyen;
 pub mod yeu_cau_tep;
 pub mod v1_khac;
+mod v1_model_module;
 pub mod v1_messages;
 pub mod v1_search;
 pub mod v1_responses;
@@ -192,6 +196,7 @@ impl AppState {
             module_rust: Arc::default(),
             cong_mcp: Arc::new(cong_mcp::TrangThaiMcp::default()),
         };
+        api_tai_khoan::tuyen_luu::dong_bo_tam_dung(&state);
         module_rust::nap_tu_dia(&state);
         Ok(state)
     }

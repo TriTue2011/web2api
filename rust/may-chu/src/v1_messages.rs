@@ -1,12 +1,14 @@
 //! `POST /v1/messages`: dịch chuẩn Messages của Anthropic sang lượt chat sẵn có rồi dịch ngược kết quả, để công cụ viết cho
 //! Claude dùng được mọi model trò chuyện của w2a. Cùng cách làm với [`crate::v1_responses`].
 //!
-//! Công cụ chạy phía Anthropic (`web_search_…`, `code_execution_…`) trả 400: ở đây không có gì chạy chúng.
+//! Công cụ chạy phía Anthropic (`code_execution_…`) trả 400: ở đây không có gì chạy chúng. Riêng `web_search_…` đi kèm công cụ khác thì bỏ qua.
 
 use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -101,7 +103,11 @@ fn thanh_chat(than: &Value) -> Result<Value, LoiApi> {
             chat.insert(sang.into(), v.clone());
         }
     }
-    let tools = than["tools"].as_array().map_or(&[][..], Vec::as_slice).iter().map(doi_cong_cu).collect::<Result<Vec<_>, _>>()?;
+    // Như ở `v1_responses`: tìm web đứng cạnh công cụ của bên gọi thì bỏ mục đó, đứng một mình thì báo không có.
+    let ds = than["tools"].as_array().map_or(&[][..], Vec::as_slice);
+    let co_ham = ds.iter().any(|t| t["type"].as_str().is_none_or(|k| k == "custom"));
+    let bo = |t: &&Value| co_ham && t["type"].as_str().is_some_and(|k| k.starts_with("web_search"));
+    let tools = ds.iter().filter(|t| !bo(t)).map(doi_cong_cu).collect::<Result<Vec<_>, _>>()?;
     if !tools.is_empty() {
         chat.insert("tools".into(), Value::Array(tools));
         let chon = &than["tool_choice"];
@@ -202,8 +208,13 @@ fn ket_qua_cong_cu(k: &Value) -> Result<(String, Vec<Value>), LoiApi> {
         Value::Null => {}
         Value::String(s) => chu.push(s.clone()),
         Value::Array(ds) => {
-            for p in ds.iter().map(doi_khoi) {
-                let p = p?;
+            for k in ds {
+                // Tài liệu chữ trong kết quả công cụ ở lại tin công cụ, đúng chỗ của nó.
+                if let ("document", "text", Some(c)) = (k["type"].as_str().unwrap_or(""), k["source"]["type"].as_str().unwrap_or(""), k["source"]["data"].as_str()) {
+                    chu.push(c.to_string());
+                    continue;
+                }
+                let p = doi_khoi(k)?;
                 match p["text"].as_str() {
                     Some(c) => chu.push(c.to_string()),
                     None => tep.push(p),
@@ -227,7 +238,11 @@ fn doi_khoi(k: &Value) -> Result<Value, LoiApi> {
             let ten = k["title"].as_str().unwrap_or("tai-lieu.pdf");
             du_lieu().map(|u| json!({"type": "file", "file": {"filename": ten, "file_data": u}}))
         }
-        ("document", "text") => n["data"].as_str().map(|t| json!({"type": "text", "text": t})),
+        // Vẫn là TỆP, không hoà vào lời người dùng: bước đọc tệp chung mới gắn nhãn, và nơi không nhận tệp thì từ chối được.
+        ("document", "text") => n["data"].as_str().map(|t| {
+            let ten = k["title"].as_str().unwrap_or("tai-lieu.txt");
+            json!({"type": "file", "file": {"filename": ten, "file_data": format!("data:text/plain;base64,{}", B64.encode(t))}})
+        }),
         _ => None,
     };
     ra.ok_or_else(|| sai(format!("Khối «{}» thiếu dữ liệu hoặc chưa hỗ trợ", k["type"].as_str().unwrap_or("").chars().take(40).collect::<String>())))

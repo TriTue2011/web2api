@@ -465,6 +465,19 @@ async fn test_nguon_dut_giua_chung_thi_bao_loi_khong_bao_xong() {
     assert!(!b.contains("message_stop"));
 }
 
+/// Tìm web đứng cạnh công cụ của bên gọi thì bỏ qua; đứng một mình thì báo không có (ca ở test dưới).
+#[tokio::test]
+async fn test_tim_web_di_kem_cong_cu_khac_thi_bo_qua() {
+    let chat = json!({"choices":[{"message":{"content":"xong"},"finish_reason":"stop"}]});
+    let (_t, kb, app, _h) = dung("m_tim_web", Some((200, chat.to_string(), None))).await;
+    let than = json!({"model":"grok-api/grok-4","max_tokens":9,"messages":[{"role":"user","content":"hi"}],
+        "tools":[{"type":"web_search_20250305","name":"web_search"},{"name":"doc","input_schema":{"type":"object"}}]});
+    let (st, _, b) = goi_m(&app, KHOA, than).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let gui = kb.thay.lock().expect("lock")[0].1.clone();
+    assert_eq!(gui["tools"].as_array().expect("tools").iter().map(|t| t["function"]["name"].clone()).collect::<Vec<_>>(), ["doc"]);
+}
+
 #[tokio::test]
 async fn test_loi_dung_khuon_va_khong_goi_nguon_khi_yeu_cau_sai() {
     let (_t, kb, app, _h) = dung("m_loi", Some((429, json!({"error":{"message":"hết lượt"}}).to_string(), Some("7".into())))).await;
