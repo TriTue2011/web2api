@@ -523,14 +523,15 @@ impl Kho {
         })
     }
 
-    /// Dời nhắc sang lần kế, hoặc xoá khi không còn lần nào.
-    pub fn doi_hen(&self, id: i64, ke: Option<i64>) -> Kq<()> {
+    /// Dời nhắc đang ở mốc `luc_toi` sang lần kế, hoặc xoá khi không còn lần nào. `false`: vòng nền khác đã nhận lần này (lúc nạp
+    /// lại module có thể có hai vòng cùng chạy), người gọi không được làm nữa.
+    pub fn doi_hen(&self, id: i64, luc_toi: i64, ke: Option<i64>) -> Kq<bool> {
         let c = self.mo()?;
         match ke {
-            Some(t) => c.execute("UPDATE hen SET luc_toi = ?1 WHERE id = ?2", params![t, id]),
-            None => c.execute("DELETE FROM hen WHERE id = ?1", [id]),
+            Some(t) => c.execute("UPDATE hen SET luc_toi = ?1 WHERE id = ?2 AND luc_toi = ?3", params![t, id, luc_toi]),
+            None => c.execute("DELETE FROM hen WHERE id = ?1 AND luc_toi = ?2", [id, luc_toi]),
         }
-        .map(drop)
+        .map(|n| n > 0)
         .map_err(hong)
     }
 

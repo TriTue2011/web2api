@@ -5,6 +5,7 @@
 //! được cấp một module lại nhìn thấy cả nhà.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -13,6 +14,9 @@ use super::loa::Loa;
 use crate::AppState;
 use crate::quan_tri::{gui_ra, kenh_vao, so_thiet_bi, thiet_bi};
 use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
+
+/// Tin gửi cho một người gặp trần gửi ra thì chờ tối đa chừng này rồi mới bỏ.
+const CHO_LUOT_GUI: Duration = Duration::from_secs(180);
 
 #[derive(Clone)]
 pub struct CongNha(pub(super) AppState);
@@ -105,7 +109,19 @@ impl CongNha {
     /// Gửi riêng cho một người, về đúng nơi người đó đã nhắn. Nơi gọi phải lấy `noi_gui` và `nguoi` từ tin người đó gửi, không
     /// từ chữ của AI.
     pub async fn gui_nguoi(&self, module: &str, noi_gui: &str, nguoi: &str, van_ban: &str) -> Result<(), String> {
-        gui_ra::gui_den_dich(&self.0, module, Some(noi_gui), json!({"van_ban": van_ban, "nguoi_nhan": nguoi}), "tro-ly").await.map(drop).map_err(|e| e.thong_diep)
+        let han = tokio::time::Instant::now() + CHO_LUOT_GUI;
+        loop {
+            let e = match gui_ra::gui_den_dich(&self.0, module, Some(noi_gui), json!({"van_ban": van_ban, "nguoi_nhan": nguoi}), "tro-ly").await {
+                Ok(_) => return Ok(()),
+                Err(e) => e,
+            };
+            // 429 là trần của chính cổng gửi ra, chặn TRƯỚC khi tin rời máy: gửi lại không thể thành hai tin, còn bỏ là mất tin.
+            let cho = e.tieu_de.iter().find(|(k, _)| k == "Retry-After").and_then(|(_, v)| v.parse().ok()).map(Duration::from_secs);
+            match cho {
+                Some(d) if e.ma == 429 && tokio::time::Instant::now() + d <= han => tokio::time::sleep(d).await,
+                _ => return Err(e.thong_diep),
+            }
+        }
     }
 
     /// Báo tin cho chủ nhà qua các nơi nhận đã khai ở sổ thiết bị (`cau_hinh_bao.dich`). Tới được một nơi là đạt.

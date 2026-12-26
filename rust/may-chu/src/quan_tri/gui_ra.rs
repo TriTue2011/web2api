@@ -492,8 +492,9 @@ async fn gui_den_dich_voi_do_dai(
             )
         })?;
 
-    kiem_han_dong(&state.quan_tri.gui_ra, nguoi_goi, module)?;
+    // Giữ chỗ trước, tính suất sau: lượt bị từ chối vì đang đầy không được ăn mất suất tin mỗi phút.
     let giu_slot = giu_cho_dong_thoi(&state.quan_tri.gui_ra)?;
+    kiem_han_dong(&state.quan_tri.gui_ra, nguoi_goi, module)?;
 
     let timeout = Duration::try_from_secs_f64(thoi_gian_giay())
         .unwrap_or_else(|_| Duration::from_secs_f64(MAC_DINH_THOI_GIAN_GIAY));

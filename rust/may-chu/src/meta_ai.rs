@@ -424,13 +424,13 @@ fn thay_tep(chu: &str, anh: &[String], video: &[String]) -> String {
 
 /// `da` là phần chữ đã phát mà khung cuối không còn khớp, `cuoi` là phần khung cuối tương ứng. Khung cuối viết lại bằng cách chèn
 /// thêm khối (liên kết ảnh, video) trước chữ đã phát thì trả «phần nối tiếp sau `da`, rồi khối chèn»: mọi chữ của `cuoi` đúng một lần,
-/// khối chèn đứng sau chữ đã gửi (stream không rút lại được). Chỉ nhận khi `da` mở đầu một khối (đầu `cuoi` hoặc ngay sau «\n\n»);
+/// khối chèn đứng sau chữ đã gửi (stream không rút lại được). Chỉ nhận khi `da` mở đầu một dòng của `cuoi`;
 /// không khớp thì `None`, người gọi phát nguyên `cuoi` như trước để không mất chữ.
 fn chen_truoc(da: &str, cuoi: &str) -> Option<String> {
     if da.is_empty() {
         return None;
     }
-    let (vi_tri, _) = cuoi.match_indices(da).find(|(i, _)| cuoi[..*i].ends_with("\n\n") || *i == 0)?;
+    let (vi_tri, _) = cuoi.match_indices(da).find(|(i, _)| *i == 0 || cuoi[..*i].ends_with('\n'))?;
     let (chen, sau) = (cuoi[..vi_tri].trim_end_matches('\n'), &cuoi[vi_tri + da.len()..]);
     Some(if chen.is_empty() { sau.to_string() } else { format!("{sau}\n\n{chen}") })
 }
@@ -887,5 +887,19 @@ impl NhaCungCapChat for MetaAi {
             .map(|s| json!({"thu_tu": s.thu_tu, "vai_tro": s.vai_tro.ma(), "ly_do": s.ly_do.map(LyDo::thong_diep), "hoi_luc": s.het_luc}))
             .collect();
         Some(json!({"tai_khoan": ds}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chen_truoc;
+
+    /// Khối chèn cách chữ đã phát một hay hai dấu xuống dòng đều không làm lặp chữ; chữ nằm giữa dòng thì không nhận.
+    #[test]
+    fn khoi_chen_truoc_cach_mot_dong_van_khong_lap_chu() {
+        let ca = |da: &str, cuoi: &str| chen_truoc(da, cuoi);
+        assert_eq!(ca("Chào bạn.", "![Ảnh](u)\nChào bạn."), Some("\n\n![Ảnh](u)".into()));
+        assert_eq!(ca("Chào", "![Ảnh](u)\n\nChào bạn."), Some(" bạn.\n\n![Ảnh](u)".into()));
+        assert_eq!(ca("bạn", "Chào bạn."), None);
     }
 }

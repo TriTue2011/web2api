@@ -172,12 +172,12 @@ pub(super) fn den_han(kho: &Kho, bay_gio: i64, con_quyen: impl Fn(&Hen) -> Optio
         match con_quyen(&h) {
             None => continue,
             Some(false) => {
-                let _ = kho.doi_hen(h.id, None);
+                let _ = kho.doi_hen(h.id, h.luc_toi, None);
                 continue;
             }
             Some(true) => {}
         }
-        if kho.doi_hen(h.id, ke_tiep(&tu_ma(&h.lap), h.luc_toi, bay_gio)).is_err() {
+        if !kho.doi_hen(h.id, h.luc_toi, ke_tiep(&tu_ma(&h.lap), h.luc_toi, bay_gio)).unwrap_or(false) {
             continue;
         }
         let tre = bay_gio - h.luc_toi;
@@ -319,6 +319,10 @@ mod tests {
         let gui: Vec<(String, String, Toi)> = ra.into_iter().map(|(h, c)| (h.nguoi, h.noi_gui, c)).collect();
         assert_eq!(gui, vec![("A".into(), "a".into(), Toi::Bao("⏰ Nhắc: việc của a".into())), ("B".into(), "b".into(), Toi::Bao("⏰ Nhắc: việc của b".into()))]);
         assert!(den_han(&k, t + 90, |_| Some(true)).is_empty(), "không nhắc hai lần");
+        // Hai vòng nền cùng đọc thấy một lần nhắc: chỉ vòng dời được mốc mới được làm.
+        let b = k.cac_hen("B").expect("đọc")[0].clone();
+        assert!(!k.doi_hen(b.0, t, Some(t + 172_800)).expect("ghi"), "mốc cũ đã có vòng khác nhận");
+        assert!(!k.doi_hen(b.0, t, None).expect("ghi"));
         assert_eq!(k.cac_hen("A").expect("đọc").len(), 1, "nhắc một lần đã gửi thì xoá, còn nhắc sau");
         assert_eq!(k.cac_hen("B").expect("đọc")[0].2, t + 86_400, "nhắc lặp dời sang ngày sau");
         assert!(k.cac_hen("C").expect("đọc").is_empty(), "mất quyền thì xoá");

@@ -140,6 +140,9 @@ impl NguonThucThe for Nha {
     }
 }
 
+/// Đông hơn số tin được gửi cùng lúc của cổng gửi ra (8).
+const DONG_NGUOI: [&str; 9] = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"];
+
 /// Kênh giả hai chiều.
 #[derive(Default)]
 struct Kenh(Mutex<Vec<(String, String)>>);
@@ -149,11 +152,17 @@ impl KenhRaProvider for Kenh {
         "kenh-gia"
     }
     fn kenh_ra(&self) -> Result<Vec<KenhDich>, String> {
-        Ok(["chu", "bo", "me", "khach", "la"].iter().map(|k| serde_json::from_value(json!({"kenh_id": k})).expect("kênh")).collect())
+        Ok(["chu", "bo", "me", "khach", "la"].iter().chain(&DONG_NGUOI).map(|k| serde_json::from_value(json!({"kenh_id": k})).expect("kênh")).collect())
     }
     fn gui_tin(&self, k: KenhDich, nd: Value) -> BoxFuture<'_, Result<Value, String>> {
-        self.0.lock().expect("khoá").push((k.kenh_id, nd["van_ban"].as_str().unwrap_or("").to_string()));
-        Box::pin(async { Ok(json!({"ok": true})) })
+        let chu = nd["van_ban"].as_str().unwrap_or("").to_string();
+        // Kênh chậm: giữ chỗ gửi một lúc như mạng thật.
+        let cham = Duration::from_millis(if chu.contains("kênh chậm") { 400 } else { 0 });
+        self.0.lock().expect("khoá").push((k.kenh_id, chu));
+        Box::pin(async move {
+            tokio::time::sleep(cham).await;
+            Ok(json!({"ok": true}))
+        })
     }
 }
 
@@ -184,7 +193,9 @@ impl Canh {
     async fn dung(cau_hinh: Value, kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) -> Self {
         let tam = Tam::tao(&["tro-ly"]);
         let nguoi = |id: &str, vai: &str| json!({"module": "kenh-gia", "nguoi_id": id, "vai": vai});
-        tam.ghi("kenh_vao.json", &json!({"nguoi": [nguoi("chu", "quan_tri"), nguoi("bo", "quan_tri"), nguoi("me", "nguoi_dung"), nguoi("khach", "chi_xem")]}));
+        let mut so = vec![nguoi("chu", "quan_tri"), nguoi("bo", "quan_tri"), nguoi("me", "nguoi_dung"), nguoi("khach", "chi_xem")];
+        so.extend(DONG_NGUOI.map(|id| nguoi(id, "nguoi_dung")));
+        tam.ghi("kenh_vao.json", &json!({"nguoi": so}));
         tam.ghi("bi_mat/kenh-gia.json", &json!({"webhook_secret": CUA}));
         let st = tam.trang_thai();
         let (ma, v) = qt(&st, "POST", "/api/modules/tro-ly/cai", json!({"cau_hinh": cau_hinh})).await;
@@ -773,6 +784,24 @@ async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
     assert!(moi_het.contains(&("chu".into(), "⏰ Đã làm theo hẹn: Bật · Đèn bếp".into())), "{moi_het:?}");
     assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat".to_string()]);
     assert!(hen_trong_kho(&c).is_empty(), "nhắc một lần xong thì hết");
+}
+
+/// Nhiều người có nhắc cùng giờ hơn số chỗ gửi cùng lúc: ai cũng nhận đúng một tin, không ai mất vì cổng gửi ra đang đầy.
+#[tokio::test]
+async fn nhieu_nguoi_cung_gio_khong_ai_mat_nhac() {
+    let c = Canh::dung(json!({"nhip_hen_giay": "1"}), |t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"hen": {"sau_phut": 30, "noi_dung": "kênh chậm"}}) }).await;
+    for n in DONG_NGUOI {
+        c.nhan(n, "nhac giup").await;
+    }
+    assert_eq!(hen_trong_kho(&c).len(), DONG_NGUOI.len());
+    let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
+    let truoc = c.kenh.0.lock().expect("khoá").len();
+    rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
+    // Đủ cho nhịp 1 s, lượt gửi 400 ms, một lần chờ chỗ 1 s, và một nhịp nữa để thấy không có tin thừa.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let mut toi: Vec<String> = c.kenh.0.lock().expect("khoá")[truoc..].iter().map(|(n, _)| n.clone()).collect();
+    toi.sort();
+    assert_eq!(toi, DONG_NGUOI);
 }
 
 /// Công tắc dừng chặn mọi việc làm thay mà trò chuyện vẫn chạy; trần mỗi giờ chặn việc thứ N+1 kể cả khi AI cứ đòi làm.
