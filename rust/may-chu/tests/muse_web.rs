@@ -123,6 +123,8 @@ enum Kieu {
     Ve,
     /// Nhận lời nhắn rồi ngắt kết nối.
     Ngat,
+    /// Trả lời lần hỏi lấy mốc rồi giữ kết nối mà không đọc gì nữa.
+    NgungDoc,
     /// `/api/auth/check` trả mã này kèm thân này.
     TuChoi(u16, Value),
     /// Lịch sử trò chuyện CHUNG của tài khoản, sống qua các kết nối (Muse thật chỉ có một cuộc trò chuyện chính): mỗi lời nhắn
@@ -157,6 +159,8 @@ struct Gia {
     nhan: Arc<Mutex<Vec<(String, Value)>>>,
     /// Số lần máy ảo bị hỏi lịch sử.
     so_lan_hoi: Arc<std::sync::atomic::AtomicUsize>,
+    /// Lúc máy ảo nhận từng lần hỏi lịch sử.
+    luc_hoi: Arc<Mutex<Vec<std::time::Instant>>>,
     /// Lịch sử chung theo tài khoản, cho kiểu `Chung`.
     chung: Arc<Mutex<HashMap<String, Chung>>>,
     /// Mỗi lần nhận lời nhắn của kiểu `Chung`: (số lần đã hỏi lịch sử, số tin trợ lý đã xong) ngay lúc đó.
@@ -279,6 +283,11 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
                 tokio::spawn(async move {
                     for (cho, chu, xong) in buoc_kb {
                         tokio::time::sleep(Duration::from_millis(cho)).await;
+                        // Bước mở đầu bằng `[moi]` là một tin MỚI (mã khác), như ảnh tới muộn sau tin «Đang vẽ».
+                        let (ma, chu) = match chu.strip_prefix("[moi]") {
+                            Some(c) => (format!("{ma}-moi"), c.to_string()),
+                            None => (ma.clone(), chu),
+                        };
                         let mut p = json!({"message_id": ma, "display_text": chu});
                         // Bước mở đầu bằng `[anh]` mang kèm một ảnh (bỏ tiền tố khỏi chữ), như tin vẽ xong của Muse.
                         if let Some(chu) = chu.strip_prefix("[anh]") {
@@ -299,6 +308,7 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
         } else {
             assert_eq!(duong, "/chat/history?limit=15");
             g.so_lan_hoi.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            g.luc_hoi.lock().expect("khoá").push(std::time::Instant::now());
             let mut sk = vec![json!({"event_name": "message.assistant", "seq": 7, "payload": {"message_id": "cu", "content": "tin cũ"}})];
             if matches!(kieu, Kieu::Chung(_)) {
                 sk = g.chung.lock().expect("khoá").get(&tk).map(|c| c.sk.clone()).unwrap_or_default();
@@ -331,6 +341,9 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
             if ws.send(Message::binary(dem[..n].to_vec())).await.is_err() {
                 return;
             }
+        }
+        if matches!(kieu, Kieu::NgungDoc) {
+            std::future::pending::<()>().await;
         }
     }
 }
@@ -725,6 +738,10 @@ async fn luot_ve_anh_da_xong_theo_status_thi_luot_sau_khong_cho() {
     let app = app_co_phien(&tam, &url, &["a"]);
     let (sau_ve, hoi_truoc_khi_gui, _) = ve_roi_chat(&g, &app, true).await;
     assert_eq!(hoi_truoc_khi_gui, sau_ve + 1, "chat kế phải chỉ hỏi một lần lấy mốc rồi gửi");
+    // Lần hỏi xác nhận phải cách lần thấy ảnh ít nhất một nhịp (20 ms ở nhịp test): hỏi ngay thì chẳng xác nhận được gì.
+    let luc = g.luc_hoi.lock().expect("khoá").clone();
+    let cach = luc[sau_ve - 1] - luc[sau_ve - 2];
+    assert!(cach >= Duration::from_millis(19), "hỏi xác nhận quá sớm: {cach:?}");
 }
 
 /// Đối chứng: tin vẽ không mang `status` thì chưa chắc Muse hết viết, dấu ở lại và lượt sau vẫn chờ (không nới an toàn).
@@ -784,4 +801,107 @@ async fn tra_loi_dai_hon_han_tong_ma_chu_van_ra_deu_thi_nhan_du() {
     let (st, v) = chat(&app, "dài").await;
     assert!(bat_dau.elapsed() > Duration::from_secs(3), "câu trả lời phải dài hơn hạn tổng 3 s: {:?}", bat_dau.elapsed());
     assert_eq!((st, noi_dung(&v)), (200, day_du.as_str()), "bị cắt giữa chừng: {v}");
+}
+
+/// Chữ ra đều mãi không dứt: hạn theo im lặng được lùi mỗi lần có chữ, nhưng trần cả lượt (6 s ở nhịp test; 30 phút thật) vẫn chặn lại, và
+/// câu bị cắt phải báo lỗi chứ không trông như câu đủ.
+#[tokio::test(flavor = "multi_thread")]
+async fn chu_ra_mai_khong_dut_thi_tran_ca_luot_van_nha_khoa() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban_chung(|_| (0..150).map(|i| (100, format!("câu {i}"), false)).collect()));
+    let (st, v) = tokio::time::timeout(Duration::from_secs(10), chat(&app, "kể mãi")).await.expect("lượt không có trần");
+    assert_eq!((st, &v["error"]["code"]), (504, &json!("timeout")), "{v}");
+}
+
+/// Máy ảo giữ kết nối mà ngừng đọc giữa lúc nhận ảnh lớn: lượt phải dừng có hạn; chưa rõ lời nhắn đã tới hay chưa nên không hỏi tài khoản
+/// khác, và lượt sau vẫn phải chờ như sau một lượt dở dang.
+#[tokio::test(flavor = "multi_thread")]
+async fn may_ao_ngung_doc_giua_luc_gui_thi_dung_co_han_va_giu_dau_do_dang() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a", "b"]);
+    g.dat("a", Kieu::NgungDoc);
+    g.dat("b", tra(&["không được gọi tới"]));
+    // Phải lớn hơn hẳn bộ đệm gửi và nhận của hệ điều hành (tới khoảng 10 MB trên loopback) thì việc gửi mới đứng.
+    let mut anh = ANH.to_vec();
+    anh.resize(11_900_000, 0);
+    let anh = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &anh);
+    let nd = json!([{"type": "text", "text": "xem"}, {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{anh}")}}]);
+    let than = json!({"model": "muse2api/muse", "messages": [{"role": "user", "content": nd}]});
+    let (st, t) = tokio::time::timeout(Duration::from_secs(15), goi(&app, "POST", "/v1/chat/completions", than)).await.expect("gửi đứng vô hạn");
+    assert!(st == 504 && t.contains("chưa rõ đã tới hay chưa"), "{st} {t}");
+    assert!(g.da_nhan().is_empty(), "không được hỏi tài khoản khác");
+
+    g.dat("a", kich_ban(|_| vec![(30, "B", false), (30, "B xong", true)]));
+    let truoc = g.so_lan_hoi.load(Ordering::SeqCst);
+    let (st, b) = tokio::time::timeout(Duration::from_secs(8), chat(&app, "B")).await.expect("khoá tài khoản bị giữ");
+    assert_eq!((st, noi_dung(&b)), (200, "B xong"), "{b}");
+    let hoi = g.luc_gui.lock().expect("khoá")[0].0 - truoc;
+    assert!(hoi > 1, "dấu dở dang phải còn: lượt sau hỏi {hoi} lần trước khi gửi");
+}
+
+// ── Lượt vẽ bỏ cuộc mà ảnh tới muộn dưới mã tin mới ──
+
+async fn ve_tao(app: &Router) -> (u16, String) {
+    goi(app, "POST", "/v1/images/generations", json!({"model": "muse2api/muse-anh", "prompt": "quả táo"})).await
+}
+
+/// Lượt vẽ nhắn «Đang vẽ» (đã `completed`) rồi im; `anh_sau` là lúc ảnh tới dưới mã tin mới. Lượt khác trả lời trong khoảng một giây.
+fn ve_muon(anh_sau: Option<u64>) -> Kieu {
+    kich_ban_chung(move |chu| {
+        if chu.contains("Generate an image") {
+            let mut b = vec![(30, "Đang vẽ".to_string(), true)];
+            b.extend(anh_sau.map(|ms| (ms, "[moi][anh]Ảnh của A".to_string(), true)));
+            b
+        } else {
+            let mut b: Vec<_> = (1..=8).map(|i| (120, format!("B {i}"), false)).collect();
+            b.push((120, "B xong".into(), true));
+            b
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn anh_toi_muon_duoi_ma_tin_moi_khong_lot_sang_luot_sau() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    // A bỏ cuộc sau 1 s im lặng; theo luật cũ B thấy tin «Đang vẽ» đã xong nên gửi gần như ngay, ảnh ở 1,6 s rơi đúng lúc B đang được trả lời.
+    g.dat("a", ve_muon(Some(1600)));
+    let (st, t) = ve_tao(&app).await;
+    assert!(st == 502 && t.contains("no_image"), "{t}");
+    let (st, b) = tokio::time::timeout(Duration::from_secs(8), chat(&app, "B")).await.expect("B không được treo");
+    assert_eq!((st, noi_dung(&b)), (200, "B xong"), "tin của A lọt sang B: {b}");
+    assert_eq!(g.luc_gui.lock().expect("khoá")[1].1, 2, "B chỉ được gửi sau khi ảnh của A đã tới");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tai_khoan_con_no_anh_thi_luot_sau_dung_tai_khoan_khac() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a", "b"]);
+    g.dat("a", ve_muon(None));
+    g.dat("b", tra(&["b trả lời"]));
+    assert_eq!(ve_tao(&app).await.0, 502);
+    let (st, v) = chat(&app, "B").await;
+    assert_eq!((st, noi_dung(&v)), (200, "b trả lời"), "{v}");
+    let nhan = g.da_nhan();
+    assert_eq!((nhan.len(), nhan[1].0.as_str()), (2, "b"), "{nhan:?}");
+}
+
+/// Ảnh không bao giờ tới và không có tài khoản khác: lượt sau chờ tới hạn của lượt vẽ (3 s sau chữ cuối ở nhịp test) rồi vẫn được phục vụ.
+#[tokio::test(flavor = "multi_thread")]
+async fn anh_khong_bao_gio_toi_thi_het_han_luot_sau_van_duoc_phuc_vu() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", ve_muon(None));
+    let bat_dau = std::time::Instant::now();
+    assert_eq!(ve_tao(&app).await.0, 502);
+    let (st, b) = tokio::time::timeout(Duration::from_secs(8), chat(&app, "B")).await.expect("B không được treo");
+    assert_eq!((st, noi_dung(&b)), (200, "B xong"), "{b}");
+    // Hạn của lượt vẽ là 3 s sau chữ cuối, rồi B trả lời mất hơn 1 s; luật cũ xong cả hai lượt trong khoảng 2,2 s.
+    assert!(bat_dau.elapsed() >= Duration::from_millis(3900), "không chờ hạn của lượt vẽ: {:?}", bat_dau.elapsed());
 }

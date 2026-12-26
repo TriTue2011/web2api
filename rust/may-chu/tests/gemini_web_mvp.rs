@@ -269,6 +269,11 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
                             .body(Body::from(out))
                             .expect("resp");
                     }
+                    // Gemini sửa đoạn đã viết: bản sau đổi chữ, hay ngắn hơn bản trước.
+                    if let Some((truoc, sau)) = hv.strip_prefix("sua:").and_then(|c| c.split_once('|')) {
+                        let out = format!(")]}}'\n{}\n{}\n", tao_khung_wrb(truoc), tao_khung_wrb(sau));
+                        return Response::builder().status(StatusCode::OK).body(Body::from(out)).expect("resp");
+                    }
                     let custom = {
                         let mut q = st.phan_hoi_tuy_chon.lock().expect("lock");
                         if q.is_empty() {
@@ -1125,4 +1130,59 @@ async fn test_duong_truyen_moi_botguard_va_process_session() {
     assert!(http_hdrs.contains("x-goog-ext-73010990-bin:"));
     assert!(http_hdrs.contains("x-goog-ext-525005358-bin:"));
     assert!(terminated.load(Ordering::Relaxed) >= 1_usize);
+}
+
+/// Dựng cổng với một hay nhiều tài khoản theo cách cư xử `che_do`, hỏi một câu; trả (mã, thân).
+async fn hoi_mot_cau(nhan: &str, che_do: &[&str], stream: bool) -> (StatusCode, Vec<u8>) {
+    let tmp = ThuMucTam::tao(nhan);
+    let ten = |i: usize| format!("psid-{nhan}-{i}");
+    let (base_url, mock_srv) = chay_mock_gemini(MockGeminiState {
+        che_do_theo_psid: che_do.iter().enumerate().map(|(i, c)| (ten(i), (*c).to_string())).collect(),
+        ..Default::default()
+    })
+    .await;
+    let ck: Vec<String> = (0..che_do.len()).map(|i| format!("__Secure-1PSID={}; __Secure-1PSIDTS=ts-1", ten(i))).collect();
+    let tep = ghi_tep_cookie_0600(tmp.path(), "cookies.json", json!(ck).to_string().as_bytes());
+    let app = app_voi_cau_hinh(cau_hinh_tu_map(
+        tmp.path(),
+        &[("W2A_GEMINI_COOKIES_FILE", &tep.to_string_lossy()), ("W2A_GEMINI_BASE_URL", &base_url), ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")],
+    ));
+    let than = json!({"model": "gemini-web/gemini-3-flash", "stream": stream, "messages": [{"role": "user", "content": "chào"}]});
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/chat/completions")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(than.to_string()))
+        .expect("req");
+    let resp = app.oneshot(req).await.expect("resp");
+    let ma = resp.status();
+    let b = to_bytes(resp.into_body(), 1024 * 1024).await.expect("thân").to_vec();
+    mock_srv.abort();
+    (ma, b)
+}
+
+/// Gemini sửa đoạn đã viết thì đường không stream trả đúng bản toàn văn cuối (đổi chữ, hay ngắn hơn bản trước), kể cả khi tài khoản đầu
+/// ra chữ dở rồi hỏng và tài khoản sau làm tiếp.
+#[tokio::test]
+async fn khong_stream_tra_ban_cuoi_khi_gemini_sua_doan_da_viet() {
+    let ca: [(&str, &[&str], &str); 3] = [
+        ("sua-doi", &["sua:Xin chào Lan|Xin chào Mai!"], "Xin chào Mai!"),
+        ("sua-ngan", &["sua:Xin chào Lan nhé|Xin chào"], "Xin chào"),
+        ("sua-doi-tk", &["stream_loi", "sua:Xin chào Lan|Xin chào Mai!"], "Xin chào Mai!"),
+    ];
+    for (nhan, che_do, mong) in ca {
+        let (ma, b) = hoi_mot_cau(nhan, che_do, false).await;
+        let v: Value = serde_json::from_slice(&b).expect("json");
+        assert_eq!((ma, &v["choices"][0]["message"]["content"]), (StatusCode::OK, &json!(mong)), "{nhan}: {v}");
+    }
+}
+
+/// Đường stream không rút lại được chữ đã gửi, nên giữ cách cũ: phát tiếp từ chỗ bắt đầu khác.
+#[tokio::test]
+async fn stream_van_phat_tiep_tu_cho_khac_khi_gemini_sua() {
+    let (ma, b) = hoi_mot_cau("sua-stream", &["sua:Xin chào Lan|Xin chào Mai!"], true).await;
+    let chu: Vec<String> =
+        phan_tich_sse(&b).iter().filter_map(|e| e["choices"][0]["delta"]["content"].as_str().map(str::to_string)).collect();
+    assert_eq!((ma, chu), (StatusCode::OK, vec!["Xin chào Lan".to_string(), "Mai!".into()]));
 }

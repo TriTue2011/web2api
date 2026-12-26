@@ -1804,6 +1804,7 @@ async fn test_set_cookie_ap_truoc_kiem_429_va_5xx() {
         None,
         1024 * 1024,
         Duration::from_secs(5_u64),
+        false,
         tx,
     )
     .await

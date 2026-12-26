@@ -152,6 +152,8 @@ struct TuyChonChat {
     thinking_level: Option<MucSuyLuan>,
     tep: Vec<TepVao>,
     cong_cu: CongCu,
+    /// Người gọi gom trọn câu trả lời: chỉ nhận bản toàn văn cuối, không nhận từng đoạn.
+    chi_ban_cuoi: bool,
 }
 
 impl TuyChonChat {
@@ -1192,6 +1194,7 @@ impl GeminiWebLoi {
                 personal_context_disabled: None,
                 tep: Vec::new(),
                 cong_cu: tuy_chon.cong_cu,
+                chi_ban_cuoi: tuy_chon.chi_ban_cuoi,
             };
             let tx_anh = tx.clone();
 
@@ -1384,6 +1387,7 @@ impl GeminiWebLoi {
                 Some(&header_them),
                 self.max_resp_bytes,
                 self.timeout_dur,
+                tuy_chon.chi_ban_cuoi,
                 tx,
             )
             .await;
@@ -1744,6 +1748,7 @@ impl GeminiWebLoi {
             thinking_level,
             tep,
             cong_cu: CongCu::Khong,
+            chi_ban_cuoi: !stream,
         };
         // Tài khoản biết chắc là không có model này thì bỏ qua, không đổi sang model khác.
         let ds: Vec<BanSaoTaiKhoan> = self
@@ -2002,7 +2007,7 @@ impl GeminiWebLoi {
             kieu: a.kieu,
             du_lieu: a.du_lieu.clone(),
         });
-        let tuy_chon = TuyChonChat { temporary: self.chat_tam_mac_dinh, tep: tep.collect(), cong_cu: CongCu::Ve, ..Default::default() };
+        let tuy_chon = TuyChonChat { temporary: self.chat_tam_mac_dinh, tep: tep.collect(), cong_cu: CongCu::Ve, chi_ban_cuoi: true, ..Default::default() };
         let (mut loi_cuoi, mut cho) = (None, None);
         for tk in self.thu_tu_tai_khoan(VIEC_VE) {
             let (tx, mut rx) = mpsc::channel::<String>(64);
@@ -2058,7 +2063,7 @@ impl GeminiWebLoi {
         let ten_model = self.giai_ten_model(None).await?;
         let tep = yc.anh.iter().map(|a| TepVao { ten: format!("anh-dau.{}", a.kieu.trim_start_matches("image/")), kieu: a.kieu, du_lieu: a.du_lieu.clone() });
         let cong_cu = CongCu::Video { doc: yc.ti_le.is_some_and(|r| r < 1.0) };
-        let tuy_chon = TuyChonChat { temporary: self.chat_tam_mac_dinh, tep: tep.collect(), cong_cu, ..Default::default() };
+        let tuy_chon = TuyChonChat { temporary: self.chat_tam_mac_dinh, tep: tep.collect(), cong_cu, chi_ban_cuoi: true, ..Default::default() };
         let (mut loi_cuoi, mut cho, mut chi_chu) = (None, None, None::<String>);
         for tk in self.thu_tu_tai_khoan(VIEC_VIDEO) {
             let (tx, mut rx) = mpsc::channel::<String>(64);

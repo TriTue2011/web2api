@@ -160,6 +160,23 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
         let pb = B64.decode(v["payload"].as_str().expect("payload")).expect("b64");
         let hoi = String::from_utf8_lossy(&pb).into_owned();
         so.lock().expect("khoá").push((khoa.clone(), pb));
+        if hoi.contains("chỉ nhịp") || hoi.contains("nhịp xen chữ") {
+            // Khung nhịp đều đặn; «xen chữ» thì cứ 0,6 s có thêm một khung trả lời, xong sau 1,8 s.
+            for i in 1..=100 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                if ws.send(khung(0x0c, &[0, 0])).await.is_err() {
+                    return;
+                }
+                if hoi.contains("nhịp xen chữ") && i % 6 == 0 {
+                    let c = "Một hai ba".split(' ').take(i / 6).collect::<Vec<_>>().join(" ");
+                    let _ = ws.send(tra(&json!([chu(&c)]), (i == 18).then_some(c.as_str()))).await;
+                    if i == 18 {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
         let nghi = json!({"__typename": "GenAIBotThinkingStatusPrimitive", "title": "đang nghĩ"});
         let anh = json!({"__typename": "GenAIImagePrimitive", "source": {"source_type": "IMAGE_GEN"}, "full_image": {"url": format!("{goc}/anh.png?a=1")}});
         let ra = if khoa == "tuchoi" {
@@ -599,4 +616,27 @@ async fn khung_gui_lap_khong_lam_nhan_doi_chu() {
     let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("xin chào, khung lặp", false)).await;
     let v: Value = serde_json::from_str(&t).expect("json");
     assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Chào anh")), "{t}");
+}
+
+fn hoi_chu(c: &str, stream: bool) -> Value {
+    json!({"model": "meta-ai/fast", "stream": stream, "messages": [{"role": "user", "content": c}]})
+}
+
+/// Máy chủ chỉ gửi khung nhịp, không bao giờ trả lời: phải báo hết giờ (hạn 1 s ở máy giả; 15 phút thật), không để khách chờ mãi.
+#[tokio::test(flavor = "multi_thread")]
+async fn chi_co_khung_nhip_thi_het_gio() {
+    let (_tam, so, app) = dung(&["tot", "du-phong"]).await;
+    let cho = std::time::Duration::from_secs(5);
+    let (ma, t) = tokio::time::timeout(cho, goi(&app, "/v1/chat/completions", hoi_chu("chỉ nhịp", false))).await.expect("khung nhịp làm khách chờ mãi");
+    assert!(ma == 504 && t.contains("timeout"), "{ma} {t}");
+    assert_eq!(so.lock().expect("khoá").len(), 1, "câu hỏi đã gửi thì không hỏi lại bằng tài khoản khác");
+}
+
+/// Trả lời dài hơn hạn mà chữ vẫn tới trong từng quãng ngắn hơn hạn thì nhận đủ.
+#[tokio::test(flavor = "multi_thread")]
+async fn nhip_xen_chu_dai_hon_han_van_nhan_du() {
+    let (_tam, _, app) = dung(&["tot"]).await;
+    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_chu("nhịp xen chữ", false)).await;
+    let v: Value = serde_json::from_str(&t).expect("json");
+    assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Một hai ba")), "{t}");
 }
