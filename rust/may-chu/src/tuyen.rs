@@ -490,10 +490,6 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
 /// Chạy một lượt chat đã qua cổng chung (dùng bởi `/v1/chat/completions` và `/v1/responses`).
 pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
     let YeuCauJson { danh_tinh, giu, snap, headers: req_headers, than } = yc;
-    let than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
-        Ok(t) => t,
-        Err(e) => return e.into_response(),
-    };
     let nhip = Duration::from_secs_f64(state.cau_hinh.sse_giu_giay);
 
     let stream = match than.get("stream") {
@@ -511,9 +507,15 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
     };
 
     // Model do module cung cấp riêng (trợ lý nhà): chỉ quản trị khớp mã mới vào đây; còn lại đi đường thường, nơi nó là model lạ.
+    // Đứng TRƯỚC bước đổi tệp thành chữ: chữ trong tệp của người khác mà nhập vào lời chủ nhà thì thành lệnh điều khiển nhà. Còn là
+    // khối tệp thì model này từ chối.
     if let Some(m) = crate::v1_model_module::tim(state, &danh_tinh, &than) {
         return crate::v1_model_module::tra_loi(m, &danh_tinh, &than, stream, giu, nhip).await;
     }
+    let than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
 
     let snap_rs = snap.thanh_snapshot_chon_model();
     let model_opt = than.get("model").and_then(|v| v.as_str()).map(str::to_string);

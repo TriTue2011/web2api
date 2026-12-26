@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::module_rust::sach;
+use crate::module_rust::{sach, vo_hinh};
 use crate::quan_tri::thiet_bi::{cac_hanh_dong_ho_tro, lay_luoc_do_tham_so};
 
 /// Mỗi mục hiện nhiều nhất ngần này hành động; phần còn lại AI tự tìm.
@@ -204,8 +204,26 @@ pub(super) fn ta_tham_so(ts: &Map<String, Value>) -> String {
     if ts.is_empty() {
         return String::new();
     }
-    let ds: Vec<String> = ts.iter().map(|(k, v)| format!("{}: {}", sach(k, 40), cat_bao_con(&mot_dong(v, usize::MAX), 120))).collect();
+    let ds: Vec<String> = ts
+        .iter()
+        .map(|(k, v)| {
+            let gia_tri = match v {
+                Value::String(s) => s.clone(),
+                Value::Null => String::new(),
+                v => v.to_string(),
+            };
+            format!("{}: {}", hien_du(k, 40), hien_du(&gia_tri, 120))
+        })
+        .collect();
     format!(" ({})", cat_bao_con(&ds.join(", "), 400))
+}
+
+/// Chữ sắp gửi đi, viết cho người duyệt: cả phần bị cắt lẫn ký tự mắt không thấy đều được nêu ra, vì chúng vẫn nằm trong bản gửi.
+fn hien_du(s: &str, dai: usize) -> String {
+    let mot = s.replace(['\n', '\r', '\t'], " ");
+    let (an, thay): (Vec<char>, Vec<char>) = mot.chars().partition(|c| c.is_control() || vo_hinh(*c));
+    let ra = cat_bao_con(thay.into_iter().collect::<String>().trim(), dai);
+    if an.is_empty() { ra } else { format!("{ra} (CÓ {} KÝ TỰ ẨN)", an.len()) }
 }
 
 fn cat_bao_con(s: &str, dai: usize) -> String {
@@ -273,6 +291,17 @@ mod tests {
         assert!(dai.contains("CÒN 2880 KÝ TỰ CHƯA HIỆN"), "{dai}");
         let nhieu: Map<String, Value> = (0..12).map(|i| (format!("k{i}"), json!("b".repeat(100)))).collect();
         assert!(ta_tham_so(&nhieu).ends_with("KÝ TỰ CHƯA HIỆN))"), "{}", ta_tham_so(&nhieu));
+    }
+
+    /// Tên tham số dài và ký tự mắt không thấy cũng là chỗ giấu dữ liệu gửi đi: phải được nêu ra như giá trị dài.
+    #[test]
+    fn tham_so_neu_ten_dai_va_ky_tu_an() {
+        let ts = |v: Value| ta_tham_so(&v.as_object().cloned().unwrap_or_default());
+        let ten = ts(json!({format!("truy_van{}", "x".repeat(100)): "a"}));
+        assert!(ten.contains("CÒN 68 KÝ TỰ CHƯA HIỆN"), "{ten}");
+        assert_eq!(ts(json!({"q": "gi\u{200B}á\u{E0041}"})), " (q: giá (CÓ 2 KÝ TỰ ẨN))");
+        assert_eq!(ts(json!({"q\u{2060}": "dòng một\ndòng hai"})), " (q (CÓ 1 KÝ TỰ ẨN): dòng một dòng hai)");
+        assert_eq!(ts(json!({"muc": 5, "bat": true})), " (bat: true, muc: 5)");
     }
 
     /// Khuôn trạng thái chung của module: AI đọc giá trị và đơn vị, không đọc khối JSON.

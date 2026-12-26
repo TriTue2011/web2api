@@ -62,7 +62,7 @@ fn loi_dau_vao(tin: &str) -> LoiApi {
     LoiApi::new(400, tin, Some("invalid_request_error"), Some("invalid_request"))
 }
 
-/// Tin `user` cuối, dạng chữ. Khối không phải chữ (ảnh, âm thanh) bị từ chối: model này chỉ đọc chữ.
+/// Tin `user` cuối, dạng chữ. Khối không phải chữ (ảnh, âm thanh, tệp) bị từ chối: model này chỉ đọc lời người dùng tự gõ.
 fn cau_cuoi(than: &Value) -> Result<String, LoiApi> {
     chi_nhan_chu(than)?;
     let tin = than["messages"].as_array().map_or(&[][..], Vec::as_slice);

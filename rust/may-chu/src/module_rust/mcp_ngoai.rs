@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
 
-use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, doc_mang, khach_http, phan_loai_loi};
+use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, doc_mang, khach_http, phan_loai_loi, vo_hinh};
 use crate::crypto::sha256_hex;
 use crate::doc_sse::DocSse;
 use crate::quan_tri::thiet_bi::{NguonThucThe, json_chuan_sap_xep};
@@ -123,11 +123,6 @@ fn ten_may_hop_le(s: &str) -> bool {
 /// Cùng luật với khách MCP của Ralo: tên công cụ ngoài đi vào mã thực thể nên chỉ nhận bộ chữ hẹp.
 fn ten_an_toan(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-}
-
-/// Ký tự không nhìn thấy nhưng đọc được bằng máy (độ rộng bằng không, đổi chiều chữ, thẻ Unicode): dùng để giấu lời ra lệnh.
-fn vo_hinh(c: char) -> bool {
-    matches!(c, '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{034F}' | '\u{180E}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E01EF}')
 }
 
 /// Một dòng chữ gọn: khoảng trắng thành dấu cách, bỏ ký tự điều khiển và vô hình.

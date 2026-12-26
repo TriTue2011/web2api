@@ -602,6 +602,11 @@ pub fn sach(s: &str, toi_da: usize) -> String {
     s.trim().chars().take(toi_da).collect()
 }
 
+/// Ký tự không nhìn thấy nhưng đọc được bằng máy (độ rộng bằng không, đổi chiều chữ, thẻ Unicode): dùng để giấu lời ra lệnh.
+pub(crate) fn vo_hinh(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{034F}' | '\u{180E}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E01EF}')
+}
+
 /// Tên máy TỰ KHAI qua mạng (DHCP `host-name`, tên máy khách trên router wifi): máy nào trong mạng cũng tự đặt được, kể cả một câu
 /// ra lệnh cho trợ lý. Giữ đúng bộ chữ của tên máy theo chuẩn (RFC 952/1123: chữ cái, chữ số, «-», «.»); ký tự khác thành «-»,
 /// gộp «-» liền nhau, cắt độ dài. Tên hợp lệ giữ nguyên; một câu không còn khoảng trắng hay dấu câu để đọc như lời nói.
