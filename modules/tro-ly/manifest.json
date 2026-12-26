@@ -80,7 +80,7 @@
       "kieu": "chuoi",
       "bat_buoc": false,
       "mac_dinh": "60",
-      "mo_ta": "Số việc tối đa trợ lý làm thay trong một giờ, mọi người gộp lại. Chạm trần thì việc mới bị chặn và trợ lý báo lại, để một vòng lặp hỏng không bật tắt thiết bị liên tục."
+      "mo_ta": "Số việc tối đa trợ lý làm thay cho mỗi người trong một giờ. Chạm trần thì việc mới bị chặn và trợ lý báo lại, để một vòng lặp hỏng không bật tắt thiết bị liên tục."
     }
   ]
 }

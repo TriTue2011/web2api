@@ -19,6 +19,8 @@ const NHO_DAI: usize = 300;
 const TIN_DAI: usize = 6000;
 const BAI_HOC_NGAY: i64 = 180;
 const NHAT_KY_NGAY: i64 = 30;
+/// Câu đã chấm đúng/sai được chép riêng, sống lâu hơn nhật ký: đây là bộ câu thật để đo và chọn model.
+const DA_CHAM_GIU: i64 = 2000;
 /// Sổ lỗi việc: nhắc lỗi của thiết bị đang hiện trong ngần này ngày, nhiều nhất ngần này dòng mỗi thiết bị.
 const LOI_VIEC_NGAY: i64 = 14;
 const LOI_VIEC_MOI_MUC: usize = 3;
@@ -41,12 +43,17 @@ CREATE TABLE IF NOT EXISTS hen (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT
 CREATE INDEX IF NOT EXISTS hen_toi ON hen (luc_toi);
 CREATE INDEX IF NOT EXISTS hen_nguoi ON hen (nguoi, id);
 CREATE TABLE IF NOT EXISTS tin_ngoai (id INTEGER PRIMARY KEY, nguoi TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS da_cham (luot INTEGER PRIMARY KEY, nguoi TEXT NOT NULL, hoi TEXT NOT NULL, dap TEXT NOT NULL, model TEXT, dung INTEGER NOT NULL, tu_nguoi_dung INTEGER NOT NULL, ghi_chu TEXT NOT NULL, luc INTEGER NOT NULL);
 ";
 
 /// Câu trả lời viết ra sau khi đã đọc chữ từ ngoài (thư, trang web, kết quả thiết bị có chữ) có thể mang lệnh cài sẵn. Cờ «đã đọc
 /// dữ liệu ngoài» chỉ sống trong một lượt, nên câu đó (mã ghi ở bảng `tin_ngoai`) KHÔNG vào nguyên văn lượt sau hay bản gộp: thay
 /// bằng dòng này. Cần nội dung thì AI tìm lại bằng `tim_lai`, và đường đó bật lại cờ cho lượt đang chạy.
 const THAY_NGOAI: &str = "(câu trả lời này dùng dữ liệu đọc từ ngoài; cần nội dung thì tìm lại hội thoại cũ)";
+
+/// Lượt `l` cùng câu hỏi `h` và câu trả lời `d` của nó: `$.tin` là mã tin của câu hỏi, câu trả lời là tin kế tiếp của đúng người đó.
+const LUOT_KEM_CHU: &str = "luot l JOIN tin h ON h.id = json_extract(l.ghi, '$.tin') AND h.nguoi = l.nguoi \
+    JOIN tin d ON d.id = (SELECT MIN(id) FROM tin WHERE nguoi = l.nguoi AND id > h.id AND vai = 'assistant')";
 
 /// Biểu thức SQL cho chữ của một tin khi đưa vào lượt sau hay bản gộp. [`THAY_NGOAI`] là hằng, không có dấu nháy.
 fn chu_tin() -> String {
@@ -144,19 +151,24 @@ impl Kho {
         Ok(n)
     }
 
-    /// Ghi một cặp hỏi–đáp; `ngoai`: câu trả lời viết ra sau khi đã đọc chữ từ ngoài (xem [`THAY_NGOAI`]).
-    pub fn them_tin(&self, nguoi: &str, hoi: &str, dap: &str, luc: i64, ngoai: bool) -> Kq<()> {
+    /// Ghi một cặp hỏi–đáp, trả mã tin của câu hỏi; `ngoai`: câu trả lời viết ra sau khi đã đọc chữ từ ngoài (xem [`THAY_NGOAI`]).
+    pub fn them_tin(&self, nguoi: &str, hoi: &str, dap: &str, luc: i64, ngoai: bool) -> Kq<i64> {
         let mut c = self.mo()?;
         let g = c.transaction().map_err(hong)?;
+        let mut ma_hoi = 0;
         for (vai, chu) in [("user", hoi), ("assistant", dap)] {
             g.execute("INSERT INTO tin (nguoi, vai, chu, luc) VALUES (?1, ?2, ?3, ?4)", params![nguoi, vai, an_bi_mat(&chu.chars().take(TIN_DAI).collect::<String>()), luc]).map_err(hong)?;
+            if vai == "user" {
+                ma_hoi = g.last_insert_rowid();
+            }
         }
         if ngoai {
             g.execute("INSERT INTO tin_ngoai (id, nguoi) VALUES (?1, ?2)", params![g.last_insert_rowid(), nguoi]).map_err(hong)?;
         }
         g.execute("DELETE FROM tin WHERE nguoi = ?1 AND id <= (SELECT id FROM tin WHERE nguoi = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)", params![nguoi, TIN_GIU]).map_err(hong)?;
         g.execute("DELETE FROM tin_ngoai WHERE nguoi = ?1 AND id NOT IN (SELECT id FROM tin WHERE nguoi = ?1)", [nguoi]).map_err(hong)?;
-        g.commit().map_err(hong)
+        g.commit().map_err(hong)?;
+        Ok(ma_hoi)
     }
 
     /// Nhớ một điều. Điều đã có (trùng mọi từ) thì chỉ làm mới; trả `None` khi không có gì để nhớ.
@@ -188,7 +200,7 @@ impl Kho {
         self.mo()?.query_row("DELETE FROM nho WHERE nguoi = ?1 AND id = ?2 RETURNING chu", params![nguoi, id], |r| r.get(0)).optional().map_err(hong)
     }
 
-    /// Ghi bài học cho câu hỏi ngay trước đó của người này.
+    /// Ghi bài học cho câu hỏi ngay trước đó của người này; lượt đó vào sổ chấm là «sai» (quản trị đã chấm thì giữ).
     pub fn hoc(&self, nguoi: &str, bai: &str, luc: i64) -> Kq<bool> {
         let c = self.mo()?;
         let cau: Option<String> = c.query_row("SELECT chu FROM tin WHERE nguoi = ?1 AND vai = 'user' ORDER BY id DESC LIMIT 1", [nguoi], |r| r.get(0)).optional().map_err(hong)?;
@@ -197,7 +209,71 @@ impl Kho {
         // Câu từng hiểu sai thì không được đi lối tắt nữa.
         c.execute("DELETE FROM loi_tat WHERE nguoi = ?1 AND cau = ?2", params![nguoi, tach_tu(&cau).join(" ")]).map_err(hong)?;
         c.execute("INSERT INTO bai_hoc (nguoi, cau, bai, luc) VALUES (?1, ?2, ?3, ?4)", params![nguoi, cau, bai, luc]).map_err(hong)?;
+        let truoc: Option<i64> = c.query_row("SELECT MAX(id) FROM luot WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
+        if let Some(luot) = truoc {
+            Self::ghi_cham(&c, luot, false, true, &bai, luc)?;
+        }
         Ok(true)
+    }
+
+    /// Quản trị chấm một lượt. `false`: không có lượt này, hoặc câu của nó đã bị xoá.
+    pub fn cham(&self, luot: i64, dung: bool, ghi_chu: &str, luc: i64) -> Kq<bool> {
+        Self::ghi_cham(&self.mo()?, luot, dung, false, &sach(&an_bi_mat(ghi_chu).replace('\n', " "), NHO_DAI), luc)
+    }
+
+    /// Chép câu hỏi, câu trả lời và model của lượt vào sổ chấm. Lời người dùng không đè lên điều quản trị đã chấm.
+    fn ghi_cham(c: &Connection, luot: i64, dung: bool, tu_nguoi_dung: bool, ghi_chu: &str, luc: i64) -> Kq<bool> {
+        let mut so = c
+            .execute(
+                &format!(
+                    "INSERT INTO da_cham (luot, nguoi, hoi, dap, model, dung, tu_nguoi_dung, ghi_chu, luc) \
+                     SELECT l.id, l.nguoi, h.chu, d.chu, json_extract(l.ghi, '$.model'), ?2, ?3, ?4, ?5 FROM {LUOT_KEM_CHU} WHERE l.id = ?1 \
+                     ON CONFLICT (luot) DO UPDATE SET dung = excluded.dung, tu_nguoi_dung = excluded.tu_nguoi_dung, ghi_chu = excluded.ghi_chu, luc = excluded.luc \
+                     WHERE da_cham.tu_nguoi_dung >= excluded.tu_nguoi_dung"
+                ),
+                params![luot, dung, tu_nguoi_dung, ghi_chu, luc],
+            )
+            .map_err(hong)?;
+        // Hội thoại gốc đã bị tỉa nhưng câu này từng được chấm: quản trị vẫn sửa điểm được trên bản chép.
+        if so == 0 && !tu_nguoi_dung {
+            so = c.execute("UPDATE da_cham SET dung = ?2, tu_nguoi_dung = 0, ghi_chu = ?3, luc = ?4 WHERE luot = ?1", params![luot, dung, ghi_chu, luc]).map_err(hong)?;
+        }
+        c.execute("DELETE FROM da_cham WHERE luot <= (SELECT luot FROM da_cham ORDER BY luot DESC LIMIT 1 OFFSET ?1)", [DA_CHAM_GIU]).map_err(hong)?;
+        Ok(so > 0)
+    }
+
+    /// Các câu gần đây để chấm (`None`: chưa chấm) hoặc đã chấm đúng/sai.
+    pub fn cau_hoi(&self, dung: Option<bool>, so: usize) -> Kq<Vec<Value>> {
+        let c = self.mo()?;
+        let doc = |r: &rusqlite::Row<'_>| {
+            Ok(json!({"ma": r.get::<_, i64>(0)?, "hoi": r.get::<_, String>(1)?, "dap": r.get::<_, String>(2)?, "model": r.get::<_, Option<String>>(3)?, "ghi_chu": r.get::<_, String>(4)?}))
+        };
+        match dung {
+            None => Self::hang(
+                &c,
+                &format!("SELECT l.id, h.chu, d.chu, json_extract(l.ghi, '$.model'), '' FROM {LUOT_KEM_CHU} WHERE l.id NOT IN (SELECT luot FROM da_cham) ORDER BY l.id DESC LIMIT ?1"),
+                [so as i64],
+                doc,
+            ),
+            Some(x) => Self::hang(&c, "SELECT luot, hoi, dap, model, ghi_chu FROM da_cham WHERE dung = ?1 ORDER BY luot DESC LIMIT ?2", params![x, so as i64], doc),
+        }
+    }
+
+    /// Mỗi model: số lượt và thời gian trung bình trong nhật ký còn giữ, số lượt lỗi, số câu đã chấm đúng và sai.
+    pub fn theo_model(&self) -> Kq<Vec<Value>> {
+        Self::hang(
+            &self.mo()?,
+            "WITH l AS (SELECT json_extract(ghi, '$.model') m, json_extract(ghi, '$.ms') ms, json_extract(ghi, '$.loi') loi FROM luot), \
+             n AS (SELECT m, COUNT(*) so, AVG(ms) ms, COUNT(loi) loi FROM l WHERE m IS NOT NULL GROUP BY m), \
+             k AS (SELECT model m, SUM(dung) dung, SUM(1 - dung) sai FROM da_cham WHERE model IS NOT NULL GROUP BY model) \
+             SELECT t.m, COALESCE(n.so, 0), CAST(COALESCE(n.ms, 0) AS INTEGER), COALESCE(n.loi, 0), COALESCE(k.dung, 0), COALESCE(k.sai, 0) \
+             FROM (SELECT m FROM n UNION SELECT m FROM k) t LEFT JOIN n ON n.m = t.m LEFT JOIN k ON k.m = t.m ORDER BY 2 DESC, 1",
+            [],
+            |r| {
+                Ok(json!({"model": r.get::<_, String>(0)?, "so_luot": r.get::<_, i64>(1)?, "ms_trung_binh": r.get::<_, i64>(2)?, "luot_loi": r.get::<_, i64>(3)?,
+                    "dung": r.get::<_, i64>(4)?, "sai": r.get::<_, i64>(5)?}))
+            },
+        )
     }
 
     /// Tìm lại hội thoại cũ: (lúc, vai, chữ, có dùng dữ liệu đọc từ ngoài không) — xem [`THAY_NGOAI`].
@@ -414,7 +490,7 @@ impl Kho {
     pub fn xoa_het(&self, nguoi: &str) -> Kq<()> {
         let mut c = self.mo()?;
         let g = c.transaction().map_err(hong)?;
-        for bang in ["tin", "tin_ngoai", "nguoi", "nho", "bai_hoc", "loi_tat", "luot", "loi_viec", "hen"] {
+        for bang in ["tin", "tin_ngoai", "nguoi", "nho", "bai_hoc", "loi_tat", "luot", "loi_viec", "hen", "da_cham"] {
             g.execute(&format!("DELETE FROM {bang} WHERE nguoi = ?1"), [nguoi]).map_err(hong)?;
         }
         g.commit().map_err(hong)
@@ -471,6 +547,40 @@ mod tests {
         assert_eq!(k.xem("a").unwrap()["so_tin"], 2);
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(p.join("tro_ly.sqlite")).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(p);
+    }
+
+    #[test]
+    fn cham_dung_luot_va_so_cau_da_cham_song_lau_hon_nhat_ky() {
+        let (p, k) = tam("cham");
+        let luot = |nguoi: &str, hoi: &str, dap: &str, model: &str, luc: i64| {
+            let tin = k.them_tin(nguoi, hoi, dap, luc, false).unwrap();
+            k.ghi_luot(nguoi, luc, &json!({"model": model, "ms": 100, "tin": tin})).unwrap();
+        };
+        luot("a", "mấy độ", "29 độ", "x/1", 10);
+        luot("b", "chuyện của b", "dạ", "x/2", 11);
+        luot("a", "đèn nào bật", "đèn bếp", "x/1", 12);
+        // Người «a» nói câu ngay trước sai: đúng lượt của «a» bị chấm, không phải lượt mới nhất của người khác.
+        luot("b", "câu nữa của b", "vâng", "x/2", 13);
+        assert!(k.hoc("a", "đèn ngoài sân mới là đèn đang bật", 14).unwrap());
+        let sai = k.cau_hoi(Some(false), 10).unwrap();
+        assert_eq!(sai.len(), 1);
+        assert!(sai[0]["hoi"] == "đèn nào bật" && sai[0]["dap"] == "đèn bếp" && sai[0]["model"] == "x/1", "{sai:?}");
+        let chua = k.cau_hoi(None, 10).unwrap();
+        assert_eq!(chua.iter().map(|x| x["hoi"].as_str().unwrap()).collect::<Vec<_>>(), ["câu nữa của b", "chuyện của b", "mấy độ"]);
+        // Quản trị chấm lại được, và lời người dùng sau đó không đè lên.
+        let ma = sai[0]["ma"].as_i64().unwrap();
+        assert!(k.cham(ma, true, "", 15).unwrap() && !k.cham(999, true, "", 15).unwrap());
+        assert!(k.hoc("a", "vẫn sai", 16).unwrap());
+        assert_eq!((k.cau_hoi(Some(true), 10).unwrap().len(), k.cau_hoi(Some(false), 10).unwrap().len()), (1, 0));
+        // Nhật ký hết hạn thì câu đã chấm vẫn còn.
+        luot("b", "mới", "ừ", "x/2", 12 + (NHAT_KY_NGAY + 1) * 86_400);
+        assert_eq!(k.nhat_ky(10).unwrap().len(), 1);
+        assert!(k.cham(ma, true, "đúng rồi", 20).unwrap() && k.cau_hoi(Some(true), 10).unwrap()[0]["ghi_chu"] == "đúng rồi");
+        let m = k.theo_model().unwrap();
+        assert!(m.iter().any(|x| x["model"] == "x/1" && x["dung"] == 1 && x["so_luot"] == 0) && m.iter().any(|x| x["model"] == "x/2" && x["so_luot"] == 1), "{m:?}");
+        k.xoa_het("a").unwrap();
+        assert!(k.cau_hoi(Some(true), 10).unwrap().is_empty(), "xoá hết trí nhớ của ai thì xoá cả câu đã chấm của người đó");
         let _ = std::fs::remove_dir_all(p);
     }
 

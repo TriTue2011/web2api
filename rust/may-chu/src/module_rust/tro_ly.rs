@@ -641,10 +641,12 @@ impl TroLy {
         ghi["ms"] = json!(luc.elapsed().as_millis() as u64);
         let bay_gio = unix_now_secs();
         let ngoai = ghi["ngoai"].as_bool() == Some(true);
-        for kq in [self.kho.them_tin(&ng.khoa, cau_goc, &ra, bay_gio, ngoai), self.kho.ghi_luot(&ng.khoa, bay_gio, &ghi)] {
-            if let Err(e) = kq {
-                tracing::warn!(loi = %e, "tro-ly: không ghi được trí nhớ");
-            }
+        let kq = self.kho.them_tin(&ng.khoa, cau_goc, &ra, bay_gio, ngoai).and_then(|tin| {
+            ghi["tin"] = json!(tin);
+            self.kho.ghi_luot(&ng.khoa, bay_gio, &ghi)
+        });
+        if let Err(e) = kq {
+            tracing::warn!(loi = %e, "tro-ly: không ghi được trí nhớ");
         }
         ra
     }
@@ -1124,12 +1126,16 @@ impl NguonThucThe for TroLy {
         let ds = vec![
             json!({"id": format!("{}.hoi_dap", self.tien_to), "ten": "Hỏi trợ lý", "loai": "cong_cu", "rui_ro_mac_dinh": "ghi", "tinh_nang": [
                 hd("hoi", "Nhắn thử cho trợ lý ngay trên web", "ghi", json!({"cau": {"type": "string", "minLength": 1, "maxLength": 4000, "bi_mat": true}}), &["cau"]),
+                hd("cham", "Chấm một câu trợ lý đã trả lời là đúng hay sai (mã lấy ở «Các câu gần đây»)", "ghi",
+                    json!({"ma": {"type": "integer", "minimum": 1}, "ket_qua": {"type": "string", "enum": ["dung", "sai"]}, "ghi_chu": {"type": "string", "maxLength": 300}}), &["ma", "ket_qua"]),
                 hd("xoa_tri_nho", "Xoá hết những gì trợ lý nhớ về một người", "nguy_hiem", json!({"nguoi": nguoi}), &[]),
             ]}),
             json!({"id": format!("{}.tri_nho", self.tien_to), "ten": "Trí nhớ của trợ lý", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "tinh_nang": [
                 hd("xem_tri_nho", "Xem trợ lý đang nhớ gì về một người", "doc", json!({"nguoi": nguoi}), &[]),
                 hd("nhat_ky", "Các lượt trả lời gần đây: đi đường nào, model nào, mất bao lâu, làm việc gì", "doc",
                     json!({"so": {"type": "integer", "minimum": 1, "maximum": 200}}), &[]),
+                hd("cau_hoi", "Các câu gần đây chưa chấm, hoặc đã chấm đúng, sai; kèm điểm của từng model", "doc",
+                    json!({"loc": {"type": "string", "enum": ["chua_cham", "dung", "sai"]}, "so": {"type": "integer", "minimum": 1, "maximum": 200}}), &[]),
             ]}),
         ];
         Box::pin(async move { Ok(ds) })
@@ -1159,6 +1165,23 @@ impl NguonThucThe for TroLy {
                     self.kho.xoa_het(&k).map(|()| json!({"ok": true}))
                 }
                 "nhat_ky" => self.kho.nhat_ky(ts.get("so").and_then(Value::as_u64).unwrap_or(30) as usize).map(|v| json!({"ok": true, "luot": v})),
+                "cau_hoi" => {
+                    let loc = match ts.get("loc").and_then(Value::as_str) {
+                        Some("dung") => Some(true),
+                        Some("sai") => Some(false),
+                        _ => None,
+                    };
+                    let muc = self.kho.cau_hoi(loc, ts.get("so").and_then(Value::as_u64).unwrap_or(30) as usize)?;
+                    Ok(json!({"ok": true, "muc": muc, "theo_model": self.kho.theo_model()?}))
+                }
+                "cham" => {
+                    let ma = ts.get("ma").and_then(Value::as_i64).ok_or("Cần mã của câu.")?;
+                    let dung = ts.get("ket_qua").and_then(Value::as_str) == Some("dung");
+                    match self.kho.cham(ma, dung, ts.get("ghi_chu").and_then(Value::as_str).unwrap_or(""), unix_now_secs())? {
+                        true => Ok(json!({"ok": true})),
+                        false => Err("Không có câu này, hoặc nội dung của nó đã bị xoá.".into()),
+                    }
+                }
                 _ => Err("Không có hành động này.".into()),
             }
         })

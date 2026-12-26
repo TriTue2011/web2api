@@ -431,6 +431,7 @@ async fn tri_nho_rieng_tung_nguoi_song_qua_khoi_dong_lai() {
 
     // Trí nhớ và đường hỏi thử chỉ dành cho quản trị.
     for (muc, viec, ts) in [("tro_ly.tri_nho", "xem_tri_nho", json!({"nguoi": "kenh-gia:chu"})), ("tro_ly.tri_nho", "nhat_ky", json!({})),
+        ("tro_ly.tri_nho", "cau_hoi", json!({})), ("tro_ly.hoi_dap", "cham", json!({"ma": 1, "ket_qua": "dung"})),
         ("tro_ly.hoi_dap", "hoi", json!({"cau": "x"})), ("tro_ly.hoi_dap", "xoa_tri_nho", json!({"nguoi": "kenh-gia:chu"}))]
     {
         let (d, than) = (format!("/api/thiet-bi/{muc}/hanh-dong"), json!({"hanh_dong": viec, "tham_so": ts, "xac_nhan": true}));
@@ -443,6 +444,14 @@ async fn tri_nho_rieng_tung_nguoi_song_qua_khoi_dong_lai() {
     let so = |v: Value| v["tri_nho"]["nho"].as_array().map(Vec::len);
     assert_eq!(so(lam("tro_ly.tri_nho", "xem_tri_nho", json!({"nguoi": "kenh-gia:chu"})).await), Some(1));
     assert_eq!(lam("tro_ly.tri_nho", "nhat_ky", json!({"so": 1})).await["luot"][0]["luot"]["model"], "gia/mot");
+    // Sổ chấm: người nhắn nói câu trước sai thì tự vào sổ; quản trị chấm lại được.
+    c.ai.dat(|_, _| json!({"bai_hoc": "Hỏi Na là hỏi bé nhà mình", "tra_loi": "Dạ em nhớ"}));
+    c.nhan("chu", "sai rồi, Na nhà mình cơ").await;
+    let sai = lam("tro_ly.tri_nho", "cau_hoi", json!({"loc": "sai"})).await;
+    assert!(sai["muc"][0]["hoi"] == "cl 2" && sai["muc"][0]["dap"] == "vâng" && sai["theo_model"][0]["sai"] == 1, "{sai}");
+    assert_eq!(lam("tro_ly.hoi_dap", "cham", json!({"ma": sai["muc"][0]["ma"], "ket_qua": "dung"})).await["ok"], true);
+    let m = lam("tro_ly.tri_nho", "cau_hoi", json!({})).await;
+    assert!(m["theo_model"][0]["dung"] == 1 && m["theo_model"][0]["sai"] == 0 && m["muc"][0]["hoi"] == "sai rồi, Na nhà mình cơ", "{m}");
     lam("tro_ly.hoi_dap", "xoa_tri_nho", json!({"nguoi": "kenh-gia:chu"})).await;
     assert_eq!(so(lam("tro_ly.tri_nho", "xem_tri_nho", json!({"nguoi": "kenh-gia:chu"})).await), Some(0));
 }

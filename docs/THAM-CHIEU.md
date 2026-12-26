@@ -3500,8 +3500,11 @@ bị nói là sai thành bài học, giữ 180 ngày.
 
 **Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `module_nguoi_nha`, `tu_hoc`.
 
-**Thực thể** (chỉ quản trị): `tro_ly.hoi_dap` có `hoi {cau}` để hỏi thử ngay trên web và `xoa_tri_nho {nguoi?}`;
-`tro_ly.tri_nho` có `xem_tri_nho {nguoi?}` và `nhat_ky {so?}` (đường đi, model, số vòng, thời gian, việc đã làm). `nguoi` viết dạng
+**Thực thể** (chỉ quản trị): `tro_ly.hoi_dap` có `hoi {cau}` để hỏi thử ngay trên web, `cham {ma, ket_qua: dung|sai, ghi_chu?}` và `xoa_tri_nho {nguoi?}`;
+`tro_ly.tri_nho` có `xem_tri_nho {nguoi?}` và `nhat_ky {so?}` (đường đi, model, số vòng, thời gian, việc đã làm), `cau_hoi {loc?: chua_cham|dung|sai, so?}`
+trả các câu cùng câu trả lời và bảng `theo_model` (số lượt, thời gian trung bình, lượt lỗi, đúng, sai). Người nhắn nói câu vừa rồi sai thì
+lượt đó tự vào sổ là «sai»; quản trị chấm đè lên được. Câu đã chấm giữ 2000 câu gần nhất kể cả khi nhật ký 30 ngày hết hạn, làm bộ câu
+thật để so model; xoá trí nhớ của ai thì xoá cả câu đã chấm của người đó. `nguoi` viết dạng
 `<module kênh>:<mã người gửi>`.
 
 **Giới hạn.** Chưa trả lời trong nhóm, chưa đọc ảnh, tệp hay ghi âm gửi kèm. Model phải trả lời được bằng JSON trong chữ.
