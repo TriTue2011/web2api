@@ -109,19 +109,8 @@ impl CongNha {
     /// Gửi riêng cho một người, về đúng nơi người đó đã nhắn. Nơi gọi phải lấy `noi_gui` và `nguoi` từ tin người đó gửi, không
     /// từ chữ của AI.
     pub async fn gui_nguoi(&self, module: &str, noi_gui: &str, nguoi: &str, van_ban: &str) -> Result<(), String> {
-        let han = tokio::time::Instant::now() + CHO_LUOT_GUI;
-        loop {
-            let e = match gui_ra::gui_den_dich(&self.0, module, Some(noi_gui), json!({"van_ban": van_ban, "nguoi_nhan": nguoi}), "tro-ly").await {
-                Ok(_) => return Ok(()),
-                Err(e) => e,
-            };
-            // 429 là trần của chính cổng gửi ra, chặn TRƯỚC khi tin rời máy: gửi lại không thể thành hai tin, còn bỏ là mất tin.
-            let cho = e.tieu_de.iter().find(|(k, _)| k == "Retry-After").and_then(|(_, v)| v.parse().ok()).map(Duration::from_secs);
-            match cho {
-                Some(d) if e.ma == 429 && tokio::time::Instant::now() + d <= han => tokio::time::sleep(d).await,
-                _ => return Err(e.thong_diep),
-            }
-        }
+        let tin = json!({"van_ban": van_ban, "nguoi_nhan": nguoi});
+        gui_ra::gui_cho_luot(&self.0, module, Some(noi_gui), tin, "tro-ly", CHO_LUOT_GUI).await.map(drop).map_err(|e| e.thong_diep)
     }
 
     /// Báo tin cho chủ nhà qua các nơi nhận đã khai ở sổ thiết bị (`cau_hinh_bao.dich`). Tới được một nơi là đạt.

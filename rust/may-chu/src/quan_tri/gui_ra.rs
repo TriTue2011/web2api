@@ -429,6 +429,30 @@ pub(crate) async fn gui_den_dich(
     gui_den_dich_voi_do_dai(state, module, kenh_id, noi_dung, nguoi_goi, do_dai).await
 }
 
+/// Như [`gui_den_dich`], nhưng gặp trần của chính cổng này (429) thì chờ tới lượt, tối đa `cho`. Trần chặn TRƯỚC khi tin rời máy nên
+/// gửi lại không thể thành hai tin, còn bỏ là mất tin. Dùng cho tin có người đang đợi: câu trả lời, nhắc hẹn.
+pub(crate) async fn gui_cho_luot(
+    state: &AppState,
+    module: &str,
+    kenh_id: Option<&str>,
+    noi_dung: Value,
+    nguoi_goi: &str,
+    cho: Duration,
+) -> Result<String, LoiApi> {
+    let han = Instant::now() + cho;
+    loop {
+        let e = match gui_den_dich(state, module, kenh_id, noi_dung.clone(), nguoi_goi).await {
+            Ok(k) => return Ok(k),
+            Err(e) => e,
+        };
+        let sau = e.tieu_de.iter().find(|(k, _)| k == "Retry-After").and_then(|(_, v)| v.parse().ok()).map(Duration::from_secs);
+        match sau {
+            Some(d) if e.ma == 429 && Instant::now() + d <= han => tokio::time::sleep(d).await,
+            _ => return Err(e),
+        }
+    }
+}
+
 async fn gui_den_dich_voi_do_dai(
     state: &AppState,
     module: &str,
