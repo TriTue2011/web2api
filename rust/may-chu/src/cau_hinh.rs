@@ -24,6 +24,8 @@ pub struct CauHinh {
     pub phan_hoi_toi_da_giay: u64,
     /// Số giây im lặng tối đa của stream chat trước khi chen `: keep-alive`.
     pub sse_giu_giay: f64,
+    /// Máy đăng nhập báo bận giữa lượt dán nhiều tài khoản: chờ bấy nhiêu giây rồi thử lại chính tài khoản đó.
+    pub cho_khi_may_ban_giay: f64,
     /// Trần số màn hình trình duyệt từ xa mở cùng lúc trên cả máy chủ.
     pub novnc_phien_toi_da: usize,
     pub cho_phep_loopback: bool,
@@ -82,6 +84,7 @@ impl fmt::Debug for CauHinh {
             .field("phan_hoi_toi_da_mb", &self.phan_hoi_toi_da_mb)
             .field("phan_hoi_toi_da_giay", &self.phan_hoi_toi_da_giay)
             .field("sse_giu_giay", &self.sse_giu_giay)
+            .field("cho_khi_may_ban_giay", &self.cho_khi_may_ban_giay)
             .field("novnc_phien_toi_da", &self.novnc_phien_toi_da)
             .field("cho_phep_loopback", &self.cho_phep_loopback)
             .field("gemini_cookies_file", &self.gemini_cookies_file)
@@ -207,6 +210,8 @@ impl CauHinh {
 
         // Cùng luật «số dương hữu hạn, sai thì về mặc định» với các trần MB: đặt sai không tắt được keep-alive.
         let sse_giu_giay = doc_mb(tra("WEB2API_SSE_GIU_GIAY"), 15.0);
+        // Cùng luật «số dương hữu hạn, sai thì về mặc định»: đặt sai không làm lượt đăng nhập bỏ chờ.
+        let cho_khi_may_ban_giay = doc_mb(tra("WEB2API_MAY_DANG_NHAP_CHO_BAN_GIAY"), 30.0);
 
         let novnc_phien_toi_da = chuoi_khac_rong(tra("WEB2API_NOVNC_PHIEN_TOI_DA"))
             .and_then(|s| s.parse::<usize>().ok())
@@ -309,6 +314,7 @@ impl CauHinh {
             phan_hoi_toi_da_mb,
             phan_hoi_toi_da_giay,
             sse_giu_giay,
+            cho_khi_may_ban_giay,
             novnc_phien_toi_da,
             cho_phep_loopback,
             gemini_cookies_file,

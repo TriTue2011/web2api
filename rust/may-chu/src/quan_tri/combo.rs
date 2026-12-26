@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::crypto::sha256_hex;
-use crate::kho::{self, BuocCombo, MucCombo, ThongTinSnapshot};
+use crate::kho::{self, BuocCombo, MucCombo, NhomCode, ThongTinSnapshot};
 use crate::loi::LoiApi;
 use crate::nha_cung_cap::PhanHoiChat;
 use crate::quan_tri::tien_ich::{
@@ -44,7 +44,7 @@ const NGHI_429_MAC_DINH: f64 = 60.0;
 const NGHI_429_TRAN: f64 = 600.0;
 const TRAN_GIAY_AN_TOAN: f64 = 86_400.0;
 const NOI_DUONG: &str = " > ";
-const TEN_DANH_RIENG: &[&str] = &["combo", "trang-thai"];
+const TEN_DANH_RIENG: &[&str] = &["combo", "trang-thai", "vi-tri"];
 const HEADER_BO_COMBO: &[&str] = &[
     "content-length",
     "content-type",
@@ -59,7 +59,7 @@ const HEADER_BO_COMBO: &[&str] = &[
     "set-cookie",
 ];
 
-fn so_env(ten: &str, mac_dinh: f64, toi_thieu: f64, toi_da: f64) -> f64 {
+pub(super) fn so_env(ten: &str, mac_dinh: f64, toi_thieu: f64, toi_da: f64) -> f64 {
     std::env::var(ten)
         .ok()
         .and_then(|s| s.trim().parse::<f64>().ok())
@@ -75,7 +75,7 @@ fn thoi_luong_an_toan(giay: f64) -> Duration {
         .unwrap_or_else(|_| Duration::from_secs(TRAN_GIAY_AN_TOAN as u64))
 }
 
-fn cong_giay(now: Instant, giay: f64) -> Instant {
+pub(super) fn cong_giay(now: Instant, giay: f64) -> Instant {
     let dur = thoi_luong_an_toan(giay);
     now.checked_add(dur).unwrap_or(now)
 }
@@ -118,7 +118,7 @@ fn doc_retry_after(gia_tri: Option<&str>) -> f64 {
     }
 }
 
-fn ghi_log_combo(state: &AppState, muc: &str, tom_tat: &str, truong: &[(&str, Value)]) {
+pub(super) fn ghi_log_combo(state: &AppState, muc: &str, tom_tat: &str, truong: &[(&str, Value)]) {
     let mut them = BTreeMap::new();
     for (k, v) in truong {
         them.insert((*k).to_string(), v.clone());
@@ -740,12 +740,38 @@ fn kiem_hinh_dang(ten: &str, du_lieu: &Value) -> Result<MucCombo, LoiApi> {
         }
     };
 
+    let nhom = match obj.get("nhom") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(kiem_nhom(v)?),
+    };
     Ok(MucCombo {
         ten,
         mo_ta,
         kha_nang,
         buoc: buoc_chuan,
+        nhom,
     })
+}
+
+/// Các vị trí của combo code. Vị trí không nêu là để trống.
+fn kiem_nhom(v: &Value) -> Result<NhomCode, LoiApi> {
+    let sai = |t: String| loi_400(t, "invalid_request");
+    let o = v.as_object().ok_or_else(|| sai("«nhom» phải là đối tượng JSON".into()))?;
+    if let Some(la) = o.keys().find(|k| *k != "so_vong" && !NhomCode::VI_TRI.contains(&k.as_str())) {
+        return Err(sai(format!("«nhom» không có vị trí «{la}» (xem GET /api/combo/vi-tri)")));
+    }
+    let ds = |vi_tri: &str| -> Result<Vec<String>, LoiApi> {
+        let Some(v) = o.get(vi_tri) else { return Ok(Vec::new()) };
+        let hop = v.as_array().filter(|a| a.len() <= TRAN_SO_BUOC).and_then(|a| {
+            a.iter().map(|m| m.as_str().filter(|s| mau_model_buoc_hop_le(s) && !s.starts_with("combo/")).map(str::to_string)).collect::<Option<Vec<_>>>()
+        });
+        hop.ok_or_else(|| sai(format!("Vị trí «{vi_tri}» phải là danh sách tối đa {TRAN_SO_BUOC} model dạng <tiền tố>/<tên>, không lồng combo")))
+    };
+    let so_vong = match o.get("so_vong") {
+        None => NhomCode::SO_VONG,
+        Some(n) => n.as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| *n <= 3).ok_or_else(|| sai("«so_vong» phải là số từ 0 tới 3".into()))?,
+    };
+    Ok(NhomCode { ke_hoach: ds("ke_hoach")?, kiem: ds("kiem")?, soat: ds("soat")?, so_vong })
 }
 
 fn combo_to_json(cb: &MucCombo) -> Value {
@@ -754,12 +780,16 @@ fn combo_to_json(cb: &MucCombo) -> Value {
         .iter()
         .map(|b| json!({ "model": b.model, "bat": b.bat }))
         .collect();
-    json!({
+    let mut ra = json!({
         "ten": cb.ten,
         "mo_ta": cb.mo_ta,
         "kha_nang": cb.kha_nang,
         "buoc": buoc,
-    })
+    });
+    if let Some(n) = &cb.nhom {
+        ra["nhom"] = json!({"ke_hoach": n.ke_hoach, "kiem": n.kiem, "soat": n.soat, "so_vong": n.so_vong});
+    }
+    ra
 }
 
 fn doc_combo_tho(data_dir: &Path) -> Result<Map<String, Value>, String> {
@@ -895,6 +925,9 @@ async fn dispatch_con(State(state): State<AppState>, req: Request) -> Response {
     }
     if duong == "goi-y" && method == Method::GET {
         return xu_ly_goi_y(&state);
+    }
+    if duong == "vi-tri" && method == Method::GET {
+        return json_no_store(super::combo_code::gioi_thieu());
     }
 
     match method {
@@ -1092,6 +1125,11 @@ async fn xu_ly_cap_nhat(state: &AppState, ten: &str, req: Request) -> Response {
                 format!("Không lưu được combo: {e} — khôi phục hoặc xoá tệp combo.json hỏng"),
                 Some("server_error"),
                 Some("store_unreadable"),
+            )),
+            // Nơi sửa combo mà không biết phần nhóm (form cũ, script) thì từ chối, đừng lẳng lặng biến combo code thành combo thường.
+            Ok(tat_ca) if body_val.get("nhom").is_none() && tat_ca.get(&cb.ten).is_some_and(|c| c["nhom"].is_object()) => Err(loi_400(
+                "Combo này là combo code: gửi kèm «nhom», hoặc «nhom»: null nếu muốn đổi thành combo thường",
+                "group_required",
             )),
             Ok(mut tat_ca) => {
                 tat_ca.insert(cb.ten.clone(), combo_val.clone());
@@ -1709,14 +1747,33 @@ pub async fn chay_combo(
         )
         .into_response();
     };
+    let toi_da = toi_da_giay();
+    chay_buoc(state, snap, danh_tinh, headers, than, stream, ten, &cb.buoc, viec, cong_giay(Instant::now(), toi_da), toi_da).await
+}
 
+/// Thử lần lượt một danh sách model: quyền của người gọi, cầu chì, hạn mức và phiên dính như nhau dù là bước của combo thường hay một
+/// vị trí của combo code. `ten` là tên ghi nhật ký và khoá phiên dính; `han` là hạn chung, `toi_da` chỉ để ghi vào lời báo quá giờ.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn chay_buoc(
+    state: &AppState,
+    snap: &ThongTinSnapshot,
+    danh_tinh: &DanhTinh,
+    headers: &HeaderMap,
+    than: Value,
+    stream: bool,
+    ten: &str,
+    cac_buoc: &[BuocCombo],
+    viec: ViecCombo,
+    han: Instant,
+    toi_da: f64,
+) -> Response {
     let snap_rs = snap.thanh_snapshot_chon_model();
     let mut hop_le: Vec<BuocUngVien> = Vec::new();
     let mut ly_do: Vec<String> = Vec::new();
     let mut co_remote_bo_qua_stream = false;
     let mut loi_pham_vi: Option<LoiApi> = None;
 
-    for (idx, b) in cb.buoc.iter().enumerate() {
+    for (idx, b) in cac_buoc.iter().enumerate() {
         let so_buoc = idx + 1_usize;
         if !b.bat {
             ly_do.push(format!("bước {so_buoc}: buoc_tat"));
@@ -1790,11 +1847,11 @@ pub async fn chay_combo(
     let nguong = nguong_cau_chi();
     let nghi_giay = thoi_gian_nghi_cau_chi();
     let dinh_giay = thoi_gian_dinh_phien();
-    let toi_da = toi_da_giay();
     let thu_lai_nhanh = thu_lai_nhanh_giay();
 
     let x_user = headers.get("x-user").and_then(|v| v.to_str().ok());
-    let khoa_phien = BoDinhPhien::lay_khoa_phien(&than, x_user);
+    // Lượt phụ của combo code (tên có «#») mỗi lần một nội dung: dính phiên chỉ đẩy phiên của người khác ra.
+    let khoa_phien = if ten.contains('#') { None } else { BoDinhPhien::lay_khoa_phien(&than, x_user) };
     let cb_state = &state.quan_tri.combo;
 
     // Xếp thứ tự: tốt (kèm bước dính lên đầu) → hạ bậc → cầu chì mở/đang thăm dò.
@@ -1860,7 +1917,6 @@ pub async fn chay_combo(
         gop
     };
 
-    let han = cong_giay(Instant::now(), toi_da);
     let mut loi_400: Option<LoiBuoc> = None;
     let mut loi_cuoi: Option<LoiBuoc> = None;
     let mut duong: Vec<String> = Vec::new();

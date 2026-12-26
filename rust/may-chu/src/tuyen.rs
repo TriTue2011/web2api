@@ -27,6 +27,7 @@ use crate::chuyen_tiep_openai::luong_sse;
 use crate::kho::{self, ThongTinSnapshot};
 use crate::loi::LoiApi;
 use crate::nha_cung_cap::{KetQuaLuong, LuongByte, PhanHoiChat};
+use crate::sach_dau_ra::YeuCau;
 use crate::ssrf::{kiem_va_phan_giai_url, la_ip_cong_khai_hop_le};
 use crate::xac_thuc::{
     DanhTinh, GiuChoDongThoi, LoaiNguoiGoi, khop_pham_vi, kiem_tra_pham_vi,
@@ -191,6 +192,9 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
         obj.insert("object".to_string(), Value::String("model".to_string()));
         obj.insert("created".to_string(), Value::Number(0_u64.into()));
         obj.insert("owned_by".to_string(), Value::String("combo".to_string()));
+        if cb.nhom.is_some() {
+            obj.insert("nhom_code".to_string(), Value::Bool(true));
+        }
         obj.insert(
             "kha_nang".to_string(),
             Value::Array(chung.into_iter().map(Value::String).collect()),
@@ -221,6 +225,27 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
     data
 }
 
+/// Lỗi của bộ chọn model, đúng phần người gọi được biết. Câu gốc kể tiền tố của MỌI module đang chạy và cách cấu hình module chưa có
+/// khoá: hợp với quản trị, còn khách thì từ đó biết trong nhà cài gì. Khách nhận câu dựng lại từ đúng những module `/v1/models` cho họ thấy.
+pub(crate) fn loi_chon_model(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh, model: Option<&str>, ma: u16, code: &'static str, thong_diep: String) -> LoiApi {
+    let goc = (ma, code, thong_diep);
+    let (ma, code, thong_diep) = if danh_tinh.loai == LoaiNguoiGoi::Khach {
+        let ds = tao_danh_sach_models(snap, danh_tinh);
+        let thay: BTreeSet<&str> = ds.iter().filter_map(|m| m["owned_by"].as_str()).collect();
+        let mut hep = snap.thanh_snapshot_chon_model();
+        hep.catalog.retain(|m| thay.contains(m.id.as_str()));
+        hep.tu_xa.retain(|m| thay.contains(m.id.as_str()));
+        hep.dang_chay.retain(|m| thay.contains(m.as_str()));
+        match chon_theo_model(&hep, model, Some(false), &[]) {
+            KetQuaChonModel::Loi { ma, code, thong_diep, .. } => (ma, code, thong_diep),
+            _ => goc,
+        }
+    } else {
+        goc
+    };
+    LoiApi::new(ma, thong_diep, None, Some(code))
+}
+
 /// Điều phối `GET /v1/models` (sai phương thức trả 405 kèm `Allow: GET`).
 pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> Response {
     let (danh_tinh, _giu) = match xac_thuc_va_giu_cho(&state, &req) {
@@ -240,7 +265,11 @@ pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> 
 
     let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
-    let data = tao_danh_sach_models(&snap, &danh_tinh);
+    let mut data = tao_danh_sach_models(&snap, &danh_tinh);
+    // Model riêng của module vào SAU khi danh sách chung (kể cả combo) đã dựng xong, và chỉ cho quản trị.
+    if danh_tinh.loai == LoaiNguoiGoi::QuanTri {
+        data.extend(crate::v1_model_module::muc_models(&state));
+    }
     (
         StatusCode::OK,
         Json(serde_json::json!({
@@ -389,8 +418,8 @@ fn dat_tieu_de_sse(resp: &mut Response) {
 
 /// Trả luồng SSE từng khúc, chen `: keep-alive` khi nguồn im quá `nhip` để proxy ở giữa không cắt. Chỗ đồng thời
 /// `giu` sống CÙNG luồng: khách đang nhận chữ vẫn tính là một lượt đang chạy; khách ngắt thì thân bị huỷ, kết nối tới
-/// nguồn đóng và chỗ được trả lại.
-fn phan_hoi_luong(luong: LuongByte, giu: GiuChoDongThoi, nhip: Duration) -> Response {
+/// nguồn đóng và chỗ được trả lại. Nơi gọi tự giữ chỗ (việc chạy tiếp sau khi khách ngắt) thì đưa `()`.
+pub(crate) fn phan_hoi_luong<G: Send + 'static>(luong: LuongByte, giu: G, nhip: Duration) -> Response {
     let luong = futures_util::stream::unfold((luong, giu), move |(mut luong, giu)| async move {
         let khuc = match tokio::time::timeout(nhip, futures_util::StreamExt::next(&mut luong)).await {
             Ok(khuc) => khuc?,
@@ -486,10 +515,6 @@ pub async fn v1_chat_dispatch(State(state): State<AppState>, req: Request) -> Re
 /// Chạy một lượt chat đã qua cổng chung (dùng bởi `/v1/chat/completions` và `/v1/responses`).
 pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
     let YeuCauJson { danh_tinh, giu, snap, headers: req_headers, than } = yc;
-    let than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
-        Ok(t) => t,
-        Err(e) => return e.into_response(),
-    };
     let nhip = Duration::from_secs_f64(state.cau_hinh.sse_giu_giay);
 
     let stream = match than.get("stream") {
@@ -506,6 +531,17 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
         }
     };
 
+    // Model do module cung cấp riêng (trợ lý nhà): chỉ quản trị khớp mã mới vào đây; còn lại đi đường thường, nơi nó là model lạ.
+    // Đứng TRƯỚC bước đổi tệp thành chữ: chữ trong tệp của người khác mà nhập vào lời chủ nhà thì thành lệnh điều khiển nhà. Còn là
+    // khối tệp thì model này từ chối.
+    if let Some(m) = crate::v1_model_module::tim(state, &danh_tinh, &than) {
+        return crate::v1_model_module::tra_loi(m, &danh_tinh, &than, stream, giu, nhip).await;
+    }
+    let than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+
     let snap_rs = snap.thanh_snapshot_chon_model();
     let model_opt = than.get("model").and_then(|v| v.as_str()).map(str::to_string);
     let mut kq = chon_theo_model(&snap_rs, model_opt.as_deref(), None, &[]);
@@ -517,6 +553,9 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
     let (id, tien_to) = match kq {
         KetQuaChonModel::Module { id, tien_to, .. } => (id, tien_to),
         KetQuaChonModel::Combo { ten, .. } => {
+            if crate::quan_tri::combo_code::nen_chay(&snap, &danh_tinh, &than, &ten) {
+                return crate::quan_tri::combo_code::chay(state, YeuCauJson { danh_tinh, giu, snap, headers: req_headers, than }, stream, ten, nhip).await;
+            }
             return crate::quan_tri::combo::chay_combo(
                 state,
                 &snap,
@@ -534,7 +573,7 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
             code,
             thong_diep,
             ..
-        } => return LoiApi::new(ma, thong_diep, None, Some(code)).into_response(),
+        } => return loi_chon_model(&snap, &danh_tinh, model_opt.as_deref(), ma, code, thong_diep).into_response(),
         KetQuaChonModel::CanCombo { .. } => {
             return LoiApi::new(
                 500,
@@ -736,6 +775,11 @@ async fn goi_tu_xa(
             }
         };
 
+    // Đọc trước khi cổng riêng tư đổi thân: xét đúng chữ người dùng viết.
+    let sach = match &than {
+        ThanGui::Json(v) if duong_cuoi == "chat/completions" => Some(YeuCau::doc(v)),
+        _ => None,
+    };
     // Địa chỉ ngoài nhà thì đi qua cổng riêng tư; máy trong mạng nhà nhận nguyên văn.
     let mut bang = crate::rieng_tu::che::Bang::default();
     if la_ip_cong_khai_hop_le(resolved_ip, false) {
@@ -840,7 +884,12 @@ async fn goi_tu_xa(
             .is_some_and(|ct| lam_sach_content_type(ct.split(';').next().unwrap_or(ct).trim()) == "text/event-stream");
         if luong && status == 200 && la_sse {
             let tran = state.cau_hinh.phan_hoi_toi_da_bytes();
-            let luong = crate::rieng_tu::dien_luong_tu_xa(bang.clone(), luong_sse(resp, tran, tx.ten.clone()));
+            let luong = luong_sse(resp, tran, tx.ten.clone());
+            let luong = match sach {
+                Some(yc) => crate::sach_dau_ra::luong(luong, yc),
+                None => luong,
+            };
+            let luong = crate::rieng_tu::dien_luong_tu_xa(bang.clone(), luong);
             let luong = futures_util::stream::unfold((luong, ve), |(mut luong, ve)| async move {
                 let khuc = futures_util::StreamExt::next(&mut luong).await?;
                 Some((khuc, (luong, ve)))
@@ -873,6 +922,10 @@ async fn goi_tu_xa(
     };
 
     if status == 200 {
+        let raw_bytes = match sach {
+            Some(yc) => crate::sach_dau_ra::phan_hoi(raw_bytes, yc),
+            None => raw_bytes,
+        };
         return Ok(TraLoiTuXa::Du(status, resp_headers, crate::rieng_tu::dien_tu_xa(&bang, raw_bytes)));
     }
 

@@ -85,6 +85,7 @@ from .solvers.gemini_web import (
     get_plan as gemini_web_get_plan,
 )
 from .browser_pool import HoSoDangBan, TranNguCanh, pool, _PROFILE_SLUG
+from .grok_tay import GrokTay, LoiGrokTay
 from .settings import NHOM_TINH_NANG_HOP_LE, lay_cac_nhom_tinh_nang_bat, lay_khoa_dich_vu, settings  # W2A:
 from .solvers.browser_run import browser_run
 from .solvers.flow_google import (
@@ -108,6 +109,8 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("captcha-solver")
+# Hồ sơ Firefox để riêng, không nằm chung thư mục hồ sơ Chrome.
+grok_tay = GrokTay(settings.data_dir / "grok-tay", display=settings.display)
 
 # Hạn chờ cho bước "nhả trình duyệt cũ trước khi đăng nhập lại".
 _HAN_DON_TRUOC_DANG_NHAP_S = 20.0
@@ -174,6 +177,7 @@ async def lifespan(_: FastAPI):
     except Exception as exc:  # noqa: BLE001 — khởi động dịch vụ không được chết vì noVNC
         logger.warning("noVNC không tự khởi động được theo cờ bền: %s", type(exc).__name__)
     yield
+    await asyncio.to_thread(grok_tay.dong)
     await pool.stop()
 
 
@@ -530,6 +534,10 @@ class GrokWebOnboardReq(BaseModel):
     lien_ket_url: str = ""
 
 
+
+
+class GrokTayMoReq(BaseModel):
+    lam_moi: bool = False
 
 
 class GeminiWebImageReq(BaseModel):
@@ -1919,6 +1927,60 @@ async def api_grok_web_session(profile: str) -> dict[str, Any]:
     return {"profile": profile, "cookies": cookies, "cookie_names": sorted(cookies)}
 
 
+# ── Grok Web: người dùng tự đăng nhập bằng Firefox thường, dịch vụ chỉ đọc cookie ──
+# Hàm thường (không async) để FastAPI chạy ở luồng riêng: mở, huỷ, xoá có thể chờ vài giây.
+
+_MA_GROK_TAY = {
+    "ten_khong_hop_le": (400, "Tên hồ sơ không hợp lệ"),
+    "chua_mo": (404, "Hồ sơ này chưa mở cửa sổ đăng nhập"),
+    "dang_ban": (409, "Đang có một cửa sổ đăng nhập Grok khác, xong rồi mở tiếp"),
+    "khong_the_nhan": (409, "Chưa có phiên sẵn để nhận"),
+    "thieu_firefox": (503, "Máy đăng nhập chưa có Firefox"),
+}
+
+
+def _goi_grok_tay(ham, *tham_so) -> dict[str, Any]:
+    try:
+        return ham(*tham_so)
+    except LoiGrokTay as exc:
+        ma, cau = _MA_GROK_TAY.get(exc.ma, (503, "Không dùng được cửa sổ đăng nhập Grok"))
+        raise HTTPException(ma, f"{cau} ({exc.ma})") from None
+
+
+@app.post("/v1/grok-tay/{profile}/mo", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_mo(profile: str, req: GrokTayMoReq) -> dict[str, Any]:
+    return _goi_grok_tay(grok_tay.mo, profile, req.lam_moi)
+
+
+@app.get("/v1/grok-tay/{profile}/trang-thai", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_trang_thai(profile: str) -> dict[str, Any]:
+    return _goi_grok_tay(grok_tay.trang_thai, profile)
+
+
+@app.post("/v1/grok-tay/{profile}/nhan-san", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_nhan_san(profile: str) -> dict[str, Any]:
+    return _goi_grok_tay(grok_tay.nhan_san, profile)
+
+
+@app.get("/v1/grok-tay/{profile}/phien", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_phien(profile: str) -> dict[str, Any]:
+    cookies = _goi_grok_tay(grok_tay.phien, profile)
+    if not cookies.get("sso"):
+        raise HTTPException(404, "Chưa có phiên Grok, cần đăng nhập trước")
+    return {"cookies": cookies}
+
+
+@app.post("/v1/grok-tay/{profile}/huy", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_huy(profile: str) -> dict[str, Any]:
+    return _goi_grok_tay(grok_tay.huy, profile)
+
+
+@app.delete("/v1/grok-tay/{profile}", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_xoa(profile: str) -> dict[str, Any]:
+    _goi_grok_tay(grok_tay.xoa, profile)
+    return {"ok": True}
+
+
 # ── Muse (muse.ai) — email, mật khẩu, mã xác minh của tài khoản Meta ──────
 
 @app.post("/v1/muse-web/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -2150,6 +2212,16 @@ async def api_session_status(profile: str) -> dict[str, Any]:
         "pages": len(ctx.pages),
         "cookies": len(cookies),
     }
+
+
+@app.post("/v1/session/{profile}/len-tren", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_session_len_tren(profile: str) -> dict[str, Any]:
+    """W2A: đưa đúng cửa sổ đang cần người lên trước màn hình dùng chung."""
+    try:
+        return {"ok": True, "len_tren": await pool.len_tren(profile)}
+    except Exception:
+        logger.debug("không đưa được cửa sổ lên trước", exc_info=True)
+        return {"ok": True, "len_tren": False}
 
 
 @app.post("/v1/session/{profile}/close", dependencies=[Depends(can_tinh_nang("dang_nhap"))])

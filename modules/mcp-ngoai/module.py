@@ -1,0 +1,22 @@
+"""Module MCP ngoài. Phần chạy nằm ở lõi Rust (`rust/may-chu/src/module_rust/mcp_ngoai.rs`); lõi Python chỉ báo rõ điều đó."""
+
+
+class Module:
+    def __init__(self, manifest: dict):
+        self.manifest = manifest
+        self.tien_to = manifest["tien_to"]
+
+    def nap(self, cau_hinh: dict) -> None:
+        raise RuntimeError("Module MCP ngoài chỉ chạy trên lõi Rust")
+
+    async def cai(self, cau_hinh: dict) -> dict:
+        return {"ok": False, "loi": "Module này chỉ chạy trên lõi Rust."}
+
+    async def models(self) -> list:
+        return []
+
+    async def suc_khoe(self) -> dict:
+        return {"ok": False, "may": []}
+
+    async def dung(self) -> None:
+        """Không giữ gì để dừng."""

@@ -56,6 +56,17 @@ function trichNoiDungTin(msg) {
   return { van_ban: String(c.title || ''), dinh_kem: null };
 }
 
+// Gửi chữ có kiểu. Zalo trả lời từ chối (lỗi của zca-js, có mã số) thì tin chắc chắn chưa đi: gửi lại chữ thuần một lần.
+// Lỗi khác (đứt mạng, hết giờ; DOMException cũng có mã số): tin có thể đã tới, không gửi lại.
+export async function guiCoKieu(gui, van_ban, kieu_chu) {
+  try {
+    await gui({ msg: van_ban, styles: kieu_chu });
+  } catch (e) {
+    if (e?.name !== 'ZcaApiError' || !Number.isInteger(e.code)) throw e;
+    await gui(van_ban);
+  }
+}
+
 // Chuẩn hoá một sự kiện tin zca-js → khuôn của dịch vụ (không chứa cookie/token).
 // Tin là DỮ LIỆU KHÔNG TIN: chỉ lấy các trường hiển thị, cắt độ dài ở tầng module.
 export function chuanHoaTinZca(msg, ownId) {
@@ -210,13 +221,15 @@ async function taoAdapterThat({ thuMucDuLieu, log }) {
     return ra;
   }
 
-  async function guiTin({ thread_id, loai, van_ban, tepDuongDan }) {
+  async function guiTin({ thread_id, loai, van_ban, kieu_chu, tepDuongDan }) {
     if (!dangNhap()) throw new LoiZalo('chua_dang_nhap', 'Chưa đăng nhập Zalo');
     // Chép mẫu c2a sendMessageByAccount: thân là chuỗi, hoặc {msg, attachments}.
     const than = tepDuongDan
       ? { msg: van_ban || '', attachments: [tepDuongDan] }
       : van_ban;
-    await api.sendMessage(than, String(thread_id), loai === 1 ? 1 : 0);
+    const gui = (nd) => api.sendMessage(nd, String(thread_id), loai === 1 ? 1 : 0);
+    if (kieu_chu?.length && !tepDuongDan) await guiCoKieu(gui, van_ban, kieu_chu);
+    else await gui(than);
   }
 
   return {
