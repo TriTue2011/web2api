@@ -442,10 +442,7 @@ class BrowserPool:
         if self._evict_task:
             self._evict_task.cancel()
         for name, entry in list(self._contexts.items()):
-            try:
-                await entry.ctx.close()
-            except Exception:
-                pass
+            await self._dong_ctx(name, entry.ctx)
         self._contexts.clear()
         self._manual_profiles.clear()
         if self._playwright is not None:
@@ -483,6 +480,17 @@ class BrowserPool:
 
     def _han_khong_hoat_dong(self, profile: str) -> float:
         return HAN_KHONG_HOAT_DONG_TAY_GIAY if self.is_manual(profile) else HAN_KHONG_HOAT_DONG_GIAY
+
+    async def len_tren(self, profile: str) -> bool:
+        """W2A: đưa cửa sổ của hồ sơ lên trước. Các trình duyệt cùng nằm chồng kín trên một màn hình, không gọi thì người mở màn
+        hình có thể thấy cửa sổ của tài khoản khác. Chỉ đụng trình duyệt đang mở; tính là có người xem nên gia hạn chờ."""
+        entry = self._contexts.get(profile)
+        trang = [p for p in entry.ctx.pages if not p.is_closed()] if entry is not None else []
+        if not trang:
+            return False
+        await asyncio.wait_for(trang[-1].bring_to_front(), timeout=5)
+        self.ghi_nhan_xem(profile)
+        return True
 
     async def _quet_nhan_roi(self, now: float) -> list:
         """Một lượt quét đóng trình duyệt nhàn rỗi/quá hạn. Trả danh sách hồ sơ đã đóng.
@@ -772,14 +780,19 @@ class BrowserPool:
             await ctx.add_cookies(doi)
             logger.info("đưa %d cookie mới vào profile=%s", len(doi), profile)
 
+    async def _dong_ctx(self, profile: str, ctx: BrowserContext) -> None:
+        """Đóng trình duyệt rồi bỏ gói cập nhật Chromium tải về: khoảng 46 MB mỗi hồ sơ, không chứa phiên, cần thì tự tải lại."""
+        try:
+            await ctx.close()
+        except Exception:
+            pass
+        await asyncio.to_thread(shutil.rmtree, self._profile_dir(profile) / "component_crx_cache", ignore_errors=True)
+
     async def _evict(self, profile: str) -> None:
         """Drop + close a cached context (called when stale or mode-mismatched)."""
         entry = self._contexts.pop(profile, None)
         if entry is not None:
-            try:
-                await entry.ctx.close()
-            except Exception:
-                pass
+            await self._dong_ctx(profile, entry.ctx)
 
     async def get(
         self,
@@ -929,10 +942,7 @@ class BrowserPool:
             entry = self._contexts.pop(profile, None)
             if entry is None:
                 return False
-            try:
-                await entry.ctx.close()
-            except Exception:
-                pass
+            await self._dong_ctx(profile, entry.ctx)
             return True
         finally:
             lock.release()

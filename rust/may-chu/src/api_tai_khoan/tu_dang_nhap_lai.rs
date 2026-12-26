@@ -23,6 +23,8 @@ const NHIP: Duration = Duration::from_secs(5);
 const NHIP_LUU: Duration = Duration::from_secs(60);
 const CHO_LAI: Duration = Duration::from_secs(3600);
 const CHO_LAI_TOI_DA: Duration = Duration::from_secs(24 * 3600);
+/// Làm mới phiên web từ hồ sơ đã đăng nhập tay: thưa để nhà cung cấp không thấy mở trang dồn dập.
+const CHO_LAM_MOI_TAY: Duration = Duration::from_secs(6 * 3600);
 /// Chưa tới được trang đăng nhập (dịch vụ tắt, chưa cấu hình): chưa chạm tài khoản nên thử lại sớm.
 const CHO_DICH_VU: Duration = Duration::from_secs(300);
 
@@ -70,7 +72,8 @@ pub(crate) fn phien_hong(state: &AppState) -> Vec<PhienHong> {
         let dung = tim(state, &bang, &kho, n.id(), &email).is_none_or(|(id, b)| {
             str_cua(b, "trang_thai") == "tam_dung" || ly_do_dung_khoi_phuc(state, str_cua(b, "module_id").trim(), id).is_some()
         });
-        PhienHong { module: n.id().into(), ten: n.ten().into(), email_che: che_email(&email), can_nguoi: dung || !tu_lam }
+        let can_nguoi = dung || !tu_lam || (may_dang_nhap::co_cua_web_rieng(n.id()) && !may_dang_nhap::da_dang_nhap_tay(state, n.id(), &email));
+        PhienHong { module: n.id().into(), ten: n.ten().into(), email_che: che_email(&email), can_nguoi }
     };
     ds.into_iter().map(mot).collect()
 }
@@ -86,7 +89,11 @@ async fn mot_vong(state: &AppState, so: &mut SoThu) {
     let Ok(kho) = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()) else { return };
     let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
     for (module, email) in hong {
-        if let Some((id, ban_ghi)) = tim(state, &bang, &kho, &module, &email) {
+        let Some((id, ban_ghi)) = tim(state, &bang, &kho, &module, &email) else { continue };
+        // Đăng nhập tự động của module có cửa web riêng không lấy được phiên web: chỉ làm mới từ hồ sơ người dùng đã vào một lần.
+        if may_dang_nhap::co_cua_web_rieng(&module) {
+            lam_moi_tay(state, so, &module, id, ban_ghi).await;
+        } else {
             thu(state, so, str_cua(ban_ghi, "module_id").trim(), id, ban_ghi).await;
         }
     }
@@ -95,6 +102,28 @@ async fn mot_vong(state: &AppState, so: &mut SoThu) {
             doc_lai(state, so, id, ban_ghi).await;
         }
     }
+}
+
+/// Lượt gần nhất hỏng vì mật khẩu hoặc khoá 2FA đã lưu, mà từ đó tới nay bản ghi chưa đổi.
+fn sai_thong_tin_chua_sua(state: &AppState, id: &str, ban_ghi: &Map<String, Value>) -> bool {
+    let so = super::kho_tk::doc_ket_qua_dang_nhap(&state.cau_hinh, state.bo_giai_ma.as_ref());
+    so.get(id).is_some_and(|k| {
+        k["ma_loi"].as_str().is_some_and(|m| may_dang_nhap::MA_SAI_THONG_TIN.contains(&m))
+            && k["luc"].as_i64() >= ban_ghi.get("cap_nhat").and_then(Value::as_i64)
+    })
+}
+
+async fn lam_moi_tay(state: &AppState, so: &mut SoThu, module: &str, id: &str, ban_ghi: &Map<String, Value>) {
+    let khoa = format!("tay:{id}");
+    if so.get(&khoa).is_some_and(|l| l.luc.elapsed() < l.cho)
+        || str_cua(ban_ghi, "trang_thai") == "tam_dung"
+        || DangChay::co(id)
+        || !may_dang_nhap::da_dang_nhap_tay(state, module, str_cua(ban_ghi, "email"))
+    {
+        return;
+    }
+    super::dang_nhap_tay::lam_moi(state, id, module, ban_ghi).await;
+    so.insert(khoa, LanThu { luc: Instant::now(), cho: CHO_LAM_MOI_TAY, cap_nhat: Value::Null });
 }
 
 /// Phiên sắp hết hạn: đọc lại từ hồ sơ trình duyệt. Không được thì thôi, tới lúc hết hạn thật đã có đăng nhập lại.
@@ -140,6 +169,7 @@ async fn thu(state: &AppState, so: &mut SoThu, module: &str, id: &str, ban_ghi: 
         || str_cua(ban_ghi, "trang_thai") == "tam_dung"
         || DangChay::co(id)
         || ly_do_dung_khoi_phuc(state, module, id).is_some()
+        || sai_thong_tin_chua_sua(state, id, ban_ghi)
     {
         return;
     }
@@ -147,6 +177,13 @@ async fn thu(state: &AppState, so: &mut SoThu, module: &str, id: &str, ban_ghi: 
     let email = che_email(str_cua(ban_ghi, "email"));
     tracing::info!(module, %email, "phiên không còn được nhận, tự đăng nhập lại");
     let kq = may_dang_nhap::chay_mot_luot(state, id, module, ban_ghi, false).await;
+    if kq.ma_loi == "tam_dung" {
+        return;
+    }
+    // Trang đòi người mà lượt này do máy tự chạy: không ai đang nhìn để làm nốt, đóng trình duyệt ngay.
+    if kq.can_nguoi {
+        may_dang_nhap::dong_luot(state, ban_ghi, false).await;
+    }
     let cho = match kq.ma_loi.as_str() {
         "dich_vu_sap" | "chua_cau_hinh" | may_dang_nhap::MA_MAY_BAN => CHO_DICH_VU,
         // Mã gửi về email: thử lại chỉ gửi thêm thư, chờ người nhập mã.
@@ -180,6 +217,7 @@ mod tests {
 
     /// Nhà cung cấp luôn báo phiên của `email` hỏng.
     struct Ncc {
+        id: &'static str,
         email: &'static str,
         doi: Mutex<Map<String, Value>>,
         nhan: Mutex<Vec<Map<String, Value>>>,
@@ -187,7 +225,7 @@ mod tests {
 
     impl NhaCungCapChat for Ncc {
         fn id(&self) -> &str {
-            "gemini-web"
+            self.id
         }
         fn ten(&self) -> &str {
             "giả"
@@ -219,6 +257,7 @@ mod tests {
         state: AppState,
         ncc: Arc<Ncc>,
         so_onboard: Arc<AtomicUsize>,
+        so_dong: Arc<AtomicUsize>,
         goc: PathBuf,
         id: String,
     }
@@ -272,17 +311,21 @@ mod tests {
 
     async fn dung_than_voi(email: &'static str, than: Value, co_khoa: bool) -> Bo {
         let dem = Arc::new(AtomicUsize::new(0));
+        let dong = Arc::new(AtomicUsize::new(0));
         let app = Router::new()
-            .fallback(move |State(d): State<Arc<AtomicUsize>>, uri: Uri| {
+            .fallback(move |State((d, dong)): State<(Arc<AtomicUsize>, Arc<AtomicUsize>)>, uri: Uri| {
                 let than = than.clone();
                 async move {
                     if uri.path().ends_with("/onboard") {
                         d.fetch_add(1, Ordering::SeqCst);
                     }
+                    if uri.path().ends_with("/close") {
+                        dong.fetch_add(1, Ordering::SeqCst);
+                    }
                     Json(than)
                 }
             })
-            .with_state(dem.clone());
+            .with_state((dem.clone(), dong.clone()));
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await });
@@ -301,14 +344,37 @@ mod tests {
             _ => None,
         });
         let mut state = AppState::moi(ch).unwrap();
-        let ncc = Arc::new(Ncc { email, doi: Mutex::default(), nhan: Mutex::default() });
+        let ncc = Arc::new(Ncc { id: "gemini-web", email, doi: Mutex::default(), nhan: Mutex::default() });
         let so = SoNhaCungCap::moi();
         so.dang_ky(ncc.clone());
         state.nha_cung_cap = Arc::new(so);
         let id = format!("tk-{}", &crate::crypto::bam_sha256(email.as_bytes())[..16]);
-        let bo = Bo { state, ncc, so_onboard: dem, goc, id };
+        let bo = Bo { state, ncc, so_onboard: dem, so_dong: dong, goc, id };
         bo.tai_khoan(json!({}));
         bo
+    }
+
+    #[tokio::test]
+    async fn phien_web_hong_thi_cho_nguoi_khong_mo_trinh_duyet() {
+        let mut b = dung("cua-web@example.com", "success").await;
+        let so = SoNhaCungCap::moi();
+        so.dang_ky(Arc::new(Ncc { id: "grok-web", email: b.ncc.email, doi: Mutex::default(), nhan: Mutex::default() }));
+        b.state.nha_cung_cap = Arc::new(so);
+        b.tai_khoan(json!({"module_id": "grok-web"}));
+        mot_vong(&b.state, &mut SoThu::new()).await;
+        assert_eq!(b.dem(), 0);
+        let ds = phien_hong(&b.state);
+        assert!(ds.len() == 1 && ds[0].can_nguoi);
+    }
+
+    /// Lượt do máy tự chạy mà trang đòi người: không ai đang nhìn, nên đóng trình duyệt chứ không để nó mở chờ.
+    #[tokio::test]
+    async fn luot_nen_gap_trang_doi_nguoi_thi_dong_trinh_duyet() {
+        for (email, trang_thai, dong) in [("captcha@example.com", "need_captcha", 1), ("cham@example.com", "need_tap", 1), ("xong@example.com", "success", 0)] {
+            let b = dung(email, trang_thai).await;
+            mot_vong(&b.state, &mut SoThu::new()).await;
+            assert_eq!((b.dem(), b.so_dong.load(Ordering::SeqCst)), (1, dong), "{trang_thai}");
+        }
     }
 
     #[tokio::test]
@@ -324,6 +390,19 @@ mod tests {
         so.get_mut(&b.id).unwrap().luc -= CHO_LAI;
         mot_vong(&b.state, &mut so).await;
         assert_eq!((b.dem(), so[&b.id].cho), (2, CHO_LAI * 2));
+    }
+
+    #[tokio::test]
+    async fn sai_mat_khau_thi_khong_thu_lai_toi_khi_nguoi_dung_sua() {
+        let than = json!({"ok": true, "state": "failed", "error": "Google báo mật khẩu không đúng", "error_code": "sai_mat_khau"});
+        let b = dung_than_voi("saimk@example.com", than, true).await;
+        mot_vong(&b.state, &mut SoThu::new()).await;
+        // Sổ mới như sau khi khởi động lại: vẫn không gõ lại mật khẩu đã biết là sai.
+        mot_vong(&b.state, &mut SoThu::new()).await;
+        assert_eq!(b.dem(), 1);
+        b.tai_khoan(json!({"cap_nhat": crate::thoi_gian::unix_now_secs() + 1}));
+        mot_vong(&b.state, &mut SoThu::new()).await;
+        assert_eq!(b.dem(), 2, "sửa tài khoản xong thì thử lại");
     }
 
     #[tokio::test]
@@ -456,7 +535,7 @@ mod tests {
             assert_eq!(str_cua(bg, "trang_thai"), "tam_dung", "{email}");
             assert_eq!(str_cua(bg, "mat_khau"), "mk-gia", "{email}: giữ nguyên bí mật Gmail");
             assert!(co_tep_chua(&b.goc, "đã bị nhà cung cấp cấm"), "{email}: phải báo người dùng");
-            assert!(co_tep_chua(&b.goc, "tạm dừng"), "{email}: lời báo nói rõ là tạm dừng, không phải đã xoá");
+            assert!(co_tep_chua(&b.goc, "khoá hẳn"), "{email}: lời báo nói rõ là giữ lại và khoá, không phải đã xoá");
             assert_eq!(may_dang_nhap::so_bi_cam_gan_day(&b.state, false).len(), 1, "{email}");
             assert!(ly_do_dung_khoi_phuc(&b.state, "gemini-web", &b.id).is_none(), "{email}");
             mot_vong(&b.state, &mut SoThu::new()).await;

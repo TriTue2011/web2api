@@ -1273,6 +1273,68 @@ async fn xac_thuc_mcp_cap_nhat_dung_cuoi_va_khong_bi_tu_tat() {
 }
 
 #[tokio::test]
+async fn kiem_lai_khoa_sai_khong_ghi_dung_cuoi_va_kho_hong_tra_503() {
+    for (phuong_thuc, co_id, kho_hong) in [
+        ("tools/call", true, false),
+        ("tools/call", true, true),
+        ("ping", true, false),
+        ("ping", true, true),
+        ("tools/list", true, false),
+        ("tools/list", true, true),
+        ("initialize", true, false),
+        ("notifications/initialized", false, false),
+        ("tools/call", false, false),
+        ("phuong_thuc_la", true, false),
+    ] {
+        let tam = ThuMucTam::tao();
+        let app = tao_app_mcp(&tam.0, &[]);
+        let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-kiem-lai").await;
+        let tep = tam.0.join("khoa_khach.json");
+        let mut goc: Value = serde_json::from_slice(&fs::read(&tep).unwrap()).unwrap();
+        let dung_cu = format_iso_utc(unix_now_secs() - 3_600_i64);
+        goc["khoa"][0]["dung_cuoi"] = json!(dung_cu);
+        fs::write(&tep, serde_json::to_vec_pretty(&goc).unwrap()).unwrap();
+
+        // Chỉ đổi kho khi cổng đã kiểm khoá lần đầu và bắt đầu đọc thân.
+        let tep_doc = tep.clone();
+        let luong = futures_util::stream::once(async move {
+            if kho_hong {
+                fs::write(&tep_doc, b"{hong").unwrap();
+            } else {
+                goc["khoa"][0]["pham_vi"] = json!(["chat"]);
+                fs::write(&tep_doc, serde_json::to_vec_pretty(&goc).unwrap()).unwrap();
+            }
+            let mut than = json!({"jsonrpc": "2.0", "method": phuong_thuc});
+            if co_id {
+                than["id"] = json!(1);
+            }
+            if phuong_thuc == "tools/call" {
+                than["params"] = json!({"name": "tong_quan", "arguments": {}});
+            }
+            Ok::<_, std::io::Error>(than.to_string().into_bytes())
+        });
+        let yc = yeu_cau("POST", "/mcp")
+            .header(header::AUTHORIZATION, format!("Bearer {khoa}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from_stream(luong))
+            .unwrap();
+        let (ma, dau, j) = ket_qua_raw(&app, yc).await.pipe_json();
+        assert!(j.get("result").is_none());
+        if kho_hong {
+            assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(j["loi"], "guest_key_store_unreadable");
+            assert!(!dau.contains_key(header::WWW_AUTHENTICATE));
+            assert_eq!(fs::read(&tep).unwrap(), b"{hong");
+        } else {
+            assert_eq!(ma, StatusCode::UNAUTHORIZED);
+            assert_eq!(j["loi"], "khoa_het_hieu_luc");
+            let sau: Value = serde_json::from_slice(&fs::read(&tep).unwrap()).unwrap();
+            assert_eq!(sau["khoa"][0]["dung_cuoi"], dung_cu);
+        }
+    }
+}
+
+#[tokio::test]
 async fn loi_ha_tang_xac_thuc_giu_500_503_va_khong_tinh_sai_khoa() {
     // Phần A: 503 khi khoa_khach.json hỏng
     let tam1 = ThuMucTam::tao();

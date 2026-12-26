@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agy_cli;
+pub mod claude_cli;
 pub mod api_danh_tinh;
 pub mod api_khoa_phien;
 pub mod api_tai_khoan;
@@ -27,6 +28,7 @@ pub mod google_flow;
 pub mod kho;
 pub mod kho_module;
 pub mod kho_web;
+pub mod ky_nang;
 pub mod loi;
 pub mod luong_dung;
 pub mod module_dung_san;
@@ -37,6 +39,7 @@ pub mod grok_web;
 pub mod hang_doi_tu_xa;
 pub mod khoi_phuc_quan_tri;
 mod hoi_ai;
+mod cong_cu_gia_lap;
 mod hop_dong_json;
 pub mod meta_ai;
 mod tep_dinh_kem;
@@ -47,6 +50,7 @@ pub mod nen_tar_gz;
 pub mod nha_cung_cap;
 pub mod quan_tri;
 pub mod rieng_tu;
+mod sach_dau_ra;
 pub mod ssrf;
 mod so_chu;
 pub mod thoi_gian;
@@ -54,6 +58,7 @@ mod tin_chat;
 pub mod tuyen;
 pub mod yeu_cau_tep;
 pub mod v1_khac;
+mod v1_model_module;
 pub mod v1_messages;
 pub mod v1_search;
 pub mod v1_responses;
@@ -166,6 +171,9 @@ impl AppState {
             }
             agy_cli::dang_ky(cfg_agy, &cau_hinh, bo_giai_ma.as_ref(), &nha_cung_cap);
         }
+        if let Some(cfg) = claude_cli::CauHinhClaude::tu_moi_truong() {
+            nha_cung_cap.dang_ky(claude_cli::ClaudeCli::khoi_tao(cfg));
+        }
         let kho_web = Arc::new(kho_web::KhoWeb::moi(Arc::new(cau_hinh.clone())));
         let web = web::Web::moi(cau_hinh.web_dir.clone());
         let he_thong = Arc::new(api_he_thong::TrangThaiDoTaiNguyen::default());
@@ -192,6 +200,7 @@ impl AppState {
             module_rust: Arc::default(),
             cong_mcp: Arc::new(cong_mcp::TrangThaiMcp::default()),
         };
+        api_tai_khoan::tuyen_luu::dong_bo_tam_dung(&state);
         module_rust::nap_tu_dia(&state);
         Ok(state)
     }
