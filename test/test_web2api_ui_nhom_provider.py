@@ -1097,6 +1097,12 @@ def test_xac_minh_trong_trinh_duyet_mo_lai_luot_khi_trinh_duyet_da_dong(trang, t
         trang.bam("document.getElementById('k282-noi-kem')")
         trang.bam("document.getElementById('k268-dn-tu-dong')")
         trang.cho("window.__noi === true", han=5, mo_ta="tích thì nhờ nối luôn")
+        trang.bam("document.getElementById('k282-noi-kem')")
+        trang.js("(window.__noi = null, 1)")
+        trang.cho("!document.querySelector('[data-thu-lai-codex]').disabled", han=5)
+        trang.bam("document.querySelector('[data-thu-lai-codex]')")
+        trang.cho("window.__noi === true", han=5, mo_ta="nút liên kết tự nối trong trình duyệt của tài khoản, không cần tích ô")
+        assert trang.js("!!document.querySelector('[data-noi-bang-ma]')"), "vẫn còn đường nhập mã khi máy không tự nối được"
 
 
 def test_lien_ket_mo_thang_trinh_duyet_cua_nguoi_dung_khi_dia_chi_kem_ma(trang, tmp_path, monkeypatch):

@@ -175,3 +175,30 @@ def test_hai_hoso_mo_cung_luc_khong_cung_lot_qua_tran(pool, bo_dem):
         assert sum(1 for k in kq if not isinstance(k, Exception)) == 4 \
             or any(isinstance(k, TranNguCanh) for k in kq)
     _chay(kich_ban())
+
+
+def test_len_tren_chi_dua_dung_cua_so_va_gia_han_cho(pool):
+    """Hai trình duyệt chồng kín nhau: chỉ cửa sổ của hồ sơ được gọi lên trước, và hồ sơ đó tính là đang có người xem."""
+    class _Trang:
+        def __init__(self):
+            self.len, self.dong = 0, False
+
+        def is_closed(self):
+            return self.dong
+
+        async def bring_to_front(self):
+            self.len += 1
+
+    async def kich_ban():
+        for ten in ("hs-a", "hs-b"):
+            await pool.get(profile=ten, headless=False)
+        a, b = (pool._contexts[t] for t in ("hs-a", "hs-b"))
+        cu, moi, khac = _Trang(), _Trang(), _Trang()
+        a.ctx.pages, b.ctx.pages = [cu, moi], [khac]
+        assert await pool.len_tren("hs-a") is True
+        assert (cu.len, moi.len, khac.len) == (0, 1, 0)
+        assert a.last_view > 0 and b.last_view == 0
+        moi.dong = cu.dong = True
+        assert await pool.len_tren("hs-a") is False
+        assert await pool.len_tren("khong-mo") is False
+    _chay(kich_ban())

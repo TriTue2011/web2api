@@ -297,6 +297,7 @@ async fn ma_hoa_bat_buoc_w2a1_va_ngoai_le_khoa_api() {
 #[tokio::test]
 async fn crud_luu_don_va_hang_loat_escape_html_email_che_bi_mat_otp_va_xoa() {
     let tam = ThuMucTam::tao();
+    ghi_khoa_khach(&tam.0);
     ghi_manifest_module(&tam.0, "chatgpt-web", "chatgpt", "ChatGPT");
     let app = tao_app(
         &tam.0,
@@ -435,6 +436,40 @@ async fn crud_luu_don_va_hang_loat_escape_html_email_che_bi_mat_otp_va_xoa() {
     .await;
     assert_eq!(ma_td, StatusCode::OK);
     assert_eq!(body_td["tai_khoan"]["trang_thai"], "tam_dung");
+
+    let duong_td = format!("/api/tai-khoan/da-luu/{id}/tam-dung");
+    let yc_khach = yeu_cau("POST", &duong_td)
+        .header(header::AUTHORIZATION, format!("Bearer {KHOA_KHACH_GIA}"));
+    let tep_kho = tam.0.join("bi_mat/_tai_khoan_da_luu.json");
+    let truoc = fs::read(&tep_kho).unwrap();
+    let (ma_khach, _, _) = goi(&app, yc_khach, Some(json!({"tam_dung": false}))).await;
+    assert_eq!(ma_khach, StatusCode::FORBIDDEN);
+    assert_eq!(fs::read(&tep_kho).unwrap(), truoc);
+
+    let app = tao_app(
+        &tam.0,
+        &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX),
+        ],
+    );
+    assert_eq!(fs::read(&tep_kho).unwrap(), truoc);
+    let (ma_bat, _, body_bat) = goi(
+        &app,
+        yeu_cau_qt("POST", &duong_td),
+        Some(json!({"tam_dung": false})),
+    )
+    .await;
+    assert_eq!(ma_bat, StatusCode::OK);
+    assert_ne!(body_bat["tai_khoan"]["trang_thai"], "tam_dung");
+    let (ma_dung, _, body_dung) = goi(
+        &app,
+        yeu_cau_qt("POST", &duong_td),
+        Some(json!({"tam_dung": true})),
+    )
+    .await;
+    assert_eq!(ma_dung, StatusCode::OK);
+    assert_eq!(body_dung["tai_khoan"]["trang_thai"], "tam_dung");
 
     // Xoá → da_xoa: true; xoá lại → 404.
     let (ma_xoa, _, body_xoa) = goi(

@@ -71,7 +71,8 @@ fn xac_nhan(loai: &'static str, s: &str) -> Option<&'static str> {
 /// Bảng nhãn của một lượt hỏi. Sống đúng một lượt, không ghi ra đâu.
 #[derive(Default, Clone)]
 pub struct Bang {
-    rieng: Vec<Regex>,
+    /// Mẫu khớp và cờ cho biết giá trị khớp đang ở dạng đã thoát ký tự JSON.
+    rieng: Vec<(Regex, bool)>,
     /// nhãn → giá trị thật.
     that: BTreeMap<String, String>,
     dem: BTreeMap<&'static str, usize>,
@@ -80,10 +81,20 @@ pub struct Bang {
 impl Bang {
     /// `rieng`: các cụm chủ nhà khai, khớp không phân biệt hoa thường.
     pub fn moi(rieng: &[String]) -> Self {
-        let mut ds: Vec<&String> = rieng.iter().filter(|s| !s.trim().is_empty()).collect();
-        // Cụm dài trước, kẻo «An» ăn mất một phần «An Bình».
-        ds.sort_by_key(|s| std::cmp::Reverse(s.len()));
-        let rieng = ds.iter().filter_map(|s| RegexBuilder::new(&regex::escape(s.trim())).case_insensitive(true).build().ok()).collect();
+        let mut ds = Vec::new();
+        for s in rieng.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            let json = json!(s).to_string();
+            let thoat = &json[1..json.len() - 1];
+            if thoat != s {
+                ds.push((thoat.to_owned(), true));
+            }
+            ds.push((s.to_owned(), false));
+        }
+        // Cụm dài trước, kể cả dạng đã thoát trong chuỗi JSON.
+        ds.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
+        let rieng = ds.into_iter().filter_map(|(s, thoat)| {
+            RegexBuilder::new(&regex::escape(&s)).case_insensitive(true).build().ok().map(|r| (r, thoat))
+        }).collect();
         Self { rieng, ..Self::default() }
     }
 
@@ -109,8 +120,17 @@ impl Bang {
 
     pub fn che(&mut self, s: &str) -> String {
         let mut ra = s.to_string();
-        for r in self.rieng.clone() {
-            ra = thay(&r, &ra, |c| Some(self.nhan("RIENG", c.get(0)?.as_str())), 0);
+        for (r, thoat) in self.rieng.clone() {
+            ra = thay(&r, &ra, |c| {
+                let khop = c.get(0)?.as_str();
+                if thoat {
+                    // Giữ nguyên hoa thường của chữ khớp, chỉ bỏ một lớp thoát JSON.
+                    let goc = serde_json::from_str::<String>(&format!("\"{khop}\"")).ok()?;
+                    Some(self.nhan("RIENG", &goc))
+                } else {
+                    Some(self.nhan("RIENG", khop))
+                }
+            }, 0);
         }
         thay(
             &MAU,
@@ -402,6 +422,26 @@ mod tests {
         let j: Value = serde_json::from_str(v["choices"][0]["message"]["content"].as_str().expect("chuỗi")).expect("vẫn là JSON");
         assert_eq!(j["noi"], "Quán \"Cây Đa\"\nngõ 3");
         assert_eq!(v["choices"][1]["message"]["content"], "Tới Quán \"Cây Đa\"\nngõ 3.");
+    }
+
+    #[test]
+    fn che_cum_da_thoat_json_roi_dien_dung_tung_byte() {
+        let goc = "Quán \"Cây Đa\"\\ngõ\nsố 3";
+        let mut b = Bang::moi(&["Cây Đa".into(), goc.into()]);
+        let vao = json!({"noi": goc, "khac": "giữ nguyên"}).to_string();
+        let da = b.che(&vao);
+        assert!(!da.contains("Cây Đa"));
+        assert_eq!(da, json!({"noi": "[[RIENG_1]]", "khac": "giữ nguyên"}).to_string());
+        assert_eq!(b.dien(&da, true).as_bytes(), vao.as_bytes());
+        assert_eq!(b.dien("[[RIENG_1]]", false), goc);
+        assert_eq!(b.che(goc), "[[RIENG_1]]");
+
+        let mut l = DienLuong::moi(b);
+        let v = json!({"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": 0, "function": {"arguments": da}}
+        ]}}]});
+        let ra = l.khuc(format!("data: {v}\n\n").as_bytes());
+        assert_eq!(chu(&ra, "/choices/0/delta/tool_calls/0/function/arguments").as_bytes(), vao.as_bytes());
     }
 
     #[test]

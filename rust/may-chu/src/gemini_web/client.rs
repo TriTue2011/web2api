@@ -2025,7 +2025,7 @@ pub async fn init_cu_voi_cookies(
 }
 
 /// Gọi `batchexecute` ở luồng cũ với đầy đủ cookie (lọc theo host), cập nhật `Set-Cookie`,
-/// gửi kèm `header_them` đã lọc ký tự điều khiển và kiểm lỗi RPC `wrb.fr`.
+/// gửi kèm `header_them` đã lọc ký tự điều khiển và kiểm lỗi RPC `wrb.fr`. `chi_ban_cuoi`: chỉ phát bản toàn văn cuối (đường không stream).
 #[allow(clippy::too_many_arguments)]
 pub async fn generate_stream_cu_voi_cookies(
     http_client: &reqwest::Client,
@@ -2037,6 +2037,7 @@ pub async fn generate_stream_cu_voi_cookies(
     header_them: Option<&BTreeMap<String, String>>,
     max_resp_bytes: usize,
     timeout_dur: Duration,
+    chi_ban_cuoi: bool,
     tx: mpsc::Sender<String>,
 ) -> Result<(), LoiGeminiWeb> {
     let req_arr = json!([[prompt], Value::Null, [ten_model]]);
@@ -2134,7 +2135,7 @@ pub async fn generate_stream_cu_voi_cookies(
 
         let mut pending_utf8 = Vec::new();
         let mut bo_dem = String::new();
-        let mut ghep = GhepChu::default();
+        let mut ghep = GhepChu::moi(chi_ban_cuoi);
         let mut dem_khung = 0_usize;
         let mut tong_bytes = 0_usize;
 
