@@ -15,7 +15,7 @@ use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::ServerName;
 use serde_json::{Map, Value, json};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -44,6 +44,8 @@ const UA: &str = concat!("web2api/", env!("CARGO_PKG_VERSION"));
 const HAN_MO: Duration = Duration::from_secs(20);
 /// Im lặng tối đa giữa hai tin của máy chủ.
 const HAN_IM: Duration = Duration::from_secs(45);
+/// Máy chủ vẫn gửi tin mà không có tiến triển thật: chờ tối đa bấy lâu.
+const HAN_DU_LIEU: Duration = Duration::from_secs(15 * 60);
 /// Tính năng tạo ảnh trong bể tài khoản; chat dùng tên chế độ vì mỗi chế độ có hạn mức riêng.
 const ANH: &str = "anh";
 const TI_LE: [(&str, f64); 5] = [("1:1", 1.0), ("16:9", 16.0 / 9.0), ("9:16", 9.0 / 16.0), ("3:2", 1.5), ("2:3", 2.0 / 3.0)];
@@ -69,7 +71,20 @@ enum Hong {
     HetGio,
     Ma(u16),
     KetNoi,
+    /// Grok chuyển phiên đi: mã người dùng trong địa chỉ thiếu hoặc không phải của phiên này (đo 27/12/2026 trên tài khoản thật).
+    SaiNguoi,
     Nguon(String),
+    /// Đã bắt đầu gửi yêu cầu, không chắc máy chủ đã xử lý hay chưa.
+    DaGui(Box<Hong>),
+}
+
+impl Hong {
+    fn sau_khi_gui(self) -> Self {
+        match self {
+            Self::HetGio | Self::KetNoi => Self::DaGui(Box::new(self)),
+            _ => self,
+        }
+    }
 }
 
 /// Lỗi trả khách, và lý do ghi cho tài khoản nếu lỗi thuộc về tài khoản.
@@ -82,7 +97,9 @@ fn phan_loai(e: &Hong) -> (LoiApi, Option<LyDo>) {
         Hong::HetGio => (loi(504, "không trả lời kịp".into(), "timeout"), None),
         Hong::Ma(ma) => (loi(502, format!("từ chối kết nối, mã {ma}"), "upstream_error"), None),
         Hong::KetNoi => (loi(502, "mất kết nối".into(), "upstream_unreachable"), None),
+        Hong::SaiNguoi => (loi(503, "phiên này không phải của tài khoản đã khai".into(), "no_account_available"), Some(LyDo::CanDangNhapLai)),
         Hong::Nguon(ma) => (loi(502, format!("báo lỗi «{ma}»"), "upstream_error"), None),
+        Hong::DaGui(e) => (phan_loai(e).0, None),
     }
 }
 
@@ -131,12 +148,12 @@ impl Ws {
     }
 
     async fn gui(&mut self, v: &Value) -> Result<(), Hong> {
-        self.0.send(Message::text(v.to_string())).await.map_err(|_| Hong::KetNoi)
+        timeout(HAN_MO, self.0.send(Message::text(v.to_string()))).await.map_err(|_| Hong::HetGio)?.map_err(|_| Hong::KetNoi)
     }
 
-    /// Tin JSON kế tiếp; đóng kết nối là lỗi vì mọi lượt đều có tin báo xong.
-    async fn nhan(&mut self) -> Result<Value, Hong> {
-        timeout(HAN_IM, async {
+    /// Tin JSON kế tiếp, không chờ quá hạn im lặng và không quá hạn tiến triển `han`; đóng kết nối là lỗi vì mọi lượt đều có tin báo xong.
+    async fn nhan(&mut self, han: Instant) -> Result<Value, Hong> {
+        timeout_at(han.min(Instant::now() + HAN_IM), async {
             loop {
                 match self.0.next().await {
                     Some(Ok(Message::Text(t))) => {
@@ -158,13 +175,15 @@ impl Ws {
 
 struct Luot {
     ws: Ws,
+    han_du_lieu: Duration,
     /// Chữ đã nhận mà chưa phát: đọc trước để lỗi hết lượt vẫn đổi được tài khoản.
     cho: Option<String>,
     co_chu: bool,
 }
 
 impl Luot {
-    async fn bat_dau(mut ws: Ws, che_do: &str, loi_nhan: &str) -> Result<Self, Hong> {
+    /// Mở phiên trò chuyện, trả mã phiên. Grok đối chiếu mã người dùng với phiên đăng nhập ngay ở bước này, chưa tính lượt.
+    async fn mo_phien(ws: &mut Ws, che_do: &str, han_du_lieu: Duration) -> Result<String, Hong> {
         ws.gui(&json!({"event": {
             "type": "session.create", "event_id": format!("evt_init_{}", ma_ngau_nhien()),
             "session": {"model": che_do, "x_grok": {
@@ -176,11 +195,15 @@ impl Luot {
         }}))
         .await?;
         let (mut tao, mut gan, mut phien) = (false, false, String::new());
+        // Tin không làm phiên tiến thêm bước nào thì không được lùi hạn này.
+        let mut han = Instant::now() + han_du_lieu;
         while !(tao && gan && !phien.is_empty()) {
-            let v = ws.nhan().await?;
+            let v = ws.nhan(han).await?;
             let sk = &v["event"];
+            let cu = (tao, gan, phien.is_empty());
             match sk["type"].as_str() {
                 Some("error") => return Err(loi_su_kien(sk)),
+                Some("session.moved") => return Err(Hong::SaiNguoi),
                 Some("session.created") => tao = true,
                 Some("conversation.attached") => gan = true,
                 _ => continue,
@@ -188,7 +211,15 @@ impl Luot {
             if phien.is_empty() {
                 phien = [&v["session_id"], &sk["conversation"]["id"]].into_iter().find_map(Value::as_str).unwrap_or("").to_string();
             }
+            if cu != (tao, gan, phien.is_empty()) {
+                han = Instant::now() + han_du_lieu;
+            }
         }
+        Ok(phien)
+    }
+
+    async fn bat_dau(mut ws: Ws, che_do: &str, loi_nhan: &str, han_du_lieu: Duration) -> Result<Self, Hong> {
+        let phien = Self::mo_phien(&mut ws, che_do, han_du_lieu).await?;
         let luc = mili();
         ws.gui(&json!({"session_id": phien, "event": {
             "type": "conversation.item.create", "event_id": format!("evt_msg_{luc}"),
@@ -197,8 +228,10 @@ impl Luot {
             }}
         }}))
         .await?;
-        ws.gui(&json!({"session_id": phien, "event": {"type": "response.create", "event_id": format!("evt_resp_{luc}")}})).await?;
-        let mut l = Self { ws, cho: None, co_chu: false };
+        ws.gui(&json!({"session_id": phien, "event": {"type": "response.create", "event_id": format!("evt_resp_{luc}")}}))
+            .await
+            .map_err(Hong::sau_khi_gui)?;
+        let mut l = Self { ws, han_du_lieu, cho: None, co_chu: false };
         l.cho = l.doc().await?;
         Ok(l)
     }
@@ -212,8 +245,17 @@ impl Luot {
     }
 
     async fn doc(&mut self) -> Result<Option<String>, Hong> {
+        let dau = Instant::now();
+        let tran = dau + (self.han_du_lieu * 4).min(Duration::from_secs(30 * 60));
+        // Chỉ chữ mới, kể cả phần suy nghĩ, mới lùi hạn này; tin vô nghĩa gửi đều vẫn hết giờ.
+        let mut han = dau + self.han_du_lieu;
+        let mut nghi_truoc = String::new();
         loop {
-            let v = self.ws.nhan().await?;
+            let han_doc = han.min(tran);
+            if Instant::now() >= han_doc {
+                return Err(Hong::HetGio.sau_khi_gui());
+            }
+            let v = self.ws.nhan(han_doc).await.map_err(Hong::sau_khi_gui)?;
             let sk = &v["event"];
             match sk["type"].as_str() {
                 Some("error") => return Err(loi_su_kien(sk)),
@@ -232,6 +274,15 @@ impl Luot {
                     if let Some(c) = chu_tra_loi(loai, sk) {
                         self.co_chu = true;
                         return Ok(Some(c.to_string()));
+                    }
+                    // Chỉ lùi hạn khi chữ khác khung suy nghĩ liền trước.
+                    if loai == "response.chunk"
+                        && let Some(c) = sk["chunk"]["text"]["text"].as_str()
+                        && !c.is_empty()
+                        && c != nghi_truoc
+                    {
+                        c.clone_into(&mut nghi_truoc);
+                        han = Instant::now() + self.han_du_lieu;
                     }
                 }
                 None => {}
@@ -281,7 +332,7 @@ struct AnhDangVe {
     du_lieu: Vec<u8>,
 }
 
-async fn ve(mut ws: Ws, yc: &YeuCau, net: bool) -> Result<Vec<Vec<u8>>, Hong> {
+async fn ve(mut ws: Ws, yc: &YeuCau, net: bool, han_du_lieu: Duration) -> Result<Vec<Vec<u8>>, Hong> {
     let so = yc.so as usize;
     let goi = |nd: Value| json!({"type": "conversation.item.create", "timestamp": mili(), "item": {"type": "message", "content": [nd]}});
     ws.gui(&goi(json!({"type": "reset"}))).await?;
@@ -289,21 +340,33 @@ async fn ve(mut ws: Ws, yc: &YeuCau, net: bool) -> Result<Vec<Vec<u8>>, Hong> {
         "section_count": 0, "is_kids_mode": false, "enable_nsfw": false, "skip_upsampler": false, "enable_side_by_side": true,
         "is_initial": false, "aspect_ratio": ti_le(yc.kich), "enable_pro": net, "num_generations": yc.so
     }})))
-    .await?;
+    .await
+    .map_err(Hong::sau_khi_gui)?;
     let mut ds: Vec<(String, AnhDangVe)> = Vec::new();
+    // Chỉ ảnh mới hoặc ảnh đổi trạng thái mới lùi hạn này; tin lặp y nguyên vẫn hết giờ. Trần tuyệt đối như `Luot::doc`:
+    // mã ảnh mới cứ tới đều cũng không giữ vòng chờ mãi.
+    let dau = Instant::now();
+    let tran = dau + (han_du_lieu * 4).min(Duration::from_secs(30 * 60));
+    let mut han = dau + han_du_lieu;
     loop {
-        let v = ws.nhan().await?;
+        let han_doc = han.min(tran);
+        if Instant::now() >= han_doc {
+            return Err(Hong::HetGio.sau_khi_gui());
+        }
+        let v = ws.nhan(han_doc).await.map_err(Hong::sau_khi_gui)?;
         let loai = v["type"].as_str().unwrap_or("");
         if loai == "error" {
             return Err(tu_ma_nguon(v["err_code"].as_str().unwrap_or("error")));
         }
         let ma = [&v["image_id"], &v["job_id"], &v["id"]].into_iter().find_map(Value::as_str).filter(|m| !m.is_empty());
         let (Some(ma), "image" | "json") = (ma, loai) else { continue };
-        let vi_tri = ds.iter().position(|(m, _)| m == ma).unwrap_or_else(|| {
+        let co_san = ds.iter().position(|(m, _)| m == ma);
+        let vi_tri = co_san.unwrap_or_else(|| {
             ds.push((ma.to_string(), AnhDangVe::default()));
             ds.len() - 1
         });
         let a = &mut ds[vi_tri].1;
+        let cu = (a.xong, a.kiem_duyet, a.du_lieu.len());
         // Dưới 100 % là ảnh nháp.
         if loai == "image" && v["percentage_complete"].as_f64().is_none_or(|p| p >= 100.0) {
             let b = v["blob"].as_str().unwrap_or("");
@@ -311,6 +374,9 @@ async fn ve(mut ws: Ws, yc: &YeuCau, net: bool) -> Result<Vec<Vec<u8>>, Hong> {
         } else if loai == "json" && v["current_status"] == "completed" {
             a.xong = true;
             a.kiem_duyet = v["moderated"] == true;
+        }
+        if co_san.is_none() || cu != (a.xong, a.kiem_duyet, a.du_lieu.len()) {
+            han = Instant::now() + han_du_lieu;
         }
         let xong: Vec<&AnhDangVe> = ds.iter().map(|(_, a)| a).filter(|a| a.xong && (a.kiem_duyet || !a.du_lieu.is_empty())).collect();
         if xong.len() < so {
@@ -343,10 +409,15 @@ fn doc_phien(cookies: &Map<String, Value>) -> Result<(String, String), &'static 
     co("sso").ok_or("Chưa đăng nhập xong: phiên Grok thiếu «sso».")?;
     let nguoi = co("x-userid")
         .filter(|v| v.len() <= 64 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-        .ok_or("Phiên Grok thiếu mã người dùng. Mở grok.com, chờ trang chat hiện ra rồi mới đóng.")?;
+        .unwrap_or_default();
     let giu: Map<String, Value> =
         cookies.iter().filter(|(k, _)| !k.starts_with("cf_") && !k.starts_with("__cf")).map(|(k, v)| (k.clone(), v.clone())).collect();
     Ok((noi_cookie(&giu).ok_or("Phiên Grok không đọc được.")?, nguoi.to_string()))
+}
+
+/// Đường chat. Thiếu mã người dùng thì Grok vẫn nhận kết nối (đủ để biết phiên còn sống) nhưng không cho trò chuyện.
+fn duong_chat(nguoi: &str) -> String {
+    if nguoi.is_empty() { "/ws/mgw/".into() } else { format!("/ws/mgw/?uid={nguoi}") }
 }
 
 type LuotThu<'a, T> = Pin<Box<dyn Future<Output = Result<T, Hong>> + Send + 'a>>;
@@ -354,6 +425,8 @@ type LuotThu<'a, T> = Pin<Box<dyn Future<Output = Result<T, Hong>> + Send + 'a>>
 pub struct GrokWeb {
     cho_phep_loopback: bool,
     goc: String,
+    /// Xem [`HAN_DU_LIEU`]; máy giả dùng hạn ngắn.
+    han_du_lieu: Duration,
     /// Tài khoản từ cookie quản trị dán tay.
     khai_tay: Mutex<Vec<TaiKhoan>>,
     tt: Mutex<TrangThai>,
@@ -389,7 +462,13 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         cau_hinh.cho_phep_loopback && reqwest::Url::parse(g).is_ok_and(|u| u.host_str() == Some("127.0.0.1"))
     });
     let khai_tay = cookie_tay(&ds_cookie(bi_mat.get("tai_khoan")));
-    let g = GrokWeb { cho_phep_loopback: cau_hinh.cho_phep_loopback, goc: thu.unwrap_or(GOC).to_string(), khai_tay: Mutex::new(khai_tay), tt: Mutex::default() };
+    let g = GrokWeb {
+        cho_phep_loopback: cau_hinh.cho_phep_loopback,
+        goc: thu.unwrap_or(GOC).to_string(),
+        han_du_lieu: if thu.is_some() { Duration::from_secs(1) } else { HAN_DU_LIEU },
+        khai_tay: Mutex::new(khai_tay),
+        tt: Mutex::default(),
+    };
     g.nap_phien(bi_mat["phien_dang_nhap_tu_dong"].as_object().unwrap_or(&Map::new()));
     so.dang_ky(Arc::new(g));
 }
@@ -429,7 +508,7 @@ impl GrokWeb {
                     *t = tk;
                     tt.be.xu_ly_xong(&email);
                 }
-            } else if tt.be.them(&tk.email).is_ok() {
+            } else if tt.be.them_email(&tk.email).is_ok() {
                 tt.ds.push(tk);
             } else {
                 tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
@@ -442,7 +521,11 @@ impl GrokWeb {
     }
 
     fn loi_het_tai_khoan(&self, kn: &str) -> LoiApi {
-        let ds = self.khoa_tt().be.trang_thai(kn, bay_gio());
+        let mut tt = self.khoa_tt();
+        if tt.be.tat_ca_tam_dung() {
+            return LoiApi::new(503, format!("Mọi tài khoản {TEN} đang tạm dừng."), Some("api_error"), Some("accounts_paused"));
+        }
+        let ds = tt.be.trang_thai(kn, bay_gio());
         if ds.is_empty() {
             return LoiApi::new(503, format!("{TEN} chưa có tài khoản nào đăng nhập."), Some("api_error"), Some("no_account_available"));
         }
@@ -450,35 +533,45 @@ impl GrokWeb {
         LoiApi::new(503, format!("Không còn tài khoản {TEN} dùng được ({}).", ly_do.join(" ; ")), Some("api_error"), Some("no_account_available"))
     }
 
-    fn ung_vien(&self, kn: &str) -> Vec<TaiKhoan> {
-        let mut tt = self.khoa_tt();
-        let now = bay_gio();
-        let ma = tt.be.thu_tu_thu(kn, now);
-        ma.iter().filter_map(|m| tt.ds.iter().find(|t| t.email == *m).cloned()).collect()
+    fn ung_vien(&self, kn: &str) -> Vec<String> {
+        self.khoa_tt().be.thu_tu_thu(kn, bay_gio())
+    }
+
+    fn tai_khoan_duoc_dung(&self, email: &str) -> Option<TaiKhoan> {
+        let tt = self.khoa_tt();
+        if tt.be.dang_tam_dung(email) {
+            return None;
+        }
+        tt.ds.iter().find(|t| t.email == email).cloned()
     }
 
     /// Chạy `viec` với từng tài khoản tới khi có tài khoản làm được. Lỗi không thuộc về tài khoản thì thử thêm đúng một tài khoản.
-    async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(TaiKhoan) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
+    async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(TaiKhoan) -> LuotThu<'a, Option<T>> + Send + Sync) -> Result<T, LoiApi> {
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
-        for tk in self.ung_vien(kn) {
-            crate::luong_dung::bao_phuc_vu(&tk.email);
-            let e = match viec(tk.clone()).await {
-                Ok(v) => return Ok(v),
+        for email in self.ung_vien(kn) {
+            let Some(tk) = self.tai_khoan_duoc_dung(&email) else { continue };
+            crate::luong_dung::bao_phuc_vu(&email);
+            let e = match viec(tk).await {
+                Ok(Some(v)) => return Ok(v),
+                Ok(None) => continue,
                 Err(e) => e,
             };
             tracing::warn!(module = ID, tinh_nang = kn, loi = ?e, "tài khoản không làm được lượt này");
             let (loi, ly_do) = phan_loai(&e);
             if let Some(l) = ly_do {
-                self.khoa_tt().be.bao_loi(&tk.email, l, kn, None, bay_gio());
+                self.khoa_tt().be.bao_loi(&email, l, kn, None, bay_gio());
                 loi_cuoi = Some(if loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { loi });
                 continue;
             }
-            let dung = e == Hong::KiemDuyet;
+            let dung = matches!(e, Hong::KiemDuyet | Hong::DaGui(_));
             loi_cuoi = Some(loi);
             if dung || std::mem::replace(&mut da_loi_may_chu, true) {
                 break;
             }
+        }
+        if self.khoa_tt().be.tat_ca_tam_dung() {
+            return Err(self.loi_het_tai_khoan(kn));
         }
         Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan(kn)))
     }
@@ -486,14 +579,27 @@ impl GrokWeb {
     async fn mo(&self, than: &Value) -> Result<(String, Luot), LoiApi> {
         let (model, ds) = che_do(than)?;
         let loi_nhan = doc_loi_nhan(than, TEN)?;
+        {
+            let tt = self.khoa_tt();
+            if !tt.ds.is_empty() && tt.ds.iter().all(|t| t.nguoi.is_empty()) {
+                let tin = format!("{TEN}: chưa biết mã người dùng nên chỉ vẽ được. Liên kết Grok CLI cho cùng email rồi dán lại phiên web.");
+                return Err(LoiApi::new(503, tin, Some("api_error"), Some("no_account_available")));
+            }
+        }
         let mut loi = None;
         for cd in ds {
             let kq = self
                 .xoay(cd, |tk| {
                     let loi_nhan = &loi_nhan;
                     Box::pin(async move {
-                        let ws = Ws::mo(&self.goc, self.cho_phep_loopback, &format!("/ws/mgw/?uid={}", tk.nguoi), &tk.cookie).await?;
-                        Luot::bat_dau(ws, cd, loi_nhan).await
+                        if tk.nguoi.is_empty() || self.khoa_tt().be.dang_tam_dung(&tk.email) {
+                            return Ok(None);
+                        }
+                        let ws = Ws::mo(&self.goc, self.cho_phep_loopback, &duong_chat(&tk.nguoi), &tk.cookie).await?;
+                        if self.khoa_tt().be.dang_tam_dung(&tk.email) {
+                            return Ok(None);
+                        }
+                        Luot::bat_dau(ws, cd, loi_nhan, self.han_du_lieu).await.map(Some)
                     })
                 })
                 .await;
@@ -505,6 +611,9 @@ impl GrokWeb {
                 Err(e) => return Err(e),
             }
         }
+        if self.khoa_tt().be.tat_ca_tam_dung() {
+            return Err(self.loi_het_tai_khoan("fast"));
+        }
         Err(loi.unwrap_or_else(|| self.loi_het_tai_khoan("fast")))
     }
 
@@ -514,12 +623,19 @@ impl GrokWeb {
         let anh = self
             .xoay(ANH, |tk| {
                 Box::pin(async move {
-                    let mo = || Ws::mo(&self.goc, self.cho_phep_loopback, "/ws/imagine/listen", &tk.cookie);
-                    // Bản nét tốn nhiều lượt hơn: không đủ lượt cho bản nét thì vẽ bản thường trên chính tài khoản đó.
-                    match ve(mo().await?, yc, true).await {
-                        Err(Hong::HetLuot) => ve(mo().await?, yc, false).await,
-                        kq => kq,
+                    // Mỗi lần mở kết nối, kể cả lần vẽ bản thường, đều đọc lại trạng thái và cookie.
+                    for net in [true, false] {
+                        let Some(hien_tai) = self.tai_khoan_duoc_dung(&tk.email) else { return Ok(None) };
+                        let ws = Ws::mo(&self.goc, self.cho_phep_loopback, "/ws/imagine/listen", &hien_tai.cookie).await?;
+                        if self.khoa_tt().be.dang_tam_dung(&tk.email) {
+                            return Ok(None);
+                        }
+                        match ve(ws, yc, net, self.han_du_lieu).await {
+                            Err(Hong::HetLuot) if net => continue,
+                            kq => return kq.map(Some),
+                        }
                     }
+                    Ok(None)
                 })
             })
             .await?;
@@ -536,6 +652,10 @@ fn khuc(id: &str, luc: u64, model: &str, delta: &Value, ket: Option<&str>) -> St
 }
 
 impl NhaCungCapChat for GrokWeb {
+    fn dat_tam_dung(&self, email: &std::collections::BTreeSet<String>) {
+        self.khoa_tt().be.dat_tam_dung_email(email);
+    }
+
     fn id(&self) -> &str {
         ID
     }
@@ -631,6 +751,15 @@ impl NhaCungCapChat for GrokWeb {
         self.dat_tai_khoan(moi.into_iter().map(|(_, t)| t).chain(tay.iter().cloned()).collect());
     }
 
+    fn phien_hong(&self) -> Vec<String> {
+        let tay = self.khoa_khai_tay();
+        let ds = self.khoa_tt().be.trang_thai(ANH, bay_gio());
+        ds.into_iter()
+            .filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai) && !tay.iter().any(|t| t.email == s.id))
+            .map(|s| s.id)
+            .collect()
+    }
+
     fn truong_cookie(&self) -> Option<&'static str> {
         Some("tai_khoan")
     }
@@ -650,8 +779,16 @@ impl NhaCungCapChat for GrokWeb {
     fn kiem_phien<'a>(&'a self, du_lieu: &'a Value) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             let (cookie, nguoi) = doc_phien(du_lieu["cookies"].as_object().unwrap_or(&Map::new()))?;
-            match Ws::mo(&self.goc, self.cho_phep_loopback, &format!("/ws/mgw/?uid={nguoi}"), &cookie).await {
-                Ok(_) => Ok(()),
+            let thu = async {
+                let mut ws = Ws::mo(&self.goc, self.cho_phep_loopback, &duong_chat(&nguoi), &cookie).await?;
+                if !nguoi.is_empty() {
+                    Luot::mo_phien(&mut ws, "fast", self.han_du_lieu.min(HAN_MO)).await?;
+                }
+                Ok(())
+            };
+            match thu.await {
+                Ok(()) => Ok(()),
+                Err(Hong::SaiNguoi) => Err("Phiên này là của một tài khoản khác. Đăng xuất rồi vào đúng tài khoản này.".into()),
                 Err(Hong::Phien) => Err("Grok không nhận phiên này. Đăng nhập lại rồi thử tiếp.".into()),
                 Err(e) => Err(phan_loai(&e).0.thong_diep),
             }

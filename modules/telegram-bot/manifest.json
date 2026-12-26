@@ -8,16 +8,16 @@
   "loai": "tien_ich",
   "loai_ten": "Tiện ích",
   "loai_thu_tu": 42,
+  "mo_ta": "Gửi thông báo văn bản ra Telegram qua Bot API: một bot token, nhiều đích (chat/chủ đề) do chủ máy khai; tin dài tự tách ở ranh giới dòng (tối đa 5 tin). Trên máy chủ Rust còn NHẬN tin (mặc định tắt): tự hỏi tin hoặc webhook, phân quyền theo mã người gửi do Telegram ghi.",
   "nhom_con": {
     "id": "nhan-tin-va-kenh",
     "ten": "Nhắn tin và kênh",
     "thu_tu": 1
   },
-  "mo_ta": "Gửi thông báo văn bản ra Telegram qua Bot API: một bot token, nhiều đích (chat/chủ đề) do chủ máy khai; tin dài tự tách ở ranh giới dòng (tối đa 5 tin). Chỉ GỬI RA — không nhận tin vào, không webhook, không bot trả lời.",
   "phien_ban": "0.1.0",
   "tai_nguyen": {
     "dia_mb": null,
-    "ghi_chu": "Chỉ gọi https://api.telegram.org (cố định trong mã, không cho cấu hình URL tuỳ ý — chống SSRF). Chưa đo RAM/đĩa thật (null = chưa đo).",
+    "ghi_chu": "Chỉ gọi https://api.telegram.org (cố định trong mã, không cho cấu hình URL tuỳ ý — chống SSRF). Không tự gọi setWebhook/deleteWebhook. Chưa đo RAM/đĩa thật (null = chưa đo).",
     "gpu": false,
     "mang_ra": [
       "api.telegram.org"
@@ -42,6 +42,22 @@
       "mac_dinh": null,
       "mo_ta": "Danh sách đích dạng JSON, ví dụ [{\"id\": \"nha\", \"ten\": \"Nhà\", \"chat_id\": 123456789, \"chu_de\": 7}]. «id» do chủ máy đặt, duy nhất, ổn định; «chat_id» là id chat Telegram; «chu_de» là id chủ đề (topic) trong nhóm, tuỳ chọn. Đích nào gửi tới chat nào do đích đã khai quyết định — không có «bot mặc định».",
       "nhan": "Danh sách đích (JSON)"
+    },
+    {
+      "bat_buoc": false,
+      "khoa": "nhan_tin",
+      "kieu": "chuoi",
+      "mac_dinh": null,
+      "mo_ta": "Cách nhận tin nhắn tới bot (chỉ máy chủ Rust): «tat» hoặc để trống là không nhận; «hoi_vong» là tự hỏi Telegram, không cần tên miền; «webhook» là Telegram gọi vào POST /api/webhook/telegram-bot/<bí mật>. Mỗi bot chỉ một nơi nhận được tin, nên đừng dùng chung token với máy khác đang nhận.",
+      "nhan": "Nhận tin"
+    },
+    {
+      "bat_buoc": false,
+      "khoa": "bi_mat_webhook",
+      "kieu": "bi_mat",
+      "mac_dinh": null,
+      "mo_ta": "Chỉ cần khi nhận tin bằng «webhook»: phần <bí mật> của địa chỉ webhook, từ 16 ký tự, chỉ chữ không dấu, số, «_», «-». Tự đặt chuỗi dài ngẫu nhiên. Lưu ở kho bí mật (0600), không API nào trả lại, không vào log.",
+      "nhan": "Bí mật webhook"
     }
   ],
   "yeu_cau_goi": [

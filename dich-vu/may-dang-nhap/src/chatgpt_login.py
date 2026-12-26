@@ -1611,7 +1611,8 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                                 # Verify code was actually typed
                                 try:
                                     actual = await loc.input_value()
-                                    logger.info("chatgpt_login: typed=%s actual=%s (attempt %d)", code, actual, code_attempt)
+                                    # Không ghi mã ra log, kể cả mã dùng một lần.
+                                    logger.info("chatgpt_login: filled 2FA code, khop=%s (attempt %d)", actual == code, code_attempt)
                                 except Exception:
                                     logger.info("chatgpt_login: filled 2FA code (attempt %d)", code_attempt)
                                 await asyncio.sleep(random.uniform(0.4, 0.8))
@@ -1993,7 +1994,8 @@ async def _run_onboard_v2(session, password: str) -> None:
                     except Exception:
                         pass
                 # W2A: OpenAI đã nói rõ lý do thì báo ngay, không chờ hết vòng.
-                from .openai_native_login import _dat_loi_openai, _loi_openai
+                from .openai_native_login import _chon_khong_gian, _dat_loi_openai, _loi_openai
+                await _chon_khong_gian(page)
                 _loi = await _loi_openai(page)
                 if _loi:
                     _dat_loi_openai(session, _loi)

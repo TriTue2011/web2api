@@ -54,8 +54,11 @@ pub(super) fn phan_loai(e: &Value) -> Hong {
     match (e["code"].as_i64(), d["http_status"].as_u64()) {
         // `subscription:free-usage-exhausted` và `…:spending-limit` là mã xAI công bố cho hai kiểu hết hạn mức.
         (Some(-32003), _) if chu.contains(":free-usage-exhausted") || chu.contains(":spending-limit") => Hong::HetLuot,
-        (Some(-32003), _) | (_, Some(429)) => Hong::QuaTai,
         (_, Some(426)) => Hong::BanCu,
+        // -32003 bọc mọi mã HTTP của xAI: 4xx không phải về tài khoản, tốc độ hay chờ lâu thì lỗi nằm ở chính yêu cầu, 5xx là máy chủ hỏng.
+        (Some(-32003), Some(400 | 404..=407 | 409..=428)) => Hong::YeuCau("yêu cầu không hợp lệ".into()),
+        (Some(-32003), Some(500..=502 | 504..=599)) => may("máy chủ xAI báo lỗi"),
+        (Some(-32003), _) | (_, Some(429)) => Hong::QuaTai,
         (Some(-32000), _) => Hong::Phien,
         (Some(-32602), _) => Hong::YeuCau(chu.chars().take(300).collect()),
         _ => may("Grok CLI báo lỗi"),
@@ -308,6 +311,12 @@ impl DangNhap {
 }
 
 /// Email của phiên CLI vừa ghi.
+/// Mã người dùng của phiên đang lưu.
+pub(super) fn ma_nguoi(auth: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(auth).ok()?).ok()?;
+    v.as_object()?.values().find_map(|p| p["user_id"].as_str()).filter(|m| !m.is_empty()).map(str::to_owned)
+}
+
 pub(super) fn email_phien(auth: &Path) -> Option<String> {
     let v: Value = serde_json::from_slice(&std::fs::read(auth).ok()?).ok()?;
     v.as_object()?.values().find_map(|p| p["email"].as_str()).filter(|e| e.contains('@')).map(str::to_lowercase)

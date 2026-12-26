@@ -235,7 +235,7 @@ pub(crate) fn chon_va_kiem(
             ));
         }
         KetQuaChonModel::Loi { ma, code, thong_diep, .. } => {
-            return Err(LoiApi::new(ma, thong_diep, None, Some(code)));
+            return Err(crate::tuyen::loi_chon_model(snap, danh_tinh, model_opt, ma, code, thong_diep));
         }
     };
 

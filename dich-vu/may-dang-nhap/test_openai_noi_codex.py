@@ -36,6 +36,8 @@ TRANG = {
                  "/log-in": f"<form><input type=email name=email><button type=submit {_di('/log-in/password')}>Tiếp tục</button></form>",
                  "/log-in/password": f"<form><input type=password name=password><button type=submit {_di('/codex/consent')}>Tiếp tục</button></form>",
                  "/codex/consent": DONG_Y},
+    "khong_gian": {"/oauth/authorize": "<script>location.href='/workspace'</script>",
+                   "/workspace": f"<button>Nhóm giả</button><button {_di('/codex/consent')}>Tài khoản cá nhân</button>", "/codex/consent": DONG_Y},
     "xac_minh": {"/oauth/authorize": "<div class=cf-turnstile>ô xác minh</div>"},
     "ket": {"/oauth/authorize": "<script>location.href='/add-phone'</script>", "/add-phone": "<input type=tel name=phone inputmode=numeric>"},
     "la": {"/oauth/authorize": "<script>location.href='/trang-la'</script>"},
@@ -61,7 +63,7 @@ async def _chay(ten: str):
             await b.close()
 
 
-@pytest.mark.parametrize("ten", ["dong_y", "tu_dong", "chon_tk", "mat_khau"])
+@pytest.mark.parametrize("ten", ["dong_y", "tu_dong", "chon_tk", "mat_khau", "khong_gian"])
 def test_tu_cap_quyen_va_nhan_dia_chi_quay_ve(ten):
     ve, _ = asyncio.run(_chay(ten))
     assert ve == VE
