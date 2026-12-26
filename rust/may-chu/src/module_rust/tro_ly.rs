@@ -46,6 +46,8 @@ const TIN_NAP: usize = 40;
 const NHO_NAP: usize = 6;
 /// Kết quả dài hơn mức này thì đưa trước một khúc, AI đọc tiếp khi cần.
 const KET_QUA_DAI: usize = 4000;
+/// Số kỹ năng chủ nhà dạy đưa kèm một câu.
+const KY_NANG_NAP: usize = 2;
 /// Kết quả đưa thẳng cho người dùng trong khung chat.
 const KET_QUA_NGUOI_DOC: usize = 1500;
 const CHO_CHON: Duration = Duration::from_secs(600);
@@ -732,7 +734,7 @@ impl TroLy {
     }
 
     /// Mọi thứ em biết trước khi AI đọc câu mới.
-    fn boi_canh(&self, ng: &Nguoi, cau: &str, thiet_bi: &str, loi: &str) -> String {
+    fn boi_canh(&self, ng: &Nguoi, cau: &str, thiet_bi: &str, loi: &str, ky_nang: &str) -> String {
         let n = self.kho.ngu_canh(&ng.khoa, cau, TIN_NAP, NHO_NAP, unix_now_secs()).unwrap_or_default();
         // Lịch sử lấy từ tin mới nhất ngược về, tới một phần ba ngân sách: phần còn lại cho lời dặn, thiết bị và kết quả các vòng.
         let mut con = self.ngan_sach / 3;
@@ -752,6 +754,7 @@ impl TroLy {
         let nho: Vec<String> = n.nho.iter().map(|(i, c)| format!("[{}{i}] {c}", giao_thuc::MA_NHO)).collect();
         let mut ra = format!("Bây giờ là {}.\n", bay_gio());
         for (ten, chu) in [
+            ("KỸ NĂNG CHỦ NHÀ DẠY", ky_nang.to_string()),
             ("HỒ SƠ NGƯỜI NÀY", n.ho_so),
             ("ĐÃ NÓI TRƯỚC ĐÂY", n.tom_tat),
             ("ĐIỀU EM ĐÃ NHỚ", nho.join("\n")),
@@ -784,7 +787,14 @@ impl TroLy {
         let gan: Vec<String> = khoa(&self.gan).get(&ng.khoa).into_iter().flatten().cloned().collect();
         let ds = l.liet_ke(cau, &gan);
         let loi = self.loi_da_gap(ng, l);
-        let mut tin = vec![json!({"role": "system", "content": self.loi_he(ng)}), json!({"role": "user", "content": self.boi_canh(ng, cau, &ds, &loi)})];
+        let ky_nang = self.kho.ky_nang_hop(cau, ng.vai == Vai::ChuNha, KY_NANG_NAP).unwrap_or_default();
+        if !ky_nang.is_empty() {
+            ghi["ky_nang"] = ky_nang.iter().map(|k| json!(k.ten)).collect();
+        }
+        // Nằm ở tin thứ hai, không ở lời hệ thống: lời hệ thống giữ nguyên giữa các câu thì máy chạy model tại nhà dùng lại được phần đã đọc.
+        let ky_nang: Vec<String> = ky_nang.iter().map(|k| format!("[{}] (dùng {})\n{}", k.ten, k.khi_nao, k.noi_dung)).collect();
+        let ky_nang: String = ky_nang.join("\n\n").chars().take(self.ngan_sach / 6).collect();
+        let mut tin = vec![json!({"role": "system", "content": self.loi_he(ng)}), json!({"role": "user", "content": self.boi_canh(ng, cau, &ds, &loi, &ky_nang)})];
         ghi["duong"] = json!("ai");
         for vong in 1..=VONG {
             ghi["vong"] = json!(vong);
@@ -1128,12 +1138,19 @@ impl NguonThucThe for TroLy {
                 hd("hoi", "Nhắn thử cho trợ lý ngay trên web", "ghi", json!({"cau": {"type": "string", "minLength": 1, "maxLength": 4000, "bi_mat": true}}), &["cau"]),
                 hd("cham", "Chấm một câu trợ lý đã trả lời là đúng hay sai (mã lấy ở «Các câu gần đây»)", "ghi",
                     json!({"ma": {"type": "integer", "minimum": 1}, "ket_qua": {"type": "string", "enum": ["dung", "sai"]}, "ghi_chu": {"type": "string", "maxLength": 300}}), &["ma", "ket_qua"]),
+                hd("day_ky_nang", "Dạy trợ lý cách làm một loại việc; dạy lại cùng tên thì thay bản cũ", "ghi",
+                    json!({"ten": {"type": "string", "minLength": 1, "maxLength": 60, "description": "Tên ngắn, ví dụ «Đi ngủ»"},
+                        "khi_nao": {"type": "string", "minLength": 1, "maxLength": 300, "description": "Dùng khi nào, viết bằng những từ người nhà hay nói"},
+                        "noi_dung": {"type": "string", "minLength": 1, "maxLength": kho::KY_NANG_DAI, "description": "Các bước phải làm"},
+                        "chi_chu_nha": {"type": "boolean", "description": "Chỉ dùng khi chủ nhà nhắn (mặc định có)"}}), &["ten", "khi_nao", "noi_dung"]),
+                hd("xoa_ky_nang", "Xoá một kỹ năng đã dạy", "ghi", json!({"ten": {"type": "string", "minLength": 1, "maxLength": 60}}), &["ten"]),
                 hd("xoa_tri_nho", "Xoá hết những gì trợ lý nhớ về một người", "nguy_hiem", json!({"nguoi": nguoi}), &[]),
             ]}),
             json!({"id": format!("{}.tri_nho", self.tien_to), "ten": "Trí nhớ của trợ lý", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "tinh_nang": [
                 hd("xem_tri_nho", "Xem trợ lý đang nhớ gì về một người", "doc", json!({"nguoi": nguoi}), &[]),
                 hd("nhat_ky", "Các lượt trả lời gần đây: đi đường nào, model nào, mất bao lâu, làm việc gì", "doc",
                     json!({"so": {"type": "integer", "minimum": 1, "maximum": 200}}), &[]),
+                hd("xem_ky_nang", "Các kỹ năng đã dạy, kèm số câu dùng nó được chấm đúng, sai", "doc", json!({}), &[]),
                 hd("cau_hoi", "Các câu gần đây chưa chấm, hoặc đã chấm đúng, sai; kèm điểm của từng model", "doc",
                     json!({"loc": {"type": "string", "enum": ["chua_cham", "dung", "sai"]}, "so": {"type": "integer", "minimum": 1, "maximum": 200}}), &[]),
             ]}),
@@ -1165,6 +1182,28 @@ impl NguonThucThe for TroLy {
                     self.kho.xoa_het(&k).map(|()| json!({"ok": true}))
                 }
                 "nhat_ky" => self.kho.nhat_ky(ts.get("so").and_then(Value::as_u64).unwrap_or(30) as usize).map(|v| json!({"ok": true, "luot": v})),
+                "xem_ky_nang" => self.kho.xem_ky_nang().map(|v| json!({"ok": true, "muc": v})),
+                "day_ky_nang" => {
+                    let chu = |k: &str| ts.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("");
+                    let k = kho::KyNang {
+                        ten: super::sach(chu("ten"), 60),
+                        khi_nao: super::sach(&chu("khi_nao").replace('\n', " "), 300),
+                        noi_dung: chu("noi_dung").chars().take(kho::KY_NANG_DAI).collect(),
+                        // Hướng dẫn có thể nói chuyện riêng của nhà: phải nói rõ «không» mới mở cho người khác.
+                        chi_chu_nha: ts.get("chi_chu_nha") != Some(&Value::Bool(false)),
+                    };
+                    if k.ten.is_empty() || k.khi_nao.is_empty() || k.noi_dung.is_empty() {
+                        return Err("Cần tên, lúc dùng và cách làm.".into());
+                    }
+                    match self.kho.day_ky_nang(&k, unix_now_secs())? {
+                        true => Ok(json!({"ok": true})),
+                        false => Err("Đã đủ số kỹ năng, xoá bớt rồi dạy tiếp.".into()),
+                    }
+                }
+                "xoa_ky_nang" => match self.kho.xoa_ky_nang(ts.get("ten").and_then(Value::as_str).unwrap_or("").trim())? {
+                    true => Ok(json!({"ok": true})),
+                    false => Err("Không có kỹ năng tên này.".into()),
+                },
                 "cau_hoi" => {
                     let loc = match ts.get("loc").and_then(Value::as_str) {
                         Some("dung") => Some(true),

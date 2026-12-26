@@ -21,6 +21,9 @@ const BAI_HOC_NGAY: i64 = 180;
 const NHAT_KY_NGAY: i64 = 30;
 /// Câu đã chấm đúng/sai được chép riêng, sống lâu hơn nhật ký: đây là bộ câu thật để đo và chọn model.
 const DA_CHAM_GIU: i64 = 2000;
+/// Kỹ năng chủ nhà dạy: số lượng, độ dài phần hướng dẫn.
+const KY_NANG_GIU: i64 = 200;
+pub(super) const KY_NANG_DAI: usize = 4000;
 /// Sổ lỗi việc: nhắc lỗi của thiết bị đang hiện trong ngần này ngày, nhiều nhất ngần này dòng mỗi thiết bị.
 const LOI_VIEC_NGAY: i64 = 14;
 const LOI_VIEC_MOI_MUC: usize = 3;
@@ -43,7 +46,8 @@ CREATE TABLE IF NOT EXISTS hen (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT
 CREATE INDEX IF NOT EXISTS hen_toi ON hen (luc_toi);
 CREATE INDEX IF NOT EXISTS hen_nguoi ON hen (nguoi, id);
 CREATE TABLE IF NOT EXISTS tin_ngoai (id INTEGER PRIMARY KEY, nguoi TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS da_cham (luot INTEGER PRIMARY KEY, nguoi TEXT NOT NULL, hoi TEXT NOT NULL, dap TEXT NOT NULL, model TEXT, dung INTEGER NOT NULL, tu_nguoi_dung INTEGER NOT NULL, ghi_chu TEXT NOT NULL, luc INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS da_cham (luot INTEGER PRIMARY KEY, nguoi TEXT NOT NULL, hoi TEXT NOT NULL, dap TEXT NOT NULL, model TEXT, dung INTEGER NOT NULL, tu_nguoi_dung INTEGER NOT NULL, ghi_chu TEXT NOT NULL, luc INTEGER NOT NULL, ky_nang TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ky_nang (ten TEXT PRIMARY KEY, khi_nao TEXT NOT NULL, noi_dung TEXT NOT NULL, chi_chu_nha INTEGER NOT NULL, luc INTEGER NOT NULL);
 ";
 
 /// Câu trả lời viết ra sau khi đã đọc chữ từ ngoài (thư, trang web, kết quả thiết bị có chữ) có thể mang lệnh cài sẵn. Cờ «đã đọc
@@ -89,6 +93,14 @@ pub(super) struct NguCanh {
     pub tin: Vec<(String, String)>,
     pub nho: Vec<(i64, String)>,
     pub bai_hoc: Vec<String>,
+}
+
+/// Cách làm một loại việc do chủ nhà dạy (chỉ quản trị ghi được): `khi_nao` để dò theo câu, `noi_dung` là hướng dẫn (md).
+pub(super) struct KyNang {
+    pub ten: String,
+    pub khi_nao: String,
+    pub noi_dung: String,
+    pub chi_chu_nha: bool,
 }
 
 /// Một đoạn hội thoại chưa gộp, kèm mã tin cuối để đánh dấu sau khi gộp xong.
@@ -226,8 +238,8 @@ impl Kho {
         let mut so = c
             .execute(
                 &format!(
-                    "INSERT INTO da_cham (luot, nguoi, hoi, dap, model, dung, tu_nguoi_dung, ghi_chu, luc) \
-                     SELECT l.id, l.nguoi, h.chu, d.chu, json_extract(l.ghi, '$.model'), ?2, ?3, ?4, ?5 FROM {LUOT_KEM_CHU} WHERE l.id = ?1 \
+                    "INSERT INTO da_cham (luot, nguoi, hoi, dap, model, dung, tu_nguoi_dung, ghi_chu, luc, ky_nang) \
+                     SELECT l.id, l.nguoi, h.chu, d.chu, json_extract(l.ghi, '$.model'), ?2, ?3, ?4, ?5, COALESCE(json_extract(l.ghi, '$.ky_nang'), '[]') FROM {LUOT_KEM_CHU} WHERE l.id = ?1 \
                      ON CONFLICT (luot) DO UPDATE SET dung = excluded.dung, tu_nguoi_dung = excluded.tu_nguoi_dung, ghi_chu = excluded.ghi_chu, luc = excluded.luc \
                      WHERE da_cham.tu_nguoi_dung >= excluded.tu_nguoi_dung"
                 ),
@@ -257,6 +269,41 @@ impl Kho {
             ),
             Some(x) => Self::hang(&c, "SELECT luot, hoi, dap, model, ghi_chu FROM da_cham WHERE dung = ?1 ORDER BY luot DESC LIMIT ?2", params![x, so as i64], doc),
         }
+    }
+
+    /// Dạy (hoặc dạy lại) một kỹ năng. `false`: đã đủ số kỹ năng.
+    pub fn day_ky_nang(&self, k: &KyNang, luc: i64) -> Kq<bool> {
+        self.mo()?
+            .execute(
+                "INSERT INTO ky_nang (ten, khi_nao, noi_dung, chi_chu_nha, luc) \
+                 SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT COUNT(*) FROM ky_nang WHERE ten <> ?1) < ?6 \
+                 ON CONFLICT (ten) DO UPDATE SET khi_nao = excluded.khi_nao, noi_dung = excluded.noi_dung, chi_chu_nha = excluded.chi_chu_nha, luc = excluded.luc",
+                params![k.ten, k.khi_nao, an_bi_mat(&k.noi_dung), k.chi_chu_nha, luc, KY_NANG_GIU],
+            )
+            .map(|n| n > 0)
+            .map_err(hong)
+    }
+
+    pub fn xoa_ky_nang(&self, ten: &str) -> Kq<bool> {
+        self.mo()?.execute("DELETE FROM ky_nang WHERE ten = ?1", [ten]).map(|n| n > 0).map_err(hong)
+    }
+
+    /// Kỹ năng hợp với câu, gần nhất trước. Người không phải chủ nhà không thấy kỹ năng dành riêng cho chủ nhà.
+    pub fn ky_nang_hop(&self, cau: &str, chu_nha: bool, so: usize) -> Kq<Vec<KyNang>> {
+        let ds = Self::hang(&self.mo()?, "SELECT ten, khi_nao, noi_dung, chi_chu_nha FROM ky_nang WHERE ?1 OR NOT chi_chu_nha ORDER BY ten", [chu_nha], |r| {
+            let k = KyNang { ten: r.get(0)?, khi_nao: r.get(1)?, noi_dung: r.get(2)?, chi_chu_nha: r.get(3)? };
+            Ok((format!("{} {}", k.ten, k.khi_nao), k))
+        })?;
+        Ok(lien_quan(cau, ds, so, |x| &x.0).into_iter().map(|x| x.1).collect())
+    }
+
+    /// Mọi kỹ năng, kèm số câu đã dùng nó được chấm đúng và sai.
+    pub fn xem_ky_nang(&self) -> Kq<Vec<Value>> {
+        let dem = |dung: u8| format!("(SELECT COUNT(*) FROM da_cham d WHERE d.dung = {dung} AND EXISTS (SELECT 1 FROM json_each(d.ky_nang) j WHERE j.value = k.ten))");
+        Self::hang(&self.mo()?, &format!("SELECT ten, khi_nao, noi_dung, chi_chu_nha, {}, {} FROM ky_nang k ORDER BY ten", dem(1), dem(0)), [], |r| {
+            Ok(json!({"ten": r.get::<_, String>(0)?, "khi_nao": r.get::<_, String>(1)?, "noi_dung": r.get::<_, String>(2)?, "chi_chu_nha": r.get::<_, bool>(3)?,
+                "dung": r.get::<_, i64>(4)?, "sai": r.get::<_, i64>(5)?}))
+        })
     }
 
     /// Mỗi model: số lượt và thời gian trung bình trong nhật ký còn giữ, số lượt lỗi, số câu đã chấm đúng và sai.
@@ -581,6 +628,27 @@ mod tests {
         assert!(m.iter().any(|x| x["model"] == "x/1" && x["dung"] == 1 && x["so_luot"] == 0) && m.iter().any(|x| x["model"] == "x/2" && x["so_luot"] == 1), "{m:?}");
         k.xoa_het("a").unwrap();
         assert!(k.cau_hoi(Some(true), 10).unwrap().is_empty(), "xoá hết trí nhớ của ai thì xoá cả câu đã chấm của người đó");
+        let _ = std::fs::remove_dir_all(p);
+    }
+
+    #[test]
+    fn ky_nang_chi_hien_khi_hop_cau_dung_vai_va_co_diem_theo_ket_qua() {
+        let (p, k) = tam("ky-nang");
+        let kn = |ten: &str, khi_nao: &str, chi_chu_nha: bool| KyNang { ten: ten.into(), khi_nao: khi_nao.into(), noi_dung: format!("cách làm {ten}"), chi_chu_nha };
+        assert!(k.day_ky_nang(&kn("Đi ngủ", "khi nói đi ngủ, chúc ngủ ngon", false), 1).unwrap());
+        assert!(k.day_ky_nang(&kn("Vắng nhà", "khi cả nhà đi vắng, đi chơi xa", true), 2).unwrap());
+        let ten = |cau: &str, chu: bool| k.ky_nang_hop(cau, chu, 2).unwrap().into_iter().map(|x| x.ten).collect::<Vec<_>>();
+        assert_eq!(ten("anh đi ngủ đây", true).first().map(String::as_str), Some("Đi ngủ"));
+        assert!(ten("mấy giờ rồi", true).is_empty());
+        assert!(ten("cả nhà vắng nhà mấy hôm", true).contains(&"Vắng nhà".to_string()) && !ten("cả nhà vắng nhà mấy hôm", false).contains(&"Vắng nhà".to_string()));
+        let tin = k.them_tin("a", "anh đi ngủ đây", "Dạ", 3, false).unwrap();
+        k.ghi_luot("a", 3, &json!({"model": "x/1", "ky_nang": ["Đi ngủ"], "tin": tin})).unwrap();
+        assert!(k.hoc("a", "phải tắt cả đèn sân", 4).unwrap());
+        // Dạy lại đè bản cũ, điểm vẫn theo tên.
+        assert!(k.day_ky_nang(&KyNang { noi_dung: "tắt cả đèn sân".into(), ..kn("Đi ngủ", "đi ngủ", false) }, 5).unwrap());
+        let ds = k.xem_ky_nang().unwrap();
+        assert!(ds.len() == 2 && ds.iter().any(|x| x["ten"] == "Đi ngủ" && x["sai"] == 1 && x["dung"] == 0 && x["noi_dung"] == "tắt cả đèn sân"), "{ds:?}");
+        assert!(k.xoa_ky_nang("Đi ngủ").unwrap() && !k.xoa_ky_nang("Đi ngủ").unwrap());
         let _ = std::fs::remove_dir_all(p);
     }
 
