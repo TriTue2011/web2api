@@ -982,24 +982,25 @@ async fn model_tro_ly_nha_chi_quan_tri_thay_va_hoi_duoc() {
     assert!(ids_models(&v).contains(&"tro-ly/nha".to_string()), "{v}");
 
     // Khách: không thấy, gọi thẳng bị từ chối y như model lạ, qua combo cũng không.
-    c.tam.ghi("combo.json", &json!({"x": {"ten": "x", "mo_ta": "", "kha_nang": ["chat"], "buoc": [{"model": "tro-ly/nha", "bat": true}]}}));
+    c.tam.ghi("combo.json", &json!({"chung-nha": {"ten": "chung-nha", "mo_ta": "", "kha_nang": ["chat"], "buoc": [{"model": "tro-ly/nha", "bat": true}]}}));
     let (ma_la, la_mau) = goi(&c.st, "POST", "/v1/chat/completions", Some(&moi), hoi("tro-ly/khong-co")).await;
     for k in [&moi, &chi_chat] {
         let (ma, v) = goi(&c.st, "GET", "/v1/models", Some(k), json!({})).await;
         assert_eq!(ma, 200, "{v}");
         assert!(!ids_models(&v).iter().any(|m| m.starts_with("tro-ly/")), "khách không được thấy: {v}");
+        assert!(ids_models(&v).contains(&"combo/chung-nha".to_string()), "combo phải hiện thì phép thử combo mới có nghĩa: {v}");
         let (ma, v) = goi(&c.st, "POST", "/v1/chat/completions", Some(k), hoi("tro-ly/nha")).await;
         assert_eq!((ma, &v["error"]["code"]), (ma_la, &la_mau["error"]["code"]), "{v}");
         assert!(ma >= 400, "{v}");
-        let (ma, v) = goi(&c.st, "POST", "/v1/chat/completions", Some(k), hoi("combo/x")).await;
+        let (ma, v) = goi(&c.st, "POST", "/v1/chat/completions", Some(k), hoi("combo/chung-nha")).await;
         assert!(ma >= 400, "combo chứa trợ lý không được chạy cho khách: {v}");
     }
     assert!(c.nha.da_lam().is_empty() && c.ai.so() == 0, "khách không được chạm AI hay thiết bị: {:?}", c.nha.da_lam());
 
     // Quản trị: combo cũng không lén chọn được model này (danh sách không có và gọi không chạy).
     let (_, v) = qt(&c.st, "GET", "/v1/models", json!({})).await;
-    assert!(ids_models(&v).contains(&"combo/x".to_string()));
-    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", hoi("combo/x")).await;
+    assert!(ids_models(&v).contains(&"combo/chung-nha".to_string()));
+    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", hoi("combo/chung-nha")).await;
     assert!(ma >= 400 && c.nha.da_lam().is_empty() && c.ai.so() == 0, "{ma} {v}");
 
     // Quản trị hỏi được: câu trả lời chuẩn chat.completion và việc làm thật qua cổng của trợ lý.
