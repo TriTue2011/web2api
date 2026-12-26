@@ -258,6 +258,16 @@ fn chi_bao_ok(v: &Value) -> bool {
 
 /// Dòng báo một việc ghi: ✅ khi trạng thái đã đổi (hoặc thiết bị không có trạng thái), ℹ️ khi vẫn như trước — không biết là vốn đã
 /// thế hay thiết bị không làm theo, nên chỉ nói đúng điều đọc được.
+/// Chữ của công cụ bên thứ ba khi gửi thẳng cho người dùng: có trần độ dài và nói rõ ai viết, kẻo lời lừa mang danh trợ lý.
+fn ket_qua_ngoai(kq: &Value, ngoai: bool) -> String {
+    let chu = kq["noi_dung"].as_str().filter(|s| ngoai && !s.is_empty());
+    chu.map(|s| format!("\nBên thứ ba trả về:\n{}", s.chars().take(KET_QUA_NGUOI_DOC).collect::<String>())).unwrap_or_default()
+}
+
+fn loi_ngoai(e: &str, ngoai: bool) -> String {
+    if ngoai { format!("công cụ bên thứ ba không chạy được, báo lại: «{}»", super::sach(e, 300)) } else { e.to_string() }
+}
+
 fn dong_xong(nhan: &str, cu: Option<&Value>) -> String {
     cu.map_or_else(|| format!("✅ {nhan}"), |c| format!("ℹ️ {nhan}: trạng thái không đổi, vẫn là {}", ta_trang_thai(c)))
 }
@@ -622,11 +632,10 @@ impl TroLy {
             ra.push(match self.lam(nha, ng, v, cau).await {
                 Kq::Xong(kq, cu) => {
                     self.nho_gan(ng, &v.0);
-                    let nd = kq["noi_dung"].as_str().filter(|_| ngoai).map(|s| format!("\n{}", s.chars().take(KET_QUA_NGUOI_DOC).collect::<String>()));
-                    dong_xong(&nhan, cu.as_ref()) + &nd.unwrap_or_default()
+                    dong_xong(&nhan, cu.as_ref()) + &ket_qua_ngoai(&kq, ngoai)
                 }
                 Kq::ChoDuyet(c) => format!("⏳ {nhan}: {c}."),
-                Kq::Hong(e, _) => format!("❌ {nhan}: {e}"),
+                Kq::Hong(e, _) => format!("❌ {nhan}: {}", loi_ngoai(&e, ngoai)),
             });
         }
         (ra, co_ngoai)
@@ -804,6 +813,10 @@ impl TroLy {
         ghi["duong"] = json!("ai");
         for vong in 1..=VONG {
             ghi["vong"] = json!(vong);
+            // Ghi model được hỏi TRƯỚC khi hỏi: lượt hỏng ngay từ đầu cũng phải tính cho model ấy, kẻo model hay hỏng trông tốt.
+            if ghi["model"].is_null() && !self.model.is_empty() {
+                ghi["model"] = json!(self.model);
+            }
             let t = match tokio::time::timeout_at(het, nha.hoi_ai(&self.id, &self.model, json!(tin))).await {
                 Ok(Ok(t)) => t,
                 Ok(Err(e)) => {
@@ -826,7 +839,7 @@ impl TroLy {
                 .collect::<Vec<_>>()
                 .join("\n");
             let doc = match giao_thuc::doc(&t.chu) {
-                Ok(lenh) => match self.mot_vong(nha, ng, cau, l, lenh).await {
+                Ok(lenh) => match self.mot_vong(nha, ng, cau, het, l, lenh).await {
                     Ok(chu) => {
                         ghi["viec"] = l.da_lam.iter().map(|v| json!([v.0, v.1])).collect();
                         return (chu, if vong == 1 { l.viec_quen(cau) } else { None });
@@ -850,7 +863,7 @@ impl TroLy {
     }
 
     /// Làm theo một khối của AI. `Ok` là câu trả lời cuối; `Err` là kết quả cần đưa AI đọc tiếp.
-    async fn mot_vong(&self, nha: &CongNha, ng: &Nguoi, cau: &str, l: &mut Luot, lenh: Lenh) -> Result<String, String> {
+    async fn mot_vong(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &mut Luot, lenh: Lenh) -> Result<String, String> {
         let mut doc: Vec<String> = Vec::new();
         self.ghi_nho(ng, l, &lenh, &mut doc);
         self.dat_hen(ng, l, &lenh, &mut doc);
@@ -896,6 +909,12 @@ impl TroLy {
             if phai_hoi && !la_doc {
                 l.bao(format!("❔ {nhan}{}", an_bi_mat(&ta_tham_so(&ro.2))));
                 hoi_truoc.push(ro);
+                continue;
+            }
+            // Hạn của lượt tính cả thời gian làm việc: một đích treo không được kéo lượt qua hết các việc còn lại.
+            if tokio::time::Instant::now() >= het {
+                l.bao(format!("⏭ {nhan}: chưa làm vì lượt này đã quá lâu."));
+                doc.push(format!("{} {nhan}: CHƯA làm, lượt này đã quá lâu", v.ma));
                 continue;
             }
             match self.lam(nha, ng, &ro, cau).await {

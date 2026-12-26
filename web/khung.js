@@ -831,7 +831,8 @@
         const p = tt(t)[k] || {};
         if (p.lay_tu) { lay.push({ khoa: k, tu: String(p.lay_tu) }); continue; }
         const chon = Array.isArray(p.enum) ? p.enum : p.type === 'boolean' ? [true, false] : null;
-        if (p.bi_mat || (!chon && !['integer', 'number', 'string'].includes(p.type))) return null;
+        // Mục bên thứ ba chưa duyệt vẫn phải có chỗ duyệt trên web, dù tham số của nó chỉ AI hay API điền được.
+        if (p.bi_mat || (!chon && !['integer', 'number', 'string'].includes(p.type))) return laNgoai(e) && e.cho_xac_nhan && choQuanTri ? { hd: t.hanh_dong, moTa: String(t.mo_ta || ''), nhan: 'Duyệt công cụ', nhap: [], lay: [], chiDuyet: true } : null;
         nhap.push({ khoa: k, nhan: cauDau(p.description) || k.replace(/_/g, ' '), chon, so: !chon && p.type !== 'string', min: p.minimum, max: p.maximum, dai: p.maxLength });
       }
       return { hd: t.hanh_dong, moTa: String(t.mo_ta || ''), nhan: cauDau(t.mo_ta) || t.hanh_dong.replace(/_/g, ' '), nhap, lay, nguyHiem: t.rui_ro === 'nguy_hiem' };
@@ -934,6 +935,7 @@
         // Thiết bị lần đầu được điều khiển: quản trị vừa bấm xác nhận nên ghi nhận luôn, lần sau không hỏi lại. Người thường không
         // có quyền đó: gửi thẳng hành động, lõi đưa vào hàng chờ duyệt.
         if (xacNhan && e.cho_xac_nhan && laQuanTri(comp)) await goi(duong + '/xac-nhan', { method: 'POST', json: e.bam_dinh_nghia ? { bam_dinh_nghia: e.bam_dinh_nghia } : {} });
+        if (h.chiDuyet) { comp.setState({ hdDang: null, hdTin: 'Đã duyệt «' + (tenThat(e) || 'công cụ') + '». Trợ lý dùng được từ bây giờ.' }); await khu.napDuLieu(comp); return; }
         const ts = Object.assign({}, thamSo);
         for (const l of h.lay || []) ts[l.khoa] = (await lam(l.tu, {}))[l.khoa];
         const j = await lam(h.hd, ts);
@@ -990,7 +992,7 @@
           nhan: h.nhan, dangChon: 'false', khoa: s.hdDang === e.id,
           bam: () => {
             const chay = (xn, ts) => khu.chayHanhDong(comp, e, h, ts || {}, 'Đã làm «' + h.nhan + '» với «' + (tenThat(e) || 'thiết bị') + '».', xn);
-            if (nguyHiem || h.nguyHiem || h.nhap.length) { comp._nhap = {}; comp.setState({ hdHoi: { id: e.id, h, nhan: h.nhan, chay, ngoai: chiTietNgoai(e, h.hd) }, hdTin: '', hdLoi: '' }); }
+            if (nguyHiem || h.nguyHiem || h.nhap.length) { comp._nhap = {}; comp.setState({ hdHoi: { id: e.id, h, nhan: h.nhan, chay }, hdTin: '', hdLoi: '' }); }
             else chay(false);
           }
         }));
@@ -1005,7 +1007,7 @@
           giaTri: g.chu, lopGiaTri: g.coDL ? 'gia-tri' : 'gia-tri chua-co', luc: g.coDL && e.trang_thai.luc ? 'cập nhật ' + tuongDoi(e.trang_thai.luc) : '',
           hd, coHd: hd.length > 0,
           hoiXn: !!hoi, xnChu: !hoi ? '' : (nguyHiem || hoi.h.nguyHiem ? 'Xác nhận «' + hoi.nhan + '» cho «' + (tenThat(e) || 'thiết bị') + '»?' : hoi.nhan)
-            + (hoi.ngoai ? hoi.ngoai : cauDau(hoi.h.moTa) && cauDau(hoi.h.moTa) !== hoi.nhan ? ' ' + cauDau(hoi.h.moTa) + '.' : '') + (e.cho_xac_nhan ? ' Chỉ hỏi ở lần đầu điều khiển thiết bị này.' : ''),
+            + (laNgoai(e) ? chiTietNgoai(e, hoi.h.hd) : cauDau(hoi.h.moTa) && cauDau(hoi.h.moTa) !== hoi.nhan ? ' ' + cauDau(hoi.h.moTa) + '.' : '') + (e.cho_xac_nhan ? ' Chỉ hỏi ở lần đầu điều khiển thiết bị này.' : ''),
           nhap: ((hoi && hoi.h.nhap) || []).map((n) => ({
             nhan: n.nhan, laChon: !!n.chon, laO: !n.chon, kieuBanPhim: n.so ? 'decimal' : 'text', dai: String(n.dai || 200),
             goiY: n.so && n.min != null && n.max != null ? n.min + ' – ' + n.max : '',

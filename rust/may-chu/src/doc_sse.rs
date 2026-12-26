@@ -60,11 +60,13 @@ impl DocSse {
                 None => self.dem.push(b'\n'),
             }
             let mut ds = Vec::new();
-            while let Some(i) = self.dem.iter().position(|b| *b == b'\n') {
-                let du = self.dem.split_off(i + 1);
-                let dong = std::mem::replace(&mut self.dem, du);
-                self.su_kien.nhan(dong.trim_ascii(), &mut ds);
+            // Bỏ phần đã đọc MỘT lần ở cuối: chép lại phần đuôi sau từng dòng thì một khúc toàn dòng ngắn tốn bậc hai.
+            let mut dau = 0;
+            while let Some(i) = self.dem[dau..].iter().position(|b| *b == b'\n') {
+                self.su_kien.nhan(self.dem[dau..dau + i].trim_ascii(), &mut ds);
+                dau += i + 1;
             }
+            self.dem.drain(..dau);
             if het {
                 self.su_kien.nhan(b"", &mut ds);
             }

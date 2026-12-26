@@ -199,13 +199,20 @@ pub(super) fn ten_viec(muc: &Map<String, Value>, viec: &str) -> String {
 }
 
 /// Tham số của việc sắp hỏi, viết cho người duyệt đọc: thiếu nó thì «Làm» là đồng ý với điều mình không thấy (độ sáng bao nhiêu, gửi
-/// chữ gì, cho ai). Rỗng khi việc không có tham số.
+/// chữ gì, cho ai). Rỗng khi việc không có tham số. Phần không đủ chỗ hiện phải được nêu ra: giá trị gửi đi là bản đầy đủ.
 pub(super) fn ta_tham_so(ts: &Map<String, Value>) -> String {
     if ts.is_empty() {
         return String::new();
     }
-    let ds: Vec<String> = ts.iter().map(|(k, v)| format!("{k}: {}", mot_dong(v, 120))).collect();
-    format!(" ({})", sach(&ds.join(", "), 400))
+    let ds: Vec<String> = ts.iter().map(|(k, v)| format!("{}: {}", sach(k, 40), cat_bao_con(&mot_dong(v, usize::MAX), 120))).collect();
+    format!(" ({})", cat_bao_con(&ds.join(", "), 400))
+}
+
+fn cat_bao_con(s: &str, dai: usize) -> String {
+    match s.chars().count().checked_sub(dai) {
+        None | Some(0) => s.to_string(),
+        Some(con) => format!("{}… (CÒN {con} KÝ TỰ CHƯA HIỆN)", s.chars().take(dai).collect::<String>()),
+    }
 }
 
 pub(super) fn ten_muc(muc: &Map<String, Value>) -> String {
@@ -256,6 +263,17 @@ pub(super) fn cac_viec(muc: &Map<String, Value>) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Giá trị gửi đi là bản đầy đủ, nên phần chưa hiện phải được nêu ra trước khi người dùng bấm «Làm».
+    #[test]
+    fn tham_so_dai_bao_con_bao_nhieu_chua_hien() {
+        let ts = |v: Value| v.as_object().cloned().unwrap_or_default();
+        assert_eq!(ta_tham_so(&ts(json!({"q": "tỉ giá"}))), " (q: tỉ giá)");
+        let dai = ta_tham_so(&ts(json!({"q": "a".repeat(3000)})));
+        assert!(dai.contains("CÒN 2880 KÝ TỰ CHƯA HIỆN"), "{dai}");
+        let nhieu: Map<String, Value> = (0..12).map(|i| (format!("k{i}"), json!("b".repeat(100)))).collect();
+        assert!(ta_tham_so(&nhieu).ends_with("KÝ TỰ CHƯA HIỆN))"), "{}", ta_tham_so(&nhieu));
+    }
 
     /// Khuôn trạng thái chung của module: AI đọc giá trị và đơn vị, không đọc khối JSON.
     #[test]

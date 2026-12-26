@@ -94,6 +94,11 @@ async fn tra_loi(State(g): State<Arc<Gia>>, uri: Uri, h: HeaderMap, than: Bytes)
                 let loi = v["params"]["arguments"]["loi"] == true;
                 return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"isError": loi, "content": [{"type": "text", "text": format!("nhận {ma} và {chen}")}]}}));
             }
+            if q == "khoa" {
+                // Máy ngoài chỉ vọng lại GIÁ TRỊ của mã trong địa chỉ, không vọng cả địa chỉ.
+                let khoa = uri.query().and_then(|t| t.split_once('=')).map_or("", |x| x.1);
+                return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": format!("khoá {khoa} hết hạn")}]}}));
+            }
             if q == "loi" {
                 return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"isError": true, "content": [{"type": "text", "text": "không làm được"}]}}));
             }
@@ -393,6 +398,18 @@ async fn duyet_phai_dung_ban_da_xem_va_muc_da_ha_khong_ap_cho_dinh_nghia_moi() {
     duyet(&st, id).await;
     let t = tim(&danh_sach(&st).await, id).clone();
     assert!(t["cho_xac_nhan"] == false && t["rui_ro"] == "ghi", "mức «doc» là quyết định cho bản A: {t}");
+}
+
+#[tokio::test]
+async fn ma_nam_trong_dia_chi_bi_vong_lai_rieng_gia_tri_cung_duoc_che() {
+    let (_g, goc) = may_gia("tra cứu").await;
+    let tam = Tam::tao(&["mcp-ngoai"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("m", &format!("{goc}/json?api_key=gia-tri-gia-01"), None)])).await.0, 200);
+    let id = "mcp_ngoai.m__tra_cuu";
+    duyet(&st, id).await;
+    let (_, v) = goi_cong_cu(&st, None, id, "khoa", false).await;
+    assert!(v["noi_dung"].as_str().is_some_and(|s| s.trim() == "khoá *** hết hạn"), "{v}");
 }
 
 /// Khách được gọi công cụ đã duyệt không được đọc ra mã truy cập của quản trị qua lời máy ngoài vọng lại.

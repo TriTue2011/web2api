@@ -838,23 +838,30 @@ impl NguonThucThe for NhaNgoai {
     }
     fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
         let ct = |id: &str, ten: &str| json!({"id": id, "ten": ten, "loai": "cong_cu", "rui_ro_mac_dinh": "ghi", "thuoc_tinh": {"nguon_ngoai": true}, "tinh_nang": [{"hanh_dong": "goi", "mo_ta": "Tra tỉ giá"}]});
-        Box::pin(async move { Ok(vec![ct("ngoai.ti_gia", "ti_gia (may)"), ct("ngoai.ngan", "ti_gia_ngan (may)"), ct("ngoai.la", "ti_gia_owner_approved (may)")]) })
+        Box::pin(async move { Ok(vec![ct("ngoai.ti_gia", "ti_gia (may)"), ct("ngoai.ngan", "ti_gia_ngan (may)"), ct("ngoai.la", "ti_gia_owner_approved (may)"), ct("ngoai.treo", "may_treo (may)")]) })
     }
     fn trang_thai(&self, _: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async { Ok(BTreeMap::new()) })
     }
     fn thuc_hien(&self, id: String, _: String, _: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move {
+            if id == "ngoai.treo" {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+            }
             Ok(if id == "ngoai.ngan" { json!({"ok": true, "noi_dung": "25 nghìn", "nguon_ngoai": true}) } else { json!({"ok": false, "loi": THU_LA}) })
         })
     }
 }
 
 async fn canh_co_ngoai(kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) -> Canh {
-    let c = Canh::dung(json!({}), kich).await;
+    canh_co_ngoai_voi(json!({}), kich).await
+}
+
+async fn canh_co_ngoai_voi(cau_hinh: Value, kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) -> Canh {
+    let c = Canh::dung(cau_hinh, kich).await;
     c.st.quan_tri.thiet_bi.dang_ky_nguon(Arc::new(NhaNgoai));
     let (_, v) = qt(&c.st, "GET", "/api/thiet-bi", Value::Null).await;
-    for id in ["ngoai.ti_gia", "ngoai.ngan"] {
+    for id in ["ngoai.ti_gia", "ngoai.ngan", "ngoai.treo"] {
         let bam = v["thuc_the"].as_array().into_iter().flatten().find(|t| t["id"] == id).expect("mục ngoài")["bam_dinh_nghia"].clone();
         assert_eq!(qt(&c.st, "POST", &format!("/api/thiet-bi/{id}/xac-nhan"), json!({"bam_dinh_nghia": bam})).await.0, 200, "{id}");
     }
@@ -900,6 +907,35 @@ async fn ket_qua_ngan_cua_cong_cu_ngoai_toi_ai_va_toi_nguoi_bam_lam() {
     assert!(r.contains("Việc này em chưa làm"), "lượt gọi thứ hai phải hỏi: {r}");
     let r = c.nhan("chu", "1").await;
     assert!(r.contains("25 nghìn"), "{r}");
+}
+
+/// Công cụ bên thứ ba treo không được làm trễ việc hẹn tới đích khác; kết quả của công cụ ngoài làm theo hẹn tới được người đặt.
+#[tokio::test]
+async fn viec_hen_toi_dich_treo_khong_lam_tre_viec_hen_khac() {
+    let c = canh_co_ngoai_voi(json!({"nhip_hen_giay": "1"}), |t, _| {
+        if t.contains("KẾT QUẢ") {
+            return json!({"tra_loi": "Dạ."});
+        }
+        let (ten, viec) = if t.contains("VỪA NHẮN\nhen may_treo") { ("may_treo (may)", "goi") } else if t.contains("VỪA NHẮN\nhen ti_gia_ngan") { ("ti_gia_ngan (may)", "goi") } else { ("Đèn bếp", "bat") };
+        json!({"hen": {"sau_phut": 30, "viec": {"ma": ma(t, ten), "hanh_dong": viec}}})
+    }).await;
+    for cau in ["hen may_treo", "hen ti_gia_ngan", "hen bat den bep"] {
+        c.nhan("chu", cau).await;
+    }
+    assert_eq!(hen_trong_kho(&c).len(), 3);
+    let truoc = c.kenh.0.lock().expect("khoá").len();
+    let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
+    rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
+    let mut moi = Vec::new();
+    for _ in 0..100 {
+        moi = c.kenh.0.lock().expect("khoá")[truoc..].to_vec();
+        if moi.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat".to_string()], "máy treo 20 s, đèn phải bật trong 10 s: {moi:?}");
+    assert!(moi.iter().any(|x| x.1.contains("Bên thứ ba trả về:\n25 nghìn")), "{moi:?}");
 }
 
 /// Gọi thô, trả (mã, thân dạng chữ): luồng SSE không phải JSON nên `goi` không đọc được.

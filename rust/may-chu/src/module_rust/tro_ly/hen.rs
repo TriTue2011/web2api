@@ -1,12 +1,14 @@
 //! Nhắc hẹn. AI chỉ đưa giờ, nội dung và cách lặp; code tính giờ theo giờ nhà, giữ đích là đúng người và đúng nơi đã nhắn tin tạo
 //! nhắc, và đến giờ gửi nguyên nội dung đã lưu, không hỏi lại AI — chữ cài từ trước không được thành việc làm lúc không ai xem.
 
+use std::collections::BTreeMap;
+
 use chrono::{Datelike, Duration as Khoang, NaiveDate, NaiveDateTime, TimeZone};
 use serde_json::{Map, Value};
 
 use super::giao_thuc::ta_trang_thai;
 use super::kho::{Hen, Kho};
-use super::{Kq, NHA, TroLy, ViecRo};
+use super::{Kq, NHA, TroLy, ViecRo, ket_qua_ngoai, loi_ngoai};
 use crate::module_rust::cong_nha::CongNha;
 use crate::module_rust::sach;
 use crate::rieng_tu::che::an_bi_mat;
@@ -201,29 +203,47 @@ impl TroLy {
             let vai = nha.vai(&h.module, &h.ma_nguoi).map_err(|e| tracing::warn!(loi = %e, "tro-ly: chưa đọc được sổ kênh vào, nhắc để phút sau")).ok()?;
             Some(self.nguoi(&h.module, &h.ma_nguoi, &vai).is_some_and(|ng| ng.khoa == h.nguoi))
         });
+        // Một đích treo (máy ngoài, module chậm) không được làm trễ việc của đích khác tới mức bị bỏ: mỗi đích một hàng riêng, cùng
+        // một đích thì giữ thứ tự.
+        let mut hang: BTreeMap<String, Vec<(Hen, Toi)>> = BTreeMap::new();
         for (h, toi) in viec {
-            let chu = match toi {
-                Toi::Bao(c) => c,
-                Toi::Lam(tre) => self.lam_hen(nha, &h).await + &tre,
-            };
-            if let Err(e) = nha.gui_nguoi(&h.module, &h.noi_gui, &h.ma_nguoi, &chu).await {
-                tracing::warn!(loi = %e, "tro-ly: chưa gửi được nhắc hẹn");
-            }
+            let dich = doc_viec(&h).map_or_else(|| h.nguoi.clone(), |v| v.0);
+            hang.entry(dich).or_default().push((h, toi));
         }
+        let chay: Vec<_> = hang
+            .into_values()
+            .map(|ds| async move {
+                for (h, toi) in ds {
+                    let chu = match toi {
+                        Toi::Bao(c) => c,
+                        Toi::Lam(tre) => self.lam_hen(nha, &h).await + &tre,
+                    };
+                    if let Err(e) = nha.gui_nguoi(&h.module, &h.noi_gui, &h.ma_nguoi, &chu).await {
+                        tracing::warn!(loi = %e, "tro-ly: chưa gửi được nhắc hẹn");
+                    }
+                }
+            })
+            .collect();
+        futures_util::future::join_all(chay).await;
     }
+}
+
+fn doc_viec(h: &Hen) -> Option<ViecRo> {
+    serde_json::from_str::<(String, String, Map<String, Value>)>(&h.viec).ok()
 }
 
 impl TroLy {
     /// Việc hẹn giờ: làm qua `lam()` như một lượt nhắn — vai dựng lại từ sổ ngay lúc này, việc nguy hiểm vẫn vào hàng duyệt.
     async fn lam_hen(&self, nha: &CongNha, h: &Hen) -> String {
-        let ro: Option<ViecRo> = serde_json::from_str::<(String, String, Map<String, Value>)>(&h.viec).ok();
+        let ro = doc_viec(h);
         let ng = nha.vai(&h.module, &h.ma_nguoi).ok().and_then(|v| self.nguoi(&h.module, &h.ma_nguoi, &v));
         let (Some(ro), Some(ng)) = (ro, ng) else { return format!("⏰ Chưa làm được việc hẹn «{}»: việc đã lưu không đọc được", h.noi_dung) };
+        let (_, ngoai) = self.nhan(nha, &ro).await;
         match self.lam(nha, &ng, &ro, &format!("(việc hẹn giờ) {}", h.noi_dung)).await {
-            Kq::Xong(_, None) => format!("⏰ Đã làm theo hẹn: {}", h.noi_dung),
+            Kq::Xong(kq, None) => format!("⏰ Đã làm theo hẹn: {}{}", h.noi_dung, ket_qua_ngoai(&kq, ngoai)),
             Kq::Xong(_, Some(cu)) => format!("⏰ Đã gửi lệnh theo hẹn «{}» nhưng đọc lại thì vẫn là «{}»", h.noi_dung, ta_trang_thai(&cu, 80)),
             Kq::ChoDuyet(s) => format!("⏰ Việc hẹn «{}» {s}", h.noi_dung),
-            Kq::Hong(e, _) => format!("⏰ Chưa làm được việc hẹn «{}»: {e}", h.noi_dung),
+            Kq::Hong(e, _) => format!("⏰ Chưa làm được việc hẹn «{}»: {}", h.noi_dung, loi_ngoai(&e, ngoai)),
         }
     }
 }

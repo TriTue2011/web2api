@@ -54,7 +54,17 @@ impl May {
         let goc = reqwest::Url::parse(&self.url).ok();
         // Phần sau tên miền chỉ che khi đủ dài để là mã: «/mcp» là chữ thường gặp trong tài liệu.
         let duoi = goc.as_ref().map(|u| u.query().map_or_else(|| u.path().to_string(), |q| format!("{}?{q}", u.path()))).filter(|d| d.len() >= 16);
-        [Some(self.url.clone()), duoi, self.token.clone()].into_iter().flatten().fold(s.to_string(), |s, m| s.replace(&m, "***"))
+        // Máy ngoài thường chỉ vọng lại GIÁ TRỊ của mã («khoá X sai»), nên từng đoạn đường dẫn và từng giá trị truy vấn cũng che riêng,
+        // cả dạng còn mã hoá % lẫn dạng đã giải. Đoạn đường dẫn ngắn («products») là chữ thường gặp trong kết quả nên để nguyên.
+        let mut le: Vec<String> = Vec::new();
+        if let Some(u) = &goc {
+            le.extend(u.path_segments().into_iter().flatten().filter(|d| d.len() >= 16).map(str::to_string));
+            le.extend(u.query().into_iter().flat_map(|q| q.split('&')).filter_map(|c| Some(c.split_once('=')?.1.to_string())));
+            le.extend(u.query_pairs().map(|(_, v)| v.into_owned()));
+        }
+        le.retain(|d| d.len() >= 8);
+        le.sort_by_key(|d| std::cmp::Reverse(d.len()));
+        [Some(self.url.clone()), duoi, self.token.clone()].into_iter().flatten().chain(le).fold(s.to_string(), |s, m| s.replace(&m, "***"))
     }
 
     fn gon(&self, s: &str, toi_da: usize) -> String {

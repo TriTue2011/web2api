@@ -482,7 +482,9 @@ pub(crate) fn bam_tinh_nang(tinh_nang: &Value, rui_ro_mac_dinh: Option<&str>) ->
         "rui_ro_mac_dinh": rr,
     });
     let chuan = json_chuan_sap_xep(&obj);
-    sha256_hex(chuan.as_bytes())[..16].to_string()
+    // Mục mang `dau_van_tay` là định nghĩa do bên thứ ba viết: họ chọn được đầu vào nên 64 bit không đủ chống hai định nghĩa trùng băm.
+    let ngoai = obj["tinh_nang"].as_array().is_some_and(|ds| ds.iter().any(|t| t.get("dau_van_tay").is_some()));
+    sha256_hex(chuan.as_bytes())[..if ngoai { 64 } else { 16 }].to_string()
 }
 
 pub(crate) fn tinh_rui_ro_hieu_luc(
@@ -716,10 +718,10 @@ fn luu_xac_nhan_thuc_the(
         }
     }
     let bam = Value::String(bam_tinh_nang(tinh_nang, rui_ro_mac_dinh));
-    // Mức đã HẠ là quyết định cho định nghĩa cũ: định nghĩa đổi mà không chọn lại thì về mặc định, không sống lại lặng lẽ. Mức đã
+    // Mức đã HẠ là quyết định cho định nghĩa cũ (hoặc đặt lúc mục chưa nạp, chưa ai thấy định nghĩa): định nghĩa đổi mà không chọn lại thì về mặc định, không sống lại lặng lẽ. Mức đã
     // NÂNG thì giữ.
     if rui_ro.is_none()
-        && du_lieu.get("da_xac_nhan").and_then(|m| m.get(id_thuc_the)).is_some_and(|cu| *cu != bam)
+        && du_lieu.get("da_xac_nhan").and_then(|m| m.get(id_thuc_the)) != Some(&bam)
         && let Some(ghi_de) = du_lieu.get_mut("ghi_de_rui_ro").and_then(Value::as_object_mut)
         && ghi_de.get(id_thuc_the).and_then(Value::as_str).is_some_and(|r| bac_rui_ro(r) < bac_rui_ro(rui_ro_mac_dinh.unwrap_or("nguy_hiem")))
     {
@@ -778,8 +780,11 @@ fn hanh_dong_khai(tinh_nang: &Value, hanh_dong: &str, truong: &str, gia_tri: &Va
 /// Việc này chỉ đọc không. Xét theo TỪNG hành động: hành động tự khai `rui_ro` thì theo đó (một mục khai «doc» vẫn có thể có việc
 /// ghi, vd máy trong mạng có «Cho ra Internet»); không khai thì theo mức module khai cho cả mục. Lời khai của module chỉ dùng khi
 /// mức HIỆU LỰC (`rui_ro`, xem [`tinh_rui_ro_hieu_luc`]) vẫn là mức module khai: quản trị đã đặt đè, hay module chưa được xác nhận,
-/// thì mọi hành động theo mức hiệu lực.
+/// thì mọi hành động theo mức hiệu lực. Mục của bên thứ ba thì không bao giờ là «chỉ đọc»: mọi lượt gọi đều gửi dữ liệu ra ngoài nhà.
 pub(crate) fn viec_chi_doc(item: &Map<String, Value>, hanh_dong: &str) -> bool {
+    if item.get("thuoc_tinh").is_some_and(|t| t["nguon_ngoai"] == true) {
+        return false;
+    }
     let hieu_luc = item.get("rui_ro").and_then(Value::as_str);
     if let Some(r) = hieu_luc.filter(|r| Some(*r) != item.get("rui_ro_mac_dinh").and_then(Value::as_str)) {
         return r == "doc";
@@ -892,7 +897,11 @@ fn lam_sach_gia_tri(val: &Value, spec: Option<&Value>) -> Value {
         return Value::Array(arr.iter().map(che_do_dai).collect());
     }
 
-    val.clone()
+    // Chữ tự do người dùng gõ vẫn có thể chứa mật khẩu, mã: nhật ký che cùng cách với kho trí nhớ.
+    match val {
+        Value::String(s) => Value::String(crate::rieng_tu::che::an_bi_mat(s)),
+        v => v.clone(),
+    }
 }
 
 /// Làm sạch tham số theo lược đồ: `bi_mat: true` -> `"…che"`, khoá lạ/thiếu lược đồ -> `"…che(độ dài N)"`.
@@ -2378,6 +2387,24 @@ mod tests {
         assert!(viec_chi_doc(&muc("ghi", Some("ghi")), "xem"), "chưa đặt đè: theo khai từng hành động");
         assert!(!viec_chi_doc(&muc("doc", Some("ghi")), "bat"), "quản trị nâng lên ghi");
         assert!(!viec_chi_doc(&muc("ghi", Some("nguy_hiem")), "xem"), "chưa xác nhận / nâng lên nguy hiểm: lời khai «doc» không dùng");
+        let mut ngoai = muc("ghi", Some("doc"));
+        assert!(viec_chi_doc(&ngoai, "bat"));
+        ngoai.insert("thuoc_tinh".into(), json!({"nguon_ngoai": true}));
+        assert!(!viec_chi_doc(&ngoai, "bat") && !viec_chi_doc(&ngoai, "xem"), "gọi bên thứ ba luôn là việc có tác động, dù quản trị hạ mức");
+    }
+
+    #[test]
+    fn dinh_nghia_ben_thu_ba_bam_day_du_con_muc_cua_nha_giu_bam_cu() {
+        assert_eq!(bam_tinh_nang(&json!([{"hanh_dong": "bat"}]), Some("ghi")).len(), 16);
+        assert_eq!(bam_tinh_nang(&json!([{"hanh_dong": "goi", "dau_van_tay": "x"}]), Some("ghi")).len(), 64);
+    }
+
+    #[test]
+    fn nhat_ky_che_mat_khau_trong_chu_tu_do() {
+        let ld = json!({"properties": {"noi_dung": {"type": "string"}}});
+        let ts = json!({"noi_dung": "mật khẩu: Gia-Lap-123456"}).as_object().cloned().unwrap_or_default();
+        let ra = lam_sach_tham_so(&ts, Some(&ld));
+        assert!(!ra["noi_dung"].to_string().contains("Gia-Lap-123456"), "{ra:?}");
     }
 
     #[test]

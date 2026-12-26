@@ -1,5 +1,6 @@
 //! Những gì trợ lý nhớ về từng người: hội thoại, bản tóm tắt, hồ sơ, điều cần nhớ, bài học và nhật ký lượt chạy. Mọi câu lệnh đều lọc
-//! theo `nguoi`; không có đường nào đọc chéo hai người. Khoá, mật khẩu, số thẻ bị ẩn trước khi ghi xuống đĩa.
+//! theo `nguoi`; người nhà và AI không có đường nào đọc chéo hai người. Riêng quản trị xem được nhật ký, câu hỏi đáp để chấm, và trí nhớ
+//! của từng người. Khoá, mật khẩu, số thẻ bị ẩn trước khi ghi xuống đĩa.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -271,21 +272,33 @@ impl Kho {
         }
     }
 
-    /// Dạy (hoặc dạy lại) một kỹ năng. `false`: đã đủ số kỹ năng.
+    /// Dạy (hoặc dạy lại) một kỹ năng. `false`: đã đủ số kỹ năng. Câu quen học trước khi có kỹ năng này đi thẳng tới thiết bị, không
+    /// hỏi AI nên không bao giờ dùng tới nó: bỏ hết để học lại (ba lần nhắn là quen lại).
     pub fn day_ky_nang(&self, k: &KyNang, luc: i64) -> Kq<bool> {
-        self.mo()?
+        let mut c = self.mo()?;
+        let g = c.transaction().map_err(hong)?;
+        let n = g
             .execute(
                 "INSERT INTO ky_nang (ten, khi_nao, noi_dung, chi_chu_nha, luc) \
                  SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT COUNT(*) FROM ky_nang WHERE ten <> ?1) < ?6 \
                  ON CONFLICT (ten) DO UPDATE SET khi_nao = excluded.khi_nao, noi_dung = excluded.noi_dung, chi_chu_nha = excluded.chi_chu_nha, luc = excluded.luc",
-                params![k.ten, k.khi_nao, an_bi_mat(&k.noi_dung), k.chi_chu_nha, luc, KY_NANG_GIU],
+                params![k.ten, an_bi_mat(&k.khi_nao), an_bi_mat(&k.noi_dung), k.chi_chu_nha, luc, KY_NANG_GIU],
             )
-            .map(|n| n > 0)
-            .map_err(hong)
+            .map_err(hong)?;
+        if n > 0 {
+            g.execute("DELETE FROM loi_tat", []).map_err(hong)?;
+        }
+        g.commit().map_err(hong)?;
+        Ok(n > 0)
     }
 
     pub fn xoa_ky_nang(&self, ten: &str) -> Kq<bool> {
-        self.mo()?.execute("DELETE FROM ky_nang WHERE ten = ?1", [ten]).map(|n| n > 0).map_err(hong)
+        let c = self.mo()?;
+        let n = c.execute("DELETE FROM ky_nang WHERE ten = ?1", [ten]).map_err(hong)?;
+        if n > 0 {
+            c.execute("DELETE FROM loi_tat", []).map_err(hong)?;
+        }
+        Ok(n > 0)
     }
 
     /// Kỹ năng hợp với câu, gần nhất trước. Người không phải chủ nhà không thấy kỹ năng dành riêng cho chủ nhà.
@@ -648,7 +661,15 @@ mod tests {
         assert!(k.day_ky_nang(&KyNang { noi_dung: "tắt cả đèn sân".into(), ..kn("Đi ngủ", "đi ngủ", false) }, 5).unwrap());
         let ds = k.xem_ky_nang().unwrap();
         assert!(ds.len() == 2 && ds.iter().any(|x| x["ten"] == "Đi ngủ" && x["sai"] == 1 && x["dung"] == 0 && x["noi_dung"] == "tắt cả đèn sân"), "{ds:?}");
-        assert!(k.xoa_ky_nang("Đi ngủ").unwrap() && !k.xoa_ky_nang("Đi ngủ").unwrap());
+        // Câu quen đi thẳng tới thiết bị, không qua AI: dạy hay xoá kỹ năng thì phải học lại, kẻo kỹ năng không bao giờ được dùng.
+        let quen = || k.hoc_loi_tat("a", "tắt đèn", "x.1", "tat", &Map::new()).unwrap();
+        let con = || k.loi_tat("a", "tắt đèn").unwrap().is_some();
+        quen();
+        assert!(con());
+        assert!(k.day_ky_nang(&kn("Tắt đèn", "tắt đèn", false), 6).unwrap() && !con());
+        quen();
+        assert!(!k.xoa_ky_nang("không có").unwrap() && con());
+        assert!(k.xoa_ky_nang("Đi ngủ").unwrap() && !k.xoa_ky_nang("Đi ngủ").unwrap() && !con());
         let _ = std::fs::remove_dir_all(p);
     }
 
