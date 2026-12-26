@@ -57,9 +57,96 @@ fn luot_chat(home: &str) -> Vec<Value> {
     nhat_ky(home).into_iter().filter(|m| m["argv"].as_array().is_some_and(|a| a.iter().any(|x| x == "--model"))).collect()
 }
 
+/// Bọc đầu ra JSON của agy giả cũ thành sự kiện, giữ nguyên tham số, mã thoát và nhật ký.
+fn agy_gia_luong(goc: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tep = goc.join("agy_gia_luong.py");
+    let ma = r#"#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+agy = __AGY_GIA__
+args = sys.argv[1:]
+home = pathlib.Path(os.environ["HOME"])
+if "--model" not in args:
+    os.execv(agy, [agy] + args)
+
+assert args[args.index("--output-format") + 1] == "stream-json"
+assert args[args.index("--print-timeout") + 1] == "600s"
+
+def nhan(v):
+    print(json.dumps(v), flush=True)
+
+def buoc(loai):
+    nhan({"event": "step_update", "step_type": loai})
+
+nhan({"event": "init"})
+tep = home / "_kich_ban_luong"
+kich_ban = tep.read_text() if tep.exists() else ""
+if kich_ban:
+    (home / "_bat_dau_chat").touch()
+    if kich_ban == "dai":
+        for _ in range(8):
+            buoc("agent_response")
+            time.sleep(0.25)
+    elif kich_ban == "nhieu_buoc":
+        for _ in range(129):
+            nhan({"event": "step_update", "step_type": "agent_response", "text": "x" * 65536})
+    elif kich_ban == "dong_qua_dai":
+        nhan({"event": "step_update", "step_type": "agent_response", "text": "x" * (8 * 1024 * 1024)})
+    elif kich_ban == "im":
+        time.sleep(10)
+    elif kich_ban == "mot_loi":
+        buoc("error_message")
+        buoc("agent_response")
+    elif kich_ban == "da_tra_loi":
+        buoc("error_message")
+        buoc("agent_response")
+        buoc("error_message")
+    elif kich_ban == "hai_loi":
+        chau = subprocess.Popen(["sleep", "30"])
+        (home / "_pid_chau").write_text(str(chau.pid))
+        buoc("error_message")
+        buoc("error_message")
+        time.sleep(30)
+    elif kich_ban == "thieu_result":
+        buoc("agent_response")
+        sys.exit(0)
+    elif kich_ban == "ban":
+        for _ in range(500):
+            if (home / "_tra_loi").exists():
+                break
+            time.sleep(0.02)
+    nhan({"event": "result", "result": {"status": "SUCCESS", "response": "Đủ cả câu trả lời.",
+          "usage": {"input_tokens": 11, "output_tokens": 17, "total_tokens": 28}}})
+    sys.exit(0)
+
+r = subprocess.run([agy] + args, stdout=subprocess.PIPE)
+try:
+    j = json.loads(r.stdout)
+except ValueError:
+    sys.stdout.buffer.write(r.stdout)
+else:
+    if isinstance(j, dict) and "event" not in j:
+        nhan({"event": "result", "result": j})
+    else:
+        nhan(j)
+sys.exit(r.returncode)
+"#;
+    let ma = ma.replace("__AGY_GIA__", &serde_json::to_string(&agy_gia()).expect("đường agy giả"));
+    fs::write(&tep, ma).expect("ghi agy giả");
+    fs::set_permissions(&tep, fs::Permissions::from_mode(0o700)).expect("quyền chạy");
+    tep.to_string_lossy().into_owned()
+}
+
 fn cau_hinh(homes: Vec<String>) -> CauHinhAgy {
+    let bin = homes.first().map(|h| agy_gia_luong(Path::new(h))).unwrap_or_else(agy_gia);
     CauHinhAgy {
-        bin: agy_gia(),
+        bin,
         homes,
         toi_da_dong_thoi: 4,
         han_gio_s: 20,
@@ -98,6 +185,54 @@ fn json_cua(ph: PhanHoiChat) -> Value {
 }
 
 #[tokio::test]
+async fn test_tam_dung_agy_khong_chay_home_va_bo_dung_chat_duoc_ngay() {
+    let t = Tam::moi("tam-dung");
+    let (ha, hb) = (t.home(0), t.home(1));
+    let (ea, eb) = (format!("tk{}@example.com", 0), format!("tk{}@example.com", 1));
+    let mut cfg = cau_hinh(vec![ha.clone(), hb.clone()]);
+    cfg.emails = vec![ea.clone(), eb.clone()];
+    let a = dung(cfg).await;
+    let than = chat_body("gemini-3.8-flash-high");
+    let dung = |ds: &[&str]| {
+        a.dat_tam_dung(&ds.iter().map(|e| e.to_lowercase()).collect());
+    };
+
+    dung(&[&ea]);
+    let truoc_a = nhat_ky(&ha);
+    let truoc_b = luot_chat(&hb).len();
+    for _ in 0..2 {
+        let v = json_cua(a.chat(&than, false).await.expect("B trả lời"));
+        assert_eq!(v["choices"][0]["message"]["content"], "Đây là câu trả lời giả từ agy.");
+    }
+    // Kể cả lệnh hỏi hạn mức cũng không được dùng HOME của A.
+    assert_eq!(nhat_ky(&ha), truoc_a);
+    assert_eq!(luot_chat(&hb).len(), truoc_b + 2);
+
+    dung(&[&ea, &eb]);
+    let truoc = (nhat_ky(&ha), nhat_ky(&hb));
+    let e = a.chat(&than, false).await.expect_err("cả hai đang dừng");
+    assert_eq!((e.ma, e.code.as_deref()), (503, Some("accounts_paused")));
+    assert_eq!((nhat_ky(&ha), nhat_ky(&hb)), truoc);
+
+    dung(&[]);
+    let so_luot = || luot_chat(&ha).len() + luot_chat(&hb).len();
+    let moc = so_luot();
+    let v = json_cua(a.chat(&than, false).await.expect("chat ngay sau khi bỏ dừng"));
+    assert_eq!(v["choices"][0]["message"]["content"], "Đây là câu trả lời giả từ agy.");
+    assert_eq!(so_luot(), moc + 1);
+    assert!(a.phien_hong().is_empty());
+    assert!(a.nghi(&ea).is_empty() && a.nghi(&eb).is_empty());
+
+    // Buộc dùng lại A, không dựa vào thứ tự chọn tài khoản.
+    dung(&[&eb]);
+    let truoc_a = luot_chat(&ha).len();
+    let truoc_b = nhat_ky(&hb);
+    json_cua(a.chat(&than, false).await.expect("A vẫn dùng được"));
+    assert_eq!(luot_chat(&ha).len(), truoc_a + 1);
+    assert_eq!(nhat_ky(&hb), truoc_b);
+}
+
+#[tokio::test]
 async fn test_chat_thanh_cong_chay_dung_lenh_va_dich_model() {
     let t = Tam::moi("ok");
     let h = t.home(0);
@@ -118,9 +253,13 @@ async fn test_chat_thanh_cong_chay_dung_lenh_va_dich_model() {
     let i = argv.iter().position(|x| *x == "-p").expect("-p");
     assert!(argv[i + 1].starts_with(LOI_DAN), "prompt phải mở đầu bằng lời dặn");
     assert!(argv[i + 1].contains("[user]\nchào"));
-    for can in ["--sandbox", "--output-format", "json", "--print-timeout"] {
-        assert!(argv.contains(&can), "thiếu {can}: {argv:?}");
-    }
+    assert!(argv.contains(&"--sandbox"));
+    assert!(argv.windows(2).any(|cap| cap == ["--output-format", "stream-json"]), "{argv:?}");
+    assert!(argv.windows(2).any(|cap| cap == ["--print-timeout", "600s"]), "{argv:?}");
+    let nhat_ky = nhat_ky(&h);
+    let usage = nhat_ky.iter().find(|m| m["argv"][1] == "/usage").expect("đã đọc hạn mức");
+    let tham_so = usage["argv"].as_array().expect("tham số /usage");
+    assert!(tham_so.windows(2).any(|cap| cap[0] == "--output-format" && cap[1] == "json"));
     let m = argv.iter().position(|x| *x == "--model").expect("--model");
     assert_eq!(argv[m + 1], "gemini-3.8-flash-high", "tiền tố antigravity/ phải được bỏ");
 }
@@ -263,6 +402,100 @@ async fn test_het_gio_tra_504_va_giet_ca_tien_trinh_chau() {
     let trang_thai = fs::read_to_string(format!("/proc/{chau}/stat")).unwrap_or_default();
     // Đã chết hẳn hoặc chỉ còn xác chờ dọn (Z) — không còn chạy.
     assert!(trang_thai.is_empty() || trang_thai.contains(") Z"), "tiến trình cháu {chau} còn sống: {trang_thai}");
+}
+
+#[tokio::test]
+async fn test_co_du_lieu_deu_thi_khong_cat_cau_dai_nhung_im_qua_han_thi_cat() {
+    use std::time::{Duration, Instant};
+    let t = Tam::moi("han-im");
+    let h = t.home(0);
+    let tep = Path::new(&h).join("_kich_ban_luong");
+    let mut cfg = cau_hinh(vec![h.clone()]);
+    cfg.han_gio_s = 1;
+    cfg.han_them_s = 0;
+    let a = dung(cfg).await;
+    let than = chat_body("gemini-3.8-flash-high");
+
+    fs::write(&tep, "dai").expect("câu dài");
+    let bat_dau = Instant::now();
+    let j = json_cua(a.chat(&than, false).await.expect("không cắt khi vẫn có dữ liệu"));
+    assert!(bat_dau.elapsed() > Duration::from_secs(1));
+    assert_eq!(j["choices"][0]["message"]["content"], "Đủ cả câu trả lời.");
+    assert_eq!(j["usage"], json!({"prompt_tokens": 11, "completion_tokens": 17, "total_tokens": 28}));
+
+    fs::write(&tep, "im").expect("im lặng");
+    let bat_dau = Instant::now();
+    let e = tokio::time::timeout(Duration::from_secs(4), a.chat(&than, false))
+        .await.expect("phải dừng trước khi agy trả lời").expect_err("phải 504");
+    assert!(bat_dau.elapsed() >= Duration::from_secs(1));
+    assert_eq!((e.ma, e.code.as_deref()), (504, Some("timeout")));
+}
+
+#[tokio::test]
+async fn test_tran_dau_ra_tinh_tung_dong_khong_cong_don_cac_buoc() {
+    let t = Tam::moi("tran-dong");
+    let h = t.home(0);
+    let tep = Path::new(&h).join("_kich_ban_luong");
+    let a = dung(cau_hinh(vec![h])).await;
+    let than = chat_body("gemini-3.8-flash-high");
+
+    fs::write(&tep, "nhieu_buoc").expect("nhiều bước vượt tổng 8 MiB");
+    let j = json_cua(a.chat(&than, false).await.expect("kết quả cuối vẫn đủ"));
+    assert_eq!(j["choices"][0]["message"]["content"], "Đủ cả câu trả lời.");
+    assert_eq!(j["usage"], json!({"prompt_tokens": 11, "completion_tokens": 17, "total_tokens": 28}));
+
+    fs::write(&tep, "dong_qua_dai").expect("một dòng vượt 8 MiB");
+    let e = a.chat(&than, false).await.expect_err("vẫn phải chặn dòng quá dài");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+}
+
+#[tokio::test]
+async fn test_thieu_su_kien_result_la_loi() {
+    let t = Tam::moi("thieu-result");
+    let h = t.home(0);
+    fs::write(Path::new(&h).join("_kich_ban_luong"), "thieu_result").expect("kịch bản");
+    let a = dung(cau_hinh(vec![h])).await;
+    let e = a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("thiếu result");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+}
+
+#[tokio::test]
+async fn test_mot_loi_roi_tra_loi_hoac_da_co_tra_loi_thi_khong_bao_qua_tai() {
+    let t = Tam::moi("mot-loi");
+    let h = t.home(0);
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    for kich_ban in ["mot_loi", "da_tra_loi"] {
+        fs::write(Path::new(&h).join("_kich_ban_luong"), kich_ban).expect("kịch bản");
+        let j = json_cua(a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("phải thành công"));
+        assert_eq!(j["choices"][0]["message"]["content"], "Đủ cả câu trả lời.");
+        assert_eq!(j["usage"]["total_tokens"], 28);
+    }
+}
+
+#[tokio::test]
+async fn test_hai_loi_truoc_khi_tra_loi_thi_503_ngay_va_giet_ca_nhom() {
+    use std::time::Duration;
+    let t = Tam::moi("qua-tai");
+    let h = t.home(0);
+    let tep = Path::new(&h).join("_kich_ban_luong");
+    fs::write(&tep, "hai_loi").expect("kịch bản");
+    let a = dung(cau_hinh(vec![h.clone()])).await;
+    let than = chat_body("gemini-3.8-flash-high");
+    let e = tokio::time::timeout(Duration::from_secs(3), a.chat(&than, false))
+        .await.expect("không chờ agy thử lại").expect_err("phải 503");
+    assert_eq!((e.ma, e.code.as_deref()), (503, Some("upstream_overloaded")));
+    assert_eq!(e.thong_diep, "Máy chủ Google đang quá tải model này");
+    assert!(e.tieu_de.iter().any(|(k, v)| k.eq_ignore_ascii_case("retry-after") && v == "30"));
+    let chau: u32 = fs::read_to_string(Path::new(&h).join("_pid_chau")).expect("pid cháu").parse().expect("số");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let trang_thai = fs::read_to_string(format!("/proc/{chau}/stat")).unwrap_or_default();
+    assert!(trang_thai.is_empty() || trang_thai.contains(") Z"), "tiến trình cháu còn sống: {trang_thai}");
+    let ds = nhat_ky(&h);
+    assert_eq!(ds.iter().filter(|m| m["argv"][1] == "/usage").count(), 1, "không đo lại hạn mức vì quá tải");
+    assert!(!ds.iter().any(|m| m["argv"][0] == "login"));
+    assert!(a.phien_hong().is_empty() && a.con_tra_loi());
+    fs::write(&tep, "mot_loi").expect("hết quá tải");
+    json_cua(a.chat(&than, false).await.expect("tài khoản vẫn dùng được"));
 }
 
 #[tokio::test]
@@ -529,6 +762,7 @@ impl Kho {
         }))
         .expect("trạng thái");
         let mut cfg = cau_hinh(vec![]);
+        cfg.bin = agy_gia_luong(&self.0.0);
         cfg.ttl_models_s = 0;
         may_chu::agy_cli::dang_ky(cfg, &st.cau_hinh, st.bo_giai_ma.as_ref(), &st.nha_cung_cap);
         let a = st.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "antigravity").expect("đã đăng ký");
@@ -548,6 +782,30 @@ async fn noi(a: &Arc<dyn NhaCungCapChat>, email: &str) {
     lk.nhan_dang_nhap(email, CB).await.expect("nối");
 }
 
+#[tokio::test]
+async fn test_tam_dung_roi_bat_lai_khong_nhan_dia_chi_cua_luot_da_huy() {
+    use std::collections::BTreeSet;
+
+    let k = Kho::moi("huy-luot-dang-nhap");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    let email = "agy-gia@example.invalid";
+    assert!(lk.mo_dang_nhap(email).await.expect("mở lượt cấp quyền").is_some());
+    assert_eq!(k.home().len(), 1, "đã tạo HOME tạm cho lượt đang chờ");
+
+    a.dat_tam_dung(&BTreeSet::from([email.to_lowercase()]));
+    a.dat_tam_dung(&BTreeSet::new());
+
+    // Bật lại tài khoản không được khôi phục lượt cấp quyền đã huỷ.
+    assert!(lk.nhan_dang_nhap(email, CB).await.is_err(), "phải từ chối địa chỉ của lượt cũ");
+    assert!(k.home().is_empty(), "phải dọn HOME tạm của lượt đã huỷ");
+    assert!(lk.dung_duoc(email).is_none() && !a.dang_dung());
+
+    let (_st2, b) = k.mo();
+    assert!(b.lien_ket().expect("liên kết").dung_duoc(email).is_none(), "không được lưu phiên mới");
+    assert!(!b.dang_dung());
+}
+
 /// Đợi lượt lấy danh mục model chạy nền xong, kẻo nó đang giữ tài khoản.
 async fn doi_model(a: &Arc<dyn NhaCungCapChat>) {
     for _ in 0..100 {
@@ -557,6 +815,79 @@ async fn doi_model(a: &Arc<dyn NhaCungCapChat>) {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("không có danh mục model");
+}
+
+#[tokio::test]
+async fn test_han_muc_tung_ho_tung_cua_so_va_do_lai_dung_tai_khoan() {
+    use std::time::Duration;
+    let k = Kho::moi("tung-cua-so");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    let (ea, eb) = ("tk0@example.invalid", "tk1@example.invalid");
+    noi(&a, ea).await;
+    let ha = k.home().remove(0);
+    noi(&a, eb).await;
+    let hb = k.home().into_iter().find(|h| h != &ha).expect("HOME thứ hai");
+    doi_model(&a).await;
+    for _ in 0..100 {
+        let sk = a.trang_thai_suc_khoe().expect("sức khoẻ");
+        if lk.han_muc(ea).is_some() && lk.han_muc(eb).is_some()
+            && sk["tai_khoan"].as_array().expect("tài khoản").iter().all(|t| t["dang_ban"] == false)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let bang = "Họ xanh\tNăm giờ\t80%\t2099-01-01T00:00:00Z\nHọ xanh\tTuần\t60%\t2099-01-02T00:00:00Z\nHọ tím\tNăm giờ\t35%\t2099-01-03T00:00:00Z\nHọ tím\tTuần\t0%\t2099-01-04T00:00:00Z";
+    dieu_khien(&hb, json!({"usage_table": bang}));
+    let truoc_a = nhat_ky(&ha);
+    let truoc_b = nhat_ky(&hb).len();
+    lk.do_lai(eb).expect("hỗ trợ đo lại").await.expect("đo tài khoản thứ hai");
+    assert_eq!(nhat_ky(&ha), truoc_a);
+    assert_eq!(nhat_ky(&hb).len(), truoc_b + 1);
+    assert_eq!(nhat_ky(&hb).last().expect("lệnh đo")["argv"][1], "/usage");
+    let ds = lk.cac_muc(eb);
+    assert_eq!(ds.len(), 4, "{ds:?}");
+    for (nhan, pct) in [("Họ xanh, Năm giờ", 20), ("Họ xanh, Tuần", 40), ("Họ tím, Năm giờ", 65), ("Họ tím, Tuần", 100)] {
+        let muc = ds.iter().find(|m| m["nhan"] == nhan).expect("đủ từng cửa sổ");
+        assert_eq!(muc["da_dung_pct"], pct, "{nhan}");
+        assert!(muc["hoi_luc"].as_u64().is_some(), "{nhan}");
+    }
+    dieu_khien(&hb, json!({"usage_table": bang.replace("80%", "25%")}));
+    lk.do_lai(eb).expect("hỗ trợ đo lại").await.expect("bỏ qua đệm");
+    let ds = lk.cac_muc(eb);
+    assert_eq!(ds.iter().find(|m| m["nhan"] == "Họ xanh, Năm giờ").expect("cửa sổ")["da_dung_pct"], 75);
+    assert_eq!(nhat_ky(&ha), truoc_a);
+    assert_eq!(nhat_ky(&hb).len(), truoc_b + 2);
+}
+
+#[tokio::test]
+async fn test_do_lai_khi_dang_chat_thi_bao_ban_va_khong_chay_agy() {
+    use std::time::Duration;
+    let k = Kho::moi("do-lai-ban");
+    let (_st, a) = k.mo();
+    let email = "tk0@example.invalid";
+    noi(&a, email).await;
+    let h = k.home().remove(0);
+    doi_model(&a).await;
+    let home = Path::new(&h);
+    fs::write(home.join("_kich_ban_luong"), "ban").expect("giữ lượt chat");
+    let b = a.clone();
+    let chat = tokio::spawn(async move { b.chat(&chat_body("gemini-3.8-flash-high"), false).await });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !home.join("_bat_dau_chat").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("agy đang trả lời");
+    let truoc = nhat_ky(&h);
+    let lk = a.lien_ket().expect("liên kết");
+    let loi = lk.do_lai(email).expect("hỗ trợ đo lại").await.expect_err("đang bận");
+    assert_eq!(loi, "tài khoản đang trả lời, thử lại sau");
+    assert_eq!(nhat_ky(&h), truoc, "không chạy thêm /usage cùng HOME");
+    fs::write(home.join("_tra_loi"), "").expect("cho trả lời");
+    json_cua(chat.await.expect("join").expect("chat xong"));
+    lk.do_lai(email).expect("hỗ trợ đo lại").await.expect("đã trả tài khoản");
+    assert_eq!(nhat_ky(&h).len(), truoc.len() + 1);
 }
 
 #[tokio::test]

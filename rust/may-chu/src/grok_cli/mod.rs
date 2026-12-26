@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::OwnedMutexGuard;
@@ -71,6 +72,8 @@ struct TrangThai {
     han_muc: HashMap<String, Value>,
     models: Option<(u64, Vec<ThongTinModel>)>,
     dang_lam_moi_models: bool,
+    /// Ưu tiên đọc model từ phiên vừa liên kết.
+    uu_tien_models: Option<String>,
     /// Email → (số hiệu lượt, tiến độ).
     lien_ket: HashMap<String, (u64, TienDoLienKet)>,
 }
@@ -122,7 +125,7 @@ impl TrangThai {
             return;
         }
         self.ds.push(TaiKhoan { email: email.to_string(), chet, dung, khoa: Arc::default() });
-        if self.be.them(email).is_err() {
+        if self.be.them_email(email).is_err() {
             tracing::warn!(module = ID, "đã đủ {TOI_DA_MOI_LOAI} tài khoản, tài khoản này không được dùng");
         } else if chet {
             self.be.bao_loi(email, LyDo::CanDangNhapLai, "chat", None, bay_gio());
@@ -221,7 +224,7 @@ fn khoi_anh(url: &str) -> Option<Value> {
 
 // ── Một lượt trả lời ──
 
-/// Lượt đã có chữ đầu tiên (hoặc đã xong): từ đây không đổi tài khoản nữa.
+/// Lượt đã có chữ đầu tiên (hoặc đã xong).
 struct Luot {
     acp: Acp,
     giu: OwnedMutexGuard<()>,
@@ -333,8 +336,18 @@ impl GrokCli {
         }
     }
 
+    fn kiem_tat_ca_tam_dung(&self) -> Result<(), LoiApi> {
+        if self.khoa_tt().be.tat_ca_tam_dung() {
+            return Err(loi(503, format!("Mọi tài khoản {TEN} đang tạm dừng."), "accounts_paused"));
+        }
+        Ok(())
+    }
+
     /// Đọc gói và chu kỳ. Phần trăm đã dùng chỉ ghi khi xAI trả.
     async fn doc_han_muc(&self, acp: &mut Acp, email: &str) -> Option<u64> {
+        if self.khoa_tt().be.dang_tam_dung(email) {
+            return None;
+        }
         let v = acp.hoi("_x.ai/billing", json!({})).await.ok()?;
         let c = &v["config"];
         let den = c["currentPeriod"]["end"].as_str().and_then(crate::thoi_gian::parse_iso_utc_secs).and_then(|t| u64::try_from(t).ok());
@@ -347,8 +360,11 @@ impl GrokCli {
     }
 
     /// Mở một lượt với một tài khoản, chờ tới chữ đầu tiên.
-    async fn mo_mot(&self, bin: &Path, tk: &TaiKhoan, giu: OwnedMutexGuard<()>, yc: &YeuCau) -> Result<Luot, Hong> {
+    async fn mo_mot(&self, bin: &Path, tk: &TaiKhoan, giu: OwnedMutexGuard<()>, yc: &YeuCau) -> Result<Option<Luot>, Hong> {
         let bat_dau = std::time::Instant::now();
+        if self.khoa_tt().be.dang_tam_dung(&tk.email) {
+            return Ok(None);
+        }
         let (mut acp, phien) = Acp::mo(bin, &self.tep_phien(&tk.email), Some(&yc.model), yc.suy_nghi, yc.he_thong.as_deref()).await?;
         let ms_mo = bat_dau.elapsed().as_millis();
         let ds = doc_models(&phien);
@@ -360,6 +376,9 @@ impl GrokCli {
             }
         }
         let sid = phien["sessionId"].clone();
+        if self.khoa_tt().be.dang_tam_dung(&tk.email) {
+            return Ok(None);
+        }
         acp.gui("session/prompt", json!({"sessionId": sid, "prompt": yc.khoi}))?;
         let han = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
         let su = tokio::time::timeout(han, acp.nhan()).await.map_err(|_| Hong::HetGio)??;
@@ -375,7 +394,7 @@ impl GrokCli {
                 return Err(h);
             }
         };
-        Ok(Luot { acp, giu, email: tk.email.clone(), dau, ket })
+        Ok(Some(Luot { acp, giu, email: tk.email.clone(), dau, ket }))
     }
 
     /// Ghi nhận tài khoản hỏng vào bể; trả lỗi cho khách nếu không còn tài khoản nào.
@@ -408,9 +427,11 @@ impl GrokCli {
         self.loi_het_tai_khoan()
     }
 
-    async fn mo(&self, yc: &YeuCau) -> Result<Luot, LoiApi> {
+    async fn mo(&self, yc: &YeuCau, han_chung: Option<tokio::time::Instant>) -> Result<Luot, LoiApi> {
+        let tron = han_chung.is_some();
         let ds = self.ung_vien();
         if ds.is_empty() {
+            self.kiem_tat_ca_tam_dung()?;
             return Err(self.loi_het_tai_khoan());
         }
         let bin = self.cai().await?;
@@ -421,26 +442,73 @@ impl GrokCli {
             if t.khoa.try_lock().is_ok() { hang.push(t) } else { ban.push(t) }
         }
         hang.append(&mut ban);
-        let mut loi_cuoi = None;
-        let mut da_loi_may_chu = false;
-        for tk in hang {
-            let Ok(giu) = tokio::time::timeout(CHO_RANH, tk.khoa.clone().lock_owned()).await else {
-                loi_cuoi = Some(loi(503, format!("Mọi tài khoản {TEN} đang bận trả lời; thử lại sau ít giây."), "accounts_busy"));
-                continue;
+        let thu = async |tk: TaiKhoan, cho: Duration| {
+            if self.khoa_tt().be.dang_tam_dung(&tk.email) {
+                return Ok(None);
+            }
+            let Ok(giu) = tokio::time::timeout(cho, tk.khoa.clone().lock_owned()).await else {
+                return if self.khoa_tt().be.dang_tam_dung(&tk.email) { Ok(None) } else { Err(None) };
             };
+            // Lượt trước có thể vừa báo hết hạn mức trong lúc chờ khoá.
+            if !self.ung_vien().iter().any(|t| t.email == tk.email) {
+                return Ok(None);
+            }
             match self.mo_mot(&bin, &tk, giu, yc).await {
-                Ok(l) => return Ok(l),
-                Err(h) => {
-                    let l = self.bao_hong(&tk.email, &h);
-                    match h {
-                        Hong::YeuCau(_) | Hong::BanCu => return Err(l),
-                        // Lỗi phía máy chủ hoặc mạng: thử thêm đúng một tài khoản, không đổ lỗi cho tài khoản nào.
-                        Hong::HetGio | Hong::May(_) if std::mem::replace(&mut da_loi_may_chu, true) => return Err(l),
-                        _ => loi_cuoi = Some(l),
+                Ok(Some(mut l)) if tron => match self.gom_chu(&mut l).await {
+                    Ok(()) => Ok(Some(l)),
+                    Err(h) => {
+                        // Ghi nhận lỗi trước khi nhả khoá tài khoản.
+                        let loi = self.bao_hong(&tk.email, &h);
+                        Err(Some((h, loi)))
                     }
+                },
+                Ok(l) => Ok(l),
+                Err(h) => {
+                    let loi = self.bao_hong(&tk.email, &h);
+                    Err(Some((h, loi)))
                 }
             }
+        };
+        let mut loi_cuoi = None;
+        let mut da_loi_may_chu = false;
+        let mut hang = hang.into_iter();
+        let mut dang_thu = futures_util::stream::FuturesUnordered::new();
+        loop {
+            if let Some(tk) = hang.next() {
+                let cho = match han_chung {
+                    Some(den) if loi_cuoi.is_some() => CHO_RANH.min(den.saturating_duration_since(tokio::time::Instant::now())),
+                    _ => CHO_RANH,
+                };
+                dang_thu.push(thu(tk, cho));
+            }
+            // Mở thêm phiên nếu chờ lâu, không huỷ phiên đang trả lời trong hạn chung.
+            let kq = if let Some(den) = han_chung.filter(|_| !hang.as_slice().is_empty()) {
+                let cho = den.saturating_duration_since(tokio::time::Instant::now()) / 2;
+                let Ok(kq) = tokio::time::timeout(cho, dang_thu.next()).await else { continue };
+                kq
+            } else {
+                dang_thu.next().await
+            };
+            let (h, l) = match kq {
+                None => break,
+                Some(Ok(Some(l))) => return Ok(l),
+                Some(Ok(None)) => continue,
+                Some(Err(None)) => {
+                    if !tron || loi_cuoi.is_none() {
+                        loi_cuoi = Some(loi(503, format!("Mọi tài khoản {TEN} đang bận trả lời; thử lại sau ít giây."), "accounts_busy"));
+                    }
+                    continue;
+                }
+                Some(Err(Some(loi))) => loi,
+            };
+            match h {
+                Hong::YeuCau(_) | Hong::BanCu => return Err(l),
+                // Đường stream chỉ thử thêm một tài khoản khi lỗi máy chủ hoặc mạng.
+                Hong::HetGio | Hong::May(_) if !tron && std::mem::replace(&mut da_loi_may_chu, true) => return Err(l),
+                _ => loi_cuoi = Some(l),
+            }
         }
+        self.kiem_tat_ca_tam_dung()?;
         Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan()))
     }
 
@@ -468,30 +536,40 @@ impl GrokCli {
         });
     }
 
-    async fn doc_tron(&self, yc: &YeuCau) -> Result<(String, KetThuc), LoiApi> {
-        let mut l = self.mo(yc).await?;
+    /// Gom riêng từng phiên để khi đổi tài khoản không lẫn chữ dở.
+    async fn gom_chu(&self, l: &mut Luot) -> Result<(), Hong> {
         let han = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
-        let mut chu = std::mem::take(&mut l.dau);
-        let ket = loop {
-            if let Some(k) = l.ket.take() {
-                break k;
+        while l.ket.is_none() {
+            match tokio::time::timeout(han, l.acp.nhan()).await.map_err(|_| Hong::HetGio)?? {
+                Su::Chu(c) => l.dau.push_str(&c),
+                Su::Xong(Ok(v)) => l.ket = Some(v),
+                Su::Xong(Err(h)) => return Err(h),
             }
-            match tokio::time::timeout(han, l.acp.nhan()).await.unwrap_or(Err(Hong::HetGio)) {
-                Ok(Su::Chu(c)) => chu.push_str(&c),
-                Ok(Su::Xong(Ok(v))) => l.ket = Some(v),
-                Ok(Su::Xong(Err(h))) | Err(h) => return Err(self.bao_hong(&l.email, &h)),
-            }
+        }
+        Ok(())
+    }
+
+    async fn doc_tron(&self, yc: &YeuCau, stream: bool) -> Result<(String, KetThuc), LoiApi> {
+        let l = if stream {
+            let mut l = self.mo(yc, None).await?;
+            self.gom_chu(&mut l).await.map_err(|h| self.bao_hong(&l.email, &h))?;
+            l
+        } else {
+            // Một hạn chung cho cả chờ tài khoản, mở phiên và gom chữ qua mọi lần thử.
+            let den = tokio::time::Instant::now() + Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
+            tokio::time::timeout_at(den, self.mo(yc, Some(den))).await.map_err(|_| loi(504, format!("{TEN} không trả lời kịp."), "timeout"))??
         };
+        let ket = l.ket.ok_or_else(|| loi(502, format!("{TEN} chưa trả lời xong."), "upstream_error"))?;
         let k = ket_thuc(&ket);
         self.xong_luot(l.acp, l.giu, l.email, k.dung["total_tokens"].as_u64().unwrap_or(0));
-        Ok((chu, k))
+        Ok((l.dau, k))
     }
 
     /// Đọc danh sách model bằng một phiên trống, không tốn lượt.
     fn lam_moi_models_nen(&self) {
         {
             let mut tt = self.khoa_tt();
-            if tt.dang_lam_moi_models || tt.ds.iter().all(|t| t.chet) || tokio::runtime::Handle::try_current().is_err() {
+            if tt.dang_lam_moi_models || tt.ds.iter().all(|t| t.chet || tt.be.dang_tam_dung(&t.email)) || tokio::runtime::Handle::try_current().is_err() {
                 return;
             }
             tt.dang_lam_moi_models = true;
@@ -501,25 +579,47 @@ impl GrokCli {
             return;
         };
         tokio::spawn(async move {
-            if let (Some(tk), Ok(bin)) = (me.ung_vien().into_iter().next(), me.cai().await)
-                && let Ok(giu) = tokio::time::timeout(CHO_RANH, tk.khoa.clone().lock_owned()).await
-            {
-                match Acp::mo(&bin, &me.tep_phien(&tk.email), None, "low", None).await {
-                    Ok((mut acp, phien)) => {
-                        let ds = doc_models(&phien);
-                        if !ds.is_empty() {
-                            me.khoa_tt().models = Some((bay_gio(), ds));
-                        }
-                        me.doc_han_muc(&mut acp, &tk.email).await;
-                    }
-                    Err(Hong::Phien) => {
-                        me.bao_hong(&tk.email, &Hong::Phien);
-                    }
-                    Err(h) => tracing::warn!(module = ID, loi = ?h, "chưa đọc được danh sách model"),
+            let uu_tien = me.khoa_tt().uu_tien_models.take();
+            if let Ok(bin) = me.cai().await {
+                let mut ds = me.ung_vien();
+                if let Some(email) = uu_tien {
+                    ds.sort_by_key(|t| t.email != email);
                 }
-                drop(giu);
+                for tk in ds {
+                    if me.khoa_tt().be.dang_tam_dung(&tk.email) {
+                        continue;
+                    }
+                    let Ok(_giu) = tokio::time::timeout(CHO_RANH, tk.khoa.clone().lock_owned()).await else { continue };
+                    if me.khoa_tt().be.dang_tam_dung(&tk.email) {
+                        continue;
+                    }
+                    match Acp::mo(&bin, &me.tep_phien(&tk.email), None, "low", None).await {
+                        Ok((mut acp, phien)) => {
+                            let ds = doc_models(&phien);
+                            if !ds.is_empty() {
+                                let mut tt = me.khoa_tt();
+                                if tt.uu_tien_models.is_none() && !tt.be.dang_tam_dung(&tk.email) {
+                                    tt.models = Some((bay_gio(), ds));
+                                }
+                            }
+                            me.doc_han_muc(&mut acp, &tk.email).await;
+                        }
+                        Err(Hong::Phien) => {
+                            me.bao_hong(&tk.email, &Hong::Phien);
+                        }
+                        Err(h) => tracing::warn!(module = ID, loi = ?h, "chưa đọc được danh sách model"),
+                    }
+                    break;
+                }
             }
-            me.khoa_tt().dang_lam_moi_models = false;
+            let lam_lai = {
+                let mut tt = me.khoa_tt();
+                tt.dang_lam_moi_models = false;
+                tt.uu_tien_models.is_some()
+            };
+            if lam_lai {
+                me.lam_moi_models_nen();
+            }
         });
     }
 
@@ -550,12 +650,21 @@ impl GrokCli {
         tao_thu_muc_kin(&cho).map_err(|e| kho_hong(e.to_string()))?;
         let don = XoaThuMuc(cho.clone());
         let auth = cho.join("auth.json");
+        if self.khoa_tt().be.dang_tam_dung(email) {
+            return Err(loi(503, format!("Tài khoản {TEN} đang tạm dừng."), "account_paused"));
+        }
         let dn = tien_trinh::dang_nhap(&bin, &auth).await.map_err(|h| {
             tracing::warn!(module = ID, loi = ?h, "chưa xin được mã liên kết");
             loi(502, "xAI chưa cấp được mã liên kết; thử lại sau ít phút.", "device_code_failed")
         })?;
         let ra = MaLienKet { url: dn.url.clone(), ma: dn.ma.clone(), het_luc: bay_gio().saturating_add(HAN_MA_GIAY) };
-        self.khoa_tt().lien_ket.insert(email.to_string(), (so, TienDoLienKet::Cho(ra.clone())));
+        {
+            let mut tt = self.khoa_tt();
+            if tt.be.dang_tam_dung(email) {
+                return Err(loi(503, format!("Tài khoản {TEN} đang tạm dừng."), "account_paused"));
+            }
+            tt.lien_ket.insert(email.to_string(), (so, TienDoLienKet::Cho(ra.clone())));
+        }
         if let Some(me) = self.tu_than.upgrade() {
             let email = email.to_string();
             tokio::spawn(async move {
@@ -598,8 +707,9 @@ impl GrokCli {
             let ghi = dich.parent().map_or(Ok(()), tao_thu_muc_kin).and_then(|()| std::fs::rename(auth, &dich));
             ghi.map_err(|_| DAY)?;
             tt.them(email, false, Value::Null);
-            tt.models = None;
             self.luu(&tt).map_err(|_| DAY)?;
+            tt.models = None;
+            tt.uu_tien_models = Some(email.to_string());
         }
         tracing::info!(module = ID, "đã liên kết một tài khoản");
         self.lam_moi_models_nen();
@@ -702,6 +812,17 @@ impl LienKetTaiKhoan for GrokCli {
 }
 
 impl NhaCungCapChat for GrokCli {
+    fn ma_nguoi(&self, email: &str) -> Option<String> {
+        tien_trinh::ma_nguoi(&self.tep_phien(email))
+    }
+
+    fn dat_tam_dung(&self, email: &std::collections::BTreeSet<String>) {
+        let mut tt = self.khoa_tt();
+        tt.be.dat_tam_dung_email(email);
+        // Mã đang chờ duyệt của tài khoản vừa dừng hết hiệu lực: duyệt muộn cũng không được nhận phiên.
+        tt.lien_ket.retain(|e, l| !(matches!(l.1, TienDoLienKet::Cho(_)) && email.contains(e)));
+    }
+
     fn id(&self) -> &str {
         ID
     }
@@ -737,7 +858,7 @@ impl NhaCungCapChat for GrokCli {
         Box::pin(async move {
             let yc = doc_yeu_cau(than)?;
             let vo = VoTraLoi::moi(&yc.model);
-            let (chu, k) = self.doc_tron(&yc).await?;
+            let (chu, k) = self.doc_tron(&yc, stream).await?;
             if !stream {
                 return Ok(PhanHoiChat::Json(vo.tron(&chu, &k).to_string().into_bytes()));
             }
@@ -751,7 +872,7 @@ impl NhaCungCapChat for GrokCli {
             let yc = doc_yeu_cau(than)?;
             let kem = than["stream_options"]["include_usage"] == true;
             let vo = VoTraLoi::moi(&yc.model);
-            let l = self.mo(&yc).await?;
+            let l = self.mo(&yc, None).await?;
             let me = self.tu_than.upgrade().ok_or_else(|| loi(503, format!("{TEN} đang dừng"), "shutting_down"))?;
             let han = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
             Ok(KetQuaLuong::Luong(Box::pin(futures_util::stream::unfold(Some((me, vo, l, true)), move |st| async move {

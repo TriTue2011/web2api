@@ -633,10 +633,10 @@ async def _already_logged_in(ctx) -> bool:
 # Mỗi mục: (tiền tố đường dẫn, mã lỗi, vĩnh viễn).
 _THU_THACH_DUONG_DAN = (
     ("/verification/selfie", "xac_minh_selfie", False),
-    ("/signin/v2/challenge/ipp", "xac_minh_dien_thoai", False),
-    ("/signin/v2/challenge/dp", "xac_minh_dien_thoai_tap", False),
+    ("/signin/challenge/ipp", "xac_minh_dien_thoai", False),
+    ("/signin/challenge/dp", "xac_minh_dien_thoai_tap", False),
     ("/signin/rejected", "dang_nhap_bi_tu_choi", True),
-    ("/signin/v2/disabled", "tai_khoan_bi_khoa", True),
+    ("/signin/disabled", "tai_khoan_bi_khoa", True),
 )
 # Họ đường dẫn "đang trong luồng xác minh danh tính" nhưng chưa ánh xạ cụ thể
 # (số điện thoại dự phòng, email khôi phục, ...): cho vài vòng ngắn để trang
@@ -644,6 +644,9 @@ _THU_THACH_DUONG_DAN = (
 _THU_THACH_HO_DUONG_DAN = ("/verification/",)
 # Số vòng tối đa cho trang thử thách lạ trước khi kết luận need_human.
 _THU_THACH_LA_VONG_TOI_DA = 4
+# W2A: số lần bấm «Thử cách khác» trong một lượt, và số giây chờ Google trả lời mật khẩu đã gửi.
+_CACH_KHAC_TOI_DA = 3
+_QUA_MAT_KHAU_S = 30.0
 
 # Tin nhắn ngắn cho từng mã lỗi (không bí mật, không query URL — query mang
 # TL= là mã phiên, không được rơi vào log/message).
@@ -662,13 +665,49 @@ def _ma_loi_thu_thach_theo_duong_dan(duong_dan: str) -> tuple[str, bool] | None:
     Trả (ma_loi, vinh_vien) hoặc None khi không phải trang thử thách
     (bước dịch vụ đã biết: mật khẩu/TOTP/chọn phương thức/captcha, hoặc
     trang consent/app)."""
-    d = (duong_dan or "").lower()
+    # Google đổi chỗ số phiên bản (/signin/v2/… rồi /v3/signin/…): bỏ nó trước khi so.
+    d = re.sub(r"/v\d+(?=/)", "", (duong_dan or "").lower())
     for tien_to, ma, vv in _THU_THACH_DUONG_DAN:
         if d.startswith(tien_to):
             return ma, vv
     if any(d.startswith(h) for h in _THU_THACH_HO_DUONG_DAN):
         return "xac_minh_khac", False
     return None
+
+
+def _buoc_thu_thach(duong_dan: str) -> str:
+    """Bước Google đang hỏi, đọc từ đường dẫn «…/challenge/<bước>» (pwd, dp, selection, totp…); rỗng khi không phải."""
+    m = re.search(r"/challenge/([a-z]+)", (duong_dan or "").lower())
+    return m.group(1) if m else ""
+
+
+async def _bam_cach_khac(page) -> bool:
+    """Bấm «Thử cách khác» để mở bảng chọn cách xác minh."""
+    bam = await _safe_click(
+        page,
+        'button:has-text("Thử cách khác")', 'button:has-text("Try another way")',
+        'div[role="button"]:has-text("Thử cách khác")', 'div[role="button"]:has-text("Try another way")',
+        'span[jsname="V67aGc"]:has-text("Thử cách khác")', 'span[jsname="V67aGc"]:has-text("Try another way")'
+    )
+    if not bam:
+        # Chỉ xét thứ bấm được: xét mọi phần tử thì thẻ <html> luôn «chứa» câu này, bấm vào đó không có tác dụng gì.
+        try:
+            bam = await page.evaluate(r"""() => {
+                for (const el of document.querySelectorAll('button, a, [role="button"], [role="link"]')) {
+                    if (!el.offsetParent) continue;
+                    const t = (el.innerText || '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+                    if (t.includes('thử cách khác') || t.includes('try another way') || t.includes('chọn cách khác') || t.includes('tùy chọn khác')) {
+                        el.click();
+                        return true;
+                    }
+                }
+                return false;
+            }""")
+        except Exception:
+            bam = False
+    if bam:
+        logger.info("auto_login: clicked 'Try another way' button to open method picker")
+    return bool(bam)
 
 
 async def _co_o_chup_anh(page) -> bool:
@@ -1310,6 +1349,24 @@ async def do_google_login_steps(
     return await _vong_2fa(session, page, ctx)
 
 
+async def _cau_bao_o_mat_khau(page) -> str:
+    """Nguyên văn câu Google ghi dưới ô mật khẩu («Mật khẩu của bạn đã thay đổi 22 ngày trước»), kèm dấu mở đầu. Rỗng nếu không đọc được."""
+    try:
+        cau = await page.locator('input[type="password"][aria-invalid="true"]').first.evaluate(
+            """(o) => {
+                const chu = (e) => ((e && e.innerText) || '').replace(/\s+/g, ' ').trim();
+                for (const ten of ['aria-errormessage', 'aria-describedby'])
+                    for (const id of (o.getAttribute(ten) || '').split(' ').filter(Boolean)) {
+                        const c = chu(document.getElementById(id));
+                        if (c) return c;
+                    }
+                return [...document.querySelectorAll('[aria-live="assertive"], [aria-live="polite"]')].map(chu).find(Boolean) || '';
+            }""", timeout=2000)
+    except Exception:
+        return ""
+    return f": «{cau[:120]}»" if cau else ""
+
+
 async def _vong_2fa(session: LoginSession, page, ctx,
                     han_giay: float = 240.0) -> bool:
     """Vòng chờ 2FA / thử thách sau khi đã gửi mật khẩu.
@@ -1332,6 +1389,11 @@ async def _vong_2fa(session: LoginSession, page, ctx,
     captcha_sau_mk_da_thu = False
     # NV209: đếm vòng liên tiếp gặp trang thử thách lạ (xac_minh_khac).
     dem_thu_thach_la = 0
+    lan_cach_khac = 0
+    khong_co_ung_dung = False
+    bang_khong_hop = 0
+    vao_mat_khau = 0.0
+    buoc_la_tu = 0.0
     while time.time() < deadline:
         await asyncio.sleep(2.0)
 
@@ -1398,6 +1460,11 @@ async def _vong_2fa(session: LoginSession, page, ctx,
             await _qua_trang_moi_chao(page)
             return True
 
+        # W2A: Google đã từ chối hẳn thì đóng ngay, không bấm thêm gì.
+        if thu_thach_som is not None and thu_thach_som[1]:
+            _dat_need_human(session, thu_thach_som[0])
+            return False
+
         # Google bung reCAPTCHA SAU mật khẩu. Vòng trước-mật-khẩu có hẳn một
         # nhánh cho `/challenge/recaptcha`; vòng này thì KHÔNG có nhánh nào,
         # nên gặp captcha là quay đủ 240 giây rồi chết với lý do "Hết 4 phút
@@ -1418,11 +1485,47 @@ async def _vong_2fa(session: LoginSession, page, ctx,
             await asyncio.sleep(2.0)
             continue
 
+        # W2A: có khoá TOTP thì máy tự đi tới ô nhập mã, xét theo ĐƯỜNG DẪN. Đo 26/12/2026 22:01: Google mặc định hỏi bấm «Có» trên
+        # điện thoại (/challenge/dp); câu mô tả «Nhấn vào Có trên thông báo» bị khối dò chữ bên dưới nhận nhầm là một dòng của bảng
+        # chọn, `picker_clicked` bật lên và «Thử cách khác» không bao giờ được bấm: người dùng phải bấm tay cả hai bước.
+        buoc = _buoc_thu_thach(duong_trang)
+        if buoc == "pwd":
+            # W2A: mật khẩu đã gửi mà trang không qua. Đo 26/12/2026 22:51: máy bấm «Thử cách khác» ở đây, lạc sang khoá truy cập,
+            # số điện thoại, khôi phục tài khoản gần mười phút rồi bị từ chối. Ở bước này không có cách khác nào để chọn.
+            vao_mat_khau = vao_mat_khau or time.time()
+            if await page.locator('input[type="password"][aria-invalid="true"]').count() > 0:
+                session.state, session.error_code = "failed", "sai_mat_khau"
+                session.error = "Google báo mật khẩu không đúng" + await _cau_bao_o_mat_khau(page)
+            elif time.time() - vao_mat_khau > _QUA_MAT_KHAU_S:
+                session.state, session.error = "failed", "Google không cho qua bước mật khẩu"
+            if session.state == "failed":
+                session.completed_at = time.time()
+                return False
+        else:
+            vao_mat_khau = 0.0
+        if session.totp_secret and _HAS_PYOTP and buoc and buoc != "pwd" and not khong_co_ung_dung:
+            if buoc == "totp":
+                picker_clicked = True
+            elif buoc == "selection":
+                if await _pick_authenticator_method(page):
+                    picker_clicked = True
+                    session.message = "Đã chọn Google Authenticator, máy tự điền mã..."
+                    await asyncio.sleep(1.5)
+                    continue
+                # Tài khoản này không bật Authenticator: để khối dưới chọn cách khác.
+                khong_co_ung_dung = True
+            elif lan_cach_khac < _CACH_KHAC_TOI_DA and await _bam_cach_khac(page):
+                lan_cach_khac += 1
+                session.message = "Đang chuyển sang mã Google Authenticator..."
+                await asyncio.sleep(2.0)
+                continue
+
         # 1. If Google shows the method picker, pick the method automatically
         # KHÔNG dòng chọn nào thì KHÔNG có bảng chọn. Gọi ba hàm dò bên dưới
         # khi ấy vừa tốn ~15 giây mỗi vòng cho những bộ chọn chắc chắn trượt,
         # vừa đẻ ra ba dòng log nói "picker visible" mà chẳng ai kiểm.
-        if not picker_clicked and so_dong_chon > 0:
+        # W2A: trang mật khẩu còn đang gửi thì chưa có bảng chọn; `li` ở đó là danh sách ngôn ngữ.
+        if not picker_clicked and so_dong_chon > 0 and buoc != "pwd":
             try:
                 if session.totp_secret and _HAS_PYOTP:
                     if await _pick_authenticator_method(page):
@@ -1457,34 +1560,18 @@ async def _vong_2fa(session: LoginSession, page, ctx,
             except Exception:
                 pass
 
+            # W2A: bảng chọn không có cách nào máy làm được. «Thử cách khác» của chính bảng này dẫn sang khôi phục tài khoản.
+            if buoc == "selection":
+                bang_khong_hop += 1
+                if bang_khong_hop >= 2:
+                    _dat_need_human(session, "xac_minh_khac")
+                    return False
+                continue
+
         # 2. Expand "Try another way" if needed
-        if not picker_clicked:
-            clicked_other = await _safe_click(
-                page,
-                'button:has-text("Thử cách khác")', 'button:has-text("Try another way")',
-                'div[role="button"]:has-text("Thử cách khác")', 'div[role="button"]:has-text("Try another way")',
-                'span[jsname="V67aGc"]:has-text("Thử cách khác")', 'span[jsname="V67aGc"]:has-text("Try another way")'
-            )
-            if not clicked_other:
-                try:
-                    clicked_other = await page.evaluate(r"""() => {
-                        const all = document.querySelectorAll('*');
-                        for (const el of all) {
-                            let t = (el.innerText || el.textContent || '').normalize('NFC').trim().toLowerCase();
-                            t = t.replace(/\s+/g, ' ');
-                            if (t.includes('thử cách khác') || t.includes('try another way') || t.includes('chọn cách khác') || t.includes('tùy chọn khác')) {
-                                const target = el.closest('button, a, div[role="button"]') || el;
-                                target.click();
-                                return true;
-                            }
-                        }
-                        return false;
-                    }""")
-                except Exception:
-                    pass
-            
-            if clicked_other:
-                logger.info("auto_login: clicked 'Try another way' button to open method picker")
+        if not picker_clicked and buoc not in ("pwd", "selection") and lan_cach_khac < _CACH_KHAC_TOI_DA:
+            if await _bam_cach_khac(page):
+                lan_cach_khac += 1
                 await asyncio.sleep(2.0)
                 continue
 
@@ -1517,9 +1604,11 @@ async def _vong_2fa(session: LoginSession, page, ctx,
             # `need_captcha` đặt trước lúc tự tích ô: `need_code` nằm trong
             # `account_recovery._CAN_NGUOI`, bên khôi phục đọc được giữa lúc máy
             # đang điền là bỏ cuộc và nhắn chủ máy "chờ bạn xác nhận 2FA".
-            if not (session.totp_secret and _HAS_PYOTP):
+            # W2A: mã ứng dụng chỉ đúng ở bước «totp»; ô mã SMS hay mã dự phòng mà điền nó vào là đốt lượt thử.
+            tu_dien = bool(session.totp_secret and _HAS_PYOTP and buoc in ("", "totp"))
+            if not tu_dien:
                 session.state = "need_code"
-            if not picker_clicked:
+            if not picker_clicked and lan_cach_khac < _CACH_KHAC_TOI_DA:
                 has_other = False
                 for _sel in (
                     'button:has-text("Thử cách khác")', 'button:has-text("Try another way")',
@@ -1559,7 +1648,7 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                     await asyncio.sleep(1.0)
                     continue
 
-            if session.totp_secret and _HAS_PYOTP:
+            if tu_dien:
                 secret = session.totp_secret.replace(' ', '')
                 code = pyotp.TOTP(secret).now()
                 session.message = "Da tu sinh ma 2FA"
@@ -1612,11 +1701,8 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                         await loc.fill(code)
                         await asyncio.sleep(0.3)
                         await loc.press("Enter")
-                        try:
-                            actual = await loc.input_value()
-                            logger.info("auto_login: typed=%s actual=%s via selector=%s", code, actual, sel)
-                        except Exception:
-                            logger.info("auto_login: filled 2FA code via selector=%s", sel)
+                        # Không ghi mã ra log, kể cả mã dùng một lần.
+                        logger.info("auto_login: filled 2FA code via selector=%s", sel)
                         filled = True
                         break
                 except Exception:
@@ -1671,8 +1757,16 @@ async def _vong_2fa(session: LoginSession, page, ctx,
             if dem_thu_thach_la >= _THU_THACH_LA_VONG_TOI_DA:
                 _dat_need_human(session, ma_loi)
                 return False
+        elif buoc and buoc != "pwd":
+            # W2A: một bước thử thách máy không biết làm (khoá truy cập, số điện thoại đã khai…) và đã hết cách khác để bấm.
+            # Ô mã có thể hiện chậm nên chờ lâu như bước mật khẩu.
+            buoc_la_tu = buoc_la_tu or time.time()
+            if time.time() - buoc_la_tu > _QUA_MAT_KHAU_S:
+                _dat_need_human(session, "xac_minh_khac")
+                return False
         else:
             dem_thu_thach_la = 0
+            buoc_la_tu = 0.0
 
     session.state = "failed"
     # Nói ĐANG Ở TRANG NÀO. Bản cũ chỉ có "Hết 4 phút mà chưa hoàn tất 2FA",

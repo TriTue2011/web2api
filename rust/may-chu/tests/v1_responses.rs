@@ -449,6 +449,506 @@ async fn test_khong_stream_dich_du_hoi_thoai_cong_cu_va_tra_doi_tuong_response()
 }
 
 #[tokio::test]
+async fn test_codex_gom_cong_cu_custom_va_namespace_khong_stream() {
+    let chat = json!({"choices":[{"index":0,"finish_reason":"tool_calls","message":{
+        "role":"assistant","content":null,"tool_calls":[
+            {"id":"a","type":"function","function":{"name":"sua","arguments":json!({"input":"dòng 1\ndòng \"2\""}).to_string()}},
+            {"id":"b","type":"function","function":{"name":"doc","arguments":"{\"x\":1}"}},
+            {"id":"c","type":"function","function":{"name":"sua","arguments":"JSON hỏng"}}
+        ]}}]});
+    let (_t, kb, app, _h) = dung("r_codex_json", Some((200, chat.to_string(), None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4",
+        "client_metadata":{"x":"y"},"include":["reasoning.encrypted_content"],
+        "reasoning":{"context":"x"},"text":{"verbosity":"low"},
+        "tools":[{"type":"function","name":"ngoai","description":"Ngoài","parameters":{"type":"object"}}],
+        "input":[
+            {"type":"additional_tools","id":"at_1","role":"developer","tools":[
+                {"type":"custom","name":"sua","description":"Sửa tệp","format":{"type":"grammar","definition":"QUY_TAC"}}
+            ]},
+            {"role":"user","content":"sửa"},
+            {"type":"additional_tools","id":"at_2","role":"developer","tools":[
+                {"type":"namespace","name":"tep","description":"Tệp","tools":[
+                    {"type":"function","name":"doc","description":"Đọc","strict":true,"parameters":{"type":"object"}}
+                ]}
+            ]}
+        ]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let gui = kb.thay.lock().expect("lock")[0].1.clone();
+    assert_eq!(gui["messages"], json!([{"role":"user","content":"sửa"}]));
+    let tools = gui["tools"].as_array().expect("công cụ");
+    assert_eq!(tools.len(), 3);
+    assert_eq!(tools[0]["function"]["name"], "ngoai");
+    assert_eq!(tools[1]["type"], "function");
+    let sua = &tools[1]["function"];
+    assert_eq!(sua["name"], "sua");
+    let mo_ta = sua["description"].as_str().expect("mô tả");
+    assert!(mo_ta.contains("Sửa tệp") && mo_ta.contains("QUY_TAC"));
+    assert_eq!(sua["parameters"], json!({
+        "type":"object","properties":{"input":{"type":"string"}},
+        "required":["input"],"additionalProperties":false
+    }));
+    assert_eq!(tools[2], json!({"type":"function","function":{
+        "name":"doc","description":"Đọc","strict":true,"parameters":{"type":"object"}
+    }}));
+    let r = js(&b);
+    let a = &r["output"][1];
+    assert!(a["id"].is_string());
+    assert_eq!(*a, json!({
+        "type":"custom_tool_call","id":a["id"],"status":"completed",
+        "call_id":"a","name":"sua","input":"dòng 1\ndòng \"2\""
+    }));
+    let doc = &r["output"][0];
+    assert_eq!(doc["type"], "function_call");
+    assert_eq!(doc["name"], "doc");
+    assert_eq!(doc["namespace"], "tep");
+    assert_eq!(doc["arguments"], "{\"x\":1}");
+    assert_eq!(r["output"][2]["input"], "JSON hỏng");
+}
+
+#[tokio::test]
+async fn test_codex_stream_custom_va_hai_namespace_trung_ten() {
+    let khuc = [
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"a","function":{"name":"tep__chay","arguments":"{\"input\":\"dòng"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"function":{"arguments":"\\nhai\"}"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":1,"id":"b","function":{"name":"lenh__chay","arguments":"{}"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+    ];
+    let sse: String = khuc.iter().map(|k| format!("data: {k}\n\n")).chain(["data: [DONE]\n\n".to_string()]).collect();
+    let (_t, kb, app, _h) = dung("r_codex_sse", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","stream":true,
+        "input":[
+            {"type":"additional_tools","id":"at_1","role":"developer","tools":[
+                {"type":"namespace","name":"tep","tools":[{"type":"custom","name":"chay","description":"Chạy"}]},
+                {"type":"namespace","name":"lenh","tools":[{"type":"function","name":"chay","parameters":{"type":"object"}}]}
+            ]},
+            {"role":"user","content":"chạy"}
+        ]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let gui = kb.thay.lock().expect("lock")[0].1.clone();
+    assert_eq!(gui["tools"][0]["function"]["name"], "tep__chay");
+    assert_eq!(gui["tools"][1]["function"]["name"], "lenh__chay");
+    let ds = su_kien(&b);
+    assert_eq!(ten(&ds), [
+        "created", "in_progress",
+        "output_item.added", "function_call_arguments.delta", "function_call_arguments.done", "output_item.done",
+        "output_item.added", "custom_tool_call_input.delta", "custom_tool_call_input.done", "output_item.done",
+        "completed",
+    ]);
+    let dau = &ds[6].1["item"];
+    assert_eq!(dau["type"], "custom_tool_call");
+    assert_eq!(dau["status"], "in_progress");
+    assert_eq!(dau["name"], "chay");
+    assert_eq!(dau["namespace"], "tep");
+    assert_eq!(dau["input"], "");
+    assert!(dau.get("arguments").is_none());
+    for i in [7, 8] {
+        assert_eq!(ds[i].1["item_id"], dau["id"]);
+        assert_eq!(ds[i].1["call_id"], "a");
+        assert_eq!(ds[i].1["output_index"], 1);
+    }
+    assert_eq!(ds[7].1["delta"], "dòng\nhai");
+    assert_eq!(ds[8].1["input"], "dòng\nhai");
+    let r = &ds[10].1["response"];
+    assert_eq!(ds[9].1["item"], r["output"][1]);
+    assert_eq!(r["output"][1]["input"], "dòng\nhai");
+    assert_eq!(r["output"][1]["status"], "completed");
+    assert_eq!(r["output"][1]["namespace"], "tep");
+    assert_eq!(ds[2].1["item"]["namespace"], "lenh");
+    assert_eq!(ds[5].1["item"], r["output"][0]);
+    assert_eq!(r["output"][0]["type"], "function_call");
+    assert_eq!(r["output"][0]["name"], "chay");
+    assert_eq!(r["output"][0]["namespace"], "lenh");
+    assert_eq!(r["output"][0]["arguments"], "{}");
+}
+
+#[tokio::test]
+async fn test_codex_luot_hai_dich_lich_su_va_cong_cu_khong_con_khai_bao() {
+    let (_t, kb, app, _h) = dung("r_codex_lich_su", None).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4",
+        "input":[
+            {"role":"user","content":"làm"},
+            {"type":"reasoning","id":"rs_1","summary":[]},
+            {"type":"function_call","namespace":"a","name":"lam","call_id":"c1","arguments":"{\"x\":1}"},
+            {"type":"custom_tool_call","namespace":"b","name":"lam","call_id":"c2","input":"dòng\n\"hai\""},
+            {"type":"function_call_output","call_id":"c1","output":"xong"},
+            {"type":"custom_tool_call_output","call_id":"c2","output":[
+                {"type":"input_text","text":"một"},{"type":"input_text","text":"hai"}
+            ]},
+            {"type":"custom_tool_call","namespace":"cu","name":"da_bo","call_id":"c3","input":"cũ"},
+            {"type":"custom_tool_call_output","call_id":"c3","output":"được"},
+            {"type":"additional_tools","id":"at_1","role":"developer","tools":[
+                {"type":"namespace","name":"a","tools":[{"type":"function","name":"lam","parameters":{"type":"object"}}]},
+                {"type":"namespace","name":"b","tools":[{"type":"custom","name":"lam","description":"Làm"}]}
+            ]}
+        ]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let gui = kb.thay.lock().expect("lock")[0].1.clone();
+    assert_eq!(gui["tools"][0]["function"]["name"], "a__lam");
+    assert_eq!(gui["tools"][1]["function"]["name"], "b__lam");
+    assert_eq!(gui["messages"], json!([
+        {"role":"user","content":"làm"},
+        {"role":"assistant","content":null,"tool_calls":[
+            {"id":"c1","type":"function","function":{"name":"a__lam","arguments":"{\"x\":1}"}},
+            {"id":"c2","type":"function","function":{"name":"b__lam","arguments":json!({"input":"dòng\n\"hai\""}).to_string()}}
+        ]},
+        {"role":"tool","tool_call_id":"c1","content":"xong"},
+        {"role":"tool","tool_call_id":"c2","content":"một\nhai"},
+        {"role":"assistant","content":null,"tool_calls":[
+            {"id":"c3","type":"function","function":{"name":"da_bo","arguments":json!({"input":"cũ"}).to_string()}}
+        ]},
+        {"role":"tool","tool_call_id":"c3","content":"được"}
+    ]));
+}
+
+#[tokio::test]
+async fn test_function_cu_giu_ten_dai_va_trung() {
+    let (_t, kb, app, _h) = dung("r_function_ten_cu", None).await;
+    let dai = "x".repeat(65);
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"x","tools":[
+            {"type":"function","name":dai},
+            {"type":"function","name":"lam"},
+            {"type":"function","name":"lam"}
+        ]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let gui = kb.thay.lock().expect("lock")[0].1.clone();
+    assert_eq!(gui["tools"].as_array().expect("danh sách").len(), 3);
+    assert_eq!(gui["tools"][0]["function"]["name"], json!(dai));
+    assert_eq!(gui["tools"][1]["function"]["name"], "lam");
+    assert_eq!(gui["tools"][2]["function"]["name"], "lam");
+}
+
+#[tokio::test]
+async fn test_ten_lich_su_trung_ten_phang_them_hau_to() {
+    let (_t, kb, app, _h) = dung("r_ten_lich_su_trung", None).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4",
+        "tools":[
+            {"type":"namespace","name":"a","tools":[{"type":"function","name":"x"}]},
+            {"type":"namespace","name":"b","tools":[{"type":"function","name":"x"}]},
+            {"type":"function","name":"a__x__1"}
+        ],
+        "input":[
+            {"role":"user","content":"làm"},
+            {"type":"function_call","name":"a__x","call_id":"c1","arguments":"{}"},
+            {"type":"function_call","namespace":"a","name":"x","call_id":"c2","arguments":"{}"},
+            {"type":"function_call","name":"a__x","call_id":"c3","arguments":"{}"},
+            {"type":"function_call_output","call_id":"c1","output":"xong"},
+            {"type":"function_call_output","call_id":"c2","output":"xong"},
+            {"type":"function_call_output","call_id":"c3","output":"xong"}
+        ]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let gui = kb.thay.lock().expect("lock")[0].1.clone();
+    let goi = &gui["messages"][1]["tool_calls"];
+    assert_eq!(gui["tools"][0]["function"]["name"], "a__x");
+    assert_eq!(goi[0]["function"]["name"], "a__x__2");
+    assert_eq!(goi[1]["function"]["name"], "a__x");
+    assert_eq!(goi[2]["function"]["name"], goi[0]["function"]["name"]);
+}
+
+#[tokio::test]
+async fn test_codex_ten_phang_qua_dai_hoac_van_trung_tra_400() {
+    let (_t, kb, app, _h) = dung("r_codex_ten_400", None).await;
+    let ca = [
+        (json!([
+            {"type":"custom","name":"x"},{"type":"function","name":"x"}
+        ]), "trùng"),
+        (json!([
+            {"type":"function","name":"x"},{"type":"custom","name":"x"}
+        ]), "trùng"),
+        (json!([
+            {"type":"custom","name":"x"},{"type":"custom","name":"x"}
+        ]), "trùng"),
+        (json!([
+            {"type":"namespace","name":"a".repeat(62),"tools":[{"type":"function","name":"x"}]},
+            {"type":"namespace","name":"b","tools":[{"type":"function","name":"x"}]}
+        ]), "64"),
+        (json!([
+            {"type":"function","name":"a__x"},
+            {"type":"namespace","name":"a","tools":[{"type":"function","name":"x"}]},
+            {"type":"namespace","name":"b","tools":[{"type":"custom","name":"x"}]}
+        ]), "trùng"),
+        (json!([
+            {"type":"namespace","name":"a","tools":[
+                {"type":"function","name":"x"},{"type":"custom","name":"x"}
+            ]}
+        ]), "trùng"),
+    ];
+    for (tools, ly_do) in ca {
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+            "model":"grok-api/grok-4","input":"x","tools":tools
+        })).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{b}");
+        let r = js(&b);
+        assert_eq!(r["error"]["code"], "invalid_value");
+        assert!(r["error"]["message"].as_str().expect("lý do").contains(ly_do), "{b}");
+    }
+    assert!(kb.thay.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
+async fn test_stream_function_xen_ke_giu_dung_chi_so_va_tung_manh() {
+    let khuc = [
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"f","arguments":"{\"x\":"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"b","function":{"name":"g","arguments":"{\"y\":"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"2}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+    ];
+    let sse: String = khuc.iter().map(|k| format!("data: {k}\n\n")).chain(["data: [DONE]\n\n".to_string()]).collect();
+    let (_t, _kb, app, _h) = dung("r_function_xen_ke", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({"model":"grok-api/grok-4","input":"hi","stream":true})).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert_eq!(ten(&ds), [
+        "created", "in_progress",
+        "output_item.added", "function_call_arguments.delta",
+        "output_item.added", "function_call_arguments.delta",
+        "function_call_arguments.delta", "function_call_arguments.delta",
+        "function_call_arguments.done", "output_item.done",
+        "function_call_arguments.done", "output_item.done", "completed",
+    ]);
+    for (vi_tri, i, manh) in [(3, 0, "{\"x\":"), (5, 1, "{\"y\":"), (6, 0, "1}"), (7, 1, "2}")] {
+        assert_eq!(ds[vi_tri].1["output_index"], json!(i));
+        assert_eq!(ds[vi_tri].1["item_id"], ds[2 + 2 * i].1["item"]["id"]);
+        assert_eq!(ds[vi_tri].1["delta"], manh);
+    }
+    let ra = &ds.last().expect("cuối").1["response"]["output"];
+    assert_eq!(ra.as_array().expect("danh sách").len(), 2);
+    assert_eq!(ra[0]["call_id"], "a");
+    assert_eq!(ra[0]["name"], "f");
+    assert_eq!(ra[0]["arguments"], "{\"x\":1}");
+    assert_eq!(ra[1]["call_id"], "b");
+    assert_eq!(ra[1]["name"], "g");
+    assert_eq!(ra[1]["arguments"], "{\"y\":2}");
+    assert_eq!(ds[9].1["item"], ra[0]);
+    assert_eq!(ds[11].1["item"], ra[1]);
+}
+
+#[tokio::test]
+async fn test_stream_custom_xen_ke_chi_phat_khi_du_tham_so() {
+    let khuc = [
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"viet","arguments":"{\"input\":\"dòng"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"b","function":{"name":"doc","arguments":"{\"x\":"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\nhai\"}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"1}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+    ];
+    let sse: String = khuc.iter().map(|k| format!("data: {k}\n\n")).chain(["data: [DONE]\n\n".to_string()]).collect();
+    let (_t, _kb, app, _h) = dung("r_custom_xen_ke", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"hi","stream":true,
+        "tools":[{"type":"custom","name":"viet"},{"type":"function","name":"doc"}]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert_eq!(ten(&ds), [
+        "created", "in_progress",
+        "output_item.added", "function_call_arguments.delta", "function_call_arguments.delta",
+        "function_call_arguments.done", "output_item.done",
+        "output_item.added", "custom_tool_call_input.delta", "custom_tool_call_input.done", "output_item.done",
+        "completed",
+    ]);
+    let ra = &ds.last().expect("cuối").1["response"]["output"];
+    assert_eq!(ra.as_array().expect("danh sách").len(), 2);
+    assert_eq!(ds[3].1["delta"], "{\"x\":");
+    assert_eq!(ds[4].1["delta"], "1}");
+    assert_eq!(ds[6].1["item"], ra[0]);
+    assert_eq!(ra[0]["call_id"], "b");
+    assert_eq!(ra[0]["name"], "doc");
+    assert_eq!(ra[0]["arguments"], "{\"x\":1}");
+    assert_eq!(ds[8].1["delta"], "dòng\nhai");
+    assert_eq!(ds[9].1["input"], "dòng\nhai");
+    assert_eq!(ds[10].1["item"], ra[1]);
+    assert_eq!(ra[1]["call_id"], "a");
+    assert_eq!(ra[1]["name"], "viet");
+    assert_eq!(ra[1]["input"], "dòng\nhai");
+}
+
+#[tokio::test]
+async fn test_stream_custom_roi_chu_roi_function_cap_chi_so_khi_phat() {
+    let khuc = [
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"a","function":{"name":"viet","arguments":"{\"input\":\"xin"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{"content":"Để xem."}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"b","function":{"name":"doc","arguments":"{"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"a","function":{"arguments":" chào\"}"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"function":{"arguments":"}"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+    ];
+    let sse: String = khuc.iter().map(|k| format!("data: {k}\n\n")).chain(["data: [DONE]\n\n".to_string()]).collect();
+    let (_t, _kb, app, _h) = dung("r_custom_chu_function", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"hi","stream":true,
+        "tools":[{"type":"custom","name":"viet"},{"type":"function","name":"doc"}]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert_eq!(ten(&ds), [
+        "created", "in_progress",
+        "output_item.added", "content_part.added", "output_text.delta",
+        "output_text.done", "content_part.done", "output_item.done",
+        "output_item.added", "function_call_arguments.delta", "function_call_arguments.delta",
+        "function_call_arguments.done", "output_item.done",
+        "output_item.added", "custom_tool_call_input.delta", "custom_tool_call_input.done", "output_item.done",
+        "completed",
+    ]);
+    let mut da_them = Vec::new();
+    for (ten, d) in &ds {
+        let Some(chi_so) = d.get("output_index") else { continue };
+        let i = chi_so.as_u64().expect("chỉ số") as usize;
+        if ten == "response.output_item.added" {
+            assert_eq!(i, da_them.len(), "{d}");
+            da_them.push(d["item"]["id"].clone());
+        } else {
+            assert!(i < da_them.len(), "Dùng chỉ số trước khi thêm mục: {d}");
+            let id = d.get("item_id").unwrap_or(&d["item"]["id"]);
+            assert_eq!(id, &da_them[i], "{d}");
+        }
+    }
+    assert_eq!(da_them.len(), 3);
+    let ra = &ds.last().expect("cuối").1["response"]["output"];
+    assert_eq!(ra.as_array().expect("danh sách").len(), 3);
+    for (i, id) in da_them.iter().enumerate() {
+        assert_eq!(&ra[i]["id"], id);
+    }
+    assert_eq!(ra[0]["type"], "message");
+    assert_eq!(ra[0]["content"][0]["text"], "Để xem.");
+    assert_eq!(ra[1]["type"], "function_call");
+    assert_eq!(ra[1]["call_id"], "b");
+    assert_eq!(ra[1]["arguments"], "{}");
+    assert_eq!(ds[9].1["delta"], "{");
+    assert_eq!(ds[10].1["delta"], "}");
+    assert_eq!(ra[2]["type"], "custom_tool_call");
+    assert_eq!(ra[2]["call_id"], "a");
+    assert_eq!(ra[2]["input"], "xin chào");
+}
+
+#[tokio::test]
+async fn test_stream_function_a_b_a_cung_index_khop_theo_id() {
+    let khuc = [
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"a","function":{"name":"f","arguments":"{\"x\":"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"b","function":{"name":"g","arguments":"{}"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"a","function":{"arguments":"1}"}}
+        ]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+    ];
+    let sse: String = khuc.iter().map(|k| format!("data: {k}\n\n")).chain(["data: [DONE]\n\n".to_string()]).collect();
+    let (_t, _kb, app, _h) = dung("r_function_a_b_a", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"hi","stream":true
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert_eq!(ten(&ds), [
+        "created", "in_progress",
+        "output_item.added", "function_call_arguments.delta",
+        "output_item.added", "function_call_arguments.delta",
+        "function_call_arguments.delta",
+        "function_call_arguments.done", "output_item.done",
+        "function_call_arguments.done", "output_item.done", "completed",
+    ]);
+    for (vi_tri, i, manh) in [(3, 0, "{\"x\":"), (5, 1, "{}"), (6, 0, "1}")] {
+        assert_eq!(ds[vi_tri].1["output_index"], json!(i));
+        assert_eq!(ds[vi_tri].1["item_id"], ds[2 + 2 * i].1["item"]["id"]);
+        assert_eq!(ds[vi_tri].1["delta"], manh);
+    }
+    let ra = &ds.last().expect("cuối").1["response"]["output"];
+    assert_eq!(ra.as_array().expect("danh sách").len(), 2);
+    assert_eq!(ra[0]["call_id"], "a");
+    assert_eq!(ra[0]["name"], "f");
+    assert_eq!(ra[0]["arguments"], "{\"x\":1}");
+    assert_eq!(ra[1]["call_id"], "b");
+    assert_eq!(ra[1]["name"], "g");
+    assert_eq!(ra[1]["arguments"], "{}");
+    assert_eq!(ds[8].1["item"], ra[0]);
+    assert_eq!(ds[10].1["item"], ra[1]);
+}
+
+#[tokio::test]
+async fn test_stream_het_do_dai_bo_custom_chua_phat() {
+    let khuc = json!({"choices":[{"index":0,"delta":{"tool_calls":[
+        {"index":0,"id":"a","function":{"name":"viet","arguments":"{\"input\":\"dở"}}
+    ]},"finish_reason":"length"}]});
+    let sse = format!("data: {khuc}\n\ndata: [DONE]\n\n");
+    let (_t, _kb, app, _h) = dung("r_custom_het_do_dai", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"hi","stream":true,
+        "tools":[{"type":"custom","name":"viet"}]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert_eq!(ten(&ds), ["created", "in_progress", "incomplete"]);
+    let r = &ds.last().expect("cuối").1["response"];
+    assert_eq!(r["status"], "incomplete");
+    assert_eq!(r["incomplete_details"]["reason"], "max_output_tokens");
+    assert_eq!(r["output"], json!([]));
+}
+
+#[tokio::test]
+async fn test_stream_dut_hoac_loi_khong_chot_tham_so_cut() {
+    for kieu in ["function", "custom"] {
+        for bao_loi in [false, true] {
+            let khuc = json!({"choices":[{"index":0,"delta":{"tool_calls":[
+                {"index":0,"id":"a","function":{"name":"lam","arguments":"{\"input\":\"dở"}},
+                {"index":1,"id":"b","function":{"name":"doc","arguments":"{\"x\":"}}
+            ]}}]});
+            let mut sse = format!("data: {khuc}\n\n");
+            if bao_loi {
+                let loi = json!({"error":{"code":"server_error","message":"Nguồn báo lỗi"}});
+                sse.push_str(&format!("data: {loi}\n\ndata: [DONE]\n\n"));
+            }
+            let (_t, _kb, app, _h) = dung("r_tham_so_cut", Some((200, sse, None))).await;
+            let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+                "model":"grok-api/grok-4","input":"hi","stream":true,
+                "tools":[{"type":kieu,"name":"lam"},{"type":"function","name":"doc"}]
+            })).await;
+            assert_eq!(st, StatusCode::OK, "{b}");
+            let ds = su_kien(&b);
+            let (cuoi, d) = ds.last().expect("cuối");
+            assert_eq!(cuoi, "response.failed", "{kieu} {bao_loi} {b}");
+            assert_eq!(d["response"]["status"], "failed");
+            assert_eq!(d["response"]["output"], json!([]));
+            let cac_ten = ten(&ds);
+            assert!(!cac_ten.contains(&"output_item.done"), "{b}");
+            assert!(!cac_ten.contains(&"function_call_arguments.done"), "{b}");
+            assert!(!cac_ten.contains(&"custom_tool_call_input.delta"), "{b}");
+            assert!(!cac_ten.contains(&"custom_tool_call_input.done"), "{b}");
+            assert!(!cac_ten.contains(&"completed"), "{b}");
+            if kieu == "custom" {
+                assert!(!ds.iter().any(|(_, d)| d["item"]["type"] == "custom_tool_call"), "{b}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn test_stream_phat_dung_chuoi_su_kien_chu_roi_hai_loi_goi_cung_index() {
     let khuc = [
         json!({"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}),
@@ -472,8 +972,9 @@ async fn test_stream_phat_dung_chuoi_su_kien_chu_roi_hai_loi_goi_cung_index() {
         "output_item.added", "content_part.added", "output_text.delta", "output_text.delta",
         "output_text.done", "content_part.done", "output_item.done",
         "output_item.added", "function_call_arguments.delta", "function_call_arguments.delta",
+        "output_item.added", "function_call_arguments.delta",
         "function_call_arguments.done", "output_item.done",
-        "output_item.added", "function_call_arguments.delta", "function_call_arguments.done", "output_item.done",
+        "function_call_arguments.done", "output_item.done",
         "completed",
     ]);
     let r = &ds.last().expect("cuối").1["response"];
@@ -481,7 +982,8 @@ async fn test_stream_phat_dung_chuoi_su_kien_chu_roi_hai_loi_goi_cung_index() {
     assert_eq!((&r["output"][1]["name"], &r["output"][1]["arguments"]), (&json!("f"), &json!("{\"x\":1}")));
     assert_eq!((&r["output"][2]["name"], &r["output"][2]["call_id"]), (&json!("g"), &json!("b")));
     assert_eq!(r["usage"]["total_tokens"], json!(5));
-    assert_eq!(ds[13].1["item"], r["output"][1], "mục trong output_item.done khớp đối tượng cuối");
+    assert_eq!(ds[15].1["item"], r["output"][1], "mục trong output_item.done khớp đối tượng cuối");
+    assert_eq!(ds[17].1["item"], r["output"][2]);
 }
 
 #[tokio::test]
@@ -534,6 +1036,20 @@ async fn test_het_token_tra_incomplete_va_module_bo_qua_stream_van_du_su_kien() 
     assert!(ten(&ds).contains(&"output_text.delta"));
 }
 
+/// Codex CLI gửi `web_search` cạnh công cụ của nó ở mọi lượt: phải chạy được, và nguồn không nhận mục đó. Công cụ khác chạy phía OpenAI vẫn bị từ chối.
+#[tokio::test]
+async fn test_tim_web_di_kem_cong_cu_khac_thi_bo_qua() {
+    let chat = json!({"choices":[{"message":{"content":"xong"},"finish_reason":"stop"}]});
+    let (_t, kb, app, _h) = dung("r_tim_web", Some((200, chat.to_string(), None))).await;
+    let ham = json!({"type":"function","name":"chay_lenh","parameters":{"type":"object"}});
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({"model":"grok-api/grok-4","input":"x","tools":[ham, {"type":"web_search","external_web_access":true}]})).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let gui = kb.thay.lock().expect("lock")[0].1.clone();
+    assert_eq!(gui["tools"].as_array().expect("tools").iter().map(|t| t["function"]["name"].clone()).collect::<Vec<_>>(), ["chay_lenh"]);
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({"model":"grok-api/grok-4","input":"x","tools":[ham, {"type":"file_search"}]})).await;
+    assert_eq!((st, &js(&b)["error"]["code"]), (StatusCode::BAD_REQUEST, &json!("unsupported_tool")));
+}
+
 #[tokio::test]
 async fn test_thu_khong_ho_tro_tra_400_ro_ly_do_va_khong_goi_nguon() {
     let (_t, kb, app, _h) = dung("r_400", None).await;
@@ -576,4 +1092,31 @@ async fn test_cong_xac_thuc_pham_vi_phuong_thuc_va_loi_nguon_giu_nguyen_ma() {
     assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{b}");
     assert!(h.contains_key("retry-after"));
     assert!(!b.contains("khoa-aaaa-0001"));
+}
+
+#[tokio::test]
+async fn test_stream_doi_chi_so_giua_chung_va_chu_hai_ben_loi_goi_custom() {
+    let khuc = [
+        json!({"choices":[{"index":0,"delta":{"content":"A"}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"viet","arguments":"{\"input\":\"x\"}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"content":"B"}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"a","function":{"name":"doc","arguments":"{"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":2,"id":"a","function":{"arguments":"\"n\":"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":2,"function":{"arguments":"1}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+    ];
+    let sse: String = khuc.iter().map(|k| format!("data: {k}\n\n")).chain(["data: [DONE]\n\n".to_string()]).collect();
+    let (_t, _kb, app, _h) = dung("r_doi_chi_so", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"hi","stream":true,
+        "tools":[{"type":"custom","name":"viet"},{"type":"function","name":"doc"}]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    let ra = &ds.last().expect("cuối").1["response"]["output"];
+    let loai: Vec<_> = ra.as_array().expect("danh sách").iter().map(|m| m["type"].as_str().expect("loại")).collect();
+    assert_eq!(loai, ["message", "message", "function_call", "custom_tool_call"]);
+    assert_eq!((&ra[0]["content"][0]["text"], &ra[1]["content"][0]["text"]), (&json!("A"), &json!("B")));
+    assert_eq!((&ra[2]["call_id"], &ra[2]["arguments"]), (&json!("a"), &json!("{\"n\":1}")));
+    assert_eq!(ra[3]["input"], "x");
 }
