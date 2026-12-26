@@ -99,8 +99,8 @@ struct TrangThai {
     chat_duoc: HashSet<String>,
     model_duoc: HashSet<(String, String)>,
     khong_co: HashMap<(String, String), f64>,
-    /// (khoá, khả năng) → (đã từng dùng được, hết nghỉ).
-    kn: HashMap<(String, String), (bool, f64)>,
+    /// (khoá, khả năng) → (đã từng dùng được, hết nghỉ, hạn nguồn hẹn).
+    kn: HashMap<(String, String), (bool, f64, f64)>,
     models: Option<(f64, Vec<ThongTinModel>)>,
     dang_lam_moi_models: bool,
 }
@@ -115,15 +115,19 @@ fn bay_gio() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// Số giây nghỉ từ `Retry-After` (giây); thiếu/hỏng → 60; trần 600; tối thiểu 1.
+/// Lời hẹn của nguồn; trần thời gian nghỉ chỉ áp dụng khi ghi sổ.
+pub(crate) fn giay_hen_nguon(gia_tri: Option<&str>) -> Option<f64> {
+    let v = gia_tri?.trim().parse::<f64>().ok()?;
+    v.is_finite().then(|| v.max(1.0))
+}
+
+/// Số giây từ `Retry-After`; thiếu/hỏng → không biết; trần 600; tối thiểu 1.
+pub(crate) fn giay_retry_after(gia_tri: Option<&str>) -> Option<f64> {
+    giay_hen_nguon(gia_tri).map(|v| v.min(NGHI_429_TRAN))
+}
+
 fn doc_retry_after(gia_tri: Option<&str>) -> f64 {
-    let Some(s) = gia_tri.map(str::trim).filter(|s| !s.is_empty()) else {
-        return NGHI_429_MAC_DINH;
-    };
-    match s.parse::<f64>() {
-        Ok(v) if v.is_finite() => v.clamp(1.0, NGHI_429_TRAN),
-        _ => NGHI_429_MAC_DINH,
-    }
+    giay_retry_after(gia_tri).unwrap_or(NGHI_429_MAC_DINH)
 }
 
 /// Danh sách khoá từ list hoặc chuỗi (xuống dòng/dấu phẩy/khoảng trắng), bỏ trùng giữ thứ tự.
@@ -291,6 +295,9 @@ impl ChuyenTiepOpenai {
         let mut loi_cuoi: Option<LoiApi> = None;
         let mut loi_so_sanh: Option<LoiApi> = None;
         let mut nghi_ngo: Vec<String> = Vec::new();
+        // Khoá nhận 403 chưa phân loại được (lớp chặn mạng/vùng hay khoá hỏng?): chưa đánh dấu, chờ khoá khác trả 200.
+        let mut nghi_403: Vec<String> = Vec::new();
+        let mut loi_403: Option<LoiApi> = None;
         let mut khong_co: Vec<String> = Vec::new();
         let mut da_thu_lai = false;
 
@@ -318,6 +325,12 @@ impl ChuyenTiepOpenai {
                                 tt.nghi_ma.insert(k.clone(), 400);
                                 tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(k), "khoá bị coi là hỏng (400 trong khi khoá khác trả 200)");
                             }
+                            for k in &nghi_403 {
+                                tt.nghi.insert(k.clone(), now + NGHI_KHOA_HONG);
+                                tt.nghi_ma.insert(k.clone(), 403);
+                                tt.chat_duoc.remove(k);
+                                tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(k), "khoá bị coi là hỏng (403 trong khi khoá khác trả 200)");
+                            }
                             for k in &khong_co {
                                 tt.khong_co.insert((k.clone(), model.clone()), now + NGHI_MODEL_KHONG_CO);
                             }
@@ -332,6 +345,15 @@ impl ChuyenTiepOpenai {
                         && !loi.thong_diep.contains(goi_y)
                     {
                         loi.thong_diep = format!("{} — {goi_y}", loi.thong_diep);
+                    }
+                    // 403 không phân loại được bằng cấu trúc: có thể do mạng/vùng chứ không do khoá. Đổi khoá kế, chưa đánh dấu ai
+                    // (khoá từng chạy được cũng vậy). KHÔNG ghi đè `loi_cuoi`: lỗi của khoá khác (429 kèm Retry-After, 400…) đáng
+                    // trả hơn; mọi khoá cùng 403 thì trả `loi_403` (xem cuối hàm), không ai bị ghi.
+                    if loai == "khoa_hong" && ma == 403 {
+                        tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), "khoá nhận 403, thử khoá kế trước khi kết luận");
+                        nghi_403.push(khoa.clone());
+                        loi_403 = Some(loi);
+                        continue;
                     }
                     loi_cuoi = Some(clone_loi(&loi));
                     match loai {
@@ -391,7 +413,9 @@ impl ChuyenTiepOpenai {
             da_thu_lai = true;
         }
 
-        let mut loi = loi_cuoi.unwrap_or_else(|| LoiApi::new(502, format!("Không gọi được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable")));
+        let mut loi = loi_cuoi
+            .or_else(|| loi_403.as_ref().map(|l| self.loi_chan_403(l, nghi_403.len())))
+            .unwrap_or_else(|| LoiApi::new(502, format!("Không gọi được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable")));
         if loi.ma < 500
             && let Some(ss) = loi_so_sanh
         {
@@ -403,8 +427,22 @@ impl ChuyenTiepOpenai {
         Err(loi)
     }
 
+    /// Mọi khoá thử đều nhận 403 không phân loại được: giữ nguyên lời nơi cung cấp nhưng đổi mã trả khách sang 502 (403 của
+    /// cổng này nghĩa là khách thiếu quyền), nói rõ chưa khoá nào bị đánh dấu.
+    fn loi_chan_403(&self, goc: &LoiApi, so_khoa: usize) -> LoiApi {
+        LoiApi::new(
+            502,
+            format!(
+                "{} — {} từ chối (403) ở {so_khoa} khoá đã thử, có thể địa chỉ máy chủ bị chặn; chưa khoá nào bị đánh dấu hỏng.",
+                goc.thong_diep, self.cfg.ten
+            ),
+            Some("api_error"),
+            Some("upstream_forbidden"),
+        )
+    }
+
     /// Gọi một khả năng ngoài chat. Khoá nghỉ THEO (khoá, khả năng): khoá bị từ chối ảnh vẫn dùng được cho chat.
-    /// 401/403/404 → nghỉ 24 giờ cho riêng việc này; 429 → nghỉ theo `Retry-After` nếu khoá từng dùng được việc này,
+    /// 401/404 → nghỉ 24 giờ cho riêng việc này; 403 (không phân loại được) chỉ nghỉ khi khoá khác trả 2xx; 429 → nghỉ theo `Retry-After` nếu khoá từng dùng được việc này,
     /// ngược lại 24 giờ; 400 chưa rõ → nghi ngờ, chỉ kết luận khi khoá khác trả 2xx cho cùng thân; 5xx thử thêm một khoá.
     /// Các khoá đang không nghỉ cho việc `kn`, xoay vòng điểm bắt đầu; hết khoá thì 429 kèm `Retry-After`.
     fn khoa_cho_viec(&self, kn: &str, now: f64) -> Result<Vec<String>, LoiApi> {
@@ -421,11 +459,7 @@ impl ChuyenTiepOpenai {
         if !ung_vien.is_empty() {
             return Ok(ung_vien);
         }
-        let con = {
-            let tt = self.khoa_tt();
-            let som = tt.kn.iter().filter(|((_, k), v)| k == kn && v.1 > now).map(|(_, v)| v.1).fold(f64::INFINITY, f64::min);
-            if som.is_finite() { (som - now).ceil().max(1.0) as u64 } else { 1 }
-        };
+        let con = self.con_nghi_viec(kn, now);
         Err(LoiApi::new(
             429,
             format!("Mọi khoá của {} đều đang nghỉ cho việc «{kn}»; dùng lại sớm nhất sau {con} s.", self.cfg.ten),
@@ -435,22 +469,31 @@ impl ChuyenTiepOpenai {
         .voi_tieu_de("Retry-After", con.to_string()))
     }
 
+    pub(crate) fn con_nghi_viec(&self, kn: &str, now: f64) -> u64 {
+        let tt = self.khoa_tt();
+        let som = self.cfg.khoa.iter()
+            .map(|k| tt.kn.get(&(k.clone(), kn.to_string())).map_or(0.0, |v| v.1.max(v.2)))
+            .fold(f64::INFINITY, f64::min);
+        if som.is_finite() { (som - now).ceil().max(1.0) as u64 } else { 1 }
+    }
+
     /// Ghi kết quả một khoá cho việc `kn`: dùng được; bị từ chối (nghỉ dài); hết hạn mức (đã từng dùng được thì nghỉ theo
     /// `Retry-After`, chưa từng thì coi như không được dùng việc này và nghỉ dài).
-    fn danh_dau_viec(&self, khoa: &str, kn: &str, loai: &str, retry_after: Option<&str>, now: f64) {
+    fn danh_dau_viec(&self, khoa: &str, kn: &str, loai: &str, retry_after: Option<&str>, now: f64, luc_nhan: f64) {
         let k = (khoa.to_string(), kn.to_string());
         let mut tt = self.khoa_tt();
         match loai {
             "ok" => {
-                tt.kn.insert(k, (true, 0.0));
+                tt.kn.insert(k, (true, 0.0, 0.0));
             }
             "khoa_hong" | "khong_co_o_khoa" => {
-                tt.kn.insert(k, (false, now + NGHI_KHA_NANG));
+                tt.kn.insert(k, (false, now + NGHI_KHA_NANG, 0.0));
             }
             "het_han_muc" => {
                 let da_duoc = tt.kn.get(&k).is_some_and(|x| x.0);
                 let nghi = if da_duoc { doc_retry_after(retry_after) } else { NGHI_KHA_NANG };
-                tt.kn.insert(k, (da_duoc, now + nghi));
+                let hen = giay_hen_nguon(retry_after).map_or(0.0, |giay| luc_nhan + giay);
+                tt.kn.insert(k, (da_duoc, now + nghi, hen));
             }
             _ => {}
         }
@@ -492,6 +535,9 @@ impl ChuyenTiepOpenai {
         let mut loi_cuoi: Option<LoiApi> = None;
         let mut loi_400: Option<LoiApi> = None;
         let mut nghi_ngo: Vec<String> = Vec::new();
+        // Khoá nhận 403 chưa phân loại được: chỉ nghỉ (theo việc) khi khoá khác trả 2xx cho cùng việc.
+        let mut nghi_403: Vec<String> = Vec::new();
+        let mut loi_403: Option<LoiApi> = None;
         let mut da_thu_lai = false;
         for khoa in ung_vien {
             let rb = client.post(&url).timeout(timeout);
@@ -509,15 +555,16 @@ impl ChuyenTiepOpenai {
                     });
                 }
                 Ok(resp) => {
+                    let luc_nhan = bay_gio();
                     let ma = resp.status().as_u16();
                     let kieu = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
                     let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
                     let raw = doc_phan_hoi_co_tran(resp, self.cfg.toi_da_bytes, self.cfg.toi_da_mb, &self.cfg.ten).await?;
                     let khoa_kn = (khoa.clone(), kn.to_string());
                     if (200..300).contains(&ma) {
-                        self.danh_dau_viec(&khoa, kn, "ok", None, now);
-                        for k in &nghi_ngo {
-                            self.danh_dau_viec(k, kn, "khoa_hong", None, now);
+                        self.danh_dau_viec(&khoa, kn, "ok", None, now, luc_nhan);
+                        for k in nghi_ngo.iter().chain(&nghi_403) {
+                            self.danh_dau_viec(k, kn, "khoa_hong", None, now, luc_nhan);
                         }
                         let kieu = chuyen_tiep_thuan_rs::thuan::lam_sach_content_type(
                             kieu.as_deref().map_or("application/json", |c| c.split(';').next().unwrap_or(c).trim()),
@@ -532,16 +579,23 @@ impl ChuyenTiepOpenai {
                     {
                         loi.thong_diep = format!("{} — {goi_y}", loi.thong_diep);
                     }
+                    // 403 không phân loại được: chưa đánh dấu, không ghi đè `loi_cuoi` (xem chat_mo).
+                    if loai == "khoa_hong" && ma == 403 {
+                        tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), kn, "khoá nhận 403 cho khả năng này, thử khoá kế trước khi kết luận");
+                        nghi_403.push(khoa.clone());
+                        loi_403 = Some(loi);
+                        continue;
+                    }
                     loi_cuoi = Some(clone_loi(&loi));
                     match loai {
                         "chan_vung" | "yeu_cau_sai" => return Err(loi),
                         "khoa_hong" | "khong_co_o_khoa" => {
-                            self.danh_dau_viec(&khoa, kn, loai, None, now);
+                            self.danh_dau_viec(&khoa, kn, loai, None, now, luc_nhan);
                             tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), ma, kn, "khoá bị từ chối khả năng này");
                             continue;
                         }
                         "het_han_muc" => {
-                            self.danh_dau_viec(&khoa, kn, loai, retry_after.as_deref(), now);
+                            self.danh_dau_viec(&khoa, kn, loai, retry_after.as_deref(), now, luc_nhan);
                             continue;
                         }
                         "khong_ro" => {
@@ -567,7 +621,9 @@ impl ChuyenTiepOpenai {
             }
             da_thu_lai = true;
         }
-        let loi = loi_cuoi.unwrap_or_else(|| LoiApi::new(502, format!("Không gọi được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable")));
+        let loi = loi_cuoi
+            .or_else(|| loi_403.as_ref().map(|l| self.loi_chan_403(l, nghi_403.len())))
+            .unwrap_or_else(|| LoiApi::new(502, format!("Không gọi được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable")));
         if loi.ma >= 500 {
             return Err(loi);
         }
@@ -577,6 +633,10 @@ impl ChuyenTiepOpenai {
                 l400.thong_diep, self.cfg.ten, nghi_ngo.len()
             );
             return Err(l400);
+        }
+        if loi.ma == 429 {
+            let con = self.con_nghi_viec(kn, bay_gio());
+            return Err(loi.voi_tieu_de("Retry-After", con.to_string()));
         }
         Err(loi)
     }
@@ -785,6 +845,10 @@ pub(crate) fn luong_sse(resp: reqwest::Response, tran: usize, ten: String) -> Lu
 impl NhaCungCapChat for ChuyenTiepOpenai {
     /// Chuyển nguyên `response_format` tới API chuẩn OpenAI của nguồn.
     fn bao_dam_response_format(&self, _model: &str) -> bool {
+        true
+    }
+
+    fn cong_cu_goc(&self, _model: &str) -> bool {
         true
     }
 

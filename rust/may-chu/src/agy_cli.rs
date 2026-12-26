@@ -22,7 +22,7 @@
 //!
 //! Chưa làm (cố ý): stream từng khúc (đọc trọn rồi chia khúc).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -54,7 +54,7 @@ const HAN_MO: Duration = Duration::from_secs(600);
 const CALLBACK: &str = "https://antigravity.google/oauth-callback?";
 
 /// Lời dặn luôn đứng ĐẦU prompt (vì vậy prompt không bao giờ mở đầu bằng «-»).
-pub const LOI_DAN: &str = "CHỈ trả lời bằng văn bản thuần. KHÔNG dùng bất kỳ công cụ nào. KHÔNG chạy lệnh. KHÔNG đọc/ghi tệp. KHÔNG duyệt web. Nếu người dùng yêu cầu làm những việc đó, hãy từ chối và giải thích rằng bạn chỉ có thể trả lời bằng văn bản.";
+pub const LOI_DAN: &str = "CHỈ trả lời bằng văn bản thuần. KHÔNG dùng bất kỳ công cụ nào. KHÔNG chạy lệnh. KHÔNG đọc/ghi tệp. KHÔNG duyệt web. Nếu người dùng yêu cầu làm những việc đó, hãy từ chối và giải thích rằng bạn chỉ có thể trả lời bằng văn bản. Ngoại lệ duy nhất: khi tin nhắn có mục [Output protocol] thì cứ viết khối lệnh theo đúng khuôn trong đó, vì khối ấy là chữ trả lời và chương trình của người dùng chạy nó, không phải bạn.";
 
 /// Trần CỨNG của prompt: Linux giới hạn MỘT tham số dòng lệnh ở 128 KiB; cấu hình chỉ hạ được trần, không nâng.
 const PROMPT_TRAN_CUNG: usize = 120 * 1024;
@@ -426,15 +426,29 @@ impl AgyCli {
 
 struct TrangThai {
     tk: Vec<TaiKhoan>,
+    tam_dung: BTreeSet<String>,
     vi_tri: usize,
     models: Option<(f64, Vec<ThongTinModel>)>,
 }
 
 impl TrangThai {
+    fn dang_tam_dung(&self, t: &TaiKhoan) -> bool {
+        self.tam_dung.contains(&t.email.to_lowercase())
+    }
+
+    fn tat_ca_tam_dung(&self) -> bool {
+        let mut ds = self.tk.iter().filter(|t| !t.bo).peekable();
+        ds.peek().is_some() && ds.all(|t| self.dang_tam_dung(t))
+    }
+
+    fn duoc_dung(&self, t: &TaiKhoan) -> bool {
+        t.song() && !self.dang_tam_dung(t)
+    }
+
     /// Các tài khoản làm việc cho model, theo thứ tự thêm vào: tài khoản hỏng hay cạn thì tài khoản kế bước vào thay.
     fn lam_viec(&self, model: &str) -> Vec<usize> {
         let now = bay_gio();
-        self.tk.iter().enumerate().filter(|(_, t)| t.san_sang(model, now)).map(|(i, _)| i).take(LAM_VIEC).collect()
+        self.tk.iter().enumerate().filter(|(_, t)| self.duoc_dung(t) && t.san_sang(model, now)).map(|(i, _)| i).take(LAM_VIEC).collect()
     }
 
     fn cua(&self, email: &str) -> Option<usize> {
@@ -512,7 +526,7 @@ impl AgyCli {
         let tran = tokio::sync::Semaphore::new(cfg.toi_da_dong_thoi.max(1));
         Arc::new_cyclic(|w| Self {
             cfg,
-            tt: Mutex::new(TrangThai { tk, vi_tri: 0, models: None }),
+            tt: Mutex::new(TrangThai { tk, tam_dung: BTreeSet::new(), vi_tri: 0, models: None }),
             tran,
             giai_phong: Notify::new(),
             dang_lam_moi: AtomicBool::new(false),
@@ -523,7 +537,23 @@ impl AgyCli {
     }
 
     fn so_song(&self) -> usize {
-        self.khoa().tk.iter().filter(|t| t.song()).count()
+        let tt = self.khoa();
+        tt.tk.iter().filter(|t| tt.duoc_dung(t)).count()
+    }
+
+    fn kiem_home(&self, home: &str) -> Result<(), &'static str> {
+        let tt = self.khoa();
+        if tt.tk.iter().any(|t| !t.bo && t.home == home && tt.dang_tam_dung(t)) {
+            return Err("tam_dung");
+        }
+        Ok(())
+    }
+
+    fn kiem_tat_ca_tam_dung(&self) -> Result<(), LoiApi> {
+        if self.khoa().tat_ca_tam_dung() {
+            return Err(loi_openai(503, "Mọi tài khoản Antigravity đang tạm dừng.", "accounts_paused"));
+        }
+        Ok(())
     }
 
     /// Ghi danh sách tài khoản nối từ trang Tài khoản (không có token: token nằm trong HOME của từng tài khoản).
@@ -550,11 +580,14 @@ impl AgyCli {
     where
         F: std::future::Future<Output = Option<T>>,
     {
-        let ds: Vec<usize> = self.khoa().tk.iter().enumerate().filter(|(_, t)| t.song()).map(|(i, _)| i).take(LAM_VIEC).collect();
+        let ds: Vec<usize> = {
+            let tt = self.khoa();
+            tt.tk.iter().enumerate().filter(|(_, t)| tt.duoc_dung(t)).map(|(i, _)| i).take(LAM_VIEC).collect()
+        };
         for i in ds {
             let home = {
                 let mut tt = self.khoa();
-                if tt.tk[i].ban {
+                if tt.tk[i].ban || !tt.duoc_dung(&tt.tk[i]) {
                     continue;
                 }
                 tt.tk[i].ban = true;
@@ -577,6 +610,7 @@ impl AgyCli {
         }
         let kq = self
             .voi_tai_khoan_ranh(|home| async move {
+                self.kiem_home(&home).ok()?;
                 let r = self.chay(vec!["models".to_string()], &home, 30).await;
                 let ds = if r.ma_thoat == Some(0) { phan_tich_models(&String::from_utf8_lossy(&r.stdout)) } else { Vec::new() };
                 (!ds.is_empty()).then_some(ds)
@@ -587,10 +621,13 @@ impl AgyCli {
                 self.khoa().models = Some((bay_gio(), ds.clone()));
                 Ok(ds)
             }
-            None => match &self.khoa().models {
-                Some((_, ds)) => Ok(ds.clone()), // đệm cũ còn hơn không
-                None => Err(loi_openai(502, "Không lấy được danh mục model từ agy.", "upstream_error")),
-            },
+            None => {
+                self.kiem_tat_ca_tam_dung()?;
+                match &self.khoa().models {
+                    Some((_, ds)) => Ok(ds.clone()), // đệm cũ còn hơn không
+                    None => Err(loi_openai(502, "Không lấy được danh mục model từ agy.", "upstream_error")),
+                }
+            }
         }
     }
 
@@ -634,8 +671,9 @@ impl AgyCli {
     }
 
     /// `agy login --status` (mã thoát 0 = đã đăng nhập). Người gọi đã đánh dấu tài khoản bận.
-    async fn da_dang_nhap(&self, home: &str) -> bool {
-        self.chay(["login", "--status"].map(String::from).to_vec(), home, 20).await.ma_thoat == Some(0)
+    async fn da_dang_nhap(&self, home: &str) -> Result<bool, &'static str> {
+        self.kiem_home(home)?;
+        Ok(self.chay(["login", "--status"].map(String::from).to_vec(), home, 20).await.ma_thoat == Some(0))
     }
 
     /// Tự đăng nhập lại MỘT tài khoản, không dán mã tay: `agy login --no-browser` in URL OAuth → dịch vụ đăng nhập tự động
@@ -643,12 +681,21 @@ impl AgyCli {
     /// Người gọi đã đánh dấu tài khoản bận. `Err(mã)`: `chua_cau_hinh`, `thieu_email`, `vua_thu`, `khong_chay_duoc_agy`,
     /// `khong_thay_url`, `dich_vu_loi`, `can_nguoi:<state>`, `het_gio`, `agy_tu_choi_ma`, `chua_dang_nhap`.
     async fn dang_nhap_noi_bo(&self, i: usize) -> Result<(), String> {
+        {
+            let tt = self.khoa();
+            if tt.dang_tam_dung(&tt.tk[i]) {
+                return Err("tam_dung".into());
+            }
+        }
         let (Some(dv), Some(khoa)) = (self.cfg.may_dang_nhap_url.as_deref(), self.cfg.may_dang_nhap_khoa.as_deref()) else {
             return Err("chua_cau_hinh".into());
         };
         let email = Some(self.khoa().tk[i].email.clone()).filter(|e| !e.is_empty()).ok_or("thieu_email")?;
         let home = {
             let mut tt = self.khoa();
+            if tt.dang_tam_dung(&tt.tk[i]) {
+                return Err("tam_dung".into());
+            }
             let now = bay_gio();
             if now - tt.tk[i].dang_nhap_luc < self.cfg.nghi_dang_nhap_s as f64 {
                 return Err("vua_thu".into());
@@ -666,6 +713,7 @@ impl AgyCli {
         let cau_hinh_dv = CauHinhMayDangNhap { base_url: dv.trim_end_matches('/').to_string(), khoa_dich_vu: khoa.to_string() };
         let (client, goc) = tao_client_dich_vu(&cau_hinh_dv, self.cfg.cho_phep_loopback).await.map_err(|_| "url_dich_vu_bi_chan")?;
         let goc = goc.as_str();
+        self.kiem_home(&home)?;
         let r = client
             .post(format!("{goc}/v1/agy/onboard"))
             .bearer_auth(khoa)
@@ -681,6 +729,7 @@ impl AgyCli {
                 return Err("het_gio".into());
             }
             tokio::time::sleep(Duration::from_millis(self.cfg.nhip_dang_nhap_ms)).await;
+            self.kiem_home(&home)?;
             let r = client.get(format!("{goc}/v1/agy/{ho_so}/onboard-status")).bearer_auth(khoa).send().await.map_err(|_| "dich_vu_loi")?;
             if !r.status().is_success() {
                 return Err("dich_vu_loi".into());
@@ -709,6 +758,7 @@ impl AgyCli {
             std::fs::DirBuilder::new().mode(0o700).create(&thu_muc).map_err(|_| "khong_chay_duoc_agy")?;
         }
         let mut don = DonCon { pgid: None, thu_muc: thu_muc.clone() };
+        self.kiem_home(home)?;
         let mut con = Command::new(&self.cfg.bin)
             .args(["login", "--no-browser"])
             .env_clear()
@@ -749,6 +799,7 @@ impl AgyCli {
     /// Đưa URL quay về cho `agy` đang chờ (không bao giờ ghi nó vào log), chờ nó thoát, rồi kiểm lại bằng `login --status`.
     async fn xong_login(&self, mut l: LuotMo, callback: &str) -> Result<(), &'static str> {
         use tokio::io::AsyncWriteExt;
+        self.kiem_home(&l.home)?;
         l.vao.write_all(format!("{callback}\n").as_bytes()).await.map_err(|_| "agy_tu_choi_ma")?;
         drop(l.vao);
         let thoat = tokio::time::timeout(Duration::from_secs(60), l.con.wait()).await.map_err(|_| "het_gio")?.map_err(|_| "agy_tu_choi_ma")?;
@@ -756,7 +807,7 @@ impl AgyCli {
         if !thoat.success() {
             return Err("agy_tu_choi_ma");
         }
-        if self.da_dang_nhap(&l.home).await { Ok(()) } else { Err("chua_dang_nhap") }
+        if self.da_dang_nhap(&l.home).await? { Ok(()) } else { Err("chua_dang_nhap") }
     }
 
     /// Tự đăng nhập lại tài khoản thứ `i` (khi đang rảnh). Dùng cho nút «đăng nhập lại» và kiểm thử.
@@ -765,6 +816,9 @@ impl AgyCli {
             let mut tt = self.khoa();
             if i >= tt.tk.len() {
                 return Err("khong_co_tai_khoan".into());
+            }
+            if tt.dang_tam_dung(&tt.tk[i]) {
+                return Err("tam_dung".into());
             }
             if tt.tk[i].ban {
                 return Err("dang_ban".into());
@@ -777,7 +831,16 @@ impl AgyCli {
 
     /// Đọc `/usage` của MỘT tài khoản bỏ qua đệm. Người gọi đã đánh dấu tài khoản bận (không chạy hai agy cùng HOME).
     async fn doc_han_muc_tk(&self, i: usize) {
-        let home = self.khoa().tk[i].home.clone();
+        let home = {
+            let tt = self.khoa();
+            if !tt.duoc_dung(&tt.tk[i]) {
+                return;
+            }
+            tt.tk[i].home.clone()
+        };
+        if self.kiem_home(&home).is_err() {
+            return;
+        }
         let r = self
             .chay(["-p", "/usage", "--output-format", "json", "--print-timeout", "30s", "--sandbox"].map(String::from).to_vec(), &home, 45)
             .await;
@@ -883,7 +946,7 @@ impl AgyCli {
     fn thu_lai_sau(&self, model: &str) -> u64 {
         let now = bay_gio();
         let tt = self.khoa();
-        let moc = tt.tk.iter().filter(|t| t.song()).map(|t| t.nghi_den(model)).filter(|m| *m > 0.0).fold(f64::INFINITY, f64::min);
+        let moc = tt.tk.iter().filter(|t| tt.duoc_dung(t)).map(|t| t.nghi_den(model)).filter(|m| *m > 0.0).fold(f64::INFINITY, f64::min);
         if moc.is_finite() { ((moc - now + 0.999) as u64).max(1) } else { 3600 }
     }
 
@@ -900,6 +963,7 @@ impl AgyCli {
         let noi_dung = ghep_messages(messages)?;
         let prompt = format!("{LOI_DAN}\n\n{noi_dung}");
         kiem_prompt(&prompt, self.cfg.prompt_toi_da)?;
+        self.kiem_tat_ca_tam_dung()?;
         if self.so_song() == 0 {
             return Err(self.loi_can_dang_nhap());
         }
@@ -915,7 +979,10 @@ impl AgyCli {
             Ok(p) => p,
             Err(_) => match tokio::time::timeout(Duration::from_secs(self.cfg.cho_tai_khoan_s), self.tran.acquire()).await {
                 Ok(Ok(p)) => p,
-                _ => return Err(busy()),
+                _ => {
+                    self.kiem_tat_ca_tam_dung()?;
+                    return Err(busy());
+                }
             },
         };
         let han = self.cfg.han_gio_s;
@@ -926,14 +993,21 @@ impl AgyCli {
             self.cap_nhat_han_muc(&model).await;
             let giu = match self.muon(&model).await {
                 Ok(g) => g,
-                Err("ban") => return Err(busy()),
+                Err("ban") => {
+                    self.kiem_tat_ca_tam_dung()?;
+                    return Err(busy());
+                }
                 Err(_) => {
+                    self.kiem_tat_ca_tam_dung()?;
                     let giay = self.thu_lai_sau(&model);
                     return Err(loi_openai(429, format!("Không tài khoản nào còn hạn mức cho model {model:?}. Thử lại sau {giay} giây."), "rate_limit_exceeded")
                         .voi_tieu_de("Retry-After", giay.to_string()));
                 }
             };
             let home = self.khoa().tk[giu.chi_so].home.clone();
+            if self.kiem_home(&home).is_err() {
+                continue;
+            }
             let r = self
                 .chay(
                     vec![
@@ -964,8 +1038,14 @@ impl AgyCli {
             if loi.code.as_deref() != Some("upstream_error") {
                 return Err(loi);
             }
+            if self.kiem_home(&home).is_err() {
+                continue;
+            }
             let truoc = self.khoa().tk[giu.chi_so].con(&model);
             self.doc_han_muc_tk(giu.chi_so).await;
+            if self.kiem_home(&home).is_err() {
+                continue;
+            }
             let sau = self.khoa().tk[giu.chi_so].con(&model);
             // Đổi tài khoản chỉ khi còn tài khoản chưa thử (mỗi tài khoản một lượt cho mỗi yêu cầu).
             if truoc > 0 && sau == 0 && da_thu < self.so_song() {
@@ -974,8 +1054,18 @@ impl AgyCli {
             }
             // Không phải hết hạn mức: có thể phiên đăng nhập hết hạn. `login --status` trả lời bằng mã thoát; nếu mất phiên
             // thì tự đăng nhập lại (không dán mã) rồi chạy lại lượt, mỗi tài khoản tối đa một lần cho mỗi yêu cầu.
-            let home = self.khoa().tk[giu.chi_so].home.clone();
-            if !da_dang_nhap_lai.contains(&giu.chi_so) && !self.da_dang_nhap(&home).await {
+            let can_dang_nhap = if da_dang_nhap_lai.contains(&giu.chi_so) {
+                false
+            } else {
+                match self.da_dang_nhap(&home).await {
+                    Ok(da_dang_nhap) => !da_dang_nhap,
+                    Err(_) => continue,
+                }
+            };
+            if self.kiem_home(&home).is_err() {
+                continue;
+            }
+            if can_dang_nhap {
                 da_dang_nhap_lai.insert(giu.chi_so);
                 // Tài khoản nối từ trang Tài khoản: báo hỏng để trang đó đăng nhập lại, lượt này chuyển sang tài khoản kế.
                 if self.bao_chet(giu.chi_so) {
@@ -990,6 +1080,7 @@ impl AgyCli {
                         da_thu -= 1; // lượt chạy lại không tính vào số tài khoản đã thử
                         continue;
                     }
+                    Err(ma) if ma == "tam_dung" => continue,
                     Err(ma) => tracing::warn!(tk = giu.chi_so, ma = %ma, "agy: tự đăng nhập lại không thành"),
                 }
             }
@@ -1002,12 +1093,18 @@ impl AgyCli {
 
 impl AgyCli {
     fn loi_can_dang_nhap(&self) -> LoiApi {
+        if let Err(loi) = self.kiem_tat_ca_tam_dung() {
+            return loi;
+        }
         loi_openai(503, "Mọi tài khoản Antigravity đều cần đăng nhập lại.", "no_account_available")
     }
 
     /// Đánh dấu phiên hỏng nếu là tài khoản do trang Tài khoản quản lý. `false` = HOME khai sẵn, giữ cách xử lý cũ.
     fn bao_chet(&self, i: usize) -> bool {
         let mut tt = self.khoa();
+        if tt.dang_tam_dung(&tt.tk[i]) {
+            return false;
+        }
         if !tt.tk[i].quan_ly {
             return false;
         }
@@ -1040,6 +1137,9 @@ impl AgyCli {
         let email = email.trim().to_lowercase();
         {
             let tt = self.khoa();
+            if tt.tam_dung.contains(&email) {
+                return Err(loi_openai(503, "Tài khoản Antigravity đang tạm dừng.", "account_paused"));
+            }
             let cua = tt.cua(&email);
             let du = tt.tk.iter().filter(|t| !t.bo).count() >= TOI_DA_MOI_LOAI;
             if cua.is_some_and(|i| tt.tk[i].song()) || (cua.is_none() && du) {
@@ -1050,6 +1150,10 @@ impl AgyCli {
         let home = self.tao_home(&email).map_err(|e| loi(&e))?;
         let duong = home.0.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         let (luot, url) = self.mo_login(&duong).await.map_err(loi)?;
+        let tt = self.khoa();
+        if tt.tam_dung.contains(&email) {
+            return Err(loi_openai(503, "Tài khoản Antigravity đang tạm dừng.", "account_paused"));
+        }
         let mut mo = self.khoa_mo();
         mo.retain(|_, l| l.0.het > Instant::now());
         mo.insert(email, (luot, home));
@@ -1068,6 +1172,9 @@ impl AgyCli {
             _ => "Antigravity trả lời quá lâu".to_string(),
         })?;
         let mut tt = self.khoa();
+        if tt.tam_dung.contains(&email) {
+            return Err("tài khoản đang tạm dừng".into());
+        }
         let moi = home.0.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         // Nối lại thì giữ đúng chỗ cũ trong hàng. Chỉ tài khoản đã hỏng phiên mới nối lại được nên HOME cũ không còn ai dùng.
         let cu = tt.cua(&email);
@@ -1277,6 +1384,13 @@ fn dung_phan_hoi(model: &str, phan_hoi: &str, usage: &Value, stream: bool, kem_u
 }
 
 impl NhaCungCapChat for AgyCli {
+    fn dat_tam_dung(&self, email: &BTreeSet<String>) {
+        self.khoa().tam_dung.clone_from(email);
+        // Bỏ lượt là giết tiến trình `agy login` đang chờ và xoá HOME tạm của nó.
+        self.khoa_mo().retain(|e, _| !email.contains(e));
+        self.giai_phong.notify_waiters();
+    }
+
     fn id(&self) -> &str {
         "antigravity"
     }
@@ -1326,7 +1440,8 @@ impl NhaCungCapChat for AgyCli {
 
     fn con_tra_loi(&self) -> bool {
         let now = bay_gio();
-        self.khoa().tk.iter().any(|t| t.san_sang("", now))
+        let tt = self.khoa();
+        tt.tk.iter().any(|t| !tt.dang_tam_dung(t) && t.san_sang("", now))
     }
 
     fn vai_tro(&self, email: &str) -> Option<&'static str> {
@@ -1336,6 +1451,7 @@ impl NhaCungCapChat for AgyCli {
             Some(0) => VaiTro::DangDung,
             Some(1) => VaiTro::DuPhong,
             Some(_) => VaiTro::Cho,
+            None if tt.dang_tam_dung(&tt.tk[i]) => return None,
             None if tt.tk[i].san_sang("", bay_gio()) => VaiTro::DuTru,
             None => VaiTro::Loi,
         };

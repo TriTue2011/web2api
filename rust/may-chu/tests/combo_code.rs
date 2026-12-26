@@ -1,0 +1,968 @@
+//! Combo code: nhóm model giả, xem ai được hỏi gì và khách nhận được gì.
+
+mod chung_module;
+
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
+
+use axum::{Json, Router};
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::Request;
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use may_chu::{AppState, tao_router};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use chung_module::{KHOA_QT, Tam, goi, khoa_khach, qt};
+
+type So = Arc<Mutex<Vec<Value>>>;
+type Tra = Result<String, u16>;
+
+const KH: &str = r#"{"can_nhom":true,"ke_hoach":"Dùng lại hàm có sẵn và kiểm trường hợp rỗng."}"#;
+const THANG: &str = r#"{"can_nhom":false,"ke_hoach":""}"#;
+const DAT: &str = r#"{"dat":true,"loi":[]}"#;
+const CHE: &str = r#"{"dat":false,"loi":[{"o_dau":"hàm tính","vi_sao":"chưa xử lý đầu vào rỗng","sua_the_nao":"thêm nhánh trả về sớm"}]}"#;
+const DUONG: &str = "/api/combo/ma";
+
+fn model(v: &Value) -> &str {
+    v["model"].as_str().expect("model")
+}
+
+fn mac_dinh(_: usize, v: &Value) -> Tra {
+    match model(v) {
+        "m-kh" => Ok(KH.into()),
+        "m-viet" => Ok("Bản viết".into()),
+        "m-kiem" | "m-soat" | "m-viet2" => Ok(DAT.into()),
+        m => panic!("Model ngoài kịch bản: {m}"),
+    }
+}
+
+fn phan_hoi(v: &Value, kq: Tra) -> Response {
+    match kq {
+        Ok(chu) if chu.is_empty() => Json(json!({
+            "id":"chatcmpl-gia",
+            "object":"chat.completion",
+            "created":123,
+            "model":model(v),
+            "choices":[{
+                "index":0,
+                "message":{"role":"assistant","content":null,"refusal":"Không thể trả lời"},
+                "finish_reason":"stop"
+            }],
+            "usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}
+        })).into_response(),
+        Ok(chu) => {
+            // Máy giả tính mỗi ký tự là một token.
+            let tran = v["max_tokens"].as_u64().map_or(usize::MAX, |n| n as usize);
+            let cat = chu.chars().count() > tran;
+            Json(json!({
+                "id":"chatcmpl-gia",
+                "object":"chat.completion",
+                "created":123,
+                "model":model(v),
+                "choices":[{
+                    "index":0,
+                    "message":{"role":"assistant","content":chu.chars().take(tran).collect::<String>()},
+                    "finish_reason":if cat { "length" } else { "stop" }
+                }],
+                "usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}
+            })).into_response()
+        }
+        Err(ma) => (
+            StatusCode::from_u16(ma).expect("mã HTTP"),
+            Json(json!({"error":{"message":"Máy giả từ chối","type":"server_error"}})),
+        ).into_response(),
+    }
+}
+
+async fn may(
+    kich_ban: impl Fn(usize, &Value) -> Response + Send + Sync + 'static,
+) -> (String, So) {
+    let tai = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+    let goc = format!("http://{}/v1", tai.local_addr().expect("địa chỉ"));
+    let so: So = Arc::default();
+    let ghi = so.clone();
+    let kich_ban = Arc::new(kich_ban);
+    let app = Router::new().fallback(move |uri: Uri, raw: Bytes| {
+        let ghi = ghi.clone();
+        let kich_ban = kich_ban.clone();
+        async move {
+            if uri.path().ends_with("/models") {
+                return Json(json!({"object":"list","data":[
+                    {"id":"m-kh"},{"id":"m-viet"},{"id":"m-kiem"},
+                    {"id":"m-soat"},{"id":"m-viet2"}
+                ]})).into_response();
+            }
+            let v: Value = serde_json::from_slice(&raw).expect("thân gửi tới máy giả");
+            let luot = {
+                let mut ds = ghi.lock().expect("khoá");
+                ds.push(v.clone());
+                ds.len()
+            };
+            kich_ban(luot, &v)
+        }
+    });
+    tokio::spawn(async move { axum::serve(tai, app).await });
+    (goc, so)
+}
+
+fn nhom() -> Value {
+    json!({
+        "ke_hoach":["grok-api/m-kh"],
+        "kiem":["grok-api/m-kiem"],
+        "soat":["grok-api/m-soat"],
+        "so_vong":2
+    })
+}
+
+fn combo(nhom: Value) -> Value {
+    json!({"buoc":[{"model":"grok-api/m-viet"}],"nhom":nhom})
+}
+
+async fn dat_combo(st: &AppState, n: Value) {
+    let (ma, v) = qt(st, "PUT", DUONG, combo(n)).await;
+    assert!(matches!(ma, 200 | 201), "{ma} {v}");
+}
+
+async fn dung(
+    n: Value,
+    kich_ban: impl Fn(usize, &Value) -> Tra + Send + Sync + 'static,
+) -> (Tam, AppState, So, String) {
+    dung_phan_hoi(n, move |i, v| phan_hoi(v, kich_ban(i, v))).await
+}
+
+async fn dung_phan_hoi(
+    n: Value,
+    kich_ban: impl Fn(usize, &Value) -> Response + Send + Sync + 'static,
+) -> (Tam, AppState, So, String) {
+    let (goc, so) = may(kich_ban).await;
+    let tam = Tam::tao(&["grok-api"]);
+    let khach = khoa_khach(&tam);
+    let st = tam.trang_thai();
+    let (ma, v) = qt(&st, "POST", "/api/modules/grok-api/cai", json!({
+        "cau_hinh":{"api_keys":["khoa-gia-0000000001"],"base_url":goc}
+    })).await;
+    assert_eq!(ma, 200, "{v}");
+    dat_combo(&st, n).await;
+    so.lock().expect("khoá").clear();
+    (tam, st, so, khach)
+}
+
+fn hoi(chu: &str) -> Value {
+    json!({"model":"combo/ma","messages":[{"role":"user","content":chu}]})
+}
+
+fn cac_luot(so: &So) -> Vec<Value> {
+    so.lock().expect("khoá").clone()
+}
+
+fn thu_tu(so: &So) -> Vec<String> {
+    cac_luot(so).iter().map(|v| model(v).to_owned()).collect()
+}
+
+async fn gui(st: &AppState, than: Value) -> (u16, HeaderMap, Bytes) {
+    let b = Request::builder()
+        .method("POST")
+        .uri("/v1/chat/completions")
+        .header("host", "localhost")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {KHOA_QT}"));
+    let r = tao_router(st.clone())
+        .oneshot(b.body(Body::from(than.to_string())).expect("yêu cầu"))
+        .await.expect("gọi");
+    let (phan, body) = r.into_parts();
+    let raw = to_bytes(body, 4 << 20).await.expect("thân");
+    (phan.status.as_u16(), phan.headers, raw)
+}
+
+async fn chat(st: &AppState, than: Value) -> (HeaderMap, Value) {
+    let (ma, h, raw) = gui(st, than).await;
+    let v: Value = serde_json::from_slice(&raw).expect("JSON trả về");
+    assert_eq!(ma, 200, "{v}");
+    (h, v)
+}
+
+fn chu(v: &Value) -> &str {
+    v["choices"][0]["message"]["content"].as_str().expect("nội dung")
+}
+
+#[tokio::test]
+async fn cau_chao_chi_lap_ke_hoach_va_viet() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if model(v) == "m-kh" {
+            Ok(THANG.into())
+        } else {
+            mac_dinh(i, v)
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Xin chào")).await;
+    assert_eq!(h["x-web2api-nhom"], "khong_can");
+    assert_eq!(h["x-web2api-combo"], "ma");
+    assert_eq!(h["x-web2api-route"], "grok-api/m-viet");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet"]);
+    assert_eq!(chu(&v), "Bản viết");
+    assert_eq!(v["model"], "combo/ma");
+    assert_eq!(v["usage"]["total_tokens"], 10);
+    assert_eq!(cac_luot(&so)[1]["messages"].as_array().expect("tin").len(), 1);
+}
+
+#[tokio::test]
+async fn kiem_che_sua_roi_kiem_lai_va_soat() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match (i, model(v)) {
+            (3, "m-kiem") => Ok(CHE.into()),
+            (4, "m-viet") => Ok("Bản đã sửa".into()),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(
+        thu_tu(&so),
+        ["m-kh", "m-viet", "m-kiem", "m-viet", "m-kiem", "m-soat"]
+    );
+    assert_eq!(h["x-web2api-nhom"], "dat");
+    assert_eq!(h["x-web2api-combo"], "ma");
+    assert_eq!(h["x-web2api-route"], "grok-api/m-viet");
+    assert_eq!(v["object"], "chat.completion");
+    assert_eq!(v["model"], "combo/ma");
+    assert_eq!(v["choices"][0]["finish_reason"], "stop");
+    assert_eq!(chu(&v), "Bản đã sửa");
+    assert_eq!(v["usage"], json!({"prompt_tokens":12,"completion_tokens":18,"total_tokens":30}));
+
+    let ds = cac_luot(&so);
+    let dau = ds[1]["messages"].as_array().expect("tin viết");
+    assert_eq!(dau[0]["role"], "user", "chữ do model soạn không được lên vai system");
+    assert!(dau[0]["content"].as_str().expect("kế hoạch").contains("hàm có sẵn"));
+    assert_eq!(dau[1]["role"], "user");
+    let sua = ds[3]["messages"].as_array().expect("tin sửa");
+    assert_eq!(&sua[..dau.len()], dau.as_slice());
+    assert_eq!(sua[dau.len()]["role"], "assistant");
+    assert_eq!(sua[dau.len()]["content"], "Bản viết");
+    assert_eq!(sua[dau.len() + 1]["role"], "user");
+    let y = sua[dau.len() + 1]["content"].as_str().expect("góp ý");
+    assert!(y.contains("đầu vào rỗng") && y.contains("TRỌN"));
+    let mut dong = y.lines();
+    let dan = dong.next().expect("lời dặn");
+    assert!(dan.contains("dữ liệu tham khảo") && !dan.contains("đầu vào rỗng"));
+    let mo = dong.next().expect("dấu mở");
+    assert!(mo.starts_with("<DU_LIEU_") && mo.ends_with('>'));
+    let gop_y: Value = serde_json::from_str(dong.next().expect("góp ý")).expect("mảng góp ý");
+    assert!(gop_y[0].as_str().expect("lỗi").contains("đầu vào rỗng"));
+    assert_eq!(dong.next().expect("dấu đóng"), mo.replacen('<', "</", 1));
+    assert!(dong.next().is_none());
+    assert!(ds[4]["messages"].to_string().contains("Bản đã sửa"));
+    assert!(ds[5]["messages"].to_string().contains("Bản đã sửa"));
+}
+
+#[tokio::test]
+async fn json_schema_khong_bi_noi_ghi_chu_khi_soat_hong() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match model(v) {
+            "m-viet" => Ok(r#"{"ket_qua":42}"#.into()),
+            "m-soat" => Err(500),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let mut than = hoi("Viết kết quả dưới dạng JSON");
+    than["max_tokens"] = json!(50);
+    than["response_format"] = json!({
+        "type":"json_schema",
+        "json_schema":{
+            "name":"ket_qua",
+            "schema":{
+                "type":"object",
+                "properties":{"ket_qua":{"type":"integer"}},
+                "required":["ket_qua"]
+            }
+        }
+    });
+    let dinh_dang = than["response_format"].clone();
+    let (h, v) = chat(&st, than).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(chu(&v), r#"{"ket_qua":42}"#);
+    assert_eq!(serde_json::from_str::<Value>(chu(&v)).expect("JSON"), json!({"ket_qua":42}));
+    let ds = cac_luot(&so);
+    for m in ["m-kh", "m-kiem", "m-soat"] {
+        assert!(ds.iter().any(|v| model(v) == m), "thiếu {m}");
+    }
+    for t in &ds {
+        if model(t) != "m-viet" {
+            assert!(t.get("max_tokens").is_none(), "{t}");
+            assert!(t.get("response_format").is_none(), "{t}");
+            assert!(t.get("stream_options").is_none(), "{t}");
+            let tin = t["messages"][1]["content"].as_str().expect("dữ liệu");
+            let du_lieu: Value = serde_json::from_str(tin.lines().nth(1).expect("dòng JSON")).expect("JSON");
+            assert!(du_lieu["yeu_cau"].as_array().expect("yêu cầu").iter()
+                .any(|m| m["response_format"] == dinh_dang), "thiếu schema ở {}", model(t));
+        }
+    }
+}
+
+#[tokio::test]
+async fn schema_qua_dai_khong_the_ket_luan_dat() {
+    let (_tam, st, so, _) = dung(nhom(), mac_dinh).await;
+    let mut than = hoi("Viết kết quả");
+    than["response_format"] = json!({
+        "type":"json_schema",
+        "json_schema":{"name":"ket_qua","schema":{"type":"string","description":"ế".repeat(40_001)}}
+    });
+    let (h, v) = chat(&st, than).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(chu(&v), "Bản viết");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet"]);
+}
+
+#[tokio::test]
+async fn kiem_va_soat_nhan_dung_ten_tung_nguoi_gui() {
+    let (_tam, st, so, _) = dung(nhom(), mac_dinh).await;
+    let mut than = hoi("Xử lý theo người gửi");
+    than["messages"] = json!([
+        {"role":"user","name":"nhom_a","content":"x"},
+        {"role":"user","name":"nhom_b","content":"x"},
+        {"role":"user","content":"Chỉ lấy dữ liệu của nhom_b"}
+    ]);
+    let (h, _) = chat(&st, than).await;
+    assert_eq!(h["x-web2api-nhom"], "dat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-soat"]);
+    for t in cac_luot(&so) {
+        if model(&t) == "m-viet" {
+            continue;
+        }
+        let tin = t["messages"][1]["content"].as_str().expect("dữ liệu");
+        let du_lieu: Value = serde_json::from_str(tin.lines().nth(1).expect("dòng JSON")).expect("JSON");
+        assert_eq!(du_lieu["yeu_cau"][0], json!({"vai":"user","name":"nhom_a","chu":"x"}));
+        assert_eq!(du_lieu["yeu_cau"][1], json!({"vai":"user","name":"nhom_b","chu":"x"}));
+    }
+}
+
+#[tokio::test]
+async fn phan_quyet_co_json_dat_nhung_bi_cat_phai_hoi_lai() {
+    for cat_ca_hai in [false, true] {
+        let (_tam, st, so, _) = dung_phan_hoi(nhom(), move |i, v| {
+            if model(v) == "m-kiem" && (i == 3 || cat_ca_hai) {
+                let mut tam = v.clone();
+                let chu = format!("{DAT} Tuy nhiên còn lỗi");
+                tam["max_tokens"] = json!(chu.chars().count() - 1);
+                return phan_hoi(&tam, Ok(chu));
+            }
+            phan_hoi(v, mac_dinh(i, v))
+        }).await;
+        let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+        assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-kiem", "m-soat"]);
+        assert!(cac_luot(&so)[3]["messages"].to_string().contains("sai khuôn"));
+        if cat_ca_hai {
+            assert_eq!(h["x-web2api-nhom"], "chua_soat");
+            assert!(chu(&v).contains("Kiểm: hai lần trả sai khuôn"));
+        } else {
+            assert_eq!(h["x-web2api-nhom"], "dat");
+            assert_eq!(chu(&v), "Bản viết");
+        }
+    }
+}
+
+#[tokio::test]
+async fn phan_quyet_dat_kem_van_xuoi_phai_hoi_lai() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match (i, model(v)) {
+            (3, "m-kiem") => Ok(format!("{DAT} Tuy nhiên còn lỗi mất dữ liệu")),
+            (4, "m-kiem") => Ok(format!("Chưa đạt, mẫu JSON là {DAT}")),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-kiem", "m-soat"]);
+    assert!(cac_luot(&so)[3]["messages"].to_string().contains("sai khuôn"));
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert!(chu(&v).contains("Kiểm: hai lần trả sai khuôn"));
+}
+
+#[tokio::test]
+async fn phan_quyet_trong_rao_json_khong_can_hoi_lai() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match model(v) {
+            "m-kiem" | "m-soat" => Ok(format!("```json\n{DAT}\n```")),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "dat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-soat"]);
+    assert_eq!(chu(&v), "Bản viết");
+}
+
+#[tokio::test]
+async fn che_kem_van_xuoi_hoac_trung_truong_phai_hoi_lai_khong_duoc_sua() {
+    for sai in [
+        format!("Kết quả:\n{CHE}"),
+        format!("```json\n{CHE}\n```\nCòn lỗi khác"),
+        r#"{"dat":true,"loi":[{"o_dau":"a","vi_sao":"b","sua_the_nao":"c"}],"loi":[]}"#.to_owned(),
+    ] {
+        let (_tam, st, so, _) = dung(nhom(), move |i, v| {
+            if model(v) == "m-kiem" { Ok(sai.clone()) } else { mac_dinh(i, v) }
+        }).await;
+        let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+        assert_eq!(h["x-web2api-nhom"], "chua_soat");
+        assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-kiem", "m-soat"]);
+        assert!(cac_luot(&so)[3]["messages"].to_string().contains("sai khuôn"));
+        assert!(chu(&v).contains("Kiểm: hai lần trả sai khuôn"));
+    }
+}
+
+#[tokio::test]
+async fn ngoac_nguoc_va_mang_deu_phai_hoi_lai() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match (i, model(v)) {
+            (3, "m-kiem") => Ok("thiếu dấu } ở hàm f() {".into()),
+            (4, "m-kiem") => Ok(format!("[{DAT}]")),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let mut than = hoi("Viết hàm tính");
+    than["response_format"] = Value::Null;
+    let (h, v) = chat(&st, than).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-kiem", "m-soat"]);
+    assert!(chu(&v).contains("Kiểm: hai lần trả sai khuôn"));
+}
+
+#[tokio::test]
+async fn nguoi_viet_tu_choi_van_tra_nguyen_phan_hoi() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if model(v) == "m-viet" { Ok(String::new()) } else { mac_dinh(i, v) }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet"]);
+    assert_eq!(v["choices"][0]["message"]["refusal"], "Không thể trả lời");
+    assert!(v["choices"][0]["message"]["content"].is_null());
+    assert_eq!(v["choices"][0]["finish_reason"], "stop");
+    assert_eq!(v["usage"]["total_tokens"], 10);
+}
+
+#[tokio::test]
+async fn hai_lan_tra_van_xuoi_khong_duoc_tinh_la_dat() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if model(v) == "m-kiem" {
+            Ok("đạt nhé".into())
+        } else {
+            mac_dinh(i, v)
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm cộng")).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-kiem", "m-soat"]);
+    let ds = cac_luot(&so);
+    assert!(ds[3]["messages"].to_string().contains("sai khuôn"));
+    assert_ne!(ds[2]["messages"], ds[3]["messages"]);
+    assert!(chu(&v).contains("_(Bản này chưa được soát xong:"));
+    assert!(chu(&v).contains("Kiểm"));
+    assert_eq!(v["usage"]["total_tokens"], 25);
+}
+
+#[tokio::test]
+async fn mot_loi_sai_khuon_phai_hoi_lai_truoc_khi_sua() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if i == 3 && model(v) == "m-kiem" {
+            Ok(CHE.replace("]}", ",{}]}"))
+        } else {
+            mac_dinh(i, v)
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "dat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-kiem", "m-soat"]);
+    assert!(cac_luot(&so)[3]["messages"].to_string().contains("sai khuôn"));
+    assert_eq!(chu(&v), "Bản viết");
+}
+
+#[tokio::test]
+async fn kiem_sai_hai_lan_soat_che_van_la_chua_soat() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match model(v) {
+            "m-kiem" => Ok("sai khuôn".into()),
+            "m-soat" => Ok(CHE.into()),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let mut than = hoi("Viết hàm tính");
+    than["response_format"] = json!({"type":"text"});
+    let (h, v) = chat(&st, than).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(thu_tu(&so), [
+        "m-kh", "m-viet", "m-kiem", "m-kiem", "m-soat",
+        "m-viet", "m-kiem", "m-kiem", "m-soat",
+        "m-viet", "m-kiem", "m-kiem", "m-soat",
+    ]);
+    let ds = cac_luot(&so);
+    for i in [5, 9] {
+        let tin = ds[i]["messages"].as_array().expect("tin sửa").last().expect("góp ý");
+        let y = tin["content"].as_str().expect("chữ");
+        assert!(y.contains("đầu vào rỗng"));
+        assert!(!y.contains("hai lần trả sai khuôn"));
+    }
+    assert_eq!(chu(&v), "Bản viết");
+}
+
+#[tokio::test]
+async fn vong_sau_dat_khong_xoa_hai_lan_sai_khuon() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match (i, model(v)) {
+            (3 | 4, "m-kiem") => Ok("sai khuôn".into()),
+            (5, "m-soat") => Ok(CHE.into()),
+            (6, "m-viet") => Ok("Bản đã sửa".into()),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(thu_tu(&so), [
+        "m-kh", "m-viet", "m-kiem", "m-kiem", "m-soat",
+        "m-viet", "m-kiem", "m-soat",
+    ]);
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert!(chu(&v).starts_with("Bản đã sửa"));
+    assert!(chu(&v).contains("Kiểm: hai lần trả sai khuôn"));
+    assert!(!chu(&v).contains("đầu vào rỗng"));
+    assert!(!cac_luot(&so)[5]["messages"].to_string().contains("hai lần trả sai khuôn"));
+}
+
+#[tokio::test]
+async fn kiem_hong_van_bao_loi_that_cua_nguoi_soat() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match model(v) {
+            "m-kiem" => Err(400),
+            "m-soat" => Ok(CHE.into()),
+            "m-viet" if i > 2 => Err(400),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-soat", "m-viet"]);
+    assert!(chu(&v).starts_with("Bản viết"));
+    assert!(chu(&v).contains("Kiểm:"));
+    assert!(chu(&v).contains("đầu vào rỗng"));
+}
+
+#[tokio::test]
+async fn het_vong_van_che_chi_viet_mot_cong_so_vong_lan() {
+    let mut n = nhom();
+    n["so_vong"] = json!(2);
+    let (_tam, st, so, _) = dung(n, |i, v| {
+        if model(v) == "m-kiem" {
+            Ok(CHE.into())
+        } else {
+            mac_dinh(i, v)
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_dat");
+    let ds = thu_tu(&so);
+    assert_eq!(ds.iter().filter(|m| m.as_str() == "m-viet").count(), 3);
+    assert_eq!(ds.iter().filter(|m| m.as_str() == "m-kiem").count(), 3);
+    assert!(!ds.iter().any(|m| m == "m-soat"));
+    assert!(chu(&v).contains("_(Người soát còn góp ý chưa sửa:"));
+    assert!(chu(&v).contains("đầu vào rỗng"));
+}
+
+#[tokio::test]
+async fn co_cong_cu_di_duong_combo_thuong() {
+    let (_tam, st, so, _) = dung(nhom(), mac_dinh).await;
+    let mut than = hoi("Gọi hàm tính");
+    than["tools"] = json!([{
+        "type":"function",
+        "function":{
+            "name":"tinh",
+            "description":"Tính kết quả",
+            "parameters":{"type":"object","properties":{}}
+        }
+    }]);
+    let (h, _) = chat(&st, than).await;
+    assert_eq!(thu_tu(&so), ["m-viet"]);
+    assert!(h.get("x-web2api-nhom").is_none());
+}
+
+#[tokio::test]
+async fn cam_goi_cong_cu_van_chay_nhom() {
+    let (_tam, st, so, _) = dung(nhom(), mac_dinh).await;
+    let mut than = hoi("Viết hàm tính");
+    than["tools"] = json!([{
+        "type":"function",
+        "function":{"name":"tinh","parameters":{"type":"object","properties":{}}}
+    }]);
+    than["tool_choice"] = json!("none");
+    let (h, v) = chat(&st, than).await;
+    assert_eq!(h["x-web2api-nhom"], "dat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-soat"]);
+    assert_eq!(chu(&v), "Bản viết");
+    assert_eq!(cac_luot(&so)[1]["tool_choice"], "none");
+}
+
+#[tokio::test]
+async fn luong_du_vai_chu_ket_thuc_usage_va_mot_done() {
+    let (_tam, st, so, _) = dung(nhom(), mac_dinh).await;
+    let mut than = hoi("Viết hàm tính");
+    than["stream"] = json!(true);
+    than["stream_options"] = json!({"include_usage":true});
+    let (ma, h, raw) = gui(&st, than).await;
+    assert_eq!(ma, 200);
+    assert!(h["content-type"].to_str().expect("loại").starts_with("text/event-stream"));
+    let s = std::str::from_utf8(&raw).expect("UTF-8");
+    assert_eq!(s.matches("[DONE]").count(), 1, "{s}");
+    assert!(s.trim_end().ends_with("data: [DONE]"), "{s}");
+    let ds: Vec<Value> = s.lines()
+        .filter_map(|d| d.strip_prefix("data: "))
+        .filter(|d| *d != "[DONE]")
+        .map(|d| serde_json::from_str(d).expect("khung JSON"))
+        .collect();
+    assert_eq!(ds.len(), 4, "{s}");
+    assert_eq!(ds[0]["choices"][0]["delta"], json!({"role":"assistant"}));
+    let chu: String = ds.iter()
+        .filter_map(|v| v["choices"][0]["delta"]["content"].as_str())
+        .collect();
+    assert_eq!(chu, "Bản viết");
+    assert_eq!(ds[2]["choices"][0]["finish_reason"], "stop");
+    assert_eq!(ds[2]["web2api_nhom"], "dat");
+    assert_eq!(ds[3]["usage"]["total_tokens"], 20);
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-soat"]);
+    for t in cac_luot(&so) {
+        assert_ne!(t["stream"], true, "{t}");
+        assert!(t.get("stream_options").is_none(), "{t}");
+    }
+}
+
+#[tokio::test]
+async fn luong_loi_khong_phat_done() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if model(v) == "m-viet" {
+            Err(400)
+        } else {
+            mac_dinh(i, v)
+        }
+    }).await;
+    let mut than = hoi("Viết hàm tính");
+    than["stream"] = json!(true);
+    let (ma, _, raw) = gui(&st, than).await;
+    assert_eq!(ma, 200);
+    let s = std::str::from_utf8(&raw).expect("UTF-8");
+    assert!(!s.contains("[DONE]"), "{s}");
+    let ds: Vec<_> = s.lines().filter_map(|d| d.strip_prefix("data: ")).collect();
+    assert_eq!(ds.len(), 1, "{s}");
+    let loi: Value = serde_json::from_str(ds[0]).expect("lỗi JSON");
+    assert!(!loi["error"].is_null(), "{loi}");
+    assert!(!thu_tu(&so).iter().any(|m| m == "m-kiem" || m == "m-soat"));
+}
+
+#[tokio::test]
+async fn soat_phai_chon_model_khac_nguoi_viet_neu_co() {
+    let mut n = nhom();
+    n["soat"] = json!(["grok-api/m-viet", "grok-api/m-viet2"]);
+    let (_tam, st, so, _) = dung(n, mac_dinh).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "dat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-viet2"]);
+    assert_eq!(chu(&v), "Bản viết");
+}
+
+#[tokio::test]
+async fn vi_tri_chi_quan_tri_duoc_xem() {
+    let (_tam, st, _so, khach) = dung(nhom(), mac_dinh).await;
+    let duong = "/api/combo/vi-tri";
+    assert_eq!(goi(&st, "GET", duong, None, Value::Null).await.0, 401);
+    assert_eq!(goi(&st, "GET", duong, Some(&khach), Value::Null).await.0, 403);
+    let (ma, v) = qt(&st, "GET", duong, Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    let ds = v["vi_tri"].as_array().expect("vị trí");
+    assert_eq!(ds.len(), 4);
+    for (t, (ma, ten)) in ds.iter().zip([
+        ("ke_hoach", "Lập kế hoạch"), ("viet", "Viết"),
+        ("kiem", "Kiểm"), ("soat", "Soát"),
+    ]) {
+        assert_eq!(t["ma"], ma);
+        assert_eq!(t["ten"], ten);
+        assert_eq!(t["bat_buoc"], ma == "viet");
+        for k in ["lam_gi", "nhan_gi", "giao_gi", "nen_chon", "bo_trong"] {
+            assert!(t[k].as_str().is_some_and(|s| !s.trim().is_empty()), "{t}");
+        }
+    }
+    assert_eq!(v["mui_ten"].as_array().expect("mũi tên").len(), 7);
+    assert_eq!(v["so_vong"], json!({"mac_dinh":2,"toi_da":3}));
+}
+
+#[tokio::test]
+async fn khong_vo_tinh_xoa_nhom_va_co_co_nhom_trong_danh_sach_model() {
+    let (tam, st, so, _) = dung(nhom(), mac_dinh).await;
+    let (ma, v) = qt(&st, "GET", "/v1/models", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    let m = v["data"].as_array().expect("danh sách model").iter()
+        .find(|m| m["id"] == "combo/ma").expect("combo/ma");
+    assert_eq!(m["nhom_code"], true, "{m}");
+
+    let truoc = tam.doc("combo.json");
+    assert!(!truoc.is_empty(), "chưa ghi combo.json");
+    let (ma, v) = qt(&st, "PUT", DUONG, json!({
+        "buoc":[{"model":"grok-api/m-viet2"}]
+    })).await;
+    assert_eq!(ma, 400, "{v}");
+    assert!(
+        v["error"]["code"] == "group_required" || v["code"] == "group_required",
+        "{v}"
+    );
+    assert_eq!(tam.doc("combo.json"), truoc);
+
+    dat_combo(&st, Value::Null).await;
+    so.lock().expect("khoá").clear();
+    let (h, _) = chat(&st, hoi("Viết hàm tính")).await;
+    assert!(h.get("x-web2api-nhom").is_none());
+    assert_eq!(thu_tu(&so), ["m-viet"]);
+    let (ma, v) = qt(&st, "GET", "/v1/models", Value::Null).await;
+    assert_eq!(ma, 200);
+    let m = v["data"].as_array().expect("danh sách model").iter()
+        .find(|m| m["id"] == "combo/ma").expect("combo/ma");
+    assert_ne!(m["nhom_code"], true);
+}
+
+#[tokio::test]
+async fn ke_hoach_bi_cat_sau_json_khong_duoc_bo_qua_nhom() {
+    let (_tam, st, so, _) = dung_phan_hoi(nhom(), |i, v| {
+        if model(v) == "m-kh" {
+            let mut tam = v.clone();
+            tam["max_tokens"] = json!(THANG.chars().count());
+            return phan_hoi(&tam, Ok(format!("{THANG} Còn tiếp")));
+        }
+        phan_hoi(v, mac_dinh(i, v))
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-soat"]);
+    assert_eq!(h["x-web2api-nhom"], "dat");
+    assert_eq!(chu(&v), "Bản viết");
+}
+
+#[tokio::test]
+async fn ke_hoach_hong_van_kiem_va_soat() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if model(v) == "m-kh" {
+            Ok("Không lập được kế hoạch".into())
+        } else {
+            mac_dinh(i, v)
+        }
+    }).await;
+    let (h, _) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "dat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-soat"]);
+    assert_eq!(cac_luot(&so)[1]["messages"].as_array().expect("tin").len(), 1);
+}
+
+#[tokio::test]
+async fn hai_vi_tri_trong_la_chu_y_khong_can_soat() {
+    let mut n = nhom();
+    n["kiem"] = json!([]);
+    n["soat"] = json!([]);
+    let (_tam, st, so, _) = dung(n, mac_dinh).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "khong_can");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet"]);
+    assert_eq!(chu(&v), "Bản viết");
+}
+
+#[tokio::test]
+async fn sua_hong_giu_ban_truoc_va_gop_y() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        match model(v) {
+            "m-kiem" => Ok(CHE.into()),
+            "m-viet" if i > 2 => Err(400),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_dat");
+    assert!(chu(&v).starts_with("Bản viết"));
+    assert!(chu(&v).contains("đầu vào rỗng"));
+    assert!(!thu_tu(&so).iter().any(|m| m == "m-soat"));
+}
+
+#[tokio::test]
+async fn khong_kiem_duoc_ban_sua_thi_giu_ban_da_kiem_va_gop_y() {
+    let mut n = nhom();
+    n["soat"] = json!([]);
+    let (_tam, st, so, _) = dung(n, |i, v| {
+        match (i, model(v)) {
+            (2, "m-viet") => Ok("Bản đầu đủ hai phần".into()),
+            (3, "m-kiem") => Ok(CHE.into()),
+            (4, "m-viet") => Ok("Chỉ còn phần đầu".into()),
+            (5, "m-kiem") => Err(400),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết hàm tính và ví dụ")).await;
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-viet", "m-kiem"]);
+    assert!(cac_luot(&so)[4]["messages"].to_string().contains("Chỉ còn phần đầu"));
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(h["x-web2api-route"], "grok-api/m-viet");
+    assert!(chu(&v).starts_with("Bản đầu đủ hai phần"));
+    assert!(chu(&v).contains("Kiểm:"));
+    assert!(chu(&v).contains("đầu vào rỗng"));
+    assert!(!chu(&v).contains("Chỉ còn phần đầu"));
+    assert_eq!(v["usage"]["total_tokens"], 20);
+}
+
+#[tokio::test]
+async fn ban_sua_rong_hoac_tu_choi_khong_thay_ban_truoc() {
+    for (noi_dung, tu_choi) in [
+        ("", None),
+        (" \n\t", None),
+        ("", Some("Không thể trả lời")),
+        ("Bản từ chối", Some("Không thể trả lời")),
+    ] {
+        let (_tam, st, so, _) = dung_phan_hoi(nhom(), move |i, v| {
+            match (i, model(v)) {
+                (3, "m-kiem") => phan_hoi(v, Ok(CHE.into())),
+                (4, "m-viet") => Json(json!({
+                    "id":"chatcmpl-gia",
+                    "object":"chat.completion",
+                    "created":123,
+                    "model":model(v),
+                    "choices":[{
+                        "index":0,
+                        "message":{"role":"assistant","content":noi_dung,"refusal":tu_choi},
+                        "finish_reason":"stop"
+                    }],
+                    "usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}
+                })).into_response(),
+                _ => phan_hoi(v, mac_dinh(i, v)),
+            }
+        }).await;
+        let mut than = hoi("Viết hàm tính");
+        than["response_format"] = json!({"type":"text"});
+        let (h, v) = chat(&st, than).await;
+        assert_eq!(h["x-web2api-nhom"], "chua_soat");
+        assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-viet"]);
+        assert_eq!(chu(&v), "Bản viết");
+        assert!(v["choices"][0]["message"]["refusal"].is_null());
+        assert_eq!(v["usage"]["total_tokens"], 20);
+    }
+}
+
+#[tokio::test]
+async fn ban_viet_va_ban_sua_cham_gioi_han_token_deu_chua_soat() {
+    for sua in [false, true] {
+        let (_tam, st, so, _) = dung(nhom(), move |i, v| {
+            match (i, model(v)) {
+                (2, "m-viet") if sua => Ok("Bản cũ".into()),
+                (3, "m-kiem") if sua => Ok(CHE.into()),
+                (_, "m-viet") => Ok("Bản viết còn dang dở".into()),
+                _ => mac_dinh(i, v),
+            }
+        }).await;
+        let mut than = hoi("Viết hàm tính");
+        than["max_tokens"] = json!(8);
+        let (h, v) = chat(&st, than).await;
+        assert_eq!(h["x-web2api-nhom"], "chua_soat");
+        if sua {
+            assert_eq!(v["choices"][0]["finish_reason"], "stop");
+            assert!(chu(&v).starts_with("Bản cũ"));
+            assert!(chu(&v).contains("bản sửa chưa kết thúc trọn vẹn"));
+            assert!(chu(&v).contains("đầu vào rỗng"));
+            assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-viet"]);
+        } else {
+            assert_eq!(v["choices"][0]["finish_reason"], "length");
+            assert!(chu(&v).starts_with("Bản viết"));
+            assert_eq!(thu_tu(&so), ["m-kh", "m-viet"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn ke_hoach_bo_qua_nhom_nhung_khong_thay_anh_van_chua_soat() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if model(v) == "m-kh" { Ok(THANG.into()) } else { mac_dinh(i, v) }
+    }).await;
+    let mut than = hoi("Xem ảnh");
+    than["messages"][0]["content"] = json!([
+        {"type":"text","text":"Xem ảnh"},
+        {"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}
+    ]);
+    let (h, v) = chat(&st, than).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet"]);
+    assert!(chu(&v).contains("trọn yêu cầu"));
+}
+
+#[tokio::test]
+async fn ban_dai_bi_cat_thi_khong_the_ket_luan_dat() {
+    let mut n = nhom();
+    n["soat"] = json!([]);
+    let (_tam, st, so, _) = dung(n, |i, v| {
+        if model(v) == "m-viet" {
+            Ok(format!("{}PHẦN_CUỐI", "ế".repeat(60_000)))
+        } else {
+            mac_dinh(i, v)
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết tài liệu dài")).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert!(chu(&v).contains("PHẦN_CUỐI"));
+    assert!(chu(&v).contains("chưa được soát xong"));
+    let ds = cac_luot(&so);
+    let kiem = ds.iter().find(|v| model(v) == "m-kiem").expect("lượt kiểm");
+    let tin = kiem["messages"].to_string();
+    assert!(!tin.contains("PHẦN_CUỐI"));
+    assert!(tin.contains("đã bị cắt"));
+}
+
+#[tokio::test]
+async fn ban_dai_van_sua_va_bao_loi_o_phan_dau() {
+    let mut n = nhom();
+    n["soat"] = json!([]);
+    n["so_vong"] = json!(1);
+    let (_tam, st, so, _) = dung(n, |i, v| {
+        match model(v) {
+            "m-viet" => Ok(format!("{}PHẦN_CUỐI", "ế".repeat(60_000))),
+            "m-kiem" => Ok(CHE.into()),
+            _ => mac_dinh(i, v),
+        }
+    }).await;
+    let (h, v) = chat(&st, hoi("Viết tài liệu dài")).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(thu_tu(&so), ["m-kh", "m-viet", "m-kiem", "m-viet", "m-kiem"]);
+    let ds = cac_luot(&so);
+    let tin = ds[3]["messages"].as_array().expect("tin sửa").last().expect("góp ý");
+    let y = tin["content"].as_str().expect("chữ");
+    assert!(y.contains("đầu vào rỗng"));
+    assert!(!y.contains("bản viết quá dài"));
+    assert!(chu(&v).contains("PHẦN_CUỐI"));
+    assert!(chu(&v).contains("bản viết quá dài"));
+    assert!(chu(&v).contains("đầu vào rỗng"));
+}
+
+#[tokio::test]
+async fn dat_ma_van_ke_loi_hay_khong_thay_tron_yeu_cau_thi_khong_bao_dat() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if model(v) == "m-soat" { Ok(CHE.replace("false", "true")) } else { mac_dinh(i, v) }
+    }).await;
+    let (h, _) = chat(&st, hoi("Viết hàm tính")).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert_eq!(thu_tu(&so).iter().filter(|m| m.as_str() == "m-soat").count(), 2, "phải hỏi lại một lần");
+
+    let (_tam, st, _so, _) = dung(nhom(), mac_dinh).await;
+    let (h, v) = chat(&st, hoi(&format!("Không đổi API.{}", " mã".repeat(20_000)))).await;
+    assert_eq!(h["x-web2api-nhom"], "chua_soat");
+    assert!(chu(&v).contains("trọn yêu cầu"));
+}
+
+#[tokio::test]
+async fn nhieu_phuong_an_chi_viet_mot_va_nguoi_soat_hong_thi_nguoi_viet_soat_thay() {
+    let mut n = nhom();
+    n["soat"] = json!(["grok-api/m-viet", "grok-api/m-viet2"]);
+    let (_tam, st, so, _) = dung(n, |i, v| match (model(v), i) {
+        ("m-viet2", _) => Err(503),
+        ("m-viet", 4..) => Ok(DAT.into()),
+        _ => mac_dinh(i, v),
+    }).await;
+    let mut than = hoi("Viết hàm tính");
+    than["n"] = json!(3);
+    let (h, _) = chat(&st, than).await;
+    assert_eq!(h["x-web2api-nhom"], "dat", "{:?}", thu_tu(&so));
+    assert_eq!(thu_tu(&so).last().map(String::as_str), Some("m-viet"));
+    assert!(cac_luot(&so).iter().all(|t| t.get("n").is_none()));
+}

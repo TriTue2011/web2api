@@ -2152,6 +2152,16 @@ async def api_session_status(profile: str) -> dict[str, Any]:
     }
 
 
+@app.post("/v1/session/{profile}/len-tren", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_session_len_tren(profile: str) -> dict[str, Any]:
+    """W2A: đưa đúng cửa sổ đang cần người lên trước màn hình dùng chung."""
+    try:
+        return {"ok": True, "len_tren": await pool.len_tren(profile)}
+    except Exception:
+        logger.debug("không đưa được cửa sổ lên trước", exc_info=True)
+        return {"ok": True, "len_tren": False}
+
+
 @app.post("/v1/session/{profile}/close", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_session_close(profile: str) -> dict[str, Any]:
     closed = await pool.close_profile(profile, user_requested=True)

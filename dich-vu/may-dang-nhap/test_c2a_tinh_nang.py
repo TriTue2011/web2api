@@ -40,6 +40,7 @@ BANG_NHOM_MONG_MUON = {
     ("GET", "/v1/session/list"): "dang_nhap",
     ("GET", "/v1/session/{profile}/status"): "dang_nhap",
     ("POST", "/v1/session/{profile}/close"): "dang_nhap",
+    ("POST", "/v1/session/{profile}/len-tren"): "dang_nhap",
     ("GET", "/v1/profiles"): "dang_nhap",
     ("DELETE", "/v1/profiles/{profile}"): "dang_nhap",
     ("GET", "/v1/accounts/saved"): "dang_nhap",

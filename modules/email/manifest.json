@@ -60,6 +60,14 @@
       "mac_dinh": null,
       "mo_ta": "Để trống = máy chủ thư phải qua kiểm app/tu_xa.py (chặn loopback/link-local/metadata đám mây). Ghi \"co\" CHỈ khi dùng máy chủ thư nội bộ (không phân giải DNS công khai) — chủ máy tự chịu rủi ro SSRF, xem README.",
       "nhan": "Máy chủ thư nội bộ"
+    },
+    {
+      "bat_buoc": false,
+      "khoa": "poll_toi_thieu_giay",
+      "kieu": "chuoi",
+      "mac_dinh": "20",
+      "mo_ta": "Sàn của «poll_seconds»: không hộp thư nào được hỏi thư dày hơn chừng này giây (1 đến 3600), để không làm máy chủ thư thật nghi ngờ hay khoá tài khoản. Thường để nguyên 20; chỉ hạ khi kiểm thử với máy chủ thư giả.",
+      "nhan": "Sàn nhịp hỏi thư (giây)"
     }
   ],
   "yeu_cau_goi": []

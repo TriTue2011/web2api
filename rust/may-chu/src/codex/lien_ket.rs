@@ -167,7 +167,18 @@ impl Codex {
         self.nhan_va_luu(&t).await.map(|()| true)
     }
 
+    /// Tài khoản vừa tạm dừng: mã và trang cấp quyền đang chờ hết hiệu lực.
+    pub(super) fn huy_lien_ket(&self, email: &std::collections::BTreeSet<String>) {
+        self.lien_ket.khoa_web().retain(|_, l| !email.contains(&l.email));
+        self.lien_ket.khoa().retain(|e, l| !(matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase())));
+    }
+
+    /// Chỗ chung của cả hai cách liên kết, nên chặn tài khoản đang tạm dừng ở đây.
     async fn nhan_va_luu(&self, t: &TokenMoi) -> Result<(), Dung> {
+        let email = email_cua(&claims(&t.access)).to_lowercase();
+        if self.khoa_tt().tam_dung.contains(&email) {
+            return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
+        }
         self.nhan_token(t).await;
         let kq = {
             let mut tt = self.khoa_tt();
@@ -270,6 +281,36 @@ impl LienKetTaiKhoan for Codex {
         let hoi_luc = vai.and_then(|v| v.het_luc).filter(|_| het).map(|h| json!(h)).unwrap_or_else(|| day.map_or(Value::Null, |c| c["hoi_luc"].clone()));
         Some(json!({"goi": if goi.is_empty() { Value::Null } else { json!(goi) }, "da_dung_pct": day.map_or(Value::Null, |c| c["da_dung_pct"].clone()),
             "hoi_luc": hoi_luc, "het": het, "luot": Value::Null, "token": Value::Null, "luc_do": m["luc_do"]}))
+    }
+
+    fn cac_muc(&self, email: &str) -> Vec<Value> {
+        let tt = self.khoa_tt();
+        let email = email.trim();
+        let Some(tk) = tt.ds.iter().find(|t| !email.is_empty() && t.email().eq_ignore_ascii_case(email)) else {
+            return Vec::new();
+        };
+        let Some(m) = tt.han_muc.get(tk.ma()) else { return Vec::new() };
+        let mut ra = Vec::new();
+        for ten in ["chinh", "phu"] {
+            let Some(w) = m.get(ten) else { continue };
+            let nhan = match w["cua_so_phut"].as_f64().filter(|p| *p > 0.0) {
+                Some(p) if p % 1440.0 == 0.0 => format!("{} ngày", p / 1440.0),
+                Some(p) if p % 60.0 == 0.0 => format!("{} giờ", p / 60.0),
+                Some(p) => format!("{p} phút"),
+                None if ten == "chinh" => "Cửa sổ chính".into(),
+                None => "Cửa sổ phụ".into(),
+            };
+            let reset = w["hoi_luc"].as_f64().filter(|s| *s >= 0.0 && s.fract() == 0.0).map(|s| s as u64);
+            ra.push(json!({
+                "ten": ten, "nhan": nhan, "con_lai": null, "tong": null,
+                "da_dung_pct": w["da_dung_pct"], "reset_luc": reset, "luc_do": m["luc_do"]
+            }));
+        }
+        ra
+    }
+
+    fn do_lai<'a>(&'a self, email: &'a str) -> Option<BoxFutureNhan<'a>> {
+        Some(Box::pin(self.do_han_muc(email)))
     }
 
     fn mo_dang_nhap<'a>(&'a self, email: &'a str) -> BoxFutureMo<'a> {
