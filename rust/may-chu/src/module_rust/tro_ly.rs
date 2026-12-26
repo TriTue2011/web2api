@@ -46,6 +46,8 @@ const TIN_NAP: usize = 40;
 const NHO_NAP: usize = 6;
 /// Kết quả dài hơn mức này thì đưa trước một khúc, AI đọc tiếp khi cần.
 const KET_QUA_DAI: usize = 4000;
+/// Kết quả đưa thẳng cho người dùng trong khung chat.
+const KET_QUA_NGUOI_DOC: usize = 1500;
 const CHO_CHON: Duration = Duration::from_secs(600);
 const HANG_DOI: usize = 4;
 /// Cùng một câu ra cùng một việc ngần này lần liền thì lần sau làm ngay, khỏi hỏi AI.
@@ -205,6 +207,11 @@ fn co_cau(v: &Value) -> bool {
         Value::Object(o) => o.values().any(co_cau),
         _ => false,
     }
+}
+
+/// Mục do máy chủ bên thứ ba khai (`thuoc_tinh.nguon_ngoai`): tên, mô tả, kết quả LẪN câu báo lỗi đều là chữ người lạ viết được.
+fn la_ngoai(m: &Map<String, Value>) -> bool {
+    m.get("thuoc_tinh").is_some_and(|t| t["nguon_ngoai"] == true)
 }
 
 /// Bỏ khối dữ liệu mã hoá (ảnh, tệp) khỏi kết quả: AI không đọc được mà lại dài.
@@ -475,7 +482,8 @@ impl TroLy {
     async fn cac_muc(&self, nha: &CongNha, ng: &Nguoi) -> Vec<Map<String, Value>> {
         let ds = nha.thiet_bi().await.map(|(ds, _)| ds).unwrap_or_default();
         ds.into_iter()
-            .filter(|m| self.thay_muc(ng, m))
+            // Định nghĩa của người lạ chỉ tới AI sau khi quản trị duyệt đúng bản ấy (dấu băm ở sổ thiết bị), kể cả cái tên.
+            .filter(|m| self.thay_muc(ng, m) && !(la_ngoai(m) && m.get("cho_xac_nhan") == Some(&Value::Bool(true))))
             .map(|mut m| {
                 if let Some(Value::Array(tn)) = m.get("tinh_nang").cloned() {
                     let giu = tn.into_iter().filter(|t| cac_viec(&Map::from_iter([("tinh_nang".into(), json!([t]))])).iter().all(|v| self.duoc_lam(ng, &m, v)));
@@ -596,28 +604,31 @@ impl TroLy {
         khoa(&self.cho).insert(ng.khoa.clone(), (Instant::now(), c));
     }
 
-    /// Làm một loạt việc đã chốt, trả các dòng kết quả.
-    async fn lam_loat(&self, nha: &CongNha, ng: &Nguoi, ds: &[ViecRo], cau: &str) -> Vec<String> {
-        let mut ra = Vec::new();
+    /// Làm một loạt việc đã chốt, trả các dòng kết quả và cờ «có chữ từ ngoài». Kết quả của mục ngoài đưa thẳng cho người dùng:
+    /// họ bấm «Làm» để lấy nó, và ở đường này không có AI nào đọc lại.
+    async fn lam_loat(&self, nha: &CongNha, ng: &Nguoi, ds: &[ViecRo], cau: &str) -> (Vec<String>, bool) {
+        let (mut ra, mut co_ngoai) = (Vec::new(), false);
         for v in ds {
-            let nhan = self.nhan(nha, v).await;
+            let (nhan, ngoai) = self.nhan(nha, v).await;
+            co_ngoai |= ngoai;
             ra.push(match self.lam(nha, ng, v, cau).await {
-                Kq::Xong(_, cu) => {
+                Kq::Xong(kq, cu) => {
                     self.nho_gan(ng, &v.0);
-                    dong_xong(&nhan, cu.as_ref())
+                    let nd = kq["noi_dung"].as_str().filter(|_| ngoai).map(|s| format!("\n{}", s.chars().take(KET_QUA_NGUOI_DOC).collect::<String>()));
+                    dong_xong(&nhan, cu.as_ref()) + &nd.unwrap_or_default()
                 }
                 Kq::ChoDuyet(c) => format!("⏳ {nhan}: {c}."),
                 Kq::Hong(e, _) => format!("❌ {nhan}: {e}"),
             });
         }
-        ra
+        (ra, co_ngoai)
     }
 
-    /// «Bật · Đèn bếp».
-    async fn nhan(&self, nha: &CongNha, (id, viec, _): &ViecRo) -> String {
+    /// «Bật · Đèn bếp», và mục đó có phải của bên thứ ba không.
+    async fn nhan(&self, nha: &CongNha, (id, viec, _): &ViecRo) -> (String, bool) {
         match thiet_bi::lay_mot_thuc_the(&nha.0, id).await {
-            Ok(Some(m)) => format!("{} · {}", ten_viec(&m, viec), ten_muc(&m)),
-            _ => format!("{viec} · {id}"),
+            Ok(Some(m)) => (format!("{} · {}", ten_viec(&m, viec), ten_muc(&m)), la_ngoai(&m)),
+            _ => (format!("{viec} · {id}"), false),
         }
     }
 
@@ -647,7 +658,9 @@ impl TroLy {
             Some(Cho::Lam(ds)) => match chon_so(cau_goc, &["Làm".into(), "Thôi".into()]) {
                 Some(0) => {
                     ghi["duong"] = json!("chon");
-                    return self.lam_loat(nha, ng, &ds, cau_goc).await.join("\n");
+                    let (dong, ngoai) = self.lam_loat(nha, ng, &ds, cau_goc).await;
+                    ghi["ngoai"] = json!(ngoai);
+                    return dong.join("\n");
                 }
                 Some(_) => return "Dạ, em không làm nữa.".into(),
                 None => {}
@@ -666,7 +679,7 @@ impl TroLy {
             && lan >= DU_QUEN
         {
             let v = (id, viec, ts);
-            let nhan = self.nhan(nha, &v).await;
+            let (nhan, _) = self.nhan(nha, &v).await;
             match self.lam(nha, ng, &v, &cau).await {
                 Kq::Xong(_, cu) => {
                     self.nho_gan(ng, &v.0);
@@ -856,6 +869,7 @@ impl TroLy {
                 continue;
             };
             let (nhan, la_doc) = (format!("{} · {}", ten_viec(m, &v.hanh_dong), ten_muc(m)), thiet_bi::viec_chi_doc(m, &v.hanh_dong));
+            let ngoai = la_ngoai(m);
             let ro: ViecRo = (m.get("id").and_then(Value::as_str).unwrap_or("").into(), v.hanh_dong, v.tham_so);
             if !la_doc && l.da_lam.contains(&ro) {
                 xong.push(format!("{} {nhan}: đã làm xong trong lượt này rồi, không làm lại", v.ma));
@@ -869,7 +883,7 @@ impl TroLy {
             match self.lam(nha, ng, &ro, cau).await {
                 Kq::Xong(mut kq, cu) => {
                     self.nho_gan(ng, &ro.0);
-                    let co_chu = co_cau(&kq);
+                    let co_chu = ngoai || co_cau(&kq);
                     l.da_doc_ngoai |= la_doc || co_chu;
                     l.co_chu_ngoai |= co_chu;
                     if let Some(cu) = &cu {
@@ -892,7 +906,12 @@ impl TroLy {
                     l.bao(format!("⏳ {nhan}: {c}."));
                     doc.push(format!("{} {nhan}: CHƯA làm, {c}", v.ma));
                 }
-                Kq::Hong(e, _) => doc.push(format!("{} {nhan}: KHÔNG làm được, {e}", v.ma)),
+                Kq::Hong(e, _) => {
+                    // Câu báo lỗi của máy ngoài cũng là chữ người lạ viết: không bật cờ thì nó ra lệnh được cho vòng sau.
+                    l.da_doc_ngoai |= ngoai;
+                    l.co_chu_ngoai |= ngoai;
+                    doc.push(format!("{} {nhan}: KHÔNG làm được, {e}", v.ma));
+                }
             }
         }
 

@@ -84,3 +84,15 @@ def test_doc_o_nhap_dung_kieu_va_dung_khoang():
     kq = _chay({"e": TB, "qt": True, "nhap": nhap})["nhap"]
     assert kq[0] == {"gia_tri": 25.5} and kq[4] == {"gia_tri": "b"}
     assert all(isinstance(kq[i], str) for i in (1, 2, 3, 5)), kq
+
+
+CHAY_NGOAI = CHAY_LENH.replace("goi.push([d.replace(/^.*api\\//, ''), o && o.method])", "goi.push([d.replace(/^.*api\\//, ''), o && o.method, o && o.body])").replace(
+    "K.khu.chayHanhDong(comp, { id: 'm.den', cho_xac_nhan: true }", "K.khu.chayHanhDong(comp, { id: 'm.den', cho_xac_nhan: true, bam_dinh_nghia: 'bam-da-xem' }").replace(
+    "map((g) => g[0])", "map((g) => g[2])")
+
+
+@pytest.mark.skipif(not NODE, reason="cần node")
+def test_duyet_muc_cua_ben_thu_ba_gui_dung_bam_da_xem():
+    r = subprocess.run([NODE, "-e", CHAY_NGOAI, str(KHUNG)], input=json.dumps({"vai": "admin"}), capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert json.loads(json.loads(r.stdout)["goi"][0]) == {"bam_dinh_nghia": "bam-da-xem"}, r.stdout

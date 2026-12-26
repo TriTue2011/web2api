@@ -663,6 +663,28 @@ fn luu_ghi_de_rui_ro(
     luu_kho_thiet_bi_raw(state, &du_lieu)
 }
 
+/// Mục của bên thứ ba: lượt duyệt hay đặt rủi ro phải nêu đúng băm định nghĩa người duyệt đã xem; thiếu hoặc lệch ⇒ 409.
+fn kiem_bam_da_xem(item: &Map<String, Value>, than: &Map<String, Value>) -> Result<(), LoiApi> {
+    match item.get("bam_dinh_nghia") {
+        Some(b) if than.get("bam_dinh_nghia") != Some(b) => Err(LoiApi::new(
+            409_u16,
+            "Định nghĩa của mục này do bên thứ ba viết: cần gửi «bam_dinh_nghia» của bản vừa xem. Bản hiện tại khác hoặc yêu cầu thiếu băm; hãy tải lại và đọc lại trước khi duyệt.",
+            Some("invalid_request_error"),
+            Some("definition_changed"),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Bậc của mức rủi ro, thấp tới cao; mức lạ coi như cao nhất.
+fn bac_rui_ro(s: &str) -> u8 {
+    match s {
+        "doc" => 0,
+        "ghi" => 1,
+        _ => 2,
+    }
+}
+
 fn luu_xac_nhan_thuc_the(
     state: &AppState,
     id_thuc_the: &str,
@@ -693,6 +715,16 @@ fn luu_xac_nhan_thuc_the(
             map.insert(id_thuc_the.to_string(), Value::String(rr.to_string()));
         }
     }
+    let bam = Value::String(bam_tinh_nang(tinh_nang, rui_ro_mac_dinh));
+    // Mức đã HẠ là quyết định cho định nghĩa cũ: định nghĩa đổi mà không chọn lại thì về mặc định, không sống lại lặng lẽ. Mức đã
+    // NÂNG thì giữ.
+    if rui_ro.is_none()
+        && du_lieu.get("da_xac_nhan").and_then(|m| m.get(id_thuc_the)).is_some_and(|cu| *cu != bam)
+        && let Some(ghi_de) = du_lieu.get_mut("ghi_de_rui_ro").and_then(Value::as_object_mut)
+        && ghi_de.get(id_thuc_the).and_then(Value::as_str).is_some_and(|r| bac_rui_ro(r) < bac_rui_ro(rui_ro_mac_dinh.unwrap_or("nguy_hiem")))
+    {
+        ghi_de.remove(id_thuc_the);
+    }
     let da_xn = du_lieu
         .entry("da_xac_nhan".to_string())
         .or_insert_with(|| Value::Object(Map::new()));
@@ -700,10 +732,7 @@ fn luu_xac_nhan_thuc_the(
         *da_xn = Value::Object(Map::new());
     }
     if let Some(map) = da_xn.as_object_mut() {
-        map.insert(
-            id_thuc_the.to_string(),
-            Value::String(bam_tinh_nang(tinh_nang, rui_ro_mac_dinh)),
-        );
+        map.insert(id_thuc_the.to_string(), bam);
     }
     luu_kho_thiet_bi_raw(state, &du_lieu)
 }
@@ -1318,6 +1347,11 @@ fn dung_ban_ghi_thuc_the(
     muc.insert("rui_ro_mac_dinh".to_string(), Value::String(rr_mac_dinh));
     muc.insert("rui_ro".to_string(), Value::String(rr_hieu_luc));
     muc.insert("cho_xac_nhan".to_string(), Value::Bool(cho_xac_nhan));
+    // Định nghĩa do bên thứ ba viết có thể đổi giữa lúc quản trị đọc và lúc bấm duyệt ⇒ nêu băm để lượt duyệt gửi lại đúng bản đã đọc.
+    if muc["thuoc_tinh"]["nguon_ngoai"] == true {
+        let bam = bam_tinh_nang(&muc["tinh_nang"], muc["rui_ro_mac_dinh"].as_str());
+        muc.insert("bam_dinh_nghia".to_string(), Value::String(bam));
+    }
     muc.insert("module".to_string(), Value::String(mod_id.to_string()));
     muc.insert("trang_thai".to_string(), trang_thai);
     muc
@@ -2108,6 +2142,9 @@ async fn dat_rui_ro(state: &AppState, id_thuc_the: &str, req: Request) -> Respon
         Ok(v) => v,
         Err(e) => return loi_no_store(e),
     };
+    if let Some(e) = item.as_ref().and_then(|o| kiem_bam_da_xem(o, &than).err()) {
+        return loi_no_store(e);
+    }
     let tn = item.as_ref().and_then(|o| o.get("tinh_nang"));
     let rr_md = item
         .as_ref()
@@ -2163,6 +2200,10 @@ async fn xac_nhan(state: &AppState, id_thuc_the: &str, req: Request) -> Response
         Ok(v) => v.unwrap_or_default(),
         Err(e) => return loi_no_store(e),
     };
+
+    if let Err(e) = kiem_bam_da_xem(&item, &than) {
+        return loi_no_store(e);
+    }
 
     let rui_ro = match than.get("rui_ro") {
         None | Some(Value::Null) => None,

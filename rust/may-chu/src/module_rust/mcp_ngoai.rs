@@ -1,0 +1,492 @@
+//! mcp-ngoai — nối máy chủ MCP của bên thứ ba (Streamable HTTP) để các công cụ của nó hiện thành thiết bị trong sổ thiết bị.
+//!
+//! Máy chủ ngoài là KHÔNG TIN ĐƯỢC, nên mọi thứ nó nói đều đi qua cùng cổng duyệt của sổ thiết bị:
+//! - mỗi công cụ là MỘT thực thể loại `cong_cu` với một hành động `goi`, rủi ro «ghi». Thực thể mới ở trạng thái «chờ xác nhận»: quản
+//!   trị bấm xác nhận thì mới chạy được. `readOnlyHint` của máy chủ ngoài bị bỏ qua — nó tự khai nên không đủ làm bằng chứng để hạ rủi ro;
+//! - sổ thiết bị băm `tinh_nang` để biết định nghĩa có đổi không. Mô tả hiển thị bị cắt và làm sạch nên đổi chữ ở đuôi sẽ không làm băm
+//!   đổi; vì vậy `dau_van_tay` trong `tinh_nang` là băm của định nghĩa NGUYÊN BẢN (tên, mô tả, lược đồ) cùng địa chỉ máy chủ. Máy chủ
+//!   đổi định nghĩa hay đổi địa chỉ dưới cùng một tên đều phải duyệt lại, không cần kho duyệt thứ hai;
+//! - máy chủ ngoài do QUẢN TRỊ khai (địa chỉ và mã truy cập nằm trong trường bí mật 0600), khách không khai được;
+//! - chữ từ máy chủ ngoài (tên, mô tả, kết quả) bị bỏ ký tự điều khiển và ký tự vô hình, cắt độ dài, và kết quả luôn mang
+//!   `nguon_ngoai: true` để chỗ dùng biết đó là dữ liệu chứ không phải lệnh;
+//! - máy ngoài có thể vọng lại chính mã truy cập hay địa chỉ của nó: mọi chữ nhận về đều thay hai thứ đó bằng «***» trước khi cắt;
+//! - danh sách công cụ lấy về và nhớ lại: `thuc_the()` không bao giờ gọi mạng. Một máy hỏng chỉ làm mất công cụ của chính nó;
+//! - `tools/call` không bao giờ tự gửi lại: hết giờ hay đứt giữa chừng là chưa biết công cụ đã chạy chưa.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use futures_util::future::join_all;
+use serde_json::{Map, Value, json};
+
+use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, doc_mang, khach_http, phan_loai_loi};
+use crate::crypto::sha256_hex;
+use crate::doc_sse::DocSse;
+use crate::quan_tri::thiet_bi::{NguonThucThe, json_chuan_sap_xep};
+use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
+
+const PHIEN_BAN_GIAO_THUC: &str = "2025-06-18";
+const TOI_DA_MAY: usize = 8;
+const TOI_DA_CONG_CU: usize = 64;
+const TOI_DA_THAM_SO: usize = 12;
+const TOI_DA_TRANG: u64 = 5;
+const TRAN_THAN: usize = 2 * 1024 * 1024;
+const TRAN_MO_TA: usize = 300;
+const TRAN_KET_QUA: usize = 6000;
+const HET_GIO_LIET_KE: Duration = Duration::from_secs(20);
+const HET_GIO_GOI: Duration = Duration::from_secs(60);
+/// Trần cho cả lượt nạp một máy (mở phiên + mọi trang), kể cả phân giải tên miền.
+const HET_GIO_NAP: Duration = Duration::from_secs(45);
+const LAM_MOI: Duration = Duration::from_secs(600);
+const THU_LAI: Duration = Duration::from_secs(60);
+
+struct May {
+    ten: String,
+    /// Có thể chứa mã trong đường dẫn: không đưa vào câu lỗi, trạng thái hay nhật ký.
+    url: String,
+    token: Option<String>,
+}
+
+impl May {
+    /// Bỏ mã truy cập và địa chỉ của chính máy này khỏi chữ nó gửi về.
+    fn che(&self, s: &str) -> String {
+        let goc = reqwest::Url::parse(&self.url).ok();
+        // Phần sau tên miền chỉ che khi đủ dài để là mã: «/mcp» là chữ thường gặp trong tài liệu.
+        let duoi = goc.as_ref().map(|u| u[reqwest::Url::BeforePath..].to_string()).filter(|d| d.len() >= 16);
+        [Some(self.url.clone()), duoi, self.token.clone()].into_iter().flatten().fold(s.to_string(), |s, m| s.replace(&m, "***"))
+    }
+
+    fn gon(&self, s: &str, toi_da: usize) -> String {
+        self.che(&gon(s)).chars().take(toi_da).collect()
+    }
+}
+
+struct CongCu {
+    ten: String,
+    mo_ta: String,
+    /// Lược đồ rút gọn cho AI và bộ kiểm của lõi: tên, kiểu, bắt buộc. Mô tả tham số của bên thứ ba không giữ.
+    tham_so: Value,
+    dau_van_tay: String,
+}
+
+#[derive(Default)]
+struct Nho {
+    cong_cu: Vec<CongCu>,
+    loi: Option<String>,
+    het_han: Option<Instant>,
+    luc: Option<u64>,
+}
+
+struct McpNgoai {
+    id: String,
+    tien_to: String,
+    may: Vec<May>,
+    cach: CachGoi,
+    nho: Mutex<BTreeMap<String, Nho>>,
+}
+
+enum Loi {
+    Goi(LoiGoi),
+    Khac(String),
+}
+
+impl Loi {
+    fn cau(&self) -> String {
+        match self {
+            Self::Goi(l) => l.cau().to_string(),
+            Self::Khac(s) => s.clone(),
+        }
+    }
+
+    /// Yêu cầu đã đi mà không biết máy chủ đã làm gì.
+    fn khong_ro(&self) -> bool {
+        matches!(self, Self::Goi(LoiGoi::HetGio | LoiGoi::DutGiuaChung))
+    }
+}
+
+/// Chữ, số, «-»; không «_» để «<máy>__<công cụ>» luôn tách được đúng một chỗ.
+fn ten_may_hop_le(s: &str) -> bool {
+    (1..=32).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// Cùng luật với khách MCP của Ralo: tên công cụ ngoài đi vào mã thực thể nên chỉ nhận bộ chữ hẹp.
+fn ten_an_toan(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+/// Ký tự không nhìn thấy nhưng đọc được bằng máy (độ rộng bằng không, đổi chiều chữ, thẻ Unicode): dùng để giấu lời ra lệnh.
+fn vo_hinh(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{034F}' | '\u{180E}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E01EF}')
+}
+
+/// Một dòng chữ gọn: khoảng trắng thành dấu cách, bỏ ký tự điều khiển và vô hình.
+fn gon(s: &str) -> String {
+    let mut ra = String::new();
+    for c in s.chars() {
+        let c = if c.is_whitespace() {
+            ' '
+        } else if c.is_control() || vo_hinh(c) {
+            continue;
+        } else {
+            c
+        };
+        if c == ' ' && ra.ends_with(' ') {
+            continue;
+        }
+        ra.push(c);
+    }
+    ra.trim().to_string()
+}
+
+/// Kết quả công cụ: giữ xuống dòng và tab, bỏ ký tự điều khiển khác và vô hình, che bí mật của máy, cắt theo ký tự. Trả thêm «đã cắt».
+fn gon_ket_qua(may: &May, s: &str, toi_da: usize) -> (String, bool) {
+    let sach: String = s.chars().filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() || vo_hinh(*c))).collect();
+    let sach = may.che(&sach);
+    let sach = sach.trim();
+    match sach.char_indices().nth(toi_da) {
+        Some((i, _)) => (format!("{}\n…[đã cắt]", &sach[..i]), true),
+        None => (sach.to_string(), false),
+    }
+}
+
+fn dau_van_tay(url: &str, t: &Value) -> String {
+    let goc = json!({"url": url, "name": t["name"], "title": t["title"], "description": t["description"], "inputSchema": t["inputSchema"]});
+    sha256_hex(json_chuan_sap_xep(&goc).as_bytes())[..32].to_string()
+}
+
+pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
+    let ds = doc_mang(bc.cau_hinh.get("danh_sach_may"), "danh_sach_may")?;
+    if ds.is_empty() {
+        return Err("Chưa khai máy chủ MCP nào (danh_sach_may).".into());
+    }
+    if ds.len() > TOI_DA_MAY {
+        return Err(format!("Tối đa {TOI_DA_MAY} máy chủ MCP."));
+    }
+    let mut may: Vec<May> = Vec::new();
+    for (i, m) in ds.iter().enumerate() {
+        let chu = |k: &str| m[k].as_str().map_or("", str::trim);
+        let ten = chu("ten");
+        if !ten_may_hop_le(ten) {
+            return Err(format!("Máy chủ thứ {} cần «ten» gồm chữ thường, số và «-», dài tối đa 32 ký tự.", i + 1));
+        }
+        if may.iter().any(|x| x.ten == ten) {
+            return Err(format!("Tên máy chủ «{ten}» bị trùng."));
+        }
+        let loi = |e: &str| format!("Máy chủ «{ten}»: {e}.");
+        let url = reqwest::Url::parse(chu("url")).map_err(|_| loi("«url» không hợp lệ"))?;
+        // Chỉ https; http thuần chỉ cho test trên 127.0.0.1. Địa chỉ nội bộ vẫn bị `khach_http` chặn ở mỗi lượt gọi.
+        let https_hoac_thu = url.scheme() == "https" || (url.scheme() == "http" && bc.cho_phep_loopback);
+        if !https_hoac_thu || !url.has_host() || !url.username().is_empty() || url.password().is_some() {
+            return Err(loi("«url» phải là https://… và không chứa tên đăng nhập"));
+        }
+        let token = match chu("token") {
+            "" => None,
+            t if t.len() <= 1024 && t.bytes().all(|c| c.is_ascii_graphic()) => Some(t.to_string()),
+            _ => return Err(loi("«token» chỉ gồm ký tự in được, tối đa 1024")),
+        };
+        may.push(May { ten: ten.to_string(), url: url.to_string(), token });
+    }
+    Ok(Arc::new(McpNgoai {
+        id: bc.id.into(),
+        tien_to: bc.tien_to.into(),
+        may,
+        cach: CachGoi { cho_phep_loopback: bc.cho_phep_loopback, pham_vi: PhamVi::Internet, kiem_tls: true, het_gio: HET_GIO_LIET_KE, tran_byte: TRAN_THAN },
+        nho: Mutex::new(BTreeMap::new()),
+    }))
+}
+
+/// Phần tử trả lời đúng với yêu cầu số `id`; thông báo và phần tử của yêu cầu khác bị bỏ qua.
+fn khop(v: &Value, id: u64) -> Option<Value> {
+    let ra = |v: &Value| (v["id"] == json!(id) && (v.get("result").is_some() || v.get("error").is_some())).then(|| v.clone());
+    match v {
+        Value::Array(a) => a.iter().find_map(ra),
+        _ => ra(v),
+    }
+}
+
+/// `result` của một câu trả lời JSON-RPC; `error` thành câu lỗi đã làm sạch.
+fn ket_qua(may: &May, v: &Value) -> Result<Value, String> {
+    match v.get("error") {
+        Some(e) => Err(format!("máy chủ ngoài báo lỗi: {}", may.gon(e["message"].as_str().unwrap_or("không rõ"), 200))),
+        None => Ok(v["result"].clone()),
+    }
+}
+
+/// Phiên đang mở với một máy: mã phiên máy cấp (nếu có) và phiên bản giao thức máy đã chọn.
+struct Phien {
+    ma: Option<String>,
+    ban: String,
+}
+
+impl McpNgoai {
+    fn nho(&self) -> MutexGuard<'_, BTreeMap<String, Nho>> {
+        self.nho.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gửi MỘT yêu cầu JSON-RPC. Có `doi_id` thì đọc cho tới khi gặp đúng câu trả lời (JSON một khối hoặc luồng SSE, luồng còn mở sau
+    /// câu trả lời cũng không sao); không có thì là thông báo, không đọc thân. `het_gio` tính cả phân giải tên miền.
+    async fn gui(&self, may: &May, phien: &Phien, than: &Value, doi_id: Option<u64>, het_gio: Duration) -> Result<(Option<Value>, Option<String>), Loi> {
+        tokio::time::timeout(het_gio, self.gui_mot(may, phien, than, doi_id, het_gio)).await.unwrap_or(Err(Loi::Goi(LoiGoi::HetGio)))
+    }
+
+    async fn gui_mot(&self, may: &May, phien: &Phien, than: &Value, doi_id: Option<u64>, het_gio: Duration) -> Result<(Option<Value>, Option<String>), Loi> {
+        let (khach, url) = khach_http(CachGoi { het_gio, ..self.cach }, &may.url).await.map_err(Loi::Goi)?;
+        let mut yc = khach
+            .post(url)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", &phien.ban)
+            .json(than);
+        if let Some(t) = &may.token {
+            yc = yc.bearer_auth(t);
+        }
+        if let Some(p) = &phien.ma {
+            yc = yc.header("Mcp-Session-Id", p);
+        }
+        let mut tra = yc.send().await.map_err(|e| Loi::Goi(phan_loai_loi(&e)))?;
+        let ma = tra.status().as_u16();
+        let phien_moi = tra
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| !s.is_empty() && s.len() <= 256 && s.bytes().all(|c| c.is_ascii_graphic()))
+            .map(str::to_string);
+        match ma {
+            200..=299 => {}
+            401 | 403 => return Err(Loi::Khac(format!("máy chủ ngoài từ chối thông tin đăng nhập (HTTP {ma})"))),
+            _ => return Err(Loi::Khac(format!("máy chủ ngoài trả HTTP {ma}"))),
+        }
+        let Some(id) = doi_id else { return Ok((None, phien_moi)) };
+        let la_sse = tra
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|k| k.to_ascii_lowercase().contains("text/event-stream"));
+        if la_sse {
+            let mut sse = DocSse::moi(tra, TRAN_THAN);
+            loop {
+                match sse.ke().await {
+                    Ok(Some(ds)) => {
+                        if let Some(v) = ds.iter().find_map(|v| khop(v, id)) {
+                            return Ok((Some(v), phien_moi));
+                        }
+                    }
+                    Ok(None) => return Err(Loi::Khac("luồng của máy chủ ngoài đóng mà chưa có câu trả lời".into())),
+                    Err(e) => return Err(Loi::Khac(format!("luồng của máy chủ ngoài: {e}"))),
+                }
+            }
+        }
+        let mut dem: Vec<u8> = Vec::new();
+        while let Some(k) = tra.chunk().await.map_err(|e| Loi::Goi(phan_loai_loi(&e)))? {
+            if dem.len().saturating_add(k.len()) > TRAN_THAN {
+                return Err(Loi::Goi(LoiGoi::QuaLon));
+            }
+            dem.extend_from_slice(&k);
+        }
+        let v: Value = serde_json::from_slice(&dem).map_err(|_| Loi::Khac("phản hồi của máy chủ ngoài không phải JSON".into()))?;
+        match khop(&v, id) {
+            Some(v) => Ok((Some(v), phien_moi)),
+            None => Err(Loi::Khac("phản hồi của máy chủ ngoài không có câu trả lời cho yêu cầu".into())),
+        }
+    }
+
+    /// `initialize` rồi `notifications/initialized`; giữ mã phiên và phiên bản giao thức máy chủ chọn.
+    async fn mo_phien(&self, may: &May) -> Result<Phien, Loi> {
+        let dau = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": PHIEN_BAN_GIAO_THUC, "capabilities": {}, "clientInfo": {"name": "web2api", "version": "1"}}});
+        let mut phien = Phien { ma: None, ban: PHIEN_BAN_GIAO_THUC.into() };
+        let (kq, ma) = self.gui(may, &phien, &dau, Some(1), HET_GIO_LIET_KE).await?;
+        let r = ket_qua(may, &kq.unwrap_or(Value::Null)).map_err(Loi::Khac)?;
+        phien.ma = ma;
+        // Dạng ngày YYYY-MM-DD; chữ khác không được vào tiêu đề yêu cầu.
+        if let Some(b) = r["protocolVersion"].as_str().filter(|b| b.len() == 10 && b.bytes().all(|c| c.is_ascii_digit() || c == b'-')) {
+            phien.ban = b.into();
+        }
+        let xong = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let (_, ma) = self.gui(may, &phien, &xong, None, HET_GIO_LIET_KE).await?;
+        phien.ma = ma.or(phien.ma);
+        Ok(phien)
+    }
+
+    /// Lấy danh sách công cụ, đi theo `nextCursor` có trần. Công cụ tên lạ hoặc trùng bị bỏ.
+    async fn liet_ke(&self, may: &May) -> Result<Vec<CongCu>, Loi> {
+        let phien = self.mo_phien(may).await?;
+        let (mut ra, mut da, mut con_tro) = (Vec::new(), BTreeSet::new(), None::<String>);
+        for trang in 0..TOI_DA_TRANG {
+            let id = 10 + trang;
+            let tham = con_tro.as_ref().map_or_else(|| json!({}), |c| json!({"cursor": c}));
+            let yc = json!({"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": tham});
+            let (kq, _) = self.gui(may, &phien, &yc, Some(id), HET_GIO_LIET_KE).await?;
+            let r = ket_qua(may, &kq.unwrap_or(Value::Null)).map_err(Loi::Khac)?;
+            for t in r["tools"].as_array().into_iter().flatten() {
+                let Some(ten) = t["name"].as_str().filter(|s| ten_an_toan(s)) else { continue };
+                if ra.len() >= TOI_DA_CONG_CU || !da.insert(ten.to_string()) {
+                    continue;
+                }
+                let tham_so = luoc_do_gon(&t["inputSchema"]);
+                ra.push(CongCu { ten: ten.into(), mo_ta: may.gon(t["description"].as_str().unwrap_or(""), TRAN_MO_TA), tham_so, dau_van_tay: dau_van_tay(&may.url, t) });
+            }
+            con_tro = r["nextCursor"].as_str().filter(|c| !c.is_empty() && c.len() <= 512).map(str::to_string);
+            if con_tro.is_none() || ra.len() >= TOI_DA_CONG_CU {
+                break;
+            }
+        }
+        Ok(ra)
+    }
+
+    /// Nạp lại công cụ của một máy. Hỏng thì giữ danh sách cũ (thực thể không chớp tắt) và thử lại sớm.
+    async fn nap(&self, may: &May) -> Result<(), String> {
+        let kq = tokio::time::timeout(HET_GIO_NAP, self.liet_ke(may)).await.unwrap_or(Err(Loi::Goi(LoiGoi::HetGio)));
+        let mut nho = self.nho();
+        let o = nho.entry(may.ten.clone()).or_default();
+        match kq {
+            Ok(cc) => {
+                *o = Nho { cong_cu: cc, loi: None, het_han: Some(Instant::now() + LAM_MOI), luc: Some(unix_now_secs()) };
+                Ok(())
+            }
+            Err(e) => {
+                let cau = format!("Máy «{}»: {}.", may.ten, e.cau());
+                o.loi = Some(cau.clone());
+                o.het_han = Some(Instant::now() + THU_LAI);
+                Err(cau)
+            }
+        }
+    }
+
+    fn can_nap(&self, ten: &str) -> bool {
+        self.nho().get(ten).and_then(|o| o.het_han).is_none_or(|h| Instant::now() >= h)
+    }
+
+    fn tim(&self, id_thuc_the: &str) -> Option<(&May, String)> {
+        self.may.iter().find_map(|m| {
+            let ten = id_thuc_the.strip_prefix(&format!("{}.{}__", self.tien_to, m.ten))?;
+            let co = self.nho().get(&m.ten).is_some_and(|o| o.cong_cu.iter().any(|c| c.ten == ten));
+            co.then(|| (m, ten.to_string()))
+        })
+    }
+
+    async fn goi(&self, id_thuc_the: &str, hanh_dong: &str, ts: Map<String, Value>) -> Result<Value, String> {
+        if hanh_dong != "goi" {
+            return Err("Công cụ ngoài chỉ có hành động «goi».".into());
+        }
+        let (may, ten) = self.tim(id_thuc_the).ok_or("Công cụ này không còn ở máy chủ ngoài (đã đổi hoặc bị gỡ).")?;
+        let phien = self.mo_phien(may).await.map_err(|e| e.cau())?;
+        let yc = json!({"jsonrpc": "2.0", "id": 100, "method": "tools/call", "params": {"name": ten, "arguments": Value::Object(ts)}});
+        // MỘT lượt, không gửi lại: hết giờ hay đứt giữa chừng là không biết công cụ đã chạy chưa.
+        let (kq, _) = self.gui(may, &phien, &yc, Some(100), HET_GIO_GOI).await.map_err(|e| {
+            if e.khong_ro() { format!("{}. Chưa rõ công cụ đã chạy chưa nên không tự gọi lại; kiểm trước khi gọi lần nữa.", e.cau()) } else { e.cau() }
+        })?;
+        let r = ket_qua(may, &kq.unwrap_or(Value::Null))?;
+        let (mut chu, mut khong_chu) = (String::new(), 0_u32);
+        for p in r["content"].as_array().into_iter().flatten() {
+            match p["text"].as_str() {
+                Some(t) if p["type"] == "text" => {
+                    chu.push_str(t);
+                    chu.push('\n');
+                }
+                _ => khong_chu += 1,
+            }
+        }
+        if chu.is_empty() && !r["structuredContent"].is_null() {
+            chu = r["structuredContent"].to_string();
+        }
+        let (chu, bi_cat) = gon_ket_qua(may, &chu, TRAN_KET_QUA);
+        if r["isError"] == true {
+            return Ok(json!({"ok": false, "loi": chu, "nguon_ngoai": true}));
+        }
+        Ok(json!({"ok": true, "noi_dung": chu, "bi_cat": bi_cat, "phan_khong_phai_chu": khong_chu, "nguon_ngoai": true}))
+    }
+}
+
+impl ModuleRust for McpNgoai {
+    /// Gọi thật mọi máy cùng lúc (lượt cài giữ khoá cài chung nên một máy chậm không được cộng dồn): sai địa chỉ hay mã truy cập thì
+    /// không lưu cấu hình.
+    fn kiem(&self) -> BoxFuture<'_, Result<Map<String, Value>, String>> {
+        Box::pin(async {
+            let loi: Vec<String> = join_all(self.may.iter().map(|m| self.nap(m))).await.into_iter().filter_map(Result::err).collect();
+            if loi.is_empty() { Ok(Map::new()) } else { Err(loi.join(" ")) }
+        })
+    }
+
+    fn suc_khoe(&self) -> BoxFuture<'_, Value> {
+        Box::pin(async {
+            let nho = self.nho();
+            let may: Vec<Value> = self
+                .may
+                .iter()
+                .map(|m| {
+                    let o = nho.get(&m.ten);
+                    json!({"ten": m.ten, "ok": o.is_some_and(|o| o.loi.is_none() && o.luc.is_some()), "so_cong_cu": o.map_or(0, |o| o.cong_cu.len()),
+                        "loi": o.and_then(|o| o.loi.clone())})
+                })
+                .collect();
+            json!({"ok": may.iter().all(|m| m["ok"] == true), "may": may})
+        })
+    }
+
+    /// Nạp công cụ ở nền: máy chủ vừa khởi động lại thì chưa có gì, và mọi máy nạp lại theo chu kỳ.
+    fn chay_nen(&self) -> Option<BoxFuture<'_, ()>> {
+        Some(Box::pin(async {
+            loop {
+                // Lỗi của từng máy đã nằm ở `suc_khoe`.
+                let _ = join_all(self.may.iter().filter(|m| self.can_nap(&m.ten)).map(|m| self.nap(m))).await;
+                tokio::time::sleep(Duration::from_secs(15)).await;
+            }
+        }))
+    }
+
+    fn thiet_bi(self: Arc<Self>) -> Option<Arc<dyn NguonThucThe>> {
+        Some(self)
+    }
+}
+
+/// Tên lạ và kiểu ngoài bộ kiểu của JSON Schema bị bỏ; `additionalProperties` mở để tham số bị bỏ ở đây vẫn gửi đi được.
+fn luoc_do_gon(goc: &Value) -> Value {
+    let mut tt = Map::new();
+    for (ten, p) in goc["properties"].as_object().into_iter().flatten().filter(|(k, _)| ten_an_toan(k)).take(TOI_DA_THAM_SO) {
+        let kieu = p["type"].as_str().filter(|k| ["string", "integer", "number", "boolean", "array", "object"].contains(k));
+        tt.insert(ten.clone(), kieu.map_or_else(|| json!({}), |k| json!({"type": k})));
+    }
+    let can: Vec<&str> = goc["required"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|k| tt.contains_key(*k)).collect();
+    json!({"type": "object", "additionalProperties": true, "required": can, "properties": tt})
+}
+
+impl NguonThucThe for McpNgoai {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn tien_to(&self) -> &str {
+        &self.tien_to
+    }
+
+    /// Chỉ đọc bộ nhớ, không gọi mạng.
+    fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
+        let nho = self.nho();
+        let mut ds = Vec::new();
+        for m in &self.may {
+            let Some(o) = nho.get(&m.ten) else { continue };
+            for c in &o.cong_cu {
+                ds.push(json!({
+                    "id": format!("{}.{}__{}", self.tien_to, m.ten, c.ten), "ten": format!("{} ({})", c.ten, m.ten),
+                    "loai": "cong_cu", "nhom": "MCP ngoài", "rui_ro_mac_dinh": "ghi",
+                    "thuoc_tinh": {"nguon_ngoai": true, "may": m.ten},
+                    "tinh_nang": [{"hanh_dong": "goi", "rui_ro": "ghi", "mo_ta": c.mo_ta, "dau_van_tay": c.dau_van_tay,
+                        "tham_so": c.tham_so}],
+                }));
+            }
+        }
+        Box::pin(async move { Ok(ds) })
+    }
+
+    fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
+        Box::pin(async move {
+            let tt = json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true});
+            Ok(ids.into_iter().filter(|i| self.tim(i).is_some()).map(|i| (i, tt.clone())).collect())
+        })
+    }
+
+    fn thuc_hien(&self, id_thuc_the: String, hanh_dong: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { Ok(self.goi(&id_thuc_the, &hanh_dong, ts).await.unwrap_or_else(|e| json!({"ok": false, "loi": e}))) })
+    }
+}

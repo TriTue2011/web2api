@@ -29,6 +29,7 @@ pub mod khoa_cua;
 mod lich;
 pub mod lich_ics;
 mod loa;
+pub mod mcp_ngoai;
 pub mod mikrotik;
 pub mod mqtt;
 mod mqtt_day;
@@ -227,6 +228,7 @@ const BANG: &[(&str, Dung)] = &[
     ("hoa-don", hoa_don::dung),
     ("khoa-cua", khoa_cua::dung),
     ("lich-ics", lich_ics::dung),
+    ("mcp-ngoai", mcp_ngoai::dung),
     ("mikrotik-routeros", mikrotik::dung),
     ("mqtt", mqtt::dung),
     ("nha-tien-ich", nha_tien_ich::dung),
@@ -518,14 +520,9 @@ fn dia_chi_ip_nha(s: &str, cong_mac_dinh: u16, cho_phep_loopback: bool) -> Resul
     Ok(dc)
 }
 
-/// Gọi HTTP một lượt: kiểm địa chỉ, ghim đúng IP vừa kiểm (chống đổi DNS giữa chừng), không theo chuyển hướng, có trần đọc.
-/// `gan` thêm xác thực và thân vào yêu cầu.
-pub async fn goi_http(
-    cach: CachGoi,
-    phuong_thuc: reqwest::Method,
-    url: &str,
-    gan: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
-) -> Result<TraVe, LoiGoi> {
+/// Dựng khách HTTP cho MỘT lượt gọi: kiểm địa chỉ, ghim đúng IP vừa kiểm (chống đổi DNS giữa chừng), không theo chuyển hướng.
+/// Chia sẻ giữa `goi_http` (đọc hết thân) và những chỗ cần đọc dở dang (luồng SSE còn mở).
+pub(crate) async fn khach_http(cach: CachGoi, url: &str) -> Result<(reqwest::Client, reqwest::Url), LoiGoi> {
     let kiem = if cach.pham_vi == PhamVi::Internet {
         kiem_va_phan_giai_url_cong_khai(url, cach.cho_phep_loopback).await
     } else {
@@ -544,19 +541,32 @@ pub async fn goi_http(
     if may.parse::<IpAddr>().is_err() {
         b = b.resolve(&may, SocketAddr::new(ip, cong));
     }
-    let phan_loai = |e: reqwest::Error| {
-        if e.is_connect() {
-            LoiGoi::KhongNoiDuoc
-        } else if e.is_timeout() {
-            LoiGoi::HetGio
-        } else {
-            LoiGoi::DutGiuaChung
-        }
-    };
-    let yc = gan(b.build().map_err(|_| LoiGoi::KhongNoiDuoc)?.request(phuong_thuc, url));
-    let mut tra = yc.send().await.map_err(phan_loai)?;
+    Ok((b.build().map_err(|_| LoiGoi::KhongNoiDuoc)?, url))
+}
+
+/// Lỗi của reqwest thành loại lỗi không giữ URL.
+pub(crate) fn phan_loai_loi(e: &reqwest::Error) -> LoiGoi {
+    if e.is_connect() {
+        LoiGoi::KhongNoiDuoc
+    } else if e.is_timeout() {
+        LoiGoi::HetGio
+    } else {
+        LoiGoi::DutGiuaChung
+    }
+}
+
+/// Gọi HTTP một lượt: kiểm địa chỉ, ghim đúng IP vừa kiểm (chống đổi DNS giữa chừng), không theo chuyển hướng, có trần đọc.
+/// `gan` thêm xác thực và thân vào yêu cầu.
+pub async fn goi_http(
+    cach: CachGoi,
+    phuong_thuc: reqwest::Method,
+    url: &str,
+    gan: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<TraVe, LoiGoi> {
+    let (khach, url) = khach_http(cach, url).await?;
+    let mut tra = gan(khach.request(phuong_thuc, url)).send().await.map_err(|e| phan_loai_loi(&e))?;
     let mut than = Vec::new();
-    while let Some(khuc) = tra.chunk().await.map_err(phan_loai)? {
+    while let Some(khuc) = tra.chunk().await.map_err(|e| phan_loai_loi(&e))? {
         if than.len().saturating_add(khuc.len()) > cach.tran_byte {
             return Err(LoiGoi::QuaLon);
         }

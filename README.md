@@ -210,6 +210,7 @@ sudo chown 1000:1000 khoa-chinh           # container chạy uid 1000 phải đ�
 | `tro-ly` | Trợ lý trả lời tin nhắn riêng bằng AI: bật tắt thiết bị, dùng công cụ của các module khác, nhớ và học theo từng người; việc nguy hiểm chờ duyệt trên web | Nội bộ (hỏi AI qua chính máy chủ) | Có sẵn, chỉ chạy trên máy chủ bản Rust |
 | `youtube` | Máy phát YouTube/Zing chạy thẳng trong web2api cho Home Assistant (NV277, NV289): đường riêng `/m/youtube/api/integration/*` xác thực bằng khoá khách phạm vi `tich_hop@youtube` và vé luồng ký; tìm/giải YouTube, giải Facebook, nhập playlist và giải luồng Zing; không cần container phụ hay c2a | HTTPS tới youtube.com/googlevideo.com/ytimg.com/facebook.com/fbcdn.net/zingmp3.vn và CDN Zing | Có sẵn (kiểm bằng nguồn giả cục bộ; **chưa kiểm với YouTube/Facebook/Zing, loa hay HA thật**; danh sách phát là tập con dịch vụ cũ) |
 | `lich-ics` | Đọc lịch ICS (Google/Outlook/Nextcloud) qua link bí mật — chỉ đọc, trả sự kiện sắp tới cho trợ lý (chuẩn C2 công cụ) | HTTPS tới máy chủ lịch đã khai | Có sẵn (45 test với máy chủ ICS giả; chưa kiểm với lịch thật) |
+| `mcp-ngoai` | Nối máy chủ MCP bên thứ ba (Streamable HTTP): mỗi công cụ của nó thành một thiết bị chờ quản trị xác nhận, đổi định nghĩa hay địa chỉ thì duyệt lại, rủi ro «ghi», kết quả gắn `nguon_ngoai` — chỉ chạy trên lõi Rust | HTTPS tới các máy chủ MCP đã khai |
 | `chitieu` | Sổ chi tiêu theo hũ (JARS): ghi/xem chi tiêu, tự bù hũ vượt, cảnh báo ngưỡng, tạm ứng công ty — mỗi danh tính một sổ riêng | Cục bộ (thuần Python + SQLite, không mạng) | Có sẵn (chuẩn C2 công cụ; port từ c2a; chưa kiểm với dữ liệu thật) |
 | `hoa-don` | Công cụ đối chiếu hoá đơn điện tử XML (bản gốc pháp lý NĐ 123/2020 + TT 78/2021) với bảng danh mục Excel: báo dòng khớp/lệch và tự kiểm phép tính trên hoá đơn (NV162) | Cục bộ (thuần Python, không mạng, không khoá) | Có sẵn (kiểm với hoá đơn giả đúng khuôn TT78 + xlsx giả; chưa kiểm với hoá đơn thật của nhà phát hành) |
 | `dich` | Dịch văn bản qua model của lõi + từ điển/thuật ngữ người dùng tự thêm lưu cục bộ + chế độ song ngữ (NV163) | Cục bộ (gọi loopback /v1 của chính lõi) | Có sẵn (kiểm với model giả + máy chủ HTTP giả loopback; chưa kiểm với model thật) |
@@ -374,8 +375,7 @@ docker compose pull && docker compose up -d
 Cần môi trường Python 3.13 (xem `.python-version`):
 ```bash
 uv venv && uv pip install -r requirements.txt -r requirements-dev.txt
-# hoặc dùng venv chuẩn:
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt  # hoặc venv chuẩn
 ```
 
 ### Chạy kiểm tra chất lượng

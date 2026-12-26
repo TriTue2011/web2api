@@ -91,6 +91,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `tro-ly` (Trợ lý trả lời tin nhắn) | Có trên máy chủ bản Rust — trả lời tin nhắn riêng bằng AI, dùng thiết bị và công cụ của mọi module đang chạy, nhớ và học theo từng người, việc nguy hiểm luôn chờ duyệt; đã thử với AI thật (Claude) và một ngôi nhà giả 296 thiết bị. Lõi Python chỉ có các khối dựng prompt, chọn công cụ (NV136), chưa có vòng hỏi AI | 24/12/2026 |
 | Module `youtube` (Máy phát YouTube/Zing chạy thẳng trong web2api, NV277) + khả năng lõi `/m/<id>/api/...` | Có — đường integration `/m/youtube/api/integration/*` (Bearer bằng khoá khách phạm vi module, thiếu → 401, khoá sai phạm vi → 403) + đường luồng mở bằng vé ký `app/url_ky` hạn 3600 giây; rơ-le nối lại tối đa 5 lần từ đúng byte, dừng là dừng hẳn; YouTube/Facebook giải bằng yt-dlp; Zing có tìm kiếm, nhập playlist và giải luồng qua API web có ký; kiểm bằng nguồn giả cục bộ; **chưa kiểm YouTube/Facebook/Zing, loa hay HA thật; chưa đo RSS/kích thước ảnh** | 02/11/2026 |
 | Module `lich-ics` (Đọc lịch ICS, chỉ đọc — chuẩn C2 `thiet_bi`) | Có — đọc nhiều lịch qua link ICS bí mật (Google/Outlook/Nextcloud), công cụ `lich_ics.lich` rủi ro `doc` (sự kiện sắp tới + kiểm tra lịch, gắn `nguon_ngoai`); tôn trọng TZID/DST, RRULE có trần 500 mốc, trần tệp 2 MiB/5000 sự kiện; URL bí mật không vào log (bộ lọc mẫu NV116), tải qua kiểm SSRF của lõi kể cả chuyển hướng; kiểm với máy chủ ICS giả; **chưa kiểm với lịch thật** | 20/10/2026 |
+| Module `mcp-ngoai` (MCP ngoài — công cụ của máy chủ MCP bên thứ ba, chuẩn C2 `thiet_bi`) | Có trên máy chủ bản Rust — mỗi công cụ của máy chủ MCP ngoài thành một thực thể `cong_cu` rủi ro `ghi` trong sổ thiết bị: thực thể mới chờ xác nhận, băm định nghĩa nguyên bản cộng địa chỉ máy chủ nằm trong `tinh_nang` nên đổi một trong hai là duyệt lại; bỏ qua `readOnlyHint`; địa chỉ qua bộ kiểm SSRF (https, không chuyển hướng, ghim IP); đọc cả JSON lẫn SSE, dừng ở đúng câu trả lời; `tools/call` không tự gửi lại; kết quả gắn `nguon_ngoai`. **Mới kiểm với máy chủ MCP giả**, chưa đo với máy chủ thật | 26/12/2026 |
 | Module `chitieu` (Sổ chi tiêu theo hũ JARS, NV160) | Có — ghi/xem chi tiêu theo kỳ, tự bù hũ vượt theo thứ tự, cổng xác nhận khi vượt tổng ngân sách, cảnh báo ngưỡng, tạm ứng công ty; mỗi danh tính đăng nhập một sổ riêng; port từ c2a; **chưa kiểm với dữ liệu thật** | 20/10/2026 |
 | Module `rclone` (Cầu nối lưu trữ đám mây qua rclone) + dịch vụ `dich-vu/rclone` | Có — liệt kê/đọc/tải về (`liet_ke`, `doc_chu`, `tai_ve`, rủi ro `doc`, mặc định) và tải lên/xoá/chuyển tệp (`gui_len`, `chuyen_tep` rủi ro `ghi`; `xoa` rủi ro `nguy_hiem`) — hành động GHI mặc định TẮT (bật bằng `ghi_bat`), tắt thì báo `chua_bat_ghi` và không gọi mạng; cấu hình rclone ở dịch vụ (0600, API chỉ trả bản đã che), khoá Bearer dịch vụ ≥ 24 ký tự; dịch vụ HTTP nội bộ gọi rclone v1.75.2 trong hộp cát (tập lệnh đóng 16 op, đường cục bộ `resolve()` dưới thư mục làm việc, không bao giờ qua shell, hết giờ 30/600 s, tải lên/xuống ≤ 25 MB, tên tệp hệ thống sinh); địa chỉ dịch vụ kiểm SSRF; kiểm với nhị phân rclone giả + kiểm tĩnh Dockerfile; **chưa kiểm với dịch vụ đám mây thật** (chưa dựng ảnh Docker thật) | 20/10/2026 |
 | Module `hoa-don` (Đối chiếu hoá đơn điện tử với danh mục, NV162) | Có — hai công cụ rủi ro `doc`: `doc_hoa_don` và `doi_chieu_hoa_don`; đọc XML TT78 (tìm thẻ theo tên ở mọi tầng) + văn bản Markdown đã trích từ PDF (điểm nối module `van-phong` NV156), danh mục từ mảng dòng đã đọc hoặc .xlsx base64 đọc bằng zipfile (trần giải nén chống zip bomb, công thức không thực thi); XML chống nổ thực thể (từ chối DOCTYPE/ENTITY, trần kích thước/độ sâu); số tiền là Decimal; port từ c2a `services/hoa_don.py` (d879b03); kiểm với hoá đơn giả đúng khuôn TT78; **chưa kiểm với hoá đơn thật của nhà phát hành** | 20/10/2026 |
@@ -3614,6 +3615,35 @@ Hạng: `A`.
 - RRULE chỉ hỗ trợ tập thường gặp; chưa hỗ trợ BYSETPOS/BYWEEKNO/BYYEARDAY và
   RDATE (sự kiện vẫn hiện ở lần xuất hiện đầu tiên).
 - Chưa kiểm với lịch Google/Outlook/Nextcloud thật; chưa đo RAM/đĩa thật.
+### Module mcp-ngoai — MCP ngoài: công cụ của máy chủ MCP bên thứ ba
+
+**Mô tả.** Nối một hay nhiều máy chủ MCP (Streamable HTTP) do quản trị khai và đưa từng công cụ của chúng vào sổ thiết bị như một
+thực thể loại `cong_cu` (`mcp_ngoai.<ten-may>__<ten-cong-cu>`, một hành động `goi`, rủi ro `ghi`). Chỉ chạy trên lõi Rust
+(`rust/may-chu/src/module_rust/mcp_ngoai.rs`). Máy chủ ngoài là **không tin được**, nên mọi thứ nó nói đi qua cùng cổng duyệt của các thiết
+bị khác: thực thể mới ở trạng thái chờ xác nhận; `dau_van_tay` (băm định nghĩa nguyên bản cộng địa chỉ máy chủ) nằm trong `tinh_nang` nên
+đổi định nghĩa hay đổi địa chỉ dưới cùng một tên đều phải duyệt lại, không có kho duyệt thứ hai; `readOnlyHint` tự khai bị bỏ qua; mô tả bị
+làm sạch (ký tự điều khiển, ký tự vô hình) và cắt 300 ký tự; kết quả cắt 6000 ký tự và luôn có `nguon_ngoai: true`; `tools/call` không bao giờ
+tự gửi lại. Mã nguồn: `modules/mcp-ngoai/`. Tiền tố thiết bị: `mcp`. Hạng: `A`.
+
+**Cần gì.** Địa chỉ `https://…` của máy chủ MCP (ví dụ tài liệu Cloudflare, DeepWiki), và mã truy cập nếu máy chủ đòi. Mạng ra chỉ tới đúng
+các máy chủ đã khai, qua bộ kiểm SSRF (không theo chuyển hướng, ghim IP). RAM/đĩa thêm: chưa đo.
+
+**Cách cài.** `POST /api/modules/mcp-ngoai/cai` với thân `{"cau_hinh": {"danh_sach_may": "[{\"ten\": \"cloudflare-docs\", \"url\": \"https://docs.mcp.cloudflare.com/mcp\"}]"}}`
+(chỉ quản trị). Module gọi thật `initialize` và `tools/list` mọi máy cùng lúc; sai địa chỉ hay mã thì không lưu. Sau đó xác nhận từng công cụ ở trang
+Đời sống → Công cụ ngoài, hoặc `POST /api/thiet-bi/<id>/xac-nhan` kèm `bam_dinh_nghia` lấy ở `GET /api/thiet-bi`: mục có `nguon_ngoai` mà băm thiếu hay
+lệch thì trả 409 `definition_changed` (cả `PUT …/rui-ro`), để không duyệt nhầm bản vừa bị đổi. Trợ lý không thấy công cụ chưa duyệt.
+
+**Cấu hình.**
+
+| Trường | Bắt buộc | Ý nghĩa |
+|---|---|---|
+| `danh_sach_may` | Có | Mảng JSON (trường bí mật): `ten` (chữ thường, số, «-», tối đa 32), `url` (https, không chứa tên đăng nhập), `token` (tuỳ chọn, gửi kiểu Bearer). Tối đa 8 máy. |
+
+**Trần.** 64 công cụ mỗi máy (đi theo `nextCursor` tối đa 5 trang), phản hồi 2 MiB, nạp một máy 45 giây, một lượt gọi 60 giây (cộng tối đa 40 giây mở phiên), nạp lại mỗi 10 phút
+(hỏng thì thử lại sau 60 giây và giữ danh sách cũ). Tên công cụ ngoài chỉ nhận chữ, số, «_», «-», tối đa 64 ký tự; tên trùng bị bỏ.
+
+**Chưa kiểm.** Mới kiểm với máy chủ MCP giả cục bộ; chưa đo với máy chủ thật. Không nối `mcp.cloudflare.com` (công cụ thực thi) nếu chủ máy chưa quyết.
+
 ### Module maytram — Máy trạm (điều khiển từ xa qua agent, rủi ro cao)
 
 **Mô tả.** Module `maytram` điều khiển **máy trạm** ở xa (máy khác sau NAT/wifi/4G):
