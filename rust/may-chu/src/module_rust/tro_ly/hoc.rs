@@ -42,13 +42,7 @@ impl TroLy {
         let Some(nha) = &self.nha else { return };
         // Nhắc hẹn chạy vòng RIÊNG: lượt gộp/rút gọi AI có thể mất vài phút (thử 3 nguồn × 180 s, chờ hàng nền), chạy nối đuôi
         // thì việc hẹn trễ quá 15 phút sẽ bị bỏ.
-        let hen = async {
-            loop {
-                tokio::time::sleep(self.nhip_hen).await;
-                self.chay_hen(nha).await;
-            }
-        };
-        tokio::join!(hen, self.vong_hoc(nha));
+        tokio::join!(self.vong_hen(nha), self.vong_hoc(nha));
     }
 
     async fn vong_hoc(&self, nha: &CongNha) {

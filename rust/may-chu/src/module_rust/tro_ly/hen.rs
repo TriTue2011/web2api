@@ -1,15 +1,17 @@
 //! Nhắc hẹn. AI chỉ đưa giờ, nội dung và cách lặp; code tính giờ theo giờ nhà, giữ đích là đúng người và đúng nơi đã nhắn tin tạo
 //! nhắc, và đến giờ gửi nguyên nội dung đã lưu, không hỏi lại AI — chữ cài từ trước không được thành việc làm lúc không ai xem.
 
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 use chrono::{Datelike, Duration as Khoang, NaiveDate, NaiveDateTime, TimeZone};
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde_json::{Map, Value};
 
 use super::giao_thuc::ta_trang_thai;
-use super::kho::{Hen, Kho};
+use super::kho::{CHUA_GUI, Giao, Hen, KHONG_CHAC, Kho, Tin};
+use super::doc_lai::DocLai;
 use super::{Kq, NHA, TroLy, ViecRo, ket_qua_ngoai, loi_ngoai};
-use crate::module_rust::cong_nha::CongNha;
+use crate::module_rust::cong_nha::{CongNha, LoiGui};
 use crate::module_rust::sach;
 use crate::rieng_tu::che::an_bi_mat;
 use crate::thoi_gian::unix_now_secs;
@@ -22,6 +24,17 @@ const XA_NHAT_NGAY: i64 = 366;
 const TRE_BO: i64 = 6 * 3600;
 const TRE_BO_VIEC: i64 = 15 * 60;
 const TRE_BAO: i64 = 300;
+/// Chắc chắn chưa gửi được thì thử lại sau ngần này giây, lần cuối lặp lại tới hạn (`TRE_BO`). Một tin gộp nhiều nhất ngần này nhắc.
+const LUI_GUI: [i64; 5] = [60, 120, 300, 600, 1800];
+const GOP_NHIEU: usize = 10;
+/// Tin không chắc đã tới còn hiện trong danh sách nhắc ngần này giây.
+pub(super) const GIU_GIAO: i64 = 3 * 86_400;
+/// Mốc nhắc trước: xa nhất ngần này phút (một tuần), nhiều nhất ngần này mốc, và mốc dùng khi thiết lập để trống.
+const TRUOC_XA: i64 = 10_080;
+const TRUOC_NHIEU: usize = 6;
+pub(super) const TRUOC_MAC_DINH: &str = "60,30,15,0";
+/// Máy tắt lâu hơn ngần này thì khỏi dò từng lần lặp đã qua: chu kỳ dài nhất là một tháng nên trong đoạn này luôn có một lần.
+const LUI_DO: i64 = 40 * 86_400;
 const NOI_DUNG_DAI: usize = 300;
 /// Khuôn đóng của thứ trong tuần; vị trí + 1 là số thứ ISO (thứ Hai = 1).
 const THU: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
@@ -110,10 +123,12 @@ pub(super) fn ke_tiep(lap: &Lap, moc: i64, sau: i64) -> Option<i64> {
         return None;
     }
     let goc = NHA.timestamp_opt(moc, 0).single()?.naive_local();
-    (1..=400).find_map(|i| {
-        let ngay = goc.date() + Khoang::days(i);
+    // Dò từ ngày muộn hơn trong hai mốc: máy tắt bao lâu thì lần kế vẫn nằm trong vài chục ngày sau đó, lịch không bị coi là hết.
+    let tu = goc.date().max(NHA.timestamp_opt(sau, 0).single()?.date_naive());
+    (0..=62).find_map(|i| {
+        let ngay = tu + Khoang::days(i);
         let t = NHA.from_local_datetime(&ngay.and_time(goc.time())).single()?.timestamp();
-        (t > sau && khop(lap, ngay)).then_some(t)
+        (t > moc.max(sau) && khop(lap, ngay)).then_some(t)
     })
 }
 
@@ -149,82 +164,326 @@ pub(super) fn doc_hen(o: &Map<String, Value>, bay_gio: i64) -> Result<(i64, Lap,
     Ok((dau, lap, noi_dung))
 }
 
+/// Đọc các mốc nhắc trước (phút; 0 là đúng giờ) từ thiết lập, từ khối của AI hay từ kho. Xa đứng trước, bỏ trùng. Sai khuôn là lỗi,
+/// không âm thầm dùng mặc định.
+pub(super) fn doc_truoc(v: &Value) -> Result<Vec<i64>, String> {
+    let sai = || format!("mốc nhắc trước phải là số phút nguyên từ 0 (đúng giờ) tới {TRUOC_XA}, nhiều nhất {TRUOC_NHIEU} mốc, ví dụ {TRUOC_MAC_DINH}");
+    let trong = |n: &i64| (0..=TRUOC_XA).contains(n);
+    let chu = |s: &str| s.trim().parse::<i64>().ok().filter(trong);
+    let mot = |v: &Value| v.as_i64().filter(trong).or_else(|| chu(v.as_str()?));
+    let ds: Option<Vec<i64>> = match v {
+        Value::Array(a) => a.iter().map(mot).collect(),
+        Value::String(s) => s.split(',').map(chu).collect(),
+        v => mot(v).map(|n| vec![n]),
+    };
+    let mut ds = ds.filter(|d| !d.is_empty()).ok_or_else(sai)?;
+    ds.sort_unstable_by(|a, b| b.cmp(a));
+    ds.dedup();
+    if ds.len() > TRUOC_NHIEU { Err(sai()) } else { Ok(ds) }
+}
+
+/// Dạng lưu của các mốc.
+pub(super) fn ma_truoc(truoc: &[i64]) -> String {
+    truoc.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+}
+
+fn tu_ma_truoc(s: &str) -> Vec<i64> {
+    doc_truoc(&Value::from(s)).unwrap_or_else(|_| vec![0])
+}
+
+/// «1 ngày 2 giờ», «1 giờ 30 phút», «15 phút».
+fn ta_phut(phut: i64) -> String {
+    let phan = [(phut / 1440, "ngày"), (phut % 1440 / 60, "giờ"), (phut % 60, "phút")];
+    phan.iter().filter(|x| x.0 > 0).map(|(n, ten)| format!("{n} {ten}")).collect::<Vec<_>>().join(" ")
+}
+
+/// «nhắc trước 1 giờ, 30 phút và đúng giờ»: các mốc sẽ thật sự nhắc. Nhắc một lần thì mốc đã qua lúc này không còn kể.
+fn ta_truoc(h: &Hen, bay_gio: i64) -> String {
+    let con = |m: &&i64| !h.lap.is_empty() || h.gio_hen() - **m * 60 > bay_gio;
+    let truoc = tu_ma_truoc(&h.truoc);
+    let xa: Vec<String> = truoc.iter().filter(con).filter(|m| **m > 0).map(|m| ta_phut(*m)).collect();
+    match (xa.is_empty(), truoc.contains(&0)) {
+        (true, _) => "nhắc đúng giờ".into(),
+        (false, true) => format!("nhắc trước {} và đúng giờ", xa.join(", ")),
+        (false, false) => format!("nhắc trước {}", xa.join(", ")),
+    }
+}
+
+/// Kết quả xét một nhắc: lần hẹn vừa qua và lần sắp tới cần báo, rồi (lúc nhắc, giờ hẹn) kế tiếp.
+#[derive(Debug, Default, PartialEq)]
+struct Xet {
+    qua: Option<i64>,
+    sap: Option<i64>,
+    ke: Option<(i64, i64)>,
+}
+
+/// Xét các mốc rơi vào khoảng `tu..=bay_gio`. Các lần lặp gối lên nhau được (nhắc trước hai ngày cho việc hằng ngày), nên mỗi lần hẹn
+/// tính mốc của riêng nó. Máy tắt qua nhiều mốc thì chỉ còn lần vừa qua gần nhất và lần sắp tới gần nhất: báo theo tình trạng lúc này,
+/// không dồn. `gio` là lần hẹn sớm nhất có thể còn mốc; lần kế luôn mang giờ của lần hẹn sớm nhất còn ở phía trước.
+fn xet_moc(lap: &Lap, gio: i64, truoc: &[i64], tu: i64, bay_gio: i64) -> Xet {
+    let xa = truoc.iter().max().copied().unwrap_or(0) * 60;
+    let (mut x, mut dau) = (Xet::default(), None);
+    // Đang chờ đúng giờ hẹn dù không có mốc 0: lúc đặt mọi mốc đã qua nên chuyển thành nhắc đúng giờ. Trừ khi lúc đó vốn là mốc nhắc
+    // trước của một lần lặp sau.
+    let cua_lan_sau = truoc.iter().any(|m| *m > 0 && ke_tiep(lap, gio, tu.saturating_add(m * 60 - 1)) == Some(tu.saturating_add(m * 60)));
+    let mut lan = if *lap != Lap::Mot && bay_gio - gio > LUI_DO { ke_tiep(lap, gio, bay_gio - LUI_DO) } else { Some(gio) };
+    while let Some(g) = lan {
+        if x.ke.is_some_and(|(t, _)| g - xa > t) {
+            break;
+        }
+        if (g == tu && !cua_lan_sau) || truoc.iter().any(|m| (tu..=bay_gio).contains(&(g - m * 60))) {
+            if g <= bay_gio {
+                x.qua = Some(g);
+            } else if x.sap.is_none() {
+                x.sap = Some(g);
+            }
+        }
+        if g > bay_gio {
+            let dau = *dau.get_or_insert(g);
+            if let Some(t) = truoc.iter().map(|m| g - m * 60).filter(|t| *t > bay_gio).min()
+                && x.ke.is_none_or(|(k, _)| t < k)
+            {
+                x.ke = Some((t, dau));
+            }
+        }
+        lan = ke_tiep(lap, g, g);
+    }
+    x
+}
+
+/// Lần nhắc đầu khi đặt hay khi đổi mốc: (lúc nhắc, giờ hẹn, mọi mốc đã qua nên chuyển sang nhắc đúng giờ). `None`: nhắc một lần mà
+/// giờ hẹn đã qua.
+pub(super) fn moc_dau(lap: &Lap, gio: i64, truoc: &[i64], bay_gio: i64) -> Option<(i64, i64, bool)> {
+    let g = if gio > bay_gio { gio } else { ke_tiep(lap, gio, bay_gio)? };
+    if truoc.iter().all(|m| g - m * 60 <= bay_gio) {
+        return Some((g, g, true));
+    }
+    xet_moc(lap, g, truoc, i64::MAX, bay_gio).ke.map(|(t, g)| (t, g, false))
+}
+
 /// Dòng hệ thống báo cho người dùng — viết từ giờ code đã tính, để AI hiểu sai giờ thì người dùng thấy ngay.
-pub(super) fn dong_hen(id: i64, luc: i64, lap: &Lap, noi_dung: &str, tu_lam: bool) -> String {
-    format!("⏰ Đã hẹn ({}{id}) lúc {}, {}{}: {noi_dung}", super::giao_thuc::MA_HEN, ta_gio(luc), ta_lap(lap), if tu_lam { ", tới giờ tự làm" } else { "" })
+pub(super) fn dong_hen(dau: &str, h: &Hen, qua_het: bool, bay_gio: i64) -> String {
+    let khi = format!("{dau} ({}{}) lúc {}, {}", super::giao_thuc::MA_HEN, h.id, ta_gio(h.gio_hen()), ta_lap(&tu_ma(&h.lap)));
+    if !h.viec.is_empty() {
+        return format!("⏰ {khi}, tới giờ tự làm: {}", h.noi_dung);
+    }
+    let moc = if qua_het { "Các mốc nhắc trước đã qua rồi nên em nhắc đúng giờ".into() } else { sach(&hoa_dau(&ta_truoc(h, bay_gio)), 200) };
+    format!("⏰ {khi}: {}\n↳ {moc}", h.noi_dung)
 }
 
-/// Một lần tới hạn phải làm gì.
-#[derive(Debug, PartialEq)]
-pub(super) enum Toi {
-    /// Gửi câu này.
-    Bao(String),
-    /// Làm việc đã lưu; chuỗi là ghi chú trễ (rỗng khi đúng giờ).
-    Lam(String),
+fn hoa_dau(s: &str) -> String {
+    let mut k = s.chars();
+    k.next().map_or_else(String::new, |c| c.to_uppercase().collect::<String>() + k.as_str())
 }
 
-/// Các nhắc tới hạn kèm việc phải làm. Lần kế đã ghi (hoặc dòng đã xoá) TRƯỚC khi trả: hỏng giữa chừng thì mất một lần nhắc, không
-/// bao giờ nhắc hai lần. `con_quyen`: `Some(false)` (bị gỡ khỏi sổ, vai không còn khớp) thì xoá nhắc; `None` (chưa đọc được sổ) thì
-/// để nguyên, phút sau xét lại — một lần đọc lỗi không được xoá mất nhắc lặp.
-pub(super) fn den_han(kho: &Kho, bay_gio: i64, con_quyen: impl Fn(&Hen) -> Option<bool>) -> Vec<(Hen, Toi)> {
+/// Dòng phụ của một nhắc trong danh sách.
+pub(super) fn dong_phu(h: &Hen, bay_gio: i64) -> String {
+    let lam = if h.viec.is_empty() { ta_truoc(h, bay_gio) } else { "tới giờ tự làm".into() };
+    format!("{}, {}, {lam}", ta_gio(h.gio_hen()), ta_lap(&tu_ma(&h.lap)))
+}
+
+/// Các tin phải giao cho một nhắc tới lúc. Rỗng khi lần đã qua trễ tới mức vô ích và nhắc còn lần sau.
+fn tin_nhac(h: &Hen, x: &Xet, bay_gio: i64) -> Vec<Tin> {
+    let mut ra = Vec::new();
+    // Nhắc một lần mà lỡ hẳn thì không còn lần nào nữa: phải nói ra, không bỏ trong im lặng.
+    if x.qua.is_some_and(|g| bay_gio - g > TRE_BO && !h.lap.is_empty()) {
+        tracing::warn!("tro-ly: bỏ một lần nhắc vì quá trễ");
+    } else {
+        ra.extend(x.qua);
+    }
+    ra.extend(x.sap);
+    ra.into_iter().map(|gio| Tin { chu: h.noi_dung.clone(), gio, han: gio.max(bay_gio) + TRE_BO, lam: false }).collect()
+}
+
+/// Câu của một tin, dựng ngay lúc gửi: gửi lại muộn hơn thì vẫn nói đúng còn bao lâu hay đã trễ bao lâu.
+fn cau_giao(g: &Giao, bay_gio: i64) -> String {
+    let (gio, chu, tre) = (g.gio, &g.chu, bay_gio - g.gio);
+    if gio == 0 {
+        return chu.clone();
+    }
+    if tre < 0 {
+        let ngay = |t: i64| NHA.timestamp_opt(t, 0).single().map(|d| d.date_naive());
+        let khi = NHA.timestamp_opt(gio, 0).single().map(|d| d.format(if ngay(gio) == ngay(bay_gio) { "%H:%M" } else { "%H:%M %d/%m" }).to_string()).unwrap_or_default();
+        // Làm tròn lên: vòng nền trễ vài giây vẫn là «còn 30 phút».
+        return format!("⏰ Còn {}: {chu} ({khi})", ta_phut((59 - tre) / 60));
+    }
+    if tre > TRE_BO && g.mot {
+        return format!("⏰ Em lỡ một nhắc hẹn lúc {} vì lúc đó không chạy: {chu}", ta_gio(gio));
+    }
+    format!("⏰ Đến giờ: {chu}{}", if tre > TRE_BAO { format!(" (trễ {})", ta_phut(tre / 60)) } else { String::new() })
+}
+
+/// Dòng cho danh sách nhắc: tin chưa giao trọn.
+pub(super) fn dong_giao(g: &Giao) -> String {
+    let dau = match g.tt.as_str() {
+        KHONG_CHAC => "⚠️ Không chắc đã tới",
+        CHUA_GUI => "⚠️ Chưa gửi được",
+        _ => "⏳ Đang chờ gửi lại",
+    };
+    let chu = sach(&g.chu.replace(['\n', '\r'], " "), 160);
+    if g.gio == 0 { format!("{dau}: {chu}") } else { format!("{dau}: {chu} ({})", ta_gio(g.gio)) }
+}
+
+/// Nhận các nhắc tới hạn. Tin phải báo vào thẳng sổ giao; trả về các VIỆC phải làm: (nhắc, mã tin kết quả, ghi chú trễ). Lần kế đã ghi
+/// (hoặc dòng đã xoá) cùng lúc với tin: hỏng giữa chừng thì không mất tin, và việc không bao giờ làm hai lần. `con_quyen`:
+/// `Some(false)` (bị gỡ khỏi sổ, vai không còn khớp) thì xoá nhắc; `None` (chưa đọc được sổ) thì để nguyên, phút sau xét lại — một lần
+/// đọc lỗi không được xoá mất nhắc lặp.
+///
+/// `ban`: các đích đang bận. Nhắc của đích bận nằm yên trong kho, rảnh mới nhận, nên độ trễ luôn tính đúng lúc bắt đầu làm. Mỗi thiết
+/// bị một lần một việc, đúng thứ tự.
+pub(super) fn den_han(kho: &Kho, bay_gio: i64, ban: &mut HashSet<String>, con_quyen: impl Fn(&Hen) -> Option<bool>) -> Vec<(Hen, i64, String)> {
     let mut ra = Vec::new();
     for h in kho.hen_den(bay_gio).unwrap_or_default() {
+        if ban.contains(&dich(&h)) {
+            continue;
+        }
         match con_quyen(&h) {
             None => continue,
             Some(false) => {
-                let _ = kho.doi_hen(h.id, h.luc_toi, None);
+                let _ = kho.doi_hen(&h, None);
                 continue;
             }
             Some(true) => {}
         }
-        if !kho.doi_hen(h.id, h.luc_toi, ke_tiep(&tu_ma(&h.lap), h.luc_toi, bay_gio)).unwrap_or(false) {
-            continue;
-        }
-        let tre = bay_gio - h.luc_toi;
-        let ghi_tre = if tre > TRE_BAO { format!(" (trễ {} phút)", tre / 60) } else { String::new() };
-        let toi = match (h.viec.is_empty(), tre) {
-            (true, t) if t > TRE_BO => {
-                tracing::warn!(tre_phut = t / 60, "tro-ly: bỏ một lần nhắc vì quá trễ");
-                continue;
-            }
-            (true, _) => Toi::Bao(format!("⏰ Nhắc: {}{ghi_tre}", h.noi_dung)),
-            (false, t) if t > TRE_BO_VIEC => Toi::Bao(format!("⏰ Bỏ việc hẹn «{}» vì đã trễ {} phút, không làm nữa.", h.noi_dung, t / 60)),
-            (false, _) => Toi::Lam(ghi_tre),
+        let x = xet_moc(&tu_ma(&h.lap), h.gio_hen(), &tu_ma_truoc(&h.truoc), h.luc_toi, bay_gio);
+        let mut lam = None;
+        let tin = if h.viec.is_empty() {
+            tin_nhac(&h, &x, bay_gio)
+        } else {
+            let tre = bay_gio - x.qua.unwrap_or(h.luc_toi);
+            let chu = if tre > TRE_BO_VIEC {
+                format!("⏰ Bỏ việc hẹn «{}» vì đã trễ {}, không làm nữa.", h.noi_dung, ta_phut(tre / 60))
+            } else {
+                lam = Some(if tre > TRE_BAO { format!(" (trễ {})", ta_phut(tre / 60)) } else { String::new() });
+                format!("Việc hẹn «{}» bị ngắt giữa chừng, không chắc đã làm", h.noi_dung)
+            };
+            vec![Tin { chu, gio: 0, han: bay_gio + TRE_BO, lam: lam.is_some() }]
         };
-        ra.push((h, toi));
+        match kho.nhan_hen(&h, x.ke, &tin, bay_gio) {
+            Ok(Some(id)) => {
+                if let Some(tre) = lam {
+                    ban.insert(dich(&h));
+                    ra.push((h, id, tre));
+                }
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(loi = %e, "tro-ly: chưa nhận được nhắc tới hạn, để phút sau"),
+        }
     }
     ra
 }
 
-impl TroLy {
-    /// Gửi các nhắc tới hạn. Vai tra lại từ sổ kênh vào ngay lúc gửi, không dùng vai lúc tạo.
-    pub(super) async fn chay_hen(&self, nha: &CongNha) {
-        let viec = den_han(&self.kho, unix_now_secs(), |h| {
-            let vai = nha.vai(&h.module, &h.ma_nguoi).map_err(|e| tracing::warn!(loi = %e, "tro-ly: chưa đọc được sổ kênh vào, nhắc để phút sau")).ok()?;
-            Some(self.nguoi(&h.module, &h.ma_nguoi, &vai).is_some_and(|ng| ng.khoa == h.nguoi))
-        });
-        // Một đích treo (máy ngoài, module chậm) không được làm trễ việc của đích khác tới mức bị bỏ: mỗi đích một hàng riêng, cùng
-        // một đích thì giữ thứ tự.
-        let mut hang: BTreeMap<String, Vec<(Hen, Toi)>> = BTreeMap::new();
-        for (h, toi) in viec {
-            let dich = doc_viec(&h).map_or_else(|| h.nguoi.clone(), |v| v.0);
-            hang.entry(dich).or_default().push((h, toi));
+/// Các lượt gửi tới lúc này, đã giữ trong sổ và ghi người nhận vào `ban`. Mỗi người một lượt; nhắc của cùng người gộp một tin (kênh có
+/// hạn mức tính theo tin). Tin kết quả việc hẹn đi riêng: có thể mang chữ của bên thứ ba, không được đứng lẫn với nhắc của mình.
+fn luot_giao(kho: &Kho, bay_gio: i64, ban: &mut HashSet<String>, con_quyen: impl Fn(&Giao) -> Option<bool>) -> Vec<Vec<Giao>> {
+    let mut ra: Vec<Vec<Giao>> = Vec::new();
+    for g in kho.can_giao(bay_gio).unwrap_or_default() {
+        if ban.contains(&g.nguoi) {
+            continue;
         }
-        let chay: Vec<_> = hang
-            .into_values()
-            .map(|ds| async move {
-                for (h, toi) in ds {
-                    let chu = match toi {
-                        Toi::Bao(c) => c,
-                        Toi::Lam(tre) => self.lam_hen(nha, &h).await + &tre,
-                    };
-                    if let Err(e) = nha.gui_nguoi(&h.module, &h.noi_gui, &h.ma_nguoi, &chu).await {
-                        tracing::warn!(loi = %e, "tro-ly: chưa gửi được nhắc hẹn");
-                    }
+        match con_quyen(&g) {
+            None => continue,
+            Some(false) => {
+                let _ = kho.xong_giao(g.id);
+                continue;
+            }
+            Some(true) => {}
+        }
+        match ra.iter_mut().find(|n| n[0].nguoi == g.nguoi) {
+            Some(n) if n.len() < GOP_NHIEU && n[0].noi_gui == g.noi_gui && n[0].gio > 0 && g.gio > 0 => n.push(g),
+            Some(_) => {}
+            None => ra.push(vec![g]),
+        }
+    }
+    // Không ghi được sổ thì không gửi: thà chậm một nhịp còn hơn gửi hai lần.
+    ra.retain(|n| kho.giu_giao(&n.iter().map(|g| g.id).collect::<Vec<_>>(), bay_gio).unwrap_or(false));
+    ban.extend(ra.iter().map(|n| n[0].nguoi.clone()));
+    ra
+}
+
+fn cau_luot(luot: &[Giao], bay_gio: i64) -> String {
+    luot.iter().map(|g| cau_giao(g, bay_gio)).collect::<Vec<_>>().join("\n")
+}
+
+/// Ghi kết quả một lượt gửi. Chỉ gửi lại khi chắc chắn tin chưa đi, giãn dần tới hạn; không chắc thì để người đặt thấy trong danh sách.
+fn ghi_giao(kho: &Kho, luot: &[Giao], kq: &Result<(), LoiGui>, bay_gio: i64) {
+    for g in luot {
+        let toi = bay_gio + LUI_GUI[usize::try_from(g.lan).unwrap_or(0).min(LUI_GUI.len() - 1)];
+        let ghi = match kq {
+            Ok(()) => kho.xong_giao(g.id),
+            Err(e) if !e.chac_chua_gui => kho.thoi_giao(g.id, KHONG_CHAC),
+            Err(_) if toi <= g.han => kho.giao_lai(g.id, toi),
+            Err(_) => kho.thoi_giao(g.id, CHUA_GUI),
+        };
+        if let Err(e) = ghi {
+            tracing::warn!(loi = %e, "tro-ly: không ghi được kết quả gửi nhắc");
+        }
+    }
+}
+
+/// Một việc của vòng nền.
+enum Chay {
+    Lam(Hen, i64, String),
+    Gui(Vec<Giao>),
+}
+
+/// Đích của một nhắc: thiết bị phải làm, hoặc người nhận tin. Một đích một lần một việc.
+fn dich(h: &Hen) -> String {
+    doc_viec(h).map_or_else(|| h.nguoi.clone(), |v| v.0)
+}
+
+impl TroLy {
+    /// Vòng nền của nhắc hẹn. Đích treo (máy ngoài, module chậm) chỉ giữ việc của chính nó: cứ mỗi nhịp, và mỗi khi một đích rảnh, lại
+    /// xét các đích đang rảnh, không chờ đích bận.
+    pub(super) async fn vong_hen(&self, nha: &CongNha) {
+        let mut nhip = tokio::time::interval(self.nhip_hen);
+        nhip.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        nhip.tick().await;
+        if let Err(e) = self.kho.mo_lai_giao() {
+            tracing::warn!(loi = %e, "tro-ly: không xét lại được tin nhắc đang dở");
+        }
+        let mut ban = HashSet::new();
+        let mut dang = FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                _ = nhip.tick() => {}
+                Some(d) = dang.next() => { ban.remove(&d); }
+            }
+            // Vai tra lại từ sổ kênh vào ngay lúc này, không dùng vai lúc tạo.
+            let quyen = |module: &str, ma_nguoi: &str, nguoi: &str| {
+                let vai = nha.vai(module, ma_nguoi).map_err(|e| tracing::warn!(loi = %e, "tro-ly: chưa đọc được sổ kênh vào, nhắc để phút sau")).ok()?;
+                Some(self.nguoi(module, ma_nguoi, &vai).is_some_and(|ng| ng.khoa == nguoi))
+            };
+            let bay_gio = unix_now_secs();
+            let mut viec: Vec<Chay> = den_han(&self.kho, bay_gio, &mut ban, |h| quyen(&h.module, &h.ma_nguoi, &h.nguoi)).into_iter().map(|(h, id, tre)| Chay::Lam(h, id, tre)).collect();
+            viec.extend(luot_giao(&self.kho, bay_gio, &mut ban, |g| quyen(&g.module, &g.ma_nguoi, &g.nguoi)).into_iter().map(Chay::Gui));
+            for v in viec {
+                dang.push(self.chay_hen(nha, v));
+            }
+        }
+    }
+
+    /// Làm một việc hẹn hoặc gửi một lượt tin; trả đích vừa rảnh.
+    async fn chay_hen(&self, nha: &CongNha, v: Chay) -> String {
+        match v {
+            Chay::Lam(h, id, tre) => {
+                let chu = self.lam_hen(nha, &h).await + &tre;
+                let luc = unix_now_secs();
+                if let Err(e) = self.kho.giao_ket_qua(id, &chu, luc, luc + TRE_BO) {
+                    tracing::warn!(loi = %e, "tro-ly: không ghi được kết quả việc hẹn");
                 }
-            })
-            .collect();
-        futures_util::future::join_all(chay).await;
+                dich(&h)
+            }
+            Chay::Gui(luot) => {
+                let g = &luot[0];
+                let kq = nha.gui_nguoi(&g.module, &g.noi_gui, &g.ma_nguoi, &cau_luot(&luot, unix_now_secs())).await;
+                if let Err(e) = &kq {
+                    tracing::warn!(loi = %e.thong_diep, gui_lai = e.chac_chua_gui, "tro-ly: chưa gửi được nhắc hẹn");
+                }
+                ghi_giao(&self.kho, &luot, &kq, unix_now_secs());
+                g.nguoi.clone()
+            }
+        }
     }
 }
 
@@ -241,7 +500,9 @@ impl TroLy {
         let (_, ngoai) = self.nhan(nha, &ro).await;
         match self.lam(nha, &ng, &ro, &format!("(việc hẹn giờ) {}", h.noi_dung)).await {
             Kq::Xong(kq, None) => format!("⏰ Đã làm theo hẹn: {}{}", h.noi_dung, ket_qua_ngoai(&kq, ngoai)),
-            Kq::Xong(_, Some(cu)) => format!("⏰ Đã gửi lệnh theo hẹn «{}» nhưng đọc lại thì vẫn là «{}»", h.noi_dung, ta_trang_thai(&cu, 80)),
+            Kq::Xong(_, Some(DocLai::VonThe)) => format!("⏰ Đã làm theo hẹn: {} (vốn đã như vậy)", h.noi_dung),
+            Kq::Xong(_, Some(DocLai::NhuCu(cu))) => format!("⏰ Đã gửi lệnh theo hẹn «{}» nhưng đọc lại thì vẫn là «{}»", h.noi_dung, ta_trang_thai(&cu, 80)),
+            Kq::Xong(_, Some(DocLai::ChuaToi(s))) => format!("⏰ Đã gửi lệnh theo hẹn «{}» nhưng chưa xác nhận được: {s}", h.noi_dung),
             Kq::ChoDuyet(s) => format!("⏰ Việc hẹn «{}» {s}", h.noi_dung),
             Kq::Hong(e, _) => format!("⏰ Chưa làm được việc hẹn «{}»: {}", h.noi_dung, loi_ngoai(&e, ngoai)),
         }
@@ -264,7 +525,122 @@ mod tests {
     }
 
     fn hen(nguoi: &str, ma: &str, luc_toi: i64, lap: &str) -> Hen {
-        Hen { id: 0, nguoi: nguoi.into(), module: "kenh".into(), ma_nguoi: ma.into(), noi_gui: ma.into(), noi_dung: format!("việc của {ma}"), luc_toi, lap: lap.into(), viec: String::new() }
+        Hen { id: 0, nguoi: nguoi.into(), module: "kenh".into(), ma_nguoi: ma.into(), noi_gui: ma.into(), noi_dung: format!("việc của {ma}"), luc_toi, gio: luc_toi, truoc: "0".into(), lap: lap.into(), viec: String::new() }
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Toi {
+        Bao(String),
+        Lam(String),
+    }
+
+    fn duoc(_: &Giao) -> Option<bool> {
+        Some(true)
+    }
+
+    /// Một nhịp khi mọi đích đều rảnh và kênh gửi được: việc phải làm rồi tin đã gửi.
+    fn den_han_moi(k: &Kho, bay_gio: i64, con_quyen: impl Fn(&Hen) -> Option<bool>) -> Vec<(Hen, Toi)> {
+        let mut ra: Vec<(Hen, Toi)> = den_han(k, bay_gio, &mut HashSet::new(), con_quyen).into_iter().map(|(h, _, tre)| (h, Toi::Lam(tre))).collect();
+        for l in luot_giao(k, bay_gio, &mut HashSet::new(), duoc) {
+            ghi_giao(k, &l, &Ok(()), bay_gio);
+            ra.push((hen(&l[0].nguoi, &l[0].noi_gui, 0, ""), Toi::Bao(cau_luot(&l, bay_gio))));
+        }
+        ra
+    }
+
+    /// Một nhịp mà lần gửi có kết quả `kq`; trả các tin đã thử gửi.
+    fn gui_thu(k: &Kho, bay_gio: i64, kq: &Result<(), LoiGui>) -> Vec<String> {
+        den_han(k, bay_gio, &mut HashSet::new(), |_| Some(true));
+        let luot = luot_giao(k, bay_gio, &mut HashSet::new(), duoc);
+        luot.iter().for_each(|l| ghi_giao(k, l, kq, bay_gio));
+        luot.iter().map(|l| cau_luot(l, bay_gio)).collect()
+    }
+
+    fn loi(chac_chua_gui: bool) -> Result<(), LoiGui> {
+        Err(LoiGui { chac_chua_gui, thong_diep: "thử".into() })
+    }
+
+    /// Kênh hỏng đúng giờ nhắc rồi thông: đúng một tin, nói đúng độ trễ lúc gửi được. Tới mốc kế thì tin mốc kế thay chỗ.
+    #[test]
+    fn gui_loi_chac_chan_thi_gui_lai_dung_mot_tin() {
+        let k = tam("gui-lai");
+        let t = gio("2026-12-25 16:00");
+        dat(&k, t, &[30, 0], Lap::Mot, t - 7200);
+        assert_eq!(gui_thu(&k, t - 1800, &loi(true)), ["⏰ Còn 30 phút: họp (16:00)"]);
+        assert!(gui_thu(&k, t - 1790, &Ok(())).is_empty(), "chưa tới lượt thử lại");
+        assert_eq!(k.giao_do("A", 0).expect("đọc").iter().map(dong_giao).collect::<Vec<_>>(), ["⏳ Đang chờ gửi lại: họp (16:00 25/12/2026)"]);
+        assert_eq!(gui_thu(&k, t - 1740, &loi(true)), ["⏰ Còn 29 phút: họp (16:00)"], "tin gửi lại nói theo lúc gửi");
+        for i in 2..6 {
+            gui_thu(&k, t - 1740 + i * 120, &loi(true));
+        }
+        assert_eq!(gui_thu(&k, t, &loi(true)), ["⏰ Đến giờ: họp"], "mốc kế thay tin cũ, không dồn hai tin");
+        assert_eq!(gui_thu(&k, t + 600, &Ok(())), ["⏰ Đến giờ: họp (trễ 10 phút)"]);
+        assert!((1..500).all(|i| gui_thu(&k, t + 600 + i * 60, &Ok(())).is_empty()), "đã tới thì thôi");
+        assert!(k.giao_do("A", 0).expect("đọc").is_empty());
+
+        // Hỏng mãi: thưa dần, tới ngưỡng trễ thì thôi và để lại dấu cho người đặt.
+        dat(&k, t, &[0], Lap::Mot, t - 7200);
+        let lan = (0..600).filter(|i| !gui_thu(&k, t + i * 60, &loi(true)).is_empty()).count();
+        assert!((10..25).contains(&lan), "{lan}");
+        assert_eq!(k.giao_do("A", 0).expect("đọc").iter().map(dong_giao).collect::<Vec<_>>(), ["⚠️ Chưa gửi được: họp (16:00 25/12/2026)"]);
+        assert!(k.giao_do("B", 0).expect("đọc").is_empty(), "người khác không thấy");
+    }
+
+    /// Hết giờ chờ, hoặc máy tắt giữa lúc gửi: không bao giờ có tin thứ hai, nhưng người đặt thấy là không chắc.
+    #[test]
+    fn khong_chac_da_toi_thi_khong_gui_lai() {
+        let k = tam("khong-chac");
+        let t = gio("2026-12-25 16:00");
+        dat(&k, t, &[0], Lap::Mot, t - 7200);
+        assert_eq!(gui_thu(&k, t, &loi(false)).len(), 1);
+        dat(&k, t + 60, &[0], Lap::Mot, t);
+        den_han(&k, t + 60, &mut HashSet::new(), |_| Some(true));
+        assert_eq!(luot_giao(&k, t + 60, &mut HashSet::new(), duoc).len(), 1, "đang gửi thì máy tắt");
+        k.mo_lai_giao().expect("mở lại");
+        assert!((0..500).all(|i| gui_thu(&k, t + 60 + i * 60, &Ok(())).is_empty()));
+        let con: Vec<String> = k.giao_do("A", 0).expect("đọc").iter().map(dong_giao).collect();
+        assert_eq!(con, ["⚠️ Không chắc đã tới: họp (16:00 25/12/2026)", "⚠️ Không chắc đã tới: họp (16:01 25/12/2026)"]);
+        assert!(k.giao_do("A", t + GIU_GIAO).expect("đọc").is_empty(), "quá hạn hiện thì dọn");
+
+        // Máy tắt lúc còn đang chờ gửi lại: mở lại vẫn gửi, một tin.
+        dat(&k, t, &[0], Lap::Mot, t - 7200);
+        gui_thu(&k, t, &loi(true));
+        k.mo_lai_giao().expect("mở lại");
+        assert_eq!((1..100).flat_map(|i| gui_thu(&k, t + i * 60, &Ok(()))).collect::<Vec<_>>(), ["⏰ Đến giờ: họp"]);
+    }
+
+    /// Việc hẹn làm đúng một lần dù tin kết quả phải gửi lại hay máy tắt giữa lúc làm.
+    #[test]
+    fn viec_hen_khong_lam_lai_chi_gui_lai_ket_qua() {
+        let k = tam("viec-giao");
+        let t = gio("2026-12-25 16:00");
+        let viec = Hen { viec: r#"["nha.den","tat",{}]"#.into(), ..hen("A", "a", t, "") };
+        k.them_hen(&viec, t - 100).expect("ghi");
+        let ds = den_han(&k, t, &mut HashSet::new(), |_| Some(true));
+        assert_eq!(ds.len(), 1);
+        k.giao_ket_qua(ds[0].1, "⏰ Đã làm theo hẹn: tắt đèn", t + 5, t + 5 + TRE_BO).expect("ghi");
+        assert_eq!(gui_thu(&k, t + 5, &loi(true)), ["⏰ Đã làm theo hẹn: tắt đèn"]);
+        assert_eq!((1..100).flat_map(|i| den_han_moi(&k, t + 5 + i * 60, |_| Some(true))).map(|x| x.1).collect::<Vec<_>>(), [Toi::Bao("⏰ Đã làm theo hẹn: tắt đèn".into())]);
+        // Máy tắt giữa lúc làm.
+        k.them_hen(&viec, t - 100).expect("ghi");
+        assert_eq!(den_han(&k, t, &mut HashSet::new(), |_| Some(true)).len(), 1);
+        k.mo_lai_giao().expect("mở lại");
+        assert!(den_han_moi(&k, t + 60, |_| Some(true)).is_empty());
+        let con = k.giao_do("A", 0).expect("đọc");
+        assert!(con.len() == 1 && dong_giao(&con[0]).contains("bị ngắt giữa chừng, không chắc đã làm"), "{con:?}");
+    }
+
+    /// Nhiều nhắc cùng phút của một người là một tin; mỗi người một tin riêng; bỏ nhắc hay mất quyền thì tin đang chờ cũng thôi.
+    #[test]
+    fn gop_tin_cung_phut_cung_nguoi() {
+        let k = tam("gop");
+        let t = gio("2026-12-25 16:00");
+        let ids: Vec<i64> = [("A", "a"), ("A", "a"), ("B", "b")].iter().map(|(n, m)| k.them_hen(&hen(n, m, t, "ngay"), t - 100).expect("ghi").expect("chỗ")).collect();
+        assert_eq!(gui_thu(&k, t, &loi(true)), ["⏰ Đến giờ: việc của a\n⏰ Đến giờ: việc của a", "⏰ Đến giờ: việc của b"]);
+        k.huy_hen("A", ids[0]).expect("bỏ");
+        let luot = luot_giao(&k, t + 60, &mut HashSet::new(), |g| Some(g.nguoi != "B"));
+        assert_eq!(luot.iter().map(|l| cau_luot(l, t + 60)).collect::<Vec<_>>(), ["⏰ Đến giờ: việc của a"]);
+        assert!(luot_giao(&k, t + 60, &mut HashSet::new(), duoc).is_empty(), "đang giữ để gửi thì nhịp khác không lấy");
     }
 
     /// 25/12/2026 là thứ Sáu.
@@ -297,6 +673,12 @@ mod tests {
         // Máy tắt ba ngày: không gửi dồn, nhảy thẳng tới lần sau bây giờ.
         assert_eq!(ke_tiep(&Lap::Ngay, t, gio("2026-12-28 09:00")), Some(gio("2026-12-29 07:45")));
         assert_eq!(ke_tiep(&Lap::Tuan(vec![1, 5]), t, t), Some(gio("2026-12-28 07:45")));
+        // Máy tắt ba năm: lịch lặp vẫn còn, nhảy tới lần kế trong tương lai.
+        let lau = gio("2029-12-25 09:00");
+        assert_eq!(ke_tiep(&Lap::Ngay, t, lau), Some(gio("2029-12-26 07:45")));
+        assert_eq!(ke_tiep(&Lap::Tuan(vec![1]), t, lau), Some(gio("2029-12-31 07:45")));
+        assert_eq!(ke_tiep(&Lap::Thang(25), t, lau), Some(gio("2030-01-25 07:45")));
+        assert_eq!(ke_tiep(&Lap::Ngay, t, gio("2029-12-25 06:00")), Some(gio("2029-12-25 07:45")), "hôm nay chưa tới giờ thì là hôm nay");
         // Ngày 31 trong tháng hai: ngày cuối tháng.
         assert_eq!(ke_tiep(&Lap::Thang(31), gio("2027-01-31 08:00"), gio("2027-01-31 08:00")), Some(gio("2027-02-28 08:00")));
         for l in [Lap::Mot, Lap::Ngay, Lap::Tuan(vec![2, 7]), Lap::Thang(15)] {
@@ -313,33 +695,42 @@ mod tests {
             assert!(k.them_hen(&h, t - 100).expect("ghi").is_some());
         }
         // Chưa đọc được sổ: không gửi, không xoá, không dời.
-        assert!(den_han(&k, t + 30, |_| None).is_empty());
-        assert_eq!(k.cac_hen("B").expect("đọc")[0].2, t, "một lần đọc lỗi không làm mất hay dời nhắc");
-        let ra = den_han(&k, t + 30, |h| Some(h.nguoi != "C"));
+        assert!(den_han_moi(&k, t + 30, |_| None).is_empty());
+        assert_eq!(k.cac_hen("B").expect("đọc")[0].luc_toi, t, "một lần đọc lỗi không làm mất hay dời nhắc");
+        let ra = den_han_moi(&k, t + 30, |h| Some(h.nguoi != "C"));
         let gui: Vec<(String, String, Toi)> = ra.into_iter().map(|(h, c)| (h.nguoi, h.noi_gui, c)).collect();
-        assert_eq!(gui, vec![("A".into(), "a".into(), Toi::Bao("⏰ Nhắc: việc của a".into())), ("B".into(), "b".into(), Toi::Bao("⏰ Nhắc: việc của b".into()))]);
-        assert!(den_han(&k, t + 90, |_| Some(true)).is_empty(), "không nhắc hai lần");
+        assert_eq!(gui, vec![("A".into(), "a".into(), Toi::Bao("⏰ Đến giờ: việc của a".into())), ("B".into(), "b".into(), Toi::Bao("⏰ Đến giờ: việc của b".into()))]);
+        assert!(den_han_moi(&k, t + 90, |_| Some(true)).is_empty(), "không nhắc hai lần");
         // Hai vòng nền cùng đọc thấy một lần nhắc: chỉ vòng dời được mốc mới được làm.
-        let b = k.cac_hen("B").expect("đọc")[0].clone();
-        assert!(!k.doi_hen(b.0, t, Some(t + 172_800)).expect("ghi"), "mốc cũ đã có vòng khác nhận");
-        assert!(!k.doi_hen(b.0, t, None).expect("ghi"));
+        let cu = Hen { luc_toi: t, ..k.cac_hen("B").expect("đọc")[0].clone() };
+        assert!(!k.doi_hen(&cu, Some((t + 172_800, t + 172_800))).expect("ghi"), "mốc cũ đã có vòng khác nhận");
+        assert!(!k.doi_hen(&cu, None).expect("ghi"));
         assert_eq!(k.cac_hen("A").expect("đọc").len(), 1, "nhắc một lần đã gửi thì xoá, còn nhắc sau");
-        assert_eq!(k.cac_hen("B").expect("đọc")[0].2, t + 86_400, "nhắc lặp dời sang ngày sau");
+        assert_eq!(k.cac_hen("B").expect("đọc")[0].luc_toi, t + 86_400, "nhắc lặp dời sang ngày sau");
         assert!(k.cac_hen("C").expect("đọc").is_empty(), "mất quyền thì xoá");
-        let ra = den_han(&k, t + 3600 + 600, |_| Some(true));
+        let ra = den_han_moi(&k, t + 3600 + 600, |_| Some(true));
         assert!(ra.len() == 1 && matches!(&ra[0].1, Toi::Bao(c) if c.ends_with("(trễ 10 phút)")), "{ra:?}");
         // Trễ quá lâu: bỏ lần đó, nhắc lặp vẫn còn.
-        assert!(den_han(&k, t + 86_400 + TRE_BO + 60, |_| Some(true)).is_empty());
+        assert!(den_han_moi(&k, t + 86_400 + TRE_BO + 60, |_| Some(true)).is_empty());
         assert_eq!(k.cac_hen("B").expect("đọc").len(), 1);
+        // Nhắc một lần thì báo là đã lỡ, kèm giờ hẹn.
+        k.them_hen(&hen("F", "f", t, ""), t).expect("ghi");
+        let ra = den_han_moi(&k, t + TRE_BO + 60, |_| Some(true));
+        assert!(ra.len() == 1 && matches!(&ra[0].1, Toi::Bao(c) if c.contains("lỡ một nhắc hẹn lúc 18:00 25/12/2026") && c.contains("việc của f")), "{ra:?}");
         // Việc hẹn: đúng giờ thì làm (kèm ghi chú trễ nhỏ); trễ quá ngưỡng việc thì không làm, báo người đặt.
         let viec = |luc: i64| Hen { viec: r#"["nha.den","tat",{}]"#.into(), ..hen("E", "e", luc, "") };
         for h in [viec(t), viec(t + 1)] {
             k.them_hen(&h, t).expect("ghi");
         }
-        let ra = den_han(&k, t + 6 * 60, |_| Some(true));
-        assert_eq!(ra.iter().map(|x| &x.1).collect::<Vec<_>>(), vec![&Toi::Lam(" (trễ 6 phút)".into()), &Toi::Lam(" (trễ 5 phút)".into())]);
+        // Hai việc cùng một đích: làm xong việc trước mới nhận việc sau, đúng thứ tự; đích bận không mất việc.
+        let mut ban = HashSet::new();
+        let xet = |ban: &mut HashSet<String>| den_han(&k, t + 6 * 60, ban, |_| Some(true)).into_iter().map(|x| Toi::Lam(x.2)).collect::<Vec<_>>();
+        assert_eq!(xet(&mut ban), vec![Toi::Lam(" (trễ 6 phút)".into())]);
+        assert!(xet(&mut ban).is_empty() && k.cac_hen("E").expect("đọc").len() == 1);
+        assert!(ban.remove("nha.den"));
+        assert_eq!(xet(&mut ban), vec![Toi::Lam(" (trễ 5 phút)".into())]);
         k.them_hen(&viec(t), t).expect("ghi");
-        let ra = den_han(&k, t + TRE_BO_VIEC + 60, |_| Some(true));
+        let ra = den_han_moi(&k, t + TRE_BO_VIEC + 60, |_| Some(true));
         assert!(ra.len() == 1 && matches!(&ra[0].1, Toi::Bao(c) if c.contains("Bỏ việc hẹn")), "{ra:?}");
         // Trần mỗi người; xoá hết là xoá cả nhắc.
         for i in 0..super::super::kho::HEN_MOI_NGUOI {
@@ -348,5 +739,172 @@ mod tests {
         assert_eq!(k.them_hen(&hen("D", "d", t, ""), t).expect("ghi"), None);
         k.xoa_het("D").expect("xoá");
         assert!(k.cac_hen("D").expect("đọc").is_empty());
+    }
+
+    #[test]
+    fn doc_moc_nhac_truoc() {
+        for (v, ra) in [
+            (json!("60,30,15,0"), vec![60, 30, 15, 0]),
+            (json!(" 0, 15 ,60,15"), vec![60, 15, 0]),
+            (json!([120, "0"]), vec![120, 0]),
+            (json!(0), vec![0]),
+            (json!("10080"), vec![10_080]),
+        ] {
+            assert_eq!(doc_truoc(&v), Ok(ra), "{v}");
+        }
+        for sai in [json!(""), json!([]), json!("60;30"), json!("-5"), json!("30.5"), json!(10_081), json!([15, null]), json!("1,2,3,4,5,6,7"), json!({"phut": 5})] {
+            assert!(doc_truoc(&sai).is_err(), "{sai}");
+        }
+        assert_eq!(doc_truoc(&json!("1,1,2,3,4,5,6")).map(|x| x.len()), Ok(6), "đếm sau khi bỏ trùng");
+        assert_eq!((ta_phut(1440 + 90), ta_phut(60), ta_phut(45)), ("1 ngày 1 giờ 30 phút".into(), "1 giờ".into(), "45 phút".into()));
+    }
+
+    /// Đặt nhắc có mốc như lúc người dùng nhờ; trả dòng xác nhận.
+    fn dat(k: &Kho, gio_hen: i64, truoc: &[i64], lap: Lap, bay_gio: i64) -> String {
+        let (luc_toi, gio, qua) = moc_dau(&lap, gio_hen, truoc, bay_gio).expect("còn ở phía trước");
+        let mut h = Hen { gio, truoc: ma_truoc(truoc), noi_dung: "họp".into(), ..hen("A", "a", luc_toi, &ma(&lap)) };
+        h.id = k.them_hen(&h, bay_gio).expect("ghi").expect("còn chỗ");
+        dong_hen("Đã hẹn", &h, qua, bay_gio)
+    }
+
+    /// Vòng nền quét mỗi phút từ `tu` tới `den`, tay đồng hồ: (giờ, tin) của mọi tin đã gửi.
+    fn quet(k: &Kho, tu: i64, den: i64) -> Vec<(String, String)> {
+        let mut ra = Vec::new();
+        for t in (tu..=den).step_by(60) {
+            for (_, toi) in den_han_moi(k, t, |_| Some(true)) {
+                let Toi::Bao(c) = toi else { panic!("nhắc tin không phải việc") };
+                ra.push((ta_gio(t)[..5].to_string(), c));
+            }
+        }
+        ra
+    }
+
+    fn cap(ds: &[(&str, &str)]) -> Vec<(String, String)> {
+        ds.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    #[test]
+    fn nhac_du_cac_moc_moi_moc_mot_lan() {
+        let k = tam("moc");
+        let t = gio("2026-12-25 16:00");
+        let xn = dat(&k, t, &[60, 30, 15, 0], Lap::Mot, gio("2026-12-25 10:00"));
+        assert!(xn.contains("lúc 16:00 25/12/2026, một lần: họp\n↳ Nhắc trước 1 giờ, 30 phút, 15 phút và đúng giờ"), "{xn}");
+        let du = cap(&[("15:00", "⏰ Còn 1 giờ: họp (16:00)"), ("15:30", "⏰ Còn 30 phút: họp (16:00)"), ("15:45", "⏰ Còn 15 phút: họp (16:00)"), ("16:00", "⏰ Đến giờ: họp")]);
+        assert_eq!(quet(&k, gio("2026-12-25 10:00"), t + 3600), du);
+        assert!(k.cac_hen("A").expect("đọc").is_empty(), "hết mốc thì hết nhắc");
+
+        // Mốc đã qua lúc đặt thì bỏ; quét trễ vài chục giây vẫn nói đúng số phút.
+        let xn = dat(&k, t, &[60, 30, 15, 0], Lap::Mot, t - 20 * 60);
+        assert!(xn.ends_with("↳ Nhắc trước 15 phút và đúng giờ"), "{xn}");
+        assert_eq!(quet(&k, t - 20 * 60 + 40, t + 120), cap(&[("15:45", "⏰ Còn 15 phút: họp (16:00)"), ("16:00", "⏰ Đến giờ: họp")]));
+        let xn = dat(&k, t, &[60, 30, 15, 0], Lap::Mot, t - 600);
+        assert!(xn.ends_with("↳ Nhắc đúng giờ"), "{xn}");
+        assert_eq!(quet(&k, t - 600, t + 600), cap(&[("16:00", "⏰ Đến giờ: họp")]));
+
+        // Mọi mốc người dùng chọn đã qua mà giờ hẹn còn phía trước: nói rõ, và nhắc đúng giờ.
+        let xn = dat(&k, t, &[120], Lap::Mot, t - 600);
+        assert!(xn.ends_with("Các mốc nhắc trước đã qua rồi nên em nhắc đúng giờ"), "{xn}");
+        assert_eq!(quet(&k, t - 600, t + 600), cap(&[("16:00", "⏰ Đến giờ: họp")]));
+        // Chỉ nhắc trước thì đúng giờ im lặng.
+        dat(&k, t, &[120], Lap::Mot, t - 3 * 3600);
+        assert_eq!(quet(&k, t - 3 * 3600, t + 600), cap(&[("14:00", "⏰ Còn 2 giờ: họp (16:00)")]));
+    }
+
+    #[test]
+    fn nhac_lap_moi_lan_du_moc_ke_ca_moc_roi_sang_hom_truoc() {
+        // 00:20 mỗi ngày: mốc 60 và 30 phút rơi vào đêm hôm trước.
+        let k = tam("moc-lap");
+        let dau = gio("2026-12-26 00:20");
+        dat(&k, dau, &[60, 30, 0], Lap::Ngay, gio("2026-12-25 12:00"));
+        let mot_dem = [("23:20", "⏰ Còn 1 giờ: họp (00:20 26/12)"), ("23:50", "⏰ Còn 30 phút: họp (00:20 26/12)"), ("00:20", "⏰ Đến giờ: họp")];
+        let ra = quet(&k, gio("2026-12-25 12:00"), gio("2026-12-27 12:00"));
+        assert_eq!(ra[..3], cap(&mot_dem)[..]);
+        assert_eq!(ra[3..].iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["23:20", "23:50", "00:20"], "đêm sau đủ mốc: {ra:?}");
+        k.xoa_het("A").expect("xoá");
+
+        // Nhắc trước đúng một chu kỳ: hai lần hẹn gối nhau, không lần nào mất mốc, không lần nào nhắc đôi.
+        dat(&k, gio("2026-12-27 08:00"), &[1440, 0], Lap::Ngay, gio("2026-12-25 12:00"));
+        let ra = quet(&k, gio("2026-12-25 12:00"), gio("2026-12-28 12:00"));
+        assert_eq!(ra, cap(&[
+            ("08:00", "⏰ Còn 1 ngày: họp (08:00 27/12)"),
+            ("08:00", "⏰ Đến giờ: họp\n⏰ Còn 1 ngày: họp (08:00 28/12)"),
+            ("08:00", "⏰ Đến giờ: họp\n⏰ Còn 1 ngày: họp (08:00 29/12)"),
+        ]));
+        k.xoa_het("A").expect("xoá");
+        // Chỉ nhắc trước một ngày cho việc hằng ngày: mốc của mai trùng giờ hẹn hôm nay, không được thành «đến giờ».
+        dat(&k, gio("2026-12-27 08:00"), &[1440], Lap::Ngay, gio("2026-12-25 12:00"));
+        let ra = quet(&k, gio("2026-12-25 12:00"), gio("2026-12-28 12:00"));
+        assert!(ra.len() == 3 && ra.iter().all(|x| x.1.starts_with("⏰ Còn 1 ngày: họp") && !x.1.contains("Đến giờ")), "{ra:?}");
+        k.xoa_het("A").expect("xoá");
+        // Hằng tuần, nhắc trước một ngày: đúng thứ Hai, mốc rơi vào Chủ nhật.
+        dat(&k, gio("2026-12-28 07:00"), &[1440], Lap::Tuan(vec![1]), gio("2026-12-25 12:00"));
+        let ra = quet(&k, gio("2026-12-25 12:00"), gio("2027-01-04 12:00"));
+        assert_eq!(ra, cap(&[("07:00", "⏰ Còn 1 ngày: họp (07:00 28/12)"), ("07:00", "⏰ Còn 1 ngày: họp (07:00 04/01)")]));
+    }
+
+    #[test]
+    fn may_tat_qua_nhieu_moc_chi_mot_tin_theo_luc_bat_lai() {
+        let t = gio("2026-12-25 16:00");
+        for (ten, bat_lai, tin) in [
+            ("truoc", t - 20 * 60, "⏰ Còn 20 phút: họp (16:00)"),
+            ("sau", t + 10 * 60, "⏰ Đến giờ: họp (trễ 10 phút)"),
+            ("lau", t + 7 * 3600, "⏰ Em lỡ một nhắc hẹn lúc 16:00 25/12/2026 vì lúc đó không chạy: họp"),
+        ] {
+            let k = tam(&format!("tat-{ten}"));
+            dat(&k, t, &[60, 30, 15, 0], Lap::Mot, t - 5 * 3600);
+            // Kho mở lại từ đĩa mỗi lần gọi: mốc đã gửi sống qua khởi động lại.
+            let ra = den_han_moi(&k, bat_lai, |_| Some(true));
+            assert_eq!(ra.into_iter().map(|x| x.1).collect::<Vec<_>>(), [Toi::Bao(tin.into())], "{ten}");
+            assert!(den_han_moi(&k, bat_lai, |_| Some(true)).is_empty(), "không gửi lại");
+            let con = quet(&k, bat_lai + 60, t + 8 * 3600).len();
+            assert_eq!(con, if ten == "truoc" { 2 } else { 0 }, "{ten}: chỉ còn mốc chưa tới");
+        }
+        // Lặp mỗi ngày, tắt ba ngày rồi bật lại giữa hai mốc của hôm nay: một tin về hôm nay.
+        let k = tam("tat-lap");
+        dat(&k, t, &[60, 30, 15, 0], Lap::Ngay, t - 5 * 3600);
+        let ra = den_han_moi(&k, t + 3 * 86_400 - 40 * 60, |_| Some(true));
+        assert_eq!(ra.into_iter().map(|x| x.1).collect::<Vec<_>>(), [Toi::Bao("⏰ Còn 40 phút: họp (16:00)".into())]);
+        assert_eq!(k.cac_hen("A").expect("đọc")[0].luc_toi, t + 3 * 86_400 - 30 * 60);
+        // Việc hẹn lặp: hôm qua lỡ, hôm nay vẫn đúng giờ thì vẫn làm.
+        k.them_hen(&Hen { viec: r#"["nha.den","tat",{}]"#.into(), ..hen("E", "e", t, "ngay") }, t).expect("ghi");
+        let ra = den_han_moi(&k, t + 86_400 + 60, |h| Some(h.nguoi == "E"));
+        assert_eq!(ra.into_iter().map(|x| x.1).collect::<Vec<_>>(), [Toi::Lam(String::new())]);
+    }
+
+    /// Đổi mốc cho nhắc đã đặt: tính lại lần kế từ giờ hẹn thật, kể cả khi mốc cũ của hôm nay đã qua.
+    #[test]
+    fn doi_moc_nhac_da_dat() {
+        let k = tam("doi-moc");
+        let t = gio("2026-12-25 16:00");
+        dat(&k, t, &[60], Lap::Ngay, t - 5 * 3600);
+        assert_eq!(quet(&k, t - 3600, t - 3000).len(), 1);
+        let h = k.cac_hen("A").expect("đọc")[0].clone();
+        assert_eq!((h.gio_hen(), h.luc_toi), (t, t + 86_400 - 3600), "giờ hẹn hôm nay còn phía trước dù mốc của nó đã nhắc");
+        let (luc_toi, gio_hen, qua) = moc_dau(&Lap::Ngay, h.gio_hen(), &[15, 0], t - 3000).expect("còn");
+        assert_eq!((luc_toi, gio_hen, qua), (t - 900, t, false));
+        assert!(k.doi_moc(&h, "15,0", luc_toi, gio_hen).expect("ghi"));
+        assert!(!k.doi_moc(&h, "0", t, t).expect("ghi"), "dòng đã khác lúc đọc");
+        assert!(!k.doi_hen(&h, None).expect("ghi"), "vòng nền cầm bản cũ không được xoá nhắc vừa đổi");
+        assert_eq!(quet(&k, t - 2940, t + 60).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["15:45", "16:00"]);
+    }
+
+    /// Kho của bản cũ, bảng `hen` chưa có hai cột mới: nâng cấp tại chỗ, nhắc cũ vẫn đúng giờ, một tin.
+    #[test]
+    fn nang_cap_kho_cu_giu_nhac_dung_gio() {
+        let k = tam("kho-cu");
+        let t = gio("2026-12-25 16:00");
+        k.kiem().expect("tạo thư mục");
+        let p = std::env::temp_dir().join(format!("w2a-tro-ly-hen-kho-cu-{}", std::process::id())).join("tro_ly.sqlite");
+        let c = rusqlite::Connection::open(p).expect("mở");
+        c.execute_batch(&format!(
+            "DROP TABLE hen; CREATE TABLE hen (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, module TEXT NOT NULL, ma_nguoi TEXT NOT NULL, noi_gui TEXT NOT NULL, noi_dung TEXT NOT NULL, luc_toi INTEGER NOT NULL, lap TEXT NOT NULL, luc INTEGER NOT NULL, viec TEXT NOT NULL DEFAULT '');
+             INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc) VALUES ('A', 'kenh', 'a', 'a', 'họp', {t}, '', 1), ('A', 'kenh', 'a', 'a', 'tập', {t} + 60, 'ngay', 1);"
+        ))
+        .expect("kho cũ");
+        let ds = k.cac_hen("A").expect("nâng cấp");
+        assert_eq!(ds.iter().map(|h| (h.gio_hen(), h.truoc.as_str())).collect::<Vec<_>>(), [(t, "0"), (t + 60, "0")]);
+        assert_eq!(quet(&k, t - 2 * 3600, t + 600), cap(&[("16:00", "⏰ Đến giờ: họp"), ("16:01", "⏰ Đến giờ: tập")]));
+        let ds = k.cac_hen("A").expect("đọc");
+        assert_eq!((ds.len(), ds[0].luc_toi, ds[0].gio_hen()), (1, t + 60 + 86_400, t + 60 + 86_400));
     }
 }

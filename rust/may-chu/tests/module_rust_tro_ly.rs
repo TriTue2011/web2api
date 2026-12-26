@@ -628,7 +628,7 @@ async fn so_trong_cau_tra_loi_bia_thi_gui_du_lieu_dung_thi_giu() {
         if t.contains("VỪA NHẮN\nnhac") && !t.contains("KẾT QUẢ") {
             json!({"hen": {"sau_phut": 47, "noi_dung": "tưới cây"}, "tra_loi": "Dạ."})
         } else if t.contains("VỪA NHẮN\nxem nhac") && !t.contains("KẾT QUẢ") {
-            json!({"xem_hen": true})
+            json!({"xem_hen": true, "tim": "đèn bếp"})
         } else if t.contains("VỪA NHẮN\nxem nhac") {
             // Chép đúng dòng nhắc trong KẾT QUẢ: số giờ, ngày đến từ dữ liệu hệ thống.
             let dong = t.lines().find(|d| d.starts_with("- h")).unwrap_or("").to_string();
@@ -766,7 +766,7 @@ async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
     assert_eq!(hen_trong_kho(&c).len(), 2);
     assert!(c.nha.da_lam().is_empty());
     let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
-    rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
+    rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET gio = 0, truoc = '0', luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
     let truoc = c.kenh.0.lock().expect("khoá").len();
     let mut moi = Vec::new();
     for _ in 0..200 {
@@ -780,7 +780,7 @@ async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let moi_het = c.kenh.0.lock().expect("khoá")[truoc..].to_vec();
     assert_eq!(moi_het.len(), 2, "đúng hai tin, mỗi người một: {moi_het:?} / {moi:?}");
-    assert!(moi_het.contains(&("me".into(), "⏰ Nhắc: uống thuốc".into())), "{moi_het:?}");
+    assert!(moi_het.contains(&("me".into(), "⏰ Đến giờ: uống thuốc".into())), "{moi_het:?}");
     assert!(moi_het.contains(&("chu".into(), "⏰ Đã làm theo hẹn: Bật · Đèn bếp".into())), "{moi_het:?}");
     assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat".to_string()]);
     assert!(hen_trong_kho(&c).is_empty(), "nhắc một lần xong thì hết");
@@ -796,7 +796,7 @@ async fn nhieu_nguoi_cung_gio_khong_ai_mat_nhac() {
     assert_eq!(hen_trong_kho(&c).len(), DONG_NGUOI.len());
     let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
     let truoc = c.kenh.0.lock().expect("khoá").len();
-    rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
+    rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET gio = 0, truoc = '0', luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
     // Đủ cho nhịp 1 s, lượt gửi 400 ms, một lần chờ chỗ 1 s, và một nhịp nữa để thấy không có tin thừa.
     tokio::time::sleep(Duration::from_secs(6)).await;
     let mut toi: Vec<String> = c.kenh.0.lock().expect("khoá")[truoc..].iter().map(|(n, _)| n.clone()).collect();
@@ -980,7 +980,7 @@ async fn viec_hen_toi_dich_treo_khong_lam_tre_viec_hen_khac() {
     assert_eq!(hen_trong_kho(&c).len(), 3);
     let truoc = c.kenh.0.lock().expect("khoá").len();
     let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
-    rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
+    rusqlite::Connection::open(&p).expect("kho").execute("UPDATE hen SET gio = 0, truoc = '0', luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", []).expect("dời giờ");
     let mut moi = Vec::new();
     for _ in 0..100 {
         moi = c.kenh.0.lock().expect("khoá")[truoc..].to_vec();

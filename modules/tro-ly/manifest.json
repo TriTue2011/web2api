@@ -83,6 +83,14 @@
       "mo_ta": "Số việc tối đa trợ lý làm thay cho mỗi người trong một giờ. Chạm trần thì việc mới bị chặn và trợ lý báo lại, để một vòng lặp hỏng không bật tắt thiết bị liên tục."
     },
     {
+      "khoa": "nhac_truoc_phut",
+      "nhan": "Nhắc trước (phút)",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": "60,30,15,0",
+      "mo_ta": "Mỗi lời nhắc được báo vào các mốc này trước giờ hẹn, số phút ngăn bằng dấu phẩy, 0 là đúng giờ. Mỗi mốc từ 0 đến 10080 (một tuần), nhiều nhất 6 mốc. Người nhờ nhắc nói mốc khác thì theo lời họ. Việc hẹn giờ (bật tắt thiết bị) luôn chỉ làm một lần, đúng giờ."
+    },
+    {
       "khoa": "nhip_hen_giay",
       "nhan": "Nhịp xét việc hẹn (giây)",
       "kieu": "chuoi",

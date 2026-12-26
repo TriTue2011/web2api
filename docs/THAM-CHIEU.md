@@ -3498,7 +3498,23 @@ bỏ dấu và chấp nhận lệch một ký tự.
 phần cũ thành bản tóm tắt; sau 3 giờ sáng rút hồ sơ và tối đa 5 điều đáng nhớ từ chính lời người đó (tắt bằng `tu_hoc: false`); câu
 bị nói là sai thành bài học, giữ 180 ngày.
 
-**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `module_nguoi_nha`, `tu_hoc`.
+**Hỏi lại khi mơ hồ.** AI chọn một thiết bị mà câu hợp với thiết bị khác không kém thì mã chặn việc ghi và hỏi chọn 1, 2…; gọi đủ
+tên, vừa dùng xong, hay lượt trước vừa nói rõ thì không hỏi. Câu hỏi nằm trong kho nên khởi động lại vẫn chọn tiếp được, hạn 10 phút.
+
+**Kết quả dài.** Phần chưa đọc của một kết quả dài được giữ một giờ cho đúng người đã hỏi (nhiều nhất 5 kết quả), nên lượt sau bảo «đọc
+tiếp» là đọc được. Khoá, mật khẩu bị che trước khi cất; người đó mất quyền với thiết bị hay công cụ thì không đọc tiếp được nữa.
+
+**Nhắc hẹn.** Mỗi lời nhắc báo ở các mốc `nhac_truoc_phut` (mặc định `60,30,15,0`, 0 là đúng giờ), đổi được ngay lúc nhờ («nhắc trước
+2 tiếng», «chỉ nhắc đúng giờ») hoặc sau khi đã đặt. Mốc đã qua thì bỏ; máy tắt qua nhiều mốc thì chỉ một tin theo lúc bật lại. Việc hẹn
+giờ làm một lần, đúng giờ. Danh sách nhắc và điều nhớ do mã dựng, đánh số 1, 2, 3; «bỏ nhắc số 2», «quên số 1» trỏ đúng danh sách vừa hiện.
+Nhắc cùng lúc của một người gộp một tin. Kênh báo chắc chắn chưa gửi được thì gửi lại thưa dần tới mốc kế hoặc 6 giờ; không chắc đã tới
+(hết giờ chờ, máy tắt lúc đang gửi) thì không gửi lại mà ghi ở danh sách nhắc trong 3 ngày.
+
+**Đọc lại sau khi làm.** Việc trong `tinh_nang` khai được giá trị phải đạt: `"sau_khi_lam": {"gia_tri": ["on"]}`, hoặc theo tham số của
+lệnh: `{"nhiet_do_dat": {"tham_so": "muc", "sai": 0.5, "ten": "nhiệt độ"}}` (tên trường là trường của `trang_thai()`). Trợ lý đọc lại rồi
+nói đúng một trong: đã đổi, vốn đã như vậy, chưa xác nhận được, không làm được. Không khai thì chỉ biết trạng thái có đổi hay không.
+
+**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `module_nguoi_nha`, `tu_hoc`, `nhac_truoc_phut`.
 
 **Thực thể** (chỉ quản trị): `tro_ly.hoi_dap` có `hoi {cau}` để hỏi thử ngay trên web, `cham {ma, ket_qua: dung|sai, ghi_chu?}`,
 `day_ky_nang {ten, khi_nao, noi_dung, chi_chu_nha?}`, `xoa_ky_nang {ten}` và `xoa_tri_nho {nguoi?}`;

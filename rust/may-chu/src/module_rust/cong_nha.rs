@@ -18,6 +18,14 @@ use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
 /// Tin gửi cho một người gặp trần gửi ra thì chờ tối đa chừng này rồi mới bỏ.
 const CHO_LUOT_GUI: Duration = Duration::from_secs(180);
 
+/// Gửi cho một người không xong. `chac_chua_gui`: biết chắc tin chưa tới nơi nhận và gửi lại có ích; `false` khi không biết (hết giờ
+/// chờ, đứt giữa chừng) hoặc nơi nhận từ chối hẳn, lúc đó gửi lại có thể thành hai tin hoặc vô ích.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoiGui {
+    pub chac_chua_gui: bool,
+    pub thong_diep: String,
+}
+
 #[derive(Clone)]
 pub struct CongNha(pub(super) AppState);
 
@@ -108,9 +116,11 @@ impl CongNha {
 
     /// Gửi riêng cho một người, về đúng nơi người đó đã nhắn. Nơi gọi phải lấy `noi_gui` và `nguoi` từ tin người đó gửi, không
     /// từ chữ của AI.
-    pub async fn gui_nguoi(&self, module: &str, noi_gui: &str, nguoi: &str, van_ban: &str) -> Result<(), String> {
+    pub async fn gui_nguoi(&self, module: &str, noi_gui: &str, nguoi: &str, van_ban: &str) -> Result<(), LoiGui> {
         let tin = json!({"van_ban": van_ban, "nguoi_nhan": nguoi});
-        gui_ra::gui_cho_luot(&self.0, module, Some(noi_gui), tin, "tro-ly", CHO_LUOT_GUI).await.map(drop).map_err(|e| e.thong_diep)
+        // Bản tạm: mới phân biệt được trần của cổng. Lỗi của chính kênh (chưa nối được, 429/5xx của API) đều coi là không chắc.
+        let kq = gui_ra::gui_cho_luot(&self.0, module, Some(noi_gui), tin, "tro-ly", CHO_LUOT_GUI).await;
+        kq.map(drop).map_err(|e| LoiGui { chac_chua_gui: e.ma == 429, thong_diep: e.thong_diep })
     }
 
     /// Báo tin cho chủ nhà qua các nơi nhận đã khai ở sổ thiết bị (`cau_hinh_bao.dich`). Tới được một nơi là đạt.
