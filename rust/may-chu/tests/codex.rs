@@ -243,6 +243,8 @@ struct Gia {
     goi: Arc<Mutex<Vec<(HeaderMap, Value)>>>,
     lam_moi: Arc<Mutex<Vec<Value>>>,
     models: Arc<Mutex<Vec<String>>>,
+    da_gui_dau: Arc<tokio::sync::Notify>,
+    gui_tiep: Arc<tokio::sync::Notify>,
 }
 
 fn token(email: &str, exp: u64, so: u32) -> String {
@@ -264,11 +266,17 @@ async fn may_chu(g: Gia) -> u16 {
         };
         let (ma, hd, than) = if ds.len() > 1 { ds.remove(0) } else { ds[0].clone() };
         // «|» trong thân = nghỉ 50 ms, để hai phần tới bằng hai gói mạng riêng.
-        let phan: Vec<String> = than.split('|').map(str::to_string).collect();
-        let than = Body::from_stream(futures_util::stream::unfold(phan.into_iter().enumerate(), |mut p| async move {
+        // «||» thì chờ lượt khác ghi nghỉ xong mới gửi phần sau.
+        let cho = than.contains("||").then(|| (g.da_gui_dau.clone(), g.gui_tiep.clone()));
+        let phan: Vec<String> = than.replace("||", "|").split('|').map(str::to_string).collect();
+        let than = Body::from_stream(futures_util::stream::unfold((phan.into_iter().enumerate(), cho), |(mut p, mut cho)| async move {
             let (i, k) = p.next()?;
+            if i > 0 && let Some((da_gui_dau, gui_tiep)) = cho.take() {
+                da_gui_dau.notify_one();
+                gui_tiep.notified().await;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(if i > 0 { 50 } else { 0 })).await;
-            Some((Ok::<_, std::io::Error>(k), p))
+            Some((Ok::<_, std::io::Error>(k), (p, cho)))
         }));
         let mut r = (StatusCode::from_u16(ma).expect("mã"), than).into_response();
         for (a, v) in hd {
@@ -589,6 +597,149 @@ async fn het_han_muc_chuyen_tai_khoan_va_tra_retry_after_khi_het_ca_hai() {
     let cho: u64 = h["retry-after"].to_str().expect("ra").parse().expect("số");
     assert!((800..=900).contains(&cho), "{cho}");
     assert_eq!(tinh_nang().await.0, json!(true), "mọi tài khoản hết lượt thì các danh sách xếp nơi này xuống cuối");
+}
+
+#[tokio::test]
+async fn het_han_muc_chuyen_tai_khoan_giu_nguyen_nam_tin() {
+    let (t, g, at, _) = dung("cx_429_nam_tin", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![(429, vec![],
+        json!({"error":{"type":"usage_limit_reached","message":"hết lượt"}}).to_string())]);
+    dat(&g, &at[1], vec![tra_chu("từ b")]);
+    let mut y = hoi();
+    let tin = [("user", "hỏi một"), ("assistant", "đáp một"), ("user", "hỏi hai"),
+        ("assistant", "đáp hai"), ("user", "hỏi ba")];
+    y["messages"] = json!(tin.iter().map(|(vai, noi_dung)| json!({"role":vai,"content":noi_dung})).collect::<Vec<_>>());
+    let (st, _, b) = goi(&app(t.path()), y).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(chu(&b), "từ b");
+    let goi = g.goi.lock().expect("lock");
+    assert_eq!(goi.len(), 2);
+    assert_eq!(goi[0].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[0]));
+    assert_eq!(goi[1].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[1]));
+    assert_eq!(goi[0].1, goi[1].1);
+    let yc = &goi[1].1;
+    assert_eq!(yc["store"], json!(false));
+    let input = yc["input"].as_array().expect("input");
+    assert_eq!(input.len(), tin.len());
+    for (m, (vai, noi_dung)) in input.iter().zip(tin) {
+        assert_eq!(m["role"], vai);
+        assert_eq!(m["content"][0]["text"], noi_dung);
+    }
+}
+
+fn het_han_muc_giua_cau() -> (u16, Vec<(&'static str, String)>, String) {
+    let dau = sse(&[
+        json!({"type":"response.created","response":{}}),
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message"}}),
+        json!({"type":"response.output_text.delta","output_index":0,"delta":"câu trả lời dở"}),
+    ]);
+    let loi = sse(&[
+        json!({"type":"response.failed","response":{"error":{"code":"usage_limit_reached","message":"hết lượt"}}}),
+    ]);
+    (200, vec![], format!("{dau}|{loi}"))
+}
+
+#[tokio::test]
+async fn doc_tron_de_sau_tai_khoan_vua_bi_luot_khac_ghi_nghi() {
+    let (t, g, at, _) = dung("cx_nghi_giua_cau", &[("a", XA), ("b", XA), ("c", XA)]).await;
+    let mut cau_do = het_han_muc_giua_cau();
+    cau_do.2 = cau_do.2.replace('|', "||");
+    let het = || (429, vec![], json!({"error":{"code":"usage_limit_reached","message":"hết lượt"}}).to_string());
+    dat(&g, &at[0], vec![cau_do, het()]);
+    dat(&g, &at[1], vec![het(), tra_chu("từ b")]);
+    dat(&g, &at[2], vec![tra_chu("lượt khác"), tra_chu("từ c")]);
+    let app = app(t.path());
+    let luot_khac = async {
+        g.da_gui_dau.notified().await;
+        let (_, _, b) = goi(&app, hoi()).await;
+        g.gui_tiep.notify_one();
+        assert_eq!(chu(&b), "lượt khác", "{b}");
+    };
+    let ((st, _, b), ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(goi(&app, hoi()), luot_khac)
+    }).await.expect("không được treo khi hai lượt gọi xen nhau");
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(chu(&b), "từ c", "b vừa bị lượt khác ghi nghỉ: {b}");
+    let goi = g.goi.lock().expect("lock");
+    assert_eq!(goi.len(), 5);
+    for ((h, _), i) in goi.iter().zip([0, 0, 1, 2, 2]) {
+        assert_eq!(h["authorization"].to_str().expect("auth"), format!("Bearer {}", at[i]));
+    }
+}
+
+#[tokio::test]
+async fn doc_tron_giu_loi_giua_cau_khi_tai_khoan_con_lai_khong_dung_duoc() {
+    let (t, g, at, _) = dung("cx_giu_loi_giua_cau", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![het_han_muc_giua_cau()]);
+    // Không đặt phản hồi cho b: nhận 401 rồi làm mới thất bại vì refresh token đã dùng.
+    let (st, _, b) = goi(&app(t.path()), hoi()).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{b}");
+    assert_eq!(js(&b)["error"]["code"], json!("usage_limit_reached"), "{b}");
+    assert!(!b.contains("câu trả lời dở"), "{b}");
+    let goi = g.goi.lock().expect("lock");
+    assert_eq!(goi.len(), 2);
+    assert_eq!(goi[0].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[0]));
+    assert_eq!(goi[1].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[1]));
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), 1);
+}
+
+#[tokio::test]
+async fn doc_tron_giu_loi_giua_cau_khi_tai_khoan_con_lai_403_khong_ma() {
+    let (t, g, at, _) = dung("cx_giu_loi_giua_cau_403", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![het_han_muc_giua_cau()]);
+    dat(&g, &at[1], vec![chan_tron()]);
+    let (st, _, b) = goi(&app(t.path()), hoi()).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{b}");
+    assert_eq!(js(&b)["error"]["code"], json!("usage_limit_reached"), "{b}");
+    assert!(!b.contains("câu trả lời dở"), "{b}");
+    let goi = g.goi.lock().expect("lock");
+    assert_eq!(goi.len(), 2);
+    assert_eq!(goi[0].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[0]));
+    assert_eq!(goi[1].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[1]));
+}
+
+#[tokio::test]
+async fn doc_tron_het_han_muc_giua_cau_bo_cau_do_va_chuyen_tai_khoan() {
+    let (t, g, at, _) = dung("cx_het_giua_cau", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![het_han_muc_giua_cau()]);
+    dat(&g, &at[1], vec![tra_chu("Câu trả lời trọn vẹn từ b.")]);
+    let (st, _, b) = goi(&app(t.path()), hoi()).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(chu(&b), "Câu trả lời trọn vẹn từ b.");
+    assert!(!b.contains("câu trả lời dở"), "{b}");
+    let goi = g.goi.lock().expect("lock");
+    assert_eq!(goi.len(), 2);
+    assert_eq!(goi[0].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[0]));
+    assert_eq!(goi[1].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[1]));
+}
+
+#[tokio::test]
+async fn doc_tron_mot_tai_khoan_het_han_muc_giua_cau_chi_goi_mot_lan() {
+    let (t, g, at, _) = dung("cx_het_giua_cau_mot_tk", &[("a", XA)]).await;
+    dat(&g, &at[0], vec![het_han_muc_giua_cau()]);
+    let app = app(t.path());
+    let (st, _, b) = tokio::time::timeout(std::time::Duration::from_secs(5), goi(&app, hoi()))
+        .await.expect("không được treo khi tài khoản duy nhất hết hạn mức");
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{b}");
+    assert_eq!(js(&b)["error"]["code"], json!("usage_limit_reached"));
+    assert!(!b.contains("câu trả lời dở"), "{b}");
+    assert_eq!(g.goi.lock().expect("lock").len(), 1, "không thử lại tài khoản vừa hết hạn mức");
+}
+
+#[tokio::test]
+async fn doc_tron_ca_hai_tai_khoan_het_han_muc_giua_cau_tra_loi_khong_treo() {
+    let (t, g, at, _) = dung("cx_het_giua_cau_ca_hai", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![het_han_muc_giua_cau()]);
+    dat(&g, &at[1], vec![het_han_muc_giua_cau()]);
+    let app = app(t.path());
+    let (st, _, b) = tokio::time::timeout(std::time::Duration::from_secs(5), goi(&app, hoi()))
+        .await.expect("không được treo khi cả hai tài khoản hết hạn mức");
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{b}");
+    assert!(!b.contains("câu trả lời dở"), "{b}");
+    let goi = g.goi.lock().expect("lock");
+    assert_eq!(goi.len(), 2);
+    assert_eq!(goi[0].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[0]));
+    assert_eq!(goi[1].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[1]));
 }
 
 #[tokio::test]

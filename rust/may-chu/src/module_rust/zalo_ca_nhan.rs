@@ -14,7 +14,7 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use super::dich_vu_phu::{DichVuPhu, cach_goi_noi_bo};
-use super::{BoiCanh, BoxFuture, ModuleRust, doc_mang, sach, tach_tin};
+use super::{BoiCanh, BoxFuture, LoiGoi, ModuleRust, doc_mang, kieu_chu, sach};
 use crate::quan_tri::gui_ra::{KenhDich, KenhRaProvider};
 
 /// Trần của cả dịch vụ lẫn cổng kênh vào.
@@ -62,6 +62,18 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     Ok(Arc::new(ZaloCaNhan { id: bc.id.into(), dich_vu, cho_phep, tt: Mutex::default(), bo_qua_nguoi_la: AtomicU64::new(0) }))
 }
 
+/// Chưa mở được kết nối tới dịch vụ.
+const KHONG_NOI_DUOC: &str = "khong_noi_duoc_dich_vu";
+/// Đã nối nhưng hết giờ, đứt giữa chừng hoặc trả lời không đọc được: tin có thể đã đi.
+const MAT_KET_NOI: &str = "mat_ket_noi_dich_vu";
+const CHUA_DANG_NHAP: &str = "chua_dang_nhap";
+const HET_HAN_MUC: &str = "het_han_muc";
+
+/// Dịch vụ chưa đưa tin cho Zalo và gửi lại sau có ích. Dịch vụ kiểm đăng nhập và nhịp gửi TRƯỚC khi gọi Zalo.
+fn chua_toi_zalo(ma: &str) -> bool {
+    [KHONG_NOI_DUOC, CHUA_DANG_NHAP, HET_HAN_MUC].contains(&ma)
+}
+
 impl ZaloCaNhan {
     fn khoa(&self) -> MutexGuard<'_, TrangThai> {
         self.tt.lock().unwrap_or_else(PoisonError::into_inner)
@@ -73,13 +85,16 @@ impl ZaloCaNhan {
         let tra = dv.gui(pt, duong, cach, |yc| match than {
             Some(t) => yc.json(t),
             None => yc,
-        }).await.map_err(|_| "khong_noi_duoc_dich_vu")?;
+        }).await.map_err(|e| match e {
+            LoiGoi::DiaChi | LoiGoi::KhongNoiDuoc => KHONG_NOI_DUOC,
+            _ => MAT_KET_NOI,
+        })?;
         let v = tra.json();
         match tra.ma {
             200 if v["ok"] == true => Ok(v),
             401 => Err("sai_khoa"),
-            409 => Err("chua_dang_nhap"),
-            429 => Err("het_han_muc"),
+            409 => Err(CHUA_DANG_NHAP),
+            429 => Err(HET_HAN_MUC),
             400 => Err("noi_dung_sai"),
             500.. => Err("may_chu_loi"),
             _ => Err("phan_hoi_sai"),
@@ -137,29 +152,35 @@ impl ZaloCaNhan {
         }))
     }
 
-    async fn gui(&self, id: &str, noi_dung: &Value) -> Result<(), &'static str> {
+    /// Lỗi kèm: có chắc tin chưa đi và gửi lại có ích không.
+    async fn gui(&self, id: &str, noi_dung: &Value) -> Result<(), (&'static str, bool)> {
         let tim = || self.khoa().dich.iter().find(|d| d.id == id).map(|d| d.nhom);
         let nhom = match tim() {
             Some(n) => n,
             None => {
-                self.lam_moi_dich().await?;
-                tim().ok_or("dich_sai")?
+                // Chưa tới bước gửi nên mất kết nối ở đây vẫn là chắc chưa gửi.
+                self.lam_moi_dich().await.map_err(|ma| (ma, chua_toi_zalo(ma) || ma == MAT_KET_NOI))?;
+                tim().ok_or(("dich_sai", false))?
             }
         };
         let tep = noi_dung["_tep"].as_array().map_or(&[][..], Vec::as_slice);
         if tep.len() > 1 {
-            return Err("chi_gui_mot_tep");
+            return Err(("chi_gui_mot_tep", false));
         }
-        let van_ban = tach_tin(noi_dung["van_ban"].as_str().unwrap_or(""), VAN_BAN_TOI_DA, 1).pop().unwrap_or_default();
+        let kieu = kieu_chu::tach(noi_dung["van_ban"].as_str().unwrap_or(""), VAN_BAN_TOI_DA, 1).pop().unwrap_or_default();
+        let van_ban = &kieu.chu;
         if van_ban.is_empty() && tep.is_empty() {
-            return Err("noi_dung_sai");
+            return Err(("noi_dung_sai", false));
         }
         let mut than = json!({"thread_id": id, "loai": i32::from(nhom), "van_ban": van_ban});
+        if kieu.co_kieu() {
+            than["kieu_chu"] = kieu.zalo_ca_nhan();
+        }
         if let Some(t) = tep.first() {
             than["tep"] = json!({"ten": sach(t["ten"].as_str().unwrap_or("tep"), 100), "kieu": t["kieu"].as_str().unwrap_or("application/octet-stream"), "du_lieu_base64": t["du_lieu"]});
         }
         // Không tự gửi lại: đứt giữa chừng thì tin có thể đã tới nơi.
-        self.goi(Method::POST, "/gui-tin", Some(&than)).await.map(|_| ())
+        self.goi(Method::POST, "/gui-tin", Some(&than)).await.map(|_| ()).map_err(|ma| (ma, chua_toi_zalo(ma)))
     }
 }
 
@@ -226,9 +247,9 @@ impl KenhRaProvider for ZaloCaNhan {
         Box::pin(async move {
             Ok(match self.gui(&dich.kenh_id, &noi_dung).await {
                 Ok(()) => json!({"ok": true}),
-                Err(ma) => {
+                Err((ma, chac_chua_gui)) => {
                     tracing::warn!(ma, "zalo-ca-nhan: gửi không thành công");
-                    json!({"ok": false, "ma": ma})
+                    json!({"ok": false, "ma": ma, "chac_chua_gui": chac_chua_gui})
                 }
             })
         })

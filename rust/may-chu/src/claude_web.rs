@@ -377,6 +377,9 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
 /// Lỗi một lần gọi đối với vòng chọn tài khoản.
 enum Tiep {
     TaiKhoanKe,
+    /// 403 không kèm mã cấu trúc: có thể do lớp chặn mạng/vùng chứ không do tài khoản. Đổi tài khoản kế nhưng CHƯA đánh dấu
+    /// ai; chỉ ghi sổ khi một tài khoản sau trả lời được (xem `ghi_so_403`).
+    Chan403,
     /// Lỗi phía claude.ai hoặc mạng: thử thêm đúng một tài khoản, không đổ lỗi cho tài khoản nào.
     MayChu,
     Dung,
@@ -435,7 +438,8 @@ impl ClaudeWeb {
         match ma {
             401 => self.bao_loi(tk, LyDo::CanDangNhapLai, None),
             403 if e["details"]["error_code"] == "account_session_invalid" => self.bao_loi(tk, LyDo::CanDangNhapLai, None),
-            403 => self.bao_loi(tk, LyDo::KhongRo, None),
+            // Không có mã cấu trúc: chưa biết lỗi của tài khoản hay của đường mạng, nên chưa đánh dấu (xem `mo`).
+            403 => return (loi, Tiep::Chan403),
             429 => {
                 // «message» là chuỗi JSON có «resetsAt» (giây epoch) khi hết hạn mức.
                 let trong = e["message"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
@@ -456,6 +460,14 @@ impl ClaudeWeb {
             loi = self.loi_het_tai_khoan();
         }
         (loi, Tiep::TaiKhoanKe)
+    }
+
+    /// Một tài khoản sau đã trả lời được trong khi các tài khoản trước nhận 403 không mã: lúc này mới biết lỗi nằm ở chính
+    /// các tài khoản đó, ghi nghỉ có hạn như mọi lỗi lạ (cùng luật `chuyen_tiep_openai::chat_mo`).
+    fn ghi_so_403(&self, cac: &[String]) {
+        for tk in cac {
+            self.bao_loi(tk, LyDo::KhongRo, None);
+        }
     }
 
     fn loi_het_tai_khoan(&self) -> LoiApi {
@@ -656,12 +668,19 @@ impl ClaudeWeb {
         let (client, goc) = ket_noi_ghim(&self.goc, TEN, self.cau_hinh.cho_phep_loopback, timeout, true).await?;
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
+        // Tài khoản nhận 403 không mã trong lượt này, chờ biết tài khoản khác có trả lời được không mới ghi sổ.
+        let mut nghi_403: Vec<String> = Vec::new();
         for (tk, cookie) in self.ung_vien(yc.model.as_deref()) {
             crate::luong_dung::bao_phuc_vu(&tk);
             match self.mo_voi(&client, &goc, &tk, &cookie, &yc, model).await {
-                Ok(m) => return Ok(m),
+                Ok(m) => {
+                    self.ghi_so_403(&nghi_403);
+                    return Ok(m);
+                }
                 Err((l, Tiep::Dung)) => return Err(l),
                 Err((l, Tiep::TaiKhoanKe)) => loi_cuoi = Some(l),
+                // 403 không mã không ghi đè lỗi của tài khoản khác (429 giữ giờ hồi, 401 giữ «cần đăng nhập lại»).
+                Err((_, Tiep::Chan403)) => nghi_403.push(tk.clone()),
                 Err((l, Tiep::MayChu)) => {
                     loi_cuoi = Some(l);
                     if std::mem::replace(&mut da_loi_may_chu, true) {
@@ -669,6 +688,14 @@ impl ClaudeWeb {
                     }
                 }
             }
+        }
+        if loi_cuoi.is_none() && !nghi_403.is_empty() {
+            // Mọi tài khoản thử đều 403 không mã: nói đúng chuyện đó, không bịa lý do «hết tài khoản» và không ghi ai.
+            let tin = format!(
+                "{TEN} từ chối (403) ở cả {} tài khoản đã thử, có thể địa chỉ máy chủ bị chặn; chưa tài khoản nào bị đánh dấu hỏng.",
+                nghi_403.len()
+            );
+            return Err(LoiApi::new(502, tin, Some("api_error"), Some("upstream_forbidden")));
         }
         Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan()))
     }
@@ -785,6 +812,7 @@ impl NhaCungCapChat for ClaudeWeb {
             match self.to_chuc_cua(&client, &goc, "", &cookie_day_du(cookie)).await {
                 Ok(_) => Ok(()),
                 Err((_, Tiep::TaiKhoanKe)) => Err("Claude không nhận cookie này. Đăng nhập lại claude.ai rồi lấy cookie mới.".into()),
+                // 403 trơn: claude.ai từ chối nhưng không nói vì cookie — có thể IP máy chủ bị chặn, không bảo «đăng nhập lại».
                 Err((e, _)) => Err(e.thong_diep),
             }
         })

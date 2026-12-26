@@ -25,6 +25,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::cong_cu_gia_lap;
 use crate::kho::{doc_tep_bi_mat_rel_json, ghi_tep_bi_mat_rel_json};
 use crate::loi::LoiApi;
 use crate::nha_cung_cap::{KetQuaLuong, LuongByte, NhaCungCapChat, PhanHoiChat, PhanHoiTho};
@@ -192,6 +193,151 @@ fn dien_luong(bang: Bang, luong: LuongByte, json: bool) -> LuongByte {
     }))
 }
 
+/// Đếm ký tự nội dung, không tính vỏ JSON, mã lời gọi hay dữ liệu ảnh.
+fn dem_chu(m: &Value) -> usize {
+    let dem = |v: &Value| v.as_str().map_or(0, |s| s.chars().count());
+    let mut n = dem(&m["content"]) + dem(&m["refusal"]) + dem(&m["reasoning_content"]);
+    for p in m["content"].as_array().into_iter().flatten() {
+        n += dem(&p["text"]) + dem(&p["refusal"]);
+    }
+    for t in m["tool_calls"].as_array().into_iter().flatten() {
+        n += dem(&t["function"]["name"]) + dem(&t["function"]["arguments"]);
+    }
+    n
+}
+
+fn dem_vao(than: &Value) -> usize {
+    let mut n: usize = than["messages"].as_array().into_iter().flatten().map(dem_chu).sum();
+    if let Some(tools) = than["tools"].as_array().filter(|a| !a.is_empty()) {
+        n += Value::Array(tools.clone()).to_string().chars().count();
+    }
+    n
+}
+
+fn uoc_tinh(vao: usize, ra: usize) -> Value {
+    let vao = vao.div_ceil(4).max(1);
+    let ra = ra.div_ceil(4).max(1);
+    json!({"prompt_tokens": vao, "completion_tokens": ra, "total_tokens": vao + ra, "uoc_tinh": true})
+}
+
+fn usage_json(raw: Vec<u8>, than: &Value) -> Vec<u8> {
+    let Ok(mut v) = serde_json::from_slice::<Value>(&raw) else { return raw };
+    if !v["usage"].is_null() {
+        return raw;
+    }
+    let Some(ds) = v["choices"].as_array() else { return raw };
+    let ra = ds.iter().map(|c| dem_chu(&c["message"])).sum();
+    v["usage"] = uoc_tinh(dem_vao(than), ra);
+    serde_json::to_vec(&v).unwrap_or(raw)
+}
+
+/// Mỗi phần tử luồng chứa một hoặc nhiều sự kiện trọn vẹn.
+/// Đếm trên nội dung đã điền lại, không giữ cả câu trả lời trong bộ nhớ.
+struct DemLuong {
+    vao: usize,
+    ra: usize,
+    da_co: bool,
+    mau: Value,
+    doc: crate::doc_sse::SuKien,
+}
+
+impl DemLuong {
+    fn moi(than: &Value) -> Self {
+        Self {
+            vao: dem_vao(than),
+            ra: 0,
+            da_co: false,
+            mau: json!({"object": "chat.completion.chunk", "choices": []}),
+            doc: crate::doc_sse::SuKien::default(),
+        }
+    }
+
+    fn nhan(&mut self, v: Value) {
+        if !v["usage"].is_null() {
+            self.da_co = true;
+        }
+        for k in ["id", "created", "model", "system_fingerprint"] {
+            if !v[k].is_null() {
+                self.mau[k] = v[k].clone();
+            }
+        }
+        for c in v["choices"].as_array().into_iter().flatten() {
+            self.ra += dem_chu(&c["delta"]);
+        }
+    }
+
+    /// Trả `None` khi không cần sửa byte đang chuyển tiếp.
+    fn khuc(&mut self, b: &[u8]) -> Option<Vec<u8>> {
+        if self.da_co {
+            return None;
+        }
+        let mut vi_tri = 0;
+        let mut ds = Vec::new();
+        for dong in b.split_inclusive(|c| *c == b'\n') {
+            let d = dong.trim_ascii();
+            let xong = d.strip_prefix(b"data:").is_some_and(|s| s.trim_ascii() == b"[DONE]");
+            self.doc.nhan(if xong { b"" } else { d }, &mut ds);
+            for v in ds.drain(..) {
+                self.nhan(v);
+            }
+            if self.da_co {
+                return None;
+            }
+            if xong {
+                self.da_co = true;
+                self.mau["usage"] = uoc_tinh(self.vao, self.ra);
+                let mut ra = Vec::with_capacity(b.len() + 256);
+                ra.extend_from_slice(&b[..vi_tri]);
+                ra.extend_from_slice(format!("data: {}\n\n", self.mau).as_bytes());
+                ra.extend_from_slice(&b[vi_tri..]);
+                return Some(ra);
+            }
+            vi_tri += dong.len();
+        }
+        None
+    }
+}
+
+fn usage_dem(ph: PhanHoiChat, than: &Value, stream: bool) -> PhanHoiChat {
+    let kem = than["stream_options"]["include_usage"] == true;
+    match ph {
+        PhanHoiChat::Json(raw) if !stream => PhanHoiChat::Json(usage_json(raw, than)),
+        PhanHoiChat::Json(raw) if kem => {
+            let raw = usage_json(raw, than);
+            match crate::hop_dong_json::thanh_sse(&raw, true) {
+                Some(ds) => PhanHoiChat::Sse(ds),
+                None => PhanHoiChat::Json(raw),
+            }
+        }
+        PhanHoiChat::Sse(mut ds) if kem => {
+            let mut dem = DemLuong::moi(than);
+            for b in &mut ds {
+                if let Some(moi) = dem.khuc(b) {
+                    *b = moi;
+                }
+            }
+            PhanHoiChat::Sse(ds)
+        }
+        ph => ph,
+    }
+}
+
+fn usage_luong(kq: KetQuaLuong, than: &Value) -> KetQuaLuong {
+    match kq {
+        KetQuaLuong::Dem(ph) => KetQuaLuong::Dem(usage_dem(ph, than, true)),
+        KetQuaLuong::Luong(l) if than["stream_options"]["include_usage"] == true => {
+            let mut dem = DemLuong::moi(than);
+            KetQuaLuong::Luong(Box::pin(l.map(move |r| {
+                r.map(|b| match dem.khuc(&b) {
+                    Some(moi) => moi.into(),
+                    None => b,
+                })
+            })))
+        }
+        kq => kq,
+    }
+}
+
 /// Một nhà cung cấp dựng sẵn đã đặt sau cổng riêng tư.
 pub(crate) struct CongRa {
     trong: Arc<dyn NhaCungCapChat>,
@@ -230,10 +376,30 @@ impl CongRa {
 
     pub(crate) async fn chat(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
         let (state, module) = (self.state.clone(), self.module.clone());
-        Self::ghi_so(state, module, self.chat_trong(than, stream), |_| (200, None)).await
+        let ph = Self::ghi_so(state, module, self.chat_trong(than, stream), |_| (200, None)).await?;
+        // Chỉ bổ sung số ước lượng sau khi đã ghi sổ.
+        Ok(usage_dem(ph, than, stream))
+    }
+
+    fn can_dich_cong_cu(&self, than: &Value) -> bool {
+        cong_cu_gia_lap::can_dich(than) && !self.trong.cong_cu_goc(than["model"].as_str().unwrap_or(""))
+    }
+
+    /// Model tạo ảnh hay video không gọi công cụ: lời dặn sẽ lẫn vào lời tả ảnh, nên chỉ bỏ `tools`.
+    fn goi_cong_cu(&self, than: &Value) -> bool {
+        let model = than["model"].as_str().unwrap_or("");
+        let ten = |id: &str| id.strip_prefix(self.trong.tien_to()).and_then(|r| r.strip_prefix('/')).unwrap_or(id).to_owned();
+        cong_cu_gia_lap::can_goi(than)
+            && self.trong.danh_sach_models().iter().find(|m| ten(&m.id) == ten(model)).is_none_or(|m| m.kha_nang.iter().any(|k| k == "chat"))
     }
 
     async fn chat_trong(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        let dich = self.can_dich_cong_cu(than);
+        if dich && self.goi_cong_cu(than) {
+            return self.chat_cong_cu(than, stream).await;
+        }
+        let da_dich = dich.then(|| cong_cu_gia_lap::dich(than, false));
+        let than = da_dich.as_ref().unwrap_or(than);
         if let Some(khuon) = crate::hop_dong_json::doc_yeu_cau(than).filter(|_| !self.trong.bao_dam_response_format(than["model"].as_str().unwrap_or(""))) {
             return self.chat_json(than, khuon, stream).await;
         }
@@ -243,6 +409,36 @@ impl CongRa {
             PhanHoiChat::Json(raw) => PhanHoiChat::Json(dien_tho(&bang, raw, json)),
             PhanHoiChat::Sse(ds) if bang.trong() => PhanHoiChat::Sse(ds),
             PhanHoiChat::Sse(ds) => PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat(), json)]),
+        })
+    }
+
+    /// Dịch trước bộ lọc để cả mô tả, khuôn tham số và kết quả lệnh đều qua cổng riêng tư.
+    async fn chat_cong_cu(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        let module = self.module.clone();
+        let json = crate::hop_dong_json::doc_yeu_cau(than).is_some();
+        let gui = cong_cu_gia_lap::dich(than, true);
+        let (ncc, gui, bang) = self.loc_chat(&gui).await?;
+        let raw = match ncc.chat(&gui, false).await? {
+            PhanHoiChat::Json(raw) => raw,
+            PhanHoiChat::Sse(ds) if bang.trong() => return Ok(PhanHoiChat::Sse(ds)),
+            PhanHoiChat::Sse(ds) => return Ok(PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat(), json)])),
+        };
+        let dien_ten = |ten: &str| {
+            let mut v = Value::from(ten);
+            bang.dien_gia_tri(&mut v);
+            v.as_str().unwrap_or(ten).to_owned()
+        };
+        let mut raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dien_ten);
+        if json {
+            // Hợp đồng JSON tự bỏ qua lựa chọn đã có lời gọi công cụ.
+            raw = crate::hop_dong_json::sua_phan_hoi(raw, &module);
+        }
+        // Điền SAU khi tách: đối số lúc này là chuỗi JSON nên giá trị được thoát ký tự.
+        let raw = dien_tho(&bang, raw, json);
+        let kem_usage = than["stream_options"]["include_usage"] == true;
+        Ok(match stream.then(|| crate::hop_dong_json::thanh_sse(&raw, kem_usage)).flatten() {
+            Some(ds) => PhanHoiChat::Sse(ds),
+            None => PhanHoiChat::Json(raw),
         })
     }
 
@@ -269,10 +465,17 @@ impl CongRa {
     /// Luồng trả về là lúc nhà cung cấp đã nhận lượt: tính là một lượt thành công (lỗi giữa luồng không đếm lại).
     pub(crate) async fn chat_luong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
         let (state, module) = (self.state.clone(), self.module.clone());
-        Self::ghi_so(state, module, self.chat_luong_trong(than), |_| (200, None)).await
+        let kq = Self::ghi_so(state, module, self.chat_luong_trong(than), |_| (200, None)).await?;
+        Ok(usage_luong(kq, than))
     }
 
     async fn chat_luong_trong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
+        let dich = self.can_dich_cong_cu(than);
+        if dich && self.goi_cong_cu(than) {
+            return Ok(KetQuaLuong::Dem(self.chat_cong_cu(than, true).await?));
+        }
+        let da_dich = dich.then(|| cong_cu_gia_lap::dich(than, false));
+        let than = da_dich.as_ref().unwrap_or(than);
         if let Some(khuon) = crate::hop_dong_json::doc_yeu_cau(than).filter(|_| !self.trong.bao_dam_response_format(than["model"].as_str().unwrap_or(""))) {
             return Ok(KetQuaLuong::Dem(self.chat_json(than, khuon, true).await?));
         }
@@ -329,6 +532,60 @@ pub(crate) fn dien_tu_xa(bang: &Bang, raw: Vec<u8>) -> Vec<u8> {
 
 pub(crate) fn dien_luong_tu_xa(bang: Bang, luong: LuongByte) -> LuongByte {
     dien_luong(bang, luong, false)
+}
+
+#[cfg(test)]
+mod tests_usage {
+    use super::*;
+
+    #[test]
+    fn usage_json_thieu_va_co_that() {
+        let t = json!({"messages": [{"role": "user", "content": "ếếếếế"}]});
+        let raw = json!({"choices": [{"message": {"content": "abcdefghij"}}]}).to_string().into_bytes();
+        let v: Value = serde_json::from_slice(&usage_json(raw, &t)).expect("JSON");
+        assert_eq!(v["usage"], json!({"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5, "uoc_tinh": true}));
+        assert_eq!(uoc_tinh(0, 0)["total_tokens"], 2);
+        let raw = br#"{ "choices": [], "usage": {"total_tokens": 123} }"#.to_vec();
+        assert_eq!(usage_json(raw.clone(), &t), raw);
+    }
+
+    #[tokio::test]
+    async fn luong_that_dem_tung_khuc_va_khong_ghi_de_usage() {
+        let t = json!({"messages": [{"content": "12345"}], "stream_options": {"include_usage": true}});
+        let a = "data: {\"id\":\"x\",\"choices\":[{\"delta\":{\"content\":\"123\"}}]}\r\n\r\n";
+        let b = "data: {\"choices\":[{\"delta\":{\"content\":\"45678\"}}]}\n\n";
+        let that = "data: {\"choices\":[],\"usage\":{\"total_tokens\":999}}\n\n";
+        let xong = "data: [DONE]\n\n";
+        for co_that in [false, true] {
+            let cuoi = format!("{b}{}{xong}", if co_that { that } else { "" });
+            let ds: Vec<Result<axum::body::Bytes, std::io::Error>> = vec![
+                Ok(axum::body::Bytes::from_static(a.as_bytes())),
+                Ok(cuoi.clone().into()),
+            ];
+            let l: LuongByte = Box::pin(futures_util::stream::iter(ds));
+            let KetQuaLuong::Luong(mut l) = usage_luong(KetQuaLuong::Luong(l), &t) else { panic!("phải giữ luồng") };
+            assert_eq!(l.next().await.expect("khúc").expect("đọc").as_ref(), a.as_bytes());
+            let s = String::from_utf8(l.next().await.expect("khúc").expect("đọc").to_vec()).expect("chữ");
+            assert!(l.next().await.is_none());
+            assert!(s.ends_with(xong));
+            if co_that {
+                assert_eq!(s, cuoi);
+            } else {
+                let k = s.strip_prefix(b).expect("nội dung").strip_suffix(xong).expect("kết thúc");
+                let v: Value = serde_json::from_str(k.strip_prefix("data: ").expect("dữ liệu")).expect("JSON");
+                assert_eq!(v["choices"], json!([]));
+                assert_eq!(v["id"], "x");
+                assert_eq!(v["usage"], json!({"prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4, "uoc_tinh": true}));
+            }
+        }
+    }
+
+    #[test]
+    fn khong_xin_usage_thi_khong_chen() {
+        let ds = vec![b"data: [DONE]\n\n".to_vec()];
+        let PhanHoiChat::Sse(ra) = usage_dem(PhanHoiChat::Sse(ds.clone()), &json!({}), true) else { panic!("phải là SSE") };
+        assert_eq!(ra, ds);
+    }
 }
 
 // ── Đường quản trị ──
