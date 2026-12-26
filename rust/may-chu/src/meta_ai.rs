@@ -422,19 +422,6 @@ fn thay_tep(chu: &str, anh: &[String], video: &[String]) -> String {
     ra + con
 }
 
-/// `da` là phần chữ đã phát mà khung cuối không còn khớp, `cuoi` là phần khung cuối tương ứng. Khung cuối viết lại bằng cách chèn
-/// thêm khối (liên kết ảnh, video) trước chữ đã phát thì trả «phần nối tiếp sau `da`, rồi khối chèn»: mọi chữ của `cuoi` đúng một lần,
-/// khối chèn đứng sau chữ đã gửi (stream không rút lại được). Chỉ nhận khi `da` mở đầu một khối (đầu `cuoi` hoặc ngay sau «\n\n»);
-/// không khớp thì `None`, người gọi phát nguyên `cuoi` như trước để không mất chữ.
-fn chen_truoc(da: &str, cuoi: &str) -> Option<String> {
-    if da.is_empty() {
-        return None;
-    }
-    let (vi_tri, _) = cuoi.match_indices(da).find(|(i, _)| cuoi[..*i].ends_with("\n\n") || *i == 0)?;
-    let (chen, sau) = (cuoi[..vi_tri].trim_end_matches('\n'), &cuoi[vi_tri + da.len()..]);
-    Some(if chen.is_empty() { sau.to_string() } else { format!("{sau}\n\n{chen}") })
-}
-
 struct Luot {
     ws: Ws,
     /// Phần chữ đã phát.
@@ -506,11 +493,7 @@ impl Luot {
             if chung == t.chu.len() || (!t.het && chung < self.da_phat.len()) {
                 continue;
             }
-            let mut moi = t.chu.split_off(chung);
-            // Khung cuối chèn liên kết ảnh, video lên TRƯỚC chữ đã gửi: phát lại cả câu sẽ nhân đôi chữ, nên chỉ phát phần nối tiếp rồi phần chèn.
-            if t.het && let Some(noi_tiep) = chen_truoc(&self.da_phat[chung..], &moi) {
-                moi = noi_tiep;
-            }
+            let moi = t.chu.split_off(chung);
             self.da_phat.push_str(&moi);
             return Ok(Some(moi));
         }
