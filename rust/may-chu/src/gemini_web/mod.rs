@@ -1956,6 +1956,7 @@ impl GeminiWebLoi {
                         // Lỗi giữa luồng: sự kiện lỗi rồi đóng, KHÔNG `[DONE]` (như chuyen_tiep_openai::luong_sse) — khách phân biệt
                         // được câu trả lời dở với câu trả lời đủ.
                         ra.phat(chunk_loi(&e.thong_diep)).await;
+                        ra.phat(dong_done()).await;
                         return Ok(PhanHoiChat::Sse(ra.gom));
                     }
                     if matches!(
