@@ -10,15 +10,13 @@
 //! Muse chỉ có một cuộc trò chuyện chính cho mỗi tài khoản, nên các lượt trên cùng tài khoản xếp hàng. Lượt trước chưa được xác
 //! nhận là xong (khách ngắt luồng, hay chỉ im lặng 10 giây) thì khoá được nhả nhưng để lại dấu `DoDang` trong chính khoá: lượt
 //! sau chờ Muse viết xong tin của lượt trước rồi mới lấy mốc, để không gom nhầm tin muộn của người khác. Muse vẫn nhớ chéo
-//! giữa các lượt (chủ máy chốt giữ), chỉ là tin trả lời không bị trộn. Lượt vẽ bỏ cuộc mà chưa thấy ảnh thì ảnh có thể tới muộn dưới
-//! mã tin mới: lượt sau dùng tài khoản khác, hết tài khoản khác thì chờ ảnh đó hoặc hết hạn của lượt vẽ. Ảnh tới sau hạn đó thì không
-//! phân biệt được.
+//! giữa các lượt (chủ máy chốt giữ), chỉ là tin trả lời không bị trộn.
 
 pub(crate) mod cong;
 mod khung;
 mod noise;
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -62,10 +60,6 @@ struct Nhip {
     /// Im lặng bấy lâu sau chữ cuối thì coi là trả lời xong.
     lang: Duration,
     toi_da: Duration,
-    /// Trần tuyệt đối của cả lượt, dù chữ vẫn ra đều: không lượt nào giữ khoá tài khoản mãi.
-    tran: Duration,
-    /// Gửi lời nhắn mà máy ảo không nhận thêm tin nào trong bấy lâu thì coi là nó đã ngừng đọc.
-    gui: Duration,
 }
 
 /// Lượt đã gửi lời nhắn mà chưa được xác nhận xong; nằm trong khoá của tài khoản nên lượt sau luôn thấy.
@@ -75,9 +69,6 @@ struct DoDang {
     moc: u64,
     /// Quá hạn này lượt đó cũng đã tự bỏ cuộc, không ai chờ tin của nó nữa.
     het_han: Instant,
-    /// Lượt vẽ chưa thấy ảnh. Ảnh tới muộn dưới MÃ TIN MỚI và lịch sử không ghi tin nào trả lời lời nhắn nào, nên không lọc được:
-    /// lượt sau phải chờ ảnh đó hoặc hết hạn này (hay dùng tài khoản khác), kẻo nhận nhầm ảnh của người khác.
-    cho_anh: bool,
 }
 
 /// Khoá tài khoản kèm dấu lượt dở dang (nếu có).
@@ -208,15 +199,13 @@ struct Luot {
 }
 
 impl Luot {
-    /// Chữ vừa tăng thêm: hạn `toi_da` chỉ là trần cho lúc CHƯA có chữ nào hoặc Muse đứng im, nên mỗi lần có chữ mới thì tính
-    /// lại từ bây giờ (trả lời dài mà chữ vẫn ra đều không bị cắt giữa chừng), nhưng không bao giờ quá trần cả lượt. Dấu trong khoá đổi theo, kẻo lượt sau tưởng lượt này
+    /// Chữ vừa tăng thêm: hạn tổng `toi_da` chỉ là trần cho lúc CHƯA có chữ nào hoặc Muse đứng im, nên mỗi lần có chữ mới thì tính
+    /// lại từ bây giờ (trả lời dài mà chữ vẫn ra đều không bị cắt giữa chừng). Dấu trong khoá đổi theo, kẻo lượt sau tưởng lượt này
     /// đã quá hạn mà bỏ qua bước chờ.
     fn co_chu_moi(&mut self, nay: Instant) {
         self.chu_cuoi = Some(nay);
-        self.het_han = (nay + self.nhip.toi_da).min(self.bat_dau + self.nhip.tran);
-        if let Some(dd) = self.giu.as_mut() {
-            dd.het_han = self.het_han;
-        }
+        self.het_han = nay + self.nhip.toi_da;
+        *self.giu = Some(DoDang { moc: self.moc, het_han: self.het_han });
     }
 
     fn tron(&self) -> String {
@@ -225,10 +214,9 @@ impl Luot {
         ds.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n\n")
     }
 
-    /// Nghỉ một nhịp rồi hỏi lịch sử thêm một lần, như hai lần hỏi liên tiếp của `ke` (hỏi ngay thì Muse chưa kịp viết tiếp): chữ và ảnh của lượt này y như `truoc` và mọi tin vẫn `completed`. Hỏi lỗi thì
+    /// Hỏi lịch sử thêm một lần (không chờ): chữ và ảnh của lượt này y như `truoc` và mọi tin vẫn `completed`. Hỏi lỗi thì
     /// coi như chưa chắc ⇒ `false`, giữ dấu (an toàn: lượt sau tự chờ).
     async fn con_nguyen(&mut self, truoc: &Value) -> bool {
-        tokio::time::sleep(self.nhip.hoi).await;
         let Ok(sau) = self.cong.hoi(LICH_SU).await else { return false };
         let chup = |v: &Value| {
             let mut chu = BTreeMap::new();
@@ -242,11 +230,8 @@ impl Luot {
     async fn cho_anh(&mut self) -> Result<Vec<Vec<u8>>, Hong> {
         loop {
             let nay = Instant::now();
-            if nay >= self.het_han {
-                return Err(Hong::HetGio);
-            }
-            if self.chu_cuoi.is_some_and(|l| nay - l >= self.nhip.lang * 5) {
-                return Err(Hong::KhongAnh);
+            if nay >= self.het_han || self.chu_cuoi.is_some_and(|l| nay - l >= self.nhip.lang * 5) {
+                return Err(if self.chu_cuoi.is_some() { Hong::KhongAnh } else { Hong::HetGio });
             }
             tokio::time::sleep(self.nhip.hoi).await;
             let v = self.cong.hoi(LICH_SU).await?;
@@ -257,10 +242,6 @@ impl Luot {
                     let b = self.cong.tai(d).await?;
                     yeu_cau::kieu_anh(&b).ok_or(Hong::Dang("tệp Muse gửi không phải ảnh"))?;
                     anh.push(b);
-                }
-                // Ảnh của lượt này đã tới: lượt sau không phải chờ ảnh nữa, chỉ còn chờ Muse viết xong.
-                if let Some(dd) = self.giu.as_mut() {
-                    dd.cho_anh = false;
                 }
                 // Ảnh đã tới và Muse báo mọi tin đã xong: lượt sau không cần chờ lượt này nữa (cùng tiêu chí `ke`).
                 if tat_ca_xong(&v, self.moc, &self.cu) && self.con_nguyen(&v).await {
@@ -287,8 +268,7 @@ impl Luot {
                 return Ok(None);
             }
             if nay >= self.het_han {
-                // Có chữ mà tới đây là chạm trần cả lượt lúc Muse còn viết: báo lỗi, kẻo câu bị cắt trông như câu đủ.
-                return Err(Hong::HetGio);
+                return if self.chu_cuoi.is_some() { Ok(None) } else { Err(Hong::HetGio) };
             }
             tokio::time::sleep(self.nhip.hoi).await;
             // Hai lần hỏi liên tiếp đều thấy mọi tin đã xong, và lần sau không thêm chữ: Muse không viết tiếp tin nào nữa.
@@ -328,10 +308,9 @@ impl Luot {
 
 /// Chờ Muse viết xong lượt trước (xem `DoDang`). Xong khi: hai lần hỏi liên tiếp thấy mọi tin của nó đã `completed` và chữ không
 /// đổi; hoặc đã có tin nhưng chữ đứng yên `lang × 5` (cùng mức `cho_anh`, cho tin không mang `status`); hoặc quá `het_han` của nó.
-/// Lượt vẽ chưa thấy ảnh (`DoDang::cho_anh`) thì chưa tính hai điều đầu cho tới khi ảnh hiện ra: tin «Đang vẽ» có thể đã xong từ lâu.
 /// Không bao giờ chờ lâu hơn lượt trước từng được phép chờ.
 async fn cho_luot_truoc(cong: &mut Cong, dd: DoDang, nhip: Nhip) -> Result<(), Hong> {
-    let (mut xong_truoc, mut truoc) = (false, None);
+    let (mut xong_truoc, mut chu_truoc) = (false, None::<BTreeMap<String, (u64, String)>>);
     let mut doi_cuoi = Instant::now();
     // Không lọc theo mã: ở đây chỉ để biết Muse còn viết hay không, tin viết dở của lượt trước viết tiếp thì càng phải chờ.
     let khong = HashSet::new();
@@ -339,10 +318,7 @@ async fn cho_luot_truoc(cong: &mut Cong, dd: DoDang, nhip: Nhip) -> Result<(), H
         let v = cong.hoi(LICH_SU).await?;
         let mut chu = BTreeMap::new();
         gom_tra_loi(&v, dd.moc, &khong, &mut chu);
-        let anh = duong_anh(&v, dd.moc, &khong);
-        let thieu_anh = dd.cho_anh && anh.is_empty();
-        let nay_co = Some((chu, anh));
-        let doi = truoc != nay_co;
+        let doi = chu_truoc.as_ref() != Some(&chu);
         let xong = tat_ca_xong(&v, dd.moc, &khong);
         let nay = Instant::now();
         if doi {
@@ -350,14 +326,14 @@ async fn cho_luot_truoc(cong: &mut Cong, dd: DoDang, nhip: Nhip) -> Result<(), H
         }
         // Chữ đứng yên `lang × 5` thì thôi chờ, kể cả khi lượt trước chưa có tin nào (soát 26/12: Muse không nhận lời nhắn, hay khách
         // ngắt ngay sau khi gửi ⇒ khoá tài khoản bị giữ tới `het_han` 300 s, chặn mọi người gọi trên tài khoản đó).
-        if !thieu_anh && ((xong && xong_truoc && !doi) || nay - doi_cuoi >= nhip.lang * 5) {
+        if (xong && xong_truoc && !doi) || nay - doi_cuoi >= nhip.lang * 5 {
             return Ok(());
         }
         if nay >= dd.het_han {
             tracing::warn!(module = ID, "muse: lượt trước chưa xong mà đã hết hạn, vẫn tiếp lượt sau");
             return Ok(());
         }
-        (xong_truoc, truoc) = (xong, nay_co);
+        (xong_truoc, chu_truoc) = (xong, Some(chu));
         tokio::time::sleep(nhip.hoi).await;
     }
 }
@@ -428,21 +404,9 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         return;
     }
     let nhip = if noi_bo {
-        Nhip {
-            hoi: Duration::from_millis(20),
-            lang: Duration::from_millis(200),
-            toi_da: Duration::from_secs(3),
-            tran: Duration::from_secs(6),
-            gui: Duration::from_secs(1),
-        }
+        Nhip { hoi: Duration::from_millis(20), lang: Duration::from_millis(200), toi_da: Duration::from_secs(3) }
     } else {
-        Nhip {
-            hoi: Duration::from_secs(2),
-            lang: Duration::from_secs(10),
-            toi_da: Duration::from_secs(300),
-            tran: Duration::from_secs(1800),
-            gui: Duration::from_secs(30),
-        }
+        Nhip { hoi: Duration::from_secs(2), lang: Duration::from_secs(10), toi_da: Duration::from_secs(300) }
     };
     let mw = MuseWeb {
         cho_phep_loopback: cau_hinh.cho_phep_loopback,
@@ -464,7 +428,6 @@ fn phan_loai(e: &Hong) -> (LoiApi, Option<LyDo>) {
         Hong::CanXacMinh => (loi(503, LyDo::CanXacMinh.thong_diep().into(), "no_account_available"), Some(LyDo::CanXacMinh)),
         Hong::Ma(429, _) => (loi(429, LyDo::QuaTai.thong_diep().into(), "rate_limit_exceeded"), Some(LyDo::QuaTai)),
         Hong::HetGio => (loi(504, "không trả lời kịp".into(), "timeout"), None),
-        Hong::GuiDo => (loi(504, "nhận lời nhắn quá chậm, chưa rõ đã tới hay chưa nên không tự gửi lại".into(), "timeout"), None),
         Hong::Ma(ma, buoc) => (loi(502, format!("{buoc} trả mã {ma}"), "upstream_error"), None),
         Hong::KetNoi(buoc) => (loi(502, format!("mất kết nối ở bước {buoc}"), "upstream_unreachable"), None),
         Hong::Dang(tin) => (loi(502, (*tin).into(), "upstream_shape_changed"), None),
@@ -525,13 +488,9 @@ impl MuseWeb {
         ma
     }
 
-    /// `None`: tài khoản còn nợ ảnh của lượt vẽ trước mà người gọi chưa muốn chờ (`cho` tắt); chưa gửi gì.
-    async fn mo_voi(&self, tk: &str, kn: &str, muc: &Value, cho: bool) -> Result<Option<Luot>, Hong> {
+    async fn mo_voi(&self, tk: &str, muc: &Value) -> Result<Luot, Hong> {
         let khoa = self.khoa_tt().ds.iter().find(|t| t.ma == tk).map(|t| Arc::clone(&t.khoa)).ok_or(Hong::Phien)?;
         let mut giu = khoa.lock_owned().await;
-        if !cho && giu.is_some_and(|dd| dd.cho_anh && Instant::now() < dd.het_han) {
-            return Ok(None);
-        }
         // Đọc cookie SAU khi tới lượt: trong lúc xếp hàng có thể đã đăng nhập lại.
         let (cookie, may) =
             self.khoa_tt().ds.iter().find(|t| t.ma == tk).map(|t| (t.cookie.clone(), t.may.clone())).ok_or(Hong::Phien)?;
@@ -545,18 +504,14 @@ impl MuseWeb {
         let moc = truoc["chat_events"].as_array().into_iter().flatten().map(so_thu_tu).max().unwrap_or(0);
         let cu = ma_tin_da_co(&truoc);
         let het_han = Instant::now() + self.nhip.toi_da;
-        // Ghi dấu TRƯỚC khi gửi: huỷ hay lỗi lúc gửi cũng không làm mất dấu. Gửi báo lỗi thì lời nhắn coi như chưa tới Muse; hết giờ
-        // gửi thì KHÔNG chắc, nên dấu ở lại cho lượt sau chờ.
-        *giu = Some(DoDang { moc, het_han, cho_anh: kn == ANH });
+        // Ghi dấu TRƯỚC khi gửi: huỷ hay lỗi lúc gửi cũng không làm mất dấu. Gửi báo lỗi thì lời nhắn coi như chưa tới Muse.
+        *giu = Some(DoDang { moc, het_han });
         let than = json!({"items": muc, "node_id": may, "capabilities": {}});
-        let gui = cong.gui("POST", "/chat/stream", Some(&than), self.nhip.gui);
-        if let Err(e) = tokio::time::timeout(self.nhip.toi_da, gui).await.unwrap_or(Err(Hong::GuiDo)) {
-            if e != Hong::GuiDo {
-                *giu = None;
-            }
+        if let Err(e) = cong.gui("POST", "/chat/stream", Some(&than)).await {
+            *giu = None;
             return Err(e);
         }
-        Ok(Some(Luot {
+        Ok(Luot {
             cong,
             giu,
             nhip: self.nhip,
@@ -568,30 +523,21 @@ impl MuseWeb {
             het_han,
             xong_truoc: false,
             bat_dau: Instant::now(),
-        }))
+        })
     }
 
-    /// Gửi lời nhắn, đổi tài khoản tới khi có tài khoản GỬI ĐƯỢC. Sau đó không đổi nữa để khỏi hỏi Muse hai lần. Tài khoản còn nợ
-    /// ảnh của lượt vẽ trước thì để sau cùng: hết tài khoản khác mới chờ nó.
+    /// Gửi lời nhắn, đổi tài khoản tới khi có tài khoản GỬI ĐƯỢC. Sau đó không đổi nữa để khỏi hỏi Muse hai lần.
     async fn mo(&self, kn: &str, muc: Value) -> Result<Luot, LoiApi> {
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
-        let mut hang: VecDeque<_> = self.ung_vien(kn).into_iter().map(|tk| (tk, false)).collect();
-        while let Some((tk, cho)) = hang.pop_front() {
+        for tk in self.ung_vien(kn) {
             crate::luong_dung::bao_phuc_vu(&tk);
-            let e = match self.mo_voi(&tk, kn, &muc, cho).await {
-                Ok(Some(l)) => return Ok(l),
-                Ok(None) => {
-                    hang.push_back((tk, true));
-                    continue;
-                }
+            let e = match self.mo_voi(&tk, &muc).await {
+                Ok(l) => return Ok(l),
                 Err(e) => e,
             };
             tracing::warn!(module = ID, loi = ?e, "chưa gửi được lời nhắn");
             let (loi, ly_do) = phan_loai(&e);
-            if e == Hong::GuiDo {
-                return Err(loi);
-            }
             if let Some(l) = ly_do {
                 self.khoa_tt().be.bao_loi(&tk, l, kn, None, bay_gio());
                 loi_cuoi = Some(if loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { loi });
