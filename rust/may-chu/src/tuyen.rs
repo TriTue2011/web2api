@@ -242,7 +242,7 @@ pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> 
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
     let mut data = tao_danh_sach_models(&snap, &danh_tinh);
     // Model riêng của module vào SAU khi danh sách chung (kể cả combo) đã dựng xong, và chỉ cho quản trị.
-    if danh_tinh.loai == LoaiNguoiGoi::QuanTri {
+    if danh_tinh.loai == LoaiNguoiGoi::QuanTri || !danh_tinh.id.is_empty() {
         data.extend(crate::v1_model_module::muc_models(&state));
     }
     (
