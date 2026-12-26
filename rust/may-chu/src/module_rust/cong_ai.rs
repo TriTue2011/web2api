@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 use super::cong_nha::CongNha;
 use super::sach;
 use crate::kho;
+use crate::sach_dau_ra::{bo_the_mo_coi, lap_vong};
 use crate::tuyen::{YeuCauJson, chay_chat, tao_danh_sach_models};
-use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
+use crate::xac_thuc::{BoDemDongThoi, DanhTinh, LoaiNguoiGoi};
 
 const HET_GIO: Duration = Duration::from_secs(180);
 /// Khi module để máy chủ tự chọn: thử nhiều nhất ngần này nhà cung cấp.
@@ -73,7 +74,9 @@ impl CongNha {
     }
 
     async fn mot_luot(&self, ai: &DanhTinh, model: &str, tin: &Value) -> Result<TraLoiAi, String> {
-        let giu = self.0.bo_dem_dong_thoi.giu_cho(None).map_err(|e| e.thong_diep)?;
+        // Lượt ngoài đã giữ một chỗ cho cả việc này thì dùng chung chỗ đó: bộ đếm riêng, không trần.
+        let dem = if crate::v1_model_module::da_giu_cho() { BoDemDongThoi::moi(None, None) } else { self.0.bo_dem_dong_thoi.clone() };
+        let giu = dem.giu_cho(None).map_err(|e| e.thong_diep)?;
         let mut snap = kho::nap_snapshot_va_model(&self.0.cau_hinh.data_dir);
         self.0.nha_cung_cap.gop_vao_snapshot(&mut snap);
         let than = json!({"model": model, "messages": tin, "stream": false});
@@ -91,10 +94,17 @@ impl CongNha {
             Value::Array(ds) => ds.iter().filter_map(|p| p["text"].as_str()).collect(),
             _ => String::new(),
         };
+        let bi_cat = c["finish_reason"] == "length";
+        // Hai việc này chỉ làm cho module trong nhà: ở /v1 chỗ lặp và thẻ lẻ có thể là đúng thứ khách hỏi. Lặp tới lúc bị cắt thì câu này
+        // không dùng được, coi như model hỏng để thử model kế.
+        if bi_cat && lap_vong(&chu) {
+            return Err("lặp mãi một đoạn".into());
+        }
+        let chu = bo_the_mo_coi(&chu, tin).to_string();
         if chu.trim().is_empty() {
             return Err("trả về câu rỗng".into());
         }
-        Ok(TraLoiAi { chu, model: model.to_string(), bi_cat: c["finish_reason"] == "length" })
+        Ok(TraLoiAi { chu, model: model.to_string(), bi_cat })
     }
 }
 
