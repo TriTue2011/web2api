@@ -170,6 +170,10 @@ pub trait NhaCungCapChat: Send + Sync {
     fn bao_dam_response_format(&self, _model: &str) -> bool {
         false
     }
+    /// Nguồn nhận `tools` và trả `tool_calls` gốc của API, không cần lõi giả lập.
+    fn cong_cu_goc(&self, _model: &str) -> bool {
+        false
+    }
     fn danh_sach_models(&self) -> Vec<ThongTinModel>;
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a>;
     /// Chat stream chuyển TỪNG KHÚC tới khách. Đổi khoá/nguồn chỉ xảy ra trước khi trả về (trước byte đầu).

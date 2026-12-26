@@ -1468,6 +1468,9 @@ async fn co_module_doc_hop_thu_thi_tu_dien_ma_claude_roi_luu_phien() {
 const KHOA_CHINH_GIA: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 
 /// Như [`tao_app`] nhưng có khoá chính, vì lưu tài khoản thì kho phải mã hoá được.
+/// Giây chờ khi máy đăng nhập báo bận, đặt cho app dựng bởi `tao_app_ma_hoa`.
+const CHO_BAN_GIAY: u64 = 2;
+
 fn tao_app_ma_hoa(du_lieu: &Path, url_dv: &str) -> Router {
     let cau_hinh = CauHinh::tu_tra_cuu(|ten| match ten {
         "WEB2API_DATA" => Some(du_lieu.to_string_lossy().into_owned()),
@@ -1477,6 +1480,8 @@ fn tao_app_ma_hoa(du_lieu: &Path, url_dv: &str) -> Router {
         "GROK_CLI_BIN" => Some("tat".to_owned()),
         "WEB2API_MAY_DANG_NHAP_URL" => Some(url_dv.to_owned()),
         "WEB2API_MAY_DANG_NHAP_KEY" => Some(KHOA_DV_GIA.to_owned()),
+        // Máy bận thì chờ 2 giây (thật là 30) rồi thử lại chính tài khoản đó.
+        "WEB2API_MAY_DANG_NHAP_CHO_BAN_GIAY" => Some(CHO_BAN_GIAY.to_string()),
         _ => None,
     });
     tao_router(AppState::moi(cau_hinh).unwrap())
@@ -1597,11 +1602,22 @@ async fn bam_dung_luc_dang_cho_may_ban_thi_khong_thu_lai() {
     let than = json!({"module_id": "grok-web", "van_ban": format!("dungcho@example.com|{MK_GIA}")});
     let (ma, tho, _) = goi(&app, yc_admin("POST", "/api/tai-khoan/dang-nhap-tu-dong/bat-dau"), Some(than)).await;
     assert_eq!(ma, StatusCode::OK, "{tho}");
-    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    // Chờ lần gọi đầu (máy báo bận) tới nơi, rồi bấm «Dừng» khi lượt còn đang chờ máy hết bận (CHO_BAN_GIAY giây).
+    let mut den = 0;
+    for _ in 0..400 {
+        den = goi_den(&g, "POST", "/v1/grok-web/onboard").len();
+        if den >= 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(den, 1, "lần gọi đầu chưa tới máy giả");
+    // Cho phản hồi «bận» về tới lượt đăng nhập (lượt đang ngủ chờ máy hết bận) rồi mới bấm «Dừng».
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(goi_den(&g, "POST", "/v1/grok-web/onboard").len(), 1);
     let (ma, _, _) = goi(&app, yc_admin("POST", "/api/tai-khoan/dang-nhap-hang-loat/dung"), None).await;
     assert_eq!(ma, StatusCode::OK);
-    // Quá giờ chờ máy bận (30 giây) một chút.
-    tokio::time::sleep(std::time::Duration::from_secs(32)).await;
+    // Quá giờ chờ máy bận (CHO_BAN_GIAY giây) hai giây: nếu «Dừng» không có tác dụng thì lần thử lại đã tới.
+    tokio::time::sleep(std::time::Duration::from_secs(CHO_BAN_GIAY + 2)).await;
     assert_eq!(goi_den(&g, "POST", "/v1/grok-web/onboard").len(), 1);
 }

@@ -54,7 +54,7 @@ const HAN_MO: Duration = Duration::from_secs(600);
 const CALLBACK: &str = "https://antigravity.google/oauth-callback?";
 
 /// Lời dặn luôn đứng ĐẦU prompt (vì vậy prompt không bao giờ mở đầu bằng «-»).
-pub const LOI_DAN: &str = "CHỈ trả lời bằng văn bản thuần. KHÔNG dùng bất kỳ công cụ nào. KHÔNG chạy lệnh. KHÔNG đọc/ghi tệp. KHÔNG duyệt web. Nếu người dùng yêu cầu làm những việc đó, hãy từ chối và giải thích rằng bạn chỉ có thể trả lời bằng văn bản.";
+pub const LOI_DAN: &str = "CHỈ trả lời bằng văn bản thuần. KHÔNG dùng bất kỳ công cụ nào. KHÔNG chạy lệnh. KHÔNG đọc/ghi tệp. KHÔNG duyệt web. Nếu người dùng yêu cầu làm những việc đó, hãy từ chối và giải thích rằng bạn chỉ có thể trả lời bằng văn bản. Ngoại lệ duy nhất: khi tin nhắn có mục [Output protocol] thì cứ viết khối lệnh theo đúng khuôn trong đó, vì khối ấy là chữ trả lời và chương trình của người dùng chạy nó, không phải bạn.";
 
 /// Trần CỨNG của prompt: Linux giới hạn MỘT tham số dòng lệnh ở 128 KiB; cấu hình chỉ hạ được trần, không nâng.
 const PROMPT_TRAN_CUNG: usize = 120 * 1024;

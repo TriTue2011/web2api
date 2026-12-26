@@ -281,7 +281,7 @@ async fn yeu_cau_sai_bao_ro_va_khong_do_loi_cho_tai_khoan() {
     };
     let anh = |url: &str| json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "gì đây"}, {"type": "image_url", "image_url": {"url": url}}]}]});
     for (than, cho) in [
-        (json!({"tools": [{"type": "function", "function": {"name": "x"}}]}), 501),
+        (json!({"tools": [{"type": "function", "function": {"name": "x"}}]}), 200),
         (json!({"model": "grok-cli/khong-co"}), 400),
         (anh("https://example.com/a.png"), 400),
     ] {
