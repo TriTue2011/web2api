@@ -98,6 +98,54 @@ fn json_cua(ph: PhanHoiChat) -> Value {
 }
 
 #[tokio::test]
+async fn test_tam_dung_agy_khong_chay_home_va_bo_dung_chat_duoc_ngay() {
+    let t = Tam::moi("tam-dung");
+    let (ha, hb) = (t.home(0), t.home(1));
+    let (ea, eb) = (format!("tk{}@example.com", 0), format!("tk{}@example.com", 1));
+    let mut cfg = cau_hinh(vec![ha.clone(), hb.clone()]);
+    cfg.emails = vec![ea.clone(), eb.clone()];
+    let a = dung(cfg).await;
+    let than = chat_body("gemini-3.8-flash-high");
+    let dung = |ds: &[&str]| {
+        a.dat_tam_dung(&ds.iter().map(|e| e.to_lowercase()).collect());
+    };
+
+    dung(&[&ea]);
+    let truoc_a = nhat_ky(&ha);
+    let truoc_b = luot_chat(&hb).len();
+    for _ in 0..2 {
+        let v = json_cua(a.chat(&than, false).await.expect("B trả lời"));
+        assert_eq!(v["choices"][0]["message"]["content"], "Đây là câu trả lời giả từ agy.");
+    }
+    // Kể cả lệnh hỏi hạn mức cũng không được dùng HOME của A.
+    assert_eq!(nhat_ky(&ha), truoc_a);
+    assert_eq!(luot_chat(&hb).len(), truoc_b + 2);
+
+    dung(&[&ea, &eb]);
+    let truoc = (nhat_ky(&ha), nhat_ky(&hb));
+    let e = a.chat(&than, false).await.expect_err("cả hai đang dừng");
+    assert_eq!((e.ma, e.code.as_deref()), (503, Some("accounts_paused")));
+    assert_eq!((nhat_ky(&ha), nhat_ky(&hb)), truoc);
+
+    dung(&[]);
+    let so_luot = || luot_chat(&ha).len() + luot_chat(&hb).len();
+    let moc = so_luot();
+    let v = json_cua(a.chat(&than, false).await.expect("chat ngay sau khi bỏ dừng"));
+    assert_eq!(v["choices"][0]["message"]["content"], "Đây là câu trả lời giả từ agy.");
+    assert_eq!(so_luot(), moc + 1);
+    assert!(a.phien_hong().is_empty());
+    assert!(a.nghi(&ea).is_empty() && a.nghi(&eb).is_empty());
+
+    // Buộc dùng lại A, không dựa vào thứ tự chọn tài khoản.
+    dung(&[&eb]);
+    let truoc_a = luot_chat(&ha).len();
+    let truoc_b = nhat_ky(&hb);
+    json_cua(a.chat(&than, false).await.expect("A vẫn dùng được"));
+    assert_eq!(luot_chat(&ha).len(), truoc_a + 1);
+    assert_eq!(nhat_ky(&hb), truoc_b);
+}
+
+#[tokio::test]
 async fn test_chat_thanh_cong_chay_dung_lenh_va_dich_model() {
     let t = Tam::moi("ok");
     let h = t.home(0);
@@ -546,6 +594,30 @@ async fn noi(a: &Arc<dyn NhaCungCapChat>, email: &str) {
     let lk = a.lien_ket().expect("liên kết");
     assert!(lk.mo_dang_nhap(email).await.expect("mở").is_some());
     lk.nhan_dang_nhap(email, CB).await.expect("nối");
+}
+
+#[tokio::test]
+async fn test_tam_dung_roi_bat_lai_khong_nhan_dia_chi_cua_luot_da_huy() {
+    use std::collections::BTreeSet;
+
+    let k = Kho::moi("huy-luot-dang-nhap");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    let email = "agy-gia@example.invalid";
+    assert!(lk.mo_dang_nhap(email).await.expect("mở lượt cấp quyền").is_some());
+    assert_eq!(k.home().len(), 1, "đã tạo HOME tạm cho lượt đang chờ");
+
+    a.dat_tam_dung(&BTreeSet::from([email.to_lowercase()]));
+    a.dat_tam_dung(&BTreeSet::new());
+
+    // Bật lại tài khoản không được khôi phục lượt cấp quyền đã huỷ.
+    assert!(lk.nhan_dang_nhap(email, CB).await.is_err(), "phải từ chối địa chỉ của lượt cũ");
+    assert!(k.home().is_empty(), "phải dọn HOME tạm của lượt đã huỷ");
+    assert!(lk.dung_duoc(email).is_none() && !a.dang_dung());
+
+    let (_st2, b) = k.mo();
+    assert!(b.lien_ket().expect("liên kết").dung_duoc(email).is_none(), "không được lưu phiên mới");
+    assert!(!b.dang_dung());
 }
 
 /// Đợi lượt lấy danh mục model chạy nền xong, kẻo nó đang giữ tài khoản.

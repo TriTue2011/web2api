@@ -84,6 +84,15 @@ fn su_kien(van_ban: &str, anh: &[String], video: &[String]) -> String {
     STANDARD.encode(ma_hoa_proto(&m))
 }
 
+/// Sự kiện giữa chừng: chỉ có chữ, chưa xong.
+fn su_kien_do(van_ban: &str) -> String {
+    let uv = msg(vec![(1, chu("rc_1")), (2, msg(vec![(1, chu(van_ban))]))]);
+    let hop = msg(vec![(2, msg(vec![(1, chu("c_1")), (2, chu("r_1"))])), (5, uv)]);
+    let boc = [4, 4, 1, 7, 2].into_iter().fold(hop, |trong, k| msg(vec![(k, trong)]));
+    let GiaTriProto::Message(m) = boc else { unreachable!() };
+    STANDARD.encode(ma_hoa_proto(&m))
+}
+
 fn khung(v: &Value) -> String {
     let s = v.to_string();
     format!("{}\n{s}", s.len())
@@ -122,6 +131,11 @@ fn google(so: &Chung) -> Router {
         let video = matches!(lay_duong_dan_proto(&nc, &[1, 8, 5, 1, 50]), Some(GiaTriProto::Varint(11)));
         let tep = dem(&nc, &[1, 8, 5, 1, 1], 4);
         s.luot.push((ten.clone(), if ve { "ve" } else if video { "video" } else { "chat" }));
+        if ten.starts_with("sua") {
+            // Gemini sửa đoạn đã viết; chỉ kèm ảnh khi khách gửi tệp.
+            let anh = if tep > 0 { vec![format!("{goc}/anh/1")] } else { vec![] };
+            return khung(&json!([[1, [su_kien_do("Ảnh của Lan")]], [2, [su_kien("Ảnh của Mai!", &anh, &[])]]]));
+        }
         if video {
             let ds = if ten.starts_with("chu") {
                 vec![]
@@ -354,4 +368,18 @@ async fn tai_khoan_khong_tao_duoc_video_thi_thu_tai_khoan_ke() {
     let v = tao_video(&app, json!({"model": "gemini-web/video", "prompt": "b"})).await;
     assert_eq!(v["status"], "completed", "{v}");
     assert_eq!(so.lock().expect("khoá").luot[2].0, "chu-1");
+}
+
+/// Gemini sửa đoạn đã viết: ảnh vẫn nối đúng sau bản chữ cuối, và câu báo «không vẽ», «không tạo video» cũng là bản cuối.
+#[tokio::test(flavor = "multi_thread")]
+async fn gemini_sua_chu_thi_duong_anh_va_video_dung_ban_cuoi() {
+    let (_t, _so, app) = dung(&["sua-1"]).await;
+    let nd = json!([{"type": "text", "text": "Xem"}, {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{PNG_B64}")}}]);
+    let (ma, v) = goi(&app, "/v1/chat/completions", json!({"model": "gemini-web/auto", "messages": [{"role": "user", "content": nd}]})).await;
+    let mong = format!("Ảnh của Mai!\n\n![Ảnh](data:image/png;base64,{PNG_B64})");
+    assert_eq!((ma, &v["choices"][0]["message"]["content"]), (200, &json!(mong)), "{v}");
+    let (ma, v) = goi(&app, "/v1/images/generations", ve("a")).await;
+    assert!(ma == 502 && v["error"]["message"].as_str().is_some_and(|t| t.ends_with("Gemini không vẽ: Ảnh của Mai!")), "{v}");
+    let v = tao_video(&app, json!({"model": "gemini-web/video", "prompt": "a"})).await;
+    assert!(v["error"]["message"].as_str().is_some_and(|t| t.ends_with("Gemini không tạo video: Ảnh của Mai!")), "{v}");
 }
