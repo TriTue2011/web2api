@@ -8,7 +8,7 @@ pub mod tuyen_luu;
 pub mod tuyen_vanhanh;
 
 use axum::Router;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 
 use crate::AppState;
 
@@ -48,6 +48,10 @@ pub fn tao_router() -> Router<AppState> {
         .route(
             "/api/tai-khoan/da-luu/{id}/thu-lai-codex",
             post(tuyen_luu::thu_lai_codex),
+        )
+        .route(
+            "/api/tai-khoan/da-luu/{id}/phien-web",
+            put(tuyen_luu::phien_web).delete(tuyen_luu::phien_web),
         )
         .route(
             "/api/tai-khoan/da-luu/{id}/tam-dung",

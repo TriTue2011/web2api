@@ -14,7 +14,7 @@ use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::ServerName;
 use serde_json::{Map, Value, json};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -49,6 +49,8 @@ const UNG_DUNG: &str = "1522763855472543";
 const HAN_MO: Duration = Duration::from_secs(20);
 /// Im lặng tối đa giữa hai tin của máy chủ; lúc vẽ ảnh có quãng gần mười giây không có tin nào.
 const HAN_IM: Duration = Duration::from_secs(90);
+/// Máy chủ vẫn gửi khung nhịp mà không có khung trả lời nào: chờ tối đa bấy lâu, bằng trần chờ một video của `/v1/videos`.
+const HAN_DU_LIEU: Duration = Duration::from_secs(15 * 60);
 const ANH_TOI_DA_MB: usize = 25;
 const CHAT: &str = "chat";
 /// Tính năng tạo ảnh trong bể tài khoản, tách khỏi chat vì có thể hết lượt riêng.
@@ -216,6 +218,8 @@ struct Noi {
     cong: String,
     tai_len: String,
     cho_phep_loopback: bool,
+    /// Xem [`HAN_DU_LIEU`]; máy giả dùng hạn ngắn.
+    han_du_lieu: Duration,
 }
 
 struct Ws(WebSocketStream<Box<dyn Day>>);
@@ -281,7 +285,7 @@ impl Ws {
     }
 
     async fn gui(&mut self, b: Vec<u8>) -> Result<(), Hong> {
-        self.0.send(Message::binary(b)).await.map_err(|_| Hong::KetNoi)
+        timeout(HAN_MO, self.0.send(Message::binary(b))).await.map_err(|_| Hong::HetGio)?.map_err(|_| Hong::KetNoi)
     }
 
     async fn nhan(&mut self) -> Result<Vec<u8>, Hong> {
@@ -363,13 +367,14 @@ fn cau_hoi(hoi_thoai: &str, che_do: &str, loi_nhan: &str, anh: &[DaTai]) -> Vec<
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Tra {
     chu: String,
+    co_chu: bool,
     anh: Vec<String>,
     video: Vec<String>,
     het: bool,
 }
 
 /// Khung giữa chừng chỉ có các mục hiển thị; khung cuối có thêm bản Markdown trọn vẹn (bảng, mã, công thức).
-fn doc_tra(b: &[u8]) -> Option<Tra> {
+fn doc_tra(b: &[u8], da_phat: &str) -> Option<Tra> {
     let ngoai = doc_pb(b)?;
     let phan = doc_pb(byte_cua(&doc_pb(byte_cua(&ngoai, 1)?)?, 4)?)?;
     let het = ngoai.iter().any(|(k, v)| *k == 3 && matches!(v, GiaTri::So(1)));
@@ -382,7 +387,19 @@ fn doc_tra(b: &[u8]) -> Option<Tra> {
         .collect();
     let video = muc.iter().filter_map(|m| m["video"]["url"].as_str().map(str::to_string)).collect();
     let chu = if het {
-        String::from_utf8_lossy(byte_cua(&phan, 2).unwrap_or_default()).into_owned()
+        let mut chu = String::from_utf8_lossy(byte_cua(&phan, 2).unwrap_or_default()).into_owned();
+        // Mọi mục có chữ phải được đánh dấu hoàn tất và khớp toàn bộ phần đã phát.
+        if chu.trim().is_empty() && !da_phat.is_empty() {
+            let cac_chu: Option<Vec<&str>> = muc
+                .iter()
+                .filter(|m| m["__typename"] == "GenAIMarkdownTextUXPrimitive")
+                .map(|m| m["text"].as_str().filter(|c| c.trim().is_empty() || m["is_final"] == true))
+                .collect();
+            if let Some(cac_chu) = cac_chu && cac_chu.join("\n\n").trim_end() == da_phat {
+                chu = da_phat.to_string();
+            }
+        }
+        chu
     } else {
         // Bảng, mã, công thức chỉ chắc chữ ở bản cuối, nên bản giữa chừng dừng ngay trước mục đầu tiên không phải chữ.
         let mut chu = String::new();
@@ -399,7 +416,9 @@ fn doc_tra(b: &[u8]) -> Option<Tra> {
         }
         chu.trim_end().to_string()
     };
-    Some(Tra { chu, anh, video, het })
+    // Chữ sau ảnh hoặc khối khác vẫn là chữ nháp dù chưa phát được.
+    let co_chu = muc.iter().any(|m| m["__typename"] == "GenAIMarkdownTextUXPrimitive" && m["text"].as_str().is_some_and(|c| !c.trim().is_empty()));
+    Some(Tra { chu, co_chu, anh, video, het })
 }
 
 /// Bản cuối trỏ ảnh, video bằng đường nội bộ của Meta; thay bằng địa chỉ tải được, theo đúng thứ tự.
@@ -422,8 +441,22 @@ fn thay_tep(chu: &str, anh: &[String], video: &[String]) -> String {
     ra + con
 }
 
+/// `da` là phần chữ đã phát mà khung cuối không còn khớp, `cuoi` là phần khung cuối tương ứng. Khung cuối viết lại bằng cách chèn
+/// thêm khối (liên kết ảnh, video) trước chữ đã phát thì trả «phần nối tiếp sau `da`, rồi khối chèn»: mọi chữ của `cuoi` đúng một lần,
+/// khối chèn đứng sau chữ đã gửi (stream không rút lại được). Chỉ nhận khi `da` mở đầu một dòng của `cuoi`;
+/// không khớp thì `None`, người gọi phát nguyên `cuoi` như trước để không mất chữ.
+fn chen_truoc(da: &str, cuoi: &str) -> Option<String> {
+    if da.is_empty() {
+        return None;
+    }
+    let (vi_tri, _) = cuoi.match_indices(da).find(|(i, _)| *i == 0 || cuoi[..*i].ends_with('\n'))?;
+    let (chen, sau) = (cuoi[..vi_tri].trim_end_matches('\n'), &cuoi[vi_tri + da.len()..]);
+    Some(if chen.is_empty() { sau.to_string() } else { format!("{sau}\n\n{chen}") })
+}
+
 struct Luot {
     ws: Ws,
+    han_du_lieu: Duration,
     /// Phần chữ đã phát.
     da_phat: String,
     /// Chữ đã nhận mà chưa phát: đọc trước để lỗi tới ngay từ đầu vẫn đổi được tài khoản.
@@ -444,7 +477,7 @@ impl Luot {
         let hoi_thoai = uuid();
         let mut ws = Ws::mo(noi, khoa, &hoi_thoai).await?;
         ws.gui(cau_hoi(&hoi_thoai, che_do, loi_nhan, &da_tai)).await?;
-        let mut l = Self { ws, da_phat: String::new(), cho: None, anh: Vec::new(), video: Vec::new(), het: false, cuoi: None };
+        let mut l = Self { ws, han_du_lieu: noi.han_du_lieu, da_phat: String::new(), cho: None, anh: Vec::new(), video: Vec::new(), het: false, cuoi: None };
         l.cho = l.doc().await?;
         Ok(l)
     }
@@ -461,19 +494,38 @@ impl Luot {
     /// cuối có thêm liên kết ảnh, video nên không nối nó lên `da_phat` (sẽ lặp chữ); chỉ stream mới phải nối vì chữ đã gửi đi.
     async fn tron(&mut self) -> Result<String, Hong> {
         while self.ke().await?.is_some() {}
-        let da_phat = std::mem::take(&mut self.da_phat);
-        Ok(self.cuoi.take().filter(|c| !c.is_empty()).unwrap_or(da_phat))
+        self.cuoi.take().ok_or(Hong::TuChoi)
     }
 
     async fn doc(&mut self) -> Result<Option<String>, Hong> {
+        let dau = Instant::now();
+        let tran = dau + (self.han_du_lieu * 4).min(Duration::from_secs(30 * 60));
+        // Khung nhịp chỉ chứng minh kết nối còn sống, nên không được lùi hạn này.
+        let mut han = dau + self.han_du_lieu;
+        let mut co_chu = !self.da_phat.is_empty();
+        // Chỉ nhớ khung có chữ gần nhất, bỏ qua khung chỉ có trạng thái.
+        let mut truoc = String::new();
         while !self.het {
-            let b = self.ws.nhan().await?;
+            let han_doc = han.min(tran);
+            if Instant::now() >= han_doc {
+                return Err(Hong::HetGio);
+            }
+            let b = timeout_at(han_doc, self.ws.nhan()).await.map_err(|_| Hong::HetGio)??;
             match b.first() {
                 Some(&KHUNG_HET) => return Err(Hong::TuChoi),
                 Some(&KHUNG_DU_LIEU) => {}
                 _ => continue,
             }
-            let Some(mut t) = b.get(8..).and_then(doc_tra) else { continue };
+            let Some(mut t) = b.get(8..).and_then(|b| doc_tra(b, &self.da_phat)) else { continue };
+            co_chu |= t.co_chu;
+            // Khung không có chữ không xoá chữ trước; ảnh hoặc video mới vẫn là tiến triển.
+            let chu_moi = !t.chu.is_empty() && t.chu != truoc;
+            if t.het || chu_moi || t.anh.len() > self.anh.len() || t.video.len() > self.video.len() {
+                han = Instant::now() + self.han_du_lieu;
+            }
+            if chu_moi {
+                truoc.clone_from(&t.chu);
+            }
             self.het = t.het;
             if t.anh.len() > self.anh.len() {
                 self.anh = t.anh;
@@ -482,18 +534,25 @@ impl Luot {
                 self.video = t.video;
             }
             if t.het {
+                if t.chu.trim().is_empty() {
+                    if co_chu || (self.anh.is_empty() && self.video.is_empty()) {
+                        return Err(Hong::TuChoi);
+                    }
+                    t.chu.clear();
+                }
                 t.chu = thay_tep(&t.chu, &self.anh, &self.video);
                 self.cuoi = Some(t.chu.clone());
-                if t.chu.is_empty() && self.da_phat.is_empty() {
-                    return Err(Hong::TuChoi);
-                }
             }
             // Bản sau thường nối dài bản trước. Bản cuối viết khác đi thì phát tiếp từ chỗ bắt đầu khác, để không mất chữ nào.
             let chung: usize = self.da_phat.chars().zip(t.chu.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
             if chung == t.chu.len() || (!t.het && chung < self.da_phat.len()) {
                 continue;
             }
-            let moi = t.chu.split_off(chung);
+            let mut moi = t.chu.split_off(chung);
+            // Khung cuối chèn liên kết ảnh, video lên TRƯỚC chữ đã gửi: phát lại cả câu sẽ nhân đôi chữ, nên chỉ phát phần nối tiếp rồi phần chèn.
+            if t.het && let Some(noi_tiep) = chen_truoc(&self.da_phat[chung..], &moi) {
+                moi = noi_tiep;
+            }
             self.da_phat.push_str(&moi);
             return Ok(Some(moi));
         }
@@ -599,6 +658,7 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         cong: thu.unwrap_or(CONG).to_string(),
         tai_len: thu.unwrap_or(TAI_LEN).to_string(),
         cho_phep_loopback: cau_hinh.cho_phep_loopback,
+        han_du_lieu: if thu.is_some() { Duration::from_secs(1) } else { HAN_DU_LIEU },
     };
     let m = MetaAi { noi, tt: Mutex::default() };
     m.nap_phien(bi_mat["phien_dang_nhap_tu_dong"].as_object().unwrap_or(&Map::new()));
@@ -621,7 +681,11 @@ impl MetaAi {
     }
 
     fn loi_het_tai_khoan(&self, kn: &str) -> LoiApi {
-        let ds = self.khoa_tt().be.trang_thai(kn, bay_gio());
+        let mut tt = self.khoa_tt();
+        if tt.be.tat_ca_tam_dung() {
+            return LoiApi::new(503, format!("Mọi tài khoản {TEN} đang tạm dừng."), Some("api_error"), Some("accounts_paused"));
+        }
+        let ds = tt.be.trang_thai(kn, bay_gio());
         if ds.is_empty() {
             return LoiApi::new(503, format!("{TEN} chưa có tài khoản nào đăng nhập."), Some("api_error"), Some("no_account_available"));
         }
@@ -629,10 +693,16 @@ impl MetaAi {
         LoiApi::new(503, format!("Không còn tài khoản {TEN} dùng được ({}).", ly_do.join(" ; ")), Some("api_error"), Some("no_account_available"))
     }
 
-    fn ung_vien(&self, kn: &str) -> Vec<TaiKhoan> {
-        let mut tt = self.khoa_tt();
-        let ma = tt.be.thu_tu_thu(kn, bay_gio());
-        ma.iter().filter_map(|m| tt.ds.iter().find(|t| t.email == *m).cloned()).collect()
+    fn ung_vien(&self, kn: &str) -> Vec<String> {
+        self.khoa_tt().be.thu_tu_thu(kn, bay_gio())
+    }
+
+    fn khoa_duoc_dung(&self, email: &str) -> Option<String> {
+        let tt = self.khoa_tt();
+        if tt.be.dang_tam_dung(email) {
+            return None;
+        }
+        tt.ds.iter().find(|t| t.email == email).map(|t| t.khoa.clone())
     }
 
     /// Chạy `viec` với từng tài khoản tới khi có tài khoản làm được. Lỗi không thuộc về tài khoản thì không đổi tài khoản.
@@ -640,9 +710,10 @@ impl MetaAi {
         let mut loi_cuoi = None;
         // Tài khoản bị 403 trơn: chưa biết lỗi của tài khoản hay của nguồn, nên chỉ ghi sổ khi tài khoản sau làm được.
         let mut bi_chan: Vec<String> = Vec::new();
-        for tk in self.ung_vien(kn) {
-            crate::luong_dung::bao_phuc_vu(&tk.email);
-            let e = match viec(tk.khoa).await {
+        for email in self.ung_vien(kn) {
+            let Some(khoa) = self.khoa_duoc_dung(&email) else { continue };
+            crate::luong_dung::bao_phuc_vu(&email);
+            let e = match viec(khoa).await {
                 Ok(v) => {
                     if !bi_chan.is_empty() {
                         let mut tt = self.khoa_tt();
@@ -657,13 +728,16 @@ impl MetaAi {
             let (loi, ly_do) = phan_loai(&e);
             tracing::warn!(module = ID, tinh_nang = kn, ma = loi.code.as_deref().unwrap_or(""), "tài khoản không làm được lượt này");
             if e == Hong::Chan {
-                bi_chan.push(tk.email);
+                bi_chan.push(email);
                 loi_cuoi = Some(loi);
                 continue;
             }
             let Some(l) = ly_do else { return Err(loi) };
-            self.khoa_tt().be.bao_loi(&tk.email, l, kn, None, bay_gio());
+            self.khoa_tt().be.bao_loi(&email, l, kn, None, bay_gio());
             loi_cuoi = Some(if loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { loi });
+        }
+        if self.khoa_tt().be.tat_ca_tam_dung() {
+            return Err(self.loi_het_tai_khoan(kn));
         }
         Err(loi_cuoi.unwrap_or_else(|| self.loi_het_tai_khoan(kn)))
     }
@@ -705,7 +779,86 @@ fn khuc(id: &str, luc: u64, model: &str, delta: &Value, ket: Option<&str>) -> St
     format!("data: {k}\n\n")
 }
 
+#[cfg(test)]
+mod kiem_thu_tam_dung_khi_xoay {
+    use super::*;
+
+    #[tokio::test]
+    async fn dung_tai_khoan_thu_hai_khi_tai_khoan_dau_dang_tra_loi_loi() {
+        let mut tt = TrangThai::default();
+        for email in ["a@example.test", "b@example.test", "c@example.test"] {
+            assert!(tt.be.them_email(email).is_ok());
+            tt.ds.push(TaiKhoan { email: email.into(), khoa: email.into() });
+        }
+        let ncc = MetaAi {
+            noi: Noi {
+                cong: String::new(),
+                tai_len: String::new(),
+                cho_phep_loopback: false,
+                han_du_lieu: Duration::from_secs(1),
+            },
+            tt: Mutex::new(tt),
+        };
+        let da_gui = Mutex::new(Vec::<String>::new());
+        let dau_dang_chay = tokio::sync::Notify::new();
+        let tra_loi_loi = tokio::sync::Notify::new();
+        let gui = ncc.xoay(CHAT, |khoa| {
+            let da_gui = &da_gui;
+            let dau_dang_chay = &dau_dang_chay;
+            let tra_loi_loi = &tra_loi_loi;
+            Box::pin(async move {
+                da_gui.lock().unwrap_or_else(|e| e.into_inner()).push(khoa.clone());
+                if khoa == "a@example.test" {
+                    dau_dang_chay.notify_one();
+                    tra_loi_loi.notified().await;
+                    return Err(Hong::Chan);
+                }
+                Ok(khoa)
+            })
+        });
+        let dung = async {
+            dau_dang_chay.notified().await;
+            ncc.dat_tam_dung(&std::collections::BTreeSet::from(["b@example.test".to_string()]));
+            tra_loi_loi.notify_one();
+        };
+        let (kq, ()) = tokio::join!(gui, dung);
+        assert_eq!(kq.ok().as_deref(), Some("c@example.test"));
+        assert_eq!(
+            da_gui.into_inner().unwrap_or_else(|e| e.into_inner()),
+            ["a@example.test", "c@example.test"]
+        );
+        ncc.dat_tam_dung(&std::collections::BTreeSet::new());
+        let ds = ncc.khoa_tt().be.trang_thai(CHAT, bay_gio());
+        assert!(ds.iter().any(|t| t.id == "b@example.test" && t.ly_do.is_none()));
+    }
+
+    #[tokio::test]
+    async fn tat_ca_tam_dung_tra_503_khong_gui() {
+        let mut tt = TrangThai::default();
+        let email = "a@example.test";
+        assert!(tt.be.them_email(email).is_ok());
+        tt.ds.push(TaiKhoan { email: email.into(), khoa: String::new() });
+        let ncc = MetaAi {
+            noi: Noi {
+                cong: String::new(),
+                tai_len: String::new(),
+                cho_phep_loopback: false,
+                han_du_lieu: Duration::from_secs(1),
+            },
+            tt: Mutex::new(tt),
+        };
+        ncc.dat_tam_dung(&std::collections::BTreeSet::from([email.to_string()]));
+        let kq = ncc.xoay::<()>(CHAT, |_| Box::pin(async { Ok(()) })).await;
+        assert!(matches!(kq, Err(e) if e.ma == 503 && e.code.as_deref() == Some("accounts_paused")
+            && e.thong_diep.contains("đang tạm dừng")));
+    }
+}
+
 impl NhaCungCapChat for MetaAi {
+    fn dat_tam_dung(&self, email: &std::collections::BTreeSet<String>) {
+        self.khoa_tt().be.dat_tam_dung_email(email);
+    }
+
     fn id(&self) -> &str {
         ID
     }
@@ -828,7 +981,7 @@ impl NhaCungCapChat for MetaAi {
                     t.khoa = tk.khoa;
                     tt.be.xu_ly_xong(&tk.email);
                 }
-            } else if tt.be.them(&tk.email).is_ok() {
+            } else if tt.be.them_email(&tk.email).is_ok() {
                 tt.ds.push(tk);
             } else {
                 tracing::warn!(module = ID, "đã đủ tài khoản, phiên này không được dùng");
@@ -870,5 +1023,19 @@ impl NhaCungCapChat for MetaAi {
             .map(|s| json!({"thu_tu": s.thu_tu, "vai_tro": s.vai_tro.ma(), "ly_do": s.ly_do.map(LyDo::thong_diep), "hoi_luc": s.het_luc}))
             .collect();
         Some(json!({"tai_khoan": ds}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chen_truoc;
+
+    /// Khối chèn cách chữ đã phát một hay hai dấu xuống dòng đều không làm lặp chữ; chữ nằm giữa dòng thì không nhận.
+    #[test]
+    fn khoi_chen_truoc_cach_mot_dong_van_khong_lap_chu() {
+        let ca = |da: &str, cuoi: &str| chen_truoc(da, cuoi);
+        assert_eq!(ca("Chào bạn.", "![Ảnh](u)\nChào bạn."), Some("\n\n![Ảnh](u)".into()));
+        assert_eq!(ca("Chào", "![Ảnh](u)\n\nChào bạn."), Some(" bạn.\n\n![Ảnh](u)".into()));
+        assert_eq!(ca("bạn", "Chào bạn."), None);
     }
 }

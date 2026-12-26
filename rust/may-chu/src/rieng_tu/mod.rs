@@ -25,10 +25,12 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::cong_cu_gia_lap;
 use crate::kho::{doc_tep_bi_mat_rel_json, ghi_tep_bi_mat_rel_json};
 use crate::loi::LoiApi;
 use crate::nha_cung_cap::{KetQuaLuong, LuongByte, NhaCungCapChat, PhanHoiChat, PhanHoiTho};
 use crate::quan_tri::tien_ich::{doc_than_json_tuy_chon, json_no_store, loi_no_store};
+use crate::sach_dau_ra::{self, YeuCau};
 use crate::xac_thuc_web::{can_quan_tri, ghi_nhat_ky, kiem_step_up, nguoi_goi_quan_tri, nguoi_thuc_hien_tu_phien};
 use crate::yeu_cau_tep::YeuCauTep;
 use che::{Bang, DienLuong};
@@ -192,6 +194,169 @@ fn dien_luong(bang: Bang, luong: LuongByte, json: bool) -> LuongByte {
     }))
 }
 
+/// Đếm ký tự nội dung, không tính vỏ JSON, mã lời gọi hay dữ liệu ảnh.
+fn dem_chu(m: &Value) -> usize {
+    let dem = |v: &Value| v.as_str().map_or(0, |s| s.chars().count());
+    let mut n = dem(&m["content"]) + dem(&m["refusal"]) + dem(&m["reasoning_content"]);
+    for p in m["content"].as_array().into_iter().flatten() {
+        n += dem(&p["text"]) + dem(&p["refusal"]);
+    }
+    for t in m["tool_calls"].as_array().into_iter().flatten() {
+        n += dem(&t["function"]["name"]) + dem(&t["function"]["arguments"]);
+    }
+    n
+}
+
+fn dem_vao(than: &Value) -> usize {
+    let mut n: usize = than["messages"].as_array().into_iter().flatten().map(dem_chu).sum();
+    if than["tool_choice"] != "none"
+        && let Some(tools) = than["tools"].as_array().filter(|a| !a.is_empty())
+    {
+        n += Value::Array(tools.clone()).to_string().chars().count();
+    }
+    n
+}
+
+fn uoc_tinh(vao: usize, ra: usize) -> Value {
+    let vao = vao.div_ceil(4).max(1);
+    let ra = ra.div_ceil(4).max(1);
+    json!({"prompt_tokens": vao, "completion_tokens": ra, "total_tokens": vao + ra, "uoc_tinh": true})
+}
+
+fn usage_json(raw: Vec<u8>, than: &Value) -> Vec<u8> {
+    let Ok(mut v) = serde_json::from_slice::<Value>(&raw) else { return raw };
+    if !v["usage"].is_null() {
+        return raw;
+    }
+    let Some(ds) = v["choices"].as_array() else { return raw };
+    let ra = ds.iter().map(|c| dem_chu(&c["message"])).sum();
+    v["usage"] = uoc_tinh(dem_vao(than), ra);
+    serde_json::to_vec(&v).unwrap_or(raw)
+}
+
+/// Đếm trên nội dung đã điền lại, không giữ cả câu trả lời trong bộ nhớ.
+struct DemLuong {
+    vao: usize,
+    ra: usize,
+    da_co: bool,
+    mau: Value,
+    doc: crate::doc_sse::SuKien,
+    /// Dòng chưa đủ của khúc trước: nguồn chuyển byte thô có thể cắt ở bất cứ đâu, kể cả giữa `[DONE]`.
+    do_dang: Vec<u8>,
+}
+
+impl DemLuong {
+    fn moi(than: &Value) -> Self {
+        Self {
+            vao: dem_vao(than),
+            ra: 0,
+            da_co: false,
+            mau: json!({"object": "chat.completion.chunk", "choices": []}),
+            doc: crate::doc_sse::SuKien::default(),
+            do_dang: Vec::new(),
+        }
+    }
+
+    fn nhan(&mut self, v: Value) {
+        if !v["usage"].is_null() {
+            self.da_co = true;
+        }
+        for k in ["id", "created", "model", "system_fingerprint"] {
+            if !v[k].is_null() {
+                self.mau[k] = v[k].clone();
+            }
+        }
+        for c in v["choices"].as_array().into_iter().flatten() {
+            self.ra += dem_chu(&c["delta"]);
+        }
+    }
+
+    /// Trả các dòng đã đủ, chèn số đếm ngay trước `[DONE]` khi nguồn không tự báo.
+    fn khuc(&mut self, b: &[u8]) -> Vec<u8> {
+        let mut vao = std::mem::take(&mut self.do_dang);
+        vao.extend_from_slice(b);
+        if self.da_co {
+            return vao;
+        }
+        self.do_dang = vao.split_off(vao.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1));
+        let mut ra = Vec::with_capacity(vao.len() + 256);
+        let mut ds = Vec::new();
+        for dong in vao.split_inclusive(|c| *c == b'\n') {
+            let d = dong.trim_ascii();
+            let xong = d.strip_prefix(b"data:").is_some_and(|s| s.trim_ascii() == b"[DONE]");
+            self.doc.nhan(if xong { b"" } else { d }, &mut ds);
+            for v in ds.drain(..) {
+                self.nhan(v);
+            }
+            if xong && !self.da_co {
+                self.da_co = true;
+                self.mau["usage"] = uoc_tinh(self.vao, self.ra);
+                ra.extend_from_slice(format!("data: {}\n\n", self.mau).as_bytes());
+            }
+            ra.extend_from_slice(dong);
+        }
+        if self.da_co {
+            ra.append(&mut self.do_dang);
+        }
+        ra
+    }
+
+    /// Nguồn hết mà dòng cuối không có dấu xuống dòng.
+    fn ket(&mut self) -> Vec<u8> {
+        if self.do_dang.is_empty() { Vec::new() } else { self.khuc(b"\n") }
+    }
+}
+
+fn usage_dem(ph: PhanHoiChat, than: &Value, stream: bool) -> PhanHoiChat {
+    let kem = than["stream_options"]["include_usage"] == true;
+    match ph {
+        PhanHoiChat::Json(raw) if !stream => PhanHoiChat::Json(usage_json(raw, than)),
+        PhanHoiChat::Json(raw) if kem => {
+            let raw = usage_json(raw, than);
+            match crate::hop_dong_json::thanh_sse(&raw, true) {
+                Some(ds) => PhanHoiChat::Sse(ds),
+                None => PhanHoiChat::Json(raw),
+            }
+        }
+        PhanHoiChat::Sse(mut ds) if kem => {
+            let mut dem = DemLuong::moi(than);
+            for b in &mut ds {
+                *b = dem.khuc(b);
+            }
+            ds.push(dem.ket());
+            ds.retain(|b| !b.is_empty());
+            PhanHoiChat::Sse(ds)
+        }
+        ph => ph,
+    }
+}
+
+fn usage_luong(kq: KetQuaLuong, than: &Value) -> KetQuaLuong {
+    match kq {
+        KetQuaLuong::Dem(ph) => KetQuaLuong::Dem(usage_dem(ph, than, true)),
+        KetQuaLuong::Luong(l) if than["stream_options"]["include_usage"] == true => {
+            let tt = (l, DemLuong::moi(than), false);
+            KetQuaLuong::Luong(Box::pin(futures_util::stream::unfold(tt, |(mut l, mut dem, mut het)| async move {
+                while !het {
+                    let ra = match l.next().await {
+                        Some(Ok(b)) => dem.khuc(&b),
+                        Some(Err(e)) => return Some((Err(e), (l, dem, true))),
+                        None => {
+                            het = true;
+                            dem.ket()
+                        }
+                    };
+                    if !ra.is_empty() {
+                        return Some((Ok(ra.into()), (l, dem, het)));
+                    }
+                }
+                None
+            })))
+        }
+        kq => kq,
+    }
+}
+
 /// Một nhà cung cấp dựng sẵn đã đặt sau cổng riêng tư.
 pub(crate) struct CongRa {
     trong: Arc<dyn NhaCungCapChat>,
@@ -230,30 +395,143 @@ impl CongRa {
 
     pub(crate) async fn chat(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
         let (state, module) = (self.state.clone(), self.module.clone());
-        Self::ghi_so(state, module, self.chat_trong(than, stream), |_| (200, None)).await
+        let ph = Self::ghi_so(state, module, self.chat_trong(than, stream), |_| (200, None)).await?;
+        // Chỉ bổ sung số ước lượng sau khi đã ghi sổ.
+        Ok(usage_dem(ph, than, stream))
+    }
+
+    fn can_dich_cong_cu(&self, than: &Value) -> bool {
+        cong_cu_gia_lap::can_dich(than) && !self.trong.cong_cu_goc(than["model"].as_str().unwrap_or(""))
+    }
+
+    /// Model tạo ảnh hay video không gọi công cụ: lời dặn sẽ lẫn vào lời tả ảnh, nên chỉ bỏ `tools`.
+    fn goi_cong_cu(&self, than: &Value) -> bool {
+        let model = than["model"].as_str().unwrap_or("");
+        let ten = |id: &str| id.strip_prefix(self.trong.tien_to()).and_then(|r| r.strip_prefix('/')).unwrap_or(id).to_owned();
+        cong_cu_gia_lap::can_goi(than)
+            && self.trong.danh_sach_models().iter().find(|m| ten(&m.id) == ten(model)).is_none_or(|m| m.kha_nang.iter().any(|k| k == "chat"))
     }
 
     async fn chat_trong(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        let dich = self.can_dich_cong_cu(than);
+        if dich && self.goi_cong_cu(than) {
+            return self.chat_cong_cu(than, stream).await;
+        }
+        let yc = YeuCau::doc(than);
+        let da_dich = dich.then(|| cong_cu_gia_lap::dich(than, false).0);
+        let than = da_dich.as_ref().unwrap_or(than);
         if let Some(khuon) = crate::hop_dong_json::doc_yeu_cau(than).filter(|_| !self.trong.bao_dam_response_format(than["model"].as_str().unwrap_or(""))) {
-            return self.chat_json(than, khuon, stream).await;
+            return self.chat_json(than, khuon, stream, yc).await;
         }
         let json = crate::hop_dong_json::doc_yeu_cau(than).is_some();
         let (ncc, than, bang) = self.loc_chat(than).await?;
-        Ok(match ncc.chat(&than, stream).await? {
+        // Làm sạch TRƯỚC khi điền: chữ thật của người dùng không bao giờ bị xét là thẻ.
+        Ok(match sach_dau_ra::gom(ncc.chat(&than, stream).await?, yc) {
             PhanHoiChat::Json(raw) => PhanHoiChat::Json(dien_tho(&bang, raw, json)),
             PhanHoiChat::Sse(ds) if bang.trong() => PhanHoiChat::Sse(ds),
             PhanHoiChat::Sse(ds) => PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat(), json)]),
         })
     }
 
+    /// Dịch trước bộ lọc để cả mô tả, khuôn tham số và kết quả lệnh đều qua cổng riêng tư.
+    async fn chat_cong_cu(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+        let module = self.module.clone();
+        let json = crate::hop_dong_json::doc_yeu_cau(than).is_some();
+        let (mut gui, dau) = cong_cu_gia_lap::dich(than, true);
+        if let Some(o) = gui.as_object_mut() {
+            o.remove("stream_options");
+            o.insert("stream".to_owned(), json!(false));
+        }
+        let (ncc, gui, bang) = self.loc_chat(&gui).await?;
+        let yc = YeuCau::doc(than);
+        let raw = match ncc.chat(&gui, false).await? {
+            PhanHoiChat::Json(raw) => raw,
+            ph @ PhanHoiChat::Sse(_) => {
+                let ph = sach_dau_ra::gom(ph, yc);
+                return Ok(match ph {
+                    PhanHoiChat::Sse(ds) if !bang.trong() => PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat(), json)]),
+                    ph => ph,
+                });
+            }
+        };
+        let dien_ten = |ten: &str| {
+            let mut v = Value::from(ten);
+            bang.dien_gia_tri(&mut v);
+            v.as_str().unwrap_or(ten).to_owned()
+        };
+        let raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dau, &dien_ten);
+        let mut raw = sach_dau_ra::phan_hoi(raw, yc);
+        if json {
+            // Hợp đồng JSON tự bỏ qua lựa chọn đã có lời gọi công cụ.
+            raw = crate::hop_dong_json::sua_phan_hoi(raw, &module);
+        }
+        // Điền SAU khi tách: đối số lúc này là chuỗi JSON nên giá trị được thoát ký tự.
+        let raw = dien_tho(&bang, raw, json);
+        let kem_usage = than["stream_options"]["include_usage"] == true;
+        Ok(match stream.then(|| crate::hop_dong_json::thanh_sse(&raw, kem_usage)).flatten() {
+            Some(ds) => PhanHoiChat::Sse(ds),
+            None => PhanHoiChat::Json(raw),
+        })
+    }
+
+    /// Tách lời gọi khi còn nhãn riêng tư, sau đó mới điền vào chữ và đối số JSON.
+    async fn chat_cong_cu_luong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
+        let (mut gui, dau) = cong_cu_gia_lap::dich(than, true);
+        gui["stream"] = json!(true);
+        let yc = YeuCau::doc(than);
+        let (ncc, gui, bang) = self.loc_chat(&gui).await?;
+        Ok(match ncc.chat_luong(&gui).await? {
+            KetQuaLuong::Luong(l) => {
+                let dich = cong_cu_gia_lap::DichLuong::moi(than, dau, bang.clone());
+                KetQuaLuong::Luong(dien_luong(bang, sach_dau_ra::luong(dich.luong(l), yc), false))
+            }
+            KetQuaLuong::Dem(PhanHoiChat::Sse(ds)) => {
+                let mut dich = cong_cu_gia_lap::DichLuong::moi(than, dau, bang.clone());
+                let mut ra = Vec::new();
+                for b in ds {
+                    ra.extend(dich.khuc(&b));
+                }
+                ra.extend(dich.ket());
+                let mut ra = match sach_dau_ra::gom(PhanHoiChat::Sse(ra), yc) {
+                    PhanHoiChat::Sse(ds) => ds,
+                    ph => return Ok(KetQuaLuong::Dem(ph)),
+                };
+                if !bang.trong() {
+                    let mut dien = DienLuong::moi(bang);
+                    for b in &mut ra {
+                        *b = dien.khuc(b);
+                    }
+                    let du = dien.ket();
+                    if !du.is_empty() {
+                        ra.push(du);
+                    }
+                }
+                KetQuaLuong::Dem(PhanHoiChat::Sse(ra))
+            }
+            KetQuaLuong::Dem(PhanHoiChat::Json(raw)) => {
+                let raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dau, &|ten| {
+                    let mut v = Value::from(ten);
+                    bang.dien_gia_tri(&mut v);
+                    v.as_str().unwrap_or(ten).to_owned()
+                });
+                let raw = dien_tho(&bang, sach_dau_ra::phan_hoi(raw, yc), false);
+                let kem = than["stream_options"]["include_usage"] == true;
+                KetQuaLuong::Dem(match crate::hop_dong_json::thanh_sse(&raw, kem) {
+                    Some(ds) => PhanHoiChat::Sse(ds),
+                    None => PhanHoiChat::Json(raw),
+                })
+            }
+        })
+    }
+
     /// Khách xin JSON (`response_format`) mà nguồn không tự bảo đảm: dặn TRƯỚC bộ lọc (khuôn khách gửi cũng được che), gọi không stream, điền lại chỗ
     /// đã che rồi mới kiểm JSON; khách xin stream thì phát lại cả câu một lần.
-    async fn chat_json(self, than: &Value, khuon: Option<Value>, stream: bool) -> Result<PhanHoiChat, LoiApi> {
+    async fn chat_json(self, than: &Value, khuon: Option<Value>, stream: bool, yc: YeuCau) -> Result<PhanHoiChat, LoiApi> {
         let module = self.module.clone();
         let mut than = than.clone();
         crate::hop_dong_json::chen_loi_dan(&mut than, khuon.as_ref());
         let (ncc, than, bang) = self.loc_chat(&than).await?;
-        let raw = match ncc.chat(&than, false).await? {
+        let raw = match sach_dau_ra::gom(ncc.chat(&than, false).await?, yc) {
             // Gỡ khối ``` TRƯỚC khi điền: lúc còn nhãn, JSON bên trong vẫn đúng; điền vào JSON thuần thì giá trị được thoát ký tự.
             PhanHoiChat::Json(raw) => dien_tho(&bang, crate::hop_dong_json::sua_phan_hoi(raw, &module), true),
             PhanHoiChat::Sse(ds) if bang.trong() => return Ok(PhanHoiChat::Sse(ds)),
@@ -269,16 +547,31 @@ impl CongRa {
     /// Luồng trả về là lúc nhà cung cấp đã nhận lượt: tính là một lượt thành công (lỗi giữa luồng không đếm lại).
     pub(crate) async fn chat_luong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
         let (state, module) = (self.state.clone(), self.module.clone());
-        Self::ghi_so(state, module, self.chat_luong_trong(than), |_| (200, None)).await
+        let kq = Self::ghi_so(state, module, self.chat_luong_trong(than), |_| (200, None)).await?;
+        Ok(usage_luong(kq, than))
     }
 
     async fn chat_luong_trong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
+        let dich = self.can_dich_cong_cu(than);
+        if dich && self.goi_cong_cu(than) {
+            if crate::hop_dong_json::doc_yeu_cau(than).is_none() {
+                return self.chat_cong_cu_luong(than).await;
+            }
+            return Ok(KetQuaLuong::Dem(self.chat_cong_cu(than, true).await?));
+        }
+        let yc = YeuCau::doc(than);
+        let da_dich = dich.then(|| cong_cu_gia_lap::dich(than, false).0);
+        let than = da_dich.as_ref().unwrap_or(than);
         if let Some(khuon) = crate::hop_dong_json::doc_yeu_cau(than).filter(|_| !self.trong.bao_dam_response_format(than["model"].as_str().unwrap_or(""))) {
-            return Ok(KetQuaLuong::Dem(self.chat_json(than, khuon, true).await?));
+            return Ok(KetQuaLuong::Dem(self.chat_json(than, khuon, true, yc).await?));
         }
         let json = crate::hop_dong_json::doc_yeu_cau(than).is_some();
         let (ncc, than, bang) = self.loc_chat(than).await?;
-        Ok(match ncc.chat_luong(&than).await? {
+        let kq = match ncc.chat_luong(&than).await? {
+            KetQuaLuong::Luong(l) => KetQuaLuong::Luong(sach_dau_ra::luong(l, yc)),
+            KetQuaLuong::Dem(ph) => KetQuaLuong::Dem(sach_dau_ra::gom(ph, yc)),
+        };
+        Ok(match kq {
             KetQuaLuong::Luong(l) => KetQuaLuong::Luong(dien_luong(bang, l, json)),
             KetQuaLuong::Dem(PhanHoiChat::Sse(ds)) if !bang.trong() => KetQuaLuong::Dem(PhanHoiChat::Sse(vec![dien_tho(&bang, ds.concat(), json)])),
             KetQuaLuong::Dem(PhanHoiChat::Json(raw)) => KetQuaLuong::Dem(PhanHoiChat::Json(dien_tho(&bang, raw, json))),
@@ -329,6 +622,88 @@ pub(crate) fn dien_tu_xa(bang: &Bang, raw: Vec<u8>) -> Vec<u8> {
 
 pub(crate) fn dien_luong_tu_xa(bang: Bang, luong: LuongByte) -> LuongByte {
     dien_luong(bang, luong, false)
+}
+
+#[cfg(test)]
+mod tests_usage {
+    use super::*;
+
+    #[test]
+    fn khong_dem_cong_cu_khi_chon_none() {
+        let mut t = json!({"messages": [{"content": "abc"}], "tools": [{"type": "function"}]});
+        assert!(dem_vao(&t) > 3);
+        t["tool_choice"] = json!("none");
+        assert_eq!(dem_vao(&t), 3);
+    }
+
+    #[test]
+    fn usage_json_thieu_va_co_that() {
+        let t = json!({"messages": [{"role": "user", "content": "ếếếếế"}]});
+        let raw = json!({"choices": [{"message": {"content": "abcdefghij"}}]}).to_string().into_bytes();
+        let v: Value = serde_json::from_slice(&usage_json(raw, &t)).expect("JSON");
+        assert_eq!(v["usage"], json!({"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5, "uoc_tinh": true}));
+        assert_eq!(uoc_tinh(0, 0)["total_tokens"], 2);
+        let raw = br#"{ "choices": [], "usage": {"total_tokens": 123} }"#.to_vec();
+        assert_eq!(usage_json(raw.clone(), &t), raw);
+    }
+
+    #[tokio::test]
+    async fn luong_that_dem_tung_khuc_va_khong_ghi_de_usage() {
+        let t = json!({"messages": [{"content": "12345"}], "stream_options": {"include_usage": true}});
+        let a = "data: {\"id\":\"x\",\"choices\":[{\"delta\":{\"content\":\"123\"}}]}\r\n\r\n";
+        let b = "data: {\"choices\":[{\"delta\":{\"content\":\"45678\"}}]}\n\n";
+        let that = "data: {\"choices\":[],\"usage\":{\"total_tokens\":999}}\n\n";
+        let xong = "data: [DONE]\n\n";
+        for co_that in [false, true] {
+            let cuoi = format!("{b}{}{xong}", if co_that { that } else { "" });
+            let ds: Vec<Result<axum::body::Bytes, std::io::Error>> = vec![
+                Ok(axum::body::Bytes::from_static(a.as_bytes())),
+                Ok(cuoi.clone().into()),
+            ];
+            let l: LuongByte = Box::pin(futures_util::stream::iter(ds));
+            let KetQuaLuong::Luong(mut l) = usage_luong(KetQuaLuong::Luong(l), &t) else { panic!("phải giữ luồng") };
+            assert_eq!(l.next().await.expect("khúc").expect("đọc").as_ref(), a.as_bytes());
+            let s = String::from_utf8(l.next().await.expect("khúc").expect("đọc").to_vec()).expect("chữ");
+            assert!(l.next().await.is_none());
+            assert!(s.ends_with(xong));
+            if co_that {
+                assert_eq!(s, cuoi);
+            } else {
+                let k = s.strip_prefix(b).expect("nội dung").strip_suffix(xong).expect("kết thúc");
+                let v: Value = serde_json::from_str(k.strip_prefix("data: ").expect("dữ liệu")).expect("JSON");
+                assert_eq!(v["choices"], json!([]));
+                assert_eq!(v["id"], "x");
+                assert_eq!(v["usage"], json!({"prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4, "uoc_tinh": true}));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn luong_cat_o_moi_vi_tri_van_dem_dung_mot_lan() {
+        let t = json!({"messages": [{"content": "12345"}], "stream_options": {"include_usage": true}});
+        let chu = "data: {\"choices\":[{\"delta\":{\"content\":\"xin chào\"}}]}\n\n";
+        let that = "data: {\"choices\":[],\"usage\":{\"total_tokens\":999}}\n\n";
+        for (ca, duoi) in [(format!("{chu}data: [DONE]\n\n"), 0), (format!("{chu}{that}data: [DONE]\n\n"), 1), (format!("{chu}data: [DONE]"), 0)] {
+            for i in 0..=ca.len() {
+                let ds: Vec<Result<axum::body::Bytes, std::io::Error>> =
+                    [&ca.as_bytes()[..i], &ca.as_bytes()[i..]].map(|b| Ok(axum::body::Bytes::copy_from_slice(b))).into();
+                let l: LuongByte = Box::pin(futures_util::stream::iter(ds));
+                let KetQuaLuong::Luong(l) = usage_luong(KetQuaLuong::Luong(l), &t) else { panic!("phải giữ luồng") };
+                let ra: Vec<u8> = l.map(|b| b.expect("đọc").to_vec()).concat().await;
+                let ra = String::from_utf8(ra).expect("chữ");
+                assert_eq!(ra.matches("\"usage\"").count(), 1, "cắt ở {i}: {ra}");
+                assert_eq!(ra.matches("999").count(), duoi, "cắt ở {i}: {ra}");
+                assert!(ra.starts_with(chu) && ra.trim_end().ends_with("\n\ndata: [DONE]"), "cắt ở {i}: {ra}");
+            }
+        }
+    }
+
+    #[test]
+    fn khong_xin_usage_thi_khong_chen() {
+        let ds = vec![b"data: [DONE]\n\n".to_vec()];
+        let PhanHoiChat::Sse(ra) = usage_dem(PhanHoiChat::Sse(ds.clone()), &json!({}), true) else { panic!("phải là SSE") };
+        assert_eq!(ra, ds);
+    }
 }
 
 // ── Đường quản trị ──
