@@ -66,7 +66,7 @@ const KY_TU_MOI_TOKEN: u64 = 2;
 /// Kết quả một việc không co nhỏ hơn mức này; phần còn lại AI đọc tiếp bằng «doc_tiep».
 const KET_QUA_IT_NHAT: usize = 600;
 const DOC_LAI: u32 = 3;
-/// Trần mặc định số việc trợ lý làm thay trong một giờ (mọi người, mọi đường gộp lại): chống vòng lặp bật tắt khi AI hay nhắc hẹn hỏng.
+/// Trần mặc định số việc trợ lý làm thay cho MỘT người trong một giờ (mọi đường gộp lại): chống vòng lặp bật tắt khi AI hay nhắc hẹn hỏng.
 const TRAN_VIEC_GIO: u64 = 60;
 /// Nhịp vòng nền nhắc hẹn (giây): hẹn tới hạn được làm/nhắc trong vòng một nhịp. Thiết lập `nhip_hen_giay` chỉ hạ được xuống 1, KHÔNG nâng quá 60:
 /// hẹn trễ quá 15 phút bị bỏ, nên nhịp quá thưa sẽ làm mất nhắc hẹn trong im lặng.
@@ -530,8 +530,14 @@ impl TroLy {
     }
 
     /// Mọi việc làm thay đều qua `lam_mot`; công tắc dừng và trần mỗi giờ đặt ở đó, SAU bước kiểm quyền và chỉ cho việc có tác
-    /// động: việc đọc vẫn chạy khi dừng, lượt bị từ chối quyền không ăn suất. Lượt chạm trần vẫn tính: vòng lặp cứ thử lại cũng dừng.
-    fn chan_lam(&self, nguoi: &str) -> Option<String> {
+    /// động: việc đọc vẫn chạy khi dừng, lượt bị từ chối quyền hay bị chính trần chặn không ăn suất.
+    fn chan_lam(&self, nha: &CongNha, nguoi: &str) -> Option<String> {
+        // Lưu cấu hình là dựng bản module mới, còn lượt đang chạy vẫn cầm bản cũ cùng công tắc và trần cũ. Bản đã bị thay hay bị gỡ
+        // không được làm gì nữa, nên quản trị bật công tắc là lượt đang dở dừng ngay ở việc kế tiếp.
+        let con_chay = nha.0.module_rust.tim(&self.id).is_some_and(|m| std::ptr::addr_eq(Arc::as_ptr(&m), self));
+        if !con_chay {
+            return Some("cấu hình trợ lý vừa được đổi giữa chừng nên việc này chưa làm; người dùng nhắn lại thì làm theo cấu hình mới".into());
+        }
         if self.dung_lam {
             return Some("công tắc dừng của trợ lý đang bật, mọi việc trợ lý làm thay đều tạm chặn (quản trị tắt ở cấu hình module)".into());
         }
@@ -569,7 +575,7 @@ impl TroLy {
             return Kq::Hong(e.thong_diep, true);
         }
         if !thiet_bi::viec_chi_doc(&m, viec)
-            && let Some(chan) = self.chan_lam(&ng.khoa)
+            && let Some(chan) = self.chan_lam(nha, &ng.khoa)
         {
             return Kq::Hong(chan, false);
         }

@@ -799,6 +799,32 @@ async fn cong_tac_dung_va_tran_moi_gio_chan_viec_lam_thay() {
     assert_eq!(c.nha.da_lam().len(), 3);
 }
 
+/// Bật công tắc trong lúc AI còn đang nghĩ: lượt đang dở cầm bản module cũ cũng không được làm nữa.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bat_cong_tac_dung_giua_luot_thi_luot_do_khong_lam_nua() {
+    let (bao_den, den) = std::sync::mpsc::channel();
+    let (cho_di, di) = std::sync::mpsc::channel::<()>();
+    let di = std::sync::Mutex::new(di);
+    let ai = move |t: &str, _: usize| {
+        if t.contains("KHÔNG làm được") {
+            return json!({"tra_loi": "Dạ em chưa làm được ạ."});
+        }
+        bao_den.send(()).expect("báo AI đã được hỏi");
+        di.lock().expect("khoá").recv_timeout(Duration::from_secs(20)).expect("chờ lưu cấu hình xong");
+        bat_den(t)
+    };
+    let c = Canh::dung(json!({}), ai).await;
+    let doi_cong_tac = async {
+        tokio::task::spawn_blocking(move || den.recv_timeout(Duration::from_secs(20)).expect("AI được hỏi")).await.expect("chờ AI");
+        let (ma, v) = qt(&c.st, "POST", "/api/modules/tro-ly/cai", json!({"cau_hinh": {"dung_lam_viec": "true"}})).await;
+        cho_di.send(()).expect("cho AI trả lời");
+        assert_eq!(ma, 200, "{v}");
+    };
+    let (r, ()) = tokio::join!(c.nhan("chu", "bat den bep"), doi_cong_tac);
+    assert!(c.nha.da_lam().is_empty() && !r.contains('✅'), "{r}");
+    assert!(c.ai.cuoi().contains("vừa được đổi giữa chừng"), "{}", c.ai.cuoi());
+}
+
 /// Câu ngoài lề không bị đem so với trạng thái của thiết bị chỉ được kèm vì vừa dùng.
 #[tokio::test]
 async fn cau_ngoai_le_khong_bi_doi_chieu_voi_thiet_bi_vua_dung() {
