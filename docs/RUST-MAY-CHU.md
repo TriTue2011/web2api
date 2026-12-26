@@ -1189,6 +1189,15 @@ module khác phải khai `chi_quan_tri`. Trạng thái thiết bị có thêm c�
 bị, để không phải đoán theo câu chữ. Nơi nhận báo tin dùng chung `cau_hinh_bao.dich` của sổ thiết bị (`PUT /api/so-thiet-bi/bao`,
 hoặc hành động `dat_noi_nhan` của `nha-tien-ich`).
 
+**Model chat riêng của module** (`ModuleRust::model_chat()` → `ModelChat`, tìm theo khả năng như `tra_loi_tin()`; lõi ở `v1_model_module.rs`
+không nêu tên module nào): trợ lý nhà hiện thành model `tro-ly/nha`. Khác nhà cung cấp trong `nha_cung_cap`: model này KHÔNG vào sổ model
+chung, nên chỉ khi người gọi là quản trị (khoá quản trị hoặc phiên web quản trị) thì `/v1/models` mới liệt kê và `/v1/chat/completions`
+(cùng `/v1/responses`, `/v1/messages`) mới gọi; khoá khách, kể cả phạm vi `*`, không thấy và gọi thẳng nhận đúng câu như model lạ;
+combo và định tuyến tự động không bao giờ chọn nó. Chỉ tin `user` cuối được dùng (trợ lý tự giữ lịch sử theo người gọi, chung với nút
+«Hỏi trợ lý» trên web); việc làm đi đúng đường của trợ lý (vai quản trị, công tắc dừng, trần việc, hàng duyệt). Stream: khung vai, câu
+trả lời một khúc, `stop`, `[DONE]`; lượt hỏng giữa chừng thì gửi sự kiện lỗi `stream_interrupted` và đóng, không `[DONE]`. Module chưa cài
+hoặc đã gỡ thì model không hiện và gọi như model lạ. Đã đo với nhà giả (`tests/module_rust_tro_ly.rs`); chưa thử bằng phiên web quản trị thật và Studio thật.
+
 **Vòng quét máy trong mạng nhà** (`quan_tri/so_thiet_bi/quet.rs`) chạy mỗi 60 giây (`WEB2API_CHU_KY_SO_THIET_BI_GIAY`): gom máy từ các
 module có khai địa chỉ MAC, ghi vào sổ và nhắn tin khi có máy lạ. Lần nạp sổ đầu tiên không báo. Vòng này chỉ đọc và nhắn tin, không
 chặn máy nào. Nhiều máy lạ cùng lúc (hơn 5 máy và hơn nửa số máy đang có) thì gửi một tin rồi tạm dừng. Hỏi router và gửi tin đều ở ngoài

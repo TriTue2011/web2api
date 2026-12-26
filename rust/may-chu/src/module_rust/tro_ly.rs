@@ -28,7 +28,7 @@ use self::giao_thuc::{Lenh, cac_viec, dong_muc, ta_tham_so, ten_muc, ten_viec};
 use self::kho::Kho;
 use self::xep_hang::{cham, khop_chac, tach_tu, tach_tu_dau};
 use super::cong_nha::CongNha;
-use super::{BoiCanh, BoxFuture, ModuleRust, TinRieng, TraLoiTin};
+use super::{BoiCanh, BoxFuture, ModelChat, ModuleRust, TinRieng, TraLoiTin};
 use crate::crypto::sha256_hex;
 use crate::quan_tri::phe_duyet::them_hang_cho;
 use crate::quan_tri::thiet_bi::{self, NguonThucThe};
@@ -1087,6 +1087,25 @@ impl TraLoiTin for TroLy {
     }
 }
 
+/// Trợ lý hiện thành model `<mã module>/nha`. Người hỏi là quản trị, đi đúng đường của nút «Hỏi trợ lý» trên web: cùng trí nhớ, cùng
+/// vai, cùng công tắc dừng, trần việc và hàng duyệt; không có nơi gửi nên không đặt được nhắc hẹn.
+impl ModelChat for TroLy {
+    fn ma_model(&self) -> String {
+        format!("{}/nha", self.id)
+    }
+
+    fn nhan(&self) -> String {
+        "Trợ lý nhà".into()
+    }
+
+    fn tra_loi<'a>(&'a self, nguoi_goi: &'a str, cau: &'a str) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let ng = self.nguoi("web", nguoi_goi, "quan_tri").ok_or("Không rõ ai đang gọi.")?;
+            Ok(self.tra_loi_nguoi(ng, cau).await)
+        })
+    }
+}
+
 impl NguonThucThe for TroLy {
     fn id(&self) -> &str {
         &self.id
@@ -1171,6 +1190,10 @@ impl ModuleRust for TroLy {
     }
 
     fn tra_loi_tin(self: Arc<Self>) -> Option<Arc<dyn TraLoiTin>> {
+        Some(self)
+    }
+
+    fn model_chat(self: Arc<Self>) -> Option<Arc<dyn ModelChat>> {
         Some(self)
     }
 

@@ -54,6 +54,7 @@ mod tin_chat;
 pub mod tuyen;
 pub mod yeu_cau_tep;
 pub mod v1_khac;
+mod v1_model_module;
 pub mod v1_messages;
 pub mod v1_search;
 pub mod v1_responses;
