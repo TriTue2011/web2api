@@ -1527,12 +1527,22 @@ fn bo_lien_ket_dang_viet(chu: &str) -> &str {
 pub(super) struct GhepChu {
     da_phat: String,
     moi_nhat: String,
+    /// Người nhận lấy một lần trọn câu (không stream): không phát gì giữa chừng, hết luồng mới phát bản toàn văn cuối. Gemini hay sửa
+    /// đoạn đã viết, mà các đoạn nối tiếp thì không rút lại được chữ cũ.
+    chi_ban_cuoi: bool,
 }
 
 impl GhepChu {
+    pub(super) fn moi(chi_ban_cuoi: bool) -> Self {
+        Self { chi_ban_cuoi, ..Self::default() }
+    }
+
     /// Nhận toàn văn mới, trả đoạn cần phát thêm.
     pub(super) fn nap(&mut self, chu: &str, xong: bool) -> String {
         self.moi_nhat = chu.to_string();
+        if self.chi_ban_cuoi {
+            return String::new();
+        }
         let sach = bo_cho_dat_anh(chu, xong);
         let sach = if xong { sach.as_str() } else { bo_lien_ket_dang_viet(&sach) };
         if self.da_phat.starts_with(sach) {
@@ -1550,7 +1560,13 @@ impl GhepChu {
     /// Hết luồng: phát nốt phần còn giữ lại.
     pub(super) fn het(&mut self) -> String {
         let cuoi = std::mem::take(&mut self.moi_nhat);
-        if cuoi.is_empty() { String::new() } else { self.nap(&cuoi, true) }
+        if cuoi.is_empty() {
+            String::new()
+        } else if self.chi_ban_cuoi {
+            bo_cho_dat_anh(&cuoi, true)
+        } else {
+            self.nap(&cuoi, true)
+        }
     }
 }
 
@@ -1649,6 +1665,8 @@ pub struct TuyChonLuotMoi {
     pub tep: Vec<TepDaTai>,
     /// Công cụ chọn sẵn trên trang web cho lượt này.
     pub cong_cu: CongCu,
+    /// Chỉ phát bản toàn văn cuối, cho đường không stream.
+    pub chi_ban_cuoi: bool,
 }
 
 /// Công cụ chọn sẵn trên trang Gemini (nút «Tạo hình ảnh», «Tạo video»).
@@ -2716,7 +2734,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
         .await?;
 
         let mut bo_tach = BoTachKhungWebChannel::new();
-        let mut ghep = GhepChu::default();
+        let mut ghep = GhepChu::moi(tuy_chon.chi_ban_cuoi);
         let mut anh = Vec::new();
         let mut last_seq = -1_i64;
         let mut dem_su_kien = 0_usize;
@@ -3215,6 +3233,11 @@ mod tests {
         // Vẫn bị sửa ở đoạn đã phát: chỉ phát phần sau chỗ khác nhau, không lặp cả câu.
         let mut g = GhepChu::default();
         assert_eq!((g.nap("Một hai ba", false), g.nap("Một hai bốn", false)), ("Một hai ba".into(), "ốn".into()));
+        // Đường không stream: chỉ bản cuối, kể cả khi nó ngắn hơn bản trước.
+        for (ds, cuoi) in [(["Xin chào Lan", "Xin chào Mai!"], "Xin chào Mai!"), (["Xin chào Lan nhé", "Xin chào"], "Xin chào")] {
+            let mut g = GhepChu::moi(true);
+            assert_eq!((g.nap(ds[0], false), g.nap(ds[1], true), g.het(), g.het()), (String::new(), String::new(), cuoi.into(), String::new()));
+        }
         for (vao, ra) in [("a [b]", "a "), ("a [b] c", "a [b] c"), ("hhttp", "h"), ("mảng[i] = 1", "mảng[i] = 1"), ("[x](y z", "[x](y z"), ("- [ ] việc", "- [ ] việc")] {
             assert_eq!(bo_lien_ket_dang_viet(vao), ra, "{vao}");
         }

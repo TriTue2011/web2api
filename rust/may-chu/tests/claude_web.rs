@@ -344,15 +344,14 @@ async fn hoi_thoai_nhieu_luot_anh_va_model_chi_dinh() {
     assert_eq!(gui["files"], json!(["tep-1"]));
     assert!(g.cac_goi("/api/cccc-3/upload")[0].2.contains("image/png"));
 
-    for (than, ma) in [
-        (json!({"model": "clw/auto", "messages": [{"role": "user", "content": [
-            {"type": "image_url", "image_url": {"url": "http://10.0.0.1/a.png"}}]}]}), 400),
-        (json!({"model": "clw/auto", "messages": [{"role": "user", "content": "x"}],
-            "tools": [{"type": "function", "function": {"name": "f"}}]}), 501),
-    ] {
-        let (st, _, v) = chat(&app, than).await;
-        assert_eq!(st.as_u16(), ma, "{v}");
-    }
+    let (st, _, v) = chat(&app, json!({"model": "clw/auto", "messages": [{"role": "user", "content": [
+        {"type": "image_url", "image_url": {"url": "http://10.0.0.1/a.png"}}]}]})).await;
+    assert_eq!(st.as_u16(), 400, "{v}");
+    let (st, _, v) = chat(&app, json!({"model": "clw/auto", "messages": [{"role": "user", "content": "x"}],
+        "tools": [{"type": "function", "function": {"name": "f"}}]})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let gui = g.cac_goi("/completion").pop().expect("lượt cuối").1;
+    assert!(gui["prompt"].as_str().is_some_and(|p| p.contains("- f: ")), "công cụ của bên gọi đi bằng lời dặn: {gui}");
 }
 
 #[tokio::test]
@@ -487,4 +486,151 @@ async fn cookie_dan_tay_kiem_roi_moi_luu_va_dung_duoc_ngay() {
     assert_eq!(goi(&app, "DELETE", "/api/modules/claude-web/khoa", Value::Null).await.0, StatusCode::OK);
     let (st, _, v) = chat(&app, hoi()).await;
     assert_eq!((st, &v["error"]["code"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("no_account_available")), "{v}");
+}
+
+/// Cookie đã gọi bước trả lời (`/completion`), theo thứ tự. Bước «tổ chức» chỉ gọi một lần rồi nhớ nên không dùng để đếm.
+fn cookie_buoc_tra_loi(g: &Gia) -> Vec<String> {
+    g.cac_goi("/completion").iter().map(|x| x.0["cookie"].to_str().expect("cookie").to_string()).collect()
+}
+
+#[tokio::test]
+async fn tam_dung_claude_khong_gui_cookie_va_bo_dung_chat_duoc_ngay() {
+    let (g, url) = may_chu_gia().await;
+    let tam = Tam::tao();
+    let kho = phien(&[("a", 1), ("b", 2)]);
+    let email = |khoa: &str| {
+        kho["phien_dang_nhap_tu_dong"].as_object().expect("kho").iter()
+            .find(|(_, p)| p["du_lieu"]["session_key"] == khoa).expect("phiên").0.clone()
+    };
+    let (a, b) = (email("sk-a"), email("sk-b"));
+    tam.ghi("bi_mat/claude-web.json", &kho);
+    g.dat("sk-a", 200, noi(&["từ a"]));
+    g.dat("sk-b", 200, noi(&["từ b"]));
+    let state = trang_thai(&tam, &url, &[]);
+    let app = tao_router(state.clone());
+    let dung = |ds: &[&str]| {
+        state.nha_cung_cap.dat_tam_dung(std::collections::BTreeMap::from([(
+            "claude-web".to_string(),
+            ds.iter().map(|e| e.to_lowercase()).collect(),
+        )]));
+    };
+
+    dung(&[&a]);
+    let truoc = g.goi.lock().expect("sổ").len();
+    for _ in 0..2 {
+        let (st, _, v) = chat(&app, hoi()).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["choices"][0]["message"]["content"], "từ b");
+    }
+    {
+        let ds = g.goi.lock().expect("sổ");
+        let moi = &ds[truoc..];
+        assert_eq!(moi.iter().filter(|x| x.1.ends_with("/completion")).count(), 2);
+        // Kiểm cả bước lấy tổ chức và tạo hội thoại.
+        for x in moi {
+            assert_eq!(x.2["cookie"], "sessionKey=sk-b", "{}", x.1);
+        }
+    }
+
+    dung(&[&a, &b]);
+    let truoc = g.goi.lock().expect("sổ").len();
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+    assert_eq!(v["error"]["code"], "accounts_paused", "{v}");
+    assert_eq!(g.goi.lock().expect("sổ").len(), truoc);
+
+    dung(&[]);
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "từ a");
+    assert_eq!(cookie_buoc_tra_loi(&g).last().expect("lượt"), "sessionKey=sk-a");
+    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "claude-web").expect("Claude");
+    assert!(n.phien_hong().is_empty());
+    assert!(n.nghi(&a).is_empty() && n.nghi(&b).is_empty());
+
+    dung(&[&a]);
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "từ b");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tai_khoan_403_tron_chi_nghi_khi_tai_khoan_sau_tra_loi_duoc() {
+    let (g, url) = may_chu_gia().await;
+    let tam = Tam::tao();
+    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1), ("b", 2)]));
+    let app = app(&tam, &url, &[]);
+    g.dat("sk-a", 403, "<html>nope</html>".into());
+    g.dat("sk-b", 200, noi(&["từ b"]));
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!((st, &v["choices"][0]["message"]["content"]), (StatusCode::OK, &json!("từ b")), "{v}");
+    // b trả lời được ⇒ a mới bị ghi nghỉ có hạn. Giờ a «lành» lại nhưng b hết lượt: a vẫn đang nghỉ nên không được gọi.
+    g.dat("sk-a", 200, noi(&["từ a"]));
+    g.dat("sk-b", 429, json!({"type": "error", "error": {"type": "rate_limit_error", "message": "quá tải"}}).to_string());
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{v}");
+    assert_eq!(cookie_buoc_tra_loi(&g), ["sessionKey=sk-a", "sessionKey=sk-b", "sessionKey=sk-b"], "a nghỉ nên lượt 2 không gọi a");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moi_tai_khoan_cung_403_tron_thi_tra_502_goc_va_khong_ai_bi_ghi_nghi() {
+    let (g, url) = may_chu_gia().await;
+    let tam = Tam::tao();
+    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1), ("b", 2)]));
+    let app = app(&tam, &url, &[]);
+    for k in ["sk-a", "sk-b"] {
+        g.dat(k, 403, "<html>nope</html>".into());
+    }
+    for _ in 0..2 {
+        let (st, _, v) = chat(&app, hoi()).await;
+        assert_eq!((st, &v["error"]["code"]), (StatusCode::BAD_GATEWAY, &json!("upstream_forbidden")), "{v}");
+        assert!(!v.to_string().contains("sk-a") && !v.to_string().contains("sk-b"), "lộ cookie: {v}");
+    }
+    // Không ai bị ghi: lượt 2 vẫn thử lại cả hai (trước đây lượt 2 trả «hết tài khoản» mà không gọi).
+    assert_eq!(cookie_buoc_tra_loi(&g), ["sessionKey=sk-a", "sessionKey=sk-b", "sessionKey=sk-a", "sessionKey=sk-b"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tai_khoan_403_roi_tai_khoan_sau_het_luot_thi_tai_khoan_403_khong_bi_ghi() {
+    let (g, url) = may_chu_gia().await;
+    let tam = Tam::tao();
+    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1), ("b", 2)]));
+    let app = app(&tam, &url, &[]);
+    g.dat("sk-a", 403, "<html>nope</html>".into());
+    g.dat("sk-b", 429, json!({"type": "error", "error": {"type": "rate_limit_error", "message": "quá tải"}}).to_string());
+    assert_eq!(chat(&app, hoi()).await.0, StatusCode::TOO_MANY_REQUESTS);
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!((st, &v["error"]["code"]), (StatusCode::BAD_GATEWAY, &json!("upstream_forbidden")), "{v}");
+    // b (429) nghỉ ngay; a chưa có bằng chứng nên lượt 2 vẫn được thử lại.
+    assert_eq!(cookie_buoc_tra_loi(&g), ["sessionKey=sk-a", "sessionKey=sk-b", "sessionKey=sk-a"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tai_khoan_429_roi_tai_khoan_sau_403_thi_van_tra_429_kem_gio_hoi() {
+    let (g, url) = may_chu_gia().await;
+    let tam = Tam::tao();
+    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1), ("b", 2)]));
+    let app = app(&tam, &url, &[]);
+    let hoi_luc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("giờ").as_secs() + 1000;
+    let trong = json!({"type": "exceeded_limit", "resetsAt": hoi_luc}).to_string();
+    g.dat("sk-a", 429, json!({"type": "error", "error": {"type": "rate_limit_error", "message": trong}}).to_string());
+    g.dat("sk-b", 403, "<html>nope</html>".into());
+    // 403 trơn đến SAU lỗi hết hạn mức: không được ghi đè lời của a (mất giờ hồi, hoặc lọt 403 ra cho khách).
+    let (st, h, v) = chat(&app, hoi()).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{v}");
+    let cho: u64 = h["retry-after"].to_str().expect("giờ").parse().expect("số");
+    assert!((900..=1000).contains(&cho), "{cho}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tai_khoan_401_roi_tai_khoan_sau_403_thi_khong_lot_403_ra_cho_khach() {
+    let (g, url) = may_chu_gia().await;
+    let tam = Tam::tao();
+    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1), ("b", 2)]));
+    let app = app(&tam, &url, &[]);
+    g.dat("sk-a", 401, json!({"type": "error", "error": {"type": "authentication_error", "message": "hết phiên"}}).to_string());
+    g.dat("sk-b", 403, "<html>nope</html>".into());
+    let (st, _, v) = chat(&app, hoi()).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+    assert_ne!(v["error"]["code"], json!("upstream_forbidden"), "a đã được xác định là cần đăng nhập lại, không phải chuyện chặn mạng: {v}");
 }

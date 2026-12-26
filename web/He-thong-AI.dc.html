@@ -1539,6 +1539,7 @@ class Component extends DCLogic {
       if (gd && gd !== 'dang_chay') this.dlXoaBuoc(id);
       if (gd === 'thanh_cong') { this.dlBao(id, 'Đã đăng nhập bằng tài khoản đã lưu.', false); await this.taiDlDs(); this.khuLamMoiCt(id); return; }
       if (gd === 'khong_co_luot') return;
+      if (gd === 'tam_dung') { this.dlGhiDn(id); return; }
       if (gd === 'cho_2fa') {
         this.setState({ dlCho2faId: id, dlCho2faModule: moduleId });
         this.dlGhiDn(id); this.dlBao(id, j.huong_dan || 'Nơi đăng nhập đang chờ mã xác minh, nhập mã rồi bấm «Gửi mã».', false);
@@ -1603,8 +1604,12 @@ class Component extends DCLogic {
         this.setState({ dlCoTamDung: false });
         return;
       }
+      if (tam_dung) {
+        this.dlXoaBuoc(id);
+        if (this.state.dlCho2faId === id) this.setState({ dlCho2faId: '', dlCho2faModule: '' });
+      }
       await this.taiDlDs();
-      this.msg(tam_dung ? 'Đã tạm dừng tài khoản.' : 'Đã bật lại tài khoản.', false);
+      this.msg(tam_dung ? 'Đã tạm dừng: không dùng tài khoản này nữa, phiên đăng nhập vẫn giữ.' : 'Đã bật lại tài khoản.', false);
     } catch (e) {
       this.setState({ dlLoi: (e && e.message) || 'Không đổi được trạng thái.' });
     }

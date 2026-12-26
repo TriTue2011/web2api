@@ -76,6 +76,28 @@ async fn phuc_vu(so: So, tcp: TcpStream) {
         let anh = |ma: &str, pt: u32, b: &str| json!({"type": "image", "image_id": ma, "percentage_complete": pt, "blob": format!("data:image/png;base64,{b}")});
         let xong = |ma: &str, chan: bool| json!({"type": "json", "image_id": ma, "current_status": "completed", "moderated": chan});
         let noi_dung = &v["item"]["content"][0];
+        if v["event"]["type"].as_str() == Some("response.create") && (tk.starts_with("vo-nghia") || tk.starts_with("lap-nghi")) {
+            // Chỉ gửi tin vô nghĩa hoặc lặp y nguyên một khung suy nghĩ, không bao giờ trả lời.
+            let tin = if tk.starts_with("lap-nghi") { chu("ANALYSIS", "đang nghĩ") } else { sk(json!({"type": "nhip"})) };
+            for _ in 0..100 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                if ws.send(Message::text(tin.to_string())).await.is_err() {
+                    return;
+                }
+            }
+            return;
+        }
+        if v["event"]["type"].as_str() == Some("response.create") && tk.starts_with("thua-chu") {
+            // Chữ thưa nhưng đều: tổng lâu hơn hạn 1 s của máy giả, từng quãng ngắn hơn hạn.
+            for c in ["Một ", "hai ", "ba"] {
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                if ws.send(Message::text(chu("", c).to_string())).await.is_err() {
+                    return;
+                }
+            }
+            let _ = ws.send(Message::text(sk(json!({"type": "response.done", "response": {"status": "completed"}})).to_string())).await;
+            continue;
+        }
         let ra = match v["event"]["type"].as_str() {
             Some("session.create") => {
                 che_do = v["event"]["session"]["model"].as_str().expect("chế độ").to_string();
@@ -215,4 +237,42 @@ async fn cookie_dan_tay_dung_duoc_ngay_du_chua_co_tai_khoan_nao() {
     assert_eq!(st, 200, "{t}");
     let (st, t) = chat(&app, "grok/auto", json!("chào")).await;
     assert_eq!(st, 200, "{t}");
+}
+
+/// Máy chủ chỉ gửi tin vô nghĩa đều đặn: phải báo hết giờ (hạn 1 s ở máy giả; 15 phút thật), không để khách chờ mãi.
+#[tokio::test(flavor = "multi_thread")]
+async fn chi_co_tin_vo_nghia_thi_het_gio() {
+    let (_t, _so, app) = dung(&["vo-nghia"]).await;
+    let cho = std::time::Duration::from_secs(5);
+    let (ma, t) = tokio::time::timeout(cho, chat(&app, "grok/auto", json!("a"))).await.expect("tin vô nghĩa làm khách chờ mãi");
+    assert_eq!((ma, t.as_str()), (504, "timeout"));
+}
+
+/// Đã gửi câu hỏi cho tài khoản đầu thì hết giờ cũng không gửi lại bằng tài khoản khác.
+#[tokio::test(flavor = "multi_thread")]
+async fn da_gui_cau_hoi_thi_het_gio_khong_doi_tai_khoan() {
+    let (_t, so, app) = dung(&["vo-nghia-a", "tot-b"]).await;
+    let cho = std::time::Duration::from_secs(3);
+    let (ma, t) = tokio::time::timeout(cho, chat(&app, "grok/auto", json!("a"))).await.expect("tin vô nghĩa làm khách chờ mãi");
+    assert_eq!((ma, t.as_str()), (504, "timeout"));
+    let gui = so.lock().expect("khoá");
+    let nhan: Vec<&str> = gui.iter().filter(|(_, v)| v["event"]["type"] == "response.create").map(|(d, _)| d.as_str()).collect();
+    assert_eq!(nhan, ["/ws/mgw/?uid=u-vo-nghia-a vo-nghia-a"]);
+    assert!(!gui.iter().any(|(d, v)| d.ends_with(" tot-b") && v["event"]["type"] == "conversation.item.create"));
+}
+
+/// Khung suy nghĩ lặp y nguyên phải hết giờ theo hạn dữ liệu, không chờ tới trần tuyệt đối.
+#[tokio::test(flavor = "multi_thread")]
+async fn lap_y_nguyen_khung_suy_nghi_thi_het_gio() {
+    let (_t, _so, app) = dung(&["lap-nghi"]).await;
+    let cho = std::time::Duration::from_secs(3);
+    let (ma, t) = tokio::time::timeout(cho, chat(&app, "grok/auto", json!("a"))).await.expect("khung suy nghĩ lặp làm lùi hạn");
+    assert_eq!((ma, t.as_str()), (504, "timeout"));
+}
+
+/// Chữ tới thưa nhưng đều, tổng lâu hơn hạn, thì vẫn nhận đủ câu.
+#[tokio::test(flavor = "multi_thread")]
+async fn chu_thua_nhung_deu_van_nhan_du() {
+    let (_t, _so, app) = dung(&["thua-chu"]).await;
+    assert_eq!(chat(&app, "grok/auto", json!("a")).await, (200, "Một hai ba".into()));
 }

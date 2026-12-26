@@ -147,6 +147,9 @@ async fn thu(state: &AppState, so: &mut SoThu, module: &str, id: &str, ban_ghi: 
     let email = che_email(str_cua(ban_ghi, "email"));
     tracing::info!(module, %email, "phiên không còn được nhận, tự đăng nhập lại");
     let kq = may_dang_nhap::chay_mot_luot(state, id, module, ban_ghi, false).await;
+    if kq.ma_loi == "tam_dung" {
+        return;
+    }
     let cho = match kq.ma_loi.as_str() {
         "dich_vu_sap" | "chua_cau_hinh" | may_dang_nhap::MA_MAY_BAN => CHO_DICH_VU,
         // Mã gửi về email: thử lại chỉ gửi thêm thư, chờ người nhập mã.
