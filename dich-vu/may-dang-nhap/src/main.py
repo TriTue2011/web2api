@@ -85,6 +85,7 @@ from .solvers.gemini_web import (
     get_plan as gemini_web_get_plan,
 )
 from .browser_pool import HoSoDangBan, TranNguCanh, pool, _PROFILE_SLUG
+from .grok_tay import GrokTay, LoiGrokTay
 from .settings import NHOM_TINH_NANG_HOP_LE, lay_cac_nhom_tinh_nang_bat, lay_khoa_dich_vu, settings  # W2A:
 from .solvers.browser_run import browser_run
 from .solvers.flow_google import (
@@ -108,6 +109,8 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("captcha-solver")
+# Hồ sơ Firefox để riêng, không nằm chung thư mục hồ sơ Chrome.
+grok_tay = GrokTay(settings.data_dir / "grok-tay", display=settings.display)
 
 # Hạn chờ cho bước "nhả trình duyệt cũ trước khi đăng nhập lại".
 _HAN_DON_TRUOC_DANG_NHAP_S = 20.0
@@ -174,6 +177,7 @@ async def lifespan(_: FastAPI):
     except Exception as exc:  # noqa: BLE001 — khởi động dịch vụ không được chết vì noVNC
         logger.warning("noVNC không tự khởi động được theo cờ bền: %s", type(exc).__name__)
     yield
+    await asyncio.to_thread(grok_tay.dong)
     await pool.stop()
 
 
@@ -498,12 +502,18 @@ class ClaudeWebOnboardReq(BaseModel):
     email: str = ""
     password: str = ""
     totp_secret: str = ""
+    lien_ket_url: str = ""
 
 
 class ClaudeWebEmailOnboardReq(BaseModel):
     """NV271: đăng nhập Claude thẳng bằng email + mã một lần — KHÔNG mật khẩu."""
     profile: str = "claude-web-default"
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
+    lien_ket_url: str = ""
+
+
+class ClaudeWebReloginReq(BaseModel):
+    lien_ket_url: str = ""
 
 
 class MuseWebOnboardReq(BaseModel):
@@ -530,6 +540,12 @@ class GrokWebOnboardReq(BaseModel):
     lien_ket_url: str = ""
 
 
+
+
+class GrokTayMoReq(BaseModel):
+    lam_moi: bool = False
+    # Trang cho phép Grok CLI dùng tài khoản: người dùng tự đồng ý trong cửa sổ này.
+    lien_ket_url: str = ""
 
 
 class GeminiWebImageReq(BaseModel):
@@ -1776,11 +1792,13 @@ async def api_openai_native_token(profile: str) -> dict[str, Any]:
 
 @app.post("/v1/claude-web/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_claude_web_onboard(req: ClaudeWebOnboardReq, request: Request) -> dict[str, Any]:
+    _kiem_lien_ket(req.lien_ket_url, "https://claude.ai/oauth/authorize?")
     email_tk, mat_khau, hat_giong = bu_credential(req)
     prefer = getattr(req, "prefer_method", "auth" if hat_giong else "tap")
     session = await start_claude_web_login(
         profile=req.profile, email=email_tk, password=mat_khau,
         totp_secret=hat_giong, prefer_method=prefer,
+        lien_ket_url=req.lien_ket_url,
     )
     # Chỉ lưu credential khi có email thực, tránh ghi đè rác vào DB
     if req.email.strip() and req.password.strip():
@@ -1797,7 +1815,10 @@ async def api_claude_web_onboard(req: ClaudeWebOnboardReq, request: Request) -> 
 @app.post("/v1/claude-web/onboard-email", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_claude_web_onboard_email(req: ClaudeWebEmailOnboardReq, request: Request) -> dict[str, Any]:
     """NV271: Claude thẳng bằng email — điền email, chờ mã gửi về email, dừng ở thử thách."""
-    session = await start_claude_web_email_login(profile=req.profile, email=req.email.strip())
+    _kiem_lien_ket(req.lien_ket_url, "https://claude.ai/oauth/authorize?")
+    session = await start_claude_web_email_login(
+        profile=req.profile, email=req.email.strip(), lien_ket_url=req.lien_ket_url,
+    )
     return {
         **session.to_dict(),
         "novnc": _novnc_url(request),
@@ -1919,6 +1940,61 @@ async def api_grok_web_session(profile: str) -> dict[str, Any]:
     return {"profile": profile, "cookies": cookies, "cookie_names": sorted(cookies)}
 
 
+# ── Grok Web: người dùng tự đăng nhập bằng Firefox thường, dịch vụ chỉ đọc cookie ──
+# Hàm thường (không async) để FastAPI chạy ở luồng riêng: mở, huỷ, xoá có thể chờ vài giây.
+
+_MA_GROK_TAY = {
+    "ten_khong_hop_le": (400, "Tên hồ sơ không hợp lệ"),
+    "chua_mo": (404, "Hồ sơ này chưa mở cửa sổ đăng nhập"),
+    "dang_ban": (409, "Đang có một cửa sổ đăng nhập Grok khác, xong rồi mở tiếp"),
+    "khong_the_nhan": (409, "Chưa có phiên sẵn để nhận"),
+    "thieu_firefox": (503, "Máy đăng nhập chưa có Firefox"),
+}
+
+
+def _goi_grok_tay(ham, *tham_so) -> dict[str, Any]:
+    try:
+        return ham(*tham_so)
+    except LoiGrokTay as exc:
+        ma, cau = _MA_GROK_TAY.get(exc.ma, (503, "Không dùng được cửa sổ đăng nhập Grok"))
+        raise HTTPException(ma, f"{cau} ({exc.ma})") from None
+
+
+@app.post("/v1/grok-tay/{profile}/mo", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_mo(profile: str, req: GrokTayMoReq) -> dict[str, Any]:
+    _kiem_lien_ket(req.lien_ket_url, "https://accounts.x.ai/oauth2/device?")
+    return _goi_grok_tay(grok_tay.mo, profile, req.lam_moi, req.lien_ket_url)
+
+
+@app.get("/v1/grok-tay/{profile}/trang-thai", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_trang_thai(profile: str) -> dict[str, Any]:
+    return _goi_grok_tay(grok_tay.trang_thai, profile)
+
+
+@app.post("/v1/grok-tay/{profile}/nhan-san", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_nhan_san(profile: str) -> dict[str, Any]:
+    return _goi_grok_tay(grok_tay.nhan_san, profile)
+
+
+@app.get("/v1/grok-tay/{profile}/phien", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_phien(profile: str) -> dict[str, Any]:
+    cookies = _goi_grok_tay(grok_tay.phien, profile)
+    if not cookies.get("sso"):
+        raise HTTPException(404, "Chưa có phiên Grok, cần đăng nhập trước")
+    return {"cookies": cookies}
+
+
+@app.post("/v1/grok-tay/{profile}/huy", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_huy(profile: str) -> dict[str, Any]:
+    return _goi_grok_tay(grok_tay.huy, profile)
+
+
+@app.delete("/v1/grok-tay/{profile}", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+def api_grok_tay_xoa(profile: str) -> dict[str, Any]:
+    _goi_grok_tay(grok_tay.xoa, profile)
+    return {"ok": True}
+
+
 # ── Muse (muse.ai) — email, mật khẩu, mã xác minh của tài khoản Meta ──────
 
 @app.post("/v1/muse-web/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -2006,9 +2082,13 @@ async def api_meta_ai_session(profile: str) -> dict[str, Any]:
 
 
 @app.post("/v1/claude-web/{profile}/relogin-via-google", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
-async def api_claude_web_relogin_via_google(profile: str) -> dict[str, Any]:
+async def api_claude_web_relogin_via_google(
+    profile: str, req: ClaudeWebReloginReq | None = None,
+) -> dict[str, Any]:
     """Re-login claude.ai bằng credential đã lưu (resolve theo profile→email). Nếu
     profile đã có phiên Google → claude ride SSO, KHÔNG cần nhập tay (reuse)."""
+    lien_ket_url = req.lien_ket_url if req else ""
+    _kiem_lien_ket(lien_ket_url, "https://claude.ai/oauth/authorize?")
     acct = resolve_account(profile)
     if not acct:
         raise HTTPException(404, f"No saved credentials for profile '{profile}'")
@@ -2022,6 +2102,7 @@ async def api_claude_web_relogin_via_google(profile: str) -> dict[str, Any]:
         email=acct["email"],
         password=acct["password"],
         totp_secret=acct.get("totp_secret", ""),
+        lien_ket_url=lien_ket_url,
     )
     return {**session.to_dict(), "note": "Poll /v1/claude-web/{profile}/onboard-status de theo doi."}
 
@@ -2150,6 +2231,16 @@ async def api_session_status(profile: str) -> dict[str, Any]:
         "pages": len(ctx.pages),
         "cookies": len(cookies),
     }
+
+
+@app.post("/v1/session/{profile}/len-tren", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
+async def api_session_len_tren(profile: str) -> dict[str, Any]:
+    """W2A: đưa đúng cửa sổ đang cần người lên trước màn hình dùng chung."""
+    try:
+        return {"ok": True, "len_tren": await pool.len_tren(profile)}
+    except Exception:
+        logger.debug("không đưa được cửa sổ lên trước", exc_info=True)
+        return {"ok": True, "len_tren": False}
 
 
 @app.post("/v1/session/{profile}/close", dependencies=[Depends(can_tinh_nang("dang_nhap"))])

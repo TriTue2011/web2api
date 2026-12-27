@@ -20,6 +20,8 @@
  *    Bộ phân tích HTML của trình duyệt vứt thẻ lạ nằm trong <select> (Nha.dc.html
  *    có 49 <sc-for> trong <select>), nên DOM đã hỏng trước khi script kịp đọc.
  *    Hệ quả: phải mở trang qua http(s); mở file:// sẽ báo lỗi rõ trên trang.
+ *    Luôn hỏi lại máy chủ (no-cache, không đổi thì chỉ tốn một câu 304): lấy từ bộ nhớ đệm có thể ra bản CŨ, ghép khung cũ
+ *    với phần xử lý mới (đo 27/12/2026 trên Chrome: trình duyệt giữ bản của lần mở trang riêng với bản của fetch).
  * 2. Dựng ở mức CHUỖI với đúng nghĩa của bộ dựng tham chiếu (_audit.js): giá trị
  *    null/undefined/hàm/đối tượng thành rỗng, phạm vi lặp nối bằng prototype.
  *    Khác tham chiếu có chủ đích: giá trị chèn vào được thoát ký tự HTML; thuộc
@@ -294,7 +296,7 @@
       const helmet = goc.querySelector('helmet');
       if (helmet) document.head.append(...helmet.childNodes);
       if (location.protocol === 'file:') throw new Error('Trang .dc.html phải mở qua máy chủ http(s): dc-lite cần đọc lại mã nguồn trang bằng fetch, mà trình duyệt chặn fetch với file://.');
-      const r = await fetch(location.href, { cache: 'force-cache' });
+      const r = await fetch(location.href, { cache: 'no-cache' });
       if (!r.ok) throw new Error('Đọc lại mã nguồn trang thất bại: HTTP ' + r.status);
       const nguon = await r.text();
       const dau = nguon.indexOf('<x-dc>'), cuoi = nguon.lastIndexOf('</x-dc>');

@@ -154,6 +154,25 @@ def test_dich_vu_dung_thi_dong_het_khong_con_tien_trinh(pool, bo_dem):
     _chay(kich_ban())
 
 
+def test_dong_ho_so_thi_bo_goi_cap_nhat_giu_phien(pool, monkeypatch, tmp_path):
+    monkeypatch.setattr(bp.settings, "data_dir", tmp_path)
+    ho_so = [tmp_path / "profiles" / t for t in ("hs-a", "hs-b", "hs-c")]
+    for h in ho_so:
+        (h / "component_crx_cache").mkdir(parents=True)
+        (h / "component_crx_cache" / "goi").write_bytes(b"x")
+        (h / "Default").mkdir()
+        (h / "Default" / "Cookies").write_bytes(b"phien")
+
+    async def kich_ban():
+        for t, dong in (("hs-a", pool.close_profile), ("hs-b", pool._evict), ("hs-c", lambda _: pool.stop())):
+            await pool.get(profile=t, headless=False)
+            await dong(t)
+    _chay(kich_ban())
+    for h in ho_so:
+        assert not (h / "component_crx_cache").exists()
+        assert (h / "Default" / "Cookies").read_bytes() == b"phien"
+
+
 def test_huy_luot_dang_nhap_thi_dong_trinh_duyet(pool, bo_dem):
     """Huỷ (close_profile) đóng đúng hồ sơ, giải phóng chỗ cho yêu cầu kế."""
     async def kich_ban():
@@ -174,4 +193,31 @@ def test_hai_hoso_mo_cung_luc_khong_cung_lot_qua_tran(pool, bo_dem):
         assert pool.so_ngu_canh_dang_mo() <= bp.TRAN_NGU_CANH_DONG_THOI
         assert sum(1 for k in kq if not isinstance(k, Exception)) == 4 \
             or any(isinstance(k, TranNguCanh) for k in kq)
+    _chay(kich_ban())
+
+
+def test_len_tren_chi_dua_dung_cua_so_va_gia_han_cho(pool):
+    """Hai trình duyệt chồng kín nhau: chỉ cửa sổ của hồ sơ được gọi lên trước, và hồ sơ đó tính là đang có người xem."""
+    class _Trang:
+        def __init__(self):
+            self.len, self.dong = 0, False
+
+        def is_closed(self):
+            return self.dong
+
+        async def bring_to_front(self):
+            self.len += 1
+
+    async def kich_ban():
+        for ten in ("hs-a", "hs-b"):
+            await pool.get(profile=ten, headless=False)
+        a, b = (pool._contexts[t] for t in ("hs-a", "hs-b"))
+        cu, moi, khac = _Trang(), _Trang(), _Trang()
+        a.ctx.pages, b.ctx.pages = [cu, moi], [khac]
+        assert await pool.len_tren("hs-a") is True
+        assert (cu.len, moi.len, khac.len) == (0, 1, 0)
+        assert a.last_view > 0 and b.last_view == 0
+        moi.dong = cu.dong = True
+        assert await pool.len_tren("hs-a") is False
+        assert await pool.len_tren("khong-mo") is False
     _chay(kich_ban())

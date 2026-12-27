@@ -28,6 +28,17 @@ const GUI_CACH_GI_MS = Number(process.env.ZALO_GUI_CACH_GI_MS || 2000);
 const GUI_TOI_DA_PHUT = Number(process.env.ZALO_GUI_TOI_DA_PHUT || 20);
 const TRAN_THAN = 25 * 1024 * 1024;
 const TRAN_VAN_BAN = 4000;
+// Bộ mã kiểu chữ Zalo hiểu (đậm, nghiêng, gạch chân, gạch ngang, màu, cỡ chữ), nối bằng dấu phẩy.
+const MAU_KIEU = /^(b|i|u|s|c_[0-9a-f]{6}|f_[0-9]{2})(,(b|i|u|s|c_[0-9a-f]{6}|f_[0-9]{2})){0,4}$/;
+const TRAN_DOAN_KIEU = 500;
+
+// Đoạn nào sai khuôn hay ra ngoài văn bản thì bỏ đoạn đó: mất kiểu chữ chứ không mất tin.
+function locKieuChu(ds, daiVanBan) {
+  if (!Array.isArray(ds)) return [];
+  return ds.slice(0, TRAN_DOAN_KIEU).filter((d) => Number.isInteger(d?.start) && Number.isInteger(d?.len)
+    && d.start >= 0 && d.len > 0 && d.start + d.len <= daiVanBan
+    && typeof d.st === 'string' && MAU_KIEU.test(d.st)).map(({ start, len, st }) => ({ start, len, st }));
+}
 const QR_HET_HAN_GIAY = 120;
 const DEM_TIN_TOI_DA = 200;
 
@@ -313,7 +324,7 @@ img{width:300px;height:300px;border:1px solid #ccc}.canh-bao{background:#fff3cd;
         return traJson(res, 429, { ok: false, ma: 'gui_qua_nhanh' });
       }
       try {
-        await zalo.guiTin({ thread_id, loai, van_ban, tepDuongDan });
+        await zalo.guiTin({ thread_id, loai, van_ban, kieu_chu: locKieuChu(than?.kieu_chu, van_ban.length), tepDuongDan });
         return traJson(res, 200, { ok: true });
       } catch (e) {
         // Chỗ đã giữ KHÔNG hoàn lại: lần gửi lỗi vẫn bị đếm (xem giuChoGui).

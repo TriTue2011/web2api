@@ -145,20 +145,25 @@ def test_ui_luu_roi_chon_lai_hien_dau_cham_va_mat_khau_roi_dom(trang, tmp_path, 
 
 
 @pytest.mark.skipif(not CO_CHROME, reason="chưa chạy vì không có Chrome")
-def test_ui_xoa_phai_bam_hai_lan_va_cong_tac_mac_dinh_bat(trang, tmp_path, monkeypatch):
+def test_ui_xoa_hoi_bang_hop_thoai_co_ten_va_cong_tac_mac_dinh_bat(trang, tmp_path, monkeypatch):
     with moi_truong_ui(tmp_path, monkeypatch) as w:
         mk_admin = _mo_tab_tai_khoan(trang, w)
         _them_va_dang_nhap(trang, mk_admin)
         # Công tắc «Tự đăng nhập lại khi phiên hết hạn» mặc định BẬT
         assert trang.js("document.getElementById('dl-tu-dong-lai').checked") is True
-        # Bấm «Xoá» lần 1 → chỉ hỏi lại, chưa xoá
-        trang.bam("document.querySelector('[data-dl-xoa]')")
-        trang.cho("document.querySelector('[data-dl-xoa]').innerText.includes('lần nữa')", mo_ta="nút xoá chuyển sang hỏi lại")
+        # Bấm bao nhiêu lần mà không đồng ý ở hộp thoại thì cũng không xoá, và hộp thoại phải nêu đúng tài khoản
+        trang.js("window.__hoi = []; window.confirm = (c) => { window.__hoi.push(c); return false; }")
+        for _ in range(2):
+            trang.bam("document.querySelector('[data-dl-xoa]')")
+        hoi = trang.js("window.__hoi")
+        assert len(hoi) == 2 and all(EMAIL_TEST_UI in c for c in hoi), hoi
+        assert trang.js("document.querySelector('[data-dl-xoa]').innerText.trim()") == "Xoá"
         assert trang.js("(document.querySelector('#ds-tk .k282-tk.mo .e') || {}).textContent") == EMAIL_TEST_UI
-        # Bấm lần 2 → xoá thật (có thể cần xác nhận lại)
+        # Đồng ý → xoá thật (có thể cần xác nhận lại)
+        trang.js("window.confirm = () => true")
         trang.bam("document.querySelector('[data-dl-xoa]')")
         try:
             trang.cho("document.querySelectorAll('#ds-tk .k282-tk').length === 0", han=4, mo_ta="tài khoản biến mất")
         except AssertionError:
             _xac_nhan_lai(trang, mk_admin)
-            trang.cho("document.querySelectorAll('#ds-tk .k282-tk').length === 0", han=15, mo_ta="tài khoản biến mất sau lần bấm thứ hai")
+            trang.cho("document.querySelectorAll('#ds-tk .k282-tk').length === 0", han=15, mo_ta="tài khoản biến mất sau khi đồng ý")

@@ -377,7 +377,7 @@ main.pg{gap:16px}
 <sc-if value="{{gpuBuoc2TroLen}}">
 <div class="buoc-gpu" style="border:1px solid var(--line);border-radius:12px;padding:12px">
 <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="vien" style="background:#181816;color:#fff;font-weight:700">2</span><strong style="font-size:13px">Khoá nút & Kiểm tra card</strong></div>
-<div class="truong"><label for="{{gpuIdKhoa}}">Khoá nút GPU (Bearer token)</label><input id="{{gpuIdKhoa}}" class="o" type="password" autocomplete="new-password" spellcheck="false" placeholder="Để trống nếu nút không đặt khoá" onInput="{{gpuGoKhoa}}"><span class="phu">Khoá sinh ra ở máy GPU lúc khởi động. Sau khi lưu, khoá được cất an toàn và không bao giờ hiện lại.</span></div>
+<div class="truong"><label for="{{gpuIdKhoa}}">Khoá nút GPU (Bearer token)</label><form method="dialog" style="display:contents"><input id="{{gpuIdKhoa}}" class="o" type="password" autocomplete="new-password" spellcheck="false" placeholder="Để trống nếu nút không đặt khoá" onInput="{{gpuGoKhoa}}"></form><span class="phu">Khoá sinh ra ở máy GPU lúc khởi động. Sau khi lưu, khoá được cất an toàn và không bao giờ hiện lại.</span></div>
 <sc-if value="{{gpuLoiB2}}"><p role="alert" class="bao bao-loi">{{gpuLoiB2}}</p></sc-if>
 <sc-if value="{{gpuTinB2}}"><p role="status" class="bao bao-tot">{{gpuTinB2}}</p></sc-if>
 <div class="dong-nut" style="margin-top:8px"><button type="button" class="nut-chu" onClick="{{gpuKiemB2}}" disabled="{{dangGpuB2}}">{{nhanGpuB2}}</button></div>

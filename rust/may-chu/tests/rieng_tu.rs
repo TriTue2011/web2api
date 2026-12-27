@@ -85,6 +85,260 @@ fn hoi(content: Value) -> Value {
     json!({"model": "grok-api/m", "messages": [{"role": "user", "content": content}]})
 }
 
+mod so_luot {
+    use super::*;
+    use futures_util::StreamExt;
+    use may_chu::nha_cung_cap::{BoxFutureChat, BoxFutureLuong, KetQuaLuong, NhaCungCapChat, PhanHoiChat, ThongTinModel};
+
+    const EMAIL: &str = "tai-khoan-gia@example.com";
+
+    fn ma_tk() -> String {
+        format!("tk-{}", &may_chu::crypto::bam_sha256(EMAIL.as_bytes())[..16])
+    }
+
+    struct Nguon;
+
+    impl NhaCungCapChat for Nguon {
+        fn id(&self) -> &str {
+            "nguon-gia"
+        }
+
+        fn ten(&self) -> &str {
+            "Nguồn giả"
+        }
+
+        fn tien_to(&self) -> &str {
+            "nguon-gia"
+        }
+
+        fn cung_cap(&self) -> Vec<String> {
+            vec!["chat".into()]
+        }
+
+        fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+            vec![ThongTinModel { id: "nguon-gia/m".into(), nhan: None, kha_nang: vec!["chat".into()] }]
+        }
+
+        fn dang_dung(&self) -> bool {
+            true
+        }
+
+        fn chat<'a>(&'a self, than: &'a Value, _stream: bool) -> BoxFutureChat<'a> {
+            Box::pin(async move {
+                may_chu::luong_dung::bao_phuc_vu(EMAIL);
+                if than["messages"][0]["content"] == "nguồn 499" {
+                    return Err(may_chu::loi::LoiApi::new(499, "Lỗi nguồn giả.", Some("api_error"), Some("upstream_error")));
+                }
+                let mut v = json!({"id":"x","object":"chat.completion","choices":[{"index":0,
+                    "message":{"role":"assistant","content":"đã trả lời"},"finish_reason":"stop"}]});
+                if than["temperature"].is_number() {
+                    v["choices"][0]["message"]["content"] = json!("{\"ok\":true}");
+                }
+                if than["messages"][0]["content"] == "có số" || than["temperature"].is_number() {
+                    v["usage"] = json!({"prompt_tokens":11,"completion_tokens":7,"total_tokens":18});
+                }
+                Ok(PhanHoiChat::Json(v.to_string().into_bytes()))
+            })
+        }
+
+        fn chat_luong<'a>(&'a self, than: &'a Value) -> BoxFutureLuong<'a> {
+            Box::pin(async move {
+                if than["temperature"].is_number() {
+                    return self.chat(than, false).await.map(KetQuaLuong::Dem);
+                }
+                may_chu::luong_dung::bao_phuc_vu(EMAIL);
+                let dau = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"đầu\"}}]}\n\n";
+                let dung = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":13,\"completion_tokens\":5,\"total_tokens\":18}}\r\n\r\n";
+                let mut ds = vec![Ok::<Bytes, std::io::Error>(Bytes::from_static(dau.as_bytes()))];
+                let ca = than["messages"][0]["content"].as_str().unwrap_or_default();
+                match ca {
+                    "xong" => {
+                        ds.push(Ok(Bytes::from_static(&dung.as_bytes()[..17])));
+                        ds.push(Ok(Bytes::from(format!("{}{dung}data: [DO", &dung[17..]))));
+                        ds.push(Ok(Bytes::from_static(b"NE]\r\n\r\n")));
+                    }
+                    "xuống dòng CR" => {
+                        ds.push(Ok(Bytes::from(dung.replace("\r\n", "\r"))));
+                        ds.push(Ok(Bytes::from_static(b"data: [DO")));
+                        ds.push(Ok(Bytes::from_static(b"NE]\r\r")));
+                    }
+                    "lỗi CR" => ds.push(Ok(Bytes::from_static(b"event: error\rdata: {}\r\rdata: [DONE]\r\r"))),
+                    "lỗi" => ds.push(Ok(Bytes::from_static(b"data: {\"error\":{\"code\":\"loi_gia\"}}\n\ndata: [DONE]\n\n"))),
+                    "lỗi đọc" => ds.push(Err(std::io::Error::other("lỗi giả"))),
+                    "không số" => ds.push(Ok(Bytes::from_static(b"data: [DONE]\n\n"))),
+                    _ => {}
+                }
+                let l = futures_util::stream::iter(ds);
+                if ca == "khách ngắt" {
+                    return Ok(KetQuaLuong::Luong(Box::pin(l.chain(futures_util::stream::pending()))));
+                }
+                Ok(KetQuaLuong::Luong(Box::pin(l)))
+            })
+        }
+    }
+
+    fn dung_so() -> (Tam, AppState) {
+        let tam = Tam::tao(&[]);
+        // Kho chỉ nhận bản ghi có mã tính từ email; sai mã thì cả kho bị từ chối và không lượt nào được ghi.
+        tam.ghi("bi_mat/_tai_khoan_da_luu.json", &json!({(ma_tk()): {"module_id": "nguon-gia", "email": EMAIL, "mat_khau": "", "loai": "lien_ket"}}));
+        let st = tam.trang_thai();
+        st.nha_cung_cap.dang_ky(Arc::new(Nguon));
+        (tam, st)
+    }
+
+    fn doc(tam: &Tam) -> Value {
+        let Ok(b) = std::fs::read(tam.duong("luong_dung_tai_khoan.json")) else { return Value::Null };
+        let v: Value = serde_json::from_slice(&b).expect("sổ");
+        let ngay = v["tai_khoan"][ma_tk()]["ngay"].as_object().expect("ngày");
+        ngay.values().next_back().expect("ô ngày").clone()
+    }
+
+    fn cau(ca: &str, stream: bool) -> Value {
+        let mut v = json!({"model":"nguon-gia/m","messages":[{"role":"user","content":ca}],"stream":stream});
+        if stream {
+            v["stream_options"] = json!({"include_usage":true});
+        }
+        v
+    }
+
+    async fn mo(st: &AppState, ca: &str) -> Body {
+        mo_than(st, cau(ca, true)).await
+    }
+
+    async fn mo_than(st: &AppState, than: Value) -> Body {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("host", "127.0.0.1")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {KHOA_QT}"))
+            .body(Body::from(than.to_string()))
+            .expect("yêu cầu");
+        let r = tao_router(st.clone()).oneshot(req).await.expect("gọi");
+        assert_eq!(r.status().as_u16(), 200);
+        r.into_body()
+    }
+
+    #[tokio::test]
+    async fn json_phat_lai_thanh_luong_van_ghi_token_khi_khach_khong_xin() {
+        for (json, cong_cu) in [(true, false), (false, true), (true, true)] {
+            let (tam, st) = dung_so();
+            let mut than = cau("trả JSON", false);
+            than["stream"] = json!(true);
+            than["temperature"] = json!(0);
+            if json {
+                than["response_format"] = json!({"type":"json_object"});
+            }
+            if cong_cu {
+                than["tools"] = json!([{"type":"function","function":{"name":"thu","parameters":{"type":"object","properties":{}}}}]);
+            }
+            let b = to_bytes(mo_than(&st, than).await, 1 << 20).await.expect("đọc");
+            let s = String::from_utf8_lossy(&b);
+            assert!(s.contains("[DONE]"), "{s}");
+            assert!(!s.contains("\"usage\""), "{s}");
+            let o = doc(&tam);
+            assert_eq!(o["luot"], 1, "JSON={json}, công cụ={cong_cu}: {o}");
+            assert_eq!(o["token_vao"], 11, "JSON={json}, công cụ={cong_cu}: {o}");
+            assert_eq!(o["token_ra"], 7, "JSON={json}, công cụ={cong_cu}: {o}");
+            assert_eq!(o["loi_khac"], 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn luong_xong_cong_token_dung_mot_lan() {
+        let (tam, st) = dung_so();
+        let than = mo(&st, "xong").await;
+        assert!(doc(&tam).is_null(), "chưa đọc luồng thì chưa được ghi thành công");
+        let b = to_bytes(than, 1 << 20).await.expect("đọc");
+        assert!(String::from_utf8_lossy(&b).contains("[DONE]"));
+        let o = doc(&tam);
+        assert_eq!((o["luot"].as_u64(), o["token_vao"].as_u64(), o["token_ra"].as_u64()), (Some(1), Some(13), Some(5)));
+        assert_eq!(o["loi_khac"], 0);
+        assert_eq!(o["khach_ngat"], 0);
+
+        let b = to_bytes(mo(&st, "không số").await, 1 << 20).await.expect("đọc");
+        assert!(String::from_utf8_lossy(&b).contains("uoc_tinh"));
+        let o = doc(&tam);
+        assert_eq!(o["luot"], 2);
+        assert_eq!(o["token_vao"], 13);
+        assert_eq!(o["token_ra"], 5);
+    }
+
+    #[tokio::test]
+    async fn luong_xuong_dong_cr_van_nhan_usage_va_ket_thuc() {
+        let (tam, st) = dung_so();
+        let b = to_bytes(mo(&st, "xuống dòng CR").await, 1 << 20).await.expect("đọc");
+        assert!(String::from_utf8_lossy(&b).contains("[DONE]"));
+        let o = doc(&tam);
+        assert_eq!(o["luot"], 1);
+        assert_eq!(o["token_vao"], 13);
+        assert_eq!(o["token_ra"], 5);
+        assert_eq!(o["loi_khac"], 0);
+        assert_eq!(o["khach_ngat"], 0);
+    }
+
+    #[tokio::test]
+    async fn nguon_tra_499_khong_phai_khach_ngat() {
+        let (tam, st) = dung_so();
+        let (ma, _) = qt(&st, "POST", "/v1/chat/completions", cau("nguồn 499", false)).await;
+        assert_eq!(ma, 499);
+        let o = doc(&tam);
+        assert_eq!(o["loi_khac"], 1);
+        assert_eq!(o["khach_ngat"], 0);
+        assert_eq!(o["luot"], 0);
+    }
+
+    #[tokio::test]
+    async fn luong_loi_hoac_dut_khong_tinh_thanh_cong() {
+        for ca in ["lỗi", "đứt", "lỗi đọc", "lỗi CR"] {
+            let (tam, st) = dung_so();
+            let _ = to_bytes(mo(&st, ca).await, 1 << 20).await;
+            let o = doc(&tam);
+            assert_eq!(o["luot"], 0, "{ca}: {o}");
+            assert_eq!(o["loi_khac"], 1, "{ca}: {o}");
+            assert_eq!(o["khach_ngat"], 0, "{ca}: {o}");
+        }
+    }
+
+    #[tokio::test]
+    async fn khach_ngat_khong_tinh_loi_nguon() {
+        use std::time::Duration;
+
+        let (tam, st) = dung_so();
+        let mut l = mo(&st, "khách ngắt").await.into_data_stream();
+        let b = tokio::time::timeout(Duration::from_secs(5), l.next()).await.expect("khúc đầu").expect("có khúc").expect("đọc");
+        assert!(!b.is_empty());
+        assert!(doc(&tam).is_null());
+        drop(l);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while doc(&tam).is_null() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("ghi khách ngắt");
+        let o = doc(&tam);
+        assert_eq!(o["khach_ngat"], 1);
+        assert_eq!(o["luot"], 0);
+        assert_eq!(o["loi_khac"], 0);
+    }
+
+    #[tokio::test]
+    async fn khong_stream_van_dem_va_khong_cong_so_uoc_tinh() {
+        let (tam, st) = dung_so();
+        for ca in ["có số", "không số"] {
+            let (ma, v) = qt(&st, "POST", "/v1/chat/completions", cau(ca, false)).await;
+            assert_eq!(ma, 200, "{v}");
+            if ca == "không số" {
+                assert_eq!(v["usage"]["uoc_tinh"], true);
+            }
+        }
+        let o = doc(&tam);
+        assert_eq!(o["luot"], 2);
+        assert_eq!(o["token_vao"], 11);
+        assert_eq!(o["token_ra"], 7);
+        assert_eq!(o["loi_khac"], 0);
+    }
+}
+
 #[tokio::test]
 async fn ai_ngoai_nha_khong_thay_thong_tin_rieng_con_nguoi_hoi_van_nhan_du() {
     let (_tam, st, so, _) = dung().await;

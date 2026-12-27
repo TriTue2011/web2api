@@ -215,7 +215,11 @@ impl ChatGptWeb {
     }
 
     fn loi_het_tai_khoan(&self, kn: &str) -> LoiApi {
-        let ds = self.khoa_tt().be.trang_thai(kn, bay_gio());
+        let mut tt = self.khoa_tt();
+        if tt.be.tat_ca_tam_dung() {
+            return loi(503, "mọi tài khoản đang tạm dừng.", "accounts_paused").loi;
+        }
+        let ds = tt.be.trang_thai(kn, bay_gio());
         if ds.is_empty() {
             return loi(503, "chưa có tài khoản nào đăng nhập.", "no_account_available").loi;
         }
@@ -226,10 +230,22 @@ impl ChatGptWeb {
     /// Chạy `viec` với từng tài khoản tới khi có tài khoản làm được. Lỗi không thuộc về tài khoản thì không đổi tài khoản.
     /// `model` khác «auto» thì chỉ thử tài khoản có model đó: gói khác nhau có model khác nhau.
     async fn xoay<'a, T>(&self, kn: &str, model: &str, viec: impl Fn(TaiKhoan) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
-        let co = |t: &TaiKhoan| model == "auto" || t.models.is_empty() || t.models.iter().any(|(m, _)| m == model);
+        // Chưa hỏi được danh sách của một tài khoản thì chỉ giao model mà các tài khoản đã biết đều có (hoặc chưa ai biết là có).
+        let biet = |t: &TaiKhoan| (!t.models.is_empty()).then(|| t.models.iter().any(|(m, _)| m == model));
+        let chua_biet = {
+            let tt = self.khoa_tt();
+            crate::model_theo_tk::duoc_giao(tt.ds.iter().filter(|t| !tt.be.dang_tam_dung(&t.email)).map(biet), None)
+        };
+        let co = |t: &TaiKhoan| model == "auto" || biet(t).unwrap_or(chua_biet);
         // Tài khoản chưa kiểm bộ nhớ (vừa nạp phiên, việc nền chưa tới lượt) thì kiểm NGAY trong lượt này: chờ việc nền thì lượt
         // đầu sau mỗi lần khởi động hay thêm tài khoản luôn hỏng 503.
-        let chua_kiem: Vec<String> = self.khoa_tt().ds.iter().filter(|t| co(t) && t.nho_bat.is_none()).map(|t| t.khoa.clone()).collect();
+        let chua_kiem: Vec<String> = {
+            let tt = self.khoa_tt();
+            tt.ds.iter().filter(|t| co(t) && t.nho_bat.is_none() && !tt.be.dang_tam_dung(&t.email)).map(|t| t.khoa.clone()).collect()
+        };
+        if self.khoa_tt().be.tat_ca_tam_dung() {
+            return Err(self.loi_het_tai_khoan(kn));
+        }
         for k in chua_kiem {
             if let Some(bat) = self.tat_bo_nho(&k).await
                 && let Some(x) = self.khoa_tt().ds.iter_mut().find(|x| x.khoa == k)
@@ -239,7 +255,7 @@ impl ChatGptWeb {
         }
         let ds: Vec<TaiKhoan> = {
             let mut tt = self.khoa_tt();
-            let hop: Vec<TaiKhoan> = tt.ds.iter().filter(|t| co(t)).cloned().collect();
+            let hop: Vec<TaiKhoan> = tt.ds.iter().filter(|t| co(t) && !tt.be.dang_tam_dung(&t.email)).cloned().collect();
             if !hop.is_empty() && hop.iter().all(|t| t.nho_bat != Some(false)) {
                 return Err(loi(
                     503,
@@ -259,6 +275,10 @@ impl ChatGptWeb {
         let mut loi_cuoi = None;
         for tk in ds {
             let email = tk.email.clone();
+            // Danh sách chụp từ đầu lượt: tài khoản có thể vừa bị tạm dừng trong lúc thử tài khoản trước.
+            if self.khoa_tt().be.dang_tam_dung(&email) {
+                continue;
+            }
             crate::luong_dung::bao_phuc_vu(&email);
             let h = match viec(tk).await {
                 Ok(v) => return Ok(v),
@@ -496,7 +516,7 @@ impl ChatGptWeb {
     async fn hoi_mot(&self, khoa: &str) -> Result<(Vec<(String, String)>, Vec<(String, i64, String)>, bool), Hong> {
         let noi = Noi::mo(&self.goc, khoa, self.cho_phep_loopback, Duration::from_secs(30)).await?;
         let v = noi.json(noi.yeu_cau(Method::GET, "/backend-api/models?history_and_training_disabled=false")).await?;
-        let models = v["models"].as_array().into_iter().flatten().filter_map(|m| Some((m["slug"].as_str()?.to_string(), m["title"].as_str()?.to_string()))).collect();
+        let models = model_nguoi_dung_thay(&v);
         let than = json!({"conversation_id": null, "timezone_offset_min": -420});
         let v = noi.json(noi.yeu_cau(Method::POST, "/backend-api/conversation/init").json(&than)).await?;
         let muc = v["limits_progress"].as_array().into_iter().flatten();
@@ -507,6 +527,25 @@ impl ChatGptWeb {
         let v = noi.json(noi.yeu_cau(Method::POST, "/backend-api/sentinel/chat-requirements").json(&json!({}))).await?;
         Ok((models, con, Doi::doc(&v).0.is_empty() || self.xac_minh.san_sang()))
     }
+}
+
+/// Model mà ô chọn của chính ChatGPT cho tài khoản này thấy. `models` còn kèm model nội bộ và model gói này không chọn được;
+/// phần được chọn nằm ở `versions` và `categories`. Phản hồi không có hai phần đó thì dùng cả danh sách.
+fn model_nguoi_dung_thay(v: &Value) -> Vec<(String, String)> {
+    let ds = |v: &Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let chu = |v: &Value| v.as_str().map(str::to_string);
+    let mut thay: std::collections::BTreeSet<String> = ds(v, "categories").iter().filter_map(|c| chu(&c["default_model"])).collect();
+    for p in ds(v, "versions") {
+        thay.extend(ds(&p, "slugs").iter().filter_map(chu));
+        thay.extend(ds(&p, "intelligence_presets").iter().filter_map(|x| chu(&x["model_slug"])));
+    }
+    let an = |m: &Value| ds(m, "tags").iter().any(|t| t == "hidden");
+    ds(v, "models")
+        .iter()
+        .filter_map(|m| Some((chu(&m["slug"])?, chu(&m["title"])?, an(m))))
+        .filter(|(m, _, an)| thay.is_empty() || (thay.contains(m) && !an))
+        .map(|(m, t, _)| (m, t))
+        .collect()
 }
 
 impl NhaCungCapChat for ChatGptWeb {
@@ -613,6 +652,10 @@ impl NhaCungCapChat for ChatGptWeb {
         })
     }
 
+    fn dat_tam_dung(&self, email: &std::collections::BTreeSet<String>) {
+        self.khoa_tt().be.dat_tam_dung_email(email);
+    }
+
     fn nap_phien(&self, phien: &Map<String, Value>) {
         let mut moi: Vec<(u64, TaiKhoan)> = Vec::new();
         for (email, p) in phien {
@@ -639,7 +682,7 @@ impl NhaCungCapChat for ChatGptWeb {
                     tt.be.xu_ly_xong(&tk.email);
                     tt.hoi_lai_luc = 0;
                 }
-            } else if tt.be.them(&tk.email).is_ok() {
+            } else if tt.be.them_email(&tk.email).is_ok() {
                 tt.ds.push(tk);
                 tt.hoi_lai_luc = 0;
             } else {
@@ -660,8 +703,11 @@ impl NhaCungCapChat for ChatGptWeb {
         tt.ds.iter().filter(|t| t.het_han().is_some_and(|h| h < moc) && !hong.contains(&t.email)).map(|t| t.email.clone()).collect()
     }
 
-    fn kiem_phien<'a>(&'a self, du_lieu: &'a Value) -> crate::module_rust::BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move { self.hoi_mot(&doc_phien(du_lieu)?).await.map(|_| ()).map_err(|h| h.loi.thong_diep) })
+    fn kiem_phien<'a>(&'a self, du_lieu: &'a Value) -> crate::module_rust::BoxFuture<'a, Result<(), crate::nha_cung_cap::LoiPhien>> {
+        Box::pin(async move { self.hoi_mot(&doc_phien(du_lieu)?).await.map(|_| ()).map_err(|h| crate::nha_cung_cap::LoiPhien {
+            tam_thoi: h.ly_do != Some(LyDo::CanDangNhapLai),
+            cau: h.loi.thong_diep,
+        }) })
     }
 
     fn dang_dung(&self) -> bool {
@@ -709,4 +755,31 @@ fn ve_tu_dong(mut yc: YeuCau) -> YeuCau {
         yc.model.clear();
     }
     yc
+}
+
+#[cfg(test)]
+mod thu_model {
+    use super::*;
+
+    #[test]
+    fn chi_lay_model_o_chon_cua_chatgpt_cho_thay() {
+        let m = |s: &str, tags: Value| json!({"slug": s, "title": s.to_uppercase(), "tags": tags});
+        let mut v = json!({
+            "models": [m("gpt-a", json!([])), m("gpt-a-nghi", json!([])), m("auto", json!([])), m("noi-bo", json!(["hidden"])), m("goi-cao", json!([])), m("an-ma-co-ten", json!(["hidden"]))],
+            "versions": [
+                {"id": "a", "slugs": ["gpt-a", "an-ma-co-ten"], "intelligence_presets": [{"model_slug": "gpt-a-nghi"}, {"nhan": "không có model"}]},
+                {"id": "auto", "slugs": ["auto"]}
+            ],
+            "categories": [{"category": "x", "default_model": "khong-co-trong-models"}]
+        });
+        let ten = |v: &Value| model_nguoi_dung_thay(v).into_iter().map(|(m, _)| m).collect::<Vec<_>>();
+        assert_eq!(ten(&v), ["gpt-a", "gpt-a-nghi", "auto"]);
+        // Chỉ có «categories» cũng đủ biết ô chọn có gì.
+        v["versions"] = Value::Null;
+        v["categories"] = json!([{"default_model": "goi-cao"}]);
+        assert_eq!(ten(&v), ["goi-cao"]);
+        // Không có phần nào nói về ô chọn thì không đoán: giữ cả danh sách.
+        v["categories"] = Value::Null;
+        assert_eq!(ten(&v).len(), 6);
+    }
 }

@@ -362,7 +362,7 @@ async fn test_chan_vung_tra_loi_ngay_khong_thu_khoa_khac_va_them_goi_y_proxy() {
 }
 
 #[tokio::test]
-async fn test_moi_khoa_bi_tu_choi_anh_tra_loi_ro_ma_khong_goi_lai() {
+async fn test_moi_khoa_403_tron_o_anh_tra_502_goc_va_khong_khoa_nao_bi_ghi_nghi() {
     let tmp = ThuMucTam::tao("g_het");
     let kb = KichBan::default();
     for k in ["khoa-aaaa-0001", "khoa-bbbb-0002"] {
@@ -372,13 +372,66 @@ async fn test_moi_khoa_bi_tu_choi_anh_tra_loi_ro_ma_khong_goi_lai() {
     ghi_module_gemini(tmp.path(), &format!("http://127.0.0.1:{cong}"), &["khoa-aaaa-0001", "khoa-bbbb-0002"], None);
     let app = app_g(tmp.path());
     let (st, _, b) = post_g(&app, "/v1/images/generations", json!({"model":"gemini-api/imagen-4.0-generate-001","prompt":"mèo"})).await;
-    assert!(st.is_client_error(), "{st}");
+    // 403 trơn ở mọi khoá: có thể IP máy chủ bị chặn chứ chưa chắc khoá hỏng ⇒ 502 nói rõ, không đổ 403 cho khách.
+    assert_eq!(st, StatusCode::BAD_GATEWAY, "{}", String::from_utf8_lossy(&b));
+    assert!(String::from_utf8_lossy(&b).contains("upstream_forbidden"));
     assert_eq!(lan_goi(&kb).len(), 2);
     let (st2, _, b2) = post_g(&app, "/v1/images/generations", json!({"model":"gemini-api/imagen-4.0-generate-001","prompt":"mèo"})).await;
-    assert!(st2.is_client_error());
-    assert_eq!(lan_goi(&kb).len(), 2, "mọi khoá đang nghỉ cho việc ảnh thì không gọi thêm");
+    assert_eq!(st2, StatusCode::BAD_GATEWAY);
+    // Không khoá nào bị ghi nghỉ (trước đây lượt 2 không gọi thêm vì cả hai bị coi là hỏng 24 giờ).
+    assert_eq!(lan_goi(&kb).len(), 4, "mọi khoá cùng 403 thì chưa ai có bằng chứng hỏng, lượt sau thử lại");
     let txt = format!("{}{}", String::from_utf8_lossy(&b), String::from_utf8_lossy(&b2));
     assert!(!txt.contains("khoa-aaaa-0001") && !txt.contains("khoa-bbbb-0002"), "lộ khoá: {txt}");
+}
+
+#[tokio::test]
+async fn test_anh_403_tron_khoa_sau_dat_thi_khoa_truoc_moi_nghi_rieng_viec_anh() {
+    let tmp = ThuMucTam::tao("g_403_ghi");
+    let kb = KichBan::default();
+    kb.theo.lock().expect("lock").insert(("/images/generations".into(), "khoa-aaaa-0001".into()), (403, json!({"error":{"message":"Forbidden"}}).to_string()));
+    let (cong, _h) = may_chu_gia(kb.clone()).await;
+    ghi_module_gemini(tmp.path(), &format!("http://127.0.0.1:{cong}"), &["khoa-aaaa-0001", "khoa-bbbb-0002"], None);
+    let app = app_g(tmp.path());
+    for _ in 0..3 {
+        let (st, _, b) = post_g(&app, "/v1/images/generations", json!({"model":"gemini-api/imagen-4.0-generate-001","prompt":"mèo"})).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    }
+    // Xoay vòng đưa khoá a lên đầu ở lượt 1 và lượt 3: lượt 1 a bị 403 rồi b đạt ⇒ a nghỉ có hạn nên lượt 3 không gọi a nữa.
+    let l: Vec<String> = lan_goi(&kb).into_iter().map(|(_, k)| k).collect();
+    assert_eq!(l, ["khoa-aaaa-0001", "khoa-bbbb-0002", "khoa-bbbb-0002", "khoa-bbbb-0002"]);
+}
+
+#[tokio::test]
+async fn test_anh_403_roi_khoa_sau_429_thi_khoa_403_khong_bi_ghi_nghi() {
+    let tmp = ThuMucTam::tao("g_403_429");
+    let kb = KichBan::default();
+    kb.theo.lock().expect("lock").insert(("/images/generations".into(), "khoa-aaaa-0001".into()), (403, json!({"error":{"message":"Forbidden"}}).to_string()));
+    kb.theo.lock().expect("lock").insert(("/images/generations".into(), "khoa-bbbb-0002".into()), (429, json!({"error":{"message":"het"}}).to_string()));
+    let (cong, _h) = may_chu_gia(kb.clone()).await;
+    ghi_module_gemini(tmp.path(), &format!("http://127.0.0.1:{cong}"), &["khoa-aaaa-0001", "khoa-bbbb-0002"], None);
+    let app = app_g(tmp.path());
+    let anh = || json!({"model":"gemini-api/imagen-4.0-generate-001","prompt":"mèo"});
+    let (st, _, _) = post_g(&app, "/v1/images/generations", anh()).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
+    let (st2, _, b2) = post_g(&app, "/v1/images/generations", anh()).await;
+    assert_eq!(st2, StatusCode::BAD_GATEWAY, "{}", String::from_utf8_lossy(&b2));
+    // b (429) nghỉ; a chưa có bằng chứng nên lượt 2 vẫn được thử lại (trước đây a bị cho nghỉ 24 giờ ngay lượt 1).
+    let l: Vec<String> = lan_goi(&kb).into_iter().map(|(_, k)| k).collect();
+    assert_eq!(l, ["khoa-aaaa-0001", "khoa-bbbb-0002", "khoa-aaaa-0001"]);
+}
+
+#[tokio::test]
+async fn test_anh_429_roi_khoa_sau_403_thi_van_tra_429() {
+    let tmp = ThuMucTam::tao("g_429_403");
+    let kb = KichBan::default();
+    kb.theo.lock().expect("lock").insert(("/images/generations".into(), "khoa-aaaa-0001".into()), (429, json!({"error":{"message":"het"}}).to_string()));
+    kb.theo.lock().expect("lock").insert(("/images/generations".into(), "khoa-bbbb-0002".into()), (403, json!({"error":{"message":"Forbidden"}}).to_string()));
+    let (cong, _h) = may_chu_gia(kb.clone()).await;
+    ghi_module_gemini(tmp.path(), &format!("http://127.0.0.1:{cong}"), &["khoa-aaaa-0001", "khoa-bbbb-0002"], None);
+    let app = app_g(tmp.path());
+    // 403 trơn đến SAU lỗi hết hạn mức: không được ghi đè lời của khoá đầu.
+    let (st, _, b) = post_g(&app, "/v1/images/generations", json!({"model":"gemini-api/imagen-4.0-generate-001","prompt":"mèo"})).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{}", String::from_utf8_lossy(&b));
 }
 
 /// Máy Google giả cho Veo: ghi (phương thức, đường, query, khoá ở `x-goog-api-key`).

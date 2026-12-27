@@ -257,20 +257,38 @@ impl AnhAi {
     }
 
     async fn ve_mot_luot(&self, yc: &YeuCau) -> Result<Vec<Vec<u8>>, LoiApi> {
+        // Khoá nhận 403 không mã trong lượt này: chưa ghi nghỉ, chờ biết khoá khác vẽ được không.
+        let mut nghi_403: Vec<(String, f64)> = Vec::new();
+        let mut loi_403: Option<LoiApi> = None;
+        let mut co_khoa_nghi = false;
         for khoa in self.cac_khoa() {
             match (Phien { m: self, khoa: &khoa }).ve(yc).await {
                 Ok(anh) => {
-                    self.khoa_tt().nghi.remove(&khoa);
+                    let mut tt = self.khoa_tt();
+                    tt.nghi.remove(&khoa);
+                    for (k, nghi) in nghi_403 {
+                        tracing::warn!(module = ID, khoa = %nhan_khoa(&k), "khoá ảnh tạm nghỉ (403 trong khi khoá khác vẽ được)");
+                        tt.nghi.insert(k, (bay_gio() + nghi, 403));
+                    }
                     return Ok(anh);
                 }
                 Err(LoiNha::Dung(e)) => return Err(e),
+                Err(LoiNha::Chan403 { loi, nghi }) => {
+                    nghi_403.push((khoa, nghi));
+                    loi_403 = Some(loi);
+                }
                 Err(LoiNha::Khoa { ma, nghi }) => {
                     tracing::warn!(module = ID, khoa = %nhan_khoa(&khoa), ma, nghi, "khoá ảnh tạm nghỉ");
                     self.khoa_tt().nghi.insert(khoa, (bay_gio() + nghi, ma));
+                    co_khoa_nghi = true;
                 }
             }
         }
-        Err(self.loi_het_khoa())
+        // Mọi khoá thử đều 403 không mã: trả nguyên văn nơi cung cấp, không ai bị ghi. Có khoá nghỉ vì lý do khác thì nói lý do đó.
+        match loi_403 {
+            Some(l) if !co_khoa_nghi => Err(l),
+            _ => Err(self.loi_het_khoa()),
+        }
     }
 
     async fn ve(&self, mut yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {

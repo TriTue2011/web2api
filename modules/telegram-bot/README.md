@@ -4,8 +4,13 @@ Gửi thông báo văn bản ra Telegram qua **Bot API công khai** của Telegr
 `kenh_ra` của lõi (docs/CHUAN-MODULE.md mục 8): sổ thiết bị (NV107) và mọi chỗ khác
 gửi qua `POST /api/gui/telegram-bot`.
 
-**Chỉ GỬI RA văn bản.** Không nhận tin vào, không webhook, không bot trả lời —
-kênh chat hai chiều không thuộc lõi (đã quyết định ở NV113).
+Bản Python chỉ GỬI RA văn bản. Bản Rust còn nhận tin khi quản trị bật `nhan_tin`:
+
+- `hoi_vong`: máy tự hỏi Telegram, không cần địa chỉ công khai.
+- `webhook`: Telegram gọi vào `/api/webhook/telegram-bot/<bi_mat_webhook>`; tự đăng ký bằng `setWebhook`.
+- Người gửi nhận ra bằng mã Telegram ghi trong tin, không bằng tên. Người chưa được cấp vai ở
+  `/api/kenh-vao/nguoi` chỉ hiện trong danh sách người lạ, tin không tới trợ lý.
+- Một token chỉ một nơi nhận được. Bot đang được phần mềm khác nhận tin thì hãy tạo bot riêng.
 
 ## Cách hoạt động
 

@@ -1,6 +1,7 @@
 //! Các tuyến quản trị `/api/*` còn lại trên máy chủ Rust thuần.
 
 pub mod combo;
+pub(crate) mod combo_code;
 pub mod cong_cu;
 pub mod dia_chi;
 pub mod gui_ra;
@@ -11,6 +12,7 @@ pub mod sao_luu;
 pub mod so_thiet_bi;
 pub mod suc_khoe;
 pub mod thiet_bi;
+pub mod thong_bao;
 pub mod tien_ich;
 pub mod tim_kiem;
 pub mod webhook;
@@ -29,6 +31,7 @@ pub struct TrangThaiQuanTri {
     pub webhook: webhook::TrangThaiWebhook,
     pub so_thiet_bi: so_thiet_bi::TrangThaiSoThietBi,
     pub kenh_vao: kenh_vao::TrangThaiKenhVao,
+    pub thong_bao: thong_bao::TrangThaiThongBao,
 }
 
 impl Default for TrangThaiQuanTri {
@@ -49,6 +52,7 @@ impl TrangThaiQuanTri {
             webhook: webhook::TrangThaiWebhook::moi(),
             so_thiet_bi: so_thiet_bi::TrangThaiSoThietBi::moi(),
             kenh_vao: kenh_vao::TrangThaiKenhVao::moi(),
+            thong_bao: thong_bao::TrangThaiThongBao::default(),
         }
     }
 }
@@ -68,4 +72,6 @@ pub fn tao_router() -> Router<AppState> {
         .merge(webhook::tao_router())
         .merge(so_thiet_bi::tao_router())
         .merge(kenh_vao::tao_router())
+        .merge(thong_bao::tao_router())
+        .merge(crate::ky_nang::tao_router())
 }

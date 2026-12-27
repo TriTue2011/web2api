@@ -635,6 +635,27 @@ pub(super) fn chuan_hoa(van_ban: &str) -> (String, Vec<Value>, usize) {
     (d.t, mo_ho, d.doi)
 }
 
+/// Khi thiếu mã ngôn ngữ, chỉ cần một chữ mang dấu tiếng Việt.
+fn co_ve_tieng_viet(chu: &str) -> bool {
+    let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+    mau!(r"(?i)[ăâđêôơưàáãèéìíĩòóõùúũýạ-ỹ]").is_match(&nfc.normalize(chu))
+}
+
+impl crate::AppState {
+    pub(crate) fn chuan_hoa_loi_noi(chu: &str, ngon_ngu: Option<&str>) -> Result<String, &'static str> {
+        let tieng_viet = match ngon_ngu.map(str::trim) {
+            Some(ma) => ma.eq_ignore_ascii_case("vi")
+                || ma.split_once('-').is_some_and(|(dau, duoi)| dau.eq_ignore_ascii_case("vi") && !duoi.is_empty()),
+            None => co_ve_tieng_viet(chu),
+        };
+        let doc = if tieng_viet { chuan_hoa(chu).0 } else { chu.to_string() };
+        if doc.chars().count() > TRAN_KY_TU {
+            return Err("Văn bản sau khi chuẩn hoá dài quá 20.000 ký tự, hãy chia nhỏ.");
+        }
+        Ok(doc)
+    }
+}
+
 impl ModuleRust for DocVietTat {
     fn kiem(&self) -> BoxFuture<'_, Result<Map<String, Value>, String>> {
         Box::pin(async { Ok(Map::new()) })

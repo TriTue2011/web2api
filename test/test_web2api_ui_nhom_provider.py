@@ -17,6 +17,7 @@ Thêm: thứ tự ổn định không phụ thuộc thứ tự thêm; kiểm tra
 from __future__ import annotations
 
 import json
+import time
 from contextlib import contextmanager
 
 import httpx
@@ -344,14 +345,13 @@ def test_e_xoa_khoa_cuoi_provider_bien_khoi_danh_sach_va_tu_chuyen_provider(tran
         trang.di(w.url + "/He-thong-AI.dc.html#tai-khoan")
         _cho_ds(trang, 4)
 
-        # Xoá tài khoản của nhà chatgpt qua giao diện (nút Xoá bấm hai lần, cần xác nhận lại), rồi dọn nốt qua API
+        # Xoá tài khoản của nhà chatgpt qua giao diện (hộp thoại hỏi có tên tài khoản, rồi xác nhận lại mật khẩu), rồi dọn nốt qua API
         trang.bam("document.querySelector('[data-nha=\"chatgpt\"]')", mo_ta="chip ChatGPT")
         _bam_o_dau(trang)
         btn_xoa = trang.js("document.querySelector('[data-dl-xoa]')?.getAttribute('data-dl-xoa')")
         assert btn_xoa
-        trang.bam(f"document.querySelector('[data-dl-xoa=\"{btn_xoa}\"]')", mo_ta="bấm xoá lần 1")
-        trang.cho(f"document.querySelector('[data-dl-xoa=\"{btn_xoa}\"]').textContent.includes('lần nữa')", han=5, mo_ta="chờ nút xác nhận xoá")
-        trang.bam(f"document.querySelector('[data-dl-xoa=\"{btn_xoa}\"]')", mo_ta="bấm xoá lần 2")
+        trang.js("window.confirm = () => true")
+        trang.bam(f"document.querySelector('[data-dl-xoa=\"{btn_xoa}\"]')", mo_ta="bấm xoá")
         trang.cho("!!document.querySelector('dialog input[type=\"password\"]') || document.querySelectorAll('#ds-tk .k282-tk').length === 1", han=10)
         if trang.js("!!document.querySelector('dialog input[type=\"password\"]')"):
             trang.go("dialog input[type=\"password\"]", "MatKhauAdminBaoMat123456")
@@ -1097,6 +1097,12 @@ def test_xac_minh_trong_trinh_duyet_mo_lai_luot_khi_trinh_duyet_da_dong(trang, t
         trang.bam("document.getElementById('k282-noi-kem')")
         trang.bam("document.getElementById('k268-dn-tu-dong')")
         trang.cho("window.__noi === true", han=5, mo_ta="tích thì nhờ nối luôn")
+        trang.bam("document.getElementById('k282-noi-kem')")
+        trang.js("(window.__noi = null, 1)")
+        trang.cho("!document.querySelector('[data-thu-lai-codex]').disabled", han=5)
+        trang.bam("document.querySelector('[data-thu-lai-codex]')")
+        trang.cho("window.__noi === true", han=5, mo_ta="nút liên kết tự nối trong trình duyệt của tài khoản, không cần tích ô")
+        assert trang.js("!!document.querySelector('[data-noi-bang-ma]')"), "vẫn còn đường nhập mã khi máy không tự nối được"
 
 
 def test_lien_ket_mo_thang_trinh_duyet_cua_nguoi_dung_khi_dia_chi_kem_ma(trang, tmp_path, monkeypatch):
@@ -1135,3 +1141,236 @@ def test_lien_ket_mo_thang_trinh_duyet_cua_nguoi_dung_khi_dia_chi_kem_ma(trang, 
         trang.js("(window.__url = 'https://example.com/thiet-bi', 1)")
         trang.bam(nut)
         trang.cho("window.__tab.dong === true", han=5, mo_ta="chưa kèm mã thì phải ở lại để đọc mã")
+
+
+@pytest.mark.parametrize("cach_day, gio_do", [(3 * 86400, "3 ngày"), (None, "")])
+def test_bam_noi_dung_noi_them_thi_to_mau_va_hien_dung_noi_do(trang, tmp_path, monkeypatch, cach_day, gio_do):
+    """Hai nơi dùng chung một tài khoản: bấm nơi nào thì nút đó sáng, tên và hạn mức cũng là của nơi đó."""
+    ds = [{"id": "tk-chung", "email": "tk-chung@example.com", "module_id": "ai-mot", "nhom": "google", "loai_hien_thi": "Web", "kieu_bi_mat": "mat_khau",
+           "co_mat_khau": True, "dang_nhap": {"trang_thai": "ok", "luc": 1_798_030_494}, "vai_tro": "dang_dung",
+           "noi_them": {"module_id": "ai-ba", "ten": "AI Thứ Ba", "duoc": True, "vai_tro": "du_tru", "nghi": []}}]
+    ct = {"id": "tk-chung", "han_muc": {"hoi_duoc": True, "cap_nhat_luc": int(time.time()) - 60,
+          "muc": [{"ten": "tuan", "nhan": "7 ngày", "da_dung_pct": 30, "duong": "ai-ba", "ten_duong": "AI Thứ Ba", "luc_do": cach_day and int(time.time()) - cach_day}]}}
+    gia = """(() => {
+      const f = window.fetch, tra = (v) => new Response(JSON.stringify(v), {headers: {'content-type': 'application/json'}});
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/da-luu?')) return tra({tai_khoan: DS});
+        if (u.includes('/chi-tiet')) return tra(CT);
+        const r = await f(u, o);
+        if (!u.includes('api/tinh-nang')) return r;
+        const j = await r.json();
+        j.modules.forEach((m) => { if (m.id === 'ai-mot') m.cung_cap = (m.cung_cap || []).concat('dang_nhap_danh_tinh'); });
+        return tra(j);
+      };
+    })()""".replace("DS", json.dumps(ds)).replace("CT", json.dumps(ct))
+    with moi_truong_ba_nguon(tmp_path, monkeypatch) as w:
+        lien_ket_khoa(w, "ai-hai", [K2])
+        trang.cdp.goi("Page.enable", {}, trang.s)
+        trang.cdp.goi("Page.addScriptToEvaluateOnNewDocument", {"source": gia}, trang.s)
+        dang_nhap_quan_tri(trang, w.url)
+        trang.di(w.url + "/He-thong-AI.dc.html#tai-khoan")
+        nut = lambda m: f"document.querySelector('#tk-tk-chung [data-dv=\"{m}\"]')"
+        sang = "[...document.querySelectorAll('#tk-tk-chung [data-dv]')].filter((x) => x.getAttribute('aria-pressed') === 'true').map((x) => x.dataset.dv)"
+        trang.cho("!!" + nut("ai-ba"), han=15, mo_ta="nút nơi dùng thêm")
+        trang.bam(nut("ai-ba"))
+        trang.cho("!!document.querySelector('#k282-han-muc .k282-thanh')", han=5)
+        assert trang.js(sang) == ["ai-ba"]
+        assert trang.chu("#k268-ct h2") == "AI Thứ Ba" and "Còn 70%" in trang.chu("#k282-han-muc")
+        do_luc = trang.js("(document.querySelector('#k282-do-luc') || {}).textContent || ''")
+        assert gio_do in do_luc and bool(do_luc) == bool(gio_do), "giờ đo phải là của nơi đang xem, không mượn mốc của nơi khác"
+        assert not trang.js("!!document.getElementById('k282-thong-ke')"), "thống kê là của nơi chính, không hiện nhầm ở đây"
+        trang.bam(nut("ai-mot"))
+        trang.cho(sang + "[0] === 'ai-mot'", han=5)
+        assert trang.js(sang) == ["ai-mot"]
+        assert trang.chu("#k268-ct h2") != "AI Thứ Ba" and not trang.js("!!document.querySelector('#k282-han-muc .k282-thanh')")
+        assert "xem ở nút «AI Thứ Ba»" in trang.chu("#k282-khong-so")
+        trang.bam(nut("ai-mot"))
+        trang.cho("!document.getElementById('k268-ct')", han=5, mo_ta="bấm lại thì đóng")
+
+
+def test_trang_tu_choi_may_tu_dong_thi_mo_luon_trinh_duyet_cho_nguoi_lam_not(trang, tmp_path, monkeypatch):
+    """Một cú bấm «Đăng nhập tự động»: máy làm trước; trang từ chối trình duyệt tự động thì tự mở trình duyệt thường, người chỉ làm nốt."""
+    ds = [{"id": "tk-mlan", "email": "tk-mlan@example.com", "module_id": "ai-mot", "nhom": "google", "loai_hien_thi": "Web", "kieu_bi_mat": "mat_khau",
+           "co_mat_khau": True, "dang_nhap": {"trang_thai": "can_xu_ly", "ma_loi": "chua_noi_ai", "luc": 1_798_030_494}}]
+    duong = [{"id": "tk-mlan", "duong": [{"dich": "x", "ten": "Cửa Nối", "lien_ket": "Nối Thử", "noi_kem": True, "trang_thai": "chua_lien_ket"},
+                                         {"dich": "web", "ten": "Cửa Web", "dan_phien": True, "trang_thai": "chua_co_phien"}]}]
+    gia = """(() => {
+      const f = window.fetch, tra = (v) => new Response(JSON.stringify(v), {headers: {'content-type': 'application/json'}});
+      window.__goi = []; window.__ma = 'chua_noi_ai'; window.__td = {giai_doan: 'dang_chay', huong_dan: 'Bấm đồng ý <b>nhé</b>'}; window.__tab = {location: {}, close() {}};
+      window.open = () => { window.__goi.push('cua-so'); return window.__tab; };
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/da-luu?')) return tra({tai_khoan: DS});
+        if (u.includes('/duong-dung')) return tra({tai_khoan: DUONG});
+        if (u.includes('/phien-web/mo')) { if (o && o.method === 'POST') window.__goi.push(u.split('/tk-mlan/')[1]); return tra(window.__td); }
+        if (u.includes('/dang-nhap-trang-thai')) return tra({ok: true, giai_doan: 'khong_co_luot'});
+        if (u.includes('/tk-mlan/dang-nhap')) { window.__goi.push('dang-nhap'); return tra({can_nguoi: true, ma_loi: window.__ma, huong_dan: 'x'}); }
+        if (u.includes('/may-xem/xem')) { window.__goi.push('xem'); return tra({url: 'https://example.com/man-hinh'}); }
+        const r = await f(u, o);
+        if (!u.includes('api/tinh-nang')) return r;
+        const j = await r.json();
+        j.modules.push({id: 'may-xem', ten: 'Máy xem', loai: 'cong_cu', cung_cap: ['trinh_duyet_xem'], da_lien_ket: true});
+        return tra(j);
+      };
+    })()""".replace("DS", json.dumps(ds)).replace("DUONG", json.dumps(duong))
+    with moi_truong_ba_nguon(tmp_path, monkeypatch) as w:
+        lien_ket_khoa(w, "ai-hai", [K2])
+        trang.cdp.goi("Page.enable", {}, trang.s)
+        trang.cdp.goi("Page.addScriptToEvaluateOnNewDocument", {"source": gia}, trang.s)
+        dang_nhap_quan_tri(trang, w.url)
+        trang.di(w.url + "/He-thong-AI.dc.html#tai-khoan")
+        trang.cho("!!document.getElementById('tk-tk-mlan')", han=15, mo_ta="danh sách tài khoản")
+        trang.bam("document.querySelector('#tk-tk-mlan .k282-tk-nut')")
+        trang.cho("!!document.getElementById('k268-dn-tu-dong')", han=5)
+        assert "«Đăng nhập một lần»" in trang.chu("#k282-viec-lam")
+        trang.bam("document.getElementById('k268-dn-tu-dong')")
+        trang.cho("window.__goi.length === 2", han=5, mo_ta="bị từ chối thì tự mở trình duyệt thường")
+        assert trang.js("window.__goi") == ["dang-nhap", "phien-web/mo?con_thieu=1"]
+        nut = "document.querySelector('[data-dang-nhap-mot-lan]')"
+        trang.cho(nut + ".textContent === 'Mở màn hình'", han=5)
+        trang.bam(nut)
+        trang.cho("window.__tab.location.href === 'https://example.com/man-hinh'", han=5)
+        assert trang.js("window.__goi.slice(2)") == ["cua-so", "xem"], "đang chờ người thì chỉ mở màn hình, không chạy thêm lượt"
+        trang.cho("(document.getElementById('k268-dn-kq') || {}).textContent === 'Bấm đồng ý <b>nhé</b>'", han=8, mo_ta="nhắc đúng bước đang chờ")
+        trang.js("(window.__td = {giai_doan: 'thanh_cong', huong_dan: ''}, 1)")
+        trang.cho(nut + ".textContent === 'Đăng nhập một lần'", han=8)
+        trang.js("(window.__goi = [], window.__ma = 'sai_mat_khau', 1)")
+        trang.bam("document.getElementById('k268-dn-tu-dong')")
+        trang.cho("window.__goi.length > 0 && document.body.innerText.includes('Cần bạn xử lý thêm')", han=5)
+        assert trang.js("window.__goi") == ["dang-nhap"], "hỏng vì lý do khác thì không tự mở"
+
+
+def test_dang_nhap_ca_loat_tim_dung_module_va_khong_dung_vi_mot_nha_da_xong(trang, tmp_path, monkeypatch):
+    """Module biết đăng nhập chỉ khai khả năng ở /api/tinh-nang. Nhà nào không còn tài khoản cần đăng nhập thì sang nhà sau."""
+    def tk(so, mod):
+        return {"id": f"tk-{so}", "email": f"tk{so}@example.com", "module_id": mod, "nhom": "google", "loai_hien_thi": "Web", "kieu_bi_mat": "mat_khau",
+                "co_mat_khau": True, "dang_nhap": {"trang_thai": "chua", "luc": 0}}
+    ds = [tk(1, "ai-mot"), tk(2, "ai-hai")]
+    gia = """(() => {
+      const f = window.fetch, tra = (v, ma) => new Response(JSON.stringify(v), {status: ma || 200, headers: {'content-type': 'application/json'}});
+      window.__goi = []; window.confirm = () => true;
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/da-luu?')) return tra({tai_khoan: DS});
+        if (u.includes('/dang-nhap-theo-module')) { const b = JSON.parse(o.body); window.__goi.push([b.module_id, b.module_so_huu]);
+          return window.__goi.length === 1 ? tra({error: {code: 'khong_co_tai_khoan', message: 'x'}}, 400) : tra({ok: true}); }
+        if (u.includes('/dang-nhap-hang-loat/trang-thai')) return tra({trang_thai_luot: 'xong', ket_qua: [], tom_tat: {xong: 1, tong: 1}});
+        const r = await f(u, o);
+        if (!u.includes('api/tinh-nang')) return r;
+        const j = await r.json();
+        j.modules.forEach((m) => { if (m.id.startsWith('ai-')) m.dang_nhap_tu_dong = true; });
+        j.modules.push({id: 'may-dn', ten: 'Máy đăng nhập', loai: 'ai', cung_cap: ['dang_nhap_trinh_duyet'], da_lien_ket: true});
+        return tra(j);
+      };
+    })()""".replace("DS", json.dumps(ds))
+    with moi_truong_ba_nguon(tmp_path, monkeypatch) as w:
+        lien_ket_khoa(w, "ai-hai", [K2])
+        trang.cdp.goi("Page.enable", {}, trang.s)
+        trang.cdp.goi("Page.addScriptToEvaluateOnNewDocument", {"source": gia}, trang.s)
+        dang_nhap_quan_tri(trang, w.url)
+        trang.di(w.url + "/He-thong-AI.dc.html#tai-khoan")
+        trang.cho("!!document.getElementById('nut-dl-dang-nhap-tat-ca')", han=15, mo_ta="nút đăng nhập cả loạt")
+        trang.bam("document.getElementById('nut-dl-dang-nhap-tat-ca')")
+        trang.cho("window.__goi.length === 2", han=10, mo_ta="gọi đủ hai nhà")
+        assert trang.js("window.__goi.map((x) => x[0])") == ["may-dn", "may-dn"]
+        assert sorted(trang.js("window.__goi.map((x) => x[1])")) == ["ai-hai", "ai-mot"]
+        trang.cho("document.body.innerText.includes('Xong: 1/1')", han=15)
+
+
+def test_combo_code_gan_ky_nang_va_khong_chen_html(trang, tmp_path, monkeypatch):
+    """Dán SKILL.md rồi gắn vào một vị trí: lưu đúng tên và trạng thái bật, gửi đúng `nhom.ky_nang`; chữ từ kỹ năng không thành thẻ."""
+    vi_tri = [{"ma": m, "ten": t, "lam_gi": "Làm " + t, "nen_chon": "Nên chọn model tốt.", "bo_trong": "Bỏ qua."}
+              for m, t in (("ke_hoach", "Lập kế hoạch"), ("viet", "Viết"), ("kiem", "Kiểm"), ("soat", "Soát"))]
+    combo = [{"ten": "nhom", "buoc": [{"model": "aimot/m"}], "kha_nang": ["chat"],
+              "nhom": {"ke_hoach": [], "kiem": [], "soat": [], "so_vong": 2, "ky_nang": {"viet": ["da-mat"]}}}]
+    gia = """(() => {
+      const f = window.fetch, tra = (v) => new Response(JSON.stringify(v), {headers: {'content-type': 'application/json'}});
+      window.__kn = []; window.__put = [];
+      window.fetch = async (u, o) => {
+        u = String(u.url || u); const pt = (o && o.method) || 'GET', ten = decodeURIComponent(u.split('/ky-nang/')[1] || '');
+        if (ten && pt === 'PUT') { const b = JSON.parse(o.body); window.__kn = [{ten, mo_ta: '<img src=x onerror=window.__xss=1>', bat: b.bat}]; window.__put.push([ten, b.bat]); return tra({ten}); }
+        if (u.endsWith('api/ky-nang')) return tra({ky_nang: window.__kn});
+        if (u.endsWith('api/combo/vi-tri')) return tra({vi_tri: %s});
+        if (u.endsWith('api/combo/nhom') && pt === 'PUT') { window.__put.push(JSON.parse(o.body).nhom.ky_nang); return tra({ok: true}); }
+        if (u.endsWith('api/combo')) return tra({combos: %s});
+        return f(u, o);
+      };
+    })()""" % (json.dumps(vi_tri), json.dumps(combo))
+    with moi_truong_ba_nguon(tmp_path, monkeypatch) as w:
+        lien_ket_khoa(w, "ai-mot", [K1])
+        lien_ket_khoa(w, "ai-hai", [K2])
+        trang.cdp.goi("Page.enable", {}, trang.s)
+        trang.cdp.goi("Page.addScriptToEvaluateOnNewDocument", {"source": gia}, trang.s)
+        dang_nhap_quan_tri(trang, w.url)
+        trang.di(w.url + "/He-thong-AI.dc.html#combo")
+        trang.cho("document.getElementById('cb-ky-nang')", mo_ta="khu kỹ năng")
+        trang.bam("document.getElementById('nut-them-ky-nang')")
+        trang.go("#kn-noi-dung", "---\nname: gon\ndescription: x\n---\nTrả lời gọn.")
+        trang.bam("document.getElementById('nut-luu-ky-nang')")
+        trang.cho("document.querySelector('[data-ky-nang=\"gon\"]')", mo_ta="kỹ năng vừa lưu")
+        assert trang.js("window.__put") == [["gon", True]]
+        trang.bam("[...document.querySelectorAll('[data-combo=\"nhom\"] button')].find((b) => b.innerText.trim() === 'Sửa')")
+        assert trang.js("[...document.querySelectorAll('#cb-so-do span')].map((e) => [e.innerText, e.dataset.trong])") == [
+            ["Lập kế hoạch", "true"], ["Viết", "false"], ["Kiểm", "true"], ["Soát", "true"], ["Trả lời", "false"]]
+        trang.bam("document.querySelector('[data-cb-kn=\"soat:gon\"]')")
+        trang.bam("document.querySelector('[data-cb-kn=\"viet:da-mat\"]')")  # đã xoá khỏi kho vẫn gỡ được
+        trang.bam("document.getElementById('nut-tao-combo')")
+        trang.cho("window.__put.length === 2", mo_ta="lưu combo")
+        assert trang.js("window.__put[1]") == {"viet": [], "soat": ["gon"]}
+        assert not trang.js("window.__xss || document.querySelector('#cb-ky-nang img')")
+
+
+def test_moi_noi_cua_mot_tai_khoan_co_nut_va_han_muc_rieng(trang, tmp_path, monkeypatch):
+    """Tài khoản con (đăng nhập nhờ tài khoản danh tính) có hai nơi dùng: mỗi nơi một nút, trạng thái, việc đang nghỉ và nút bấm riêng."""
+    luc = 1_900_000_000
+    chung = {"nhom": "google", "loai_hien_thi": "Web", "kieu_bi_mat": "mat_khau", "co_mat_khau": True, "dang_nhap": {"trang_thai": "ok", "luc": 1_798_030_494}}
+    ve = {"viec": "anh", "ly_do": "Hết hạn mức sử dụng.", "hoi_luc": luc}
+
+    def noi(**them):
+        return {"module_id": "noi-hai", "ten": "Cửa Dòng Lệnh", "duoc": True, "chua_noi": False, "vai_tro": "", "nghi": [], **them}
+    ds = [{**chung, "id": "tk-goc", "email": "goc@example.com", "module_id": "ai-mot"},
+          {**chung, "id": "tk-con", "email": "goc@example.com", "module_id": "ai-ba", "tai_khoan_goc": "tk-goc", "nghi": [ve], "noi_them": noi()},
+          {**chung, "id": "tk-le", "email": "le@example.com", "module_id": "ai-ba", "noi_them": noi(duoc=False, chua_noi=True)}]
+    cua = lambda tt: [{"dich": "x", "ten": "Cửa Dòng Lệnh", "lien_ket": "Cửa Dòng Lệnh", "trang_thai": tt}, {"dich": "y", "ten": "Cửa Web", "dan_phien": True, "trang_thai": "san_sang"}]
+    duong = [{"id": "tk-con", "duong": cua("san_sang")}, {"id": "tk-le", "duong": cua("chua_lien_ket")}]
+    gia = """(() => {
+      const f = window.fetch, tra = (v) => new Response(JSON.stringify(v), {headers: {'content-type': 'application/json'}});
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/da-luu?')) return tra({tai_khoan: DS});
+        if (u.includes('/duong-dung')) return tra({tai_khoan: DUONG});
+        if (u.includes('/chi-tiet')) return tra({han_muc: {muc: []}});
+        const r = await f(u, o);
+        if (!u.includes('api/tinh-nang')) return r;
+        const j = await r.json();
+        j.modules.forEach((m) => { if (m.id === 'ai-mot') m.cung_cap = (m.cung_cap || []).concat('dang_nhap_danh_tinh'); if (m.id === 'ai-ba') Object.assign(m, {dang_nhap_tu_dong: true, cach_dang_nhap_ho_tro: ['google']}); });
+        return tra(j);
+      };
+    })()""".replace("DUONG", json.dumps(duong)).replace("DS", json.dumps(ds))
+    with moi_truong_ba_nguon(tmp_path, monkeypatch) as w:
+        lien_ket_khoa(w, "ai-hai", [K2])
+        trang.cdp.goi("Page.enable", {}, trang.s)
+        trang.cdp.goi("Page.addScriptToEvaluateOnNewDocument", {"source": gia}, trang.s)
+        dang_nhap_quan_tri(trang, w.url)
+        trang.di(w.url + "/He-thong-AI.dc.html#tai-khoan")
+        nut = lambda tk, m: f"document.querySelector('#tk-{tk} [data-dv=\"{m}\"]')"
+        cac_cua = "[...document.querySelectorAll('#k268-ct [data-cua]')].map((x) => x.dataset.cua)"
+        trang.cho("!!" + nut("tk-goc", "noi-hai"), han=15, mo_ta="nút nơi thứ hai của tài khoản con")
+        trang.bam(nut("tk-goc", "ai-ba"))
+        trang.cho(cac_cua + "[0] === 'web'", han=5)
+        assert trang.js(cac_cua) == ["web"], "nơi web không kèm phần của nơi kia"
+        assert "Hết hạn mức sử dụng (Tạo ảnh), dùng lại lúc" in trang.chu("#k282-han-muc")
+        trang.bam(nut("tk-goc", "noi-hai"))
+        trang.cho(cac_cua + "[0] === 'lien-ket'", han=5)
+        assert trang.js(cac_cua) == ["lien-ket"] and trang.chu("#k268-ct h2") == "Cửa Dòng Lệnh"
+        assert "Hết hạn mức sử dụng" not in trang.chu("#k282-han-muc"), "nghỉ vẽ là của cửa web"
+        # Tài khoản riêng chưa nối: thu gọn thì không thêm nút, mở ra mới mời nối.
+        assert not trang.js("!!" + nut("tk-le", "noi-hai"))
+        trang.bam("document.querySelector('#tk-tk-le .k282-tk-nut')")
+        trang.cho("!!" + nut("tk-le", "noi-hai"), han=5)
+        trang.bam(nut("tk-le", "noi-hai"))
+        trang.cho(cac_cua + "[0] === 'lien-ket'", han=5)
+        assert trang.js("!!document.querySelector('#k268-ct [data-lien-ket-codex]')") and "Chưa nối" in trang.chu("#k282-ct-tt")
+        trang.khung(390, 844, True)
+        assert trang.js("document.documentElement.scrollWidth <= window.innerWidth")

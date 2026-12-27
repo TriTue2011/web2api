@@ -57,7 +57,7 @@ def test_giao_dien_bao_mat_tao_va_quan_ly_khoa_1280(trang, tmp_path, monkeypatch
         # NV305: chưa xác nhận lại thì chưa được tạo/trả khoá; thao tác qua hộp thoại thật.
         trang.cho("document.querySelector('dialog[open] input[type=password]') !== null")
         assert not trang.js("document.getElementById('the-thong-tin-khach') !== null")
-        trang.go("dialog[open] input", mat_khau)
+        trang.go("dialog[open] input[type=password]", mat_khau)
         trang.bam("document.querySelector('dialog[open] button:last-of-type')")
 
         # 4. Hiện thẻ thông tin gửi cho khách kèm khoá thô một lần

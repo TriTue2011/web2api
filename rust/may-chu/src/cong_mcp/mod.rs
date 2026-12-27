@@ -427,18 +427,19 @@ impl TrangThaiMcp {
             }
         }
         let entry = map.entry(khoa_id.to_owned()).or_default();
-        entry.so_luot_cho = entry.so_luot_cho.saturating_add(1_u64);
-        entry.dung_cuoi_secs = entry.dung_cuoi_secs.max(bay_gio_secs);
+        let dung_cuoi = entry.dung_cuoi_secs.max(bay_gio_secs);
         if entry
             .lan_ghi_cuoi
             .is_none_or(|t| bay_gio_mono.duration_since(t) >= chu_ky)
         {
             entry.lan_ghi_cuoi = Some(bay_gio_mono);
-            let so_luot = entry.so_luot_cho;
-            let dung_cuoi = entry.dung_cuoi_secs;
+            let so_luot = entry.so_luot_cho.saturating_add(1_u64);
             entry.so_luot_cho = 0_u64;
+            // Giữ mốc cũ nếu lượt lấy đợt bị từ chối khi kiểm lại khoá.
             Some((so_luot, dung_cuoi))
         } else {
+            entry.so_luot_cho = entry.so_luot_cho.saturating_add(1_u64);
+            entry.dung_cuoi_secs = dung_cuoi;
             None
         }
     }
@@ -719,33 +720,44 @@ const HAN_DOC_THAN: Duration = Duration::from_secs(15);
 /// phạm vi hiệu lực) rồi phạm vi đã lưu trong kho.
 ///
 /// Thu hồi, tắt hay xoay khoá không tăng thế hệ kho, nên phải xác thực lại chứ không so thế hệ.
-fn khoa_con_hieu_luc(state: &AppState, tieu_de: &HeaderMap, bam_full: &str, khoa_id: &str) -> bool {
-    let Ok(dt) = xac_thuc::xac_thuc_bearer(
+fn khoa_con_hieu_luc(state: &AppState, tieu_de: &HeaderMap, bam_full: &str, khoa_id: &str) -> Result<bool, Response> {
+    let dt = match xac_thuc::xac_thuc_bearer(
         &state.cau_hinh,
         &state.kho_xac_thuc,
         state.bo_giai_ma.as_ref(),
         state.bo_bam.as_ref(),
         tieu_de,
-    ) else {
-        return false;
+    ) {
+        Ok(dt) => dt,
+        Err(e) if e.ma >= 500_u16 => {
+            let ma_loi = e.code.as_deref().unwrap_or("loi_ha_tang");
+            return Err(loi_http(e.ma, ma_loi, &e.thong_diep, &[]));
+        }
+        Err(_) => return Ok(false),
     };
     let dung_hieu_luc = dt.loai == LoaiNguoiGoi::Khach && dt.id == khoa_id && dt.pham_vi.len() == 1_usize && dt.pham_vi[0] == "mcp";
-    dung_hieu_luc
-        && state.kho_xac_thuc.lay_khoa_khach(&state.cau_hinh).is_ok_and(|ds| {
-            tim_khoa_khach_theo_bam(&ds, bam_full, unix_now_secs()).is_some_and(|k| {
-                k.id == khoa_id && k.bat && k.pham_vi.len() == 1_usize && k.pham_vi[0] == "mcp"
-            })
-        })
+    if !dung_hieu_luc {
+        return Ok(false);
+    }
+    let ds = state.kho_xac_thuc.lay_khoa_khach(&state.cau_hinh).map_err(|_| {
+        loi_http(503_u16, "guest_key_store_unreadable", "Kho khoá khách không đọc được.", &[])
+    })?;
+    Ok(tim_khoa_khach_theo_bam(&ds, bam_full, unix_now_secs()).is_some_and(|k| {
+        k.id == khoa_id && k.bat && k.pham_vi.len() == 1_usize && k.pham_vi[0] == "mcp"
+    }))
 }
 
 async fn ghi_nhan_su_dung_mcp(
     state: &AppState,
-    khoa_id: &str,
+    (khoa_id, bam_full, tieu_de): (&str, &str, &HeaderMap),
     the_he: u64,
     giu_cho: Option<&Arc<GiuChoMcp>>,
-) {
+) -> Result<(), Response> {
+    if !khoa_con_hieu_luc(state, tieu_de, bam_full, khoa_id)? {
+        return Err(loi_http(401_u16, "khoa_het_hieu_luc", "Khoá vừa bị thu hồi hoặc đổi phạm vi.", &[]));
+    }
     if state.xac_thuc_web.the_he_khoa_khach() != the_he {
-        return;
+        return Ok(());
     }
     let Some((so_luot_them, dung_cuoi_secs)) =
         state.cong_mcp.ghi_nhan_hoac_lay_dot_ghi_dung_cuoi(
@@ -755,42 +767,52 @@ async fn ghi_nhan_su_dung_mcp(
             Duration::from_secs(CHU_KY_GHI_DUNG_CUOI_GIAY),
         )
     else {
-        return;
+        return Ok(());
     };
     let state_dung = state.clone();
     let khoa_id_dung = khoa_id.to_owned();
-    let kq = if let Some(giu) = giu_cho {
-        chay_blocking_giu_cho(giu, move || {
-            crate::api_khoa_phien::ghi_nhan_su_dung_khoa_khach(
-                &state_dung,
-                &khoa_id_dung,
-                so_luot_them,
-                dung_cuoi_secs,
-                the_he,
-            )
-        })
-        .await
-    } else {
-        tokio::task::spawn_blocking(move || {
-            crate::api_khoa_phien::ghi_nhan_su_dung_khoa_khach(
-                &state_dung,
-                &khoa_id_dung,
-                so_luot_them,
-                dung_cuoi_secs,
-                the_he,
-            )
-        })
-        .await
+    let bam_dung = bam_full.to_owned();
+    let tieu_de_dung = tieu_de.clone();
+    let ghi = move || {
+        // Khoá có thể đổi trong lúc chờ luồng ghi.
+        if !khoa_con_hieu_luc(&state_dung, &tieu_de_dung, &bam_dung, &khoa_id_dung)? {
+            return Err(loi_http(401_u16, "khoa_het_hieu_luc", "Khoá vừa bị thu hồi hoặc đổi phạm vi.", &[]));
+        }
+        Ok(crate::api_khoa_phien::ghi_nhan_su_dung_khoa_khach(
+            &state_dung,
+            &khoa_id_dung,
+            so_luot_them,
+            dung_cuoi_secs,
+            the_he,
+        ))
     };
-    if !matches!(kq, Ok(true)) {
-        state.cong_mcp.hoan_tra_dung_cuoi_khi_loi(
+    let kq = if let Some(giu) = giu_cho {
+        chay_blocking_giu_cho(giu, ghi).await
+    } else {
+        tokio::task::spawn_blocking(ghi).await
+    };
+    match kq {
+        Ok(Ok(true)) => {}
+        Ok(Err(phan_hoi)) => {
+            // Hoàn các lượt hợp lệ đã gom, bỏ riêng lượt vừa bị từ chối.
+            let mut map = khoa_mutex(&state.cong_mcp.dung_cuoi_gop);
+            if state.xac_thuc_web.the_he_khoa_khach() == the_he
+                && let Some(muc) = map.get_mut(khoa_id)
+            {
+                muc.so_luot_cho = muc.so_luot_cho.saturating_add(so_luot_them.saturating_sub(1_u64));
+                muc.lan_ghi_cuoi = None;
+            }
+            return Err(phan_hoi);
+        }
+        _ => state.cong_mcp.hoan_tra_dung_cuoi_khi_loi(
             state,
             khoa_id,
             so_luot_them,
             dung_cuoi_secs,
             the_he,
-        );
+        ),
     }
+    Ok(())
 }
 
 async fn phuong_thuc_khong_ho_tro(State(state): State<AppState>) -> Response {
@@ -1070,6 +1092,25 @@ async fn mcp_post(State(state): State<AppState>, req: Request) -> Response {
         );
     };
 
+    let params = match msg_map.remove("params") {
+        _ if !co_id => Map::new(),
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(m)) => m,
+        Some(_) => return loi_rpc(200_u16, msg_id, -32602, "params phải là đối tượng"),
+    };
+
+    // Công cụ chỉ ghi sau khi kiểm tham số và giữ được chỗ.
+    if (!co_id || phuong_thuc != "tools/call")
+        && let Err(phan_hoi) = ghi_nhan_su_dung_mcp(
+            &state,
+            (&khoa_id, &bam_full, &tieu_de_goc),
+            the_he,
+            None,
+        ).await
+    {
+        return phan_hoi;
+    }
+
     if !co_id {
         let do_dai = phuong_thuc.chars().count();
         kiem_toan(
@@ -1082,15 +1123,8 @@ async fn mcp_post(State(state): State<AppState>, req: Request) -> Response {
             Some(do_dai),
             Some(t0),
         );
-        ghi_nhan_su_dung_mcp(&state, &khoa_id, the_he, None).await;
         return phan_hoi_trong(StatusCode::ACCEPTED, &[("Cache-Control", "no-store")]);
     }
-
-    let params = match msg_map.remove("params") {
-        None | Some(Value::Null) => Map::new(),
-        Some(Value::Object(m)) => m,
-        Some(_) => return loi_rpc(200_u16, msg_id, -32602, "params phải là đối tượng"),
-    };
 
     match phuong_thuc.as_str() {
         "initialize" => {
@@ -1108,7 +1142,6 @@ async fn mcp_post(State(state): State<AppState>, req: Request) -> Response {
                 None,
                 Some(t0),
             );
-            ghi_nhan_su_dung_mcp(&state, &khoa_id, the_he, None).await;
             json_mcp(
                 200_u16,
                 json!({
@@ -1138,7 +1171,6 @@ async fn mcp_post(State(state): State<AppState>, req: Request) -> Response {
                 None,
                 Some(t0),
             );
-            ghi_nhan_su_dung_mcp(&state, &khoa_id, the_he, None).await;
             json_mcp(
                 200_u16,
                 json!({
@@ -1160,7 +1192,6 @@ async fn mcp_post(State(state): State<AppState>, req: Request) -> Response {
                 None,
                 Some(t0),
             );
-            ghi_nhan_su_dung_mcp(&state, &khoa_id, the_he, None).await;
             json_mcp(
                 200_u16,
                 json!({
@@ -1192,7 +1223,6 @@ async fn mcp_post(State(state): State<AppState>, req: Request) -> Response {
                 Some(do_dai),
                 Some(t0),
             );
-            ghi_nhan_su_dung_mcp(&state, &khoa_id, the_he, None).await;
             loi_rpc(200_u16, msg_id, -32601, "Phương thức không có")
         }
     }
@@ -1280,13 +1310,24 @@ async fn xu_ly_goi_cong_cu(
         );
     };
     let giu = Arc::new(giu);
-    ghi_nhan_su_dung_mcp(state, khoa_id, the_he, Some(&giu)).await;
-    // Kiểm lại SÁT lúc chạy (sau mọi chỗ chờ): khoá có thể vừa bị thu hồi, hết hạn hay đổi phạm vi trong lúc chờ.
-    if !khoa_con_hieu_luc(state, tieu_de, bam_full, khoa_id) {
-        kiem_toan(state, "tu_choi", Some(khoa_id), ip_nhat_ky, "tools/call", ten, None, Some(t0));
-        return loi_http(401_u16, "khoa_het_hieu_luc", "Khoá vừa bị thu hồi hoặc đổi phạm vi.", &[]);
+    // Ghi trước khi chạy để khách ngắt kết nối không làm mất lượt dùng.
+    if let Err(phan_hoi) =
+        ghi_nhan_su_dung_mcp(state, (khoa_id, bam_full, tieu_de), the_he, Some(&giu)).await
+    {
+        if phan_hoi.status() == StatusCode::UNAUTHORIZED {
+            kiem_toan(state, "tu_choi", Some(khoa_id), ip_nhat_ky, "tools/call", ten, None, Some(t0));
+        }
+        return phan_hoi;
     }
-
+    // Khoá có thể bị thu hồi trong lúc chờ ghi.
+    match khoa_con_hieu_luc(state, tieu_de, bam_full, khoa_id) {
+        Ok(true) => {}
+        Ok(false) => {
+            kiem_toan(state, "tu_choi", Some(khoa_id), ip_nhat_ky, "tools/call", ten, None, Some(t0));
+            return loi_http(401_u16, "khoa_het_hieu_luc", "Khoá vừa bị thu hồi hoặc đổi phạm vi.", &[]);
+        }
+        Err(phan_hoi) => return phan_hoi,
+    }
     let ket_qua = cong_cu::goi_cong_cu(state, ten, &args, &giu).await;
     drop(giu);
 
@@ -1559,6 +1600,163 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn huy_yeu_cau_cong_cu_van_ghi_luot_dung_khoa_hop_le() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (tm, state, app) = dung_http("huy-cong-cu", "1");
+            let (khoa, _) = tao_khoa_mcp(&app, "mcp-huy").await;
+
+            // Giữ luồng blocking duy nhất để tác vụ đầu tiên chưa thể hoàn tất.
+            let (tx_bat_dau, rx_bat_dau) = tokio::sync::oneshot::channel();
+            let (tx_tha, rx_tha) = mpsc::channel();
+            let chan = tokio::task::spawn_blocking(move || {
+                let _ = tx_bat_dau.send(());
+                let _ = rx_tha.recv();
+            });
+            rx_bat_dau.await.unwrap();
+
+            let mut goi = Box::pin(super::mcp_post(
+                axum::extract::State(state.clone()),
+                goi_cong_cu(&khoa, "tong_quan"),
+            ));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(std::future::Future::poll(goi.as_mut(), &mut cx).is_pending());
+            assert_eq!(state.cong_mcp.so_khoa_dung_cuoi_cho(), 1_usize);
+            drop(goi);
+
+            tx_tha.send(()).unwrap();
+            chan.await.unwrap();
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+
+            let tep = tm.0.join("khoa_khach.json");
+            let sau: Value = serde_json::from_slice(&std::fs::read(tep).unwrap()).unwrap();
+            assert!(sau["khoa"][0]["dung_cuoi"].is_string());
+            assert_eq!(sau["khoa"][0]["so_luot"], 1_u64);
+        });
+    }
+
+    #[test]
+    fn kho_hong_khi_cho_luong_ghi_khong_mat_luot_da_gom() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (tm, state, app) = dung_http("kho-hong-cho-ghi", "1");
+            let (khoa, id) = tao_khoa_mcp(&app, "mcp-gom").await;
+            let tep = tm.0.join("khoa_khach.json");
+
+            // Lượt đầu ghi ngay, hai lượt sau được gom.
+            for _ in 0..3 {
+                let (ma, _) = gui(&app, goi_cong_cu(&khoa, "tong_quan")).await;
+                assert_eq!(ma, StatusCode::OK);
+            }
+            let goc = std::fs::read(&tep).unwrap();
+            let truoc: Value = serde_json::from_slice(&goc).unwrap();
+            assert_eq!(truoc["khoa"][0]["so_luot"], 1_u64);
+            let moc_cu = crate::thoi_gian::unix_now_secs() - 10_i64;
+            {
+                let mut map = super::khoa_mutex(&state.cong_mcp.dung_cuoi_gop);
+                let muc = map.get_mut(&id).unwrap();
+                assert_eq!(muc.so_luot_cho, 2_u64);
+                muc.dung_cuoi_secs = moc_cu;
+                muc.lan_ghi_cuoi = Some(Instant::now() - Duration::from_secs(CHU_KY_GHI_DUNG_CUOI_GIAY));
+            }
+
+            let (tx_bat_dau, rx_bat_dau) = tokio::sync::oneshot::channel();
+            let (tx_tha, rx_tha) = mpsc::channel();
+            let chan = tokio::task::spawn_blocking(move || {
+                let _ = tx_bat_dau.send(());
+                let _ = rx_tha.recv();
+            });
+            rx_bat_dau.await.unwrap();
+
+            let mut goi = Box::pin(super::mcp_post(
+                axum::extract::State(state.clone()),
+                goi_cong_cu(&khoa, "tong_quan"),
+            ));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(std::future::Future::poll(goi.as_mut(), &mut cx).is_pending());
+            assert_eq!(super::khoa_mutex(&state.cong_mcp.dung_cuoi_gop)[&id].so_luot_cho, 0_u64);
+
+            std::fs::write(&tep, b"{hong").unwrap();
+            tx_tha.send(()).unwrap();
+            chan.await.unwrap();
+            assert_eq!(goi.await.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(std::fs::read(&tep).unwrap(), b"{hong");
+            {
+                let map = super::khoa_mutex(&state.cong_mcp.dung_cuoi_gop);
+                assert_eq!(map[&id].so_luot_cho, 2_u64);
+                assert_eq!(map[&id].dung_cuoi_secs, moc_cu);
+            }
+
+            // Khôi phục kho: ghi hai lượt đã gom và lượt mới, không tính lượt 503.
+            std::fs::write(&tep, &goc).unwrap();
+            let (ma, _) = gui(&app, goi_cong_cu(&khoa, "tong_quan")).await;
+            assert_eq!(ma, StatusCode::OK);
+            let sau: Value = serde_json::from_slice(&std::fs::read(&tep).unwrap()).unwrap();
+            assert_eq!(sau["khoa"][0]["so_luot"], 4_u64);
+        });
+    }
+
+    #[test]
+    fn doi_pham_vi_khi_cho_luong_ghi_khong_cap_nhat_dung_cuoi() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (tm, state, app) = dung_http("doi-pham-vi-cho-ghi", "1");
+            let (khoa, _) = tao_khoa_mcp(&app, "mcp-cho-ghi").await;
+            let tep = tm.0.join("khoa_khach.json");
+            let mut goc: Value = serde_json::from_slice(&std::fs::read(&tep).unwrap()).unwrap();
+            let dung_cu = crate::thoi_gian::format_iso_utc(crate::thoi_gian::unix_now_secs() - 3600_i64);
+            goc["khoa"][0]["dung_cuoi"] = json!(dung_cu);
+            std::fs::write(&tep, serde_json::to_vec_pretty(&goc).unwrap()).unwrap();
+
+            let (tx_bat_dau, rx_bat_dau) = tokio::sync::oneshot::channel();
+            let (tx_tha, rx_tha) = mpsc::channel();
+            let chan = tokio::task::spawn_blocking(move || {
+                let _ = tx_bat_dau.send(());
+                let _ = rx_tha.recv();
+            });
+            rx_bat_dau.await.unwrap();
+
+            let mut goi = Box::pin(super::mcp_post(
+                axum::extract::State(state.clone()),
+                goi_cong_cu(&khoa, "tong_quan"),
+            ));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(std::future::Future::poll(goi.as_mut(), &mut cx).is_pending());
+            assert_eq!(state.cong_mcp.so_khoa_dung_cuoi_cho(), 1_usize);
+
+            goc["khoa"][0]["pham_vi"] = json!(["chat"]);
+            std::fs::write(&tep, serde_json::to_vec_pretty(&goc).unwrap()).unwrap();
+            tx_tha.send(()).unwrap();
+            chan.await.unwrap();
+
+            assert_eq!(goi.await.status(), StatusCode::UNAUTHORIZED);
+            let sau: Value = serde_json::from_slice(&std::fs::read(&tep).unwrap()).unwrap();
+            assert_eq!(sau["khoa"][0]["dung_cuoi"], dung_cu);
+            assert_eq!(sau["khoa"][0]["so_luot"], goc["khoa"][0]["so_luot"]);
+
+            // Khôi phục phạm vi: không ghi bù lượt vừa bị từ chối.
+            goc["khoa"][0]["pham_vi"] = json!(["mcp"]);
+            std::fs::write(&tep, serde_json::to_vec_pretty(&goc).unwrap()).unwrap();
+            let (ma, _) = gui(&app, goi_cong_cu(&khoa, "tong_quan")).await;
+            assert_eq!(ma, StatusCode::OK);
+            let sau: Value = serde_json::from_slice(&std::fs::read(&tep).unwrap()).unwrap();
+            assert_eq!(sau["khoa"][0]["so_luot"], 1_u64);
+        });
+    }
+
     #[tokio::test]
     async fn het_cho_dong_thoi_tra_429_va_khong_ghi_kho_khoa() {
         let (tm, state, app) = dung_http("dong-thoi", "1");
@@ -1581,7 +1779,7 @@ mod tests {
     /// Lỗi Codex 2 (24/12): khoá bị thu hồi trong lúc khách còn gửi thân yêu cầu vẫn chạy được công cụ.
     #[tokio::test]
     async fn khoa_thu_hoi_trong_luc_gui_than_thi_khong_chay_cong_cu() {
-        let (_tm, _state, app) = dung_http("thu-hoi", "2");
+        let (_tm, state, app) = dung_http("thu-hoi", "2");
         let (khoa, id) = tao_khoa_mcp(&app, "mcp-thu-hoi").await;
 
         let (tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
@@ -1610,5 +1808,6 @@ mod tests {
         let (ma, j) = goi.await.unwrap();
         assert_eq!(ma, StatusCode::UNAUTHORIZED, "{j}");
         assert_eq!(j["loi"], "khoa_het_hieu_luc");
+        assert_eq!(state.cong_mcp.so_khoa_dung_cuoi_cho(), 0_usize);
     }
 }

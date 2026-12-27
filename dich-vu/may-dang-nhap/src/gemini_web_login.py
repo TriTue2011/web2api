@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from .nut_gui import cho_o_hien
 from .auto_login import (
     LoginSession,
     _already_logged_in,
@@ -176,19 +177,11 @@ async def _gemini_send_hello(page) -> bool:
     model response was seen.
     """
     try:
-        editor = None
-        for sel in (
-            "rich-textarea .ql-editor[contenteditable=true]",
-            "div.ql-editor[contenteditable=true]",
-            "[contenteditable=true]",
-        ):
-            loc = page.locator(sel).first
-            try:
-                await loc.wait_for(state="visible", timeout=8_000)
-                editor = loc
-                break
-            except Exception:
-                continue
+        try:
+            editor = await cho_o_hien(page, ("rich-textarea .ql-editor[contenteditable=true]", "div.ql-editor[contenteditable=true]",
+                                             "[contenteditable=true]"), 8)
+        except Exception:
+            editor = None
         if editor is None:
             logger.warning("gemini_send_hello: no prompt editor found")
             return False

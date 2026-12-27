@@ -60,7 +60,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
             mat_la_giu_giay: bc.so("mat_la_giu_ngay", 30, 1..=3650)? as f64 * 86_400.0,
         },
         nha: bc.nha.clone().ok_or("Module này phải chạy trong máy chủ.")?,
-        cho: Semaphore::new(2),
+        cho: Semaphore::new(4),
     }))
 }
 
@@ -91,6 +91,21 @@ fn ke_nguoi(ds: &[Value]) -> String {
         });
     }
     if chu.is_empty() { "không thấy khuôn mặt nào".into() } else { chu.join(", ") }
+}
+
+/// So tên không phân biệt hoa thường và dấu tiếng Việt.
+fn khoa_ten(ten: &str) -> String {
+    ten.to_lowercase().chars().filter_map(|c| Some(match c {
+        'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ' | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' => 'a',
+        'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => 'e',
+        'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' => 'i',
+        'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ở' | 'ỡ' | 'ợ' => 'o',
+        'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => 'u',
+        'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
+        'đ' => 'd',
+        '\u{300}' | '\u{301}' | '\u{302}' | '\u{303}' | '\u{306}' | '\u{309}' | '\u{31b}' | '\u{323}' => return None,
+        _ => c,
+    })).collect()
 }
 
 impl NhinNha {
@@ -127,10 +142,14 @@ impl NhinNha {
         if v["yolo"]["model"].is_string() { Ok(v) } else { Err("Địa chỉ này không phải dịch vụ nhìn.".into()) }
     }
 
+    async fn camera_chup_duoc(&self) -> Result<Vec<Map<String, Value>>, String> {
+        let ds = self.nha.thiet_bi().await.map_err(|_| "Không đọc được danh sách camera.")?.0;
+        Ok(ds.into_iter().filter(|m| cac_hanh_dong_ho_tro(&m["tinh_nang"]).iter().any(|h| h == "chup")).collect())
+    }
+
     async fn cac_camera(&self) -> String {
-        let ds = self.nha.thiet_bi().await.map(|d| d.0).unwrap_or_default();
-        let co = ds.iter().filter(|m| cac_hanh_dong_ho_tro(&m["tinh_nang"]).iter().any(|h| h == "chup"));
-        let ds: Vec<String> = co.map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), m["ten"].as_str().unwrap_or(""))).collect();
+        let co = self.camera_chup_duoc().await.unwrap_or_default();
+        let ds: Vec<String> = co.iter().map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), m["ten"].as_str().unwrap_or(""))).collect();
         if ds.is_empty() { "Chưa có camera nào chụp được: cài module Camera nhà và bật «cho AI xem».".into() } else { format!("Các camera chụp được: {}.", ds.join(", ")) }
     }
 
@@ -158,18 +177,89 @@ impl NhinNha {
         Ok(b64)
     }
 
-    async fn quet(&self, ts: &Map<String, Value>, nhan_mat: bool) -> Result<Value, String> {
+    async fn quet(&self, ts: &Map<String, Value>, nhan_mat: bool) -> Result<(Value, String), String> {
         let _giu = self.cho.acquire().await.map_err(|_| "đã dừng")?;
-        let than = json!({"anh_b64": self.lay_anh(ts).await?, "nhan_mat": nhan_mat});
+        let anh = tokio::time::timeout(HET_GIO, self.lay_anh(ts)).await.map_err(|_| "Quá hạn lấy ảnh.")??;
+        // Lấy mốc khi đã nhận ảnh, trước khi quét.
+        let luc = ghi_iso_utc_secs(unix_now_secs());
+        let than = json!({"anh_b64": anh, "nhan_mat": nhan_mat});
         let v = self.dich_vu.goi_tho(Method::POST, "/quet", cach_goi_noi_bo(HET_GIO, 4 * 1024 * 1024), |yc| yc.json(&than)).await.map_err(|e| {
             if e.contains("anh_sai") { "Dịch vụ không đọc được ảnh này.".into() } else { e }
         })?.json();
-        if v["vat_the"].is_array() && v["mat"].is_array() { Ok(v) } else { Err("Dịch vụ nhìn trả lời không đúng khuôn.".into()) }
+        if v["vat_the"].is_array() && v["mat"].is_array() { Ok((v, luc)) } else { Err("Dịch vụ nhìn trả lời không đúng khuôn.".into()) }
     }
 
-    async fn mat_trong_anh(&self, ts: &Map<String, Value>) -> Result<Vec<Mat>, String> {
-        let mut v = self.quet(ts, true).await?;
-        serde_json::from_value(v["mat"].take()).map_err(|_| "Dịch vụ nhìn trả lời không đúng khuôn.".into())
+    async fn mat_trong_anh(&self, ts: &Map<String, Value>) -> Result<(Vec<Mat>, String), String> {
+        let (mut v, luc) = self.quet(ts, true).await?;
+        let mat = serde_json::from_value(v["mat"].take()).map_err(|_| "Dịch vụ nhìn trả lời không đúng khuôn.")?;
+        Ok((mat, luc))
+    }
+
+    async fn nhan_trong_anh(&self, ts: &Map<String, Value>, ghi_so: bool) -> Result<(Vec<Value>, String), String> {
+        let (mat, luc_chup) = self.mat_trong_anh(ts).await?;
+        let cam = ts.get("camera").and_then(Value::as_str).map_or("", str::trim);
+        let ds = if ghi_so {
+            self.sua_so(|so, luc| Ok(so.nhan(mat, cam, &self.muc, luc)))?
+        } else {
+            // Đọc sổ sau khi quét, không trả mã mặt lạ từ bản sao không lưu.
+            let mut ds = self.doc_so()?.nhan(mat, cam, &self.muc, unix_now_secs() as f64);
+            for m in &mut ds {
+                if let Some(m) = m.as_object_mut() {
+                    m.remove("mat_la_id");
+                }
+            }
+            ds
+        };
+        Ok((ds, luc_chup))
+    }
+
+    async fn tim_tren_camera(&self, cam: &str, ten: &str) -> Value {
+        let mut ts = Map::new();
+        ts.insert("camera".into(), json!(cam));
+        let Ok((mut ds, luc)) = self.nhan_trong_anh(&ts, false).await else {
+            return json!({"camera": cam, "ok": false, "loi": "không xem được"});
+        };
+        if !ten.is_empty() {
+            ds.retain(|m| m["ten"].as_str().is_some_and(|t| khoa_ten(t) == ten));
+        }
+        let tom_tat = if !ten.is_empty() && ds.is_empty() { "không thấy người cần tìm".into() } else { ke_nguoi(&ds) };
+        json!({"camera": cam, "ok": true, "luc_chup": luc, "tom_tat": tom_tat, "mat": ds})
+    }
+
+    async fn tim_nguoi(&self, ten: &str) -> Result<Value, String> {
+        let ten = if ten.is_empty() {
+            String::new()
+        } else {
+            let ten = khoa_ten(&doc_ten(ten)?);
+            let nguoi = json!(self.doc_so()?.xem_nguoi());
+            if ten.is_empty() || !nguoi.as_array().is_some_and(|ds| ds.iter().any(|m| m["ten"].as_str().is_some_and(|t| khoa_ten(t) == ten))) {
+                return Err("Tên người cần tìm không có trong sổ khuôn mặt.".into());
+            }
+            ten
+        };
+        let camera = self.camera_chup_duoc().await?;
+        let ds: Vec<&str> = camera.iter().filter_map(|m| m["id"].as_str()).filter(|id| !id.is_empty()).collect();
+        if ds.is_empty() {
+            return Err("Chưa có camera nào chụp được: cài module Camera nhà và bật «cho AI xem».".into());
+        }
+        // Bốn lượt cùng lấy camera tiếp theo, không chờ camera chậm hết hạn mới xem tiếp.
+        let tiep = Mutex::new(ds.iter().copied().enumerate());
+        let xem = async || {
+            let mut ra = Vec::new();
+            loop {
+                let muc = tiep.lock().unwrap_or_else(PoisonError::into_inner).next();
+                let Some((i, cam)) = muc else { break };
+                ra.push((i, self.tim_tren_camera(cam, &ten).await));
+            }
+            ra
+        };
+        let (mut ra, b, c, d) = tokio::join!(xem(), xem(), xem(), xem());
+        ra.extend(b);
+        ra.extend(c);
+        ra.extend(d);
+        ra.sort_by_key(|m| m.0);
+        let ra: Vec<Value> = ra.into_iter().map(|m| m.1).collect();
+        Ok(json!({"ok": true, "camera": ra, "rieng_tu": true, "nguon_ngoai": true}))
     }
 
     async fn lam(&self, viec: &str, ts: &Map<String, Value>) -> Result<Value, String> {
@@ -180,7 +270,7 @@ impl NhinNha {
         }
         match viec {
             "quet" => {
-                let v = self.quet(ts, false).await?;
+                let (v, _) = self.quet(ts, false).await?;
                 let ds = v["vat_the"].as_array().cloned().unwrap_or_default();
                 Ok(json!({"ok": true, "tom_tat": dem_ten(&ds), "vat_the": ds, "nguon_ngoai": true}))
             }
@@ -189,13 +279,13 @@ impl NhinNha {
                 Ok(json!({"ok": true, "yolo": v["yolo"], "khuon_mat": v["khuon_mat"]}))
             }
             "nhan_mat" => {
-                let mat = self.mat_trong_anh(ts).await?;
-                let ds = self.sua_so(|so, luc| Ok(so.nhan(mat, chu("camera"), &self.muc, luc)))?;
-                Ok(json!({"ok": true, "tom_tat": ke_nguoi(&ds), "mat": ds}))
+                let (ds, _) = self.nhan_trong_anh(ts, true).await?;
+                Ok(json!({"ok": true, "tom_tat": ke_nguoi(&ds), "mat": ds, "rieng_tu": true, "nguon_ngoai": true}))
             }
+            "tim_nguoi" => self.tim_nguoi(chu("ten")).await,
             "day_mat" => {
                 let ten = doc_ten(chu("ten"))?;
-                let mat = self.mat_trong_anh(ts).await?;
+                let (mat, _) = self.mat_trong_anh(ts).await?;
                 self.sua_so(|so, luc| so.day(&ten, mat, &self.muc, luc))
             }
             "danh_sach_nguoi" => Ok(json!({"ok": true, "nguoi": self.doc_so()?.xem_nguoi()})),
@@ -275,7 +365,13 @@ impl NguonThucThe for NhinNha {
         ]))];
         if self.nhan_mat {
             let day = [anh[0].clone(), anh[1].clone(), ("ten", ten.clone())];
-            ds.push(muc("nhan_dien", "Nhận người quen", "ghi", json!([hd("nhan_mat", "Trong ảnh hoặc camera đang có ai", &anh, &[])])));
+            let tim = [("ten", json!({"type": "string", "maxLength": 60, "bi_mat": true, "description": "Tên người trong sổ, để trống là mọi người"}))];
+            let mut tim = hd("tim_nguoi", "Ai đang ở đâu: xem một lần mọi camera của nhà", &tim, &[]);
+            tim["rui_ro"] = json!("doc");
+            ds.push(muc("nhan_dien", "Nhận người quen", "ghi", json!([
+                hd("nhan_mat", "Trong ảnh hoặc camera đang có ai", &anh, &[]),
+                tim,
+            ])));
             ds.push(muc("so_mat", "Sổ khuôn mặt", "ghi", json!([
                 hd("danh_sach_nguoi", "Những người đã dạy", &[], &[]),
                 hd("day_mat", "Dạy khuôn mặt một người từ ảnh chỉ có người đó", &day, &["ten"]),

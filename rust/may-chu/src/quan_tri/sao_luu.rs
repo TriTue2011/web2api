@@ -7,6 +7,9 @@
 //! - Khôi phục dùng một kế hoạch chung cho cả `kiem` và `ap_dung`, giữ bản trước tối đa 3 bản (0700),
 //!   ghi nguyên tử theo đúng quyền và hoàn tác nếu ghi hoặc kiểm chứng sau ghi lỗi.
 
+#[allow(dead_code)] // nối vào đường sao lưu ở việc kế
+mod goi_v2;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;

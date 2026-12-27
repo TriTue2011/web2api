@@ -36,6 +36,10 @@ TRANG = {
                  "/log-in": f"<form><input type=email name=email><button type=submit {_di('/log-in/password')}>Tiếp tục</button></form>",
                  "/log-in/password": f"<form><input type=password name=password><button type=submit {_di('/codex/consent')}>Tiếp tục</button></form>",
                  "/codex/consent": DONG_Y},
+    "khong_gian": {"/oauth/authorize": "<script>location.href='/workspace'</script>",
+                   "/workspace": f"<button>Trợ giúp</button><ul><li><button>Tài khoản cá nhân</button></li><li><button {_di('/codex/consent')}>Nhóm giả</button></li></ul>", "/codex/consent": DONG_Y},
+    "chi_ca_nhan": {"/oauth/authorize": "<script>location.href='/workspace'</script>",
+                    "/workspace": f"<main><button>Quay lại</button><ul><li><button {_di('/codex/consent')}>Tài khoản cá nhân</button></li></ul><p><a href='/tro-giup'>Trợ giúp</a></p></main>", "/codex/consent": DONG_Y},
     "xac_minh": {"/oauth/authorize": "<div class=cf-turnstile>ô xác minh</div>"},
     "ket": {"/oauth/authorize": "<script>location.href='/add-phone'</script>", "/add-phone": "<input type=tel name=phone inputmode=numeric>"},
     "la": {"/oauth/authorize": "<script>location.href='/trang-la'</script>"},
@@ -61,7 +65,7 @@ async def _chay(ten: str):
             await b.close()
 
 
-@pytest.mark.parametrize("ten", ["dong_y", "tu_dong", "chon_tk", "mat_khau"])
+@pytest.mark.parametrize("ten", ["dong_y", "tu_dong", "chon_tk", "mat_khau", "khong_gian", "chi_ca_nhan"])
 def test_tu_cap_quyen_va_nhan_dia_chi_quay_ve(ten):
     ve, _ = asyncio.run(_chay(ten))
     assert ve == VE

@@ -23,6 +23,7 @@ Robustness:
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib  # W2A: NV206 — importlib/os/shutil/sys phục vụ chọn runtime lái trình duyệt + tìm nhị phân
 import logging
 import os
@@ -35,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncIterator, Any
 
+import patchright.async_api
 from patchright.async_api import BrowserContext, Playwright, async_playwright
 # W2A: Ranh giới cứng — chỉ dùng trình duyệt tiêu chuẩn, không dùng công cụ né phát hiện bot.
 
@@ -237,6 +239,27 @@ HAN_KHONG_HOAT_DONG_GIAY = 600.0
 HAN_KHONG_HOAT_DONG_TAY_GIAY = 3600.0
 
 
+def _loi_dien_khong_kem_chu(thu_vien) -> None:
+    """W2A: câu lỗi của `fill` chép nguyên chữ đang điền (đo 27/12/2026, ô bị khoá), mà câu lỗi đi vào nhật ký và trang quản trị.
+    Mật khẩu, mã 2FA đều điền bằng nó, nên chặn ngay ở đây cho mọi luồng: chỉ giữ dòng đầu, phần nhật ký thao tác thì bỏ."""
+    def boc(goc):
+        @functools.wraps(goc)
+        async def dien(self, *a, **k):
+            try:
+                return await goc(self, *a, **k)
+            except Exception as exc:
+                loi = type(exc)(str(exc).split("\n", 1)[0])
+            raise loi
+        return dien
+
+    for lop in (thu_vien.Locator, thu_vien.Page, thu_vien.Frame, thu_vien.ElementHandle):
+        if hasattr(lop, "fill"):
+            lop.fill = boc(lop.fill)
+
+
+_loi_dien_khong_kem_chu(patchright.async_api)
+
+
 class TranNguCanh(RuntimeError):
     """Đã đủ `TRAN_NGU_CANH_DONG_THOI` trình duyệt đang mở và không ai nhả được — báo bận, không mở thêm."""
 
@@ -425,8 +448,9 @@ class BrowserPool:
             # W2A: NV206 — Firefox dùng playwright CHÍNH GỐC (đo thật: goto/evaluate/
             # click/đọc cookie đều đạt). patchright chỉ vá cho Chromium (CDP).
             if self._playwright_goc is None:
-                from playwright.async_api import async_playwright
-                self._playwright_goc = await async_playwright().start()
+                import playwright.async_api
+                _loi_dien_khong_kem_chu(playwright.async_api)
+                self._playwright_goc = await playwright.async_api.async_playwright().start()
                 if self._evict_task is None:
                     self._evict_task = asyncio.create_task(self._eviction_loop())
                 logger.info("playwright (chinh goc) started (engine=firefox)")
@@ -442,10 +466,7 @@ class BrowserPool:
         if self._evict_task:
             self._evict_task.cancel()
         for name, entry in list(self._contexts.items()):
-            try:
-                await entry.ctx.close()
-            except Exception:
-                pass
+            await self._dong_ctx(name, entry.ctx)
         self._contexts.clear()
         self._manual_profiles.clear()
         if self._playwright is not None:
@@ -483,6 +504,17 @@ class BrowserPool:
 
     def _han_khong_hoat_dong(self, profile: str) -> float:
         return HAN_KHONG_HOAT_DONG_TAY_GIAY if self.is_manual(profile) else HAN_KHONG_HOAT_DONG_GIAY
+
+    async def len_tren(self, profile: str) -> bool:
+        """W2A: đưa cửa sổ của hồ sơ lên trước. Các trình duyệt cùng nằm chồng kín trên một màn hình, không gọi thì người mở màn
+        hình có thể thấy cửa sổ của tài khoản khác. Chỉ đụng trình duyệt đang mở; tính là có người xem nên gia hạn chờ."""
+        entry = self._contexts.get(profile)
+        trang = [p for p in entry.ctx.pages if not p.is_closed()] if entry is not None else []
+        if not trang:
+            return False
+        await asyncio.wait_for(trang[-1].bring_to_front(), timeout=5)
+        self.ghi_nhan_xem(profile)
+        return True
 
     async def _quet_nhan_roi(self, now: float) -> list:
         """Một lượt quét đóng trình duyệt nhàn rỗi/quá hạn. Trả danh sách hồ sơ đã đóng.
@@ -772,14 +804,19 @@ class BrowserPool:
             await ctx.add_cookies(doi)
             logger.info("đưa %d cookie mới vào profile=%s", len(doi), profile)
 
+    async def _dong_ctx(self, profile: str, ctx: BrowserContext) -> None:
+        """Đóng trình duyệt rồi bỏ gói cập nhật Chromium tải về: khoảng 46 MB mỗi hồ sơ, không chứa phiên, cần thì tự tải lại."""
+        try:
+            await ctx.close()
+        except Exception:
+            pass
+        await asyncio.to_thread(shutil.rmtree, self._profile_dir(profile) / "component_crx_cache", ignore_errors=True)
+
     async def _evict(self, profile: str) -> None:
         """Drop + close a cached context (called when stale or mode-mismatched)."""
         entry = self._contexts.pop(profile, None)
         if entry is not None:
-            try:
-                await entry.ctx.close()
-            except Exception:
-                pass
+            await self._dong_ctx(profile, entry.ctx)
 
     async def get(
         self,
@@ -929,10 +966,7 @@ class BrowserPool:
             entry = self._contexts.pop(profile, None)
             if entry is None:
                 return False
-            try:
-                await entry.ctx.close()
-            except Exception:
-                pass
+            await self._dong_ctx(profile, entry.ctx)
             return True
         finally:
             lock.release()

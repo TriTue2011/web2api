@@ -428,7 +428,7 @@
 
 <sc-if value="{{h2Tat}}">
 <label for="o-2fa-mk">Mật khẩu hiện tại</label>
-<input id="o-2fa-mk" class="o" type="password" autocomplete="current-password" spellcheck="false" placeholder="Nhập mật khẩu để bắt đầu" value="{{h2Mk}}" onInput="{{goH2Mk}}">
+<form method="dialog" style="display:contents"><input id="o-2fa-mk" class="o" type="password" autocomplete="current-password" spellcheck="false" placeholder="Nhập mật khẩu để bắt đầu" value="{{h2Mk}}" onInput="{{goH2Mk}}"></form>
 <div><button type="button" class="nut nut-chinh" id="bat-dau-2fa" onClick="{{h2BatDau}}" disabled="{{h2DangGui}}">Bật 2FA</button></div>
 </sc-if>
 
@@ -444,7 +444,7 @@
 <sc-if value="{{h2Bat}}">
 <div class="bang-tb-dong" style="border-top:0;padding:0"><span>Còn lại</span><span class="dem-phai" id="so-ma-khoi-phuc">{{h2ConLai}} mã khôi phục</span></div>
 <label for="o-2fa-mk2">Mật khẩu hiện tại</label>
-<input id="o-2fa-mk2" class="o" type="password" autocomplete="current-password" spellcheck="false" value="{{h2Mk}}" onInput="{{goH2Mk}}">
+<form method="dialog" style="display:contents"><input id="o-2fa-mk2" class="o" type="password" autocomplete="current-password" spellcheck="false" value="{{h2Mk}}" onInput="{{goH2Mk}}"></form>
 <label for="o-2fa-ma2">Mã 2FA (hoặc một mã khôi phục)</label>
 <input id="o-2fa-ma2" class="o" type="text" autocomplete="one-time-code" spellcheck="false" value="{{h2Ma}}" onInput="{{goH2Ma}}">
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="nut" id="tao-lai-ma-khoi-phuc" onClick="{{h2TaoLai}}" disabled="{{h2DangGui}}">Tạo lại mã khôi phục</button><button type="button" class="nut nut-nguy" id="tat-2fa" onClick="{{h2Tat2fa}}" disabled="{{h2DangGui}}">Tắt 2FA</button></div>
@@ -562,7 +562,7 @@
 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
 <div class="truong" style="flex:1 1 220px">
 <label for="o-mat-khau-sao-luu" class="an-chu">Mật khẩu sao lưu</label>
-<input id="o-mat-khau-sao-luu" class="o" type="password" autocomplete="off" spellcheck="false" placeholder="Mật khẩu bảo vệ (≥ 12 ký tự, tuỳ chọn)" value="{{matKhauSaoLuu}}" onInput="{{goMatKhauSaoLuu}}">
+<form method="dialog" style="display:contents"><input id="o-mat-khau-sao-luu" class="o" type="password" autocomplete="off" spellcheck="false" placeholder="Mật khẩu bảo vệ (≥ 12 ký tự, tuỳ chọn)" value="{{matKhauSaoLuu}}" onInput="{{goMatKhauSaoLuu}}"></form>
 </div>
 <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
 <input type="checkbox" id="cb-kem-phien" checked="{{kemPhien}}" onChange="{{doiKemPhien}}"> Kèm phiên
@@ -580,7 +580,7 @@
 <input type="file" id="o-tep-khoi-phuc" accept=".w2a" style="font-size:13px;max-width:100%" onChange="{{doiTepKhoiPhuc}}">
 <div class="truong" style="flex:1 1 200px">
 <label for="o-mat-khau-khoi-phuc" class="an-chu">Mật khẩu giải mã</label>
-<input id="o-mat-khau-khoi-phuc" class="o" type="password" autocomplete="off" spellcheck="false" placeholder="Mật khẩu giải mã (nếu có)" value="{{matKhauKhoiPhuc}}" onInput="{{goMatKhauKhoiPhuc}}">
+<form method="dialog" style="display:contents"><input id="o-mat-khau-khoi-phuc" class="o" type="password" autocomplete="off" spellcheck="false" placeholder="Mật khẩu giải mã (nếu có)" value="{{matKhauKhoiPhuc}}" onInput="{{goMatKhauKhoiPhuc}}"></form>
 </div>
 <button type="button" class="nut" id="nut-kiem-khoi-phuc" onClick="{{kiemKhoiPhuc}}" disabled="{{dangXuLyKhoiPhuc}}">Kiểm tra</button>
 <button type="button" class="nut nut-chinh" id="nut-ap-dung-khoi-phuc" onClick="{{moXacNhanKhoiPhuc}}" disabled="{{khongApDungDuoc}}">Áp dụng</button>
@@ -1556,7 +1556,7 @@ class Component extends DCLogic {
       };
       o.onkeydown = (ev) => { if (ev.key === 'Enter') dong.onclick(); };
       hop.onclose = () => { o.value = ''; hop.remove(); xong(kq); };
-      hang.append(huy, dong); hop.append(td, o, hang);
+      hang.append(huy, dong); hop.append(td, K.boMatKhau(o), hang);
       document.body.appendChild(hop);
       hop.showModal(); o.focus();
     });

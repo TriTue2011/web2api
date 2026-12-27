@@ -53,7 +53,7 @@ def test_giao_dien_khong_gui_loai_trinh_duyet_loi_dat_mac_dinh():
 def test_dang_nhap_tu_dong_hien_khung_xem_anh_va_buoc_nhu_c2a():
     """Chủ máy 28/10/2026: bấm «Đăng nhập tự động» phải cho XEM trình duyệt đang làm gì và HIỆN trạng thái như c2a. Kiểm tĩnh."""
     assert 'id="k268-theo-doi"' in HTML and 'id="k268-dn-buoc"' in HTML and 'id="k268-xem-anh"' in HTML
-    i = HTML.index("async dlDangNhapDaLuu(chon, id)")
+    i = HTML.index("async dlDangNhapDaLuu(")
     ham = HTML[i:i + 2600]
     # hiện khung xem TRƯỚC khi gọi đăng nhập, rồi hỏi bước song song
     assert ham.index("khuBatXem") < ham.index("dlDangNhapDaLuuLoi") and "dlHienBuoc" in ham
@@ -73,10 +73,10 @@ def test_dang_nhap_tu_dong_goi_ben_thuc_thi_co_dich_vu_trinh_duyet_va_bao_loi_tr
     """Chủ máy 28/10/2026 (ảnh chụp: khung xem trống, báo «chưa có trình duyệt nào mở», không thấy lỗi): giao diện gọi module SỞ HỮU tài khoản,
     module đó cần trình duyệt từ xa nên trả lỗi ngay và không tới dịch vụ nào. Phải gọi module có dịch vụ trình duyệt thật, và hiện lỗi
     ngay trong chi tiết tài khoản (bảng che thông báo chung của trang)."""
-    i = HTML.index("async dlDangNhapDaLuu(chon, id)")
+    i = HTML.index("async dlDangNhapDaLuu(")
     ham = HTML[i:i + 2600]
     assert "const bep = (modXem && modXem.dang_nhap_tu_dong) ? modXem : chon;" in ham
-    assert "dlDangNhapDaLuuLoi(bep, id)" in ham and "dlHienBuoc(id, bep.id, luot)" in ham
+    assert "dlDangNhapDaLuuLoi(bep, id, noi)" in ham and "dlHienBuoc(id, bep.id, luot)" in ham
     assert 'id="k268-dn-kq"' in HTML and "dlBao(id, chu, loi, chiPanel)" in HTML
     i0 = HTML.index("async dlDangNhapDaLuuLoi")
     loi = HTML[i0:HTML.index("async dlGuiMa2fa()", i0)]

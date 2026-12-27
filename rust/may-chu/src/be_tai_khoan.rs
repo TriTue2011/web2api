@@ -14,7 +14,7 @@
 //! Phân loại lỗi theo MÃ có cấu trúc (mã do chính w2a/dịch vụ đăng nhập phát ra và mã lỗi OpenAI đã công bố),
 //! KHÔNG đoán theo từ trong câu chữ; mã lạ thì thành [`LyDo::KhongRo`] và có thời gian chờ ngắn thay vì bị coi là hỏng vĩnh viễn.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Số tài khoản làm việc cùng lúc của một tính năng: đang dùng, dự phòng, chờ.
 const LAM_VIEC: usize = 3;
@@ -226,12 +226,47 @@ pub struct Be {
     slots: Vec<Slot>,
     /// Tài khoản đang dùng theo từng tính năng.
     dang_dung: BTreeMap<String, usize>,
+    /// Mã tài khoản người dùng đang tạm dừng, độc lập với lỗi và hạn mức.
+    tam_dung: BTreeSet<String>,
 }
 
 impl Be {
     #[must_use]
     pub fn moi() -> Self {
         Self::default()
+    }
+
+    /// Thay toàn bộ tập mã tài khoản tạm dừng, không đổi lỗi hay hạn mức.
+    pub fn dat_tam_dung(&mut self, ids: BTreeSet<String>) {
+        self.tam_dung = ids;
+    }
+
+    /// Người dùng đang tạm dừng tài khoản này: không gửi gì bằng nó, kể cả việc kiểm phụ.
+    #[must_use]
+    pub fn dang_tam_dung(&self, id: &str) -> bool {
+        self.tam_dung.contains(id)
+    }
+
+    /// Bể rỗng không phải là bể có mọi tài khoản đang tạm dừng.
+    #[must_use]
+    pub(crate) fn tat_ca_tam_dung(&self) -> bool {
+        !self.slots.is_empty() && self.slots.iter().all(|s| self.dang_tam_dung(&s.id))
+    }
+
+    /// Dành cho nơi dùng email làm mã: giữ cả email chữ thường cho tài khoản thêm sau.
+    pub(crate) fn dat_tam_dung_email(&mut self, email: &BTreeSet<String>) {
+        let mut ids = email.clone();
+        ids.extend(self.slots.iter().filter(|s| email.contains(&s.id.to_lowercase())).map(|s| s.id.clone()));
+        self.dat_tam_dung(ids);
+    }
+
+    /// Thêm tài khoản có mã là email, kể cả khi email có chữ hoa.
+    pub(crate) fn them_email(&mut self, id: &str) -> Result<(), LoiBe> {
+        self.them(id)?;
+        if self.tam_dung.contains(&id.to_lowercase()) {
+            self.tam_dung.insert(id.to_owned());
+        }
+        Ok(())
     }
 
     /// Thêm tài khoản vào cuối bể. Bể đầy hoặc trùng thì từ chối.
@@ -266,6 +301,9 @@ impl Be {
     /// Tài khoản dùng được cho `kn` lúc `bay_gio`: không lỗi cả tài khoản và tính năng đó không hết hạn mức.
     fn khoe(&self, i: usize, kn: &str, bay_gio: u64) -> bool {
         self.slots.get(i).is_some_and(|s| {
+            if self.tam_dung.contains(&s.id) {
+                return false;
+            }
             let tai_khoan_tot = match &s.loi {
                 None => true,
                 Some(l) => l.het_luc.is_some_and(|h| h <= bay_gio),
@@ -421,7 +459,7 @@ impl Be {
     fn cuoi(&self, kn: &str, hop: impl Fn(&str) -> bool) -> Option<&str> {
         self.slots
             .iter()
-            .filter(|s| hop(&s.id) && s.loi.as_ref().is_none_or(|l| l.het_luc.is_some()))
+            .filter(|s| !self.tam_dung.contains(&s.id) && hop(&s.id) && s.loi.as_ref().is_none_or(|l| l.het_luc.is_some()))
             .filter_map(|s| {
                 let a = s.loi.as_ref().and_then(|l| l.het_luc).unwrap_or(0_u64);
                 let b = s.han_muc.get(kn).map_or(0_u64, |(_, h)| *h);
@@ -545,6 +583,73 @@ mod tests {
             b.them(id).expect("them");
         }
         b
+    }
+
+    #[test]
+    fn tam_dung_tai_khoan_dang_dung_thi_sang_tai_khoan_ke() {
+        let mut b = be3();
+        assert_eq!(b.dang_dung(CHAT, 0_u64), Some("tk1"));
+        b.dat_tam_dung(BTreeSet::from(["tk1".into()]));
+        assert_eq!(b.dang_dung(CHAT, 1_u64), Some("tk2"));
+        assert_eq!(b.du_phong(CHAT, 1_u64), Some("tk3"));
+        assert_eq!(b.thu_tu_thu(CHAT, 1_u64), ["tk2", "tk3"]);
+        assert_eq!(b.thu_tu_thu(ANH, 1_u64), ["tk2", "tk3"]);
+        assert!(b.thu_tu_thu_trong(CHAT, 1_u64, |id| id == "tk1").is_empty());
+        assert!(b.nghi("tk1", 1_u64).is_empty());
+    }
+
+    #[test]
+    fn tam_dung_tai_khoan_duy_nhat_khong_thu_ke_ca_lan_cuoi() {
+        let mut b = Be::moi();
+        b.them("tk1").expect("thêm tài khoản");
+        assert_eq!(b.dang_dung(CHAT, 0_u64), Some("tk1"));
+        b.dat_tam_dung(BTreeSet::from(["tk1".into()]));
+        assert!(b.thu_tu_thu(CHAT, 1_u64).is_empty());
+        assert_eq!(b.dang_dung(CHAT, 1_u64), None);
+        assert_eq!(b.thu_cuoi(CHAT, 1_u64), None);
+        b.xu_ly_xong("tk1");
+        assert!(b.thu_tu_thu(CHAT, 2_u64).is_empty());
+        assert_eq!(b.thu_cuoi(CHAT, 2_u64), None);
+        b.go("tk1");
+        b.them("tk1").expect("thêm lại tài khoản");
+        assert!(b.thu_tu_thu(CHAT, 3_u64).is_empty());
+        b.dat_tam_dung(BTreeSet::new());
+        assert_eq!(b.dang_dung(CHAT, 3_u64), Some("tk1"));
+        assert_eq!(b.thu_tu_thu(CHAT, 3_u64), ["tk1"]);
+    }
+
+    #[test]
+    fn bat_lai_giu_loi_va_han_muc_cu() {
+        let mut b = be3();
+        b.bao_loi("tk1", LyDo::HetHanMuc, ANH, Some(600_u64), 0_u64);
+        b.bao_loi("tk2", LyDo::SaiMatKhau, CHAT, None, 0_u64);
+        let han_muc = b.nghi("tk1", 1_u64);
+        let loi = b.nghi("tk2", 1_u64);
+        assert!(!han_muc.is_empty() && !loi.is_empty());
+        b.dat_tam_dung(BTreeSet::from(["tk1".into(), "tk2".into(), "tk3".into()]));
+        assert!(b.thu_tu_thu(ANH, 2_u64).is_empty());
+        assert_eq!(b.thu_cuoi(ANH, 2_u64), None);
+        b.dat_tam_dung(BTreeSet::new());
+        assert_eq!(b.nghi("tk1", 3_u64), han_muc);
+        assert_eq!(b.nghi("tk2", 3_u64), loi);
+        assert_eq!(b.thu_tu_thu(CHAT, 3_u64), ["tk1", "tk3"]);
+        assert_eq!(b.thu_tu_thu(ANH, 3_u64), ["tk3"]);
+        assert_eq!(b.nghi("tk1", 600_u64), []);
+    }
+
+    #[test]
+    fn tam_dung_so_nguyen_ma_va_nhan_email_them_sau() {
+        let mut b = Be::moi();
+        b.them("A@example.com").expect("thêm tài khoản");
+        let email = BTreeSet::from(["a@example.com".into(), "b@example.com".into()]);
+        b.dat_tam_dung(email.clone());
+        assert_eq!(b.dang_dung(CHAT, 0_u64), Some("A@example.com"));
+        b.dat_tam_dung_email(&email);
+        b.them_email("B@example.com").expect("thêm email có chữ hoa");
+        b.them_email("b@example.com").expect("thêm email chữ thường");
+        assert!(b.thu_tu_thu(CHAT, 1_u64).is_empty());
+        b.dat_tam_dung_email(&BTreeSet::new());
+        assert_eq!(b.thu_tu_thu(CHAT, 2_u64), ["A@example.com", "B@example.com", "b@example.com"]);
     }
 
     #[test]

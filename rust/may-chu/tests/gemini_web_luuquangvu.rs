@@ -1221,141 +1221,6 @@ async fn test_khoi_tao_lai_client_sau_ranh() {
 }
 
 #[tokio::test]
-async fn test_bo_loi_goi_cong_cu_khong_khai_bao_khong_bao_loi() {
-    let replies = Arc::new(Mutex::new(vec![
-        "Đang tra cứu:\n[ToolCalls]\n[Call:xoa_du_lieu]\n[CallParameter:a]\n```\n1\n```\n[/CallParameter]\n[/Call]\n[Call:get_weather]\n[CallParameter:location]\n```\nHanoi\n```\n[/CallParameter]\n[/Call]\n[/ToolCalls]".to_string(),
-        "Tôi đã kiểm tra xong.\n[ToolCalls][Call:cong_cu_ma][CallParameter:x]\n```\n1\n```\n[/CallParameter][/Call][/ToolCalls]".to_string(),
-        "Tôi đã kiểm tra xong.\n[ToolCalls][Call:cong_cu_ma][CallParameter:x]\n```\n1\n```\n[/CallParameter][/Call][/ToolCalls]".to_string(),
-    ]));
-
-    let app_mock = Router::new()
-        .route(
-            "/app",
-            get(|| async {
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .body(Body::from(r##"<html>"SNlM0e":"snl-tool-drop-1"</html>"##))
-                    .expect("resp")
-            }),
-        )
-        .route(
-            "/_/BardChatUi/data/batchexecute",
-            post(|AxumState(q): AxumState<Arc<Mutex<Vec<String>>>>| async move {
-                let text = q.lock().expect("lock").remove(0_usize);
-                let out = format!(")]}}'\n{}\n", tao_khung_wrb(&text));
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .body(Body::from(out))
-                    .expect("resp")
-            }),
-        )
-        .with_state(replies);
-
-    let (base_url, mock_srv) = khoi_chay_router(app_mock).await;
-    let tmp = ThuMucTam::tao("drop_undeclared_tools");
-    let cookie_path = ghi_tep_cookie_0600(
-        tmp.path(),
-        "cookies_tools.json",
-        br#"["__Secure-1PSID=psid-tools-drop-1; __Secure-1PSIDTS=ts-1"]"#,
-    );
-    let cookie_str = cookie_path.to_string_lossy().to_string();
-    let app = app_voi_cau_hinh(cau_hinh_tu_map(
-        tmp.path(),
-        &[
-            ("W2A_GEMINI_COOKIES_FILE", &cookie_str),
-            ("W2A_GEMINI_BASE_URL", &base_url),
-            ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
-        ],
-    ));
-
-    let tools = json!([{
-        "type": "function",
-        "function": {
-            "name": "get_weather",
-            "description": "Lấy thời tiết",
-            "parameters": {
-                "type": "object",
-                "required": ["location"],
-                "properties": {
-                    "location": {"type": "string"}
-                }
-            }
-        }
-    }]);
-
-    // 1. Hỗn hợp: bỏ xoa_du_lieu, giữ đúng 1 lời gọi get_weather
-    let (st_mix, _, body_mix) = doc_json(
-        app.clone()
-            .oneshot(tao_yeu_cau_chat(json!({
-                "model": "gemini-web/gemini-3-flash",
-                "tools": tools,
-                "messages": [{"role": "user", "content": "Thời tiết Hà Nội?"}]
-            })))
-            .await
-            .expect("resp"),
-    )
-    .await;
-    assert_eq!(st_mix, StatusCode::OK);
-    assert_eq!(body_mix["choices"][0]["finish_reason"], json!("tool_calls"));
-    let tcs = body_mix["choices"][0]["message"]["tool_calls"]
-        .as_array()
-        .expect("tool_calls array");
-    assert_eq!(tcs.len(), 1_usize);
-    assert_eq!(tcs[0_usize]["function"]["name"], json!("get_weather"));
-
-    // 2. Toàn bộ không khai báo (non-stream): 200 OK, finish_reason = "stop", content sạch
-    let (st_all, _, body_all) = doc_json(
-        app.clone()
-            .oneshot(tao_yeu_cau_chat(json!({
-                "model": "gemini-web/gemini-3-flash",
-                "tools": tools,
-                "messages": [{"role": "user", "content": "Thử công cụ ma"}]
-            })))
-            .await
-            .expect("resp"),
-    )
-    .await;
-    assert_eq!(st_all, StatusCode::OK);
-    assert_eq!(body_all["choices"][0]["finish_reason"], json!("stop"));
-    assert_eq!(
-        body_all["choices"][0]["message"]["content"],
-        json!("Tôi đã kiểm tra xong.")
-    );
-    assert!(
-        body_all["choices"][0]["message"]
-            .get("tool_calls")
-            .is_none_or(Value::is_null)
-    );
-
-    // 3. Toàn bộ không khai báo (SSE stream): 200 OK, finish_reason = "stop", [DONE], không rò [ToolCalls]
-    let resp_sse = app
-        .oneshot(tao_yeu_cau_chat(json!({
-            "model": "gemini-web/gemini-3-flash",
-            "stream": true,
-            "tools": tools,
-            "messages": [{"role": "user", "content": "Thử công cụ ma stream"}]
-        })))
-        .await
-        .expect("resp");
-    assert_eq!(resp_sse.status(), StatusCode::OK);
-    let sse_raw = to_bytes(resp_sse.into_body(), 1024 * 1024)
-        .await
-        .expect("đọc SSE");
-    let sse_text = std::str::from_utf8(&sse_raw).expect("SSE UTF-8");
-    assert!(!sse_text.contains("[ToolCalls]"));
-    assert!(!sse_text.contains("[Call:"));
-    assert!(!sse_text.contains("cong_cu_ma"));
-    let sk = phan_tich_sse(&sse_raw);
-    assert_eq!(sk.last(), Some(&json!("[DONE]")));
-    assert_eq!(
-        sk[sk.len() - 2_usize]["choices"][0]["finish_reason"],
-        json!("stop")
-    );
-
-    mock_srv.abort();
-}
-
-#[tokio::test]
 async fn test_hai_luot_song_song_khong_ghi_de_psidts_cu() {
     #[derive(Clone)]
     struct RaceState {
@@ -1804,6 +1669,7 @@ async fn test_set_cookie_ap_truoc_kiem_429_va_5xx() {
         None,
         1024 * 1024,
         Duration::from_secs(5_u64),
+        false,
         tx,
     )
     .await

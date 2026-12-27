@@ -28,8 +28,34 @@ fn vec_to() -> String {
 async fn tra_loi(State(so): State<SoGoi>, pt: Method, u: Uri, h: HeaderMap, than: Bytes) -> Response {
     let v: Value = serde_json::from_slice(&than).unwrap_or(Value::Null);
     match u.path() {
-        "/api/streams" => return json!({"cong": {}}).to_string().into_response(),
-        "/api/frame.jpeg" => return JPEG.into_response(),
+        "/api/streams" => return json!({"cong": {}, "tot": {}, "hong": {}, "cham": {}}).to_string().into_response(),
+        "/api/frame.jpeg" => {
+            let src = u.query().unwrap_or("").split('&').find_map(|p| p.strip_prefix("src=")).unwrap_or("");
+            if matches!(src, "tot" | "hong" | "cham") {
+                so.lock().expect("khoá").push(("chup".into(), json!(src)));
+            }
+            // Giữ đúng một lượt chụp tới khi được phép trả ảnh.
+            let cho = {
+                let mut ds = so.lock().expect("khoá");
+                if let Some(m) = ds.iter_mut().find(|m| m.0 == "giu_chup" && m.1 == src) {
+                    m.0 = "dang_cho".into();
+                    true
+                } else {
+                    false
+                }
+            };
+            if cho {
+                while so.lock().expect("khoá").iter().any(|m| m.0 == "dang_cho") {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }
+            match src {
+                "hong" => return StatusCode::BAD_GATEWAY.into_response(),
+                "cham" => tokio::time::sleep(std::time::Duration::from_secs(90)).await,
+                _ => {}
+            }
+            return JPEG.into_response();
+        }
         _ => {}
     }
     if h.get("authorization").is_none_or(|v| *v != format!("Bearer {KHOA}")) {
@@ -159,6 +185,144 @@ async fn nhin_nha_lay_anh_tu_camera_nho_mat_va_chi_quan_tri_dung_duoc() {
     assert!(!tep.contains("Bà Nội") && !tep.contains(&vec_to()[..40]), "{tep}");
     let (_, nk) = qt(&st, "GET", "/api/nhat-ky", Value::Null).await;
     assert!(nk.to_string().contains("bật nhận diện khuôn mặt") && !nk.to_string().contains(&STANDARD.encode(JPEG)));
+}
+
+#[tokio::test]
+async fn tim_nguoi_xem_moi_camera_mot_lan_va_khong_ghi_so() {
+    let (so, goc) = may().await;
+    let tam = Tam::tao(&["nhin-nha", "cameranha"]);
+    let khach = khoa_khach(&tam, "nhin-nha");
+    let st = tam.trang_thai();
+    let cam = json!([
+        {"name": "Cham", "base": goc, "src": "cham"},
+        {"name": "Hong", "base": goc, "src": "hong"},
+        {"name": "Tot", "base": goc, "src": "tot"}
+    ]).to_string();
+    let (ma, v) = qt(&st, "POST", "/api/modules/cameranha/cai", json!({"cau_hinh": {"danh_sach_camera": cam, "cho_ai_xem": "1"}})).await;
+    assert_eq!(ma, 200, "{v}");
+    let ch = json!({"cau_hinh": {"dich_vu_url": goc, "khoa_dich_vu": KHOA, "nhan_mat_bat": "1"}});
+    assert_eq!(qt(&st, "POST", "/api/modules/nhin-nha/cai", ch).await.0, 200);
+    let id = "nhin_nha.nhan_dien";
+    let (_, v) = qt(&st, "GET", "/api/thiet-bi?module=nhin-nha", Value::Null).await;
+    let tb = v["thuc_the"].as_array().expect("thiết bị").iter().find(|m| m["id"] == id).expect("nhận diện");
+    let tn = tb["tinh_nang"].as_array().expect("tính năng");
+    let muc = |viec: &str| {
+        let hd = tn.iter().find(|m| m["hanh_dong"] == viec).expect("hành động");
+        hd.get("rui_ro").unwrap_or(&tb["rui_ro_mac_dinh"]).clone()
+    };
+    assert_eq!(muc("tim_nguoi"), "doc");
+    assert_eq!(muc("nhan_mat"), "ghi");
+    for ma in [id, "nhin_nha.so_mat", "cam.tot", "cam.hong", "cam.cham"] {
+        xac_nhan(&st, ma).await;
+    }
+    let day = json!({"ten": "Mẫu thử", "anh_base64": STANDARD.encode(JPEG)});
+    let (ma, v) = lam(&st, None, "nhin_nha.so_mat", "day_mat", day, false).await;
+    assert_eq!(ma, 200, "{v}");
+    let tep = "bi_mat/mo-dun/nhin-nha/so.json";
+    let truoc = tam.doc(tep);
+    so.lock().expect("khoá").clear();
+
+    let duong = format!("/api/thiet-bi/{id}/hanh-dong");
+    let than = json!({"hanh_dong": "tim_nguoi", "tham_so": {}, "xac_nhan": true});
+    assert_eq!(goi(&st, "POST", &duong, None, than).await.0, 401);
+    assert_eq!(lam(&st, Some(&khach), id, "tim_nguoi", json!({}), true).await.0, 403);
+    let (ma, v) = lam(&st, None, id, "tim_nguoi", json!({"ten": "Mẫu chưa dạy"}), false).await;
+    assert!(ma == 502 && v.to_string().contains("không có trong sổ"), "{ma} {v}");
+    assert!(!v.to_string().contains("Mẫu chưa dạy"));
+    assert!(so.lock().expect("khoá").is_empty());
+
+    let tim = lam(&st, None, id, "tim_nguoi", json!({}), false);
+    tokio::pin!(tim);
+    // Camera chậm chưa trả lời thì hai camera khác đã phải được chụp.
+    let cung_luc = async {
+        loop {
+            if so.lock().expect("khoá").iter().filter(|m| m.0 == "chup").count() == 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        _ = cung_luc => {}
+        _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => panic!("không chụp song song"),
+        kq = &mut tim => panic!("chưa chờ camera chậm: {kq:?}"),
+    }
+    let (ma, v) = tokio::time::timeout(std::time::Duration::from_secs(65), tim).await.expect("hạn riêng từng camera");
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["rieng_tu"], true);
+    assert_eq!(v["nguon_ngoai"], true);
+    let ds = v["camera"].as_array().expect("kết quả từng camera");
+    assert_eq!(ds.len(), 3, "{v}");
+    let tot = ds.iter().find(|m| m["camera"] == "cam.tot").expect("camera tốt");
+    assert_eq!(tot["ok"], true);
+    assert_eq!(tot["mat"][0]["ten"], "Mẫu thử");
+    assert_eq!(tot["mat"][0]["loai"], "quen");
+    assert!(tot["luc_chup"].as_str().is_some_and(|luc| !luc.is_empty()));
+    for cam in ["cam.hong", "cam.cham"] {
+        let m = ds.iter().find(|m| m["camera"] == cam).expect("camera lỗi");
+        assert_eq!(m["ok"], false, "{m}");
+        assert_eq!(m["loi"], "không xem được", "{m}");
+        assert!(m.get("mat").is_none() && m.get("luc_chup").is_none(), "{m}");
+    }
+    {
+        let goi = so.lock().expect("khoá");
+        for src in ["tot", "hong", "cham"] {
+            assert_eq!(goi.iter().filter(|m| m.0 == "chup" && m.1 == src).count(), 1, "{src}");
+        }
+        let quet: Vec<_> = goi.iter().filter(|m| m.0 == "POST /quet").collect();
+        assert_eq!(quet.len(), 1);
+        assert_eq!(quet[0].1, json!({"anh_b64": STANDARD.encode(JPEG), "nhan_mat": true}));
+    }
+    assert_eq!(tam.doc(tep), truoc, "tìm người không sửa sổ");
+    assert!(!v.to_string().contains(&STANDARD.encode(JPEG)) && !v.to_string().contains(&vec_to()[..40]));
+
+    // Chỉ giữ camera tốt để kiểm tra tìm theo tên mà không phải chờ hết hạn lần nữa.
+    let cam = json!([{"name": "Tot", "base": goc, "src": "tot"}]).to_string();
+    assert_eq!(qt(&st, "POST", "/api/modules/cameranha/cai", json!({"cau_hinh": {"danh_sach_camera": cam, "cho_ai_xem": "1"}})).await.0, 200);
+    xac_nhan(&st, "cam.tot").await;
+    let (ma, v) = lam(&st, None, id, "tim_nguoi", json!({"ten": "Mẫu thử"}), false).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["camera"][0]["mat"][0]["ten"], "Mẫu thử");
+    let (ma, v) = lam(&st, None, id, "tim_nguoi", json!({"ten": "mau thu"}), false).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["camera"][0]["mat"][0]["ten"], "Mẫu thử");
+    assert_eq!(tam.doc(tep), truoc);
+
+    // Camera nhận yêu cầu trước khi xoá nhưng chỉ chụp sau khi xoá.
+    xac_nhan(&st, "nhin_nha.xoa_mat").await;
+    so.lock().expect("khoá").push(("giu_chup".into(), json!("tot")));
+    let tim = lam(&st, None, id, "tim_nguoi", json!({}), false);
+    tokio::pin!(tim);
+    let cho_chup = async {
+        while !so.lock().expect("khoá").iter().any(|m| m.0 == "dang_cho") {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        _ = cho_chup => {}
+        _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => panic!("camera chưa nhận yêu cầu"),
+        kq = &mut tim => panic!("camera chưa trả ảnh: {kq:?}"),
+    }
+    // Lượt chụp thứ hai trả ảnh trước, làm mốc so thời gian tới giây.
+    let (ma, som) = lam(&st, None, id, "tim_nguoi", json!({}), false).await;
+    assert_eq!(ma, 200, "{som}");
+    assert_eq!(som["camera"][0]["mat"][0]["ten"], "Mẫu thử");
+    let luc_som = som["camera"][0]["luc_chup"].as_str().expect("lúc chụp trước");
+    assert_eq!(lam(&st, None, "nhin_nha.xoa_mat", "xoa_nguoi", json!({"nguoi": "Mẫu thử"}), true).await.0, 200);
+    let truoc = tam.doc(tep);
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    so.lock().expect("khoá").retain(|m| m.0 != "dang_cho");
+    let (ma, v) = tim.await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(v["camera"][0]["luc_chup"].as_str().is_some_and(|luc| luc > luc_som), "{v}");
+    assert!(!v.to_string().contains("Mẫu thử"), "{v}");
+    // Mặt mới chỉ được thấy trên bản sao, không có mã để đặt tên.
+    let mat = &v["camera"][0]["mat"][0];
+    assert_eq!(mat["loai"], "la", "{v}");
+    assert!(mat.get("mat_la_id").is_none(), "{mat}");
+    assert_eq!(tam.doc(tep), truoc);
+    let (_, nk) = qt(&st, "GET", "/api/nhat-ky", Value::Null).await;
+    assert!(!nk.to_string().contains("Mẫu chưa dạy"));
 }
 
 #[tokio::test]

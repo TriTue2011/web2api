@@ -47,7 +47,7 @@ chrono = { version = "=0.4.46", default-features = false, features = ["std", "no
 chrono-tz = "=0.10.4"
 rrule = "=0.14.0"
 # Sổ chi tiêu: cùng tệp SQLite với bản Python nên dữ liệu cũ dùng tiếp được, ghi theo giao dịch.
-rusqlite = { version = "=0.32.1", features = ["bundled"] }
+rusqlite = { version = "=0.32.1", features = ["backup", "bundled"] }
 # Hộp thư: đọc và dựng thư MIME; bản 0.x vì bản 1.x của mail-parser cần Rust mới hơn bộ dựng.
 mail-parser = { version = "=0.11.3", default-features = false, features = ["full_encoding"] }
 mail-builder = { version = "=0.4.4", default-features = false }

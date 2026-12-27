@@ -56,6 +56,7 @@ Home Assistant Assist có thể dùng web2api làm backend AI cục bộ hoặc 
 | `sensor`, `binary_sensor`, miền chỉ đọc/không có hành động | `doc` |
 | `light`, `switch`, `fan`, `scene`, `media_player`, `input_boolean`, `climate`, `cover` thường | `ghi` |
 | `lock`, `alarm_control_panel`, `water_heater`, `valve`, `cover` có `device_class` garage/gate/door | `nguy_hiem` |
+| `button`, `number`, `select`, `text` (chỉ bản Rust, phải tự ghi vào `nhom_duoc_dieu_khien`; chưa ghi thì `doc`) | `nguy_hiem` |
 
 Luật chủ nhà: khoá cửa / bếp / bình nóng lạnh KHÔNG BAO GIỜ tự làm — luôn `nguy_hiem`,
 qua hàng chờ phê duyệt của lõi. Miền chạy mã tuỳ ý (`script`, `automation`,

@@ -49,6 +49,8 @@ _TRUONG_KHONG_QUYEN = frozenset({
     # NV283: `loai_tai_khoan_ten` CHỈ là nhãn hiển thị loại tài khoản (như
     # `loai_ten`); lõi không dùng nó để cấp khả năng hay chọn đường nào.
     "loai_tai_khoan_ten",
+    # `han_muc_chung` CHỈ là câu chữ nói hạn mức nào dùng chung với ứng dụng nào của cùng tài khoản; không cấp khả năng.
+    "han_muc_chung",
 })
 
 #: Khoá đã biết trong mỗi phần tử `truong_cau_hinh` (ngoài `nhan_cookie` mang quyền).

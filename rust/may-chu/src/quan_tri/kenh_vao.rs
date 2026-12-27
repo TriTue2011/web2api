@@ -21,9 +21,10 @@ use crate::AppState;
 use crate::crypto::sha256_hex;
 use crate::kho::{duong_an_toan_trong_goc, nap_snapshot_va_model};
 use crate::loi::LoiApi;
-use crate::module_rust::TinRieng;
+use crate::module_rust::{CauTraLoi, TinRieng};
 use crate::quan_tri::gui_ra;
 use crate::quan_tri::so_thiet_bi;
+use crate::quan_tri::thong_bao;
 use crate::quan_tri::tien_ich::{
     bo_dau, doc_than_json_mac_dinh, env_usize, ghi_nguyen_tu_quyen, json_no_store, loi_no_store,
     percent_decode_path,
@@ -41,6 +42,10 @@ const TRAN_TRA_LOI: usize = 1_000;
 const TRAN_TRO_LY: usize = 9_000;
 /// Lâu hơn mức này mà chưa có câu trả lời thì báo cho người nhắn biết là đang làm.
 const BAO_DANG_LAM: Duration = Duration::from_secs(12);
+/// Cổng gửi ra đang đầy thì câu trả lời chờ tới lượt tối đa chừng này: trả lời lệnh còn giữ webhook hay vòng hỏi tin nên chờ ngắn; câu
+/// của trợ lý chạy ở nền nên chờ được lâu.
+const CHO_TRA_LOI: Duration = Duration::from_secs(5);
+const CHO_TRA_LOI_NEN: Duration = Duration::from_secs(180);
 const TRAN_BAO_NGUOI_LA: usize = 5;
 const CUA_SO_BAO_NGUOI_LA: Duration = Duration::from_secs(600);
 const CUA_SO_HAN_DONG: Duration = Duration::from_secs(60);
@@ -419,15 +424,15 @@ fn kiem_han_dong(state: &AppState, module: &str, nguoi_gui: &str) -> bool {
 }
 
 /// `nguoi_nhan` chỉ có ở chat riêng: kênh mà một nơi gửi phục vụ nhiều người (hộp thư) cần biết trả lời ai.
-async fn gui_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_nhan: Option<&str>, van_ban: &str) {
+async fn gui_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_nhan: Option<&str>, van_ban: &str, cho: Duration) {
     let mut noi_dung = json!({ "van_ban": van_ban });
     if let Some(n) = nguoi_nhan {
         noi_dung["nguoi_nhan"] = json!(n);
     }
-    if let Err(e) = gui_ra::gui_den_dich(state, module, Some(noi_gui), noi_dung, "kenh_vao").await {
+    if let Err(e) = gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", cho).await {
         tracing::warn!(
             module = %module,
-            ma_loi = e.code.as_deref().unwrap_or("loi"),
+            ma_loi = e.api.code.as_deref().unwrap_or("loi"),
             "Kênh vào không thể gửi trả lời"
         );
     }
@@ -495,34 +500,9 @@ async fn ghi_nhan_va_bao_nguoi_la(
     };
 
     if can_bao && bat_bao_nguoi_la() {
-        let Ok(so_tb) = so_thiet_bi::doc_so_thiet_bi(state) else {
-            return;
-        };
-        let Some(ch) = so_tb.get("cau_hinh_bao").and_then(Value::as_object) else {
-            return;
-        };
-        if !ch.get("bat").and_then(Value::as_bool).unwrap_or(false) {
-            return;
-        }
-        let Some(ds_dich) = ch.get("dich").and_then(Value::as_array) else {
-            return;
-        };
         let ten_hien = ten_tu_khai.unwrap_or("không tên");
-        let tin_bao = json!({
-            "van_ban": format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}."),
-        });
-        for d in ds_dich {
-            let Some(mid) = d.get("module").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let kid = d.get("kenh_id").and_then(Value::as_str).filter(|s| !s.is_empty());
-            if gui_ra::gui_den_dich(state, mid, kid, tin_bao.clone(), "kenh_vao")
-                .await
-                .is_err()
-            {
-                tracing::warn!(module = %mid, "Gửi tin báo người lạ thất bại");
-            }
-        }
+        let cau = format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}.");
+        thong_bao::bao_loi(state, thong_bao::NGUOI_LA, &cau).await;
     }
 }
 
@@ -558,6 +538,41 @@ fn dung_dang_lenh(ten_lenh: &str, doi_so: &str) -> bool {
     if ten_lenh == "may-la" { doi_so.is_empty() } else { so_thiet_bi::chuan_hoa_mac(doi_so).is_some() }
 }
 
+/// Chỉ dùng đích của tin đến, không nhận đích từ trợ lý.
+pub(crate) async fn gui_cau_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_gui: &str, ra: CauTraLoi) -> bool {
+    let mut chu: String = ra.chu.chars().take(TRAN_TRO_LY).collect();
+    let mut thieu = false;
+    if !ra.tep.is_empty() {
+        // Kênh chỉ gửi chữ có thể bỏ qua `_tep` mà vẫn báo thành công.
+        let nhan_tep = module == "zalo-ca-nhan" || state.module_rust.tim(module).is_some_and(|m| m.nhan_tep());
+        if nhan_tep {
+            for tep in ra.tep {
+                let noi_dung = json!({"van_ban": chu, "nguoi_nhan": nguoi_gui, "_tep": [tep]});
+                if gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI_NEN).await.is_err() {
+                    thieu = true;
+                    continue;
+                }
+                chu.clear();
+            }
+        } else {
+            thieu = true;
+        }
+    }
+    if thieu {
+        if !chu.trim().is_empty() {
+            chu.push('\n');
+        }
+        chu.push_str("Có tệp không gửi được qua kênh này.");
+    }
+    if !chu.trim().is_empty() {
+        let noi_dung = json!({"van_ban": chu, "nguoi_nhan": nguoi_gui});
+        if gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI_NEN).await.is_err() {
+            return false;
+        }
+    }
+    !thieu
+}
+
 /// Đưa tin cho module trả lời được bằng lời, làm ở nền để không giữ webhook hay vòng hỏi tin. `false` là chưa cài module nào như vậy.
 fn chuyen_tro_ly(state: &AppState, tin: TinRieng, noi_gui: &str) -> bool {
     let Some(tro_ly) = state.module_rust.tra_loi_tin() else { return false };
@@ -566,18 +581,17 @@ fn chuyen_tro_ly(state: &AppState, tin: TinRieng, noi_gui: &str) -> bool {
         let (module, nguoi_gui, vai) = (tin.module.clone(), tin.nguoi_gui.clone(), tin.vai.clone());
         let viec = tro_ly.tra_loi(tin);
         tokio::pin!(viec);
-        let chu = tokio::select! {
+        let ra = tokio::select! {
             c = &mut viec => c,
             () = tokio::time::sleep(BAO_DANG_LAM) => {
-                gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), "Em đang xem, chờ em một chút nhé.").await;
-                viec.await
+                // Chạy cùng lúc: tin báo phải chờ lượt gửi thì việc chính vẫn tiến, không giữ khoá của người này lâu thêm. Có hạn vì
+                // kênh chậm không được giữ câu trả lời đã xong; bỏ dở tin báo không hại gì.
+                let bao = gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), "Em đang xem, chờ em một chút nhé.", CHO_TRA_LOI);
+                tokio::join!(viec, tokio::time::timeout(CHO_TRA_LOI, bao)).0
             }
         };
-        let chu: String = chu.chars().take(TRAN_TRO_LY).collect();
-        if !chu.trim().is_empty() {
-            gui_tra_loi(&state, &module, &noi_gui, Some(&nguoi_gui), &chu).await;
-        }
-        ghi_nhat_ky(&state, &module, &nguoi_gui, "(tro_ly)", &vai, "ok");
+        let ok = gui_cau_tra_loi(&state, &module, &noi_gui, &nguoi_gui, ra).await;
+        ghi_nhat_ky(&state, &module, &nguoi_gui, "(tro_ly)", &vai, if ok { "ok" } else { "gui_khong_tron" });
     });
     true
 }
@@ -657,7 +671,7 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
 
     // Câu trả lời của lệnh là chuyện trong nhà, mà ai trong nhóm cũng đọc được. Module không nói rõ là chat riêng thì coi là nhóm.
     if obj.get("la_nhom") != Some(&Value::Bool(false)) {
-        gui_tra_loi(state, module, noi_gui, None, "Lệnh chỉ dùng trong tin nhắn riêng với bot.").await;
+        gui_tra_loi(state, module, noi_gui, None, "Lệnh chỉ dùng trong tin nhắn riêng với bot.", CHO_TRA_LOI).await;
         ghi_nhat_ky(state, module, nguoi_gui, "(trong_nhom)", &vai, "tu_choi_nhom");
         return;
     }
@@ -697,7 +711,7 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
             }
             dong.join("\n")
         };
-        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi).await;
+        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi, CHO_TRA_LOI).await;
         ghi_nhat_ky(state, module, nguoi_gui, "(lenh_la)", &vai, "lenh_la");
         return;
     };
@@ -707,7 +721,7 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
             let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
             b.dem.tu_choi = b.dem.tu_choi.saturating_add(1);
         }
-        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), "Bạn không có quyền dùng lệnh này.").await;
+        gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), "Bạn không có quyền dùng lệnh này.", CHO_TRA_LOI).await;
         ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, "khong_du_quyen");
         return;
     }
@@ -718,7 +732,7 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
         let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
         b.dem.lenh_chay = b.dem.lenh_chay.saturating_add(1);
     }
-    gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi).await;
+    gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi, CHO_TRA_LOI).await;
     ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, "ok");
 }
 
@@ -955,6 +969,122 @@ async fn api_lay_trang_thai(State(state): State<AppState>, req: Request) -> Resp
         "lenh_chay": lenh_chay,
         "loi_kho": loi_kho,
     }))
+}
+
+#[cfg(test)]
+mod thu_tep {
+    use super::*;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use crate::cau_hinh::CauHinh;
+    use crate::module_rust::TepTin;
+    use crate::quan_tri::gui_ra::{BoxFuture, KenhDich, KenhRaProvider};
+    use std::sync::Arc;
+
+    struct KenhThu {
+        id: String,
+        tin: Mutex<Vec<(String, Value)>>,
+        tu_choi_tep: bool,
+        tu_choi_dau: bool,
+    }
+
+    impl KenhRaProvider for KenhThu {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn kenh_ra(&self) -> Result<Vec<KenhDich>, String> {
+            Ok(["noi-thu", "noi-khac"].into_iter().map(|id| KenhDich { kenh_id: id.into(), ten: None }).collect())
+        }
+
+        fn gui_tin(&self, dich: KenhDich, noi_dung: Value) -> BoxFuture<'_, Result<Value, String>> {
+            Box::pin(async move {
+                if (self.tu_choi_tep && noi_dung.get("_tep").is_some())
+                    || (self.tu_choi_dau && noi_dung["_tep"][0]["ten"] == "mẫu.docx")
+                {
+                    return Err("Không nhận tệp.".into());
+                }
+                giu(&self.tin).push((dich.kenh_id, noi_dung));
+                Ok(json!({"ok": true}))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn gui_dung_tep_dung_noi_va_bao_khi_khong_gui_duoc() {
+        let thu_muc = std::env::temp_dir().join(format!("w2a-thu-tep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&thu_muc);
+        fs::create_dir_all(&thu_muc).unwrap();
+        let cau_hinh = CauHinh::tu_tra_cuu(|ten| (ten == "WEB2API_DATA").then(|| thu_muc.to_string_lossy().into_owned()));
+        let state = AppState::moi(cau_hinh).unwrap();
+        for (id, tu_choi, duoc) in [("zalo-ca-nhan", false, true), ("kenh-chu", false, false), ("zalo-ca-nhan", true, false)] {
+            let kenh = Arc::new(KenhThu { id: id.into(), tin: Mutex::default(), tu_choi_tep: tu_choi, tu_choi_dau: false });
+            state.quan_tri.gui_ra.dang_ky(kenh.clone());
+            let tep = |ten: &str, byte: &[u8]| TepTin {
+                ten: ten.into(),
+                kieu: "application/octet-stream".into(),
+                du_lieu: STANDARD.encode(byte),
+            };
+            let ra = CauTraLoi {
+                chu: "Đã tạo tệp.".into(),
+                tep: vec![tep("mẫu.docx", b"\x00\xffabc"), tep("bảng.xlsx", b"\x01\x02xyz")],
+            };
+            assert_eq!(gui_cau_tra_loi(&state, id, "noi-thu", "nguoi-thu", ra).await, duoc);
+            let tin = giu(&kenh.tin);
+            assert!(tin.iter().all(|(dich, t)| dich == "noi-thu" && t["nguoi_nhan"] == "nguoi-thu"));
+            if duoc {
+                assert_eq!(tin.len(), 2);
+                assert_eq!(tin[0].1["van_ban"], "Đã tạo tệp.");
+                assert_eq!(tin[1].1["van_ban"], "");
+                for (i, ten, byte) in [(0, "mẫu.docx", b"\x00\xffabc"), (1, "bảng.xlsx", b"\x01\x02xyz")] {
+                    let ds = tin[i].1["_tep"].as_array().unwrap();
+                    assert_eq!(ds.len(), 1);
+                    assert_eq!(ds[0]["ten"], ten);
+                    assert_eq!(STANDARD.decode(ds[0]["du_lieu"].as_str().unwrap()).unwrap(), byte);
+                }
+            } else {
+                assert_eq!(tin.len(), 1);
+                assert!(tin[0].1.get("_tep").is_none());
+                assert_eq!(tin[0].1["van_ban"], "Đã tạo tệp.\nCó tệp không gửi được qua kênh này.");
+            }
+        }
+        drop(state);
+        let _ = fs::remove_dir_all(thu_muc);
+    }
+
+    #[tokio::test]
+    async fn tep_dau_bi_tu_choi_van_gui_tep_sau_va_bao_thieu() {
+        let thu_muc = std::env::temp_dir().join(format!("w2a-thu-tep-sau-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&thu_muc);
+        fs::create_dir_all(&thu_muc).unwrap();
+        let cau_hinh = CauHinh::tu_tra_cuu(|ten| (ten == "WEB2API_DATA").then(|| thu_muc.to_string_lossy().into_owned()));
+        let state = AppState::moi(cau_hinh).unwrap();
+        let id = "zalo-ca-nhan";
+        let kenh = Arc::new(KenhThu { id: id.into(), tin: Mutex::default(), tu_choi_tep: false, tu_choi_dau: true });
+        state.quan_tri.gui_ra.dang_ky(kenh.clone());
+        let tep = |ten: &str, byte: &[u8]| TepTin {
+            ten: ten.into(),
+            kieu: "application/octet-stream".into(),
+            du_lieu: STANDARD.encode(byte),
+        };
+        let ra = CauTraLoi {
+            chu: "Đã tạo tệp.".into(),
+            tep: vec![tep("mẫu.docx", b"abc"), tep("bảng.xlsx", b"\x00\xffxyz")],
+        };
+        assert!(!gui_cau_tra_loi(&state, id, "noi-thu", "nguoi-thu", ra).await);
+        let tin = giu(&kenh.tin);
+        assert_eq!(tin.len(), 2);
+        assert!(tin.iter().all(|(dich, t)| dich == "noi-thu" && t["nguoi_nhan"] == "nguoi-thu"));
+        assert_eq!(tin[0].1["van_ban"], "Đã tạo tệp.");
+        assert_eq!(tin[0].1["_tep"].as_array().unwrap().len(), 1);
+        assert_eq!(tin[0].1["_tep"][0]["ten"], "bảng.xlsx");
+        assert_eq!(STANDARD.decode(tin[0].1["_tep"][0]["du_lieu"].as_str().unwrap()).unwrap(), b"\x00\xffxyz");
+        assert_eq!(tin[1].1["van_ban"], "Có tệp không gửi được qua kênh này.");
+        assert!(tin[1].1.get("_tep").is_none());
+        drop(tin);
+        drop(state);
+        let _ = fs::remove_dir_all(thu_muc);
+    }
 }
 
 /// Dựng router con cho `/api/kenh-vao/*`.

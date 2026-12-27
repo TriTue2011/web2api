@@ -10,6 +10,15 @@
   "giao_thuc": "chatgpt-web-backend-api",
   "hang": "A",
   "id": "chatgpt-web",
+  "han_muc_chung": [
+    {
+      "voi": "codex",
+      "khi": "goi_tra_phi",
+      "goi_ap_dung": ["plus", "pro", "business"],
+      "ghi_chu": "Gói Plus, Pro và Business: ChatGPT Web và Codex tính chung lượt dùng.",
+      "nguon": "https://help.openai.com/en/articles/20001625-understanding-chatgpt-usage-limits"
+    }
+  ],
   "loai": "ai",
   "loai_ten": "AI",
   "loai_tai_khoan_ten": "Web",

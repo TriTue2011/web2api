@@ -19,6 +19,7 @@ from typing import Optional
 from . import chan_doan
 from .browser_pool import HoSoDangBan, ma_loi_ban, pool
 from .auto_login import click_google_oauth_consent, tren_accounts
+from .nut_gui import cho_o_hien
 
 try:
     import pyotp
@@ -289,6 +290,31 @@ def _email_trong_token(tok: str) -> Optional[str]:
     return e if isinstance(e, str) and "@" in e else None
 
 
+async def _token_khong_gian_nhom(page, token: str) -> Optional[str]:
+    """Tài khoản có gói nhóm mà phiên đang ở không gian cá nhân: đổi sang không gian nhóm như nút chuyển của chính trang.
+    None khi không có gì để đổi hoặc trang không cho đổi; khi đó phiên cũ vẫn dùng được."""
+    try:
+        moi = await asyncio.wait_for(page.evaluate(
+            """async (t) => {
+                const r = await fetch('/backend-api/accounts/check/v4-2023-04-27', { headers: { authorization: 'Bearer ' + t } });
+                if (!r.ok) return null;
+                const ds = Object.values((await r.json()).accounts || {}).map(x => x.account).filter(a => a && a.account_id);
+                const nhom = ds.find(a => a.structure && a.structure !== 'personal' && !a.is_deactivated);
+                const the = JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))['https://api.openai.com/auth'] || {};
+                const dang = ds.find(a => a.account_id === the.chatgpt_account_id);
+                if (!nhom || !dang || dang.structure !== 'personal') return null;
+                const q = new URLSearchParams({ exchange_workspace_token: 'true', workspace_id: nhom.account_id, reason: 'setCurrentAccount' });
+                const s = await fetch('/api/auth/session?' + q, { credentials: 'include' });
+                return s.ok ? (await s.json()).accessToken || null : null;
+            }""", token), 20)
+    except Exception:
+        return None
+    if isinstance(moi, str) and moi != token and la_access_token(moi):
+        logger.info("chatgpt_login: đã chuyển phiên sang không gian nhóm")
+        return moi
+    return None
+
+
 async def _scrape_chatgpt_token(page) -> tuple[Optional[str], Optional[str], Optional[str]]:
     """After redirect back to chatgpt.com, scrape the JWT and email.
 
@@ -320,6 +346,7 @@ async def _scrape_chatgpt_token(page) -> tuple[Optional[str], Optional[str], Opt
                 j = result.get("json") or {}
                 at = j.get("accessToken")
                 if isinstance(at, str) and la_access_token(at):
+                    at = await _token_khong_gian_nhom(page, at) or at
                     access_token = at
                     access_token_preview = at[:40] + "..."
                     user = j.get("user") or {}
@@ -1267,19 +1294,16 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                                 continue
                         except Exception:
                             continue
-                        for sel in ('input[type="email"]', 'input[name="identifier"]', '#identifierId'):
-                            try:
-                                loc = pg.locator(sel).first
-                                await loc.wait_for(state="visible", timeout=15_000)
-                                await loc.click(timeout=3000)
-                                await asyncio.sleep(random.uniform(0.2, 0.4))
-                                await loc.fill(session.email)
-                                await asyncio.sleep(random.uniform(0.3, 0.6))
-                                email_filled = True
-                                logger.info("chatgpt_login: filled email via wait+%s", sel)
-                                break
-                            except Exception:
-                                continue
+                        try:
+                            loc = await cho_o_hien(pg, ('input[type="email"]', 'input[name="identifier"]', '#identifierId'), 15)
+                            await loc.click(timeout=3000)
+                            await asyncio.sleep(random.uniform(0.2, 0.4))
+                            await loc.fill(session.email)
+                            await asyncio.sleep(random.uniform(0.3, 0.6))
+                            email_filled = True
+                            logger.info("chatgpt_login: filled email via wait")
+                        except Exception:
+                            pass
                         if email_filled:
                             await asyncio.sleep(random.uniform(0.5, 1.0))
                             try:
@@ -1369,19 +1393,16 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                     continue
 
                 # Wait for password field to appear (Google v3 transitions take time)
-                for sel in _PW_SELECTORS:
-                    try:
-                        loc = pg.locator(sel).first
-                        await loc.wait_for(state="visible", timeout=20_000)
-                        await loc.click(timeout=3000)
-                        await asyncio.sleep(random.uniform(0.3, 0.5))
-                        await loc.fill(password)
-                        await asyncio.sleep(random.uniform(0.3, 0.6))
-                        pw_filled = True
-                        logger.info("chatgpt_login: filled password via wait+%s", sel)
-                        break
-                    except Exception:
-                        continue
+                try:
+                    loc = await cho_o_hien(pg, _PW_SELECTORS, 20)
+                    await loc.click(timeout=3000)
+                    await asyncio.sleep(random.uniform(0.3, 0.5))
+                    await loc.fill(password)
+                    await asyncio.sleep(random.uniform(0.3, 0.6))
+                    pw_filled = True
+                    logger.info("chatgpt_login: filled password via wait")
+                except Exception:
+                    pass
 
                 if pw_filled:
                     await asyncio.sleep(random.uniform(0.3, 0.7))
@@ -1425,19 +1446,16 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                             continue
                     except Exception:
                         continue
-                    for sel in ('input[type="password"]', 'input[name="Passwd"]'):
-                        try:
-                            loc = pg.locator(sel).first
-                            await loc.wait_for(state="visible", timeout=15_000)
-                            await loc.click(timeout=3000)
-                            await asyncio.sleep(random.uniform(0.2, 0.4))
-                            await loc.fill(password)
-                            await asyncio.sleep(random.uniform(0.3, 0.6))
-                            pw_filled = True
-                            logger.info("chatgpt_login: filled password via wait+%s", sel)
-                            break
-                        except Exception:
-                            continue
+                    try:
+                        loc = await cho_o_hien(pg, ('input[type="password"]', 'input[name="Passwd"]'), 15)
+                        await loc.click(timeout=3000)
+                        await asyncio.sleep(random.uniform(0.2, 0.4))
+                        await loc.fill(password)
+                        await asyncio.sleep(random.uniform(0.3, 0.6))
+                        pw_filled = True
+                        logger.info("chatgpt_login: filled password via wait")
+                    except Exception:
+                        pass
                     if pw_filled:
                         await asyncio.sleep(random.uniform(0.3, 0.7))
                         clicked = await _safe_click(
@@ -1611,7 +1629,8 @@ async def _run_onboard(session: ChatGPTOnboardSession, password: str) -> None:
                                 # Verify code was actually typed
                                 try:
                                     actual = await loc.input_value()
-                                    logger.info("chatgpt_login: typed=%s actual=%s (attempt %d)", code, actual, code_attempt)
+                                    # Không ghi mã ra log, kể cả mã dùng một lần.
+                                    logger.info("chatgpt_login: filled 2FA code, khop=%s (attempt %d)", actual == code, code_attempt)
                                 except Exception:
                                     logger.info("chatgpt_login: filled 2FA code (attempt %d)", code_attempt)
                                 await asyncio.sleep(random.uniform(0.4, 0.8))
@@ -1993,20 +2012,21 @@ async def _run_onboard_v2(session, password: str) -> None:
                     except Exception:
                         pass
                 # W2A: OpenAI đã nói rõ lý do thì báo ngay, không chờ hết vòng.
-                from .openai_native_login import _dat_loi_openai, _loi_openai
+                from .openai_native_login import BAM_KHONG_GIAN, _chon_khong_gian, _dat_loi_openai, _loi_openai
+                await _chon_khong_gian(page)
                 _loi = await _loi_openai(page)
                 if _loi:
                     _dat_loi_openai(session, _loi)
                     break
                 if "chatgpt.com" in _u:
                     try:
-                        await page.evaluate(
+                        if not await page.evaluate(
                             """(em) => {
                                 const btns = Array.from(document.querySelectorAll('button,a,div[role=button]'));
-                                for (const b of btns) { if ((b.innerText||'').toLowerCase().includes(em)) { b.click(); return 'email'; } }
-                                for (const b of btns) { const t=(b.innerText||'').toLowerCase(); if (t.includes('personal')||t.includes('cá nhân')) { b.click(); return 'personal'; } }
-                                return null;
-                            }""", session.email.lower())
+                                for (const b of btns) { if ((b.innerText||'').toLowerCase().includes(em)) { b.click(); return true; } }
+                                return false;
+                            }""", session.email.lower()):
+                            await page.evaluate(BAM_KHONG_GIAN, True)
                     except Exception:
                         pass
                     try:

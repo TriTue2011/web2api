@@ -381,6 +381,104 @@ async fn test_anh_n_ngoai_khoang_tra_400_va_hop_le_duoc_chuyen_tiep() {
 }
 
 #[tokio::test]
+async fn test_noi_chuan_hoa_tieng_viet_truoc_khi_gui_may_giong_noi() {
+    let tmp = ThuMucTam::tao("noi_viet_tat");
+    let dich = dich_gia("/v1/audio/speech", 200, "audio/mpeg", vec![1, 2, 3], None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["noi"]));
+    let app = app_tu_xa(tmp.path());
+    for (chu, ngon_ngu, can) in [
+        ("Bộ KH&CN họp lúc 14h30", None, "Bộ Khoa học và Công nghệ họp lúc 14 giờ 30 phút"),
+        ("Đã bật Google Home lúc 14h30", None, "Đã bật Google Home lúc 14 giờ 30 phút"),
+        ("Có 2 kg", None, "Có 2 ki lô gam"),
+        ("Gửi email marketing lúc 9h", None, "Gửi email marketing lúc 9 giờ"),
+        ("Meet at 5 kg", None, "Meet at 5 kg"),
+        ("Có 2 kg", Some("en"), "Có 2 kg"),
+        ("Có 2 kg", Some("vi_VN"), "Có 2 kg"),
+        ("Mua 2kg", Some("vi"), "Mua 2 ki lô gam"),
+        ("Mua 2kg", Some("vi-VN"), "Mua 2 ki lô gam"),
+        ("Mua 2kg", None, "Mua 2kg"),
+        ("Mua 2 kg gà", None, "Mua 2 ki lô gam gà"),
+        ("Cho tôi 2kg", None, "Cho tôi 2 ki lô gam"),
+        ("Cho toi 2kg", None, "Cho toi 2kg"),
+        ("Còn 3kg gà", None, "Còn 3 ki lô gam gà"),
+        ("Còn 5 km", None, "Còn 5 ki lô mét"),
+        ("Mở YouTube lúc 14h30", None, "Mở YouTube lúc 14 giờ 30 phút"),
+        ("Mở video lúc 14h30", None, "Mở video lúc 14 giờ 30 phút"),
+        ("Gió mạnh 20 km/h", None, "Gió mạnh 20 ki lô mét trên giờ"),
+        ("Não há 2 kg", None, "Não há 2 ki lô gam"),
+        ("Cho toi 2kg", Some("en"), "Cho toi 2kg"),
+        ("Đi 2 km nữa", None, "Đi 2 ki lô mét nữa"),
+        ("Nhà có 3kg cá", None, "Nhà có 3 ki lô gam cá"),
+        ("Nha\u{300} co\u{301} 3kg ca\u{301}", None, "Nhà có 3 ki lô gam cá"),
+        ("Read the QR code at 14:30.", None, "Read the QR code at 14:30."),
+        ("The flight to Đà Nẵng leaves at 14:30", None, "The flight to Đà Nẵng leaves at 14 giờ 30 phút"),
+        ("à 14h30", None, "à 14 giờ 30 phút"),
+        ("Cumpără 2 kg", None, "Cumpără 2 ki lô gam"),
+        ("Dođi u 14:30", None, "Dođi u 14 giờ 30 phút"),
+        ("Buy 2kg", None, "Buy 2kg"),
+        ("L'hôtel ouvre à 14:30", None, "L'hôtel ouvre à 14 giờ 30 phút"),
+        ("Acheter de la pâte : 2kg", None, "Acheter de la pâte : 2 ki lô gam"),
+        ("O ônibus chega às 14:30", None, "O ônibus chega às 14 giờ 30 phút"),
+        ("Café QR, 2kg.", Some("fr"), "Café QR, 2kg."),
+        ("Nhà có 3kg cá", Some("fr"), "Nhà có 3kg cá"),
+    ] {
+        let mut than = json!({"model":"txa/tts","input":chu,"voice":"gia"});
+        if let Some(ma) = ngon_ngu {
+            than["language"] = json!(ma);
+        }
+        let resp = app.clone().oneshot(post_json("/v1/audio/speech", KHOA_QT_GIA, than)).await.expect("resp");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mut thay = dich.thay.lock().expect("lock");
+        assert_eq!(thay.len(), 1);
+        let (_, nhan, _) = thay.pop().expect("máy giọng nói nhận yêu cầu");
+        assert_eq!(nhan["input"], can);
+        assert_eq!(nhan["voice"], "gia");
+        assert_eq!(nhan["model"], "tts");
+        assert_eq!(nhan.get("language").and_then(Value::as_str), ngon_ngu);
+    }
+}
+
+#[tokio::test]
+async fn test_noi_qua_tran_sau_chuan_hoa_tra_400_khong_goi_dich() {
+    let tmp = ThuMucTam::tao("noi_qua_tran");
+    let dich = dich_gia("/v1/audio/speech", 200, "audio/mpeg", vec![1, 2, 3], None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["noi"]));
+    let app = app_tu_xa(tmp.path());
+    let chu = "Có 2 kg ".repeat(1500);
+    assert!(chu.chars().count() < 20_000);
+    let than = json!({"model":"txa/tts","input":chu});
+    let resp = app.oneshot(post_json("/v1/audio/speech", KHOA_QT_GIA, than)).await.expect("resp");
+    let (st, _, loi) = doc_json(resp).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(loi["error"]["code"], "input_too_long");
+    assert_eq!(loi["error"]["message"], "Văn bản sau khi chuẩn hoá dài quá 20.000 ký tự, hãy chia nhỏ.");
+    assert!(dich.thay.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
+async fn test_noi_viet_tat_co_chu_d_va_hoa_thuong_xen_ke_khong_can_ma_ngon_ngu() {
+    let tmp = ThuMucTam::tao("noi_viet_tat_hoa");
+    let dich = dich_gia("/v1/audio/speech", 200, "audio/mpeg", vec![1, 2, 3], None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["noi"]));
+    let app = app_tu_xa(tmp.path());
+    for chu in ["HĐND họp lúc 14h30", "ThS họp lúc 14h30"] {
+        let mut nhan = Vec::new();
+        for ngon_ngu in [Some("vi"), None] {
+            let mut than = json!({"model":"txa/tts","input":chu});
+            if let Some(ma) = ngon_ngu {
+                than["language"] = json!(ma);
+            }
+            let resp = app.clone().oneshot(post_json("/v1/audio/speech", KHOA_QT_GIA, than)).await.expect("resp");
+            assert_eq!(resp.status(), StatusCode::OK);
+            let (_, than, _) = dich.thay.lock().expect("lock").pop().expect("máy giọng nói nhận yêu cầu");
+            nhan.push(than["input"].as_str().expect("văn bản").to_string());
+        }
+        assert!(nhan[0].ends_with("họp lúc 14 giờ 30 phút"), "{chu}");
+        assert_eq!(nhan[1], nhan[0], "{chu}");
+    }
+}
+
+#[tokio::test]
 async fn test_noi_tra_am_thanh_nhi_phan_nguyen_ven_va_loi_dich_giu_retry_after() {
     let tmp = ThuMucTam::tao("noi");
     let mp3: Vec<u8> = vec![0xFF, 0xFB, 0x90, 0x00, 0x01, 0x02, 0x03];

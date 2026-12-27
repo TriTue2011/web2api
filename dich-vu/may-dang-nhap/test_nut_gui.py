@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import os
 import sys
 
@@ -73,6 +74,19 @@ def test_openai_nhan_ra_buoc_sau_email(sau, nhom):
     assert b is {"mat_khau": oai._O_MAT_KHAU, "ma": oai._O_MA, None: None}[nhom]
 
 
+@pytest.mark.parametrize("o", [
+    "<input type=password name=ten-moi autocomplete=current-password>",
+    "<input name=password style='display:none'><input type=password name=ten-moi>",  # ô ẩn đứng trước mang đúng tên cũ
+])
+def test_trang_doi_ten_o_thi_dien_ngay_khong_cho_tung_dau_hieu(o):
+    async def viec(page):
+        dau = time.monotonic()
+        assert await oai._dien(page, oai._O_MAT_KHAU, "mat-khau-gia")
+        return time.monotonic() - dau, await page.locator("input:visible").input_value()
+    giay, chu = asyncio.run(_voi_trang(f"<form onsubmit='return false'>{o}<button type=submit>Tiếp</button></form>", viec))
+    assert chu == "mat-khau-gia" and giay < 5, giay
+
+
 @pytest.mark.parametrize("loi,mong", [
     ("<button type=button>Gửi lại email</button><a id=mk href='/log-in/password'>Tiếp tục với mật khẩu</a>", True),
     ("<button type=button>Gửi lại email</button>", False),
@@ -101,7 +115,7 @@ def test_o_ma_email_khong_nhan_ma_totp(monkeypatch):
 
 @pytest.mark.parametrize("sau_khi_dien, so_lan, loi", [
     ("dung_yen", 1, "vẫn đòi mã"),      # trang không báo sai: không đốt thêm lượt, nói rõ đang ở trang nào
-    ("bao_sai", 3, "Sai mã TOTP"),
+    ("bao_sai", 3, "từ chối mã 2FA 3 lần"),
     ("sang_trang_khac", 1, None),
 ])
 def test_chi_thu_ma_ke_khi_trang_that_su_bao_sai(monkeypatch, sau_khi_dien, so_lan, loi):

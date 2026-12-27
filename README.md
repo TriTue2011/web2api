@@ -195,7 +195,7 @@ sudo chown 1000:1000 khoa-chinh           # container chạy uid 1000 phải đ�
 | `tuya` | Thiết bị Tuya chuẩn C1: đám mây (Open API ký HMAC, chỉ đúng 6 miền Tuya) + LAN (giao thức 6668 tự viết, chỉ IP riêng khai tường minh); điều khiển mặc định TẮT, khoá/bếp/bình nóng lạnh không bao giờ điều khiển được | Tuya Open API (HTTPS) + TCP/UDP nội bộ | Có sẵn (kiểm với máy chủ Tuya giả + thiết bị LAN giả; CHƯA kiểm với thiết bị Tuya thật) |
 | `mikrotik-routeros` | Kiểm soát mạng LAN từ router MikroTik (mặc định chỉ đọc) | RouterOS API nhị phân qua TLS | Có sẵn (đọc DHCP lease + bảng host, cổng mạng, tài nguyên router, WireGuard, Kid Control; máy chủ Rust thêm chỉ ra cài đặt làm điện thoại rớt mạng, duyệt máy lạ, nhóm máy, chặn, giới hạn tốc độ, VPN, DNS khi có tài khoản điều khiển; chưa kiểm với router thật) |
 | `adguard` | Thống kê DNS chặn quảng cáo cả nhà từ AdGuard Home trong LAN + bật/tắt bảo vệ (tắt kèm thời gian tự bật lại, mặc định 5 phút) | REST API AdGuard Home (Basic auth, chỉ LAN) | Có sẵn 0.1.0 (chỉ thư viện chuẩn; hành động `bao_ve` là `nguy_hiem` theo cấu trúc, qua phê duyệt của lõi; không trả nguyên nhật ký truy vấn; chưa kiểm với AdGuard thật) |
-| `telegram-bot` | Gửi thông báo văn bản ra Telegram (chuẩn `kenh_ra`, `POST /api/gui/telegram-bot`) | HTTPS (Bot API api.telegram.org) | Có sẵn (nhiều đích do chủ máy khai, tin dài tự tách, token chặn rò qua log; chưa kiểm với api.telegram.org thật) |
+| `telegram-bot` | Gửi thông báo ra Telegram, nhận tin nếu quản trị bật (bản Rust) (chuẩn `kenh_ra`, `POST /api/gui/telegram-bot`) | HTTPS (Bot API api.telegram.org) | Có sẵn (nhiều đích do chủ máy khai, tin dài tự tách, token chặn rò qua log; chưa kiểm với api.telegram.org thật) |
 | `facebook` | Đăng bài lên Trang Facebook qua Graph API chính thức (chuẩn C1: mỗi Trang một thực thể rủi ro «nguy_hiem», quản trị xác nhận trước khi đăng; bài chữ/link, ảnh, video) | HTTPS (Graph API graph.facebook.com) | Có sẵn (kiểm với máy chủ Graph giả cục bộ; chưa kiểm với Facebook thật; không đăng nhóm — Meta đã gỡ Groups API) |
 | `home-assistant` | Đọc trạng thái + điều khiển có kiểm soát thiết bị Home Assistant (chuẩn C1) | HTTPS (REST API của HA) | Có sẵn (kiểm với máy chủ HA giả; chưa kiểm với Home Assistant thật) |
 | `zte-e2633` | Nguồn máy mạng WiFi (chỉ đọc) từ bộ phát ZTE E2633 — **VAI TRÒ DỰ PHÒNG**: chỉ bật khi không có Home Assistant đọc ZTE (bộ phát có thể chỉ cho một phiên) | HTTPS (trang quản trị bộ phát) | Có sẵn 0.2.0 (kiểm biên rồi lưu ngay, đăng nhập thử chỉ cảnh báo; một phiên, tạm ngừng 30' khi bị từ chối; chưa kiểm với bộ phát thật) |
@@ -210,6 +210,7 @@ sudo chown 1000:1000 khoa-chinh           # container chạy uid 1000 phải đ�
 | `tro-ly` | Trợ lý trả lời tin nhắn riêng bằng AI: bật tắt thiết bị, dùng công cụ của các module khác, nhớ và học theo từng người; việc nguy hiểm chờ duyệt trên web | Nội bộ (hỏi AI qua chính máy chủ) | Có sẵn, chỉ chạy trên máy chủ bản Rust |
 | `youtube` | Máy phát YouTube/Zing chạy thẳng trong web2api cho Home Assistant (NV277, NV289): đường riêng `/m/youtube/api/integration/*` xác thực bằng khoá khách phạm vi `tich_hop@youtube` và vé luồng ký; tìm/giải YouTube, giải Facebook, nhập playlist và giải luồng Zing; không cần container phụ hay c2a | HTTPS tới youtube.com/googlevideo.com/ytimg.com/facebook.com/fbcdn.net/zingmp3.vn và CDN Zing | Có sẵn (kiểm bằng nguồn giả cục bộ; **chưa kiểm với YouTube/Facebook/Zing, loa hay HA thật**; danh sách phát là tập con dịch vụ cũ) |
 | `lich-ics` | Đọc lịch ICS (Google/Outlook/Nextcloud) qua link bí mật — chỉ đọc, trả sự kiện sắp tới cho trợ lý (chuẩn C2 công cụ) | HTTPS tới máy chủ lịch đã khai | Có sẵn (45 test với máy chủ ICS giả; chưa kiểm với lịch thật) |
+| `mcp-ngoai` | Nối máy chủ MCP bên thứ ba (Streamable HTTP): mỗi công cụ của nó thành một thiết bị chờ quản trị xác nhận, đổi định nghĩa hay địa chỉ thì duyệt lại, rủi ro «ghi», kết quả gắn `nguon_ngoai` — chỉ chạy trên lõi Rust | HTTPS tới các máy chủ MCP đã khai |
 | `chitieu` | Sổ chi tiêu theo hũ (JARS): ghi/xem chi tiêu, tự bù hũ vượt, cảnh báo ngưỡng, tạm ứng công ty — mỗi danh tính một sổ riêng | Cục bộ (thuần Python + SQLite, không mạng) | Có sẵn (chuẩn C2 công cụ; port từ c2a; chưa kiểm với dữ liệu thật) |
 | `hoa-don` | Công cụ đối chiếu hoá đơn điện tử XML (bản gốc pháp lý NĐ 123/2020 + TT 78/2021) với bảng danh mục Excel: báo dòng khớp/lệch và tự kiểm phép tính trên hoá đơn (NV162) | Cục bộ (thuần Python, không mạng, không khoá) | Có sẵn (kiểm với hoá đơn giả đúng khuôn TT78 + xlsx giả; chưa kiểm với hoá đơn thật của nhà phát hành) |
 | `dich` | Dịch văn bản qua model của lõi + từ điển/thuật ngữ người dùng tự thêm lưu cục bộ + chế độ song ngữ (NV163) | Cục bộ (gọi loopback /v1 của chính lõi) | Có sẵn (kiểm với model giả + máy chủ HTTP giả loopback; chưa kiểm với model thật) |
@@ -228,6 +229,10 @@ sudo chown 1000:1000 khoa-chinh           # container chạy uid 1000 phải đ�
 - **Cách cài đặt module**: Vào tab **Hệ thống → Module**, duyệt danh sách module tìm thấy từ nguồn git, bấm **Cài đặt**.
 - **Cấu hình nguồn git**: Qua biến `WEB2API_GIT_REPO` (mặc định `TriTue2011/web2api`, nhánh `main`, thư mục `modules`). Tính năng tự cài ngầm mặc định TẮT (`tu_dong: false`) — hệ thống chỉ báo khi có bản mới để quản trị viên duyệt quyền trước khi nạp.
 - **Dành cho nhà phát triển viết module mới**: Tham khảo chi tiết tại [docs/CHUAN-MODULE.md](docs/CHUAN-MODULE.md) và [docs/CHUAN-BAO-MAT-MODULE.md](docs/CHUAN-BAO-MAT-MODULE.md).
+
+## Kỹ năng và MCP nên thêm
+
+Không cài sẵn, bạn tự chọn: 16 kỹ năng tiếng Việt (viết, kiểm, soát mã; chống dẫn dắt; vườn không nhà trống; ghi nhớ), 11 máy chủ MCP không cần khoá, công cụ bộ nhớ cho AI viết mã. Danh sách và cách thêm: [docs/KY-NANG-VA-MCP.md](docs/KY-NANG-VA-MCP.md).
 
 ## Dịch vụ phụ (`dich-vu/`)
 
@@ -374,8 +379,7 @@ docker compose pull && docker compose up -d
 Cần môi trường Python 3.13 (xem `.python-version`):
 ```bash
 uv venv && uv pip install -r requirements.txt -r requirements-dev.txt
-# hoặc dùng venv chuẩn:
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt  # hoặc venv chuẩn
 ```
 
 ### Chạy kiểm tra chất lượng
@@ -405,10 +409,6 @@ Bản quyền (c) 2026 `TriTue2011`. **Giữ toàn quyền** (*All rights reserv
 
 ## Đọc tiếp
 
-- [docs/THAM-CHIEU.md](docs/THAM-CHIEU.md): Tài liệu tham chiếu kỹ thuật chi tiết toàn diện.
-- [docs/TRIEN-KHAI.md](docs/TRIEN-KHAI.md): Hướng dẫn triển khai an toàn ra Internet (Cloudflare Tunnel, SSH, cổng mạng).
-- [docs/CHUAN-MODULE.md](docs/CHUAN-MODULE.md): Chuẩn hợp đồng và thông số kỹ thuật viết module mới.
-- [docs/TU-THEM-MODULE.md](docs/TU-THEM-MODULE.md): Tự thêm module từ GitHub của bạn trong 5 bước (cho người không biết lập trình).
-- [docs/CHUAN-BAO-MAT-MODULE.md](docs/CHUAN-BAO-MAT-MODULE.md): Quy chuẩn bảo mật khi xây dựng module.
-- [SECURITY.md](SECURITY.md): Chính sách bảo mật và kênh báo cáo lỗ hổng riêng tư.
-- [CONTRIBUTING.md](CONTRIBUTING.md): Hướng dẫn đóng góp cho dự án.
+- [docs/THAM-CHIEU.md](docs/THAM-CHIEU.md): Tài liệu tham chiếu kỹ thuật chi tiết toàn diện. [docs/TRIEN-KHAI.md](docs/TRIEN-KHAI.md): Hướng dẫn triển khai an toàn ra Internet (Cloudflare Tunnel, SSH, cổng mạng).
+- [docs/TU-THEM-MODULE.md](docs/TU-THEM-MODULE.md): Tự thêm module từ GitHub của bạn trong 5 bước (cho người không biết lập trình). Viết module mới: [docs/CHUAN-MODULE.md](docs/CHUAN-MODULE.md) (hợp đồng, thông số kỹ thuật) và [docs/CHUAN-BAO-MAT-MODULE.md](docs/CHUAN-BAO-MAT-MODULE.md) (quy chuẩn bảo mật).
+- [SECURITY.md](SECURITY.md): Chính sách bảo mật và kênh báo cáo lỗ hổng riêng tư. [CONTRIBUTING.md](CONTRIBUTING.md): Hướng dẫn đóng góp cho dự án.

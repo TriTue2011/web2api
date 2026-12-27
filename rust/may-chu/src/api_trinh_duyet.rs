@@ -1142,6 +1142,14 @@ async fn xu_ly_xem_trinh_duyet(
         ));
     }
 
+    // Mở từ một tài khoản thì cửa sổ của đúng tài khoản đó phải nằm trên cùng.
+    let than = doc_than_tuy_chon(state, req).await?;
+    if let Some(id) = than.get("tai_khoan_id").and_then(Value::as_str)
+        && let Some(ban_ghi) = crate::api_tai_khoan::kho_tk::tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), id)?
+    {
+        crate::api_tai_khoan::may_dang_nhap::dua_len_tren(state, &ban_ghi).await;
+    }
+
     let kq_tt = goi_dv_json(
         state,
         reqwest::Method::GET,

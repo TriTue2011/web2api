@@ -297,6 +297,7 @@ async fn ma_hoa_bat_buoc_w2a1_va_ngoai_le_khoa_api() {
 #[tokio::test]
 async fn crud_luu_don_va_hang_loat_escape_html_email_che_bi_mat_otp_va_xoa() {
     let tam = ThuMucTam::tao();
+    ghi_khoa_khach(&tam.0);
     ghi_manifest_module(&tam.0, "chatgpt-web", "chatgpt", "ChatGPT");
     let app = tao_app(
         &tam.0,
@@ -436,6 +437,40 @@ async fn crud_luu_don_va_hang_loat_escape_html_email_che_bi_mat_otp_va_xoa() {
     assert_eq!(ma_td, StatusCode::OK);
     assert_eq!(body_td["tai_khoan"]["trang_thai"], "tam_dung");
 
+    let duong_td = format!("/api/tai-khoan/da-luu/{id}/tam-dung");
+    let yc_khach = yeu_cau("POST", &duong_td)
+        .header(header::AUTHORIZATION, format!("Bearer {KHOA_KHACH_GIA}"));
+    let tep_kho = tam.0.join("bi_mat/_tai_khoan_da_luu.json");
+    let truoc = fs::read(&tep_kho).unwrap();
+    let (ma_khach, _, _) = goi(&app, yc_khach, Some(json!({"tam_dung": false}))).await;
+    assert_eq!(ma_khach, StatusCode::FORBIDDEN);
+    assert_eq!(fs::read(&tep_kho).unwrap(), truoc);
+
+    let app = tao_app(
+        &tam.0,
+        &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX),
+        ],
+    );
+    assert_eq!(fs::read(&tep_kho).unwrap(), truoc);
+    let (ma_bat, _, body_bat) = goi(
+        &app,
+        yeu_cau_qt("POST", &duong_td),
+        Some(json!({"tam_dung": false})),
+    )
+    .await;
+    assert_eq!(ma_bat, StatusCode::OK);
+    assert_ne!(body_bat["tai_khoan"]["trang_thai"], "tam_dung");
+    let (ma_dung, _, body_dung) = goi(
+        &app,
+        yeu_cau_qt("POST", &duong_td),
+        Some(json!({"tam_dung": true})),
+    )
+    .await;
+    assert_eq!(ma_dung, StatusCode::OK);
+    assert_eq!(body_dung["tai_khoan"]["trang_thai"], "tam_dung");
+
     // Xoá → da_xoa: true; xoá lại → 404.
     let (ma_xoa, _, body_xoa) = goi(
         &app,
@@ -454,6 +489,61 @@ async fn crud_luu_don_va_hang_loat_escape_html_email_che_bi_mat_otp_va_xoa() {
     .await;
     assert_eq!(ma_xoa2, StatusCode::NOT_FOUND);
     assert_eq!(body_xoa2["error"]["code"], "khong_tim_thay");
+}
+
+#[tokio::test]
+async fn chi_tiet_doc_dung_manifest_va_chan_hoi_khi_tam_dung() {
+    let tam = ThuMucTam::tao();
+    ghi_manifest_module(&tam.0, "cua-a", "nhom-gia", "Nhóm giả");
+    ghi_manifest_module(&tam.0, "cua-b", "nhom-gia", "Nhóm giả");
+    let tep = tam.0.join("modules/cua-a/manifest.json");
+    let mut mf: Value = serde_json::from_slice(&fs::read(&tep).unwrap()).unwrap();
+    mf["han_muc_chung"] = json!([{
+        "voi": "cua-b",
+        "khi": "goi_tra_phi",
+        "ghi_chu": "Gói trả phí: dùng chung một quỹ tuần với cửa B.",
+        "nguon": "https://example.invalid/han-muc"
+    }]);
+    fs::write(&tep, serde_json::to_vec(&mf).unwrap()).unwrap();
+    let app = tao_app(
+        &tam.0,
+        &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX),
+        ],
+    );
+    let (ma, _, luu) = goi(
+        &app,
+        yeu_cau_qt("POST", "/api/tai-khoan/da-luu"),
+        Some(json!({
+            "module_id": "cua-a",
+            "kieu_bi_mat": "khoa_api",
+            "bi_mat": KHOA_API_GIA,
+            "bac_goi": "plus",
+            "trang_thai": "tam_dung"
+        })),
+    ).await;
+    assert_eq!(ma, StatusCode::OK);
+    let id = luu["tai_khoan"]["id"].as_str().unwrap();
+    let duong = format!("/api/tai-khoan/da-luu/{id}/chi-tiet");
+    let (ma_ct, _, ct) = goi(&app, yeu_cau_qt("GET", &duong), None).await;
+    assert_eq!(ma_ct, StatusCode::OK);
+    assert_eq!(ct["dung_chung"], json!([{
+        "voi": "cua-b",
+        "khi": "goi_tra_phi",
+        "ghi_chu": "Gói trả phí: dùng chung một quỹ tuần với cửa B.",
+        "nguon": "https://example.invalid/han-muc",
+        "ap_dung": true
+    }]));
+    assert_eq!(ct["han_muc"]["nguon"], "khong_biet");
+    assert_eq!(ct["han_muc"]["muc"], json!([]));
+    let (ma_lm, _, lm) = goi(
+        &app,
+        yeu_cau_qt("POST", &format!("{duong}/lam-moi")),
+        Some(json!({})),
+    ).await;
+    assert_eq!(ma_lm, StatusCode::FORBIDDEN);
+    assert_eq!(lm["error"]["code"], "tam_dung");
 }
 
 #[tokio::test]
@@ -607,7 +697,7 @@ async fn phan_loai_nhom_loai_duong_dung_tong_quan_han_muc_luong_dung_va_codex() 
     .await;
     assert_eq!(ma_ld_404, StatusCode::NOT_FOUND);
 
-    // chi-tiet và lam-moi (502 → 429 cooldown).
+    // Nhà không hỗ trợ hỏi lại không giữ mốc giãn cách.
     let (ma_ct, _, ct) = goi(
         &app,
         yeu_cau_qt("GET", &format!("/api/tai-khoan/da-luu/{id1}/chi-tiet")),
@@ -624,8 +714,12 @@ async fn phan_loai_nhom_loai_duong_dung_tong_quan_han_muc_luong_dung_va_codex() 
         Some(json!({})),
     )
     .await;
-    assert_eq!(ma_lm1, StatusCode::BAD_GATEWAY);
-    assert_eq!(lm1["error"]["code"], "chua_ho_tro");
+    assert_eq!(ma_lm1, StatusCode::CONFLICT);
+    assert_eq!(lm1["error"]["code"], "khong_ho_tro_hoi");
+    assert_eq!(ct["han_muc"]["hoi_duoc"], false);
+    assert_eq!(ct["han_muc"].get("lien_ket"), Some(&Value::Null));
+    assert_eq!(ct["han_muc"]["muc"], json!([]));
+    assert_eq!(ct["dung_chung"], json!([]));
 
     let (ma_lm2, _, lm2) = goi(
         &app,
@@ -633,9 +727,9 @@ async fn phan_loai_nhom_loai_duong_dung_tong_quan_han_muc_luong_dung_va_codex() 
         Some(json!({})),
     )
     .await;
-    assert_eq!(ma_lm2, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(lm2["error"]["code"], "lam_moi_qua_som");
-    assert!(lm2["cho_lai_sau_giay"].as_u64().unwrap() >= 1);
+    assert_eq!(ma_lm2, StatusCode::CONFLICT);
+    assert_eq!(lm2["error"]["code"], "khong_ho_tro_hoi");
+    assert!(lm2.get("cho_lai_sau_giay").is_none());
 
     // Codex routes.
     let (ma_cx1, _, cx1) = goi(

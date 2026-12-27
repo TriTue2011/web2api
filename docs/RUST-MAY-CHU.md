@@ -735,7 +735,7 @@ hạn mức. Chưa đo được câu trả lời thật vì tài khoản thử �
 | `AGY_CHO_TAI_KHOAN_S` | `20` | Mọi tài khoản còn hạn mức đều bận thì chờ tối đa bấy nhiêu giây, quá thì `503 accounts_busy` |
 | `AGY_PROMPT_TOI_DA_KB` | `120` | Trần hội thoại ghép (KiB); không nâng quá 120 |
 | `AGY_GIU_BIEN` | *(rỗng)* | Tên biến môi trường thêm cho phép truyền xuống `agy` (mặc định chỉ `PATH`, `LANG`, `LC_*`, `TZ`, `USER`, proxy) |
-| `AGY_TTL_MODELS_S` / `AGY_TTL_USAGE_S` | `600` / `60` | Thời gian đệm danh mục model / hạn mức |
+| `AGY_TTL_MODELS_S` / `AGY_TTL_USAGE_S` | `3600` / `60` | Thời gian đệm danh sách model của từng tài khoản / hạn mức. Mỗi gói có model riêng: danh sách chung là phần gộp, model nào chỉ giao cho tài khoản có model đó |
 | `AGY_MAY_DANG_NHAP_URL`, `AGY_MAY_DANG_NHAP_KHOA` | *(rỗng)* | Chỉ còn là ghi đè. Bình thường lấy chung cấu hình máy đăng nhập khai ở trang Module (đọc lúc khởi động); có đủ địa chỉ và khoá thì mới tự đăng nhập lại. Gọi qua client chung có chặn SSRF |
 | `AGY_HAN_DANG_NHAP_S` / `AGY_NGHI_DANG_NHAP_S` | `240` / `600` | Hạn một lần tự đăng nhập / thời gian nghỉ trước khi thử lại cùng tài khoản |
 
@@ -986,8 +986,9 @@ Hiện có `gemini-web`, `claude-web`, `chatgpt-web` và `muse2api`.
   bao giờ làm xoá tài khoản.
   Vì tài khoản đã xoá không còn dòng nào để hiện lỗi, máy chủ giữ một sổ riêng `bi_mat/_tai_khoan_bi_cam.json` (7 ngày, tối đa
   50 mục, chỉ email, `module_id` và mốc giây). `GET /api/tai-khoan/da-luu` trả thêm `bi_cam_gan_day: [{email_che, module_id,
-  luc}]` (có `email` khi gọi kèm `hien_email=true`), mới nhất trước. Trang AI hiện một thông báo đỏ «Đã tự xoá N tài khoản vì
-  bị nhà cung cấp cấm…» cho tới khi người dùng bấm đóng; trình duyệt chỉ nhớ mốc `luc` đã xem trong `localStorage`
+  luc, con_giu}]` (có `email` khi gọi kèm `hien_email=true`), mới nhất trước, mỗi tài khoản một dòng; `con_giu` là hộp thư Gmail
+  được giữ lại và chỉ khoá đăng nhập. Trang AI hiện một thông báo đỏ nói rõ tài khoản nào đã xoá, tài khoản nào còn giữ, cho tới khi
+  người dùng bấm đóng; trình duyệt chỉ nhớ mốc `luc` đã xem trong `localStorage`
   (`web2api_bi_cam_da_xem`, bị dọn khi đăng xuất), không nhớ email.
 
 ## Combo và danh sách chọn model
@@ -1004,7 +1005,8 @@ Hiện có `gemini-web`, `claude-web`, `chatgpt-web` và `muse2api`.
   `GET /api/combo/trang-thai` và số tài khoản đang thay phiên; đã chọn một model thì danh sách thêm chỉ còn model làm được cùng việc.
 - **Vì sao một tài khoản nghỉ.** `GET /api/tai-khoan/da-luu` kèm `vai_tro` (`dang_dung`, `du_phong`, `cho`, `du_tru`, `loi`) và `nghi`
   (`[{viec, ly_do, hoi_luc}]`; `viec` rỗng = nghỉ mọi việc, `hoi_luc` `null` = chờ người xử lý). Tài khoản dùng chung cho hai provider có bể
-  riêng ở mỗi nơi: vai ở nơi thứ hai nằm trong `noi_them`.
+  riêng ở mỗi nơi: phần của nơi thứ hai nằm trong `noi_them` (`{module_id, ten, duoc, chua_noi, vai_tro, nghi}`), và trang Tài khoản vẽ mỗi
+  nơi một nút với trạng thái, hạn mức riêng.
 
 ## Danh sách model của `gemini-web`
 
@@ -1084,13 +1086,13 @@ Khung chung cho module thiết bị và kênh gửi ra. Mỗi module là một d
 
 | Module | Làm được | Khác bản Python | Chưa có |
 |---|---|---|---|
-| `telegram-bot` | gửi chữ tới đích đã khai, tách tin dài, chủ đề | chỉ gửi lại khi chưa nối được (hết giờ thì không, tránh gửi trùng); bị giới hạn nhịp tới 10 giây thì chờ rồi gửi; đếm độ dài theo UTF-16 | gửi tệp (báo hỏng, không lặng lẽ bỏ tệp) |
+| `telegram-bot` | gửi chữ tới đích đã khai, tách tin dài, chủ đề; nhận tin bằng hỏi vòng hoặc webhook (mặc định tắt) | chỉ gửi lại khi chưa nối được (hết giờ thì không, tránh gửi trùng); mốc đã nhận được ghi xuống đĩa trước khi xử lý nên khởi động lại không chạy lại lệnh cũ; bị giới hạn nhịp tới 10 giây thì chờ rồi gửi; đếm độ dài theo UTF-16 | gửi tệp (báo hỏng, không lặng lẽ bỏ tệp) |
 | `adguard` | số liệu, top miền bị chặn, top máy, bật/tắt bảo vệ | mất kết nối thì số liệu báo không hợp lệ, không giữ số cũ; cho biết còn bao lâu tự bật lại; tắt/bật xong hỏi lại trạng thái rồi mới báo xong; nhận cả `https://`; chỉ gọi địa chỉ mạng nhà | — |
 | `tuya` | đèn, ổ cắm, rèm, quạt, điều hoà, cảm biến; qua đám mây và thẳng trong mạng nhà (giao thức 3.1, 3.3) | giá trị có hệ số được đổi ra số thật (253 → 25,3 °C); lệnh đi trong nhà trước, không nối được mới qua đám mây; ngành tự khai chỉ được tin khi đám mây đã trả lời; giữ đệm vì Tuya tính lượt gọi | giao thức 3.4/3.5; dò thiết bị bằng gói quảng bá |
 | `khoa-cua` | trạng thái, ai mở cửa, đặt tên cho mã, mở/đóng (mặc định tắt) | **`lock_motor_state = true` là đang mở** theo tài liệu Tuya, bản Python hiểu ngược; đọc nhật ký hỏng thì báo hỏng; `lenh_mo` nhận `ve` để mở theo đường xin vé; nhật ký dùng chung của lõi (ghi ý định trước khi ra lệnh) | báo tin ngay khi có người mở cửa; chuỗi băm riêng của nhật ký |
 | `facebook` | đổi token, lấy Trang, đăng chữ, ảnh, video | tải đủ ảnh rồi mới đưa lên; bài «không rõ kết quả» cũng tính vào khoảng nghỉ 30 giây; mã Trang phải là số | ảnh chỉ kiểm byte đầu tệp, không giải mã thử |
 | `zalo-bot` | gửi chữ theo đích, nhận tin qua `/api/webhook/zalo-bot/<bí mật>` | kiểm từng token bằng `getMe` lúc cài; đích trùng bị từ chối; chưa nối được thì gửi lại một lần | gửi tệp; tự đăng ký webhook với Zalo (phải tự gọi `setWebhook`) |
-| `home-assistant` | liệt kê, trạng thái, điều khiển theo bảng miền, khu vực | đọc đúng `/api/template` (trả văn bản) nên có khu vực; miền ngoài nhóm được phép không khai hành động; thiết bị mất kết nối thì báo lỗi; đèn chỉ bật/tắt không khai chỉnh sáng; bình nóng lạnh đặt được nhiệt độ | khớp câu nói với thiết bị (`khop_nhanh.py`) |
+| `home-assistant` | liệt kê, trạng thái, điều khiển theo bảng miền, khu vực | đọc đúng `/api/template` (trả văn bản) nên có khu vực; miền ngoài nhóm được phép không khai hành động; thiết bị mất kết nối thì báo lỗi; đèn chỉ bật/tắt không khai chỉnh sáng; bình nóng lạnh đặt được nhiệt độ; đèn đổi màu, máy lạnh đổi chế độ và mức quạt, quạt đặt tốc độ, rèm đặt vị trí, nút, ô số, ô chọn, ô chữ, giới hạn lấy từ chính thiết bị; đọc lại ngay sau lệnh không dính bản đệm; trạng thái kèm giá trị theo từng việc để so với điều vừa yêu cầu | khớp câu nói với thiết bị đã có hàm (`khop_cau.rs`) nhưng trợ lý chưa gọi |
 | `mikrotik-routeros` | máy trong mạng, cổng và tốc độ, CPU/RAM/nhiệt độ, WireGuard, Kid Control; chỉ ra cài đặt làm điện thoại rớt mạng; khi có tài khoản điều khiển: máy lạ chờ duyệt, nhóm máy có tốc độ chung, dùng nhờ tự hết giờ, chặn có hạn hoặc không, giới hạn tốc độ, đặt tên, xoá máy, tự xoá máy lâu không dùng, bật tắt VPN, đưa DNS về máy của nhà; báo khi Internet có lại, khi VPN chết | mọi việc ghi đều chỉ có ở bản Rust (xem `THAM-CHIEU.md`); máy có trạng thái nối/mất nối và lần cuối thấy; nhiệt độ đọc ở `/system/health` (RouterOS 7); bỏ MAC của chính router; tên ưu tiên ghi chú đặt trên router; không giới hạn 500 dòng; báo máy lạ là việc của sổ thiết bị ở lõi | bật tắt Kid Control; tạo VPN mới |
 | `zte-e2633` | máy đang nối WiFi (tên, IP, băng tần, sóng); chỉ đọc | cả tiến trình giữ một phiên, bấm Lưu lại dùng tiếp phiên đó; phiên bị người khác giành thì chờ đủ khoảng cách mới đăng nhập lại; bộ phát báo lỗi 5xx không bị coi là hết phiên; đọc nhiều nhất 30 giây một lần | — |
 | `cameranha` | chụp ảnh (go2rtc thẳng, hoặc go2rtc/RTSP qua `dich-vu/camera`), cảnh báo Frigate qua webhook, phát tiếng và bộ đàm qua loa | chưa bật `cho_ai_xem` thì không khai hành động chụp, bật lên thì phải xác nhận lại thiết bị; lưu là hỏi thật dịch vụ phụ hoặc danh sách luồng go2rtc; đăng ký bảng camera trước mỗi lượt gọi nên dịch vụ phụ khởi động lại vẫn chạy; mỗi camera chỉ trả cảnh báo của mình; chữ «đ» trong tên thành «d» nên mã thiết bị có thể khác bản Python | — |
@@ -1187,7 +1189,21 @@ bị thay, nên module không phải tự canh lúc nào dừng.
 kiểm tham số, mức rủi ro và nhật ký; việc nào cần người xác nhận thì không chạy được bằng đường này. Hành động trả lại dữ liệu của
 module khác phải khai `chi_quan_tri`. Trạng thái thiết bị có thêm cờ `mat_ket_noi` do module đặt khi không liên lạc được với thiết
 bị, để không phải đoán theo câu chữ. Nơi nhận báo tin dùng chung `cau_hinh_bao.dich` của sổ thiết bị (`PUT /api/so-thiet-bi/bao`,
-hoặc hành động `dat_noi_nhan` của `nha-tien-ich`).
+hoặc hành động `dat_noi_nhan` của `nha-tien-ich`); từng sự kiện có thể tắt hay chọn kênh riêng ở `/api/thong-bao`
+(`quan_tri/thong_bao.rs`, mã sự kiện là mã module). Tin gặp trần gửi ra thì chờ tới lượt, tối đa 180 giây, không bỏ.
+
+**Kiểu chữ của tin gửi** (`module_rust/kieu_chu.rs`): module viết một khuôn chung (`# tiêu đề`, `---`, `1.`, `**đậm**`), mỗi kênh đổi
+sang kiểu của mình bằng danh sách vị trí UTF-16 kèm chữ thuần: Telegram `entities` (đậm), Zalo Bot `text_styles` và Zalo cá nhân
+`styles` (đỏ, đậm, cỡ lớn). Không gửi HTML/Markdown của kênh nên chữ từ ngoài không thành thẻ hay liên kết giả.
+
+**Model chat riêng của module** (`ModuleRust::model_chat()` → `ModelChat`, tìm theo khả năng như `tra_loi_tin()`; lõi ở `v1_model_module.rs`
+không nêu tên module nào): trợ lý nhà hiện thành model `tro-ly/nha`. Khác nhà cung cấp trong `nha_cung_cap`: model này KHÔNG vào sổ model
+chung, nên chỉ khi người gọi là quản trị (khoá quản trị hoặc phiên web quản trị) thì `/v1/models` mới liệt kê và `/v1/chat/completions`
+(cùng `/v1/responses`, `/v1/messages`) mới gọi; khoá khách, kể cả phạm vi `*`, không thấy và gọi thẳng nhận đúng câu như model lạ;
+combo và định tuyến tự động không bao giờ chọn nó. Chỉ tin `user` cuối được dùng (trợ lý tự giữ lịch sử theo người gọi, chung với nút
+«Hỏi trợ lý» trên web); việc làm đi đúng đường của trợ lý (vai quản trị, công tắc dừng, trần việc, hàng duyệt). Stream: khung vai, câu
+trả lời một khúc, `stop`, `[DONE]`; lượt hỏng giữa chừng thì gửi sự kiện lỗi `stream_interrupted` và đóng, không `[DONE]`. Module chưa cài
+hoặc đã gỡ thì model không hiện và gọi như model lạ. Đã đo với nhà giả (`tests/module_rust_tro_ly.rs`); chưa thử bằng phiên web quản trị thật và Studio thật.
 
 **Vòng quét máy trong mạng nhà** (`quan_tri/so_thiet_bi/quet.rs`) chạy mỗi 60 giây (`WEB2API_CHU_KY_SO_THIET_BI_GIAY`): gom máy từ các
 module có khai địa chỉ MAC, ghi vào sổ và nhắn tin khi có máy lạ. Lần nạp sổ đầu tiên không báo. Vòng này chỉ đọc và nhắn tin, không

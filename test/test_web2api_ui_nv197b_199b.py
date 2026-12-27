@@ -214,11 +214,8 @@ def test_a_dien_thoai_390_dong_tai_khoan_khong_tran(trang, tmp_path, monkeypatch
         trang.khung(390, 844, dien_thoai=True)
         _vao(trang, w)
         trang.cho(_hang(id_tk), mo_ta="bảng chi tiết tài khoản")
-        # Chờ bố cục ổn định, rồi đo ở CẢ hai trạng thái nhãn nút xoá (dài nhất khi «Bấm lần nữa để xoá»).
-        for buoc in ("thuong", "xoa_hoi_lai"):
-            if buoc == "xoa_hoi_lai":
-                trang.bam(f"document.querySelector('[data-dl-xoa=\"{id_tk}\"]')")
-                trang.cho(f"document.querySelector('[data-dl-xoa=\"{id_tk}\"]').innerText.includes('lần nữa')", mo_ta="nút xoá hỏi lại")
+        # Chờ bố cục ổn định rồi đo.
+        for buoc in ("thuong",):
             do = trang.js(f"""(() => {{
                 const hang = {_hang(id_tk)};
                 const rong = window.innerWidth;

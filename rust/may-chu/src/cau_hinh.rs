@@ -24,6 +24,8 @@ pub struct CauHinh {
     pub phan_hoi_toi_da_giay: u64,
     /// Số giây im lặng tối đa của stream chat trước khi chen `: keep-alive`.
     pub sse_giu_giay: f64,
+    /// Máy đăng nhập báo bận giữa lượt dán nhiều tài khoản: chờ bấy nhiêu giây rồi thử lại chính tài khoản đó.
+    pub cho_khi_may_ban_giay: f64,
     /// Trần số màn hình trình duyệt từ xa mở cùng lúc trên cả máy chủ.
     pub novnc_phien_toi_da: usize,
     pub cho_phep_loopback: bool,
@@ -63,6 +65,43 @@ pub struct CauHinh {
     pub grok_cli_bin: Option<PathBuf>,
 }
 
+fn che_url_userinfo(raw: &str) -> String {
+    // Thiếu «http://» thì phần đứng trước «@» vẫn là tài khoản và mật khẩu, và phần sau «?» vẫn có thể chứa khoá.
+    if !raw.contains("://") && raw.contains('@') {
+        return che_url_userinfo(&format!("http://{}", raw.trim())).replacen("http://", "", 1);
+    }
+    if let Ok(mut url) = reqwest::Url::parse(raw.trim()) {
+        let mut da_che = false;
+        if !url.username().is_empty() || url.password().is_some() {
+            let _ = url.set_username("***");
+            let _ = url.set_password(None);
+            da_che = true;
+        }
+        if url.query().is_some() {
+            url.set_query(Some("***"));
+            da_che = true;
+        }
+        return if da_che {
+            url.to_string()
+        } else {
+            raw.to_string()
+        };
+    }
+    let mut out = raw.to_string();
+    if let Some((scheme, rest)) = out.split_once("://") {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(authority_end);
+        if let Some((_userinfo, host)) = authority.rsplit_once('@') {
+            out = format!("{scheme}://***@{host}{tail}");
+        }
+    }
+    if let Some((truoc_q, sau_q)) = out.split_once('?') {
+        let frag = sau_q.find('#').map(|idx| &sau_q[idx..]).unwrap_or("");
+        out = format!("{truoc_q}?***{frag}");
+    }
+    out
+}
+
 impl fmt::Debug for CauHinh {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CauHinh")
@@ -82,18 +121,19 @@ impl fmt::Debug for CauHinh {
             .field("phan_hoi_toi_da_mb", &self.phan_hoi_toi_da_mb)
             .field("phan_hoi_toi_da_giay", &self.phan_hoi_toi_da_giay)
             .field("sse_giu_giay", &self.sse_giu_giay)
+            .field("cho_khi_may_ban_giay", &self.cho_khi_may_ban_giay)
             .field("novnc_phien_toi_da", &self.novnc_phien_toi_da)
             .field("cho_phep_loopback", &self.cho_phep_loopback)
             .field("gemini_cookies_file", &self.gemini_cookies_file)
             .field("gemini_duong_truyen", &self.gemini_duong_truyen)
-            .field("gemini_base_url", &self.gemini_base_url)
-            .field("gemini_botguard_url", &self.gemini_botguard_url)
+            .field("gemini_base_url", &self.gemini_base_url.as_deref().map(che_url_userinfo))
+            .field("gemini_botguard_url", &self.gemini_botguard_url.as_deref().map(che_url_userinfo))
             .field(
                 "gemini_botguard_key",
                 &self.gemini_botguard_key.as_ref().map(|_| "***"),
             )
             .field("gemini_lam_moi_giay", &self.gemini_lam_moi_giay)
-            .field("may_dang_nhap_url", &self.may_dang_nhap_url)
+            .field("may_dang_nhap_url", &self.may_dang_nhap_url.as_deref().map(che_url_userinfo))
             .field(
                 "may_dang_nhap_key",
                 &self.may_dang_nhap_key.as_ref().map(|_| "***"),
@@ -112,7 +152,7 @@ impl fmt::Debug for CauHinh {
             .field("chu_ky_model_gio", &self.chu_ky_model_gio)
             .field("thu_chat_gian_cach_giay", &self.thu_chat_gian_cach_giay)
             .field("do_tai_nguyen_cua_so_giay", &self.do_tai_nguyen_cua_so_giay)
-            .field("git_api_url", &self.git_api_url)
+            .field("git_api_url", &che_url_userinfo(&self.git_api_url))
             .field("git_repo", &self.git_repo)
             .field("git_nhanh", &self.git_nhanh)
             .field("git_thu_muc", &self.git_thu_muc)
@@ -207,6 +247,8 @@ impl CauHinh {
 
         // Cùng luật «số dương hữu hạn, sai thì về mặc định» với các trần MB: đặt sai không tắt được keep-alive.
         let sse_giu_giay = doc_mb(tra("WEB2API_SSE_GIU_GIAY"), 15.0);
+        // Cùng luật «số dương hữu hạn, sai thì về mặc định»: đặt sai không làm lượt đăng nhập bỏ chờ.
+        let cho_khi_may_ban_giay = doc_mb(tra("WEB2API_MAY_DANG_NHAP_CHO_BAN_GIAY"), 30.0);
 
         let novnc_phien_toi_da = chuoi_khac_rong(tra("WEB2API_NOVNC_PHIEN_TOI_DA"))
             .and_then(|s| s.parse::<usize>().ok())
@@ -309,6 +351,7 @@ impl CauHinh {
             phan_hoi_toi_da_mb,
             phan_hoi_toi_da_giay,
             sse_giu_giay,
+            cho_khi_may_ban_giay,
             novnc_phien_toi_da,
             cho_phep_loopback,
             gemini_cookies_file,
@@ -369,5 +412,22 @@ impl CauHinh {
         } else {
             format!("{}:{}", self.bind, self.port)
         }
+    }
+}
+
+#[cfg(test)]
+mod kiem_che {
+    use super::CauHinh;
+
+    #[test]
+    fn in_cau_hinh_khong_lo_mat_khau_trong_dia_chi() {
+        let c = CauHinh::tu_tra_cuu(|k| match k {
+            k if k.ends_with("_URL") => Some("http://nguoi:mat-khau-gia@may.example:80/a?khoa=mat-khau-gia".into()),
+            _ => None,
+        });
+        assert!(c.may_dang_nhap_url.is_some());
+        let chu = format!("{c:?}");
+        assert!(!chu.contains("mat-khau-gia"), "{chu}");
+        assert!(chu.contains("may.example"), "vẫn biết đang trỏ tới máy nào");
     }
 }

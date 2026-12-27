@@ -8,6 +8,14 @@
   "giao_thuc": "websocket",
   "hang": "A",
   "id": "grok-web",
+  "han_muc_chung": [
+    {
+      "voi": "grok-cli",
+      "khi": "goi_tra_phi",
+      "ghi_chu": "Gói trả phí: Grok Web và Grok CLI dùng chung một quỹ tuần cho chat, ảnh, video và CLI.",
+      "nguon": "https://docs.x.ai/grok/faq"
+    }
+  ],
   "loai": "ai",
   "loai_ten": "AI",
   "loai_tai_khoan_ten": "Web",

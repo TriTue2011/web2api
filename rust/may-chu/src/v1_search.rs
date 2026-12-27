@@ -3,6 +3,9 @@
 //! Vào `{"prompt", "model"?}`, ra `{"answer", "sources": [{"title", "url"}], "model"}`. Không nêu `model` thì w2a lần lượt thử các
 //! nhà cung cấp tra được web. Nguồn chỉ lấy từ thứ nhà cung cấp dẫn trong lượt đó; không có thì danh sách rỗng, không tự thêm.
 
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Json, Response};
 use serde_json::{Value, json};
@@ -14,6 +17,17 @@ use crate::tuyen::{YeuCauJson, doc_yeu_cau_json};
 
 const DUONG: &str = "/v1/search";
 const TRAN_HOI: usize = 20_000;
+/// Ký tự của một đoạn trích.
+const TRAN_TRICH: usize = 400;
+
+pub(crate) struct KetQuaTim {
+    pub model: String,
+    pub chu: String,
+    /// `{"title", "url"}`, đúng dạng trả ở `/v1/search`.
+    pub nguon: Vec<Value>,
+    /// Theo thứ tự các nguồn đầu được yêu cầu, không phải nguyên văn trang.
+    pub trich: Vec<String>,
+}
 
 pub async fn v1_search(State(state): State<AppState>, req: Request) -> Response {
     chay(&state, req).await.map_or_else(LoiApi::into_response, |v| Json(v).into_response())
@@ -30,20 +44,91 @@ async fn chay(state: &AppState, req: Request) -> Result<Value, LoiApi> {
         return Err(sai("«prompt» quá dài.", "prompt_too_long"));
     }
     let neu = than["model"].as_str().filter(|m| !matches!(*m, "" | "auto"));
+    let kq = tim(&NguoiHoi { state: state.clone(), danh_tinh, snap, duong: DUONG }, neu, hoi, 0).await?;
+    Ok(json!({"object": "search.result", "model": kq.model, "answer": kq.chu, "sources": kq.nguon}))
+}
+
+/// Hỏi các nhà cung cấp tra được web, hoặc đúng model `neu`. Dùng chung cho `/v1/search` và công cụ tìm web của trợ lý.
+pub(crate) async fn tim(nguoi: &NguoiHoi, neu: Option<&str>, hoi: &str, so_trich: usize) -> Result<KetQuaTim, LoiApi> {
     let gui = json!({"web_search_options": {}, "messages": [
         {"role": "system", "content": "Search the web before answering. Answer in the language of the question. Cite every source you used as a Markdown link with its full URL. If the web gives no answer, say so; never invent a source."},
         {"role": "user", "content": hoi}]});
-    let nguoi = NguoiHoi { state: state.clone(), danh_tinh, snap, duong: DUONG };
-    let nhan = |tin: &Value| tin["content"].as_str().filter(|c| !c.trim().is_empty()).map(|c| (c.trim().to_string(), nguon(c, &tin["annotations"])));
-    let (model, (chu, ds)) = nguoi.chat(neu, "tra web", |n| n.tim_web(), gui, nhan).await?;
-    Ok(json!({"object": "search.result", "model": model, "answer": chu, "sources": ds}))
+    let nhan = |tin: &Value| {
+        let c = tin["content"].as_str().filter(|c| !c.trim().is_empty())?;
+        let nguon = nguon(c, &tin["annotations"]);
+        let trich = nguon.iter().take(so_trich).map(|n| trich(c, &tin["annotations"], n["url"].as_str().unwrap_or(""))).collect::<Vec<_>>();
+        Some((c.trim().to_string(), nguon, trich))
+    };
+    let (model, (chu, nguon, trich)) = nguoi.chat(neu, "tra web", |n| n.tim_web(), gui, nhan).await?;
+    Ok(KetQuaTim { model, chu, nguon, trich })
+}
+
+/// Dòng của câu trả lời dẫn tới `url` (theo vị trí trong `annotations`, không có thì chỗ ghi địa chỉ), liên kết Markdown chỉ giữ chữ.
+fn trich(chu: &str, chu_thich: &Value, url: &str) -> String {
+    static LIEN_KET: LazyLock<Option<regex::Regex>> =
+        LazyLock::new(|| regex::Regex::new(r"\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)").ok());
+    let c = chu_thich.as_array().into_iter().flatten().map(|c| &c["url_citation"]).find(|c| c["url"] == url);
+    let dau_trich = c.and_then(|c| c["start_index"].as_u64()).and_then(|i| chu.char_indices().nth(usize::try_from(i).ok()?));
+    let Some(vt) = dau_trich.map(|x| x.0).or_else(|| duong_dan(chu).find(|(_, u)| *u == url).map(|(i, _)| i)) else {
+        return String::new();
+    };
+    let dau = chu[..vt].rfind('\n').map_or(0, |i| i + 1);
+    let het = chu[vt..].find('\n').map_or(chu.len(), |i| vt + i);
+    let dong = &chu[dau..het];
+    let Some(mau) = LIEN_KET.as_ref() else { return String::new() };
+    // Giữ vị trí dẫn nguồn sau khi bỏ địa chỉ Markdown.
+    let mut moc = vt - dau;
+    let mut bo = 0;
+    for cap in mau.captures_iter(dong) {
+        let (Some(link), Some(ten)) = (cap.get(0), cap.get(1)) else { continue };
+        if link.start() > vt - dau {
+            break;
+        }
+        if link.end() > vt - dau {
+            moc = link.start();
+            break;
+        }
+        bo += link.len() - ten.len();
+    }
+    let sach = mau.replace_all(dong, "$1");
+    let moc = moc.saturating_sub(bo);
+    // Để ý ngay trước liên kết vẫn còn trong phần ngắn mà trợ lý nhận.
+    let tu = sach[..moc].char_indices().rev().nth(159).map_or(0, |(i, _)| i);
+    sach[tu..].trim().chars().take(TRAN_TRICH).collect()
+}
+
+/// Vị trí và địa chỉ đầy đủ, dùng chung khi lấy nguồn và tìm đoạn trích.
+fn duong_dan(chu: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut da_doc = 0;
+    chu.match_indices("http").filter_map(move |(i, _)| {
+        if i < da_doc || !(chu[i..].starts_with("https://") || chu[i..].starts_with("http://")) {
+            return None;
+        }
+        let url = &chu[i..];
+        // Dấu ngoặc chỉ thuộc địa chỉ khi nó được mở ngay trong địa chỉ.
+        let mut mo = 0_i32;
+        let het = url.char_indices().find(|&(j, c)| {
+            if c.is_whitespace() || matches!(c, '<' | '>' | '"' | ']' | '[' | '`') {
+                return true;
+            }
+            if c == ',' && (url[j + 1..].starts_with("https://") || url[j + 1..].starts_with("http://")) {
+                return true;
+            }
+            mo += i32::from(c == '(') - i32::from(c == ')');
+            mo < 0
+        });
+        let url = het.map_or(url, |(j, _)| &url[..j]);
+        da_doc = i + url.len();
+        Some((i, url.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_'])))
+    })
 }
 
 /// Nguồn từ `annotations`, rồi các đường dẫn nằm trong câu trả lời; mỗi địa chỉ một lần.
 fn nguon(chu: &str, chu_thich: &Value) -> Vec<Value> {
     let mut ra: Vec<Value> = Vec::new();
+    let mut da = HashSet::new();
     let mut them = |url: &str, ten: &str| {
-        if reqwest::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| h.contains('.'))) && !ra.iter().any(|n| n["url"] == url) {
+        if reqwest::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| h.contains('.'))) && da.insert(url.to_string()) {
             ra.push(json!({"title": ten.trim(), "url": url}));
         }
     };
@@ -51,15 +136,7 @@ fn nguon(chu: &str, chu_thich: &Value) -> Vec<Value> {
         let c = &c["url_citation"];
         them(c["url"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or(""));
     }
-    for (i, _) in chu.match_indices("http") {
-        let url = chu[i..].split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | ']' | '[' | '`')).next().unwrap_or("");
-        // Dấu ngoặc chỉ thuộc địa chỉ khi nó được mở ngay trong địa chỉ.
-        let mut mo = 0_i32;
-        let het = url.char_indices().find(|(_, c)| {
-            mo += i32::from(*c == '(') - i32::from(*c == ')');
-            mo < 0
-        });
-        let url = het.map_or(url, |(j, _)| &url[..j]).trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_']);
+    for (i, url) in duong_dan(chu) {
         let ten = chu[..i].strip_suffix("](").and_then(|t| t.rsplit_once('[')).map_or("", |t| t.1);
         them(url, ten);
     }
@@ -81,5 +158,36 @@ mod tests {
                 json!({"title": "", "url": "https://b.vn/x?y=1"}), json!({"title": "", "url": "https://c.vn/z"}),
             ]
         );
+    }
+
+    #[test]
+    fn dau_phay_ngan_hai_nguon_khong_can_khoang_trang() {
+        let chu = "Xem https://a.example/x,y,http://b.example/z,https://c.example/?u=https://d.example/x.";
+        assert_eq!(nguon(chu, &Value::Null), [
+            json!({"title": "", "url": "https://a.example/x,y"}),
+            json!({"title": "", "url": "http://b.example/z"}),
+            json!({"title": "", "url": "https://c.example/?u=https://d.example/x"}),
+        ]);
+        assert_eq!(trich(chu, &Value::Null, "http://b.example/z"), chu);
+    }
+
+    #[test]
+    fn trich_dung_dia_chi_va_y_o_cuoi_dong_dai() {
+        let chu = "Bài khác https://a.example/x\nTrang chủ https://a.example";
+        assert_eq!(trich(chu, &Value::Null, "https://a.example"), "Trang chủ https://a.example");
+        let chu = format!("{} [Nguồn trước](https://b.example/x) Ngoại lệ ở cuối [Nguồn sau](https://a.example/x).", "Chữ đầu. ".repeat(100));
+        let doan = trich(&chu, &Value::Null, "https://a.example/x");
+        assert!(doan.chars().count() <= TRAN_TRICH, "{doan}");
+        assert!(doan.chars().take(240).collect::<String>().contains("Ngoại lệ ở cuối Nguồn sau."), "{doan}");
+        assert!(!doan.contains("https://"), "{doan}");
+    }
+
+    #[test]
+    fn trich_la_dong_dan_toi_nguon() {
+        let chu = "Mở đầu.\n- Giá 80 theo [Báo (A)](https://a.vn/V_(x)).\nKết.";
+        assert_eq!(trich(chu, &Value::Null, "https://a.vn/V_(x)"), "- Giá 80 theo Báo (A).");
+        let ct = json!([{"url_citation": {"url": "https://b.vn", "start_index": 0, "end_index": 7}}]);
+        assert_eq!(trich(chu, &ct, "https://b.vn"), "Mở đầu.");
+        assert_eq!(trich(chu, &Value::Null, "https://c.vn"), "");
     }
 }

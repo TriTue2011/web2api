@@ -3,25 +3,28 @@
 use serde_json::Value;
 
 /// Gom các dòng `data:` của một sự kiện tới dòng trống. Chuẩn SSE cho phép một JSON trải trên nhiều dòng; đọc rời từng dòng thì
-/// mất nội dung mà không báo gì. Mỗi dòng tự nó đã là JSON trọn vẹn thì nhận ngay, không bắt chờ dòng trống.
+/// mất nội dung mà không báo gì. Mỗi dòng tự nó đã là JSON trọn vẹn thì nhận ngay, không bắt chờ dòng trống. Sự kiện nhiều dòng chỉ
+/// thử đọc MỘT lần ở dòng trống: thử lại sau từng dòng thì nguồn gửi hàng trăm nghìn dòng ngắn sẽ chiếm trọn một nhân CPU.
 #[derive(Default)]
-struct SuKien(Vec<u8>);
+pub(crate) struct SuKien(Vec<u8>);
 
 impl SuKien {
-    fn nhan(&mut self, dong: &[u8], ra: &mut Vec<Value>) {
+    pub(crate) fn nhan(&mut self, dong: &[u8], ra: &mut Vec<Value>) {
         if dong.is_empty() {
+            ra.extend(serde_json::from_slice::<Value>(&self.0).ok());
             self.0.clear();
             return;
         }
-        let Some(d) = dong.strip_prefix(b"data:") else { return };
-        if !self.0.is_empty() {
-            self.0.push(b'\n');
+        let Some(d) = dong.strip_prefix(b"data:").map(<[u8]>::trim_ascii) else { return };
+        if self.0.is_empty() {
+            match serde_json::from_slice(d) {
+                Ok(v) => ra.push(v),
+                Err(_) => self.0.extend_from_slice(d),
+            }
+            return;
         }
-        self.0.extend_from_slice(d.trim_ascii());
-        if let Ok(v) = serde_json::from_slice(&self.0) {
-            ra.push(v);
-            self.0.clear();
-        }
+        self.0.push(b'\n');
+        self.0.extend_from_slice(d);
     }
 }
 
@@ -57,11 +60,13 @@ impl DocSse {
                 None => self.dem.push(b'\n'),
             }
             let mut ds = Vec::new();
-            while let Some(i) = self.dem.iter().position(|b| *b == b'\n') {
-                let du = self.dem.split_off(i + 1);
-                let dong = std::mem::replace(&mut self.dem, du);
-                self.su_kien.nhan(dong.trim_ascii(), &mut ds);
+            // Bỏ phần đã đọc MỘT lần ở cuối: chép lại phần đuôi sau từng dòng thì một khúc toàn dòng ngắn tốn bậc hai.
+            let mut dau = 0;
+            while let Some(i) = self.dem[dau..].iter().position(|b| *b == b'\n') {
+                self.su_kien.nhan(self.dem[dau..dau + i].trim_ascii(), &mut ds);
+                dau += i + 1;
             }
+            self.dem.drain(..dau);
             if het {
                 self.su_kien.nhan(b"", &mut ds);
             }

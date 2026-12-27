@@ -1,0 +1,45 @@
+{
+ "cung_cap": [
+  "thiet_bi"
+ ],
+ "giao_dien": {
+  "khu": "doi_song",
+  "muc": "cong-cu-ngoai",
+  "nhan": "Công cụ ngoài"
+ },
+ "giao_thuc": "mcp-http",
+ "hang": "A",
+ "id": "mcp-ngoai",
+ "loai": "tien_ich",
+ "loai_ten": "Tiện ích",
+ "loai_thu_tu": 44,
+ "mo_ta": "Nối máy chủ MCP của bên thứ ba (Streamable HTTP, ví dụ tài liệu Cloudflare, DeepWiki) để mỗi công cụ của nó hiện thành một thiết bị trong sổ thiết bị. Chỉ chạy trên lõi Rust. Công cụ ngoài là KHÔNG TIN ĐƯỢC: thực thể mới chờ quản trị xác nhận, đổi định nghĩa hoặc địa chỉ máy chủ thì phải duyệt lại, rủi ro mặc định «ghi» (bỏ qua readOnlyHint tự khai), kết quả luôn gắn nguon_ngoai, không tự gọi lại tools/call.",
+ "nhom_con": {
+  "id": "van-phong-va-tai-lieu",
+  "ten": "Văn phòng và tài liệu",
+  "thu_tu": 2
+ },
+ "phien_ban": "0.1.0",
+ "tai_nguyen": {
+  "dia_mb": null,
+  "ghi_chu": "Chỉ gọi ra tới đúng các máy chủ MCP quản trị đã khai (https, qua bộ kiểm SSRF của lõi, không theo chuyển hướng, ghim IP); không nghe cổng nào. Trần: 8 máy chủ, 64 công cụ mỗi máy, phản hồi 2 MiB, nạp 45 giây mỗi máy, kết quả công cụ 6000 ký tự. Chưa đo RAM/đĩa thật (null = chưa đo). Chưa đo với máy chủ MCP thật (chỉ test với máy giả).",
+  "gpu": false,
+  "mang_ra": [
+   "máy chủ MCP do quản trị khai trong «Danh sách máy chủ MCP» (ví dụ docs.mcp.cloudflare.com, mcp.deepwiki.com)"
+  ],
+  "ram_them_mb": null
+ },
+ "ten": "MCP ngoài (công cụ của máy chủ MCP bên thứ ba)",
+ "tien_to": "mcp_ngoai",
+ "truong_cau_hinh": [
+  {
+   "bat_buoc": true,
+   "khoa": "danh_sach_may",
+   "kieu": "bi_mat",
+   "mac_dinh": null,
+   "mo_ta": "Mảng JSON, mỗi phần tử: ten (tên ngắn của máy chủ: chữ thường, số, «-», tối đa 32 ký tự, vd 'cloudflare-docs'), url (địa chỉ MCP, bắt buộc https, không chứa tên đăng nhập, vd 'https://docs.mcp.cloudflare.com/mcp'), token (tuỳ chọn: mã truy cập gửi kiểu Bearer). Tối đa 8 máy chủ. Địa chỉ và mã có thể là bí mật nên lưu riêng trong kho bí mật, không API nào trả lại, không vào log. Mỗi công cụ của máy chủ ngoài thành một thiết bị «mcp.<ten>__<công cụ>» ở trạng thái chờ xác nhận: quản trị phải bấm xác nhận ở trang Thiết bị thì mới chạy được.",
+   "nhan": "Danh sách máy chủ MCP"
+  }
+ ],
+ "yeu_cau_goi": []
+}

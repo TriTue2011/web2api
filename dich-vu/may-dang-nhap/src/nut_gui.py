@@ -1,7 +1,15 @@
 # NGUỒN: web2api (mã nội bộ, không thuộc nguồn c2a)
-"""Gửi đúng ô vừa điền trên một form đăng nhập."""
+"""Tìm ô đang hiện và gửi đúng ô vừa điền trên một form đăng nhập."""
 
 from __future__ import annotations
+
+
+async def cho_o_hien(page, selectors: tuple[str, ...], cho_giay: float):
+    """Chờ ô ĐANG HIỆN đầu tiên khớp bất kỳ dấu hiệu nào. Chờ lần lượt từng dấu hiệu thì trang đổi tên ô là đứng im đủ hạn cho
+    mỗi dấu hiệu sai, dù ô đã hiện từ đầu. Hết hạn thì báo lỗi như ``wait_for``."""
+    o = page.locator(", ".join(selectors)).locator("visible=true").first
+    await o.wait_for(state="visible", timeout=int(cho_giay * 1000))
+    return o
 
 
 async def bam_nut_gui(page, o) -> None:

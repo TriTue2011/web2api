@@ -1,5 +1,8 @@
 """Hồi quy Chrome NV305 với web/ thật và các đường API giả trên loopback."""
 
+import re
+from pathlib import Path
+
 import pytest
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -101,8 +104,11 @@ def bam(trang, selector):
 
 
 def nhap_hop_thoai(trang, bat_2fa):
-    selector = "dialog[open] input"
+    selector = "dialog[open] input:not([hidden])"
     trang.cho(f"!!document.querySelector({selector!r})")
+    # Mật khẩu phải nằm trong form riêng có sẵn ô tên: thiếu thì trình duyệt điền tên đăng nhập vào ô tìm kiếm của trang.
+    ten = trang.js(f"[...document.querySelector({selector!r}).form.elements].filter((o) => o.autocomplete === 'username').map((o) => o.value)")
+    assert ten == ([] if bat_2fa else [trang.js("window.Khung.layNguoiDung().ten")])
     assert trang.js(f"document.querySelector({selector!r}).type") == ("text" if bat_2fa else "password")
     trang.go(selector, f"  {MA_2FA}  " if bat_2fa else MAT_KHAU)
     bam(trang, "dialog[open] button:last-of-type")
@@ -200,3 +206,12 @@ def test_vnc_hien_an_va_bat_tat_qua_step_up(trang, api_gia, rong, bat_2fa):
     bam(trang, "#o-bat-tat-man-hinh")
     trang.cho("!!document.querySelector('#o-bat-tat-man-hinh:not(:checked):not(:disabled)')")
     assert trang_thai["man_hinh"] is False
+
+
+def test_moi_o_mat_khau_deu_nam_trong_form_rieng():
+    """Ô mật khẩu ngoài form làm trình duyệt gom nó với ô chữ bất kỳ của trang rồi điền tên đăng nhập vào đó."""
+    for tep in sorted((Path(__file__).parents[1] / "web").glob("*.html")):
+        sau = 0
+        for the in re.findall(r'<form\b|</form>|<input[^>]*type="password"', tep.read_text(encoding="utf-8")):
+            sau += {"<form": 1, "</form>": -1}.get(the, 0)
+            assert sau > 0 or not the.startswith("<input"), tep.name

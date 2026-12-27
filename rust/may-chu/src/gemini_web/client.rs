@@ -44,6 +44,9 @@ pub const RPC_TAO_NOI_DUNG: &str = "hNvQH";
 /// Mã RPC truy vấn trạng thái người dùng và danh sách model khả dụng.
 pub const RPC_GET_USER_STATUS: &str = "otAQ7b";
 
+/// Mã RPC trang `/usage` dùng để lấy gói và hạn mức.
+pub const RPC_GET_USAGE_INFO: &str = "jSf9Qc";
+
 /// Chuỗi `User-Agent` trình duyệt gửi kèm yêu cầu web Gemini.
 /// User-Agent khi không có trình duyệt BotGuard. Được gắn vào máy khách HTTP ở `tao_http_client_an_toan`, không gắn ở từng lời gọi.
 pub const USER_AGENT_WEB: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -382,54 +385,100 @@ pub fn phan_tich_personal_context_disabled(val: Option<&Value>) -> Option<bool> 
     Some(!enabled)
 }
 
-/// Phân tích thân phản hồi `batchexecute` của RPC `GetUserStatus` (`otAQ7b`).
-pub fn phan_tich_ket_qua_get_user_status(body: &str) -> Result<KetQuaTrangThaiNguoiDung, LoiGeminiWeb> {
+/// Nội dung JSON mà RPC `ma` trả trong thân `batchexecute`.
+fn noi_dung_rpc(body: &str, ma: &str) -> Result<Value, LoiGeminiWeb> {
     let mut bo_dem = body.to_string();
-    let khung_list = tach_khung_batchexecute(&mut bo_dem);
-    for val in &khung_list {
+    for val in &tach_khung_batchexecute(&mut bo_dem) {
         for wrb in trich_cac_khung_wrb(val) {
             let Some(arr) = wrb.as_array() else {
                 continue;
             };
-            if arr.get(1_usize).and_then(Value::as_str) != Some(RPC_GET_USER_STATUS) {
+            if arr.get(1_usize).and_then(Value::as_str) != Some(ma) {
                 continue;
             }
             kiem_khung_wrb_loi_rpc(wrb)?;
             let Some(json_str) = arr.get(2_usize).and_then(Value::as_str) else {
                 continue;
             };
-            let part_body: Value = serde_json::from_str(json_str).map_err(|_| {
-                LoiGeminiWeb::may_chu("RPC GetUserStatus có nội dung JSON không hợp lệ")
-            })?;
-            let trang_thai =
-                TrangThaiTaiKhoan::tu_ma_so(part_body.get(14_usize).and_then(Value::as_i64));
-            let personal_context_disabled =
-                phan_tich_personal_context_disabled(part_body.get(21_usize));
-            let chua_xac_thuc = trang_thai == TrangThaiTaiKhoan::ChuaXacThuc;
-            let models = super::converter::phan_tich_models_tu_rpc(&part_body, chua_xac_thuc);
-            let tier_flags: Vec<i64> = part_body
-                .get(16_usize)
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_i64).collect())
-                .unwrap_or_default();
-            let capability_flags: Vec<i64> = part_body
-                .get(17_usize)
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_i64).collect())
-                .unwrap_or_default();
-            let capacity_mac_dinh = (!tier_flags.is_empty() || !capability_flags.is_empty())
-                .then(|| super::converter::tinh_dung_luong_model(&tier_flags, &capability_flags));
-            return Ok(KetQuaTrangThaiNguoiDung {
-                trang_thai,
-                models,
-                capacity_mac_dinh,
-                personal_context_disabled,
-            });
+            return serde_json::from_str(json_str)
+                .map_err(|_| LoiGeminiWeb::may_chu(format!("RPC {ma} có nội dung JSON không hợp lệ")));
         }
     }
-    Err(LoiGeminiWeb::may_chu(
-        "Phản hồi GetUserStatus thiếu khung otAQ7b",
-    ))
+    Err(LoiGeminiWeb::may_chu(format!("Phản hồi batchexecute thiếu khung {ma}")))
+}
+
+/// Phân tích thân phản hồi `batchexecute` của RPC `GetUserStatus` (`otAQ7b`).
+pub fn phan_tich_ket_qua_get_user_status(body: &str) -> Result<KetQuaTrangThaiNguoiDung, LoiGeminiWeb> {
+    let part_body = noi_dung_rpc(body, RPC_GET_USER_STATUS)?;
+    let trang_thai =
+        TrangThaiTaiKhoan::tu_ma_so(part_body.get(14_usize).and_then(Value::as_i64));
+    let personal_context_disabled =
+        phan_tich_personal_context_disabled(part_body.get(21_usize));
+    let chua_xac_thuc = trang_thai == TrangThaiTaiKhoan::ChuaXacThuc;
+    let models = super::converter::phan_tich_models_tu_rpc(&part_body, chua_xac_thuc);
+    let tier_flags: Vec<i64> = part_body
+        .get(16_usize)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let capability_flags: Vec<i64> = part_body
+        .get(17_usize)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let capacity_mac_dinh = (!tier_flags.is_empty() || !capability_flags.is_empty())
+        .then(|| super::converter::tinh_dung_luong_model(&tier_flags, &capability_flags));
+    Ok(KetQuaTrangThaiNguoiDung {
+        trang_thai,
+        models,
+        capacity_mac_dinh,
+        personal_context_disabled,
+    })
+}
+
+/// Một cửa sổ hạn mức của phiên web: `loai` 1 = 5 giờ, 2 = tuần.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CuaSoHanMuc {
+    pub loai: i64,
+    /// Phần đã dùng, 0–1.
+    pub da_dung: f64,
+    pub hoi_luc: Option<i64>,
+}
+
+/// Hạn mức trang `gemini.google.com/usage` hiện.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HanMucWeb {
+    pub goi: Option<&'static str>,
+    pub cua_so: Vec<CuaSoHanMuc>,
+}
+
+/// Mục loại này là số credit mua thêm, không phải một cửa sổ có phần đã dùng.
+const LOAI_CREDIT: i64 = 3;
+
+/// Phân tích thân phản hồi của RPC `GetUsageInfo` (`jSf9Qc`): `[mã gói, [[còn lại, phần đã dùng, loại, [[giây hồi]]], …], …]`.
+pub fn phan_tich_han_muc(body: &str) -> Result<HanMucWeb, LoiGeminiWeb> {
+    let v = noi_dung_rpc(body, RPC_GET_USAGE_INFO)?;
+    let goi = match v[0].as_i64() {
+        Some(1) => Some("free"),
+        Some(2) => Some("pro"),
+        Some(3 | 6) => Some("ultra"),
+        Some(4) => Some("plus"),
+        _ => None,
+    };
+    // Google đổi dạng trả thì báo hỏng để giữ số cũ, không coi là «không có hạn mức».
+    let la = || LoiGeminiWeb::may_chu(format!("RPC {RPC_GET_USAGE_INFO} trả hạn mức ở dạng chưa biết"));
+    let cua_so = v[1]
+        .as_array()
+        .ok_or_else(la)?
+        .iter()
+        .filter(|m| m[2].as_i64() != Some(LOAI_CREDIT))
+        .map(|m| {
+            let moc = &m[3][0];
+            Some(CuaSoHanMuc { loai: m[2].as_i64()?, da_dung: m[1].as_f64()?, hoi_luc: moc.as_i64().or_else(|| moc[0].as_i64()) })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(la)?;
+    Ok(HanMucWeb { goi, cua_so })
 }
 
 /// Gọi RPC `GetUserStatus` (`otAQ7b`) để lấy trạng thái tài khoản, danh sách model và capacity.
@@ -440,20 +489,43 @@ pub async fn lay_trang_thai_nguoi_dung(
     snlm0e: &str,
     timeout_dur: Duration,
 ) -> Result<KetQuaTrangThaiNguoiDung, LoiGeminiWeb> {
+    let body = goi_rpc_doc(http_client, base_url, cookies, snlm0e, timeout_dur, (RPC_GET_USER_STATUS, "[1]", "/app")).await?;
+    phan_tich_ket_qua_get_user_status(&body)
+}
+
+/// Gọi RPC `GetUsageInfo` (`jSf9Qc`) để lấy gói và hạn mức của tài khoản.
+pub async fn lay_han_muc(
+    http_client: &reqwest::Client,
+    base_url: &str,
+    cookies: &mut BTreeMap<String, String>,
+    snlm0e: &str,
+    timeout_dur: Duration,
+) -> Result<HanMucWeb, LoiGeminiWeb> {
+    let body = goi_rpc_doc(http_client, base_url, cookies, snlm0e, timeout_dur, (RPC_GET_USAGE_INFO, "[]", "/usage")).await?;
+    phan_tich_han_muc(&body)
+}
+
+/// Gọi một RPC chỉ đọc `(mã, tham số, trang nguồn)` qua `batchexecute`, trả thân phản hồi.
+async fn goi_rpc_doc(
+    http_client: &reqwest::Client,
+    base_url: &str,
+    cookies: &mut BTreeMap<String, String>,
+    snlm0e: &str,
+    timeout_dur: Duration,
+    (ma, tham_so, trang): (&str, &str, &str),
+) -> Result<String, LoiGeminiWeb> {
     let base = base_url.trim_end_matches('/');
     let url = format!("{base}/_/BardChatUi/data/batchexecute");
     let cookie_hdr = tao_header_cookie_cho_url(cookies, &url);
-    let referer = format!("{MAY_CHU_MAC_DINH}/app");
+    let referer = format!("{MAY_CHU_MAC_DINH}{trang}");
     let query_params = [
-        ("rpcids", RPC_GET_USER_STATUS),
-        ("source-path", "/app"),
+        ("rpcids", ma),
+        ("source-path", trang),
         ("hl", "vi"),
         ("rt", "c"),
     ];
-    let form_params = [
-        ("f.req", r#"[[["otAQ7b","[1]",null,"generic"]]]"#),
-        ("at", snlm0e),
-    ];
+    let yeu_cau = json!([[[ma, tham_so, null, "generic"]]]).to_string();
+    let form_params = [("f.req", yeu_cau.as_str()), ("at", snlm0e)];
 
     let tac_vu = async {
         let resp = http_client
@@ -474,9 +546,9 @@ pub async fn lay_trang_thai_nguoi_dung(
             .await
             .map_err(|e| {
                 if e.is_timeout() {
-                    LoiGeminiWeb::het_gio("hết giờ gọi GetUserStatus")
+                    LoiGeminiWeb::het_gio(format!("hết giờ gọi RPC {ma}"))
                 } else {
-                    LoiGeminiWeb::may_chu("không kết nối được khi gọi GetUserStatus")
+                    LoiGeminiWeb::may_chu(format!("không kết nối được khi gọi RPC {ma}"))
                 }
             })?;
 
@@ -490,23 +562,20 @@ pub async fn lay_trang_thai_nguoi_dung(
         if ma_http != 401_u16 && ma_http != 403_u16 {
             super::luong_moi::cap_nhat_cookies_tu_set_cookie(&resp_headers, cookies);
         }
-        LoiGeminiWeb::kiem_ma_http_voi_headers(ma_http, &resp_headers, "get_user_status")?;
+        LoiGeminiWeb::kiem_ma_http_voi_headers(ma_http, &resp_headers, ma)?;
         if status != StatusCode::OK {
             return Err(LoiGeminiWeb::may_chu(format!(
-                "GetUserStatus trả mã HTTP {ma_http}"
+                "RPC {ma} trả mã HTTP {ma_http}"
             )));
         }
 
-        const TOI_DA_USER_STATUS: usize = 4 * 1024 * 1024;
-        let body = doc_than_gioi_han(resp, TOI_DA_USER_STATUS, "GetUserStatus").await?;
-        phan_tich_ket_qua_get_user_status(&body)
+        const TOI_DA: usize = 4 * 1024 * 1024;
+        doc_than_gioi_han(resp, TOI_DA, ma).await
     };
 
     match tokio::time::timeout(timeout_dur, tac_vu).await {
         Ok(kq) => kq,
-        Err(_) => Err(LoiGeminiWeb::het_gio(
-            "hết giờ chờ phản hồi từ GetUserStatus",
-        )),
+        Err(_) => Err(LoiGeminiWeb::het_gio(format!("hết giờ chờ phản hồi từ RPC {ma}"))),
     }
 }
 
@@ -2025,7 +2094,7 @@ pub async fn init_cu_voi_cookies(
 }
 
 /// Gọi `batchexecute` ở luồng cũ với đầy đủ cookie (lọc theo host), cập nhật `Set-Cookie`,
-/// gửi kèm `header_them` đã lọc ký tự điều khiển và kiểm lỗi RPC `wrb.fr`.
+/// gửi kèm `header_them` đã lọc ký tự điều khiển và kiểm lỗi RPC `wrb.fr`. `chi_ban_cuoi`: chỉ phát bản toàn văn cuối (đường không stream).
 #[allow(clippy::too_many_arguments)]
 pub async fn generate_stream_cu_voi_cookies(
     http_client: &reqwest::Client,
@@ -2037,6 +2106,7 @@ pub async fn generate_stream_cu_voi_cookies(
     header_them: Option<&BTreeMap<String, String>>,
     max_resp_bytes: usize,
     timeout_dur: Duration,
+    chi_ban_cuoi: bool,
     tx: mpsc::Sender<String>,
 ) -> Result<(), LoiGeminiWeb> {
     let req_arr = json!([[prompt], Value::Null, [ten_model]]);
@@ -2134,7 +2204,7 @@ pub async fn generate_stream_cu_voi_cookies(
 
         let mut pending_utf8 = Vec::new();
         let mut bo_dem = String::new();
-        let mut ghep = GhepChu::default();
+        let mut ghep = GhepChu::moi(chi_ban_cuoi);
         let mut dem_khung = 0_usize;
         let mut tong_bytes = 0_usize;
 

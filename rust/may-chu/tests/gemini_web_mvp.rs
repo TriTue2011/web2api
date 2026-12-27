@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path as AxumPath, Query, State as AxumState};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -225,6 +225,8 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
                 |AxumState(st): AxumState<MockGeminiState>, headers: HeaderMap, body: axum::body::Bytes| async move {
                     let psid = tach_psid_tu_cookie_hdr(&headers);
                     let prompt = trich_prompt_tu_form(&body);
+                    // Model thật chép dấu riêng của lượt từ lời dặn, nên mock cũng vậy.
+                    let dau = prompt.split_once("```command-").and_then(|(_, d)| d.get(..8)).map(str::to_owned);
                     st.prompts_da_nhan.lock().expect("lock").push(prompt);
 
                     let hv = st
@@ -250,6 +252,13 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
                             .body(Body::from("rate limited"))
                             .expect("resp");
                     }
+                    if hv == "stream_loi" {
+                        // Đã ra một khúc chữ rồi Gemini báo lỗi giữa luồng: khung `wrb.fr` mang mã RPC ở phần tử thứ 6 (đúng khuôn
+                        // `kiem_khung_wrb_loi_rpc`; 1037 = hết hạn mức). Một JSON lạ ngoài khuôn này bị bộ đọc bỏ qua, luồng kết thúc «stop».
+                        let khung_loi = json!(["wrb.fr", "hNvQH", null, null, null, [1037]]);
+                        let out = format!(")]}}'\n{}\n{}\n", tao_khung_wrb("Xin "), khung_loi);
+                        return Response::builder().status(StatusCode::OK).body(Body::from(out)).expect("resp");
+                    }
                     if hv == "stream" {
                         let out = format!(
                             ")]}}'\n{}\n{}\n{}\n",
@@ -262,6 +271,11 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
                             .body(Body::from(out))
                             .expect("resp");
                     }
+                    // Gemini sửa đoạn đã viết: bản sau đổi chữ, hay ngắn hơn bản trước.
+                    if let Some((truoc, sau)) = hv.strip_prefix("sua:").and_then(|c| c.split_once('|')) {
+                        let out = format!(")]}}'\n{}\n{}\n", tao_khung_wrb(truoc), tao_khung_wrb(sau));
+                        return Response::builder().status(StatusCode::OK).body(Body::from(out)).expect("resp");
+                    }
                     let custom = {
                         let mut q = st.phan_hoi_tuy_chon.lock().expect("lock");
                         if q.is_empty() {
@@ -271,6 +285,7 @@ async fn chay_mock_gemini(state: MockGeminiState) -> (String, tokio::task::JoinH
                         }
                     };
                     let text = custom.unwrap_or_else(|| format!("tra-loi-cua-{psid}"));
+                    let text = dau.map_or_else(|| text.clone(), |d| text.replace("```command\n", &format!("```command-{d}\n")));
                     let out = format!(")]}}'\n{}\n", tao_khung_wrb(&text));
                     Response::builder()
                         .status(StatusCode::OK)
@@ -423,20 +438,60 @@ async fn test_models_va_chat_khong_stream_va_stream_delta() {
     mock_srv.abort();
 }
 
+/// Lỗi giữa luồng sau khi đã ra chữ: gửi sự kiện lỗi rồi đóng, KHÔNG gửi `[DONE]` (như chuyen_tiep_openai::luong_sse) — khách phân
+/// biệt được câu trả lời dở với câu trả lời đủ.
+#[tokio::test]
+async fn loi_giua_luong_khong_gui_done() {
+    let tmp = ThuMucTam::tao("mvp_loi_giua_luong");
+    let (base_url, mock_srv) = chay_mock_gemini(MockGeminiState {
+        che_do_theo_psid: HashMap::from([("psid-loi-001".to_string(), "stream_loi".to_string())]),
+        ..Default::default()
+    })
+    .await;
+    let cookie = serde_json::to_vec(&json!(["__Secure-1PSID=psid-loi-001; __Secure-1PSIDTS=ts-1"])).expect("json");
+    let cookie_str = ghi_tep_cookie_0600(tmp.path(), "cookies.json", &cookie).to_string_lossy().to_string();
+    let app = app_voi_cau_hinh(cau_hinh_tu_map(
+        tmp.path(),
+        &[("W2A_GEMINI_COOKIES_FILE", &cookie_str), ("W2A_GEMINI_BASE_URL", &base_url), ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")],
+    ));
+    for _ in 0..50 {
+        let req = Request::builder().uri("/v1/models").header("Authorization", format!("Bearer {KHOA_QT_GIA}")).body(Body::empty()).expect("req");
+        let (_, _, b) = doc_json(app.clone().oneshot(req).await.expect("resp")).await;
+        if b["data"].as_array().is_some_and(|d| !d.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/chat/completions")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(json!({"model": "gemini-web/gemini-3-flash", "stream": true, "messages": [{"role": "user", "content": "x"}]}).to_string()))
+        .expect("req");
+    let resp = app.oneshot(req).await.expect("resp");
+    let su_kien = phan_tich_sse(&to_bytes(resp.into_body(), 1024 * 1024).await.expect("đọc SSE"));
+    assert!(su_kien.iter().any(|e| e["choices"][0]["delta"]["content"] == json!("Xin ")), "{su_kien:?}");
+    assert!(su_kien.last().is_some_and(|e| e.get("error").is_some()), "sự kiện cuối phải là lỗi: {su_kien:?}");
+    assert!(!su_kien.contains(&json!("[DONE]")), "lỗi giữa luồng không được kèm [DONE]: {su_kien:?}");
+    mock_srv.abort();
+}
+
 #[tokio::test]
 async fn test_tool_calls_khu_hoi_va_stream_loc_the() {
     let tmp = ThuMucTam::tao("mvp_tools");
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let replies = Arc::new(Mutex::new(vec![
-        "[ToolCalls]\n[Call:get_weather]\n[CallParameter:location]\n```\nHanoi\n```\n[/CallParameter]\n[/Call]\n[/ToolCalls]".to_string(),
+        "```command\n{\"name\": \"get_weather\", \"arguments\": {\"location\": \"Hanoi\"}}\n```".to_string(),
         "Nhiệt độ ở Hà Nội là 28 độ C.".to_string(),
-        "Tôi kiểm tra ngay:\n[ToolCalls]\n[Call:get_weather]\n[CallParameter:location]\n```\nDa Nang\n```\n[/CallParameter]\n[/Call]\n[/ToolCalls]".to_string(),
+        "Tôi kiểm tra ngay:\n```command\n{\"name\": \"get_weather\", \"arguments\": {\"location\": \"Da Nang\"}}\n```".to_string(),
     ]));
 
     let (base_url, mock_srv) = chay_mock_gemini(MockGeminiState {
         che_do_theo_psid: HashMap::new(),
         prompts_da_nhan: Arc::clone(&prompts),
         phan_hoi_tuy_chon: replies,
+        ..Default::default()
     })
     .await;
 
@@ -470,7 +525,7 @@ async fn test_tool_calls_khu_hoi_va_stream_loc_the() {
         }
     }]);
 
-    // Lượt 1: model trả [ToolCalls] -> OpenAI trả tool_calls + finish_reason = "tool_calls"
+    // Lượt 1: model trả khối lệnh -> OpenAI trả tool_calls + finish_reason = "tool_calls"
     let req_1 = Request::builder()
         .method(Method::POST)
         .uri("/v1/chat/completions")
@@ -502,7 +557,7 @@ async fn test_tool_calls_khu_hoi_va_stream_loc_the() {
     .expect("json args");
     assert_eq!(args_1["location"], json!("Hanoi"));
 
-    // Lượt 2: gửi kết quả role=tool -> prompt phải có [ToolResults] -> câu trả lời cuối
+    // Lượt 2: gửi kết quả role=tool -> prompt phải có kết quả lệnh -> câu trả lời cuối
     let req_2 = Request::builder()
         .method(Method::POST)
         .uri("/v1/chat/completions")
@@ -538,7 +593,7 @@ async fn test_tool_calls_khu_hoi_va_stream_loc_the() {
         json!("Nhiệt độ ở Hà Nội là 28 độ C.")
     );
 
-    // Lượt 3: stream SSE với tools -> không rò thẻ [ToolCalls] ra content delta
+    // Lượt 3: stream SSE với tools -> không rò khối lệnh ra content delta
     let req_3 = Request::builder()
         .method(Method::POST)
         .uri("/v1/chat/completions")
@@ -560,8 +615,7 @@ async fn test_tool_calls_khu_hoi_va_stream_loc_the() {
         .await
         .expect("sse");
     let sse_text = std::str::from_utf8(&sse_raw).expect("utf8");
-    assert!(!sse_text.contains("[ToolCalls]"));
-    assert!(!sse_text.contains("[CallParameter:"));
+    assert!(!sse_text.contains("```command"));
     let sk = phan_tich_sse(&sse_raw);
     assert_eq!(sk.last(), Some(&json!("[DONE]")));
     assert_eq!(sk[sk.len() - 2]["choices"][0]["finish_reason"], json!("tool_calls"));
@@ -570,11 +624,121 @@ async fn test_tool_calls_khu_hoi_va_stream_loc_the() {
     }));
 
     let da_nhan = prompts.lock().expect("lock");
-    assert!(da_nhan[0].contains("Tool `get_weather`"));
-    assert!(da_nhan[1].contains("[ToolResults]"));
-    assert!(da_nhan[1].contains("[Result:get_weather]"));
+    assert!(da_nhan[0].contains("- get_weather: Lấy thời tiết"));
+    assert!(da_nhan[1].contains("Command result (get_weather):\n{\"temp\": 28}"));
 
     mock_srv.abort();
+}
+
+/// Tài khoản bị tạm dừng trong lúc BotGuard đang chuẩn bị bằng chứng: câu hỏi không được gửi sang Google; bật lại thì gửi bình thường.
+#[tokio::test]
+async fn test_tam_dung_khi_dang_chuan_bi_thi_khong_gui_cau_hoi() {
+    use std::collections::BTreeSet;
+    type Viec = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+    async fn chay(app: Router) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("mở cổng");
+        let url = format!("http://{}", l.local_addr().expect("địa chỉ"));
+        tokio::spawn(async move { axum::serve(l, app).await });
+        url
+    }
+
+    let tmp = ThuMucTam::tao("mvp_tam_dung_sat_luc_gui");
+    let email = "gemini-gia@example.invalid";
+    let khi_chuan_bi: Viec = Arc::default();
+    let viec = Arc::clone(&khi_chuan_bi);
+    let bg_url = chay(Router::new().route(
+        "/phien/{account_id}/snapshot",
+        post(move || {
+            if let Some(f) = viec.lock().expect("khoá").take() {
+                f();
+            }
+            async { axum::Json(json!({"response": "!bg_sig_test", "salt": "salt_test"})) }
+        }),
+    ))
+    .await;
+    let da_gui = Arc::new(AtomicUsize::new(0));
+    let dem = Arc::clone(&da_gui);
+    let khi_mo_luong: Viec = Arc::default();
+    let mo_luong = Arc::clone(&khi_mo_luong);
+    let khung_hoi = Arc::new(AtomicUsize::new(0));
+    let dem_hoi = Arc::clone(&khung_hoi);
+    let ps_app = Router::new()
+        .route("/app", get(|| async {
+            r##"<script>WIZ_global_data={"SNlM0e":"snl-moi-1","cfb2h":"bl-1","FdrFJe":"123","TuX5cc":"vi","PI9WOb":"srv-1","d2zJAe":"api-1","W3Yyqf":"123456789012345678901"};</script>"##
+        }))
+        .route(
+            "/v1/processSession",
+            post(move |Query(params): Query<HashMap<String, String>>, than: String| {
+                // Khung thứ hai (`ofs=1`) là khung mang câu hỏi.
+                if than.split('&').any(|p| p == "ofs=1") {
+                    dem_hoi.fetch_add(1_usize, Ordering::Relaxed);
+                }
+                let mo_kenh = params.contains_key("$httpHeaders");
+                if !mo_kenh {
+                    dem.fetch_add(1_usize, Ordering::Relaxed);
+                }
+                async move {
+                    if mo_kenh {
+                        let bind = r##"[[0,["c","sid-moi-1"]]]"##;
+                        return ([("x-http-session-id", "gsess-moi-1")], format!("{}\n{bind}", bind.len())).into_response();
+                    }
+                    "ok".into_response()
+                }
+            })
+            .get(move || async move {
+                if let Some(f) = mo_luong.lock().expect("khoá").take() {
+                    f();
+                }
+                let k = json!([[1_i64, [tao_su_kien_protobuf_b64("Đã trả lời", true)]]]).to_string();
+                format!("{}\n{k}\n", k.len())
+            }),
+        );
+    let ps_url = chay(chung_gemini::co_model(ps_app)).await;
+
+    fs::create_dir_all(tmp.path().join("bi_mat")).expect("tạo thư mục bí mật");
+    let phien = json!({"cookie_dang_nhap_tu_dong": {email: "__Secure-1PSID=psid-tam-dung-gia; __Secure-1PSIDTS=ts-gia; SAPISID=sapi-gia-001"}});
+    ghi_tep_cookie_0600(&tmp.path().join("bi_mat"), "gemini-web.json", phien.to_string().as_bytes());
+    let ch = cau_hinh_tu_map(
+        tmp.path(),
+        &[
+            ("W2A_GEMINI_DUONG_TRUYEN", "moi"),
+            ("W2A_GEMINI_BASE_URL", &ps_url),
+            ("W2A_GEMINI_BOTGUARD_URL", &bg_url),
+            ("W2A_GEMINI_BOTGUARD_KEY", BOTGUARD_KEY_GIA),
+            ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
+        ],
+    );
+    let state = AppState::voi_crypto(ch, Arc::new(BoGiaiMaStub), Arc::new(BoBamStub)).expect("khởi tạo AppState");
+    let gemini = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "gemini-web").expect("đã đăng ký Gemini");
+    let app = tao_router(state);
+    let hoi = || {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/v1/chat/completions")
+            .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(json!({"model": "gemini-web/gemini-3-flash", "messages": [{"role": "user", "content": "Câu hỏi giả"}]}).to_string()))
+            .expect("tạo yêu cầu")
+    };
+
+    let g = Arc::clone(&gemini);
+    *khi_chuan_bi.lock().expect("khoá") = Some(Box::new(move || g.dat_tam_dung(&BTreeSet::from([email.to_string()]))));
+    let (ma, _, than) = doc_json(app.clone().oneshot(hoi()).await.expect("phản hồi")).await;
+    assert!(khi_chuan_bi.lock().expect("khoá").is_none(), "phải đi qua bước chuẩn bị: {than}");
+    assert_eq!((ma, da_gui.load(Ordering::Relaxed)), (StatusCode::SERVICE_UNAVAILABLE, 0), "{than}");
+
+    // Dừng muộn hơn nữa, lúc đang mở luồng nhận: câu hỏi vẫn chưa được rời máy.
+    gemini.dat_tam_dung(&BTreeSet::new());
+    let g = Arc::clone(&gemini);
+    *khi_mo_luong.lock().expect("khoá") = Some(Box::new(move || g.dat_tam_dung(&BTreeSet::from([email.to_string()]))));
+    let (ma, _, than) = doc_json(app.clone().oneshot(hoi()).await.expect("phản hồi")).await;
+    assert!(khi_mo_luong.lock().expect("khoá").is_none(), "phải đi qua bước mở luồng: {than}");
+    assert_eq!((ma, khung_hoi.load(Ordering::Relaxed)), (StatusCode::SERVICE_UNAVAILABLE, 0), "{than}");
+
+    gemini.dat_tam_dung(&BTreeSet::new());
+    let (ma, _, than) = doc_json(app.oneshot(hoi()).await.expect("phản hồi")).await;
+    assert_eq!((ma, &than["choices"][0]["message"]["content"]), (StatusCode::OK, &json!("Đã trả lời")), "{than}");
+    assert_eq!(khung_hoi.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
@@ -1079,4 +1243,59 @@ async fn test_duong_truyen_moi_botguard_va_process_session() {
     assert!(http_hdrs.contains("x-goog-ext-73010990-bin:"));
     assert!(http_hdrs.contains("x-goog-ext-525005358-bin:"));
     assert!(terminated.load(Ordering::Relaxed) >= 1_usize);
+}
+
+/// Dựng cổng với một hay nhiều tài khoản theo cách cư xử `che_do`, hỏi một câu; trả (mã, thân).
+async fn hoi_mot_cau(nhan: &str, che_do: &[&str], stream: bool) -> (StatusCode, Vec<u8>) {
+    let tmp = ThuMucTam::tao(nhan);
+    let ten = |i: usize| format!("psid-{nhan}-{i}");
+    let (base_url, mock_srv) = chay_mock_gemini(MockGeminiState {
+        che_do_theo_psid: che_do.iter().enumerate().map(|(i, c)| (ten(i), (*c).to_string())).collect(),
+        ..Default::default()
+    })
+    .await;
+    let ck: Vec<String> = (0..che_do.len()).map(|i| format!("__Secure-1PSID={}; __Secure-1PSIDTS=ts-1", ten(i))).collect();
+    let tep = ghi_tep_cookie_0600(tmp.path(), "cookies.json", json!(ck).to_string().as_bytes());
+    let app = app_voi_cau_hinh(cau_hinh_tu_map(
+        tmp.path(),
+        &[("W2A_GEMINI_COOKIES_FILE", &tep.to_string_lossy()), ("W2A_GEMINI_BASE_URL", &base_url), ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1")],
+    ));
+    let than = json!({"model": "gemini-web/gemini-3-flash", "stream": stream, "messages": [{"role": "user", "content": "chào"}]});
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/chat/completions")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(than.to_string()))
+        .expect("req");
+    let resp = app.oneshot(req).await.expect("resp");
+    let ma = resp.status();
+    let b = to_bytes(resp.into_body(), 1024 * 1024).await.expect("thân").to_vec();
+    mock_srv.abort();
+    (ma, b)
+}
+
+/// Gemini sửa đoạn đã viết thì đường không stream trả đúng bản toàn văn cuối (đổi chữ, hay ngắn hơn bản trước), kể cả khi tài khoản đầu
+/// ra chữ dở rồi hỏng và tài khoản sau làm tiếp.
+#[tokio::test]
+async fn khong_stream_tra_ban_cuoi_khi_gemini_sua_doan_da_viet() {
+    let ca: [(&str, &[&str], &str); 3] = [
+        ("sua-doi", &["sua:Xin chào Lan|Xin chào Mai!"], "Xin chào Mai!"),
+        ("sua-ngan", &["sua:Xin chào Lan nhé|Xin chào"], "Xin chào"),
+        ("sua-doi-tk", &["stream_loi", "sua:Xin chào Lan|Xin chào Mai!"], "Xin chào Mai!"),
+    ];
+    for (nhan, che_do, mong) in ca {
+        let (ma, b) = hoi_mot_cau(nhan, che_do, false).await;
+        let v: Value = serde_json::from_slice(&b).expect("json");
+        assert_eq!((ma, &v["choices"][0]["message"]["content"]), (StatusCode::OK, &json!(mong)), "{nhan}: {v}");
+    }
+}
+
+/// Đường stream không rút lại được chữ đã gửi, nên giữ cách cũ: phát tiếp từ chỗ bắt đầu khác.
+#[tokio::test]
+async fn stream_van_phat_tiep_tu_cho_khac_khi_gemini_sua() {
+    let (ma, b) = hoi_mot_cau("sua-stream", &["sua:Xin chào Lan|Xin chào Mai!"], true).await;
+    let chu: Vec<String> =
+        phan_tich_sse(&b).iter().filter_map(|e| e["choices"][0]["delta"]["content"].as_str().map(str::to_string)).collect();
+    assert_eq!((ma, chu), (StatusCode::OK, vec!["Xin chào Lan".to_string(), "Mai!".into()]));
 }

@@ -311,8 +311,11 @@ async fn nhan_lenh_dung_nguoi_mot_lan_va_tra_loi_ve_nguoi_gui() {
     m.them_thu(5, &format!("{DAU}From: ke@gian.com\r\n"), "may-la");
     m.them_thu(6, &format!("{DAU}{sep}"), "may-la\r\n\r\n> LON");
     m.them_thu(7, &format!("{DAU}{sep}"), "may-la\r\n\r\nTrân trọng");
-    // Lưu lại cấu hình thì vòng hỏi mới chạy ngay, khỏi chờ 20 giây; vòng cũ phải tự dừng.
-    assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await.0, 200);
+    // Lưu lại cấu hình thì vòng hỏi mới chạy ngay, khỏi chờ 20 giây; vòng cũ phải tự dừng. Vòng mới hỏi mỗi 1 giây (hạ sàn
+    // `poll_toi_thieu_giay` xuống 1 cho máy giả) để phần «gỡ module thì thôi hỏi» ở cuối chỉ cần chờ vài nhịp.
+    let mut cai_nhanh = m.cau_hinh(json!({"poll_seconds": 1}));
+    cai_nhanh["cau_hinh"]["poll_toi_thieu_giay"] = json!(1);
+    assert_eq!(qt(&st, "POST", CAI, cai_nhanh).await.0, 200);
     assert!(cho(|| dau() == Some(7)).await);
     let mut ds = Vec::new();
     assert!(cho(|| { ds.extend(m.da_gui()); !ds.is_empty() }).await, "không có trả lời");
@@ -324,9 +327,21 @@ async fn nhan_lenh_dung_nguoi_mot_lan_va_tra_loi_ve_nguoi_gui() {
     let doc: Vec<u32> = m.kho.lock().unwrap().thu.iter().filter(|t| t.1).map(|t| t.0).collect();
     assert_eq!(doc, [7], "chỉ thư đã chạy lệnh mới bị đánh dấu đã đọc");
 
-    // Gỡ module thì thôi hỏi thư.
+    // Nhịp 1 giây phải có tác dụng thật (sàn 20 giây cũ sẽ không cho lệnh nào tới trong 10 giây này), kẻo phần «thôi hỏi» bên
+    // dưới xanh giả vì chưa tới nhịp hỏi tiếp.
+    let n0 = m.kho.lock().unwrap().lenh.len();
+    assert!(cho(|| m.kho.lock().unwrap().lenh.len() > n0).await, "vòng hỏi không chạy lại sau 1 giây");
+    // Gỡ module thì thôi hỏi thư. Lượt hỏi đang dở lúc gỡ cho chạy nốt (số lệnh đứng yên) rồi mới tính mốc.
     assert_eq!(qt(&st, "DELETE", "/api/modules/email", Value::Null).await.0, 200);
-    let truoc = m.kho.lock().unwrap().lenh.len();
-    tokio::time::sleep(Duration::from_secs(21)).await;
+    let mut truoc = m.kho.lock().unwrap().lenh.len();
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let nay = m.kho.lock().unwrap().lenh.len();
+        if nay == truoc {
+            break;
+        }
+        truoc = nay;
+    }
+    tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(m.kho.lock().unwrap().lenh.len(), truoc);
 }

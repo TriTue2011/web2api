@@ -94,7 +94,7 @@ fn khop_voi(q: &str, t: &str, sai_dau: f64) -> f64 {
 }
 
 /// Từ không mang dấu nào (kể cả mũ, móc, «đ»), đã bỏ đuôi [`CHUA_RO`].
-fn la_tu_tran(t: &str) -> bool {
+pub(crate) fn la_tu_tran(t: &str) -> bool {
     let t = t.trim_end_matches(CHUA_RO);
     bo_dau(t) == t
 }

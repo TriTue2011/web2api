@@ -1,0 +1,245 @@
+//! Thời tiết từ Open-Meteo, không cần khoá.
+//!
+//! Chỉ gửi đi tên nơi (để tìm) hoặc toạ độ đã làm tròn. Toạ độ người dùng gõ có thể là chỗ ở nên chỉ giữ một số lẻ (khoảng 11 km).
+//! Toạ độ do danh mục địa danh trả về là của nơi công cộng, giữ hai số lẻ: làm tròn thô hơn thì sai độ cao, ở Sa Pa đo được lệch
+//! 1.000 m và gần 6 °C.
+
+use std::time::Duration;
+
+use reqwest::{Method, Url};
+use serde_json::{Value, json};
+
+use super::super::{BoiCanh, CachGoi, PhamVi, goi_http};
+use super::{khuon, mot_dong};
+use crate::so_chu::{co_cum, tach_tu_dau};
+
+pub(super) struct ThoiTiet {
+    cach: CachGoi,
+    dia_danh: String,
+    du_bao: String,
+    mac_dinh: String,
+}
+
+struct Noi {
+    ten: String,
+    vi_do: String,
+    kinh_do: String,
+}
+
+/// Mã thời tiết WMO 4677 mà Open-Meteo dùng.
+fn troi(ma: Option<i64>) -> &'static str {
+    match ma {
+        Some(0) => "trời quang",
+        Some(1) => "ít mây",
+        Some(2) => "mây rải rác",
+        Some(3) => "nhiều mây",
+        Some(45 | 48) => "sương mù",
+        Some(51 | 53 | 55) => "mưa phùn",
+        Some(56 | 57) => "mưa phùn băng giá",
+        Some(61) => "mưa nhẹ",
+        Some(63) => "mưa vừa",
+        Some(65) => "mưa to",
+        Some(66 | 67) => "mưa băng giá",
+        Some(71 | 73 | 75 | 77) => "tuyết",
+        Some(80) => "mưa rào nhẹ",
+        Some(81) => "mưa rào",
+        Some(82) => "mưa rào rất to",
+        Some(85 | 86) => "mưa tuyết",
+        Some(95) => "dông",
+        Some(96 | 99) => "dông kèm mưa đá",
+        _ => "chưa rõ",
+    }
+}
+
+fn cap_so(s: &str) -> Option<(f64, f64)> {
+    let (a, b) = s.split_once(',')?;
+    Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))
+}
+
+fn toa_do(s: &str) -> Option<(f64, f64)> {
+    cap_so(s).filter(|(a, b)| a.abs() <= 90.0 && b.abs() <= 180.0)
+}
+
+/// Không gửi chuỗi giống toạ độ sang nguồn địa danh khi chưa đọc được cả cặp.
+fn giong_toa_do(s: &str) -> bool {
+    // Một chữ đứng riêng có thể là hậu tố hướng, không ngăn cách hai địa danh.
+    static TU: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| regex::Regex::new(r"\p{L}{2,}").ok());
+    s.contains('°') || TU.as_ref().is_none_or(|tu| tu.split(s).any(|phan| {
+        phan.split(|c: char| !c.is_numeric()).filter(|p| !p.is_empty()).take(2).count() == 2
+    }))
+}
+
+/// Số làm tròn để đọc (không ra «-0»); nguồn không có thì «?».
+fn tron(v: &Value) -> String {
+    v.as_f64().map_or_else(|| "?".into(), |x| format!("{:.0}", x.round() + 0.0))
+}
+
+impl ThoiTiet {
+    pub fn moi(bc: &BoiCanh<'_>) -> Self {
+        Self {
+            cach: CachGoi {
+                cho_phep_loopback: bc.cho_phep_loopback,
+                pham_vi: PhamVi::Internet,
+                kiem_tls: true,
+                het_gio: Duration::from_secs(12),
+                tran_byte: 1 << 20,
+            },
+            dia_danh: bc.goc("https://geocoding-api.open-meteo.com"),
+            du_bao: bc.goc("https://api.open-meteo.com"),
+            mac_dinh: bc.chu("noi_thoi_tiet").to_string(),
+        }
+    }
+
+    async fn goi(&self, goc: &str, duong: &str, hoi: &[(&str, &str)]) -> Result<Value, String> {
+        let url = Url::parse_with_params(&format!("{goc}{duong}"), hoi).map_err(|_| "Địa chỉ nguồn thời tiết không hợp lệ.")?;
+        let gan = |y: reqwest::RequestBuilder| y.header("user-agent", concat!("web2api/", env!("CARGO_PKG_VERSION")));
+        let t = tokio::time::timeout(self.cach.het_gio, goi_http(self.cach, Method::GET, url.as_str(), gan))
+            .await
+            .map_err(|_| "Nguồn thời tiết không trả lời kịp.")?
+            .map_err(|e| format!("Không hỏi được nguồn thời tiết: {}.", e.cau()))?;
+        match t.ma {
+            200 => Ok(t.json()),
+            429 => Err("Nguồn thời tiết đang giới hạn số lượt hỏi, thử lại sau.".into()),
+            ma => Err(format!("Nguồn thời tiết trả lời HTTP {ma}.")),
+        }
+    }
+
+    async fn tim_ten(&self, ten: &str) -> Result<Vec<Value>, String> {
+        let v = self.goi(&self.dia_danh, "/v1/search", &[("name", ten), ("count", "10"), ("language", "vi"), ("format", "json")]).await?;
+        // Không thấy nơi nào thì nguồn bỏ hẳn trường `results`.
+        match v.get("results") {
+            Some(Value::Array(ds)) => Ok(ds.clone()),
+            None if v.is_object() && v.get("error").is_none() => Ok(Vec::new()),
+            _ => Err("Nguồn địa danh trả dữ liệu không đúng dạng.".into()),
+        }
+    }
+
+    async fn danh_sach(&self, hoi: &str) -> Result<Vec<Value>, String> {
+        if giong_toa_do(hoi) {
+            return Err("Toạ độ không hợp lệ: hãy nhập vĩ độ và kinh độ dạng hai số cách nhau bằng dấu phẩy.".into());
+        }
+        let hoi = hoi.trim_end_matches(|c: char| c == ',' || c.is_whitespace());
+        if hoi.is_empty() {
+            return Err("Chưa có tên nơi cần tìm.".into());
+        }
+        let mut ds = self.tim_ten(hoi).await?;
+        if let Some((dau, vung)) = hoi.split_once(',') {
+            let vung = tach_tu_dau(vung.split(',').next().unwrap_or(""));
+            if vung.is_empty() {
+                return self.tim_ten(dau.trim()).await;
+            }
+            let dung_vung = |r: &Value| ["admin1", "admin2", "country"].iter().any(|k| r[*k].as_str().is_some_and(|t| co_cum(t, &vung)));
+            ds.retain(dung_vung);
+            // Nguồn có thể đòi tên tỉnh đúng từng chữ: tìm lại bằng phần đầu.
+            if ds.is_empty() {
+                ds = self.tim_ten(dau.trim()).await?;
+                ds.retain(dung_vung);
+            }
+        }
+        Ok(ds)
+    }
+
+    /// Nơi khớp nhất và những nơi khác trùng tên.
+    async fn tim_noi(&self, hoi: &str) -> Result<(Noi, Vec<String>), String> {
+        if cap_so(hoi).is_some() {
+            let (a, b) = toa_do(hoi).ok_or("Toạ độ không hợp lệ: vĩ độ từ -90 đến 90, kinh độ từ -180 đến 180.")?;
+            return Ok((Noi { ten: "toạ độ đã cho".into(), vi_do: format!("{a:.1}"), kinh_do: format!("{b:.1}") }, Vec::new()));
+        }
+        Self::chon_noi(self.danh_sach(hoi).await?)
+    }
+
+    fn chon_noi(ds: Vec<Value>) -> Result<(Noi, Vec<String>), String> {
+        let ten = |r: &Value| {
+            let mut p: Vec<String> = Vec::new();
+            for k in ["name", "admin2", "admin1", "country"] {
+                let t = mot_dong(r[k].as_str().unwrap_or(""), 60);
+                if !t.is_empty() && !p.contains(&t) {
+                    p.push(t);
+                }
+            }
+            p.join(", ")
+        };
+        let dau = ds.iter().find_map(|r| {
+            let (a, b) = (r["latitude"].as_f64()?, r["longitude"].as_f64()?);
+            Some(Noi { ten: ten(r), vi_do: format!("{a:.2}"), kinh_do: format!("{b:.2}") })
+        });
+        let dau = dau.ok_or("Không thấy nơi này trong danh mục địa danh. Thử tên khác, hoặc tên tỉnh, thành phố gần nhất; đừng lấy nơi trùng tên ở tỉnh khác.")?;
+        let mut khac: Vec<String> = Vec::new();
+        for r in &ds {
+            let t = ten(r);
+            if t != dau.ten && !khac.contains(&t) && khac.len() < 3 {
+                khac.push(t);
+            }
+        }
+        Ok((dau, khac))
+    }
+
+    pub async fn kiem(&self) -> Result<(), String> {
+        if self.mac_dinh.is_empty() {
+            return Ok(());
+        }
+        if cap_so(&self.mac_dinh).is_some() || giong_toa_do(&self.mac_dinh) {
+            return self.tim_noi(&self.mac_dinh).await.map(|_| ());
+        }
+        // Nguồn lỗi không cản cài các công cụ khác; khi xem sẽ hỏi lại và báo lỗi.
+        match self.danh_sach(&self.mac_dinh).await {
+            Ok(ds) => Self::chon_noi(ds).map(|_| ()),
+            Err(_) => Ok(()),
+        }
+    }
+
+    pub async fn xem(&self, noi: &str, so_ngay: usize) -> Result<Value, String> {
+        let hoi = if noi.is_empty() { self.mac_dinh.as_str() } else { noi };
+        if hoi.is_empty() {
+            return Err("Chưa biết xem thời tiết ở đâu: hãy hỏi người dùng tên nơi, hoặc đặt «Nơi xem thời tiết» trong cài đặt module.".into());
+        }
+        let (mut cho, mut khac) = self.tim_noi(hoi).await?;
+        if noi.is_empty() {
+            // Nơi mặc định thường là nơi ở: không đưa tên cho AI bên ngoài hay vào nhóm chat.
+            (cho.ten, khac) = ("nơi mặc định".into(), Vec::new());
+        }
+        let ngay = so_ngay.to_string();
+        let v = self.goi(&self.du_bao, "/v1/forecast", &[
+            ("latitude", cho.vi_do.as_str()),
+            ("longitude", cho.kinh_do.as_str()),
+            ("current", "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m"),
+            ("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max"),
+            ("forecast_days", ngay.as_str()),
+            ("timezone", "auto"),
+        ]).await?;
+        let (n, d) = (&v["current"], &v["daily"]);
+        let ds = d["time"].as_array().filter(|ds| !ds.is_empty() && ds.len() >= so_ngay && n["temperature_2m"].is_number()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng hoặc thiếu ngày dự báo.")?;
+        let mut muc = vec![(
+            format!("Bây giờ: {}, {}°C, cảm giác {}°C", troi(n["weather_code"].as_i64()), tron(&n["temperature_2m"]), tron(&n["apparent_temperature"])),
+            format!("Độ ẩm {}%, gió {} km/h, giật {} km/h", tron(&n["relative_humidity_2m"]), tron(&n["wind_speed_10m"]), tron(&n["wind_gusts_10m"])),
+        )];
+        for (i, t) in ds.iter().take(so_ngay).enumerate() {
+            let t = t.as_str().and_then(|t| chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d").ok()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng.")?;
+            muc.push((
+                format!("{}: {}, {}–{}°C", t.format("%d/%m"), troi(d["weather_code"][i].as_i64()), tron(&d["temperature_2m_min"][i]), tron(&d["temperature_2m_max"][i])),
+                format!("Khả năng mưa {}%, lượng mưa {} mm, gió giật {} km/h", tron(&d["precipitation_probability_max"][i]), tron(&d["precipitation_sum"][i]), tron(&d["wind_gusts_10m_max"][i])),
+            ));
+        }
+        let mut ra = json!({"ok": true, "noi": cho.ten, "trinh_bay": khuon(&format!("🌤️ THỜI TIẾT {}", cho.ten.to_uppercase()), &muc, ""),
+            "luc": n["time"].as_str().map(|t| mot_dong(t, 20)), "nguon": "Open-Meteo.com", "nguon_ngoai": true});
+        if !khac.is_empty() {
+            ra["noi_khac"] = json!(khac);
+            ra["ghi_chu"] = json!("Có nơi khác trùng tên: nói rõ đang xem nơi nào, và hỏi lại nếu người dùng có thể muốn nơi kia.");
+        }
+        Ok(ra)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doc_toa_do_va_lam_tron() {
+        assert_eq!(toa_do("1.25, -2.75"), Some((1.25, -2.75)));
+        for s in ["Đà Lạt, Lâm Đồng", "91, 10", "10", "nan, 5"] {
+            assert_eq!(toa_do(s), None, "{s}");
+        }
+        assert_eq!([tron(&json!(-0.4)), tron(&json!(19.6)), tron(&Value::Null)], ["0", "20", "?"]);
+    }
+}

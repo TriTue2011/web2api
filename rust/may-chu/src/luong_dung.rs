@@ -16,14 +16,42 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
-use crate::api_tai_khoan::kho_tk::{REL_LUONG_DUNG, doc_kho_tai_khoan, ngay_utc_tu_unix};
+use crate::api_tai_khoan::kho_tk::{BangPhanLoaiAi, REL_LUONG_DUNG, doc_kho_tai_khoan, ngay_utc_tu_unix};
+use crate::api_tai_khoan::tuyen_luu::nha_lien_ket;
 use crate::be_tai_khoan::LyDo;
 use crate::thoi_gian::unix_now_secs;
 
 const TRAN_NGAY: usize = 90;
 const TRAN_TAI_KHOAN: usize = 500;
 const CHO_MAC_DINH: i64 = 3600;
-const O_NGAY: [&str; 6] = ["luot", "token_vao", "token_ra", "loi_han_muc", "loi_het_phien", "loi_khac"];
+const O_NGAY: [&str; 7] = ["luot", "token_vao", "token_ra", "loi_han_muc", "loi_het_phien", "loi_khac", "khach_ngat"];
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Token {
+    vao: u64,
+    ra: u64,
+}
+
+impl Token {
+    /// Cộng các phản hồi riêng trong cùng một lượt.
+    pub(crate) fn cong(&mut self, khac: Self) {
+        self.vao = self.vao.saturating_add(khac.vao);
+        self.ra = self.ra.saturating_add(khac.ra);
+    }
+
+    /// Số liệu cuối lượt, không cộng dồn các khung báo lại cùng một số.
+    pub(crate) fn nhan(&mut self, usage: &Value) {
+        if usage["uoc_tinh"] == true {
+            return;
+        }
+        if let Some(n) = usage["prompt_tokens"].as_u64().or_else(|| usage["input_tokens"].as_u64()) {
+            self.vao = n;
+        }
+        if let Some(n) = usage["completion_tokens"].as_u64().or_else(|| usage["output_tokens"].as_u64()) {
+            self.ra = n;
+        }
+    }
+}
 
 static KHOA: Mutex<()> = Mutex::new(());
 
@@ -32,6 +60,7 @@ static KHOA: Mutex<()> = Mutex::new(());
 struct Luot {
     phuc_vu: Option<String>,
     loi: Vec<(String, u16, Option<i64>)>,
+    token: Token,
 }
 
 type O = Arc<Mutex<Luot>>;
@@ -43,7 +72,25 @@ tokio::task_local! {
 /// Nhà cung cấp gọi khi đã chọn tài khoản cho lượt này (gọi lại khi đổi tài khoản: tài khoản cuối cùng được tính).
 /// Ngoài một lượt do cổng bọc (ví dụ việc nền) thì không làm gì.
 pub fn bao_phuc_vu(email: &str) {
-    let _ = PHUC_VU.try_with(|c| c.lock().unwrap_or_else(PoisonError::into_inner).phuc_vu = Some(email.to_owned()));
+    bao_phuc_vu_voi_token(email, Token::default());
+}
+
+pub(crate) fn bao_phuc_vu_voi_token(email: &str, token: Token) {
+    let _ = PHUC_VU.try_with(|c| {
+        let mut luot = c.lock().unwrap_or_else(PoisonError::into_inner);
+        luot.phuc_vu = Some(email.to_owned());
+        luot.token = token;
+    });
+}
+
+/// Giữ đúng lượt khi nguồn báo số liệu sau lúc mở luồng, kể cả khi khách không xin `usage`.
+pub(crate) fn nhan_usage() -> impl Fn(&Value) {
+    let o = PHUC_VU.try_with(Arc::clone).ok();
+    move |usage| {
+        if let Some(o) = &o {
+            o.lock().unwrap_or_else(PoisonError::into_inner).token.nhan(usage);
+        }
+    }
 }
 
 /// Nhà cung cấp gọi khi một tài khoản hỏng giữa lượt rồi đổi sang tài khoản khác (như bản Python ghi mỗi lần thử): tài khoản
@@ -74,24 +121,35 @@ pub fn mang_theo<F: Future>(f: F) -> impl Future<Output = F::Output> {
 pub(crate) struct BaoCao {
     loi: Vec<(String, u16, Option<i64>)>,
     phuc_vu: Option<String>,
+    o: O,
+}
+
+impl BaoCao {
+    pub(crate) fn nhan_usage(&self, usage: &Value) {
+        self.o.lock().unwrap_or_else(PoisonError::into_inner).token.nhan(usage);
+    }
 }
 
 /// Chạy một lượt gọi và trả kèm những gì nhà cung cấp đã báo.
 pub(crate) async fn trong_luot<F: Future>(f: F) -> (F::Output, BaoCao) {
     let o: O = Arc::default();
     let kq = PHUC_VU.scope(Arc::clone(&o), f).await;
-    let Luot { phuc_vu, loi } = std::mem::take(&mut *o.lock().unwrap_or_else(PoisonError::into_inner));
-    (kq, BaoCao { loi, phuc_vu })
+    let (phuc_vu, loi) = {
+        let mut luot = o.lock().unwrap_or_else(PoisonError::into_inner);
+        (luot.phuc_vu.take(), std::mem::take(&mut luot.loi))
+    };
+    (kq, BaoCao { loi, phuc_vu, o })
 }
 
 /// Ghi sổ cho tài khoản đã lưu của `module_id`: mỗi lỗi giữa lượt một dòng, rồi kết quả cuối (`ma`, `hoi_sau` = `retry-after`)
 /// cho tài khoản phục vụ — trừ khi lượt hỏng và tài khoản ấy đã có dòng lỗi của chính nó (không đếm hai lần).
 pub(crate) async fn ghi(state: &AppState, module_id: &str, bc: BaoCao, ma: u16, hoi_sau: Option<i64>) {
-    let mut dong = bc.loi;
+    let token = bc.o.lock().unwrap_or_else(PoisonError::into_inner).token;
+    let mut dong: Vec<_> = bc.loi.into_iter().map(|(e, ma, cho)| (e, ma, cho, Token::default())).collect();
     if let Some(e) = bc.phuc_vu
-        && ((200..300).contains(&ma) || !dong.iter().any(|(x, ..)| *x == e))
+        && ((200..300).contains(&ma) || ma == 499 || !dong.iter().any(|(x, ..)| *x == e))
     {
-        dong.push((e, ma, hoi_sau));
+        dong.push((e, ma, hoi_sau, token));
     }
     if dong.is_empty() {
         return;
@@ -100,9 +158,9 @@ pub(crate) async fn ghi(state: &AppState, module_id: &str, bc: BaoCao, ma: u16, 
     let _ = tokio::task::spawn_blocking(move || {
         let Ok(kho) = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()) else { return };
         let bay_gio = unix_now_secs();
-        for (email, ma, hoi_sau) in dong {
-            let Some(id) = tim_ma(&kho, &module_id, &email) else { continue };
-            if let Err(e) = ghi_vao_so(&state.cau_hinh.data_dir, &id, ma, hoi_sau, bay_gio) {
+        for (email, ma, hoi_sau, token) in dong {
+            let Some((id, chinh)) = tim_ma(&state, &kho, &module_id, &email) else { continue };
+            if let Err(e) = ghi_vao_so(&state.cau_hinh.data_dir, &id, chinh, ma, hoi_sau, bay_gio, token) {
                 tracing::warn!(chi_tiet = %e, "sổ lượng dùng: không ghi được (bỏ qua, không chặn lượt gọi)");
             }
         }
@@ -115,17 +173,26 @@ pub(crate) fn giay(retry_after: Option<&str>) -> Option<i64> {
     retry_after?.trim().parse::<i64>().ok().filter(|s| *s >= 0)
 }
 
-fn tim_ma(kho: &Map<String, Value>, module_id: &str, email: &str) -> Option<String> {
+/// Tài khoản đã lưu ứng với email vừa phục vụ, kèm `true` khi `module_id` là module gốc của nó. Đường nối thêm vào tài khoản của
+/// module khác (cùng nhóm, đúng như trang Tài khoản ghép) thì trả tài khoản ấy với `false`.
+fn tim_ma(state: &AppState, kho: &Map<String, Value>, module_id: &str, email: &str) -> Option<(String, bool)> {
     let email = email.trim();
-    kho.iter()
-        .find(|(_, b)| {
-            let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("");
-            s("loai") != "nhap" && s("module_id") == module_id && !email.is_empty() && s("email").eq_ignore_ascii_case(email)
-        })
-        .map(|(id, _)| id.clone())
+    if email.is_empty() {
+        return None;
+    }
+    let s = |b: &Value, k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    let cung: Vec<_> = kho.iter().filter(|(_, b)| s(b, "loai") != "nhap" && s(b, "email").eq_ignore_ascii_case(email)).collect();
+    if let Some((id, _)) = cung.iter().find(|(_, b)| s(b, "module_id") == module_id) {
+        return Some(((*id).clone(), true));
+    }
+    let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
+    cung.into_iter()
+        .find(|(_, b)| b.as_object().and_then(|b| nha_lien_ket(state, &bang, b)).is_some_and(|n| n.id() == module_id))
+        .map(|(id, _)| (id.clone(), false))
 }
 
-fn ghi_vao_so(data_dir: &Path, id: &str, ma: u16, hoi_sau: Option<i64>, bay_gio: i64) -> Result<(), String> {
+/// `chinh` = lượt đi bằng module gốc của tài khoản; hết hạn mức ở đường nối thêm không được khoá luôn module gốc.
+fn ghi_vao_so(data_dir: &Path, id: &str, chinh: bool, ma: u16, hoi_sau: Option<i64>, bay_gio: i64, token: Token) -> Result<(), String> {
     let p = crate::kho::duong_an_toan_trong_goc(data_dir, REL_LUONG_DUNG)?;
     let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
     let mut goc = match std::fs::read(&p) {
@@ -144,16 +211,19 @@ fn ghi_vao_so(data_dir: &Path, id: &str, ma: u16, hoi_sau: Option<i64>, bay_gio:
     let ban = ban.as_object_mut().ok_or("sổ hỏng")?;
     let ngay = ban.get_mut("ngay").and_then(Value::as_object_mut).ok_or("sổ hỏng")?;
     let o = ngay.entry(ngay_utc_tu_unix(bay_gio)).or_insert_with(|| Value::Object(O_NGAY.iter().map(|k| ((*k).to_owned(), json!(0))).collect()));
-    let cong = |o: &mut Value, k: &str| {
-        let cu = o.get(k).and_then(Value::as_i64).unwrap_or(0);
-        o[k] = json!(cu + 1);
+    let cong = |o: &mut Value, k: &str, n: u64| {
+        let cu = o.get(k).and_then(Value::as_u64).unwrap_or(0);
+        o[k] = json!(cu.saturating_add(n));
     };
     match ma {
-        200..=299 => cong(o, "luot"),
-        429 => cong(o, "loi_han_muc"),
-        401 | 403 => cong(o, "loi_het_phien"),
-        _ => cong(o, "loi_khac"),
+        200..=299 => cong(o, "luot", 1),
+        429 => cong(o, "loi_han_muc", 1),
+        401 | 403 => cong(o, "loi_het_phien", 1),
+        499 => cong(o, "khach_ngat", 1),
+        _ => cong(o, "loi_khac", 1),
     }
+    cong(o, "token_vao", token.vao);
+    cong(o, "token_ra", token.ra);
     if ngay.len() > TRAN_NGAY {
         let mut khoa: Vec<String> = ngay.keys().cloned().collect();
         khoa.sort();
@@ -161,7 +231,7 @@ fn ghi_vao_so(data_dir: &Path, id: &str, ma: u16, hoi_sau: Option<i64>, bay_gio:
             ngay.remove(k);
         }
     }
-    if ma == 429 {
+    if ma == 429 && chinh {
         ban.insert("het_han_muc_den".to_owned(), json!(bay_gio + hoi_sau.unwrap_or(CHO_MAC_DINH)));
     }
     ban.insert("thay_lan_cuoi".to_owned(), json!(bay_gio));
@@ -192,7 +262,7 @@ mod tests {
         let d = tam();
         let bay_gio = 1_798_000_000;
         for ma in [200, 200, 429, 401, 500] {
-            ghi_vao_so(&d, "tk-1", ma, Some(120), bay_gio).expect("ghi");
+            ghi_vao_so(&d, "tk-1", true, ma, Some(120), bay_gio, Token::default()).expect("ghi");
         }
         let so = doc_so_luong_dung(&d);
         let (dung, _) = tom_tat_dung_tu_so(&so, "tk-1", bay_gio);
@@ -201,6 +271,10 @@ mod tests {
         assert_eq!((&ngay["loi_han_muc"], &ngay["loi_het_phien"], &ngay["loi_khac"]), (&json!(1), &json!(1), &json!(1)));
         assert_eq!(so["tk-1"]["het_han_muc_den"], json!(bay_gio + 120));
         assert_eq!(so["tk-1"]["thay_lan_cuoi"], json!(bay_gio));
+        ghi_vao_so(&d, "tk-2", false, 429, Some(120), bay_gio, Token::default()).expect("ghi");
+        let so = doc_so_luong_dung(&d);
+        assert_eq!(so["tk-2"]["ngay"][ngay_utc_tu_unix(bay_gio)]["loi_han_muc"], 1);
+        assert!(so["tk-2"]["het_han_muc_den"].is_null(), "đường nối thêm hết lượt không được khoá module gốc");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -208,13 +282,35 @@ mod tests {
     fn so_hong_hay_qua_tran_khong_lam_hong_lan_ghi() {
         let d = tam();
         std::fs::write(d.join(REL_LUONG_DUNG), b"khong phai json").expect("ghi");
-        ghi_vao_so(&d, "tk-1", 429, None, 1_000_000).expect("ghi đè sổ hỏng");
+        ghi_vao_so(&d, "tk-1", true, 429, None, 1_000_000, Token::default()).expect("ghi đè sổ hỏng");
         assert_eq!(doc_so_luong_dung(&d)["tk-1"]["het_han_muc_den"], json!(1_000_000 + CHO_MAC_DINH));
         for i in 0..(TRAN_NGAY as i64 + 5) {
-            ghi_vao_so(&d, "tk-1", 200, None, 1_000_000 + i * 86_400).expect("ghi");
+            ghi_vao_so(&d, "tk-1", true, 200, None, 1_000_000 + i * 86_400, Token::default()).expect("ghi");
         }
         assert_eq!(doc_so_luong_dung(&d)["tk-1"]["ngay"].as_object().map(Map::len), Some(TRAN_NGAY));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn nhieu_phan_hoi_cong_token_moi_phan_mot_lan() {
+        let (_, bc) = trong_luot(async {
+            let mut tong = Token::default();
+            for usage in [
+                json!({"input_tokens": 11, "output_tokens": 7}),
+                Value::Null,
+                json!({"prompt_tokens": 13, "completion_tokens": 5}),
+                json!({"prompt_tokens": 100, "completion_tokens": 100, "uoc_tinh": true}),
+            ] {
+                let mut token = Token::default();
+                token.nhan(&usage);
+                token.nhan(&usage);
+                tong.cong(token);
+            }
+            bao_phuc_vu_voi_token("tai-khoan-gia", tong);
+        }).await;
+        assert_eq!(bc.phuc_vu.as_deref(), Some("tai-khoan-gia"));
+        let token = bc.o.lock().expect("khoá").token;
+        assert_eq!((token.vao, token.ra), (24, 12));
     }
 
     #[tokio::test]

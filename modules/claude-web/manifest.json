@@ -8,6 +8,14 @@
   "giao_thuc": "claude-web",
   "hang": "A",
   "id": "claude-web",
+  "han_muc_chung": [
+    {
+      "voi": "claude-code",
+      "khi": "goi_tra_phi",
+      "ghi_chu": "Gói trả phí: Claude Web và Claude Code dùng chung hạn mức.",
+      "nguon": "https://support.claude.com/en/articles/11145838-using-claude-code-with-your-claude-subscription"
+    }
+  ],
   "loai": "ai",
   "loai_ten": "AI",
   "loai_tai_khoan_ten": "Web",

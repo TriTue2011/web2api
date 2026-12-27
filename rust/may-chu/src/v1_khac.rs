@@ -153,8 +153,25 @@ fn kiem_dau_vao(duong: Duong, than: &Value) -> Result<(), LoiApi> {
     }
 }
 
+async fn chuan_hoa_giong_noi(duong: Duong, than: &mut Value) -> Result<(), LoiApi> {
+    if !matches!(duong, Duong::Noi) {
+        return Ok(());
+    }
+    let Some(chu) = than.get("input").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let chu = chu.to_string();
+    let ngon_ngu = than.get("language").and_then(Value::as_str).map(str::to_string);
+    let doc = tokio::task::spawn_blocking(move || AppState::chuan_hoa_loi_noi(&chu, ngon_ngu.as_deref()))
+        .await
+        .map_err(|_| LoiApi::new(500, "Không chuẩn hoá được văn bản.".to_string(), Some("api_error"), Some("speech_normalization_failed")))?
+        .map_err(|loi| LoiApi::new(400, loi.to_string(), None, Some("input_too_long")))?;
+    than["input"] = Value::String(doc);
+    Ok(())
+}
+
 async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
-    let YeuCauJson { danh_tinh, giu: _giu, snap, headers, than } =
+    let YeuCauJson { danh_tinh, giu: _giu, snap, headers, mut than } =
         match doc_yeu_cau_json(state, req, duong.duong_v1(), &[duong.pham_vi()]).await {
             Ok(yc) => yc,
             Err(e) => return e.into_response(),
@@ -162,6 +179,9 @@ async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
     let model_opt = than.get("model").and_then(Value::as_str).map(str::to_string);
     if let Some(ten) = combo_cua_model(&snap, model_opt.as_deref()) {
         if let Err(e) = kiem_dau_vao(duong, &than) {
+            return e.into_response();
+        }
+        if let Err(e) = chuan_hoa_giong_noi(duong, &mut than).await {
             return e.into_response();
         }
         let viec = ViecCombo { ma: duong.pham_vi(), ten: duong.viec(), duong_cuoi: duong.duong_cuoi() };
@@ -179,6 +199,9 @@ async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
         Err(e) => return e.into_response(),
     };
     if let Err(e) = kiem_dau_vao(duong, &than) {
+        return e.into_response();
+    }
+    if let Err(e) = chuan_hoa_giong_noi(duong, &mut than).await {
         return e.into_response();
     }
 
@@ -235,7 +258,7 @@ pub(crate) fn chon_va_kiem(
             ));
         }
         KetQuaChonModel::Loi { ma, code, thong_diep, .. } => {
-            return Err(LoiApi::new(ma, thong_diep, None, Some(code)));
+            return Err(crate::tuyen::loi_chon_model(snap, danh_tinh, model_opt, ma, code, thong_diep));
         }
     };
 
