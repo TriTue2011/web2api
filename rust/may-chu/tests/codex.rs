@@ -2010,6 +2010,29 @@ async fn xem_chi_tiet_tu_do_han_muc_mot_lan_va_chi_khi_duoc_nho() {
     }
 }
 
+#[tokio::test]
+async fn han_muc_hien_hanh_bo_cua_so_chinh_da_hoi_nhung_giu_mau_do() {
+    let (t, g, _, _, duong) = dung_tk_noi_codex("cx_qua_gio_hoi").await;
+    let ch = cau_hinh_tu_map(t.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"), ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX), ("WEB2API_CHO_DOC_RO", "1")]);
+    let state = AppState::moi(ch).expect("AppState");
+    let app = tao_router(state.clone());
+    *g.tra_muc.lock().expect("sổ") = Some((200, json!({"plan_type":"plus","rate_limit":{
+        "primary_window":{"used_percent":100,"reset_at":1,"limit_window_seconds":18000},
+        "secondary_window":{"used_percent":12,"reset_at":2000600000,"limit_window_seconds":604800}
+    }})));
+    let (st, ct) = api(&app, Method::GET, &format!("{duong}/chi-tiet?do=1"), Some(KHOA_QT_GIA), Value::Null).await;
+    assert_eq!(st, StatusCode::OK, "{ct}");
+    let muc = ct["han_muc"]["muc"].as_array().expect("danh sách hạn mức");
+    assert_eq!(muc.len(), 2, "{ct}");
+    assert_eq!(muc[0]["da_dung_pct"], json!(100.0), "{ct}");
+    assert_eq!(muc[0]["reset_luc"], 1);
+    assert_eq!(muc[1]["da_dung_pct"], json!(12.0), "{ct}");
+    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "openaicodex").expect("Codex");
+    let han = n.lien_ket().expect("liên kết").han_muc(&email_cua_bai("cx_qua_gio_hoi")).expect("hạn mức");
+    assert_eq!(han["da_dung_pct"], json!(12.0), "{han}");
+    assert_eq!(han["hoi_luc"].as_f64(), Some(2000600000.0));
+}
+
 /// Đo hỏng thì vẫn trả chi tiết; tài khoản tạm dừng thì không hỏi.
 #[tokio::test]
 async fn xem_chi_tiet_do_hong_van_tra_va_tam_dung_thi_khong_hoi() {
