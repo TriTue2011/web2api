@@ -810,12 +810,17 @@ async fn xoa_noi_bo(state: &AppState, req: Request) -> Result<Response, LoiApi> 
         Some(&id),
         None,
     );
-    if !ho_so.is_empty()
-        && let Some(td) = state.module_rust.trinh_duyet()
-        && let Err(e) = td.dong(&ho_so, giu_phien).await
-    {
-        tracing::warn!(loi = %e.cau, "không đóng được hồ sơ trình duyệt của danh tính vừa xoá");
-    }
+    let da_dong = if !ho_so.is_empty() && let Some(td) = state.module_rust.trinh_duyet() {
+        match td.dong(&ho_so, giu_phien).await {
+            Ok(()) => true,
+            Err(_) => {
+                tracing::warn!("không đóng được hồ sơ trình duyệt khi xoá danh tính");
+                false
+            }
+        }
+    } else {
+        false
+    };
     let mut ket_qua = json!({ "ok": true });
     if !ho_so.is_empty() && giu_phien {
         ket_qua["canh_bao"] = Value::String(
@@ -823,6 +828,13 @@ async fn xoa_noi_bo(state: &AppState, req: Request) -> Result<Response, LoiApi> 
              cả thư mục lẫn phiên đăng nhập vì workspace này có sẵn từ trước \
              khi «nhận» — kiểm tra trang Workspace nếu muốn tự xoá."
                 .to_owned(),
+        );
+    } else if !ho_so.is_empty() && !da_dong {
+        ket_qua["da_dong_ho_so"] = json!(false);
+        ket_qua["ho_so"] = json!(ho_so);
+        ket_qua["canh_bao"] = json!(
+            "Đã xoá danh tính nhưng chưa đóng hồ sơ trình duyệt. Các tài khoản có thể \
+             chưa đăng xuất — thử đóng lại hồ sơ tại trang Workspace."
         );
     } else if !ho_so.is_empty() {
         ket_qua["canh_bao"] = Value::String(
