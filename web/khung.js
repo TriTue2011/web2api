@@ -57,6 +57,7 @@
     studio_chat: { nhan: 'Chat', can: ['chat'], pham_vi: 'da_cai', thuoc: 'studio' },
     studio_anh: { nhan: 'Ảnh', can: ['anh'], pham_vi: 'da_cai', thuoc: 'studio' },
     studio_video: { nhan: 'Video', can: ['video'], pham_vi: 'da_cai', thuoc: 'studio' },
+    studio_nhac: { nhan: 'Nhạc', can: ['nhac'], pham_vi: 'da_cai', thuoc: 'studio' },
     // NV297: ba tab «khu» của thanh chính theo demo — hiện khi có module ĐÃ CÀI mang mã `khu_<tab>`. Mã này do lõi suy từ
     // cấu trúc manifest (`giao_dien` module khai, hoặc `loai`/`nhom_con`/`cung_cap`; app/kham_pha.py giao_dien_cua) và đếm
     // cùng chỗ với loại/cung_cap, nên vẫn là MỘT hàm `thieu` cho mọi điều kiện. Gỡ module cuối của khu thì tab biến mất.

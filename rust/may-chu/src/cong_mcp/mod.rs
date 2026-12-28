@@ -31,39 +31,6 @@ use crate::thoi_gian::unix_now_secs;
 use crate::xac_thuc::{self, LoaiNguoiGoi, tim_khoa_khach_theo_bam};
 use crate::xac_thuc_web::mang::ip_peer_va_hieu_luc;
 
-tokio::task_local! {
-    static NGUON_MCP: ();
-}
-
-/// Nguồn do lõi đặt, không lấy từ tên, phạm vi khoá hay tham số công cụ.
-pub(crate) fn qua_mcp() -> bool {
-    NGUON_MCP.try_with(|_| ()).is_ok()
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn nguon_mcp_chan_muc_han_che_du_quyen_quan_tri() {
-    use crate::quan_tri::thiet_bi::duoc_thay_thuc_the;
-    use crate::xac_thuc::DanhTinh;
-
-    let quan_tri = DanhTinh {
-        loai: LoaiNguoiGoi::QuanTri,
-        id: "mcp".to_string(),
-        pham_vi: vec!["mcp".to_string()],
-    };
-    let thuong = Map::new();
-    let mut han_che = Map::new();
-    han_che.insert("rieng_tu".to_string(), json!("chi_trong_nha"));
-
-    assert!(duoc_thay_thuc_the(&quan_tri, &han_che));
-    NGUON_MCP.scope((), async {
-        tokio::task::yield_now().await;
-        assert!(!duoc_thay_thuc_the(&quan_tri, &han_che));
-        assert!(duoc_thay_thuc_the(&quan_tri, &thuong));
-    }).await;
-    assert!(duoc_thay_thuc_the(&quan_tri, &han_che));
-}
-
 const PHIEN_BAN_GIAO_THUC: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 const CUA_SO_GIAY_U64: u64 = 60_u64;
 const CUA_SO_GOP_GIAY_U64: u64 = 60_u64;
@@ -1361,10 +1328,7 @@ async fn xu_ly_goi_cong_cu(
         }
         Err(phan_hoi) => return phan_hoi,
     }
-    // Gọi thẳng và gọi qua vỏ cùng mang nguồn MCP sau khi bóc tham số.
-    let ket_qua = NGUON_MCP
-        .scope((), cong_cu::goi_cong_cu(state, ten, &args, &giu))
-        .await;
+    let ket_qua = cong_cu::goi_cong_cu(state, ten, &args, &giu).await;
     drop(giu);
 
     let (mut obj, anh, la_loi) = match ket_qua {

@@ -164,6 +164,13 @@ h1.st-tieu-de{font-size:28px!important}
 </div>
 </sc-if>
 
+<sc-if value="{{t.coNhac}}">
+<div class="nhac-kq" id="{{t.idNhac}}" style="display:flex;flex-direction:column;gap:8px;max-width:440px">
+<audio controls src="{{t.nhac.src}}" aria-label="Nhạc vừa tạo" style="width:100%"></audio>
+<a class="tai-ve" id="{{t.idTaiNhac}}" href="{{t.nhac.src}}" download="{{t.nhac.ten}}">Tải nhạc về</a>
+</div>
+</sc-if>
+
 <sc-if value="{{t.isVideo}}">
 <div style="display:flex;flex-direction:column;gap:12px">
 <sc-if value="{{t.tieu}}"><div style="font-weight:500">{{t.tieu}}</div></sc-if>
@@ -203,7 +210,7 @@ h1.st-tieu-de{font-size:28px!important}
 <sc-if value="{{modelsLoi}}"><div role="alert" class="loi-tai" style="width:100%;box-sizing:border-box"><span>Không đọc được danh sách model: {{modelsLoi}}</span><button type="button" class="nut nut-nho" onClick="{{taiModels}}">Thử lại</button></div></sc-if>
 <sc-if value="{{loiDuoi}}"><div role="alert" class="bao bao-loi" id="loi-studio" style="width:100%;box-sizing:border-box"><sc-if value="{{loiThanThien}}"><strong style="display:block">{{loiThanThien}}</strong></sc-if><span>{{loi}}</span></div></sc-if>
 <sc-if value="{{coChuaKhoa}}"><div id="studio-chua-khoa" role="status" style="display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:4px 8px;max-width:100%;box-sizing:border-box;min-height:32px;padding:4px 12px;border:1px solid #EBD38F;border-radius:16px;background:#FDF6E3;color:#6B4E00;font-size:13px;overflow-wrap:anywhere;text-align:center"><span>{{chuKhoa}}</span><sc-for list="{{dsChuaKhoa}}" as="x"><a href="{{x.href}}" data-them-khoa="{{x.id}}" aria-label="{{x.aria}}" title="{{x.aria}}" style="color:#6B4E00;font-weight:600;text-decoration:underline;text-underline-offset:2px;white-space:nowrap">{{x.nhanNut}}</a></sc-for></div></sc-if>
-<sc-if value="{{tonTien}}"><p id="canh-bao-tien" style="margin:0;font-size:12px;color:var(--mute);text-align:center;text-wrap:pretty">Tạo ảnh/video thường cần gói trả phí của nhà cung cấp.</p></sc-if>
+<sc-if value="{{tonTien}}"><p id="canh-bao-tien" style="margin:0;font-size:12px;color:var(--mute);text-align:center;text-wrap:pretty">Tạo ảnh/video/nhạc thường cần gói trả phí của nhà cung cấp.</p></sc-if>
 
 <form class="oNhap soan" novalidate onSubmit="{{gui}}" style="width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:0 1px 2px rgba(24,24,22,0.04),0 12px 32px rgba(24,24,22,0.06);display:flex;flex-direction:column;position:relative;margin:0">
 <label for="o-soan" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Lời nhắn</label>
@@ -299,7 +306,8 @@ const K = window.Khung;
 const CHE_DO = [
   ['chat', 'studio_chat', 'Trò chuyện', 'chat', 'Hỏi bất kỳ điều gì, hoặc giao một việc cần làm…'],
   ['anh', 'studio_anh', 'Vẽ ảnh', 'anh', 'Tả bức ảnh bạn muốn — chủ thể, ánh sáng, phong cách…'],
-  ['video', 'studio_video', 'Tạo video', 'video', 'Tả cảnh quay: ai, ở đâu, chuyển động thế nào…']
+  ['video', 'studio_video', 'Tạo video', 'video', 'Tả cảnh quay: ai, ở đâu, chuyển động thế nào…'],
+  ['nhac', 'studio_nhac', 'Tạo nhạc', 'nhac', 'Tả bài hát: thể loại, nhạc cụ, tâm trạng, có lời hay không…']
 ];
 const HOI_VIDEO_MS = 3000;
 // Quá ngần này model thì bảng chọn có ô tìm và gập theo nơi cung cấp.
@@ -501,7 +509,8 @@ class Component extends DCLogic {
       if (r.status === 401 && (code === 'unauthorized' || code === 'invalid_api_key')) {
         K.chuyenDangNhap();
       }
-      const e = K.taoLoi(K.thongDiep(j, r.status), r.status, code);
+      const cau = duong === 'v1/audio/music' && j && j.error && j.error.message;
+      const e = K.taoLoi(laChuoi(cau) && cau ? cau : K.thongDiep(j, r.status), r.status, code);
       throw e;
     }
     return r;
@@ -511,7 +520,7 @@ class Component extends DCLogic {
 
   // ---------- lượt hội thoại ----------
   themLuot(loai, hoi, model) {
-    const t = { id: ++this._soLuot, loai, hoi, model, tra: '', anh: [], video: null, dang: true, tienDo: null };
+    const t = { id: ++this._soLuot, loai, hoi, model, tra: '', anh: [], video: null, nhac: null, dang: true, tienDo: null };
     this.setState((s) => ({ luot: s.luot.concat([t]), nhap: '', loi: '', loiCode: '', loiLuot: false }));
     this.cuon(true);
     return t.id;
@@ -554,11 +563,14 @@ class Component extends DCLogic {
     ghiDangMo(id);
     this.setState({ chatId: id, lichSu: docLichSu() });
   }
-  // Dừng việc đang chạy và bỏ hội thoại trên màn (blob video được giải phóng); việc còn chạy của phiên cũ bị bỏ qua.
+  // Bỏ hội thoại thì giải phóng blob video và nhạc, bỏ qua kết quả của phiên cũ.
   boHoiThoai() {
     this._phien++;
     if (this._ac) this._ac.abort();
-    for (const t of this.state.luot) if (t.video) URL.revokeObjectURL(t.video.src);
+    for (const t of this.state.luot) {
+      if (t.video) URL.revokeObjectURL(t.video.src);
+      if (t.nhac) URL.revokeObjectURL(t.nhac.src);
+    }
     this.setState({ dangGui: false });
   }
   napCuoc(c) {
@@ -716,6 +728,25 @@ class Component extends DCLogic {
     this.cuon(false);
   }
 
+  // ---------- nhạc ----------
+  async guiNhac(nd, model) {
+    const ph = this._phien; const con = () => ph === this._phien;
+    const id = this.themLuot('nhac', nd, model);
+    this.setState({ trangThai: 'Đang tạo nhạc, có thể mất vài phút.' });
+    try {
+      const r = await this.goiV1('v1/audio/music', { model, prompt: nd });
+      const b = await r.blob();
+      if (!con()) return;
+      const kieu = b.type.split(';')[0].trim().toLowerCase();
+      const duoi = { 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/flac': 'flac' }[kieu];
+      this.suaLuot(id, { nhac: { src: URL.createObjectURL(b), ten: 'nhac-' + id + (duoi ? '.' + duoi : '') } });
+      this.setState({ trangThai: 'Xong — nhạc ' + K.dl(b.size) + '.' });
+    } catch (e) { if (con()) this.baoLoi(e, true); }
+    if (!con()) return;
+    this.suaLuot(id, { dang: false });
+    this.cuon(false);
+  }
+
   // ---------- video: tạo → hỏi tới khi xong → tải nội dung (cần khoá) thành blob ----------
   async guiVideo(nd, model) {
     const ph = this._phien; const con = () => ph === this._phien;
@@ -782,6 +813,7 @@ class Component extends DCLogic {
     try {
       if (s.cheDo === 'chat') await this.guiChat(nd, model);
       else if (s.cheDo === 'anh') await this.guiAnh(nd, model);
+      else if (s.cheDo === 'nhac') await this.guiNhac(nd, model);
       else await this.guiVideo(nd, model);
     } finally { if (ph === this._phien) this.setState({ dangGui: false }); }
   }
@@ -801,7 +833,8 @@ class Component extends DCLogic {
     const s = this.state;
     const tn = s.tn;
     const hinh = K.BIEU_TUONG;
-    const coCheDo = (ma) => !!tn && K.du((CHE_DO.find(([m]) => m === ma) || [])[1], tn);
+    const coCheDo = (ma) => !!tn && K.du((CHE_DO.find(([m]) => m === ma) || [])[1], tn)
+      && (ma !== 'nhac' || this.dsModel(ma).length > 0);
     const cd = CHE_DO.find(([ma]) => ma === s.cheDo) || CHE_DO[0];
     const laChat = s.cheDo === 'chat';
     const ck = this.chuaKhoa(s.cheDo);
@@ -824,7 +857,7 @@ class Component extends DCLogic {
     const loiTrongLuot = !!s.loi && s.loiLuot && !!cuoi;
     const turns = s.luot.map((t) => {
       const laCuoi = t === cuoi;
-      const kieu = t.loai === 'chat' ? 'Trò chuyện' : t.loai === 'anh' ? 'Vẽ ảnh' : 'Tạo video';
+      const kieu = (CHE_DO.find(([ma]) => ma === t.loai) || CHE_DO[0])[2];
       const hong = laCuoi && loiTrongLuot;
       return {
         userLine: t.hoi, meta: kieu + ' · ' + t.model, tra: t.tra,
@@ -836,6 +869,7 @@ class Component extends DCLogic {
         choVideo: t.loai === 'video' && t.dang, phanTram: t.tienDo == null ? 0 : Math.max(0, Math.min(100, t.tienDo)),
         lopTienDo: 'tien-do' + (t.tienDo == null ? ' chua-ro' : ''),
         coVideo: !!t.video, video: t.video || {}, idVideo: laCuoi ? 'video-kq' : '', idTaiVideo: laCuoi ? 'tai-video' : '',
+        coNhac: !!t.nhac, nhac: t.nhac || {}, idNhac: laCuoi ? 'nhac-kq' : '', idTaiNhac: laCuoi ? 'tai-nhac' : '',
         coLoi: hong, tt: laCuoi ? s.trangThai : ''
       };
     });
@@ -866,14 +900,15 @@ class Component extends DCLogic {
         if (e.key !== 'Enter' || e.isComposing) return;
         if (e.ctrlKey || e.metaKey || (!e.shiftKey && !window.matchMedia('(pointer: coarse)').matches)) { e.preventDefault(); this.gui(); }
       },
-      // «Vẽ ảnh» / «Tạo video» trong ô soạn như demo: chỉ khi có module đã cài khai khả năng đó.
-      tog: [['anh', 'Vẽ ảnh', hinh.anh], ['video', 'Tạo video', hinh.video]].filter(([ma]) => coCheDo(ma)).map(([ma, label, d]) => ({
-        ma, label, d, on: s.cheDo === ma, style: TOG(s.cheDo === ma), pick: () => this.chonCheDo(s.cheDo === ma ? 'chat' : ma) })),
+      // Chỉ hiện chế độ đủ điều kiện; riêng nhạc phải có model dùng được.
+      tog: CHE_DO.slice(1).filter(([ma]) => coCheDo(ma)).map(([ma, , label, h]) => ({
+        ma, label, d: hinh[h] || 'M9 18V5l12-2v13M9 9l12-2M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+        on: s.cheDo === ma, style: TOG(s.cheDo === ma), pick: () => this.chonCheDo(s.cheDo === ma ? 'chat' : ma) })),
       model, modelLabel: nhanChip, nhomM, coTimM: models.length > NHIEU_MODEL, timM: s.timM, onTimM: (e) => this.setState({ timM: e && e.target ? e.target.value : '' }),
       hienNhacTroLy: !!troLy && model !== troLy.id,
       dungTroLy: () => { if (troLy) this.chonModel(troLy.id, false); },
       timRong: models.length > 0 && nhomM.length === 0, moM: s.moM, moMChu: s.moM ? 'true' : 'false', anModel: !s.moM,
-      modelTitle: laChat ? 'Model trả lời' : s.cheDo === 'anh' ? 'Model vẽ ảnh' : 'Model tạo video',
+      modelTitle: laChat ? 'Model trả lời' : 'Model ' + cd[2].toLowerCase(),
       toggleModel: () => {
         this.setState({ moM: !this.state.moM, lsMo: false, timM: '', nhomMo: null });
         // Máy có chuột thì gõ tìm được ngay; điện thoại thì không, kẻo bàn phím che mất danh sách.
@@ -883,7 +918,7 @@ class Component extends DCLogic {
       modelsLoi: s.modelsLoi, modelsChuaCo: s.modelsChuaCo, taiModels: () => this.taiModels(),
       modelsRong: !ck && !s.modelsLoi && !s.modelsChuaCo && s.models.length > 0 && dsM.length === 0,
       gui: (e) => this.gui(e), khongGui: s.dangGui || !!ck,
-      nhanGui: laChat ? 'Gửi' : s.cheDo === 'anh' ? 'Vẽ ảnh' : 'Tạo video',
+      nhanGui: laChat ? 'Gửi' : cd[2],
       coDung: s.dangGui && laChat, khongDung: !(s.dangGui && laChat), dung: () => { if (this._ac) this._ac.abort(); },
       loi: s.loi, loiDuoi: !!s.loi && !loiTrongLuot,
       // 403 no_key_permitted: khoá hiện có không được phép (thường là hạng miễn phí). Nhận theo MÃ lỗi, giữ nguyên lời nhắn.

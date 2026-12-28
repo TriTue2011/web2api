@@ -249,6 +249,7 @@ pub fn tao_router(state: AppState) -> Router {
         .route("/v1/rerank", any(v1_khac::v1_rerank))
         .route("/v1/images/generations", any(v1_khac::v1_anh))
         .route("/v1/audio/speech", any(v1_khac::v1_noi))
+        .route("/v1/audio/music", any(v1_khac::v1_nhac))
         // Multipart: trần thân do chính handler đếm (WEB2API_THAN_TOI_DA_MB); tắt trần mặc định 2 MB của axum.
         .route("/v1/videos", any(tao_video::v1_tao).layer(DefaultBodyLimit::disable()))
         .route("/v1/videos/{ma}", any(tao_video::v1_trang_thai))
