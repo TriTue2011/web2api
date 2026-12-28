@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 const CAI: &str = "/api/modules/chitieu/cai";
 
 async fn lam(st: &AppState, khoa: &str, tb: &str, viec: &str, ts: Value) -> (u16, Value) {
+    // Giãn lượt theo cửa sổ giới hạn thật (8 lệnh/5 giây), không tắt giới hạn hay tự thử lại lệnh ghi.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     let duong = format!("/api/thiet-bi/chi_tieu.{tb}/hanh-dong");
     goi(st, "POST", &duong, Some(khoa), json!({"hanh_dong": viec, "tham_so": ts})).await
 }
@@ -155,6 +157,110 @@ async fn ghi_sua_tach_va_cong_vuot_tong() {
     assert_eq!((&v["so_du"], &v["giai_chi"][0]["so_du"], &v["giao_dich"]), (&json!(0), &json!(-200), &json!([])), "{v}");
     assert_eq!(ghi("giai_chi", json!({})).await.0, 502);
     assert_eq!(ghi("cong_ty_xoa", json!({"id": 1})).await.0, 502, "đã giải chi thì không xoá được");
+}
+
+#[tokio::test]
+async fn hai_nguoi_chung_so_khi_ca_hai_dong_y() {
+    let tam = Tam::tao(&["chitieu"]);
+    let [a, b] = hai_khach(&tam);
+    // Người thứ ba luôn bị cách ly.
+    let c = format!("w2a_{}", "c".repeat(43));
+    let mut kho: Value = serde_json::from_str(&tam.doc("khoa_khach.json")).expect("JSON");
+    let mut ba = kho["khoa"][1].clone();
+    ba["id"] = json!("kh_3");
+    ba["bam"] = json!(bam_sha256(c.as_bytes()));
+    kho["khoa"].as_array_mut().expect("mảng").push(ba);
+    tam.ghi("khoa_khach.json", &kho);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, json!({"cau_hinh": {}})).await.0, 200);
+    xac_nhan(&st).await;
+    let ghi = async |khoa: &str, viec: &str, ts: Value| lam(&st, khoa, "ghi", viec, ts).await;
+    let doc = async |khoa: &str, viec: &str, ts: Value| lam(&st, khoa, "doc", viec, ts).await.1;
+
+    // Dữ liệu phân biệt rõ cho từng người trước khi mời.
+    assert_eq!(ghi(&a, "them_hu", json!({"ten": "Hũ riêng A", "ty_le": 0})).await.0, 200);
+    assert_eq!(ghi(&b, "them_hu", json!({"ten": "Hũ riêng B", "ty_le": 0})).await.0, 200);
+    let (_, va) = ghi(&a, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 11_111, "ghi_chu": "của A"})).await;
+    let id_a = va["id"].clone();
+    assert_eq!(ghi(&b, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 22_222, "ghi_chu": "của B"})).await.0, 200);
+    assert_eq!(ghi(&c, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 33_333, "ghi_chu": "của C"})).await.0, 200);
+    assert_eq!(doc(&b, "xem_lich_su", json!({})).await["tong_tien"], 22_222);
+
+    // Tự mời và sai người nhận đều hỏng; mời không tự cấp quyền.
+    assert_eq!(ghi(&a, "moi_chia_se", json!({"nguoi_duoc_moi": "kh_1"})).await.0, 502);
+    assert_eq!(ghi(&a, "moi_chia_se", json!({"nguoi_duoc_moi": "kh_2"})).await.0, 200);
+    let v = doc(&b, "xem_lich_su", json!({})).await;
+    assert_eq!(v["tong_tien"], 22_222, "đang chờ thì B vẫn chỉ thấy sổ riêng: {v}");
+    assert!(!v.to_string().contains("của A"));
+    assert_eq!(ghi(&c, "nhan_chia_se", json!({"xac_nhan": true})).await.0, 502, "sai người không nhận thay được");
+    assert_eq!(ghi(&a, "nhan_chia_se", json!({"xac_nhan": true})).await.0, 502);
+    // Người được mời biết tối thiểu để nhận lời, không lộ nội dung tài chính.
+    let (_, v) = ghi(&b, "nhan_chia_se", json!({})).await;
+    assert_eq!(v["co_loi_moi"], true, "{v}");
+    let ma_loi_moi = v["ma_loi_moi"].clone();
+    assert!(ma_loi_moi.as_i64().is_some_and(|m| m >= 1), "{v}");
+    assert!(!v.to_string().contains("11111") && !v.to_string().contains("của A"), "{v}");
+    assert_eq!(doc(&b, "xem_lich_su", json!({})).await["tong_tien"], 22_222, "chưa nhận thì chưa chung");
+
+    // Nhận lời: hai người cùng đọc, ghi trên sổ của A; sổ riêng B không lộ cho A.
+    let (ma, v) = ghi(&b, "nhan_chia_se", json!({"xac_nhan": true, "ma_loi_moi": ma_loi_moi})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(ghi(&b, "nhan_chia_se", json!({"xac_nhan": true, "ma_loi_moi": ma_loi_moi})).await.0, 502, "không nhận lặp");
+    for khoa in [&a, &b] {
+        let v = doc(khoa, "xem_lich_su", json!({})).await;
+        assert_eq!(v["tong_tien"], 11_111, "{v}");
+        assert!(v.to_string().contains("của A") && !v.to_string().contains("của B"), "{v}");
+        assert!(doc(khoa, "xem_hu", json!({})).await.to_string().contains("Hũ riêng A"));
+        assert!(!doc(khoa, "xem_hu", json!({})).await.to_string().contains("Hũ riêng B"));
+        for viec in ["xem_ngan_sach", "thong_ke", "de_xuat", "xem_canh_bao", "xem_cong_ty"] {
+            let v = doc(khoa, viec, json!({})).await;
+            assert!(!v.to_string().contains("22222") && !v.to_string().contains("của B"), "{viec}: {v}");
+        }
+    }
+    assert_eq!(doc(&b, "xem_ngan_sach", json!({})).await["tong_da_chi"], 11_111);
+    // B ghi vào sổ chung, A thấy ngay.
+    assert_eq!(ghi(&b, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 4_444, "ghi_chu": "B ghi chung"})).await.0, 200);
+    let v = doc(&a, "xem_lich_su", json!({})).await;
+    assert_eq!(v["tong_tien"], 15_555, "{v}");
+    // Xung đột cặp và chuỗi chia sẻ bị chặn.
+    assert_eq!(ghi(&a, "moi_chia_se", json!({"nguoi_duoc_moi": "kh_3"})).await.0, 502);
+    assert_eq!(ghi(&c, "moi_chia_se", json!({"nguoi_duoc_moi": "kh_2"})).await.0, 502);
+    // Người thứ ba và quản trị vẫn cách ly, kể cả dùng ID của sổ chung.
+    for khoa in [&c, KHOA_QT] {
+        let v = doc(khoa, "xem_lich_su", json!({})).await;
+        assert!(!v.to_string().contains("của A") && !v.to_string().contains("B ghi chung"), "{v}");
+        for (viec, ts) in [
+            ("sua_chi", json!({"id": id_a, "so_tien": 1})),
+            ("xoa_chi", json!({"id": id_a})),
+            ("tach_chi", json!({"id": id_a, "danh_sach": [{"hu": "Học Tập", "so_tien": 1}, {"hu": "Học Tập", "so_tien": 11_110}]})),
+        ] {
+            assert_eq!(ghi(khoa, viec, ts).await.0, 502, "{viec}");
+        }
+    }
+    assert_eq!(doc(&a, "xem_lich_su", json!({})).await["tong_tien"], 15_555, "dữ liệu gốc không đổi");
+    // Quyền giữ qua mở lại kho.
+    let st2 = tam.trang_thai();
+    let (_, v) = lam(&st2, &b, "doc", "xem_lich_su", json!({})).await;
+    assert_eq!(v["tong_tien"], 15_555, "{v}");
+
+    // B rời: trở về sổ riêng cũ nguyên vẹn, A giữ sổ gốc, lời mời cũ không dùng lại được.
+    assert_eq!(ghi(&b, "roi_chia_se", json!({})).await.0, 200);
+    let v = doc(&b, "xem_lich_su", json!({})).await;
+    assert_eq!(v["tong_tien"], 22_222, "{v}");
+    assert!(doc(&b, "xem_hu", json!({})).await.to_string().contains("Hũ riêng B"));
+    assert_eq!(doc(&a, "xem_lich_su", json!({})).await["tong_tien"], 15_555);
+    assert_eq!(ghi(&b, "nhan_chia_se", json!({"xac_nhan": true})).await.0, 502, "lời mời cũ không khôi phục quyền");
+    // Mời lại, nhận lại, rồi phía chủ rời.
+    assert_eq!(ghi(&a, "moi_chia_se", json!({"nguoi_duoc_moi": "kh_2"})).await.0, 200);
+    assert_eq!(ghi(&b, "nhan_chia_se", json!({"xac_nhan": true, "ma_loi_moi": ma_loi_moi})).await.0, 502, "mã lời mời cũ không nhận được lời mới");
+    let ma_moi = ghi(&b, "nhan_chia_se", json!({})).await.1["ma_loi_moi"].clone();
+    assert_ne!(ma_moi, ma_loi_moi);
+    assert_eq!(ghi(&b, "nhan_chia_se", json!({"xac_nhan": true, "ma_loi_moi": ma_moi})).await.0, 200);
+    assert_eq!(doc(&b, "xem_lich_su", json!({})).await["tong_tien"], 15_555);
+    assert_eq!(ghi(&a, "roi_chia_se", json!({})).await.0, 200);
+    assert_eq!(doc(&b, "xem_lich_su", json!({})).await["tong_tien"], 22_222);
+    assert_eq!(doc(&a, "xem_lich_su", json!({})).await["tong_tien"], 15_555);
+    assert_eq!(doc(&c, "xem_lich_su", json!({})).await["tong_tien"], 33_333);
 }
 
 #[tokio::test]
