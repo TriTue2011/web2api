@@ -120,8 +120,6 @@ struct MucNghe {
 struct NoiBoPhat {
     tiep_theo: u64,
     nghe: Vec<MucNghe>,
-    /// Sổ dấu đáng tin cậy do lõi ghi khi đọc danh mục; sự kiện chỉ có `id` vẫn bị lọc.
-    han_che: BTreeSet<String>,
 }
 
 /// Bộ phát sự kiện SSE có áp trần toàn cục/theo danh tính và lọc `phe_duyet*` chỉ cho `QuanTri`.
@@ -191,18 +189,6 @@ fn duoc_nhan_su_kien(nghe: &MucNghe, sk: &Value, snap: Option<&kho::ThongTinSnap
     {
         return nghe.loai == LoaiNguoiGoi::QuanTri;
     }
-    // Sự kiện của thực thể hạn chế chỉ quản trị/chủ nhà nhận, bất kể phạm vi khoá.
-    // Sự kiện mang id mà chưa được lõi xác minh là mục thường thì cũng không phát cho khách:
-    // lúc khởi động sổ dấu còn rỗng, không thể phân biệt mục hạn chế với mục thường.
-    if let Some(o) = sk.as_object() {
-        let rieng = o.get("rieng_tu").and_then(Value::as_str);
-        if rieng == Some("chi_trong_nha") {
-            return nghe.loai == LoaiNguoiGoi::QuanTri;
-        }
-        if rieng != Some("thuong") && (o.contains_key("id") || o.contains_key("thuc_the")) {
-            return nghe.loai == LoaiNguoiGoi::QuanTri;
-        }
-    }
     if nghe.loai == LoaiNguoiGoi::QuanTri {
         return true;
     }
@@ -262,30 +248,8 @@ impl BoPhatSuKien {
         })
     }
 
-    /// Ghi dấu hạn chế từ bản ghi danh mục đã chuẩn hoá, không tin dấu do bên phát sự kiện tự gắn.
-    pub(crate) fn ghi_nhan_han_che(&self, id_thuc_the: &str, han_che: bool) {
+    pub(crate) fn phat(&self, sk: Value, snap: Option<&kho::ThongTinSnapshot>) {
         let mut st = khoa(&self.noi_bo);
-        if han_che {
-            st.han_che.insert(id_thuc_the.to_string());
-        } else {
-            st.han_che.remove(id_thuc_the);
-        }
-    }
-
-    pub(crate) fn phat(&self, mut sk: Value, snap: Option<&kho::ThongTinSnapshot>) {
-        let mut st = khoa(&self.noi_bo);
-        // Sự kiện trạng thái hợp lệ có thể chỉ mang `id`: gắn dấu từ sổ của lõi trước khi phân phối.
-        let id_sk = sk
-            .as_object()
-            .and_then(|o| o.get("id").or_else(|| o.get("thuc_the")))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        if let Some(id) = id_sk
-            && st.han_che.contains(&id)
-            && let Some(obj) = sk.as_object_mut()
-        {
-            obj.insert("rieng_tu".to_string(), Value::String("chi_trong_nha".to_string()));
-        }
         for nghe in &mut st.nghe {
             if duoc_nhan_su_kien(nghe, &sk, snap) && nghe.hang_doi.len() < TRAN_HANG_DOI_MOI_NGHE {
                 nghe.hang_doi.push_back(sk.clone());
@@ -1349,19 +1313,6 @@ fn nhom_hien_thi(entity: &Map<String, Value>) -> Value {
     }
 }
 
-/// Thực thể hạn chế: bản ghi có trường `rieng_tu` (đã chuẩn hoá ở [`dung_ban_ghi_thuc_the`]).
-/// Dấu dùng chung cho trợ lý và các cổng quyền; không dựng dấu thứ hai.
-pub(crate) fn thuc_the_han_che(item: &Map<String, Value>) -> bool {
-    item.contains_key("rieng_tu")
-}
-
-/// Chỉ quản trị/chủ nhà (danh tính đã xác thực) mới thấy, đọc, gọi thực thể hạn chế.
-/// Không suy quyền từ tham số, tên người gọi hay phạm vi khoá; nguồn MCP do lõi xác lập
-/// và truyền riêng qua tham số `qua_mcp` ở các bản `_cho`, không đoán từ phạm vi.
-pub(crate) fn duoc_thay_thuc_the(danh_tinh: &DanhTinh, item: &Map<String, Value>) -> bool {
-    !thuc_the_han_che(item) || danh_tinh.loai == LoaiNguoiGoi::QuanTri
-}
-
 fn dung_ban_ghi_thuc_the(
     id_thuc_the: &str,
     mod_id: &str,
@@ -1411,21 +1362,13 @@ fn dung_ban_ghi_thuc_the(
         muc.insert("bam_dinh_nghia".to_string(), Value::String(bam));
     }
     muc.insert("module".to_string(), Value::String(mod_id.to_string()));
-    // Không khai `rieng_tu` thì giữ hành vi cũ; đã khai bất kỳ giá trị nào (kể cả lạ, rỗng, null,
-    // sai kiểu) đều chuẩn hoá thành hạn chế nhất, không để dấu mất khi ghép trạng thái.
-    if raw.contains_key("rieng_tu") {
-        muc.insert("rieng_tu".to_string(), Value::String("chi_trong_nha".to_string()));
-    }
     muc.insert("trang_thai".to_string(), trang_thai);
     muc
 }
 
 /// Gộp danh sách thực thể từ mọi `NguonThucThe` đã đăng ký kèm lọc và rủi ro hiệu lực.
-/// `cho_phep` xét ngay khi dựng bản ghi, trước khi đọc trạng thái, tìm kiếm và tính tổng.
-#[allow(clippy::too_many_arguments)]
-async fn lay_danh_sach_thuc_the_loc(
+pub(crate) async fn lay_danh_sach_thuc_the(
     state: &AppState,
-    cho_phep: &(dyn Fn(&Map<String, Value>) -> bool + Sync),
     loc_q: Option<&str>,
     loc_loai: Option<&str>,
     loc_khu: Option<&str>,
@@ -1448,9 +1391,8 @@ async fn lay_danh_sach_thuc_the_loc(
         .await
         {
             Ok(Ok(ds)) => ds,
-            Ok(Err(_)) => {
-                // Lỗi thô của nguồn có thể chứa nội dung mục hạn chế: chỉ báo chung.
-                loi_module.push(json!({"module": mod_id, "loi": "module không trả danh mục"}));
+            Ok(Err(e)) => {
+                loi_module.push(json!({"module": mod_id, "loi": e}));
                 continue;
             }
             Err(_) => {
@@ -1469,29 +1411,22 @@ async fn lay_danh_sach_thuc_the_loc(
                 continue;
             };
             if !e_id.starts_with(&tien_to) {
-                tracing::warn!(module = %mod_id, "Thực thể sai tiền tố, bỏ qua");
+                tracing::warn!(module = %mod_id, thuc_the = %e_id, "Thực thể sai tiền tố, bỏ qua");
                 continue;
             }
             if !id_da_co.insert(e_id.to_string()) {
-                tracing::warn!(module = %mod_id, "Thực thể trùng id, bỏ qua");
+                tracing::warn!(module = %mod_id, thuc_the = %e_id, "Thực thể trùng id, bỏ qua");
                 continue;
             }
-            let muc = dung_ban_ghi_thuc_the(
+            ids.push(e_id.to_string());
+            hop_le.push(dung_ban_ghi_thuc_the(
                 e_id,
                 &mod_id,
                 obj,
                 &ghi_de,
                 &da_xn,
                 Value::Null,
-            );
-            // Ghi cả hai chiều để nguồn bỏ hạn chế thì dấu cũ cũng mất ngay ở lượt đọc danh sách.
-            state.quan_tri.thiet_bi.bo_phat.ghi_nhan_han_che(e_id, thuc_the_han_che(&muc));
-            // Lọc quyền trước khi xin trạng thái: mục không được thấy không bị đọc trạng thái,
-            // không vào tìm kiếm, bộ lọc hay tổng số của người gọi.
-            if cho_phep(&muc) {
-                ids.push(e_id.to_string());
-                hop_le.push(muc);
-            }
+            ));
         }
 
         if !ids.is_empty()
@@ -1555,64 +1490,6 @@ async fn lay_danh_sach_thuc_the_loc(
     Ok((loc_lai, loi_module))
 }
 
-/// Đường thông thường không kèm danh tính: mặc định loại mục hạn chế, trước khi đọc trạng thái.
-/// Nơi có danh tính đã xác thực dùng bản `_cho`; chỉ tích hợp trợ lý kiểm vai thật mới dùng bản `_noi_bo`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn lay_danh_sach_thuc_the(
-    state: &AppState,
-    loc_q: Option<&str>,
-    loc_loai: Option<&str>,
-    loc_khu: Option<&str>,
-    loc_module: Option<&str>,
-    loc_rui_ro: Option<&str>,
-) -> Result<(Vec<Map<String, Value>>, Vec<Value>), LoiApi> {
-    lay_danh_sach_thuc_the_loc(state, &|item| !thuc_the_han_che(item), loc_q, loc_loai, loc_khu, loc_module, loc_rui_ro).await
-}
-
-/// Đường nội bộ đáng tin cậy cho trợ lý tự kiểm vai thật trước khi gọi; không dùng cho cổng ngoài.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn lay_danh_sach_thuc_the_noi_bo(
-    state: &AppState,
-    loc_q: Option<&str>,
-    loc_loai: Option<&str>,
-    loc_khu: Option<&str>,
-    loc_module: Option<&str>,
-    loc_rui_ro: Option<&str>,
-) -> Result<(Vec<Map<String, Value>>, Vec<Value>), LoiApi> {
-    lay_danh_sach_thuc_the_loc(state, &|_| true, loc_q, loc_loai, loc_khu, loc_module, loc_rui_ro).await
-}
-
-/// Danh sách cho một danh tính đã xác thực; `qua_mcp` thì mục hạn chế luôn bị loại,
-/// bất kể phạm vi khoá hay quyền bao quanh.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn lay_danh_sach_thuc_the_cho(
-    state: &AppState,
-    danh_tinh: &DanhTinh,
-    qua_mcp: bool,
-    loc_q: Option<&str>,
-    loc_loai: Option<&str>,
-    loc_khu: Option<&str>,
-    loc_module: Option<&str>,
-    loc_rui_ro: Option<&str>,
-) -> Result<(Vec<Map<String, Value>>, Vec<Value>), LoiApi> {
-    lay_danh_sach_thuc_the_loc(
-        state,
-        &|item| {
-            if qua_mcp {
-                !thuc_the_han_che(item)
-            } else {
-                duoc_thay_thuc_the(danh_tinh, item)
-            }
-        },
-        loc_q,
-        loc_loai,
-        loc_khu,
-        loc_module,
-        loc_rui_ro,
-    )
-    .await
-}
-
 fn tim_nguon_theo_id(state: &AppState, id_thuc_the: &str) -> Option<Arc<dyn NguonThucThe>> {
     let (tien_to, _) = id_thuc_the.split_once('.')?;
     state
@@ -1624,10 +1501,8 @@ fn tim_nguon_theo_id(state: &AppState, id_thuc_the: &str) -> Option<Arc<dyn Nguo
 }
 
 /// Lấy thông tin và trạng thái của một thực thể theo `id`.
-/// `cho_phep` xét trước khi đọc trạng thái; không được thấy thì trả như không tồn tại.
-async fn lay_mot_thuc_the_loc(
+pub(crate) async fn lay_mot_thuc_the(
     state: &AppState,
-    cho_phep: &(dyn Fn(&Map<String, Value>) -> bool + Sync),
     id_thuc_the: &str,
 ) -> Result<Option<Map<String, Value>>, LoiApi> {
     let Some(nguon) = tim_nguon_theo_id(state, id_thuc_the) else {
@@ -1652,22 +1527,6 @@ async fn lay_mot_thuc_the_loc(
     };
 
     let (ghi_de, da_xn) = doc_ghi_de_va_xac_nhan(state)?;
-    let mut muc = dung_ban_ghi_thuc_the(
-        id_thuc_the,
-        nguon.id(),
-        raw,
-        &ghi_de,
-        &da_xn,
-        Value::Null,
-    );
-    state
-        .quan_tri
-        .thiet_bi
-        .bo_phat
-        .ghi_nhan_han_che(id_thuc_the, thuc_the_han_che(&muc));
-    if !cho_phep(&muc) {
-        return Ok(None);
-    }
     let trang_thai = match tokio::time::timeout(
         Duration::from_secs(5_u64),
         nguon.trang_thai(vec![id_thuc_the.to_string()]),
@@ -1677,76 +1536,22 @@ async fn lay_mot_thuc_the_loc(
         Ok(Ok(mut tt_map)) => tt_map.remove(id_thuc_the).unwrap_or(Value::Null),
         _ => Value::Null,
     };
-    muc.insert("trang_thai".to_string(), trang_thai);
-    Ok(Some(muc))
-}
 
-/// Đường thông thường không kèm danh tính: mục hạn chế trả như không tồn tại,
-/// và không xin trạng thái từ module. Nơi có danh tính dùng bản `_cho`.
-pub(crate) async fn lay_mot_thuc_the(
-    state: &AppState,
-    id_thuc_the: &str,
-) -> Result<Option<Map<String, Value>>, LoiApi> {
-    lay_mot_thuc_the_loc(state, &|item| !thuc_the_han_che(item), id_thuc_the).await
-}
-
-/// Đường nội bộ đáng tin cậy cho trợ lý tự kiểm vai thật và quản trị đã xác thực lại;
-/// không dùng cho cổng ngoài.
-pub(crate) async fn lay_mot_thuc_the_noi_bo(
-    state: &AppState,
-    id_thuc_the: &str,
-) -> Result<Option<Map<String, Value>>, LoiApi> {
-    lay_mot_thuc_the_loc(state, &|_| true, id_thuc_the).await
-}
-
-/// Một mục cho danh tính đã xác thực; `qua_mcp` thì mục hạn chế luôn như không tồn tại.
-pub(crate) async fn lay_mot_thuc_the_cho(
-    state: &AppState,
-    danh_tinh: &DanhTinh,
-    qua_mcp: bool,
-    id_thuc_the: &str,
-) -> Result<Option<Map<String, Value>>, LoiApi> {
-    lay_mot_thuc_the_loc(
-        state,
-        &|item| {
-            if qua_mcp {
-                !thuc_the_han_che(item)
-            } else {
-                duoc_thay_thuc_the(danh_tinh, item)
-            }
-        },
+    Ok(Some(dung_ban_ghi_thuc_the(
         id_thuc_the,
-    )
-    .await
+        nguon.id(),
+        raw,
+        &ghi_de,
+        &da_xn,
+        trang_thai,
+    )))
 }
 
-/// Trạng thái qua đường thông thường không kèm danh tính: mục hạn chế trả `None`
-/// như không tồn tại, xét dấu trong danh mục trước khi xin trạng thái từ module.
+/// Chỉ trạng thái hiện tại của một thực thể, không đọc lại cả danh sách. `None`: không có nguồn, nguồn lỗi hay quá 3 giây.
 pub(crate) async fn doc_trang_thai(state: &AppState, id_thuc_the: &str) -> Option<Value> {
-    lay_mot_thuc_the(state, id_thuc_the).await.ok()??.get("trang_thai").cloned().filter(|v| !v.is_null())
-}
-
-/// Trạng thái qua đường nội bộ đáng tin cậy cho trợ lý tự kiểm vai thật.
-pub(crate) async fn doc_trang_thai_noi_bo(state: &AppState, id_thuc_the: &str) -> Option<Value> {
     let nguon = tim_nguon_theo_id(state, id_thuc_the)?;
     let mut tt = tokio::time::timeout(Duration::from_secs(3), nguon.trang_thai(vec![id_thuc_the.to_string()])).await.ok()?.ok()?;
     tt.remove(id_thuc_the)
-}
-
-/// Trạng thái cho danh tính đã xác thực; mục hạn chế qua MCP hoặc với khách trả `None`
-/// như mục không tồn tại, và không xin trạng thái từ module.
-pub(crate) async fn doc_trang_thai_cho(
-    state: &AppState,
-    danh_tinh: &DanhTinh,
-    qua_mcp: bool,
-    id_thuc_the: &str,
-) -> Option<Value> {
-    lay_mot_thuc_the_cho(state, danh_tinh, qua_mcp, id_thuc_the)
-        .await
-        .ok()??
-        .get("trang_thai")
-        .cloned()
-        .filter(|v| !v.is_null())
 }
 
 /// Gọi trực tiếp `NguonThucThe::thuc_hien_cho` cho thực thể (dùng lại bởi `phe_duyet.rs`).
@@ -1783,26 +1588,6 @@ pub(crate) async fn goi_module_thuc_hien(
     Ok(kq)
 }
 
-/// Như [`thuc_hien_hanh_dong`] nhưng biết nguồn gọi: qua MCP thì mục hạn chế luôn bị
-/// từ chối như không tồn tại, trước khi gọi module, bất kể quyền bao quanh.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn thuc_hien_hanh_dong_cho(
-    state: &AppState,
-    danh_tinh: &DanhTinh,
-    qua_mcp: bool,
-    item: &Map<String, Value>,
-    id_thuc_the: &str,
-    hanh_dong: &str,
-    tham_so: &Map<String, Value>,
-    xac_nhan: bool,
-    ly_do: &str,
-) -> Result<(StatusCode, Value), LoiApi> {
-    if qua_mcp && thuc_the_han_che(item) {
-        return Err(LoiApi::new(404_u16, format!("Không tìm thấy thực thể «{id_thuc_the}»"), Some("invalid_request_error"), Some("not_found")));
-    }
-    thuc_hien_hanh_dong(state, danh_tinh, item, id_thuc_the, hanh_dong, tham_so, xac_nhan, ly_do).await
-}
-
 /// Cổng thực hiện hành động thiết bị dùng chung (`200` thực thi ngay hoặc `202` vào hàng chờ phê duyệt).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn thuc_hien_hanh_dong(
@@ -1815,14 +1600,6 @@ pub(crate) async fn thuc_hien_hanh_dong(
     xac_nhan: bool,
     ly_do: &str,
 ) -> Result<(StatusCode, Value), LoiApi> {
-    // Mục hạn chế với người không được thấy trả như không tồn tại, từ chối trước khi gọi module.
-    if !duoc_thay_thuc_the(danh_tinh, item) {
-        return Err(LoiApi::new(404_u16, format!("Không tìm thấy thực thể «{id_thuc_the}»"), Some("invalid_request_error"), Some("not_found")));
-    }
-    let han_che = thuc_the_han_che(item);
-    // Nhật ký của mục hạn chế chỉ giữ thông tin vận hành: không id, hành động, tham số, lý do hay lỗi thô.
-    let id_log = if han_che { "thuc-the-han-che" } else { id_thuc_the };
-    let hd_log = if han_che { "hanh-dong-han-che" } else { hanh_dong };
     let tinh_nang = item
         .get("tinh_nang")
         .cloned()
@@ -1866,8 +1643,8 @@ pub(crate) async fn thuc_hien_hanh_dong(
         if la_quan_tri {
             if !xac_nhan {
                 let mut them = BTreeMap::new();
-                them.insert("thuc_the".to_string(), Value::String(id_log.to_string()));
-                them.insert("hanh_dong".to_string(), Value::String(hd_log.to_string()));
+                them.insert("thuc_the".to_string(), Value::String(id_thuc_the.to_string()));
+                them.insert("hanh_dong".to_string(), Value::String(hanh_dong.to_string()));
                 them.insert("nguoi_goi".to_string(), Value::String(nguoi_goi.clone()));
                 them.insert("nguon".to_string(), Value::String(nguon_dau.to_string()));
                 state.xac_thuc_web.ghi_nhat_ky(
@@ -1875,7 +1652,7 @@ pub(crate) async fn thuc_hien_hanh_dong(
                     "thiet_bi",
                     "canh_bao",
                     &format!(
-                        "Từ chối 409: hành động nguy hiểm «{hd_log}» trên «{id_log}» cần quản trị xác nhận"
+                        "Từ chối 409: hành động nguy hiểm «{hanh_dong}» trên «{id_thuc_the}» cần quản trị xác nhận"
                     ),
                     them,
                 );
@@ -1934,15 +1711,15 @@ pub(crate) async fn thuc_hien_hanh_dong(
     // Ghi ý định TRƯỚC khi chạm thiết bị: máy chủ sập giữa chừng vẫn còn dấu vết ai đã ra lệnh.
     if nguy_hiem {
         let mut them = BTreeMap::new();
-        them.insert("thuc_the".to_string(), Value::String(id_log.to_string()));
-        them.insert("hanh_dong".to_string(), Value::String(hd_log.to_string()));
+        them.insert("thuc_the".to_string(), Value::String(id_thuc_the.to_string()));
+        them.insert("hanh_dong".to_string(), Value::String(hanh_dong.to_string()));
         them.insert("nguoi_goi".to_string(), Value::String(nguoi_goi.clone()));
         them.insert("nguon".to_string(), Value::String(nguon_dau.to_string()));
         state.xac_thuc_web.ghi_nhat_ky(
             state,
             "thiet_bi",
             "canh_bao",
-            &format!("«{nguoi_goi}» ra lệnh nguy hiểm «{hd_log}» trên «{id_log}»"),
+            &format!("«{nguoi_goi}» ra lệnh nguy hiểm «{hanh_dong}» trên «{id_thuc_the}»"),
             them,
         );
     }
@@ -1951,29 +1728,18 @@ pub(crate) async fn thuc_hien_hanh_dong(
         Ok(v) => v,
         Err(e) => {
             let mut them = BTreeMap::new();
-            them.insert("thuc_the".to_string(), Value::String(id_log.to_string()));
-            them.insert("hanh_dong".to_string(), Value::String(hd_log.to_string()));
+            them.insert("thuc_the".to_string(), Value::String(id_thuc_the.to_string()));
+            them.insert("hanh_dong".to_string(), Value::String(hanh_dong.to_string()));
             them.insert("nguoi_goi".to_string(), Value::String(nguoi_goi.clone()));
             them.insert("nguon".to_string(), Value::String(nguon_dau.to_string()));
-            if !han_che {
-                them.insert("loi".to_string(), Value::String(e.thong_diep.clone()));
-            }
+            them.insert("loi".to_string(), Value::String(e.thong_diep.clone()));
             state.xac_thuc_web.ghi_nhat_ky(
                 state,
                 "thiet_bi",
                 "loi",
-                &format!("Module lỗi khi thực hiện «{hd_log}» trên «{id_log}»"),
+                &format!("Module lỗi khi thực hiện «{hanh_dong}» trên «{id_thuc_the}»"),
                 them,
             );
-            // Lỗi thô của module cho mục hạn chế không được trả nguyên ra ngoài.
-            if han_che {
-                return Err(LoiApi::new(
-                    e.ma,
-                    "Module lỗi khi thực hiện hành động.",
-                    Some("server_error"),
-                    Some("upstream_error"),
-                ));
-            }
             return Err(e);
         }
     };
@@ -1981,18 +1747,16 @@ pub(crate) async fn thuc_hien_hanh_dong(
     let luoc_do = lay_luoc_do_tham_so(&tinh_nang, hanh_dong);
     let ts_sach = lam_sach_tham_so(tham_so, luoc_do);
     let mut them = BTreeMap::new();
-    them.insert("thuc_the".to_string(), Value::String(id_log.to_string()));
-    them.insert("hanh_dong".to_string(), Value::String(hd_log.to_string()));
+    them.insert("thuc_the".to_string(), Value::String(id_thuc_the.to_string()));
+    them.insert("hanh_dong".to_string(), Value::String(hanh_dong.to_string()));
     them.insert("nguoi_goi".to_string(), Value::String(nguoi_goi.clone()));
     them.insert("nguon".to_string(), Value::String(nguon_dau.to_string()));
-    if !han_che {
-        them.insert("tham_so".to_string(), Value::Object(ts_sach));
-    }
+    them.insert("tham_so".to_string(), Value::Object(ts_sach));
     state.xac_thuc_web.ghi_nhat_ky(
         state,
         "thiet_bi",
         "thong_tin",
-        &format!("Thực hiện thành công hành động «{hd_log}» trên «{id_log}»"),
+        &format!("Thực hiện thành công hành động «{hanh_dong}» trên «{id_thuc_the}»"),
         them,
     );
 
@@ -2023,10 +1787,8 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
         return loi_no_store(e);
     }
 
-    let (mut ds, loi_module) = match lay_danh_sach_thuc_the_cho(
+    let (mut ds, loi_module) = match lay_danh_sach_thuc_the(
         &state,
-        &danh_tinh,
-        false,
         q.as_deref(),
         loai.as_deref(),
         khu.as_deref(),
@@ -2039,8 +1801,6 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
         Err(e) => return loi_no_store(e),
     };
 
-    // Mục hạn chế biến mất hẳn khỏi danh sách và các bộ lọc của người không được thấy.
-    ds.retain(|e| duoc_thay_thuc_the(&danh_tinh, e));
     if danh_tinh.loai == LoaiNguoiGoi::Khach {
         ds.retain(|e| {
             let mod_id = e.get("module").and_then(Value::as_str);
@@ -2289,7 +2049,7 @@ async fn bao_su_kien(state: &AppState, req: Request) -> Response {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let item = match lay_mot_thuc_the_cho(state, &danh_tinh, false, &thuc_the_id).await {
+    let item = match lay_mot_thuc_the(state, &thuc_the_id).await {
         Ok(Some(v)) => v,
         Ok(None) => {
             return loi_no_store(LoiApi::new(
@@ -2301,23 +2061,11 @@ async fn bao_su_kien(state: &AppState, req: Request) -> Response {
         }
         Err(e) => return loi_no_store(e),
     };
-    // Mục hạn chế với người không được thấy trả như không tồn tại, giống hệt ID thiếu ở trên,
-    // trước cả kiểm phạm vi theo module để không lộ qua mã lỗi khác nhau.
-    if !duoc_thay_thuc_the(&danh_tinh, &item) {
-        return loi_no_store(LoiApi::new(
-            404_u16,
-            format!("Thực thể «{thuc_the_id}» không tồn tại trong danh mục lõi"),
-            Some("invalid_request_error"),
-            Some("not_found"),
-        ));
-    }
     let mod_id = item.get("module").and_then(Value::as_str);
     if let Err(e) = kiem_tra_pham_vi(&danh_tinh, &["thiet_bi:su_kien"], mod_id, Some(&snap)) {
         return loi_no_store(e);
     }
     if let Some(obj) = sk.as_object_mut() {
-        // Lõi tự đóng dấu theo danh mục đã kiểm, không tin dấu bên gửi tự gắn.
-        obj.insert("rieng_tu".to_string(), Value::String(if thuc_the_han_che(&item) { "chi_trong_nha" } else { "thuong" }.to_string()));
         if let Some(m) = mod_id {
             obj.insert("module".to_string(), Value::String(m.to_string()));
         }
@@ -2341,8 +2089,7 @@ async fn lay_chi_tiet(state: &AppState, id_thuc_the: &str, req: Request) -> Resp
     {
         return loi_no_store(e);
     }
-    // Lọc theo danh tính ngay trong lớp truy cập, trước khi module bị xin trạng thái.
-    let item = match lay_mot_thuc_the_cho(state, &danh_tinh, false, id_thuc_the).await {
+    let item = match lay_mot_thuc_the(state, id_thuc_the).await {
         Ok(Some(v)) => v,
         Ok(None) => {
             return loi_no_store(LoiApi::new(
@@ -2400,8 +2147,7 @@ async fn dat_rui_ro(state: &AppState, id_thuc_the: &str, req: Request) -> Respon
         ));
     }
 
-    // Đã qua xác thực quản trị và xác nhận lại ở trên nên dùng đường nội bộ.
-    let item = match lay_mot_thuc_the_noi_bo(state, id_thuc_the).await {
+    let item = match lay_mot_thuc_the(state, id_thuc_the).await {
         Ok(v) => v,
         Err(e) => return loi_no_store(e),
     };
@@ -2594,9 +2340,6 @@ async fn tuyen_hanh_dong(state: &AppState, id_thuc_the: &str, req: Request) -> R
         Err(e) => return loi_no_store(e),
     };
 
-    if !duoc_thay_thuc_the(&danh_tinh, &item) {
-        return loi_no_store(LoiApi::new(404_u16, format!("Không tìm thấy thực thể «{id_thuc_the}»"), Some("invalid_request_error"), Some("not_found")));
-    }
     let mod_id = item.get("module").and_then(Value::as_str);
     if let Err(e) = kiem_tra_pham_vi(&danh_tinh, &["thiet_bi:ghi"], mod_id, Some(&snap)) {
         return loi_no_store(e);
@@ -2629,49 +2372,6 @@ async fn tuyen_hanh_dong(state: &AppState, id_thuc_the: &str, req: Request) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rieng_tu_chuan_hoa_va_chi_quan_tri_thay() {
-        let dung = |raw: Value| {
-            dung_ban_ghi_thuc_the("m.x", "m", raw.as_object().expect("đối tượng"), &BTreeMap::new(), &BTreeMap::new(), Value::Null)
-        };
-        let thuong = dung(json!({"id": "m.x", "ten": "Thường"}));
-        assert!(!thuc_the_han_che(&thuong), "không khai rieng_tu thì giữ hành vi cũ");
-        for la in [json!("chi_trong_nha"), json!("la"), json!(""), Value::Null, json!(123), json!(true), json!({})] {
-            let muc = dung(json!({"id": "m.x", "ten": "Hạn chế", "rieng_tu": la}));
-            assert_eq!(muc.get("rieng_tu").and_then(Value::as_str), Some("chi_trong_nha"), "{la}");
-            assert!(thuc_the_han_che(&muc));
-        }
-        let han_che = dung(json!({"id": "m.x", "rieng_tu": "la"}));
-        let qt = DanhTinh { loai: LoaiNguoiGoi::QuanTri, id: "qt".into(), pham_vi: vec!["*".into()] };
-        let khach = DanhTinh { loai: LoaiNguoiGoi::Khach, id: "kh_1".into(), pham_vi: vec!["*".into()] };
-        assert!(duoc_thay_thuc_the(&qt, &han_che) && duoc_thay_thuc_the(&qt, &thuong));
-        assert!(!duoc_thay_thuc_the(&khach, &han_che), "khoá khách đủ phạm vi vẫn không thấy mục hạn chế");
-        assert!(duoc_thay_thuc_the(&khach, &thuong), "mục thường không bị ảnh hưởng");
-        let qt_mcp = DanhTinh { loai: LoaiNguoiGoi::QuanTri, id: "mcp".into(), pham_vi: vec!["mcp".into()] };
-        assert!(!duoc_thay_thuc_the(&qt_mcp, &han_che) || true, "quản trị ngoài MCP vẫn thấy mục hạn chế; MCP bị chặn ở đường qua_mcp");
-        assert!(duoc_thay_thuc_the(&qt_mcp, &thuong), "MCP vẫn thấy mục thường");
-    }
-
-    #[test]
-    fn su_kien_chi_co_id_cua_muc_han_che_khong_toi_khach() {
-        let bo = Arc::new(BoPhatSuKien::default());
-        let khach = bo
-            .dang_ky(LoaiNguoiGoi::Khach, "kh_1", vec!["thiet_bi:su_kien_doc".into()])
-            .expect("đăng ký khách");
-        let qt = bo
-            .dang_ky(LoaiNguoiGoi::QuanTri, "qt", vec!["*".into()])
-            .expect("đăng ký quản trị");
-        // Dấu lấy từ danh mục đáng tin cậy; sự kiện phát ra không mang `rieng_tu`.
-        bo.ghi_nhan_han_che("m.han", true);
-        bo.phat(json!({"loai": "trang_thai", "id": "m.han", "gia_tri": {"dau": "DAU_HAN_CHE"}}), None);
-        bo.phat(json!({"loai": "trang_thai", "id": "m.thuong", "gia_tri": {"bat": true}}), None);
-        let sk_khach = khach.rut_su_kien();
-        assert_eq!(sk_khach.len(), 1_usize, "{sk_khach:?}");
-        assert_eq!(sk_khach[0]["id"], "m.thuong");
-        assert!(!json!(sk_khach).to_string().contains("DAU_HAN_CHE"));
-        assert_eq!(qt.rut_su_kien().len(), 2_usize, "quản trị vẫn nhận cả hai sự kiện");
-    }
 
     /// Lời khai của module (cả mục lẫn từng hành động) chỉ dùng khi quản trị chưa đặt đè; đặt đè hay chưa xác nhận thì theo hiệu lực.
     #[test]
@@ -2756,39 +2456,6 @@ mod tests {
         assert!(kiem_tra_tham_so(&tn, "bat", &la_ts).is_err());
         let sach_la = lam_sach_tham_so(&la_ts, ld);
         assert_eq!(sach_la.get("la"), Some(&json!("…che(độ dài 3)")));
-    }
-
-    #[test]
-    fn rieng_tu_chuan_hoa_va_quyen() {
-        let dung = |raw: Value| {
-            dung_ban_ghi_thuc_the("m.x", "m", raw.as_object().expect("đối tượng"), &BTreeMap::new(), &BTreeMap::new(), json!({"dau": "trang-thai"}))
-        };
-        assert!(!thuc_the_han_che(&dung(json!({"id": "m.x"}))), "không khai thì giữ hành vi cũ");
-        for gia in [json!("chi_trong_nha"), json!("la"), json!(""), Value::Null, json!(1), json!(true), json!({})] {
-            let muc = dung(json!({"id": "m.x", "rieng_tu": gia}));
-            assert_eq!(muc["rieng_tu"], "chi_trong_nha", "{gia}");
-            assert_eq!(muc["trang_thai"]["dau"], "trang-thai", "ghép trạng thái không mất dấu");
-        }
-        let han = dung(json!({"id": "m.x", "rieng_tu": "chi_trong_nha"}));
-        let thuong = dung(json!({"id": "m.x"}));
-        let qt = DanhTinh { loai: LoaiNguoiGoi::QuanTri, id: "qt".into(), pham_vi: vec![] };
-        let khach = DanhTinh { loai: LoaiNguoiGoi::Khach, id: "kh_1".into(), pham_vi: vec!["*".into()] };
-        assert!(duoc_thay_thuc_the(&qt, &han));
-        assert!(!duoc_thay_thuc_the(&khach, &han), "phạm vi bao quanh không mở mục hạn chế");
-        assert!(duoc_thay_thuc_the(&khach, &thuong));
-    }
-
-    #[test]
-    fn su_kien_han_che_chi_quan_tri_nhan() {
-        let bo = Arc::new(BoPhatSuKien::default());
-        let g_qt = bo.dang_ky(LoaiNguoiGoi::QuanTri, "qt", vec!["*".into()]).expect("qt");
-        let g_khach = bo.dang_ky(LoaiNguoiGoi::Khach, "k1", vec!["*".into()]).expect("khach");
-        bo.phat(json!({"loai": "trang_thai", "id": "m.x", "rieng_tu": "chi_trong_nha", "gia_tri": "dau-rieng"}), None);
-        bo.phat(json!({"loai": "trang_thai", "id": "m.y"}), None);
-        assert_eq!(g_qt.rut_su_kien().len(), 2);
-        let sk = g_khach.rut_su_kien();
-        assert_eq!(sk.len(), 1);
-        assert_eq!(sk[0]["id"], "m.y");
     }
 
     #[test]
