@@ -15,7 +15,7 @@
     "thu_tu": 3
   },
   "mo_ta": "Một ô Văn phòng duy nhất (gộp NV138 + NV132, id cũ «vanphong» đã gỡ). (1) Công cụ office_* thao tác tài liệu văn phòng (docx/xlsx/pptx) qua dịch vụ van-phong-office chạy trong container phụ (mặc định TẮT — bật bằng office_bat). Khi tắt hoặc không nối được dịch vụ thì báo «chưa bật»; đầu ra dịch vụ là dữ liệu không tin: cắt ở trần, gắn nguon_ngoai. (2) OCR tài liệu bằng model thị giác qua điểm chat OpenAI-tương-thích do quản trị khai (chỉ khai khi dùng: diem_chat_url + khoa_khach, mặc định chưa cài) + dựng tệp Word/Excel tối thiểu bằng zipfile thuần. Kiểm an toàn tệp (zip bomb/zip-slip/XXE) bằng công cụ kiem_tai_lieu.",
-  "phien_ban": "0.3.0",
+  "phien_ban": "0.2.0",
   "tai_nguyen": {
     "dia_mb": null,
     "ghi_chu": "Cách dùng: (1) dựng ảnh: cd dich-vu/van-phong-office && docker build -t van-phong-office:1.0 . ; (2) tự sinh khoá: openssl rand -hex 24 ; (3) chạy container với -e OFFICE_KHOA=<khoá đó> (lệnh đầy đủ ở dich-vu/van-phong-office/README.md) ; (4) dán đúng khoá đó vào «Thêm khoá» và đặt «Bật công cụ Office» = 1. Module chỉ gọi HTTP nội bộ tới dịch vụ van-phong-office (127.0.0.1 hoặc mạng Docker nội bộ); bản thân module không gọi ra ngoài. Tài nguyên của container phụ xem dich-vu/van-phong-office/README.md. Chưa đo RAM/đĩa (null = chưa đo). Chưa kiểm với OfficeCLI thật. Cách đo khi có máy Docker: đĩa = docker images van-phong-office:1.0; RAM = docker stats van-phong-office khi đang chạy tải thật. Máy làm việc hiện không có Docker nên chưa đo được.",
