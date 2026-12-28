@@ -785,7 +785,7 @@ fn kiem_nhom(v: &Value) -> Result<NhomCode, LoiApi> {
         None => NhomCode::SO_VONG,
         Some(n) => n.as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| *n <= 3).ok_or_else(|| sai("«so_vong» phải là số từ 0 tới 3".into()))?,
     };
-    Ok(NhomCode { ke_hoach: ds("ke_hoach")?, kiem: ds("kiem")?, soat: ds("soat")?, ky_nang, so_vong })
+    Ok(NhomCode { ke_hoach: ds("ke_hoach")?, kiem: ds("kiem")?, test: ds("test")?, soat: ds("soat")?, ky_nang, so_vong })
 }
 
 fn combo_to_json(cb: &MucCombo) -> Value {
@@ -801,7 +801,7 @@ fn combo_to_json(cb: &MucCombo) -> Value {
         "buoc": buoc,
     });
     if let Some(n) = &cb.nhom {
-        ra["nhom"] = json!({"ke_hoach": n.ke_hoach, "kiem": n.kiem, "soat": n.soat, "ky_nang": n.ky_nang, "so_vong": n.so_vong});
+        ra["nhom"] = json!({"ke_hoach": n.ke_hoach, "kiem": n.kiem, "test": n.test, "soat": n.soat, "ky_nang": n.ky_nang, "so_vong": n.so_vong});
     }
     ra
 }

@@ -386,13 +386,6 @@ fn doc_tra(b: &[u8], da_phat: &str) -> Option<Tra> {
         .filter_map(|m| m["full_image"]["url"].as_str().map(str::to_string))
         .collect();
     let video = muc.iter().filter_map(|m| m["video"]["url"].as_str().map(str::to_string)).collect();
-    if het {
-        for m in &muc {
-            if let Some(mo_ta) = mo_ta_khoi_la(m) {
-                tracing::info!("{mo_ta}");
-            }
-        }
-    }
     let chu = if het {
         let mut chu = String::from_utf8_lossy(byte_cua(&phan, 2).unwrap_or_default()).into_owned();
         // Mọi mục có chữ phải được đánh dấu hoàn tất và khớp toàn bộ phần đã phát.
@@ -428,97 +421,17 @@ fn doc_tra(b: &[u8], da_phat: &str) -> Option<Tra> {
     Some(Tra { chu, co_chu, anh, video, het })
 }
 
-/// Đường tên của các trường con (`audio.url`). Chỉ nhận khóa có dạng định danh, để chữ của người dùng có lỡ làm khóa cũng không vào nhật ký.
-fn duong_khoa(v: &Value, dau: &str, sau: usize, ra: &mut Vec<String>) {
-    let con: Vec<(&str, &Value)> = match v {
-        Value::Object(o) => o.iter().map(|(k, x)| (k.as_str(), x)).collect(),
-        Value::Array(a) => a.first().map(|x| ("0", x)).into_iter().collect(),
-        _ => return,
-    };
-    for (k, x) in con {
-        if ra.len() >= 60 || k.len() > 40 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            continue;
-        }
-        let duong = if dau.is_empty() { k.to_string() } else { format!("{dau}.{k}") };
-        if !dau.is_empty() {
-            ra.push(duong.clone());
-        }
-        if sau > 0 {
-            duong_khoa(x, &duong, sau - 1, ra);
-        }
-    }
-}
-
-/// Mô tả khối phản hồi chưa biết cho nhật ký: chỉ tên loại và TÊN khóa, không giá trị nào.
-fn mo_ta_khoi_la(m: &Value) -> Option<String> {
-    let ten = m["__typename"].as_str().unwrap_or("");
-    let da_biet = matches!(ten, "GenAIMarkdownTextUXPrimitive" | "GenAIBotThinkingStatusPrimitive" | "GenAIImagePrimitive" | "GenAIVideoPrimitive" | "GenATableUXPrimitive" | "GenAITableUXPrimitive")
-        || m["source"]["source_type"] == "IMAGE_GEN"
-        || m["video"]["url"].is_string();
-    if da_biet {
-        return None;
-    }
-    // Chỉ metadata cấp ngoài: tên loại và tên khóa, thoát ký tự điều khiển; không đọc giá trị nào khác.
-    let sach = |s: &str| s.chars().flat_map(|c| if c.is_control() { vec!['\\', 'u', '{', '}', ' '] } else { vec![c] }).collect::<String>();
-    let khoa: Vec<String> = m.as_object().map(|o| o.keys().map(|k| sach(k)).collect()).unwrap_or_default();
-    let mut con = Vec::new();
-    duong_khoa(m, "", 3, &mut con);
-    Some(format!(
-        "khối Meta chưa biết: __typename={} khóa=[{}] trường con=[{}]",
-        if ten.is_empty() { "(không có)".into() } else { sach(ten) },
-        khoa.join(","),
-        con.join(",")
-    ))
-}
-
 /// Bản cuối trỏ ảnh, video bằng đường nội bộ của Meta; thay bằng địa chỉ tải được, theo đúng thứ tự.
-/// Loại chưa biết (WAV…): giữ tên tệp đọc được kèm thông báo chưa tải được, không lấy địa chỉ ảnh/video.
 fn thay_tep(chu: &str, anh: &[String], video: &[String]) -> String {
     let mut ra = String::new();
     let (mut con, mut anh, mut video) = (chu, anh.iter(), video.iter());
     while let Some((truoc, sau)) = con.split_once("](container://") {
-        // Tên tệp có thể chứa cặp ngoặc cân bằng (thu(1).wav): chỉ dấu «)» ở độ sâu 0 mới kết thúc liên kết.
-        let mut sau_ngoac = 0_usize;
-        let mut het = None;
-        for (i, c) in sau.char_indices() {
-            match c {
-                '(' => sau_ngoac += 1,
-                ')' if sau_ngoac == 0 => {
-                    het = Some(i);
-                    break;
-                }
-                ')' => sau_ngoac -= 1,
-                _ => {}
-            }
-        }
-        let Some(het) = het else { break };
-        let (duong, cuoi) = (&sau[..het], &sau[het + 1..]);
-        let ten = duong.split(['?', '#']).next().unwrap_or(duong).rsplit('/').next().unwrap_or("").trim();
-        let duoi = ten.rsplit_once('.').map_or("", |(_, d)| d).to_ascii_lowercase();
-        let la_video = duoi == "mp4";
-        let la_anh = matches!(duoi.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "bmp");
-        // Ranh giới của chính liên kết này trong đoạn đầu vào: dấu «[» gần nhất, kèm «!» liền trước nếu có.
-        // Không tìm ngược trong đầu ra đã dựng, kẻo cắt mất ảnh hay link đứng trước.
-        let mo = truoc.rfind('[');
-        let dau = mo.map(|i| if truoc[..i].ends_with('!') { i - 1 } else { i });
-        if !la_video && !la_anh {
-            ra.push_str(dau.map_or(truoc, |i| &truoc[..i]));
-            // Tên tệp là chữ thường, không phải Markdown: thoát dấu mở liên kết tự động.
-            let ten_sach: String = if ten.is_empty() {
-                "tệp".into()
-            } else {
-                ten.chars().flat_map(|c| if matches!(c, '\\' | '<' | '>' | '[' | ']' | '`') { vec!['\\', c] } else { vec![c] }).collect()
-            };
-            ra.push_str(&format!("{ten_sach} (chưa tải được)"));
-            con = cuoi;
-            continue;
-        }
-        // Khung chat không nhúng được video như ảnh, nên bỏ «!» của chính liên kết này để thành link.
-        if la_video && let (Some(i), Some(m)) = (dau, mo) && i < m {
-            ra.push_str(&truoc[..i]);
-            ra.push_str(&truoc[m..]);
-        } else {
-            ra.push_str(truoc);
+        let Some((duong, cuoi)) = sau.split_once(')') else { break };
+        ra.push_str(truoc);
+        let la_video = duong.ends_with(".mp4");
+        // Khung chat không nhúng được video như ảnh, nên để thành link.
+        if la_video && let Some(i) = ra.rfind("![") {
+            ra.remove(i);
         }
         ra.push_str("](");
         ra.push_str(if la_video { video.next() } else { anh.next() }.map_or("", String::as_str));
@@ -1115,159 +1028,7 @@ impl NhaCungCapChat for MetaAi {
 
 #[cfg(test)]
 mod tests {
-    use super::{chen_truoc, doc_tra, mo_ta_khoi_la, thay_tep};
-
-    #[test]
-    fn nhat_ky_khoi_la_chi_ghi_o_khung_cuoi_muc_info() {
-        use std::sync::{Arc, Mutex};
-
-        struct Thu(Arc<Mutex<Vec<(tracing::Level, String)>>>);
-        impl tracing::Subscriber for Thu {
-            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
-                true
-            }
-            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-                tracing::span::Id::from_u64(1)
-            }
-            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-            fn enter(&self, _: &tracing::span::Id) {}
-            fn exit(&self, _: &tracing::span::Id) {}
-            fn event(&self, su_kien: &tracing::Event<'_>) {
-                struct Khach(String);
-                impl tracing::field::Visit for Khach {
-                    fn record_debug(&mut self, truong: &tracing::field::Field, gia_tri: &dyn std::fmt::Debug) {
-                        if truong.name() == "message" {
-                            self.0 = format!("{gia_tri:?}");
-                        }
-                    }
-                }
-                let mut khach = Khach(String::new());
-                su_kien.record(&mut khach);
-                self.0.lock().expect("khoá").push((*su_kien.metadata().level(), khach.0));
-            }
-        }
-
-        fn vi(mut n: usize) -> Vec<u8> {
-            let mut o = Vec::new();
-            while n > 127 {
-                o.push((n & 127) as u8 | 128);
-                n >>= 7;
-            }
-            o.push(n as u8);
-            o
-        }
-        fn f(truong: usize, b: &[u8]) -> Vec<u8> {
-            [vi(truong << 3 | 2), vi(b.len()), b.to_vec()].concat()
-        }
-        fn khung(muc: &serde_json::Value, cuoi: Option<&str>) -> Vec<u8> {
-            let muc: Vec<serde_json::Value> = muc
-                .as_array()
-                .expect("mục")
-                .iter()
-                .map(|m| serde_json::json!({"view_model": {"primitive": m}}))
-                .collect();
-            let mut p = f(10, serde_json::json!({"sections": muc}).to_string().as_bytes());
-            if let Some(c) = cuoi {
-                p = [f(2, c.as_bytes()), p].concat();
-            }
-            let mut b = f(1, &f(4, &p));
-            if cuoi.is_some() {
-                b.extend([3 << 3, 1]);
-            }
-            b
-        }
-
-        let muc = serde_json::json!([{
-            "__typename": "GenAIAudioPrimitive",
-            "audio": {"url": "https://example.invalid/bai-nhac.wav"},
-            "token": "danh-dau-bi-mat"
-        }]);
-        let ds = Arc::new(Mutex::new(Vec::new()));
-        tracing::subscriber::with_default(Thu(ds.clone()), || {
-            assert!(doc_tra(&khung(&muc, None), "").is_some());
-            assert!(ds.lock().expect("khoá").is_empty(), "khung giữa không được ghi nhật ký");
-            assert!(doc_tra(&khung(&muc, Some("Xong.")), "").is_some());
-        });
-        let ds = ds.lock().expect("khoá");
-        assert_eq!(ds.len(), 1, "{ds:?}");
-        assert_eq!(ds[0].0, tracing::Level::INFO);
-        assert!(ds[0].1.contains("GenAIAudioPrimitive"), "{}", ds[0].1);
-        assert!(ds[0].1.contains("__typename") && ds[0].1.contains("audio") && ds[0].1.contains("token"), "{}", ds[0].1);
-        assert!(!ds[0].1.contains("danh-dau-bi-mat"), "{}", ds[0].1);
-        assert!(!ds[0].1.contains("example.invalid") && !ds[0].1.contains("bai-nhac.wav"), "{}", ds[0].1);
-    }
-
-    #[test]
-    fn link_thuong_dung_sat_truoc_tep_la_con_nguyen() {
-        let chu = "[xem](https://example.com/trang) ![nhạc](container:///mnt/bai-nhac.wav) ![image](container:///mnt/a.webp)";
-        let ra = thay_tep(chu, &["https://example.com/anh.png".to_string()], &[]);
-        assert!(ra.contains("[xem](https://example.com/trang)"), "{ra}");
-        assert!(ra.contains("bai-nhac.wav (chưa tải được)"), "{ra}");
-        assert!(ra.contains("![image](https://example.com/anh.png)"), "{ra}");
-        assert!(!ra.contains("container://") && !ra.contains("/mnt/"), "{ra}");
-    }
-
-    #[test]
-    fn tep_ngoac_can_bang_xen_anh_video() {
-        let anh = vec!["https://vidu/anh1.png".to_string()];
-        let video = vec!["https://vidu/video1.mp4".to_string()];
-        let chu = "![a](container:///mnt/a.png) [tệp](container:///mnt/thu(1).wav) ![v](container:///mnt/v.mp4) Xong.";
-        assert_eq!(
-            thay_tep(chu, &anh, &video),
-            "![a](https://vidu/anh1.png) thu(1).wav (chưa tải được) [v](https://vidu/video1.mp4) Xong."
-        );
-    }
-
-    #[test]
-    fn nhat_ky_khoi_la_khong_lo_bi_mat_trong_ten_loai_va_ten_khoa() {
-        let m = serde_json::json!({"__typename": "GenAIAudioPrimitive", "audio": "gia-tri-bi-mat", "token": "x"});
-        let mo_ta = mo_ta_khoi_la(&m).expect("khối lạ");
-        assert!(!mo_ta.contains("BiMat123456") && !mo_ta.contains("KhoaBiMat789") && !mo_ta.contains("gia-tri-bi-mat"), "{mo_ta}");
-        assert!(mo_ta.contains("khóa=[__typename,audio,token]"), "{mo_ta}");
-    }
-
-    #[test]
-    fn tep_la_khong_tieu_thu_dia_chi_anh_video() {
-        let anh = vec!["https://vidu/anh1.png".to_string(), "https://vidu/anh2.png".to_string()];
-        let video = vec!["https://vidu/video1.mp4".to_string()];
-        let chu = "![nhạc](container:///mnt/bai-nhac.wav)\n![a](container:///mnt/a.webp)\n[tệp](container:///mnt/du-lieu.xyz)\n![v](container:///mnt/v.mp4)\n![b](container:///mnt/b.png)\nXong.";
-        let ra = thay_tep(chu, &anh, &video);
-        assert!(ra.contains("bai-nhac.wav (chưa tải được)"), "{ra}");
-        assert!(ra.contains("du-lieu.xyz (chưa tải được)"), "{ra}");
-        assert!(ra.contains("![a](https://vidu/anh1.png)"), "{ra}");
-        assert!(ra.contains("[v](https://vidu/video1.mp4)"), "{ra}");
-        assert!(ra.contains("![b](https://vidu/anh2.png)"), "{ra}");
-        assert!(!ra.contains("container://") && !ra.contains("/mnt/") && !ra.contains("]()"), "{ra}");
-    }
-
-    #[test]
-    fn nhieu_video_xen_tep_la_giu_dung_thu_tu() {
-        let anh = vec!["https://vidu/anh1.png".to_string()];
-        let video = vec!["https://vidu/video1.mp4".to_string(), "https://vidu/video2.mp4".to_string()];
-        let chu = "![v1](container:///mnt/v1.mp4)\n![nhạc](container:///mnt/bai-nhac.wav)\n![v2](container:///mnt/v2.mp4)\n[tệp](container:///mnt/du-lieu.xyz)\n![a](container:///mnt/a.png)\nXong.";
-        let ra = thay_tep(chu, &anh, &video);
-        assert!(ra.contains("[v1](https://vidu/video1.mp4)"), "{ra}");
-        assert!(ra.contains("bai-nhac.wav (chưa tải được)"), "{ra}");
-        assert!(ra.contains("[v2](https://vidu/video2.mp4)"), "{ra}");
-        assert!(ra.contains("du-lieu.xyz (chưa tải được)"), "{ra}");
-        assert!(ra.contains("![a](https://vidu/anh1.png)"), "{ra}");
-        assert!(!ra.contains("container://") && !ra.contains("/mnt/"), "{ra}");
-    }
-
-    #[test]
-    fn nhat_ky_khoi_la_chi_co_ten_loai_va_ten_khoa() {
-        let m = serde_json::json!({"__typename": "GenAIAudioPrimitive", "audio": {"url": "https://vidu/bi-mat.wav"}, "token": "danh-dau-bi-mat"});
-        let mo_ta = mo_ta_khoi_la(&m).expect("khối lạ");
-        assert!(mo_ta.contains("GenAIAudioPrimitive") && mo_ta.contains("audio") && mo_ta.contains("token"), "{mo_ta}");
-        assert!(!mo_ta.contains("danh-dau-bi-mat") && !mo_ta.contains("bi-mat.wav"), "{mo_ta}");
-        // Trường con chỉ ghi tên; khóa không phải định danh (có thể là chữ của người dùng) thì bỏ.
-        let long = serde_json::json!({"__typename": "La", "audio": {"tep": [{"url": "https://vidu/kin"}], "Lời bài hát": "x"}});
-        let mo_ta = mo_ta_khoi_la(&long).expect("khối lạ");
-        assert!(mo_ta.contains("trường con=[audio.tep,audio.tep.0,audio.tep.0.url]"), "{mo_ta}");
-        assert!(!mo_ta.contains("kin") && !mo_ta.contains("Lời"), "{mo_ta}");
-        assert!(mo_ta_khoi_la(&serde_json::json!({"__typename": "GenAIMarkdownTextUXPrimitive", "text": "x"})).is_none());
-    }
+    use super::chen_truoc;
 
     /// Khối chèn cách chữ đã phát một hay hai dấu xuống dòng đều không làm lặp chữ; chữ nằm giữa dòng thì không nhận.
     #[test]
