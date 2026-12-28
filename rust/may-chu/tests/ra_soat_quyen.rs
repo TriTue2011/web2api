@@ -61,9 +61,6 @@ async fn khong_khoa_khong_vao_duoc_dau_khoa_khach_khong_cham_quan_tri() {
             if tuong_thich {
                 assert_eq!(ma, 401, "{pt} {d} phải xác thực như /v1");
             }
-            if pt == "POST" && d == "/v1/audio/music" {
-                assert_eq!(ma, 401, "{pt} {d} phải xác thực");
-            }
             // 404 và 405 là không có đường hay phương thức đó; 501 là chưa chuyển sang Rust.
             if !matches!(ma, 401 | 404 | 405 | 501) && !MO.iter().any(|m| m.0 == d) {
                 mo.insert(format!("{pt} {d}"), ma);
@@ -72,9 +69,6 @@ async fn khong_khoa_khong_vao_duoc_dau_khoa_khach_khong_cham_quan_tri() {
                 let (ma, _) = goi(&st, pt, d, Some(k), json!({})).await;
                 if tuong_thich {
                     assert_eq!(ma, if pt == "GET" { 200 } else { 400 }, "{pt} {d} ({ten})");
-                }
-                if pt == "POST" && d == "/v1/audio/music" && k == &chi_chat {
-                    assert_eq!(ma, 403, "{pt} {d} ({ten})");
                 }
                 let cho_phep = tuong_thich || MO.iter().any(|m| m.0 == d) || (k == &khach && KHACH_DU_PHAM_VI.contains(&d.as_str()));
                 if !d.starts_with("/v1") && !matches!(ma, 401 | 403 | 404 | 405 | 501) && !cho_phep {

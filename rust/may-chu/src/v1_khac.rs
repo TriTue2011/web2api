@@ -1,9 +1,9 @@
-//! Các đường `/v1` JSON ngoài chat: `embeddings`, `rerank`, `images/generations`, `audio/speech`, `audio/music`.
+//! Các đường `/v1` JSON ngoài chat: `embeddings`, `rerank`, `images/generations`, `audio/speech`.
 //!
 //! Khuôn: `tuyen::v1_chat_dispatch` (xác thực → phạm vi → chọn module theo `model` → kiểm khả năng → chuyển tiếp)
 //! và bản Python `app/tuyen.py` (`v1_embeddings`, `v1_rerank`, `v1_anh`, `v1_noi`). Hợp đồng:
 //! - chỉ nhận POST (sai phương thức → 405 `Allow: POST`);
-//! - phạm vi khoá: `nhung` / `xep_hang` / `anh` / `noi` / `nhac`, kiểm hai lần (toàn cục rồi theo module);
+//! - phạm vi khoá: `nhung` / `xep_hang` / `anh` / `noi`, kiểm hai lần (toàn cục rồi theo module);
 //! - combo chạy lần lượt từng bước như chat, cầu chì và hạn mức tính riêng cho từng việc;
 //! - module từ xa → chuyển tiếp nguyên thân (bỏ tiền tố `model`), trả nguyên byte + `Content-Type` + `Retry-After`;
 //! - module Python cục bộ chưa port → 501 `not_yet_ported` (không phải 404).
@@ -34,7 +34,6 @@ enum Duong {
     XepHang,
     Anh,
     Noi,
-    Nhac,
 }
 
 impl Duong {
@@ -44,7 +43,6 @@ impl Duong {
             Self::XepHang => "xep_hang",
             Self::Anh => "anh",
             Self::Noi => "noi",
-            Self::Nhac => "nhac",
         }
     }
 
@@ -54,7 +52,6 @@ impl Duong {
             Self::XepHang => "/v1/rerank",
             Self::Anh => "/v1/images/generations",
             Self::Noi => "/v1/audio/speech",
-            Self::Nhac => "/v1/audio/music",
         }
     }
 
@@ -68,7 +65,6 @@ impl Duong {
             Self::XepHang => "xếp hạng",
             Self::Anh => "tạo ảnh",
             Self::Noi => "đọc văn bản thành giọng nói",
-            Self::Nhac => "tạo nhạc",
         }
     }
 }
@@ -87,10 +83,6 @@ pub async fn v1_anh(State(state): State<AppState>, req: Request) -> Response {
 
 pub async fn v1_noi(State(state): State<AppState>, req: Request) -> Response {
     xu_ly(&state, req, Duong::Noi).await
-}
-
-pub async fn v1_nhac(State(state): State<AppState>, req: Request) -> Response {
-    xu_ly(&state, req, Duong::Nhac).await
 }
 
 /// Kiểm đầu vào riêng của từng đường, SAU khi đã chọn module và kiểm khả năng (đúng thứ tự của bản Python).
@@ -158,10 +150,6 @@ fn kiem_dau_vao(duong: Duong, than: &Value) -> Result<(), LoiApi> {
             }
         },
         Duong::Noi => Ok(()),
-        Duong::Nhac => match than.get("prompt").and_then(Value::as_str) {
-            Some(chu) if !chu.trim().is_empty() => Ok(()),
-            _ => Err(loi("invalid_prompt", "Trường «prompt» phải là chuỗi không rỗng".to_string())),
-        },
     }
 }
 
@@ -183,16 +171,6 @@ async fn chuan_hoa_giong_noi(state: &AppState, duong: Duong, than: &mut Value) -
     Ok(())
 }
 
-/// Tạo nhạc chỉ dùng model để chọn nguồn, không gửi sang nhà cung cấp.
-fn than_gui(duong: Duong, mut than: Value) -> Value {
-    if matches!(duong, Duong::Nhac)
-        && let Some(obj) = than.as_object_mut()
-    {
-        obj.retain(|k, _| k == "prompt");
-    }
-    than
-}
-
 async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
     let YeuCauJson { danh_tinh, giu: _giu, snap, headers, mut than } =
         match doc_yeu_cau_json(state, req, duong.duong_v1(), &[duong.pham_vi()]).await {
@@ -208,7 +186,6 @@ async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
             return e.into_response();
         }
         let viec = ViecCombo { ma: duong.pham_vi(), ten: duong.viec(), duong_cuoi: duong.duong_cuoi() };
-        let than = than_gui(duong, than);
         return chay_combo(state, &snap, &danh_tinh, &headers, than, false, &ten, viec).await;
     }
     let (id, tien_to) = match chon_va_kiem(
@@ -229,7 +206,6 @@ async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
         return e.into_response();
     }
 
-    let than = than_gui(duong, than);
     if let Some(ncc) = crate::rieng_tu::cong_ra(state, &id) {
         return match ncc.goi_kha_nang(duong.pham_vi(), &than).await {
             Ok(ph) => phan_hoi_tho(ph),
