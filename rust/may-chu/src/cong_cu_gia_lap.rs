@@ -33,7 +33,7 @@ The program runs the command and shows you the result afterwards, so do not judg
 "#;
 
 pub(crate) fn can_goi(than: &Value) -> bool {
-    than["tools"].as_array().is_some_and(|a| !a.is_empty()) && than["tool_choice"] != "none"
+    than["tool_choice"] != "none" && cac_ham(than).next().is_some()
 }
 
 pub(crate) fn can_dich(than: &Value) -> bool {
@@ -111,22 +111,40 @@ fn dich_lich_su(ds: &mut Vec<Value>, dau: &str) {
     let mut cu = std::mem::take(ds).into_iter().peekable();
     while let Some(mut m) = cu.next() {
         if m["role"] == "tool" {
-            let mut chu = Vec::new();
-            let mut khac = Vec::new();
+            // Giữ đúng thứ tự từng phần: nhãn của lời gọi đứng ngay trước chữ/ảnh của chính nó.
+            let mut phan: Vec<Value> = Vec::new();
             loop {
-                let (s, anh) = tach_noi_dung(m["content"].take());
-                let id = m["tool_call_id"].as_str().unwrap_or_default();
-                let (ham, so) = ten.get(id).map_or((id, None), |(ham, so)| (ham.as_str(), *so));
+                let id = m["tool_call_id"].as_str().unwrap_or_default().to_owned();
+                let (ham, so) = ten.get(&id).map_or((id.as_str(), None), |(ham, so)| (ham.as_str(), *so));
                 let so = so.map_or_else(String::new, |i| format!(" {i}"));
-                chu.push(format!("Command result{so} ({ham}):\n{s}"));
-                khac.extend(anh);
+                phan.push(json!({"type": "text", "text": format!("Command result{so} ({ham}):")}));
+                match m["content"].take() {
+                    Value::Array(ds_phan) => {
+                        for p in ds_phan {
+                            if let Some(s) = p["text"].as_str().or_else(|| p["refusal"].as_str()).or_else(|| p.as_str()) {
+                                phan.push(json!({"type": "text", "text": s}));
+                            } else {
+                                phan.push(p);
+                            }
+                        }
+                    }
+                    Value::String(s) => phan.push(json!({"type": "text", "text": s})),
+                    Value::Null => {}
+                    v => phan.push(json!({"type": "text", "text": v.to_string()})),
+                }
                 let Some(tiep) = cu.next_if(|t| t["role"] == "tool") else { break };
                 m = tiep;
             }
             if cu.peek().is_none() {
-                chu.push("Continue.".to_owned());
+                phan.push(json!({"type": "text", "text": "Continue."}));
             }
-            ds.push(json!({"role": "user", "content": noi_dung(chu.join("\n"), khac)}));
+            let chi_chu = phan.iter().all(|p| p["type"] == "text");
+            let noi_dung = if chi_chu {
+                Value::String(phan.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"))
+            } else {
+                Value::Array(phan)
+            };
+            ds.push(json!({"role": "user", "content": noi_dung}));
             continue;
         }
         if m["role"] == "assistant"
@@ -256,16 +274,49 @@ fn ma_goi() -> String {
     format!("call_{a:016x}{b:08x}")
 }
 
+/// Đối chiếu tập con JSON Schema đủ cho `strict: true`: kiểu, trường bắt buộc, thuộc tính lạ, phần tử mảng, enum.
+fn khop_schema(v: &Value, schema: &Value) -> bool {
+    if let Some(ds) = schema["enum"].as_array() {
+        return ds.contains(v);
+    }
+    match schema["type"].as_str() {
+        Some("object") => {
+            let Some(o) = v.as_object() else { return false };
+            if schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|k| !o.contains_key(k)) {
+                return false;
+            }
+            let props = schema["properties"].as_object();
+            o.iter().all(|(k, x)| match props.and_then(|p| p.get(k)) {
+                Some(s) => khop_schema(x, s),
+                None => match &schema["additionalProperties"] {
+                    Value::Bool(false) => false,
+                    s @ Value::Object(_) => khop_schema(x, s),
+                    _ => true,
+                },
+            })
+        }
+        Some("array") => v.as_array().is_some_and(|a| a.iter().all(|x| khop_schema(x, &schema["items"]))),
+        Some("string") => v.is_string(),
+        Some("number") => v.is_number(),
+        Some("integer") => v.as_i64().is_some() || v.as_f64().is_some_and(|n| n.is_finite() && n.fract() == 0.0),
+        Some("boolean") => v.is_boolean(),
+        Some("null") => v.is_null(),
+        _ => true,
+    }
+}
+
 fn loi_goi(v: &Value, than: &Value, dien: &dyn Fn(&str) -> String) -> Option<Value> {
     let ten = dien(v["name"].as_str()?);
-    if than["tool_choice"]["function"]["name"].as_str().is_some_and(|chon| chon != ten)
-        || !cac_ham(than).any(|f| f["name"] == ten.as_str())
-    {
+    if than["tool_choice"]["function"]["name"].as_str().is_some_and(|chon| chon != ten) {
         return None;
     }
+    let ham = cac_ham(than).find(|f| f["name"] == ten.as_str())?;
     // Công cụ không có tham số thì model hay bỏ hẳn «arguments».
     let args = v.get("arguments").filter(|a| !a.is_null()).map_or_else(|| json!({}), tham_so);
     if !args.is_object() {
+        return None;
+    }
+    if ham["strict"] == true && !khop_schema(&args, &ham["parameters"]) {
         return None;
     }
     Some(json!({
@@ -320,9 +371,14 @@ fn ly_do(nguon: &Value, co_goi: bool) -> Value {
 
 /// Không có lời gọi hợp lệ thì không tuần tự hoá lại phản hồi. Phải gọi khi phản hồi CÒN nhãn riêng tư: điền giá trị có dấu nháy hay xuống dòng
 /// vào trước thì khối JSON vỡ. `dien` trả tên công cụ đã bị che về tên thật để so với `tools`.
+fn bat_buoc_goi(than: &Value) -> bool {
+    than["tool_choice"] == "required" || than["tool_choice"]["function"]["name"].is_string()
+}
+
 pub(crate) fn sua_phan_hoi(raw: Vec<u8>, than: &Value, dau: &str, dien: &dyn Fn(&str) -> String) -> Vec<u8> {
     let Ok(mut v) = serde_json::from_slice::<Value>(&raw) else { return raw };
     let mut doi = false;
+    let mut thieu_goi = false;
     for c in v.get_mut("choices").and_then(Value::as_array_mut).into_iter().flatten() {
         let Some(m) = c.get_mut("message") else { continue };
         if m["tool_calls"].as_array().is_some_and(|a| !a.is_empty()) {
@@ -331,12 +387,17 @@ pub(crate) fn sua_phan_hoi(raw: Vec<u8>, than: &Value, dau: &str, dien: &dyn Fn(
         let Some(chu) = m["content"].as_str() else { continue };
         let (con, goi) = tach(chu, than, dau, dien);
         if goi.is_empty() {
+            thieu_goi = true;
             continue;
         }
         m["content"] = if con.trim().is_empty() { Value::Null } else { Value::String(con) };
         m["tool_calls"] = Value::Array(goi);
         c["finish_reason"] = ly_do(&c["finish_reason"], true);
         doi = true;
+    }
+    if bat_buoc_goi(than) && thieu_goi && !doi {
+        let loi = json!({"error": {"message": "Mô hình không gọi công cụ bắt buộc.", "type": "api_error", "code": "tool_choice_required"}});
+        return serde_json::to_vec(&loi).unwrap_or(raw);
     }
     if doi { serde_json::to_vec(&v).unwrap_or(raw) } else { raw }
 }
@@ -450,6 +511,9 @@ impl DichLuong {
             }
             self.phat_chon(json!({"index": i, "delta": {"tool_calls": goi}, "finish_reason": null}), ra);
             cuoi["finish_reason"] = ly_do(&cuoi["finish_reason"], true);
+        } else if bat_buoc_goi(&self.than) && !self.loi {
+            Self::phat(&json!({"error": {"message": "Mô hình không gọi công cụ bắt buộc.", "type": "api_error", "code": "tool_choice_required"}}), ra);
+            cuoi["finish_reason"] = json!("error");
         }
         self.phat_chon(cuoi, ra);
     }
@@ -461,9 +525,14 @@ impl DichLuong {
     }
 
     fn su_kien(&mut self, mut v: Value, ra: &mut Vec<Vec<u8>>) {
-        if v.get("error").is_some() {
+        if v.get("error").is_some_and(|e| !e.is_null()) {
             self.loi = true;
-            self.duoi.clear();
+            // Phát nốt phần chữ đang giữ trước khi chuyển sang trạng thái lỗi.
+            for (i, d) in std::mem::take(&mut self.duoi) {
+                if !d.chu.is_empty() {
+                    self.phat_chon(json!({"index": i, "delta": {"content": d.chu}, "finish_reason": null}), ra);
+                }
+            }
             self.da_giu = 0;
         }
         if self.loi || self.xong || !v["choices"].as_array().is_some_and(|a| !a.is_empty()) {
@@ -537,7 +606,11 @@ impl DichLuong {
                 self.doc_dong(dong, &mut ra);
             } else {
                 self.dong.extend_from_slice(dong);
-                if dong.ends_with(b"\n") {
+                if self.dong.len() > TRAN_GIU {
+                    self.dong.clear();
+                    self.loi = true;
+                    Self::phat(&json!({"error": {"message": "Dòng dữ liệu luồng quá dài.", "type": "api_error", "code": "stream_line_too_long"}}), &mut ra);
+                } else if dong.ends_with(b"\n") {
                     let day_du = std::mem::take(&mut self.dong);
                     self.doc_dong(&day_du, &mut ra);
                 }
@@ -563,18 +636,26 @@ impl DichLuong {
     }
 
     pub(crate) fn luong(self, nguon: LuongByte) -> LuongByte {
-        let tt = (nguon, self, std::collections::VecDeque::<Vec<u8>>::new(), false);
-        Box::pin(futures_util::stream::unfold(tt, |(mut nguon, mut dich, mut cho, mut het)| async move {
+        let tt = (nguon, self, std::collections::VecDeque::<Vec<u8>>::new(), false, None);
+        Box::pin(futures_util::stream::unfold(tt, |(mut nguon, mut dich, mut cho, mut het, mut loi_cho)| async move {
             loop {
                 if let Some(b) = cho.pop_front() {
-                    return Some((Ok(b.into()), (nguon, dich, cho, het)));
+                    return Some((Ok(b.into()), (nguon, dich, cho, het, loi_cho)));
+                }
+                if let Some(e) = loi_cho.take() {
+                    return Some((Err(e), (nguon, dich, cho, true, loi_cho)));
                 }
                 if het {
                     return None;
                 }
                 match nguon.next().await {
                     Some(Ok(b)) => cho.extend(dich.khuc(&b)),
-                    Some(Err(e)) => return Some((Err(e), (nguon, dich, cho, true))),
+                    Some(Err(e)) => {
+                        // Xả phần chữ đang giữ trước, lỗi nguồn phát sau.
+                        cho.extend(dich.ket());
+                        loi_cho = Some(e);
+                        het = true;
+                    }
                     None => {
                         cho.extend(dich.ket());
                         het = true;
