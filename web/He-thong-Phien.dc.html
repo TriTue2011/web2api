@@ -211,7 +211,7 @@ class Component extends DCLogic {
     try {
       const { j } = await K.goi('api/phien/' + encodeURIComponent(module) + '/' + encodeURIComponent(taiKhoan) + '/kiem', { method: 'POST' });
       const tt = (j && j.trang_thai) || 'chua_ro';
-      this.setState({ dangKiem: null, tinNhan: (j && j.ho_tro_kiem === false ? 'Chưa kiểm được phiên này với nhà cung cấp. Trạng thái đang lưu của «' : 'Đã kiểm «') + taiKhoan + '»: ' + ((NHAN_TRANG_THAI[tt] || NHAN_TRANG_THAI.chua_ro)[0]) });
+      this.setState({ dangKiem: null, tinNhan: 'Đã kiểm «' + taiKhoan + '»: ' + ((NHAN_TRANG_THAI[tt] || NHAN_TRANG_THAI.chua_ro)[0]) });
       await this.taiLai();
     } catch (e) {
       this.setState({ dangKiem: null, loiNhan: 'Lỗi kiểm phiên: ' + ((e && e.message) || 'không rõ') });
