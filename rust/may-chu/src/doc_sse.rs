@@ -9,22 +9,32 @@ use serde_json::Value;
 pub(crate) struct SuKien(Vec<u8>);
 
 impl SuKien {
-    pub(crate) fn nhan(&mut self, dong: &[u8], ra: &mut Vec<Value>) {
+    /// Trả `true` khi sự kiện không rỗng hỏng JSON (trừ dấu kết thúc `[DONE]`).
+    pub(crate) fn nhan(&mut self, dong: &[u8], ra: &mut Vec<Value>) -> bool {
         if dong.is_empty() {
-            ra.extend(serde_json::from_slice::<Value>(&self.0).ok());
+            let hong = !self.0.is_empty()
+                && self.0 != b"[DONE]"
+                && match serde_json::from_slice::<Value>(&self.0) {
+                    Ok(v) => {
+                        ra.push(v);
+                        false
+                    }
+                    Err(_) => true,
+                };
             self.0.clear();
-            return;
+            return hong;
         }
-        let Some(d) = dong.strip_prefix(b"data:").map(<[u8]>::trim_ascii) else { return };
+        let Some(d) = dong.strip_prefix(b"data:").map(<[u8]>::trim_ascii) else { return false };
         if self.0.is_empty() {
             match serde_json::from_slice(d) {
                 Ok(v) => ra.push(v),
                 Err(_) => self.0.extend_from_slice(d),
             }
-            return;
+            return false;
         }
         self.0.push(b'\n');
         self.0.extend_from_slice(d);
+        false
     }
 }
 
@@ -62,13 +72,17 @@ impl DocSse {
             let mut ds = Vec::new();
             // Bỏ phần đã đọc MỘT lần ở cuối: chép lại phần đuôi sau từng dòng thì một khúc toàn dòng ngắn tốn bậc hai.
             let mut dau = 0;
+            let mut hong = false;
             while let Some(i) = self.dem[dau..].iter().position(|b| *b == b'\n') {
-                self.su_kien.nhan(self.dem[dau..dau + i].trim_ascii(), &mut ds);
+                hong |= self.su_kien.nhan(self.dem[dau..dau + i].trim_ascii(), &mut ds);
                 dau += i + 1;
             }
             self.dem.drain(..dau);
             if het {
-                self.su_kien.nhan(b"", &mut ds);
+                hong |= self.su_kien.nhan(b"", &mut ds);
+            }
+            if hong {
+                return Err("sự kiện SSE hỏng JSON");
             }
             if !ds.is_empty() {
                 return Ok(Some(ds));
@@ -90,7 +104,7 @@ mod tests {
     fn mot_su_kien_trai_nhieu_dong_khong_mat_noi_dung() {
         let doc = |s: &str| {
             let (mut sk, mut ra) = (SuKien::default(), Vec::new());
-            s.lines().for_each(|d| sk.nhan(d.trim().as_bytes(), &mut ra));
+            s.lines().for_each(|d| { sk.nhan(d.trim().as_bytes(), &mut ra); });
             ra
         };
         assert_eq!(doc("event: x\ndata: {\"a\":\ndata: 1}\n\ndata: {\"b\":2}\n\n"), [json!({"a": 1}), json!({"b": 2})]);
