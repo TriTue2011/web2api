@@ -1,0 +1,1841 @@
+{
+ "nguon": "home-assistant-intents 2026.12.1, data/vi.json (github.com/OHF-Voice/intents), Apache-2.0; chỉ giữ các ý định hỏi trạng thái và điều khiển",
+ "skip_words": [
+  "[ [hãy] [cho] tôi biết | bạn có biết]",
+  "làm ơn",
+  "có thể",
+  "bạn có thể",
+  "xin",
+  "hãy",
+  "vui lòng",
+  "xin hãy",
+  "đi",
+  "(giúp|cho) tôi"
+ ],
+ "lists": {
+  "temperature": {
+   "range": {
+    "type": "temperature",
+    "from": 0,
+    "to": 100,
+    "fractions": "halves"
+   }
+  },
+  "position": {
+   "range": {
+    "type": "percentage",
+    "from": 0,
+    "to": 100
+   }
+  },
+  "fan_speed": {
+   "range": {
+    "type": "percentage",
+    "from": 0,
+    "to": 100
+   }
+  },
+  "brightness": {
+   "range": {
+    "type": "percentage",
+    "from": 0,
+    "to": 100
+   }
+  },
+  "volume": {
+   "range": {
+    "type": "percentage",
+    "from": 0,
+    "to": 100
+   }
+  },
+  "bs_open_states": {
+   "values": [
+    {
+     "in": "mở",
+     "out": "on"
+    },
+    {
+     "in": "đóng",
+     "out": "off"
+    }
+   ]
+  },
+  "bs_occupancy_states": {
+   "values": [
+    {
+     "in": "(đã phát hiện|đang kích hoạt|có người|bật)",
+     "out": "on"
+    },
+    {
+     "in": "(bình thường|trống|không có người)",
+     "out": "off"
+    }
+   ]
+  },
+  "cover_states": {
+   "values": [
+    {
+     "in": "mở",
+     "out": "open"
+    },
+    {
+     "in": "đóng",
+     "out": "closed"
+    },
+    {
+     "in": "đang mở",
+     "out": "opening"
+    },
+    {
+     "in": "đang đóng",
+     "out": "closing"
+    }
+   ]
+  },
+  "cover_classes": {
+   "values": [
+    {
+     "in": "mái che",
+     "out": "awning"
+    },
+    {
+     "in": "(rèm cửa|rèm cuốn)",
+     "out": "blind"
+    },
+    {
+     "in": "rèm",
+     "out": "curtain"
+    },
+    {
+     "in": "cửa",
+     "out": "door"
+    },
+    {
+     "in": "cửa garage",
+     "out": "garage"
+    },
+    {
+     "in": "cổng",
+     "out": "gate"
+    },
+    {
+     "in": "rèm kéo",
+     "out": "shade"
+    },
+    {
+     "in": "cửa chớp",
+     "out": "shutter"
+    },
+    {
+     "in": "cửa sổ",
+     "out": "window"
+    }
+   ]
+  },
+  "color_temperature_names": {
+   "values": [
+    {
+     "in": "(ánh nến|nến)",
+     "out": 1900
+    },
+    {
+     "in": "(trắng ấm|vàng ấm)",
+     "out": 2700
+    },
+    {
+     "in": "(trắng lạnh|trắng mát|trung tính)",
+     "out": 4000
+    },
+    {
+     "in": "(ánh sáng ban ngày|ban ngày)",
+     "out": 6500
+    }
+   ]
+  },
+  "color": {
+   "values": [
+    {
+     "in": "trắng",
+     "out": "white"
+    },
+    {
+     "in": "đen",
+     "out": "black"
+    },
+    {
+     "in": "đỏ",
+     "out": "red"
+    },
+    {
+     "in": "cam",
+     "out": "orange"
+    },
+    {
+     "in": "vàng",
+     "out": "yellow"
+    },
+    {
+     "in": "xanh lá",
+     "out": "green"
+    },
+    {
+     "in": "xanh dương",
+     "out": "blue"
+    },
+    {
+     "in": "tím",
+     "out": "purple"
+    },
+    {
+     "in": "nâu",
+     "out": "brown"
+    }
+   ]
+  },
+  "brightness_level": {
+   "values": [
+    {
+     "in": "(tối đa|cực đại|cao nhất|hết mức)",
+     "out": 100
+    },
+    {
+     "in": "(tối thiểu|thấp nhất)",
+     "out": 1
+    }
+   ]
+  },
+  "on_off_states": {
+   "values": [
+    {
+     "in": "bật",
+     "out": "on"
+    },
+    {
+     "in": "tắt",
+     "out": "off"
+    }
+   ]
+  },
+  "lock_states": {
+   "values": [
+    {
+     "in": "khóa",
+     "out": "locked"
+    },
+    {
+     "in": "chưa khóa",
+     "out": "unlocked"
+    }
+   ]
+  }
+ },
+ "expansion_rules": {
+  "temp": "(nhiệt|nhiệt độ)",
+  "in": "(trong|ở|tại|của)",
+  "all": "(tất [cả]|mọi|hết [tất cả]|tất tần tật)",
+  "here": "((chỗ|vị trí) này|đây [này]|ở đây|tại đây|tại chỗ này|ở chỗ này)",
+  "what_is": "(là cái gì|là gì|bao nhiêu|là bao nhiêu|bằng bao nhiêu)",
+  "where_is": "(ở đâu|nằm ở đâu)",
+  "state_q": "[(có|đang|được|để|đã)] [(có|đang|được|để|đã)]",
+  "any_q": "có [bất kỳ]",
+  "all_q": "(tất cả|mọi)",
+  "how_many_q": "có bao nhiêu",
+  "light": "[cái] (đèn|ánh sáng)",
+  "lock": "(khóa|khoá)",
+  "timer_set": "(đặt|tạo|hẹn|bật)",
+  "timer_cancel": "(hủy|huỷ|tắt|dừng)",
+  "turn": "(kích hoạt|bật|chuyển|đổi)",
+  "open": "(mở|nâng lên)",
+  "close": "(đóng|đậy lại|hạ xuống)",
+  "set": "(đặt|tạo|thay đổi|bật|thiết lập)",
+  "numeric_value_set": "(đặt|thay đổi|bật|tăng|giảm|tạo|cài)",
+  "turn_off": "(tắt|đóng|ngắt|vô hiệu hóa)"
+ },
+ "intents": {
+  "HassGetState": {
+   "data": [
+    {
+     "sentences": [
+      "<any_q> {cover_classes:device_class} nào <state_q> {cover_states:state} không"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_state"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] {cover_classes:device_class} [đều] <state_q> {cover_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_state"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [những] [cái] {cover_classes:device_class} nào <state_q> {cover_states:state} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_state"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> {cover_classes:device_class} <state_q> {cover_states:state}"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_state"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> {cover_classes:device_class} nào <state_q> {cover_states:state} [<in>] [cái] {area} không"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_state_area"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] {cover_classes:device_class} [<in>] [cái] {area} [đều] <state_q> {cover_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_state_area"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [những] [cái] {cover_classes:device_class} nào <state_q> {cover_states:state} [<in>] [cái] {area} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_state_area"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> {cover_classes:device_class} <state_q> {cover_states:state} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_state_area"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> <light> nào <state_q> {on_off_states:state} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] <light> [đều] <state_q> {on_off_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] <light> nào <state_q> {on_off_states:state} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> [cái] <light> <state_q> {on_off_states:state}"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> [cái] quạt nào <state_q> {on_off_states:state} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] [cái] quạt [đều] <state_q> {on_off_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [cái] quạt nào <state_q> {on_off_states:state} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> [cái] quạt <state_q> {on_off_states:state}"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> [cái] công tắc nào <state_q> {on_off_states:state} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "switch"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] [cái] công tắc [đều] <state_q> {on_off_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "switch"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [cái] công tắc nào <state_q> {on_off_states:state} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "switch"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> [cái] công tắc <state_q> {on_off_states:state}"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "switch"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> [cái] cửa nào <state_q> {lock_states:state} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "lock"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] [cái] cửa [đều] <state_q> {lock_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "lock"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [cái] cửa nào <state_q> {lock_states:state} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "lock"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> [cái] cửa <state_q> {lock_states:state}"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "lock"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "có ai <state_q> [<in>] {zone:state} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "person"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] người [có] [đều] <state_q> [<in>] {zone:state} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "person"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [những] ai <state_q> [<in>] {zone:state} [vậy|thế]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "person"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> người <state_q> [<in>] {zone:state} [vậy|thế]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state"
+     },
+     "slots": {
+      "domain": "person"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> <light> nào <state_q> {on_off_states:state} [<in>] [cái] {area} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] <light> [<in>] [cái] {area} [đều] <state_q> {on_off_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] <light> nào <state_q> {on_off_states:state} [<in>] [cái] {area} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> [cái] <light> <state_q> {on_off_states:state} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> [cái] quạt nào <state_q> {on_off_states:state} [<in>] [cái] {area} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] [cái] quạt [<in>] [cái] {area} [đều] <state_q> {on_off_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [cái] quạt nào <state_q> {on_off_states:state} [<in>] [cái] {area} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> [cái] quạt <state_q> {on_off_states:state} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> [cái] công tắc nào <state_q> {on_off_states:state} [<in>] [cái] {area} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "switch"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] [cái] công tắc [<in>] [cái] {area} [đều] <state_q> {on_off_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "switch"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [cái] công tắc nào <state_q> {on_off_states:state} [<in>] [cái] {area} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "switch"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> [cái] công tắc <state_q> {on_off_states:state} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "switch"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "<any_q> [cái] cửa nào <state_q> {lock_states:state} [<in>] [cái] {area} không"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "lock"
+     },
+     "response": "any"
+    },
+    {
+     "sentences": [
+      "<all_q> [các] [cái] cửa [<in>] [cái] {area} [đều] <state_q> {lock_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "lock"
+     },
+     "response": "all"
+    },
+    {
+     "sentences": [
+      "[có] [cái] cửa nào <state_q> {lock_states:state} [<in>] [cái] {area} [vậy|thế|không]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "lock"
+     },
+     "response": "which"
+    },
+    {
+     "sentences": [
+      "<how_many_q> [cái] cửa <state_q> {lock_states:state} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "domain_state_area"
+     },
+     "slots": {
+      "domain": "lock"
+     },
+     "response": "how_many"
+    },
+    {
+     "sentences": [
+      "[trạng thái|giá trị] [hiện tại] [của] {name} <what_is>",
+      "[bạn có biết|cho tôi biết] {name} <what_is>"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "sensor",
+       "light",
+       "switch",
+       "fan",
+       "cover",
+       "lock",
+       "valve",
+       "climate",
+       "media_player"
+      ]
+     },
+     "response": "one"
+    },
+    {
+     "sentences": [
+      "[trạng thái] [của] {name} <state_q> {on_off_states:state} [có] không"
+     ],
+     "metadata": {
+      "slot_combination": "name_state"
+     },
+     "requires_context": {
+      "domain": [
+       "light",
+       "switch",
+       "fan"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} <state_q> {cover_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "name_state"
+     },
+     "requires_context": {
+      "domain": [
+       "cover",
+       "valve"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} <state_q> {lock_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "name_state"
+     },
+     "requires_context": {
+      "domain": [
+       "lock"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} <state_q> {bs_open_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "name_state"
+     },
+     "requires_context": {
+      "domain": [
+       "binary_sensor"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} <state_q> {bs_occupancy_states:state} [hay] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "name_state"
+     },
+     "requires_context": {
+      "domain": [
+       "binary_sensor"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} [<in>] [cái] {area} <state_q> {cover_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "name_state_area"
+     },
+     "requires_context": {
+      "domain": [
+       "cover"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} [<in>] [cái] {area} <state_q> {lock_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "name_state_area"
+     },
+     "requires_context": {
+      "domain": [
+       "lock"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} [<in>] [cái] {area} <state_q> {bs_open_states:state} [hay] [chưa] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "name_state_area"
+     },
+     "requires_context": {
+      "domain": [
+       "binary_sensor"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} [<in>] [cái] {area} <state_q> {bs_occupancy_states:state} [hay] [không]"
+     ],
+     "metadata": {
+      "slot_combination": "name_state_area"
+     },
+     "requires_context": {
+      "domain": [
+       "binary_sensor"
+      ]
+     },
+     "response": "one_yesno"
+    },
+    {
+     "sentences": [
+      "{name} [đang] <where_is>"
+     ],
+     "metadata": {
+      "slot_combination": "name_where"
+     },
+     "requires_context": {
+      "domain": [
+       "person"
+      ]
+     },
+     "response": "where"
+    },
+    {
+     "sentences": [
+      "{name} <state_q> [hiện tại] [<in>] {zone:state} không"
+     ],
+     "metadata": {
+      "slot_combination": "name_zone"
+     },
+     "requires_context": {
+      "domain": [
+       "person"
+      ]
+     },
+     "response": "one_yesno"
+    }
+   ]
+  },
+  "HassClimateGetTemperature": {
+   "data": [
+    {
+     "sentences": [
+      "<temp> [hiện tại] [<in>] [cái] {area} [hiện tại|bây giờ] [đang] [là] <what_is>",
+      "<what_is> <temp> [hiện tại] [<in>] [cái] {area}",
+      "[<in>] [cái] {area} [đang] (nóng|lạnh|ấm|mát|rét) ([như] thế nào|không|đến mức nào)"
+     ],
+     "metadata": {
+      "slot_combination": "area_only"
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "[hiện tại|bây giờ] <temp> [hiện tại] [<here>] [đang] [là] <what_is>",
+      "<what_is> <temp> [hiện tại] [<here>]",
+      "[<here>] [đang] (nóng|lạnh|ấm|mát|rét) ([như] thế nào|không|đến mức nào)"
+     ],
+     "metadata": {
+      "slot_combination": "default"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "<temp> [hiện tại] [của] [cái] {name} [hiện tại|bây giờ] [đang] [là] <what_is>",
+      "[cái] {name} [hiện tại|bây giờ] [đang] [có|hiển thị] <temp> [đang] [là] <what_is>",
+      "<what_is> <temp> [hiện tại] [của] [cái] {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "climate"
+      ]
+     },
+     "response": "default"
+    }
+   ]
+  },
+  "HassGetCurrentTime": {
+   "data": [
+    {
+     "sentences": [
+      "[bây giờ là] mấy giờ [rồi]",
+      "giờ hiện tại [là mấy giờ]"
+     ],
+     "metadata": {
+      "slot_combination": "default"
+     },
+     "response": "default"
+    }
+   ]
+  },
+  "HassGetCurrentDate": {
+   "data": [
+    {
+     "sentences": [
+      "[hôm nay là] ngày (mấy|bao nhiêu)",
+      "ngày hôm nay [là ngày mấy]"
+     ],
+     "metadata": {
+      "slot_combination": "default"
+     },
+     "response": "default"
+    }
+   ]
+  },
+  "HassTurnOn": {
+   "data": [
+    {
+     "sentences": [
+      "<open> {cover_classes:device_class} [<in>] [cái] {area}",
+      "<open> [cái] {area} {cover_classes:device_class}"
+     ],
+     "metadata": {
+      "slot_combination": "area_device_class_cover"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "cover_device_class"
+    },
+    {
+     "sentences": [
+      "<turn> [<all>] <light> [<in>] [cái] {area} [lên]",
+      "<turn> [<all>] [cái] {area} <light> [lên]",
+      "<light> [<in>] [cái] {area} bật"
+     ],
+     "metadata": {
+      "slot_combination": "area_domain"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "lights_area"
+    },
+    {
+     "sentences": [
+      "<turn> [<all>] [các] quạt [<in>] [cái] {area} [lên]",
+      "<turn> [<all>] [cái] {area} [các] quạt [lên]",
+      "[các] quạt [<in>] [cái] {area} bật"
+     ],
+     "metadata": {
+      "slot_combination": "area_domain"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "fans_area"
+    },
+    {
+     "sentences": [
+      "<open> {cover_classes:device_class} [<here>]"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_cover"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "cover_device_class"
+    },
+    {
+     "sentences": [
+      "<turn> [<all>] <light> [<here>]",
+      "<turn> [<all>] <light> (lên;[<here>])",
+      "[<all>] <light> bật [<here>]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_only"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "lights_area"
+    },
+    {
+     "sentences": [
+      "<turn> [<all>] [các] quạt [<here>]",
+      "<turn> [<all>] [các] quạt (lên;[<here>])",
+      "[<all>] [các] quạt bật [<here>]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_only"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "fans_area"
+    },
+    {
+     "sentences": [
+      "<turn> [cái] {area} [cái] {name}",
+      "<turn> [cái] {name} [<in>] [cái] {area}",
+      "<turn> [cái] {name} [<in>] [cái] {area} [thành|sang] bật"
+     ],
+     "metadata": {
+      "slot_combination": "name_area"
+     },
+     "requires_context": {
+      "domain": [
+       "light",
+       "switch",
+       "fan",
+       "media_player",
+       "input_boolean",
+       "climate"
+      ]
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "<open> [cái] {name} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "name_area"
+     },
+     "requires_context": {
+      "domain": [
+       "cover"
+      ]
+     },
+     "response": "cover"
+    },
+    {
+     "sentences": [
+      "<open> [cái] {name} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "name_area"
+     },
+     "requires_context": {
+      "domain": [
+       "valve"
+      ]
+     },
+     "response": "valve"
+    },
+    {
+     "sentences": [
+      "<lock> [cái] {name} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "name_area"
+     },
+     "requires_context": {
+      "domain": [
+       "lock"
+      ]
+     },
+     "response": "lock"
+    },
+    {
+     "sentences": [
+      "<turn> [cái] {name}",
+      "<turn> [cái] {name} [thành|sang] bật",
+      "[cái] {name} bật"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "light",
+       "switch",
+       "fan",
+       "media_player",
+       "input_boolean",
+       "climate"
+      ]
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "<open> [cái] {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "cover"
+      ]
+     },
+     "response": "cover"
+    },
+    {
+     "sentences": [
+      "<open> [cái] {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "valve"
+      ]
+     },
+     "response": "valve"
+    },
+    {
+     "sentences": [
+      "<lock> [cái] {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "lock"
+      ]
+     },
+     "response": "lock"
+    },
+    {
+     "sentences": [
+      "[kích hoạt] [cảnh] {name}",
+      "[cái] {name} cảnh bật",
+      "<turn> ([cảnh] {name};bật)",
+      "(chuyển đổi|chuyển) sang {name} [cảnh]",
+      "(chuyển đổi|chuyển) sang cảnh {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_scene"
+     },
+     "requires_context": {
+      "domain": [
+       "scene"
+      ]
+     },
+     "response": "scene"
+    },
+    {
+     "sentences": [
+      "[(chạy|bắt đầu|<turn>)] [cái] {name} [kịch bản] [bật]",
+      "[(chạy|bắt đầu|chuyển [sang]|<turn>)] [kịch bản] [cái] {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_script"
+     },
+     "requires_context": {
+      "domain": [
+       "script"
+      ]
+     },
+     "response": "script"
+    }
+   ]
+  },
+  "HassTurnOff": {
+   "data": [
+    {
+     "sentences": [
+      "<close> {cover_classes:device_class} [<in>] [cái] {area}",
+      "<close> [cái] {area} {cover_classes:device_class}"
+     ],
+     "metadata": {
+      "slot_combination": "area_device_class_cover"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "response": "cover_device_class"
+    },
+    {
+     "sentences": [
+      "<turn_off> [<all>] <light> [<in>] [cái] {area}",
+      "<turn_off> [<all>] [cái] {area} <light>",
+      "<light> [<in>] [cái] {area} tắt"
+     ],
+     "metadata": {
+      "slot_combination": "area_domain"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "lights_area"
+    },
+    {
+     "sentences": [
+      "(tắt|dừng|ngắt) [<all>] [các] quạt [<in>] [cái] {area}",
+      "(tắt|dừng|ngắt) [<all>] [cái] {area} [các] quạt"
+     ],
+     "metadata": {
+      "slot_combination": "area_domain"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "response": "fans_area"
+    },
+    {
+     "sentences": [
+      "<close> {cover_classes:device_class} [<here>]"
+     ],
+     "metadata": {
+      "slot_combination": "device_class_cover"
+     },
+     "slots": {
+      "domain": "cover"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "cover_device_class"
+    },
+    {
+     "sentences": [
+      "<turn_off> [<all>] <light> (ở|tại) mọi nơi",
+      "<turn_off> [<all>] <light> trong (nhà|toàn bộ nhà)"
+     ],
+     "metadata": {
+      "slot_combination": "domain_all"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "light_all"
+    },
+    {
+     "sentences": [
+      "<turn_off> [<all>] <light> [<here>]",
+      "[<all>] <light> <turn_off> [<here>]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_only"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "lights_area"
+    },
+    {
+     "sentences": [
+      "(tắt|dừng|ngắt) [<all>] [các] quạt [<here>]",
+      "[<all>] [các] quạt tắt [<here>]"
+     ],
+     "metadata": {
+      "slot_combination": "domain_only"
+     },
+     "slots": {
+      "domain": "fan"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "fans_area"
+    },
+    {
+     "sentences": [
+      "<turn_off> [cái] {area} [cái] {name} [đi]",
+      "<turn_off> [cái] {name} [<in>] [cái] {area} [đi]",
+      "[chuyển] [cái] {name} [<in>] [cái] {area} [thành] tắt"
+     ],
+     "metadata": {
+      "slot_combination": "name_area"
+     },
+     "requires_context": {
+      "domain": [
+       "light",
+       "switch",
+       "fan",
+       "media_player",
+       "input_boolean",
+       "climate"
+      ]
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "<close> [cái] {name} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "name_area"
+     },
+     "requires_context": {
+      "domain": [
+       "cover"
+      ]
+     },
+     "response": "cover"
+    },
+    {
+     "sentences": [
+      "<close> [cái] {name} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "name_area"
+     },
+     "requires_context": {
+      "domain": [
+       "valve"
+      ]
+     },
+     "response": "valve"
+    },
+    {
+     "sentences": [
+      "mở [(khóa|khoá)] [cái] {name} [<in>] [cái] {area}"
+     ],
+     "metadata": {
+      "slot_combination": "name_area"
+     },
+     "requires_context": {
+      "domain": [
+       "lock"
+      ]
+     },
+     "response": "lock"
+    },
+    {
+     "sentences": [
+      "<turn_off> [cái] {name} [đi]",
+      "[chuyển] [cái] {name} [thành] tắt"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "light",
+       "switch",
+       "fan",
+       "media_player",
+       "input_boolean",
+       "climate"
+      ]
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "<close> [cái] {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "cover"
+      ]
+     },
+     "response": "cover"
+    },
+    {
+     "sentences": [
+      "<close> [cái] {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "valve"
+      ]
+     },
+     "response": "valve"
+    },
+    {
+     "sentences": [
+      "mở [(khóa|khoá)] [cái] {name}"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "lock"
+      ]
+     },
+     "response": "lock"
+    }
+   ]
+  },
+  "HassLightSet": {
+   "data": [
+    {
+     "sentences": [
+      "[<numeric_value_set>] (mức|độ|mức độ) sáng [của] [tất cả] [đèn] [<in>] [cái] {area} [lên|đến|tới|ở] {brightness}[[ ]%| phần trăm]",
+      "[<numeric_value_set>] [cái] {area} [đèn] [lên|đến|tới|ở] {brightness}[[ ]%| phần trăm] [độ sáng]"
+     ],
+     "metadata": {
+      "slot_combination": "area_brightness"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "brightness"
+    },
+    {
+     "sentences": [
+      "[<numeric_value_set>] (mức|độ|mức độ) sáng [của] [tất cả] [đèn] [<in>] [cái] {area} [lên|đến|tới|ở|xuống] {brightness_level:brightness}",
+      "[<numeric_value_set>] [cái] {area} [đèn] [lên|đến|tới|ở|xuống] [(mức|độ|mức độ) sáng] {brightness_level:brightness}"
+     ],
+     "metadata": {
+      "slot_combination": "area_brightness"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "brightness"
+    },
+    {
+     "sentences": [
+      "[<set>] (màu sắc|màu) [của] [tất cả] [đèn] [<in>] [cái] {area} [sang|lên|đến] {color}",
+      "[<set>] [cái] {area} [đèn] (màu|màu sắc) [sang|lên|đến] {color}"
+     ],
+     "metadata": {
+      "slot_combination": "area_color"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "response": "color"
+    },
+    {
+     "sentences": [
+      "[<numeric_value_set>] (mức|độ|mức độ) sáng [<here>] [lên|đến|tới|ở] {brightness}[[ ]%| phần trăm]"
+     ],
+     "metadata": {
+      "slot_combination": "brightness_only"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "brightness"
+    },
+    {
+     "sentences": [
+      "[<numeric_value_set>] (mức|độ|mức độ) sáng [<here>] [lên|đến|tới|ở|xuống] {brightness_level:brightness}"
+     ],
+     "metadata": {
+      "slot_combination": "brightness_only"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "brightness"
+    },
+    {
+     "sentences": [
+      "[<set>] (màu sắc|màu) [của] [tất cả] <light> [<here>] [sang|lên|đến] {color}",
+      "[<set>] (màu sắc|màu) {color} cho [tất cả] <light> [<here>]"
+     ],
+     "metadata": {
+      "slot_combination": "color_only"
+     },
+     "slots": {
+      "domain": "light"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "color"
+    },
+    {
+     "sentences": [
+      "[<numeric_value_set>] (mức|độ|mức độ) sáng [của] [cái] {name} [đến|lên|tới|ở|tại] {brightness}[[ ]%| phần trăm]",
+      "[<numeric_value_set>] [cái] {name} [đến|lên|tới|ở|tại] [(mức|độ|mức độ) sáng] {brightness}[[ ]%| phần trăm]"
+     ],
+     "metadata": {
+      "slot_combination": "name_brightness"
+     },
+     "requires_context": {
+      "domain": [
+       "light"
+      ]
+     },
+     "response": "brightness"
+    },
+    {
+     "sentences": [
+      "[<numeric_value_set>] (mức|độ|mức độ) sáng [của] [cái] {name} [đến|lên|tới|ở|tại|lên mức|xuống] {brightness_level:brightness}",
+      "[<numeric_value_set>] [cái] {name} [đến|lên|tới|ở|tại|xuống] [(mức|độ|mức độ) sáng] {brightness_level:brightness}"
+     ],
+     "metadata": {
+      "slot_combination": "name_brightness"
+     },
+     "requires_context": {
+      "domain": [
+       "light"
+      ]
+     },
+     "response": "brightness"
+    },
+    {
+     "sentences": [
+      "[<set>] [cái] {name} (màu|màu sắc) [lên|đến|sang] {color}",
+      "[<set>] (màu sắc|màu) [của] [cái] {name} [sang|lên|đến] {color}"
+     ],
+     "metadata": {
+      "slot_combination": "name_color"
+     },
+     "requires_context": {
+      "domain": [
+       "light"
+      ]
+     },
+     "response": "color"
+    },
+    {
+     "sentences": [
+      "[<set>] (nhiệt độ màu|nhiệt độ) [của] [cái] {name} [sang|lên|đến] {color_temperature:temperature}[[ ](k|kelvin)]",
+      "[<set>] (nhiệt độ màu|nhiệt độ) [của] [cái] {name} [sang|lên|đến] {color_temperature_names:temperature}",
+      "[<set>] [cái] {name} (sang|lên|đến) {color_temperature_names:temperature}"
+     ],
+     "metadata": {
+      "slot_combination": "name_temperature"
+     },
+     "requires_context": {
+      "domain": [
+       "light"
+      ]
+     },
+     "response": "temperature"
+    }
+   ]
+  },
+  "HassClimateSetTemperature": {
+   "data": [
+    {
+     "sentences": [
+      "(<numeric_value_set>|điều chỉnh) <temp> [<in>] [cái] {area} (thành|lên|tới|xuống) {temperature}[ ][°|độ|độ C]",
+      "(<numeric_value_set>|điều chỉnh) <temp> [khu vực] [cái] {area} (thành|lên|tới|xuống) {temperature}[ ][°|độ|độ C]"
+     ],
+     "metadata": {
+      "slot_combination": "area_temperature"
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "(<numeric_value_set>|điều chỉnh) <temp> [của] [cái] {name} (thành|lên|tới|xuống) {temperature}[ ][°|độ|độ C]",
+      "(<numeric_value_set>|điều chỉnh) [cái] {name} [<temp>] (thành|lên|tới|xuống) {temperature}[ ][°|độ|độ C]"
+     ],
+     "metadata": {
+      "slot_combination": "name_temperature"
+     },
+     "requires_context": {
+      "domain": [
+       "climate"
+      ]
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "(<numeric_value_set>|điều chỉnh) <temp> (thành|lên|tới|xuống) {temperature}[ ][°|độ|độ C]"
+     ],
+     "metadata": {
+      "slot_combination": "temperature_only"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "default"
+    }
+   ]
+  },
+  "HassFanSetSpeed": {
+   "data": [
+    {
+     "sentences": [
+      "[đặt|chỉnh|điều chỉnh|để] [tốc độ [của]] [tất cả] [các] quạt [<in>] {area} [lên|xuống|về|thành|đến|tới|ở] [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "bật [tất cả] [các] quạt [<in>] {area} lên [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "tăng [tốc độ [của]] [tất cả] [các] quạt [<in>] {area} lên [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "(giảm|hạ) [tốc độ [của]] [tất cả] [các] quạt [<in>] {area} xuống [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "(cho|để) [tất cả] [các] quạt [<in>] {area} chạy [ở] [mức] {fan_speed:percentage}[[ ]%| phần trăm]"
+     ],
+     "metadata": {
+      "slot_combination": "area_only"
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "[đặt|chỉnh|điều chỉnh|để] [tốc độ [của]] [tất cả] [các] quạt [<here>] [lên|xuống|về|thành|đến|tới|ở] [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "bật [tất cả] [các] quạt [<here>] lên [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "tăng [tốc độ [của]] [tất cả] [các] quạt [<here>] lên [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "(giảm|hạ) [tốc độ [của]] [tất cả] [các] quạt [<here>] xuống [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "(cho|để) [tất cả] [các] quạt [<here>] chạy [ở] [mức] {fan_speed:percentage}[[ ]%| phần trăm]"
+     ],
+     "metadata": {
+      "slot_combination": "default"
+     },
+     "requires_context": {
+      "area": {
+       "slot": true
+      }
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "[đặt|chỉnh|điều chỉnh|để] [tốc độ [của]] [tất cả] [các] quạt [<in>] [tầng] {floor} [lên|xuống|về|thành|đến|tới|ở] [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "bật [tất cả] [các] quạt [<in>] [tầng] {floor} lên [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "tăng [tốc độ [của]] [tất cả] [các] quạt [<in>] [tầng] {floor} lên [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "(giảm|hạ) [tốc độ [của]] [tất cả] [các] quạt [<in>] [tầng] {floor} xuống [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "(cho|để) [tất cả] [các] quạt [<in>] [tầng] {floor} chạy [ở] [mức] {fan_speed:percentage}[[ ]%| phần trăm]"
+     ],
+     "metadata": {
+      "slot_combination": "floor_only"
+     },
+     "response": "default"
+    },
+    {
+     "sentences": [
+      "[đặt|chỉnh|điều chỉnh|để] [tốc độ [của]] [cái] {name} [lên|xuống|về|thành|đến|tới|ở] [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "bật [cái] {name} lên [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "tăng [tốc độ [của]] [cái] {name} lên [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "(giảm|hạ) [tốc độ [của]] [cái] {name} xuống [mức] {fan_speed:percentage}[[ ]%| phần trăm]",
+      "(cho|để) [cái] {name} chạy [ở] [mức] {fan_speed:percentage}[[ ]%| phần trăm]"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "fan"
+      ]
+     },
+     "response": "default"
+    }
+   ]
+  },
+  "HassSetPosition": {
+   "data": [
+    {
+     "sentences": [
+      "(<numeric_value_set>|<open>|<close>) [cái] {name} (ở|tới|thành|đến) [(mức|vị trí)] {position}[[ ]%| phần trăm]",
+      "(<numeric_value_set>|<open>|<close>) vị trí [của] [cái] {name} (thành|tới|ở|đến) [mức] {position}[[ ]%| phần trăm]"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "cover",
+       "valve"
+      ]
+     },
+     "response": "default"
+    }
+   ]
+  },
+  "HassSetVolume": {
+   "data": [
+    {
+     "sentences": [
+      "<numeric_value_set> [âm lượng] [của] [cái] {name} (thành|lên|đến|tới|xuống) {volume:volume_level}[[ ]%| phần trăm]"
+     ],
+     "metadata": {
+      "slot_combination": "name_only"
+     },
+     "requires_context": {
+      "domain": [
+       "media_player"
+      ]
+     },
+     "response": "default"
+    }
+   ]
+  }
+ }
+}
