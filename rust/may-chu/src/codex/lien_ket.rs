@@ -170,7 +170,16 @@ impl Codex {
     /// Tài khoản vừa tạm dừng: mã và trang cấp quyền đang chờ hết hiệu lực.
     pub(super) fn huy_lien_ket(&self, email: &std::collections::BTreeSet<String>) {
         self.lien_ket.khoa_web().retain(|_, l| !email.contains(&l.email));
-        self.lien_ket.khoa().retain(|e, l| !(matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase())));
+        for (e, l) in self.lien_ket.khoa().iter_mut() {
+            if matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase()) {
+                // Huỷ lượt cũ nhưng giữ lý do để người đang chờ đọc được.
+                l.so = rand::random();
+                l.tien_do = TienDoLienKet::Loi {
+                    ma_loi: "tam_dung".into(),
+                    huong_dan: "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into(),
+                };
+            }
+        }
     }
 
     /// Chỗ chung của cả hai cách liên kết, nên chặn tài khoản đang tạm dừng ở đây.
@@ -179,9 +188,19 @@ impl Codex {
         if self.khoa_tt().tam_dung.contains(&email) {
             return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
         }
+        // Chụp phiên đang có trong bộ nhớ trước khi nhận: nhan_token thay phiên cũ bằng phiên mới,
+        // bị tạm dừng giữa chừng thì khôi phục đúng phiên cũ trong bộ nhớ, không ghi đĩa.
+        let cu = self.khoa_tt().ds.iter().find(|s| s.email().eq_ignore_ascii_case(&email)).cloned();
         self.nhan_token(t).await;
         let kq = {
             let mut tt = self.khoa_tt();
+            if tt.tam_dung.contains(&email) {
+                tt.ds.retain(|s| !s.email().eq_ignore_ascii_case(&email));
+                if let Some(cu) = cu {
+                    tt.ds.push(cu);
+                }
+                return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
+            }
             let ds: Vec<String> = tt.ds.iter().filter(|t| t.email().eq_ignore_ascii_case(&email)).map(|t| t.ma().to_string()).collect();
             ds.iter().for_each(|ma| tt.models.hoi_lai_ngay(ma));
             self.luu(&mut tt)
