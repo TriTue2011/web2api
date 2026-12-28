@@ -89,7 +89,6 @@ fn bam_hat(rt: &str) -> String {
 }
 
 /// Một tài khoản, giữ nguyên bản ghi JSON của kho (kể cả trường bản Rust không dùng).
-#[derive(Clone)]
 struct TaiKhoan {
     du: Map<String, Value>,
     /// Mỗi tài khoản chỉ một lượt làm mới tại một thời điểm.
@@ -208,6 +207,8 @@ pub struct Codex {
     goc_github: String,
     tt: Mutex<TrangThai>,
     khoa_hat: tokio::sync::Mutex<()>,
+    /// Đếm lượt xin chia đều, xem [`Self::ung_vien`].
+    luot_chia: std::sync::atomic::AtomicUsize,
     lien_ket: lien_ket::SoLienKet,
     tu_than: Weak<Self>,
 }
@@ -296,6 +297,7 @@ impl Codex {
             goc_github: thay.unwrap_or_else(|| "https://api.github.com".into()),
             tt: Mutex::new(tt),
             khoa_hat: tokio::sync::Mutex::new(()),
+            luot_chia: std::sync::atomic::AtomicUsize::new(0),
             lien_ket: lien_ket::SoLienKet::default(),
             tu_than: w.clone(),
         });
@@ -718,12 +720,19 @@ impl Codex {
     /// Thứ tự thử: đang dùng, dự phòng, còn lại. Mọi tài khoản đều nghỉ thì vẫn thử một tài khoản sắp hồi nhất.
     /// Tài khoản dùng được cho tính năng `kn`, theo thứ tự thử.
     /// Các tài khoản có model được gọi, theo thứ tự thử.
-    fn ung_vien(&self, kn: &str, model: &str) -> Vec<String> {
+    /// `chia_deu` (yêu cầu có `"chia_deu": true`, dùng khi nhiều việc viết mã chạy cùng lúc): mỗi lượt bắt đầu từ một tài khoản khoẻ
+    /// khác nhau. Không đụng con trỏ «đang dùng», nên mọi lượt thường vẫn dùng hết một tài khoản rồi mới sang tài khoản kế.
+    fn ung_vien(&self, kn: &str, model: &str, chia_deu: bool) -> Vec<String> {
         let mut tt = self.khoa_tt();
         let model = format!("{ID}/{}", model.strip_prefix("openaicodex/").unwrap_or(model));
         let TrangThai { ds, be, models, .. } = &mut *tt;
         let song: Vec<String> = ds.iter().filter(|t| !t.da_chet() && !be.dang_tam_dung(t.ma())).map(|t| t.ma().to_string()).collect();
-        be.thu_tu_thu_trong(kn, bay_gio(), |ma| models.co(&song, ma, &model))
+        let mut ds = be.thu_tu_thu_trong(kn, bay_gio(), |ma| models.co(&song, ma, &model));
+        if chia_deu && ds.len() > 1 {
+            let n = self.luot_chia.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % ds.len();
+            ds.rotate_left(n);
+        }
+        ds
     }
 
     fn access_duoc_dung(&self, ma: &str) -> Option<(String, u64)> {
@@ -800,7 +809,7 @@ impl Codex {
         let mut co_403_co_ma = false;
 
         // Chốt danh sách sau khi đổi hạt giống; mở lại chỉ thử những tài khoản chưa đi qua.
-        let ds = con_lai.get_or_insert_with(|| self.ung_vien(kn, than["model"].as_str().unwrap_or("")).into_iter());
+        let ds = con_lai.get_or_insert_with(|| self.ung_vien(kn, than["model"].as_str().unwrap_or(""), than["chia_deu"] == true).into_iter());
         'tai_khoan: while ds.len() > 0 {
             // Lượt khác có thể vừa ghi nghỉ. Chỉ chọn trong phần còn lại, giữ thứ tự đã chốt
             // giữa các tài khoản khoẻ; không còn ai khoẻ thì để bể chọn tài khoản tạm nghỉ sắp hồi.
@@ -1030,15 +1039,14 @@ impl Codex {
     async fn ve(&self, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
         let mut anh = Vec::new();
         let mut phuc_vu = None;
+        let mut token = crate::luong_dung::Token::default();
         let mut thieu = None;
         for _ in 0..yc.so {
             match self.ve_mot(&yc).await {
                 Ok((a, ma, dung)) => {
                     anh.push(a);
-                    phuc_vu = self.khoa_tt().tim(&ma).map(|tk| tk.email().to_string());
-                    if let Some(email) = &phuc_vu {
-                        crate::luong_dung::bao_token_rieng(email, dung);
-                    }
+                    phuc_vu = Some(ma);
+                    token.cong(dung);
                 }
                 Err(e) if anh.is_empty() => return Err(e),
                 // Các ảnh đã vẽ đã tính vào hạn mức: trả về kèm lời báo thiếu, không bỏ đi.
@@ -1049,8 +1057,10 @@ impl Codex {
             }
         }
         // Một lượt dù vẽ nhiều ảnh: tính cho tài khoản vẽ thành công cuối cùng.
-        if let Some(email) = phuc_vu {
-            crate::luong_dung::bao_phuc_vu(&email);
+        if let Some(ma) = phuc_vu
+            && let Some(tk) = self.khoa_tt().tim(&ma)
+        {
+            crate::luong_dung::bao_phuc_vu_voi_token(&tk.email(), token);
         }
         Ok(yeu_cau::tra_anh(&anh, yc.tra_url, thieu))
     }
