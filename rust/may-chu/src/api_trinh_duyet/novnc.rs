@@ -8,7 +8,7 @@
 //! byte hai chiều; phiên bị thu hồi thì kết nối đứt ngay.
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use axum::Router;
@@ -211,12 +211,17 @@ fn phien_sai() -> Response {
 }
 
 /// Client nối THẲNG tới IP đã kiểm lúc mở xem, không qua proxy môi trường, không theo chuyển hướng.
-fn client() -> Option<reqwest::Client> {
-    reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(CHO_NOI).build().ok()
+fn client(hs: &HoSoGhim) -> Option<reqwest::Client> {
+    let mut b = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(CHO_NOI);
+    if hs.host.parse::<IpAddr>().is_err() {
+        b = b.resolve(&hs.host, SocketAddr::new(hs.ip, hs.port));
+    }
+    b.build().ok()
 }
 
 fn goc(hs: &HoSoGhim) -> Option<reqwest::Url> {
-    reqwest::Url::parse(&format!("{}://{}", hs.scheme, SocketAddr::new(hs.ip, hs.port))).ok()
+    let host = if hs.host.contains(':') { format!("[{}]", hs.host) } else { hs.host.clone() };
+    reqwest::Url::parse(&format!("{}://{}:{}", hs.scheme, host, hs.port)).ok()
 }
 
 /// Từ chối đoạn rỗng, `.`, `..`, `\` và ký tự điều khiển; các đoạn còn lại được mã hoá lại khi ghép vào URL.
@@ -236,7 +241,7 @@ async fn tep(State(state): State<AppState>, Path((phien, duong)): Path<(String, 
         return loi(400, "Đường dẫn chứa đoạn không hợp lệ.");
     }
     let hong = || loi(502, "Không kết nối được tới dịch vụ trình duyệt.");
-    let (Some(mut url), Some(client)) = (goc(&mo.dich), client()) else { return hong() };
+    let (Some(mut url), Some(client)) = (goc(&mo.dich), client(&mo.dich)) else { return hong() };
     if let Ok(mut d) = url.path_segments_mut() {
         d.pop_if_empty().extend(duong.split('/'));
     }
@@ -284,7 +289,7 @@ async fn websockify(State(state): State<AppState>, Path(phien): Path<String>, mu
         return loi(400, "Đường này chỉ nhận WebSocket.");
     }
     let hong = || loi(502, "Không kết nối được tới màn hình trình duyệt.");
-    let (Some(mut url), Some(client)) = (goc(&mo.dich), client()) else { return hong() };
+    let (Some(mut url), Some(client)) = (goc(&mo.dich), client(&mo.dich)) else { return hong() };
     url.set_path("/websockify");
     let mut yc = client
         .get(url)
