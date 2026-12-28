@@ -543,19 +543,6 @@ mod tests_so_tam_dung {
         assert!(so["c"].contains("user@example.com"));
         assert!(!so.contains_key("b"));
     }
-
-    #[test]
-    fn giu_phien_lien_ket_khi_con_ban_ghi_cung_nha_va_email() {
-        let kho = json!({
-            "b": {"module_id": "b", "email": " MAU ", "nhom": "chung"}
-        });
-        let kho = kho.as_object().unwrap();
-        let lien_ket = |bg: &Map<String, Value>| Some(str_cua(bg, "nhom").to_owned());
-        assert!(con_dung_phien_lien_ket(kho, "mau", "chung", lien_ket));
-        assert!(!con_dung_phien_lien_ket(kho, "mau", "khac", lien_ket));
-        assert!(!con_dung_phien_lien_ket(kho, "khac", "chung", lien_ket));
-        assert!(!con_dung_phien_lien_ket(&Map::new(), "mau", "chung", lien_ket));
-    }
 }
 
 /// Đọc lại sau khi nhả khoá ghi; không để lần đồng bộ cũ ghi đè lần mới.
@@ -1350,8 +1337,7 @@ async fn xu_ly_luong_dung(state: &AppState, req: Request) -> Result<Response, Lo
     let now = lay_thoi_gian_hien_tai();
 
     if tai_khoan_id.is_empty() {
-        let kho = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref())?;
-        let mut ids: Vec<&String> = so_luong.keys().filter(|id| kho.contains_key(*id)).collect();
+        let mut ids: Vec<&String> = so_luong.keys().collect();
         ids.sort();
         let mut hang = Vec::with_capacity(ids.len());
         for id in ids {
@@ -1690,18 +1676,6 @@ pub async fn luu_da_luu(State(state): State<AppState>, req: Request) -> Response
 
 // ── 14. DELETE /api/tai-khoan/da-luu/{id} ────────────────────────────────────
 
-fn con_dung_phien_lien_ket(
-    kho: &Map<String, Value>,
-    email: &str,
-    nha: &str,
-    lien_ket: impl Fn(&Map<String, Value>) -> Option<String>,
-) -> bool {
-    kho.values().filter_map(Value::as_object).any(|bg| {
-        str_cua(bg, "email").trim().eq_ignore_ascii_case(email.trim())
-            && lien_ket(bg).as_deref() == Some(nha)
-    })
-}
-
 /// Xoá một tài khoản đã lưu cùng mọi thứ đi theo nó (sổ thử lại, kết quả đăng nhập, phiên ở nhà cung cấp, chốt «cần người»).
 /// Dùng chung cho quản trị bấm xoá và cho lúc nhà cung cấp báo tài khoản bị cấm. `Ok(None)`: không có tài khoản này.
 pub(crate) fn xoa_tai_khoan_luu(state: &AppState, id: &str) -> Result<Option<Map<String, Value>>, LoiApi> {
@@ -1713,29 +1687,21 @@ pub(crate) fn xoa_tai_khoan_luu(state: &AppState, id: &str) -> Result<Option<Map
         };
         let key = k.clone();
         let da_xoa = v.clone();
-        let email = str_cua(&da_xoa, "email");
-        // Giữ bản ghi để thử xoá lại theo cùng ID nếu chưa gỡ được phiên.
-        if super::may_dang_nhap::xoa_phien(state, str_cua(&da_xoa, "module_id").trim(), email).is_err() {
-            return Err(LoiApi::new(
-                503_u16,
-                "Chưa xoá được phiên, tài khoản chưa được xoá. Hãy thử lại.",
-                Some("server_error"),
-                Some("chua_xoa_duoc_phien"),
-            ));
-        }
         du_lieu.remove(&key);
         ghi_kho_tai_khoan(&state.cau_hinh, &du_lieu)?;
         xoa_trang_thai_thu_lai_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
         xoa_ket_qua_dang_nhap_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
+        // Phiên liên kết đi theo tài khoản: xoá tài khoản thì nhà cung cấp cũng thôi dùng phiên đó.
         let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
-        if !email.trim().is_empty()
+        let email = str_cua(&da_xoa, "email");
+        if !email.is_empty()
             && let Some(ncc) = nha_lien_ket(state, &bang, &da_xoa)
-            && !con_dung_phien_lien_ket(&du_lieu, email, ncc.id(), |bg| {
-                nha_lien_ket(state, &bang, bg).map(|n| n.id().to_owned())
-            })
             && let Some(lk) = ncc.lien_ket()
         {
             lk.go(email);
+        }
+        if let Err(ma) = super::may_dang_nhap::xoa_phien(state, str_cua(&da_xoa, "module_id").trim(), email) {
+            tracing::warn!(%ma, "không xoá được phiên của tài khoản vừa xoá");
         }
         super::dang_nhap_tay::xoa_ho_so(state, &da_xoa);
         (key, da_xoa)
