@@ -9,14 +9,13 @@ use crate::quan_tri::thiet_bi::{cac_hanh_dong_ho_tro, lay_luoc_do_tham_so};
 /// Mỗi mục hiện nhiều nhất ngần này hành động; phần còn lại AI tự tìm.
 const VIEC_HIEN: usize = 8;
 
-const KHOA: [&str; 16] = ["viec", "tim", "loc", "tim_lai", "doc_tiep", "nho", "quen", "xem_nho", "bai_hoc", "hen", "doi_hen", "huy_hen", "xem_hen", "hoi", "lua_chon", "tra_loi"];
+const KHOA: [&str; 15] = ["viec", "tim", "tim_lai", "doc_tiep", "nho", "quen", "xem_nho", "bai_hoc", "hen", "doi_hen", "huy_hen", "xem_hen", "hoi", "lua_chon", "tra_loi"];
 
 pub(super) const LOI_DAN: &str = r#"Em là trợ lý trong nhà, nhắn tin riêng với một người. Xưng «em».
 
 Mỗi lần trả về ĐÚNG MỘT khối JSON, không viết gì ngoài khối đó. Các khoá, dùng khoá nào cần:
 "viec": [{"ma":"t1","hanh_dong":"…","tham_so":{}}] làm việc hoặc tra cứu bằng mục trong THIẾT BỊ VÀ CÔNG CỤ. Chỉ dùng mã và hành động đang hiện, không bịa.
 "tim": "…" tìm thêm thiết bị, công cụ khi danh sách chưa có thứ cần.
-"loc": {"loai":"light","dang":"on","khu":"…","ten":"…"} lọc và đếm trên TOÀN BỘ mục của một loại; "loai" bắt buộc, các khoá còn lại tuỳ chọn. Câu hỏi «cái nào», «bao nhiêu», «tất cả», «còn … không» về một loại hay một khu thì phải dùng "loc" trước rồi mới trả lời; không kết luận từ danh sách bị cắt hay từ câu trả lời cũ trong hội thoại, tóm tắt, điều nhớ.
 "tim_lai": "…" tìm trong các cuộc nói chuyện cũ với người này.
 "doc_tiep": "k1" đọc phần còn lại của một kết quả dài, kể cả kết quả đọc dở ở lượt trước khi người này bảo đọc tiếp.
 "nho": ["…"] khi người này bảo nhớ điều gì. "quen": ["n3"] mã điều nhớ (n…) khi bảo quên. "xem_nho": true khi hỏi em đang nhớ những gì: hệ thống tự gửi danh sách, em không chép lại.
@@ -56,8 +55,6 @@ pub(super) struct Viec {
 pub(super) struct Lenh {
     pub viec: Vec<Viec>,
     pub tim: Vec<String>,
-    pub loc: Vec<Map<String, Value>>,
-    pub loc_loi: Option<String>,
     pub tim_lai: Vec<String>,
     pub doc_tiep: Vec<String>,
     pub nho: Vec<String>,
@@ -81,7 +78,6 @@ impl Lenh {
             && self.hoi.is_none()
             && self.hen.is_empty()
             && self.doi_hen.is_empty()
-            && self.loc.is_empty() && self.loc_loi.is_none()
             && [&self.tim, &self.tim_lai, &self.doc_tiep, &self.nho, &self.quen, &self.bai_hoc, &self.huy_hen].iter().all(|d| d.is_empty())
     }
 }
@@ -190,35 +186,9 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
         _ => Vec::new(),
     };
     let mot = |k: &str| Some(cac_chu(&o, k).join("\n")).filter(|s| !s.is_empty());
-    // "loc" sai kiểu hay thiếu "loai" thì báo lỗi cho AI ở vòng sau, không lặng lẽ bỏ qua.
-    let (loc, loc_loi) = match o.get("loc") {
-        None => (Vec::new(), None),
-        Some(v) => {
-            let ds: Vec<&Map<String, Value>> = match v {
-                Value::Object(m) => vec![m],
-                Value::Array(a) => a.iter().map(Value::as_object).collect::<Option<Vec<_>>>().unwrap_or_default(),
-                _ => Vec::new(),
-            };
-            let hong = ds.is_empty()
-                || ds.iter().any(|m| {
-                    m.keys().any(|k| !matches!(k.as_str(), "loai" | "dang" | "khu" | "ten"))
-                        || !matches!(m.get("loai"), Some(Value::String(s)) if !s.trim().is_empty())
-                        || ["dang", "khu", "ten"].iter().any(|k| {
-                            matches!(m.get(*k), Some(x) if !matches!(x, Value::String(s) if !s.trim().is_empty()))
-                        })
-                });
-            if hong {
-                (Vec::new(), Some("Lệnh \"loc\" viết sai: cần {\"loai\":\"…\"} với \"loai\" là chuỗi không rỗng, chỉ dùng khoá \"loai\"/\"dang\"/\"khu\"/\"ten\" và các khoá tuỳ chọn nếu có phải là chuỗi không rỗng.".to_string()))
-            } else {
-                (ds.into_iter().cloned().collect(), None)
-            }
-        }
-    };
     Ok(Lenh {
         viec,
         tim: cac_chu(&o, "tim"),
-        loc,
-        loc_loi,
         tim_lai: cac_chu(&o, "tim_lai"),
         doc_tiep: cac_chu(&o, "doc_tiep"),
         nho: cac_chu(&o, "nho"),
@@ -332,43 +302,9 @@ pub(super) fn ta_trang_thai(v: &Value, dai: usize) -> String {
     s
 }
 
-/// Trạng thái của một mục viết cho AI; automation `on`/`off` là được phép chạy hay không, không phải đang sáng/tắt.
-pub(super) fn trang_thai_muc(muc: &Map<String, Value>) -> String {
-    let Some(tt) = muc.get("trang_thai") else { return String::new() };
-    let mat = tt.get("mat_ket_noi") == Some(&Value::Bool(true));
-    let Some(gt) = tt.get("gia_tri") else {
-        return if mat { "mất kết nối".into() } else { String::new() };
-    };
-    if gt.is_null() || gt.as_str().is_some_and(|s| s.trim().is_empty()) {
-        return if mat { "mất kết nối".into() } else { String::new() };
-    }
-    let s = ta_trang_thai(tt, 200);
-    if muc.get("loai").and_then(Value::as_str) != Some("automation") {
-        return s;
-    }
-    match gt.as_str() {
-        Some("on") => s.replacen("on", "đang cho phép tự chạy", 1),
-        Some("off") => s.replacen("off", "đang tắt tự chạy", 1),
-        _ => s,
-    }
-}
-
 pub(super) fn dong_muc(ma: &str, muc: &Map<String, Value>, viec: &[String]) -> String {
     let lay = |k: &str, dai: usize| {
-        muc.get(k).map(|v| {
-            // Automation «on» là đang cho phép tự chạy, không phải thiết bị đang sáng.
-            if k == "trang_thai" && muc.get("loai").and_then(Value::as_str) == Some("automation") {
-                match v.get("gia_tri").and_then(Value::as_str) {
-                    Some("on") => "đang cho phép tự chạy".to_string(),
-                    Some("off") => "đang tắt tự chạy".to_string(),
-                    _ => ta_trang_thai(v, dai),
-                }
-            } else if k == "trang_thai" {
-                ta_trang_thai(v, dai)
-            } else {
-                mot_dong(v, dai)
-            }
-        }).filter(|s| !s.is_empty() && s != "{}")
+        muc.get(k).map(|v| if k == "trang_thai" { ta_trang_thai(v, dai) } else { mot_dong(v, dai) }).filter(|s| !s.is_empty() && s != "{}")
     };
     let mut ra = format!("{ma} | {}", ten_muc(muc));
     for (nhan, khoa, dai) in [("khu", "khu", 40), ("nhóm", "nhom", 40), ("đang", "trang_thai", 200), ("thêm", "thuoc_tinh", 160)] {
