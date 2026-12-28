@@ -331,42 +331,18 @@ impl TrangThaiTaiKhoan {
         }))
     }
 
-    /// Giữ chỗ cho một lượt đăng nhập lần lượt; giữ chung khoá để tránh hai lượt tranh chấp.
+    /// Giữ chỗ cho một lượt đăng nhập lần lượt; mọi dòng ở trạng thái chờ.
     pub(crate) fn mo_luot(&self, module_id: &str, danh_sach: &[DongDaTach]) -> Result<String, LoiApi> {
+        let thong_tin = self.bat_dau_luot_bo_qua(module_id, danh_sach)?;
         let mut ql = giu(&self.luot_chay);
-        if ql
-            .hien_tai
-            .as_ref()
-            .is_some_and(|ht| ht.trang_thai_luot == "dang_chay")
-        {
-            return Err(loi(
-                409_u16,
-                "Đã có một lượt đăng nhập hàng loạt đang chạy.",
-                "da_co_luot_chay",
-            ));
+        if let Some(ht) = ql.hien_tai.as_mut() {
+            ht.trang_thai_luot = "dang_chay".to_owned();
+            ht.ket_thuc_luc = None;
+            for b in &mut ht.ket_qua {
+                (b.trang_thai, b.ma_loi) = ("cho", String::new());
+            }
         }
-        ql.dem = ql.dem.saturating_add(1_u64);
-        let luot_id = format!("luot-{}", ql.dem);
-        let now = dong_ho_thuc_giay();
-        let ket_qua: Vec<BanGhiKetQua> = danh_sach
-            .iter()
-            .map(|tk| BanGhiKetQua {
-                dong: tk.dong,
-                email: tk.email.clone(),
-                trang_thai: "cho",
-                ma_loi: String::new(),
-                ma_trang_thai: None,
-            })
-            .collect();
-        ql.hien_tai = Some(LuotChayLuu {
-            luot_id: luot_id.clone(),
-            module_id: module_id.to_owned(),
-            trang_thai_luot: "dang_chay".to_owned(),
-            bat_dau_luc: now,
-            ket_thuc_luc: None,
-            ket_qua,
-        });
-        Ok(luot_id)
+        Ok(thong_tin["luot_id"].as_str().unwrap_or_default().to_owned())
     }
 
     /// Ghi kết quả một dòng. Dòng đang đăng nhập dở lúc người dùng bấm «Dừng» vẫn được ghi kết quả thật.
@@ -381,19 +357,10 @@ impl TrangThaiTaiKhoan {
         giu(&self.luot_chay).hien_tai.as_ref().is_some_and(|ht| ht.luot_id == luot_id && ht.trang_thai_luot == "dang_chay")
     }
 
-    /// Đóng đúng lượt nếu nó còn chạy, giữ chung khoá để không đóng nhầm lượt mới.
+    /// Đóng lượt nếu nó còn chạy (xong hết, hoặc tác vụ nền dừng giữa chừng).
     pub(crate) fn dong_luot(&self, luot_id: &str) {
-        let mut ql = giu(&self.luot_chay);
-        let Some(ht) = ql.hien_tai.as_mut() else {
-            return;
-        };
-        if ht.luot_id != luot_id || ht.trang_thai_luot != "dang_chay" {
-            return;
-        }
-        ht.trang_thai_luot = "hoan_thanh".to_owned();
-        ht.ket_thuc_luc = Some(dong_ho_thuc_giay());
-        for b in ht.ket_qua.iter_mut().filter(|b| b.trang_thai == "cho") {
-            (b.trang_thai, b.ma_loi) = ("bo_qua", "da_dung".to_owned());
+        if self.luot_con_chay(luot_id) {
+            self.dung_luot();
         }
     }
 
@@ -1453,10 +1420,7 @@ pub(crate) fn lay_trang_thai_khoi_phuc(
     khoa: &str,
 ) -> Map<String, Value> {
     let Ok(du_lieu) = doc_kho_khoi_phuc(state) else {
-        let mut tt = trang_thai_khoi_phuc_mac_dinh();
-        tt.insert("can_nguoi".to_owned(), json!(true));
-        tt.insert("huong_dan".to_owned(), json!("Không đọc được kho trạng thái khôi phục. Kiểm tra tệp trạng thái rồi thử lại."));
-        return tt;
+        return trang_thai_khoi_phuc_mac_dinh();
     };
     let khoa_tt = khoa_ben(&du_lieu, module_id, khoa);
     let Some(tt) = du_lieu.get(&khoa_tt).and_then(Value::as_object) else {

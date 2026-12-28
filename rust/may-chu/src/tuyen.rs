@@ -126,8 +126,7 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             if !muc.con {
                 continue;
             }
-            // Module từ xa: sổ ghi id gốc của nhà cung cấp, id gốc có thể tự mang cùng tiền tố; luôn thêm một lớp như `api_modules`.
-            let full_id = if snap.catalog.contains_key(mod_id) && muc.id.starts_with(&format!("{tien_to}/")) {
+            let full_id = if muc.id.starts_with(&format!("{tien_to}/")) {
                 muc.id.clone()
             } else {
                 format!("{tien_to}/{}", muc.id)
