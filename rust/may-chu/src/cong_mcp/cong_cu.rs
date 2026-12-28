@@ -466,18 +466,19 @@ pub(super) fn kiem_chuoi_tham_so(k: &str, v: &Value, kiem: impl FnOnce(&str) -> 
     kiem(s).map_err(|ly_do| format!("{k} {ly_do}"))
 }
 
-pub(super) fn kiem_so_nguyen_tham_so(k: &str, v: &Value, min: i64, max: i64) -> Result<i64, String> {
-    // JSON Schema coi 10.0 là integer; serde_json lưu nó dạng số thực.
-    let n = v.as_i64().or_else(|| v.as_f64().filter(|x| x.is_finite() && x.fract() == 0.0).map(|x| x as i64));
-    let Some(n) = n.filter(|n| (min..=max).contains(n)) else {
+pub(super) fn kiem_so_nguyen_tham_so(k: &str, v: &Value, min: i64, max: i64) -> Result<(), String> {
+    let Some(n) = v.as_i64() else {
         return Err(format!("{k} phải là số nguyên trong khoảng cho phép"));
     };
-    Ok(n)
+    if !(min..=max).contains(&n) {
+        return Err(format!("{k} phải là số nguyên trong khoảng cho phép"));
+    }
+    Ok(())
 }
 
 /// Kiểm `arguments` theo schema của từng công cụ (tập con JSON Schema đủ dùng).
 pub(crate) fn kiem_tham_so(ten: &str, args: Option<&Value>) -> Result<Map<String, Value>, String> {
-    let mut map = match args {
+    let map = match args {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(m)) => m.clone(),
         Some(_) => return Err("arguments phải là đối tượng".to_owned()),
@@ -554,14 +555,6 @@ pub(crate) fn kiem_tham_so(ten: &str, args: Option<&Value>) -> Result<Map<String
                 kiem_so_nguyen_tham_so(k, v, 1_i64, TRAN_BUOC_CHAN_DOAN)?;
             }
             _ => {}
-        }
-    }
-    // Chuẩn hoá 10.0 thành 10 để hàm thực thi đọc bằng as_i64 như cũ.
-    for k in ["so_dong", "so_buoc"] {
-        if let Some(v) = map.get(k).cloned()
-            && let Ok(n) = kiem_so_nguyen_tham_so(k, &v, i64::MIN, i64::MAX)
-        {
-            map.insert(k.to_owned(), json!(n));
         }
     }
 
@@ -799,9 +792,9 @@ async fn doc_va_xay_client_may_dang_nhap(
 
 async fn thuc_hien_tong_quan(state: &AppState, giu_cho: &Arc<GiuChoMcp>) -> KetQuaCongCu {
     let data_dir = state.cau_hinh.data_dir.clone();
-    let snap_kq = chay_blocking_giu_cho(giu_cho, move || nap_snapshot_va_model(&data_dir)).await;
-    let snap_loi = snap_kq.is_err();
-    let mut snap = snap_kq.unwrap_or_default();
+    let mut snap = chay_blocking_giu_cho(giu_cho, move || nap_snapshot_va_model(&data_dir))
+        .await
+        .unwrap_or_default();
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
 
     let mut module = Vec::new();
@@ -830,23 +823,13 @@ async fn thuc_hien_tong_quan(state: &AppState, giu_cho: &Arc<GiuChoMcp>) -> KetQ
 
     let cau_hinh = state.cau_hinh.clone();
     let bo_giai_ma = Arc::clone(&state.bo_giai_ma);
-    let cho_phep = doc_cho_phep(&state.cau_hinh.mcp.dang_nhap_cho_phep);
-    let theo_module = doc_cho_phep_theo_module(&state.cau_hinh.mcp.dang_nhap_cho_phep);
-    // Đếm tài khoản thật trong kho bằng cùng điều kiện đích danh/theo module như công cụ tai_khoan.
-    let (kho_ok, so_cho_phep) = chay_blocking_giu_cho(giu_cho, move || {
-        match doc_kho_tai_khoan(&cau_hinh, bo_giai_ma.as_ref()) {
-            Ok(kho) => {
-                let so = kho.values().filter_map(Value::as_object).filter(|b| {
-                    cho_phep.contains_key(str_cua(b, "id"))
-                        || (!str_cua(b, "module_id").is_empty() && theo_module.contains_key(str_cua(b, "module_id")))
-                }).count();
-                (true, so)
-            }
-            Err(_) => (false, 0),
-        }
+    let kho_ok = chay_blocking_giu_cho(giu_cho, move || {
+        doc_kho_tai_khoan(&cau_hinh, bo_giai_ma.as_ref()).is_ok()
     })
     .await
-    .unwrap_or((false, 0));
+    .unwrap_or(false);
+
+    let so_cho_phep = doc_cho_phep(&state.cau_hinh.mcp.dang_nhap_cho_phep).len();
     let phien_tt = if state.cong_mcp.cong_cu.phien_dang_chay() {
         "dang_chay"
     } else {
@@ -855,8 +838,7 @@ async fn thuc_hien_tong_quan(state: &AppState, giu_cho: &Arc<GiuChoMcp>) -> KetQ
 
     let mut ra = Map::new();
     ra.insert("phien_ban".to_owned(), json!(crate::phien_ban()));
-    ra.insert("may_chu".to_owned(), json!(if snap_loi { "loi" } else { "ok" }));
-    ra.insert("loi_nap_snapshot".to_owned(), json!(snap_loi));
+    ra.insert("may_chu".to_owned(), json!("ok"));
     ra.insert("module".to_owned(), Value::Array(module));
     ra.insert(
         "so_module_dang_chay".to_owned(),
