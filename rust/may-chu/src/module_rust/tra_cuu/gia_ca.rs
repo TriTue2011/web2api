@@ -60,8 +60,7 @@ fn so_vcb(s: &str) -> Option<Option<f64>> {
 
 /// Giá nguyên: dấu ngăn nghìn theo nhóm ba, hoặc «-» là không có giá.
 fn gia_nguyen(s: &str, dau: char) -> Option<Option<f64>> {
-    // «-», «Liên hệ»: cửa hàng không niêm yết giá dòng này, không vì thế mà bỏ cả bảng. Ô trống hay ô có chữ số viết lạ thì vẫn là đổi khuôn.
-    if !s.is_empty() && !s.chars().any(|c| c.is_ascii_digit()) {
+    if s == "-" {
         return Some(None);
     }
     let nhom: Vec<&str> = s.split(dau).collect();
@@ -331,8 +330,7 @@ impl GiaCa {
         for dong in bang.split("<tr").skip(1) {
             let th = dong.split("<th").nth(1).and_then(|s| s.split("</th>").next()).map(bo_the).unwrap_or_default();
             let td: Vec<String> = dong.split("<td").skip(1).map(|c| bo_the(c.split("</td>").next().unwrap_or(""))).collect();
-            // Hàng tiêu đề, và hàng ghi chú một ô ở chân bảng («Đơn vị: đồng / lít»).
-            if (th == "Sản phẩm" && td.is_empty()) || (th.is_empty() && td.len() == 1) {
+            if th == "Sản phẩm" && td.is_empty() {
                 continue;
             }
             if th.is_empty() || td.len() != 2 {
