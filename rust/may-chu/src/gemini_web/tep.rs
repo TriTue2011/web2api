@@ -269,93 +269,6 @@ pub async fn tai_video_ve(
     Err(loi)
 }
 
-/// Nhận dạng âm thanh bằng byte đầu, không theo đuôi URL. MP4 video thường không phải nhạc.
-pub fn kieu_nhac(b: &[u8]) -> Option<&'static str> {
-    if b.starts_with(b"ID3") || (b.len() >= 3 && b[0] == 0xff && b[1] & 0xe0 == 0xe0 && b[1] & 0x06 != 0 && b[2] & 0xf0 != 0xf0 && b[2] & 0x0c != 0x0c) {
-        Some("audio/mpeg")
-    } else if b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WAVE" {
-        Some("audio/wav")
-    } else if b.starts_with(b"OggS") {
-        Some("audio/ogg")
-    } else if b.len() >= 12 && &b[4..8] == b"ftyp" && matches!(&b[8..12], b"M4A " | b"M4B " | b"mp4a") {
-        Some("audio/mp4")
-    } else {
-        None
-    }
-}
-
-const TOI_DA_NHAC: usize = 10 << 20;
-const CHO_NHAC: Duration = Duration::from_secs(2);
-const LAN_CHO_NHAC: usize = 90;
-
-/// Tải nhạc Gemini vừa tạo: ưu tiên URL tệp tiếng trước MP4, bỏ ảnh bìa; 206 là đang dựng, chờ rồi hỏi lại.
-/// Kiểm từng đích và chuyển hướng như video; trần 10 MiB ngay trong lúc đọc.
-pub async fn tai_nhac_ve(
-    http: &reqwest::Client,
-    goc: &str,
-    cookies: &BTreeMap<String, String>,
-    ds_url: &[String],
-    han: Duration,
-) -> Result<(Vec<u8>, &'static str), LoiGeminiWeb> {
-    let uu_tien = |u: &String| {
-        let duoi = u.split(['?', '#']).next().unwrap_or(u).rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        match duoi.as_str() {
-            "mp3" | "wav" | "ogg" | "m4a" => 0,
-            "mp4" => 1,
-            _ => 2,
-        }
-    };
-    let mut ds: Vec<&String> = ds_url.iter().collect();
-    ds.sort_by_key(|u| uu_tien(u));
-    let mut loi = LoiGeminiWeb::may_chu("Gemini không trả địa chỉ nhạc nào");
-    'url: for url in ds {
-        for _ in 0..LAN_CHO_NHAC {
-            let mut dich = kiem_dich(goc, url);
-            let mut resp = None;
-            for _ in 0..=TOI_DA_CHUYEN_HUONG {
-                let Some(u) = dich.take() else { break };
-                let ck = tao_header_cookie_cho_url(cookies, u.as_str());
-                let mut rb = http.get(u.clone()).header(REFERER, format!("{MAY_CHU_MAC_DINH}/")).timeout(han);
-                if !ck.is_empty() {
-                    rb = rb.header(COOKIE, ck);
-                }
-                let r = rb.send().await.map_err(|e| loi_gui(&e, "tải nhạc Gemini"))?;
-                if r.status().is_redirection() {
-                    let toi = r.headers().get(LOCATION).and_then(|v| v.to_str().ok()).and_then(|l| u.join(l).ok());
-                    dich = toi.and_then(|t| kiem_dich(goc, t.as_str()));
-                    continue;
-                }
-                resp = Some(r);
-                break;
-            }
-            let Some(r) = resp else {
-                loi = LoiGeminiWeb::may_chu("địa chỉ nhạc không thuộc Google hoặc chuyển hướng quá nhiều lần");
-                continue 'url;
-            };
-            match r.status().as_u16() {
-                206 => {
-                    drop(r);
-                    tokio::time::sleep(CHO_NHAC).await;
-                }
-                200 => {
-                    let b = doc_co_tran(r, TOI_DA_NHAC, "tải nhạc Gemini").await?;
-                    if let Some(kieu) = kieu_nhac(&b) {
-                        return Ok((b, kieu));
-                    }
-                    loi = LoiGeminiWeb::may_chu("địa chỉ trong khối nhạc không trả về âm thanh");
-                    continue 'url;
-                }
-                m => {
-                    loi = LoiGeminiWeb::may_chu(format!("máy chủ nhạc trả mã {m}"));
-                    continue 'url;
-                }
-            }
-        }
-        loi = LoiGeminiWeb::het_gio("Gemini dựng nhạc quá lâu");
-    }
-    Err(loi)
-}
-
 /// Ảnh chèn vào câu trả lời chat.
 pub fn anh_markdown(anh: &[u8]) -> String {
     format!("\n\n![Ảnh]({})", data_url(anh))
@@ -388,18 +301,6 @@ mod tests {
         for url in ["https://vi-du.test/a.png", "data:image/png;base64,", "data:text/plain;base64,YWJj"] {
             let than = json!({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}]});
             assert_eq!(tach(&than).expect_err(url).ma, 400, "{url}");
-        }
-    }
-
-    #[test]
-    fn nhan_dang_nhac_bang_byte_dau() {
-        assert_eq!(kieu_nhac(b"ID3\x04\0\0\0"), Some("audio/mpeg"));
-        assert_eq!(kieu_nhac(&[0xff, 0xfb, 0x90, 0]), Some("audio/mpeg"));
-        assert_eq!(kieu_nhac(b"RIFF\x24\0\0\0WAVEfmt "), Some("audio/wav"));
-        assert_eq!(kieu_nhac(b"OggS\0\x02"), Some("audio/ogg"));
-        assert_eq!(kieu_nhac(b"\0\0\0\x18ftypM4A \0\0"), Some("audio/mp4"));
-        for gia in [&b"\0\0\0\x18ftypmp42\0\0"[..], PNG, b"<html>nhac.mp3</html>", b"RIFF\x24\0\0\0WEBP"] {
-            assert_eq!(kieu_nhac(gia), None);
         }
     }
 
