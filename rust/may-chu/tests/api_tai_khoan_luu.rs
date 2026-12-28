@@ -767,3 +767,46 @@ async fn phan_loai_nhom_loai_duong_dung_tong_quan_han_muc_luong_dung_va_codex() 
     assert_eq!(ma_cx3, StatusCode::CONFLICT);
     assert_eq!(cx3["error"]["code"], "thieu_module");
 }
+
+#[tokio::test]
+async fn danh_sach_phan_biet_thieu_va_hong_tep_ket_qua_dang_nhap() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(
+        &tam.0,
+        &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX),
+        ],
+    );
+    let duong = "/api/tai-khoan/da-luu";
+    for bi_mat in ["khoa-gia-thu-nhat", "khoa-gia-thu-hai"] {
+        let (ma, _, _) = goi(
+            &app,
+            yeu_cau_qt("POST", duong),
+            Some(json!({"kieu_bi_mat": "khoa_api", "bi_mat": bi_mat})),
+        )
+        .await;
+        assert_eq!(ma, StatusCode::OK);
+    }
+
+    let (ma, _, ds) = goi(&app, yeu_cau_qt("GET", duong), None).await;
+    assert_eq!(ma, StatusCode::OK);
+    let cac_tk = ds["tai_khoan"].as_array().unwrap();
+    assert_eq!(cac_tk.len(), 2);
+    for tk in cac_tk {
+        assert_eq!(tk["dang_nhap"]["trang_thai"], "chua");
+    }
+
+    let tep = tam.0.join("bi_mat/_tai_khoan_da_luu_ket_qua_dang_nhap.json");
+    for noi_dung in ["{", "[]"] {
+        fs::write(&tep, noi_dung).unwrap();
+        let (ma, _, ds) = goi(&app, yeu_cau_qt("GET", duong), None).await;
+        assert_eq!(ma, StatusCode::OK);
+        let cac_tk = ds["tai_khoan"].as_array().unwrap();
+        assert_eq!(cac_tk.len(), 2);
+        for tk in cac_tk {
+            assert_eq!(tk["dang_nhap"]["trang_thai"], "loi");
+            assert_eq!(tk["dang_nhap"]["ma_loi"], "khong_doc_duoc_ket_qua");
+        }
+    }
+}
