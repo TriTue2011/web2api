@@ -1309,6 +1309,124 @@ async fn nut_ai_tai_nha_nhan_loi_dan_truoc_anh_va_model_hien_ngay_khi_dang_ky() 
     }
 }
 
+#[tokio::test]
+async fn model_put_id_khong_xac_dinh_giu_nguyen_cai_dat() {
+    let tm = ThuMucTam::tao("model-id-khong-xac-dinh");
+    let app = tao_app(tm.path(), &[]);
+    let nguon = Router::new().route(
+        "/v1/models",
+        get(|| async { Json(json!({"data": [{"id": "nho"}, {"id": "lon"}]})) }),
+    );
+    let url = chay_nguon_gia(nguon).await;
+    let req = tao_req(
+        Method::POST,
+        "/api/modules/tu-xa",
+        Some(KHOA_QT),
+        Some(json!({"id": "nguon-thu", "ten": "Nguồn thử", "tien_to": "thu", "base_url": url})),
+    );
+    let (st, _, body) = doc_resp(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let duong = "/api/modules/nguon-thu/model";
+    let cu = json!({"tat": ["thu/nho"], "mac_dinh": {"chat": "thu/lon"}});
+    let req = tao_req(Method::PUT, duong, Some(KHOA_QT), Some(cu.clone()));
+    let (st, _, body) = doc_resp(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    for sai in [
+        json!({"tat": ["thu/khong-co"], "mac_dinh": {}}),
+        json!({"tat": [], "mac_dinh": {"chat": "thu/khong-co"}}),
+    ] {
+        let req = tao_req(Method::PUT, duong, Some(KHOA_QT), Some(sai));
+        let (st, _, body) = doc_resp(app.clone().oneshot(req).await.unwrap()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+
+        let req = tao_req(Method::GET, duong, Some(KHOA_QT), None);
+        let (st, _, body) = doc_resp(app.clone().oneshot(req).await.unwrap()).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(body["tat"], cu["tat"]);
+        assert_eq!(body["mac_dinh"], cu["mac_dinh"]);
+    }
+}
+
+#[tokio::test]
+async fn model_put_bo_qua_id_la_khi_co_id_hop_le() {
+    let tm = ThuMucTam::tao("model-bo-qua-id-la");
+    let app = tao_app(tm.path(), &[]);
+    let nguon = Router::new().route(
+        "/v1/models",
+        get(|| async { Json(json!({"data": [{"id": "nho"}, {"id": "lon"}]})) }),
+    );
+    let url = chay_nguon_gia(nguon).await;
+    let req = tao_req(
+        Method::POST,
+        "/api/modules/tu-xa",
+        Some(KHOA_QT),
+        Some(json!({"id": "nguon-thu", "ten": "Nguồn thử", "tien_to": "thu", "base_url": url})),
+    );
+    let (st, _, body) = doc_resp(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let duong = "/api/modules/nguon-thu/model";
+    let req = tao_req(
+        Method::PUT,
+        duong,
+        Some(KHOA_QT),
+        Some(json!({
+            "tat": ["thu/nho", "thu/la"],
+            "mac_dinh": {"chat": "thu/lon", "nhom-la": "thu/khac"}
+        })),
+    );
+    let (st, _, body) = doc_resp(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["bo_qua"], json!(["thu/khac", "thu/la"]));
+
+    let req = tao_req(Method::GET, duong, Some(KHOA_QT), None);
+    let (st, _, body) = doc_resp(app.oneshot(req).await.unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!(["thu/nho"]));
+    assert_eq!(body["mac_dinh"], json!({"chat": "thu/lon"}));
+}
+
+#[tokio::test]
+async fn do_nut_bo_manifest_loi_va_thu_models() {
+    let tm = ThuMucTam::tao("nut-manifest-loi");
+    let app = tao_app(tm.path(), &[]);
+    for manifest in [
+        json!({"error": "Không tìm thấy nút", "mo_hinh": null}),
+        json!({"error": "Không tìm thấy nút", "id": "nut-thu"}),
+        json!({"mo_hinh": null}),
+        json!({"kha_nang": "chat"}),
+        json!({"mo_hinh": [123]}),
+    ] {
+        let nguon = Router::new()
+            .route("/health", get(|| async { StatusCode::SERVICE_UNAVAILABLE }))
+            .route(
+                "/.well-known/w2a-node",
+                get(move || {
+                    let manifest = manifest.clone();
+                    async move { Json(manifest) }
+                }),
+            )
+            .route(
+                "/v1/models",
+                get(|| async { Json(json!({"data": [{"id": "nho"}]})) }),
+            );
+        let url = chay_nguon_gia(nguon).await;
+        let req = tao_req(
+            Method::POST,
+            "/api/modules/do-nut-gpu",
+            Some(KHOA_QT),
+            Some(json!({"base_url": url})),
+        );
+        let (st, _, body) = doc_resp(app.clone().oneshot(req).await.unwrap()).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(body["co_w2a"], false, "{body}");
+        assert_eq!(body["ok"], true, "{body}");
+        assert_eq!(body["mo_hinh"], json!(["nho"]), "{body}");
+    }
+}
+
 async fn chay_nguon_gia(nguon: Router) -> String {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1351,6 +1469,102 @@ async fn nguon_model_thu(app: &Router, ds: std::sync::Arc<std::sync::Mutex<Value
         }),
     );
     dang_ky_nguon_thu(app, &chay_nguon_gia(nguon).await).await;
+}
+
+#[tokio::test]
+async fn model_tam_vang_khong_doi_id_da_luu() {
+    let tm = ThuMucTam::tao("model-tam-vang");
+    let app = tao_app(tm.path(), &[]);
+    let day_du = json!([{"id": "nho"}, {"id": "thu/nho"}]);
+    let ds = std::sync::Arc::new(std::sync::Mutex::new(day_du.clone()));
+    nguon_model_thu(&app, ds.clone()).await;
+
+    let cai_dat = json!({
+        "tat": ["thu/nho"],
+        "mac_dinh": {"chat": "thu/thu/nho"}
+    });
+    let (st, body) = goi_model_thu(&app, Some(cai_dat.clone())).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], cai_dat["tat"]);
+    assert_eq!(body["mac_dinh"], cai_dat["mac_dinh"]);
+
+    *ds.lock().unwrap() = json!([{"id": "thu/nho"}]);
+    let (st, body) = goi_model_thu(&app, Some(json!({}))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!([]));
+    assert_eq!(body["mac_dinh"], cai_dat["mac_dinh"]);
+    assert_eq!(body["dang_bat"], 1);
+
+    *ds.lock().unwrap() = day_du;
+    let (st, body) = goi_model_thu(&app, None).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], cai_dat["tat"]);
+    assert_eq!(body["mac_dinh"], cai_dat["mac_dinh"]);
+}
+
+#[tokio::test]
+async fn put_model_nhan_id_cu_cho_tat_va_mac_dinh() {
+    let tm = ThuMucTam::tao("model-put-id-cu");
+    let app = tao_app(tm.path(), &[]);
+    let ds = std::sync::Arc::new(std::sync::Mutex::new(json!([{"id": "thu/nho"}])));
+    nguon_model_thu(&app, ds).await;
+
+    let (st, body) = goi_model_thu(&app, Some(json!({"tat": ["thu/thu/nho"]}))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!(["thu/thu/nho"]));
+
+    let (st, body) = goi_model_thu(&app, Some(json!({"tat": ["thu/nho"]}))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!(["thu/thu/nho"]));
+    assert_eq!(body["bo_qua"], json!([]));
+
+    let (st, body) = goi_model_thu(
+        &app,
+        Some(json!({"tat": [], "mac_dinh": {"chat": "thu/nho"}})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["mac_dinh"], json!({"chat": "thu/thu/nho"}));
+    assert_eq!(body["bo_qua"], json!([]));
+
+    let (st, body) = goi_model_thu(&app, None).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!([]));
+    assert_eq!(body["mac_dinh"], json!({"chat": "thu/thu/nho"}));
+}
+
+#[tokio::test]
+async fn put_model_sai_kieu_khong_xoa_cai_dat() {
+    let tm = ThuMucTam::tao("model-put-sai-kieu");
+    let app = tao_app(tm.path(), &[]);
+    let ds = std::sync::Arc::new(std::sync::Mutex::new(json!([
+        {"id": "nho"}, {"id": "lon"}
+    ])));
+    nguon_model_thu(&app, ds).await;
+    let cai_dat = json!({
+        "tat": ["thu/nho"],
+        "mac_dinh": {"chat": "thu/lon"}
+    });
+    let (st, body) = goi_model_thu(&app, Some(cai_dat.clone())).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    for sai in [
+        json!({"tat": [123], "mac_dinh": {"chat": false}}),
+        json!({"tat": ["thu/lon", 123], "mac_dinh": {}}),
+        json!({"tat": [], "mac_dinh": {"chat": false}}),
+    ] {
+        let (st, body) = goi_model_thu(&app, Some(sai)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+        let (st, body) = goi_model_thu(&app, None).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(body["tat"], cai_dat["tat"]);
+        assert_eq!(body["mac_dinh"], cai_dat["mac_dinh"]);
+    }
+
+    let (st, body) = goi_model_thu(&app, Some(json!({"tat": [], "mac_dinh": {}}))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!([]));
+    assert_eq!(body["mac_dinh"], json!({}));
 }
 
 #[tokio::test]
