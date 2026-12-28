@@ -27,10 +27,12 @@ const CON_KIP_GIAY: u64 = 120;
 const CALLBACK_WEB: &str = "http://localhost:1455/auth/callback";
 
 /// Một lượt cấp quyền đang mở trong trình duyệt đăng nhập.
+#[derive(Clone)]
 struct LuotWeb {
     email: String,
     kiem: String,
     het: u64,
+    so: u64,
 }
 
 struct Luot {
@@ -55,10 +57,54 @@ impl SoLienKet {
     fn khoa_web(&self) -> MutexGuard<'_, HashMap<String, LuotWeb>> {
         self.web.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// Kiểm lại lượt trước mỗi lần chạy tiếp; không giữ khoá khi chờ.
+    async fn nhan_web(&self, state: &str, l: &LuotWeb, nhan: impl std::future::Future<Output = Result<(), Dung>>) -> Result<(), String> {
+        let mut nhan = std::pin::pin!(nhan);
+        std::future::poll_fn(|cx| {
+            let mut web = self.khoa_web();
+            if !web.get(state).is_some_and(|x| x.so == l.so) {
+                return std::task::Poll::Ready(Err("lượt cấp quyền đã bị huỷ".into()));
+            }
+            let kq = std::task::ready!(nhan.as_mut().poll(cx));
+            web.remove(state);
+            if kq.is_ok() {
+                self.khoa().insert(l.email.clone(), Luot { so: l.so, tien_do: TienDoLienKet::Xong });
+            }
+            std::task::Poll::Ready(kq.map_err(|(_, tin)| tin))
+        }).await
+    }
 }
 
 /// Lượt hỏi cần dừng: mã lỗi và lời chỉ dẫn cho người dùng.
 type Dung = (&'static str, String);
+
+#[cfg(test)]
+mod kiem_luot_web {
+    use super::*;
+
+    #[tokio::test]
+    async fn huy_khi_dang_nhan_thi_khong_nhan_lai_phien_va_khong_ghi_xong() {
+        let so = SoLienKet::default();
+        let l = LuotWeb { email: "tai-khoan-gia".into(), kiem: "gia".into(), het: u64::MAX, so: 1 };
+        so.khoa_web().insert("luot".into(), l.clone());
+        let da_nhan = std::cell::Cell::new(false);
+        let nhan = async {
+            tokio::task::yield_now().await;
+            da_nhan.set(true);
+            Ok(())
+        };
+        let mut xu_ly = std::pin::pin!(so.nhan_web("luot", &l, nhan));
+        std::future::poll_fn(|cx| {
+            assert!(xu_ly.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        }).await;
+        so.khoa_web().retain(|_, x| x.email != l.email);
+        assert_eq!(xu_ly.await, Err("lượt cấp quyền đã bị huỷ".into()));
+        assert!(!da_nhan.get());
+        assert!(!so.khoa().contains_key(&l.email));
+    }
+}
 
 impl Codex {
     /// Gọi một đường `deviceauth`; trả mã trạng thái và thân JSON.
@@ -208,7 +254,8 @@ impl Codex {
     async fn nhan_web(&self, email: &str, url: &str) -> Result<(), String> {
         let u = reqwest::Url::parse(url).map_err(|_| "địa chỉ quay về không hợp lệ")?;
         let lay = |k: &str| u.query_pairs().find(|(a, _)| a == k).map(|(_, v)| v.into_owned());
-        let luot = lay("state").and_then(|s| self.lien_ket.khoa_web().remove(&s));
+        let state = lay("state").ok_or_else(|| "lượt cấp quyền đã hết hạn".to_string())?;
+        let luot = self.lien_ket.khoa_web().get(&state).cloned();
         let Some(l) = luot.filter(|l| l.email.eq_ignore_ascii_case(email.trim()) && l.het > bay_gio()) else {
             return Err("lượt cấp quyền đã hết hạn".into());
         };
@@ -219,10 +266,7 @@ impl Codex {
         if !email_cua(&claims(&t.access)).eq_ignore_ascii_case(&l.email) {
             return Err("trình duyệt đang đăng nhập một tài khoản ChatGPT khác".into());
         }
-        self.nhan_va_luu(&t).await.map_err(|(_, tin)| tin)?;
-        // Lượt nhập mã còn treo của tài khoản này không cần nữa.
-        self.lien_ket.khoa().insert(l.email, Luot { so: rand::random(), tien_do: TienDoLienKet::Xong });
-        Ok(())
+        self.lien_ket.nhan_web(&state, &l, self.nhan_va_luu(&t)).await
     }
 
     async fn doi_ma_tho(&self, ma: &str, kiem: &str, ve: &str) -> Result<TokenMoi, LoiLamMoi> {
@@ -300,9 +344,13 @@ impl LienKetTaiKhoan for Codex {
             return Vec::new();
         };
         let Some(m) = tt.han_muc.get(tk.ma()) else { return Vec::new() };
+        let nay = bay_gio();
         let mut ra = Vec::new();
         for ten in ["chinh", "phu"] {
             let Some(w) = m.get(ten) else { continue };
+            if w["hoi_luc"].as_f64().is_some_and(|h| h <= nay as f64) {
+                continue;
+            }
             let nhan = match w["cua_so_phut"].as_f64().filter(|p| *p > 0.0) {
                 Some(p) if p % 1440.0 == 0.0 => format!("{} ngày", p / 1440.0),
                 Some(p) if p % 60.0 == 0.0 => format!("{} giờ", p / 60.0),
@@ -352,7 +400,7 @@ impl LienKetTaiKhoan for Codex {
             let url = reqwest::Url::parse_with_params("https://auth.openai.com/oauth/authorize", ds).map_err(|_| LoiApi::new(500, "Không dựng được địa chỉ cấp quyền", None, None))?;
             let mut web = self.lien_ket.khoa_web();
             web.retain(|_, l| l.het > bay_gio() && l.email != email);
-            web.insert(state, LuotWeb { email, kiem, het: bay_gio().saturating_add(HAN_MA_GIAY) });
+            web.insert(state, LuotWeb { email, kiem, het: bay_gio().saturating_add(HAN_MA_GIAY), so: rand::random() });
             Ok(Some(url.into()))
         })
     }
@@ -373,9 +421,20 @@ impl LienKetTaiKhoan for Codex {
             return;
         }
         for t in &bo {
-            tt.be.go(t.ma());
             tt.han_muc.remove(t.ma());
+            tt.be.go(t.ma());
         }
-        let _ = self.luu(&mut tt); // hỏng thì `can_luu` giữ lại, lượt chat sau ghi tiếp
+        if self.luu(&mut tt).is_err() {
+            // Giữ thay đổi để lần ghi kế tiếp hoàn tất việc gỡ.
+            tracing::warn!(module = super::ID, "không ghi được kho khi gỡ tài khoản");
+            drop(tt);
+            self.lien_ket.khoa().insert(email, Luot {
+                so: rand::random(),
+                tien_do: TienDoLienKet::Loi {
+                    ma_loi: "khong_luu_duoc".into(),
+                    huong_dan: "Codex: không ghi được kho tài khoản".into(),
+                },
+            });
+        }
     }
 }

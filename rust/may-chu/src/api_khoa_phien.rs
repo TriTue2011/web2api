@@ -556,7 +556,13 @@ fn sua_khoa_chung(
                     "invalid_value",
                 ));
             }
-            Some(s.trim().to_owned())
+            // «""» là xoá nhãn; chỉ toàn khoảng trắng là gõ nhầm, giữ nhãn cũ.
+            let sach = s.trim();
+            if sach.is_empty() && !s.is_empty() {
+                None
+            } else {
+                Some(sach.to_owned())
+            }
         }
         Some(_) => {
             return Err(loi(400_u16, "Trường «nhan» phải là chuỗi.", "invalid_value"));
