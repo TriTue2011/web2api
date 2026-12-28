@@ -934,6 +934,74 @@ async fn test_noi_tai_khoan_roi_chat_mo_lai_van_con_va_go_thi_sach() {
     assert!(k.home().is_empty() && !b.dang_dung());
 }
 
+#[tokio::test]
+async fn test_ghi_kho_hong_khong_nhan_tai_khoan_moi() {
+    let k = Kho::moi("ghi-hong");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    let email = "tk-gia-moi";
+    lk.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    let tep = k.0.0.join("bi_mat/mo-dun/antigravity/tai_khoan.json");
+    fs::create_dir_all(&tep).expect("chặn ghi bằng thư mục");
+    assert!(lk.nhan_dang_nhap(email, CB).await.is_err());
+    assert_eq!(lk.dung_duoc(email), None);
+    fs::remove_dir(&tep).expect("bỏ chặn ghi");
+    assert!(!a.dang_dung() && k.home().is_empty());
+    noi(&a, email).await;
+    assert_eq!(lk.dung_duoc(email), Some(true));
+}
+
+#[tokio::test]
+async fn test_ghi_kho_hong_khi_noi_lai_giu_nguyen_home_cu() {
+    let k = Kho::moi("ghi-hong-noi-lai");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    let email = "tk-gia-cu";
+    noi(&a, email).await;
+    doi_model(&a).await;
+    let cu = k.home().remove(0);
+    dieu_khien(&cu, json!({"da_dang_nhap": false}));
+    let _ = fs::remove_file(Path::new(&cu).join("_agy_gia_da_dang_nhap"));
+    a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("mất phiên");
+    assert_eq!(lk.dung_duoc(email), Some(false));
+    lk.mo_dang_nhap(email).await.expect("mở lại").expect("địa chỉ");
+    let tep = k.0.0.join("bi_mat/mo-dun/antigravity/tai_khoan.json");
+    fs::remove_file(&tep).expect("bỏ tệp thử");
+    fs::create_dir(&tep).expect("chặn ghi bằng thư mục");
+    assert!(lk.nhan_dang_nhap(email, CB).await.is_err());
+    assert_eq!(lk.dung_duoc(email), Some(false));
+    fs::remove_dir(&tep).expect("bỏ chặn ghi");
+    assert_eq!(k.home(), [cu]);
+    noi(&a, email).await;
+    assert_eq!(lk.dung_duoc(email), Some(true));
+}
+
+#[tokio::test]
+async fn test_go_trong_luc_nhan_quyen_khong_tu_noi_lai() {
+    let k = Kho::moi("go-dang-nhan");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    let email = "tk-gia-go";
+    noi(&a, email).await;
+    doi_model(&a).await;
+    let cu = k.home().remove(0);
+    dieu_khien(&cu, json!({"da_dang_nhap": false}));
+    let _ = fs::remove_file(Path::new(&cu).join("_agy_gia_da_dang_nhap"));
+    a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect_err("mất phiên");
+    assert_eq!(lk.dung_duoc(email), Some(false));
+    lk.mo_dang_nhap(email).await.expect("mở lại").expect("địa chỉ");
+    let mut nhan = lk.nhan_dang_nhap(email, CB);
+    // Chạy tới lúc chờ tiến trình đăng nhập, khi lượt đã rời danh sách đang mở.
+    let lan_dau = std::future::poll_fn(|cx| std::task::Poll::Ready(std::future::Future::poll(nhan.as_mut(), cx))).await;
+    assert!(lan_dau.is_pending());
+    lk.go(email);
+    assert!(nhan.await.is_err());
+    assert_eq!(lk.dung_duoc(email), None);
+    assert!(k.home().is_empty());
+    let (_st2, b) = k.mo();
+    assert_eq!(b.lien_ket().expect("liên kết").dung_duoc(email), None);
+}
+
 /// Vừa khởi động, chưa ai chat: trang Provider phải biết ngay tài khoản đã cạn, và lượt chat tới giữa lúc đang đọc hạn mức
 /// thì chờ chứ không bị từ chối vì «đang bận».
 #[tokio::test]
@@ -957,6 +1025,42 @@ async fn test_khoi_dong_xong_biet_ngay_tai_khoan_can() {
     }
     assert!(!c.con_tra_loi() && c.vai_tro("a@example.com") == Some("loi") && !c.nghi("a@example.com").is_empty());
     assert_eq!(luot_chat(&h).len(), truoc, "biết mà không tốn lượt chat nào");
+}
+
+#[tokio::test]
+async fn test_mot_cua_so_can_thi_ca_ho_nghi() {
+    let k = Kho::moi("can-mot-cua-so");
+    let (_st, a) = k.mo();
+    let email = "tk-gia-han-muc";
+    noi(&a, email).await;
+    let h = k.home().remove(0);
+    dieu_khien(&h, json!({"usage_table": "Gemini Models\tWeekly Limit Remaining\t0%\t2099-01-01T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t80%\t2098-01-01T00:00:00Z"}));
+    let (_st2, b) = k.mo();
+    for _ in 0..100 {
+        if b.lien_ket().expect("liên kết").han_muc(email).is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!b.con_tra_loi());
+    assert!(!b.nghi(email).is_empty());
+    assert_eq!(b.vai_tro(email), Some("loi"));
+}
+
+#[tokio::test]
+async fn test_doc_han_muc_hong_chi_thu_mot_lan_moi_dot() {
+    let t = Tam::moi("doc-hong");
+    let (ha, hb) = (t.home(0), t.home(1));
+    dieu_khien(&ha, json!({"usage_table": "dòng giả không đúng cấu trúc"}));
+    let a = dung(cau_hinh(vec![ha.clone(), hb])).await;
+    let dem = || nhat_ky(&ha).iter().filter(|m| {
+        m["argv"].as_array().is_some_and(|v| v.iter().any(|x| x == "/usage"))
+    }).count();
+    let truoc = dem();
+    json_cua(a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("vẫn trả lời"));
+    assert_eq!(dem(), truoc + 1);
+    json_cua(a.chat(&chat_body("gemini-3.8-flash-high"), false).await.expect("lượt sau"));
+    assert_eq!(dem(), truoc + 2, "đợt mới vẫn thử đọc lại");
 }
 
 #[tokio::test]
