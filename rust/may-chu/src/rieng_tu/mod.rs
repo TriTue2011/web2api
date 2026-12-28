@@ -4,10 +4,7 @@
 //! - Chữ: thay số điện thoại, email, khoá… bằng nhãn rồi điền lại vào câu trả lời ([`che`]). Mặc định bật.
 //! - Chủ nhà có thể cấm hẳn ảnh, tệp và giọng nói ra ngoài; AI chạy trong nhà vẫn nhận bình thường.
 //!
-//! Lượt trợ lý có danh sách tên trong nhà thì che thêm tên người và cụm từ hai từ trở lên, kể cả khi gõ không dấu.
-//! Lượt `/v1` do ứng dụng khác tự gọi không dùng danh sách này.
-//! Không tự che được: tên và địa chỉ chưa có trong dữ liệu, tên một từ không phải tên người,
-//! chữ nằm trong ảnh hay tệp, chữ gửi để đọc, vẽ hoặc nhúng. Cụm chủ nhà khai vẫn được che riêng.
+//! Không che được: tên và địa chỉ chưa khai, chữ nằm trong ảnh hay tệp, chữ gửi để đọc, vẽ hoặc nhúng.
 //!
 //! Nhà cung cấp dựng sẵn đều là dịch vụ trên mạng. Module từ xa có địa chỉ trong mạng nhà thì không bị lọc.
 //!
@@ -101,11 +98,7 @@ fn go_anh(v: &mut Value) -> Result<(), LoiApi> {
 
 /// Lọc thân của một lượt trò chuyện. Trả bảng nhãn để điền lại câu trả lời.
 fn loc_chat(than: &mut Value, cd: &CaiDat) -> Result<Bang, LoiApi> {
-    loc_chat_voi_ten(than, cd, None)
-}
-
-fn loc_chat_voi_ten(than: &mut Value, cd: &CaiDat, ten: Option<Arc<che::TenNha>>) -> Result<Bang, LoiApi> {
-    let mut bang = Bang::moi(&cd.tu_rieng).voi_ten(ten);
+    let mut bang = Bang::moi(&cd.tu_rieng);
     // Chỉ sửa trường đã có: thêm trường rỗng vào thân là vài nơi từ chối cả yêu cầu.
     for m in than.get_mut("messages").and_then(Value::as_array_mut).into_iter().flatten() {
         match m.get_mut("content") {
@@ -522,9 +515,7 @@ impl CongRa {
         if !self.trong.nhan_pdf() {
             than = crate::tep_dinh_kem::pdf_thanh_chu(than).await?;
         }
-        // Lấy trước khi chuyển sang luồng làm việc khác.
-        let ten = che::ten_luot();
-        let (than, bang) = ngoai_luong(move || loc_chat_voi_ten(&mut than, &cd, ten).map(|b| (than, b))).await?;
+        let (than, bang) = ngoai_luong(move || loc_chat(&mut than, &cd).map(|b| (than, b))).await?;
         Ok((self.trong, than, bang))
     }
 
@@ -780,9 +771,8 @@ pub(crate) async fn loc_tu_xa(state: &AppState, la_chat: bool, than: crate::tuye
     // Đường này chỉ gọi cho module từ xa ngoài nhà, đích không chứng minh được là trong nhà nên lượt đã khoá bị từ chối.
     chi_trong_nha::kiem_dich(false)?;
     let cd = doc(state)?;
-    let ten = che::ten_luot();
     let than = ngoai_luong(move || match than {
-        ThanGui::Json(mut v) if la_chat => loc_chat_voi_ten(&mut v, &cd, ten).map(|b| (ThanGui::Json(v), b)),
+        ThanGui::Json(mut v) if la_chat => loc_chat(&mut v, &cd).map(|b| (ThanGui::Json(v), b)),
         ThanGui::Json(mut v) => loc_khac(&mut v, &cd).map(|()| (ThanGui::Json(v), Bang::default())),
         ThanGui::Tep(mut yc) => loc_tep(&mut yc, &cd).map(|()| (ThanGui::Tep(yc), Bang::default())),
     })
