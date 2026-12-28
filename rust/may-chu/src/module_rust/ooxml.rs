@@ -45,7 +45,16 @@ pub(super) struct Goi<'a>(ZipArchive<Cursor<&'a [u8]>>);
 
 impl<'a> Goi<'a> {
     pub fn mo(tho: &'a [u8]) -> Result<Self, String> {
-        if tho.len() > TRAN_TEP {
+        Self::mo_voi_tran(tho, true)
+    }
+
+    /// Mở gói vừa tự dựng để kiểm lại: không áp trần tệp đầu vào, vì trình chiếu kèm ảnh có thể lớn hơn.
+    pub fn mo_tu_dung(tho: &'a [u8]) -> Result<Self, String> {
+        Self::mo_voi_tran(tho, false)
+    }
+
+    fn mo_voi_tran(tho: &'a [u8], tran_tep: bool) -> Result<Self, String> {
+        if tran_tep && tho.len() > TRAN_TEP {
             return Err("Tệp lớn hơn 10 MB.".into());
         }
         if tho.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
@@ -70,6 +79,14 @@ impl<'a> Goi<'a> {
             return Err("Nội dung tệp Office quá lớn sau khi giải nén.".into());
         }
         chu_xml(&tho).map(Some)
+    }
+
+    pub fn co(&mut self, ten: &str) -> bool {
+        self.0.by_name(ten).is_ok()
+    }
+
+    pub fn danh_sach(&self) -> Vec<String> {
+        self.0.file_names().filter_map(|t| t.ok().map(|t| t.into_owned())).collect()
     }
 }
 
@@ -104,7 +121,16 @@ fn chu_o(n: Node<'_, '_>) -> String {
 
 /// Các sheet theo thứ tự trong sổ. Công thức không chạy, chỉ lấy kết quả Excel đã lưu.
 pub(super) fn doc_xlsx(tho: &[u8]) -> Result<Vec<Sheet>, String> {
-    let mut goi = Goi::mo(tho)?;
+    doc_xlsx_voi(tho, false)
+}
+
+/// Đọc lại XLSX vừa tự dựng để kiểm gói: không áp trần tệp đầu vào.
+pub(super) fn doc_xlsx_tu_dung(tho: &[u8]) -> Result<Vec<Sheet>, String> {
+    doc_xlsx_voi(tho, true)
+}
+
+fn doc_xlsx_voi(tho: &[u8], tu_dung: bool) -> Result<Vec<Sheet>, String> {
+    let mut goi = if tu_dung { Goi::mo_tu_dung(tho)? } else { Goi::mo(tho)? };
     let khong_phai = "Tệp này không phải bảng tính .xlsx.";
     let so = goi.doc("xl/workbook.xml")?.ok_or(khong_phai)?;
     let noi = goi.doc("xl/_rels/workbook.xml.rels")?.ok_or(khong_phai)?;

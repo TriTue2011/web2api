@@ -745,7 +745,6 @@ async fn goi_tu_xa(
     {
         // Mô hình mở chạy tại nhà bỏ qua lời dặn ngắn đặt sau ảnh (đo 24/12). Đặt ở đây để mọi đường chat tới nút
         // AI tại nhà (gọi thẳng, combo) đều qua; nguồn đám mây giữ nguyên thân.
-        crate::tin_chat::gop_loi_dan_giua_chung(v);
         crate::tin_chat::sap_loi_dan_truoc_anh(v);
     }
 

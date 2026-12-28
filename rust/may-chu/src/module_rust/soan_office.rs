@@ -1,12 +1,14 @@
 //! Soạn tệp .docx từ Markdown và .xlsx từ bảng chữ; đọc .docx, .pptx, .xlsx thành Markdown.
 
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Cursor, Write};
 
 use roxmltree::Node;
+use serde_json::{Value, json};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-use super::ooxml::{Goi, O, con, doc_xlsx, doc_xml};
+use super::ooxml::{Goi, O, con, doc_xlsx, doc_xlsx_tu_dung, doc_xml};
 use super::so_tien::So;
 
 const TRAN_CHU: usize = 400_000;
@@ -51,7 +53,255 @@ pub(crate) fn dong_goi<T: AsRef<str>, B: AsRef<[u8]>>(phan: &[(T, &str, B)], chi
     for (ten, _, nd) in phan {
         ghi(ten.as_ref(), nd.as_ref())?;
     }
-    z.finish().map(Cursor::into_inner).map_err(|_| "Không đóng gói được tệp.".into())
+    let tep = z.finish().map(Cursor::into_inner).map_err(|_| "Không đóng gói được tệp.".to_string())?;
+    kiem_goi(&tep, chinh)?;
+    Ok(tep)
+}
+
+/// Chuẩn hoá đường đích của quan hệ trong gói; `None` khi đích trỏ ra ngoài gói.
+fn duong_dich(goc: &str, dich: &str) -> Option<String> {
+    let mut phan: Vec<&str> = Vec::new();
+    let dau = if dich.starts_with('/') { "" } else { goc };
+    for p in dau.split('/').chain(dich.split('/')) {
+        match p {
+            "" | "." => {}
+            ".." => {
+                phan.pop()?;
+            }
+            p => phan.push(p),
+        }
+    }
+    Some(phan.join("/"))
+}
+
+/// Đối chiếu từng tham chiếu khai báo trong phần chính với quan hệ, đích nội bộ và XML đích, theo thứ tự khai báo.
+fn kiem_tham_chieu(goi: &mut Goi, chinh: &str, quan_he: &str, the: &str, loai_quan_he: &str, goc_dich: &str) -> Result<Vec<String>, String> {
+    let hong = || "Tệp vừa dựng không qua kiểm tra đóng gói.".to_string();
+    let x = goi.doc(chinh)?.ok_or_else(hong)?;
+    let tl = doc_xml(&x)?;
+    let ids: Vec<String> = tl
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == the)
+        .map(|n| {
+            n.attributes()
+                .find(|a| a.name() == "id" && a.namespace().is_some())
+                .map(|a| a.value().to_string())
+                .ok_or_else(hong)
+        })
+        .collect::<Result<_, _>>()?;
+    if ids.is_empty() {
+        return Err(hong());
+    }
+    let x = goi.doc(quan_he)?.ok_or_else(hong)?;
+    let tl = doc_xml(&x)?;
+    let mut theo_id: HashMap<String, (String, String, Option<String>)> = HashMap::new();
+    for r in tl.descendants().filter(|n| n.tag_name().name() == "Relationship") {
+        let id = r.attribute("Id").ok_or_else(hong)?;
+        let kieu = r.attribute("Type").ok_or_else(hong)?;
+        let dich = r.attribute("Target").ok_or_else(hong)?;
+        theo_id.insert(id.to_string(), (kieu.to_string(), dich.to_string(), r.attribute("TargetMode").map(str::to_string)));
+    }
+    let goc = chinh.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut ra = Vec::with_capacity(ids.len());
+    for id in &ids {
+        let (kieu, dich, che_do) = theo_id.get(id).ok_or_else(hong)?;
+        if !kieu.ends_with(loai_quan_he) || che_do.as_deref() == Some("External") {
+            return Err(hong());
+        }
+        let duong = duong_dich(goc, dich).ok_or_else(hong)?;
+        let x = goi.doc(&duong)?.ok_or_else(hong)?;
+        if doc_xml(&x)?.root_element().tag_name().name() != goc_dich {
+            return Err(hong());
+        }
+        ra.push(duong);
+    }
+    Ok(ra)
+}
+
+/// Mở lại gói vừa dựng: đủ phần bắt buộc, XML đọc được, quan hệ trỏ tới phần có thật, đúng loại và đọc lại được nội dung.
+fn kiem_goi(tho: &[u8], chinh: &str) -> Result<(), String> {
+    let hong = || "Tệp vừa dựng không qua kiểm tra đóng gói.".to_string();
+    let kieu_chinh = match chinh {
+        "word/document.xml" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+        "xl/workbook.xml" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+        "ppt/presentation.xml" => "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+        _ => return Err(hong()),
+    };
+    let mut goi = Goi::mo_tu_dung(tho).map_err(|_| hong())?;
+    let ds = goi.danh_sach();
+    let co: BTreeSet<&str> = ds.iter().map(String::as_str).collect();
+    if !co.contains("[Content_Types].xml") || !co.contains("_rels/.rels") || !co.contains(chinh) {
+        return Err(hong());
+    }
+    let kieu = goi.doc("[Content_Types].xml")?.ok_or_else(hong)?;
+    let kieu = doc_xml(&kieu)?;
+    let dung_kieu = kieu.descendants().any(|n| {
+        n.tag_name().name() == "Override"
+            && n.attribute("PartName") == Some(&format!("/{chinh}")[..])
+            && n.attribute("ContentType") == Some(kieu_chinh)
+    });
+    if !dung_kieu {
+        return Err(hong());
+    }
+    // Mọi XML và quan hệ trong gói phải đọc được; quan hệ nội bộ phải trỏ tới phần tồn tại.
+    let mut co_quan_he_chinh = false;
+    for ten in &ds {
+        if !(ten.ends_with(".xml") || ten.ends_with(".rels")) {
+            continue;
+        }
+        let x = goi.doc(ten)?.ok_or_else(hong)?;
+        let tl = doc_xml(&x)?;
+        if ten == chinh {
+            let goc_mong = match chinh {
+                "word/document.xml" => "document",
+                "xl/workbook.xml" => "workbook",
+                _ => "presentation",
+            };
+            if tl.root_element().tag_name().name() != goc_mong {
+                return Err(hong());
+            }
+        }
+        if !ten.ends_with(".rels") {
+            continue;
+        }
+        // Đích tương đối tính từ thư mục chứa phần nguồn, ngay trước /_rels/.
+        let goc = ten.rsplit_once("/_rels/").map_or("", |(d, _)| d);
+        for r in tl.descendants().filter(|n| n.tag_name().name() == "Relationship") {
+            if r.attribute("TargetMode") == Some("External") {
+                continue;
+            }
+            let dich = r.attribute("Target").ok_or_else(hong)?;
+            let duong = duong_dich(goc, dich).ok_or_else(hong)?;
+            if !co.contains(duong.as_str()) {
+                return Err(hong());
+            }
+            if ten == "_rels/.rels" && r.attribute("Type").is_some_and(|t| t.ends_with("/officeDocument")) {
+                if duong != chinh {
+                    return Err(hong());
+                }
+                co_quan_he_chinh = true;
+            }
+        }
+    }
+    if !co_quan_he_chinh {
+        return Err(hong());
+    }
+    match chinh {
+        "word/document.xml" => {
+            doc_docx(&mut goi)?.ok_or_else(hong)?;
+        }
+        "xl/workbook.xml" => {
+            // Mọi sheet khai báo phải có quan hệ worksheet trỏ đúng XML sheet và đọc lại được đủ số.
+            let dich = kiem_tham_chieu(&mut goi, "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "sheet", "/worksheet", "worksheet")?;
+            if doc_xlsx_tu_dung(tho).map_err(|_| hong())?.len() != dich.len() {
+                return Err(hong());
+            }
+        }
+        _ => {
+            // Từng sldId phải có quan hệ slide trỏ đúng XML slide; không có slide rời ngoài khai báo.
+            let dich = kiem_tham_chieu(&mut goi, "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels", "sldId", "/slide", "sld")?;
+            let duy_nhat: BTreeSet<&str> = dich.iter().map(String::as_str).collect();
+            if duy_nhat.len() != dich.len() || dich.len() != dem_slide(&ds) {
+                return Err(hong());
+            }
+            doc_pptx(&mut goi).map_err(|_| hong())?.ok_or_else(hong)?;
+        }
+    }
+    Ok(())
+}
+
+fn dem_slide(ds: &[String]) -> usize {
+    ds.iter().filter(|t| {
+        t.strip_prefix("ppt/slides/slide").and_then(|d| d.strip_suffix(".xml")).is_some_and(|so| !so.is_empty() && so.bytes().all(|b| b.is_ascii_digit()))
+    }).count()
+}
+
+#[cfg(test)]
+mod kiem_goi_them {
+    use super::*;
+
+    #[test]
+    fn pptx_sld_id_tro_sai_loai_quan_he_bi_tu_choi() {
+        let p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        let a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        let trinh = format!("{DAU}<p:presentation xmlns:p=\"{p}\" xmlns:r=\"{QH}\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst></p:presentation>");
+        let slide = format!("{DAU}<p:sld xmlns:p=\"{p}\" xmlns:a=\"{a}\"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Trang một</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>");
+        let quan_he = format!("{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId1\" Type=\"{QH}/slideLayout\" Target=\"slides/slide1.xml\"/></Relationships>");
+        assert!(dong_goi(
+            &[
+                ("ppt/presentation.xml", "presentationml.presentation.main", trinh),
+                ("ppt/slides/slide1.xml", "presentationml.slide", slide),
+                ("ppt/_rels/presentation.xml.rels", "", quan_he),
+            ],
+            "ppt/presentation.xml",
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn thong_tin_pptx_khong_dem_slide_roi() {
+        let p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        let a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        let slide = format!("{DAU}<p:sld xmlns:p=\"{p}\" xmlns:a=\"{a}\"><p:cSld><p:spTree/></p:cSld></p:sld>");
+        let phan: Vec<(&str, String)> = vec![
+            ("_rels/.rels", format!("{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId1\" Type=\"{QH}/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>")),
+            ("ppt/presentation.xml", format!("{DAU}<p:presentation xmlns:p=\"{p}\" xmlns:r=\"{QH}\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst></p:presentation>")),
+            ("ppt/_rels/presentation.xml.rels", format!("{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId1\" Type=\"{QH}/slide\" Target=\"slides/slide1.xml\"/></Relationships>")),
+            ("ppt/slides/slide1.xml", slide.clone()),
+            ("ppt/slides/slide2.xml", slide),
+        ];
+        let mut z = ZipWriter::new(Cursor::new(Vec::new()));
+        for (ten, nd) in &phan {
+            z.start_file(*ten, SimpleFileOptions::default()).expect("mục");
+            z.write_all(nd.as_bytes()).expect("ghi");
+        }
+        let tho = z.finish().expect("đóng").into_inner();
+        let v = thong_tin_tep(&tho).expect("thông tin");
+        assert_eq!(v["loai"], "pptx");
+        assert_eq!(v["so_trang_chieu"], 1);
+    }
+
+    #[test]
+    fn xlsx_thieu_sheet_khai_bao_bi_tu_choi() {
+        let ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        let so = format!(
+            "{DAU}<workbook xmlns=\"{ns}\" xmlns:r=\"{QH}\"><sheets><sheet name=\"Một\" sheetId=\"1\" r:id=\"rId1\"/><sheet name=\"Hai\" sheetId=\"2\" r:id=\"rId2\"/></sheets></workbook>"
+        );
+        let noi = format!(
+            "{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId1\" Type=\"{QH}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>"
+        );
+        let trang = format!("{DAU}<worksheet xmlns=\"{ns}\"><sheetData/></worksheet>");
+        assert!(dong_goi(
+            &[
+                ("xl/workbook.xml", "spreadsheetml.sheet.main", so.as_str()),
+                ("xl/_rels/workbook.xml.rels", "", noi.as_str()),
+                ("xl/worksheets/sheet1.xml", "spreadsheetml.worksheet", trang.as_str()),
+            ],
+            "xl/workbook.xml",
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn pptx_tham_chieu_slide_thieu_bi_tu_choi() {
+        let p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        let trinh = format!(
+            "{DAU}<p:presentation xmlns:p=\"{p}\" xmlns:r=\"{QH}\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId3\"/><p:sldId id=\"257\" r:id=\"rId4\"/></p:sldIdLst></p:presentation>"
+        );
+        let noi = format!(
+            "{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId3\" Type=\"{QH}/slide\" Target=\"slides/slide1.xml\"/></Relationships>"
+        );
+        let slide = format!("{DAU}<p:sld xmlns:p=\"{p}\"><p:cSld/></p:sld>");
+        assert!(dong_goi(
+            &[
+                ("ppt/presentation.xml", "presentationml.presentation.main", trinh.as_str()),
+                ("ppt/_rels/presentation.xml.rels", "", noi.as_str()),
+                ("ppt/slides/slide1.xml", "presentationml.slide", slide.as_str()),
+            ],
+            "ppt/presentation.xml",
+        )
+        .is_err());
+    }
 }
 
 /// Chữ trong dòng: `**đậm**`, `*nghiêng*`, `` `mã` ``. Dấu không có cặp thì giữ nguyên.
@@ -332,6 +582,14 @@ fn doc_docx(goi: &mut Goi<'_>) -> Result<Option<String>, String> {
 }
 
 fn doc_pptx(goi: &mut Goi<'_>) -> Result<Option<String>, String> {
+    // Không lặng lẽ cắt ở slide khuyết hay mốc 500: nội dung thiếu phải báo rõ.
+    let ds = goi.danh_sach();
+    let so: BTreeSet<usize> = ds.iter().filter_map(|t| {
+        t.strip_prefix("ppt/slides/slide").and_then(|d| d.strip_suffix(".xml")).and_then(|n| n.parse().ok())
+    }).collect();
+    if so.iter().any(|n| *n > 500) || so.iter().max().is_some_and(|m| (1..=*m).any(|i| !so.contains(&i))) {
+        return Err("Bài trình chiếu có trang khuyết hoặc hơn 500 trang nên không đọc đầy đủ được.".into());
+    }
     let mut ra = String::new();
     for i in 1..=500 {
         let Some(x) = goi.doc(&format!("ppt/slides/slide{i}.xml"))? else { break };
@@ -374,6 +632,217 @@ pub(crate) fn doc(tho: &[u8]) -> Result<(String, bool), String> {
         Some((i, _)) => Ok((md[..i].to_string(), true)),
         None => Ok((md.to_string(), false)),
     }
+}
+
+/// Nội dung đầy đủ; đã bị cắt ngắn thì từ chối thay vì xử lý như thể đầy đủ.
+fn doc_day_du(tho: &[u8]) -> Result<String, String> {
+    let (md, cat) = doc(tho)?;
+    if cat {
+        return Err("Tài liệu quá dài, nội dung đọc được đã bị cắt ngắn nên không xử lý tiếp.".into());
+    }
+    Ok(md)
+}
+
+fn tieu_de_dong(d: &str) -> Option<(usize, &str)> {
+    let t = d.trim();
+    let bac = t.bytes().take_while(|b| *b == b'#').count();
+    if !(1..=6).contains(&bac) {
+        return None;
+    }
+    let chu = t[bac..].strip_prefix(' ')?.trim();
+    (!chu.is_empty()).then_some((bac, chu))
+}
+
+/// Thay chuỗi nguyên văn trên nội dung đã đọc rồi dựng lại DOCX từ nội dung.
+pub(super) fn thay_cum_tu(tho: &[u8], tim: &str, thay: &str) -> Result<(usize, Vec<u8>), String> {
+    if tim.is_empty() {
+        return Err("Chuỗi cần tìm không được rỗng.".into());
+    }
+    let md = doc_day_du(tho)?;
+    let so = md.matches(tim).count();
+    let moi = md.replace(tim, thay);
+    if moi.chars().count() > TRAN_CHU {
+        return Err("Nội dung sau khi thay vượt trần ký tự.".into());
+    }
+    if moi.trim().is_empty() {
+        return Err("Kết quả thay trống, không dựng được tài liệu.".into());
+    }
+    Ok((so, docx(&moi)?))
+}
+
+/// Đếm trên Markdown đã đọc: ký tự Unicode, từ ngăn bằng khoảng trắng, dòng, đoạn ngăn bằng dòng trống, tiêu đề Markdown.
+pub(super) fn thong_ke(tho: &[u8]) -> Result<Value, String> {
+    let md = doc_day_du(tho)?;
+    Ok(json!({
+        "ky_tu": md.chars().count(),
+        "tu": md.split_whitespace().count(),
+        "dong": md.lines().count(),
+        "doan": md.split("\n\n").filter(|d| !d.trim().is_empty()).count(),
+        "tieu_de": md.lines().filter(|d| tieu_de_dong(d).is_some()).count(),
+        "cach_dem": "Đếm trên nội dung Markdown đã đọc: ký tự Unicode; từ ngăn bằng khoảng trắng; đoạn ngăn bằng dòng trống; tiêu đề là dòng bắt đầu bằng # tới ###### kèm khoảng trắng.",
+    }))
+}
+
+/// Loại thật theo quan hệ chính của gói, không theo đuôi tên tệp.
+fn loai_tu_goi(goi: &mut Goi<'_>) -> Result<&'static str, String> {
+    if let Some(x) = goi.doc("_rels/.rels")? {
+        let tl = doc_xml(&x)?;
+        for r in tl.descendants().filter(|n| n.tag_name().name() == "Relationship") {
+            if r.attribute("Type").is_some_and(|t| t.ends_with("/officeDocument")) {
+                return match r.attribute("Target").and_then(|d| duong_dich("", d)).as_deref() {
+                    Some("word/document.xml") => Ok("docx"),
+                    Some("xl/workbook.xml") => Ok("xlsx"),
+                    Some("ppt/presentation.xml") => Ok("pptx"),
+                    _ => Err("Định dạng tệp Office này chưa hỗ trợ.".into()),
+                };
+            }
+        }
+    }
+    // Không tin tên mục ZIP khi thiếu quan hệ chính của gói.
+    Err("Tệp này không đọc được như .docx, .xlsx hay .pptx.".into())
+}
+
+pub(super) fn thong_tin_tep(tho: &[u8]) -> Result<Value, String> {
+    let mut goi = Goi::mo(tho)?;
+    let loai = loai_tu_goi(&mut goi)?;
+    let mut ra = json!({"loai": loai, "dung_luong_byte": tho.len()});
+    match loai {
+        "docx" => {
+            let md = doc_docx(&mut goi)?.ok_or("Tệp Word không có nội dung.")?;
+            let cat = md.chars().count() > TRAN_CHU;
+            ra["bi_cat"] = json!(cat);
+            ra["so_tieu_de"] = if cat { Value::Null } else { json!(md.lines().filter(|d| tieu_de_dong(d).is_some()).count()) };
+        }
+        "xlsx" => {
+            let ds = doc_xlsx(tho)?;
+            ra["so_bang"] = json!(ds.len());
+            ra["ten_bang"] = json!(ds.iter().map(|s| s.ten.clone()).collect::<Vec<_>>());
+            ra["tong_dong"] = json!(ds.iter().map(|s| s.hang.len()).sum::<usize>());
+        }
+        _ => {
+            // Chỉ đếm slide được trình chiếu khai báo, không đếm tệp slide rời.
+            let trinh = goi.doc("ppt/presentation.xml")?.ok_or("Tệp trình chiếu thiếu phần chính.")?;
+            let trinh = doc_xml(&trinh)?;
+            ra["so_trang_chieu"] = json!(trinh.descendants().filter(|n| n.is_element() && n.tag_name().name() == "sldId").count());
+        }
+    }
+    Ok(ra)
+}
+
+/// Cắt một mục theo tiêu đề Markdown; tiêu đề trùng phải chỉ rõ lần thứ mấy (từ 1).
+pub(super) fn cat_theo_tieu_de(tho: &[u8], tieu_de: &str, lan: Option<usize>) -> Result<Vec<u8>, String> {
+    let can = tieu_de.trim().trim_start_matches('#').trim();
+    if can.is_empty() {
+        return Err("Chưa có tiêu đề cần cắt.".into());
+    }
+    let md = doc_day_du(tho)?;
+    let dong: Vec<&str> = md.lines().collect();
+    let muc: Vec<(usize, usize)> = dong.iter().enumerate().filter_map(|(i, d)| tieu_de_dong(d).map(|(bac, chu)| (i, bac, chu))).filter(|(_, _, chu)| *chu == can).map(|(i, bac, _)| (i, bac)).collect();
+    if muc.is_empty() {
+        return Err("Không tìm thấy tiêu đề đó trong tài liệu.".into());
+    }
+    let chon = match lan {
+        Some(n) if n >= 1 => *muc.get(n - 1).ok_or("Không có tiêu đề trùng ở lần đó.")?,
+        Some(_) => return Err("Lần xuất hiện phải tính từ 1.".into()),
+        None if muc.len() > 1 => return Err("Tiêu đề này xuất hiện nhiều lần; hãy chỉ rõ lần thứ mấy.".into()),
+        None => muc[0],
+    };
+    let het = dong.iter().enumerate().skip(chon.0 + 1).find(|(_, d)| tieu_de_dong(d).is_some_and(|(bac, _)| bac <= chon.1)).map_or(dong.len(), |(i, _)| i);
+    docx(&dong[chon.0..het].join("\n"))
+}
+
+/// So sánh theo dòng Markdown; phần giữa quá lớn thì đếm theo số lần xuất hiện và báo rõ đã rút gọn.
+pub(super) fn so_sanh_tai_lieu(a: &[u8], b: &[u8]) -> Result<Value, String> {
+    let (ma, mb) = (doc_day_du(a)?, doc_day_du(b)?);
+    let (da, db): (Vec<&str>, Vec<&str>) = (ma.lines().collect(), mb.lines().collect());
+    let mut dau = 0;
+    while dau < da.len().min(db.len()) && da[dau] == db[dau] {
+        dau += 1;
+    }
+    let mut cuoi = 0;
+    while cuoi < (da.len() - dau).min(db.len() - dau) && da[da.len() - 1 - cuoi] == db[db.len() - 1 - cuoi] {
+        cuoi += 1;
+    }
+    let (ga, gb) = (&da[dau..da.len() - cuoi], &db[dau..db.len() - cuoi]);
+    let (mut them, mut bot): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
+    let (mut tong_them, mut tong_bot, mut rut_gon) = (0_usize, 0_usize, false);
+    if ga.len().saturating_mul(gb.len()) <= 1_000_000 {
+        let (n, m) = (ga.len(), gb.len());
+        let mut dp = vec![0_u32; (n + 1) * (m + 1)];
+        for i in 1..=n {
+            for j in 1..=m {
+                dp[i * (m + 1) + j] = if ga[i - 1] == gb[j - 1] { dp[(i - 1) * (m + 1) + j - 1] + 1 } else { dp[(i - 1) * (m + 1) + j].max(dp[i * (m + 1) + j - 1]) };
+            }
+        }
+        let (mut i, mut j) = (n, m);
+        let (mut t, mut x): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
+        while i > 0 || j > 0 {
+            if i > 0 && j > 0 && ga[i - 1] == gb[j - 1] {
+                i -= 1;
+                j -= 1;
+            } else if j > 0 && (i == 0 || dp[i * (m + 1) + j - 1] >= dp[(i - 1) * (m + 1) + j]) {
+                t.push(json!({"dong": dau + j, "noi_dung": gb[j - 1]}));
+                j -= 1;
+            } else {
+                x.push(json!({"dong": dau + i, "noi_dung": ga[i - 1]}));
+                i -= 1;
+            }
+        }
+        t.reverse();
+        x.reverse();
+        (tong_them, tong_bot) = (t.len(), x.len());
+        rut_gon = t.len() > 500 || x.len() > 500;
+        them = t.into_iter().take(500).collect();
+        bot = x.into_iter().take(500).collect();
+    } else {
+        rut_gon = true;
+        let mut dem: HashMap<&str, i64> = HashMap::new();
+        for d in ga {
+            *dem.entry(d).or_default() -= 1;
+        }
+        for d in gb {
+            *dem.entry(d).or_default() += 1;
+        }
+        let mut con_them = dem.clone();
+        for (j, d) in gb.iter().enumerate() {
+            if con_them.get(d).copied().unwrap_or(0) > 0 {
+                *con_them.get_mut(d).expect("có") -= 1;
+                tong_them += 1;
+                if them.len() < 500 {
+                    them.push(json!({"dong": dau + j + 1, "noi_dung": d}));
+                }
+            }
+        }
+        let mut con_bot: HashMap<&str, i64> = dem.into_iter().map(|(d, n)| (d, -n)).collect();
+        for (i, d) in ga.iter().enumerate() {
+            if con_bot.get(d).copied().unwrap_or(0) > 0 {
+                *con_bot.get_mut(d).expect("có") -= 1;
+                tong_bot += 1;
+                if bot.len() < 500 {
+                    bot.push(json!({"dong": dau + i + 1, "noi_dung": d}));
+                }
+            }
+        }
+    }
+    Ok(json!({"giong": da == db, "so_dong_them": tong_them, "so_dong_bot": tong_bot, "them": them, "bot": bot, "rut_gon": rut_gon}))
+}
+
+/// Ghép nội dung đã đọc theo đúng thứ tự, ngăn bằng đoạn trống và vạch ngang, rồi dựng lại một DOCX.
+pub(super) fn ghep_tai_lieu(ds: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    if ds.len() < 2 {
+        return Err("Cần ít nhất hai tài liệu để ghép.".into());
+    }
+    let mut phan = Vec::with_capacity(ds.len());
+    let mut tong = 0_usize;
+    for t in ds {
+        let md = doc_day_du(t)?;
+        tong += md.chars().count() + 8;
+        if tong > TRAN_CHU {
+            return Err("Tổng nội dung ghép vượt trần ký tự.".into());
+        }
+        phan.push(md);
+    }
+    docx(&phan.join("\n\n---\n\n"))
 }
 
 #[cfg(test)]
@@ -423,5 +892,78 @@ mod tests {
         let w = |x: &str| goi_thu(&[("word/document.xml", x.as_bytes())]);
         assert!(doc(&w("<!DOCTYPE a [<!ENTITY b \"c\">]><document><body><p><r><t>&b;</t></r></p></body></document>")).is_err_and(|e| e.contains("DOCTYPE")));
         assert!(doc(&w("<document><body><p/></body></document>")).is_err_and(|e| e.contains("không có chữ")));
+    }
+
+    #[test]
+    fn sau_viec_noi_bo_va_kiem_goi() {
+        let mot = docx("# Mục một\n\nXin chào Việt Nam. Xin chào bạn.\n\n## Mục con\n\nNội dung con.\n\n# Mục một\n\nPhần trùng.").expect("soạn");
+        let hai = docx("# Khác\n\nDòng mới.").expect("soạn");
+        let (so, tep) = thay_cum_tu(&mot, "Xin chào", "Chào").expect("thay");
+        assert_eq!(so, 2);
+        let lai = doc(&tep).expect("đọc").0;
+        assert!(lai.contains("Chào Việt Nam") && !lai.contains("Xin chào"));
+        assert_eq!(thay_cum_tu(&mot, "không có", "x").expect("thay").0, 0);
+        assert!(thay_cum_tu(&mot, "", "x").is_err());
+        assert!(thay_cum_tu(&docx(&"a ".repeat(1000)).expect("soạn"), "a", &"b".repeat(1000)).is_err(), "thay làm phình nội dung");
+        let tk = thong_ke(&mot).expect("thống kê");
+        assert_eq!(tk["tieu_de"], json!(3));
+        assert!(tk["ky_tu"].as_u64().expect("số") > tk["tu"].as_u64().expect("số"));
+        assert_eq!(thong_tin_tep(&mot).expect("thông tin")["so_tieu_de"], json!(3));
+        let (bang, _) = xlsx(&hang_tu_chu("Tên;Số\nA;1")).expect("excel");
+        let tt = thong_tin_tep(&bang).expect("thông tin");
+        assert_eq!((tt["loai"].clone(), tt["ten_bang"].clone()), (json!("xlsx"), json!(["Sheet1"])));
+        let trinh = dong_goi(&[
+            ("ppt/presentation.xml", "presentationml.presentation.main", format!("{DAU}<p:presentation xmlns:p=\"p\"/>")),
+            ("ppt/slides/slide1.xml", "presentationml.slide", format!("{DAU}<p:sld xmlns:p=\"p\" xmlns:a=\"a\"><a:p><a:r><a:t>Trang</a:t></a:r></a:p></p:sld>")),
+            ("ppt/_rels/presentation.xml.rels", "", format!("{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId1\" Type=\"{QH}/slide\" Target=\"slides/slide1.xml\"/></Relationships>")),
+        ], "ppt/presentation.xml").unwrap_or_else(|_| {
+            // Fixture cũ thiếu sldIdLst nên bị kiểm nghiêm từ chối đúng; dựng lại một slide có khai báo đầy đủ.
+            let p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            let a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            dong_goi(
+                &[
+                    (
+                        "ppt/presentation.xml",
+                        "presentationml.presentation.main",
+                        format!("{DAU}<p:presentation xmlns:p=\"{p}\" xmlns:r=\"{QH}\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst></p:presentation>"),
+                    ),
+                    (
+                        "ppt/slides/slide1.xml",
+                        "presentationml.slide",
+                        format!("{DAU}<p:sld xmlns:p=\"{p}\" xmlns:a=\"{a}\"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Trang một</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"),
+                    ),
+                    (
+                        "ppt/_rels/presentation.xml.rels",
+                        "",
+                        format!("{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId1\" Type=\"{QH}/slide\" Target=\"slides/slide1.xml\"/></Relationships>"),
+                    ),
+                ],
+                "ppt/presentation.xml",
+            )
+            .expect("pptx")
+        });
+        let tt = thong_tin_tep(&trinh).expect("thông tin");
+        assert_eq!((tt["loai"].clone(), tt["so_trang_chieu"].clone()), (json!("pptx"), json!(1)));
+        let cat = doc(&cat_theo_tieu_de(&mot, "Mục con", None).expect("cắt")).expect("đọc").0;
+        assert!(cat.contains("Nội dung con") && !cat.contains("Phần trùng"));
+        assert!(cat_theo_tieu_de(&mot, "Mục một", None).is_err(), "trùng phải chỉ rõ lần");
+        assert!(doc(&cat_theo_tieu_de(&mot, "Mục một", Some(2)).expect("cắt")).expect("đọc").0.contains("Phần trùng"));
+        assert!(cat_theo_tieu_de(&mot, "Không có", None).is_err());
+        let lap_a = docx("A\n\nA\n\nB").expect("soạn");
+        let lap_b = docx("A\n\nB\n\nB").expect("soạn");
+        let ss = so_sanh_tai_lieu(&lap_a, &lap_b).expect("so sánh");
+        assert_eq!((ss["giong"].clone(), ss["so_dong_them"].clone(), ss["so_dong_bot"].clone()), (json!(false), json!(1), json!(1)));
+        assert_eq!(so_sanh_tai_lieu(&mot, &mot).expect("so sánh")["giong"], json!(true));
+        let lon = |lech: usize| docx(&(0..2500).map(|i| format!("Dòng {}", i + lech)).collect::<Vec<_>>().join("\n\n")).expect("soạn");
+        assert_eq!(so_sanh_tai_lieu(&lon(0), &lon(1)).expect("so sánh")["rut_gon"], json!(true));
+        let ghep = doc(&ghep_tai_lieu(&[mot.clone(), hai]).expect("ghép")).expect("đọc").0;
+        assert!(ghep.find("Mục một").expect("một") < ghep.find("Khác").expect("khác"));
+        assert!(ghep_tai_lieu(&[mot]).is_err());
+        // Gói hỏng, thiếu phần chính, XML lỗi, quan hệ trỏ sai và sai loại đều bị bước kiểm từ chối.
+        assert!(kiem_goi(&goi_thu(&[("word/document.xml", b"<w:document")]), "word/document.xml").is_err());
+        let tai_lieu = format!("{DAU}<w:document xmlns:w=\"{W}\"><w:body><w:p><w:r><w:t>Chào</w:t></w:r></w:p></w:body></w:document>");
+        let noi_sai = format!("{DAU}<Relationships xmlns=\"{GOI}/relationships\"><Relationship Id=\"rId1\" Type=\"{QH}/styles\" Target=\"khong-co.xml\"/></Relationships>");
+        assert!(dong_goi(&[("word/document.xml", "wordprocessingml.document.main", tai_lieu.clone()), ("word/_rels/document.xml.rels", "", noi_sai)], "word/document.xml").is_err());
+        assert!(dong_goi(&[("word/document.xml", "spreadsheetml.sheet.main", tai_lieu)], "word/document.xml").is_err(), "sai loại nội dung");
     }
 }

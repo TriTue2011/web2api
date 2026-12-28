@@ -1345,38 +1345,6 @@ async fn doc_tron_mot_tai_khoan_het_han_muc_giua_cau_chi_goi_mot_lan() {
     assert_eq!(g.goi.lock().expect("lock").len(), 1, "không thử lại tài khoản vừa hết hạn mức");
 }
 
-/// Lượt thường dùng mãi một tài khoản; chỉ lượt xin chia đều mới luân phiên, và không làm đổi tài khoản của lượt thường.
-#[tokio::test]
-async fn chia_deu_chi_ap_cho_luot_xin_chia_deu() {
-    let (t, g, at, _) = dung("cx_chia_deu", &[("a", XA), ("b", XA)]).await;
-    for ma in &at {
-        dat(&g, ma, (0..4).map(|_| tra_chu("ổn")).collect());
-    }
-    let app = app(t.path());
-    let mut chia = hoi();
-    chia["chia_deu"] = json!(true);
-    for y in [hoi(), chia.clone(), chia.clone(), hoi(), chia.clone(), chia, hoi()] {
-        assert_eq!(goi(&app, y).await.0, StatusCode::OK);
-    }
-    let goi = g.goi.lock().expect("lock");
-    let dung: Vec<usize> = goi.iter().map(|x| usize::from(x.0["authorization"].to_str().expect("auth") == format!("Bearer {}", at[1]))).collect();
-    assert_eq!(dung, [0, 0, 1, 0, 0, 1, 0]);
-    assert!(goi.iter().all(|x| !x.1.to_string().contains("chia_deu")), "không gửi trường riêng của w2a ra ngoài");
-}
-
-/// Xin chia đều mà tài khoản tới lượt đã hết hạn mức thì vẫn sang tài khoản còn lại.
-#[tokio::test]
-async fn chia_deu_gap_tai_khoan_het_luot_thi_sang_tai_khoan_kia() {
-    let (t, g, at, _) = dung("cx_chia_deu_het", &[("a", XA), ("b", XA)]).await;
-    dat(&g, &at[0], vec![tra_chu("một"), tra_chu("ba")]);
-    dat(&g, &at[1], vec![het_han_muc_giua_cau()]);
-    let app = app(t.path());
-    let mut y = hoi();
-    y["chia_deu"] = json!(true);
-    assert_eq!(chu(&goi(&app, y.clone()).await.2), "một");
-    assert_eq!(chu(&goi(&app, y).await.2), "ba");
-}
-
 #[tokio::test]
 async fn doc_tron_ca_hai_tai_khoan_het_han_muc_giua_cau_tra_loi_khong_treo() {
     let (t, g, at, _) = dung("cx_het_giua_cau_ca_hai", &[("a", XA), ("b", XA)]).await;

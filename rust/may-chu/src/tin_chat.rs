@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::anh_ai::yeu_cau::{AnhVao, kieu_anh};
 use crate::loi::LoiApi;
@@ -85,42 +85,6 @@ pub(crate) fn gop(tin: &[Tin]) -> String {
     co.iter().map(|t| format!("{}: {}", ten(t.vai), t.chu)).collect::<Vec<_>>().join("\n\n")
 }
 
-/// Ghép mọi tin hệ thống không nằm ở đầu cuộc trò chuyện vào tin người dùng ngay sau nó, trả về số tin đã ghép.
-///
-/// Khuôn trò chuyện của model mở thường chỉ đọc tin hệ thống ở đầu, tin chen giữa bị bỏ mà không báo (Qwen 3.6, đo 28/12/2026: Studio
-/// gửi giờ thật ngay trước câu hỏi, model không thấy nên bịa giờ). Không dồn lên đầu: lời dặn đổi theo từng lượt sẽ phá bộ nhớ đệm
-/// của cả cuộc trò chuyện. Không có tin người dùng nào phía sau thì tin hệ thống thành một tin người dùng ở đúng chỗ đó.
-pub(crate) fn gop_loi_dan_giua_chung(than: &mut Value) -> usize {
-    let Some(tin) = than.get_mut("messages").and_then(Value::as_array_mut) else { return 0 };
-    let la_he_thong = |t: &Value| matches!(t["role"].as_str(), Some("system" | "developer"));
-    let dau = tin.iter().take_while(|t| la_he_thong(t)).count();
-    let (mut gop, mut cho) = (0, String::new());
-    for mut t in tin.split_off(dau) {
-        if la_he_thong(&t) {
-            let chu = match &t["content"] {
-                Value::Array(ds) => ds.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
-                c => c.as_str().unwrap_or_default().to_string(),
-            };
-            cho.push_str(&format!("[Lời dặn hệ thống]\n{chu}\n[Hết lời dặn]\n\n"));
-            gop += 1;
-            continue;
-        }
-        if t["role"] == "user" && !cho.is_empty() {
-            let dan = std::mem::take(&mut cho);
-            match &mut t["content"] {
-                Value::Array(ds) => ds.insert(0, json!({"type": "text", "text": dan.trim_end()})),
-                Value::String(s) => s.insert_str(0, &dan),
-                khac => *khac = json!(dan.trim_end()),
-            }
-        }
-        tin.push(t);
-    }
-    if !cho.is_empty() {
-        tin.push(json!({"role": "user", "content": cho.trim_end()}));
-    }
-    gop
-}
-
 /// Đưa lời dặn đứng SAU ảnh lên TRƯỚC ảnh, trong từng tin `user` dạng danh sách phần, cho nút AI local.
 ///
 /// Đo 24/12/2026 trên Qwen3.6-35B-A3B qua llama.cpp với ảnh camera thật: lời dặn lọc NGẮN đặt sau ảnh bị bỏ qua
@@ -161,6 +125,7 @@ pub(crate) fn sap_loi_dan_truoc_anh(than: &mut Value) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
 
     use super::*;
 
@@ -169,37 +134,6 @@ mod tests {
     }
     fn chu(t: &str) -> Value {
         json!({"type": "text", "text": t})
-    }
-
-    #[test]
-    fn loi_dan_giua_chung_toi_tin_nguoi_dung_ke_sau() {
-        let mut than = json!({"messages": [
-            {"role": "system", "content": "A"}, {"role": "system", "content": "B"},
-            {"role": "user", "content": "chào"}, {"role": "assistant", "content": "vâng"},
-            {"role": "system", "content": "giờ là 08:23"}, {"role": "developer", "content": [{"type": "text", "text": "đáp ngắn"}]},
-            {"role": "user", "content": "mấy giờ rồi"}
-        ]});
-        assert_eq!(gop_loi_dan_giua_chung(&mut than), 2);
-        let t = than["messages"].as_array().expect("tin");
-        assert_eq!(t.iter().map(|t| t["role"].as_str().expect("vai")).collect::<Vec<_>>(), ["system", "system", "user", "assistant", "user"]);
-        assert_eq!(t[2]["content"], "chào");
-        assert_eq!(t[4]["content"], "[Lời dặn hệ thống]\ngiờ là 08:23\n[Hết lời dặn]\n\n[Lời dặn hệ thống]\nđáp ngắn\n[Hết lời dặn]\n\nmấy giờ rồi");
-        assert_eq!(gop_loi_dan_giua_chung(&mut than), 0, "làm lại không đổi gì");
-    }
-
-    #[test]
-    fn loi_dan_giua_chung_voi_anh_va_o_cuoi() {
-        let anh = json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}});
-        let mut than = json!({"messages": [
-            {"role": "user", "content": "chào"}, {"role": "system", "content": "x"}, {"role": "user", "content": [anh.clone()]},
-            {"role": "assistant", "content": "ảnh đẹp"}, {"role": "system", "content": "kết thúc"}
-        ]});
-        assert_eq!(gop_loi_dan_giua_chung(&mut than), 2);
-        assert_eq!(than["messages"][1]["content"], json!([{"type": "text", "text": "[Lời dặn hệ thống]\nx\n[Hết lời dặn]"}, anh]));
-        assert_eq!(than["messages"][3], json!({"role": "user", "content": "[Lời dặn hệ thống]\nkết thúc\n[Hết lời dặn]"}));
-        for mut la in [json!({}), json!({"messages": "x"}), json!({"messages": []})] {
-            assert_eq!(gop_loi_dan_giua_chung(&mut la), 0);
-        }
     }
 
     #[test]
