@@ -147,6 +147,8 @@ struct MockNguon {
     entities: Mutex<Vec<Value>>,
     states: Mutex<BTreeMap<String, Value>>,
     calls: Mutex<Vec<(String, String, Map<String, Value>)>>,
+    /// Module đang hỏng: hỏi danh sách thiết bị là lỗi.
+    hong: std::sync::atomic::AtomicBool,
 }
 
 impl MockNguon {
@@ -254,6 +256,7 @@ impl MockNguon {
             entities: Mutex::new(entities),
             states: Mutex::new(states),
             calls: Mutex::new(Vec::new()),
+            hong: Default::default(),
         })
     }
 
@@ -273,7 +276,8 @@ impl NguonThucThe for MockNguon {
 
     fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
         let ds = self.entities.lock().unwrap().clone();
-        Box::pin(async move { Ok(ds) })
+        let hong = self.hong.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move { if hong { Err("mất kết nối".into()) } else { Ok(ds) } })
     }
 
     fn trang_thai(
@@ -990,6 +994,18 @@ async fn phe_duyet_sanitized_bam_lech_duyet_tu_choi_va_kho_hong_503() {
     .await;
     assert_eq!(ma, StatusCode::OK);
     assert_eq!(j_con["hang_cho"].as_array().unwrap().len(), 1_usize);
+
+    // Module mất kết nối đúng lúc duyệt -> 503, chưa chạy gì và mục vẫn còn để duyệt lại
+    mock.hong.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (ma, _, j) = goi(
+        &app,
+        yeu_cau("POST", &format!("/api/phe-duyet/{pd_id}/duyet"))
+            .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}")),
+        json!({"bam": bam_dung}),
+    )
+    .await;
+    assert_eq!((ma, mock.so_lan_goi()), (StatusCode::SERVICE_UNAVAILABLE, 0_usize), "{j}");
+    mock.hong.store(false, std::sync::atomic::Ordering::SeqCst);
 
     // Duyệt với băm khớp -> 200, thực thi hành động, xoá mục; gọi lại -> 404
     let (ma, _, j_duyet) = goi(
