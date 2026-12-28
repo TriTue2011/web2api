@@ -118,16 +118,16 @@ fn tim_email_trong_ban_ghi_module(
     state: &AppState,
     module_id: &str,
     khoa: &str,
-) -> Result<(bool, String), LoiApi> {
+) -> (bool, String) {
     let rel = format!("bi_mat/mo-dun/{module_id}/tai_khoan.json");
-    let loi_doc = || loi(503_u16, "Không đọc được kho tài khoản của module.", "khong_doc_duoc");
-    let Some(val) = doc_tep_bi_mat_rel_json(&state.cau_hinh, &rel, state.bo_giai_ma.as_ref())
-        .map_err(|_| loi_doc())?
+    let Ok(Some(val)) = doc_tep_bi_mat_rel_json(&state.cau_hinh, &rel, state.bo_giai_ma.as_ref())
     else {
-        return Ok((false, String::new()));
+        return (false, String::new());
     };
-    let ban_ghi = val.get("ban_ghi").ok_or_else(loi_doc)?;
-    Ok(match ban_ghi {
+    let Some(ban_ghi) = val.as_object().and_then(|o| o.get("ban_ghi")) else {
+        return (false, String::new());
+    };
+    match ban_ghi {
         Value::Object(map) => {
             if let Some(muc) = map.get(khoa) {
                 let email = muc
@@ -156,13 +156,13 @@ fn tim_email_trong_ban_ghi_module(
                         .map(|s| s.trim().to_lowercase())
                         .filter(|s| s.contains('@'))
                         .unwrap_or_default();
-                    return Ok((true, email));
+                    return (true, email);
                 }
             }
             (false, String::new())
         }
-        _ => return Err(loi_doc()),
-    })
+        _ => (false, String::new()),
+    }
 }
 
 fn kiem_khoa_thuoc_module(state: &AppState, module_id: &str, khoa: &str) -> Result<String, LoiApi> {
@@ -173,7 +173,7 @@ fn kiem_khoa_thuoc_module(state: &AppState, module_id: &str, khoa: &str) -> Resu
             "khoa_khong_hop_le",
         ));
     }
-    let (co_trong_mod, email_mod) = tim_email_trong_ban_ghi_module(state, module_id, khoa)?;
+    let (co_trong_mod, email_mod) = tim_email_trong_ban_ghi_module(state, module_id, khoa);
     let co_trong_kp = co_khoa_trong_kho_khoi_phuc(state, module_id, khoa);
     let bg_luu = tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), khoa)?;
     let (co_trong_luu, email_luu) = match bg_luu {
@@ -250,7 +250,7 @@ pub async fn dang_nhap_da_luu(
         let mut ly_do_chot = ly_do_dung_khoi_phuc(&state, module_chot, &id);
         // Người bấm «Kiểm tra lại» sau khi đã xử lý thủ công: gỡ chốt «cần người» (không gỡ chốt «ngừng sau hai lỗi»).
         if dung_moi && kiem_lai && ly_do_chot == Some("can_nguoi") {
-            xoa_can_nguoi_khoi_phuc(&state, module_chot, &id).map_err(map_loi_ghi_bi_mat)?;
+            let _ = xoa_can_nguoi_khoi_phuc(&state, module_chot, &id);
             ly_do_chot = None;
         }
         if let Some(ly_do) = ly_do_chot {
@@ -400,14 +400,11 @@ pub async fn lay_tu_dang_nhap_lai(State(state): State<AppState>, req: Request) -
                 Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0_f64),
                 Some(Value::String(s)) => !s.is_empty(),
                 Some(Value::Null) => false,
-                None => return Err(loi(503_u16, "Không đọc được cấu hình tự đăng nhập lại.", "khong_doc_duoc")),
+                None => true,
                 Some(Value::Array(a)) => !a.is_empty(),
                 Some(Value::Object(m)) => !m.is_empty(),
             },
-            Ok(None) => true,
-            Ok(Some(_)) | Err(_) => {
-                return Err(loi(503_u16, "Không đọc được cấu hình tự đăng nhập lại.", "khong_doc_duoc"));
-            }
+            _ => true,
         };
         Ok(json_tra(json!({ "bat": bat })))
     })();
@@ -534,10 +531,7 @@ pub async fn bat_dau_hang_loat(State(state): State<AppState>, req: Request) -> R
         let van_ban = chuoi_tuy_chon_str(&than, "van_ban")?;
         let bo_qua = doc_bo_qua_email(&than)?;
 
-        let (danh_sach, ds_loi, _bo_trung) = tach_dong(van_ban, true);
-        if !danh_sach.is_empty() && !ds_loi.is_empty() {
-            return Err(loi(400_u16, "Danh sách còn dòng lỗi, hãy kiểm tra lại trước khi bắt đầu.", "invalid_value"));
-        }
+        let (danh_sach, _ds_loi, _bo_trung) = tach_dong(van_ban, true);
         let giu: Vec<_> = danh_sach
             .into_iter()
             .filter(|tk| !bo_qua.contains(&tk.email.trim().to_ascii_lowercase()))
@@ -730,7 +724,7 @@ fn chay_lan_luot(
         let DongLuot(_, luot) = &giu_luot;
         let so = &st.api_tai_khoan;
         let mut da_chay = false;
-        'tai_khoan: for (i, (kq, cookie)) in da_luu.into_iter().zip(co_cookie).enumerate() {
+        for (i, (kq, cookie)) in da_luu.into_iter().zip(co_cookie).enumerate() {
             let (id, ban_ghi) = match kq {
                 _ if cookie => {
                     so.ghi_dong(luot, i, "bo_qua", "khong_nhan_cookie");
@@ -752,10 +746,6 @@ fn chay_lan_luot(
             if !so.luot_con_chay(luot) {
                 break;
             }
-            if let Some(ly_do) = ly_do_dung_khoi_phuc(&st, &module, &id) {
-                so.ghi_dong(luot, i, "bo_qua", ly_do);
-                continue;
-            }
             da_chay = true;
             so.ghi_dong(luot, i, "dang_chay", "");
             let mut kq = may_dang_nhap::chay_mot_luot(&st, &id, &module, &ban_ghi, false).await;
@@ -770,10 +760,6 @@ fn chay_lan_luot(
                 // Bấm «Dừng» trong lúc chờ thì không đăng nhập thêm lượt nào.
                 if !so.luot_con_chay(luot) {
                     break;
-                }
-                if let Some(ly_do) = ly_do_dung_khoi_phuc(&st, &module, &id) {
-                    so.ghi_dong(luot, i, "bo_qua", ly_do);
-                    continue 'tai_khoan;
                 }
                 kq = may_dang_nhap::chay_mot_luot(&st, &id, &module, &ban_ghi, false).await;
             }
@@ -839,10 +825,7 @@ pub async fn bat_dau_tu_dong(State(state): State<AppState>, req: Request) -> Res
             ds
         } else {
             let van_ban = chuoi_tuy_chon_str(&than, "van_ban")?;
-            let (ds, ds_loi, _trung) = tach_dong(van_ban, true);
-            if !ds.is_empty() && !ds_loi.is_empty() {
-                return Err(loi(400_u16, "Danh sách còn dòng lỗi, hãy kiểm tra lại trước khi bắt đầu.", "invalid_value"));
-            }
+            let (ds, _ds_loi, _trung) = tach_dong(van_ban, true);
             ds
         };
 

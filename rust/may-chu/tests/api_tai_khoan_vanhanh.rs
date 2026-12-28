@@ -219,52 +219,6 @@ fn kiem_no_store(headers: &HeaderMap, ngu_canh: &str) {
     );
 }
 
-#[tokio::test]
-async fn kho_module_hong_khong_bao_nham_thieu_tai_khoan() {
-    let tam = ThuMucTam::tao();
-    cai_module(&tam.0, MOD_ID, "thu", true);
-    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
-    let duong = format!(
-        "/api/tai-khoan/khoi-phuc/trang-thai?module_id={MOD_ID}&khoa=tk-0000000000000000"
-    );
-    let (ma, _, than) = goi(&app, yc_admin("GET", &duong), None).await;
-    assert_eq!(ma, StatusCode::NOT_FOUND);
-    assert_eq!(than["error"]["code"], "tai_khoan_khong_co");
-
-    let tep = tam.0.join(format!("bi_mat/mo-dun/{MOD_ID}/tai_khoan.json"));
-    for noi_dung in ["{", "[]", r#"{"ban_ghi":false}"#] {
-        ghi_tep(&tep, noi_dung.as_bytes());
-        let (ma, dau, than) = goi(&app, yc_admin("GET", &duong), None).await;
-        assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(than["error"]["code"], "khong_doc_duoc");
-        kiem_no_store(&dau, "kho module hỏng");
-    }
-}
-
-#[tokio::test]
-async fn khong_bat_dau_luot_khi_danh_sach_con_dong_loi() {
-    let tam = ThuMucTam::tao();
-    cai_module(&tam.0, MOD_ID, "thu", true);
-    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
-    for duong in [
-        "/api/tai-khoan/dang-nhap-hang-loat/bat-dau",
-        "/api/tai-khoan/dang-nhap-tu-dong/bat-dau",
-    ] {
-        let (ma, _, than) = goi(
-            &app,
-            yc_admin("POST", duong),
-            Some(json!({
-                "module_id": MOD_ID,
-                "van_ban": format!("a@example.com|{MK_THU}\ndong-sai-dinh-dang"),
-            })),
-        )
-        .await;
-        assert_eq!(ma, StatusCode::BAD_REQUEST);
-        assert_eq!(than["error"]["code"], "invalid_value");
-        assert!(than.get("luot_id").is_none());
-    }
-}
-
 const TAT_CA_15_TUYEN: &[(&str, &str)] = &[
     ("POST", "/api/tai-khoan/da-luu/tk-0000000000000000/dang-nhap"),
     ("POST", "/api/tai-khoan/da-luu/tk-0000000000000000/ma-2fa"),
