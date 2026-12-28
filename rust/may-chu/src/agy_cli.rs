@@ -809,8 +809,7 @@ impl AgyCli {
         let (luot, auth_url) = self.mo_login(&home).await?;
 
         // 2) nhờ dịch vụ đăng nhập tự động; chỉ gửi email + URL (mật khẩu/2FA do dịch vụ tự tra từ kho của nó).
-        use sha2::{Digest as _, Sha256};
-        let ho_so = format!("agy-{:x}", Sha256::digest(email.trim().to_lowercase().as_bytes()));
+        let ho_so: String = format!("agy-{}", email.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>());
         // Cùng client với đăng nhập web: qua bộ chặn SSRF chung, ghim IP đã phân giải, không theo chuyển hướng.
         let cau_hinh_dv = CauHinhMayDangNhap { base_url: dv.trim_end_matches('/').to_string(), khoa_dich_vu: khoa.to_string() };
         let (client, goc) = tao_client_dich_vu(&cau_hinh_dv, self.cfg.cho_phep_loopback).await.map_err(|_| "url_dich_vu_bi_chan")?;

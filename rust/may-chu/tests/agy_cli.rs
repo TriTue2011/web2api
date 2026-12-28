@@ -945,8 +945,8 @@ async fn test_ghi_kho_hong_khong_nhan_tai_khoan_moi() {
     fs::create_dir_all(&tep).expect("chặn ghi bằng thư mục");
     assert!(lk.nhan_dang_nhap(email, CB).await.is_err());
     assert_eq!(lk.dung_duoc(email), None);
-    assert!(!a.dang_dung() && k.home().is_empty());
     fs::remove_dir(&tep).expect("bỏ chặn ghi");
+    assert!(!a.dang_dung() && k.home().is_empty());
     noi(&a, email).await;
     assert_eq!(lk.dung_duoc(email), Some(true));
 }
@@ -970,8 +970,8 @@ async fn test_ghi_kho_hong_khi_noi_lai_giu_nguyen_home_cu() {
     fs::create_dir(&tep).expect("chặn ghi bằng thư mục");
     assert!(lk.nhan_dang_nhap(email, CB).await.is_err());
     assert_eq!(lk.dung_duoc(email), Some(false));
-    assert_eq!(k.home(), [cu]);
     fs::remove_dir(&tep).expect("bỏ chặn ghi");
+    assert_eq!(k.home(), [cu]);
     noi(&a, email).await;
     assert_eq!(lk.dung_duoc(email), Some(true));
 }
