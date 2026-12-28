@@ -3369,21 +3369,6 @@ XML/XXE, trần kích thước). Mã nguồn: `modules/van-phong/` + dịch vụ
 `dich-vu/van-phong-office/` (`server.py` thư viện chuẩn, `Dockerfile` riêng).
 Tiền tố thực thể: `van_phong`. Hạng: `B`.
 
-**Sáu việc nội bộ thuần Rust** (thực thể `van_phong.tai_lieu`, không cần dịch vụ
-Office hay AI): `thay_cum_tu` (`tep_base64`, `tim`, `thay`, `ten_tep`) thay chuỗi
-nguyên văn trên nội dung đã đọc và trả `so_lan_thay` cùng DOCX; `thong_ke`
-(`tep_base64`) đếm ký tự Unicode, từ, dòng, đoạn, tiêu đề trên Markdown đã đọc;
-`thong_tin_tep` (`tep_base64`) nhận diện docx/xlsx/pptx từ gói OOXML, trả loại,
-`dung_luong_byte` và cấu trúc đọc được (số tiêu đề, số và tên bảng, số trang
-chiếu); `cat_theo_tieu_de` (`tep_base64`, `tieu_de`, `lan`, `ten_tep`) cắt mục
-theo tiêu đề Markdown, tiêu đề trùng phải chỉ rõ `lan`; `so_sanh_tai_lieu`
-(`tep_base64`, `tep_2_base64`) trả `giong`, dòng thêm/bớt kèm vị trí và
-`rut_gon` khi kết quả bị rút gọn; `ghep_tai_lieu` (`tep_base64_list` từ 2 đến
-10 tệp, `ten_tep`) ghép theo đúng thứ tự. DOCX kết quả là dựng lại từ nội
-dung, không bảo toàn ảnh, macro hay bố cục phức tạp. Mọi tệp dựng ra đều được
-mở kiểm lại bằng bộ đọc Rust trước khi trả; nội dung đã bị cắt ngắn vì quá dài
-thì bị từ chối thay vì xử lý như đầy đủ.
-
 **Cần gì.**
 - Container `van-phong-office` đang chạy (xem `dich-vu/van-phong-office/README.md`
   từng bước: build ảnh, chạy với `--network none`, khoá `OFFICE_KHOA`) — chỉ khi

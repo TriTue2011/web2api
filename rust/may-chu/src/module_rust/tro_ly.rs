@@ -438,6 +438,19 @@ struct Luot {
     da_lam: Vec<ViecRo>,
     /// Trần ký tự mỗi kết quả ở vòng này, co theo phần ngân sách prompt còn lại.
     tran_kq: usize,
+    /// Đã kiểm câu cuối một lần trong lượt này chưa; mỗi lượt chỉ kiểm một lần.
+    da_kiem_not: bool,
+    /// Câu cuối là câu chờ người dùng bấm, câu hỏi lại hay danh sách mã dựng: không kiểm.
+    khong_kiem_not: bool,
+    /// Lời AI của câu cuối, tách khỏi các dòng và danh sách do mã dựng khi ghép câu gửi.
+    loi_cuoi: String,
+    /// Đã chạy xong việc đọc trong lượt, độc lập với nguồn chữ.
+    doc_ngoai_that: bool,
+    /// Việc đã vào hàng duyệt, chưa chạy: không ra lệnh lại, không tính là đã xong.
+    cho_duyet: Vec<ViecRo>,
+    /// Nhãn việc đã hoàn thành phục vụ lượt kiểm câu cuối, tách khỏi `da_lam` để việc nội bộ
+    /// (đọc tiếp, hiện danh sách) không lọt vào sổ việc như việc thật trên thiết bị.
+    nhan_da_xong: Vec<String>,
     /// Dữ liệu đã đọc trong lượt (nhãn, chữ đã đưa AI): câu trả lời nói số thì số phải từ đây hoặc từ lời nhắc.
     du_lieu: Vec<(String, String)>,
     /// Mọi chữ hệ thống đã đưa AI tới vòng này (bối cảnh, giờ, điều nhớ, lịch sử, mọi khối KẾT QUẢ), trừ lời dặn tĩnh và chữ do
@@ -467,7 +480,7 @@ impl Luot {
                 chu.push((i, Some(v), c));
             }
         }
-        Self { cau: String::new(), cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
+        Self { cau: String::new(), cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, da_kiem_not: false, khong_kiem_not: false, loi_cuoi: String::new(), doc_ngoai_that: false, cho_duyet: Vec::new(), nhan_da_xong: Vec::new(), du_lieu: Vec::new(), nguon: String::new() }
     }
 
     fn ma_tep(&self, so: usize) -> String {
@@ -479,6 +492,7 @@ impl Luot {
     }
 
     fn da_ghi(&self, ro: &ViecRo) -> bool {
+        // Việc chờ duyệt chưa chạy nên không tính là đã ghi xong.
         self.da_lam.contains(ro) || self.ghi_thieu_tep.contains(ro)
     }
 
@@ -498,8 +512,12 @@ impl Luot {
         }
         let co_chu = ngoai || (!co_tep && co_cau(kq));
         self.da_doc_ngoai |= co_chu;
+        // Công cụ trong nhà cũng có thể trả chữ từ thư, web hoặc tin nhắn.
         self.co_chu_ngoai |= co_chu;
-        self.da_lam.push(ro);
+        if kq["ok"] != false {
+            self.doc_ngoai_that |= la_doc;
+            self.da_lam.push(ro);
+        }
         Ok((co_tep, co_chu))
     }
 
@@ -618,7 +636,15 @@ impl Luot {
             n.luc = self.luc;
             // Lượt này mới đọc nó lần đầu: vẫn là dữ liệu từ ngoài như lúc lấy về, việc ghi sau đó phải hỏi lại.
             if *cu {
+                // Đọc lại chữ đã lưu, không chạy lại việc gốc; kết quả của việc đọc vẫn là chữ từ ngoài.
                 (self.da_doc_ngoai, self.co_chu_ngoai) = (true, true);
+                if !ra.is_empty() {
+                    self.doc_ngoai_that = true;
+                    let nhan = format!("đọc tiếp kết quả đã lưu · {}", n.nhan);
+                    if !self.nhan_da_xong.contains(&nhan) {
+                        self.nhan_da_xong.push(nhan);
+                    }
+                }
                 self.du_lieu.push((n.nhan.clone(), ra.clone()));
             }
         }
@@ -654,7 +680,7 @@ impl Luot {
     /// Câu cuối cho người dùng: lời của AI, rồi các dòng ghi từ kết quả thật.
     /// Câu trả lời sau khi đã đọc dữ liệu mà có số không lấy từ đâu (AI tự nghĩ ra hoặc nhớ nhầm) thì không gửi câu đó: gửi nguyên
     /// dữ liệu đã đọc. Nguồn là mọi chữ hệ thống đã đưa AI (`nguon`) cộng dữ liệu đã đọc. Số được làm tròn, và số nguyên không quá số kết quả đã đọc (để đếm), vẫn tính là có nguồn.
-    fn kiem_so(&self, tra_loi: String) -> String {
+    fn kiem_so(&mut self, tra_loi: String) -> String {
         if self.du_lieu.is_empty() {
             return tra_loi;
         }
@@ -669,15 +695,24 @@ impl Luot {
             return tra_loi;
         }
         // Chỉ ghi SỐ LƯỢNG: số trong câu trả lời có thể là dữ liệu riêng (mã, số điện thoại) không được vào nhật ký.
+        // Danh sách mã dựng chứa nguyên dữ liệu đã đọc: không đưa vào lượt kiểm câu cuối.
+        self.khong_kiem_not = true;
         tracing::info!(so_luong = la.len(), "tro-ly: câu trả lời có số không có trong dữ liệu, gửi nguyên dữ liệu");
         let dong: Vec<String> = self.du_lieu.iter().map(|(nhan, chu)| format!("- {nhan}: {chu}")).collect();
         format!("Dữ liệu em đọc được (gửi nguyên vì câu em định trả lời có số không khớp dữ liệu):\n{}", dong.join("\n"))
     }
 
-    fn ket(&self, loi: &str) -> String {
+    fn ket(&mut self, loi: &str) -> String {
+        // Giữ riêng lời AI để lượt kiểm không đọc các dòng và danh sách do mã dựng.
+        self.loi_cuoi = loi.trim().to_string();
         let mut ra: Vec<&str> = vec![loi.trim()];
         ra.extend(self.dong.iter().map(String::as_str));
-        ra.extend(self.danh_sach.iter().map(String::as_str));
+        // Cùng một danh sách hiện lại sau tin nhắc thì chỉ in một lần.
+        for d in &self.danh_sach {
+            if !ra.contains(&d.as_str()) {
+                ra.push(d);
+            }
+        }
         ra.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
     }
 }
@@ -1163,8 +1198,19 @@ impl TroLy {
         let ky_nang: String = ky_nang.join("\n\n").chars().take(self.ngan_sach / 6).collect();
         let mut tin = vec![json!({"role": "system", "content": self.loi_he(ng)}), json!({"role": "user", "content": self.boi_canh(ng, cau, &ds, &loi, &ky_nang, &l.doc_do())})];
         ghi["duong"] = json!("ai");
+        // Câu đầu trước khi nhắc làm nốt: vòng sau hỏng hay quá giờ thì gửi câu này, không mất câu trả lời.
+        let mut cau_dau: Option<String> = None;
+        // Giữ trần VONG và hạn cũ; việc đặt hẹn bị chặn không miễn kiểm cả lượt.
         for vong in 1..=VONG {
             ghi["vong"] = json!(vong);
+            if vong > 1 && !l.danh_sach.is_empty() {
+                // Danh sách đã hiện là việc nội bộ đã hoàn thành: chỉ ghi nhãn cho lượt kiểm,
+                // không đưa nhãn vào câu gửi người dùng.
+                let nhan = "hiện danh sách".to_string();
+                if !l.nhan_da_xong.contains(&nhan) {
+                    l.nhan_da_xong.push(nhan);
+                }
+            }
             // Con trỏ đọc kết quả dài trước vòng này: kết quả bị cắt vì ngữ cảnh đầy thì trả con trỏ về đây, không bỏ sót phần bị cắt.
             let tu_cu: Vec<usize> = l.dai.iter().map(|d| d.tu).collect();
             // Ghi model được hỏi TRƯỚC khi hỏi: lượt hỏng ngay từ đầu cũng phải tính cho model ấy, kẻo model hay hỏng trông tốt.
@@ -1175,11 +1221,11 @@ impl TroLy {
                 Ok(Ok(t)) => t,
                 Ok(Err(e)) => {
                     ghi["loi"] = json!(e);
-                    return (l.ket(&format!("Em chưa hỏi được AI nên chưa trả lời được. {e}")), None);
+                    return (cau_dau.clone().unwrap_or_else(|| l.ket(&format!("Em chưa hỏi được AI nên chưa trả lời được. {e}"))), None);
                 }
                 Err(_) => {
                     ghi["loi"] = json!("quá giờ");
-                    return (l.ket("AI trả lời lâu quá nên em dừng ở đây, nhắn lại giúp em nhé."), None);
+                    return (cau_dau.clone().unwrap_or_else(|| l.ket("AI trả lời lâu quá nên em dừng ở đây, nhắn lại giúp em nhé.")), None);
                 }
             };
             ghi["model"] = json!(t.model);
@@ -1189,16 +1235,46 @@ impl TroLy {
                 .iter()
                 .filter(|m| m["role"] != "assistant")
                 .filter_map(|m| m["content"].as_str())
+                // Tin nhắc làm nốt chứa chữ AI kiểm viết: số trong đó không phải nguồn.
+                .filter(|c| !c.starts_with("Câu trên CHƯA gửi"))
                 .map(|c| c.replace(giao_thuc::LOI_DAN, ""))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let doc = match giao_thuc::doc(&t.chu) {
+            l.khong_kiem_not = false;
+            let lenh = giao_thuc::doc(&t.chu);
+            // Không nhắc AI làm tiếp việc đặt hẹn đã bị chặn sau khi đọc dữ liệu ngoài.
+            // Đặt hẹn bị chặn không miễn kiểm câu cuối của cả lượt.
+            let doc = match lenh {
                 Ok(lenh) => match self.mot_vong(nha, ng, cau, het, l, lenh).await {
                     Ok(chu) => {
+                        // Câu cuối sau khi đã đọc chữ từ ngoài: kiểm một lần xem có hứa suông hay nói đã làm việc chưa làm không.
+                        if !l.da_kiem_not && !l.khong_kiem_not && l.doc_ngoai_that
+                            && !chu.trim().is_empty()
+                            && vong < VONG && tokio::time::Instant::now() < het
+                        {
+                            l.da_kiem_not = true;
+                            // Chỉ đưa lời AI vào lượt kiểm, không đưa danh sách và dòng việc mã dựng.
+                            let cau_kiem: String = chu.lines()
+                                .filter(|d| !l.danh_sach.iter().any(|s| s.lines().any(|x| x == *d)))
+                                .collect::<Vec<_>>().join("\n");
+                            if let Some(thieu) = self.kiem_cau_cuoi(nha, cau, &cau_kiem, het, l).await {
+                                ghi["nhac_lam_not"] = json!(true);
+                                // Vòng sau hỏng hay quá giờ thì gửi câu đầu, không mất câu trả lời đã có.
+                                cau_dau = Some(chu.clone());
+                                tin.push(json!({"role": "assistant", "content": t.chu}));
+                                tin.push(json!({"role": "user", "content": format!(
+                                    "Câu trên CHƯA gửi cho người dùng, còn thiếu: {thieu}; đưa lệnh làm bước đó ngay trong khối này, không làm được thì \"tra_loi\" nói thẳng bước nào chưa làm được. Trả về đúng một khối JSON.")}));
+                                continue;
+                            }
+                        }
                         ghi["viec"] = l.da_lam.iter().map(|v| json!([v.0, v.1])).collect();
                         return (chu, if vong == 1 { l.viec_quen(cau) } else { None });
                     }
-                    Err(kq) => kq,
+                    Err(kq) => {
+                        // Đã chạy tiếp việc sau khi nhắc: câu dự phòng cũ không còn đúng nữa.
+                        cau_dau = None;
+                        kq
+                    }
                 },
                 Err(()) => "Khối JSON vừa rồi viết hỏng, hãy viết lại.".into(),
             };
@@ -1219,6 +1295,45 @@ impl TroLy {
         (l.ket("Em thử mấy cách mà chưa xong việc này."), None)
     }
 
+    /// Hỏi kiểm một câu ngắn: câu cuối có thiếu bước người dùng bảo làm, hứa làm tiếp, hay nói đã làm điều chưa làm không.
+    /// Kiểm hỏng, quá giờ hay trả lời sai khuôn thì `None`: gửi câu đầu như cũ.
+    async fn kiem_cau_cuoi(&self, nha: &CongNha, cau: &str, _chu: &str, het: tokio::time::Instant, l: &Luot) -> Option<String> {
+        let mut da_chay: Vec<String> = l.da_lam.iter().map(|v| {
+            let muc = l.muc.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(v.0.as_str()));
+            match muc {
+                Some(m) => format!("- {}: {}", ten_muc(m), ten_viec(m, &v.1)),
+                None => format!("- {}", v.1),
+            }
+        }).collect();
+        // Sổ nhãn gồm cả việc nội bộ đã xong như hiện danh sách và đọc tiếp kết quả đã lưu.
+        for nhan in &l.nhan_da_xong {
+            if !l.da_lam.iter().any(|v| nhan == &format!("{} · {}", v.0, v.1)) {
+                da_chay.push(format!("- {nhan}"));
+            }
+        }
+        // Chỉ kiểm lời AI, không kiểm câu đã ghép với dòng và danh sách do mã dựng.
+        let chu = &l.loi_cuoi;
+        let tin = json!([
+            {"role": "system", "content": "KIỂM TRA CÂU CUỐI. Danh sách việc đã chạy xong do mã ghi là sự thật duy nhất. \
+                Trả đúng một khối JSON: {\"thieu\":\"…\"} nếu bước người dùng bảo làm không có trong danh sách đó, \
+                câu trả lời hứa sẽ làm tiếp, hoặc nói đã làm điều không có trong danh sách; {\"thieu\":null} nếu đủ. \
+                Không chấm văn phong hay độ đúng của số liệu, ngày tháng."},
+            {"role": "user", "content": format!(
+                "Bây giờ là {} (giờ Unix).\nNgười dùng nhắn: {}\nViệc đã chạy xong trong lượt:\n{}\nCâu trả lời sắp gửi: {}",
+                unix_now_secs(), trung_tinh(cau), da_chay.join("\n"), trung_tinh(chu))},
+        ]);
+        let t = tokio::time::timeout_at(het, nha.hoi_ai(&self.id, &self.model, tin)).await.ok()?.ok()?;
+        let o = giao_thuc::khoi_json(&t.chu, &["thieu"])?;
+        match o.get("thieu") {
+            Some(Value::Null) => None,
+            Some(Value::String(s)) if !s.trim().is_empty() => {
+                // Chữ AI viết: làm trung tính, cắt ngắn, không vào `biet`, không tính là lời người dùng.
+                Some(trung_tinh(s.trim()).chars().take(200).collect())
+            }
+            _ => None,
+        }
+    }
+
     /// Làm theo một khối của AI. `Ok` là câu trả lời cuối; `Err` là kết quả cần đưa AI đọc tiếp.
     async fn mot_vong(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &mut Luot, lenh: Lenh) -> Result<String, String> {
         let mut doc: Vec<String> = Vec::new();
@@ -1227,6 +1342,7 @@ impl TroLy {
         self.dat_hen(ng, l, &lenh, &mut doc);
         // Chỉ xin xem danh sách: gửi luôn bản mã dựng, không cần AI đọc rồi kể lại.
         if chi_xem && !l.danh_sach.is_empty() {
+            l.khong_kiem_not = true;
             return Ok(l.ket(""));
         }
         for t in &lenh.tim {
@@ -1295,6 +1411,10 @@ impl TroLy {
                 continue;
             }
             let tin_duoc = !co_chu_ngoai || l.khong_co_chu_ai(&ro.2, luoc_do);
+            if l.cho_duyet.contains(&ro) {
+                doc.push(format!("{} {nhan}: việc này đang chờ người dùng duyệt, CHƯA chạy, không được nói là đã làm", v.ma));
+                continue;
+            }
             if phai_hoi && !la_doc {
                 l.bao(format!("❔ {nhan}{}", an_bi_mat(&ta_tham_so(&ro.2))));
                 hoi_truoc.push(ro);
@@ -1370,6 +1490,8 @@ impl TroLy {
                     }
                 }
                 Kq::ChoDuyet(c) => {
+                    // Đã vào hàng duyệt nhưng chưa chạy: ghi riêng để không ra lệnh lại mà không tính là đã xong.
+                    l.cho_duyet.push(ro.clone());
                     l.bao(format!("⏳ {nhan}: {c}."));
                     doc.push(format!("{} {nhan}: CHƯA làm, {c}", v.ma));
                 }
@@ -1384,6 +1506,7 @@ impl TroLy {
 
         if !hoi_truoc.is_empty() {
             let chu = l.ket(&format!("{}\nViệc này em chưa làm, có làm không?", lenh.tra_loi.as_deref().unwrap_or("")));
+            l.khong_kiem_not = true;
             self.dat_cho(ng, Cho::Lam(hoi_truoc));
             return Ok(ghep_lua_chon(&chu, &["Làm".into(), "Thôi".into()]));
         }
@@ -1393,11 +1516,13 @@ impl TroLy {
             let chu = l.ket(&format!("Có mấy mục cùng hợp câu này nên em chưa làm. «{ten}» mục nào ạ?"));
             let nhan: Vec<String> = chon_muc.iter().map(|x| x.0.clone()).collect();
             l.con_hoi = true;
+            l.khong_kiem_not = true;
             self.dat_cho(ng, Cho::Muc(chon_muc, l.cau.clone()));
             return Ok(ghep_lua_chon(&chu, &nhan));
         }
         if let Some(h) = &lenh.hoi {
             let chu = l.ket(h);
+            l.khong_kiem_not = true;
             if lenh.lua_chon.is_empty() {
                 return Ok(chu);
             }
@@ -1410,7 +1535,10 @@ impl TroLy {
             return Err(doc.join("\n\n"));
         }
         match lenh.tra_loi {
-            Some(t) => Ok(l.ket(&l.kiem_so(t))),
+            Some(t) => {
+                let t = l.kiem_so(t);
+                Ok(l.ket(&t))
+            }
             None if !l.dong.is_empty() => Ok(l.ket("")),
             None => Err("Khối vừa rồi không có gì để làm. Hãy trả lời người dùng.".into()),
         }
