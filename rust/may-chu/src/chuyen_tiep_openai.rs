@@ -258,25 +258,7 @@ impl ChuyenTiepOpenai {
                 .collect()
         };
         if ung_vien.is_empty() {
-            let con = self.con_nghi(bay_gio());
-            let ma_nghi: Vec<u16> = {
-                let tt = self.khoa_tt();
-                self.cfg
-                    .khoa
-                    .iter()
-                    .filter(|k| tt.nghi.get(*k).copied().unwrap_or(0.0) > now)
-                    .filter_map(|k| tt.nghi_ma.get(k).copied())
-                    .collect()
-            };
-            if !ma_nghi.is_empty() && ma_nghi.iter().all(|ma| *ma != 429) {
-                return Err(LoiApi::new(
-                    503,
-                    format!("Mọi khoá của {} ({n}) đang bị nhà cung cấp từ chối; kiểm tra lại khoá, khoá sớm nhất thử lại sau {con} s.", self.cfg.ten),
-                    Some("api_error"),
-                    Some("no_account_available"),
-                )
-                .voi_tieu_de("Retry-After", con.to_string()));
-            }
+            let con = self.con_nghi(now);
             return Err(LoiApi::new(
                 429,
                 format!(
@@ -290,15 +272,7 @@ impl ChuyenTiepOpenai {
         }
         {
             // Cặp (khoá, model) trong sổ «model không có» bị bỏ qua — trừ khi chỉ còn chúng.
-            let mut tt = self.khoa_tt();
-            tt.khong_co.retain(|_, het| *het > now);
-            if tt.khong_co.len() > 4096 {
-                let mut ds: Vec<_> = tt.khong_co.iter().map(|(k, het)| (k.clone(), *het)).collect();
-                ds.sort_by(|a, b| a.1.total_cmp(&b.1));
-                for (k, _) in ds.into_iter().take(tt.khong_co.len() - 4096) {
-                    tt.khong_co.remove(&k);
-                }
-            }
+            let tt = self.khoa_tt();
             let loc: Vec<String> = ung_vien
                 .iter()
                 .filter(|k| tt.khong_co.get(&((*k).clone(), model.clone())).copied().unwrap_or(0.0) <= now)
@@ -343,18 +317,18 @@ impl ChuyenTiepOpenai {
                             tt.model_duoc.insert((khoa.clone(), model.clone()));
                             tt.khong_co.remove(&(khoa.clone(), model.clone()));
                             for k in &nghi_ngo {
-                                tt.nghi.insert(k.clone(), bay_gio() + NGHI_KHOA_HONG);
+                                tt.nghi.insert(k.clone(), now + NGHI_KHOA_HONG);
                                 tt.nghi_ma.insert(k.clone(), 400);
                                 tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(k), "khoá bị coi là hỏng (400 trong khi khoá khác trả 200)");
                             }
                             for k in &nghi_403 {
-                                tt.nghi.insert(k.clone(), bay_gio() + NGHI_KHOA_HONG);
+                                tt.nghi.insert(k.clone(), now + NGHI_KHOA_HONG);
                                 tt.nghi_ma.insert(k.clone(), 403);
                                 tt.chat_duoc.remove(k);
                                 tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(k), "khoá bị coi là hỏng (403 trong khi khoá khác trả 200)");
                             }
                             for k in &khong_co {
-                                tt.khong_co.insert((k.clone(), model.clone()), bay_gio() + NGHI_MODEL_KHONG_CO);
+                                tt.khong_co.insert((k.clone(), model.clone()), now + NGHI_MODEL_KHONG_CO);
                             }
                         }
                         return Ok(resp);
@@ -383,21 +357,21 @@ impl ChuyenTiepOpenai {
                         "het_han_muc" => {
                             let nghi = doc_retry_after(retry_after.as_deref());
                             let mut tt = self.khoa_tt();
-                            tt.nghi.insert(khoa.clone(), bay_gio() + nghi);
+                            tt.nghi.insert(khoa.clone(), now + nghi);
                             tt.nghi_ma.insert(khoa.clone(), 429);
                             tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), nghi, "khoá hết hạn mức (429)");
                             continue;
                         }
                         "khoa_hong" => {
                             let mut tt = self.khoa_tt();
-                            tt.nghi.insert(khoa.clone(), bay_gio() + NGHI_KHOA_HONG);
+                            tt.nghi.insert(khoa.clone(), now + NGHI_KHOA_HONG);
                             tt.nghi_ma.insert(khoa.clone(), ma);
                             tt.chat_duoc.remove(&khoa);
                             tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), ma, "khoá bị từ chối");
                             continue;
                         }
                         "khong_co_o_khoa" => {
-                            self.khoa_tt().khong_co.insert((khoa.clone(), model.clone()), bay_gio() + NGHI_MODEL_KHONG_CO);
+                            self.khoa_tt().khong_co.insert((khoa.clone(), model.clone()), now + NGHI_MODEL_KHONG_CO);
                             continue;
                         }
                         "khong_ro" => {
@@ -411,12 +385,12 @@ impl ChuyenTiepOpenai {
                                 self.khoa_tt().chat_duoc.remove(&khoa);
                             } else if ma == 404 {
                                 let tung_chay = self.khoa_tt().model_duoc.contains(&(khoa.clone(), model.clone()));
-                                if tung_chay {
-                                    self.khoa_tt().model_duoc.remove(&(khoa.clone(), model.clone()));
+                                if !tung_chay {
+                                    khong_co.push(khoa.clone());
+                                    loi_so_sanh = Some(clone_loi(&loi));
+                                    continue;
                                 }
-                                khong_co.push(khoa.clone());
-                                loi_so_sanh = Some(clone_loi(&loi));
-                                continue;
+                                self.khoa_tt().model_duoc.remove(&(khoa.clone(), model.clone()));
                             } else if ma < 500 {
                                 return Err(loi);
                             }
@@ -444,7 +418,7 @@ impl ChuyenTiepOpenai {
             return Err(ss);
         }
         if loi.ma == 429 {
-            loi = loi.voi_tieu_de("Retry-After", self.con_nghi(bay_gio()).to_string());
+            loi = loi.voi_tieu_de("Retry-After", self.con_nghi(now).to_string());
         }
         Err(loi)
     }
@@ -481,7 +455,7 @@ impl ChuyenTiepOpenai {
         if !ung_vien.is_empty() {
             return Ok(ung_vien);
         }
-        let con = self.con_nghi_viec(kn, bay_gio());
+        let con = self.con_nghi_viec(kn, now);
         Err(LoiApi::new(
             429,
             format!("Mọi khoá của {} đều đang nghỉ cho việc «{kn}»; dùng lại sớm nhất sau {con} s.", self.cfg.ten),
@@ -510,16 +484,12 @@ impl ChuyenTiepOpenai {
                 tt.kn.insert(k, (true, 0.0));
             }
             "khoa_hong" | "khong_co_o_khoa" => {
-                tt.kn.insert(k, (false, bay_gio() + NGHI_KHA_NANG));
+                tt.kn.insert(k, (false, now + NGHI_KHA_NANG));
             }
             "het_han_muc" => {
                 let da_duoc = tt.kn.get(&k).is_some_and(|x| x.0);
-                let nghi = if retry_after.is_some() || da_duoc {
-                    doc_retry_after(retry_after)
-                } else {
-                    NGHI_KHA_NANG
-                };
-                tt.kn.insert(k, (da_duoc, bay_gio() + nghi));
+                let nghi = if da_duoc { doc_retry_after(retry_after) } else { NGHI_KHA_NANG };
+                tt.kn.insert(k, (da_duoc, now + nghi));
             }
             _ => {}
         }
@@ -565,14 +535,7 @@ impl ChuyenTiepOpenai {
         let mut nghi_403: Vec<String> = Vec::new();
         let mut loi_403: Option<LoiApi> = None;
         let mut da_thu_lai = false;
-        let mut so_da_thu = 0_usize;
-        let mut so_400 = 0_usize;
-        let model_kn = match than {
-            ThanGoi::Json(v) => v.get("model").and_then(Value::as_str).unwrap_or_default().to_string(),
-            ThanGoi::Tep(_) => String::new(),
-        };
         for khoa in ung_vien {
-            so_da_thu += 1;
             let rb = client.post(&url).timeout(timeout);
             let rb = match than {
                 ThanGoi::Json(v) => rb.json(v),
@@ -581,15 +544,11 @@ impl ChuyenTiepOpenai {
             let rb = self.gan_khoa(rb, &khoa, tieu_de_khoa);
             match rb.send().await {
                 Err(e) => {
-                    let chua_gui = e.is_connect();
                     loi_cuoi = Some(if e.is_timeout() {
                         LoiApi::new(504, format!("{} không trả lời kịp", self.cfg.ten), Some("api_error"), Some("timeout"))
                     } else {
                         LoiApi::new(502, format!("Không kết nối được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable"))
                     });
-                    if !chua_gui {
-                        break;
-                    }
                 }
                 Ok(resp) => {
                     let ma = resp.status().as_u16();
@@ -625,20 +584,9 @@ impl ChuyenTiepOpenai {
                     loi_cuoi = Some(clone_loi(&loi));
                     match loai {
                         "chan_vung" | "yeu_cau_sai" => return Err(loi),
-                        "khoa_hong" => {
+                        "khoa_hong" | "khong_co_o_khoa" => {
                             self.danh_dau_viec(&khoa, kn, loai, None, now);
                             tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), ma, kn, "khoá bị từ chối khả năng này");
-                            continue;
-                        }
-                        "khong_co_o_khoa" => {
-                            if model_kn.is_empty() {
-                                self.danh_dau_viec(&khoa, kn, loai, None, now);
-                            } else {
-                                self.khoa_tt()
-                                    .khong_co
-                                    .insert((khoa.clone(), model_kn.clone()), bay_gio() + NGHI_MODEL_KHONG_CO);
-                            }
-                            tracing::warn!(module = %self.cfg.id, khoa = %nhan_khoa(&khoa), ma, kn, "khoá không có model cho khả năng này");
                             continue;
                         }
                         "het_han_muc" => {
@@ -648,16 +596,19 @@ impl ChuyenTiepOpenai {
                         "khong_ro" => {
                             let da_duoc = self.khoa_tt().kn.get(&khoa_kn).is_some_and(|x| x.0);
                             if ma == 400 && !da_duoc {
-                                so_400 += 1;
                                 nghi_ngo.push(khoa.clone());
                                 loi_400 = Some(clone_loi(&loi));
                                 continue;
                             }
-                            return Err(loi);
+                            if ma < 500 {
+                                return Err(loi);
+                            }
                         }
                         _ => {}
                     }
-                    return Err(loi);
+                    if loai != "may_chu_loi" && ma < 500 {
+                        return Err(loi);
+                    }
                 }
             }
             if da_thu_lai {
@@ -671,9 +622,7 @@ impl ChuyenTiepOpenai {
         if loi.ma >= 500 {
             return Err(loi);
         }
-        if so_400 == so_da_thu
-            && let Some(mut l400) = loi_400
-        {
+        if let Some(mut l400) = loi_400 {
             l400.thong_diep = format!(
                 "{} — {} trả 400 cho mọi khoá đã thử ({}): nếu yêu cầu đúng thì có thể không khoá nào được dùng tính năng này.",
                 l400.thong_diep, self.cfg.ten, nghi_ngo.len()
@@ -705,14 +654,16 @@ impl ChuyenTiepOpenai {
             return Err(chuan_hoa_loi_thuong_nguon(ma, &raw, &self.cfg.ten, &self.chuoi_nhay_cam()));
         }
         let j: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-        let Some(data) = j.get("data").and_then(Value::as_array) else {
-            return Err(LoiApi::new(502, "trả 200 nhưng không phải danh sách model OpenAI", None, None));
-        };
-        let mut ds: Vec<ThongTinModel> = data
-            .iter()
-            .filter_map(|m| m.get("id").and_then(Value::as_str))
-            .map(|id| ThongTinModel { id: (self.cfg.doi_id_model)(id), nhan: None, kha_nang: vec!["chat".to_string()] })
-            .collect();
+        let mut ds: Vec<ThongTinModel> = j
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|m| m.get("id").and_then(Value::as_str))
+                    .map(|id| ThongTinModel { id: (self.cfg.doi_id_model)(id), nhan: None, kha_nang: vec!["chat".to_string()] })
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(nhan) = self.cfg.nhan_model {
             for (id, kn) in nhan(self, &khoa).await {
                 match ds.iter_mut().find(|m| m.id == id) {
@@ -840,18 +791,13 @@ struct DangChay {
     dem: Vec<u8>,
     da_nhan: usize,
     co_tool: BTreeSet<i64>,
-    da_xong: bool,
-}
-
-fn chua_done(dem: &[u8]) -> bool {
-    dem.windows(6).any(|w| w == b"[DONE]")
 }
 
 /// Phản hồi SSE của nguồn → luồng, mỗi phần tử là một hay nhiều SỰ KIỆN trọn vẹn (đã chuẩn hoá `finish_reason` khi có
 /// gọi công cụ). Nguồn đứt, im quá lâu hoặc vượt trần: bỏ sự kiện dở, gửi một sự kiện lỗi rồi đóng, KHÔNG gửi
 /// `[DONE]` — khách phân biệt được câu trả lời dở với câu trả lời đủ.
 pub(crate) fn luong_sse(resp: reqwest::Response, tran: usize, ten: String) -> LuongByte {
-    let dau = DangChay { resp, dem: Vec::new(), da_nhan: 0, co_tool: BTreeSet::new(), da_xong: false };
+    let dau = DangChay { resp, dem: Vec::new(), da_nhan: 0, co_tool: BTreeSet::new() };
     Box::pin(futures_util::stream::unfold(Some(dau), move |tt| {
         let ten = ten.clone();
         async move {
@@ -868,17 +814,15 @@ pub(crate) fn luong_sse(resp: reqwest::Response, tran: usize, ten: String) -> Lu
                         if let Some(het) = cuoi_su_kien(&c.dem, tu) {
                             let du = c.dem.split_off(het);
                             let ra = chuan_hoa_khuc_stream(&c.dem, &mut c.co_tool);
-                            c.da_xong |= chua_done(&ra);
                             c.dem = du;
                             return Some((Ok(ra.into()), Some(c)));
                         }
                     }
-                    Ok(None) if c.da_xong && c.dem.is_empty() => return None,
-                    Ok(None) if chua_done(&c.dem) => {
+                    Ok(None) if c.dem.is_empty() => return None,
+                    Ok(None) => {
                         let ra = chuan_hoa_khuc_stream(&c.dem, &mut c.co_tool);
                         return Some((Ok(ra.into()), None));
                     }
-                    Ok(None) => break "luồng kết thúc trước [DONE]",
                     Err(e) if e.is_timeout() => break "im lặng quá lâu giữa chừng",
                     Err(_) => break "luồng đứt giữa chừng",
                 }
