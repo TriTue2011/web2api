@@ -27,10 +27,12 @@ const CON_KIP_GIAY: u64 = 120;
 const CALLBACK_WEB: &str = "http://localhost:1455/auth/callback";
 
 /// Một lượt cấp quyền đang mở trong trình duyệt đăng nhập.
+#[derive(Clone)]
 struct LuotWeb {
     email: String,
     kiem: String,
     het: u64,
+    so: u64,
 }
 
 struct Luot {
@@ -208,7 +210,8 @@ impl Codex {
     async fn nhan_web(&self, email: &str, url: &str) -> Result<(), String> {
         let u = reqwest::Url::parse(url).map_err(|_| "địa chỉ quay về không hợp lệ")?;
         let lay = |k: &str| u.query_pairs().find(|(a, _)| a == k).map(|(_, v)| v.into_owned());
-        let luot = lay("state").and_then(|s| self.lien_ket.khoa_web().remove(&s));
+        let state = lay("state");
+        let luot = state.as_ref().and_then(|s| self.lien_ket.khoa_web().get(s).cloned());
         let Some(l) = luot.filter(|l| l.email.eq_ignore_ascii_case(email.trim()) && l.het > bay_gio()) else {
             return Err("lượt cấp quyền đã hết hạn".into());
         };
@@ -218,6 +221,18 @@ impl Codex {
         let t = self.doi_ma(&ma, &l.kiem, CALLBACK_WEB).await.map_err(|(_, tin)| tin)?;
         if !email_cua(&claims(&t.access)).eq_ignore_ascii_case(&l.email) {
             return Err("trình duyệt đang đăng nhập một tài khoản ChatGPT khác".into());
+        }
+        let con_hieu_luc = state.as_ref().is_some_and(|s| {
+            let mut web = self.lien_ket.khoa_web();
+            if web.get(s).is_some_and(|x| x.so == l.so) {
+                web.remove(s);
+                true
+            } else {
+                false
+            }
+        });
+        if !con_hieu_luc {
+            return Err("lượt cấp quyền đã bị huỷ".into());
         }
         self.nhan_va_luu(&t).await.map_err(|(_, tin)| tin)?;
         // Lượt nhập mã còn treo của tài khoản này không cần nữa.
@@ -352,7 +367,7 @@ impl LienKetTaiKhoan for Codex {
             let url = reqwest::Url::parse_with_params("https://auth.openai.com/oauth/authorize", ds).map_err(|_| LoiApi::new(500, "Không dựng được địa chỉ cấp quyền", None, None))?;
             let mut web = self.lien_ket.khoa_web();
             web.retain(|_, l| l.het > bay_gio() && l.email != email);
-            web.insert(state, LuotWeb { email, kiem, het: bay_gio().saturating_add(HAN_MA_GIAY) });
+            web.insert(state, LuotWeb { email, kiem, het: bay_gio().saturating_add(HAN_MA_GIAY), so: rand::random() });
             Ok(Some(url.into()))
         })
     }
@@ -372,10 +387,16 @@ impl LienKetTaiKhoan for Codex {
         if bo.is_empty() {
             return;
         }
+        let han_muc_cu: Vec<_> = bo.iter().filter_map(|t| tt.han_muc.remove(t.ma()).map(|v| (t.ma().to_owned(), v))).collect();
         for t in &bo {
             tt.be.go(t.ma());
-            tt.han_muc.remove(t.ma());
         }
-        let _ = self.luu(&mut tt); // hỏng thì `can_luu` giữ lại, lượt chat sau ghi tiếp
+        if let Err(e) = self.luu(&mut tt) {
+            tracing::warn!(module = super::ID, loi = %e, "không ghi được kho khi gỡ tài khoản, giữ lại tài khoản trong bộ nhớ");
+            tt.ds.extend(bo);
+            for (ma, v) in han_muc_cu {
+                tt.han_muc.insert(ma, v);
+            }
+        }
     }
 }
