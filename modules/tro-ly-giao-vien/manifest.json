@@ -13,11 +13,11 @@
     "ten": "Trợ lý và công cụ dùng AI",
     "thu_tu": 3
   },
-  "mo_ta": "Trợ lý giáo viên VN: ra đề + chấm bài, bảng môn theo lớp, xác định lớp từ năm sinh, mạch kiến thức, gợi ý bậc thang, giáo án 6 pha, tiếng Anh theo cấp, kho đề và hồ sơ học sinh 0600 cách ly theo danh tính; chấm tự luận bằng model của lõi qua loopback (điểm là ĐỀ XUẤT tới khi giáo viên xác nhận). Hồ sơ học sinh gồm điểm mạnh, điểm yếu và ghi chú theo lớp/môn để ra bài và nhận xét lần sau.",
-  "phien_ban": "0.3.0",
+  "mo_ta": "Trợ lý giáo viên VN (đợt 1 + đợt 2): ra đề + chấm bài thuần hàm (không gọi mô hình), bảng môn theo lớp, xác định lớp từ năm sinh, mạch kiến thức, gợi ý bậc thang, giáo án 6 pha, tiếng Anh theo cấp, kho đề 0600 cách ly theo danh tính; đợt 2: chấm tự luận bằng model của lõi qua loopback (điểm là ĐỀ XUẤT tới khi giáo viên xác nhận).",
+  "phien_ban": "0.2.0",
   "tai_nguyen": {
     "dia_mb": null,
-    "ghi_chu": "Thuần Python (stdlib + httpx chỉ cho lượt gọi model). Đợt 2 gọi HTTP loopback tới chính lõi web2api (/v1/chat/completions) bằng khoá khách phạm vi hẹp khi đã cấu hình 3 trường trên; chưa cấu hình thì chấm bằng model tắt. Không gọi mạng ra ngoài. Kho đề/kết quả/hồ sơ học sinh: <WEB2API_DATA>/du_lieu/tro-ly-giao-vien/<khoa>/, 0600/0700, ghi nguyên tử, trần 100 đề, 200 kết quả và 200 hồ sơ học sinh/danh tính. Hợp đồng chuẩn C2 (thiet_bi), thực thể thu_vien (rủi ro doc, gồm xem_ho_so_hoc_sinh) + kho_de (rủi ro ghi, gồm luu_ho_so_hoc_sinh/xoa_ho_so_hoc_sinh) + ket_qua_cham (rủi ro ghi).",
+    "ghi_chu": "Thuần Python (stdlib + httpx chỉ cho lượt gọi model). Đợt 2 gọi HTTP loopback tới chính lõi web2api (/v1/chat/completions) bằng khoá khách phạm vi hẹp khi đã cấu hình 3 trường trên; chưa cấu hình thì chấm bằng model tắt. Không gọi mạng ra ngoài. Kho đề/kết quả: <WEB2API_DATA>/du_lieu/tro-ly-giao-vien/<khoa>/, 0600/0700, ghi nguyên tử, trần 100 đề và 200 kết quả/danh tính. Hợp đồng chuẩn C2 (thiet_bi), thực thể thu_vien (rủi ro doc) + kho_de (rủi ro ghi) + ket_qua_cham (rủi ro ghi).",
     "gpu": false,
     "mang_ra": [],
     "ram_them_mb": null
