@@ -594,16 +594,6 @@ impl Luot {
                 self.du_lieu.push(d);
             }
         }
-        if self.muc.len() > dong.len() {
-            let mut dem: BTreeMap<String, usize> = BTreeMap::new();
-            for m in &self.muc {
-                *dem.entry(m.get("loai").and_then(Value::as_str).unwrap_or("khác").to_string()).or_default() += 1;
-            }
-            let mut loai: Vec<(String, usize)> = dem.into_iter().collect();
-            loai.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-            let ds: Vec<String> = loai.iter().take(20).map(|(l, n)| format!("{l} {n}")).collect();
-            dong.push(format!("Đang hiện {} trong {} mục. Cả nhà có: {}", dong.len(), self.muc.len(), ds.join(", ")));
-        }
         dong.join("\n")
     }
 
@@ -1242,69 +1232,6 @@ impl TroLy {
         for t in &lenh.tim {
             let ds = l.liet_ke(t, &[]);
             doc.push(if ds.is_empty() { format!("Tìm «{t}»: không có mục nào.") } else { format!("Tìm «{t}»:\n{ds}") });
-        }
-        if let Some(e) = &lenh.loc_loi {
-            doc.push(e.clone());
-        }
-        for dk in &lenh.loc {
-            let loai = dk["loai"].as_str().unwrap_or_default().trim();
-            let chu = |k: &str| dk.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-            let (dang, khu, ten) = (chu("dang"), chu("khu"), chu("ten"));
-            let khop_chu = |can: Option<&str>, co: Option<&str>| can.is_none_or(|c| {
-                let tu = tach_tu_dau(c);
-                co.is_some_and(|s| { let s = tach_tu_dau(s); tu.iter().all(|t| s.iter().any(|x| khop_chac(t, x) >= 1.0)) })
-            });
-            let cua_loai: Vec<&Map<String, Value>> = l.muc.iter().filter(|m| m.get("loai").and_then(Value::as_str) == Some(loai)).collect();
-            if cua_loai.is_empty() {
-                let mut dem: BTreeMap<String, usize> = BTreeMap::new();
-                for m in &l.muc {
-                    *dem.entry(m.get("loai").and_then(Value::as_str).unwrap_or("khác").to_string()).or_default() += 1;
-                }
-                let ds: Vec<String> = dem.iter().map(|(l2, n)| format!("{l2} {n}")).collect();
-                doc.push(format!("Lọc loại «{loai}»: không có loại này. Các loại đang có: {}", ds.join(", ")));
-                continue;
-            }
-            let (mut mat, mut chua) = (0_usize, 0_usize);
-            let mut khop: Vec<&Map<String, Value>> = Vec::new();
-            for m in &cua_loai {
-                if !khop_chu(khu, m.get("khu").and_then(Value::as_str)) || !khop_chu(ten, m.get("ten").and_then(Value::as_str)) {
-                    continue;
-                }
-                let tt = m.get("trang_thai");
-                if tt.is_some_and(|t| t.get("mat_ket_noi") == Some(&Value::Bool(true))) {
-                    mat += 1;
-                    continue;
-                }
-                let gt = tt.and_then(|t| t.get("gia_tri")).and_then(Value::as_str);
-                if gt.is_none() && dang.is_some() {
-                    chua += 1;
-                    continue;
-                }
-                if dang.is_none_or(|d| gt == Some(d)) {
-                    khop.push(m);
-                }
-            }
-            let co_chu = khop.iter().any(|m| ["trang_thai", "thuoc_tinh"].iter().filter_map(|k| m.get(*k)).any(co_cau)
-                || m.get("thuoc_tinh").and_then(|t| t.get("ten_may_tu_khai")).and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
-            l.da_doc_ngoai |= co_chu;
-            l.co_chu_ngoai |= co_chu;
-            let mut dong = vec![format!(
-                "Lọc loại «{loai}»: tổng {} mục, khớp {}, mất kết nối {mat}, chưa đọc được {chua}.",
-                cua_loai.len(),
-                khop.len()
-            )];
-            for m in khop.iter().take(60) {
-                let tt = m.get("trang_thai").map(|v| giao_thuc::ta_trang_thai(v, 200)).unwrap_or_default();
-                let tt = if loai == "automation" && tt == "on" { "đang cho phép tự chạy".to_string() }
-                    else if loai == "automation" && tt == "off" { "đang tắt tự chạy".to_string() } else { tt };
-                dong.push(format!("{} | {} | {}", ten_muc(m), m.get("khu").and_then(Value::as_str).unwrap_or(""), tt));
-            }
-            if khop.len() > 60 {
-                dong.push(format!("(còn {} mục khớp chưa hiện)", khop.len() - 60));
-            }
-            let chu = dong.join("\n");
-            l.du_lieu.push((format!("lọc {loai}"), chu.clone()));
-            doc.push(l.cat(chu));
         }
         for t in &lenh.tim_lai {
             let ds = self.kho.tim_cu(&ng.khoa, t, 8).unwrap_or_default();
