@@ -115,6 +115,11 @@ async fn phuc_vu(so: So, tcp: TcpStream) {
                 vec![sk(json!({"type": "session.created"})), sk(json!({"type": "conversation.attached", "conversation": {"id": "s1"}}))]
             }
             Some("response.create") if tk.starts_with("het") && che_do == "fast" => {
+                if tk == "het-chat-doi-phien" {
+                    while !so.lock().expect("khoá").is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                }
                 vec![sk(json!({"type": "response.grok.output", "output": {"stream_error": {"kind": "usage_limit_reached"}}}))]
             }
             Some("response.create") => {
@@ -123,7 +128,20 @@ async fn phuc_vu(so: So, tcp: TcpStream) {
             }
             Some(_) => vec![],
             None if noi_dung["type"] == "reset" => vec![],
+            None if tk == "het-doi-phien" && noi_dung["properties"]["enable_pro"] == true => {
+                // Bài thử xoá sổ sau khi thay phiên rồi mới cho bản nét báo hết lượt.
+                while !so.lock().expect("khoá").is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                vec![json!({"type": "error", "err_code": "rate_limit_exceeded"})]
+            }
             None if tk.starts_with("het") && noi_dung["properties"]["enable_pro"] == true => vec![json!({"type": "error", "err_code": "rate_limit_exceeded"})],
+            None if noi_dung["text"] == "blob hỏng" => vec![anh("a", 100, "%%%"), xong("a", false)],
+            None if noi_dung["text"] == "blob rỗng" => vec![anh("a", 100, ""), xong("a", false)],
+            None if noi_dung["text"] == "ảnh thừa hỏng" => vec![
+                anh("a", 50, "bmhhcA=="), anh("b", 100, "%%%"), xong("b", false),
+                anh("a", 100, PNG_B64), xong("a", false),
+            ],
             None => {
                 let chan = noi_dung["text"] == "cấm";
                 vec![anh("a", 50, "bmhhcA=="), anh("a", 100, PNG_B64), xong("a", chan)]
@@ -206,6 +224,37 @@ async fn chat(app: &Router, model: &str, noi_dung: Value) -> (u16, String) {
 async fn anh(app: &Router, prompt: &str) -> (u16, Value) {
     let (ma, t) = goi(app, "/v1/images/generations", json!({"model": "grok/imagine", "prompt": prompt, "size": "1024x1792"})).await;
     (ma, serde_json::from_str(&t).expect("json"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn anh_xong_co_blob_hong_hoac_rong_thi_bao_loi_nguon() {
+    let (_t, _so, app) = dung(&["tk-gia"]).await;
+    for prompt in ["blob hỏng", "blob rỗng"] {
+        let (ma, v) = anh(&app, prompt).await;
+        assert_eq!(ma, 502, "{prompt}: {v}");
+        assert!(v["error"]["code"] != "timeout", "{prompt}: {v}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn anh_thua_hong_van_tra_du_anh_tot() {
+    let (_t, _so, app) = dung(&["tk-gia"]).await;
+    let (ma, v) = anh(&app, "ảnh thừa hỏng").await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["data"].as_array().expect("ảnh").len(), 1);
+    assert_eq!(v["data"][0]["b64_json"], PNG_B64);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn model_hong_thi_tu_choi_con_thieu_tep_van_goi_duoc() {
+    let (tam, so, app) = dung(&["tk-gia"]).await;
+    assert_eq!(anh(&app, "hình tròn").await.0, 200);
+    so.lock().expect("khoá").clear();
+    fs::write(tam.0.join("model.json"), b"{").expect("ghi JSON hỏng");
+    assert_ne!(anh(&app, "hình tròn").await.0, 200);
+    assert!(so.lock().expect("khoá").is_empty(), "không gọi nguồn khi cài đặt model hỏng");
+    fs::remove_file(tam.0.join("model.json")).expect("xoá");
+    assert_eq!(anh(&app, "hình tròn").await.0, 200);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -506,6 +555,52 @@ async fn kiem_phien_phan_biet_nguon_truc_trac_voi_phien_chet() {
     for (sso, tam_thoi) in [("nguon-loi", true), ("chet-a", false)] {
         assert_eq!(n.kiem_phien(&json!({"cookies": {"sso": sso}})).await.expect_err("phải hỏng").tam_thoi, tam_thoi, "{sso}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ve_ban_thuong_ghi_loi_dung_phien_vua_thay() {
+    let (_t, so, state) = dung_state(&[], None, None).await;
+    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "grok-web").expect("Grok Web");
+    let dat = |sso: &str| {
+        let phien = json!({"tk-gia": {"du_lieu": {"cookies": {"sso": sso}}}});
+        n.nap_phien(phien.as_object().expect("phiên"));
+    };
+    dat("het-doi-phien");
+    let app = tao_router(state);
+    let ve = tokio::spawn(async move { anh(&app, "hình tròn").await });
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !so.lock().expect("khoá").iter().any(|(_, v)| v["item"]["content"][0]["properties"]["enable_pro"] == true) {
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("đã yêu cầu bản nét");
+    dat("ve-chet-moi");
+    assert!(n.phien_hong().is_empty());
+    so.lock().expect("khoá").clear();
+    assert_ne!(ve.await.expect("lượt vẽ").0, 200);
+    assert_eq!(n.phien_hong(), ["tk-gia"], "bản thường bị từ chối bằng chính phiên mới");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_het_luot_phien_cu_khong_ghi_nghi_phien_moi() {
+    let (_t, so, state) = dung_state(&[], None, None).await;
+    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "grok-web").expect("Grok Web");
+    let dat = |sso: &str| {
+        let phien = json!({"tk-gia": {"du_lieu": {"cookies": {"sso": sso, "x-userid": format!("u-{sso}")}}}});
+        n.nap_phien(phien.as_object().expect("phiên"));
+    };
+    dat("het-chat-doi-phien");
+    let app = tao_router(state);
+    let cu = app.clone();
+    let luot = tokio::spawn(async move { chat(&cu, "grok/fast", json!("câu đầu")).await });
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !so.lock().expect("khoá").iter().any(|(_, v)| v["event"]["type"] == "response.create") {
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("phiên cũ đã gửi câu hỏi");
+    dat("phien-moi");
+    so.lock().expect("khoá").clear();
+    assert_eq!(luot.await.expect("lượt cũ").0, 429);
+    assert_eq!(chat(&app, "grok/fast", json!("câu sau")).await, (200, "fast phien-moi".into()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
