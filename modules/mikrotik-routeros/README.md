@@ -1,4 +1,8 @@
-# Module mikrotik-routeros — Kiểm soát mạng LAN từ router MikroTik (CHỈ ĐỌC)
+# Module mikrotik-routeros — Kiểm soát mạng LAN từ router MikroTik (mặc định chỉ đọc)
+
+Bản Rust có tài khoản điều khiển riêng thì gửi nhịp `w2a-nhip` ngay khi chạy nền và mỗi 60 giây nếu còn giới hạn. Nhịp hết hạn sau 180 giây hoặc mất khi router khởi động lại. Lịch `w2a-tu-go` kiểm mỗi phút, tắt luật chặn/chờ duyệt và bỏ tốc độ trên lease mang dấu `w2a-td-`. Tốc độ chủ nhà đặt không có dấu được giữ nguyên.
+
+Khi gửi và kiểm lại nhịp thành công, web2api đặt lại tốc độ đã bị gỡ theo dấu và bật lại luật chặn còn đối tượng. Nếu có Netwatch, luật chờ duyệt đã tắt cần chủ nhà bật lại vì không phân biệt được nguồn tắt luật. Bỏ giới hạn cuối cùng thì xoá lịch và nhịp.
 
 Nguồn thiết bị và cảm biến mạng cho web2api qua RouterOS API (giao thức câu-từ nhị phân, TLS cổng `8729` mặc định):
 - Bảng DHCP lease (`/ip/dhcp-server/lease/print`) và bảng host (`/interface/bridge/host/print`) gộp theo MAC thành thực thể chuẩn thiết bị C1 (`loai="may_mang"`, `thuoc_tinh.mac`) cho sổ thiết bị của lõi. Tự động dọn máy vắng mặt quá N ngày (mặc định 14).
@@ -7,7 +11,7 @@ Nguồn thiết bị và cảm biến mạng cho web2api qua RouterOS API (giao 
 - WireGuard peers (`/interface/wireguard/peers/print`): trạng thái kết nối và thời gian bắt tay gần nhất.
 - Kid Control (`/ip/kid-control/device/print`): tốc độ nhận/gửi của từng máy nếu bật.
 
-## Chỉ đọc theo cấu tạo
+## Bản Python chỉ đọc theo cấu tạo
 
 - Lớp client (`routeros.py`) giới hạn tập lệnh trong danh sách cho phép CỐ ĐỊNH gồm 7 đường:
   `/ip/dhcp-server/lease/print`, `/interface/bridge/host/print`, `/interface/print`,
@@ -55,5 +59,5 @@ Nguồn thiết bị và cảm biến mạng cho web2api qua RouterOS API (giao 
 
 ## Giới hạn
 
-- CHỈ ĐỌC: `thuc_hien` luôn từ chối; muốn điều khiển router thì dùng module khác.
+- Bản Python chỉ đọc; bản Rust chỉ ghi khi có tài khoản điều khiển riêng.
 - Chưa kiểm với router MikroTik thật (chỉ kiểm với máy chủ RouterOS giả dựng bằng thư viện chuẩn trong test).

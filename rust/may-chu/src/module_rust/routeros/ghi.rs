@@ -18,6 +18,11 @@ pub const QUEN: &str = "w2a-quen";
 pub const CHAN: &str = "w2a-chan";
 /// Nhãn của mục Netwatch tự mở cổng khi máy chủ web2api chết.
 pub const NHAN_CANH: &str = "w2a: tu mo khi may chu chet";
+/// Danh sách nhịp sống: mục tạm 180 giây, mất nhịp quá 3 phút router tự gỡ giới hạn.
+pub const NHIP: &str = "w2a-nhip";
+pub const NHAN_LICH: &str = "w2a: tu go khi mat nhip";
+/// Dấu tốc độ trên lease: `w2a-td-<lên>k-<xuống>k`.
+pub const DAU_TOC_DO: &str = "w2a-td-";
 
 /// Ghi chú của mục giữ địa chỉ cũ của máy vừa bị xoá, tới khi hết hạn thuê.
 pub const NHAN_XOA: &str = "w2a: may vua xoa";
@@ -69,6 +74,9 @@ pub enum LenhGhi {
     LeaseDanhSach(MaDong, Vec<String>),
     /// (tải lên, tải xuống) tính bằng kbit/s; 0 là không giới hạn chiều đó; `None` là bỏ giới hạn.
     LeaseTocDo(MaDong, Option<(u32, u32)>),
+    /// Danh sách (kèm dấu tốc độ) và tốc độ trong cùng một lệnh ghi: không có khoảnh khắc nào
+    /// giới hạn còn trên router mà dấu đã mất, hay dấu còn mà tốc độ chưa áp.
+    LeaseDanhSachTocDo(MaDong, Vec<String>, Option<(u32, u32)>),
     LeaseTen(MaDong, String),
     LeaseThoiTuChoi(MaDong),
     LeaseXoa(MaDong),
@@ -95,6 +103,11 @@ pub enum LenhGhi {
     DnsVe { tcp: bool, dns: Ipv4Addr, mang: MangCon },
     NatXoa(MaDong),
     CanhDnsThem(Ipv4Addr),
+    /// Lịch chạy mỗi phút tự gỡ giới hạn khi mất nhịp; script cố định, không nhận từ ngoài.
+    LichThem,
+    LichXoa(MaDong),
+    /// Gia hạn mục nhịp sống thêm 180 giây.
+    NhipGiaHan(MaDong),
 }
 
 /// Dải địa chỉ dạng `192.0.2.0/24`.
@@ -123,8 +136,13 @@ fn script_dns(tat: &str) -> String {
     )
 }
 
-/// Script Netwatch chạy khi không gọi được máy chủ. Chờ 90 giây rồi kiểm lại, để khởi động lại máy chủ không làm mở cổng. Chỉ TẮT luật
-/// chờ duyệt và thả địa chỉ của máy vừa xoá; máy bị chặn vẫn bị chặn.
+/// Script lịch chạy: mất nhịp thì tắt luật chặn/chờ duyệt và bỏ rate-limit của lease có dấu tốc độ.
+pub(crate) fn script_tu_go() -> &'static str {
+    ":if ([:len [/ip/firewall/address-list/find list=\"w2a-nhip\"]] = 0) do={ :foreach i in=[/ip/firewall/filter/find (comment=\"w2a: chan may\" or comment=\"w2a: cho duyet\") and !disabled] do={ /ip/firewall/filter/set $i disabled=yes }; :foreach i in=[/ip/dhcp-server/lease/find] do={ :local l [:tostr [/ip/dhcp-server/lease/get $i address-lists]]; :local t [:tostr [/ip/dhcp-server/lease/get $i rate-limit]]; :if (([:typeof [:find $l \"w2a-td-\"]] = \"num\") && ([:len $t] > 0)) do={ /ip/dhcp-server/lease/set $i rate-limit=\"\" } } }"
+}
+
+/// Netwatch chờ 90 giây rồi kiểm lại, chỉ tắt luật chờ duyệt và thả địa chỉ của máy vừa xoá.
+/// Lịch tự gỡ xử lý riêng luật chặn và tốc độ khi mất nhịp quá 3 phút.
 fn script_mo() -> String {
     format!(
         ":delay 90s; :if ([/tool/netwatch/get [find comment=\"{NHAN_CANH}\"] status] = \"down\") do={{ /ip/firewall/filter/set [find \
@@ -145,6 +163,10 @@ impl LenhGhi {
             Self::LeaseTocDo(m, t) => {
                 let v = t.map_or_else(String::new, |(len, xuong)| format!("{}/{}", kbit(len), kbit(xuong)));
                 vec!["/ip/dhcp-server/lease/set".into(), id(m), format!("=rate-limit={v}")]
+            }
+            Self::LeaseDanhSachTocDo(m, ds, t) => {
+                let v = t.map_or_else(String::new, |(len, xuong)| format!("{}/{}", kbit(len), kbit(xuong)));
+                vec!["/ip/dhcp-server/lease/set".into(), id(m), format!("=address-lists={}", ds.join(",")), format!("=rate-limit={v}")]
             }
             Self::LeaseTen(m, ten) => vec!["/ip/dhcp-server/lease/set".into(), id(m), format!("=comment={}", sach(ten, 60))],
             Self::LeaseThoiTuChoi(m) => vec!["/ip/dhcp-server/lease/set".into(), id(m), "=block-access=no".into()],
@@ -217,6 +239,17 @@ impl LenhGhi {
                 format!("=comment={NHAN_DNS}"),
             ],
             Self::NatXoa(m) => vec!["/ip/firewall/nat/remove".into(), id(m)],
+            Self::LichThem => vec![
+                "/system/scheduler/add".into(),
+                "=name=w2a-tu-go".into(),
+                "=interval=1m".into(),
+                "=start-time=startup".into(),
+                "=policy=read,write".into(),
+                format!("=comment={NHAN_LICH}"),
+                format!("=on-event={}", script_tu_go()),
+            ],
+            Self::LichXoa(m) => vec!["/system/scheduler/remove".into(), id(m)],
+            Self::NhipGiaHan(m) => vec!["/ip/firewall/address-list/set".into(), id(m), "=timeout=180s".into()],
             Self::CanhDnsThem(dns) => vec![
                 "/tool/netwatch/add".into(),
                 format!("=comment={NHAN_CANH_DNS}"),
@@ -248,6 +281,7 @@ mod tests {
         let m = || MaDong("*1F".into());
         vec![
             LenhGhi::LeaseTinh(m()), LenhGhi::LeaseDanhSach(m(), vec![QUEN.into()]), LenhGhi::LeaseTocDo(m(), Some((512, 0))),
+            LenhGhi::LeaseDanhSachTocDo(m(), vec![QUEN.into(), "w2a-td-512k-0k".into()], Some((512, 0))),
             LenhGhi::LeaseTen(m(), "Điện thoại\n=.id=*2".into()), LenhGhi::LeaseThoiTuChoi(m()), LenhGhi::LeaseXoa(m()),
             LenhGhi::MayChuDanhSach(m(), vec![CHO.into()]), LenhGhi::CauArpThuong(m()), LenhGhi::LuatThem(Luat::ChoDuyet, Some(m())),
             LenhGhi::LuatThem(Luat::Chan, None), LenhGhi::LuatBat(m()), LenhGhi::LuatXoa(m()), LenhGhi::MucThem { danh_sach: CHAN, ip: Ipv4Addr::new(192, 0, 2, 9), giay: 60, ghi_chu: NHAN_XOA },
@@ -256,6 +290,7 @@ mod tests {
             LenhGhi::DnsChuyen { tcp: false, dns: Ipv4Addr::new(192, 0, 2, 5), cong: "lan".into() },
             LenhGhi::DnsVe { tcp: true, dns: Ipv4Addr::new(192, 0, 2, 5), mang: MangCon(Ipv4Addr::new(192, 0, 2, 0), 24) },
             LenhGhi::CanhDnsThem(Ipv4Addr::new(192, 0, 2, 5)),
+            LenhGhi::LichThem, LenhGhi::LichXoa(m()), LenhGhi::NhipGiaHan(m()),
         ]
     }
 
@@ -266,7 +301,7 @@ mod tests {
             let duong = &c[0];
             assert!(
                 ["/ip/dhcp-server/", "/interface/bridge/set", "/ip/firewall/filter/", "/ip/firewall/address-list/", "/ip/firewall/connection/remove", "/tool/netwatch/",
-                    "/interface/wireguard/set", "/interface/wireguard/peers/set", "/ip/firewall/mangle/set", "/ip/firewall/nat/"]
+                    "/interface/wireguard/set", "/interface/wireguard/peers/set", "/ip/firewall/mangle/set", "/ip/firewall/nat/", "/system/scheduler/add", "/system/scheduler/remove"]
                     .iter().any(|p| duong.starts_with(p)),
                 "{duong}"
             );
