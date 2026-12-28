@@ -145,6 +145,8 @@ struct MucCauChi {
     opened_at: Option<Instant>,
     muc_nghi: u32,
     tran_nghi: Option<f64>,
+    // Quyền thăm dò từ xa tách khỏi trần nghỉ: guard giữ tới khi có kết quả hoặc bị hủy.
+    tham_do_tu_xa: bool,
     probe_in_progress: bool,
     probe_started_at: Option<Instant>,
     loi_cuoi: String,
@@ -162,6 +164,7 @@ impl Default for MucCauChi {
             opened_at: None,
             muc_nghi: 0,
             tran_nghi: None,
+            tham_do_tu_xa: false,
             probe_in_progress: false,
             probe_started_at: None,
             loi_cuoi: String::new(),
@@ -202,7 +205,7 @@ impl BoCauChi {
         }
         // Lượt từ xa giữ quyền thăm dò cùng lượt gọi; lượt cục bộ hết hạn sau 30 giây như trước.
         if st.probe_in_progress
-            && (st.tran_nghi.is_some()
+            && (st.tham_do_tu_xa
                 || st.probe_started_at.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(30)))
         {
             return "dang_tham_do";
@@ -258,17 +261,37 @@ impl BoCauChi {
         }
         let vua_nua_mo = st.trang_thai == TrangThaiMo::Mo;
         st.trang_thai = TrangThaiMo::NuaMo;
+        st.tham_do_tu_xa = false;
         st.probe_in_progress = true;
         st.probe_started_at = Some(now);
         Some(("tham_do", vua_nua_mo))
     }
 
+    /// Chiếm quyền thăm dò từ xa nguyên tử dưới cùng khoá cầu chì; quyền này không hết hạn theo đồng hồ.
+    pub(crate) fn chiem_tu_xa(
+        &mut self,
+        module: &str,
+        viec: &str,
+        now: Instant,
+        nghi_giay: f64,
+    ) -> Option<(&'static str, bool)> {
+        let kq = self.chiem(module, viec, now, nghi_giay)?;
+        if kq.0 == "tham_do"
+            && let Some(st) = self.states.get_mut(&(module.to_string(), viec.to_string()))
+        {
+            st.tham_do_tu_xa = true;
+        }
+        Some(kq)
+    }
+
+    /// Nhả quyền thăm dò trung tính hoặc khi hủy; không sửa mốc mở mạch hay bộ đếm.
     pub(crate) fn tha(&mut self, module: &str, viec: &str) {
         if let Some(st) = self
             .states
             .get_mut(&(module.to_string(), viec.to_string()))
         {
             st.probe_in_progress = false;
+            st.tham_do_tu_xa = false;
         }
     }
 
@@ -284,6 +307,7 @@ impl BoCauChi {
 
     fn dong(st: &mut MucCauChi) -> bool {
         st.probe_in_progress = false;
+        st.tham_do_tu_xa = false;
         st.muc_nghi = 0;
         let vua_dong = st.trang_thai != TrangThaiMo::Dong;
         st.trang_thai = TrangThaiMo::Dong;
@@ -315,6 +339,7 @@ impl BoCauChi {
         st.loi_cuoi = loi_da_che.chars().take(200_usize).collect();
         st.ma_loi_cuoi = Some(ma);
         st.probe_in_progress = false;
+        st.tham_do_tu_xa = false;
         let tham_do = st.trang_thai == TrangThaiMo::NuaMo;
         if tham_do {
             // Nghỉ cơ sở ít nhất một giây.
@@ -1915,10 +1940,18 @@ impl GiuThamDo {
         module: &str,
         viec: &'static str,
     ) -> Result<Self, LoiApi> {
-        let nghi = thoi_gian_nghi_cau_chi();
+        Self::chiem_tu_xa_luc(state, module, viec, Instant::now(), thoi_gian_nghi_cau_chi())
+    }
+
+    fn chiem_tu_xa_luc(
+        state: &AppState,
+        module: &str,
+        viec: &'static str,
+        now: Instant,
+        nghi: f64,
+    ) -> Result<Self, LoiApi> {
         let mut cc = giu(&state.quan_tri.combo.cau_chi);
-        let now = Instant::now();
-        let Some((loai, _)) = cc.chiem(module, viec, now, nghi) else {
+        let Some((loai, _)) = cc.chiem_tu_xa(module, viec, now, nghi) else {
             return Err(cc.loi_dang_nghi(module, viec, now, nghi));
         };
         let mut g = Self::moi(state, module.to_string(), viec);
@@ -1965,13 +1998,9 @@ impl GiuThamDo {
             }
             self.active = false;
         } else if self.active && (400..500).contains(&ma) {
-            // 4xx/429 là kết quả trung tính: nhả quyền thăm dò, mạch chờ lượt thăm dò kế,
-            // không tăng/xoá chuỗi lỗi hay mức nghỉ, không ghi thành công.
-            if let Some(st) = cc.states.get_mut(&(self.module.clone(), self.viec.to_string())) {
-                st.probe_in_progress = false;
-                st.trang_thai = TrangThaiMo::Mo;
-                st.opened_at = None;
-            }
+            // 4xx/429 là kết quả trung tính: chỉ nhả quyền thăm dò bằng tha, mạch chờ lượt kế,
+            // không sửa mốc mở mạch, chuỗi lỗi hay mức nghỉ, không ghi thành công.
+            cc.tha(&self.module, self.viec);
             self.active = false;
         } else if (500..600).contains(&ma) {
             if let Some((so_loi, ma_mo)) = cc.ghi_loi_tu_xa(
@@ -1982,7 +2011,11 @@ impl GiuThamDo {
             }
             self.active = false;
         }
-        // Ghi xong mới trả vé: lượt xếp hàng kế tiếp thấy mạch đã cập nhật.
+        // Cập nhật mạch hoặc nhả quyền thăm dò xong mới trả vé, kể cả kết quả trung tính.
+        if self.active {
+            cc.tha(&self.module, self.viec);
+            self.active = false;
+        }
         drop(cc);
         self.ve = None;
     }
@@ -2600,6 +2633,30 @@ mod tests {
             da_ghi: false,
         };
         let tre = cong_giay(sau, 120.0);
+        {
+            // Fixture đúng đường từ xa: ba lỗi từ xa mở mạch, các luồng tranh một quyền thăm dò bằng Instant giả lập.
+            let mo = tre - Duration::from_secs(180);
+            let mut cc = giu(&quan_tri.combo.cau_chi);
+            cc.states.remove(&("m1".to_string(), "chat".to_string()));
+            for _ in 0..3 {
+                let _ = cc.ghi_loi_tu_xa("m1", "chat", 502, "lỗi giả", false, 3, mo);
+            }
+            drop(cc);
+            let thang = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|pham_vi| {
+                for _ in 0..8 {
+                    pham_vi.spawn(|| {
+                        if giu(&quan_tri.combo.cau_chi)
+                            .chiem_tu_xa("m1", "chat", tre - Duration::from_secs(120), 60.0)
+                            .is_some()
+                        {
+                            thang.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    });
+                }
+            });
+            assert_eq!(thang.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
         assert!(giu(&quan_tri.combo.cau_chi).chiem("m1", "chat", tre, 60.0).is_none());
         let dang_cho = async move {
             let _giu = giu_luot;
