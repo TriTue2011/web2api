@@ -1329,10 +1329,10 @@ async fn vi_tri_chi_quan_tri_duoc_xem() {
     let (ma, v) = qt(&st, "GET", duong, Value::Null).await;
     assert_eq!(ma, 200, "{v}");
     let ds = v["vi_tri"].as_array().expect("vị trí");
-    assert_eq!(ds.len(), 4);
+    assert_eq!(ds.len(), 5);
     for (t, (ma, ten)) in ds.iter().zip([
         ("ke_hoach", "Lập kế hoạch"), ("viet", "Viết"),
-        ("kiem", "Kiểm"), ("soat", "Soát"),
+        ("kiem", "Kiểm"), ("test", "Test"), ("soat", "Soát"),
     ]) {
         assert_eq!(t["ma"], ma);
         assert_eq!(t["ten"], ten);
@@ -1341,7 +1341,7 @@ async fn vi_tri_chi_quan_tri_duoc_xem() {
             assert!(t[k].as_str().is_some_and(|s| !s.trim().is_empty()), "{t}");
         }
     }
-    assert_eq!(v["mui_ten"].as_array().expect("mũi tên").len(), 7);
+    assert_eq!(v["mui_ten"].as_array().expect("mũi tên").len(), 9);
     assert_eq!(v["so_vong"], json!({"mac_dinh":2,"toi_da":3}));
 }
 
