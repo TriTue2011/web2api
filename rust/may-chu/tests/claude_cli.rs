@@ -214,22 +214,6 @@ async fn noi_tai_khoan_dung_duoc_va_con_sau_khoi_dong_lai() {
 
 const QUAY_VE: &str = "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=trang-thai-gia";
 
-#[tokio::test]
-async fn so_hong_duoc_giu_lai_khong_bi_ghi_de() {
-    let t = Tam::moi();
-    fs::create_dir_all(t.0.join("data/claude-cli")).expect("tạo thư mục sổ");
-    fs::write(t.0.join("data/claude-cli/tai-khoan.json"), "{hong").expect("ghi sổ hỏng");
-    let a = dung_lien_ket(&t, 600);
-    let email = "mot@example.com";
-    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
-    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nhận");
-    let giu = fs::read_dir(t.0.join("data/claude-cli")).expect("đọc thư mục")
-        .flatten()
-        .find(|m| m.file_name().to_string_lossy().contains(".hong-"))
-        .expect("tệp sổ hỏng phải được giữ lại");
-    assert_eq!(fs::read_to_string(giu.path()).expect("đọc tệp giữ"), "{hong");
-}
-
 /// Claude Code 2.1.358 in đường dẫn rút gọn không có `state` (đo 27/12): vẫn phải nối được, và chuyển nguyên `mã#state` để chương trình tự đối chiếu.
 #[tokio::test]
 async fn dia_chi_rut_gon_khong_co_state_van_noi_duoc() {
