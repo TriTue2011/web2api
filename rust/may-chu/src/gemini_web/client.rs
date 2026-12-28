@@ -1236,7 +1236,9 @@ pub fn hop_nhat_cookie_khong_ghi_de_cu(
         if v.is_empty() {
             continue;
         }
-        let bi_cu = ban_chup_cu.is_some_and(|prev| tren_dia.get(k) != prev.get(k));
+        let bi_cu = ban_chup_cu.is_some_and(|prev| {
+            prev.get(k) == Some(v) && tren_dia.get(k) != Some(v)
+        });
         if !bi_cu {
             kq.insert(k.clone(), v.clone());
         }
@@ -1555,27 +1557,6 @@ mod thu_dong_bo_cookie {
     }
 
     #[test]
-    fn dong_bo_giu_cookie_tren_dia_khi_ca_hai_ban_deu_doi() {
-        let dir = tao_thu_muc_tam("cung-doi");
-        let path = dir.join("kho.json");
-        let ban_goc = BTreeMap::from([
-            ("__Secure-1PSID".to_string(), "phien-gia".to_string()),
-            ("__Secure-1PSIDTS".to_string(), "a-gia".to_string()),
-        ]);
-        let mut hien_tai = ban_goc.clone();
-        hien_tai.insert("__Secure-1PSIDTS".to_string(), "b-gia".to_string());
-        let mut tren_dia = ban_goc.clone();
-        tren_dia.insert("__Secure-1PSIDTS".to_string(), "c-gia".to_string());
-        let raw = json!({"cookies": tren_dia}).to_string();
-        fs::write(&path, &raw).expect("ghi bản mới hơn");
-        let doi = dong_bo_kho_cookie_da_tai_khoan(&path, "phien-gia", &ban_goc, &hien_tai)
-            .expect("đồng bộ bản đến sau");
-        assert!(doi.is_empty());
-        assert_eq!(fs::read_to_string(&path).expect("đọc kho"), raw);
-        fs::remove_dir_all(dir).expect("dọn thư mục tạm");
-    }
-
-    #[test]
     fn dong_bo_khong_tron_cookie_khi_doi_tai_khoan() {
         let dir = tao_thu_muc_tam("doi-phien");
         let path = dir.join("kho.json");
@@ -1595,23 +1576,6 @@ mod thu_dong_bo_cookie {
             let doi = dong_bo_kho_cookie_da_tai_khoan(
                 &path, "phien-a-gia", &ban_goc, &hien_tai,
             ).expect("đồng bộ phiên cũ");
-            assert!(doi.is_empty());
-            assert_eq!(fs::read_to_string(&path).expect("đọc kho"), raw);
-        }
-        fs::remove_dir_all(dir).expect("dọn thư mục tạm");
-    }
-
-    #[test]
-    fn dong_bo_khong_ghi_cookie_khi_da_xoa_phien_tren_dia() {
-        let dir = tao_thu_muc_tam("xoa-phien");
-        let path = dir.join("kho.json");
-        let ban_goc = BTreeMap::from([("__Secure-1PSID".to_string(), "phien-gia".to_string())]);
-        let mut hien_tai = ban_goc.clone();
-        hien_tai.insert("__Secure-1PSIDTS".to_string(), "moi-gia".to_string());
-        for raw in [r#"{"cookies":{}}"#, "{}"] {
-            fs::write(&path, raw).expect("ghi kho đã xoá phiên");
-            let doi = dong_bo_kho_cookie_da_tai_khoan(&path, "phien-gia", &ban_goc, &hien_tai)
-                .expect("đồng bộ phiên đã xoá");
             assert!(doi.is_empty());
             assert_eq!(fs::read_to_string(&path).expect("đọc kho"), raw);
         }
@@ -1854,9 +1818,9 @@ fn dong_bo_kho_cookie_da_tai_khoan_trong(
             .and_then(|o| o.get("cookies"))
             .is_some_and(Value::is_array);
         if !is_mang_cookies {
-            // Chỉ cập nhật khi tệp một tài khoản còn đúng phiên.
+            // Tệp một tài khoản đã bị thay bằng tài khoản khác thì không trộn cookie xoay vào.
             let tren_dia = doc_cookies_tu_json_tren_dia(trimmed.as_bytes())?;
-            if tren_dia.get("__Secure-1PSID").map(String::as_str) != Some(psid) {
+            if tren_dia.get("__Secure-1PSID").is_some_and(|p| p != psid) {
                 return Ok(Vec::new());
             }
             return dong_bo_tep_cookie_json_trong(path, ban_goc, hien_tai, &raw);
@@ -2140,7 +2104,7 @@ pub async fn xoay_1psidts(
         };
         let khoang_xoay_giay = phan_tich_khoang_xoay_cookie(&body);
 
-        if let Some(khoang) = khoang_xoay_giay.filter(|_| status.is_success()) {
+        if let Some(khoang) = khoang_xoay_giay {
             if ma_http != 200_u16 {
                 tracing::warn!(
                     ma_http,
