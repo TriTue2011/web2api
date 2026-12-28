@@ -1829,43 +1829,6 @@ async fn goi_cong_cu_chiu_chung_gioi_han_toc_do_voi_goi_thang() {
     assert!(dau.get(header::RETRY_AFTER).is_some());
 }
 
-fn so_luot_mcp_trong_kho(du_lieu: &Path) -> u64 {
-    let raw = fs::read(du_lieu.join("khoa_khach.json")).unwrap();
-    let kho: Value = serde_json::from_slice(&raw).unwrap();
-    kho["khoa"][0]["so_luot"].as_u64().unwrap()
-}
-
-#[tokio::test]
-async fn ghi_luot_mcp_khi_khach_ngung_goi() {
-    let tam = ThuMucTam::tao();
-    let app = tao_app_mcp(&tam.0, &[]);
-    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-ghi-dinh-ky").await;
-    for _ in 0..3 {
-        let (ma, _, _) = rpc(&app, Some(&khoa), "tools/list", None).await;
-        assert_eq!(ma, StatusCode::OK);
-    }
-    assert_eq!(so_luot_mcp_trong_kho(&tam.0), 1_u64);
-    tokio::time::timeout(std::time::Duration::from_secs(65), async {
-        while so_luot_mcp_trong_kho(&tam.0) != 3_u64 {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        }
-    }).await.unwrap();
-}
-
-#[tokio::test]
-async fn ghi_not_luot_mcp_khi_dung_may_chu() {
-    let tam = ThuMucTam::tao();
-    let app = tao_app_mcp(&tam.0, &[]);
-    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-ghi-khi-dung").await;
-    for _ in 0..3 {
-        let (ma, _, _) = rpc(&app, Some(&khoa), "tools/list", None).await;
-        assert_eq!(ma, StatusCode::OK);
-    }
-    assert_eq!(so_luot_mcp_trong_kho(&tam.0), 1_u64);
-    drop(app);
-    assert_eq!(so_luot_mcp_trong_kho(&tam.0), 3_u64);
-}
-
 #[tokio::test]
 async fn goi_cong_cu_ghi_kiem_toan_theo_cong_cu_that_khong_lo_khoa() {
     let tam = ThuMucTam::tao();

@@ -65,19 +65,18 @@ for dong in sys.stdin:
         if email == "het": hong(i, -32003, {"http_status": 429, "message": "subscription:free-usage-exhausted"}); continue
         gui(id=900, method="session/request_permission", params={})
         sys.stdin.readline()
-        # Đọc kịch bản trước khi gửi chữ: gửi rồi mới đọc thì lượt này có thể lấy mất kịch bản bài thử vừa ghi cho lượt sau.
-        kich_ban, ds = os.path.join(goc, "giua-cau"), []
+        for c in ("chào ", email): gui(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": c}}})
+        kich_ban = os.path.join(goc, "giua-cau")
         if os.path.exists(kich_ban):
             with open(kich_ban) as f: ds = f.read().splitlines()
-        for c in ("chào ", email): gui(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": c}}})
-        if ds:
-            with open(kich_ban, "w") as f: f.write("\n".join(ds[1:]))
-            if ds[0] == "dut": sys.exit(1)
-            if ds[0] == "treo": time.sleep(10)
-            if ds[0] == "cham": time.sleep(2)
-            if ds[0] == "400": hong(i, -32003, {"http_status": 400, "message": "invalid request"}); continue
-            if ds[0] == "429": hong(i, -32003, {"http_status": 429, "message": "subscription:free-usage-exhausted"}); continue
-            if ds[0] == "500": hong(i, -32003, {"http_status": 500, "message": "internal server error"}); continue
+            if ds:
+                with open(kich_ban, "w") as f: f.write("\n".join(ds[1:]))
+                if ds[0] == "dut": sys.exit(1)
+                if ds[0] == "treo": time.sleep(10)
+                if ds[0] == "cham": time.sleep(2)
+                if ds[0] == "400": hong(i, -32003, {"http_status": 400, "message": "invalid request"}); continue
+                if ds[0] == "429": hong(i, -32003, {"http_status": 429, "message": "subscription:free-usage-exhausted"}); continue
+                if ds[0] == "500": hong(i, -32003, {"http_status": 500, "message": "internal server error"}); continue
         gui(method="session/update", params={"update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "NGHI"}}})
         gui(id=i, result={"stopReason": "end_turn", "_meta": {"inputTokens": 500, "outputTokens": 7, "reasoningTokens": 3}})
     elif m == "_x.ai/billing":
