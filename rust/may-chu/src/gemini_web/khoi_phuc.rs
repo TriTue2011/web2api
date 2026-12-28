@@ -1306,7 +1306,7 @@ fn doc_bam_dong_cuoi(p: &Path) -> TrangThaiChuoiNhatKy {
         }
     }
 
-    if bi_cat_dau || co_dong_khong_hop_le || !thay_dong_co_du_lieu {
+    if co_dong_khong_hop_le || !thay_dong_co_du_lieu {
         TrangThaiChuoiNhatKy::KhongXacDinh
     } else {
         TrangThaiChuoiNhatKy::ChuaCoChuoi
