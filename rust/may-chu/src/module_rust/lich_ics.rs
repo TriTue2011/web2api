@@ -14,14 +14,10 @@ use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
-use super::cong_nha::CongNha;
-use super::kho_tep::KhoTep;
 use super::lich::{self, KetQua, Lich};
-use super::{BoiCanh, BoxFuture, CachGoi, ModuleRust, PhamVi, doc_mang, goi_http, sach};
+use super::{BoiCanh, BoxFuture, CachGoi, ModuleRust, PhamVi, goi_http, sach};
 use crate::chuyen_tiep_openai::ds_khoa;
-use crate::crypto::sha256_hex;
 use crate::quan_tri::thiet_bi::NguonThucThe;
-use crate::thoi_gian::unix_now_secs;
 
 const CHUYEN_HUONG_TOI_DA: usize = 3;
 /// Tải hỏng thì chừng này sau mới thử lại.
@@ -31,23 +27,9 @@ struct MotLich {
     ten: String,
     /// Chứa mã bí mật: không đưa vào câu lỗi, trạng thái hay nhật ký.
     url: String,
-    /// Mốc nhắc trước (phút) riêng của lịch này; rỗng là tắt nhắc.
-    nhac_truoc: Vec<i64>,
-    /// Mã ổn định của lịch suy từ đường dẫn đã băm, không chứa đường dẫn thô.
-    khoa: String,
     dem: Mutex<Dem>,
     /// Mỗi lúc một lượt tải cho mỗi lịch.
     dang_tai: tokio::sync::Mutex<()>,
-}
-
-/// Dấu nhắc bền vững: khoá nhắc → giờ bắt đầu buổi (giây Unix) để dọn dấu hết hạn.
-type KhoDau = BTreeMap<String, i64>;
-
-struct BuoiNhac {
-    tieu_de: String,
-    dia_diem: String,
-    bat_dau: i64,
-    moc: Vec<i64>,
 }
 
 #[derive(Default)]
@@ -65,141 +47,20 @@ struct LichIcs {
     giu: Duration,
     mui_gio: chrono_tz::Tz,
     cach: CachGoi,
-    nha: Option<CongNha>,
-    kho_dau: KhoTep<KhoDau>,
-}
-
-/// Thiếu mốc hoặc danh sách rỗng là tắt, không lấy mặc định của trợ lý.
-fn doc_moc_lich(v: Option<&Value>, ten: &str) -> Result<Vec<i64>, String> {
-    match v {
-        None => Ok(Vec::new()),
-        Some(Value::Array(a)) if a.is_empty() => Ok(Vec::new()),
-        Some(v @ Value::Array(_)) => super::tro_ly::doc_moc_nhac(v)
-            .map_err(|e| format!("Lịch «{ten}»: trường «nhac_truoc» sai: {e}")),
-        Some(_) => Err(format!("Lịch «{ten}»: trường «nhac_truoc» phải là danh sách số phút.")),
-    }
-}
-
-/// Đọc cấu hình từng lịch; đường dẫn vẫn ở trường bí mật riêng.
-fn doc_lich(cau_hinh: &Map<String, Value>, so: usize) -> Result<Vec<(String, Vec<i64>)>, String> {
-    let v = cau_hinh.get("ten_lich");
-    if v.is_some_and(|v| v.is_array() || v.as_str().is_some_and(|s| s.trim_start().starts_with('['))) {
-        let ds = doc_mang(v, "ten_lich")?;
-        if ds.len() != so {
-            return Err(format!("Có {} tên lịch nhưng {so} đường dẫn ICS; hai danh sách phải cùng số lượng và cùng thứ tự.", ds.len()));
-        }
-        if !doc_mang(cau_hinh.get("nhac_truoc"), "nhac_truoc")?.is_empty() {
-            return Err("Đã khai từng lịch trong «ten_lich» thì chỉ đặt «nhac_truoc» trong từng lịch.".into());
-        }
-        return ds.iter().enumerate().map(|(i, l)| {
-            let ten = l.get("ten").and_then(Value::as_str).map(|t| sach(t, 80))
-                .filter(|t| !t.is_empty())
-                .ok_or_else(|| format!("Lịch thứ {}: trường «ten» phải là tên lịch không rỗng.", i + 1))?;
-            let moc = doc_moc_lich(l.get("nhac_truoc"), &ten)?;
-            Ok((ten, moc))
-        }).collect();
-    }
-    let ten: Vec<&str> = v.and_then(Value::as_str).unwrap_or("").split([',', '\n']).map(str::trim).filter(|t| !t.is_empty()).collect();
-    if !ten.is_empty() && ten.len() != so {
-        return Err(format!("Có {} tên lịch nhưng {so} đường dẫn ICS; hai danh sách phải cùng số lượng và cùng thứ tự.", ten.len()));
-    }
-    let ten: Vec<String> = (0..so).map(|i| ten.get(i).map_or_else(|| format!("Lịch {}", i + 1), |t| sach(t, 80))).collect();
-    let moc = doc_nhac(cau_hinh, &ten)?;
-    Ok(ten.into_iter().zip(moc).collect())
-}
-
-/// Tương thích cấu hình cũ dùng hai danh sách cùng thứ tự.
-fn doc_nhac(cau_hinh: &Map<String, Value>, ten: &[String]) -> Result<Vec<Vec<i64>>, String> {
-    let ds = doc_mang(cau_hinh.get("nhac_truoc"), "nhac_truoc")?;
-    if ds.is_empty() {
-        return Ok(vec![Vec::new(); ten.len()]);
-    }
-    if ds.len() != ten.len() {
-        return Err(format!(
-            "Trường «nhac_truoc» có {} phần tử nhưng có {} lịch; hai danh sách phải cùng số lượng và cùng thứ tự.",
-            ds.len(),
-            ten.len()
-        ));
-    }
-    ds.iter()
-        .enumerate()
-        .map(|(i, v)| match v {
-            Value::Null => Ok(Vec::new()),
-            v => doc_moc_lich(Some(v), &ten[i]),
-        })
-        .collect()
-}
-
-/// Khoá dấu nhắc: phân biệt lịch, sự kiện, lần diễn ra và mốc phút; chỉ chứa bản băm.
-fn khoa_nhac(khoa_lich: &str, tieu_de: &str, dia_diem: &str, bat_dau: i64, moc: i64) -> String {
-    sha256_hex(format!("{khoa_lich}|{tieu_de}|{dia_diem}|{bat_dau}|{moc}").as_bytes())
-}
-
-/// Nhận quyền gửi một cụm mốc đã tới hạn bằng một lần cập nhật nguyên tử.
-/// Trả các khoá vừa nhận nếu được gửi; `None` nếu mốc gần nhất đã có dấu. Lỗi kho thì `Err`, nơi gọi bỏ lượt gửi.
-fn nhan_quyen(kho: &KhoTep<KhoDau>, khoa: &[String], bat_dau: i64, bay_gio: i64) -> Result<Option<Vec<String>>, String> {
-    kho.sua(|m| {
-        if bat_dau < bay_gio || khoa.is_empty() {
-            return None;
-        }
-        // Mỗi lần chỉ dọn ít dấu, giữ cả buổi đúng giờ.
-        let het: Vec<_> = m.iter().filter(|(_, gio)| **gio < bay_gio).take(128).map(|(k, _)| k.clone()).collect();
-        for k in het {
-            m.remove(&k);
-        }
-        let da_co = khoa.last().is_some_and(|k| m.contains_key(k));
-        let mut moi = Vec::new();
-        for k in khoa {
-            if m.insert(k.clone(), bat_dau).is_none() {
-                moi.push(k.clone());
-            }
-        }
-        if da_co { None } else { Some(moi) }
-    })
-}
-
-/// Trả lại quyền khi chắc chắn chưa gửi được, để lượt quét sau thử lại khi mốc còn hợp lệ.
-fn bo_quyen(kho: &KhoTep<KhoDau>, khoa: &[String]) {
-    let _ = kho.sua(|m| {
-        for k in khoa {
-            m.remove(k);
-        }
-    });
-}
-
-/// Các buổi có giờ cụ thể, chưa qua, đã tới ít nhất một mốc nhắc tại `bay_gio`.
-fn buoi_den_han(lich: &Lich, truoc: &[i64], bay_gio: DateTime<Utc>) -> Vec<BuoiNhac> {
-    if truoc.is_empty() {
-        return Vec::new();
-    }
-    // Mốc hẹn tính theo giây; `liet_ke` nhận cả hai biên, kể cả cửa sổ chỉ có một giây.
-    let Some(bay_gio) = DateTime::from_timestamp(bay_gio.timestamp(), 0) else { return Vec::new() };
-    let xa = truoc.iter().max().copied().unwrap_or(0);
-    let den = bay_gio + TimeDelta::minutes(xa);
-    lich::liet_ke(lich.su_kien.iter(), bay_gio, den)
-        .buoi
-        .into_iter()
-        .filter(|b| !b.sk.ca_ngay && b.bat_dau >= bay_gio)
-        .filter_map(|b| {
-            let moc = super::tro_ly::moc_nhac_lich(b.bat_dau.timestamp(), truoc, bay_gio.timestamp());
-            (!moc.is_empty()).then(|| BuoiNhac {
-                tieu_de: b.sk.tieu_de.clone(),
-                dia_diem: b.sk.dia_diem.clone(),
-                bat_dau: b.bat_dau.timestamp(),
-                moc,
-            })
-        })
-        .collect()
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     let url = ds_khoa(bc.cau_hinh.get("url_lich").unwrap_or(&Value::Null));
+    let ten: Vec<&str> = bc.chu("ten_lich").split([',', '\n']).map(str::trim).filter(|t| !t.is_empty()).collect();
     if url.is_empty() {
         return Err("Chưa nhập đường dẫn ICS nào (url_lich).".into());
     }
-    let lich = doc_lich(bc.cau_hinh, url.len())?;
+    if !ten.is_empty() && ten.len() != url.len() {
+        return Err(format!("Có {} tên lịch nhưng {} đường dẫn ICS; hai danh sách phải cùng số lượng và cùng thứ tự.", ten.len(), url.len()));
+    }
     let mut ds = Vec::new();
-    for (u, (ten, nhac_truoc)) in url.iter().zip(lich) {
+    for (i, u) in url.iter().enumerate() {
+        let ten = ten.get(i).map_or_else(|| format!("Lịch {}", i + 1), |t| sach(t, 80));
         // `webcal://` là kiểu ghi của nút «Đăng ký lịch», nội dung vẫn tải qua HTTPS.
         let u = u.strip_prefix("webcal://").map_or_else(|| u.clone(), |s| format!("https://{s}"));
         let dung = reqwest::Url::parse(&u).is_ok_and(|u| {
@@ -208,15 +69,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         if !dung {
             return Err(format!("Lịch «{ten}»: đường dẫn phải có dạng https://… và không kèm tài khoản."));
         }
-        let khoa = sha256_hex(u.as_bytes())[..16].to_string();
-        ds.push(Arc::new(MotLich {
-            ten,
-            url: u,
-            nhac_truoc,
-            khoa,
-            dem: Mutex::default(),
-            dang_tai: tokio::sync::Mutex::default(),
-        }));
+        ds.push(Arc::new(MotLich { ten, url: u, dem: Mutex::default(), dang_tai: tokio::sync::Mutex::default() }));
     }
     let mui = Some(bc.chu("mui_gio")).filter(|m| !m.is_empty()).unwrap_or("Asia/Ho_Chi_Minh");
     Ok(Arc::new(LichIcs {
@@ -234,8 +87,6 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
             het_gio: Duration::from_secs(25),
             tran_byte: 10 * 1024 * 1024,
         },
-        nha: bc.nha.clone(),
-        kho_dau: KhoTep::moi(bc.thu_muc.join("nhac_lich.json")),
     }))
 }
 
@@ -364,51 +215,6 @@ impl LichIcs {
     fn ma(&self) -> String {
         format!("{}.lich", self.tien_to)
     }
-
-    /// Một lượt quét nhắc: lịch nào lỗi tải thì bỏ lịch đó, không cản lịch khác; lỗi kho dấu thì bỏ lượt gửi để tránh trùng.
-    async fn quet_nhac(&self, bay_gio: i64) {
-        let Some(nha) = &self.nha else { return };
-        let luc = DateTime::from_timestamp(bay_gio, 0).unwrap_or_else(Utc::now);
-        for l in self.ds.iter().filter(|l| !l.nhac_truoc.is_empty()) {
-            let (ban, _) = l.lay(self.cach, self.mui_gio, self.giu, false).await;
-            let Some((_, lich)) = ban else { continue };
-            let truoc = l.nhac_truoc.clone();
-            let ds = tokio::task::spawn_blocking(move || buoi_den_han(&lich, &truoc, luc)).await.unwrap_or_default();
-            for b in ds {
-                let khoa: Vec<String> = b.moc.iter().map(|m| khoa_nhac(&l.khoa, &b.tieu_de, &b.dia_diem, b.bat_dau, *m)).collect();
-                let nhan = match nhan_quyen(&self.kho_dau, &khoa, b.bat_dau, bay_gio) {
-                    Ok(n) => n,
-                    Err(e) => {
-                        tracing::warn!(lich = %l.ten, loi = %e, "lich-ics: không ghi được dấu nhắc, bỏ lượt gửi");
-                        continue;
-                    }
-                };
-                let Some(moi) = nhan else { continue };
-                let con = (b.bat_dau - bay_gio + 59) / 60;
-                let gio = DateTime::from_timestamp(b.bat_dau, 0)
-                    .map(|t| t.with_timezone(&self.mui_gio).format("%H:%M %d/%m/%Y").to_string())
-                    .unwrap_or_default();
-                let tin = if con <= 0 {
-                    format!("⏰ Đến giờ họp: {} — {} lúc {gio}", l.ten, b.tieu_de)
-                } else {
-                    format!("⏰ Còn {con} phút: {} — {} lúc {gio}", l.ten, b.tieu_de)
-                };
-                // Nội dung lịch chỉ là chữ thông báo, không thành lệnh.
-                if let Err(e) = nha.bao(&self.id, &tin).await {
-                    // `bao` lỗi là chắc chắn chưa tin nào đi: trả quyền để lượt sau thử lại.
-                    bo_quyen(&self.kho_dau, &moi);
-                    tracing::warn!(lich = %l.ten, loi = %e, "lich-ics: chưa gửi được nhắc lịch");
-                }
-            }
-        }
-    }
-
-    async fn canh(&self) {
-        loop {
-            self.quet_nhac(unix_now_secs() as i64).await;
-            tokio::time::sleep(Duration::from_secs(15)).await;
-        }
-    }
 }
 
 impl ModuleRust for LichIcs {
@@ -437,12 +243,6 @@ impl ModuleRust for LichIcs {
 
     fn thiet_bi(self: Arc<Self>) -> Option<Arc<dyn NguonThucThe>> {
         Some(self)
-    }
-
-    fn chay_nen(&self) -> Option<BoxFuture<'_, ()>> {
-        // Chỉ canh khi có lịch bật nhắc và có cổng nhà để gửi; một vòng chung cho mọi lịch.
-        (self.nha.is_some() && self.ds.iter().any(|l| !l.nhac_truoc.is_empty()))
-            .then(|| Box::pin(self.canh()) as BoxFuture<'_, ()>)
     }
 }
 
@@ -518,192 +318,5 @@ impl NguonThucThe for LichIcs {
             };
             Ok(kq.map_or_else(|e| json!({"ok": false, "loi": e}), |v| json!({"ok": true, "ket_qua": v})))
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn cau_hinh(v: Value) -> Map<String, Value> {
-        v.as_object().cloned().unwrap_or_default()
-    }
-
-    #[test]
-    fn cau_hinh_cu_tat_va_sai() {
-        let ten = vec!["Nhà".to_string(), "Cơ quan".to_string()];
-        assert_eq!(doc_nhac(&cau_hinh(json!({})), &ten), Ok(vec![vec![], vec![]]), "cấu hình cũ thiếu trường là tắt");
-        assert_eq!(doc_nhac(&cau_hinh(json!({"nhac_truoc": []})), &ten), Ok(vec![vec![], vec![]]));
-        assert_eq!(
-            doc_nhac(&cau_hinh(json!({"nhac_truoc": [[60, 15], null]})), &ten),
-            Ok(vec![vec![60, 15], vec![]]),
-            "hai lịch mốc khác nhau, lịch thứ hai tắt"
-        );
-        assert_eq!(
-            doc_nhac(&cau_hinh(json!({"nhac_truoc": "[[30,0],[]]"})), &ten),
-            Ok(vec![vec![30, 0], vec![]]),
-            "chuỗi JSON từ ô nhập cũng đọc được"
-        );
-        let loi = doc_nhac(&cau_hinh(json!({"nhac_truoc": [[60], ["x"]]})), &ten).expect_err("sai phải báo");
-        assert!(loi.contains("Cơ quan") && loi.contains("nhac_truoc"), "{loi}");
-        assert!(doc_nhac(&cau_hinh(json!({"nhac_truoc": [[60]]})), &ten).is_err(), "thiếu phần tử là sai");
-    }
-
-    #[test]
-    fn cau_hinh_nhac_rieng_tung_lich() {
-        let doc = |v| doc_lich(&cau_hinh(v), 2);
-        let tat = vec![("Nhà".to_string(), vec![]), ("Cơ quan".to_string(), vec![])];
-        assert_eq!(doc(json!({"ten_lich": "Nhà, Cơ quan"})), Ok(tat.clone()));
-        assert_eq!(doc(json!({"ten_lich": [{"ten": "Nhà"}, {"ten": "Cơ quan", "nhac_truoc": []}]})), Ok(tat));
-        let ds = json!([
-            {"ten": "Nhà", "nhac_truoc": [15, 60, 15]},
-            {"ten": "Cơ quan", "nhac_truoc": [30, 0]}
-        ]);
-        let dung = vec![("Nhà".to_string(), vec![60, 15]), ("Cơ quan".to_string(), vec![30, 0])];
-        assert_eq!(doc(json!({"ten_lich": ds})), Ok(dung.clone()));
-        assert_eq!(doc(json!({"ten_lich": ds.to_string()})), Ok(dung));
-        for sai in [json!(15), json!("60,15"), json!(null), json!({}), json!([-1]), json!([10081]), json!([0,1,2,3,4,5,6]), json!(["bi-mat-gia"])] {
-            let loi = doc(json!({
-                "ten_lich": [{"ten": "Nhà"}, {"ten": "Cơ quan", "nhac_truoc": sai}],
-                "url_lich": ["https://lich.invalid/a", "https://lich.invalid/bi-mat-gia"]
-            })).expect_err("mốc sai");
-            assert!(loi.contains("Cơ quan") && loi.contains("nhac_truoc"), "{loi}");
-            assert!(!loi.contains("bi-mat-gia") && !loi.contains("https://"), "{loi}");
-        }
-    }
-
-    #[test]
-    fn hai_lich_khac_moc_va_bien_dung_gio() {
-        let lich = lich_gia("BEGIN:VEVENT\nUID:a\nDTSTART:20260706T090000Z\nSUMMARY:Họp\nEND:VEVENT");
-        let ds = doc_lich(&cau_hinh(json!({"ten_lich": [
-            {"ten": "Nhà", "nhac_truoc": [60, 15, 0]},
-            {"ten": "Cơ quan", "nhac_truoc": [30, 0]}
-        ]})), 2).expect("hai lịch");
-        let gio = "2026-07-06T09:00:00Z".parse::<DateTime<Utc>>().expect("giờ");
-        let xet = |i: usize, giay| buoi_den_han(&lich, &ds[i].1, gio + TimeDelta::seconds(giay));
-        assert!(xet(0, -3601).is_empty());
-        let xa = xet(0, -3600);
-        assert_eq!(xa.len(), 1, "đúng biên xa nhất");
-        assert_eq!(xa[0].moc, [60]);
-        assert!(xet(1, -3600).is_empty());
-        let gan = xet(1, -1800);
-        assert_eq!(gan.len(), 1);
-        assert_eq!(gan[0].moc, [30]);
-        let muon = xet(0, -600);
-        assert_eq!(muon.len(), 1, "lỡ nhiều mốc chỉ có một buổi");
-        assert_eq!(muon[0].moc, [60, 15]);
-        assert!(buoi_den_han(&lich, &[0], gio - TimeDelta::seconds(1)).is_empty());
-        let dung = buoi_den_han(&lich, &[0], gio);
-        assert_eq!(dung.len(), 1, "đúng giờ với duy nhất mốc 0");
-        assert_eq!(dung[0].moc, [0]);
-        assert_eq!(buoi_den_han(&lich, &[0], gio + TimeDelta::milliseconds(500)).len(), 1);
-        assert!(xet(0, 1).is_empty());
-        assert!(xet(1, 1).is_empty());
-    }
-
-    #[test]
-    fn khong_nhac_dung_ngay_ngoai_le() {
-        let lich = lich_gia(
-            "BEGIN:VEVENT\nUID:lap\nDTSTART:20260706T090000Z\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20260707T090000Z\nSUMMARY:Họp\nEND:VEVENT",
-        );
-        let dau = "2026-07-06T08:45:00Z".parse::<DateTime<Utc>>().expect("giờ");
-        let xet = |ngay| buoi_den_han(&lich, &[15], dau + TimeDelta::days(ngay));
-        assert_eq!(xet(0).len(), 1);
-        assert!(xet(1).is_empty(), "đúng ngày EXDATE");
-        assert_eq!(xet(2).len(), 1);
-        assert!(xet(3).is_empty());
-    }
-
-    #[test]
-    fn hai_ban_cung_kho_chi_mot_ban_nhan_quyen() {
-        let tep = std::env::temp_dir().join(format!("w2a-lich-quyen-{}.json", std::process::id()));
-        let _ = std::fs::remove_file(&tep);
-        let khoa = vec!["moc-60".to_string(), "moc-15".to_string()];
-        let chan = std::sync::Barrier::new(2);
-        let nhan = || {
-            let kho = KhoTep::moi(tep.clone());
-            chan.wait();
-            nhan_quyen(&kho, &khoa, 3600, 3000).expect("nhận quyền").is_some()
-        };
-        std::thread::scope(|s| {
-            let a = s.spawn(nhan);
-            let b = s.spawn(nhan);
-            assert_ne!(a.join().expect("lượt cũ"), b.join().expect("lượt mới"));
-        });
-        let kho = KhoTep::moi(tep.clone());
-        assert!(nhan_quyen(&kho, &khoa, 3600, 3001).expect("mở lại").is_none());
-        assert_eq!(kho.doc().expect("đọc dấu").len(), 2);
-        std::fs::remove_file(tep).expect("dọn kho");
-    }
-
-    #[test]
-    fn don_dau_co_gioi_han_va_giu_buoi_dung_gio() {
-        let tep = std::env::temp_dir().join(format!("w2a-lich-don-{}.json", std::process::id()));
-        let _ = std::fs::remove_file(&tep);
-        let kho = KhoTep::<KhoDau>::moi(tep.clone());
-        kho.sua(|m| {
-            for i in 0..300 {
-                m.insert(format!("cu-{i}"), 1);
-            }
-            m.insert("dung-gio".into(), 100_000);
-            m.insert("sap-toi".into(), 100_001);
-        }).expect("ghi dấu");
-        assert!(nhan_quyen(&kho, &["dung-gio".into()], 100_000, 100_000).expect("xét").is_none());
-        let dau = kho.doc().expect("đọc dấu");
-        assert_eq!(dau.len(), 302 - 128);
-        assert!(dau.contains_key("dung-gio") && dau.contains_key("sap-toi"));
-        assert!(nhan_quyen(&kho, &["da-qua".into()], 99_999, 100_000).expect("xét").is_none());
-        std::fs::remove_file(tep).expect("dọn kho");
-    }
-
-    fn lich_gia(than: &str) -> Lich {
-        lich::doc(
-            &format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", than.trim().replace('\n', "\r\n")),
-            chrono_tz::Asia::Ho_Chi_Minh,
-        )
-        .expect("lịch giả")
-    }
-
-    #[test]
-    fn moc_nhieu_buoi_lap_ngoai_le_ca_ngay_va_da_qua() {
-        // Họp hằng ngày 09:00Z từ 01/01/2026, bỏ buổi 02/01; thêm sự kiện cả ngày và buổi đã qua.
-        let l = lich_gia(
-            "BEGIN:VEVENT\nUID:a\nSUMMARY:Họp\nDTSTART:20260101T090000Z\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20260102T090000Z\nEND:VEVENT\n\
-             BEGIN:VEVENT\nUID:b\nSUMMARY:Cả ngày\nDTSTART;VALUE=DATE:20260103\nEND:VEVENT\n\
-             BEGIN:VEVENT\nUID:c\nSUMMARY:Đã qua\nDTSTART:20251231T090000Z\nEND:VEVENT",
-        );
-        let luc = |s: &str| DateTime::parse_from_rfc3339(s).expect("giờ").with_timezone(&Utc);
-        // 08:50 ngày 03/01: buổi lặp còn lại tới mốc 60 và 15, không dồn buổi bị loại hay cả ngày.
-        let ds = buoi_den_han(&l, &[60, 15, 0], luc("2026-01-03T08:50:00Z"));
-        assert_eq!(ds.len(), 1);
-        assert_eq!((ds[0].tieu_de.as_str(), ds[0].moc.as_slice()), ("Họp", [60, 15].as_slice()));
-        // Trước mốc xa nhất thì chưa nhắc; đúng giờ thì mốc 0 tới hạn.
-        assert!(buoi_den_han(&l, &[60, 15, 0], luc("2026-01-03T07:59:00Z")).is_empty());
-        assert_eq!(buoi_den_han(&l, &[60, 15, 0], luc("2026-01-03T09:00:00Z"))[0].moc, vec![60, 15, 0]);
-        // Sau giờ họp thì không nhắc bù.
-        assert!(buoi_den_han(&l, &[60, 15, 0], luc("2026-01-03T09:01:00Z")).is_empty());
-    }
-
-    #[test]
-    fn hai_buoi_cung_gio_phan_biet_va_dau_ben_vung() {
-        let occ = 1_800_000_000;
-        let k1 = khoa_nhac("lich-a", "Họp một", "Phòng 1", occ, 15);
-        let k2 = khoa_nhac("lich-a", "Họp hai", "Phòng 1", occ, 15);
-        let k3 = khoa_nhac("lich-b", "Họp một", "Phòng 1", occ, 15);
-        assert_ne!(k1, k2, "hai buổi cùng giờ khác khoá");
-        assert_ne!(k1, k3, "hai lịch khác khoá");
-
-        let thu_muc = std::env::temp_dir().join(format!("w2a-nhac-lich-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&thu_muc);
-        std::fs::create_dir_all(&thu_muc).expect("thư mục tạm");
-        let tep = thu_muc.join("nhac_lich.json");
-        let khoa = vec![k1.clone()];
-        assert!(nhan_quyen(&KhoTep::moi(tep.clone()), &khoa, occ, occ - 900).expect("nhận").is_some());
-        // Quét lại và mở lại cùng kho sau khởi động lại đều không nhận nữa.
-        assert!(nhan_quyen(&KhoTep::moi(tep.clone()), &khoa, occ, occ - 800).expect("quét lại").is_none());
-        assert!(nhan_quyen(&KhoTep::moi(tep), &khoa, occ, occ - 700).expect("mở lại").is_none());
-        // Lỗi kho thì Err để nơi gọi bỏ lượt gửi, không gửi trùng.
-        assert!(nhan_quyen(&KhoTep::moi(thu_muc.clone()), &khoa, occ, occ - 900).is_err());
-        let _ = std::fs::remove_dir_all(&thu_muc);
     }
 }

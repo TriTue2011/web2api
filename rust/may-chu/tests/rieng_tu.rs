@@ -374,6 +374,51 @@ async fn ai_ngoai_nha_khong_thay_thong_tin_rieng_con_nguoi_hoi_van_nhan_du() {
 }
 
 #[tokio::test]
+async fn luot_co_ten_nha_che_truoc_khi_gui_va_dien_lai_ca_luong() {
+    use may_chu::rieng_tu::che::{TenNha, luot_tro_ly};
+
+    let (_tam, st, so, _) = dung().await;
+    let thiet_bi = json!([
+        {"ten": "Đèn Qzạ", "khu": "Vùng Xqớ"},
+        {"ten": "Đèn", "khu": "Bếp"},
+        {"ten": "Trống", "khu": "Q"}
+    ]);
+    let ten = Arc::new(TenNha::gom(
+        thiet_bi.as_array().expect("danh sách").iter().filter_map(Value::as_object),
+        ["Zqễ"],
+        ["Hồ Xqạ"],
+        ["Vqư"],
+        ["Nhà Kqẫ", "Ngõ Tqố"],
+    ));
+    let cau = "Đèn Qzạ, Vùng Xqớ, Zqễ, Hồ Xqạ, Vqư, Nhà Kqẫ, Ngõ Tqố; den qza, vung xqo, zqe, ho xqa, vqu, nha kqa, ngo tqo; Trống Đèn Bếp Q";
+    let (ma, v) = luot_tro_ly(Arc::clone(&ten), qt(&st, "POST", "/v1/chat/completions", hoi(json!(cau)))).await;
+    assert_eq!(ma, 200);
+    let m = &v["choices"][0]["message"];
+    assert_eq!(m["content"], cau);
+    let doi: Value = serde_json::from_str(m["tool_calls"][0]["function"]["arguments"].as_str().expect("chuỗi")).expect("JSON");
+    assert_eq!(doi["toi"], cau);
+
+    let mut than = hoi(json!(cau));
+    than["stream"] = json!(true);
+    assert_eq!(luot_tro_ly(ten, luong(&st, than)).await, cau);
+    let nhan = so.lock().expect("khoá").clone();
+    assert_eq!(nhan.len(), 2);
+    for than in nhan {
+        for x in ["Qzạ", "Xqớ", "Zqễ", "Xqạ", "Vqư", "Kqẫ", "Tqố", "qza", "xqo", "zqe", "xqa", "vqu", "kqa", "tqo"] {
+            assert!(!than.as_bytes().windows(x.len()).any(|b| b == x.as_bytes()), "lọt tên ra ngoài");
+        }
+        assert!(than.contains("[[TEN_NHA_1]]"));
+        assert!(than.contains("Trống Đèn Bếp Q"));
+    }
+
+    // Cùng câu hỏi nhưng ứng dụng tự gọi, không mang danh sách của lượt trước.
+    let (ma, _) = qt(&st, "POST", "/v1/chat/completions", hoi(json!(cau))).await;
+    assert_eq!(ma, 200);
+    let nhan: Value = serde_json::from_str(&cuoi(&so)).expect("JSON");
+    assert_eq!(nhan["messages"][0]["content"], cau);
+}
+
+#[tokio::test]
 async fn anh_mat_vi_tri_va_cam_duoc_tep_ra_ngoai() {
     let (tam, st, so, khach) = dung().await;
     let k = |ten: &[u8], du: &[u8]| [&u32::try_from(du.len()).expect("ngắn").to_be_bytes()[..], ten, du, b"crc!"].concat();
