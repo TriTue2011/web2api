@@ -153,7 +153,7 @@ pub async fn kiem(cau_hinh: &CauHinh, cu: &Map<String, Value>, moi: &Map<String,
     // Chỉ đổi tên tự đặt của cùng một máy chủ tự khai thì khoá vẫn là của máy đó.
     let tu_khai = |v: &Map<String, Value>| v.get("nha_cung_cap").and_then(Value::as_str).is_some_and(|n| n.starts_with("custom:"));
     let cung_may = tu_khai(cu) && tu_khai(moi) && cu.get("base_url").is_some_and(|b| Some(b) == moi.get("base_url"));
-    let doi_nha = !cung_may && cu.get("nha_cung_cap").is_some_and(|n| Some(n) != moi.get("nha_cung_cap") || (tu_khai(cu) && tu_khai(moi)));
+    let doi_nha = !cung_may && cu.get("nha_cung_cap").is_some_and(|n| Some(n) != moi.get("nha_cung_cap"));
     let mut moi = moi.clone();
     let mut khoa = khoa_trong(&moi);
     if doi_nha {
@@ -214,41 +214,20 @@ impl AnhAi {
             return;
         }
         rt.spawn(async move {
-            let mut ds: Vec<ThongTinModel> = Vec::new();
-            // Lấy danh sách model không được ăn lượt xoay khoá của lượt vẽ kế tiếp.
-            let mut cac_khoa: Vec<String> = {
-                let (now, tt) = (bay_gio(), me.khoa_tt());
-                me.cfg.khoa.iter().filter(|k| tt.nghi.get(*k).is_none_or(|(het, _)| *het <= now)).cloned().collect()
-            };
-            if cac_khoa.is_empty() {
-                // Mọi khoá đang nghỉ vẫn thử danh mục công khai bằng khoá rỗng.
-                cac_khoa.push(String::new());
-            }
-            for khoa in cac_khoa {
-                ds = Phien { m: &me, khoa: &khoa }
-                    .models()
-                    .await
-                    .into_iter()
-                    .map(|(ten, sua)| ThongTinModel {
-                        id: format!("{}/{ten}", me.cfg.ma),
-                        nhan: None,
-                        kha_nang: if sua { vec!["anh".into(), "anh_sua".into()] } else { vec!["anh".into()] },
-                    })
-                    .collect();
-                if !ds.is_empty() {
-                    break;
-                }
-            }
+            let khoa = me.cac_khoa().into_iter().next().unwrap_or_default();
+            let ds: Vec<ThongTinModel> = Phien { m: &me, khoa: &khoa }
+                .models()
+                .await
+                .into_iter()
+                .map(|(ten, sua)| ThongTinModel {
+                    id: format!("{}/{ten}", me.cfg.ma),
+                    nhan: None,
+                    kha_nang: if sua { vec!["anh".into(), "anh_sua".into()] } else { vec!["anh".into()] },
+                })
+                .collect();
             let mut tt = me.khoa_tt();
-            if !ds.is_empty() {
-                tt.models = Some((Instant::now(), ds));
-            } else if let Some((_, cu)) = &tt.models {
-                // Lấy hỏng thì giữ danh sách cũ nhưng ghi mốc để không hỏi dồn dập.
-                let cu = cu.clone();
-                tt.models = Some((Instant::now(), cu));
-            } else {
-                tt.models = Some((Instant::now(), Vec::new()));
-            }
+            let cu = tt.models.take().map(|x| x.1).unwrap_or_default();
+            tt.models = Some((Instant::now(), if ds.is_empty() { cu } else { ds }));
             tt.dang_lay_models = false;
         });
     }
@@ -277,13 +256,13 @@ impl AnhAi {
         LoiApi::new(tra, cau, Some(loai), Some(code)).voi_tieu_de("Retry-After", con.to_string())
     }
 
-    async fn ve_mot_luot(&self, yc: &YeuCau, het: tokio::time::Instant) -> Result<(Vec<Vec<u8>>, Option<LoiApi>), LoiApi> {
+    async fn ve_mot_luot(&self, yc: &YeuCau) -> Result<Vec<Vec<u8>>, LoiApi> {
         // Khoá nhận 403 không mã trong lượt này: chưa ghi nghỉ, chờ biết khoá khác vẽ được không.
         let mut nghi_403: Vec<(String, f64)> = Vec::new();
         let mut loi_403: Option<LoiApi> = None;
         let mut co_khoa_nghi = false;
         for khoa in self.cac_khoa() {
-            match (Phien { m: self, khoa: &khoa }).ve(yc, het).await {
+            match (Phien { m: self, khoa: &khoa }).ve(yc).await {
                 Ok(anh) => {
                     let mut tt = self.khoa_tt();
                     tt.nghi.remove(&khoa);
@@ -291,16 +270,7 @@ impl AnhAi {
                         tracing::warn!(module = ID, khoa = %nhan_khoa(&k), "khoá ảnh tạm nghỉ (403 trong khi khoá khác vẽ được)");
                         tt.nghi.insert(k, (bay_gio() + nghi, 403));
                     }
-                    return Ok((anh, None));
-                }
-                Err(LoiNha::MotPhan { anh, loi }) => {
-                    // Khoá này đã vẽ được một phần: khoá 403 trước đó cũng ghi nghỉ như nhánh Ok.
-                    let mut tt = self.khoa_tt();
-                    tt.nghi.remove(&khoa);
-                    for (k, nghi) in nghi_403 {
-                        tt.nghi.insert(k, (bay_gio() + nghi, 403));
-                    }
-                    return Ok((anh, Some(loi)));
+                    return Ok(anh);
                 }
                 Err(LoiNha::Dung(e)) => return Err(e),
                 Err(LoiNha::Chan403 { loi, nghi }) => {
@@ -331,19 +301,12 @@ impl AnhAi {
         let het = tokio::time::Instant::now() + self.cfg.het_gio;
         while anh.len() < tong {
             yc.so = (tong - anh.len()) as u32;
-            let kq = tokio::time::timeout_at(het, self.ve_mot_luot(&yc, het)).await.unwrap_or_else(|_| {
+            let kq = tokio::time::timeout_at(het, self.ve_mot_luot(&yc)).await.unwrap_or_else(|_| {
                 Err(LoiApi::new(504, format!("{} vẽ quá {} giây chưa xong.", self.cfg.ten, self.cfg.het_gio.as_secs()), Some("api_error"), Some("timeout")))
             });
             match kq {
-                Ok((moi, _)) if moi.is_empty() => return Err(LoiApi::new(502, format!("{} không trả ảnh nào.", self.cfg.ten), Some("api_error"), Some("no_image"))),
-                Ok((moi, Some(e))) => {
-                    anh.extend(moi);
-                    if anh.len() < tong {
-                        thieu = Some(format!("Chỉ vẽ được {}/{tong} ảnh: {}", anh.len(), e.thong_diep));
-                    }
-                    break;
-                }
-                Ok((moi, None)) => anh.extend(moi),
+                Ok(moi) if moi.is_empty() => return Err(LoiApi::new(502, format!("{} không trả ảnh nào.", self.cfg.ten), Some("api_error"), Some("no_image"))),
+                Ok(moi) => anh.extend(moi),
                 Err(e) if anh.is_empty() => return Err(e),
                 // Các ảnh đã vẽ đã tính tiền: trả về kèm lời báo thiếu, không bỏ đi.
                 Err(e) => {

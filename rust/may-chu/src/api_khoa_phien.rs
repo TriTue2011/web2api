@@ -270,7 +270,13 @@ async fn ds_khoa_khach(State(state): State<AppState>, req: Request) -> Response 
             .lay_khoa_khach(&state.cau_hinh)
             .map_err(|_| LoiApi::kho_khoa_khach_hong())?;
         let ds_nd = if ds.iter().any(|k| k.chu_id.as_deref().is_some_and(|s| !s.is_empty())) {
-            Some(state.kho_xac_thuc.lay_nguoi_dung(&state.cau_hinh))
+            Some(state.kho_xac_thuc.lay_nguoi_dung(&state.cau_hinh)
+                .map_err(|_| LoiApi::new(
+                    503_u16,
+                    "Không đọc được kho người dùng.",
+                    Some("server_error"),
+                    Some("user_store_error"),
+                ))?)
         } else {
             None
         };
@@ -282,11 +288,8 @@ async fn ds_khoa_khach(State(state): State<AppState>, req: Request) -> Response 
             {
                 Vec::new()
             } else if let Some(chu_id) = k.chu_id.as_deref().filter(|s| !s.is_empty()) {
-                match ds_nd.as_ref() {
-                    Some(Ok(users)) => match users.iter().find(|u| u.id == chu_id) {
-                        Some(nd) if nd.bat => giao_pham_vi(&k.pham_vi, &nd.tran_pham_vi()),
-                        _ => Vec::new(),
-                    },
+                match ds_nd.as_ref().and_then(|ds| ds.iter().find(|u| u.id == chu_id)) {
+                    Some(nd) if nd.bat => giao_pham_vi(&k.pham_vi, &nd.tran_pham_vi()),
                     _ => Vec::new(),
                 }
             } else {
@@ -316,7 +319,23 @@ async fn tao_khoa_khach(State(state): State<AppState>, req: Request) -> Response
         };
         let het_han = match than.get("het_han") {
             None | Some(Value::Null) => None,
-            Some(Value::String(s)) if parse_iso_utc_secs(s).is_some() => Some(s.clone()),
+            Some(Value::String(s)) => match parse_iso_utc_secs(s) {
+                Some(t) if t > unix_now_secs() => Some(s.clone()),
+                Some(_) => {
+                    return Err(loi(
+                        400_u16,
+                        "Trường «het_han» phải ở tương lai.",
+                        "invalid_value",
+                    ));
+                }
+                None => {
+                    return Err(loi(
+                        400_u16,
+                        "Trường «het_han» phải là chuỗi thời gian ISO hợp lệ.",
+                        "invalid_value",
+                    ));
+                }
+            },
             Some(_) => {
                 return Err(loi(
                     400_u16,
@@ -537,12 +556,7 @@ fn sua_khoa_chung(
                     "invalid_value",
                 ));
             }
-            let sach = s.trim();
-            if sach.is_empty() {
-                None
-            } else {
-                Some(sach.to_owned())
-            }
+            Some(s.trim().to_owned())
         }
         Some(_) => {
             return Err(loi(400_u16, "Trường «nhan» phải là chuỗi.", "invalid_value"));
@@ -812,10 +826,9 @@ async fn xem_phien(State(state): State<AppState>, req: Request) -> Response {
         let Ok(doc_goc) = fs::read_dir(&goc_phien) else {
             return Err(loi_kho_phien());
         };
-        for muc in doc_goc.flatten() {
-            let Ok(ft) = muc.file_type() else {
-                continue;
-            };
+        for muc in doc_goc {
+            let muc = muc.map_err(|_| loi_kho_phien())?;
+            let ft = muc.file_type().map_err(|_| loi_kho_phien())?;
             if !ft.is_dir() || ft.is_symlink() {
                 continue;
             }
@@ -834,14 +847,11 @@ async fn xem_phien(State(state): State<AppState>, req: Request) -> Response {
 
         for mod_id in cac_mod {
             let d_mod = goc_phien.join(&mod_id);
-            let Ok(doc_mod) = fs::read_dir(&d_mod) else {
-                continue;
-            };
+            let doc_mod = fs::read_dir(&d_mod).map_err(|_| loi_kho_phien())?;
             let mut cac_tep = Vec::new();
-            for muc in doc_mod.flatten() {
-                let Ok(ft) = muc.file_type() else {
-                    continue;
-                };
+            for muc in doc_mod {
+                let muc = muc.map_err(|_| loi_kho_phien())?;
+                let ft = muc.file_type().map_err(|_| loi_kho_phien())?;
                 if !ft.is_file() || ft.is_symlink() {
                     continue;
                 }
@@ -878,12 +888,18 @@ async fn xem_phien(State(state): State<AppState>, req: Request) -> Response {
                         "trang_thai".to_owned(),
                         Value::String("can_dang_nhap".to_owned()),
                     );
-                    let _ = ghi_tep_bi_mat_rel_json(
+                    ghi_tep_bi_mat_rel_json(
                         &state.cau_hinh,
                         &rel,
                         &Value::Object(obj.clone()),
                         true,
-                    );
+                    )
+                    .map_err(|e| match e {
+                        LoiGhiBiMat::ThieuKhoaChinh(msg) => LoiApi::new(
+                            503_u16, msg, Some("server_error"), Some("thieu_khoa_chinh"),
+                        ),
+                        LoiGhiBiMat::LoiKho(_) => loi_kho_phien(),
+                    })?;
                 }
                 if obj.get("trang_thai").and_then(Value::as_str) == Some("can_dang_nhap") {
                     can_dang_nhap_tong += 1;
@@ -966,30 +982,21 @@ async fn kiem_phien(
             Ok(None) => return Err(loi_khong_tim_thay_phien()),
             Err(_) => return Err(loi_kho_phien()),
         };
-        let Some(mut obj) = val.as_object().cloned() else {
+        let Some(obj) = val.as_object() else {
             return Err(loi_khong_tim_thay_phien());
         };
-
-        let now = unix_now_secs();
-        obj.insert("trang_thai".to_owned(), Value::String("chua_ro".to_owned()));
-        obj.insert(
-            "luc_kiem".to_owned(),
-            Value::String(ghi_iso_utc_secs(now)),
-        );
-        match ghi_tep_bi_mat_rel_json(&state.cau_hinh, &rel, &Value::Object(obj.clone()), true) {
-            Ok(()) => {}
-            Err(LoiGhiBiMat::ThieuKhoaChinh(msg)) => {
-                return Err(LoiApi::new(
-                    503_u16,
-                    msg,
-                    Some("server_error"),
-                    Some("thieu_khoa_chinh"),
-                ));
-            }
-            Err(LoiGhiBiMat::LoiKho(_)) => return Err(loi_kho_phien()),
-        }
         drop(ghi);
 
+        if state.cau_hinh.khoa_chinh.is_none() {
+            return Err(LoiApi::new(
+                503_u16,
+                "Thiếu khoá chính.",
+                Some("server_error"),
+                Some("thieu_khoa_chinh"),
+            ));
+        }
+
+        // Module chưa hỗ trợ kiểm phiên sống: giữ nguyên tệp.
         let mut them = BTreeMap::new();
         them.insert("module".to_owned(), Value::String(module.clone()));
         them.insert("tai_khoan".to_owned(), Value::String(tai_khoan.clone()));
@@ -1002,9 +1009,14 @@ async fn kiem_phien(
             them,
         );
 
-        let mut tra = sach_phien(&module, &tai_khoan, &obj);
+        let mut tra = sach_phien(&module, &tai_khoan, obj);
         if let Some(tra_obj) = tra.as_object_mut() {
             tra_obj.insert("ok".to_owned(), Value::Bool(true));
+            tra_obj.insert("ho_tro_kiem".to_owned(), Value::Bool(false));
+            tra_obj.insert(
+                "thong_bao".to_owned(),
+                Value::String("Module không hỗ trợ kiểm phiên.".to_owned()),
+            );
         }
         Ok(json_tra(tra))
     })();
@@ -1020,7 +1032,8 @@ async fn hop_thu_ma_xac_minh(State(state): State<AppState>, req: Request) -> Res
             .module_rust
             .tat_ca()
             .iter()
-            .flat_map(|(id, m)| m.hop_thu_ma().into_iter().map(move |e| json!({"email_che": crate::api_tai_khoan::kho_tk::che_email(&e), "id": e, "module": id})))
+            // Giữ trường `id` (email đầy đủ) để tương thích quản trị; bỏ `email_che` tránh đánh lừa.
+            .flat_map(|(id, m)| m.hop_thu_ma().into_iter().map(move |e| json!({"id": e, "module": id})))
             .collect();
         Ok(json_tra(json!({ "hop_thu": hop })))
     })();
