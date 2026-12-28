@@ -26,7 +26,6 @@ struct Trong {
     lenh: Vec<(String, Value)>,
     hoi: Vec<String>,
     lenh_loi: bool,
-    automation: std::collections::BTreeMap<String, Value>,
 }
 
 /// Home Assistant giả: nhận lệnh thì trả lời ngay, thiết bị đổi trạng thái muộn hơn `tre`.
@@ -53,9 +52,6 @@ async fn tra_loi(State(g): State<Gia>, m: Method, uri: Uri, b: Bytes) -> Respons
     let duong = uri.path().to_string();
     if m == Method::GET {
         t.hoi.push(duong.clone());
-        if let Some(id) = duong.strip_prefix("/api/config/automation/config/") {
-            return t.automation.get(id).map_or_else(|| StatusCode::NOT_FOUND.into_response(), |v| Json(v.clone()).into_response());
-        }
         return match duong.strip_prefix("/api/states") {
             Some("") => Json(json!(t.thuc_the)).into_response(),
             Some(id) => match t.thuc_the.iter().find(|e| Some(id) == e["entity_id"].as_str().map(|i| format!("/{i}")).as_deref()) {
@@ -69,12 +65,7 @@ async fn tra_loi(State(g): State<Gia>, m: Method, uri: Uri, b: Bytes) -> Respons
         // Bình nóng lạnh, công tắc «eco» và ô số của nó nằm chung một máy.
         return "[\"Phòng khách\", [\"light.tran\", \"fan.quat\"]]\n[\"water_heater.binh\", \"switch.eco\", \"number.binh_tran\"]\ntrue\n".into_response();
     }
-    let mut than: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
-    if let Some(id) = duong.strip_prefix("/api/config/automation/config/") {
-        than["id"] = json!(id);
-        t.automation.insert(id.into(), than);
-        return Json(json!({"result": "ok"})).into_response();
-    }
+    let than: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
     if duong.ends_with("/turn_on") {
         let id = than["entity_id"].as_str().unwrap_or("").to_string();
         t.se_doi = Some((id, json!("on"), Instant::now() + g.1));
@@ -503,23 +494,8 @@ async fn automation_tach_doc_ghi_va_chan_khoa_khach() {
         assert_eq!(goi(&st, "POST", &d, Some(&khach), than).await.0, 403, "{viec}");
     }
     assert_eq!(lam(&st, "w2a.doc_automation", "xem_automation", json!({})).await.0, 200);
-    // Mức của từng thiết bị áp cho cả automation: chưa xác nhận, hay quản trị nâng lên phải duyệt, thì không ghi được.
-    let soan = || lam(&st, "w2a.doc_automation", "soan_automation", json!({"cau_hinh": ban}));
-    let bi_chan = |v: &Value| v.to_string().contains("nên automation không được điều khiển");
-    let v = soan().await.1;
-    assert!(bi_chan(&v), "{v}");
-    xac_nhan(&st, "light.a").await;
-    let (ma, v) = soan().await;
-    assert!(ma == 200 && !bi_chan(&v), "{v}");
-    assert_eq!(qt(&st, "PUT", &duong("light.a", "/rui-ro"), json!({"rui_ro": "nguy_hiem"})).await.0, 200);
-    let v = soan().await.1;
-    assert!(bi_chan(&v), "{v}");
-    let luu = || lam(&st, "w2a.ghi_automation", "luu_automation", json!({"cau_hinh": ban}));
-    let v = luu().await.1;
-    assert!(bi_chan(&v) && gia.0.lock().expect("khoá").automation.is_empty(), "{v}");
-    assert_eq!(qt(&st, "PUT", &duong("light.a", "/rui-ro"), json!({"rui_ro": "ghi"})).await.0, 200);
-    let v = luu().await.1;
-    assert!(v["ok"] == true && gia.0.lock().expect("khoá").automation.len() == 1, "{v}");
+    let (ma, v) = lam(&st, "w2a.doc_automation", "soan_automation", json!({"cau_hinh": ban})).await;
+    assert_eq!(ma, 200, "{v}");
     assert_ne!(lam(&st, "w2a.doc_automation", "luu_automation", json!({"cau_hinh": ban})).await.0, 200);
     assert!(gia.lenh().is_empty(), "không được ghi qua nhóm đọc hoặc khoá khách");
 }

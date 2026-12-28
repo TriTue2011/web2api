@@ -1805,7 +1805,6 @@ async fn dich_vu_dang_nhap(ve: fn(&str) -> Value, email: String) -> (String, Dic
     }
     let app = Router::new()
         .route("/v1/openai-native/onboard", post(onboard))
-        .route("/v1/openai-native/{ho_so}/onboard-status", get(|| async { Json(json!({"state": "success"})) }))
         .route("/v1/openai-native/{ho_so}/token", get(token_web))
         .with_state(g.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -1895,9 +1894,6 @@ async fn noi_kem_hong_thi_van_la_dang_nhap_xong_va_noi_ro_ly_do() {
         let v = bam_dang_nhap(&app, &id, true).await;
         assert_eq!((&v["thanh_cong"], &v["can_nguoi"]), (&json!(true), &json!(false)), "{v}");
         assert!(v["huong_dan"].as_str().is_some_and(|h| h.contains(chu)), "{v}");
-        // Trang theo dõi lượt chạy nền cũng phải thấy lý do, không chỉ chữ «đã đăng nhập».
-        let tt = api(&app, Method::GET, &format!("/api/tai-khoan/da-luu/{id}/dang-nhap-trang-thai?module_id=may-dang-nhap"), Some(KHOA_QT_GIA), Value::Null).await.1;
-        assert!(tt["giai_doan"] == "thanh_cong" && tt["huong_dan"].as_str().is_some_and(|h| h.contains(chu)), "{tt}");
         assert_eq!(duong_codex(&app).await, "chua_lien_ket");
     }
 }

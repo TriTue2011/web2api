@@ -15,15 +15,6 @@ class Module:
     async def models(self) -> list:
         return []
 
-    async def thuc_the(self, _bo_loc=None) -> list:
-        return []
-
-    async def trang_thai(self, _id_thuc_the) -> dict:
-        raise RuntimeError("Module tra cứu chỉ chạy trên lõi Rust")
-
-    async def thuc_hien(self, _id_thuc_the, _hanh_dong, _tham_so) -> dict:
-        raise RuntimeError("Module tra cứu chỉ chạy trên lõi Rust")
-
     async def suc_khoe(self) -> dict:
         return {"ok": False, "loi": "Module này chỉ chạy trên lõi Rust."}
 

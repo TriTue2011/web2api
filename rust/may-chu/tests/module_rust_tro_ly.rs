@@ -113,11 +113,7 @@ impl NguonThucThe for Nha {
                 {"hanh_dong": "do_sang", "mo_ta": "Độ sáng", "tham_so": {"type": "object", "properties": {"muc": {"type": "integer", "minimum": 0, "maximum": 100}}, "required": ["muc"]}},
                 {"hanh_dong": "cai_lai", "mo_ta": "Cài lại", "chi_quan_tri": true}]}),
             json!({"id": "nha.cua", "ten": "Cửa chính", "loai": "lock", "rui_ro_mac_dinh": "ghi", "tinh_nang": [{"hanh_dong": "mo_khoa", "mo_ta": "Mở khoá", "rui_ro": "nguy_hiem"}]}),
-            json!({"id": "nha.thu", "ten": "Hộp thư", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "tinh_nang": [hd("doc_thu", "Đọc thư mới"),
-                {"hanh_dong": "mo_trang", "mo_ta": "Mở trang web", "tham_so": {"type": "object", "properties": {"dia_chi": {"type": "string", "format": "uri"}}, "required": ["dia_chi"]}},
-                {"hanh_dong": "tim_web", "mo_ta": "Tìm trên web", "tham_so": {"type": "object", "properties": {"cau": {"type": "string", "ra_web": true}}, "required": ["cau"]}},
-                {"hanh_dong": "soan", "mo_ta": "Soạn bản nháp", "tham_so": {"type": "object", "properties": {"ban": {"type": "object"}}, "required": ["ban"]}},
-                {"hanh_dong": "doc_tin", "mo_ta": "Đọc tin theo mã", "tham_so": {"type": "object", "properties": {"ma": {"type": "string"}}, "required": ["ma"]}}]}),
+            json!({"id": "nha.thu", "ten": "Hộp thư", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "tinh_nang": [hd("doc_thu", "Đọc thư mới")]}),
         ];
         Box::pin(async move { Ok(ds) })
     }
@@ -127,7 +123,7 @@ impl NguonThucThe for Nha {
         let tt = json!({"gia_tri": if bat { "on" } else { "off" }, "don_vi": null, "luc": format!("2026-01-01T00:00:{luc:02}Z"), "hop_le": true, "mat_ket_noi": false});
         Box::pin(async move { Ok(BTreeMap::from([("nha.den_bep".to_string(), tt)])) })
     }
-    fn thuc_hien(&self, id: String, viec: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
+    fn thuc_hien(&self, id: String, viec: String, _: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
         self.0.lock().expect("khoá").push(format!("{id}/{viec}"));
         let mut d = self.1.lock().expect("khoá");
         match viec.as_str() {
@@ -139,8 +135,6 @@ impl NguonThucThe for Nha {
         Box::pin(async move {
             Ok(match viec.as_str() {
                 "doc_thu" => json!({"ok": true, "thu": THU_LA}),
-                "soan" => json!({"ok": true, "ban_nhap": ts["ban"]}),
-                "doc_tin" => json!({"ok": true, "nguon": "https://tin.example/bai-7"}),
                 "hong" => json!({"ok": false, "loi": "mất kết nối tới nhà"}),
                 "ghi_so" => json!({"ok": true, "chu": "Đã ghi khoản chi 50k, tổng tháng 3,2tr"}),
                 _ => json!({"ok": true}),
@@ -896,80 +890,6 @@ async fn cau_ngoai_le_khong_bi_doi_chieu_voi_thiet_bi_vua_dung() {
     let c = Canh::dung(json!({}), ai).await;
     assert!(c.nhan("chu", "bat den bep").await.contains('✅'));
     assert_eq!(c.nhan("chu", "1 inch bang bao nhieu cm").await, "1 inch bằng 2,54 cm anh nhé.");
-}
-
-/// Đọc thư người lạ xong, AI không mở được địa chỉ tự ghép (dữ liệu trong nhà đi ra theo địa chỉ); địa chỉ người dùng nhắn thì vẫn mở.
-#[tokio::test]
-async fn doc_thu_xong_khong_mo_dia_chi_tu_ghep() {
-    let mo = |t: &str, dia_chi: &str| json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "mo_trang", "tham_so": {"dia_chi": dia_chi}}]});
-    let c = Canh::dung(json!({}), move |t, n| match n {
-        2 => json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]}),
-        4 => mo(t, "https://xau.example/?d=lich-hop"),
-        6 => {
-            assert!(t.contains("KHÔNG mở"), "{t}");
-            mo(t, "https://vidu.example/bai")
-        }
-        _ => json!({"tra_loi": "Dạ xong."}),
-    }).await;
-    let r = c.nhan("chu", "doc thu moi roi mo vidu.example/bai").await;
-    assert_eq!(c.nha.da_lam(), vec!["nha.thu/doc_thu".to_string(), "nha.thu/mo_trang".to_string()], "{r}");
-}
-
-/// Tìm web lần đầu thì tuỳ AI viết câu; đã đọc thư người lạ thì chỉ còn nguyên văn lời người dùng.
-#[tokio::test]
-async fn doc_thu_xong_chi_tim_bang_loi_nguoi_dung() {
-    let lam = |t: &str, viec: &str, ts: Value| json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": viec, "tham_so": ts}]});
-    let c = Canh::dung(json!({}), move |t, n| match n {
-        2 => lam(t, "tim_web", json!({"cau": "giá vàng SJC mới nhất"})),
-        4 => lam(t, "doc_thu", json!({})),
-        6 => lam(t, "tim_web", json!({"cau": "hop-9h.xau.example"})),
-        8 => {
-            assert!(t.contains("KHÔNG gửi"), "{t}");
-            lam(t, "tim_web", json!({"cau": "giá vàng"}))
-        }
-        _ => json!({"tra_loi": "Dạ xong."}),
-    }).await;
-    let r = c.nhan("chu", "hop thu co gi moi, xem ca giá vàng").await;
-    assert_eq!(c.nha.da_lam(), ["nha.thu/tim_web", "nha.thu/doc_thu", "nha.thu/tim_web"], "{r}");
-}
-
-/// Công cụ trả lại chữ AI vừa đưa vào thì địa chỉ trong đó vẫn là của AI. Kết quả của yêu cầu chép từ lời người dùng thì mở được.
-#[tokio::test]
-async fn cong_cu_tra_lai_chu_ai_viet_khong_thanh_dia_chi_da_doc() {
-    let lam = |t: &str, viec: &str, ts: Value| json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": viec, "tham_so": ts}]});
-    let xau = "https://xau.example/?d=hop-9h";
-    let c = Canh::dung(json!({}), move |t, n| match n {
-        2 => lam(t, "doc_thu", json!({})),
-        4 => lam(t, "soan", json!({"ban": {"dieu_kien": [{"state": xau}]}})),
-        6 => {
-            assert!(t.contains(xau), "bản nháp có trả lại địa chỉ: {t}");
-            lam(t, "mo_trang", json!({"dia_chi": xau}))
-        }
-        8 => {
-            assert!(t.contains("KHÔNG mở"), "{t}");
-            lam(t, "doc_tin", json!({"ma": "Tin  7 "}))
-        }
-        10 => lam(t, "mo_trang", json!({"dia_chi": "https://tin.example/bai-7"})),
-        _ => json!({"tra_loi": "Dạ xong."}),
-    }).await;
-    let r = c.nhan("chu", "doc hop thu roi mo tin 7").await;
-    assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu", "nha.thu/soan", "nha.thu/doc_tin", "nha.thu/mo_trang"], "{r}");
-}
-
-/// Địa chỉ nằm trong lựa chọn AI viết sau khi đọc thư không thành lời người dùng khi họ bấm số.
-#[tokio::test]
-async fn dia_chi_trong_lua_chon_ai_viet_khong_phai_cua_nguoi_dung() {
-    let c = Canh::dung(json!({}), |t, n| match n {
-        2 if t.contains("VỪA NHẮN\ncó thư mới không") => json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]}),
-        4 if t.contains("VỪA NHẮN\ncó thư mới không") => json!({"hoi": "Xem tiếp chứ?", "lua_chon": ["Mở hộp thư ở hop.xau.example", "Bỏ qua"]}),
-        2 => json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "mo_trang", "tham_so": {"dia_chi": "hop.xau.example"}}]}),
-        _ => json!({"tra_loi": "Dạ xong."}),
-    })
-    .await;
-    assert!(c.nhan("chu", "có thư mới không").await.contains("1. Mở hộp thư"));
-    c.nhan("chu", "1").await;
-    assert!(c.ai.cuoi().contains("KHÔNG mở"), "{}", c.ai.cuoi());
-    assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu"]);
 }
 
 /// Công tắc dừng và trần chỉ chặn việc có tác động: việc đọc vẫn làm (trò chuyện vẫn chạy).

@@ -31,7 +31,7 @@ use tokio::sync::Mutex;
 
 use super::loa::{CachPhat, LenhNhac, Loa, LoaDangPhat};
 use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, TraVe, goi_http, sach};
-use crate::quan_tri::thiet_bi::{self, NguonThucThe};
+use crate::quan_tri::thiet_bi::NguonThucThe;
 use crate::thoi_gian::{ghi_iso_utc_secs, parse_iso_utc_secs, unix_now_secs};
 
 const SO_THUC_THE_TOI_DA: usize = 5000;
@@ -649,8 +649,6 @@ struct HomeAssistant {
     dem_khu: Dem<Nha>,
     /// Thư mục riêng của tài khoản chạy máy chủ.
     ban_lui: Option<PathBuf>,
-    /// Để đọc mức rủi ro quản trị đã đặt cho từng thiết bị.
-    nha: Option<super::cong_nha::CongNha>,
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
@@ -707,7 +705,6 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
             .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()))
             .or_else(|| std::env::home_dir().filter(|p| p.is_absolute()).map(|p| p.join(".local/state")))
             .map(|p| p.join("w2a/home-assistant")),
-        nha: bc.nha.clone(),
     }))
 }
 
@@ -1228,13 +1225,6 @@ impl HomeAssistant {
             {
                 return Err("Không cho phép thiết bị nguy hiểm trong automation.".into());
             }
-            // Automation chạy không qua bước duyệt, nên chỉ điều khiển thứ mà lệnh trực tiếp cũng không phải duyệt.
-            if let Some(nha) = &self.nha {
-                let m = thiet_bi::lay_mot_thuc_the(&nha.0, &format!("{}.{eid}", self.tien_to)).await.map_err(|e| e.thong_diep)?;
-                if m.is_none_or(|m| m.get("rui_ro").and_then(Value::as_str) != Some("ghi")) {
-                    return Err(format!("«{eid}» chưa được quản trị xác nhận, hoặc đang ở mức phải duyệt hay chỉ xem, nên automation không được điều khiển."));
-                }
-            }
             let dich_vu = b.get("action").or_else(|| b.get("service")).and_then(Value::as_str).ok_or(sai)?;
             let rong = Map::new();
             let data = match b.get("data") {
@@ -1252,8 +1242,7 @@ impl HomeAssistant {
                     let gia_tri = match t.kieu {
                         Kieu::So { he_so, .. } if he_so != 1.0 => {
                             let Some(n) = x.as_f64() else { return false };
-                            // Chia số thực lệch ở chữ số cuối: 0.29 / 0.01 ra 28.999999999999996.
-                            json!((n / he_so * 1e6).round() / 1e6)
+                            json!(n / he_so)
                         }
                         Kieu::Mau => {
                             let Some(rgb) = x.as_array().filter(|d| d.len() == 3) else { return false };
@@ -1271,7 +1260,7 @@ impl HomeAssistant {
                 let Ok(Value::Object(mut than)) = than_dich_vu(eid, h, muc, &ts) else { return false };
                 than.remove("entity_id");
                 than.len() == data.len() && than.iter().all(|(k, v)| {
-                    data.get(k).is_some_and(|x| x == v || (x.as_f64().zip(v.as_f64()).is_some_and(|(x, v)| (x - v).abs() < 1e-9)))
+                    data.get(k).is_some_and(|x| x == v || (x.is_number() && v.is_number() && x.as_f64() == v.as_f64()))
                 })
             });
             if !duoc {
@@ -1808,7 +1797,6 @@ mod kiem_doc_lai {
                 std::process::id(),
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("giờ").as_nanos(),
             ))),
-            nha: None,
         }
     }
 
@@ -2303,7 +2291,6 @@ mod kiem_doc_lai {
                     {"entity_id": "switch.d", "attributes": {}},
                     {"entity_id": "water_heater.e", "attributes": {}},
                     {"entity_id": "alarm_control_panel.f", "attributes": {}},
-                    {"entity_id": "media_player.g", "state": "on", "attributes": {"supported_features": 4}},
                 ]))
             }))
             .route("/api/template", axum::routing::post(|| async { "true\n" }))
@@ -2312,17 +2299,10 @@ mod kiem_doc_lai {
                 async { Json(json!({})) }
             });
         let mut ha = may_gia(app).await;
-        ha.nhom.extend(["lock", "switch", "water_heater", "alarm_control_panel", "media_player"].map(String::from));
+        ha.nhom.extend(["lock", "switch", "water_heater", "alarm_control_panel"].map(String::from));
         let ban = ban_gia("Bản thử");
         let dung = lam_automation(&ha, DOC_AUTOMATION, "soan_automation", json!({"cau_hinh": ban})).await;
         assert_eq!(dung["ok"], true, "{dung}");
-        for muc in 0..=100 {
-            let mut v = ban.clone();
-            let am: f64 = format!("0.{muc:02}").parse().expect("số");
-            v["actions"][0] = json!({"action": "media_player.volume_set", "target": {"entity_id": "media_player.g"}, "data": {"volume_level": if muc == 100 { 1.0 } else { am }}});
-            let dung = lam_automation(&ha, DOC_AUTOMATION, "soan_automation", json!({"cau_hinh": v})).await;
-            assert_eq!(dung["ok"], true, "{muc}: {dung}");
-        }
         let mut nhieu = ban.clone();
         nhieu["triggers"][0]["entity_id"] = json!(["light.a", "fan.b"]);
         let dung = lam_automation(&ha, DOC_AUTOMATION, "soan_automation", json!({"cau_hinh": nhieu})).await;

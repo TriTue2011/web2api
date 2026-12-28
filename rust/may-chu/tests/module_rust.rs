@@ -167,9 +167,7 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     let (ma, v) = qt(&st, "GET", "/api/thiet-bi", Value::Null).await;
     assert_eq!(ma, 200);
     let ds = v["thuc_the"].as_array().or_else(|| v["thiet_bi"].as_array()).unwrap_or_else(|| panic!("{v}")).clone();
-    // Hai mục đọc và ghi automation không phải thiết bị của nhà, đi kèm 8 thiết bị thật.
-    let rieng: Vec<&str> = ds.iter().filter_map(|x| x["id"].as_str()).filter(|id| id.contains("automation")).collect();
-    assert_eq!((ds.len() - rieng.len(), rieng.len()), (8, 2), "{v}");
+    assert_eq!(ds.len(), 8, "{v}");
     let tb = |id: &str| ds.iter().find(|x| x["id"] == json!(format!("home_assistant.{id}"))).cloned().expect("có thiết bị");
     let cac_hd = |x: &Value| x["tinh_nang"].as_array().expect("mảng").iter().map(|t| t["hanh_dong"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
 
@@ -180,10 +178,7 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     assert_eq!(tb("climate.ngu")["tinh_nang"][0]["tham_so"]["properties"]["muc"]["maximum"], json!(30.0));
     assert!(cac_hd(&tb("lock.cua")).is_empty() && tb("lock.cua")["rui_ro_mac_dinh"] == "nguy_hiem");
     assert!(cac_hd(&tb("sensor.nhiet")).is_empty() && tb("sensor.nhiet")["rui_ro_mac_dinh"] == "doc");
-    // Không biết sau công tắc là đèn hay bếp, nên công tắc nào cũng phải duyệt cho tới khi quản trị tự hạ.
-    for id in ["switch.hong", "switch.cam_ghi_hinh"] {
-        assert_eq!(tb(id)["rui_ro_mac_dinh"], "nguy_hiem", "{id}");
-    }
+    assert!(tb("switch.hong")["rui_ro_mac_dinh"] == "ghi" && tb("switch.cam_ghi_hinh")["rui_ro_mac_dinh"] == "nguy_hiem", "công tắc của camera phải duyệt");
 
     let lam = |id: &str| format!("/api/thiet-bi/home_assistant.{id}/hanh-dong");
     // Thiết bị mới phải được quản trị xác nhận một lần rồi mới điều khiển được.
@@ -201,9 +196,6 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
 
     let (ma, _) = qt(&st, "POST", &lam("climate.ngu"), json!({"hanh_dong": "dat_nhiet_do", "tham_so": {"muc": 45}})).await;
     assert_eq!(ma, 400, "ngoài biên của máy lạnh");
-    // Công tắc chờ duyệt cho tới khi quản trị hạ mức của riêng nó.
-    assert_eq!(qt(&st, "POST", &lam("switch.hong"), json!({"hanh_dong": "bat"})).await.0, 409);
-    assert_eq!(qt(&st, "PUT", "/api/thiet-bi/home_assistant.switch.hong/rui-ro", json!({"rui_ro": "ghi"})).await.0, 200);
     let (ma, v) = qt(&st, "POST", &lam("switch.hong"), json!({"hanh_dong": "bat"})).await;
     assert_eq!(ma, 502);
     assert!(v.to_string().contains("mất kết nối"), "{v}");

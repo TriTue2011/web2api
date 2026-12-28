@@ -158,17 +158,12 @@ impl TraCuu {
         let muc = |ma: &str, ten: &str, tn: Value| {
             json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "tinh_nang": tn, "rui_ro_mac_dinh": "doc"})
         };
-        let mut trang = kin("Địa chỉ trang", 2000);
-        trang["format"] = json!("uri");
-        // Nguồn tra web tự mở được trang nêu trong câu.
-        let mut cau_tim = kin("Điều cần tìm; không đưa thông tin riêng của nhà vào", 1000);
-        cau_tim["ra_web"] = json!(true);
         let tim = hd("tim", "Tìm trên web, trả câu trả lời kèm tên, địa chỉ và đoạn trích của từng nguồn",
-            json!({"cau_hoi": cau_tim}), &["cau_hoi"]);
+            json!({"cau_hoi": kin("Điều cần tìm; không đưa thông tin riêng của nhà vào", 1000)}), &["cau_hoi"]);
         vec![
             muc("tim_web", "Tìm trên web", json!([tim])),
             muc("doc_trang", "Đọc một trang web", json!([
-                hd("doc", "Mở một địa chỉ công khai và trả phần chữ chính", json!({"dia_chi": trang, "tu": tu, "ban_trang": ban}), &["dia_chi"]),
+                hd("doc", "Mở một địa chỉ công khai và trả phần chữ chính", json!({"dia_chi": kin("Địa chỉ trang", 2000), "tu": tu, "ban_trang": ban}), &["dia_chi"]),
             ])),
             muc("thoi_tiet", "Thời tiết", json!([
                 hd("xem", "Thời tiết bây giờ và dự báo", json!({
