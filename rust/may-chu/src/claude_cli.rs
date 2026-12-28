@@ -370,17 +370,29 @@ impl ClaudeCli {
         let goc = cfg.thu_muc_du_lieu.join("claude-cli");
         let goc = std::path::absolute(&goc).unwrap_or(goc);
         let mut so = std::collections::BTreeMap::new();
-        if let Ok(chu) = std::fs::read_to_string(goc.join("tai-khoan.json"))
-            && let Ok(v) = serde_json::from_str::<Value>(&chu)
-        {
-            for muc in v["tai_khoan"].as_array().into_iter().flatten() {
-                let (Some(email), Some(ten)) = (muc["email"].as_str(), muc["thu_muc"].as_str()) else {
-                    continue;
-                };
-                let email = email.trim().to_ascii_lowercase();
-                if ten.len() == 32 && ten.bytes().all(|b| b.is_ascii_hexdigit()) && goc.join(ten).is_dir() {
-                    so.insert(email, ten.to_string());
+        match std::fs::read_to_string(goc.join("tai-khoan.json")) {
+            Ok(chu) => match serde_json::from_str::<Value>(&chu) {
+                Ok(v) => {
+                    for muc in v["tai_khoan"].as_array().into_iter().flatten() {
+                        let (Some(email), Some(ten)) = (muc["email"].as_str(), muc["thu_muc"].as_str()) else {
+                            continue;
+                        };
+                        let email = email.trim().to_ascii_lowercase();
+                        if ten.len() == 32 && ten.bytes().all(|b| b.is_ascii_hexdigit()) && goc.join(ten).is_dir() {
+                            so.insert(email, ten.to_string());
+                        }
+                    }
                 }
+                Err(_) => {
+                    // Sổ hỏng: giữ nguyên tệp cũ sang tên khác, không để lần ghi sau ghi đè mất danh sách.
+                    let _ = std::fs::rename(goc.join("tai-khoan.json"), goc.join(format!("tai-khoan.json.hong-{:032x}", rand::random::<u128>())));
+                    tracing::warn!("Claude Code: sổ tài khoản hỏng, đã giữ tệp cũ sang tên .hong");
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                let _ = std::fs::rename(goc.join("tai-khoan.json"), goc.join(format!("tai-khoan.json.hong-{:032x}", rand::random::<u128>())));
+                tracing::warn!("Claude Code: không đọc được sổ tài khoản, đã giữ tệp cũ sang tên .hong");
             }
         }
         let mut da_co = HashSet::new();
@@ -396,6 +408,9 @@ impl ClaudeCli {
             let home = goc.join(ten).to_string_lossy().into_owned();
             if da_co.insert(home.clone()) {
                 tk.push(TaiKhoan { home, email: Some(email.clone()), da_go: false, ban: false, huy_chat: Arc::new(Notify::new()), cua_so: HashMap::new(), nghi_den: 0, vua_loi: false, hong_phien: false });
+            } else if let Some(t) = tk.iter_mut().find(|t| t.home == home && t.email.is_none()) {
+                // Thư mục trùng với CLAUDE_CLI_HOMES: gắn email để gỡ theo email cũng loại khỏi vòng dùng.
+                t.email = Some(email.clone());
             }
         }
         // Đường tương đối tính từ máy chủ, tên lệnh đơn vẫn tìm qua PATH.
@@ -422,7 +437,9 @@ impl ClaudeCli {
         let mut tep = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
             .open(&tam).map_err(|_| hong())?;
         let kq = tep.write_all(json!({"tai_khoan": ds}).to_string().as_bytes())
-            .and_then(|_| std::fs::rename(&tam, self.goc.join("tai-khoan.json")));
+            .and_then(|_| tep.sync_all())
+            .and_then(|_| std::fs::rename(&tam, self.goc.join("tai-khoan.json")))
+            .and_then(|_| std::fs::File::open(&self.goc).and_then(|d| d.sync_all()));
         if kq.is_err() {
             let _ = std::fs::remove_file(&tam);
         }
@@ -898,6 +915,19 @@ impl LienKetTaiKhoan for ClaudeCli {
             let mut tt = self.khoa();
             if let Some(da_huy) = tt.dang_noi.get_mut(&email) {
                 *da_huy = true;
+                // Huỷ lượt nối lại vẫn phải gỡ tài khoản hiện có khỏi sổ và vòng dùng.
+                let mut so = tt.so.clone();
+                if so.remove(&email).is_some() && self.ghi_so(&so).is_err() {
+                    tracing::warn!("Claude Code: không ghi được sổ tài khoản khi gỡ");
+                }
+                tt.so = so;
+                if let Some(t) = tt.tk.iter_mut().find(|t| t.email.as_deref() == Some(email.as_str())) {
+                    t.da_go = true;
+                    if t.ban {
+                        t.huy_chat.notify_one();
+                    }
+                }
+                self.giai_phong.notify_waiters();
                 return;
             }
             if let Some(cho) = tt.cho.remove(&email) {
@@ -959,10 +989,16 @@ impl LienKetTaiKhoan for ClaudeCli {
                             let con = cho.het_han.duration_since(Instant::now()).as_secs();
                             return Ok(MaLienKet { url: cho.dia_chi.clone(), ma: String::new(), het_luc: bay_gio() + con });
                         }
-                        tt.cho.remove(&email);
+                        if let Some(cho) = tt.cho.remove(&email) {
+                            let thu_muc = cho.thu_muc.clone();
+                            drop(cho);
+                            if !tt.so.contains_key(&email) {
+                                self.xoa_thu_muc(&thu_muc);
+                            }
+                        }
                     }
                     if !tt.dang_noi.contains_key(&email) {
-                        if tt.tk.iter().filter(|t| !t.da_go).count() >= 20 {
+                        if !tt.so.contains_key(&email) && tt.tk.iter().filter(|t| !t.da_go).count() >= 20 {
                             return Err(loi(503, "Đã đủ số tài khoản.", "accounts_full"));
                         }
                         tt.dang_noi.insert(email.clone(), false);
@@ -1016,9 +1052,18 @@ impl LienKetTaiKhoan for ClaudeCli {
                 let han_cho = self.han_cho;
                 tokio::spawn(async move {
                     tokio::time::sleep(han_cho).await;
-                    let mut tt = me.khoa();
-                    if tt.cho.get(&email).is_some_and(|c| c.het_han <= Instant::now()) {
-                        tt.cho.remove(&email);
+                    let thu_muc = {
+                        let mut tt = me.khoa();
+                        if tt.cho.get(&email).is_some_and(|c| c.het_han <= Instant::now()) {
+                            let cho = tt.cho.remove(&email);
+                            // Email chưa có trong sổ thì thư mục lượt bỏ dở không ai dùng nữa.
+                            cho.filter(|_| !tt.so.contains_key(&email)).map(|c| c.thu_muc.clone())
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(thu_muc) = thu_muc {
+                        me.xoa_thu_muc(&thu_muc);
                     }
                 });
             }
@@ -1092,7 +1137,7 @@ impl LienKetTaiKhoan for ClaudeCli {
                 if tt.dang_noi.get(&email) != Some(&false) {
                     return Err(loi(409, "Lượt đăng nhập đã bị huỷ.", "login_cancelled").thong_diep);
                 }
-                if tt.tk.iter().filter(|t| !t.da_go).count() >= 20 {
+                if !tt.so.contains_key(&email) && tt.tk.iter().filter(|t| !t.da_go).count() >= 20 {
                     self.xoa_thu_muc(&thu_muc);
                     return Err(loi(503, "Đã đủ số tài khoản.", "accounts_full").thong_diep);
                 }

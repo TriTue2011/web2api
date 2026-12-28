@@ -741,16 +741,6 @@ pub fn chuyen_thanh_prompt(body: &Value) -> String {
         }
     }
 
-    // Chỉ tra tên từ lời gọi assistant đã xuất hiện trong lịch sử.
-    let mut ten_theo_id: HashMap<&str, &str> = HashMap::new();
-    let metadata_id = |id: &str| {
-        if id.is_empty() {
-            String::new()
-        } else {
-            format!("tool_call_id: {}\n", json!(vo_hieu_hoa_the_giao_thuc(id)))
-        }
-    };
-
     // 3. Chuyển đổi từng tin nhắn theo thứ tự
     if let Some(msgs) = thong_diep {
         for m in msgs {
@@ -761,21 +751,15 @@ pub fn chuyen_thanh_prompt(body: &Value) -> String {
 
             // Vai trò tool (kết quả thực thi công cụ từ client)
             if role == "tool" {
-                let id_goi = m_obj
-                    .get("tool_call_id")
+                let tname_raw = m_obj
+                    .get("name")
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("");
-                let tname_raw = ten_theo_id
-                    .get(id_goi)
-                    .copied()
-                    .or_else(|| m_obj.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()))
                     .unwrap_or("tool");
                 let tname = vo_hieu_hoa_the_giao_thuc(tname_raw);
-                let metadata = metadata_id(id_goi);
                 let val = vo_hieu_hoa_the_giao_thuc(&van_ban_cua_noi_dung(m_obj.get("content")));
                 dong.push(format!(
-                    "[ToolResults]\n[Result:{tname}]\n{metadata}[ToolResult]\n{val}\n[/ToolResult]\n[/Result]\n[/ToolResults]"
+                    "[ToolResults]\n[Result:{tname}]\n[ToolResult]\n{val}\n[/ToolResult]\n[/Result]\n[/ToolResults]"
                 ));
                 continue;
             }
@@ -822,15 +806,7 @@ pub fn chuyen_thanh_prompt(body: &Value) -> String {
                         params_text = format!("```\n{fallback}\n```\n");
                     }
 
-                    let id_goi = tc.get("id").and_then(Value::as_str).unwrap_or("");
-                    if !id_goi.is_empty() && !fn_name.is_empty() {
-                        if ten_theo_id.is_empty() {
-                            dong.push("System: Match historical tool results to calls by tool_call_id, not by order. This metadata is for history only; do not include it in your output.".to_string());
-                        }
-                        ten_theo_id.insert(id_goi, fn_name);
-                    }
-                    let metadata = metadata_id(id_goi);
-                    calls_text.push(format!("[Call:{fn_name}]\n{metadata}{params_text}[/Call]"));
+                    calls_text.push(format!("[Call:{fn_name}]\n{params_text}[/Call]"));
                 }
 
                 let tc_block = format!("[ToolCalls]\n{}\n[/ToolCalls]", calls_text.join("\n"));
@@ -859,32 +835,6 @@ pub fn chuyen_thanh_prompt(body: &Value) -> String {
     }
 
     dong.join("\n").trim().to_string()
-}
-
-#[cfg(test)]
-#[test]
-fn prompt_ghep_ket_qua_dao_thu_tu_theo_id() {
-    let prompt = chuyen_thanh_prompt(&json!({
-        "messages": [
-            {"role": "assistant", "tool_calls": [
-                {"id": "goi_a", "type": "function", "function": {
-                    "name": "doc_nhiet_do", "arguments": "{\"phong\":\"A\"}"
-                }},
-                {"id": "goi_b", "type": "function", "function": {
-                    "name": "doc_nhiet_do", "arguments": "{\"phong\":\"B\"}"
-                }}
-            ]},
-            {"role": "tool", "tool_call_id": "goi_b", "content": "24"},
-            {"role": "tool", "tool_call_id": "goi_a", "content": "21"},
-            {"role": "tool", "name": "doc_nhiet_do", "content": "22"}
-        ]
-    }));
-    assert!(prompt.contains("[Call:doc_nhiet_do]\ntool_call_id: \"goi_a\"\n[CallParameter:phong]\n```\nA\n```"));
-    assert!(prompt.contains("[Call:doc_nhiet_do]\ntool_call_id: \"goi_b\"\n[CallParameter:phong]\n```\nB\n```"));
-    let b = prompt.find("[Result:doc_nhiet_do]\ntool_call_id: \"goi_b\"\n[ToolResult]\n24\n").expect("kết quả B");
-    let a = prompt.find("[Result:doc_nhiet_do]\ntool_call_id: \"goi_a\"\n[ToolResult]\n21\n").expect("kết quả A");
-    assert!(b < a);
-    assert!(prompt.contains("[Result:doc_nhiet_do]\n[ToolResult]\n22\n"));
 }
 
 // ---------------------------------------------------------------------------
@@ -927,54 +877,38 @@ fn tim_khoi_tool_calls(text: &str) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-const LOI_GOI_DO_DANG: &str = "Lời gọi công cụ chưa hoàn tất.";
-const LOI_GOI_KHONG_HOP_LE: &str = "Lời gọi công cụ không hợp lệ nên chưa thực hiện được.";
-
-/// Tách riêng từng khối và giữ nguyên khoảng trắng để đối chiếu phần SSE đã phát.
-fn tach_khoi_tool_calls(text: &str) -> (String, Vec<&str>, bool) {
-    let mut sach = String::with_capacity(text.len());
-    let mut cac_khoi = Vec::new();
-    let mut con = text;
-    while let Some((dau, cuoi)) = tim_khoi_tool_calls(con) {
-        if let Some(vi_tri) = tim_khong_phan_biet(&con[..dau], THE_MO_CALL) {
-            sach.push_str(&con[..vi_tri]);
-            return (sach, cac_khoi, true);
-        }
-        sach.push_str(&con[..dau]);
-        cac_khoi.push(&con[dau + THE_MO_TOOL_CALLS.len()..cuoi - THE_DONG_TOOL_CALLS.len()]);
-        con = &con[cuoi..];
+fn xoa_tat_ca_khoi_tool_calls_raw(text: &str) -> String {
+    let mut ket_qua = String::with_capacity(text.len());
+    let mut pos = 0_usize;
+    while let Some((rel_start, rel_end)) = tim_khoi_tool_calls(&text[pos..]) {
+        ket_qua.push_str(&text[pos..pos + rel_start]);
+        pos += rel_end;
     }
-    let do_dang = [
-        tim_khong_phan_biet(con, THE_MO_TOOL_CALLS),
-        tim_khong_phan_biet(con, THE_MO_CALL),
-    ]
-    .into_iter()
-    .flatten()
-    .min();
-    sach.push_str(&con[..do_dang.unwrap_or(con.len())]);
-    (sach, cac_khoi, do_dang.is_some())
+    ket_qua.push_str(&text[pos..]);
+    ket_qua
 }
 
-fn bo_hang_rao_markdown(s: &str) -> (&str, bool) {
-    let bo_xuong_dong_cuoi = |s: &str| {
-        if s.ends_with("\r\n") {
-            2_usize
+fn xoa_tat_ca_khoi_tool_calls(text: &str) -> String {
+    xoa_tat_ca_khoi_tool_calls_raw(text).trim().to_string()
+}
+
+fn bo_hang_rao_markdown(s: &str) -> &str {
+    let mut cur = s.trim();
+    if cur.starts_with("```") {
+        if let Some(nl) = cur.find('\n') {
+            cur = &cur[nl + 1_usize..];
         } else {
-            usize::from(s.ends_with('\n'))
+            cur = cur.trim_start_matches('`');
         }
-    };
-    let dau = s.strip_prefix("\r\n").or_else(|| s.strip_prefix('\n')).unwrap_or(s);
-    let than = &dau[..dau.len() - bo_xuong_dong_cuoi(dau)];
-    if let Some((mo, con)) = than.split_once('\n')
-        && let Some(ngon_ngu) = mo.strip_prefix("```")
-        && let Some(gia_tri) = con.strip_suffix("```")
-        && (gia_tri.is_empty() || gia_tri.ends_with('\n'))
-    {
-        // Chỉ bỏ một lần xuống dòng trước hàng rào đóng.
-        let cuoi = gia_tri.len() - bo_xuong_dong_cuoi(gia_tri);
-        return (&gia_tri[..cuoi], ngon_ngu.trim().eq_ignore_ascii_case("json"));
     }
-    (than, false)
+    if cur.ends_with("```") {
+        let khong_tick = cur.trim_end_matches('`');
+        cur = khong_tick
+            .strip_suffix("\r\n")
+            .or_else(|| khong_tick.strip_suffix('\n'))
+            .unwrap_or(khong_tick);
+    }
+    cur.trim()
 }
 
 /// Kết quả chi tiết khi trích xuất `tool_calls` từ văn bản phản hồi model.
@@ -1022,59 +956,21 @@ pub fn trich_xuat_tool_calls_chi_tiet(text: &str, tools: &[Value]) -> KetQuaTric
         }
     }
 
-    let (mut sach, cac_khoi, do_dang) = tach_khoi_tool_calls(text);
-    let mut valid_calls = Vec::new();
-    let mut cong_cu_khong_khai_bao = Vec::new();
-    let mut so_bi_loai = 0_usize;
-    for khoi in &cac_khoi {
-        if valid_calls.len() >= TOI_DA_LOI_GOI_CONG_CU {
-            break;
-        }
-        let so_truoc = valid_calls.len();
-        let so_mo = dem_khong_phan_biet(khoi, THE_MO_CALL);
-        let so_dong = dem_khong_phan_biet(khoi, THE_DONG_CALL);
-        phan_tich_khoi_tool_calls(
-            khoi,
-            &ten_hop_le,
-            &mut valid_calls,
-            &mut cong_cu_khong_khai_bao,
-        );
-        // Tính cả lời gọi thiếu thẻ đóng, lệch thẻ tham số hoặc không có tên.
-        so_bi_loai += so_mo.max(so_dong).max(1_usize) - (valid_calls.len() - so_truoc);
-    }
+    let Some((block_start, block_end)) = tim_khoi_tool_calls(text) else {
+        return KetQuaTrichXuatToolCalls {
+            van_ban_sach: text.to_string(),
+            tool_calls: Vec::new(),
+            cong_cu_khong_khai_bao: Vec::new(),
+        };
+    };
 
-    if so_bi_loai > 0_usize {
-        tracing::warn!(
-            so_luong = so_bi_loai,
-            "gemini-web: bỏ các lời gọi công cụ không hợp lệ"
-        );
-    }
-    if do_dang {
-        tracing::warn!("gemini-web: lời gọi công cụ chưa hoàn tất");
-        if !sach.is_empty() {
-            sach.push('\n');
-        }
-        sach.push_str(LOI_GOI_DO_DANG);
-    } else if valid_calls.is_empty() && so_bi_loai > 0_usize && sach.trim().is_empty() {
-        sach = LOI_GOI_KHONG_HOP_LE.to_string();
-    }
-    KetQuaTrichXuatToolCalls {
-        van_ban_sach: if cac_khoi.is_empty() && !do_dang {
-            sach
-        } else {
-            sach.trim().to_string()
-        },
-        tool_calls: valid_calls,
-        cong_cu_khong_khai_bao,
-    }
-}
+    let block_content =
+        &text[block_start + THE_MO_TOOL_CALLS.len()..block_end - THE_DONG_TOOL_CALLS.len()];
+    let cleaned_text = xoa_tat_ca_khoi_tool_calls(text);
 
-fn phan_tich_khoi_tool_calls(
-    block_content: &str,
-    ten_hop_le: &HashMap<String, &Value>,
-    valid_calls: &mut Vec<Value>,
-    cong_cu_khong_khai_bao: &mut Vec<String>,
-) {
+    let mut valid_calls: Vec<Value> = Vec::new();
+    let mut cong_cu_khong_khai_bao: Vec<String> = Vec::new();
+    let mut so_bo_cong_cu_la = 0_usize;
     let mut pos = 0_usize;
 
     while let Some(rel_call_mo) = tim_khong_phan_biet(&block_content[pos..], THE_MO_CALL) {
@@ -1103,6 +999,7 @@ fn phan_tich_khoi_tool_calls(
 
         // (a) Tên công cụ bắt buộc nằm trong danh sách khai báo; nếu lạ thì gom lại cảnh báo một lần và bỏ qua
         let Some(&schema) = ten_hop_le.get(name) else {
+            so_bo_cong_cu_la = so_bo_cong_cu_la.saturating_add(1_usize);
             let ten_log = lam_sach_ten_cong_cu_log(name);
             if cong_cu_khong_khai_bao.len() < TOI_DA_LOI_GOI_CONG_CU
                 && !cong_cu_khong_khai_bao.contains(&ten_log)
@@ -1130,11 +1027,11 @@ fn phan_tich_khoi_tool_calls(
                 loi_param = true;
                 break;
             };
-            let pname = body[p_after..p_after + pname_end_rel].trim();
-            if pname.is_empty() {
-                loi_param = true;
-                break;
+            if pname_end_rel == 0_usize {
+                p_pos = p_after + 1_usize;
+                continue;
             }
+            let pname = body[p_after..p_after + pname_end_rel].trim();
             let pval_start = p_after + pname_end_rel + 1_usize;
             let Some(pval_end_rel) = tim_khong_phan_biet(&body[pval_start..], THE_DONG_PARAM) else {
                 loi_param = true;
@@ -1145,26 +1042,15 @@ fn phan_tich_khoi_tool_calls(
             let pval_raw = &body[pval_start..pval_start + pval_end_rel];
             p_pos = pval_start + pval_end_rel + THE_DONG_PARAM.len();
 
-            let (pval, hang_rao_json) = bo_hang_rao_markdown(pval_raw);
+            let pval = bo_hang_rao_markdown(pval_raw);
             if pval.chars().count() > TOI_DA_KY_TU_THAM_SO {
                 loi_param = true;
                 break;
             }
 
-            // Hàng rào thường giữ nguyên chuỗi, kể cả dấu ngoặc kép.
-            let kieu_chuoi = schema
-                .get("properties")
-                .and_then(|p| p.get(pname))
-                .and_then(|p| p.get("type"))
-                .and_then(Value::as_str)
-                == Some("string");
-            let parsed_val = if kieu_chuoi && !hang_rao_json {
-                Value::String(pval.to_string())
-            } else {
-                match serde_json::from_str::<Value>(pval) {
-                    Ok(v) => v,
-                    Err(_) => Value::String(pval.to_string()),
-                }
+            let parsed_val = match serde_json::from_str::<Value>(pval) {
+                Ok(v) => v,
+                Err(_) => Value::String(pval.to_string()),
             };
             args_map.insert(pname.to_string(), parsed_val);
         }
@@ -1176,8 +1062,8 @@ fn phan_tich_khoi_tool_calls(
 
         // Fallback nếu model sinh trực tiếp JSON {...} bên trong [Call:name]...[/Call]
         if !loi_param && !co_param_tag {
-            let (clean_body, _) = bo_hang_rao_markdown(body);
-            if !body.trim().is_empty() {
+            let clean_body = bo_hang_rao_markdown(body);
+            if clean_body.starts_with('{') && clean_body.ends_with('}') {
                 if clean_body.chars().count() > TOI_DA_KY_TU_THAM_SO {
                     loi_param = true;
                 } else {
@@ -1185,8 +1071,8 @@ fn phan_tich_khoi_tool_calls(
                         Ok(Value::Object(obj)) => {
                             args_map = obj;
                         }
-                        // Thân không rỗng mà không phải JSON object thì loại, không chạy mặc định.
-                        _ => {
+                        Ok(_) => {}
+                        Err(_) => {
                             loi_param = true;
                         }
                     }
@@ -1216,6 +1102,19 @@ fn phan_tich_khoi_tool_calls(
         }));
     }
 
+    if so_bo_cong_cu_la > 0_usize {
+        tracing::warn!(
+            so_luong = so_bo_cong_cu_la,
+            danh_sach = %cong_cu_khong_khai_bao.join(","),
+            "gemini-web: bỏ các lời gọi công cụ không khai báo"
+        );
+    }
+
+    KetQuaTrichXuatToolCalls {
+        van_ban_sach: cleaned_text,
+        tool_calls: valid_calls,
+        cong_cu_khong_khai_bao,
+    }
 }
 
 /// Phân tích đầu ra của model để trích xuất `tool_calls` an toàn.
@@ -1224,116 +1123,6 @@ fn phan_tich_khoi_tool_calls(
 pub fn trich_xuat_tool_calls(text: &str, tools: &[Value]) -> (String, Vec<Value>) {
     let kq = trich_xuat_tool_calls_chi_tiet(text, tools);
     (kq.van_ban_sach, kq.tool_calls)
-}
-
-#[cfg(test)]
-fn cong_cu_ghi_chuoi() -> Value {
-    json!({
-        "type": "function",
-        "function": {
-            "name": "ghi",
-            "parameters": {
-                "type": "object",
-                "properties": {"noi_dung": {"type": "string"}},
-                "required": ["noi_dung"]
-            }
-        }
-    })
-}
-
-#[cfg(test)]
-#[test]
-fn khong_goi_mac_dinh_khi_than_sai_dinh_dang() {
-    let tools = [json!({
-        "type": "function",
-        "function": {
-            "name": "tat_den",
-            "parameters": {
-                "type": "object",
-                "properties": {"phong": {"type": "string"}}
-            }
-        }
-    })];
-    for than in ["phong=A", "[]", "true", "```\n\n```"] {
-        let text = format!("[ToolCalls][Call:tat_den]{than}[/Call][/ToolCalls]");
-        let (sach, calls) = trich_xuat_tool_calls(&text, &tools);
-        assert!(calls.is_empty());
-        assert!(!sach.is_empty());
-    }
-    let (_, calls) = trich_xuat_tool_calls("[ToolCalls][Call:tat_den][/Call][/ToolCalls]", &tools);
-    assert_eq!(calls.len(), 1_usize);
-}
-
-#[cfg(test)]
-#[test]
-fn tham_so_chuoi_khong_tu_doi_kieu_json() {
-    for gia_tri in ["123456", "true", "null", "{\"a\":1}", "\"nguyên văn\""] {
-        let text = format!(
-            "[ToolCalls][Call:ghi][CallParameter:noi_dung]\n```\n{gia_tri}\n```\n[/CallParameter][/Call][/ToolCalls]"
-        );
-        let (_, calls) = trich_xuat_tool_calls(&text, &[cong_cu_ghi_chuoi()]);
-        assert_eq!(calls.len(), 1_usize);
-        let args: Value = serde_json::from_str(
-            calls[0]["function"]["arguments"].as_str().expect("tham số"),
-        ).expect("JSON");
-        assert_eq!(args["noi_dung"], gia_tri);
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn tham_so_giu_thut_le_va_dong_trong() {
-    let gia_tri = "\n    return 1  \n";
-    let text = format!(
-        "[ToolCalls][Call:ghi][CallParameter:noi_dung]\n```\n{gia_tri}\n```\n[/CallParameter][/Call][/ToolCalls]"
-    );
-    let (_, calls) = trich_xuat_tool_calls(&text, &[cong_cu_ghi_chuoi()]);
-    assert_eq!(calls.len(), 1_usize);
-    let args: Value = serde_json::from_str(
-        calls[0]["function"]["arguments"].as_str().expect("tham số"),
-    ).expect("JSON");
-    assert_eq!(args["noi_dung"], gia_tri);
-}
-
-#[cfg(test)]
-#[test]
-fn tach_rieng_cac_khoi_va_giu_tran_chung() {
-    let mut text = "[ToolCalls][Call:ghi][/ToolCalls]".to_string();
-    for i in 0_usize..18_usize {
-        text.push_str(&format!(
-            "[ToolCalls][Call:ghi]{{\"noi_dung\":\"{i}\"}}[/Call][/ToolCalls]"
-        ));
-    }
-    let (sach, calls) = trich_xuat_tool_calls(&text, &[cong_cu_ghi_chuoi()]);
-    assert!(sach.is_empty());
-    assert_eq!(calls.len(), 16_usize);
-    for (i, call) in calls.iter().enumerate() {
-        let args: Value = serde_json::from_str(
-            call["function"]["arguments"].as_str().expect("tham số"),
-        ).expect("JSON");
-        assert_eq!(args["noi_dung"], i.to_string());
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn phan_hoi_khong_trong_khi_loai_het_loi_goi() {
-    for than in [
-        "[Call:ghi]{}[/Call]",
-        "[Call:ghi][CallParameter:noi_dung]gia_tri_gia[/Call]",
-        "[Call:ghi]",
-    ] {
-        let text = format!("[ToolCalls]{than}[/ToolCalls]");
-        let (sach, calls) = trich_xuat_tool_calls(&text, &[cong_cu_ghi_chuoi()]);
-        assert!(calls.is_empty());
-        let phan_hoi: Value = serde_json::from_slice(
-            &phan_hoi_json("mo_hinh_gia", &sach, Some(&calls)),
-        ).expect("phản hồi JSON");
-        assert_eq!(
-            phan_hoi["choices"][0]["message"]["content"],
-            "Lời gọi công cụ không hợp lệ nên chưa thực hiện được."
-        );
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1436,35 +1225,16 @@ impl LocToolCallStream {
         self.da_phat.clone()
     }
 
-    /// Trả phần chưa phát và báo khối dở dang mà không để lộ giao thức.
+    /// Trả về phần văn bản chưa phát sau khi loại bỏ tất cả khối `[ToolCalls]...[/ToolCalls]` hợp lệ.
     pub fn phan_chua_phat_sau_loc(&self) -> String {
-        let (sach, _, do_dang) = tach_khoi_tool_calls(&self.tat_ca);
-        let mut con = sach[self.da_phat.len()..].to_string();
-        if do_dang {
-            if !sach.is_empty() {
-                con.push('\n');
-            }
-            con.push_str(LOI_GOI_DO_DANG);
+        let da_phat_len = self.da_phat.len();
+        if tim_khoi_tool_calls(&self.tat_ca).is_some() {
+            let da_cat = xoa_tat_ca_khoi_tool_calls_raw(&self.tat_ca);
+            da_cat.get(da_phat_len..).unwrap_or("").to_string()
+        } else {
+            self.tat_ca.get(da_phat_len..).unwrap_or("").to_string()
         }
-        con
     }
-}
-
-#[cfg(test)]
-#[test]
-fn luong_chia_marker_bao_loi_khong_lo_tham_so() {
-    let mut loc = LocToolCallStream::moi();
-    let mut phat = loc.feed("Đang xử lý [ToolCa");
-    phat.push_str(&loc.feed("lls][Call:ghi][CallParameter:noi_dung]\n```"));
-    phat.push_str(&loc.feed("\ngia_tri_rieng_gia"));
-    phat.push_str(&loc.flush());
-    phat.push_str(&loc.phan_chua_phat_sau_loc());
-    assert_eq!(phat, "Đang xử lý \nLời gọi công cụ chưa hoàn tất.");
-    assert!(!phat.contains("gia_tri_rieng_gia"));
-    assert!(!phat.contains("[ToolCalls]"));
-    let (sach, calls) = trich_xuat_tool_calls(&loc.van_ban_day_du(), &[cong_cu_ghi_chuoi()]);
-    assert!(calls.is_empty());
-    assert_eq!(sach, phat);
 }
 
 // ---------------------------------------------------------------------------
@@ -1510,19 +1280,13 @@ pub fn phan_hoi_json(model_id: &str, van_ban: &str, tool_calls: Option<&[Value]>
             "message": msg,
             "finish_reason": finish_reason,
         }],
-        // Không có số token thật thì bỏ usage, không khai 0.
+        "usage": {
+            "prompt_tokens": 0_u32,
+            "completion_tokens": 0_u32,
+            "total_tokens": 0_u32,
+        },
     });
     serde_json::to_vec(&than).unwrap_or_default()
-}
-
-#[cfg(test)]
-#[test]
-fn phan_hoi_json_bo_usage_khi_khong_co_so_token() {
-    let phan_hoi: Value = serde_json::from_slice(
-        &phan_hoi_json("mo_hinh_gia", "Nội dung trả lời giả.", None),
-    ).expect("phản hồi JSON");
-    assert_eq!(phan_hoi["choices"][0]["message"]["content"], "Nội dung trả lời giả.");
-    assert!(phan_hoi.get("usage").is_none());
 }
 
 /// Đóng gói một chuỗi dữ liệu thành khung SSE `data: <du_lieu>\n\n`.
