@@ -134,7 +134,6 @@ pub struct MucCombo {
 pub struct NhomCode {
     pub ke_hoach: Vec<String>,
     pub kiem: Vec<String>,
-    pub test: Vec<String>,
     pub soat: Vec<String>,
     /// Chỉ lưu tên kỹ năng theo vị trí.
     pub ky_nang: BTreeMap<String, Vec<String>>,
@@ -143,7 +142,7 @@ pub struct NhomCode {
 }
 
 impl NhomCode {
-    pub const VI_TRI: [&str; 4] = ["ke_hoach", "kiem", "test", "soat"];
+    pub const VI_TRI: [&str; 3] = ["ke_hoach", "kiem", "soat"];
     pub const SO_VONG: u8 = 2;
 
     fn doc(v: Option<&Value>) -> Option<Self> {
@@ -154,7 +153,7 @@ impl NhomCode {
             .filter(|(k, _)| k.as_str() == "viet" || Self::VI_TRI.contains(&k.as_str()))
             .map(|(k, v)| (k.clone(), mang_chuoi(Some(v))))
             .collect();
-        Some(Self { ke_hoach: mang_chuoi(o.get("ke_hoach")), kiem: mang_chuoi(o.get("kiem")), test: mang_chuoi(o.get("test")), soat: mang_chuoi(o.get("soat")), ky_nang, so_vong })
+        Some(Self { ke_hoach: mang_chuoi(o.get("ke_hoach")), kiem: mang_chuoi(o.get("kiem")), soat: mang_chuoi(o.get("soat")), ky_nang, so_vong })
     }
 }
 
