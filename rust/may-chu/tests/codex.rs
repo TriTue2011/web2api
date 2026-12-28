@@ -1934,6 +1934,25 @@ async fn noi_kem_hong_thi_van_la_dang_nhap_xong_va_noi_ro_ly_do() {
     }
 }
 
+#[tokio::test]
+async fn luong_het_han_muc_giua_cau_thi_luot_sau_dung_tai_khoan_khac() {
+    let (t, g, at, _) = dung("cx_luong_het_giua_cau", &[("a", XA), ("b", XA)]).await;
+    dat(&g, &at[0], vec![het_han_muc_giua_cau(), tra_chu("từ a")]);
+    dat(&g, &at[1], vec![tra_chu("từ b")]);
+    let app = app(t.path());
+    let mut y = hoi();
+    y["stream"] = json!(true);
+    let (st, _, b) = goi(&app, y).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(b.contains("câu trả lời dở") && b.contains("usage_limit_reached") && !b.contains("[DONE]"), "{b}");
+    let (st, _, b) = goi(&app, hoi()).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(chu(&b), "từ b");
+    let goi = g.goi.lock().expect("lock");
+    assert_eq!(goi.len(), 2);
+    assert_eq!(goi[1].0["authorization"].to_str().expect("auth"), format!("Bearer {}", at[1]));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn dan_token_o_trang_module_dung_duoc_ngay_va_token_chet_khong_duoc_luu() {
     let (t, g) = (ThuMucTam::tao("cx_dan"), Gia::default());
@@ -1966,6 +1985,138 @@ async fn dan_token_o_trang_module_dung_duoc_ngay_va_token_chet_khong_duoc_luu() 
     // Xoá khoá chỉ bỏ token đã dán; tài khoản đã thêm là của trang Tài khoản.
     assert_eq!(api(&app, Method::DELETE, "/api/modules/openaicodex/khoa", Some(KHOA_QT_GIA), Value::Null).await.0, StatusCode::OK);
     assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dan_lai_token_bi_tu_choi_van_bao_loi_va_khong_doi_lai() {
+    let (t, g) = (ThuMucTam::tao("cx_dan_chet"), Gia::default());
+    let cong = may_chu(g.clone()).await;
+    cai(t.path(), cong, &[]);
+    let mf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/openaicodex/manifest.json");
+    fs::copy(mf, t.path().join("modules/openaicodex/manifest.json")).expect("manifest");
+    let hat = "rt-gia-bi-tu-choi";
+    let bi_mat = t.path().join("bi_mat/openaicodex.json");
+    fs::create_dir_all(bi_mat.parent().expect("thư mục")).expect("tạo thư mục");
+    fs::write(&bi_mat, json!({"refresh_token":[hat]}).to_string()).expect("ghi token cấu hình");
+    let kho = t.path().join("bi_mat/mo-dun/openaicodex/tai_khoan.json");
+    fs::create_dir_all(kho.parent().expect("thư mục")).expect("tạo thư mục kho");
+    fs::write(&kho, json!({"tai_khoan":[],"hat_giong_da_doi":[]}).to_string()).expect("ghi kho");
+    let ch = cau_hinh_tu_map(t.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"), ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX), ("WEB2API_CHO_DOC_RO", "1")]);
+    let app = tao_router(AppState::moi(ch).expect("AppState"));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if !g.lam_moi.lock().expect("lock").is_empty()
+                && kho_that(t.path())["hat_giong_bi_tu_choi"].as_array().is_some_and(|ds| ds.len() == 1)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("lượt nền ghi dấu từ chối");
+    drop(app);
+    assert_eq!(kho_that(t.path())["hat_giong_da_doi"], json!([]));
+    fs::remove_file(bi_mat).expect("bỏ token cấu hình trước khi dán lại");
+    let app = app_that(t.path());
+    let (st, v) = api(&app, Method::POST, "/api/modules/openaicodex/cai", Some(KHOA_QT_GIA),
+        json!({"cau_hinh":{"refresh_token":{"them":[hat]}}})).await;
+    assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
+    assert!(!v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").is_empty());
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), 1);
+    assert_eq!(kho_that(t.path())["tai_khoan"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ghi_kho_giu_truong_la_va_tach_hat_da_doi_nhung_khong_nhan() {
+    let (t, g) = (ThuMucTam::tao("cx_kho_hat"), Gia::default());
+    let cong = may_chu(g.clone()).await;
+    cai(t.path(), cong, &[]);
+    let mf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/openaicodex/manifest.json");
+    fs::copy(mf, t.path().join("modules/openaicodex/manifest.json")).expect("manifest");
+    let kho = t.path().join("bi_mat/mo-dun/openaicodex/tai_khoan.json");
+    fs::create_dir_all(kho.parent().expect("thư mục")).expect("tạo thư mục kho");
+    let la = json!({"muc":[1, false, {"ten":"giả"}]});
+    let day = format!("day:{BAM_1}");
+    let trung = format!("trung:{BAM_2}");
+    let chet = format!("chet:{BAM_CU}");
+    fs::write(&kho, json!({
+        "tai_khoan":[],
+        "hat_giong_da_doi":[day, trung],
+        "hat_giong_bi_tu_choi":[chet],
+        "truong_la":la
+    }).to_string()).expect("ghi kho cũ");
+    let ch = cau_hinh_tu_map(t.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"), ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX), ("WEB2API_CHO_DOC_RO", "1")]);
+    let app = tao_router(AppState::moi(ch).expect("AppState"));
+    let hat = "rt-gia-ghi-kho";
+    dat_oauth(&g, hat, &token("gia-ghi-kho", XA, 1), "rt-gia-ghi-kho-moi");
+    let (st, v) = api(&app, Method::POST, "/api/modules/openaicodex/cai", Some(KHOA_QT_GIA),
+        json!({"cau_hinh":{"refresh_token":{"them":[hat]}}})).await;
+    assert_eq!((st, &v["ok"]), (StatusCode::OK, &json!(true)), "{v}");
+    let v = kho_that(t.path());
+    assert_eq!(v["truong_la"], la);
+    assert_eq!(v["hat_giong_da_doi"].as_array().expect("đã đổi").len(), 1);
+    assert_eq!(v["hat_giong_bi_tu_choi"], json!([chet]));
+    assert_eq!(v["hat_giong_khong_nhan"], json!([day, trung]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn be_day_dan_lai_token_khong_bao_thanh_cong_hay_doi_lai() {
+    use may_chu::be_tai_khoan::TOI_DA_MOI_LOAI;
+
+    let (t, g) = (ThuMucTam::tao("cx_be_day"), Gia::default());
+    let cong = may_chu(g.clone()).await;
+    cai(t.path(), cong, &[]);
+    let mf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/openaicodex/manifest.json");
+    fs::copy(mf, t.path().join("modules/openaicodex/manifest.json")).expect("manifest");
+    let app = app_that(t.path());
+    let dan = async |rt: &str| api(&app, Method::POST, "/api/modules/openaicodex/cai", Some(KHOA_QT_GIA),
+        json!({"cau_hinh":{"refresh_token":{"them":[rt]}}})).await;
+    for i in 0..TOI_DA_MOI_LOAI {
+        let hat = format!("rt-gia-{i}");
+        let at = token(&format!("gia-{i}"), XA, 1);
+        dat_oauth(&g, &hat, &at, &format!("rt-gia-moi-{i}"));
+        let (st, v) = dan(&hat).await;
+        assert_eq!((st, &v["ok"]), (StatusCode::OK, &json!(true)), "{v}");
+    }
+    let hat = "rt-gia-vuot-so";
+    dat_oauth(&g, hat, &token("gia-vuot-so", XA, 1), "rt-gia-vuot-so-moi");
+    let truoc = g.lam_moi.lock().expect("lock").len();
+    for _ in 0..2 {
+        let (st, v) = dan(hat).await;
+        assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
+        let loi = v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do");
+        assert!(loi.contains("Đã đủ"), "{loi}");
+        assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI);
+    }
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), truoc + 1);
+    let app = app_that(t.path());
+    let (st, v) = api(&app, Method::POST, "/api/modules/openaicodex/cai", Some(KHOA_QT_GIA),
+        json!({"cau_hinh":{"refresh_token":{"them":[hat]}}})).await;
+    assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
+    assert!(v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").contains("Đã đủ"));
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), truoc + 1);
+    assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn doi_token_giu_truong_la_cap_goc_cua_kho() {
+    let (t, g) = (ThuMucTam::tao("cx_giu_truong_la"), Gia::default());
+    let cong = may_chu(g.clone()).await;
+    cai(t.path(), cong, &[]);
+    let mf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/openaicodex/manifest.json");
+    fs::copy(mf, t.path().join("modules/openaicodex/manifest.json")).expect("manifest");
+    let kho = t.path().join("bi_mat/mo-dun/openaicodex/tai_khoan.json");
+    fs::create_dir_all(kho.parent().expect("thư mục")).expect("tạo thư mục kho");
+    let la = json!({"nhan":"gia","cac_muc":[1,true,null]});
+    fs::write(&kho, json!({"tai_khoan":[],"hat_giong_da_doi":[],"truong_la":la}).to_string()).expect("ghi kho");
+    let ch = cau_hinh_tu_map(t.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"), ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX), ("WEB2API_CHO_DOC_RO", "1")]);
+    let app = tao_router(AppState::moi(ch).expect("AppState"));
+    dat_oauth(&g, "rt-gia-giu-truong", &token("gia-moi", XA, 1), "rt-gia-moi");
+    let (st, v) = api(&app, Method::POST, "/api/modules/openaicodex/cai", Some(KHOA_QT_GIA),
+        json!({"cau_hinh":{"refresh_token":{"them":["rt-gia-giu-truong"]}}})).await;
+    assert_eq!((st, &v["ok"]), (StatusCode::OK, &json!(true)), "{v}");
+    let da_luu = kho_that(t.path());
+    assert_eq!(da_luu["truong_la"], la);
+    assert_eq!(da_luu["tai_khoan"].as_array().expect("ds").len(), 1);
 }
 
 /// Codex đã có phiên và một tài khoản ChatGPT đã lưu cùng email; trả đường `/api/tai-khoan/da-luu/<id>`.
