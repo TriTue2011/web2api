@@ -170,16 +170,7 @@ impl Codex {
     /// Tài khoản vừa tạm dừng: mã và trang cấp quyền đang chờ hết hiệu lực.
     pub(super) fn huy_lien_ket(&self, email: &std::collections::BTreeSet<String>) {
         self.lien_ket.khoa_web().retain(|_, l| !email.contains(&l.email));
-        for (e, l) in self.lien_ket.khoa().iter_mut() {
-            if matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase()) {
-                // Huỷ lượt cũ nhưng giữ lý do để người đang chờ đọc được.
-                l.so = rand::random();
-                l.tien_do = TienDoLienKet::Loi {
-                    ma_loi: "tam_dung".into(),
-                    huong_dan: "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into(),
-                };
-            }
-        }
+        self.lien_ket.khoa().retain(|e, l| !(matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase())));
     }
 
     /// Chỗ chung của cả hai cách liên kết, nên chặn tài khoản đang tạm dừng ở đây.
@@ -189,19 +180,8 @@ impl Codex {
             return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
         }
         self.nhan_token(t).await;
-        // Kiểm lại sau khi chờ khoá làm mới, giữ cùng khoá đến lúc ghi. Không chụp/khôi phục phiên cũ:
-        // lượt làm mới có thể đã xoay refresh token và ghi bản mới xuống đĩa, chép bản chụp cũ đè lên
-        // sẽ làm hỏng phiên. Bị tạm dừng thì chỉ bỏ đúng phiên vừa nhận khỏi bộ nhớ và không ghi đĩa,
-        // để bản đã lưu bởi lượt làm mới còn nguyên.
         let kq = {
             let mut tt = self.khoa_tt();
-            if tt.tam_dung.contains(&email) {
-                tt.ds.retain(|s| {
-                    !(s.email().eq_ignore_ascii_case(&email)
-                        && s.du.get("access_token").and_then(|v| v.as_str()) == Some(t.access.as_str()))
-                });
-                return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
-            }
             let ds: Vec<String> = tt.ds.iter().filter(|t| t.email().eq_ignore_ascii_case(&email)).map(|t| t.ma().to_string()).collect();
             ds.iter().for_each(|ma| tt.models.hoi_lai_ngay(ma));
             self.luu(&mut tt)
