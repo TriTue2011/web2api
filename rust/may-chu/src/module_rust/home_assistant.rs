@@ -71,6 +71,31 @@ const CHO_PHAT_NHAC: Duration = Duration::from_secs(100);
 const SO_NAC_TOI_DA: usize = 200;
 /// Bit «tua được» trong `supported_features` của `media_player`.
 const TUA_DUOC: u64 = 2;
+/// Chẩn đoán cảm biến số nằm ở trường `chan_doan` của kết quả `trang_thai`, lịch sử ngắn giữ trong RAM, không ghi đĩa.
+const CAM_BIEN_TOI_DA: usize = 512;
+const MAU_TOI_DA: usize = 128;
+const GIU_MAU_GIAY: i64 = 30 * 86_400;
+/// Cần ít nhất ngần này khoảng đổi giá trị thật mới xét nhịp riêng của cảm biến.
+const KHOANG_TOI_THIEU: usize = 6;
+/// Đứng yên phải vượt sàn này và gấp nhiều lần nhịp thường lệ mới nghi kẹt.
+const DUNG_YEN_SAN_GIAY: i64 = 3_600;
+const DUNG_YEN_HE_SO: i64 = 10;
+/// Không cập nhật quá ngần này (hoặc gấp nhiều lần nhịp báo thường lệ) là quá hạn.
+const CAP_NHAT_SAN_GIAY: i64 = 6 * 3_600;
+const CAP_NHAT_HE_SO: i64 = 10;
+/// Gián đoạn quan sát dài hơn thế này không còn chứng minh giá trị đứng yên liên tục.
+const GIAN_DOAN_GIAY: i64 = 24 * 3_600;
+
+/// Một mẫu trạng thái cảm biến số đã đọc thành công từ Home Assistant.
+#[derive(Clone)]
+struct MauCamBien {
+    luc_doc: i64,
+    /// `None` là unavailable/unknown: khoảng gián đoạn, không phải giá trị đứng yên.
+    gia_tri: Option<f64>,
+    moc_bao: Option<i64>,
+    moc_cap_nhat: Option<i64>,
+    moc_doi: Option<i64>,
+}
 
 /// Tham số duy nhất của một hành động.
 struct ThamSo {
@@ -643,6 +668,8 @@ struct HomeAssistant {
     nhom: Vec<String>,
     cach: CachGoi,
     dem_states: Mutex<Option<BanStates>>,
+    /// Lịch sử mẫu cảm biến số theo entity_id, chỉ trong RAM.
+    lich_su_cam_bien: std::sync::Mutex<HashMap<String, Vec<MauCamBien>>>,
     /// Khoá là mã Home Assistant đã liệt kê, nhận lệnh trong [`CHO_DOI`] gần nhất.
     vua_lenh: Mutex<HashMap<String, Arc<VuaLenh>>>,
     /// Lượt hỏng hết hạn sớm hơn.
@@ -696,6 +723,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
             tran_byte: 8 * 1024 * 1024,
         },
         dem_states: Mutex::default(),
+        lich_su_cam_bien: std::sync::Mutex::default(),
         vua_lenh: Mutex::default(),
         dem_khu: Mutex::default(),
         ban_lui: std::env::var_os("XDG_STATE_HOME")
@@ -783,6 +811,7 @@ impl HomeAssistant {
                 }
             }
         }
+        self.ghi_mau_cam_bien(&ds);
         let ds = Arc::new(ds);
         let luc = Instant::now();
         *dem = Some(BanStates {
@@ -822,6 +851,9 @@ impl HomeAssistant {
                 .ok()
                 .and_then(|tho| serde_json::from_slice::<Value>(&tho).ok())
                 .filter(|s| s["entity_id"] == eid);
+            if let Some(s) = &s {
+                self.ghi_mau_cam_bien(std::slice::from_ref(s));
+            }
             *doc = Some((bat_dau, Instant::now() + DEM_MOT, s));
         }
         // So lúc bắt đầu cả khi vừa nhận phản hồi: lượt hỏi riêng có thể chụp trước rồi trả sau danh sách.
@@ -1656,6 +1688,244 @@ fn doc_khu(van_ban: &str) -> Nha {
 }
 
 /// Trạng thái có nghĩa: thiết bị còn nối và đã báo giá trị.
+fn moc_hop_le(s: &Value, truong: &str, bay_gio: i64) -> Option<i64> {
+    // Mốc tương lai, dù chỉ một giây, không phải bằng chứng cập nhật hợp lệ.
+    s[truong].as_str().and_then(parse_iso_utc_secs).filter(|t| *t <= bay_gio)
+}
+
+fn mau_tu_trang_thai(s: &Value, bay_gio: i64) -> Option<MauCamBien> {
+    let eid = s["entity_id"].as_str()?;
+    if !eid.starts_with("sensor.") {
+        return None;
+    }
+    let chu = s["state"].as_str().unwrap_or("");
+    // So theo giá trị số, không theo cách viết chuỗi; số không hữu hạn là gián đoạn, vẫn ghi mẫu để cắt đoạn đứng yên.
+    let gia_tri = if doc_duoc(chu) { chu.parse::<f64>().ok().filter(|v| v.is_finite()) } else { None };
+    Some(MauCamBien {
+        luc_doc: bay_gio,
+        gia_tri,
+        moc_bao: moc_hop_le(s, "last_reported", bay_gio),
+        moc_cap_nhat: moc_hop_le(s, "last_updated", bay_gio),
+        moc_doi: moc_hop_le(s, "last_changed", bay_gio),
+    })
+}
+
+fn trung_vi(mut ds: Vec<i64>) -> Option<i64> {
+    if ds.is_empty() {
+        return None;
+    }
+    ds.sort_unstable();
+    Some(ds[ds.len() / 2])
+}
+
+/// Đánh giá thuần một cảm biến số từ lịch sử mẫu và bản trạng thái hiện tại.
+fn danh_gia_cam_bien(lich_su: &[MauCamBien], hien_tai: &Value, bay_gio: i64) -> Option<Value> {
+    let mau_nay = mau_tu_trang_thai(hien_tai, bay_gio)?;
+    // Chỉ đọc lịch sử đã nhận qua đường ghi mẫu; bản đang hiển thị không tự thành mẫu mới,
+    // nên bản cache hay bản cũ trả muộn không lọt vào lịch sử qua đường đánh giá.
+    let mut mau: Vec<MauCamBien> = lich_su.to_vec();
+    // Mẫu quá hạn giữ không được đếm hay dùng tính nhịp, kể cả khi bản trùng làm nhánh ghi bỏ qua dọn dẹp.
+    mau.retain(|m| bay_gio - m.luc_doc <= 30 * 86_400);
+    let so_mau = mau.len();
+
+    // Tuổi cập nhật: ưu tiên last_reported, sau đó last_updated; không dùng riêng last_changed.
+    let (moc_cap_nhat, tu_bao) = match mau_nay.moc_bao {
+        Some(t) => (Some(t), true),
+        None => (mau_nay.moc_cap_nhat, false),
+    };
+    let tuoi_cap_nhat = moc_cap_nhat.map(|t| bay_gio - t);
+    // Nhịp báo thường lệ từ các mốc báo phân biệt đã quan sát.
+    let moc_bao: Vec<i64> = mau.iter().filter_map(|m| m.moc_bao.or(m.moc_cap_nhat)).collect();
+    let khoang_bao: Vec<i64> = moc_bao.windows(2).map(|w| w[1] - w[0]).filter(|k| *k > 0).collect();
+    let nhip_bao = if khoang_bao.len() >= KHOANG_TOI_THIEU { trung_vi(khoang_bao) } else { None };
+    // Khoảng giữa các mẫu có thể là nhịp hỏi chứ không phải nhịp báo: không nâng ngưỡng quá một ngày.
+    let nguong_cap_nhat = nhip_bao.map_or(CAP_NHAT_SAN_GIAY, |n| (n * CAP_NHAT_HE_SO).clamp(CAP_NHAT_SAN_GIAY, 86_400));
+
+    // Các lần đổi giá trị thật trong đoạn quan sát liên tục gần nhất.
+    let mut su_kien: Vec<i64> = Vec::new();
+    let mut gia_tri_truoc: Option<f64> = None;
+    let mut luc_truoc: Option<i64> = None;
+    for m in &mau {
+        let Some(gt) = m.gia_tri else {
+            su_kien.clear();
+            gia_tri_truoc = None;
+            luc_truoc = None;
+            continue;
+        };
+        if let Some(lt) = luc_truoc
+            && m.luc_doc - lt > GIAN_DOAN_GIAY
+        {
+            su_kien.clear();
+            gia_tri_truoc = None;
+        }
+        if gia_tri_truoc != Some(gt) {
+            let luc_doi = match m.moc_doi {
+                Some(t) if su_kien.last().is_none_or(|cu| t > *cu) && t <= m.luc_doc => t,
+                _ => m.luc_doc,
+            };
+            su_kien.push(luc_doi);
+            gia_tri_truoc = Some(gt);
+        }
+        luc_truoc = Some(m.luc_doc);
+    }
+    let khoang_doi: Vec<i64> = su_kien.windows(2).map(|w| w[1] - w[0]).filter(|k| *k > 0).collect();
+    let nhip = if khoang_doi.len() >= KHOANG_TOI_THIEU { trung_vi(khoang_doi.clone()) } else { None };
+    let dung_yen = mau_nay.gia_tri.and_then(|gt_nay| {
+        // Bản hiện tại đã đổi số so với mẫu cuối đã xác nhận thì đoạn kẹt chấm dứt ngay,
+        // dù bản này chưa thành mẫu trong lịch sử; mốc đổi của chính nó là điểm bắt đầu đoạn mới.
+        if gia_tri_truoc.is_some_and(|cu| cu != gt_nay) {
+            let moc_doi = mau_nay.moc_doi.filter(|t| su_kien.last().is_none_or(|cu| *t > *cu)).unwrap_or(bay_gio);
+            return Some((bay_gio - moc_doi).max(0));
+        }
+        // Đổi cách viết cùng một số («7» sang «7.0») không phải đổi giá trị; nhưng last_changed tiến
+        // hơn lần đổi đã quan sát chứng tỏ đã có đổi giữa hai lượt, đoạn đứng yên bắt đầu lại từ đó.
+        let moc_doi = match (su_kien.last().copied(), mau_nay.moc_doi) {
+            (Some(cu), Some(moi)) => cu.max(moi),
+            (a, b) => a.or(b)?,
+        };
+        Some((bay_gio - moc_doi).max(0))
+    });
+
+    let ra = |ket_luan: &str, ly_do: String, chac: &str| {
+        json!({
+            "ket_luan": ket_luan,
+            "ly_do": ly_do,
+            "muc_chac_chan": chac,
+            "dung_yen_giay": dung_yen,
+            "nhip_thuong_le_giay": nhip,
+            "tuoi_cap_nhat_giay": tuoi_cap_nhat,
+            "so_mau": so_mau,
+        })
+    };
+
+    if mau_nay.gia_tri.is_none() {
+        // Chưa từng có giá trị số thì ngoài phạm vi chẩn đoán, kể cả unavailable/unknown.
+        if !mau.iter().any(|m| m.gia_tri.is_some()) {
+            return None;
+        }
+        return Some(ra(
+            "chua_du_du_lieu",
+            "Cảm biến đang unavailable/unknown nên chưa kết luận được giá trị có kẹt hay không.".into(),
+            "thap",
+        ));
+    }
+    // Đứng yên lâu mà không có mốc cập nhật, hoặc đã ngừng báo lâu hơn hẳn nhịp báo, thì không kết luận kẹt giá trị.
+    if let (Some(dung), Some(n)) = (dung_yen, nhip)
+        && dung > 3600.max(n * 10)
+        && tuoi_cap_nhat.is_none()
+    {
+        return Some(ra(
+            "chua_du_du_lieu",
+            "Giá trị đứng yên lâu nhưng không có mốc cập nhật hợp lệ nên chưa phân biệt được kẹt giá trị với ngừng báo.".into(),
+            "thap",
+        ));
+    }
+    if let (Some(tuoi), Some(nb)) = (tuoi_cap_nhat, nhip_bao)
+        && tuoi > 3600.max(nb * 10)
+        && tuoi <= nguong_cap_nhat
+    {
+        return Some(ra(
+            "qua_lau_khong_cap_nhat",
+            format!("Đã {tuoi} giây không có cập nhật, lâu hơn hẳn nhịp báo thường lệ {nb} giây; cảm biến có thể đã ngừng báo, chưa khẳng định thiết bị hỏng."),
+            "trung_binh",
+        ));
+    }
+    if let Some(tuoi) = tuoi_cap_nhat
+        && tuoi > nguong_cap_nhat
+    {
+        return Some(ra(
+            "qua_lau_khong_cap_nhat",
+            format!(
+                "Đã {tuoi} giây không có cập nhật từ Home Assistant (ngưỡng {nguong_cap_nhat} giây{}); cảm biến có thể đã ngừng báo, chưa khẳng định thiết bị hỏng.",
+                if tu_bao { ", theo last_reported" } else { ", theo last_updated thay thế" }
+            ),
+            if tu_bao { "cao" } else { "trung_binh" },
+        ));
+    }
+    if let (Some(nhip), Some(dung)) = (nhip, dung_yen) {
+        let nguong = (nhip * DUNG_YEN_HE_SO).max(DUNG_YEN_SAN_GIAY);
+        if dung > nguong {
+            return Some(ra(
+                "nghi_ket",
+                format!(
+                    "Cảm biến vẫn cập nhật nhưng giá trị đứng yên {dung} giây, lâu bất thường so với nhịp đổi thường lệ khoảng {nhip} giây; chỉ là nghi kẹt, chưa khẳng định thiết bị hỏng."
+                ),
+                if khoang_doi.len() >= 10 && dung > nguong * 2 { "cao" } else { "trung_binh" },
+            ));
+        }
+        return Some(ra(
+            "binh_thuong",
+            format!("Giá trị đứng yên {dung} giây, vẫn trong nhịp đổi thường lệ khoảng {nhip} giây."),
+            "trung_binh",
+        ));
+    }
+    Some(ra(
+        "chua_du_du_lieu",
+        format!(
+            "Chưa đủ lịch sử đổi giá trị để xét nhịp riêng của cảm biến (cần ít nhất {KHOANG_TOI_THIEU} khoảng đổi, hiện có {}).",
+            khoang_doi.len()
+        ),
+        "thap",
+    ))
+}
+
+impl HomeAssistant {
+    /// Ghi mẫu từ một bản trạng thái THẬT vừa đọc thành công; bản cache không đi qua đây.
+    fn ghi_mau_cam_bien(&self, ds: &[Value]) {
+        if !self.nhom.iter().any(|n| n == "sensor") {
+            return;
+        }
+        let bay_gio = unix_now_secs();
+        let mut kho = self.lich_su_cam_bien.lock().unwrap_or_else(|e| e.into_inner());
+        for s in ds {
+            let (Some(eid), Some(mau)) = (s["entity_id"].as_str(), mau_tu_trang_thai(s, bay_gio)) else {
+                continue;
+            };
+            if !kho.contains_key(eid) && kho.len() >= CAM_BIEN_TOI_DA {
+                let cu_nhat = kho
+                    .iter()
+                    .min_by_key(|(_, v)| v.last().map_or(i64::MIN, |m| m.luc_doc))
+                    .map(|(k, _)| k.clone());
+                if let Some(k) = cu_nhat {
+                    kho.remove(&k);
+                }
+            }
+            let v = kho.entry(eid.to_string()).or_default();
+            // Mốc trùng, bản cũ trả muộn: không thành mẫu mới.
+            if v.last().is_some_and(|m| {
+                (m.gia_tri == mau.gia_tri && m.moc_bao == mau.moc_bao && m.moc_cap_nhat == mau.moc_cap_nhat)
+                    || matches!((m.moc_cap_nhat, mau.moc_cap_nhat), (Some(cu), Some(moi)) if moi < cu)
+            }) {
+                continue;
+            }
+            v.push(mau);
+            v.retain(|m| bay_gio - m.luc_doc <= GIU_MAU_GIAY);
+            if v.len() > MAU_TOI_DA {
+                v.drain(..v.len() - MAU_TOI_DA);
+            }
+        }
+    }
+
+    fn trang_thai_co_chan_doan(&self, s: &Value) -> Value {
+        let mut ra = doc_trang_thai(s);
+        if self.nhom.iter().any(|n| n == "sensor")
+            && let Some(eid) = s["entity_id"].as_str().filter(|e| e.starts_with("sensor."))
+        {
+            let lich_su = self
+                .lich_su_cam_bien
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(eid)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(cd) = danh_gia_cam_bien(&lich_su, s, unix_now_secs()) {
+                ra["chan_doan"] = cd;
+            }
+        }
+        ra
+    }
+}
+
 fn doc_duoc(gia_tri: &str) -> bool {
     !matches!(gia_tri, "" | "unavailable" | "unknown" | "none")
 }
@@ -1735,7 +2005,7 @@ impl NguonThucThe for HomeAssistant {
                 && let Some(eid) = self.eid(id)
                 && let Some(s) = self.vua_doi(eid).await
             {
-                return Ok(BTreeMap::from([(id.clone(), doc_trang_thai(&s))]));
+                return Ok(BTreeMap::from([(id.clone(), self.trang_thai_co_chan_doan(&s))]));
             }
             let (bat_dau, ds) = self.states_co_moc(true).await?;
             let bang: HashMap<&str, &Value> = ds.iter().filter_map(|s| Some((s["entity_id"].as_str()?, s))).collect();
@@ -1756,9 +2026,9 @@ impl NguonThucThe for HomeAssistant {
                     && let Some((bat_dau_rieng, _, Some(s))) = &*doc
                     && *bat_dau_rieng >= bat_dau
                 {
-                    ra.insert(id, doc_trang_thai(s));
+                    ra.insert(id, self.trang_thai_co_chan_doan(s));
                 } else if let Some(s) = bang.get(eid) {
-                    ra.insert(id, doc_trang_thai(s));
+                    ra.insert(id, self.trang_thai_co_chan_doan(s));
                 }
             }
             Ok(ra)
@@ -1801,6 +2071,7 @@ mod kiem_doc_lai {
                 tran_byte: 1024 * 1024,
             },
             dem_states: Mutex::default(),
+            lich_su_cam_bien: std::sync::Mutex::default(),
             vua_lenh: Mutex::default(),
             dem_khu: Mutex::default(),
             ban_lui: Some(std::env::temp_dir().join(format!(
@@ -2705,5 +2976,127 @@ mod kiem_doc_lai {
         sleep(Duration::from_millis(400)).await;
         assert!(ha.vua_doi("light.a").await.is_none());
         assert_eq!(so_lan.load(Ordering::SeqCst), 2, "hết đệm thì hỏi lại");
+    }
+
+    fn mau(luc: i64, gt: Option<f64>, moc_bao: Option<i64>) -> MauCamBien {
+        MauCamBien { luc_doc: luc, gia_tri: gt, moc_bao, moc_cap_nhat: moc_bao, moc_doi: None }
+    }
+
+    fn ban_cam_bien(gt: &str, bao: Option<i64>, cap_nhat: Option<i64>, doi: Option<i64>) -> Value {
+        let iso = |t: Option<i64>| t.map(ghi_iso_utc_secs);
+        json!({
+            "entity_id": "sensor.nhiet", "state": gt, "attributes": {},
+            "last_reported": iso(bao), "last_updated": iso(cap_nhat), "last_changed": iso(doi),
+        })
+    }
+
+    /// Lịch sử đổi đều mỗi `nhip` giây rồi đứng yên tới `bay_gio`, vẫn báo đều.
+    fn lich_su_doi_deu(nhip: i64, dung_tu: i64, bay_gio: i64) -> Vec<MauCamBien> {
+        let mut v: Vec<MauCamBien> = (0..8).map(|i| mau(i * nhip, Some(i as f64), Some(i * nhip))).collect();
+        let mut t = dung_tu;
+        while t < bay_gio {
+            v.push(mau(t, Some(7.0), Some(t)));
+            t += 600;
+        }
+        v
+    }
+
+    #[test]
+    fn cam_bien_doi_deu_roi_dung_lau_thi_nghi_ket() {
+        let bay_gio = 7 * 60 + 7_200;
+        let ls = lich_su_doi_deu(60, 420, bay_gio);
+        let cd = danh_gia_cam_bien(&ls, &ban_cam_bien("7.0", Some(bay_gio), Some(bay_gio), Some(420)), bay_gio).expect("chẩn đoán");
+        assert_eq!(cd["ket_luan"], "nghi_ket", "{cd}");
+        assert_eq!(cd["nhip_thuong_le_giay"], 60);
+        assert!(cd["ly_do"].as_str().expect("lý do").contains("vẫn cập nhật"));
+        // Giá trị đổi lại thì hết kẹt.
+        let cd = danh_gia_cam_bien(&ls, &ban_cam_bien("8", Some(bay_gio), Some(bay_gio), Some(bay_gio)), bay_gio).expect("chẩn đoán");
+        assert_eq!(cd["ket_luan"], "binh_thuong", "{cd}");
+    }
+
+    #[test]
+    fn cam_bien_doi_cham_khong_bi_bao_nham_va_nhip_rieng_quyet_dinh() {
+        // Cùng đứng yên 2 giờ: nhịp phút thì nghi kẹt, nhịp ngày thì bình thường.
+        let bay_gio = 7 * 86_400 + 7_200;
+        let ls = lich_su_doi_deu(86_400, 7 * 86_400, bay_gio);
+        let cd = danh_gia_cam_bien(&ls, &ban_cam_bien("7", Some(bay_gio), Some(bay_gio), Some(7 * 86_400)), bay_gio).expect("chẩn đoán");
+        assert_eq!(cd["ket_luan"], "binh_thuong", "{cd}");
+    }
+
+    #[test]
+    fn qua_han_cap_nhat_du_chua_du_lich_su_va_uu_tien_last_reported() {
+        let bay_gio = 100_000;
+        // Chưa có lịch sử nhưng mốc báo quá cũ: vẫn kết luận quá hạn, chắc chắn cao.
+        let cd = danh_gia_cam_bien(&[], &ban_cam_bien("7", Some(0), Some(0), Some(0)), bay_gio).expect("chẩn đoán");
+        assert_eq!(cd["ket_luan"], "qua_lau_khong_cap_nhat", "{cd}");
+        assert_eq!(cd["muc_chac_chan"], "cao");
+        // last_reported mới hơn last_updated: dùng last_reported, không báo quá hạn.
+        let cd = danh_gia_cam_bien(&[], &ban_cam_bien("7", Some(bay_gio), Some(0), Some(0)), bay_gio).expect("chẩn đoán");
+        assert_eq!(cd["ket_luan"], "chua_du_du_lieu", "{cd}");
+        // Chỉ có last_updated cũ: mức chắc chắn trung bình.
+        let cd = danh_gia_cam_bien(&[], &ban_cam_bien("7", None, Some(0), Some(0)), bay_gio).expect("chẩn đoán");
+        assert_eq!((cd["ket_luan"].as_str(), cd["muc_chac_chan"].as_str()), (Some("qua_lau_khong_cap_nhat"), Some("trung_binh")), "{cd}");
+    }
+
+    #[test]
+    fn thieu_mau_moc_loi_tuong_lai_va_trang_thai_la() {
+        let bay_gio = 100_000;
+        let cd = danh_gia_cam_bien(&[], &ban_cam_bien("7", Some(bay_gio), Some(bay_gio), Some(bay_gio)), bay_gio).expect("chẩn đoán");
+        assert_eq!(cd["ket_luan"], "chua_du_du_lieu", "{cd}");
+        // Mốc tương lai và mốc lỗi bị bỏ qua, không làm hỏng kết quả.
+        let mut ban = ban_cam_bien("7", Some(bay_gio + 9_999), None, None);
+        ban["last_updated"] = json!("không-phải-mốc");
+        let cd = danh_gia_cam_bien(&[], &ban, bay_gio).expect("chẩn đoán");
+        assert_eq!(cd["ket_luan"], "chua_du_du_lieu", "{cd}");
+        assert!(cd["tuoi_cap_nhat_giay"].is_null());
+        for gt in ["unavailable", "unknown"] {
+            let cd = danh_gia_cam_bien(&[], &ban_cam_bien(gt, Some(bay_gio), Some(bay_gio), None), bay_gio).expect("chẩn đoán");
+            assert_eq!(cd["ket_luan"], "chua_du_du_lieu", "{gt}: {cd}");
+        }
+        // Số không hữu hạn và thực thể không phải cảm biến số: không có trường chẩn đoán.
+        assert!(danh_gia_cam_bien(&[], &ban_cam_bien("inf", Some(bay_gio), Some(bay_gio), None), bay_gio).is_none());
+        let mut den = ban_cam_bien("7", Some(bay_gio), Some(bay_gio), None);
+        den["entity_id"] = json!("light.a");
+        assert!(danh_gia_cam_bien(&[], &den, bay_gio).is_none());
+    }
+
+    #[tokio::test]
+    async fn chan_doan_qua_trang_thai_khong_them_luot_hoi_va_cach_ly_tung_ma() {
+        let so_lan = Arc::new(AtomicUsize::new(0));
+        let dem = so_lan.clone();
+        let cu = ghi_iso_utc_secs(unix_now_secs() - 100_000);
+        let app = Router::new().route(
+            "/api/states",
+            get(move || {
+                dem.fetch_add(1, Ordering::SeqCst);
+                let cu = cu.clone();
+                async move {
+                    Json(json!([
+                        {"entity_id": "sensor.nhiet", "state": "7", "attributes": {}, "last_reported": cu, "last_updated": cu, "last_changed": cu},
+                        {"entity_id": "light.a", "state": "on", "attributes": {}},
+                    ]))
+                }
+            }),
+        );
+        let mut ha = may_gia(app).await;
+        ha.nhom = vec!["sensor".into(), "light".into()];
+        let ids = || vec!["gia.sensor.nhiet".to_string(), "gia.light.a".to_string()];
+        let ds = ha.trang_thai(ids()).await.expect("đọc nhiều mã");
+        let cd = &ds["gia.sensor.nhiet"]["chan_doan"];
+        assert_eq!(cd["ket_luan"], "qua_lau_khong_cap_nhat", "{cd}");
+        assert!(cd["ly_do"].is_string() && cd["muc_chac_chan"].is_string());
+        assert!(ds["gia.light.a"].get("chan_doan").is_none(), "đèn không có chẩn đoán cảm biến");
+        // Đọc lại từ cache: không thêm lượt hỏi, không nhân đôi mẫu.
+        let ds = ha.trang_thai(ids()).await.expect("đọc lại");
+        assert_eq!(ds["gia.sensor.nhiet"]["chan_doan"]["so_mau"], 1);
+        assert_eq!(so_lan.load(Ordering::SeqCst), 1, "không phát sinh lượt gọi Home Assistant");
+        // Lịch sử cách ly theo entity_id và có giới hạn mẫu.
+        for i in 0..(MAU_TOI_DA + 5) {
+            let t = ghi_iso_utc_secs(unix_now_secs() - 1_000 + i as i64);
+            ha.ghi_mau_cam_bien(&[json!({"entity_id": "sensor.khac", "state": "1", "attributes": {}, "last_reported": t, "last_updated": t})]);
+        }
+        let kho = ha.lich_su_cam_bien.lock().expect("khoá");
+        assert_eq!(kho["sensor.nhiet"].len(), 1);
+        assert!(kho["sensor.khac"].len() <= MAU_TOI_DA);
     }
 }
