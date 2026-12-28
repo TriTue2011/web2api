@@ -1832,6 +1832,7 @@ async fn tam_dung_codex_khi_nhan_token_cho_khoa_lam_moi_khong_luu_phien_moi() {
     let kho = kho_that(tmp.path());
     assert_eq!(kho["tai_khoan"].as_array().map(Vec::len), Some(1), "phiên cũ phải còn trên đĩa: {kho}");
     assert_ne!(kho["tai_khoan"][0]["refresh_token"], json!("rt-moi-2"), "phiên mới không được nằm trên đĩa");
+    assert_eq!(kho["tai_khoan"][0]["refresh_token"], json!("rt-lam-moi"), "refresh token đã xoay của lượt làm mới phải còn nguyên");
     tam_dung_codex(&state, &[]);
     assert_eq!(lk.dung_duoc(&email), Some(true), "phiên cũ phải còn trong bộ nhớ");
     assert_eq!(duong_codex(&app).await, "san_sang");

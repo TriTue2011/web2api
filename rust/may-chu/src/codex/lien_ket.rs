@@ -188,28 +188,18 @@ impl Codex {
         if self.khoa_tt().tam_dung.contains(&email) {
             return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
         }
-        // Chụp phiên cũ trước khi chờ khoá làm mới: bị tạm dừng trong lúc chờ thì khôi phục nguyên trạng,
-        // không xoá phiên cũ như nhánh retain trước đây.
-        let cu: Vec<(String, serde_json::Map<String, serde_json::Value>)> = self
-            .khoa_tt()
-            .ds
-            .iter()
-            .filter(|s| s.email().eq_ignore_ascii_case(&email))
-            .map(|s| (s.ma().to_string(), s.du.clone()))
-            .collect();
         self.nhan_token(t).await;
-        // Kiểm lại sau khi chờ khoá làm mới, giữ cùng khoá đến lúc ghi.
+        // Kiểm lại sau khi chờ khoá làm mới, giữ cùng khoá đến lúc ghi. Không chụp/khôi phục phiên cũ:
+        // lượt làm mới có thể đã xoay refresh token và ghi bản mới xuống đĩa, chép bản chụp cũ đè lên
+        // sẽ làm hỏng phiên. Bị tạm dừng thì chỉ bỏ đúng phiên vừa nhận khỏi bộ nhớ và không ghi đĩa,
+        // để bản đã lưu bởi lượt làm mới còn nguyên.
         let kq = {
             let mut tt = self.khoa_tt();
             if tt.tam_dung.contains(&email) {
-                // Bỏ mục mới thêm, khôi phục dữ liệu phiên cũ cho các mục đã bị thay.
-                tt.ds.retain(|s| !s.email().eq_ignore_ascii_case(&email) || cu.iter().any(|(ma, _)| ma == s.ma()));
-                for s in tt.ds.iter_mut() {
-                    if let Some((_, du)) = cu.iter().find(|(ma, _)| ma == s.ma()) {
-                        s.du = du.clone();
-                    }
-                }
-                let _ = self.luu(&mut tt);
+                tt.ds.retain(|s| {
+                    !(s.email().eq_ignore_ascii_case(&email)
+                        && s.du.get("access_token").and_then(|v| v.as_str()) == Some(t.access.as_str()))
+                });
                 return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
             }
             let ds: Vec<String> = tt.ds.iter().filter(|t| t.email().eq_ignore_ascii_case(&email)).map(|t| t.ma().to_string()).collect();
