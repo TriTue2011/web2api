@@ -3674,12 +3674,44 @@ Hạng: `A`.
 
 | Trường | Bắt buộc | Ý nghĩa |
 |---|---|---|
-| `ten_lich` | Có | Tên từng lịch, ngăn cách bằng dấu phẩy hoặc xuống dòng — CÙNG THỨ TỰ với `url_lich` (tên thứ nhất ứng với link thứ nhất). |
+| `ten_lich` | Có | Danh sách các lịch cùng thứ tự với `url_lich`; mỗi phần tử có `ten` và có thể có `nhac_truoc`. Vẫn nhận tên ngăn bằng dấu phẩy hoặc xuống dòng như trước. |
 | `url_lich` | Có | Link `.ics` bí mật, mỗi dòng một link; trường bí mật — lưu riêng, không trả lại qua API, không vào log. |
 | `so_ngay_mac_dinh` | Không | Số ngày nhìn trước mặc định, 1..31 (mặc định 7). |
 | `toi_da_mac_dinh` | Không | Số sự kiện tối đa mặc định, 1..30 (mặc định 8). |
 | `cache_giay` | Không | Thời gian bộ đệm mỗi lịch, giây, tối thiểu 60 (mặc định 900); tải lỗi thì dùng bản đệm cũ. |
 | `mui_gio` | Không | Múi giờ nhà (IANA, mặc định `Asia/Ho_Chi_Minh`). |
+| `ten_lich[].nhac_truoc` | Không | Danh sách số phút nhắc riêng cho lịch này. Thiếu hoặc `[]` là tắt hoàn toàn. |
+
+**Nhắc trước giờ họp.** Ví dụ cấu hình hai lịch:
+
+    {
+      "ten_lich": [
+        {"ten": "Lịch nhà", "nhac_truoc": [60, 15, 0]},
+        {"ten": "Lịch cơ quan", "nhac_truoc": [30]}
+      ],
+      "url_lich": ["https://lich.invalid/a.ics", "https://lich.invalid/b.ics"]
+    }
+
+Ô «Tên các lịch» nhận chuỗi JSON của danh sách trên. Đường dẫn vẫn nhập
+riêng ở ô bí mật. Mỗi lịch nhận tối đa 6 mốc khác nhau từ 0 đến 10080 phút,
+bỏ trùng, xét từ xa đến gần; `0` là đúng giờ. Không tự thêm mốc mặc định.
+Chỉ nhắc buổi có giờ cụ thể, chưa qua; bỏ sự kiện cả ngày. Lỡ nhiều mốc
+thì chỉ báo một lần cho buổi đó, qua nơi nhận báo đã thiết lập của nhà.
+Dấu nhắc được lưu trên đĩa để không gửi trùng khi quét hoặc nạp lại.
+Không cần cài trợ lý hay gọi xem lịch.
+
+**Tương thích cấu hình cũ.** Khi `ten_lich` vẫn là các tên ngăn bằng dấu
+phẩy hoặc xuống dòng, trường `nhac_truoc` cấp ngoài vẫn nhận danh sách
+song song với `url_lich` cùng thứ tự: mỗi phần tử là danh sách số phút của
+lịch đó (`0` là đúng giờ, tối đa 6 mốc, xa nhất 10080 phút), phần tử `null`
+hoặc `[]` là tắt lịch đó; ví dụ `[[60,15],[]]` nhắc lịch thứ nhất trước 60 và
+15 phút, lịch thứ hai không nhắc. Chỉ nhắc buổi có giờ cụ thể, bỏ sự kiện cả
+ngày và buổi đã qua; máy bật lại sau nhiều mốc thì chỉ gửi một tin cho mốc gần
+nhất đã tới. Tin ngắn gồm tên lịch, tên buổi, giờ họp theo múi giờ cấu hình và
+thời gian còn lại, gửi tới nơi nhận báo đã thiết lập của nhà qua kênh báo
+chung. Dấu nhắc lưu bền vững theo lịch, sự kiện, lần diễn ra và mốc phút, nhận
+quyền nguyên tử trước khi gửi nên quét lại, nạp lại cấu hình hay khởi động lại
+không gửi trùng; lỗi kho dấu thì bỏ lượt gửi để tránh trùng.
 
 **Ví dụ dùng.** (qua công cụ của trợ lý, không có route HTTP riêng)
 

@@ -32,7 +32,7 @@
       "khoa": "ten_lich",
       "kieu": "chuoi",
       "mac_dinh": null,
-      "mo_ta": "Tên từng lịch, ngăn cách bằng dấu phẩy hoặc xuống dòng — CÙNG THỨ TỰ với «Đường dẫn ICS» (tên thứ nhất ứng với link thứ nhất).",
+      "mo_ta": "Danh sách lịch cùng thứ tự với «Đường dẫn ICS», ví dụ [{\"ten\":\"Nhà\",\"nhac_truoc\":[60,15,0]},{\"ten\":\"Cơ quan\",\"nhac_truoc\":[30]}]. Thiếu nhac_truoc hoặc [] là tắt. Tối đa 6 mốc khác nhau từ 0 đến 10080 phút; 0 là đúng giờ. Vẫn nhận tên ngăn bằng dấu phẩy hoặc xuống dòng như trước. Không nhập đường dẫn bí mật vào đây.",
       "nhan": "Tên các lịch"
     },
     {
@@ -74,6 +74,14 @@
       "mac_dinh": "Asia/Ho_Chi_Minh",
       "mo_ta": "Múi giờ nhà (tên IANA, ví dụ Asia/Ho_Chi_Minh) — dùng cho sự kiện không khai múi giờ và khi hiển thị.",
       "nhan": "Múi giờ"
+    },
+    {
+      "bat_buoc": false,
+      "khoa": "nhac_truoc",
+      "kieu": "chuoi",
+      "mac_dinh": null,
+      "mo_ta": "Chỉ để tương thích cấu hình cũ dùng tên lịch dạng chữ. Khi khai danh sách lịch JSON trong «Tên các lịch», để trống ô này và đặt nhac_truoc trong từng lịch. Mặc định tắt; gửi tới nơi nhận báo đã thiết lập của nhà, giữ dấu qua các lượt quét, nạp lại cấu hình và khởi động lại.",
+      "nhan": "Nhắc trước từng lịch (phút)"
     }
   ],
   "yeu_cau_goi": [

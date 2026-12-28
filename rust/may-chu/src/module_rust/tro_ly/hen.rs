@@ -222,6 +222,23 @@ pub(super) fn doc_truoc(v: &Value) -> Result<Vec<i64>, String> {
     if ds.len() > TRUOC_NHIEU { Err(sai()) } else { Ok(ds) }
 }
 
+/// Các mốc của một buổi một lần đã tới hạn tại `bay_gio`, xét bằng chính `xet_moc` của đường nhắc hẹn.
+/// Buổi đã qua thì rỗng; máy bật lại sau nhiều mốc thì trả mọi mốc đã tới để nơi gọi chỉ gửi một tin và nhận quyền cả cụm.
+pub(super) fn moc_nhac_lich(gio: i64, truoc: &[i64], bay_gio: i64) -> Vec<i64> {
+    if gio < bay_gio || truoc.is_empty() {
+        return Vec::new();
+    }
+    let tu = gio - TRUOC_XA * 60 - 1;
+    truoc
+        .iter()
+        .copied()
+        .filter(|&m| {
+            let x = xet_moc(&Lap::Mot, gio, &[m], tu, bay_gio);
+            !x.sap.is_empty() || x.qua == Some(gio)
+        })
+        .collect()
+}
+
 /// Dạng lưu của các mốc.
 pub(super) fn ma_truoc(truoc: &[i64]) -> String {
     truoc.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
