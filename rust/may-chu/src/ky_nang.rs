@@ -10,7 +10,8 @@ use std::sync::Mutex;
 use axum::Router;
 use axum::extract::{Path, Request, State};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
+use reqwest::Url;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -59,6 +60,14 @@ fn ten_hop_le(ten: &str) -> bool {
 }
 
 fn kiem_ten(ten: &str) -> Result<(), LoiApi> {
+    kiem_ten_cho(ten, false)
+}
+
+/// Kỹ năng «tu-lien-ket» lưu từ trước khi có đường xem trước vẫn xem, sửa, xoá được; chỉ cấm tạo mới.
+fn kiem_ten_cho(ten: &str, cho_phep_cu: bool) -> Result<(), LoiApi> {
+    if ten == "tu-lien-ket" && !cho_phep_cu {
+        return Err(sai(400, "Tên «tu-lien-ket» đã dành cho đường xem trước kỹ năng."));
+    }
     if !ten_hop_le(ten) {
         return Err(sai(400, "Tên kỹ năng dài 1–64 ký tự, chỉ gồm chữ thường a–z, số và dấu gạch ngang."));
     }
@@ -138,7 +147,11 @@ fn duong(goc: &Duong, rel: &str, tao: bool) -> Result<Option<ThuMuc>, LoiApi> {
 }
 
 fn muc_ky_nang(goc: &Duong, ten: &str, tao: bool) -> Result<Option<ThuMuc>, LoiApi> {
-    kiem_ten(ten)?;
+    muc_ky_nang_cho(goc, ten, tao, false)
+}
+
+fn muc_ky_nang_cho(goc: &Duong, ten: &str, tao: bool, cho_phep_cu: bool) -> Result<Option<ThuMuc>, LoiApi> {
+    kiem_ten_cho(ten, cho_phep_cu)?;
     duong(goc, &format!("ky_nang/{ten}"), tao)
 }
 
@@ -146,7 +159,7 @@ fn muc_ky_nang(goc: &Duong, ten: &str, tao: bool) -> Result<Option<ThuMuc>, LoiA
 pub(crate) fn ton_tai_trong_kho(goc: &Duong, ten: &str) -> bool {
     use std::io::Read as _;
 
-    if kiem_ten(ten).is_err() {
+    if !ten_hop_le(ten) {
         return false;
     }
     let Ok(p) = crate::kho::duong_an_toan_trong_goc(goc, &format!("ky_nang/{ten}/SKILL.md")) else {
@@ -171,7 +184,7 @@ pub(crate) fn ton_tai_trong_kho(goc: &Duong, ten: &str) -> bool {
     }
     let mut chu = String::new();
     tep.take(TRAN_BYTE as u64 + 1).read_to_string(&mut chu).is_ok()
-        && phan_tich(ten, &chu).is_ok()
+        && phan_tich_cho(ten, &chu, true).is_ok()
 }
 
 #[cfg(test)]
@@ -201,6 +214,22 @@ mod thu_mo_ta_tiep {
 }
 
 fn phan_tich(ten: &str, noi_dung: &str) -> Result<String, LoiApi> {
+    phan_tich_cho(ten, noi_dung, false)
+}
+
+fn phan_tich_cho(ten: &str, noi_dung: &str, cho_phep_cu: bool) -> Result<String, LoiApi> {
+    let (ten_tep, mo_ta) = phan_tich_tep_cho(noi_dung, cho_phep_cu)?;
+    if ten_tep != ten {
+        return Err(sai(400, "Trường «name» phải trùng tên thư mục kỹ năng."));
+    }
+    Ok(mo_ta)
+}
+
+fn phan_tich_tep(noi_dung: &str) -> Result<(String, String), LoiApi> {
+    phan_tich_tep_cho(noi_dung, false)
+}
+
+fn phan_tich_tep_cho(noi_dung: &str, cho_phep_cu: bool) -> Result<(String, String), LoiApi> {
     if noi_dung.len() > TRAN_BYTE {
         return Err(sai(413, "Mỗi kỹ năng tối đa 64 KB."));
     }
@@ -262,13 +291,13 @@ fn phan_tich(ten: &str, noi_dung: &str) -> Result<String, LoiApi> {
         }
         dau.insert(k, gia_tri);
     }
-    if dau.get("name").map(String::as_str) != Some(ten) {
-        return Err(sai(400, "Trường «name» phải trùng tên thư mục kỹ năng."));
-    }
+    let ten = dau.remove("name")
+        .ok_or_else(|| sai(400, "Phần đầu SKILL.md phải có trường «name»."))?;
+    kiem_ten_cho(&ten, cho_phep_cu)?;
     let mo_ta = dau.remove("description").filter(|v| !v.trim().is_empty())
         .ok_or_else(|| sai(400, "Kỹ năng phải có «description» không trống."))?;
     // «allowed-tools» và các trường khác chỉ được giữ nguyên trong văn bản.
-    Ok(mo_ta)
+    Ok((ten, mo_ta))
 }
 
 #[cfg(test)]
@@ -472,7 +501,7 @@ fn doi_tep(
 }
 
 fn doc(goc: &Duong, ten: &str, so: &SoBat) -> Result<Option<KyNang>, LoiApi> {
-    let Some(muc) = muc_ky_nang(goc, ten, false)? else {
+    let Some(muc) = muc_ky_nang_cho(goc, ten, false, true)? else {
         return Ok(None);
     };
     let Some(b) = doc_tep(&muc.p.join("SKILL.md"), TRAN_BYTE)? else {
@@ -480,7 +509,7 @@ fn doc(goc: &Duong, ten: &str, so: &SoBat) -> Result<Option<KyNang>, LoiApi> {
     };
     let sha256 = sha256_hex(&b);
     let noi_dung = String::from_utf8(b).map_err(|_| loi_kho())?;
-    let mo_ta = phan_tich(ten, &noi_dung).map_err(|_| loi_kho())?;
+    let mo_ta = phan_tich_cho(ten, &noi_dung, true).map_err(|_| loi_kho())?;
     Ok(Some(KyNang {
         ten: ten.to_string(),
         mo_ta,
@@ -561,7 +590,7 @@ pub fn chon(
     let mut ra = Vec::new();
     for ten in cac_ten {
         let ten = ten.as_ref();
-        kiem_ten(ten)?;
+        kiem_ten_cho(ten, true)?;
         if !so.contains_key(ten) {
             continue;
         }
@@ -602,7 +631,7 @@ async fn api_danh_sach(State(state): State<AppState>, req: Request) -> Response 
 
 async fn api_xem(State(state): State<AppState>, Path(ten): Path<String>, req: Request) -> Response {
     tra(can_quan_tri(&state, &req).and_then(|()| {
-        kiem_ten(&ten)?;
+        kiem_ten_cho(&ten, true)?;
         let _g = KHOA_GHI.lock().map_err(|_| loi_kho())?;
         let goc = &state.cau_hinh.data_dir;
         let k = doc(goc, &ten, &doc_so(goc)?)?.ok_or_else(khong_co)?;
@@ -612,13 +641,135 @@ async fn api_xem(State(state): State<AppState>, Path(ten): Path<String>, req: Re
     }))
 }
 
+/// Chỉ đặt từ lớp của máy chủ thử, không nhận từ thân hay đầu yêu cầu.
+#[derive(Clone, Copy)]
+pub struct GocRawThu(pub std::net::SocketAddrV4);
+
+fn duong_raw(lien_ket: &str) -> Result<String, LoiApi> {
+    let loi = || sai(400, "Cần liên kết HTTPS tới SKILL.md hoặc thư mục kỹ năng trên GitHub.");
+    let u = Url::parse(lien_ket).map_err(|_| loi())?;
+    if u.scheme() != "https" || u.port().is_some()
+        || !u.username().is_empty() || u.password().is_some()
+        || u.query().is_some() || u.fragment().is_some()
+        || lien_ket.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return Err(loi());
+    }
+
+    // Kiểm tra trước khi Url rút gọn các đoạn «.» và «..».
+    let (_, sau) = lien_ket.split_once("://").ok_or_else(loi)?;
+    let (may, duong) = sau.split_once('/').ok_or_else(loi)?;
+    if may.is_empty() || may.contains('@') || may.ends_with(':') {
+        return Err(loi());
+    }
+    for doan in duong.split('/') {
+        let chu = doan.to_ascii_lowercase();
+        // «%25» là dấu phần trăm thật trong tên thư mục, giữ nguyên để máy chủ giải mã một lần.
+        if doan.is_empty() || matches!(chu.replace("%2e", ".").as_str(), "." | "..")
+            || chu.contains("%2f") || chu.contains("%5c")
+        {
+            return Err(loi());
+        }
+    }
+
+    let mut doan: Vec<_> = u.path_segments().ok_or_else(loi)?.collect();
+    match u.host_str() {
+        Some("github.com") if doan.len() >= 4 => {
+            match doan.remove(2) {
+                "blob" if doan.len() >= 4 && doan.last() == Some(&"SKILL.md") => {}
+                "tree" => doan.push("SKILL.md"),
+                _ => return Err(loi()),
+            }
+        }
+        Some("raw.githubusercontent.com")
+            if doan.len() >= 4 && doan.last() == Some(&"SKILL.md") => {}
+        _ => return Err(loi()),
+    }
+    Ok(doan.join("/"))
+}
+
+fn loi_tai() -> LoiApi {
+    LoiApi::new(502_u16, "Không tải được SKILL.md từ kho công khai.", Some("server_error"), Some("tai_ky_nang_loi"))
+}
+
+async fn tai_ky_nang(dich: &str, cho_phep_loopback: bool) -> Result<String, LoiApi> {
+    use crate::module_rust::{CachGoi, PhamVi, khach_http};
+
+    let cach = CachGoi {
+        cho_phep_loopback,
+        pham_vi: PhamVi::Internet,
+        kiem_tls: true,
+        het_gio: std::time::Duration::from_secs(15),
+        tran_byte: TRAN_BYTE,
+    };
+    // Khách chung kiểm địa chỉ, ghim IP và không tự theo chuyển hướng.
+    let (khach, u) = khach_http(cach, dich).await.map_err(|_| loi_tai())?;
+    let mut tra = khach.get(u)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .send().await.map_err(|_| loi_tai())?;
+    if tra.status() != reqwest::StatusCode::OK {
+        return Err(loi_tai());
+    }
+    let qua_tran = || sai(413, "Mỗi kỹ năng tối đa 64 KB.");
+    if tra.content_length().is_some_and(|n| n > TRAN_BYTE as u64) {
+        return Err(qua_tran());
+    }
+    let mut b = Vec::new();
+    while let Some(khuc) = tra.chunk().await.map_err(|_| loi_tai())? {
+        if khuc.len() > TRAN_BYTE - b.len() {
+            return Err(qua_tran());
+        }
+        b.extend_from_slice(&khuc);
+    }
+    String::from_utf8(b).map_err(|_| sai(400, "SKILL.md phải là văn bản UTF-8."))
+}
+
+async fn api_tu_lien_ket(State(state): State<AppState>, req: Request) -> Response {
+    tra(tu_lien_ket(&state, req).await)
+}
+
+async fn tu_lien_ket(state: &AppState, req: Request) -> Result<Value, LoiApi> {
+    can_quan_tri(state, &req)?;
+    let goc_thu = req.extensions().get::<GocRawThu>().copied();
+    let than = doc_than_json_mac_dinh(state, req).await?;
+    let lien_ket = than.get("lien_ket").and_then(Value::as_str)
+        .ok_or_else(|| sai(400, "Cần «lien_ket» là chuỗi."))?;
+    let duong = duong_raw(lien_ket)?;
+    let (dich, loopback) = match goc_thu {
+        Some(GocRawThu(goc)) if state.cau_hinh.cho_phep_loopback
+            && *goc.ip() == std::net::Ipv4Addr::LOCALHOST =>
+        {
+            (format!("http://{goc}/{duong}"), true)
+        }
+        Some(_) => return Err(loi_tai()),
+        None => (format!("https://raw.githubusercontent.com/{duong}"), false),
+    };
+    let noi_dung = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tai_ky_nang(&dich, loopback),
+    ).await.map_err(|_| loi_tai())??;
+    let (ten, mo_ta) = phan_tich_tep(&noi_dung)?;
+    Ok(json!({
+        "ten": ten,
+        "mo_ta": mo_ta,
+        "noi_dung": noi_dung,
+        "co": noi_dung.len(),
+        "sha256": sha256_hex(noi_dung.as_bytes()),
+        "lien_ket": lien_ket,
+    }))
+}
+
 async fn api_dat(State(state): State<AppState>, Path(ten): Path<String>, req: Request) -> Response {
     tra(dat(&state, &ten, req).await)
 }
 
 async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi> {
     can_quan_tri(state, &req)?;
-    kiem_ten(ten)?;
+    let goc = &state.cau_hinh.data_dir;
+    // Chỉ sửa được kỹ năng «tu-lien-ket» đã có từ trước, không tạo mới bằng tên này.
+    let cu = ten == "tu-lien-ket"
+        && fs::symlink_metadata(goc.join("ky_nang/tu-lien-ket/SKILL.md")).is_ok_and(|m| m.is_file());
+    kiem_ten_cho(ten, cu)?;
     let than = doc_than_json_mac_dinh(state, req).await?;
     let noi_dung = than.get("noi_dung").and_then(Value::as_str)
         .ok_or_else(|| sai(400, "Cần «noi_dung» là chuỗi."))?;
@@ -627,12 +778,11 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
         Some(Value::Bool(b)) => Some(*b),
         Some(_) => return Err(sai(400, "Trường «bat» phải là đúng hoặc sai.")),
     };
-    let mo_ta = phan_tich(ten, noi_dung)?;
+    let mo_ta = phan_tich_cho(ten, noi_dung, cu)?;
     let sha256 = sha256_hex(noi_dung.as_bytes());
-    let goc = &state.cau_hinh.data_dir;
     let _g = KHOA_GHI.lock().map_err(|_| loi_kho())?;
     let mut so = doc_so(goc)?;
-    let muc = muc_ky_nang(goc, ten, false)?;
+    let muc = muc_ky_nang_cho(goc, ten, false, cu)?;
     let (da_co, giong_cu) = match &muc {
         Some(muc) => {
             let p = muc.p.join("SKILL.md");
@@ -650,6 +800,11 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
         }
         None => (false, false),
     };
+    // Kiểm lại dưới khoá ghi: kỹ năng cũ có thể vừa bị xoá trong lúc đọc thân yêu cầu,
+    // khi đó không được tạo lại bằng tên đã dành riêng.
+    if ten == "tu-lien-ket" && !da_co {
+        return Err(sai(400, "Tên «tu-lien-ket» đã dành cho đường xem trước kỹ năng."));
+    }
     let giu_bat = giong_cu && so.get(ten) == Some(&sha256);
     let bat = bat.map_or(giu_bat, |b| b);
     if !da_co || (bat && !so.contains_key(ten) && so.len() >= TRAN_KY_NANG) {
@@ -662,7 +817,7 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
     }
     let muc = match muc {
         Some(muc) => muc,
-        None => muc_ky_nang(goc, ten, true)?.ok_or_else(loi_kho)?,
+        None => muc_ky_nang_cho(goc, ten, true, cu)?.ok_or_else(loi_kho)?,
     };
     let p = muc.p.join("SKILL.md");
     // Ghi đủ bản mới và chuẩn bị sổ trước khi thay bản cũ.
@@ -682,7 +837,7 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
 
 async fn api_xoa(State(state): State<AppState>, Path(ten): Path<String>, req: Request) -> Response {
     tra(can_quan_tri(&state, &req).and_then(|()| {
-        kiem_ten(&ten)?;
+        kiem_ten_cho(&ten, true)?;
         let _g = KHOA_GHI.lock().map_err(|_| loi_kho())?;
         let goc = &state.cau_hinh.data_dir;
         let kho = duong(goc, "ky_nang", false)?.ok_or_else(khong_co)?;
@@ -708,6 +863,11 @@ async fn api_xoa(State(state): State<AppState>, Path(ten): Path<String>, req: Re
 pub fn tao_router() -> Router<AppState> {
     Router::new()
         .route("/api/ky-nang", get(api_danh_sach))
+        // POST là xem trước từ liên kết; các phương thức còn lại thuộc kỹ năng cũ cùng tên nếu đã có.
+        .route("/api/ky-nang/tu-lien-ket", post(api_tu_lien_ket)
+            .get(|state: State<AppState>, req: Request| api_xem(state, Path("tu-lien-ket".to_string()), req))
+            .put(|state: State<AppState>, req: Request| api_dat(state, Path("tu-lien-ket".to_string()), req))
+            .delete(|state: State<AppState>, req: Request| api_xoa(state, Path("tu-lien-ket".to_string()), req)))
         .route("/api/ky-nang/{ten}", get(api_xem).put(api_dat).delete(api_xoa))
 }
 

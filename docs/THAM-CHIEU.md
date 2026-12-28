@@ -3570,7 +3570,7 @@ tiếp» là đọc được. Khoá, mật khẩu bị che trước khi cất; n
 **Nhắc hẹn.** Mỗi lời nhắc báo ở các mốc `nhac_truoc_phut` (mặc định `60,30,15,0`, 0 là đúng giờ), đổi được ngay lúc nhờ («nhắc trước
 2 tiếng», «chỉ nhắc đúng giờ») hoặc sau khi đã đặt. Mốc đã qua thì bỏ; máy tắt qua nhiều mốc thì chỉ một tin theo lúc bật lại. Việc hẹn
 giờ làm một lần, đúng giờ. Danh sách nhắc và điều nhớ do mã dựng, đánh số 1, 2, 3; «bỏ nhắc số 2», «quên số 1» trỏ đúng danh sách vừa hiện.
-Nhắc cùng lúc của một người gộp một tin. Kênh báo chắc chắn chưa gửi được thì gửi lại thưa dần tới mốc kế hoặc 6 giờ; không chắc đã tới
+Nhắc lặp hằng ngày hoặc theo thứ có thể đặt `bo_qua_le` khi người dùng yêu cầu: lần rơi vào ngày lễ Việt Nam bị bỏ hẳn kể cả mốc nhắc trước. Câu xác nhận khi đặt nhắc nêu rõ các ngày được tính là lễ: Tết năm ngày (29–30 tháng Chạp và mùng 1–3, tháng Chạp chỉ có 29 ngày thì mùng 4 thay ngày còn thiếu; riêng Tết 2025 từ 28 tháng Chạp đến mùng 3, tức 27–31/01/2025), Giỗ Tổ Hùng Vương mùng 10 tháng 3 âm lịch, 1/1, 30/4, 1/5 và 2/9 dương lịch; lịch nghỉ Tết từng năm do nhà nước công bố có thể lệch, và không gồm ngày nghỉ bù từng năm. Danh sách hẹn cũng nêu rõ có bỏ qua lễ. Nhắc một lần và lặp theo ngày tháng không nhận tuỳ chọn này. Nhắc cùng lúc của một người gộp một tin. Kênh báo chắc chắn chưa gửi được thì gửi lại thưa dần tới mốc kế hoặc 6 giờ; không chắc đã tới
 (hết giờ chờ, máy tắt lúc đang gửi) thì không gửi lại mà ghi ở danh sách nhắc trong 3 ngày.
 
 **Đọc lại sau khi làm.** Việc trong `tinh_nang` khai được giá trị phải đạt: `"sau_khi_lam": {"gia_tri": ["on"]}`, hoặc theo tham số của
@@ -3733,9 +3733,18 @@ lệch thì trả 409 `definition_changed` (cả `PUT …/rui-ro`), để không
 
 ### Module tra-cuu — tìm web, đọc trang, thời tiết, tin tức
 
-**Mô tả.** Bốn thực thể loại `cong_cu`, rủi ro `doc`, để trợ lý tra cứu: `tracuu.tim_web` (`tim`), `tracuu.doc_trang` (`doc`), `tracuu.thoi_tiet`
-(`xem`, `canh_bao`), `tracuu.tin_tuc` (`tin_moi`, `doc_tin`). Chỉ chạy trên lõi Rust (`rust/may-chu/src/module_rust/tra_cuu.rs`, `doc_web.rs`). Kết quả
+**Mô tả.** Sáu thực thể loại `cong_cu`, rủi ro `doc`, để trợ lý tra cứu: `tracuu.tim_web` (`tim`), `tracuu.doc_trang` (`doc`), `tracuu.thoi_tiet`
+(`xem`, `canh_bao`), `tracuu.tin_tuc` (`tin_moi`, `doc_tin`), `tracuu.hoc_lieu` (`bach_khoa`, `doc_bai`, `nghien_cuu`), `tracuu.youtube` (`doc_youtube`). Chỉ chạy trên lõi Rust (`rust/may-chu/src/module_rust/tra_cuu.rs`, `doc_web.rs`). Kết quả
 luôn có `nguon_ngoai: true`. `trinh_bay` là danh sách theo khuôn Markdown chung của các kênh. Mã nguồn: `modules/tra-cuu/`. Tiền tố thiết bị: `tracuu`. Hạng: `A`.
+
+**Bách khoa và nghiên cứu.** `tracuu.hoc_lieu` chỉ cho quản trị gọi. `bach_khoa` gửi `cau_hoi` tới Wikipedia, trả tối đa 5 bài kèm trích đoạn và phần mở đầu bài đầu tiên.
+`doc_bai` đọc đúng `tieu_de`, kèm địa chỉ; không tự chọn bài gần đúng. Cả hai nhận `tieng` là `vi` (mặc định) hoặc `en`.
+`nghien_cuu` gửi `cau_hoi` tới arXiv, trả `so` bài (1–10, mặc định 5), mỗi bài có tên, tối đa 3 tác giả rồi «và cộng sự», ngày, tóm tắt tối đa 600 ký tự và địa chỉ HTTPS.
+Các lượt hỏi arXiv cách nhau ít nhất 3 giây. Không đưa thông tin riêng vào câu hỏi hoặc tiêu đề.
+
+**Giá cả và âm lịch.** `tracuu.gia_ca`: `ty_gia` (mã bỏ trống là các đồng phổ biến) và `doi_tien` lấy tỷ giá Vietcombank, giữ bản đã tải 5 phút; đồng không có ở Vietcombank mới dùng tỷ giá tham khảo quốc tế open.er-api.com và ghi rõ. `vang` là giá Bảo Tín Minh Châu theo chỉ, `xang_dau` là giá Petrolimex vùng 1/2 do webgia.com chép lại. Mọi kết quả ghi nguồn, thời điểm nguồn cập nhật và đơn vị; thiếu thì báo không đọc được. `tracuu.am_lich`: `xem` và `doi_ra_duong` tính âm lịch Việt Nam tại chỗ (múi giờ 7, khoảng 1900–2100), không gọi mạng, kèm tháng nhuận và can chi ngày/tháng/năm.
+
+**Lời thoại YouTube.** `tracuu.youtube` (`doc_youtube`) nhận liên kết video mọi dạng quen thuộc, đọc `captionTracks` trên trang xem, ưu tiên phụ đề tiếng Việt thủ công rồi tiếng Việt tự động rồi ngôn ngữ khác, tải timedtext dạng json3 và trả lời thoại kèm mốc thời gian theo khúc như đọc trang. Chỉ gọi máy YouTube và địa chỉ phụ đề danh sách đó trả về; video không phụ đề, liên kết sai, trang bị chặn hay phụ đề hỏng đều báo rõ, không tự nhận dạng tiếng nói.
 
 **Cần gì.** Không cần khoá. `tim_web` cần ít nhất một nhà cung cấp AI tra được web (cùng đường với `/v1/search`) và chỉ quản trị gọi được. RAM thêm: chưa đo.
 
@@ -5418,6 +5427,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/combo/vi-tri` | Có | Các vị trí của combo code: tên, làm gì, nên chọn model nào, bỏ trống thì sao, mũi tên (máy chủ Rust) |
 | `GET /api/ky-nang` | Có | Kho kỹ năng: tên, mô tả, bật hay tắt, cỡ (máy chủ Rust) |
 | `GET`, `PUT`, `DELETE /api/ky-nang/{ten}` | Có | Xem, lưu (`noi_dung` là SKILL.md, `bat`), xoá một kỹ năng. Nội dung đổi thì tự tắt cho tới khi bật lại (máy chủ Rust) |
+| `POST /api/ky-nang/tu-lien-ket` | Có | Tải SKILL.md từ liên kết GitHub công khai (`lien_ket`: tệp hoặc thư mục kỹ năng) để xem trước, tối đa 64 KB; không lưu, không bật. Muốn dùng thì gửi `noi_dung` qua `PUT /api/ky-nang/{ten}` (máy chủ Rust) |
 | `GET /api/combo/goi-y` | Có | Gợi ý bước combo mặc định theo thứ tự chủ máy: Codex trước → web sau (cùng nhóm), nhóm theo `nhom.id` trong manifest; trả `goi_y`, `bo_qua`, `nguyen_tac` |
 | `GET /api/combo/{ten}` | Có | Một combo theo tên; tên sai mẫu → `400`, không có → `404` |
 | `PUT /api/combo/{ten}` | Có | Tạo/ghi đè combo. Thân `{"buoc": [{"model": "<tiền tố>/<tên>", "bat": true}], "kha_nang": ["chat"], "mo_ta": ""}`. Sai kiểu → `400`, không lưu; bước trỏ module/model chưa dùng được vẫn lưu, nêu ở `bo_qua: [{"buoc": n, "ly_do": mã}]` |
