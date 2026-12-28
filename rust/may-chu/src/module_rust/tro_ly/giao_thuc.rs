@@ -231,7 +231,7 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
         xem_hen: o.get("xem_hen") == Some(&Value::Bool(true)),
         hoi: mot("hoi").filter(|_| !o.contains_key("loc")),
         lua_chon: cac_chu(&o, "lua_chon"),
-        tra_loi: mot("tra_loi"),
+        tra_loi: mot("tra_loi").filter(|_| !o.contains_key("loc")),
     })
 }
 
@@ -315,6 +315,18 @@ fn cat_bao_con(s: &str, dai: usize) -> String {
 
 pub(super) fn ten_muc(muc: &Map<String, Value>) -> String {
     muc.get("ten").map(|t| mot_dong(t, 80)).unwrap_or_default()
+}
+
+/// Giá trị gốc để lọc và dấu hiệu mất kết nối, không đổi dữ liệu của module.
+pub(super) fn gia_tri_muc(muc: &Map<String, Value>) -> (Option<String>, bool) {
+    let tt = muc.get("trang_thai");
+    let goc = tt.and_then(|t| t.get("gia_tri")).and_then(|v| match v {
+        Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+        Value::Number(_) | Value::Bool(_) => Some(v.to_string()),
+        _ => None,
+    });
+    let mat = tt.and_then(|t| t.get("mat_ket_noi")) == Some(&Value::Bool(true)) || goc.as_deref() == Some("unavailable");
+    (goc, mat)
 }
 
 /// Một mục cho AI xem, với các hành động `viec` theo thứ tự hợp câu nhất trước.

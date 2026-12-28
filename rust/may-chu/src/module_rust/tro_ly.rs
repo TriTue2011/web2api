@@ -504,13 +504,8 @@ fn loc_muc(l: &mut Luot, dk: &Map<String, Value>) -> String {
         if !khop_chu(khu, m.get("khu").and_then(Value::as_str)) || !khop_chu(ten, Some(&ten_muc(m))) {
             continue;
         }
-        let tt = m.get("trang_thai");
-        let goc = tt.and_then(|t| t.get("gia_tri")).and_then(|v| match v {
-            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
-            Value::Number(_) | Value::Bool(_) => Some(v.to_string()),
-            _ => None,
-        });
-        if tt.and_then(|t| t.get("mat_ket_noi")) == Some(&Value::Bool(true)) || goc.as_deref() == Some("unavailable") {
+        let (goc, mat_ket_noi) = giao_thuc::gia_tri_muc(m);
+        if mat_ket_noi {
             mat += 1;
         } else if goc.is_none() {
             chua += 1;
@@ -543,8 +538,12 @@ fn loc_muc(l: &mut Luot, dk: &Map<String, Value>) -> String {
     for &i in &khop {
         let m = &l.muc[i];
         let khu = m.get("khu").map(|v| giao_thuc::mot_dong(v, 80)).unwrap_or_default();
-        let tt = giao_thuc::trang_thai_muc(m);
-        dong.push(format!("{} | {} | {}", ten_muc(m), khu, if tt.is_empty() { "chưa đọc được".into() } else { tt }));
+        let tt = match giao_thuc::gia_tri_muc(m) {
+            (_, true) => "mất kết nối".to_string(),
+            (None, false) => "chưa đọc được".to_string(),
+            (Some(_), false) => giao_thuc::trang_thai_muc(m),
+        };
+        dong.push(format!("{} | {} | {tt}", ten_muc(m), khu));
     }
     let chu = dong.join("\n");
     let tran = l.tran_kq;

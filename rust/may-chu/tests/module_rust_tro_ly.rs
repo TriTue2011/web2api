@@ -256,6 +256,80 @@ impl Canh {
     }
 }
 
+#[tokio::test]
+async fn loc_sai_khong_bi_loi_dap_kem_che_mat() {
+    let c = Canh::dung_voi_nha(
+        json!({"module_nguoi_nha": "nha-loc"}),
+        |_, so| {
+            if so <= 2 {
+                json!({"loc": {"dang": "on"}, "tra_loi": "Có ba đèn đang bật."})
+            } else {
+                json!({"tra_loi": "Đã nhận lỗi lọc."})
+            }
+        },
+        false,
+    )
+    .await;
+    let tra_loi = c.nhan("chu", "đèn nào đang bật").await;
+    assert_eq!(c.ai.so(), 2);
+    assert!(ket_qua_loc(&c.ai.cuoi()).contains("Lệnh \"loc\" viết sai"));
+    assert!(!tra_loi.contains("Có ba đèn đang bật."), "{tra_loi}");
+}
+
+#[tokio::test]
+async fn loc_den_khong_ke_them_cam_bien_khop_chu() {
+    let mut ds = Vec::new();
+    for i in 0..10 {
+        ds.push(muc_loc(&format!("loc.den{i}"), &format!("Đèn {i}"), "Phòng", "light", json!("off"), false));
+    }
+    for i in 0..15 {
+        ds.push(muc_loc(&format!("loc.tu{i}"), &format!("Tự động bật đèn {i}"), "Phòng", "automation", json!("on"), false));
+    }
+    for i in 0..210 {
+        ds.push(muc_loc(&format!("loc.cong{i}"), &format!("Công tắc {i}"), "Phòng", "switch", json!("off"), false));
+    }
+    ds.push(muc_loc("loc.bo_loc", "Số bộ lọc đang bật", "Phòng", "sensor", json!(7), false));
+    let nguon = NguonLoc::moi("nha-loc", "loc", ds);
+    let c = Canh::dung_voi_nha(
+        json!({"module_nguoi_nha": "nha-loc"}),
+        kich_loc(json!({"loai": "light", "dang": "on"})),
+        false,
+    )
+    .await;
+    dang_ky_loc(&c, nguon.clone()).await;
+
+    c.nhan("chu", "đèn nào đang bật").await;
+    let thay = c.ai.cuoi();
+    assert!(thay.contains("Đang hiện 12 trong 236 mục"), "{thay}");
+    assert!(thay.contains("switch 210") && thay.contains("light 10") && thay.contains("automation 15"), "{thay}");
+    assert!(thay.contains("Số bộ lọc đang bật"), "{thay}");
+    let kq = ket_qua_loc(&thay);
+    assert!(kq.contains("0 khớp trên tổng 10") && kq.contains("0 mất kết nối"), "{kq}");
+    assert!(!kq.contains("Tự động bật đèn") && !kq.contains("Số bộ lọc đang bật"), "{kq}");
+    let cuoi = thay.rsplit("\n=====\n").next().expect("tin cuối");
+    assert!(cuoi.contains("trả lời từ kết quả lọc này") && cuoi.contains("không kể mục khác trong danh sách ban đầu"), "{cuoi}");
+
+    nguon.dat("loc.den8", json!("on"), false);
+    nguon.dat("loc.den9", json!("on"), false);
+    c.nhan("chu", "đèn nào đang bật").await;
+    let kq = ket_qua_loc(&c.ai.cuoi());
+    assert!(kq.contains("2 khớp trên tổng 10"), "{kq}");
+    assert!(kq.contains("Đèn 8 |") && kq.contains("Đèn 9 |"), "{kq}");
+    assert_eq!(kq.matches(" | Phòng | ").count(), 2, "{kq}");
+
+    nguon.dat("loc.den9", json!("unavailable"), false);
+    c.ai.dat(kich_loc(json!({"loai": "light"})));
+    c.nhan("chu", "có những đèn nào").await;
+    let kq = ket_qua_loc(&c.ai.cuoi());
+    assert!(kq.contains("10 khớp trên tổng 10") && kq.contains("1 mất kết nối"), "{kq}");
+    assert!(kq.contains("Đèn 9 | Phòng | mất kết nối"), "{kq}");
+
+    c.ai.dat(kich_loc(json!({"loai": "light", "dang": "unavailable"})));
+    c.nhan("chu", "đèn nào mất kết nối").await;
+    let kq = ket_qua_loc(&c.ai.cuoi());
+    assert!(kq.contains("1 khớp trên tổng 10") && kq.contains("Đèn 9 | Phòng | mất kết nối"), "{kq}");
+}
+
 /// Mã AI đang thấy của một thiết bị, ví dụ `t2`.
 fn ma(thay: &str, ten: &str) -> String {
     thay.lines().find_map(|d| d.split_once(" | ").filter(|(m, s)| m.starts_with('t') && s.starts_with(ten)).map(|(m, _)| m.to_string())).unwrap_or_else(|| "t99".into())
