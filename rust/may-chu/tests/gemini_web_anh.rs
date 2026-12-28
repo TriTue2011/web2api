@@ -21,11 +21,19 @@ use tower::ServiceExt;
 
 use may_chu::cau_hinh::CauHinh;
 use may_chu::gemini_web::luong_moi::{BanTinProto, GiaTriProto, giai_ma_proto, lay_chuoi_proto, lay_duong_dan_proto, ma_hoa_proto};
+use may_chu::nha_cung_cap::NhaCungCapChat;
 use may_chu::{AppState, tao_router};
 
 const KHOA_QT: &str = "khoa-quan-tri-gia-anh-0001";
 const PNG_B64: &str = "iVBORw0KGgpnaWE=";
 const MP4: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom-video-gia";
+
+fn mp3_gia() -> Vec<u8> {
+    // Header ff fb 90 khai khung MPEG dài đúng 417 byte.
+    let mut b = vec![0xff, 0xfb, 0x90, 0];
+    b.resize(417, 0);
+    b
+}
 
 struct Tam(PathBuf);
 
@@ -45,6 +53,8 @@ struct So {
     loi_nhan: Vec<BanTinProto>,
     /// Số lần tải địa chỉ video: lần đầu trả 206 (đang dựng).
     tai_video: usize,
+    /// Các đường nhạc đã thật sự được hỏi, theo thứ tự.
+    tai_nhac: Vec<String>,
 }
 
 type Chung = Arc<Mutex<So>>;
@@ -67,16 +77,32 @@ fn chu(s: &str) -> GiaTriProto {
 }
 
 fn su_kien(van_ban: &str, anh: &[String], video: &[String]) -> String {
+    su_kien_day_du(van_ban, anh, video, &[])
+}
+
+fn su_kien_day_du(van_ban: &str, anh: &[String], video: &[String], nhac: &[String]) -> String {
     let mut uv = vec![(1, chu("rc_1")), (2, msg(vec![(1, chu(van_ban))])), (9, msg(vec![(1, GiaTriProto::Varint(2))]))];
+    let mut rich = Vec::new();
     if !anh.is_empty() {
         let muc = anh.iter().map(|u| (1, msg(vec![(1, msg(vec![(4, msg(vec![(4, chu(u))]))]))]))).collect();
-        uv.push((13, msg(vec![(8, msg(muc))])));
+        rich.push((8, msg(muc)));
     }
     if !video.is_empty() {
         // Khối video lồng nhiều tầng; tầng trong cùng còn ở dạng bytes như Google gửi.
         let trong = msg(video.iter().map(|u| (8, chu(u))).collect());
         let GiaTriProto::Message(m) = msg(vec![(1, trong)]) else { unreachable!() };
-        uv.push((13, msg(vec![(60, msg(vec![(1, msg(vec![(1, GiaTriProto::Bytes(ma_hoa_proto(&m)))]))]))])));
+        let khoi_video = msg(vec![(1, GiaTriProto::Bytes(ma_hoa_proto(&m)))]);
+        rich.push((60, msg(vec![(1, khoi_video)])));
+    }
+    if !nhac.is_empty() {
+        // Khối nhạc [13, 87] cùng dạng lồng với video nhưng tách biệt [13, 60].
+        let trong = msg(nhac.iter().map(|u| (8, chu(u))).collect());
+        let GiaTriProto::Message(m) = msg(vec![(1, trong)]) else { unreachable!() };
+        let khoi_nhac = msg(vec![(1, GiaTriProto::Bytes(ma_hoa_proto(&m)))]);
+        rich.push((87, msg(vec![(1, khoi_nhac)])));
+    }
+    if !rich.is_empty() {
+        uv.push((13, msg(rich)));
     }
     let hop = msg(vec![(2, msg(vec![(1, chu("c_1")), (2, chu("r_1"))])), (5, msg(uv)), (26, chu("ma-hoi-thoai"))]);
     let boc = [4, 4, 1, 7, 2].into_iter().fold(hop, |trong, k| msg(vec![(k, trong)]));
@@ -106,7 +132,7 @@ fn dem(m: &BanTinProto, duong: &[u32], cuoi: u32) -> usize {
 }
 
 fn google(so: &Chung) -> Router {
-    let (s1, s2, s3, s4) = (so.clone(), so.clone(), so.clone(), so.clone());
+    let (s1, s2, s3, s4, s5) = (so.clone(), so.clone(), so.clone(), so.clone(), so.clone());
     let gui = move |Query(q): Query<HashMap<String, String>>, h: HeaderMap, Form(f): Form<HashMap<String, String>>| async move {
         if q.contains_key("$httpHeaders") {
             return ([("x-http-session-id", "gs-1")], khung(&json!([[0, ["c", "sid-1"]]]))).into_response();
@@ -129,12 +155,41 @@ fn google(so: &Chung) -> Router {
         let nc = s.ngu_canh.get(&ten).cloned().unwrap_or_default();
         let ve = matches!(lay_duong_dan_proto(&nc, &[1, 8, 5, 1, 50]), Some(GiaTriProto::Varint(14)));
         let video = matches!(lay_duong_dan_proto(&nc, &[1, 8, 5, 1, 50]), Some(GiaTriProto::Varint(11)));
+        let nhac = matches!(lay_duong_dan_proto(&nc, &[1, 8, 5, 1, 50]), Some(GiaTriProto::Varint(21)));
         let tep = dem(&nc, &[1, 8, 5, 1, 1], 4);
-        s.luot.push((ten.clone(), if ve { "ve" } else if video { "video" } else { "chat" }));
+        s.luot.push((ten.clone(), if ve { "ve" } else if video { "video" } else if nhac { "nhac" } else { "chat" }));
         if ten.starts_with("sua") {
             // Gemini sửa đoạn đã viết; chỉ kèm ảnh khi khách gửi tệp.
             let anh = if tep > 0 { vec![format!("{goc}/anh/1")] } else { vec![] };
             return khung(&json!([[1, [su_kien_do("Ảnh của Lan")]], [2, [su_kien("Ảnh của Mai!", &anh, &[])]]]));
+        }
+        if nhac {
+            if ten.starts_with("het") {
+                return khung(&json!({"error": {"code": 400, "details": [{"code": 1056}]}}));
+            }
+            let (chu, ds, ds_video) = if ten.starts_with("chu") {
+                ("Tôi không tạo được nhạc.", Vec::new(), Vec::new())
+            } else if ten.starts_with("rong") {
+                ("", Vec::new(), Vec::new())
+            } else if ten.starts_with("chuyen") {
+                ("Nhạc đây.", vec![format!("{goc}/nhac/chuyen")], Vec::new())
+            } else if ten.starts_with("rac") {
+                ("Nhạc đây.", vec![format!("{goc}/nhac/rac.mp3")], Vec::new())
+            } else if ten.starts_with("lon") {
+                ("Nhạc đây.", vec![format!("{goc}/nhac/lon.mp3")], Vec::new())
+            } else {
+                (
+                    "Nhạc đây.",
+                    vec![
+                        format!("{goc}/nhac/bia.png"),
+                        "https://vi-du.test/nhac.mp3".to_string(),
+                        format!("{goc}/nhac/bai.mp4"),
+                        format!("{goc}/nhac/bai"),
+                    ],
+                    vec![format!("{goc}/video/1")],
+                )
+            };
+            return khung(&json!([[1, [su_kien_day_du(chu, &[], &ds_video, &ds)]]]));
         }
         if video {
             let ds = if ten.starts_with("chu") {
@@ -172,6 +227,28 @@ fn google(so: &Chung) -> Router {
             let mut s = s4.lock().expect("khoá");
             s.tai_video += 1;
             if s.tai_video == 1 { (axum::http::StatusCode::PARTIAL_CONTENT, b"dang-dung".to_vec()) } else { (axum::http::StatusCode::OK, MP4.to_vec()) }
+        }))
+        .route("/nhac/{ten}", get(move |p: axum::extract::Path<String>| async move {
+            let ten = p.0;
+            let lan_bai = {
+                let mut s = s5.lock().expect("khoá");
+                s.tai_nhac.push(format!("/nhac/{ten}"));
+                s.tai_nhac.iter().filter(|d| *d == "/nhac/bai").count()
+            };
+            match ten.as_str() {
+                "bia.png" => (axum::http::StatusCode::OK, STANDARD.decode(PNG_B64).expect("b64")).into_response(),
+                "bai.mp4" => (axum::http::StatusCode::OK, MP4.to_vec()).into_response(),
+                "bai" if lan_bai == 1 => (axum::http::StatusCode::PARTIAL_CONTENT, b"dang-dung".to_vec()).into_response(),
+                "bai" => (axum::http::StatusCode::OK, mp3_gia()).into_response(),
+                "chuyen" => Redirect::temporary("https://vi-du.test/nhac.mp3").into_response(),
+                "rac.mp3" => (axum::http::StatusCode::OK, b"<html>khong phai nhac</html>".to_vec()).into_response(),
+                "lon.mp3" => {
+                    let mut b = mp3_gia();
+                    b.resize((10 << 20) + 1, 0);
+                    (axum::http::StatusCode::OK, b).into_response()
+                }
+                _ => (axum::http::StatusCode::NOT_FOUND, Vec::new()).into_response(),
+            }
         }));
     chung_gemini::co_model(app)
 }
@@ -183,7 +260,7 @@ async fn mo(app: Router) -> String {
     goc
 }
 
-async fn dung(tai_khoan: &[&str]) -> (Tam, Chung, Router) {
+async fn dung_trang_thai(tai_khoan: &[&str]) -> (Tam, Chung, AppState) {
     static DEM: AtomicU64 = AtomicU64::new(0);
     let tam = Tam(std::env::temp_dir().join(format!("w2a-gemini-anh-{}-{}", std::process::id(), DEM.fetch_add(1, Ordering::Relaxed))));
     fs::create_dir_all(&tam.0).expect("tạo thư mục");
@@ -204,7 +281,29 @@ async fn dung(tai_khoan: &[&str]) -> (Tam, Chung, Router) {
         ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1".into()),
     ]);
     let ch = CauHinh::tu_tra_cuu(|k| bien.get(k).cloned());
-    (tam, so, tao_router(AppState::moi(ch).expect("AppState")))
+    (tam, so, AppState::moi(ch).expect("AppState"))
+}
+
+async fn dung(tai_khoan: &[&str]) -> (Tam, Chung, Router) {
+    let (tam, so, st) = dung_trang_thai(tai_khoan).await;
+    (tam, so, tao_router(st))
+}
+
+/// Gọi thẳng khả năng `nhac` của nhà cung cấp, không mở đường API.
+async fn goi_nhac(
+    st: &AppState,
+    than: Value,
+) -> Result<(u16, String, Vec<u8>), (u16, Option<String>, String, String)> {
+    let ncc = st
+        .nha_cung_cap
+        .tat_ca()
+        .into_iter()
+        .find(|n| n.cung_cap().iter().any(|c| c == "nhac"))
+        .expect("nhà cung cấp nhạc");
+    match ncc.goi_kha_nang("nhac", &than).await {
+        Ok(ph) => Ok((ph.ma, ph.kieu, ph.than)),
+        Err(e) => Err((e.ma, e.code.clone(), e.thong_diep.clone(), format!("{e:?}"))),
+    }
 }
 
 async fn gui(app: &Router, duong: &str, khoa: Option<&str>, kieu: &str, than: Vec<u8>) -> (u16, Value) {
@@ -290,6 +389,87 @@ async fn khong_khoa_thi_khong_ve_duoc() {
         assert_eq!(gui(&app, "/v1/images/generations", khoa, "application/json", ve("a").to_string().into_bytes()).await.0, 401);
     }
     assert!(so.lock().expect("khoá").luot.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tao_nhac_uu_tien_tieng_cho_206_va_chi_gui_prompt() {
+    let (_t, so, st) = dung_trang_thai(&["nhac-1"]).await;
+    let loi = goi_nhac(&st, json!({"prompt": "bài hát về mưa", "lich_su": "câu trò chuyện khác"}))
+        .await
+        .expect_err("thừa trường phải bị loại");
+    assert_eq!((loi.0, loi.1.as_deref()), (400, Some("invalid_prompt")), "{loi:?}");
+    assert!(so.lock().expect("khoá").luot.is_empty());
+
+    let (ma, kieu, than) = goi_nhac(&st, json!({"prompt": "bài hát về mưa"}))
+        .await
+        .expect("tạo nhạc");
+    assert_eq!((ma, kieu.as_str(), than), (200, "audio/mpeg", mp3_gia()));
+
+    let s = so.lock().expect("khoá");
+    assert_eq!(s.luot, vec![("nhac-1".to_string(), "nhac")]);
+    // Ảnh bìa đứng đầu khối, địa chỉ ngoài Google bị chặn trước khi gửi, URL không đuôi được thử
+    // trước MP4 và 206 được hỏi lại tới 200; khối video đi kèm không bị tải.
+    assert_eq!(s.tai_nhac, vec!["/nhac/bai".to_string(), "/nhac/bai".to_string()]);
+    assert_eq!(s.tai_video, 0);
+    let nc = &s.ngu_canh["nhac-1"];
+    assert_eq!(tho(nc, &[1, 1, 5], 3), Some(GiaTriProto::Bytes(vec![5])), "cờ công cụ nhạc");
+    assert_eq!(tho(nc, &[1, 8, 5, 1], 50), Some(GiaTriProto::Varint(21)), "chế độ nhạc");
+    assert_eq!(tho(nc, &[1, 8, 5, 1], 46), Some(GiaTriProto::Varint(1)), "lượt tạm thời");
+    assert_eq!(lay_chuoi_proto(&s.loi_nhan[0], &[2, 9, 1]).as_deref(), Some("bài hát về mưa"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tao_nhac_phan_biet_chu_rong_429_va_tai_hong() {
+    let loi_cua = |kq: Result<(u16, String, Vec<u8>), (u16, Option<String>, String, String)>| match kq {
+        Err(e) => e,
+        Ok(v) => panic!("phải lỗi, nhận {v:?}"),
+    };
+
+    // Tài khoản đầu chỉ trả chữ thì sang tài khoản kế.
+    let (_t, so, st) = dung_trang_thai(&["chu-1", "nhac-2"]).await;
+    let (ma, kieu, than) = goi_nhac(&st, json!({"prompt": "a"})).await.expect("tài khoản kế tạo nhạc");
+    assert_eq!((ma, kieu.as_str(), than), (200, "audio/mpeg", mp3_gia()));
+    assert_eq!(
+        so.lock().expect("khoá").luot,
+        vec![("chu-1".to_string(), "nhac"), ("nhac-2".to_string(), "nhac")]
+    );
+
+    // Mọi tài khoản chỉ trả chữ, và chữ kèm 429, đều là music_not_available như tao_video.
+    for tai_khoan in [&["chu-1", "chu-2"][..], &["chu-1", "het-2"][..]] {
+        let (_t, _so, st) = dung_trang_thai(tai_khoan).await;
+        let loi = loi_cua(goi_nhac(&st, json!({"prompt": "a"})).await);
+        assert_eq!((loi.0, loi.1.as_deref()), (502, Some("music_not_available")), "{loi:?}");
+    }
+
+    // Kết quả trống không có chữ thì không phải music_not_available.
+    let (_t, _so, st) = dung_trang_thai(&["rong-1"]).await;
+    let loi = loi_cua(goi_nhac(&st, json!({"prompt": "a"})).await);
+    assert_eq!((loi.0, loi.1.as_deref()), (502, Some("no_music")), "{loi:?}");
+
+    // Mọi tài khoản 429 giữ lỗi giới hạn lượt kèm Retry-After.
+    let (_t, so, st) = dung_trang_thai(&["het-1", "het-2"]).await;
+    let loi = loi_cua(goi_nhac(&st, json!({"prompt": "a"})).await);
+    assert_eq!((loi.0, loi.1.as_deref()), (429, Some("rate_limit_exceeded")), "{loi:?}");
+    assert!(loi.3.contains("Retry-After"), "{loi:?}");
+    assert_eq!(
+        so.lock().expect("khoá").luot,
+        vec![("het-1".to_string(), "nhac"), ("het-2".to_string(), "nhac")]
+    );
+
+    // Chuyển hướng ra ngoài, byte không phải âm thanh và tệp vượt trần đều là lỗi tải:
+    // báo luôn, không tốn lượt tài khoản kế.
+    for (tai_khoan, duong) in [
+        ("chuyen-1", "/nhac/chuyen"),
+        ("rac-1", "/nhac/rac.mp3"),
+        ("lon-1", "/nhac/lon.mp3"),
+    ] {
+        let (_t, so, st) = dung_trang_thai(&[tai_khoan, "nhac-2"]).await;
+        let loi = loi_cua(goi_nhac(&st, json!({"prompt": "a"})).await);
+        assert_eq!(loi.0, 502, "{tai_khoan}: {loi:?}");
+        let s = so.lock().expect("khoá");
+        assert_eq!(s.luot, vec![(tai_khoan.to_string(), "nhac")], "{tai_khoan}");
+        assert_eq!(s.tai_nhac, vec![duong.to_string()], "{tai_khoan}");
+    }
 }
 
 /// Trường lá ở dạng thô (bytes ngắn như `[4]` không phải message con).
