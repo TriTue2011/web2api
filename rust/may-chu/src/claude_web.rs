@@ -107,10 +107,7 @@ fn doc_yeu_cau(than: &Value) -> Result<YeuCau, LoiApi> {
                 for p in ds {
                     match (p["type"].as_str(), p["text"].as_str(), p["image_url"]["url"].as_str()) {
                         (Some("text"), Some(c), _) => ra.push(c),
-                        (Some("image_url"), _, Some(u)) => {
-                            anh.push(doc_anh(u)?);
-                            ra.push(Box::leak(format!("[Ảnh {}]", anh.len()).into_boxed_str()));
-                        }
+                        (Some("image_url"), _, Some(u)) => anh.push(doc_anh(u)?),
                         _ => return Err(loi_400("nội dung chỉ nhận phần «text» và «image_url»")),
                     }
                 }
@@ -195,6 +192,7 @@ impl Dich {
                 }
             }
             "content_block_delta" => {
+                self.bat_dau = true;
                 chu = sk["delta"]["text"].as_str().unwrap_or("");
             }
             "message_delta" => self.ly_do_dung = sk["delta"]["stop_reason"].as_str().map(str::to_string),
@@ -450,13 +448,10 @@ impl ClaudeWeb {
                 let hoi = het
                     .map(|m| m.saturating_sub(bay_gio()))
                     .or_else(|| doc("retry-after").and_then(|s| s.parse().ok()));
+                self.bao_loi(tk, if het.is_some() { LyDo::HetHanMuc } else { LyDo::QuaTai }, hoi);
                 if let Some(h) = hoi {
                     loi.tieu_de.push(("Retry-After".into(), h.max(1).to_string()));
                 }
-                if tk.is_empty() {
-                    return (loi, Tiep::MayChu);
-                }
-                self.bao_loi(tk, if het.is_some() { LyDo::HetHanMuc } else { LyDo::QuaTai }, hoi);
             }
             500..=599 => return (loi, Tiep::MayChu),
             _ => return (loi, Tiep::Dung),
@@ -543,22 +538,17 @@ impl ClaudeWeb {
         }
         let la = |tin: &str| (loi_502(tin, "upstream_shape_changed"), Tiep::Dung);
         let v = self.gui_json(tk, client.get(format!("{goc}/api/organizations")), cookie).await?;
-        let Some(ds) = v.as_array() else {
-            return Err(la("danh sách tổ chức không đúng dạng"));
-        };
         // Tổ chức chat được, nhiều quyền nhất (tổ chức riêng cho API không chat được).
         let quyen = |o: &&Value| o["capabilities"].as_array().map_or(0, Vec::len);
-        let Some(to_chuc) = ds
-            .iter()
+        let t = v
+            .as_array()
+            .into_iter()
+            .flatten()
             .filter(|o| o["capabilities"].as_array().is_some_and(|c| c.iter().any(|x| x == "chat")))
             .max_by_key(quyen)
-        else {
-            return Err((loi_502("tài khoản không có tổ chức nào chat được", "upstream_shape_changed"), Tiep::TaiKhoanKe));
-        };
-        let t = to_chuc["uuid"]
-            .as_str()
+            .and_then(|o| o["uuid"].as_str())
             .filter(|u| u.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
-            .ok_or_else(|| la("tổ chức chat được thiếu mã hợp lệ"))?
+            .ok_or_else(|| la("tài khoản không có tổ chức nào chat được"))?
             .to_string();
         if let Some(x) = self.khoa_tt().ds.iter_mut().find(|x| x.ma == tk && x.cookie == cookie) {
             x.to_chuc = Some(t.clone());
