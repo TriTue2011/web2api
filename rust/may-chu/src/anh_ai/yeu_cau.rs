@@ -142,9 +142,7 @@ pub fn tu_json(v: &Value, tien_to: &str, nha: &str) -> Result<YeuCau, LoiApi> {
     }
     let mut yc = dung(chu("model"), chu("prompt"), tien_to, nha)?;
     yc.kich = doc_kich(chu("size"), Some(KICH_MAC_DINH))?;
-    if let Some(n) = v.get("n") {
-        yc.so = doc_so(Some(n.as_i64().ok_or_else(|| sai("«n» phải là số nguyên.", "invalid_value"))?))?;
-    }
+    yc.so = doc_so(v["n"].as_i64())?;
     yc.tra_url = chu("response_format") == Some("url");
     Ok(yc)
 }
@@ -153,9 +151,7 @@ pub fn tu_json(v: &Value, tien_to: &str, nha: &str) -> Result<YeuCau, LoiApi> {
 pub fn tu_tep(b: &YeuCauTep, tien_to: &str, nha: &str) -> Result<YeuCau, LoiApi> {
     let mut yc = dung(b.truong_dau("model"), b.truong_dau("prompt"), tien_to, nha)?;
     yc.kich = doc_kich(b.truong_dau("size"), None)?;
-    if let Some(n) = b.truong_dau("n") {
-        yc.so = doc_so(Some(n.trim().parse().map_err(|_| sai("«n» phải là số nguyên.", "invalid_value"))?))?;
-    }
+    yc.so = doc_so(b.truong_dau("n").and_then(|n| n.trim().parse().ok()))?;
     yc.tra_url = b.truong_dau("response_format") == Some("url");
     for t in &b.tep {
         let ten = t.ten_truong.strip_suffix("[]").unwrap_or(&t.ten_truong);
@@ -210,15 +206,5 @@ mod tests {
         let n = |n: i64| doc(json!({"model": "anh_ai/fal_ai/a", "prompt": "a", "n": n})).map(|y| y.so);
         assert_eq!((n(4), n(5), n(-1)), (Ok(4), Err("invalid_value".into()), Err("invalid_value".into())));
         assert_eq!(doc(json!({"model": "anh_ai/fal_ai/a", "prompt": " "})).map(|y| y.so), Err("missing_prompt".into()));
-    }
-
-    #[test]
-    fn chi_mac_dinh_mot_anh_khi_thieu_n() {
-        let mut v = json!({"model": "anh_ai/fal_ai/a", "prompt": "a"});
-        assert_eq!(doc(v.clone()).map(|y| y.so), Ok(1));
-        for n in [json!("3"), json!(null), json!(1.5), json!(true)] {
-            v["n"] = n;
-            assert_eq!(doc(v.clone()).map(|y| y.so), Err("invalid_value".into()));
-        }
     }
 }

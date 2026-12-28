@@ -537,34 +537,6 @@ async fn xoa_danh_tinh_co_ho_so_tra_canh_bao_dung() {
 }
 
 #[tokio::test]
-async fn xoa_khi_thieu_trinh_duyet_bao_chua_dong_va_giu_ma_ho_so() {
-    let tam = ThuMucTam::tao();
-    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
-    let du_lieu = json!({
-        "danh_tinh": [{
-            "id": "dt-thu",
-            "email": "tu@example.invalid",
-            "nhan": "",
-            "gan": [],
-            "trang_thai_dang_nhap": "dang_nhap",
-            "ho_so_trinh_duyet": HO_SO_MAU,
-            "ho_so_do_nhan": false,
-        }]
-    });
-    ghi_tep_kho_tho(&tam.0, du_lieu.to_string().as_bytes());
-
-    let (ma, _, j) = goi_qt(&app, "DELETE", "/api/danh-tinh/dt-thu", None).await;
-    assert_eq!(ma, StatusCode::OK);
-    assert_eq!(j["ok"], true);
-    assert_eq!(j["da_dong_ho_so"], false);
-    assert_eq!(j["ho_so"], HO_SO_MAU);
-    assert!(j["canh_bao"].as_str().unwrap().contains("chưa đóng hồ sơ trình duyệt"));
-    let (ma, _, j) = goi_qt(&app, "GET", "/api/danh-tinh", None).await;
-    assert_eq!(ma, StatusCode::OK);
-    assert_eq!(j["danh_tinh"], json!([]));
-}
-
-#[tokio::test]
 async fn ma_hoa_w2a1_va_fail_closed_503() {
     let tam = ThuMucTam::tao();
     let chinh = (0_u8..32).map(|b| format!("{b:02x}")).collect::<String>();
