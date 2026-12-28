@@ -200,6 +200,169 @@ async fn nhan_ra_trang_doi_xac_minh_chan_khach_va_khong_lo_dau_vao() {
 }
 
 #[tokio::test]
+async fn giao_vien_quyen_ghi_va_ho_so_rieng_tung_nguoi() {
+    let tam = Tam::tao(&["tro-ly-giao-vien"]);
+    let khoa = ["d", "e", "f"].map(|k| format!("w2a_{}", k.repeat(43)));
+    let ban = |id: &str, k: &str, pham_vi: Value| json!({"id": id, "nhan": "giáo viên", "bat": true, "pham_vi": pham_vi, "bam": bam_sha256(k.as_bytes()), "so_luot": 0});
+    tam.ghi("khoa_khach.json", &json!({"khoa": [
+        ban("kh_1", &khoa[0], json!(["*", "thiet_bi:ghi"])),
+        ban("kh_2", &khoa[1], json!(["*", "thiet_bi:ghi"])),
+        ban("kh_3", &khoa[2], json!(["thiet_bi:doc"])),
+    ]}));
+    let st = tam.trang_thai();
+    cai(&st, "tro-ly-giao-vien", json!({})).await;
+    for m in ["thu_vien", "kho_de"] {
+        assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/tro_ly_giao_vien.{m}/xac-nhan"), json!({})).await.0, 200);
+    }
+    let duong = |m: &str| format!("/api/thiet-bi/tro_ly_giao_vien.{m}/hanh-dong");
+    let nho = async |k: &str, m: &str, viec: &str, ts: Value| goi(&st, "POST", &duong(m), Some(k), json!({"hanh_dong": viec, "tham_so": ts})).await;
+    let [a, b, doc] = [khoa[0].as_str(), khoa[1].as_str(), khoa[2].as_str()];
+    let luu = "luu_ho_so_hoc_sinh";
+    let xem = "xem_ho_so_hoc_sinh";
+    let xoa = "xoa_ho_so_hoc_sinh";
+    let hs = json!({"ten_hoc_sinh": "Học sinh giả", "lop": 5, "mon": "Toán", "ghi_chu": "Ghi chú riêng"});
+    let ma_la = json!({"hoc_sinh": "hs-khong-co"});
+    for (m, viec, ts) in [("thu_vien", xem, ma_la.clone()), ("kho_de", luu, hs.clone()), ("kho_de", xoa, ma_la)] {
+        let than = json!({"hanh_dong": viec, "tham_so": ts});
+        assert_eq!(goi(&st, "POST", &duong(m), None, than).await.0, 401, "{viec}");
+        for khach in [a, b, doc] {
+            assert_eq!(nho(khach, m, viec, ts.clone()).await.0, 403, "{viec}");
+        }
+    }
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", luu, hs.clone()).await;
+    assert_eq!(ma, 200, "{v}");
+    let id = v["hoc_sinh"].as_str().expect("mã hồ sơ");
+    let ma_hs = json!({"hoc_sinh": id});
+    let mut sua = hs.clone();
+    sua["hoc_sinh"] = json!(id);
+    sua["ghi_chu"] = json!("Đã sửa");
+    // Khách bị chặn ở cổng với cả mã lạ lẫn mã thật, không vào tới kho để phân biệt được hồ sơ có tồn tại hay không.
+    for (m, viec, ts) in [("thu_vien", xem, ma_hs.clone()), ("kho_de", luu, sua.clone()), ("kho_de", xoa, ma_hs.clone())] {
+        let mut la = ts.clone();
+        la["hoc_sinh"] = json!("hs-khong-co");
+        assert_eq!(nho(b, m, viec, la).await.0, 403, "{viec}");
+        assert_eq!(nho(b, m, viec, ts).await.0, 403, "{viec}");
+    }
+    assert_eq!(nho(b, "thu_vien", xem, json!({})).await.0, 403);
+    let thu_vien = "tro_ly_giao_vien.thu_vien";
+    let kho_de = "tro_ly_giao_vien.kho_de";
+    let (ma, v) = lam(&st, thu_vien, xem, json!({"hoc_sinh": "hs-khong-co"})).await;
+    assert_eq!(ma, 404, "{v}");
+    let khong_thay = v["error"]["message"].clone();
+    assert_eq!(khong_thay, "Không tìm thấy hồ sơ học sinh.");
+    for viec in [luu, xoa] {
+        let (ma, v) = lam(&st, kho_de, viec, json!({"hoc_sinh": "hs-khong-co"})).await;
+        assert_eq!(ma, 404, "{v}");
+        assert_eq!(v["error"]["message"], khong_thay);
+    }
+    let (ma, v) = lam(&st, thu_vien, xem, ma_hs.clone()).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["ho_so"]["ghi_chu"], "Ghi chú riêng");
+    let (ma, v) = lam(&st, kho_de, luu, json!({"hoc_sinh": id, "ghi_chu": "Đã sửa"})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["hoc_sinh"], id);
+    let (ma, v) = lam(&st, thu_vien, xem, ma_hs.clone()).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["ho_so"]["ghi_chu"], "Đã sửa");
+    assert_eq!(v["ho_so"]["ten_hoc_sinh"], hs["ten_hoc_sinh"]);
+    assert_eq!(v["ho_so"]["lop"], hs["lop"]);
+    assert_eq!(v["ho_so"]["ten_mon"], hs["mon"]);
+    assert_eq!(lam(&st, kho_de, xoa, ma_hs.clone()).await.0, 200);
+    let (ma, v) = lam(&st, thu_vien, xem, ma_hs).await;
+    assert_eq!(ma, 404, "{v}");
+    assert_eq!(v["error"]["message"], khong_thay);
+    let ai = AiGia::gan(&st, "a", |_, _, _| panic!("Không được gọi AI khi hồ sơ đã xoá"));
+    let (ma, v) = lam(&st, thu_vien, "ra_de", json!({"lop": 5, "mon": "Toán", "hoc_sinh": id, "so_cau": 1})).await;
+    assert_eq!(ma, 404, "{v}");
+    assert_eq!(v["error"]["message"], khong_thay);
+    assert_eq!(ai.so_luot(), 0);
+}
+
+#[tokio::test]
+async fn giao_vien_nhan_xet_bai_sai_khong_gui_dap_an() {
+    let tam = Tam::tao(&["tro-ly-giao-vien"]);
+    let st = tam.trang_thai();
+    cai(&st, "tro-ly-giao-vien", json!({})).await;
+    for m in ["thu_vien", "kho_de"] {
+        assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/tro_ly_giao_vien.{m}/xac-nhan"), json!({})).await.0, 200);
+    }
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_ho_so_hoc_sinh",
+        json!({"ten_hoc_sinh": "Học sinh giả", "lop": 5, "mon": "Toán", "diem_yeu": "Phép cộng", "ghi_chu": "Kiểm tra lại phép tính"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let id = v["hoc_sinh"].as_str().expect("mã hồ sơ");
+    let ai = AiGia::gan(&st, "a", |_, cau, _| {
+        let v: Value = serde_json::from_str(cau).expect("dữ liệu gửi AI");
+        assert_eq!(v["hoc_sinh"]["diem_yeu"], "Phép cộng");
+        assert_eq!(v["hoc_sinh"]["ghi_chu"], "Kiểm tra lại phép tính");
+        assert!(!cau.contains("Học sinh giả"));
+        assert!(v["hoc_sinh"].get("ten_hoc_sinh").is_none());
+        assert!(v["hoc_sinh"].get("ten").is_none());
+        let diem = v["hoc_sinh"]["diem_da_chot"].as_f64().expect("điểm đã chốt");
+        let nx = if diem == 0.0 {
+            assert!(v.get("dap_an_goi_y").is_none());
+            assert!(!cau.contains("137"));
+            "Cần kiểm tra lại phép cộng."
+        } else {
+            assert_eq!(diem, 10.0);
+            assert_eq!(v["dap_an_goi_y"], "137");
+            "Em tính đúng 137."
+        };
+        Ok(json!({"tieu_chi": [{"diem": diem, "nhan_xet": nx}], "nhan_xet_chung": nx}).to_string())
+    });
+    for (bai, diem, nx) in [("136", 0.0, "Cần kiểm tra lại phép cộng."), ("137", 10.0, "Em tính đúng 137.")] {
+        let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "cham_mot_cau",
+            json!({"lop": 5, "mon": "Toán", "hoc_sinh": id, "cau_hoi": "68 + 69 = ?", "goi_y_dap_an": "137", "bai_hs": bai})).await;
+        assert_eq!((ma, v["ket_qua"]["diem"].as_f64()), (200, Some(diem)), "{v}");
+        assert!(v["ket_qua"]["phan_hoi"].as_str().expect("nhận xét").contains(nx), "{v}");
+    }
+    assert_eq!(ai.so_luot(), 2);
+}
+
+#[tokio::test]
+async fn giao_vien_nhan_xet_bai_sai_lo_dap_an_thi_bo_nhan_xet_ai() {
+    let tam = Tam::tao(&["tro-ly-giao-vien"]);
+    let st = tam.trang_thai();
+    cai(&st, "tro-ly-giao-vien", json!({})).await;
+    for m in ["thu_vien", "kho_de"] {
+        assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/tro_ly_giao_vien.{m}/xac-nhan"), json!({})).await.0, 200);
+    }
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_ho_so_hoc_sinh",
+        json!({"ten_hoc_sinh": "Học sinh giả", "lop": 5, "mon": "Toán", "diem_yeu": "Phép cộng"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let id = v["hoc_sinh"].as_str().expect("mã hồ sơ");
+    // AI tự giải rồi lỡ viết đáp án đúng vào nhận xét cho bài sai.
+    let _ai = AiGia::gan(&st, "a", |_, _, _| {
+        Ok(json!({"tieu_chi": [{"diem": 0, "nhan_xet": "Đáp án đúng là 137."}], "nhan_xet_chung": "Đáp án đúng là 137."}).to_string())
+    });
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "cham_mot_cau",
+        json!({"lop": 5, "mon": "Toán", "hoc_sinh": id, "cau_hoi": "68 + 69 = ?", "goi_y_dap_an": "137", "bai_hs": "136"})).await;
+    assert_eq!((ma, v["ket_qua"]["diem"].as_f64()), (200, Some(0.0)), "{v}");
+    let phan_hoi = v["ket_qua"]["phan_hoi"].as_str().expect("nhận xét");
+    assert!(phan_hoi.contains("Kết quả chưa đúng") && !phan_hoi.contains("137"), "{phan_hoi}");
+}
+
+#[tokio::test]
+async fn giao_vien_cham_de_thieu_lop_mon_khong_dung_ho_so() {
+    let tam = Tam::tao(&["tro-ly-giao-vien"]);
+    let st = tam.trang_thai();
+    cai(&st, "tro-ly-giao-vien", json!({})).await;
+    for m in ["thu_vien", "kho_de"] {
+        assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/tro_ly_giao_vien.{m}/xac-nhan"), json!({})).await.0, 200);
+    }
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_ho_so_hoc_sinh",
+        json!({"ten_hoc_sinh": "Học sinh giả", "lop": 5, "mon": "Toán"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let id = v["hoc_sinh"].as_str().expect("mã hồ sơ");
+    // Đề lưu chỉ có câu hỏi, không có lớp và môn.
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_de",
+        json!({"quiz_id": "de-gia", "de": {"cau_hoi": [{"de_bai": "68 + 69 = ?", "dap_an": ["137"]}]}})).await;
+    assert_eq!(ma, 200, "{v}");
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "cham_de",
+        json!({"quiz_id": "de-gia", "hoc_sinh": id, "answers": {"q1": "137"}})).await;
+    assert!(ma != 200 && v.to_string().contains("thiếu lớp hoặc môn"), "{ma} {v}");
+}
+
+#[tokio::test]
 async fn giao_vien_ra_de_cham_bai_va_kho_rieng_tung_nguoi() {
     let tam = Tam::tao(&["tro-ly-giao-vien"]);
     let khoa = ["a", "b", "c"].map(|k| format!("w2a_{}", k.repeat(43)));
@@ -269,6 +432,15 @@ async fn giao_vien_ra_de_cham_bai_va_kho_rieng_tung_nguoi() {
     assert_eq!((ma, v["ket_qua"]["can_xem_lai"].as_bool(), &v["ket_qua"]["diem"]), (200, Some(true), &Value::Null), "không chấm được thì không bịa điểm: {v}");
     assert_eq!(nho(c, "thu_vien", "goi_y", json!({"cau_hoi": "12 + 9 = ?"})).await.1["ket_qua"]["nguon"], "mau");
     assert_eq!(ai.so_luot(), 0);
+    // Hồ sơ không có dùng cùng lỗi với đề không có.
+    let (ma, v) = nho(c, "thu_vien", "xem_ho_so_hoc_sinh", json!({"hoc_sinh": "hs-khong-co"})).await;
+    assert!(ma == 502 && v.to_string().contains("Không có mục này"), "{ma} {v}");
+    assert_eq!(nho(c, "kho_de", "luu_ho_so_hoc_sinh", json!({"ten_hoc_sinh": "Em Giả", "lop": 5, "mon": "Toán"})).await.0, 200);
+    let (ma, v) = nho(c, "kho_de", "xoa_ho_so_hoc_sinh", json!({"hoc_sinh": "hs-khong-co"})).await;
+    assert!(ma == 502 && v.to_string().contains("Không có mục này"), "{ma} {v}");
+    // Chấm nhiều bài không nhận hồ sơ của một em cho bài của các em khác.
+    assert_eq!(lam(&st, "tro_ly_giao_vien.ket_qua_cham", "cham_nhieu_bai_model",
+        json!({"de_bai": "Tả con mèo", "hoc_sinh": "hs-gia", "danh_sach_bai": [{"bai_hs": "Bài một"}, {"bai_hs": "Bài hai"}]})).await.0, 502);
 
     let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "ra_de", json!({"lop": 10, "mon": "vật lý", "so_cau": 2})).await;
     assert_eq!((ma, v["de"]["nguon"].as_str(), v["de"]["cau_hoi"][1]["tu_luan"].as_bool()), (200, Some("ai"), Some(true)), "{v}");
@@ -286,6 +458,118 @@ async fn giao_vien_ra_de_cham_bai_va_kho_rieng_tung_nguoi() {
     assert!(!lam(&st, "tro_ly_giao_vien.ket_qua_cham", "doc_ket_qua", json!({"ket_qua_id": id})).await.1.to_string().contains("BAI-LAM-GIA"), "không lưu bài làm");
     let (_, v) = qt(&st, "GET", "/api/nhat-ky", Value::Null).await;
     assert!(!v.to_string().contains("BAI-LAM-GIA") && !v.to_string().contains("ngưng tụ"), "bài làm không vào nhật ký");
+}
+
+#[tokio::test]
+async fn ho_so_sua_mot_phan_khong_mat_du_lieu_va_bam_diem_yeu_khi_ra_cham() {
+    let tam = Tam::tao(&["tro-ly-giao-vien"]);
+    let st = tam.trang_thai();
+    cai(&st, "tro-ly-giao-vien", json!({})).await;
+    for m in ["thu_vien", "kho_de", "ket_qua_cham"] {
+        assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/tro_ly_giao_vien.{m}/xac-nhan"), json!({})).await.0, 200);
+    }
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_ho_so_hoc_sinh", json!({
+        "ten_hoc_sinh": "An", "lop": 10, "mon": "Vật lí",
+        "diem_manh": "tính nhẩm nhanh", "diem_yeu": "đổi đơn vị tốc độ", "ghi_chu": "hay quên đổi km/h",
+    })).await;
+    assert_eq!(ma, 200, "{v}");
+    let id = v["hoc_sinh"].as_str().expect("mã hồ sơ").to_string();
+
+    // Sửa một phần: chỉ gửi điểm yếu mới, điểm mạnh và ghi chú cũ phải còn.
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_ho_so_hoc_sinh", json!({
+        "hoc_sinh": id, "ten_hoc_sinh": "An", "lop": 10, "mon": "Vật lí", "diem_yeu": "đổi đơn vị tốc độ và thời gian",
+    })).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!((&v["ho_so"]["diem_manh"], &v["ho_so"]["ghi_chu"]), (&json!("tính nhẩm nhanh"), &json!("hay quên đổi km/h")), "{v}");
+
+    // Mã lạ khi sửa thì báo không tìm thấy, không tạo hồ sơ mới theo mã đó.
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_ho_so_hoc_sinh", json!({
+        "hoc_sinh": "hs-khong-co", "ten_hoc_sinh": "An", "lop": 10, "mon": "Vật lí",
+    })).await;
+    assert_ne!(ma, 200, "{v}");
+    assert!(v.to_string().contains("Không có mục này"), "{v}");
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "xem_ho_so_hoc_sinh", json!({"hoc_sinh": "hs-khong-co"})).await;
+    assert_ne!(ma, 200, "{v}");
+
+    let ai = AiGia::gan(&st, "a", |he, cau, _| {
+        let v: Value = serde_json::from_str(cau).expect("dữ liệu gửi AI là JSON");
+        Ok(if he.contains("giáo viên Việt Nam ra đề") {
+            assert!(he.contains("luyện đúng điểm yếu"), "prompt phải bảo bám điểm yếu: {he}");
+            assert_eq!(v["hoc_sinh"]["diem_yeu"], "đổi đơn vị tốc độ và thời gian");
+            "{\"cau\": [{\"de\": \"36 km/h bằng bao nhiêu m/s?\", \"dap_an\": [\"10 m/s\"]}]}".into()
+        } else {
+            assert_eq!(v["hoc_sinh"]["ghi_chu"], "hay quên đổi km/h");
+            json!({"tieu_chi": [{"diem": 10, "nhan_xet": "đã nhớ đổi đơn vị"}], "nhan_xet_chung": "Tiến bộ rõ ở phần đổi đơn vị."}).to_string()
+        })
+    });
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "ra_de", json!({"lop": 10, "mon": "Vật lí", "so_cau": 1, "hoc_sinh": id})).await;
+    assert_eq!((ma, v["de"]["nguon"].as_str()), (200, Some("ai")), "{v}");
+
+    // Đáp án khớp ngay vẫn phải qua AI để nhận xét tiến bộ theo hồ sơ, điểm giữ nguyên.
+    let de = json!({"lop": 10, "mon": "Vật lí", "cau_hoi": [{"id": "q1", "de_bai": "36 km/h bằng bao nhiêu m/s?", "dap_an": ["10 m/s"]}]});
+    assert_eq!(lam(&st, "tro_ly_giao_vien.kho_de", "luu_de", json!({"quiz_id": "de-hs", "de": de})).await.0, 200);
+    let truoc = ai.so_luot();
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "cham_de", json!({"quiz_id": "de-hs", "hoc_sinh": id, "answers": {"q1": "10 m/s"}})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["ket_qua"]["chi_tiet"][0]["diem"].as_f64(), Some(10.0), "{v}");
+    assert!(v["ket_qua"]["chi_tiet"][0]["phan_hoi"].as_str().is_some_and(|s| s.contains("Tiến bộ")), "{v}");
+    assert!(ai.so_luot() > truoc, "AI phải nhận hồ sơ để nhận xét");
+}
+
+#[tokio::test]
+async fn ho_so_hoc_sinh_rieng_tung_nguoi_va_dua_vao_ra_de_cham_bai() {
+    let tam = Tam::tao(&["tro-ly-giao-vien"]);
+    let khoa = ["d", "e", "f"].map(|k| format!("w2a_{}", k.repeat(43)));
+    let ban = |id: &str, k: &str, ghi: bool| json!({"id": id, "nhan": "giáo viên", "bat": true,
+        "pham_vi": if ghi { json!(["*", "thiet_bi:ghi"]) } else { json!(["*"]) }, "bam": bam_sha256(k.as_bytes()), "so_luot": 0});
+    tam.ghi("khoa_khach.json", &json!({"khoa": [ban("kh_1", &khoa[0], true), ban("kh_2", &khoa[1], true), ban("kh_3", &khoa[2], false)]}));
+    let st = tam.trang_thai();
+    cai(&st, "tro-ly-giao-vien", json!({})).await;
+    for m in ["thu_vien", "kho_de", "ket_qua_cham"] {
+        assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/tro_ly_giao_vien.{m}/xac-nhan"), json!({})).await.0, 200);
+    }
+    let duong = |m: &str| format!("/api/thiet-bi/tro_ly_giao_vien.{m}/hanh-dong");
+    let nho = async |k: &str, m: &str, viec: &str, ts: Value| goi(&st, "POST", &duong(m), Some(k), json!({"hanh_dong": viec, "tham_so": ts})).await;
+    let (a, b, c) = (khoa[0].as_str(), khoa[1].as_str(), khoa[2].as_str());
+    let ho_so = json!({"ten_hoc_sinh": "Học Sinh Giả", "lop": 10, "mon": "Vật lí", "diem_manh": "nhớ công thức",
+        "diem_yeu": "hay quên đổi đơn vị", "ghi_chu": "cần ví dụ đời sống"});
+    assert_eq!(goi(&st, "POST", &duong("kho_de"), None, json!({"hanh_dong": "luu_ho_so_hoc_sinh", "tham_so": ho_so})).await.0, 401);
+    assert_eq!(nho(c, "kho_de", "luu_ho_so_hoc_sinh", ho_so.clone()).await.0, 403, "khoá khách không có phạm vi ghi");
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_ho_so_hoc_sinh", ho_so).await;
+    assert_eq!(ma, 200, "{v}");
+    let id = v["hoc_sinh"].as_str().expect("mã hồ sơ").to_string();
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "xem_ho_so_hoc_sinh", json!({"hoc_sinh": id})).await;
+    assert_eq!((ma, v["ho_so"]["diem_yeu"].as_str(), v["ho_so"]["ghi_chu"].as_str()), (200, Some("hay quên đổi đơn vị"), Some("cần ví dụ đời sống")), "{v}");
+    for k in [a, b] {
+        let (ma, v) = nho(k, "thu_vien", "xem_ho_so_hoc_sinh", json!({"hoc_sinh": id})).await;
+        assert!(ma == 502 && v.to_string().contains("Không có mục này"), "người khác không xem được: {ma} {v}");
+    }
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.kho_de", "luu_ho_so_hoc_sinh", json!({"hoc_sinh": id, "ten_hoc_sinh": "Học Sinh Giả", "lop": 10,
+        "mon": "Vật lí", "diem_manh": "nhớ công thức", "diem_yeu": "đổi đơn vị tốc độ", "ghi_chu": "cần ví dụ đời sống"})).await;
+    assert_eq!((ma, v["ho_so"]["diem_yeu"].as_str()), (200, Some("đổi đơn vị tốc độ")), "{v}");
+
+    let _ai = AiGia::gan(&st, "a", |he, cau, _| {
+        let v: Value = serde_json::from_str(cau).expect("dữ liệu gửi AI là JSON");
+        assert_eq!(v["hoc_sinh"]["diem_yeu"].as_str(), Some("đổi đơn vị tốc độ"), "AI phải nhận điểm yếu: {v}");
+        assert_eq!(v["hoc_sinh"]["ghi_chu"].as_str(), Some("cần ví dụ đời sống"), "AI phải nhận ghi chú: {v}");
+        assert!(!cau.contains("Học Sinh Giả"), "không gửi tên học sinh cho AI");
+        Ok(if he.contains("ra đề") {
+            "{\"cau\": [{\"de\": \"Đổi 36 km/h sang m/s.\", \"dap_an\": [\"10 m/s\"]}]}".into()
+        } else {
+            json!({"tieu_chi": [{"diem": 8, "nhan_xet": "đã nhớ đổi đơn vị"}], "nhan_xet_chung": "Tiến bộ"}).to_string()
+        })
+    });
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "ra_de", json!({"lop": 10, "mon": "Vật lí", "so_cau": 1, "hoc_sinh": id})).await;
+    assert_eq!((ma, v["de"]["nguon"].as_str()), (200, Some("ai")), "{v}");
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.ket_qua_cham", "cham_tu_luan_model",
+        json!({"de_bai": "Đổi 36 km/h sang m/s", "bai_hs": "10 m/s", "lop": 10, "mon": "Vật lí", "hoc_sinh": id})).await;
+    assert_eq!(ma, 200, "{v}");
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "ra_de", json!({"lop": 9, "mon": "Vật lí", "hoc_sinh": id})).await;
+    assert!(ma == 502 && v.to_string().contains("lệch lớp hoặc môn"), "{ma} {v}");
+
+    assert_eq!(lam(&st, "tro_ly_giao_vien.kho_de", "xoa_ho_so_hoc_sinh", json!({"hoc_sinh": id})).await.0, 200);
+    let (ma, v) = lam(&st, "tro_ly_giao_vien.thu_vien", "ra_de", json!({"lop": 10, "mon": "Vật lí", "hoc_sinh": id})).await;
+    assert!(ma == 502 && v.to_string().contains("Không có mục này"), "{ma} {v}");
 }
 
 struct Kenh {
