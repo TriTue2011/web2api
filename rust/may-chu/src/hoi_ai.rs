@@ -73,9 +73,6 @@ impl NguoiHoi {
                 Err(e) => e,
             };
         }
-        if crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
-            return Err(crate::rieng_tu::chi_trong_nha::loi_chi_trong_nha());
-        }
         Err(loi)
     }
 
@@ -109,9 +106,6 @@ impl NguoiHoi {
                 },
                 Err(e) => loi = e,
             }
-        }
-        if crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
-            return Err(crate::rieng_tu::chi_trong_nha::loi_chi_trong_nha());
         }
         Err(loi)
     }

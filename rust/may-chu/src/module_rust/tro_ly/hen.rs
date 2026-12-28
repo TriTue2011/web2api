@@ -41,9 +41,6 @@ pub(super) const TRUOC_MAC_DINH: &str = "60,30,15,0";
 const LUI_DO: i64 = 40 * 86_400;
 const NOI_DUNG_DAI: usize = 300;
 /// Khuôn đóng của thứ trong tuần; vị trí + 1 là số thứ ISO (thứ Hai = 1).
-#[path = "ngay_le.rs"]
-mod ngay_le;
-
 const THU: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
 const MAU_LAP: &str = "\"lap\" phải là \"ngay\", danh sách thứ như [\"T2\",\"T6\",\"CN\"], hoặc {\"ngay_thang\": 1–31}; bỏ trống là một lần";
 
@@ -54,15 +51,6 @@ pub(super) enum Lap {
     Ngay,
     Tuan(Vec<u32>),
     Thang(u32),
-    /// Như `Ngay`/`Tuan` nhưng lần rơi vào ngày lễ bị bỏ hẳn.
-    NgayLe,
-    TuanLe(Vec<u32>),
-}
-
-impl Lap {
-    fn bo_qua_le(&self) -> bool {
-        matches!(self, Lap::NgayLe | Lap::TuanLe(_))
-    }
 }
 
 fn doc_lap(v: Option<&Value>) -> Result<Lap, String> {
@@ -88,42 +76,32 @@ fn doc_lap(v: Option<&Value>) -> Result<Lap, String> {
     }
 }
 
-/// Dạng lưu trong kho giữ nguyên mã cũ, thêm hậu tố `:le` khi bỏ qua ngày lễ: kho cũ vẫn đọc như cũ.
+/// Dạng lưu trong kho.
 pub(super) fn ma(lap: &Lap) -> String {
     match lap {
         Lap::Mot => String::new(),
         Lap::Ngay => "ngay".into(),
-        Lap::NgayLe => "ngay:le".into(),
         Lap::Tuan(t) => format!("tuan:{}", t.iter().map(u32::to_string).collect::<Vec<_>>().join(",")),
-        Lap::TuanLe(t) => format!("tuan:{}:le", t.iter().map(u32::to_string).collect::<Vec<_>>().join(",")),
         Lap::Thang(n) => format!("thang:{n}"),
     }
 }
 
 pub(super) fn tu_ma(s: &str) -> Lap {
-    let (s, le) = match s.strip_suffix(":le") {
-        Some(goc) => (goc, true),
-        None => (s, false),
-    };
     match s.split_once(':') {
-        _ if s == "ngay" => if le { Lap::NgayLe } else { Lap::Ngay },
-        Some(("tuan", t)) => {
-            let thu: Vec<u32> = t.split(',').filter_map(|x| x.parse().ok()).filter(|x| (1..=7).contains(x)).collect();
-            if le { Lap::TuanLe(thu) } else { Lap::Tuan(thu) }
-        }
+        _ if s == "ngay" => Lap::Ngay,
+        Some(("tuan", t)) => Lap::Tuan(t.split(',').filter_map(|x| x.parse().ok()).filter(|x| (1..=7).contains(x)).collect()),
         Some(("thang", n)) => n.parse().ok().filter(|n| (1..=31).contains(n)).map_or(Lap::Mot, Lap::Thang),
         _ => Lap::Mot,
     }
 }
 
 pub(super) fn ta_lap(lap: &Lap) -> String {
-    let goc = match lap {
+    match lap {
         Lap::Mot => "một lần".into(),
-        Lap::Ngay | Lap::NgayLe => "mỗi ngày".into(),
-        Lap::Tuan(t) | Lap::TuanLe(t) => format!("{} hằng tuần", t.iter().filter_map(|x| THU.get(*x as usize - 1)).copied().collect::<Vec<_>>().join(", ")),
+        Lap::Ngay => "mỗi ngày".into(),
+        Lap::Tuan(t) => format!("{} hằng tuần", t.iter().filter_map(|x| THU.get(*x as usize - 1)).copied().collect::<Vec<_>>().join(", ")),
         Lap::Thang(n) => format!("ngày {n} hằng tháng"),
-    };
-    if lap.bo_qua_le() { format!("{goc}, bỏ qua ngày lễ ({})", ngay_le::MO_TA) } else { goc }
+    }
 }
 
 pub(super) fn ta_gio(t: i64) -> String {
@@ -136,12 +114,9 @@ fn ngay_cuoi_thang(d: NaiveDate) -> u32 {
 }
 
 fn khop(lap: &Lap, d: NaiveDate) -> bool {
-    if lap.bo_qua_le() && ngay_le::la_ngay_le(d) {
-        return false;
-    }
     match lap {
-        Lap::Mot | Lap::Ngay | Lap::NgayLe => true,
-        Lap::Tuan(t) | Lap::TuanLe(t) => t.contains(&d.weekday().number_from_monday()),
+        Lap::Mot | Lap::Ngay => true,
+        Lap::Tuan(t) => t.contains(&d.weekday().number_from_monday()),
         Lap::Thang(n) => d.day() == (*n).min(ngay_cuoi_thang(d)),
     }
 }
@@ -169,17 +144,6 @@ pub(super) fn doc_hen(o: &Map<String, Value>, bay_gio: i64) -> Result<(i64, Lap,
         return Err("thiếu \"noi_dung\"".into());
     }
     let lap = doc_lap(o.get("lap"))?;
-    // Có mặt trường này là đặt tuỳ chọn: sai loại lặp thì báo lỗi kể cả khi false, và null không phải bool.
-    let lap = match o.get("bo_qua_le") {
-        None => lap,
-        Some(Value::Bool(bat)) => match (lap, bat) {
-            (Lap::Ngay, true) => Lap::NgayLe,
-            (Lap::Tuan(t), true) => Lap::TuanLe(t),
-            (lap @ (Lap::Ngay | Lap::Tuan(_)), false) => lap,
-            _ => return Err("\"bo_qua_le\" chỉ dùng cho nhắc lặp hằng ngày hoặc theo thứ".into()),
-        },
-        _ => return Err("\"bo_qua_le\" phải là true hoặc false".into()),
-    };
     let luc = if let Some(p) = o.get("sau_phut").and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())) {
         bay_gio + p.max(0) * 60
     } else {
@@ -268,11 +232,6 @@ fn xet_moc(lap: &Lap, gio: i64, truoc: &[i64], tu: i64, bay_gio: i64) -> Xet {
     while let Some(g) = lan {
         if x.ke.is_some_and(|(t, _)| g - xa > t) {
             break;
-        }
-        // Lần rơi vào ngày lễ bị bỏ hẳn, kể cả các mốc nhắc trước của lần đó.
-        if lap.bo_qua_le() && NHA.timestamp_opt(g, 0).single().is_some_and(|d| ngay_le::la_ngay_le(d.date_naive())) {
-            lan = ke_tiep(lap, g, g);
-            continue;
         }
         // Nhắc một lần mà mọi mốc đã qua lúc đặt thì `tu` là chính giờ hẹn: chờ đúng giờ dù không có mốc 0. Lịch lặp không có
         // chuyển đổi ấy, giờ hẹn của lần này chỉ là mốc nhắc trước của lần sau khi nó khớp một mốc.
@@ -832,78 +791,9 @@ mod tests {
         assert_eq!(ke_tiep(&Lap::Ngay, t, gio("2029-12-25 06:00")), Some(gio("2029-12-25 07:45")), "hôm nay chưa tới giờ thì là hôm nay");
         // Ngày 31 trong tháng hai: ngày cuối tháng.
         assert_eq!(ke_tiep(&Lap::Thang(31), gio("2027-01-31 08:00"), gio("2027-01-31 08:00")), Some(gio("2027-02-28 08:00")));
-        for l in [Lap::Mot, Lap::Ngay, Lap::Tuan(vec![2, 7]), Lap::Thang(15), Lap::NgayLe, Lap::TuanLe(vec![2, 7])] {
+        for l in [Lap::Mot, Lap::Ngay, Lap::Tuan(vec![2, 7]), Lap::Thang(15)] {
             assert_eq!(tu_ma(&ma(&l)), l);
         }
-        // Mã lap của kho cũ đọc như cũ, không tự bật bỏ qua lễ.
-        assert_eq!(tu_ma("ngay"), Lap::Ngay);
-        assert_eq!(tu_ma("tuan:1,5"), Lap::Tuan(vec![1, 5]));
-        assert_eq!(tu_ma("thang:15"), Lap::Thang(15));
-        assert_eq!(tu_ma(""), Lap::Mot);
-    }
-
-    #[test]
-    fn bo_qua_tet_2025_tu_28_thang_chap_den_mung_3() {
-        let k = tam("bo-qua-tet-2025");
-        let truoc = gio("2025-01-26 07:00");
-        let sau = gio("2025-02-01 07:00");
-        dat(&k, truoc, &[30, 0], Lap::NgayLe, truoc - 3600);
-        assert_eq!(gui_thu(&k, truoc - 1800, &Ok(())), ["⏰ Còn 30 phút: họp (07:00)"]);
-        assert_eq!(gui_thu(&k, truoc, &Ok(())), ["⏰ Đến giờ: họp"]);
-        assert_eq!(k.cac_hen("A").expect("đọc")[0].gio_hen(), sau);
-        for i in 1..=5 {
-            let t = truoc + i * 86_400;
-            assert!(gui_thu(&k, t - 1800, &Ok(())).is_empty(), "mốc trước ngày {}", ta_gio(t));
-            assert!(gui_thu(&k, t, &Ok(())).is_empty(), "đúng giờ ngày {}", ta_gio(t));
-        }
-        assert_eq!(gui_thu(&k, sau - 1800, &Ok(())), ["⏰ Còn 30 phút: họp (07:00)"]);
-        assert_eq!(gui_thu(&k, sau, &Ok(())), ["⏰ Đến giờ: họp"]);
-    }
-
-    #[test]
-    fn bo_qua_le_hang_ngay_qua_tet_va_theo_thu_roi_30_4() {
-        // Hằng ngày 07:00 bỏ qua lễ: kêu 15/02, im các ngày Tết 16–20/02/2026, kêu lại 21/02.
-        let k = tam("bo-qua-tet");
-        let xn = dat(&k, gio("2026-02-15 07:00"), &[0], Lap::NgayLe, gio("2026-02-14 12:00"));
-        assert!(xn.contains("mỗi ngày, bỏ qua ngày lễ"), "{xn}");
-        for can in ["29–30 tháng Chạp", "mùng 1–3", "mùng 4 thay ngày còn thiếu", "Giỗ Tổ Hùng Vương mùng 10 tháng 3 âm lịch", "1/1, 30/4, 1/5 và 2/9 dương lịch", "lịch nghỉ Tết từng năm do nhà nước công bố có thể lệch"] {
-            assert!(xn.contains(can), "thiếu «{can}»: {xn}");
-        }
-        let ra = quet(&k, gio("2026-02-14 12:00"), gio("2026-02-21 12:00"));
-        assert_eq!(ra.len(), 2, "{ra:?}");
-        assert!(ra.iter().all(|(_, c)| c == "⏰ Đến giờ: họp"), "{ra:?}");
-        assert_eq!(k.cac_hen("A").expect("đọc")[0].gio_hen(), gio("2026-02-22 07:00"));
-        // Không bật tuỳ chọn vẫn kêu ngày Tết.
-        assert_eq!(ke_tiep(&Lap::Ngay, gio("2026-02-16 07:00"), gio("2026-02-16 07:00")), Some(gio("2026-02-17 07:00")));
-        assert_eq!(ke_tiep(&Lap::NgayLe, gio("2026-02-15 07:00"), gio("2026-02-15 07:00")), Some(gio("2026-02-21 07:00")));
-        // Theo thứ: 30/04/2026 là thứ Năm, lần đó bị bỏ, lần kế là thứ Năm tuần sau.
-        assert_eq!(ke_tiep(&Lap::Tuan(vec![4]), gio("2026-04-23 07:00"), gio("2026-04-23 07:00")), Some(gio("2026-04-30 07:00")));
-        assert_eq!(ke_tiep(&Lap::TuanLe(vec![4]), gio("2026-04-23 07:00"), gio("2026-04-23 07:00")), Some(gio("2026-05-07 07:00")));
-        // Mốc nhắc trước của lần rơi vào lễ cũng không kêu: 23/04 đến giờ (mốc trước một ngày đã qua
-        // lúc đặt), 29–30/04 im hẳn, 06/05 nhắc trước cho lần 07/05 rồi 07/05 đến giờ.
-        let k = tam("bo-qua-moc");
-        dat(&k, gio("2026-04-23 07:00"), &[1440, 0], Lap::TuanLe(vec![4]), gio("2026-04-22 12:00"));
-        let ra = quet(&k, gio("2026-04-22 12:00"), gio("2026-05-07 12:00"));
-        assert_eq!(ra, cap(&[
-            ("07:00", "⏰ Đến giờ: họp"),
-            ("07:00", "⏰ Còn 1 ngày: họp (07:00 07/05)"),
-            ("07:00", "⏰ Đến giờ: họp"),
-        ]));
-        // bo_qua_le sai loại lặp bị từ chối rõ.
-        let bay_gio = gio("2026-12-25 10:00");
-        let d = |v: Value| doc_hen(v.as_object().expect("đối tượng"), bay_gio);
-        for sai in [
-            json!({"luc": "2026-12-26 07:00", "noi_dung": "x", "bo_qua_le": true}),
-            json!({"luc": "2026-12-26 07:00", "noi_dung": "x", "bo_qua_le": false}),
-            json!({"luc": "2026-12-26 07:00", "noi_dung": "x", "lap": {"ngay_thang": 1}, "bo_qua_le": true}),
-            json!({"luc": "2026-12-26 07:00", "noi_dung": "x", "lap": {"ngay_thang": 1}, "bo_qua_le": false}),
-            json!({"luc": "2026-12-26 07:00", "noi_dung": "x", "lap": "ngay", "bo_qua_le": null}),
-            json!({"luc": "2026-12-26 07:00", "noi_dung": "x", "lap": "ngay", "bo_qua_le": "co"}),
-        ] {
-            assert!(d(sai.clone()).is_err(), "{sai}");
-        }
-        assert_eq!(d(json!({"luc": "2026-12-26 07:00", "noi_dung": "x", "lap": "ngay", "bo_qua_le": true})).map(|x| x.1), Ok(Lap::NgayLe));
-        assert_eq!(d(json!({"luc": "2026-12-28 07:00", "noi_dung": "x", "lap": ["T2"], "bo_qua_le": true})).map(|x| x.1), Ok(Lap::TuanLe(vec![1])));
     }
 
     /// Mỗi nhắc tới đúng người đã đặt, một lần; người mất quyền thì nhắc bị xoá; nhắc lặp dời sang lần sau.

@@ -1025,6 +1025,36 @@ async fn ke_hoach_hong_van_tim_theo_ten_ghep_va_tu_ngan_trong_mo_ta() {
 }
 
 #[tokio::test]
+async fn chon_tai_cho_khop_tu_ngan_khac_dang_dau_khi_co_tu_dai() {
+    let (_tam, st, so, _) = dung(nhom(), |i, v| {
+        if model(v) == "m-kh" {
+            Ok("Không lập được kế hoạch".into())
+        } else {
+            mac_dinh(i, v)
+        }
+    }).await;
+    for (mo_ta, cau) in [
+        ("Vẽ sơ đồ", "Ve\u{303} so\u{31b} đo\u{302}\u{300} giu\u{301}p to\u{302}i"),
+        ("Ve\u{303} so\u{31b} đo\u{302}\u{300}", "Vẽ sơ đồ giúp tôi"),
+    ] {
+        dat_ky_nang_mo_ta(&st, "minh-hoa", mo_ta, "DẤU_MINH_HOẠ", true).await;
+        let mut n = nhom();
+        n["ky_nang"] = json!({"viet":["minh-hoa"]});
+        dat_combo(&st, n).await;
+        so.lock().expect("khoá").clear();
+        chat(&st, hoi(cau)).await;
+        assert_eq!(thu_tu(&so), ["m-kh","m-viet","m-kiem","m-soat"]);
+        for t in cac_luot(&so) {
+            assert_eq!(
+                t["messages"].to_string().contains("DẤU_MINH_HOẠ"),
+                model(&t) == "m-viet",
+                "{mo_ta}: {cau}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn ke_hoach_hong_van_tim_theo_tien_to_chung() {
     let (_tam, st, so, _) = dung(nhom(), |i, v| {
         if model(v) == "m-kh" {

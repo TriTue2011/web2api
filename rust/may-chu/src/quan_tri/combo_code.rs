@@ -145,9 +145,55 @@ fn cau_cuoi(goc: &Value) -> String {
     }
 }
 
+/// Ghép dấu tiếng Việt để so đúng dấu cả khi chữ ở dạng tổ hợp.
+fn ghep_dau(chu: &str) -> std::borrow::Cow<'_, str> {
+    if !chu.chars().any(|c| ('\u{300}'..='\u{36f}').contains(&c)) {
+        return std::borrow::Cow::Borrowed(chu);
+    }
+    let mut ra = String::with_capacity(chu.len());
+    for c in chu.chars() {
+        let (goc, ghep) = match c {
+            '\u{300}' => ("aăâeêioôơuưy", "àằầèềìòồờùừỳ"),
+            '\u{301}' => ("aăâeêioôơuưy", "áắấéếíóốớúứý"),
+            '\u{309}' => ("aăâeêioôơuưy", "ảẳẩẻểỉỏổởủửỷ"),
+            '\u{303}' => ("aăâeêioôơuưy", "ãẵẫẽễĩõỗỡũữỹ"),
+            '\u{323}' => ("aăâeêioôơuưy", "ạặậẹệịọộợụựỵ"),
+            '\u{302}' => ("aeoạẹọ", "âêôậệộ"),
+            '\u{306}' => ("aạ", "ăặ"),
+            '\u{31b}' => ("ouọụ", "ơượự"),
+            _ => {
+                ra.push(c);
+                continue;
+            }
+        };
+        if let Some(truoc) = ra.chars().next_back()
+            && let Some(nho) = truoc.to_lowercase().next()
+            && let Some((_, moi)) = goc.chars().zip(ghep.chars()).find(|(a, _)| *a == nho)
+        {
+            ra.pop();
+            if truoc.is_uppercase() {
+                ra.extend(moi.to_uppercase());
+            } else {
+                ra.push(moi);
+            }
+        } else {
+            ra.push(c);
+        }
+    }
+    std::borrow::Cow::Owned(ra)
+}
+
 /// Không có kế hoạch để dựa vào thì chọn theo cùng cách trợ lý chọn kỹ năng. Khớp nhầm chỉ thừa một đoạn dặn, tối đa hai.
 fn chon_tai_cho(cau: &str, ke: &KeKyNang, vi_tri: &str) -> Vec<String> {
-    ke.get(vi_tri).map_or_else(Vec::new, |ds| crate::ky_nang::KyNang::chon_tai_cho(cau, ds))
+    let Some(ds) = ke.get(vi_tri) else { return Vec::new() };
+    let cau = ghep_dau(cau);
+    if ds.iter().any(|(_, mo_ta)| mo_ta.chars().any(|c| ('\u{300}'..='\u{36f}').contains(&c))) {
+        let ds: Vec<_> = ds.iter()
+            .map(|(ten, mo_ta)| (ten.clone(), ghep_dau(mo_ta).into_owned()))
+            .collect();
+        return crate::ky_nang::KyNang::chon_tai_cho(&cau, &ds);
+    }
+    crate::ky_nang::KyNang::chon_tai_cho(&cau, ds)
 }
 
 fn doc_ky_nang(v: &Value, ke: &KeKyNang) -> Option<DaChon> {

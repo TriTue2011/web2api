@@ -3,12 +3,8 @@
 //! Mọi việc ở đây chỉ đọc. Kết quả là chữ người lạ viết nên luôn mang `nguon_ngoai`: trợ lý đọc xong thì việc ghi nào nó nghĩ ra
 //! sau đó phải hỏi người dùng. Câu lỗi là câu cố định, không chép địa chỉ, câu hỏi hay chữ của máy ngoài.
 
-pub(super) mod am_lich;
-mod gia_ca;
-mod hoc_lieu;
 mod thoi_tiet;
 mod tin_tuc;
-mod youtube;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -39,9 +35,6 @@ struct TraCuu {
     cho_phep_loopback: bool,
     troi: thoi_tiet::ThoiTiet,
     tin: tin_tuc::TinTuc,
-    hoc: hoc_lieu::HocLieu,
-    gia: gia_ca::GiaCa,
-    yt: youtube::YouTube,
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
@@ -52,9 +45,6 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         cho_phep_loopback: bc.cho_phep_loopback,
         troi: thoi_tiet::ThoiTiet::moi(bc),
         tin: tin_tuc::TinTuc::moi(bc),
-        hoc: hoc_lieu::HocLieu::moi(bc),
-        gia: gia_ca::GiaCa::moi(bc),
-        yt: youtube::YouTube::moi(bc),
     }))
 }
 
@@ -147,28 +137,6 @@ impl TraCuu {
             ("doc_trang", "doc") => khuc_trang(doc_web::doc(chu("dia_chi"), self.cho_phep_loopback).await?, so("tu", 0), chu("ban_trang")),
             ("thoi_tiet", "xem") => self.troi.xem(chu("noi"), so("so_ngay", 3)).await,
             ("thoi_tiet", "canh_bao") => self.tin.canh_bao(so("so", 5)).await,
-            ("hoc_lieu", "bach_khoa") => self.hoc.bach_khoa(chu("cau_hoi"), ts.get("tieng")).await,
-            ("hoc_lieu", "doc_bai") => self.hoc.doc_bai(chu("tieu_de"), ts.get("tieng")).await,
-            ("hoc_lieu", "nghien_cuu") => self.hoc.nghien_cuu(chu("cau_hoi"), so("so", 5)).await,
-            ("gia_ca", "ty_gia") => self.gia.ty_gia(chu("ma")).await,
-            ("gia_ca", "doi_tien") => self.gia.doi_tien(ts.get("so").and_then(Value::as_f64).unwrap_or(-1.0), chu("tu"), chu("sang")).await,
-            ("gia_ca", "vang") => self.gia.vang().await,
-            ("gia_ca", "xang_dau") => self.gia.xang_dau().await,
-            ("am_lich", "xem") => am_lich::xem(chu("ngay")),
-            ("am_lich", "doi_ra_duong") => am_lich::doi_ra_duong(
-                ts.get("ngay").and_then(Value::as_i64).unwrap_or(0),
-                ts.get("thang").and_then(Value::as_i64).unwrap_or(0),
-                ts.get("nam").and_then(Value::as_i64).unwrap_or(0),
-                ts.get("nhuan").and_then(Value::as_bool).unwrap_or(false)),
-            ("youtube", "doc_youtube") => {
-                let (trang, thieu) = self.yt.doc(chu("lien_ket")).await?;
-                let mut v = khuc_trang(trang, so("tu", 0), chu("ban_trang"))?;
-                if thieu {
-                    let cu = v["ghi_chu"].as_str().unwrap_or("");
-                    v["ghi_chu"] = json!(format!("Phụ đề có sự kiện sai kiểu, lời thoại có thể thiếu. {cu}").trim_end());
-                }
-                Ok(v)
-            }
             ("tin_tuc", "tin_moi") => self.tin.tin_moi(chu("muc"), so("so", 5)).await,
             ("tin_tuc", "doc_tin") => {
                 let link = self.tin.chon_bai(chu("tieu_de"), chu("ma_bai"))?;
@@ -184,10 +152,7 @@ impl TraCuu {
         };
         // Điều người nhà hỏi, trang họ đọc, nơi họ ở không vào nhật ký.
         let kin = |mo_ta: &str, dai: u32| json!({"type": "string", "minLength": 1, "maxLength": dai, "bi_mat": true, "description": mo_ta});
-        let kin_de_trong = |mo_ta: &str, dai: u32| json!({"type": "string", "maxLength": dai, "bi_mat": true, "description": mo_ta});
         let so = |mo_ta: &str, it: u32, nhieu: u32| json!({"type": "integer", "minimum": it, "maximum": nhieu, "description": mo_ta});
-        // Số cũng có thể là ngày riêng: khai bi_mat như chuỗi kin.
-        let so_kin = |mo_ta: &str, it: u32, nhieu: u32| json!({"type": "integer", "minimum": it, "maximum": nhieu, "bi_mat": true, "description": mo_ta});
         let tu = so("Đọc tiếp từ ký tự «tiep_tu», gửi kèm «ban_trang» của lần đọc trước", 0, doc_web::TRAN_BYTE as u32);
         let ban = kin("Khi đọc tiếp, chép nguyên «ban_trang» của lần đọc trước để kiểm tra trang có đổi không", 64);
         let muc = |ma: &str, ten: &str, tn: Value| {
@@ -200,8 +165,6 @@ impl TraCuu {
         cau_tim["ra_web"] = json!(true);
         let tim = hd("tim", "Tìm trên web, trả câu trả lời kèm tên, địa chỉ và đoạn trích của từng nguồn",
             json!({"cau_hoi": cau_tim}), &["cau_hoi"]);
-        let tieng = json!({"type": "string", "enum": ["vi", "en"], "description": "Tiếng Việt (vi, mặc định) hoặc tiếng Anh (en)"});
-        let hoi = kin("Điều cần tìm; không đưa thông tin riêng của nhà vào", 1000);
         vec![
             muc("tim_web", "Tìm trên web", json!([tim])),
             muc("doc_trang", "Đọc một trang web", json!([
@@ -212,33 +175,6 @@ impl TraCuu {
                     "noi": kin("Tên tỉnh, thành phố, quận huyện, có thể kèm tỉnh sau dấu phẩy; bỏ trống là nơi mặc định trong cài đặt", 200),
                     "so_ngay": so("Số ngày dự báo, mặc định 3", 1, 7)}), &[]),
                 hd("canh_bao", "Bản tin cảnh báo mưa bão, lũ, rét của Trung tâm Dự báo khí tượng thuỷ văn quốc gia", json!({"so": so("Số bản tin, mặc định 5", 1, 10)}), &[]),
-            ])),
-            muc("hoc_lieu", "Bách khoa và nghiên cứu", json!([
-                hd("bach_khoa", "Tìm tối đa 5 bài Wikipedia và đọc phần mở đầu của bài đầu tiên",
-                    json!({"cau_hoi": hoi, "tieng": tieng}), &["cau_hoi"]),
-                hd("doc_bai", "Đọc phần mở đầu của đúng bài Wikipedia theo tiêu đề",
-                    json!({"tieu_de": kin("Tiêu đề bài Wikipedia", 400), "tieng": tieng}), &["tieu_de"]),
-                hd("nghien_cuu", "Tìm bài báo khoa học trên arXiv, kèm tác giả, ngày và tóm tắt",
-                    json!({"cau_hoi": hoi, "so": so("Số bài, mặc định 5", 1, 10)}), &["cau_hoi"]),
-            ])),
-            muc("gia_ca", "Giá cả hằng ngày", json!([
-                hd("ty_gia", "Tỷ giá Vietcombank; bỏ trống mã là các đồng phổ biến, đồng không có ở Vietcombank thì tỷ giá tham khảo quốc tế",
-                    json!({"ma": kin_de_trong("Mã tiền 3 chữ, ví dụ USD", 3)}), &[]),
-                hd("doi_tien", "Đổi một số tiền giữa hai đồng theo tỷ giá nguồn ghi rõ",
-                    json!({"so": {"type": "number", "minimum": 0, "bi_mat": true}, "tu": kin("Mã tiền nguồn, ví dụ USD", 3), "sang": kin("Mã tiền đích, ví dụ VND", 3)}), &["so", "tu", "sang"]),
-                hd("vang", "Giá vàng Bảo Tín Minh Châu theo chỉ", json!({}), &[]),
-                hd("xang_dau", "Giá xăng dầu Petrolimex vùng 1 và vùng 2, webgia chép lại", json!({}), &[]),
-            ])),
-            muc("am_lich", "Âm lịch", json!([
-                hd("xem", "Ngày âm, tháng nhuận và can chi của một ngày dương; bỏ trống là hôm nay giờ Việt Nam, tính tại chỗ",
-                    json!({"ngay": kin_de_trong("Ngày dương YYYY-MM-DD", 10)}), &[]),
-                hd("doi_ra_duong", "Đổi một ngày âm ra ngày dương, tính tại chỗ",
-                    json!({"ngay": so_kin("Ngày âm", 1, 30), "thang": so_kin("Tháng âm", 1, 12), "nam": so_kin("Năm âm (1899 chỉ phần rơi vào 1900)", 1899, 2100),
-                        "nhuan": {"type": "boolean", "bi_mat": true, "description": "Tháng nhuận"}}), &["ngay", "thang", "nam"]),
-            ])),
-            muc("youtube", "Lời thoại YouTube", json!([
-                hd("doc_youtube", "Đọc lời thoại kèm mốc thời gian của một video YouTube từ phụ đề của nó, ưu tiên tiếng Việt",
-                    json!({"lien_ket": kin("Liên kết video YouTube", 2000), "tu": tu, "ban_trang": ban}), &["lien_ket"]),
             ])),
             muc("tin_tuc", "Tin tức", json!([
                 hd("tin_moi", "Tin mới trên báo, theo mục", json!({

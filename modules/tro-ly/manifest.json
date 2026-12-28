@@ -10,8 +10,8 @@
     "ten": "Trợ lý và công cụ dùng AI",
     "thu_tu": 3
   },
-  "mo_ta": "Trả lời tin nhắn riêng của người trong nhà bằng AI, làm việc bằng thiết bị và công cụ của mọi module đang chạy, nhớ và học theo từng người. Nhắc lặp hằng ngày hoặc theo thứ có thể bỏ qua ngày lễ Việt Nam khi người dùng yêu cầu. Việc nguy hiểm luôn chờ duyệt trên web. Phần trả lời tin chỉ chạy trên máy chủ bản Rust.",
-  "phien_ban": "0.2.1",
+  "mo_ta": "Trả lời tin nhắn riêng của người trong nhà bằng AI, làm việc bằng thiết bị và công cụ của mọi module đang chạy, nhớ và học theo từng người. Việc nguy hiểm luôn chờ duyệt trên web. Phần trả lời tin chỉ chạy trên máy chủ bản Rust.",
+  "phien_ban": "0.2.0",
   "hang": "B",
   "cung_cap": [
     "thiet_bi"

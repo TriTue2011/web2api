@@ -249,7 +249,6 @@ h1.st-tieu-de{font-size:28px!important}
 </button></sc-if>
 </div>
 </div>
-<sc-if value="{{hienNhacTroLy}}"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:100%;box-sizing:border-box;padding:0 14px 12px;font-size:12px;color:var(--mute)"><span>Model này không xem được thiết bị và dữ liệu trong nhà.</span><button type="button" onClick="{{dungTroLy}}" style="border:0;background:none;padding:0;color:#0B5A53;font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:2px;white-space:nowrap">Dùng trợ lý nhà</button></div></sc-if>
 </form>
 
 <div role="toolbar" aria-label="Chọn việc cần làm" class="hang-viec" style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px">
@@ -324,7 +323,7 @@ function docLichSu() {
   try { j = JSON.parse(localStorage.getItem(LS_LICH_SU) || '[]'); } catch (e) { return []; }
   // Dữ liệu của trình duyệt — vẫn lọc đúng hình dạng trước khi dùng (chỉ chuỗi; mọi chữ hiện qua {{ }} / <md-chu>).
   return (Array.isArray(j) ? j : []).filter((c) => c && laChuoi(c.id) && laChuoi(c.ten) && typeof c.luc === 'number' && Array.isArray(c.luot))
-    .map((c) => ({ id: c.id, ten: c.ten, luc: c.luc, model: laChuoi(c.model) ? c.model : undefined,
+    .map((c) => ({ id: c.id, ten: c.ten, luc: c.luc,
       luot: c.luot.filter((t) => t && laChuoi(t.hoi) && laChuoi(t.tra) && laChuoi(t.model)).map((t) => ({ hoi: t.hoi, tra: t.tra, model: t.model })) }))
     .filter((c) => c.luot.length);
 }
@@ -344,14 +343,12 @@ const docDangMo = () => { try { return coLuuTru ? localStorage.getItem(LS_DANG_M
 const ghiDangMo = (id) => { try { if (id) localStorage.setItem(LS_DANG_MO, id); else localStorage.removeItem(LS_DANG_MO); } catch (e) { /* trình duyệt chặn */ } };
 // Tiêu đề cuộc: tin người dùng đầu tiên, một dòng, cắt gọn.
 const tenCuoc = (s) => { const x = s.replace(/\s+/g, ' ').trim(); return x.length > 80 ? x.slice(0, 79) + '…' : x; };
-// Trợ lý nhà nhận theo mã «<module>/nha» của /v1/models. Combo do người dùng đặt tên nên «combo/nha» không tính: nó có thể gọi AI ngoài.
-const laTroLy = (m) => !!m && /^(?!combo\/)[^/]+\/nha$/.test(m.id || '');
 
 class Component extends DCLogic {
   constructor(props) {
     super(props);
     this.state = { nguoiDung: null, tn: null, tnLoi: '', tnChuaCo: false, dangTai: true,
-      cheDo: 'chat', models: [], modelsLoi: '', modelsChuaCo: false, modelsDaTai: false, chon: {}, nhap: '', luot: [], dangGui: false, moM: false, timM: '', nhomMo: null,
+      cheDo: 'chat', models: [], modelsLoi: '', modelsChuaCo: false, chon: {}, nhap: '', luot: [], dangGui: false, moM: false, timM: '', nhomMo: null,
       trangThai: '', loi: '', loiCode: '', loiLuot: false,
       chatId: null, lsMo: false, lsQ: '', lichSu: docLichSu() };
     this._ac = null; this._chu = ''; this._soLuot = 0;
@@ -411,13 +408,13 @@ class Component extends DCLogic {
   }
   async taiModels() {
     // Chưa chế độ nào gọi được /v1 (chưa khoá) → không hỏi /v1/models: chắc chắn rỗng.
-    if (!CHE_DO.some(([, dk]) => K.dungDuoc(dk, this.state.tn))) { this.setState({ models: [], modelsLoi: '', modelsChuaCo: false, modelsDaTai: true }); return; }
+    if (!CHE_DO.some(([, dk]) => K.dungDuoc(dk, this.state.tn))) { this.setState({ models: [], modelsLoi: '', modelsChuaCo: false }); return; }
     try {
       const { j } = await K.goi('v1/models');
-      this.setState({ models: ((j && j.data) || []).filter((m) => m && typeof m.id === 'string'), modelsLoi: '', modelsChuaCo: false, modelsDaTai: true });
+      this.setState({ models: ((j && j.data) || []).filter((m) => m && typeof m.id === 'string'), modelsLoi: '', modelsChuaCo: false });
     } catch (e) {
-      if (K.laChuaCo(e)) this.setState({ models: [], modelsLoi: '', modelsChuaCo: true, modelsDaTai: true });
-      else this.setState({ models: [], modelsLoi: (e && e.message) || 'Không đọc được danh sách model.', modelsChuaCo: false, modelsDaTai: true });
+      if (K.laChuaCo(e)) this.setState({ models: [], modelsLoi: '', modelsChuaCo: true });
+      else this.setState({ models: [], modelsLoi: (e && e.message) || 'Không đọc được danh sách model.', modelsChuaCo: false });
     }
   }
 
@@ -432,14 +429,11 @@ class Component extends DCLogic {
   // `kha_nang` chứa mã chế độ thì chỉ những model đó; nếu không thì giữ model KHÔNG mang `kha_nang` (model khai
   // khả năng khác — vd chỉ video — không lọt vào chat; module không khai kha_nang vẫn giữ model chat bình thường).
   dsModel(ma) {
-    // Trợ lý nhà đứng đầu ở tab Trò chuyện: nó xem được thiết bị, lịch và trí nhớ.
-    const troLy = ma === 'chat' ? this.state.models.filter(laTroLy) : [];
     // Combo đứng đầu: người dùng đã tự xếp sẵn thứ tự chuyển nguồn.
-    // Chỉ ở Chat mới ưu tiên và loại trùng trợ lý; ảnh/video giữ lọc như cũ.
-    const combo = this.state.models.filter((x) => x.owned_by === 'combo' && (x.kha_nang || []).includes(ma) && (ma !== 'chat' || !laTroLy(x)));
-    return troLy.concat(combo, this.moduleCho(ma).flatMap((m) => {
+    const combo = this.state.models.filter((x) => x.owned_by === 'combo' && (x.kha_nang || []).includes(ma));
+    return combo.concat(this.moduleCho(ma).flatMap((m) => {
       const t = m.tien_to + '/';
-      const ung = this.state.models.filter((x) => x.id.startsWith(t) && (ma !== 'chat' || !laTroLy(x)));
+      const ung = this.state.models.filter((x) => x.id.startsWith(t));
       const khai = ung.filter((x) => Array.isArray(x.kha_nang) && x.kha_nang.includes(ma));
       return khai.length ? khai : ung.filter((x) => !Array.isArray(x.kha_nang));
     }));
@@ -480,8 +474,6 @@ class Component extends DCLogic {
     const ds = dsObj.map((m) => m.id);
     const c = this.state.chon[this.state.cheDo];
     if (c && ds.includes(c)) return c;
-    const troLy = this.state.cheDo === 'chat' ? dsObj.find(laTroLy) : null;
-    if (troLy) return troLy.id;
     const def = dsObj.find((m) => m.mac_dinh);
     return def ? def.id : (ds[0] || '');
   }
@@ -548,7 +540,7 @@ class Component extends DCLogic {
     const luot = this.state.luot.filter((t) => t.loai === 'chat').map((t) => ({ hoi: t.hoi, tra: t.tra || '', model: t.model }));
     if (!luot.length) return;
     const id = this.state.chatId || ('c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
-    const c = { id, ten: tenCuoc(luot[0].hoi), luc: Date.now(), model: this.state.chon.chat || luot[luot.length - 1].model, luot };
+    const c = { id, ten: tenCuoc(luot[0].hoi), luc: Date.now(), luot };
     const ds = [c].concat(docLichSu().filter((x) => x.id !== id));
     ghiLichSu(ds);
     ghiDangMo(id);
@@ -565,12 +557,7 @@ class Component extends DCLogic {
     this.boHoiThoai();
     const luot = c.luot.map((t) => ({ id: ++this._soLuot, loai: 'chat', hoi: t.hoi, model: t.model, tra: t.tra, anh: [], video: null, dang: false, tienDo: null }));
     ghiDangMo(c.id);
-    // Cuộc cũ chỉ khôi phục model còn dùng được; danh sách chưa tải xong thì giữ tạm để modelChon xét lại.
-    const dsChat = this.dsModel('chat').map((m) => m.id);
-    const modelCu = c.model || c.luot[c.luot.length - 1].model;
-    const chonChat = !dsChat.length || dsChat.includes(modelCu) ? modelCu : undefined;
-    this.setState({ luot, chatId: c.id, cheDo: 'chat', lsMo: false, lsQ: '', moM: false, nhap: '', trangThai: '', loi: '', loiLuot: false,
-      chon: Object.assign({}, this.state.chon, { chat: chonChat }) });
+    this.setState({ luot, chatId: c.id, cheDo: 'chat', lsMo: false, lsQ: '', moM: false, nhap: '', trangThai: '', loi: '', loiLuot: false });
     this.cuon(true);
   }
   // «Tạo mới»: cuộc cũ đã nằm trong lịch sử (lưu sau mỗi lượt) — lưu lần cuối phòng lượt đang dở, rồi về màn đầu.
@@ -578,11 +565,7 @@ class Component extends DCLogic {
     this.luuCuoc();
     this.boHoiThoai();
     ghiDangMo(null);
-    // Có trợ lý nhà thì cuộc mới quay về trợ lý; không có thì giữ lựa chọn hiện tại như trước.
-    // Danh sách chưa tải xong thì bỏ lựa chọn cũ để khi tải xong trợ lý được ưu tiên.
-    const coTroLy = !this.state.modelsDaTai || this.dsModel('chat').some(laTroLy);
-    this.setState({ luot: [], chatId: null, trangThai: '', loi: '', loiLuot: false, lsMo: false, moM: false, nhap: '',
-      chon: coTroLy ? Object.assign({}, this.state.chon, { chat: undefined }) : this.state.chon });
+    this.setState({ luot: [], chatId: null, trangThai: '', loi: '', loiLuot: false, lsMo: false, moM: false, nhap: '' });
   }
   // Nhãn thời điểm như demo: «Hôm nay · 09:12», «Hôm qua · 16:40», «Thứ Hai · 10:05» (trong tuần), «06/10 · 19:30».
   // Cùng múi giờ với tin giờ gửi cho model (`mui_gio` của máy chủ; chưa khai hay Intl không nhận → của trình duyệt).
@@ -642,11 +625,8 @@ class Component extends DCLogic {
   async guiChat(nd, model) {
     // Lịch sử gửi đi: các lượt TRÒ CHUYỆN trước đó (lượt ảnh/video không phải tin nhắn chat).
     const lichSu = [];
-    const guiTroLy = laTroLy({ id: model });
     for (const t of this.state.luot) {
       if (t.loai !== 'chat') continue;
-      // Không gửi lượt đã hỏi trợ lý nhà sang model ngoài, tránh lộ dữ liệu trong nhà.
-      if (!guiTroLy && laTroLy({ id: t.model })) continue;
       lichSu.push({ role: 'user', content: t.hoi });
       if (t.tra) lichSu.push({ role: 'assistant', content: t.tra });
     }
@@ -660,28 +640,7 @@ class Component extends DCLogic {
     this.setState({ trangThai: 'Đang chờ trả lời…' });
     try {
       const r = await this.goiV1('v1/chat/completions', { model, stream: true, messages: lichSu }, ac.signal);
-      // Trợ lý nhà có thể trả một lần ngoài SSE; model thường vẫn trả SSE.
-      const kieu = (r.headers.get('content-type') || '').toLowerCase();
-      if (kieu.includes('text/event-stream')) {
-        await this.docSSE(r, id);
-      } else {
-        const chu = await r.text();
-        let c = chu.trim();
-        try {
-          const j = JSON.parse((r.headers.get('content-type') || '').toLowerCase().includes('json') ? chu : JSON.stringify({ choices: [{ message: { content: chu } }] }));
-          if (j && j.error) throw new Error(j.error.message || 'dịch vụ báo lỗi');
-          c = j && j.choices && j.choices[0]
-            && ((j.choices[0].message && j.choices[0].message.content)
-              || (j.choices[0].delta && j.choices[0].delta.content));
-          if (Array.isArray(c)) {
-            c = c.map((p) => typeof p === 'string' ? p : (p && (p.text || p.content)) || '').join('');
-          }
-        } catch (e) {
-          if (e && e.message && e.message !== 'dịch vụ báo lỗi' && !chu.trim().startsWith('{')) c = chu.trim();
-          else if (chu.trim().startsWith('{')) throw e;
-        }
-        if (typeof c === 'string' && c) { this._chu += c; this.suaLuot(id, { tra: this._chu }); this.cuon(false); }
-      }
+      await this.docSSE(r, id);
       this.setState({ trangThai: this._chu ? 'Xong.' : 'Xong — model không trả chữ nào.' });
     } catch (e) {
       if (ph !== this._phien) return;
@@ -785,16 +744,6 @@ class Component extends DCLogic {
       else await this.guiVideo(nd, model);
     } finally { if (ph === this._phien) this.setState({ dangGui: false }); }
   }
-  chonModel(id, layTieuDiem = true) {
-    const cheDo = this.state.cheDo;
-    let lichSu = this.state.lichSu;
-    if (cheDo === 'chat' && this.state.chatId) {
-      ghiLichSu(docLichSu().map((c) => c.id === this.state.chatId ? Object.assign({}, c, { model: id }) : c));
-      lichSu = docLichSu();
-    }
-    this.setState((st) => ({ moM: false, lichSu, chon: Object.assign({}, st.chon, { [cheDo]: id }) }));
-    if (layTieuDiem) { const o = document.getElementById('chon-model'); if (o) o.focus(); }
-  }
   chonCheDo(ma) { this.setState({ cheDo: ma, loi: '', loiLuot: false, trangThai: '', moM: false, lsMo: false }); }
 
   renderVals() {
@@ -808,13 +757,11 @@ class Component extends DCLogic {
     const dsM = tn ? this.dsModel(s.cheDo) : [];
     const model = this.modelChon();
     const modTheoTienTo = this.moduleCho(s.cheDo);
-    const chonModel = (id) => () => this.chonModel(id);
+    const chonModel = (id) => () => { this.setState((st) => ({ moM: false, chon: Object.assign({}, st.chon, { [st.cheDo]: id }) })); const o = document.getElementById('chon-model'); if (o) o.focus(); };
     const models = dsM.map((m) => {
-      if (laTroLy(m)) return { id: m.id, ten: 'Trợ lý nhà · xem được thiết bị, lịch, trí nhớ', nhom: 'tro-ly', noi: 'Trợ lý nhà', hetLuot: false };
       const mod = modTheoTienTo.find((x) => m.id.startsWith(x.tien_to + '/'));
       return { id: m.id, ten: m.nhan || (mod ? m.id : m.id.replace(/^combo\//, '')), nhom: mod ? mod.id : 'combo', noi: mod ? K.tenGon(mod) : 'Combo', hetLuot: !!(mod && mod.het_luot) };
     });
-    const troLy = laChat ? dsM.find(laTroLy) : null;
     const nhomM = this.nhomModel(models, model, chonModel);
     const dangChon = models.find((m) => m.id === model);
     // «Tự chọn» một mình thì không biết là của ai: thêm nơi cung cấp, trừ khi tên model đã nói rồi.
@@ -870,8 +817,6 @@ class Component extends DCLogic {
       tog: [['anh', 'Vẽ ảnh', hinh.anh], ['video', 'Tạo video', hinh.video]].filter(([ma]) => coCheDo(ma)).map(([ma, label, d]) => ({
         ma, label, d, on: s.cheDo === ma, style: TOG(s.cheDo === ma), pick: () => this.chonCheDo(s.cheDo === ma ? 'chat' : ma) })),
       model, modelLabel: nhanChip, nhomM, coTimM: models.length > NHIEU_MODEL, timM: s.timM, onTimM: (e) => this.setState({ timM: e && e.target ? e.target.value : '' }),
-      hienNhacTroLy: !!troLy && model !== troLy.id,
-      dungTroLy: () => { if (troLy) this.chonModel(troLy.id, false); },
       timRong: models.length > 0 && nhomM.length === 0, moM: s.moM, moMChu: s.moM ? 'true' : 'false', anModel: !s.moM,
       modelTitle: laChat ? 'Model trả lời' : s.cheDo === 'anh' ? 'Model vẽ ảnh' : 'Model tạo video',
       toggleModel: () => {

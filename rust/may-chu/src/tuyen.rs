@@ -785,9 +785,6 @@ async fn goi_tu_xa(
     let mut bang = crate::rieng_tu::che::Bang::default();
     if la_ip_cong_khai_hop_le(resolved_ip, false) {
         (than, bang) = crate::rieng_tu::loc_tu_xa(state, duong_cuoi == "chat/completions", than).await?;
-    } else {
-        // Không công khai chưa chắc là trong nhà (dải nhà mạng, liên kết cục bộ): lượt đã khoá chỉ được tới mạng nhà.
-        crate::rieng_tu::chi_trong_nha::kiem_dich(crate::module_rust::trong_mang_nha(resolved_ip))?;
     }
 
     // Bỏ tiền tố `<tien_to>/` trong `model`, giữ nguyên mọi trường lạ (như `thought_signature`).

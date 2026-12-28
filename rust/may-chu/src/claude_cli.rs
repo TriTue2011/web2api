@@ -561,11 +561,8 @@ impl ClaudeCli {
         }
         let mut e = loi(429, "Các tài khoản đã hết hạn mức.", "rate_limit_exceeded");
         if let Some(moc) = som_nhat {
-            if let Some(gio) = i64::try_from(moc).ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0)) {
-                let gio = gio.with_timezone(&chrono_tz::Asia::Ho_Chi_Minh);
-                e = loi(429, format!("Các tài khoản đã hết hạn mức. Mốc hồi sớm nhất: {}.", gio.format("%H:%M ngày %d/%m")), "rate_limit_exceeded");
-            }
-            e = e.voi_tieu_de("Retry-After", moc.saturating_sub(luc).max(1).to_string());
+            e = loi(429, format!("Các tài khoản đã hết hạn mức. Mốc hồi sớm nhất: {moc}."), "rate_limit_exceeded")
+                .voi_tieu_de("Retry-After", moc.saturating_sub(luc).max(1).to_string());
         }
         Err(e)
     }

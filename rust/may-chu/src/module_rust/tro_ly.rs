@@ -377,7 +377,7 @@ fn cat_tep(ds: &mut Vec<TepTin>, kq: &mut Value) -> Result<(), &'static str> {
     }
     let ten = kq["ten_tep"].as_str().ok_or("thiếu tên tệp")?;
     if ten.trim().is_empty() || ten.len() > 255 || matches!(ten, "." | "..")
-        || super::xet_vo_hinh(ten).any(|(c, an)| c.is_control() || an || matches!(c, '/' | '\\'))
+        || ten.chars().any(|c| c.is_control() || super::vo_hinh(c) || matches!(c, '/' | '\\'))
     {
         return Err("tên tệp không hợp lệ");
     }

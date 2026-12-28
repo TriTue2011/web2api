@@ -607,30 +607,18 @@ impl GrokCli {
             return;
         };
         tokio::spawn(async move {
-            let Ok(bin) = me.cai().await else {
-                // Chưa có CLI thì để lần xem sau thử tiếp.
-                me.khoa_tt().dang_lam_moi_models = false;
-                return;
-            };
-            let mut nghi = Duration::from_millis(300);
-            loop {
+            let cai = me.cai().await;
+            if let Ok(bin) = &cai {
                 let ds = me.khoa_tt().can_hoi_model();
-                let mut rong = false;
                 for tk in ds {
                     // Đang trả lời thì để lượt sau; lượt chat nào cũng tự mang danh sách model về.
                     let Ok(_giu) = tokio::time::timeout(CHO_RANH, tk.khoa.clone().lock_owned()).await else { continue };
                     if me.khoa_tt().be.dang_tam_dung(&tk.email) {
                         continue;
                     }
-                    let mo = Acp::mo(&bin, &me.tep_phien(&tk.email), None, "low", None).await;
-                    let ds = mo.as_ref().map_or_else(|_| Vec::new(), |(_, phien)| doc_models(phien));
-                    // Danh sách rỗng chưa phải kết quả để giữ lâu.
-                    if mo.is_ok() && ds.is_empty() && nghi <= Duration::from_millis(1200) {
-                        rong = true;
-                    } else {
-                        let sau = if ds.is_empty() { HOI_LAI_MODELS_GIAY } else { DEM_MODELS_GIAY };
-                        me.khoa_tt().models.nhan(&tk.email, bay_gio().saturating_add(sau), ds);
-                    }
+                    let mo = Acp::mo(bin, &me.tep_phien(&tk.email), None, "low", None).await;
+                    let (sau, ds) = mo.as_ref().map_or((HOI_LAI_MODELS_GIAY, Vec::new()), |(_, phien)| (DEM_MODELS_GIAY, doc_models(phien)));
+                    me.khoa_tt().models.nhan(&tk.email, bay_gio().saturating_add(sau), ds);
                     match mo {
                         Ok((mut acp, _)) => {
                             me.doc_han_muc(&mut acp, &tk.email).await;
@@ -643,20 +631,15 @@ impl GrokCli {
                         }
                     }
                 }
-                {
-                    let mut tt = me.khoa_tt();
-                    // Kể cả tài khoản vừa liên kết, chỉ hỏi lại khi còn tài khoản rảnh, chưa dừng.
-                    let lam_lai = tt.can_hoi_model().iter().any(|t| {
-                        !tt.be.dang_tam_dung(&t.email) && (rong || !tt.models.da_hoi(&t.email)) && t.khoa.try_lock().is_ok()
-                    });
-                    if !lam_lai {
-                        tt.dang_lam_moi_models = false;
-                        return;
-                    }
-                }
-                // Giữ cờ trong lúc nghỉ để lần xem khác không mở thêm phiên.
-                tokio::time::sleep(nghi).await;
-                nghi = (nghi * 2).min(Duration::from_secs(30));
+            }
+            let lam_lai = {
+                let mut tt = me.khoa_tt();
+                tt.dang_lam_moi_models = false;
+                // Tài khoản vừa liên kết trong lúc đang hỏi. Chưa có CLI thì không gọi lại, kẻo lặp mãi không nghỉ: lần xem sau thử tiếp.
+                cai.is_ok() && tt.can_hoi_model().iter().any(|t| !tt.models.da_hoi(&t.email) && t.khoa.try_lock().is_ok())
+            };
+            if lam_lai {
+                me.lam_moi_models_nen();
             }
         });
     }

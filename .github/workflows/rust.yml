@@ -57,33 +57,10 @@ jobs:
             rust-may-chu-${{ hashFiles('rust/**/Cargo.lock') }}-
             rust-may-chu-
       # `--lib` chạy bản tối ưu: vài bài đo có giới hạn thời gian, bản gỡ lỗi chạy chậm sẽ báo hỏng oan.
-      # `pipefail`: có `tee` thì mã thoát vẫn là của cargo. `--no-fail-fast`: vẫn đỏ như cũ, chỉ chạy tiếp để biết đủ bài hỏng.
       - name: Test thư viện
-        run: |
-          set -o pipefail
-          cargo test --release --lib 2>&1 | tee "$RUNNER_TEMP/test.log"
+        run: cargo test --release --lib
       - name: Test tích hợp
-        run: |
-          set -o pipefail
-          cargo test --release --tests --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
-      # Ghi chú của lượt chạy đọc được không cần khoá, còn nhật ký thì cần: máy ở nhà nhờ đó biết bài nào hỏng mà không phải chạy lại.
-      - name: Nêu bài hỏng và câu lỗi
-        if: failure()
-        run: |
-          python3 - "$RUNNER_TEMP/test.log" <<'PY'
-          import os, re, sys
-          if not os.path.exists(sys.argv[1]): sys.exit()
-          dong = open(sys.argv[1], errors="replace").read().splitlines()
-          bai = sorted({m[1] for d in dong if (m := re.match(r"test (.+) \.\.\. FAILED", d))})
-          loi, con = [], 0
-          for d in dong:
-              if re.match(r"thread '.*panicked at|error(\[E\d+\])?:", d): con = 9
-              if con and not re.match(r"\s+\d+: |stack backtrace:|\s+at ", d): loi.append(d[:600])
-              con = 0 if d.startswith(("stack backtrace:", "note: ")) else max(con - 1, 0)
-          chu = "BÀI HỎNG:\n" + "\n".join(bai[:60]) + "\n\nCÂU LỖI:\n" + "\n".join(loi)
-          chu = chu[:12000].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print("::error title=Bài test hỏng::" + chu)
-          PY
+        run: cargo test --release --tests
       - name: Dựng tệp chạy
         run: |
           cargo build --release --bin web2api-may-chu

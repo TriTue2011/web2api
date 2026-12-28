@@ -12,11 +12,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock};
 
 use regex::{Captures, Regex};
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::chu_viet_tat::{DON_VI, MO_HO, MOT_NGHIA, NGUYEN_TO, TEN_CHU, TIEN_TE, VAN_BAN, XUNG_HO};
-use super::kho_tep::KhoTep;
 use super::{BoiCanh, BoxFuture, ModuleRust};
 use crate::quan_tri::thiet_bi::NguonThucThe;
 use crate::thoi_gian::{ghi_iso_utc_secs, unix_now_secs};
@@ -28,166 +26,10 @@ const DEM_DUOC: &str = "giây|phút|giờ|tiếng|ngày|tuần|tháng|năm|tuổ
 struct DocVietTat {
     id: String,
     tien_to: String,
-    goc: Arc<std::path::PathBuf>,
-}
-
-const TRAN_CAP: usize = 500;
-const TRAN_VE: usize = 80;
-static SO_DAY: LazyLock<std::sync::Mutex<Vec<std::sync::Weak<std::path::PathBuf>>>> =
-    LazyLock::new(|| std::sync::Mutex::new(Vec::new()));
-
-fn tep_so(goc: &std::path::Path) -> std::path::PathBuf {
-    goc.join("cach-doc.json")
-}
-
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
-struct SoDay {
-    cap: Vec<(String, String)>,
-}
-
-fn nfc(s: &str) -> String {
-    icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(s).into_owned()
-}
-
-/// Tệp sổ hỏng thì báo lỗi, không coi là sổ trống kẻo lần ghi sau xoá sạch sổ cũ.
-fn doc_so_day(goc: &std::path::Path) -> Result<BTreeMap<String, String>, String> {
-    let so = KhoTep::<SoDay>::moi(tep_so(goc)).doc()?;
-    Ok(so.cap.into_iter().map(|(k, v)| (nfc(&k), nfc(&v))).collect())
-}
-
-fn so_dang_dung(nha: Option<&std::path::Path>) -> Result<BTreeMap<String, String>, String> {
-    let goc = SO_DAY.lock().ok().and_then(|ds| {
-        let mut cac_goc = ds.iter().filter_map(std::sync::Weak::upgrade)
-            .filter(|goc| nha.is_none_or(|nha| {
-                // Không lấy sổ của nhà khác nằm trong thư mục con.
-                goc.ancestors().find(|p| p.join("modules.json").is_file()) == Some(nha)
-            }));
-        let goc = cac_goc.next()?;
-        cac_goc.all(|khac| khac == goc).then_some(goc)
-    });
-    goc.map_or_else(|| Ok(BTreeMap::new()), |goc| doc_so_day(&goc))
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
-    let goc = Arc::new(bc.thu_muc.join("doc-viet-tat"));
-    if let Ok(mut ds) = SO_DAY.lock() {
-        ds.retain(|g| g.strong_count() > 0);
-        ds.push(Arc::downgrade(&goc));
-    }
-    Ok(Arc::new(DocVietTat { id: bc.id.into(), tien_to: bc.tien_to.into(), goc }))
-}
-
-/// Duyệt chữ gốc một lượt, chỉ áp luật có sẵn cho phần chưa được dạy.
-fn ap_so_day(chu: &str, so: &BTreeMap<String, String>, tieng_viet: bool) -> (String, Vec<Value>, usize) {
-    if so.is_empty() && !tieng_viet {
-        return (chu.to_string(), Vec::new(), 0);
-    }
-    // Dọn trình bày và xét đầu dòng trên cả văn bản, trước khi chia đoạn.
-    let mut d = Dich { t: chu.to_string(), doi: 0 };
-    d.trinh_bay();
-    if tieng_viet {
-        d.gach_dau_dong();
-    }
-    if so.is_empty() {
-        return chuan_hoa_doan(d);
-    }
-    let goc = chu;
-    let chu = d.t.as_str();
-    // Không cắt giữa một cụm viết tắt có sẵn khi chỉ dạy một phần của cụm.
-    static CUM: LazyLock<Regex> = LazyLock::new(|| re(&format!(
-        r"\b(?:{})\b",
-        chon(MO_HO.iter().map(|m| m.0).chain(MOT_NGHIA.iter().map(|m| m.0))
-            .filter(|k| k.contains(|c: char| !c.is_alphanumeric() && c != '_')))
-    )));
-    let mut cum = CUM.find_iter(chu).peekable();
-    // Khoá dạy ở dạng dấu tách rời vẫn khớp văn bản đã chuẩn hoá NFC.
-    let so: BTreeMap<String, String> = so.iter().map(|(k, v)| (nfc(k), nfc(v))).collect();
-    let mut khoa: Vec<&String> = so.keys().filter(|k| !k.is_empty()).collect();
-    khoa.sort_by_key(|k| std::cmp::Reverse(k.chars().count()));
-    // Dấu tổ hợp vẫn thuộc chữ đứng trước, nên «HN» kèm dấu hỏi tổ hợp không phải trọn từ.
-    let la_chu = |c: Option<char>| c.is_some_and(|c| {
-        c.is_alphanumeric() || c == '_'
-            || matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
-    });
-    let mut ra = String::with_capacity(chu.len());
-    let mut mo_ho = Vec::new();
-    let (mut doi, mut vi_tri) = (0, 0usize);
-    let (mut dau, mut i) = (0, 0);
-    while i <= chu.len() {
-        while cum.peek().is_some_and(|m| m.end() <= i) {
-            cum.next();
-        }
-        let truoc = chu[..i].chars().next_back();
-        let mut khop = None;
-        if !la_chu(truoc) && !cum.peek().is_some_and(|m| m.start() < i) {
-            for k in &khoa {
-                // Khớp trước rồi mới cắt sau khoá, kẻo vị trí cắt rơi giữa một ký tự nhiều byte khi không khớp.
-                if !chu[i..].starts_with(k.as_str()) {
-                    continue;
-                }
-                // Chỉ xét trọn từ ở mép là chữ: khoá kết thúc bằng dấu («HN:») thì số ngay sau dấu vẫn là từ khác.
-                let sau = chu[i + k.len()..].chars().next();
-                let tron_tu = !k.chars().next_back().is_some_and(|c| la_chu(Some(c))) || !la_chu(sau);
-                if tron_tu
-                    && !cum.peek().is_some_and(|m| m.start() < i + k.len() && i + k.len() < m.end())
-                {
-                    khop = Some(*k);
-                    break;
-                }
-            }
-        }
-        if khop.is_none() && let Some(c) = chu[i..].chars().next() {
-            i += c.len_utf8();
-            continue;
-        }
-        let doan = &chu[dau..i];
-        // Luật có sẵn cắt trắng hai đầu; giữ khoảng ngăn cách với phần đã dạy.
-        let cach = |s: &str| if s.contains('\n') { "\n" } else { " " };
-        let loi = doan.trim();
-        if !tieng_viet {
-            // Không tự đổi số, đơn vị hay viết tắt ngoài sổ khi chưa rõ ngôn ngữ.
-            ra.push_str(doan);
-        } else if loi.is_empty() {
-            if dau > 0 && i < chu.len() && !doan.is_empty() {
-                ra.push_str(cach(doan));
-                vi_tri += 1;
-            }
-        } else {
-            if dau > 0 && doan.starts_with(char::is_whitespace) {
-                ra.push_str(cach(&doan[..doan.len() - doan.trim_start().len()]));
-                vi_tri += 1;
-            }
-            let (doc, mut ds, so_doi) = chuan_hoa_doan(Dich { t: doan.to_string(), doi: 0 });
-            for m in &mut ds {
-                if let Some(vt) = m["vi_tri"].as_array_mut() {
-                    for v in vt {
-                        if let Some(n) = v.as_u64() {
-                            *v = json!(n + vi_tri as u64);
-                        }
-                    }
-                }
-            }
-            mo_ho.extend(ds);
-            ra.push_str(&doc);
-            vi_tri += doc.chars().count();
-            doi += so_doi;
-            if i < chu.len() && doan.ends_with(char::is_whitespace) {
-                ra.push_str(cach(&doan[doan.trim_end().len()..]));
-                vi_tri += 1;
-            }
-        }
-        let Some(k) = khop else { break };
-        let doc = &so[k];
-        ra.push_str(doc);
-        vi_tri += doc.chars().count();
-        doi += 1;
-        i += k.len();
-        dau = i;
-    }
-    if !tieng_viet && doi == 0 {
-        return (goc.to_string(), Vec::new(), 0);
-    }
-    (ra, mo_ho, doi + d.doi)
+    Ok(Arc::new(DocVietTat { id: bc.id.into(), tien_to: bc.tien_to.into() }))
 }
 
 // ── Số thành chữ ──
@@ -777,15 +619,10 @@ impl CongThuc {
 
 /// Văn bản để đọc, các viết tắt nhiều nghĩa kèm vị trí (theo ký tự, trên văn bản trả về), số chỗ đã đổi.
 pub(super) fn chuan_hoa(van_ban: &str) -> (String, Vec<Value>, usize) {
-    chuan_hoa_voi_so(van_ban, &so_dang_dung(None).unwrap_or_default())
-}
-
-fn chuan_hoa_voi_so(van_ban: &str, so: &BTreeMap<String, String>) -> (String, Vec<Value>, usize) {
     let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
-    ap_so_day(&nfc.normalize(van_ban).replace("\r\n", "\n"), so, true)
-}
-
-fn chuan_hoa_doan(mut d: Dich) -> (String, Vec<Value>, usize) {
+    let mut d = Dich { t: nfc.normalize(van_ban).replace("\r\n", "\n"), doi: 0 };
+    d.trinh_bay();
+    d.gach_dau_dong();
     d.dia_chi_mang();
     d.tieu_de_hoa();
     d.dien_thoai();
@@ -805,28 +642,13 @@ fn co_ve_tieng_viet(chu: &str) -> bool {
 }
 
 impl crate::AppState {
-    pub(crate) fn chuan_hoa_loi_noi(&self, chu: &str, ngon_ngu: Option<&str>) -> Result<String, &'static str> {
+    pub(crate) fn chuan_hoa_loi_noi(chu: &str, ngon_ngu: Option<&str>) -> Result<String, &'static str> {
         let tieng_viet = match ngon_ngu.map(str::trim) {
             Some(ma) => ma.eq_ignore_ascii_case("vi")
                 || ma.split_once('-').is_some_and(|(dau, duoi)| dau.eq_ignore_ascii_case("vi") && !duoi.is_empty()),
             None => co_ve_tieng_viet(chu),
         };
-        let doc = if tieng_viet || ngon_ngu.is_none() {
-            let so = so_dang_dung(Some(&self.cau_hinh.data_dir)).unwrap_or_else(|_| {
-                eprintln!("Cảnh báo: không đọc được sổ cách đọc, dùng luật có sẵn cho lượt nói này.");
-                BTreeMap::new()
-            });
-            if tieng_viet {
-                chuan_hoa_voi_so(chu, &so).0
-            } else if so.is_empty() {
-                chu.to_string()
-            } else {
-                let (doc, _, doi) = ap_so_day(&nfc(chu), &so, false);
-                if doi == 0 { chu.to_string() } else { doc }
-            }
-        } else {
-            chu.to_string()
-        };
+        let doc = if tieng_viet { chuan_hoa(chu).0 } else { chu.to_string() };
         if doc.chars().count() > TRAN_KY_TU {
             return Err("Văn bản sau khi chuẩn hoá dài quá 20.000 ký tự, hãy chia nhỏ.");
         }
@@ -864,21 +686,6 @@ impl NguonThucThe for DocVietTat {
                 "mo_ta": "Đổi số, ngày giờ, tiền, đơn vị, viết tắt, công thức hoá học thành chữ để máy đọc thành tiếng đúng",
                 "tham_so": {"type": "object", "required": ["van_ban"], "additionalProperties": false, "properties": {
                     "van_ban": {"type": "string", "maxLength": TRAN_KY_TU, "bi_mat": true, "description": "Văn bản tiếng Việt, tối đa 20.000 ký tự"}}}
-            }, {
-                "hanh_dong": "xem_cach_doc", "rui_ro": "doc",
-                "mo_ta": "Xem sổ cách đọc do chủ nhà dạy",
-                "tham_so": {"type": "object", "additionalProperties": false, "properties": {}}
-            }, {
-                "hanh_dong": "them_sua_cach_doc", "rui_ro": "ghi",
-                "mo_ta": "Thêm hoặc sửa một cặp chữ viết và cách đọc, tối đa 500 cặp, mỗi vế tối đa 80 ký tự",
-                "tham_so": {"type": "object", "required": ["chu_viet", "cach_doc"], "additionalProperties": false, "properties": {
-                    "chu_viet": {"type": "string", "maxLength": TRAN_VE, "bi_mat": true},
-                    "cach_doc": {"type": "string", "maxLength": TRAN_VE, "bi_mat": true}}}
-            }, {
-                "hanh_dong": "xoa_cach_doc", "rui_ro": "ghi",
-                "mo_ta": "Xoá một cặp trong sổ cách đọc do chủ nhà dạy",
-                "tham_so": {"type": "object", "required": ["chu_viet"], "additionalProperties": false, "properties": {
-                    "chu_viet": {"type": "string", "maxLength": TRAN_VE, "bi_mat": true}}}
             }]})];
         Box::pin(async move { Ok(ds) })
     }
@@ -890,71 +697,13 @@ impl NguonThucThe for DocVietTat {
         })
     }
 
-    fn thuc_hien(&self, _: String, hanh_dong: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
-        let goc = self.goc.clone();
+    fn thuc_hien(&self, _: String, _: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move {
-            if hanh_dong != "chuan_hoa_doc" {
-                // KhoTep giữ khoá quanh cả đọc lẫn ghi và báo lỗi khi tệp sổ hỏng, không ghi đè.
-                let kho = KhoTep::<SoDay>::moi(tep_so(&goc));
-                let loi = |c: &str| Ok(json!({"ok": false, "loi": c}));
-                match hanh_dong.as_str() {
-                    "xem_cach_doc" => {
-                        let so = doc_so_day(&goc)?;
-                        let cap: Vec<Value> = so.iter().map(|(k, v)| json!({"chu_viet": k, "cach_doc": v})).collect();
-                        return Ok(json!({"ok": true, "cap": cap, "so_cap": cap.len(), "toi_da": TRAN_CAP}));
-                    }
-                    "them_sua_cach_doc" => {
-                        let chu_viet = nfc(ts.get("chu_viet").and_then(Value::as_str).unwrap_or_default().trim());
-                        let cach_doc = nfc(ts.get("cach_doc").and_then(Value::as_str).unwrap_or_default().trim());
-                        if chu_viet.is_empty() || cach_doc.is_empty() {
-                            return loi("Chữ viết và cách đọc không được để trống.");
-                        }
-                        if chu_viet.chars().count() > TRAN_VE || cach_doc.chars().count() > TRAN_VE {
-                            return loi("Mỗi vế tối đa 80 ký tự.");
-                        }
-                        let ket_qua = kho.sua(|so| {
-                            let mut cap: BTreeMap<String, String> =
-                                so.cap.iter().map(|(k, v)| (nfc(k), nfc(v))).collect();
-                            if !cap.contains_key(&chu_viet) && cap.len() >= TRAN_CAP {
-                                return Err("Sổ cách đọc đã đủ 500 cặp, hãy xoá một cặp trước khi thêm.".to_string());
-                            }
-                            cap.insert(chu_viet.clone(), cach_doc.clone());
-                            so.cap = cap.into_iter().collect();
-                            Ok(so.cap.len())
-                        });
-                        return match ket_qua {
-                            Ok(Ok(so_cap)) => Ok(json!({"ok": true, "chu_viet": chu_viet, "cach_doc": cach_doc, "so_cap": so_cap})),
-                            // Quá trần là lỗi của người dùng, trả rõ trong kết quả như các lỗi đầu vào khác.
-                            Ok(Err(c)) => loi(&c),
-                            Err(e) => Err(e),
-                        };
-                    }
-                    "xoa_cach_doc" => {
-                        let chu_viet = nfc(ts.get("chu_viet").and_then(Value::as_str).unwrap_or_default().trim());
-                        let so_cap = kho.sua(|so| {
-                            let mut cap: BTreeMap<String, String> =
-                                so.cap.iter().map(|(k, v)| (nfc(k), nfc(v))).collect();
-                            if cap.remove(&chu_viet).is_none() {
-                                return Err("Không có cặp này trong sổ cách đọc.".to_string());
-                            }
-                            so.cap = cap.into_iter().collect();
-                            Ok(so.cap.len())
-                        });
-                        return match so_cap {
-                            Ok(Ok(so_cap)) => Ok(json!({"ok": true, "chu_viet": chu_viet, "so_cap": so_cap})),
-                            Ok(Err(c)) => loi(&c),
-                            Err(e) => Err(e),
-                        };
-                    }
-                    _ => return loi("Hành động không có."),
-                }
-            }
             let chu = ts.get("van_ban").and_then(Value::as_str).unwrap_or_default().to_string();
             if chu.chars().count() > TRAN_KY_TU {
                 return Ok(json!({"ok": false, "loi": "Văn bản dài quá 20.000 ký tự, hãy chia nhỏ."}));
             }
-            let so = doc_so_day(&goc)?;
-            let (doc, mo_ho, doi) = tokio::task::spawn_blocking(move || chuan_hoa_voi_so(&chu, &so)).await.map_err(|_| "Không xử lý được văn bản này.")?;
+            let (doc, mo_ho, doi) = tokio::task::spawn_blocking(move || chuan_hoa(&chu)).await.map_err(|_| "Không xử lý được văn bản này.")?;
             Ok(json!({"ok": true, "ket_qua": {"van_ban_doc": doc, "mo_ho": mo_ho, "da_doi": doi}}))
         })
     }
@@ -1033,67 +782,6 @@ mod tests {
         let ds: Vec<_> = mo_ho.iter().map(|m| (m["chuoi"].as_str().unwrap(), cat(m))).collect();
         let kh = ("KH", "ca hát".to_string());
         assert_eq!(ds, [kh.clone(), ("BTC", "bê tê xê".into()), kh.clone(), kh], "{doc}");
-    }
-
-    #[test]
-    fn so_day_nfd_moc_co_san_va_vi_tri_mo_ho() {
-        let so: BTreeMap<String, String> =
-            [("HN".into(), "hồ nước".into()), ("cafe\u{301}".into(), "cà phê".into())].into_iter().collect();
-        let (doc, mo_ho, _) = chuan_hoa_voi_so("HN rồi KH, uống café, giữ \u{e000}0\u{e001} nguyên", &so);
-        assert!(doc.starts_with("hồ nước rồi ca hát"), "{doc}");
-        assert!(doc.contains("uống cà phê"), "{doc}");
-        assert!(doc.contains("\u{e000}0\u{e001}"), "{doc}");
-        let m = &mo_ho[0];
-        let (dau, cuoi) = (m["vi_tri"][0].as_u64().unwrap() as usize, m["vi_tri"][1].as_u64().unwrap() as usize);
-        assert_eq!(doc.chars().skip(dau).take(cuoi - dau).collect::<String>(), "ca hát", "{doc}");
-        // Dấu tổ hợp sau «HN» vẫn là một phần của chữ, không thay trọn từ.
-        assert!(!chuan_hoa_voi_so("HN\u{309} nhé", &so).0.contains("hồ nước"));
-        // Cách đọc chứa đúng chữ của mốc kế tiếp không bị thay chồng.
-        let so2: BTreeMap<String, String> =
-            [("HN".into(), "\u{e000}1\u{e001}".into()), ("AB".into(), "x".into())].into_iter().collect();
-        assert_eq!(chuan_hoa_voi_so("HN AB", &so2).0, "\u{e000}1\u{e001} x");
-    }
-
-    #[test]
-    fn so_day_giu_nguyen_cum_viet_tat_va_uu_tien_ca_cum() {
-        let mut so = BTreeMap::from([
-            ("KH".to_string(), "khách hàng".to_string()),
-            ("CN".to_string(), "chủ nhật".to_string()),
-        ]);
-        let chu = "Bộ KH&CN gặp KH vào CN";
-        assert_eq!(chuan_hoa_voi_so(chu, &so).0, "Bộ Khoa học và Công nghệ gặp khách hàng vào chủ nhật");
-        so.insert("KH&CN".into(), "cụm đã dạy".into());
-        assert_eq!(chuan_hoa_voi_so(chu, &so).0, "Bộ cụm đã dạy gặp khách hàng vào chủ nhật");
-    }
-
-    #[test]
-    fn so_day_giu_ngu_canh_trinh_bay_va_dau_am() {
-        let so = BTreeMap::from([
-            ("HN".to_string(), "hồ nước".to_string()),
-            ("HN:".to_string(), "hồ nước:".to_string()),
-        ]);
-        for (chu, can) in [
-            ("**HN** và [HN](https://vi-du.example/x)", "hồ nước và hồ nước"),
-            ("HN -5°C", "hồ nước âm 5 độ C"),
-            ("Kho HN:-5 quả trứng", "Kho hồ nước:âm 5 quả trứng"),
-            ("Kho HN:-5 quả trứng\n-3 quả cam", "Kho hồ nước:âm 5 quả trứng\nâm 3 quả cam"),
-            ("HN -5°C\n-3°C", "hồ nước âm 5 độ C\nâm 3 độ C"),
-        ] {
-            assert_eq!(chuan_hoa_voi_so(chu, &so).0, can, "{chu}");
-        }
-    }
-
-    #[test]
-    fn so_day_khong_nham_ky_tu_goc_va_khong_thay_chong() {
-        let so = BTreeMap::from([
-            ("HN".to_string(), "AB 2kg".to_string()),
-            ("AB".to_string(), "đã dạy".to_string()),
-        ]);
-        // Phủ hết vùng ký tự mà cách cũ dùng để chọn mốc.
-        let rieng: String = (0xe000..=0xf8ff).filter_map(char::from_u32).collect();
-        let chu = format!("{rieng} \u{e000}0\u{e001} HN AB, 2kg");
-        let (doc, _, _) = chuan_hoa_voi_so(&chu, &so);
-        assert_eq!(doc, format!("{rieng} \u{e000}0\u{e001} AB 2kg đã dạy, 2 ki lô gam"));
     }
 
     #[test]

@@ -1289,7 +1289,6 @@ def test_combo_code_gan_ky_nang_va_khong_chen_html(trang, tmp_path, monkeypatch)
       window.__kn = []; window.__put = [];
       window.fetch = async (u, o) => {
         u = String(u.url || u); const pt = (o && o.method) || 'GET', ten = decodeURIComponent(u.split('/ky-nang/')[1] || '');
-        if (ten === 'tu-lien-ket' && pt === 'POST') { window.__lk = JSON.parse(o.body); return tra({ten: 'gon', noi_dung: '---\\nname: gon\\ndescription: x\\n---\\n</textarea><img src=x onerror=window.__xss=1>'}); }
         if (ten && pt === 'PUT') { const b = JSON.parse(o.body); window.__kn = [{ten, mo_ta: '<img src=x onerror=window.__xss=1>', bat: b.bat}]; window.__put.push([ten, b.bat]); return tra({ten}); }
         if (u.endsWith('api/ky-nang')) return tra({ky_nang: window.__kn});
         if (u.endsWith('api/combo/vi-tri')) return tra({vi_tri: %s});
@@ -1307,12 +1306,6 @@ def test_combo_code_gan_ky_nang_va_khong_chen_html(trang, tmp_path, monkeypatch)
         trang.di(w.url + "/He-thong-AI.dc.html#combo")
         trang.cho("document.getElementById('cb-ky-nang')", mo_ta="khu kỹ năng")
         trang.bam("document.getElementById('nut-them-ky-nang')")
-        # Tải từ liên kết chỉ đổ chữ vào ô để đọc, chưa lưu gì.
-        assert trang.js("document.getElementById('nut-tai-ky-nang').disabled")
-        trang.go("#kn-lien-ket", " https://github.com/chu/kho/tree/main/gon ")
-        trang.bam("document.getElementById('nut-tai-ky-nang')")
-        trang.cho("document.getElementById('kn-noi-dung').value.includes('</textarea><img')", mo_ta="chữ vừa tải")
-        assert trang.js("[window.__lk, window.__put]") == [{"lien_ket": "https://github.com/chu/kho/tree/main/gon"}, []]
         trang.go("#kn-noi-dung", "---\nname: gon\ndescription: x\n---\nTrả lời gọn.")
         trang.bam("document.getElementById('nut-luu-ky-nang')")
         trang.cho("document.querySelector('[data-ky-nang=\"gon\"]')", mo_ta="kỹ năng vừa lưu")

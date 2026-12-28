@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
 
-use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, doc_mang, khach_http, phan_loai_loi};
+use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, doc_mang, khach_http, phan_loai_loi, vo_hinh};
 use crate::crypto::sha256_hex;
 use crate::doc_sse::DocSse;
 use crate::quan_tri::thiet_bi::{NguonThucThe, json_chuan_sap_xep};
@@ -143,10 +143,10 @@ fn ten_an_toan(s: &str) -> bool {
 /// Một dòng chữ gọn: khoảng trắng thành dấu cách, bỏ ký tự điều khiển và vô hình.
 fn gon(s: &str) -> String {
     let mut ra = String::new();
-    for (c, an) in super::xet_vo_hinh(s) {
+    for c in s.chars() {
         let c = if c.is_whitespace() {
             ' '
-        } else if c.is_control() || an {
+        } else if c.is_control() || vo_hinh(c) {
             continue;
         } else {
             c
@@ -161,9 +161,7 @@ fn gon(s: &str) -> String {
 
 /// Kết quả công cụ: giữ xuống dòng và tab, bỏ ký tự điều khiển khác và vô hình, che bí mật của máy, cắt theo ký tự. Trả thêm «đã cắt».
 fn gon_ket_qua(may: &May, s: &str, toi_da: usize) -> (String, bool) {
-    let sach: String = super::xet_vo_hinh(s)
-        .filter_map(|(c, an)| (matches!(c, '\n' | '\t') || !(c.is_control() || an)).then_some(c))
-        .collect();
+    let sach: String = s.chars().filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() || vo_hinh(*c))).collect();
     let sach = may.che(&sach);
     let sach = sach.trim();
     match sach.char_indices().nth(toi_da) {

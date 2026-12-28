@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::module_rust::sach;
+use crate::module_rust::{sach, vo_hinh};
 use crate::quan_tri::thiet_bi::{cac_hanh_dong_ho_tro, lay_luoc_do_tham_so};
 
 /// Mỗi mục hiện nhiều nhất ngần này hành động; phần còn lại AI tự tìm.
@@ -20,7 +20,7 @@ Mỗi lần trả về ĐÚNG MỘT khối JSON, không viết gì ngoài khối
 "doc_tiep": "k1" đọc phần còn lại của một kết quả dài, kể cả kết quả đọc dở ở lượt trước khi người này bảo đọc tiếp.
 "nho": ["…"] khi người này bảo nhớ điều gì. "quen": ["n3"] mã điều nhớ (n…) khi bảo quên. "xem_nho": true khi hỏi em đang nhớ những gì: hệ thống tự gửi danh sách, em không chép lại.
 "bai_hoc": "…" khi người này nói câu trả lời ngay trước của em sai: một câu ghi lần sau phải hiểu hay làm khác thế nào.
-"hen": {"luc":"YYYY-MM-DD HH:MM","noi_dung":"…","lap":…} khi người này nhờ nhắc: đến giờ hệ thống gửi đúng "noi_dung" cho chính người này ở đây. "luc" theo giờ ở dòng «Bây giờ là»; nói «… phút nữa» thì dùng "sau_phut": số thay cho "luc". "lap" bỏ trống là một lần; "ngay" mỗi ngày; ["T2","T4","CN"] các thứ đó hằng tuần; {"ngay_thang": 15} ngày 15 hằng tháng. Thêm "bo_qua_le": true CHỈ khi người này nói rõ muốn bỏ qua ngày lễ (chỉ cho lặp hằng ngày hoặc theo thứ). "nhac_truoc": các số phút nhắc trước giờ đó, 0 là đúng giờ; CHỈ ghi khi người này nói muốn nhắc trước bao lâu («nhắc trước 2 tiếng» là [120,0], «chỉ nhắc đúng giờ» là [0]), không nói thì bỏ trống để dùng mốc đã cài.
+"hen": {"luc":"YYYY-MM-DD HH:MM","noi_dung":"…","lap":…} khi người này nhờ nhắc: đến giờ hệ thống gửi đúng "noi_dung" cho chính người này ở đây. "luc" theo giờ ở dòng «Bây giờ là»; nói «… phút nữa» thì dùng "sau_phut": số thay cho "luc". "lap" bỏ trống là một lần; "ngay" mỗi ngày; ["T2","T4","CN"] các thứ đó hằng tuần; {"ngay_thang": 15} ngày 15 hằng tháng. "nhac_truoc": các số phút nhắc trước giờ đó, 0 là đúng giờ; CHỈ ghi khi người này nói muốn nhắc trước bao lâu («nhắc trước 2 tiếng» là [120,0], «chỉ nhắc đúng giờ» là [0]), không nói thì bỏ trống để dùng mốc đã cài.
 "doi_hen": {"ma":"h2","nhac_truoc":[30,0]} khi muốn đổi mốc nhắc trước của một nhắc đã đặt; không xoá đi đặt lại.
 Nhờ tới giờ thì làm một việc (tắt đèn lúc 23:00…): thêm "viec": {"ma":"t1","hanh_dong":"…","tham_so":{}} vào "hen", đúng như một việc trong "viec".
 "huy_hen": ["h2"] mã nhắc (h…) ở mục NHẮC ĐANG CHỜ khi bảo bỏ nhắc. "xem_hen": true khi hỏi đang hẹn những gì: hệ thống tự gửi danh sách, em không chép lại.
@@ -263,17 +263,9 @@ pub(super) fn ta_tham_so(ts: &Map<String, Value>) -> String {
 /// Chữ sắp gửi đi, viết cho người duyệt: cả phần bị cắt lẫn ký tự mắt không thấy đều được nêu ra, vì chúng vẫn nằm trong bản gửi.
 fn hien_du(s: &str, dai: usize) -> String {
     let mot = s.replace(['\n', '\r', '\t'], " ");
-    let mut an = 0;
-    let mut thay = String::new();
-    for (c, vo_hinh) in super::super::xet_vo_hinh(&mot) {
-        if c.is_control() || vo_hinh {
-            an += 1;
-        } else {
-            thay.push(c);
-        }
-    }
-    let ra = cat_bao_con(thay.trim(), dai);
-    if an == 0 { ra } else { format!("{ra} (CÓ {an} KÝ TỰ ẨN)") }
+    let (an, thay): (Vec<char>, Vec<char>) = mot.chars().partition(|c| c.is_control() || vo_hinh(*c));
+    let ra = cat_bao_con(thay.into_iter().collect::<String>().trim(), dai);
+    if an.is_empty() { ra } else { format!("{ra} (CÓ {} KÝ TỰ ẨN)", an.len()) }
 }
 
 fn cat_bao_con(s: &str, dai: usize) -> String {
