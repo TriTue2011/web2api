@@ -1,12 +1,9 @@
 # Trợ lý giáo viên (tro-ly-giao-vien)
 
 Trợ lý giáo viên cho chương trình phổ thông Việt Nam. **Đợt 1 (0.1.0):**
-phần thuần hàm KHÔNG gọi mô hình; kho đề theo danh tính giáo viên (0600, ghi
-nguyên tử, cách ly giữa các danh tính).
+phần thuần hàm KHÔNG gọi mô hình, KHÔNG lưu hồ sơ học sinh; kho đề theo danh
+tính giáo viên (0600, ghi nguyên tử, cách ly giữa các danh tính).
 **Đợt 2 (0.2.0):** chấm tự luận bằng model của chính lõi (xem mục riêng dưới).
-**Đợt 3 (0.3.0):** hồ sơ học sinh theo lớp/môn (điểm mạnh, điểm yếu, ghi chú),
-lưu riêng theo danh tính; ra đề và chấm bài nhận `hoc_sinh` là mã hồ sơ để
-bám điểm yếu và nhận xét tiến bộ.
 
 Mã port từ c2a theo LUẬT PORT — mỗi tệp ghi rõ nguồn và điều chỉnh ở đầu tệp:
 
@@ -26,12 +23,10 @@ Mã port từ c2a theo LUẬT PORT — mỗi tệp ghi rõ nguồn và điều c
 
 - `tro_ly_giao_vien.thu_vien` (rủi ro `doc`): ra_de, ra_bai_anh, cham_mot_cau,
   cham_de (đọc đề từ kho), band_diem, rubric, goi_y, giao_an_mau, mon_theo_lop,
-  xac_dinh_lop, lo_trinh_mach, muc_luc_markdown, doan_tap, kich_nang_anh, doc_tts,
-  xem_ho_so_hoc_sinh (để trống mã là liệt kê hồ sơ của chính mình).
-- `tro_ly_giao_vien.kho_de` (rủi ro `ghi`): luu_de, doc_de, liet_ke_de, xoa_de,
-  luu_ho_so_hoc_sinh, xoa_ho_so_hoc_sinh — mọi hành động đều cần ngữ cảnh gọi
-  hợp lệ (`app.ngu_canh.lay()`), thiếu là từ chối; đề và hồ sơ học sinh của
-  danh tính A không thể đọc bởi B, mã không có cũng báo không tìm thấy.
+  xac_dinh_lop, lo_trinh_mach, muc_luc_markdown, doan_tap, kich_nang_anh, doc_tts.
+- `tro_ly_giao_vien.kho_de` (rủi ro `ghi`): luu_de, doc_de, liet_ke_de, xoa_de —
+  mọi hành động đều cần ngữ cảnh gọi hợp lệ (`app.ngu_canh.lay()`), thiếu là
+  từ chối; đề của danh tính A không thể đọc bởi B.
 - `tro_ly_giao_vien.ket_qua_cham` (rủi ro `ghi`, đợt 2): cham_tu_luan_model,
   cham_nhieu_bai_model (tối đa 5 bài/lượt), doc_ket_qua, liet_ke_ket_qua,
   xac_nhan_diem, xoa_ket_qua — cần ngữ cảnh gọi có danh tính; kết quả của
@@ -68,10 +63,7 @@ loopback bằng khoá khách phạm vi hẹp (mẫu NV135/NV163); cần cấu h�
 - Bài làm học sinh là **dữ liệu không tin**: chỉ đối chiếu đáp án ở lớp thuần,
   không log, không đưa vào phản hồi sau khi xử lý; khi chấm bằng model thì
   được rào trong prompt như dữ liệu (đợt 2) và không được lưu cùng kết quả.
-- Năm sinh/lớp khai tay chỉ dùng một lần để suy lớp. Hồ sơ học sinh chỉ lưu khi
-  giáo viên gọi `luu_ho_so_hoc_sinh`, cách ly theo danh tính, sửa/xoá được;
-  khi ra đề/chấm bài chỉ gửi điểm mạnh, điểm yếu và ghi chú cho AI như dữ
-  liệu, không gửi tên học sinh.
+- Năm sinh/lớp khai tay chỉ dùng một lần để suy lớp — không lưu hồ sơ học sinh.
 - `luu_de`/`xoa_de` và mọi hành động của `ket_qua_cham` thuộc hành động `ghi`;
   mặc định hệ thống tắt các hành động ghi nếu chưa được bật theo quy ước chung.
 - Khoá khách gọi model chỉ đi trong header Authorization tới loopback; không
