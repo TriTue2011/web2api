@@ -8,7 +8,7 @@ use zip::ZipArchive;
 pub(super) const TRAN_TEP: usize = 10 << 20;
 const TRAN_PHAN: u64 = 20 << 20;
 const TRAN_NUT: u32 = 1_000_000;
-pub(super) const TRAN_MUC: usize = 5000;
+const TRAN_MUC: usize = 5000;
 const TRAN_DONG: usize = 20_000;
 const TRAN_COT: usize = 256;
 const TRAN_SHEET: usize = 50;
@@ -45,16 +45,7 @@ pub(super) struct Goi<'a>(ZipArchive<Cursor<&'a [u8]>>);
 
 impl<'a> Goi<'a> {
     pub fn mo(tho: &'a [u8]) -> Result<Self, String> {
-        Self::mo_voi_tran(tho, true)
-    }
-
-    /// Mở gói vừa tự dựng để kiểm lại: không áp trần tệp đầu vào, vì trình chiếu kèm ảnh có thể lớn hơn.
-    pub fn mo_tu_dung(tho: &'a [u8]) -> Result<Self, String> {
-        Self::mo_voi_tran(tho, false)
-    }
-
-    fn mo_voi_tran(tho: &'a [u8], tran_tep: bool) -> Result<Self, String> {
-        if tran_tep && tho.len() > TRAN_TEP {
+        if tho.len() > TRAN_TEP {
             return Err("Tệp lớn hơn 10 MB.".into());
         }
         if tho.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
@@ -79,14 +70,6 @@ impl<'a> Goi<'a> {
             return Err("Nội dung tệp Office quá lớn sau khi giải nén.".into());
         }
         chu_xml(&tho).map(Some)
-    }
-
-    pub fn co(&mut self, ten: &str) -> bool {
-        self.0.by_name(ten).is_ok()
-    }
-
-    pub fn danh_sach(&self) -> Vec<String> {
-        self.0.file_names().filter_map(|t| t.ok().map(|t| t.into_owned())).collect()
     }
 }
 
@@ -121,19 +104,7 @@ fn chu_o(n: Node<'_, '_>) -> String {
 
 /// Các sheet theo thứ tự trong sổ. Công thức không chạy, chỉ lấy kết quả Excel đã lưu.
 pub(super) fn doc_xlsx(tho: &[u8]) -> Result<Vec<Sheet>, String> {
-    doc_xlsx_voi(tho, false)
-}
-
-/// Đọc lại XLSX vừa tự dựng để kiểm gói: không áp trần tệp đầu vào.
-pub(super) fn doc_xlsx_tu_dung(tho: &[u8]) -> Result<Vec<Sheet>, String> {
-    doc_xlsx_trong_goi(Goi::mo_tu_dung(tho)?, true)
-}
-
-fn doc_xlsx_voi(tho: &[u8], day_du: bool) -> Result<Vec<Sheet>, String> {
-    doc_xlsx_trong_goi(Goi::mo(tho)?, day_du)
-}
-
-fn doc_xlsx_trong_goi(mut goi: Goi<'_>, day_du: bool) -> Result<Vec<Sheet>, String> {
+    let mut goi = Goi::mo(tho)?;
     let khong_phai = "Tệp này không phải bảng tính .xlsx.";
     let so = goi.doc("xl/workbook.xml")?.ok_or(khong_phai)?;
     let noi = goi.doc("xl/_rels/workbook.xml.rels")?.ok_or(khong_phai)?;
@@ -142,77 +113,17 @@ fn doc_xlsx_trong_goi(mut goi: Goi<'_>, day_du: bool) -> Result<Vec<Sheet>, Stri
         None => Vec::new(),
     };
     let (so, noi) = (doc_xml(&so)?, doc_xml(&noi)?);
-    let ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-    let qh = super::soan_office::QH;
-    let sai = "Bảng tính thiếu phần hoặc có quan hệ không hợp lệ.";
-    if day_du && (!so.root_element().has_tag_name((ns, "workbook"))
-        || !noi.root_element().has_tag_name(("http://schemas.openxmlformats.org/package/2006/relationships", "Relationships"))) {
-        return Err(sai.into());
-    }
-    let mut quan_he = std::collections::HashMap::new();
-    for r in con(noi.root_element(), "Relationship") {
-        let Some(id) = r.attribute("Id") else {
-            if day_du {
-                return Err(sai.into());
-            }
-            continue;
-        };
-        if let std::collections::hash_map::Entry::Vacant(o) = quan_he.entry(id) {
-            o.insert(r);
-        } else if day_du {
-            return Err(sai.into());
-        }
-    }
     let duong = |id: &str| {
-        let r = quan_he.get(id)?;
+        let r = con(noi.root_element(), "Relationship").find(|r| r.attribute("Id") == Some(id))?;
         let t = r.attribute("Target")?;
-        if day_du {
-            if r.attribute("Type")?.strip_prefix(qh) != Some("/worksheet")
-                || !matches!(r.attribute("TargetMode"), None | Some("Internal")) {
-                return None;
-            }
-            return super::soan_office::duong_dich("xl", t);
-        }
         Some(t.strip_prefix('/').map_or_else(|| format!("xl/{t}"), str::to_string))
     };
     let mut ra = Vec::new();
     let mut tong = 0;
-    let mut da_doc = std::collections::HashSet::new();
-    for s in so.descendants().filter(|n| n.is_element() && n.tag_name().name() == "sheet") {
-        if ra.len() >= TRAN_SHEET {
-            if day_du {
-                return Err(format!("Bảng tính có hơn {TRAN_SHEET} trang tính."));
-            }
-            break;
-        }
-        let id = if day_du {
-            if !s.has_tag_name((ns, "sheet")) || !s.parent().is_some_and(|n| n.has_tag_name((ns, "sheets"))) {
-                return Err(sai.into());
-            }
-            s.attribute((qh, "id"))
-        } else {
-            s.attributes().find(|a| a.name() == "id" && a.namespace().is_some()).map(|a| a.value())
-        };
-        let Some(ten) = id.and_then(duong) else {
-            if day_du {
-                return Err(sai.into());
-            }
-            continue;
-        };
-        if day_du && !da_doc.insert(ten.clone()) {
-            return Err(sai.into());
-        }
-        let Some(x) = goi.doc(&ten)? else {
-            if day_du {
-                return Err(sai.into());
-            }
-            continue;
-        };
+    for s in so.descendants().filter(|n| n.is_element() && n.tag_name().name() == "sheet").take(TRAN_SHEET) {
+        let id = s.attributes().find(|a| a.name() == "id" && a.namespace().is_some()).map(|a| a.value());
+        let Some(x) = id.and_then(duong).map(|d| goi.doc(&d)).transpose()?.flatten() else { continue };
         let d = doc_xml(&x)?;
-        if day_du && (!d.root_element().has_tag_name((ns, "worksheet"))
-            || !d.root_element().children().any(|n| n.has_tag_name((ns, "sheetData")))) {
-            return Err(sai.into());
-        }
         let mut hang = Vec::new();
         for r in con(d.root_element(), "sheetData").flat_map(|s| con(s, "row")) {
             tong += 1;
@@ -222,20 +133,11 @@ fn doc_xlsx_trong_goi(mut goi: Goi<'_>, day_du: bool) -> Result<Vec<Sheet>, Stri
             let mut o: Vec<O> = Vec::new();
             for c in con(r, "c") {
                 // Ô không ghi vị trí thì nằm ngay sau ô trước.
-                let Some(i) = c.attribute("r").map_or(Some(o.len()), cot).filter(|i| *i < TRAN_COT) else {
-                    if day_du {
-                        return Err(format!("Vị trí ô không hợp lệ hoặc vượt trần {TRAN_COT} cột."));
-                    }
-                    continue;
-                };
+                let Some(i) = c.attribute("r").map_or(Some(o.len()), cot).filter(|i| *i < TRAN_COT) else { continue };
                 let v = con(c, "v").next().and_then(|v| v.text()).map(str::trim).unwrap_or("");
                 let gt = match c.attribute("t") {
                     Some("inlineStr") => O::Chu(chu_o(c)),
-                    Some("s") => match v.parse::<usize>().ok().and_then(|i| chung.get(i)) {
-                        Some(chu) => O::Chu(chu.clone()),
-                        None if day_du => return Err("Bảng tính thiếu chuỗi được tham chiếu.".into()),
-                        None => O::Trong,
-                    },
+                    Some("s") => v.parse::<usize>().ok().and_then(|i| chung.get(i)).cloned().map_or(O::Trong, O::Chu),
                     Some("str" | "b" | "d") => O::Chu(v.to_string()),
                     Some("e") => O::Trong,
                     _ if v.is_empty() => O::Trong,
@@ -249,9 +151,6 @@ fn doc_xlsx_trong_goi(mut goi: Goi<'_>, day_du: bool) -> Result<Vec<Sheet>, Stri
             hang.push(o);
         }
         ra.push(Sheet { ten: s.attribute("name").unwrap_or("").to_string(), hang });
-    }
-    if day_du && ra.is_empty() {
-        return Err("Bảng tính không có trang tính nào.".into());
     }
     Ok(ra)
 }
@@ -282,39 +181,6 @@ pub(super) mod tests {
             ("xl/worksheets/sheet9.xml", sheet("").as_bytes()),
             ("xl/worksheets/sheet1.xml", sheet(hang).as_bytes()),
         ])
-    }
-
-    #[test]
-    fn doc_day_du_khong_bo_qua_sheet_va_cot() {
-        let ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-        let qh = crate::module_rust::soan_office::QH;
-        let goi = |so_sheet: usize, so_phan: usize, cot: &str| {
-            let mut so = format!("<workbook xmlns=\"{ns}\" xmlns:r=\"{qh}\"><sheets>");
-            let mut noi = String::from("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
-            for i in 1..=so_sheet {
-                so += &format!("<sheet name=\"Bảng {i}\" sheetId=\"{i}\" r:id=\"rId{i}\"/>");
-                noi += &format!("<Relationship Id=\"rId{i}\" Type=\"{qh}/worksheet\" Target=\"worksheets/sheet{i}.xml\"/>");
-            }
-            so += "</sheets></workbook>";
-            noi += "</Relationships>";
-            let trang = format!("<worksheet xmlns=\"{ns}\"><sheetData><row><c r=\"{cot}1\"><v>7</v></c></row></sheetData></worksheet>");
-            let ten: Vec<_> = (1..=so_phan).map(|i| format!("xl/worksheets/sheet{i}.xml")).collect();
-            let mut phan = vec![("xl/workbook.xml", so.as_bytes()), ("xl/_rels/workbook.xml.rels", noi.as_bytes())];
-            phan.extend(ten.iter().map(|t| (t.as_str(), trang.as_bytes())));
-            dong_goi(&phan)
-        };
-        let dung = goi(1, 1, "IV");
-        let ds = doc_xlsx_voi(&dung, true).expect("đọc đủ");
-        assert_eq!(ds[0].hang[0][TRAN_COT - 1], O::So("7".into()));
-        let thieu = goi(2, 1, "A");
-        assert_eq!(doc_xlsx(&thieu).expect("đọc tương thích").len(), 1);
-        assert!(doc_xlsx_voi(&thieu, true).is_err());
-        let nhieu = goi(TRAN_SHEET + 1, TRAN_SHEET + 1, "A");
-        assert_eq!(doc_xlsx(&nhieu).expect("đọc tương thích").len(), TRAN_SHEET);
-        assert!(doc_xlsx_voi(&nhieu, true).is_err());
-        let rong = goi(1, 1, "IW");
-        assert!(doc_xlsx(&rong).expect("đọc tương thích")[0].hang[0].is_empty());
-        assert!(doc_xlsx_voi(&rong, true).is_err());
     }
 
     #[test]

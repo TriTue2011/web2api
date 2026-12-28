@@ -57,11 +57,10 @@ type BanLui = (Option<Value>, Value);
 /// Vị trí bản đang lùi, để nhận ra lệnh đã làm xong sau khi hết giờ chờ.
 type SoLui = (Vec<BanLui>, Option<usize>);
 /// Mỗi khu vực một dòng JSON `["tên khu", ["entity_id", …]]`; rồi mỗi máy an ninh (hay bình nóng lạnh, van) một dòng
-/// `["entity_id", …]` gồm mọi thực thể của máy đó, một dòng `{"an": […]}` gồm các thực thể bị ẩn, và một dòng `true` ở cuối để biết đã đọc hết. Mẫu cố định, không ghép chữ từ ngoài vào.
+/// `["entity_id", …]` gồm mọi thực thể của máy đó, và một dòng `true` ở cuối để biết đã đọc hết. Mẫu cố định, không ghép chữ từ ngoài vào.
 const MAU_KHU: &str = "{% for a in areas() %}{{ [area_name(a), area_entities(a) | list] | to_json }}\n{% endfor %}\
 {% for m in ['camera', 'alarm_control_panel', 'lock', 'water_heater', 'valve'] %}{% for s in states[m] %}{% set d = device_id(s.entity_id) %}\
-{% if d %}{{ device_entities(d) | list | to_json }}\n{% endif %}{% endfor %}{% endfor %}\
-{{ {'an': states | map(attribute='entity_id') | select('is_hidden_entity') | list} | to_json }}\ntrue\n";
+{% if d %}{{ device_entities(d) | list | to_json }}\n{% endif %}{% endfor %}{% endfor %}true\n";
 /// Tích hợp phát YouTube/Zing trong Home Assistant (kho TriTue2011/youtube) và mẫu lấy mã cấu hình của nó.
 const TICH_HOP_NHAC: &str = "tritue_youtube_player";
 const MAU_TRINH_PHAT: &str =
@@ -1629,8 +1628,6 @@ struct Nha {
     khu: HashMap<String, String>,
     /// Mọi thực thể nằm chung máy với camera, báo động, khoá, bình nóng lạnh hay van.
     an_ninh: HashSet<String>,
-    /// Thực thể Home Assistant đánh dấu ẩn: công tắc đã được bọc thành «đèn» (một bóng đèn, hai mục cùng tên), hàng trăm mục gửi tin.
-    an: HashSet<String>,
     /// Đã đọc trọn danh sách trên ít nhất một lần.
     ro: bool,
 }
@@ -1651,8 +1648,6 @@ fn doc_khu(van_ban: &str) -> Nha {
             ra.khu.extend(ds.into_iter().map(|e| (e, ten.clone())));
         } else if let Ok(ds) = serde_json::from_str::<Vec<String>>(dong) {
             ra.an_ninh.extend(ds);
-        } else if let Ok(mut m) = serde_json::from_str::<HashMap<String, HashSet<String>>>(dong) {
-            ra.an.extend(m.remove("an").unwrap_or_default());
         } else if dong.trim() == "true" {
             ra.ro = true;
         }
@@ -1726,7 +1721,6 @@ impl NguonThucThe for HomeAssistant {
             let (ds, khu) = tokio::join!(self.states(false), self.khu_vuc());
             let mut ra: Vec<Value> = ds?.iter()
                 .filter(|s| !matches!(s["entity_id"].as_str(), Some(DOC_AUTOMATION | GHI_AUTOMATION)))
-                .filter(|s| s["entity_id"].as_str().is_none_or(|e| !khu.an.contains(e)))
                 .map(|s| self.mo_ta(s, &khu))
                 .collect();
             ra.push(self.khai_automation(DOC_AUTOMATION));
