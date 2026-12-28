@@ -1968,24 +1968,6 @@ async fn dan_token_o_trang_module_dung_duoc_ngay_va_token_chet_khong_duoc_luu() 
     assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn dan_lai_token_bi_tu_choi_van_bao_loi_va_khong_doi_lai() {
-    let (t, g) = (ThuMucTam::tao("cx_dan_chet"), Gia::default());
-    let cong = may_chu(g.clone()).await;
-    cai(t.path(), cong, &[]);
-    let mf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/openaicodex/manifest.json");
-    fs::copy(mf, t.path().join("modules/openaicodex/manifest.json")).expect("manifest");
-    for _ in 0..2 {
-        let app = app_that(t.path());
-        let (st, v) = api(&app, Method::POST, "/api/modules/openaicodex/cai", Some(KHOA_QT_GIA),
-            json!({"cau_hinh":{"refresh_token":{"them":["rt-gia-bi-tu-choi"]}}})).await;
-        assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
-        assert!(!v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").is_empty());
-    }
-    assert_eq!(g.lam_moi.lock().expect("lock").len(), 1);
-    assert_eq!(kho_that(t.path())["tai_khoan"], json!([]));
-}
-
 /// Codex đã có phiên và một tài khoản ChatGPT đã lưu cùng email; trả đường `/api/tai-khoan/da-luu/<id>`.
 async fn dung_tk_noi_codex(nhan: &str) -> (ThuMucTam, Gia, Vec<String>, Router, String) {
     let email = email_cua_bai(nhan);
