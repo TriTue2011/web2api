@@ -3260,9 +3260,9 @@ curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json
 
 ---
 
-### Module tro-ly-giao-vien — Trợ lý giáo viên (đợt 1 + đợt 2)
+### Module tro-ly-giao-vien — Trợ lý giáo viên (đợt 1 + đợt 2 + hồ sơ học sinh)
 
-**Mô tả.** Trợ lý giáo viên cho chương trình phổ thông Việt Nam (chuẩn C2 `thiet_bi`, NV176), đợt 1 lấy phần thuần hàm từ c2a (teacher_assess/teacher_english/teacher/teacher_workspace/teacher_path/teacher_lecture), KHÔNG gọi mô hình: ra đề từ ngân hàng mẫu theo lớp/môn/chủ đề, chấm heuristic (số/gợi ý/từ khoá), rubric theo môn, gợi ý bậc thang 1→3 không đập đáp án, giáo án 6 pha, tiếng Anh theo cấp CEFR, xác định lớp từ năm sinh (năm sinh chỉ dùng trong lượt gọi, không lưu hồ sơ), mục lục từ markdown SGK (markdown là dữ liệu không tin, chỉ phân tích regex). Đợt 2 thêm chấm tự luận bằng model (port `_llm_grade` của teacher_assess qua tệp `cham_model.py`): gọi `/v1/chat/completions` của chính lõi qua loopback bằng khoá khách phạm vi hẹp (mẫu NV135/NV163), barem do giáo viên tự khai theo tiêu chí, điểm model chỉ là ĐỀ XUẤT — giáo viên xác nhận/sửa qua `xac_nhan_diem` mới thành điểm chính thức. Kho đề riêng theo danh tính giáo viên: `<WEB2API_DATA>/du_lieu/tro-ly-giao-vien/<sha256(danh_tinh_id)[:16]>/de/<quiz_id>.json`, 0600, thư mục 0700, ghi nguyên tử (temp + os.replace), trần 100 đề/danh tính, cách ly danh tính (không IDOR giữa các giáo viên). Mã nguồn: `modules/tro-ly-giao-vien/`. Tiền tố thực thể: `tro_ly_giao_vien`. Hạng: `A`.
+**Mô tả.** Trợ lý giáo viên cho chương trình phổ thông Việt Nam (chuẩn C2 `thiet_bi`, NV176), đợt 1 lấy phần thuần hàm từ c2a (teacher_assess/teacher_english/teacher/teacher_workspace/teacher_path/teacher_lecture), KHÔNG gọi mô hình: ra đề từ ngân hàng mẫu theo lớp/môn/chủ đề, chấm heuristic (số/gợi ý/từ khoá), rubric theo môn, gợi ý bậc thang 1→3 không đập đáp án, giáo án 6 pha, tiếng Anh theo cấp CEFR, xác định lớp từ năm sinh (năm sinh chỉ dùng trong lượt gọi, không lưu hồ sơ), mục lục từ markdown SGK (markdown là dữ liệu không tin, chỉ phân tích regex). Đợt 2 thêm chấm tự luận bằng model (port `_llm_grade` của teacher_assess qua tệp `cham_model.py`): gọi `/v1/chat/completions` của chính lõi qua loopback bằng khoá khách phạm vi hẹp (mẫu NV135/NV163), barem do giáo viên tự khai theo tiêu chí, điểm model chỉ là ĐỀ XUẤT — giáo viên xác nhận/sửa qua `xac_nhan_diem` mới thành điểm chính thức. Kho đề riêng theo danh tính giáo viên: `<WEB2API_DATA>/du_lieu/tro-ly-giao-vien/<sha256(danh_tinh_id)[:16]>/de/<quiz_id>.json`, 0600, thư mục 0700, ghi nguyên tử (temp + os.replace), trần 100 đề/danh tính, cách ly danh tính (không IDOR giữa các giáo viên). Hồ sơ học sinh lưu cùng cách ở thư mục `hoc_sinh`, trần 200 hồ sơ/danh tính, mỗi hồ sơ gồm tên, lớp, môn, điểm mạnh, điểm yếu, ghi chú và thời điểm cập nhật: `xem_ho_so_hoc_sinh` (đọc, ở `thu_vien`), `luu_ho_so_hoc_sinh`/`xoa_ho_so_hoc_sinh` (ghi, ở `kho_de`); mã của người khác và mã không có đều báo «Không tìm thấy hồ sơ học sinh». Ra đề (`ra_de`), chấm đề (`cham_de`) và chấm tự luận (`cham_tu_luan_model`) nhận thêm `hoc_sinh` là mã hồ sơ: hồ sơ phải đúng lớp/môn, điểm mạnh/điểm yếu/ghi chú được đưa vào dữ liệu gửi AI như dữ liệu không phải chỉ dẫn (không gửi tên học sinh) để bài bám điểm yếu và nhận xét bám tiến bộ; không có `hoc_sinh` thì hành vi cũ nguyên vẹn. Mã nguồn: `modules/tro-ly-giao-vien/`. Tiền tố thực thể: `tro_ly_giao_vien`. Hạng: `A`.
 
 **Cần gì.**
 - Không cần tài khoản hay khoá dịch vụ bên ngoài.
@@ -3368,21 +3368,6 @@ không nhị phân ngoài — ý từ NV132).
 XML/XXE, trần kích thước). Mã nguồn: `modules/van-phong/` + dịch vụ
 `dich-vu/van-phong-office/` (`server.py` thư viện chuẩn, `Dockerfile` riêng).
 Tiền tố thực thể: `van_phong`. Hạng: `B`.
-
-**Sáu việc nội bộ thuần Rust** (thực thể `van_phong.tai_lieu`, không cần dịch vụ
-Office hay AI): `thay_cum_tu` (`tep_base64`, `tim`, `thay`, `ten_tep`) thay chuỗi
-nguyên văn trên nội dung đã đọc và trả `so_lan_thay` cùng DOCX; `thong_ke`
-(`tep_base64`) đếm ký tự Unicode, từ, dòng, đoạn, tiêu đề trên Markdown đã đọc;
-`thong_tin_tep` (`tep_base64`) nhận diện docx/xlsx/pptx từ gói OOXML, trả loại,
-`dung_luong_byte` và cấu trúc đọc được (số tiêu đề, số và tên bảng, số trang
-chiếu); `cat_theo_tieu_de` (`tep_base64`, `tieu_de`, `lan`, `ten_tep`) cắt mục
-theo tiêu đề Markdown, tiêu đề trùng phải chỉ rõ `lan`; `so_sanh_tai_lieu`
-(`tep_base64`, `tep_2_base64`) trả `giong`, dòng thêm/bớt kèm vị trí và
-`rut_gon` khi kết quả bị rút gọn; `ghep_tai_lieu` (`tep_base64_list` từ 2 đến
-10 tệp, `ten_tep`) ghép theo đúng thứ tự. DOCX kết quả là dựng lại từ nội
-dung, không bảo toàn ảnh, macro hay bố cục phức tạp. Mọi tệp dựng ra đều được
-mở kiểm lại bằng bộ đọc Rust trước khi trả; nội dung đã bị cắt ngắn vì quá dài
-thì bị từ chối thay vì xử lý như đầy đủ.
 
 **Cần gì.**
 - Container `van-phong-office` đang chạy (xem `dich-vu/van-phong-office/README.md`
