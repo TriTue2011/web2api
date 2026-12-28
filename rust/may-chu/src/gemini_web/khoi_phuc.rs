@@ -273,10 +273,6 @@ fn ghi_raw_cookies_ben_nguyen_tu(data_dir: &Path, noi_dung: &[u8]) -> Result<(),
         let _ = fs::remove_file(&duong_tam);
         return Err(format!("Không đổi tên nguyên tử kho cookie bền: {e}"));
     }
-    #[cfg(unix)]
-    File::open(&tm_cookie)
-        .and_then(|tm| tm.sync_all())
-        .map_err(|e| format!("Không đồng bộ được thư mục kho cookie bền: {e}"))?;
     Ok(())
 }
 
@@ -354,14 +350,7 @@ impl fmt::Debug for TaiKhoanLuuGemini {
 pub fn tu_dang_nhap_lai_bat(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> bool {
     match kho::doc_tep_bi_mat_rel_json(cau_hinh, REL_TU_DANG_NHAP_LAI, bo_giai_ma) {
         Ok(None) => true,
-        Ok(Some(val)) => match val.get("bat") {
-            None => true,
-            Some(Value::Bool(bat)) => *bat,
-            Some(_) => {
-                tracing::warn!("gemini-web: cờ tự đăng nhập lại sai kiểu, tạm tắt");
-                false
-            }
-        },
+        Ok(Some(val)) => val.get("bat").and_then(Value::as_bool).unwrap_or(true),
         Err(e) => {
             tracing::warn!(loi = %e, "gemini-web: không đọc được cờ tự đăng nhập lại, tạm tắt");
             false
@@ -479,11 +468,12 @@ pub fn doc_tai_khoan_da_luu_gemini(
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
 
-        let ho_so = ["ho_so_google", "ho_so"]
-            .into_iter()
-            .filter_map(|k| obj.get(k).and_then(Value::as_str))
+        let ho_so = obj
+            .get("ho_so_google")
+            .or_else(|| obj.get("ho_so"))
+            .and_then(Value::as_str)
             .map(str::trim)
-            .find(|s| !s.is_empty())
+            .filter(|s| !s.is_empty())
             .map(str::to_string);
 
         let cach_dang_nhap = chuoi_thuong_cat(obj, "cach_dang_nhap");
@@ -614,7 +604,9 @@ pub fn doc_cau_hinh_may_dang_nhap(
 
     let (khoa_dich_vu, url_bi_mat) = if let Some(khoa_env) = khoa_tu_env {
         let url_bm = if url_tu_env.is_none() && url_cong_khai.is_none() {
-            kho::doc_tep_bi_mat_rel_json(cau_hinh, REL_BI_MAT_MAY_DANG_NHAP, bo_giai_ma)?
+            kho::doc_tep_bi_mat_rel_json(cau_hinh, REL_BI_MAT_MAY_DANG_NHAP, bo_giai_ma)
+                .ok()
+                .flatten()
                 .and_then(|v| {
                     v.get("dich_vu_url")
                         .and_then(Value::as_str)
@@ -691,7 +683,7 @@ pub fn kiem_ho_so_hop_le(ho_so: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
-/// Suy mã hồ sơ an toàn từ email Google, phân biệt cả dấu câu và tên miền.
+/// Suy mã hồ sơ an toàn từ email Google (`google-<slug>`).
 pub fn suy_ho_so_tu_email(email: &str) -> Result<String, String> {
     let s = email.trim().to_ascii_lowercase();
     let Some((local, _mien)) = s.split_once('@') else {
@@ -711,9 +703,7 @@ pub fn suy_ho_so_tu_email(email: &str) -> Result<String, String> {
     if slug.is_empty() || slug.bytes().all(|b| b == b'-') {
         return Err("Không suy được mã hồ sơ hợp lệ từ email".to_string());
     }
-    slug.truncate(32_usize);
-    let bam = crate::crypto::sha256_hex(s.as_bytes());
-    kiem_ho_so_hop_le(&format!("google-{slug}_{}", &bam[..24_usize]))
+    kiem_ho_so_hop_le(&format!("google-{slug}"))
 }
 
 /// Kết quả gọi quy trình đăng nhập lại qua `dich-vu/may-dang-nhap`.
@@ -1011,10 +1001,6 @@ async fn doc_json_co_han(
 
 /// Gọi 3 bước `onboard` -> `onboard-status` -> `cookies` trên `dich-vu/may-dang-nhap`.
 pub async fn goi_dang_nhap_lai_may_dang_nhap(ts: &ThamSoDangNhapLai<'_>) -> KetQuaDangNhapLai {
-    let cho_an_toan = ts.cho_toi_da.min(Duration::from_secs(3600_u64));
-    let deadline = Instant::now()
-        .checked_add(cho_an_toan)
-        .unwrap_or_else(|| Instant::now() + Duration::from_secs(180_u64));
     let ho_so = match ts.tai_khoan.ho_so.as_deref() {
         Some(hs) => match kiem_ho_so_hop_le(hs) {
             Ok(h) => h,
@@ -1047,19 +1033,19 @@ pub async fn goi_dang_nhap_lai_may_dang_nhap(ts: &ThamSoDangNhapLai<'_>) -> KetQ
         };
     };
 
-    let (client, base) = match tokio::time::timeout_at(
-        deadline.into(), tao_client_dv_an_toan(ts),
-    ).await {
-        Ok(Ok(cap)) => cap,
-        Ok(Err(_)) => {
+    let (client, base) = match tao_client_dv_an_toan(ts).await {
+        Ok(cap) => cap,
+        Err(_) => {
             return KetQuaDangNhapLai::ThatBai {
                 ma_loi: "url_dich_vu_bi_chan".to_string(),
             };
         }
-        Err(_) => return KetQuaDangNhapLai::ThatBai {
-            ma_loi: "het_gio_dang_nhap".to_string(),
-        },
     };
+
+    let cho_an_toan = ts.cho_toi_da.min(Duration::from_secs(3600_u64));
+    let deadline = Instant::now()
+        .checked_add(cho_an_toan)
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(180_u64));
 
     // Bước 1: POST /v1/gemini-web/onboard
     let url_onboard = format!("{base}/v1/gemini-web/onboard");
@@ -1321,7 +1307,7 @@ fn ghi_noi_dong(p: &Path, dong: &str) -> Result<(), String> {
     }
 
     let mut opts = OpenOptions::new();
-    opts.create(true).read(true).append(true);
+    opts.create(true).append(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -1335,14 +1321,6 @@ fn ghi_noi_dong(p: &Path, dong: &str) -> Result<(), String> {
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = f.set_permissions(fs::Permissions::from_mode(0o600_u32));
-    }
-    let mut cuoi = [0_u8; 1];
-    if f.metadata().map_err(|e| format!("Không kiểm tra được tệp nhật ký: {e}"))?.len() > 0 {
-        f.seek(SeekFrom::End(-1)).and_then(|_| f.read_exact(&mut cuoi))
-            .map_err(|e| format!("Không đọc được cuối tệp nhật ký: {e}"))?;
-        if cuoi[0] != b'\n' {
-            f.write_all(b"\n").map_err(|e| format!("Không ghi được dòng nhật ký: {e}"))?;
-        }
     }
     f.write_all(dong.as_bytes())
         .and_then(|()| f.write_all(b"\n"))
