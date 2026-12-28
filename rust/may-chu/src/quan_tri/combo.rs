@@ -1314,6 +1314,21 @@ struct LoiBuoc {
     model: String,
 }
 
+impl LoiBuoc {
+    /// Bận trước khi gửi không cho biết cầu chì đã hồi hay chưa.
+    fn bo_qua_khi_ban(&self, tham_do: &mut Option<GiuThamDo<'_>>) -> bool {
+        if self.ma != 503 || self.module != crate::muse_web::ID {
+            return false;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(&self.body) else { return false };
+        if v["error"]["code"].as_str() != Some("account_busy") {
+            return false;
+        }
+        drop(tham_do.take());
+        true
+    }
+}
+
 fn che_than_loi(state: &AppState, raw: &[u8]) -> Vec<u8> {
     let slice = if raw.len() > TRAN_THAN_LOI {
         &raw[..TRAN_THAN_LOI]
@@ -2001,6 +2016,12 @@ pub(super) async fn chay_buoc(
                 if let Some(mut g) = tham_do_guard.take() {
                     g.bo_giu();
                 }
+                // Hạn combo ngắn hơn hạn chờ khoá Muse thì hết giờ có thể chỉ vì tài khoản bận, chưa gửi gì:
+                // không ghi lỗi cầu chì, chỉ trả quyền thăm dò.
+                if b.module == crate::muse_web::ID {
+                    giu(&cb_state.cau_chi).tha(&b.module, viec.ma);
+                    return loi_het_gio(ten, toi_da);
+                }
                 let mo_info = giu(&cb_state.cau_chi).ghi_loi(
                     &b.module,
                     viec.ma,
@@ -2107,6 +2128,11 @@ pub(super) async fn chay_buoc(
             module: b.module.clone(),
             model: b.model.clone(),
         };
+
+        if hien_tai.bo_qua_khi_ban(&mut tham_do_guard) {
+            loi_cuoi = Some(hien_tai);
+            continue;
+        }
 
         if loai == "phan_xu" {
             if let Some(l400) = loi_400 {
@@ -2275,5 +2301,50 @@ mod tests {
         hm.ha("m1", "m1/a", "chat", 30.0, 429_u16, now);
         assert!(hm.dang_ha("m1", "m1/a", "chat", now));
         assert!(!hm.dang_ha("m1", "m1/a", "chat", now + Duration::from_secs(31_u64)));
+    }
+
+    #[test]
+    fn ban_tra_quyen_tham_do_khong_doi_so_loi_va_khong_nham_503_khac() {
+        let id = crate::muse_web::ID;
+        let cc = Mutex::new(BoCauChi::default());
+        let now = Instant::now();
+        let sau = now + Duration::from_secs(61);
+        assert_eq!(giu(&cc).ghi_loi(id, "chat", 503, "lỗi", false, 1, now), Some((1, 503)));
+        let tao_loi = |module: &str, ma, code: &str| {
+            let loi = LoiApi::new(ma, "account_busy", Some("api_error"), Some(code))
+                .voi_tieu_de("Retry-After", "60");
+            let (ma, headers, body) = loi_api_sang_phan_hoi(&loi);
+            LoiBuoc { ma, headers, body, module: module.into(), model: "m1".into() }
+        };
+        for lan in 0..4 {
+            assert_eq!(giu(&cc).chiem(id, "chat", sau, 60.0), Some(("tham_do", lan == 0)));
+            let mut giu_do = Some(GiuThamDo::moi(&cc, id.into(), "chat"));
+            let ban = tao_loi(id, 503, "account_busy");
+            assert!(ban.bo_qua_khi_ban(&mut giu_do));
+            assert!(giu_do.is_none());
+            assert_eq!(ban.headers[header::RETRY_AFTER], "60");
+            assert_eq!(giu(&cc).trang_thai(id, "chat", sau, 60.0), "cho_tham_do");
+            let tt = giu(&cc).cua_module(id, sau, 60.0);
+            assert_eq!(tt["chat"]["so_that_bai"], 1);
+            assert_eq!(tt["chat"]["consecutive_failures"], 1);
+            assert_eq!(tt["chat"]["so_thanh_cong"], 0);
+            assert_eq!(tt["chat"]["so_lan_mo"], 1);
+        }
+
+        assert_eq!(giu(&cc).chiem(id, "chat", sau, 60.0), Some(("tham_do", false)));
+        let mut giu_do = Some(GiuThamDo::moi(&cc, id.into(), "chat"));
+        for loi in [
+            tao_loi(id, 503, "no_account_available"),
+            tao_loi(id, 503, "account_busy_khac"),
+            tao_loi(id, 502, "account_busy"),
+            tao_loi("khac", 503, "account_busy"),
+        ] {
+            assert!(!loi.bo_qua_khi_ban(&mut giu_do));
+            assert_eq!(giu(&cc).trang_thai(id, "chat", sau, 60.0), "dang_tham_do");
+        }
+        assert_eq!(phan_loai(503), "may_chu_loi");
+        giu_do.as_mut().expect("quyền thăm dò").bo_giu();
+        assert_eq!(giu(&cc).ghi_loi(id, "chat", 503, "lỗi", false, 3, sau), Some((2, 503)));
+        assert_eq!(giu(&cc).trang_thai(id, "chat", sau, 60.0), "mo");
     }
 }

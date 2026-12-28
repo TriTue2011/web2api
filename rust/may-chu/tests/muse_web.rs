@@ -160,6 +160,8 @@ struct Gia {
     web: Arc<Mutex<Vec<(String, HeaderMap, Value)>>>,
     /// Lời nhắn máy ảo nhận được, kèm tên tài khoản.
     nhan: Arc<Mutex<Vec<(String, Value)>>>,
+    /// Báo khi máy ảo đã nhận lời nhắn.
+    bao_nhan: Arc<tokio::sync::Notify>,
     /// Số lần máy ảo bị hỏi lịch sử.
     so_lan_hoi: Arc<std::sync::atomic::AtomicUsize>,
     /// Lúc máy ảo nhận từng lần hỏi lịch sử.
@@ -195,6 +197,15 @@ async fn web(State(g): State<Gia>, uri: Uri, h: HeaderMap, b: Bytes) -> Response
     let ck = h.get("cookie").and_then(|c| c.to_str().ok()).unwrap_or("");
     let tk = ck.split("; ").find_map(|c| c.strip_prefix("hatch_sess=")).unwrap_or("").to_string();
     let kieu = g.kieu.lock().expect("khoá").get(&tk).cloned();
+    if duong == "/v1/chat/completions" {
+        return Json(json!({
+            "id": "chatcmpl-gia",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "ke",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "bước kế"}, "finish_reason": "stop"}]
+        })).into_response();
+    }
     // Hai phiên khác nhau của cùng tài khoản dùng chung máy ảo và lịch sử.
     let vm = if tk == "a-phu" { "a" } else { tk.as_str() };
     match (duong.as_str(), kieu) {
@@ -270,6 +281,7 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
             assert_eq!(truong(&yc, 1), b"POST");
             let v: Value = serde_json::from_slice(&truong(&yc, 4)).expect("json");
             g.nhan.lock().expect("khoá").push((tk.clone(), v.clone()));
+            g.bao_nhan.notify_waiters();
             da_hoi = true;
             if matches!(kieu, Kieu::Ngat) {
                 return;
@@ -786,6 +798,107 @@ async fn tai_khoan_dang_giu_khoa_thi_cau_moi_sang_tai_khoan_khac() {
     let _ = luot_a.await;
 }
 
+/// Giữ lượt A bằng lịch sử chưa có câu trả lời, không đoán lúc máy nhận tin bằng thời gian ngủ.
+async fn giu_luot_a(g: &Gia, app: &Router) -> tokio::task::JoinHandle<(u16, Value)> {
+    g.dat("a", kich_ban(|chu| match chu {
+        "A" => vec![],
+        _ => vec![(30, "B xong", true)],
+    }));
+    let bao = g.bao_nhan.notified();
+    let app_a = app.clone();
+    let a = tokio::spawn(async move { chat(&app_a, "A").await });
+    tokio::time::timeout(Duration::from_secs(2), bao).await.expect("máy phải nhận A");
+    assert!(g.da_nhan().last().expect("tin A").1.ends_with('A'));
+    a
+}
+
+fn tra_loi_a(g: &Gia) {
+    let mut ds = g.chung.lock().expect("khoá");
+    let c = ds.get_mut("a").expect("lịch sử A");
+    c.them("message.assistant", json!({
+        "message_id": format!("tra-{}", c.seq),
+        "display_text": "A xong",
+        "status": "completed",
+    }));
+}
+
+async fn chat_co_tieu_de(app: &Router, model: &str, phien: &str) -> (u16, HeaderMap, Value) {
+    let than = json!({"model": model, "user": phien, "messages": [{"role": "user", "content": "B"}]});
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/chat/completions")
+        .header("host", "testserver")
+        .header("authorization", format!("Bearer {KHOA_QT}"))
+        .header("content-type", "application/json")
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1234))))
+        .body(Body::from(than.to_string()))
+        .expect("yêu cầu");
+    let (dau, than) = app.clone().oneshot(req).await.expect("gọi").into_parts();
+    let b = to_bytes(than, 1 << 20).await.expect("thân");
+    (dau.status.as_u16(), dau.headers, serde_json::from_slice(&b).expect("json"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn het_han_cho_khoa_khong_gui_khong_lam_hong_luot_dang_chay() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    tam.ghi("bi_mat/muse2api.json", &json!({
+        "phien_dang_nhap_tu_dong": {
+            "a@example.com": {"luc": 1, "du_lieu": {"cookies": {"hatch_sess": "a"}}}
+        }
+    }));
+    let state = trang_thai(&tam, &url, &[]);
+    let ncc = state.nha_cung_cap.tim("muse2api").expect("nhà cung cấp");
+    let app = tao_router(state);
+    let a = giu_luot_a(&g, &app).await;
+    let bat_dau = std::time::Instant::now();
+    let (st, dau, b) = tokio::time::timeout(
+        Duration::from_millis(2300), chat_co_tieu_de(&app, "muse2api/muse", "hai"),
+    ).await.expect("B phải hết hạn chờ trước hạn trả lời của A");
+    assert!(bat_dau.elapsed() >= Duration::from_millis(1200), "B phải được xếp hàng");
+    assert_eq!((st, &b["error"]["code"]), (503, &json!("account_busy")), "{b}");
+    assert!(dau["retry-after"].to_str().expect("tiêu đề").parse::<u64>().expect("số giây") > 0);
+    assert_eq!(g.da_nhan().len(), 1);
+    assert!(!a.is_finished(), "A vẫn phải giữ khoá");
+    assert!(ncc.con_tra_loi());
+    assert!(ncc.nghi("a@example.com").is_empty());
+    assert!(ncc.phien_hong().is_empty());
+    tra_loi_a(&g);
+    let (st, v) = a.await.expect("lượt A");
+    assert_eq!((st, noi_dung(&v)), (200, "A xong"), "{v}");
+    let (st, v) = tokio::time::timeout(Duration::from_secs(1), chat(&app, "B")).await.expect("dùng lại ngay");
+    assert_eq!((st, noi_dung(&v)), (200, "B xong"), "{v}");
+    assert_eq!(g.da_nhan().len(), 2);
+    assert_eq!(g.luc_gui.lock().expect("khoá").iter().map(|x| x.1).collect::<Vec<_>>(), [0, 1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nha_khoa_truoc_han_thi_luot_dang_cho_van_duoc_gui() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    let a = giu_luot_a(&g, &app).await;
+    let app_b = app.clone();
+    let b = tokio::spawn(async move { chat(&app_b, "B").await });
+    // A mở một cổng; B thử ngay một lần rồi mở cổng để xếp hàng.
+    tokio::time::timeout(Duration::from_millis(800), async {
+        loop {
+            if g.web.lock().expect("khoá").iter().filter(|x| x.0 == "/api/session").count() >= 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("B phải thử khoá rồi xếp hàng");
+    assert!(!b.is_finished());
+    assert_eq!(g.da_nhan().len(), 1);
+    tra_loi_a(&g);
+    let (st, v) = a.await.expect("lượt A");
+    assert_eq!((st, noi_dung(&v)), (200, "A xong"), "{v}");
+    let (st, v) = tokio::time::timeout(Duration::from_secs(2), b).await.expect("B không treo").expect("lượt B");
+    assert_eq!((st, noi_dung(&v)), (200, "B xong"), "{v}");
+    assert_eq!(g.luc_gui.lock().expect("khoá").iter().map(|x| x.1).collect::<Vec<_>>(), [0, 1]);
+}
+
 /// Hai mục đăng nhập cùng máy ảo: B chỉ được gửi sau khi Muse trả lời xong A.
 #[tokio::test(flavor = "multi_thread")]
 async fn hai_muc_cung_may_ao_phai_cho_nhau_khong_lan_chu() {
@@ -824,6 +937,132 @@ async fn hai_muc_cung_may_ao_phai_cho_nhau_khong_lan_chu() {
     assert!(g.web.lock().expect("khoá").iter().any(|(duong, h, _)| {
         duong == "/api/session" && h.get("cookie").and_then(|v| v.to_str().ok()).is_some_and(|s| s.contains("hatch_sess=a-phu"))
     }), "B phải thử cả mục đăng nhập thứ hai");
+}
+
+fn app_combo_muse(tam: &Tam, url: &str) -> Router {
+    tam.ghi("tu_xa.json", &json!({"modules": [{
+        "id": "txke", "ten": "Bước kế", "tien_to": "ke", "base_url": format!("{url}/v1"), "bat": true
+    }]}));
+    tam.ghi("bi_mat/txke.json", &json!({"api_key": "khoa-gia-buoc-ke"}));
+    tam.ghi("combo.json", &json!({
+        "chinh": {"buoc": [
+            {"model": "muse2api/muse", "bat": true},
+            {"model": "ke/ke", "bat": true}
+        ]},
+        "don": {"buoc": [{"model": "muse2api/muse", "bat": true}]}
+    }));
+    app_co_phien(tam, url, &["a"])
+}
+
+/// Cả hai tài khoản cùng bận, C xếp hàng ở «a»; «b» rảnh sau khi C hết hạn chờ «a» thì C phải sang «b», không nhận 503.
+#[tokio::test(flavor = "multi_thread")]
+async fn het_han_cho_tai_khoan_nay_thi_thu_tai_khoan_con_lai() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a", "b"]);
+    let a = giu_luot_a(&g, &app).await;
+    g.dat("b", kich_ban(|chu| match chu {
+        "B" => vec![],
+        _ => vec![(30, "C xong", true)],
+    }));
+    let app_b = app.clone();
+    let b = tokio::spawn(async move { chat(&app_b, "B").await });
+    for _ in 0..200 {
+        if g.da_nhan().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(g.da_nhan().iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["a", "b"], "A và B phải giữ hai tài khoản");
+    let app_c = app.clone();
+    let c = tokio::spawn(async move { chat(&app_c, "C").await });
+    // Qua hạn chờ khoá kiểm thử (1200 ms) ở «a» rồi mới nhả «b»: C phải thử tiếp «b» thay vì kết luận bận.
+    tokio::time::sleep(Duration::from_millis(1400)).await;
+    {
+        let mut ds = g.chung.lock().expect("khoá");
+        let chung_b = ds.get_mut("b").expect("lịch sử B");
+        chung_b.them("message.assistant", json!({
+            "message_id": format!("tra-{}", chung_b.seq),
+            "display_text": "B xong",
+            "status": "completed",
+        }));
+    }
+    let (st, v) = tokio::time::timeout(Duration::from_secs(4), c).await.expect("C không được treo").expect("lượt C");
+    assert_eq!((st, noi_dung(&v)), (200, "C xong"), "{v}");
+    assert_eq!(g.da_nhan().iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["a", "b", "b"], "C phải gửi qua tài khoản b");
+    tra_loi_a(&g);
+    let _ = a.await;
+    let _ = b.await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn combo_ban_chuyen_ngay_khong_thu_lai_khong_mo_cau_chi() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_combo_muse(&tam, &url);
+    let dem = |duong: &str| g.web.lock().expect("khoá").iter().filter(|x| x.0 == duong).count();
+    for lan in 0..4 {
+        let a = giu_luot_a(&g, &app).await;
+        let truoc = dem("/api/session");
+        let phien = format!("phien-{lan}");
+        let (st, dau, v) = tokio::time::timeout(
+            Duration::from_secs(2), chat_co_tieu_de(&app, "combo/chinh", &phien),
+        ).await.expect("không ngủ theo Retry-After hay thử lại bước bận");
+        assert_eq!((st, noi_dung(&v)), (200, "bước kế"), "{v}");
+        assert_eq!(dau["x-web2api-route"], "ke/ke");
+        let duong = dau["x-web2api-duong"].to_str().expect("đường đi");
+        assert!(duong.starts_with("muse2api/muse:503") && duong.contains("ke/ke:200"), "{duong}");
+        assert_eq!(duong.matches("muse2api/muse:503").count(), 1);
+        assert_eq!(dem("/api/session") - truoc, 2, "chỉ thử khoá ngay rồi xếp hàng một lần");
+        assert_eq!(dem("/v1/chat/completions"), lan + 1);
+        assert_eq!(g.da_nhan().len(), lan + 1, "chỉ A được gửi");
+        assert!(!a.is_finished());
+        tra_loi_a(&g);
+        let (st, v) = a.await.expect("lượt A");
+        assert_eq!((st, noi_dung(&v)), (200, "A xong"), "{v}");
+    }
+
+    let (st, dau, v) = chat_co_tieu_de(&app, "combo/chinh", "het-ban").await;
+    assert_eq!((st, noi_dung(&v)), (200, "B xong"), "{v}");
+    assert_eq!(dau["x-web2api-route"], "muse2api/muse");
+    assert_eq!(dem("/v1/chat/completions"), 4);
+    assert_eq!(g.da_nhan().len(), 5);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn combo_chi_con_buoc_ban_giu_ma_va_retry_after() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_combo_muse(&tam, &url);
+    let a = giu_luot_a(&g, &app).await;
+    let (st, dau, v) = tokio::time::timeout(
+        Duration::from_secs(2), chat_co_tieu_de(&app, "combo/don", "don"),
+    ).await.expect("không chờ thử lại");
+    assert_eq!((st, &v["error"]["code"]), (503, &json!("account_busy")), "{v}");
+    assert_eq!(dau["retry-after"], "1");
+    assert_eq!(dau["x-web2api-route"], "muse2api/muse");
+    assert_eq!(g.da_nhan().len(), 1);
+    tra_loi_a(&g);
+    let (st, v) = a.await.expect("lượt A");
+    assert_eq!((st, noi_dung(&v)), (200, "A xong"), "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn combo_503_khong_con_tai_khoan_van_mo_cau_chi() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_combo_muse(&tam, &url);
+    g.dat("a", Kieu::TuChoi(403, json!({"type": "checkpointRequired"})));
+    for lan in 0..3 {
+        let (st, dau, v) = chat_co_tieu_de(&app, "combo/chinh", &format!("loi-{lan}")).await;
+        assert_eq!((st, noi_dung(&v)), (200, "bước kế"), "{v}");
+        let duong = dau["x-web2api-duong"].to_str().expect("đường đi");
+        assert!(duong.starts_with("muse2api/muse:503"), "{duong}");
+    }
+    let (st, dau, v) = chat_co_tieu_de(&app, "combo/chinh", "sau-loi").await;
+    assert_eq!((st, noi_dung(&v)), (200, "bước kế"), "{v}");
+    let duong = dau["x-web2api-duong"].to_str().expect("đường đi");
+    assert!(duong.starts_with("ke/ke:200") && !duong.contains("muse2api/muse"), "{duong}");
 }
 
 /// «a» bị để sau, «b» và «c» đều lỗi máy chủ: trần hai lỗi không được bỏ luôn «a», câu hỏi vẫn quay lại «a».

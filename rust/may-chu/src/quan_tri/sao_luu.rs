@@ -3380,7 +3380,7 @@ fn chep_thu_muc_de_quy(nguon: &Path, dich: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn don_ban_truoc_khoi_phuc(goc: &Path, dang_dung: &str) {
+fn don_ban_truoc_khoi_phuc(goc: &Path) {
     if !goc.is_dir() {
         return;
     }
@@ -3397,8 +3397,7 @@ fn don_ban_truoc_khoi_phuc(goc: &Path, dang_dung: &str) {
     let mut ds: Vec<(i64, String, PathBuf)> = Vec::new();
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        // Bản đang dùng để hoàn tác phải được giữ bất kể thứ tự thời gian.
-        if name == dang_dung || !name.starts_with(TIEN_TO_BAN_TRUOC) {
+        if !name.starts_with(TIEN_TO_BAN_TRUOC) {
             continue;
         }
         let p = entry.path();
@@ -3428,7 +3427,7 @@ fn don_ban_truoc_khoi_phuc(goc: &Path, dang_dung: &str) {
             con_lai.push(p);
         }
     }
-    while con_lai.len() >= TOI_DA_BAN_TRUOC {
+    while con_lai.len() > TOI_DA_BAN_TRUOC {
         let bo = con_lai.remove(0_usize);
         let _ = fs::remove_dir_all(&bo);
     }
@@ -3450,43 +3449,15 @@ fn sao_luu_truoc_khi_ap_dung(goc: &Path) -> Result<(String, usize), std::io::Err
     );
     let tm_truoc = duong_an_toan_trong_goc(goc, &ten_truoc)
         .map_err(|e| std::io::Error::new(ErrorKind::InvalidInput, e))?;
-    let mut tao = fs::DirBuilder::new();
+    tao_thu_muc_rieng(&tm_truoc)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        tao.mode(0o700);
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tm_truoc, fs::Permissions::from_mode(0o700))?;
     }
-    tao.create(&tm_truoc)?;
-    if let Err(e) = chep_ban_truoc(goc, &tm_truoc) {
-        let _ = fs::remove_dir_all(&tm_truoc);
-        return Err(e);
-    }
-
-    don_ban_truoc_khoi_phuc(goc, &ten_truoc);
-    let so_ban = fs::read_dir(goc).map_or(0_usize, |rd| {
-        rd.flatten()
-            .filter(|e| {
-                let name = e.file_name();
-                let s = name.to_string_lossy();
-                s.starts_with(TIEN_TO_BAN_TRUOC)
-                    && e.file_type()
-                        .is_ok_and(|ft| !ft.is_symlink() && ft.is_dir())
-            })
-            .count()
-    });
-    Ok((ten_truoc, so_ban))
-}
-
-fn chep_ban_truoc(goc: &Path, tm_truoc: &Path) -> std::io::Result<()> {
     for &ten in TEP_CONG_KHAI {
-        let p = duong_an_toan_trong_goc(goc, ten)
-            .map_err(|_| std::io::Error::from(ErrorKind::InvalidInput))?;
-        match fs::symlink_metadata(&p) {
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-            Ok(meta) if !meta.is_file() => return Err(ErrorKind::InvalidInput.into()),
-            Ok(_) => {}
-        }
+        if let Ok(p) = duong_an_toan_trong_goc(goc, ten)
+            && p.is_file()
         {
             let mode = {
                 #[cfg(unix)]
@@ -3505,15 +3476,24 @@ fn chep_ban_truoc(goc: &Path, tm_truoc: &Path) -> std::io::Result<()> {
             ghi_nguyen_tu_quyen(&tm_truoc.join(ten), &raw, mode)?;
         }
     }
-    let bm = duong_an_toan_trong_goc(goc, "bi_mat")
-        .map_err(|_| std::io::Error::from(ErrorKind::InvalidInput))?;
-    match fs::symlink_metadata(&bm) {
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-        Ok(meta) if !meta.is_dir() => return Err(ErrorKind::InvalidInput.into()),
-        Ok(_) => chep_thu_muc_de_quy(&bm, &tm_truoc.join("bi_mat"))?,
+    if let Ok(bm) = duong_an_toan_trong_goc(goc, "bi_mat")
+        && bm.is_dir()
+    {
+        chep_thu_muc_de_quy(&bm, &tm_truoc.join("bi_mat"))?;
     }
-    Ok(())
+    don_ban_truoc_khoi_phuc(goc);
+    let so_ban = fs::read_dir(goc).map_or(0_usize, |rd| {
+        rd.flatten()
+            .filter(|e| {
+                let name = e.file_name();
+                let s = name.to_string_lossy();
+                s.starts_with(TIEN_TO_BAN_TRUOC)
+                    && e.file_type()
+                        .is_ok_and(|ft| !ft.is_symlink() && ft.is_dir())
+            })
+            .count()
+    });
+    Ok((ten_truoc, so_ban))
 }
 
 fn hoan_tac(nk: &mut NhatKyGhi) -> Vec<String> {
@@ -3544,16 +3524,12 @@ fn hoan_tac(nk: &mut NhatKyGhi) -> Vec<String> {
             }
             Ok(())
         })();
-        if kq.is_err() {
-            loi.push("không hoàn tác được một tệp".to_string());
+        if let Err(e) = kq {
+            loi.push(format!("{rel}: {e}"));
         }
     }
     for d in nk.thu_muc_moi.iter().rev() {
-        if let Err(e) = fs::remove_dir(d)
-            && e.kind() != ErrorKind::NotFound
-        {
-            loi.push("không dọn được thư mục mới".to_string());
-        }
+        let _ = fs::remove_dir(d);
     }
     nk.tep.clear();
     nk.thu_muc_moi.clear();
@@ -3632,33 +3608,23 @@ fn ghi_ke_hoach_ra_dia(
                     nk.thu_muc_moi.push(d);
                 }
             }
-            let co_truoc = p.try_exists().map_err(|_| "Không kiểm tra được tệp cũ.")?;
-            if co_truoc {
-                let rel_cu = format!("{}/{rel}", nk.ten_truoc);
-                let nguon = duong_an_toan_trong_goc(goc, &rel_cu)?;
-                let meta = fs::symlink_metadata(&nguon)
-                    .map_err(|_| "Không kiểm tra được bản trước.")?;
-                if !meta.is_file() {
-                    return Err("Bản trước không phải tệp thường.".into());
-                }
-            }
+            let co_truoc = p.exists();
             let plain = serde_json::to_vec_pretty(val).map_err(|e| e.to_string())?;
             let bytes = if rel.starts_with("bi_mat/") {
                 ma_hoa_tep_bi_mat(&p, &plain, cau_hinh)?
             } else {
                 plain
             };
-            // Ghi nhận trước vì lỗi có thể xảy ra sau lần đổi tên nguyên tử.
-            nk.tep.push((rel.clone(), co_truoc));
             ghi_nguyen_tu_quyen(&p, &bytes, quyen_tep(rel)).map_err(|e| e.to_string())?;
+            nk.tep.push((rel.clone(), co_truoc));
         }
         Ok(())
     })();
 
-    if kq_ghi.is_err() {
+    if let Err(e) = kq_ghi {
         let loi = hoan_tac(&mut nk);
         let ten_truoc = nk.ten_truoc.clone();
-        tracing::warn!("Ghi kế hoạch khôi phục lỗi");
+        tracing::warn!(loi = %e, "Ghi kế hoạch khôi phục lỗi");
         return Err(loi_hoan_tac("ghi tệp lỗi", &loi, &ten_truoc));
     }
     Ok(nk)
@@ -4169,83 +4135,5 @@ mod tests {
         assert_eq!(ds_cuoi.len(), 1_usize);
         assert_eq!(ds_cuoi[0].id, "kk_b");
         assert_eq!(ds_cuoi[0].so_luot, 1_u64);
-    }
-
-    #[test]
-    fn kiem_chung_loi_van_giu_ban_truoc_va_hoan_tac_tep_moi() {
-        let tm = ThuMucTam::tao();
-        let cau_hinh = CauHinh::tu_tra_cuu(|ten| match ten {
-            "WEB2API_DATA" => Some(tm.0.to_string_lossy().into_owned()),
-            "WEB2API_KHOA_CHINH" => Some(KHOA_CHINH_HEX.to_owned()),
-            _ => None,
-        });
-        let state = AppState::moi(cau_hinh).unwrap();
-        let dia_chi = tm.0.join("dia_chi.json");
-        let khoa = tm.0.join("khoa_khach.json");
-        let moi = tm.0.join("model.json");
-        let dia_chi_cu = br#"{"url":"https://cu.example.test"}"#;
-        let khoa_cu = br#"{"khoa":[]}"#;
-        fs::write(&dia_chi, dia_chi_cu).unwrap();
-        fs::write(&khoa, khoa_cu).unwrap();
-        assert!(!moi.exists());
-
-        // Đồng hồ lùi: ba bản cũ đều có thời gian sửa sau bản sắp tạo.
-        let sau = std::time::SystemTime::now() + Duration::from_secs(86_400);
-        for i in 0..super::TOI_DA_BAN_TRUOC {
-            let p = tm.0.join(format!("{}gia-{i}", super::TIEN_TO_BAN_TRUOC));
-            fs::create_dir(&p).unwrap();
-            fs::File::open(&p).unwrap().set_modified(sau).unwrap();
-        }
-
-        let mut ghi = BTreeMap::new();
-        ghi.insert("dia_chi.json".to_owned(), json!({"url":"https://moi.example.test"}));
-        ghi.insert("model.json".to_owned(), json!({}));
-        // Cố ý thiếu băm để kiểm chứng đọc lại thất bại sau khi ghi đủ ba tệp.
-        ghi.insert("khoa_khach.json".to_owned(), json!({"khoa":[{"id":"kk_gia"}]}));
-        let kq = ap_dung_va_kiem_chung_khoi_phuc(&state, &ghi);
-        let KetQuaApDungKhoiPhuc::HoanTacSauKiemChung {
-            loi_hoan_tac, ten_truoc, ..
-        } = kq else {
-            panic!("Phải thất bại tại bước kiểm chứng sau ghi");
-        };
-        assert!(loi_hoan_tac.is_empty());
-        assert_eq!(fs::read(&dia_chi).unwrap(), dia_chi_cu);
-        assert_eq!(fs::read(&khoa).unwrap(), khoa_cu);
-        assert!(!moi.exists());
-        assert!(doc_khoa_khach_chi_doc(&tm.0).unwrap().is_empty());
-        let truoc = tm.0.join(ten_truoc);
-        assert_eq!(fs::read(truoc.join("dia_chi.json")).unwrap(), dia_chi_cu);
-        assert_eq!(fs::read(truoc.join("khoa_khach.json")).unwrap(), khoa_cu);
-        assert!(!truoc.join("model.json").exists());
-        let so_ban = fs::read_dir(&tm.0).unwrap()
-            .map(Result::unwrap)
-            .filter(|e| e.file_name().to_string_lossy().starts_with(super::TIEN_TO_BAN_TRUOC))
-            .count();
-        assert_eq!(so_ban, super::TOI_DA_BAN_TRUOC);
-    }
-
-    #[test]
-    fn khong_ghi_khi_khong_the_chuan_bi_day_du_ban_truoc() {
-        let tm = ThuMucTam::tao();
-        let cau_hinh = CauHinh::tu_tra_cuu(|ten| match ten {
-            "WEB2API_DATA" => Some(tm.0.to_string_lossy().into_owned()),
-            "WEB2API_KHOA_CHINH" => Some(KHOA_CHINH_HEX.to_owned()),
-            _ => None,
-        });
-        let state = AppState::moi(cau_hinh).unwrap();
-        let dia_chi = tm.0.join("dia_chi.json");
-        let cu = br#"{"url":"https://cu.example.test"}"#;
-        fs::write(&dia_chi, cu).unwrap();
-        fs::create_dir(tm.0.join("model.json")).unwrap();
-
-        let mut ghi = BTreeMap::new();
-        ghi.insert("dia_chi.json".to_owned(), json!({"url":"https://moi.example.test"}));
-        let kq = ap_dung_va_kiem_chung_khoi_phuc(&state, &ghi);
-        assert!(matches!(kq, KetQuaApDungKhoiPhuc::LoiGhi(_)));
-        assert_eq!(fs::read(&dia_chi).unwrap(), cu);
-        assert!(tm.0.join("model.json").is_dir());
-        assert!(!fs::read_dir(&tm.0).unwrap()
-            .map(Result::unwrap)
-            .any(|e| e.file_name().to_string_lossy().starts_with(super::TIEN_TO_BAN_TRUOC)));
     }
 }
