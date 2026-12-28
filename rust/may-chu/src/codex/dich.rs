@@ -205,6 +205,7 @@ pub struct DichSse {
     nhay_cam: Vec<String>,
     da_vai: bool,
     chu: String,
+    tu_choi: String,
     /// `output_index` của tin đã có chữ gửi đi: bản trọn ở `output_item.done` không được gửi lặp.
     tin_co_chu: BTreeSet<u64>,
     goi: Vec<Goi>,
@@ -231,6 +232,7 @@ impl DichSse {
             nhay_cam,
             da_vai: false,
             chu: String::new(),
+            tu_choi: String::new(),
             tin_co_chu: BTreeSet::new(),
             goi: Vec::new(),
             vi_tri_goi: BTreeMap::new(),
@@ -265,9 +267,19 @@ impl DichSse {
 
     fn them_chu(&mut self, i: u64, chu: &str, ra: &mut Vec<u8>) {
         if !chu.is_empty() {
+            self.bat_dau = true;
             self.tin_co_chu.insert(i);
             self.chu.push_str(chu);
             self.khuc(ra, json!({"content": chu}), None);
+        }
+    }
+
+    fn them_tu_choi(&mut self, i: u64, chu: &str, ra: &mut Vec<u8>) {
+        if !chu.is_empty() {
+            self.bat_dau = true;
+            self.tin_co_chu.insert(i);
+            self.tu_choi.push_str(chu);
+            self.khuc(ra, json!({"refusal": chu}), None);
         }
     }
 
@@ -302,9 +314,11 @@ impl DichSse {
         let i = sk["output_index"].as_u64().unwrap_or(0);
         let muc = &sk["item"];
         match sk["type"].as_str().unwrap_or("") {
-            "response.output_text.delta" | "response.refusal.delta" => {
-                self.bat_dau = true;
+            "response.output_text.delta" => {
                 self.them_chu(i, sk["delta"].as_str().unwrap_or(""), ra);
+            }
+            "response.refusal.delta" => {
+                self.them_tu_choi(i, sk["delta"].as_str().unwrap_or(""), ra);
             }
             "response.output_item.added" => {
                 self.bat_dau = true;
@@ -329,8 +343,11 @@ impl DichSse {
                     self.anh.extend(muc["result"].as_str().and_then(|b| B64.decode(b).ok()).filter(|b| !b.is_empty()));
                 } else if muc["type"] == "message" && !self.tin_co_chu.contains(&i) {
                     for p in muc["content"].as_array().into_iter().flatten() {
-                        let chu = p["text"].as_str().or_else(|| p["refusal"].as_str()).unwrap_or("");
-                        self.them_chu(i, chu, ra);
+                        if let Some(chu) = p["refusal"].as_str() {
+                            self.them_tu_choi(i, chu, ra);
+                        } else {
+                            self.them_chu(i, p["text"].as_str().unwrap_or(""), ra);
+                        }
                     }
                 }
             }
@@ -384,8 +401,15 @@ impl DichSse {
 
     /// Câu trả lời trọn (không stream).
     pub fn tron(&self) -> Value {
-        let noi_dung = if self.chu.is_empty() && !self.goi.is_empty() { Value::Null } else { json!(self.chu) };
+        let noi_dung = if self.chu.is_empty() && (!self.goi.is_empty() || !self.tu_choi.is_empty()) {
+            Value::Null
+        } else {
+            json!(self.chu)
+        };
         let mut tin = json!({"role": "assistant", "content": noi_dung});
+        if !self.tu_choi.is_empty() {
+            tin["refusal"] = json!(self.tu_choi);
+        }
         if !self.goi.is_empty() {
             tin["tool_calls"] = self
                 .goi
@@ -397,5 +421,24 @@ impl DichSse {
             "id": self.id, "object": "chat.completion", "created": self.luc, "model": self.model,
             "choices": [{"index": 0, "message": tin, "finish_reason": self.ket}], "usage": self.usage
         })
+    }
+}
+
+#[cfg(test)]
+mod kiem {
+    use super::*;
+
+    #[test]
+    fn tu_choi_di_qua_truong_refusal() {
+        let mut dich = DichSse::moi(&json!({"model": "mau"}), 1, Vec::new());
+        let mut ra = Vec::new();
+        dich.nap(&json!({"type": "response.refusal.delta", "output_index": 0, "delta": "Không làm được"}), &mut ra);
+        dich.nap(&json!({"type": "response.completed", "response": {}}), &mut ra);
+        let stream = String::from_utf8(ra).expect("utf8");
+        assert!(stream.contains("\"refusal\":\"Không làm được\""), "{stream}");
+        assert!(!stream.contains("\"content\":\"Không làm được\""), "{stream}");
+        let tron = dich.tron();
+        assert_eq!(tron["choices"][0]["message"]["content"], Value::Null);
+        assert_eq!(tron["choices"][0]["message"]["refusal"], json!("Không làm được"));
     }
 }
