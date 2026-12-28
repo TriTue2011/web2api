@@ -1180,10 +1180,6 @@ pub struct SuKienPhienMoi {
     pub anh: Vec<String>,
     /// Mọi địa chỉ http(s) nằm trong khối video (trường 60 của nội dung giàu), theo thứ tự gặp.
     pub video: Vec<String>,
-    /// Mọi địa chỉ http(s) nằm trong khối nhạc (trường 87 của nội dung giàu), theo thứ tự gặp.
-    pub nhac: Vec<String>,
-    /// Khung này có khối nhạc hay không: phân biệt bản sửa rút hết URL với khung không cập nhật nhạc.
-    pub nhac_co: bool,
 }
 
 /// Kiểm tra khung có yêu cầu đóng kênh `[2, ["close"]]` hay không.
@@ -1416,13 +1412,6 @@ fn giai_ma_payload_chuoi(gia_tri: &str, su_kien: &mut SuKienPhienMoi) {
         }
         if let Some(khoi) = lay_duong_dan_proto(uv, &[13, 60]) {
             gom_url(&khoi, 0, &mut su_kien.video);
-        }
-        if let Some(khoi) = lay_duong_dan_proto(uv, &[13, 87]) {
-            let mut ds = Vec::new();
-            gom_url(&khoi, 0, &mut ds);
-            // Giữ đúng bản kết quả cuối khi Gemini sửa nội dung, kể cả bản sửa rút hết URL.
-            su_kien.nhac = ds;
-            su_kien.nhac_co = true;
         }
         if matches!(
             lay_duong_dan_proto(uv, &[9, 1]),
@@ -1657,9 +1646,6 @@ pub fn giai_ma_khung_webchannel(khung: &Value) -> Option<SuKienPhienMoi> {
         && !su_kien.done
         && su_kien.conversation_token.is_empty()
         && su_kien.anh.is_empty()
-        && su_kien.video.is_empty()
-        && su_kien.nhac.is_empty()
-        && !su_kien.nhac_co
     {
         return None;
     }
@@ -1691,7 +1677,6 @@ pub enum CongCu {
     Ve,
     /// `doc`: khung dọc 9:16; không thì ngang 16:9 (trang web chỉ có hai khung này).
     Video { doc: bool },
-    Nhac,
 }
 
 impl CongCu {
@@ -1702,7 +1687,6 @@ impl CongCu {
             Self::Khong => None,
             Self::Ve => Some((3, 14)),
             Self::Video { .. } => Some((4, 11)),
-            Self::Nhac => Some((5, 21)),
         }
     }
 }
@@ -2769,13 +2753,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
             let chunk_opt = tokio::time::timeout_at(han_luong, r_stream.chunk())
                 .await
                 .map_err(|_| LoiGeminiWeb::het_gio("Hết thời gian chờ luồng phản hồi processSession"))?
-                .map_err(|e| {
-                    if e.is_timeout() {
-                        LoiGeminiWeb::het_gio("Hết thời gian chờ luồng phản hồi processSession")
-                    } else {
-                        LoiGeminiWeb::may_chu("Lỗi đọc luồng phản hồi processSession")
-                    }
-                })?;
+                .map_err(|_| LoiGeminiWeb::may_chu("Lỗi đọc luồng phản hồi processSession"))?;
             let Some(manh) = chunk_opt else {
                 break;
             };
@@ -2821,10 +2799,6 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
                 if matches!(tuy_chon.cong_cu, CongCu::Video { .. }) {
                     if !su_kien.video.is_empty() {
                         anh = su_kien.video;
-                    }
-                } else if matches!(tuy_chon.cong_cu, CongCu::Nhac) {
-                    if su_kien.nhac_co {
-                        anh = su_kien.nhac;
                     }
                 } else if !su_kien.anh.is_empty() {
                     anh = su_kien.anh;
@@ -3361,9 +3335,6 @@ mod tests {
         assert_eq!([&ngang[0], &ngang[1], &ngang[2], &ngang[4], &ngang[5], &ngang[6]], [&b(&[4]), &v(11), &b(&[]), &b(&[16]), &v(1), &v(3)]);
         let doc = wire(CongCu::Video { doc: true });
         assert_eq!([&doc[4], &doc[5]], [&b(&[17]), &v(2)]);
-        // Nhạc: cờ 5, chế độ 21, không tùy chọn thời lượng hay thể loại.
-        let nhac = wire(CongCu::Nhac);
-        assert_eq!([&nhac[0], &nhac[1], &nhac[5], &nhac[6]], [&b(&[5]), &v(21), &None, &v(3)]);
     }
 
     #[test]
