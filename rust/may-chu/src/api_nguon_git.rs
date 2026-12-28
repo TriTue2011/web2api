@@ -2943,7 +2943,6 @@ async fn tuyen_nguon_theo_id(
             let doi_nguon = ds[pos].repo != cfg.repo
                 || ds[pos].nhanh != cfg.nhanh
                 || ds[pos].thu_muc != cfg.thu_muc;
-            let cfg_cu = ds[pos].clone();
             ds[pos] = cfg.clone();
             if let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
                 return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
@@ -2954,9 +2953,6 @@ async fn tuyen_nguon_theo_id(
                 co_token,
                 val_token,
             ) {
-                // Lưu token hỏng thì hoàn tác cấu hình, để thử lại vẫn thấy nguồn đã đổi.
-                ds[pos] = cfg_cu;
-                let _ = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds);
                 return gan_no_store(e.into_response());
             }
             let res = {
@@ -2988,16 +2984,13 @@ async fn tuyen_nguon_theo_id(
                         .into_response(),
                 );
             }
-            // Xoá token trước: hỏng thì nguồn còn nguyên để thử lại, không báo thành công giả.
-            if let Err(e) = xoa_tep_an_toan(
-                &state.cau_hinh.data_dir,
-                &format!("bi_mat/{TEN_BI_MAT}_{id}.json"),
-            ) {
-                return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
-            }
             if let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
                 return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
             }
+            let _ = xoa_tep_an_toan(
+                &state.cau_hinh.data_dir,
+                &format!("bi_mat/{TEN_BI_MAT}_{id}.json"),
+            );
             {
                 let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
                 nb.tt_nguon.remove(&id);
