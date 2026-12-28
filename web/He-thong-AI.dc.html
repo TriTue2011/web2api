@@ -2812,7 +2812,7 @@ class Component extends DCLogic {
           coTim: conLai.length > 8 || !!s.cbTim, tim: s.cbTim || '', doiTim: (e) => this.setState({ cbTim: e.target.value }), coThem: conLai.length > 0, hetModel: !conLai.length && !buocMoi.length,
           tenMoi: s.cbTenMoi || '', doiTen: (e) => this.setState({ cbTenMoi: e.target.value }),
           nhanTao: s.cbDangTao ? 'Đang lưu…' : 'Lưu combo', tao: (e) => { if (e) e.preventDefault(); this.cbTao(); }, dangTao: !!s.cbDangTao,
-          laNhom: nhom ? 'true' : 'false', coNutNhom: viTri.length > 0, coNhom: !!nhom && viTri.length > 0, doiNhom: () => datNhom(nhom ? null : { ke_hoach: [], kiem: [], test: [], soat: [], so_vong: 2 }),
+          laNhom: nhom ? 'true' : 'false', coNutNhom: viTri.length > 0, coNhom: !!nhom && viTri.length > 0, doiNhom: () => datNhom(nhom ? null : { ke_hoach: [], kiem: [], soat: [], so_vong: 2 }),
           soVong: nhom ? String(nhom.so_vong) : '', soDo: viTri.map((v, i) => ({ ten: v.ten, mui: i > 0, trong: nguoi(v.ma).length ? 'false' : 'true' })).concat({ ten: 'Trả lời', mui: true, trong: 'false' }),
           viTri: viTri.map((v, i) => ({ so: String(i + 1), ma: v.ma, ten: v.ten, lamGi: v.lam_gi, nenChon: v.nen_chon, boTrong: v.bo_trong, trong: !nguoi(v.ma).length, coThem: v.ma !== 'viet',
             coKn: knHien(v.ma).length > 0, kn: knHien(v.ma).map((k) => { const co = knCua(v.ma).includes(k.ten); return { ten: k.ten, moTa: k.mo_ta, nhan: k.ten + (k.mat ? ' (không còn)' : k.bat ? '' : ' (đang tắt)'), on: co ? 'true' : 'false',

@@ -74,6 +74,14 @@
       "mac_dinh": "Asia/Ho_Chi_Minh",
       "mo_ta": "Múi giờ nhà (tên IANA, ví dụ Asia/Ho_Chi_Minh) — dùng cho sự kiện không khai múi giờ và khi hiển thị.",
       "nhan": "Múi giờ"
+    },
+    {
+      "bat_buoc": false,
+      "khoa": "nhac_truoc",
+      "kieu": "chuoi",
+      "mac_dinh": null,
+      "mo_ta": "Nhắc trước giờ họp riêng từng lịch, mặc định TẮT. Danh sách song song với «Đường dẫn ICS» cùng thứ tự, mỗi phần tử là danh sách số phút của lịch đó (0 là đúng giờ, tối đa 6 mốc, xa nhất 10080 phút), ví dụ [[60,15],[]] là lịch thứ nhất nhắc trước 60 và 15 phút, lịch thứ hai tắt. Thiếu trường, danh sách rỗng, phần tử null hoặc [] là tắt. Tin nhắc gửi tới nơi nhận báo đã thiết lập của nhà, không gửi trùng khi quét lại, nạp lại cấu hình hay khởi động lại.",
+      "nhan": "Nhắc trước từng lịch (phút)"
     }
   ],
   "yeu_cau_goi": [

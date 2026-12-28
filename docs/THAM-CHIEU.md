@@ -3680,6 +3680,19 @@ Hạng: `A`.
 | `toi_da_mac_dinh` | Không | Số sự kiện tối đa mặc định, 1..30 (mặc định 8). |
 | `cache_giay` | Không | Thời gian bộ đệm mỗi lịch, giây, tối thiểu 60 (mặc định 900); tải lỗi thì dùng bản đệm cũ. |
 | `mui_gio` | Không | Múi giờ nhà (IANA, mặc định `Asia/Ho_Chi_Minh`). |
+| `nhac_truoc` | Không | Nhắc trước giờ họp riêng từng lịch, mặc định tắt; danh sách song song với `url_lich`, ví dụ `[[60,15],[]]`. |
+
+**Nhắc trước giờ họp.** Mặc định tắt hoàn toàn. Đặt `nhac_truoc` là danh sách
+song song với `url_lich` cùng thứ tự: mỗi phần tử là danh sách số phút của
+lịch đó (`0` là đúng giờ, tối đa 6 mốc, xa nhất 10080 phút), phần tử `null`
+hoặc `[]` là tắt lịch đó; ví dụ `[[60,15],[]]` nhắc lịch thứ nhất trước 60 và
+15 phút, lịch thứ hai không nhắc. Chỉ nhắc buổi có giờ cụ thể, bỏ sự kiện cả
+ngày và buổi đã qua; máy bật lại sau nhiều mốc thì chỉ gửi một tin cho mốc gần
+nhất đã tới. Tin ngắn gồm tên lịch, tên buổi, giờ họp theo múi giờ cấu hình và
+thời gian còn lại, gửi tới nơi nhận báo đã thiết lập của nhà qua kênh báo
+chung. Dấu nhắc lưu bền vững theo lịch, sự kiện, lần diễn ra và mốc phút, nhận
+quyền nguyên tử trước khi gửi nên quét lại, nạp lại cấu hình hay khởi động lại
+không gửi trùng; lỗi kho dấu thì bỏ lượt gửi để tránh trùng.
 
 **Ví dụ dùng.** (qua công cụ của trợ lý, không có route HTTP riêng)
 

@@ -43,6 +43,16 @@ use crate::thoi_gian::unix_now_secs;
 use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
 
 const NHA: chrono_tz::Tz = chrono_tz::Asia::Ho_Chi_Minh;
+
+/// Đọc mốc nhắc trước cho module lịch, dùng lại đúng quy ước của nhắc hẹn trợ lý.
+pub(super) fn doc_moc_nhac(v: &Value) -> Result<Vec<i64>, String> {
+    hen::doc_truoc(v)
+}
+
+/// Các mốc nhắc của một buổi lịch đã tới hạn, dùng lại cách xét mốc của nhắc hẹn trợ lý.
+pub(super) fn moc_nhac_lich(gio: i64, truoc: &[i64], bay_gio: i64) -> Vec<i64> {
+    hen::moc_nhac_lich(gio, truoc, bay_gio)
+}
 /// Một tin nhắn hỏi AI nhiều nhất ngần này vòng, trong ngần này thời gian.
 const VONG: usize = 7;
 const HAN_LUOT: Duration = Duration::from_secs(170);
