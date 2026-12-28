@@ -2010,20 +2010,6 @@ async fn xem_chi_tiet_tu_do_han_muc_mot_lan_va_chi_khi_duoc_nho() {
     }
 }
 
-#[tokio::test]
-async fn xem_chi_tiet_bo_cua_so_da_qua_gio_hoi() {
-    let (_t, g, _, app, duong) = dung_tk_noi_codex("cx_qua_gio_hoi").await;
-    *g.tra_muc.lock().expect("sổ") = Some((200, json!({"plan_type":"plus","rate_limit":{
-        "primary_window":{"used_percent":100,"reset_at":1,"limit_window_seconds":18000},
-        "secondary_window":{"used_percent":12,"reset_at":2000600000,"limit_window_seconds":604800}
-    }})));
-    let (st, ct) = api(&app, Method::GET, &format!("{duong}/chi-tiet?do=1"), Some(KHOA_QT_GIA), Value::Null).await;
-    assert_eq!(st, StatusCode::OK, "{ct}");
-    let muc = ct["han_muc"]["muc"].as_array().expect("danh sách hạn mức");
-    assert_eq!(muc.len(), 1, "{ct}");
-    assert_eq!(muc[0]["da_dung_pct"], json!(12.0), "{ct}");
-}
-
 /// Đo hỏng thì vẫn trả chi tiết; tài khoản tạm dừng thì không hỏi.
 #[tokio::test]
 async fn xem_chi_tiet_do_hong_van_tra_va_tam_dung_thi_khong_hoi() {

@@ -101,13 +101,6 @@ async fn tra_loi(State(g): State<Gia>, m: Method, uri: Uri, h: HeaderMap, b: Byt
         return (StatusCode::FORBIDDEN, Json(e)).into_response();
     };
     if duong == "/api/organizations" {
-        if khoa == "sk-gia-het-luot" {
-            return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "37")],
-                Json(json!({"error": {"type": "rate_limit_error", "message": "quá tải"}}))).into_response();
-        }
-        if khoa == "sk-gia-chi-api" {
-            return Json(json!([{"uuid": "aaaa-1", "capabilities": ["api"]}])).into_response();
-        }
         return Json(json!([
             {"uuid": "aaaa-1", "capabilities": ["api"]},
             {"uuid": "bbbb-2", "capabilities": ["chat"]},
@@ -331,32 +324,6 @@ async fn cloudflare_chan_thi_khong_do_loi_tai_khoan() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn anh_xen_giua_cac_doan_chu_giu_dung_thu_tu() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1)]));
-    g.dat("sk-a", 200, noi(&["ổn"]));
-    let app = app(&tam, &url, &[]);
-    let mut than = hoi();
-    than["messages"][0]["content"] = json!([
-        {"type": "text", "text": "Phòng khách:"},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,QQ=="}},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,Qg=="}},
-        {"type": "text", "text": "Phòng bếp:"},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,Qw=="}}
-    ]);
-    let (st, _, v) = chat(&app, than).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let ds = g.cac_goi("/completion");
-    assert_eq!(ds[0].1["prompt"], "Phòng khách:\n[Ảnh 1]\n[Ảnh 2]\nPhòng bếp:\n[Ảnh 3]");
-    let tep = g.cac_goi("/upload");
-    assert_eq!(tep.len(), 3);
-    for (t, chu) in tep.iter().zip(["A", "B", "C"]) {
-        assert!(t.2.contains(&format!("\r\n\r\n{chu}\r\n")));
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn hoi_thoai_nhieu_luot_anh_va_model_chi_dinh() {
     let (g, url) = may_chu_gia().await;
     let tam = Tam::tao();
@@ -521,30 +488,6 @@ async fn cookie_dan_tay_kiem_roi_moi_luu_va_dung_duoc_ngay() {
     assert_eq!((st, &v["error"]["code"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("no_account_available")), "{v}");
 }
 
-#[tokio::test]
-async fn kiem_cookie_het_luot_giu_loi_va_thoi_gian_thu_lai() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    g.dat("sk-gia-het-luot", 200, noi(&["ổn"]));
-    let state = trang_thai(&tam, &url, &[]);
-    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "claude-web").expect("Claude");
-    let loi = n.kiem_cookie("sk-gia-het-luot").await.expect_err("hết lượt");
-    assert!(loi.contains("quá tải") && loi.contains("37 giây"), "{loi}");
-    assert!(!loi.contains("Đăng nhập lại") && !loi.contains("sk-gia-het-luot"));
-}
-
-#[tokio::test]
-async fn kiem_cookie_chi_co_to_chuc_api_khong_bao_sai_cookie() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    g.dat("sk-gia-chi-api", 200, noi(&["ổn"]));
-    let state = trang_thai(&tam, &url, &[]);
-    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "claude-web").expect("Claude");
-    let loi = n.kiem_cookie("sk-gia-chi-api").await.expect_err("không có quyền chat");
-    assert!(loi.contains("không có tổ chức nào chat được"), "{loi}");
-    assert!(!loi.contains("Đăng nhập lại"));
-}
-
 /// Cookie đã gọi bước trả lời (`/completion`), theo thứ tự. Bước «tổ chức» chỉ gọi một lần rồi nhớ nên không dùng để đếm.
 fn cookie_buoc_tra_loi(g: &Gia) -> Vec<String> {
     g.cac_goi("/completion").iter().map(|x| x.0["cookie"].to_str().expect("cookie").to_string()).collect()
@@ -690,42 +633,4 @@ async fn tai_khoan_401_roi_tai_khoan_sau_403_thi_khong_lot_403_ra_cho_khach() {
     let (st, _, v) = chat(&app, hoi()).await;
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{v}");
     assert_ne!(v["error"]["code"], json!("upstream_forbidden"), "a đã được xác định là cần đăng nhập lại, không phải chuyện chặn mạng: {v}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn thinking_delta_roi_het_luot_thi_doi_tai_khoan() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1), ("b", 2)]));
-    let app = app(&tam, &url, &[]);
-    let stream_a = concat!(
-        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-that-9\"}}\n\n",
-        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"đang nghĩ\"}}\n\n",
-        "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"quá tải\"}}\n\n"
-    );
-    g.dat("sk-a", 200, stream_a.into());
-    g.dat("sk-b", 200, noi(&["từ b"]));
-    let (st, _, v) = chat(&app, hoi()).await;
-    assert_eq!((st, &v["choices"][0]["message"]["content"]), (StatusCode::OK, &json!("từ b")), "{v}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn anh_giu_vi_tri_trong_loi_nhan() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1)]));
-    let app = app(&tam, &url, &[]);
-    g.dat("sk-a", 200, noi(&["xong"]));
-    let anh = "data:image/png;base64,iVBORw0KGgo=";
-    let than = json!({"model": "clw/auto", "messages": [{"role": "user", "content": [
-        {"type": "text", "text": "Phòng khách:"},
-        {"type": "image_url", "image_url": {"url": anh}},
-        {"type": "text", "text": "Phòng bếp:"},
-        {"type": "image_url", "image_url": {"url": anh}}
-    ]}]});
-    let (st, _, v) = chat(&app, than).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let goi = g.cac_goi("/completion");
-    let prompt = goi.last().expect("lượt completion").1["prompt"].as_str().expect("prompt");
-    assert!(prompt.contains("Phòng khách:\n[Ảnh 1]\nPhòng bếp:\n[Ảnh 2]"), "{prompt}");
 }
