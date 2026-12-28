@@ -186,7 +186,11 @@ class Component extends DCLogic {
     const v = K.khu.vm(this, KHU);
     const s = this.state;
     const laQt = !!s.nguoiDung && s.nguoiDung.vai === 'admin';
-    const ds = (s.thucThe || []).filter((e) => e && Array.isArray(e.tinh_nang) && e.tinh_nang.length);
+    // Mỗi mục chỉ hiện thiết bị của module thuộc mục đó, như các ô thiết bị.
+    const cacMuc = K.mucCua(s.tn, KHU);
+    const muc = cacMuc.find((x) => x.id === s.mucId) || cacMuc[0];
+    const module = new Set(muc ? muc.modules.map((m) => m.id) : []);
+    const ds = (s.thucThe || []).filter((e) => e && module.has(e.module) && Array.isArray(e.tinh_nang) && e.tinh_nang.length);
     const khuVuc = (e) => String(e.khu_vuc || e.phong || e.nhom || (e.thuoc_tinh && (e.thuoc_tinh.khu_vuc || e.thuoc_tinh.phong || e.thuoc_tinh.area)) || '');
     const ten = (e) => String(e.ten && e.ten !== e.id ? e.ten : e.id || 'Thiết bị');
     const canDuyet = ds.filter((e) => e.rui_ro === 'nguy_hiem');
@@ -202,7 +206,7 @@ class Component extends DCLogic {
     };
     const dong = (e) => ({ ten: ten(e), khuVuc: khuVuc(e), chon: chon.has(e.id), khoa: !!s.mdDang,
       doiChon: () => { if (this.state.mdDang) return; const moi = new Set(this.state.mdChon || []); if (moi.has(e.id)) moi.delete(e.id); else moi.add(e.id); this.setState({ mdChon: [...moi], mdHoi: false }); } });
-    v.mdHien = laQt;
+    v.mdHien = laQt && ds.some((e) => e.rui_ro === 'nguy_hiem' || e.rui_ro_mac_dinh === 'nguy_hiem');
     v.mdSo = canDuyet.length;
     v.mdMo = !!s.mdMo;
     v.mdMoChu = s.mdMo ? 'true' : 'false';
@@ -250,7 +254,7 @@ class Component extends DCLogic {
       await K.khu.napDuLieu(this);
     };
     // Danh sách đã hạ không lọc theo tính năng: thiết bị hết tính năng vẫn phải đặt lại được mức duyệt.
-    const daHa = (s.thucThe || []).filter((e) => e && e.rui_ro_mac_dinh === 'nguy_hiem' && e.rui_ro === 'ghi');
+    const daHa = ds.filter((e) => e.rui_ro_mac_dinh === 'nguy_hiem' && e.rui_ro === 'ghi');
     v.mdDaHa = daHa.map((e) => ({ ten: ten(e), khuVuc: khuVuc(e),
       hoiLai: async () => {
         this.setState({ mdDang: true });

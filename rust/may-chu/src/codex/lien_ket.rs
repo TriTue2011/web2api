@@ -170,18 +170,41 @@ impl Codex {
     /// Tài khoản vừa tạm dừng: mã và trang cấp quyền đang chờ hết hiệu lực.
     pub(super) fn huy_lien_ket(&self, email: &std::collections::BTreeSet<String>) {
         self.lien_ket.khoa_web().retain(|_, l| !email.contains(&l.email));
-        self.lien_ket.khoa().retain(|e, l| !(matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase())));
+        for (e, l) in self.lien_ket.khoa().iter_mut() {
+            if matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase()) {
+                // Huỷ lượt cũ nhưng giữ lý do để người đang chờ đọc được.
+                l.so = rand::random();
+                l.tien_do = TienDoLienKet::Loi {
+                    ma_loi: "tam_dung".into(),
+                    huong_dan: "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into(),
+                };
+            }
+        }
     }
 
     /// Chỗ chung của cả hai cách liên kết, nên chặn tài khoản đang tạm dừng ở đây.
+    /// Chờ khoá làm mới mà không giữ `tt`; có khoá rồi mới lấy `tt` và giữ liên tục qua
+    /// kiểm tạm dừng, thêm/cập nhật phiên, cập nhật models và ghi đĩa. Tạm dừng trong lúc
+    /// chờ khoá thì trả lỗi trước mọi thay đổi, không sửa trước rồi hoàn tác.
+    #[tracing::instrument(name = "luu_phien_lien_ket", level = "debug", skip_all)]
     async fn nhan_va_luu(&self, t: &TokenMoi) -> Result<(), Dung> {
         let email = email_cua(&claims(&t.access)).to_lowercase();
-        if self.khoa_tt().tam_dung.contains(&email) {
-            return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
-        }
-        self.nhan_token(t).await;
+        let khoa = {
+            let mut tt = self.khoa_tt();
+            if tt.tam_dung.contains(&email) {
+                return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
+            }
+            // Lấy khoá của đúng bản ghi sẽ cập nhật, không chỉ khớp email.
+            tt.cung_tai_khoan(t).map(|tk| tk.khoa_lam_moi.clone())
+                .unwrap_or_else(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        };
+        let _giu = khoa.lock().await;
         let kq = {
             let mut tt = self.khoa_tt();
+            if tt.tam_dung.contains(&email) {
+                return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
+            }
+            tt.them_hoac_cap_nhat(t);
             let ds: Vec<String> = tt.ds.iter().filter(|t| t.email().eq_ignore_ascii_case(&email)).map(|t| t.ma().to_string()).collect();
             ds.iter().for_each(|ma| tt.models.hoi_lai_ngay(ma));
             self.luu(&mut tt)
