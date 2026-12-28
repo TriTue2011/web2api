@@ -886,6 +886,59 @@ async fn test_crud_nhieu_nguon_va_chan_chinh() {
 }
 
 #[tokio::test]
+async fn test_nguon_phu_hien_trong_danh_sach_va_than_khong_json_bi_415() {
+    let tmp = ThuMucTam::tao("phu-danh-sach");
+    fs::write(
+        tmp.path().join("nguon_git_nguon.json"),
+        serde_json::to_vec(&json!({ "nguon": [{ "id": "phu-1", "repo": "owner/extra" }] })).expect("json"),
+    )
+    .expect("ghi nguồn phụ");
+    fs::write(
+        tmp.path().join("nguon_git_trang_thai_nguon.json"),
+        serde_json::to_vec(&json!({
+            "nguon": {
+                "phu-1": {
+                    "commit": { "sha": SHA_COMMIT_1 },
+                    "modules": [{ "id": "demo-mod", "ten": "Demo Module", "tree_sha": SHA_TREE_1, "phien_ban": "1.0.0" }]
+                }
+            }
+        }))
+        .expect("json"),
+    )
+    .expect("ghi trạng thái nguồn phụ");
+    let (state, router) = tao_app(tmp.path(), None);
+    let tb = state.nguon_git.thong_bao(&state);
+    assert!(
+        tb["danh_sach"]
+            .as_array()
+            .expect("danh_sach")
+            .iter()
+            .any(|x| x["id"] == "demo-mod" && x["trang_thai"] == "moi")
+    );
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/nguon-git/cai/demo-mod")
+        .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT}"))
+        .header(header::CONTENT_TYPE, "text/plain")
+        .body(Body::from("{\"sha_commit\":\"abc\"}"))
+        .expect("build req");
+    let resp = router.clone().oneshot(req).await.expect("oneshot");
+    assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn test_cau_hinh_nguon_phu_hong_duoc_giu_sang_hong() {
+    let tmp = ThuMucTam::tao("phu-hong");
+    fs::write(tmp.path().join("nguon_git_nguon.json"), "{hong").expect("ghi tệp hỏng");
+    let (_state, router) = tao_app(tmp.path(), None);
+    let (st, _, j) = gui_req(&router, Method::GET, "/api/nguon-git/nguon", Some(KHOA_QT), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(j["nguon"].as_array().expect("nguon array").len(), 0);
+    assert!(tmp.path().join("nguon_git_nguon.json.hong").exists());
+}
+
+#[tokio::test]
 async fn test_put_luu_token_hong_thi_hoan_tac_cau_hinh() {
     let tmp = ThuMucTam::tao("put-token-hong");
     let (_state, router) = tao_app(tmp.path(), None);
