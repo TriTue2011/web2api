@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::module_rust::{sach, vo_hinh};
+use crate::module_rust::sach;
 use crate::quan_tri::thiet_bi::{cac_hanh_dong_ho_tro, lay_luoc_do_tham_so};
 
 /// Mỗi mục hiện nhiều nhất ngần này hành động; phần còn lại AI tự tìm.
@@ -263,9 +263,17 @@ pub(super) fn ta_tham_so(ts: &Map<String, Value>) -> String {
 /// Chữ sắp gửi đi, viết cho người duyệt: cả phần bị cắt lẫn ký tự mắt không thấy đều được nêu ra, vì chúng vẫn nằm trong bản gửi.
 fn hien_du(s: &str, dai: usize) -> String {
     let mot = s.replace(['\n', '\r', '\t'], " ");
-    let (an, thay): (Vec<char>, Vec<char>) = mot.chars().partition(|c| c.is_control() || vo_hinh(*c));
-    let ra = cat_bao_con(thay.into_iter().collect::<String>().trim(), dai);
-    if an.is_empty() { ra } else { format!("{ra} (CÓ {} KÝ TỰ ẨN)", an.len()) }
+    let mut an = 0;
+    let mut thay = String::new();
+    for (c, vo_hinh) in super::super::xet_vo_hinh(&mot) {
+        if c.is_control() || vo_hinh {
+            an += 1;
+        } else {
+            thay.push(c);
+        }
+    }
+    let ra = cat_bao_con(thay.trim(), dai);
+    if an == 0 { ra } else { format!("{ra} (CÓ {an} KÝ TỰ ẨN)") }
 }
 
 fn cat_bao_con(s: &str, dai: usize) -> String {

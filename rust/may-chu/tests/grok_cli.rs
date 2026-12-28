@@ -47,6 +47,13 @@ for dong in sys.stdin:
             os.remove(treo); ghi(treo_mo=email); time.sleep(10)
         if email == "chet": os.remove(tep); hong(i, -32000, "revoked"); continue
         if email == "mang": hong(i, -32000, "refresh failed"); continue
+        if os.path.exists(os.path.join(goc, "model-rong")):
+            ghi(model_rong=time.monotonic())
+            cho = os.path.join(goc, "model-rong-cho")
+            if os.path.exists(cho):
+                os.remove(cho); time.sleep(0.8)
+            gui(id=i, result={"sessionId": "s1", "models": {"availableModels": []}})
+            continue
         model = "grok-moi" if email == "modelmoi" else "grok-4.7"
         gui(id=i, result={"sessionId": "s1", "models": {"currentModelId": model, "availableModels": [{"modelId": model, "name": "Grok 4.7"}]}})
     elif m == "session/prompt":
@@ -297,6 +304,80 @@ async fn tam_dung_grok_khong_mo_cli_va_bo_dung_chat_duoc_ngay() {
     assert_eq!(ma, 200, "{v}");
     assert_eq!(v["choices"][0]["message"]["content"], format!("chào {ten_a}"));
     assert!(m.so()[truoc..].iter().any(|x| x["tk"] == ten_a));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn model_rong_thi_hoi_lai_co_nghi_tang_dan_va_nhan_model_khi_co() {
+    let (m, state) = May::moi_kiem_tam_dung();
+    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "grok-cli").expect("Grok CLI");
+    let rong = m.goc.join("bin/model-rong");
+    fs::write(&rong, "").expect("kịch bản");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        m.them("modelrong").await;
+        while !m.so().iter().any(|x| x["model_rong"].is_number()) {
+            assert!(n.danh_sach_models().is_empty());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        // Xem liên tục cũng không được bỏ qua quãng nghỉ của lượt nền.
+        // Cửa sổ hai giây neo vào mốc CLI mở phiên đầu, không neo vào lúc test đọc thấy log.
+        let luc_dau = m.so().iter().filter_map(|x| x["model_rong"].as_f64()).next().expect("mốc đầu");
+        let den = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < den {
+            assert!(n.danh_sach_models().is_empty());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let so = m.so();
+        let mo = so.iter().filter(|x| x["phien"].is_object()).count();
+        let luc: Vec<_> = so.iter().filter_map(|x| x["model_rong"].as_f64())
+            .filter(|t| *t < luc_dau + 2.0).collect();
+        assert_eq!(luc.len(), 3, "số phiên trong hai giây từ phiên đầu: {luc:?}");
+        assert!(luc[1] - luc[0] >= 0.29, "hỏi lại ngay: {luc:?}");
+        assert!(luc[2] - luc[1] >= 0.59, "không tăng quãng nghỉ: {luc:?}");
+
+        fs::remove_file(&rong).expect("đã có model");
+        // Không gọi API để kích lượt mới trong lúc chờ CLI mở lại.
+        while m.so().iter().filter(|x| x["phien"].is_object()).count() == mo {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        while !n.danh_sach_models().iter().any(|x| x.id == "grok-cli/grok-4.7") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(m.so().iter().filter(|x| x["phien"].is_object()).count(), mo + 1);
+    }).await.expect("phải tự hỏi lại và nhận model");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tam_dung_trong_luc_nghi_hoi_model_thi_khong_mo_lai_phien() {
+    let (m, state) = May::moi_kiem_tam_dung();
+    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "grok-cli").expect("Grok CLI");
+    let ten = "modelrongdung";
+    let email = format!("{ten}@example.com");
+    let rong = m.goc.join("bin/model-rong");
+    fs::write(&rong, "").expect("kịch bản");
+    // CLI giữ phiên đầu lại một lúc để test đặt tạm dừng chắc chắn trước khi lượt nền nghỉ xong.
+    fs::write(m.goc.join("bin/model-rong-cho"), "").expect("kịch bản chờ");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        m.them(ten).await;
+        while !m.so().iter().any(|x| x["model_rong"].is_number()) {
+            assert!(n.danh_sach_models().is_empty());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tam_dung_grok(&state, &[&email]);
+        fs::remove_file(&rong).expect("đã có model");
+        // Qua cả lúc CLI trả rỗng lẫn quãng nghỉ 300 ms sau đó.
+        for _ in 0..40 {
+            assert!(n.danh_sach_models().is_empty());
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        assert_eq!(m.so().iter().filter(|x| x["phien"].is_object()).count(), 1);
+
+        tam_dung_grok(&state, &[]);
+        while !n.danh_sach_models().iter().any(|x| x.id == "grok-cli/grok-4.7") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(m.so().iter().filter(|x| x["phien"].is_object()).count(), 2);
+    }).await.expect("bỏ dừng phải hỏi được model");
 }
 
 #[tokio::test(flavor = "multi_thread")]

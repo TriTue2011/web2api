@@ -45,6 +45,63 @@ async fn may_ngoai(State(thay): State<Arc<Mutex<Vec<String>>>>, yc: Request) -> 
     }
     match u.path() {
         "/lua" => html(TRANG_LUA),
+        "/w/api.php" if q("srsearch") == "câu riêng giả" => (StatusCode::SERVICE_UNAVAILABLE, "câu riêng giả từ máy ngoài").into_response(),
+        "/w/api.php" if q("action") == "query" && q("list") == "search" && q("srlimit") == "5"
+            && q("format") == "json" && q("formatversion") == "2" => {
+            let ds = match q("srsearch").as_str() {
+                "Hồ & #/?=+" => vec![
+                    json!({"ns": 0, "title": "Hồ Hoàn Kiếm", "pageid": 15360, "snippet": "<span class=\"searchmatch\">Hồ</span> Hoàn Kiếm (…)", "timestamp": "2026-11-12T08:52:04Z"}),
+                    json!({"ns": 0, "title": "Hồ thứ hai", "pageid": 2, "snippet": "<b>Đoạn</b> trích\nthứ hai\u{200b}", "timestamp": "2026-11-12T08:52:04Z"}),
+                ],
+                "nhiều bài" => (1..=6).map(|i| json!({"ns": 0, "title": format!("Bài {i}"), "pageid": i, "snippet": "Trích"})).collect(),
+                "hỏng mở đầu" => vec![json!({"ns": 0, "title": "Bài hỏng", "pageid": 9, "snippet": "Trích còn nguyên"})],
+                "không có" => Vec::new(),
+                _ => return StatusCode::BAD_REQUEST.into_response(),
+            };
+            axum::Json(json!({"query": {"search": ds}})).into_response()
+        }
+        "/api/rest_v1/page/summary/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm" => axum::Json(json!({
+            "type": "standard", "title": "Hồ Hoàn Kiếm", "extract": "Mở đầu bài về hồ.\u{200b}",
+            "content_urls": {"desktop": {"page": "https://vi.wikipedia.org/wiki/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm"}}
+        })).into_response(),
+        "/api/rest_v1/page/summary/A%2FB%3F%23" if u.query().is_none() => axum::Json(json!({
+            "type": "disambiguation", "title": "A/B?#", "extract": "Several meanings.",
+            "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/A/B%3F%23"}}
+        })).into_response(),
+        "/api/rest_v1/page/summary/B%C3%A0i_h%E1%BB%8Fng" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        // Tên đổi hướng: Wikipedia thật trả chuyển hướng sang bài đích, không kèm tên nguồn trong thân.
+        "/api/rest_v1/page/summary/H%E1%BB%93_G%C6%B0%C6%A1m" => (StatusCode::FOUND,
+            [("location", "/api/rest_v1/page/summary/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm")]).into_response(),
+        "/api/rest_v1/page/summary/%C3%9F" => axum::Json(json!({
+            "type": "standard", "title": "ß", "extract": "Eszett.",
+            "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/%C3%9F"}}
+        })).into_response(),
+        "/api/rest_v1/page/summary/Gan_dung" => axum::Json(json!({
+            "type": "standard", "title": "Bài khác", "extract": "Không được lấy đoạn này.",
+            "content_urls": {"desktop": {"page": "https://vi.wikipedia.org/wiki/Khac"}}
+        })).into_response(),
+        "/api/query" if q("search_query") == "all:đề AND all:tài AND all:C#/?=+" && q("max_results") == "1" => {
+            let xml = format!(
+                "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry>\
+                 <id>http://arxiv.org/abs/1907.00124v1</id><title>Bài\nnghiên cứu\u{200b}</title>\
+                 <published>2019-07-01T12:00:00Z</published><summary>{}Phần thừa</summary>\
+                 <author><name>Tác giả A</name></author><author><name>Tác giả B</name></author>\
+                 <author><name>Tác giả C</name></author><author><name>Tác giả D</name></author></entry>\
+                 <entry><id>http://arxiv.org/abs/1907.00125v1</id><title>Bài thứ hai</title>\
+                 <published>2019-07-02T12:00:00Z</published><summary>Khác</summary>\
+                 <author><name>Tác giả E</name></author></entry></feed>", "ạ".repeat(600));
+            ([("content-type", "application/atom+xml; charset=utf-8")], xml).into_response()
+        }
+        "/api/query" if q("search_query") == "all:không AND all:có" && q("max_results") == "5" =>
+            ([("content-type", "application/atom+xml")], "<feed xmlns=\"http://www.w3.org/2005/Atom\"></feed>").into_response(),
+        "/api/query" if q("search_query") == "all:\"machine learning\" AND all:review" && q("max_results") == "5" => {
+            let xml = "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry>\
+                 <id>http://arxiv.org/abs/2001.00001v1</id><title>Machine learning review</title>\
+                 <published>2020-01-01T00:00:00Z</published><summary>Tổng quan.</summary>\
+                 <author><name>Tác giả F</name></author></entry></feed>";
+            ([("content-type", "application/atom+xml")], xml).into_response()
+        }
+        "/api/query" => (StatusCode::SERVICE_UNAVAILABLE, q("search_query")).into_response(),
         "/dai" => html(format!("<title>Dài</title><body><p>{}</p>", "ạ".repeat(7000))),
         "/doi" => {
             let luot = thay.lock().expect("khoá").iter().filter(|d| d.as_str() == "/doi").count();
@@ -137,6 +194,13 @@ impl Canh {
             assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/tracuu.{id}/xac-nhan"), json!({})).await.0, 200, "{id}");
         }
         Self { st, tam, goc, thay }
+    }
+
+    async fn hoc_lieu() -> Self {
+        let c = Self::dung("").await;
+        let (ma, v) = qt(&c.st, "POST", "/api/thiet-bi/tracuu.hoc_lieu/xac-nhan", json!({})).await;
+        assert_eq!(ma, 200, "{v}");
+        c
     }
 
     async fn lam(&self, muc: &str, viec: &str, ts: Value) -> (u16, Value) {
@@ -236,6 +300,145 @@ async fn khong_khoa_401_khoa_khach_403() {
         assert_eq!(goi(&c.st, "POST", &d, Some(&khoa), than).await.0, 403, "{hd}");
     }
     assert!(c.da_thay().is_empty(), "bị từ chối thì không gọi ra ngoài");
+}
+
+#[tokio::test]
+async fn hoc_lieu_khong_khoa_401_khoa_khach_403() {
+    let c = Canh::hoc_lieu().await;
+    let khach = khoa_khach(&c.tam);
+    let duong = "/api/thiet-bi/tracuu.hoc_lieu/hanh-dong";
+    let viec = [
+        ("bach_khoa", json!({"cau_hoi": "Hồ & #/?=+"})),
+        ("doc_bai", json!({"tieu_de": "Hồ Hoàn Kiếm"})),
+        ("nghien_cuu", json!({"cau_hoi": "đề tài & C#/?=+", "so": 1})),
+    ];
+    for (hd, ts) in &viec {
+        let than = json!({"hanh_dong": hd, "tham_so": ts});
+        assert_eq!(goi(&c.st, "POST", duong, None, than.clone()).await.0, 401, "{hd}");
+        assert_eq!(goi(&c.st, "POST", duong, Some(&khach), than).await.0, 403, "{hd}");
+    }
+    let khoa = format!("w2a_{}", "q".repeat(43));
+    c.tam.ghi("khoa_khach.json", &json!({"khoa": [{"id": "kh_hoc", "nhan": "khách", "bat": true, "pham_vi": ["thiet_bi:ghi"], "bam": bam_sha256(khoa.as_bytes()), "so_luot": 0}]}));
+    for (hd, ts) in &viec {
+        let than = json!({"hanh_dong": hd, "tham_so": ts});
+        assert_eq!(goi(&c.st, "POST", duong, Some(&khoa), than).await.0, 403, "{hd}");
+    }
+    assert!(c.da_thay().is_empty());
+}
+
+#[tokio::test]
+async fn bach_khoa_bo_the_va_chi_mo_bai_dau() {
+    let c = Canh::hoc_lieu().await;
+    let (ma, v) = c.lam("hoc_lieu", "bach_khoa", json!({"cau_hoi": "Hồ & #/?=+"})).await;
+    assert_eq!((ma, v["nguon_ngoai"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(v["trinh_bay"], "# Wikipedia\n---\n1. Hồ Hoàn Kiếm\n↳ Hồ Hoàn Kiếm (…)\n2. Hồ thứ hai\n↳ Đoạn trích thứ hai\n---\n💡 Mở đầu bài đầu tiên: Mở đầu bài về hồ. — https://vi.wikipedia.org/wiki/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm");
+    let chu = v.to_string();
+    assert!(!chu.contains("<span") && !chu.contains("</span>") && !chu.contains("searchmatch") && !chu.contains("<b>") && !chu.contains('\u{200b}'), "{v}");
+    assert_eq!(c.da_thay(), ["/w/api.php", "/api/rest_v1/page/summary/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm"]);
+
+    let (ma, v) = c.lam("hoc_lieu", "bach_khoa", json!({"cau_hoi": "nhiều bài", "tieng": "vi"})).await;
+    let chu = v["trinh_bay"].as_str().expect("trình bày");
+    assert!(ma == 200 && chu.contains("5. Bài 5") && !chu.contains("Bài 6") && chu.contains("Không thấy đúng bài đầu tiên"), "{v}");
+    assert_eq!(c.da_thay(), ["/w/api.php", "/api/rest_v1/page/summary/B%C3%A0i_1"]);
+
+    let (ma, v) = c.lam("hoc_lieu", "bach_khoa", json!({"cau_hoi": "không có"})).await;
+    assert!(ma == 200 && v["nguon_ngoai"] == true && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Không thấy")), "{v}");
+    assert_eq!(c.da_thay(), ["/w/api.php"]);
+
+    // Mở đầu bài đầu hỏng thì danh sách đã tìm được vẫn còn.
+    let (ma, v) = c.lam("hoc_lieu", "bach_khoa", json!({"cau_hoi": "hỏng mở đầu"})).await;
+    let chu = v["trinh_bay"].as_str().expect("trình bày");
+    assert!(ma == 200 && chu.contains("1. Bài hỏng") && chu.contains("Trích còn nguyên")
+        && chu.contains("Chưa đọc được phần mở đầu"), "{v}");
+}
+
+#[tokio::test]
+async fn doc_bai_dung_tieu_de_tieng_va_duong_dan() {
+    let c = Canh::hoc_lieu().await;
+    let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": "Hồ Hoàn Kiếm"})).await;
+    assert_eq!((ma, v["nguon_ngoai"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(v["tieu_de"], "Hồ Hoàn Kiếm");
+    assert_eq!(v["mo_dau"], "Mở đầu bài về hồ.");
+    assert_eq!(v["dia_chi"], "https://vi.wikipedia.org/wiki/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm");
+    assert_eq!(v["trinh_bay"], "# Wikipedia\n---\n1. Hồ Hoàn Kiếm\n↳ Mở đầu bài về hồ.\n---\n💡 https://vi.wikipedia.org/wiki/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm");
+
+    let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": "A/B?#", "tieng": "en"})).await;
+    assert!(ma == 200 && v["nguon_ngoai"] == true && v["mo_dau"] == "Several meanings.", "{v}");
+    assert_eq!(v["dia_chi"], "https://en.wikipedia.org/wiki/A/B%3F%23");
+    assert!(v["trinh_bay"].as_str().is_some_and(|s| s.contains("Trang định hướng")), "{v}");
+    assert_eq!(c.da_thay(), ["/api/rest_v1/page/summary/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm", "/api/rest_v1/page/summary/A%2FB%3F%23"]);
+
+    for ten in ["Khong co", "Gan dung"] {
+        let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": ten})).await;
+        assert!(ma == 200 && v["nguon_ngoai"] == true && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Không thấy")), "{v}");
+        assert!(v["dia_chi"].is_null() && !v.to_string().contains("Không được lấy đoạn này"), "{v}");
+    }
+    assert_eq!(c.da_thay(), ["/api/rest_v1/page/summary/Khong_co", "/api/rest_v1/page/summary/Gan_dung"]);
+
+    // Gạch dưới lặp và dấu tách rời vẫn đúng bài; tên đổi hướng được nhận và báo rõ.
+    for ten in ["Hồ__Hoàn_Kiếm", "Ho\u{302}\u{300}  Hoàn Kiếm"] {
+        let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": ten})).await;
+        assert!(ma == 200 && v["tieu_de"] == "Hồ Hoàn Kiếm" && v["doi_huong_tu"].is_null(), "{ten}: {v}");
+    }
+    let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": "Hồ Gươm"})).await;
+    assert!(ma == 200 && v["tieu_de"] == "Hồ Hoàn Kiếm" && v["doi_huong_tu"] == "Hồ Gươm", "{v}");
+    assert!(v["trinh_bay"].as_str().is_some_and(|s| s.contains("«Hồ Gươm» đổi hướng tới bài này")), "{v}");
+
+    // ß không bị viết hoa thành SS thành tên bài khác.
+    let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": "ß", "tieng": "en"})).await;
+    assert!(ma == 200 && v["tieu_de"] == "ß" && v["doi_huong_tu"].is_null(), "{v}");
+}
+
+#[tokio::test]
+async fn hoc_lieu_tu_choi_tham_so_sai_truoc_khi_goi_mang() {
+    let c = Canh::hoc_lieu().await;
+    for (hd, ts) in [
+        ("bach_khoa", json!({"cau_hoi": "x", "tieng": "fr"})),
+        ("doc_bai", json!({"tieu_de": "x", "tieng": "vi.example"})),
+        ("nghien_cuu", json!({"cau_hoi": "x", "so": 0})),
+        ("nghien_cuu", json!({"cau_hoi": "() - \"&\""})),
+        ("nghien_cuu", json!({"cau_hoi": "x", "so": 11})),
+    ] {
+        let (ma, v) = c.lam("hoc_lieu", hd, ts).await;
+        assert!((400..500).contains(&ma) || ma == 502, "{hd}: {ma} {v}");
+    }
+    assert!(c.da_thay().is_empty());
+}
+
+#[tokio::test]
+async fn nghien_cuu_doc_atom_gioi_han_tac_gia_va_ky_tu() {
+    let c = Canh::hoc_lieu().await;
+    let luc = std::time::Instant::now();
+    let (ma, v) = c.lam("hoc_lieu", "nghien_cuu", json!({"cau_hoi": "đề tài & C#/?=+", "so": 1})).await;
+    assert_eq!((ma, v["nguon_ngoai"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(v["trinh_bay"], format!("# arXiv\n---\n1. Bài nghiên cứu (Tác giả A, Tác giả B, Tác giả C và cộng sự, 2019-07-01)\n↳ {} — https://arxiv.org/abs/1907.00124v1", "ạ".repeat(600)));
+    assert_eq!(c.da_thay(), ["/api/query"]);
+
+    let (ma, v) = c.lam("hoc_lieu", "nghien_cuu", json!({"cau_hoi": "không có"})).await;
+    assert!(ma == 200 && v["nguon_ngoai"] == true && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Không thấy")), "{v}");
+    assert!(luc.elapsed() >= std::time::Duration::from_millis(2800), "hai lượt hỏi arXiv quá gần nhau");
+    assert_eq!(c.da_thay(), ["/api/query"]);
+
+    // Cụm trong ngoặc kép giữ nguyên thành một điều kiện tìm, không bị chèn AND vào giữa.
+    let (ma, v) = c.lam("hoc_lieu", "nghien_cuu", json!({"cau_hoi": "\"machine learning\" review"})).await;
+    assert!(ma == 200 && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Machine learning review")), "{v}");
+    assert_eq!(c.da_thay(), ["/api/query"]);
+}
+
+#[tokio::test]
+async fn hoc_lieu_nguon_hong_khong_chep_cau_hoi() {
+    let c = Canh::hoc_lieu().await;
+    for (hd, loi) in [
+        ("bach_khoa", "Không lấy được bài từ Wikipedia, thử lại sau."),
+        ("nghien_cuu", "Không lấy được bài từ arXiv, thử lại sau."),
+    ] {
+        let (ma, v) = c.lam("hoc_lieu", hd, json!({"cau_hoi": "câu riêng giả"})).await;
+        let chu = v.to_string();
+        assert!(ma == 502 && chu.contains(loi) && !chu.contains("câu riêng giả") && !chu.contains("máy ngoài"), "{hd}: {ma} {v}");
+    }
+    assert_eq!(c.da_thay(), ["/w/api.php", "/api/query"]);
+    let nk = qt(&c.st, "GET", "/api/nhat-ky", Value::Null).await.1.to_string();
+    assert!(nk.contains("tracuu.hoc_lieu") && !nk.contains("câu riêng giả"), "{nk}");
 }
 
 #[tokio::test]
