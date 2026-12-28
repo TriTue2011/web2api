@@ -52,6 +52,7 @@ impl NguoiHoi {
         &self, neu: Option<&str>, viec: &str, loc: fn(&dyn NhaCungCapChat) -> bool, mut than: Value, nhan: impl Fn(&Value) -> Option<T>,
     ) -> Result<(String, T), LoiApi> {
         let mut loi = LoiApi::new(503, format!("Chưa có nhà cung cấp nào {viec} được. Hãy thêm tài khoản ở Hệ thống → AI."), Some("api_error"), Some("no_account_available"));
+        let mut da_goi = false;
         for model in neu.map_or_else(|| self.ung_vien("chat", loc), |m| vec![m.to_string()]) {
             let cong = match self.cong("chat", viec, &model, loc) {
                 Ok(c) => c,
@@ -61,6 +62,7 @@ impl NguoiHoi {
                 }
             };
             than["model"] = json!(model);
+            da_goi = true;
             loi = match cong.chat(&than, false).await {
                 Ok(PhanHoiChat::Json(raw)) => {
                     let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
@@ -73,7 +75,8 @@ impl NguoiHoi {
                 Err(e) => e,
             };
         }
-        if crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
+        // Đã gọi nguồn nội bộ thật thì giữ lỗi của lượt gọi, không thay bằng lỗi chế độ riêng tư.
+        if !da_goi && crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
             return Err(crate::rieng_tu::chi_trong_nha::loi_chi_trong_nha());
         }
         Err(loi)
@@ -83,6 +86,7 @@ impl NguoiHoi {
     pub(crate) async fn ve(&self, loi_nhan: &str, anh: Option<&[u8]>) -> Result<Vec<u8>, LoiApi> {
         let (kn, viec) = if anh.is_some() { ("anh_sua", "sửa ảnh") } else { ("anh", "vẽ ảnh") };
         let mut loi = LoiApi::new(503, format!("Chưa có nhà cung cấp nào {viec} được. Hãy thêm tài khoản ở Hệ thống → AI."), Some("api_error"), Some("no_account_available"));
+        let mut da_goi = false;
         for model in self.ung_vien(kn, |_| true) {
             let cong = match self.cong(kn, viec, &model, |_| true) {
                 Ok(c) => c,
@@ -91,6 +95,7 @@ impl NguoiHoi {
                     continue;
                 }
             };
+            da_goi = true;
             let kq = match anh {
                 None => cong.goi_kha_nang(kn, &json!({"model": model, "prompt": loi_nhan, "n": 1, "response_format": "b64_json"})).await,
                 Some(a) => {
@@ -110,7 +115,7 @@ impl NguoiHoi {
                 Err(e) => loi = e,
             }
         }
-        if crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
+        if !da_goi && crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
             return Err(crate::rieng_tu::chi_trong_nha::loi_chi_trong_nha());
         }
         Err(loi)
