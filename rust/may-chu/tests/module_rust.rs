@@ -155,6 +155,194 @@ async fn telegram_cai_gui_doi_go_deu_co_hieu_luc_ngay() {
 }
 
 #[tokio::test]
+async fn truong_bi_mat_cu_doi_sang_chuoi_khong_con_ghi_de() {
+    use may_chu::kho_module::{CauHinhGhep, doc_modules_json_chat};
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let mut ghep = CauHinhGhep::default();
+    ghep.ghep(json!({"muc": "bi-mat-gia-cu"}).as_object().expect("đối tượng"), |_| "bi_mat")
+        .expect("ghép bí mật");
+    ghep.luu(ch, "thu-gia").expect("lưu lần đầu");
+    assert!(!tam.doc("bi_mat/thu-gia.json").is_empty());
+
+    ghep.ghep(json!({"muc": "chuỗi mới"}).as_object().expect("đối tượng"), |_| "chuoi")
+        .expect("đổi kiểu");
+    ghep.luu(ch, "thu-gia").expect("lưu lần sau");
+    let ds = doc_modules_json_chat(&ch.data_dir).expect("đọc lại");
+    let muc = ds.iter().find(|m| m["id"] == "thu-gia").expect("module");
+    assert_eq!(muc["cau_hinh_cong_khai"]["muc"], "chuỗi mới");
+    assert!(!ch.data_dir.join("bi_mat/thu-gia.json").exists());
+}
+
+#[tokio::test]
+async fn luu_tu_xa_loi_xoa_bi_mat_khong_doi_dia_chi() {
+    use may_chu::kho_module::{doc_tu_xa_json, luu_tu_xa};
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let mut ban_ghi = json!({
+        "id": "xa-gia", "ten": "Nguồn giả", "tien_to": "gia",
+        "base_url": "https://cu.invalid/v1"
+    }).as_object().expect("đối tượng").clone();
+    luu_tu_xa(ch, ban_ghi.clone(), Some("khoa-gia-cu"), None).expect("lưu lần đầu");
+    let cu = doc_tu_xa_json(&ch.data_dir).expect("đọc lần đầu");
+    let tep = ch.data_dir.join("bi_mat/xa-gia.json");
+    let bm_cu = std::fs::read(&tep).expect("đọc bí mật cũ");
+
+    // Khi ghi tu_xa.json thất bại (thư mục dữ liệu chỉ đọc), bí mật cũ phải được khôi phục.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let quyen_cu = std::fs::metadata(&ch.data_dir).expect("metadata").permissions();
+        std::fs::set_permissions(&ch.data_dir, std::fs::Permissions::from_mode(0o500))
+            .expect("đặt chỉ đọc");
+        let kiem_tep = ch.data_dir.join(".kiem_ghi_tu_xa");
+        let bi_chan = std::fs::write(&kiem_tep, b"").is_err();
+        if !bi_chan {
+            let _ = std::fs::remove_file(&kiem_tep);
+        }
+        let mut doi = ban_ghi.clone();
+        doi.insert("base_url".to_string(), json!("https://moi.invalid/v1"));
+        let kq = if bi_chan {
+            Some(luu_tu_xa(ch, doi, Some("khoa-gia-moi"), None))
+        } else {
+            None
+        };
+        std::fs::set_permissions(&ch.data_dir, quyen_cu).expect("khôi phục quyền");
+        if let Some(kq) = kq {
+            assert!(kq.is_err(), "ghi tu_xa.json phải lỗi khi thư mục chỉ đọc");
+            assert_eq!(doc_tu_xa_json(&ch.data_dir).expect("đọc lại"), cu);
+            assert_eq!(std::fs::read(&tep).expect("đọc bí mật sau hoàn tác"), bm_cu);
+        }
+    }
+
+    std::fs::remove_file(&tep).expect("bỏ tệp giả");
+    std::fs::create_dir(&tep).expect("dựng lỗi tệp bí mật");
+    ban_ghi.insert("base_url".to_string(), json!("https://moi.invalid/v1"));
+    assert!(luu_tu_xa(ch, ban_ghi, None, None).is_err());
+    assert_eq!(doc_tu_xa_json(&ch.data_dir).expect("đọc lại"), cu);
+}
+
+#[test]
+fn tu_xa_tu_choi_truy_van_chua_khoa() {
+    use may_chu::kho_module::kiem_ban_ghi_tu_xa;
+
+    let mut than = json!({
+        "id": "xa-gia", "ten": "Nguồn giả", "tien_to": "gia",
+        "base_url": "https://nguon.invalid/v1"
+    });
+    assert!(kiem_ban_ghi_tu_xa(than.as_object().expect("đối tượng"), None).is_ok());
+    than["base_url"] = json!("https://nguon.invalid/v1?api_key=khoa-gia-rieng");
+    let loi = kiem_ban_ghi_tu_xa(than.as_object().expect("đối tượng"), None)
+        .expect_err("không nhận truy vấn");
+    assert!(loi.contains("base_url") && !loi.contains("khoa-gia-rieng"));
+}
+
+#[tokio::test]
+async fn xoa_lai_tu_xa_don_bi_mat_sot_nhung_giu_bi_mat_cuc_bo() {
+    use may_chu::kho_module::xoa_tu_xa;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let goc = &st.cau_hinh.data_dir;
+    tam.ghi("tu_xa.json", &json!({"modules": []}));
+    tam.ghi("modules.json", &json!({"modules": [{"id": "cuc-bo-gia"}]}));
+    tam.ghi("bi_mat/xa-gia.json", &json!({"api_key": "khoa-gia-xa"}));
+    tam.ghi("bi_mat/cuc-bo-gia.json", &json!({"token": "token-gia-cuc-bo"}));
+    let cu = tam.doc("bi_mat/cuc-bo-gia.json");
+    assert!(!cu.is_empty());
+    assert!(xoa_tu_xa(goc, "xa-gia").expect("dọn phần còn sót"));
+    assert!(!goc.join("bi_mat/xa-gia.json").exists());
+    assert!(!xoa_tu_xa(goc, "xa-gia").expect("xoá lại"));
+    assert!(!xoa_tu_xa(goc, "cuc-bo-gia").expect("không xoá nhầm"));
+    assert_eq!(tam.doc("bi_mat/cuc-bo-gia.json"), cu);
+}
+
+#[tokio::test]
+async fn tab_web_theo_thu_muc_da_chon_trong_danh_muc() {
+    use may_chu::kho_module::{quet_catalog, thu_muc_web};
+
+    let tam = Tam::tao(&["telegram-bot"]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let (catalog, _) = quet_catalog(ch);
+    let muc = catalog.get("telegram-bot").expect("module mẫu");
+    let mut mf: Value = serde_json::from_slice(
+        &std::fs::read(muc.thu_muc.join("manifest.json")).expect("đọc manifest"),
+    ).expect("JSON");
+    mf["tab_web"] = json!({"nhan": "Tab giả", "trang": "web/index.html"});
+    let dir = ch.data_dir.join("modules/telegram-bot-main");
+    std::fs::create_dir_all(dir.join("web")).expect("tạo thư mục web");
+    std::fs::write(dir.join("manifest.json"), mf.to_string()).expect("ghi manifest");
+    std::fs::write(dir.join("web/index.html"), "bản mới").expect("ghi trang");
+    let (catalog, _) = quet_catalog(ch);
+    assert_eq!(catalog["telegram-bot"].thu_muc, dir);
+    let web = thu_muc_web(ch, "telegram-bot").expect("thư mục tab");
+    assert_eq!(std::fs::read_to_string(web.join("index.html")).expect("mở tab"), "bản mới");
+}
+
+#[tokio::test]
+async fn quet_module_bao_loi_nguon_khong_liet_ke_duoc() {
+    use may_chu::kho_module::quet_catalog;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let dir = ch.data_dir.join("modules");
+    if dir.is_dir() {
+        std::fs::remove_dir(&dir).expect("bỏ thư mục rỗng");
+    }
+    let (_, truoc) = quet_catalog(ch);
+    assert!(!truoc.iter().any(|e| e.thu_muc == "du_lieu"));
+    std::fs::write(&dir, b"").expect("dựng nguồn không phải thư mục");
+    let (_, sau) = quet_catalog(ch);
+    assert!(sau.iter().any(|e| e.thu_muc == "du_lieu" && !e.ly_do.is_empty()));
+}
+
+#[tokio::test]
+async fn model_bo_sung_hong_phai_bao_loi_va_khong_ghi_de() {
+    use may_chu::kho_module::{doc_model_bo_sung_chat, kiem_va_luu_model_bo_sung};
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let goc = &st.cau_hinh.data_dir;
+    assert!(doc_model_bo_sung_chat(goc, "xa-gia").expect("chưa có tệp").is_empty());
+    let than = json!({"models": [{"id": "model-gia"}]});
+    kiem_va_luu_model_bo_sung(goc, "xa-gia", &than).expect("lưu model");
+    assert_eq!(doc_model_bo_sung_chat(goc, "xa-gia").expect("đọc model")[0]["id"], "model-gia");
+    let tep = goc.join("model_bo_sung/xa-gia.json");
+    for hong in [r#"{"models":[{"id":"model-gia"}"#, r#"{"models":false}"#] {
+        std::fs::write(&tep, hong).expect("dựng tệp hỏng");
+        assert!(doc_model_bo_sung_chat(goc, "xa-gia").is_err());
+        assert!(kiem_va_luu_model_bo_sung(goc, "xa-gia", &json!({"models": []})).is_err());
+        assert_eq!(std::fs::read_to_string(&tep).expect("đọc lại"), hong);
+    }
+}
+
+#[test]
+fn tu_xa_chi_nhan_bat_dung_kieu_boolean() {
+    use may_chu::kho_module::kiem_ban_ghi_tu_xa;
+
+    let mut than = json!({
+        "id": "xa-gia", "ten": "Nguồn giả", "tien_to": "gia",
+        "base_url": "https://nguon.invalid/v1"
+    });
+    for bat in [json!(true), json!(false)] {
+        than["bat"] = bat.clone();
+        let (muc, _) = kiem_ban_ghi_tu_xa(than.as_object().expect("đối tượng"), None)
+            .expect("nhận boolean");
+        assert_eq!(muc["bat"], bat);
+    }
+    for sai in [json!("false"), json!(0), Value::Null] {
+        than["bat"] = sai;
+        assert!(kiem_ban_ghi_tu_xa(than.as_object().expect("đối tượng"), None).is_err());
+    }
+}
+
+#[tokio::test]
 async fn home_assistant_liet_ke_va_dieu_khien_that() {
     let (goc, gia) = may_gia().await;
     let tam = Tam::tao(&["home-assistant", "telegram-bot", "grok-api"]);
