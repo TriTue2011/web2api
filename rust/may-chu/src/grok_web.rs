@@ -377,7 +377,12 @@ async fn ve(mut ws: Ws, yc: &YeuCau, net: bool, han_du_lieu: Duration) -> Result
         // Dưới 100 % là ảnh nháp.
         if loai == "image" && v["percentage_complete"].as_f64().is_none_or(|p| p >= 100.0) {
             let b = v["blob"].as_str().unwrap_or("");
-            a.du_lieu = B64.decode(b.rsplit(',').next().unwrap_or("")).unwrap_or_default();
+            match B64.decode(b.rsplit(',').next().unwrap_or("")) {
+                Ok(d) => a.du_lieu = d,
+                Err(_) => {
+                    return Err(Hong::DaGui(Box::new(tu_ma_nguon("invalid_upstream_image"))));
+                }
+            }
         } else if loai == "json" && v["current_status"] == "completed" {
             a.xong = true;
             a.kiem_duyet = v["moderated"] == true;
@@ -558,6 +563,7 @@ impl GrokWeb {
         let mut da_loi_may_chu = false;
         for email in self.ung_vien(kn) {
             let Some(tk) = self.tai_khoan_duoc_dung(&email) else { continue };
+            let cookie_cu = tk.cookie.clone();
             crate::luong_dung::bao_phuc_vu(&email);
             let e = match viec(tk).await {
                 Ok(Some(v)) => return Ok(v),
@@ -567,7 +573,12 @@ impl GrokWeb {
             tracing::warn!(module = ID, tinh_nang = kn, loi = ?e, "tài khoản không làm được lượt này");
             let (loi, ly_do) = phan_loai(&e);
             if let Some(l) = ly_do {
-                self.khoa_tt().be.bao_loi(&email, l, kn, None, bay_gio());
+                // Cookie vừa được thay (đăng nhập lại) thì lỗi của phiên cũ không ghi đè trạng thái mới.
+                let mut tt = self.khoa_tt();
+                if tt.ds.iter().any(|t| t.email == email && t.cookie == cookie_cu) {
+                    tt.be.bao_loi(&email, l, kn, None, bay_gio());
+                }
+                drop(tt);
                 loi_cuoi = Some(if loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { loi });
                 continue;
             }
@@ -685,6 +696,10 @@ impl NhaCungCapChat for GrokWeb {
             return Vec::new();
         }
         let m = |id: &str, nhan: &str, kn: &str| ThongTinModel { id: id.into(), nhan: Some(nhan.into()), kha_nang: vec![kn.into()] };
+        // Phiên thiếu mã người dùng chỉ vẽ được: không công bố model chat sẽ luôn trả 503.
+        if self.khoa_tt().ds.iter().all(|t| t.nguoi.is_empty()) {
+            return vec![m("grok/imagine", "Grok Imagine", ANH)];
+        }
         vec![m("grok/auto", "Grok", "chat"), m("grok/fast", "Grok (nhanh)", "chat"), m("grok/imagine", "Grok Imagine", ANH)]
     }
 

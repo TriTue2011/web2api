@@ -229,11 +229,7 @@ impl ThongTinSnapshot {
                                 }
                             }
                         }
-                        if ds.is_empty() {
-                            vec!["chat".to_string()]
-                        } else {
-                            ds
-                        }
+                        ds
                     }
                 }
             } else {
@@ -1058,8 +1054,13 @@ pub fn doc_nguoi_dung_chi_doc(data_dir: &Path) -> Result<Vec<BanGhiNguoiDung>, S
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(arr)) => arr
                 .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect(),
+                .enumerate()
+                .map(|(j, v)| {
+                    v.as_str().map(str::to_string).ok_or_else(|| {
+                        format!("nguoi_dung[{i}]: «pham_vi_toi_da»[{j}] phải là chuỗi")
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
             Some(_) => {
                 return Err(format!(
                     "nguoi_dung[{i}]: «pham_vi_toi_da» phải là danh sách chuỗi"
@@ -1077,9 +1078,28 @@ pub fn doc_nguoi_dung_chi_doc(data_dir: &Path) -> Result<Vec<BanGhiNguoiDung>, S
 }
 
 fn doc_json_tuy_chon(data_dir: &Path, rel: &str) -> Option<Value> {
-    let p = duong_an_toan_trong_goc(data_dir, rel).ok()?;
-    let raw = fs::read(&p).ok()?;
-    serde_json::from_slice(&raw).ok()
+    let p = match duong_an_toan_trong_goc(data_dir, rel) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!(tep = rel, loi = %e, "đường dẫn tệp cấu hình không an toàn, bỏ qua tệp này");
+            return None;
+        }
+    };
+    let raw = match fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => return None,
+        Err(e) => {
+            tracing::error!(tep = rel, loi = %e, "không đọc được tệp cấu hình, cài đặt trong tệp không được nạp");
+            return None;
+        }
+    };
+    match serde_json::from_slice(&raw) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            tracing::error!(tep = rel, loi = %e, "tệp cấu hình hỏng JSON, cài đặt trong tệp không được nạp");
+            None
+        }
+    }
 }
 
 fn mang_chuoi(val: Option<&Value>) -> Vec<String> {
@@ -1217,12 +1237,26 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
             else {
                 continue;
             };
+            if snap.tu_xa.contains_key(id) {
+                tracing::error!(module = id, "tu_xa.json có id module trùng, bỏ bản sau");
+                continue;
+            }
             let ten = obj
                 .get("ten")
                 .and_then(|v| v.as_str())
                 .unwrap_or(id)
                 .to_string();
-            let bat = obj.get("bat").and_then(|v| v.as_bool()).unwrap_or(true);
+            // «bat» sai kiểu không được mặc định thành bật.
+            let bat = match obj.get("bat") {
+                None => true,
+                Some(v) => match v.as_bool() {
+                    Some(b) => b,
+                    None => {
+                        tracing::error!(module = id, "tu_xa.json: «bat» phải là true/false, bỏ module này");
+                        continue;
+                    }
+                },
+            };
             let la_nut_gpu = obj
                 .get("la_nut_gpu")
                 .and_then(|v| v.as_bool())
@@ -1699,8 +1733,12 @@ pub(crate) fn ghi_nguyen_tu_quyen(p: &Path, raw: &[u8], mode: u32) -> std::io::R
     let kq_doi = fs::rename(&tam, p);
     if kq_doi.is_err() {
         let _ = fs::remove_file(&tam);
+        return kq_doi;
     }
-    kq_doi
+    // Đồng bộ thư mục cha để lần đổi tên bền vững qua mất điện.
+    #[cfg(unix)]
+    fs::File::open(cha).and_then(|d| d.sync_all())?;
+    Ok(())
 }
 
 /// Ghi tệp JSON công khai (`0644`) an toàn dưới `data_dir`.
