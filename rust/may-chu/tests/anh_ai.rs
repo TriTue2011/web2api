@@ -373,6 +373,40 @@ async fn may_chu_tu_khai_va_sdwebui() {
     dung_mot_anh(&sua(&st, Some(KHOA_QT), "anh_ai/sdwebui/sdxl 1.0", &[("image", PNG)]).await.1);
 }
 
+#[tokio::test]
+async fn sua_anh_khong_tu_doi_n_sai_thanh_mot() {
+    let may = May::bat(|_, g| match g.duong.as_str() {
+        "/v1/models" => js(200, json!({"data": [{"id": "ve"}]})),
+        "/v1/images/edits" => js(200, json!({"data": [{"b64_json": B64.encode(PNG)}]})),
+        _ => khong_co(),
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "custom:nha", "base_url": may.goc})).await.0, 200);
+    let mut than = Vec::new();
+    for (k, v) in [("model", "anh_ai/custom:nha/ve"), ("prompt", "đội mũ"), ("n", "ba")] {
+        than.extend(format!("--RANH\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").into_bytes());
+    }
+    than.extend_from_slice(b"--RANH\r\nContent-Disposition: form-data; name=\"image\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n");
+    than.extend_from_slice(PNG);
+    than.extend_from_slice(b"\r\n--RANH--\r\n");
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/images/edits")
+        .header("host", "testserver")
+        .header("authorization", format!("Bearer {KHOA_QT}"))
+        .header("content-type", "multipart/form-data; boundary=RANH")
+        .body(Body::from(than))
+        .expect("yêu cầu");
+    let r = tao_router(st).oneshot(req).await.expect("gọi");
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    let tho = to_bytes(r.into_body(), 4 << 20).await.expect("thân");
+    let v: Value = serde_json::from_slice(&tho).expect("JSON");
+    assert_eq!(v["error"]["code"], "invalid_value");
+    assert!(may.tim("/v1/images/edits", |_| ()).is_empty());
+}
+
 /// Máy Gemini giả cho việc vẽ: mỗi khoá có một kết quả riêng (`kq(khoá)`), danh sách model mở cho mọi khoá.
 async fn may_gemini_ve(kq: impl Fn(&str) -> Response + Send + Sync + 'static) -> May {
     May::bat(move |_, g| match g.duong.split('?').next().unwrap_or("") {

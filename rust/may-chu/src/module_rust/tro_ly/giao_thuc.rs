@@ -192,8 +192,9 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
         _ => Vec::new(),
     };
     let mot = |k: &str| Some(cac_chu(&o, k).join("\n")).filter(|s| !s.is_empty());
-    // "loc" sai kiểu hay thiếu "loai" thì báo lỗi cho AI ở vòng sau, không lặng lẽ bỏ qua.
-    let (loc, loc_loi) = match o.get("loc") {
+    // "loc" sai kiểu hay thiếu "loai" thì báo lỗi cho AI ở vòng sau, không lặng lẽ bỏ qua. Để trống (`null`, `[]`) là không lọc.
+    let o_loc = o.get("loc").filter(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()));
+    let (loc, loc_loi) = match o_loc {
         None => (Vec::new(), None),
         Some(v) => {
             let ds: Vec<&Map<String, Value>> = match v {
@@ -206,11 +207,11 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
                     m.keys().any(|k| !matches!(k.as_str(), "loai" | "dang" | "khu" | "ten"))
                         || !matches!(m.get("loai"), Some(Value::String(s)) if !s.trim().is_empty())
                         || ["dang", "khu", "ten"].iter().any(|k| {
-                            matches!(m.get(*k), Some(x) if !matches!(x, Value::String(s) if !s.trim().is_empty()))
+                            matches!(m.get(*k), Some(x) if !matches!(x, Value::Null | Value::String(_)))
                         })
                 });
             if hong {
-                (Vec::new(), Some("Lệnh \"loc\" viết sai: cần {\"loai\":\"…\"} với \"loai\" là chuỗi không rỗng, chỉ dùng khoá \"loai\"/\"dang\"/\"khu\"/\"ten\" và các khoá tuỳ chọn nếu có phải là chuỗi không rỗng.".to_string()))
+                (Vec::new(), Some("Lệnh \"loc\" viết sai: cần {\"loai\":\"…\"} với \"loai\" là chuỗi không rỗng, chỉ dùng khoá \"loai\"/\"dang\"/\"khu\"/\"ten\" và các khoá tuỳ chọn nếu có phải là chuỗi.".to_string()))
             } else {
                 (ds.into_iter().cloned().collect(), None)
             }
@@ -231,9 +232,9 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
         doi_hen: cac_khoi("doi_hen"),
         huy_hen: cac_ma("huy_hen"),
         xem_hen: o.get("xem_hen") == Some(&Value::Bool(true)),
-        hoi: mot("hoi").filter(|_| !o.contains_key("loc")),
+        hoi: mot("hoi").filter(|_| o_loc.is_none()),
         lua_chon: cac_chu(&o, "lua_chon"),
-        tra_loi: mot("tra_loi").filter(|_| !o.contains_key("loc")),
+        tra_loi: mot("tra_loi").filter(|_| o_loc.is_none()),
     })
 }
 

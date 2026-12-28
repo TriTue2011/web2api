@@ -279,6 +279,32 @@ async fn loc_sai_khong_bi_loi_dap_kem_che_mat() {
 }
 
 #[tokio::test]
+async fn loc_viet_khac_chu_thi_ai_biet_ma_loc_lai() {
+    let c = Canh::dung_voi_nha(json!({"module_nguoi_nha": "nha-loc"}), kich_loc(json!({"loai": "light", "dang": "bật", "khu": null, "ten": ""})), false).await;
+    dang_ky_loc(
+        &c,
+        NguonLoc::moi(
+            "nha-loc",
+            "loc",
+            vec![
+                muc_loc("loc.den_a", "Đèn A", "Hiên", "light", json!("on"), false),
+                muc_loc("loc.den_b", "Đèn B", "Hiên", "light", json!("off"), false),
+            ],
+        ),
+    )
+    .await;
+    c.nhan("chu", "đèn nào đang bật").await;
+    let kq = ket_qua_loc(&c.ai.cuoi());
+    assert!(kq.contains("0 khớp trên tổng 2") && kq.contains("off 1, on 1") && kq.contains("Hiên 2"), "{kq}");
+
+    // Khoá để trống không phải lệnh lọc: lời đáp đi kèm vẫn tới người dùng.
+    for trong in [Value::Null, json!([])] {
+        c.ai.dat(move |_, _| json!({"loc": trong.clone(), "tra_loi": "Dạ chào anh."}));
+        assert!(c.nhan("chu", "chào em").await.contains("Dạ chào anh."));
+    }
+}
+
+#[tokio::test]
 async fn loc_den_khong_ke_them_cam_bien_khop_chu() {
     let mut ds = Vec::new();
     for i in 0..10 {
@@ -642,6 +668,84 @@ async fn cau_quen_lam_ngay_khong_hoi_ai_va_noi_sai_thi_thoi() {
 }
 
 #[tokio::test]
+async fn cau_ro_lam_ngay_tu_lan_dau_va_doc_lai_trang_thai() {
+    let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "đã hỏi AI"})).await;
+    for (cau, viec, nhan, gia_tri) in [
+        ("bật đèn bếp", "bat", "Bật", "on"),
+        ("đèn bếp tắt", "tat", "Tắt", "off"),
+        ("bat den bep", "bat", "Bật", "on"),
+    ] {
+        let truoc = c.nha.da_lam().len();
+        assert_eq!(c.nhan("chu", cau).await, format!("✅ {nhan} · Đèn bếp"));
+        assert_eq!(c.ai.so(), 0, "{cau}");
+        let da_lam = c.nha.da_lam();
+        assert_eq!(da_lam.len(), truoc + 1, "{cau}");
+        assert_eq!(da_lam[truoc], format!("nha.den_bep/{viec}"));
+        let tt = c.nha.trang_thai(vec!["nha.den_bep".into()]).await.expect("đọc trạng thái");
+        assert_eq!(tt["nha.den_bep"]["gia_tri"], gia_tri, "{cau}");
+    }
+    let (_, v) = qt(&c.st, "POST", "/api/thiet-bi/tro_ly.tri_nho/hanh-dong", json!({"hanh_dong": "nhat_ky", "tham_so": {"so": 3}, "xac_nhan": true})).await;
+    let luot = v["luot"].as_array().expect("nhật ký");
+    assert_eq!(luot.len(), 3);
+    assert!(luot.iter().all(|l| l["luot"]["duong"] == "nhanh"), "{v}");
+}
+
+#[tokio::test]
+async fn nhanh_khong_doan_y_khong_vuot_quyen() {
+    let c = Canh::dung(json!({"module_nguoi_nha": "nha-gia"}), |_, _| json!({"tra_loi": "đã hỏi AI"})).await;
+    for (nguoi, cau) in [
+        ("chu", "bật đèn bếp chưa"),
+        ("chu", "đừng bật đèn bếp"),
+        ("chu", "10 phút nữa tắt đèn bếp"),
+        ("chu", "bật đèn"),
+        ("chu", "bật đèn bếp nhé"),
+        ("chu", "bật đèn bếp không"),
+        ("chu", "bật đèn\nbếp"),
+        ("chu", "bat den.bep"),
+        ("chu", "https://ban-do.example/den/bep"),
+        ("chu", "độ sáng đèn bếp"),
+        ("chu", "mở khoá cửa chính"),
+        ("khach", "bật đèn bếp"),
+    ] {
+        let truoc = c.ai.so();
+        assert_eq!(c.nhan(nguoi, cau).await, "đã hỏi AI", "{cau}");
+        assert_eq!(c.ai.so(), truoc + 1, "{cau}");
+        assert!(c.nha.da_lam().is_empty(), "{cau}");
+    }
+}
+
+#[tokio::test]
+async fn nhanh_nhuong_ai_khi_cau_ay_tung_bi_sua() {
+    let c = Canh::dung(json!({}), |_, _| json!({"bai_hoc": "Câu này là đèn ngoài sân", "tra_loi": "Dạ em nhớ rồi."})).await;
+    assert!(c.nhan("chu", "bật đèn bếp").await.starts_with('✅'));
+    c.nhan("chu", "sai rồi, đèn ngoài sân cơ").await;
+    let (ai, lam) = (c.ai.so(), c.nha.da_lam().len());
+    c.ai.dat(|_, _| json!({"tra_loi": "để em xem"}));
+    assert_eq!(c.nhan("chu", "bật đèn bếp").await, "để em xem");
+    assert_eq!(c.nha.da_lam().len(), lam);
+    assert!(ai > 0);
+}
+
+#[tokio::test]
+async fn nhanh_khong_lam_khi_dang_cho_chon() {
+    let c = Canh::dung(json!({}), |_, _| json!({"hoi": "Chọn mục nào?", "lua_chon": ["Mục một", "Mục hai"]})).await;
+    assert!(c.nhan("chu", "chọn giúp").await.contains("1. Mục một"));
+    c.ai.dat(|_, _| json!({"tra_loi": "đã hỏi AI"}));
+    assert_eq!(c.nhan("chu", "bật đèn bếp").await, "đã hỏi AI");
+    assert_eq!(c.ai.so(), 2);
+    assert!(c.nha.da_lam().is_empty());
+}
+
+#[tokio::test]
+async fn nhanh_hong_khong_ra_lenh_lan_hai() {
+    let c = Canh::dung(json!({}), |t, _| bat_den(t)).await;
+    let r = c.nhan("chu", "thử hỏng đèn bếp").await;
+    assert!(r.contains('❌') && !r.contains('✅'), "{r}");
+    assert_eq!(c.ai.so(), 0);
+    assert_eq!(c.nha.da_lam(), ["nha.den_bep/hong"]);
+}
+
+#[tokio::test]
 async fn viec_da_xong_khong_lam_lai_khi_mot_viec_khac_hong() {
     // Khối đầu có một việc xong và một mã bịa; AI vụng về gửi lại nguyên khối.
     let c = Canh::dung(json!({}), |t, n| {
@@ -869,9 +973,9 @@ async fn doc_lai_trang_thai_sau_khi_lam() {
         }
     })
     .await;
-    let tat = c.nhan("chu", "tat den bep").await;
+    let tat = c.nhan("chu", "tat den bep giup").await;
     assert!(tat.contains("ℹ️ Tắt · Đèn bếp: trạng thái không đổi, vẫn là «off»") && tat.contains("vốn đã tắt") && !tat.contains("Em đã tắt"), "{tat}");
-    let bat = c.nhan("chu", "bat den bep").await;
+    let bat = c.nhan("chu", "bat den bep giup").await;
     assert!(bat.contains("✅ Bật · Đèn bếp"), "{bat}");
     // Đèn vẫn bật, chỉ độ sáng đổi: trạng thái thật đã đổi (lúc cập nhật), phải là ✅.
     c.ai.dat(|t, n| if n > 2 { json!({"tra_loi": "dạ"}) } else { json!({"viec": [{"ma": ma(t, "Đèn bếp"), "hanh_dong": "do_sang", "tham_so": {"muc": 30}}], "tra_loi": "Em chỉnh rồi"}) });
@@ -962,9 +1066,13 @@ async fn viec_tu_bao_ket_qua_thi_dua_ket_qua_cho_ai() {
         if n > 2 { json!({"tra_loi": "dạ xong"}) } else { json!({"viec": [{"ma": ma(t, "Đèn bếp"), "hanh_dong": "ghi_so"}]}) }
     })
     .await;
-    let tra = c.nhan("chu", "ghi so den bep").await;
+    let tra = c.nhan("chu", "ghi so den bep giup").await;
     assert!(tra.contains("✅ Ghi sổ · Đèn bếp") && !tra.contains("ℹ️"), "{tra}");
     assert!(c.ai.cuoi().contains("tổng tháng 3,2tr"), "{}", c.ai.cuoi());
+    // Câu rõ thì làm ngay không qua AI: người dùng vẫn phải thấy kết quả ấy.
+    let so = c.ai.so();
+    let tra = c.nhan("chu", "ghi so den bep").await;
+    assert!(tra.starts_with("✅ Ghi sổ · Đèn bếp") && tra.contains("tổng tháng 3,2tr") && c.ai.so() == so, "{tra}");
 }
 
 /// Đích của nhắc trong kho: (mã người, nơi gửi, nội dung) mỗi dòng.
@@ -1193,6 +1301,8 @@ async fn cong_tac_dung_va_tran_moi_gio_chan_viec_lam_thay() {
     let ai = |t: &str, _: usize| if t.contains("KHÔNG làm được") { json!({"tra_loi": "Dạ em chưa làm được ạ."}) } else { bat_den(t) };
     let c = Canh::dung(json!({"dung_lam_viec": "true"}), ai).await;
     let r = c.nhan("chu", "bat den bep").await;
+    assert!(c.nha.da_lam().is_empty() && r.contains("công tắc dừng") && c.ai.so() == 0, "đường nhanh cũng bị chặn: {r}");
+    let r = c.nhan("chu", "bat den bep giup").await;
     assert!(c.nha.da_lam().is_empty() && !r.contains('✅'), "{r}");
     assert!(c.ai.cuoi().contains("công tắc dừng"), "{}", c.ai.cuoi());
 
@@ -1232,7 +1342,7 @@ async fn bat_cong_tac_dung_giua_luot_thi_luot_do_khong_lam_nua() {
         cho_di.send(()).expect("cho AI trả lời");
         assert_eq!(ma, 200, "{v}");
     };
-    let (r, ()) = tokio::join!(c.nhan("chu", "bat den bep"), doi_cong_tac);
+    let (r, ()) = tokio::join!(c.nhan("chu", "bat den bep giup"), doi_cong_tac);
     assert!(c.nha.da_lam().is_empty() && !r.contains('✅'), "{r}");
     assert!(c.ai.cuoi().contains("vừa được đổi giữa chừng"), "{}", c.ai.cuoi());
 }
@@ -1562,7 +1672,7 @@ async fn model_tro_ly_nha_stream_ket_thuc_bang_done() {
 async fn model_tro_ly_nha_theo_cong_tac_dung() {
     let ai = |t: &str, _: usize| if t.contains("KHÔNG làm được") { json!({"tra_loi": "Dạ em chưa làm được ạ."}) } else { bat_den(t) };
     let c = Canh::dung(json!({"dung_lam_viec": "true"}), ai).await;
-    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", json!({"model": "tro-ly/nha", "messages": [{"role": "user", "content": "bat den bep"}]})).await;
+    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", json!({"model": "tro-ly/nha", "messages": [{"role": "user", "content": "bat den bep giup"}]})).await;
     assert_eq!(ma, 200, "{v}");
     assert!(c.nha.da_lam().is_empty() && !v["choices"][0]["message"]["content"].as_str().unwrap_or("").contains('✅'), "{v}");
     assert!(c.ai.cuoi().contains("công tắc dừng"), "{}", c.ai.cuoi());
