@@ -4099,6 +4099,18 @@ kỳ, ngưỡng cảnh báo, các hũ) là dữ liệu của từng người dù
 `{"hanh_dong": "ghi_chi", "tham_so": {"hu": "Thiết Yếu", "so_tien": 50000, "ghi_chu": "cơm trưa"}}`
 (cần phạm vi `thiet_bi:ghi`; thực thể phải được xác nhận trước theo SEC-004f). Mỗi danh tính
 đăng nhập có sổ riêng — công cụ không nhận `so_id`, người này không chạm được sổ người kia.
+Hai người dùng chung một sổ khi cả hai đồng ý: `moi_chia_se` (tham số `nguoi_duoc_moi` là mã
+danh tính người được mời) mời dùng chung sổ của người mời, lời mời đang chờ không cấp quyền
+đọc hay ghi nào; chỉ đúng người được mời gọi `nhan_chia_se` với `xac_nhan: true` kèm đúng `ma_loi_moi`
+của lời mời đã xem mới nhận (không có `xac_nhan` thì chỉ xem ai mời và mã lời mời, không
+lộ nội dung tài chính; thiếu hoặc sai mã thì bị từ chối), sau đó hai người cùng
+đọc, ghi trên sổ của người mời. Nhiều lời mời có thể cùng chờ một người; lời mời chờ không
+chặn lời mời khác và không cho biết người được mời đang có quan hệ nào, mã lời mời là mã
+ngẫu nhiên chỉ người được mời xem được. Mỗi người thuộc tối đa một cặp đang chia sẻ; không
+tự mời, nhận thay hay nhận lại lời đã dùng.
+`roi_chia_se` chấm dứt quyền chung ngay (hoặc huỷ lời mời chờ): chủ giữ
+sổ gốc, người nhận trở về sổ riêng cũ nguyên vẹn, không sao chép, gộp hay xoá dữ liệu, và
+lời mời cũ không tự khôi phục quyền.
 Khoản làm vượt tổng ngân sách kỳ trả về `can_xac_nhan: true` và chưa ghi; chỉ ghi khi gọi lại
 với `xac_nhan_vuot_tong: true`.
 

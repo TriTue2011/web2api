@@ -13,8 +13,8 @@
     "ten": "Văn phòng và tài liệu",
     "thu_tu": 2
   },
-  "mo_ta": "Sổ chi tiêu theo hũ (JARS): ghi khoản chi, xem ngân sách theo kỳ, tự bù hũ vượt, cảnh báo chạm ngưỡng, tạm ứng công ty. Mỗi danh tính đăng nhập có sổ riêng. Thuần Python + SQLite, không mạng. Port từ c2a.",
-  "phien_ban": "0.1.0",
+  "mo_ta": "Sổ chi tiêu theo hũ (JARS): ghi khoản chi, xem ngân sách theo kỳ, tự bù hũ vượt, cảnh báo chạm ngưỡng, tạm ứng công ty. Mỗi danh tính đăng nhập có sổ riêng; hai người có thể dùng chung sổ của người mời khi người được mời nhận lời, rời thì người nhận trở về sổ riêng cũ. Thuần Python + SQLite, không mạng. Port từ c2a.",
+  "phien_ban": "0.2.0",
   "tai_nguyen": {
     "dia_mb": null,
     "ghi_chu": "SQLite ở <WEB2API_DATA>/du_lieu/chi-tieu/chi_tieu.db (vài trăm KB với sổ gia đình). Chưa đo RAM/đĩa thật (null = chưa đo).",
