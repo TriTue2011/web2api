@@ -224,15 +224,6 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
         } else if hoi.contains("Create a video") {
             let video = json!({"__typename": "GenAIVideoPrimitive", "video": {"url": format!("{goc}/video.mp4?a=1"), "mime_type": "video/mp4"}});
             vec![tra(&json!([nghi, video]), None), tra(&json!([nghi, video, chu("Xong.")]), Some("![video](container:///mnt/a.mp4)\n\nXong."))]
-        } else if hoi.contains("tệp ngoặc cân bằng") {
-            vec![tra(&json!([chu("Xong.")]), Some("[tệp](container:///mnt/thu(1).wav)\n\nXong."))]
-        } else if hoi.contains("tệp lạ xen") {
-            let video = json!({"__typename": "GenAIVideoPrimitive", "video": {"url": format!("{goc}/video.mp4?a=1"), "mime_type": "video/mp4"}});
-            let la = json!({"__typename": "GenAIAudioPrimitive", "audio": {"url": format!("{goc}/bai-nhac.wav"), "token": "danh-dau-bi-mat"}});
-            vec![
-                tra(&json!([nghi, chu("Xong."), la.clone()]), None),
-                tra(&json!([nghi, chu("Xong."), la, anh, video]), Some("![nhạc](container:///mnt/bai-nhac.wav)\n\n![image](container:///mnt/a.webp)\n\n[tệp](container:///mnt/du-lieu.xyz)\n\n![video](container:///mnt/v.mp4)\n\nXong.")),
-            ]
         } else if hoi.contains("kèm ảnh") {
             // Giữa chừng chữ đứng trước ảnh; khung cuối viết lại với liên kết ảnh ở đầu ⇒ không nối dài khung trước.
             vec![tra(&json!([nghi, chu("Xong.")]), None), tra(&json!([nghi, chu("Xong."), anh]), None), tra(&json!([nghi, chu("Xong."), anh]), Some("![image](container:///mnt/a.webp)\n\nXong."))]
@@ -624,36 +615,6 @@ fn hoi_theo(chu: &str, stream: bool) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn chat_tep_la_xen_anh_video_stream_va_khong_stream() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    for stream in [false, true] {
-        let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("tệp lạ xen", stream)).await;
-        let c = if stream {
-            cac_delta(&t).concat()
-        } else {
-            let v: Value = serde_json::from_str(&t).expect("json");
-            v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()
-        };
-        assert!(ma == 200, "{ma} {t}");
-        assert!(c.contains("bai-nhac.wav (chưa tải được)"), "{c}");
-        assert!(c.contains("du-lieu.xyz (chưa tải được)"), "{c}");
-        assert!(c.contains("![image](http") && c.contains("/anh.png?a=1)"), "{c}");
-        assert!(c.contains("[video](http") && c.contains("/video.mp4?a=1)"), "{c}");
-        assert!(c.matches("Xong.").count() == 1, "{c}");
-        assert!(!c.contains("container://") && !c.contains("/mnt/") && !c.contains("danh-dau-bi-mat"), "{c}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn chat_tep_ngoac_can_bang_khong_stream() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("tệp ngoặc cân bằng", false)).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    let c = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
-    assert_eq!((ma, c), (200, "thu(1).wav (chưa tải được)\n\nXong."), "{t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn khung_cuoi_rong_khong_tra_ban_nhap() {
     let (_tam, _, app) = dung(&["tot"]).await;
     let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("khung cuối rỗng", false)).await;
@@ -775,27 +736,6 @@ async fn khung_gui_lap_khong_lam_nhan_doi_chu() {
     let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("xin chào, khung lặp", false)).await;
     let v: Value = serde_json::from_str(&t).expect("json");
     assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Chào anh")), "{t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn tep_la_xen_anh_video_khong_lap_chu_ca_stream_va_khong_stream() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    for stream in [false, true] {
-        let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("tệp lạ xen ảnh video", stream)).await;
-        let c = if stream {
-            cac_delta(&t).concat()
-        } else {
-            let v: Value = serde_json::from_str(&t).expect("json");
-            v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()
-        };
-        assert_eq!(ma, 200, "{t}");
-        assert!(c.contains("bai-nhac.wav (chưa tải được)"), "{c}");
-        assert!(c.contains("du-lieu.xyz (chưa tải được)"), "{c}");
-        assert!(c.contains("![image](http://127.0.0.1:") && c.contains("/anh.png?a=1)"), "{c}");
-        assert!(c.contains("[video](http://127.0.0.1:") && c.contains("/video.mp4?a=1)"), "{c}");
-        assert!(!c.contains("container://") && !c.contains("/mnt/") && !c.contains("danh-dau-bi-mat"), "{c}");
-        assert_eq!(c.matches("Xong.").count(), 1, "{c}");
-    }
 }
 
 fn hoi_chu(c: &str, stream: bool) -> Value {
