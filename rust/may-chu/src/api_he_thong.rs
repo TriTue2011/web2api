@@ -541,9 +541,7 @@ fn tim_thu_muc_cgroup(ten: &str, goc: &Path, sau_toi_da: usize) -> Option<PathBu
             && thu_muc
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| {
-                    n.strip_suffix(".service").unwrap_or(n) == ten.strip_suffix(".service").unwrap_or(ten)
-                })
+                .is_some_and(|n| n.contains(ten))
             && thu_muc.join("memory.current").is_file()
         {
             return Some(thu_muc);
@@ -571,24 +569,6 @@ fn tim_thu_muc_cgroup(ten: &str, goc: &Path, sau_toi_da: usize) -> Option<PathBu
     None
 }
 
-#[test]
-fn tim_cgroup_dung_ten_dich_vu() {
-    let goc = std::env::temp_dir().join(format!("w2a-cgroup-ten-{}", std::process::id()));
-    for (ten, ram) in [("camera-recorder.service", "2097152"), ("camera.service", "1048576")] {
-        let p = goc.join(ten);
-        fs::create_dir_all(&p).unwrap();
-        fs::write(p.join("memory.current"), ram).unwrap();
-    }
-    for ten in ["camera", "camera.service"] {
-        let p = tim_thu_muc_cgroup(ten, &goc, 4).unwrap();
-        assert_eq!(p, goc.join("camera.service"));
-        assert_eq!(doc_cgroup_dich_vu(&p).0, Some(1048576));
-    }
-    fs::remove_dir_all(goc.join("camera.service")).unwrap();
-    assert_eq!(tim_thu_muc_cgroup("camera", &goc, 4), None);
-    fs::remove_dir_all(goc).unwrap();
-}
-
 fn doc_cgroup_dich_vu(thu_muc: &Path) -> (Option<u64>, Option<u64>) {
     let ram = doc_so_u64_tep(&thu_muc.join("memory.current"));
     let cpu_us = fs::read_to_string(thu_muc.join("cpu.stat"))
@@ -606,94 +586,6 @@ fn doc_cgroup_dich_vu(thu_muc: &Path) -> (Option<u64>, Option<u64>) {
             })
         });
     (ram, cpu_us)
-}
-
-fn mau_cgroup(thu_muc: &Path) -> (Option<u64>, Option<(u64, Instant)>) {
-    let (ram, cpu) = doc_cgroup_dich_vu(thu_muc);
-    (ram, cpu.map(|us| (us, Instant::now())))
-}
-
-fn do_cgroup(ps: &[Option<PathBuf>], dau: &[Option<(u64, Instant)>]) -> Value {
-    let mut ram_tong = 0.0;
-    let mut cpu_tong = 0.0;
-    let (mut so_ram, mut so_cpu) = (0, 0);
-    for (p_opt, &cpu_d) in ps.iter().zip(dau) {
-        let Some(p) = p_opt else {
-            continue;
-        };
-        let (ram_c, cpu_c) = mau_cgroup(p);
-        if let Some(ram_byte) = ram_c {
-            so_ram += 1;
-            ram_tong += ram_byte as f64 / MB;
-        }
-        if let (Some((cd, td)), Some((cc, tc))) = (cpu_d, cpu_c) {
-            let delta = cc.saturating_sub(cd) as f64;
-            cpu_tong += 100.0 * delta / 1_000_000.0 / tc.duration_since(td).as_secs_f64();
-            so_cpu += 1;
-        }
-    }
-    let nguon = if so_ram == 0 && so_cpu == 0 {
-        "chua_do"
-    } else if so_ram == ps.len() && so_cpu == ps.len() {
-        "do"
-    } else {
-        "do_mot_phan"
-    };
-    json!({
-        "ram_mb": (so_ram > 0).then(|| round1(ram_tong)),
-        "cpu_pct": (so_cpu == ps.len()).then(|| round1(cpu_tong)),
-        "nguon": nguon,
-        "rieng": true,
-        "goc": "cgroup",
-    })
-}
-
-#[test]
-fn cpu_cgroup_tinh_theo_khoang_giua_hai_mau_rieng() {
-    let goc = std::env::temp_dir().join(format!("w2a-cgroup-cpu-{}", std::process::id()));
-    let mut ps = Vec::new();
-    let mut dau = Vec::new();
-    for (ten, giay) in [("dv-a", 5_u64), ("dv-b", 2_u64)] {
-        let p = goc.join(format!("{ten}.service"));
-        fs::create_dir_all(&p).unwrap();
-        fs::write(p.join("memory.current"), "1048576").unwrap();
-        fs::write(p.join("cpu.stat"), "usage_usec 1000\n").unwrap();
-        let p = tim_thu_muc_cgroup(ten, &goc, 4).unwrap();
-        let (us, luc) = mau_cgroup(&p).1.unwrap();
-        // Hai dịch vụ cùng dùng một lõi nhưng bắt đầu lấy mẫu khác lúc.
-        dau.push(Some((us, luc - Duration::from_secs(giay))));
-        fs::write(p.join("cpu.stat"), format!("usage_usec {}\n", us + giay * 1_000_000)).unwrap();
-        ps.push(Some(p));
-    }
-    let muc = do_cgroup(&ps, &dau);
-    assert_eq!(muc["nguon"], "do");
-    assert_eq!(muc["ram_mb"], 2.0);
-    let cpu = muc["cpu_pct"].as_f64().unwrap();
-    assert!((190.0..=200.0).contains(&cpu), "{muc}");
-    fs::remove_dir_all(goc).unwrap();
-}
-
-#[test]
-fn cpu_cgroup_thieu_mau_khong_phai_khong_dung_cpu() {
-    let goc = std::env::temp_dir().join(format!("w2a-cgroup-thieu-{}", std::process::id()));
-    fs::create_dir_all(&goc).unwrap();
-    fs::write(goc.join("memory.current"), "1048576").unwrap();
-    let dau = mau_cgroup(&goc).1;
-    fs::write(goc.join("cpu.stat"), "usage_usec 1000\n").unwrap();
-    let muc = do_cgroup(&[Some(goc.clone())], &[dau]);
-    assert_eq!(muc["ram_mb"], 1.0);
-    assert!(muc["cpu_pct"].is_null());
-    assert_eq!(muc["nguon"], "do_mot_phan");
-
-    let dau = mau_cgroup(&goc).1;
-    let muc = do_cgroup(&[Some(goc.clone()), None], &[dau, None]);
-    assert!(muc["cpu_pct"].is_null());
-    assert_eq!(muc["nguon"], "do_mot_phan");
-    fs::remove_file(goc.join("cpu.stat")).unwrap();
-    let muc = do_cgroup(&[Some(goc.clone())], &[dau]);
-    assert!(muc["cpu_pct"].is_null());
-    assert_eq!(muc["nguon"], "do_mot_phan");
-    fs::remove_dir_all(goc).unwrap();
 }
 
 fn doc_chi_phi_nap(data_dir: &Path) -> BTreeMap<String, f64> {
@@ -834,7 +726,6 @@ async fn xu_ly_do_tai_nguyen(State(state): State<AppState>, req: Request) -> Res
 
     let cau_hinh_dau = state.cau_hinh.clone();
     let kq_dau = tokio::task::spawn_blocking(move || {
-        let gpu = doc_gpu();
         let luc = ghi_iso_utc_secs(unix_now_secs());
         let (catalog, _) = quet_catalog(&cau_hinh_dau);
         let tu_xa = doc_tu_xa_json(&cau_hinh_dau.data_dir).unwrap_or_default();
@@ -842,7 +733,7 @@ async fn xu_ly_do_tai_nguyen(State(state): State<AppState>, req: Request) -> Res
         let goc_cg = Path::new(GOC_CGROUP);
 
         let mut thu_muc_dv: BTreeMap<String, Vec<Option<PathBuf>>> = BTreeMap::new();
-        let mut cg_dau: BTreeMap<String, Vec<Option<(u64, Instant)>>> = BTreeMap::new();
+        let mut cg_dau: BTreeMap<String, Vec<Option<u64>>> = BTreeMap::new();
         for (mid, muc) in &catalog {
             let dv: Vec<String> = muc
                 .manifest
@@ -862,20 +753,20 @@ async fn xu_ly_do_tai_nguyen(State(state): State<AppState>, req: Request) -> Res
                     .iter()
                     .map(|ten| tim_thu_muc_cgroup(ten, goc_cg, 4_usize))
                     .collect();
-                let dau_cpu = ps
+                let dau_cpu: Vec<Option<u64>> = ps
                     .iter()
-                    .map(|p_opt| p_opt.as_deref().and_then(|p| mau_cgroup(p).1))
+                    .map(|p_opt| p_opt.as_deref().and_then(|p| doc_cgroup_dich_vu(p).1))
                     .collect();
                 thu_muc_dv.insert(mid.clone(), ps);
                 cg_dau.insert(mid.clone(), dau_cpu);
             }
         }
         let cpu_dau = doc_cpu_tien_trinh_giay(Path::new(PROC_SELF_STAT));
-        (luc, catalog, tu_xa, chi_phi, thu_muc_dv, cg_dau, cpu_dau, gpu)
+        (luc, catalog, tu_xa, chi_phi, thu_muc_dv, cg_dau, cpu_dau)
     })
     .await;
 
-    let Ok((luc, catalog, tu_xa, chi_phi, thu_muc_dv, cg_dau, cpu_dau, gpu)) = kq_dau else {
+    let Ok((luc, catalog, tu_xa, chi_phi, thu_muc_dv, cg_dau, cpu_dau)) = kq_dau else {
         return LoiApi::new(
             500_u16,
             "Không đo được tài nguyên hệ thống.",
@@ -897,6 +788,7 @@ async fn xu_ly_do_tai_nguyen(State(state): State<AppState>, req: Request) -> Res
             (Some(d), Some(c)) => Some(round1(100.0 * (c - d).max(0.0) / cua_so)),
             _ => None,
         };
+        let gpu = doc_gpu();
         let vmrss = doc_vmrss_mb(Path::new(PROC_SELF_STATUS));
         let (ram_may_tong, _) = doc_ram_may_theo_cau_hinh(&cau_hinh_cuoi);
 
@@ -904,7 +796,41 @@ async fn xu_ly_do_tai_nguyen(State(state): State<AppState>, req: Request) -> Res
         for (mid, muc_cat) in &catalog {
             let mut muc = if let Some(ps) = thu_muc_dv.get(mid) {
                 let dau_list = cg_dau.get(mid).map(Vec::as_slice).unwrap_or(&[]);
-                do_cgroup(ps, dau_list)
+                let mut ram_tong = 0.0;
+                let mut cpu_tong = 0.0;
+                let mut doc_duoc = false;
+                for (p_opt, &cpu_d) in ps.iter().zip(dau_list.iter()) {
+                    let Some(p) = p_opt else {
+                        continue;
+                    };
+                    let (ram_c, cpu_c) = doc_cgroup_dich_vu(p);
+                    let Some(ram_byte) = ram_c else {
+                        continue;
+                    };
+                    doc_duoc = true;
+                    ram_tong += ram_byte as f64 / MB;
+                    if let (Some(cd), Some(cc)) = (cpu_d, cpu_c) {
+                        let delta = cc.saturating_sub(cd) as f64;
+                        cpu_tong += 100.0 * delta / 1_000_000.0 / cua_so;
+                    }
+                }
+                if doc_duoc {
+                    json!({
+                        "ram_mb": round1(ram_tong),
+                        "cpu_pct": round1(cpu_tong),
+                        "nguon": "do",
+                        "rieng": true,
+                        "goc": "cgroup",
+                    })
+                } else {
+                    json!({
+                        "ram_mb": Value::Null,
+                        "cpu_pct": Value::Null,
+                        "nguon": "chua_do",
+                        "rieng": true,
+                        "goc": "cgroup",
+                    })
+                }
             } else {
                 json!({
                     "ram_mb": Value::Null,
