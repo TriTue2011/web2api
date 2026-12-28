@@ -349,6 +349,88 @@ pub fn tao_header_cookie(cookies: &BTreeMap<String, String>) -> String {
         .join("; ")
 }
 
+/// Đọc ngày hết hạn cookie theo các thành phần ngày, tháng, năm và giờ GMT.
+fn doc_han_cookie(raw: &str) -> Option<i64> {
+    let mut ngay = None;
+    let mut thang = None;
+    let mut nam = None;
+    let mut gio = None;
+    let cac_thang = [
+        "jan", "feb", "mar", "apr", "may", "jun",
+        "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    for muc in raw.split(|c: char| {
+        matches!(c, '\t' | ' '..='/' | ';'..='@' | '['..='`' | '{'..='~')
+    }).filter(|s| !s.is_empty()) {
+        if gio.is_none() && muc.contains(':') {
+            let mut ds = muc.split(':');
+            let doc_so = |s: &str| {
+                (s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| s.parse::<i64>().ok()).flatten()
+            };
+            let h = doc_so(ds.next()?)?;
+            let m = doc_so(ds.next()?)?;
+            let s = doc_so(ds.next()?)?;
+            if ds.next().is_some() || h > 23 || m > 59 || s > 59 {
+                return None;
+            }
+            gio = Some(h * 3600 + m * 60 + s);
+        } else if thang.is_none()
+            && let Some(t) = cac_thang.iter().position(|t| muc.eq_ignore_ascii_case(t))
+        {
+            thang = Some(t);
+        } else if muc.bytes().all(|b| b.is_ascii_digit()) {
+            if ngay.is_none() && muc.len() <= 2 {
+                ngay = muc.parse::<i64>().ok();
+            } else if nam.is_none() && (2..=4).contains(&muc.len()) {
+                nam = muc.parse::<i64>().ok();
+            }
+        }
+    }
+    let nam = match nam? {
+        n @ 0..=69 => n + 2000,
+        n @ 70..=99 => n + 1900,
+        n => n,
+    };
+    let thang = thang?;
+    let ngay = ngay?;
+    let nhuan = nam % 4 == 0 && (nam % 100 != 0 || nam % 400 == 0);
+    let so_ngay = [31_i64, 28 + i64::from(nhuan), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if nam < 1601 || ngay < 1 || ngay > so_ngay[thang] {
+        return None;
+    }
+    let truoc_nam = |n: i64| {
+        let n = n - 1;
+        n * 365 + n / 4 - n / 100 + n / 400
+    };
+    let ngay_unix = truoc_nam(nam) - truoc_nam(1970)
+        + so_ngay[..thang].iter().sum::<i64>() + ngay - 1;
+    Some(ngay_unix * 86400 + gio?)
+}
+
+/// Max-Age hợp lệ được ưu tiên hơn Expires.
+fn cookie_da_het_han(raw: &str) -> bool {
+    let mut max_age = None;
+    let mut expires = None;
+    for muc in raw.split(';').skip(1) {
+        let Some((ten, gia_tri)) = muc.split_once('=') else {
+            continue;
+        };
+        let gia_tri = gia_tri.trim();
+        if ten.trim().eq_ignore_ascii_case("Max-Age") {
+            let so = gia_tri.strip_prefix('-').unwrap_or(gia_tri);
+            if !so.is_empty() && so.bytes().all(|b| b.is_ascii_digit()) {
+                max_age = Some(gia_tri.starts_with('-') || so.bytes().all(|b| b == b'0'));
+            }
+        } else if ten.trim().eq_ignore_ascii_case("Expires")
+            && let Some(han) = doc_han_cookie(gia_tri)
+        {
+            expires = Some(han);
+        }
+    }
+    max_age.unwrap_or_else(|| expires.is_some_and(|han| han <= unix_now_secs()))
+}
+
 /// Cập nhật bộ cookie từ các header `Set-Cookie` trong phản hồi HTTP.
 pub fn cap_nhat_cookies_tu_set_cookie(
     headers: &HeaderMap,
@@ -367,7 +449,7 @@ pub fn cap_nhat_cookies_tu_set_cookie(
         if ten.is_empty() {
             continue;
         }
-        if gia_tri.is_empty() {
+        if gia_tri.is_empty() || cookie_da_het_han(raw) {
             cookies.remove(&ten);
         } else {
             cookies.insert(ten, gia_tri);
@@ -1186,7 +1268,7 @@ pub struct SuKienPhienMoi {
     pub nhac_co: bool,
 }
 
-/// Kiểm tra khung có yêu cầu đóng kênh `[2, ["close"]]` hay không.
+/// Kiểm tra khung có yêu cầu đóng kênh `[AID, ["close"]]` hay không.
 pub fn la_khung_dong(khung: &Value) -> bool {
     la_khung_dong_noi_bo(khung, 0)
 }
@@ -1199,9 +1281,9 @@ fn la_khung_dong_noi_bo(khung: &Value, do_sau: usize) -> bool {
         return false;
     };
     if arr.len() >= 2
-        && arr[0].as_i64() == Some(2_i64)
+        && arr[0].as_i64().is_some_and(|aid| aid >= 0)
         && let Some(inner) = arr[1].as_array()
-        && inner.iter().any(|v| v.as_str() == Some("close"))
+        && inner.first().and_then(Value::as_str) == Some("close")
     {
         return true;
     }
@@ -1464,7 +1546,14 @@ fn bo_dau_trich_nguon(chu: &str, xong: bool) -> String {
         let trong = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | ':' | ',' | ' ');
         let het = tu[1..].find(|c: char| !trong(c)).map(|j| j + 1);
         match het {
-            Some(j) if tu.starts_with(DAU) && tu[j..].starts_with(']') => con = &tu[j + 1..],
+            Some(j) if tu[j..].starts_with(']')
+                && (&tu[..j] == "[cite_start"
+                    || tu[..j].strip_prefix("[cite:").is_some_and(|ds| {
+                        ds.split(',').all(|so| {
+                            let so = so.trim();
+                            !so.is_empty() && so.bytes().all(|b| b.is_ascii_digit())
+                        })
+                    })) => con = &tu[j + 1..],
             None if !xong && (tu.starts_with(DAU) || DAU.starts_with(tu)) => return ra,
             _ => {
                 ra.push('[');
@@ -1538,6 +1627,7 @@ fn bo_lien_ket_dang_viet(chu: &str) -> &str {
 pub(super) struct GhepChu {
     da_phat: String,
     moi_nhat: String,
+    sua_da_phat: bool,
     /// Người nhận lấy một lần trọn câu (không stream): không phát gì giữa chừng, hết luồng mới phát bản toàn văn cuối. Gemini hay sửa
     /// đoạn đã viết, mà các đoạn nối tiếp thì không rút lại được chữ cũ.
     chi_ban_cuoi: bool,
@@ -1556,16 +1646,23 @@ impl GhepChu {
         }
         let sach = bo_cho_dat_anh(chu, xong);
         let sach = if xong { sach.as_str() } else { bo_lien_ket_dang_viet(&sach) };
-        if self.da_phat.starts_with(sach) {
+        if !xong && self.da_phat.starts_with(sach) {
             return String::new();
         }
-        let chung: usize = self.da_phat.chars().zip(sach.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
-        if chung < self.da_phat.len() {
-            tracing::warn!(da_phat = self.da_phat.len(), chung, "gemini-web: Gemini sửa đoạn chữ đã phát");
-        }
-        let them = sach[chung..].to_string();
+        let Some(them) = sach.strip_prefix(self.da_phat.as_str()) else {
+            self.sua_da_phat = true;
+            return String::new();
+        };
+        let them = them.to_string();
         self.da_phat = sach.to_string();
         them
+    }
+
+    fn kiem_phan_da_phat(&self) -> Result<(), LoiGeminiWeb> {
+        if self.sua_da_phat {
+            return Err(LoiGeminiWeb::may_chu("Gemini sửa đoạn chữ đã phát"));
+        }
+        Ok(())
     }
 
     /// Hết luồng: phát nốt phần còn giữ lại.
@@ -2480,6 +2577,76 @@ pub async fn chay_luot_process_session_voi_bang_chung(
     .map(|_| ())
 }
 
+async fn gui_delta_co_han(
+    tx: &tokio::sync::mpsc::Sender<String>,
+    delta: String,
+    han_luong: tokio::time::Instant,
+) -> Result<bool, LoiGeminiWeb> {
+    if delta.is_empty() {
+        return Ok(true);
+    }
+    tokio::time::timeout_at(han_luong, tx.send(delta))
+        .await
+        .map(|kq| kq.is_ok())
+        .map_err(|_| LoiGeminiWeb::het_gio("Hết thời gian chờ luồng phản hồi processSession"))
+}
+
+async fn phat_not_co_han(
+    ghep: &mut GhepChu,
+    tx: &tokio::sync::mpsc::Sender<String>,
+    han_luong: tokio::time::Instant,
+) -> Result<(), LoiGeminiWeb> {
+    let delta = ghep.het();
+    ghep.kiem_phan_da_phat()?;
+    gui_delta_co_han(tx, delta, han_luong).await?;
+    Ok(())
+}
+
+async fn ket_thuc_luong_eof(
+    dem_su_kien: usize,
+    done_seen: bool,
+    ghep: &mut GhepChu,
+    tx: &tokio::sync::mpsc::Sender<String>,
+    han_luong: tokio::time::Instant,
+) -> Result<(), LoiGeminiWeb> {
+    if dem_su_kien == 0 {
+        return Err(LoiGeminiWeb::may_chu(
+            "đáp án không đúng cấu trúc processSession",
+        ));
+    }
+    if !done_seen {
+        return Err(LoiGeminiWeb::may_chu("Phản hồi processSession chưa hoàn tất"));
+    }
+    phat_not_co_han(ghep, tx, han_luong).await
+}
+
+fn header_kenh_hien_tai(
+    co_so: &[(reqwest::header::HeaderName, String)],
+    cookies: &BTreeMap<String, String>,
+    url: &str,
+) -> Vec<(reqwest::header::HeaderName, String)> {
+    let mut headers = co_so.to_vec();
+    let cookie = super::client::tao_header_cookie_cho_url(cookies, url);
+    if !cookie.is_empty() && chuoi_an_toan_header(&cookie) {
+        headers.push((COOKIE, cookie));
+    }
+    headers
+}
+
+async fn don_kenh_sau_luot<T>(
+    ket_qua: Result<Vec<String>, LoiGeminiWeb>,
+    ket_thuc: Result<T, LoiGeminiWeb>,
+    req_term: reqwest::RequestBuilder,
+) -> Result<Vec<String>, LoiGeminiWeb> {
+    if ket_thuc.is_err() {
+        tracing::debug!("gemini-web: không gửi được khung kết thúc processSession");
+    }
+    if req_term.send().await.is_err() {
+        tracing::debug!("gemini-web: đóng kênh processSession lỗi");
+    }
+    ket_qua
+}
+
 /// Chạy trọn 1 lượt `processSession` và cập nhật `Set-Cookie` trực tiếp vào `cookies_map`
 /// trước khi kiểm tra mã lỗi 429/5xx (bỏ qua 401/403). Trả địa chỉ các ảnh Gemini vẽ trong lượt.
 #[allow(clippy::too_many_arguments)]
@@ -2578,10 +2745,6 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
     {
         base_headers.push((USER_AGENT, ua.to_string()));
     }
-    let cookie_header = super::client::tao_header_cookie_cho_url(cookies_map, &process_url);
-    if chuoi_an_toan_header(&cookie_header) {
-        base_headers.push((COOKIE, cookie_header));
-    }
 
     // 1. Bind kênh WebChannel (count=0)
     let rid_bind = rid_ke();
@@ -2600,7 +2763,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
             ])
             .form(&[("count", "0")])
             .timeout(timeout_dur),
-        &base_headers,
+        &header_kenh_hien_tai(&base_headers, cookies_map, &process_url),
     )
     .send()
     .await
@@ -2690,7 +2853,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
         gui_khung_webchannel(
             http_client,
             &process_url,
-            &base_headers,
+            &header_kenh_hien_tai(&base_headers, cookies_map, &process_url),
             cookies_map,
             &gsessionid,
             &sid,
@@ -2720,7 +2883,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
                     ("t", "1"),
                 ])
                 .timeout(timeout_dur),
-            &base_headers,
+            &header_kenh_hien_tai(&base_headers, cookies_map, &process_url),
         )
         .send()
         .await
@@ -2743,7 +2906,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
         gui_khung_webchannel(
             http_client,
             &process_url,
-            &base_headers,
+            &header_kenh_hien_tai(&base_headers, cookies_map, &process_url),
             cookies_map,
             &gsessionid,
             &sid,
@@ -2800,7 +2963,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
                             "kênh processSession đóng trước khi có dữ liệu",
                         ));
                     }
-                    phat_not(&mut ghep, &tx).await;
+                    ket_thuc_luong_eof(dem_su_kien, done_seen, &mut ghep, &tx, han_luong).await?;
                     return Ok(anh);
                 }
                 if let Some(aid_moi) = lay_aid_lon_nhat(khung)
@@ -2834,7 +2997,8 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
                 }
                 if !su_kien.text.is_empty() {
                     let delta = ghep.nap(&su_kien.text, su_kien.done);
-                    if !delta.is_empty() && tx.send(delta).await.is_err() {
+                    ghep.kiem_phan_da_phat()?;
+                    if !gui_delta_co_han(&tx, delta, han_luong).await? {
                         return Ok(anh);
                     }
                 }
@@ -2843,28 +3007,23 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
                     done_seen = true;
                 }
                 if done_seen && !su_kien.conversation_token.is_empty() {
-                    phat_not(&mut ghep, &tx).await;
+                    phat_not_co_han(&mut ghep, &tx, han_luong).await?;
                     return Ok(anh);
                 }
             }
         }
 
-        if dem_su_kien == 0 {
-            return Err(LoiGeminiWeb::may_chu(
-                "đáp án không đúng cấu trúc processSession",
-            ));
-        }
-        phat_not(&mut ghep, &tx).await;
+        ket_thuc_luong_eof(dem_su_kien, done_seen, &mut ghep, &tx, han_luong).await?;
         Ok(anh)
     }
     .await;
 
     // 5. Đảm bảo gửi khung kết thúc ofs=2 và TYPE=terminate khi kết thúc.
     let end_payload = tao_end_payload();
-    if let Err(err_end) = gui_khung_webchannel(
+    let ket_thuc = gui_khung_webchannel(
         http_client,
         &process_url,
-        &base_headers,
+        &header_kenh_hien_tai(&base_headers, cookies_map, &process_url),
         cookies_map,
         &gsessionid,
         &sid,
@@ -2874,13 +3033,7 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
         &end_payload,
         timeout_dur,
     )
-    .await
-    {
-        if matches!(err_end.loai, LoaiLoiGemini::XacThuc) {
-            return Err(err_end);
-        }
-        tracing::debug!("gemini-web: không gửi được khung kết thúc processSession");
-    }
+    .await;
 
     let term_rid = rid_ke();
     let term_zx = tao_zx();
@@ -2897,13 +3050,9 @@ pub async fn chay_luot_process_session_voi_cookies_mut(
                 ("t", "1"),
             ])
             .timeout(Duration::from_secs(10)),
-        &base_headers,
+        &header_kenh_hien_tai(&base_headers, cookies_map, &process_url),
     );
-    if req_term.send().await.is_err() {
-        tracing::debug!("gemini-web: đóng kênh processSession lỗi");
-    }
-
-    ket_qua
+    don_kenh_sau_luot(ket_qua, ket_thuc, req_term).await
 }
 
 // ---------------------------------------------------------------------------
@@ -2952,6 +3101,177 @@ mod tests {
             tao_header_uy_quyen(&thieu_sapi, NGUON_MAC_DINH, None, Some(1_700_000_000_i64)),
             ""
         );
+    }
+
+    #[test]
+    fn test_set_cookie_het_han_khong_gui_lai_va_khong_ky() {
+        for raw in [
+            "SAPISID=deleted; Max-Age=0; Path=/",
+            "SAPISID=deleted; max-age=-1",
+            "SAPISID=deleted; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            "SAPISID=deleted; expires=Wednesday, 09-Jun-21 10:18:14 GMT",
+            "SAPISID=deleted; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=sai",
+            "SAPISID=deleted; Max-Age=0; Expires=Fri, 01 Jan 2100 00:00:00 GMT",
+        ] {
+            let mut cookies = tach_tat_ca_cookie("SAPISID=gia-cu; KHAC=gia");
+            let mut headers = HeaderMap::new();
+            headers.insert(SET_COOKIE, raw.parse().expect("header"));
+            cap_nhat_cookies_tu_set_cookie(&headers, &mut cookies);
+            assert_eq!(tao_header_cookie(&cookies), "KHAC=gia");
+            assert!(tao_header_uy_quyen(&cookies, NGUON_MAC_DINH, None, None).is_empty());
+        }
+
+        let mut cookies = BTreeMap::new();
+        let mut headers = HeaderMap::new();
+        headers.insert(SET_COOKIE, "SAPISID=gia-moi; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+            .parse().expect("header"));
+        cap_nhat_cookies_tu_set_cookie(&headers, &mut cookies);
+        assert_eq!(tao_header_cookie(&cookies), "SAPISID=gia-moi");
+    }
+
+    #[test]
+    fn test_header_kenh_theo_cookie_moi_nhat() {
+        let url = "https://gemini.google.com/processSession";
+        let client = reqwest::Client::new();
+        let co_so = vec![(ACCEPT, "*/*".to_string())];
+        let mut cookies = tach_tat_ca_cookie("__Secure-1PSIDTS=gia-cu");
+        let tao_yeu_cau = |cookies: &BTreeMap<String, String>| {
+            ap_dung_base_headers(
+                client.post(url),
+                &header_kenh_hien_tai(&co_so, cookies, url),
+            ).build().expect("tạo yêu cầu")
+        };
+        let cu = tao_yeu_cau(&cookies);
+        assert_eq!(cu.headers()[COOKIE], "__Secure-1PSIDTS=gia-cu");
+        let mut headers = HeaderMap::new();
+        headers.insert(SET_COOKIE, "__Secure-1PSIDTS=gia-moi; Path=/".parse().expect("header"));
+        cap_nhat_cookies_tu_set_cookie(&headers, &mut cookies);
+        let moi = tao_yeu_cau(&cookies);
+        assert_eq!(moi.headers()[COOKIE], "__Secure-1PSIDTS=gia-moi");
+        assert_eq!(moi.headers().get_all(COOKIE).iter().count(), 1);
+        headers.insert(SET_COOKIE, "__Secure-1PSIDTS=; Path=/".parse().expect("header"));
+        cap_nhat_cookies_tu_set_cookie(&headers, &mut cookies);
+        assert!(!tao_yeu_cau(&cookies).headers().contains_key(COOKIE));
+    }
+
+    #[test]
+    fn test_khung_dong_dung_lenh_dau_voi_aid_khac_nhau() {
+        for aid in [0_i64, 2, 5, 123] {
+            let raw = serde_json::json!([[aid, ["close"]]]).to_string();
+            let du_lieu = format!("{}\n{raw}", raw.len());
+            let ds = BoTachKhungWebChannel::new().nap(du_lieu.as_bytes()).expect("tách khung");
+            assert_eq!(ds.len(), 1);
+            assert!(la_khung_dong(&ds[0]));
+        }
+        assert!(!la_khung_dong(&serde_json::json!([[2, ["noop", "close"]]])));
+        assert!(!la_khung_dong(&serde_json::json!([[-1, ["close"]]])));
+        assert!(!la_khung_dong(&serde_json::json!([["5", ["close"]]])));
+    }
+
+    #[test]
+    fn test_ghep_chu_giu_bieu_thuc_chi_so_cite() {
+        let chu = "result = data[cite_id] + data[cite][cite_start][cite: 1, 2]";
+        let mong_doi = "result = data[cite_id] + data[cite]";
+        let mut ghep = GhepChu::moi(true);
+        assert!(ghep.nap(chu, true).is_empty());
+        assert_eq!(ghep.het(), mong_doi);
+
+        let mut ghep = GhepChu::moi(false);
+        let mut ra = ghep.nap("result = data[cit", false);
+        ra.push_str(&ghep.nap(chu, true));
+        ra.push_str(&ghep.het());
+        assert_eq!(ra, mong_doi);
+        assert_eq!(bo_dau_trich_nguon("[cite: ][cite: 1,][cite_2]", true), "[cite: ][cite: 1,][cite_2]");
+    }
+
+    #[test]
+    fn test_ghep_chu_bao_loi_khi_sua_phan_da_phat() {
+        let mut ghep = GhepChu::moi(false);
+        assert_eq!(ghep.nap("Giá 10", false), "Giá 10");
+        assert!(ghep.kiem_phan_da_phat().is_ok());
+        assert!(ghep.nap("Giá 12 đồng", true).is_empty());
+        assert!(ghep.kiem_phan_da_phat().is_err());
+
+        let mut ghep = GhepChu::moi(false);
+        assert_eq!(ghep.nap("Giá 10", false), "Giá 10");
+        assert!(ghep.nap("Giá 1", true).is_empty());
+        assert!(ghep.kiem_phan_da_phat().is_err());
+
+        let mut ghep = GhepChu::moi(true);
+        assert!(ghep.nap("Giá 10", false).is_empty());
+        assert!(ghep.nap("Giá 12 đồng", true).is_empty());
+        assert_eq!(ghep.het(), "Giá 12 đồng");
+        assert!(ghep.kiem_phan_da_phat().is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_eof_thieu_done_khong_phat_ban_cuoi() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let mut ghep = GhepChu::moi(true);
+        assert!(ghep.nap("Chưa hoàn tất", false).is_empty());
+        let han = tokio::time::Instant::now() + Duration::from_secs(1);
+        assert!(ket_thuc_luong_eof(1, false, &mut ghep, &tx, han).await.is_err());
+        assert!(matches!(rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+        assert!(ghep.nap("Đã hoàn tất", true).is_empty());
+        assert!(ket_thuc_luong_eof(2, true, &mut ghep, &tx, han).await.is_ok());
+        assert_eq!(rx.try_recv().expect("bản cuối"), "Đã hoàn tất");
+    }
+
+    #[tokio::test]
+    async fn test_het_han_khi_kenh_nhan_day_ca_delta_va_ban_cuoi() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        tx.send("Đã đầy".to_string()).await.expect("gửi trước");
+        let mut ghep = GhepChu::moi(true);
+        assert!(ghep.nap("Bản cuối", true).is_empty());
+        let han = tokio::time::Instant::now() + Duration::from_millis(20);
+        let kq = tokio::time::timeout(
+            Duration::from_secs(1),
+            gui_delta_co_han(&tx, "Đoạn mới".to_string(), han),
+        ).await.expect("không được treo khi gửi delta");
+        assert!(kq.is_err());
+        let kq = tokio::time::timeout(
+            Duration::from_secs(1),
+            phat_not_co_han(&mut ghep, &tx, han),
+        ).await.expect("không được treo khi phát nốt");
+        assert!(kq.is_err());
+        assert_eq!(rx.try_recv().expect("đoạn cũ"), "Đã đầy");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn test_loi_xac_thuc_khi_don_kenh_van_terminate_va_giu_anh() {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await.expect("mở máy giả");
+        let dia_chi = listener.local_addr().expect("địa chỉ máy giả");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let app = axum::Router::new().route(
+            "/processSession",
+            axum::routing::post(move |uri: axum::http::Uri| {
+                let tx = tx.clone();
+                async move {
+                    tx.send(uri.query().unwrap_or_default().to_string()).await.expect("ghi yêu cầu");
+                    axum::http::StatusCode::OK
+                }
+            }),
+        );
+        let may = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("chạy máy giả");
+        });
+        let ket_thuc = kiem_ma_http_voi_headers(
+            reqwest::StatusCode::UNAUTHORIZED,
+            &HeaderMap::new(),
+            "processSession_end",
+        );
+        assert!(matches!(&ket_thuc, Err(e) if matches!(e.loai, LoaiLoiGemini::XacThuc)));
+        let anh = vec!["https://anh.invalid/gia".to_string()];
+        let req = reqwest::Client::builder().no_proxy().build().expect("client")
+            .post(format!("http://{dia_chi}/processSession"))
+            .query(&[("TYPE", "terminate")])
+            .timeout(Duration::from_secs(2));
+        let kq = don_kenh_sau_luot(Ok(anh.clone()), ket_thuc, req).await;
+        assert!(matches!(kq, Ok(ds) if ds == anh));
+        assert_eq!(rx.try_recv().expect("phải đóng kênh"), "TYPE=terminate");
+        may.abort();
     }
 
     #[test]
