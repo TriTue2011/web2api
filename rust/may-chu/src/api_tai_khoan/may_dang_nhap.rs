@@ -2357,8 +2357,7 @@ pub(crate) async fn tien_do(state: &AppState, id: &str, ban_ghi: &Map<String, Va
             ("khong_co_luot", false, false, "khong_co_luot".to_owned(), "Chưa có lượt đăng nhập nào đang chạy.".to_owned())
         }
         None => ("dang_chay", false, false, "dang_chay".to_owned(), String::new()),
-        // Đăng nhập xong mà phần nối kèm hỏng thì lý do nằm ở `huong_dan`.
-        Some(k) if k.thanh_cong => ("thanh_cong", false, false, String::new(), k.huong_dan),
+        Some(k) if k.thanh_cong => ("thanh_cong", false, false, String::new(), String::new()),
         Some(k) if k.cho_2fa => ("cho_2fa", true, false, "cho_2fa".to_owned(), k.huong_dan),
         Some(k) if k.can_nguoi => ("can_nguoi", false, true, k.ma_loi, k.huong_dan),
         // Lỗi thường không phải «cần người»: nhánh trên đã bắt mọi kết quả thật sự cần người.

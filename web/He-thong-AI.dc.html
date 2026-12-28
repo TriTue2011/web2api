@@ -728,7 +728,7 @@ function chuTrangThai(tt, luc, ma) {
 const CAN_XAC_MINH = ['can_nguoi', 'gap_captcha', 'thu_thach_truy_cap'];
 // Việc cần làm khi máy không tự đăng nhập xong. `noi` = tên đường nối bằng một lần cho phép (rỗng = không có đường đó);
 // `xemDuoc` = mở được màn hình trình duyệt của máy đăng nhập để người xác minh.
-function viecCanLam(t, tt, ma, noi, xemDuoc, tuNoi, motLan, noiTrongMay) {
+function viecCanLam(t, tt, ma, noi, xemDuoc, tuNoi, motLan) {
   if (tt === 'ok' && noi && !t.vai_tro) return 'Đã đăng nhập, nhưng chưa có đường gọi AI bằng tài khoản này. «Liên kết ' + noi + '» là một lượt cho phép riêng: trang của họ có thể hỏi thêm mã trong hộp thư hoặc số điện thoại, nhất là với gói miễn phí.';
   if (tt === 'dung' && ma) return 'Đang tạm dừng, lần đăng nhập gần nhất hỏng: ' + (chuThuong(NHAN_LOI[ma] || '') || ma) + '. Kiểm tra mật khẩu và khoá OTP ở mục «Mật khẩu và khoá đã lưu», sửa xong bấm «Bật lại» rồi đăng nhập.';
   if (tt !== 'xl' && tt !== 'loi') return '';
@@ -737,7 +737,6 @@ function viecCanLam(t, tt, ma, noi, xemDuoc, tuNoi, motLan, noiTrongMay) {
   if (ma === 'can_so_dien_thoai') return 'Đăng nhập được, nhưng nhà cung cấp đòi gắn số điện thoại vào tài khoản trước khi cho dùng AI; máy không có số để điền. Gắn số ở trang của họ rồi đăng nhập lại, hoặc xoá đi và thêm tài khoản khác.';
   if (ma === 'cho_2fa' && t.co_totp) return 'Trang đòi một mã khác mã 2FA đã lưu, thường là mã gửi về hộp thư của tài khoản. ' + (bangTay || 'Bấm «Đăng nhập tự động» rồi nhập mã đó khi được hỏi.');
   if ([...CAN_XAC_MINH, 'chua_noi_ai'].includes(ma) && motLan) return 'Trang của họ không nhận trình duyệt tự động. Bấm «Đăng nhập một lần»: máy mở trình duyệt thường, bạn đăng nhập rồi đồng ý một lần là xong cả hai cửa; sau đó máy tự gia hạn.';
-  if ([...CAN_XAC_MINH, 'chua_noi_ai'].includes(ma) && noi && noiTrongMay) return 'Trang của họ cần bạn xác minh thì máy mới liên kết xong. Bấm «Liên kết ' + noi + '», khi máy báo có câu hỏi thì mở «Theo dõi trực tiếp» trả lời rồi để yên, máy tự làm tiếp.';
   if ([...CAN_XAC_MINH, 'chua_noi_ai'].includes(ma) && noi) return 'Trang của họ không nhận trình duyệt chạy trên máy chủ, tích ô xác minh ở đó cũng bị từ chối. ' + bangTay;
   if (xemDuoc) return 'Trang của họ cần bạn xác minh. Bấm «Xác minh trong trình duyệt»: máy mở trang và điền sẵn, bạn xử lý ô xác minh trong khoảng 9 phút rồi để yên, máy tự làm tiếp.';
   return '';
@@ -1664,7 +1663,7 @@ class Component extends DCLogic {
       const gd = j && j.giai_doan;
       if (gd === 'dang_chay' && j.buoc) this.setState((s) => ({ dlBuoc: Object.assign({}, s.dlBuoc, { [id]: String(j.buoc) }) }));
       if (gd && gd !== 'dang_chay') this.dlXoaBuoc(id);
-      if (gd === 'thanh_cong') { this.dlBao(id, j.huong_dan || 'Đã đăng nhập bằng tài khoản đã lưu.', false); await this.taiDlDs(); this.khuLamMoiCt(id); return; }
+      if (gd === 'thanh_cong') { this.dlBao(id, 'Đã đăng nhập bằng tài khoản đã lưu.', false); await this.taiDlDs(); this.khuLamMoiCt(id); return; }
       if (gd === 'khong_co_luot') return;
       if (gd === 'tam_dung') { this.dlGhiDn(id); return; }
       if (gd === 'cho_2fa') {
@@ -2430,7 +2429,7 @@ class Component extends DCLogic {
       const cua = haiCua(dsDuong);
       const oNoi = !noiThem || !!noiMo;   // nơi nối thêm có nút riêng thì phần của nó chỉ nằm ở đó
       const tenLienKet = cua ? cua.cuaNoi.ten : (codex && codex.lien_ket) || 'Codex';
-      const viecLam = viecCanLam(t, tkChon.tt, tkChon.ma, noiDuoc && oNoi ? tenLienKet : '', canXacMinh, noiMa, !!(cua && modXemTrucTiep), tuNoi && !noiMa);
+      const viecLam = viecCanLam(t, tkChon.tt, tkChon.ma, noiDuoc && oNoi ? tenLienKet : '', canXacMinh, noiMa, !!(cua && modXemTrucTiep));
       const nhomChu = cua ? tkChon.nhaTen : tkChon.nhaTen + ' · ' + tkChon.loai;
       const giu = mucGiu1(tkChon);
       // Thanh hạn mức: mục từ chi-tiet (NV285) nếu có; không thì hạn mức thụ động đã đọc từ nhà cung cấp; không có gì → nói thật.

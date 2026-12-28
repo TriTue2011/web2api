@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
-use super::xep_hang::{cham, khop_chac, tach_tu, tach_tu_dau};
+use super::xep_hang::{cham, tach_tu, tach_tu_dau};
 use crate::module_rust::sach;
 use crate::quan_tri::tien_ich::tao_thu_muc_rieng;
 use crate::rieng_tu::che::an_bi_mat;
@@ -850,27 +850,6 @@ fn tu_chung(a: &str, b: &str) -> f64 {
 }
 
 /// Lấy `so` mục gần câu nhất, bỏ mục không có từ nào chung.
-impl crate::ky_nang::KyNang {
-    /// Chọn trên kệ bằng cùng cách tính độ liên quan của trợ lý.
-    pub(crate) fn chon_tai_cho(cau: &str, ds: &[(String, String)]) -> Vec<String> {
-        let muc = ds.iter()
-            .map(|(ten, mo_ta)| (format!("{ten} {mo_ta}"), ten.clone()))
-            .filter(|x| nhac_toi(cau, &x.0))
-            .collect::<Vec<_>>();
-        lien_quan(cau, muc, 2, |x| &x.0)
-            .into_iter().map(|x| x.1).collect()
-    }
-}
-
-/// Câu có thật sự nhắc tới mục này không, vì chèn hay không là quyết định có/không chứ không phải xếp hạng. Một từ là đủ khi hai bên
-/// viết như nhau; một bên không dấu («thủ» với tên «thu-a») thì chưa rõ có phải cùng từ, phải khớp hai từ liền nhau («sơ đồ» với «so-do»).
-fn nhac_toi(cau: &str, muc: &str) -> bool {
-    let (tu, muc) = (tach_tu_dau(cau), tach_tu_dau(muc));
-    let tran = |t: &str| crate::so_chu::la_tu_tran(t);
-    let mot = |q: &str, t: &str| tran(q) == tran(t) && khop_chac(q, t) >= 1.0;
-    tu.iter().any(|q| muc.iter().any(|t| mot(q, t))) || muc.windows(2).any(|cap| crate::so_chu::co_cum(cau, cap))
-}
-
 fn lien_quan<T>(cau: &str, ds: Vec<T>, so: usize, chu: impl Fn(&T) -> &str) -> Vec<T> {
     let muc: Vec<Vec<String>> = ds.iter().map(|x| tach_tu_dau(chu(x))).collect();
     let diem = cham(&tach_tu_dau(cau), &muc);

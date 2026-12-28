@@ -273,10 +273,6 @@ async def _cho_nguoi_xong(session: ClaudeWebLoginSession, ctx, page, *, dang_noi
 
 
 _CHO_NOI_GIAY = 90
-# Bấm lúc trang chưa gắn xong mã thì cú bấm mất, trang đứng yên với nút còn nguyên: quá chừng này thì bấm lại.
-_BAM_LAI_GIAY = 6
-# Câu hỏi tự hết giờ sau khoảng 2 phút không ai trả lời, trang kẹt lại với nút đã khoá: quá chừng này thì mở lại trang để có câu mới.
-_MO_LAI_GIAY = 12
 
 
 async def _dong_y_claude(page, email: str) -> str:
@@ -321,54 +317,42 @@ async def _noi_claude(session: ClaudeWebLoginSession, page) -> None:
                 return
             tham_so = parse_qs(url.query, keep_blank_values=True)
             if (len(tham_so.get("code", [])) == 1 and tham_so["code"][0]
-                    and len(tham_so.get("state", [])) == 1 and tham_so["state"][0]
-                    and trang_thai in ([], tham_so["state"])):
+                    and tham_so.get("state") == trang_thai):
                 session.lien_ket_callback = request.url
         except Exception:
             pass
 
     async def cho_quay_ve():
         await page.goto(session.lien_ket_url, wait_until="domcontentloaded", timeout=_CHO_NOI_GIAY * 1000)
-        bam_luc = hoi_xong = han_nguoi = None
+        da_bam = False
         han = time.monotonic() + _CHO_NOI_GIAY
         while not session.lien_ket_callback:
             if time.monotonic() > han:
                 raise asyncio.TimeoutError
             if await _dung_cho_nguoi(session, page, dang_noi=True):
-                han_nguoi = han_nguoi or time.monotonic() + CHO_NGUOI_GIAY
                 await _cho_nguoi_xong(session, page.context, page, dang_noi=True)
                 if session.state == "need_captcha" and not session.lien_ket_callback:
                     session.lien_ket_loi = "Hết giờ chờ xác minh liên kết"
                     return
                 # Câu hỏi hiện SAU khi bấm đồng ý, trả lời xong trang đứng lại chờ bấm lần nữa. Giờ người làm không tính vào hạn.
-                bam_luc, hoi_xong, han = None, time.monotonic(), time.monotonic() + _CHO_NOI_GIAY
+                da_bam, han = False, time.monotonic() + _CHO_NOI_GIAY
                 continue
             if urlsplit(page.url).path == "/oauth/code/callback":
                 session.lien_ket_loi = "Địa chỉ quay về không hợp lệ"
                 return
-            if (bam_luc is None or time.monotonic() - bam_luc > _BAM_LAI_GIAY) and not session.lien_ket_callback:
+            if not da_bam and not session.lien_ket_callback:
                 ket_qua = await _dong_y_claude(page, session.email)
                 if ket_qua == "sai_email":
                     session.lien_ket_loi = "Email trên trang cấp quyền không khớp phiên web"
                     return
-                if ket_qua == "da_bam":
-                    logger.info("claude_login: bấm đồng ý%s", "" if bam_luc is None else " lần nữa")
-                    bam_luc = time.monotonic()
-                elif hoi_xong and bam_luc is None and time.monotonic() - hoi_xong > _MO_LAI_GIAY:
-                    if time.monotonic() > han_nguoi:
-                        session.lien_ket_loi = "Hết giờ chờ xác minh liên kết"
-                        return
-                    logger.info("claude_login: câu hỏi hết giờ, mở lại trang đồng ý")
-                    hoi_xong = None
-                    await page.goto(session.lien_ket_url, wait_until="domcontentloaded", timeout=_CHO_NOI_GIAY * 1000)
+                da_bam = ket_qua == "da_bam"
             await asyncio.sleep(0.25)
 
     try:
-        # Đường dẫn dạng rút gọn (?z-…) không mang state; khi đó chương trình Claude Code tự đối chiếu state trong mã nhận về.
         trang_thai = parse_qs(
             urlsplit(session.lien_ket_url).query, keep_blank_values=True,
         ).get("state", [])
-        if len(trang_thai) > 1 or trang_thai == [""]:
+        if len(trang_thai) != 1 or not trang_thai[0]:
             session.lien_ket_loi = "Địa chỉ liên kết không hợp lệ"
             return
         page.on("request", bat_quay_ve)

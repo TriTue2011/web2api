@@ -99,11 +99,7 @@ goc=${0%/*}
 printf '%s|%s\n' "$CLAUDE_CONFIG_DIR" "$*" >> "$goc/auth-argv"
 if [ "$1" = auth ] && [ "$2" = login ]; then
     printf '%s\n' "$$" > "$goc/pid-dang-nhap"
-    if [ -f "$goc/dia-chi-gon" ]; then
-        printf '%s\n' 'https://claude.ai/oauth/authorize?z-chuoi-rut-gon-gia&login_hint=mot%40example.com'
-    else
-        printf '%s\n' 'https://claude.ai/oauth/authorize?state=trang-thai-gia'
-    fi
+    printf '%s\n' 'https://claude.ai/oauth/authorize?state=trang-thai-gia'
     IFS= read -r dong
     printf '%s\n' "$dong" > "$CLAUDE_CONFIG_DIR/stdin-dang-nhap"
     email=$5
@@ -214,24 +210,6 @@ async fn noi_tai_khoan_dung_duoc_va_con_sau_khoi_dong_lai() {
 
 const QUAY_VE: &str = "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=trang-thai-gia";
 
-/// Claude Code 2.1.358 in đường dẫn rút gọn không có `state` (đo 27/12): vẫn phải nối được, và chuyển nguyên `mã#state` để chương trình tự đối chiếu.
-#[tokio::test]
-async fn dia_chi_rut_gon_khong_co_state_van_noi_duoc() {
-    let t = Tam::moi();
-    let a = dung_lien_ket(&t, 600);
-    fs::write(t.0.join("dia-chi-gon"), "").expect("đổi dạng địa chỉ");
-    let email = "mot@example.com";
-    let dia_chi = a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
-    assert!(dia_chi.starts_with("https://claude.ai/oauth/authorize?z-"));
-    for thieu in ["https://platform.claude.com/oauth/code/callback?code=ma-gia", "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=", "https://evil.example/oauth/code/callback?code=ma-gia&state=x"] {
-        assert!(a.nhan_dang_nhap(email, thieu).await.is_err(), "{thieu}");
-    }
-    a.nhan_dang_nhap(email, "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=st-that").await.expect("nhận");
-    assert_eq!(a.dung_duoc(email), Some(true));
-    let home = t.doc("auth-argv").split_once('|').expect("thư mục").0.to_owned();
-    assert_eq!(fs::read_to_string(std::path::Path::new(&home).join("stdin-dang-nhap")).expect("mã").trim(), "ma-gia#st-that");
-}
-
 #[tokio::test]
 async fn noi_voi_thu_muc_du_lieu_tuong_doi() {
     let p = PathBuf::from(format!("./clc-noi-{:032x}", rand::random::<u128>()));
@@ -284,13 +262,6 @@ async fn loi_chat_khong_dong_nghia_voi_hong_phien() {
     assert_eq!(a.dung_duoc(email), Some(true));
     fs::write(t.0.join("hong-phien"), "").expect("lỗi đăng nhập");
     a.chat(&than(), false).await.expect_err("phiên hỏng");
-    assert_eq!(a.dung_duoc(email), Some(false));
-    // Bấm đăng nhập lại phải mở được lượt mới, không trả «đã nối».
-    assert!(a.mo_dang_nhap(email).await.expect("mở lại").is_some());
-    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nhận lại");
-    assert_eq!(a.dung_duoc(email), Some(true));
-    assert_eq!(a.mo_dang_nhap(email).await.expect("đã nối"), None);
-    a.chat(&than(), false).await.expect_err("phiên lại hỏng");
     assert_eq!(a.dung_duoc(email), Some(false));
     fs::remove_file(t.0.join("hong-phien")).expect("bỏ lỗi đăng nhập");
     fs::remove_file(t.0.join("loi-chat")).expect("bỏ lỗi chat");

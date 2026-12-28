@@ -55,8 +55,7 @@ impl CauHinhClaude {
             homes,
             toi_da_dong_thoi: 4,
             thu_muc_du_lieu: thu_muc_du_lieu.to_path_buf(),
-            // Dài hơn hạn chờ người trả lời câu xác minh (9 phút) cộng phần máy làm trước và sau đó.
-            han_cho_giay: 900,
+            han_cho_giay: 600,
         })
     }
 }
@@ -125,8 +124,7 @@ struct LuotCho {
     _ra: BufReader<tokio::process::ChildStdout>,
     _don: DonCon,
     dia_chi: String,
-    /// Đường dẫn dạng rút gọn (`?z-…`) không mang `state`: chương trình tự đối chiếu, và mã chỉ đổi được bằng khoá PKCE của chính lượt này.
-    trang_thai: Option<String>,
+    trang_thai: String,
     thu_muc: std::path::PathBuf,
     het_han: Instant,
 }
@@ -182,12 +180,6 @@ struct TrangThai {
     cho: HashMap<String, LuotCho>,
     // Giá trị true khi chủ nhà đã gỡ trong lúc mở hoặc xác minh.
     dang_noi: HashMap<String, bool>,
-}
-
-impl TrangThai {
-    fn hong_phien(&self, email: &str) -> bool {
-        self.tk.iter().any(|t| !t.da_go && t.hong_phien && t.email.as_deref() == Some(email))
-    }
 }
 
 struct GiuLuotNoi<'a> {
@@ -931,7 +923,7 @@ impl LienKetTaiKhoan for ClaudeCli {
     fn tien_do(&self, email: &str) -> TienDoLienKet {
         let email = email.trim().to_ascii_lowercase();
         let tt = self.khoa();
-        if tt.so.contains_key(&email) && !tt.hong_phien(&email) {
+        if tt.so.contains_key(&email) {
             TienDoLienKet::Xong
         } else {
             TienDoLienKet::ChuaBatDau
@@ -947,8 +939,7 @@ impl LienKetTaiKhoan for ClaudeCli {
                 doi.as_mut().enable();
                 {
                     let mut tt = self.khoa();
-                    // Phiên đã bị thu hồi thì mở lượt mới, không trả «đã nối».
-                    if tt.so.contains_key(&email) && !tt.hong_phien(&email) {
+                    if tt.so.contains_key(&email) {
                         return Ok(MaLienKet { url: String::new(), ma: String::new(), het_luc: 0 });
                     }
                     if let Some(cho) = tt.cho.get(&email) {
@@ -991,7 +982,7 @@ impl LienKetTaiKhoan for ClaudeCli {
                 }
             };
             let truy_van = dia_chi.split_once('?').map(|(_, q)| q).unwrap_or_default();
-            let trang_thai = tham_so_truy_van(truy_van, "state");
+            let trang_thai = tham_so_truy_van(truy_van, "state").ok_or_else(hong)?;
             let het_han = Instant::now() + self.han_cho;
             {
                 let mut tt = self.khoa();
@@ -1049,7 +1040,7 @@ impl LienKetTaiKhoan for ClaudeCli {
             let mut cho = {
                 let mut tt = self.khoa();
                 match tt.cho.get(&email) {
-                    Some(c) if c.het_han > Instant::now() && c.trang_thai.as_ref().is_none_or(|t| *t == trang_thai) => {}
+                    Some(c) if c.het_han > Instant::now() && c.trang_thai == trang_thai => {}
                     Some(c) if c.het_han > Instant::now() => return Err(sai()),
                     _ => return Err(loi(409, "Lượt đăng nhập đã hết hạn.", "login_expired").thong_diep),
                 }
