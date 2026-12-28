@@ -145,6 +145,7 @@ const VIEC_CHAT: &str = "chat";
 const VIEC_TEP: &str = "tep";
 const VIEC_VE: &str = "ve";
 const VIEC_VIDEO: &str = "video";
+const VIEC_NHAC: &str = "nhac";
 const MODEL_ANH: &str = "gemini-web/image";
 const MODEL_VIDEO: &str = "gemini-web/video";
 
@@ -164,6 +165,7 @@ impl TuyChonChat {
         match self.cong_cu {
             CongCu::Ve => VIEC_VE,
             CongCu::Video { .. } => VIEC_VIDEO,
+            CongCu::Nhac => VIEC_NHAC,
             CongCu::Khong if self.tep.is_empty() => VIEC_CHAT,
             CongCu::Khong => VIEC_TEP,
         }
@@ -1360,6 +1362,14 @@ impl GeminiWebLoi {
                 Ok(ds_url) => {
                     let mut anh = AnhVe::new();
                     let la_video = matches!(tuy_chon.cong_cu, CongCu::Video { .. });
+                    let la_nhac = matches!(tuy_chon.cong_cu, CongCu::Nhac);
+                    if la_nhac && !ds_url.is_empty() {
+                        let kq = tep::tai_nhac_ve(http_client, base_url, &cookies_cap_nhat, &ds_url, self.timeout_dur).await.map(|(b, _)| b);
+                        if let Err(e) = &kq {
+                            tracing::warn!(chi_tiet = %e.thong_diep, "gemini-web: đã tạo nhạc nhưng không tải được âm thanh hợp lệ");
+                        }
+                        anh.push(kq);
+                    }
                     if la_video && !ds_url.is_empty() {
                         let kq = tep::tai_video_ve(http_client, base_url, &cookies_cap_nhat, &ds_url, self.timeout_dur).await;
                         if let Err(e) = &kq {
@@ -1367,7 +1377,7 @@ impl GeminiWebLoi {
                         }
                         anh.push(kq);
                     }
-                    for u in ds_url.iter().filter(|_| !la_video) {
+                    for u in ds_url.iter().filter(|_| !la_video && !la_nhac) {
                         let mut kq = tep::tai_anh_ve(http_client, base_url, &cookies_cap_nhat, u, self.timeout_dur).await;
                         if self.xoa_dau_anh
                             && let Ok(a) = &kq
@@ -1389,6 +1399,10 @@ impl GeminiWebLoi {
                         anh.push(kq);
                     }
                     let cau_hinh_xoay = thong_tin.rotation_settings.clone();
+                    // Nhạc chỉ tính thành công khi đã có byte âm thanh hợp lệ.
+                    if la_nhac && !anh.iter().any(|a| a.as_ref().is_ok_and(|b| tep::kieu_nhac(b).is_some())) {
+                        return Ok(anh);
+                    }
                     self.danh_dau_thanh_cong(
                         tk.idx,
                         Some(thong_tin.snlm0e.clone()),
@@ -2224,6 +2238,67 @@ impl GeminiWebLoi {
         Err(Self::chuyen_loi_het_tai_khoan(loi_cuoi, cho))
     }
 
+    /// Tạo nhạc: đầu vào JSON chỉ có `prompt`, đầu ra byte âm thanh thực. Lượt độc lập, tạm thời, chỉ chuỗi prompt.
+    async fn tao_nhac(&self, than: &Value) -> Result<PhanHoiTho, LoiApi> {
+        let prompt = match than.as_object() {
+            Some(o) if o.len() == 1 => o.get("prompt").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()),
+            _ => None,
+        }.ok_or_else(|| LoiApi::new(400, "Đầu vào tạo nhạc phải là JSON chỉ có «prompt» kiểu chuỗi không rỗng.", Some("invalid_request_error"), Some("invalid_prompt")))?;
+        if self.duong_truyen != "moi" {
+            return Err(LoiApi::new(501, "Đường truyền Gemini đang chọn không tạo được nhạc; hãy đổi sang đường truyền mới.", Some("api_error"), Some("capability_not_supported")));
+        }
+        self.kiem_tat_ca_tam_dung()?;
+        if self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return Err(LoiApi::new(401, "Chưa có tài khoản Gemini nào đăng nhập.", Some("authentication_error"), Some("can_dang_nhap")));
+        }
+        let (http, goc) = self.tao_http_client_an_toan().await?;
+        let ten_model = self.giai_ten_model(None).await?;
+        let tuy_chon = TuyChonChat { temporary: true, cong_cu: CongCu::Nhac, chi_ban_cuoi: true, ..Default::default() };
+        let (mut loi_cuoi, mut cho, mut chi_chu) = (None, None, None::<String>);
+        for tk in self.thu_tu_tai_khoan(VIEC_NHAC) {
+            if self.dang_tam_dung(tk.email.as_deref()) {
+                continue;
+            }
+            let (tx, mut rx) = mpsc::channel::<String>(64);
+            let gom = async {
+                let mut chu = String::new();
+                while let Some(d) = rx.recv().await {
+                    chu.push_str(&d);
+                }
+                chu
+            };
+            let (kq, chu) = tokio::join!(self.chay_mot_luot_tk(&http, &goc, &tk, prompt, &ten_model, &tuy_chon, tx), gom);
+            match kq {
+                Ok(ds) => match ds.into_iter().next() {
+                    Some(Ok(than)) if tep::kieu_nhac(&than).is_some() => {
+                        let kieu = tep::kieu_nhac(&than).unwrap_or("audio/mpeg").to_string();
+                        return Ok(PhanHoiTho { ma: 200, kieu, than, retry_after: None });
+                    }
+                    Some(Ok(_)) => chi_chu = Some(chu.trim().chars().take(300).collect()),
+                    // Đã có địa chỉ nhạc mà tải hỏng: báo lỗi luôn như video, không tốn lượt tài khoản kế.
+                    Some(Err(e)) => return Err(e.into()),
+                    None => chi_chu = Some(chu.trim().chars().take(300).collect()),
+                },
+                Err(e) => {
+                    tracing::warn!(ma = e.ma, ma_loi = e.code, thong_diep = %e.thong_diep, "gemini-web: chưa tạo được nhạc bằng tài khoản này");
+                    self.danh_dau_loi(tk.idx, &tk.che_psid, e.loai, e.thu_lai_sau_giay, VIEC_NHAC);
+                    if matches!(e.loai, LoaiLoiGemini::BotGuardChuaCauHinh | LoaiLoiGemini::BotGuardLoi) {
+                        return Err(e.into());
+                    }
+                    cho = cho.max(e.thu_lai_sau_giay);
+                    loi_cuoi = Some(e);
+                }
+            }
+        }
+        self.kiem_tat_ca_tam_dung()?;
+        // Chỉ khi mọi tài khoản đều chỉ trả chữ mới là music_not_available; lỗi lượt (429 kèm
+        // Retry-After, xác thực, hết giờ) giữ nguyên qua chuyen_loi_het_tai_khoan như tao_video.
+        if chi_chu.is_some() && loi_cuoi.is_none() {
+            return Err(LoiApi::new(502, "Gemini không tạo được nhạc.", Some("api_error"), Some("music_not_available")));
+        }
+        Err(Self::chuyen_loi_het_tai_khoan(loi_cuoi, cho))
+    }
+
     async fn ve(&self, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
         if self.duong_truyen != "moi" {
             return Err(LoiApi::new(501, "Đường truyền Gemini đang chọn không vẽ được ảnh; hãy đổi sang đường truyền mới.", Some("api_error"), Some("capability_not_supported")));
@@ -2295,7 +2370,7 @@ impl NhaCungCapChat for GeminiWebProvider {
     }
 
     fn cung_cap(&self) -> Vec<String> {
-        ["chat", "anh", "anh_sua", crate::tao_video::VIDEO].map(str::to_string).to_vec()
+        ["chat", "anh", "anh_sua", crate::tao_video::VIDEO, "nhac"].map(str::to_string).to_vec()
     }
 
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
@@ -2312,6 +2387,9 @@ impl NhaCungCapChat for GeminiWebProvider {
         Box::pin(async move {
             if kha_nang == crate::tao_video::VIDEO {
                 return self.loi.tao_video(than).await;
+            }
+            if kha_nang == "nhac" {
+                return self.loi.tao_nhac(than).await;
             }
             self.loi.ve(yeu_cau::tu_json(than, TIEN_TO, TIEN_TO)?).await
         })
