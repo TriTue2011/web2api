@@ -53,6 +53,18 @@ fn hong(cau: &str) -> Hong {
     Hong { cau: cau.to_owned(), can_nguoi: false }
 }
 
+fn hong_luu_phien(ma: &str) -> Hong {
+    Hong {
+        cau: match ma {
+            may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC => "Phiên vừa đăng nhập là của một tài khoản khác. Đăng xuất trong cửa sổ đó rồi vào đúng tài khoản này.",
+            may_dang_nhap::TAI_KHOAN_DA_XOA => "Tài khoản đã bị xoá nên không lưu phiên.",
+            _ => "Chưa ghi được phiên, hãy thử lại.",
+        }
+        .to_owned(),
+        can_nguoi: ma == may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC,
+    }
+}
+
 /// Mở trình duyệt của đúng tài khoản này rồi chờ phiên. `lam_moi`: không ai ngồi trước màn hình, chỉ chờ ngắn. Người gọi giữ [`DangChay`].
 /// Trả `true` khi đã đối chiếu được phiên đúng là của tài khoản này.
 async fn luot(state: &AppState, id: &str, ban_ghi: &Map<String, Value>, lam_moi: bool) -> Result<bool, Hong> {
@@ -125,11 +137,7 @@ async fn cho_phien(state: &AppState, id: &str, ban_ghi: &Map<String, Value>, kn:
     if may_dang_nhap::da_tam_dung(state, id) {
         return Err(hong("Đã tạm dừng tài khoản nên huỷ lượt đăng nhập."));
     }
-    may_dang_nhap::luu_phien_tay(state, chu, &email, ho_so, &du_lieu).map_err(|ma| hong(match ma {
-        may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC => "Phiên vừa đăng nhập là của một tài khoản khác. Đăng xuất trong cửa sổ đó rồi vào đúng tài khoản này.",
-        may_dang_nhap::TAI_KHOAN_DA_XOA => "Tài khoản đã bị xoá nên không lưu phiên.",
-        _ => "Chưa ghi được phiên, hãy thử lại.",
-    }))?;
+    may_dang_nhap::luu_phien_tay(state, chu, &email, ho_so, &du_lieu).map_err(hong_luu_phien)?;
     Ok(may_dang_nhap::da_doi_chieu_nguoi(state, &email, &du_lieu))
 }
 
@@ -229,6 +237,10 @@ async fn luot_nguoi(state: &AppState, id: &str, ban_ghi: &Map<String, Value>, co
 
 /// Tài khoản đã xoá thì phiên trong hồ sơ trình duyệt của nó cũng phải đi. Chạy nền; máy đăng nhập đang tắt thì chỉ ghi nhật ký.
 pub(super) fn xoa_ho_so(state: &AppState, ban_ghi: &Map<String, Value>) {
+    let id = str_cua(ban_ghi, "id");
+    if !id.is_empty() {
+        so_tien_do().remove(id);
+    }
     if !may_dang_nhap::co_cua_web_rieng(str_cua(ban_ghi, "module_id").trim()) {
         return;
     }
@@ -290,7 +302,12 @@ fn xu_ly(state: &AppState, id: &str, req: &Request) -> Result<Response, LoiApi> 
     tokio::spawn(async move {
         let _giu = giu;
         let td = luot_nguoi(&state, &id, &ban_ghi, con_thieu).await;
-        so_tien_do().insert(id, td);
+        // Chỉ ghi lại tiến độ khi xác nhận tài khoản còn tồn tại; lỗi đọc kho thì xoá để tránh giữ mục cũ.
+        if matches!(tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), &id), Ok(Some(_))) {
+            so_tien_do().insert(id, td);
+        } else {
+            so_tien_do().remove(&id);
+        }
     });
     Ok(Json(json!({"ok": true})).into_response())
 }
@@ -298,4 +315,15 @@ fn xu_ly(state: &AppState, id: &str, req: &Request) -> Result<Response, LoiApi> 
 /// `POST` mở trình duyệt cho người dùng đăng nhập, trả ngay (`?con_thieu=1`: bỏ qua cửa đã dùng được); `GET` hỏi tiến độ.
 pub(super) async fn mo(State(state): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     xu_ly(&state, &id, &req).unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod kiem {
+    use super::*;
+
+    #[test]
+    fn phien_cua_tai_khoan_khac_can_nguoi_xu_ly() {
+        assert!(hong_luu_phien(may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC).can_nguoi);
+        assert!(!hong_luu_phien(may_dang_nhap::TAI_KHOAN_DA_XOA).can_nguoi);
+    }
 }
