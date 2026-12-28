@@ -1234,6 +1234,52 @@ async fn test_nguon_phu_hien_trong_danh_sach_va_than_khong_json_bi_415() {
     assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
 }
 
+/// Đang chờ hết hạn mức 1 giờ mà quản trị đưa token mới thì vòng nền phải đồng bộ lại ngay.
+#[tokio::test]
+async fn test_doi_token_thi_vong_nen_dong_bo_ngay() {
+    let tmp = ThuMucTam::tao("doi-token");
+    let dem: [Arc<AtomicU64>; 2] = std::array::from_fn(|_| Arc::new(AtomicU64::new(0)));
+    let mut app = Router::new();
+    for (d, repo) in dem.iter().zip(["chinh", "phu"]) {
+        let d = d.clone();
+        app = app.route(&format!("/repos/mau/{repo}/commits/main"), get(move || {
+            let d = d.clone();
+            async move {
+                d.fetch_add(1, Ordering::Relaxed);
+                (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "3600")])
+            }
+        }));
+    }
+    let lang_nghe = tokio::net::TcpListener::bind("localhost:0").await.unwrap();
+    let api = format!("http://{}", lang_nghe.local_addr().unwrap());
+    let may_chu = tokio::spawn(async move { axum::serve(lang_nghe, app).await.unwrap() });
+    fs::write(tmp.path().join("nguon_git.json"), json!({"repo": "mau/chinh"}).to_string()).unwrap();
+    fs::write(
+        tmp.path().join("nguon_git_nguon.json"),
+        json!({"nguon": [{"id": "phu", "repo": "mau/phu"}]}).to_string(),
+    ).unwrap();
+    let (state, router) = tao_app(tmp.path(), Some(&api));
+    let nen = tokio::spawn(may_chu::api_nguon_git::chay_nen(state));
+    let doi_toi = async |so: u64| {
+        for _ in 0..100 {
+            if dem.iter().all(|d| d.load(Ordering::Relaxed) >= so) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        dem.iter().map(|d| d.load(Ordering::Relaxed)).collect::<Vec<_>>()
+    };
+    assert_eq!(doi_toi(1).await, [1, 1]);
+    for duong in ["/api/nguon-git", "/api/nguon-git/nguon/phu"] {
+        let than = json!({"repo": if duong.ends_with("phu") { "mau/phu" } else { "mau/chinh" }, "token": "token-gia-moi"});
+        let (st, _, j) = gui_req(&router, Method::PUT, duong, Some(KHOA_QT), Some(than)).await;
+        assert_eq!(st, StatusCode::OK, "{j}");
+    }
+    assert_eq!(doi_toi(2).await, [2, 2], "token mới không phải chờ hạn của token cũ");
+    nen.abort();
+    may_chu.abort();
+}
+
 #[tokio::test]
 async fn test_cau_hinh_nguon_phu_hong_duoc_giu_sang_hong() {
     let tmp = ThuMucTam::tao("phu-hong");
