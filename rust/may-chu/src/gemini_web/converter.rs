@@ -629,14 +629,6 @@ fn van_ban_cua_noi_dung(noi_dung: Option<&Value>) -> String {
                         Value::Null => {}
                         other => phan.push_str(&other.to_string()),
                     }
-                } else if p.as_object().is_some_and(|obj| {
-                    matches!(
-                        obj.get("type").and_then(Value::as_str),
-                        Some("image_url" | "input_image" | "image")
-                    )
-                }) {
-                    // Không âm thầm bỏ ảnh: nói rõ trong prompt để model không đoán nội dung ảnh.
-                    phan.push_str("\n[Người dùng có gửi ảnh nhưng đường này không xem được ảnh; hãy nói rõ là không xem được ảnh thay vì đoán.]");
                 }
             }
             phan
@@ -749,25 +741,6 @@ pub fn chuyen_thanh_prompt(body: &Value) -> String {
         }
     }
 
-    // Ánh xạ id lời gọi -> tên công cụ để liên kết kết quả đúng từng lời gọi.
-    let mut ten_theo_id: HashMap<String, String> = HashMap::new();
-    if let Some(msgs) = thong_diep {
-        for m in msgs {
-            if let Some(tc_arr) = m.get("tool_calls").and_then(Value::as_array) {
-                for tc in tc_arr {
-                    if let (Some(id), Some(ten)) = (
-                        tc.get("id").and_then(Value::as_str),
-                        tc.get("function")
-                            .and_then(|f| f.get("name"))
-                            .and_then(Value::as_str),
-                    ) {
-                        ten_theo_id.insert(id.to_string(), ten.to_string());
-                    }
-                }
-            }
-        }
-    }
-
     // 3. Chuyển đổi từng tin nhắn theo thứ tự
     if let Some(msgs) = thong_diep {
         for m in msgs {
@@ -778,22 +751,15 @@ pub fn chuyen_thanh_prompt(body: &Value) -> String {
 
             // Vai trò tool (kết quả thực thi công cụ từ client)
             if role == "tool" {
-                let id_goi = m_obj
-                    .get("tool_call_id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("");
                 let tname_raw = m_obj
                     .get("name")
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
-                    .or_else(|| ten_theo_id.get(id_goi).map(String::as_str))
                     .unwrap_or("tool");
                 let tname = vo_hieu_hoa_the_giao_thuc(tname_raw);
-                let id_sach = vo_hieu_hoa_the_giao_thuc(id_goi);
                 let val = vo_hieu_hoa_the_giao_thuc(&van_ban_cua_noi_dung(m_obj.get("content")));
                 dong.push(format!(
-                    "[ToolResults]\n[Result:{tname}:{id_sach}]\n[ToolResult]\n{val}\n[/ToolResult]\n[/Result]\n[/ToolResults]"
+                    "[ToolResults]\n[Result:{tname}]\n[ToolResult]\n{val}\n[/ToolResult]\n[/Result]\n[/ToolResults]"
                 ));
                 continue;
             }
@@ -840,8 +806,7 @@ pub fn chuyen_thanh_prompt(body: &Value) -> String {
                         params_text = format!("```\n{fallback}\n```\n");
                     }
 
-                    let id_goi = tc.get("id").and_then(Value::as_str).unwrap_or("");
-                    calls_text.push(format!("[Call:{fn_name}:{id_goi}]\n{params_text}[/Call]"));
+                    calls_text.push(format!("[Call:{fn_name}]\n{params_text}[/Call]"));
                 }
 
                 let tc_block = format!("[ToolCalls]\n{}\n[/ToolCalls]", calls_text.join("\n"));
@@ -928,26 +893,22 @@ fn xoa_tat_ca_khoi_tool_calls(text: &str) -> String {
 }
 
 fn bo_hang_rao_markdown(s: &str) -> &str {
-    // Chỉ bỏ hàng rào và một lần xuống dòng thuộc cấu trúc; giữ nguyên khoảng trắng của giá trị.
-    let mut cur = s;
-    let dau = cur.trim_start_matches(['\r', '\n']);
-    if dau.starts_with("```") {
-        cur = match dau.find('\n') {
-            Some(nl) => &dau[nl + 1_usize..],
-            None => dau.trim_start_matches('`'),
-        };
-        let cuoi = cur.trim_end_matches(['\r', '\n']);
-        if cuoi.ends_with("```") {
-            let khong_tick = cuoi.trim_end_matches('`');
-            cur = khong_tick
-                .strip_suffix("\r\n")
-                .or_else(|| khong_tick.strip_suffix('\n'))
-                .unwrap_or(khong_tick);
+    let mut cur = s.trim();
+    if cur.starts_with("```") {
+        if let Some(nl) = cur.find('\n') {
+            cur = &cur[nl + 1_usize..];
+        } else {
+            cur = cur.trim_start_matches('`');
         }
-        cur
-    } else {
-        cur.trim()
     }
+    if cur.ends_with("```") {
+        let khong_tick = cur.trim_end_matches('`');
+        cur = khong_tick
+            .strip_suffix("\r\n")
+            .or_else(|| khong_tick.strip_suffix('\n'))
+            .unwrap_or(khong_tick);
+    }
+    cur.trim()
 }
 
 /// Kết quả chi tiết khi trích xuất `tool_calls` từ văn bản phản hồi model.
@@ -995,28 +956,17 @@ pub fn trich_xuat_tool_calls_chi_tiet(text: &str, tools: &[Value]) -> KetQuaTric
         }
     }
 
-    if tim_khoi_tool_calls(text).is_none() {
+    let Some((block_start, block_end)) = tim_khoi_tool_calls(text) else {
         return KetQuaTrichXuatToolCalls {
             van_ban_sach: text.to_string(),
             tool_calls: Vec::new(),
             cong_cu_khong_khai_bao: Vec::new(),
         };
-    }
+    };
 
-    // Phân tích mọi khối hoàn chỉnh, không chỉ khối đầu.
-    let mut block_content = String::new();
-    let mut vi_tri = 0_usize;
-    while let Some((rel_start, rel_end)) = tim_khoi_tool_calls(&text[vi_tri..]) {
-        let start = vi_tri + rel_start;
-        let end = vi_tri + rel_end;
-        block_content
-            .push_str(&text[start + THE_MO_TOOL_CALLS.len()..end - THE_DONG_TOOL_CALLS.len()]);
-        block_content.push('\n');
-        vi_tri = end;
-    }
-    let block_content = block_content.as_str();
+    let block_content =
+        &text[block_start + THE_MO_TOOL_CALLS.len()..block_end - THE_DONG_TOOL_CALLS.len()];
     let cleaned_text = xoa_tat_ca_khoi_tool_calls(text);
-    let mut so_loi_gọi_bi_loai = 0_usize;
 
     let mut valid_calls: Vec<Value> = Vec::new();
     let mut cong_cu_khong_khai_bao: Vec<String> = Vec::new();
@@ -1098,23 +1048,9 @@ pub fn trich_xuat_tool_calls_chi_tiet(text: &str, tools: &[Value]) -> KetQuaTric
                 break;
             }
 
-            // Schema khai chuỗi thì bóc JSON string nếu có, không giữ ngoặc kép thừa.
-            let kieu_chuoi = schema
-                .get("properties")
-                .and_then(|p| p.get(pname))
-                .and_then(|p| p.get("type"))
-                .and_then(Value::as_str)
-                == Some("string");
-            let parsed_val = if kieu_chuoi {
-                match serde_json::from_str::<Value>(pval) {
-                    Ok(Value::String(s)) => Value::String(s),
-                    _ => Value::String(pval.to_string()),
-                }
-            } else {
-                match serde_json::from_str::<Value>(pval) {
-                    Ok(v) => v,
-                    Err(_) => Value::String(pval.to_string()),
-                }
+            let parsed_val = match serde_json::from_str::<Value>(pval) {
+                Ok(v) => v,
+                Err(_) => Value::String(pval.to_string()),
             };
             args_map.insert(pname.to_string(), parsed_val);
         }
@@ -1127,7 +1063,7 @@ pub fn trich_xuat_tool_calls_chi_tiet(text: &str, tools: &[Value]) -> KetQuaTric
         // Fallback nếu model sinh trực tiếp JSON {...} bên trong [Call:name]...[/Call]
         if !loi_param && !co_param_tag {
             let clean_body = bo_hang_rao_markdown(body);
-            if !clean_body.trim().is_empty() {
+            if clean_body.starts_with('{') && clean_body.ends_with('}') {
                 if clean_body.chars().count() > TOI_DA_KY_TU_THAM_SO {
                     loi_param = true;
                 } else {
@@ -1135,8 +1071,8 @@ pub fn trich_xuat_tool_calls_chi_tiet(text: &str, tools: &[Value]) -> KetQuaTric
                         Ok(Value::Object(obj)) => {
                             args_map = obj;
                         }
-                        // Thân không rỗng mà không phải JSON object thì loại, không chạy mặc định.
-                        _ => {
+                        Ok(_) => {}
+                        Err(_) => {
                             loi_param = true;
                         }
                     }
@@ -1145,14 +1081,12 @@ pub fn trich_xuat_tool_calls_chi_tiet(text: &str, tools: &[Value]) -> KetQuaTric
         }
 
         if loi_param {
-            so_loi_gọi_bi_loai = so_loi_gọi_bi_loai.saturating_add(1_usize);
             continue;
         }
 
         // (b) Kiểm tra tham số theo JSON Schema của công cụ
         let args_val = Value::Object(args_map);
         if kiem_tra_json_schema(&args_val, schema).is_err() {
-            so_loi_gọi_bi_loai = so_loi_gọi_bi_loai.saturating_add(1_usize);
             continue;
         }
 
@@ -1176,22 +1110,8 @@ pub fn trich_xuat_tool_calls_chi_tiet(text: &str, tools: &[Value]) -> KetQuaTric
         );
     }
 
-    if so_loi_gọi_bi_loai > 0_usize {
-        tracing::warn!(
-            so_luong = so_loi_gọi_bi_loai,
-            "gemini-web: bỏ các lời gọi công cụ không hợp lệ"
-        );
-    }
-    let van_ban_sach = if valid_calls.is_empty()
-        && so_loi_gọi_bi_loai > 0_usize
-        && cleaned_text.trim().is_empty()
-    {
-        "Lời gọi công cụ không hợp lệ nên chưa thực hiện được.".to_string()
-    } else {
-        cleaned_text
-    };
     KetQuaTrichXuatToolCalls {
-        van_ban_sach,
+        van_ban_sach: cleaned_text,
         tool_calls: valid_calls,
         cong_cu_khong_khai_bao,
     }
@@ -1310,17 +1230,7 @@ impl LocToolCallStream {
         let da_phat_len = self.da_phat.len();
         if tim_khoi_tool_calls(&self.tat_ca).is_some() {
             let da_cat = xoa_tat_ca_khoi_tool_calls_raw(&self.tat_ca);
-            let con = da_cat.get(da_phat_len..).unwrap_or("");
-            // Cắt tại marker dở dang còn lại, không phát giao thức thô.
-            let cat = [tim_khong_phan_biet(con, THE_MO_TOOL_CALLS), tim_khong_phan_biet(con, THE_MO_CALL)]
-                .into_iter()
-                .flatten()
-                .min()
-                .unwrap_or(con.len());
-            con[..cat].to_string()
-        } else if self.chan {
-            // Đã chặn marker mà khối không hoàn chỉnh: không trả lại phần giao thức dở dang.
-            String::new()
+            da_cat.get(da_phat_len..).unwrap_or("").to_string()
         } else {
             self.tat_ca.get(da_phat_len..).unwrap_or("").to_string()
         }
@@ -1370,7 +1280,11 @@ pub fn phan_hoi_json(model_id: &str, van_ban: &str, tool_calls: Option<&[Value]>
             "message": msg,
             "finish_reason": finish_reason,
         }],
-        // Không có số token thật thì bỏ usage, không khai 0.
+        "usage": {
+            "prompt_tokens": 0_u32,
+            "completion_tokens": 0_u32,
+            "total_tokens": 0_u32,
+        },
     });
     serde_json::to_vec(&than).unwrap_or_default()
 }

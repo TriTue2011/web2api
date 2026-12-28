@@ -741,6 +741,36 @@ async fn test_stream_goi_cong_cu_sua_finish_reason_stop_thanh_tool_calls() {
     assert!(s.ends_with("data: [DONE]\n\n"));
 }
 
+#[tokio::test]
+async fn test_stream_eof_truoc_done_thi_bao_stream_interrupted() {
+    let tmp = ThuMucTam::tao("sse_eof");
+    let kb = KichBan::default();
+    let sse = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"dở\"},\"finish_reason\":null}]}\n\n";
+    kb.theo_khoa.lock().expect("lock").insert("khoa-aaaa-0001".into(), (200, sse.to_string(), None));
+    let (cong, _h) = may_chu_gia(kb).await;
+    ghi_module_grok(tmp.path(), cong, &["khoa-aaaa-0001"]);
+    let (_, _, b) = goi_chat(&app_grok(tmp.path()), true).await;
+    let s = String::from_utf8_lossy(&b).to_string();
+    assert!(s.contains("stream_interrupted"), "{s}");
+}
+
+#[tokio::test]
+async fn test_khoa_tung_chay_model_nay_404_thi_thu_khoa_ke() {
+    let tmp = ThuMucTam::tao("404ke");
+    let kb = KichBan::default();
+    let (cong, _h) = may_chu_gia(kb.clone()).await;
+    ghi_module_grok(tmp.path(), cong, &["khoa-aaaa-0001", "khoa-bbbb-0002"]);
+    let app = app_grok(tmp.path());
+    assert_eq!(goi_chat(&app, false).await.0, StatusCode::OK);
+    assert_eq!(goi_chat(&app, false).await.0, StatusCode::OK);
+    dat_khoa(&kb, "khoa-aaaa-0001", 404, json!({"error": {"message": "model not found"}}), None);
+    assert_eq!(goi_chat(&app, false).await.0, StatusCode::OK);
+    assert_eq!(
+        khoa_da_goi(&kb),
+        vec!["khoa-aaaa-0001", "khoa-bbbb-0002", "khoa-aaaa-0001", "khoa-bbbb-0002"]
+    );
+}
+
 fn dat_khoa(kb: &KichBan, khoa: &str, ma: u16, than: Value, retry_after: Option<&str>) {
     kb.theo_khoa.lock().expect("lock").insert(khoa.into(), (ma, than.to_string(), retry_after.map(str::to_string)));
 }
