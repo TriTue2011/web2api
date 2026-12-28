@@ -44,6 +44,8 @@ pub enum Lenh {
     DnsRouter,
     /// Ai đang đăng nhập router: để biết router thấy máy chủ này ở địa chỉ nào.
     DangNhap,
+    /// Lịch chạy tự gỡ giới hạn khi mất nhịp sống.
+    Lich,
 }
 
 impl Lenh {
@@ -83,6 +85,7 @@ impl Lenh {
             Self::Nat => ("/ip/firewall/nat/print", &[".id", "out-interface", "comment", "dynamic", "disabled"]),
             Self::DnsRouter => ("/ip/dns/print", &["allow-remote-requests"]),
             Self::DangNhap => ("/user/active/print", &["name", "address"]),
+            Self::Lich => ("/system/scheduler/print", &[".id", "name", "comment", "disabled", "interval", "start-time", "policy", "on-event"]),
         }
     }
 

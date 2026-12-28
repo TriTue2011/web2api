@@ -35,6 +35,11 @@ struct Bang {
     canh: Vec<Dong>,
     ket_noi: Vec<Dong>,
     hang_doi: Vec<Dong>,
+    lich: Vec<Dong>,
+    tu_choi_lich: bool,
+    tu_choi_nhip: bool,
+    an_lich: bool,
+    an_nhip: bool,
     wg: Vec<Dong>,
     peer: Vec<Dong>,
     danh_dau: Vec<Dong>,
@@ -107,6 +112,8 @@ async fn nhan_cau(s: &mut TcpStream) -> Option<Vec<String>> {
 }
 
 fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
+    // Mục nhịp hết hạn tự biến mất như trên router; gia hạn là lệnh set timeout=180s.
+    b.muc.retain(|m| !(m.get("list").is_some_and(|l| l == "w2a-nhip") && m.get("timeout").is_some_and(|t| t == "0s")));
     let ts: Dong = c[1..].iter().filter_map(|t| t.strip_prefix('=')?.split_once('=')).map(|(k, v)| {
         // Router nhận yes/no nhưng trả lại true/false.
         (k.into(), match (k, v) { ("disabled", "yes") => "true", ("disabled", "no") => "false", _ => v }.into())
@@ -130,6 +137,7 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
         "/ip/firewall/mangle" => &mut b.danh_dau,
         "/ip/firewall/nat" => &mut b.nat,
         "/ip/route" => &mut b.tuyen,
+        "/system/scheduler" => &mut b.lich,
         "/ip/dhcp-server/network" => return Ok(vec![dong(&[("address", "192.168.1.0/24"), ("gateway", "192.168.1.1"), ("dns-server", "192.168.1.5,1.1.1.1")])]),
         "/user/active" => return Ok(vec![dong(&[("name", "dieu-khien"), ("address", "192.168.1.2")])]),
         "/system/resource" => return Ok(vec![dong(&[("uptime", "1h"), ("cpu-load", "3")])]),
@@ -137,6 +145,11 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
         _ => return Ok(Vec::new()),
     };
     if viec == "print" {
+        if duong == "/system/scheduler" && b.an_lich
+            || duong == "/ip/firewall/address-list" && b.an_nhip && loc.contains(&("list", "w2a-nhip"))
+        {
+            return Ok(Vec::new());
+        }
         let mut ds: Vec<Dong> = bang.iter().filter(|d| loc.iter().all(|(k, v)| d.get(*k).is_some_and(|x| x == v))).cloned().collect();
         if duong == "/tool/netwatch" {
             ds.iter_mut().for_each(|d| drop(d.insert("status".into(), canh_tra.into())));
@@ -147,6 +160,15 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
         return Ok(ds);
     }
     b.ghi.push(c.to_vec());
+    if b.tu_choi_lich && c[0] == "/system/scheduler/add" {
+        return Err("lịch bị từ chối".into());
+    }
+    if b.tu_choi_nhip && duong == "/ip/firewall/address-list"
+        && (ts.get("list").is_some_and(|s| s == "w2a-nhip")
+            || b.muc.iter().any(|m| m[".id"] == id && m["list"] == "w2a-nhip"))
+    {
+        return Err("nhịp bị từ chối".into());
+    }
     let bang = match duong {
         "/ip/dhcp-server/lease" => &mut b.lease,
         "/ip/dhcp-server" => &mut b.may_chu,
@@ -158,6 +180,7 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
         "/interface/wireguard/peers" => &mut b.peer,
         "/ip/firewall/mangle" => &mut b.danh_dau,
         "/ip/firewall/nat" => &mut b.nat,
+        "/system/scheduler" => &mut b.lich,
         _ => &mut b.canh,
     };
     match viec {
@@ -182,6 +205,7 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
                 "/ip/firewall/filter" => &mut b.luat,
                 "/ip/firewall/address-list" => &mut b.muc,
                 "/ip/firewall/nat" => &mut b.nat,
+                "/system/scheduler" => &mut b.lich,
                 _ => {
                     // Lần kiểm đầu đã chạy script: máy chủ sống thì bật các luật mang nhãn DNS.
                     if d["comment"] == "w2a: canh may dns" && canh_tra == "up" {
@@ -438,7 +462,9 @@ async fn chan_theo_may_co_han_va_khong_chan_nham_may_chu() {
     lam(&st, DIEN_THOAI, "chan", json!({"phut": 0})).await;
     {
         let b = r.b();
-        assert!(!b.ra_mang(DIEN_THOAI) && b.ra_mang(TIVI) && b.muc.is_empty());
+        assert!(!b.ra_mang(DIEN_THOAI) && b.ra_mang(TIVI));
+        // Chỉ được có nhịp sống để router tự gỡ, không có mục chặn theo IP.
+        assert_eq!(b.muc.iter().map(|m| m["list"].as_str()).collect::<Vec<_>>(), ["w2a-nhip"]);
         assert_eq!(b.ket_noi.len(), 1, "cắt kết nối đang mở của đúng máy đó");
         assert_eq!(b.lease[0]["dynamic"], "false");
     }
@@ -451,7 +477,9 @@ async fn chan_theo_may_co_han_va_khong_chan_nham_may_chu() {
     lam(&st, TIVI, "chan", json!({"phut": 45})).await;
     {
         let b = r.b();
-        assert_eq!((b.muc.len(), b.muc[0]["timeout"].as_str(), b.muc[0]["address"].as_str()), (1, "2700s", "192.168.1.12"));
+        let chan: Vec<_> = b.muc.iter().filter(|m| m["list"] != "w2a-nhip").map(|m| (m["list"].as_str(), m["timeout"].as_str(), m["address"].as_str())).collect();
+        assert_eq!(chan, [("w2a-chan", "2700s", b.lease[1]["address"].as_str())]);
+        assert_eq!(b.muc.len(), 2, "một mục chặn và một nhịp sống");
         assert!(!b.ra_mang(TIVI));
     }
     lam(&st, TIVI, "cho_phep", json!({})).await;
@@ -515,7 +543,7 @@ async fn nhom_may_theo_toc_do_chung_va_giu_quyen_ra_mang() {
     r.b().lease[1].insert("address-lists".into(), "cua-nha".into());
 
     lam(&st, TIVI, "xep_nhom", json!({"nhom": "Khách"})).await;
-    assert_eq!(rieng(TIVI), ("cua-nha,w2a-quen,w2a-n-khach".into(), "5000k/20000k".into()), "danh sách của nhà còn nguyên");
+    assert_eq!(rieng(TIVI), ("cua-nha,w2a-quen,w2a-n-khach,w2a-td-5000k-20000k".into(), "5000k/20000k".into()), "danh sách của nhà còn nguyên");
     lam(&st, DIEN_THOAI, "xep_nhom", json!({"nhom": "Khách"})).await;
     let v = lam(&st, "nhom_khach", "dat_toc_do", json!({"tai_xuong": 8, "tai_len": 0})).await;
     assert!(v.to_string().contains("2 máy"), "{v}");
@@ -547,11 +575,271 @@ async fn nhom_may_theo_toc_do_chung_va_giu_quyen_ra_mang() {
     assert!(r.b().ra_mang(LA) && rieng(LA).0.starts_with("w2a-quen,w2a-n-nho,w2a-han-"), "{:?}", rieng(LA));
     assert_eq!(thuc_the(&st).await[LA]["thuoc_tinh"]["ghi_chu"], "Dùng nhờ, còn 3 giờ · tải xuống 5 Mbit/s, tải lên 2 Mbit/s");
     // Hết giờ lúc đang bị chặn, chủ nhà cho phép lại: tính giờ từ lần cho phép mới.
-    r.b().lease.last_mut().expect("máy lạ").insert("address-lists".into(), "w2a-chan,w2a-n-nho,w2a-han-1000".into());
+    r.b().lease.last_mut().expect("máy lạ").insert("address-lists".into(), "w2a-chan,w2a-n-nho,w2a-han-1000,w2a-td-2000k-5000k".into());
     lam(&st, LA, "cho_phep", json!({})).await;
-    assert!(rieng(LA).0.starts_with("w2a-quen,w2a-n-nho,w2a-han-") && !rieng(LA).0.ends_with("w2a-han-1000"), "{:?}", rieng(LA));
+    assert!(rieng(LA).0.starts_with("w2a-quen,w2a-n-nho,w2a-han-") && !rieng(LA).0.split(',').any(|t| t == "w2a-han-1000"), "{:?}", rieng(LA));
     lam(&st, LA, "xep_nhom", json!({"nhom": "Người nhà"})).await;
     assert_eq!(rieng(LA), ("w2a-quen,w2a-n-nha".into(), String::new()));
+}
+
+#[tokio::test]
+async fn gioi_han_toc_do_co_lich_va_nhip_truoc_va_dau_tren_lease() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    r.da_ghi();
+    let v = lam(&st, DIEN_THOAI, "gioi_han_toc_do", json!({"tai_xuong": 5, "tai_len": 0.5})).await;
+    assert!(v.to_string().contains("Tắt web2api quá 3 phút thì router tự bỏ"), "{v}");
+    let ghi = r.da_ghi();
+    let vt = |duong: &str| ghi.iter().position(|c| c[0] == duong).expect(duong);
+    // Lịch, nhịp và dấu phải có trước hoặc cùng lượt ghi mang rate-limit.
+    let vt_toc = ghi.iter().position(|c| c.iter().any(|t| t.starts_with("=rate-limit=") && t.len() > "=rate-limit=".len())).expect("lệnh tốc độ");
+    let vt_nhip = ghi.iter().position(|c| c[0] == "/ip/firewall/address-list/add" && c.contains(&"=list=w2a-nhip".to_string())).expect("nhịp");
+    assert!(vt("/system/scheduler/add") < vt_toc && vt_nhip < vt_toc, "{ghi:?}");
+    // Dấu được ghi trước hoặc cùng lệnh với tốc độ đều đúng đề.
+    let vt_dau = ghi.iter().position(|c| c.iter().any(|t| t.starts_with("=address-lists=") && t.contains("w2a-td-500k-5000k"))).expect("dấu tốc độ");
+    assert!(vt_dau <= vt_toc, "dấu phải có trước hoặc cùng lệnh tốc độ: {ghi:?}");
+    assert!(ghi.iter().any(|c| c[0] == "/ip/firewall/address-list/add" && c.contains(&"=list=w2a-nhip".to_string()) && c.contains(&"=timeout=180s".to_string())), "{ghi:?}");
+    let script = ghi[vt("/system/scheduler/add")].iter().find(|t| t.starts_with("=on-event=")).expect("script");
+    assert_eq!(script, "=on-event=:if ([:len [/ip/firewall/address-list/find list=\"w2a-nhip\"]] = 0) do={ :foreach i in=[/ip/firewall/filter/find (comment=\"w2a: chan may\" or comment=\"w2a: cho duyet\") and !disabled] do={ /ip/firewall/filter/set $i disabled=yes }; :foreach i in=[/ip/dhcp-server/lease/find] do={ :local l [:tostr [/ip/dhcp-server/lease/get $i address-lists]]; :local t [:tostr [/ip/dhcp-server/lease/get $i rate-limit]]; :if (([:typeof [:find $l \"w2a-td-\"]] = \"num\") && ([:len $t] > 0)) do={ /ip/dhcp-server/lease/set $i rate-limit=\"\" } } }");
+    {
+        let b = r.b();
+        assert_eq!(b.lich.len(), 1);
+        assert!(b.lease[0]["address-lists"].contains("w2a-td-500k-5000k"), "{:?}", b.lease[0]);
+        assert_eq!(b.lease[0]["rate-limit"], "500k/5000k");
+    }
+    // Giới hạn do người khác đặt (không dấu) thì không ghi đè.
+    r.b().lease[1].insert("rate-limit".into(), "1000k/1000k".into());
+    let (_, v) = qt(&st, "POST", &duong(TIVI), than("gioi_han_toc_do", json!({"tai_xuong": 5, "tai_len": 5}))).await;
+    assert!(v["ok"] != true && v.to_string().contains("người khác đặt"), "{v}");
+    assert_eq!(r.b().lease[1]["rate-limit"], "1000k/1000k");
+    r.b().lease[1].remove("rate-limit");
+    // Bỏ giới hạn: dấu mất, lịch và nhịp bị xoá khi không còn gì.
+    lam(&st, DIEN_THOAI, "gioi_han_toc_do", json!({"tai_xuong": 0, "tai_len": 0})).await;
+    let b = r.b();
+    assert!(!b.lease[0].get("address-lists").is_some_and(|s| s.contains("w2a-td-")), "{:?}", b.lease[0]);
+    assert!(b.lich.is_empty() && !b.muc.iter().any(|m| m["list"] == "w2a-nhip"), "lịch/nhịp còn lại");
+}
+
+#[tokio::test]
+async fn lich_hay_nhip_hong_thi_khong_dat_gioi_han() {
+    for loi in ["từ chối lịch", "ẩn lịch", "ẩn nhịp", "từ chối nhịp"] {
+        let r = Router::tao().await;
+        let tam = tao_kho();
+        let st = tam.trang_thai();
+        assert_eq!(r.cai(&st, DK()).await.0, 200);
+        {
+            let mut b = r.b();
+            b.tu_choi_lich = loi == "từ chối lịch";
+            b.an_lich = loi == "ẩn lịch";
+            b.an_nhip = loi == "ẩn nhịp";
+            b.tu_choi_nhip = loi == "từ chối nhịp";
+        }
+        r.da_ghi();
+        let (_, v) = qt(&st, "POST", &duong(TIVI), than("gioi_han_toc_do", json!({"tai_len": 1, "tai_xuong": 2}))).await;
+        assert_ne!(v["ok"], true, "{loi}: {v}");
+        let ghi = r.da_ghi();
+        assert!(ghi.iter().any(|c| c[0] == "/system/scheduler/add"), "{loi}");
+        assert!(!ghi.iter().flatten().any(|t| t.starts_with("=rate-limit=")), "{loi}: {ghi:?}");
+        assert!(!r.b().lease[1].contains_key("rate-limit"), "{loi}");
+    }
+}
+
+#[tokio::test]
+async fn lich_sai_cau_hinh_hay_nhip_khong_tam_thi_khong_ghi_toc_do() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, TIVI, "gioi_han_toc_do", json!({"tai_len": 1, "tai_xuong": 2})).await;
+    for (k, sai) in [("interval", "2m"), ("start-time", "12:00:00"), ("policy", "read"), ("on-event", ":nothing")] {
+        let cu = r.b().lich[0].insert(k.into(), sai.into()).expect("có trường lịch");
+        r.da_ghi();
+        let (_, v) = qt(&st, "POST", &duong(TIVI), than("gioi_han_toc_do", json!({"tai_len": 3, "tai_xuong": 4}))).await;
+        assert_ne!(v["ok"], true, "{k}: {v}");
+        assert!(!r.da_ghi().iter().flatten().any(|t| t.starts_with("=rate-limit=")), "{k}");
+        r.b().lich[0].insert(k.into(), cu);
+    }
+    r.b().muc.iter_mut().find(|m| m["list"] == "w2a-nhip").expect("có nhịp").remove("timeout");
+    r.da_ghi();
+    let (_, v) = qt(&st, "POST", &duong(TIVI), than("gioi_han_toc_do", json!({"tai_len": 3, "tai_xuong": 4}))).await;
+    assert_ne!(v["ok"], true, "{v}");
+    assert!(!r.da_ghi().iter().flatten().any(|t| t.starts_with("=rate-limit=")));
+    assert_eq!(r.b().lease[1]["rate-limit"], "1000k/2000k");
+}
+
+#[tokio::test]
+async fn doi_nhom_doi_toc_do_va_bo_dau_khong_doi_quyen() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, "cho_duyet", "bat", json!({})).await;
+    r.b().may("AA:00:00:00:00:09", "192.0.2.90", "may-la", true);
+    assert!(!r.b().ra_mang(LA));
+    // Một lượt ghi làm nguồn Lease tới hạn; đợi xác nhận đã đọc lease mới rồi mới gọi hành động.
+    lam(&st, "cho_duyet", "bat", json!({})).await;
+    let mut co_la = false;
+    for _ in 0..40 {
+        if thuc_the(&st).await.contains_key(LA) {
+            co_la = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(co_la, "máy lạ phải có trong sổ");
+    let kiem = |dau: Option<&str>, toc: &str| {
+        let b = r.b();
+        let h = b.lease.last().expect("máy lạ");
+        let ds: Vec<_> = h["address-lists"].split(',').collect();
+        assert!(ds.contains(&"w2a-cho") && !b.ra_mang(LA), "{ds:?}");
+        assert_eq!(ds.iter().copied().filter(|t| t.starts_with("w2a-td-")).collect::<Vec<_>>(), dau.into_iter().collect::<Vec<_>>());
+        assert_eq!(h["rate-limit"], toc);
+    };
+    lam(&st, LA, "gioi_han_toc_do", json!({"tai_len": 1, "tai_xuong": 2})).await;
+    kiem(Some("w2a-td-1000k-2000k"), "1000k/2000k");
+    lam(&st, LA, "gioi_han_toc_do", json!({"tai_len": 0, "tai_xuong": 3})).await;
+    kiem(Some("w2a-td-0k-3000k"), "0/3000k");
+    lam(&st, LA, "xep_nhom", json!({"nhom": "Khách"})).await;
+    kiem(Some("w2a-td-5000k-20000k"), "5000k/20000k");
+    lam(&st, "nhom_khach", "dat_toc_do", json!({"tai_len": 4, "tai_xuong": 0})).await;
+    kiem(Some("w2a-td-4000k-0k"), "4000k/0");
+    lam(&st, LA, "xep_nhom", json!({"nhom": "Camera"})).await;
+    kiem(None, "");
+}
+
+#[tokio::test]
+async fn bo_chan_cuoi_cung_thi_go_luat_lich_va_nhip() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, DIEN_THOAI, "chan", json!({"phut": 0})).await;
+    lam(&st, TIVI, "chan", json!({"phut": 10})).await;
+    lam(&st, DIEN_THOAI, "cho_phep", json!({})).await;
+    {
+        let b = r.b();
+        assert!(b.ra_mang(DIEN_THOAI) && !b.ra_mang(TIVI));
+        assert_eq!(b.lich.len(), 1);
+        assert!(b.muc.iter().any(|m| m["list"] == "w2a-nhip"));
+    }
+    lam(&st, TIVI, "cho_phep", json!({})).await;
+    let b = r.b();
+    assert!(b.ra_mang(TIVI) && b.ra_mang(DIEN_THOAI));
+    assert!(b.lich.is_empty() && b.muc.is_empty());
+    assert_eq!(b.luat.len(), 2);
+    assert!(!b.luat.iter().any(|h| h["comment"] == "w2a: chan may"));
+}
+
+#[tokio::test]
+async fn toc_do_nhom_khong_ghi_de_toc_do_cua_nha() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, DIEN_THOAI, "xep_nhom", json!({"nhom": "Khách"})).await;
+    {
+        let mut b = r.b();
+        b.lease[1].insert("address-lists".into(), "w2a-quen,w2a-n-khach".into());
+        b.lease[1].insert("rate-limit".into(), "1000k/1000k".into());
+    }
+    r.da_ghi();
+    let (_, v) = qt(&st, "POST", &duong("nhom_khach"), than("dat_toc_do", json!({"tai_len": 1, "tai_xuong": 8}))).await;
+    assert!(v["ok"] != true && v.to_string().contains("người khác đặt"), "{v}");
+    assert!(!r.da_ghi().iter().flatten().any(|t| t.starts_with("=rate-limit=")));
+    let b = r.b();
+    assert_eq!(b.lease[0]["rate-limit"], "5000k/20000k");
+    assert_eq!(b.lease[1]["rate-limit"], "1000k/1000k");
+}
+
+#[tokio::test]
+async fn luot_nen_dau_phuc_hoi_toc_do_sau_tu_go() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    {
+        let mut b = r.b();
+        b.lease[1].insert("address-lists".into(), "w2a-quen,w2a-td-512k-8000k".into());
+        b.lease[1].insert("rate-limit".into(), String::new());
+        b.lease[0].insert("address-lists".into(), "w2a-chan".into());
+        b.may_chu[0].insert("address-lists".into(), "w2a-cho".into());
+        let script = ":if ([:len [/ip/firewall/address-list/find list=\"w2a-nhip\"]] = 0) do={ :foreach i in=[/ip/firewall/filter/find (comment=\"w2a: chan may\" or comment=\"w2a: cho duyet\") and !disabled] do={ /ip/firewall/filter/set $i disabled=yes }; :foreach i in=[/ip/dhcp-server/lease/find] do={ :local l [:tostr [/ip/dhcp-server/lease/get $i address-lists]]; :local t [:tostr [/ip/dhcp-server/lease/get $i rate-limit]]; :if (([:typeof [:find $l \"w2a-td-\"]] = \"num\") && ([:len $t] > 0)) do={ /ip/dhcp-server/lease/set $i rate-limit=\"\" } } }";
+        let d = b.them(dong(&[("name", "w2a-tu-go"), ("comment", "w2a: tu go khi mat nhip"), ("interval", "1m"),
+            ("start-time", "startup"), ("policy", "read,write"), ("on-event", script)]));
+        b.lich.push(d);
+        // Nhịp đã hết hạn, lịch còn, hai luật đã bị lịch tắt.
+        let d = b.them(dong(&[("list", "w2a-nhip"), ("address", "192.0.2.1"), ("timeout", "0s"), ("comment", "w2a: tu go khi mat nhip")]));
+        b.muc.push(d);
+        for (comment, ds) in [("w2a: chan may", "w2a-chan"), ("w2a: cho duyet", "w2a-cho")] {
+            let d = b.them(dong(&[("chain", "forward"), ("action", "reject"), ("comment", comment), ("src-address-list", ds), ("disabled", "true")]));
+            b.luat.push(d);
+        }
+    }
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let b = r.b();
+            if b.lease[1]["rate-limit"] == "512k/8000k"
+                && b.luat.iter().filter(|h| ["w2a: chan may", "w2a: cho duyet"].contains(&h["comment"].as_str())).all(|h| h["disabled"] == "false")
+            {
+                break;
+            }
+            drop(b);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }).await.expect("lượt nền đầu không chờ vòng canh");
+    let ghi = r.da_ghi();
+    let nhip = ghi.iter().position(|c| c.iter().any(|t| t == "=list=w2a-nhip")).expect("gửi nhịp");
+    let toc = ghi.iter().position(|c| c.iter().any(|t| t == "=rate-limit=512k/8000k")).expect("phục hồi tốc độ");
+    let bat_luat = ghi.iter().position(|c| c[0] == "/ip/firewall/filter/set" && c.contains(&"=disabled=no".to_string())).expect("bật lại luật");
+    assert!(nhip < toc && nhip < bat_luat, "{ghi:?}");
+    let b = r.b();
+    assert_eq!(b.lease[1]["address-lists"], "w2a-quen,w2a-td-512k-8000k");
+    assert_eq!(b.lich.len(), 1);
+    assert!(b.muc.iter().any(|m| m["list"] == "w2a-nhip" && m["timeout"] == "180s"), "{:?}", b.muc);
+    assert!(b.ai.iter().all(|(ai, l)| l.ends_with("/print") || ai == "dieu-khien"));
+}
+
+#[tokio::test]
+async fn luot_nen_nhip_hong_khong_phuc_hoi_toc_do() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    {
+        let mut b = r.b();
+        b.lease[1].insert("address-lists".into(), "w2a-quen,w2a-td-0k-8000k".into());
+        b.lease[1].insert("rate-limit".into(), String::new());
+        b.tu_choi_nhip = true;
+    }
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if r.b().ghi.iter().any(|c| c.iter().any(|t| t == "=list=w2a-nhip")) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }).await.expect("lượt nền đã thử gửi nhịp");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let b = r.b();
+    assert!(b.lease[1]["rate-limit"].is_empty());
+    assert!(!b.ghi.iter().flatten().any(|t| t.starts_with("=rate-limit=")));
+}
+
+#[tokio::test]
+async fn chi_doc_khong_gui_nhip_du_lease_con_dau() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    r.b().lease[1].insert("address-lists".into(), "w2a-td-512k-8000k".into());
+    assert_eq!(r.cai(&st, json!({})).await.0, 200);
+    thuc_the(&st).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let b = r.b();
+    assert!(b.ghi.is_empty() && b.lich.is_empty() && b.muc.is_empty());
+    assert!(b.ai.iter().all(|(ai, l)| ai == "xem" && l.ends_with("/print")));
+    assert!(!b.lease[1].contains_key("rate-limit"));
 }
 
 #[tokio::test]
