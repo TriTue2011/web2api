@@ -30,6 +30,52 @@ fn chu(m: &Muc, cac: &[&str]) -> HashSet<String> {
     cac.iter().filter_map(|k| m.get(*k)?.as_str()).flat_map(tach_tu_dau).collect()
 }
 
+/// Mỗi lần dùng một từ thì bỏ đúng một lần, không nuốt từ lặp.
+fn bo_tu(con: &mut Vec<String>, tu: &str) -> bool {
+    let Some(i) = con.iter().position(|t| t == tu) else { return false };
+    con.swap_remove(i);
+    true
+}
+
+/// Chỉ nhận câu gọi đủ tên, đủ nhãn việc và không dư từ ngoài khu.
+/// Xét cả việc chưa được phép làm nhanh để không chọn nhầm khi trùng tên.
+pub(super) fn khop_nhanh(cau: &str, muc: &[Muc]) -> Option<(usize, usize)> {
+    if !cau.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '\t') {
+        return None;
+    }
+    let tu = super::tach_tu(cau);
+    let mut chon = None;
+    for (i, m) in muc.iter().enumerate() {
+        let Some(ten) = m.get("ten").and_then(Value::as_str) else { continue };
+        let ten = super::tach_tu(ten);
+        if ten.is_empty() || ten.len() >= tu.len() {
+            continue;
+        }
+        let mut con = tu.clone();
+        if !ten.iter().all(|t| bo_tu(&mut con, t)) {
+            continue;
+        }
+        let khu = m.get("khu").and_then(Value::as_str).map(super::tach_tu).unwrap_or_default();
+        for (j, v) in m.get("tinh_nang").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            let Some(nhan) = v.get("mo_ta").and_then(Value::as_str) else { continue };
+            let dong_tu = super::tach_tu(nhan);
+            let mut du = con.clone();
+            if dong_tu.is_empty() || !dong_tu.iter().all(|t| bo_tu(&mut du, t)) {
+                continue;
+            }
+            let mut khu = khu.clone();
+            if !du.iter().all(|t| bo_tu(&mut khu, t)) {
+                continue;
+            }
+            if chon.is_some() {
+                return None;
+            }
+            chon = Some((i, j));
+        }
+    }
+    chon
+}
+
 /// Như bước xếp hạng: từ có thật trong nhà thì chỉ tính đúng từ đó, không có mới tính từ gần giống (gõ sai).
 fn bang_chung(cau: &str, muc: &[&Muc]) -> Vec<BangChung> {
     let q: Vec<String> = tach_tu_dau(cau).into_iter().collect::<HashSet<_>>().into_iter().collect();
@@ -164,6 +210,41 @@ mod tests {
         // Đèn khác thì có, kịch bản tên dài và công cụ thì không.
         let den = k("bật đèn", 2);
         assert!(den.contains(&0) && den.contains(&7) && !den.contains(&6) && !den.contains(&8), "{den:?}");
+    }
+
+    #[test]
+    fn nhanh_phai_giai_thich_het_tu_va_chi_co_mot_viec() {
+        let mut m = nha();
+        for x in &mut m {
+            x.insert("tinh_nang".into(), json!([
+                {"hanh_dong": "bat", "mo_ta": "Bật"},
+                {"hanh_dong": "tat", "mo_ta": "Tắt"},
+                {"hanh_dong": "thu", "mo_ta": "Chạy thử"}
+            ]));
+        }
+        assert_eq!(khop_nhanh("bật đèn bếp", &m), Some((2, 0)));
+        assert_eq!(khop_nhanh("BAT DEN BEP", &m), Some((2, 0)));
+        assert_eq!(khop_nhanh("đèn bếp tắt", &m), Some((2, 1)));
+        assert_eq!(khop_nhanh("chạy thử đèn bếp", &m), Some((2, 2)));
+        assert_eq!(khop_nhanh("bật đèn trần phòng khách", &m), Some((4, 0)));
+        for cau in [
+            "bật đèn", "bật đèn trần", "bật đèn bếp chưa", "đừng bật đèn bếp",
+            "10 phút nữa tắt đèn bếp", "bật đèn bếp nhé", "bật bật đèn bếp",
+            "bật đèn bếp bếp", "bật đèn bếpp", "bật đèn bếp 1", "bật đèn\nbếp",
+            "bật đèn.bếp", "bat den/bep", "https://ban-do.example/den/bep",
+            "bật đèn bếp?", "thử đèn bếp", "bật đèn trần phòng phòng khách",
+        ] {
+            assert_eq!(khop_nhanh(cau, &m), None, "{cau}");
+        }
+        let mut trung = m[2].clone();
+        trung.insert("tinh_nang".into(), json!([{"hanh_dong": "khac", "mo_ta": "Bật", "rui_ro": "nguy_hiem"}]));
+        m.push(trung);
+        assert_eq!(khop_nhanh("bật đèn bếp", &m), None, "hai mục cùng khớp");
+        m[2].insert("tinh_nang".into(), json!([
+            {"hanh_dong": "tat", "mo_ta": "Tắt"},
+            {"hanh_dong": "tat_khac", "mo_ta": "Tắt"}
+        ]));
+        assert_eq!(khop_nhanh("tắt đèn bếp", &m), None, "hai việc cùng khớp");
     }
 
     #[test]
