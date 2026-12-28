@@ -42,7 +42,7 @@ use crate::tin_chat;
 use crate::yeu_cau_tep::YeuCauTep;
 use cong::{Cong, Hong};
 
-pub(crate) const ID: &str = "muse2api";
+const ID: &str = "muse2api";
 const TEN: &str = "Muse";
 const TIEN_TO: &str = "muse2api";
 const MODEL: &str = "muse2api/muse";
@@ -60,8 +60,6 @@ const TONG_ANH_VAO: usize = 12_000_000;
 /// Các mốc chờ của một lượt.
 #[derive(Clone, Copy)]
 struct Nhip {
-    /// Chỉ tính lúc xếp hàng chờ khoá máy ảo.
-    cho_khoa: Duration,
     hoi: Duration,
     /// Im lặng bấy lâu sau chữ cuối thì coi là trả lời xong.
     lang: Duration,
@@ -451,7 +449,6 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
     }
     let nhip = if noi_bo {
         Nhip {
-            cho_khoa: Duration::from_millis(1200),
             hoi: Duration::from_millis(20),
             lang: Duration::from_millis(200),
             im: Duration::from_millis(450),
@@ -461,7 +458,6 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         }
     } else {
         Nhip {
-            cho_khoa: Duration::from_secs(60),
             hoi: Duration::from_secs(2),
             lang: Duration::from_secs(10),
             im: Duration::from_secs(120),
@@ -481,18 +477,6 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
     };
     mw.nap_phien(bi_mat["phien_dang_nhap_tu_dong"].as_object().unwrap_or(&Map::new()));
     so.dang_ky(Arc::new(mw));
-}
-
-enum LoiMo {
-    Ban,
-    Hong(Hong),
-    DaGui(Hong),
-}
-
-impl From<Hong> for LoiMo {
-    fn from(e: Hong) -> Self {
-        Self::Hong(e)
-    }
 }
 
 /// Lỗi trả khách, và lý do ghi cho tài khoản nếu lỗi thuộc về tài khoản.
@@ -580,7 +564,7 @@ impl MuseWeb {
 
     /// `None`: tài khoản vừa tạm dừng hoặc máy ảo bận mà người gọi chưa muốn chờ.
     /// Chỉ xếp lại tài khoản bận, không xếp lại tài khoản đang tạm dừng.
-    async fn mo_voi(&self, tk: &str, kn: &str, muc: &Value, cho: bool) -> Result<Option<Luot>, LoiMo> {
+    async fn mo_voi(&self, tk: &str, kn: &str, muc: &Value, cho: bool) -> Result<Option<Luot>, Hong> {
         let doc_phien = || -> Result<Option<(String, String)>, Hong> {
             let tt = self.khoa_tt();
             if tt.be.dang_tam_dung(tk) {
@@ -601,7 +585,7 @@ impl MuseWeb {
             // Cổng có thể quá hạn trong lúc chờ; tới lượt mới đọc lại cookie và mở cổng mới.
             let vm_id = cong.vm_id.clone();
             drop(cong);
-            let giu = tokio::time::timeout(self.nhip.cho_khoa, khoa.lock_owned()).await.map_err(|_| LoiMo::Ban)?;
+            let giu = khoa.lock_owned().await;
             let Some((cookie, may_moi)) = doc_phien()? else { return Ok(None) };
             may = may_moi;
             cong = cong::mo(&self.goc, self.cho_phep_loopback, &cookie).await?;
@@ -645,7 +629,7 @@ impl MuseWeb {
         }
         if let Err(e) = ket_gui {
             // Đứt kết nối lúc đang gửi cũng không chắc: Muse có thể đã nhận trọn lời nhắn. Gửi lại sang tài khoản khác là hỏi hai lần.
-            return Err(LoiMo::DaGui(if matches!(e, Hong::KetNoi(_)) { Hong::GuiDo } else { e }));
+            return Err(if matches!(e, Hong::KetNoi(_)) { Hong::GuiDo } else { e });
         }
         Ok(Some(Luot {
             cong,
@@ -666,7 +650,6 @@ impl MuseWeb {
     /// lượt trước chưa xác nhận xong thì để sau cùng: hết tài khoản khác mới chờ nó.
     async fn mo(&self, kn: &str, muc: Value) -> Result<Luot, LoiApi> {
         let mut loi_cuoi = None;
-        let mut da_gui = false;
         let mut da_loi_may_chu = false;
         let mut hang: VecDeque<_> = self.ung_vien(kn).into_iter().map(|tk| (tk, false)).collect();
         while let Some((tk, cho)) = hang.pop_front() {
@@ -682,19 +665,7 @@ impl MuseWeb {
                     }
                     continue;
                 }
-                Err(LoiMo::Ban) => {
-                    // Đã thử gửi thì giữ lỗi cũ, không báo rằng yêu cầu chưa gửi vì bận.
-                    if da_gui {
-                        break;
-                    }
-                    return Err(LoiApi::new(503, "Tài khoản đang bận, thử lại sau.", Some("api_error"), Some("account_busy"))
-                        .voi_tieu_de("Retry-After", self.nhip.cho_khoa.as_secs().max(1).to_string()));
-                }
-                Err(LoiMo::DaGui(e)) => {
-                    da_gui = true;
-                    e
-                }
-                Err(LoiMo::Hong(e)) => e,
+                Err(e) => e,
             };
             tracing::warn!(module = ID, loi = ?e, "chưa gửi được lời nhắn");
             let (loi, ly_do) = phan_loai(&e);
