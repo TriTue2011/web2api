@@ -883,6 +883,8 @@ thư mục dữ liệu**: refresh token chỉ dùng một lần, hai bên cùng 
 - Model lấy từ OpenAI (`/backend-api/codex/models`) mỗi giờ. Đường này lọc theo phiên bản Codex nên máy chủ hỏi GitHub bản
   phát hành mới nhất một lần mỗi ngày.
 - Xưng tên thật `originator: web2api`, không giả làm Codex CLI.
+- Yêu cầu có `"chia_deu": true` thì mỗi lượt bắt đầu từ một tài khoản khoẻ khác nhau, dùng khi nhiều việc viết mã chạy cùng lúc. Lượt thường
+  vẫn dùng một tài khoản tới khi lỗi hoặc hết lượt.
 - **Tài khoản ChatGPT không trả phí:** trang trợ giúp của OpenAI (đọc 23/12/2026) ghi Codex có trong mọi gói, kể cả Free và Go, hạn mức ít hơn.
   Chưa gọi thử bằng tài khoản Free thật. Đăng nhập ChatGPT và nối Codex là hai việc riêng, gói nào cũng vậy: đăng nhập xong là
   xong. Muốn nối thì bấm «Liên kết Codex», hoặc tích «Liên kết Codex luôn khi đăng nhập» (`noi_kem`); nối hỏng thì tài khoản vẫn là đã đăng nhập, kèm lý do. OpenAI có thể đòi mã gửi về hộp thư, rồi đòi gắn số điện thoại trước khi cấp quyền; gặp trang đòi số

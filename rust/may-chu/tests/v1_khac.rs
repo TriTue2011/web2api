@@ -327,6 +327,67 @@ async fn test_embeddings_thieu_hoac_sai_input_tra_400_khong_goi_dich() {
 }
 
 #[tokio::test]
+async fn test_nhac_tra_byte_va_kieu_chi_gui_prompt() {
+    for (kieu, byte) in [("audio/mpeg", b"ID3-gia-mp3".to_vec()), ("audio/mp4", b"ftyp-gia-mp4".to_vec())] {
+        let tmp = ThuMucTam::tao("nhac_ok");
+        let dich = dich_gia("/v1/audio/music", 200, kieu, byte.clone(), None).await;
+        ghi_tu_xa(tmp.path(), dich.cong, Some(&["nhac"]));
+        let app = app_tu_xa(tmp.path());
+        let resp = app.oneshot(post_json("/v1/audio/music", KHOA_QT_GIA, json!({"model": "txa/nhac-1", "prompt": "ballad piano"}))).await.expect("resp");
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get("content-type").and_then(|v| v.to_str().ok()), Some(kieu));
+        assert_eq!(to_bytes(resp.into_body(), 1024 * 1024).await.expect("thân").to_vec(), byte);
+        let thay = dich.thay.lock().expect("lock");
+        assert_eq!(thay.len(), 1);
+        assert_eq!(thay[0].1, json!({"prompt": "ballad piano"}), "thân gửi nhà cung cấp chỉ có prompt");
+    }
+}
+
+#[tokio::test]
+async fn test_nhac_khoa_thieu_pham_vi_403_va_khong_model_404() {
+    let tmp = ThuMucTam::tao("nhac_403");
+    let dich = dich_gia("/v1/audio/music", 200, "audio/mpeg", b"mp3".to_vec(), None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["nhac"]));
+    ghi_khoa_khach(tmp.path(), json!({"khoa": [{"id": "kh_1", "nhan": "khách", "bat": true, "pham_vi": ["chat"], "bam": BAM_1, "so_luot": 0}]}));
+    let app = app_tu_xa(tmp.path());
+    let resp = app.oneshot(post_json("/v1/audio/music", KHOA_KHACH_1, json!({"model": "txa/nhac-1", "prompt": "x"}))).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(dich.thay.lock().expect("lock").is_empty());
+
+    let tmp = ThuMucTam::tao("nhac_404");
+    let app = app_tu_xa(tmp.path());
+    let resp = app.oneshot(post_json("/v1/audio/music", KHOA_QT_GIA, json!({"model": "txa/nhac-1", "prompt": "x"}))).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn test_nhac_combo_buoc_hong_sang_buoc_ke() {
+    let tmp = ThuMucTam::tao("nhac_combo");
+    let hong = dich_gia("/v1/audio/music", 500, "application/json", r#"{"error":{"message":"hết lượt","code":"rate_limited"}}"#.as_bytes().to_vec(), None).await;
+    let tot = dich_gia("/v1/audio/music", 200, "audio/mpeg", b"mp3-combo".to_vec(), None).await;
+    let module = |id: &str, tien_to: &str, cong: u16| json!({
+        "id": id, "ten": id, "tien_to": tien_to, "base_url": format!("http://127.0.0.1:{cong}/v1"),
+        "bat": true, "la_nut_gpu": true, "kha_nang": ["nhac"]
+    });
+    fs::write(tmp.path().join("tu_xa.json"), serde_json::to_vec_pretty(&json!({"modules": [
+        module("tu-xa-a", "txa", hong.cong), module("tu-xa-b", "txb", tot.cong)
+    ]})).expect("ser")).expect("ghi");
+    fs::create_dir_all(tmp.path().join("bi_mat")).expect("bi_mat");
+    for id in ["tu-xa-a", "tu-xa-b"] {
+        fs::write(tmp.path().join("bi_mat").join(format!("{id}.json")), br#"{"api_key":"khoa-dich-gia-0001"}"#).expect("ghi bm");
+    }
+    fs::write(tmp.path().join("combo.json"), serde_json::to_vec_pretty(&json!({
+        "nhac-combo": {"ten": "nhac-combo", "mo_ta": "", "kha_nang": ["nhac"],
+            "buoc": [{"model": "txa/m1", "bat": true}, {"model": "txb/m2", "bat": true}]}
+    })).expect("ser")).expect("ghi combo");
+    let app = app_tu_xa(tmp.path());
+    let resp = app.oneshot(post_json("/v1/audio/music", KHOA_QT_GIA, json!({"model": "combo/nhac-combo", "prompt": "nhạc jazz"}))).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(to_bytes(resp.into_body(), 1024 * 1024).await.expect("thân").to_vec(), b"mp3-combo".to_vec());
+    assert_eq!(tot.thay.lock().expect("lock")[0].1, json!({"prompt": "nhạc jazz"}));
+}
+
+#[tokio::test]
 async fn test_rerank_kiem_dau_vao_roi_chuyen_tiep() {
     let tmp = ThuMucTam::tao("rerank");
     let tra = json!({"results":[{"index":1,"relevance_score":0.9}]});
