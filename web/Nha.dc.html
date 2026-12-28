@@ -80,6 +80,29 @@
 </section>
 </sc-if>
 
+<sc-if value="{{mdHien}}">
+<section class="the" id="muc-duyet-thiet-bi" aria-label="Thiết bị phải duyệt">
+<div class="dau-cd"><h2>Thiết bị phải duyệt ({{mdSo}})</h2><button type="button" class="nut nut-nho" aria-expanded="{{mdMoChu}}" onClick="{{mdBat}}">{{mdNhanBat}}</button></div>
+<sc-if value="{{mdMo}}">
+<label class="truong" style="gap:4px"><span class="nhan-truong" style="font-size:13px">Tìm theo tên hoặc khu vực</span><input class="o" type="search" autocomplete="off" placeholder="Tên thiết bị hoặc khu vực" value="{{mdTim}}" onInput="{{mdTimNhap}}"></label>
+<sc-for list="{{mdDs}}" as="x"><div class="dong-nut" style="gap:10px;flex-wrap:wrap"><label style="flex:1 1 240px;min-width:0;display:flex;gap:10px;align-items:flex-start"><input type="checkbox" checked="{{x.chon}}" disabled="{{x.khoa}}" onChange="{{x.doiChon}}" aria-label="Chọn {{x.ten}}"><span style="min-width:0;overflow-wrap:anywhere"><span>{{x.ten}}</span><sc-if value="{{x.khuVuc}}"><span class="phu"> · {{x.khuVuc}}</span></sc-if><br><span class="phu">Hỏi trước khi bật tắt</span></span></label></div></sc-for>
+<sc-if value="{{mdConLai}}"><p class="phu">còn {{mdConLai}} thiết bị, hãy tìm theo tên</p></sc-if>
+<sc-if value="{{mdRong}}"><p class="phu">Không có thiết bị nào khớp.</p></sc-if>
+<div class="dong-nut"><button type="button" class="nut nut-chinh nut-nho" onClick="{{mdMoHoi}}" disabled="{{mdKhongChon}}">Cho bật tắt không cần hỏi</button></div>
+<sc-if value="{{mdHoi}}"><div class="tb-hoi" role="alertdialog" aria-label="Xác nhận cho bật tắt không cần hỏi" style="padding:10px 12px;border-radius:12px;border:1px solid #EBD38F;background:#FDF6E3;color:#6B4E00;display:flex;flex-direction:column;gap:8px">
+<span>Cho bật tắt không cần hỏi các thiết bị sau:</span>
+<ul style="margin:0;padding-left:20px"><sc-for list="{{mdDaChon}}" as="x"><li style="overflow-wrap:anywhere">{{x.ten}}</li></sc-for></ul>
+<span>Chỉ chọn khi chắc sau công tắc không phải bếp, bình nóng lạnh, khoá cửa hay máy bơm</span>
+<div class="dong-hd"><button type="button" class="nut nut-chinh nut-nho" onClick="{{mdGui}}" disabled="{{mdDang}}">Cho bật tắt không cần hỏi</button><button type="button" class="nut-chu" onClick="{{mdDongHoi}}" disabled="{{mdDang}}">Đóng</button></div>
+</div></sc-if>
+<sc-if value="{{mdCoKetQua}}"><ul role="status" style="margin:4px 0 0;padding-left:20px;overflow-wrap:anywhere"><sc-for list="{{mdKetQua}}" as="x"><li>{{x.chu}}</li></sc-for></ul></sc-if>
+<h3 style="margin:8px 0 0;font-size:14px">Đang cho bật tắt không cần hỏi</h3>
+<sc-for list="{{mdDaHa}}" as="x"><div class="dong-nut" style="gap:10px;flex-wrap:wrap"><span style="flex:1 1 240px;min-width:0;overflow-wrap:anywhere">{{x.ten}}<sc-if value="{{x.khuVuc}}"><span class="phu"> · {{x.khuVuc}}</span></sc-if></span><button type="button" class="nut nut-nho" onClick="{{x.hoiLai}}" disabled="{{mdDang}}">Hỏi lại như cũ</button></div></sc-for>
+<sc-if value="{{mdChuaHa}}"><p class="phu">Chưa có thiết bị nào được hạ mức duyệt.</p></sc-if>
+</sc-if>
+</section>
+</sc-if>
+
 <sc-if value="{{laDuLieu}}">
 <sc-if value="{{coChuaNoi}}"><sc-for list="{{chuaNoi}}" as="n"><div class="bao bao-vang dong-nut chua-noi" data-chua-noi style="gap:10px"><span style="flex:1 1 240px;min-width:0">Chưa nối {{n.ten}} nên chưa có số liệu.</span><button type="button" class="nut nut-nho nut-chinh" onClick="{{n.noiNgay}}">Nối ngay</button></div></sc-for></sc-if>
 <sc-if value="{{dangDoc}}"><p role="status" class="bao-cho">Đang đọc số liệu…</p></sc-if>
@@ -159,7 +182,91 @@ class Component extends DCLogic {
   constructor(props) { super(props); this.state = K.khu.trangThaiDau(); }
   async didMount() { await K.khu.didMount(this, KHU); }
   willUnmount() { K.khu.willUnmount(this); }
-  renderVals() { return K.khu.vm(this, KHU); }
+  renderVals() {
+    const v = K.khu.vm(this, KHU);
+    const s = this.state;
+    const laQt = !!s.nguoiDung && s.nguoiDung.vai === 'admin';
+    // Mỗi mục chỉ hiện thiết bị của module thuộc mục đó, như các ô thiết bị.
+    const cacMuc = K.mucCua(s.tn, KHU);
+    const muc = cacMuc.find((x) => x.id === s.mucId) || cacMuc[0];
+    const module = new Set(muc ? muc.modules.map((m) => m.id) : []);
+    const ds = (s.thucThe || []).filter((e) => e && module.has(e.module) && Array.isArray(e.tinh_nang) && e.tinh_nang.length);
+    const khuVuc = (e) => String(e.khu_vuc || e.phong || e.nhom || (e.thuoc_tinh && (e.thuoc_tinh.khu_vuc || e.thuoc_tinh.phong || e.thuoc_tinh.area)) || '');
+    const ten = (e) => String(e.ten && e.ten !== e.id ? e.ten : e.id || 'Thiết bị');
+    const canDuyet = ds.filter((e) => e.rui_ro === 'nguy_hiem');
+    const tim = String(s.mdTim || '').trim().toLowerCase();
+    const loc = canDuyet.filter((e) => !tim || ten(e).toLowerCase().includes(tim) || khuVuc(e).toLowerCase().includes(tim));
+    const chon = new Set(s.mdChon || []);
+    const goiApi = async (duong, method, than) => {
+      const r = await fetch('api/thiet-bi/' + duong, { method, credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' }, body: than == null ? undefined : JSON.stringify(than) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((j && (j.message || (j.error && j.error.message))) || ('HTTP ' + r.status));
+      return j;
+    };
+    const dong = (e) => ({ ten: ten(e), khuVuc: khuVuc(e), chon: chon.has(e.id), khoa: !!s.mdDang,
+      doiChon: () => { if (this.state.mdDang) return; const moi = new Set(this.state.mdChon || []); if (moi.has(e.id)) moi.delete(e.id); else moi.add(e.id); this.setState({ mdChon: [...moi], mdHoi: false }); } });
+    v.mdHien = laQt && ds.some((e) => e.rui_ro === 'nguy_hiem' || e.rui_ro_mac_dinh === 'nguy_hiem');
+    v.mdSo = canDuyet.length;
+    v.mdMo = !!s.mdMo;
+    v.mdMoChu = s.mdMo ? 'true' : 'false';
+    v.mdNhanBat = s.mdMo ? 'Thu gọn' : 'Mở ra';
+    v.mdBat = () => this.setState({ mdMo: !s.mdMo, mdHoi: false });
+    v.mdTim = s.mdTim || '';
+    v.mdTimNhap = (ev) => this.setState({ mdTim: ev.target.value });
+    v.mdDs = loc.slice(0, 50).map(dong);
+    v.mdConLai = loc.length > 50 ? loc.length - 50 : 0;
+    v.mdRong = loc.length === 0;
+    const daChon = canDuyet.filter((e) => chon.has(e.id));
+    v.mdDaChon = daChon.map(dong);
+    v.mdKhongChon = daChon.length === 0 || !!s.mdDang;
+    v.mdHoi = !!s.mdHoi && daChon.length > 0;
+    v.mdMoHoi = () => this.setState({ mdHoi: true });
+    v.mdDongHoi = () => this.setState({ mdHoi: false });
+    v.mdDang = !!s.mdDang;
+    v.mdKetQua = (s.mdKetQua || []).map((chu) => ({ chu }));
+    v.mdCoKetQua = v.mdKetQua.length > 0;
+    v.mdGui = async () => {
+      this.setState({ mdDang: true });
+      const ketQua = [];
+      // Gửi lần lượt; cái nào hỏng ghi tên và lý do, các cái khác vẫn làm tiếp.
+      for (const e of daChon) {
+        try {
+          let hieuLuc = e.rui_ro;
+          if (e.cho_xac_nhan) {
+            await goiApi(encodeURIComponent(e.id) + '/xac-nhan', 'POST', e.bam_dinh_nghia ? { bam_dinh_nghia: e.bam_dinh_nghia } : {});
+            // Xác nhận xong mức hiệu lực có thể đã đổi: đọc lại rồi mới quyết định gửi rui-ro.
+            // Đọc lại hỏng thì dừng ở thiết bị này, không gửi rui-ro khi chưa xác minh được mức hiệu lực.
+            const r = await fetch('api/thiet-bi', { credentials: 'same-origin' });
+            const j = await r.json().catch(() => ({}));
+            const moi = r.ok && j && Array.isArray(j.thuc_the) ? j.thuc_the.find((x) => x && x.id === e.id) : null;
+            if (!moi) throw new Error('đã xác nhận nhưng chưa đọc lại được mức duyệt hiện tại');
+            hieuLuc = moi.rui_ro;
+          }
+          if (hieuLuc === 'nguy_hiem') await goiApi(encodeURIComponent(e.id) + '/rui-ro', 'PUT', { rui_ro: 'ghi' });
+          else if (hieuLuc !== 'ghi') throw new Error(hieuLuc === 'doc' ? 'thiết bị chỉ cho đọc, không thể bật tắt.' : 'chưa xác định được mức duyệt hiện tại.');
+          ketQua.push('Đã cho «' + ten(e) + '» bật tắt không cần hỏi.');
+        } catch (err) { ketQua.push('Chưa đổi được «' + ten(e) + '»: ' + err.message); }
+      }
+      // Chỉ bỏ lựa chọn của nhóm vừa gửi, không xoá lựa chọn khác nếu có.
+      this.setState((st) => ({ mdDang: false, mdHoi: false,
+        mdChon: (st.mdChon || []).filter((id) => !daChon.some((e) => e.id === id)), mdKetQua: ketQua }));
+      await K.khu.napDuLieu(this);
+    };
+    // Danh sách đã hạ không lọc theo tính năng: thiết bị hết tính năng vẫn phải đặt lại được mức duyệt.
+    const daHa = ds.filter((e) => e.rui_ro_mac_dinh === 'nguy_hiem' && e.rui_ro === 'ghi');
+    v.mdDaHa = daHa.map((e) => ({ ten: ten(e), khuVuc: khuVuc(e),
+      hoiLai: async () => {
+        this.setState({ mdDang: true });
+        try { await goiApi(encodeURIComponent(e.id) + '/rui-ro', 'PUT', { rui_ro: 'nguy_hiem' });
+          this.setState({ mdKetQua: ['Đã đặt «' + ten(e) + '» hỏi lại như cũ.'] }); }
+        catch (err) { this.setState({ mdKetQua: ['Chưa đổi được «' + ten(e) + '»: ' + err.message] }); }
+        this.setState({ mdDang: false });
+        await K.khu.napDuLieu(this);
+      } }));
+    v.mdChuaHa = daHa.length === 0;
+    return v;
+  }
 }
 </script>
 </body>

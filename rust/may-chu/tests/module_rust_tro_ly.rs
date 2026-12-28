@@ -207,9 +207,11 @@ impl Canh {
         tam.ghi("kenh_vao.json", &json!({"nguoi": so}));
         tam.ghi("bi_mat/kenh-gia.json", &json!({"webhook_secret": CUA}));
         let st = tam.trang_thai();
+        // Có AI trước khi cài: cấu hình nêu tên model thì lúc cài đã kiểm model đó có thật.
+        let ai = Ai::gan(&st, kich);
         let (ma, v) = qt(&st, "POST", "/api/modules/tro-ly/cai", json!({"cau_hinh": cau_hinh})).await;
         assert_eq!(ma, 200, "{v}");
-        let c = Self { ai: Ai::gan(&st, kich), nha: Arc::default(), kenh: Arc::default(), tam, st };
+        let c = Self { ai, nha: Arc::default(), kenh: Arc::default(), tam, st };
         c.noi(&c.st).await;
         c
     }
@@ -633,7 +635,7 @@ fn hen_trong_kho(c: &Canh) -> Vec<(String, String, String)> {
 /// xem nhắc thì gửi nguyên câu. Hỏi bằng chủ nhà (người nhà không thấy thiết bị nào ở bộ giả này); câu hỏi nhắc TÊN đèn bếp nên trạng thái của nó là dữ liệu để kiểm số.
 #[tokio::test]
 async fn so_trong_cau_tra_loi_bia_thi_gui_du_lieu_dung_thi_giu() {
-    let c = Canh::dung(json!({}), |t, _| {
+    let c = Canh::dung(json!({"model": "gia/mot-87.3"}), |t, _| {
         if t.contains("VỪA NHẮN\nnhac") && !t.contains("KẾT QUẢ") {
             json!({"hen": {"sau_phut": 47, "noi_dung": "tưới cây"}, "tra_loi": "Dạ."})
         } else if t.contains("VỪA NHẮN\nxem nhac") && !t.contains("KẾT QUẢ") {
@@ -654,6 +656,8 @@ async fn so_trong_cau_tra_loi_bia_thi_gui_du_lieu_dung_thi_giu() {
     .await;
     let tra = c.nhan("chu", "den bep the nao").await;
     assert!(tra.starts_with("Dữ liệu em đọc được") && tra.contains("Đèn bếp: off") && !tra.contains("87"), "{tra}");
+    // Tên model có mặt để đáp «em là model gì», nhưng số trong tên không đỡ được cho số bịa.
+    assert!(c.ai.cuoi().contains("Em đang chạy bằng model AI «gia/mot-87.3»"), "{}", c.ai.cuoi());
     let tra = c.nhan("chu", "may gio roi, den bep the nao").await;
     assert!(tra.starts_with("Dạ, bây giờ là "), "giờ lấy từ dòng hệ thống không được chặn: {tra}");
     assert!(c.nhan("chu", "nhac em tuoi cay").await.contains("⏰ Đã hẹn"));

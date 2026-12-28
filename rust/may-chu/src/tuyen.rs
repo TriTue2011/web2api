@@ -27,6 +27,7 @@ use crate::chuyen_tiep_openai::luong_sse;
 use crate::kho::{self, ThongTinSnapshot};
 use crate::loi::LoiApi;
 use crate::nha_cung_cap::{KetQuaLuong, LuongByte, PhanHoiChat};
+use crate::quan_tri::combo::{GiuThamDo, kiem_cau_chi_tu_xa};
 use crate::sach_dau_ra::YeuCau;
 use crate::ssrf::{kiem_va_phan_giai_url, la_ip_cong_khai_hop_le};
 use crate::xac_thuc::{
@@ -635,7 +636,7 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
     };
 
     let (status, resp_headers, raw_bytes) =
-        match goi_tu_xa(state, tx, tien_to.as_deref(), "chat/completions", ThanGui::Json(than), stream).await {
+        match goi_tu_xa(state, tx, tien_to.as_deref(), "chat/completions", ThanGui::Json(than), stream, None).await {
             Ok(TraLoiTuXa::Luong(luong)) => return phan_hoi_luong(luong, giu, nhip),
             Ok(TraLoiTuXa::Du(status, headers, raw)) => (status, headers, raw),
             Err(e) => return e.into_response(),
@@ -698,7 +699,19 @@ pub(crate) async fn gui_tu_xa(
     duong_cuoi: &str,
     than: ThanGui,
 ) -> Result<(u16, HeaderMap, Vec<u8>), LoiApi> {
-    match goi_tu_xa(state, tx, tien_to, duong_cuoi, than, false).await? {
+    gui_tu_xa_co_han(state, tx, tien_to, duong_cuoi, than, None).await
+}
+
+/// Đọc trọn phản hồi trong hạn chung của combo nếu có.
+pub(crate) async fn gui_tu_xa_co_han(
+    state: &AppState,
+    tx: &kho::MucTuXa,
+    tien_to: Option<&str>,
+    duong_cuoi: &str,
+    than: ThanGui,
+    han: Option<tokio::time::Instant>,
+) -> Result<(u16, HeaderMap, Vec<u8>), LoiApi> {
+    match goi_tu_xa(state, tx, tien_to, duong_cuoi, than, false, han).await? {
         TraLoiTuXa::Du(status, headers, raw) => Ok((status, headers, raw)),
         TraLoiTuXa::Luong(_) => Err(LoiApi::new(500, "Lỗi nội bộ chuyển tiếp.", Some("server_error"), Some("internal_error"))),
     }
@@ -710,14 +723,52 @@ enum TraLoiTuXa {
     Luong(LuongByte),
 }
 
-/// Lõi chung của mọi lượt gọi module từ xa: đọc bí mật, kiểm SSRF, ghim IP, che khoá, chuẩn hoá lỗi.
+/// Giữ lượt đã gửi tới khi chốt kết quả; huỷ future chỉ nhả quyền thăm dò.
 async fn goi_tu_xa(
+    state: &AppState,
+    tx: &kho::MucTuXa,
+    tien_to: Option<&str>,
+    duong_cuoi: &str,
+    than: ThanGui,
+    luong: bool,
+    han: Option<tokio::time::Instant>,
+) -> Result<TraLoiTuXa, LoiApi> {
+    let mut luot = None;
+    let gui = thuc_hien_tu_xa(state, tx, tien_to, duong_cuoi, than, luong, &mut luot, han);
+    let Some(han) = han else {
+        return gui.await;
+    };
+    match tokio::time::timeout_at(han, gui).await {
+        Ok(kq) => kq,
+        Err(_) => {
+            // Chưa gửi thì không tính lỗi. Đã nhận 2xx nhưng chưa đọc đủ vẫn là hết giờ.
+            if let Some(mut g) = luot {
+                let ma = match g.ma_dich() {
+                    Some(ma @ 400..=599) => ma,
+                    _ => 504,
+                };
+                g.ghi_ket_qua(ma);
+            }
+            Err(loi_het_han_combo())
+        }
+    }
+}
+
+fn loi_het_han_combo() -> LoiApi {
+    LoiApi::new(504, "Combo vượt trần thời gian tổng.", Some("api_error"), Some("combo_timeout"))
+}
+
+/// Lõi chung của mọi lượt gọi module từ xa: đọc bí mật, kiểm SSRF, ghim IP, che khoá, chuẩn hoá lỗi.
+#[allow(clippy::too_many_arguments)]
+async fn thuc_hien_tu_xa(
     state: &AppState,
     tx: &kho::MucTuXa,
     tien_to: Option<&str>,
     duong_cuoi: &str,
     mut than: ThanGui,
     luong: bool,
+    luot: &mut Option<GiuThamDo>,
+    han: Option<tokio::time::Instant>,
 ) -> Result<TraLoiTuXa, LoiApi> {
     if !tx.bat {
         return Err(LoiApi::new(
@@ -727,6 +778,19 @@ async fn goi_tu_xa(
             Some("module_disabled"),
         ));
     }
+    // Cùng nhóm việc với combo; đường dẫn do tuyến nội bộ chọn.
+    let viec = match duong_cuoi.trim_start_matches('/') {
+        "chat/completions" => "chat",
+        "embeddings" => "nhung",
+        "rerank" => "xep_hang",
+        "images/generations" => "anh",
+        "audio/speech" => "noi",
+        "audio/transcriptions" => "nghe",
+        "images/edits" => "anh_sua",
+        _ => "khac",
+    };
+    kiem_cau_chi_tu_xa(state, &tx.id, viec)?;
+
     // Giữ chỗ chạy tới khi trả lời xong; với luồng thì tới khi luồng hết hoặc khách ngắt.
     // Phải xếp hàng thì trả tạm chỗ chung của /v1 trong lúc chờ: lượt dồn vào một máy chậm không được làm nghẽn nguồn khác.
     let ve = match state.hang_doi_tu_xa.thu_vao(&tx.id, tx.gioi_han_dong_thoi) {
@@ -736,7 +800,9 @@ async fn goi_tu_xa(
             let hang = crate::hang_doi_tu_xa::hang_hien_tai();
             // Để đo trên chạy thật rằng hạng nền tới được đây (một tokio::spawn ở giữa sẽ âm thầm đưa về gấp).
             tracing::info!(module = %tx.id, ?hang, "xếp hàng module từ xa");
-            state.hang_doi_tu_xa.vao(&tx.id, tx.gioi_han_dong_thoi, hang).await?
+            let ve = state.hang_doi_tu_xa.vao(&tx.id, tx.gioi_han_dong_thoi, hang).await?;
+            kiem_cau_chi_tu_xa(state, &tx.id, viec)?;
+            ve
         }
     };
     if tx.la_nut_gpu
@@ -745,6 +811,7 @@ async fn goi_tu_xa(
     {
         // Mô hình mở chạy tại nhà bỏ qua lời dặn ngắn đặt sau ảnh (đo 24/12). Đặt ở đây để mọi đường chat tới nút
         // AI tại nhà (gọi thẳng, combo) đều qua; nguồn đám mây giữ nguyên thân.
+        crate::tin_chat::gop_loi_dan_giua_chung(v);
         crate::tin_chat::sap_loi_dan_truoc_anh(v);
     }
 
@@ -785,6 +852,9 @@ async fn goi_tu_xa(
     let mut bang = crate::rieng_tu::che::Bang::default();
     if la_ip_cong_khai_hop_le(resolved_ip, false) {
         (than, bang) = crate::rieng_tu::loc_tu_xa(state, duong_cuoi == "chat/completions", than).await?;
+    } else {
+        // Không công khai chưa chắc là trong nhà (dải nhà mạng, liên kết cục bộ): lượt đã khoá chỉ được tới mạng nhà.
+        crate::rieng_tu::chi_trong_nha::kiem_dich(crate::module_rust::trong_mang_nha(resolved_ip))?;
     }
 
     // Bỏ tiền tố `<tien_to>/` trong `model`, giữ nguyên mọi trường lạ (như `thought_signature`).
@@ -859,8 +929,20 @@ async fn goi_tu_xa(
         }
     }
 
+    // Hết hạn trong hàng hoặc lúc chuẩn bị thì chưa tính là một lượt gửi.
+    if han.is_some_and(|han| tokio::time::Instant::now() >= han) {
+        return Err(loi_het_han_combo());
+    }
+    // Kiểm lại và chiếm nguyên tử ngay trước khi gửi, sau mọi bước có thể chờ.
+    *luot = Some(GiuThamDo::chiem_tu_xa(state, id, viec)?);
+    if let Some(g) = luot.as_mut() {
+        g.giu_ve(ve);
+    }
+    let mut ma_dich = None;
+    let mut loi_ket_noi = false;
     let kq_gui = tokio::time::timeout(timeout_dur, async {
         let resp = req_builder.send().await.map_err(|e| {
+            loi_ket_noi = !e.is_builder() && (e.is_connect() || e.is_timeout() || e.is_request());
             if e.is_timeout() {
                 LoiApi::new(
                     504,
@@ -878,6 +960,10 @@ async fn goi_tu_xa(
             }
         })?;
         let status = resp.status().as_u16();
+        ma_dich = Some(status);
+        if let Some(g) = luot.as_mut() {
+            g.ghi_ma_dich(status);
+        }
         let resp_headers = resp.headers().clone();
         let la_sse = resp_headers
             .get(header::CONTENT_TYPE)
@@ -891,10 +977,27 @@ async fn goi_tu_xa(
                 None => luong,
             };
             let luong = crate::rieng_tu::dien_luong_tu_xa(bang.clone(), luong);
-            let luong = futures_util::stream::unfold((luong, ve), |(mut luong, ve)| async move {
-                let khuc = futures_util::StreamExt::next(&mut luong).await?;
-                Some((khuc, (luong, ve)))
-            });
+            let luong = futures_util::stream::unfold(
+                (luong, luot.take()),
+                |(mut luong, mut luot)| async move {
+                    match futures_util::StreamExt::next(&mut luong).await {
+                        Some(khuc) => {
+                            if khuc.is_err()
+                                && let Some(g) = luot.as_mut()
+                            {
+                                g.ghi_ket_qua(502);
+                            }
+                            Some((khuc, (luong, luot)))
+                        }
+                        None => {
+                            if let Some(g) = luot.as_mut() {
+                                g.ghi_ket_qua(200);
+                            }
+                            None
+                        }
+                    }
+                },
+            );
             return Ok(TraLoiTuXa::Luong(Box::pin(luong)));
         }
         let bytes = doc_phan_hoi_co_tran(
@@ -908,6 +1011,25 @@ async fn goi_tu_xa(
     })
     .await;
 
+    // Ghi trước khi trả vé để lượt đang chờ thấy ngay mạch vừa mở.
+    if let Some(mut g) = luot.take() {
+        match &kq_gui {
+            Ok(Ok(TraLoiTuXa::Du(ma, _, _))) => g.ghi_ket_qua(*ma),
+            _ if ma_dich.is_some_and(|ma| ma >= 400) => {
+                if let Some(ma) = ma_dich {
+                    g.ghi_ket_qua(ma);
+                }
+            }
+            Ok(Err(e)) if loi_ket_noi
+                || matches!(e.code.as_deref(), Some("upstream_timeout" | "upstream_error")) =>
+            {
+                g.ghi_ket_qua(e.ma);
+            }
+            Err(_) => g.ghi_ket_qua(504),
+            _ => {}
+        }
+    }
+    // Vé đã chuyển vào lượt giữ cầu chì và được trả sau khi ghi kết quả.
     let (status, resp_headers, raw_bytes) = match kq_gui {
         Ok(Ok(TraLoiTuXa::Du(status, headers, raw))) => (status, headers, raw),
         Ok(Ok(dang_chay)) => return Ok(dang_chay),

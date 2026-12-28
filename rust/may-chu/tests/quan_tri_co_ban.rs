@@ -468,6 +468,219 @@ async fn combo_crud_trang_thai_goi_y_va_kiem_loi() {
     assert_eq!(ma, StatusCode::NOT_FOUND);
 }
 
+async fn dich_dem_cau_chi(
+    ma: u16,
+    dem: std::sync::Arc<AtomicU64>,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let status = StatusCode::from_u16(ma).unwrap();
+    let mock = Router::new()
+        .route("/v1/chat/completions", axum::routing::post(move || {
+            let dem = std::sync::Arc::clone(&dem);
+            async move {
+                dem.fetch_add(1, Ordering::SeqCst);
+                let mut dau = HeaderMap::new();
+                if status == StatusCode::TOO_MANY_REQUESTS {
+                    dau.insert(header::RETRY_AFTER, "7".parse().unwrap());
+                }
+                (status, dau, axum::Json(json!({"error":{"message":"Lỗi giả","code":"loi_gia"}})))
+            }
+        }))
+        .route("/v1/models", axum::routing::get(|| async {
+            (StatusCode::BAD_GATEWAY, axum::Json(json!({"error":{"message":"Không đo được"}})))
+        }));
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock).await;
+    });
+    (format!("http://{addr}/v1"), handle)
+}
+
+#[tokio::test]
+async fn suc_khoe_loi_bi_mat_van_tra_500_va_mach_that() {
+    let tam = ThuMucTam::tao();
+    let dem = std::sync::Arc::new(AtomicU64::new(0));
+    let (url, handle) = dich_dem_cau_chi(502, std::sync::Arc::clone(&dem)).await;
+    ghi_tu_xa_va_bi_mat(&tam.0, &[("tx1", "Đích giả", "p1", &url)]);
+    let app = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
+    ]);
+    for _ in 0..3 {
+        let (ma, _, _) = goi_json(
+            &app,
+            yc_admin("POST", "/v1/chat/completions"),
+            json!({"model":"p1/m1","messages":[{"role":"user","content":"Thử"}]}),
+        ).await;
+        assert_eq!(ma, StatusCode::BAD_GATEWAY);
+    }
+    fs::write(tam.0.join("bi_mat/tx1.json"), b"{").unwrap();
+    for _ in 0..2 {
+        let (ma, _, sk) = goi_rong(&app, yc_admin("GET", "/api/modules/tx1/suc-khoe")).await;
+        assert_eq!(ma, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(sk["ok"], false);
+        assert_eq!(sk["error"]["code"], "secret_unreadable");
+        assert_eq!(sk["base_url"], url);
+        assert_eq!(sk["khoa"], json!([]));
+        assert_eq!(sk["mach_ngat"], "mo");
+        assert_eq!(sk["cau_chi"]["chat"]["consecutive_failures"], 3);
+        assert_eq!(sk["cau_chi"]["chat"]["so_that_bai"], 3);
+        assert_eq!(sk["cau_chi"]["chat"]["probe_in_progress"], false);
+    }
+    assert_eq!(dem.load(Ordering::SeqCst), 3);
+    handle.abort();
+}
+
+#[tokio::test]
+async fn cau_chi_tu_xa_dung_chung_combo_va_suc_khoe() {
+    for la_nut_gpu in [false, true] {
+        let tam = ThuMucTam::tao();
+        let dem = std::sync::Arc::new(AtomicU64::new(0));
+        let (url_loi, h1) = dich_dem_cau_chi(502, std::sync::Arc::clone(&dem)).await;
+        let (url_ok, h2) = khoi_chay_mock_http(
+            200, "OK",
+            json!({
+                "id": "chatcmpl-gia",
+                "object": "chat.completion",
+                "model": "m2",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role":"assistant","content":"Đã chuyển bước"},
+                    "finish_reason":"stop"
+                }]
+            }),
+        ).await;
+        ghi_tu_xa_va_bi_mat(&tam.0, &[
+            ("tx1", "Đích một", "p1", &url_loi),
+            ("tx2", "Đích hai", "p2", &url_ok),
+        ]);
+        if la_nut_gpu {
+            let tep = tam.0.join("tu_xa.json");
+            let mut ds: Value = serde_json::from_slice(&fs::read(&tep).unwrap()).unwrap();
+            ds["modules"][0]["la_nut_gpu"] = json!(true);
+            ds["modules"][0]["kha_nang"] = json!(["chat"]);
+            fs::write(tep, ds.to_string()).unwrap();
+        }
+        fs::write(tam.0.join("combo.json"), json!({
+            "chinh": {"buoc": [
+                {"model":"p1/m1","bat":true},
+                {"model":"p2/m2","bat":true}
+            ]},
+            "mot": {"buoc": [{"model":"p1/m1","bat":true}]}
+        }).to_string()).unwrap();
+        let app = tao_app(&tam.0, &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
+        ]);
+        let chat = |model: &str| json!({
+            "model":model,
+            "messages":[{"role":"user","content":"Thử"}]
+        });
+        let post = || yc_admin("POST", "/v1/chat/completions");
+        let suc_khoe = || yc_admin("GET", "/api/modules/tx1/suc-khoe");
+
+        let (ma, _, loi) = goi_json(&app, post(), chat("p1/m1")).await;
+        assert_eq!(ma, StatusCode::BAD_GATEWAY);
+        assert_eq!(loi["error"]["code"], "loi_gia");
+        assert_eq!(dem.load(Ordering::SeqCst), 1);
+
+        let (ma, dau, _) = goi_json(&app, post(), chat("combo/chinh")).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(dau["x-web2api-route"], "p2/m2");
+        assert_eq!(dem.load(Ordering::SeqCst), 2);
+
+        let (ma, _, sk) = goi_rong(&app, suc_khoe()).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(sk["ok"], false);
+        assert_eq!(sk["mach_ngat"], "dong");
+        assert_eq!(sk["cau_chi"]["chat"]["consecutive_failures"], 2);
+        assert_eq!(sk["cau_chi"]["chat"]["so_that_bai"], 2);
+        assert_eq!(dem.load(Ordering::SeqCst), 2);
+
+        let (ma, _, loi) = goi_json(&app, post(), chat("p1/m1")).await;
+        assert_eq!(ma, StatusCode::BAD_GATEWAY);
+        assert_eq!(loi["error"]["code"], "loi_gia");
+        assert_eq!(dem.load(Ordering::SeqCst), 3);
+
+        let (ma, dau, loi) = goi_json(&app, post(), chat("p1/m1")).await;
+        assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(loi["error"]["code"], "circuit_open");
+        let nghi = dau[header::RETRY_AFTER].to_str().unwrap().parse::<u64>().unwrap();
+        assert!(nghi > 0);
+        assert_eq!(dem.load(Ordering::SeqCst), 3);
+
+        let mut con_lai = nghi as f64;
+        for _ in 0..2 {
+            let (ma, _, sk) = goi_rong(&app, suc_khoe()).await;
+            assert_eq!(ma, StatusCode::OK);
+            assert_eq!(sk["ok"], false);
+            assert_eq!(sk["mach_ngat"], "mo");
+            let cc = &sk["cau_chi"]["chat"];
+            assert_eq!(cc["trang_thai"], "mo");
+            assert_eq!(cc["consecutive_failures"], 3);
+            assert_eq!(cc["so_that_bai"], 3);
+            assert_eq!(cc["so_lan_mo"], 1);
+            assert_eq!(cc["probe_in_progress"], false);
+            let giay = cc["mo_con_lai_giay"].as_f64().unwrap();
+            assert!(giay > 0.0 && giay <= con_lai);
+            con_lai = giay;
+        }
+        let (ma, _, _) = goi_json(&app, post(), chat("combo/mot")).await;
+        assert!(!ma.is_success());
+        assert_eq!(dem.load(Ordering::SeqCst), 3);
+        let (ma, dau, _) = goi_json(&app, post(), chat("combo/chinh")).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(dau["x-web2api-route"], "p2/m2");
+        assert_eq!(dem.load(Ordering::SeqCst), 3);
+
+        let mut luong = chat("p1/m1");
+        luong["stream"] = json!(true);
+        let (ma, dau, loi) = goi_json(&app, post(), luong).await;
+        assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(loi["error"]["code"], "circuit_open");
+        assert!(dau.contains_key(header::RETRY_AFTER));
+        assert_eq!(dem.load(Ordering::SeqCst), 3);
+        h1.abort();
+        h2.abort();
+    }
+}
+
+#[tokio::test]
+async fn cau_chi_khong_tinh_loi_dau_vao_xac_thuc_va_429() {
+    for ma_dich in [400, 401, 403, 422, 429] {
+        let tam = ThuMucTam::tao();
+        let dem = std::sync::Arc::new(AtomicU64::new(0));
+        let (url, handle) = dich_dem_cau_chi(ma_dich, std::sync::Arc::clone(&dem)).await;
+        ghi_tu_xa_va_bi_mat(&tam.0, &[("tx1", "Đích giả", "p1", &url)]);
+        fs::write(tam.0.join("combo.json"), json!({
+            "mot":{"buoc":[{"model":"p1/m1","bat":true}]}
+        }).to_string()).unwrap();
+        let app = tao_app(&tam.0, &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
+        ]);
+        for (i, model) in ["combo/mot", "p1/m1", "p1/m1", "p1/m1"].iter().enumerate() {
+            let (ma, dau, loi) = goi_json(
+                &app,
+                yc_admin("POST", "/v1/chat/completions"),
+                json!({"model":model,"messages":[{"role":"user","content":"Thử"}]}),
+            ).await;
+            assert_eq!(ma.as_u16(), ma_dich);
+            assert_eq!(loi["error"]["code"], "loi_gia");
+            if ma_dich == 429 {
+                assert_eq!(dau[header::RETRY_AFTER], "7");
+            }
+            assert_eq!(dem.load(Ordering::SeqCst), (i + 1) as u64);
+        }
+        let (ma, _, sk) = goi_rong(&app, yc_admin("GET", "/api/modules/tx1/suc-khoe")).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(sk["mach_ngat"], "dong");
+        assert_eq!(sk["cau_chi"]["chat"]["consecutive_failures"].as_u64().unwrap_or(0), 0);
+        assert_eq!(dem.load(Ordering::SeqCst), 4);
+        handle.abort();
+    }
+}
+
 #[tokio::test]
 async fn combo_chat_failover_500_sang_200_va_hai_loi_400_tra_400_dau() {
     let tam1 = ThuMucTam::tao();

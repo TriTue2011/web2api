@@ -377,7 +377,7 @@ fn cat_tep(ds: &mut Vec<TepTin>, kq: &mut Value) -> Result<(), &'static str> {
     }
     let ten = kq["ten_tep"].as_str().ok_or("thiếu tên tệp")?;
     if ten.trim().is_empty() || ten.len() > 255 || matches!(ten, "." | "..")
-        || ten.chars().any(|c| c.is_control() || super::vo_hinh(c) || matches!(c, '/' | '\\'))
+        || super::xet_vo_hinh(ten).any(|(c, an)| c.is_control() || an || matches!(c, '/' | '\\'))
     {
         return Err("tên tệp không hợp lệ");
     }
@@ -1082,7 +1082,7 @@ impl TroLy {
         let nho: Vec<String> = n.nho.iter().map(|(i, c)| format!("[{}{i}] {c}", giao_thuc::MA_NHO)).collect();
         // Nhắc đang chờ luôn có mặt: AI cần mã để bỏ hay đổi đúng nhắc mà không phải gọi danh sách ra trước mặt người dùng.
         let hen: Vec<String> = self.kho.cac_hen(&ng.khoa).unwrap_or_default().iter().map(dong_hen_cho_ai).collect();
-        let mut ra = format!("Bây giờ là {}.\n", bay_gio());
+        let mut ra = format!("Bây giờ là {}.\n{}", bay_gio(), self.dong_model());
         for (ten, chu) in [
             ("KỸ NĂNG CHỦ NHÀ DẠY", ky_nang.to_string()),
             ("HỒ SƠ NGƯỜI NÀY", n.ho_so),
@@ -1150,6 +1150,11 @@ impl TroLy {
         }
     }
 
+    /// Hỏi «em là model gì» thì có dữ liệu thật để đáp. Không tính là nguồn số: «3.6», «35b» trong tên model không được đỡ cho một nhiệt độ bịa.
+    fn dong_model(&self) -> String {
+        if self.model.is_empty() { String::new() } else { format!("Em đang chạy bằng model AI «{}».\n", self.model) }
+    }
+
     async fn hoi_ai_voi(&self, nha: &CongNha, ng: &Nguoi, cau: &str, ghi: &mut Value, het: tokio::time::Instant, l: &mut Luot) -> (String, Option<ViecRo>) {
         let gan: Vec<String> = khoa(&self.gan).get(&ng.khoa).into_iter().flatten().map(|x| x.1.clone()).collect();
         let ds = l.liet_ke(cau, &gan);
@@ -1189,7 +1194,7 @@ impl TroLy {
                 .iter()
                 .filter(|m| m["role"] != "assistant")
                 .filter_map(|m| m["content"].as_str())
-                .map(|c| c.replace(giao_thuc::LOI_DAN, ""))
+                .map(|c| c.replace(giao_thuc::LOI_DAN, "").replace(&self.dong_model(), ""))
                 .collect::<Vec<_>>()
                 .join("\n");
             let doc = match giao_thuc::doc(&t.chu) {
