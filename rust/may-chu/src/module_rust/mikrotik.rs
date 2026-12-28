@@ -1029,11 +1029,9 @@ impl MikroTik {
             }
             (m, "dat_toc_do") => {
                 let n = m.strip_prefix("nhom_").and_then(Nhom::tim).ok_or("Không có nhóm này.")?;
-                if self.r.dieu_khien.is_none() {
-                    return Err("Chưa nhập tài khoản điều khiển ở Cài đặt nên module chỉ xem.".into());
-                }
-                // Chưa lưu cấu hình ở đây: yêu cầu bị từ chối không được đổi tốc độ nhóm đã lưu.
-                Viec::TocDoNhom(n, (kbit("tai_len"), kbit("tai_xuong")))
+                let moi = (kbit("tai_len"), kbit("tai_xuong"));
+                self.doi_cai_dat(|c| c.dat_toc_do(n, moi), "")?;
+                Viec::TocDoNhom(n)
             }
             ("ep_dns", "bat" | "tat") => Viec::EpDns(hanh_dong == "bat"),
             (m, "bat" | "tat") if m.starts_with("vpn_") => {
@@ -1205,34 +1203,18 @@ impl ModuleRust for MikroTik {
         Some(self)
     }
 
-    /// Gửi nhịp ngay rồi mỗi phút, không phụ thuộc thời gian báo tin và dọn máy.
+    /// Báo cổng chờ duyệt bị mở, VPN chết, Internet mất rồi có lại; ngắt máy dùng nhờ hết giờ, xoá máy lâu không dùng.
     fn chay_nen(&self) -> Option<BoxFuture<'_, ()>> {
         if self.nha.is_none() && self.r.dieu_khien.is_none() {
             return None;
         }
         Some(Box::pin(async move {
-            let nhip = async {
-                if self.r.dieu_khien.is_none() {
-                    return;
-                }
-                let mut dong_ho = tokio::time::interval(NHIP_CANH);
-                dong_ho.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    dong_ho.tick().await;
-                    if self.r.lam(Viec::Nhip).await.is_err() {
-                        tracing::warn!("mikrotik: chưa gửi được nhịp sống");
-                    }
-                }
-            };
-            let canh = async {
-                tokio::time::sleep(CHO_CANH).await;
-                let mut c = Canh::default();
-                loop {
-                    self.canh(&mut c).await;
-                    tokio::time::sleep(NHIP_CANH).await;
-                }
-            };
-            tokio::join!(nhip, canh);
+            tokio::time::sleep(CHO_CANH).await;
+            let mut c = Canh::default();
+            loop {
+                self.canh(&mut c).await;
+                tokio::time::sleep(NHIP_CANH).await;
+            }
         }))
     }
 }

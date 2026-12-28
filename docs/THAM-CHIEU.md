@@ -2774,7 +2774,7 @@ chối → tạm ngừng 30 phút rồi tự hồi phục; đọc hỏng là l�
 
 ### Module mikrotik-routeros — Nguồn máy mạng từ router MikroTik
 
-**Mô tả.** Nguồn kiểm soát mạng LAN cho sổ thiết bị (phiên bản 0.4.1; giới hạn/chặn của bản Rust tự gỡ sau 3 phút mất nhịp sống): đọc bảng DHCP lease
+**Mô tả.** Nguồn kiểm soát mạng LAN cho sổ thiết bị (phiên bản 0.4.0): đọc bảng DHCP lease
 (`/ip/dhcp-server/lease/print`) và bảng host (`/interface/bridge/host/print`) của
 router MikroTik qua RouterOS API (giao thức câu-từ nhị phân, TLS cổng `8729` mặc
 định), gộp theo địa chỉ MAC thành thực thể chuẩn thiết bị C1 (`loai="may_mang"`,
@@ -2794,8 +2794,6 @@ giao thức tự viết, không thêm gói). Hạng: `A` (mã của dự án). T
 - Tài khoản RouterOS — khuyến nghị tạo tài khoản chỉ có quyền đọc (nhóm có `read` và `api`)
   trong `/user`, vì phần đọc chỉ gọi các lệnh `.../print`.
 - Muốn điều khiển (chỉ máy chủ Rust): một tài khoản THỨ HAI, nhóm có `read,write,api`.
-- Khi còn giới hạn, module gửi nhịp ngay ở lượt nền đầu rồi mỗi 60 giây. Nhịp tạm hết hạn sau 180 giây hoặc mất khi router khởi động lại. Lịch `w2a-tu-go` kiểm mỗi phút, tắt luật chặn/chờ duyệt và xoá tốc độ có dấu `w2a-td-`, không xoá tốc độ do chủ nhà đặt.
-- Có nhịp trở lại thì phục hồi tốc độ theo dấu và luật chặn còn đối tượng. Nếu có Netwatch, chủ nhà bật lại chờ duyệt vì không phân biệt được nguồn tắt luật.
 - Mạng ra tới địa chỉ RouterOS API của router (khớp `tai_nguyen.mang_ra`).
 - RAM/đĩa: chưa đo (chỉ socket ngắn hạn mỗi lần đọc).
 
