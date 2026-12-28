@@ -209,6 +209,73 @@ impl May {
     }
 }
 
+#[tokio::test]
+async fn khong_stream_da_co_chu_thi_qua_nua_han_van_chi_gui_mot_lan() {
+    let mut m = May::moi();
+    m.them("chamtruoc").await;
+    m.them("chamsau").await;
+    m.app = May::mo_voi_han(&m.goc, Some(3));
+    fs::write(m.goc.join("bin/giua-cau"), "cham").expect("kịch bản");
+    let (ma, v) = m.chat().await;
+    assert_eq!(ma, 200, "{v}");
+    let hoi: Vec<_> = m.so().into_iter().filter(|d| d["hoi"].is_array()).collect();
+    assert_eq!(hoi.len(), 1, "đã có chữ mà vẫn gửi lại câu hỏi");
+    assert_eq!(v["choices"][0]["message"]["content"], format!("chào {}", hoi[0]["tk"].as_str().expect("tài khoản")));
+    assert_eq!(v["usage"]["total_tokens"], 507);
+}
+
+#[tokio::test]
+async fn anh_dau_luot_va_luot_chi_co_anh_van_co_nhan_vai() {
+    let m = May::moi();
+    m.them("thutu").await;
+    let anh = json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}});
+    let (ma, v) = m.api(Method::POST, "/v1/chat/completions", json!({
+        "model": "grok-cli/grok-4.7",
+        "messages": [
+            {"role": "user", "content": [anh]},
+            {"role": "assistant", "content": "đã xem"},
+            {"role": "user", "content": [anh, {"type": "text", "text": "đọc ảnh trước"}, anh]}
+        ]
+    })).await;
+    assert_eq!(ma, 200, "{v}");
+    let hoi = m.so().into_iter().find(|d| d["hoi"].is_array()).expect("lời nhắn");
+    let khoi = hoi["hoi"].as_array().expect("khối");
+    assert_eq!(khoi.len(), 7);
+    assert_eq!(khoi[0]["text"].as_str().expect("vai").trim(), "User:");
+    assert_eq!(khoi[1]["type"], "image");
+    assert_eq!(khoi[2]["text"], "Assistant: đã xem");
+    assert_eq!(khoi[3]["text"].as_str().expect("vai").trim(), "User:");
+    assert_eq!(khoi[4]["type"], "image");
+    assert_eq!(khoi[5]["text"], "đọc ảnh trước");
+    assert_eq!(khoi[6]["type"], "image");
+}
+
+#[tokio::test]
+async fn het_luot_khong_bao_nham_la_thieu_model() {
+    let m = May::moi();
+    m.them("het").await;
+    assert_eq!(m.chat().await.0, 429);
+    let (ma, v) = m.chat().await;
+    assert_eq!(ma, 429, "{v}");
+    assert_eq!(v["error"]["code"], "rate_limit_exceeded");
+}
+
+#[tokio::test]
+async fn lien_ket_lai_khong_giu_duoc_phien_cu_thi_khong_thay_phien() {
+    let m = May::moi();
+    let id = m.them("giuphien").await;
+    let goc = m.goc.join("data/bi_mat/mo-dun/grok-cli");
+    let phien = fs::read_dir(goc).expect("kho").filter_map(Result::ok)
+        .map(|d| d.path().join("auth.json")).find(|p| p.is_file()).expect("phiên");
+    let cu = fs::read(&phien).expect("đọc phiên");
+    fs::create_dir(phien.with_extension("cu")).expect("chặn giữ phiên cũ");
+    let email = format!("{}@example.com", "giuphien");
+    let v = m.lien_ket(&id, &email).await;
+    assert_ne!(v["thanh_cong"], true, "{v}");
+    assert_eq!(fs::read(&phien).expect("phiên cũ"), cu);
+    assert_eq!(m.chat().await.0, 200);
+}
+
 impl May {
     fn moi_kiem_tam_dung() -> (Self, AppState) {
         Self::moi_voi_trang_thai(None)
