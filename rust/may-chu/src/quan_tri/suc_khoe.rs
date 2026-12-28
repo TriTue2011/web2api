@@ -309,21 +309,6 @@ async fn tham_do_telemetry_gpu(
     (gpu, hang_doi, Some(do_tre_ms), lan_cuoi)
 }
 
-/// Đọc mạch thật đang điều phối lượt gọi; chỉ đọc, không đặt lại bộ đếm hay chiếm lượt thăm dò.
-fn doc_cau_chi(state: &AppState, id: &str) -> (impl serde::Serialize, &'static str) {
-    let cau_chi = state.quan_tri.combo.cau_chi.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .cua_module(id, Instant::now(), super::combo::thoi_gian_nghi_cau_chi());
-    let mach_ngat = if cau_chi.values().any(|v| v["trang_thai"] == "mo") {
-        "mo"
-    } else if cau_chi.values().any(|v| v["trang_thai"] == "nua_mo") {
-        "nua_mo"
-    } else {
-        "dong"
-    };
-    (cau_chi, mach_ngat)
-}
-
 async fn kiem_suc_khoe_tu_xa(
     state: &AppState,
     id: &str,
@@ -342,19 +327,12 @@ async fn kiem_suc_khoe_tu_xa(
     let bi_mat = match kho::doc_bi_mat_tu_xa(&state.cau_hinh, id, state.bo_giai_ma.as_ref()) {
         Ok(b) => b,
         Err(_) => {
-            // Vẫn báo mạch thật dù không đọc được bí mật để đo.
-            let (cau_chi, mach_ngat) = doc_cau_chi(state, id);
-            let loi = "Không đọc được tệp bí mật của module từ xa";
-            let mut phan_hoi = json_no_store(json!({
-                "ok": false,
-                "base_url": tx.base_url,
-                "khoa": [],
-                "error": {"message": loi, "type": "server_error", "code": "secret_unreadable"},
-                "mach_ngat": mach_ngat,
-                "cau_chi": cau_chi,
-            }));
-            *phan_hoi.status_mut() = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
-            return phan_hoi;
+            return loi_no_store(LoiApi::new(
+                500_u16,
+                "Không đọc được tệp bí mật của module từ xa",
+                Some("server_error"),
+                Some("secret_unreadable"),
+            ));
         }
     };
 
@@ -496,15 +474,12 @@ async fn kiem_suc_khoe_tu_xa(
         obj.insert("hang_doi".to_string(), hang_doi);
         obj.insert("do_tre_ms".to_string(), json!(telemetry_ms.or(do_tre_ms)));
         obj.insert("lan_cuoi_thay".to_string(), json!(lan_cuoi_thay));
+        obj.insert("mach_ngat".to_string(), Value::String("dong".to_string()));
         obj.insert("gioi_han_dong_thoi".to_string(), Value::Null);
         obj.insert("bat".to_string(), Value::Bool(tx.bat));
         obj.insert("la_nut_gpu".to_string(), Value::Bool(tx.la_nut_gpu));
     }
 
-    // Chỉ đọc sau khi đo xong; kết quả đo không phải kết quả gọi tác vụ.
-    let (cau_chi, mach_ngat) = doc_cau_chi(state, id);
-    kq["mach_ngat"] = json!(mach_ngat);
-    kq["cau_chi"] = json!(cau_chi);
     json_no_store(kq)
 }
 
