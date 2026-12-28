@@ -740,7 +740,6 @@ async fn xu_ly_dat_mat_khau_vnc(state: &AppState, req: Request) -> Result<Respon
         "Dịch vụ không đặt được mật khẩu xem trình duyệt",
     )
     .await?;
-    state.api_trinh_duyet.thu_hoi_tat_ca_phien();
     let da_nap_lai = kq
         .get("da_nap_lai")
         .and_then(Value::as_bool)
@@ -875,9 +874,6 @@ async fn xu_ly_bat_tat_man_hinh(state: &AppState, req: Request) -> Result<Respon
     )
     .await?;
 
-    if !bat {
-        state.api_trinh_duyet.thu_hoi_tat_ca_phien();
-    }
     let bat_kq = kq.get("bat").and_then(Value::as_bool).unwrap_or(bat);
     let dang_chay = kq
         .get("dang_chay")
@@ -1034,7 +1030,6 @@ async fn xu_ly_mo_trinh_duyet(
         }
     };
 
-    let tu_sinh = matches!(than.get("ho_so"), None | Some(Value::Null));
     let ho_so = match than.get("ho_so") {
         None | Some(Value::Null) => sinh_ho_so_id(),
         Some(Value::String(s)) => {
@@ -1080,15 +1075,7 @@ async fn xu_ly_mo_trinh_duyet(
         }
     };
     let ghim = match td.mo(&ho_so, &loai, url).await.map_err(loi_trinh_duyet) {
-        Ok(mo) => match ghim_man_hinh(state, &mo).await {
-            Ok(g) => Ok(g),
-            Err(e) => {
-                if tu_sinh && td.dong(&ho_so, true).await.is_err() {
-                    tracing::warn!("Không đóng bù được trình duyệt vừa mở sau khi ghim màn hình thất bại");
-                }
-                Err(e)
-            }
-        },
+        Ok(mo) => ghim_man_hinh(state, &mo).await,
         Err(e) => Err(e),
     };
     let ghim = ghim.inspect_err(|_| ghi_ho_so(state, module, &ho_so, "mo", false, &format!("Không mở được hồ sơ trình duyệt {ho_so} ({module})")))?;
@@ -1155,7 +1142,13 @@ async fn xu_ly_xem_trinh_duyet(
         ));
     }
 
+    // Mở từ một tài khoản thì cửa sổ của đúng tài khoản đó phải nằm trên cùng.
     let than = doc_than_tuy_chon(state, req).await?;
+    if let Some(id) = than.get("tai_khoan_id").and_then(Value::as_str)
+        && let Some(ban_ghi) = crate::api_tai_khoan::kho_tk::tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), id)?
+    {
+        crate::api_tai_khoan::may_dang_nhap::dua_len_tren(state, &ban_ghi).await;
+    }
 
     let kq_tt = goi_dv_json(
         state,
@@ -1165,24 +1158,15 @@ async fn xu_ly_xem_trinh_duyet(
         "Dịch vụ không trả được trạng thái mật khẩu xem trình duyệt",
     )
     .await?;
-    match kq_tt.get("da_dat").and_then(Value::as_bool) {
-        Some(true) => {}
-        Some(false) => {
-            return Err(LoiApi::new(
-                400_u16,
-                "Chưa đặt mật khẩu xem trình duyệt — hãy đặt trong «Bảo mật & người dùng» trước khi mở màn hình xem.",
-                Some("invalid_request_error"),
-                None,
-            ));
-        }
-        None => {
-            return Err(LoiApi::new(
-                502_u16,
-                "Dịch vụ không trả được trạng thái mật khẩu xem trình duyệt",
-                Some("server_error"),
-                None,
-            ));
-        }
+    if kq_tt.get("ok").and_then(Value::as_bool) == Some(true)
+        && kq_tt.get("da_dat").and_then(Value::as_bool) == Some(false)
+    {
+        return Err(LoiApi::new(
+            400_u16,
+            "Chưa đặt mật khẩu xem trình duyệt — hãy đặt trong «Bảo mật & người dùng» trước khi mở màn hình xem.",
+            Some("invalid_request_error"),
+            None,
+        ));
     }
 
     let host_raw = parsed_cfg.host_str().ok_or_else(|| {
@@ -1199,7 +1183,7 @@ async fn xu_ly_xem_trinh_duyet(
     } else {
         host_sach.to_owned()
     };
-    let dich = format!("{}://{host_url}:{CONG_NOVNC_MAC_DINH}", parsed_cfg.scheme());
+    let dich = format!("http://{host_url}:{CONG_NOVNC_MAC_DINH}");
     let (url_dich, host_ghim, port_ghim, ip_ghim) =
         kiem_va_phan_giai_url(&dich, state.cau_hinh.cho_phep_loopback)
             .await
@@ -1213,25 +1197,11 @@ async fn xu_ly_xem_trinh_duyet(
                 )
             })?;
 
-    if !trong_mang_nha(ip_ghim) && !(state.cau_hinh.cho_phep_loopback && ip_ghim.is_loopback()) {
-        return Err(LoiApi::new(
-            502_u16,
-            "Đích xem trình duyệt không nằm trong mạng nhà.",
-            Some("server_error"),
-            None,
-        ));
-    }
     let host_hdr = if host_ghim.contains(':') {
         format!("[{host_ghim}]:{port_ghim}")
     } else {
         format!("{host_ghim}:{port_ghim}")
     };
-    // Mở từ một tài khoản thì cửa sổ của đúng tài khoản đó phải nằm trên cùng.
-    if let Some(id) = than.get("tai_khoan_id").and_then(Value::as_str) {
-        let ban_ghi = crate::api_tai_khoan::kho_tk::tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), id)?
-            .ok_or_else(|| LoiApi::new(404_u16, "Không tìm thấy tài khoản.", Some("not_found_error"), None))?;
-        crate::api_tai_khoan::may_dang_nhap::dua_len_tren(state, &ban_ghi).await;
-    }
     let ho_so = sinh_ho_so_id();
     let ghim = HoSoGhim {
         scheme: url_dich.scheme().to_owned(),
@@ -1445,37 +1415,8 @@ async fn xu_ly_dong_trinh_duyet(
     };
 
     // THU HỒI TRƯỚC: dù module thiếu hoặc lỗi, quyền truy cập cục bộ vẫn bị cắt ngay.
-    let chi_xem = module == MAY_DANG_NHAP_ID && state.api_trinh_duyet.tim_ho_so(module, ho_so) == Some(true);
     state.api_trinh_duyet.thu_hoi_ho_so(module, ho_so);
-    let td = match trinh_duyet_cua(state, module, "đóng trình duyệt") {
-        Ok(td) => td,
-        Err(e) if chi_xem => {
-            ghi_ho_so(state, module, ho_so, "dong", true, &format!("Thu hồi quyền xem hồ sơ {ho_so} ({module})"));
-            let resp = e.into_response();
-            let ma = resp.status();
-            let than = match axum::body::to_bytes(resp.into_body(), 16_384_usize).await {
-                Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-                    Ok(mut v) if v.is_object() => {
-                        if let Some(Value::String(msg)) = v.get_mut("error").and_then(|err| err.get_mut("message")) {
-                            msg.push_str(" Chỉ mới thu hồi quyền xem, chưa đóng trình duyệt.");
-                        }
-                        v["da_thu_hoi"] = Value::Bool(true);
-                        v
-                    }
-                    _ => json!({
-                        "error": { "message": "Chỉ mới thu hồi quyền xem, chưa đóng trình duyệt.", "type": "server_error", "code": null },
-                        "da_thu_hoi": true,
-                    }),
-                },
-                Err(_) => json!({
-                    "error": { "message": "Chỉ mới thu hồi quyền xem, chưa đóng trình duyệt.", "type": "server_error", "code": null },
-                    "da_thu_hoi": true,
-                }),
-            };
-            return Ok((ma, axum::Json(than)).into_response());
-        }
-        Err(e) => return Err(e),
-    };
+    let td = trinh_duyet_cua(state, module, "đóng trình duyệt")?;
     if let Err(e) = td.dong(ho_so, giu_phien).await {
         ghi_ho_so(state, module, ho_so, "dong", false, &format!("Đóng hồ sơ {ho_so} ({module}): dịch vụ lỗi, quyền xem đã thu hồi"));
         let ma = StatusCode::from_u16(e.ma).unwrap_or(StatusCode::BAD_GATEWAY);
