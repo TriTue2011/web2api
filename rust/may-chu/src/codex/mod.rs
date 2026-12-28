@@ -89,7 +89,6 @@ fn bam_hat(rt: &str) -> String {
 }
 
 /// Một tài khoản, giữ nguyên bản ghi JSON của kho (kể cả trường bản Rust không dùng).
-#[derive(Clone)]
 struct TaiKhoan {
     du: Map<String, Value>,
     /// Mỗi tài khoản chỉ một lượt làm mới tại một thời điểm.
@@ -1030,15 +1029,14 @@ impl Codex {
     async fn ve(&self, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
         let mut anh = Vec::new();
         let mut phuc_vu = None;
+        let mut token = crate::luong_dung::Token::default();
         let mut thieu = None;
         for _ in 0..yc.so {
             match self.ve_mot(&yc).await {
                 Ok((a, ma, dung)) => {
                     anh.push(a);
-                    phuc_vu = self.khoa_tt().tim(&ma).map(|tk| tk.email().to_string());
-                    if let Some(email) = &phuc_vu {
-                        crate::luong_dung::bao_token_rieng(email, dung);
-                    }
+                    phuc_vu = Some(ma);
+                    token.cong(dung);
                 }
                 Err(e) if anh.is_empty() => return Err(e),
                 // Các ảnh đã vẽ đã tính vào hạn mức: trả về kèm lời báo thiếu, không bỏ đi.
@@ -1049,8 +1047,10 @@ impl Codex {
             }
         }
         // Một lượt dù vẽ nhiều ảnh: tính cho tài khoản vẽ thành công cuối cùng.
-        if let Some(email) = phuc_vu {
-            crate::luong_dung::bao_phuc_vu(&email);
+        if let Some(ma) = phuc_vu
+            && let Some(tk) = self.khoa_tt().tim(&ma)
+        {
+            crate::luong_dung::bao_phuc_vu_voi_token(&tk.email(), token);
         }
         Ok(yeu_cau::tra_anh(&anh, yc.tra_url, thieu))
     }
