@@ -747,10 +747,7 @@ pub(crate) fn cach_dang_nhap_cua<'a>(
             return &bang.cach_dang_nhap.email;
         }
     }
-    let kieu_bi_mat = str_cua(ban_ghi, "kieu_bi_mat");
-    if !str_cua(ban_ghi, "mat_khau").is_empty()
-        || (!str_cua(ban_ghi, "bi_mat").is_empty() && matches!(kieu_bi_mat, "" | "mat_khau"))
-    {
+    if !str_cua(ban_ghi, "bi_mat").is_empty() || !str_cua(ban_ghi, "mat_khau").is_empty() {
         return "email";
     }
     ""
@@ -1048,27 +1045,11 @@ pub(crate) fn doc_ket_qua_dang_nhap(
     cau_hinh: &CauHinh,
     bo_giai_ma: &dyn BoGiaiMaKhoa,
 ) -> Map<String, Value> {
-    let map = match doc_tep_bi_mat_rel_json(cau_hinh, REL_KET_QUA_DANG_NHAP, bo_giai_ma) {
-        Ok(Some(Value::Object(map))) => map,
-        Ok(None) => return Map::new(),
-        Ok(Some(_)) => {
-            tracing::warn!("Tệp kết quả đăng nhập sai cấu trúc");
-            map_loi_doc()
-        }
-        Err(_) => {
-            tracing::warn!("Không đọc được tệp kết quả đăng nhập");
-            map_loi_doc()
-        }
+    let Ok(Some(Value::Object(map))) =
+        doc_tep_bi_mat_rel_json(cau_hinh, REL_KET_QUA_DANG_NHAP, bo_giai_ma)
+    else {
+        return Map::new();
     };
-    if co_loi_doc(&map) {
-        let mut ra = map;
-        if let Ok(kho) = doc_kho_tai_khoan(cau_hinh, bo_giai_ma) {
-            for id in kho.keys() {
-                ra.insert(id.clone(), json!({"loi_doc": true}));
-            }
-        }
-        return ra;
-    }
     let mut ra = Map::new();
     for (k, v) in map {
         if v.is_object() {
@@ -1114,26 +1095,10 @@ pub(crate) fn xoa_ket_qua_dang_nhap_best_effort(
     }
 }
 
-/// Dấu lỗi đọc tệp phụ: phân biệt «chưa có dữ liệu» với «không đọc được», không hiện thành chưa đăng nhập hay 0 lượt.
-pub(crate) const KHOA_LOI_DOC: &str = "__loi_doc__";
-
-fn map_loi_doc() -> Map<String, Value> {
-    let mut m = Map::new();
-    m.insert(KHOA_LOI_DOC.to_owned(), json!({"loi_doc": true}));
-    m
-}
-
-pub(crate) fn co_loi_doc(map: &Map<String, Value>) -> bool {
-    map.contains_key(KHOA_LOI_DOC)
-}
-
 pub(crate) fn dang_nhap_cong_khai(ket_qua: Option<&Map<String, Value>>) -> Value {
     let Some(muc) = ket_qua else {
         return json!({"trang_thai": "chua", "luc": 0_i64, "ma_loi": "", "co_phien": Value::Null});
     };
-    if muc.get("loi_doc").and_then(Value::as_bool) == Some(true) {
-        return json!({"trang_thai": "loi", "luc": 0_i64, "ma_loi": "khong_doc_duoc_ket_qua", "co_phien": Value::Null});
-    }
     let kq = muc.get("ket_qua").and_then(Value::as_str).unwrap_or("");
     let het_han = muc
         .get("phien_het_han")
@@ -1216,14 +1181,10 @@ pub(crate) fn doc_so_luong_dung(data_dir: &Path) -> Map<String, Value> {
     let raw = match fs::read(&p) {
         Ok(b) => b,
         Err(e) if e.kind() == ErrorKind::NotFound => return Map::new(),
-        Err(_) => {
-            tracing::warn!("Không đọc được sổ lượng dùng tài khoản");
-            return map_loi_doc();
-        }
+        Err(_) => return Map::new(),
     };
     let Ok(Value::Object(root)) = serde_json::from_slice::<Value>(&raw) else {
-        tracing::warn!("Sổ lượng dùng tài khoản hỏng hoặc sai cấu trúc");
-        return map_loi_doc();
+        return Map::new();
     };
     root.get("tai_khoan")
         .and_then(Value::as_object)
@@ -1814,11 +1775,7 @@ fn chon_ban_ghi_theo_phan_vung(
         if !du_lieu.contains_key(&id_cu) {
             return Ok((id_cu, String::new()));
         }
-        let id_pv = ma_tai_khoan(email_chuan, pv);
-        if du_lieu.contains_key(&id_pv) {
-            return Err(loi_invalid_value());
-        }
-        return Ok((id_pv, pv.to_owned()));
+        return Ok((ma_tai_khoan(email_chuan, pv), pv.to_owned()));
     }
     if cung.len() > 1_usize {
         return Err(loi_invalid_value());
@@ -1832,26 +1789,6 @@ fn chon_ban_ghi_theo_phan_vung(
         return Ok((first.clone(), pv_cu));
     }
     Ok((ma_tai_khoan(email_chuan, ""), String::new()))
-}
-
-/// Id đổi thì mọi bản ghi đang trỏ tới id cũ qua trường tài khoản đăng nhập hộ phải trỏ sang id mới,
-/// không để id cũ được dùng lại cho tài khoản khác rồi tham chiếu cũ trỏ nhầm sang tài khoản mới.
-fn cap_nhat_tham_chieu_dnh(
-    bang: &BangPhanLoaiAi,
-    du_lieu: &mut Map<String, Value>,
-    id_cu: &str,
-    id_moi: &str,
-) {
-    let mut truong: Vec<String> = vec![bang.truong_tai_khoan_dnh().to_owned()];
-    truong.extend(bang.tai_khoan_dnh.bi_danh_cu.iter().cloned());
-    for val in du_lieu.values_mut() {
-        let Some(bg) = val.as_object_mut() else { continue };
-        for t in &truong {
-            if bg.get(t).and_then(Value::as_str) == Some(id_cu) {
-                bg.insert(t.clone(), Value::String(id_moi.to_owned()));
-            }
-        }
-    }
 }
 
 fn xung_dot_phan_vung(
@@ -1908,13 +1845,13 @@ pub(crate) fn ap_dung_luu(
     now: i64,
 ) -> Result<(Map<String, Value>, String, bool), LoiApi> {
     let totp = kiem_totp_secret(p.totp_secret.as_deref())?;
-    let mut nhan_sach = kiem_nhan(p.nhan.as_deref())?;
+    let nhan_sach = kiem_nhan(p.nhan.as_deref())?;
     let mut kieu_moi = match p.kieu_bi_mat.as_deref() {
         Some(k) => kiem_kieu_bi_mat(k)?,
         None => String::new(),
     };
 
-    let (mut id_opt, mut phan_vung_moi, email_chuan, cu_opt) = if let Some(ref req_id) = p.id {
+    let (mut id_opt, phan_vung_moi, email_chuan, cu_opt) = if let Some(ref req_id) = p.id {
         let Some((k_cu, cu_ref)) = tim_id_trong_map(du_lieu, req_id) else {
             return Err(loi_khong_tim_thay());
         };
@@ -1944,6 +1881,9 @@ pub(crate) fn ap_dung_luu(
         let pv = phan_vung_cua(&cu_cloned).to_owned();
         (Some(k_cloned), pv, email_chuan, Some(cu_cloned))
     } else {
+        if kieu_moi.is_empty() {
+            kieu_moi = "mat_khau".to_owned();
+        }
         let mid_tim = match p.module_id.as_deref() {
             Some(m) => kiem_chuoi_gioi_han(m, DOI_DAI_MODULE_ID)?,
             None => String::new(),
@@ -1968,14 +1908,6 @@ pub(crate) fn ap_dung_luu(
             .and_then(|k| du_lieu.get(k))
             .and_then(Value::as_object)
             .cloned();
-        if kieu_moi.is_empty() {
-            let k_old = cu_cloned.as_ref().map_or("", |c| str_cua(c, "kieu_bi_mat"));
-            kieu_moi = if k_old.is_empty() {
-                "mat_khau".to_owned()
-            } else {
-                k_old.to_owned()
-            };
-        }
         (id_opt, pv, email_chuan, cu_cloned)
     };
 
@@ -2022,44 +1954,16 @@ pub(crate) fn ap_dung_luu(
         String::new()
     };
 
-    let mut id_final = if let Some(id_co) = id_opt.take() {
+    let id_final = if let Some(id_co) = id_opt.take() {
         id_co
     } else {
         ma_bi_mat(&kieu_moi, &bi_mat_moi)
     };
-    // Bản sao riêng để còn sửa tham chiếu trong `du_lieu` khi id đổi.
-    let cu_hieu_luc_owned = cu_opt.clone().or_else(|| {
+    let cu_hieu_luc = cu_opt.as_ref().or_else(|| {
         du_lieu
             .get(&id_final)
             .and_then(Value::as_object)
-            .cloned()
     });
-    let cu_hieu_luc = cu_hieu_luc_owned.as_ref();
-    if p.nhan.is_none() {
-        nhan_sach = cu_hieu_luc.map_or(String::new(), |c| str_cua(c, "nhan").to_owned());
-    }
-    let mut id_cu_can_xoa = None;
-    if email_chuan.is_empty()
-        && let Some(c) = cu_hieu_luc
-    {
-        let kieu_cu_raw = str_cua(c, "kieu_bi_mat");
-        let kieu_cu = if kieu_cu_raw.is_empty() { "mat_khau" } else { kieu_cu_raw };
-        let bm_cu = {
-            let s = str_cua(c, "bi_mat");
-            if s.is_empty() { str_cua(c, "mat_khau") } else { s }
-        };
-        if id_final == ma_bi_mat(kieu_cu, bm_cu) {
-            let id_moi = ma_bi_mat(&kieu_moi, &bi_mat_moi);
-            if id_moi != id_final {
-                if du_lieu.contains_key(&id_moi) {
-                    return Err(loi_invalid_value());
-                }
-                id_cu_can_xoa = Some(id_final.clone());
-                cap_nhat_tham_chieu_dnh(bang, du_lieu, &id_final, &id_moi);
-                id_final = id_moi;
-            }
-        }
-    }
 
     let totp_cuoi = if p.totp_secret.is_none() {
         cu_hieu_luc.map_or(String::new(), |c| str_cua(c, "totp_secret").to_owned())
@@ -2080,26 +1984,8 @@ pub(crate) fn ap_dung_luu(
     if let Some(n_in) = p.nhom.as_deref() {
         nhom_moi = kiem_chuoi_gioi_han(n_in, DOI_DAI_NHOM)?;
     }
-    // Chuẩn hoá tên nhóm cũ trước khi kiểm trùng, để bản ghi ở nhóm mới không lọt.
-    nhom_moi = bang.nhom_hieu_luc(&nhom_moi).to_owned();
     if xung_dot_phan_vung(bang, du_lieu, &email_chuan, &nhom_moi, &module_moi, &id_final) {
         return Err(loi_invalid_value());
-    }
-    if !email_chuan.is_empty() && !phan_vung_moi.is_empty() {
-        let pv_moi = if nhom_moi.is_empty() { module_moi.clone() } else { nhom_moi.clone() };
-        if !pv_moi.is_empty()
-            && pv_moi != phan_vung_moi
-            && id_final == ma_tai_khoan(&email_chuan, &phan_vung_moi)
-        {
-            let id_moi = ma_tai_khoan(&email_chuan, &pv_moi);
-            if du_lieu.contains_key(&id_moi) {
-                return Err(loi_invalid_value());
-            }
-            id_cu_can_xoa = Some(id_final.clone());
-            cap_nhat_tham_chieu_dnh(bang, du_lieu, &id_final, &id_moi);
-            id_final = id_moi;
-            phan_vung_moi = pv_moi;
-        }
     }
     let mut bac_goi_moi = cu_hieu_luc.map_or(String::new(), |c| str_cua(c, "bac_goi").to_owned());
     if let Some(b_in) = p.bac_goi.as_deref() {
@@ -2136,12 +2022,6 @@ pub(crate) fn ap_dung_luu(
     if let Some(dnh_in) = p.tai_khoan_dnh_id.as_deref() {
         tk_dnh_moi = kiem_chuoi_gioi_han(dnh_in, DOI_DAI_MODULE_ID)?;
     }
-    // Tự tham chiếu tới id cũ thì đi theo id mới.
-    if let Some(id_cu) = &id_cu_can_xoa
-        && tk_dnh_moi == *id_cu
-    {
-        tk_dnh_moi = id_final.clone();
-    }
     if !bang.dang_nhap_bang.qua_tai_khoan_luu.is_empty()
         && dnb_moi == bang.dang_nhap_bang.qua_tai_khoan_luu
         && tk_dnh_moi.is_empty()
@@ -2149,11 +2029,14 @@ pub(crate) fn ap_dung_luu(
         return Err(loi_invalid_value());
     }
 
-    let mut dung_cho_moi = if let Some(dc_in) = p.dung_cho.as_deref() {
-        kiem_dung_cho(bang, dc_in, &nhom_moi, &loai_moi)?
-    } else {
-        cu_hieu_luc.map_or_else(Vec::new, dung_cho_hieu_luc)
-    };
+    let mut dung_cho_moi = cu_hieu_luc.map_or_else(Vec::new, dung_cho_hieu_luc);
+    if let Some(dc_in) = p.dung_cho.as_deref() {
+        for d in kiem_dung_cho(bang, dc_in, &nhom_moi, &loai_moi)? {
+            if !dung_cho_moi.iter().any(|x| x == &d) {
+                dung_cho_moi.push(d);
+            }
+        }
+    }
     if !dich_dung_moi.is_empty() && !dung_cho_moi.iter().any(|x| x == &dich_dung_moi) {
         dung_cho_moi.push(dich_dung_moi.clone());
     }
@@ -2250,120 +2133,12 @@ pub(crate) fn ap_dung_luu(
     ban_ghi.insert("trang_thai_duong".to_owned(), Value::Object(tt_duong_moi));
     ban_ghi.insert("cap_nhat".to_owned(), json!(now));
 
-    if let Some(id_cu) = id_cu_can_xoa {
-        du_lieu.remove(&id_cu);
-    }
     du_lieu.insert(id_final.clone(), Value::Object(ban_ghi.clone()));
     Ok((ban_ghi, id_final, thong_tin_doi))
 }
 
 /// Lúc nhà cung cấp khoá tài khoản mà bản ghi được giữ lại; có nó thì bản ghi dừng vĩnh viễn, chỉ gỡ bằng cách xoá.
 pub(crate) const BI_CAM_LUC: &str = "bi_cam_luc";
-
-#[cfg(test)]
-mod kiem {
-    use super::*;
-
-    fn bang() -> BangPhanLoaiAi {
-        BangPhanLoaiAi::tai(Path::new("khong-co-du-lieu-test"))
-    }
-
-    #[test]
-    fn doi_bi_mat_khong_email_doi_id() {
-        let bang = bang();
-        let mut du_lieu = Map::new();
-        let (_, id_cu, _) = ap_dung_luu(
-            &bang,
-            &mut du_lieu,
-            LuuThamSo {
-                bi_mat: Some("khoa-cu".to_owned()),
-                kieu_bi_mat: Some("khoa_api".to_owned()),
-                ..Default::default()
-            },
-            1,
-        )
-        .unwrap();
-        let (ban_ghi, id_moi, _) = ap_dung_luu(
-            &bang,
-            &mut du_lieu,
-            LuuThamSo {
-                id: Some(id_cu.clone()),
-                bi_mat: Some("khoa-moi".to_owned()),
-                kieu_bi_mat: Some("khoa_api".to_owned()),
-                ..Default::default()
-            },
-            2,
-        )
-        .unwrap();
-        assert_ne!(id_moi, id_cu);
-        assert!(!du_lieu.contains_key(&id_cu));
-        assert!(kiem_ban_ghi_kho(&bang, &id_moi, &ban_ghi));
-    }
-
-    #[test]
-    fn chuyen_nhom_khong_bi_lan_sau_ghi_de() {
-        let bang = bang();
-        let mut du_lieu = Map::new();
-        let luu = |du_lieu: &mut Map<String, Value>, id: Option<String>, nhom: &str| {
-            ap_dung_luu(
-                &bang,
-                du_lieu,
-                LuuThamSo {
-                    id,
-                    email: Some("a@example.com".to_owned()),
-                    mat_khau: Option::Some("mat-khau-mau".to_owned()),
-                    nhom: Some(nhom.to_owned()),
-                    ..Default::default()
-                },
-                1,
-            )
-            .unwrap()
-            .1
-        };
-        let _id_a = luu(&mut du_lieu, None, "nhom-a");
-        let id_b = luu(&mut du_lieu, None, "nhom-b");
-        let id_c = luu(&mut du_lieu, Some(id_b), "nhom-c");
-        let _id_b_moi = luu(&mut du_lieu, None, "nhom-b");
-        assert_eq!(du_lieu.len(), 3);
-        assert_eq!(
-            du_lieu[&id_c].as_object().map(|b| str_cua(b, "nhom")),
-            Some("nhom-c")
-        );
-    }
-
-    #[test]
-    fn luu_theo_email_giu_kieu_khoa_api_va_nhan() {
-        let bang = bang();
-        let mut du_lieu = Map::new();
-        ap_dung_luu(
-            &bang,
-            &mut du_lieu,
-            LuuThamSo {
-                email: Some("a@example.com".to_owned()),
-                bi_mat: Some("khoa-api-mau".to_owned()),
-                kieu_bi_mat: Some("khoa_api".to_owned()),
-                nhan: Some("Tài khoản gia đình".to_owned()),
-                ..Default::default()
-            },
-            1,
-        )
-        .unwrap();
-        let (ban_ghi, _, _) = ap_dung_luu(
-            &bang,
-            &mut du_lieu,
-            LuuThamSo {
-                email: Some("a@example.com".to_owned()),
-                ..Default::default()
-            },
-            2,
-        )
-        .unwrap();
-        assert_eq!(str_cua(&ban_ghi, "kieu_bi_mat"), "khoa_api");
-        assert_eq!(str_cua(&ban_ghi, "mat_khau"), "");
-        assert_eq!(str_cua(&ban_ghi, "bi_mat"), "khoa-api-mau");
-        assert_eq!(str_cua(&ban_ghi, "nhan"), "Tài khoản gia đình");
-    }
-}
 
 pub(crate) fn bi_cam(ban_ghi: &Map<String, Value>) -> bool {
     ban_ghi.get(BI_CAM_LUC).is_some_and(Value::is_number)
