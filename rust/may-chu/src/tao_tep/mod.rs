@@ -47,8 +47,8 @@ const TRANG_TOI_DA: usize = 30;
 /// Số trang được vẽ minh hoạ, không kể ảnh người dùng gửi: mỗi ảnh tốn một lượt vẽ của tài khoản.
 const VE_TOI_DA: usize = 3;
 const PHAN_TOI_DA: usize = 12;
-/// Tách lớp giữ mỗi phần một bản điểm ảnh, nên ảnh lớn hơn số điểm này sẽ ngốn quá nhiều bộ nhớ.
-const DIEM_PSD_TOI_DA: u64 = 16_000_000;
+/// Giới hạn ảnh đầu vào và ảnh gốc khi tách lớp.
+const DIEM_ANH_TOI_DA: u64 = 16_000_000;
 
 /// Lần khởi động này. Tác vụ dở dang mang số khác là của lần chạy trước, không còn ai làm tiếp.
 static LAN_CHAY: LazyLock<String> = LazyLock::new(sinh_token);
@@ -274,12 +274,65 @@ struct Anh {
     cao: u32,
 }
 
+/// Chỉ trần điểm ảnh mới từ chối ngay lúc nhận yêu cầu; giới hạn cạnh giữ ở bước mở ảnh như cũ.
+fn kiem_diem_anh(rong: u32, cao: u32) -> Result<(), LoiApi> {
+    if u64::from(rong) * u64::from(cao) > DIEM_ANH_TOI_DA {
+        return Err(sai(format!("Ảnh quá lớn, vượt giới hạn {} triệu điểm ảnh. Hãy thu nhỏ rồi gửi lại.", DIEM_ANH_TOI_DA / 1_000_000), "image_too_many_pixels"));
+    }
+    Ok(())
+}
+
+fn kiem_kich_anh(rong: u32, cao: u32) -> Result<(), LoiApi> {
+    if rong > CANH_TOI_DA || cao > CANH_TOI_DA {
+        return Err(sai(format!("Ảnh quá lớn: mỗi cạnh tối đa {CANH_TOI_DA} điểm."), "image_too_large"));
+    }
+    kiem_diem_anh(rong, cao)
+}
+
+fn loi_anh_hong() -> String {
+    format!("Ảnh hỏng, quá lớn (mỗi cạnh tối đa {CANH_TOI_DA} điểm) hoặc không phải PNG, JPEG, WebP.")
+}
+
+/// Kích thước đọc từ đầu tệp, không giải mã điểm ảnh. Không đọc được thì lỗi, không bỏ qua để giải mã.
+fn doc_kich(b: &[u8]) -> Result<(u32, u32), String> {
+    ImageReader::new(Cursor::new(b)).with_guessed_format().map_err(|_| loi_anh_hong())?.into_dimensions().map_err(|_| loi_anh_hong())
+}
+
+#[test]
+fn dau_anh_hong_khong_giai_ma() {
+    let hong = b"\x89PNG\r\n\x1a\n";
+    assert_eq!(doc_kich(hong), Err(loi_anh_hong()));
+    // Kích thước cực lớn thử thẳng hàm điểm ảnh: tích vượt u32 vẫn không tràn.
+    assert!(kiem_diem_anh(4000, 4000).is_ok());
+    for (rong, cao) in [(4000, 4001), (65536, 65536), (u32::MAX, u32::MAX)] {
+        assert_eq!(kiem_diem_anh(rong, cao).expect_err("vượt trần").code.as_deref(), Some("image_too_many_pixels"));
+    }
+    assert_eq!(mo_anh(hong).err(), Some(loi_anh_hong()));
+}
+
+#[test]
+fn gioi_han_kich_anh() {
+    assert!(kiem_kich_anh(4000, 4000).is_ok());
+    assert_eq!(kiem_kich_anh(4000, 4001).expect_err("vượt trần").code.as_deref(), Some("image_too_many_pixels"));
+    assert!(kiem_kich_anh(8192, 1).is_ok());
+    for (rong, cao) in [(8193, 1), (1, 8193), (65536, 65536), (u32::MAX, u32::MAX)] {
+        assert_eq!(kiem_kich_anh(rong, cao).expect_err("quá cạnh").code.as_deref(), Some("image_too_large"));
+    }
+}
+
 fn mo_anh(b: &[u8]) -> Result<DynamicImage, String> {
+    // Đầu tệp hỏng thì báo luôn, không thử giải mã toàn bộ.
+    let (rong, cao) = doc_kich(b)?;
+    kiem_kich_anh(rong, cao).map_err(|e| e.thong_diep)?;
+    giai_ma_anh(b)
+}
+
+fn giai_ma_anh(b: &[u8]) -> Result<DynamicImage, String> {
     let mut d = ImageReader::new(Cursor::new(b)).with_guessed_format().map_err(|_| "Không đọc được ảnh.")?;
     let mut han = Limits::default();
     (han.max_image_width, han.max_image_height, han.max_alloc) = (Some(CANH_TOI_DA), Some(CANH_TOI_DA), Some(300 << 20));
     d.limits(han);
-    d.decode().map_err(|_| format!("Ảnh hỏng, quá lớn (mỗi cạnh tối đa {CANH_TOI_DA} điểm) hoặc không phải PNG, JPEG, WebP."))
+    d.decode().map_err(|_| loi_anh_hong())
 }
 
 fn png(a: &DynamicImage) -> Result<Vec<u8>, String> {
@@ -292,6 +345,15 @@ impl Anh {
     /// Đọc trọn ảnh để chắc nó mở được; WebP đổi sang PNG vì PowerPoint không nhận.
     fn tu(b: Vec<u8>) -> Result<Self, String> {
         let a = mo_anh(&b)?;
+        Self::tu_anh_da_mo(b, a)
+    }
+
+    fn tu_anh_ve(b: Vec<u8>) -> Result<Self, String> {
+        let a = giai_ma_anh(&b)?;
+        Self::tu_anh_da_mo(b, a)
+    }
+
+    fn tu_anh_da_mo(b: Vec<u8>, a: DynamicImage) -> Result<Self, String> {
         let (duoi, byte) = match kieu_anh(&b) {
             Some("image/jpeg") => ("jpeg", b),
             Some("image/png") => ("png", b),
@@ -314,7 +376,11 @@ fn anh_vao(than: &Value) -> Result<Vec<Vec<u8>>, LoiApi> {
     ds.iter().map(|a| {
         let a = a.as_str().unwrap_or("").trim();
         let b = if a.starts_with("data:") { a.split_once(";base64,").map_or("", |(_, b)| b) } else { a };
-        B64.decode(b).ok().filter(|b| kieu_anh(b).is_some()).ok_or_else(|| sai("«base64_images» có ảnh không đọc được.", "invalid_images"))
+        let b = B64.decode(b).ok().filter(|b| kieu_anh(b).is_some()).ok_or_else(|| sai("«base64_images» có ảnh không đọc được.", "invalid_images"))?;
+        // Kiểm điểm ảnh đúng một lần trước khi tạo tác vụ; giới hạn cạnh giữ ở mo_anh như cũ.
+        let (rong, cao) = doc_kich(&b).map_err(|_| sai("«base64_images» có ảnh không đọc được.", "invalid_images"))?;
+        kiem_diem_anh(rong, cao)?;
+        Ok(b)
     }).collect()
 }
 
@@ -460,7 +526,7 @@ async fn lam_ppt(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
     // Khoá không có quyền vẽ, hoặc hết lượt vẽ, thì vẫn ra tệp chữ và báo thiếu ảnh.
     let ve = async |ta: &str, kieu: &str| -> Result<Anh, String> {
         let b = hoi.ve(&format!("{ta}\n\n{kieu} No text, letters or numbers in the picture."), None).await.map_err(|e| e.thong_diep)?;
-        nang(move || Anh::tu(b)).await
+        nang(move || Anh::tu_anh_ve(b)).await
     };
     let mut thieu: Option<String> = None;
     let mut can: Vec<(usize, String)> = Vec::new();
@@ -523,17 +589,17 @@ fn doc_phan(tin: &Value, rong: u32, cao: u32) -> Option<Vec<psd::Phan>> {
 
 async fn lam_psd(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
     let mut anh = vao.anh.into_iter();
-    let goc = match anh.next() {
-        Some(a) => a,
-        None => hoi.ve(&vao.loi_nhan, None).await.map_err(|e| e.thong_diep)?,
+    let (goc, anh_ve) = match anh.next() {
+        Some(a) => (a, false),
+        None => (hoi.ve(&vao.loi_nhan, None).await.map_err(|e| e.thong_diep)?, true),
     };
     let canh_bao = (anh.len() > 0).then(|| "Mỗi tệp PSD làm từ một ảnh, chỉ ảnh đầu được dùng.".to_string());
     let (goc, diem): (Anh, RgbaImage) = nang(move || {
-        let a = Anh::tu(goc)?;
-        if u64::from(a.rong) * u64::from(a.cao) > DIEM_PSD_TOI_DA {
-            return Err(format!("Ảnh quá lớn để tách lớp: tối đa {} triệu điểm ảnh. Hãy thu nhỏ rồi gửi lại.", DIEM_PSD_TOI_DA / 1_000_000));
+        let a = if anh_ve { Anh::tu_anh_ve(goc)? } else { Anh::tu(goc)? };
+        if u64::from(a.rong) * u64::from(a.cao) > DIEM_ANH_TOI_DA {
+            return Err(format!("Ảnh quá lớn để tách lớp: tối đa {} triệu điểm ảnh. Hãy thu nhỏ rồi gửi lại.", DIEM_ANH_TOI_DA / 1_000_000));
         }
-        let d = mo_anh(&a.byte)?.into_rgba8();
+        let d = giai_ma_anh(&a.byte)?.into_rgba8();
         Ok((a, d))
     }).await?;
     let (rong, cao) = (goc.rong, goc.cao);
@@ -545,7 +611,7 @@ async fn lam_psd(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
     let nen = hoi.ve(&format!("Remove these elements from the picture and fill the space with the background behind them: {}. Keep everything else, the framing and the size exactly as they are. Add nothing new.", ten.join("; ")), Some(&goc.byte))
         .await.map_err(|e| e.thong_diep)?;
     nang(move || {
-        let lop = psd::tach(&diem, &mo_anh(&nen)?.into_rgba8(), phan);
+        let lop = psd::tach(&diem, &giai_ma_anh(&nen)?.into_rgba8(), phan);
         if lop.len() < 3 {
             return Err("AI chưa bỏ được phần nào khỏi nền nên không tách lớp được. Hãy thử lại.".into());
         }

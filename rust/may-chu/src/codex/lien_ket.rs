@@ -170,39 +170,18 @@ impl Codex {
     /// Tài khoản vừa tạm dừng: mã và trang cấp quyền đang chờ hết hiệu lực.
     pub(super) fn huy_lien_ket(&self, email: &std::collections::BTreeSet<String>) {
         self.lien_ket.khoa_web().retain(|_, l| !email.contains(&l.email));
-        for (e, l) in self.lien_ket.khoa().iter_mut() {
-            if matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase()) {
-                // Huỷ lượt cũ nhưng giữ lý do để người đang chờ đọc được.
-                l.so = rand::random();
-                l.tien_do = TienDoLienKet::Loi {
-                    ma_loi: "tam_dung".into(),
-                    huong_dan: "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into(),
-                };
-            }
-        }
+        self.lien_ket.khoa().retain(|e, l| !(matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase())));
     }
 
     /// Chỗ chung của cả hai cách liên kết, nên chặn tài khoản đang tạm dừng ở đây.
-    /// Kiểm tra và ghi nguyên tử: chờ khoá làm mới mà không giữ `tt`, rồi lấy `tt` đúng một lần,
-    /// kiểm tạm dừng trước khi sửa bất cứ trạng thái nào và ghi đĩa dưới cùng khoá đó.
     async fn nhan_va_luu(&self, t: &TokenMoi) -> Result<(), Dung> {
         let email = email_cua(&claims(&t.access)).to_lowercase();
-        // Ghi lại mã các bản ghi đang có để nếu bị tạm dừng giữa chừng chỉ gỡ bản ghi mới thêm,
-        // không chụp/khôi phục phiên cũ (token cũ có thể đã bị lượt làm mới xoay mất).
-        let ma_cu: Vec<String> = {
-            let tt = self.khoa_tt();
-            if tt.tam_dung.contains(&email) {
-                return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
-            }
-            tt.ds.iter().filter(|s| s.email().eq_ignore_ascii_case(&email)).map(|s| s.ma().to_string()).collect()
-        };
+        if self.khoa_tt().tam_dung.contains(&email) {
+            return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
+        }
         self.nhan_token(t).await;
         let kq = {
             let mut tt = self.khoa_tt();
-            if tt.tam_dung.contains(&email) {
-                tt.ds.retain(|s| !s.email().eq_ignore_ascii_case(&email) || ma_cu.iter().any(|ma| ma == s.ma()));
-                return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
-            }
             let ds: Vec<String> = tt.ds.iter().filter(|t| t.email().eq_ignore_ascii_case(&email)).map(|t| t.ma().to_string()).collect();
             ds.iter().for_each(|ma| tt.models.hoi_lai_ngay(ma));
             self.luu(&mut tt)

@@ -61,7 +61,6 @@ struct Luot {
     phuc_vu: Option<String>,
     loi: Vec<(String, u16, Option<i64>)>,
     token: Token,
-    token_rieng: std::collections::BTreeMap<String, Token>,
 }
 
 type O = Arc<Mutex<Luot>>;
@@ -81,14 +80,6 @@ pub(crate) fn bao_phuc_vu_voi_token(email: &str, token: Token) {
         let mut luot = c.lock().unwrap_or_else(PoisonError::into_inner);
         luot.phuc_vu = Some(email.to_owned());
         luot.token = token;
-    });
-}
-
-/// Cộng phần token của từng tài khoản, không tính thêm lượt.
-pub(crate) fn bao_token_rieng(email: &str, token: Token) {
-    let _ = PHUC_VU.try_with(|c| {
-        let mut luot = c.lock().unwrap_or_else(PoisonError::into_inner);
-        luot.token_rieng.entry(email.to_owned()).or_default().cong(token);
     });
 }
 
@@ -153,18 +144,13 @@ pub(crate) async fn trong_luot<F: Future>(f: F) -> (F::Output, BaoCao) {
 /// Ghi sổ cho tài khoản đã lưu của `module_id`: mỗi lỗi giữa lượt một dòng, rồi kết quả cuối (`ma`, `hoi_sau` = `retry-after`)
 /// cho tài khoản phục vụ — trừ khi lượt hỏng và tài khoản ấy đã có dòng lỗi của chính nó (không đếm hai lần).
 pub(crate) async fn ghi(state: &AppState, module_id: &str, bc: BaoCao, ma: u16, hoi_sau: Option<i64>) {
-    let (token, mut rieng) = {
-        let mut luot = bc.o.lock().unwrap_or_else(PoisonError::into_inner);
-        (luot.token, std::mem::take(&mut luot.token_rieng))
-    };
-    let mut dong: Vec<_> = bc.loi.into_iter().map(|(e, ma, cho)| (e, Some(ma), cho, Token::default())).collect();
+    let token = bc.o.lock().unwrap_or_else(PoisonError::into_inner).token;
+    let mut dong: Vec<_> = bc.loi.into_iter().map(|(e, ma, cho)| (e, ma, cho, Token::default())).collect();
     if let Some(e) = bc.phuc_vu
         && ((200..300).contains(&ma) || ma == 499 || !dong.iter().any(|(x, ..)| *x == e))
     {
-        let dung = if rieng.is_empty() { token } else { rieng.remove(&e).unwrap_or_default() };
-        dong.push((e, Some(ma), hoi_sau, dung));
+        dong.push((e, ma, hoi_sau, token));
     }
-    dong.extend(rieng.into_iter().map(|(e, dung)| (e, None, None, dung)));
     if dong.is_empty() {
         return;
     }
@@ -206,9 +192,7 @@ fn tim_ma(state: &AppState, kho: &Map<String, Value>, module_id: &str, email: &s
 }
 
 /// `chinh` = lượt đi bằng module gốc của tài khoản; hết hạn mức ở đường nối thêm không được khoá luôn module gốc.
-/// Không có mã HTTP thì chỉ cộng token.
-fn ghi_vao_so(data_dir: &Path, id: &str, chinh: bool, ma: impl Into<Option<u16>>, hoi_sau: Option<i64>, bay_gio: i64, token: Token) -> Result<(), String> {
-    let ma = ma.into();
+fn ghi_vao_so(data_dir: &Path, id: &str, chinh: bool, ma: u16, hoi_sau: Option<i64>, bay_gio: i64, token: Token) -> Result<(), String> {
     let p = crate::kho::duong_an_toan_trong_goc(data_dir, REL_LUONG_DUNG)?;
     let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
     let mut goc = match std::fs::read(&p) {
@@ -232,12 +216,11 @@ fn ghi_vao_so(data_dir: &Path, id: &str, chinh: bool, ma: impl Into<Option<u16>>
         o[k] = json!(cu.saturating_add(n));
     };
     match ma {
-        Some(200..=299) => cong(o, "luot", 1),
-        Some(429) => cong(o, "loi_han_muc", 1),
-        Some(401 | 403) => cong(o, "loi_het_phien", 1),
-        Some(499) => cong(o, "khach_ngat", 1),
-        Some(_) => cong(o, "loi_khac", 1),
-        None => {}
+        200..=299 => cong(o, "luot", 1),
+        429 => cong(o, "loi_han_muc", 1),
+        401 | 403 => cong(o, "loi_het_phien", 1),
+        499 => cong(o, "khach_ngat", 1),
+        _ => cong(o, "loi_khac", 1),
     }
     cong(o, "token_vao", token.vao);
     cong(o, "token_ra", token.ra);
@@ -248,7 +231,7 @@ fn ghi_vao_so(data_dir: &Path, id: &str, chinh: bool, ma: impl Into<Option<u16>>
             ngay.remove(k);
         }
     }
-    if ma == Some(429) && chinh {
+    if ma == 429 && chinh {
         ban.insert("het_han_muc_den".to_owned(), json!(bay_gio + hoi_sau.unwrap_or(CHO_MAC_DINH)));
     }
     ban.insert("thay_lan_cuoi".to_owned(), json!(bay_gio));
