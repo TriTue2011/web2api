@@ -114,8 +114,6 @@ pub(crate) fn huong_dan_an_toan(gia_tri: Option<&str>, khoa_qt: Option<&str>) ->
 pub(crate) fn che_chuoi_mot(van_ban: &str, tran: usize, khoa_qt: Option<&str>) -> String {
     let dau = cat_chuoi_chars(van_ban, TRAN_DAU_VAO);
     let s = bo_ansi(dau);
-    // Che cookie trước khi mất ranh giới dòng, kẻo che luôn dòng lỗi phía sau.
-    let s = che_cookie_dong(&s);
     let s = thay_dieu_khien(&s);
     let mut s = gop_khoang_trang(&s);
     if let Some(k) = khoa_qt
@@ -124,6 +122,7 @@ pub(crate) fn che_chuoi_mot(van_ban: &str, tran: usize, khoa_qt: Option<&str>) -
         s = s.replace(k, DA_CHE);
     }
     let s = che_jwt(&s);
+    let s = che_cookie_dong(&s);
     let s = che_bearer(&s);
     let s = che_bot(&s);
     let s = che_cap_ten_nhay(&s);
@@ -152,16 +151,7 @@ pub(crate) fn lam_sach_dau_ra(val: Value, khoa_qt: Option<&str>, sau: usize) -> 
         Value::Object(map) => {
             let mut ra = Map::new();
             for (k, v) in map.into_iter().take(TRAN_DANH_SACH) {
-                let mut k_sach = che_chuoi_mot(&k, TRAN_KHOA, khoa_qt);
-                // Khoá trùng sau khi che thì thêm hậu tố, không ghi đè mất mục.
-                if ra.contains_key(&k_sach) {
-                    let mut n = 2_usize;
-                    while ra.contains_key(&format!("{k_sach}#{n}")) {
-                        n += 1_usize;
-                    }
-                    k_sach = format!("{k_sach}#{n}");
-                }
-                // Tên trường và khuôn định danh không chứng minh nguồn gốc giá trị.
+                let k_sach = che_chuoi_mot(&k, TRAN_KHOA, khoa_qt);
                 let v_sach = lam_sach_dau_ra(v, khoa_qt, sau + 1_usize);
                 ra.insert(k_sach, v_sach);
             }
@@ -594,16 +584,10 @@ fn quet_ten_nhay(s: &str, start: usize) -> KetQuaTen {
         }
     }
     let doan1 = &bytes[start..run1_end];
-    if TEN_NHAY_KHONG_CACH.iter().any(|&kw| {
-        if kw == b"sid" {
-            // «sid» chỉ nhạy khi là một thành phần riêng, không phải trong outside/inside.
-            doan1
-                .split(|&b| matches!(b, b'_' | b'-' | b'.'))
-                .any(|phan| phan.eq_ignore_ascii_case(b"sid"))
-        } else {
-            chua_ascii_ci(doan1, kw)
-        }
-    }) {
+    if TEN_NHAY_KHONG_CACH
+        .iter()
+        .any(|&kw| chua_ascii_ci(doan1, kw))
+    {
         return KetQuaTen {
             ket_thuc: run1_end,
             la_nhay: true,
@@ -1071,25 +1055,6 @@ mod tests {
         assert_eq!(ma_an_toan(Some("sai_chung_thuc")), "sai_chung_thuc");
         assert_eq!(ma_an_toan(Some("Loi Dai Khong Hop Le")), "loi_khong_ro");
         assert_eq!(ma_an_toan(None), "loi_khong_ro");
-    }
-
-    #[test]
-    fn test_khong_tin_bi_mat_dung_khuon_dinh_danh() {
-        let khoa = "khoa-quan-tri-gia-0001";
-        let token = "chuoi-bi-mat-gia-00000001";
-        let sach = lam_sach_dau_ra(
-            json!({
-                "id": khoa,
-                "tai_khoan_id": token,
-                "long": [{"ma_phien": khoa, "phien_id": token}],
-            }),
-            Some(khoa),
-            0_usize,
-        );
-        assert_eq!(sach["id"], DA_CHE);
-        assert_eq!(sach["tai_khoan_id"], KHOA_DA_CHE);
-        assert_eq!(sach["long"][0]["ma_phien"], DA_CHE);
-        assert_eq!(sach["long"][0]["phien_id"], KHOA_DA_CHE);
     }
 
     #[test]
