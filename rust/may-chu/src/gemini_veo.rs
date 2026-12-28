@@ -115,6 +115,12 @@ fn than_veo(tien_to: &str, than: &Value) -> Result<(String, Value), LoiApi> {
             ts.insert(camel(k), v.clone());
         }
     }
+    // Hợp đồng chỉ trả một tệp: không để khách trả tiền cho mẫu bị bỏ.
+    if let Some(n) = ts.get("sampleCount").filter(|v| co(v))
+        && n.as_i64() != Some(1)
+    {
+        return Err(sai("Chỉ hỗ trợ tạo một video mỗi lượt («sample_count» phải bằng 1)."));
+    }
     if let Some(s) = than.get("seconds").filter(|v| co(v)) {
         ts.entry("durationSeconds").or_insert_with(|| s.clone());
     }
@@ -127,13 +133,26 @@ fn than_veo(tien_to: &str, than: &Value) -> Result<(String, Value), LoiApi> {
         ts.insert("durationSeconds".into(), json!(so.ok_or_else(|| sai(format!("Thời lượng {ds} phải là số giây nguyên (Veo nhận 4, 6 hoặc 8).")))?));
     }
     if !ts.contains_key("aspectRatio")
-        && let Some(s) = ["aspect_ratio", "size"].iter().find_map(|k| than[*k].as_str()).map(str::trim).filter(|s| !matches!(*s, "" | "auto"))
+        && let Some((truong, s)) = ["aspect_ratio", "size"]
+            .into_iter()
+            .find_map(|k| than[k].as_str().map(str::trim).filter(|s| !matches!(*s, "" | "auto")).map(|s| (k, s)))
     {
         let (r, c) = s
             .split_once([':', 'x'])
             .and_then(|(r, c)| Some((r.trim().parse::<u32>().ok()?, c.trim().parse::<u32>().ok()?)))
             .ok_or_else(|| sai("Khung hình phải dạng «16:9» ở «aspect_ratio» hoặc «1280x720» ở «size»."))?;
-        ts.insert("aspectRatio".into(), json!(if r >= c { "16:9" } else { "9:16" }));
+        let (r, c) = (u64::from(r), u64::from(c));
+        let ty_le = if r * 9 == c * 16 {
+            "16:9"
+        } else if r * 16 == c * 9 {
+            "9:16"
+        } else {
+            return Err(sai("Veo chỉ hỗ trợ khung hình 16:9 hoặc 9:16."));
+        };
+        ts.insert("aspectRatio".into(), json!(ty_le));
+        if truong == "size" && matches!((r, c), (1920, 1080) | (1080, 1920)) {
+            ts.entry("resolution").or_insert_with(|| json!("1080p"));
+        }
     }
     let mut v = json!({"instances": [mau]});
     if !ts.is_empty() {
@@ -145,6 +164,16 @@ fn than_veo(tien_to: &str, than: &Value) -> Result<(String, Value), LoiApi> {
 /// `base_url` tương thích OpenAI (`…/v1beta/openai`) → gốc API (`…/v1beta`).
 fn goc_api(goc: &str) -> &str {
     goc.trim_end_matches('/').trim_end_matches("/openai")
+}
+
+/// Giữ tiền tố proxy, chỉ tính là đã có khi khớp trọn đoạn đường.
+fn duong_tai(goc: &str, duong: &str) -> String {
+    let tien_to = goc_api(goc).trim_end_matches("/v1beta");
+    if duong.strip_prefix(tien_to).is_some_and(|s| s.is_empty() || s.starts_with('/')) {
+        duong.to_string()
+    } else {
+        format!("{tien_to}{duong}")
+    }
 }
 
 /// (scheme, máy[:cổng]) — so «cùng máy» để quyết có gửi khoá không.
@@ -195,12 +224,14 @@ async fn chay(ncc: &ChuyenTiepOpenai, than: &Value) -> Result<PhanHoiTho, LoiApi
         let tra = match rb.send().await {
             Ok(r) => {
                 let ma = r.status().as_u16();
-                let raw = doc_phan_hoi_co_tran(r, cfg.toi_da_bytes, cfg.toi_da_mb, &cfg.ten).await?;
-                if ma == 200 {
-                    let j = serde_json::from_slice::<Value>(&raw).ok().filter(Value::is_object);
-                    Ok(j.ok_or_else(|| loi(502, format!("{} trả trạng thái video không phải JSON.", cfg.ten), "upstream_invalid"))?)
-                } else {
-                    Err(chuan_hoa_loi_thuong_nguon(ma, &raw, &cfg.ten, &ncc.chuoi_nhay_cam()))
+                // Đứt mạng lúc đọc thân cũng là lỗi tạm, đi cùng vòng thử lại như lỗi gửi.
+                match doc_phan_hoi_co_tran(r, cfg.toi_da_bytes, cfg.toi_da_mb, &cfg.ten).await {
+                    Err(e) => Err(e),
+                    Ok(raw) if ma == 200 => {
+                        let j = serde_json::from_slice::<Value>(&raw).ok().filter(Value::is_object);
+                        Ok(j.ok_or_else(|| loi(502, format!("{} trả trạng thái video không phải JSON.", cfg.ten), "upstream_invalid"))?)
+                    }
+                    Ok(raw) => Err(chuan_hoa_loi_thuong_nguon(ma, &raw, &cfg.ten, &ncc.chuoi_nhay_cam())),
                 }
             }
             Err(_) => Err(loi(502, format!("Không hỏi được {} về video đang tạo.", cfg.ten), "upstream_unreachable")),
@@ -232,7 +263,7 @@ async fn tai(ncc: &ChuyenTiepOpenai, uri: &str, khoa: &str) -> Result<PhanHoiTho
     let mut url = reqwest::Url::parse(uri).map_err(|_| khong_hop_le())?;
     if url.host_str() == Some(MAY_GOOGLE) && url.scheme() == "https" {
         let mut moi = goc.clone();
-        moi.set_path(url.path());
+        moi.set_path(&duong_tai(goc.path(), url.path()));
         moi.set_query(url.query());
         url = moi;
     }
@@ -334,6 +365,20 @@ mod tests {
     }
 
     #[test]
+    fn than_veo_khong_suy_do_phan_giai_tu_ty_le() {
+        let (_, v) = than_veo("gemini-api", &json!({"model": "veo-gia", "prompt": "mây", "aspect_ratio": "1920:1080"})).unwrap();
+        assert_eq!(v["parameters"], json!({"aspectRatio": "16:9"}));
+        let (_, v) = than_veo("gemini-api", &json!({"model": "veo-gia", "prompt": "mây", "size": "1920x1080"})).unwrap();
+        assert_eq!(v["parameters"], json!({"aspectRatio": "16:9", "resolution": "1080p"}));
+    }
+
+    #[test]
+    fn than_veo_chan_kich_thuoc_lon_khong_tran_so() {
+        let than = json!({"model": "veo-gia", "prompt": "mây", "size": "4294967295x1"});
+        assert_eq!(than_veo("gemini-api", &than).unwrap_err().ma, 400);
+    }
+
+    #[test]
     fn than_veo_chan_model_che_duong_va_thieu_prompt() {
         for m in ["gemini-api/../x", "gemini-api/a:b", "gemini-api/a/b", "gemini-api/"] {
             assert_eq!(than_veo("gemini-api", &json!({"model": m, "prompt": "p"})).unwrap_err().ma, 400, "{m}");
@@ -366,5 +411,13 @@ mod tests {
     fn goc_api_bo_duoi_openai() {
         assert_eq!(goc_api("https://may.vi-du.test/v1beta/openai"), "https://may.vi-du.test/v1beta");
         assert_eq!(goc_api("https://may.vi-du.test/v1beta"), "https://may.vi-du.test/v1beta");
+    }
+
+    #[test]
+    fn duong_tai_khop_tron_doan_tien_to_proxy() {
+        let goc = "/v1/v1beta/openai";
+        assert_eq!(duong_tai(goc, "/v1beta/files/mau"), "/v1/v1beta/files/mau");
+        assert_eq!(duong_tai(goc, "/v1/v1beta/files/mau"), "/v1/v1beta/files/mau");
+        assert_eq!(duong_tai("/v1beta/openai", "/v1beta/files/mau"), "/v1beta/files/mau");
     }
 }
