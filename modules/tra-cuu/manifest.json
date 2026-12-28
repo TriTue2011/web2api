@@ -8,7 +8,7 @@
  "loai": "tien_ich",
  "loai_ten": "Tiện ích",
  "loai_thu_tu": 47,
- "mo_ta": "Công cụ tra cứu cho trợ lý: tìm web kèm nguồn, đọc một trang web, thời tiết và dự báo, bản tin cảnh báo của cơ quan khí tượng, tin tức, bách khoa Wikipedia và bài báo khoa học trên arXiv. Chỉ chạy trên lõi Rust. Mọi công cụ chỉ đọc, chờ quản trị xác nhận mới dùng được; kết quả gắn nguon_ngoai nên việc ghi nào trợ lý nghĩ ra sau khi đọc đều phải hỏi người dùng.",
+ "mo_ta": "Công cụ tra cứu cho trợ lý: tìm web kèm nguồn, đọc một trang web, thời tiết và dự báo, bản tin cảnh báo của cơ quan khí tượng, tin tức, bách khoa Wikipedia, bài báo khoa học trên arXiv, lời thoại video YouTube từ phụ đề, giá cả hằng ngày (tỷ giá, vàng, xăng dầu) và âm lịch tính tại chỗ. Chỉ chạy trên lõi Rust. Mọi công cụ chỉ đọc, chờ quản trị xác nhận mới dùng được; kết quả gắn nguon_ngoai nên việc ghi nào trợ lý nghĩ ra sau khi đọc đều phải hỏi người dùng.",
  "nhom_con": {
   "id": "doi-song-va-giai-tri",
   "ten": "Đời sống và giải trí",
@@ -28,6 +28,11 @@
    "vi.wikipedia.org",
    "en.wikipedia.org",
    "export.arxiv.org",
+   "portal.vietcombank.com.vn",
+   "open.er-api.com",
+   "btmc.vn",
+   "webgia.com",
+   "www.youtube.com",
    "trang web công khai mà người dùng hoặc trợ lý yêu cầu đọc"
   ],
   "ram_them_mb": null

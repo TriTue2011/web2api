@@ -499,3 +499,354 @@ async fn test_loi_dung_khuon_va_khong_goi_nguon_khi_yeu_cau_sai() {
     assert_eq!((st, &js(&b)["error"]["type"]), (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limit_error")), "{b}");
     assert!(h.contains_key("retry-after"));
 }
+
+fn yeu_cau_ollama(duong: &str, khoa: Option<&str>, than: &str) -> Request<Body> {
+    let pt = match duong {
+        "/api/chat" | "/api/show" => Method::POST,
+        _ => Method::GET,
+    };
+    let mut r = Request::builder().method(pt).uri(duong).header("content-type", "application/json");
+    if let Some(k) = khoa {
+        r = r.header("authorization", format!("Bearer {k}"));
+    }
+    r.body(Body::from(than.to_string())).expect("yêu cầu")
+}
+
+async fn goi_ollama(app: &Router, duong: &str, khoa: &str, than: Value) -> (StatusCode, HeaderMap, Value) {
+    let req = yeu_cau_ollama(duong, Some(khoa), &than.to_string());
+    doc_json(app.clone().oneshot(req).await.expect("phản hồi")).await
+}
+
+fn doc_ndjson(b: &[u8]) -> Vec<Value> {
+    let s = std::str::from_utf8(b).expect("UTF-8");
+    assert!(s.ends_with('\n'), "{s}");
+    assert!(!s.contains("[DONE]") && !s.contains("data: ") && !s.contains(": keep-alive"), "{s}");
+    s.lines().map(|d| {
+        let v = js(d);
+        assert!(v.is_object(), "{d}");
+        v
+    }).collect()
+}
+
+#[tokio::test]
+async fn test_ollama_bon_tuyen_xac_thuc_truoc_khi_doc_than() {
+    let tmp = ThuMucTam::tao("ollama_xac_thuc");
+    ghi_khoa_khach(tmp.path(), json!({"khoa":[
+        {"id":"kh_1","nhan":"Khách","bat":true,"pham_vi":["chat"],"bam":BAM_1}
+    ]}));
+    for d in ["/api/tags", "/api/version", "/api/show", "/api/chat"] {
+        let app = app_grok(tmp.path());
+        for k in [None, Some("khoa-sai-gia")] {
+            let req = yeu_cau_ollama(d, k, "{");
+            let (st, h, v) = doc_json(app.clone().oneshot(req).await.expect("phản hồi")).await;
+            assert_eq!(st, StatusCode::UNAUTHORIZED, "{d}");
+            assert_eq!(h["www-authenticate"], "Bearer");
+            assert!(v["error"].is_string(), "{v}");
+        }
+        let mut req = yeu_cau_ollama(d, Some(KHOA_KHACH_1), "{");
+        req.headers_mut().insert("x-scope", "anh".parse().expect("phạm vi"));
+        let (st, _, v) = doc_json(app.oneshot(req).await.expect("phản hồi")).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{d}");
+        assert!(v["error"].is_string());
+    }
+    let app = app_grok(tmp.path());
+    for d in ["/api/modules", "/api/chua-chuyen-test"] {
+        let req = yeu_cau_ollama(d, None, "");
+        assert_eq!(app.clone().oneshot(req).await.expect("phản hồi").status(), StatusCode::UNAUTHORIZED);
+        let (st, _, v) = goi_ollama(&app, d, KHOA_KHACH_1, json!({})).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(v["error"]["code"], "forbidden");
+    }
+    assert_eq!(goi_ollama(&app, "/api/modules", KHOA_QT_GIA, json!({})).await.0, StatusCode::OK);
+    assert_eq!(goi_ollama(&app, "/api/chua-chuyen-test", KHOA_QT_GIA, json!({})).await.0, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn test_ollama_kham_pha_va_chat_dung_pham_vi() {
+    let tra = json!({"choices":[{"index":0,"message":{"role":"assistant","content":"được"},
+        "finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}});
+    let (tmp, kb, _app, h) = dung("ollama_model", Some((200, tra.to_string(), None))).await;
+    ghi_manifest_module(tmp.path(), "mod-b", "mb", &["chat"]);
+    let tep = tmp.path().join("modules.json");
+    let mut modules: Value = serde_json::from_slice(&fs::read(&tep).expect("đọc module")).expect("module");
+    modules["modules"].as_array_mut().expect("danh sách").push(json!({
+        "id":"mod-b","cai_luc":"2026-01-01T00:00:00Z","cau_hinh_cong_khai":{}
+    }));
+    fs::write(tep, modules.to_string()).expect("ghi module");
+    fs::write(tmp.path().join("model_so.json"), json!({"phien":1,"modules":{
+        "grok-api":{"grok-api/grok-4":{"con":true},"grok-api/tat":{"con":true}},
+        "mod-b":{"mb/rieng":{"con":true},"mb/tat":{"con":true}}
+    }}).to_string()).expect("ghi model");
+    fs::write(tmp.path().join("model.json"), json!({
+        "grok-api":{"tat":["grok-api/tat"],"mac_dinh":{}},
+        "mod-b":{"tat":["mb/tat"],"mac_dinh":{}}
+    }).to_string()).expect("tắt model");
+    ghi_khoa_khach(tmp.path(), json!({"khoa":[
+        {"id":"kh_1","nhan":"Khách chat","bat":true,"pham_vi":["chat@grok-api"],"bam":BAM_1},
+        {"id":"kh_2","nhan":"Khách khác","bat":true,"pham_vi":["anh"],"bam":BAM_2}
+    ]}));
+    let app = app_grok(tmp.path());
+    for k in [KHOA_QT_GIA, KHOA_KHACH_1, KHOA_KHACH_2] {
+        let (st, _, v) = goi_ollama(&app, "/api/version", k, json!({})).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(v["version"], json!(phien_ban()));
+        let ban = v["version"].as_str().expect("chuỗi phiên bản");
+        assert!(ban.split('.').take(3).count() == 3 && ban.starts_with(|c: char| c.is_ascii_digit()));
+    }
+    let (st, _, v) = goi_ollama(&app, "/api/tags", KHOA_QT_GIA, json!({})).await;
+    assert_eq!(st, StatusCode::OK);
+    let tat_ca = v["models"].as_array().expect("model");
+    assert!(tat_ca.iter().any(|m| m["name"] == "mb/rieng"));
+    assert!(!tat_ca.iter().any(|m| m["name"] == "mb/tat" || m["name"] == "grok-api/tat"));
+    let (st, _, v) = goi_ollama(&app, "/api/tags", KHOA_KHACH_1, json!({})).await;
+    assert_eq!(st, StatusCode::OK);
+    let ds = v["models"].as_array().expect("model");
+    assert!(ds.iter().all(|m| m["model"] == m["name"] && m["details"].is_object()));
+    assert!(!ds.iter().any(|m| m["name"] == "mb/rieng" || m["name"] == "grok-api/tat"));
+    let ten = ds.iter().find(|m| m["name"] == "grok-api/grok-4").expect("model chat")["name"].clone();
+    for than in [json!({"model":ten}), json!({"name":ten})] {
+        let (st, _, v) = goi_ollama(&app, "/api/show", KHOA_KHACH_1, than).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(v["details"].is_object() && v["model_info"].is_object());
+        assert!(v["capabilities"].as_array().expect("khả năng").iter().any(|k| k == "completion"));
+    }
+    for model in ["mb/rieng", "grok-api/tat", "grok-api/khong-co-gia"] {
+        let (st, _, v) = goi_ollama(&app, "/api/show", KHOA_KHACH_1, json!({"model":model})).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
+        assert!(v["error"].is_string() && !v.to_string().contains(model));
+    }
+    let (st, _, v) = goi_ollama(&app, "/api/show", KHOA_QT_GIA, json!({"model":"mb/rieng"})).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["capabilities"], json!(["completion"]));
+    let (st, _, v) = goi_ollama(&app, "/api/tags", KHOA_KHACH_2, json!({})).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["models"], json!([]));
+    let mut than = chat_body(false);
+    than["model"] = ten.clone();
+    for d in ["/api/show", "/api/chat"] {
+        let (st, _, v) = goi_ollama(&app, d, KHOA_KHACH_2, than.clone()).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert!(v["error"].is_string());
+    }
+    let mut cam = than.clone();
+    cam["model"] = json!("mb/rieng");
+    let (st, _, v) = goi_ollama(&app, "/api/chat", KHOA_KHACH_1, cam).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+    assert!(v["error"].is_string());
+    assert!(kb.thay.lock().expect("khoá").is_empty());
+    let (st, dau, v) = goi_ollama(&app, "/api/chat", KHOA_KHACH_1, than).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(dau["content-type"].to_str().expect("kiểu").starts_with("application/json"));
+    assert_eq!(v["model"], ten);
+    assert_eq!(v["message"], json!({"role":"assistant","content":"được"}));
+    assert_eq!(v["done"], true);
+    assert_eq!(v["done_reason"], "stop");
+    assert_eq!(v["prompt_eval_count"], 5);
+    assert_eq!(v["eval_count"], 2);
+    assert!(may_chu::thoi_gian::parse_iso_utc_secs(v["created_at"].as_str().expect("UTC")).is_some());
+    assert_eq!(kb.thay.lock().expect("khoá").len(), 1);
+    h.abort();
+}
+
+#[tokio::test]
+async fn test_ollama_hoi_thoai_cong_cu_va_tuy_chon() {
+    let tra = json!({"choices":[{"index":0,"finish_reason":"tool_calls","message":{
+        "role":"assistant","content":null,"tool_calls":[
+            {"id":"goi_moi","type":"function","function":{"name":"doc","arguments":"{\"x\":3}"}}]}}]});
+    let (_tmp, kb, app, h) = dung("ollama_cong_cu", Some((200, tra.to_string(), None))).await;
+    let than = json!({"model":"grok-api/grok-4","stream":false,"keep_alive":"5m",
+        "options":{"temperature":0.3,"num_predict":42,"top_p":0.8,"stop":["X"],"seed":7,"num_ctx":2048},
+        "tools":[{"type":"function","function":{"name":"doc","description":"Đọc","parameters":{"type":"object"}}}],
+        "messages":[
+            {"role":"system","content":"Ngắn"},
+            {"role":"user","content":"Đọc"},
+            {"role":"assistant","content":"","tool_calls":[
+                {"function":{"index":0,"name":"doc","arguments":{"x":1}}},
+                {"function":{"index":1,"name":"xem","arguments":{"y":2}}}]},
+            {"role":"tool","tool_name":"xem","content":"hai"},
+            {"role":"tool","tool_name":"doc","content":"một"},
+            {"role":"user","content":"Tiếp"}
+        ]});
+    let (st, _, v) = goi_ollama(&app, "/api/chat", KHOA_QT_GIA, than.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["message"]["role"], "assistant");
+    assert_eq!(v["message"]["content"], "");
+    assert_eq!(v["message"]["tool_calls"][0]["function"]["name"], "doc");
+    assert_eq!(v["message"]["tool_calls"][0]["function"]["arguments"], json!({"x":3}));
+    assert_eq!(v["done"], true);
+    let gui = kb.thay.lock().expect("khoá")[0].1.clone();
+    assert_eq!(gui["model"], "grok-4");
+    assert_eq!(gui["tools"], than["tools"]);
+    assert_eq!(gui["temperature"], 0.3);
+    assert_eq!(gui["top_p"], 0.8);
+    assert_eq!(gui["max_tokens"], 42);
+    assert_eq!(gui["seed"], 7);
+    assert_eq!(gui["stop"], json!(["X"]));
+    for k in ["options", "keep_alive", "num_ctx", "num_predict"] {
+        assert!(gui.get(k).is_none(), "{k}");
+    }
+    let tin = &gui["messages"];
+    assert_eq!(tin[0], than["messages"][0]);
+    assert_eq!(tin[1], than["messages"][1]);
+    assert_eq!(tin[5], than["messages"][5]);
+    let goi = &tin[2]["tool_calls"];
+    assert_eq!(goi[0]["function"], json!({"name":"doc","arguments":"{\"x\":1}"}));
+    assert_eq!(goi[1]["function"], json!({"name":"xem","arguments":"{\"y\":2}"}));
+    assert_ne!(goi[0]["id"], goi[1]["id"]);
+    assert!(goi[0]["id"].is_string() && goi[1]["id"].is_string());
+    assert_eq!(tin[3], json!({"role":"tool","tool_call_id":goi[1]["id"],"content":"hai"}));
+    assert_eq!(tin[4], json!({"role":"tool","tool_call_id":goi[0]["id"],"content":"một"}));
+    h.abort();
+}
+
+#[tokio::test]
+async fn test_ollama_stream_mac_dinh_va_tuong_minh() {
+    let khuc = [
+        json!({"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}),
+        json!({"choices":[{"index":0,"delta":{"content":"xin "}}]}),
+        json!({"choices":[{"index":0,"delta":{"content":"chào\n"}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"a","function":{"name":"doc","arguments":"{\"x\""}},
+            {"index":1,"id":"b","function":{"name":"xem","arguments":"{\"y\":"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":1,"function":{"arguments":"2}"}},
+            {"index":0,"function":{"arguments":":1}"}}]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+        json!({"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":3}}),
+    ];
+    let sse: String = khuc.iter().map(|k| format!("data: {k}\n\n"))
+        .chain([": giữ kết nối\n\ndata: [DONE]\n\n".to_string()]).collect();
+    let (_tmp, kb, app, h) = dung("ollama_luong", Some((200, sse, None))).await;
+    for mac_dinh in [true, false] {
+        let mut than = chat_body(true);
+        if mac_dinh {
+            than.as_object_mut().expect("đối tượng").remove("stream");
+        }
+        let req = yeu_cau_ollama("/api/chat", Some(KHOA_QT_GIA), &than.to_string());
+        let r = app.clone().oneshot(req).await.expect("phản hồi");
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()["content-type"], "application/x-ndjson");
+        let b = to_bytes(r.into_body(), 1 << 20).await.expect("thân");
+        let ds = doc_ndjson(&b);
+        let (cuoi, truoc) = ds.split_last().expect("dòng cuối");
+        assert_eq!(cuoi["done"], true);
+        assert_eq!(cuoi["done_reason"], "stop");
+        assert_eq!(cuoi["prompt_eval_count"], 2);
+        assert_eq!(cuoi["eval_count"], 3);
+        assert!(truoc.iter().all(|v| v["done"] == false));
+        assert!(ds.iter().all(|v| v["model"] == "grok-api/grok-4"
+            && v["message"]["role"] == "assistant" && v["created_at"].is_string()));
+        let chu: String = ds.iter().map(|v| v["message"]["content"].as_str().expect("chữ")).collect();
+        assert_eq!(chu, "xin chào\n");
+        let goi: Vec<&Value> = ds.iter().filter_map(|v| v["message"]["tool_calls"].as_array()).flatten().collect();
+        assert_eq!(goi.len(), 2);
+        assert_eq!(goi[0]["function"]["arguments"], json!({"x":1}));
+        assert_eq!(goi[1]["function"]["arguments"], json!({"y":2}));
+    }
+    let thay = kb.thay.lock().expect("khoá");
+    assert_eq!(thay.len(), 2);
+    assert!(thay.iter().all(|(_, v)| v["stream"] == true && v["stream_options"]["include_usage"] == true));
+    h.abort();
+}
+
+#[tokio::test]
+async fn test_ollama_nho_giot_va_cat_ngang() {
+    use futures_util::StreamExt;
+    use std::time::Duration;
+
+    for hong in [false, true] {
+        let tmp = ThuMucTam::tao("ollama_nho_giot");
+        let mo = Arc::new(tokio::sync::Notify::new());
+        let (cong, h) = may_chu_nho_giot(Arc::clone(&mo), hong).await;
+        ghi_module_grok(tmp.path(), cong, &["khoa-aaaa-0001"]);
+        let app = app_grok(tmp.path());
+        let req = yeu_cau_ollama("/api/chat", Some(KHOA_QT_GIA), &chat_body(true).to_string());
+        let (dau, mut luong) = tokio::time::timeout(Duration::from_secs(5), async {
+            let r = app.oneshot(req).await.expect("phản hồi");
+            assert_eq!(r.status(), StatusCode::OK);
+            assert_eq!(r.headers()["content-type"], "application/x-ndjson");
+            let mut luong = r.into_body().into_data_stream();
+            let dau = luong.next().await.expect("khúc đầu").expect("đọc khúc");
+            (dau, luong)
+        }).await.expect("phải phát khi nguồn còn đang chờ");
+        let ds = doc_ndjson(&dau);
+        assert!(!ds.is_empty() && ds.iter().all(|v| v["done"] == false));
+        mo.notify_one();
+        let du = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut du = Vec::new();
+            while let Some(k) = luong.next().await {
+                du.extend_from_slice(&k.expect("đọc luồng"));
+            }
+            du
+        }).await.expect("luồng kết thúc");
+        let ds = doc_ndjson(&du);
+        if hong {
+            assert!(ds.last().expect("cuối")["error"].is_string());
+            assert!(!ds.iter().any(|v| v["done"] == true));
+        } else {
+            assert_eq!(ds.iter().filter(|v| v["done"] == true).count(), 1);
+            assert_eq!(ds.last().expect("cuối")["done"], true);
+        }
+        h.abort();
+    }
+}
+
+#[tokio::test]
+async fn test_ollama_nguon_dung_hoac_bao_loi_khong_xac_nhan_cong_cu() {
+    for duoi in ["", "data: {\"error\":{\"message\":\"lỗi giả\"}}\n\ndata: [DONE]\n\n"] {
+        let dau = json!({"choices":[{"delta":{"content":"nửa","tool_calls":[
+            {"index":0,"id":"a","function":{"name":"doc","arguments":"{\"x\":"}}]}}]});
+        let sse = format!("data: {dau}\n\n{duoi}");
+        let (_tmp, _kb, app, h) = dung("ollama_dut", Some((200, sse, None))).await;
+        let req = yeu_cau_ollama("/api/chat", Some(KHOA_QT_GIA), &chat_body(true).to_string());
+        let r = app.oneshot(req).await.expect("phản hồi");
+        assert_eq!(r.status(), StatusCode::OK);
+        let b = to_bytes(r.into_body(), 1 << 20).await.expect("thân");
+        let ds = doc_ndjson(&b);
+        assert_eq!(ds[0]["message"]["content"], "nửa");
+        assert!(ds.last().expect("cuối")["error"].is_string());
+        assert!(!ds.iter().any(|v| v["done"] == true || v["message"].get("tool_calls").is_some()));
+        h.abort();
+    }
+}
+
+#[tokio::test]
+async fn test_ollama_yeu_cau_sai_tran_than_va_loi_nguon() {
+    let (tmp, kb, app, h) = dung("ollama_loi", Some((429,
+        json!({"error":{"message":"hết lượt"}}).to_string(), Some("7".into())))).await;
+    for d in ["/api/chat", "/api/show"] {
+        for than in ["{", "[]", "{}", "{\"model\":7}", "{\"model\":\"  \"}"] {
+            let req = yeu_cau_ollama(d, Some(KHOA_QT_GIA), than);
+            let (st, _, v) = doc_json(app.clone().oneshot(req).await.expect("phản hồi")).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{d} {than}");
+            assert!(v["error"].is_string());
+        }
+    }
+    for (k, v) in [
+        ("messages", json!([])),
+        ("messages", json!([{"role":"user","content":9}])),
+        ("messages", json!([{"role":"khac","content":"x"}])),
+        ("messages", json!([{"role":"tool","content":"x"}])),
+        ("stream", json!("true")),
+        ("options", json!([])),
+        ("tools", json!([{"type":"function","function":{}}])),
+    ] {
+        let mut than = chat_body(false);
+        than[k] = v;
+        let (st, _, v) = goi_ollama(&app, "/api/chat", KHOA_QT_GIA, than).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{k}");
+        assert!(v["error"].is_string());
+    }
+    let nho = app_voi_cau_hinh(cau_hinh_tu_map(tmp.path(), &[("WEB2API_THAN_TOI_DA_MB", "0.0001")]));
+    for d in ["/api/show", "/api/chat"] {
+        let (st, _, v) = goi_ollama(&nho, d, KHOA_QT_GIA, json!({"model":"x".repeat(1024)})).await;
+        assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(v["error"].is_string());
+    }
+    assert!(kb.thay.lock().expect("khoá").is_empty());
+    let (st, dau, v) = goi_ollama(&app, "/api/chat", KHOA_QT_GIA, chat_body(false)).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{v}");
+    assert!(dau.contains_key("retry-after"));
+    assert!(v["error"].is_string());
+    h.abort();
+}

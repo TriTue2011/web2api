@@ -60,6 +60,7 @@ pub mod tuyen;
 pub mod yeu_cau_tep;
 pub mod v1_khac;
 mod v1_model_module;
+mod ollama;
 pub mod v1_messages;
 pub mod v1_search;
 pub mod v1_responses;
@@ -234,6 +235,10 @@ pub fn tao_router(state: AppState) -> Router {
         .route("/v1/chat/completions", any(tuyen::v1_chat_dispatch))
         .route("/v1/responses", any(v1_responses::v1_responses))
         .route("/v1/messages", any(v1_messages::v1_messages))
+        .route("/api/tags", get(ollama::tags))
+        .route("/api/show", axum::routing::post(ollama::show))
+        .route("/api/chat", axum::routing::post(ollama::chat))
+        .route("/api/version", get(ollama::version))
         .route("/v1/search", any(v1_search::v1_search))
         .route("/v1/ppt/generations", any(tao_tep::v1_ppt))
         .route("/v1/psd/generations", any(tao_tep::v1_psd))
