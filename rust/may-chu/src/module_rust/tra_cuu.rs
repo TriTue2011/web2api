@@ -3,6 +3,7 @@
 //! Mọi việc ở đây chỉ đọc. Kết quả là chữ người lạ viết nên luôn mang `nguon_ngoai`: trợ lý đọc xong thì việc ghi nào nó nghĩ ra
 //! sau đó phải hỏi người dùng. Câu lỗi là câu cố định, không chép địa chỉ, câu hỏi hay chữ của máy ngoài.
 
+mod hoc_lieu;
 mod thoi_tiet;
 mod tin_tuc;
 
@@ -35,6 +36,7 @@ struct TraCuu {
     cho_phep_loopback: bool,
     troi: thoi_tiet::ThoiTiet,
     tin: tin_tuc::TinTuc,
+    hoc: hoc_lieu::HocLieu,
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
@@ -45,6 +47,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         cho_phep_loopback: bc.cho_phep_loopback,
         troi: thoi_tiet::ThoiTiet::moi(bc),
         tin: tin_tuc::TinTuc::moi(bc),
+        hoc: hoc_lieu::HocLieu::moi(bc),
     }))
 }
 
@@ -137,6 +140,9 @@ impl TraCuu {
             ("doc_trang", "doc") => khuc_trang(doc_web::doc(chu("dia_chi"), self.cho_phep_loopback).await?, so("tu", 0), chu("ban_trang")),
             ("thoi_tiet", "xem") => self.troi.xem(chu("noi"), so("so_ngay", 3)).await,
             ("thoi_tiet", "canh_bao") => self.tin.canh_bao(so("so", 5)).await,
+            ("hoc_lieu", "bach_khoa") => self.hoc.bach_khoa(chu("cau_hoi"), ts.get("tieng")).await,
+            ("hoc_lieu", "doc_bai") => self.hoc.doc_bai(chu("tieu_de"), ts.get("tieng")).await,
+            ("hoc_lieu", "nghien_cuu") => self.hoc.nghien_cuu(chu("cau_hoi"), so("so", 5)).await,
             ("tin_tuc", "tin_moi") => self.tin.tin_moi(chu("muc"), so("so", 5)).await,
             ("tin_tuc", "doc_tin") => {
                 let link = self.tin.chon_bai(chu("tieu_de"), chu("ma_bai"))?;
@@ -165,6 +171,8 @@ impl TraCuu {
         cau_tim["ra_web"] = json!(true);
         let tim = hd("tim", "Tìm trên web, trả câu trả lời kèm tên, địa chỉ và đoạn trích của từng nguồn",
             json!({"cau_hoi": cau_tim}), &["cau_hoi"]);
+        let tieng = json!({"type": "string", "enum": ["vi", "en"], "description": "Tiếng Việt (vi, mặc định) hoặc tiếng Anh (en)"});
+        let hoi = kin("Điều cần tìm; không đưa thông tin riêng của nhà vào", 1000);
         vec![
             muc("tim_web", "Tìm trên web", json!([tim])),
             muc("doc_trang", "Đọc một trang web", json!([
@@ -175,6 +183,14 @@ impl TraCuu {
                     "noi": kin("Tên tỉnh, thành phố, quận huyện, có thể kèm tỉnh sau dấu phẩy; bỏ trống là nơi mặc định trong cài đặt", 200),
                     "so_ngay": so("Số ngày dự báo, mặc định 3", 1, 7)}), &[]),
                 hd("canh_bao", "Bản tin cảnh báo mưa bão, lũ, rét của Trung tâm Dự báo khí tượng thuỷ văn quốc gia", json!({"so": so("Số bản tin, mặc định 5", 1, 10)}), &[]),
+            ])),
+            muc("hoc_lieu", "Bách khoa và nghiên cứu", json!([
+                hd("bach_khoa", "Tìm tối đa 5 bài Wikipedia và đọc phần mở đầu của bài đầu tiên",
+                    json!({"cau_hoi": hoi, "tieng": tieng}), &["cau_hoi"]),
+                hd("doc_bai", "Đọc phần mở đầu của đúng bài Wikipedia theo tiêu đề",
+                    json!({"tieu_de": kin("Tiêu đề bài Wikipedia", 400), "tieng": tieng}), &["tieu_de"]),
+                hd("nghien_cuu", "Tìm bài báo khoa học trên arXiv, kèm tác giả, ngày và tóm tắt",
+                    json!({"cau_hoi": hoi, "so": so("Số bài, mặc định 5", 1, 10)}), &["cau_hoi"]),
             ])),
             muc("tin_tuc", "Tin tức", json!([
                 hd("tin_moi", "Tin mới trên báo, theo mục", json!({

@@ -3733,9 +3733,14 @@ lệch thì trả 409 `definition_changed` (cả `PUT …/rui-ro`), để không
 
 ### Module tra-cuu — tìm web, đọc trang, thời tiết, tin tức
 
-**Mô tả.** Bốn thực thể loại `cong_cu`, rủi ro `doc`, để trợ lý tra cứu: `tracuu.tim_web` (`tim`), `tracuu.doc_trang` (`doc`), `tracuu.thoi_tiet`
-(`xem`, `canh_bao`), `tracuu.tin_tuc` (`tin_moi`, `doc_tin`). Chỉ chạy trên lõi Rust (`rust/may-chu/src/module_rust/tra_cuu.rs`, `doc_web.rs`). Kết quả
+**Mô tả.** Năm thực thể loại `cong_cu`, rủi ro `doc`, để trợ lý tra cứu: `tracuu.tim_web` (`tim`), `tracuu.doc_trang` (`doc`), `tracuu.thoi_tiet`
+(`xem`, `canh_bao`), `tracuu.tin_tuc` (`tin_moi`, `doc_tin`), `tracuu.hoc_lieu` (`bach_khoa`, `doc_bai`, `nghien_cuu`). Chỉ chạy trên lõi Rust (`rust/may-chu/src/module_rust/tra_cuu.rs`, `doc_web.rs`). Kết quả
 luôn có `nguon_ngoai: true`. `trinh_bay` là danh sách theo khuôn Markdown chung của các kênh. Mã nguồn: `modules/tra-cuu/`. Tiền tố thiết bị: `tracuu`. Hạng: `A`.
+
+**Bách khoa và nghiên cứu.** `tracuu.hoc_lieu` chỉ cho quản trị gọi. `bach_khoa` gửi `cau_hoi` tới Wikipedia, trả tối đa 5 bài kèm trích đoạn và phần mở đầu bài đầu tiên.
+`doc_bai` đọc đúng `tieu_de`, kèm địa chỉ; không tự chọn bài gần đúng. Cả hai nhận `tieng` là `vi` (mặc định) hoặc `en`.
+`nghien_cuu` gửi `cau_hoi` tới arXiv, trả `so` bài (1–10, mặc định 5), mỗi bài có tên, tối đa 3 tác giả rồi «và cộng sự», ngày, tóm tắt tối đa 600 ký tự và địa chỉ HTTPS.
+Các lượt hỏi arXiv cách nhau ít nhất 3 giây. Không đưa thông tin riêng vào câu hỏi hoặc tiêu đề.
 
 **Cần gì.** Không cần khoá. `tim_web` cần ít nhất một nhà cung cấp AI tra được web (cùng đường với `/v1/search`) và chỉ quản trị gọi được. RAM thêm: chưa đo.
 
@@ -5418,6 +5423,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/combo/vi-tri` | Có | Các vị trí của combo code: tên, làm gì, nên chọn model nào, bỏ trống thì sao, mũi tên (máy chủ Rust) |
 | `GET /api/ky-nang` | Có | Kho kỹ năng: tên, mô tả, bật hay tắt, cỡ (máy chủ Rust) |
 | `GET`, `PUT`, `DELETE /api/ky-nang/{ten}` | Có | Xem, lưu (`noi_dung` là SKILL.md, `bat`), xoá một kỹ năng. Nội dung đổi thì tự tắt cho tới khi bật lại (máy chủ Rust) |
+| `POST /api/ky-nang/tu-lien-ket` | Có | Tải SKILL.md từ liên kết GitHub công khai (`lien_ket`: tệp hoặc thư mục kỹ năng) để xem trước, tối đa 64 KB; không lưu, không bật. Muốn dùng thì gửi `noi_dung` qua `PUT /api/ky-nang/{ten}` (máy chủ Rust) |
 | `GET /api/combo/goi-y` | Có | Gợi ý bước combo mặc định theo thứ tự chủ máy: Codex trước → web sau (cùng nhóm), nhóm theo `nhom.id` trong manifest; trả `goi_y`, `bo_qua`, `nguyen_tac` |
 | `GET /api/combo/{ten}` | Có | Một combo theo tên; tên sai mẫu → `400`, không có → `404` |
 | `PUT /api/combo/{ten}` | Có | Tạo/ghi đè combo. Thân `{"buoc": [{"model": "<tiền tố>/<tên>", "bat": true}], "kha_nang": ["chat"], "mo_ta": ""}`. Sai kiểu → `400`, không lưu; bước trỏ module/model chưa dùng được vẫn lưu, nêu ở `bo_qua: [{"buoc": n, "ly_do": mã}]` |

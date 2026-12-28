@@ -539,7 +539,9 @@ main.pg{gap:12px;max-width:1120px}
 <sc-if value="{{cb.coKyNang}}">
 <div class="k282-the" id="cb-ky-nang"><div class="k282-hd"><b>Kỹ năng</b><button type="button" id="nut-them-ky-nang" class="k282-nho" onClick="{{cb.knMoi}}">+ Thêm kỹ năng</button></div>
 <p class="k282-ghi">Đồ nghề cho bot: mỗi kỹ năng là một tệp SKILL.md dặn cách làm một loại việc. Bật rồi chọn nó ở vị trí muốn dùng trong combo code. Chỉ dán kỹ năng từ nguồn tin được, đừng ghi mật khẩu hay thông tin riêng vào đây.</p>
-<sc-if value="{{cb.knSua}}"><form onSubmit="{{cb.knLuu}}" style="display:flex;flex-direction:column;gap:8px"><label class="k282-o">Nội dung SKILL.md<textarea id="kn-noi-dung" rows="12" spellcheck="false" placeholder="{{cb.knMau}}" value="{{cb.knChu}}" onInput="{{cb.knDoiChu}}"></textarea></label>
+<sc-if value="{{cb.knSua}}"><form onSubmit="{{cb.knLuu}}" style="display:flex;flex-direction:column;gap:8px"><label class="k282-o">Lấy từ liên kết GitHub (tuỳ chọn)<input id="kn-lien-ket" type="url" spellcheck="false" placeholder="https://github.com/chu/kho/tree/main/ten-ky-nang" value="{{cb.knLk}}" onInput="{{cb.knDoiLk}}"></label>
+<div class="k282-hd"><button type="button" id="nut-tai-ky-nang" class="k282-nho" disabled="{{cb.knLkTat}}" onClick="{{cb.knTai}}">Tải về để xem trước</button><span class="k282-ghi">Chỉ tải để đọc, chưa lưu.</span></div>
+<label class="k282-o">Nội dung SKILL.md<textarea id="kn-noi-dung" rows="12" spellcheck="false" placeholder="{{cb.knMau}}" value="{{cb.knChu}}" onInput="{{cb.knDoiChu}}"></textarea></label>
 <div class="k282-hd"><button type="submit" id="nut-luu-ky-nang" class="k282-nut" disabled="{{cb.knDang}}">Lưu và bật</button><button type="button" class="k282-nut phu" onClick="{{cb.knHuy}}">Huỷ</button></div></form></sc-if>
 <sc-for list="{{cb.kn}}" as="k"><div class="cb-buoc" data-ky-nang="{{k.ten}}"><span class="cb-md"><b>{{k.ten}}</b><span class="cb-phu">{{k.moTa}}</span></span><button type="button" class="k282-nho" aria-pressed="{{k.on}}" aria-label="{{k.nhanBat}} kỹ năng {{k.ten}}" onClick="{{k.bat}}">{{k.nhanBat}}</button><button type="button" class="k282-nho" aria-label="Sửa kỹ năng {{k.ten}}" onClick="{{k.sua}}">Sửa</button><button type="button" class="k282-nho" aria-label="Xoá kỹ năng {{k.ten}}" onClick="{{k.xoa}}">Xoá</button></div></sc-for>
 <sc-if value="{{cb.knTrong}}"><p class="k282-ghi">Chưa có kỹ năng nào.</p></sc-if></div>
@@ -1048,6 +1050,14 @@ class Component extends DCLogic {
     const ten = ((/^name:\s*(.+)$/m.exec(chu) || [])[1] || '').trim().replace(/^["']|["']$/g, '');
     if (!ten) { this.msg('Phần đầu SKILL.md phải có dòng «name: ten-ky-nang».', true); return; }
     this.knLam(async () => { await K.goi('api/ky-nang/' + encodeURIComponent(ten), { method: 'PUT', json: { noi_dung: chu, bat: true } }); this.setState({ cbKnChu: null }); }, 'Đã lưu và bật kỹ năng «' + ten + '».');
+  }
+  // Chỉ đổ chữ vào ô để người dùng đọc; lưu và bật là bước riêng.
+  knTai() {
+    const lien_ket = (this.state.cbKnLk || '').trim();
+    this.knLam(async () => {
+      const { j } = await K.goi('api/ky-nang/tu-lien-ket', { method: 'POST', json: { lien_ket } });
+      if (this.state.cbKnChu !== null) this.setState({ cbKnChu: j.noi_dung });
+    }, 'Đã tải về ô bên dưới, chưa lưu. Đọc xong hãy bấm «Lưu và bật».');
   }
   async cbGoiY() {
     this.setState({ cbDangGoiY: true });
@@ -2810,11 +2820,12 @@ class Component extends DCLogic {
             ds: nguoi(v.ma).map((id) => Object.assign({ id, bo: () => datNhom(Object.assign({}, nhom, { [v.ma]: nguoi(v.ma).filter((x) => x !== id) })) }, ta(id))),
             chon: [{ id: '', ten: 'Chọn model…' }].concat(mdChat.filter((m) => !nguoi(v.ma).includes(m.id)).map((m) => ({ id: m.id, ten: ta(m.id).ten + ' · ' + ta(m.id).phu }))),
             them: (e) => { const id = e.target.value; if (id) datNhom(Object.assign({}, nhom, { [v.ma]: nguoi(v.ma).concat(id) })); } })),
-          coKyNang: !!s.cbKyNang, knTrong: !kyNang.length, knSua: s.cbKnChu !== null, knChu: s.cbKnChu || '', knDang: !!s.cbKnDang, knMoi: () => this.setState({ cbKnChu: '' }), knHuy: () => this.setState({ cbKnChu: null }),
+          coKyNang: !!s.cbKyNang, knTrong: !kyNang.length, knSua: s.cbKnChu !== null, knChu: s.cbKnChu || '', knDang: !!s.cbKnDang, knMoi: () => this.setState({ cbKnChu: '', cbKnLk: '' }), knHuy: () => this.setState({ cbKnChu: null }),
+          knLk: s.cbKnLk || '', knLkTat: !!s.cbKnDang || !(s.cbKnLk || '').trim(), knDoiLk: (e) => this.setState({ cbKnLk: e.target.value }), knTai: () => this.knTai(),
           knMau: '---\nname: ten-ky-nang\ndescription: Dùng khi nào\n---\nCách làm từng bước…', knDoiChu: (e) => this.setState({ cbKnChu: e.target.value }), knLuu: (e) => { if (e) e.preventDefault(); this.knLuu(s.cbKnChu || ''); },
           kn: kyNang.map((k) => { const u = 'api/ky-nang/' + encodeURIComponent(k.ten); return { ten: k.ten, moTa: k.mo_ta, on: k.bat ? 'true' : 'false', nhanBat: k.bat ? 'Tắt' : 'Bật',
             bat: () => this.knLam(async () => { const { j } = await K.goi(u); await K.goi(u, { method: 'PUT', json: { noi_dung: j.noi_dung, bat: !k.bat } }); }),
-            sua: () => this.knLam(async () => { const { j } = await K.goi(u); this.setState({ cbKnChu: j.noi_dung }); }),
+            sua: () => this.knLam(async () => { const { j } = await K.goi(u); this.setState({ cbKnChu: j.noi_dung, cbKnLk: '' }); }),
             xoa: () => { if (window.confirm('Xoá kỹ năng «' + k.ten + '»?')) this.knLam(() => K.goi(u, { method: 'DELETE' }), 'Đã xoá kỹ năng «' + k.ten + '».'); } }; }),
           coDs: ds.length > 0, chuaCo: !!s.cbChuaCo, trong: !!s.cbDs && !s.cbDangTai && !s.cbChuaCo && ds.length === 0,
           ds: ds.map((c) => ({
