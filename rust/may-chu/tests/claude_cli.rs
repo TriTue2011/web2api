@@ -99,7 +99,11 @@ goc=${0%/*}
 printf '%s|%s\n' "$CLAUDE_CONFIG_DIR" "$*" >> "$goc/auth-argv"
 if [ "$1" = auth ] && [ "$2" = login ]; then
     printf '%s\n' "$$" > "$goc/pid-dang-nhap"
-    printf '%s\n' 'https://claude.ai/oauth/authorize?state=trang-thai-gia'
+    if [ -f "$goc/dia-chi-gon" ]; then
+        printf '%s\n' 'https://claude.ai/oauth/authorize?z-chuoi-rut-gon-gia&login_hint=mot%40example.com'
+    else
+        printf '%s\n' 'https://claude.ai/oauth/authorize?state=trang-thai-gia'
+    fi
     IFS= read -r dong
     printf '%s\n' "$dong" > "$CLAUDE_CONFIG_DIR/stdin-dang-nhap"
     email=$5
@@ -210,6 +214,24 @@ async fn noi_tai_khoan_dung_duoc_va_con_sau_khoi_dong_lai() {
 
 const QUAY_VE: &str = "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=trang-thai-gia";
 
+/// Claude Code 2.1.358 in đường dẫn rút gọn không có `state` (đo 27/12): vẫn phải nối được, và chuyển nguyên `mã#state` để chương trình tự đối chiếu.
+#[tokio::test]
+async fn dia_chi_rut_gon_khong_co_state_van_noi_duoc() {
+    let t = Tam::moi();
+    let a = dung_lien_ket(&t, 600);
+    fs::write(t.0.join("dia-chi-gon"), "").expect("đổi dạng địa chỉ");
+    let email = "mot@example.com";
+    let dia_chi = a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    assert!(dia_chi.starts_with("https://claude.ai/oauth/authorize?z-"));
+    for thieu in ["https://platform.claude.com/oauth/code/callback?code=ma-gia", "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=", "https://evil.example/oauth/code/callback?code=ma-gia&state=x"] {
+        assert!(a.nhan_dang_nhap(email, thieu).await.is_err(), "{thieu}");
+    }
+    a.nhan_dang_nhap(email, "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=st-that").await.expect("nhận");
+    assert_eq!(a.dung_duoc(email), Some(true));
+    let home = t.doc("auth-argv").split_once('|').expect("thư mục").0.to_owned();
+    assert_eq!(fs::read_to_string(std::path::Path::new(&home).join("stdin-dang-nhap")).expect("mã").trim(), "ma-gia#st-that");
+}
+
 #[tokio::test]
 async fn noi_voi_thu_muc_du_lieu_tuong_doi() {
     let p = PathBuf::from(format!("./clc-noi-{:032x}", rand::random::<u128>()));
@@ -262,6 +284,13 @@ async fn loi_chat_khong_dong_nghia_voi_hong_phien() {
     assert_eq!(a.dung_duoc(email), Some(true));
     fs::write(t.0.join("hong-phien"), "").expect("lỗi đăng nhập");
     a.chat(&than(), false).await.expect_err("phiên hỏng");
+    assert_eq!(a.dung_duoc(email), Some(false));
+    // Bấm đăng nhập lại phải mở được lượt mới, không trả «đã nối».
+    assert!(a.mo_dang_nhap(email).await.expect("mở lại").is_some());
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nhận lại");
+    assert_eq!(a.dung_duoc(email), Some(true));
+    assert_eq!(a.mo_dang_nhap(email).await.expect("đã nối"), None);
+    a.chat(&than(), false).await.expect_err("phiên lại hỏng");
     assert_eq!(a.dung_duoc(email), Some(false));
     fs::remove_file(t.0.join("hong-phien")).expect("bỏ lỗi đăng nhập");
     fs::remove_file(t.0.join("loi-chat")).expect("bỏ lỗi chat");
@@ -887,14 +916,40 @@ async fn moi_tai_khoan_het_tra_429_va_moc_som_nhat() {
 if [ "$tk" = acc0 ]; then het {muon}; fi
 het {som}
 "#));
+    // Yêu cầu mới thay yêu cầu cũ ghi epoch trong câu lỗi: nay ghi giờ Việt Nam của mốc
+    // sớm nhất, không ghi số epoch của mốc nào; mốc sớm nhất vẫn được kiểm đúng như trước.
+    let gio = chrono::DateTime::from_timestamp(som as i64, 0).expect("mốc")
+        .with_timezone(&chrono_tz::Asia::Ho_Chi_Minh);
     for _ in 0..2 {
         let e = a.chat(&than(), false).await.expect_err("hết hạn mức");
         assert_eq!((e.ma, e.code.as_deref()), (429, Some("rate_limit_exceeded")));
-        assert!(e.thong_diep.contains(&som.to_string()));
+        assert!(e.thong_diep.contains(&format!("Mốc hồi sớm nhất: {}.", gio.format("%H:%M ngày %d/%m"))), "{}", e.thong_diep);
+        assert!(!e.thong_diep.contains(&som.to_string()));
         assert!(!e.thong_diep.contains(&muon.to_string()));
     }
     assert_eq!(t.doc("luot"), "acc0\nacc1\n");
     assert!(!a.con_tra_loi());
+}
+
+#[tokio::test]
+async fn moi_tai_khoan_het_bao_gio_viet_nam_va_so_giay_cho() {
+    let t = Tam::moi();
+    let som = 4_102_444_800_u64;
+    let muon = som + 3600;
+    let a = t.dung(2, &format!(r#"
+if [ "$tk" = acc0 ]; then het {muon}; fi
+het {som}
+"#));
+    let truoc = bay_gio();
+    let e = a.chat(&than(), false).await.expect_err("hết hạn mức");
+    let sau = bay_gio();
+    assert_eq!(e.ma, 429);
+    assert!(e.thong_diep.contains("Mốc hồi sớm nhất: 07:00 ngày 01/01."));
+    assert!(!e.thong_diep.as_bytes().windows(10).any(|d| d.iter().all(u8::is_ascii_digit)));
+    let (_, gia_tri) = e.tieu_de.iter().find(|(ten, _)| ten.eq_ignore_ascii_case("Retry-After")).expect("tiêu đề Retry-After");
+    let giay = gia_tri.parse::<u64>().expect("số giây chờ");
+    assert!(giay > 0);
+    assert!((som - sau..=som - truoc).contains(&giay));
 }
 
 #[tokio::test]

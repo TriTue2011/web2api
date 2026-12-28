@@ -170,16 +170,7 @@ impl Codex {
     /// Tài khoản vừa tạm dừng: mã và trang cấp quyền đang chờ hết hiệu lực.
     pub(super) fn huy_lien_ket(&self, email: &std::collections::BTreeSet<String>) {
         self.lien_ket.khoa_web().retain(|_, l| !email.contains(&l.email));
-        for (e, l) in self.lien_ket.khoa().iter_mut() {
-            if matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase()) {
-                // Huỷ lượt cũ nhưng giữ lý do để người đang chờ đọc được.
-                l.so = rand::random();
-                l.tien_do = TienDoLienKet::Loi {
-                    ma_loi: "tam_dung".into(),
-                    huong_dan: "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into(),
-                };
-            }
-        }
+        self.lien_ket.khoa().retain(|e, l| !(matches!(l.tien_do, TienDoLienKet::Cho(_)) && email.contains(&e.to_lowercase())));
     }
 
     /// Chỗ chung của cả hai cách liên kết, nên chặn tài khoản đang tạm dừng ở đây.
@@ -188,30 +179,9 @@ impl Codex {
         if self.khoa_tt().tam_dung.contains(&email) {
             return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
         }
-        // Chụp phiên cũ trước khi chờ khoá làm mới: bị tạm dừng trong lúc chờ thì khôi phục nguyên trạng,
-        // không xoá phiên cũ như nhánh retain trước đây.
-        let cu: Vec<(String, serde_json::Map<String, serde_json::Value>)> = self
-            .khoa_tt()
-            .ds
-            .iter()
-            .filter(|s| s.email().eq_ignore_ascii_case(&email))
-            .map(|s| (s.ma().to_string(), s.du.clone()))
-            .collect();
         self.nhan_token(t).await;
-        // Kiểm lại sau khi chờ khoá làm mới, giữ cùng khoá đến lúc ghi.
         let kq = {
             let mut tt = self.khoa_tt();
-            if tt.tam_dung.contains(&email) {
-                // Bỏ mục mới thêm, khôi phục dữ liệu phiên cũ cho các mục đã bị thay.
-                tt.ds.retain(|s| !s.email().eq_ignore_ascii_case(&email) || cu.iter().any(|(ma, _)| ma == s.ma()));
-                for s in tt.ds.iter_mut() {
-                    if let Some((_, du)) = cu.iter().find(|(ma, _)| ma == s.ma()) {
-                        s.du = du.clone();
-                    }
-                }
-                let _ = self.luu(&mut tt);
-                return Err(("tam_dung", "Tài khoản đang tạm dừng nên không nhận phiên mới; bật lại rồi liên kết.".into()));
-            }
             let ds: Vec<String> = tt.ds.iter().filter(|t| t.email().eq_ignore_ascii_case(&email)).map(|t| t.ma().to_string()).collect();
             ds.iter().for_each(|ma| tt.models.hoi_lai_ngay(ma));
             self.luu(&mut tt)

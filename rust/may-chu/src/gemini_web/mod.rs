@@ -291,6 +291,13 @@ fn models_da_biet<'a>(ds: impl IntoIterator<Item = &'a TaiKhoanGemini>) -> Vec<M
     ra
 }
 
+/// Model các tài khoản không tạm dừng gọi được; tài khoản đang đăng nhập đứng trước, không có thì tới các tài khoản còn lại.
+fn models_dung_duoc(ds: &[TaiKhoanGemini], tam_dung: &BTreeSet<String>) -> Vec<ModelKhaDung> {
+    let ds: Vec<_> = ds.iter().filter(|tk| !tk.phien.as_ref().is_some_and(|p| tam_dung.contains(&p.email.to_lowercase()))).collect();
+    let san = models_da_biet(ds.iter().copied().filter(|tk| tk.trang_thai.la_san_sang()));
+    if san.is_empty() { models_da_biet(ds) } else { san }
+}
+
 /// Danh sách công bố ở `/v1/models`: đúng những model các tài khoản còn đăng nhập đang được dùng. Chưa đăng nhập thì rỗng.
 fn models_cong_bo(ds: &[TaiKhoanGemini]) -> Vec<ThongTinModel> {
     models_da_biet(ds.iter().filter(|tk| tk.trang_thai.la_san_sang()))
@@ -1709,9 +1716,8 @@ impl GeminiWebLoi {
     /// Đổi tên khách gọi thành tên chuẩn của model đang có. Chưa biết model nào thì hỏi Google ngay, hỏi hỏng thì báo đúng lý do.
     async fn giai_ten_model(&self, ten: Option<&str>) -> Result<String, LoiApi> {
         let tim = || {
-            let ds = self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
-            let san = models_da_biet(ds.iter().filter(|tk| tk.trang_thai.la_san_sang()));
-            let co = if san.is_empty() { models_da_biet(ds.iter()) } else { san };
+            let tam_dung = self.tam_dung.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let co = models_dung_duoc(&self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner()), &tam_dung);
             (chon_model(&co, ten).map(|m| m.model_name.clone()), co)
         };
         if let (Some(m), _) = tim() {
@@ -2691,6 +2697,24 @@ mod tests {
             tk_co_model("__Secure-1PSID=bbbbbbbbbbbbbbbb; __Secure-1PSIDTS=ts2; SAPISID=sap2", vec![model_gia("gemini-9-ultra", "Gemini 9 Ultra", true)]),
         ];
         assert_eq!(models_cong_bo(&ds2).len(), 1);
+    }
+
+    /// Tạm dừng tài khoản Pro thì không chọn model chỉ Pro có: gói miễn phí không gọi được, cả lượt sẽ hỏng dù còn tài khoản dùng tốt.
+    #[test]
+    fn model_cua_tai_khoan_tam_dung_khong_duoc_chon() {
+        let tk = |cookie: &str, email: &str, ten: &str| {
+            let mut tk = tk_co_model(&format!("__Secure-1PSID={cookie}; SAPISID=s"), vec![model_gia(ten, ten, true)]);
+            tk.phien = Some(PhienLuu { email: email.to_string(), tren_dia: String::new(), dang_ghi: None });
+            tk
+        };
+        let ds = [tk("aaaaaaaaaaaaaaaa", "Pro@example.com", "gemini-9-pro"), tk("bbbbbbbbbbbbbbbb", "free@example.com", "gemini-9-nhe")];
+        let ten = |dung: &[&str]| {
+            let dung = dung.iter().map(|e| e.to_string()).collect();
+            models_dung_duoc(&ds, &dung).into_iter().map(|m| m.model_name).collect::<Vec<_>>()
+        };
+        assert_eq!(ten(&[]), ["gemini-9-pro", "gemini-9-nhe"]);
+        assert_eq!(ten(&["pro@example.com"]), ["gemini-9-nhe"]);
+        assert!(ten(&["pro@example.com", "free@example.com"]).is_empty());
     }
 
     #[test]

@@ -13,9 +13,12 @@ from src import claude_web_login as claude
 _CHROMIUM = "/usr/bin/chromium" if os.path.exists("/usr/bin/chromium") else None
 _EMAIL = "phien@example.invalid"
 _LIEN_KET = "https://claude.ai/oauth/authorize?state=trang-thai-gia"
+# Dạng Claude Code 2.1.358 in thật (đo 27/12): không mang state.
+_RUT_GON = "https://claude.ai/oauth/authorize?z-chuoi-rut-gon-gia&login_hint=phien%40example.invalid"
 _DUONG_QUAY_VE = "/oauth/code/callback"
 
 
+@pytest.mark.parametrize("lien_ket", [_LIEN_KET, _RUT_GON])
 @pytest.mark.parametrize(
     "co_noi,email_trang,may_chu,da_gui,nhan",
     [
@@ -27,7 +30,7 @@ _DUONG_QUAY_VE = "/oauth/code/callback"
         (False, _EMAIL, "platform.claude.com", False, False),
     ],
 )
-def test_noi_claude_trong_ho_so(monkeypatch, co_noi, email_trang, may_chu, da_gui, nhan):
+def test_noi_claude_trong_ho_so(monkeypatch, co_noi, email_trang, may_chu, da_gui, nhan, lien_ket):
     async def chay():
         dia_chi_quay_ve = f"https://{may_chu}{_DUONG_QUAY_VE}"
         callback = f"{dia_chi_quay_ve}?code=ma-gia&state=trang-thai-gia"
@@ -39,7 +42,7 @@ def test_noi_claude_trong_ho_so(monkeypatch, co_noi, email_trang, may_chu, da_gu
             url = route.request.url
             if url == "https://claude.ai/":
                 await route.fulfill(content_type="text/html", body="<p>Đã đăng nhập</p>")
-            elif url == _LIEN_KET:
+            elif url == lien_ket:
                 da_mo.append("sessionKey=phien-gia" in (await route.request.all_headers()).get("cookie", ""))
                 await route.fulfill(content_type="text/html", body=f"""
                     <p>{email_trang}</p>
@@ -81,7 +84,7 @@ def test_noi_claude_trong_ho_so(monkeypatch, co_noi, email_trang, may_chu, da_gu
                 session = claude.ClaudeWebLoginSession(
                     profile="ho-so-gia",
                     email=_EMAIL,
-                    lien_ket_url=_LIEN_KET if co_noi else "",
+                    lien_ket_url=lien_ket if co_noi else "",
                 )
                 await claude._run_email(session)
 
@@ -129,8 +132,11 @@ def test_chua_hien_email_thi_khong_bam():
     asyncio.run(chay())
 
 
-@pytest.mark.parametrize("trang_thai", ["luot-khac", "trang-thai-gia&state=luot-khac"])
-def test_khong_nhan_quay_ve_sai_luot(monkeypatch, trang_thai):
+@pytest.mark.parametrize("lien_ket,trang_thai", [
+    (_LIEN_KET, "luot-khac"), (_LIEN_KET, "trang-thai-gia&state=luot-khac"),
+    (_RUT_GON, ""), (_RUT_GON, "mot&state=hai"),
+])
+def test_khong_nhan_quay_ve_sai_luot(monkeypatch, lien_ket, trang_thai):
     async def chay():
         callback = (
             f"https://platform.claude.com{_DUONG_QUAY_VE}"
@@ -138,7 +144,7 @@ def test_khong_nhan_quay_ve_sai_luot(monkeypatch, trang_thai):
         )
 
         async def chan_mang(route):
-            if route.request.url == _LIEN_KET:
+            if route.request.url == lien_ket:
                 await route.fulfill(content_type="text/html", body=f"<script>location.href = '{callback}'</script>")
             elif route.request.url == callback:
                 await route.fulfill(content_type="text/html", body="<p>Đã quay về</p>")
@@ -155,7 +161,7 @@ def test_khong_nhan_quay_ve_sai_luot(monkeypatch, trang_thai):
                 session = claude.ClaudeWebLoginSession(
                     profile="ho-so-gia",
                     email=_EMAIL,
-                    lien_ket_url=_LIEN_KET,
+                    lien_ket_url=lien_ket,
                 )
                 await claude._noi_claude(session, page)
                 assert page.url == callback
@@ -200,6 +206,87 @@ def test_cau_hoi_hien_sau_khi_bam_thi_nguoi_tra_loi_xong_may_bam_lai(monkeypatch
                 session = claude.ClaudeWebLoginSession(profile="ho-so-gia", email=_EMAIL, lien_ket_url=_LIEN_KET)
                 await claude._noi_claude(session, page)
                 assert (session.lien_ket_callback, session.lien_ket_loi) == (callback, "")
+            finally:
+                await chrome.close()
+
+    asyncio.run(chay())
+
+
+def test_cu_bam_roi_luc_trang_chua_san_sang_thi_bam_lai(monkeypatch):
+    # Đo thật 27/12: trang đồng ý hiện nút trước khi gắn xong mã, cú bấm đầu mất và trang đứng yên tới hết giờ.
+    async def chay():
+        callback = f"https://platform.claude.com{_DUONG_QUAY_VE}?code=ma-gia&state=trang-thai-gia"
+
+        async def chan_mang(route):
+            if route.request.url == _LIEN_KET:
+                await route.fulfill(content_type="text/html; charset=utf-8", body=f"""<p>{_EMAIL}</p>
+                    <button type="button">Authorize</button>
+                    <script>setTimeout(() => document.querySelector('button').onclick = () => location.href = '{callback}', 800)</script>""")
+            elif route.request.url == callback:
+                await route.fulfill(content_type="text/html", body="<p>Đã quay về</p>")
+            else:
+                await route.abort()
+
+        async with async_playwright() as trinh_duyet:
+            chrome = await trinh_duyet.chromium.launch(executable_path=_CHROMIUM, args=["--no-sandbox"])
+            try:
+                ctx = await chrome.new_context(service_workers="block")
+                await ctx.route("**/*", chan_mang)
+                page = await ctx.new_page()
+                monkeypatch.setattr(claude, "_CHO_NOI_GIAY", 6)
+                monkeypatch.setattr(claude, "_BAM_LAI_GIAY", 1)
+                session = claude.ClaudeWebLoginSession(profile="ho-so-gia", email=_EMAIL, lien_ket_url=_LIEN_KET)
+                await claude._noi_claude(session, page)
+                assert (session.lien_ket_callback, session.lien_ket_loi) == (callback, "")
+            finally:
+                await chrome.close()
+
+    asyncio.run(chay())
+
+
+@pytest.mark.parametrize("con_han", [True, False])
+def test_cau_hoi_het_gio_thi_mo_lai_trang_trong_han_cho_nguoi(monkeypatch, con_han):
+    # Đo thật 27/12: không ai trả lời thì sau 2 phút câu hỏi tự đóng, nút đồng ý bị khoá, trang không làm gì nữa.
+    async def chay():
+        callback = f"https://platform.claude.com{_DUONG_QUAY_VE}?code=ma-gia&state=trang-thai-gia"
+        lan_mo = []
+
+        async def chan_mang(route):
+            if route.request.url == _LIEN_KET:
+                lan_mo.append(1)
+                bam = "this.disabled = true; window.hoi = true" if len(lan_mo) == 1 else f"location.href = '{callback}'"
+                await route.fulfill(content_type="text/html; charset=utf-8", body=f"""<p>{_EMAIL}</p>
+                    <button type="button" onclick="{bam}">Authorize</button>""")
+            elif route.request.url == callback:
+                await route.fulfill(content_type="text/html", body="<p>Đã quay về</p>")
+            else:
+                await route.abort()
+
+        hoi = {"con": 3}
+
+        async def dang_hoi(page):
+            if not await page.evaluate("!!window.hoi"):
+                return False
+            hoi["con"] -= 1
+            return hoi["con"] > 0
+
+        async with async_playwright() as trinh_duyet:
+            chrome = await trinh_duyet.chromium.launch(executable_path=_CHROMIUM, args=["--no-sandbox"])
+            try:
+                ctx = await chrome.new_context(service_workers="block")
+                await ctx.route("**/*", chan_mang)
+                page = await ctx.new_page()
+                monkeypatch.setattr("src.solvers.turnstile.is_challenge_showing", dang_hoi)
+                monkeypatch.setattr(claude, "_CHO_NOI_GIAY", 6)
+                monkeypatch.setattr(claude, "_MO_LAI_GIAY", 0.5)
+                monkeypatch.setattr(claude, "NHIP_CHO_NGUOI_GIAY", 0.1)
+                monkeypatch.setattr(claude, "CHO_NGUOI_GIAY", 540 if con_han else 0.3)
+                session = claude.ClaudeWebLoginSession(profile="ho-so-gia", email=_EMAIL, lien_ket_url=_LIEN_KET)
+                await claude._noi_claude(session, page)
+                if con_han:
+                    assert (len(lan_mo), session.lien_ket_callback, session.lien_ket_loi) == (2, callback, "")
+                else:
+                    assert (len(lan_mo), session.lien_ket_callback, session.lien_ket_loi) == (1, "", "Hết giờ chờ xác minh liên kết")
             finally:
                 await chrome.close()
 
