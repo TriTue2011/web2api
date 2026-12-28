@@ -44,14 +44,20 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     Ok(Arc::new(VanPhong { id: bc.id.into(), tien_to: bc.tien_to.into(), office, nha: bc.nha.clone().ok_or("Module này phải chạy trong máy chủ.")? }))
 }
 
-fn tep(ts: &Map<String, Value>, khoa: &str) -> Result<Vec<u8>, String> {
-    let chu = ts.get(khoa).and_then(Value::as_str).unwrap_or("");
+fn giai_ma_b64(chu: &str) -> Result<Vec<u8>, String> {
+    if chu.len() > TRAN_B64 {
+        return Err("Tệp vượt trần đầu vào.".into());
+    }
     let gon: String = chu.rsplit("base64,").next().unwrap_or(chu).split_whitespace().collect();
     match STANDARD.decode(gon) {
         Ok(t) if t.is_empty() => Err("Chưa có tệp nào.".into()),
         Ok(t) => Ok(t),
         Err(_) => Err("Tệp không phải base64 hợp lệ.".into()),
     }
+}
+
+fn tep(ts: &Map<String, Value>, khoa: &str) -> Result<Vec<u8>, String> {
+    giai_ma_b64(ts.get(khoa).and_then(Value::as_str).unwrap_or(""))
 }
 
 /// Kiểu ảnh theo byte đầu tệp.
@@ -186,6 +192,63 @@ impl VanPhong {
                 }
                 Ok(ra)
             }
+            "thay_cum_tu" => {
+                let tim = ts.get("tim").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("Cụm từ tìm không được rỗng.")?;
+                let thay = ts.get("thay").and_then(Value::as_str).ok_or("Thiếu chuỗi thay thế.")?;
+                let (so, t) = soan_office::thay_cum_tu(&tep(&ts, "tep_base64")?, tim, thay)?;
+                Ok(json!({"ok": true, "so_lan_thay": so, "ten_tep": ten_tep(&ts, "tai-lieu", ".docx"), "tep_base64": STANDARD.encode(t),
+                    "ghi_chu": "Dựng lại DOCX từ nội dung đã đọc; không bảo toàn ảnh, macro hay bố cục phức tạp."}))
+            }
+            "thong_ke" => {
+                let mut v = soan_office::thong_ke(&tep(&ts, "tep_base64")?)?;
+                v["ok"] = json!(true);
+                Ok(v)
+            }
+            "thong_tin_tep" => {
+                let mut v = soan_office::thong_tin_tep(&tep(&ts, "tep_base64")?)?;
+                v["ok"] = json!(true);
+                Ok(v)
+            }
+            "cat_theo_tieu_de" => {
+                let lan = ts.get("lan").and_then(Value::as_u64).map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+                let t = soan_office::cat_theo_tieu_de(&tep(&ts, "tep_base64")?, ts.get("tieu_de").and_then(Value::as_str).unwrap_or(""), lan)?;
+                Ok(json!({"ok": true, "ten_tep": ten_tep(&ts, "tai-lieu", ".docx"), "tep_base64": STANDARD.encode(t),
+                    "ghi_chu": "Dựng lại DOCX từ nội dung đã đọc; không bảo toàn ảnh, macro hay bố cục phức tạp."}))
+            }
+            "so_sanh_tai_lieu" => {
+                let dai_b64 = ["tep_base64", "tep_2_base64"].iter().map(|k| ts.get(*k).and_then(Value::as_str).map_or(0, str::len)).sum::<usize>();
+                if dai_b64 > TRAN_B64 {
+                    return Err("Tổng hai tệp vượt trần đầu vào.".into());
+                }
+                let (a, b) = (tep(&ts, "tep_base64")?, tep(&ts, "tep_2_base64")?);
+                if a.len() + b.len() > ooxml::TRAN_TEP {
+                    return Err("Tổng hai tệp vượt trần đầu vào.".into());
+                }
+                let mut v = soan_office::so_sanh_tai_lieu(&a, &b)?;
+                v["ok"] = json!(true);
+                Ok(v)
+            }
+            "ghep_tai_lieu" => {
+                let ds = ts.get("tep_base64_list").and_then(Value::as_array).ok_or("Thiếu danh sách tệp để ghép.")?;
+                if !(2..=10).contains(&ds.len()) {
+                    return Err("Cần từ 2 đến 10 tài liệu để ghép.".into());
+                }
+                if ds.iter().map(|x| x.as_str().map_or(0, str::len)).sum::<usize>() > TRAN_B64 {
+                    return Err("Tổng các tệp ghép vượt trần đầu vào.".into());
+                }
+                let (mut cac_tep, mut tong) = (Vec::with_capacity(ds.len()), 0_usize);
+                for x in ds {
+                    let t = giai_ma_b64(x.as_str().unwrap_or(""))?;
+                    tong += t.len();
+                    if tong > ooxml::TRAN_TEP {
+                        return Err("Tổng các tệp ghép vượt trần đầu vào.".into());
+                    }
+                    cac_tep.push(t);
+                }
+                let t = soan_office::ghep_tai_lieu(&cac_tep)?;
+                Ok(json!({"ok": true, "ten_tep": ten_tep(&ts, "tai-lieu", ".docx"), "tep_base64": STANDARD.encode(t),
+                    "ghi_chu": "Dựng lại DOCX từ nội dung đã đọc; không bảo toàn ảnh, macro hay bố cục phức tạp."}))
+            }
             _ => Err("Không có hành động này.".into()),
         };
         tokio::task::spawn_blocking(lam).await.map_err(|_| "Không xử lý được tệp này.")?
@@ -231,9 +294,10 @@ impl NguonThucThe for VanPhong {
             json!({"hanh_dong": ten, "mo_ta": mo_ta, "chi_quan_tri": ten.starts_with("office_") || ten == "ocr_anh",
                 "tham_so": {"type": "object", "required": can, "additionalProperties": false, "properties": thuoc}})
         };
-        let chu = |mo_ta: &str, dai: usize| json!({"type": "string", "maxLength": dai, "description": mo_ta});
-        // Tài liệu là đồ riêng: không vào nhật ký.
-        let kin = |mo_ta: &str, dai: usize| json!({"type": "string", "minLength": 1, "maxLength": dai, "bi_mat": true, "description": mo_ta});
+        // Khai báo trần để lõi nhận tham số lớn hơn 8 KB; chuỗi rỗng do module kiểm.
+        let chu = |mo_ta: &str, dai: usize| json!({"type": "string", "description": mo_ta, "maxLength": dai});
+        // Tài liệu là đồ riêng: không vào nhật ký, nhưng vẫn phải khai trần để lõi cho qua tham số lớn.
+        let kin = |mo_ta: &str, dai: usize| json!({"type": "string", "maxLength": dai, "minLength": 1, "bi_mat": true, "description": mo_ta});
         let ten = chu("Tên tệp muốn đặt", 100);
         let muc = |ma: &str, ten: &str, rui_ro: &str, tn: Value| json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "rui_ro_mac_dinh": rui_ro, "tinh_nang": tn});
         let mut ds = vec![muc("tai_lieu", "Đọc và soạn tài liệu", "doc", json!([
@@ -242,6 +306,17 @@ impl NguonThucThe for VanPhong {
                 "toan": {"type": "string", "enum": ["unicode", "latex"], "description": "Cách ghi công thức"}}), &["anh_base64"]),
             hd("dung_word", "Soạn tệp Word từ Markdown", json!({"markdown": kin("Nội dung Markdown", TRAN_CHU), "ten_tep": ten}), &["markdown"]),
             hd("dung_excel", "Soạn tệp Excel từ bảng", json!({"bang": kin("Bảng Markdown, bảng chép từ Excel, hoặc cột ngăn bằng dấu chấm phẩy; dòng đầu là tiêu đề", TRAN_CHU), "ten_tep": ten}), &["bang"]),
+            hd("thay_cum_tu", "Thay chuỗi nguyên văn trên nội dung đã đọc, trả số lần thay và DOCX dựng lại từ nội dung (không bảo toàn ảnh, macro, bố cục phức tạp)", json!({"tep_base64": kin("Tệp mã base64", TRAN_B64),
+                "tim": kin("Chuỗi cần tìm, nguyên văn, không phải biểu thức chính quy", TRAN_CHU),
+                "thay": {"type": "string", "maxLength": TRAN_CHU, "bi_mat": true, "description": "Chuỗi thay vào, được để rỗng để xoá"}, "ten_tep": ten}), &["tep_base64", "tim"]),
+            hd("thong_ke", "Thống kê ký tự Unicode, từ, dòng, đoạn và tiêu đề trên nội dung Markdown đã đọc", json!({"tep_base64": kin("Tệp mã base64", TRAN_B64)}), &["tep_base64"]),
+            hd("thong_tin_tep", "Nhận diện DOCX, XLSX hay PPTX từ gói OOXML và trả loại, dung lượng cùng cấu trúc đọc được", json!({"tep_base64": kin("Tệp mã base64", TRAN_B64)}), &["tep_base64"]),
+            hd("cat_theo_tieu_de", "Cắt một mục theo tiêu đề Markdown, gồm tiêu đề con, trả DOCX dựng lại từ nội dung; tiêu đề trùng phải chỉ rõ lần", json!({"tep_base64": kin("Tệp mã base64", TRAN_B64),
+                "tieu_de": kin("Chữ của tiêu đề cần cắt", 1000), "lan": {"type": "integer", "minimum": 1, "description": "Lần xuất hiện thứ mấy khi tiêu đề trùng, tính từ 1"}, "ten_tep": ten}), &["tep_base64", "tieu_de"]),
+            hd("so_sanh_tai_lieu", "So sánh hai tài liệu theo dòng, trả dòng thêm và bớt kèm vị trí; kết quả lớn bị rút gọn và báo rõ", json!({"tep_base64": kin("Tệp thứ nhất mã base64", TRAN_B64),
+                "tep_2_base64": kin("Tệp thứ hai mã base64", TRAN_B64)}), &["tep_base64", "tep_2_base64"]),
+            hd("ghep_tai_lieu", "Ghép 2 đến 10 tài liệu theo đúng thứ tự thành một DOCX dựng lại từ nội dung", json!({"tep_base64_list": {"type": "array", "minItems": 2, "maxItems": 10,
+                "items": kin("Tệp mã base64", TRAN_B64), "description": "Các tệp theo thứ tự muốn ghép"}, "ten_tep": ten}), &["tep_base64_list"]),
         ]))];
         if self.office.is_some() {
             let lenh = |ds: &[&str]| -> Vec<Value> {

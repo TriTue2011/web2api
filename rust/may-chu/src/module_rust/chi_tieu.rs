@@ -49,14 +49,6 @@ CREATE TABLE IF NOT EXISTS giai_chi (id INTEGER PRIMARY KEY AUTOINCREMENT, so_id
     tong_tam_ung INTEGER NOT NULL, tong_chi INTEGER NOT NULL, so_du INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS canh_bao_da_gui (so_id INTEGER NOT NULL, thang TEXT NOT NULL, khoa TEXT NOT NULL, nguong REAL NOT NULL,
     thoi_gian TEXT NOT NULL, PRIMARY KEY (so_id, thang, khoa, nguong));
-CREATE TABLE IF NOT EXISTS chia_se (id INTEGER PRIMARY KEY AUTOINCREMENT, chu TEXT NOT NULL, khach TEXT NOT NULL,
-    trang_thai TEXT NOT NULL CHECK (trang_thai IN ('cho', 'dang', 'da_roi')), tao_luc TEXT NOT NULL, cap_nhat TEXT NOT NULL,
-    ma TEXT);
-CREATE UNIQUE INDEX IF NOT EXISTS chia_se_chu_dang ON chia_se (chu) WHERE trang_thai = 'dang';
-CREATE UNIQUE INDEX IF NOT EXISTS chia_se_khach_dang ON chia_se (khach) WHERE trang_thai = 'dang';
-DROP INDEX IF EXISTS chia_se_chu_cho;
-DROP INDEX IF EXISTS chia_se_khach_cho;
-CREATE UNIQUE INDEX IF NOT EXISTS chia_se_cap_cho ON chia_se (chu, khach) WHERE trang_thai = 'cho';
 ";
 
 /// Hũ của sổ mới: tên, tỷ lệ %, thứ tự bị rút bù, thứ tự hứng chi phí đặc biệt. Người dùng sửa, thêm, xoá tự do.
@@ -301,8 +293,6 @@ impl NganSach {
 /// Sổ đang mở của đúng một người, trong một giao dịch.
 struct So<'a> {
     tx: &'a Transaction<'a>,
-    /// Danh tính người thực hiện, tách khỏi khóa sổ hiệu lực `id`.
-    nguoi: String,
     id: i64,
     ten: String,
     luong: i64,
@@ -314,21 +304,20 @@ struct So<'a> {
 impl<'a> So<'a> {
     fn mo(tx: &'a Transaction<'a>, nguoi: &str) -> Kq<Self> {
         let bay_gio = Utc::now().with_timezone(&NHA);
-        tao_so_neu_chua(tx, nguoi, &bay_gio)?;
-        // Người nhận lời mở sổ của chủ; mọi truy vấn nghiệp vụ vẫn theo đúng một so_id này.
-        let chu_so: String = tx
-            .query_row(
-                "SELECT chu FROM chia_se WHERE khach=?1 AND trang_thai='dang'",
-                [nguoi],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or_else(|| nguoi.to_string());
-        tao_so_neu_chua(tx, &chu_so, &bay_gio)?;
-        let so = tx.query_row("SELECT id, ten, luong, ngay_bat_dau, nguong FROM so WHERE chu=?1", [&chu_so], |r| {
+        if tx.query_row("SELECT 1 FROM so WHERE chu=?1", [nguoi], |_| Ok(())).optional()?.is_none() {
+            let luc = bay_gio.to_rfc3339_opts(SecondsFormat::Secs, false);
+            tx.execute("INSERT INTO so (ten, chu, tao_luc) VALUES ('Sổ chi tiêu', ?1, ?2)", params![nguoi, luc])?;
+            let so = tx.last_insert_rowid();
+            for (i, (ten, ty_le, bu, db)) in HU_MAU.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO hu (so_id, ten, ty_le, thu_tu, thu_tu_bu, thu_tu_dac_biet) VALUES (?1,?2,?3,?4,?5,?6)",
+                    params![so, ten, ty_le, i as i64 + 1, bu, db],
+                )?;
+            }
+        }
+        let so = tx.query_row("SELECT id, ten, luong, ngay_bat_dau, nguong FROM so WHERE chu=?1", [nguoi], |r| {
             Ok(Self {
                 tx,
-                nguoi: nguoi.to_string(),
                 id: r.get(0)?,
                 ten: r.get(1)?,
                 luong: r.get(2)?,
@@ -890,7 +879,6 @@ impl<'a> So<'a> {
             "cong_ty_sua" => self.sua_dong(Bang::CongTy, id, ts, ts.get("loai").and_then(Value::as_str)),
             "cong_ty_xoa" => self.xoa("cong_ty", id, " AND giai_chi_id IS NULL"),
             "giai_chi" => self.giai_chi(),
-            "moi_chia_se" | "nhan_chia_se" | "roi_chia_se" => chia_se(self.tx, &self.nguoi, viec, ts),
             _ => hong("Sổ chi tiêu không có hành động đó."),
         }
     }
@@ -929,163 +917,7 @@ fn mo_kho(tep: &Path) -> Kq<Connection> {
     let c = Connection::open(tep)?;
     c.busy_timeout(Duration::from_secs(10))?;
     c.execute_batch(LUOC_DO)?;
-    // Kho cũ chưa có cột mã lời mời ngẫu nhiên: thêm cột và cấp mã cho lời mời đang chờ.
-    let co_ma: bool = c.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('chia_se') WHERE name='ma'",
-        [],
-        |r| r.get::<_, i64>(0),
-    )? > 0;
-    if !co_ma {
-        c.execute("ALTER TABLE chia_se ADD COLUMN ma TEXT", [])?;
-    }
-    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS chia_se_ma ON chia_se (ma) WHERE ma IS NOT NULL", [])?;
-    let thieu_ma: Vec<i64> = {
-        let mut st = c.prepare("SELECT id FROM chia_se WHERE trang_thai='cho' AND ma IS NULL")?;
-        let ds = st.query_map([], |r| r.get(0))?;
-        ds.collect::<Result<_, _>>()?
-    };
-    for id in thieu_ma {
-        c.execute("UPDATE chia_se SET ma=?1 WHERE id=?2", params![ma_ngau_nhien()?, id])?;
-    }
     Ok(c)
-}
-
-fn tao_so_neu_chua(tx: &Transaction<'_>, nguoi: &str, bay_gio: &DateTime<chrono_tz::Tz>) -> Kq<()> {
-    if tx.query_row("SELECT 1 FROM so WHERE chu=?1", [nguoi], |_| Ok(())).optional()?.is_none() {
-        let luc = bay_gio.to_rfc3339_opts(SecondsFormat::Secs, false);
-        tx.execute("INSERT INTO so (ten, chu, tao_luc) VALUES ('Sổ chi tiêu', ?1, ?2)", params![nguoi, luc])?;
-        let so = tx.last_insert_rowid();
-        for (i, (ten, ty_le, bu, db)) in HU_MAU.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO hu (so_id, ten, ty_le, thu_tu, thu_tu_bu, thu_tu_dac_biet) VALUES (?1,?2,?3,?4,?5,?6)",
-                params![so, ten, ty_le, i as i64 + 1, bu, db],
-            )?;
-        }
-    }
-    Ok(())
-}
-
-/// Người này có quan hệ ở trạng thái nêu ra, ở vai chủ hoặc vai khách, hay không.
-fn lien_quan(tx: &Transaction<'_>, nguoi: &str, trang_thai: &str) -> Kq<bool> {
-    Ok(tx.query_row(
-        "SELECT 1 FROM chia_se WHERE trang_thai=?2 AND (chu=?1 OR khach=?1)",
-        params![nguoi, trang_thai],
-        |_| Ok(()),
-    ).optional()?.is_some())
-}
-
-/// Mã lời mời ngẫu nhiên, không lộ thứ tự hay số lời mời của người khác.
-fn ma_ngau_nhien() -> Kq<String> {
-    use std::io::Read;
-    let mut b = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .map_err(|_| Loi::Cau("Chưa tạo được lời mời, thử lại sau.".into()))?;
-    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
-}
-
-/// Ba hành động chia sẻ xét theo danh tính người thực hiện, không theo sổ hiệu lực.
-fn chia_se(tx: &Transaction<'_>, nguoi: &str, viec: &str, ts: &Map<String, Value>) -> Kq<Value> {
-    let luc = Utc::now().with_timezone(&NHA).to_rfc3339_opts(SecondsFormat::Secs, false);
-    match viec {
-        "moi_chia_se" => {
-            let khach = ts.get("nguoi_duoc_moi").and_then(Value::as_str).map(str::trim).unwrap_or("");
-            if khach.is_empty() || khach.chars().count() > 200 {
-                return hong("Cần mã danh tính của người được mời.");
-            }
-            if khach == nguoi {
-                return hong("Không tự mời chính mình chia sẻ sổ.");
-            }
-            // Không xét quan hệ của người được mời lúc mời: lời mời chờ không chặn ai và không
-            // cho người ngoài dò trạng thái chia sẻ của người khác; cặp đang chia sẻ chỉ xét lúc nhận.
-            tao_so_neu_chua(tx, nguoi, &Utc::now().with_timezone(&NHA))?;
-            let da_co: bool = tx.query_row(
-                "SELECT 1 FROM chia_se WHERE chu=?1 AND khach=?2 AND trang_thai='cho'",
-                params![nguoi, khach],
-                |_| Ok(()),
-            ).optional()?.is_some();
-            if !da_co {
-                tx.execute(
-                    "INSERT INTO chia_se (chu, khach, trang_thai, tao_luc, cap_nhat, ma) VALUES (?1,?2,'cho',?3,?3,?4)",
-                    params![nguoi, khach, luc, ma_ngau_nhien()?],
-                )?;
-            }
-            Ok(json!({"da_moi": true, "nguoi_duoc_moi": khach, "trang_thai": "cho",
-                "ghi_chu": "Lời mời đang chờ chưa cấp quyền đọc hay ghi nào; chỉ đúng người được mời nhận lời thì hai người mới chung sổ của người mời."}))
-        }
-        "nhan_chia_se" => {
-            if ts.get("xac_nhan") != Some(&json!(true)) {
-                let ds: Vec<Value> = {
-                    let mut st = tx.prepare(
-                        "SELECT ma, chu FROM chia_se WHERE khach=?1 AND trang_thai='cho' ORDER BY id",
-                    )?;
-                    let dong = st.query_map([nguoi], |r| {
-                        Ok(json!({"ma_loi_moi": r.get::<_, Option<String>>(0)?, "nguoi_moi": r.get::<_, String>(1)?}))
-                    })?;
-                    dong.collect::<Result<_, _>>()?
-                };
-                let Some(dau) = ds.first() else {
-                    return hong("Không có lời mời chia sẻ nào đang chờ bạn.");
-                };
-                return Ok(json!({"co_loi_moi": true, "ma_loi_moi": dau["ma_loi_moi"], "nguoi_moi": dau["nguoi_moi"],
-                    "loi_moi": ds, "trang_thai": "cho",
-                    "ghi_chu": "Nhận lời thì bạn cùng đọc, ghi trên sổ của người mời; sổ riêng của bạn giữ nguyên và trở lại khi rời. Gọi lại với xac_nhan=true và đúng ma_loi_moi của lời mời muốn nhận."}));
-            }
-            // Chỉ nhận đúng lời mời đã xem, tra theo mã ngẫu nhiên của chính lời mời đó.
-            let Some(ma) = ts.get("ma_loi_moi").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
-                return hong("Thiếu ma_loi_moi: hãy xem lời mời rồi nhận với đúng mã đó.");
-            };
-            let moi: Option<(i64, String)> = tx.query_row(
-                "SELECT id, chu FROM chia_se WHERE khach=?1 AND trang_thai='cho' AND ma=?2",
-                params![nguoi, ma],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            ).optional()?;
-            let Some((id, chu)) = moi else {
-                return hong("Lời mời không còn hợp lệ.");
-            };
-            // Mỗi người tối đa một cặp đang chia sẻ; lỗi chung không lộ trạng thái của ai.
-            if lien_quan(tx, &chu, "dang")? || lien_quan(tx, nguoi, "dang")? {
-                return hong("Lời mời không còn hợp lệ.");
-            }
-            tao_so_neu_chua(tx, nguoi, &Utc::now().with_timezone(&NHA))?;
-            let doi = tx.execute(
-                "UPDATE chia_se SET trang_thai='dang', cap_nhat=?1 WHERE id=?2 AND khach=?3 AND trang_thai='cho'",
-                params![luc, id, nguoi],
-            )?;
-            if doi == 0 {
-                return hong("Lời mời không còn hợp lệ.");
-            }
-            // Lời mời chờ khác của hai người hết hiệu lực, không nhận lại được sau khi rời cặp này.
-            tx.execute(
-                "UPDATE chia_se SET trang_thai='da_roi', cap_nhat=?1
-                 WHERE trang_thai='cho' AND id<>?2 AND (chu IN (?3, ?4) OR khach IN (?3, ?4))",
-                params![luc, id, chu, nguoi],
-            )?;
-            Ok(json!({"da_nhan": true, "nguoi_moi": chu, "trang_thai": "dang"}))
-        }
-        "roi_chia_se" => {
-            // Rời cặp đang chia sẻ thì mọi lời mời chờ dính tới cả hai phía cũng hết hiệu lực,
-            // không để lời mời cũ tự khôi phục quyền sau khi rời.
-            let cap: Option<(String, String)> = tx.query_row(
-                "SELECT chu, khach FROM chia_se WHERE trang_thai='dang' AND (chu=?1 OR khach=?1)",
-                [nguoi],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            ).optional()?;
-            let (chu, khach) = cap.unwrap_or_else(|| (nguoi.to_string(), nguoi.to_string()));
-            let doi = tx.execute(
-                "UPDATE chia_se SET trang_thai='da_roi', cap_nhat=?1
-                 WHERE trang_thai IN ('cho', 'dang')
-                   AND (chu IN (?2, ?3, ?4) OR khach IN (?2, ?3, ?4))",
-                params![luc, nguoi, chu, khach],
-            )?;
-            if doi == 0 {
-                return hong("Bạn không đang chia sẻ sổ với ai.");
-            }
-            Ok(json!({"da_roi": true,
-                "ghi_chu": "Quyền chung đã chấm dứt ngay; chủ giữ sổ gốc, người nhận trở về sổ riêng cũ nguyên vẹn."}))
-        }
-        _ => hong("Sổ chi tiêu không có hành động đó."),
-    }
 }
 
 /// Một hành động trên sổ của `nguoi`: trọn vẹn hoặc không có gì đổi.
@@ -1118,12 +950,7 @@ impl ModuleRust for ChiTieu {
 
 /// Khai báo hành động. Nội dung tiền bạc khai `bi_mat` để lõi che khi ghi nhật ký và hàng chờ duyệt.
 fn khai(tien_to: &str) -> Vec<Value> {
-    let hd = |ten: &str, mo_ta: &str, mut thuoc: Value, can: &[&str]| {
-        // Nhận lời phải nêu đúng mã lời mời đã xem; xem lời mời thì không bắt buộc.
-        if ten == "nhan_chia_se" {
-            thuoc["ma_loi_moi"] = json!({"type": "string", "minLength": 1,
-                "description": "Mã lời mời đang chờ; bắt buộc khi xac_nhan=true, lấy từ lượt xem lời mời"});
-        }
+    let hd = |ten: &str, mo_ta: &str, thuoc: Value, can: &[&str]| {
         json!({"hanh_dong": ten, "mo_ta": mo_ta, "tham_so": {"type": "object", "required": can, "additionalProperties": false, "properties": thuoc}})
     };
     let (id, chu, so) = (json!({"type": "integer"}), json!({"type": "string", "bi_mat": true}), json!({"type": "number", "bi_mat": true}));
@@ -1170,12 +997,6 @@ fn khai(tien_to: &str) -> Vec<Value> {
             json!({"id": id, "loai": {"type": "string", "enum": ["tam_ung", "chi"]}, "so_tien": so, "mo_ta": chu}), &["id"]),
         hd("cong_ty_xoa", "Xoá giao dịch công ty chưa giải chi", json!({"id": id}), &["id"]),
         hd("giai_chi", "Chốt mọi giao dịch công ty đang mở thành một kỳ giải chi", json!({}), &[]),
-        hd("moi_chia_se", "Mời một người dùng chung sổ của mình; lời mời đang chờ chưa cấp quyền đọc hay ghi nào, chỉ đúng người được mời nhận lời thì hai người mới cùng đọc, ghi trên sổ này",
-            json!({"nguoi_duoc_moi": {"type": "string", "bi_mat": true, "description": "Mã danh tính của người được mời"}}), &["nguoi_duoc_moi"]),
-        hd("nhan_chia_se", "Xem lời mời chia sẻ đang chờ gửi cho mình (chỉ nêu người mời, không lộ nội dung tài chính); gọi lại với xac_nhan=true để nhận, khi đó cùng đọc, ghi trên sổ của người mời và sổ riêng của mình giữ nguyên",
-            json!({"xac_nhan": {"type": "boolean", "description": "Chỉ đặt true khi người dùng đồng ý nhận lời"}}), &[]),
-        hd("roi_chia_se", "Rời sổ chung hoặc huỷ lời mời đang chờ: quyền chung chấm dứt ngay, chủ giữ sổ gốc, người nhận trở về sổ riêng cũ nguyên vẹn, không sao chép hay gộp dữ liệu",
-            json!({}), &[]),
     ]);
     let muc = |ma: &str, ten: &str, tn: Value| {
         json!({"id": format!("{tien_to}.{ma}"), "ten": ten, "loai": "cong_cu", "thuoc_tinh": {}, "tinh_nang": tn, "rui_ro_mac_dinh": ma})
