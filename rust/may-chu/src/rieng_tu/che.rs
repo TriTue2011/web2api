@@ -3,7 +3,7 @@
 //! Chỉ thay những thứ nhận ra được bằng CẤU TRÚC (số có kiểm tra, dạng địa chỉ, chuỗi ngẫu nhiên) và cụm chủ nhà tự khai. Tên người,
 //! địa chỉ viết bằng lời thì máy không tự nhận ra được: phải khai.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex, RegexBuilder};
@@ -19,7 +19,8 @@ static MAU: LazyLock<Regex> = LazyLock::new(|| {
         r#"|(?i:(?:mật\s*khẩu|mat[_ ]?khau)(?:\s+[\p{L}\d]{1,15}){0,3}?|password|passwd|passcode|otp|pin)["']?\s*(?:là|:|=)\s*["']?(?P<MAT_KHAU>[^\s"',;]{4,128})"#,
         r"|(?P<EMAIL>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})",
         r"|(?P<MAC>[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})",
-        r"|(?P<IP>(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3})",
+        // 127.x máy nào cũng giống nhau, không cho biết gì về nhà; che nó chỉ làm AI viết mã sai.
+        r"|(?P<IP>(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3})",
         r"|(?P<VI_TRI>-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,})",
         r"|(?P<SDT>\+\d(?:[ .-]?\d){8,14}|0[235789](?:[ .-]?\d){8,9})",
         r"|(?P<SO>\d(?:[ -]?\d){11,18})",
@@ -76,6 +77,8 @@ pub struct Bang {
     /// nhãn → giá trị thật.
     that: BTreeMap<String, String>,
     dem: BTreeMap<&'static str, usize>,
+    /// Nhãn đã nằm sẵn trong chữ của khách: không cấp trùng, không thì lúc điền lại chữ của khách bị đổi thành giá trị khác.
+    san: BTreeSet<String>,
 }
 
 impl Bang {
@@ -111,14 +114,19 @@ impl Bang {
         if let Some((n, _)) = self.that.iter().find(|(n, v)| *v == that && n.starts_with(loai)) {
             return format!("[[{n}]]");
         }
-        let so = self.dem.entry(loai).or_default();
-        *so += 1;
-        let n = format!("{loai}_{so}");
+        let mut so = self.dem.get(loai).copied().unwrap_or(0) + 1;
+        let mut n = format!("{loai}_{so}");
+        while self.san.contains(&n) || self.that.contains_key(&n) {
+            so += 1;
+            n = format!("{loai}_{so}");
+        }
+        *self.dem.entry(loai).or_default() += 1;
         self.that.insert(n.clone(), that.to_string());
         format!("[[{n}]]")
     }
 
     pub fn che(&mut self, s: &str) -> String {
+        self.san.extend(NHAN.captures_iter(s).map(|c| c[1].to_string()));
         let mut ra = s.to_string();
         for (r, thoat) in self.rieng.clone() {
             ra = thay(&r, &ra, |c| {
@@ -349,6 +357,15 @@ mod tests {
             assert_eq!(che(cau).1, cau);
         }
         assert_eq!(che("mật khẩu wifi nhà em là Conmeo@123 nhé").1, "mật khẩu wifi nhà em là [[MAT_KHAU_1]] nhé");
+    }
+
+    #[test]
+    fn nhan_co_san_trong_cau_hoi_khong_bi_cap_trung() {
+        let vao = "chữ [[IP_1]] trong mã là sai, máy thật là 10.0.0.1 và 10.0.0.2, nghe ở 127.0.0.1:80";
+        let (b, da) = che(vao);
+        assert_eq!(da, "chữ [[IP_1]] trong mã là sai, máy thật là [[IP_2]] và [[IP_3]], nghe ở 127.0.0.1:80");
+        assert_eq!(b.dien(&da, false), vao);
+        assert_eq!(b.dem(), json!({"IP": 2}));
     }
 
     #[test]
