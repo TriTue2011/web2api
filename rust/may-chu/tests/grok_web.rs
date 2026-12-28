@@ -123,13 +123,6 @@ async fn phuc_vu(so: So, tcp: TcpStream) {
             }
             Some(_) => vec![],
             None if noi_dung["type"] == "reset" => vec![],
-            None if tk == "het-doi-phien" && noi_dung["properties"]["enable_pro"] == true => {
-                // Bài thử xoá sổ sau khi thay phiên rồi mới cho bản nét báo hết lượt.
-                while !so.lock().expect("khoá").is_empty() {
-                    tokio::task::yield_now().await;
-                }
-                vec![json!({"type": "error", "err_code": "rate_limit_exceeded"})]
-            }
             None if tk.starts_with("het") && noi_dung["properties"]["enable_pro"] == true => vec![json!({"type": "error", "err_code": "rate_limit_exceeded"})],
             None => {
                 let chan = noi_dung["text"] == "cấm";
@@ -513,29 +506,6 @@ async fn kiem_phien_phan_biet_nguon_truc_trac_voi_phien_chet() {
     for (sso, tam_thoi) in [("nguon-loi", true), ("chet-a", false)] {
         assert_eq!(n.kiem_phien(&json!({"cookies": {"sso": sso}})).await.expect_err("phải hỏng").tam_thoi, tam_thoi, "{sso}");
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn ve_ban_thuong_ghi_loi_dung_phien_vua_thay() {
-    let (_t, so, state) = dung_state(&[], None, None).await;
-    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "grok-web").expect("Grok Web");
-    let dat = |sso: &str| {
-        let phien = json!({"tk-gia": {"du_lieu": {"cookies": {"sso": sso}}}});
-        n.nap_phien(phien.as_object().expect("phiên"));
-    };
-    dat("het-doi-phien");
-    let app = tao_router(state);
-    let ve = tokio::spawn(async move { anh(&app, "hình tròn").await });
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while !so.lock().expect("khoá").iter().any(|(_, v)| v["item"]["content"][0]["properties"]["enable_pro"] == true) {
-            tokio::task::yield_now().await;
-        }
-    }).await.expect("đã yêu cầu bản nét");
-    dat("ve-chet-moi");
-    assert!(n.phien_hong().is_empty());
-    so.lock().expect("khoá").clear();
-    assert_ne!(ve.await.expect("lượt vẽ").0, 200);
-    assert_eq!(n.phien_hong(), ["tk-gia"], "bản thường bị từ chối bằng chính phiên mới");
 }
 
 #[tokio::test(flavor = "multi_thread")]

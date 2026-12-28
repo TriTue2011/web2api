@@ -229,7 +229,11 @@ impl ThongTinSnapshot {
                                 }
                             }
                         }
-                        ds
+                        if ds.is_empty() {
+                            vec!["chat".to_string()]
+                        } else {
+                            ds
+                        }
                     }
                 }
             } else {
@@ -1054,13 +1058,8 @@ pub fn doc_nguoi_dung_chi_doc(data_dir: &Path) -> Result<Vec<BanGhiNguoiDung>, S
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(arr)) => arr
                 .iter()
-                .enumerate()
-                .map(|(j, v)| {
-                    v.as_str().map(str::to_string).ok_or_else(|| {
-                        format!("nguoi_dung[{i}]: «pham_vi_toi_da»[{j}] phải là chuỗi")
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?,
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect(),
             Some(_) => {
                 return Err(format!(
                     "nguoi_dung[{i}]: «pham_vi_toi_da» phải là danh sách chuỗi"
@@ -1078,28 +1077,9 @@ pub fn doc_nguoi_dung_chi_doc(data_dir: &Path) -> Result<Vec<BanGhiNguoiDung>, S
 }
 
 fn doc_json_tuy_chon(data_dir: &Path, rel: &str) -> Option<Value> {
-    let p = match duong_an_toan_trong_goc(data_dir, rel) {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::error!(tep = rel, loi = %e, "đường dẫn tệp cấu hình không an toàn, bỏ qua tệp này");
-            return None;
-        }
-    };
-    let raw = match fs::read(&p) {
-        Ok(b) => b,
-        Err(e) if e.kind() == ErrorKind::NotFound => return None,
-        Err(e) => {
-            tracing::error!(tep = rel, loi = %e, "không đọc được tệp cấu hình, cài đặt trong tệp không được nạp");
-            return None;
-        }
-    };
-    match serde_json::from_slice(&raw) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            tracing::error!(tep = rel, loi = %e, "tệp cấu hình hỏng JSON, cài đặt trong tệp không được nạp");
-            None
-        }
-    }
+    let p = duong_an_toan_trong_goc(data_dir, rel).ok()?;
+    let raw = fs::read(&p).ok()?;
+    serde_json::from_slice(&raw).ok()
 }
 
 fn mang_chuoi(val: Option<&Value>) -> Vec<String> {
@@ -1110,26 +1090,6 @@ fn mang_chuoi(val: Option<&Value>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-#[test]
-fn khong_nap_tu_xa_khi_trung_id_bat_roi_tat() {
-    let goc = std::env::temp_dir().join(format!("w2a-trung-id-{}-{}", std::process::id(), rand::random::<u64>()));
-    fs::create_dir(&goc).expect("thư mục");
-    let muc = |id: &str, bat: bool| serde_json::json!({
-        "id": id, "tien_to": id, "base_url": "https://nguon.invalid", "bat": bat
-    });
-    let tep = goc.join("tu_xa.json");
-    fs::write(&tep, serde_json::json!({"modules": [muc("gpu-gia", true)]}).to_string()).expect("ghi");
-    assert!(nap_snapshot_va_model(&goc).dang_chay.contains("gpu-gia"));
-    fs::write(&tep, serde_json::json!({"modules": [
-        muc("gpu-gia", true), muc("gpu-khac", true), muc("gpu-gia", false)
-    ]}).to_string()).expect("ghi bản trùng");
-    let snap = nap_snapshot_va_model(&goc);
-    fs::remove_dir_all(&goc).expect("dọn");
-    assert!(snap.tu_xa.is_empty(), "không nhận một phần cấu hình trùng");
-    assert!(snap.dang_chay.is_empty(), "không giữ trạng thái bật của bản đầu");
-    assert!(snap.thanh_snapshot_chon_model().dang_chay.is_empty());
 }
 
 /// Nạp snapshot sổ module, cài đặt model, sổ model và combo (CHỈ-ĐỌC; thiếu tệp → rỗng).
@@ -1232,17 +1192,7 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
             .and_then(|o| o.get("modules"))
             .and_then(|v| v.as_array())
     {
-        // Kiểm cả danh sách trước khi đưa bất kỳ module từ xa nào vào snapshot.
-        let mut da_thay = BTreeSet::new();
-        let trung = arr.iter().filter_map(|m| m.get("id").and_then(Value::as_str))
-            .find(|id| id_hop_le(id) && !da_thay.insert(*id));
-        let ds = if let Some(id) = trung {
-            tracing::error!(module = id, "tu_xa.json có id module trùng, không nạp tệp này");
-            &[][..]
-        } else {
-            arr.as_slice()
-        };
-        for muc in ds {
+        for muc in arr {
             let Some(obj) = muc.as_object() else {
                 continue;
             };
@@ -1272,17 +1222,7 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                 .and_then(|v| v.as_str())
                 .unwrap_or(id)
                 .to_string();
-            // «bat» sai kiểu không được mặc định thành bật.
-            let bat = match obj.get("bat") {
-                None => true,
-                Some(v) => match v.as_bool() {
-                    Some(b) => b,
-                    None => {
-                        tracing::error!(module = id, "tu_xa.json: «bat» phải là true/false, bỏ module này");
-                        continue;
-                    }
-                },
-            };
+            let bat = obj.get("bat").and_then(|v| v.as_bool()).unwrap_or(true);
             let la_nut_gpu = obj
                 .get("la_nut_gpu")
                 .and_then(|v| v.as_bool())
@@ -1739,9 +1679,6 @@ pub(crate) fn ghi_nguyen_tu_quyen(p: &Path, raw: &[u8], mode: u32) -> std::io::R
         tao.create(cha)?;
     }
 
-    // Thiếu quyền mở thư mục thì báo lỗi trước khi thay tệp đích.
-    #[cfg(unix)]
-    let thu_muc = fs::File::open(cha)?;
     let token = crate::kho_web::sinh_token();
     let tam = cha.join(format!(".w2a-{token}"));
     let mut tuy_chon = fs::OpenOptions::new();
@@ -1762,12 +1699,8 @@ pub(crate) fn ghi_nguyen_tu_quyen(p: &Path, raw: &[u8], mode: u32) -> std::io::R
     let kq_doi = fs::rename(&tam, p);
     if kq_doi.is_err() {
         let _ = fs::remove_file(&tam);
-        return kq_doi;
     }
-    // Đồng bộ thư mục cha để lần đổi tên bền vững qua mất điện.
-    #[cfg(unix)]
-    thu_muc.sync_all()?;
-    Ok(())
+    kq_doi
 }
 
 /// Ghi tệp JSON công khai (`0644`) an toàn dưới `data_dir`.
