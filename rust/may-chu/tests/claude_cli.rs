@@ -916,14 +916,40 @@ async fn moi_tai_khoan_het_tra_429_va_moc_som_nhat() {
 if [ "$tk" = acc0 ]; then het {muon}; fi
 het {som}
 "#));
+    // Yêu cầu mới thay yêu cầu cũ ghi epoch trong câu lỗi: nay ghi giờ Việt Nam của mốc
+    // sớm nhất, không ghi số epoch của mốc nào; mốc sớm nhất vẫn được kiểm đúng như trước.
+    let gio = chrono::DateTime::from_timestamp(som as i64, 0).expect("mốc")
+        .with_timezone(&chrono_tz::Asia::Ho_Chi_Minh);
     for _ in 0..2 {
         let e = a.chat(&than(), false).await.expect_err("hết hạn mức");
         assert_eq!((e.ma, e.code.as_deref()), (429, Some("rate_limit_exceeded")));
-        assert!(e.thong_diep.contains(&som.to_string()));
+        assert!(e.thong_diep.contains(&format!("Mốc hồi sớm nhất: {}.", gio.format("%H:%M ngày %d/%m"))), "{}", e.thong_diep);
+        assert!(!e.thong_diep.contains(&som.to_string()));
         assert!(!e.thong_diep.contains(&muon.to_string()));
     }
     assert_eq!(t.doc("luot"), "acc0\nacc1\n");
     assert!(!a.con_tra_loi());
+}
+
+#[tokio::test]
+async fn moi_tai_khoan_het_bao_gio_viet_nam_va_so_giay_cho() {
+    let t = Tam::moi();
+    let som = 4_102_444_800_u64;
+    let muon = som + 3600;
+    let a = t.dung(2, &format!(r#"
+if [ "$tk" = acc0 ]; then het {muon}; fi
+het {som}
+"#));
+    let truoc = bay_gio();
+    let e = a.chat(&than(), false).await.expect_err("hết hạn mức");
+    let sau = bay_gio();
+    assert_eq!(e.ma, 429);
+    assert!(e.thong_diep.contains("Mốc hồi sớm nhất: 07:00 ngày 01/01."));
+    assert!(!e.thong_diep.as_bytes().windows(10).any(|d| d.iter().all(u8::is_ascii_digit)));
+    let (_, gia_tri) = e.tieu_de.iter().find(|(ten, _)| ten.eq_ignore_ascii_case("Retry-After")).expect("tiêu đề Retry-After");
+    let giay = gia_tri.parse::<u64>().expect("số giây chờ");
+    assert!(giay > 0);
+    assert!((som - sau..=som - truoc).contains(&giay));
 }
 
 #[tokio::test]

@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,12 +19,7 @@ use may_chu::cau_hinh::CauHinh;
 use may_chu::crypto::{
     BoBamSha256, BoGiaiMaKhoa, PHIEN_BAN_MA_HOA, TIEN_TO_MA_HOA,
 };
-use may_chu::kho::{
-    doc_admin_key_chi_doc, duong_an_toan_trong_goc, kiem_tra_tep_khoa_chinh, tinh_aad,
-};
-use may_chu::ssrf::{kiem_va_phan_giai_url, la_ip_hop_le};
-use may_chu::xac_thuc::{BoDemDongThoi, DanhTinh, LoaiNguoiGoi, kiem_tra_pham_vi};
-use may_chu::{AppState, phien_ban, tao_router};
+use may_chu::{AppState, tao_router};
 
 const KHOA_QT_GIA: &str = "khoa-quan-tri-gia-0001";
 const KHOA_KHACH_1: &str = "w2a_0000000000000000000000000000000000000000001";
@@ -436,6 +430,299 @@ async fn test_noi_chuan_hoa_tieng_viet_truoc_khi_gui_may_giong_noi() {
         assert_eq!(nhan["model"], "tts");
         assert_eq!(nhan.get("language").and_then(Value::as_str), ngon_ngu);
     }
+}
+
+async fn cai_doc_viet_tat(dir: &Path) -> Router {
+    let thu_muc = dir.join("modules").join("doc-viettat");
+    fs::create_dir_all(&thu_muc).expect("tạo thư mục module");
+    fs::write(thu_muc.join("manifest.json"), include_bytes!("../../../modules/doc-viettat/manifest.json")).expect("ghi manifest thật");
+    let app = app_tu_xa(dir);
+    let req = post_json("/api/modules/doc-viettat/cai", KHOA_QT_GIA, json!({"cau_hinh": {}}));
+    let (st, _, v) = doc_json(app.clone().oneshot(req).await.expect("cài module")).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    app
+}
+
+async fn hanh_dong_cach_doc(app: &Router, khoa: Option<&str>, hanh_dong: &str, tham_so: Value) -> (StatusCode, Value) {
+    let mut b = Request::builder().method(Method::POST)
+        .uri("/api/thiet-bi/doc_viettat.chuan_hoa/hanh-dong")
+        .header("Content-Type", "application/json");
+    if let Some(k) = khoa {
+        b = b.header("Authorization", format!("Bearer {k}"));
+    }
+    let req = b.body(Body::from(json!({"hanh_dong": hanh_dong, "tham_so": tham_so, "xac_nhan": true}).to_string())).expect("req");
+    let (st, _, v) = doc_json(app.clone().oneshot(req).await.expect("resp")).await;
+    (st, v)
+}
+
+#[tokio::test]
+async fn test_day_cach_doc_ap_dung_cho_noi_va_con_sau_khoi_dong_lai() {
+    let tmp = ThuMucTam::tao("cach_doc");
+    let dich = dich_gia("/v1/audio/speech", 200, "audio/mpeg", vec![1, 2, 3], None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["noi"]));
+    ghi_khoa_khach(tmp.path(), json!({"khoa":[{"id":"kk1","nhan":"Khách","bat":true,"pham_vi":["noi"],"bam":BAM_1}]}));
+    let app = cai_doc_viet_tat(tmp.path()).await;
+
+    for (hanh_dong, ts) in [
+        ("them_sua_cach_doc", json!({"chu_viet": "HN", "cach_doc": "Hà Nội"})),
+        ("xoa_cach_doc", json!({"chu_viet": "HN"})),
+    ] {
+        assert_eq!(hanh_dong_cach_doc(&app, None, hanh_dong, ts.clone()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(hanh_dong_cach_doc(&app, Some(KHOA_KHACH_1), hanh_dong, ts).await.0, StatusCode::FORBIDDEN);
+    }
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc", json!({"chu_viet": "HN", "cach_doc": "Hà Nội"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "xem_cach_doc", json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v.to_string().contains("Hà Nội"), "{v}");
+
+    let noi = async |app: &Router| {
+        let resp = app.clone().oneshot(post_json("/v1/audio/speech", KHOA_QT_GIA,
+            json!({"model": "txa/tts", "input": "Đi HN và HNX nhé", "language": "vi"}))).await.expect("resp");
+        assert_eq!(resp.status(), StatusCode::OK);
+        dich.thay.lock().expect("lock").pop().expect("máy giọng nói nhận").1["input"].as_str().expect("văn bản").to_string()
+    };
+    let nhan = noi(&app).await;
+    assert!(nhan.contains("Đi Hà Nội và"), "{nhan}");
+    assert!(!nhan.contains("Hà NộiX"), "{nhan}");
+
+    drop(app);
+    let app2 = app_tu_xa(tmp.path());
+    assert!(noi(&app2).await.contains("Đi Hà Nội và"));
+
+    let dai = "x".repeat(81);
+    let (_, v) = hanh_dong_cach_doc(&app2, Some(KHOA_QT_GIA), "them_sua_cach_doc", json!({"chu_viet": dai, "cach_doc": "đọc"})).await;
+    assert!(v.to_string().contains("80"), "{v}");
+    let (_, v) = hanh_dong_cach_doc(&app2, Some(KHOA_QT_GIA), "xoa_cach_doc", json!({"chu_viet": "HN"})).await;
+    assert!(!v.to_string().contains("\"ok\":false"), "{v}");
+    assert_eq!(v["so_cap"], 0, "{v}");
+    let (st, v) = hanh_dong_cach_doc(&app2, Some(KHOA_QT_GIA), "xem_cach_doc", json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["cap"], json!([]), "{v}");
+}
+
+#[tokio::test]
+async fn test_xoa_cach_doc_khoi_phuc_luat_co_san() {
+    let tmp = ThuMucTam::tao("xoa_cach_doc");
+    let dich = dich_gia("/v1/audio/speech", 200, "audio/mpeg", vec![1, 2, 3], None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["noi"]));
+    let app = cai_doc_viet_tat(tmp.path()).await;
+    let noi = async |app: &Router| {
+        let req = post_json("/v1/audio/speech", KHOA_QT_GIA,
+            json!({"model": "txa/tts", "input": "Đi HN và HNX nhé", "language": "vi"}));
+        assert_eq!(app.clone().oneshot(req).await.expect("phản hồi").status(), StatusCode::OK);
+        dich.thay.lock().expect("khoá").pop().expect("máy giọng nói nhận").1["input"].as_str().expect("văn bản").to_string()
+    };
+    let ban_dau = noi(&app).await;
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc",
+        json!({"chu_viet": "HN", "cach_doc": "hồ nước"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["so_cap"], 1, "{v}");
+    let da_day = noi(&app).await;
+    assert!(da_day.starts_with("Đi hồ nước và "), "{da_day}");
+    assert_eq!(da_day.split_once(" và ").unwrap().1, ban_dau.split_once(" và ").unwrap().1);
+    drop(app);
+    let app = app_tu_xa(tmp.path());
+    assert_eq!(noi(&app).await, da_day);
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "xoa_cach_doc", json!({"chu_viet": "HN"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["so_cap"], 0, "{v}");
+    assert_eq!(noi(&app).await, ban_dau);
+}
+
+#[tokio::test]
+async fn test_so_cach_doc_khong_lan_nha_va_khong_can_ma_ngon_ngu() {
+    let tmp = ThuMucTam::tao("cach_doc_long_nhau");
+    let con = tmp.path().join("nha_con");
+    fs::create_dir_all(&con).expect("tạo thư mục con");
+    let dich = dich_gia("/v1/audio/speech", 200, "audio/mpeg", vec![1, 2, 3], None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["noi"]));
+    ghi_tu_xa(&con, dich.cong, Some(&["noi"]));
+    let ngoai = app_tu_xa(tmp.path());
+    let trong = cai_doc_viet_tat(&con).await;
+    let (st, v) = hanh_dong_cach_doc(&trong, Some(KHOA_QT_GIA), "them_sua_cach_doc",
+        json!({"chu_viet": "HN", "cach_doc": "hồ nước"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["so_cap"], 1, "{v}");
+
+    for (app, chu, ngon_ngu, can) in [
+        (&ngoai, "Đi HN", Some("vi"), "Đi Hà Nội"),
+        (&ngoai, "HN", None, "HN"),
+        (&trong, "HN", None, "hồ nước"),
+        (&trong, "**HN**", None, "hồ nước"),
+        (&trong, "HN 2kg", None, "hồ nước 2kg"),
+        (&trong, "HNX 2kg", None, "HNX 2kg"),
+        (&trong, "HN", Some("en"), "HN"),
+        (&trong, "Đi HN", Some("vi"), "Đi hồ nước"),
+    ] {
+        let mut than = json!({"model": "txa/tts", "input": chu});
+        if let Some(ma) = ngon_ngu {
+            than["language"] = json!(ma);
+        }
+        let req = post_json("/v1/audio/speech", KHOA_QT_GIA, than);
+        assert_eq!(app.clone().oneshot(req).await.expect("phản hồi").status(), StatusCode::OK);
+        let (_, nhan, _) = dich.thay.lock().expect("khoá").pop().expect("máy giọng nói nhận");
+        assert_eq!(nhan["input"], can, "{chu}");
+    }
+}
+
+#[tokio::test]
+async fn test_so_cach_doc_khong_ghi_noi_dung_vao_nhat_ky() {
+    let tmp = ThuMucTam::tao("cach_doc_nhat_ky");
+    let app = cai_doc_viet_tat(tmp.path()).await;
+    let chu = "chữ riêng thử nghiệm";
+    let doc = "cách đọc riêng thử nghiệm";
+    for (viec, ts) in [
+        ("them_sua_cach_doc", json!({"chu_viet": chu, "cach_doc": doc})),
+        ("xoa_cach_doc", json!({"chu_viet": chu})),
+    ] {
+        let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), viec, ts).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["ok"], true, "{v}");
+    }
+    let req = Request::builder().method(Method::GET).uri("/api/nhat-ky")
+        .header("Authorization", format!("Bearer {KHOA_QT_GIA}"))
+        .body(Body::empty()).expect("yêu cầu");
+    let (st, _, v) = doc_json(app.oneshot(req).await.expect("nhật ký")).await;
+    assert_eq!(st, StatusCode::OK);
+    let nhat_ky = v.to_string();
+    assert!(!nhat_ky.contains(chu) && !nhat_ky.contains(doc), "nội dung sổ không vào nhật ký");
+}
+
+#[tokio::test]
+async fn test_so_cach_doc_chua_duyet_khong_doi_so() {
+    let tmp = ThuMucTam::tao("cach_doc_duyet");
+    let app = cai_doc_viet_tat(tmp.path()).await;
+    let ts = json!({"chu_viet": "HN", "cach_doc": "hồ nước"});
+    for (viec, tham_so, so_cap) in [
+        ("them_sua_cach_doc", ts.clone(), 0),
+        ("xoa_cach_doc", json!({"chu_viet": "HN"}), 1),
+    ] {
+        if so_cap == 1 {
+            let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc", ts.clone()).await;
+            assert_eq!(st, StatusCode::OK, "{v}");
+            assert_eq!(v["so_cap"], 1, "{v}");
+        }
+        let req = post_json("/api/thiet-bi/doc_viettat.chuan_hoa/hanh-dong", KHOA_QT_GIA,
+            json!({"hanh_dong": viec, "tham_so": tham_so, "xac_nhan": false}));
+        let resp = app.clone().oneshot(req).await.expect("phản hồi");
+        assert!(!resp.status().is_server_error());
+        let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "xem_cach_doc", json!({})).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["so_cap"], so_cap, "{viec} chưa được duyệt");
+    }
+}
+
+#[tokio::test]
+async fn test_so_cach_doc_qua_tran_cap_bao_ro() {
+    let tmp = ThuMucTam::tao("cach_doc_tran");
+    let app = cai_doc_viet_tat(tmp.path()).await;
+    for i in 0..500 {
+        let ts = json!({"chu_viet": format!("CHU{i}"), "cach_doc": "đọc"});
+        let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc", ts).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["so_cap"], i + 1, "{v}");
+    }
+    let (_, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc", json!({"chu_viet": "MOI", "cach_doc": "mới"})).await;
+    assert!(v.to_string().contains("500"), "{v}");
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc", json!({"chu_viet": "CHU0", "cach_doc": "sửa được"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(!v.to_string().contains("\"ok\":false"), "{v}");
+    assert_eq!(v["cach_doc"], "sửa được", "{v}");
+    assert_eq!(v["so_cap"], 500, "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_so_cach_doc_ghi_dong_thoi_tren_nhieu_luong() {
+    let tmp = ThuMucTam::tao("cach_doc_nhieu_luong");
+    let app = cai_doc_viet_tat(tmp.path()).await;
+    let cho = Arc::new(tokio::sync::Barrier::new(20));
+    let mut viec = Vec::new();
+    for i in 0..20 {
+        let app = app.clone();
+        let cho = cho.clone();
+        viec.push(tokio::spawn(async move {
+            cho.wait().await;
+            hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc",
+                json!({"chu_viet": format!("CHU{i}"), "cach_doc": format!("đọc {i}")})).await
+        }));
+    }
+    let mut so_cap = Vec::new();
+    for v in viec {
+        let (st, ket_qua) = v.await.expect("việc ghi");
+        assert_eq!(st, StatusCode::OK, "{ket_qua}");
+        so_cap.push(ket_qua["so_cap"].as_u64().expect("số cặp"));
+    }
+    so_cap.sort_unstable();
+    assert_eq!(so_cap, (1..=20).collect::<Vec<u64>>());
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "xem_cach_doc", json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let cap = v["cap"].as_array().expect("danh sách cặp");
+    assert_eq!(cap.len(), 20);
+    for i in 0..20 {
+        assert!(cap.contains(&json!({"chu_viet": format!("CHU{i}"), "cach_doc": format!("đọc {i}")})));
+    }
+}
+
+#[tokio::test]
+async fn test_so_cach_doc_ghi_cung_luc_va_tep_hong_khong_bi_ghi_de() {
+    let tmp = ThuMucTam::tao("cach_doc_song_song");
+    let dich = dich_gia("/v1/audio/speech", 200, "audio/mpeg", vec![1, 2, 3], None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["noi"]));
+    let app = cai_doc_viet_tat(tmp.path()).await;
+    // Dạy ở dạng dấu tách rời, đọc và xoá bằng dạng NFC vẫn khớp.
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc",
+        json!({"chu_viet": "cafe\u{301}", "cach_doc": "cà phê"})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["chu_viet"], "café", "{v}");
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "xoa_cach_doc", json!({"chu_viet": "café"})).await;
+    assert_eq!((st, v["so_cap"].as_u64()), (StatusCode::OK, Some(0)), "{v}");
+
+    let mut viec = Vec::new();
+    for i in 0..20 {
+        let app = app.clone();
+        viec.push(tokio::spawn(async move {
+            hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc",
+                json!({"chu_viet": format!("CHU{i}"), "cach_doc": "đọc"})).await
+        }));
+    }
+    for v in viec {
+        assert_eq!(v.await.expect("việc ghi").0, StatusCode::OK);
+    }
+    let (st, v) = hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "xem_cach_doc", json!({})).await;
+    assert_eq!((st, v["so_cap"].as_u64()), (StatusCode::OK, Some(20)), "không cặp nào bị mất: {v}");
+
+    fn tim_tep_so(dir: &Path) -> PathBuf {
+        for e in fs::read_dir(dir).expect("đọc thư mục").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                let q = tim_tep_so(&p);
+                if q.exists() {
+                    return q;
+                }
+            } else if p.file_name().is_some_and(|t| t == "cach-doc.json") {
+                return p;
+            }
+        }
+        dir.join("khong-co.json")
+    }
+    let tep = tim_tep_so(tmp.path());
+    assert!(tep.exists(), "phải có tệp sổ");
+    fs::write(&tep, "{hong").expect("làm hỏng tệp sổ");
+    assert_ne!(hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "xem_cach_doc", json!({})).await.0, StatusCode::OK);
+    assert_ne!(hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "them_sua_cach_doc",
+        json!({"chu_viet": "MOI", "cach_doc": "mới"})).await.0, StatusCode::OK);
+    // Hành động trực tiếp vẫn báo lỗi sổ cho chủ nhà.
+    assert_ne!(hanh_dong_cach_doc(&app, Some(KHOA_QT_GIA), "chuan_hoa_doc",
+        json!({"van_ban": "Đi HN nhé"})).await.0, StatusCode::OK);
+    // Đường giọng nói vẫn dùng luật có sẵn khi sổ hỏng.
+    let req = post_json("/v1/audio/speech", KHOA_QT_GIA,
+        json!({"model": "txa/tts", "input": "Đi HN lúc 14h30", "language": "vi"}));
+    let resp = app.clone().oneshot(req).await.expect("phản hồi");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let (_, nhan, _) = dich.thay.lock().expect("khoá").pop().expect("máy giọng nói nhận yêu cầu");
+    assert_eq!(nhan["input"], "Đi Hà Nội lúc 14 giờ 30 phút");
+    assert_eq!(fs::read_to_string(&tep).expect("đọc lại tệp sổ"), "{hong", "tệp hỏng không bị ghi đè");
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 # Tra cứu — công cụ đọc web, thời tiết, tin tức cho trợ lý (`tra-cuu`)
 
-Bốn thiết bị loại `cong_cu`, chỉ đọc, chờ quản trị xác nhận mới dùng được. Chỉ chạy trên lõi Rust.
+Sáu thiết bị loại `cong_cu`, chỉ đọc, chờ quản trị xác nhận mới dùng được. Chỉ chạy trên lõi Rust.
 
 | Thiết bị | Hành động | Nguồn |
 |---|---|---|
@@ -8,6 +8,8 @@ Bốn thiết bị loại `cong_cu`, chỉ đọc, chờ quản trị xác nhậ
 | `tracuu.doc_trang` | `doc`, đọc tiếp bằng `tu` | Trang công khai bất kỳ |
 | `tracuu.thoi_tiet` | `xem`, `canh_bao` | Open-Meteo; trang của Trung tâm Dự báo khí tượng thuỷ văn quốc gia |
 | `tracuu.tin_tuc` | `tin_moi`, `doc_tin` | RSS của VnExpress và Tuổi Trẻ |
+| `tracuu.hoc_lieu` | `bach_khoa`, `doc_bai`, `nghien_cuu` | Wikipedia; arXiv |
+| `tracuu.youtube` | `doc_youtube` | Trang xem và phụ đề YouTube, ưu tiên tiếng Việt thủ công rồi tự động |
 
 ## Giữ an toàn
 
