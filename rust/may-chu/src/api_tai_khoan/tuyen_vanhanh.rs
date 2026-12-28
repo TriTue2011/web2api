@@ -118,16 +118,16 @@ fn tim_email_trong_ban_ghi_module(
     state: &AppState,
     module_id: &str,
     khoa: &str,
-) -> (bool, String) {
+) -> Result<(bool, String), LoiApi> {
     let rel = format!("bi_mat/mo-dun/{module_id}/tai_khoan.json");
-    let Ok(Some(val)) = doc_tep_bi_mat_rel_json(&state.cau_hinh, &rel, state.bo_giai_ma.as_ref())
-    else {
-        return (false, String::new());
+    let loi_doc = || loi(503_u16, "Không đọc được kho tài khoản của module.", "khong_doc_duoc");
+    let val = doc_tep_bi_mat_rel_json(&state.cau_hinh, &rel, state.bo_giai_ma.as_ref())
+        .map_err(|_| loi_doc())?;
+    let Some(val) = val else {
+        return Ok((false, String::new()));
     };
-    let Some(ban_ghi) = val.as_object().and_then(|o| o.get("ban_ghi")) else {
-        return (false, String::new());
-    };
-    match ban_ghi {
+    let ban_ghi = val.get("ban_ghi").ok_or_else(loi_doc)?;
+    Ok(match ban_ghi {
         Value::Object(map) => {
             if let Some(muc) = map.get(khoa) {
                 let email = muc
@@ -156,13 +156,13 @@ fn tim_email_trong_ban_ghi_module(
                         .map(|s| s.trim().to_lowercase())
                         .filter(|s| s.contains('@'))
                         .unwrap_or_default();
-                    return (true, email);
+                    return Ok((true, email));
                 }
             }
             (false, String::new())
         }
-        _ => (false, String::new()),
-    }
+        _ => return Err(loi_doc()),
+    })
 }
 
 fn kiem_khoa_thuoc_module(state: &AppState, module_id: &str, khoa: &str) -> Result<String, LoiApi> {
@@ -173,7 +173,7 @@ fn kiem_khoa_thuoc_module(state: &AppState, module_id: &str, khoa: &str) -> Resu
             "khoa_khong_hop_le",
         ));
     }
-    let (co_trong_mod, email_mod) = tim_email_trong_ban_ghi_module(state, module_id, khoa);
+    let kq_module = tim_email_trong_ban_ghi_module(state, module_id, khoa);
     let co_trong_kp = co_khoa_trong_kho_khoi_phuc(state, module_id, khoa);
     let bg_luu = tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), khoa)?;
     let (co_trong_luu, email_luu) = match bg_luu {
@@ -194,6 +194,11 @@ fn kiem_khoa_thuoc_module(state: &AppState, module_id: &str, khoa: &str) -> Resu
         None => (false, String::new()),
     };
 
+    let (co_trong_mod, email_mod) = match kq_module {
+        Ok(kq) => kq,
+        Err(_) if co_trong_kp || co_trong_luu => return Ok(email_luu),
+        Err(e) => return Err(e),
+    };
     if !co_trong_mod && !co_trong_kp && !co_trong_luu {
         return Err(loi(
             404_u16,
@@ -250,7 +255,7 @@ pub async fn dang_nhap_da_luu(
         let mut ly_do_chot = ly_do_dung_khoi_phuc(&state, module_chot, &id);
         // Người bấm «Kiểm tra lại» sau khi đã xử lý thủ công: gỡ chốt «cần người» (không gỡ chốt «ngừng sau hai lỗi»).
         if dung_moi && kiem_lai && ly_do_chot == Some("can_nguoi") {
-            let _ = xoa_can_nguoi_khoi_phuc(&state, module_chot, &id);
+            xoa_can_nguoi_khoi_phuc(&state, module_chot, &id).map_err(map_loi_ghi_bi_mat)?;
             ly_do_chot = None;
         }
         if let Some(ly_do) = ly_do_chot {
@@ -390,11 +395,12 @@ pub async fn lay_tu_dang_nhap_lai(State(state): State<AppState>, req: Request) -
     let kq: Result<Response, LoiApi> = (|| {
         chan_khach(&state, &req)?;
         let _phien = phien_quan_tri(&state, &req)?;
-        let bat = match doc_tep_bi_mat_rel_json(
+        let doc_res = doc_tep_bi_mat_rel_json(
             &state.cau_hinh,
             REL_TU_DANG_NHAP_LAI,
             state.bo_giai_ma.as_ref(),
-        ) {
+        );
+        let bat = match doc_res {
             Ok(Some(Value::Object(obj))) => match obj.get("bat") {
                 Some(Value::Bool(b)) => *b,
                 Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0_f64),
@@ -404,7 +410,10 @@ pub async fn lay_tu_dang_nhap_lai(State(state): State<AppState>, req: Request) -
                 Some(Value::Array(a)) => !a.is_empty(),
                 Some(Value::Object(m)) => !m.is_empty(),
             },
-            _ => true,
+            Ok(None) => true,
+            Ok(Some(_)) | Err(_) => {
+                return Err(loi(503_u16, "Không đọc được cấu hình tự đăng nhập lại.", "khong_doc_duoc"));
+            }
         };
         Ok(json_tra(json!({ "bat": bat })))
     })();
@@ -521,6 +530,22 @@ pub async fn dan_hang_loat(State(state): State<AppState>, req: Request) -> Respo
 
 // ── 7. POST /api/tai-khoan/dang-nhap-hang-loat/bat-dau ───────────────────────
 
+fn tach_dong_bat_dau(van_ban: &str) -> (Vec<DongDaTach>, Vec<Value>) {
+    let (danh_sach, ds_loi, _) = tach_dong(van_ban, true);
+    let loi_json = ds_loi
+        .into_iter()
+        .map(|l| json!({"dong": l.dong, "loi": l.loi}))
+        .collect();
+    (danh_sach, loi_json)
+}
+
+fn tra_luot(mut thong_tin: Value, ds_loi: Vec<Value>) -> Response {
+    if !ds_loi.is_empty() {
+        thong_tin["loi"] = Value::Array(ds_loi);
+    }
+    json_tra(thong_tin)
+}
+
 pub async fn bat_dau_hang_loat(State(state): State<AppState>, req: Request) -> Response {
     let kq: Result<Response, LoiApi> = async {
         chan_khach(&state, &req)?;
@@ -531,7 +556,7 @@ pub async fn bat_dau_hang_loat(State(state): State<AppState>, req: Request) -> R
         let van_ban = chuoi_tuy_chon_str(&than, "van_ban")?;
         let bo_qua = doc_bo_qua_email(&than)?;
 
-        let (danh_sach, _ds_loi, _bo_trung) = tach_dong(van_ban, true);
+        let (danh_sach, ds_loi) = tach_dong_bat_dau(van_ban);
         let giu: Vec<_> = danh_sach
             .into_iter()
             .filter(|tk| !bo_qua.contains(&tk.email.trim().to_ascii_lowercase()))
@@ -545,7 +570,7 @@ pub async fn bat_dau_hang_loat(State(state): State<AppState>, req: Request) -> R
         }
 
         if may_dang_nhap::module_dang_nhap_tu_dong_duoc(module_id) {
-            return chay_lan_luot(&state, &phien, module_id, &giu);
+            return chay_lan_luot(&state, &phien, module_id, &giu, ds_loi);
         }
         let thong_tin = state.api_tai_khoan.bat_dau_luot_bo_qua(module_id, &giu)?;
         drop(giu);
@@ -577,7 +602,7 @@ pub async fn bat_dau_hang_loat(State(state): State<AppState>, req: Request) -> R
             them,
         );
 
-        Ok(json_tra(thong_tin))
+        Ok(tra_luot(thong_tin, ds_loi))
     }
     .await;
     tra_ket_qua(kq)
@@ -665,7 +690,7 @@ pub async fn dang_nhap_theo_module(State(state): State<AppState>, req: Request) 
                     "khong_co_tai_khoan",
                 ));
             }
-            return chay_lan_luot(&state, &phien, module_so_huu, &danh_sach);
+            return chay_lan_luot(&state, &phien, module_so_huu, &danh_sach, Vec::new());
         }
         Err(loi(
             502_u16,
@@ -689,6 +714,7 @@ fn chay_lan_luot(
     phien: &Option<PhienWeb>,
     module_id: &str,
     danh_sach: &[DongDaTach],
+    ds_loi: Vec<Value>,
 ) -> Result<Response, LoiApi> {
     /// Đóng lượt dù tác vụ kết thúc kiểu nào, để không kẹt «đang chạy» mãi.
     struct DongLuot(AppState, String);
@@ -724,7 +750,7 @@ fn chay_lan_luot(
         let DongLuot(_, luot) = &giu_luot;
         let so = &st.api_tai_khoan;
         let mut da_chay = false;
-        for (i, (kq, cookie)) in da_luu.into_iter().zip(co_cookie).enumerate() {
+        'tai_khoan: for (i, (kq, cookie)) in da_luu.into_iter().zip(co_cookie).enumerate() {
             let (id, ban_ghi) = match kq {
                 _ if cookie => {
                     so.ghi_dong(luot, i, "bo_qua", "khong_nhan_cookie");
@@ -746,6 +772,10 @@ fn chay_lan_luot(
             if !so.luot_con_chay(luot) {
                 break;
             }
+            if let Some(ly_do) = ly_do_dung_khoi_phuc(&st, &module, &id) {
+                so.ghi_dong(luot, i, "bo_qua", ly_do);
+                continue;
+            }
             da_chay = true;
             so.ghi_dong(luot, i, "dang_chay", "");
             let mut kq = may_dang_nhap::chay_mot_luot(&st, &id, &module, &ban_ghi, false).await;
@@ -761,6 +791,10 @@ fn chay_lan_luot(
                 if !so.luot_con_chay(luot) {
                     break;
                 }
+                if let Some(ly_do) = ly_do_dung_khoi_phuc(&st, &module, &id) {
+                    so.ghi_dong(luot, i, "bo_qua", ly_do);
+                    continue 'tai_khoan;
+                }
                 kq = may_dang_nhap::chay_mot_luot(&st, &id, &module, &ban_ghi, false).await;
             }
             if kq.thanh_cong {
@@ -770,7 +804,10 @@ fn chay_lan_luot(
             }
         }
     });
-    Ok(json_tra(json!({"luot_id": luot_id, "module_id": module_id, "tong": danh_sach.len()})))
+    Ok(tra_luot(
+        json!({"luot_id": luot_id, "module_id": module_id, "tong": danh_sach.len()}),
+        ds_loi,
+    ))
 }
 
 // ── 11. POST /api/tai-khoan/dang-nhap-tu-dong/bat-dau ────────────────────────
@@ -812,7 +849,7 @@ pub async fn bat_dau_tu_dong(State(state): State<AppState>, req: Request) -> Res
         }
 
         let bo_qua = doc_bo_qua_email(&than)?;
-        let danh_sach = if co_tai_khoan {
+        let (danh_sach, ds_loi) = if co_tai_khoan {
             let Some(arr) = than.get("tai_khoan").and_then(Value::as_array) else {
                 return Err(loi(
                     400_u16,
@@ -822,11 +859,10 @@ pub async fn bat_dau_tu_dong(State(state): State<AppState>, req: Request) -> Res
             };
             let (ds, _trung) =
                 tach_danh_sach_tai_khoan(arr).map_err(|msg| loi(400_u16, &msg, "invalid_value"))?;
-            ds
+            (ds, Vec::new())
         } else {
             let van_ban = chuoi_tuy_chon_str(&than, "van_ban")?;
-            let (ds, _ds_loi, _trung) = tach_dong(van_ban, true);
-            ds
+            tach_dong_bat_dau(van_ban)
         };
 
         let giu: Vec<_> = danh_sach
@@ -841,7 +877,7 @@ pub async fn bat_dau_tu_dong(State(state): State<AppState>, req: Request) -> Res
             ));
         }
         if kieu == "truc_tiep" && may_dang_nhap::module_dang_nhap_tu_dong_duoc(module_id) {
-            return chay_lan_luot(&state, &phien, module_id, &giu);
+            return chay_lan_luot(&state, &phien, module_id, &giu, ds_loi);
         }
         drop(giu);
 
