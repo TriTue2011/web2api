@@ -45,6 +45,63 @@ async fn may_ngoai(State(thay): State<Arc<Mutex<Vec<String>>>>, yc: Request) -> 
     }
     match u.path() {
         "/lua" => html(TRANG_LUA),
+        "/w/api.php" if q("srsearch") == "câu riêng giả" => (StatusCode::SERVICE_UNAVAILABLE, "câu riêng giả từ máy ngoài").into_response(),
+        "/w/api.php" if q("action") == "query" && q("list") == "search" && q("srlimit") == "5"
+            && q("format") == "json" && q("formatversion") == "2" => {
+            let ds = match q("srsearch").as_str() {
+                "Hồ & #/?=+" => vec![
+                    json!({"ns": 0, "title": "Hồ Hoàn Kiếm", "pageid": 15360, "snippet": "<span class=\"searchmatch\">Hồ</span> Hoàn Kiếm (…)", "timestamp": "2026-11-12T08:52:04Z"}),
+                    json!({"ns": 0, "title": "Hồ thứ hai", "pageid": 2, "snippet": "<b>Đoạn</b> trích\nthứ hai\u{200b}", "timestamp": "2026-11-12T08:52:04Z"}),
+                ],
+                "nhiều bài" => (1..=6).map(|i| json!({"ns": 0, "title": format!("Bài {i}"), "pageid": i, "snippet": "Trích"})).collect(),
+                "hỏng mở đầu" => vec![json!({"ns": 0, "title": "Bài hỏng", "pageid": 9, "snippet": "Trích còn nguyên"})],
+                "không có" => Vec::new(),
+                _ => return StatusCode::BAD_REQUEST.into_response(),
+            };
+            axum::Json(json!({"query": {"search": ds}})).into_response()
+        }
+        "/api/rest_v1/page/summary/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm" => axum::Json(json!({
+            "type": "standard", "title": "Hồ Hoàn Kiếm", "extract": "Mở đầu bài về hồ.\u{200b}",
+            "content_urls": {"desktop": {"page": "https://vi.wikipedia.org/wiki/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm"}}
+        })).into_response(),
+        "/api/rest_v1/page/summary/A%2FB%3F%23" if u.query().is_none() => axum::Json(json!({
+            "type": "disambiguation", "title": "A/B?#", "extract": "Several meanings.",
+            "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/A/B%3F%23"}}
+        })).into_response(),
+        "/api/rest_v1/page/summary/B%C3%A0i_h%E1%BB%8Fng" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        // Tên đổi hướng: Wikipedia thật trả chuyển hướng sang bài đích, không kèm tên nguồn trong thân.
+        "/api/rest_v1/page/summary/H%E1%BB%93_G%C6%B0%C6%A1m" => (StatusCode::FOUND,
+            [("location", "/api/rest_v1/page/summary/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm")]).into_response(),
+        "/api/rest_v1/page/summary/%C3%9F" => axum::Json(json!({
+            "type": "standard", "title": "ß", "extract": "Eszett.",
+            "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/%C3%9F"}}
+        })).into_response(),
+        "/api/rest_v1/page/summary/Gan_dung" => axum::Json(json!({
+            "type": "standard", "title": "Bài khác", "extract": "Không được lấy đoạn này.",
+            "content_urls": {"desktop": {"page": "https://vi.wikipedia.org/wiki/Khac"}}
+        })).into_response(),
+        "/api/query" if q("search_query") == "all:đề AND all:tài AND all:C#/?=+" && q("max_results") == "1" => {
+            let xml = format!(
+                "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry>\
+                 <id>http://arxiv.org/abs/1907.00124v1</id><title>Bài\nnghiên cứu\u{200b}</title>\
+                 <published>2019-07-01T12:00:00Z</published><summary>{}Phần thừa</summary>\
+                 <author><name>Tác giả A</name></author><author><name>Tác giả B</name></author>\
+                 <author><name>Tác giả C</name></author><author><name>Tác giả D</name></author></entry>\
+                 <entry><id>http://arxiv.org/abs/1907.00125v1</id><title>Bài thứ hai</title>\
+                 <published>2019-07-02T12:00:00Z</published><summary>Khác</summary>\
+                 <author><name>Tác giả E</name></author></entry></feed>", "ạ".repeat(600));
+            ([("content-type", "application/atom+xml; charset=utf-8")], xml).into_response()
+        }
+        "/api/query" if q("search_query") == "all:không AND all:có" && q("max_results") == "5" =>
+            ([("content-type", "application/atom+xml")], "<feed xmlns=\"http://www.w3.org/2005/Atom\"></feed>").into_response(),
+        "/api/query" if q("search_query") == "all:\"machine learning\" AND all:review" && q("max_results") == "5" => {
+            let xml = "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry>\
+                 <id>http://arxiv.org/abs/2001.00001v1</id><title>Machine learning review</title>\
+                 <published>2020-01-01T00:00:00Z</published><summary>Tổng quan.</summary>\
+                 <author><name>Tác giả F</name></author></entry></feed>";
+            ([("content-type", "application/atom+xml")], xml).into_response()
+        }
+        "/api/query" => (StatusCode::SERVICE_UNAVAILABLE, q("search_query")).into_response(),
         "/dai" => html(format!("<title>Dài</title><body><p>{}</p>", "ạ".repeat(7000))),
         "/doi" => {
             let luot = thay.lock().expect("khoá").iter().filter(|d| d.as_str() == "/doi").count();
@@ -111,6 +168,74 @@ async fn may_ngoai(State(thay): State<Arc<Mutex<Vec<String>>>>, yc: Request) -> 
         "/kttv/vi-VN/1/index.html" => html(format!(
             "<a href=\"/kttv/cu-post1.html\">TIN CŨ<label>({})</label></a><a href=\"/kttv/ret-post2.html\" alt=\"x\"><span>TIN KHÔNG KHÍ LẠNH</span><label>({})</label></a>", gio_nha(80), gio_nha(2))),
         "/kttv/ret-post2.html" => html("<form><p>Đêm nay trời rét.</p></form>"),
+        "/Usercontrols/TVPortal.TyGia/pXML.aspx" => ([("content-type", "text/xml")],
+            "<!--For reference only. Only one request every 5 minutes!--><ExrateList><DateTime>12/27/2026 12:38:26 PM</DateTime>\
+             <Exrate CurrencyCode=\"USD\" CurrencyName=\"US DOLLAR\" Buy=\"26,000.00\" Transfer=\"26,100.00\" Sell=\"26,400.00\" />\
+             <Exrate CurrencyCode=\"DKK\" CurrencyName=\"DANISH KRONE\" Buy=\"-\" Transfer=\"3,641.00\" Sell=\"3,800.00\" /></ExrateList>").into_response(),
+        "/v6/latest/USD" => axum::Json(json!({"result": "success", "time_last_update_unix": 1798329751, "base_code": "USD",
+            "rates": {"USD": 1, "XYZ": 2.5, "VND": 26000}})).into_response(),
+        "/" => html("<table class=\"bd_price_home\"><tr><td rowspan=\"2\">ảnh</td><td>VÀNG MIẾNG VRTL BẢO TÍN <br/>MINH CHÂU</td>\
+            <td><b> 999.9 </b><br /> (24k)</td><td><b> 13040 </b></td><td><b> 13440 </b></td></tr></table>\
+            <p>Cập nhật lúc 25/12/2026 09:16</p><p>ĐVT 1 = 1.000 VNĐ</p>"),
+        "/gia-xang-dau/petrolimex/" => html("<table class=\"table table-radius table-hover\"><thead><tr><th>Sản phẩm</th>\
+            <th class=\"text-right\">Vùng 1</th><th class=\"text-right\">Vùng 2</th></tr></thead><tbody>\
+            <tr><th><a href=\"#\">Xăng E10 RON 95 mức 3</a></th><td class=\"text-right\">18.630</td><td class=\"text-right\">19.000</td></tr></tbody></table>"),
+        "/watch" => {
+            let host = yc.headers()["host"].to_str().expect("host").to_string();
+            let track = |lang: &str, kind: &str| json!({"baseUrl": format!("http://{host}/api/timedtext?v={}&lang={lang}&kind={kind}", q("v")),
+                "languageCode": lang, "kind": kind, "name": {"simpleText": lang}});
+            if q("v") == "ddddddddddd" {
+                return html("<html><script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"UNPLAYABLE\"}};</script></html>");
+            }
+            if q("v") == "hhhhhhhhhhh" {
+                return html(r#"<html><script>var ytInitialPlayerResponse = {"playabilityStatus":{"reason":"Cần xác minh tuổi trước khi xem video này","status": "AGE_CHECK_REQUIRED"}}</script></html>"#);
+            }
+            if matches!(q("v").as_str(), "iiiiiiiiiii" | "jjjjjjjjjjj") {
+                let trang = json!({
+                    "playabilityStatus": {"status": "OK"},
+                    "captions": {"playerCaptionsTracklistRenderer": {"captionTracks": [track("vi", "")]}}
+                });
+                return html(format!("<html><script>var ytInitialPlayerResponse = {trang};</script></html>"));
+            }
+            if q("v") == "eeeeeeeeeee" {
+                return html("<html><script>var ytInitialPlayerResponse = {\"captions\":{\"playerCaptionsTracklistRenderer\":{\"captionTracks\":[{hong}]}}};</script></html>");
+            }
+            if q("v") == "ggggggggggg" {
+                return html("<html><script>var ytInitialPlayerResponse = {\"captions\":{\"playerCaptionsTracklistRenderer\":{\"captionTracks\":null,\"khac\":[]}}};</script></html>");
+            }
+            if q("v") == "fffffffffff" {
+                let tracks = json!([track("vi", "")]);
+                return html(format!("<html><script>var ytInitialPlayerResponse = {{\"playabilityStatus\":{{\"status\":\"OK\"}},\"videoDetails\":{{\"title\":\"Cách xử lý captcha và LOGIN_REQUIRED\"}},\"captions\":{{\"playerCaptionsTracklistRenderer\":{{\"captionTracks\":{tracks}}}}}}};</script></html>"));
+            }
+            let tracks = match q("v").as_str() {
+                "aaaaaaaaaaa" => json!([track("en", ""), track("vi", "asr"), track("vi", "")]),
+                "bbbbbbbbbbb" => json!([track("en", ""), track("vi", "asr")]),
+                _ => json!([]),
+            };
+            html(format!("<html><head><title>Video giả - YouTube</title></head><script>var ytInitialPlayerResponse = {{\"videoDetails\":{{\"title\":\"Video giả\"}},\"captions\":{{\"playerCaptionsTracklistRenderer\":{{\"captionTracks\":{tracks}}}}}}};</script></html>"))
+        }
+        "/api/timedtext" if q("fmt") == "json3" => {
+            if q("v") == "iiiiiiiiiii" {
+                return (StatusCode::FOUND, [("location", "/lua")]).into_response();
+            }
+            if q("v") == "jjjjjjjjjjj" {
+                return axum::Json(json!({"events": [
+                    {"tStartMs": 0, "segs": [{"utf8": "Dòng đầu"}]},
+                    null,
+                    {"tStartMs": 1000, "segs": "sai kiểu"},
+                    {"tStartMs": 2000, "segs": [{"utf8": "Dòng cuối"}]}
+                ]})).into_response();
+            }
+            let loi = match (q("lang").as_str(), q("kind").as_str()) {
+                ("vi", "") => "Xin chào các bạn",
+                ("vi", "asr") => "lời tự động",
+                _ => "hello everyone",
+            };
+            axum::Json(json!({"events": [
+                {"tStartMs": 0, "segs": [{"utf8": loi}]},
+                {"tStartMs": 65_000, "segs": [{"utf8": "dòng hai"}, {"utf8": "\n"}]},
+            ]})).into_response()
+        }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -124,19 +249,30 @@ struct Canh {
 
 impl Canh {
     async fn dung(noi: &str) -> Self {
+        Self::dung_voi(noi, Router::new()).await
+    }
+
+    async fn dung_voi(noi: &str, app: Router<Arc<Mutex<Vec<String>>>>) -> Self {
         let thay = Arc::<Mutex<Vec<String>>>::default();
         let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
         let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
-        let app = Router::new().fallback(may_ngoai).with_state(thay.clone());
+        let app = app.fallback(may_ngoai).with_state(thay.clone());
         tokio::spawn(async move { axum::serve(nghe, app).await });
         let tam = Tam::tao(&["tra-cuu", "tro-ly"]);
         let st = tam.trang_thai();
         let (ma, v) = qt(&st, "POST", "/api/modules/tra-cuu/cai", json!({"cau_hinh": {"goc_thu": goc, "noi_thoi_tiet": noi}})).await;
         assert_eq!(ma, 200, "{v}");
-        for id in ["tim_web", "doc_trang", "thoi_tiet", "tin_tuc"] {
+        for id in ["tim_web", "doc_trang", "thoi_tiet", "tin_tuc", "gia_ca", "am_lich"] {
             assert_eq!(qt(&st, "POST", &format!("/api/thiet-bi/tracuu.{id}/xac-nhan"), json!({})).await.0, 200, "{id}");
         }
         Self { st, tam, goc, thay }
+    }
+
+    async fn hoc_lieu() -> Self {
+        let c = Self::dung("").await;
+        let (ma, v) = qt(&c.st, "POST", "/api/thiet-bi/tracuu.hoc_lieu/xac-nhan", json!({})).await;
+        assert_eq!(ma, 200, "{v}");
+        c
     }
 
     async fn lam(&self, muc: &str, viec: &str, ts: Value) -> (u16, Value) {
@@ -221,7 +357,8 @@ async fn khong_khoa_401_khoa_khach_403() {
     let c = Canh::dung("").await;
     let khach = khoa_khach(&c.tam);
     let viec = [("tim_web", "tim", json!({"cau_hoi": "x"})), ("doc_trang", "doc", json!({"dia_chi": format!("{}/lua", c.goc)})), ("thoi_tiet", "xem", json!({"noi": "Đà Lạt"})),
-        ("thoi_tiet", "canh_bao", json!({})), ("tin_tuc", "tin_moi", json!({})), ("tin_tuc", "doc_tin", json!({"tieu_de": "x"}))];
+        ("thoi_tiet", "canh_bao", json!({})), ("tin_tuc", "tin_moi", json!({})), ("tin_tuc", "doc_tin", json!({"tieu_de": "x"})),
+        ("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/aaaaaaaaaaa"}))];
     for (muc, hd, ts) in &viec {
         let (d, than) = (format!("/api/thiet-bi/tracuu.{muc}/hanh-dong"), json!({"hanh_dong": hd, "tham_so": ts}));
         assert_eq!(goi(&c.st, "POST", &d, None, than.clone()).await.0, 401, "{hd}");
@@ -236,6 +373,389 @@ async fn khong_khoa_401_khoa_khach_403() {
         assert_eq!(goi(&c.st, "POST", &d, Some(&khoa), than).await.0, 403, "{hd}");
     }
     assert!(c.da_thay().is_empty(), "bị từ chối thì không gọi ra ngoài");
+}
+
+#[tokio::test]
+async fn hoc_lieu_khong_khoa_401_khoa_khach_403() {
+    let c = Canh::hoc_lieu().await;
+    let khach = khoa_khach(&c.tam);
+    let duong = "/api/thiet-bi/tracuu.hoc_lieu/hanh-dong";
+    let viec = [
+        ("bach_khoa", json!({"cau_hoi": "Hồ & #/?=+"})),
+        ("doc_bai", json!({"tieu_de": "Hồ Hoàn Kiếm"})),
+        ("nghien_cuu", json!({"cau_hoi": "đề tài & C#/?=+", "so": 1})),
+    ];
+    for (hd, ts) in &viec {
+        let than = json!({"hanh_dong": hd, "tham_so": ts});
+        assert_eq!(goi(&c.st, "POST", duong, None, than.clone()).await.0, 401, "{hd}");
+        assert_eq!(goi(&c.st, "POST", duong, Some(&khach), than).await.0, 403, "{hd}");
+    }
+    let khoa = format!("w2a_{}", "q".repeat(43));
+    c.tam.ghi("khoa_khach.json", &json!({"khoa": [{"id": "kh_hoc", "nhan": "khách", "bat": true, "pham_vi": ["thiet_bi:ghi"], "bam": bam_sha256(khoa.as_bytes()), "so_luot": 0}]}));
+    for (hd, ts) in &viec {
+        let than = json!({"hanh_dong": hd, "tham_so": ts});
+        assert_eq!(goi(&c.st, "POST", duong, Some(&khoa), than).await.0, 403, "{hd}");
+    }
+    assert!(c.da_thay().is_empty());
+}
+
+#[tokio::test]
+async fn bach_khoa_bo_the_va_chi_mo_bai_dau() {
+    let c = Canh::hoc_lieu().await;
+    let (ma, v) = c.lam("hoc_lieu", "bach_khoa", json!({"cau_hoi": "Hồ & #/?=+"})).await;
+    assert_eq!((ma, v["nguon_ngoai"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(v["trinh_bay"], "# Wikipedia\n---\n1. Hồ Hoàn Kiếm\n↳ Hồ Hoàn Kiếm (…)\n2. Hồ thứ hai\n↳ Đoạn trích thứ hai\n---\n💡 Mở đầu bài đầu tiên: Mở đầu bài về hồ. — https://vi.wikipedia.org/wiki/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm");
+    let chu = v.to_string();
+    assert!(!chu.contains("<span") && !chu.contains("</span>") && !chu.contains("searchmatch") && !chu.contains("<b>") && !chu.contains('\u{200b}'), "{v}");
+    assert_eq!(c.da_thay(), ["/w/api.php", "/api/rest_v1/page/summary/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm"]);
+
+    let (ma, v) = c.lam("hoc_lieu", "bach_khoa", json!({"cau_hoi": "nhiều bài", "tieng": "vi"})).await;
+    let chu = v["trinh_bay"].as_str().expect("trình bày");
+    assert!(ma == 200 && chu.contains("5. Bài 5") && !chu.contains("Bài 6") && chu.contains("Không thấy đúng bài đầu tiên"), "{v}");
+    assert_eq!(c.da_thay(), ["/w/api.php", "/api/rest_v1/page/summary/B%C3%A0i_1"]);
+
+    let (ma, v) = c.lam("hoc_lieu", "bach_khoa", json!({"cau_hoi": "không có"})).await;
+    assert!(ma == 200 && v["nguon_ngoai"] == true && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Không thấy")), "{v}");
+    assert_eq!(c.da_thay(), ["/w/api.php"]);
+
+    // Mở đầu bài đầu hỏng thì danh sách đã tìm được vẫn còn.
+    let (ma, v) = c.lam("hoc_lieu", "bach_khoa", json!({"cau_hoi": "hỏng mở đầu"})).await;
+    let chu = v["trinh_bay"].as_str().expect("trình bày");
+    assert!(ma == 200 && chu.contains("1. Bài hỏng") && chu.contains("Trích còn nguyên")
+        && chu.contains("Chưa đọc được phần mở đầu"), "{v}");
+}
+
+#[tokio::test]
+async fn doc_bai_dung_tieu_de_tieng_va_duong_dan() {
+    let c = Canh::hoc_lieu().await;
+    let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": "Hồ Hoàn Kiếm"})).await;
+    assert_eq!((ma, v["nguon_ngoai"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(v["tieu_de"], "Hồ Hoàn Kiếm");
+    assert_eq!(v["mo_dau"], "Mở đầu bài về hồ.");
+    assert_eq!(v["dia_chi"], "https://vi.wikipedia.org/wiki/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm");
+    assert_eq!(v["trinh_bay"], "# Wikipedia\n---\n1. Hồ Hoàn Kiếm\n↳ Mở đầu bài về hồ.\n---\n💡 https://vi.wikipedia.org/wiki/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm");
+
+    let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": "A/B?#", "tieng": "en"})).await;
+    assert!(ma == 200 && v["nguon_ngoai"] == true && v["mo_dau"] == "Several meanings.", "{v}");
+    assert_eq!(v["dia_chi"], "https://en.wikipedia.org/wiki/A/B%3F%23");
+    assert!(v["trinh_bay"].as_str().is_some_and(|s| s.contains("Trang định hướng")), "{v}");
+    assert_eq!(c.da_thay(), ["/api/rest_v1/page/summary/H%E1%BB%93_Ho%C3%A0n_Ki%E1%BA%BFm", "/api/rest_v1/page/summary/A%2FB%3F%23"]);
+
+    for ten in ["Khong co", "Gan dung"] {
+        let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": ten})).await;
+        assert!(ma == 200 && v["nguon_ngoai"] == true && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Không thấy")), "{v}");
+        assert!(v["dia_chi"].is_null() && !v.to_string().contains("Không được lấy đoạn này"), "{v}");
+    }
+    assert_eq!(c.da_thay(), ["/api/rest_v1/page/summary/Khong_co", "/api/rest_v1/page/summary/Gan_dung"]);
+
+    // Gạch dưới lặp và dấu tách rời vẫn đúng bài; tên đổi hướng được nhận và báo rõ.
+    for ten in ["Hồ__Hoàn_Kiếm", "Ho\u{302}\u{300}  Hoàn Kiếm"] {
+        let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": ten})).await;
+        assert!(ma == 200 && v["tieu_de"] == "Hồ Hoàn Kiếm" && v["doi_huong_tu"].is_null(), "{ten}: {v}");
+    }
+    let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": "Hồ Gươm"})).await;
+    assert!(ma == 200 && v["tieu_de"] == "Hồ Hoàn Kiếm" && v["doi_huong_tu"] == "Hồ Gươm", "{v}");
+    assert!(v["trinh_bay"].as_str().is_some_and(|s| s.contains("«Hồ Gươm» đổi hướng tới bài này")), "{v}");
+
+    // ß không bị viết hoa thành SS thành tên bài khác.
+    let (ma, v) = c.lam("hoc_lieu", "doc_bai", json!({"tieu_de": "ß", "tieng": "en"})).await;
+    assert!(ma == 200 && v["tieu_de"] == "ß" && v["doi_huong_tu"].is_null(), "{v}");
+}
+
+#[tokio::test]
+async fn hoc_lieu_tu_choi_tham_so_sai_truoc_khi_goi_mang() {
+    let c = Canh::hoc_lieu().await;
+    for (hd, ts) in [
+        ("bach_khoa", json!({"cau_hoi": "x", "tieng": "fr"})),
+        ("doc_bai", json!({"tieu_de": "x", "tieng": "vi.example"})),
+        ("nghien_cuu", json!({"cau_hoi": "x", "so": 0})),
+        ("nghien_cuu", json!({"cau_hoi": "() - \"&\""})),
+        ("nghien_cuu", json!({"cau_hoi": "x", "so": 11})),
+    ] {
+        let (ma, v) = c.lam("hoc_lieu", hd, ts).await;
+        assert!((400..500).contains(&ma) || ma == 502, "{hd}: {ma} {v}");
+    }
+    assert!(c.da_thay().is_empty());
+}
+
+#[tokio::test]
+async fn nghien_cuu_doc_atom_gioi_han_tac_gia_va_ky_tu() {
+    let c = Canh::hoc_lieu().await;
+    let luc = std::time::Instant::now();
+    let (ma, v) = c.lam("hoc_lieu", "nghien_cuu", json!({"cau_hoi": "đề tài & C#/?=+", "so": 1})).await;
+    assert_eq!((ma, v["nguon_ngoai"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(v["trinh_bay"], format!("# arXiv\n---\n1. Bài nghiên cứu (Tác giả A, Tác giả B, Tác giả C và cộng sự, 2019-07-01)\n↳ {} — https://arxiv.org/abs/1907.00124v1", "ạ".repeat(600)));
+    assert_eq!(c.da_thay(), ["/api/query"]);
+
+    let (ma, v) = c.lam("hoc_lieu", "nghien_cuu", json!({"cau_hoi": "không có"})).await;
+    assert!(ma == 200 && v["nguon_ngoai"] == true && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Không thấy")), "{v}");
+    assert!(luc.elapsed() >= std::time::Duration::from_millis(2800), "hai lượt hỏi arXiv quá gần nhau");
+    assert_eq!(c.da_thay(), ["/api/query"]);
+
+    // Cụm trong ngoặc kép giữ nguyên thành một điều kiện tìm, không bị chèn AND vào giữa.
+    let (ma, v) = c.lam("hoc_lieu", "nghien_cuu", json!({"cau_hoi": "\"machine learning\" review"})).await;
+    assert!(ma == 200 && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Machine learning review")), "{v}");
+    assert_eq!(c.da_thay(), ["/api/query"]);
+}
+
+#[tokio::test]
+async fn hoc_lieu_nguon_hong_khong_chep_cau_hoi() {
+    let c = Canh::hoc_lieu().await;
+    for (hd, loi) in [
+        ("bach_khoa", "Không lấy được bài từ Wikipedia, thử lại sau."),
+        ("nghien_cuu", "Không lấy được bài từ arXiv, thử lại sau."),
+    ] {
+        let (ma, v) = c.lam("hoc_lieu", hd, json!({"cau_hoi": "câu riêng giả"})).await;
+        let chu = v.to_string();
+        assert!(ma == 502 && chu.contains(loi) && !chu.contains("câu riêng giả") && !chu.contains("máy ngoài"), "{hd}: {ma} {v}");
+    }
+    assert_eq!(c.da_thay(), ["/w/api.php", "/api/query"]);
+    let nk = qt(&c.st, "GET", "/api/nhat-ky", Value::Null).await.1.to_string();
+    assert!(nk.contains("tracuu.hoc_lieu") && !nk.contains("câu riêng giả"), "{nk}");
+}
+
+#[tokio::test]
+async fn ma_va_ngay_trong_nhu_bo_han_truong() {
+    let c = Canh::dung("").await;
+    for (muc, hd, ts) in [
+        ("gia_ca", "ty_gia", json!({"ma": ""})),
+        ("am_lich", "xem", json!({"ngay": ""})),
+    ] {
+        let (ma, v) = c.lam(muc, hd, ts).await;
+        assert_eq!(ma, 200, "{hd}: {v}");
+        let (ma, mac_dinh) = c.lam(muc, hd, json!({})).await;
+        assert_eq!(ma, 200, "{hd}: {mac_dinh}");
+        assert_eq!(v["trinh_bay"], mac_dinh["trinh_bay"], "{hd}");
+        assert!(v["trinh_bay"].is_string(), "{v}");
+    }
+}
+
+#[tokio::test]
+async fn ty_gia_quoc_te_giu_du_chu_so_le() {
+    let app = Router::new().route("/v6/latest/USD", axum::routing::get(|| async {
+        axum::Json(json!({"result": "success", "time_last_update_unix": 1798329751, "base_code": "USD",
+            "rates": {"USD": 1, "AED": 3.6725}}))
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "ty_gia", json!({"ma": "AED"})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["don_vi"], "1 USD = 3,6725 AED");
+    assert!(v["trinh_bay"].as_str().is_some_and(|s| s.contains("1 USD = 3,6725 AED")), "{v}");
+}
+
+#[tokio::test]
+async fn vang_giu_ca_bang_khi_mot_mat_hang_khong_co_gia() {
+    let app = Router::new().route("/", axum::routing::get(|| async {
+        html("<table class=\"bd_price_home\"><tr><td rowspan=\"2\">ảnh</td><td>Vàng A</td><td>999.9</td>\
+            <td>-</td><td>-</td></tr><tr><td>Vàng B</td><td>999.9</td><td>13040</td><td>13440</td></tr></table>\
+            <p>Cập nhật lúc 25/12/2026 09:16</p><p>ĐVT 1 = 1.000 VNĐ</p>")
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "vang", json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    let chu = v["trinh_bay"].as_str().expect("trình bày");
+    assert!(chu.contains("Vàng A (999.9)\n↳ Mua không có giá · Bán không có giá"), "{v}");
+    assert!(chu.contains("Vàng B (999.9)\n↳ Mua 13.040 · Bán 13.440"), "{v}");
+}
+
+#[tokio::test]
+async fn xang_dau_giu_ca_bang_khi_mot_mat_hang_khong_co_gia() {
+    let app = Router::new().route("/gia-xang-dau/petrolimex/", axum::routing::get(|| async {
+        html("<table class=\"table table-radius table-hover\"><thead><tr><th>Sản phẩm</th>\
+            <th class=\"text-right\">Vùng 1</th><th class=\"text-right\">Vùng 2</th></tr></thead><tbody>\
+            <tr><th><a href=\"#\">Xăng A</a></th><td>-</td><td>-</td></tr>\
+            <tr><th><a href=\"#\">Xăng B</a></th><td>18.630</td><td>19.000</td></tr></tbody></table>")
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "xang_dau", json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    let chu = v["trinh_bay"].as_str().expect("trình bày");
+    assert!(chu.contains("Xăng A\n↳ Vùng 1 không có giá · Vùng 2 không có giá"), "{v}");
+    assert!(chu.contains("Xăng B\n↳ Vùng 1 18.630 · Vùng 2 19.000"), "{v}");
+}
+
+#[tokio::test]
+async fn vang_doc_dau_phay_ngan_nghin() {
+    let app = Router::new().route("/", axum::routing::get(|| async {
+        html("<table class=\"bd_price_home\"><tr><td>Vàng thử</td><td>999.9</td>\
+            <td><b>13,040</b></td><td><b>13,440</b></td></tr></table>\
+            <p>Cập nhật lúc 25/12/2026 09:16</p><p>ĐVT 1 = 1.000 VNĐ</p>")
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "vang", json!({})).await;
+    assert!(ma == 200 && v["trinh_bay"].as_str().is_some_and(|s| s.contains("Mua 13.040 · Bán 13.440 nghìn đồng/chỉ")), "{ma} {v}");
+}
+
+#[tokio::test]
+async fn vang_tu_choi_dong_them_cot_sau_gia_ban() {
+    let app = Router::new().route("/", axum::routing::get(|| async {
+        html("<table class=\"bd_price_home\"><tr><td rowspan=\"2\">ảnh</td><td>Vàng thử</td><td>999.9</td>\
+            <td>13040</td><td>13440</td><td>13500</td></tr></table>\
+            <p>Cập nhật lúc 25/12/2026 09:16</p><p>ĐVT 1 = 1.000 VNĐ</p>")
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "vang", json!({})).await;
+    assert!(ma == 502 && v.to_string().contains("Không đọc được bảng giá vàng"), "{ma} {v}");
+}
+
+#[tokio::test]
+async fn vietcombank_khong_nhan_duoi_ten_thuoc_tinh() {
+    let app = Router::new().route("/Usercontrols/TVPortal.TyGia/pXML.aspx", axum::routing::get(|| async {
+        ([("content-type", "text/xml")],
+            "<ExrateList><DateTime>12/27/2026 12:38:26 PM</DateTime>\
+             <Exrate CurrencyCode=\"USD\" IndicativeBuy=\"26,000.00\" Transfer=\"26,100.00\" Sell=\"26,400.00\" /></ExrateList>")
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "ty_gia", json!({"ma": "USD"})).await;
+    assert!(ma == 502 && v.to_string().contains("Không đọc được bảng tỷ giá Vietcombank"), "{ma} {v}");
+    assert!(!c.da_thay().iter().any(|d| d == "/v6/latest/USD"));
+}
+
+#[tokio::test]
+async fn vang_tu_choi_dau_ngan_nghin_sai_khuon() {
+    let app = Router::new().route("/", axum::routing::get(|| async {
+        html("<table class=\"bd_price_home\"><tr><td>Vàng thử</td><td>999.9</td>\
+            <td><b>13.04</b></td><td><b>13.440</b></td></tr></table>\
+            <p>Cập nhật lúc 25/12/2026 09:16</p><p>ĐVT 1 = 1.000 VNĐ</p>")
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "vang", json!({})).await;
+    assert!(ma == 502 && v.to_string().contains("Không đọc được bảng giá vàng"), "{ma} {v}");
+}
+
+#[tokio::test]
+async fn vietcombank_doc_the_exrate_xuong_dong() {
+    let app = Router::new().route("/Usercontrols/TVPortal.TyGia/pXML.aspx", axum::routing::get(|| async {
+        ([("content-type", "text/xml")],
+            "<ExrateList><DateTime>12/27/2026 12:38:26 PM</DateTime>\
+             <Exrate CurrencyCode=\"USD\" Buy=\"26,000.00\" Transfer=\"26,100.00\" Sell=\"26,400.00\" />\
+             <Exrate\n CurrencyCode=\"AUD\" Buy=\"16,468.38\" Transfer=\"16,634.73\" Sell=\"17,167.85\" /></ExrateList>")
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "ty_gia", json!({"ma": "AUD"})).await;
+    assert!(ma == 200 && v["nguon"] == "Vietcombank", "{v}");
+    assert_eq!(v["ty_gia"][0]["chuyen_khoan"], 16634.73);
+    assert!(!c.da_thay().iter().any(|d| d == "/v6/latest/USD"));
+}
+
+#[tokio::test]
+async fn ty_gia_quoc_te_tu_choi_moc_tran_khi_cong_mui_gio() {
+    let app = Router::new().route("/v6/latest/USD", axum::routing::get(|| async {
+        axum::Json(json!({"result": "success", "time_last_update_unix": chrono::DateTime::<chrono::Utc>::MAX_UTC.timestamp(),
+            "base_code": "USD", "rates": {"USD": 1, "XYZ": 2.5}}))
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "ty_gia", json!({"ma": "XYZ"})).await;
+    assert!(ma == 502 && v.to_string().contains("Không đọc được thời điểm cập nhật tỷ giá tham khảo quốc tế"), "{ma} {v}");
+}
+
+#[tokio::test]
+async fn gia_ca_va_am_lich() {
+    let c = Canh::dung("").await;
+    let (ma, v) = c.lam("gia_ca", "ty_gia", json!({"ma": "USD"})).await;
+    assert!(ma == 200 && v["nguon"] == "Vietcombank" && v["luc_cap_nhat"] == "12:38 27/12/2026", "{v}");
+    assert!(v["trinh_bay"].as_str().is_some_and(|s| s.contains("26.100") && s.contains("VNĐ")), "{v}");
+    // Giữ bản đã tải 5 phút: lượt hai không hỏi lại Vietcombank.
+    c.da_thay();
+    let (ma, v) = c.lam("gia_ca", "doi_tien", json!({"so": 2, "tu": "USD", "sang": "VND"})).await;
+    assert!(ma == 200 && v["ket_qua"] == 52200.0, "{v}");
+    assert!(c.da_thay().is_empty(), "bản tỷ giá còn trong 5 phút");
+    let (ma, v) = c.lam("gia_ca", "ty_gia", json!({"ma": "DKK"})).await;
+    assert!(ma == 200 && v["trinh_bay"].as_str().is_some_and(|s| s.contains("không có giá")), "{v}");
+    let (ma, v) = c.lam("gia_ca", "ty_gia", json!({"ma": "XYZ"})).await;
+    assert!(ma == 200 && v["nguon"].as_str().is_some_and(|s| s.contains("tham khảo quốc tế")), "{v}");
+
+    let (ma, v) = c.lam("gia_ca", "vang", json!({})).await;
+    assert!(ma == 200 && v["luc_cap_nhat"] == "25/12/2026 09:16", "{v}");
+    assert!(v["trinh_bay"].as_str().is_some_and(|s| s.contains("13.040") && s.contains("nghìn đồng/chỉ")), "{v}");
+    let (ma, v) = c.lam("gia_ca", "xang_dau", json!({})).await;
+    assert!(ma == 200 && v["luc_cap_nhat"] == "trang không ghi ngày áp dụng", "{v}");
+    assert!(v["trinh_bay"].as_str().is_some_and(|s| s.contains("18.630") && s.contains("đồng/lít")), "{v}");
+
+    for (ngay, ya) in [("2026-02-17", 2026), ("2027-02-06", 2027), ("2025-01-29", 2025), ("2023-01-22", 2023)] {
+        let (ma, v) = c.lam("am_lich", "xem", json!({"ngay": ngay})).await;
+        assert!(ma == 200 && v["ngay_am"] == 1 && v["thang_am"] == 1 && v["nam_am"] == ya && v["nhuan"] == false, "{ngay}: {v}");
+    }
+    let (ma, v) = c.lam("am_lich", "xem", json!({"ngay": "2025-07-25"})).await;
+    assert!(ma == 200 && v["ngay_am"] == 1 && v["thang_am"] == 6 && v["nhuan"] == true, "{v}");
+    let (ma, v) = c.lam("am_lich", "doi_ra_duong", json!({"ngay": 1, "thang": 6, "nam": 2025, "nhuan": true})).await;
+    assert!(ma == 200 && v["ngay_duong_iso"] == "2025-07-25", "{v}");
+    let (ma, v) = c.lam("am_lich", "xem", json!({"ngay": "1899-12-31"})).await;
+    assert!(ma == 502 && v.to_string().contains("1900"), "{v}");
+}
+
+#[tokio::test]
+async fn doc_youtube_uu_tien_phu_de_viet_va_bao_ro_khi_khong_co() {
+    let c = Canh::dung("").await;
+    assert_eq!(qt(&c.st, "POST", "/api/thiet-bi/tracuu.youtube/xac-nhan", json!({})).await.0, 200);
+    // Có phụ đề Việt thủ công: lấy đúng bản đó, kèm mốc giờ, gắn nguon_ngoai.
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://www.youtube.com/watch?v=aaaaaaaaaaa"})).await;
+    assert_eq!((ma, v["nguon_ngoai"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!(v["noi_dung"], "[00:00] Xin chào các bạn\n[01:05] dòng hai", "{v}");
+    assert_eq!(v["tieu_de"], "Video giả", "{v}");
+    assert_eq!(c.da_thay(), ["/watch", "/api/timedtext"]);
+    // Link nhúng nocookie và link thiếu https:// vẫn nhận.
+    for lien_ket in ["https://www.youtube-nocookie.com/embed/aaaaaaaaaaa", "youtu.be/aaaaaaaaaaa", "www.youtube.com/watch?v=aaaaaaaaaaa"] {
+        let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": lien_ket})).await;
+        assert!(ma == 200 && v["noi_dung"].as_str().is_some_and(|n| n.contains("Xin chào")), "{lien_ket}: {v}");
+    }
+    // Chỉ có phụ đề tự động vẫn lấy được.
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/bbbbbbbbbbb"})).await;
+    assert!(ma == 200 && v["noi_dung"].as_str().is_some_and(|n| n.contains("lời tự động")), "{v}");
+    // Video không xem được và danh sách phụ đề hỏng báo đúng nguyên nhân, không nói là không có phụ đề.
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/ddddddddddd"})).await;
+    assert!(ma == 502 && v.to_string().contains("không xem được") && !v.to_string().contains("không có phụ đề"), "{v}");
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/eeeeeeeeeee"})).await;
+    assert!(ma == 502 && v.to_string().contains("phụ đề") && v.to_string().contains("hỏng"), "{v}");
+    // captionTracks null kèm mảng rỗng của trường khác vẫn là phụ đề hỏng.
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/ggggggggggg"})).await;
+    assert!(ma == 502 && v.to_string().contains("hỏng") && !v.to_string().contains("không có phụ đề"), "{v}");
+    // Tiêu đề chứa «captcha» không làm video có phụ đề bị báo chặn.
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/fffffffffff"})).await;
+    assert!(ma == 200 && v["tieu_de"].as_str().is_some_and(|t| t.contains("captcha"))
+        && v["noi_dung"].as_str().is_some_and(|n| n.contains("Xin chào")), "{v}");
+    // Không có phụ đề thì báo rõ, không bịa lời thoại.
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://www.youtube.com/shorts/ccccccccccc"})).await;
+    assert!(ma == 502 && v.to_string().contains("không có phụ đề"), "{v}");
+    // Liên kết không phải YouTube bị từ chối trước khi gọi mạng.
+    c.da_thay();
+    for lien_ket in ["https://example.com/watch?v=aaaaaaaaaaa", "https://youtube.com.gia.example/watch?v=aaaaaaaaaaa", "không phải liên kết"] {
+        let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": lien_ket})).await;
+        assert!(ma == 502 && v.to_string().contains("không phải video YouTube"), "{lien_ket}: {v}");
+    }
+    assert!(c.da_thay().is_empty());
+}
+
+#[tokio::test]
+async fn doc_youtube_bi_chan_chua_biet_co_phu_de_hay_khong() {
+    let c = Canh::dung("").await;
+    assert_eq!(qt(&c.st, "POST", "/api/thiet-bi/tracuu.youtube/xac-nhan", json!({})).await.0, 200);
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/hhhhhhhhhhh"})).await;
+    let loi = v.to_string();
+    assert!(ma == 502 && loi.contains("YouTube không cho xem video này")
+        && loi.contains("chưa biết có phụ đề hay không") && !loi.contains("không có phụ đề"), "{v}");
+    assert_eq!(c.da_thay(), ["/watch"]);
+}
+
+#[tokio::test]
+async fn doc_youtube_khong_theo_chuyen_huong_phu_de() {
+    let c = Canh::dung("").await;
+    assert_eq!(qt(&c.st, "POST", "/api/thiet-bi/tracuu.youtube/xac-nhan", json!({})).await.0, 200);
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/iiiiiiiiiii"})).await;
+    assert!(ma == 502 && v.to_string().contains("chuyển hướng"), "{v}");
+    // Ngay cả chuyển hướng cùng máy cũng không được gửi yêu cầu thứ hai.
+    assert_eq!(c.da_thay(), ["/watch", "/api/timedtext"]);
+}
+
+#[tokio::test]
+async fn doc_youtube_su_kien_sai_kieu_bao_loi_thoai_co_the_thieu() {
+    let c = Canh::dung("").await;
+    assert_eq!(qt(&c.st, "POST", "/api/thiet-bi/tracuu.youtube/xac-nhan", json!({})).await.0, 200);
+    let (ma, v) = c.lam("youtube", "doc_youtube", json!({"lien_ket": "https://youtu.be/jjjjjjjjjjj"})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["noi_dung"], "[00:00] Dòng đầu\n[00:02] Dòng cuối", "{v}");
+    assert!(v["ghi_chu"].as_str().is_some_and(|s| s.contains("lời thoại có thể thiếu")), "{v}");
+    assert_eq!(c.da_thay(), ["/watch", "/api/timedtext"]);
 }
 
 #[tokio::test]
