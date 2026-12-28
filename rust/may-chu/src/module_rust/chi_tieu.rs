@@ -49,6 +49,12 @@ CREATE TABLE IF NOT EXISTS giai_chi (id INTEGER PRIMARY KEY AUTOINCREMENT, so_id
     tong_tam_ung INTEGER NOT NULL, tong_chi INTEGER NOT NULL, so_du INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS canh_bao_da_gui (so_id INTEGER NOT NULL, thang TEXT NOT NULL, khoa TEXT NOT NULL, nguong REAL NOT NULL,
     thoi_gian TEXT NOT NULL, PRIMARY KEY (so_id, thang, khoa, nguong));
+CREATE TABLE IF NOT EXISTS chia_se (id INTEGER PRIMARY KEY AUTOINCREMENT, chu TEXT NOT NULL, khach TEXT NOT NULL,
+    trang_thai TEXT NOT NULL CHECK (trang_thai IN ('cho', 'dang', 'da_roi')), tao_luc TEXT NOT NULL, cap_nhat TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS chia_se_chu_dang ON chia_se (chu) WHERE trang_thai = 'dang';
+CREATE UNIQUE INDEX IF NOT EXISTS chia_se_khach_dang ON chia_se (khach) WHERE trang_thai = 'dang';
+CREATE UNIQUE INDEX IF NOT EXISTS chia_se_chu_cho ON chia_se (chu) WHERE trang_thai = 'cho';
+CREATE UNIQUE INDEX IF NOT EXISTS chia_se_khach_cho ON chia_se (khach) WHERE trang_thai = 'cho';
 ";
 
 /// Hũ của sổ mới: tên, tỷ lệ %, thứ tự bị rút bù, thứ tự hứng chi phí đặc biệt. Người dùng sửa, thêm, xoá tự do.
@@ -293,6 +299,8 @@ impl NganSach {
 /// Sổ đang mở của đúng một người, trong một giao dịch.
 struct So<'a> {
     tx: &'a Transaction<'a>,
+    /// Danh tính người thực hiện, tách khỏi khóa sổ hiệu lực `id`.
+    nguoi: String,
     id: i64,
     ten: String,
     luong: i64,
@@ -304,20 +312,21 @@ struct So<'a> {
 impl<'a> So<'a> {
     fn mo(tx: &'a Transaction<'a>, nguoi: &str) -> Kq<Self> {
         let bay_gio = Utc::now().with_timezone(&NHA);
-        if tx.query_row("SELECT 1 FROM so WHERE chu=?1", [nguoi], |_| Ok(())).optional()?.is_none() {
-            let luc = bay_gio.to_rfc3339_opts(SecondsFormat::Secs, false);
-            tx.execute("INSERT INTO so (ten, chu, tao_luc) VALUES ('Sổ chi tiêu', ?1, ?2)", params![nguoi, luc])?;
-            let so = tx.last_insert_rowid();
-            for (i, (ten, ty_le, bu, db)) in HU_MAU.iter().enumerate() {
-                tx.execute(
-                    "INSERT INTO hu (so_id, ten, ty_le, thu_tu, thu_tu_bu, thu_tu_dac_biet) VALUES (?1,?2,?3,?4,?5,?6)",
-                    params![so, ten, ty_le, i as i64 + 1, bu, db],
-                )?;
-            }
-        }
-        let so = tx.query_row("SELECT id, ten, luong, ngay_bat_dau, nguong FROM so WHERE chu=?1", [nguoi], |r| {
+        tao_so_neu_chua(tx, nguoi, &bay_gio)?;
+        // Người nhận lời mở sổ của chủ; mọi truy vấn nghiệp vụ vẫn theo đúng một so_id này.
+        let chu_so: String = tx
+            .query_row(
+                "SELECT chu FROM chia_se WHERE khach=?1 AND trang_thai='dang'",
+                [nguoi],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| nguoi.to_string());
+        tao_so_neu_chua(tx, &chu_so, &bay_gio)?;
+        let so = tx.query_row("SELECT id, ten, luong, ngay_bat_dau, nguong FROM so WHERE chu=?1", [&chu_so], |r| {
             Ok(Self {
                 tx,
+                nguoi: nguoi.to_string(),
                 id: r.get(0)?,
                 ten: r.get(1)?,
                 luong: r.get(2)?,
@@ -879,6 +888,7 @@ impl<'a> So<'a> {
             "cong_ty_sua" => self.sua_dong(Bang::CongTy, id, ts, ts.get("loai").and_then(Value::as_str)),
             "cong_ty_xoa" => self.xoa("cong_ty", id, " AND giai_chi_id IS NULL"),
             "giai_chi" => self.giai_chi(),
+            "moi_chia_se" | "nhan_chia_se" | "roi_chia_se" => chia_se(self.tx, &self.nguoi, viec, ts),
             _ => hong("Sổ chi tiêu không có hành động đó."),
         }
     }
@@ -920,6 +930,117 @@ fn mo_kho(tep: &Path) -> Kq<Connection> {
     Ok(c)
 }
 
+fn tao_so_neu_chua(tx: &Transaction<'_>, nguoi: &str, bay_gio: &DateTime<chrono_tz::Tz>) -> Kq<()> {
+    if tx.query_row("SELECT 1 FROM so WHERE chu=?1", [nguoi], |_| Ok(())).optional()?.is_none() {
+        let luc = bay_gio.to_rfc3339_opts(SecondsFormat::Secs, false);
+        tx.execute("INSERT INTO so (ten, chu, tao_luc) VALUES ('Sổ chi tiêu', ?1, ?2)", params![nguoi, luc])?;
+        let so = tx.last_insert_rowid();
+        for (i, (ten, ty_le, bu, db)) in HU_MAU.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO hu (so_id, ten, ty_le, thu_tu, thu_tu_bu, thu_tu_dac_biet) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![so, ten, ty_le, i as i64 + 1, bu, db],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Người này có quan hệ ở trạng thái nêu ra, ở vai chủ hoặc vai khách, hay không.
+fn lien_quan(tx: &Transaction<'_>, nguoi: &str, trang_thai: &str) -> Kq<bool> {
+    Ok(tx.query_row(
+        "SELECT 1 FROM chia_se WHERE trang_thai=?2 AND (chu=?1 OR khach=?1)",
+        params![nguoi, trang_thai],
+        |_| Ok(()),
+    ).optional()?.is_some())
+}
+
+/// Ngoài lời mời `id`, một trong hai người còn dính lời mời chờ hay cặp đang chia sẻ nào khác không.
+fn con_quan_he_khac(tx: &Transaction<'_>, id: i64, chu: &str, khach: &str) -> Kq<bool> {
+    Ok(tx.query_row(
+        "SELECT 1 FROM chia_se WHERE id<>?1 AND trang_thai IN ('cho', 'dang')
+         AND (chu IN (?2, ?3) OR khach IN (?2, ?3))",
+        params![id, chu, khach],
+        |_| Ok(()),
+    ).optional()?.is_some())
+}
+
+/// Ba hành động chia sẻ xét theo danh tính người thực hiện, không theo sổ hiệu lực.
+fn chia_se(tx: &Transaction<'_>, nguoi: &str, viec: &str, ts: &Map<String, Value>) -> Kq<Value> {
+    let luc = Utc::now().with_timezone(&NHA).to_rfc3339_opts(SecondsFormat::Secs, false);
+    match viec {
+        "moi_chia_se" => {
+            let khach = ts.get("nguoi_duoc_moi").and_then(Value::as_str).map(str::trim).unwrap_or("");
+            if khach.is_empty() || khach.chars().count() > 200 {
+                return hong("Cần mã danh tính của người được mời.");
+            }
+            if khach == nguoi {
+                return hong("Không tự mời chính mình chia sẻ sổ.");
+            }
+            if lien_quan(tx, nguoi, "dang")? || lien_quan(tx, nguoi, "cho")? {
+                return hong("Bạn đang chia sẻ sổ hoặc đang có lời mời chờ, hãy rời hoặc huỷ trước.");
+            }
+            if lien_quan(tx, khach, "dang")? || lien_quan(tx, khach, "cho")? {
+                return hong("Không mời được người này lúc này.");
+            }
+            tao_so_neu_chua(tx, nguoi, &Utc::now().with_timezone(&NHA))?;
+            tx.execute(
+                "INSERT INTO chia_se (chu, khach, trang_thai, tao_luc, cap_nhat) VALUES (?1,?2,'cho',?3,?3)",
+                params![nguoi, khach, luc],
+            )?;
+            Ok(json!({"da_moi": true, "ma_loi_moi": tx.last_insert_rowid(), "nguoi_duoc_moi": khach, "trang_thai": "cho",
+                "ghi_chu": "Lời mời đang chờ chưa cấp quyền đọc hay ghi nào; chỉ đúng người được mời nhận lời thì hai người mới chung sổ của người mời."}))
+        }
+        "nhan_chia_se" => {
+            let moi: Option<(i64, String)> = tx.query_row(
+                "SELECT id, chu FROM chia_se WHERE khach=?1 AND trang_thai='cho'",
+                [nguoi],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ).optional()?;
+            let Some((id, chu)) = moi else {
+                return hong("Không có lời mời chia sẻ nào đang chờ bạn.");
+            };
+            if ts.get("xac_nhan") != Some(&json!(true)) {
+                return Ok(json!({"co_loi_moi": true, "ma_loi_moi": id, "nguoi_moi": chu, "trang_thai": "cho",
+                    "ghi_chu": "Nhận lời thì bạn cùng đọc, ghi trên sổ của người mời; sổ riêng của bạn giữ nguyên và trở lại khi rời. Gọi lại với xac_nhan=true và đúng ma_loi_moi này để nhận."}));
+            }
+            // Chỉ nhận đúng lời mời đã xem: lời cũ bị huỷ rồi có lời mới thì mã không khớp, không vô tình nhận lời mới.
+            match ts.get("ma_loi_moi") {
+                None => return hong("Thiếu ma_loi_moi: hãy xem lời mời rồi nhận với đúng mã đó."),
+                Some(v) if v.as_i64() != Some(id) => {
+                    return hong("Mã lời mời không khớp lời mời đang chờ; hãy xem lại lời mời rồi nhận đúng mã đó.");
+                }
+                _ => {}
+            }
+            // Kiểm cả hai vai của cả hai người ngay trong giao dịch này, lỗi chung không lộ trạng thái ai.
+            if con_quan_he_khac(tx, id, &chu, nguoi)? {
+                return hong("Lời mời không còn hợp lệ.");
+            }
+            tao_so_neu_chua(tx, nguoi, &Utc::now().with_timezone(&NHA))?;
+            let doi = tx.execute(
+                "UPDATE chia_se SET trang_thai='dang', cap_nhat=?1 WHERE id=?2 AND khach=?3 AND trang_thai='cho'",
+                params![luc, id, nguoi],
+            )?;
+            if doi == 0 {
+                return hong("Không có lời mời chia sẻ nào đang chờ bạn.");
+            }
+            Ok(json!({"da_nhan": true, "nguoi_moi": chu, "trang_thai": "dang"}))
+        }
+        "roi_chia_se" => {
+            let doi = tx.execute(
+                "UPDATE chia_se SET trang_thai='da_roi', cap_nhat=?1
+                 WHERE trang_thai IN ('cho', 'dang') AND (chu=?2 OR khach=?2)",
+                params![luc, nguoi],
+            )?;
+            if doi == 0 {
+                return hong("Bạn không đang chia sẻ sổ với ai.");
+            }
+            Ok(json!({"da_roi": true,
+                "ghi_chu": "Quyền chung đã chấm dứt ngay; chủ giữ sổ gốc, người nhận trở về sổ riêng cũ nguyên vẹn."}))
+        }
+        _ => hong("Sổ chi tiêu không có hành động đó."),
+    }
+}
+
 /// Một hành động trên sổ của `nguoi`: trọn vẹn hoặc không có gì đổi.
 fn chay(tep: &Path, nguoi: &str, viec: &str, ts: &Map<String, Value>) -> Kq<Value> {
     let mut c = mo_kho(tep)?;
@@ -950,7 +1071,12 @@ impl ModuleRust for ChiTieu {
 
 /// Khai báo hành động. Nội dung tiền bạc khai `bi_mat` để lõi che khi ghi nhật ký và hàng chờ duyệt.
 fn khai(tien_to: &str) -> Vec<Value> {
-    let hd = |ten: &str, mo_ta: &str, thuoc: Value, can: &[&str]| {
+    let hd = |ten: &str, mo_ta: &str, mut thuoc: Value, can: &[&str]| {
+        // Nhận lời phải nêu đúng mã lời mời đã xem; xem lời mời thì không bắt buộc.
+        if ten == "nhan_chia_se" {
+            thuoc["ma_loi_moi"] = json!({"type": "integer", "minimum": 1,
+                "description": "Mã lời mời đang chờ; bắt buộc khi xac_nhan=true, lấy từ lượt xem lời mời"});
+        }
         json!({"hanh_dong": ten, "mo_ta": mo_ta, "tham_so": {"type": "object", "required": can, "additionalProperties": false, "properties": thuoc}})
     };
     let (id, chu, so) = (json!({"type": "integer"}), json!({"type": "string", "bi_mat": true}), json!({"type": "number", "bi_mat": true}));
@@ -997,6 +1123,12 @@ fn khai(tien_to: &str) -> Vec<Value> {
             json!({"id": id, "loai": {"type": "string", "enum": ["tam_ung", "chi"]}, "so_tien": so, "mo_ta": chu}), &["id"]),
         hd("cong_ty_xoa", "Xoá giao dịch công ty chưa giải chi", json!({"id": id}), &["id"]),
         hd("giai_chi", "Chốt mọi giao dịch công ty đang mở thành một kỳ giải chi", json!({}), &[]),
+        hd("moi_chia_se", "Mời một người dùng chung sổ của mình; lời mời đang chờ chưa cấp quyền đọc hay ghi nào, chỉ đúng người được mời nhận lời thì hai người mới cùng đọc, ghi trên sổ này",
+            json!({"nguoi_duoc_moi": {"type": "string", "bi_mat": true, "description": "Mã danh tính của người được mời"}}), &["nguoi_duoc_moi"]),
+        hd("nhan_chia_se", "Xem lời mời chia sẻ đang chờ gửi cho mình (chỉ nêu người mời, không lộ nội dung tài chính); gọi lại với xac_nhan=true để nhận, khi đó cùng đọc, ghi trên sổ của người mời và sổ riêng của mình giữ nguyên",
+            json!({"xac_nhan": {"type": "boolean", "description": "Chỉ đặt true khi người dùng đồng ý nhận lời"}}), &[]),
+        hd("roi_chia_se", "Rời sổ chung hoặc huỷ lời mời đang chờ: quyền chung chấm dứt ngay, chủ giữ sổ gốc, người nhận trở về sổ riêng cũ nguyên vẹn, không sao chép hay gộp dữ liệu",
+            json!({}), &[]),
     ]);
     let muc = |ma: &str, ten: &str, tn: Value| {
         json!({"id": format!("{tien_to}.{ma}"), "ten": ten, "loai": "cong_cu", "thuoc_tinh": {}, "tinh_nang": tn, "rui_ro_mac_dinh": ma})

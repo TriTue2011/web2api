@@ -3260,9 +3260,9 @@ curl -s -X POST -H "Authorization: Bearer $K" -H "Content-Type: application/json
 
 ---
 
-### Module tro-ly-giao-vien — Trợ lý giáo viên (đợt 1 + đợt 2 + hồ sơ học sinh)
+### Module tro-ly-giao-vien — Trợ lý giáo viên (đợt 1 + đợt 2)
 
-**Mô tả.** Trợ lý giáo viên cho chương trình phổ thông Việt Nam (chuẩn C2 `thiet_bi`, NV176), đợt 1 lấy phần thuần hàm từ c2a (teacher_assess/teacher_english/teacher/teacher_workspace/teacher_path/teacher_lecture), KHÔNG gọi mô hình: ra đề từ ngân hàng mẫu theo lớp/môn/chủ đề, chấm heuristic (số/gợi ý/từ khoá), rubric theo môn, gợi ý bậc thang 1→3 không đập đáp án, giáo án 6 pha, tiếng Anh theo cấp CEFR, xác định lớp từ năm sinh (năm sinh chỉ dùng trong lượt gọi, không lưu hồ sơ), mục lục từ markdown SGK (markdown là dữ liệu không tin, chỉ phân tích regex). Đợt 2 thêm chấm tự luận bằng model (port `_llm_grade` của teacher_assess qua tệp `cham_model.py`): gọi `/v1/chat/completions` của chính lõi qua loopback bằng khoá khách phạm vi hẹp (mẫu NV135/NV163), barem do giáo viên tự khai theo tiêu chí, điểm model chỉ là ĐỀ XUẤT — giáo viên xác nhận/sửa qua `xac_nhan_diem` mới thành điểm chính thức. Kho đề riêng theo danh tính giáo viên: `<WEB2API_DATA>/du_lieu/tro-ly-giao-vien/<sha256(danh_tinh_id)[:16]>/de/<quiz_id>.json`, 0600, thư mục 0700, ghi nguyên tử (temp + os.replace), trần 100 đề/danh tính, cách ly danh tính (không IDOR giữa các giáo viên). Hồ sơ học sinh lưu cùng cách ở thư mục `hoc_sinh`, trần 200 hồ sơ/danh tính, mỗi hồ sơ gồm tên, lớp, môn, điểm mạnh, điểm yếu, ghi chú và thời điểm cập nhật: `xem_ho_so_hoc_sinh` (đọc, ở `thu_vien`), `luu_ho_so_hoc_sinh`/`xoa_ho_so_hoc_sinh` (ghi, ở `kho_de`); mã của người khác và mã không có đều báo «Không tìm thấy hồ sơ học sinh». Ra đề (`ra_de`), chấm đề (`cham_de`) và chấm tự luận (`cham_tu_luan_model`) nhận thêm `hoc_sinh` là mã hồ sơ: hồ sơ phải đúng lớp/môn, điểm mạnh/điểm yếu/ghi chú được đưa vào dữ liệu gửi AI như dữ liệu không phải chỉ dẫn (không gửi tên học sinh) để bài bám điểm yếu và nhận xét bám tiến bộ; không có `hoc_sinh` thì hành vi cũ nguyên vẹn. Mã nguồn: `modules/tro-ly-giao-vien/`. Tiền tố thực thể: `tro_ly_giao_vien`. Hạng: `A`.
+**Mô tả.** Trợ lý giáo viên cho chương trình phổ thông Việt Nam (chuẩn C2 `thiet_bi`, NV176), đợt 1 lấy phần thuần hàm từ c2a (teacher_assess/teacher_english/teacher/teacher_workspace/teacher_path/teacher_lecture), KHÔNG gọi mô hình: ra đề từ ngân hàng mẫu theo lớp/môn/chủ đề, chấm heuristic (số/gợi ý/từ khoá), rubric theo môn, gợi ý bậc thang 1→3 không đập đáp án, giáo án 6 pha, tiếng Anh theo cấp CEFR, xác định lớp từ năm sinh (năm sinh chỉ dùng trong lượt gọi, không lưu hồ sơ), mục lục từ markdown SGK (markdown là dữ liệu không tin, chỉ phân tích regex). Đợt 2 thêm chấm tự luận bằng model (port `_llm_grade` của teacher_assess qua tệp `cham_model.py`): gọi `/v1/chat/completions` của chính lõi qua loopback bằng khoá khách phạm vi hẹp (mẫu NV135/NV163), barem do giáo viên tự khai theo tiêu chí, điểm model chỉ là ĐỀ XUẤT — giáo viên xác nhận/sửa qua `xac_nhan_diem` mới thành điểm chính thức. Kho đề riêng theo danh tính giáo viên: `<WEB2API_DATA>/du_lieu/tro-ly-giao-vien/<sha256(danh_tinh_id)[:16]>/de/<quiz_id>.json`, 0600, thư mục 0700, ghi nguyên tử (temp + os.replace), trần 100 đề/danh tính, cách ly danh tính (không IDOR giữa các giáo viên). Mã nguồn: `modules/tro-ly-giao-vien/`. Tiền tố thực thể: `tro_ly_giao_vien`. Hạng: `A`.
 
 **Cần gì.**
 - Không cần tài khoản hay khoá dịch vụ bên ngoài.
@@ -4099,6 +4099,15 @@ kỳ, ngưỡng cảnh báo, các hũ) là dữ liệu của từng người dù
 `{"hanh_dong": "ghi_chi", "tham_so": {"hu": "Thiết Yếu", "so_tien": 50000, "ghi_chu": "cơm trưa"}}`
 (cần phạm vi `thiet_bi:ghi`; thực thể phải được xác nhận trước theo SEC-004f). Mỗi danh tính
 đăng nhập có sổ riêng — công cụ không nhận `so_id`, người này không chạm được sổ người kia.
+Hai người dùng chung một sổ khi cả hai đồng ý: `moi_chia_se` (tham số `nguoi_duoc_moi` là mã
+danh tính người được mời) mời dùng chung sổ của người mời, lời mời đang chờ không cấp quyền
+đọc hay ghi nào; chỉ đúng người được mời gọi `nhan_chia_se` với `xac_nhan: true` kèm đúng `ma_loi_moi`
+của lời mời đã xem mới nhận (không có `xac_nhan` thì chỉ xem ai mời và mã lời mời, không
+lộ nội dung tài chính; thiếu hoặc sai mã thì bị từ chối), sau đó hai người cùng
+đọc, ghi trên sổ của người mời. Mỗi người thuộc tối đa một cặp; không tự mời, nhận thay hay
+nhận lại lời đã dùng. `roi_chia_se` chấm dứt quyền chung ngay (hoặc huỷ lời mời chờ): chủ giữ
+sổ gốc, người nhận trở về sổ riêng cũ nguyên vẹn, không sao chép, gộp hay xoá dữ liệu, và
+lời mời cũ không tự khôi phục quyền.
 Khoản làm vượt tổng ngân sách kỳ trả về `can_xac_nhan: true` và chưa ghi; chỉ ghi khi gọi lại
 với `xac_nhan_vuot_tong: true`.
 
