@@ -135,12 +135,6 @@ async fn doc_lai(state: &AppState, so: &mut SoThu, id: &str, ban_ghi: &Map<Strin
         return;
     }
     let cho = truoc.map_or(CHO_LAI, |l| (l.cho * 2).min(CHO_LAI_TOI_DA));
-    // Đọc lại bản ghi ngay trước khi chạy: quản trị có thể vừa tạm dừng trong lúc vòng xử lý tài khoản trước.
-    let Ok(kho) = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()) else { return };
-    let Some(ban_ghi) = kho.get(id).and_then(Value::as_object) else { return };
-    if str_cua(ban_ghi, "trang_thai") == "tam_dung" {
-        return;
-    }
     let (module, email) = (str_cua(ban_ghi, "module_id").trim(), che_email(str_cua(ban_ghi, "email")));
     match may_dang_nhap::doc_lai_phien(state, id, ban_ghi).await {
         Ok(()) => tracing::info!(module, %email, "đã lấy phiên mới trước khi phiên cũ hết hạn"),
