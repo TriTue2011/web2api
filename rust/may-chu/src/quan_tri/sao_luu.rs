@@ -1805,15 +1805,103 @@ fn kiem_combo(val: &Value) -> Result<Value, String> {
             }
             Some(_) => return Err(format!("«mo_ta» phải là chuỗi ≤ {TOI_DA_MO_TA_COMBO} ký tự")),
         };
-        ra.insert(
-            ten.clone(),
-            json!({
-                "ten": ten,
-                "mo_ta": mo_ta,
-                "kha_nang": kha_nang,
-                "buoc": buoc_chuan,
-            }),
-        );
+        let nhom_chuan = match muc.get("nhom") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let o = v
+                    .as_object()
+                    .ok_or_else(|| "«nhom» phải là đối tượng JSON".to_string())?;
+                if let Some(la) = o.keys().find(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "ke_hoach" | "kiem" | "test" | "soat" | "ky_nang" | "so_vong"
+                    )
+                }) {
+                    return Err(format!("«nhom» không có vị trí «{la}»"));
+                }
+                let ds_model = |vi_tri: &str| -> Result<Vec<String>, String> {
+                    let Some(v) = o.get(vi_tri) else {
+                        return Ok(Vec::new());
+                    };
+                    let arr = v
+                        .as_array()
+                        .filter(|a| a.len() <= TOI_DA_SO_BUOC_COMBO)
+                        .ok_or_else(|| {
+                            format!(
+                                "Vị trí «{vi_tri}» phải là danh sách tối đa {TOI_DA_SO_BUOC_COMBO} model"
+                            )
+                        })?;
+                    arr.iter()
+                        .map(|m| {
+                            m.as_str()
+                                .filter(|s| la_mau_model_buoc(s) && !s.starts_with("combo/"))
+                                .map(str::to_string)
+                                .ok_or_else(|| {
+                                    format!(
+                                        "Vị trí «{vi_tri}» phải là danh sách model dạng <tiền tố>/<tên>, không lồng combo"
+                                    )
+                                })
+                        })
+                        .collect()
+                };
+                let mut ky_nang = Map::new();
+                if let Some(v) = o.get("ky_nang") {
+                    let muc_kn = v
+                        .as_object()
+                        .ok_or_else(|| "«nhom.ky_nang» phải là đối tượng JSON".to_string())?;
+                    for (vi_tri, v) in muc_kn {
+                        if !matches!(
+                            vi_tri.as_str(),
+                            "viet" | "ke_hoach" | "kiem" | "test" | "soat"
+                        ) {
+                            return Err(format!("«nhom.ky_nang» không có vị trí «{vi_tri}»"));
+                        }
+                        let ten = v
+                            .as_array()
+                            .and_then(|a| {
+                                a.iter()
+                                    .map(|t| {
+                                        t.as_str()
+                                            .filter(|s| !s.trim().is_empty())
+                                            .map(str::to_string)
+                                    })
+                                    .collect::<Option<Vec<_>>>()
+                            })
+                            .ok_or_else(|| {
+                                format!(
+                                    "«nhom.ky_nang.{vi_tri}» phải là danh sách tên kỹ năng không trống"
+                                )
+                            })?;
+                        ky_nang.insert(vi_tri.clone(), json!(ten));
+                    }
+                }
+                let so_vong = match o.get("so_vong") {
+                    None => 2_u64,
+                    Some(n) => n
+                        .as_u64()
+                        .filter(|n| *n <= 3)
+                        .ok_or_else(|| "«so_vong» phải là số từ 0 tới 3".to_string())?,
+                };
+                Some(json!({
+                    "ke_hoach": ds_model("ke_hoach")?,
+                    "kiem": ds_model("kiem")?,
+                    "test": ds_model("test")?,
+                    "soat": ds_model("soat")?,
+                    "ky_nang": Value::Object(ky_nang),
+                    "so_vong": so_vong,
+                }))
+            }
+        };
+        let mut muc_chuan = json!({
+            "ten": ten,
+            "mo_ta": mo_ta,
+            "kha_nang": kha_nang,
+            "buoc": buoc_chuan,
+        });
+        if let Some(nhom) = nhom_chuan {
+            muc_chuan["nhom"] = nhom;
+        }
+        ra.insert(ten.clone(), muc_chuan);
     }
     Ok(Value::Object(ra))
 }
@@ -3974,7 +4062,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{KetQuaApDungKhoiPhuc, ap_dung_va_kiem_chung_khoi_phuc};
+    use super::{KetQuaApDungKhoiPhuc, ap_dung_va_kiem_chung_khoi_phuc, kiem_combo};
     use crate::AppState;
     use crate::cau_hinh::CauHinh;
     use crate::kho::doc_khoa_khach_chi_doc;
@@ -4013,6 +4101,38 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
             let _ = fs::remove_dir(goc_kho().join(".pytest-tmp-rust-sao-luu-khoa-ghi"));
         }
+    }
+
+    #[test]
+    fn kiem_combo_giu_test_va_nhan_ban_cu_thieu_test() {
+        let moi = kiem_combo(&json!({
+            "ma": {
+                "buoc": [{"model": "grok-api/m-viet"}],
+                "nhom": {
+                    "ke_hoach": [],
+                    "kiem": [],
+                    "test": ["grok-api/m-test"],
+                    "soat": [],
+                    "ky_nang": {"test": ["thu-test"]},
+                    "so_vong": 2
+                }
+            }
+        })).expect("bản mới");
+        assert_eq!(moi["ma"]["nhom"]["test"], json!(["grok-api/m-test"]));
+        assert_eq!(moi["ma"]["nhom"]["ky_nang"]["test"], json!(["thu-test"]));
+        let cu = kiem_combo(&json!({
+            "ma": {
+                "buoc": [{"model": "grok-api/m-viet"}],
+                "nhom": {"kiem": ["grok-api/m-kiem"], "so_vong": 2}
+            }
+        })).expect("bản cũ");
+        assert_eq!(cu["ma"]["nhom"]["test"], json!([]));
+        assert!(kiem_combo(&json!({
+            "ma": {
+                "buoc": [{"model": "grok-api/m-viet"}],
+                "nhom": {"test": ["combo/ma"]}
+            }
+        })).is_err());
     }
 
     #[test]
