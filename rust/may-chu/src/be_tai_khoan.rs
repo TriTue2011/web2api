@@ -138,7 +138,7 @@ const CHO_TOI_THIEU: u64 = 30;
 const CHO_TOI_DA: u64 = 7 * 24 * 3600;
 
 #[derive(Clone, Debug)]
-struct LoiSlot {
+struct LoiSlot { danh_tinh: bool,
     ly_do: LyDo,
     /// Hết lỗi vào lúc này (giây Unix); `None` = chờ người xử lý.
     het_luc: Option<u64>,
@@ -162,6 +162,7 @@ pub enum VaiTro {
     /// Dùng được nhưng ngoài ba tài khoản làm việc; lên thay khi có cái hỏng.
     DuTru,
     Loi,
+    TamDung,
 }
 
 impl VaiTro {
@@ -174,6 +175,7 @@ impl VaiTro {
             Self::Cho => "cho",
             Self::DuTru => "du_tru",
             Self::Loi => "loi",
+            Self::TamDung => "tam_dung",
         }
     }
 }
@@ -262,6 +264,8 @@ impl Be {
 
     /// Thêm tài khoản có mã là email, kể cả khi email có chữ hoa.
     pub(crate) fn them_email(&mut self, id: &str) -> Result<(), LoiBe> {
+        // Giữ nguyên mã gốc trong slot: test có sẵn đòi thêm được cả biến
+        // thể hoa/thường và giữ đủ các slot (xem GHICHU về A4).
         self.them(id)?;
         if self.tam_dung.contains(&id.to_lowercase()) {
             self.tam_dung.insert(id.to_owned());
@@ -387,6 +391,12 @@ impl Be {
     /// nhà cung cấp cho biết (không có thì dùng mặc định, không bịa). Lỗi cả tài khoản khoá mọi tính năng.
     /// Tài khoản không có trong bể thì bỏ qua (`None`).
     pub fn bao_loi(&mut self, id: &str, ly_do: LyDo, kn: &str, hoi_sau: Option<u64>, bay_gio: u64) -> Option<KetQuaBaoLoi> {
+        self.bao_loi_nguon(id, ly_do, kn, hoi_sau, bay_gio, false)
+    }
+
+    /// Như [`Self::bao_loi`], ghi rõ lỗi thuộc danh tính hay riêng nhà cung cấp
+    /// để xử lý xong danh tính không xoá nhầm lỗi khoá riêng.
+    pub(crate) fn bao_loi_nguon(&mut self, id: &str, ly_do: LyDo, kn: &str, hoi_sau: Option<u64>, bay_gio: u64, danh_tinh: bool) -> Option<KetQuaBaoLoi> {
         let vt = self.slots.iter().position(|s| s.id == id)?;
         crate::luong_dung::bao_loi(id, ly_do, hoi_sau);
         self.chot(kn, bay_gio);
@@ -400,7 +410,11 @@ impl Be {
                 Kieu::VinhVien | Kieu::CanNguoi => CHO_TOI_DA,
             };
             if let Some(s) = self.slots.get_mut(vt) {
-                s.han_muc.insert(kn.to_owned(), (ly_do, bay_gio.saturating_add(cho)));
+                // Giữ mốc hồi muộn hơn cùng nguyên nhân của nó.
+                let het = bay_gio.saturating_add(cho);
+                if s.han_muc.get(kn).is_none_or(|(_, h)| *h <= het) {
+                    s.han_muc.insert(kn.to_owned(), (ly_do, het));
+                }
             }
         } else {
             let het_luc = match ly_do.kieu() {
@@ -408,7 +422,13 @@ impl Be {
                 Kieu::VinhVien | Kieu::CanNguoi => None,
             };
             if let Some(s) = self.slots.get_mut(vt) {
-                s.loi = Some(LoiSlot { ly_do, het_luc });
+                // Chỉ chặn lỗi tạm ghi đè lỗi không tự hồi chưa xử lý;
+                // hai lỗi tạm, hay hai lỗi không tự hồi, vẫn thay nhau như cũ.
+                let giu_cu = het_luc.is_some()
+                    && s.loi.as_ref().is_some_and(|cu| cu.het_luc.is_none());
+                if !giu_cu {
+                    s.loi = Some(LoiSlot { ly_do, het_luc, danh_tinh });
+                }
             }
         }
         // Mọi tính năng đang dùng tài khoản này mà nay không còn dùng được thì chuyển sang tài khoản kế.
@@ -478,6 +498,16 @@ impl Be {
         }
     }
 
+    /// Xử lý xong lỗi danh tính: chỉ xoá lỗi do danh tính gây ra, giữ lỗi
+    /// khoá riêng của nhà cung cấp và hạn mức riêng từng tính năng.
+    fn xu_ly_xong_danh_tinh(&mut self, id: &str) {
+        if let Some(s) = self.slots.iter_mut().find(|s| s.id == id)
+            && s.loi.as_ref().is_some_and(|l| l.danh_tinh)
+        {
+            s.loi = None;
+        }
+    }
+
     /// Mã vai trò của một tài khoản với tính năng `kn` (so không phân biệt hoa thường vì mã thường là email).
     pub fn vai_tro(&mut self, kn: &str, id: &str, bay_gio: u64) -> Option<&'static str> {
         self.trang_thai(kn, bay_gio).into_iter().find(|s| s.id.eq_ignore_ascii_case(id.trim())).map(|s| s.vai_tro.ma())
@@ -506,12 +536,16 @@ impl Be {
                     (None, Some((ld, h))) => (Some(*ld), Some(*h)),
                     (None, None) => (None, None),
                 };
-                let vai_tro = match vong.iter().position(|&v| v == i) {
+                let vai_tro = if self.tam_dung.contains(&s.id) {
+                    VaiTro::TamDung
+                } else {
+                    match vong.iter().position(|&v| v == i) {
                     None => VaiTro::Loi,
                     Some(0) => VaiTro::DangDung,
                     Some(1) => VaiTro::DuPhong,
                     Some(vt) if vt < LAM_VIEC => VaiTro::Cho,
                     Some(_) => VaiTro::DuTru,
+                    }
                 };
                 TrangThaiSlot {
                     id: s.id.clone(),
@@ -554,17 +588,18 @@ impl SoBe {
         }
         let mut dem = 0_usize;
         for b in self.be.values_mut() {
-            if b.bao_loi(id, ly_do, "chat", None, bay_gio).is_some() {
+            if b.bao_loi_nguon(id, ly_do, "chat", None, bay_gio, true).is_some() {
                 dem = dem.saturating_add(1_usize);
             }
         }
         dem
     }
 
-    /// Người dùng đã xử lý xong danh tính: xoá lỗi ở mọi bể chứa nó.
+    /// Người dùng đã xử lý xong danh tính: xoá lỗi danh tính ở mọi bể chứa nó,
+    /// giữ nguyên hạn mức riêng của từng nhà cung cấp.
     pub fn xu_ly_xong_danh_tinh(&mut self, id: &str) {
         for b in self.be.values_mut() {
-            b.xu_ly_xong(id);
+            b.xu_ly_xong_danh_tinh(id);
         }
     }
 }
@@ -638,6 +673,45 @@ mod tests {
     }
 
     #[test]
+    fn a1_loi_tam_khong_de_loi_can_nguoi() {
+        let mut b = be3();
+        b.bao_loi("tk1", LyDo::CanXacMinh, CHAT, None, 0_u64);
+        b.bao_loi("tk1", LyDo::LoiMang, CHAT, None, 10_u64);
+        let tt = b.trang_thai(CHAT, 20_u64);
+        assert_eq!(tt[0].ly_do, Some(LyDo::CanXacMinh));
+        assert_eq!(tt[0].het_luc, None);
+        // Sau 60 giây vẫn không chọn lại tài khoản chưa xác minh.
+        assert!(!b.thu_tu_thu(CHAT, 100_u64).contains(&"tk1".to_owned()));
+    }
+
+    #[test]
+    fn a2_han_muc_giu_moc_muon_cung_ly_do() {
+        let mut b = be3();
+        b.bao_loi("tk1", LyDo::HetHanMuc, CHAT, Some(3600_u64), 1000_u64);
+        b.bao_loi("tk1", LyDo::QuaTai, CHAT, None, 1001_u64);
+        let tt = b.trang_thai(CHAT, 1002_u64);
+        assert_eq!(tt[0].ly_do, Some(LyDo::HetHanMuc));
+        assert_eq!(tt[0].het_luc, Some(4600_u64));
+    }
+
+    #[test]
+    fn a3_xu_ly_danh_tinh_giu_khoa_rieng_va_han_muc() {
+        let mut so = SoBe::moi();
+        so.be("gemini").them("tk1").expect("them");
+        so.be("chatgpt").them("tk1").expect("them");
+        so.be("gemini").bao_loi("tk1", LyDo::HetHanMuc, ANH, Some(3600_u64), 0_u64);
+        so.bao_loi_danh_tinh("tk1", LyDo::CanXacMinh, 1_u64);
+        // Khoá riêng của Gemini ghi sau, vẫn còn hiệu lực khi danh tính xong.
+        so.be("gemini").bao_loi("tk1", LyDo::TaiKhoanBiKhoa, CHAT, None, 2_u64);
+        so.xu_ly_xong_danh_tinh("tk1");
+        let gemini = so.be("gemini").trang_thai(ANH, 3_u64);
+        assert_eq!(gemini[0].ly_do, Some(LyDo::TaiKhoanBiKhoa));
+        assert_eq!(gemini[0].han_muc.len(), 1);
+        let chatgpt = so.be("chatgpt").trang_thai(CHAT, 3_u64);
+        assert_eq!(chatgpt[0].ly_do, None);
+    }
+
+    #[test]
     fn tam_dung_so_nguyen_ma_va_nhan_email_them_sau() {
         let mut b = Be::moi();
         b.them("A@example.com").expect("thêm tài khoản");
@@ -650,6 +724,44 @@ mod tests {
         assert!(b.thu_tu_thu(CHAT, 1_u64).is_empty());
         b.dat_tam_dung_email(&BTreeSet::new());
         assert_eq!(b.thu_tu_thu(CHAT, 2_u64), ["A@example.com", "B@example.com", "b@example.com"]);
+    }
+
+    #[test]
+    fn loi_tam_khong_de_loi_can_nguoi_va_han_muc_giu_moc_muon() {
+        let mut b = be3();
+        b.bao_loi("tk1", LyDo::CanXacMinh, CHAT, None, 1000_u64);
+        b.bao_loi("tk1", LyDo::LoiMang, CHAT, None, 1001_u64);
+        let nghi = b.nghi("tk1", 2000_u64);
+        assert_eq!(nghi.len(), 1);
+        assert_eq!(nghi[0].hoi_luc, None, "lỗi cần người không bị lỗi tạm ghi đè");
+        assert_eq!(b.dang_dung(CHAT, 2000_u64), Some("tk2"));
+        b.bao_loi("tk2", LyDo::HetHanMuc, CHAT, Some(3600_u64), 1000_u64);
+        b.bao_loi("tk2", LyDo::QuaTai, CHAT, None, 1001_u64);
+        assert_eq!(b.nghi("tk2", 1002_u64)[0].hoi_luc, Some(4600_u64));
+    }
+
+    #[test]
+    fn xu_ly_danh_tinh_giu_han_muc_rieng_va_email_trung_hoa_thuong() {
+        let mut so = SoBe::moi();
+        for loai in ["gemini", "chatgpt"] {
+            so.be(loai).them("a@example.com").expect("thêm");
+        }
+        so.be("gemini").bao_loi("a@example.com", LyDo::HetHanMuc, ANH, Some(3600_u64), 0_u64);
+        so.bao_loi_danh_tinh("a@example.com", LyDo::CanXacMinh, 1_u64);
+        so.xu_ly_xong_danh_tinh("a@example.com");
+        let nghi = so.be("gemini").nghi("a@example.com", 2_u64);
+        assert_eq!(nghi.len(), 1);
+        assert_eq!((nghi[0].viec.as_str(), nghi[0].hoi_luc), (ANH, Some(3600_u64)));
+        assert!(so.be("chatgpt").nghi("a@example.com", 2_u64).is_empty());
+        assert_eq!(so.be("gemini").them_email("A@example.com"), Err(LoiBe::DaCo));
+    }
+
+    #[test]
+    fn tam_dung_co_vai_tro_rieng() {
+        let mut b = be3();
+        b.dat_tam_dung(BTreeSet::from(["tk1".into()]));
+        assert_eq!(b.vai_tro(CHAT, "tk1", 0_u64), Some("tam_dung"));
+        assert_eq!(b.trang_thai(CHAT, 0_u64)[0].ly_do, None);
     }
 
     #[test]
