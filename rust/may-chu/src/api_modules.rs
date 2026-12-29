@@ -2611,17 +2611,14 @@ async fn api_go_module(
     };
 
     module_rust::go(&state, &id);
-    let chua_luu = state.nguon_git.da_go(&state.cau_hinh, &id).is_err().then_some(
-        "Đã gỡ nhưng chưa lưu được dấu đã gỡ: khởi động lại máy chủ thì module có thể tự cài lại.",
-    );
+    state.nguon_git.da_go(&state.cau_hinh, &id);
 
     match kq_go {
-        LoaiGo::TuXa => json_ok(json!({ "ok": true, "id": id, "loai": "tu_xa", "canh_bao": chua_luu })),
+        LoaiGo::TuXa => json_ok(json!({ "ok": true, "id": id, "loai": "tu_xa" })),
         LoaiGo::Anh => json_ok(json!({
             "ok": true,
             "id": id,
             "ghi_chu": "đã gỡ cấu hình; mã đi kèm ảnh vẫn còn",
-            "canh_bao": chua_luu,
         })),
         LoaiGo::DuLieu {
             hoi_giu_phu_thuoc,
@@ -2631,11 +2628,8 @@ async fn api_go_module(
             let rac_hien = rac.display().to_string();
             let don = tokio::task::spawn_blocking(move || fs::remove_dir_all(&rac)).await;
             let canh_bao = match don {
-                Ok(Ok(())) => json!(chua_luu),
-                _ => {
-                    let rac = format!("Chưa dọn được thư mục rác {rac_hien}, cần xoá tay.");
-                    json!(chua_luu.map_or(rac.clone(), |c| format!("{rac} {c}")))
-                }
+                Ok(Ok(())) => Value::Null,
+                _ => json!(format!("Chưa dọn được thư mục rác {rac_hien}, cần xoá tay.")),
             };
             json_ok(json!({
                 "ok": true,
