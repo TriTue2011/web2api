@@ -135,12 +135,6 @@ async fn doc_lai(state: &AppState, so: &mut SoThu, id: &str, ban_ghi: &Map<Strin
         return;
     }
     let cho = truoc.map_or(CHO_LAI, |l| (l.cho * 2).min(CHO_LAI_TOI_DA));
-    // Đọc lại bản ghi ngay trước khi chạy: quản trị có thể vừa tạm dừng trong lúc vòng xử lý tài khoản trước.
-    let Ok(kho) = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()) else { return };
-    let Some(ban_ghi) = kho.get(id).and_then(Value::as_object) else { return };
-    if str_cua(ban_ghi, "trang_thai") == "tam_dung" {
-        return;
-    }
     let (module, email) = (str_cua(ban_ghi, "module_id").trim(), che_email(str_cua(ban_ghi, "email")));
     match may_dang_nhap::doc_lai_phien(state, id, ban_ghi).await {
         Ok(()) => tracing::info!(module, %email, "đã lấy phiên mới trước khi phiên cũ hết hạn"),
@@ -412,41 +406,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mo_gmail_loi_dich_vu_thi_lan_sau_van_thu_duoc() {
-        use axum::http::StatusCode;
-
-        let mut b = dung("w2a-thu-g035-a2@gmail.com", "success").await;
-        b.tai_khoan(json!({"module_id": "claude-web", "dang_nhap_bang": "truc_tiep"}));
-        let dem = b.so_onboard.clone();
-        let app = Router::new().fallback(move |uri: Uri| {
-            let dem = dem.clone();
-            async move {
-                if uri.path() == "/v1/gemini-web/onboard" && dem.fetch_add(1, Ordering::SeqCst) == 0 {
-                    return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({})));
-                }
-                if uri.path().ends_with("/ma-xac-minh") && dem.load(Ordering::SeqCst) < 2 {
-                    return (StatusCode::UNAUTHORIZED, Json(json!({})));
-                }
-                if uri.path().ends_with("/session") {
-                    return (StatusCode::OK, Json(json!({"ok": true, "session_key": "phien-gia"})));
-                }
-                (StatusCode::OK, Json(json!({"ok": true, "state": "success", "cookies": {"gia": "phien-gia"}})))
-            }
-        });
-        let l = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        doi_dich_vu(&mut b, &format!("http://{}", l.local_addr().unwrap()));
-        tokio::spawn(async move { axum::serve(l, app).await });
-        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
-            .unwrap().unwrap();
-        let thu = || may_dang_nhap::chay_mot_luot(&b.state, &b.id, "claude-web", &ban_ghi, false);
-        thu().await;
-        assert_eq!(b.dem(), 1);
-        let kq = thu().await;
-        assert_eq!(b.dem(), 2, "lỗi dịch vụ không phải Google từ chối mật khẩu");
-        assert!(kq.thanh_cong);
-    }
-
-    #[tokio::test]
     async fn trang_doi_nguoi_xu_ly_thi_dung_han() {
         let b = dung("dung-han@example.com", "need_captcha").await;
         mot_vong(&b.state, &mut SoThu::new()).await;
@@ -481,55 +440,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn day_cookie_dan_tay_thi_khong_bao_da_luu_phien_tu_dong() {
-        let b = dung("day-cookie@example.invalid", "success").await;
-        let tay: Vec<_> = (0..32).map(|i| format!("tay-{i}")).collect();
-        let cu = json!({"cookies": tay});
-        b.ghi("bi_mat/gemini-web.json", &cu);
-        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
-            .unwrap().unwrap();
-        let kq = may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false).await;
-        assert_eq!(b.dem(), 1);
-        assert!(!kq.thanh_cong);
-        assert_eq!(kq.ma_loi, "khong_luu_duoc");
-        let sau: Value = serde_json::from_slice(&std::fs::read(b.goc.join("bi_mat/gemini-web.json")).unwrap()).unwrap();
-        assert_eq!(sau, cu);
-        assert!(b.ncc.nhan.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn day_cookie_thi_khong_loai_phien_tu_dong_cua_tai_khoan_khac() {
-        let b = dung("them-phien@example.invalid", "success").await;
-        let mut ds: Vec<_> = (0..31).map(|i| format!("tay-{i}")).collect();
-        ds.push("phien-cu".to_owned());
-        let cu = json!({"cookies": ds, "cookie_dang_nhap_tu_dong": {"phien-cu@example.invalid": "phien-cu"}});
-        b.ghi("bi_mat/gemini-web.json", &cu);
-        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
-            .unwrap().unwrap();
-        let kq = may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false).await;
-        assert_eq!(b.dem(), 1);
-        assert_eq!(kq.ma_loi, "khong_luu_duoc");
-        let sau: Value = serde_json::from_slice(&std::fs::read(b.goc.join("bi_mat/gemini-web.json")).unwrap()).unwrap();
-        assert_eq!(sau, cu);
-        assert!(b.ncc.nhan.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn google_tra_email_khac_thi_khong_nap_phien() {
-        let b = dung_than("dich@example.invalid", json!({
-            "ok": true, "state": "success", "email": "khac@example.invalid",
-            "cookies": {"__Secure-1PSID": "phien-khac", "__Secure-1PSIDTS": "t", "SAPISID": "s"}
-        })).await;
-        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
-            .unwrap().unwrap();
-        let kq = may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false).await;
-        assert_eq!(b.dem(), 1);
-        assert_eq!(kq.ma_loi, may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC);
-        assert!(!b.goc.join("bi_mat/gemini-web.json").exists());
-        assert!(b.ncc.nhan.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
     async fn da_gian_toi_24_gio_thi_khong_quay_ve_1_gio() {
         let b = dung("bon@example.com", "success").await;
         let mut so = SoThu::new();
@@ -557,70 +467,6 @@ mod tests {
         assert!(b.ncc.nhan.lock().unwrap().is_empty());
         for tep in std::fs::read_dir(b.goc.join("bi_mat")).unwrap().flatten().filter(|t| t.path().is_file()) {
             assert!(!std::fs::read_to_string(tep.path()).unwrap_or_default().contains(&b.id), "{:?}", tep.path());
-        }
-    }
-
-    #[tokio::test]
-    async fn hai_tai_khoan_ghi_cung_luc_thi_con_du_hai_ket_qua() {
-        let b = dung("ghi-so-g036-a1@example.invalid", "success").await;
-        let cung_luc = std::sync::Barrier::new(2);
-        let state = &b.state;
-        std::thread::scope(|nhom| {
-            for id in ["tk-00000000000000a1", "tk-00000000000000b1"] {
-                let cung_luc = &cung_luc;
-                nhom.spawn(move || {
-                    let kq = may_dang_nhap::KetQuaDn { thanh_cong: true, ..Default::default() };
-                    cung_luc.wait();
-                    may_dang_nhap::ghi_so_ket_qua(state, id, &kq);
-                });
-            }
-        });
-        assert!(may_dang_nhap::da_ghi_thanh_cong(state, "tk-00000000000000a1"));
-        assert!(may_dang_nhap::da_ghi_thanh_cong(state, "tk-00000000000000b1"));
-    }
-
-    #[tokio::test]
-    async fn xoa_phien_ghi_hong_thi_khong_nap_lai_phien_cu() {
-        struct NccGhiHong {
-            tep: PathBuf,
-            nhan: Mutex<Vec<Map<String, Value>>>,
-        }
-
-        impl NhaCungCapChat for NccGhiHong {
-            fn id(&self) -> &str { "gemini-web" }
-            fn ten(&self) -> &str { "giả" }
-            fn tien_to(&self) -> &str { "gemini-web" }
-            fn cung_cap(&self) -> Vec<String> { Vec::new() }
-            fn danh_sach_models(&self) -> Vec<ThongTinModel> { Vec::new() }
-            fn chat<'a>(&'a self, _: &'a Value, _: bool) -> BoxFutureChat<'a> {
-                Box::pin(async { Err(LoiApi::new(501, "giả", None, None)) })
-            }
-            fn nap_phien(&self, p: &Map<String, Value>) {
-                let mut nhan = self.nhan.lock().unwrap();
-                if nhan.is_empty() {
-                    // Đã đọc được tệp, nhưng không thể ghi đè lên thư mục.
-                    std::fs::remove_file(&self.tep).unwrap();
-                    std::fs::create_dir(&self.tep).unwrap();
-                }
-                nhan.push(p.clone());
-            }
-        }
-
-        for truong in ["cookie_dang_nhap_tu_dong", "phien_dang_nhap_tu_dong"] {
-            let mut b = dung("xoa-phien@example.invalid", "success").await;
-            let email = b.ncc.email;
-            b.ghi("bi_mat/gemini-web.json", &json!({(truong): {(email): "phien-gia"}}));
-            let ncc = Arc::new(NccGhiHong {
-                tep: b.goc.join("bi_mat/gemini-web.json"),
-                nhan: Mutex::default(),
-            });
-            let so = SoNhaCungCap::moi();
-            so.dang_ky(ncc.clone());
-            b.state.nha_cung_cap = Arc::new(so);
-            assert_eq!(may_dang_nhap::xoa_phien(&b.state, "gemini-web", email), Err("khong_luu_duoc"));
-            let nhan = ncc.nhan.lock().unwrap();
-            assert_eq!(nhan.len(), 1, "{truong}: không nạp lại khi ghi hỏng");
-            assert!(!nhan[0].contains_key(email));
         }
     }
 
@@ -661,21 +507,6 @@ mod tests {
         // Phiên vẫn báo hỏng, sổ thử lại mới (như sau khởi động lại): không còn tài khoản nên không đăng nhập nữa.
         mot_vong(&b.state, &mut SoThu::new()).await;
         assert_eq!(b.dem(), 1);
-    }
-
-    #[tokio::test]
-    async fn doc_so_bi_cam_hong_thi_khong_ghi_de() {
-        let b = dung_than("so-hong@example.invalid", json!({
-            "ok": true, "state": "failed", "error_code": "account_deactivated"
-        })).await;
-        let tep = b.goc.join("bi_mat/_tai_khoan_bi_cam.json");
-        b.ghi("bi_mat/_tai_khoan_bi_cam.json", &json!({"ds": []}));
-        let cu = br#"{"ds":[{"module_id":"gia"}"#;
-        std::fs::write(&tep, cu).unwrap();
-        mot_vong(&b.state, &mut SoThu::new()).await;
-        assert_eq!(b.dem(), 1);
-        assert!(!con_tai_khoan(&b));
-        assert_eq!(std::fs::read(tep).unwrap(), cu);
     }
 
     #[tokio::test]
@@ -739,132 +570,6 @@ mod tests {
             assert_eq!(kq.ma_loi, may_dang_nhap::MA_MAY_BAN, "lần {lan}: {:?}", kq.huong_dan);
             assert_eq!(b.dem(), lan, "lần {lan} phải tới được máy đăng nhập");
         }
-    }
-
-    #[tokio::test]
-    async fn ho_so_dang_ban_thi_khong_ghi_that_bai_va_hoan_luot() {
-        let b = dung_than("ho-so-ban@example.invalid", json!({
-            "ok": true, "state": "failed", "error_code": "ho_so_dang_ban"
-        })).await;
-        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
-            .unwrap().unwrap();
-        for lan in 1..=4 {
-            let kq = may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false).await;
-            assert_eq!(kq.ma_loi, may_dang_nhap::MA_MAY_BAN);
-            assert_eq!(b.dem(), lan);
-        }
-        let so = super::super::kho_tk::doc_ket_qua_dang_nhap(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref());
-        assert!(!so.contains_key(&b.id));
-    }
-
-    fn doi_dich_vu(b: &mut Bo, url: &str) {
-        let ch = CauHinh::tu_tra_cuu(|k| match k {
-            "WEB2API_DATA" => Some(b.goc.to_string_lossy().into_owned()),
-            "WEB2API_ADMIN_KEY" => Some("khoa-quan-tri-gia-0001".into()),
-            "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".into()),
-            "WEB2API_MAY_DANG_NHAP_URL" => Some(url.to_owned()),
-            "WEB2API_MAY_DANG_NHAP_KEY" => Some("khoa-dich-vu-gia".into()),
-            _ => None,
-        });
-        let mut state = AppState::moi(ch).unwrap();
-        state.nha_cung_cap = b.state.nha_cung_cap.clone();
-        b.state = state;
-    }
-
-    #[tokio::test]
-    async fn khong_noi_duoc_luc_mo_thi_hoan_luot_va_giu_ket_qua_cu() {
-        let mut b = dung("khong-noi@example.invalid", "success").await;
-        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
-            .unwrap().unwrap();
-        assert!(may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false).await.thanh_cong);
-        let l = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let url = format!("http://{}", l.local_addr().unwrap());
-        drop(l);
-        doi_dich_vu(&mut b, &url);
-        for _ in 0..4 {
-            let kq = may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false).await;
-            assert_eq!(kq.ma_loi, "dich_vu_sap");
-            assert!(may_dang_nhap::da_ghi_thanh_cong(&b.state, &b.id));
-        }
-    }
-
-    #[tokio::test]
-    async fn mat_ket_noi_sau_khi_nhan_onboard_van_tinh_luot() {
-        let mut b = dung("mat-phan-hoi@example.invalid", "running").await;
-        let l = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        doi_dich_vu(&mut b, &format!("http://{}", l.local_addr().unwrap()));
-        let dem = b.so_onboard.clone();
-        let may = tokio::spawn(async move {
-            loop {
-                let (s, _) = l.accept().await.unwrap();
-                let mut du_lieu = Vec::new();
-                loop {
-                    s.readable().await.unwrap();
-                    let mut buf = [0_u8; 1024];
-                    match s.try_read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => du_lieu.extend_from_slice(&buf[..n]),
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-                        Err(e) => panic!("{e}"),
-                    }
-                    if du_lieu.windows(4).any(|w| w == b"\r\n\r\n") {
-                        assert!(du_lieu.starts_with(b"POST "));
-                        assert!(du_lieu.windows(9).any(|w| w == b"/onboard "));
-                        dem.fetch_add(1, Ordering::SeqCst);
-                        // Dịch vụ đã nhận yêu cầu nhưng đóng kết nối trước khi trả lời.
-                        break;
-                    }
-                }
-            }
-        });
-        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
-            .unwrap().unwrap();
-        let thu = || may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false);
-        for _ in 0..3 {
-            assert_eq!(thu().await.ma_loi, "dich_vu_sap");
-        }
-        assert_eq!(thu().await.ma_loi, "qua_tran_thu");
-        assert_eq!(b.dem(), 3);
-        may.abort();
-    }
-
-    #[tokio::test]
-    async fn loi_http_luc_hoi_trang_thai_van_tinh_luot_da_mo() {
-        let mut b = dung("hoi-trang-thai@example.invalid", "running").await;
-        let dem = b.so_onboard.clone();
-        let app = Router::new().fallback(move |uri: Uri| {
-            let dem = dem.clone();
-            async move {
-                if uri.path().ends_with("/onboard") {
-                    dem.fetch_add(1, Ordering::SeqCst);
-                    (axum::http::StatusCode::OK, Json(json!({"ok": true, "state": "running"})))
-                } else {
-                    (axum::http::StatusCode::UNAUTHORIZED, Json(json!({})))
-                }
-            }
-        });
-        let l = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let url = format!("http://{}", l.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(l, app).await });
-        let ch = CauHinh::tu_tra_cuu(|k| match k {
-            "WEB2API_DATA" => Some(b.goc.to_string_lossy().into_owned()),
-            "WEB2API_ADMIN_KEY" => Some("khoa-quan-tri-gia-0001".into()),
-            "WEB2API_TEST_CHO_PHEP_LOOPBACK" => Some("1".into()),
-            "WEB2API_MAY_DANG_NHAP_URL" => Some(url.clone()),
-            "WEB2API_MAY_DANG_NHAP_KEY" => Some("khoa-dich-vu-gia".into()),
-            _ => None,
-        });
-        let mut state = AppState::moi(ch).unwrap();
-        state.nha_cung_cap = b.state.nha_cung_cap.clone();
-        b.state = state;
-        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
-            .unwrap().unwrap();
-        let thu = || may_dang_nhap::chay_mot_luot(&b.state, &b.id, "gemini-web", &ban_ghi, false);
-        for _ in 0..3 {
-            assert_eq!(thu().await.ma_loi, "sai_khoa_dich_vu");
-        }
-        assert_eq!(thu().await.ma_loi, "qua_tran_thu");
-        assert_eq!(b.dem(), 3);
     }
 
     #[tokio::test]

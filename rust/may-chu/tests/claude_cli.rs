@@ -214,6 +214,360 @@ async fn noi_tai_khoan_dung_duoc_va_con_sau_khoi_dong_lai() {
 
 const QUAY_VE: &str = "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=trang-thai-gia";
 
+#[tokio::test]
+async fn khoi_dong_lai_voi_thu_muc_trung_thi_go_theo_email_loai_khoi_vong_dung() {
+    let t = Tam::moi();
+    let email = "mot@example.com";
+    let a = dung_lien_ket(&t, 600);
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nối");
+    drop(a);
+
+    let so: Value = serde_json::from_str(&t.doc("data/claude-cli/tai-khoan.json")).expect("sổ");
+    let ten = so["tai_khoan"][0]["thu_muc"].as_str().expect("tên thư mục");
+    let home = t.0.join("data/claude-cli").join(ten);
+    let b = ClaudeCli::khoi_tao(CauHinhClaude {
+        bin: t.0.join("claude-gia").to_string_lossy().into_owned(),
+        homes: vec![home.to_string_lossy().into_owned()],
+        toi_da_dong_thoi: 4,
+        thu_muc_du_lieu: t.0.join("data"),
+        han_cho_giay: 600,
+    });
+    assert_eq!(b.dung_duoc(email), Some(true));
+    assert_eq!(json_cua(b.chat(&than(), false).await.expect("chat"))["choices"][0]["message"]["content"], "ok");
+    b.go(email);
+    assert_eq!(b.dung_duoc(email), None);
+    assert!(!b.dang_dung());
+    assert!(!b.con_tra_loi());
+    let e = b.chat(&than(), false).await.expect_err("đã gỡ");
+    assert_eq!(e.code.as_deref(), Some("no_accounts"));
+}
+
+#[tokio::test]
+async fn du_hai_muoi_tai_khoan_van_noi_lai_duoc_nhung_khong_them_moi() {
+    let t = Tam::moi();
+    let a = dung_lien_ket(&t, 600);
+    let ds: Vec<String> = (0..20).map(|i| format!("gia-{i}@example.invalid")).collect();
+    for email in &ds {
+        a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+        a.nhan_dang_nhap(email, QUAY_VE).await.expect("nối");
+    }
+    fs::write(t.0.join("hong-phien"), "").expect("thu hồi phiên");
+    let e = a.chat(&than(), false).await.expect_err("phiên hỏng");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+    let email = ds.iter().find(|email| a.dung_duoc(email) == Some(false)).expect("tài khoản hỏng phiên");
+    let e = a.mo_dang_nhap("moi@example.invalid").await.expect_err("không thêm tài khoản");
+    assert_eq!((e.ma, e.code.as_deref()), (503, Some("accounts_full")));
+    fs::remove_file(t.0.join("hong-phien")).expect("cho đăng nhập lại");
+    a.mo_dang_nhap(email).await.expect("mở lại").expect("địa chỉ");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nối lại");
+    assert_eq!(a.dung_duoc(email), Some(true));
+    assert_eq!(json_cua(a.chat(&than(), false).await.expect("chat lại"))["choices"][0]["message"]["content"], "ok");
+    let so: Value = serde_json::from_str(&t.doc("data/claude-cli/tai-khoan.json")).expect("sổ");
+    assert_eq!(so["tai_khoan"].as_array().expect("danh sách").len(), 20);
+}
+
+#[tokio::test]
+async fn phien_hong_khong_chay_lai_cli_den_khi_noi_lai() {
+    let t = Tam::moi();
+    let a = dung_lien_ket(&t, 600);
+    let email = "mot@example.com";
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nối");
+    fs::write(t.0.join("hong-phien"), "").expect("thu hồi phiên");
+    let e = a.chat(&than(), false).await.expect_err("phiên hỏng");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+    assert_eq!(a.dung_duoc(email), Some(false));
+    assert!(!a.con_tra_loi());
+    let truoc = t.doc("auth-argv");
+    fs::remove_file(t.0.join("hong-phien")).expect("bỏ lỗi giả");
+    let e = a.chat(&than(), false).await.expect_err("chưa nối lại");
+    assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
+    assert_eq!(t.doc("auth-argv"), truoc, "không chạy lại CLI bằng phiên hỏng");
+    a.mo_dang_nhap(email).await.expect("mở lại").expect("địa chỉ");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nối lại");
+    assert!(a.con_tra_loi());
+    assert_eq!(json_cua(a.chat(&than(), false).await.expect("chat lại"))["choices"][0]["message"]["content"], "ok");
+}
+
+#[tokio::test]
+async fn so_lan_muc_hong_giu_tai_khoan_tot_qua_hai_lan_khoi_dong() {
+    let t = Tam::moi();
+    let email = "tai-khoan-gia@example.invalid";
+    let a = dung_lien_ket(&t, 600);
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nối");
+    drop(a);
+
+    let tep = t.0.join("data/claude-cli/tai-khoan.json");
+    let mut so: Value = serde_json::from_slice(&fs::read(&tep).expect("đọc sổ")).expect("JSON");
+    so["tai_khoan"].as_array_mut().expect("danh sách")
+        .push(json!({"email": "muc-hong@example.invalid"}));
+    let cu = so.to_string();
+    fs::write(&tep, &cu).expect("ghi sổ lẫn mục hỏng");
+    let truoc = t.doc("auth-argv");
+
+    for _ in 0..2 {
+        let a = dung_lien_ket(&t, 600);
+        assert_eq!(a.dung_duoc(email), Some(true));
+        assert_eq!(a.mo_dang_nhap(email).await.expect("đã nối"), None);
+        assert!(a.mo_dang_nhap("tai-khoan-moi@example.invalid").await.is_err());
+        assert_eq!(t.doc("auth-argv"), truoc, "không chạy CLI để nối mới");
+        assert_eq!(fs::read_to_string(&tep).expect("sổ còn nguyên"), cu);
+        assert_eq!(fs::read_dir(tep.parent().unwrap()).unwrap().count(), 2);
+    }
+}
+
+#[tokio::test]
+async fn so_khong_doc_duoc_hoac_sai_json_chan_mo_luot() {
+    for sai_json in [false, true] {
+        let t = Tam::moi();
+        let goc = t.0.join("data/claude-cli");
+        fs::create_dir_all(&goc).expect("tạo gốc");
+        let tep = goc.join("tai-khoan.json");
+        if sai_json {
+            fs::write(&tep, b"{").expect("ghi JSON hỏng");
+        } else {
+            fs::create_dir(&tep).expect("dựng lỗi đọc");
+        }
+        let a = dung_lien_ket(&t, 600);
+        assert!(a.mo_dang_nhap("tai-khoan-moi@example.invalid").await.is_err());
+        assert!(!t.0.join("auth-argv").exists());
+        assert_eq!(fs::read_dir(&goc).unwrap().count(), 1);
+        if sai_json {
+            assert_eq!(fs::read(&tep).unwrap(), b"{");
+        } else {
+            assert!(tep.is_dir());
+        }
+    }
+}
+
+#[tokio::test]
+async fn go_giua_luc_xac_minh_noi_lai() {
+    let t = Tam::moi();
+    let a = dung_lien_ket(&t, 600);
+    let email = "noi-lai@example.invalid";
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nối");
+    let thu_muc = PathBuf::from(t.doc("auth-argv").split_once('|').unwrap().0);
+    fs::write(t.0.join("hong-phien"), "").unwrap();
+    assert!(a.chat(&than(), false).await.is_err());
+    assert_eq!(a.dung_duoc(email), Some(false));
+
+    a.mo_dang_nhap(email).await.expect("mở lại").expect("địa chỉ");
+    fs::write(t.0.join("giu-status"), "").unwrap();
+    let b = a.clone();
+    let nhan = tokio::spawn(async move { b.nhan_dang_nhap(email, QUAY_VE).await });
+    timeout(Duration::from_secs(5), async {
+        while !t.0.join("dang-status").exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("CLI đang xác minh");
+
+    a.go(email);
+    assert_eq!(a.dung_duoc(email), None);
+    assert!(!a.dang_dung());
+    assert!(!a.con_tra_loi());
+    let so: Value = serde_json::from_str(&t.doc("data/claude-cli/tai-khoan.json")).unwrap();
+    assert_eq!(so["tai_khoan"], json!([]));
+    fs::remove_file(t.0.join("giu-status")).unwrap();
+    assert!(nhan.await.unwrap().is_err());
+    assert!(!thu_muc.exists());
+    assert!(!t.doc("auth-argv").contains("auth logout"));
+    assert_eq!(dung_lien_ket(&t, 600).dung_duoc(email), None);
+}
+
+async fn thu_muc_lien_ket(t: &Tam, email: &str) -> PathBuf {
+    let a = dung_lien_ket(t, 600);
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    let thu_muc = PathBuf::from(t.doc("auth-argv").split_once('|').expect("đường dẫn").0);
+    a.go(email);
+    assert!(!thu_muc.exists());
+    thu_muc
+}
+
+fn dung_voi_thu_muc_lien_ket(t: &Tam, thu_muc: &std::path::Path) -> Arc<ClaudeCli> {
+    ClaudeCli::khoi_tao(CauHinhClaude {
+        bin: t.0.join("claude-gia").to_string_lossy().into_owned(),
+        homes: vec![thu_muc.to_string_lossy().into_owned()],
+        toi_da_dong_thoi: 4,
+        thu_muc_du_lieu: t.0.join("data"),
+        han_cho_giay: 1,
+    })
+}
+
+#[tokio::test]
+async fn noi_thu_muc_cau_hinh_khong_tao_hai_tai_khoan() {
+    let t = Tam::moi();
+    let email = "tai-khoan-gia";
+    let thu_muc = thu_muc_lien_ket(&t, email).await;
+    fs::create_dir(&thu_muc).expect("tạo thư mục cấu hình");
+    let a = dung_voi_thu_muc_lien_ket(&t, &thu_muc);
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nhận");
+    assert_eq!(a.dung_duoc(email), Some(true));
+    let tt = a.trang_thai_suc_khoe().expect("trạng thái");
+    assert_eq!(tt["tai_khoan"].as_array().expect("tài khoản").len(), 1);
+    a.go(email);
+    assert!(!a.dang_dung());
+}
+
+#[tokio::test]
+async fn het_han_khong_xoa_thu_muc_cau_hinh_hay_thu_muc_co_san() {
+    for co_san in [false, true] {
+        let t = Tam::moi();
+        let email = "tai-khoan-gia";
+        let thu_muc = thu_muc_lien_ket(&t, email).await;
+        if co_san {
+            fs::create_dir(&thu_muc).expect("tạo thư mục có sẵn");
+        }
+        let a = dung_voi_thu_muc_lien_ket(&t, &thu_muc);
+        a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+        fs::write(thu_muc.join("email"), email).expect("ghi phiên giả");
+        sleep(Duration::from_millis(1300)).await;
+        assert_eq!(fs::read_to_string(thu_muc.join("email")).expect("giữ phiên"), email);
+        assert!(a.chat(&than(), false).await.is_ok());
+    }
+
+    let t = Tam::moi();
+    let email = "tai-khoan-gia";
+    let thu_muc = thu_muc_lien_ket(&t, email).await;
+    fs::create_dir(&thu_muc).expect("tạo thư mục có sẵn");
+    fs::write(thu_muc.join("giu"), "dữ liệu giả").expect("ghi dấu");
+    let a = dung_lien_ket(&t, 1);
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    // Chặn bộ hẹn giờ để chính lần mở tiếp theo dọn lượt hết hạn.
+    std::thread::sleep(Duration::from_millis(1100));
+    a.mo_dang_nhap(email).await.expect("mở lại").expect("địa chỉ mới");
+    assert_eq!(fs::read_to_string(thu_muc.join("giu")).expect("giữ thư mục cũ"), "dữ liệu giả");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn don_luot_het_han_khong_xoa_thu_muc_luot_moi() {
+    use std::os::unix::fs::MetadataExt;
+
+    let t = Tam::moi();
+    let email = "tai-khoan-gia";
+    let a = dung_lien_ket(&t, 2);
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    let thu_muc = PathBuf::from(t.doc("auth-argv").split_once('|').expect("đường dẫn").0);
+    // Nhiều thư mục con để có thể mở lại ngay khi lượt cũ đang được dọn.
+    for i in 0..2000 {
+        fs::create_dir(thu_muc.join(i.to_string())).expect("tạo thư mục con");
+    }
+    let so_lien_ket = fs::metadata(&thu_muc).expect("thư mục cũ").nlink();
+    timeout(Duration::from_secs(5), async {
+        while fs::metadata(&thu_muc).is_ok_and(|m| m.nlink() == so_lien_ket) {
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("bắt đầu dọn");
+    a.mo_dang_nhap(email).await.expect("mở lại").expect("địa chỉ mới");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nhận lượt mới");
+    assert_eq!(a.dung_duoc(email), Some(true));
+    assert_eq!(fs::read_to_string(thu_muc.join("email")).expect("phiên mới"), email);
+}
+
+#[tokio::test]
+async fn da_thay_so_thi_cap_nhat_bo_nho_du_khong_mo_duoc_thu_muc() {
+    let t = Tam::moi();
+    let a = dung_lien_ket(&t, 600);
+    let email = "tai-khoan-gia";
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    let goc = t.0.join("data/claude-cli");
+    fs::set_permissions(&goc, fs::Permissions::from_mode(0o300)).expect("chỉ cho ghi và đi qua");
+    if fs::File::open(&goc).is_ok() {
+        // Tiến trình có quyền bỏ qua phân quyền thư mục.
+        fs::set_permissions(&goc, fs::Permissions::from_mode(0o700)).expect("trả quyền");
+        return;
+    }
+    let kq = a.nhan_dang_nhap(email, QUAY_VE).await;
+    fs::set_permissions(&goc, fs::Permissions::from_mode(0o700)).expect("trả quyền");
+    assert!(goc.join("tai-khoan.json").is_file());
+    assert_eq!(a.dung_duoc(email), Some(true));
+    assert!(a.dang_dung());
+    assert_eq!(kq.expect_err("chưa đồng bộ được thư mục"), "Chương trình trả lời không thành công.");
+}
+
+#[tokio::test]
+async fn so_sai_cau_truc_duoc_giu_truoc_khi_ghi_moi() {
+    for chu in [
+        r#"{}"#,
+        r#"{"tai_khoan":{}}"#,
+        r#"{"tai_khoan":[{"email":"tai-khoan-gia"}]}"#,
+        r#"{"tai_khoan":[{"email":"tai-khoan-gia","thu_muc":"sai"}]}"#,
+    ] {
+        let t = Tam::moi();
+        let goc = t.0.join("data/claude-cli");
+        fs::create_dir_all(&goc).expect("tạo thư mục sổ");
+        fs::write(goc.join("tai-khoan.json"), chu).expect("ghi sổ");
+        let a = dung_lien_ket(&t, 600);
+        let email = "tai-khoan-moi-gia";
+        a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+        a.nhan_dang_nhap(email, QUAY_VE).await.expect("nhận");
+        let giu = fs::read_dir(&goc).expect("đọc thư mục").flatten()
+            .find(|m| m.file_name().to_string_lossy().starts_with("tai-khoan.json.hong-"))
+            .expect("giữ sổ sai cấu trúc");
+        assert_eq!(fs::read_to_string(giu.path()).expect("đọc sổ giữ"), chu);
+        assert_eq!(a.dung_duoc(email), Some(true));
+    }
+}
+
+#[tokio::test]
+async fn loi_doc_so_khong_doi_ten_hay_ghi_de_khi_doc_duoc_lai() {
+    let t = Tam::moi();
+    let goc = t.0.join("data/claude-cli");
+    let tep = goc.join("tai-khoan.json");
+    fs::create_dir_all(&tep).expect("giả lập lỗi đọc bằng thư mục");
+    let a = dung_lien_ket(&t, 600);
+    assert!(tep.is_dir(), "lỗi đọc không được đổi tên sổ");
+    fs::remove_dir(&tep).expect("hết lỗi đọc");
+    let cu = r#"{"tai_khoan":[]}"#;
+    fs::write(&tep, cu).expect("khôi phục sổ cũ");
+    let email = "tai-khoan-gia";
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    assert!(a.nhan_dang_nhap(email, QUAY_VE).await.is_err());
+    assert_eq!(fs::read_to_string(&tep).expect("đọc sổ cũ"), cu);
+    assert_eq!(a.dung_duoc(email), None);
+}
+
+#[tokio::test]
+async fn khong_giu_duoc_so_hong_thi_chan_ghi_ca_khi_co_quyen_lai() {
+    let t = Tam::moi();
+    let goc = t.0.join("data/claude-cli");
+    let tep = goc.join("tai-khoan.json");
+    fs::create_dir_all(&goc).expect("tạo thư mục sổ");
+    fs::write(&tep, "{hong").expect("ghi sổ hỏng");
+    fs::set_permissions(&goc, fs::Permissions::from_mode(0o500)).expect("cấm đổi tên");
+    if fs::write(goc.join("thu-quyen"), "").is_ok() {
+        // Tiến trình có quyền bỏ qua phân quyền thư mục.
+        fs::set_permissions(&goc, fs::Permissions::from_mode(0o700)).expect("trả quyền");
+        return;
+    }
+    let a = dung_lien_ket(&t, 600);
+    fs::set_permissions(&goc, fs::Permissions::from_mode(0o700)).expect("trả quyền");
+    let email = "tai-khoan-gia";
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    assert!(a.nhan_dang_nhap(email, QUAY_VE).await.is_err());
+    assert_eq!(fs::read_to_string(&tep).expect("giữ bản gốc"), "{hong");
+    assert_eq!(a.dung_duoc(email), None);
+}
+
+#[tokio::test]
+async fn so_hong_duoc_giu_lai_khong_bi_ghi_de() {
+    let t = Tam::moi();
+    fs::create_dir_all(t.0.join("data/claude-cli")).expect("tạo thư mục sổ");
+    fs::write(t.0.join("data/claude-cli/tai-khoan.json"), "{hong").expect("ghi sổ hỏng");
+    let a = dung_lien_ket(&t, 600);
+    let email = "mot@example.com";
+    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    a.nhan_dang_nhap(email, QUAY_VE).await.expect("nhận");
+    let giu = fs::read_dir(t.0.join("data/claude-cli")).expect("đọc thư mục")
+        .flatten()
+        .find(|m| m.file_name().to_string_lossy().contains(".hong-"))
+        .expect("tệp sổ hỏng phải được giữ lại");
+    assert_eq!(fs::read_to_string(giu.path()).expect("đọc tệp giữ"), "{hong");
+}
+
 /// Claude Code 2.1.358 in đường dẫn rút gọn không có `state` (đo 27/12): vẫn phải nối được, và chuyển nguyên `mã#state` để chương trình tự đối chiếu.
 #[tokio::test]
 async fn dia_chi_rut_gon_khong_co_state_van_noi_duoc() {
