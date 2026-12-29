@@ -2488,7 +2488,19 @@ async fn api_go_module(
 
         let la_tu_xa = match tim_ban_ghi_tu_xa(&state.cau_hinh.data_dir, &id) {
             Ok(Some(_)) => true,
-            Ok(None) => false,
+            // Bản ghi đã mất nhưng còn dấu chờ xoá: dọn bí mật sót qua
+            // xoa_tu_xa trước nhánh catalog, không dấu thì đi tiếp như cũ.
+            Ok(None) => match kho_module::xoa_tu_xa(&state.cau_hinh.data_dir, &id) {
+                Ok(da_don) => da_don,
+                Err(e) => {
+                    return loi_resp(LoiApi::new(
+                        500_u16,
+                        format!("Không xoá được module từ xa: {e}"),
+                        Some("server_error"),
+                        Some("store_unreadable"),
+                    ));
+                }
+            },
             Err(e) => {
                 return loi_resp(LoiApi::new(
                     500_u16,

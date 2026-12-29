@@ -1480,6 +1480,8 @@ pub fn luu_cau_hinh_module(
     if bi_mat.is_some_and(Map::is_empty) {
         xoa_tep_an_toan(&cau_hinh.data_dir, &rel)?;
     }
+    // Lưu thành công thì dấu chờ xoá cũ cùng id không còn hiệu lực.
+    xoa_tep_an_toan(&cau_hinh.data_dir, &format!("bi_mat/{id}.xoa-cho.json"))?;
     Ok(())
 }
 
@@ -1960,6 +1962,8 @@ pub fn luu_tu_xa(
         fs::remove_file(&du_phong)
             .map_err(|e| format!("Đã lưu cấu hình nhưng chưa dọn được bản dự phòng bí mật cũ: {e}"))?;
     }
+    // Lưu thành công thì dấu chờ xoá cũ cùng id không còn hiệu lực.
+    xoa_tep_an_toan(goc, &format!("bi_mat/{id}.xoa-cho.json"))?;
     Ok(ban_ghi)
 }
 
@@ -1973,42 +1977,44 @@ pub fn xoa_tu_xa(data_dir: &Path, id: &str) -> Result<bool, String> {
     let truoc = ds.len();
     ds.retain(|m| m.get("id").and_then(Value::as_str) != Some(id));
     let xoa_ban_ghi = ds.len() != truoc;
-    // Tách quyền sở hữu ngay lúc xoá: bí mật của module từ xa chuyển
-    // sang đường chờ xoá riêng trước khi cập nhật danh sách. Thử lại
-    // khi bản ghi đã mất chỉ dọn tệp chờ xoá đó, không đụng tệp bí mật
-    // đang dùng theo ID và không phụ thuộc kho cục bộ modules.json.
+    // Dấu rỗng riêng chứng minh bí mật sót thuộc lượt xoá module từ xa;
+    // không dùng chính tệp bí mật làm dấu, kẻo tệp hỏng chặn cả việc chốt
+    // xoá công khai. Không dấu thì không đụng bí mật cục bộ cùng dạng tên.
     let cho_xoa = format!("bi_mat/{id}.xoa-cho.json");
-    if !xoa_ban_ghi {
-        return xoa_tep_an_toan(data_dir, &cho_xoa);
-    }
-    let tep = duong_an_toan_trong_goc(data_dir, &format!("bi_mat/{id}.json"))?;
     let tep_cho = duong_an_toan_trong_goc(data_dir, &cho_xoa)?;
-    let co_bi_mat = match fs::symlink_metadata(&tep) {
-        Ok(m) if m.is_file() => {
-            if let Err(e) = fs::remove_file(&tep_cho)
-                && e.kind() != ErrorKind::NotFound
-            {
-                return Err(format!("Không dọn được tệp bí mật chờ xoá cũ: {e}"));
+    // Dọn đúng thứ tự, lỗi ở bước nào giữ dấu để xoá lại thử tiếp.
+    let don = || -> Result<(), String> {
+        xoa_tep_an_toan(data_dir, &format!("bi_mat/{id}.cu"))?;
+        xoa_tep_an_toan(data_dir, &format!("bi_mat/{id}.json"))?;
+        xoa_tep_an_toan(data_dir, &cho_xoa)?;
+        Ok(())
+    };
+    if !xoa_ban_ghi {
+        return match fs::symlink_metadata(&tep_cho) {
+            Ok(_) => {
+                don()?;
+                Ok(true)
             }
-            fs::rename(&tep, &tep_cho)
-                .map_err(|e| format!("Không tách được tệp bí mật của module từ xa: {e}"))?;
-            true
-        }
-        Ok(_) => return Err("Tệp bí mật của module phải là tệp thường".to_string()),
-        Err(e) if e.kind() == ErrorKind::NotFound => false,
-        Err(e) => return Err(format!("Không kiểm tra được tệp bí mật: {e}")),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(format!("Không kiểm tra được dấu chờ xoá: {e}")),
+        };
+    }
+    if let Some(cha) = tep_cho.parent() {
+        fs::create_dir_all(cha)
+            .map_err(|e| format!("Không tạo được thư mục bí mật: {e}"))?;
+    }
+    let vua_tao_dau = match fs::OpenOptions::new().write(true).create_new(true).open(&tep_cho) {
+        Ok(_) => true,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => false,
+        Err(e) => return Err(format!("Không tạo được dấu chờ xoá: {e}")),
     };
     if let Err(e) = ghi_tep_cong_khai_json(data_dir, "tu_xa.json", &json!({ "modules": ds })) {
-        if co_bi_mat {
-            fs::rename(&tep_cho, &tep)
-                .map_err(|loi| format!("Không khôi phục được tệp bí mật: {loi}"))?;
+        if vua_tao_dau {
+            let _ = fs::remove_file(&tep_cho);
         }
         return Err(e);
     }
-    xoa_tep_an_toan(data_dir, &format!("bi_mat/{id}.cu"))?;
-    if co_bi_mat {
-        xoa_tep_an_toan(data_dir, &cho_xoa)?;
-    }
+    don()?;
     Ok(true)
 }
 
