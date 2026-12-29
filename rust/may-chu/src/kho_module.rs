@@ -1921,22 +1921,19 @@ pub fn luu_model_cai_dat(
     mod_id: &str,
     tat: &[String],
     mac_dinh: &BTreeMap<String, String>,
-    ghi_phien_ban_id: bool,
 ) -> Result<(), String> {
     let mut root = doc_model_json(data_dir)?;
     let mut md_obj = Map::new();
     for (k, v) in mac_dinh {
         md_obj.insert(k.clone(), Value::String(v.clone()));
     }
-    // Chỉ đóng dấu định dạng mới khi mọi ID đã lưu đã xác định được;
-    // còn ID của model tạm vắng chưa rõ định dạng thì giữ kho cũ.
-    let mut muc = Map::new();
-    if ghi_phien_ban_id {
-        muc.insert("phien_ban_id".to_string(), json!(2));
-    }
-    muc.insert("tat".to_string(), json!(tat));
-    muc.insert("mac_dinh".to_string(), Value::Object(md_obj));
-    root.insert(mod_id.to_string(), Value::Object(muc));
+    root.insert(
+        mod_id.to_string(),
+        json!({
+            "tat": tat,
+            "mac_dinh": Value::Object(md_obj),
+        }),
+    );
     ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(root))
 }
 
