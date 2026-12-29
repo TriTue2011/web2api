@@ -31,8 +31,6 @@ const LUOC_DO: &str = "
 CREATE TABLE IF NOT EXISTS so (id INTEGER PRIMARY KEY AUTOINCREMENT, ten TEXT NOT NULL, chu TEXT, luong INTEGER NOT NULL DEFAULT 10000000,
     ngay_bat_dau INTEGER NOT NULL DEFAULT 1, nguong TEXT NOT NULL DEFAULT '[0.65, 0.8, 1.0]', tao_luc TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS so_chu ON so (chu) WHERE chu IS NOT NULL;
-CREATE TABLE IF NOT EXISTS luong_ky (so_id INTEGER NOT NULL, thang TEXT NOT NULL, luong INTEGER NOT NULL,
-    PRIMARY KEY (so_id, thang));
 CREATE TABLE IF NOT EXISTS hu (id INTEGER PRIMARY KEY AUTOINCREMENT, so_id INTEGER NOT NULL REFERENCES so(id) ON DELETE CASCADE,
     ten TEXT NOT NULL, ty_le REAL NOT NULL DEFAULT 0, thu_tu INTEGER NOT NULL DEFAULT 0, thu_tu_bu INTEGER NOT NULL DEFAULT 0,
     thu_tu_dac_biet INTEGER NOT NULL DEFAULT 0, an INTEGER NOT NULL DEFAULT 0);
@@ -215,16 +213,14 @@ impl HuKy {
         }
     }
 
-    /// Chạm ngưỡng theo hạn mức hiệu lực (sau khi nhường/được bù), cùng thước với `phan_tram`.
     fn cham(&self, ty_le: f64) -> bool {
-        self.da_chi > 0 && self.da_chi as f64 >= self.hieu_luc() as f64 * ty_le
+        self.da_chi > 0 && self.da_chi as f64 >= self.han_muc as f64 * ty_le
     }
 }
 
-/// Trừ chi phí đặc biệt vào các hũ hứng, phần thiếu, khoản chi của hũ đã ẩn và phần các hũ chi quá
-/// thì rút từ hũ còn dư theo thứ tự bù.
+/// Trừ chi phí đặc biệt vào các hũ hứng, phần thiếu và phần các hũ chi quá thì rút từ hũ còn dư theo thứ tự bù.
 /// Trả (tình hình từng hũ, chi phí đặc biệt vượt các hũ hứng, phần trong đó vẫn chưa có chỗ bù).
-fn chia_hu(hu: &[Hu], thu_nhap: i64, dac_biet: i64, chi_an: i64, da_chi: impl Fn(i64) -> i64) -> (Vec<HuKy>, i64, i64) {
+fn chia_hu(hu: &[Hu], thu_nhap: i64, dac_biet: i64, da_chi: impl Fn(i64) -> i64) -> (Vec<HuKy>, i64, i64) {
     let mut ds: Vec<HuKy> = hu
         .iter()
         .map(|h| HuKy { han_muc: (thu_nhap as f64 * h.ty_le / 100.0).round_ties_even() as i64, da_chi: da_chi(h.id), ..HuKy::default() })
@@ -254,8 +250,6 @@ fn chia_hu(hu: &[Hu], thu_nhap: i64, dac_biet: i64, chi_an: i64, da_chi: impl Fn
         (lay, can)
     };
     let chua_bu = rut(&mut ds, thieu).1;
-    // Khoản chi của hũ đã ẩn đã tiêu thật: rút bù như phần thiếu, để tổng còn lại của các hũ khớp tổng kỳ.
-    let _ = rut(&mut ds, chi_an);
     for i in 0..ds.len() {
         let am = ds[i].da_chi - ds[i].han_muc;
         if am > 0 {
@@ -304,7 +298,6 @@ struct So<'a> {
     luong: i64,
     ngay_bd: u32,
     nguong: Vec<f64>,
-    tao_luc: String,
     bay_gio: DateTime<chrono_tz::Tz>,
 }
 
@@ -322,7 +315,7 @@ impl<'a> So<'a> {
                 )?;
             }
         }
-        let so = tx.query_row("SELECT id, ten, luong, ngay_bat_dau, nguong, tao_luc FROM so WHERE chu=?1", [nguoi], |r| {
+        let so = tx.query_row("SELECT id, ten, luong, ngay_bat_dau, nguong FROM so WHERE chu=?1", [nguoi], |r| {
             Ok(Self {
                 tx,
                 id: r.get(0)?,
@@ -330,7 +323,6 @@ impl<'a> So<'a> {
                 luong: r.get(2)?,
                 ngay_bd: r.get::<_, i64>(3)?.clamp(1, 28) as u32,
                 nguong: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
-                tao_luc: r.get(5)?,
                 bay_gio,
             })
         })?;
@@ -413,28 +405,14 @@ impl<'a> So<'a> {
         Ok(ds.collect::<Result<_, _>>()?)
     }
 
-    /// Lương hiệu lực của một kỳ: mức ghi gần nhất không muộn hơn kỳ đó; kỳ trước mọi mức đã ghi
-    /// thì lấy mức sớm nhất đã biết, chưa ghi mức nào thì lương hiện tại của sổ.
-    fn luong_ky(&self, ky: &str) -> Kq<i64> {
-        let tim = |dieu_kien: &str, thu_tu: &str| -> Kq<Option<i64>> {
-            let sql = format!("SELECT luong FROM luong_ky WHERE so_id=?1 AND thang{dieu_kien}?2 ORDER BY thang {thu_tu} LIMIT 1");
-            Ok(self.tx.query_row(&sql, params![self.id, ky], |r| r.get(0)).optional()?)
-        };
-        if let Some(l) = tim("<=", "DESC")? {
-            return Ok(l);
-        }
-        Ok(tim(">", "ASC")?.unwrap_or(self.luong))
-    }
-
     fn thu_nhap(&self, ky: &str) -> Kq<i64> {
-        Ok(self.luong_ky(ky)? + self.tong(Bang::ThuNhapThem, ky)?)
+        Ok(self.luong + self.tong(Bang::ThuNhapThem, ky)?)
     }
 
     fn tinh(&self, ky: &str) -> Kq<NganSach> {
         let hu = self.ds_hu()?;
         let (thu_nhap, dac_biet, chi) = (self.thu_nhap(ky)?, self.tong(Bang::ChiPhiDacBiet, ky)?, self.chi_theo_hu(ky)?);
-        let chi_an: i64 = chi.iter().filter(|(id, _)| !hu.iter().any(|h| h.id == **id)).map(|(_, n)| *n).sum();
-        let (ds, thieu, chua_bu) = chia_hu(&hu, thu_nhap, dac_biet, chi_an, |id| chi.get(&id).copied().unwrap_or(0));
+        let (ds, thieu, chua_bu) = chia_hu(&hu, thu_nhap, dac_biet, |id| chi.get(&id).copied().unwrap_or(0));
         Ok(NganSach {
             ky: ky.into(),
             tong: ds.iter().map(|d| d.han_muc).sum::<i64>() - thieu,
@@ -470,40 +448,21 @@ impl<'a> So<'a> {
 
     fn canh_bao(&self, n: &NganSach) -> Vec<String> {
         let mut ra = Vec::new();
-        let mut nguong = self.nguong.clone();
-        nguong.sort_by(f64::total_cmp);
-        // Mọi mốc đã chạm trong các ngưỡng đã đặt, không chỉ ngưỡng thấp nhất.
-        let moc = |cham: &dyn Fn(f64) -> bool| nguong.iter().copied().filter(|t| cham(*t)).collect::<Vec<_>>();
-        let pc = |ds: &[f64]| {
-            ds.iter()
-                .map(|t| {
-                    let p = tron(t * 100.0, 1);
-                    if p.fract() == 0.0 { format!("{p:.0}%") } else { format!("{p:.1}%") }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        for (h, x) in n.hu.iter().zip(&n.ds) {
-            let da_cham = moc(&|t| x.cham(t));
-            if !da_cham.is_empty() {
-                let bu = if x.duoc_bu > 0 { format!(" Đã tự bù {} từ hũ khác.", dong(x.duoc_bu)) } else { String::new() };
-                ra.push(format!(
-                    "Hũ «{}» đã chi {} trên hạn mức {} (hiệu lực {}), chạm ngưỡng {}.{bu}",
-                    h.ten, dong(x.da_chi), dong(x.han_muc), dong(x.hieu_luc()), pc(&da_cham)
-                ));
-            }
+        let thap_nhat = self.nguong.iter().copied().fold(f64::INFINITY, f64::min);
+        for (h, x) in n.hu.iter().zip(&n.ds).filter(|(_, x)| x.cham(thap_nhat)) {
+            let bu = if x.duoc_bu > 0 { format!(" Đã tự bù {} từ hũ khác.", dong(x.duoc_bu)) } else { String::new() };
+            ra.push(format!("Hũ «{}» đã chi {} trên hạn mức {}.{bu}", h.ten, dong(x.da_chi), dong(x.han_muc)));
         }
-        let da_cham_tong = moc(&|t| n.ty_le() >= t);
         if n.con_lai() < 0 {
             ra.push(format!("Đã chi vượt tổng ngân sách kỳ {}.", dong(-n.con_lai())));
-        } else if !da_cham_tong.is_empty() {
+        } else if n.ty_le() >= thap_nhat {
             let con = if n.ky == self.ky_nay() {
                 let (ngay, sau) = self.con_ngay();
                 format!(" cho {ngay} ngày tới kỳ {} (khoảng {} mỗi ngày)", sau.format("%d/%m"), dong(n.con_lai() / ngay))
             } else {
                 String::new()
             };
-            ra.push(format!("Đã dùng {:.0}% tổng ngân sách kỳ (chạm ngưỡng {}), còn {}{con}.", n.ty_le() * 100.0, pc(&da_cham_tong), dong(n.con_lai())));
+            ra.push(format!("Đã dùng {:.0}% tổng ngân sách kỳ, còn {}{con}.", n.ty_le() * 100.0, dong(n.con_lai())));
         }
         if n.dac_biet_thieu > 0 {
             let chua = if n.dac_biet_chua_bu > 0 { format!(", còn {} chưa có chỗ bù", dong(n.dac_biet_chua_bu)) } else { String::new() };
@@ -527,7 +486,7 @@ impl<'a> So<'a> {
                     "da_nhuong": x.da_nhuong, "bu_tu": n.bu_tu(x)})
             })
             .collect();
-        let mut ra = json!({"thang": ky, "ten_so": self.ten, "luong": self.luong_ky(ky)?, "ngay_bat_dau": self.ngay_bd, "thu_nhap_ky": n.thu_nhap, "hu": hu,
+        let mut ra = json!({"thang": ky, "ten_so": self.ten, "luong": self.luong, "ngay_bat_dau": self.ngay_bd, "thu_nhap_ky": n.thu_nhap, "hu": hu,
             "tong_ngan_sach": n.tong, "tong_da_chi": n.da_chi, "ty_le_tong_da_dung_phan_tram": tron(n.ty_le() * 100.0, 1),
             "thu_nhap_them": self.ds_ky(Bang::ThuNhapThem, ky)?, "chi_phi_dac_biet": self.ds_ky(Bang::ChiPhiDacBiet, ky)?,
             "canh_bao": self.canh_bao(&n)});
@@ -580,30 +539,12 @@ impl<'a> So<'a> {
     fn de_xuat(&self) -> Kq<Value> {
         let ky = self.ky_nay();
         let n = self.tinh(&ky)?;
-        // Kỳ của ngày tạo sổ; đọc không được thì coi sổ đã có từ trước cả ba kỳ.
-        let ky_tao = NaiveDate::parse_from_str(self.tao_luc.get(..10).unwrap_or_default(), "%Y-%m-%d")
-            .map(|d| nhan_ky(d, self.ngay_bd))
-            .unwrap_or_default();
         let mut thuc: BTreeMap<i64, f64> = BTreeMap::new();
-        let mut so_ky = 0_u32;
         for lui in 1..=3 {
             let k = lui_ky(&ky, lui).unwrap_or_default();
-            let chi = self.chi_theo_hu(&k)?;
-            // Chỉ đếm kỳ sổ đã tồn tại, hoặc kỳ có dữ liệu ghi hồi tố trước ngày tạo sổ.
-            if k < ky_tao && chi.is_empty() && self.tong(Bang::ThuNhapThem, &k)? == 0 {
-                continue;
-            }
-            so_ky += 1;
             let tn = self.thu_nhap(&k)?;
-            if tn > 0 {
-                for (hu, chi) in chi {
-                    *thuc.entry(hu).or_default() += chi as f64 / tn as f64 * 100.0;
-                }
-            }
-        }
-        if so_ky > 0 {
-            for t in thuc.values_mut() {
-                *t /= f64::from(so_ky);
+            for (hu, chi) in self.chi_theo_hu(&k)? {
+                *thuc.entry(hu).or_default() += chi as f64 / tn as f64 * 100.0 / 3.0;
             }
         }
         thuc.retain(|id, _| n.hu.iter().any(|h| h.id == *id));
@@ -612,7 +553,7 @@ impl<'a> So<'a> {
             if let Some(t) = thuc.get(&h.id).filter(|t| (**t - h.ty_le).abs() >= 5.0) {
                 let huong = if *t < h.ty_le { "giảm" } else { "tăng" };
                 loi.push(format!(
-                    "Hũ «{}»: {so_ky} kỳ gần đây chi trung bình {t:.1}% thu nhập, đang đặt {:.1}%; cân nhắc {huong} khoảng {:.0} điểm %.",
+                    "Hũ «{}»: ba kỳ gần đây chi trung bình {t:.1}% thu nhập, đang đặt {:.1}%; cân nhắc {huong} khoảng {:.0} điểm %.",
                     h.ten, h.ty_le, (t - h.ty_le).abs()
                 ));
             }
@@ -623,7 +564,7 @@ impl<'a> So<'a> {
         if loi.is_empty() {
             loi.push("Chi tiêu kỳ này trong tầm kiểm soát.".into());
         }
-        Ok(json!({"thang": ky, "de_xuat": loi, "co_du_lieu_ba_ky": so_ky == 3 && tong > 0.0, "phan_bo": de}))
+        Ok(json!({"thang": ky, "de_xuat": loi, "co_du_lieu_ba_ky": tong > 0.0, "phan_bo": de}))
     }
 
     /// Khoản thêm làm vượt tổng ngân sách kỳ thì chưa ghi, trả câu hỏi lại cho người dùng.
@@ -682,15 +623,13 @@ impl<'a> So<'a> {
 
     fn sua_chi(&self, id: i64, ts: &Map<String, Value>) -> Kq<Value> {
         let (cu, luc_cu, ky_cu) = self.khoan(id)?;
-        // `ngay` bỏ trống chỉ là không đổi ngày, không phải chuyển khoản về hôm nay.
-        let doi_ngay = ts.get("ngay").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty());
-        if !doi_ngay && !["hu", "so_tien", "ghi_chu"].iter().any(|k| ts.contains_key(*k)) {
+        if !["hu", "so_tien", "ghi_chu", "ngay"].iter().any(|k| ts.contains_key(*k)) {
             return hong("Không có gì để sửa.");
         }
         let hu = ts.get("hu").map(|h| self.tim_hu(h)).transpose()?.map(|h| h.id);
         let n = ts.get("so_tien").map_or(Ok(cu), |v| tien(v, "Số tiền"))?;
         let ghi_chu = ts.get("ghi_chu").map(|g| chu(g, "Ghi chú", 500, false)).transpose()?;
-        let (luc, ky) = if doi_ngay { self.luc_chi(ts)? } else { (luc_cu, ky_cu.clone()) };
+        let (luc, ky) = if ts.contains_key("ngay") { self.luc_chi(ts)? } else { (luc_cu, ky_cu.clone()) };
         // Chuyển sang kỳ khác thì cả khoản là tiền thêm của kỳ đó.
         let them = if ky == ky_cu { n - cu } else { n };
         if them > 0
@@ -851,44 +790,10 @@ impl<'a> So<'a> {
                 Some(json!(ds).to_string())
             }
         };
-        let bd_moi = ts.get("ngay_bat_dau").and_then(Value::as_i64).map(|n| n.clamp(1, 28) as u32);
-        if let Some(moi) = luong
-            && moi != self.luong
-        {
-            // Mức cũ giữ cho các kỳ trước, mức mới hiệu lực từ kỳ hiện tại (theo ngày bắt đầu kỳ sắp lưu).
-            let ky_hien = nhan_ky(self.hom_nay(), bd_moi.unwrap_or(self.ngay_bd));
-            self.tx.execute(
-                "INSERT OR IGNORE INTO luong_ky (so_id, thang, luong) VALUES (?1, ?2, ?3)",
-                params![self.id, lui_ky(&ky_hien, 1).unwrap_or_default(), self.luong],
-            )?;
-            self.tx.execute(
-                "INSERT INTO luong_ky (so_id, thang, luong) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (so_id, thang) DO UPDATE SET luong = excluded.luong",
-                params![self.id, ky_hien, moi],
-            )?;
-        }
         self.tx.execute(
             "UPDATE so SET ten=COALESCE(?1, ten), luong=COALESCE(?2, luong), ngay_bat_dau=COALESCE(?3, ngay_bat_dau), nguong=COALESCE(?4, nguong) WHERE id=?5",
-            params![ten, luong, bd_moi, nguong, self.id],
+            params![ten, luong, ts.get("ngay_bat_dau").and_then(Value::as_i64), nguong, self.id],
         )?;
-        if let Some(bd) = bd_moi
-            && bd != self.ngay_bd
-        {
-            // Nhãn kỳ của mọi khoản đã ghi tính lại từ ngày giao dịch, trong cùng giao dịch này.
-            for bang in [Bang::Chi, Bang::ThuNhapThem, Bang::ChiPhiDacBiet] {
-                let ds = cac_dong(self.tx, &format!("SELECT id, thoi_gian, thang FROM {} WHERE so_id=?1", bang.ten()), [self.id])?;
-                for dong in ds {
-                    let ngay = dong["thoi_gian"].as_str().and_then(|t| t.get(..10)).unwrap_or_default();
-                    if let Ok(d) = NaiveDate::parse_from_str(ngay, "%Y-%m-%d") {
-                        let ky = nhan_ky(d, bd);
-                        if dong["thang"].as_str() != Some(ky.as_str()) {
-                            let sql = format!("UPDATE {} SET thang=?1 WHERE id=?2 AND so_id=?3", bang.ten());
-                            self.tx.execute(&sql, params![ky, dong["id"].as_i64(), self.id])?;
-                        }
-                    }
-                }
-            }
-        }
         Ok(json!({"da_luu": true}))
     }
 
@@ -1152,16 +1057,13 @@ mod tests {
     fn bu_theo_thu_tu_va_chi_phi_dac_biet() {
         let ds = [hu(1, 60.0, 3, 0), hu(2, 30.0, 1, 0), hu(3, 10.0, 2, 1)];
         // Hũ 1 vượt 50: hũ 2 bị rút trước tới cạn, rồi tới hũ 3.
-        let (x, thieu, _) = chia_hu(&ds, 1000, 0, 0, |i| [650, 260, 0][i as usize - 1]);
+        let (x, thieu, _) = chia_hu(&ds, 1000, 0, |i| [650, 260, 0][i as usize - 1]);
         assert_eq!((x[0].duoc_bu, x[0].bu_tu.clone(), x[0].hieu_luc(), thieu), (50, vec![(1, 40), (2, 10)], 650, 0));
         // Chi phí đặc biệt 150 vượt hũ hứng 100, phần thiếu 50 rút của hũ 2; tổng tiền không tự sinh ra hay mất đi.
-        let (x, thieu, chua) = chia_hu(&ds, 1000, 150, 0, |_| 0);
+        let (x, thieu, chua) = chia_hu(&ds, 1000, 150, |_| 0);
         assert_eq!((x[2].han_muc, x[1].da_nhuong, thieu, chua), (0, 50, 50, 0));
         assert_eq!(x.iter().map(HuKy::hieu_luc).sum::<i64>(), 850);
-        assert_eq!(chia_hu(&ds, 1000, 2000, 0, |_| 0).2, 1000);
-        // Chi 100 của hũ đã ẩn rút từ hũ 2 (bị rút đầu tiên): tổng hiệu lực còn 900, khớp 1000 trừ khoản đã tiêu.
-        let (x, _, _) = chia_hu(&ds, 1000, 0, 100, |_| 0);
-        assert_eq!((x[1].da_nhuong, x.iter().map(HuKy::hieu_luc).sum::<i64>()), (100, 900));
+        assert_eq!(chia_hu(&ds, 1000, 2000, |_| 0).2, 1000);
     }
 
     #[test]
