@@ -1815,6 +1815,22 @@ async fn goi_cong_cu_leo_thang_quyen_cung_cua_xac_thuc_nhu_goi_thang() {
 }
 
 #[tokio::test]
+async fn tong_quan_giu_khuon_thanh_cong_va_khong_dem_tai_khoan_vang() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[
+        ("WEB2API_MCP_DANG_NHAP_CHO_PHEP", "tk_vang@mod_c"),
+    ]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-tong-quan").await;
+    let (ma, _, j) = rpc_call(&app, &khoa, "tong_quan", json!({})).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j["result"]["isError"], false);
+    let ra = &j["result"]["structuredContent"];
+    assert_eq!(ra["may_chu"], "ok");
+    assert!(ra.get("loi_nap_snapshot").is_none());
+    assert_eq!(ra["mcp"]["so_tai_khoan_cho_phep_dang_nhap"], 0);
+}
+
+#[tokio::test]
 async fn goi_cong_cu_chiu_chung_gioi_han_toc_do_voi_goi_thang() {
     let tam = ThuMucTam::tao();
     let app = tao_app_mcp(&tam.0, &[NGUONG_TIM_1, ("WEB2API_MCP_TOC_DO_PHUT", "2")]);
