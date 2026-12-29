@@ -32,7 +32,7 @@ import sys
 import urllib.request
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from kenh import logger
+from kenh import logger, mo_go2rtc
 
 #: Khung gửi cho người xem. Ảnh camera 4K gửi qua Zalo/Telegram là thừa, mà
 #: nhiều đầu ghi trả JPEG vài MB.
@@ -279,7 +279,7 @@ def _chup_go2rtc(cam: dict, timeout: float) -> bytes:
         mkhau = f"{cam['username']}:{cam.get('password') or ''}"
         req.add_header("Authorization", "Basic " + _b64.b64encode(mkhau.encode()).decode())
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 — base do quản trị khai, kiểm tu_xa ở module
+        with mo_go2rtc(cam, req, timeout) as r:
             ma, noi_dung = r.status, r.read(TOI_DA_BYTE + 1)
     except Exception as exc:
         raise LoiCamera(f"không nối được máy chủ go2rtc ({str(exc)[:120]})") from exc
@@ -291,6 +291,10 @@ def _chup_go2rtc(cam: dict, timeout: float) -> bytes:
         raise LoiCamera(f"go2rtc trả về mã {ma}")
     if len(noi_dung) > TOI_DA_BYTE:
         raise LoiCamera("khung ảnh quá lớn")
+    dau_quet = noi_dung.find(b"\xff\xda")
+    if (not kich_thuoc_jpeg(noi_dung) or dau_quet < 0
+            or noi_dung.find(b"\xff\xd9", dau_quet + 2) < 0):
+        raise LoiCamera("go2rtc không trả về khung JPEG hợp lệ")
     return noi_dung
 
 
@@ -341,7 +345,8 @@ def url_luong(cam: dict, luong: str = "chinh") -> str:
         if cam.get("username"):
             # Mật khẩu có ký tự như "@" phải mã hoá mới nằm được trong URL.
             tk = f"{quote(str(cam['username']), safe='')}:{quote(str(cam.get('password') or ''), safe='')}@"
-        return f"rtsp://{tk}{u.hostname}:{CONG_RTSP_GO2RTC}/{src}"
+        host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
+        return f"rtsp://{tk}{host}:{CONG_RTSP_GO2RTC}/{src}"
     url = str(cam.get("url_ai" if phu else "url") or "").strip()
     if not url.lower().startswith("rtsp://"):
         raise LoiCamera(f"camera không có URL RTSP {'luồng phụ' if phu else ''}".strip())
