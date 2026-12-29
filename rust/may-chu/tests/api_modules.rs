@@ -1336,6 +1336,61 @@ async fn put_model_id_cu_kho_khong_dau_lan_nang_cap_dau() {
 }
 
 #[tokio::test]
+async fn put_chi_mac_dinh_khong_dong_dau_khi_tat_cu_chua_phan_giai() {
+    use std::sync::{Arc, Mutex};
+
+    // Kho cũ chưa có dấu, model gốc thu/nho đang tạm vắng nên bí danh
+    // trong tat chưa phân giải được. PUT chỉ sửa mặc định không được
+    // đóng dấu phiên bản, để model trở lại vẫn đổi đúng ID cũ.
+    let tm = ThuMucTam::tao("model-put-chi-mac-dinh");
+    let app = tao_app(tm.path(), &[]);
+    let ds = Arc::new(Mutex::new(json!([{"id": "lon"}])));
+    nguon_model_thu(&app, ds.clone()).await;
+    fs::write(
+        tm.path().join("model.json"),
+        serde_json::to_vec(&json!({
+            "nguon-thu": {"tat": ["thu/nho"], "mac_dinh": {}}
+        })).unwrap(),
+    ).unwrap();
+    let (st, body) = goi_model_thu(&app, Some(json!({
+        "mac_dinh": {"chat": "thu/lon"}
+    }))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    *ds.lock().unwrap() = json!([{"id": "thu/nho"}, {"id": "lon"}]);
+    let (st, body) = goi_model_thu(&app, None).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!(["thu/thu/nho"]));
+    assert_eq!(body["mac_dinh"]["chat"], "thu/lon");
+}
+
+#[tokio::test]
+async fn put_bi_danh_tat_khong_tat_nham_model_dang_la_mac_dinh() {
+    use std::sync::{Arc, Mutex};
+
+    // Hai model gốc nho và thu/nho cùng bật, thu/thu/nho là mặc định.
+    // nho tạm vắng, giao diện cũ gửi tat ["thu/nho"] để tắt nho:
+    // không chắc chắn thì phải từ chối, không tắt nhầm mặc định.
+    let tm = ThuMucTam::tao("model-bi-danh-tat-mac-dinh");
+    let app = tao_app(tm.path(), &[]);
+    let ds = Arc::new(Mutex::new(json!([{"id": "thu/nho"}, {"id": "lon"}])));
+    nguon_model_thu(&app, ds.clone()).await;
+    fs::write(
+        tm.path().join("model.json"),
+        serde_json::to_vec(&json!({
+            "nguon-thu": {"tat": [], "mac_dinh": {"chat": "thu/thu/nho"}, "phien_ban_id": 2}
+        })).unwrap(),
+    ).unwrap();
+    let (st, body) = goi_model_thu(&app, Some(json!({
+        "tat": ["thu/nho"]
+    }))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    let (st, body) = goi_model_thu(&app, None).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!([]));
+    assert_eq!(body["mac_dinh"]["chat"], "thu/thu/nho");
+}
+
+#[tokio::test]
 async fn model_kho_cu_co_id_da_go_van_dong_dau_va_giu_id_moi() {
     use std::sync::{Arc, Mutex};
 
