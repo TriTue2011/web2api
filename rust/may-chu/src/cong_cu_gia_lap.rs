@@ -1007,9 +1007,22 @@ mod tests {
         let mut ra = Vec::new();
         dich.su_kien(json!({"choices": [{"index": 0, "delta": {"content": "{\"a\":"}, "finish_reason": null}]}), &mut ra);
         dich.su_kien(json!({"choices": [{"index": 0, "delta": {"content": "1}"}, "finish_reason": "stop"}]}), &mut ra);
-        let chu = String::from_utf8(ra.concat()).expect("UTF-8");
-        assert!(chu.contains("{\\\"a\\\":1}"), "{chu}");
-        assert!(!chu.contains("tool_choice_required"), "{chu}");
+        // Giải mã từng sự kiện rồi nối delta.content: hai khúc phát
+        // riêng nên chuỗi JSON không liền mạch trong byte SSE thô.
+        let mut chu = String::new();
+        let mut co_stop = false;
+        for sk in &ra {
+            let dong = String::from_utf8(sk.clone()).expect("UTF-8");
+            let v: Value = serde_json::from_str(dong.trim().strip_prefix("data: ").expect("sự kiện SSE"))
+                .expect("JSON sự kiện");
+            assert_ne!(v["error"]["code"], "tool_choice_required", "{v}");
+            if let Some(s) = v["choices"][0]["delta"]["content"].as_str() {
+                chu.push_str(s);
+            }
+            co_stop |= v["choices"][0]["finish_reason"] == "stop";
+        }
+        assert_eq!(chu, "{\"a\":1}");
+        assert!(co_stop);
     }
 
     #[test]
