@@ -152,10 +152,40 @@ pub fn tu_dia(cau_hinh: &CauHinh, v: &Map<String, Value>) -> Result<Arc<dyn NhaC
 pub async fn kiem(cau_hinh: &CauHinh, cu: &Map<String, Value>, moi: &Map<String, Value>, khoa_tu_go: &[String]) -> KetQuaKiem {
     let mut tung_khoa = Vec::new();
     let khoa_cu = khoa_trong(cu);
-    // Chỉ đổi tên tự đặt của cùng một máy chủ tự khai thì khoá vẫn là của máy đó.
-    let tu_khai = |v: &Map<String, Value>| v.get("nha_cung_cap").and_then(Value::as_str).is_some_and(|n| n.starts_with("custom:"));
-    let cung_may = tu_khai(cu) && tu_khai(moi) && cu.get("base_url").is_some_and(|b| Some(b) == moi.get("base_url"));
-    let doi_nha = !cung_may && cu.get("nha_cung_cap").is_some_and(|n| Some(n) != moi.get("nha_cung_cap") || (tu_khai(cu) && tu_khai(moi)));
+    // Nơi nhận khoá là nhà cung cấp kèm địa chỉ máy chủ thực sự dùng,
+    // chuẩn hoá như CauHinhAnh::doc: thiếu nhà cung cấp là gemini mặc
+    // định, gemini/sdwebui cũng nhận base_url nên đổi proxy của chúng
+    // là đổi nơi. Chỉ đổi tên tự đặt của cùng một máy tự khai thì khoá
+    // vẫn là của máy đó.
+    let noi = |v: &Map<String, Value>| -> (String, Option<String>) {
+        let chu = |k: &str| v.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let ma = chu("nha_cung_cap").unwrap_or("gemini").to_string();
+        let khai = chu("base_url");
+        let dc = match ma.as_str() {
+            "gemini" => khai.map(|b| {
+                chuan_hoa_base_xai(b.trim_end_matches('/').trim_end_matches("/v1beta"), "")
+                    .map(|b| b.trim_end_matches("/v1").to_string())
+                    .unwrap_or_else(|| b.to_string())
+            }),
+            "sdwebui" => khai.map(|b| {
+                chuan_hoa_base_xai(b, "")
+                    .map(|b| b.trim_end_matches("/v1").to_string())
+                    .unwrap_or_else(|| b.to_string())
+            }),
+            m if m.starts_with("custom:") => {
+                khai.map(|b| chuan_hoa_base_xai(b, "").unwrap_or_else(|| b.to_string()))
+            }
+            _ => None,
+        };
+        (ma, dc)
+    };
+    let (ma_cu, dc_cu) = noi(cu);
+    let (ma_moi, dc_moi) = noi(moi);
+    let cung_may = ma_cu.starts_with("custom:")
+        && ma_moi.starts_with("custom:")
+        && dc_cu.is_some()
+        && dc_cu == dc_moi;
+    let doi_nha = !cung_may && (ma_cu != ma_moi || dc_cu != dc_moi);
     let mut moi = moi.clone();
     let mut khoa = khoa_trong(&moi);
     if doi_nha {
@@ -228,27 +258,55 @@ impl AnhAi {
                 // Mọi khoá đang nghỉ vẫn thử danh mục công khai bằng khoá rỗng.
                 cac_khoa.push(String::new());
             }
-            for khoa in cac_khoa {
-                let ds = match (Phien { m: &me, khoa: &khoa }).models().await {
-                    Ok(ds) => ds,
-                    Err(LoiNha::Khoa { .. } | LoiNha::Chan403 { .. }) => continue,
-                    Err(_) => break,
-                };
-                let ds: Vec<ThongTinModel> = ds
-                    .into_iter()
+            let ma_nha = me.cfg.ma.clone();
+            let doi = |ds: Vec<(String, bool)>| -> Vec<ThongTinModel> {
+                ds.into_iter()
                     .map(|(ten, sua)| ThongTinModel {
-                        id: format!("{}/{ten}", me.cfg.ma),
+                        id: format!("{ma_nha}/{ten}"),
                         nhan: None,
                         kha_nang: if sua { vec!["anh".into(), "anh_sua".into()] } else { vec!["anh".into()] },
                     })
-                    .collect();
+                    .collect()
+            };
+            let mut mot_phan: Option<Vec<ThongTinModel>> = None;
+            let mut day_du = false;
+            for khoa in cac_khoa {
+                let (ds, loi) = match (Phien { m: &me, khoa: &khoa }).models().await {
+                    Ok(kq) => kq,
+                    Err(LoiNha::Khoa { .. } | LoiNha::Chan403 { .. }) => continue,
+                    Err(_) => break,
+                };
+                if let Some(loi) = loi {
+                    // Lấy được một phần: giữ lại, khoá hỏng thì thử khoá kế
+                    // để lấy đủ, lỗi khác thì dừng và công bố phần đã có.
+                    if mot_phan.is_none() {
+                        mot_phan = Some(doi(ds));
+                    }
+                    if matches!(loi, LoiNha::Khoa { .. } | LoiNha::Chan403 { .. }) {
+                        continue;
+                    }
+                    break;
+                }
+                let ds = doi(ds);
                 let mut tt = me.khoa_tt();
                 let giu_cu = ds.is_empty() && tt.models.as_ref().is_some_and(|(_, cu)| !cu.is_empty());
                 if !giu_cu {
                     tt.models = Some((Instant::now(), ds));
                 }
                 drop(tt);
+                day_du = true;
                 break;
+            }
+            if !day_du && let Some(ds) = mot_phan {
+                // Chưa có danh sách cũ thì công bố phần lấy được, nhưng
+                // không ghi mốc thành công đầy đủ để lượt sau lấy lại.
+                let mut tt = me.khoa_tt();
+                if tt.models.as_ref().is_none_or(|(_, cu)| cu.is_empty()) {
+                    let moc = Instant::now()
+                        .checked_sub(Duration::from_secs(DEM_GIAY + 1))
+                        .unwrap_or_else(Instant::now);
+                    tt.models = Some((moc, ds));
+                }
             }
             me.khoa_tt().dang_lay_models = false;
         });

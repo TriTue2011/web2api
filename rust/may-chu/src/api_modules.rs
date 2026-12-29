@@ -2217,6 +2217,25 @@ pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<St
         Ok(c) => c,
         Err(e) => return loi_kho(e),
     };
+    // Khoá quản trị tự gõ trong thân yêu cầu, lấy TRƯỚC lần trộn đầu
+    // tiên với khoá đã lưu: mảng, chuỗi, hoặc phần «them»; «giu» không
+    // tính. Sau khi trộn không còn phân biệt được khoá tự gõ với khoá cũ.
+    let khoa_tu_go: Vec<String> = if dung_khoa_api {
+        let mut ds: Vec<String> = Vec::new();
+        for truong in ["api_keys", "api_key"] {
+            if let Some(v) = cau_hinh_moi.get(truong) {
+                let phan = if v.is_object() { &v["them"] } else { v };
+                for k in crate::chuyen_tiep_openai::ds_khoa(phan) {
+                    if !ds.contains(&k) {
+                        ds.push(k);
+                    }
+                }
+            }
+        }
+        ds
+    } else {
+        Vec::new()
+    };
     let cu = cau_hinh.day_du();
     if let Err(e) = cau_hinh.ghep(cau_hinh_moi, kieu) {
         return loi_resp(loi_bad_request(e, "invalid_request"));
@@ -2251,20 +2270,6 @@ pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<St
     let mut tung_khoa = Vec::new();
     let mut ncc_moi = None;
     if dung_khoa_api {
-        // Khoá quản trị tự gõ trong thân yêu cầu, lấy TRƯỚC khi trộn với
-        // khoá đã lưu: mảng, chuỗi, hoặc phần «them»; «giu» không tính.
-        // Sau khi trộn không còn phân biệt được khoá tự gõ với khoá cũ.
-        let mut khoa_tu_go: Vec<String> = Vec::new();
-        for truong in ["api_keys", "api_key"] {
-            if let Some(v) = cau_hinh_moi.get(truong) {
-                let phan = if v.is_object() { &v["them"] } else { v };
-                for k in crate::chuyen_tiep_openai::ds_khoa(phan) {
-                    if !khoa_tu_go.contains(&k) {
-                        khoa_tu_go.push(k);
-                    }
-                }
-            }
-        }
         let kiem = module_dung_san::kiem(&state.cau_hinh, id, &cu, &cau_hinh.day_du(), &khoa_tu_go).await;
         tung_khoa = kiem.tung_khoa;
         match kiem.kq {

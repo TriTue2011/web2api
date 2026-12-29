@@ -670,10 +670,12 @@ impl Phien<'_> {
     }
 
     /// Danh sách model tạo ảnh lấy từ nơi cung cấp: (tên, có sửa được ảnh không).
-    pub async fn models(&self) -> Kq<Vec<(String, bool)>> {
+    /// Lấy dở một nhóm mà đã có model của nhóm trước thì trả phần đã lấy
+    /// kèm lỗi, không bỏ cả danh sách.
+    pub async fn models(&self) -> Result<(Vec<(String, bool)>, Option<LoiNha>), LoiNha> {
         let ten = |v: &Value, k: &str| v[k].as_str().map(str::to_string);
         let ds = |v: &Value| v.as_array().cloned().ok_or_else(|| hong(self.ten(), "không lấy được danh sách model.", "invalid_response"));
-        Ok(match self.m.cfg.nha {
+        Ok((match self.m.cfg.nha {
             Nha::Gemini => {
                 let v = self.tai_lieu(&format!("{}/v1beta/models?pageSize=1000", self.goc_gemini()), true).await?;
                 // Google không khai model nào vẽ được, chỉ nói lên ở tên. Đây chỉ là gợi ý hiển thị: gõ tên model khác vẫn gọi được.
@@ -689,8 +691,16 @@ impl Phien<'_> {
             Nha::Fal => {
                 let mut ra = Vec::new();
                 for (loai, sua) in [("text-to-image", false), ("image-to-image", true)] {
-                    let v = self.tai_lieu(&format!("{}/v1/models?category={loai}&status=active&limit=50", self.goc("https://api.fal.ai")), true).await?;
-                    ra.extend(ds(&v["models"])?.iter().filter_map(|m| ten(m, "endpoint_id")).map(|n| (n, sua)));
+                    let kq = async {
+                        let v = self.tai_lieu(&format!("{}/v1/models?category={loai}&status=active&limit=50", self.goc("https://api.fal.ai")), true).await?;
+                        ds(&v["models"])
+                    }
+                    .await;
+                    match kq {
+                        Ok(ds) => ra.extend(ds.iter().filter_map(|m| ten(m, "endpoint_id")).map(|n| (n, sua))),
+                        Err(e) if ra.is_empty() => return Err(e),
+                        Err(e) => return Ok((ra, Some(e))),
+                    }
                 }
                 ra
             }
@@ -707,8 +717,16 @@ impl Phien<'_> {
                 let mut ra = Vec::new();
                 for noi in ["hf-inference", "fal-ai"] {
                     let url = format!("{}/api/models?inference_provider={noi}&pipeline_tag=text-to-image&sort=trendingScore&limit=30", self.goc("https://huggingface.co"));
-                    let v = self.tai_lieu(&url, false).await?;
-                    ra.extend(ds(&v)?.iter().filter_map(|m| ten(m, "id")).map(|n| (n, false)));
+                    let kq = async {
+                        let v = self.tai_lieu(&url, false).await?;
+                        ds(&v)
+                    }
+                    .await;
+                    match kq {
+                        Ok(ds) => ra.extend(ds.iter().filter_map(|m| ten(m, "id")).map(|n| (n, false))),
+                        Err(e) if ra.is_empty() => return Err(e),
+                        Err(e) => return Ok((ra, Some(e))),
+                    }
                 }
                 ra
             }
@@ -723,7 +741,7 @@ impl Phien<'_> {
                 let ra_anh = |m: &Value| m["architecture"]["output_modalities"].as_array().is_none_or(|a| a.iter().any(|x| x == "image"));
                 ds(&v["data"])?.iter().filter(|m| ra_anh(m)).filter_map(|m| ten(m, "id")).map(|n| (n, true)).collect()
             }
-        })
+        }, None))
     }
 }
 
