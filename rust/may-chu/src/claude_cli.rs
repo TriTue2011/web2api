@@ -120,8 +120,6 @@ struct TaiKhoan {
 }
 
 struct LuotCho {
-    da_tao_thu_muc: bool,
-
     con: tokio::process::Child,
     vao: tokio::process::ChildStdin,
     _ra: BufReader<tokio::process::ChildStdout>,
@@ -212,15 +210,7 @@ impl Drop for GiuLuotNoi<'_> {
     }
 }
 
-#[derive(PartialEq)]
-enum TrangThaiSo {
-    GhiDuoc,
-    CamGhi,
-    HongMotPhan,
-}
-
 pub struct ClaudeCli {
-    trang_thai_so: TrangThaiSo,
     bin: String,
     goc: std::path::PathBuf,
     han_cho: Duration,
@@ -380,44 +370,19 @@ impl ClaudeCli {
         let goc = cfg.thu_muc_du_lieu.join("claude-cli");
         let goc = std::path::absolute(&goc).unwrap_or(goc);
         let mut so = std::collections::BTreeMap::new();
-        let tep_so = goc.join("tai-khoan.json");
-        let trang_thai_so = match std::fs::read(&tep_so) {
-            Ok(chu) => {
-                let v = serde_json::from_slice::<Value>(&chu).ok();
-                let ds = v.as_ref().and_then(|v| v["tai_khoan"].as_array());
-                let mut so_hong = ds.is_none();
-                for muc in ds.into_iter().flatten() {
-                    let (Some(email), Some(ten)) = (muc["email"].as_str(), muc["thu_muc"].as_str()) else {
-                        so_hong = true;
-                        continue;
-                    };
-                    let email = email.trim().to_ascii_lowercase();
-                    if email.is_empty() || ten.len() != 32 || !ten.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        so_hong = true;
-                        continue;
-                    }
-                    if goc.join(ten).is_dir() && so.insert(email, ten.to_string()).is_some() {
-                        so_hong = true;
-                    }
-                }
-                if !so_hong {
-                    TrangThaiSo::GhiDuoc
-                } else if !so.is_empty() {
-                    tracing::warn!("Claude Code: sổ tài khoản hỏng một phần, đã chặn ghi sổ");
-                    TrangThaiSo::HongMotPhan
-                } else {
-                    // Sổ hỏng mà không còn mục hợp lệ: giữ nguyên tệp gốc
-                    // và cấm ghi, không cất đi để nối tiếp như sổ mới.
-                    tracing::warn!("Claude Code: sổ tài khoản hỏng, đã chặn ghi sổ");
-                    TrangThaiSo::CamGhi
+        if let Ok(chu) = std::fs::read_to_string(goc.join("tai-khoan.json"))
+            && let Ok(v) = serde_json::from_str::<Value>(&chu)
+        {
+            for muc in v["tai_khoan"].as_array().into_iter().flatten() {
+                let (Some(email), Some(ten)) = (muc["email"].as_str(), muc["thu_muc"].as_str()) else {
+                    continue;
+                };
+                let email = email.trim().to_ascii_lowercase();
+                if ten.len() == 32 && ten.bytes().all(|b| b.is_ascii_hexdigit()) && goc.join(ten).is_dir() {
+                    so.insert(email, ten.to_string());
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => TrangThaiSo::GhiDuoc,
-            Err(e) => {
-                tracing::warn!(loai = ?e.kind(), "Claude Code: không đọc được sổ tài khoản, đã chặn ghi sổ");
-                TrangThaiSo::CamGhi
-            }
-        };
+        }
         let mut da_co = HashSet::new();
         let mut tk: Vec<TaiKhoan> = cfg.homes.into_iter()
             .filter(|h| !h.trim().is_empty())
@@ -431,9 +396,6 @@ impl ClaudeCli {
             let home = goc.join(ten).to_string_lossy().into_owned();
             if da_co.insert(home.clone()) {
                 tk.push(TaiKhoan { home, email: Some(email.clone()), da_go: false, ban: false, huy_chat: Arc::new(Notify::new()), cua_so: HashMap::new(), nghi_den: 0, vua_loi: false, hong_phien: false });
-            } else if let Some(t) = tk.iter_mut().find(|t| t.home == home && t.email.is_none()) {
-                // Thư mục trùng với CLAUDE_CLI_HOMES: gắn email để gỡ theo email cũng loại khỏi vòng dùng.
-                t.email = Some(email.clone());
             }
         }
         // Đường tương đối tính từ máy chủ, tên lệnh đơn vẫn tìm qua PATH.
@@ -445,7 +407,6 @@ impl ClaudeCli {
         Arc::new_cyclic(|w| Self {
             bin,
             goc,
-            trang_thai_so,
             han_cho: Duration::from_secs(cfg.han_cho_giay.max(1)),
             tt: Mutex::new(TrangThai { tk, vi_tri: 0, so, cho: HashMap::new(), dang_noi: HashMap::new() }),
             tran: Arc::new(Semaphore::new(cfg.toi_da_dong_thoi.max(1))),
@@ -454,25 +415,18 @@ impl ClaudeCli {
         })
     }
 
-    // Lỗi trước đổi tên trả Err; sau đổi tên trả kết quả đồng bộ thư mục.
-    fn ghi_so(&self, so: &std::collections::BTreeMap<String, String>) -> Result<bool, LoiApi> {
-        if self.trang_thai_so != TrangThaiSo::GhiDuoc {
-            return Err(hong());
-        }
+    fn ghi_so(&self, so: &std::collections::BTreeMap<String, String>) -> Result<(), LoiApi> {
         tao_thu_muc_rieng(&self.goc)?;
         let ds: Vec<Value> = so.iter().map(|(email, ten)| json!({"email": email, "thu_muc": ten})).collect();
         let tam = self.goc.join(format!(".tai-khoan-{:032x}.tmp", rand::random::<u128>()));
         let mut tep = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
             .open(&tam).map_err(|_| hong())?;
         let kq = tep.write_all(json!({"tai_khoan": ds}).to_string().as_bytes())
-            .and_then(|_| tep.sync_all())
             .and_then(|_| std::fs::rename(&tam, self.goc.join("tai-khoan.json")));
         if kq.is_err() {
             let _ = std::fs::remove_file(&tam);
-            return Err(hong());
         }
-        // Đã thay sổ trên đĩa, vẫn phải cập nhật bộ nhớ nếu đồng bộ thư mục lỗi.
-        Ok(std::fs::File::open(&self.goc).and_then(|d| d.sync_all()).is_ok())
+        kq.map_err(|_| hong())
     }
 
     fn lenh_auth(&self, thu_muc: &std::path::Path, tham_so: &[&str]) -> Command {
@@ -501,22 +455,6 @@ impl ClaudeCli {
         }
     }
 
-    fn don_luot_het_han(&self, tt: &mut TrangThai, email: &str) {
-        let Some(cho) = tt.cho.remove(email) else {
-            return;
-        };
-        let thu_muc = cho.thu_muc.clone();
-        let da_tao_thu_muc = cho.da_tao_thu_muc;
-        drop(cho);
-        // Giữ khoá tới khi xoá xong để lượt mới không dùng lại thư mục đang dọn.
-        if da_tao_thu_muc && !tt.so.contains_key(email) && !tt.dang_noi.contains_key(email)
-            && let Ok(dich) = thu_muc.canonicalize()
-            && !tt.tk.iter().any(|t| !t.da_go && std::fs::canonicalize(&t.home).as_ref().ok() == Some(&dich))
-        {
-            self.xoa_thu_muc(&thu_muc);
-        }
-    }
-
     async fn chay_auth(&self, thu_muc: &std::path::Path, tham_so: &[&str]) -> Result<Value, LoiApi> {
         let con = self.lenh_auth(thu_muc, tham_so).stdin(Stdio::null()).spawn().map_err(|_| hong())?;
         let _don = DonCon { pgid: con.id(), thu_muc: std::path::PathBuf::new() };
@@ -529,9 +467,6 @@ impl ClaudeCli {
     }
 
     fn dang_xuat(&self, thu_muc: std::path::PathBuf, email: String) {
-        if self.khoa().dang_noi.get(&email) != Some(&false) {
-            return;
-        }
         let Some(me) = self.tu_than.upgrade() else {
             return;
         };
@@ -804,22 +739,6 @@ impl ClaudeCli {
             .await.map_err(|_| ban())?.map_err(|_| ban())?;
         let mut da_thu = HashSet::new();
         let mut co_loi_tai_khoan = false;
-        {
-            // Phiên đã biết là hỏng không được chọn lại cho tới khi nối
-            // lại thành công; chỉ còn phiên hỏng thì báo lỗi thượng nguồn,
-            // không tài khoản nào thì để muon trả no_accounts như cũ.
-            let tt = self.khoa();
-            if tt.tk.iter().any(|t| !t.da_go)
-                && tt.tk.iter().all(|t| t.da_go || t.hong_phien)
-            {
-                return Err(hong());
-            }
-            for (i, t) in tt.tk.iter().enumerate() {
-                if !t.da_go && t.hong_phien {
-                    da_thu.insert(i);
-                }
-            }
-        }
         loop {
             let giu = self.muon(&da_thu, co_loi_tai_khoan).await?;
             let i = giu.chi_so;
@@ -977,38 +896,34 @@ impl LienKetTaiKhoan for ClaudeCli {
         let email = email.trim().to_ascii_lowercase();
         let ten = {
             let mut tt = self.khoa();
-            let dang_noi = if let Some(da_huy) = tt.dang_noi.get_mut(&email) {
+            if let Some(da_huy) = tt.dang_noi.get_mut(&email) {
                 *da_huy = true;
-                true
-            } else {
-                false
-            };
-            self.don_luot_het_han(&mut tt, &email);
+                return;
+            }
+            if let Some(cho) = tt.cho.remove(&email) {
+                let thu_muc = cho.thu_muc.clone();
+                drop(cho);
+                self.xoa_thu_muc(&thu_muc);
+            }
             let mut so = tt.so.clone();
             let Some(ten) = so.remove(&email) else {
                 return;
             };
             // Ghi hỏng thì vẫn gỡ khỏi vòng dùng và đăng xuất: thư mục đã xoá nên khởi động lại cũng không nạp mục cũ.
-            if !matches!(self.ghi_so(&so), Ok(true)) {
+            if self.ghi_so(&so).is_err() {
                 tracing::warn!("Claude Code: không ghi được sổ tài khoản khi gỡ");
             }
             tt.so = so;
-            if !dang_noi {
-                // Không cho mở lại thư mục khi lệnh đăng xuất chưa xong.
-                tt.dang_noi.insert(email.clone(), false);
-            }
+            // Không cho mở lại thư mục khi lệnh đăng xuất chưa xong.
+            tt.dang_noi.insert(email.clone(), false);
             if let Some(t) = tt.tk.iter_mut().find(|t| t.email.as_deref() == Some(email.as_str())) {
                 t.da_go = true;
                 if t.ban {
+                    // GiuTaiKhoan sẽ đăng xuất sau khi huỷ lượt chat.
                     t.huy_chat.notify_one();
                     self.giai_phong.notify_waiters();
                     return;
                 }
-            }
-            if dang_noi {
-                // Lượt nối bị huỷ giữ quyền dọn thư mục.
-                self.giai_phong.notify_waiters();
-                return;
             }
             ten
         };
@@ -1039,22 +954,15 @@ impl LienKetTaiKhoan for ClaudeCli {
                     if tt.so.contains_key(&email) && !tt.hong_phien(&email) {
                         return Ok(MaLienKet { url: String::new(), ma: String::new(), het_luc: 0 });
                     }
-                    // Mọi trạng thái cấm ghi đều chặn mở lượt trước khi tạo
-                    // thư mục hay chạy CLI; nhánh «đã nối» ở trên vẫn trả.
-                    if self.trang_thai_so != TrangThaiSo::GhiDuoc {
-                        return Err(hong());
-                    }
                     if let Some(cho) = tt.cho.get(&email) {
                         if cho.het_han > Instant::now() {
                             let con = cho.het_han.duration_since(Instant::now()).as_secs();
                             return Ok(MaLienKet { url: cho.dia_chi.clone(), ma: String::new(), het_luc: bay_gio() + con });
                         }
-                        self.don_luot_het_han(&mut tt, &email);
+                        tt.cho.remove(&email);
                     }
                     if !tt.dang_noi.contains_key(&email) {
-                        if !tt.tk.iter().any(|t| !t.da_go && t.email.as_deref() == Some(email.as_str()))
-                            && tt.tk.iter().filter(|t| !t.da_go).count() >= 20
-                        {
+                        if tt.tk.iter().filter(|t| !t.da_go).count() >= 20 {
                             return Err(loi(503, "Đã đủ số tài khoản.", "accounts_full"));
                         }
                         tt.dang_noi.insert(email.clone(), false);
@@ -1066,11 +974,7 @@ impl LienKetTaiKhoan for ClaudeCli {
             let _giu = GiuLuotNoi { ncc: self, email: email.clone(), xong: false };
             tao_thu_muc_rieng(&self.goc)?;
             let thu_muc = self.goc.join(ten_thu_muc(&email));
-            let da_tao_thu_muc = match std::fs::DirBuilder::new().mode(0o700).create(&thu_muc) {
-                Ok(()) => true,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && thu_muc.is_dir() => false,
-                Err(_) => return Err(hong()),
-            };
+            tao_thu_muc_rieng(&thu_muc)?;
             let mut con = self.lenh_auth(&thu_muc, &["auth", "login", "--claudeai", "--email", &email])
                 .spawn()
                 .map_err(|_| hong())?;
@@ -1105,7 +1009,6 @@ impl LienKetTaiKhoan for ClaudeCli {
                     dia_chi: dia_chi.clone(),
                     trang_thai,
                     thu_muc,
-                    da_tao_thu_muc,
                     het_han,
                 });
             }
@@ -1115,7 +1018,7 @@ impl LienKetTaiKhoan for ClaudeCli {
                     tokio::time::sleep(han_cho).await;
                     let mut tt = me.khoa();
                     if tt.cho.get(&email).is_some_and(|c| c.het_han <= Instant::now()) {
-                        me.don_luot_het_han(&mut tt, &email);
+                        tt.cho.remove(&email);
                     }
                 });
             }
@@ -1184,22 +1087,19 @@ impl LienKetTaiKhoan for ClaudeCli {
                 self.xoa_thu_muc(&thu_muc);
                 return Err(loi(400, "Trang đang đăng nhập bằng tài khoản khác", "email_khong_khop").thong_diep);
             }
-            let da_dong_bo;
             {
                 let mut tt = self.khoa();
                 if tt.dang_noi.get(&email) != Some(&false) {
                     return Err(loi(409, "Lượt đăng nhập đã bị huỷ.", "login_cancelled").thong_diep);
                 }
-                if !tt.tk.iter().any(|t| !t.da_go && t.email.as_deref() == Some(email.as_str()))
-                    && tt.tk.iter().filter(|t| !t.da_go).count() >= 20
-                {
+                if tt.tk.iter().filter(|t| !t.da_go).count() >= 20 {
                     self.xoa_thu_muc(&thu_muc);
                     return Err(loi(503, "Đã đủ số tài khoản.", "accounts_full").thong_diep);
                 }
                 // Ghi xong mới đưa vào vòng dùng, không nhả khoá giữa hai bước.
                 let mut so = tt.so.clone();
                 so.insert(email.clone(), ten_thu_muc(&email));
-                da_dong_bo = self.ghi_so(&so).map_err(|e| e.thong_diep)?;
+                self.ghi_so(&so).map_err(|e| e.thong_diep)?;
                 tt.so = so;
                 let home = thu_muc.to_string_lossy().into_owned();
                 if let Some(t) = tt.tk.iter_mut().find(|t| t.email.as_deref() == Some(email.as_str())) {
@@ -1208,10 +1108,6 @@ impl LienKetTaiKhoan for ClaudeCli {
                     t.huy_chat = Arc::new(Notify::new());
                     t.vua_loi = false;
                     t.hong_phien = false;
-                } else if let Some(t) = tt.tk.iter_mut().find(|t| t.home == home && t.email.is_none()) {
-                    // Giữ nguyên lượt đang bận và hạn mức của tài khoản cấu hình.
-                    t.email = Some(email.clone());
-                    t.hong_phien = false;
                 } else {
                     tt.tk.push(TaiKhoan { home, email: Some(email.clone()), da_go: false, ban: false, huy_chat: Arc::new(Notify::new()), cua_so: HashMap::new(), nghi_den: 0, vua_loi: false, hong_phien: false });
                 }
@@ -1219,9 +1115,6 @@ impl LienKetTaiKhoan for ClaudeCli {
                 giu.xong = true;
             }
             self.giai_phong.notify_waiters();
-            if !da_dong_bo {
-                return Err(hong().thong_diep);
-            }
             Ok(())
         })
     }
@@ -1266,7 +1159,7 @@ impl NhaCungCapChat for ClaudeCli {
 
     fn con_tra_loi(&self) -> bool {
         let luc = bay_gio();
-        self.khoa().tk.iter().any(|t| !t.da_go && !t.hong_phien && t.nghi_den <= luc)
+        self.khoa().tk.iter().any(|t| !t.da_go && t.nghi_den <= luc)
     }
 
     fn trang_thai_suc_khoe(&self) -> Option<Value> {
