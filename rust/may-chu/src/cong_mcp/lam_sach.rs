@@ -114,6 +114,9 @@ pub(crate) fn huong_dan_an_toan(gia_tri: Option<&str>, khoa_qt: Option<&str>) ->
 pub(crate) fn che_chuoi_mot(van_ban: &str, tran: usize, khoa_qt: Option<&str>) -> String {
     let dau = cat_chuoi_chars(van_ban, TRAN_DAU_VAO);
     let s = bo_ansi(dau);
+    // Nối dòng thụt đầu dòng của cookie, giữ ranh giới dòng lỗi độc lập.
+    let s = s.replace("\r\n", "\n").replace("\n ", " ").replace("\n\t", " ");
+    let s = che_cookie_dong(&s);
     let s = thay_dieu_khien(&s);
     let mut s = gop_khoang_trang(&s);
     if let Some(k) = khoa_qt
@@ -122,7 +125,6 @@ pub(crate) fn che_chuoi_mot(van_ban: &str, tran: usize, khoa_qt: Option<&str>) -
         s = s.replace(k, DA_CHE);
     }
     let s = che_jwt(&s);
-    let s = che_cookie_dong(&s);
     let s = che_bearer(&s);
     let s = che_bot(&s);
     let s = che_cap_ten_nhay(&s);
@@ -151,7 +153,17 @@ pub(crate) fn lam_sach_dau_ra(val: Value, khoa_qt: Option<&str>, sau: usize) -> 
         Value::Object(map) => {
             let mut ra = Map::new();
             for (k, v) in map.into_iter().take(TRAN_DANH_SACH) {
-                let k_sach = che_chuoi_mot(&k, TRAN_KHOA, khoa_qt);
+                let goc = che_chuoi_mot(&k, TRAN_KHOA, khoa_qt);
+                let mut k_sach = cat_chuoi_chars(&goc, TRAN_KHOA).to_owned();
+                // Chừa chỗ cho hậu tố, kiểm tra trùng trên chính khoá sẽ ghi.
+                let mut n = 2_usize;
+                while ra.contains_key(&k_sach) {
+                    let duoi = format!("#{n}");
+                    let dau = cat_chuoi_chars(&goc, TRAN_KHOA - duoi.chars().count());
+                    k_sach = format!("{dau}{duoi}");
+                    n += 1_usize;
+                }
+                // Tên trường và khuôn định danh không chứng minh nguồn gốc giá trị.
                 let v_sach = lam_sach_dau_ra(v, khoa_qt, sau + 1_usize);
                 ra.insert(k_sach, v_sach);
             }
@@ -584,10 +596,20 @@ fn quet_ten_nhay(s: &str, start: usize) -> KetQuaTen {
         }
     }
     let doan1 = &bytes[start..run1_end];
-    if TEN_NHAY_KHONG_CACH
-        .iter()
-        .any(|&kw| chua_ascii_ci(doan1, kw))
-    {
+    if TEN_NHAY_KHONG_CACH.iter().any(|&kw| {
+        if kw == b"sid" {
+            // Nhận tên phiên ghép nhưng không khớp giữa outside/inside.
+            doan1
+                .split(|&b| matches!(b, b'_' | b'-' | b'.'))
+                .any(|phan| {
+                    khop_tu_khoa_ascii_ci(phan, 0_usize, kw)
+                        || ket_thuc_ascii_ci(phan, kw)
+                        || chua_ascii_ci(phan, b"psid")
+                })
+        } else {
+            chua_ascii_ci(doan1, kw)
+        }
+    }) {
         return KetQuaTen {
             ket_thuc: run1_end,
             la_nhay: true,
@@ -1055,6 +1077,108 @@ mod tests {
         assert_eq!(ma_an_toan(Some("sai_chung_thuc")), "sai_chung_thuc");
         assert_eq!(ma_an_toan(Some("Loi Dai Khong Hop Le")), "loi_khong_ro");
         assert_eq!(ma_an_toan(None), "loi_khong_ro");
+    }
+
+    #[test]
+    fn test_khong_tin_bi_mat_dung_khuon_dinh_danh() {
+        let khoa = "khoa-quan-tri-gia-0001";
+        let token = "chuoi-bi-mat-gia-00000001";
+        let sach = lam_sach_dau_ra(
+            json!({
+                "id": khoa,
+                "tai_khoan_id": token,
+                "long": [{"ma_phien": khoa, "phien_id": token}],
+            }),
+            Some(khoa),
+            0_usize,
+        );
+        assert_eq!(sach["id"], DA_CHE);
+        assert_eq!(sach["tai_khoan_id"], KHOA_DA_CHE);
+        assert_eq!(sach["long"][0]["ma_phien"], DA_CHE);
+        assert_eq!(sach["long"][0]["phien_id"], KHOA_DA_CHE);
+    }
+
+    #[test]
+    fn test_khoa_trung_sau_khi_che_khong_mat_trang_thai() {
+        let sach = lam_sach_dau_ra(
+            json!({"thiet-bi-gia-0000000001": "online", "thiet-bi-gia-0000000002": "offline"}),
+            None,
+            0_usize,
+        );
+        assert_eq!(sach, json!({"«khoá-đã-che»": "online", "«khoá-đã-che»#2": "offline"}));
+    }
+
+    #[test]
+    fn test_khoa_unicode_trung_sau_khi_cat_khong_vuot_tran() {
+        let goc = "đ".repeat(TRAN_KHOA);
+        let mut ds = Map::new();
+        for n in 0_usize..12_usize {
+            ds.insert(format!("{goc}{n:02}"), json!(n));
+        }
+        let sach = lam_sach_dau_ra(Value::Object(ds), None, 0_usize);
+        let ds = sach.as_object().unwrap();
+        assert_eq!(ds.len(), 12_usize);
+        assert!(ds.keys().all(|k| k.chars().count() <= TRAN_KHOA));
+        assert!(ds.contains_key(&format!("{}#2", "đ".repeat(TRAN_KHOA - 2_usize))));
+        assert!(ds.contains_key(&format!("{}#10", "đ".repeat(TRAN_KHOA - 3_usize))));
+        for n in 0_usize..12_usize {
+            assert!(ds.values().any(|v| v == &json!(n)));
+        }
+    }
+
+    #[test]
+    fn test_che_ten_phien_ghep_nhung_giu_nhiet_do() {
+        let sach = lam_sach_dau_ra(
+            json!({
+                "nhat_ky": "LSID=gia1 SIDCC=gia2 SESSID=gia3 __Secure-1PSIDTS=gia4 lSiD=gia5 outside_temp=31 inside_temp=26"
+            }),
+            None,
+            0_usize,
+        );
+        assert_eq!(
+            sach["nhat_ky"],
+            "LSID=«đã-che» SIDCC=«đã-che» SESSID=«đã-che» __Secure-1PSIDTS=«đã-che» lSiD=«đã-che» outside_temp=31 inside_temp=26"
+        );
+    }
+
+    #[test]
+    fn test_che_cookie_noi_dong_sau_gia_tri_dau() {
+        for xuong_dong in ["\r\n ", "\r\n\t", "\n ", "\n\t"] {
+            let sach = lam_sach_dau_ra(
+                json!({"nhat_ky": format!("Cookie: a=gia1;{xuong_dong}b=gia2;{xuong_dong}c=gia3\nHTTP 503 Service Unavailable")}),
+                None,
+                0_usize,
+            );
+            assert_eq!(sach["nhat_ky"], "Cookie: «đã-che» HTTP 503 Service Unavailable");
+        }
+    }
+
+    #[test]
+    fn test_che_cookie_giu_dong_loi_ke_tiep() {
+        for dong in ["Cookie: a=gia", "Cookie\t:\ta=gia", "Cookie:\r\n a=gia"] {
+            let sach = lam_sach_dau_ra(
+                json!({"nhat_ky": format!("{dong}\nHTTP 503 Service Unavailable")}),
+                None,
+                0_usize,
+            );
+            let nd = sach["nhat_ky"].as_str().unwrap();
+            assert!(nd.contains(DA_CHE));
+            assert!(!nd.contains("a=gia"));
+            assert!(nd.ends_with("HTTP 503 Service Unavailable"));
+        }
+    }
+
+    #[test]
+    fn test_giu_nhiet_do_va_che_cookie_phien_ngan() {
+        let sach = lam_sach_dau_ra(
+            json!({"nhat_ky": "outside_temp=31 inside_temp=26 sid=aa PHPSESSID=bb HSID=cc SAPISID=dd __Secure-1PSID=ee"}),
+            None,
+            0_usize,
+        );
+        assert_eq!(
+            sach["nhat_ky"],
+            "outside_temp=31 inside_temp=26 sid=«đã-che» PHPSESSID=«đã-che» HSID=«đã-che» SAPISID=«đã-che» __Secure-1PSID=«đã-che»"
+        );
     }
 
     #[test]

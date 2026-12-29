@@ -155,7 +155,7 @@ async fn khoa_429_hen_theo_so_nghi_cua_viec() {
     for (da_dung, chu, han) in [
         (true, "hết lượt", 10),
         (true, "hẹn dài", 600),
-        (false, "hết lượt", 86400),
+        (false, "hết lượt", 10),
     ] {
         let tam = Tam::tao(&["viettel-ai"]);
         let st = tam.trang_thai();
