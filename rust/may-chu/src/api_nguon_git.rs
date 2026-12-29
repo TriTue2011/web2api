@@ -3229,6 +3229,9 @@ async fn tuyen_nguon_theo_id(
                 if doi_nguon {
                     nb.cay_nguon.remove(&id);
                     nb.tt_nguon.remove(&id);
+                    // Như nhánh PUT thành công: đánh dấu cần đồng bộ lại.
+                    nb.lan_dau_nguon.insert(id.clone(), true);
+                    nb.vua_doi.insert(id.clone());
                 }
                 let empty = Map::new();
                 cong_khai_nguon(
