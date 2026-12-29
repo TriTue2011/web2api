@@ -773,6 +773,13 @@ async fn test_xoa_nguon_phu_ghi_danh_sach_hong_thi_nguon_va_token_con_nguyen() {
     let (_, router) = tao_app(tmp.path(), None);
     // Thư mục chỉ đọc: ghi danh sách hỏng, token chưa được xoá.
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o555)).expect("chặn ghi");
+    // Tài khoản đặc quyền vẫn ghi được vào thư mục chỉ đọc: không dựng được tình huống thì bỏ qua (GitHub chạy tài khoản thường).
+    let thu = tmp.path().join("thu-quyen");
+    if fs::File::create_new(&thu).is_ok() {
+        fs::remove_file(thu).expect("dọn tệp thử");
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).expect("mở ghi lại");
+        return;
+    }
     let (st, _, _) = gui_req(&router, Method::DELETE, "/api/nguon-git/nguon/phu", Some(KHOA_QT), None).await;
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).expect("mở ghi lại");
     assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);

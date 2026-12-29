@@ -97,11 +97,87 @@ fn trich(chu: &str, chu_thich: &Value, url: &str) -> String {
     sach[tu..].trim().chars().take(TRAN_TRICH).collect()
 }
 
+/// Các vùng mã trong câu trả lời (khối mã có hàng rào, mã nội dòng): địa chỉ trong đó là ví dụ, không phải nguồn dẫn.
+fn vung_ma(chu: &str) -> Vec<(usize, usize)> {
+    let b = chu.as_bytes();
+    let mut ra = Vec::new();
+    // Hàng rào ``` hoặc ~~~ ở đầu dòng (thụt tối đa ba khoảng trắng).
+    let mut rao: Option<(u8, usize, usize)> = None;
+    let mut dau_dong = 0;
+    loop {
+        let het_dong = chu[dau_dong..].find('\n').map_or(chu.len(), |j| dau_dong + j);
+        let dong = &chu[dau_dong..het_dong];
+        let thut = dong.len() - dong.trim_start_matches(' ').len();
+        if thut <= 3 {
+            for c in [b'`', b'~'] {
+                let n = dong[thut..].bytes().take_while(|x| *x == c).count();
+                // Ba dấu huyền mở và đóng mã nội dòng trên cùng một dòng không phải hàng rào chưa đóng.
+                if n >= 3 && !(rao.is_none() && c == b'`' && dong[thut + n..].contains('`')) {
+                    match rao {
+                        None => rao = Some((c, n, dau_dong)),
+                        Some((c0, n0, tu)) if c == c0 && n >= n0 => {
+                            ra.push((tu, het_dong));
+                            rao = None;
+                        }
+                        _ => {}
+                    }
+                    break;
+                }
+            }
+        }
+        if het_dong == chu.len() {
+            break;
+        }
+        dau_dong = het_dong + 1;
+    }
+    if let Some((_, _, tu)) = rao {
+        ra.push((tu, chu.len()));
+    }
+    // Mã nội dòng ngoài khối hàng rào: mở bằng n dấu huyền, đóng bằng đúng n dấu.
+    let mut i = 0;
+    while i < chu.len() {
+        if let Some(het) = ra.iter().filter(|&&(tu, het)| i >= tu && i < het).map(|&(_, het)| het).max() {
+            i = het;
+            continue;
+        }
+        if b[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let n = b[i..].iter().take_while(|x| **x == b'`').count();
+        let (mut j, mut dong) = (i + n, None);
+        while j < chu.len() {
+            if b[j] == b'`' {
+                let m = b[j..].iter().take_while(|x| **x == b'`').count();
+                if m == n {
+                    dong = Some(j + m);
+                    break;
+                }
+                j += m;
+            } else {
+                j += 1;
+            }
+        }
+        match dong {
+            Some(het) => {
+                ra.push((i, het));
+                i = het;
+            }
+            None => i += n,
+        }
+    }
+    ra
+}
+
 /// Vị trí và địa chỉ đầy đủ, dùng chung khi lấy nguồn và tìm đoạn trích.
 fn duong_dan(chu: &str) -> impl Iterator<Item = (usize, &str)> {
+    let ma = vung_ma(chu);
     let mut da_doc = 0;
     chu.match_indices("http").filter_map(move |(i, _)| {
-        if i < da_doc || !(chu[i..].starts_with("https://") || chu[i..].starts_with("http://")) {
+        if i < da_doc
+            || ma.iter().any(|&(tu, het)| i >= tu && i < het)
+            || !(chu[i..].starts_with("https://") || chu[i..].starts_with("http://"))
+        {
             return None;
         }
         let url = &chu[i..];
@@ -119,7 +195,14 @@ fn duong_dan(chu: &str) -> impl Iterator<Item = (usize, &str)> {
         });
         let url = het.map_or(url, |(j, _)| &url[..j]);
         da_doc = i + url.len();
-        Some((i, url.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_'])))
+        // Đích liên kết Markdown đã rõ ranh giới ở dấu ngoặc đóng: giữ nguyên, dấu !/? cuối có thể thuộc tên trang.
+        // Chỉ địa chỉ viết trần trong văn xuôi mới bỏ dấu câu dính ở cuối.
+        let url = if chu[..i].ends_with("](") {
+            url
+        } else {
+            url.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_'])
+        };
+        Some((i, url))
     })
 }
 
@@ -180,6 +263,31 @@ mod tests {
         assert!(doan.chars().count() <= TRAN_TRICH, "{doan}");
         assert!(doan.chars().take(240).collect::<String>().contains("Ngoại lệ ở cuối Nguồn sau."), "{doan}");
         assert!(!doan.contains("https://"), "{doan}");
+    }
+
+    #[test]
+    fn lien_ket_markdown_giu_dau_cuoi_thuoc_ten_trang() {
+        let chu = "Xem [Jeopardy!](https://en.wikipedia.org/wiki/Jeopardy!) và [Yahoo](https://en.wikipedia.org/wiki/Yahoo!). Trần https://a.example/x! Hết.";
+        assert_eq!(nguon(chu, &Value::Null), [
+            json!({"title": "Jeopardy!", "url": "https://en.wikipedia.org/wiki/Jeopardy!"}),
+            json!({"title": "Yahoo", "url": "https://en.wikipedia.org/wiki/Yahoo!"}),
+            json!({"title": "", "url": "https://a.example/x"}),
+        ]);
+    }
+
+    #[test]
+    fn dia_chi_trong_ma_khong_phai_nguon() {
+        let chu = "Theo [Tài liệu](https://a.example/tai-lieu), gọi `curl https://api.example.com/v1/models` như sau:\n```bash\ncurl https://api.example.com/v1/chat\n```\nXem thêm https://b.example/bai.";
+        assert_eq!(nguon(chu, &Value::Null), [
+            json!({"title": "Tài liệu", "url": "https://a.example/tai-lieu"}),
+            json!({"title": "", "url": "https://b.example/bai"}),
+        ]);
+    }
+
+    #[test]
+    fn ba_dau_huyen_noi_dong_khong_phai_hang_rao_chua_dong() {
+        let chu = "```curl https://api.example.com/v1/models```\nXem https://b.example/bai.";
+        assert_eq!(nguon(chu, &Value::Null), [json!({"title": "", "url": "https://b.example/bai"})]);
     }
 
     #[test]
