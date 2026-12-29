@@ -3620,31 +3620,8 @@ fn doc_cai_dat_model(
         .filter(|mid| doi_id.contains_key(*mid))
         .map(str::to_string)
         .collect();
-    // Kho cũ chưa dấu: ID dạng cũ «tien_to/ten» của model đang tạm vắng
-    // chưa có trong bảng đổi, nhưng tiền tố suy được từ model hiện hành
-    // cùng nguồn thì đổi ngay khi đọc thành «tien_to/tien_to/ten», để
-    // PUT chỉ sửa trường khác đóng dấu phiên bản cũng không làm mất
-    // lựa chọn tắt/mặc định của model đó khi nó hiện lại. ID đã có từ
-    // hai dấu gạch trở lên coi là định dạng mới, giữ nguyên, không
-    // thêm tiền tố chồng. Kho đã có dấu thì không đổi gì.
-    let tien_to = raw
-        .iter()
-        .filter_map(|m| m["id"].as_str())
-        .find_map(|mid| mid.split_once('/').map(|(tt, _)| tt.to_string()));
-    let id_hien_hanh = |mid: &str| -> String {
-        if let Some(moi) = doi_id.get(mid) {
-            return (*moi).to_string();
-        }
-        if !co_phien_ban
-            && !hien_co.contains(mid)
-            && mid.matches('/').count() == 1
-            && let Some(tt) = &tien_to
-            && mid.starts_with(&format!("{tt}/"))
-        {
-            return format!("{tt}/{mid}");
-        }
-        mid.to_string()
-    };
+    // Chỉ đổi ID có trong bảng; model tạm vắng thì giữ nguyên.
+    let id_hien_hanh = |mid: &str| doi_id.get(mid).copied().unwrap_or(mid).to_string();
     let da_chuan_hoa = co_phien_ban
         || id_goc
             .iter()

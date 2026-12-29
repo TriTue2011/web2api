@@ -1336,6 +1336,45 @@ async fn put_model_id_cu_kho_khong_dau_lan_nang_cap_dau() {
 }
 
 #[tokio::test]
+async fn put_kho_chua_dong_dau_giu_nguyen_id_tat_cu_tren_dia() {
+    use std::sync::{Arc, Mutex};
+
+    let tm = ThuMucTam::tao("model-giu-id-cu-tren-dia");
+    let app = tao_app(tm.path(), &[]);
+    let ds = Arc::new(Mutex::new(json!([{"id": "thu/nho"}, {"id": "lon"}])));
+    nguon_model_thu(&app, ds.clone()).await;
+    let tep = tm.path().join("model.json");
+    fs::write(
+        &tep,
+        serde_json::to_vec(&json!({
+            "nguon-thu": {"tat": ["thu/nho", "thu/vang"], "mac_dinh": {}}
+        })).unwrap(),
+    ).unwrap();
+
+    let (st, body) = goi_model_thu(&app, Some(json!({
+        "mac_dinh": {"chat": "thu/lon"}
+    }))).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!(["thu/thu/nho"]));
+    assert_eq!(body["mac_dinh"]["chat"], "thu/lon");
+
+    let kho: Value = serde_json::from_slice(&fs::read(&tep).unwrap()).unwrap();
+    let muc = &kho["nguon-thu"];
+    assert!(muc.get("phien_ban_id").is_none(), "{muc}");
+    assert_eq!(muc["tat"], json!(["thu/nho", "thu/vang"]));
+    assert_eq!(muc["mac_dinh"]["chat"], "thu/lon");
+
+    // ID đã đổi một lần không được trở thành bí danh của model khác.
+    *ds.lock().unwrap() = json!([
+        {"id": "thu/thu/nho"}, {"id": "thu/vang"}, {"id": "lon"}
+    ]);
+    let (st, body) = goi_model_thu(&app, None).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tat"], json!(["thu/thu/vang"]));
+    assert_eq!(body["mac_dinh"]["chat"], "thu/lon");
+}
+
+#[tokio::test]
 async fn put_chi_mac_dinh_khong_dong_dau_khi_tat_cu_chua_phan_giai() {
     use std::sync::{Arc, Mutex};
 
@@ -1862,6 +1901,71 @@ async fn thu_chat_khong_nhan_json_loi_hoac_thieu_cau_tra_loi() {
         assert_eq!(body["tra_loi_ngan"], Value::Null);
         assert!(!body.to_string().contains("Lỗi giả"));
     }
+}
+
+#[tokio::test]
+async fn thu_chat_dung_san_tra_sse_khong_bao_thanh_cong() {
+    use std::sync::Arc;
+    use may_chu::nha_cung_cap::{BoxFutureChat, NhaCungCapChat, PhanHoiChat, ThongTinModel};
+
+    struct NguonSse;
+
+    impl NhaCungCapChat for NguonSse {
+        fn id(&self) -> &str {
+            "nguon-sse"
+        }
+
+        fn ten(&self) -> &str {
+            "Nguồn SSE giả"
+        }
+
+        fn tien_to(&self) -> &str {
+            "thu"
+        }
+
+        fn cung_cap(&self) -> Vec<String> {
+            vec!["chat".into()]
+        }
+
+        fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+            vec![ThongTinModel {
+                id: "nho".into(),
+                nhan: None,
+                kha_nang: vec!["chat".into()],
+            }]
+        }
+
+        fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
+            assert!(!stream);
+            assert_eq!(than["stream"], false);
+            Box::pin(async { Ok(PhanHoiChat::Sse(Vec::new())) })
+        }
+    }
+
+    let tm = ThuMucTam::tao("thu-chat-dung-san-sse");
+    let cau_hinh = CauHinh::tu_tra_cuu(|ten| match ten {
+        "WEB2API_DATA" => Some(tm.path().to_string_lossy().to_string()),
+        "WEB2API_ADMIN_KEY" => Some(KHOA_QT.to_string()),
+        _ => None,
+    });
+    let state = AppState::moi(cau_hinh).expect("tạo AppState");
+    state.nha_cung_cap.dang_ky(Arc::new(NguonSse));
+    let app = tao_router(state);
+    let (st, _, body) = doc_resp(
+        app.oneshot(tao_req(
+            Method::POST,
+            "/api/modules/nguon-sse/thu-chat",
+            Some(KHOA_QT),
+            Some(json!({"model": "thu/nho"})),
+        ))
+        .await
+        .expect("thử chat"),
+    ).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], false, "{body}");
+    assert_eq!(body["ma_loi"], "dich_vu_loi");
+    assert_eq!(body["model"], "thu/nho");
+    assert!(body["tra_loi_ngan"].is_null());
 }
 
 #[tokio::test]
