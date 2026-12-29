@@ -39,6 +39,38 @@ async fn xac_nhan(st: &AppState) {
     }
 }
 
+/// Sổ mới của quản trị, đã cài module và xác nhận thiết bị.
+async fn mo_so() -> (Tam, AppState) {
+    let tam = Tam::tao(&["chitieu"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, json!({"cau_hinh": {}})).await.0, 200);
+    xac_nhan(&st).await;
+    (tam, st)
+}
+
+async fn ghi(st: &AppState, viec: &str, ts: Value) -> (u16, Value) {
+    lam(st, KHOA_QT, "ghi", viec, ts).await
+}
+
+async fn doc(st: &AppState, viec: &str, ts: Value) -> Value {
+    lam(st, KHOA_QT, "doc", viec, ts).await.1
+}
+
+/// Hôm nay theo giờ nhà, cùng thước với máy chủ (`NHA`); lấy ngày UTC sẽ lệch kỳ vào đầu tháng.
+fn hom_nay_nha() -> chrono::NaiveDate {
+    chrono::Utc::now().with_timezone(&chrono_tz::Asia::Ho_Chi_Minh).date_naive()
+}
+
+/// Ngày có ngày-trong-tháng cho trước, cách đây hơn một tháng, dạng YYYY-MM-DD.
+fn ngay_cach(ngay: u32) -> String {
+    use chrono::Datelike;
+    (35..70)
+        .map(|n| hom_nay_nha() - chrono::TimeDelta::days(n))
+        .find(|d| d.day() == ngay)
+        .expect("ngày")
+        .to_string()
+}
+
 #[tokio::test]
 async fn moi_nguoi_mot_so_ke_ca_khi_quan_tri_duyet_ho() {
     let tam = Tam::tao(&["chitieu"]);
@@ -146,6 +178,7 @@ async fn ghi_sua_tach_va_cong_vuot_tong() {
     let (_, v) = ghi("ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 7, "ngay": cu})).await;
     assert_eq!(v["thang"], cu[..7], "{v}");
     assert_eq!(doc("xem_lich_su", json!({"thang": &cu[..7]})).await["tong_tien"], 7);
+    // Khoản ghi hồi tố 62 ngày trước cho thấy dữ liệu đã có từ hai kỳ trước, tính cả kỳ này là ba kỳ.
     assert!(doc("de_xuat", json!({})).await["co_du_lieu_ba_ky"] == true);
 
     for (viec, ts) in [("cong_ty_tam_ung", json!({"so_tien": 500, "mo_ta": "ứng"})), ("cong_ty_chi", json!({"so_tien": 700, "mo_ta": "vé"}))] {
@@ -169,4 +202,233 @@ async fn tep_hong_khong_bi_ghi_de() {
     let (ma, v) = lam(&st, KHOA_QT, "ghi", "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 1})).await;
     assert!(ma == 502 && v.to_string().contains("bị hỏng"), "{v}");
     assert_eq!(fs::read_to_string(&tep).expect("đọc"), hong);
+}
+
+#[tokio::test]
+async fn doi_ngay_bat_dau_ky_gan_lai_nhan_cac_khoan_da_ghi() {
+    let (_tam, st) = mo_so().await;
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 10_000_000, "ngay_bat_dau": 1})).await.0, 200);
+    let ngay = ngay_cach(15);
+    let thang_cu = ngay[..7].to_string();
+    let thang_moi = {
+        use chrono::Months;
+        chrono::NaiveDate::parse_from_str(&ngay, "%Y-%m-%d")
+            .expect("ngày")
+            .checked_sub_months(Months::new(1))
+            .expect("tháng trước")
+            .format("%Y-%m")
+            .to_string()
+    };
+    let luc = format!("{ngay}T12:00:00+07:00");
+    let (_, v) = ghi(&st, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 123_000, "ngay": ngay})).await;
+    assert_eq!(v["thang"], thang_cu, "{v}");
+    assert_eq!(ghi(&st, "thu_nhap_them", json!({"mo_ta": "thưởng", "so_tien": 500_000})).await.0, 200);
+    assert_eq!(ghi(&st, "chi_phi_dac_biet", json!({"mo_ta": "đặc biệt", "so_tien": 200_000})).await.0, 200);
+    // Cố định thu nhập thêm và chi phí đặc biệt vào cùng ngày 15 (giờ nhà, trước mốc 16) với nhãn
+    // kỳ cũ: đổi ngày bắt đầu kỳ phải dời cả ba khoản bất kể ngày chạy test.
+    {
+        let kho = rusqlite::Connection::open(st.cau_hinh.data_dir.join("du_lieu/chi-tieu/chi_tieu.db")).expect("kho");
+        for bang in ["thu_nhap_them", "chi_phi_dac_biet"] {
+            let sua = kho
+                .execute(&format!("UPDATE {bang} SET thoi_gian=?1, thang=?2"), rusqlite::params![luc, thang_cu])
+                .expect("dời ngày");
+            assert_eq!(sua, 1, "{bang}");
+        }
+    }
+    let v = doc(&st, "xem_ngan_sach", json!({"thang": thang_cu.clone()})).await;
+    assert_eq!(
+        (v["thu_nhap_them"].as_array().map(Vec::len), v["chi_phi_dac_biet"].as_array().map(Vec::len)),
+        (Some(1), Some(1)),
+        "{v}"
+    );
+
+    // Kỳ bắt đầu ngày 16: cả ba khoản ngày 15 chuyển sang kỳ tháng trước và biến khỏi kỳ cũ.
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"ngay_bat_dau": 16})).await.0, 200);
+    assert_eq!(doc(&st, "xem_lich_su", json!({"thang": thang_moi.clone()})).await["tong_tien"], 123_000);
+    assert_eq!(doc(&st, "xem_lich_su", json!({"thang": thang_cu.clone()})).await["tong_tien"], 0);
+    let v = doc(&st, "xem_ngan_sach", json!({"thang": thang_moi})).await;
+    assert_eq!(
+        (v["thu_nhap_them"].as_array().map(Vec::len), v["chi_phi_dac_biet"].as_array().map(Vec::len)),
+        (Some(1), Some(1)),
+        "{v}"
+    );
+    let v = doc(&st, "xem_ngan_sach", json!({"thang": thang_cu})).await;
+    assert_eq!(
+        (v["thu_nhap_them"].as_array().map(Vec::len), v["chi_phi_dac_biet"].as_array().map(Vec::len)),
+        (Some(0), Some(0)),
+        "{v}"
+    );
+}
+
+#[tokio::test]
+async fn sua_chi_ngay_bo_trong_giu_nguyen_ngay_cu() {
+    let (_tam, st) = mo_so().await;
+    let ngay = ngay_cach(15);
+    let thang = ngay[..7].to_string();
+    let (_, v) = ghi(&st, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 200_000, "ghi_chu": "cũ", "ngay": ngay})).await;
+    let id = v["id"].clone();
+    let thoi_gian_cu = doc(&st, "xem_lich_su", json!({"thang": thang.clone()})).await["giao_dich"][0]["thoi_gian"].clone();
+    for trong in ["", "   "] {
+        let (ma, v) = ghi(&st, "sua_chi", json!({"id": id, "ghi_chu": "Tiền điện", "ngay": trong})).await;
+        assert_eq!((ma, &v["da_sua"]), (200, &json!(true)), "{v}");
+        let v = doc(&st, "xem_lich_su", json!({"thang": thang.clone()})).await;
+        assert_eq!(
+            (&v["so_luong"], &v["tong_tien"], &v["giao_dich"][0]["ghi_chu"], &v["giao_dich"][0]["thoi_gian"]),
+            (&json!(1), &json!(200_000), &json!("Tiền điện"), &thoi_gian_cu),
+            "{v}"
+        );
+    }
+    // Yêu cầu chỉ có `ngay` trống vẫn được nhận như trước, chỉ là không ghi đè ngày cũ.
+    let (ma, v) = ghi(&st, "sua_chi", json!({"id": id, "ngay": ""})).await;
+    assert_eq!((ma, &v["da_sua"]), (200, &json!(true)), "{v}");
+    let v = doc(&st, "xem_lich_su", json!({"thang": thang})).await;
+    assert_eq!(v["giao_dich"][0]["thoi_gian"], thoi_gian_cu, "{v}");
+}
+
+#[tokio::test]
+async fn doi_luong_khong_tinh_lai_thu_nhap_ky_truoc() {
+    let (_tam, st) = mo_so().await;
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 10_000_000, "ngay_bat_dau": 1})).await.0, 200);
+    let cu = (chrono::Utc::now() - chrono::TimeDelta::days(62)).format("%Y-%m-%d").to_string();
+    assert_eq!(ghi(&st, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 100_000, "ngay": cu})).await.0, 200);
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 20_000_000})).await.0, 200);
+
+    let v = doc(&st, "thong_ke", json!({"so_ky": 3})).await;
+    assert_eq!((&v["ky"][0]["thu_nhap"], &v["ky"][2]["thu_nhap"]), (&json!(10_000_000), &json!(20_000_000)), "{v}");
+    let thang_cu = v["ky"][0]["thang"].clone();
+    let v = doc(&st, "xem_ngan_sach", json!({"thang": thang_cu})).await;
+    assert_eq!((&v["luong"], &v["thu_nhap_ky"]), (&json!(10_000_000), &json!(10_000_000)), "{v}");
+}
+
+#[tokio::test]
+async fn de_xuat_chia_theo_so_ky_that_co_du_lieu() {
+    let (_tam, st) = mo_so().await;
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 10_000_000, "ngay_bat_dau": 1})).await.0, 200);
+    // Chỉ kỳ trước có dữ liệu: chi Thiết Yếu 5 triệu trên thu nhập 10 triệu là 50%, không phải 50/3.
+    // Ngày cuối kỳ trước suy từ nhãn kỳ hiện tại máy chủ trả (giờ nhà), không lấy ngày UTC:
+    // lúc 01:00 ngày 01/05 giờ Việt Nam, UTC vẫn 30/04 nên ngày dựng theo UTC rơi sai kỳ.
+    let cu = {
+        let ky_nay = doc(&st, "xem_ngan_sach", json!({})).await["thang"].as_str().expect("kỳ").to_string();
+        let dau_ky = chrono::NaiveDate::parse_from_str(&format!("{ky_nay}-01"), "%Y-%m-%d").expect("đầu kỳ");
+        (dau_ky - chrono::TimeDelta::days(1)).format("%Y-%m-%d").to_string()
+    };
+    assert_eq!(ghi(&st, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 5_000_000, "ngay": cu})).await.0, 200);
+    let v = doc(&st, "de_xuat", json!({})).await;
+    assert_eq!(v["co_du_lieu_ba_ky"], false, "{v}");
+    assert!(v["de_xuat"].to_string().contains("1 kỳ gần đây chi trung bình 50.0%"), "{v}");
+
+    // Sổ đã tồn tại đủ ba kỳ trước nhưng chỉ một kỳ có khoản chi: đủ dữ liệu ba kỳ theo tuổi sổ,
+    // còn mẫu số và câu đề xuất vẫn chỉ tính một kỳ có chi.
+    {
+        let tao_cu = (hom_nay_nha() - chrono::TimeDelta::days(130)).format("%Y-%m-%dT12:00:00+07:00").to_string();
+        let kho = rusqlite::Connection::open(st.cau_hinh.data_dir.join("du_lieu/chi-tieu/chi_tieu.db")).expect("kho");
+        assert_eq!(kho.execute("UPDATE so SET tao_luc=?1", rusqlite::params![tao_cu]).expect("dời ngày tạo"), 1);
+    }
+    let v = doc(&st, "de_xuat", json!({})).await;
+    assert_eq!(v["co_du_lieu_ba_ky"], true, "{v}");
+    assert!(v["de_xuat"].to_string().contains("1 kỳ gần đây chi trung bình 50.0%"), "{v}");
+}
+
+#[tokio::test]
+async fn chi_cua_hu_da_an_duoc_bu_de_tong_con_lai_khop() {
+    let (_tam, st) = mo_so().await;
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 10_000_000, "ngay_bat_dau": 1})).await.0, 200);
+    assert_eq!(ghi(&st, "ghi_chi", json!({"hu": "Hưởng Thụ", "so_tien": 1_000_000})).await.0, 200);
+    let hu = doc(&st, "xem_hu", json!({})).await["hu"].clone();
+    let tim = |ten: &str| hu.as_array().expect("mảng").iter().find(|h| h["ten"] == ten).expect("hũ")["id"].clone();
+    assert_eq!(ghi(&st, "xoa_hu", json!({"id": tim("Hưởng Thụ")})).await.0, 200);
+    // Tổng tỷ lệ trở lại 100% bằng cách tăng Thiết Yếu từ 55% lên 65%.
+    assert_eq!(ghi(&st, "sua_hu", json!({"id": tim("Thiết Yếu"), "ty_le": 65})).await.0, 200);
+
+    let v = doc(&st, "xem_ngan_sach", json!({})).await;
+    let tong_hu: i64 = v["hu"].as_array().expect("mảng").iter().map(|h| h["con_lai"].as_i64().expect("số")).sum();
+    assert_eq!((&v["tong_con_lai"], tong_hu), (&json!(9_000_000), 9_000_000), "{v}");
+}
+
+#[tokio::test]
+async fn hu_da_nhuong_het_han_muc_hieu_luc_thi_canh_bao() {
+    let (_tam, st) = mo_so().await;
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 10_000_000, "ngay_bat_dau": 1})).await.0, 200);
+    // Thiết Yếu chi 6,1 triệu, vượt hạn mức 5,5 triệu: Hưởng Thụ nhường 600.000.
+    assert_eq!(ghi(&st, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 6_100_000})).await.0, 200);
+    // Hưởng Thụ chi đúng 400.000 còn lại của hạn mức hiệu lực: còn 0, dùng 100%, chạm hết hạn mức
+    // hiệu lực nên trạng thái là vượt hạn mức như khi dùng hết hạn mức không phải nhường.
+    let (_, v) = ghi(&st, "ghi_chi", json!({"hu": "Hưởng Thụ", "so_tien": 400_000})).await;
+    assert_eq!(
+        (&v["con_lai"], &v["ty_le_da_dung_phan_tram"], &v["trang_thai"]),
+        (&json!(0), &json!(100.0), &json!("vuot_han_muc")),
+        "{v}"
+    );
+    let v = doc(&st, "xem_canh_bao", json!({})).await;
+    assert!(v["canh_bao"].to_string().contains("Hưởng Thụ"), "{v}");
+}
+
+#[tokio::test]
+async fn canh_bao_tong_theo_tung_nguong_da_dat() {
+    let (_tam, st) = mo_so().await;
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 1_000_000, "ngay_bat_dau": 1, "nguong": [0.65, 0.8, 1.0]})).await.0, 200);
+    assert_eq!(ghi(&st, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 850_000})).await.0, 200);
+    let dong_tong = |v: &Value| {
+        v["canh_bao"]
+            .as_array()
+            .expect("mảng")
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|d| d.contains("tổng ngân sách kỳ"))
+            .expect("dòng tổng")
+            .to_string()
+    };
+    // Dùng 85%: dòng tổng liệt kê đúng hai mốc đã chạm là 65% và 80%.
+    let dong = dong_tong(&doc(&st, "xem_canh_bao", json!({})).await);
+    assert!(dong.contains("chạm ngưỡng 65%, 80%)"), "{dong}");
+    // Đổi ngưỡng giữa thành 90% thì cùng mức chi chỉ còn chạm mốc 65%.
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"nguong": [0.65, 0.9, 1.0]})).await.0, 200);
+    let dong = dong_tong(&doc(&st, "xem_canh_bao", json!({})).await);
+    assert!(dong.contains("chạm ngưỡng 65%)") && !dong.contains("90%"), "{dong}");
+    // Chi vượt tổng: câu báo vượt vẫn kèm đủ các mốc đã chạm.
+    assert_eq!(
+        ghi(&st, "ghi_chi", json!({"hu": "Thiết Yếu", "so_tien": 200_000, "xac_nhan_vuot_tong": true})).await.0,
+        200
+    );
+    let dong = dong_tong(&doc(&st, "xem_canh_bao", json!({})).await);
+    assert!(dong.contains("vượt tổng ngân sách kỳ") && dong.contains("chạm ngưỡng 65%, 90%, 100%"), "{dong}");
+}
+
+#[tokio::test]
+async fn doi_ngay_bat_dau_gan_lai_nhan_lich_su_luong() {
+    let (_tam, st) = mo_so().await;
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 20_000_000, "ngay_bat_dau": 1})).await.0, 200);
+    // Lịch sử theo ngày hiệu lực gốc: 01/03 lương 10 triệu, 01/04 tăng lên 20 triệu.
+    {
+        let kho = rusqlite::Connection::open(st.cau_hinh.data_dir.join("du_lieu/chi-tieu/chi_tieu.db")).expect("kho");
+        kho.execute("DELETE FROM luong_ky", []).expect("xoá lịch sử");
+        for (ngay, luong) in [("2026-03-01", 10_000_000), ("2026-04-01", 20_000_000)] {
+            kho.execute(
+                "INSERT INTO luong_ky (so_id, ngay, luong) SELECT id, ?1, ?2 FROM so",
+                rusqlite::params![ngay, luong],
+            )
+            .expect("ghi lịch sử");
+        }
+    }
+    // Đổi ngày bắt đầu kỳ thành 10: kỳ chứa ngày 01/04 nay mang nhãn 03 và phải mang mức 20 triệu,
+    // kỳ 02 mang mức 10 triệu; không còn mức nào chờ ở kỳ 04 để lương tự quay về mức cũ.
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"ngay_bat_dau": 10})).await.0, 200);
+    assert_eq!(doc(&st, "xem_ngan_sach", json!({"thang": "2026-03"})).await["luong"], 20_000_000);
+    assert_eq!(doc(&st, "xem_ngan_sach", json!({"thang": "2026-02"})).await["luong"], 10_000_000);
+    // Đổi trở lại ngày 1: lịch sử gốc khôi phục nguyên vẹn, kỳ 03 về 10 triệu, kỳ 04 vẫn 20 triệu.
+    // Đổi qua lại thêm một vòng nữa cũng không trôi mốc.
+    for bd in [1, 10, 1] {
+        assert_eq!(ghi(&st, "luu_cau_hinh", json!({"ngay_bat_dau": bd})).await.0, 200);
+        let (ky03, ky04) = if bd == 1 { (10_000_000, 20_000_000) } else { (20_000_000, 20_000_000) };
+        assert_eq!(doc(&st, "xem_ngan_sach", json!({"thang": "2026-03"})).await["luong"], ky03, "bd={bd}");
+        assert_eq!(doc(&st, "xem_ngan_sach", json!({"thang": "2026-04"})).await["luong"], ky04, "bd={bd}");
+    }
+    // Điều chỉnh lương xuống 15 triệu: kỳ sau giữ 15 triệu, không quay về 20 triệu.
+    assert_eq!(ghi(&st, "luu_cau_hinh", json!({"luong": 15_000_000})).await.0, 200);
+    let ky_sau = {
+        use chrono::{Datelike, Months};
+        let dau = hom_nay_nha().with_day(1).expect("đầu tháng");
+        dau.checked_add_months(Months::new(2)).expect("kỳ sau").format("%Y-%m").to_string()
+    };
+    assert_eq!(doc(&st, "xem_ngan_sach", json!({"thang": ky_sau})).await["luong"], 15_000_000);
 }
