@@ -1930,7 +1930,6 @@ pub fn luu_model_cai_dat(
     root.insert(
         mod_id.to_string(),
         json!({
-            "phien_ban_id": 2,
             "tat": tat,
             "mac_dinh": Value::Object(md_obj),
         }),
