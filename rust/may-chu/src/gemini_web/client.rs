@@ -2542,6 +2542,7 @@ async fn xu_ly_khung_tu_bo_dem(
                 continue;
             }
             let delta = ghep.nap(&hien_tai, false);
+            ghep.kiem_phan_da_phat()?;
             if !delta.is_empty() && tx.send(delta).await.is_err() {
                 return Ok(false);
             }
@@ -2774,7 +2775,7 @@ pub async fn generate_stream_cu_voi_cookies(
             ));
         }
 
-        phat_not(&mut ghep, &tx).await;
+        phat_not(&mut ghep, &tx).await?;
         Ok(())
     };
 
@@ -2896,7 +2897,7 @@ pub async fn generate_stream_cu(
             ));
         }
 
-        phat_not(&mut ghep, &tx).await;
+        phat_not(&mut ghep, &tx).await?;
         Ok(psidts_moi)
     };
 
@@ -2915,6 +2916,81 @@ mod tests {
     use axum::body::Body;
     use axum::http::Response;
     use axum::routing::{get, post};
+
+    #[tokio::test]
+    async fn test_luong_cu_bao_loi_khi_sua_phan_da_phat() {
+        let khung = |chu: &str| {
+            let noi_dung = json!([null, null, null, null, [["rc_gia", [chu]]]]).to_string();
+            let dong = json!([["wrb.fr", RPC_TAO_NOI_DUNG, noi_dung, null, null, null, "generic"]])
+                .to_string();
+            format!("{}\n{dong}\n", dong.len())
+        };
+        let http_client = reqwest::Client::new();
+        for ban_cuoi in ["Giá 12 đồng", "Giá 1"] {
+            let than = format!(")]}}'\n\n{}{}", khung("Giá 10"), khung(ban_cuoi));
+            let app = Router::new().route(
+                "/_/BardChatUi/data/batchexecute",
+                post(move || {
+                    let than = than.clone();
+                    async move { than }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .await
+                .expect("mở máy giả");
+            let base_url = format!("http://{}", listener.local_addr().expect("địa chỉ"));
+            let may = tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            let (tx, mut rx) = mpsc::channel(4);
+            let ket_qua = generate_stream_cu(
+                &http_client,
+                &base_url,
+                "psid-gia",
+                None,
+                "phien-gia",
+                "Giá bao nhiêu?",
+                "model-gia",
+                4096_usize,
+                Duration::from_secs(5),
+                tx,
+            )
+            .await;
+            let loi = ket_qua.expect_err("phải báo lỗi khi sửa chữ đã phát");
+            assert_eq!(loi.loai, LoaiLoiGemini::MayChu);
+            assert_eq!(loi.thong_diep, "Gemini sửa đoạn chữ đã phát");
+            assert_eq!(rx.recv().await.as_deref(), Some("Giá 10"));
+            assert_eq!(rx.recv().await, None);
+
+            // Đường còn lại dùng cookie đầy đủ cũng phải báo cùng lỗi,
+            // không phát đoạn nối sai và không trả thành công.
+            let (tx2, mut rx2) = mpsc::channel(4);
+            let mut cookies = BTreeMap::from([(
+                "__Secure-1PSID".to_string(),
+                "psid-gia".to_string(),
+            )]);
+            let ket_qua2 = generate_stream_cu_voi_cookies(
+                &http_client,
+                &base_url,
+                &mut cookies,
+                "phien-gia",
+                "Giá bao nhiêu?",
+                "model-gia",
+                None,
+                4096_usize,
+                Duration::from_secs(5),
+                false,
+                tx2,
+            )
+            .await;
+            may.abort();
+            let loi2 = ket_qua2.expect_err("đường cookie phải báo lỗi khi sửa chữ đã phát");
+            assert_eq!(loi2.loai, LoaiLoiGemini::MayChu);
+            assert_eq!(loi2.thong_diep, "Gemini sửa đoạn chữ đã phát");
+            assert_eq!(rx2.recv().await.as_deref(), Some("Giá 10"));
+            assert_eq!(rx2.recv().await, None);
+        }
+    }
 
     #[test]
     fn test_loi_gemini_web_va_kiem_ma_http() {

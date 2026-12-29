@@ -759,6 +759,55 @@ async fn test_redirect_tarball_bo_header_authorization() {
 }
 
 #[tokio::test]
+async fn test_xoa_nguon_phu_ghi_danh_sach_hong_thi_nguon_va_token_con_nguyen() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = ThuMucTam::tao("xoa-nguon-ghi-hong");
+    fs::write(
+        tmp.path().join("nguon_git_nguon.json"),
+        json!({"nguon": [{"id": "phu", "repo": "mau/phu"}]}).to_string(),
+    )
+    .expect("ghi nguồn phụ");
+    fs::create_dir_all(tmp.path().join("bi_mat")).expect("tạo bi_mat");
+    let tep_token = tmp.path().join("bi_mat/_nguon_git_phu.json");
+    fs::write(&tep_token, json!({"token": "token-gia"}).to_string()).expect("ghi token giả");
+    let (_, router) = tao_app(tmp.path(), None);
+    // Thư mục chỉ đọc: ghi danh sách hỏng, token chưa được xoá.
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o555)).expect("chặn ghi");
+    // Tài khoản đặc quyền vẫn ghi được vào thư mục chỉ đọc: không dựng được tình huống thì bỏ qua (GitHub chạy tài khoản thường).
+    let thu = tmp.path().join("thu-quyen");
+    if fs::File::create_new(&thu).is_ok() {
+        fs::remove_file(thu).expect("dọn tệp thử");
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).expect("mở ghi lại");
+        return;
+    }
+    let (st, _, _) = gui_req(&router, Method::DELETE, "/api/nguon-git/nguon/phu", Some(KHOA_QT), None).await;
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).expect("mở ghi lại");
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+    let ds: Value =
+        serde_json::from_slice(&fs::read(tmp.path().join("nguon_git_nguon.json")).unwrap()).unwrap();
+    assert_eq!(ds["nguon"][0]["id"], "phu", "nguồn còn nguyên khi ghi danh sách hỏng");
+    assert!(tep_token.is_file(), "token còn nguyên khi ghi danh sách hỏng");
+}
+
+#[tokio::test]
+async fn test_xoa_nguon_phu_xoa_token_hong_thi_danh_sach_duoc_phuc_hoi() {
+    let tmp = ThuMucTam::tao("xoa-nguon-token-hong");
+    fs::write(
+        tmp.path().join("nguon_git_nguon.json"),
+        json!({"nguon": [{"id": "phu", "repo": "mau/phu"}]}).to_string(),
+    )
+    .expect("ghi nguồn phụ");
+    // Đường token là thư mục: xoá token chắc chắn hỏng sau khi ghi danh sách.
+    fs::create_dir_all(tmp.path().join("bi_mat/_nguon_git_phu.json")).expect("chặn xoá token");
+    let (_, router) = tao_app(tmp.path(), None);
+    let (st, _, _) = gui_req(&router, Method::DELETE, "/api/nguon-git/nguon/phu", Some(KHOA_QT), None).await;
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+    let ds: Value =
+        serde_json::from_slice(&fs::read(tmp.path().join("nguon_git_nguon.json")).unwrap()).unwrap();
+    assert_eq!(ds["nguon"][0]["id"], "phu", "danh sách được phục hồi khi xoá token hỏng");
+}
+
+#[tokio::test]
 async fn test_cai_khi_chua_cau_hinh_nguon_git() {
     let tmp = ThuMucTam::tao("chua-co-nguon");
     let (_, router) = tao_app(tmp.path(), None);
