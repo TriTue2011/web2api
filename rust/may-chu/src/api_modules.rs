@@ -2262,25 +2262,6 @@ pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<St
         Ok(c) => c,
         Err(e) => return loi_kho(e),
     };
-    // Khoá quản trị tự gõ trong thân yêu cầu, lấy TRƯỚC lần trộn đầu
-    // tiên với khoá đã lưu: mảng, chuỗi, hoặc phần «them»; «giu» không
-    // tính. Sau khi trộn không còn phân biệt được khoá tự gõ với khoá cũ.
-    let khoa_tu_go: Vec<String> = if dung_khoa_api {
-        let mut ds: Vec<String> = Vec::new();
-        for truong in ["api_keys", "api_key"] {
-            if let Some(v) = cau_hinh_moi.get(truong) {
-                let phan = if v.is_object() { &v["them"] } else { v };
-                for k in crate::chuyen_tiep_openai::ds_khoa(phan) {
-                    if !ds.contains(&k) {
-                        ds.push(k);
-                    }
-                }
-            }
-        }
-        ds
-    } else {
-        Vec::new()
-    };
     let cu = cau_hinh.day_du();
     if let Err(e) = cau_hinh.ghep(cau_hinh_moi, kieu) {
         return loi_resp(loi_bad_request(e, "invalid_request"));
@@ -2315,7 +2296,7 @@ pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<St
     let mut tung_khoa = Vec::new();
     let mut ncc_moi = None;
     if dung_khoa_api {
-        let kiem = module_dung_san::kiem(&state.cau_hinh, id, &cu, &cau_hinh.day_du(), &khoa_tu_go).await;
+        let kiem = module_dung_san::kiem(&state.cau_hinh, id, &cu, &cau_hinh.day_du()).await;
         tung_khoa = kiem.tung_khoa;
         match kiem.kq {
             Ok((ncc, ghi_de)) => {
@@ -2630,17 +2611,14 @@ async fn api_go_module(
     };
 
     module_rust::go(&state, &id);
-    let chua_luu = state.nguon_git.da_go(&state.cau_hinh, &id).is_err().then_some(
-        "Đã gỡ nhưng chưa lưu được dấu đã gỡ: khởi động lại máy chủ thì module có thể tự cài lại.",
-    );
+    state.nguon_git.da_go(&state.cau_hinh, &id);
 
     match kq_go {
-        LoaiGo::TuXa => json_ok(json!({ "ok": true, "id": id, "loai": "tu_xa", "canh_bao": chua_luu })),
+        LoaiGo::TuXa => json_ok(json!({ "ok": true, "id": id, "loai": "tu_xa" })),
         LoaiGo::Anh => json_ok(json!({
             "ok": true,
             "id": id,
             "ghi_chu": "đã gỡ cấu hình; mã đi kèm ảnh vẫn còn",
-            "canh_bao": chua_luu,
         })),
         LoaiGo::DuLieu {
             hoi_giu_phu_thuoc,
@@ -2650,11 +2628,8 @@ async fn api_go_module(
             let rac_hien = rac.display().to_string();
             let don = tokio::task::spawn_blocking(move || fs::remove_dir_all(&rac)).await;
             let canh_bao = match don {
-                Ok(Ok(())) => json!(chua_luu),
-                _ => {
-                    let rac = format!("Chưa dọn được thư mục rác {rac_hien}, cần xoá tay.");
-                    json!(chua_luu.map_or(rac.clone(), |c| format!("{rac} {c}")))
-                }
+                Ok(Ok(())) => Value::Null,
+                _ => json!(format!("Chưa dọn được thư mục rác {rac_hien}, cần xoá tay.")),
             };
             json_ok(json!({
                 "ok": true,
