@@ -2021,41 +2021,9 @@ async fn api_do_nut_gpu(State(state): State<AppState>, req: Request) -> Response
                 && let Ok(j) = serde_json::from_slice::<Value>(&raw)
             {
                 // JSON lỗi trả kèm 200 không phải manifest nút.
-                let chuoi_hop_le = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
-                let danh_sach_hop_le = |v: &Value| {
-                    v.as_array().is_some_and(|a| a.iter().all(chuoi_hop_le))
-                };
-                // ID chỉ là dấu hiệu nhận diện khi đúng cú pháp như bước
-                // làm sạch manifest, không lấy giá trị mặc định làm bằng chứng.
-                let id_hop_le = |v: &Value| {
-                    v.as_str().is_some_and(|s| {
-                        let t = s.trim().to_ascii_lowercase();
-                        !t.is_empty()
-                            && t.len() <= 41
-                            && t.as_bytes()[0].is_ascii_alphanumeric()
-                            && t.bytes().all(|b| {
-                                b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
-                            })
-                    })
-                };
-                // Mã khả năng phải đúng tập mã hợp lệ, không chỉ là chuỗi.
-                let kha_nang_hop_le = |v: &Value| {
-                    v.as_array().is_some_and(|a| {
-                        a.iter().all(|k| {
-                            k.as_str().is_some_and(|s| {
-                                kho_module::ma_kha_nang_hop_le(&s.trim().to_ascii_lowercase())
-                            })
-                        })
-                    })
-                };
-                if j.get("error").is_none_or(Value::is_null)
-                    && j.get("ok") != Some(&Value::Bool(false))
-                    && j.get("id").is_none_or(chuoi_hop_le)
-                    && j.get("kha_nang").is_none_or(kha_nang_hop_le)
-                    && j.get("mo_hinh").is_none_or(danh_sach_hop_le)
-                    && (j.get("id").is_some_and(id_hop_le)
-                        || j.get("kha_nang").is_some()
-                        || j.get("mo_hinh").is_some())
+                if j.get("id").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+                    || j.get("kha_nang").is_some()
+                    || j.get("mo_hinh").is_some()
                 {
                     manifest_nut = lam_sach_manifest_nut(&j);
                     co_w2a = true;
@@ -2294,6 +2262,25 @@ pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<St
         Ok(c) => c,
         Err(e) => return loi_kho(e),
     };
+    // Khoá quản trị tự gõ trong thân yêu cầu, lấy TRƯỚC lần trộn đầu
+    // tiên với khoá đã lưu: mảng, chuỗi, hoặc phần «them»; «giu» không
+    // tính. Sau khi trộn không còn phân biệt được khoá tự gõ với khoá cũ.
+    let khoa_tu_go: Vec<String> = if dung_khoa_api {
+        let mut ds: Vec<String> = Vec::new();
+        for truong in ["api_keys", "api_key"] {
+            if let Some(v) = cau_hinh_moi.get(truong) {
+                let phan = if v.is_object() { &v["them"] } else { v };
+                for k in crate::chuyen_tiep_openai::ds_khoa(phan) {
+                    if !ds.contains(&k) {
+                        ds.push(k);
+                    }
+                }
+            }
+        }
+        ds
+    } else {
+        Vec::new()
+    };
     let cu = cau_hinh.day_du();
     if let Err(e) = cau_hinh.ghep(cau_hinh_moi, kieu) {
         return loi_resp(loi_bad_request(e, "invalid_request"));
@@ -2328,7 +2315,7 @@ pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<St
     let mut tung_khoa = Vec::new();
     let mut ncc_moi = None;
     if dung_khoa_api {
-        let kiem = module_dung_san::kiem(&state.cau_hinh, id, &cu, &cau_hinh.day_du()).await;
+        let kiem = module_dung_san::kiem(&state.cau_hinh, id, &cu, &cau_hinh.day_du(), &khoa_tu_go).await;
         tung_khoa = kiem.tung_khoa;
         match kiem.kq {
             Ok((ncc, ghi_de)) => {
@@ -2520,7 +2507,19 @@ async fn api_go_module(
 
         let la_tu_xa = match tim_ban_ghi_tu_xa(&state.cau_hinh.data_dir, &id) {
             Ok(Some(_)) => true,
-            Ok(None) => false,
+            // Bản ghi đã mất nhưng còn dấu chờ xoá: dọn bí mật sót qua
+            // xoa_tu_xa trước nhánh catalog, không dấu thì đi tiếp như cũ.
+            Ok(None) => match kho_module::xoa_tu_xa(&state.cau_hinh.data_dir, &id) {
+                Ok(da_don) => da_don,
+                Err(e) => {
+                    return loi_resp(LoiApi::new(
+                        500_u16,
+                        format!("Không xoá được module từ xa: {e}"),
+                        Some("server_error"),
+                        Some("store_unreadable"),
+                    ));
+                }
+            },
             Err(e) => {
                 return loi_resp(LoiApi::new(
                     500_u16,
@@ -3073,12 +3072,12 @@ async fn api_thu_chat(
                 }))
             }
             Ok(Ok(crate::nha_cung_cap::PhanHoiChat::Sse(_))) => json_ok(json!({
-                "ok": false,
+                "ok": true,
                 "model": model_chon,
                 "do_tre_ms": do_tre_ms,
                 "tra_loi_ngan": Value::Null,
-                "ma_loi": "dich_vu_loi",
-                "thong_diep_ngan": "Nhà cung cấp báo lỗi",
+                "ma_loi": Value::Null,
+                "thong_diep_ngan": Value::Null,
                 "lan_thu": lan_thu,
             })),
             Ok(Err(e)) => {
@@ -3353,8 +3352,16 @@ fn nhom_cua_model(item: &Value) -> String {
     "chat".to_string()
 }
 
-fn them_model_bo_sung_vao_raw(data_dir: &Path, id: &str, tien_to: &str, raw: &mut Vec<Value>) {
-    let bo_sung = kho_module::doc_model_bo_sung(data_dir, id);
+fn loi_kho_model_bo_sung(e: String) -> LoiApi {
+    LoiApi::new(
+        500_u16,
+        format!("Không đọc được model bổ sung: {e}"),
+        Some("server_error"),
+        Some("store_unreadable"),
+    )
+}
+
+fn them_model_bo_sung_vao_raw(bo_sung: &[Value], tien_to: &str, raw: &mut Vec<Value>) {
     let mut da_co: BTreeSet<String> = raw
         .iter()
         .filter_map(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
@@ -3383,6 +3390,11 @@ fn them_model_bo_sung_vao_raw(data_dir: &Path, id: &str, tien_to: &str, raw: &mu
 }
 
 async fn lay_raw_models_module(state: &AppState, id: &str) -> Result<Vec<Value>, LoiApi> {
+    let bo_sung = kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, id)
+        .map_err(loi_kho_model_bo_sung)?;
+    let them_model_bo_sung_vao_raw = |_: &Path, _: &str, tien_to: &str, raw: &mut Vec<Value>| {
+        them_model_bo_sung_vao_raw(&bo_sung, tien_to, raw);
+    };
     if let Some(ncc) = state.nha_cung_cap.tim(id) {
         let tien_to = ncc.tien_to();
         let mut raw: Vec<Value> = ncc
@@ -3522,10 +3534,19 @@ async fn lay_raw_models_module(state: &AppState, id: &str) -> Result<Vec<Value>,
     Err(loi_khong_tim_thay(format!("Không có module «{id}».")))
 }
 
-fn bang_doi_id_model(raw: &[Value]) -> BTreeMap<&str, &str> {
-    // ID hiện hành luôn thắng ID cũ trùng tên.
+fn doc_cai_dat_model(
+    data_dir: &Path,
+    id: &str,
+    raw: &[Value],
+) -> Result<(BTreeSet<String>, BTreeMap<String, String>), String> {
+    let root = kho_module::doc_model_json(data_dir)?;
+    let Some(obj) = root.get(id).and_then(Value::as_object) else {
+        return Ok((BTreeSet::new(), BTreeMap::new()));
+    };
+    // ID hiện hành luôn thắng ID cũ trùng tên; giữ nguyên model tạm vắng.
     let hien_co: BTreeSet<&str> = raw.iter().filter_map(|m| m["id"].as_str()).collect();
-    raw.iter()
+    let doi_id: BTreeMap<&str, &str> = raw
+        .iter()
         .filter_map(|m| {
             let cu = m.get("id_cu")?.as_str()?;
             if hien_co.contains(cu) {
@@ -3533,47 +3554,7 @@ fn bang_doi_id_model(raw: &[Value]) -> BTreeMap<&str, &str> {
             }
             Some((cu, m["id"].as_str()?))
         })
-        .collect()
-}
-
-fn doc_cai_dat_model(
-    data_dir: &Path,
-    id: &str,
-    raw: &[Value],
-) -> Result<(BTreeSet<String>, BTreeMap<String, String>, bool, BTreeSet<String>), String> {
-    let root = kho_module::doc_model_json(data_dir)?;
-    let Some(obj) = root.get(id).and_then(Value::as_object) else {
-        return Ok((BTreeSet::new(), BTreeMap::new(), true, BTreeSet::new()));
-    };
-    let co_phien_ban = obj.contains_key("phien_ban_id");
-    let doi_id = if co_phien_ban {
-        BTreeMap::new()
-    } else {
-        bang_doi_id_model(raw)
-    };
-    // ID gốc đã lưu trước khi đổi: chỉ kho cũ mới có bí danh được đổi,
-    // và chỉ đóng dấu phiên bản mới khi mọi ID đã lưu đều xác định được
-    // (đang có mặt hoặc đổi được qua bí danh); model tạm vắng chưa rõ
-    // thuộc định dạng nào thì giữ kho cũ để lần hiện lại còn đổi đúng.
-    let id_goc: BTreeSet<String> = obj
-        .get("tat")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .chain(
-            obj.get("mac_dinh")
-                .and_then(Value::as_object)
-                .map(|m| m.values().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        )
         .collect();
-    let hop_le: BTreeSet<&str> = raw.iter().filter_map(|m| m["id"].as_str()).collect();
-    let da_chuan_hoa = co_phien_ban
-        || id_goc
-            .iter()
-            .all(|s| hop_le.contains(s.as_str()) || doi_id.contains_key(s.as_str()));
-    let id_cu_da_luu = if co_phien_ban { BTreeSet::new() } else { id_goc };
     let id_hien_hanh = |mid: &str| doi_id.get(mid).copied().unwrap_or(mid).to_string();
     let tat: BTreeSet<String> = obj
         .get("tat")
@@ -3593,7 +3574,7 @@ fn doc_cai_dat_model(
                 .collect()
         })
         .unwrap_or_default();
-    Ok((tat, mac_dinh, da_chuan_hoa, id_cu_da_luu))
+    Ok((tat, mac_dinh))
 }
 
 fn tom_tat_model(
@@ -3668,7 +3649,7 @@ async fn api_model(
             Ok(r) => r,
             Err(e) => return loi_resp(e),
         };
-        let (tat, mac_dinh, _, _) = match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
+        let (tat, mac_dinh) = match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
             Ok(v) => v,
             Err(e) => {
                 return loi_resp(LoiApi::new(
@@ -3691,9 +3672,9 @@ async fn api_model(
         Ok(t) => t,
         Err(e) => return loi_resp(e),
     };
-    let mut tat_in = match than.get("tat") {
+    let tat_in = match than.get("tat") {
         None | Some(Value::Null) => None,
-        Some(Value::Array(arr)) if arr.iter().all(Value::is_string) => Some(arr.clone()),
+        Some(Value::Array(arr)) => Some(arr.clone()),
         Some(_) => {
             return loi_resp(loi_bad_request(
                 "«tat» phải là danh sách id model.",
@@ -3701,9 +3682,9 @@ async fn api_model(
             ));
         }
     };
-    let mut mac_dinh_in = match than.get("mac_dinh") {
+    let mac_dinh_in = match than.get("mac_dinh") {
         None | Some(Value::Null) => None,
-        Some(Value::Object(obj)) if obj.values().all(Value::is_string) => Some(obj.clone()),
+        Some(Value::Object(obj)) => Some(obj.clone()),
         Some(_) => {
             return loi_resp(loi_bad_request(
                 "«mac_dinh» phải là đối tượng {nhóm: id}.",
@@ -3738,8 +3719,7 @@ async fn api_model(
         .khoa_ghi
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let (tat_cu, md_cu, da_chuan_hoa, id_cu_da_luu) =
-        match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
+    let (tat_cu, md_cu) = match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
         Ok(v) => v,
         Err(e) => {
             return loi_resp(LoiApi::new(
@@ -3750,40 +3730,6 @@ async fn api_model(
             ));
         }
     };
-
-    // Không đổi ID đã lưu của model tạm vắng thành bí danh.
-    let doi_id = bang_doi_id_model(&raw);
-    // Một quy tắc cho cả tat và mac_dinh, xét theo trạng thái trước PUT
-    // chứ không theo phiên bản của kho: ID hiện hành thắng; bí danh được
-    // đổi khi có căn cứ duy nhất — kho cũ đã lưu chính bí danh đó, hoặc
-    // đích chuẩn của nó đã được lưu (client cũ gửi lại sau khi kho đã
-    // chuẩn hóa). Bí danh trùng ID đã lưu của model tạm vắng là va chạm,
-    // và bí danh không có căn cứ nào thì trả 400 trước khi ghi; ID lạ
-    // không phải bí danh để bo_qua xử lý.
-    for mid in tat_in
-        .iter_mut()
-        .flatten()
-        .chain(mac_dinh_in.iter_mut().flat_map(|m| m.values_mut()))
-    {
-        if let Value::String(s) = mid {
-            if hop_le.contains(s.as_str()) || !doi_id.contains_key(s.as_str()) {
-                continue;
-            }
-            let moi = doi_id[s.as_str()];
-            let va_cham = tat_cu.contains(s.as_str()) || md_cu.values().any(|v| v == s);
-            let co_can_cu = id_cu_da_luu.contains(s.as_str())
-                || tat_cu.contains(moi)
-                || md_cu.values().any(|v| v == moi);
-            if !va_cham && co_can_cu {
-                *s = moi.to_string();
-            } else {
-                return loi_resp(loi_bad_request(
-                    "Không xác định được id model.",
-                    "invalid_request",
-                ));
-            }
-        }
-    }
     let mut bo_qua = BTreeSet::new();
 
     let tat_moi: BTreeSet<String> = match tat_in {
@@ -3850,13 +3796,7 @@ async fn api_model(
 
     {
         if let Err(e) =
-            kho_module::luu_model_cai_dat(
-                &state.cau_hinh.data_dir,
-                &id,
-                &tat_luu,
-                &mac_dinh_moi,
-                da_chuan_hoa,
-            )
+            kho_module::luu_model_cai_dat(&state.cau_hinh.data_dir, &id, &tat_luu, &mac_dinh_moi)
         {
             return loi_resp(LoiApi::new(
                 500_u16,
@@ -4094,7 +4034,10 @@ async fn api_model_bo_sung(
     }
 
     if *req.method() == Method::GET {
-        let ds = kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, &id);
+        let ds = match kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, &id) {
+            Ok(ds) => ds,
+            Err(e) => return loi_resp(loi_kho_model_bo_sung(e)),
+        };
         return json_ok(json!({
             "id": id,
             "models": ds,
@@ -4115,7 +4058,12 @@ async fn api_model_bo_sung(
             .unwrap_or_else(|e| e.into_inner());
         match kho_module::kiem_va_luu_model_bo_sung(&state.cau_hinh.data_dir, &id, &than) {
             Ok(d) => d,
-            Err(msg) => return loi_resp(loi_bad_request(msg, "invalid_request")),
+            Err(msg) => {
+                if let Err(e) = kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, &id) {
+                    return loi_resp(loi_kho_model_bo_sung(e));
+                }
+                return loi_resp(loi_bad_request(msg, "invalid_request"));
+            }
         }
     };
 
