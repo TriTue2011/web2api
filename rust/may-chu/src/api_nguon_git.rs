@@ -3193,6 +3193,19 @@ async fn tuyen_nguon_theo_id(
                 // Lưu token hỏng thì hoàn tác cấu hình; nếu ghi lại lỗi thì trả 500 để báo trạng thái không nhất quán.
                 ds[pos] = cfg_cu;
                 if let Err(e_hoan) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
+                    // Cấu hình mới đã nằm trên đĩa: bỏ đệm của nguồn cũ và hẹn
+                    // đồng bộ lại, lần PUT sau không còn thấy doi_nguon nữa.
+                    if doi_nguon {
+                        let mut nb = state
+                            .nguon_git
+                            .noi_bo
+                            .lock()
+                            .unwrap_or_else(|loi| loi.into_inner());
+                        nb.cay_nguon.remove(&id);
+                        nb.tt_nguon.remove(&id);
+                        drop(nb);
+                        state.nguon_git.danh_thuc.notify_one();
+                    }
                     return gan_no_store(
                         LoiApi::new(
                             500,
@@ -3240,13 +3253,31 @@ async fn tuyen_nguon_theo_id(
                 );
             }
             // Xoá token trước: hỏng thì nguồn còn nguyên để thử lại, không báo thành công giả.
+            // Ghi danh sách trước, xoá token sau: ghi hỏng (hết đĩa) thì token còn nguyên.
+            let duong_ds =
+                duong_an_toan_trong_goc(&state.cau_hinh.data_dir, TEP_NGUON_PHU).ok();
+            let ds_cu_raw = duong_ds.as_ref().and_then(|p| fs::read(p).ok());
+            if let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
+                return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
+            }
             if let Err(e) = xoa_tep_an_toan(
                 &state.cau_hinh.data_dir,
                 &format!("bi_mat/{TEN_BI_MAT}_{id}.json"),
             ) {
-                return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
-            }
-            if let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
+                // Xoá token hỏng thì trả danh sách về như cũ rồi mới báo lỗi.
+                if let (Some(p), Some(raw)) = (duong_ds, ds_cu_raw) {
+                    if let Err(e_hoan) = ghi_nguyen_tu_quyen(&p, &raw, 0o644) {
+                        return gan_no_store(
+                            LoiApi::new(
+                                500,
+                                format!("{e}; hoàn tác danh sách lỗi: {e_hoan}"),
+                                None,
+                                Some("store_error"),
+                            )
+                            .into_response(),
+                        );
+                    }
+                }
                 return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
             }
             {
