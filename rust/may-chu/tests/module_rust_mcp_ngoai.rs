@@ -19,7 +19,6 @@ use futures_util::stream::{once, pending};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "tok-gia-0123456789";
-const PHIEN: &str = "PHIEN-GIA-1";
 
 #[derive(Default)]
 struct Cau {
@@ -35,6 +34,20 @@ struct Gia {
     cau: Mutex<Cau>,
     so_goi_cong_cu: AtomicUsize,
     nhat_ky: Mutex<Vec<String>>,
+    /// Mỗi `initialize` được cấp một mã phiên riêng; máy giả xác nhận từng mã khi dùng và khi đóng.
+    so_phien: AtomicUsize,
+    phien_da_cap: Mutex<Vec<String>>,
+    phien_da_dong: Mutex<Vec<String>>,
+    dong_sai: Mutex<Vec<String>>,
+    /// (cách, mã phiên) của từng yêu cầu mang mã phiên, để kiểm đối chiếu và gọi đi cùng một phiên.
+    phien_cua: Mutex<Vec<(String, String)>>,
+}
+
+/// Cấp mã phiên mới và ghi lại để đối chiếu lúc đóng.
+fn cap_phien(g: &Gia) -> String {
+    let ma = format!("PHIEN-GIA-{}", g.so_phien.fetch_add(1, Ordering::SeqCst) + 1);
+    g.phien_da_cap.lock().expect("khoá").push(ma.clone());
+    ma
 }
 
 fn json_ra(v: &Value) -> Response {
@@ -52,14 +65,46 @@ async fn tra_loi(State(g): State<Arc<Gia>>, phuong_thuc: axum::http::Method, uri
     let v: Value = serde_json::from_slice(&than).unwrap_or(Value::Null);
     let cach = v["method"].as_str().unwrap_or("").to_string();
     g.nhat_ky.lock().expect("khoá").push(format!("{duong} {phuong_thuc} {cach}"));
+    let ma_phien = h.get("mcp-session-id").and_then(|s| s.to_str().ok()).map(str::to_string);
+    // Đóng phiên: mã phải là phiên đã cấp và chưa đóng; thiếu mã, mã lạ hay đóng hai lần đều ghi là đóng sai.
+    if phuong_thuc == axum::http::Method::DELETE {
+        let hop_le = ma_phien.as_ref().is_some_and(|ma| {
+            g.phien_da_cap.lock().expect("khoá").contains(ma) && !g.phien_da_dong.lock().expect("khoá").contains(ma)
+        });
+        return match &ma_phien {
+            Some(ma) if hop_le => {
+                g.phien_da_dong.lock().expect("khoá").push(ma.clone());
+                StatusCode::NO_CONTENT.into_response()
+            }
+            _ => {
+                g.dong_sai.lock().expect("khoá").push(format!("{duong} {ma_phien:?}"));
+                (StatusCode::BAD_REQUEST, "đóng phiên sai").into_response()
+            }
+        };
+    }
     if cach == "tools/list" && g.cau.lock().expect("khoá").hong_list {
         return (StatusCode::INTERNAL_SERVER_ERROR, "hỏng").into_response();
     }
     if duong == "/xac-thuc" && h.get("authorization").is_none_or(|a| *a != format!("Bearer {TOKEN}")) {
         return (StatusCode::UNAUTHORIZED, "cần đăng nhập").into_response();
     }
-    if duong == "/phien" && cach != "initialize" && h.get("mcp-session-id").is_none_or(|s| *s != PHIEN) {
-        return (StatusCode::BAD_REQUEST, "thiếu phiên").into_response();
+    if duong.starts_with("/phien") && cach != "initialize" {
+        let hop_le = ma_phien.as_ref().is_some_and(|ma| {
+            g.phien_da_cap.lock().expect("khoá").contains(ma) && !g.phien_da_dong.lock().expect("khoá").contains(ma)
+        });
+        if !hop_le {
+            return (StatusCode::BAD_REQUEST, "thiếu phiên").into_response();
+        }
+        if let Some(ma) = &ma_phien {
+            g.phien_cua.lock().expect("khoá").push((cach.clone(), ma.clone()));
+        }
+    }
+    // Máy cấp mã phiên trong tiêu đề rồi trả thân hỏng: khách vẫn phải đóng đúng phiên đó.
+    if duong == "/phien-hong" && cach == "initialize" {
+        let ma = cap_phien(&g);
+        let mut r = (StatusCode::OK, [("content-type", "application/json")], "thân hỏng, không phải JSON").into_response();
+        r.headers_mut().insert("mcp-session-id", ma.parse().expect("giá trị"));
+        return r;
     }
     if v.get("id").is_none() {
         return StatusCode::ACCEPTED.into_response();
@@ -101,6 +146,10 @@ async fn tra_loi(State(g): State<Arc<Gia>>, phuong_thuc: axum::http::Method, uri
             }
             if q == "sai-kieu" {
                 return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": {}, "isError": "khong"}}));
+            }
+            if q == "iserror-sai-kieu" {
+                // `content` hợp lệ, riêng `isError` sai kiểu: vẫn không được báo thành công.
+                return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": "xong"}], "isError": "khong"}}));
             }
             if q == "rong" {
                 return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": ""}],
@@ -156,7 +205,8 @@ async fn tra_loi(State(g): State<Arc<Gia>>, phuong_thuc: axum::http::Method, uri
     }
     let mut r = json_ra(&tra);
     if duong == "/phien" && cach == "initialize" {
-        r.headers_mut().insert("mcp-session-id", PHIEN.parse().expect("giá trị"));
+        let ma = cap_phien(&g);
+        r.headers_mut().insert("mcp-session-id", ma.parse().expect("giá trị"));
     }
     r
 }
@@ -492,7 +542,7 @@ async fn ket_qua_null_hay_sai_kieu_bao_chua_ro_va_chu_rong_lay_du_lieu_co_cau_tr
     assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("m", &format!("{goc}/json"), None)])).await.0, 200);
     let id = "mcp_ngoai.m__tra_cuu";
     duyet(&st, id).await;
-    for q in ["null-kq", "sai-kieu"] {
+    for q in ["null-kq", "sai-kieu", "iserror-sai-kieu"] {
         let (ma, v) = goi_cong_cu(&st, None, id, q, false).await;
         assert!(ma != 200 && cau_loi(&v).contains("Chưa rõ công cụ đã chạy chưa"), "{q}: {ma} {v}");
     }
@@ -579,7 +629,9 @@ async fn sse_dong_hay_dut_truoc_cau_tra_loi_bao_chua_ro() {
     }
 }
 
-/// A6: phiên có mã được đóng bằng HTTP DELETE sau lượt nạp và sau lượt gọi (kể cả khi công cụ báo lỗi).
+/// A6 + B1: mỗi phiên máy cấp được đóng đúng một lần bằng HTTP DELETE mang đúng mã của nó (máy giả xác nhận mã,
+/// thiếu mã hay đóng hai lần đều bị ghi là đóng sai), kể cả khi công cụ báo lỗi và khi thân `initialize` hỏng sau khi cấp mã.
+/// Lượt gọi đối chiếu định nghĩa và gửi `tools/call` trên cùng một phiên.
 #[tokio::test]
 async fn phien_co_ma_duoc_dong_bang_delete_sau_nap_va_goi() {
     let (g, goc) = may_gia("tra cứu").await;
@@ -589,9 +641,19 @@ async fn phien_co_ma_duoc_dong_bang_delete_sau_nap_va_goi() {
     let id = "mcp_ngoai.phien__tra_cuu";
     duyet(&st, id).await;
     assert_eq!(goi_cong_cu(&st, None, id, "xin chào", false).await.0, 200);
+    // Đối chiếu định nghĩa và gọi phải đi trên cùng một phiên.
+    let pc = g.phien_cua.lock().expect("khoá").clone();
+    let ma_cua = |cach: &str| pc.iter().rev().find(|(c, _)| c.as_str() == cach).map(|(_, ma)| ma.clone());
+    assert!(ma_cua("tools/list").is_some() && ma_cua("tools/list") == ma_cua("tools/call"), "đối chiếu và gọi cùng phiên: {pc:?}");
     assert_eq!(goi_cong_cu(&st, None, id, "loi", false).await.0, 502);
-    let nk = g.nhat_ky.lock().expect("khoá").clone();
-    let so_delete = nk.iter().filter(|l| l.starts_with("/phien DELETE")).count();
-    // Cài (1 nạp) + mỗi lượt gọi (1 nạp đối chiếu + 1 phiên gọi) = 1 + 2 + 2 phiên phải đóng hết.
-    assert_eq!(so_delete, 5, "mọi phiên có mã đều được đóng: {nk:?}");
+    let cap_truoc = g.phien_da_cap.lock().expect("khoá").len();
+    // `initialize` cấp mã rồi trả thân hỏng: cài không thành nhưng phiên đó vẫn phải được đóng.
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("hong", &format!("{goc}/phien-hong"), None)])).await.0, 400);
+    let mut cap = g.phien_da_cap.lock().expect("khoá").clone();
+    assert!(cap.len() > cap_truoc, "lượt initialize hỏng vẫn được cấp mã phiên: {cap:?}");
+    let mut dong = g.phien_da_dong.lock().expect("khoá").clone();
+    cap.sort();
+    dong.sort();
+    assert_eq!(dong, cap, "từng phiên đã cấp được đóng đúng một lần");
+    assert!(g.dong_sai.lock().expect("khoá").is_empty(), "không lượt đóng nào thiếu mã, sai mã hay đóng hai lần");
 }
