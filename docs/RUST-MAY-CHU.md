@@ -731,7 +731,7 @@ hạn mức. Chưa đo được câu trả lời thật vì tài khoản thử �
 | `AGY_HOMES` | *(rỗng)* | Khai tay thêm các HOME có sẵn, ngăn bằng `:`. Mỗi mục có thể kèm email để tự đăng nhập lại: `/srv/agy/acc1=ten@gmail.com` |
 | `AGY_BIN` | `agy` | Tệp thực thi `agy` |
 | `AGY_TOI_DA_DONG_THOI` | `4` | Trần số lượt `agy` chạy cùng lúc (mỗi tài khoản tối đa một lượt) |
-| `AGY_HAN_GIO_S` | `300` | Thời gian tối đa `agy` im lặng trong một lượt; quá hạn thì giết cả nhóm tiến trình |
+| `AGY_HAN_GIO_S` | `90` | Thời gian tối đa một lượt (`--print-timeout`); quá hạn thì giết cả nhóm tiến trình |
 | `AGY_CHO_TAI_KHOAN_S` | `20` | Mọi tài khoản còn hạn mức đều bận thì chờ tối đa bấy nhiêu giây, quá thì `503 accounts_busy` |
 | `AGY_PROMPT_TOI_DA_KB` | `120` | Trần hội thoại ghép (KiB); không nâng quá 120 |
 | `AGY_GIU_BIEN` | *(rỗng)* | Tên biến môi trường thêm cho phép truyền xuống `agy` (mặc định chỉ `PATH`, `LANG`, `LC_*`, `TZ`, `USER`, proxy) |
