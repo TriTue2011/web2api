@@ -960,6 +960,13 @@ async fn api_tinh_nang(State(state): State<AppState>, req: Request) -> Response 
                 .map(|_| bat);
             ghi_muc(&id, &man, true, true, nut_gpu);
         }
+    } else {
+        return loi_resp(LoiApi::new(
+            500_u16,
+            "Không đọc được tu_xa.json.",
+            Some("server_error"),
+            Some("store_unreadable"),
+        ));
     }
 
     if state.cau_hinh.mcp_bat {
@@ -1052,10 +1059,10 @@ async fn api_ds_modules(State(state): State<AppState>, req: Request) -> Response
                 a.iter().any(|t| t["bat_buoc"] == true && !t["khoa"].as_str().is_some_and(|k| thua.contains(&k) || tuy.contains(&k)))
             });
         let da_cau_hinh = da_ket_noi(&state, &snap, id);
-        let cho_duyet_quyen = kho_module::doc_cho_duyet(&state.cau_hinh.data_dir, id)
-            .ok()
-            .flatten()
-            .is_some();
+        let (cho_duyet_quyen, cho_duyet_loi) = match kho_module::doc_cho_duyet(&state.cau_hinh.data_dir, id) {
+            Ok(v) => (v.is_some(), false),
+            Err(_) => (false, true),
+        };
 
         obj.insert(
             "loai".to_string(),
@@ -1085,6 +1092,7 @@ async fn api_ds_modules(State(state): State<AppState>, req: Request) -> Response
             muc.manifest.get("nhom").cloned().unwrap_or(Value::Null),
         );
         obj.insert("cho_duyet_quyen".to_string(), Value::Bool(cho_duyet_quyen));
+        obj.insert("cho_duyet_loi".to_string(), Value::Bool(cho_duyet_loi));
 
         ra.push(Value::Object(obj));
         da_hien_id.insert(id.clone());
@@ -1141,15 +1149,25 @@ async fn api_ds_modules(State(state): State<AppState>, req: Request) -> Response
     }
 
     // Module từ xa.
-    if let Ok(ds_tx) = kho_module::doc_tu_xa_json(&state.cau_hinh.data_dir) {
-        for tx in ds_tx {
-            if let Some(obj) = tx.as_object() {
-                ra.push(kho_module::cong_khai_tu_xa(
-                    obj,
-                    &state.cau_hinh,
-                    state.bo_giai_ma.as_ref(),
-                ));
+    let mut canh_bao = canh_bao;
+    match kho_module::doc_tu_xa_json(&state.cau_hinh.data_dir) {
+        Ok(ds_tx) => {
+            for tx in ds_tx {
+                if let Some(obj) = tx.as_object() {
+                    ra.push(kho_module::cong_khai_tu_xa(
+                        obj,
+                        &state.cau_hinh,
+                        state.bo_giai_ma.as_ref(),
+                    ));
+                }
             }
+        }
+        Err(e) => {
+            let them = format!("Không đọc được tu_xa.json: {e}");
+            canh_bao = Some(match canh_bao {
+                Some(cu) if !cu.is_empty() => format!("{cu}; {them}"),
+                _ => them,
+            });
         }
     }
 
@@ -1624,6 +1642,12 @@ async fn api_them_tu_xa(State(state): State<AppState>, req: Request) -> Response
             .find(|c| c.manifest.get("tien_to").and_then(Value::as_str) == Some(tien_to.as_str()))
             .map(|c| c.id.clone())
             .or_else(|| {
+                ds_tx
+                    .iter()
+                    .find(|m| m.get("tien_to").and_then(Value::as_str) == Some(tien_to.as_str()))
+                    .and_then(|m| m.get("id").and_then(Value::as_str).map(str::to_string))
+            })
+            .or_else(|| {
                 let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
                 state.nha_cung_cap.gop_vao_snapshot(&mut snap);
                 snap.tim_theo_tien_to(&tien_to).map(str::to_string)
@@ -1770,11 +1794,17 @@ async fn api_tu_xa_kiem_tra(State(state): State<AppState>, req: Request) -> Resp
         return loi_resp(loi_bad_request(format!("địa chỉ: {msg}"), "invalid_request"));
     }
 
-    let empty_headers = BTreeMap::new();
+    let header_values: BTreeMap<String, String> = match than.get("header_them") {
+        None | Some(Value::Null) => BTreeMap::new(),
+        Some(v) => match kho_module::kiem_header_them(v, api_key.is_some()) {
+            Ok((_names, vals)) => vals,
+            Err(msg) => return loi_resp(loi_bad_request(msg, "invalid_request")),
+        },
+    };
     let kq = match goi_probe_models(
         base_url,
         api_key.as_deref(),
-        &empty_headers,
+        &header_values,
         state.cau_hinh.cho_phep_loopback,
         Duration::from_secs(5_u64),
     )
@@ -1927,11 +1957,12 @@ async fn api_do_nut_gpu(State(state): State<AppState>, req: Request) -> Response
 
     let empty_headers = BTreeMap::new();
     let bat_dau = Instant::now();
+    let mut doc_duoc_health = false;
     let mut co_health = false;
     let mut co_w2a = false;
     let mut co_loi_mang = false;
     let mut telemetry = json!({
-        "ok": true,
+        "ok": false,
         "phien_ban": "",
         "gpu": [],
         "mo_hinh_da_nap": [],
@@ -1958,8 +1989,16 @@ async fn api_do_nut_gpu(State(state): State<AppState>, req: Request) -> Response
                 && let Ok(raw) = doc_body_co_tran(r, TRAN_JSON_PROBE).await
                 && let Ok(j) = serde_json::from_slice::<Value>(&raw)
             {
+                doc_duoc_health = true;
+                // Xét `ok` trên phản hồi gốc, không phụ thuộc bước làm sạch có giữ trường này hay không.
+                let ok_goc = j.get("ok").and_then(Value::as_bool) != Some(false);
                 telemetry = lam_sach_telemetry_gpu(&j);
-                co_health = true;
+                co_health = ok_goc && telemetry.get("ok").and_then(Value::as_bool) != Some(false);
+                if !co_health
+                    && let Some(obj) = telemetry.as_object_mut()
+                {
+                    obj.insert("ok".to_string(), Value::Bool(false));
+                }
             }
             dt
         }
@@ -1981,8 +2020,14 @@ async fn api_do_nut_gpu(State(state): State<AppState>, req: Request) -> Response
                 && let Ok(raw) = doc_body_co_tran(r, TRAN_JSON_PROBE).await
                 && let Ok(j) = serde_json::from_slice::<Value>(&raw)
             {
-                manifest_nut = lam_sach_manifest_nut(&j);
-                co_w2a = true;
+                // JSON lỗi trả kèm 200 không phải manifest nút.
+                if j.get("id").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+                    || j.get("kha_nang").is_some()
+                    || j.get("mo_hinh").is_some()
+                {
+                    manifest_nut = lam_sach_manifest_nut(&j);
+                    co_w2a = true;
+                }
             }
         }
         Err(_) => {
@@ -2022,7 +2067,7 @@ async fn api_do_nut_gpu(State(state): State<AppState>, req: Request) -> Response
         }
     }
 
-    if !co_health && !co_w2a && !co_models && co_loi_mang {
+    if !doc_duoc_health && !co_w2a && !co_models && co_loi_mang {
         return loi_resp(LoiApi::new(
             502_u16,
             "Không kết nối được tới nút GPU.",
@@ -2032,7 +2077,7 @@ async fn api_do_nut_gpu(State(state): State<AppState>, req: Request) -> Response
     }
 
     json_ok(json!({
-        "ok": co_health || co_w2a,
+        "ok": co_health || co_w2a || co_models,
         "co_w2a": co_w2a,
         "base_url": url_chuan,
         "do_tre_ms": do_tre_ms,
@@ -2566,29 +2611,38 @@ async fn api_go_module(
     };
 
     module_rust::go(&state, &id);
-    state.nguon_git.da_go(&state.cau_hinh, &id);
+    let chua_luu = state.nguon_git.da_go(&state.cau_hinh, &id).is_err().then_some(
+        "Đã gỡ nhưng chưa lưu được dấu đã gỡ: khởi động lại máy chủ thì module có thể tự cài lại.",
+    );
 
     match kq_go {
-        LoaiGo::TuXa => json_ok(json!({ "ok": true, "id": id, "loai": "tu_xa" })),
+        LoaiGo::TuXa => json_ok(json!({ "ok": true, "id": id, "loai": "tu_xa", "canh_bao": chua_luu })),
         LoaiGo::Anh => json_ok(json!({
             "ok": true,
             "id": id,
             "ghi_chu": "đã gỡ cấu hình; mã đi kèm ảnh vẫn còn",
+            "canh_bao": chua_luu,
         })),
         LoaiGo::DuLieu {
             hoi_giu_phu_thuoc,
             nap_lai,
             rac,
         } => {
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = fs::remove_dir_all(&rac);
-            })
-            .await;
+            let rac_hien = rac.display().to_string();
+            let don = tokio::task::spawn_blocking(move || fs::remove_dir_all(&rac)).await;
+            let canh_bao = match don {
+                Ok(Ok(())) => json!(chua_luu),
+                _ => {
+                    let rac = format!("Chưa dọn được thư mục rác {rac_hien}, cần xoá tay.");
+                    json!(chua_luu.map_or(rac.clone(), |c| format!("{rac} {c}")))
+                }
+            };
             json_ok(json!({
                 "ok": true,
                 "id": id,
                 "nap_lai": nap_lai,
                 "hoi_giu_phu_thuoc": hoi_giu_phu_thuoc,
+                "canh_bao": canh_bao,
             }))
         }
     }
@@ -2915,6 +2969,22 @@ async fn api_thu_chat(
     let timeout_dur = Duration::from_secs(THU_CHAT_TIMEOUT_GIAY);
     let bat_dau = Instant::now();
 
+    fn tra_loi_thu_chat(raw: &[u8], trich: impl FnOnce(&[u8]) -> Value) -> Value {
+        let Ok(goc) = serde_json::from_slice::<Value>(raw) else {
+            return Value::Null;
+        };
+        if goc.get("error").is_some_and(|e| !e.is_null()) {
+            return Value::Null;
+        }
+        let chuan = chuan_hoa_chat_thuong(raw);
+        let tra_loi = trich(&chuan);
+        if tra_loi.as_str().is_some_and(|s| !s.trim().is_empty()) {
+            tra_loi
+        } else {
+            Value::Null
+        }
+    }
+
     if let Some(ncc) = ncc_opt {
         let model_chon = if let Some(m) = model_goi {
             m
@@ -2958,14 +3028,15 @@ async fn api_thu_chat(
                 "lan_thu": lan_thu,
             })),
             Ok(Ok(crate::nha_cung_cap::PhanHoiChat::Json(raw))) => {
-                let chuan = chuan_hoa_chat_thuong(&raw);
+                let tra_loi = tra_loi_thu_chat(&raw, |chuan| json!(trich_tra_loi_ngan(chuan, &[])));
+                let co_loi = tra_loi.is_null();
                 json_ok(json!({
-                    "ok": true,
+                    "ok": !co_loi,
                     "model": model_chon,
                     "do_tre_ms": do_tre_ms,
-                    "tra_loi_ngan": trich_tra_loi_ngan(&chuan, &[]),
-                    "ma_loi": Value::Null,
-                    "thong_diep_ngan": Value::Null,
+                    "tra_loi_ngan": tra_loi,
+                    "ma_loi": if co_loi { json!("dich_vu_loi") } else { Value::Null },
+                    "thong_diep_ngan": if co_loi { json!("Nhà cung cấp báo lỗi") } else { Value::Null },
                     "lan_thu": lan_thu,
                 }))
             }
@@ -3011,11 +3082,8 @@ async fn api_thu_chat(
         )
         .await;
         match probe {
-            Ok(kq) if !kq.models.is_empty() => format!("{tien_to}/{}", kq.models[0].0),
-            Err(e) if e == LOI_BASE_URL_QUERY_FRAGMENT => {
-                return loi_resp(loi_bad_request(e, "invalid_request"));
-            }
-            _ => {
+            Ok(kq) if kq.ok && !kq.models.is_empty() => format!("{tien_to}/{}", kq.models[0].0),
+            Ok(kq) if kq.ok => {
                 return loi_resp(LoiApi::new(
                     502_u16,
                     format!("Module «{id}» không có model nào khả dụng."),
@@ -3023,13 +3091,32 @@ async fn api_thu_chat(
                     Some("khong_co_model"),
                 ));
             }
+            Ok(kq) => {
+                return loi_resp(LoiApi::new(
+                    502_u16,
+                    format!("Không đọc được danh sách model: {}", kq.loi.unwrap_or_else(|| "lỗi thượng nguồn".to_string())),
+                    Some("api_error"),
+                    Some("upstream_error"),
+                ));
+            }
+            Err(e) if e == LOI_BASE_URL_QUERY_FRAGMENT => {
+                return loi_resp(loi_bad_request(e, "invalid_request"));
+            }
+            Err(e) => {
+                return loi_resp(LoiApi::new(
+                    502_u16,
+                    format!("Không kết nối được tới module: {e}"),
+                    Some("api_error"),
+                    Some("upstream_unreachable"),
+                ));
+            }
         }
     };
 
+    // Bóc đúng một lớp định tuyến, kể cả khi ID gốc bắt đầu bằng cùng tiền tố.
     let model_gui = model_chon
         .strip_prefix(&format!("{tien_to}/"))
-        .unwrap_or(&model_chon)
-        .to_string();
+        .unwrap_or(&model_chon);
 
     let (parsed_url, host, port, ip) =
         match kiem_va_phan_giai_base_url(base_url, state.cau_hinh.cho_phep_loopback).await {
@@ -3134,14 +3221,17 @@ async fn api_thu_chat(
                         }));
                     }
                 };
-                let chuan = chuan_hoa_chat_thuong(&raw);
+                let tra_loi = tra_loi_thu_chat(&raw, |chuan| {
+                    json!(trich_tra_loi_ngan(chuan, &nhay_cam))
+                });
+                let co_loi = tra_loi.is_null();
                 json_ok(json!({
-                    "ok": true,
+                    "ok": !co_loi,
                     "model": model_chon,
                     "do_tre_ms": do_tre_ms,
-                    "tra_loi_ngan": trich_tra_loi_ngan(&chuan, &nhay_cam),
-                    "ma_loi": Value::Null,
-                    "thong_diep_ngan": Value::Null,
+                    "tra_loi_ngan": tra_loi,
+                    "ma_loi": if co_loi { json!("dich_vu_loi") } else { Value::Null },
+                    "thong_diep_ngan": if co_loi { json!("Nhà cung cấp báo lỗi") } else { Value::Null },
                     "lan_thu": lan_thu,
                 }))
             } else {
@@ -3333,13 +3423,13 @@ async fn lay_raw_models_module(state: &AppState, id: &str) -> Result<Vec<Value>,
             .models
             .into_iter()
             .map(|(mid, nhan)| {
-                let full_id = if mid.starts_with(&format!("{tien_to}/")) {
-                    mid
-                } else {
-                    format!("{tien_to}/{mid}")
-                };
+                // Luôn thêm đúng một lớp tiền tố định tuyến vào ID gốc của nhà cung cấp.
+                let full_id = format!("{tien_to}/{mid}");
                 let mut obj = Map::new();
                 obj.insert("id".to_string(), Value::String(full_id));
+                if mid.starts_with(&format!("{tien_to}/")) {
+                    obj.insert("id_cu".to_string(), Value::String(mid));
+                }
                 if let Some(n) = nhan {
                     obj.insert("nhan".to_string(), Value::String(n));
                 }
@@ -3400,19 +3490,34 @@ async fn lay_raw_models_module(state: &AppState, id: &str) -> Result<Vec<Value>,
     Err(loi_khong_tim_thay(format!("Không có module «{id}».")))
 }
 
-fn doc_cai_dat_model(data_dir: &Path, id: &str) -> (BTreeSet<String>, BTreeMap<String, String>) {
-    let Ok(root) = kho_module::doc_model_json(data_dir) else {
-        return (BTreeSet::new(), BTreeMap::new());
-    };
+fn doc_cai_dat_model(
+    data_dir: &Path,
+    id: &str,
+    raw: &[Value],
+) -> Result<(BTreeSet<String>, BTreeMap<String, String>), String> {
+    let root = kho_module::doc_model_json(data_dir)?;
     let Some(obj) = root.get(id).and_then(Value::as_object) else {
-        return (BTreeSet::new(), BTreeMap::new());
+        return Ok((BTreeSet::new(), BTreeMap::new()));
     };
+    // ID hiện hành luôn thắng ID cũ trùng tên; giữ nguyên model tạm vắng.
+    let hien_co: BTreeSet<&str> = raw.iter().filter_map(|m| m["id"].as_str()).collect();
+    let doi_id: BTreeMap<&str, &str> = raw
+        .iter()
+        .filter_map(|m| {
+            let cu = m.get("id_cu")?.as_str()?;
+            if hien_co.contains(cu) {
+                return None;
+            }
+            Some((cu, m["id"].as_str()?))
+        })
+        .collect();
+    let id_hien_hanh = |mid: &str| doi_id.get(mid).copied().unwrap_or(mid).to_string();
     let tat: BTreeSet<String> = obj
         .get("tat")
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
+                .filter_map(|v| v.as_str().map(id_hien_hanh))
                 .collect()
         })
         .unwrap_or_default();
@@ -3421,11 +3526,11 @@ fn doc_cai_dat_model(data_dir: &Path, id: &str) -> (BTreeSet<String>, BTreeMap<S
         .and_then(Value::as_object)
         .map(|m| {
             m.iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), id_hien_hanh(s))))
                 .collect()
         })
         .unwrap_or_default();
-    (tat, mac_dinh)
+    Ok((tat, mac_dinh))
 }
 
 fn tom_tat_model(
@@ -3500,7 +3605,17 @@ async fn api_model(
             Ok(r) => r,
             Err(e) => return loi_resp(e),
         };
-        let (tat, mac_dinh) = doc_cai_dat_model(&state.cau_hinh.data_dir, &id);
+        let (tat, mac_dinh) = match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
+            Ok(v) => v,
+            Err(e) => {
+                return loi_resp(LoiApi::new(
+                    500_u16,
+                    format!("Không đọc được cài đặt model: {e}"),
+                    Some("server_error"),
+                    Some("store_unreadable"),
+                ));
+            }
+        };
         let mut val = tom_tat_model(&raw, &tat, &mac_dinh);
         if let Some(obj) = val.as_object_mut() {
             obj.insert("id".to_string(), json!(id));
@@ -3554,7 +3669,23 @@ async fn api_model(
         }
     }
 
-    let (tat_cu, md_cu) = doc_cai_dat_model(&state.cau_hinh.data_dir, &id);
+    // Giữ khoá ghi từ lúc đọc cài đặt cũ tới lúc lưu, tránh hai PUT ghi đè nhau.
+    let _khoa_ghi = state
+        .modules
+        .khoa_ghi
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (tat_cu, md_cu) = match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return loi_resp(LoiApi::new(
+                500_u16,
+                format!("Không đọc được cài đặt model: {e}"),
+                Some("server_error"),
+                Some("store_unreadable"),
+            ));
+        }
+    };
     let mut bo_qua = BTreeSet::new();
 
     let tat_moi: BTreeSet<String> = match tat_in {
@@ -3575,6 +3706,15 @@ async fn api_model(
         }
     };
 
+    let co_mac_dinh_in = mac_dinh_in.is_some();
+    let nhom_cua: BTreeMap<String, String> = raw
+        .iter()
+        .filter_map(|item| {
+            item.get("id")
+                .and_then(Value::as_str)
+                .map(|mid| (mid.to_string(), nhom_cua_model(item)))
+        })
+        .collect();
     let mut mac_dinh_moi = match mac_dinh_in {
         None => md_cu,
         Some(obj) => {
@@ -3590,7 +3730,7 @@ async fn api_model(
                         format!("Không thể đặt model đã tắt «{mid}» làm mặc định cho nhóm «{nhom}»."),
                         "model_disabled",
                     ));
-                } else if !nhom_that.contains(&nhom) {
+                } else if !nhom_that.contains(&nhom) || nhom_cua.get(mid).map(String::as_str) != Some(nhom.as_str()) {
                     bo_qua.insert(nhom);
                 } else {
                     map.insert(nhom, mid.to_string());
@@ -3599,7 +3739,8 @@ async fn api_model(
             map
         }
     };
-    mac_dinh_moi.retain(|_, mid| hop_le.contains(mid) && !tat_moi.contains(mid));
+    // PUT không gửi mặc định thì giữ lựa chọn của model tạm vắng, chỉ loại model bị tắt.
+    mac_dinh_moi.retain(|_, mid| !tat_moi.contains(mid) && (!co_mac_dinh_in || hop_le.contains(mid)));
 
     let mut tat_luu: Vec<String> = tat_moi
         .intersection(&hop_le)
@@ -3610,11 +3751,6 @@ async fn api_model(
     tat_luu.dedup();
 
     {
-        let _khoa = state
-            .modules
-            .khoa_ghi
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
         if let Err(e) =
             kho_module::luu_model_cai_dat(&state.cau_hinh.data_dir, &id, &tat_luu, &mac_dinh_moi)
         {
