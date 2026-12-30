@@ -28,6 +28,7 @@ import pytest
 
 import _gia_goi  # noqa: F401
 from src import agy_login, auto_login
+from src.muse_web_login import _da_vao as _da_vao_goc
 
 AUTH = (
     "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=abc&code_challenge=xyz"
@@ -1030,6 +1031,8 @@ def test_mo_tay_lai_hong_khong_giu_co_ban(monkeypatch, nhom_trinh_duyet):
         assert not nhom.is_manual("hs-gia")
         assert not nhom.is_loaded("hs-gia")
 
+    _chay(chay())
+
 
 def test_hai_luot_cung_ho_so_huy_luot_dang_don_context(monkeypatch):
     async def chay():
@@ -1329,6 +1332,201 @@ def test_codex_callback_tu_choi_thi_dung_ngay(codex_gia):
     assert kq["state"] == "failed" and "từ chối" in kq["error"]
     assert "noi-dung-rieng" not in repr(kq)
     assert trang.giay < 5 and not trang.bam
+
+
+@pytest.mark.parametrize("co_phien_cu", [True, False])
+def test_openai_khong_nhan_token_khi_ca_hai_email_rong(monkeypatch, co_phien_cu):
+    from unittest.mock import AsyncMock, MagicMock
+    from src import chatgpt_login, openai_native_login as o
+
+    trang = MagicMock()
+    trang.url = "https://chatgpt.com/"
+    trang.goto = AsyncMock()
+    trang.bring_to_front = AsyncMock()
+    ctx = MagicMock(pages=[trang])
+    ctx.clear_cookies = AsyncMock()
+    monkeypatch.setattr(o.pool, "get", AsyncMock(return_value=ctx))
+    monkeypatch.setattr(o.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(o, "_phien_da_chet", AsyncMock(return_value=False))
+    monkeypatch.setattr(o, "_dua_phien_ve_chatgpt", AsyncMock(return_value=False))
+    monkeypatch.setattr(o, "_qua_man_chan", AsyncMock())
+    monkeypatch.setattr(o, "_dien", AsyncMock(return_value=True))
+    monkeypatch.setattr(o, "_cho_mot_trong", AsyncMock(return_value=o._O_MAT_KHAU))
+    monkeypatch.setattr(o, "_cho_roi_openai", AsyncMock())
+    monkeypatch.setattr(o, "_co_o_ma", AsyncMock(return_value=False))
+    monkeypatch.setattr(o, "_loi_openai", AsyncMock(return_value=None))
+    token = ("token-gia", "  ", "xem-truoc-gia")
+    doc = AsyncMock(side_effect=[token if co_phien_cu else (None, None, None)] + [token] * 6)
+    monkeypatch.setattr(chatgpt_login, "_scrape_chatgpt_token", doc)
+    phien = o.OpenAILoginSession(profile="openai-gia", email="", state="starting")
+    with pytest.raises(RuntimeError, match="không lấy được access token"):
+        _chay(o._run_inner(phien, ""))
+    assert not phien.access_token
+    assert phien.state != "success"
+    assert ctx.clear_cookies.await_count == (2 if co_phien_cu else 0)
+
+
+@pytest.mark.parametrize("co_phien_cu", [True, False])
+def test_openai_khong_nhan_token_cua_tai_khoan_khac_du_email_trang_dung(monkeypatch, co_phien_cu):
+    from unittest.mock import MagicMock
+    from src import chatgpt_login, openai_native_login as o
+
+    trang = MagicMock()
+    trang.url = "https://chatgpt.com/"
+    trang.goto = AsyncMock()
+    trang.bring_to_front = AsyncMock()
+    ctx = MagicMock(pages=[trang])
+    ctx.clear_cookies = AsyncMock()
+    monkeypatch.setattr(o.pool, "get", AsyncMock(return_value=ctx))
+    monkeypatch.setattr(o.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(o, "_phien_da_chet", AsyncMock(return_value=False))
+    monkeypatch.setattr(o, "_dua_phien_ve_chatgpt", AsyncMock(return_value=False))
+    monkeypatch.setattr(o, "_qua_man_chan", AsyncMock())
+    monkeypatch.setattr(o, "_dien", AsyncMock(return_value=True))
+    monkeypatch.setattr(o, "_cho_mot_trong", AsyncMock(return_value=o._O_MAT_KHAU))
+    monkeypatch.setattr(o, "_cho_roi_openai", AsyncMock())
+    monkeypatch.setattr(o, "_co_o_ma", AsyncMock(return_value=False))
+    monkeypatch.setattr(o, "_loi_openai", AsyncMock(return_value=None))
+    sai = ("token-khac", "tai-khoan-gia", "xem-truoc-khac")
+    dung = ("token-dung", "tai-khoan-gia", "xem-truoc-dung")
+    doc = AsyncMock(side_effect=[sai if co_phien_cu else (None, None, None), sai, dung])
+    monkeypatch.setattr(chatgpt_login, "_scrape_chatgpt_token", doc)
+    monkeypatch.setattr(chatgpt_login, "_email_trong_token", {
+        "token-khac": "tai-khoan-khac", "token-dung": "tai-khoan-gia",
+    }.get)
+    phien = o.OpenAILoginSession(profile="openai-gia", email="tai-khoan-gia", state="starting")
+    _chay(o._run_inner(phien, ""))
+    assert phien.state == "success"
+    assert phien.access_token == "token-dung"
+    assert phien.access_token_preview == "xem-truoc-dung"
+    assert phien.captured_email == phien.email
+    assert ctx.clear_cookies.await_count == (2 if co_phien_cu else 0)
+
+
+@pytest.mark.parametrize("sai", [
+    _CODEX_CB.replace("luot-gia", "luot-khac").replace("code=ma-gia", "error=access_denied"),
+    _CODEX_CB.replace("localhost", "gia@localhost"),
+    _CODEX_CB + "&state=",
+    _CODEX_CB + "&code=",
+    _CODEX_CB.replace("ma-gia", "%20"),
+])
+def test_openai_codex_bo_qua_callback_sai_truoc_callback_dung(sai):
+    from types import SimpleNamespace
+    from src import openai_native_login as o
+
+    trang = _TrangCodex()
+    trang.yeu_cau = [sai, _CODEX_CB]
+    phien = SimpleNamespace(lien_ket_url=_CODEX_AUTH)
+    assert _chay(o._dong_y_codex(phien, trang, "", cho_giay=0)) == _CODEX_CB
+
+
+@pytest.mark.parametrize("loi", ["error=", "error=access_denied&error_description=noi-dung-rieng"])
+def test_openai_codex_callback_co_loi_khong_nhan_ma(loi):
+    from types import SimpleNamespace
+    from src import openai_native_login as o
+
+    trang = _TrangCodex()
+    trang.yeu_cau = [_CODEX_CB + "&" + loi]
+    phien = SimpleNamespace(lien_ket_url=_CODEX_AUTH)
+    with pytest.raises(RuntimeError, match="từ chối") as bat:
+        _chay(o._dong_y_codex(phien, trang, "", cho_giay=0))
+    assert "noi-dung-rieng" not in str(bat.value)
+    assert "ma-gia" not in str(bat.value)
+
+
+def test_openai_het_han_tu_luc_xong_codex_khong_xoa_phien_moi(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from src import openai_native_login as o
+
+    async def chay():
+        dang_noi = asyncio.Event()
+        cho_noi = asyncio.Event()
+        ho_so = "openai-het-han-gia"
+        monkeypatch.setattr(o, "_GIU_KET_QUA_GIAY", 0.1)
+        monkeypatch.setattr(o, "_sessions", {})
+        monkeypatch.setattr(o, "_tasks", {})
+        monkeypatch.setattr(o.pool, "dau_dang_nhap", MagicMock())
+        monkeypatch.setattr(o.pool, "xong_dang_nhap", MagicMock())
+        monkeypatch.setattr(o.pool, "close_profile", AsyncMock())
+
+        async def dang_nhap(session, password):
+            session.access_token = "token-gia"
+            session.access_token_preview = "xem-truoc-gia"
+            session.state = "success"
+
+        async def noi(session, password):
+            dang_noi.set()
+            await cho_noi.wait()
+            session.lien_ket_callback = _CODEX_CB
+
+        monkeypatch.setattr(o, "_run_inner", dang_nhap)
+        monkeypatch.setattr(o, "_noi_codex", noi)
+        cu = await o.start_openai_login(ho_so, "tai-khoan-gia", "", "hat-giong-gia", _CODEX_AUTH)
+        tac_vu = o._tasks[ho_so]
+        await asyncio.wait_for(dang_noi.wait(), 1.0)
+        await asyncio.sleep(0.15)
+        assert o._sessions[ho_so] is cu
+        assert cu.access_token and not cu.lien_ket_callback
+        cho_noi.set()
+        await tac_vu
+        assert ho_so not in o._tasks
+        assert o._sessions[ho_so] is cu
+        assert cu.lien_ket_callback == _CODEX_CB
+        await asyncio.sleep(0.15)
+        assert ho_so not in o._sessions
+        assert not cu.access_token and not cu.access_token_preview
+        assert not cu.totp_secret and not cu.lien_ket_url and not cu.lien_ket_callback
+
+        cu = await o.start_openai_login(ho_so, "tai-khoan-gia", "")
+        await o._tasks[ho_so]
+        monkeypatch.setattr(o, "_GIU_KET_QUA_GIAY", 10.0)
+        moi = await o.start_openai_login(ho_so, "tai-khoan-moi-gia", "")
+        await o._tasks[ho_so]
+        await asyncio.sleep(0.15)
+        assert not cu.access_token
+        assert o._sessions[ho_so] is moi
+        assert moi.access_token == "token-gia"
+
+    _chay(chay())
+
+
+def test_openai_chi_go_tac_vu_khi_da_dong_xong_ho_so(monkeypatch):
+    from unittest.mock import MagicMock
+    from src import openai_native_login as o
+
+    async def chay():
+        ho_so = "openai-dong-gia"
+        dang_dong = asyncio.Event()
+        cho_dong = asyncio.Event()
+        monkeypatch.setattr(o, "_sessions", {})
+        monkeypatch.setattr(o, "_tasks", {})
+        monkeypatch.setattr(o.pool, "dau_dang_nhap", MagicMock())
+        monkeypatch.setattr(o.pool, "xong_dang_nhap", MagicMock())
+
+        async def dang_nhap(session, password):
+            session.state = "success"
+            session.access_token = "token-gia"
+
+        async def dong(profile, **kw):
+            dang_dong.set()
+            await cho_dong.wait()
+
+        monkeypatch.setattr(o, "_run_inner", dang_nhap)
+        monkeypatch.setattr(o.pool, "close_profile", dong)
+        phien = await o.start_openai_login(ho_so, "tai-khoan-gia", "")
+        tac_vu = o._tasks[ho_so]
+        await asyncio.wait_for(dang_dong.wait(), 1.0)
+        try:
+            assert not tac_vu.done()
+            assert o._tasks.get(ho_so) is tac_vu
+        finally:
+            cho_dong.set()
+            await tac_vu
+        assert ho_so not in o._tasks
+        assert o.get_session(ho_so) is phien
+        assert phien.access_token == "token-gia"
+
+    _chay(chay())
 
 
 @pytest.mark.parametrize("chu", [
@@ -2613,6 +2811,595 @@ def test_qua_han_ma_chua_co_callback_thi_failed(monkeypatch, moi):
 
     s = _chay(chay())
     assert s.state == "failed" and not s.callback_url
+
+
+def test_muse_phan_hoi_da_toi_van_cho_phien_trong_han_buoc(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from src import muse_web_login as m
+
+    trang = MagicMock()
+    trang.goto = AsyncMock()
+    trang.locator.return_value.first.wait_for = AsyncMock()
+    luot = 0
+
+    async def danh_gia(ma):
+        nonlocal luot
+        luot += 1
+        if luot == 1:
+            return False, None
+        await asyncio.sleep(2.0)
+        return True, {"user": {"email": "tai-khoan-gia"}}
+
+    async def gui_o(page, theo_doi, chon, gia_tri):
+        phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
+        phan_hoi.json = AsyncMock(return_value={"redirect_to": "/"})
+        await trang.on.call_args.args[1](phan_hoi)
+
+    trang.evaluate = danh_gia
+    trang.on.side_effect = lambda ten, ham: ham.__self__.san_sang.set()
+    monkeypatch.setattr(m, "_gui_o", gui_o)
+    session = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+    assert _chay(m._dang_nhap(session, trang, ""))
+
+
+def test_muse_phan_hoi_da_toi_phien_san_sang_sau_chuyen_huong(monkeypatch, trang_muse):
+    from unittest.mock import MagicMock
+    from src import muse_web_login as m
+
+    trang, doc_cookie = trang_muse
+    trang.evaluate = AsyncMock(side_effect=[
+        (False, None),  # Hồ sơ chưa đăng nhập.
+        (False, None),  # Đã có phản hồi nhưng trang chưa chuyển hướng xong.
+        (True, {"user": {"email": "tai-khoan-gia"}}),
+    ])
+
+    async def gui_o(page, theo_doi, chon, gia_tri):
+        phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
+        phan_hoi.json = AsyncMock(return_value={"redirect_to": "/"})
+        await trang.on.call_args.args[1](phan_hoi)
+
+    monkeypatch.setattr(m, "_gui_o", gui_o)
+    monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 2.0)
+    phien = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+    _chay(asyncio.wait_for(m._chay(phien, ""), 3.0))
+    assert phien.state == "success"
+    assert phien.cookies == {"phien": "gia"}
+    doc_cookie.assert_awaited_once_with(m._NHA)
+
+
+def test_muse_phan_hoi_danh_thuc_lan_do_phien_dang_treo(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from src import muse_web_login as m
+
+    async def chay():
+        trang = MagicMock()
+        theo_doi = m._TheoDoi(trang)
+        dang_do = asyncio.Event()
+        da_huy = asyncio.Event()
+        luot = []
+
+        async def danh_gia(ma):
+            luot.append(ma)
+            if len(luot) == 1:
+                dang_do.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    da_huy.set()
+            return True, {"user": {"email": "tai-khoan-gia"}}
+
+        trang.evaluate = danh_gia
+        monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 2.0)
+        cho = asyncio.create_task(m._cho_buoc(trang, theo_doi, "tai-khoan-gia"))
+        await asyncio.wait_for(dang_do.wait(), 1.0)
+        phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
+        phan_hoi.json = AsyncMock(return_value={"redirect_to": "/"})
+        await trang.on.call_args.args[1](phan_hoi)
+        assert await asyncio.wait_for(cho, 1.0)
+        assert da_huy.is_set()
+        assert len(luot) == 2
+
+    _chay(chay())
+
+
+@pytest.mark.parametrize("lan_sau_treo", [True, False])
+def test_muse_giu_lan_do_dung_truoc_phan_hoi_va_nhan_cookie(monkeypatch, trang_muse, lan_sau_treo):
+    from unittest.mock import AsyncMock, MagicMock
+    from src import muse_web_login as m
+
+    trang, doc_cookie = trang_muse
+
+    async def chay():
+        dang_do = asyncio.Event()
+        da_do_lai = asyncio.Event()
+        da_huy = asyncio.Event()
+        luot = []
+
+        async def danh_gia(ma):
+            luot.append(ma)
+            if len(luot) == 1:
+                return False, None  # Hồ sơ chưa đăng nhập khi mới mở trang.
+            if len(luot) == 2:
+                dang_do.set()
+                await da_do_lai.wait()
+                return True, {"user": {"email": "tai-khoan-gia"}}
+            da_do_lai.set()
+            if lan_sau_treo:
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    da_huy.set()
+            return False, None
+
+        trang.evaluate = danh_gia
+        monkeypatch.setattr(m, "_gui_o", AsyncMock())
+        monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 2.0)
+        phien = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+        tac_vu = asyncio.create_task(m._chay(phien, ""))
+        await asyncio.wait_for(dang_do.wait(), 1.0)
+        phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
+        phan_hoi.json = AsyncMock(return_value={"redirect_to": "/"})
+        await trang.on.call_args.args[1](phan_hoi)
+        await asyncio.wait_for(tac_vu, 1.0)
+        assert len(luot) == 3
+        assert phien.state == "success"
+        assert phien.cookies == {"phien": "gia"}
+        doc_cookie.assert_awaited_once_with(m._NHA)
+        assert da_huy.is_set() == lan_sau_treo
+
+    _chay(chay())
+
+
+def test_muse_phan_hoi_giua_lan_do_cho_chuyen_huong_roi_nhan_cookie(monkeypatch, trang_muse):
+    from unittest.mock import AsyncMock, MagicMock
+    from src import muse_web_login as m
+
+    trang, doc_cookie = trang_muse
+
+    async def chay():
+        dang_do = asyncio.Event()
+        da_do_lai = asyncio.Event()
+        luot = []
+
+        async def danh_gia(ma):
+            luot.append(ma)
+            if len(luot) == 1:
+                return False, None
+            if len(luot) == 2:
+                dang_do.set()
+                await da_do_lai.wait()
+                return False, None
+            if len(luot) == 3:
+                da_do_lai.set()
+                return False, None
+            return True, {"user": {"email": "tai-khoan-gia"}}
+
+        trang.evaluate = danh_gia
+        monkeypatch.setattr(m, "_gui_o", AsyncMock())
+        monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 2.0)
+        phien = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+        tac_vu = asyncio.create_task(m._chay(phien, ""))
+        await asyncio.wait_for(dang_do.wait(), 1.0)
+        phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
+        phan_hoi.json = AsyncMock(return_value={"redirect_to": "/"})
+        await trang.on.call_args.args[1](phan_hoi)
+        await asyncio.wait_for(tac_vu, 2.0)
+        assert phien.state == "success"
+        assert phien.cookies == {"phien": "gia"}
+        doc_cookie.assert_awaited_once_with(m._NHA)
+
+    _chay(chay())
+
+
+def test_muse_giu_phien_dung_khi_phan_hoi_cung_toi():
+    from unittest.mock import MagicMock
+    from src import muse_web_login as m
+
+    async def chay():
+        trang = MagicMock()
+        theo_doi = m._TheoDoi(trang)
+        luot = []
+
+        async def danh_gia(ma):
+            luot.append(ma)
+            theo_doi.moi.set()
+            return len(luot) == 1, {"user": {"email": "tai-khoan-gia"}}
+
+        trang.evaluate = danh_gia
+        assert await m._cho_buoc(trang, theo_doi, "tai-khoan-gia")
+        assert len(luot) == 1
+
+    _chay(chay())
+
+
+@pytest.fixture
+def trang_muse(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from src import muse_web_login as m
+
+    trang = MagicMock()
+    trang.goto = AsyncMock()
+    trang.locator.return_value.first.wait_for = AsyncMock()
+    trang.on.side_effect = lambda ten, ham: ham.__self__.san_sang.set()
+    p = _Pool(trang)
+    p.ctx.cookies = AsyncMock(return_value=[{"name": "phien", "value": "gia"}])
+    monkeypatch.setattr(m, "pool", p)
+    monkeypatch.setattr(m, "_da_vao", _da_vao_goc)
+    return trang, p.ctx.cookies
+
+
+@pytest.mark.parametrize("truong_hop", ["khac", "dung", "treo"])
+def test_muse_phan_hoi_chi_nhan_cookie_dung_tai_khoan_trong_han(monkeypatch, trang_muse, truong_hop):
+    from unittest.mock import AsyncMock, MagicMock
+    from src import muse_web_login as m
+
+    trang, doc_cookie = trang_muse
+    luot = []
+    da_huy = asyncio.Event()
+
+    async def danh_gia(ma):
+        luot.append(ma)
+        if len(luot) == 1:
+            return False, None
+        if truong_hop == "treo":
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                da_huy.set()
+                raise
+        tai_khoan = "tai-khoan-gia" if truong_hop == "dung" else "tai-khoan-khac"
+        return True, {"user": {"email": tai_khoan}}
+
+    async def gui_o(page, theo_doi, chon, gia_tri):
+        phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
+        phan_hoi.json = AsyncMock(return_value={"redirect_to": "/"})
+        await trang.on.call_args.args[1](phan_hoi)
+
+    trang.evaluate = danh_gia
+    monkeypatch.setattr(m, "_gui_o", gui_o)
+    monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 0.2)
+    phien = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+    _chay(asyncio.wait_for(m._chay(phien, ""), 2.0))
+    if truong_hop == "dung":
+        assert phien.state == "success"
+        assert phien.cookies == {"phien": "gia"}
+        doc_cookie.assert_awaited_once_with(m._NHA)
+    else:
+        assert phien.state == "need_manual"
+        assert not phien.cookies
+        doc_cookie.assert_not_awaited()
+    if truong_hop == "treo":
+        assert da_huy.is_set()
+
+
+@pytest.mark.parametrize("du_lieu", [
+    {"email": "tai-khoan-gia"},
+    {"user": {"email": "tai-khoan-khac"}, "email": "tai-khoan-gia"},
+    {"user": {"email": "tai-khoan-gia"}, "account": {"email": "tai-khoan-khac"}},
+    {"user": {"email": " "}, "data": {"email": "tai-khoan-gia"}},
+])
+def test_muse_khong_doc_cookie_khi_danh_tinh_khong_hop_le(monkeypatch, trang_muse, du_lieu):
+    from unittest.mock import AsyncMock
+    from src import muse_web_login as m
+
+    trang, doc_cookie = trang_muse
+    trang.evaluate = AsyncMock(return_value=(True, du_lieu))
+
+    async def gui_o(page, theo_doi, chon, gia_tri):
+        theo_doi.ok = False
+        theo_doi.du_lieu = {"type": "tu_choi_gia"}
+        theo_doi.moi.set()
+
+    monkeypatch.setattr(m, "_gui_o", gui_o)
+    phien = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+    _chay(asyncio.wait_for(m._chay(phien, ""), 2.0))
+    assert phien.state == "failed"
+    assert "tu_choi_gia" in phien.error
+    assert not phien.cookies
+    doc_cookie.assert_not_awaited()
+
+
+@pytest.mark.parametrize("het_han", [False, True])
+def test_muse_phan_hoi_khi_dang_do_chi_dung_han_con_lai(monkeypatch, trang_muse, het_han):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from src import muse_web_login as m
+
+    trang, _ = trang_muse
+
+    async def chay():
+        theo_doi = m._TheoDoi(trang)
+        dang_do = asyncio.Event()
+        da_huy = []
+        luot = []
+        bay_gio = 0.0
+
+        async def danh_gia(ma):
+            lan = len(luot) + 1
+            luot.append(lan)
+            dang_do.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                da_huy.append(lan)
+                raise
+
+        trang.evaluate = danh_gia
+        monkeypatch.setattr(m, "time", SimpleNamespace(monotonic=lambda: bay_gio))
+        monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 5.0)
+        cho = asyncio.create_task(m._cho_buoc(trang, theo_doi, "tai-khoan-gia"))
+        await asyncio.wait_for(dang_do.wait(), 1.0)
+        # Phản hồi tới khi đã hết hạn hoặc chỉ còn 0,2 giây.
+        bay_gio = 5.0 if het_han else 4.8
+        phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
+        phan_hoi.json = AsyncMock(return_value={"redirect_to": "/"})
+        await trang.on.call_args.args[1](phan_hoi)
+        assert not await asyncio.wait_for(cho, 1.0)
+        assert luot == ([1] if het_han else [1, 2])
+        assert da_huy == luot
+
+    _chay(chay())
+
+
+@pytest.fixture
+def trinh_duyet_muse(monkeypatch):
+    import sys
+    from contextlib import asynccontextmanager
+    from pathlib import Path
+    from unittest.mock import Mock
+    from src.settings import settings
+    from src import muse_web_login as m
+
+    monkeypatch.setattr(m, "_da_vao", _da_vao_goc)
+    # Chỉ nhóm tích hợp mới cần gói và trình duyệt thật.
+    goi = "playwright" if settings.browser == "firefox" else "patchright"
+    for ten in (goi, goi + ".async_api"):
+        if isinstance(sys.modules.get(ten), Mock):
+            monkeypatch.delitem(sys.modules, ten)
+    api = pytest.importorskip(goi + ".async_api", reason="Thiếu gói trình duyệt thật để kiểm Muse")
+
+    @asynccontextmanager
+    async def mo():
+        async with api.async_playwright() as trinh_duyet:
+            may = getattr(trinh_duyet, settings.browser)
+            if not Path(may.executable_path).is_file():
+                pytest.skip("Thiếu trình duyệt thật để kiểm Muse")
+            yield trinh_duyet
+
+    return mo
+
+
+async def _kiem_trang_muse_that(trang):
+    from src import muse_web_login as m
+
+    assert m._da_vao is _da_vao_goc
+    assert await trang.evaluate("() => document.createElement('div').tagName") == "DIV"
+
+
+@pytest.mark.parametrize("truong_hop", ["khac", "dung", "treo"])
+def test_muse_kiem_phien_trong_han_khi_da_co_phan_hoi(monkeypatch, truong_hop, trinh_duyet_muse):
+    from src.settings import settings
+    from src import muse_web_login as m
+
+    async_playwright = trinh_duyet_muse
+
+    async def chay():
+        async with async_playwright() as trinh_duyet:
+            chrome = await getattr(trinh_duyet, settings.browser).launch(headless=True)
+            try:
+                ctx = await chrome.new_context()
+                trang = await ctx.new_page()
+                await _kiem_trang_muse_that(trang)
+                luot = []
+                nha = "https://muse.example.invalid/"
+                nha_phien = nha + "api/session"
+                nha_cho = asyncio.Event()
+                monkeypatch.setattr(m, "_NHA", nha)
+                monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 0.5)
+
+                async def tra_loi(route):
+                    if route.request.url == nha:
+                        await route.fulfill(content_type="text/html", body=(
+                            '<input autocomplete="username">'
+                            '<script>fetch("/api/auth/native/khoi-tao")</script>'
+                        ))
+                    elif route.request.url == nha_phien:
+                        luot.append(asyncio.get_running_loop().time())
+                        if len(luot) == 1:
+                            await route.fulfill(status=401, json={})
+                            return
+                        if truong_hop == "treo":
+                            await nha_cho.wait()
+                            return
+                        await asyncio.sleep(0.1)
+                        tai_khoan = "tai-khoan-gia" if truong_hop == "dung" else "tai-khoan-khac"
+                        await route.fulfill(json={"user": {"email": tai_khoan}})
+                    elif route.request.url == nha + "api/auth/native/gui":
+                        await route.fulfill(json={"redirect_to": "/"})
+                    else:
+                        await route.fulfill(json={})
+
+                await trang.route("**/*", tra_loi)
+                await ctx.add_cookies([{"name": "phien", "value": "gia", "url": nha}])
+                p = _Pool(trang)
+                p.ctx = ctx
+                monkeypatch.setattr(m, "pool", p)
+
+                async def gui_o(page, theo_doi, chon, gia_tri):
+                    await page.evaluate("async () => (await fetch('/api/auth/native/gui')).json()")
+                    await theo_doi.moi.wait()
+
+                monkeypatch.setattr(m, "_gui_o", gui_o)
+                phien = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+                try:
+                    await asyncio.wait_for(m._chay(phien, ""), 3.0)
+                    if truong_hop == "dung":
+                        assert phien.state == "success"
+                        assert phien.cookies == {"phien": "gia"}
+                    else:
+                        assert phien.state == "need_manual"
+                        assert not phien.cookies
+                    if truong_hop == "treo":
+                        # Sau bước chờ còn 0,8 giây để trang vẽ bước mới.
+                        assert asyncio.get_running_loop().time() - luot[1] < 1.6
+                finally:
+                    nha_cho.set()
+            finally:
+                await chrome.close()
+
+    _chay(chay())
+
+
+@pytest.mark.parametrize("du_lieu", [
+    {"email": "tai-khoan-gia"},
+    {"user": {"email": "tai-khoan-khac"}, "email": "tai-khoan-gia"},
+    {"user": {"email": "tai-khoan-gia"}, "account": {"email": "tai-khoan-khac"}},
+    {"user": {"email": " "}, "data": {"email": "tai-khoan-gia"}},
+])
+def test_muse_khong_nhan_cookie_khi_thieu_hoac_mau_thuan_danh_tinh(monkeypatch, du_lieu, trinh_duyet_muse):
+    from src.settings import settings
+    from src import muse_web_login as m
+
+    async_playwright = trinh_duyet_muse
+
+    async def chay():
+        async with async_playwright() as trinh_duyet:
+            chrome = await getattr(trinh_duyet, settings.browser).launch(headless=True)
+            try:
+                ctx = await chrome.new_context()
+                trang = await ctx.new_page()
+                await _kiem_trang_muse_that(trang)
+                nha = "https://muse.example.invalid/"
+                monkeypatch.setattr(m, "_NHA", nha)
+
+                async def tra_loi(route):
+                    if route.request.url == nha:
+                        await route.fulfill(content_type="text/html", body=(
+                            '<input autocomplete="username">'
+                            '<script>fetch("/api/auth/native/khoi-tao")</script>'
+                        ))
+                    elif route.request.url == nha + "api/session":
+                        await route.fulfill(json=du_lieu)
+                    else:
+                        await route.fulfill(json={})
+
+                async def gui_o(page, theo_doi, chon, gia_tri):
+                    theo_doi.ok = False
+                    theo_doi.du_lieu = {"type": "tu_choi_gia"}
+                    theo_doi.moi.set()
+
+                await trang.route("**/*", tra_loi)
+                await ctx.add_cookies([{"name": "phien", "value": "gia", "url": nha}])
+                p = _Pool(trang)
+                p.ctx = ctx
+                monkeypatch.setattr(m, "pool", p)
+                monkeypatch.setattr(m, "_gui_o", gui_o)
+                phien = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+                await asyncio.wait_for(m._chay(phien, ""), 5.0)
+                assert phien.state == "failed"
+                assert "tu_choi_gia" in phien.error
+                assert not phien.cookies
+            finally:
+                await chrome.close()
+
+    _chay(chay())
+
+
+def test_muse_het_han_thi_huy_fetch_trong_trang(monkeypatch, trinh_duyet_muse):
+    from src.settings import settings
+    from src import muse_web_login as m
+
+    async_playwright = trinh_duyet_muse
+
+    async def chay():
+        async with async_playwright() as trinh_duyet:
+            chrome = await getattr(trinh_duyet, settings.browser).launch(headless=True)
+            try:
+                trang = await chrome.new_page()
+                await _kiem_trang_muse_that(trang)
+                await trang.evaluate("""() => {
+                    window.daHuy = false;
+                    window.fetch = (url, tuyChon) => new Promise((resolve, reject) => {
+                        tuyChon?.signal?.addEventListener('abort', () => {
+                            window.daHuy = true;
+                            reject(new Error('Hết hạn'));
+                        });
+                    });
+                }""")
+                theo_doi = m._TheoDoi(trang)
+                theo_doi.moi.set()
+                monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 0.2)
+                assert not await asyncio.wait_for(
+                    m._cho_buoc(trang, theo_doi, "tai-khoan-gia"), 1.0)
+                await trang.wait_for_function("() => window.daHuy", timeout=1000)
+            finally:
+                await chrome.close()
+
+    _chay(chay())
+
+
+def test_browser_run_cho_hong_khong_chay_script_va_khong_lo_bo_chon(monkeypatch):
+    import traceback
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+    from src.solvers import browser_run as b
+
+    trang = AsyncMock()
+    trang.wait_for_selector.side_effect = TimeoutError("bo-chon-rieng")
+
+    @asynccontextmanager
+    async def mo(**kw):
+        yield trang
+
+    monkeypatch.setattr(b.pool, "page", mo)
+    with pytest.raises(RuntimeError, match="Chờ phần tử quá hạn") as bat:
+        _chay(b.browser_run("https://trang.example.invalid/", script="() => 1", wait_for="bo-chon-rieng"))
+    trang.evaluate.assert_not_awaited()
+    trang.content.assert_not_awaited()
+    assert "bo-chon-rieng" not in "".join(traceback.format_exception_only(type(bat.value), bat.value))
+    assert bat.value.__cause__ is None and bat.value.__suppress_context__
+
+
+def test_khoa_dich_vu_hai_luot_cong_bo_cung_nhan_mot_khoa(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from src import settings as s
+
+    monkeypatch.delenv("CAPTCHA_SOLVER_API_KEY", raising=False)
+    monkeypatch.setattr(s.settings, "api_key", "")
+    tep = tmp_path / "khoa-dich-vu"
+    cung_ghi = Barrier(2)
+    link_goc, replace_goc = s.os.link, s.os.replace
+
+    def cho_cong_bo(ghi):
+        def cong_bo(nguon, dich):
+            if dich == tep:
+                cung_ghi.wait(timeout=5)
+            return ghi(nguon, dich)
+        return cong_bo
+
+    monkeypatch.setattr(s.os, "link", cho_cong_bo(link_goc))
+    monkeypatch.setattr(s.os, "replace", cho_cong_bo(replace_goc))
+    with ThreadPoolExecutor(max_workers=2) as nhom:
+        luot = [nhom.submit(s.lay_khoa_dich_vu, key_dir=tmp_path) for _ in range(2)]
+        ket_qua = [viec.result() for viec in luot]
+    assert ket_qua[0] == ket_qua[1] == tep.read_text(encoding="utf-8").strip()
+    assert list(tmp_path.iterdir()) == [tep]
+
+
+def test_khoa_dich_vu_doc_cau_hinh_trong_dotenv(tmp_path, monkeypatch):
+    from src import settings as s
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CAPTCHA_SOLVER_API_KEY", raising=False)
+    khoa_gia = "khoa-gia-chi-dung-cho-bai-kiem-012345"
+    (tmp_path / ".env").write_text("CAPTCHA_SOLVER_API_KEY=" + khoa_gia, encoding="utf-8")
+    monkeypatch.setattr(s, "settings", s.Settings())
+    assert s.lay_khoa_dich_vu(key_dir=tmp_path) == khoa_gia
+    assert not (tmp_path / "khoa-dich-vu").exists()
+    monkeypatch.setattr(s.settings, "api_key", "qua-ngan")
+    with pytest.raises(RuntimeError, match="tối thiểu 24 ký tự"):
+        s.lay_khoa_dich_vu(key_dir=tmp_path)
 
 
 def test_auth_url_sai_bi_tu_choi_truoc_khi_mo_trinh_duyet(monkeypatch, moi):
