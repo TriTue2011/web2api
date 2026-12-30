@@ -460,12 +460,23 @@ class BrowserPool:
         if browser == "firefox":
             # W2A: NV206 — Firefox dùng playwright CHÍNH GỐC (đo thật: goto/evaluate/
             # click/đọc cookie đều đạt). patchright chỉ vá cho Chromium (CDP).
-            if self._playwright_goc is None:
+            moi_mo = self._playwright_goc is None
+            if moi_mo:
                 import playwright.async_api
                 _loi_dien_khong_kem_chu(playwright.async_api)
                 self._playwright_goc = await playwright.async_api.async_playwright().start()
-                if self._evict_task is None:
-                    self._evict_task = asyncio.create_task(self._eviction_loop())
+            # Bản Firefox hệ thống không thay được bản Playwright kèm theo:
+            # kiểm đúng đường Playwright sẽ mở trước khi tạo vòng quét, thiếu
+            # bản kèm theo thì dọn runtime vừa mở rồi báo hỏng ngay.
+            duong_firefox = self._playwright_goc.firefox.executable_path
+            if not duong_firefox or not Path(duong_firefox).exists():
+                if moi_mo:
+                    await self._playwright_goc.stop()
+                    self._playwright_goc = None
+                raise RuntimeError("thiếu bản Firefox của Playwright")
+            if self._evict_task is None:
+                self._evict_task = asyncio.create_task(self._eviction_loop())
+            if moi_mo:
                 logger.info("playwright (chinh goc) started (engine=firefox)")
             return
         # W2A: Khởi chạy trình duyệt tiêu chuẩn, không né phát hiện bot.
@@ -478,6 +489,7 @@ class BrowserPool:
     async def stop(self) -> None:
         if self._evict_task:
             self._evict_task.cancel()
+            self._evict_task = None
         for name, entry in list(self._contexts.items()):
             await self._dong_ctx(name, entry.ctx)
         self._contexts.clear()
