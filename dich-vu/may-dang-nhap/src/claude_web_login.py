@@ -110,15 +110,22 @@ NHIP_CHO_NGUOI_GIAY = 3.0
 
 async def _scrape_session_key(ctx) -> str:
     """Read the claude.ai `sessionKey` cookie value from the context."""
+    tat_ca = False
     try:
         cookies = await ctx.cookies("https://claude.ai")
     except Exception:
+        tat_ca = True
         try:
             cookies = await ctx.cookies()
         except Exception:
             return ""
     for c in cookies:
         if c.get("name") == _SESSION_COOKIE and str(c.get("value") or ""):
+            if tat_ca:
+                # Lấy mọi cookie thì phải tự lọc đúng miền claude.ai.
+                mien = str(c.get("domain") or "").lower().lstrip(".")
+                if mien != "claude.ai":
+                    continue
             return str(c.get("value"))
     return ""
 

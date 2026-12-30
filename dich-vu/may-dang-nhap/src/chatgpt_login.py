@@ -524,7 +524,9 @@ class ChatGPTOnboardSession:
             "state": self.state,
             "message": self.message,
             "tap_number": self.tap_number,
-            "elapsed_sec": int(time.time() - self.started_at),
+            "elapsed_sec": int(
+                (self.completed_at if self.completed_at is not None else time.time())
+                - self.started_at),
             "error": self.error,
             "error_code": self.error_code,
             "access_token": self.access_token,

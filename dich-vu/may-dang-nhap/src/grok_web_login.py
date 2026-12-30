@@ -549,6 +549,14 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
                             break
                         await click_google_oauth_consent(trang_google, timeout=3.0)
                         await asyncio.sleep(1.5)
+                # Cửa sổ chính đã đóng thì chưa vào được gì cả; cửa sổ
+                # phụ đồng ý quyền tự đóng sau khi đồng ý là bình thường.
+                # Chỉ xét đóng trang ở đây, không xét ở nhánh email.
+                if page.is_closed():
+                    session.state = "failed"
+                    session.error = "Cửa sổ trình duyệt đã đóng trong lúc chờ đồng ý quyền Google"
+                    session.completed_at = time.time()
+                    return
                 da_vao = True
             else:
                 ly_do = "loi_bam_google"
@@ -612,7 +620,7 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
 
             if await _cho_nguoi(
                 session, page,
-                "Đã điền sẵn email và mật khẩu nhưng Grok chưa cho vào. Mở màn hình trình duyệt, tích ô xác minh "
+                "Grok chưa cho vào. Mở màn hình trình duyệt, tích ô xác minh "
                 "(hoặc xem trang báo gì) rồi bấm đăng nhập trong đó; vào được là máy tự lưu phiên.",
                 da_xong,
             ) is None:
