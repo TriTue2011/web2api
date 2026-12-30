@@ -319,23 +319,14 @@ async fn tao_khoa_khach(State(state): State<AppState>, req: Request) -> Response
         };
         let het_han = match than.get("het_han") {
             None | Some(Value::Null) => None,
-            Some(Value::String(s)) => match parse_iso_utc_secs(s) {
-                Some(t) if t > unix_now_secs() => Some(s.clone()),
-                Some(_) => {
-                    return Err(loi(
-                        400_u16,
-                        "Trường «het_han» phải ở tương lai.",
-                        "invalid_value",
-                    ));
-                }
-                None => {
-                    return Err(loi(
-                        400_u16,
-                        "Trường «het_han» phải là chuỗi thời gian ISO hợp lệ.",
-                        "invalid_value",
-                    ));
-                }
-            },
+            Some(Value::String(s)) if la_tuong_lai(s, unix_now_secs()) => Some(s.clone()),
+            Some(Value::String(s)) if parse_iso_utc_secs(s).is_some() => {
+                return Err(loi(
+                    400_u16,
+                    "Trường «het_han» phải ở tương lai.",
+                    "invalid_value",
+                ));
+            }
             Some(_) => {
                 return Err(loi(
                     400_u16,
@@ -894,18 +885,19 @@ async fn xem_phien(State(state): State<AppState>, req: Request) -> Response {
                         "trang_thai".to_owned(),
                         Value::String("can_dang_nhap".to_owned()),
                     );
-                    ghi_tep_bi_mat_rel_json(
+                    if let Err(e) = ghi_tep_bi_mat_rel_json(
                         &state.cau_hinh,
                         &rel,
                         &Value::Object(obj.clone()),
                         true,
-                    )
-                    .map_err(|e| match e {
-                        LoiGhiBiMat::ThieuKhoaChinh(msg) => LoiApi::new(
-                            503_u16, msg, Some("server_error"), Some("thieu_khoa_chinh"),
-                        ),
-                        LoiGhiBiMat::LoiKho(_) => loi_kho_phien(),
-                    })?;
+                    ) {
+                        tracing::warn!(
+                            module = %mod_id,
+                            tai_khoan = %tk_id,
+                            loi = %e,
+                            "Không ghi lại được trạng thái phiên hết hạn"
+                        );
+                    }
                 }
                 if obj.get("trang_thai").and_then(Value::as_str) == Some("can_dang_nhap") {
                     can_dang_nhap_tong += 1;
@@ -988,21 +980,35 @@ async fn kiem_phien(
             Ok(None) => return Err(loi_khong_tim_thay_phien()),
             Err(_) => return Err(loi_kho_phien()),
         };
-        let Some(obj) = val.as_object() else {
+        let Some(mut obj) = val.as_object().cloned() else {
             return Err(loi_khong_tim_thay_phien());
         };
+
+        // Không xoá cảnh báo cần đăng nhập khi chưa kiểm được với nhà cung cấp.
+        if obj.get("trang_thai").and_then(Value::as_str) == Some("con_song") {
+            let now = unix_now_secs();
+            let trang_thai = if da_het_han_phien(&obj, now) {
+                "can_dang_nhap"
+            } else {
+                "chua_ro"
+            };
+            obj.insert("trang_thai".to_owned(), Value::String(trang_thai.to_owned()));
+            obj.insert("luc_kiem".to_owned(), Value::String(ghi_iso_utc_secs(now)));
+            ghi_tep_bi_mat_rel_json(
+                &state.cau_hinh,
+                &rel,
+                &Value::Object(obj.clone()),
+                true,
+            )
+            .map_err(|e| match e {
+                LoiGhiBiMat::ThieuKhoaChinh(msg) => LoiApi::new(
+                    503_u16, msg, Some("server_error"), Some("thieu_khoa_chinh"),
+                ),
+                LoiGhiBiMat::LoiKho(_) => loi_kho_phien(),
+            })?;
+        }
         drop(ghi);
 
-        if state.cau_hinh.khoa_chinh.is_none() {
-            return Err(LoiApi::new(
-                503_u16,
-                "Thiếu khoá chính.",
-                Some("server_error"),
-                Some("thieu_khoa_chinh"),
-            ));
-        }
-
-        // Module chưa hỗ trợ kiểm phiên sống: giữ nguyên tệp.
         let mut them = BTreeMap::new();
         them.insert("module".to_owned(), Value::String(module.clone()));
         them.insert("tai_khoan".to_owned(), Value::String(tai_khoan.clone()));
@@ -1015,7 +1021,7 @@ async fn kiem_phien(
             them,
         );
 
-        let mut tra = sach_phien(&module, &tai_khoan, obj);
+        let mut tra = sach_phien(&module, &tai_khoan, &obj);
         if let Some(tra_obj) = tra.as_object_mut() {
             tra_obj.insert("ok".to_owned(), Value::Bool(true));
             tra_obj.insert("ho_tro_kiem".to_owned(), Value::Bool(false));
