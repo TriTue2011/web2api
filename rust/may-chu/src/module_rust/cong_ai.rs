@@ -51,6 +51,11 @@ impl CongNha {
 
     /// Như [`Self::hoi_ai`], nhưng câu trả lời không qua được `dat` thì tính là model đó hỏng.
     pub(super) async fn hoi_ai_dat(&self, module: &str, model: &str, tin: Value, dat: fn(&str) -> Result<(), &'static str>) -> Result<TraLoiAi, String> {
+        // Mở phạm vi lượt thật: nơi đọc dữ liệu hạn chế trong lượt bật dấu thì chốt ở cổng ra thấy được.
+        crate::rieng_tu::chi_trong_nha::trong_pham_vi_luot(self.hoi_ai_dat_trong(module, model, tin, dat)).await
+    }
+
+    async fn hoi_ai_dat_trong(&self, module: &str, model: &str, tin: Value, dat: fn(&str) -> Result<(), &'static str>) -> Result<TraLoiAi, String> {
         let ai = DanhTinh { loai: LoaiNguoiGoi::QuanTri, id: format!("module:{module}"), pham_vi: Vec::new() };
         let thu = if model.is_empty() {
             let mut snap = kho::nap_snapshot_va_model(&self.0.cau_hinh.data_dir);
@@ -70,6 +75,10 @@ impl CongNha {
                 Err(_) => loi = format!("Model {m}: quá {} giây chưa trả lời", HET_GIO.as_secs()),
             }
             tracing::warn!(module, model = %m, "hỏi AI không được");
+        }
+        // Lượt đã khoá thì giữ đúng câu lỗi khoá, kể cả khi không có ứng viên hay nguồn trong nhà hỏng/quá giờ.
+        if crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
+            return Err("Dữ liệu này chỉ dùng AI trong nhà.".into());
         }
         Err(loi)
     }

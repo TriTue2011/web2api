@@ -547,7 +547,8 @@ async fn ty_gia_quoc_te_giu_du_chu_so_le() {
 async fn vang_giu_ca_bang_khi_mot_mat_hang_khong_co_gia() {
     let app = Router::new().route("/", axum::routing::get(|| async {
         html("<table class=\"bd_price_home\"><tr><td rowspan=\"2\">ảnh</td><td>Vàng A</td><td>999.9</td>\
-            <td>-</td><td>-</td></tr><tr><td>Vàng B</td><td>999.9</td><td>13040</td><td>13440</td></tr></table>\
+            <td>-</td><td>-</td></tr><tr><td>Vàng B</td><td>999.9</td><td>13040</td><td>13440</td></tr>\
+            <tr><td>Vàng C</td><td>999.9</td><td>11270</td><td><b> Liên hệ&nbsp;&nbsp;</b></td></tr></table>\
             <p>Cập nhật lúc 25/12/2026 09:16</p><p>ĐVT 1 = 1.000 VNĐ</p>")
     }));
     let c = Canh::dung_voi("", app).await;
@@ -556,6 +557,7 @@ async fn vang_giu_ca_bang_khi_mot_mat_hang_khong_co_gia() {
     let chu = v["trinh_bay"].as_str().expect("trình bày");
     assert!(chu.contains("Vàng A (999.9)\n↳ Mua không có giá · Bán không có giá"), "{v}");
     assert!(chu.contains("Vàng B (999.9)\n↳ Mua 13.040 · Bán 13.440"), "{v}");
+    assert!(chu.contains("Vàng C (999.9)\n↳ Mua 11.270 · Bán không có giá"), "{v}");
 }
 
 #[tokio::test]
@@ -564,7 +566,8 @@ async fn xang_dau_giu_ca_bang_khi_mot_mat_hang_khong_co_gia() {
         html("<table class=\"table table-radius table-hover\"><thead><tr><th>Sản phẩm</th>\
             <th class=\"text-right\">Vùng 1</th><th class=\"text-right\">Vùng 2</th></tr></thead><tbody>\
             <tr><th><a href=\"#\">Xăng A</a></th><td>-</td><td>-</td></tr>\
-            <tr><th><a href=\"#\">Xăng B</a></th><td>18.630</td><td>19.000</td></tr></tbody></table>")
+            <tr><th><a href=\"#\">Xăng B</a></th><td>18.630</td><td>19.000</td></tr>\
+            <tr><td colspan=\"3\" class=\"donvi\"> Đơn vị: đồng / lít</td></tr></tbody></table>")
     }));
     let c = Canh::dung_voi("", app).await;
     let (ma, v) = c.lam("gia_ca", "xang_dau", json!({})).await;
