@@ -346,6 +346,21 @@ class KiemPhienGrokWeb(unittest.TestCase):
         self.assertIsNotNone(session.completed_at)
         self.assertFalse(session.cookies)
 
+    def test_loi_doc_cookie_roi_gap_xac_minh_thi_cho_nguoi(self):
+        # Đã gửi thông tin, có ô soạn tin nhưng đọc cookie lỗi, rồi Grok
+        # hiện màn Cloudflare: phải chờ người xác minh chứ không báo lỗi
+        # đọc cookie và đóng cửa sổ.
+        session, page, doc, dien = self._dang_nhap(
+            [{"oEmail": True}, {"oSoan": True}] + [{"chan": True}] * 19
+            + [{"oSoan": True}],
+            "mau@vi-du.invalid",
+            loi_doc=[OSError("loi-gia")] * 3 + [[{"name": "sso", "value": "gia"}]],
+            danh_tinh=["mau@vi-du.invalid"])
+        dien.assert_awaited_once()
+        self.assertEqual(doc.await_count, 4)
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+
     def test_huy_truoc_khi_chay_van_don_tac_vu_va_bi_mat(self):
         from src import grok_web_login as gwl
 

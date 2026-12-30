@@ -204,8 +204,15 @@ def normalize_public_base_url(base_url: str) -> str:
     """
     base_url = str(base_url or "").strip()
     parsed = urlsplit(base_url)
+    try:
+        cong = parsed.port
+    except ValueError:
+        # Cổng ngoài phạm vi (vd 81233): urlsplit chỉ báo lỗi khi đọc
+        # .port, không đọc thì địa chỉ sai lọt vào URL đã ký.
+        raise ValueError("invalid_public_base_url") from None
     if (
-        parsed.scheme not in {"http", "https"}
+        cong == 0
+        or parsed.scheme not in {"http", "https"}
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None

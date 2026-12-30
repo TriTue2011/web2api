@@ -141,19 +141,19 @@ def _bao_dam_thu_muc_rieng(p: Path) -> None:
     except OSError as e:
         raise LoiCuaLenh(
             2, "yeu_cau_sai",
-            f"Thư mục kho {p} không dùng được ({type(e).__name__}); phải là thư mục thật, "
+            f"Thư mục kho (MUSE_WEB_DIR) không dùng được ({type(e).__name__}); phải là thư mục thật, "
             "không phải liên kết tượng trưng",
         ) from e
     try:
         st = os.fstat(fd)
         if st.st_uid != os.getuid():
-            raise LoiCuaLenh(2, "yeu_cau_sai", f"Thư mục kho {p} không thuộc người dùng đang chạy (uid {os.getuid()})")
+            raise LoiCuaLenh(2, "yeu_cau_sai", f"Thư mục kho (MUSE_WEB_DIR) không thuộc người dùng đang chạy (uid {os.getuid()})")
         if stat.S_IMODE(st.st_mode) != 0o700:
             try:
                 os.fchmod(fd, 0o700)
             except OSError as e:
                 raise LoiCuaLenh(
-                    2, "yeu_cau_sai", f"Không đặt được quyền 0700 cho thư mục kho {p} ({type(e).__name__})"
+                    2, "yeu_cau_sai", f"Không đặt được quyền 0700 cho thư mục kho (MUSE_WEB_DIR) ({type(e).__name__})"
                 ) from e
     finally:
         os.close(fd)
@@ -185,20 +185,20 @@ def doc_kho_cookie(dir_path: Path) -> list[dict]:
     except OSError as e:
         raise LoiCuaLenh(
             2, "yeu_cau_sai",
-            f"Không mở được {tep} ({type(e).__name__}); tệp không được là liên kết tượng trưng",
+            f"Không mở được cookies.json trong thư mục kho ({type(e).__name__}); tệp không được là liên kết tượng trưng",
         ) from e
     with os.fdopen(fd, "rb") as fh:
         st = os.fstat(fh.fileno())
         if not stat.S_ISREG(st.st_mode):
-            raise LoiCuaLenh(2, "yeu_cau_sai", f"{tep} không phải tệp thường")
+            raise LoiCuaLenh(2, "yeu_cau_sai", "cookies.json trong thư mục kho không phải tệp thường")
         if st.st_uid != os.getuid():
-            raise LoiCuaLenh(2, "yeu_cau_sai", f"Tệp {tep} không thuộc người dùng đang chạy (uid {os.getuid()})")
+            raise LoiCuaLenh(2, "yeu_cau_sai", f"Tệp cookies.json trong thư mục kho không thuộc người dùng đang chạy (uid {os.getuid()})")
         if st.st_mode & 0o077 != 0:
             quyen_hien_tai = oct(stat.S_IMODE(st.st_mode))[-3:]
             raise LoiCuaLenh(
                 2,
                 "yeu_cau_sai",
-                f"Tệp {tep} có quyền {quyen_hien_tai} rộng hơn 0600; hãy chạy 'chmod 600 {tep}'",
+                f"Tệp cookies.json trong thư mục kho có quyền {quyen_hien_tai} rộng hơn 0600; hãy chạy 'chmod 600' cho tệp đó",
             )
         raw = fh.read()
     try:
