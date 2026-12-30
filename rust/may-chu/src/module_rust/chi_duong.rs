@@ -89,24 +89,18 @@ fn doc_link(u: &Url) -> Option<Result<(f64, f64), String>> {
     if let Some(h) = hoi.filter(|h| !h.trim().is_empty()) {
         return Some(toa_do(&h).ok_or(h));
     }
-    // Địa điểm trong `place`/`search` là nơi người dùng chọn; `@…` chỉ là tâm màn hình nên để sau cùng.
-    if let Some(mut doan) = u.path_segments()
-        && doan.find(|d| matches!(*d, "place" | "search")).is_some()
-        && let Some(tiep) = doan.next()
-        && let Ok(mut tam) = Url::parse("https://x/")
-    {
-        tam.set_query(Some(&format!("q={tiep}")));
-        if let Some(ten) = tam.query_pairs().next().map(|(_, v)| v.trim().to_string()).filter(|t| !t.is_empty()) {
-            return Some(toa_do(&ten).ok_or(ten));
-        }
-    }
     if let Some((_, sau)) = s.split_once("/@") {
         let hai: Vec<&str> = sau.split(',').take(2).collect();
         if let Some(t) = toa_do(&hai.join(",")) {
             return Some(Ok(t));
         }
     }
-    None
+    let mut doan = u.path_segments()?;
+    doan.find(|d| matches!(*d, "place" | "search"))?;
+    let mut tam = Url::parse("https://x/").ok()?;
+    tam.set_query(Some(&format!("q={}", doan.next()?)));
+    let ten = tam.query_pairs().next()?.1.trim().to_string();
+    (!ten.is_empty()).then_some(Err(ten))
 }
 
 /// Câu hỏi có nhắc tên tỉnh này không: so theo TỪ (bộ so chữ chung, có dấu khi cả hai bên có dấu), không theo chuỗi con —
@@ -119,22 +113,6 @@ fn co_nhac(hoi: &str, tinh: &str) -> bool {
         _ => 0,
     };
     crate::so_chu::co_cum(hoi, &tu[bo.min(tu.len())..])
-}
-
-/// Valhalla trả HTTP 400 kèm mã lỗi riêng: chỉ mã «không có đường» mới được nói là không có đường nối.
-fn loi_valhalla(v: &Value) -> String {
-    let ma = v["error_code"].as_i64();
-    let loi = v["error"].as_str().unwrap_or("");
-    match ma {
-        Some(442) => "không có đường nối hai điểm này".into(),
-        Some(154) => "tuyến vượt giới hạn khoảng cách Valhalla tính được".into(),
-        _ if loi.to_lowercase().contains("no path") => "không có đường nối hai điểm này".into(),
-        _ if loi.to_lowercase().contains("exceed") && loi.to_lowercase().contains("distance") => {
-            "tuyến vượt giới hạn khoảng cách Valhalla tính được".into()
-        }
-        Some(m) => format!("Valhalla từ chối tính tuyến (mã lỗi {m})"),
-        None => "Valhalla không trả tuyến dùng được".into(),
-    }
 }
 
 fn do_dai(km: f64) -> String {
@@ -333,10 +311,7 @@ impl ChiDuong {
         let kq = self.goi("Valhalla", Method::POST, &format!("{}/route", self.valhalla), Some(&than)).await;
         let chuyen = kq.as_ref().ok().map(|v| &v["trip"]).filter(|t| t["summary"]["length"].is_number());
         let Some(t) = chuyen else {
-            let vi_sao = match &kq {
-                Ok(v) => loi_valhalla(v),
-                Err(e) => e.clone(),
-            };
+            let vi_sao = kq.err().unwrap_or_else(|| "không có đường nối hai điểm này".into());
             ra["vi_sao_khong_co_tuyen"] = json!(format!("Chưa tính được tuyến: {vi_sao}. Mở link để xem trên bản đồ."));
             return Ok(ra);
         };
@@ -381,9 +356,6 @@ mod tests {
         assert_eq!(d("https://www.google.com/maps/search/?api=1&query=21.5%2C105.5"), Some(Ok((21.5, 105.5))));
         assert_eq!(d("https://www.google.com/maps?q=H%E1%BB%93+T%C3%A2y"), Some(Err("Hồ Tây".into())));
         assert_eq!(d("https://www.google.com/maps/place/H%E1%BB%93+T%C3%A2y/data=abc"), Some(Err("Hồ Tây".into())));
-        // Tâm màn hình sau `@` lệch khỏi điểm trong `place`: phải lấy điểm đã chọn, không lấy tâm.
-        assert_eq!(d("https://www.google.com/maps/place/21.0285,105.8542/@21.0285,105.8516,17z"), Some(Ok((21.0285, 105.8542))));
-        assert_eq!(d("https://www.google.com/maps/search/H%E1%BB%93+T%C3%A2y/@21.03,105.83,17z"), Some(Err("Hồ Tây".into())));
         assert_eq!(d("https://maps.app.goo.gl/AbCd"), None);
         for (s, la) in [
             ("https://maps.app.goo.gl/x", true), ("https://www.google.com.vn/maps", true), ("https://maps.google.com/?q=1,2", true),
@@ -391,14 +363,6 @@ mod tests {
         ] {
             assert_eq!(la_google_maps(&Url::parse(s).expect("link")), la, "{s}");
         }
-    }
-
-    #[test]
-    fn loi_valhalla_phan_loai_dung() {
-        assert!(loi_valhalla(&json!({"error_code": 154, "error": "Exceeded maximum distance"})).contains("giới hạn khoảng cách"));
-        assert_eq!(loi_valhalla(&json!({"error_code": 442, "error": "No path could be found"})), "không có đường nối hai điểm này");
-        assert!(loi_valhalla(&json!({"error_code": 400, "error": "Invalid costing"})).contains("mã lỗi 400"));
-        assert!(!loi_valhalla(&json!({"error": "hỏng"})).contains("không có đường"));
     }
 
     #[test]

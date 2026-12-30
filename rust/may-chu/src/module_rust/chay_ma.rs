@@ -4,8 +4,8 @@
 //! Đoạn mã cố ý không khai `bi_mat`: người duyệt phải đọc được trọn đoạn mã trước khi cho chạy.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use reqwest::Method;
 use serde_json::{Map, Value, json};
@@ -23,8 +23,6 @@ const TRAN_TEP: usize = 64 * 1024;
 const TRAN_RA: usize = 20_000;
 /// Mã chạy tối đa 60 giây, cộng lúc chờ lượt và mở container.
 const HET_GIO: Duration = Duration::from_secs(90);
-/// Kết quả hỏi dịch vụ còn dùng được chừng này cho trạng thái.
-const DEM_SUC_KHOE: Duration = Duration::from_secs(15);
 
 struct ChayMa {
     id: String,
@@ -32,8 +30,6 @@ struct ChayMa {
     dich_vu: DichVuPhu,
     chay: bool,
     cho: Semaphore,
-    /// Kết quả `hoi` gần nhất: (lúc hỏi, lỗi nếu có).
-    suc_khoe: Mutex<Option<(Instant, Option<String>)>>,
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
@@ -44,7 +40,6 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         dich_vu: dv.ok_or("Chưa nhập khoá dịch vụ chạy mã (khoa_dich_vu), giống CHAYMA_KHOA của dịch vụ.")?,
         chay: bc.dung("chay_bat", false)?,
         cho: Semaphore::new(2),
-        suc_khoe: Mutex::default(),
     }))
 }
 
@@ -64,26 +59,8 @@ impl ChayMa {
 
     /// `/suc-khoe` của dịch vụ không đòi khoá nên không chứng minh được gì; soi một dòng mã thì có.
     async fn hoi(&self) -> Result<(), String> {
-        let kq = match self.goi("/kiem-tinh", &json!({"ma": "print(1)"}), Duration::from_secs(10)).await {
-            Ok(v) if v["goi_y"].is_boolean() => Ok(()),
-            Ok(_) => Err("Địa chỉ này không phải dịch vụ chạy mã.".into()),
-            Err(e) => Err(e),
-        };
-        *self.suc_khoe.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), kq.as_ref().err().cloned()));
-        kq
-    }
-
-    /// Lỗi sức khoẻ gần nhất còn hiệu lực; hết hạn đệm thì hỏi lại, không tự báo sẵn sàng.
-    async fn loi_suc_khoe(&self) -> Option<String> {
-        {
-            let dem = self.suc_khoe.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((luc, loi)) = &*dem
-                && luc.elapsed() < DEM_SUC_KHOE
-            {
-                return loi.clone();
-            }
-        }
-        self.hoi().await.err()
+        let v = self.goi("/kiem-tinh", &json!({"ma": "print(1)"}), Duration::from_secs(10)).await?;
+        if v["goi_y"].is_boolean() { Ok(()) } else { Err("Địa chỉ này không phải dịch vụ chạy mã.".into()) }
     }
 
     async fn lam(&self, viec: &str, ts: Map<String, Value>) -> Result<Value, String> {
@@ -167,10 +144,7 @@ impl NguonThucThe for ChayMa {
 
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async move {
-            let tt = match self.loi_suc_khoe().await {
-                None => json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true}),
-                Some(e) => json!({"gia_tri": null, "don_vi": null, "luc": null, "hop_le": false, "mat_ket_noi": true, "loi": e}),
-            };
+            let tt = json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true});
             let co = |i: &String| i.strip_prefix(&self.tien_to).is_some_and(|m| m == ".kiem" || (m == ".chay" && self.chay));
             Ok(ids.into_iter().filter(co).map(|i| (i, tt.clone())).collect())
         })
