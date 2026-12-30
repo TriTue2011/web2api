@@ -83,7 +83,7 @@ for dong in sys.stdin:
             if ds[0] == "dut": sys.exit(1)
             if ds[0] == "treo": time.sleep(10)
             if ds[0] == "cham": time.sleep(2)
-            if ds[0] == "cham-hon": time.sleep(3.2)
+            if ds[0] == "cham-hon": time.sleep(5.6)
             if ds[0] == "tra-dan":
                 for _ in range(6):
                     time.sleep(0.5)
@@ -313,7 +313,7 @@ async fn model_chi_co_o_tai_khoan_het_luot_khong_bao_thieu_model() {
 #[tokio::test]
 async fn khong_stream_tai_khoan_du_phong_ban_thi_cho_het_han_chung() {
     let mut m = May::moi();
-    m.app = May::mo_voi_han(&m.goc, Some(4));
+    m.app = May::mo_voi_han(&m.goc, Some(10));   // dư hơn 4 giây sau lượt chậm: máy GitHub nghẽn, dư 0,8 giây từng trượt ba lần
     m.them("giu").await;
     let giu = m.chat();
     tokio::pin!(giu);
