@@ -194,9 +194,9 @@ pub struct KetQuaKiem {
 
 /// Gọi thật bằng từng khoá. Khoá MỚI không gọi được thì bỏ; khoá đã lưu (trong `cu`) thì giữ, vì có thể nó chỉ đang hết
 /// hạn mức hay mạng chập chờn, và chủ máy không còn chỗ nào khác giữ nó. Không khoá nào gọi được thì lỗi, không lưu gì.
-pub async fn kiem(cau_hinh: &CauHinh, id: &str, cu: &Map<String, Value>, day_du: &Map<String, Value>, khoa_tu_go: &[String]) -> KetQuaKiem {
+pub async fn kiem(cau_hinh: &CauHinh, id: &str, cu: &Map<String, Value>, day_du: &Map<String, Value>) -> KetQuaKiem {
     if id == anh_ai::ID {
-        return anh_ai::kiem(cau_hinh, cu, day_du, khoa_tu_go).await;
+        return anh_ai::kiem(cau_hinh, cu, day_du).await;
     }
     if id == viettel_ai::ID {
         return viettel_ai::kiem(cau_hinh, cu, day_du).await;
