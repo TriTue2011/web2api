@@ -212,11 +212,15 @@ fn thanh_chat(than: &Value) -> Result<Value, LoiApi> {
         if vai == "tool" {
             let id = m["tool_call_id"].as_str().filter(|s| !s.is_empty());
             let ten = m["tool_name"].as_str().filter(|s| !s.is_empty());
-            let Some(vi_tri) = cho.iter().position(|(k, n)| {
+            let mut khop = cho.iter().enumerate().filter(|(_, (k, n))| {
                 id.is_none_or(|s| s == k) && ten.is_none_or(|s| s == n)
-            }) else {
+            });
+            let Some((vi_tri, _)) = khop.next() else {
                 return Err(sai("Kết quả công cụ không khớp lời gọi"));
             };
+            if id.is_none() && khop.next().is_some() {
+                return Err(sai("Nhiều lời gọi công cụ cùng khớp, cần «tool_call_id»"));
+            }
             let (ma, _) = cho.remove(vi_tri);
             t["tool_call_id"] = json!(ma);
         } else if !cho.is_empty() {
@@ -285,6 +289,12 @@ fn thanh_chat(than: &Value) -> Result<Value, LoiApi> {
         if !o.is_object() {
             return Err(sai("«options» phải là đối tượng"));
         }
+        for k in ["top_k", "min_p", "typical_p", "tfs_z", "repeat_last_n", "repeat_penalty",
+            "mirostat", "mirostat_eta", "mirostat_tau", "penalize_newline"] {
+            if co(o.get(k)).is_some() {
+                return Err(sai(&format!("Tuyến chat chưa hỗ trợ tuỳ chọn lấy mẫu «{k}»")));
+            }
+        }
         for k in ["temperature", "top_p", "frequency_penalty", "presence_penalty"] {
             if let Some(v) = co(o.get(k)) {
                 if !v.is_number() {
@@ -332,6 +342,9 @@ struct LoiGoi {
     id: String,
     ten: String,
     tham_so: String,
+    /// Nguồn đã chuyển sang mục khác sau lời gọi này nên nó đã hoàn chỉnh,
+    /// giữ được khi lượt bị cắt ở phần sau.
+    da_xong: bool,
 }
 
 struct BoDich {
@@ -342,6 +355,8 @@ struct BoDich {
     theo_id: HashMap<String, usize>,
     theo_so: HashMap<u64, usize>,
     ly_do: Option<String>,
+    /// Lời gọi vừa nhận mảnh gần nhất, để biết khi nào nguồn chuyển mục.
+    goi_cuoi: Option<usize>,
     vao: Option<u64>,
     ra: Option<u64>,
     xong: bool,
@@ -353,7 +368,7 @@ impl BoDich {
     fn moi(model: &str, stream: bool) -> Self {
         Self {
             model: model.into(), stream, chu: String::new(), goi: Vec::new(),
-            theo_id: HashMap::new(), theo_so: HashMap::new(), ly_do: None,
+            theo_id: HashMap::new(), theo_so: HashMap::new(), ly_do: None, goi_cuoi: None,
             vao: None, ra: None, xong: false, loi: false, da_nhan: false,
         }
     }
@@ -396,6 +411,19 @@ impl BoDich {
             self.goi.len() - 1
         });
         self.theo_so.insert(so, i);
+        // Mục xuất ra theo thứ tự: nguồn bắt đầu lời gọi khác là lời gọi
+        // trước đã xong; còn nhận thêm mảnh thì chưa xong.
+        if let Some(cu) = self.goi_cuoi.filter(|&cu| cu != i) {
+            self.goi[cu].da_xong = true;
+        }
+        let ham = &g["function"];
+        if ham["name"].as_str().is_some_and(|s| !s.is_empty())
+            || ham["arguments"].as_str().is_some_and(|s| !s.is_empty())
+            || ham["arguments"].is_object()
+        {
+            self.goi[i].da_xong = false;
+        }
+        self.goi_cuoi = Some(i);
         let goi = &mut self.goi[i];
         if cu.is_none() {
             goi.so = so;
@@ -404,7 +432,6 @@ impl BoDich {
             goi.id = k.to_string();
             self.theo_id.insert(k.to_string(), i);
         }
-        let ham = &g["function"];
         if let Some(ten) = ham["name"].as_str() {
             goi.ten.push_str(ten);
         }
@@ -419,7 +446,15 @@ impl BoDich {
     /// Chỉ công bố lời gọi khi đã ghép đủ các mảnh và đọc được đối tượng tham số.
     /// Xếp theo chỉ số của nguồn, không theo thứ tự mảnh đến: mảnh của lời gọi sau có thể tới trước.
     fn cac_loi_goi(&self) -> Option<Vec<Value>> {
-        let mut thu_tu: Vec<usize> = (0..self.goi.len()).collect();
+        // Lượt bị cắt chỉ giữ lời gọi đã hoàn chỉnh và đọc được tham số;
+        // lời gọi dở bị bỏ thay vì báo lỗi cả lượt.
+        let ngat = matches!(self.ly_do.as_deref(), Some("length" | "content_filter"));
+        let mut thu_tu: Vec<usize> = (0..self.goi.len()).filter(|&i| {
+            let g = &self.goi[i];
+            !ngat || (g.da_xong && !g.ten.trim().is_empty()
+                && (g.tham_so.trim().is_empty()
+                    || serde_json::from_str::<Value>(&g.tham_so).is_ok_and(|v| v.is_object())))
+        }).collect();
         thu_tu.sort_by_key(|&i| (self.goi[i].so, i));
         thu_tu.into_iter().enumerate().map(|(i, j)| {
             let g = &self.goi[j];
@@ -459,7 +494,14 @@ impl DichKhuc for BoDich {
         self.da_nhan = true;
         let c = &khuc["choices"][0];
         let delta = &c["delta"];
-        let chu = delta["content"].as_str().unwrap_or("");
+        let chu = delta["content"].as_str().filter(|s| !s.is_empty())
+            .or_else(|| delta["refusal"].as_str()).unwrap_or("");
+        if !chu.is_empty() {
+            // Nguồn đã sang phần chữ: lời gọi trước đó đã hoàn chỉnh.
+            if let Some(cu) = self.goi_cuoi {
+                self.goi[cu].da_xong = true;
+            }
+        }
         if self.stream {
             if dau || !chu.is_empty() {
                 Self::phat(ra, self.khung(chu, false));
@@ -527,5 +569,183 @@ mod tests {
         let chi_so: Vec<Value> = goi.iter().map(|g| g["function"]["index"].clone()).collect();
         assert_eq!(ten, [json!("truoc"), json!("sau")]);
         assert_eq!(chi_so, [json!(0), json!(1)]);
+    }
+
+    #[test]
+    fn ket_qua_cung_ten_can_ma_loi_goi() {
+        let mut yc = json!({"model": "m", "messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "a", "function": {"name": "doc_nhiet_do", "arguments": {"phong": "khach"}}},
+                {"id": "b", "function": {"name": "doc_nhiet_do", "arguments": {"phong": "ngu"}}}
+            ]},
+            {"role": "tool", "tool_name": "doc_nhiet_do", "content": "24"},
+            {"role": "tool", "tool_name": "doc_nhiet_do", "content": "28"}
+        ]});
+        assert_eq!(thanh_chat(&yc).expect_err("không được đoán mã").ma, 400);
+        yc["messages"][1]["tool_call_id"] = json!("b");
+        let chat = thanh_chat(&yc).expect("đã phân biệt được hai lời gọi");
+        assert_eq!(chat["messages"][1]["tool_call_id"], "b");
+        assert_eq!(chat["messages"][2]["tool_call_id"], "a");
+    }
+
+    #[test]
+    fn khong_phat_loi_goi_khi_nguon_ngat_sinh() {
+        for ly_do in ["length", "content_filter"] {
+            let mut bo = BoDich::moi("m", true);
+            let mut ra = bo.mo_dau();
+            bo.nap(&json!({"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "id": "a", "function": {"name": "doc_nhiet_do", "arguments": ""}}
+            ]}}]}), &mut ra);
+            bo.nap(&json!({"choices": [{"delta": {}, "finish_reason": ly_do}]}), &mut ra);
+            bo.xong();
+            bo.ket_thuc(&mut ra);
+            let ds: Vec<Value> = serde_json::Deserializer::from_slice(&ra).into_iter()
+                .collect::<Result<_, _>>().expect("NDJSON");
+            assert!(ds.iter().all(|v| v["message"].get("tool_calls").is_none()));
+            let cuoi = ds.last().expect("dòng cuối");
+            assert_eq!(cuoi["done"], true);
+            assert_eq!(cuoi["done_reason"], ly_do);
+        }
+    }
+
+    #[tokio::test]
+    async fn luong_khong_phat_loi_goi_khi_nguon_ngat_sinh() {
+        for ly_do in ["length", "content_filter", "tool_calls"] {
+            let dau = json!({"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "id": "a", "function": {"name": "doc_nhiet_do", "arguments": ""}}
+            ]}}]});
+            let cuoi = json!({"choices": [{"delta": {}, "finish_reason": ly_do}]});
+            let nguon = Body::from(format!("data: {dau}\n\ndata: {cuoi}\n\ndata: [DONE]\n\n"));
+            let luong = luong_su_kien(nguon, BoDich::moi("m", true));
+            let ra = to_bytes(Body::from_stream(luong), 1 << 20).await.expect("đọc luồng");
+            let ds: Vec<Value> = std::str::from_utf8(&ra).expect("UTF-8").lines()
+                .filter(|d| d.starts_with('{'))
+                .map(|d| serde_json::from_str(d).expect("JSON")).collect();
+            let goi: Vec<_> = ds.iter().filter_map(|v| v["message"].get("tool_calls")).collect();
+            let dong_cuoi = ds.last().expect("dòng cuối");
+            assert_eq!(dong_cuoi["done"], true);
+            if ly_do == "tool_calls" {
+                assert_eq!(goi.len(), 1);
+                assert_eq!(goi[0][0]["function"]["arguments"], json!({}));
+                assert_eq!(dong_cuoi["done_reason"], "stop");
+            } else {
+                assert!(goi.is_empty(), "{ly_do}");
+                assert_eq!(dong_cuoi["done_reason"], ly_do);
+            }
+        }
+    }
+
+    #[test]
+    fn khong_phat_loi_goi_khi_nguon_ngat_sinh_khong_stream() {
+        for ly_do in ["length", "content_filter", "tool_calls"] {
+            let khuc = thanh_mot_khuc(json!({"choices": [{"index": 0, "message": {
+                "role": "assistant", "content": null, "tool_calls": [
+                    {"id": "a", "type": "function", "function": {"name": "doc_nhiet_do", "arguments": ""}}
+                ]
+            }, "finish_reason": ly_do}]})).expect("phản hồi chat");
+            let mut bo = BoDich::moi("m", false);
+            let mut ra = bo.mo_dau();
+            bo.nap(&khuc, &mut ra);
+            bo.xong();
+            assert!(!bo.hong());
+            let goi = bo.cac_loi_goi().expect("lời gọi");
+            let tin = bo.khung(&bo.chu, true);
+            if ly_do == "tool_calls" {
+                assert_eq!(goi.len(), 1);
+                assert_eq!(goi[0]["function"]["arguments"], json!({}));
+                assert_eq!(tin["done_reason"], "stop");
+            } else {
+                assert!(goi.is_empty(), "{ly_do}");
+                assert_eq!(tin["done_reason"], ly_do);
+            }
+        }
+    }
+
+    #[test]
+    fn giu_loi_goi_da_xong_khi_nguon_ngat_sinh() {
+        for ly_do in ["length", "content_filter"] {
+            // Lời gọi đầu đã xong khi nguồn chuyển sang lời gọi thứ hai,
+            // lời gọi thứ hai còn dở khi lượt bị cắt.
+            let mut bo = BoDich::moi("m", false);
+            let mut ra = bo.mo_dau();
+            for (so, id, phong) in [(0, "a", "khach"), (1, "b", "ngu")] {
+                bo.nap(&json!({"choices": [{"delta": {"tool_calls": [
+                    {"index": so, "id": id, "function": {"name": "doc_nhiet_do",
+                        "arguments": format!("{{\"phong\":\"{phong}\"}}")}}
+                ]}}]}), &mut ra);
+            }
+            bo.nap(&json!({"choices": [{"delta": {}, "finish_reason": ly_do}]}), &mut ra);
+            bo.xong();
+            let goi = bo.cac_loi_goi().expect("lời gọi");
+            assert_eq!(goi.len(), 1, "{ly_do}");
+            assert_eq!(goi[0]["id"], "a");
+            assert_eq!(goi[0]["function"]["index"], 0);
+            assert_eq!(goi[0]["function"]["arguments"], json!({"phong": "khach"}));
+            assert_eq!(bo.khung("", true)["done_reason"], ly_do);
+
+            // Một lời gọi duy nhất đã xong, nguồn hết token ở phần chữ sau.
+            let mut bo = BoDich::moi("m", false);
+            let mut ra = bo.mo_dau();
+            bo.nap(&json!({"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "id": "a", "function": {"name": "doc_nhiet_do",
+                    "arguments": "{\"phong\":\"khach\"}"}}
+            ]}}]}), &mut ra);
+            bo.nap(&json!({"choices": [{"delta": {"content": "Đang đọc"}}]}), &mut ra);
+            bo.nap(&json!({"choices": [{"delta": {}, "finish_reason": ly_do}]}), &mut ra);
+            bo.xong();
+            let goi = bo.cac_loi_goi().expect("lời gọi");
+            assert_eq!(goi.len(), 1, "{ly_do}");
+            assert_eq!(goi[0]["id"], "a");
+        }
+    }
+
+    #[test]
+    fn loi_goi_khong_tham_so_khi_nguon_hoan_tat() {
+        let mut bo = BoDich::moi("m", true);
+        let mut ra = bo.mo_dau();
+        bo.nap(&json!({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "a", "function": {"name": "doc_nhiet_do", "arguments": ""}}
+        ]}}]}), &mut ra);
+        bo.nap(&json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}), &mut ra);
+        bo.xong();
+        bo.ket_thuc(&mut ra);
+        let ds: Vec<Value> = serde_json::Deserializer::from_slice(&ra).into_iter()
+            .collect::<Result<_, _>>().expect("NDJSON");
+        let goi = ds.iter().find_map(|v| v["message"].get("tool_calls")).expect("lời gọi");
+        assert_eq!(goi[0]["function"]["arguments"], json!({}));
+        assert_eq!(ds.last().expect("dòng cuối")["done"], true);
+    }
+
+    #[tokio::test]
+    async fn luong_tra_loi_tu_choi_thanh_chu() {
+        let nguon = Body::from(concat!(
+            "data: {\"choices\":[{\"delta\":{\"refusal\":\"Không \"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"\",\"refusal\":\"thể.\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        ));
+        let luong = luong_su_kien(nguon, BoDich::moi("m", true));
+        let ra = to_bytes(Body::from_stream(luong), 1 << 20).await.expect("đọc luồng");
+        let ds: Vec<Value> = std::str::from_utf8(&ra).expect("UTF-8").lines()
+            .filter(|d| d.starts_with('{'))
+            .map(|d| serde_json::from_str(d).expect("JSON")).collect();
+        let chu: String = ds.iter().filter_map(|v| v["message"]["content"].as_str()).collect();
+        assert_eq!(chu, "Không thể.");
+        assert_eq!(ds.last().expect("dòng cuối")["done"], true);
+    }
+
+    #[test]
+    fn khong_bo_im_tuy_chon_lay_mau() {
+        let mut yc = json!({"model": "m", "messages": [{"role": "user", "content": "Thử"}],
+            "options": {"top_p": 0.8, "temperature": 0.2, "seed": 7}});
+        let chat = thanh_chat(&yc).expect("tuỳ chọn được hỗ trợ");
+        assert_eq!(chat["top_p"], 0.8);
+        assert_eq!(chat["temperature"], 0.2);
+        assert_eq!(chat["seed"], 7);
+        for k in ["top_k", "min_p", "repeat_penalty"] {
+            yc["options"] = json!({(k): 1});
+            let e = thanh_chat(&yc).expect_err("phải báo tuỳ chọn không hỗ trợ");
+            assert_eq!((e.ma, e.code.as_deref()), (400, Some("invalid_request")));
+        }
     }
 }
