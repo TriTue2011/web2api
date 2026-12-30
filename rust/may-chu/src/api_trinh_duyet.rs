@@ -1196,6 +1196,18 @@ async fn xu_ly_xem_trinh_duyet(
     }
 
     let than = doc_than_tuy_chon(state, req).await?;
+    let tai_khoan_id = match than.get("tai_khoan_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
+        Some(_) => {
+            return Err(LoiApi::new(
+                400_u16,
+                "Trường «tai_khoan_id» phải là chuỗi không rỗng",
+                Some("invalid_request_error"),
+                None,
+            ));
+        }
+    };
 
     let kq_tt = goi_dv_json(
         state,
@@ -1279,7 +1291,7 @@ async fn xu_ly_xem_trinh_duyet(
         format!("{host_ghim}:{port_ghim}")
     };
     // Mở từ một tài khoản thì cửa sổ của đúng tài khoản đó phải nằm trên cùng.
-    if let Some(id) = than.get("tai_khoan_id").and_then(Value::as_str) {
+    if let Some(id) = tai_khoan_id {
         let ban_ghi = crate::api_tai_khoan::kho_tk::tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), id)?
             .ok_or_else(|| LoiApi::new(404_u16, "Không tìm thấy tài khoản.", Some("not_found_error"), None))?;
         crate::api_tai_khoan::may_dang_nhap::dua_len_tren(state, &ban_ghi).await;
@@ -1500,7 +1512,7 @@ async fn xu_ly_dong_trinh_duyet(
     let chi_xem = module == MAY_DANG_NHAP_ID && state.api_trinh_duyet.tim_ho_so(module, ho_so) == Some(true);
     state.api_trinh_duyet.thu_hoi_ho_so(module, ho_so);
     if chi_xem {
-        ghi_ho_so(state, module, ho_so, "dong", true, &format!("Thu hồi quyền xem hồ sơ {ho_so} ({module})"));
+        ghi_ho_so(state, module, ho_so, "thu_hoi_quyen_xem", true, &format!("Thu hồi quyền xem hồ sơ {ho_so} ({module})"));
         return Err(LoiApi::new(
             501_u16,
             "Quyền xem đã bị thu hồi. Hồ sơ chỉ xem không có trình duyệt riêng để đóng.",
