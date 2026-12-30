@@ -8,6 +8,7 @@
 //!
 //! Có hai hàng đợi: hàng đợi của phiên (các bài còn lại của playlist đang phát, dịch vụ giữ) và hàng đợi chung của nhà (tích hợp trong
 //! Home Assistant giữ, thẻ trên điện thoại và trang này cùng sửa một chỗ). Chuyển bài phải đi đúng hàng đợi của phiên đang phát.
+//! Module không giữ trạng thái riêng để đoán phiên thuộc hàng đợi nào.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -367,8 +368,13 @@ impl YouTube {
         let ds = ds_chu(&p["output_entity_ids"]);
         let loa = self.kiem_loa(&ds).await?;
         let het = if buoc > 0 { "Đã hết hàng đợi, không còn bài kế" } else { "Đang ở đầu hàng đợi, không còn bài trước" };
-        // Phiên hàng đợi chung có queue rỗng; phiên riêng và playlist giữ các bài của mình trong queue.
-        if p["queue"]["items"].as_array().is_some_and(Vec::is_empty) {
+        // Chỉ phiên trùng mã với hàng đợi chung mới chuyển bài ở hàng chung; không xác minh được thì coi là phiên riêng.
+        let chung = loa.hang_doi(None).await.ok();
+        let la_chung = chung.as_ref().is_some_and(|v| {
+            let ma = p["session_id"].as_str();
+            ma.is_some() && (v["queue"]["session_id"].as_str() == ma || v["session_id"].as_str() == ma)
+        });
+        if la_chung {
             let v = loa.hang_doi(Some(json!({"action": if buoc > 0 { "next" } else { "prev" }}))).await?;
             if !v["item"].is_object() {
                 return Err(format!("{het}."));

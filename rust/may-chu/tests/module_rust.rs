@@ -618,16 +618,10 @@ struct NhacPhienGia {
 impl NhacPhienGia {
     fn phien(loa: &str, bai: &str) -> Value {
         let muc = json!({"source": "youtube", "id": bai, "title": "Bài thử"});
-        // Loa khách trong máy giả phát hàng đợi chung nên queue của phiên rỗng; loa khác là phiên riêng giữ bài trong queue.
-        let queue = if loa == "khach" {
-            json!({"index": -1, "items": []})
-        } else {
-            json!({"index": 0, "items": [muc.clone()]})
-        };
         json!({
-            "session_id": loa, "state": "playing", "item": muc,
+            "session_id": loa, "state": "playing", "item": muc.clone(),
             "output_entity_ids": [format!("media_player.{loa}")],
-            "queue": queue
+            "queue": {"index": 0, "items": [muc]}
         })
     }
 
@@ -637,7 +631,7 @@ impl NhacPhienGia {
             {"uid": "mot", "source": "youtube", "id": "aaaaaaaaaaa", "title": "Bài một"},
             {"uid": "hai", "source": "youtube", "id": "bbbbbbbbbbb", "title": "Bài hai"}
         ]);
-        json!({"queue": {"current": ds[i]["uid"], "items": ds}, "item": ds[i]})
+        json!({"queue": {"session_id": "khach", "current": ds[i]["uid"], "items": ds}, "item": ds[i]})
     }
 }
 
