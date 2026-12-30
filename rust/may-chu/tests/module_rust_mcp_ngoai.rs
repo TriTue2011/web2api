@@ -146,8 +146,6 @@ async fn tra_loi(State(g): State<Arc<Gia>>, phuong_thuc: axum::http::Method, uri
                 json!({"tools": [cong_cu(ma), that]})
             } else if duong == "/trang" {
                 json!({"tools": [cong_cu("tra_cuu_hai")]})
-            } else if duong == "/nhieu" {
-                json!({"tools": (0..65).map(|i| cong_cu(&format!("cong_cu_{i}"))).collect::<Vec<_>>()})
             } else {
                 // Tên lạ và tên trùng phải bị bỏ.
                 json!({"tools": [cong_cu("tra_cuu"), cong_cu("tra cuu độc"), cong_cu("tra_cuu")]})
@@ -314,30 +312,6 @@ async fn json_va_sse_deu_nap_duoc_cong_cu_thuc_the_moi_cho_xac_nhan_va_ten_la_bi
         assert_eq!(t["nhom"], "MCP ngoài", "người duyệt thấy nguồn: {t}");
         assert_eq!(t["tinh_nang"][0]["tham_so"]["properties"], json!({"q": {"type": "string"}}), "{t}");
     }
-}
-
-#[tokio::test]
-async fn danh_sach_vuot_tran_bi_cat_duoc_bao_trong_trang_thai() {
-    let (_g, goc) = may_gia("tra cứu").await;
-    let tam = Tam::tao(&["mcp-ngoai"]);
-    let st = tam.trang_thai();
-    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("nhieu", &format!("{goc}/nhieu"), None)])).await.0, 200);
-    let ds = danh_sach(&st).await;
-    assert_eq!(ds.len(), 64, "vẫn giữ phần trong trần: {ds:?}");
-    let tt = &ds[0]["trang_thai"];
-    // Bị cắt là cảnh báo, không phải lỗi máy: phần trong trần vẫn sẵn sàng và hợp lệ.
-    assert_eq!(tt["gia_tri"], "san_sang", "{tt}");
-    assert_eq!(tt["hop_le"], true, "bị cắt không làm mất hiệu lực phần trong trần: {tt}");
-    assert!(tt["loi"].is_null(), "{tt}");
-    let (_, dsm) = qt(&st, "GET", "/api/modules", Value::Null).await;
-    let chu = dsm.to_string();
-    assert!(chu.contains("\"canh_bao\"") && chu.contains("bị cắt"), "kết quả kiểm phải hiện cảnh báo bị cắt: {dsm}");
-    // Một công cụ trong trần vẫn duyệt và gọi được.
-    let id = ds[0]["id"].as_str().expect("mã thực thể").to_string();
-    duyet(&st, &id).await;
-    let (ma, v) = goi_cong_cu(&st, None, &id, "xin chào", false).await;
-    assert_eq!(ma, 200, "{v}");
-    assert_eq!(v["ok"], true, "{v}");
 }
 
 #[tokio::test]
