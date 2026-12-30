@@ -6,7 +6,7 @@
 //! - cảnh báo và tin mất điện gửi thật tới các nơi nhận báo tin; gửi hỏng (mất điện kéo theo mất mạng) thì giữ lại gửi sau;
 //! - «vắng nhà» chỉ khi cảm biến hiện diện nói vậy; cảm biến chuyển động im thì là không rõ, vì người ngồi yên cũng im.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -67,6 +67,28 @@ struct CanhBao {
 struct Tin {
     luc: i64,
     van_ban: String,
+    #[serde(default)]
+    muc: usize,
+    #[serde(default = "khoa_tin_cu")]
+    khoa: Option<String>,
+}
+
+/// Tin trước khi có khoá không xác định được sự cố; tin UPS mới ghi rõ `null`.
+fn khoa_tin_cu() -> Option<String> {
+    Some(String::new())
+}
+
+impl Tin {
+    fn noi_dung_gui(&self, luc: i64) -> String {
+        let mut chu = self.van_ban.clone();
+        if self.khoa.as_deref() == Some("") {
+            chu.push_str(" (tin cũ, sự cố có thể đã kết thúc)");
+        }
+        if luc - self.luc >= 120 {
+            chu.push_str(&format!(" (tin lúc {}, gửi trễ)", gio(self.luc)));
+        }
+        chu
+    }
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
@@ -77,6 +99,22 @@ struct Kho {
     lich_su: Vec<Tin>,
     hang_doi: Vec<Tin>,
     dien: nut::So,
+}
+
+#[cfg(test)]
+#[test]
+fn tin_cu_khong_co_khoa_phai_noi_ro_su_co_co_the_da_het() {
+    let cu = json!({"luc": 100, "van_ban": "Sàn ướt"});
+    let mut kho: Kho = serde_json::from_value(json!({"hang_doi": [cu], "lich_su": [cu]})).unwrap();
+    let khoa = "Bếp\u{1f}rò nước";
+    kho.hang_doi.retain(|t| t.khoa.as_deref() != Some(khoa));
+    let kho: Kho = serde_json::from_value(serde_json::to_value(kho).unwrap()).unwrap();
+    assert_eq!(kho.hang_doi.len(), 1);
+    assert!(kho.hang_doi.contains(&kho.lich_su[0]));
+    assert_eq!(kho.hang_doi[0].noi_dung_gui(110), "Sàn ướt (tin cũ, sự cố có thể đã kết thúc)");
+    let ups = Tin { luc: 100, van_ban: "Mất điện".into(), khoa: None, muc: 3 };
+    let ups: Tin = serde_json::from_value(serde_json::to_value(ups).unwrap()).unwrap();
+    assert_eq!(ups.noi_dung_gui(110), "Mất điện");
 }
 
 /// Mã gọn của một tên: «Đi ngủ» thành «di-ngu».
@@ -151,14 +189,20 @@ impl Kho {
         Bao::Gui
     }
 
-    fn xep(&mut self, van_ban: String, luc: i64) {
-        let tin = Tin { luc, van_ban };
+    /// Phải đủ chỗ cho cả lượt, không bỏ tin đã hẹn gửi.
+    fn du_cho(&self, so_tin: usize) -> Result<(), String> {
+        if self.hang_doi.len() + so_tin > HANG_DOI_TOI_DA {
+            return Err("Hàng đợi tin báo đã đầy.".into());
+        }
+        Ok(())
+    }
+
+    fn xep(&mut self, van_ban: String, luc: i64, khoa: Option<String>, muc: usize) {
+        let tin = Tin { luc, van_ban, khoa, muc };
         self.lich_su.push(tin.clone());
         self.hang_doi.push(tin);
-        for (ds, tran) in [(&mut self.lich_su, LICH_SU_TOI_DA), (&mut self.hang_doi, HANG_DOI_TOI_DA)] {
-            let thua = ds.len().saturating_sub(tran);
-            ds.drain(..thua);
-        }
+        let thua = self.lich_su.len().saturating_sub(LICH_SU_TOI_DA);
+        self.lich_su.drain(..thua);
     }
 }
 
@@ -168,7 +212,8 @@ struct Than {
     nha: CongNha,
     nut: Option<(String, SocketAddr)>,
     kho: KhoTep<Kho>,
-    ups: Mutex<Option<(i64, Result<nut::Bien, String>)>>,
+    /// Mẫu đọc gần nhất và kết quả kiểm sức khoẻ sau khi lưu.
+    ups: Mutex<Option<((i64, Result<nut::Bien, String>), Result<(), String>)>>,
     dang_chay: Mutex<BTreeSet<String>>,
     dang_gui: tokio::sync::Mutex<()>,
 }
@@ -265,8 +310,7 @@ impl Than {
                 k.hang_doi.first().cloned()
             })?;
             let Some(tin) = dau else { return Ok(()) };
-            let tre = (luc - tin.luc >= 120).then(|| format!(" (tin lúc {}, gửi trễ)", gio(tin.luc)));
-            self.nha.bao(&self.id, &format!("{}{}", tin.van_ban, tre.unwrap_or_default())).await?;
+            self.nha.bao(&self.id, &tin.noi_dung_gui(luc)).await?;
             self.kho.sua(|k| {
                 if let Some(i) = k.hang_doi.iter().position(|t| *t == tin) {
                     k.hang_doi.remove(i);
@@ -277,27 +321,84 @@ impl Than {
 
     async fn canh(&self) {
         let mut thu_luc: Option<Instant> = None;
+        let mut theo_doi = None;
+        let mut cho_ghi = VecDeque::new();
         loop {
             let mut co_tin = false;
             if let Some((ups, may)) = &self.nut {
                 let kq = nut::doc(ups, *may).await;
                 let luc = unix_now_secs();
-                let moi = self.kho.sua(|k| {
-                    let tin = nut::buoc(&mut k.dien, kq.as_ref().ok(), luc, NHA);
-                    let co = !tin.is_empty();
-                    tin.into_iter().for_each(|t| k.xep(t, luc));
-                    co
-                });
-                co_tin = moi.unwrap_or(false);
-                *khoa(&self.ups) = Some((luc, kq));
-            }
-            if co_tin || thu_luc.is_none_or(|t| t.elapsed() >= GUI_LAI) {
-                if let Err(e) = self.day_hang_doi().await {
-                    tracing::warn!(module = %self.id, loi = %e, "chưa gửi được tin báo, sẽ thử lại");
+                if theo_doi.is_none() {
+                    theo_doi = self.kho.doc().ok().map(|k| k.dien);
                 }
-                thu_luc = Some(Instant::now());
+                if let Some(dien) = &mut theo_doi {
+                    let tin = nut::buoc(dien, kq.as_ref().ok(), luc, NHA);
+                    // Chỉ cần giữ trạng thái mới nhất giữa hai lô có tin.
+                    if cho_ghi.back().is_some_and(|(_, cu, _): &(nut::So, Vec<String>, i64)| cu.is_empty()) {
+                        cho_ghi.pop_back();
+                    }
+                    cho_ghi.push_back((dien.clone(), tin, luc));
+                }
+                let mut da_vet = false;
+                loop {
+                    let moi = self.kho.sua(|k| {
+                        let Some((dien, tin, khi)) = cho_ghi.front() else { return Ok(false) };
+                        k.du_cho(tin.len())?;
+                        k.dien = dien.clone();
+                        for t in tin {
+                            k.xep(t.clone(), *khi, None, 3);
+                        }
+                        Ok::<_, String>(!tin.is_empty())
+                    });
+                    match moi {
+                        Ok(Ok(co)) => {
+                            cho_ghi.pop_front();
+                            co_tin |= co;
+                            if !cho_ghi.is_empty() {
+                                continue;
+                            }
+                        }
+                        Ok(Err(_)) if !da_vet && thu_luc.is_none_or(|t| t.elapsed() >= GUI_LAI) => {
+                            da_vet = true;
+                            let truoc = self.kho.doc().map(|k| k.hang_doi.len()).unwrap_or(0);
+                            if let Err(e) = self.day_hang_doi().await {
+                                tracing::warn!(module = %self.id, loi = %e, "chưa gửi được tin báo, sẽ thử lại");
+                            }
+                            // Gửi được một phần thì hàng đã có chỗ: thử lưu lô đầu ngay,
+                            // không để hẹn gửi lại chặn việc lưu. Chỉ hẹn GUI_LAI khi không tiến triển.
+                            let sau = self.kho.doc().map(|k| k.hang_doi.len()).unwrap_or(0);
+                            thu_luc = if sau < truoc { None } else { Some(Instant::now()) };
+                            continue;
+                        }
+                        Ok(Err(_)) | Err(_) => {}
+                    }
+                    let suc_khoe = if theo_doi.is_none() || !cho_ghi.is_empty() {
+                        Err("chưa lưu được trạng thái và tin báo vào kho".into())
+                    } else {
+                        kq.as_ref().map(|_| ()).map_err(Clone::clone)
+                    };
+                    *khoa(&self.ups) = Some(((luc, kq), suc_khoe));
+                    break;
+                }
             }
-            tokio::time::sleep(NHIP_UPS).await;
+            let mut gui_duoc = false;
+            let mut tien = false;
+            if co_tin || thu_luc.is_none_or(|t| t.elapsed() >= GUI_LAI) {
+                let truoc = self.kho.doc().map(|k| k.hang_doi.len()).unwrap_or(0);
+                match self.day_hang_doi().await {
+                    Ok(()) => gui_duoc = true,
+                    Err(e) => tracing::warn!(module = %self.id, loi = %e, "chưa gửi được tin báo, sẽ thử lại"),
+                }
+                let sau = self.kho.doc().map(|k| k.hang_doi.len()).unwrap_or(0);
+                tien = sau < truoc;
+                // Lượt gửi tiến triển một phần, hoặc vừa lưu được lô mới, thì vòng sau
+                // thử lưu và gửi tiếp ngay; GUI_LAI chỉ hẹn lại khi gửi không tiến triển.
+                thu_luc = if !gui_duoc && (tien || co_tin) { None } else { Some(Instant::now()) };
+            }
+            // Vừa gửi được (kể cả một phần) mà còn lô chưa lưu thì lưu tiếp ngay.
+            if !((gui_duoc || tien) && !cho_ghi.is_empty()) {
+                tokio::time::sleep(NHIP_UPS).await;
+            }
         }
     }
 
@@ -396,12 +497,19 @@ impl Than {
         }
         let luc = unix_now_secs();
         let kq = self.kho.sua(|k| {
+            // Khi đầy, thử trên bản sao để tin bị từ chối không đổi cảnh báo.
+            if k.hang_doi.len() >= HANG_DOI_TOI_DA
+                && matches!(k.clone().bao(&thiet_bi, &loai, muc, &noi_dung, luc), Bao::Gui)
+            {
+                k.du_cho(1)?;
+            }
             let kq = k.bao(&thiet_bi, &loai, muc, &noi_dung, luc);
             if matches!(kq, Bao::Gui) {
-                k.xep(format!("{} {thiet_bi}: {noi_dung}", MUC_DO[muc].1), luc);
+                let khoa = format!("{thiet_bi}\u{1f}{loai}");
+                k.xep(format!("{} {thiet_bi}: {noi_dung}", MUC_DO[muc].1), luc, Some(khoa), muc);
             }
-            kq
-        })?;
+            Ok::<_, String>(kq)
+        })??;
         match kq {
             Bao::Gom(con) => Ok(json!({"ok": true, "trang_thai": "da_gom", "nhac_lai_sau_giay": con})),
             Bao::Gui => Ok(match self.day_hang_doi().await {
@@ -473,7 +581,10 @@ impl Than {
             ("canh_bao", "gui") => self.gui_canh_bao(ts).await,
             ("canh_bao", "het") => {
                 let khoa = format!("{}\u{1f}{}", sach(chu("thiet_bi"), 120), sach(chu("loai"), 60));
-                let co = self.kho.sua(|k| k.canh_bao.remove(&khoa).is_some())?;
+                let co = self.kho.sua(|k| {
+                    k.hang_doi.retain(|t| t.khoa.as_ref() != Some(&khoa));
+                    k.canh_bao.remove(&khoa).is_some()
+                })?;
                 Ok(json!({"ok": true, "dang_bao_truoc_do": co}))
             }
             ("canh_bao", "dang_bao") => self.kho.sua(|k| {
@@ -492,8 +603,9 @@ impl Than {
                 Err(e) => Err(format!("Chưa gửi được: {}. Đặt nơi nhận bằng «dat_noi_nhan».", e.trim_end_matches('.'))),
             },
             ("ngoi_nha", "co_nguoi") => {
-                let (ds, _) = self.nha.thiet_bi().await?;
+                let (ds, loi) = self.nha.thiet_bi().await?;
                 let (kq, ai) = co_nguoi(&ds);
+                let kq = kq.filter(|co| *co || loi.is_empty());
                 let (ma, cau) = match kq {
                     Some(true) => ("co", "Có người ở nhà."),
                     Some(false) => ("vang", "Mọi cảm biến hiện diện đều báo không có người."),
@@ -517,7 +629,7 @@ impl Than {
                 Ok((n, 0)) => ok(format!("{n} đang báo")),
                 Ok((n, c)) => ok(format!("{n} đang báo, {c} tin chưa gửi được")),
             },
-            "dien" => match khoa(&self.ups).as_ref()? {
+            "dien" => match &khoa(&self.ups).as_ref()?.0 {
                 (luc, Ok(d)) => json!({"gia_tri": nut::tom_tat(d), "don_vi": null, "luc": ghi_iso_utc_secs(*luc), "hop_le": true}),
                 (_, Err(e)) => {
                     let mut v = hong(format!("Không đọc được bộ lưu điện: {e}."));
