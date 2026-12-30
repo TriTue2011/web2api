@@ -220,9 +220,7 @@ impl So {
     }
 
     pub fn nhan(&mut self, ds: Vec<Mat>, camera: &str, muc: &Muc, luc: f64) -> Vec<Value> {
-        // Dịch vụ trả trùng một hộp (cùng vị trí, cùng véc-tơ) thì đó là một mặt, không đếm hai lần.
-        let mut da = BTreeSet::new();
-        ds.into_iter().filter(|m| da.insert((m.hop.clone(), m.vector_b64.clone()))).map(|m| self.nhan_mot(m, camera, muc, luc)).collect()
+        ds.into_iter().map(|m| self.nhan_mot(m, camera, muc, luc)).collect()
     }
 
     fn nhan_mot(&mut self, m: Mat, camera: &str, muc: &Muc, luc: f64) -> Value {
@@ -437,15 +435,6 @@ mod tests {
         assert_eq!(so.mat_la.iter().map(|c| c.lan_cuoi).collect::<Vec<_>>(), [11.0, 12.0]);
         so.don(&MUC, 111.5);
         assert_eq!(so.mat_la.len(), 1);
-    }
-
-    #[test]
-    fn hop_trung_trong_mot_anh_chi_dem_mot_lan() {
-        let mut so = So::default();
-        let ds = so.nhan(vec![mat(0, 100.0, 1), mat(0, 100.0, 1)], "cam", &MUC, 1.0);
-        assert_eq!(ds.len(), 1);
-        assert_eq!(so.xem_mat_la()[0]["so_lan"], 1);
-        assert_eq!(so.su_kien.len(), 1);
     }
 
     #[test]
