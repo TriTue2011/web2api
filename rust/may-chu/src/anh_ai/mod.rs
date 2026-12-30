@@ -123,15 +123,7 @@ impl CauHinhAnh {
             account_id,
             khoa,
             cho_phep_loopback: cau_hinh.cho_phep_loopback,
-            // `het_gio_giay` chưa khai ở tầng kiểm cấu hình nên bị từ chối 400
-            // trước khi tới đây; dùng `goc_thu` (trường ẩn chỉ bộ kiểm thử đặt
-            // được, đã khai sẵn) làm dấu rút hạn xuống 1 giây cho máy custom
-            // để thử đường hết hạn, cấu hình thật không có trường này.
-            het_gio: if nha == Nha::Custom && cau_hinh.cho_phep_loopback && chu("goc_thu").is_some() {
-                Duration::from_secs(1)
-            } else {
-                Duration::from_secs(cau_hinh.phan_hoi_toi_da_giay)
-            },
+            het_gio: Duration::from_secs(cau_hinh.phan_hoi_toi_da_giay),
             tran_byte: cau_hinh.phan_hoi_toi_da_bytes(),
         })
     }
@@ -238,10 +230,6 @@ impl AnhAi {
 
     fn doc_dem(&self, url: &str) -> Option<Arc<Value>> {
         self.khoa_tt().dem.get(url).filter(|(luc, _)| luc.elapsed().as_secs() < DEM_GIAY).map(|(_, v)| v.clone())
-    }
-
-    fn xoa_dem(&self, url: &str) {
-        self.khoa_tt().dem.remove(url);
     }
 
     fn ghi_dem(&self, url: &str, v: Value) -> Arc<Value> {
@@ -412,11 +400,7 @@ impl AnhAi {
                 }
             };
             match kq {
-                Ok((moi, _)) if moi.is_empty() && anh.is_empty() => return Err(LoiApi::new(502, format!("{} không trả ảnh nào.", self.cfg.ten), Some("api_error"), Some("no_image"))),
-                Ok((moi, _)) if moi.is_empty() => {
-                    thieu = Some(format!("Chỉ vẽ được {}/{tong} ảnh: nhà cung cấp không trả thêm ảnh.", anh.len()));
-                    break;
-                }
+                Ok((moi, _)) if moi.is_empty() => return Err(LoiApi::new(502, format!("{} không trả ảnh nào.", self.cfg.ten), Some("api_error"), Some("no_image"))),
                 Ok((moi, Some(e))) => {
                     anh.extend(moi);
                     if anh.len() < tong {
