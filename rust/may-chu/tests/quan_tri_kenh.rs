@@ -1031,6 +1031,23 @@ async fn kenh_vao_du_6_tuyen_nguoi_lenh_la_va_kho_hong() {
     assert_eq!(j_them["nguoi_id"], "nguoi_1");
     assert_eq!(j_them["vai"], "nguoi_dung");
 
+    // Vai đúng khuôn nhưng không được hỗ trợ không được ghi đè vai cũ.
+    let (ma, _, j_sai_vai) = goi_json(
+        &app,
+        yeu_cau("PUT", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin_hdr),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dun" }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::BAD_REQUEST);
+    assert_eq!(j_sai_vai["error"]["code"], "invalid_request");
+    let (ma, _, j_giu_vai) = goi_trong(
+        &app,
+        yeu_cau("GET", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin_hdr),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j_giu_vai, json!([j_them]));
+
     let (ma, _, _) = goi_json(
         &app,
         yeu_cau("PUT", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin_hdr),

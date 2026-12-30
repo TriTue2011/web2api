@@ -403,17 +403,42 @@ fn trich_chuoi_json(s: &str, tu: usize) -> Option<String> {
     let colon = s[tu..].find(':')? + tu;
     let q1 = s[colon + 1..].find('"')? + colon + 1;
     let mut out = String::new();
-    let mut escaped = false;
-    for ch in s[q1 + 1..].chars() {
-        if escaped {
-            out.push(ch);
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            return Some(out);
-        } else {
-            out.push(ch);
+    let mut chars = s[q1 + 1..].chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'b' => out.push('\u{8}'),
+                'f' => out.push('\u{c}'),
+                'u' => {
+                    let doc4 = |chars: &mut std::str::Chars<'_>| -> Option<u32> {
+                        let mut v = 0_u32;
+                        for _ in 0..4 {
+                            v = v * 16 + chars.next()?.to_digit(16)?;
+                        }
+                        Some(v)
+                    };
+                    let mut cp = doc4(&mut chars)?;
+                    if (0xD800..0xDC00).contains(&cp) {
+                        // Cặp thay thế (surrogate pair).
+                        if chars.next()? != '\\' || chars.next()? != 'u' {
+                            return None;
+                        }
+                        let lo = doc4(&mut chars)?;
+                        if !(0xDC00..0xE000).contains(&lo) {
+                            return None;
+                        }
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    }
+                    out.push(char::from_u32(cp)?);
+                }
+                c @ ('"' | '\\' | '/') => out.push(c),
+                _ => return None,
+            },
+            _ => out.push(ch),
         }
     }
     None
@@ -442,7 +467,8 @@ pub(super) fn ghi_goi_v2<W: Write>(mat_khau: &str, ds_tep: &[TepNguon<'_>], ra: 
         if tep.duong_dan_tuong_doi == "manifest.json" {
             return Err(LoiGoi::NoiDung("tên tệp trùng manifest.json".into()));
         }
-        if !da_thay.insert(rel_chuan) {
+        // Cùng quy tắc với bộ đọc: trùng không phân biệt hoa thường thì từ chối ngay khi ghi.
+        if !da_thay.insert(rel_chuan.to_string_lossy().to_lowercase()) {
             return Err(LoiGoi::NoiDung("trùng đường dẫn trong gói".into()));
         }
         let meta = fs::symlink_metadata(tep.duong_dan_thuc).map_err(LoiGoi::Dia)?;
@@ -548,6 +574,34 @@ impl<R: Read> Read for LuongDocGiaiMa<R> {
     }
 }
 
+/// Thư mục khôi phục chỉ chủ sở hữu đi qua được (0700 trên Unix).
+fn tao_thu_muc_rieng(duong: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut b = fs::DirBuilder::new();
+        b.recursive(true).mode(0o700);
+        match b.create(duong) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(duong)
+}
+
+/// Tệp khôi phục chỉ chủ sở hữu đọc được (0600 trên Unix), kể cả bí mật module.
+fn tao_tep_rieng(duong: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(duong)
+    }
+    #[cfg(not(unix))]
+    File::create(duong)
+}
+
 fn mo_goi_v2_noi_bo<R: Read>(mat_khau: &str, vao: R, thu_muc_dich: &Path, tran_tong_co: u64) -> Result<(), LoiGoi> {
     let doc_ma = DocMa::moi(vao, mat_khau).map_err(LoiGoi::from)?;
     // Bọc `DocMa` để mọi lỗi đọc/giải mã ở tầng giải mã (sai mật khẩu, sửa byte, cắt cụt, đổi chỗ khúc) luôn quy về `KhongMoDuoc`.
@@ -593,9 +647,9 @@ fn mo_goi_v2_noi_bo<R: Read>(mat_khau: &str, vao: R, thu_muc_dich: &Path, tran_t
 
         let dich = thu_muc_dich.join(&rel_path);
         if let Some(cha) = dich.parent() {
-            fs::create_dir_all(cha).map_err(LoiGoi::Dia)?;
+            tao_thu_muc_rieng(cha).map_err(LoiGoi::Dia)?;
         }
-        let mut f = File::create(&dich).map_err(LoiGoi::Dia)?;
+        let mut f = tao_tep_rieng(&dich).map_err(LoiGoi::Dia)?;
         let mut hasher = Sha256::new();
         let mut da_ghi = 0_u64;
         loop {
@@ -650,6 +704,57 @@ mod tests {
         let mut g = GhiMa::moi(Vec::new(), MK).unwrap();
         g.write_all(ro).unwrap();
         g.xong().unwrap()
+    }
+
+    #[test]
+    fn ghi_goi_tu_choi_hai_ten_chi_khac_hoa_thuong() {
+        let nguon = std::env::temp_dir().join(format!("w2a-nguon-{}", crate::kho_web::sinh_token()));
+        fs::write(&nguon, b"du lieu thu").unwrap();
+        let ds = [
+            TepNguon { duong_dan_tuong_doi: "camera/Anh.jpg", duong_dan_thuc: &nguon },
+            TepNguon { duong_dan_tuong_doi: "camera/anh.jpg", duong_dan_thuc: &nguon },
+        ];
+        let mut ra = Vec::new();
+        let kq = ghi_goi_v2(MK, &ds, &mut ra);
+        fs::remove_file(&nguon).unwrap();
+        assert!(matches!(kq, Err(LoiGoi::NoiDung(ref loi)) if loi == "trùng đường dẫn trong gói"));
+        assert!(ra.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mo_goi_tao_tep_0600_va_thu_muc_0700() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let goc = std::env::temp_dir().join(format!("w2a-quyen-{}", crate::kho_web::sinh_token()));
+        let dich = goc.join("khoi-phuc");
+        fs::create_dir_all(&dich).unwrap();
+        let nguon = goc.join("nguon");
+        fs::write(&nguon, b"du lieu thu").unwrap();
+        let ds = [TepNguon {
+            duong_dan_tuong_doi: "module/du-lieu/tep-thu",
+            duong_dan_thuc: &nguon,
+        }];
+        let goi = ghi_goi_v2(MK, &ds, Vec::new()).unwrap();
+        mo_goi_v2(MK, goi.as_slice(), &dich, 1024).unwrap();
+        let quyen = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(quyen(&dich.join("module")), 0o700);
+        assert_eq!(quyen(&dich.join("module/du-lieu")), 0o700);
+        let tep = dich.join("module/du-lieu/tep-thu");
+        assert_eq!(quyen(&tep), 0o600);
+        assert_eq!(fs::read(tep).unwrap(), b"du lieu thu");
+        fs::remove_dir_all(goc).unwrap();
+    }
+
+    #[test]
+    fn manifest_doc_dung_xuong_dong_tab_unicode_va_cap_thay_the() {
+        let du_lieu = br#"{"files":[{"ten":"thu\n\t\u0111\uD83D\uDCF7.jpg","co":3,"sha256":"abc"}]}"#;
+        let ds = phan_tich_manifest(du_lieu).unwrap();
+        assert_eq!(ds, vec![MucBanKe {
+            ten: "thu\n\tđ📷.jpg".to_string(),
+            co: 3,
+            sha256: "abc".to_string(),
+        }]);
     }
 
     fn mo(ma: &[u8], mk: &str) -> io::Result<Vec<u8>> {
