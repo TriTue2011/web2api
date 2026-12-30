@@ -575,6 +575,11 @@ impl TrangThai {
 }
 
 /// `agy login` đang chờ địa chỉ quay về. Bỏ đi là giết tiến trình và xoá thư mục tạm của nó.
+fn lay_state(url: &str) -> Option<String> {
+    let q = url.split_once('?')?.1;
+    q.split('&').find_map(|kv| kv.strip_prefix("state=").map(str::to_string)).filter(|v| !v.is_empty())
+}
+
 struct LuotMo {
     con: Child,
     vao: ChildStdin,
@@ -583,6 +588,8 @@ struct LuotMo {
     don: DonCon,
     home: String,
     het: Instant,
+    /// `state` của URL cấp quyền lượt này, để callback lượt cũ không xoá lượt mới.
+    state: Option<String>,
 }
 
 /// HOME vừa tạo cho một lượt nối: chưa nhận vào bể thì xoá khi rời phạm vi.
@@ -764,7 +771,7 @@ impl AgyCli {
                 cho.as_mut().enable();
                 {
                     let _giu = me.doc_nen.lock().await;
-                    me.cap_nhat_han_muc("").await;
+                    me.cap_nhat_han_muc("", &HashSet::new()).await;
                 }
                 // Tài khoản đang bận (thường là đang lấy danh mục model) thì vừa rồi bị bỏ qua: đợi nó rảnh rồi đọc.
                 let con = {
@@ -928,7 +935,7 @@ impl AgyCli {
         .ok()
         .flatten()
         .ok_or("khong_thay_url")?;
-        Ok((LuotMo { con, vao, _ra: doc, don, home: home.to_string(), het: Instant::now() + HAN_MO }, auth_url))
+        Ok((LuotMo { con, vao, _ra: doc, don, home: home.to_string(), het: Instant::now() + HAN_MO, state: None }, auth_url))
     }
 
     /// Đưa URL quay về cho `agy` đang chờ (không bao giờ ghi nó vào log), chờ nó thoát, rồi kiểm lại bằng `login --status`.
@@ -1003,21 +1010,21 @@ impl AgyCli {
 
     /// Đọc `/usage` các tài khoản làm việc có đệm cũ và đang rảnh (không chạy hai agy cùng HOME). Đọc xong thấy cạn thì tài khoản
     /// kế bước vào, nên đọc thêm vài vòng; bể rất lớn mà cạn gần hết thì lượt gọi sau đọc tiếp.
-    async fn cap_nhat_han_muc(&self, model: &str) {
+    async fn cap_nhat_han_muc(&self, model: &str, da_thu: &HashSet<usize>) {
         let mut da_doc = HashSet::new();
         for _ in 0..4 {
-            if !self.doc_vong(model, &mut da_doc).await {
+            if !self.doc_vong(model, da_thu, &mut da_doc).await {
                 return;
             }
         }
     }
 
-    async fn doc_vong(&self, model: &str, da_doc: &mut HashSet<usize>) -> bool {
+    async fn doc_vong(&self, model: &str, da_thu: &HashSet<usize>, da_doc: &mut HashSet<usize>) -> bool {
         let can_doc: Vec<usize> = {
             let mut tt = self.khoa();
             let now = bay_gio();
             let mut v = Vec::new();
-            for i in tt.lam_viec(model) {
+            for i in tt.chua_thu(model, da_thu) {
                 let t = &mut tt.tk[i];
                 if !t.ban && t.can_doc_lai(now, self.cfg.ttl_usage_s) && da_doc.insert(i) {
                     t.ban = true;
@@ -1150,7 +1157,7 @@ impl AgyCli {
         let mut loi_truoc = None;
         let (phan_hoi, usage) = loop {
             drop(self.doc_nen.lock().await);
-            self.cap_nhat_han_muc(&model).await;
+            self.cap_nhat_han_muc(&model, &da_thu).await;
             let giu = match self.muon(&model, &da_thu).await {
                 Ok(g) => g,
                 Err("ban") => {
@@ -1260,7 +1267,13 @@ impl AgyCli {
                         continue;
                     }
                     Err(ma) if ma == "tam_dung" => continue,
-                    Err(ma) => tracing::warn!(tk = giu.chi_so, ma = %ma, "agy: tự đăng nhập lại không thành"),
+                    Err(ma) => {
+                        tracing::warn!(tk = giu.chi_so, ma = %ma, "agy: tự đăng nhập lại không thành");
+                        if con_tk() {
+                            loi_truoc.get_or_insert(loi);
+                            continue;
+                        }
+                    }
                 }
             } else if sau.is_none() && con_tk() {
                 loi_truoc.get_or_insert(loi);
@@ -1579,7 +1592,8 @@ impl AgyCli {
         self.cho_nhan_url(email, luot, home, url)
     }
 
-    fn cho_nhan_url(&self, email: String, luot: LuotMo, home: HomeMoi, url: String) -> Result<Option<String>, LoiApi> {
+    fn cho_nhan_url(&self, email: String, mut luot: LuotMo, home: HomeMoi, url: String) -> Result<Option<String>, LoiApi> {
+        luot.state = lay_state(&url);
         let het = luot.het;
         let ma = Arc::downgrade(&home.1);
         {
@@ -1608,6 +1622,16 @@ impl AgyCli {
 
     async fn nhan_url(&self, email: &str, url: &str) -> Result<(), String> {
         let email = email.trim().to_lowercase();
+        // Callback lượt cũ (state khác) bị từ chối mà không làm mất lượt đang chờ.
+        if let Some(state) = lay_state(url) {
+            let mo = self.khoa_mo();
+            if let Some((l, _)) = mo.get(&email)
+                && let Some(cho) = &l.state
+                && *cho != state
+            {
+                return Err("lượt cấp quyền đã hết hạn".into());
+            }
+        }
         let (luot, mut home) = {
             let tt = self.khoa();
             self.khoa_mo().remove(&email).filter(|(l, h)| {
@@ -1780,7 +1804,8 @@ impl LienKetTaiKhoan for AgyCli {
         if let Some(i) = tt.cua(&email) {
             tt.tk[i].bo = true;
             if self.luu(&tt).is_err() {
-                tt.tk[i].bo = false;
+                // Ghi kho hỏng vẫn giữ bỏ trong bộ nhớ để thôi dùng ngay; không xoá home.
+                tracing::warn!(tk = i, "agy: gỡ tài khoản chưa ghi được kho, vẫn thôi dùng trong bộ nhớ");
                 return;
             }
             if !tt.tk[i].ban {
