@@ -131,35 +131,44 @@ fn ghi_nhan_san(v: &Value, bang: &mut Bang) {
     }
 }
 
+/// Định danh công cụ phải khớp giữa khai báo, lịch sử và lựa chọn.
+fn dinh_danh_cong_cu(duong: &[&str]) -> bool {
+    matches!(duong,
+        ["messages", "tool_calls", "id" | "type"]
+        | ["messages", "tool_calls", "function", "name"]
+        | ["messages", "function_call", "name"]
+        | ["tools" | "tool_choice", "type"]
+        | ["tools" | "tool_choice", "function", "name"]
+        | ["functions" | "function_call", "name"]
+        | ["tool_choice", "allowed_tools", "mode"]
+        | ["tool_choice", "allowed_tools", "tools", "type" | "name"]
+        | ["tool_choice", "allowed_tools", "tools", "function", "name"]
+    )
+}
+
 /// Che chữ trong thân chat, giữ các trường điều khiển và dữ liệu tệp.
 fn che_than(v: &mut Value, bang: &mut Bang, duong: &[&str]) {
+    let khuon = matches!(duong,
+        ["tools", "function", "parameters", ..]
+        | ["functions", "parameters", ..]
+        | ["response_format", "json_schema", "schema", ..]
+    );
     match v {
         Value::String(s) => {
-            if matches!(duong,
+            if dinh_danh_cong_cu(duong) || matches!(duong,
                 ["model" | "tool_choice" | "function_call" | "service_tier" | "reasoning_effort" | "modalities"]
                 | ["messages", "role" | "name" | "tool_call_id"]
-                | ["messages", "tool_calls", "id" | "type"]
-                | ["messages", "tool_calls", "function", "name"]
-                | ["messages", "function_call", "name"]
                 | ["messages", "content", "type" | "image_url"]
                 | ["messages", "content", "image_url", "url" | "detail"]
                 | ["messages", "content", "input_audio", "data" | "format"]
                 | ["messages", "content", "file", "file_data" | "file_id"]
-                | ["tools" | "tool_choice", "type"]
-                | ["tools" | "tool_choice", "function", "name"]
-                | ["functions" | "function_call", "name"]
                 | ["response_format", "type"]
                 | ["response_format", "json_schema", "name"]
                 | ["audio", "voice" | "format"]
             ) {
                 return;
             }
-            let khuon = matches!(duong,
-                ["tools", "function", "parameters", ..]
-                | ["functions", "parameters", ..]
-                | ["response_format", "json_schema", "schema", ..]
-            );
-            if khuon && matches!(duong.last(), Some(&("type" | "$ref" | "$schema" | "required"))) {
+            if khuon && matches!(duong.last(), Some(&("type" | "$ref" | "$schema"))) {
                 return;
             }
             if khuon && duong.last() == Some(&"pattern") {
@@ -183,7 +192,18 @@ fn che_than(v: &mut Value, bang: &mut Bang, duong: &[&str]) {
             for (k, x) in o {
                 let mut con = duong.to_vec();
                 con.push(k.as_str());
-                che_than(x, bang, &con);
+                if khuon && k == "properties" && let Value::Object(ds) = x {
+                    // Tên thuộc tính dùng chung nhãn với khoá đối số và mục required.
+                    for (ten, mut muc) in std::mem::take(ds) {
+                        let moi = bang.che(&ten);
+                        let mut duong_muc = con.clone();
+                        duong_muc.push(&ten);
+                        che_than(&mut muc, bang, &duong_muc);
+                        ds.insert(moi, muc);
+                    }
+                } else {
+                    che_than(x, bang, &con);
+                }
             }
         }
         _ => {}
@@ -659,6 +679,33 @@ impl CongRa {
         })
     }
 
+    /// Thân lỗi do chính bộ giả lập công cụ sinh ra phải thành lỗi HTTP
+    /// 502, không để khách nhận mã 200 kèm thân lỗi; lỗi nguồn trả sẵn
+    /// thì giữ nguyên như cũ.
+    fn kiem_loi_cong_cu(truoc: &[u8], sau: &[u8]) -> Result<(), LoiApi> {
+        let loi_cua = |raw: &[u8]| {
+            serde_json::from_slice::<Value>(raw).ok().and_then(|v| {
+                let e = v.get("error")?.as_object()?;
+                Some((
+                    e.get("code").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    e.get("message").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    e.get("type").and_then(Value::as_str).unwrap_or("api_error").to_owned(),
+                ))
+            })
+        };
+        if loi_cua(truoc).is_some() {
+            return Ok(());
+        }
+        match loi_cua(sau) {
+            Some((ma, thong_diep, loai))
+                if matches!(ma.as_str(), "tool_choice_required" | "tool_arguments_invalid") =>
+            {
+                Err(LoiApi::new(502, thong_diep, Some(&loai), Some(&ma)))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Dịch trước bộ lọc để cả mô tả, khuôn tham số và kết quả lệnh đều qua cổng riêng tư.
     async fn chat_cong_cu(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
         let module = self.module.clone();
@@ -686,8 +733,9 @@ impl CongRa {
             bang.dien_gia_tri(&mut v);
             v.as_str().unwrap_or(ten).to_owned()
         };
-        let raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dau, &dien_ten);
-        let mut raw = sach_dau_ra::phan_hoi(raw, yc);
+        let raw_sua = cong_cu_gia_lap::sua_phan_hoi(raw.clone(), than, &dau, &dien_ten);
+        Self::kiem_loi_cong_cu(&raw, &raw_sua)?;
+        let mut raw = sach_dau_ra::phan_hoi(raw_sua, yc);
         if json {
             // Hợp đồng JSON tự bỏ qua lựa chọn đã có lời gọi công cụ.
             raw = crate::hop_dong_json::sua_phan_hoi(raw, &module);
@@ -733,12 +781,13 @@ impl CongRa {
                 KetQuaLuong::Dem(PhanHoiChat::Sse(ra))
             }
             KetQuaLuong::Dem(PhanHoiChat::Json(raw)) => {
-                let raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dau, &|ten| {
+                let raw_sua = cong_cu_gia_lap::sua_phan_hoi(raw.clone(), than, &dau, &|ten| {
                     let mut v = Value::from(ten);
                     bang.dien_gia_tri(&mut v);
                     v.as_str().unwrap_or(ten).to_owned()
                 });
-                let raw = dien_tho(&bang, sach_dau_ra::phan_hoi(raw, yc), false);
+                Self::kiem_loi_cong_cu(&raw, &raw_sua)?;
+                let raw = dien_tho(&bang, sach_dau_ra::phan_hoi(raw_sua, yc), false);
                 KetQuaLuong::Dem(phat_json(raw, than, true))
             }
         })
@@ -913,29 +962,31 @@ mod tests_usage {
     fn che_email_lam_khoa_tra_cuu_trong_doi_so() {
         let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![] };
         let thu = format!("hop-thu-gia@{}", "thu.invalid");
-        let doi_so = json!({"bang": {(thu.as_str()): 7, "an.binh@example.com": 8}});
+        let doi_so = json!({"bang": {(thu.as_str()): 7, "[[EMAIL_1]]": 8}});
         let mut than = json!({"messages": [{"role": "assistant", "tool_calls": [
             {"type": "function", "function": {"name": "tra", "arguments": doi_so.to_string()}}
         ]}]});
+        than["tools"] = json!([{"type": "function", "function": {
+            "name": "tra",
+            "parameters": {"type": "object", "properties": {"bang": {
+                "type": "object",
+                "properties": {(thu.as_str()): {"type": "integer"}, "[[EMAIL_1]]": {"type": "integer"}},
+                "required": [thu, "[[EMAIL_1]]"]
+            }}}
+        }}]);
         let bang = loc_chat(&mut than, &cd).ok().expect("lọc");
         assert!(!than.to_string().contains(&thu));
+        let khuon = &than["tools"][0]["function"]["parameters"]["properties"]["bang"];
+        assert_eq!(khuon["properties"], json!({"[[EMAIL_2]]": {"type": "integer"}, "[[EMAIL_1]]": {"type": "integer"}}));
+        assert_eq!(khuon["required"], json!(["[[EMAIL_2]]", "[[EMAIL_1]]"]));
         let m = than["messages"].as_array().expect("tin").last().expect("lời gọi");
         let mut f = m["tool_calls"][0]["function"].clone();
         let da: Value = serde_json::from_str(f["arguments"].as_str().expect("chuỗi")).expect("đối số");
-        /* Kỳ vọng cũ, thay bằng phần kiểm từng khoá bên dưới:"[[EMAIL_2]]": 7, "[[EMAIL_1]]": 8}));
-        */
-        // Kiểm từng khoá, không dựa vào thứ tự. Nhãn mới không được trùng nhãn khách có sẵn.
-        let nhan_san = doi_so["bang"].as_object().expect("đối tượng").keys().find(|k| **k != thu).expect("nhãn có sẵn");
-        let nhan_moi = format!("[[EMAIL_{}]]", if nhan_san.ends_with("_1]]") { 2 } else { 1 });
-        assert_eq!(da["bang"].as_object().expect("đối tượng").len(), 2);
-        assert_eq!(da["bang"][nhan_san.as_str()], 8);
-        assert_eq!(da["bang"][nhan_moi.as_str()], 7);
+        // Khách đã có sẵn khoá trông như nhãn: email phải nhận nhãn khác, không thì hai khoá đè nhau.
+        assert_eq!(da["bang"], json!({"[[EMAIL_2]]": 7, "[[EMAIL_1]]": 8}));
         bang.dien_gia_tri(&mut f);
         let ra: Value = serde_json::from_str(f["arguments"].as_str().expect("chuỗi")).expect("đối số");
-        assert_eq!(ra.as_object().expect("đối tượng").len(), 1);
-        assert_eq!(ra["bang"].as_object().expect("đối tượng").len(), 2);
-        assert_eq!(ra["bang"][nhan_san.as_str()], 8);
-        assert_eq!(ra["bang"][thu.as_str()], 7);
+        assert_eq!(ra, doi_so);
     }
 
     #[test]
@@ -959,6 +1010,25 @@ mod tests_usage {
         assert_eq!(f["name"], "cum_gia");
         assert_eq!(f["description"], "gọi [[RIENG_1]]");
         assert_eq!(f["parameters"]["properties"]["x"]["description"], "[[RIENG_1]]");
+    }
+
+    #[test]
+    fn ten_cong_cu_duoc_phep_khop_ten_khai_bao() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cum_gia".into()] };
+        let mut than = json!({
+            "messages": [{"role": "user", "content": "thử"}],
+            "tools": [{"type": "function", "function": {"name": "cum_gia"}}],
+            "tool_choice": {"type": "allowed_tools", "allowed_tools": {
+                "mode": "auto",
+                "tools": [{"type": "function", "function": {"name": "cum_gia"}}]
+            }},
+            "metadata": {"name": "cum_gia"}
+        });
+        let _ = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let ten = &than["tools"][0]["function"]["name"];
+        assert_eq!(ten, "cum_gia");
+        assert_eq!(&than["tool_choice"]["allowed_tools"]["tools"][0]["function"]["name"], ten);
+        assert_eq!(than["metadata"]["name"], "[[RIENG_1]]");
     }
 
     #[test]
