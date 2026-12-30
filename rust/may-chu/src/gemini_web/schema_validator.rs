@@ -256,25 +256,11 @@ fn ung_vien_json(text: &str, phu_hop: impl Fn(&Value) -> bool) -> Option<Value> 
                 _ => {}
             }
         }
-        // Khối bị cụt: không quét lại hậu tố hay lấy mảnh con, trừ khi
-        // ngoặc lẻ nằm trong văn xuôi và JSON có nhãn đứng sau nó.
-        let Some(cuoi) = cuoi_khoi else {
-            let sau = &con[vi_tri + 1..];
-            let nhan_sau = ["Kết quả:", "Result:", "Dữ liệu:"]
-                .iter()
-                .filter_map(|nhan| {
-                    sau.find(nhan)
-                        .filter(|p| sau[..*p].chars().last().is_none_or(char::is_whitespace))
-                        .map(|p| p + nhan.len())
-                })
-                .min();
-            let Some(nhan_sau) = nhan_sau else { break };
-            con = &sau[nhan_sau..];
-            continue;
-        };
+        // Khối bị cụt: không quét lại hậu tố hay lấy mảnh con.
+        let Some(cuoi) = cuoi_khoi else { break };
         if let Ok(val) = serde_json::from_str::<Value>(&con[vi_tri..cuoi]) {
             let nhan = con[..vi_tri].trim_end();
-            if nhan.ends_with("Kết quả:") || nhan.ends_with("Result:") || nhan.ends_with("Dữ liệu:") {
+            if nhan.ends_with("Kết quả:") || nhan.ends_with("Result:") {
                 return Some(val);
             }
             if let Some(dau) = &dau_tien {
@@ -542,16 +528,6 @@ mod tests {
     }
 
     #[test]
-    fn nhan_du_lieu_khong_lay_so_tham_chieu_thay_the() {
-        // Đối tượng sau nhãn «Dữ liệu:» là kết quả thật: sai schema mảng
-        // thì báo lỗi, không lấy số tham chiếu ở nguồn thay thế.
-        let chu = r#"Dữ liệu: {"ok":true}. Nguồn: [1]"#;
-        let schema = json!({"type": "array", "items": {"type": "integer"}});
-        assert!(trich_xuat_json_theo(chu, |v| kiem_tra_json_schema(v, &schema)).is_err());
-        assert_eq!(trich_xuat_json(chu).expect("đối tượng"), json!({"ok": true}));
-    }
-
-    #[test]
     fn trich_xuat_json_phan_biet_lua_chon_va_ket_qua() {
         let chu = r#"Các lựa chọn: ["đỏ","xanh"]. Kết quả: {"mau":"đỏ"}"#;
         assert_eq!(trich_xuat_json(chu).expect("kết quả"), json!({"mau": "đỏ"}));
@@ -594,17 +570,6 @@ mod tests {
         // Ngoặc lẻ trong văn xuôi đứng trước JSON thật vẫn lấy được.
         assert_eq!(
             trich_xuat_json(r#"{tên} Kết quả: {"ok":true}"#).expect("JSON thật"),
-            json!({"ok": true})
-        );
-    }
-
-    #[test]
-    fn ngoac_le_trong_van_xuoi_khong_nuot_json_co_nhan() {
-        let chu = r#"Danh sách [chưa đóng. Kết quả: {"ok":true}"#;
-        assert_eq!(trich_xuat_json(chu).expect("đối tượng"), json!({"ok": true}));
-        let schema = json!({"type": "object", "required": ["ok"]});
-        assert_eq!(
-            trich_xuat_json_theo(chu, |v| kiem_tra_json_schema(v, &schema)).expect("đối tượng"),
             json!({"ok": true})
         );
     }
