@@ -119,7 +119,8 @@ fn top(v: &Value, gioi_han: usize) -> Vec<(String, u64)> {
         .flatten()
         .filter_map(Value::as_object)
         .filter_map(|o| o.iter().next())
-        .filter_map(|(k, n)| Some((sach(k, 64), n.as_f64()? as u64)))
+        // Số đếm phải là số nguyên không âm; số âm hay thập phân là mục sai khuôn, bỏ hẳn.
+        .filter_map(|(k, n)| Some((sach(k, 64), n.as_u64()?)))
         .filter(|(k, _)| !k.is_empty())
         .collect();
     ra.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
@@ -374,6 +375,12 @@ mod tests {
         for sai in ["", "a:b@192.168.1.2", "192.168.1.2/control", "ftp://192.168.1.2", "192.168.1.2:99999", "fd00::1"] {
             assert!(doc_dia_chi(sai).is_err(), "{sai}");
         }
+    }
+
+    #[test]
+    fn top_bo_so_am_va_so_thap_phan() {
+        let v = json!([{"a.example": 3}, {"b.example": -1}, {"c.example": 1.5}, {"d.example": 2}]);
+        assert_eq!(top(&v, 10), [("a.example".to_string(), 3), ("d.example".to_string(), 2)]);
     }
 
     #[tokio::test]
