@@ -1500,7 +1500,7 @@ fn tim_nguon_theo_id(state: &AppState, id_thuc_the: &str) -> Option<Arc<dyn Nguo
         .find(|n| n.tien_to() == tien_to)
 }
 
-/// Lấy thông tin và trạng thái của một thực thể theo `id`.
+/// Lấy thông tin và trạng thái của một thực thể theo `id`: `None` là không có thật, lỗi là module chưa trả lời.
 pub(crate) async fn lay_mot_thuc_the(
     state: &AppState,
     id_thuc_the: &str,
@@ -1515,7 +1515,15 @@ pub(crate) async fn lay_mot_thuc_the(
     .await
     {
         Ok(Ok(ds)) => ds,
-        _ => return Ok(None),
+        // Module không trả lời khác hẳn thiết bị không có: nói nhầm thì yêu cầu duyệt bị bỏ, người hỏi tưởng thiết bị đã bị gỡ.
+        _ => {
+            return Err(LoiApi::new(
+                503_u16,
+                format!("Module «{}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
+                Some("api_error"),
+                Some("module_unavailable"),
+            ));
+        }
     };
 
     let Some(raw) = raw_entities

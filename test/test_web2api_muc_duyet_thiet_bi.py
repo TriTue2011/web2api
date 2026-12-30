@@ -22,9 +22,9 @@ CHROME = next((p for ten in ("google-chrome", "chromium", "chromium-browser", "g
 pytestmark = pytest.mark.skipif(not CHROME, reason="Chưa có Chrome để thử giao diện")
 
 
-def _thiet_bi(ma, ten):
+def _thiet_bi(ma, ten, module="nha-thu"):
     return {
-        "id": ma, "ten": ten, "khu_vuc": "Khu thử",
+        "id": ma, "ten": ten, "module": module, "khu_vuc": "Khu thử",
         "tinh_nang": [{"hanh_dong": "bat_tat"}],
         "rui_ro_mac_dinh": "nguy_hiem", "rui_ro": "nguy_hiem",
         "cho_xac_nhan": False,
@@ -36,7 +36,9 @@ _KHOI_TAO = """
 window.daNap = false;
 window.tenDaChay = false;
 Khung.khu.lamMoi = async (comp) => {
-  comp.setState({ nguoiDung: { vai: VAI_THU }, dangTai: false });
+  const mucThu = (id, muc) => ({ id, ten: id, da_lien_ket: true, giao_dien: { khu: 'nha', muc, nhan: muc } });
+  comp.setState({ nguoiDung: { vai: VAI_THU }, dangTai: false, mucId: MUC_THU,
+    tn: { modules: [mucThu('mang-thu', 'mang'), mucThu('nha-thu', 'nha'), mucThu('trong-thu', 'trong')], tab: [] } });
   await Khung.khu.napDuLieu(comp);
   window.daNap = true;
 };
@@ -99,7 +101,7 @@ _THU = """
 def nha(tmp_path):
     ds = [_thiet_bi("thu-a", "Mẫu A"), _thiet_bi("thu-b", "Mẫu B")]
     luot = []
-    cau_hinh = {"vai": "admin", "loi": None, "sau_xac_nhan": "nguy_hiem"}
+    cau_hinh = {"vai": "admin", "muc": "nha", "loi": None, "sau_xac_nhan": "nguy_hiem"}
 
     class MayChu(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -119,7 +121,7 @@ def nha(tmp_path):
             if duong == "/Nha.dc.html":
                 trang = (WEB / "Nha.dc.html").read_text(encoding="utf-8")
                 trang = re.sub(r'<link[^>]+href="https://[^"]+"[^>]*>', "", trang)
-                khoi_tao = _KHOI_TAO.replace("VAI_THU", json.dumps(cau_hinh["vai"]))
+                khoi_tao = _KHOI_TAO.replace("VAI_THU", json.dumps(cau_hinh["vai"])).replace("MUC_THU", json.dumps(cau_hinh["muc"]))
                 trang = trang.replace('</head>', f'<script>{khoi_tao}</script></head>')
                 thu = _THU.replace("THAO_TAC_THU", cau_hinh["thao_tac"])
                 trang = trang.replace('</body>', f'<script>{thu}</script></body>')
@@ -289,3 +291,17 @@ def test_xac_nhan_xong_chi_doc_khong_bao_da_cho_bat_tat(nha):
     assert ds[0]["rui_ro"] == "doc"
     assert kq["dong"] == ["Chưa đổi được «Mẫu A»: thiết bị chỉ cho đọc, không thể bật tắt."]
     assert not kq["daHa"]
+
+
+@pytest.mark.parametrize(("muc", "ten"), [("nha", ["Mẫu A", "Mẫu B"]), ("mang", ["Mẫu Mạng"]), ("trong", None)])
+def test_moi_muc_chi_hien_thiet_bi_cua_minh(nha, muc, ten):
+    ds, _, cau_hinh, chay = nha
+    ds.append(_thiet_bi("thu-mang", "Mẫu Mạng", "mang-thu"))
+    ds.append(_thiet_bi("thu-cong-cu", "Công cụ ngoài khu Nhà", "cong-cu-thu"))
+    cau_hinh["muc"] = muc
+    kq = chay("""
+    await doi(100);
+    if (muc()) await bam(muc, 'Mở ra');
+    ketThuc({ ten: muc() ? [...muc().querySelectorAll('label')].filter((x) => x.querySelector('input[type="checkbox"]')).map((x) => x.innerText.split(' · ')[0].trim()) : null });
+    """)
+    assert kq == {"ten": ten}
