@@ -91,24 +91,40 @@ struct Ve {
     het_han: Instant,
 }
 
+const TOI_DA_VE_2FA: usize = 1000;
+const TOI_DA_VE_2FA_MOI_NGUOI: usize = 5;
+
 impl KhoVe {
-    fn tao(&mut self, nguoi_dung_id: &str, ip: DiaChiKhach) -> String {
+    fn tao(&mut self, nguoi_dung_id: &str, ip: DiaChiKhach) -> Option<String> {
+        // Vé gắn IP: không xác định được IP thì vé cấp ra không bao giờ dùng được.
+        ip.ip?;
+        let now = Instant::now();
+        self.ve.retain(|_, v| v.het_han > now);
+        self.thu_tu.retain(|bam| self.ve.contains_key(bam));
+        // Trần theo tài khoản: vé mới chỉ thay vé cũ của chính tài khoản đó,
+        // không xoá vé còn hạn của người khác khi kho chạm trần chung.
+        while self.ve.values().filter(|v| v.nguoi_dung_id == nguoi_dung_id).count()
+            >= TOI_DA_VE_2FA_MOI_NGUOI
+        {
+            let Some(vi_tri) = self.thu_tu.iter().position(|bam| {
+                self.ve.get(bam).is_some_and(|v| v.nguoi_dung_id == nguoi_dung_id)
+            }) else { break; };
+            if let Some(bam_cu) = self.thu_tu.remove(vi_tri) {
+                self.ve.remove(&bam_cu);
+            }
+        }
+        if self.ve.len() >= TOI_DA_VE_2FA {
+            return None;
+        }
         let ve = kho_web::sinh_token();
         let bam = kho_web::bam_sha256(ve.as_bytes());
-        while let Some(dau) = self.thu_tu.front() {
-            if self.ve.len() < 1000 && self.ve.get(dau).is_some_and(|v| v.het_han > Instant::now()) {
-                break;
-            }
-            self.ve.remove(dau);
-            self.thu_tu.pop_front();
-        }
         self.thu_tu.push_back(bam.clone());
         self.ve.insert(bam, Ve {
             nguoi_dung_id: nguoi_dung_id.to_owned(),
             ip: ip.ip,
-            het_han: Instant::now() + Duration::from_secs(300),
+            het_han: now + Duration::from_secs(300),
         });
-        ve
+        Some(ve)
     }
 
     fn dung(&mut self, ve: &str, ip: DiaChiKhach) -> Option<String> {
@@ -122,9 +138,43 @@ impl KhoVe {
             .then_some(ve.nguoi_dung_id)
     }
 
+    /// Kiểm vé còn dùng được mà không tiêu vé, để phân biệt thiếu mã với vé hết hạn.
+    fn con_hop_le(&self, ve: &str, ip: DiaChiKhach) -> bool {
+        if !kho_web::la_dang_token(ve) {
+            return false;
+        }
+        let bam = kho_web::bam_sha256(ve.as_bytes());
+        self.ve.get(&bam).is_some_and(|ve| {
+            ve.het_han > Instant::now() && ve.ip.is_some() && ve.ip == ip.ip
+        })
+    }
+
     fn thu_hoi(&mut self, id: &str) {
         self.ve.retain(|_, ve| ve.nguoi_dung_id != id);
         self.thu_tu.retain(|bam| self.ve.contains_key(bam));
+    }
+}
+
+#[cfg(test)]
+mod kiem_thu_ve_ip_none {
+    use super::*;
+
+    #[test]
+    fn ve_da_luu_ip_none_khong_dung_duoc() {
+        let khong_co_ip = DiaChiKhach { ip: None, vong_lap_truc_tiep: false };
+        let mut kho = KhoVe::default();
+        assert!(kho.tao("nd_mau", khong_co_ip).is_none());
+        // Vé cũ đã lưu với ip: None cũng không được chấp nhận ở bước dùng vé.
+        let ve_none = kho_web::sinh_token();
+        let bam = kho_web::bam_sha256(ve_none.as_bytes());
+        kho.thu_tu.push_back(bam.clone());
+        kho.ve.insert(bam, Ve {
+            nguoi_dung_id: "nd_mau".to_owned(),
+            ip: None,
+            het_han: Instant::now() + Duration::from_secs(300),
+        });
+        assert!(!kho.con_hop_le(&ve_none, khong_co_ip));
+        assert!(kho.dung(&ve_none, khong_co_ip).is_none());
     }
 }
 
@@ -665,8 +715,13 @@ async fn thiet_lap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     let nd = NguoiDung::moi(ten, "admin".into(), bam, vec!["*".into()]);
     state.kho_web.tao_nguoi_dung(nd.clone(), true)?;
     state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
-    state.kho_web.xoa_ma_thiet_lap()?;
-    dat_phien(state, &nd, https)
+    // Tài khoản đã ghi: lỗi dọn mã/cấp phiên không được báo như thiết lập thất bại chung,
+    // vì thử lại sẽ nhận 409. Nói rõ đã tạo và hướng dẫn đăng nhập.
+    let da_tao = || loi(500,
+        "Tài khoản quản trị đã được tạo nhưng chưa hoàn tất thiết lập. Hãy đăng nhập bằng tên và mật khẩu vừa tạo.",
+        "admin_created_login_required");
+    state.kho_web.xoa_ma_thiet_lap().map_err(|_| da_tao())?;
+    dat_phien(state, &nd, https).map_err(|_| da_tao())
 }
 
 async fn dang_nhap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
@@ -689,14 +744,12 @@ async fn dang_nhap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     let nd = if let Some(ten) = ten.as_deref()
         && !mat_khau.is_empty() && !giu(&state.xac_thuc_web.gioi_han).ten_khoa(ip, ten)
     {
-        match state.kho_web.tim_ten(ten) {
-            Ok(kq) => {
-                dem_ten = true;
-                ten_da_tra = kq.as_ref().map(|nd| nd.ten_dang_nhap.clone());
-                kq.filter(|nd| nd.bat)
-            }
-            Err(_) => None,
-        }
+        // Lỗi kho tài khoản là lỗi máy chủ, không phải sai mật khẩu:
+        // truyền lên, không tính lần sai cho IP/tên.
+        let kq = state.kho_web.tim_ten(ten)?;
+        dem_ten = true;
+        ten_da_tra = kq.as_ref().map(|nd| nd.ten_dang_nhap.clone());
+        kq.filter(|nd| nd.bat)
     } else { None };
     let bam = nd.as_ref().map(|nd| nd.bam_mat_khau.clone());
     let dung = state.kho_web.kiem_mat_khau(mat_khau.to_owned(), bam).await?;
@@ -713,11 +766,28 @@ async fn dang_nhap(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     let _ghi = giu(&state.xac_thuc_web.ghi);
     let nd = state.kho_web.tim_id(&nd.id)?.filter(|m| m.bat && m.bam_mat_khau == nd.bam_mat_khau)
         .ok_or_else(loi_dang_nhap)?;
-    if nd.vai == "admin" {
-        qua_cong_ip?;
+    if nd.vai == "admin" && qua_cong_ip.is_err() {
+        // Ngoài cổng IP quản trị: trả cùng lỗi đăng nhập chung và ghi lần sai
+        // như sai mật khẩu, tránh lộ mật khẩu đúng qua lỗi cổng riêng.
+        drop(_ghi);
+        let mut han = giu(&state.xac_thuc_web.gioi_han);
+        han.ten_sai(cfg, ip, &nd.ten_dang_nhap);
+        han.ip_sai(cfg, ip, &bam_khoa);
+        drop(han);
+        ghi_canh_bao_dang_nhap_that_bai(state, Some(nd.ten_dang_nhap.as_str()), false);
+        return Err(loi_dang_nhap());
     }
     if state.kho_web.trang_thai_2fa(&nd.id)?.0 {
-        let ve = giu(&state.xac_thuc_web.ve_2fa).tao(&nd.id, ip);
+        if ip.ip.is_none() {
+            return Err(loi(503,
+                "Không xác định được địa chỉ IP khách nên chưa cấp vé xác thực hai bước. Kiểm tra cấu hình proxy rồi thử lại.",
+                "client_ip_unknown"));
+        }
+        let Some(ve) = giu(&state.xac_thuc_web.ve_2fa).tao(&nd.id, ip) else {
+            return Err(loi(429,
+                "Quá nhiều vé xác thực hai bước đang chờ. Thử lại sau.",
+                "rate_limit_exceeded"));
+        };
         return Ok((axum::http::StatusCode::UNAUTHORIZED, Json(json!({
             "error": {"message": "Cần mã xác thực hai bước (2FA).", "type": "authentication_error",
                 "code": "can_ma_2fa", "ve": ve},
@@ -821,8 +891,16 @@ async fn dang_nhap_2fa(state: &AppState, req: Request) -> Result<Response, LoiAp
     let than = doc_than(state, req).await?;
     let ve = chuoi_tuy_chon_str(&than, "ve")?;
     let ma = chuoi_tuy_chon_str(&than, "ma")?;
-    if ve.is_empty() || ma.is_empty() {
+    if ve.is_empty() {
         return Err(loi_ve());
+    }
+    if ma.trim().is_empty() {
+        // Kiểm vé nhưng không tiêu vé khi chưa nhập mã.
+        if !giu(&state.xac_thuc_web.ve_2fa).con_hop_le(ve, ip) {
+            giu(&state.xac_thuc_web.gioi_han).ip_sai(cfg, ip, &bam_khoa);
+            return Err(loi_ve());
+        }
+        return Err(loi(401, "Cần nhập mã xác thực hai bước (2FA).", "can_ma_2fa"));
     }
     let _ghi = giu(&state.xac_thuc_web.ghi);
     let id_opt = giu(&state.xac_thuc_web.ve_2fa).dung(ve, ip);
@@ -900,21 +978,45 @@ mod kiem_thu {
     fn ve_hai_buoc_het_han_gan_ip_va_chi_dung_mot_lan() {
         let mut kho = KhoVe::default();
         let ip = DiaChiKhach { ip: Some(std::net::Ipv4Addr::LOCALHOST.into()), vong_lap_truc_tiep: true };
-        let het_han = kho.tao("nd_mau", ip);
+        let het_han = kho.tao("nd_mau", ip).unwrap();
         let bam = kho_web::bam_sha256(het_han.as_bytes());
         kho.ve.get_mut(&bam).unwrap().het_han = Instant::now();
         assert!(kho.dung(&het_han, ip).is_none());
 
-        let sai_ip = kho.tao("nd_mau", ip);
+        let sai_ip = kho.tao("nd_mau", ip).unwrap();
         let khong_co_ip = DiaChiKhach { ip: None, vong_lap_truc_tiep: false };
         assert!(kho.dung(&sai_ip, khong_co_ip).is_none());
         assert!(kho.dung(&sai_ip, ip).is_none());
 
-        let ve_none = kho.tao("nd_mau", khong_co_ip);
-        assert!(kho.dung(&ve_none, khong_co_ip).is_none());
+        // Không xác định được IP thì không cấp vé (vé cấp ra không dùng được).
+        assert!(kho.tao("nd_mau", khong_co_ip).is_none());
 
-        let mot_lan = kho.tao("nd_mau", ip);
+        let mot_lan = kho.tao("nd_mau", ip).unwrap();
         assert_eq!(kho.dung(&mot_lan, ip).as_deref(), Some("nd_mau"));
         assert!(kho.dung(&mot_lan, ip).is_none());
+    }
+
+    #[test]
+    fn ve_hai_buoc_tran_theo_tai_khoan_khong_xoa_ve_nguoi_khac() {
+        let ip = DiaChiKhach { ip: Some(std::net::Ipv4Addr::LOCALHOST.into()), vong_lap_truc_tiep: true };
+        let mut kho = KhoVe::default();
+        let dau = kho.tao("nd_a", ip).unwrap();
+        for _ in 0..TOI_DA_VE_2FA_MOI_NGUOI {
+            kho.tao("nd_a", ip).unwrap();
+        }
+        assert_eq!(
+            kho.ve.values().filter(|v| v.nguoi_dung_id == "nd_a").count(),
+            TOI_DA_VE_2FA_MOI_NGUOI
+        );
+        assert!(kho.dung(&dau, ip).is_none(), "vé cũ nhất của chính tài khoản bị thay");
+
+        // Kho đầy vé còn hạn của người khác: từ chối cấp mới, không xoá vé của họ.
+        let mut day = KhoVe::default();
+        let ve_dau = day.tao("nd_dau", ip).unwrap();
+        for i in 1..TOI_DA_VE_2FA {
+            day.tao(&format!("nd_{i}"), ip).unwrap();
+        }
+        assert!(day.tao("nd_moi", ip).is_none());
+        assert_eq!(day.dung(&ve_dau, ip).as_deref(), Some("nd_dau"));
     }
 }
