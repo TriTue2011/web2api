@@ -134,15 +134,9 @@ def thay_doi(q: dict[str, Any], payload: dict[str, Any], uid_moi: Callable[[], s
             raise ValueError("item_not_found")
         current = q["current"]
         if current == uid:
-            if q["order"] == "shuffle":
-                # Trộn: bài đứng trước theo vị trí chưa chắc đã phát; đặt làm
-                # current sẽ khiến bai_ke loại nó. Để None, `played` còn lại
-                # (đã bỏ bài vừa xoá) là căn cứ loại bài đã phát.
-                current = None
-            else:
-                # Bài kế theo thứ tự vẫn là bài đứng sau bài vừa xoá.
-                vt = uids.index(uid)
-                current = uids[vt - 1] if vt > 0 else None
+            # Bài kế theo thứ tự vẫn là bài đứng sau bài vừa xoá.
+            vt = uids.index(uid)
+            current = uids[vt - 1] if vt > 0 else None
         return {**q, "items": [i for i in q["items"] if i["uid"] != uid], "current": current,
                 "played": [u for u in q["played"] if u != uid]}, None
     if lenh == "clear":
@@ -185,22 +179,17 @@ class KhoHangCho:
         if self._doc is None:
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
+            except (OSError, ValueError):
                 data = {}
-            except (OSError, ValueError) as loi:
-                # Tệp có mà không đọc/giải mã được thì báo lỗi và giữ _doc là
-                # None để lần sau đọc lại; coi như rỗng rồi ghi sẽ xoá sạch
-                # hàng đợi của mọi máy/loa trong tệp cũ.
-                raise ValueError("queue_store_unreadable") from loi
             queues = data.get("queues") if isinstance(data, dict) else None
             self._doc = {k: chuan_hoa(v) for k, v in (queues or {}).items()
                          if isinstance(k, str) and KHOA.fullmatch(k)} if isinstance(queues, dict) else {}
         return self._doc
 
-    def _luu(self, doc: dict[str, dict[str, Any]]) -> None:
+    def _luu(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tam = self.path.with_suffix(".tmp")
-        tam.write_text(json.dumps({"queues": doc}, ensure_ascii=False), encoding="utf-8")
+        tam.write_text(json.dumps({"queues": self._doc}, ensure_ascii=False), encoding="utf-8")
         tam.replace(self.path)
 
     def lay(self, key: Any) -> dict[str, Any]:
@@ -223,18 +212,14 @@ class KhoHangCho:
             cu = doc.get(key) or rong()
             moi, item = thay_doi(cu, payload, lambda: secrets.token_hex(8))
             if moi != cu:
-                # Sửa trên bản sao, ghi tệp xong mới thay _doc: ghi hỏng (đĩa
-                # đầy...) thì RAM vẫn khớp tệp cũ, thử lại còn thấy thay đổi
-                # để ghi, không báo thành công giả.
-                doc_moi = dict(doc)
                 if moi["items"] or moi["mode"] != "video" or moi["order"] != "sequential":
-                    doc_moi[key] = moi
+                    doc[key] = moi
                 else:
-                    doc_moi.pop(key, None)
-                if len(doc_moi) > MAX_QUEUES:
+                    doc.pop(key, None)
+                if len(doc) > MAX_QUEUES:
+                    doc.pop(key, None)
                     raise ValueError("too_many_queues")
-                self._luu(doc_moi)
-                self._doc = doc_moi
+                self._luu()
             return json.loads(json.dumps(moi)), item
 
     def tiep(self, key: str) -> dict[str, Any] | None:

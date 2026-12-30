@@ -51,10 +51,8 @@ def giai_quyet_token_tich_hop(thu_muc_du_lieu: str | Path) -> str:
     duong = Path(thu_muc_du_lieu) / "integration_token"
     try:
         token = duong.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
+    except OSError:
         token = ""
-    # Lỗi đọc khác (sai quyền, ổ lỗi...) phải nổi lên: coi như chưa có token
-    # rồi sinh mới sẽ thay tệp cũ và cắt quyền mọi tích hợp đang dùng token cũ.
     if token:
         return token
     token = secrets.token_urlsafe(32)
@@ -68,9 +66,8 @@ def _khoa_hmac(thu_muc: Path) -> bytes:
     duong = thu_muc / "hmac_key"
     try:
         khoa = duong.read_bytes()
-    except FileNotFoundError:
+    except OSError:
         khoa = b""
-    # Như token: không đọc được khoá hiện có thì báo lỗi, không sinh khoá mới đè lên.
     if khoa:
         return khoa
     khoa = secrets.token_bytes(32)

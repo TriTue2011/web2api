@@ -485,15 +485,8 @@ class PlayerCore:
         """Một lệnh playlist (từ giao diện web hoặc tích hợp ngoài). Trả {"playlists": [...], ...}.
 
         list · create {name, items} · rename {id, name} · delete {id} · add {id | name, items}
-        · remove {id, index[, expected: {source, id}]}
-        · move {id, index, to[, expected: {source, id}]}
-        · export {id} → code · import {text, name}
-        (link playlist YouTube, link album/playlist Zing MP3, hoặc mã chia sẻ).
-        remove/move có `expected` (định danh bài ở `index` lúc người dùng nhìn
-        thấy) thì đối chiếu chặt: danh sách đã đổi, hoặc `expected` sai kiểu,
-        kho từ chối `playlist_changed` thay vì xoá/di chuyển bài khác đang ở vị
-        trí đó. Thiếu `expected` (lệnh cũ chỉ gửi vị trí) thì chạy theo vị trí
-        như trước, không từ chối."""
+        · remove {id, index} · move {id, index, to} · export {id} → code · import {text, name}
+        (link playlist YouTube, link album/playlist Zing MP3, hoặc mã chia sẻ)."""
         payload = payload if isinstance(payload, dict) else {}
         action = str(payload.get("action") or "list")
         store = self.playlists
@@ -511,11 +504,9 @@ class PlayerCore:
             playlist_id = payload.get("id") or store.create(payload.get("name"))["id"]
             extra["playlist"], extra["added"] = store.add(playlist_id, items)
         elif action == "remove":
-            extra["playlist"] = store.remove(payload.get("id"), payload.get("index"),
-                                             payload.get("expected"))
+            extra["playlist"] = store.remove(payload.get("id"), payload.get("index"))
         elif action == "move":
-            extra["playlist"] = store.move(payload.get("id"), payload.get("index"), payload.get("to"),
-                                           payload.get("expected"))
+            extra["playlist"] = store.move(payload.get("id"), payload.get("index"), payload.get("to"))
         elif action == "export":
             extra["code"] = share_code(store.get(payload.get("id")))
         elif action == "import":

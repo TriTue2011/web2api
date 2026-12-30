@@ -81,11 +81,7 @@ def main():
     if args[:1] == ["login"]:
         if "--status" in args:
             _ghi(muc)
-            if _da_dang_nhap(ch):
-                sys.exit(0)
-            # Đúng câu agy thật in ra (đo 29/12), w2a dựa vào câu này để biết mất phiên.
-            print("Error: not signed in; run 'agy login' to sign in", file=sys.stderr)  # noqa: T201
-            sys.exit(1)
+            sys.exit(0 if _da_dang_nhap(ch) else 1)
         # `agy login --no-browser`: in URL, chờ mã (hoặc URL callback đầy đủ) ở stdin. KHÔNG ghi mã vào nhật ký.
         print("Open this URL in a browser to sign in with Google:\n\n  " + ch["auth_url"] + "\n")  # noqa: T201
         print("Paste the authorization code (or full callback URL) and press Enter:", flush=True)  # noqa: T201
