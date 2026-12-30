@@ -89,19 +89,14 @@ impl VncXa {
     }
 
     pub async fn dong(&self, ho_so: &str, giu_phien: bool) -> Result<(), LoiTrinhDuyet> {
-        self.goi(Method::POST, &format!("/ho-so/{}/dong", ma_phan_tram(ho_so)), Some(json!({"giu_phien": giu_phien})), 15).await.map(|_| ())
+        self.goi(Method::POST, &format!("/ho-so/{ho_so}/dong"), Some(json!({"giu_phien": giu_phien})), 15).await.map(|_| ())
     }
 
     /// Cookie của `mien` trong hồ sơ đã đóng, dạng `k1=v1; k2=v2`. Rỗng là hồ sơ chưa có cookie của tên miền này.
     pub async fn cookie(&self, ho_so: &str, mien: &str) -> Result<Zeroizing<String>, LoiTrinhDuyet> {
-        let v = self.goi(Method::GET, &format!("/ho-so/{}/cookie?mien={}", ma_phan_tram(ho_so), ma_phan_tram(mien)), None, 15).await?;
+        let v = self.goi(Method::GET, &format!("/ho-so/{ho_so}/cookie?mien={mien}"), None, 15).await?;
         v["cookie"].as_str().map(|c| Zeroizing::new(c.trim().to_string())).ok_or_else(Self::sai_khuon)
     }
-}
-
-
-fn ma_phan_tram(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 impl ModuleRust for VncXa {
