@@ -95,11 +95,12 @@ pub struct MucCatalog {
     pub can_gpu: bool,
 }
 
-/// Cài đặt bật/tắt và mặc định model cho một module trong `model.json`.
+/// Cài đặt bật/tắt, mặc định và mức suy nghĩ trong `model.json`.
 #[derive(Debug, Clone, Default)]
 pub struct CaiDatModelModule {
     pub tat: Vec<String>,
     pub mac_dinh: BTreeMap<String, String>,
+    pub muc: BTreeMap<String, String>,
 }
 
 /// Một mục model đọc từ `model_so.json`.
@@ -187,7 +188,91 @@ pub struct ThongTinSnapshot {
     pub combos: BTreeMap<String, MucCombo>,
 }
 
+/// Nhận nhóm từ các mã còn trong sổ, xếp mức từ cao xuống thấp.
+pub(crate) fn nhom_muc<'a>(
+    ds: &[MucModelSo],
+    tien_to: &str,
+    ma: &'a str,
+) -> Option<(&'a str, Vec<&'static str>)> {
+    const CAC_MUC: [&str; 4] = ["xhigh", "high", "medium", "low"];
+    let co = |id: &str| ds.iter().any(|m| {
+        m.con && m.id.strip_prefix(tien_to).unwrap_or(&m.id) == id
+    });
+    let goc = if co(ma) {
+        let (goc, muc) = ma.rsplit_once('-')?;
+        if goc.is_empty() || !CAC_MUC.contains(&muc) || co(goc) {
+            return None;
+        }
+        goc
+    } else {
+        ma
+    };
+    let cac_muc: Vec<_> = CAC_MUC.into_iter()
+        .filter(|muc| co(&format!("{goc}-{muc}")))
+        .collect();
+    (cac_muc.len() >= 2).then_some((goc, cac_muc))
+}
+
 impl ThongTinSnapshot {
+    /// Phân giải mã chạy và kiểm tắt theo tiền tố của module đã chọn.
+    pub(crate) fn model_chay(&self, model: &str) -> Result<String, (u16, &'static str, String)> {
+        use chon_model_rs::thuan::{KetQuaChonModule, chon_module_cho_model};
+
+        let snap_rs = self.thanh_snapshot_chon_model();
+        let KetQuaChonModule::Ok { id, .. } = chon_module_cho_model(&snap_rs, model, &[]) else {
+            return Ok(model.to_string());
+        };
+        let Some(tt) = self.catalog.get(&id).map(|m| m.tien_to.as_str())
+            .or_else(|| self.tu_xa.get(&id).map(|m| m.tien_to.as_str()))
+        else {
+            return Ok(model.to_string());
+        };
+        let tien_to = format!("{tt}/");
+        let ma = model.strip_prefix(&tien_to).unwrap_or(model);
+        let cd = self.model_cai_dat.get(&id);
+        let tat = |m: &str| cd.is_some_and(|c| c.tat.iter().any(|t| {
+            t.strip_prefix(&tien_to).unwrap_or(t) == m
+        }));
+        let nhom = self.model_so.get(&id).and_then(|ds| nhom_muc(ds, &tien_to, ma));
+        let (chay, bi_tat) = if let Some((goc, cac_muc)) = nhom {
+            let day_du = format!("{tien_to}{goc}");
+            let da_luu = cd.and_then(|c| c.muc.get(goc).or_else(|| c.muc.get(&day_du)));
+            let bat = |muc: &&str| !tat(&format!("{goc}-{muc}"));
+            let muc = if ma != goc && da_luu.is_none() {
+                ma.strip_prefix(goc).and_then(|duoi| duoi.strip_prefix('-'))
+            } else {
+                da_luu.map(String::as_str).filter(|m| cac_muc.contains(m))
+                    .or_else(|| cd.and_then(|c| c.mac_dinh.values().find_map(|m| {
+                        let m = m.strip_prefix(&tien_to).unwrap_or(m);
+                        cac_muc.iter().copied().find(|muc| bat(muc) && m == format!("{goc}-{muc}"))
+                    })))
+                    .or_else(|| cac_muc.iter().copied().find(|m| *m == "high" && bat(m)))
+                    .or_else(|| cac_muc.iter().copied().find(bat))
+            };
+            let muc = muc.unwrap_or(cac_muc[0]);
+            let chay = format!("{goc}-{muc}");
+            let bi_tat = tat(goc) || tat(&chay);
+            (format!("{tien_to}{chay}"), bi_tat)
+        } else {
+            (model.to_string(), tat(ma))
+        };
+        if bi_tat
+            && let KetQuaChonModule::Loi { ma, code, thong_diep } =
+                chon_module_cho_model(&snap_rs, model, &[model.to_string(), ma.to_string()])
+        {
+            return Err((ma, code, thong_diep));
+        }
+        Ok(chay)
+    }
+
+    pub(crate) fn doi_model_trong_than(&self, than: &mut Value) -> Result<(), crate::loi::LoiApi> {
+        if let Some(Value::String(model)) = than.get_mut("model") {
+            *model = self.model_chay(model)
+                .map_err(|(ma, code, tin)| crate::loi::LoiApi::new(ma, tin, None, Some(code)))?;
+        }
+        Ok(())
+    }
+
     /// Kiểm tra module có tồn tại trên máy (catalog hoặc từ xa).
     pub fn module_ton_tai(&self, mod_id: &str) -> bool {
         self.catalog.contains_key(mod_id) || self.tu_xa.contains_key(mod_id)
@@ -1279,8 +1364,12 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     }
                 }
             }
+            let muc = muc.get("muc").and_then(Value::as_object)
+                .into_iter().flatten()
+                .filter_map(|(goc, v)| v.as_str().map(|m| (goc.clone(), m.to_string())))
+                .collect();
             snap.model_cai_dat
-                .insert(mod_id.clone(), CaiDatModelModule { tat, mac_dinh });
+                .insert(mod_id.clone(), CaiDatModelModule { tat, mac_dinh, muc });
         }
     }
 
