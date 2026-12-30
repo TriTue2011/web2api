@@ -3,6 +3,8 @@
 //! Tệp chữ và tệp Office được đọc thành chữ ngay ở lõi nên model nào cũng phân tích được; ảnh thành phần ảnh. PDF giữ nguyên cho
 //! nơi cung cấp nào tự đọc được; nơi khác nhận phần chữ ([`pdf_thanh_chu`]).
 
+use std::sync::{Arc, LazyLock};
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
@@ -13,6 +15,9 @@ use crate::module_rust::soan_office;
 
 const TRAN_KY_TU: usize = 400_000;
 const HAN_DOC: std::time::Duration = std::time::Duration::from_secs(60);
+/// Số lượt đọc tệp còn sống tối đa, kể cả lượt đã quá hạn chờ mà tác vụ chặn vẫn đang chạy.
+const DOC_CUNG_LUC: usize = 4;
+static CHO_DOC: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(DOC_CUNG_LUC)));
 
 fn cac_tep(than: &mut Value) -> impl Iterator<Item = &mut Value> {
     let tin = than["messages"].as_array_mut().map(|a| a.iter_mut()).into_iter().flatten();
@@ -77,17 +82,27 @@ pub(crate) async fn pdf_thanh_chu(than: Value) -> Result<Value, LoiApi> {
 }
 
 /// Đọc tệp tốn CPU nên chạy ngoài luồng phục vụ; thư viện hoảng loạn vì tệp hỏng cũng chỉ thành một lỗi.
-async fn doi_moi_tep(mut than: Value, doi: fn(&Value) -> Result<Value, LoiApi>) -> Result<Value, LoiApi> {
+async fn doi_moi_tep(than: Value, doi: fn(&Value) -> Result<Value, LoiApi>) -> Result<Value, LoiApi> {
+    doi_moi_tep_gioi_han(than, doi, HAN_DOC, CHO_DOC.clone()).await
+}
+
+async fn doi_moi_tep_gioi_han(mut than: Value, doi: fn(&Value) -> Result<Value, LoiApi>, han: std::time::Duration, cho: Arc<tokio::sync::Semaphore>) -> Result<Value, LoiApi> {
     if cac_tep(&mut than).next().is_none() {
         return Ok(than);
     }
+    let het = tokio::time::Instant::now() + han;
+    // Chỗ đọc đi theo tác vụ chặn: quá hạn chờ không huỷ được nó, nhưng nó vẫn chiếm chỗ tới khi chạy xong thật.
+    let giu = tokio::time::timeout_at(het, cho.acquire_owned()).await
+        .map_err(|_| loi("Tệp gửi kèm đọc quá lâu.".into()))?
+        .map_err(|_| loi("Không đọc được tệp gửi kèm.".into()))?;
     let viec = tokio::task::spawn_blocking(move || {
+        let _giu = giu;
         for p in cac_tep(&mut than) {
             *p = doi(p)?;
         }
         Ok(than)
     });
-    match tokio::time::timeout(HAN_DOC, viec).await {
+    match tokio::time::timeout_at(het, viec).await {
         Ok(kq) => kq.unwrap_or_else(|_| Err(loi("Không đọc được tệp gửi kèm.".into()))),
         Err(_) => Err(loi("Tệp gửi kèm đọc quá lâu.".into())),
     }
@@ -127,5 +142,21 @@ mod tests {
         assert!(pdf_thanh_chu(rong).await.is_err_and(|e| e.thong_diep.contains("bản quét")));
         let hong = json!({"messages": [{"content": [{"type": "file", "file": {"file_data": B64.encode("%PDF-1.4 hỏng")}}]}]});
         assert!(pdf_thanh_chu(doi_thanh_chu(hong).await.expect("nhận")).await.is_err());
+    }
+
+    fn cham(p: &Value) -> Result<Value, LoiApi> {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok(p.clone())
+    }
+
+    #[tokio::test]
+    async fn doc_qua_han_van_chiem_cho_toi_khi_chay_xong() {
+        let cho = Arc::new(tokio::sync::Semaphore::new(1));
+        let than = json!({"messages": [{"content": [{"type": "file", "file": {"filename": "a.txt", "file_data": "aGk="}}]}]});
+        let han = std::time::Duration::from_millis(50);
+        assert!(doi_moi_tep_gioi_han(than.clone(), cham, han, cho.clone()).await.is_err(), "quá hạn chờ");
+        assert!(doi_moi_tep_gioi_han(than.clone(), cham, han, cho.clone()).await.is_err(), "lượt trước còn sống nên chưa chen được");
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert!(doi_moi_tep_gioi_han(than, cham, std::time::Duration::from_secs(1), cho).await.is_ok(), "xong thật thì nhả chỗ");
     }
 }
