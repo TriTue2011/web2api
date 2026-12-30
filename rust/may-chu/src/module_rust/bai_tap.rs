@@ -85,6 +85,9 @@ pub(super) fn chon(mon: &str, lop: u8, chu_de: &str, so: usize, kho: DoKho) -> V
     };
     let mut ds: Vec<Cau> = nhom.iter().filter(hop).flat_map(|n| &n.cau).filter(|c| (c.0..=c.1).contains(&lop)).map(|c| Cau { de: c.2.clone(), dap: c.3.clone() }).collect();
     ds.shuffle(&mut rng);
+    // Ngân hàng có hai đề giống nhau thì vẫn chỉ lấy một, đúng lời hứa «câu khác nhau» ở trên.
+    let mut da = HashSet::new();
+    ds.retain(|c| da.insert(c.de.clone()));
     ds.truncate(so);
     ds
 }
@@ -503,6 +506,14 @@ mod tests {
                 let (x, y) = (m[1].parse::<u64>().expect("số"), m[3].parse::<u64>().expect("số"));
                 assert!(if cd.starts_with("cộng") { !co_nho_cong(x, y) } else { !co_muon_tru(x, y) }, "{c:?}");
             }
+        }
+    }
+
+    #[test]
+    fn chon_anh_va_tieng_viet_khong_lap_de() {
+        for (mon, lop) in [("anh", 8), ("tviet", 3)] {
+            let ds = chon(mon, lop, "", 10, DoKho::Vua);
+            assert_eq!(ds.iter().map(|c| &c.de).collect::<HashSet<_>>().len(), ds.len(), "{mon}");
         }
     }
 
