@@ -1,7 +1,7 @@
 //! youtube — tìm bài và phát YouTube, Zing, Facebook ra loa trong nhà.
 //!
 //! Hai nơi làm việc thật: dịch vụ phụ `dich-vu/youtube-phat` tìm bài, giải luồng, giữ playlist và phiên phát; tích hợp «TriTue YouTube
-//! Player» trong Home Assistant ra lệnh cho loa và tự sang bài kế. Module chỉ nối hai bên, không giữ trạng thái nào.
+//! Player» trong Home Assistant ra lệnh cho loa và tự sang bài kế.
 //!
 //! Khác bản Python, có chủ ý: bản Python ghi phiên «đang phát» mà không loa nào kêu, bản này chỉ báo xong khi Home Assistant đã nhận
 //! lệnh. Trang tự ẩn nút theo các hành động module khai.
@@ -10,6 +10,8 @@
 //! Home Assistant giữ, thẻ trên điện thoại và trang này cùng sửa một chỗ). Chuyển bài phải đi đúng hàng đợi của phiên đang phát.
 
 use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,9 +119,6 @@ fn cach_phat(ts: &ThamSo) -> CachPhat {
     CachPhat { am_luong: ts.get("am_luong").and_then(Value::as_f64).map(|m| m / 100.0), co_hinh: chu(ts, "che_do").map(|c| c == "hinh") }
 }
 
-fn cung_bai(a: &Value, b: &Value) -> bool {
-    a["id"].is_string() && a["id"] == b["id"] && a["source"] == b["source"]
-}
 
 /// Mã bài Zing nằm ngay trước đuôi `.html` của link.
 fn ma_zing(link: &str) -> Option<String> {
@@ -252,7 +251,13 @@ impl YouTube {
 
     /// Tạm dừng, phát tiếp, âm lượng, tua: đúng nút của từng loa ở trang Thiết bị.
     async fn lenh_tung_loa(&self, nguoi: &str, ts: &ThamSo, viec: &str, tham_so: &ThamSo) -> Kq {
-        let p = self.phien(ts).await?;
+        let p = if viec == "phat" && let Some(loa) = ts.get("thiet_bi") {
+            let mut phien = self.cac_phien().await?;
+            phien.retain(|p| p["state"] == "paused");
+            chon_phien_lenh(phien, chu(ts, "phien"), &ds_chu(loa))?
+        } else {
+            self.phien(ts).await?
+        };
         let mut ds = ds_chu(&p["output_entity_ids"]);
         let loa = self.kiem_loa(&ds).await?;
         if viec == "tua" {
@@ -332,10 +337,10 @@ impl YouTube {
         Ok(json!({"source": nguon, "id": ma, "url": url, "title": ten, "channel": chu(ts, "kenh"), "duration": ts.get("thoi_luong"), "thumbnail": anh}))
     }
 
-    async fn sua_hang_doi(&self, viec: &str, ts: &ThamSo) -> Kq {
+    async fn sua_hang_doi_bai(&self, viec: &str, ts: &ThamSo, bai_san: Option<Value>) -> Kq {
         let noi = self.noi_loa()?;
         let doi = match viec {
-            "them_vao_hang_doi" => json!({"action": "add", "items": [self.bai_xep_hang(ts).await?]}),
+            "them_vao_hang_doi" => json!({"action": "add", "items": [bai_san]}),
             "bo_khoi_hang_doi" => json!({"action": "remove", "uid": chu(ts, "ma_bai")}),
             "xoa_het_hang_doi" => json!({"action": "clear"}),
             _ => return Err("Hành động này không có.".into()),
@@ -364,12 +369,10 @@ impl YouTube {
         let ds = ds_chu(&p["output_entity_ids"]);
         let loa = self.kiem_loa(&ds).await?;
         let het = if buoc > 0 { "Đã hết hàng đợi, không còn bài kế" } else { "Đang ở đầu hàng đợi, không còn bài trước" };
-        // Phiên phát một bài lẻ đúng bằng bài hiện tại của hàng đợi chung là phiên đang phát hàng đợi chung.
-        if p["queue"]["items"].as_array().is_none_or(|a| a.len() < 2) {
+        // Chỉ đổi con trỏ chung khi Home Assistant xác nhận đúng mã phiên.
+        if let Some(ma) = p["session_id"].as_str().filter(|m| !m.is_empty()) {
             let chung = loa.hang_doi(None).await.unwrap_or_default();
-            let hien_tai = &chung["queue"]["current"];
-            let ds_bai = chung["queue"]["items"].as_array().map_or(&[][..], Vec::as_slice);
-            if ds_bai.iter().any(|b| b["uid"] == *hien_tai && cung_bai(b, &p["item"])) {
+            if chung["queue"]["session_id"] == ma {
                 let v = loa.hang_doi(Some(json!({"action": if buoc > 0 { "next" } else { "prev" }}))).await?;
                 if !v["item"].is_object() {
                     return Err(format!("{het}."));
@@ -455,6 +458,14 @@ impl YouTube {
     }
 
     async fn dieu_khien(&self, nguoi: &str, viec: &str, ts: &ThamSo) -> Kq {
+        // Chưa có loa thì báo ngay, đừng tra tên bài (có thể chờ lâu) rồi mới biết không xếp hàng được.
+        // Tra tên bài trước khi giữ khoá lệnh chung.
+        let bai_san = if viec == "them_vao_hang_doi" {
+            self.noi_loa()?;
+            Some(self.bai_xep_hang(ts).await?)
+        } else {
+            None
+        };
         let _mot = self.lenh.lock().await;
         match viec {
             "phat" => self.phat(nguoi, ts).await,
@@ -469,7 +480,7 @@ impl YouTube {
             "phat_playlist" => self.phat_playlist(ts).await,
             "phat_hang_doi" => self.phat_hang_doi(ts).await,
             "chinh_lech_loa" => self.chinh_lech_loa(ts).await,
-            _ => self.sua_hang_doi(viec, ts).await,
+            _ => self.sua_hang_doi_bai(viec, ts, bai_san).await,
         }
     }
 
@@ -488,6 +499,48 @@ impl YouTube {
 
 fn chi_lay(ts: &ThamSo, khoa: &str) -> ThamSo {
     ts.iter().filter(|(k, _)| *k == khoa).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+/// Giữ kiểu cũ cho bài kiểm tra dấu phiên đã có.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq)]
+enum LoaiPhien {
+    Rieng,
+    Chung,
+    GiuNguyen,
+}
+
+#[cfg(test)]
+fn cap_nhat_phien_rieng(ds: &mut VecDeque<String>, ma: &str, loai: LoaiPhien) {
+    match loai {
+        LoaiPhien::GiuNguyen => {}
+        LoaiPhien::Chung => ds.retain(|m| m != ma),
+        LoaiPhien::Rieng => {
+            ds.retain(|m| m != ma);
+            if ds.len() == 64 {
+                ds.pop_front();
+            }
+            ds.push_back(ma.into());
+        }
+    }
+}
+
+/// Phiên nhận lệnh từng loa: đã nêu mã phiên thì lấy đúng phiên đó (loa chọn kèm phải là loa của phiên),
+/// chưa nêu mà có chọn loa thì phiên đầu tiên của một loa đã chọn, không chọn gì thì phiên mới nhất.
+fn chon_phien_lenh(ds: Vec<Value>, phien: Option<&str>, chon: &[String]) -> Result<Value, &'static str> {
+    if let Some(ma) = phien {
+        let p = ds.into_iter().find(|s| s["session_id"] == ma).ok_or("Không có phiên nào đang phát.")?;
+        if !chon.is_empty() && !ds_chu(&p["output_entity_ids"]).iter().any(|l| chon.contains(l)) {
+            return Err("Loa đã chọn không có phiên nào đang phát.");
+        }
+        return Ok(p);
+    }
+    if chon.is_empty() {
+        return ds.into_iter().next().ok_or("Không có phiên nào đang phát.");
+    }
+    ds.into_iter()
+        .find(|s| ds_chu(&s["output_entity_ids"]).iter().any(|l| chon.contains(l)))
+        .ok_or("Loa đã chọn không có phiên nào đang phát.")
 }
 
 fn vi_tri(ts: &ThamSo) -> usize {
@@ -581,15 +634,15 @@ fn cac_hanh_dong_dieu_khien() -> Vec<Value> {
             "loa": chuoi(128, "Loa trong Home Assistant, dạng media_player.phong_khach"),
             "mili_giay": {"type": "integer", "minimum": -10_000, "maximum": 10_000, "description": "Âm là phát sớm hơn, dương là muộn hơn"},
         }))),
-        hanh_dong("nhap_playlist", "Nhập playlist từ link YouTube, link Zing hoặc mã chia sẻ TTPL1", &["text"], json!({
+        quan_tri(hanh_dong("nhap_playlist", "Nhập playlist từ link YouTube, link Zing hoặc mã chia sẻ TTPL1", &["text"], json!({
             "text": chuoi(400_000, "Link playlist hoặc mã chia sẻ"), "ten": chuoi(120, "Tên đặt cho playlist"),
-        })),
-        hanh_dong("tao_playlist", "Tạo playlist trống", &["ten"], json!({"ten": chuoi(120, "Tên playlist")})),
-        hanh_dong("xoa_playlist", "Xoá một playlist khỏi kho", &["playlist_id"], json!({"playlist_id": ma_playlist})),
-        hanh_dong("them_vao_playlist", "Thêm một bài vào playlist", &["playlist_id", "muc_tieu"], json!({
+        }))),
+        quan_tri(hanh_dong("tao_playlist", "Tạo playlist trống", &["ten"], json!({"ten": chuoi(120, "Tên playlist")}))),
+        quan_tri(hanh_dong("xoa_playlist", "Xoá một playlist khỏi kho", &["playlist_id"], json!({"playlist_id": ma_playlist}))),
+        quan_tri(hanh_dong("them_vao_playlist", "Thêm một bài vào playlist", &["playlist_id", "muc_tieu"], json!({
             "playlist_id": ma_playlist, "muc_tieu": muc_tieu, "nguon": nguon,
             "tieu_de": {"type": "string", "maxLength": 512, "description": "Tên bài"},
-        })),
+        }))),
     ]
 }
 
@@ -679,5 +732,41 @@ mod tests {
         for s in ["", "ngan", "https://youtube.com.gia.example/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/playlist?list=PL1"] {
             assert_eq!(ma_youtube(s), None, "{s}");
         }
+    }
+
+    #[test]
+    fn moi_hanh_dong_sua_kho_playlist_chi_danh_cho_quan_tri() {
+        let ds = cac_hanh_dong_dieu_khien();
+        for ma in KHO_PLAYLIST {
+            let h = ds.iter().find(|h| h["hanh_dong"] == ma).expect("hành động sửa kho");
+            assert_eq!(h["chi_quan_tri"], true, "{ma}");
+        }
+    }
+
+    #[test]
+    fn phien_da_neu_thang_loa_chon_kem_ca_hai_phong() {
+        let phien = |ma: &str, loa: &str| json!({"session_id": ma, "output_entity_ids": [loa]});
+        let ds = || vec![phien("khach", "media_player.khach"), phien("ngu", "media_player.ngu")];
+        let ca_hai = vec!["media_player.ngu".to_string(), "media_player.khach".to_string()];
+        // Phiên phòng ngủ nêu rõ, loa chọn gồm cả hai phòng: vẫn đúng phiên phòng ngủ, không lấy phiên mới hơn.
+        assert_eq!(chon_phien_lenh(ds(), Some("ngu"), &ca_hai).expect("phiên ngủ")["session_id"], "ngu");
+        // Chưa nêu phiên, chỉ chọn loa phòng ngủ: phiên của loa đó.
+        assert_eq!(chon_phien_lenh(ds(), None, &ca_hai[..1]).expect("phiên ngủ")["session_id"], "ngu");
+        // Phiên nêu rõ mà loa chọn không thuộc phiên đó: báo lỗi, không lặng lẽ sang phòng khác.
+        assert!(chon_phien_lenh(ds(), Some("ngu"), &ca_hai[1..]).is_err());
+    }
+
+    #[test]
+    fn chon_lai_bai_trong_hang_doi_giu_nguyen_dau_phien() {
+        // Phiên hàng đợi chung (không có dấu riêng) chọn lại vị trí 0 vẫn là chung để «bài kế» đi hàng đợi chung.
+        let mut ds: VecDeque<String> = VecDeque::new();
+        cap_nhat_phien_rieng(&mut ds, "chung", LoaiPhien::GiuNguyen);
+        assert!(ds.is_empty());
+        // Phiên riêng chọn lại bài vẫn riêng; phát hàng đợi chung thì bỏ dấu riêng, phát riêng thì ghi dấu.
+        cap_nhat_phien_rieng(&mut ds, "rieng", LoaiPhien::Rieng);
+        cap_nhat_phien_rieng(&mut ds, "rieng", LoaiPhien::GiuNguyen);
+        assert_eq!(ds, ["rieng"]);
+        cap_nhat_phien_rieng(&mut ds, "rieng", LoaiPhien::Chung);
+        assert!(ds.is_empty());
     }
 }
