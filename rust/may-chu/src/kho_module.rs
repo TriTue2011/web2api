@@ -29,9 +29,8 @@ pub fn luu_model_cai_dat_phan_loai(
     mac_dinh: &BTreeMap<String, String>,
     _tat_id_cu: &[String],
     _mac_dinh_id_cu: &BTreeMap<String, String>,
-    muc: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    luu_model_cai_dat(data_dir, id, tat, mac_dinh, muc, true)
+    luu_model_cai_dat(data_dir, id, tat, mac_dinh, true)
 }
 
 /// Các ID module trùng tên tuyến API nên bị cấm đặt làm ID module.
@@ -2081,7 +2080,6 @@ pub fn luu_model_cai_dat(
     mod_id: &str,
     tat: &[String],
     mac_dinh: &BTreeMap<String, String>,
-    muc_model: &BTreeMap<String, String>,
     ghi_phien_ban_id: bool,
 ) -> Result<(), String> {
     let mut root = doc_model_json(data_dir)?;
@@ -2093,9 +2091,6 @@ pub fn luu_model_cai_dat(
     }
     muc.insert("tat".to_string(), json!(tat));
     muc.insert("mac_dinh".to_string(), json!(mac_dinh));
-    if !muc_model.is_empty() {
-        muc.insert("muc".to_string(), json!(muc_model));
-    }
     root.insert(mod_id.to_string(), Value::Object(muc));
     ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(root))
 }
