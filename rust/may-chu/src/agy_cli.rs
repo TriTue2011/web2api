@@ -1276,7 +1276,7 @@ impl AgyCli {
 #[cfg(test)]
 mod thu_doi_tai_khoan {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
+    include!("../tests/chung_module/chuong_trinh_gia.rs");
 
     /// CLI giả: tài khoản đầu mất phiên, tài khoản kế cạn sau lượt chat, tài khoản cuối trả lời.
     fn be(so: usize, trang_thai: &str) -> (HomeMoi, Arc<AgyCli>) {
@@ -1308,8 +1308,7 @@ case "$HOME" in
 esac
 printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"đã trả lời"}}'
 "#;
-        std::fs::write(&bin, ma.replace("__TRANG_THAI__", trang_thai)).expect("ghi CLI giả");
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).expect("quyền chạy");
+        ghi_chuong_trinh(&bin, ma.replace("__TRANG_THAI__", trang_thai));
         let tk = (0..so).map(|i| {
             let home = goc.join(i.to_string());
             std::fs::create_dir(&home).expect("tạo HOME");
