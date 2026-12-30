@@ -33,6 +33,11 @@ pub(crate) fn chen_loi_dan(than: &mut Value, khuon: Option<&Value>) {
         None => format!("{mo} ONLY one valid JSON object, with{rao} no text before or after it."),
     };
     let Some(tin) = than.get_mut("messages").and_then(Value::as_array_mut) else { return };
+    // Không có tin người dùng thì dặn ở tin hệ thống đầu, không âm thầm bỏ lời dặn.
+    if !tin.iter().any(|t| t["role"] == "user") {
+        tin.insert(0, json!({"role": "system", "content": dan}));
+        return;
+    }
     let Some(cuoi) = tin.iter_mut().rev().find(|t| t["role"] == "user") else { return };
     match &mut cuoi["content"] {
         Value::String(s) => {
@@ -66,6 +71,10 @@ pub(crate) fn lay_json(chu: &str) -> Option<String> {
         let ruot = than.split_once('\n').map_or(than, |(dau, sau)| if dau.trim().contains(char::is_whitespace) { than } else { sau });
         if !ruot.contains("```") && la_doi_tuong(ruot.trim()) {
             return Some(ruot.trim().to_string());
+        }
+        // Ruột khối đã là JSON hợp lệ (kể cả mảng): giữ nguyên, không trích đối tượng con bên trong.
+        if !ruot.contains("```") && la_json(ruot.trim()) {
+            return None;
         }
     }
     let dau = t.find('{')?;
@@ -123,6 +132,9 @@ pub(crate) fn thanh_sse(raw: &[u8], kem_usage: bool) -> Option<Vec<Vec<u8>>> {
         if !m["content"].is_null() {
             delta["content"] = m["content"].clone();
         }
+        if !m["refusal"].is_null() {
+            delta["refusal"] = m["refusal"].clone();
+        }
         if let Some(tc) = m["tool_calls"].as_array().filter(|a| !a.is_empty()) {
             delta["tool_calls"] = tc.iter().enumerate().map(|(j, t)| {
                 let mut t = t.clone();
@@ -169,6 +181,10 @@ mod tests {
         chen_loi_dan(&mut t, None);
         let s = t["messages"][0]["content"].as_str().expect("chữ");
         assert!(s.contains("final answer") && !s.contains("fences"), "có công cụ thì không cấm ```: {s}");
+        // Không có tin người dùng: lời dặn vẫn phải tới nguồn.
+        let mut t = json!({"messages": [{"role": "system", "content": "s"}]});
+        chen_loi_dan(&mut t, None);
+        assert!(t["messages"][0]["content"].as_str().is_some_and(|s| s.contains("JSON")), "{t}");
     }
 
     #[test]
@@ -187,6 +203,7 @@ mod tests {
         assert_eq!(lay_json("Dùng {} khi rỗng."), None);
         assert_eq!(lay_json("Cấu hình mẫu là {\"a\": 1}, nhưng nhà bạn nên đặt khác tuỳ theo số phòng và số người ở."), None);
         assert_eq!(lay_json("```json\n[1]\n```"), None, "khối chứa mảng: không phải đối tượng");
+        assert_eq!(lay_json("```json\n[\n{\"id\":1}\n]\n```"), None, "mảng một đối tượng: không thay bằng phần tử");
     }
 
     #[test]
@@ -215,5 +232,10 @@ mod tests {
         assert_eq!(k[1]["choices"][0]["finish_reason"], "stop");
         assert_eq!(k[2]["usage"]["total_tokens"], 3);
         assert!(thanh_sse(b"khong phai json", true).is_none());
+        // Lý do từ chối phải sang được phía khách xin stream.
+        let raw = json!({"choices": [{"message": {"role": "assistant", "content": null, "refusal": "không làm được"},
+            "finish_reason": "stop"}]}).to_string();
+        let ds = thanh_sse(raw.as_bytes(), false).expect("sse");
+        assert!(String::from_utf8_lossy(&ds[0]).contains("không làm được"));
     }
 }

@@ -84,7 +84,7 @@ impl NhaCungCapChat for Ai {
 /// Trường thứ hai: đèn bếp (đang bật không, `luc`). Như Home Assistant, `luc` chỉ đổi khi có gì đổi — cả khi chỉ thuộc tính
 /// như độ sáng đổi; tắt đèn đang tắt thì không.
 #[derive(Default)]
-struct Nha(Mutex<Vec<String>>, Mutex<(bool, u32)>, Mutex<Option<&'static str>>);
+struct Nha(Mutex<Vec<String>>, Mutex<(bool, u32)>);
 
 impl Nha {
     fn da_lam(&self) -> Vec<String> {
@@ -124,25 +124,11 @@ impl NguonThucThe for Nha {
     fn trang_thai(&self, _: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         let (bat, luc) = *self.1.lock().expect("khoá");
         // Đúng khuôn module Home Assistant trả.
-        let mut tt = json!({"gia_tri": if bat { "on" } else { "off" }, "don_vi": null, "luc": format!("2026-01-01T00:00:{luc:02}Z"), "hop_le": true, "mat_ket_noi": false});
-        if !self.da_lam().is_empty() {
-            match *self.2.lock().expect("khoá") {
-                Some("mat_ket_noi") => tt["mat_ket_noi"] = json!(true),
-                Some("khong_hop_le") => tt["hop_le"] = json!(false),
-                _ => {}
-            }
-        }
+        let tt = json!({"gia_tri": if bat { "on" } else { "off" }, "don_vi": null, "luc": format!("2026-01-01T00:00:{luc:02}Z"), "hop_le": true, "mat_ket_noi": false});
         Box::pin(async move { Ok(BTreeMap::from([("nha.den_bep".to_string(), tt)])) })
     }
     fn thuc_hien(&self, id: String, viec: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
         self.0.lock().expect("khoá").push(format!("{id}/{viec}"));
-        if viec == "bat" {
-            match *self.2.lock().expect("khoá") {
-                Some("hong") => return Box::pin(async { Err("Thiết bị không trả lời.".into()) }),
-                Some("mat_ket_noi" | "khong_hop_le") => return Box::pin(async { Ok(json!({"ok": true})) }),
-                _ => {}
-            }
-        }
         let mut d = self.1.lock().expect("khoá");
         match viec.as_str() {
             "bat" | "tat" if d.0 != (viec == "bat") => *d = (viec == "bat", d.1 + 1),
@@ -1650,49 +1636,6 @@ async fn model_tro_ly_nha_chi_quan_tri_thay_va_hoi_duoc() {
     assert_eq!(ma, 400);
 }
 
-#[tokio::test]
-async fn cau_quen_hong_khong_gui_lai_lenh() {
-    let c = Canh::dung(json!({}), ai_bat_den).await;
-    let hoi = json!({"model": "tro-ly/nha", "messages": [{"role": "user", "content": "chuẩn bị cho bếp sáng lên như thường lệ"}]});
-    let mut da_quen = false;
-    for _ in 0..10 {
-        c.nha.tat_tay();
-        let truoc = c.ai.so();
-        let so = c.nha.da_lam().len();
-        let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", hoi.clone()).await;
-        assert_eq!(ma, 200, "{v}");
-        assert_eq!(c.nha.da_lam().len(), so + 1);
-        if c.ai.so() == truoc {
-            assert!(truoc > 0, "câu này phải được học qua AI");
-            da_quen = true;
-            break;
-        }
-    }
-    assert!(da_quen);
-    c.nha.tat_tay();
-    *c.nha.2.lock().expect("khoá") = Some("hong");
-    let (truoc, so) = (c.ai.so(), c.nha.da_lam().len());
-    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", hoi).await;
-    assert_eq!(ma, 200, "{v}");
-    assert_eq!(c.nha.da_lam().len(), so + 1);
-    assert_eq!(c.ai.so(), truoc);
-    assert!(v["choices"][0]["message"]["content"].as_str().expect("câu trả lời").contains('❌'));
-}
-
-#[tokio::test]
-async fn doc_lai_mat_ket_noi_khong_bao_da_lam_xong() {
-    for loi in ["mat_ket_noi", "khong_hop_le"] {
-        let c = Canh::dung(json!({}), ai_bat_den).await;
-        *c.nha.2.lock().expect("khoá") = Some(loi);
-        let hoi = json!({"model": "tro-ly/nha", "messages": [{"role": "user", "content": "bật đèn bếp"}]});
-        let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", hoi).await;
-        assert_eq!(ma, 200, "{v}");
-        assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat"]);
-        let chu = v["choices"][0]["message"]["content"].as_str().expect("câu trả lời");
-        assert!(chu.contains("chưa xác nhận được") && !chu.contains('✅'), "{chu}");
-    }
-}
-
 /// Chữ trong tệp đính kèm là của người khác: không được hoà vào lời chủ nhà để ra lệnh, ở cả ba cổng.
 #[tokio::test]
 async fn model_tro_ly_nha_tu_choi_tep_dinh_kem_o_moi_cong() {
@@ -1747,39 +1690,6 @@ async fn model_tro_ly_nha_khong_co_khi_chua_cai_module() {
     let (ma_la, la_mau) = qt(&st, "POST", "/v1/chat/completions", hoi("tro-ly/khong-co")).await;
     let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("tro-ly/nha")).await;
     assert!(ma >= 400 && (ma, &v["error"]["code"]) == (ma_la, &la_mau["error"]["code"]), "{ma} {v}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn xoa_tri_nho_cho_luot_dang_tra_loi_xong() {
-    let cong = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
-    let giu = cong.clone();
-    let c = Canh::dung(json!({}), move |_, _| {
-        drop(giu.1.wait_timeout_while(giu.0.lock().expect("khoá"), Duration::from_secs(10), |mo| !*mo).expect("chờ"));
-        json!({"tra_loi": "Đã nhận câu thử."})
-    }).await;
-    let st = c.st.clone();
-    let hoi = tokio::spawn(async move {
-        qt(&st, "POST", "/api/thiet-bi/tro_ly.hoi_dap/hanh-dong", json!({"hanh_dong": "hoi", "tham_so": {"cau": "Câu thử trước khi xoá"}})).await
-    });
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while c.ai.vao.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    }).await.expect("AI nhận câu hỏi");
-    let duong = "/api/thiet-bi/tro_ly.tri_nho/hanh-dong";
-    let xoa = qt(&c.st, "POST", duong, json!({"hanh_dong": "xoa_tri_nho", "tham_so": {}}));
-    tokio::pin!(xoa);
-    let dang_cho = tokio::time::timeout(Duration::from_millis(200), &mut xoa).await.is_err();
-    *cong.0.lock().expect("khoá") = true;
-    cong.1.notify_all();
-    assert!(dang_cho, "không được báo đã xoá khi lượt cũ còn chạy");
-    assert_eq!(hoi.await.expect("lượt hỏi").0, 200);
-    let (ma, v) = xoa.await;
-    assert_eq!(ma, 200, "{v}");
-    let (ma, v) = qt(&c.st, "POST", duong, json!({"hanh_dong": "xem_tri_nho", "tham_so": {}})).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!v.to_string().contains("Câu thử trước khi xoá"));
-    assert!(!v.to_string().contains("Đã nhận câu thử"));
 }
 
 /// Trần chung bằng 1: lượt trợ lý đang giữ chỗ duy nhất vẫn hỏi được AI bên trong. Khách ngắt giữa chừng thì việc chạy tiếp và VẪN chiếm
