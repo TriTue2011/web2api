@@ -73,12 +73,14 @@ fn xac_nhan(loai: &'static str, s: &str) -> Option<&'static str> {
 #[derive(Default, Clone)]
 pub struct Bang {
     /// Mẫu khớp và cờ cho biết giá trị khớp đang ở dạng đã thoát ký tự JSON.
-    rieng: Vec<(Regex, bool)>,
+    rieng: Vec<(Regex, bool, String)>,
     /// nhãn → giá trị thật.
     that: BTreeMap<String, String>,
     dem: BTreeMap<&'static str, usize>,
     /// Nhãn đã nằm sẵn trong chữ của khách: không cấp trùng, không thì lúc điền lại chữ của khách bị đổi thành giá trị khác.
     san: BTreeSet<String>,
+    /// Giữ yêu cầu JSON tới lúc điền luồng của module từ xa.
+    pub(super) noi_dung_json: bool,
 }
 
 impl Bang {
@@ -96,7 +98,8 @@ impl Bang {
         // Cụm dài trước, kể cả dạng đã thoát trong chuỗi JSON.
         ds.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
         let rieng = ds.into_iter().filter_map(|(s, thoat)| {
-            RegexBuilder::new(&regex::escape(&s)).case_insensitive(true).build().ok().map(|r| (r, thoat))
+            let r = RegexBuilder::new(&regex::escape(&s)).case_insensitive(true).build().ok()?;
+            Some((r, thoat, s))
         }).collect();
         Self { rieng, ..Self::default() }
     }
@@ -125,13 +128,29 @@ impl Bang {
         format!("[[{n}]]")
     }
 
-    pub fn che(&mut self, s: &str) -> String {
+    pub(super) fn ghi_nhan_san(&mut self, s: &str) {
         self.san.extend(NHAN.captures_iter(s).map(|c| c[1].to_string()));
+    }
+
+    pub fn che(&mut self, s: &str) -> String {
+        self.che_theo(s, true, true)
+    }
+
+    /// Giá trị đã giải mã JSON: dạng thoát vẫn che nhưng cấp nhãn riêng cho đúng chuỗi ấy, không quy về giá trị gốc.
+    pub(super) fn che_giai_ma(&mut self, s: &str) -> String {
+        self.che_theo(s, false, true)
+    }
+
+    fn che_theo(&mut self, s: &str, tho_json: bool, che_thoat: bool) -> String {
+        self.ghi_nhan_san(s);
         let mut ra = s.to_string();
-        for (r, thoat) in self.rieng.clone() {
+        for (r, thoat, _) in self.rieng.clone() {
+            if thoat && !che_thoat {
+                continue;
+            }
             ra = thay(&r, &ra, |c| {
                 let khop = c.get(0)?.as_str();
-                if thoat {
+                if thoat && tho_json {
                     // Giữ nguyên hoa thường của chữ khớp, chỉ bỏ một lớp thoát JSON.
                     let goc = serde_json::from_str::<String>(&format!("\"{khop}\"")).ok()?;
                     Some(self.nhan("RIENG", &goc))
@@ -153,6 +172,97 @@ impl Bang {
             },
             1,
         )
+    }
+
+    /// Chỉ thoát nhãn vừa cấp, giữ nguyên cú pháp của mẫu.
+    pub(super) fn che_mau(&mut self, s: &str) -> String {
+        // Cụm riêng viết trong mẫu ở dạng đã thoát ký tự regex (vd dấu chấm thành `\.`) cũng phải nhận ra.
+        let mut ra = s.to_string();
+        for (_, thoat, goc) in self.rieng.clone() {
+            if thoat {
+                continue;
+            }
+            let dang = regex::escape(&goc);
+            if dang == goc {
+                continue;
+            }
+            let Ok(r) = RegexBuilder::new(&regex::escape(&dang)).case_insensitive(true).build() else { continue };
+            ra = thay(&r, &ra, |c| {
+                let khop = c.get(0)?.as_str();
+                let mut that = String::new();
+                let mut ky_tu = khop.chars();
+                while let Some(ch) = ky_tu.next() {
+                    if ch == '\\' {
+                        if let Some(sau) = ky_tu.next() {
+                            that.push(sau);
+                        }
+                    } else {
+                        that.push(ch);
+                    }
+                }
+                Some(regex::escape(&self.nhan("RIENG", &that)))
+            }, 0);
+        }
+        let da = self.che_theo(&ra, false, false);
+        NHAN.replace_all(&da, |c: &Captures<'_>| {
+            if self.that.contains_key(&c[1]) {
+                regex::escape(&c[0])
+            } else {
+                c[0].to_string()
+            }
+        }).into_owned()
+    }
+
+    /// Cặp số đúng dạng toạ độ `VI_TRI` thì thay bằng cặp trung tính, vẫn là hai số.
+    pub(super) fn che_cap_toa_do(&mut self, a: &mut [Value]) -> bool {
+        let [Value::Number(x), Value::Number(y)] = a else { return false };
+        let (x, y) = (x.to_string(), y.to_string());
+        let so = |s: &str, toi_da: usize| {
+            let s = s.strip_prefix('-').unwrap_or(s);
+            s.split_once('.').is_some_and(|(nguyen, le)| {
+                !nguyen.is_empty() && nguyen.len() <= toi_da && nguyen.bytes().all(|b| b.is_ascii_digit())
+                    && le.len() >= 4 && le.bytes().all(|b| b.is_ascii_digit())
+            })
+        };
+        if !so(&x, 2) || !so(&y, 3) {
+            return false;
+        }
+        self.nhan("VI_TRI", &format!("{x}, {y}"));
+        a[0] = json!(0.0);
+        a[1] = json!(0.0);
+        true
+    }
+
+    /// Che chữ trong cả khoá và giá trị, giữ kiểu và cấu trúc đối số.
+    pub(super) fn che_doi_so(&mut self, v: &mut Value, khoa: &str) {
+        match v {
+            Value::String(s) => {
+                // Tên trường có thể là dấu nhận biết mật khẩu.
+                let dau = format!("{khoa}: \"");
+                let ca = format!("{dau}{s}\"");
+                if let Some(m) = MAU.captures(&ca).and_then(|c| c.name("MAT_KHAU"))
+                    && m.start() == dau.len()
+                    && xac_nhan("MAT_KHAU", m.as_str()).is_some()
+                {
+                    let nhan = self.nhan("MAT_KHAU", m.as_str());
+                    s.replace_range(..m.as_str().len(), &nhan);
+                }
+                *s = self.che_giai_ma(s);
+            }
+            Value::Array(a) => {
+                if !self.che_cap_toa_do(a) {
+                    a.iter_mut().for_each(|x| self.che_doi_so(x, ""));
+                }
+            }
+            Value::Object(o) => {
+                for (k, mut x) in std::mem::take(o) {
+                    let moi = self.che_giai_ma(&k);
+                    self.che_doi_so(&mut x, &k);
+                    o.insert(moi, x);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Điền giá trị thật vào chỗ nhãn. `trong_json`: chuỗi đích là JSON viết trong chuỗi (đối số công cụ) nên giá trị phải thoát ký tự.
@@ -230,6 +340,8 @@ pub struct DienLuong {
     bang: Bang,
     /// (lựa chọn, đường tới chuỗi) → đuôi đang giữ.
     giu: BTreeMap<(u64, String), String>,
+    /// Dòng SSE chưa đủ byte, có thể bị cắt giữa một ký tự.
+    do_dang: Vec<u8>,
     /// Khúc gần nhất, làm khuôn cho khúc xả đuôi.
     khuon: Value,
     /// Khách xin `response_format`: nội dung câu trả lời là JSON nên giá trị điền vào phải thoát ký tự như đối số công cụ.
@@ -242,7 +354,7 @@ impl DienLuong {
     }
 
     pub fn moi_json(bang: Bang, noi_dung_json: bool) -> Self {
-        Self { bang, giu: BTreeMap::new(), khuon: Value::Null, noi_dung_json }
+        Self { bang, giu: BTreeMap::new(), do_dang: Vec::new(), khuon: Value::Null, noi_dung_json }
     }
 
     fn mot_chuoi(&mut self, khoa: (u64, String), s: &mut String, het: bool) {
@@ -271,9 +383,13 @@ impl DienLuong {
     }
 
     /// Đuôi còn giữ mà câu đã hết: đuôi đó không phải nhãn, trả nguyên văn.
-    fn xa(&mut self) -> String {
+    fn xa(&mut self, het: Option<&BTreeSet<u64>>) -> String {
         let mut ra = String::new();
         for ((chon, duong), du) in std::mem::take(&mut self.giu) {
+            if het.is_some_and(|ds| !ds.contains(&chon)) {
+                self.giu.insert((chon, duong), du);
+                continue;
+            }
             let mut v = Value::String(du);
             let phan: Vec<&str> = duong.split('/').filter(|p| !p.is_empty()).collect();
             for p in phan.iter().rev() {
@@ -294,23 +410,36 @@ impl DienLuong {
         ra
     }
 
-    /// Một hay nhiều sự kiện SSE trọn vẹn.
+    /// Chỉ giải mã khi đã nhận đủ dòng SSE.
     pub fn khuc(&mut self, b: &[u8]) -> Vec<u8> {
+        let Some(i) = b.iter().rposition(|c| matches!(c, b'\r' | b'\n')) else {
+            self.do_dang.extend_from_slice(b);
+            return Vec::new();
+        };
+        let mut vao = std::mem::take(&mut self.do_dang);
+        vao.extend_from_slice(&b[..=i]);
+        self.do_dang.extend_from_slice(&b[i + 1..]);
+        self.dien_dong(&vao)
+    }
+
+    fn dien_dong(&mut self, b: &[u8]) -> Vec<u8> {
         let mut ra = String::new();
-        for dong in String::from_utf8_lossy(b).split_inclusive('\n') {
+        for dong in String::from_utf8_lossy(b).split_inclusive(['\r', '\n']) {
             let Some(than) = dong.strip_prefix("data:").map(str::trim) else {
                 ra.push_str(dong);
                 continue;
             };
             let Ok(mut v) = serde_json::from_str::<Value>(than) else {
-                ra.push_str(&self.xa());
+                ra.push_str(&self.xa(None));
                 ra.push_str(dong);
                 continue;
             };
-            let mut het = v.get("error").is_some();
+            let mut het = BTreeSet::new();
             for c in v.get_mut("choices").and_then(Value::as_array_mut).into_iter().flatten() {
                 let i = c["index"].as_u64().unwrap_or(0);
-                het |= !c["finish_reason"].is_null();
+                if !c["finish_reason"].is_null() {
+                    het.insert(i);
+                }
                 if let Some(d) = c.get_mut("delta") {
                     self.di(i, "", d);
                 }
@@ -321,17 +450,23 @@ impl DienLuong {
                     o.remove("usage");
                 }
             }
-            if het {
-                ra.push_str(&self.xa());
+            if v.get("error").is_some() {
+                ra.push_str(&self.xa(None));
+            } else if !het.is_empty() {
+                ra.push_str(&self.xa(Some(&het)));
             }
-            ra.push_str(&format!("data: {v}\n"));
+            ra.push_str(&format!("data: {v}"));
+            ra.push(if dong.ends_with('\r') { '\r' } else { '\n' });
         }
         ra.into_bytes()
     }
 
     /// Nguồn đóng luồng mà không báo hết.
     pub fn ket(&mut self) -> Vec<u8> {
-        self.xa().into_bytes()
+        let du = std::mem::take(&mut self.do_dang);
+        let mut ra = self.dien_dong(&du);
+        ra.extend_from_slice(self.xa(None).as_bytes());
+        ra
     }
 }
 
@@ -437,6 +572,55 @@ mod tests {
             assert_eq!(chu(&ra, "/choices/0/delta/content"), "Gửi a@example.com nhé, bảng [[1,2],[3]] và [[KHAC_9]] [", "cắt mỗi {n} ký tự");
             assert!(ra.ends_with(b"data: [DONE]\n\n"));
         }
+    }
+
+    #[test]
+    fn het_mot_lua_chon_khong_xa_nhan_cua_lua_chon_khac() {
+        let mut b = Bang::moi(&["cụm giả".into()]);
+        assert_eq!(b.che("cụm giả"), "[[RIENG_1]]");
+        let mut l = DienLuong::moi(b);
+        let mut ra = Vec::new();
+        for v in [
+            json!({"choices": [{"index": 1, "delta": {"content": "[[RIE"}}]}),
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+            json!({"choices": [{"index": 1, "delta": {"content": "NG_1]]"}}]}),
+        ] {
+            ra.extend(l.khuc(format!("data: {v}\n\n").as_bytes()));
+        }
+        ra.extend(l.khuc(b"data: [DONE]\n\n"));
+        assert_eq!(chu(&ra, "/choices/0/delta/content"), "cụm giả");
+    }
+
+    #[test]
+    fn ghep_nhan_theo_chi_so_khi_hai_lua_chon_doi_cho() {
+        let mut b = Bang::moi(&["cụm giả".into()]);
+        let nhan = b.che("cụm giả");
+        let mut l = DienLuong::moi(b);
+        let mut ra = Vec::new();
+        for v in [
+            json!({"choices": [
+                {"index": 1, "delta": {"content": &nhan[..5]}},
+                {"index": 0, "delta": {"content": "khác ["}}
+            ]}),
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+            json!({"choices": [{"index": 1, "delta": {"content": &nhan[5..]}}]}),
+        ] {
+            ra.extend(l.khuc(format!("data: {v}\n\n").as_bytes()));
+        }
+        ra.extend(l.khuc(b"data: [DONE]\n\n"));
+        let mut gop = BTreeMap::<u64, String>::new();
+        for dong in std::str::from_utf8(&ra).expect("UTF-8").lines() {
+            let Some(than) = dong.strip_prefix("data: ").filter(|s| *s != "[DONE]") else { continue };
+            let v: Value = serde_json::from_str(than).expect("sự kiện");
+            for c in v["choices"].as_array().expect("lựa chọn") {
+                let i = c["index"].as_u64().expect("chỉ số");
+                if let Some(s) = c["delta"]["content"].as_str() {
+                    *gop.entry(i).or_default() += s;
+                }
+            }
+        }
+        assert_eq!(gop[&0], "khác [");
+        assert_eq!(gop[&1], "cụm giả");
     }
 
     /// Câu trả lời là JSON (khách xin `response_format`): điền giá trị có dấu nháy, xuống dòng mà JSON vẫn đúng; văn xuôi
