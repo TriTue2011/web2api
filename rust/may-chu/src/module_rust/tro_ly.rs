@@ -401,10 +401,19 @@ fn cat_tep(ds: &mut Vec<TepTin>, kq: &mut Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum YDinh {
+    Lam,
+    Hoi,
+    HoiTruoc,
+}
+
 /// Phần của một lượt đang chạy.
 struct Luot {
     /// Câu đang xử lý.
     cau: String,
+    /// Chỉ xét một lần, khi AI đưa việc ghi đầu tiên.
+    y_dinh: Option<YDinh>,
     /// Mã tệp chỉ có nghĩa trong tham số `tep_base64` của lượt này.
     tep: Vec<TepTin>,
     ma_luot: String,
@@ -603,7 +612,7 @@ impl Luot {
                 chu.push((i, Some(v), c));
             }
         }
-        Self { cau: String::new(), cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
+        Self { cau: String::new(), y_dinh: None, cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
     }
 
     fn ma_tep(&self, so: usize) -> String {
@@ -1399,7 +1408,7 @@ impl TroLy {
                 .collect::<Vec<_>>()
                 .join("\n");
             let doc = match giao_thuc::doc(&t.chu) {
-                Ok(lenh) => match self.mot_vong(nha, ng, cau, het, l, lenh).await {
+                Ok(lenh) => match self.mot_vong(nha, ng, cau, het, l, lenh, &t.model).await {
                     Ok(chu) => {
                         ghi["viec"] = l.da_lam.iter().map(|v| json!([v.0, v.1])).collect();
                         return (chu, if vong == 1 { l.viec_quen(cau) } else { None });
@@ -1425,12 +1434,42 @@ impl TroLy {
         (l.ket("Em thử mấy cách mà chưa xong việc này."), None)
     }
 
+    /// Hỏi riêng model vừa trả lời, không đưa lịch sử hay bối cảnh vào câu xét.
+    async fn xet_viec(&self, nha: &CongNha, model: &str, cau: &str, viec: &str, het: tokio::time::Instant) -> YDinh {
+        let dan = giao_thuc::XET_VIEC.replacen("{viec}", &trung_tinh(viec).replace('»', "›"), 1);
+        let chu = format!("{dan}\n\nCâu nhắn: «{}»", trung_tinh(cau).replace('»', "›"));
+        let tin = json!([{"role": "user", "content": chu}]);
+        let han = het.min(tokio::time::Instant::now() + std::time::Duration::from_secs(20));
+        match tokio::time::timeout_at(han, nha.hoi_ai(&self.id, model, tin)).await {
+            Ok(Ok(t)) => match t.chu.trim() {
+                "LÀM" => YDinh::Lam,
+                "HỎI" => YDinh::Hoi,
+                _ => YDinh::HoiTruoc,
+            },
+            _ => YDinh::HoiTruoc,
+        }
+    }
+
     /// Làm theo một khối của AI. `Ok` là câu trả lời cuối; `Err` là kết quả cần đưa AI đọc tiếp.
-    async fn mot_vong(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &mut Luot, lenh: Lenh) -> Result<String, String> {
+    #[expect(clippy::too_many_arguments, reason = "một nơi gọi")]
+    async fn mot_vong(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &mut Luot, lenh: Lenh, model: &str) -> Result<String, String> {
         let mut doc: Vec<String> = Vec::new();
         let chi_xem = lenh.chi_xem_danh_sach();
-        self.ghi_nho(ng, l, &lenh, &mut doc);
-        self.dat_hen(ng, l, &lenh, &mut doc);
+        // Xét ý định trước mọi việc ghi của khối, kể cả ghi nhớ và đặt hẹn:
+        // người dùng chỉ hỏi thì không việc ghi nào của lượt được chạy.
+        if l.y_dinh.is_none() {
+            let ghi: Vec<String> = lenh.viec.iter().take(VIEC_MOT_VONG).filter_map(|v| {
+                let m = l.tim_ma(&v.ma)?;
+                (!thiet_bi::viec_chi_doc(m, &v.hanh_dong)).then(|| format!("{} {}", ten_viec(m, &v.hanh_dong), ten_muc(m)))
+            }).collect();
+            if !ghi.is_empty() {
+                l.y_dinh = Some(self.xet_viec(nha, model, cau, &ghi.join(", "), het).await);
+            }
+        }
+        if l.y_dinh != Some(YDinh::Hoi) {
+            self.ghi_nho(ng, l, &lenh, &mut doc);
+            self.dat_hen(ng, l, &lenh, &mut doc);
+        }
         // Chỉ xin xem danh sách: gửi luôn bản mã dựng, không cần AI đọc rồi kể lại.
         if chi_xem && !l.danh_sach.is_empty() {
             return Ok(l.ket(""));
@@ -1464,8 +1503,9 @@ impl TroLy {
             doc.push(l.khuc(i));
         }
 
+        let mut chi_hoi = false;
         // Việc ghi ở vòng này do AI nghĩ ra sau khi đã đọc chữ từ ngoài thì phải hỏi người dùng.
-        let phai_hoi = l.da_doc_ngoai;
+        let phai_hoi = l.da_doc_ngoai || l.y_dinh == Some(YDinh::HoiTruoc);
         let co_chu_ngoai = l.co_chu_ngoai;
         let mut hoi_truoc: Vec<ViecRo> = Vec::new();
         let mut xong: Vec<String> = Vec::new();
@@ -1478,6 +1518,13 @@ impl TroLy {
                 continue;
             };
             let (nhan, la_doc) = (format!("{} · {}", ten_viec(m, &v.hanh_dong), ten_muc(m)), thiet_bi::viec_chi_doc(m, &v.hanh_dong));
+            if !la_doc && l.y_dinh == Some(YDinh::Hoi) {
+                if !chi_hoi {
+                    doc.push("Người dùng chỉ hỏi, chưa làm gì. Hãy đọc trạng thái rồi trả lời, không nói là đã làm.".into());
+                    chi_hoi = true;
+                }
+                continue;
+            }
             let ngoai = la_ngoai(m);
             let ro: ViecRo = (m.get("id").and_then(Value::as_str).unwrap_or("").into(), v.hanh_dong, v.tham_so);
             if !la_doc && l.da_ghi(&ro) {
@@ -1594,8 +1641,16 @@ impl TroLy {
             }
         }
 
+        if chi_hoi {
+            // Bỏ cả lời trả lời lẫn câu hỏi AI viết sẵn cùng lệnh bị chặn.
+            return Err(doc.join("\n\n"));
+        }
         if !hoi_truoc.is_empty() {
-            let chu = l.ket(&format!("{}\nViệc này em chưa làm, có làm không?", lenh.tra_loi.as_deref().unwrap_or("")));
+            let chu = if l.y_dinh == Some(YDinh::HoiTruoc) {
+                l.ket("Việc này em chưa làm, có làm không?")
+            } else {
+                l.ket(&format!("{}\nViệc này em chưa làm, có làm không?", lenh.tra_loi.as_deref().unwrap_or("")))
+            };
             self.dat_cho(ng, Cho::Lam(hoi_truoc));
             return Ok(ghep_lua_chon(&chu, &["Làm".into(), "Thôi".into()]));
         }

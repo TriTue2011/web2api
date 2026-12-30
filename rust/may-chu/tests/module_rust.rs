@@ -71,7 +71,7 @@ async fn tra_loi(State(g): State<Gia>, _m: Method, uri: Uri, h: HeaderMap, b: By
         // `switch.cam_ghi_hinh` nằm chung máy với một camera.
         "/api/template" if g.khong_khu.load(std::sync::atomic::Ordering::SeqCst) => StatusCode::UNAUTHORIZED.into_response(),
         "/api/template" => "[\"Phòng khách\", [\"light.tran\", \"lock.cua\"]]\n[null, []]\n[\"camera.san\", \"switch.cam_ghi_hinh\"]\ntrue\n".into_response(),
-        d if d == "/api/states" || d.starts_with("/api/states/") => mot_hoac_ca(d, json!([
+        "/api/states" => Json(json!([
             {"entity_id": "light.tran", "state": *g.den.lock().expect("khoá"), "last_updated": "2026-12-23T01:00:00+00:00",
              "attributes": {"friendly_name": "Đèn\u{7} trần", "supported_color_modes": ["brightness"]}},
             {"entity_id": "light.san", "state": "off", "attributes": {"supported_color_modes": ["onoff"]}},
@@ -81,21 +81,12 @@ async fn tra_loi(State(g): State<Gia>, _m: Method, uri: Uri, h: HeaderMap, b: By
             {"entity_id": "script.xoa_het", "state": "off", "attributes": {}},
             {"entity_id": "lock.cua", "state": "locked", "attributes": {}},
             {"entity_id": "sensor.nhiet", "state": "27.5", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}}
-        ])),
+        ])).into_response(),
         d if d.starts_with("/api/services/") => {
             *g.den.lock().expect("khoá") = "on";
             Json(json!([])).into_response()
         }
         _ => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-/// `/api/states` trả cả danh sách, `/api/states/<mã>` trả đúng một thiết bị hoặc 404, như Home Assistant thật.
-fn mot_hoac_ca(duong: &str, ds: Value) -> Response {
-    let Some(ma) = duong.strip_prefix("/api/states/") else { return Json(ds).into_response() };
-    match ds.as_array().and_then(|a| a.iter().find(|s| s["entity_id"] == ma)) {
-        Some(s) => Json(s.clone()).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -918,9 +909,9 @@ async fn nhac_tra_loi(State(g): State<NhacGia>, m: Method, uri: Uri, h: HeaderMa
     if khoa != format!("Bearer {TOKEN_HA}") {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    // Loa bếp khai như loa Cast lúc rảnh: nhận bài và chỉnh âm lượng. Chỉ loa phòng ngủ tạm dừng, phát tiếp, tua được.
+    // Chỉ loa phòng ngủ tua được.
     let loa = |ten: &str| json!({"entity_id": ten, "state": *g.loa.lock().expect("khoá"), "attributes": {
-        "friendly_name": "Loa", "media_position": 42, "supported_features": if ten.ends_with("ngu") { 16384 | 512 | 4 | 2 | 1 } else { 512 | 4 }}});
+        "friendly_name": "Loa", "media_position": 42, "supported_features": if ten.ends_with("ngu") { 6 } else { 4 }}});
     match uri.path() {
         "/api/" => Json(json!({"message": "API running."})).into_response(),
         "/api/template" if than.to_string().contains("tritue_youtube_player") => "[\"muc-1\"]".into_response(),
@@ -959,9 +950,7 @@ async fn nhac_tra_loi(State(g): State<NhacGia>, m: Method, uri: Uri, h: HeaderMa
             }
             Json(json!({"queue": *q, "item": item, "code": "abcdef012345"})).into_response()
         }
-        d if d == "/api/states" || d.starts_with("/api/states/") => {
-            mot_hoac_ca(d, json!([loa("media_player.bep"), loa("media_player.ngu"), loa("light.tran")]))
-        }
+        "/api/states" => Json(json!([loa("media_player.bep"), loa("media_player.ngu"), loa("light.tran")])).into_response(),
         d => {
             let Some(viec) = d.strip_prefix("/api/services/") else { return StatusCode::NOT_FOUND.into_response() };
             g.goi.lock().expect("khoá").push((viec.to_string(), than.clone()));
