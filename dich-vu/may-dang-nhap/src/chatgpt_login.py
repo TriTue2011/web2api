@@ -17,7 +17,7 @@ from typing import Optional
 
 # W2A: Q-D ghi kết quả thao tác chọn vào nhật ký chẩn đoán đã lọc.
 from . import chan_doan
-from .browser_pool import HoSoDangBan, TranNguCanh, ma_loi_ban, pool
+from .browser_pool import MA_LOI_BAN, HoSoDangBan, TranNguCanh, ma_loi_ban, pool
 from .auto_login import click_google_oauth_consent, tren_accounts
 from .nut_gui import cho_o_hien
 
@@ -594,7 +594,7 @@ async def start_chatgpt_onboard(
                            or (cu.completed_at is None and cu.state in ("starting", "running", *_CHO_NGUOI))):
         loi = HoSoDangBan(profile, 0)
         session.state = "failed"
-        session.error_code = ma_loi_ban(loi)
+        session.error_code = MA_LOI_BAN
         session.error = f"{loi} — thử lại sau khi việc kia xong."
         session.completed_at = time.time()
         return session
@@ -668,6 +668,7 @@ async def start_chatgpt_onboard(
             # Lỗi đóng hồ sơ khác cũng phải chốt phiên, không kẹt
             # «starting» chặn mọi lượt sau trên hồ sơ này.
             session.state = "failed"
+            session.error_code = ma_loi_ban(exc)
             session.error = f"Không đóng được trình duyệt cũ ({type(exc).__name__}) — thử lại sau."
             session.completed_at = time.time()
             session._giu_cho = False
