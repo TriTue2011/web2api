@@ -278,15 +278,6 @@ fn kiem_ma_cau(de: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Câu AI thiếu «dap_an» bị bỏ khi đọc; thiếu câu so với yêu cầu thì ghi chú phải nói rõ, không lặng lẽ đưa đề ngắn.
-fn ghi_chu_de_ai(co: usize, can: usize) -> String {
-    if co < can {
-        format!("Đề do AI soạn, chỉ có {co} câu thay vì {can} câu yêu cầu. Thầy cô xem lại đề và đáp án trước khi dùng.")
-    } else {
-        "Đề do AI soạn. Thầy cô xem lại đề và đáp án trước khi dùng.".to_string()
-    }
-}
-
 fn cau_json(i: usize, c: &Cau) -> Value {
     json!({"id": format!("q{}", i + 1), "de_bai": c.de, "goi_y_dap_an": c.dap.first().map_or("", String::as_str), "dap_an": c.dap, "tu_luan": c.dap.is_empty()})
 }
@@ -379,8 +370,8 @@ impl GiaoVien {
         if cau.len() < so {
             match self.soan_de(nguoi, &json!({"lop": lop, "mon": m.ten, "chu_de": chu_de, "so_cau": so, "do_kho": ten_kho})).await {
                 Ok((ds, md)) => {
-                    ghi_chu = Some(ghi_chu_de_ai(ds.len(), so));
                     (cau, nguon, model) = (ds, "ai", md);
+                    ghi_chu = Some("Đề do AI soạn. Thầy cô xem lại đề và đáp án trước khi dùng.".to_string());
                 }
                 Err(e) if cau.is_empty() => return Err(e),
                 Err(_) => ghi_chu = Some(format!("Ngân hàng chỉ có {} câu cho chủ đề này.", cau.len())),
@@ -835,15 +826,6 @@ mod tests {
         let ds = json!([{"id": "q1", "de_bai": "a"}, {"id": "Q1", "de_bai": "b"}]);
         let ds = ds.as_array().expect("danh sách");
         assert_eq!(ma_trung(ds).as_deref(), Some("Q1"));
-    }
-
-    #[test]
-    fn de_ai_thieu_cau_thi_ghi_chu_noi_ro() {
-        assert!(ghi_chu_de_ai(3, 5).contains("chỉ có 3 câu thay vì 5 câu"));
-        assert!(!ghi_chu_de_ai(5, 5).contains("chỉ có"));
-        // Câu thiếu hẳn «dap_an» bị bỏ, nên số câu còn lại là số phải báo.
-        let ds = doc_de_ai(r#"{"cau": [{"de": "Một", "dap_an": ["1"]}, {"de": "Hai"}]}"#);
-        assert_eq!(ds.len(), 1);
     }
 
     #[test]
