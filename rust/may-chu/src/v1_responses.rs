@@ -617,7 +617,7 @@ impl BoDich {
     fn doi_tuong(&self) -> Value {
         let output = self.muc.iter()
             .filter(|m| self.loi.is_none() || matches!(m, Muc::Tin { .. }))
-            .map(|m| m.json(true))
+            .map(|m| m.json(self.trang_thai_cuoi() == "completed"))
             .collect();
         self.doi_tuong_voi(self.trang_thai_cuoi(), output)
     }
@@ -715,13 +715,7 @@ impl BoDich {
                 tham_so: String::new(),
             };
             let vi_tri = if custom {
-                // Chữ tới sau lời gọi là một mục chữ khác.
-                if let Some(i) = self.tin_mo.take() {
-                    self.dong_muc(i, ra);
-                }
-                let i = self.cho_custom.len();
-                self.cho_custom.push(muc);
-                ViTriGoi::ChoCustom(i)
+                ViTriGoi::DaPhat(self.mo_muc(muc, ra))
             } else {
                 ViTriGoi::DaPhat(self.mo_muc(muc, ra))
             };
@@ -769,6 +763,10 @@ impl BoDich {
         }
         // Responses chỉ có MỘT câu trả lời; không xin `n` nên chỉ đọc lựa chọn đầu.
         let Some(c) = khuc["choices"].get(0) else { return };
+        if let Some(chu) = c["delta"]["refusal"].as_str().filter(|s| !s.is_empty()) {
+            self.ly_do = Some("content_filter".into());
+            self.them_chu(chu, ra);
+        }
         if let Some(chu) = c["delta"]["content"].as_str().filter(|s| !s.is_empty()) {
             self.them_chu(chu, ra);
         }
@@ -786,7 +784,7 @@ impl BoDich {
 /// `None` khi phản hồi không có «choices».
 pub(crate) fn thanh_mot_khuc(mut chat: Value) -> Option<Value> {
     let c = chat["choices"].get_mut(0).and_then(Value::as_object_mut)?;
-    let mut tin = c.remove("message").unwrap_or(Value::Null);
+    let mut tin = c.remove("message").filter(Value::is_object)?;
     for (i, tc) in tin.get_mut("tool_calls").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
         if tc.is_object() {
             tc["index"] = json!(i);
@@ -832,22 +830,19 @@ impl DichKhuc for BoDich {
         if let Some(i) = self.tin_mo.take() {
             self.dong_muc(i, ra);
         }
-        // Khi nguồn lỗi, tuyệt đối không xác nhận lời gọi có thể còn thiếu tham số.
-        if self.loi.is_none() {
+        // A8: custom thiếu input chuỗi là lỗi nguồn.
+        if self.loi.is_none() && self.muc.iter().any(|m| matches!(m, Muc::Goi { ten, tham_so, .. } if ten.custom && !tham_so.is_empty() && serde_json::from_str::<Value>(tham_so).ok().is_none_or(|v| v["input"].as_str().is_none()))) {
+            self.loi = Some(json!({"code": "server_error", "message": "Tham số custom tool thiếu trường input dạng chuỗi"}));
+        }
+        // Chỉ xác nhận hoàn tất lời gọi khi lượt completed; incomplete giữ mục chưa hoàn tất.
+        if self.loi.is_none() && self.trang_thai_cuoi() == "completed" {
             for i in 0..self.muc.len() {
                 if matches!(self.muc[i], Muc::Goi { .. }) {
                     self.dong_muc(i, ra);
                 }
             }
         }
-        // Chỉ phát custom khi lượt hoàn tất, bỏ tham số có thể bị cắt giữa chừng.
-        let cho_custom = std::mem::take(&mut self.cho_custom);
-        if self.trang_thai_cuoi() == "completed" {
-            for muc in cho_custom {
-                let i = self.mo_muc(muc, ra);
-                self.dong_muc(i, ra);
-            }
-        }
+        let _ = std::mem::take(&mut self.cho_custom);
         let ten = format!("response.{}", self.trang_thai_cuoi());
         let r = self.doi_tuong();
         self.phat(ra, &ten, json!({"response": r}));
@@ -866,25 +861,28 @@ impl<B: DichKhuc> DangDich<B> {
         let Some(het) = self.dem.iter().rposition(|b| *b == b'\n') else { return false };
         let du = self.dem.split_off(het + 1);
         let dong = std::mem::replace(&mut self.dem, du);
+        let mut su_kien: Vec<u8> = Vec::new();
+        let mut xu_ly = |su_kien: &mut Vec<u8>, bo: &mut B, ra: &mut Vec<u8>| -> bool {
+            if su_kien.is_empty() { return false; }
+            let than = std::mem::take(su_kien);
+            if than == b"[DONE]" { bo.xong(); return true; }
+            match serde_json::from_slice::<Value>(&than) {
+                Ok(khuc) => { bo.nap(&khuc, ra); bo.hong() }
+                Err(_) => { bo.nap(&json!({"error": {"message": "Sự kiện SSE của nguồn không phải JSON hợp lệ"}}), ra); true }
+            }
+        };
         for d in dong.split(|b| *b == b'\n') {
             let d = d.trim_ascii();
-            if d.starts_with(b":") {
+            if d.is_empty() {
+                if xu_ly(&mut su_kien, &mut self.bo, ra) { return true; }
+            } else if d.starts_with(b":") {
                 ra.extend_from_slice(b": keep-alive\n\n");
             } else if let Some(than) = d.strip_prefix(b"data:") {
-                let than = than.trim_ascii();
-                if than == b"[DONE]" {
-                    self.bo.xong();
-                    return true;
-                }
-                if let Ok(khuc) = serde_json::from_slice::<Value>(than) {
-                    self.bo.nap(&khuc, ra);
-                    if self.bo.hong() {
-                        return true;
-                    }
-                }
+                if !su_kien.is_empty() { su_kien.push(b'\n'); }
+                su_kien.extend_from_slice(than.trim_ascii());
             }
         }
-        false
+        xu_ly(&mut su_kien, &mut self.bo, ra)
     }
 }
 

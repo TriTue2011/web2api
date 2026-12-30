@@ -53,6 +53,9 @@ async fn chay(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     bo.nap(&khuc, &mut ra);
     bo.xong();
     bo.ket_thuc(&mut ra);
+    if !stream && let Some(tin) = &bo.loi {
+        return Err(loi_nguon(tin));
+    }
     Ok(if stream { phan_hoi_sse(Body::from(ra)) } else { Json(bo.tin()).into_response() })
 }
 
@@ -164,14 +167,14 @@ fn them_tin(tin: &mut Vec<Value>, m: &Value) -> Result<(), LoiApi> {
         Value::Array(ds) => ds,
         _ => return Err(sai("«content» phải là chuỗi hoặc danh sách khối")),
     };
-    let (mut phan, mut goi) = (Vec::new(), Vec::new());
+    let (mut phan, mut goi, mut tep_rieng) = (Vec::new(), Vec::new(), Vec::new());
     for k in khoi {
         match k["type"].as_str().unwrap_or("") {
             // Kết quả công cụ là tin riêng ở chuẩn chat, và phải đứng ngay sau lượt gọi.
             "tool_result" => {
                 let (nd, tep) = ket_qua_cong_cu(k)?;
                 tin.push(json!({"role": "tool", "tool_call_id": k["tool_use_id"].as_str().ok_or_else(|| sai("«tool_result» thiếu «tool_use_id»"))?, "content": nd}));
-                phan.extend(tep);
+                tep_rieng.extend(tep);
             }
             "tool_use" => goi.push(json!({
                 "id": k["id"].as_str().ok_or_else(|| sai("«tool_use» thiếu «id»"))?, "type": "function",
@@ -183,6 +186,9 @@ fn them_tin(tin: &mut Vec<Value>, m: &Value) -> Result<(), LoiApi> {
         }
     }
     if phan.is_empty() && goi.is_empty() {
+        if !tep_rieng.is_empty() {
+            tin.push(json!({"role": "user", "content": tep_rieng}));
+        }
         return Ok(());
     }
     let toan_chu = phan.iter().all(|p| p["type"] == "text");
@@ -198,6 +204,9 @@ fn them_tin(tin: &mut Vec<Value>, m: &Value) -> Result<(), LoiApi> {
         t["tool_calls"] = Value::Array(goi);
     }
     tin.push(t);
+    if !tep_rieng.is_empty() {
+        tin.push(json!({"role": "user", "content": tep_rieng}));
+    }
     Ok(())
 }
 
@@ -334,8 +343,8 @@ impl BoDich {
         let so = tc["index"].as_i64().unwrap_or(0);
         let id_moi = tc["id"].as_str().filter(|s| !s.is_empty());
         // Có nguồn đánh cùng `index` cho nhiều lời gọi: `id` khác cũng là lời gọi mới.
-        let cung = self.dang_mo && matches!(self.khoi.last(), Some(Khoi::Goi { chi_so, id, .. }) if *chi_so == so && id_moi.is_none_or(|m| m == id));
-        if !cung {
+        let vi_tri_cu = self.khoi.iter().position(|k| matches!(k, Khoi::Goi { chi_so, id, .. } if *chi_so == so && id_moi.is_none_or(|m| m == id)));
+        if vi_tri_cu.is_none() {
             let k = Khoi::Goi {
                 chi_so: so,
                 id: id_moi.map_or_else(|| format!("toolu_{:032x}", rand::random::<u128>()), str::to_string),
@@ -344,8 +353,8 @@ impl BoDich {
             };
             self.mo(k, ra);
         }
-        let i = self.khoi.len() - 1;
-        if let (Some(Khoi::Goi { tham_so, .. }), Some(them)) = (self.khoi.last_mut(), tc["function"]["arguments"].as_str().filter(|s| !s.is_empty())) {
+        let i = vi_tri_cu.unwrap_or(self.khoi.len() - 1);
+        if let (Some(Khoi::Goi { tham_so, .. }), Some(them)) = (self.khoi.get_mut(i), tc["function"]["arguments"].as_str().filter(|s| !s.is_empty())) {
             tham_so.push_str(them);
             Self::phat(ra, "content_block_delta", json!({"index": i, "delta": {"type": "input_json_delta", "partial_json": them}}));
         }
@@ -370,6 +379,14 @@ impl DichKhuc for BoDich {
             self.token = (u["prompt_tokens"].as_u64().unwrap_or(0), u["completion_tokens"].as_u64().unwrap_or(0));
         }
         let Some(c) = khuc["choices"].get(0) else { return };
+        if let Some(chu) = c["delta"]["refusal"].as_str().filter(|s| !s.is_empty()) {
+            self.ly_do = Some("content_filter".into());
+            if !(self.dang_mo && matches!(self.khoi.last(), Some(Khoi::Chu(_)))) {
+                self.mo(Khoi::Chu(String::new()), ra);
+            }
+            if let Some(Khoi::Chu(c)) = self.khoi.last_mut() { c.push_str(chu); }
+            Self::phat(ra, "content_block_delta", json!({"index": self.khoi.len() - 1, "delta": {"type": "text_delta", "text": chu}}));
+        }
         if let Some(chu) = c["delta"]["content"].as_str().filter(|s| !s.is_empty()) {
             if !(self.dang_mo && matches!(self.khoi.last(), Some(Khoi::Chu(_)))) {
                 self.mo(Khoi::Chu(String::new()), ra);
@@ -396,6 +413,9 @@ impl DichKhuc for BoDich {
     }
 
     fn ket_thuc(&mut self, ra: &mut Vec<u8>) {
+        if self.loi.is_none() && self.khoi.iter().any(|k| matches!(k, Khoi::Goi { tham_so, .. } if !tham_so.is_empty() && !matches!(serde_json::from_str::<Value>(tham_so), Ok(Value::Object(_))))) {
+            self.loi = Some("Tham số công cụ của nguồn không phải JSON đối tượng".into());
+        }
         if self.loi.is_none() && !self.xong && self.ly_do.is_none() {
             self.loi = Some("Nguồn dừng giữa chừng".into());
         }
