@@ -157,6 +157,128 @@ fn cac_luot(so: &So) -> Vec<Value> {
     so.lock().expect("khoá").clone()
 }
 
+const HAN_COMBO: std::time::Duration = std::time::Duration::from_secs(4);
+
+// Đặt hạn trong tiến trình riêng để không ảnh hưởng các bài chạy song song.
+fn chay_voi_han_ngan() -> bool {
+    let bien = "WEB2API_COMBO_TOI_DA_GIAY";
+    let giay = HAN_COMBO.as_secs().to_string();
+    if std::env::var(bien).ok().as_ref() == Some(&giay) {
+        return true;
+    }
+    let ket_qua = std::process::Command::new(std::env::current_exe().expect("tệp chạy bài thử"))
+        .arg("--exact")
+        .arg(std::thread::current().name().expect("tên bài thử"))
+        .env(bien, giay)
+        .status()
+        .expect("chạy bài thử với hạn ngắn");
+    assert!(ket_qua.success());
+    false
+}
+
+fn tra_cham(v: &Value, cho: Option<std::time::Duration>) -> Response {
+    let (dau, than) = phan_hoi(v, Ok("Đã chờ".into())).into_parts();
+    let dong = futures_util::stream::once(async move {
+        match cho {
+            Some(cho) => tokio::time::sleep(cho).await,
+            None => std::future::pending::<()>().await,
+        }
+        to_bytes(than, usize::MAX).await
+    });
+    Response::from_parts(dau, Body::from_stream(dong))
+}
+
+async fn dung_combo_thuong(
+    buoc: Value,
+    kich_ban: impl Fn(usize, &Value) -> Response + Send + Sync + 'static,
+) -> (Tam, AppState, So) {
+    let (tam, st, so, _) = dung_phan_hoi(nhom(), kich_ban).await;
+    let (ma, v) = qt(&st, "PUT", DUONG, json!({"buoc":buoc,"nhom":null})).await;
+    assert!(matches!(ma, 200 | 201), "{ma} {v}");
+    so.lock().expect("khoá").clear();
+    (tam, st, so)
+}
+
+#[tokio::test]
+async fn buoc_dau_treo_thi_sang_buoc_ke() {
+    if !chay_voi_han_ngan() {
+        return;
+    }
+    let (_tam, st, so) = dung_combo_thuong(
+        json!([{"model":"grok-api/m-viet"},{"model":"grok-api/m-viet2"}]),
+        |_, v| match model(v) {
+            "m-viet" => tra_cham(v, None),
+            "m-viet2" => phan_hoi(v, Ok("Bước thứ hai".into())),
+            m => panic!("Model ngoài kịch bản: {m}"),
+        },
+    ).await;
+    let bat_dau = std::time::Instant::now();
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("Thử dự phòng")).await;
+    let da_cho = bat_dau.elapsed();
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "Bước thứ hai");
+    assert!(da_cho < HAN_COMBO, "Đã chờ {da_cho:?}");
+    let luot = cac_luot(&so);
+    assert_eq!(luot.iter().map(model).collect::<Vec<_>>(), ["m-viet", "m-viet2"]);
+}
+
+#[tokio::test]
+async fn hai_buoc_treo_khong_vuot_han_chung() {
+    if !chay_voi_han_ngan() {
+        return;
+    }
+    let (_tam, st, so) = dung_combo_thuong(
+        json!([{"model":"grok-api/m-viet"},{"model":"grok-api/m-viet2"}]),
+        |_, v| tra_cham(v, None),
+    ).await;
+    let bat_dau = std::time::Instant::now();
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("Thử quá giờ")).await;
+    let da_cho = bat_dau.elapsed();
+    assert_eq!(ma, 504, "{v}");
+    assert_eq!(v["error"]["code"], "combo_timeout");
+    assert!(da_cho <= HAN_COMBO + std::time::Duration::from_secs(1), "Đã chờ {da_cho:?}");
+    let luot = cac_luot(&so);
+    assert_eq!(luot.iter().map(model).collect::<Vec<_>>(), ["m-viet", "m-viet2"]);
+}
+
+#[tokio::test]
+async fn combo_mot_buoc_duoc_cho_hon_nua_han_chung() {
+    if !chay_voi_han_ngan() {
+        return;
+    }
+    let (_tam, st, so) = dung_combo_thuong(
+        json!([{"model":"grok-api/m-viet"}]),
+        |_, v| tra_cham(v, Some(HAN_COMBO * 3 / 4)),
+    ).await;
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("Thử bước chậm")).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "Đã chờ");
+    assert_eq!(cac_luot(&so).len(), 1);
+}
+
+#[tokio::test]
+async fn combo_code_ai_ke_hoach_treo_thi_ai_ke_lam_thay() {
+    if !chay_voi_han_ngan() {
+        return;
+    }
+    let mut n = nhom();
+    n["ke_hoach"] = json!(["grok-api/m-viet2", "grok-api/m-kh"]);
+    let (_tam, st, so, _) = dung_phan_hoi(n, |i, v| {
+        if model(v) == "m-viet2" {
+            return tra_cham(v, None);
+        }
+        phan_hoi(v, mac_dinh(i, v))
+    }).await;
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("Viết hàm tính tổng")).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "Bản viết");
+    let luot = cac_luot(&so);
+    let ds = luot.iter().map(model).collect::<Vec<_>>();
+    assert!(ds.starts_with(&["m-viet2", "m-kh"]), "{ds:?}");
+    assert!(ds.contains(&"m-viet"), "{ds:?}");
+    assert!(ds.contains(&"m-kiem"), "{ds:?}");
+}
+
 #[tokio::test]
 async fn mot_model_mot_muc_qua_chat_va_combo() {
     let (_tam, st, so, _) = dung(nhom(), |_, _| Ok("Đã nhận".into())).await;

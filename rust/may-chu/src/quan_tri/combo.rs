@@ -1992,9 +1992,15 @@ pub(super) async fn chay_buoc(
         }
         da_thu += 1_usize;
         let bat_dau_buoc = Instant::now();
+        // Còn bước phía sau thì bước này chỉ chờ nửa thời gian còn lại, để AI treo không ăn hết hạn chung.
+        let han_buoc = if idx < hang.len() {
+            bat_dau_buoc + han.saturating_duration_since(bat_dau_buoc) / 2
+        } else {
+            han
+        };
 
         let kq_thu =
-            thu_mot_buoc(state, snap, ten, &b, &than, stream, han, thu_lai_nhanh, viec).await;
+            thu_mot_buoc(state, snap, ten, &b, &than, stream, han_buoc, thu_lai_nhanh, viec).await;
 
         let (ma, resp_headers, resp_body) = match kq_thu {
             KetQuaThu::HetGio => {
@@ -2005,7 +2011,11 @@ pub(super) async fn chay_buoc(
                     &b.module,
                     viec.ma,
                     504_u16,
-                    "quá trần thời gian tổng của combo",
+                    if Instant::now() < han {
+                        "quá phần thời gian của bước"
+                    } else {
+                        "quá trần thời gian tổng của combo"
+                    },
                     false,
                     nguong,
                     Instant::now(),
@@ -2025,6 +2035,10 @@ pub(super) async fn chay_buoc(
                             ("ma", Value::Number(u64::from(ma_mo).into())),
                         ],
                     );
+                }
+                duong.push(format!("{}:504:het_gio_buoc ({:.0}ms)", b.model, bat_dau_buoc.elapsed().as_secs_f64() * 1000.0));
+                if idx < hang.len() && Instant::now() < han {
+                    continue;
                 }
                 return loi_het_gio(ten, toi_da);
             }

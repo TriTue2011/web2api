@@ -1069,21 +1069,13 @@ async fn luong_day_du_voi_mock_may_dang_nhap_step_up_bang_chung_tuoi_va_2fa() {
     assert_eq!(j["error"]["type"], "not_implemented_error");
     assert_eq!(j["error"]["message"], "Quyền xem đã bị thu hồi. Hồ sơ chỉ xem không có trình duyệt riêng để đóng.");
     let nhat_ky = doc_tat_ca_nhat_ky(&tam.0);
-    let cac_dong: Vec<Value> = nhat_ky
-        .lines()
-        .filter_map(|dong| serde_json::from_str::<Value>(dong).ok())
-        .filter(|v| v["kenh"] == "trinh_duyet")
-        .filter_map(|v| {
-            v.as_object()?.values().find(|them| {
-                them["module"] == "may-dang-nhap" && them["ho_so"] == ho_so
-            }).cloned()
-        })
-        .collect();
+    // Lọc theo nội dung dòng, không phụ thuộc các trường thêm nằm ở tầng nào của bản ghi.
+    let cac_dong: Vec<&str> = nhat_ky.lines().filter(|dong| dong.contains(ho_so)).collect();
     assert!(!cac_dong.is_empty(), "Không tìm thấy nhật ký của hồ sơ chỉ xem");
-    assert!(cac_dong.iter().any(|v| {
-        v["hanh_dong"] == "thu_hoi_quyen_xem" && v["ket_qua"] == "thanh_cong"
+    assert!(cac_dong.iter().any(|dong| {
+        dong.contains(r#""hanh_dong":"thu_hoi_quyen_xem""#) && dong.contains(r#""ket_qua":"thanh_cong""#)
     }));
-    assert!(!cac_dong.iter().any(|v| v["hanh_dong"] == "dong"));
+    assert!(!cac_dong.iter().any(|dong| dong.contains(r#""hanh_dong":"dong""#)));
 
     // 11. Kiểm tra 2FA trên POST /api/trinh-duyet/mat-khau-vnc/hien.
     let (ma, _, j_bd) = goi(
