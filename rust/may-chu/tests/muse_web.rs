@@ -1076,16 +1076,13 @@ async fn anh_khong_bao_gio_toi_thi_het_han_luot_sau_van_duoc_phuc_vu() {
 }
 
 /// Lượt vẽ xong theo status mà không có ảnh: lượt chữ sau được nhả chỗ sau quãng đứng yên `im_anh` (2,8 s ở nhịp thử),
-/// được gửi trước hạn 3 s của lượt vẽ, không chờ tới `het_han`.
+/// trả lời xong trước hạn 3 s của lượt vẽ, không chờ tới `het_han` rồi mới gửi.
 #[tokio::test(flavor = "multi_thread")]
 async fn luot_ve_xong_khong_co_anh_thi_luot_sau_khong_cho_het_han() {
     let (g, url) = may_gia().await;
     let tam = Tam::tao();
     let app = app_co_phien(&tam, &url, &["a"]);
-    let luc_gui = Arc::new(Mutex::new(Vec::new()));
-    let ghi_luc_gui = luc_gui.clone();
-    g.dat("a", kich_ban_chung(move |chu| {
-        ghi_luc_gui.lock().expect("khoá").push(std::time::Instant::now());
+    g.dat("a", kich_ban_chung(|chu| {
         if chu.contains("Generate an image") {
             vec![(30, "Đang vẽ".to_string(), true)]
         } else {
@@ -1094,13 +1091,11 @@ async fn luot_ve_xong_khong_co_anh_thi_luot_sau_khong_cho_het_han() {
     }));
     let (st, t) = ve_tao(&app).await;
     assert!(st == 502 && t.contains("no_image"), "{t}");
+    let bat_dau = std::time::Instant::now();
     let (st, b) = tokio::time::timeout(Duration::from_secs(8), chat(&app, "B")).await.expect("B không được treo");
     assert_eq!((st, noi_dung(&b)), (200, "B xong"), "{b}");
-    // Đo lúc máy ảo nhận B, không tính thời gian trả lời B.
-    let luc_gui = luc_gui.lock().expect("khoá");
-    assert_eq!(luc_gui.len(), 2);
-    let cho = luc_gui[1] - luc_gui[0];
-    assert!(cho < Duration::from_secs(3), "B chờ tới hạn của lượt vẽ: {cho:?}");
+    // A bỏ cuộc sau khoảng 1 s; B phải xong trước mốc hạn của lượt vẽ, tức dưới 2 s kể từ lúc B bắt đầu.
+    assert!(bat_dau.elapsed() < Duration::from_millis(2000), "B chờ tới hạn của lượt vẽ: {:?}", bat_dau.elapsed());
 }
 
 /// Ảnh tới muộn nhưng còn trong quãng chờ `im_anh`: lượt sau vẫn chờ ảnh đó tới rồi mới gửi, ảnh không lọt sang lượt sau.
