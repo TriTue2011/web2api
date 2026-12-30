@@ -217,6 +217,16 @@ fn doc_hang_cho_da_khoa(state: &AppState) -> Result<Vec<Map<String, Value>>, Loi
     Ok(con_han)
 }
 
+/// Trả một mục vừa lấy ra về hàng chờ, giữ nguyên mã và hạn của nó.
+fn tra_lai_hang_cho(state: &AppState, muc: Map<String, Value>) -> Result<(), LoiApi> {
+    let _guard = khoa(&state.quan_tri.phe_duyet.khoa_ghi);
+    let mut ds = doc_hang_cho_da_khoa(state)?;
+    if !ds.iter().any(|m| m.get("id") == muc.get("id")) {
+        ds.push(muc);
+    }
+    luu_hang_cho(state, &ds)
+}
+
 fn bam_trang_thai_phe_duyet(
     thuc_the: &str,
     tinh_nang: Option<&Value>,
@@ -409,18 +419,15 @@ async fn danh_sach_phe_duyet(State(state): State<AppState>, req: Request) -> Res
         .filter_map(|m| m.get("thuc_the").and_then(Value::as_str).map(str::to_string))
         .collect();
     let mut ban_do_thuc_the: BTreeMap<String, Option<Map<String, Value>>> = BTreeMap::new();
-    for eid in cac_id {
-        let ent = match tokio::time::timeout(
-            Duration::from_secs(3_u64),
-            lay_mot_thuc_the(&state, &eid),
-        )
-        .await
-        {
-            Ok(Ok(e)) => e,
-            _ => None,
-        };
-        ban_do_thuc_the.insert(eid, ent);
-    }
+    // Hỏi cùng lúc: một module treo làm chậm cả danh sách nhiều nhất 3 giây, không phải 3 giây cho mỗi thực thể của nó.
+    let cho = cac_id.into_iter().map(|eid| {
+        let state = &state;
+        async move {
+            let ent = tokio::time::timeout(Duration::from_secs(3_u64), lay_mot_thuc_the(state, &eid)).await;
+            (eid, ent.ok().and_then(Result::ok).flatten())
+        }
+    });
+    ban_do_thuc_the.extend(futures_util::future::join_all(cho).await);
 
     let mut res = Vec::with_capacity(raw_list.len());
     for mut item in raw_list {
@@ -575,7 +582,13 @@ async fn xu_ly_duyet(state: &AppState, pd_id: &str, req: Request) -> Response {
                 Some("conflict"),
             ));
         }
-        Err(e) => return loi_no_store(e),
+        // Module chưa trả lời thì chưa có gì chạy: trả mục về hàng chờ để quản trị duyệt lại được.
+        Err(e) => {
+            if let Err(l) = tra_lai_hang_cho(state, tim_thay) {
+                tracing::warn!(ma = l.code.as_deref().unwrap_or(""), "không trả được mục phê duyệt về hàng chờ");
+            }
+            return loi_no_store(e);
+        }
     };
 
     // 2. Hành động còn trong tinh_nang
