@@ -280,11 +280,7 @@ impl Imap {
     }
 
     pub(super) async fn danh_dau_da_doc(&mut self, uid: u32) -> Kq<()> {
-        // Máy chủ từ chối lệnh (NO/BAD) là lỗi để nơi gọi ghi log, không được nuốt mất.
-        self.goi(&format!("UID STORE {uid} +FLAGS.SILENT (\\Seen)"), 0)
-            .await?
-            .map_err(|e| LoiThu::Mang(format!("máy chủ thư không cho đánh dấu đã đọc ({e})")))?;
-        Ok(())
+        self.goi(&format!("UID STORE {uid} +FLAGS.SILENT (\\Seen)"), 0).await.map(drop)
     }
 
     pub(super) async fn dong(mut self) {

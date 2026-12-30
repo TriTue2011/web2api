@@ -261,8 +261,18 @@ impl NguonThucThe for VanPhong {
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async move {
             let co: BTreeSet<&str> = if self.office.is_some() { [".tai_lieu", ".office_doc", ".office_ghi"].into() } else { [".tai_lieu"].into() };
-            let tt = json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true});
-            Ok(ids.into_iter().filter(|i| i.strip_prefix(&self.tien_to).is_some_and(|m| co.contains(m))).map(|i| (i, tt.clone())).collect())
+            let hoi_office = self.office.is_some() && ids.iter().any(|i| {
+                matches!(i.strip_prefix(&self.tien_to), Some(".office_doc" | ".office_ghi"))
+            });
+            let office_ok = hoi_office && tokio::time::timeout(Duration::from_secs(2), self.suc_khoe())
+                .await.is_ok_and(|v| v["ok"] == true);
+            let luc = ghi_iso_utc_secs(unix_now_secs());
+            let tt = json!({"gia_tri": "san_sang", "don_vi": null, "luc": luc, "hop_le": true});
+            let tt_office = if office_ok { tt.clone() } else {
+                json!({"gia_tri": null, "don_vi": null, "luc": luc, "hop_le": false, "mat_ket_noi": true, "loi": "Dịch vụ Office không trả lời."})
+            };
+            Ok(ids.into_iter().filter(|i| i.strip_prefix(&self.tien_to).is_some_and(|m| co.contains(m)))
+                .map(|i| { let v = if i.ends_with(".tai_lieu") { tt.clone() } else { tt_office.clone() }; (i, v) }).collect())
         })
     }
 
