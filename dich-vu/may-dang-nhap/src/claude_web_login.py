@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -251,7 +252,8 @@ async def _dung_cho_nguoi(session: ClaudeWebLoginSession, page, *, dang_noi: boo
     return True
 
 
-async def _cho_nguoi_xong(session: ClaudeWebLoginSession, ctx, page, *, dang_noi: bool = False) -> None:
+async def _cho_nguoi_xong(session: ClaudeWebLoginSession, ctx, page, *, dang_noi: bool = False,
+                          khoa_cu: str = "") -> None:
     """Chờ người xác minh, không bấm hay tải lại trang."""
     from .solvers.turnstile import is_challenge_showing
 
@@ -267,9 +269,19 @@ async def _cho_nguoi_xong(session: ClaudeWebLoginSession, ctx, page, *, dang_noi
             continue
         key = await _scrape_session_key(ctx)
         if key:
+            if key == khoa_cu:
+                if await _dung_chu(session, page) is not True:
+                    continue
+                session.session_key = key
+                await _bao_thanh_cong(session, page, "Đăng nhập Claude Web thành công")
+                return
             session.session_key = key
             await _hoan_tat(session, page, "Đăng nhập Claude Web thành công")
             return
+    if not dang_noi:
+        session.state = "failed"
+        session.message = session.error = "Hết giờ chờ xác minh — hãy đăng nhập lại."
+        session.completed_at = time.time()
 
 
 _CHO_NOI_GIAY = 90
@@ -387,7 +399,64 @@ async def _noi_claude(session: ClaudeWebLoginSession, page) -> None:
             session.lien_ket_loi = "Không hoàn tất liên kết Claude Code"
 
 
+_PHIEN_HET_HAN = "(phiên hết hạn)"
+
+
+async def _chu_phien(page) -> str | None:
+    """Email chủ phiên claude.ai đang mở; "" nếu claude.ai không cho biết, None nếu không hỏi được trang, _PHIEN_HET_HAN nếu cookie đã chết."""
+    try:
+        kq = await page.evaluate("""async () => {
+            if (location.origin !== 'https://claude.ai') return null;
+            try {
+                const r = await fetch('/api/account', { credentials: 'include' });
+                if (r.ok) return { email: (await r.json()).email_address || '' };
+                return { email: '', het_han: r.status === 401 || (await r.text()).includes('account_session_invalid') };
+            } catch (e) { return { email: '' }; }
+        }""")
+    except Exception:
+        return None
+    if not isinstance(kq, dict) or not isinstance(kq.get("email"), str):
+        return None
+    if kq.get("het_han") is True:   # hồ sơ còn cookie chết: phải đăng nhập lại, không phải «thử lại sau»
+        return _PHIEN_HET_HAN
+    return kq["email"].strip().lower()
+
+
+async def _dung_chu(session: ClaudeWebLoginSession, page) -> bool | None:
+    """None là chưa xác minh được, không phải sai chủ."""
+    chu = await _chu_phien(page)
+    email = session.email.strip().lower()
+    return chu == email if chu and email else None
+
+
+async def _thu_phien_cu(session: ClaudeWebLoginSession, ctx, page, khoa: str) -> bool | None:
+    dung = await _dung_chu(session, page)
+    if dung is False:
+        await ctx.clear_cookies(name=_SESSION_COOKIE, domain=re.compile(r"(^|\.)claude\.ai$"))
+    elif dung is True:
+        session.session_key = khoa
+        await _bao_thanh_cong(session, page, "Profile đã có Claude session — không cần đăng nhập")
+    return dung
+
+
+def _chua_xac_minh_chu(session: ClaudeWebLoginSession) -> None:
+    session.state = "failed"
+    session.message = session.error = "Chưa xác minh được chủ phiên Claude — hãy thử lại sau."
+    session.completed_at = time.time()
+
+
 async def _hoan_tat(session: ClaudeWebLoginSession, page, thong_bao: str) -> None:
+    # Phiên vừa đăng nhập: giữ cách xử lý cũ khi trang chưa trả email.
+    if await _dung_chu(session, page) is False:
+        session.session_key = ""
+        session.state = "failed"
+        session.message = session.error = "Phiên Claude thuộc tài khoản khác — hãy đăng nhập lại."
+        session.completed_at = time.time()
+        return
+    await _bao_thanh_cong(session, page, thong_bao)
+
+
+async def _bao_thanh_cong(session: ClaudeWebLoginSession, page, thong_bao: str) -> None:
     if session.lien_ket_url:
         session.state = "running"
         session.message = "Đang liên kết Claude Code"
@@ -419,9 +488,15 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
 
         existing = await _scrape_session_key(ctx)
         if existing:
-            session.session_key = existing
-            await _hoan_tat(session, page, "Profile đã có Claude session — không cần đăng nhập")
-            return
+            dung = await _thu_phien_cu(session, ctx, page, existing)
+            if dung is True:
+                return
+            if dung is None:
+                if await _dung_cho_nguoi(session, page):
+                    await _cho_nguoi_xong(session, ctx, page, khoa_cu=existing)
+                else:
+                    _chua_xac_minh_chu(session)
+                return
 
         # ── Open the login screen + click "Continue with Google" ──
         session.message = "Mở trang đăng nhập claude.ai..."
@@ -583,6 +658,10 @@ async def _run_inner(session: ClaudeWebLoginSession, password: str) -> None:
                 session.message = "Nhập mật khẩu Google..."
                 ok = await do_google_login_steps(session, auth_page, ctx, password, session.prefer_method)
                 if not ok:
+                    if session.state in ("starting", "running"):
+                        session.state = "failed"
+                        session.error = session.error or "Đăng nhập Google không hoàn tất"
+                    session.completed_at = session.completed_at or time.time()
                     return
                 await _pick_google_account(auth_page, session.email)
             # Grant OAuth consent. The granular-consent screen ("Chọn nội dung
@@ -761,15 +840,19 @@ async def _run_email_inner(session: ClaudeWebLoginSession) -> None:
 
         existing = await _scrape_session_key(ctx)
         if existing:
-            session.session_key = existing
-            await _hoan_tat(session, page, "Profile đã có Claude session — không cần đăng nhập")
-            return
+            dung = await _thu_phien_cu(session, ctx, page, existing)
+            if dung is True:
+                return
 
         # ── 2. Kiểm tra thử thách Cloudflare tại trang chủ ──
         if await _phat_hien_thu_thach_cau_truc(page, resp):
             session.state = "need_manual"
             session.message = "Cloudflare đang chặn — vào noVNC xử lý thử thách/xác minh rồi bấm Kiểm tra lại."
             session.completed_at = time.time()
+            return
+
+        if existing and dung is None:
+            _chua_xac_minh_chu(session)
             return
 
         # ── 3. Mở trang đăng nhập ──
@@ -832,6 +915,31 @@ async def _run_email_inner(session: ClaudeWebLoginSession) -> None:
             return
 
         # ── 6. Chờ mã xác nhận một lần gửi về email ──
+        # Chỉ xin mã khi trang hiện ô mã hoặc đã rời ô email.
+        da_gui = False
+        for _ in range(10):
+            for sel in ('input[autocomplete="one-time-code"]', 'input[name="code"]',
+                        'input[type="tel"]', 'input[type="text"]'):
+                try:
+                    loc = page.locator(sel).first
+                    if await loc.count() > 0 and await loc.is_visible():
+                        da_gui = True
+                        break
+                except Exception:
+                    pass
+            if not da_gui:
+                try:
+                    da_gui = not await o_email.is_visible()
+                except Exception:
+                    pass
+            if da_gui:
+                break
+            await asyncio.sleep(0.5)
+        if not da_gui:
+            session.state = "failed"
+            session.message = session.error = "Claude chưa gửi được mã (trang vẫn ở ô email) — hãy thử lại sau."
+            session.completed_at = time.time()
+            return
         session.state = "need_code"
         session.message = "Mã xác nhận đã gửi về email — nhập mã vào ô Mã 2FA rồi bấm gửi."
 
@@ -855,6 +963,7 @@ async def _run_email_inner(session: ClaudeWebLoginSession) -> None:
 
         ma_nhap = session.pending_code
         session.pending_code = ""
+        session.state = "running"
 
         # ── 7. Điền mã xác nhận ──
         session.message = "Đang điền mã xác nhận..."
