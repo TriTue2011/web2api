@@ -854,13 +854,16 @@ fn phan_giai_buoc(
     snap: &ThongTinSnapshot,
     snap_rs: &SnapshotSoModule,
     model: &str,
-) -> Result<(String, Option<String>, String), &'static str> {
-    let model = snap.model_chay(model);
-    match chon_module_cho_model(snap_rs, &model, &[]) {
-        KetQuaChonModule::Ok { id, tien_to } => {
-            snap.kiem_model_bat(snap_rs, &id, &model).map_err(|(_, code, _)| code)?;
-            Ok((id, tien_to, model))
-        }
+) -> Result<(String, Option<String>), &'static str> {
+    let mut kq = chon_module_cho_model(snap_rs, model, &[]);
+    if let KetQuaChonModule::Ok { ref id, .. } = kq
+        && let Some(cd) = snap.model_cai_dat.get(id)
+        && !cd.tat.is_empty()
+    {
+        kq = chon_module_cho_model(snap_rs, model, &cd.tat);
+    }
+    match kq {
+        KetQuaChonModule::Ok { id, tien_to } => Ok((id, tien_to)),
         KetQuaChonModule::Loi { code, .. } => Err(code),
     }
 }
@@ -879,7 +882,6 @@ fn model_co_trong_so(snap: &ThongTinSnapshot, mod_id: &str, tien_to: Option<&str
     let tt = tien_to
         .or_else(|| snap.catalog.get(mod_id).map(|c| c.tien_to.as_str()))
         .or_else(|| snap.tu_xa.get(mod_id).map(|t| t.tien_to.as_str()))?;
-    let model = ten_model_day_du(tt, model);
     let tim_thay = ds.iter().any(|m| m.con && ten_model_day_du(tt, &m.id) == model);
     Some(tim_thay)
 }
@@ -972,7 +974,7 @@ fn xu_ly_trang_thai(state: &AppState) -> Response {
                         "ly_do": code,
                     }));
                 }
-                Ok((mod_id, _, _)) => {
+                Ok((mod_id, _)) => {
                     let cau_chi = giu(&cb_state.cau_chi).cua_module(&mod_id, now, nghi_giay);
                     let ha_bac = giu(&cb_state.han_muc).cua_buoc(&mod_id, &b.model, now);
                     let ly_do = if b.bat {
@@ -1120,8 +1122,8 @@ async fn xu_ly_cap_nhat(state: &AppState, ten: &str, req: Request) -> Response {
             Err(code) => {
                 bo_qua.push(json!({ "buoc": i, "ly_do": code }));
             }
-            Ok((mod_id, tien_to, model)) => {
-                if model_co_trong_so(&snap, &mod_id, tien_to.as_deref(), &model) == Some(false) {
+            Ok((mod_id, tien_to)) => {
+                if model_co_trong_so(&snap, &mod_id, tien_to.as_deref(), &b.model) == Some(false) {
                     bo_qua.push(json!({ "buoc": i, "ly_do": "model_khong_co" }));
                 }
             }
@@ -1284,7 +1286,6 @@ fn xu_ly_xoa(state: &AppState, ten: &str) -> Response {
 
 #[derive(Debug, Clone)]
 struct BuocUngVien {
-    model_chay: String,
     module: String,
     tien_to: Option<String>,
     model: String,
@@ -1588,7 +1589,7 @@ async fn thu_mot_buoc(
 ) -> KetQuaThu {
     let mut than_buoc = than_goc.clone();
     if let Some(obj) = than_buoc.as_object_mut() {
-        obj.insert("model".to_string(), Value::String(b.model_chay.clone()));
+        obj.insert("model".to_string(), Value::String(b.model.clone()));
     }
     let han_tokio = tokio::time::Instant::from_std(han);
 
@@ -1805,7 +1806,7 @@ pub(super) async fn chay_buoc(
             ly_do.push(format!("bước {so_buoc}: buoc_tat"));
             continue;
         }
-        let (mod_id, tien_to, model) = match phan_giai_buoc(snap, &snap_rs, &b.model) {
+        let (mod_id, tien_to) = match phan_giai_buoc(snap, &snap_rs, &b.model) {
             Ok(kq) => kq,
             Err(code) => {
                 ly_do.push(format!("bước {so_buoc}: {code}"));
@@ -1846,7 +1847,6 @@ pub(super) async fn chay_buoc(
             }
         }
         hop_le.push(BuocUngVien {
-            model_chay: model,
             module: mod_id,
             tien_to,
             model: b.model.clone(),

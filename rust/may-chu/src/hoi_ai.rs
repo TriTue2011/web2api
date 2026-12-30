@@ -32,37 +32,12 @@ impl NguoiHoi {
         let mut co: Vec<_> = self.state.nha_cung_cap.tat_ca().into_iter()
             .filter(|n| n.dang_dung() && n.cung_cap().iter().any(|k| k == kn) && loc(&**n)).collect();
         co.sort_by_key(|n| !n.con_tra_loi());
-        let snap_rs = self.snap.thanh_snapshot_chon_model();
         co.iter().filter_map(|n| {
-            let tien_to = format!("{}/", n.tien_to());
-            let phan_giai = |ma: &str| {
-                let model = if ma.starts_with(&tien_to) {
-                    self.snap.model_chay(ma)
-                } else {
-                    self.snap.model_chay(&format!("{tien_to}{ma}"))
-                };
-                self.snap.kiem_model_bat(&snap_rs, n.id(), &model).ok()?;
-                Some(model)
-            };
-            let mac_dinh = self.snap.model_cai_dat.get(n.id())
-                .and_then(|c| c.mac_dinh.get(kn_model))
-                .and_then(|m| phan_giai(m));
-            let mut dau = None;
-            for m in n.danh_sach_models() {
-                if !m.kha_nang.iter().any(|k| k == kn_model) {
-                    continue;
-                }
-                let Some(model) = phan_giai(&m.id) else {
-                    continue;
-                };
-                if mac_dinh.as_ref() == Some(&model) {
-                    return Some(model);
-                }
-                if dau.is_none() {
-                    dau = Some(model);
-                }
-            }
-            dau
+            let cd = self.snap.model_cai_dat.get(n.id());
+            let mut ds = n.danh_sach_models();
+            ds.retain(|m| m.kha_nang.iter().any(|k| k == kn_model) && !cd.is_some_and(|c| c.tat.contains(&m.id)));
+            let chon = ds.iter().position(|m| cd.is_some_and(|c| c.mac_dinh.get(kn_model) == Some(&m.id))).unwrap_or(0);
+            (!ds.is_empty()).then(|| ds.swap_remove(chon).id)
         }).collect()
     }
 
@@ -77,12 +52,7 @@ impl NguoiHoi {
         &self, neu: Option<&str>, viec: &str, loc: fn(&dyn NhaCungCapChat) -> bool, mut than: Value, nhan: impl Fn(&Value) -> Option<T>,
     ) -> Result<(String, T), LoiApi> {
         let mut loi = LoiApi::new(503, format!("Chưa có nhà cung cấp nào {viec} được. Hãy thêm tài khoản ở Hệ thống → AI."), Some("api_error"), Some("no_account_available"));
-        let ds = match neu {
-            Some(m) => vec![self.snap.model_chay(m)],
-            None => self.ung_vien("chat", loc),
-        };
-        for model in ds {
-            than["model"] = json!(model);
+        for model in neu.map_or_else(|| self.ung_vien("chat", loc), |m| vec![m.to_string()]) {
             let cong = match self.cong("chat", viec, &model, loc) {
                 Ok(c) => c,
                 Err(e) => {
@@ -90,6 +60,7 @@ impl NguoiHoi {
                     continue;
                 }
             };
+            than["model"] = json!(model);
             loi = match cong.chat(&than, false).await {
                 Ok(PhanHoiChat::Json(raw)) => {
                     let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
