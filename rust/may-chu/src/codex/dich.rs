@@ -191,8 +191,6 @@ struct Goi {
     id: Value,
     ten: Value,
     tham_so: String,
-    /// Nguồn đã báo xong riêng lời gọi này.
-    xong: bool,
 }
 
 /// Lỗi do nguồn báo TRONG luồng: (mã có cấu trúc, thông điệp đã che bí mật).
@@ -291,7 +289,7 @@ impl DichSse {
         }
         let v = self.goi.len();
         self.vi_tri_goi.insert(i, v);
-        self.goi.push(Goi { id: muc["call_id"].clone(), ten: muc["name"].clone(), tham_so: String::new(), xong: false });
+        self.goi.push(Goi { id: muc["call_id"].clone(), ten: muc["name"].clone(), tham_so: String::new() });
         let ham = json!({"name": muc["name"], "arguments": ""});
         let d = json!({"tool_calls": [{"index": v, "id": muc["call_id"], "type": "function", "function": ham}]});
         self.khuc(ra, d, None);
@@ -342,7 +340,6 @@ impl DichSse {
                     if self.goi[v].tham_so.is_empty() {
                         self.them_tham_so(v, muc["arguments"].as_str().unwrap_or(""), ra);
                     }
-                    self.goi[v].xong = matches!(muc["status"].as_str(), None | Some("completed"));
                 } else if muc["type"] == "image_generation_call" {
                     self.anh.extend(muc["result"].as_str().and_then(|b| B64.decode(b).ok()).filter(|b| !b.is_empty()));
                 } else if muc["type"] == "message" {
@@ -380,14 +377,6 @@ impl DichSse {
                     None => "stop",
                 };
                 self.ket = Some(ket);
-                // Lượt bị cắt: nói rõ lời gọi nào đã trọn để nơi nhận không chạy lời gọi dở. Lượt xong bình thường giữ đúng khuôn OpenAI.
-                if matches!(ket, "length" | "content_filter") {
-                    let ds: Vec<Value> = self.goi.iter().enumerate().filter(|(_, g)| g.xong)
-                        .map(|(v, _)| json!({"index": v, "status": "completed", "function": {"arguments": ""}})).collect();
-                    if !ds.is_empty() {
-                        self.khuc(ra, json!({"tool_calls": ds}), None);
-                    }
-                }
                 self.khuc(ra, json!({}), Some(ket));
                 if self.kem_usage {
                     let k = json!({
@@ -430,13 +419,7 @@ impl DichSse {
             tin["tool_calls"] = self
                 .goi
                 .iter()
-                .map(|g| {
-                    let mut v = json!({"id": g.id, "type": "function", "function": {"name": g.ten, "arguments": g.tham_so}});
-                    if g.xong && matches!(self.ket, Some("length" | "content_filter")) {
-                        v["status"] = json!("completed");
-                    }
-                    v
-                })
+                .map(|g| json!({"id": g.id, "type": "function", "function": {"name": g.ten, "arguments": g.tham_so}}))
                 .collect();
         }
         json!({
