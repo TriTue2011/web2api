@@ -31,6 +31,7 @@ struct Router {
     cert_dau: Arc<Vec<u8>>,
     /// Không trả lời lệnh WireGuard rồi đóng kết nối.
     dut: Arc<AtomicBool>,
+
 }
 
 fn tu(s: &str) -> Vec<u8> {
@@ -86,6 +87,7 @@ async fn phuc_vu(mut s: impl AsyncRead + AsyncWrite + Unpin, r: Router) {
             ],
             "/interface/wireguard/peers/print" if r.dut.load(Ordering::SeqCst) => return,
             "/interface/wireguard/peers/print" => vec![cau(&["!empty"]), xong],
+
             "/ip/dhcp-server/lease/print" => vec![
                 cau(&["!re", "=mac-address=AA:00:00:00:00:01", "=address=192.168.1.9", "=host-name=may\u{7}-1", "=comment=Máy <b>chị</b>",
                     "=status=bound", "=last-seen=3s", "=private-key=khong-duoc-lot"]),
@@ -121,6 +123,7 @@ async fn router_gia(ma_hoa: bool) -> Router {
         tls: Arc::new(Mutex::new(tls)),
         van_tay: Arc::new(Mutex::new(bam_sha256(&cert))),
         dut: Arc::default(),
+
         cert_dau: Arc::new(cert),
     };
     let g = r.clone();
@@ -211,6 +214,7 @@ async fn cai_ghi_nho_chung_chi_doc_du_bang_va_chi_gui_lenh_doc() {
     assert!(bang(&st2).await.contains_key("router_cpu_phan_tram"));
 }
 
+
 #[tokio::test]
 async fn chung_chi_doi_thi_khong_gui_mat_khau_va_chi_quan_tri_tin_lai_duoc() {
     let r = router_gia(true).await;
@@ -274,4 +278,19 @@ async fn khong_ma_hoa_phai_bat_ro_va_dut_giua_chung_giu_phan_da_doc() {
     let (_, v) = qt(&st, "GET", "/api/modules/mikrotik-routeros/suc-khoe", Value::Null).await;
     let s = v.to_string();
     assert!(s.contains("Mất kết nối với router giữa chừng"), "{s}");
+}
+
+#[tokio::test]
+async fn dut_sau_lease_va_host_van_nhan_ra_may_moi_dang_noi() {
+    let r = router_gia(true).await;
+    r.dut.store(true, Ordering::SeqCst);
+    let tam = Tam::tao(&[ID]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, json!({"cau_hinh": r.cau_hinh(json!({}))})).await.0, 200);
+    let b = bang(&st).await;
+    assert!(r.da_nhan().iter().any(|c| c[0] == "/interface/wireguard/peers/print"));
+    let tt = &b["aa0000000001"]["trang_thai"];
+    assert_eq!(tt["hop_le"], true);
+    assert_eq!(tt["gia_tri"], "len");
+    assert!(tam.doc("du_lieu/mikrotik-routeros/thay_lan_cuoi.json").contains("aa:00:00:00:00:01"));
 }
