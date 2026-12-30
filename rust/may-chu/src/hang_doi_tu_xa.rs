@@ -43,13 +43,14 @@ pub fn hang_hien_tai() -> HangUuTien {
 }
 
 struct Hang {
-    gioi_han: usize,
     trong: Mutex<TrongHang>,
 }
 
+/// `con_cho` âm khi giới hạn vừa hạ xuống dưới số lượt đang chạy: lượt cũ chạy nốt, chưa cấp vé mới.
 /// Bất biến: `con_cho > 0` thì không ai đang chờ (chỗ trả ra luôn trao thẳng cho người chờ trước).
 struct TrongHang {
-    con_cho: usize,
+    gioi_han: usize,
+    con_cho: i64,
     so_thu_tu: u64,
     cho: BTreeMap<(HangUuTien, u64), oneshot::Sender<VeChay>>,
 }
@@ -107,11 +108,29 @@ impl HangDoiTuXa {
     fn hang(&self, id: &str, gioi_han: usize) -> Arc<Hang> {
         let gioi_han = gioi_han.clamp(1, TRAN_DONG_THOI);
         let mut bang = self.theo_module.lock().unwrap_or_else(|e| e.into_inner());
-        let hang = bang.entry(id.to_string()).or_insert_with(|| Arc::new(Hang::moi(gioi_han)));
-        if hang.gioi_han != gioi_han {
-            *hang = Arc::new(Hang::moi(gioi_han));
+        let hang = Arc::clone(bang.entry(id.to_string()).or_insert_with(|| Arc::new(Hang::moi(gioi_han))));
+        // Giữ khoá bảng tới khi áp xong giới hạn để lượt trước không ghi đè lượt sau.
+        // Một hàng duy nhất cho mỗi module: đổi giới hạn trên chính hàng đó, người đang chờ không bị vượt mặt.
+        let mut gui = Vec::new();
+        {
+            let mut t = hang.khoa();
+            if t.gioi_han != gioi_han {
+                t.con_cho += gioi_han as i64 - t.gioi_han as i64;
+                t.gioi_han = gioi_han;
+                while t.con_cho > 0 {
+                    let Some((_, g)) = t.cho.pop_first() else { break };
+                    t.con_cho -= 1;
+                    gui.push(g);
+                }
+            }
         }
-        Arc::clone(hang)
+        drop(bang);
+        for g in gui {
+            if let Err(ve) = g.send(VeChay(Arc::clone(&hang))) {
+                drop(ve);
+            }
+        }
+        hang
     }
 
     /// Lấy chỗ chạy cho module `id` với hạng `uu_tien`. Giới hạn đổi (khai lại module) thì lượt mới theo giới hạn mới;
@@ -155,7 +174,7 @@ impl HangDoiTuXa {
 
 impl Hang {
     fn moi(gioi_han: usize) -> Self {
-        Self { gioi_han, trong: Mutex::new(TrongHang { con_cho: gioi_han, so_thu_tu: 0, cho: BTreeMap::new() }) }
+        Self { trong: Mutex::new(TrongHang { gioi_han, con_cho: gioi_han as i64, so_thu_tu: 0, cho: BTreeMap::new() }) }
     }
 
     fn khoa(&self) -> std::sync::MutexGuard<'_, TrongHang> {
@@ -174,10 +193,13 @@ impl Hang {
     /// hàm này cho người kế (khoá không lồng nhau).
     fn tra_cho(hang: &Arc<Self>) {
         let mut t = hang.khoa();
-        let Some((_, gui)) = t.cho.pop_first() else {
-            t.con_cho += 1;
+        t.con_cho += 1;
+        // Giới hạn vừa hạ: chỗ này chỉ bù phần vượt, chưa cấp cho người chờ.
+        if t.con_cho <= 0 {
             return;
-        };
+        }
+        let Some((_, gui)) = t.cho.pop_first() else { return };
+        t.con_cho -= 1;
         drop(t);
         if let Err(ve) = gui.send(VeChay(Arc::clone(hang))) {
             drop(ve);
@@ -269,6 +291,56 @@ mod tests {
             ve.push(hd.vao("lon", 1000, HangUuTien::Gap).await.expect("dưới trần"));
         }
         assert_eq!(hd.vao("lon", 1000, HangUuTien::Gap).await.err().map(|e| e.ma), Some(429));
+    }
+
+    /// Hạ giới hạn lúc đang bận: người chờ trong hàng cũ không được cấp vé vượt giới hạn mới.
+    #[tokio::test]
+    async fn ha_gioi_han_luc_dang_ban_khong_cap_ve_vuot() {
+        let hd = HangDoiTuXa::voi_tran(4, Duration::from_secs(5));
+        let a = hd.vao("a", 2, HangUuTien::Gap).await.expect("A");
+        let b = hd.vao("a", 2, HangUuTien::Gap).await.expect("B");
+        let hd2 = Arc::clone(&hd);
+        let c = tokio::spawn(async move { hd2.vao("a", 2, HangUuTien::Gap).await });
+        doi_so_cho(&hd, "a", 1).await;
+        assert!(hd.thu_vao("a", 1).is_none(), "D không nhận vé từ hàng mới");
+        drop(a);
+        tokio::time::sleep(NGAN).await;
+        assert!(!c.is_finished(), "B còn chạy nên C vẫn chờ theo giới hạn 1");
+        drop(b);
+        let _ve = tokio::time::timeout(Duration::from_secs(1), c).await.expect("C được chạy").expect("join").expect("vé");
+    }
+
+    #[test]
+    fn doi_gioi_han_khong_de_luot_sau_vuot_luot_truoc() {
+        let hd = HangDoiTuXa::moi();
+        let a = hd.thu_vao("a", 2).expect("A");
+        let b = hd.thu_vao("a", 2).expect("B");
+        let hang = Arc::clone(&a.0);
+        let khoa = hang.khoa();
+        let so = Arc::strong_count(&hang);
+        let hd2 = Arc::clone(&hd);
+        let truoc = std::thread::spawn(move || hd2.thu_vao("a", 2));
+        // Lượt trước đã lấy hàng nhưng chưa thể áp giới hạn.
+        while Arc::strong_count(&hang) == so {
+            std::thread::yield_now();
+        }
+        let dau = std::time::Instant::now();
+        let mut vuot = false;
+        while dau.elapsed() < NGAN {
+            if hd.theo_module.try_lock().is_ok() {
+                vuot = true;
+                break;
+            }
+            std::thread::yield_now();
+        }
+        drop(khoa);
+        assert!(truoc.join().expect("lượt trước").is_none());
+        assert!(!vuot, "lượt sau không được lấy bảng trước khi lượt trước áp giới hạn");
+        assert!(hd.thu_vao("a", 1).is_none());
+        drop(a);
+        assert!(hd.thu_vao("a", 1).is_none(), "B vẫn chiếm chỗ duy nhất");
+        drop(b);
+        assert!(hd.thu_vao("a", 1).is_some());
     }
 
     fn so_cho(hd: &HangDoiTuXa, id: &str) -> usize {

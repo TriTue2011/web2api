@@ -152,7 +152,9 @@ class MarionetteClient:
         if dai > TRAN_KHUNG_BYTE:
             raise LoiMarionette("khung_qua_lon")
         try:
-            return json.loads(_doc_du(self._sk, dai, het_gio).decode("utf-8"))
+            # Thân khung chỉ còn phần hạn chưa dùng ở tiền tố, không cấp lại toàn bộ.
+            return json.loads(_doc_du(
+                self._sk, dai, max(0.0, han - time.monotonic())).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             raise LoiMarionette("khung_sai_dinh_dang") from None
 
@@ -177,12 +179,15 @@ class MarionetteClient:
             raise LoiMarionette("chua_ket_noi")
         msg_id = self._id_tiep
         self._id_tiep += 1
-        self._gui_khung([0, msg_id, ten, tham_so or {}])
-        han = HET_GIO_LENH_MAC_DINH if het_gio is None else het_gio
+        han = self._het_gio_lenh if het_gio is None else het_gio
+        # Một hạn đọc chung cho cả lệnh: bỏ qua phản hồi sai id chỉ được
+        # dùng phần thời gian còn lại, không cấp lại toàn bộ hạn mỗi khung.
+        han_doc = time.monotonic() + han
         try:
+            self._gui_khung([0, msg_id, ten, tham_so or {}])
             ket_qua = None
             for _ in range(TRAN_BO_QUA_PHAN_HOI_CU):
-                tra_loi = self._doc_khung(han)
+                tra_loi = self._doc_khung(max(0.0, han_doc - time.monotonic()))
                 try:
                     _loai, id_ve, loi, ket_qua = tra_loi
                 except (TypeError, ValueError):
@@ -195,7 +200,7 @@ class MarionetteClient:
             else:
                 raise LoiMarionette("khong_thay_phan_hoi_dung_id")
         except LoiMarionette as e:
-            if e.ma_loi in ("het_gio_doc", "doc_that_bai", "ket_noi_dong"):
+            if e.ma_loi in ("gui_that_bai", "het_gio_doc", "doc_that_bai", "ket_noi_dong"):
                 self.dong()
             raise
         if loi:
@@ -263,28 +268,52 @@ class MarionetteClient:
     # ── phần tử ──
 
     def tim_phan_tu(self, bo_chon: str, timeout: float = 10.0) -> dict:
-        """Tìm phần tử CSS; không thấy trong ``timeout`` → LoiMarionette."""
+        """Tìm phần tử CSS; không thấy trong ``timeout`` → LoiMarionette.
+
+        Mỗi lượt FindElement chỉ được chờ trong thời gian còn lại của hạn
+        chung. ``timeout`` ≤ 0 nghĩa là dò đúng một lượt ngay (chờ phản hồi
+        theo hạn lệnh của máy khách), không bắt đầu lượt dò mới sau đó.
+        """
         han = time.monotonic() + timeout
+        lan_dau = True
         while True:
+            con_lai = han - time.monotonic()
+            if not lan_dau and con_lai <= 0:
+                raise LoiMarionette("no such element")
+            lan_dau = False
             try:
+                # Hạn dò dương đã cạn thì truyền 0 (hết giờ ngay), không rơi
+                # về hạn lệnh mặc định; chỉ timeout ≤ 0 mới dò một lượt theo
+                # hạn lệnh của máy khách.
                 ket_qua = self.lenh("WebDriver:FindElement",
-                                    {"using": "css selector", "value": bo_chon})
+                                    {"using": "css selector", "value": bo_chon},
+                                    het_gio=None if timeout <= 0
+                                    else max(0.0, con_lai))
                 phan_tu = (ket_qua or {}).get("value")
                 if isinstance(phan_tu, dict) and KHOA_PHAN_TU in phan_tu:
                     return phan_tu
                 raise LoiMarionette("phan_tu_sai_dinh_dang")
             except LoiMarionette as e:
-                if e.ma_loi != "no such element" or time.monotonic() >= han:
+                if e.ma_loi != "no such element":
                     raise
-                time.sleep(0.3)
+                con_lai = han - time.monotonic()
+                if con_lai <= 0:
+                    raise
+                time.sleep(min(0.3, con_lai))
 
     def cho_phan_tu(self, bo_chon: str, giay: float = 10.0) -> bool:
-        """Chờ phần tử xuất hiện; True/False (không ném khi hết giờ)."""
+        """Chờ phần tử xuất hiện; True/False khi hết giờ mà không thấy.
+
+        Lỗi kết nối/giao thức/bộ chọn sai vẫn ném lên — False chỉ dành cho
+        trường hợp trang bình thường nhưng phần tử không xuất hiện.
+        """
         try:
             self.tim_phan_tu(bo_chon, timeout=max(0.0, giay))
             return True
-        except LoiMarionette:
-            return False
+        except LoiMarionette as e:
+            if e.ma_loi == "no such element":
+                return False
+            raise
 
     def bam(self, bo_chon: str, timeout: float = 10.0) -> None:
         phan_tu = self.tim_phan_tu(bo_chon, timeout=timeout)

@@ -165,6 +165,50 @@ async def _gemini_session_ready(page) -> bool:
         return False
 
 
+async def _dung_tai_khoan(page, email: str) -> bool:
+    """Chỉ đọc nhãn tài khoản đang hiện trên Gemini."""
+    if not email.strip():
+        return False
+    try:
+        return bool(await page.evaluate(
+            r"""(email) => {
+                const nut = document.querySelectorAll(
+                    'a[aria-label*="Google Account"], a[aria-label*="Tài khoản Google"], '
+                    + 'a[href*="accounts.google.com/SignOutOptions"], '
+                    + 'button[aria-label*="Google Account"], button[aria-label*="Tài khoản Google"]'
+                );
+                const diaChi = new Set();
+                for (const n of nut) {
+                    if (!n.offsetWidth || !n.offsetHeight) continue;
+                    const nhan = n.getAttribute('aria-label') || '';
+                    for (const t of nhan.toLowerCase().split(/[\s()<>]+/)) {
+                        if (t.includes('@')) diaChi.add(t);
+                    }
+                }
+                return diaChi.size === 1 && diaChi.has(email);
+            }""",
+            email.strip().lower(),
+        ))
+    except Exception:
+        return False
+
+
+async def _kich_hoat(session: GeminiWebLoginSession, page, loi_thanh_cong: str) -> None:
+    if not await _dung_tai_khoan(page, session.email):
+        session.state = "failed"
+        session.error = "Không xác nhận được đúng tài khoản Gemini yêu cầu"
+    elif not await _gemini_send_hello(page):
+        session.state = "failed"
+        session.error = "Không nhận được phản hồi kích hoạt Gemini"
+    elif not await _gemini_session_ready(page) or not await _dung_tai_khoan(page, session.email):
+        session.state = "failed"
+        session.error = "Không xác nhận được phiên Gemini sau khi kích hoạt"
+    else:
+        session.state = "success"
+        session.message = loi_thanh_cong
+    session.completed_at = time.time()
+
+
 async def _gemini_send_hello(page) -> bool:
     """Send a 'xin chào' greeting in Gemini to ACTIVATE the account.
 
@@ -367,10 +411,7 @@ async def _run_inner(session: GeminiWebLoginSession, password: str) -> None:
         # 1PSID) before short-circuiting to success.
         if await _gemini_session_ready(page):
             session.message = "Profile đã có session — gửi 'xin chào' để activate..."
-            await _gemini_send_hello(page)
-            session.state = "success"
-            session.message = "Profile đã có Gemini session (đã activate)"
-            session.completed_at = time.time()
+            await _kich_hoat(session, page, "Profile đã có Gemini session (đã activate)")
             return
 
         # Gemini renders preview mode for anonymous users — no auto-redirect
@@ -477,29 +518,19 @@ async def _run_inner(session: GeminiWebLoginSession, password: str) -> None:
                                     getattr(page, "url", "?"))
             await asyncio.sleep(3.0)
 
-        # After login, send a greeting to ACTIVATE the account so the extracted
-        # 1PSID is authenticated (status 1000) rather than guest (1016).
-        session.message = "Đăng nhập xong — gửi 'xin chào' để activate account..."
-        await _gemini_send_hello(page)
-
-        # Verify Gemini is now actually logged in (account chip visible).
+        # Xác nhận phiên và tài khoản trước khi gửi lời chào.
         for _ in range(20):
             if await _gemini_session_ready(page):
-                session.state = "success"
-                session.message = "Đăng nhập Gemini Web thành công (đã activate)"
-                session.completed_at = time.time()
+                session.message = "Đăng nhập xong — gửi 'xin chào' để activate account..."
+                await _kich_hoat(session, page, "Đăng nhập Gemini Web thành công (đã activate)")
                 return
             await asyncio.sleep(1.0)
 
-        # Fall back — if Google login cookies present, treat as soft-success.
-        if await _already_logged_in(ctx):
-            session.state = "success"
-            session.message = "Google OK nhưng Gemini chưa hydrate đủ — chat thử có thể work"
-            session.completed_at = time.time()
-            return
-
         session.state = "failed"
-        session.error = f"Không thấy Gemini logged-in (url={getattr(page, 'url', '?')})"
+        if await _already_logged_in(ctx):
+            session.error = "Đã đăng nhập Google nhưng chưa xác nhận được phiên Gemini"
+        else:
+            session.error = "Không thấy Gemini logged-in"
         session.completed_at = time.time()
 
     except asyncio.CancelledError:

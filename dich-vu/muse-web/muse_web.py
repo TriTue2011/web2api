@@ -205,7 +205,9 @@ def doc_kho_cookie(dir_path: Path) -> list[dict]:
         data = json.loads(raw.decode("utf-8"))
     except ValueError as e:  # gồm UnicodeDecodeError và JSONDecodeError
         raise LoiCuaLenh(2, "yeu_cau_sai", f"Tệp cookies.json lỗi định dạng: {type(e).__name__}") from e
-    ds = data.get("tai_khoan", []) if isinstance(data, dict) else None
+    # Thiếu khóa "tai_khoan" là kho sai cấu trúc, KHÔNG phải kho rỗng: mặc định [] ở đây
+    # sẽ cho cookie them ghi đè mất toàn bộ tài khoản cũ trong tệp nhập sai khóa.
+    ds = data.get("tai_khoan") if isinstance(data, dict) else None
     if not isinstance(ds, list) or not all(
         isinstance(i, dict) and isinstance(i.get("ten"), str) and isinstance(i.get("cookies"), str) for i in ds
     ):
@@ -308,12 +310,14 @@ def _kiem_giay(gia_tri: float, ten_co: str, tran: float, cho_phep_0: bool) -> fl
 
 def _ung_vien(dir_path: Path, ten_tk: str | None) -> list[dict]:
     """Danh sách tài khoản sẽ thử: cả kho, hoặc đúng tài khoản nêu ở --tai-khoan."""
-    if ten_tk:
+    # Chỉ None (không truyền --tai-khoan) mới dùng cả kho; chuỗi rỗng đã truyền thì
+    # phải bị kiểm tra tên và từ chối, không được lặng lẽ thành «cả kho».
+    if ten_tk is not None:
         kiem_tra_ten(ten_tk, "--tai-khoan")
     ds = doc_kho_cookie(dir_path)
     if not ds:
         raise LoiCuaLenh(2, "yeu_cau_sai", f"Chưa có tài khoản nào trong kho; {GOI_Y_THEM}")
-    if ten_tk:
+    if ten_tk is not None:
         ds = [item for item in ds if item["ten"] == ten_tk]
         if not ds:
             raise LoiCuaLenh(2, "yeu_cau_sai", "Không có tài khoản nào khớp --tai-khoan; xem 'cookie ds'")
@@ -328,23 +332,30 @@ class KhoaTaiKhoan:
         self.ten = ten
         self.fd: int | None = None
 
-    def khoa(self, cho_ranh: float = 0.0) -> bool:
+    def thu_khoa(self) -> bool:
+        """Thử lấy khoá một lần, không chờ. True nếu đã giữ khoá."""
         fd = os.open(self.file_path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             os.chmod(self.file_path, 0o600)
         except OSError:
             pass
-        deadline = time.time() + max(0.0, cho_ranh)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self.fd = fd
+        return True
+
+    def khoa(self, cho_ranh: float = 0.0) -> bool:
+        han = time.monotonic() + max(0.0, cho_ranh)
         while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self.fd = fd
+            if self.thu_khoa():
                 return True
-            except (BlockingIOError, OSError):
-                if time.time() >= deadline:
-                    os.close(fd)
-                    return False
-                time.sleep(0.1)
+            con_lai = han - time.monotonic()
+            if con_lai <= 0:
+                return False
+            time.sleep(min(0.1, con_lai))
 
     def mo_khoa(self) -> None:
         if self.fd is not None:
@@ -360,12 +371,65 @@ class KhoaTaiKhoan:
 
 
 def _lay_khoa_dau_tien(con_lai: list[dict], khoa_dir: Path, cho_ranh: float):
-    """Khoá tài khoản rảnh đầu tiên trong con_lai. Trả (tài khoản, khoá) hoặc (None, None)."""
-    for u in con_lai:
+    """Khoá tài khoản rảnh đầu tiên trong con_lai. Trả (tài khoản, khoá) hoặc (None, None).
+
+    Một ứng viên: đi đường KhoaTaiKhoan.khoa như trước, nhận nguyên thời
+    gian chờ đã kẹp trần. Nhiều ứng viên: một hạn chờ CHUNG cho mọi tài
+    khoản, mỗi vòng thử khoá không chặn lần lượt tất cả, nên tài khoản rảnh
+    phía sau được lấy ngay và tổng thời gian chờ không nhân lên theo số tài
+    khoản bận. Trần TRAN_CHO_RANH kẹp ngay tại đây, không chỉ ở chỗ phân
+    tích tham số, để mọi đường gọi đều bị chặn.
+    """
+    cho_ranh = min(max(0.0, cho_ranh), TRAN_CHO_RANH)
+    if len(con_lai) == 1:
+        u = con_lai[0]
         kh = KhoaTaiKhoan(khoa_dir, u["ten"])
         if kh.khoa(cho_ranh):
             return u, kh
-    return None, None
+        return None, None
+    han = time.monotonic() + cho_ranh
+    while True:
+        for u in con_lai:
+            kh = KhoaTaiKhoan(khoa_dir, u["ten"])
+            if kh.thu_khoa():
+                return u, kh
+        con_lai_giay = han - time.monotonic()
+        if con_lai_giay <= 0:
+            return None, None
+        time.sleep(min(0.1, con_lai_giay))
+
+
+def _thu_tu_cung_ten(ds: list[dict]) -> dict[int, int]:
+    """Thứ tự của từng mục trong số các mục CÙNG TÊN (theo id của dict).
+
+    Kho nhập có thể chứa hai mục cùng tên nhưng cookie khác nhau; thứ tự này
+    giúp đọc lại đúng mục đang thử thay vì luôn lấy mục đầu tiên.
+    """
+    dem: dict[str, int] = {}
+    ket_qua: dict[int, int] = {}
+    for item in ds:
+        thu_tu = dem.get(item["ten"], 0)
+        ket_qua[id(item)] = thu_tu
+        dem[item["ten"]] = thu_tu + 1
+    return ket_qua
+
+
+def _tai_khoan_hien_hanh(dir_path: Path, ten: str, thu_tu: int = 0) -> dict | None:
+    """Đọc lại kho, trả bản hiện hành của mục thứ `thu_tu` mang tên `ten`.
+
+    Phải gọi SAU khi lấy khoá tài khoản: bản đọc trước lúc chờ có thể đã cũ —
+    tài khoản bị xoá (cookie xoa không chờ khoá tài khoản) hoặc cookie đã đổi
+    trong lúc chờ thì chỉ bản hiện hành mới được dùng. `thu_tu` phân biệt các
+    mục trùng tên trong kho nhập: cookie đầu bị từ chối thì mục thứ hai cùng
+    tên vẫn phải được thử bằng cookie của chính nó.
+    """
+    con_thieu = thu_tu
+    for item in doc_kho_cookie(dir_path):
+        if item["ten"] == ten:
+            if con_thieu == 0:
+                return item
+            con_thieu -= 1
+    return None
 
 
 # ── Xử lý các lệnh ────────────────────────────────────────────────────────
@@ -435,12 +499,19 @@ def xu_ly_kiem(args, dir_path: Path) -> int:
     return 5
 
 
-def _loi_sau_khi_chay(e: Exception, da_gui: bool, mot_phan: str) -> LoiCuaLenh:
-    """Dựng lỗi cho một lượt gui hỏng, luôn nói rõ việc đã gửi chưa (và phần chữ đã nhận nếu có)."""
-    them: dict = {"viec_da_gui": da_gui}
+def _loi_sau_khi_chay(e: Exception, da_gui: bool, mot_phan: str, ten_tk: str) -> LoiCuaLenh:
+    """Dựng lỗi cho một lượt gui hỏng, luôn nói rõ việc đã gửi chưa (và phần chữ đã nhận nếu có).
+
+    Kèm tên tài khoản THỰC TẾ đã chạy: gui có thể tự chọn tài khoản khác khi
+    tài khoản đầu bận, nên lich-su không kèm --tai-khoan sẽ đọc nhầm lịch sử.
+    """
+    them: dict = {"viec_da_gui": da_gui, "tai_khoan": ten_tk}
     if mot_phan:
         them["mot_phan"] = mot_phan
-    goi_y = (" — việc ĐÃ gửi: đừng gửi lại, dùng 'lich-su' để lấy kết quả" if da_gui
+    # Chỉ chép tên vào câu lệnh gợi ý khi tên đúng mẫu an toàn; tên lạ trong kho
+    # vẫn có ở trường tai_khoan để người gọi tự dùng.
+    lenh_lich_su = f"lich-su --tai-khoan {ten_tk}" if MAU_TEN.match(ten_tk) else "lich-su --tai-khoan"
+    goi_y = (f" — việc ĐÃ gửi: đừng gửi lại, dùng '{lenh_lich_su}' để lấy kết quả" if da_gui
              else " — việc chưa được gửi")
     if isinstance(e, protocol.AuthError):
         return LoiCuaLenh(4, "khoa_hong", f"Cookie bị từ chối: {type(e).__name__}{goi_y}", them)
@@ -492,7 +563,7 @@ def _chay_gui_tren_tai_khoan(
                 raise ChuyenTaiKhoanAuthError() from e
             if lan == 0 and not da_gui and _la_loi_ket_noi(e):
                 continue  # gateway cũ được đóng ở finally
-            raise _loi_sau_khi_chay(e, da_gui, "".join(chunks)) from e
+            raise _loi_sau_khi_chay(e, da_gui, "".join(chunks), acc["ten"]) from e
         finally:
             if gw is not None:
                 try:
@@ -526,18 +597,37 @@ def xu_ly_gui(args, dir_path: Path, co_huy, gw_holder: list, khoa_holder: list) 
 
     con_lai = list(_ung_vien(dir_path, args.tai_khoan))
     khoa_dir = dir_path / "khoa"
+    da_thay_tai_khoan = False
+    thu_tu = _thu_tu_cung_ten(con_lai)
+    # Một hạn chờ chung cho CẢ vòng thử: tài khoản bị xoá trong lúc chờ hay
+    # cookie bị từ chối rồi chuyển tài khoản kế cũng không được cấp lại đủ
+    # cho_ranh, kẻo tổng thời gian chờ vượt xa --cho-ranh đã đặt. Lần lấy
+    # khoá ĐẦU truyền nguyên cho_ranh đã qua _kiem_giay; chỉ các lần chọn
+    # tiếp theo mới nhận phần còn lại của hạn chung.
+    han_cho_ranh = time.monotonic() + cho_ranh
+    lan_dau = True
 
     while con_lai:
-        acc_chon, kh_chon = _lay_khoa_dau_tien(con_lai, khoa_dir, cho_ranh)
+        acc_chon, kh_chon = _lay_khoa_dau_tien(
+            con_lai, khoa_dir,
+            cho_ranh if lan_dau else max(0.0, han_cho_ranh - time.monotonic()))
+        lan_dau = False
         if acc_chon is None:
             raise LoiCuaLenh(6, "khong_co_tai_khoan_ranh", "Không có tài khoản rảnh")
 
-        con_lai.remove(acc_chon)
+        con_lai = [u for u in con_lai if u is not acc_chon]
         khoa_holder[0] = kh_chon
 
         try:
+            # Đọc lại kho sau khi có khoá: tài khoản có thể đã bị xoá hoặc đổi
+            # cookie trong lúc chờ khoá — không dùng bản sao cũ.
+            acc_hien = _tai_khoan_hien_hanh(
+                dir_path, acc_chon["ten"], thu_tu.get(id(acc_chon), 0))
+            if acc_hien is None:
+                continue
+            da_thay_tai_khoan = True
             _chay_gui_tren_tai_khoan(
-                acc=acc_chon,
+                acc=acc_hien,
                 viec=viec,
                 wait_s=cho,
                 dong=args.dong,
@@ -551,6 +641,10 @@ def xu_ly_gui(args, dir_path: Path, co_huy, gw_holder: list, khoa_holder: list) 
             khoa_holder[0] = None
             kh_chon.mo_khoa()
 
+    if not da_thay_tai_khoan:
+        raise LoiCuaLenh(2, "yeu_cau_sai",
+                         "Tài khoản đã bị xoá khỏi kho trong lúc chờ; xem 'cookie ds'",
+                         {"viec_da_gui": False})
     raise LoiCuaLenh(4, "khoa_hong", "Mọi tài khoản cookie đều bị từ chối hoặc hết hạn — việc chưa được gửi",
                      {"viec_da_gui": False})
 
@@ -566,17 +660,33 @@ def xu_ly_lich_su(args, dir_path: Path, gw_holder: list, khoa_holder: list) -> i
 
     con_lai = list(_ung_vien(dir_path, args.tai_khoan))
     khoa_dir = dir_path / "khoa"
+    da_thay_tai_khoan = False
+    thu_tu = _thu_tu_cung_ten(con_lai)
+    # Như gui: một hạn chờ chung cho cả vòng thử, không cấp lại đủ cho_ranh
+    # khi tài khoản bị xoá trong lúc chờ hay cookie bị từ chối; lần đầu
+    # truyền nguyên cho_ranh, các lần sau nhận phần còn lại của hạn chung.
+    han_cho_ranh = time.monotonic() + cho_ranh
+    lan_dau = True
 
     while con_lai:
-        acc_chon, kh_chon = _lay_khoa_dau_tien(con_lai, khoa_dir, cho_ranh)
+        acc_chon, kh_chon = _lay_khoa_dau_tien(
+            con_lai, khoa_dir,
+            cho_ranh if lan_dau else max(0.0, han_cho_ranh - time.monotonic()))
+        lan_dau = False
         if acc_chon is None:
             raise LoiCuaLenh(6, "khong_co_tai_khoan_ranh", "Không có tài khoản rảnh")
 
-        con_lai.remove(acc_chon)
+        con_lai = [u for u in con_lai if u is not acc_chon]
         khoa_holder[0] = kh_chon
         gw = None
         try:
-            gw = protocol.Gateway(acc_chon["cookies"])
+            # Như gui: đọc lại kho sau khoá, không dùng cookie của bản sao cũ.
+            acc_hien = _tai_khoan_hien_hanh(
+                dir_path, acc_chon["ten"], thu_tu.get(id(acc_chon), 0))
+            if acc_hien is None:
+                continue
+            da_thay_tai_khoan = True
+            gw = protocol.Gateway(acc_hien["cookies"])
             gw_holder[0] = gw
             d = gw.call_json("chat.history", body={"limit": gioi_han}, timeout=30)
             evs = d.get("chat_events", []) if isinstance(d, dict) else []
@@ -600,6 +710,8 @@ def xu_ly_lich_su(args, dir_path: Path, gw_holder: list, khoa_holder: list) -> i
             ket_qua.sort(key=lambda x: x["seq"])
             _in_json(ket_qua)
             return 0
+        except LoiCuaLenh:
+            raise  # lỗi kho/đầu vào giữ nguyên mã, không biến thành lỗi kết nối
         except protocol.AuthError:
             continue  # chỉ đọc nên chuyển sang tài khoản kế là an toàn
         except TimeoutError as e:
@@ -618,6 +730,8 @@ def xu_ly_lich_su(args, dir_path: Path, gw_holder: list, khoa_holder: list) -> i
             khoa_holder[0] = None
             kh_chon.mo_khoa()
 
+    if not da_thay_tai_khoan:
+        raise LoiCuaLenh(2, "yeu_cau_sai", "Tài khoản đã bị xoá khỏi kho trong lúc chờ; xem 'cookie ds'")
     raise LoiCuaLenh(4, "khoa_hong", "Mọi tài khoản cookie đều bị từ chối hoặc hết hạn")
 
 
