@@ -2045,8 +2045,8 @@ impl GeminiWebLoi {
                             ra.phat(chunk_delta(&model_id, &hoan_thanh_id, tao_luc, &duoi)).await;
                         }
                         let kq_tc = trich_xuat_tool_calls_chi_tiet(&loc.van_ban_day_du(), tools);
+                        let phan_chua_phat = loc.duoi_cuoi(&kq_tc.van_ban_sach);
                         let tool_calls = kq_tc.tool_calls;
-                        let phan_chua_phat = loc.phan_chua_phat_sau_loc();
                         if !phan_chua_phat.is_empty() {
                             ra.phat(chunk_delta(
                                 &model_id,

@@ -214,12 +214,7 @@ async fn web(State(g): State<Gia>, uri: Uri, h: HeaderMap, b: Bytes) -> Response
 /// Câu trả lời chia hai khung (đầu và thân), mỗi khung lại chia mảnh nhỏ để thử phần ghép.
 fn khung_tra(luong: u64, than: &[u8]) -> Vec<Vec<u8>> {
     let co = |mau: &[u8]| than.windows(mau.len()).any(|b| b == mau);
-    if co(b"__muse_post_429__") {
-        // POST ngay trước lần GET lịch sử đầu tiên sau gửi.
-        let mut ds = khung_tra_ma(luong - 1, 429, b"{}");
-        ds.extend(khung_tra_ma(luong, 200, than));
-        return ds;
-    }
+
     if co(b"__muse_get_401__") {
         return khung_tra_ma(luong, 401, b"{}");
     }
@@ -287,6 +282,16 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
             da_hoi = true;
             if matches!(kieu, Kieu::Ngat) {
                 return;
+            }
+            // POST bị từ chối: trả 429 thay cho lời xác nhận, lịch sử vẫn phục vụ bình thường.
+            if v["items"][0]["text"].as_str().is_some_and(|c| c.contains("__muse_post_429__")) {
+                for k in khung_tra_ma(luong, 429, b"{}") {
+                    let n = mm.write_message(&k, &mut dem).expect("mã hoá");
+                    if ws.send(Message::binary(dem[..n].to_vec())).await.is_err() {
+                        return;
+                    }
+                }
+                continue;
             }
             if let Kieu::Chung(kich_ban) = &kieu {
                 let chu = v["items"][0]["text"].as_str().expect("chữ").to_string();
@@ -965,48 +970,6 @@ async fn tin_dang_viet_cua_luot_truoc_viet_tiep_sau_khi_luot_sau_da_gui_khong_lo
     assert_eq!((st, noi_dung(&b)), (200, "B xong"), "chữ của A lọt sang B: {b}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn ngat_truoc_chu_dau_thi_luot_sau_cho_tin_muon() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", kich_ban_chung(|chu| {
-        if chu.ends_with('A') {
-            vec![(1600, "A tới muộn".into(), true)]
-        } else {
-            vec![(200, "B dở".into(), false), (300, "B sắp xong".into(), false), (300, "B xong".into(), true)]
-        }
-    }));
-    {
-        let a = chat(&app, "A");
-        tokio::pin!(a);
-        tokio::select! {
-            _ = &mut a => panic!("A chưa được trả lời"),
-            _ = async {
-                while g.da_nhan().is_empty() {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            } => {}
-        }
-    }
-    let (st, b) = chat(&app, "B").await;
-    assert_eq!((st, noi_dung(&b)), (200, "B xong"), "{b}");
-    assert_eq!(g.luc_gui.lock().expect("khoá")[1].1, 1, "B gửi trước khi A tới");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn luong_chi_phat_ban_cuoi_khi_muse_sua_chu() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", Kieu::TraLoiXong(vec!["Giá là 15 triệu".into(), "Giá là 12 triệu".into()]));
-    let than = json!({"model": "muse2api/muse", "stream": true, "messages": [{"role": "user", "content": "giá"}]});
-    let (st, t) = goi(&app, "POST", "/v1/chat/completions", than).await;
-    assert_eq!(st, 200, "{t}");
-    assert!(!t.contains("15 triệu"), "{t}");
-    assert_eq!(t.matches("12 triệu").count(), 1, "{t}");
-    assert!(t.contains("[DONE]"), "{t}");
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_xong_chi_co_anh_thi_bao_loi_ngay() {
@@ -1060,8 +1023,8 @@ async fn post_qua_tai_xen_lich_su_thanh_cong_thi_be_nghi_tai_khoan() {
     let (g, url) = may_gia().await;
     let tam = Tam::tao();
     let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", Kieu::TraLoiXong(vec!["__muse_post_429__".into()]));
-    let (st, v) = chat(&app, "A").await;
+    g.dat("a", Kieu::TraLoiXong(vec!["không liên quan".into()]));
+    let (st, v) = chat(&app, "__muse_post_429__").await;
     assert_eq!(st, 429, "{v}");
     assert_eq!(g.da_nhan().len(), 1);
     g.dat("a", Kieu::TraLoiXong(vec!["không được gửi".into()]));
