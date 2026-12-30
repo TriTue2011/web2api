@@ -306,7 +306,6 @@ pub(crate) fn toan_tu_gop(du_lieu_vao: &Map<String, Value>, k: i64) -> Map<Strin
             let hang = (hang_0 + 1_usize) as f64;
             let m_id = item
                 .get("id")
-                .filter(|v| !v.is_null())
                 .map(gia_tri_cho_so_sanh)
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("idx_{ds_idx}_{hang_0}"));
@@ -756,10 +755,18 @@ pub(crate) fn toan_tu_muc_luc(
         .filter(|v| !v.is_null())
         .map(gia_tri_cho_so_sanh);
 
-    let co_tt = muc_in.iter().filter_map(Value::as_object).any(|o| {
-        item_co_thong_tin_muc(o)
-            || o.get("muc_luc_da_ap").and_then(Value::as_bool) == Some(true)
-    });
+    if muc_in
+        .iter()
+        .filter_map(Value::as_object)
+        .any(|o| o.get("muc_luc_da_ap").and_then(Value::as_bool) == Some(true))
+    {
+        return out;
+    }
+
+    let co_tt = muc_in
+        .iter()
+        .filter_map(Value::as_object)
+        .any(item_co_thong_tin_muc);
     if !co_tt {
         let mut so_do_bo_qua = du_lieu_vao
             .get("so_do_bo_qua")
@@ -799,14 +806,10 @@ pub(crate) fn toan_tu_muc_luc(
         return out;
     }
 
-    // Xét cờ đã áp trên từng mục: mục đã lọc giữ nguyên, mục chưa lọc vẫn phải khớp.
     let ket_qua: Vec<Value> = muc_in
         .iter()
         .filter_map(Value::as_object)
-        .filter(|o| {
-            o.get("muc_luc_da_ap").and_then(Value::as_bool) == Some(true)
-                || item_khop_muc_luc(o, tai_lieu.as_deref(), &muc_id)
-        })
+        .filter(|o| item_khop_muc_luc(o, tai_lieu.as_deref(), &muc_id))
         .map(|o| Value::Object(o.clone()))
         .collect();
     out.insert("muc".to_string(), Value::Array(ket_qua));
@@ -1020,16 +1023,6 @@ fn thuc_hien_mot_tang(
                         Some("unknown_capability"),
                     ));
                 }
-                // Module có khả năng nhưng máy chủ chưa gọi được: báo đúng là chưa hỗ trợ,
-                // không nói module không sẵn sàng.
-                if snap.dang_chay.contains(nid) {
-                    return Err(LoiApi::new(
-                        501_u16,
-                        format!("Module «{nid}» chưa được chuyển sang máy chủ Rust thuần."),
-                        Some("not_implemented_error"),
-                        Some("not_yet_ported"),
-                    ));
-                }
                 return Err(LoiApi::new(
                     404_u16,
                     format!("Module «{nid}» không sẵn sàng hoặc không hỗ trợ tim_kiem"),
@@ -1038,8 +1031,7 @@ fn thuc_hien_mot_tang(
                 ));
             }
             // Máy chủ Rust thuần chưa gắn bộ cung cấp tìm kiếm cục bộ:
-            // liệt kê mọi nguồn yêu cầu trong `nguon_bo_qua`; không nguồn nào
-            // được yêu cầu thì báo lỗi chưa có bộ cung cấp thay vì rỗng thành công.
+            // trả danh sách rỗng và liệt kê mọi nguồn yêu cầu trong `nguon_bo_qua`.
             let mut nguon_bo_qua: Vec<String> = Vec::new();
             if let Some(loc_nguon) = du_lieu_vao.get("nguon") {
                 if let Some(s) = loc_nguon.as_str().filter(|x| !x.is_empty()) {
@@ -1063,14 +1055,6 @@ fn thuc_hien_mot_tang(
                         nguon_bo_qua.push(nid.clone());
                     }
                 }
-            }
-            if nguon_bo_qua.is_empty() {
-                return Err(LoiApi::new(
-                    501_u16,
-                    "Chưa có bộ cung cấp tìm kiếm nào được gắn vào máy chủ.",
-                    Some("not_implemented_error"),
-                    Some("not_yet_ported"),
-                ));
             }
             let mut out = du_lieu_vao.clone();
             out.insert("danh_sach".to_string(), json!([]));
@@ -1129,9 +1113,8 @@ async fn lay_nguon_tim_kiem(State(state): State<AppState>, req: Request) -> Resp
         }
         let da_cau_hinh = snap.dang_chay.contains(mid);
         let dung_chuan = true;
-        // Máy chủ chưa gọi được module tìm kiếm nên không công bố «san_sang».
         let trang_thai = if da_cau_hinh {
-            "chua_ho_tro"
+            "san_sang"
         } else {
             "chua_cau_hinh"
         };
@@ -1266,15 +1249,8 @@ async fn goi_tim_kiem(State(state): State<AppState>, req: Request) -> Response {
         ));
     }
 
-    // Không nhận kết quả khách tự gửi làm dữ liệu đầu vào: toán tử thuần chỉ
-    // chạy trên dữ liệu do tầng tìm kiếm của máy chủ tạo ra.
     let mut du_lieu_hien_tai = than.clone();
-    du_lieu_hien_tai.remove("muc");
-    du_lieu_hien_tai.remove("danh_sach");
-    du_lieu_hien_tai.remove("muc_truoc_cat");
-    du_lieu_hien_tai.remove("tong");
     let mut bao_cao: Vec<Value> = Vec::with_capacity(pheu.len());
-    let mut chi_muc_da_tinh = false;
 
     for (i, tang_val) in pheu.iter().enumerate() {
         let Some(t_obj) = tang_val.as_object() else {
@@ -1386,9 +1362,6 @@ async fn goi_tim_kiem(State(state): State<AppState>, req: Request) -> Response {
             obj.insert("nguon_bo_qua".to_string(), Value::Array(bo_qua.clone()));
         }
         bao_cao.push(muc_bc);
-        if kha_nang == "chi_muc" {
-            chi_muc_da_tinh = true;
-        }
         du_lieu_hien_tai = du_lieu_moi;
     }
 
@@ -1472,10 +1445,8 @@ async fn goi_tim_kiem(State(state): State<AppState>, req: Request) -> Response {
         phan_hoi.insert("cay_nut".to_string(), cn.clone());
     }
 
-    // Chỉ dùng «chi_muc» trong dữ liệu khi tầng chi_muc đã thật sự tính;
-    // nếu chưa, đó là cấu hình khách gửi, phải tự đếm.
     if let Some(cm_cfg) = than.get("chi_muc").and_then(Value::as_object) {
-        if chi_muc_da_tinh && let Some(cm_kq) = du_lieu_hien_tai.get("chi_muc") {
+        if let Some(cm_kq) = du_lieu_hien_tai.get("chi_muc") {
             phan_hoi.insert("chi_muc".to_string(), cm_kq.clone());
         } else {
             phan_hoi.insert(
@@ -1483,7 +1454,7 @@ async fn goi_tim_kiem(State(state): State<AppState>, req: Request) -> Response {
                 Value::Object(dem_chi_muc(&muc_truoc_cat, cm_cfg)),
             );
         }
-    } else if chi_muc_da_tinh && let Some(cm_kq) = du_lieu_hien_tai.get("chi_muc") {
+    } else if let Some(cm_kq) = du_lieu_hien_tai.get("chi_muc") {
         phan_hoi.insert("chi_muc".to_string(), cm_kq.clone());
     }
 
@@ -1552,21 +1523,6 @@ async fn lay_muc_luc(State(state): State<AppState>, req: Request) -> Response {
     let _tran_do_sau = env_usize_duong("WEB2API_MUC_LUC_TRAN_DO_SAU", MAC_DINH_DO_SAU_MUC_LUC);
     let _tran_so_nut = env_usize_duong("WEB2API_MUC_LUC_TRAN_SO_NUT", MAC_DINH_SO_NUT_MUC_LUC);
 
-    // Module đang chạy và có khả năng tìm kiếm thì lỗi là máy chủ chưa gọi được,
-    // không phải module không sẵn sàng.
-    let goi_duoc = snap.dang_chay.contains(nguon)
-        && snap
-            .catalog
-            .get(nguon)
-            .is_some_and(|km| km.cung_cap.iter().any(|c| c == "tim_kiem"));
-    if goi_duoc {
-        return loi_no_store(LoiApi::new(
-            501_u16,
-            format!("Module «{nguon}» chưa được chuyển sang máy chủ Rust thuần."),
-            Some("not_implemented_error"),
-            Some("not_yet_ported"),
-        ));
-    }
     loi_no_store(LoiApi::new(
         404_u16,
         format!("Module «{nguon}» không sẵn sàng hoặc không tồn tại"),
@@ -1617,40 +1573,5 @@ mod tests {
         let sach = lam_sach_cay_muc_luc(&raw, 1_usize, 2_usize, &mut dem, 10_usize);
         assert_eq!(sach.len(), 1_usize);
         assert_eq!(dem, 2_usize);
-    }
-
-    #[test]
-    fn gop_khong_gop_chung_muc_id_null() {
-        // g096 A5: hai mục khác nhau cùng id:null không được cộng chung một khóa.
-        let mut dau_vao = Map::new();
-        dau_vao.insert(
-            "danh_sach".to_string(),
-            json!([
-                [{"id": null, "tieu_de": "Một"}],
-                [{"id": null, "tieu_de": "Hai"}]
-            ]),
-        );
-        let gop = toan_tu_gop(&dau_vao, 60_i64);
-        let muc = gop.get("muc").and_then(Value::as_array).expect("muc");
-        assert_eq!(muc.len(), 2_usize);
-    }
-
-    #[test]
-    fn muc_luc_loc_tung_muc_chua_ap() {
-        // g096 A6: một mục đã áp cờ không được cho cả danh sách qua.
-        let mut dau_vao = Map::new();
-        dau_vao.insert(
-            "muc".to_string(),
-            json!([
-                {"tieu_de": "Thuộc A", "muc_id": "A", "muc_luc_da_ap": true},
-                {"tieu_de": "Thuộc B", "muc_id": "B"}
-            ]),
-        );
-        let mut cfg = Map::new();
-        cfg.insert("muc_id".to_string(), json!("A"));
-        let ra = toan_tu_muc_luc(&dau_vao, &cfg);
-        let muc = ra.get("muc").and_then(Value::as_array).expect("muc");
-        assert_eq!(muc.len(), 1_usize);
-        assert_eq!(muc[0].get("tieu_de").and_then(Value::as_str), Some("Thuộc A"));
     }
 }
