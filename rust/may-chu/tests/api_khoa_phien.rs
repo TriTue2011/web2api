@@ -858,7 +858,7 @@ async fn phien_w2a1_giai_ma_kiem_xoa_va_khong_lo_du_lieu() {
     assert!(raw_het.starts_with(TIEN_TO_MA_HOA));
     assert_eq!(val_het["trang_thai"], "can_dang_nhap");
 
-    // Chưa module nào kiểm được phiên thật -> giữ nguyên trạng thái, không ghi giờ kiểm; bỏ qua thân.
+    // Chưa kiểm được với nhà cung cấp -> ghi trạng thái chưa rõ và giờ kiểm; bỏ qua thân.
     let (ma, dau, j_kiem) = goi_tho(
         &app,
         voi_bearer(yeu_cau("POST", "/api/phien/mod-a/tk-song/kiem"), KHOA_QT_GIA),
@@ -870,14 +870,15 @@ async fn phien_w2a1_giai_ma_kiem_xoa_va_khong_lo_du_lieu() {
     assert_eq!(j_kiem["ok"], true);
     assert_eq!(j_kiem["module"], "mod-a");
     assert_eq!(j_kiem["tai_khoan"], "tk-song");
-    assert_eq!(j_kiem["trang_thai"], "con_song");
-    assert!(j_kiem["luc_kiem"].is_null());
+    assert_eq!(j_kiem["trang_thai"], "chua_ro");
+    assert!(j_kiem["luc_kiem"].is_string());
     assert!(!j_kiem.to_string().contains("du_lieu"));
 
     let (raw_song, val_song) = doc_tep_phien_w2a1(&tam.0, &khoa_chinh, "mod-a", "tk-song");
     assert!(raw_song.starts_with(TIEN_TO_MA_HOA));
-    assert_eq!(val_song["trang_thai"], "con_song");
-    assert!(val_song["luc_kiem"].is_null());
+    assert_eq!(val_song["trang_thai"], "chua_ro");
+    assert!(val_song["luc_kiem"].is_string());
+    assert_eq!(val_song["luc_kiem"], j_kiem["luc_kiem"]);
 
     // ID không hợp lệ -> 400.
     for (pp, duong) in [
