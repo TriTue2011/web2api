@@ -231,6 +231,80 @@ def test_playlists_tao_them_xoa(client):
     assert c.get("/api/integration/playlists", headers=h).json()["playlists"] == []
 
 
+def test_playlists_remove_move_expected_ba_tinh_huong(client):
+    # A4/B2, quyết 30/12: có expected thì đối chiếu chặt (hai người cùng
+    # xem [A, B, C], người thứ nhất xoá A, người thứ hai gửi index=1 dự
+    # kiến xoá B — vị trí đó nay là C nên phải từ chối, không xoá nhầm C);
+    # thiếu expected (lệnh cũ chỉ gửi vị trí) thì chạy theo vị trí như
+    # trước; expected có mà sai kiểu thì từ chối.
+    c, token, _, _ = client
+    h = tieu_de_xac_thuc(token)
+    ids = ["AAAAAAAAAAA", "BBBBBBBBBBB", "CCCCCCCCCCC"]
+    bai = [{**_bai_gia(), "id": ma,
+            "url": f"https://www.youtube.com/watch?v={ma}"} for ma in ids]
+    tao = c.post("/api/integration/playlists",
+                 json={"action": "create", "name": "Ba bai", "items": bai},
+                 headers=h)
+    assert tao.status_code == 200
+    pid = tao.json()["playlist"]["id"]
+
+    def lenh(than):
+        return c.post("/api/integration/playlists",
+                      json={"id": pid, **than}, headers=h)
+
+    def con_lai():
+        danh_sach = c.get("/api/integration/playlists", headers=h).json()
+        return [it["id"] for it in danh_sach["playlists"][0]["items"]]
+
+    # Sai kiểu: expected là chuỗi, hoặc id trong expected không phải chuỗi.
+    sai_kieu = lenh({"action": "remove", "index": 1, "expected": ids[1]})
+    assert sai_kieu.status_code == 400
+    assert sai_kieu.json()["error"] == "playlist_changed"
+    assert con_lai() == ids
+
+    sai_kieu_move = lenh({"action": "move", "index": 1, "to": 0,
+                          "expected": {"source": "youtube", "id": 123}})
+    assert sai_kieu_move.status_code == 400
+    assert sai_kieu_move.json()["error"] == "playlist_changed"
+    assert con_lai() == ids
+
+    # Có expected đúng bài thì chạy; lệch bài (danh sách đã đổi) thì từ chối.
+    xoa_a = lenh({"action": "remove", "index": 0,
+                  "expected": {"source": "youtube", "id": ids[0]}})
+    assert xoa_a.status_code == 200
+    assert con_lai() == ids[1:]
+
+    cu = lenh({"action": "remove", "index": 1,
+               "expected": {"source": "youtube", "id": ids[1]}})
+    assert cu.status_code == 400
+    assert cu.json()["error"] == "playlist_changed"
+    assert con_lai() == ids[1:]
+
+    chuyen_cu = lenh({"action": "move", "index": 1, "to": 0,
+                      "expected": {"source": "youtube", "id": ids[1]}})
+    assert chuyen_cu.status_code == 400
+    assert chuyen_cu.json()["error"] == "playlist_changed"
+    assert con_lai() == ids[1:]
+
+    chuyen = lenh({"action": "move", "index": 0, "to": 1,
+                   "expected": {"source": "youtube", "id": ids[1]}})
+    assert chuyen.status_code == 200
+    assert con_lai() == [ids[2], ids[1]]
+
+    # Thiếu expected (không khoá, hoặc None như lệnh cũ) chạy theo vị trí.
+    chuyen_thieu = lenh({"action": "move", "index": 0, "to": 1})
+    assert chuyen_thieu.status_code == 200
+    assert con_lai() == ids[1:]
+
+    xoa_none = lenh({"action": "remove", "index": 1, "expected": None})
+    assert xoa_none.status_code == 200
+    assert con_lai() == [ids[1]]
+
+    xoa_thieu = lenh({"action": "remove", "index": 0})
+    assert xoa_thieu.status_code == 200
+    assert con_lai() == []
+
+
 def test_playlists_than_qua_400000_bi_chan(client):
     c, token, _, _ = client
     than = {"action": "list", "dem": "x" * 400_001}
