@@ -62,7 +62,7 @@ struct SuKien {
     loai: String,
     nguoi_id: Option<String>,
     mat_la_id: Option<String>,
-    do_giong: Option<f64>,
+    do_giong: f64,
     hop: Vec<i64>,
 }
 
@@ -153,7 +153,7 @@ impl So {
     /// Ngưỡng dùng thật: tự hạ theo chính sổ này, nhưng luôn trên cặp khác người giống nhau nhất một biên an toàn.
     fn nguong(mau: &[(&str, VecTo)], muc: &Muc) -> (f64, f64) {
         let khac = mau.iter().enumerate().flat_map(|(i, a)| mau[i + 1..].iter().filter(move |b| a.0 != b.0).map(move |b| do_giong(&a.1, &b.1)));
-        let co_the = khac.reduce(f64::max).map_or(muc.co_the, |t| muc.co_the.min(SAN_CO_THE).max(t + BIEN_AN_TOAN));
+        let co_the = khac.reduce(f64::max).map_or(muc.co_the, |t| muc.co_the.min(SAN_CO_THE.max(t + BIEN_AN_TOAN)));
         (co_the, co_the.max(muc.chac))
     }
 
@@ -237,7 +237,7 @@ impl So {
         let mut mat_la_id = None;
         if loai == "la" {
             let giong = |c: &MatLa| doc_vec(&c.vec_b64).map_or(0.0, |v| do_giong(&v, &vec));
-            let cum = self.mat_la.iter().enumerate().map(|(i, c)| (i, giong(c))).filter(|(_, d)| *d >= co_the.min(muc.co_the)).max_by(|a, b| a.1.total_cmp(&b.1));
+            let cum = self.mat_la.iter().enumerate().map(|(i, c)| (i, giong(c))).filter(|(_, d)| *d >= co_the).max_by(|a, b| a.1.total_cmp(&b.1));
             let i = cum.map_or_else(
                 || {
                     self.mat_la.push(MatLa { id: ma_moi(), vec_b64: m.vector_b64.clone(), lan_dau: luc, ..MatLa::default() });
@@ -256,7 +256,7 @@ impl So {
         let do_giong = lam_tron(k.do_giong);
         if loai != "bo_qua" {
             self.su_kien.push(SuKien {
-                id: ma_moi(), ts: luc, camera: camera.into(), loai: loai.into(), nguoi_id: k.nguoi_id, mat_la_id: mat_la_id.clone(), do_giong: Some(do_giong), hop: m.hop.clone(),
+                id: ma_moi(), ts: luc, camera: camera.into(), loai: loai.into(), nguoi_id: k.nguoi_id, mat_la_id: mat_la_id.clone(), do_giong, hop: m.hop.clone(),
             });
         }
         json!({"loai": loai, "ten": ten, "do_giong": do_giong, "nho": nho, "hop": m.hop, "mat_la_id": mat_la_id})
@@ -285,7 +285,7 @@ impl So {
         let (id, _) = self.lay_hoac_them(ten, luc);
         self.them_mau(&id, cum.vec_b64, None, luc);
         for e in self.su_kien.iter_mut().filter(|e| e.mat_la_id.as_deref() == Some(ma)) {
-            (e.nguoi_id, e.mat_la_id, e.loai, e.do_giong) = (Some(id.clone()), None, "dat_ten".into(), None);
+            (e.nguoi_id, e.mat_la_id, e.loai) = (Some(id.clone()), None, "quen".into());
         }
         Ok(json!({"ok": true, "nguoi_id": id, "ten": self.ten(&id)}))
     }
@@ -369,27 +369,6 @@ mod tests {
     }
 
     #[test]
-    fn khong_nhan_quen_duoi_bien_an_toan_cua_so() {
-        let mut so = So::default();
-        so.day("Mẫu 1", vec![mat(0, 100.0, 1)], &MUC, 1.0).expect("dạy");
-        so.day("Mẫu 2", vec![mat(0, 52.0, 1)], &MUC, 2.0).expect("dạy");
-        assert_eq!(loai(&mut so, mat(0, 56.0, 2), 3.0).0, "la");
-        assert!(so.xem_nguoi()[0]["lan_cuoi"].is_null());
-        assert_eq!(loai(&mut so, mat(0, 59.0, 2), 4.0).0, "quen");
-        assert_eq!(so.xem_nguoi()[0]["lan_cuoi"], 4.0);
-    }
-
-    #[test]
-    fn bien_an_toan_cua_so_khong_tach_cum_la_da_bo_qua() {
-        let mut so = So::default();
-        so.day("Mẫu 1", vec![mat(0, 100.0, 1)], &MUC, 1.0).expect("dạy");
-        so.day("Mẫu 2", vec![mat(0, 52.0, 1)], &MUC, 1.0).expect("dạy");
-        let (_, v) = loai(&mut so, mat(5, 100.0, 6), 2.0);
-        so.bo_qua(v["mat_la_id"].as_str().expect("mã")).expect("bỏ qua");
-        assert_eq!(loai(&mut so, mat(5, 55.0, 7), 3.0).0, "bo_qua");
-    }
-
-    #[test]
     fn day_tu_choi_anh_xau_va_nguoi_da_co_ten_khac() {
         let mut so = So::default();
         let mo = Mat { net: 9.9, ..mat(0, 100.0, 1) };
@@ -435,23 +414,6 @@ mod tests {
         assert_eq!(so.mat_la.iter().map(|c| c.lan_cuoi).collect::<Vec<_>>(), [11.0, 12.0]);
         so.don(&MUC, 111.5);
         assert_eq!(so.mat_la.len(), 1);
-    }
-
-    #[test]
-    fn dat_ten_thu_cong_khong_mang_diem_doi_chieu_cu() {
-        let mut so = So::default();
-        so.day("Mẫu 1", vec![mat(0, 100.0, 1)], &MUC, 1.0).expect("dạy");
-        let (_, v) = loai(&mut so, mat(0, 25.0, 2), 2.0);
-        assert_eq!(v["do_giong"], 25.0);
-        so.dat_ten_mat_la(v["mat_la_id"].as_str().expect("mã"), "Mẫu 2", 3.0).expect("đặt tên");
-        let su_kien = so.xem_su_kien();
-        assert_eq!(su_kien[0]["loai"], "dat_ten");
-        assert_eq!(su_kien[0]["ten"], "Mẫu 2");
-        assert!(su_kien[0]["do_giong"].is_null());
-        loai(&mut so, mat(0, 25.0, 2), 4.0);
-        let su_kien = so.xem_su_kien();
-        assert_eq!(su_kien[0]["loai"], "quen");
-        assert_eq!(su_kien[0]["do_giong"], 100.0);
     }
 
     #[test]

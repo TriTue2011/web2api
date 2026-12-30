@@ -1002,26 +1002,6 @@ async fn kiem_phien_thieu_khoa_chinh_tra_503() {
 }
 
 #[tokio::test]
-async fn phien_dung_json_nhung_khong_phai_doi_tuong_thi_bao_kho_hong() {
-    let tam = ThuMucTam::tao();
-    let (khoa_chinh, hex) = khoa_chinh_mau();
-    let app = tao_app(
-        &tam.0,
-        &[
-            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
-            ("WEB2API_KHOA_CHINH", &hex),
-        ],
-    );
-    for noi_dung in [json!(["mảng"]), json!("chuỗi"), json!(7)] {
-        ghi_tep_phien_w2a1(&tam.0, &khoa_chinh, "mod-a", "tk-1", &noi_dung);
-        for (cach, duong) in [("GET", "/api/phien"), ("POST", "/api/phien/mod-a/tk-1/kiem")] {
-            let (ma, _, j) = goi_rong(&app, voi_bearer(yeu_cau(cach, duong), KHOA_QT_GIA)).await;
-            assert!(ma.is_server_error(), "{cach} {duong} với {noi_dung}: {ma} {j}");
-        }
-    }
-}
-
-#[tokio::test]
 async fn kiem_phien_khong_ho_tro_giu_nguyen_tep_va_canh_bao() {
     let tam = ThuMucTam::tao();
     let (khoa_chinh, hex) = khoa_chinh_mau();

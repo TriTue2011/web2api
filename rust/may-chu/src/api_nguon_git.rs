@@ -3249,32 +3249,35 @@ async fn tuyen_nguon_theo_id(
             let mut ds = ds_cu.clone();
             let truoc = ds.len();
             ds.retain(|n| n.id != id);
-            let co_nguon = ds.len() != truoc;
-            // Ghi danh sách trước để token còn nguyên nếu ghi hỏng.
-            if co_nguon && let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
+            if ds.len() == truoc {
+                return gan_no_store(
+                    LoiApi::new(404, format!("không có nguồn git {id:?}"), None, Some("not_found"))
+                        .into_response(),
+                );
+            }
+            // Ghi danh sách trước, xoá token sau: ghi hỏng (hết đĩa) thì
+            // token còn nguyên. Xoá token hỏng thì ghi lại danh sách cũ
+            // bằng chính ghi_nguon_phu rồi mới báo lỗi; không sao lưu token.
+            if let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
                 return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
             }
-            // DELETE lại có thể chỉ còn token sau lần xoá bị gián đoạn.
-            let loi_hoan = match xoa_tep_an_toan(
+            if let Err(e) = xoa_tep_an_toan(
                 &state.cau_hinh.data_dir,
                 &format!("bi_mat/{TEN_BI_MAT}_{id}.json"),
             ) {
-                Ok(false) if !co_nguon => {
+                if let Err(e_hoan) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds_cu) {
                     return gan_no_store(
-                        LoiApi::new(404, format!("không có nguồn git {id:?}"), None, Some("not_found"))
-                            .into_response(),
+                        LoiApi::new(
+                            500,
+                            format!("{e}; hoàn tác danh sách lỗi: {e_hoan}"),
+                            None,
+                            Some("store_error"),
+                        )
+                        .into_response(),
                     );
                 }
-                Ok(_) => None,
-                Err(e) => {
-                    if co_nguon && let Err(e_hoan) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds_cu) {
-                        // Nguồn đã bị loại trên đĩa: dọn trạng thái trước khi báo lỗi.
-                        Some(format!("{e}; hoàn tác danh sách lỗi: {e_hoan}"))
-                    } else {
-                        return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
-                    }
-                }
-            };
+                return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
+            }
             {
                 let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
                 nb.tt_nguon.remove(&id);
@@ -3285,9 +3288,6 @@ async fn tuyen_nguon_theo_id(
                 tracing::warn!(loi = %e, "Không ghi được nguon_git_trang_thai_nguon.json");
             }
             state.nguon_git.danh_thuc.notify_one();
-            if let Some(e) = loi_hoan {
-                return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
-            }
             gan_no_store(Json(json!({ "ok": true, "id": id })).into_response())
         }
         ref m => loi_405(m, &format!("/api/nguon-git/nguon/{id}"), "PUT, DELETE"),

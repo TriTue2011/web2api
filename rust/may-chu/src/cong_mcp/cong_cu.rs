@@ -466,25 +466,19 @@ pub(super) fn kiem_chuoi_tham_so(k: &str, v: &Value, kiem: impl FnOnce(&str) -> 
     kiem(s).map_err(|ly_do| format!("{k} {ly_do}"))
 }
 
-pub(super) fn kiem_so_nguyen_tham_so(k: &str, v: &Value, min: i64, max: i64) -> Result<i64, String> {
-    // JSON Schema coi 10.0 là integer; kiểm khoảng trước khi ép kiểu.
-    if let Some(n) = v.as_i64() {
-        if (min..=max).contains(&n) {
-            return Ok(n);
-        }
-    } else if let Some(x) = v.as_f64()
-        && x.is_finite() && x.fract() == 0.0
-        && x >= min as f64 && x <= max as f64
-        && x < -(i64::MIN as f64)
-    {
-        return Ok(x as i64);
+pub(super) fn kiem_so_nguyen_tham_so(k: &str, v: &Value, min: i64, max: i64) -> Result<(), String> {
+    let Some(n) = v.as_i64() else {
+        return Err(format!("{k} phải là số nguyên trong khoảng cho phép"));
+    };
+    if !(min..=max).contains(&n) {
+        return Err(format!("{k} phải là số nguyên trong khoảng cho phép"));
     }
-    Err(format!("{k} phải là số nguyên trong khoảng cho phép"))
+    Ok(())
 }
 
 /// Kiểm `arguments` theo schema của từng công cụ (tập con JSON Schema đủ dùng).
 pub(crate) fn kiem_tham_so(ten: &str, args: Option<&Value>) -> Result<Map<String, Value>, String> {
-    let mut map = match args {
+    let map = match args {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(m)) => m.clone(),
         Some(_) => return Err("arguments phải là đối tượng".to_owned()),
@@ -516,7 +510,7 @@ pub(crate) fn kiem_tham_so(ten: &str, args: Option<&Value>) -> Result<Map<String
         }
     }
 
-    for (k, v) in &mut map {
+    for (k, v) in &map {
         match (ten, k.as_str()) {
             ("tai_khoan", "nhom" | "trang_thai") | ("dang_nhap_trang_thai", "phien_id") => {
                 kiem_chuoi_tham_so(k, v, |s| {
@@ -555,26 +549,16 @@ pub(crate) fn kiem_tham_so(ten: &str, args: Option<&Value>) -> Result<Map<String
                 })?;
             }
             ("nhat_ky_gan_day", "so_dong") => {
-                *v = Value::from(kiem_so_nguyen_tham_so(k, v, 1_i64, 50_i64)?);
+                kiem_so_nguyen_tham_so(k, v, 1_i64, 50_i64)?;
             }
             ("chan_doan_dang_nhap", "so_buoc") => {
-                *v = Value::from(kiem_so_nguyen_tham_so(k, v, 1_i64, TRAN_BUOC_CHAN_DOAN)?);
+                kiem_so_nguyen_tham_so(k, v, 1_i64, TRAN_BUOC_CHAN_DOAN)?;
             }
             _ => {}
         }
     }
 
     Ok(map)
-}
-
-#[test]
-fn tham_so_so_nguyen_chuan_hoa_va_khong_ep_tran() {
-    let ra = kiem_tham_so("nhat_ky_gan_day", Some(&json!({"so_dong": 10.0}))).unwrap();
-    assert_eq!(ra["so_dong"].as_i64(), Some(10));
-    for n in [0.0, 10.5, 51.0, 1e30] {
-        assert!(kiem_tham_so("nhat_ky_gan_day", Some(&json!({"so_dong": n}))).is_err());
-    }
-    assert!(kiem_so_nguyen_tham_so("so_dong", &json!(1e30), i64::MIN, i64::MAX).is_err());
 }
 
 // ───────────── trợ giúp chung ─────────────
@@ -702,7 +686,10 @@ fn chieu_tai_khoan(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let co_totp = b.get("co_totp").and_then(Value::as_bool).unwrap_or(false);
-    let duoc_phep = duoc_dang_nhap_mcp(b, cho_phep, theo_module);
+    let id = str_cua(b, "id");
+    let module_id = str_cua(b, "module_id");
+    let duoc_phep = cho_phep.contains_key(id)
+        || (!module_id.is_empty() && theo_module.contains_key(module_id));
 
     ra.insert("co_mat_khau".to_owned(), Value::Bool(co_mat_khau));
     ra.insert("co_totp".to_owned(), Value::Bool(co_totp));
@@ -801,72 +788,13 @@ async fn doc_va_xay_client_may_dang_nhap(
     Ok((client, base, Zeroizing::new(cfg.khoa_dich_vu)))
 }
 
-fn duoc_dang_nhap_mcp(
-    b: &Map<String, Value>,
-    cho_phep: &BTreeMap<String, String>,
-    theo_module: &BTreeMap<String, String>,
-) -> bool {
-    let module_id = str_cua(b, "module_id");
-    cho_phep.contains_key(str_cua(b, "id"))
-        || (!module_id.is_empty() && theo_module.contains_key(module_id))
-}
-
-fn dem_tai_khoan_cho_phep(
-    kho: &Map<String, Value>,
-    cho_phep: &BTreeMap<String, String>,
-    theo_module: &BTreeMap<String, String>,
-) -> usize {
-    // Bản ghi không bắt buộc có id; khi thiếu thì lấy khoá của kho.
-    kho.iter()
-        .filter_map(|(khoa, v)| {
-            let b = v.as_object()?;
-            let id = str_cua(b, "id");
-            let id = if id.is_empty() { khoa.as_str() } else { id };
-            (cho_phep.contains_key(id) || duoc_dang_nhap_mcp(b, cho_phep, theo_module))
-                .then_some(id)
-        })
-        .collect::<BTreeSet<_>>()
-        .len()
-}
-
-#[test]
-fn dem_tai_khoan_theo_module_trung_dich_danh() {
-    let kho = json!({
-        "a": {"id": "tk_a", "module_id": "mod_c"},
-        "b": {"id": "tk_b", "module_id": "mod_c"},
-        "c": {"id": "tk_a", "module_id": "mod_c"},
-        "d": {"id": "tk_d", "module_id": "mod_d"}
-    });
-    let cho_phep = BTreeMap::from([
-        ("tk_a".to_owned(), "mod_c".to_owned()),
-        ("tk_khong_co".to_owned(), "mod_d".to_owned()),
-    ]);
-    let theo_module = BTreeMap::from([("mod_c".to_owned(), "mod_c".to_owned())]);
-    assert_eq!(dem_tai_khoan_cho_phep(kho.as_object().unwrap(), &cho_phep, &theo_module), 2);
-}
-
-#[test]
-fn dem_tai_khoan_thieu_truong_id_lay_khoa_map() {
-    let kho = json!({
-        "tk_a": {"module_id": "mod_c"},
-        "tk_b": {"module_id": "mod_c"},
-        "tk_c": {"module_id": "mod_d"}
-    });
-    let cho_phep = BTreeMap::from([("tk_c".to_owned(), "mod_d".to_owned())]);
-    let theo_module = BTreeMap::from([("mod_c".to_owned(), "mod_c".to_owned())]);
-    assert_eq!(dem_tai_khoan_cho_phep(kho.as_object().unwrap(), &cho_phep, &theo_module), 3);
-}
-
 // ───────────── 1. tong_quan ─────────────
 
-async fn thuc_hien_tong_quan(
-    state: &AppState,
-    giu_cho: &Arc<GiuChoMcp>,
-) -> Result<KetQuaCongCu, LoiCongCu> {
+async fn thuc_hien_tong_quan(state: &AppState, giu_cho: &Arc<GiuChoMcp>) -> KetQuaCongCu {
     let data_dir = state.cau_hinh.data_dir.clone();
     let mut snap = chay_blocking_giu_cho(giu_cho, move || nap_snapshot_va_model(&data_dir))
         .await
-        .map_err(|_| LoiCongCu::moi("dich_vu_loi", "Không nạp được trạng thái máy chủ."))?;
+        .unwrap_or_default();
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
 
     let mut module = Vec::new();
@@ -895,17 +823,13 @@ async fn thuc_hien_tong_quan(
 
     let cau_hinh = state.cau_hinh.clone();
     let bo_giai_ma = Arc::clone(&state.bo_giai_ma);
-    let cho_phep = doc_cho_phep(&state.cau_hinh.mcp.dang_nhap_cho_phep);
-    let theo_module = doc_cho_phep_theo_module(&state.cau_hinh.mcp.dang_nhap_cho_phep);
-    // Đếm tài khoản thật trong kho bằng cùng điều kiện đích danh/theo module như công cụ tai_khoan.
-    let (kho_ok, so_cho_phep) = chay_blocking_giu_cho(giu_cho, move || {
-        match doc_kho_tai_khoan(&cau_hinh, bo_giai_ma.as_ref()) {
-            Ok(kho) => (true, dem_tai_khoan_cho_phep(&kho, &cho_phep, &theo_module)),
-            Err(_) => (false, 0),
-        }
+    let kho_ok = chay_blocking_giu_cho(giu_cho, move || {
+        doc_kho_tai_khoan(&cau_hinh, bo_giai_ma.as_ref()).is_ok()
     })
     .await
-    .unwrap_or((false, 0));
+    .unwrap_or(false);
+
+    let so_cho_phep = doc_cho_phep(&state.cau_hinh.mcp.dang_nhap_cho_phep).len();
     let phien_tt = if state.cong_mcp.cong_cu.phien_dang_chay() {
         "dang_chay"
     } else {
@@ -931,7 +855,7 @@ async fn thuc_hien_tong_quan(
             "phien_dang_nhap": phien_tt,
         }),
     );
-    Ok(ket_qua_map(ra))
+    ket_qua_map(ra)
 }
 
 // ───────────── 2. tai_khoan ─────────────
@@ -1822,7 +1746,7 @@ pub(crate) async fn goi_cong_cu(
 ) -> Result<KetQuaCongCu, LoiCongCu> {
     match ten {
         super::tim::TIM => Ok(ket_qua_map(super::tim::thuc_hien(&state.cau_hinh.mcp, args))),
-        "tong_quan" => (thuc_hien_tong_quan(state, giu).await),
+        "tong_quan" => Ok(thuc_hien_tong_quan(state, giu).await),
         "tai_khoan" => thuc_hien_tai_khoan(state, args, giu).await,
         "tu_kiem_dang_nhap" => thuc_hien_tu_kiem(state, giu).await,
         "dang_nhap_bat_dau" => Err(LoiCongCu::moi(

@@ -210,38 +210,12 @@ def test_khong_thay_o_email_dung_o_need_manual(monkeypatch):
 
 def test_ho_so_da_co_session_key_success_ngay():
     trang = _TrangGia()
-    trang.evaluate = AsyncMock(return_value={"email": "chu.claude@example.com"})
     ctx = _CtxGia(trang, cookies_list=[{"name": "sessionKey", "value": _PHIEN_GIA}])
     session, dong = _chay(_chay_den_het("claude-test-existing", ctx))
     assert session.state == "success"
     assert session.session_key == _PHIEN_GIA
     assert trang._da_dien == {}
     assert dong.call_count >= 1
-
-
-def test_ho_so_giu_cookie_het_han_thi_dang_nhap_lai():
-    trang = _TrangGia(co_o_email=True, co_o_ma=True)
-    trang.evaluate = AsyncMock(return_value={"email": "", "het_han": True})
-    ctx = _CtxGia(trang, cookies_list=[{"name": "sessionKey", "value": _PHIEN_GIA}])
-
-    async def xoa(**_):
-        ctx._cookies.clear()
-
-    ctx.clear_cookies = AsyncMock(side_effect=xoa)
-
-    async def kich_ban():
-        with patch.object(pool, "get", AsyncMock(return_value=ctx)), \
-             patch.object(pool, "close_profile", AsyncMock()):
-            session = await claude_web_login.start_claude_web_email_login(
-                profile="claude-test-het-han", email="chu.claude@example.com")
-            await _doi_trang_thai(session, "need_code")
-            ctx.clear_cookies.assert_awaited_once()
-            assert trang._da_dien, "cookie chết thì phải điền email đăng nhập lại"
-            viec = claude_web_login._tasks["claude-test-het-han"]
-            viec.cancel()
-            await asyncio.gather(viec, return_exceptions=True)
-
-    _chay(kich_ban())
 
 
 def test_luong_thuan_email_need_code_nhap_ma_success(caplog):

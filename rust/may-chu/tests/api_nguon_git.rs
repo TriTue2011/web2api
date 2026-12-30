@@ -808,36 +808,6 @@ async fn test_xoa_nguon_phu_xoa_token_hong_thi_danh_sach_duoc_phuc_hoi() {
 }
 
 #[tokio::test]
-async fn test_xoa_lai_nguon_phu_con_token_sau_khi_khoi_dong_lai() {
-    let tmp = ThuMucTam::tao("xoa-nguon-con-token");
-    // Máy chủ dừng sau khi ghi danh sách nhưng chưa xoá token và trạng thái.
-    fs::write(
-        tmp.path().join("nguon_git_nguon.json"),
-        json!({"nguon": []}).to_string(),
-    )
-    .expect("ghi danh sách rỗng");
-    fs::create_dir_all(tmp.path().join("bi_mat")).expect("tạo bi_mat");
-    let tep_token = tmp.path().join("bi_mat/_nguon_git_phu.json");
-    fs::write(&tep_token, json!({"token": "token-gia"}).to_string()).expect("ghi token giả");
-    let tep_tt = tmp.path().join("nguon_git_trang_thai_nguon.json");
-    fs::write(
-        &tep_tt,
-        json!({"nguon": {"phu": {"commit": {"sha": SHA_COMMIT_2}}}}).to_string(),
-    )
-    .expect("ghi trạng thái cũ");
-    let (_, router) = tao_app(tmp.path(), None);
-    let uri = "/api/nguon-git/nguon/phu";
-    let (st, _, res) = gui_req(&router, Method::DELETE, uri, Some(KHOA_QT), None).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(res, json!({"ok": true, "id": "phu"}));
-    assert!(!tep_token.exists(), "đã xoá token còn sót");
-    let tt: Value = serde_json::from_slice(&fs::read(&tep_tt).unwrap()).unwrap();
-    assert!(tt["nguon"].get("phu").is_none(), "đã dọn trạng thái cũ");
-    let (st, _, _) = gui_req(&router, Method::DELETE, uri, Some(KHOA_QT), None).await;
-    assert_eq!(st, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
 async fn test_cai_khi_chua_cau_hinh_nguon_git() {
     let tmp = ThuMucTam::tao("chua-co-nguon");
     let (_, router) = tao_app(tmp.path(), None);

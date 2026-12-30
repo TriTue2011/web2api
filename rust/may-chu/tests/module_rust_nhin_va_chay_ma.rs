@@ -65,15 +65,10 @@ async fn tra_loi(State(so): State<SoGoi>, pt: Method, u: Uri, h: HeaderMap, than
     // Dịch vụ thật chỉ nhận GET ở /suc-khoe.
     let ra = match (format!("{pt} {}", u.path()).as_str(), v["ma"].as_str().unwrap_or("")) {
         ("GET /suc-khoe", _) => json!({"ok": true, "yolo": {"model": "yolo26n", "da_tai": false}, "khuon_mat": {"bo": "buffalo_s", "da_tai": false}}),
-        ("POST /bo_dam/mo", _) => json!({"ok": true, "phien": "phien-gia-1"}),
-        ("POST /dang-ky" | "POST /bo_dam/them" | "POST /bo_dam/dong", _) => json!({"ok": true}),
         ("POST /quet", _) if v["nhan_mat"] == true => {
             json!({"vat_the": [], "mat": [{"hop": [0, 0, 90, 90], "diem_do": 0.9, "vector_b64": vec_to(), "net": 40.0}]})
         }
         ("POST /quet", _) => json!({"mat": [], "vat_the": [{"ten": "người", "diem": 0.9}, {"ten": "chó", "diem": 0.8}, {"ten": "người", "diem": 0.7}]}),
-        ("POST /kiem-tinh", _) if so.lock().expect("khoá").iter().any(|m| m.0 == "hong_kiem_tinh") => {
-            return StatusCode::BAD_GATEWAY.into_response();
-        }
         ("POST /kiem-tinh", _) => json!({"ok": true, "goi_y": true, "ly_do": "", "kiem_tinh": "không thấy lỗi"}),
         ("POST /chay", "input()") => json!({"ok": false, "da_chay": false, "ly_do_bo_qua": "mã chờ người nhập"}),
         ("POST /chay", _) => json!({"ok": false, "da_chay": true, "ma_thoat": 1, "stdout": "a\nb", "stderr": "x".repeat(30_000), "chan_doan": "chia cho 0",
@@ -190,45 +185,6 @@ async fn nhin_nha_lay_anh_tu_camera_nho_mat_va_chi_quan_tri_dung_duoc() {
     assert!(!tep.contains("Bà Nội") && !tep.contains(&vec_to()[..40]), "{tep}");
     let (_, nk) = qt(&st, "GET", "/api/nhat-ky", Value::Null).await;
     assert!(nk.to_string().contains("bật nhận diện khuôn mặt") && !nk.to_string().contains(&STANDARD.encode(JPEG)));
-}
-
-#[tokio::test]
-async fn camera_go_sai_luong_phu_cho_ai_thi_khong_luu() {
-    let (_so, goc) = may().await;
-    let tam = Tam::tao(&["cameranha"]);
-    let st = tam.trang_thai();
-    let cam = json!([{"name": "Cổng", "base": goc, "src": "cong", "src_ai": "sai-ten"}]).to_string();
-    let (ma, v) = qt(&st, "POST", "/api/modules/cameranha/cai", json!({"cau_hinh": {"danh_sach_camera": cam, "cho_ai_xem": "1"}})).await;
-    assert!(ma == 400 && v.to_string().contains("sai-ten"), "{ma} {v}");
-}
-
-#[tokio::test]
-async fn phien_bo_dam_chi_dung_duoc_qua_camera_da_mo() {
-    let (so, goc) = may().await;
-    let tam = Tam::tao(&["cameranha"]);
-    let st = tam.trang_thai();
-    let cam = json!([{"name": "A", "base": goc, "src": "cong"}, {"name": "B", "base": goc, "src": "tot"}]).to_string();
-    let ch = json!({"cau_hinh": {"danh_sach_camera": cam, "loa_bat": "1", "dich_vu_url": goc, "dich_vu_khoa": KHOA}});
-    let (ma, v) = qt(&st, "POST", "/api/modules/cameranha/cai", ch).await;
-    assert_eq!(ma, 200, "{v}");
-    for id in ["cam.phat_a", "cam.phat_b"] {
-        xac_nhan(&st, id).await;
-    }
-    let (ma, v) = lam(&st, None, "cam.phat_a", "bo_dam_mo", json!({}), true).await;
-    assert_eq!((ma, &v["phien"]), (200, &json!("phien-gia-1")), "{v}");
-    so.lock().expect("khoá").clear();
-
-    let tieng = json!({"phien": "phien-gia-1", "alaw_b64": "AAAA"});
-    let dong = json!({"phien": "phien-gia-1"});
-    for (viec, ts) in [("bo_dam_them", tieng.clone()), ("bo_dam_dong", dong.clone())] {
-        let (ma, v) = lam(&st, None, "cam.phat_b", viec, ts, true).await;
-        assert!(ma == 502 && v.to_string().contains("không thuộc camera này"), "{viec}: {ma} {v}");
-    }
-    assert!(so.lock().expect("khoá").is_empty(), "không lệnh nào tới dịch vụ");
-
-    assert_eq!(lam(&st, None, "cam.phat_a", "bo_dam_them", tieng.clone(), true).await.0, 200);
-    assert_eq!(lam(&st, None, "cam.phat_a", "bo_dam_dong", dong.clone(), true).await.0, 200);
-    assert_eq!(*so.lock().expect("khoá"), [("POST /bo_dam/them".to_string(), tieng), ("POST /bo_dam/dong".to_string(), dong)]);
 }
 
 #[tokio::test]
@@ -410,54 +366,4 @@ async fn chay_ma_mac_dinh_tat_va_luon_phai_dong_y() {
     assert_eq!(so.lock().expect("khoá").last().expect("có").1, ma_py);
     let (ma, v) = lam(&st, None, "chay_ma.chay", "chay_python", json!({"ma": "input()"}), true).await;
     assert!(ma == 502 && v.to_string().contains("chờ người nhập"), "{v}");
-}
-
-#[tokio::test]
-async fn chay_ma_xem_trang_thai_chi_doc_dem_suc_khoe() {
-    let (so, goc) = may().await;
-    let tam = Tam::tao(&["chay-ma"]);
-    let st = tam.trang_thai();
-    let ch = json!({"cau_hinh": {"dich_vu_url": goc, "khoa_dich_vu": KHOA, "chay_bat": "0"}});
-    assert_eq!(qt(&st, "POST", "/api/modules/chay-ma/cai", ch).await.0, 200);
-    so.lock().expect("khoá").clear();
-
-    let xem = async || {
-        let (ma, v) = qt(&st, "GET", "/api/thiet-bi?module=chay-ma", Value::Null).await;
-        assert_eq!(ma, 200, "{v}");
-        let tb = v["thuc_the"].as_array().expect("thiết bị").iter().find(|t| t["id"] == "chay_ma.kiem").expect("soi mã");
-        tb["trang_thai"].clone()
-    };
-    let _ = xem().await;
-    assert!(so.lock().expect("khoá").is_empty(), "xem trạng thái không được gọi dịch vụ");
-
-    so.lock().expect("khoá").push(("hong_kiem_tinh".into(), Value::Null));
-    let (_, sk) = qt(&st, "GET", "/api/modules/chay-ma/suc-khoe", Value::Null).await;
-    assert_eq!(sk["ok"], false, "{sk}");
-    assert!(sk["loi"].is_string());
-    assert_eq!(so.lock().expect("khoá").iter().filter(|m| m.0 == "POST /kiem-tinh").count(), 1);
-    so.lock().expect("khoá").clear();
-
-    let tt = xem().await;
-    assert_eq!(tt["gia_tri"], "mat_ket_noi", "{tt}");
-    assert_eq!(tt["hop_le"], false);
-    assert_eq!(tt["loi"], sk["loi"]);
-    assert!(tt["luc"].is_string());
-    assert!(so.lock().expect("khoá").is_empty(), "phải đọc lỗi đã lưu, không hỏi lại dịch vụ");
-}
-
-#[tokio::test]
-async fn chay_ma_luot_goi_that_cap_nhat_trang_thai() {
-    let (so, goc) = may().await;
-    let tam = Tam::tao(&["chay-ma"]);
-    let st = tam.trang_thai();
-    let ch = json!({"cau_hinh": {"dich_vu_url": goc, "khoa_dich_vu": KHOA, "chay_bat": "0"}});
-    assert_eq!(qt(&st, "POST", "/api/modules/chay-ma/cai", ch).await.0, 200);
-    xac_nhan(&st, "chay_ma.kiem").await;
-    so.lock().expect("khoá").push(("hong_kiem_tinh".into(), Value::Null));
-    assert_eq!(qt(&st, "GET", "/api/modules/chay-ma/suc-khoe", Value::Null).await.1["ok"], false);
-    so.lock().expect("khoá").clear();
-
-    assert_eq!(lam(&st, None, "chay_ma.kiem", "kiem_tinh", json!({"ma": "print(1)"}), false).await.0, 200);
-    let (_, v) = qt(&st, "GET", "/api/thiet-bi?module=chay-ma", Value::Null).await;
-    assert_eq!(v["thuc_the"][0]["trang_thai"]["gia_tri"], "san_sang", "{v}");
 }

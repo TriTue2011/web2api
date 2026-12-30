@@ -440,7 +440,7 @@ class PlaybackSession:
         self._revision += 1
         session["output_entity_ids"] = outputs
         session["revision"] = self._revision
-        # Giữ updated_at vì đó là mốc của position.
+        session["updated_at"] = self._timestamp()
         return {"stopped": False, "session": self._copy(session)}
 
     @staticmethod

@@ -212,139 +212,74 @@ async def _click_send(page) -> bool:
     return False
 
 
-# W2A: A3/A4/B6/B7 — chờ lượt trả lời VỪA GỬI kết thúc bằng tín hiệu của
-# giao diện (nút Dừng/tiến trình biến mất sau khi đã thấy đang sinh, hoặc
-# nút hành động dưới câu trả lời hiện ra), không đoán bằng chữ đứng yên và
-# không dò từ khoá trong nội dung: «Critical thinking.» là câu trả lời thật.
-# Phần tử trạng thái (progressbar/aria-busy/role=status) đọc riêng, không
-# trộn vào chữ trả lời. Hết giờ chưa xác nhận xong thì báo lỗi, không trả
-# đoạn dở và không kèm nội dung riêng trong câu lỗi.
-_DOC_LUOT = """() => {
-    // Giữ đủ selector dự phòng bản cũ từng hỗ trợ: giao diện có thể chỉ vẽ
-    // câu trả lời bằng .model-response-text/.markdown/response-content mà
-    // không có model-response/message-content.
-    let luots = [];
-    let sel_dung = '';
-    for (const sel of ['model-response', 'message-content',
-                       '.model-response-text', '.markdown',
-                       '[data-test-id="response-content"]',
-                       '.conversation-container .response']) {
-        luots = document.querySelectorAll(sel);
-        if (luots.length) { sel_dung = sel; break; }
-    }
-    const cuoi = luots.length ? luots[luots.length - 1] : null;
-    // Định danh riêng của lượt cuối, gắn ngay trên phần tử: vòng chờ bám
-    // định danh này để biết lượt vừa gửi đã xuất hiện, không suy từ chữ
-    // đổi hay số lượng lượt (lượt cũ sửa chữ không thành lượt mới).
-    if (cuoi && !cuoi.__w2a_luot) {
-        window.__w2a_dem_luot = (window.__w2a_dem_luot || 0) + 1;
-        cuoi.__w2a_luot = window.__w2a_dem_luot;
-    }
-    let text = '';
-    if (cuoi) {
-        const cac_sel = ['message-content', '.model-response-text', '.markdown',
-                         '[data-test-id="response-content"]'];
-        const trang_thai = '[role="status"], [role="progressbar"], [aria-busy="true"]';
-        // Chỉ đọc cả lượt khi không có vùng chữ riêng, tránh lẫn chữ nút.
-        const co_vung_chu = cuoi.querySelector(cac_sel.join(','));
-        const ban = cuoi.cloneNode(true);
-        ban.querySelectorAll(trang_thai).forEach(e => e.remove());
-        ban.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;'
-            + 'opacity:0;pointer-events:none;';
-        document.body.appendChild(ban);
-        if (!co_vung_chu) {
-            text = (ban.innerText || '').trim();
-        } else {
-            // Vùng đầu có thể rỗng sau khi bỏ trạng thái: thử tiếp trong cùng lượt.
-            for (const sel of cac_sel) {
-                for (const mc of ban.querySelectorAll(sel)) {
-                    text = (mc.innerText || '').trim();
-                    if (text) break;
-                }
-                if (text) break;
-            }
-        }
-        ban.remove();
-    }
-    const nut_dung = Array.from(document.querySelectorAll('button')).some(b => {
-        const nhan = (b.getAttribute('aria-label') || '').toLowerCase();
-        return b.offsetParent !== null && (nhan.includes('stop') || nhan.includes('dừng'));
-    });
-    // Selector dự phòng có thể là phần tử chữ thuần, nút hành động/trạng thái
-    // nằm ở phần tử cha: xét cả cha, nhưng chỉ khi cha chứa đúng một lượt
-    // (cha là cả cuộc trò chuyện thì nút Copy của lượt cũ không tính).
-    const cha = cuoi && cuoi.parentElement &&
-        cuoi.parentElement.querySelectorAll(sel_dung).length === 1
-        ? cuoi.parentElement : null;
-    const vung = cuoi ? [cuoi, cha].filter(Boolean) : [];
-    const trang_thai = vung.some(v => v.querySelector &&
-        v.querySelector('[role="progressbar"], [aria-busy="true"]'));
-    const nut_hanh_dong = vung.some(v => v.querySelectorAll && Array.from(
-        v.querySelectorAll('button')).some(b => {
-            const nhan = (b.getAttribute('aria-label') || '').toLowerCase();
-            return b.offsetParent !== null && /copy|sao chép|like|thích|share|chia sẻ/.test(nhan);
-        }));
-    return {text, so_luot: luots.length,
-            dinh_danh: cuoi ? cuoi.__w2a_luot : null,
-            dang_sinh_luot: trang_thai, nut_dung, nut_hanh_dong};
-}"""
+# Text patterns that indicate Gemini is still working (image gen,
+# tool call, etc) — don't stop polling when we see these.
+_PLACEHOLDER_PATTERNS = (
+    "đang tạo",       # "đang tạo hình ảnh", "đang tạo nhạc"
+    "đang suy nghĩ",
+    "đang xử lý",
+    "creating",
+    "generating",
+    "thinking",
+    "gemini đã nói",  # appears WITH placeholder text while still streaming
+)
 
 
-async def _dau_luot(page) -> dict:
-    """Chụp lượt trả lời cuối TRƯỚC khi gửi, để vòng chờ bám đúng lượt mới."""
-    try:
-        dau = await page.evaluate(_DOC_LUOT)
-        if isinstance(dau, dict):
-            return dau
-    except Exception:  # noqa: BLE001 - không chụp được thì vòng chờ tự bám
-        pass
-    return {"text": "", "so_luot": 0}
+def _is_placeholder(text: str) -> bool:
+    """Return True if the text looks like Gemini's 'working' indicator."""
+    if not text:
+        return True
+    t = text.lower().strip()
+    if len(t) < 80:  # very short responses are usually placeholders
+        return any(p in t for p in _PLACEHOLDER_PATTERNS)
+    return False
 
 
-async def _wait_for_response_complete(page, timeout: int = 90, truoc: dict | None = None) -> str:
-    """Chờ lượt trả lời vừa gửi xong hẳn rồi trả chữ của lượt đó.
-
-    ``truoc`` là dấu lượt chụp trước khi gửi (``_dau_luot``): lượt mới
-    nhận diện bằng định danh gắn trên phần tử, chữ của lượt cũ không bao
-    giờ được trả thay. Chỉ trả khi lượt mới có chữ, không còn dấu đang
-    sinh của chính lượt đó, VÀ có tín hiệu hoàn tất dương tính của lượt
-    đó: đã thấy lượt này đang sinh rồi dừng, hoặc nút hành động dưới câu
-    trả lời của lượt này đã hiện. Thiếu tín hiệu thì chờ tới hết giờ rồi
-    báo lỗi, không kèm đoạn dở.
-    """
-    truoc = truoc or {"text": "", "so_luot": 0, "dinh_danh": None}
+async def _wait_for_response_complete(page, timeout: int = 90) -> str:
+    """Wait for the assistant response to finish streaming, then return its
+    text content. Skips past 'Đang tạo / generating' placeholders so the
+    caller doesn't get the placeholder as the final result."""
     deadline = time.time() + timeout
     last_text = ""
     stable_count = 0
-    da_sinh = False
     while time.time() < deadline:
         await asyncio.sleep(0.4)
-        trang_thai = await page.evaluate(_DOC_LUOT)
-        if not isinstance(trang_thai, dict):
-            continue
-        text = trang_thai.get("text") or ""
-        dinh_danh = trang_thai.get("dinh_danh")
-        luot_moi = dinh_danh is not None and dinh_danh != truoc.get("dinh_danh")
-        # Nút Dừng là của khung soạn, không nằm trong lượt; chỉ tính nó
-        # cho lượt này khi lượt mới đã xuất hiện, trạng thái trong lượt
-        # thì luôn là của lượt cuối đang đọc.
-        dang_sinh = bool(trang_thai.get("dang_sinh_luot")) \
-            or (luot_moi and bool(trang_thai.get("nut_dung")))
-        if luot_moi and dang_sinh:
-            da_sinh = True
-        xong = not dang_sinh and (da_sinh or bool(trang_thai.get("nut_hanh_dong")))
-        if not (luot_moi and text and xong):
+        text = await page.evaluate(
+            """() => {
+                const candidates = [
+                    'message-content',
+                    '.model-response-text',
+                    '.markdown',
+                    '[data-test-id="response-content"]',
+                    'model-response',
+                    '.conversation-container .response',
+                ];
+                for (const sel of candidates) {
+                    const nodes = document.querySelectorAll(sel);
+                    if (nodes.length > 0) {
+                        const last = nodes[nodes.length - 1];
+                        const text = (last.innerText || '').trim();
+                        if (text) return text;
+                    }
+                }
+                return '';
+            }"""
+        )
+        # Don't stop on placeholder text — keep waiting for real content.
+        if _is_placeholder(text):
             stable_count = 0
-            last_text = text if luot_moi else ""
+            last_text = text
             continue
-        if text == last_text:
+        if text and text == last_text:
             stable_count += 1
-            if stable_count >= 2:
+            if stable_count >= 3:
                 return text
         else:
             stable_count = 0
             last_text = text
-    raise RuntimeError(f"Gemini didn't finish a response within {timeout}s")
+    if last_text and not _is_placeholder(last_text):
+        return last_text
+    raise RuntimeError(f"Gemini didn't produce a response within {timeout}s (last text: {last_text!r})")
 
 
 async def _activate_tool(page, tool_name: str) -> bool:
@@ -534,15 +469,6 @@ async def _wait_for_image(page, timeout: int = 120) -> list[str]:
     return []
 
 
-def _anh_dung_duoc(url: str) -> bool:
-    """Ảnh trả cho khách phải là URL http(s) hoặc data ảnh CÓ dữ liệu."""
-    if url.startswith(("http://", "https://")):
-        return True
-    if url.startswith("data:image/") and "," in url:
-        return bool(url.split(",", 1)[1].strip())
-    return False
-
-
 async def generate_image(
     profile: str,
     prompt: str,
@@ -626,17 +552,10 @@ async def generate_image(
                     }}""")
                     converted_urls.append(data_uri)
                 except Exception as e:
-                    # URL blob: chỉ dùng được trong trình duyệt đã tạo nó;
-                    # giữ lại là trả ảnh hỏng cho khách ngoài trình duyệt.
                     logger.warning("gemini_web: failed to convert blob URL: %s", e)
+                    converted_urls.append(url)
             else:
                 converted_urls.append(url)
-        # Chỉ đếm ảnh khách ngoài trình duyệt dùng được: data ảnh phải có
-        # dữ liệu thật (``data:,``/``data:image/png;base64,`` là rỗng),
-        # URL phải là http(s); blob chưa chuyển được đã bị loại ở trên.
-        converted_urls = [u for u in converted_urls if _anh_dung_duoc(u)]
-        if not converted_urls:
-            raise RuntimeError("Gemini sinh ảnh nhưng không chuyển được ảnh nào sang dữ liệu dùng được")
         
         # Detect mime from URL prefix.
         images = []
@@ -764,107 +683,24 @@ async def generate_music(
         # nó chia sẻ cookie phiên VÀ không vướng CORS như fetch() trong trang.
         # Đo thật 31/07: fetch() trong trang trả blob RỖNG vì file nằm ở
         # contribution.usercontent.google.com (chéo miền với gemini.google.com).
-        b64 = await _tai_mp4(page, src)
+        b64 = ""
+        try:
+            import base64 as _b64
+            resp = await page.context.request.get(src, timeout=90_000)
+            if resp.ok:
+                body = await resp.body()
+                if body:
+                    b64 = "data:video/mp4;base64," + _b64.b64encode(body).decode()
+                    logger.info("gemini_web music: tải mp4 %d bytes", len(body))
+            else:
+                logger.warning("gemini_web music: tải mp4 HTTP %s", resp.status)
+        except Exception as exc:
+            logger.warning("gemini_web music: tải mp4 (request ctx) lỗi: %s", exc)
 
         return {
             "video": {"b64": b64, "url": src, "title": title or "Bản nhạc"},
             "elapsed_ms": int((time.time() - started) * 1000),
         }
-
-
-async def _tai_mp4(page, src: str) -> str:
-    """Tải MP4 qua request context, trả data URL; rỗng/lỗi thì ném lỗi.
-
-    Context được pool giữ nóng và tái sử dụng (``BrowserPool.page``/
-    ``get`` giữ entry trong ``_contexts``), nên phản hồi phải được
-    ``dispose()`` ở mọi đường, không thì thân mỗi MP4 ở lại bộ nhớ của
-    APIRequestContext (A7). Nhật ký chỉ ghi mã HTTP/loại lỗi, không ghi
-    nguyên ngoại lệ (có thể kèm URL có chữ ký hay nội dung riêng).
-    """
-    import base64 as _b64
-
-    resp = None
-    try:
-        resp = await page.context.request.get(src, timeout=90_000)
-        body = await resp.body() if resp.ok else None
-    except Exception as exc:  # noqa: BLE001 - đổi thành lỗi an toàn cho khách
-        logger.warning("gemini_web music: tải mp4 lỗi %s", type(exc).__name__)
-        raise RuntimeError(
-            f"Gemini sinh nhạc nhưng không tải được mp4 ({type(exc).__name__})"
-        ) from None
-    else:
-        if not resp.ok:
-            logger.warning("gemini_web music: tải mp4 HTTP %s", resp.status)
-            raise RuntimeError(
-                f"Gemini sinh nhạc nhưng không tải được mp4 (HTTP {resp.status})")
-        if not body:
-            raise RuntimeError(
-                "Gemini sinh nhạc nhưng không tải được mp4 (thân phản hồi rỗng)")
-        logger.info("gemini_web music: tải mp4 %d bytes", len(body))
-        return "data:video/mp4;base64," + _b64.b64encode(body).decode()
-    finally:
-        if resp is not None:
-            try:
-                await resp.dispose()
-            except Exception:  # noqa: BLE001 - giải phóng best-effort
-                pass
-
-
-async def _tai_anh_cong_khai(image: str) -> tuple[bytes, str]:
-    """Tải ảnh từ URL công khai, kiểm + ghim IP ở mọi chặng chuyển hướng.
-
-    Mỗi chặng dùng một ``httpx.AsyncClient`` MỚI: URL đã ghim IP nên httpx
-    chọn cookie theo IP, không theo Host gốc — hai tên miền dùng chung IP
-    thì cookie miền thứ nhất đặt sẽ bị gửi sang miền thứ hai nếu dùng chung
-    một client. Ảnh công khai không cần cookie, nên không gửi cookie nào.
-    Tên miền trả nhiều IP công khai thì thử lần lượt khi IP trước không kết
-    nối được.
-    """
-    from urllib.parse import urljoin
-
-    import httpx
-
-    from ..workspaces import ghim_cac_dich_cong_khai
-
-    # Some CDNs (Wikipedia, etc) reject default httpx UA — send a
-    # browser-like UA so downloads don't 403.
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                      "AppleWebKit/537.36 (KHTML, like Gecko) "
-                      "Chrome/130.0.0.0 Safari/537.36",
-        "Accept": "image/avif,image/webp,image/png,image/*,*/*;q=0.8",
-    }
-    dich = image
-    for _ in range(6):
-        # Ghim kết nối vào IP đã kiểm công khai (kèm Host/SNI gốc): kiểm DNS
-        # xong rồi để httpx tự phân giải lại là mở khe DNS đổi đáp án giữa
-        # kiểm và kết nối, ở mọi chặng.
-        loi_ket_noi = None
-        for url_ghim, host_header, sni in await ghim_cac_dich_cong_khai(dich):
-            try:
-                # trust_env=False: proxy trong biến môi trường sẽ tự phân
-                # giải lại tên miền và kết nối tới đích chưa kiểm, phá
-                # ghim IP ở trên; kết nối phải đi thẳng tới IP đã kiểm.
-                async with httpx.AsyncClient(timeout=30, follow_redirects=False,
-                                             trust_env=False,
-                                             headers=headers) as client:
-                    r = await client.get(
-                        url_ghim,
-                        headers={"Host": host_header},
-                        extensions={"sni_hostname": sni} if sni else {},
-                    )
-                break
-            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                loi_ket_noi = exc
-        else:
-            raise loi_ket_noi
-        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
-            dich = urljoin(dich, r.headers["location"])
-            continue
-        r.raise_for_status()
-        mime = (r.headers.get("content-type") or "image/png").split(";")[0].strip()
-        return r.content, mime
-    raise ValueError("URL ảnh chuyển hướng quá nhiều lần")
 
 
 async def analyze_image(
@@ -889,6 +725,8 @@ async def analyze_image(
     import os
     import tempfile
 
+    import httpx
+
     # 1. Resolve image → temp file on disk (Playwright set_input_files
     #    requires a real path).
     if image.startswith("data:"):
@@ -896,10 +734,19 @@ async def analyze_image(
         mime = header.split(";")[0].replace("data:", "")
         data = base64.b64decode(b64)
     elif image.startswith(("http://", "https://")):
-        # Chỉ tải từ địa chỉ công khai: URL nội bộ tải được ở đây sẽ bị đính
-        # kèm vào phiên Gemini và gửi ra ngoài. Kiểm đích ban đầu VÀ từng
-        # lần chuyển hướng bằng cùng chính sách với workspace.
-        data, mime = await _tai_anh_cong_khai(image)
+        # Some CDNs (Wikipedia, etc) reject default httpx UA — send a
+        # browser-like UA so downloads don't 403.
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 (KHTML, like Gecko) "
+                          "Chrome/130.0.0.0 Safari/537.36",
+            "Accept": "image/avif,image/webp,image/png,image/*,*/*;q=0.8",
+        }
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers=headers) as client:
+            r = await client.get(image)
+            r.raise_for_status()
+        data = r.content
+        mime = (r.headers.get("content-type") or "image/png").split(";")[0].strip()
     else:
         raise ValueError("image must be data: URL or http(s) URL")
 
@@ -950,13 +797,12 @@ async def analyze_image(
             # 4. Type prompt + send.
             await _inject_prompt(page, prompt)
             await asyncio.sleep(0.4)
-            truoc = await _dau_luot(page)
             sent = await _click_send(page)
             if not sent:
                 raise RuntimeError("Không click được nút Send sau khi upload")
 
             # 5. Wait for response (longer timeout — vision often takes 20-40s).
-            text = await _wait_for_response_complete(page, timeout=timeout, truoc=truoc)
+            text = await _wait_for_response_complete(page, timeout=timeout)
             return {
                 "text": text,
                 "elapsed_ms": int((time.time() - started) * 1000),
@@ -1187,13 +1033,12 @@ async def chat(profile: str, prompt: str, timeout: int = 90, headless: bool = Fa
         await asyncio.sleep(0.4)
         t3 = _mark("inject_ms", t2)
 
-        truoc = await _dau_luot(page)
         sent = await _click_send(page)
         if not sent:
             raise RuntimeError("Could not click Gemini Send button")
         t4 = _mark("send_ms", t3)
 
-        text = await _wait_for_response_complete(page, timeout=timeout, truoc=truoc)
+        text = await _wait_for_response_complete(page, timeout=timeout)
         _mark("response_ms", t4)
         return {
             "text": text,
