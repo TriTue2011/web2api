@@ -66,7 +66,7 @@ impl Lenh {
                 "/ip/dhcp-server/print",
                 &[".id", "name", "interface", "address-pool", "address-lists", "add-arp", "lease-time", "disabled"],
             ),
-            Self::MangDhcp => ("/ip/dhcp-server/network/print", &[".id", "address", "gateway", "dns-server"]),
+            Self::MangDhcp => ("/ip/dhcp-server/network/print", &["address", "gateway", "dns-server"]),
             Self::Cau => ("/interface/bridge/print", &[".id", "name", "arp"]),
             Self::Luat => (
                 "/ip/firewall/filter/print",

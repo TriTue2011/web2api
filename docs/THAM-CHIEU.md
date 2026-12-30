@@ -5426,7 +5426,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/combo/trang-thai` | Có | Từng (combo, bước): module phân giải được (`dung_duoc`, `ly_do`), cầu chì theo nhóm việc (`cau_chi`), hạ bậc (`ha_bac`), số phiên dính |
 | `GET /api/combo/vi-tri` | Có | Các vị trí của combo code: tên, làm gì, nên chọn model nào, bỏ trống thì sao, mũi tên (máy chủ Rust) |
 | `GET /api/ky-nang` | Có | Kho kỹ năng: tên, mô tả, bật hay tắt, cỡ (máy chủ Rust) |
-| `GET`, `PUT`, `DELETE /api/ky-nang/{ten}` | Có | Xem, lưu (`noi_dung` là SKILL.md, `bat`), xoá một kỹ năng. Nội dung đổi thì tự tắt cho tới khi bật lại (máy chủ Rust) |
+| `GET`, `PUT`, `DELETE /api/ky-nang/{ten}` | Có | Xem, lưu (`noi_dung` là SKILL.md, `bat`; sửa kỹ năng đã có thì kèm `sha256_cu` là `sha256` của bản vừa đọc, lệch thì 409), xoá một kỹ năng. Nội dung đổi thì tự tắt cho tới khi bật lại (máy chủ Rust) |
 | `POST /api/ky-nang/tu-lien-ket` | Có | Tải SKILL.md từ liên kết GitHub công khai (`lien_ket`: tệp hoặc thư mục kỹ năng) để xem trước, tối đa 64 KB; không lưu, không bật. Muốn dùng thì gửi `noi_dung` qua `PUT /api/ky-nang/{ten}` (máy chủ Rust) |
 | `GET /api/combo/goi-y` | Có | Gợi ý bước combo mặc định theo thứ tự chủ máy: Codex trước → web sau (cùng nhóm), nhóm theo `nhom.id` trong manifest; trả `goi_y`, `bo_qua`, `nguyen_tac` |
 | `GET /api/combo/{ten}` | Có | Một combo theo tên; tên sai mẫu → `400`, không có → `404` |

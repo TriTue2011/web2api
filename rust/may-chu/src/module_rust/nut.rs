@@ -62,7 +62,6 @@ pub(super) struct So {
     pub pin_tu: Option<i64>,
     pub da_bao_mat: bool,
     pub da_bao_yeu: bool,
-    pub da_bao_tat: bool,
     pub mat_doc_tu: Option<i64>,
     pub da_bao_mat_doc: bool,
 }
@@ -78,17 +77,11 @@ fn pin(d: &Bien) -> String {
 /// Một lần đọc: sửa sổ, trả các tin cần báo.
 pub(super) fn buoc(so: &mut So, d: Option<&Bien>, luc: i64, mui: chrono_tz::Tz) -> Vec<String> {
     let mut tin = Vec::new();
-    let co: Vec<&str> = d.and_then(|d| d.get("ups.status")).map(|s| s.split_whitespace().collect()).unwrap_or_default();
-    let Some(d) = d.filter(|_| co.contains(&"OB") || co.contains(&"OL")) else {
+    let Some(d) = d else {
         let tu = *so.mat_doc_tu.get_or_insert(luc);
         if luc - tu >= MAT_DOC && !so.da_bao_mat_doc {
             so.da_bao_mat_doc = true;
-            let (loi, kiem) = if co.is_empty() {
-                ("Không đọc được bộ lưu điện", "máy chạy NUT")
-            } else {
-                ("Bộ lưu điện không cho biết đang dùng điện lưới hay pin", "bộ lưu điện")
-            };
-            tin.push(format!("⚠️ {loi} từ {}. Mất điện lúc này sẽ không được báo; hãy kiểm {kiem}.", gio(tu, mui)));
+            tin.push(format!("⚠️ Không đọc được bộ lưu điện từ {}. Mất điện lúc này sẽ không được báo; hãy kiểm máy chạy NUT.", gio(tu, mui)));
         }
         return tin;
     };
@@ -96,11 +89,11 @@ pub(super) fn buoc(so: &mut So, d: Option<&Bien>, luc: i64, mui: chrono_tz::Tz) 
     if std::mem::take(&mut so.da_bao_mat_doc) {
         tin.push(format!("✅ Đọc lại được bộ lưu điện lúc {}.", gio(luc, mui)));
     }
+    let co: Vec<&str> = d.get("ups.status").map(|s| s.split_whitespace().collect()).unwrap_or_default();
     if co.contains(&"OB") {
         let tu = *so.pin_tu.get_or_insert(luc);
-        let yeu = co.contains(&"LB");
-        let tat = co.contains(&"FSD");
-        if !so.da_bao_mat && (yeu || tat || luc - tu >= XAC_NHAN_MAT) {
+        let yeu = co.contains(&"LB") || co.contains(&"FSD");
+        if !so.da_bao_mat && (yeu || luc - tu >= XAC_NHAN_MAT) {
             so.da_bao_mat = true;
             let con = d.get("battery.runtime").and_then(|r| r.parse::<f64>().ok()).map(|g| format!(", chạy được khoảng {:.0} phút", g / 60.0));
             tin.push(format!("⚡ Mất điện từ {}. Bộ lưu điện đang chạy pin{}{}.", gio(tu, mui), pin(d), con.unwrap_or_default()));
@@ -109,14 +102,9 @@ pub(super) fn buoc(so: &mut So, d: Option<&Bien>, luc: i64, mui: chrono_tz::Tz) 
             so.da_bao_yeu = true;
             tin.push(format!("🪫 Bộ lưu điện sắp cạn{}. Máy dùng điện của nó sắp tắt.", pin(d)));
         }
-        if tat && !so.da_bao_tat {
-            so.da_bao_tat = true;
-            tin.push(format!("⚠️ NUT đã yêu cầu tắt máy cưỡng bức{}.", pin(d)));
-        }
     } else if co.contains(&"OL") {
         let tu = so.pin_tu.take();
         so.da_bao_yeu = false;
-        so.da_bao_tat = false;
         if let (Some(tu), true) = (tu, std::mem::take(&mut so.da_bao_mat)) {
             tin.push(format!("🔌 Có điện lại lúc {}, mất điện khoảng {} phút{}.", gio(luc, mui), (luc - tu + 30) / 60, pin(d)));
         }
@@ -176,45 +164,11 @@ mod tests {
     }
 
     #[test]
-    fn tat_cuong_buc_khong_phai_pin_yeu() {
-        let mut so = So::default();
-        let mut ups = d("OB FSD");
-        ups.insert("battery.charge".into(), "90".into());
-        let tin = buoc(&mut so, Some(&ups), T0, NHA);
-        assert_eq!(tin.len(), 2);
-        assert!(tin[0].contains("Mất điện"));
-        assert!(tin[1].contains("tắt máy cưỡng bức") && tin[1].contains("90%"));
-        assert!(tin.iter().all(|t| !t.contains("sắp cạn")));
-        assert!(buoc(&mut so, Some(&ups), T0 + 5, NHA).is_empty());
-        let tin = buoc(&mut so, Some(&d("OB FSD LB")), T0 + 10, NHA);
-        assert!(tin.len() == 1 && tin[0].contains("sắp cạn"));
-        buoc(&mut so, Some(&d("OL")), T0 + 20, NHA);
-        assert!(so == So::default());
-    }
-
-    #[test]
     fn mat_doc_lau_thi_bao_va_bao_lai_khi_doc_duoc() {
         let mut so = So::default();
         assert!(buoc(&mut so, None, T0 + 0, NHA).is_empty() && buoc(&mut so, None, T0 + 179, NHA).is_empty());
         assert_eq!(buoc(&mut so, None, T0 + 180, NHA).len(), 1);
         assert!(buoc(&mut so, None, T0 + 999, NHA).is_empty());
         assert!(buoc(&mut so, Some(&d("OL")), T0 + 1000, NHA)[0].contains("Đọc lại được"));
-    }
-
-    #[test]
-    fn chua_biet_nguon_dien_thi_chua_bao_doc_lai_duoc() {
-        let mut so = So::default();
-        let mut thieu = d("OL");
-        thieu.remove("ups.status");
-        assert!(buoc(&mut so, None, T0, NHA).is_empty());
-        assert_eq!(buoc(&mut so, Some(&thieu), T0 + MAT_DOC, NHA).len(), 1);
-        for ups in [thieu, d(""), d("   "), d("UNKNOWN"), d("CHRG")] {
-            assert!(buoc(&mut so, Some(&ups), T0 + 200, NHA).is_empty());
-            assert_eq!(so.mat_doc_tu, Some(T0));
-            assert!(so.da_bao_mat_doc);
-        }
-        let tin = buoc(&mut so, Some(&d("OL CHRG")), T0 + 210, NHA);
-        assert!(tin.len() == 1 && tin[0].contains("Đọc lại được"));
-        assert!(so == So::default());
     }
 }

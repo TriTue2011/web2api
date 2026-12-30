@@ -240,16 +240,11 @@ def _supervisor_thuc(*doi_so: str) -> Any:
 
 def _khoi_dong(ten: str, lenh: list[str], pid_file: Path,
                spawn: Callable[[list[str]], int],
-               supervisor: Callable[..., Any],
-               kiem_pid: Callable[[int, list[str]], bool],
-               moi: list[tuple[str, Path, list[str], int | None]]) -> None:
-    """Ghi nhận ngay chương trình do lượt bật này khởi động."""
+               supervisor: Callable[..., Any]) -> None:
     tt = supervisor("status", ten)
     if tt is not None:  # Do supervisor quản
-        if tt in ("RUNNING", "STARTING", "BACKOFF"):
+        if tt == "RUNNING":
             return
-        # Lệnh có thể đã tới supervisor dù cả start và lần hỏi trạng thái đều hết hạn.
-        moi.append((ten, pid_file, lenh, None))
         if not supervisor("start", ten):
             raise RuntimeError(f"supervisorctl start {ten} thất bại.")
         return
@@ -259,10 +254,9 @@ def _khoi_dong(ten: str, lenh: list[str], pid_file: Path,
         pid_cu = int(pid_file.read_text(encoding="utf-8").strip())
     except (FileNotFoundError, ValueError):
         pid_cu = None
-    if pid_cu is not None and kiem_pid(pid_cu, lenh):
+    if pid_cu is not None and _pid_khop(pid_cu, lenh):
         return
     pid = spawn(lenh)
-    moi.append((ten, pid_file, lenh, pid))
     _ghi_tep_0600(pid_file, str(pid))
 
 
@@ -315,70 +309,26 @@ def trang_thai(khoa_dir: Path, kiem_cong: Callable[[int], bool] = cong_nghe,
 def bat(khoa_dir: Path, kiem_cong: Callable[[int], bool] = cong_nghe,
         spawn: Callable[[list[str]], int] = _spawn_thuc,
         supervisor: Callable[..., Any] = _supervisor_thuc,
-        ngu: Callable[[float], None] = time.sleep,
-        kill: Callable[[int, list[str]], None] = _kill_thuc,
-        kiem_pid: Callable[[int, list[str]], bool] | None = None) -> dict:
+        ngu: Callable[[float], None] = time.sleep) -> dict:
     """Bật màn hình xem. Từ chối khi chưa đặt mật khẩu. Chỉ ghi cờ khi chạy đủ cả hai."""
     with KHOA_NOVNC:
-        if kiem_pid is None:
-            kiem_pid = _pid_khop
         khoa_dir = Path(khoa_dir)
         doc_mat_khau(khoa_dir)  # kiểm cả mật khẩu, không chỉ sự tồn tại của marker
         if kiem_cong(CONG_X11) and kiem_cong(CONG_WS):
             ghi_co(khoa_dir, True)
             return {"bat": True, "da_ap_dung": False, "dang_chay": True,
                     "x11vnc": True, "websockify": True}
-        moi: list[tuple[str, Path, list[str], int | None]] = []
-
-        def dung_va_kiem(ten: str, tep: Path, lenh: list[str], pid: int | None) -> None:
-            da_gui = False
-            for lan in range(11):
-                # Chỉ thử dừng thêm một lần vì mỗi lệnh đã có thời gian chờ riêng.
-                if lan in (0, 5):
-                    try:
-                        if pid is None:
-                            if not da_gui:
-                                da_gui = supervisor("stop", ten)
-                        elif kiem_pid(pid, lenh):
-                            kill(pid, lenh)
-                    except Exception:
-                        log.warning("Hoàn tác noVNC: lỗi gửi lệnh dừng %s.", ten)
-                if pid is not None:
-                    if not kiem_pid(pid, lenh):
-                        if tep.is_file() and tep.read_text(encoding="utf-8").strip() == str(pid):
-                            tep.unlink(missing_ok=True)
-                        return
-                elif supervisor("status", ten) in ("STOPPED", "EXITED", "FATAL"):
-                    return
-                if lan < 10:
-                    ngu(0.1)
-            log.warning("Hoàn tác noVNC: %s chưa xác nhận đã dừng.", ten)
-
-        try:
-            if not kiem_cong(CONG_X11):
-                _khoi_dong("x11vnc", lenh_x11(khoa_dir), khoa_dir / PID_X11,
-                           spawn, supervisor, kiem_pid, moi)
-            if not kiem_cong(CONG_WS):
-                _khoi_dong("novnc", LENH_WS, khoa_dir / PID_WS,
-                           spawn, supervisor, kiem_pid, moi)
-            x11, ws = _cho_cong(kiem_cong, ngu)
-            if not (x11 and ws):
-                raise RuntimeError("Bật màn hình xem chưa đủ: một trong hai chương trình chưa nghe cổng.")
+        if not kiem_cong(CONG_X11):
+            _khoi_dong("x11vnc", lenh_x11(khoa_dir), khoa_dir / PID_X11, spawn, supervisor)
+        if not kiem_cong(CONG_WS):
+            _khoi_dong("novnc", LENH_WS, khoa_dir / PID_WS, spawn, supervisor)
+        x11, ws = _cho_cong(kiem_cong, ngu)
+        if x11 and ws:
             ghi_co(khoa_dir, True)
-        except BaseException:
-            for ten, tep, lenh, pid in reversed(moi):
-                try:
-                    dung_va_kiem(ten, tep, lenh, pid)
-                except Exception:
-                    log.warning("Hoàn tác noVNC: không xác nhận được %s đã dừng.", ten)
-            try:
-                x11, ws = kiem_cong(CONG_X11), kiem_cong(CONG_WS)
-                log.warning("Bật noVNC chưa đủ: x11vnc=%s websockify=%s (cờ chưa ghi).", x11, ws)
-            except Exception:
-                log.warning("Hoàn tác noVNC: không kiểm tra được cổng.")
-            raise
-        return {"bat": True, "da_ap_dung": True, "dang_chay": True,
-                "x11vnc": True, "websockify": True}
+            return {"bat": True, "da_ap_dung": True, "dang_chay": True,
+                    "x11vnc": True, "websockify": True}
+        log.warning("Bật noVNC chưa đủ: x11vnc=%s websockify=%s (cờ chưa ghi).", x11, ws)
+        raise RuntimeError("Bật màn hình xem chưa đủ: một trong hai chương trình chưa nghe cổng.")
 
 
 def tat(khoa_dir: Path, kiem_cong: Callable[[int], bool] = cong_nghe,

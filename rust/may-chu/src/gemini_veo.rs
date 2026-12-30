@@ -259,7 +259,7 @@ async fn chay(ncc: &ChuyenTiepOpenai, than: &Value) -> Result<PhanHoiTho, LoiApi
                     Err(e) => Err(e),
                     Ok(raw) if ma == 200 => {
                         let j = serde_json::from_slice::<Value>(&raw).ok().filter(Value::is_object);
-                        j.ok_or_else(|| loi(502, format!("{} trả trạng thái video không phải JSON.", cfg.ten), "upstream_invalid"))
+                        Ok(j.ok_or_else(|| loi(502, format!("{} trả trạng thái video không phải JSON.", cfg.ten), "upstream_invalid"))?)
                     }
                     Ok(raw) => Err(chuan_hoa_loi_thuong_nguon(ma, &raw, &cfg.ten, &ncc.chuoi_nhay_cam())),
                 }

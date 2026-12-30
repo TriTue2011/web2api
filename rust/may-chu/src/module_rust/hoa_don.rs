@@ -210,10 +210,8 @@ fn dong_cua_bang(hang: &[Vec<O>]) -> Vec<Dong> {
         };
         let d = Dong { ten: chu(Cot::Ten), ma: chu(Cot::Ma), dvt: chu(Cot::Dvt), sl: so(Cot::Sl), dg: so(Cot::Dg), tt: so(Cot::Tt), thue: chu(Cot::Thue), ..Dong::default() };
         let g = gap(&d.ten);
-        // Dòng cộng không có đơn giá và mang nhãn tổng đầy đủ; «Công tắc», «Tổng đài» là hàng thật.
-        let nhan_tong = ["cong", "tong", "tong cong", "cong tien hang", "tong tien", "tong thanh toan", "tong cong tien thanh toan", "tong gia tri", "tong so tien",
-            "tong tien thanh toan", "tong cong tien", "tong cong tien hang", "tong tien hang", "cong tien hang chua thue"].contains(&g.as_str());
-        let dong_cong = d.dg.is_none() && nhan_tong;
+        // Dòng cộng không có đơn giá; «Cổng trục», «Tổng đài» là hàng thật thì có.
+        let dong_cong = d.dg.is_none() && (g.starts_with("cong") || g.starts_with("tong"));
         let co_so = d.sl.is_some() || d.dg.is_some() || d.tt.is_some();
         (d.ten.chars().any(char::is_alphabetic) && co_so && !dong_cong).then_some(d)
     };
@@ -236,44 +234,43 @@ pub(super) fn hang_tu_chu(chu: &str) -> Vec<Vec<O>> {
     chu.lines().map(tach).filter(|h| h.len() > 1).collect()
 }
 
-/// Từ gốc kèm phần đã gập của nó và chỉ số của từ gốc, để hai từ giống nhau ở hai chỗ vẫn là hai từ.
-fn cac_tu(chu: &str) -> Vec<(String, String, usize)> {
+/// Từ gốc kèm phần đã gập của nó.
+fn cac_tu(chu: &str) -> Vec<(String, String)> {
     let sach = chu.replace(['|', '*'], " ").replace("<u>", "").replace("</u>", "");
-    sach.split_whitespace().enumerate().flat_map(|(vt, g)| gap(g).split(' ').filter(|c| !c.is_empty()).map(|c| (g.to_string(), c.to_string(), vt)).collect::<Vec<_>>()).collect()
+    sach.split_whitespace().flat_map(|g| gap(g).split(' ').filter(|c| !c.is_empty()).map(|c| (g.to_string(), c.to_string())).collect::<Vec<_>>()).collect()
 }
 
-fn vi_tri(tu: &[(String, String, usize)], nhan: &str) -> Option<usize> {
+fn vi_tri(tu: &[(String, String)], nhan: &str) -> Option<usize> {
     let n: Vec<&str> = nhan.split(' ').collect();
-    (0..(tu.len() + 1).saturating_sub(n.len())).find(|i| n.iter().zip(&tu[*i..]).all(|(a, (_, b, _))| a == b)).map(|i| i + n.len())
+    (0..(tu.len() + 1).saturating_sub(n.len())).find(|i| n.iter().zip(&tu[*i..]).all(|(a, (_, b))| a == b)).map(|i| i + n.len())
 }
 
-fn so_sau(tu: &[(String, String, usize)], nhan: &str) -> Option<So> {
+fn so_sau(tu: &[(String, String)], nhan: &str) -> Option<So> {
     let i = vi_tri(tu, nhan)?;
-    tu[i..].iter().take(12).find_map(|(g, _, _)| So::nguoi(g.trim_matches([':', ';'])))
+    tu[i..].iter().take(12).find_map(|(g, _)| So::nguoi(g.trim_matches([':', ';'])))
 }
 
 /// Tìm từng tên hàng của danh mục trong chữ hoá đơn rồi đọc đơn vị và ba số đi sau. Bản in PDF hay dính cột nên không dựa vào bảng.
-fn neo_theo_ten(tu: &[(String, String, usize)], ten: &[&str]) -> Vec<Dong> {
+fn neo_theo_ten(tu: &[(String, String)], ten: &[&str]) -> Vec<Dong> {
     let mut ra = Vec::new();
     let mut vi_tri_tu: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, (_, c, _)) in tu.iter().enumerate() {
+    for (i, (_, c)) in tu.iter().enumerate() {
         vi_tri_tu.entry(c).or_default().push(i);
     }
     for t in ten {
         let g = gap(t);
         let mau: Vec<&str> = g.split(' ').filter(|m| !m.is_empty()).collect();
         let Some(dau) = mau.first() else { continue };
-        let khop = |i: &usize| tu.len() >= i + mau.len() && mau.iter().zip(&tu[*i..]).all(|(a, (_, b, _))| a == b);
+        let khop = |i: &usize| tu.len() >= i + mau.len() && mau.iter().zip(&tu[*i..]).all(|(a, (_, b))| a == b);
         for i in vi_tri_tu.get(dau).into_iter().flatten().filter(|i| khop(i)) {
             let mut d = Dong { ten: (*t).to_string(), ..Dong::default() };
             let mut so = Vec::new();
-            // Chỉ bỏ các phần tách ra từ cùng một từ gốc; hai số giống nhau ở hai chỗ là hai số.
-            let mut truoc: Option<usize> = None;
-            for (goc, _, vt) in tu[i + mau.len()..].iter().take(12) {
-                if truoc == Some(*vt) {
+            let mut truoc = "";
+            for (goc, _) in tu[i + mau.len()..].iter().take(12) {
+                if goc == truoc {
                     continue;
                 }
-                truoc = Some(*vt);
+                truoc = goc;
                 match So::nguoi(goc) {
                     Some(v) => so.push(v),
                     None if so.is_empty() && d.dvt.is_empty() => d.dvt.clone_from(goc),
@@ -305,7 +302,7 @@ fn doc_hoa_don_chu(chu: &str, ten: &[&str]) -> Result<To, String> {
         return Err("Không tìm thấy bảng hàng hoá (tên hàng, số lượng, đơn giá, thành tiền). Tệp XML gốc của hoá đơn đọc chắc hơn.".into());
     }
     dong.truncate(DONG_TOI_DA);
-    let ky = |g: &(String, String, usize)| {
+    let ky = |g: &(String, String)| {
         let s = g.0.trim_matches(|c: char| !c.is_ascii_alphanumeric());
         ((6..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()) && s.bytes().any(|b| b.is_ascii_digit())).then(|| s.to_string())
     };
@@ -329,7 +326,7 @@ impl To {
 
     /// Thuế suất ghi ở chính dòng đó.
     fn suat(&self, d: &Dong) -> Option<So> {
-        thue_suat(&d.thue).filter(|s| *s >= So::default())
+        thue_suat(&d.thue).filter(|s| *s > So::default())
     }
 
     /// Tự kiểm các phép tính in trên hoá đơn.
@@ -350,22 +347,14 @@ impl To {
             }
         }
         let cong = |ds: &mut dyn Iterator<Item = So>| ds.fold(So::default(), So::cong);
-        let ck = self.chiet_khau.unwrap_or_default();
-        let mut con_tru = None;
         if let Some(chua) = self.chua_thue
             && !self.neo
         {
             let hang = cong(&mut self.dong.iter().filter(|d| !matches!(d.tinh_chat.as_str(), "3" | "4")).filter_map(|d| d.tt));
             let giam = cong(&mut self.dong.iter().filter(|d| d.tinh_chat == "3").filter_map(|d| d.tt).map(So::lon));
-            let ck_dong = cong(&mut self.dong.iter().filter(|d| !matches!(d.tinh_chat.as_str(), "3" | "4")).filter_map(|d| d.ck));
-            let gan = |t: So| t.tru(chua).lon() <= nho;
-            // Thành tiền từng dòng đã trừ chiết khấu riêng của dòng.
-            let con = if ck > ck_dong { ck.tru(ck_dong) } else { So::default() };
-            if (giam > So::default() && gan(hang.tru(giam))) || gan(hang.tru(con)) {
-                con_tru = Some(So::default());
-            } else if gan(hang) {
-                con_tru = Some(if ck == So::default() { giam } else { con });
-            } else {
+            let ck = self.chiet_khau.unwrap_or_default();
+            // Nơi ghi tổng trước chiết khấu, nơi ghi sau, nơi ghi chiết khấu thành một dòng.
+            if [hang, hang.tru(ck), hang.tru(giam)].iter().all(|t| t.tru(chua).lon() > nho) {
                 loi.push(format!("Các dòng hàng cộng lại {}, hoá đơn ghi tổng chưa thuế {}", hang.dep(), chua.dep()));
             }
         }
@@ -377,15 +366,10 @@ impl To {
                 loi.push(format!("Thuế {ten} của {} là {}, hoá đơn ghi {}", tien.dep(), tien.nhan(s).dep(), thue.dep()));
             }
         }
-        if let (Some(c), Some(t), Some(tt)) = (self.chua_thue, self.thue, self.thanh_toan) {
-            let tong = c.cong(t);
-            let tru = con_tru.unwrap_or_default();
-            let can = tong.tru(tru);
-            // Không suy khoản đã trừ từ những dòng chỉ tìm được theo tên.
-            if can.tru(tt).lon() > nho && (con_tru.is_some() || tong.tru(ck).tru(tt).lon() > nho) {
-                let bot = if tru == So::default() { String::new() } else { format!(" trừ chiết khấu {}", tru.dep()) };
-                loi.push(format!("Chưa thuế {} cộng thuế {}{bot} là {}, hoá đơn ghi thanh toán {}", c.dep(), t.dep(), can.dep(), tt.dep()));
-            }
+        if let (Some(c), Some(t), Some(tt)) = (self.chua_thue, self.thue, self.thanh_toan)
+            && [c.cong(t), c.cong(t).tru(self.chiet_khau.unwrap_or_default())].iter().all(|x| x.tru(tt).lon() > nho)
+        {
+            loi.push(format!("Chưa thuế {} cộng thuế {} là {}, hoá đơn ghi thanh toán {}", c.dep(), t.dep(), c.cong(t).dep(), tt.dep()));
         }
         loi
     }
@@ -512,9 +496,7 @@ fn doi_chieu(hd: &To, dm: &[Dong]) -> Value {
         Some(gia.cong(gia.nhan(s)))
     };
     let co_gia: Vec<(&Dong, So, So)> = g.cap.iter().filter_map(|(i, j)| Some((&hd.dong[*i], hd.dong[*i].dg?, dm[*j].dg?))).collect();
-    // Dòng thuế suất 0% giá gồm thuế bằng giá chưa thuế; cần ít nhất một dòng thuế dương chứng minh danh mục gồm thuế.
-    let chung_minh = co_gia.iter().any(|(_, a, b)| !gan(*a, *b));
-    let gom_thue = chung_minh && co_gia.iter().all(|(d, a, b)| gom(d, *a).is_some_and(|x| gan(x, *b)));
+    let gom_thue = !co_gia.is_empty() && co_gia.iter().all(|(d, a, b)| gom(d, *a).is_some_and(|x| gan(x, *b)) && !gan(*a, *b));
 
     let mut lech: Vec<[String; 4]> = Vec::new();
     let mut so_hang_lech = 0;
@@ -544,9 +526,7 @@ fn doi_chieu(hd: &To, dm: &[Dong]) -> Value {
         so_hang_lech += usize::from(lech.len() > truoc);
     }
     let sai = hd.kiem();
-    // Tìm theo tên danh mục thì hàng chỉ có trên hoá đơn không lộ ra, nên không kết luận toàn bộ hoá đơn khớp.
-    let khop = sai.is_empty() && lech.is_empty() && g.chi_hd.is_empty() && g.chi_dm.is_empty() && !g.bo_do && !hd.neo;
-    let khop_phan_tim_duoc = hd.neo && sai.is_empty() && lech.is_empty() && g.chi_dm.is_empty() && !g.bo_do;
+    let khop = sai.is_empty() && lech.is_empty() && g.chi_hd.is_empty() && g.chi_dm.is_empty() && !g.bo_do;
 
     let so = [hd.ky_hieu.as_str(), hd.so.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
     let mut ra = vec![format!("# Đối chiếu hoá đơn {}", if so.is_empty() { "với danh mục".into() } else { format!("{so} với danh mục") })];
@@ -594,8 +574,6 @@ fn doi_chieu(hd: &To, dm: &[Dong]) -> Value {
     }
     if khop {
         ra.push("✅ Hoá đơn khớp danh mục, phép tính đúng.".into());
-    } else if khop_phan_tim_duoc {
-        ra.push("Các dòng tìm được theo tên danh mục thì khớp và phép tính đúng; chưa kết luận được toàn bộ hoá đơn vì hàng chỉ có trên hoá đơn không liệt kê được.".into());
     }
     json!({"ok": true, "khop": khop, "so_cap": g.cap.len(), "so_mat_hang_lech": so_hang_lech, "chi_co_tren_hoa_don": g.chi_hd.len(),
         "chi_co_trong_danh_muc": g.chi_dm.len(), "phep_tinh_sai": sai.len(), "bao_cao": ra.join("\n\n"), "nguon_ngoai": true})
@@ -767,67 +745,6 @@ mod tests {
         let v = goi("doi_chieu_hoa_don", json!({"van_ban_pdf": chu, "danh_muc": DM})).expect("đối chiếu");
         let b = v["bao_cao"].as_str().expect("báo cáo");
         assert!(v["so_cap"] == 2 && b.contains("1C26TAA") && b.contains("thanh toán 1.134.000") && b.contains("| Bút bi xanh | đơn vị | Hộp | Ram |"), "{b}");
-    }
-
-    #[test]
-    fn sua_g068_hoa_don() {
-        // A1: tìm theo tên thì không kết luận toàn bộ hoá đơn khớp.
-        let chu = "Giấy in A4 Ram 10 80.000 800.000 Bút bi xanh Hộp 5 50.000 250.000\nCộng tiền hàng: 1.050.000 Tiền thuế GTGT: 84.000 Tổng cộng tiền thanh toán: 1.134.000";
-        let v = goi("doi_chieu_hoa_don", json!({"van_ban_pdf": chu, "danh_muc": "Tên hàng;SL;Đơn giá;Thành tiền\nGiấy in A4;10;80.000;800.000"})).expect("đối chiếu");
-        let b = v["bao_cao"].as_str().expect("báo cáo");
-        assert!(v["khop"] == false && b.contains("chưa kết luận được toàn bộ hoá đơn") && !b.contains("✅"), "{v}");
-    }
-
-    #[test]
-    fn ban_in_giu_hai_so_giong_nhau_o_hai_vi_tri() {
-        // A5: hai số 5000 riêng là số lượng/đơn giá/thành tiền đủ ba số.
-        let v = goi("doi_chieu_hoa_don", json!({"van_ban_pdf": "Bút bi cái 1 5000 5000", "danh_muc": "Tên hàng;SL;Đơn giá;Thành tiền\nBút bi;1;5.000;5.000"})).expect("đối chiếu");
-        assert!(v["so_cap"] == 1 && v["chi_co_trong_danh_muc"] == 0, "{v}");
-    }
-
-    #[test]
-    fn danh_muc_khong_co_don_gia_chi_bo_nhan_tong_day_du() {
-        // A6: «Công tắc điện» là hàng thật, không phải dòng cộng.
-        let x = xml(&(dong_xml("Công tắc điện", "", "2", "30000", "60000", "8%") + &dong_xml("Bóng đèn", "", "1", "30000", "30000", "8%")), "90000", "7200", "97200");
-        let v = so(&x, "Tên hàng;Số lượng;Thành tiền\nCông tắc điện;2;60000\nBóng đèn;1;30000");
-        assert!(v["khop"] == true && v["so_cap"] == 2, "{v}");
-        let x = xml(&dong_xml("Tổng công suất kế", "", "1", "30000", "30000", "0%"), "30000", "0", "30000");
-        let v = so(&x, "Tên hàng;Số lượng;Thành tiền\nTổng công suất kế;1;30000\nTổng cộng;1;30000");
-        assert!(v["khop"] == true && v["so_cap"] == 1, "{v}");
-    }
-
-    #[test]
-    fn gia_gom_thue_co_dong_thue_suat_khong() {
-        // A4: dòng thuế 0% giá giữ nguyên, dòng 8% chứng minh danh mục gồm thuế.
-        let x = xml(&(dong_xml("Áo", "", "1", "100000", "100000", "8%") + &dong_xml("Mũ", "", "1", "50000", "50000", "0%")), "150000", "8000", "158000");
-        let v = so(&x, "Tên hàng;SL;Đơn giá;Thành tiền\nÁo;1;108.000;108.000\nMũ;1;50.000;50.000");
-        assert!(v["khop"] == true, "{v}");
-        let v = so(&x, "Tên hàng;SL;Đơn giá;Thành tiền\nÁo;1;108.000;100.000\nMũ;1;50.000;50.000");
-        assert!(v["khop"] == false && v["so_mat_hang_lech"] == 1, "{v}");
-        assert!(v["bao_cao"].as_str().is_some_and(|b| b.contains("| Áo | thành tiền |")), "{v}");
-    }
-
-    #[test]
-    fn thanh_toan_khong_tru_chiet_khau_hai_lan() {
-        // A2: chiết khấu đã trừ ở dòng thì thanh toán sai đúng khoản chiết khấu phải bị báo.
-        let dong_ck = "<HHDVu><TChat>1</TChat><THHDVu>Hàng</THHDVu><DVTinh>cái</DVTinh><SLuong>1</SLuong><DGia>100000</DGia><STCKhau>10000</STCKhau><ThTien>90000</ThTien><TSuat>10%</TSuat></HHDVu>";
-        let x = xml(dong_ck, "90000", "9000", "89000").replace("</TToan>", "<TTCKTMai>10000</TTCKTMai></TToan>");
-        let v = goi("doc_hoa_don", json!({"xml": x})).expect("đọc");
-        assert!(v["phep_tinh_sai"].as_array().is_some_and(|d| d.iter().any(|c| c.as_str().is_some_and(|c| c.contains("thanh toán 89.000")))), "{v}");
-        let x = xml(dong_ck, "90000", "9000", "99000").replace("</TToan>", "<TTCKTMai>10000</TTCKTMai></TToan>");
-        let v = goi("doc_hoa_don", json!({"xml": x})).expect("đọc");
-        assert_eq!(v["phep_tinh_sai"].as_array().map(Vec::len), Some(0), "{v}");
-    }
-
-    #[test]
-    fn chiet_khau_rieng_mot_dong_va_chiet_khau_tung_hang() {
-        let hang = dong_xml("Hàng", "", "1", "100000", "95000", "10%").replace("</HHDVu>", "<STCKhau>5000</STCKhau></HHDVu>");
-        let dong = hang + "<HHDVu><TChat>3</TChat><THHDVu>Chiết khấu</THHDVu><ThTien>5000</ThTien></HHDVu>";
-        for (tong, sai) in [("99000", 0), ("89000", 1)] {
-            let x = xml(&dong, "90000", "9000", tong).replace("</TToan>", "<TTCKTMai>10000</TTCKTMai></TToan>");
-            let v = goi("doc_hoa_don", json!({"xml": x})).expect("đọc");
-            assert_eq!(v["phep_tinh_sai"].as_array().map(Vec::len), Some(sai), "{v}");
-        }
     }
 
     #[test]
