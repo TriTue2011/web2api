@@ -111,6 +111,162 @@ fn dung_mot_anh(v: &Value) {
 }
 
 #[tokio::test]
+async fn gemini_mot_anh_hong_van_tra_anh_con_lai() {
+    let may = May::bat(|_, g| {
+        let d = g.duong.as_str();
+        if d.contains("generateContent") {
+            return js(200, json!({"candidates": [{"finishReason": "STOP", "content": {"parts": [
+                {"inlineData": {"mimeType": "image/png", "data": B64.encode(PNG)}},
+                {"inlineData": {"mimeType": "image/png", "data": "!!!hong"}}
+            ]}}]}));
+        }
+        if d.starts_with("/v1beta/models") {
+            return js(200, json!({"models": []}));
+        }
+        khong_co()
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "gemini", "api_keys": [K1], "goc_thu": may.goc})).await.0, 200);
+    let (ma, v) = ve(&st, "anh_ai/gemini/ve-image", json!({"n": 2})).await;
+    assert_eq!((ma, v["data"].as_array().map(Vec::len)), (200, Some(1)), "{v}");
+    assert!(v.to_string().contains("Chỉ vẽ được 1/2"), "{v}");
+}
+
+#[tokio::test]
+async fn sdwebui_luot_sau_rong_van_tra_anh_luot_truoc() {
+    let dem = Arc::new(Mutex::new(0_usize));
+    let dem2 = dem.clone();
+    let may = May::bat(move |_, g| {
+        let d = g.duong.as_str();
+        if d.starts_with("/sdapi/v1/txt2img") {
+            let mut n = dem2.lock().expect("khoá");
+            *n += 1;
+            return if *n == 1 {
+                js(200, json!({"images": [B64.encode(PNG), B64.encode(PNG)]}))
+            } else {
+                js(200, json!({"images": []}))
+            };
+        }
+        if d.starts_with("/sdapi/v1/sd-models") {
+            return js(200, json!([]));
+        }
+        khong_co()
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "sdwebui", "base_url": may.goc, "api_keys": [K1]})).await.0, 200);
+    let (ma, v) = ve(&st, "anh_ai/sdwebui/mau", json!({"n": 3})).await;
+    assert_eq!((ma, v["data"].as_array().map(Vec::len)), (200, Some(2)), "{v}");
+    assert!(v.to_string().contains("Chỉ vẽ được 2/3"), "{v}");
+}
+
+#[tokio::test]
+async fn custom_url_hong_khong_lam_mat_anh_nhung_sau() {
+    let may = May::bat(|goc, g| {
+        let d = g.duong.as_str();
+        if d.starts_with("/v1/images/generations") {
+            return js(200, json!({"data": [
+                {"url": format!("{goc}/hong.png")},
+                {"b64_json": B64.encode(PNG)}
+            ]}));
+        }
+        if d.starts_with("/v1/models") {
+            return js(200, json!({"data": []}));
+        }
+        khong_co()
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "custom:may-nha", "base_url": may.goc, "api_keys": [K1]})).await.0, 200);
+    let (ma, v) = ve(&st, "anh_ai/custom:may-nha/mau", json!({"n": 2})).await;
+    assert_eq!((ma, v["data"].as_array().map(Vec::len)), (200, Some(1)), "{v}");
+    assert_eq!(v["data"][0]["b64_json"].as_str(), Some(B64.encode(PNG).as_str()), "{v}");
+}
+
+#[tokio::test]
+async fn bfl_va_cloudflare_thieu_luoc_do_chi_chan_kich_thuoc_khach_chon() {
+    let may = May::bat(|_, g| {
+        let d = g.duong.as_str();
+        if d.starts_with("/v1/credits") {
+            return js(200, json!({}));
+        }
+        if d.contains("/models/search") {
+            return js(200, json!({"result": []}));
+        }
+        if d.starts_with("/openapi.json") || d.contains("/models/schema") {
+            return js(503, json!({}));
+        }
+        khong_co()
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "black_forest_labs", "api_keys": [K1], "goc_thu": may.goc})).await.0, 200);
+    let (ma, v) = ve(&st, "anh_ai/black_forest_labs/mau", json!({"size": "1536x1024"})).await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (502, Some("schema_unavailable")), "{v}");
+    assert!(may.tim("/v1/mau", |_| ()).is_empty(), "chưa được gửi việc tính tiền");
+
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "cloudflare_ai", "api_keys": [K1], "goc_thu": may.goc,
+        "account_id": "0123456789abcdef0123456789abcdef"})).await.0, 200);
+    let (ma, v) = ve(&st, "anh_ai/cloudflare_ai/mau", json!({"size": "1536x1024"})).await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (502, Some("schema_unavailable")), "{v}");
+    assert!(may.tim("/client/v4/accounts/", |g| g.duong.clone()).iter().all(|d| !d.contains("/run/")), "chưa được gửi việc tính tiền");
+}
+
+#[tokio::test]
+async fn custom_kiem_khoa_tu_choi_phan_hoi_loi_va_data_khong_phai_mang() {
+    let dem = Arc::new(Mutex::new(0_usize));
+    let dem2 = dem.clone();
+    let may = May::bat(move |_, g| {
+        if g.duong.starts_with("/v1/models") {
+            let mut n = dem2.lock().expect("khoá");
+            *n += 1;
+            return match *n {
+                1 => js(200, json!({"error": {"message": "API key invalid"}})),
+                2 => js(200, json!({"data": {}})),
+                _ => js(200, json!({"data": []})),
+            };
+        }
+        khong_co()
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    let ch = json!({"nha_cung_cap": "custom:may-nha", "base_url": may.goc, "api_keys": [K1]});
+    assert_ne!(cai(&st, ch.clone()).await.0, 200, "đối tượng error không được coi là khoá hợp lệ");
+    assert_ne!(cai(&st, ch.clone()).await.0, 200, "data không phải mảng không được coi là hợp lệ");
+    let (ma, v) = cai(&st, ch).await;
+    assert_eq!(ma, 200, "data rỗng vẫn đạt: {v}");
+}
+
+#[tokio::test]
+async fn cloudflare_khoa_hong_luc_doc_luoc_do_thi_thu_khoa_ke_du_khach_chon_kich() {
+    let may = May::bat(|_, g| {
+        let d = g.duong.as_str();
+        if d.contains("/models/schema") {
+            return if g.d("authorization").contains(K1) { js(401, json!({"errors": [{"message": "khoá sai"}]})) } else { js(503, json!({})) };
+        }
+        if d.contains("/models/search") { js(200, json!({"result": []})) } else { khong_co() }
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "cloudflare_ai", "api_keys": [K1, K2], "goc_thu": may.goc,
+        "account_id": "0123456789abcdef0123456789abcdef"})).await.0, 200);
+    let than = json!({"size": "1536x1024"});
+    ve(&st, "anh_ai/cloudflare_ai/mau", than.clone()).await;
+    ve(&st, "anh_ai/cloudflare_ai/mau", than).await;
+    let hoi = may.tim("/client/v4/accounts/", |g| (g.duong.contains("/models/schema"), g.d("authorization").contains(K2)));
+    assert!(hoi.iter().any(|&(luoc_do, khoa_ke)| luoc_do && khoa_ke), "khoá đầu bị từ chối phải thử khoá kế: {hoi:?}");
+}
+
+#[tokio::test]
 async fn fal_theo_luoc_do_va_dia_chi_ho_tra() {
     let may = May::bat(|goc, g| {
         let d = g.duong.as_str();
@@ -418,6 +574,104 @@ async fn gemini_doi_proxy_khong_nhap_lai_khoa_thi_khong_gui_khoa_cu() {
         moi.tim("/", |g| g.d("x-goog-api-key").to_string()).iter().all(|k| k != K1),
         "khoá cũ không được gửi sang proxy mới"
     );
+}
+
+#[tokio::test]
+async fn fal_nhom_dau_hong_van_hien_nhom_sau() {
+    let may = May::bat(|_, g| {
+        let d = g.duong.as_str();
+        if d.contains("category=text-to-image") {
+            return js(500, json!({"detail": "hỏng"}));
+        }
+        if d.contains("category=image-to-image") {
+            return js(200, json!({"models": [{"endpoint_id": "fal-ai/sua"}]}));
+        }
+        if d.starts_with("/v1/models") {
+            return js(200, json!({"models": []}));
+        }
+        khong_co()
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "fal_ai", "api_keys": [K1], "goc_thu": may.goc})).await.0, 200);
+    let mut thay = false;
+    for _ in 0..50 {
+        let (_, v) = qt(&st, "GET", "/v1/models", Value::Null).await;
+        thay = v["data"].as_array().into_iter().flatten().any(|m| m["id"] == "anh_ai/fal_ai/fal-ai/sua");
+        if thay {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(thay, "nhóm image-to-image vẫn hiện dù nhóm đầu hỏng");
+}
+
+#[tokio::test]
+async fn huggingface_nhom_dau_hong_van_hien_nhom_sau() {
+    let may = May::bat(|_, g| {
+        let d = g.duong.as_str();
+        if d.contains("inference_provider=hf-inference") {
+            return js(500, json!({"error": "hỏng"}));
+        }
+        if d.contains("inference_provider=fal-ai") {
+            return js(200, json!([{"id": "mau/anh"}]));
+        }
+        if d.starts_with("/api/whoami-v2") {
+            return js(200, json!({}));
+        }
+        khong_co()
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "huggingface", "api_keys": [K1], "goc_thu": may.goc})).await.0, 200);
+    let mut thay = false;
+    for _ in 0..50 {
+        let (_, v) = qt(&st, "GET", "/v1/models", Value::Null).await;
+        thay = v["data"].as_array().into_iter().flatten().any(|m| m["id"] == "anh_ai/huggingface/mau/anh");
+        if thay {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(thay, "nhóm fal-ai vẫn hiện dù nhóm hf-inference hỏng");
+}
+
+#[tokio::test]
+async fn gemini_models_rong_lan_dau_khong_bi_ghi_dem() {
+    let dem = Arc::new(Mutex::new(0_usize));
+    let dem2 = dem.clone();
+    let may = May::bat(move |_, g| {
+        let d = g.duong.as_str();
+        if d.contains("pageSize=1000") {
+            let mut n = dem2.lock().expect("khoá");
+            *n += 1;
+            return if *n == 1 {
+                js(200, json!({}))
+            } else {
+                js(200, json!({"models": [{"name": "models/ve-image", "supportedGenerationMethods": ["generateContent"]}]}))
+            };
+        }
+        if d.starts_with("/v1beta/models") {
+            return js(200, json!({"models": []}));
+        }
+        khong_co()
+    })
+    .await;
+    let tam = Tam::tao(&["anh-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, json!({"nha_cung_cap": "gemini", "api_keys": [K1], "goc_thu": may.goc})).await.0, 200);
+    let mut thay = false;
+    for _ in 0..100 {
+        let (_, v) = qt(&st, "GET", "/v1/models", Value::Null).await;
+        thay = v["data"].as_array().into_iter().flatten().any(|m| m["id"] == "anh_ai/gemini/ve-image");
+        if thay {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(thay, "lần làm mới sau phải lấy lại được danh sách model");
 }
 
 #[tokio::test]

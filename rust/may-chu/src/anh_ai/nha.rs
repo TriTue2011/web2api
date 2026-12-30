@@ -262,19 +262,27 @@ impl Phien<'_> {
 
     async fn tai_het(&self, ds: Vec<&Value>, da_tai: &mut Vec<Vec<u8>>) -> Kq<Vec<Vec<u8>>> {
         let mut loi = None;
-        for a in ds {
-            let mot = match a["b64_json"].as_str() {
-                Some(s) => self.giai(s),
-                None => self.tai(a.as_str().or_else(|| a["url"].as_str()).unwrap_or("")).await,
-            };
-            match mot {
-                Ok(x) => da_tai.push(x),
-                Err(LoiNha::Dung(e)) => {
-                    loi.get_or_insert(e);
+        let mut theo_vi_tri: Vec<Option<Vec<u8>>> = vec![None; ds.len()];
+        // Ảnh nhúng sẵn giải trước, khỏi mất vì URL chậm hết hạn.
+        for (i, a) in ds.iter().enumerate() {
+            if let Some(chu) = a["b64_json"].as_str() {
+                match self.giai(chu) {
+                    Ok(x) => { da_tai.push(x.clone()); theo_vi_tri[i] = Some(x); }
+                    Err(LoiNha::Dung(e)) => { loi.get_or_insert(e); }
+                    Err(e) => return Err(e),
                 }
+            }
+        }
+        for (i, a) in ds.iter().enumerate() {
+            if a["b64_json"].is_string() { continue; }
+            match self.tai(a.as_str().or_else(|| a["url"].as_str()).unwrap_or("")).await {
+                Ok(x) => { da_tai.push(x.clone()); theo_vi_tri[i] = Some(x); }
+                Err(LoiNha::Dung(e)) => { loi.get_or_insert(e); }
                 Err(e) => return Err(e),
             }
         }
+        da_tai.clear();
+        da_tai.extend(theo_vi_tri.into_iter().flatten());
         let ra = std::mem::take(da_tai);
         match loi {
             Some(e) if ra.is_empty() => Err(LoiNha::Dung(e)),
@@ -295,7 +303,7 @@ impl Phien<'_> {
             return Err(if kem_khoa { self.doc_loi(&t) } else { hong(self.ten(), "không lấy được tài liệu.", "upstream_error") });
         }
         let v = t.json();
-        if v.is_null() {
+        if v.is_null() || v.as_object().is_some_and(|o| o.is_empty()) {
             return Err(hong(self.ten(), "trả 200 nhưng không phải JSON, có thể là trang đăng nhập.", "invalid_response"));
         }
         Ok(self.m.ghi_dem(url, v))
@@ -349,8 +357,8 @@ impl Phien<'_> {
         match nha {
             Nha::Gemini => self.ve_gemini(yc).await,
             Nha::Fal => self.ve_fal(yc, chon_kich, da_tai).await,
-            Nha::Bfl => self.ve_bfl(yc, da_tai).await,
-            Nha::Cloudflare => self.ve_cloudflare(yc).await,
+            Nha::Bfl => self.ve_bfl(yc, chon_kich, da_tai).await,
+            Nha::Cloudflare => self.ve_cloudflare(yc, chon_kich).await,
             Nha::HuggingFace => self.ve_huggingface(yc, da_tai).await,
             Nha::Nvidia => self.ve_nvidia(yc).await,
             Nha::SdWebui => self.ve_sdwebui(yc).await,
@@ -375,16 +383,21 @@ impl Phien<'_> {
         let v = self.ve_bang(&url, Box::new(move |r| r.json(&than))).await?.json();
         // Phần có «thought» là bản nháp trong lúc model suy nghĩ, không phải ảnh trả lời.
         let ung_vien = v["candidates"].as_array().map_or(&[][..], Vec::as_slice);
-        let anh = ung_vien
-            .iter()
-            .filter_map(|c| c["content"]["parts"].as_array())
-            .flatten()
-            .filter(|p| p["thought"] != true)
-            .filter_map(|p| p["inlineData"]["data"].as_str())
-            .map(|s| self.giai(s))
-            .collect::<Kq<Vec<_>>>()?;
+        let mut anh = Vec::new();
+        let mut loi_anh = None;
+        for chu in ung_vien.iter().filter_map(|c| c["content"]["parts"].as_array()).flatten()
+            .filter(|p| p["thought"] != true).filter_map(|p| p["inlineData"]["data"].as_str()) {
+            match self.giai(chu) {
+                Ok(x) => anh.push(x),
+                Err(LoiNha::Dung(e)) => { loi_anh.get_or_insert(e); }
+                Err(e) => return Err(e),
+            }
+        }
         if !anh.is_empty() {
-            return Ok(anh);
+            return match loi_anh { Some(e) => Err(LoiNha::MotPhan { anh, loi: e }), None => Ok(anh) };
+        }
+        if let Some(e) = loi_anh {
+            return Err(LoiNha::Dung(e));
         }
         let ket = ung_vien.first().and_then(|c| c["finishReason"].as_str()).unwrap_or("STOP");
         if v["promptFeedback"]["blockReason"].is_string() || !matches!(ket, "STOP" | "MAX_TOKENS" | "NO_IMAGE" | "OTHER") {
@@ -453,14 +466,14 @@ impl Phien<'_> {
         }
     }
 
-    async fn ve_bfl(&self, yc: &YeuCau, da_tai: &mut Vec<Vec<u8>>) -> Kq<Vec<Vec<u8>>> {
+    async fn ve_bfl(&self, yc: &YeuCau, chon_kich: bool, da_tai: &mut Vec<Vec<u8>>) -> Kq<Vec<Vec<u8>>> {
         let goc = self.goc("https://api.bfl.ai");
         let duong = format!("/v1/{}", duong_model(&yc.model)?);
         let ld = self.tai_lieu(&format!("{goc}/openapi.json"), false).await.unwrap_or_default();
         if ld["paths"].is_object() && !la_duong_ve_bfl(&ld, &duong) {
             return Err(sai(format!("Black Forest Labs không có model tạo ảnh «{}».", yc.model), "model_not_found").into());
         }
-        let than = self.than_theo_openapi(&ld, &duong, yc, true, false)?;
+        let than = self.than_theo_openapi(&ld, &duong, yc, true, chon_kich)?;
         let v = self.ve_bang(&format!("{goc}{duong}"), Box::new(move |r| r.json(&than))).await?.json();
         // Bắt buộc dùng đúng địa chỉ họ trả: mỗi vùng một máy chủ.
         let theo_doi = self.url_kem_khoa(&v["polling_url"], "bfl.ai")?;
@@ -482,11 +495,14 @@ impl Phien<'_> {
         format!("{}/client/v4/accounts/{}/ai", self.goc("https://api.cloudflare.com"), self.m.cfg.account_id)
     }
 
-    async fn ve_cloudflare(&self, yc: &YeuCau) -> Kq<Vec<Vec<u8>>> {
+    async fn ve_cloudflare(&self, yc: &YeuCau, chon_kich: bool) -> Kq<Vec<Vec<u8>>> {
         let (goc, model) = (self.goc_cloudflare(), duong_model(&yc.model)?);
         let ld = match self.tai_lieu(&format!("{goc}/models/schema?model={model}"), true).await {
             Ok(ld) => ld,
-            Err(e @ (LoiNha::Khoa { .. } | LoiNha::Chan403 { .. })) if !yc.anh.is_empty() => return Err(e),
+            Err(e @ (LoiNha::Khoa { .. } | LoiNha::Chan403 { .. })) if !yc.anh.is_empty() || chon_kich => return Err(e),
+            Err(_) if chon_kich && yc.anh.is_empty() => {
+                return Err(hong(self.ten(), "chưa lấy được mô tả tham số nên không biết đặt kích thước đã chọn. Thử lại sau.", "schema_unavailable"));
+            }
             // Không có ảnh gốc thì vẫn thử gửi riêng câu mô tả.
             Err(_) => std::sync::Arc::new(Value::Null),
         };
@@ -588,7 +604,20 @@ impl Phien<'_> {
         };
         let v = self.ve_bang(&format!("{}/sdapi/v1/{duong}", self.base()), Box::new(move |r| r.json(&than))).await?.json();
         // Tấm thừa cuối danh sách là ảnh ghép cả loạt.
-        v["images"].as_array().into_iter().flatten().take(yc.so as usize).map(|s| self.giai(s.as_str().unwrap_or(""))).collect()
+        let mut anh = Vec::new();
+        let mut loi_anh = None;
+        for chu in v["images"].as_array().into_iter().flatten().take(yc.so as usize) {
+            match self.giai(chu.as_str().unwrap_or("")) {
+                Ok(x) => anh.push(x),
+                Err(LoiNha::Dung(e)) => { loi_anh.get_or_insert(e); }
+                Err(e) => return Err(e),
+            }
+        }
+        match loi_anh {
+            Some(e) if anh.is_empty() => Err(LoiNha::Dung(e)),
+            Some(e) => Err(LoiNha::MotPhan { anh, loi: e }),
+            None => Ok(anh),
+        }
     }
 
     async fn ve_custom(&self, yc: &YeuCau, da_tai: &mut Vec<Vec<u8>>) -> Kq<Vec<Vec<u8>>> {
@@ -657,7 +686,14 @@ impl Phien<'_> {
             let gui = self.gui(Method::POST, &url, Duration::from_secs(20), Box::new(|r| r.json(&json!({})))).await;
             gui.and_then(|t| if matches!(t.ma, 400 | 422) { Ok(()) } else { self.dat(t).map(|_| ()) })
         } else {
-            self.lay(&url).await.and_then(|t| if t.json().is_null() { Err(hong(self.ten(), "trả 200 nhưng không phải JSON, có thể là trang đăng nhập.", "invalid_response")) } else { Ok(()) })
+            self.lay(&url).await.and_then(|t| {
+                let v = t.json();
+                if v.is_null() {
+                    Err(hong(self.ten(), "trả 200 nhưng không phải JSON, có thể là trang đăng nhập.", "invalid_response"))
+                } else if self.m.cfg.nha == Nha::Custom && (!v["error"].is_null() || !v["data"].is_array()) {
+                    Err(hong(self.ten(), "trả phản hồi lỗi hoặc thiếu danh sách model.", "invalid_response"))
+                } else { Ok(()) }
+            })
         };
         kq.map_err(|e| match e {
             LoiNha::Dung(e) => e.thong_diep,
@@ -677,9 +713,11 @@ impl Phien<'_> {
         let ds = |v: &Value| v.as_array().cloned().ok_or_else(|| hong(self.ten(), "không lấy được danh sách model.", "invalid_response"));
         Ok((match self.m.cfg.nha {
             Nha::Gemini => {
-                let v = self.tai_lieu(&format!("{}/v1beta/models?pageSize=1000", self.goc_gemini()), true).await?;
+                let url = format!("{}/v1beta/models?pageSize=1000", self.goc_gemini());
+                let v = self.tai_lieu(&url, true).await?;
                 // Google không khai model nào vẽ được, chỉ nói lên ở tên. Đây chỉ là gợi ý hiển thị: gõ tên model khác vẫn gọi được.
-                ds(&v["models"])?
+                // Cấu trúc sai thì xoá đệm, kẻo lần làm mới sau lại đọc đúng bản hỏng (lỗi 5).
+                ds(&v["models"]).inspect_err(|_| self.m.xoa_dem(&url))?
                     .iter()
                     .filter(|m| m["supportedGenerationMethods"].as_array().is_some_and(|a| a.iter().any(|x| x == "generateContent")))
                     .filter_map(|m| ten(m, "name"))
@@ -690,45 +728,53 @@ impl Phien<'_> {
             }
             Nha::Fal => {
                 let mut ra = Vec::new();
+                let mut loi_nhom = None;
                 for (loai, sua) in [("text-to-image", false), ("image-to-image", true)] {
+                    let url = format!("{}/v1/models?category={loai}&status=active&limit=50", self.goc("https://api.fal.ai"));
                     let kq = async {
-                        let v = self.tai_lieu(&format!("{}/v1/models?category={loai}&status=active&limit=50", self.goc("https://api.fal.ai")), true).await?;
-                        ds(&v["models"])
+                        let v = self.tai_lieu(&url, true).await?;
+                        ds(&v["models"]).inspect_err(|_| self.m.xoa_dem(&url))
                     }
                     .await;
                     match kq {
                         Ok(ds) => ra.extend(ds.iter().filter_map(|m| ten(m, "endpoint_id")).map(|n| (n, sua))),
-                        Err(e) if ra.is_empty() => return Err(e),
-                        Err(e) => return Ok((ra, Some(e))),
+                        Err(e) => { loi_nhom.get_or_insert(e); }
                     }
                 }
-                ra
+                if ra.is_empty() && let Some(e) = loi_nhom { return Err(e); }
+                return Ok((ra, loi_nhom));
             }
             Nha::Bfl => {
-                let v = self.tai_lieu(&format!("{}/openapi.json", self.goc("https://api.bfl.ai")), false).await?;
-                let duong = v["paths"].as_object().ok_or_else(|| hong(self.ten(), "không lấy được danh sách model.", "invalid_response"))?.keys();
+                let url = format!("{}/openapi.json", self.goc("https://api.bfl.ai"));
+                let v = self.tai_lieu(&url, false).await?;
+                let duong = v["paths"].as_object().ok_or_else(|| {
+                    self.m.xoa_dem(&url);
+                    hong(self.ten(), "không lấy được danh sách model.", "invalid_response")
+                })?.keys();
                 duong.filter(|d| la_duong_ve_bfl(&v, d)).filter_map(|d| Some((d.strip_prefix("/v1/")?.to_string(), nhan_anh_goc_bfl(&v, d)))).collect()
             }
             Nha::Cloudflare => {
-                let v = self.tai_lieu(&format!("{}/models/search?task=Text-to-Image&per_page=100", self.goc_cloudflare()), true).await?;
-                ds(&v["result"])?.iter().filter_map(|m| ten(m, "name")).map(|n| (n, false)).collect()
+                let url = format!("{}/models/search?task=Text-to-Image&per_page=100", self.goc_cloudflare());
+                let v = self.tai_lieu(&url, true).await?;
+                ds(&v["result"]).inspect_err(|_| self.m.xoa_dem(&url))?.iter().filter_map(|m| ten(m, "name")).map(|n| (n, false)).collect()
             }
             Nha::HuggingFace => {
                 let mut ra = Vec::new();
+                let mut loi_nhom = None;
                 for noi in ["hf-inference", "fal-ai"] {
                     let url = format!("{}/api/models?inference_provider={noi}&pipeline_tag=text-to-image&sort=trendingScore&limit=30", self.goc("https://huggingface.co"));
                     let kq = async {
                         let v = self.tai_lieu(&url, false).await?;
-                        ds(&v)
+                        ds(&v).inspect_err(|_| self.m.xoa_dem(&url))
                     }
                     .await;
                     match kq {
                         Ok(ds) => ra.extend(ds.iter().filter_map(|m| ten(m, "id")).map(|n| (n, false))),
-                        Err(e) if ra.is_empty() => return Err(e),
-                        Err(e) => return Ok((ra, Some(e))),
+                        Err(e) => { loi_nhom.get_or_insert(e); }
                     }
                 }
-                ra
+                if ra.is_empty() && let Some(e) = loi_nhom { return Err(e); }
+                return Ok((ra, loi_nhom));
             }
             Nha::Nvidia => NVIDIA_CO_SAN.iter().map(|n| (n.to_string(), false)).collect(),
             Nha::SdWebui => {
