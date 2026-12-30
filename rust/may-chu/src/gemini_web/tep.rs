@@ -55,6 +55,8 @@ fn doc_data_url(s: &str) -> Option<Vec<u8>> {
 fn rut_gon_anh_cu(chu: &mut String) {
     let mut hang_rao = None;
     let mut ma_noi_dong = 0;
+    let mut ma_thut_le = false;
+    let mut dong_truoc_trong = true;
     let mut ra = String::new();
     let mut da_chep = 0;
     let mut dau_dong = 0;
@@ -83,8 +85,17 @@ fn rut_gon_anh_cu(chu: &mut String) {
         }
         if cat.trim().is_empty() {
             ma_noi_dong = 0;
+            dong_truoc_trong = true;
             continue;
         }
+        // Khối mã thụt bốn dấu cách (hoặc một tab) sau dòng trống là ví dụ, giữ nguyên.
+        if (dong.starts_with("    ") || dong.starts_with('\t')) && (ma_thut_le || dong_truoc_trong) {
+            ma_thut_le = true;
+            dong_truoc_trong = false;
+            continue;
+        }
+        ma_thut_le = false;
+        dong_truoc_trong = false;
         let mut i = 0;
         while let Some(pos) = dong[i..].find(['`', '!']) {
             i += pos;
@@ -360,7 +371,12 @@ pub async fn tai_video_ve(
     let tran = crate::tao_video::VIDEO_TOI_DA_MB << 20;
     let mut loi = LoiGeminiWeb::may_chu("Gemini không trả địa chỉ video nào");
     let mut ghi_loi = |moi: LoiGeminiWeb| {
-        if loi.loai != super::client::LoaiLoiGemini::HetGio {
+        // Lỗi «không trả về video» chỉ là địa chỉ ảnh xem trước: không
+        // được ghi đè lỗi đọc/kết nối thật của địa chỉ video trước đó.
+        let khong_phai_video = moi.thong_diep == "địa chỉ trong khối video không trả về video";
+        let loi_cu_la_that = loi.thong_diep != "Gemini không trả địa chỉ video nào"
+            && loi.thong_diep != "địa chỉ trong khối video không trả về video";
+        if loi.loai != super::client::LoaiLoiGemini::HetGio && !(khong_phai_video && loi_cu_la_that) {
             loi = moi;
         }
     };
@@ -769,6 +785,20 @@ mod tests {
         assert_eq!(sach["messages"][1]["content"][0]["text"], mong);
     }
 
+    #[test]
+    fn tach_giu_anh_trong_khoi_ma_thut_le() {
+        let anh = format!("![Ảnh]({})", data_url(PNG));
+        let chu = format!("Ví dụ:\n\n    {anh}\n\n{anh}");
+        let than = json!({"messages":[
+            {"role":"assistant","content":chu},
+            {"role":"user","content":"Giải thích ví dụ"}
+        ]});
+        let (sach, tep) = tach(&than).expect("tách lịch sử");
+        assert!(tep.is_empty());
+        let mong = format!("Ví dụ:\n\n    {anh}\n\n![Ảnh]([Ảnh cũ])");
+        assert_eq!(sach["messages"][0]["content"], mong);
+    }
+
     fn video_gia() -> Vec<u8> {
         fn hop(ten: &[u8; 4], noi: &[u8]) -> Vec<u8> {
             let mut b = ((noi.len() + 8) as u32).to_be_bytes().to_vec();
@@ -857,6 +887,16 @@ mod tests {
             .await.expect_err("không có video");
         assert_eq!(loi.loai, super::super::client::LoaiLoiGemini::HetGio);
         assert_eq!(loi.thong_diep, "hết giờ khi tải video Gemini");
+    }
+
+    #[tokio::test]
+    async fn tai_video_giu_loi_doc_khi_dia_chi_sau_la_anh() {
+        let goc = may_video_gia().await;
+        let http = reqwest::Client::builder().no_proxy().build().expect("máy khách");
+        let ds = [format!("{goc}/thieu"), format!("{goc}/anh")];
+        let loi = tai_video_ve(&http, &goc, &BTreeMap::new(), &ds, Duration::from_secs(3))
+            .await.expect_err("không có video");
+        assert_eq!(loi.thong_diep, "không kết nối được khi tải video Gemini");
     }
 
     #[test]
