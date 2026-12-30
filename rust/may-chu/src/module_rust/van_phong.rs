@@ -261,17 +261,8 @@ impl NguonThucThe for VanPhong {
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async move {
             let co: BTreeSet<&str> = if self.office.is_some() { [".tai_lieu", ".office_doc", ".office_ghi"].into() } else { [".tai_lieu"].into() };
-            let luc = ghi_iso_utc_secs(unix_now_secs());
-            let tt = json!({"gia_tri": "san_sang", "don_vi": null, "luc": luc, "hop_le": true});
-            let office_ok = match &self.office {
-                Some(dv) => dv.goi_tho(Method::GET, "/suc-khoe", cach_goi_noi_bo(Duration::from_secs(10), 4096), |yc| yc).await.is_ok(),
-                None => false,
-            };
-            let tt_office = if office_ok { tt.clone() } else {
-                json!({"gia_tri": null, "don_vi": null, "luc": luc, "hop_le": false, "mat_ket_noi": true, "loi": "Dịch vụ Office không trả lời."})
-            };
-            Ok(ids.into_iter().filter(|i| i.strip_prefix(&self.tien_to).is_some_and(|m| co.contains(m)))
-                .map(|i| { let v = if i.ends_with(".tai_lieu") { tt.clone() } else { tt_office.clone() }; (i, v) }).collect())
+            let tt = json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true});
+            Ok(ids.into_iter().filter(|i| i.strip_prefix(&self.tien_to).is_some_and(|m| co.contains(m))).map(|i| (i, tt.clone())).collect())
         })
     }
 

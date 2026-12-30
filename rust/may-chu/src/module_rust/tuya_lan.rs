@@ -12,8 +12,6 @@ use aes_gcm::aes::cipher::{Block, BlockDecrypt, BlockEncrypt, KeyInit};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
 
 use crate::thoi_gian::unix_now_secs;
 
@@ -94,38 +92,6 @@ fn giai_ma(khoa: &str, ma: &[u8]) -> Result<Vec<u8>, LoiLan> {
     Ok(b)
 }
 
-
-/// MD5 theo RFC 1321, chỉ để đóng gói CONTROL 3.1 theo quy định giao thức.
-fn md5_hex(b: &[u8]) -> String {
-    const S: [u32; 64] = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
-    const K: [u32; 64] = [0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391];
-    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301_u32, 0xefcdab89_u32, 0x98badcfe_u32, 0x10325476_u32);
-    let mut m = b.to_vec();
-    let bit = (b.len() as u64).wrapping_mul(8);
-    m.push(0x80);
-    while m.len() % 64 != 56 { m.push(0); }
-    m.extend(bit.to_le_bytes());
-    for khuc in m.chunks_exact(64) {
-        let w: Vec<u32> = khuc.chunks_exact(4).map(|x| u32::from_le_bytes(x.try_into().unwrap_or([0; 4]))).collect();
-        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
-        for i in 0..64 {
-            let (f, g) = match i / 16 {
-                0 => ((b & c) | (!b & d), i),
-                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
-                2 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | !d), (7 * i) % 16),
-            };
-            let tmp = d;
-            d = c;
-            c = b;
-            b = b.wrapping_add(a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(w[g]).rotate_left(S[i]));
-            a = tmp;
-        }
-        a0 = a0.wrapping_add(a); b0 = b0.wrapping_add(b); c0 = c0.wrapping_add(c); d0 = d0.wrapping_add(d);
-    }
-    [a0, b0, c0, d0].iter().flat_map(|x| x.to_le_bytes()).map(|x| format!("{x:02x}")).collect()
-}
-
 fn dong_khung(lenh: u32, than: &[u8]) -> Vec<u8> {
     let mut b = Vec::with_capacity(than.len() + 24);
     for n in [DAU, 1, lenh, than.len() as u32 + 8] {
@@ -178,19 +144,11 @@ fn mo_than(tho: &[u8], khoa: &str) -> Result<Value, LoiLan> {
 
 async fn giao_dich(d: &DiaChiLan, khoa: &str, lenh: u32, noi_dung: &Value) -> Result<Value, LoiLan> {
     let ro = noi_dung.to_string();
-    let than = if d.ban_33 && lenh == LENH_DAT {
+    let than = if d.ban_33 {
         let mut b = b"3.3".to_vec();
         b.resize(DAU_33, 0);
         b.extend(ma_hoa(khoa, ro.as_bytes())?);
         b
-    } else if d.ban_33 {
-        // DP_QUERY 3.3: thân mã hoá trực tiếp, không đầu phiên bản.
-        ma_hoa(khoa, ro.as_bytes())?
-    } else if lenh == LENH_DAT {
-        // CONTROL 3.1: "3.1" + 16 ký tự giữa của md5 + base64(AES(JSON)).
-        let ma = B64.encode(ma_hoa(khoa, ro.as_bytes())?);
-        let bam = md5_hex(format!("data={ma}||lpv=3.1||{khoa}").as_bytes());
-        format!("3.1{}{ma}", &bam[8..24]).into_bytes()
     } else {
         ro.into_bytes()
     };
@@ -213,9 +171,6 @@ async fn giao_dich(d: &DiaChiLan, khoa: &str, lenh: u32, noi_dung: &Value) -> Re
     };
     let tho = tokio::time::timeout(HET_GIO, trao_doi).await.map_err(|_| LoiLan::KhongTraLoi)??;
     // Lệnh đặt: thiết bị 3.3 hay trả đúng 4 byte mã, không có thân; 0 là đã làm.
-    if lenh == LENH_DAT && tho.len() > 4 && so_u32(&tho, 0) != 0 && mo_than(&tho, khoa).is_ok() {
-        return Err(LoiLan::TuChoi);
-    }
     if lenh == LENH_DAT && tho.len() <= 4 {
         return match <[u8; 4]>::try_from(tho.as_slice()) {
             Ok(ma) if u32::from_be_bytes(ma) == 0 => Ok(Value::Null),

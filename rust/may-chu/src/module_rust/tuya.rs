@@ -200,43 +200,24 @@ struct ThietBiLan {
 }
 
 /// Bảng đệm nhỏ có hạn. Không giữ khoá qua điểm chờ mạng.
-struct Dem<K, V>(Mutex<(HashMap<K, (Instant, V)>, HashMap<K, u64>)>);
+struct Dem<K, V>(Mutex<HashMap<K, (Instant, V)>>);
 
 impl<K: Eq + Hash, V: Clone> Dem<K, V> {
     fn moi() -> Self {
-        Self(Mutex::new((HashMap::new(), HashMap::new())))
+        Self(Mutex::new(HashMap::new()))
     }
 
     fn lay(&self, k: &K, han: Duration) -> Option<V> {
         let b = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        b.0.get(k).filter(|(luc, _)| luc.elapsed() < han).map(|(_, v)| v.clone())
+        b.get(k).filter(|(luc, _)| luc.elapsed() < han).map(|(_, v)| v.clone())
     }
 
     fn dat(&self, k: K, v: V) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).0.insert(k, (Instant::now(), v));
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(k, (Instant::now(), v));
     }
 
-    fn bo(&self, k: &K)
-    where
-        K: Clone,
-    {
-        let mut b = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        b.0.remove(k);
-        *b.1.entry(k.clone()).or_default() += 1;
-    }
-
-    fn the_he(&self, k: &K) -> u64 {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).1.get(k).copied().unwrap_or(0)
-    }
-
-    fn dat_neu_the_he(&self, k: K, v: V, the_he: u64)
-    where
-        K: Clone,
-    {
-        let mut b = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if b.1.get(&k).copied().unwrap_or(0) == the_he {
-            b.0.insert(k, (Instant::now(), v));
-        }
+    fn bo(&self, k: &K) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(k);
     }
 }
 
@@ -356,10 +337,6 @@ impl Tuya {
                 break;
             }
         }
-        if !moc.is_empty() {
-            tracing::warn!("tuya: danh sách thiết bị bị cắt ở {} thiết bị (chạm trần trang)", ra.len());
-            return Err(format!("danh sách thiết bị bị cắt ở {} thiết bị", ra.len()));
-        }
         Ok(ra)
     }
 
@@ -374,17 +351,7 @@ impl Tuya {
         if let Some(d) = self.danh_sach.lay(&(), DEM_DANH_SACH) {
             return Ok(d);
         }
-        let cu = self.danh_sach.lay(&(), Duration::MAX);
-        let hoi = self.hoi_danh_sach(may);
-        let kq = if cu.is_some() {
-            match tokio::time::timeout(Duration::from_secs(2), hoi).await {
-                Ok(kq) => kq,
-                Err(_) => return Ok(cu.expect("đã kiểm tra")),
-            }
-        } else {
-            hoi.await
-        };
-        match kq {
+        match self.hoi_danh_sach(may).await {
             Ok(d) => {
                 let d = Arc::new(d);
                 self.danh_sach.dat((), d.clone());
@@ -438,8 +405,8 @@ impl Tuya {
             return Vec::new();
         }
         if tb.may.is_none() && tb.dac_ta.ghi.is_empty() {
-            // Chưa biết ánh xạ DP của thiết bị chỉ LAN: không tự tạo công tắc DP 1.
-            return Vec::new();
+            // Thiết bị chỉ khai trong mạng nhà không có đặc tả: điểm 1 là công tắc chính theo quy ước của Tuya.
+            return vec![Diem { ma: "1".into(), kieu: "Boolean".into(), dp: Some("1".into()), ..Diem::default() }];
         }
         tb.dac_ta.ghi.clone()
     }
@@ -470,10 +437,7 @@ impl Tuya {
         let khac = Diem::default();
         let (diem, tho) = match chinh.and_then(|d| Some((d, dps.get(d.dp.as_ref()?)?))) {
             Some(x) => x,
-            None => match dps.get("1") {
-                Some(v) => (&khac, v),
-                None => return Err("chưa rõ điểm trạng thái chính".into()),
-            },
+            None => (&khac, dps.get("1").or_else(|| dps.values().next()).unwrap_or(&Value::Null)),
         };
         Ok(tot(diem, tho))
     }
@@ -486,12 +450,8 @@ impl Tuya {
         let v = may.goi(Method::GET, &format!("/v2.0/cloud/thing/{}/shadow/properties", tb.ma), None).await?;
         let ds: Vec<&Value> = v["properties"].as_array().into_iter().flatten().collect();
         let khac = Diem::default();
-        if tb.dac_ta.doc.is_empty() {
-            return Err("chưa lấy được đặc tả, chưa rõ hệ số số đo".into());
-        }
         let chinh = tb.dac_ta.doc.iter().find_map(|d| Some((d, *ds.iter().find(|p| p["code"] == json!(d.ma))?)));
-        let (diem, p) = chinh.ok_or("chưa rõ điểm trạng thái chính")?;
-        let _ = &khac;
+        let (diem, p) = chinh.or_else(|| Some((&khac, *ds.first()?))).ok_or("Tuya không trả thuộc tính nào")?;
         Ok(tot(diem, &p["value"]))
     }
 
@@ -500,7 +460,6 @@ impl Tuya {
         if let Some(v) = self.trang_thai.lay(&khoa, DEM_TRANG_THAI) {
             return v;
         }
-        let the_he = self.trang_thai.the_he(&khoa);
         let lan = match tb.lan {
             Some(l) => self.doc_lan(tb, l).await,
             None => Err(String::new()),
@@ -510,7 +469,7 @@ impl Tuya {
             kq => kq,
         };
         let v = kq.unwrap_or_else(|e| json!({"gia_tri": null, "don_vi": null, "luc": null, "hop_le": false, "mat_ket_noi": true, "loi": format!("Không đọc được: {e}.")}));
-        self.trang_thai.dat_neu_the_he(khoa, v.clone(), the_he);
+        self.trang_thai.dat(khoa, v.clone());
         v
     }
 
