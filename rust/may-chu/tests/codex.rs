@@ -2149,7 +2149,8 @@ async fn be_day_dan_lai_token_khong_bao_thanh_cong_hay_doi_lai() {
         assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
         let loi = v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do");
         assert!(loi.contains("Đã đủ"), "{loi}");
-        assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI);
+        assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI + 1);
+        assert!(kho_that(t.path()).to_string().contains("rt-gia-vuot-so-moi"));
     }
     assert_eq!(g.lam_moi.lock().expect("lock").len(), truoc + 1);
     let app = app_that(t.path());
@@ -2158,7 +2159,7 @@ async fn be_day_dan_lai_token_khong_bao_thanh_cong_hay_doi_lai() {
     assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
     assert!(v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").contains("Đã đủ"));
     assert_eq!(g.lam_moi.lock().expect("lock").len(), truoc + 1);
-    assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI);
+    assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI + 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
