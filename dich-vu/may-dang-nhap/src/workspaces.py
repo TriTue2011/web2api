@@ -198,8 +198,14 @@ class _ProxyChanDich:
             raise OSError("Phản hồi SOCKS5 không hợp lệ.")
         await doc.readexactly(dai + 2)
 
-    async def _qua_proxy(self, proxy, ip, cong, dung_ham):
-        """HTTP chuyển tiếp tới URL ghim IP; HTTPS và SOCKS5 dùng đường hầm."""
+    async def _qua_proxy(self, proxy, ip, cong):
+        """Mọi đích qua proxy đều hầm tới IP đã ghim, kể cả HTTP thường.
+
+        HTTP thường mà chuyển tiếp URL tuyệt đối chứa IP thì proxy đúng
+        chuẩn dựng lại ``Host`` từ URL, máy chủ nhiều tên miền trên một IP
+        trả trang mặc định. Hầm CONNECT tới IP đã ghim rồi gửi yêu cầu
+        dạng đường dẫn gốc kèm ``Host`` tên miền gốc mới đúng trang.
+        """
         cong_mac_dinh = {"http": 80, "https": 443, "socks5": 1080}
         if proxy.scheme not in cong_mac_dinh or not proxy.hostname:
             raise OSError("Proxy trình duyệt không hợp lệ.")
@@ -216,8 +222,6 @@ class _ProxyChanDich:
                 tk = unquote(proxy.username) + ":" + unquote(proxy.password or "")
                 ma = base64.b64encode(tk.encode()).decode()
                 xac_thuc = f"Proxy-Authorization: Basic {ma}"
-            if not dung_ham:
-                return doc, ghi, f"http://{dich}", xac_thuc
             dau = f"CONNECT {dich} HTTP/1.1\r\nHost: {dich}\r\n"
             if xac_thuc:
                 dau += xac_thuc + "\r\n"
@@ -225,7 +229,10 @@ class _ProxyChanDich:
             await ghi.drain()
             tra = await doc.readuntil(b"\r\n\r\n")
             if tra.split(b"\r\n", 1)[0].split()[1:2] != [b"200"]:
-                raise OSError("Proxy trình duyệt từ chối kết nối.")
+                # Không tự gửi tên miền chưa kiểm cho proxy thay đường hầm.
+                raise OSError(
+                    "Proxy trình duyệt từ chối CONNECT tới đích đã kiểm "
+                    f"ở cổng {cong}.")
             return doc, ghi, "", ""
         except BaseException:
             ghi.close()
@@ -242,7 +249,7 @@ class _ProxyChanDich:
         for ip in ds_ip:
             try:
                 if proxy:
-                    noi = self._qua_proxy(proxy, ip, cong, parsed.scheme == "https")
+                    noi = self._qua_proxy(proxy, ip, cong)
                     return await asyncio.wait_for(noi, timeout=15)
                 doc, ghi = await asyncio.wait_for(
                     asyncio.open_connection(str(ip), cong), timeout=15)
@@ -252,9 +259,13 @@ class _ProxyChanDich:
         raise loi or OSError("Không kết nối được tới đích đã kiểm.")
 
     @staticmethod
-    async def _tu_choi(ghi, ma: int = 403) -> None:
-        ghi.write(f"HTTP/1.1 {ma} Forbidden\r\nContent-Length: 0\r\n"
-                  "Connection: close\r\n\r\n".encode("latin-1"))
+    async def _tu_choi(ghi, ma: int = 403, noi_dung: str = "") -> None:
+        than = noi_dung.encode("utf-8")
+        ly_do = {400: "Bad Request", 403: "Forbidden",
+                 502: "Bad Gateway"}.get(ma, "Forbidden")
+        ghi.write((f"HTTP/1.1 {ma} {ly_do}\r\nContent-Length: {len(than)}\r\n"
+                   "Content-Type: text/plain; charset=utf-8\r\n"
+                   "Connection: close\r\n\r\n").encode("latin-1") + than)
         await ghi.drain()
 
     @staticmethod
@@ -430,6 +441,14 @@ class _ProxyChanDich:
             return
         try:
             doc_dich, ghi_dich, tien_to, xac_thuc = await self._ket_noi(dich)
+        except OSError as exc:
+            # Proxy từ chối CONNECT (kể cả cổng 80) thì báo rõ lý do,
+            # không lặng lẽ gửi tên miền chưa kiểm cho proxy.
+            if str(exc).startswith("Proxy trình duyệt từ chối CONNECT"):
+                await self._tu_choi(ghi, 502, str(exc))
+            else:
+                await self._tu_choi(ghi)
+            return
         except Exception:  # noqa: BLE001
             await self._tu_choi(ghi)
             return
@@ -463,12 +482,26 @@ class _ProxyChanDich:
                 else self._bom_du(doc, ghi_dich, int(dai)))
             nhan = asyncio.create_task(
                 self._bom_phan_hoi(doc_dich, ghi, phuong_thuc, nang_cap))
+            da_nang_cap = False
+            gui_xong = False
             try:
-                xong, _ = await asyncio.wait(
-                    (gui_than, nhan), return_when=asyncio.FIRST_COMPLETED)
-                if gui_than in xong:
-                    await gui_than
-                da_nang_cap = await nhan
+                while True:
+                    if gui_than.done() and not gui_xong:
+                        gui_xong = True
+                        await gui_than
+                    if nhan.done():
+                        da_nang_cap = await nhan
+                        break
+                    # Theo dõi cả phía trình duyệt: đích im mà trình duyệt
+                    # đã đóng thì huỷ chiều nhận ở finally và đóng kết nối
+                    # ra ngay, không giữ socket mãi. Trình duyệt còn chờ
+                    # thì chờ tiếp, phản hồi chậm không bị cắt.
+                    if ghi.is_closing() or doc.at_eof():
+                        break
+                    cho = [v for v in (gui_than, nhan) if not v.done()]
+                    await asyncio.wait(
+                        cho, timeout=0.5,
+                        return_when=asyncio.FIRST_COMPLETED)
                 if da_nang_cap:
                     await gui_than
             finally:

@@ -189,63 +189,6 @@ pub struct ThongTinSnapshot {
     pub combos: BTreeMap<String, MucCombo>,
 }
 
-/// Mức đang chọn của một mã gốc và mục model của mức ấy.
-pub(crate) fn muc_dang_chon<'a>(
-    ds: &'a [MucModelSo],
-    tien_to: &str,
-    goc: &str,
-    cai: Option<&CaiDatModelModule>,
-) -> Option<(&'static str, &'a MucModelSo)> {
-    // Chuẩn hoá ranh giới tiền tố: nơi gọi truyền «thu» hay «thu/» đều
-    // cho cùng một mã gốc đầy đủ, không ghép thành «thu//m».
-    let tien_to = tien_to.strip_suffix('/').unwrap_or(tien_to);
-    let goc_ngan = goc.strip_prefix(&format!("{tien_to}/")).unwrap_or(goc);
-    let goc_day = format!("{tien_to}/{goc_ngan}");
-    let ung_vien = format!("{goc_day}-high");
-    let (_, cac_muc) = nhom_muc(ds, tien_to, &ung_vien)?;
-    let da_luu = cai.and_then(|c| {
-        c.muc
-            .get(goc)
-            .or_else(|| c.muc.get(&goc_day))
-            .or_else(|| c.muc.get(goc_ngan))
-    });
-    let mac_dinh = cai.and_then(|c| {
-        c.mac_dinh.values().find_map(|mid| {
-            let muc = mid
-                .strip_prefix(&format!("{goc_day}-"))
-                .or_else(|| mid.strip_prefix(&format!("{goc_ngan}-")))?;
-            cac_muc.iter().copied().find(|m| *m == muc)
-        })
-    });
-    let muc_tat = |muc: &str| {
-        cai.is_some_and(|c| {
-            c.tat.iter().any(|t| t == &format!("{goc_day}-{muc}") || t == &format!("{goc_ngan}-{muc}"))
-        })
-    };
-    let chon = da_luu
-        .and_then(|m| cac_muc.iter().copied().find(|x| *x == m.as_str()))
-        .or(mac_dinh)
-        .or_else(|| cac_muc.iter().copied().find(|m| *m == "high"))
-        .or_else(|| cac_muc.iter().copied().find(|m| !muc_tat(m)))
-        .or_else(|| cac_muc.first().copied())?;
-    let muc = ds.iter().find(|m| {
-        m.con && (m.id == format!("{goc_ngan}-{chon}") || m.id == format!("{goc_day}-{chon}"))
-    })?;
-    Some((chon, muc))
-}
-
-/// Bỏ phần mức trong ngoặc ở cuối nhãn, ví dụ «M (high)» thành «M».
-pub(crate) fn bo_nhan_muc(nhan: &str, muc: &str) -> String {
-    let nhan = nhan.trim();
-    if let Some(mo) = nhan.rfind('(')
-        && nhan.ends_with(')')
-        && nhan[mo + 1..nhan.len() - 1].trim().eq_ignore_ascii_case(muc)
-    {
-        return nhan[..mo].trim_end().to_string();
-    }
-    nhan.to_string()
-}
-
 /// Nhận nhóm từ các mã còn trong sổ, xếp mức từ cao xuống thấp.
 pub(crate) fn nhom_muc<'a>(
     ds: &[MucModelSo],
