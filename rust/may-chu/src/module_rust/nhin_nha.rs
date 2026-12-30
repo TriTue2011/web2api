@@ -93,6 +93,22 @@ fn ke_nguoi(ds: &[Value]) -> String {
     if chu.is_empty() { "không thấy khuôn mặt nào".into() } else { chu.join(", ") }
 }
 
+fn mo_ta_camera(ds: Result<Vec<String>, String>) -> String {
+    match ds {
+        Err(e) => e,
+        Ok(ds) if ds.is_empty() => "Chưa có camera nào chụp được: cài module Camera nhà và bật «cho AI xem».".into(),
+        Ok(ds) => format!("Các camera chụp được: {}.", ds.join(", ")),
+    }
+}
+
+/// Xếp hàng chờ lượt nhưng chỉ chờ tới hạn: quá hạn mới báo bận, để lượt xem khác không bị từ chối ngay khi bốn lượt đang bận chốc lát.
+async fn lay_luot(cho: &Semaphore, han: Duration) -> Result<tokio::sync::SemaphorePermit<'_>, String> {
+    match tokio::time::timeout(han, cho.acquire()).await {
+        Ok(Ok(giu)) => Ok(giu),
+        _ => Err("Đang có đủ lượt xem ảnh cùng lúc; thử lại sau ít giây.".to_string()),
+    }
+}
+
 /// So tên không phân biệt hoa thường và dấu tiếng Việt.
 fn khoa_ten(ten: &str) -> String {
     ten.to_lowercase().chars().filter_map(|c| Some(match c {
@@ -148,9 +164,9 @@ impl NhinNha {
     }
 
     async fn cac_camera(&self) -> String {
-        let co = self.camera_chup_duoc().await.unwrap_or_default();
-        let ds: Vec<String> = co.iter().map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), m["ten"].as_str().unwrap_or(""))).collect();
-        if ds.is_empty() { "Chưa có camera nào chụp được: cài module Camera nhà và bật «cho AI xem».".into() } else { format!("Các camera chụp được: {}.", ds.join(", ")) }
+        // Đọc hỏng khác với chưa có camera: không khuyên cài module khi lỗi nằm ở việc đọc danh sách.
+        let ds = self.camera_chup_duoc().await.map(|co| co.iter().map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), m["ten"].as_str().unwrap_or(""))).collect());
+        mo_ta_camera(ds)
     }
 
     /// Ảnh người dùng gửi, hoặc chụp ngay từ camera của nhà.
@@ -178,7 +194,7 @@ impl NhinNha {
     }
 
     async fn quet(&self, ts: &Map<String, Value>, nhan_mat: bool) -> Result<(Value, String), String> {
-        let _giu = self.cho.acquire().await.map_err(|_| "đã dừng")?;
+        let _giu = lay_luot(&self.cho, HET_GIO).await?;
         let anh = tokio::time::timeout(HET_GIO, self.lay_anh(ts)).await.map_err(|_| "Quá hạn lấy ảnh.")??;
         // Lấy mốc khi đã nhận ảnh, trước khi quét.
         let luc = ghi_iso_utc_secs(unix_now_secs());
@@ -338,6 +354,31 @@ mod tests {
         let v = NhinNha::ket_qua_tim(vec![tot]).expect("xem được hết");
         assert_eq!(v["ok"], true);
         assert!(v.get("khong_day_du").is_none());
+    }
+
+    #[test]
+    fn loi_doc_camera_khong_bien_thanh_chua_co_camera() {
+        assert_eq!(mo_ta_camera(Err("Không đọc được danh sách camera.".into())), "Không đọc được danh sách camera.");
+        assert!(mo_ta_camera(Ok(Vec::new())).contains("Chưa có camera"));
+        assert!(mo_ta_camera(Ok(vec!["cam.cong (Cổng)".into()])).contains("cam.cong"));
+    }
+
+    #[tokio::test]
+    async fn het_luot_xem_anh_thi_xep_hang_co_han_roi_moi_bao_ban() {
+        let cho = Semaphore::new(1);
+        let giu = lay_luot(&cho, Duration::from_secs(1)).await.expect("lượt đầu");
+        // Chờ quá hạn ngắn mà lượt chưa được nhả thì mới báo bận.
+        assert_eq!(
+            lay_luot(&cho, Duration::from_millis(10)).await.unwrap_err(),
+            "Đang có đủ lượt xem ảnh cùng lúc; thử lại sau ít giây."
+        );
+        // Lượt đang giữ được nhả kịp trong hạn chờ thì lượt xếp hàng chạy tiếp.
+        let nha = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            drop(giu);
+        };
+        let ((), luot) = tokio::join!(nha, lay_luot(&cho, Duration::from_secs(1)));
+        assert!(luot.is_ok());
     }
 }
 
