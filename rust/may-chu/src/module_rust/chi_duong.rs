@@ -89,24 +89,18 @@ fn doc_link(u: &Url) -> Option<Result<(f64, f64), String>> {
     if let Some(h) = hoi.filter(|h| !h.trim().is_empty()) {
         return Some(toa_do(&h).ok_or(h));
     }
-    // Địa điểm trong place/search trước tâm màn hình /@.
-    if let Some(mut doan) = u.path_segments()
-        && doan.find(|d| matches!(*d, "place" | "search")).is_some()
-        && let Some(ten_tho) = doan.next()
-    {
-        let mut tam = Url::parse("https://x/").ok()?;
-        tam.set_query(Some(&format!("q={ten_tho}")));
-        if let Some(ten) = tam.query_pairs().next().map(|(_, v)| v.trim().to_string()).filter(|t| !t.is_empty()) {
-            return Some(toa_do(&ten).ok_or(ten));
-        }
-    }
     if let Some((_, sau)) = s.split_once("/@") {
         let hai: Vec<&str> = sau.split(',').take(2).collect();
         if let Some(t) = toa_do(&hai.join(",")) {
             return Some(Ok(t));
         }
     }
-    None
+    let mut doan = u.path_segments()?;
+    doan.find(|d| matches!(*d, "place" | "search"))?;
+    let mut tam = Url::parse("https://x/").ok()?;
+    tam.set_query(Some(&format!("q={}", doan.next()?)));
+    let ten = tam.query_pairs().next()?.1.trim().to_string();
+    (!ten.is_empty()).then_some(Err(ten))
 }
 
 /// Câu hỏi có nhắc tên tỉnh này không: so theo TỪ (bộ so chữ chung, có dấu khi cả hai bên có dấu), không theo chuỗi con —
@@ -317,18 +311,7 @@ impl ChiDuong {
         let kq = self.goi("Valhalla", Method::POST, &format!("{}/route", self.valhalla), Some(&than)).await;
         let chuyen = kq.as_ref().ok().map(|v| &v["trip"]).filter(|t| t["summary"]["length"].is_number());
         let Some(t) = chuyen else {
-            let vi_sao = match &kq {
-                Err(e) => e.clone(),
-                Ok(v) => {
-                    let ma = v["error_code"].as_i64();
-                    let cau = v["error"].as_str().unwrap_or("");
-                    if ma.is_some() || !cau.is_empty() {
-                        format!("dịch vụ tính tuyến từ chối{}: {}", ma.map_or(String::new(), |m| format!(" (mã {m})")), if cau.is_empty() { "vượt giới hạn của dịch vụ" } else { cau })
-                    } else {
-                        "không có đường nối hai điểm này".into()
-                    }
-                }
-            };
+            let vi_sao = kq.err().unwrap_or_else(|| "không có đường nối hai điểm này".into());
             ra["vi_sao_khong_co_tuyen"] = json!(format!("Chưa tính được tuyến: {vi_sao}. Mở link để xem trên bản đồ."));
             return Ok(ra);
         };

@@ -55,19 +55,38 @@ pub(super) fn tach(goc: &RgbaImage, nen: &RgbaImage, mut phan: Vec<Phan>) -> Vec
     // Khung nhỏ nằm trên: chữ đè lên hình thì điểm ảnh thuộc về chữ.
     phan.sort_by_key(|p| std::cmp::Reverse(u64::from(p.khung.2 - p.khung.0) * u64::from(p.khung.3 - p.khung.1)));
     let mut giu_nen = Vec::new();
+    // Mặt nạ từng phần trước: vật lớn chỉ bị khoét chỗ vật nhỏ thật sự hiện, không khoét cả khung.
+    let mat_na: Vec<Vec<u8>> = phan.iter().map(|p| {
+        let (x0, y0, x1, y1) = p.khung;
+        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| {
+            let (g, n) = (goc.get_pixel(x, y), nen.get_pixel(x, y));
+            let khac: i32 = (0..3).map(|k| (i32::from(g[k]) - i32::from(n[k])).abs()).sum();
+            (((khac - NGUONG) * 255 / CHUYEN).clamp(0, 255) as u8).min(g[3])
+        }).collect()
+    }).collect();
     let lop: Vec<Lop> = phan.iter().enumerate().filter_map(|(i, p)| {
         let (x0, y0, x1, y1) = p.khung;
         let mut hien = 0_u64;
         let anh = RgbaImage::from_fn(x1 - x0, y1 - y0, |dx, dy| {
             let (x, y) = (x0 + dx, y0 + dy);
-            if phan[i + 1..].iter().any(|q| trong(q.khung, x, y)) {
+            let che = phan[i + 1..].iter().enumerate().any(|(j, q)| {
+                trong(q.khung, x, y) && mat_na[i + 1 + j][((y - q.khung.1) * (q.khung.2 - q.khung.0) + (x - q.khung.0)) as usize] > 127
+            });
+            if che {
                 return Rgba([0, 0, 0, 0]);
             }
             let (g, n) = (goc.get_pixel(x, y), nen.get_pixel(x, y));
-            let khac: i32 = (0..3).map(|k| (i32::from(g[k]) - i32::from(n[k])).abs()).sum();
-            let mo = ((khac - NGUONG) * 255 / CHUYEN).clamp(0, 255);
+            let mo = mat_na[i][(dy * (x1 - x0) + dx) as usize];
             hien += u64::from(mo > 127);
-            Rgba([g[0], g[1], g[2], mo as u8])
+            // Màu lớp gỡ trộn với nền để ghép lại ra đúng màu gốc ở viền mờ.
+            let mau = |k: usize| -> u8 {
+                if mo == 0 || mo == 255 {
+                    g[k]
+                } else {
+                    (i32::from(n[k]) + (i32::from(g[k]) - i32::from(n[k])) * 255 / i32::from(mo)).clamp(0, 255) as u8
+                }
+            };
+            Rgba([mau(0), mau(1), mau(2), mo])
         });
         if hien * HIEN_TOI_THIEU < u64::from(x1 - x0) * u64::from(y1 - y0) {
             giu_nen.push((i, p.khung));
@@ -126,13 +145,17 @@ fn khoi(ra: &mut Vec<u8>, b: &[u8]) {
 
 /// Cạnh ảnh phải trong 1..=30000 (giới hạn của định dạng). `lop` xếp từ dưới lên.
 pub(super) fn ghi(gop: &RgbaImage, lop: &[Lop]) -> Vec<u8> {
-    let mut ra = b"8BPS\0\x01\0\0\0\0\0\0\0\x03".to_vec();
+    let co_alpha = gop.pixels().any(|p| p[3] < 255);
+    let mut ra = b"8BPS\0\x01\0\0\0\0\0\0\0".to_vec();
+    ra.push(if co_alpha { 4 } else { 3 });
     ra.extend(gop.height().to_be_bytes());
     ra.extend(gop.width().to_be_bytes());
     // 8 bit mỗi kênh, hệ màu RGB; không có bảng màu và tài nguyên ảnh.
     ra.extend([0, 8, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0]);
 
-    let mut tt = (lop.len() as u16).to_be_bytes().to_vec();
+    // Số lớp âm báo ảnh tổng hợp có kênh trong suốt.
+    let so_lop = if co_alpha { -(lop.len() as i16) } else { lop.len() as i16 };
+    let mut tt = so_lop.to_be_bytes().to_vec();
     let mut du = Vec::new();
     for l in lop {
         for so in [l.y, l.x, l.y + l.anh.height(), l.x + l.anh.width()] {
@@ -166,7 +189,7 @@ pub(super) fn ghi(gop: &RgbaImage, lop: &[Lop]) -> Vec<u8> {
     muc.extend([0; 4]);
     khoi(&mut ra, &muc);
 
-    let k = [kenh(gop, 0), kenh(gop, 1), kenh(gop, 2)];
+    let k: Vec<_> = (0..if co_alpha { 4 } else { 3 }).map(|i| kenh(gop, i)).collect();
     ra.extend([0, 1]);
     ra.extend(k.iter().flat_map(|k| &k.0));
     ra.extend(k.iter().flat_map(|k| &k.1));

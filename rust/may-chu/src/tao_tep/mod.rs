@@ -54,7 +54,7 @@ const DIEM_ANH_TOI_DA: u64 = 16_000_000;
 static LAN_CHAY: LazyLock<String> = LazyLock::new(sinh_token);
 static KHOA: Mutex<()> = Mutex::new(());
 /// Mỗi lúc chỉ dựng một tệp, để nhiều người gửi cùng lúc không cộng dồn bộ nhớ.
-static DUNG_TEP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static DUNG_TEP: LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> = LazyLock::new(|| std::sync::Arc::new(tokio::sync::Mutex::new(())));
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -103,7 +103,13 @@ struct TacVu {
     canh_bao: Option<String>,
     #[serde(default)]
     loi: Option<String>,
+    /// Vân tay yêu cầu để mã khách đặt không dùng lại cho nội dung khác.
+    #[serde(default)]
+    van_tay: String,
 }
+
+/// Trạng thái cuối chưa ghi được xuống sổ: giữ trong bộ nhớ, thử ghi lại mỗi lần đọc.
+static CHUA_GHI: Mutex<Vec<TacVu>> = Mutex::new(Vec::new());
 
 impl TacVu {
     fn json(&self, state: &AppState) -> Value {
@@ -145,6 +151,15 @@ fn ghi(goc: &Path, t: &TacVu) -> Result<(), LoiApi> {
 fn doc(goc: &Path, ma: &str) -> Option<TacVu> {
     let thu_muc = goc.join(ma);
     let mut t: TacVu = serde_json::from_slice(&std::fs::read(thu_muc.join(SO_TAC_VU)).ok()?).ok()?;
+    {
+        let mut cho = CHUA_GHI.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(i) = cho.iter().position(|x| x.ma == ma) {
+            t = cho[i].clone();
+            if ghi(goc, &t).is_ok() {
+                cho.remove(i);
+            }
+        }
+    }
     if t.tao + HAN_GIU < unix_now_secs() {
         // Chỉ xoá đúng thư mục của tác vụ: `ma` luôn là tên đã kiểm dạng.
         let _ = std::fs::remove_dir_all(&thu_muc);
@@ -417,12 +432,24 @@ async fn gui(state: &AppState, req: Request, duong: &'static str, loai: Option<L
         return Err(sai("«client_task_id» chỉ gồm chữ không dấu, số, «.», «_», «-», dài tối đa 160.", "invalid_task_id"));
     }
 
+    let van_tay = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (loai.ma(), &vao.loi_nhan, &vao.model, vao.anh.len()).hash(&mut h);
+        for a in &vao.anh {
+            a.hash(&mut h);
+        }
+        format!("{:x}", h.finish())
+    };
     let (goc, chu, luc) = (kho_tac_vu(state), chu_cua(&danh_tinh), unix_now_secs());
     let mut t = {
         let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
         let ds = cua(&goc, &chu);
         // Gửi lại cùng mã thì nhận lại đúng tác vụ cũ, không làm hai lần.
         if let Some(cu) = ds.iter().find(|t| !dat.is_empty() && t.id == dat) {
+            if !cu.van_tay.is_empty() && cu.van_tay != van_tay {
+                return Err(LoiApi::new(409, "Mã tác vụ này đã dùng cho yêu cầu khác.", Some("invalid_request_error"), Some("task_id_conflict")));
+            }
             return Ok(cu.json(state));
         }
         if ds.iter().filter(|t| t.trang_thai == TrangThai::Running).count() >= DANG_CHAY_TOI_DA {
@@ -434,7 +461,7 @@ async fn gui(state: &AppState, req: Request, duong: &'static str, loai: Option<L
         let ma = sinh_token();
         let t = TacVu {
             id: if dat.is_empty() { ma[..22].to_string() } else { dat.to_string() },
-            ma, chu, loai, trang_thai: TrangThai::Running, lan_chay: LAN_CHAY.clone(), tao: luc, sua: luc, model: None, tep: vec![], canh_bao: None, loi: None,
+            ma, chu, loai, trang_thai: TrangThai::Running, lan_chay: LAN_CHAY.clone(), tao: luc, sua: luc, model: None, tep: vec![], canh_bao: None, loi: None, van_tay,
         };
         ghi(&goc, &t)?;
         t
@@ -462,7 +489,10 @@ async fn gui(state: &AppState, req: Request, duong: &'static str, loai: Option<L
             Ok(x) => (t.trang_thai, t.model, t.canh_bao, t.tep) = (TrangThai::Success, Some(x.model), x.canh_bao, x.tep.into_iter().map(|(ten, _)| ten.to_string()).collect()),
             Err(e) => (t.trang_thai, t.loi) = (TrangThai::Error, Some(e)),
         }
-        let _ = ghi(&goc, &t);
+        if ghi(&goc, &t).is_err() {
+            tracing::error!(ma = %t.ma, "chưa ghi được trạng thái cuối của tác vụ tạo tệp, giữ trong bộ nhớ và thử lại khi đọc");
+            CHUA_GHI.lock().unwrap_or_else(PoisonError::into_inner).push(t);
+        }
     });
     Ok(dau)
 }
@@ -486,8 +516,12 @@ fn goi_zip(ds: &[(String, &[u8])]) -> Result<Vec<u8>, String> {
 
 /// Việc nặng (đọc, nén ảnh) chạy ngoài luồng phục vụ, lần lượt từng việc.
 async fn nang<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    let _luot = DUNG_TEP.lock().await;
-    tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err("Lỗi khi dựng tệp.".into()))
+    // Khoá đi cùng việc blocking: future bị huỷ thì khoá vẫn giữ tới khi việc thật sự xong.
+    let luot = DUNG_TEP.clone().lock_owned().await;
+    tokio::task::spawn_blocking(move || {
+        let _luot = luot;
+        f()
+    }).await.unwrap_or_else(|_| Err("Lỗi khi dựng tệp.".into()))
 }
 
 const DAN_PPT: &str = "You write slide decks. Reply with ONE JSON object and nothing else:\n\
@@ -502,17 +536,20 @@ struct DeCuong {
     phu: String,
     bia: Option<String>,
     trang: Vec<(pptx::Trang, Option<String>, Option<usize>)>,
+    bi_cat: usize,
 }
 
 fn doc_de_cuong(tin: &Value) -> Option<DeCuong> {
     let v = json_trong_cau(tin)?;
     let chu = |v: &Value, tran: usize| v.as_str().map(|s| s.trim().chars().take(tran).collect::<String>()).filter(|s| !s.is_empty());
-    let trang: Vec<_> = v["slides"].as_array()?.iter().take(TRANG_TOI_DA).filter_map(|t| {
+    let tat_ca = v["slides"].as_array()?;
+    let bi_cat = tat_ca.len().saturating_sub(TRANG_TOI_DA);
+    let trang: Vec<_> = tat_ca.iter().take(TRANG_TOI_DA).filter_map(|t| {
         let y = t["bullets"].as_array().into_iter().flatten().take(10).filter_map(|b| chu(b, 400)).collect();
         let so = t["photo"].as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|n| n.checked_sub(1));
         Some((pptx::Trang { tieu_de: chu(&t["title"], 200)?, y, anh: None }, chu(&t["image"], 1000), so))
     }).collect();
-    (!trang.is_empty()).then_some(DeCuong { ten: chu(&v["title"], 200)?, phu: chu(&v["subtitle"], 300).unwrap_or_default(), bia: chu(&v["cover"], 1000), trang })
+    (!trang.is_empty()).then_some(DeCuong { ten: chu(&v["title"], 200)?, phu: chu(&v["subtitle"], 300).unwrap_or_default(), bia: chu(&v["cover"], 1000), trang, bi_cat })
 }
 
 async fn lam_ppt(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
@@ -553,7 +590,11 @@ async fn lam_ppt(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
             Err(e) => thieu = Some(e),
         }
     }
-    let canh_bao = thieu.map(|e| format!("Tệp thiếu ảnh minh hoạ: {e}"));
+    let mut canh_bao = thieu.map(|e| format!("Tệp thiếu ảnh minh hoạ: {e}"));
+    if dc.bi_cat > 0 {
+        let them = format!("Đề cương có {} trang vượt giới hạn {TRANG_TOI_DA} nên đã bỏ.", dc.bi_cat);
+        canh_bao = Some(canh_bao.map_or(them.clone(), |c| format!("{c} {them}")));
+    }
     nang(move || {
         let trang: Vec<_> = dc.trang.into_iter().map(|t| t.0).collect();
         let tep = pptx::dung(&dc.ten, &dc.phu, bia.as_ref(), &trang)?;

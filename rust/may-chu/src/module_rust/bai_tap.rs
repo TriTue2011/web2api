@@ -182,33 +182,13 @@ fn mot_bai_toan(b: &BaiToan, phep: Phep, lop: u8, kho: DoKho, rng: &mut impl Rng
             let tong = rng.gen_range(day.max(3)..=tran_dung);
             let x = rng.gen_range(1..tong);
             let y = tong - x;
-            (nho.is_none_or(|n| {
-                let (mut a, mut b, mut nho_sang, mut co) = (x, y, 0_u64, false);
-                while a > 0 || b > 0 {
-                    let t = a % 10 + b % 10 + nho_sang;
-                    co |= t >= 10;
-                    nho_sang = u64::from(t >= 10);
-                    a /= 10;
-                    b /= 10;
-                }
-                co == n
-            })).then_some(())?;
+            (nho.is_none_or(|n| (x % 10 + y % 10 >= 10) == n)).then_some(())?;
             cau(format!("Tính: {x} + {y} = ?"), tong.to_string())
         }
         Tru => {
             let x = rng.gen_range(day.max(3)..=tran_dung);
             let y = rng.gen_range(1..x);
-            (nho.is_none_or(|n| {
-                let (mut a, mut b, mut muon, mut co) = (x, y, 0_u64, false);
-                while a > 0 || b > 0 {
-                    let can = b % 10 + muon;
-                    co |= a % 10 < can;
-                    muon = u64::from(a % 10 < can);
-                    a /= 10;
-                    b /= 10;
-                }
-                co == n
-            })).then_some(())?;
+            (nho.is_none_or(|n| (x % 10 < y % 10) == n)).then_some(())?;
             cau(format!("Tính: {x} − {y} = ?"), (x - y).to_string())
         }
         Nhan if b.bang.is_some() || lop <= 3 || kho == DoKho::De => {
@@ -297,7 +277,7 @@ fn cac_so(s: &str) -> Vec<Vec<f64>> {
     static MAU: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[-−]?\d+(?:[.,]\d+)*(?:/\d+(?:[.,]\d+)*)?").expect("mẫu"));
     MAU.find_iter(s).map(|m| {
         let truoc = s[..m.start()].trim_end().chars().next_back();
-        let tru = truoc.is_some_and(|c| c.is_ascii_digit() || c == ')');
+        let tru = truoc.is_some_and(|c| c.is_alphanumeric() || c == ')');
         gia_tri(if tru { m.as_str().trim_start_matches(['-', '−']) } else { m.as_str() })
     }).collect()
 }
@@ -328,11 +308,7 @@ pub(super) fn so_dap_an(dap: &[String], bai: &str) -> SoKhop {
             co_so = true;
             let (cua_bai, dung) = (cac_so(&bai), cac_so(&d));
             // Kết quả đứng cuối bài làm: so đúng ngần ấy số cuối cùng.
-            // Đáp án có đơn vị thì bài làm phải cùng đơn vị (giờ khác phút).
-            let don_vi = |t: &str| t.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
-            let (dv_dung, dv_bai) = (don_vi(&d), don_vi(&bai));
-            let dv_khop = dv_dung.is_empty() || (dv_bai.len() >= dv_dung.len() && dv_bai[dv_bai.len() - dv_dung.len()..] == dv_dung[..]);
-            if dv_khop && cua_bai.len() >= dung.len() && cua_bai[cua_bai.len() - dung.len()..].iter().zip(&dung).all(|(x, y)| x.iter().any(|x| y.iter().any(|y| (x - y).abs() <= 1e-9 * y.abs().max(1.0)))) {
+            if cua_bai.len() >= dung.len() && cua_bai[cua_bai.len() - dung.len()..].iter().zip(&dung).all(|(x, y)| x.iter().any(|x| y.iter().any(|y| (x - y).abs() <= 1e-9 * y.abs().max(1.0)))) {
                 return SoKhop::Dung;
             }
         } else if b.chars().any(char::is_alphanumeric) {
