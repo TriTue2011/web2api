@@ -9,7 +9,6 @@ use chrono::{NaiveDateTime, TimeZone};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::super::tro_ly::NGUOI_NHAN;
 use super::super::{BoiCanh, doc_web};
 use super::{khuon, mot_dong};
 use crate::kho_web::bam_sha256;
@@ -47,8 +46,8 @@ pub(super) struct TinTuc {
     cho_phep_loopback: bool,
     bao: [(&'static str, String); 2],
     khi_tuong: String,
-    /// Mỗi người một danh sách (tiêu đề, địa chỉ), mới nhất ở cuối.
-    da_hien: Mutex<Vec<(String, Vec<(String, String)>)>>,
+    /// Tiêu đề và địa chỉ các bài đã hiện, mới nhất ở cuối.
+    da_hien: Mutex<Vec<(String, String)>>,
 }
 
 /// Giờ đăng: chuẩn RSS («Sat, 26 Dec 2026 09:13:52 +0700»), hoặc kiểu Mỹ theo giờ Việt Nam mà Tuổi Trẻ dùng («12/26/2026 1:03:00 PM»).
@@ -118,20 +117,13 @@ impl TinTuc {
     }
 
     fn trinh_bay(&self, tieu_de: &str, ds: &[Bai], goi_y: &str) -> String {
-        let nguoi = NGUOI_NHAN.try_with(Clone::clone).unwrap_or_default();
-        let mut tat_ca = self.da_hien.lock().unwrap_or_else(PoisonError::into_inner);
-        let i = tat_ca.iter().position(|(k, _)| k == &nguoi).unwrap_or_else(|| {
-            tat_ca.push((nguoi, Vec::new()));
-            tat_ca.len() - 1
-        });
-        let nho = &mut tat_ca[i].1;
+        let mut nho = self.da_hien.lock().unwrap_or_else(PoisonError::into_inner);
         for b in ds {
             nho.retain(|n| n.1 != b.link || n.0 != b.tieu_de);
             nho.push((b.tieu_de.clone(), b.link.clone()));
         }
         let thua = nho.len().saturating_sub(NHO_TOI_DA);
         nho.drain(..thua);
-        drop(tat_ca);
         let muc: Vec<(String, String)> = ds
             .iter()
             .map(|b| {
@@ -184,18 +176,14 @@ impl TinTuc {
             "ghi_chu": "Đây là bản tin cho cả nước: chỉ nói với người dùng là có liên quan khi tiêu đề nêu đúng vùng họ hỏi. Muốn chắc thì gọi doc_tin với tiêu đề và mã cùng thứ tự trong «ma_bai» của chính danh sách này."}))
     }
 
-    /// Chỉ chọn bài đúng cả mã và tiêu đề trong danh sách của người đang hỏi.
+    /// Danh sách dùng chung nên không bao giờ chọn bài chỉ theo tiêu đề.
     pub fn chon_bai(&self, tieu_de: &str, ma: &str) -> Result<String, String> {
         if ma.is_empty() {
             return Err("Thiếu mã bài. Lấy lại danh sách tin rồi chọn.".into());
         }
-        let nguoi = NGUOI_NHAN.try_with(Clone::clone).unwrap_or_default();
         let nho = self.da_hien.lock().unwrap_or_else(PoisonError::into_inner);
         let hoi = tach_tu(tieu_de);
         nho.iter()
-            .find(|(k, _)| k == &nguoi)
-            .into_iter()
-            .flat_map(|(_, ds)| ds)
             .find(|b| bam_sha256(b.1.as_bytes()) == ma && tach_tu(&b.0) == hoi)
             .map(|b| b.1.clone())
             .ok_or_else(|| "Không có bài này trong danh sách vừa hiện. Lấy lại danh sách tin rồi chọn.".into())
@@ -238,34 +226,6 @@ mod tests {
         tin.trinh_bay("Tin", &[Bai { tieu_de: "Tiêu đề mới".into(), ..bai(a) }], "");
         assert_eq!(tin.chon_bai("Tin cùng tiêu đề", &ma_a).expect("tiêu đề trước"), a);
         assert_eq!(tin.chon_bai("Tiêu đề mới", &ma_a).expect("tiêu đề sau"), a);
-    }
-
-    #[tokio::test]
-    async fn nguoi_khac_xem_nhieu_tin_khong_day_mat_bai_vua_hien() {
-        let tin = TinTuc {
-            cho_phep_loopback: false,
-            bao: [("Báo A", String::new()), ("Báo B", String::new())],
-            khi_tuong: String::new(),
-            da_hien: Mutex::new(Vec::new()),
-        };
-        let bai = |i: usize| Bai {
-            tieu_de: format!("Tin thử {i}"), link: format!("https://tin.example/{i}"), luc: 0, nguon: "Báo", tom_tat: String::new(),
-        };
-        let ma = bam_sha256(b"https://tin.example/2");
-        NGUOI_NHAN.scope("kenh-a".into(), async {
-            tin.trinh_bay("Tin", &[bai(1), bai(2)], "");
-        }).await;
-        NGUOI_NHAN.scope("kenh-b".into(), async {
-            for i in 3..=NHO_TOI_DA + 3 {
-                tin.trinh_bay("Tin", &[bai(i)], "");
-            }
-            assert!(tin.chon_bai("Tin thử 2", &ma).is_err());
-        }).await;
-        NGUOI_NHAN.scope("kenh-a".into(), async {
-            assert_eq!(tin.chon_bai("Tin thử 2", &ma).expect("bài thứ hai"), "https://tin.example/2");
-            assert!(tin.chon_bai("Tin thử 1", &ma).is_err());
-            assert!(tin.chon_bai("Tin thử 2", "sai").is_err());
-        }).await;
     }
 
     #[test]
