@@ -139,6 +139,11 @@ async fn may_ngoai(State(thay): State<Arc<Mutex<Vec<String>>>>, yc: Request) -> 
             _ => json!({"generationtime_ms": 0.1}),
         })
         .into_response(),
+        "/v1/forecast" if q("latitude") == "12.5" && q("daily").split(',').any(|k| k == "snowfall_sum") => axum::Json(json!({
+            "current": {"temperature_2m": 3.0},
+            "daily": {"time": ["2026-12-26"], "weather_code": [95], "temperature_2m_min": [-2.0], "temperature_2m_max": [5.0],
+                "precipitation_sum": [12.0], "precipitation_probability_max": [90], "snowfall_sum": [3.5], "wind_gusts_10m_max": [45.0]}
+        })).into_response(),
         "/v1/forecast" if q("forecast_days") == "7" => axum::Json(json!({
             "current": {"temperature_2m": 20.0},
             "daily": {"time": []}
@@ -903,6 +908,28 @@ async fn thoi_tiet_dung_noi_va_khong_doan_noi_trung_ten() {
     assert!(ma == 200 && v["noi"] == "nơi mặc định" && !v.to_string().to_lowercase().contains("đà lạt") && !v.to_string().contains("108"), "{v}");
     let (ma, v) = qt(&c.st, "POST", "/api/modules/tra-cuu/cai", json!({"cau_hinh": {"goc_thu": c.goc, "noi_thoi_tiet": "Nơi gõ sai"}})).await;
     assert!(ma >= 400 && v.to_string().contains("Không thấy nơi này"), "{ma} {v}");
+}
+
+#[tokio::test]
+async fn ngay_dong_van_goi_la_mua() {
+    let c = Canh::dung("").await;
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": "Đà Lạt"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let chu = v["trinh_bay"].as_str().expect("bản tin");
+    assert!(chu.contains("dông") && chu.contains("Khả năng mưa 90%"), "{chu}");
+    assert!(chu.contains("lượng mưa 12 mm"), "{chu}");
+    assert!(!chu.contains("giáng thuỷ"), "{chu}");
+}
+
+#[tokio::test]
+async fn ngay_dong_co_tuyet_khong_goi_tong_giang_thuy_la_mua() {
+    let c = Canh::dung("").await;
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": "12.5, 14.5", "so_ngay": 1})).await;
+    assert_eq!(ma, 200, "{v}");
+    let chu = v["trinh_bay"].as_str().expect("bản tin");
+    assert!(chu.contains("dông") && chu.contains("Khả năng có giáng thuỷ 90%"), "{chu}");
+    assert!(chu.contains("lượng giáng thuỷ 12 mm"), "{chu}");
+    assert!(!chu.contains("lượng mưa") && !chu.contains("Khả năng mưa"), "{chu}");
 }
 
 #[tokio::test]
