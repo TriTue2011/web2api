@@ -146,19 +146,86 @@ pub fn pham_vi_nam_trong_tran(pv: &str, tran: &[String]) -> bool {
     false
 }
 
-/// Phạm vi hiệu lực = GIAO của phạm vi khoá với trần người dùng.
+/// Giao của hai phạm vi: giữ phần hẹp hơn khi bên này bao hàm bên kia. `*` không bao giờ sinh quyền nguy hiểm đích danh,
+/// nên giao của `*` với quyền nguy hiểm là rỗng dù quyền đó nằm ở phía khoá hay phía trần.
+fn giao_cap(pv: &str, tran: &str) -> Option<String> {
+    let (pv_kn, pv_mod) = match pv.split_once('@') {
+        Some((k, m)) => (k, Some(m)),
+        None => (pv, None),
+    };
+    let (tran_kn, tran_mod) = match tran.split_once('@') {
+        Some((k, m)) => (k, Some(m)),
+        None => (tran, None),
+    };
+    let module = match (pv_mod, tran_mod) {
+        (Some(a), Some(b)) if a != b => return None,
+        (Some(a), _) => Some(a),
+        (_, b) => b,
+    };
+    let kn = match (pv_kn, tran_kn) {
+        ("*", "*") => "*",
+        ("*", k) | (k, "*") => {
+            if la_kha_nang_nguy_hiem(k) {
+                return None;
+            }
+            k
+        }
+        (a, b) if a == b => a,
+        (a, b) if b.starts_with(&format!("{a}:")) => b,
+        (a, b) if a.starts_with(&format!("{b}:")) => a,
+        _ => return None,
+    };
+    Some(module.map_or_else(|| kn.to_string(), |m| format!("{kn}@{m}")))
+}
+
+/// Phạm vi hiệu lực = GIAO của phạm vi khoá với trần người dùng, xét từng cặp theo nghĩa của từng phạm vi.
 pub fn giao_pham_vi(pham_vi: &[String], tran: &[String]) -> Vec<String> {
-    if tran.iter().any(|t| t == "*") {
-        return pham_vi.to_vec();
+    let mut ra: Vec<String> = Vec::new();
+    for pv in pham_vi {
+        for t in tran {
+            if let Some(g) = giao_cap(pv, t)
+                && !ra.contains(&g)
+            {
+                ra.push(g);
+            }
+        }
     }
-    if pham_vi.iter().any(|p| p == "*") {
-        return tran.to_vec();
+    ra
+}
+
+/// Một tập quyền có bao hàm phạm vi `s` không (dùng để chống mở rộng qua header thu hẹp).
+fn tap_bao_ham(tap: &[String], s: &str) -> bool {
+    tap.iter().any(|g| giao_cap(s, g).as_deref() == Some(s))
+}
+
+/// Kết hợp các tập quyền độc lập đang áp dụng (khoá, trần chủ, thu hẹp header) thành danh sách hiệu lực:
+/// mỗi mục là một tổ hợp lấy một quyền từ mỗi tập, nối bằng `&`; thao tác được phép khi có một tổ hợp mà
+/// mọi thành phần đều khớp khả năng/module thật. Lấy mọi tổ hợp thay vì chọn một quyền đại diện nên kết quả
+/// không phụ thuộc thứ tự quyền, và điều kiện của `*` vẫn được xét với manifest lúc kiểm, không bị giao sớm
+/// theo danh sách nguy hiểm mặc định làm mất.
+fn ket_hop_cac_tap(cac_tap: &[Vec<String>]) -> Vec<String> {
+    let mut to_hop: Vec<Vec<String>> = vec![Vec::new()];
+    for tap in cac_tap {
+        let mut moi = Vec::new();
+        for co_so in &to_hop {
+            for muc in tap {
+                let mut t = co_so.clone();
+                if !t.contains(muc) {
+                    t.push(muc.clone());
+                }
+                moi.push(t);
+            }
+        }
+        to_hop = moi;
     }
-    pham_vi
-        .iter()
-        .filter(|p| pham_vi_nam_trong_tran(p, tran))
-        .cloned()
-        .collect()
+    let mut ra: Vec<String> = Vec::new();
+    for t in to_hop {
+        let s = t.join("&");
+        if !ra.contains(&s) {
+            ra.push(s);
+        }
+    }
+    ra
 }
 
 /// Kiểm tra quyền `pv` có thoả mãn khả năng `kn` trên `module` hay không.
@@ -168,6 +235,24 @@ pub fn khop_pham_vi(
     module: Option<&str>,
     snapshot: Option<&ThongTinSnapshot>,
 ) -> bool {
+    // Mục hiệu lực dạng `a&b&…` là một tổ hợp lấy một quyền từ mỗi tập độc lập (khoá, trần chủ, thu hẹp):
+    // mọi thành phần phải khớp thao tác/module thật, kẻo `*` lách phân loại nguy hiểm trong manifest.
+    if pv.contains('&') {
+        // Các vế nêu từ hai module khác nhau trở lên (khoá `chat@a`, trần chủ chỉ còn `chat@b`) thì giao
+        // thực tế rỗng: tổ hợp không bao giờ khớp, bất kể nơi gọi có nêu module hay không. Không chặn ở
+        // đây thì kiểm với `module=None` thấy cả hai vế đều khớp khả năng mà cho qua.
+        let mut module_dau: Option<&str> = None;
+        for ve in pv.split('&') {
+            if let Some((_, m)) = ve.split_once('@') {
+                match module_dau {
+                    None => module_dau = Some(m),
+                    Some(dau) if dau != m => return false,
+                    _ => {}
+                }
+            }
+        }
+        return pv.split('&').all(|ve| khop_pham_vi(ve, kn, module, snapshot));
+    }
     let nguy_hiem = la_kha_nang_nguy_hiem_voi_snapshot(kn, module, snapshot);
     if pv == "*" {
         return !nguy_hiem;
@@ -214,6 +299,7 @@ pub fn kiem_tra_pham_vi(
     let co_sao = danh_tinh
         .pham_vi
         .iter()
+        .flat_map(|p| p.split('&'))
         .any(|p| p == "*" || p.split('@').next() == Some("*"));
     let nguy_hiem = cac_kha_nang
         .iter()
@@ -662,8 +748,10 @@ pub fn xac_thuc_bearer(
         return Err(LoiApi::khoa_khach_bi_tat());
     }
 
-    // 3. Áp chính sách chủ nếu khoá gắn với `chu_id`.
-    let pham_vi_goc = if let Some(ref chu_id) = khach.chu_id {
+    // 3. Giữ độc lập tập quyền khoá và trần chủ (nếu khoá gắn với `chu_id`); không giao sớm thành một
+    // danh sách đại diện vì điều kiện của `*` phải xét với manifest của module lúc kiểm thao tác thật.
+    let mut cac_tap: Vec<Vec<String>> = vec![khach.pham_vi.clone()];
+    if let Some(ref chu_id) = khach.chu_id {
         let ds_nd = match kho_xac_thuc.lay_nguoi_dung(cau_hinh) {
             Ok(ds) => ds,
             Err(_) => return Err(LoiApi::khoa_khach_bi_tat()),
@@ -674,13 +762,11 @@ pub fn xac_thuc_bearer(
         if !nd.bat {
             return Err(LoiApi::khoa_khach_bi_tat());
         }
-        giao_pham_vi(&khach.pham_vi, &nd.tran_pham_vi())
-    } else {
-        khach.pham_vi.clone()
-    };
+        cac_tap.push(nd.tran_pham_vi());
+    }
 
-    // 4. Khách chỉ được thu hẹp phạm vi qua `X-Web2api-Scope` hoặc `X-Scope`.
-    let mut pham_vi_hieu_luc = pham_vi_goc.clone();
+    // 4. Khách chỉ được thu hẹp phạm vi qua `X-Web2api-Scope` hoặc `X-Scope`: mỗi phạm vi yêu cầu phải
+    // được mọi tập đang áp dụng bao hàm, rồi thành một tập độc lập nữa khi kiểm thao tác.
     let thu_hep = headers
         .get("x-web2api-scope")
         .or_else(|| headers.get("x-scope"))
@@ -697,19 +783,114 @@ pub fn xac_thuc_bearer(
             .collect();
         if !cac_yeu_cau.is_empty() {
             for s in &cac_yeu_cau {
-                if !pham_vi_nam_trong_tran(s, &pham_vi_goc) {
+                if !cac_tap.iter().all(|tap| tap_bao_ham(tap, s)) {
                     return Err(LoiApi::thieu_pham_vi(format!(
                         "Không thể mở rộng phạm vi vượt quá phạm vi của khoá (thiếu «{s}»)."
                     )));
                 }
             }
-            pham_vi_hieu_luc = cac_yeu_cau;
+            cac_tap.push(cac_yeu_cau);
         }
     }
 
     Ok(DanhTinh {
         loai: LoaiNguoiGoi::Khach,
         id: khach.id.clone(),
-        pham_vi: pham_vi_hieu_luc,
+        pham_vi: ket_hop_cac_tap(&cac_tap),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ds(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn giao_khong_de_sao_giu_quyen_nguy_hiem() {
+        // Trần chỉ còn `*`: quyền ghi đích danh của khoá không còn hiệu lực.
+        assert_eq!(giao_pham_vi(&ds(&["chat", "thiet_bi:ghi"]), &ds(&["*"])), ds(&["chat"]));
+        // Khoá `*`, trần đích danh quyền nguy hiểm: `*` không sinh quyền đó.
+        assert_eq!(giao_pham_vi(&ds(&["*"]), &ds(&["chat", "thiet_bi:ghi"])), ds(&["chat"]));
+        assert_eq!(giao_pham_vi(&ds(&["*"]), &ds(&["*"])), ds(&["*"]));
+        assert_eq!(giao_pham_vi(&ds(&["thiet_bi:ghi@nha"]), &ds(&["thiet_bi:ghi"])), ds(&["thiet_bi:ghi@nha"]));
+    }
+
+    #[test]
+    fn giao_giu_phan_hep_hon_cua_tung_cap() {
+        assert_eq!(giao_pham_vi(&ds(&["chat"]), &ds(&["chat@viettel-ai"])), ds(&["chat@viettel-ai"]));
+        assert_eq!(giao_pham_vi(&ds(&["chat@viettel-ai"]), &ds(&["chat"])), ds(&["chat@viettel-ai"]));
+        assert_eq!(giao_pham_vi(&ds(&["chat@a"]), &ds(&["chat@b"])), Vec::<String>::new());
+        assert_eq!(giao_pham_vi(&ds(&["chat", "anh"]), &ds(&["chat", "anh"])), ds(&["chat", "anh"]));
+    }
+
+    #[test]
+    fn cac_tap_doc_lap_khong_phu_thuoc_thu_tu_quyen() {
+        // Manifest module «nha» đánh dấu thiet_bi:doc là nguy hiểm: `*` không qua, quyền đích danh qua.
+        let mut snap = ThongTinSnapshot::default();
+        snap.catalog.insert(
+            "nha".to_string(),
+            crate::kho::MucCatalog {
+                id: "nha".to_string(),
+                ten: "Nhà".to_string(),
+                tien_to: "nha".to_string(),
+                cung_cap: ds(&["thiet_bi:doc"]),
+                nguy_hiem: ds(&["thiet_bi:doc"]),
+                loai: None,
+                so_do_tim_kiem: Vec::new(),
+                webhook: None,
+                dich_vu_phu: Vec::new(),
+                can_gpu: false,
+            },
+        );
+        let kiem = |cac_tap: &[Vec<String>]| {
+            let dt = DanhTinh { loai: LoaiNguoiGoi::Khach, id: "kk".to_string(), pham_vi: ket_hop_cac_tap(cac_tap) };
+            kiem_tra_pham_vi(&dt, &["thiet_bi:doc"], Some("nha"), Some(&snap)).is_ok()
+        };
+        // Khoá có cả `*` lẫn quyền đích danh, thu hẹp xuống thiet_bi:doc@nha: qua ở cả hai thứ tự.
+        assert!(kiem(&[ds(&["*", "thiet_bi:doc"]), ds(&["thiet_bi:doc@nha"])]));
+        assert!(kiem(&[ds(&["thiet_bi:doc", "*"]), ds(&["thiet_bi:doc@nha"])]));
+        // Khoá chỉ có `*`: thu hẹp không sinh quyền đích danh trước manifest nguy hiểm.
+        assert!(!kiem(&[ds(&["*"]), ds(&["thiet_bi:doc@nha"])]));
+        // Trần chủ chỉ còn `*` chặn quyền ghi đích danh của khoá; trần đích danh thì qua.
+        let dt = DanhTinh {
+            loai: LoaiNguoiGoi::Khach,
+            id: "kk".to_string(),
+            pham_vi: ket_hop_cac_tap(&[ds(&["thiet_bi:ghi"]), ds(&["*"])]),
+        };
+        assert!(kiem_tra_pham_vi(&dt, &["thiet_bi:ghi"], None, None).is_err());
+        // Chống mở rộng header: mọi tập phải bao hàm phạm vi yêu cầu.
+        assert!(tap_bao_ham(&ds(&["*", "thiet_bi:doc"]), "thiet_bi:doc@nha"));
+        assert!(!tap_bao_ham(&ds(&["*"]), "thiet_bi:ghi"));
+        assert!(!tap_bao_ham(&ds(&["chat@b"]), "chat@a"));
+    }
+
+    #[test]
+    fn to_hop_hai_module_khac_nhau_khong_khop() {
+        // Khoá chỉ có `chat@a`, trần chủ chỉ còn `chat@b`: giao thực tế rỗng, đường không nêu
+        // module cũng phải bị chặn, và nêu đúng một trong hai module cũng không qua.
+        let dt = DanhTinh {
+            loai: LoaiNguoiGoi::Khach,
+            id: "kk".to_string(),
+            pham_vi: ket_hop_cac_tap(&[ds(&["chat@a"]), ds(&["chat@b"])]),
+        };
+        assert!(kiem_tra_pham_vi(&dt, &["chat"], None, None).is_err());
+        assert!(kiem_tra_pham_vi(&dt, &["chat"], Some("a"), None).is_err());
+        assert!(kiem_tra_pham_vi(&dt, &["chat"], Some("b"), None).is_err());
+        // Một vế không nêu module thì vẫn được như cũ; hai vế cùng một module cũng vậy.
+        let dt = DanhTinh {
+            loai: LoaiNguoiGoi::Khach,
+            id: "kk".to_string(),
+            pham_vi: ket_hop_cac_tap(&[ds(&["chat@a"]), ds(&["chat"])]),
+        };
+        assert!(kiem_tra_pham_vi(&dt, &["chat"], None, None).is_ok());
+        let dt = DanhTinh {
+            loai: LoaiNguoiGoi::Khach,
+            id: "kk".to_string(),
+            pham_vi: ket_hop_cac_tap(&[ds(&["chat@a"]), ds(&["*@a"])]),
+        };
+        assert!(kiem_tra_pham_vi(&dt, &["chat"], None, None).is_ok());
+    }
 }
