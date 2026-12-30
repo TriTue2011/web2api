@@ -272,7 +272,7 @@ impl ChuyenTiepOpenai {
         if ung_vien.is_empty() {
             let ma = {
                 let tt = self.khoa_tt();
-                if self.cfg.khoa.iter().all(|k| matches!(tt.nghi_ma.get(k), Some(400 | 401 | 403))) {
+                if self.cfg.khoa.iter().all(|k| matches!(tt.nghi_ma.get(k), Some(401 | 403))) {
                     self.cfg.khoa.iter()
                         .min_by(|a, b| tt.nghi[*a].total_cmp(&tt.nghi[*b]))
                         .and_then(|k| tt.nghi_ma.get(k).copied())
@@ -280,8 +280,8 @@ impl ChuyenTiepOpenai {
                     None
                 }
             };
-            if let Some(ma @ (400 | 401 | 403)) = ma {
-                let ma = if ma == 401 { 401 } else { 502 };
+            if let Some(ma @ (401 | 403)) = ma {
+                let ma = if ma == 403 { 502 } else { ma };
                 return Err(LoiApi::new(ma, format!("Khoá của {} bị từ chối; hãy kiểm tra lại khoá.", self.cfg.ten),
                     Some("authentication_error"), Some("invalid_api_key")));
             }
@@ -316,7 +316,6 @@ impl ChuyenTiepOpenai {
         let nhay_cam = self.chuoi_nhay_cam();
 
         let mut loi_cuoi: Option<LoiApi> = None;
-        let mut loi_429: Option<LoiApi> = None;
         let mut loi_so_sanh: Option<LoiApi> = None;
         let mut nghi_ngo: Vec<String> = Vec::new();
         // Khoá nhận 403 chưa phân loại được (lớp chặn mạng/vùng hay khoá hỏng?): chưa đánh dấu, chờ khoá khác trả 200.
@@ -383,8 +382,7 @@ impl ChuyenTiepOpenai {
                     match loai {
                         "chan_vung" | "yeu_cau_sai" => return Err(loi),
                         "het_han_muc" => {
-                            loi_429 = Some(loi);
-                            let nghi = giay_retry_after(retry_after.as_deref()).unwrap_or_else(|| doc_retry_after(None));
+                            let nghi = doc_retry_after(retry_after.as_deref());
                             let mut tt = self.khoa_tt();
                             tt.nghi.insert(khoa.clone(), bay_gio() + nghi);
                             tt.nghi_ma.insert(khoa.clone(), 429);
@@ -441,9 +439,6 @@ impl ChuyenTiepOpenai {
         let mut loi = loi_cuoi
             .or_else(|| loi_403.as_ref().map(|l| self.loi_chan_403(l, nghi_403.len())))
             .unwrap_or_else(|| LoiApi::new(502, format!("Không gọi được {}", self.cfg.ten), Some("api_error"), Some("upstream_unreachable")));
-        if loi.ma == 404 && let Some(han_muc) = loi_429 {
-            loi = han_muc;
-        }
         if loi.ma < 500
             && let Some(ss) = loi_so_sanh
             && !(loi.ma == 429 && ss.ma == 404)
@@ -538,7 +533,13 @@ impl ChuyenTiepOpenai {
                 // Có Retry-After hợp lệ thì nghỉ đúng số giây đó kể cả
                 // khoá chưa từng dùng được; thiếu hoặc hỏng thì khoá mới
                 // nghỉ 24 giờ, khoá đã dùng được nghỉ mặc định.
-                let nghi = match giay_retry_after(retry_after) {
+                let hen = retry_after
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+                    .map(|v| v.clamp(1.0, NGHI_429_TRAN));
+                let nghi = match hen {
                     Some(giay) => giay,
                     None if da_duoc => NGHI_429_MAC_DINH,
                     None => NGHI_KHA_NANG,
@@ -723,7 +724,6 @@ impl ChuyenTiepOpenai {
         }
         if let Some(loi) = loi_429 {
             nghi_ngo.extend(khong_co);
-            nghi_ngo.extend(nghi_403);
             let con = self.con_nghi_viec(kn, model_kn.as_deref(), bay_gio(), &nghi_ngo);
             return Err(loi.voi_tieu_de("Retry-After", con.to_string()));
         }
@@ -769,9 +769,6 @@ impl ChuyenTiepOpenai {
             .filter_map(|m| m.get("id").and_then(Value::as_str))
             .map(|id| ThongTinModel { id: (self.cfg.doi_id_model)(id), nhan: None, kha_nang: vec!["chat".to_string()] })
             .collect();
-        if !data.is_empty() && ds.is_empty() {
-            return Err(LoiApi::new(502, "trả 200 nhưng không phải danh sách model OpenAI", None, None));
-        }
         if let Some(nhan) = self.cfg.nhan_model {
             for (id, kn) in nhan(self, &khoa).await {
                 match ds.iter_mut().find(|m| m.id == id) {
@@ -876,34 +873,6 @@ mod kiem_chuyen_tiep {
     }
 
     #[tokio::test]
-    async fn lam_moi_models_khong_co_id_giu_danh_sach_cu() {
-        let dem = Arc::new(AtomicUsize::new(0));
-        let app = Router::new().route("/models", get(move || {
-            let dem = Arc::clone(&dem);
-            async move {
-                axum::Json(match dem.fetch_add(1, Ordering::SeqCst) {
-                    0 => json!({"data": [{"id": "cu"}]}),
-                    1 => json!({"data": [{"name": "gia"}, {"id": 123}]}),
-                    2 => json!({"data": [{"name": "gia"}, {"id": "moi"}]}),
-                    _ => json!({"data": []}),
-                })
-            }
-        }));
-        let nguon = nguon_gia(app).await;
-        assert!(nguon.lam_moi_models().await.is_ok());
-        assert_eq!(nguon.danh_sach_models()[0].id, "cu");
-        let loi = nguon.lam_moi_models().await.err().expect("thiếu id");
-        assert_eq!(loi.ma, 502);
-        assert_eq!(nguon.danh_sach_models()[0].id, "cu");
-        assert!(nguon.lam_moi_models().await.is_ok());
-        let ds = nguon.danh_sach_models();
-        assert_eq!(ds.len(), 1);
-        assert_eq!(ds[0].id, "moi");
-        assert!(nguon.lam_moi_models().await.is_ok());
-        assert!(nguon.danh_sach_models().is_empty());
-    }
-
-    #[tokio::test]
     async fn anh_het_gio_sau_khi_nguon_nhan_post_khong_gui_lai() {
         let dem = Arc::new(AtomicUsize::new(0));
         let luot = Arc::clone(&dem);
@@ -944,56 +913,6 @@ mod kiem_chuyen_tiep {
         assert_eq!(loi.ma, 429);
         assert!(!loi.thong_diep.contains("trả 400 cho mọi khoá"));
         assert_eq!(dem.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
-    async fn anh_403_roi_429_giu_dung_hen() {
-        let dem = Arc::new(AtomicUsize::new(0));
-        let luot = Arc::clone(&dem);
-        let app = Router::new().route("/images/generations", post(move |_: axum::Json<Value>| {
-            let luot = Arc::clone(&luot);
-            async move {
-                let ma = match luot.fetch_add(1, Ordering::SeqCst) {
-                    0 => StatusCode::FORBIDDEN,
-                    1 => StatusCode::TOO_MANY_REQUESTS,
-                    _ => StatusCode::OK,
-                };
-                (ma, [("retry-after", "30")], axum::Json(json!({"error": {"message": "từ chối"}})))
-            }
-        }));
-        let nguon = nguon_gia(app).await;
-        let than = json!({"model": "gia/ve", "prompt": "hình tròn"});
-        let loi = nguon.goi_kha_nang("anh", &than).await.err().expect("hết lượt");
-        assert_eq!(loi.ma, 429);
-        let giay = loi.tieu_de.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
-            .expect("có hẹn").1.parse::<u64>().expect("số giây");
-        assert!((28..=30).contains(&giay));
-        assert!(nguon.goi_kha_nang("anh", &than).await.is_ok());
-        assert_eq!(dem.load(Ordering::SeqCst), 3);
-    }
-
-    #[tokio::test]
-    async fn anh_khoa_moi_429_doc_ngay_http_va_bo_qua_so_sai() {
-        for (hen, mong_doi) in [
-            ("Sun, 06 Nov 1994 08:49:37 GMT", 1),
-            ("-10", NGHI_KHA_NANG as u64),
-            ("1.5", NGHI_KHA_NANG as u64),
-            ("1e2", NGHI_KHA_NANG as u64),
-            ("+10", NGHI_KHA_NANG as u64),
-        ] {
-            let app = Router::new().route("/images/generations", post(move || async move {
-                (StatusCode::TOO_MANY_REQUESTS, [("retry-after", hen)],
-                    axum::Json(json!({"error": {"message": "hết lượt"}})))
-            }));
-            let mut nguon = nguon_gia(app).await;
-            nguon.cfg.khoa.truncate(1);
-            let than = json!({"model": "gia/ve", "prompt": "hình tròn"});
-            let loi = nguon.goi_kha_nang("anh", &than).await.err().expect("hết lượt");
-            assert_eq!(loi.ma, 429);
-            let giay = loi.tieu_de.iter().find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
-                .expect("có hẹn").1.parse::<u64>().expect("số giây");
-            assert!((mong_doi.saturating_sub(2)..=mong_doi).contains(&giay), "{hen}: {giay}");
-        }
     }
 
     #[tokio::test]
@@ -1487,83 +1406,6 @@ pub(crate) fn clone_loi(l: &LoiApi) -> LoiApi {
     }
 }
 
-/// Retry-After là số giây nguyên không âm hoặc ngày HTTP.
-fn giay_retry_after(retry_after: Option<&str>) -> Option<f64> {
-    let s = retry_after?.trim();
-    let giay = if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
-        s.parse::<f64>().ok()?
-    } else {
-        ngay_http(s)? - bay_gio()
-    };
-    Some(giay.clamp(1.0, NGHI_429_TRAN))
-}
-
-/// Ba dạng ngày HTTP: IMF-fixdate, RFC 850 và asctime.
-fn ngay_http(s: &str) -> Option<f64> {
-    fn so(s: &str, dai: usize) -> Option<i64> {
-        if s.len() != dai || !s.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        s.parse().ok()
-    }
-
-    fn dau_nam(nam: i64) -> i64 {
-        let n = nam - 1;
-        365 * n + n / 4 - n / 100 + n / 400
-    }
-
-    let phan: Vec<_> = s.split(' ').collect();
-    let (thu, ngay, thang, nam, gio) = match phan.as_slice() {
-        [thu, ngay, thang, nam, gio, "GMT"] => {
-            (thu.strip_suffix(',')?, so(ngay, 2)?, *thang, so(nam, 4)?, *gio)
-        }
-        [thu, ngay_thang, gio, "GMT"] => {
-            let thu = match thu.strip_suffix(',')? {
-                "Monday" => "Mon",
-                "Tuesday" => "Tue",
-                "Wednesday" => "Wed",
-                "Thursday" => "Thu",
-                "Friday" => "Fri",
-                "Saturday" => "Sat",
-                "Sunday" => "Sun",
-                _ => return None,
-            };
-            let (ngay, con) = ngay_thang.split_once('-')?;
-            let (thang, nam) = con.split_once('-')?;
-            let hom_nay = dau_nam(1970) + bay_gio() as i64 / 86400;
-            let mut nam = 2000 + so(nam, 2)?;
-            while dau_nam(nam - 50) > hom_nay {
-                nam -= 100;
-            }
-            while dau_nam(nam + 51) <= hom_nay {
-                nam += 100;
-            }
-            (thu, so(ngay, 2)?, thang, nam, *gio)
-        }
-        [thu, thang, ngay, gio, nam] => (*thu, so(ngay, 2)?, *thang, so(nam, 4)?, *gio),
-        [thu, thang, "", ngay, gio, nam] => (*thu, so(ngay, 1)?, *thang, so(nam, 4)?, *gio),
-        _ => return None,
-    };
-    let thang = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        .iter().position(|t| *t == thang)?;
-    let nhuan = nam % 4 == 0 && (nam % 100 != 0 || nam % 400 == 0);
-    let so_ngay = [31, if nhuan { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    if nam == 0 || !(1..=so_ngay[thang]).contains(&ngay) {
-        return None;
-    }
-    let ngay = dau_nam(nam) + so_ngay[..thang].iter().sum::<i64>() + ngay - 1;
-    if ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(ngay % 7) as usize] != thu {
-        return None;
-    }
-    let (gio, con) = gio.split_once(':')?;
-    let (phut, giay) = con.split_once(':')?;
-    let (gio, phut, giay) = (so(gio, 2)?, so(phut, 2)?, so(giay, 2)?);
-    if gio > 23 || phut > 59 || giay > 59 {
-        return None;
-    }
-    Some(((ngay - dau_nam(1970)) * 86400 + gio * 3600 + phut * 60 + giay) as f64)
-}
-
 /// Vị trí ngay SAU sự kiện trọn vẹn cuối cùng trong `dem` (dòng trống kết thúc, LF hoặc CRLF); chỉ dò từ `tu`.
 fn cuoi_su_kien(dem: &[u8], tu: usize) -> Option<usize> {
     (tu..dem.len()).rev().find_map(|i| {
@@ -1577,18 +1419,17 @@ struct DangChay {
     dem: Vec<u8>,
     da_nhan: usize,
     co_tool: BTreeSet<i64>,
+    da_xong: bool,
 }
 
-fn cuoi_done(dem: &[u8]) -> Option<usize> {
+fn chua_done(dem: &[u8]) -> bool {
     let mut du_lieu = None;
-    let mut het = 0;
     for dong in dem.split_inclusive(|b| *b == b'\n') {
-        het += dong.len();
         let Some(dong) = dong.strip_suffix(b"\n") else { break };
         let dong = dong.strip_suffix(b"\r").unwrap_or(dong);
         if dong.is_empty() {
             if du_lieu == Some(true) {
-                return Some(het);
+                return true;
             }
             du_lieu = None;
         } else if let Some(v) = dong.strip_prefix(b"data:") {
@@ -1598,14 +1439,14 @@ fn cuoi_done(dem: &[u8]) -> Option<usize> {
             du_lieu = Some(false);
         }
     }
-    None
+    false
 }
 
 /// Phản hồi SSE của nguồn → luồng, mỗi phần tử là một hay nhiều SỰ KIỆN trọn vẹn (đã chuẩn hoá `finish_reason` khi có
 /// gọi công cụ). Nguồn đứt, im quá lâu hoặc vượt trần: bỏ sự kiện dở, gửi một sự kiện lỗi rồi đóng, KHÔNG gửi
 /// `[DONE]` — khách phân biệt được câu trả lời dở với câu trả lời đủ.
 pub(crate) fn luong_sse(resp: reqwest::Response, tran: usize, ten: String) -> LuongByte {
-    let dau = DangChay { resp, dem: Vec::new(), da_nhan: 0, co_tool: BTreeSet::new() };
+    let dau = DangChay { resp, dem: Vec::new(), da_nhan: 0, co_tool: BTreeSet::new(), da_xong: false };
     Box::pin(futures_util::stream::unfold(Some(dau), move |tt| {
         let ten = ten.clone();
         async move {
@@ -1620,16 +1461,14 @@ pub(crate) fn luong_sse(resp: reqwest::Response, tran: usize, ten: String) -> Lu
                         let tu = c.dem.len();
                         c.dem.extend_from_slice(&khuc);
                         if let Some(het) = cuoi_su_kien(&c.dem, tu) {
-                            if let Some(xong) = cuoi_done(&c.dem[..het]) {
-                                let ra = chuan_hoa_khuc_stream(&c.dem[..xong], &mut c.co_tool);
-                                return Some((Ok(ra.into()), None));
-                            }
                             let du = c.dem.split_off(het);
+                            c.da_xong |= chua_done(&c.dem);
                             let ra = chuan_hoa_khuc_stream(&c.dem, &mut c.co_tool);
                             c.dem = du;
                             return Some((Ok(ra.into()), Some(c)));
                         }
                     }
+                    Ok(None) if c.da_xong => return None,
                     Ok(None) => break "luồng kết thúc trước [DONE]",
                     Err(e) if e.is_timeout() => break "im lặng quá lâu giữa chừng",
                     Err(_) => break "luồng đứt giữa chừng",

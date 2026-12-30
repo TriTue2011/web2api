@@ -409,3 +409,55 @@ async fn anh_mat_vi_tri_va_cam_duoc_tep_ra_ngoai() {
     assert_eq!(qt(&st, "POST", "/v1/chat/completions", hoi(json!("chào"))).await.0, 503);
     assert_eq!(so.lock().expect("khoá").len(), truoc);
 }
+
+#[tokio::test]
+async fn khong_gui_dia_chi_anh_chua_go_thong_tin_an() {
+    let (_tam, st, so, _) = dung().await;
+    let url = "https://anh.invalid/anh-gia.jpg";
+    for anh in [json!({"url": url}), json!(url)] {
+        let than = hoi(json!([{"type": "text", "text": "xem ảnh"}, {"type": "image_url", "image_url": anh}]));
+        let (ma, v) = qt(&st, "POST", "/v1/chat/completions", than).await;
+        assert_eq!((ma, v["error"]["code"].as_str()), (400, Some("image_metadata")), "{v}");
+        assert!(!v.to_string().contains(url));
+    }
+    assert!(so.lock().expect("khoá").is_empty(), "không chuyển địa chỉ cho AI");
+    assert_eq!(qt(&st, "POST", "/v1/chat/completions", hoi(json!(url))).await.0, 200, "địa chỉ trong văn bản không phải ảnh đính kèm");
+}
+
+#[tokio::test]
+async fn thu_khi_tat_che_chu_giong_noi_dung_gui_di() {
+    let (_tam, st, so, _) = dung().await;
+    let chu = "đọc cụm giả";
+    assert_eq!(qt(&st, "PUT", "/api/rieng-tu", json!({"che_chu": false, "tu_rieng": ["cụm giả"]})).await.0, 200);
+    let (ma, v) = qt(&st, "POST", "/api/rieng-tu/thu", json!({"van_ban": chu})).await;
+    assert_eq!(ma, 200);
+    assert_eq!(v, json!({"gui_di": chu, "da_che": {}}));
+    assert_eq!(qt(&st, "POST", "/v1/chat/completions", hoi(json!(chu))).await.0, 200);
+    assert_eq!(serde_json::from_str::<Value>(&cuoi(&so)).expect("JSON")["messages"][0]["content"], v["gui_di"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hai_luot_doi_rieng_tu_khong_ghi_de_nhau() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    for i in 0..20 {
+        let cum = format!("cụm giả {i}");
+        assert_eq!(qt(&st, "PUT", "/api/rieng-tu", json!({"che_chu": true, "tep_ra_ngoai": true, "tu_rieng": []})).await.0, 200);
+        let cho = Arc::new(tokio::sync::Barrier::new(2));
+        let doi = |than: Value| {
+            let st = st.clone();
+            let cho = cho.clone();
+            tokio::spawn(async move {
+                cho.wait().await;
+                qt(&st, "PUT", "/api/rieng-tu", than).await.0
+            })
+        };
+        let a = doi(json!({"che_chu": false}));
+        let b = doi(json!({"tu_rieng": [cum]}));
+        assert_eq!(a.await.expect("đổi che chữ"), 200);
+        assert_eq!(b.await.expect("đổi cụm riêng"), 200);
+        let (ma, v) = qt(&st, "GET", "/api/rieng-tu", Value::Null).await;
+        assert_eq!(ma, 200);
+        assert_eq!(v, json!({"che_chu": false, "tep_ra_ngoai": true, "tu_rieng": [cum]}));
+    }
+}
