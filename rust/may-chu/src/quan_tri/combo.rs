@@ -855,6 +855,8 @@ fn phan_giai_buoc(
     snap_rs: &SnapshotSoModule,
     model: &str,
 ) -> Result<(String, Option<String>), &'static str> {
+    let model_chay = snap.model_chay(model);
+    let model = model_chay.as_str();
     let mut kq = chon_module_cho_model(snap_rs, model, &[]);
     if let KetQuaChonModule::Ok { ref id, .. } = kq
         && let Some(cd) = snap.model_cai_dat.get(id)
@@ -882,6 +884,7 @@ fn model_co_trong_so(snap: &ThongTinSnapshot, mod_id: &str, tien_to: Option<&str
     let tt = tien_to
         .or_else(|| snap.catalog.get(mod_id).map(|c| c.tien_to.as_str()))
         .or_else(|| snap.tu_xa.get(mod_id).map(|t| t.tien_to.as_str()))?;
+    let model = snap.model_chay(model);
     let tim_thay = ds.iter().any(|m| m.con && ten_model_day_du(tt, &m.id) == model);
     Some(tim_thay)
 }
@@ -1800,6 +1803,12 @@ pub(super) async fn chay_buoc(
     let mut co_remote_bo_qua_stream = false;
     let mut loi_pham_vi: Option<LoiApi> = None;
 
+    // Dùng cùng mã khi kiểm bước và khi ghi thân gửi đi, không sửa combo đã lưu.
+    let mut buoc_chay = cac_buoc.to_vec();
+    for b in &mut buoc_chay {
+        b.model = snap.model_chay(&b.model);
+    }
+    let cac_buoc = buoc_chay.as_slice();
     for (idx, b) in cac_buoc.iter().enumerate() {
         let so_buoc = idx + 1_usize;
         if !b.bat {

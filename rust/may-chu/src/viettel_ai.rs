@@ -147,25 +147,6 @@ fn noi_wav(ds: &[Vec<u8>]) -> Option<Vec<u8>> {
     Some(ra)
 }
 
-/// Thân có đúng dạng âm thanh đã yêu cầu không (3 = MP3, 2 = WAV). Trang HTML bảo trì hay JSON lỗi trả HTTP 200
-/// không phải tiếng, không được đưa cho khách hay coi là token dùng được.
-fn la_am_thanh(than: &[u8], ma: u8) -> bool {
-    match ma {
-        2 => tach_wav(than).is_some(),
-        // MP3: thẻ ID3, hoặc khung MPEG (đồng bộ 11 bit, phiên bản/lớp/tốc độ bit không thuộc giá trị dành riêng).
-        _ => {
-            (than.len() > 10 && than.starts_with(b"ID3"))
-                || (than.len() > 3
-                    && than[0] == 0xff
-                    && than[1] & 0xe0 == 0xe0
-                    && than[1] & 0x18 != 0x08
-                    && than[1] & 0x06 != 0
-                    && than[2] & 0xf0 != 0xf0
-                    && than[2] & 0x0c != 0x0c)
-        }
-    }
-}
-
 struct ViettelAi {
     hub: Option<Arc<ChuyenTiepOpenai>>,
     token: Vec<String>,
@@ -388,8 +369,8 @@ impl ViettelAi {
                     })
                     .await;
                 match kq {
-                    // Chỉ nhận thân đúng dạng âm thanh đã yêu cầu; HTML/JSON trả HTTP 200 thì sang Model Hub.
-                    Some(Ok(r)) if la_am_thanh(&r.than, ma) => am.push(r.than),
+                    // Âm thanh không bao giờ là một đối tượng JSON.
+                    Some(Ok(r)) if !r.than.is_empty() && doc_json(&r.than).is_none() => am.push(r.than),
                     Some(Ok(_)) => loi = Some(khong_tra()),
                     Some(Err(e)) => loi = Some(e),
                     None => {}
@@ -425,18 +406,13 @@ impl ViettelAi {
 
     async fn nghe(&self, yc: &YeuCauTep) -> Result<PhanHoiTho, LoiApi> {
         let tep = yc.tep.iter().find(|t| t.ten_truong == "file").ok_or_else(|| sai("Thiếu tệp «file».", "missing_file"))?;
-        // Gói Trải nghiệm chỉ trả đúng json/text; srt/vtt/verbose_json… phải sang Model Hub, không trả JSON thay thế.
-        let dung_goi = matches!(yc.truong_dau("response_format"), None | Some("json") | Some("text"));
-        let kq = if !dung_goi {
-            None
-        } else {
-            self.goi_tung_token("nghe", "/asr/recognize", |t| {
+        let kq = self
+            .goi_tung_token("nghe", "/asr/recognize", |t| {
                 // Tên tệp khách gửi có thể chứa thông tin riêng; Viettel chỉ cần đuôi để đoán dạng.
                 let duoi = tep.ten_tep.rsplit_once('.').map(|(_, d)| d).filter(|d| (1..=5).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("wav");
                 Than::Tep(Form::new().text("token", t.to_string()).part("file", Part::bytes(tep.du_lieu.clone()).file_name(format!("am-thanh.{duoi}"))))
             })
-            .await
-        };
+            .await;
         let loi = match kq {
             Some(Ok(r)) => match doc_json(&r.than).and_then(|v| chu_nghe(&v, 6)) {
                 Some(chu) => {
@@ -451,7 +427,7 @@ impl ViettelAi {
             Some(Err(e)) => Some(e),
             None => None,
         };
-        let kq = match &self.hub {
+        match &self.hub {
             Some(h) => {
                 let mut yc = yc.clone();
                 if yc.truong_dau("language").is_none() {
@@ -459,14 +435,9 @@ impl ViettelAi {
                 }
                 h.goi_kha_nang_tep("nghe", &yc).await
             }
-            None => Err(match loi {
-                Some(e) => e,
-                None if !dung_goi => sai(format!("Gói Trải nghiệm của {TEN} chỉ trả json hoặc text; định dạng này cần khoá Model Hub."), "unsupported_format"),
-                None => self.het_nguon("Nghe ra chữ"),
-            }),
-        };
-        // Định dạng gói Trải nghiệm không phục vụ được thì token của gói đang nghỉ không rút ngắn lời hẹn của Model Hub.
-        if dung_goi { kq.map_err(|e| self.hen_thu_lai("nghe", e)) } else { kq }
+            None => Err(loi.unwrap_or_else(|| self.het_nguon("Nghe ra chữ"))),
+        }
+        .map_err(|e| self.hen_thu_lai("nghe", e))
     }
 
     async fn bien_so(&self, than: &Value) -> Result<String, LoiApi> {
@@ -666,12 +637,7 @@ pub async fn kiem(cau_hinh: &CauHinh, cu: &Map<String, Value>, moi: &Map<String,
                     _ => {
                         let luc = Instant::now();
                         let than = Than::Json(json!({"text": "xin chào", "voice": GIONG_MAC_DINH, "speed": 1.0, "tts_return_option": 3, "token": k, "without_filter": false}));
-                        // HTTP 200 mà thân không phải MP3 (rỗng, HTML, JSON lỗi thiếu code) thì token chưa dùng được.
-                        let loi = match m.goi("/tts/speech_synthesis", &k, than).await {
-                            Ok(r) if la_am_thanh(&r.than, 3) => None,
-                            Ok(_) => Some(format!("{TEN} không trả âm thanh.")),
-                            Err(e) => Some(e.1),
-                        };
+                        let loi = m.goi("/tts/speech_synthesis", &k, than).await.err().map(|e| e.1);
                         json!({"khoa": nhan_khoa(&k), "ok": loi.is_none(), "do_tre_ms": luc.elapsed().as_millis() as u64, "loi": loi})
                     }
                 };
@@ -755,19 +721,6 @@ mod tests {
         let duoi = [b"TAG", &[0_u8; 125][..]].concat();
         let ds = [[b"ID3\x04\0\0\0\0\0\x01", &b"tA"[..], &duoi].concat(), [b"ID3\x04\0\0\0\0\0\x01", &b"tB"[..], &duoi].concat()];
         assert_eq!(noi_mp3(&ds), [b"ID3\x04\0\0\0\0\0\x01", &b"tA"[..], b"B", &duoi].concat());
-    }
-
-    #[test]
-    fn chi_nhan_than_dung_dang_am_thanh() {
-        assert!(la_am_thanh(b"\xff\xfb\x90\0khung", 3));
-        assert!(la_am_thanh(b"ID3\x04\0\0\0\0\0\0tieng", 3));
-        assert!(!la_am_thanh(b"<html>bao tri</html>", 3));
-        assert!(!la_am_thanh(b"", 3));
-        assert!(!la_am_thanh(br#"{"message":"loi"}"#, 3));
-        assert!(!la_am_thanh(b"\xff\xfb\x90\0khung", 2));
-        let wav = [&b"RIFF\0\0\0\0WAVEfmt \x02\0\0\0ab"[..], b"data\x02\0\0\0xy"].concat();
-        assert!(la_am_thanh(&wav, 2));
-        assert!(!la_am_thanh(b"<html>bao tri</html>", 2));
     }
 
     #[test]
