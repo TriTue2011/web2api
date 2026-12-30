@@ -95,11 +95,12 @@ pub struct MucCatalog {
     pub can_gpu: bool,
 }
 
-/// Cài đặt bật/tắt và mặc định model cho một module trong `model.json`.
+/// Cài đặt bật/tắt, mặc định và mức suy nghĩ trong `model.json`.
 #[derive(Debug, Clone, Default)]
 pub struct CaiDatModelModule {
     pub tat: Vec<String>,
     pub mac_dinh: BTreeMap<String, String>,
+    pub muc: BTreeMap<String, String>,
 }
 
 /// Một mục model đọc từ `model_so.json`.
@@ -183,11 +184,118 @@ pub struct ThongTinSnapshot {
     pub tu_xa: BTreeMap<String, MucTuXa>,
     pub dang_chay: BTreeSet<String>,
     pub model_cai_dat: BTreeMap<String, CaiDatModelModule>,
+    pub loi_model: Option<String>,
     pub model_so: BTreeMap<String, Vec<MucModelSo>>,
     pub combos: BTreeMap<String, MucCombo>,
 }
 
+/// Nhận nhóm từ các mã còn trong sổ, xếp mức từ cao xuống thấp.
+pub(crate) fn nhom_muc<'a>(
+    ds: &[MucModelSo],
+    tien_to: &str,
+    ma: &'a str,
+) -> Option<(&'a str, Vec<&'static str>)> {
+    const CAC_MUC: [&str; 4] = ["xhigh", "high", "medium", "low"];
+    let co = |id: &str| ds.iter().any(|m| {
+        m.con && m.id.strip_prefix(tien_to).unwrap_or(&m.id) == id
+    });
+    let goc = if co(ma) {
+        let (goc, muc) = ma.rsplit_once('-')?;
+        if goc.is_empty() || !CAC_MUC.contains(&muc) || co(goc) {
+            return None;
+        }
+        goc
+    } else {
+        ma
+    };
+    let cac_muc: Vec<_> = CAC_MUC.into_iter()
+        .filter(|muc| co(&format!("{goc}-{muc}")))
+        .collect();
+    (cac_muc.len() >= 2).then_some((goc, cac_muc))
+}
+
 impl ThongTinSnapshot {
+    /// Chọn mã chạy, giữ nguyên model thường và mã lạ.
+    pub(crate) fn model_chay(&self, model: &str) -> String {
+        use chon_model_rs::thuan::{KetQuaChonModule, chon_module_cho_model};
+
+        let snap_rs = self.thanh_snapshot_chon_model();
+        let KetQuaChonModule::Ok { id, .. } = chon_module_cho_model(&snap_rs, model, &[]) else {
+            return model.to_string();
+        };
+        let Some(tt) = self.catalog.get(&id).map(|m| m.tien_to.as_str())
+            .or_else(|| self.tu_xa.get(&id).map(|m| m.tien_to.as_str()))
+        else {
+            return model.to_string();
+        };
+        let tien_to = format!("{tt}/");
+        let ma = model.strip_prefix(&tien_to).unwrap_or(model);
+        let cd = self.model_cai_dat.get(&id);
+        let tat = |m: &str| cd.is_some_and(|c| c.tat.iter().any(|t| {
+            t.strip_prefix(&tien_to).unwrap_or(t) == m
+        }));
+        let nhom = self.model_so.get(&id).and_then(|ds| nhom_muc(ds, &tien_to, ma));
+        if let Some((goc, cac_muc)) = nhom {
+            let day_du = format!("{tien_to}{goc}");
+            let da_luu = cd.and_then(|c| c.muc.get(goc).or_else(|| c.muc.get(&day_du)));
+            let bat = |muc: &&str| !tat(&format!("{goc}-{muc}"));
+            let muc = if ma != goc && da_luu.is_none() {
+                ma.strip_prefix(goc).and_then(|duoi| duoi.strip_prefix('-'))
+            } else {
+                da_luu.map(String::as_str).filter(|m| cac_muc.contains(m))
+                    .or_else(|| cd.and_then(|c| c.mac_dinh.values().find_map(|m| {
+                        let m = m.strip_prefix(&tien_to).unwrap_or(m);
+                        cac_muc.iter().copied().find(|muc| bat(muc) && m == format!("{goc}-{muc}"))
+                    })))
+                    .or_else(|| cac_muc.iter().copied().find(|m| *m == "high" && bat(m)))
+                    .or_else(|| cac_muc.iter().copied().find(bat))
+            };
+            let muc = muc.unwrap_or(cac_muc[0]);
+            format!("{tien_to}{goc}-{muc}")
+        } else {
+            model.to_string()
+        }
+    }
+
+    pub(crate) fn doi_model_trong_than(&self, than: &mut Value) {
+        if let Some(Value::String(model)) = than.get_mut("model") {
+            *model = self.model_chay(model);
+        }
+    }
+
+    /// Kiểm mã chạy và mã gốc bằng danh sách tắt đã lưu.
+    pub(crate) fn kiem_model_bat(
+        &self,
+        snap_rs: &SnapshotSoModule,
+        id: &str,
+        model: &str,
+    ) -> Result<(), (u16, &'static str, String)> {
+        use chon_model_rs::thuan::{KetQuaChonModule, chon_module_cho_model};
+
+        let Some(cd) = self.model_cai_dat.get(id).filter(|c| !c.tat.is_empty()) else {
+            return Ok(());
+        };
+        let kiem = |ma: &str| {
+            match chon_module_cho_model(snap_rs, ma, &cd.tat) {
+                KetQuaChonModule::Loi { ma, code, thong_diep } => Err((ma, code, thong_diep)),
+                KetQuaChonModule::Ok { .. } => Ok(()),
+            }
+        };
+        // Khi mọi mức đều tắt, mã chạy cũng nằm trong danh sách tắt.
+        kiem(model)?;
+        if let Some(tt) = self.catalog.get(id).map(|m| m.tien_to.as_str())
+            .or_else(|| self.tu_xa.get(id).map(|m| m.tien_to.as_str()))
+            && let Some(ds) = self.model_so.get(id)
+        {
+            let tien_to = format!("{tt}/");
+            let ma = model.strip_prefix(&tien_to).unwrap_or(model);
+            if let Some((goc, _)) = nhom_muc(ds, &tien_to, ma) {
+                kiem(&format!("{tien_to}{goc}"))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Kiểm tra module có tồn tại trên máy (catalog hoặc từ xa).
     pub fn module_ton_tai(&self, mod_id: &str) -> bool {
         self.catalog.contains_key(mod_id) || self.tu_xa.contains_key(mod_id)
@@ -229,11 +337,7 @@ impl ThongTinSnapshot {
                                 }
                             }
                         }
-                        if ds.is_empty() {
-                            vec!["chat".to_string()]
-                        } else {
-                            ds
-                        }
+                        ds
                     }
                 }
             } else {
@@ -246,6 +350,14 @@ impl ThongTinSnapshot {
 
     /// Chuyển thành `SnapshotSoModule` thuần cho `chon-model-rs`.
     pub fn thanh_snapshot_chon_model(&self) -> SnapshotSoModule {
+        // Không chọn model khi chưa đọc được danh sách model bị tắt.
+        if self.loi_model.is_some() {
+            return SnapshotSoModule {
+                catalog: Vec::new(),
+                tu_xa: Vec::new(),
+                dang_chay: Default::default(),
+            };
+        }
         let catalog = self
             .catalog
             .values()
@@ -1058,8 +1170,13 @@ pub fn doc_nguoi_dung_chi_doc(data_dir: &Path) -> Result<Vec<BanGhiNguoiDung>, S
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(arr)) => arr
                 .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect(),
+                .enumerate()
+                .map(|(j, v)| {
+                    v.as_str().map(str::to_string).ok_or_else(|| {
+                        format!("nguoi_dung[{i}]: «pham_vi_toi_da»[{j}] phải là chuỗi")
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
             Some(_) => {
                 return Err(format!(
                     "nguoi_dung[{i}]: «pham_vi_toi_da» phải là danh sách chuỗi"
@@ -1076,10 +1193,25 @@ pub fn doc_nguoi_dung_chi_doc(data_dir: &Path) -> Result<Vec<BanGhiNguoiDung>, S
     Ok(ra)
 }
 
+impl ThongTinSnapshot {
+    fn doc_json_tuy_chon(data_dir: &Path, rel: &str) -> Result<Option<Value>, String> {
+        let p = duong_an_toan_trong_goc(data_dir, rel)
+            .map_err(|_| format!("Đường dẫn tệp {rel} không an toàn."))?;
+        let raw = match fs::read(&p) {
+            Ok(b) => b,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Không đọc được {rel}: {e}")),
+        };
+        serde_json::from_slice(&raw).map(Some)
+            .map_err(|_| format!("Tệp {rel} hỏng định dạng JSON."))
+    }
+}
+
 fn doc_json_tuy_chon(data_dir: &Path, rel: &str) -> Option<Value> {
-    let p = duong_an_toan_trong_goc(data_dir, rel).ok()?;
-    let raw = fs::read(&p).ok()?;
-    serde_json::from_slice(&raw).ok()
+    ThongTinSnapshot::doc_json_tuy_chon(data_dir, rel).unwrap_or_else(|e| {
+        tracing::error!(tep = rel, loi = %e, "cài đặt trong tệp không được nạp");
+        None
+    })
 }
 
 fn mang_chuoi(val: Option<&Value>) -> Vec<String> {
@@ -1090,6 +1222,99 @@ fn mang_chuoi(val: Option<&Value>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[test]
+fn khong_nap_tu_xa_khi_trung_id_bat_roi_tat() {
+    let goc = std::env::temp_dir().join(format!("w2a-trung-id-{}-{}", std::process::id(), rand::random::<u64>()));
+    fs::create_dir(&goc).expect("thư mục");
+    let muc = |id: &str, bat: bool| serde_json::json!({
+        "id": id, "tien_to": id, "base_url": "https://nguon.invalid", "bat": bat
+    });
+    let tep = goc.join("tu_xa.json");
+    fs::write(&tep, serde_json::json!({"modules": [muc("gpu-gia", true)]}).to_string()).expect("ghi");
+    assert!(nap_snapshot_va_model(&goc).dang_chay.contains("gpu-gia"));
+    fs::write(&tep, serde_json::json!({"modules": [
+        muc("gpu-gia", true), muc("gpu-khac", true), muc("gpu-gia", false)
+    ]}).to_string()).expect("ghi bản trùng");
+    let snap = nap_snapshot_va_model(&goc);
+    fs::remove_dir_all(&goc).expect("dọn");
+    assert!(!snap.tu_xa.contains_key("gpu-gia"));
+    assert!(!snap.dang_chay.contains("gpu-gia"), "không giữ trạng thái bật của bản đầu");
+    assert!(snap.tu_xa.contains_key("gpu-khac"));
+    assert!(snap.dang_chay.contains("gpu-khac"));
+    let chon = snap.thanh_snapshot_chon_model();
+    assert!(!chon.dang_chay.iter().any(|id| id == "gpu-gia"));
+    assert!(chon.dang_chay.iter().any(|id| id == "gpu-khac"));
+}
+
+#[test]
+fn muc_thieu_base_url_khong_lam_trung_id() {
+    let goc = std::env::temp_dir().join(format!("w2a-thieu-url-{}", rand::random::<u64>()));
+    fs::create_dir(&goc).expect("thư mục");
+    fs::write(goc.join("tu_xa.json"), serde_json::json!({"modules": [
+        {"id": "gpu-gia", "tien_to": "gia", "base_url": "https://nguon.invalid"},
+        {"id": "gpu-gia", "tien_to": "gia"}
+    ]}).to_string()).expect("ghi");
+    let snap = nap_snapshot_va_model(&goc);
+    fs::remove_dir_all(&goc).expect("dọn");
+    assert!(snap.tu_xa.contains_key("gpu-gia"));
+    assert!(snap.dang_chay.contains("gpu-gia"));
+}
+
+#[test]
+fn nut_gpu_tat_het_kha_nang_khong_mac_dinh_chat() {
+    let goc = std::env::temp_dir().join(format!("w2a-kha-nang-{}", rand::random::<u64>()));
+    fs::create_dir(&goc).expect("thư mục");
+    fs::write(goc.join("tu_xa.json"), serde_json::json!({"modules": [{
+        "id": "gpu-gia", "tien_to": "gia", "base_url": "https://nguon.invalid",
+        "la_nut_gpu": true, "kha_nang": ["image"], "kha_nang_bat": []
+    }]}).to_string()).expect("ghi");
+    let snap = nap_snapshot_va_model(&goc);
+    fs::remove_dir_all(&goc).expect("dọn");
+    assert!(snap.kha_nang_module("gpu-gia").expect("nút GPU").0.is_empty());
+}
+
+#[test]
+fn bat_sai_kieu_khong_duoc_mac_dinh_bat() {
+    let goc = std::env::temp_dir().join(format!("w2a-bat-{}", rand::random::<u64>()));
+    fs::create_dir(&goc).expect("thư mục");
+    fs::write(goc.join("tu_xa.json"), serde_json::json!({"modules": [{
+        "id": "gpu-gia", "tien_to": "gia", "base_url": "https://nguon.invalid", "bat": "false"
+    }]}).to_string()).expect("ghi");
+    let snap = nap_snapshot_va_model(&goc);
+    fs::remove_dir_all(&goc).expect("dọn");
+    assert!(!snap.dang_chay.contains("gpu-gia"));
+}
+
+#[test]
+fn pham_vi_toi_da_co_phan_tu_null_thi_bao_loi() {
+    let goc = std::env::temp_dir().join(format!("w2a-pham-vi-{}", rand::random::<u64>()));
+    fs::create_dir(&goc).expect("thư mục");
+    fs::write(goc.join("nguoi_dung.json"), serde_json::json!({"nguoi_dung": [
+        {"id": "tk-gia", "pham_vi_toi_da": ["chat", null]}
+    ]}).to_string()).expect("ghi");
+    let loi = doc_nguoi_dung_chi_doc(&goc).expect_err("phạm vi sai kiểu");
+    fs::remove_dir_all(&goc).expect("dọn");
+    assert!(loi.contains("nguoi_dung[0]") && loi.contains("«pham_vi_toi_da»[1]"));
+}
+
+#[test]
+fn model_hong_khong_duoc_chon_nhu_khi_thieu_tep() {
+    let goc = std::env::temp_dir().join(format!("w2a-model-{}", rand::random::<u64>()));
+    fs::create_dir(&goc).expect("thư mục");
+    fs::write(goc.join("tu_xa.json"), serde_json::json!({"modules": [{
+        "id": "gpu-gia", "tien_to": "gia", "base_url": "https://nguon.invalid"
+    }]}).to_string()).expect("ghi");
+    let thieu = nap_snapshot_va_model(&goc);
+    assert!(thieu.loi_model.is_none());
+    assert_eq!(thieu.thanh_snapshot_chon_model().tu_xa.len(), 1);
+    fs::write(goc.join("model.json"), b"{").expect("ghi JSON hỏng");
+    let hong = nap_snapshot_va_model(&goc);
+    fs::remove_dir_all(&goc).expect("dọn");
+    assert!(hong.loi_model.as_deref().is_some_and(|e| e.contains("model.json")));
+    assert!(hong.thanh_snapshot_chon_model().tu_xa.is_empty());
+    assert!(hong.thanh_snapshot_chon_model().dang_chay.is_empty());
 }
 
 /// Nạp snapshot sổ module, cài đặt model, sổ model và combo (CHỈ-ĐỌC; thiếu tệp → rỗng).
@@ -1192,37 +1417,41 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
             .and_then(|o| o.get("modules"))
             .and_then(|v| v.as_array())
     {
-        for muc in arr {
-            let Some(obj) = muc.as_object() else {
+        // Chỉ xét trùng giữa các mục đủ thông tin để nạp.
+        let ds = arr.iter().filter_map(|muc| {
+            let obj = muc.as_object()?;
+            let id = obj.get("id")?.as_str().filter(|s| id_hop_le(s))?;
+            let tien_to = obj.get("tien_to")?.as_str().filter(|s| !s.is_empty())?;
+            let base_url = obj.get("base_url")?.as_str().filter(|s| !s.is_empty())?;
+            Some((obj, id, tien_to, base_url))
+        });
+        let mut da_thay = BTreeSet::new();
+        let mut trung = BTreeSet::new();
+        for (_, id, _, _) in ds.clone() {
+            if !da_thay.insert(id) && trung.insert(id) {
+                tracing::error!(module = id, "tu_xa.json có id module trùng, bỏ các mục cùng id");
+            }
+        }
+        for (obj, id, tien_to, base_url) in ds {
+            if trung.contains(id) {
                 continue;
-            };
-            let Some(id) = obj
-                .get("id")
-                .and_then(|v| v.as_str())
-                .filter(|s| id_hop_le(s))
-            else {
-                continue;
-            };
-            let Some(tien_to) = obj
-                .get("tien_to")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            let Some(base_url) = obj
-                .get("base_url")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
+            }
             let ten = obj
                 .get("ten")
                 .and_then(|v| v.as_str())
                 .unwrap_or(id)
                 .to_string();
-            let bat = obj.get("bat").and_then(|v| v.as_bool()).unwrap_or(true);
+            // «bat» sai kiểu không được mặc định thành bật.
+            let bat = match obj.get("bat") {
+                None => true,
+                Some(v) => match v.as_bool() {
+                    Some(b) => b,
+                    None => {
+                        tracing::error!(module = id, "tu_xa.json: «bat» phải là true/false, bỏ module này");
+                        continue;
+                    }
+                },
+            };
             let la_nut_gpu = obj
                 .get("la_nut_gpu")
                 .and_then(|v| v.as_bool())
@@ -1263,7 +1492,12 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
     }
 
     // 4. Đọc `model.json`
-    if let Some(val) = doc_json_tuy_chon(data_dir, "model.json")
+    let model = ThongTinSnapshot::doc_json_tuy_chon(data_dir, "model.json").unwrap_or_else(|e| {
+        tracing::error!(loi = %e, "không nạp được cài đặt model");
+        snap.loi_model = Some(e);
+        None
+    });
+    if let Some(val) = model
         && let Some(obj) = val.as_object()
     {
         for (mod_id, muc_v) in obj {
@@ -1279,8 +1513,12 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     }
                 }
             }
+            let muc = muc.get("muc").and_then(Value::as_object)
+                .into_iter().flatten()
+                .filter_map(|(goc, v)| v.as_str().map(|m| (goc.clone(), m.to_string())))
+                .collect();
             snap.model_cai_dat
-                .insert(mod_id.clone(), CaiDatModelModule { tat, mac_dinh });
+                .insert(mod_id.clone(), CaiDatModelModule { tat, mac_dinh, muc });
         }
     }
 
@@ -1679,6 +1917,9 @@ pub(crate) fn ghi_nguyen_tu_quyen(p: &Path, raw: &[u8], mode: u32) -> std::io::R
         tao.create(cha)?;
     }
 
+    // Thiếu quyền mở thư mục thì báo lỗi trước khi thay tệp đích.
+    #[cfg(unix)]
+    let thu_muc = fs::File::open(cha)?;
     let token = crate::kho_web::sinh_token();
     let tam = cha.join(format!(".w2a-{token}"));
     let mut tuy_chon = fs::OpenOptions::new();
@@ -1699,8 +1940,12 @@ pub(crate) fn ghi_nguyen_tu_quyen(p: &Path, raw: &[u8], mode: u32) -> std::io::R
     let kq_doi = fs::rename(&tam, p);
     if kq_doi.is_err() {
         let _ = fs::remove_file(&tam);
+        return kq_doi;
     }
-    kq_doi
+    // Đồng bộ thư mục cha để lần đổi tên bền vững qua mất điện.
+    #[cfg(unix)]
+    thu_muc.sync_all()?;
+    Ok(())
 }
 
 /// Ghi tệp JSON công khai (`0644`) an toàn dưới `data_dir`.
