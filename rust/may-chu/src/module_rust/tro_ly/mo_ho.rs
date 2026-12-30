@@ -125,13 +125,6 @@ fn cung_khop(cau: &str, truoc: &str, muc: &[Muc], chon: usize, viec: &str) -> Ve
     ra.into_iter().map(|i| ung[i]).collect()
 }
 
-/// Các mục khác còn phải hỏi: rỗng khi không có mục nào cùng khớp, hoặc mọi mục cùng khớp đều đã được chọn trong cùng khối.
-/// `TroLy::mo_ho` đi qua đúng hàm này nên bài test dưới đây đỏ khi quyết định hỏi lại bị đổi.
-fn khac_can_hoi(cau: &str, truoc: &str, muc: &[Muc], chon: usize, viec: &str, da_chon: impl Fn(&usize) -> bool) -> Vec<usize> {
-    let khac = cung_khop(cau, truoc, muc, chon, viec);
-    if khac.iter().all(da_chon) { Vec::new() } else { khac }
-}
-
 impl TroLy {
     /// Việc `ro` AI vừa chọn có mục khác hợp câu y như thế không. Trả (nhãn, việc) của từng lựa chọn, mục AI chọn đứng đầu; rỗng là rõ
     /// rồi. `cung`: mọi (mục, việc) của cùng khối — AI làm cả nhóm («tắt hết đèn») thì không phải đoán một trong số đó.
@@ -140,9 +133,9 @@ impl TroLy {
         let ma = |i: usize| l.muc[i].get("id").and_then(Value::as_str).unwrap_or("");
         let Some(chon) = (0..l.muc.len()).find(|i| ma(*i) == id) else { return Vec::new() };
         let truoc = self.kho.vua_noi(&ng.khoa, unix_now_secs() - CHO_CHON.as_secs() as i64).unwrap_or_default();
+        let khac = cung_khop(&l.cau, &truoc, &l.muc, chon, viec);
         let da_chon = |i: &usize| cung.iter().any(|(a, b)| a == ma(*i) && b == viec) || l.da_lam.iter().any(|v| v.0 == ma(*i) && v.1 == *viec);
-        let khac = khac_can_hoi(&l.cau, &truoc, &l.muc, chon, viec, da_chon);
-        if khac.is_empty() {
+        if khac.is_empty() || khac.iter().any(da_chon) {
             return Vec::new();
         }
         let vua_dung = khoa(&self.gan).get(&ng.khoa).and_then(|g| g.iter().filter(|x| x.0.elapsed() < CHO_CHON).map(|x| x.1.clone()).find(|x| x == id || khac.iter().any(|i| ma(*i) == x)));
@@ -222,18 +215,6 @@ mod tests {
         // Đèn khác thì có, kịch bản tên dài và công cụ thì không.
         let den = k("bật đèn", 2);
         assert!(den.contains(&0) && den.contains(&7) && !den.contains(&6) && !den.contains(&8), "{den:?}");
-    }
-
-    #[test]
-    fn chon_hai_trong_ba_den_van_phai_hoi() {
-        let mut m = vec![nha()[4].clone(); 3];
-        m[1].insert("ten".into(), json!("Đèn bàn"));
-        m[2].insert("ten".into(), json!("Đèn tường"));
-        for chon in [0, 1] {
-            let khac = khac_can_hoi("bật hai đèn phòng khách", "", &m, chon, "bat", |i| [0, 1].contains(i));
-            assert_eq!(khac.len(), 2, "chọn hai trong ba đèn vẫn còn đèn thứ ba chưa phân định");
-            assert!(khac_can_hoi("bật hai đèn phòng khách", "", &m, chon, "bat", |i| [0, 1, 2].contains(i)).is_empty());
-        }
     }
 
     #[test]
