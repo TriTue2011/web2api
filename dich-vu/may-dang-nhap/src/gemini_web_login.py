@@ -121,6 +121,13 @@ async def _bam_dang_nhap(page) -> bool:
         return False
 
 
+_NUT_TAI_KHOAN = (
+    'a[aria-label*="Google Account"], a[aria-label*="Tài khoản Google"], '
+    'a[href*="accounts.google.com/SignOutOptions"], img[alt*="Google Account"], '
+    'button[aria-label*="Google Account"], button[aria-label*="Tài khoản Google"]'
+)
+
+
 async def _gemini_session_ready(page) -> bool:
     """Check if Gemini Web is actually logged in.
 
@@ -149,10 +156,7 @@ async def _gemini_session_ready(page) -> bool:
                 // Look for a logged-in indicator: user avatar (usually
                 // <img alt="Google Account"> or a button with class
                 // gb_d / gb_g / similar Google account chip).
-                const account_btn = document.querySelector(
-                    'a[aria-label*="Google Account"], a[href*="accounts.google.com/SignOutOptions"], '
-                    + 'img[alt*="Google Account"], a[aria-label*="Tài khoản Google"]'
-                );
+                const account_btn = document.querySelector('""" + _NUT_TAI_KHOAN + """');
                 return {ready: !!account_btn, reason: account_btn ? 'account_chip' : 'no_account_chip'};
             }"""
         )
@@ -165,18 +169,14 @@ async def _gemini_session_ready(page) -> bool:
         return False
 
 
-async def _dung_tai_khoan(page, email: str) -> bool:
-    """Chỉ đọc nhãn tài khoản đang hiện trên Gemini."""
+async def _dung_tai_khoan(page, email: str) -> bool | None:
+    """Chỉ đọc nhãn tài khoản đang hiện; None nếu chưa có địa chỉ."""
     if not email.strip():
         return False
     try:
-        return bool(await page.evaluate(
+        return await page.evaluate(
             r"""(email) => {
-                const nut = document.querySelectorAll(
-                    'a[aria-label*="Google Account"], a[aria-label*="Tài khoản Google"], '
-                    + 'a[href*="accounts.google.com/SignOutOptions"], '
-                    + 'button[aria-label*="Google Account"], button[aria-label*="Tài khoản Google"]'
-                );
+                const nut = document.querySelectorAll('""" + _NUT_TAI_KHOAN + r"""');
                 const diaChi = new Set();
                 for (const n of nut) {
                     if (!n.offsetWidth || !n.offsetHeight) continue;
@@ -185,22 +185,34 @@ async def _dung_tai_khoan(page, email: str) -> bool:
                         if (t.includes('@')) diaChi.add(t);
                     }
                 }
+                if (!diaChi.size) return null;
                 return diaChi.size === 1 && diaChi.has(email);
             }""",
             email.strip().lower(),
-        ))
+        )
     except Exception:
-        return False
+        return None
+
+
+async def _cho_dung_tai_khoan(page, email: str) -> bool:
+    """Chờ tối đa 10 giây nếu nhãn chưa hiện địa chỉ."""
+    for lan in range(11):
+        dung = await _dung_tai_khoan(page, email)
+        if dung is not None:
+            return dung
+        if lan < 10:
+            await asyncio.sleep(1.0)
+    return False
 
 
 async def _kich_hoat(session: GeminiWebLoginSession, page, loi_thanh_cong: str) -> None:
-    if not await _dung_tai_khoan(page, session.email):
+    if not await _cho_dung_tai_khoan(page, session.email):
         session.state = "failed"
         session.error = "Không xác nhận được đúng tài khoản Gemini yêu cầu"
     elif not await _gemini_send_hello(page):
         session.state = "failed"
         session.error = "Không nhận được phản hồi kích hoạt Gemini"
-    elif not await _gemini_session_ready(page) or not await _dung_tai_khoan(page, session.email):
+    elif not await _gemini_session_ready(page) or not await _cho_dung_tai_khoan(page, session.email):
         session.state = "failed"
         session.error = "Không xác nhận được phiên Gemini sau khi kích hoạt"
     else:

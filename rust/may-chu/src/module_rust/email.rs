@@ -216,12 +216,9 @@ fn bo_chu_thich(s: &str) -> String {
 
 /// Dấu `Authentication-Results` do máy chủ của mình ghi có xác nhận thư đúng là của tên miền `mien` không.
 fn da_xac_thuc(dau: &str, mien: &str) -> bool {
-    // Cùng tên miền, hoặc một bên là tên miền con của bên kia.
-    let thuoc = |a: &str| {
-        let a = a.trim_matches(['"', '<', '>', ';']).rsplit('@').next().unwrap_or("").to_ascii_lowercase();
-        let con = |x: &str, y: &str| x.strip_suffix(y).is_some_and(|d| d.ends_with('.'));
-        !a.is_empty() && a.contains('.') && (a == mien || con(&a, mien) || con(mien, &a))
-    };
+    // Chỉ khớp đúng tên miền người gửi: tên miền con đã xác thực không đứng thay được tên miền cha (và ngược lại), trừ khi
+    // DMARC đạt với đúng `header.from` — lúc đó máy chủ nhận đã tự kiểm quan hệ tên miền con theo căn chỉnh DMARC.
+    let thuoc = |a: &str| a.trim_matches(['"', '<', '>', ';']).rsplit('@').next().unwrap_or("").eq_ignore_ascii_case(mien);
     let mut dat = false;
     for p in bo_chu_thich(dau).split(';') {
         let mut tu = p.split_ascii_whitespace();
@@ -347,9 +344,18 @@ impl Email {
         ghi().map_err(|_| LoiThu::Mang("không ghi được dấu thư đã đọc xuống đĩa nên chưa nhận lệnh".into()))
     }
 
-    async fn hoi(&self, hop: &Hop) -> Result<Vec<Value>, LoiThu> {
-        let (mut i, _) = hop.mo_imap(false, self.cho_phep_loopback).await?;
-        let h = i.mo_hop_thu(hop.danh_dau).await?;
+    /// Lệnh thu được kèm lỗi phát sinh giữa lượt (nếu có): thư đã ghi dấu xuống đĩa thì lệnh của nó phải được giao,
+    /// dù thư sau hỏng mạng — không thì lần hỏi sau bỏ qua thư đó và lệnh mất vĩnh viễn.
+    async fn hoi(&self, hop: &Hop) -> (Vec<Value>, Option<LoiThu>) {
+        let mo = async {
+            let (mut i, _) = hop.mo_imap(false, self.cho_phep_loopback).await?;
+            let h = i.mo_hop_thu(hop.danh_dau).await?;
+            Ok::<_, LoiThu>((i, h))
+        };
+        let (mut i, h) = match mo.await {
+            Ok(v) => v,
+            Err(e) => return (Vec::new(), Some(e)),
+        };
         let so = self.so_da_doc();
         let cu = &so.get(&hop.id).cloned().unwrap_or_default();
         let so_cu = |k: &str| cu[k].as_u64().and_then(|n| u32::try_from(n).ok());
@@ -357,30 +363,46 @@ impl Email {
         let cuoi = match (so_cu("validity"), so_cu("uid")) {
             (Some(v), Some(u)) if v == h.validity => u,
             _ => {
-                self.ghi_da_doc(hop, h.validity, h.uid_toi.saturating_sub(1))?;
+                let loi = self.ghi_da_doc(hop, h.validity, h.uid_toi.saturating_sub(1)).err();
                 i.dong().await;
-                return Ok(Vec::new());
+                return (Vec::new(), loi);
             }
         };
         let mut ra = Vec::new();
         // `n:*` luôn trả ít nhất thư cuối cùng, kể cả khi nó cũ hơn n.
-        let moi = i.tim(&format!("UID {}:* UNSEEN", cuoi.saturating_add(1))).await?;
+        let moi = match i.tim(&format!("UID {}:* UNSEEN", cuoi.saturating_add(1))).await {
+            Ok(moi) => moi,
+            Err(e) => return (ra, Some(e)),
+        };
+        let mut loi = None;
         for uid in moi.into_iter().filter(|u| *u > cuoi).take(THU_MOI_LUOT) {
-            let tho = i.doc_thu(uid, THU_TOI_DA).await?;
-            self.ghi_da_doc(hop, h.validity, uid)?;
+            let tho = match i.doc_thu(uid, THU_TOI_DA).await {
+                Ok(tho) => tho,
+                Err(e) => {
+                    loi = Some(e);
+                    break;
+                }
+            };
+            if let Err(e) = self.ghi_da_doc(hop, h.validity, uid) {
+                loi = Some(e);
+                break;
+            }
             match tho.as_deref().map_or(Err("qua_lon"), |t| doc_lenh(hop, t)) {
                 Ok((tu, ten, lenh)) => {
-                    if hop.danh_dau {
-                        i.danh_dau_da_doc(uid).await?;
-                    }
                     ra.push(json!({"id_tin": format!("email:{}:{}:{uid}", hop.id, h.validity), "nguoi_gui": tu, "noi_gui": hop.id,
                         "la_nhom": false, "ten_tu_khai": ten, "van_ban": lenh}));
+                    // Đánh dấu đã đọc hỏng không được làm mất lệnh đã ghi dấu ở trên.
+                    if hop.danh_dau {
+                        let _ = i.danh_dau_da_doc(uid).await;
+                    }
                 }
                 Err(ly_do) => *khoa(&hop.tt).bo.entry(ly_do).or_default() += 1,
             }
         }
-        i.dong().await;
-        Ok(ra)
+        if loi.is_none() {
+            i.dong().await;
+        }
+        (ra, loi)
     }
 
     async fn gui(&self, kenh: &str, nd: &Value) -> Result<(), String> {
@@ -475,15 +497,15 @@ impl ModuleRust for Email {
             let (mut tin, mut nghi) = (Vec::new(), Duration::from_secs(3600));
             for h in self.ds.iter().filter(|h| h.bat && !h.nguoi_gui.is_empty()) {
                 if khoa(&h.tt).toi.is_none_or(|t| t <= Instant::now()) {
-                    let kq = self.hoi(h).await;
+                    let (ds, loi) = self.hoi(h).await;
+                    tin.extend(ds);
                     let mut t = khoa(&h.tt);
                     let mut cho = h.moi;
-                    match kq {
-                        Ok(ds) => {
+                    match loi {
+                        None => {
                             (t.loi, t.so_loi, t.sai_mat_khau) = (None, 0, 0);
-                            tin.extend(ds);
                         }
-                        Err(e) => {
+                        Some(e) => {
                             tracing::warn!(hop = %h.id, loi = %e.cau(), "email: hỏi thư hỏng");
                             t.so_loi += 1;
                             t.sai_mat_khau = if matches!(e, LoiThu::DangNhap(_)) { t.sai_mat_khau + 1 } else { 0 };
@@ -564,7 +586,12 @@ mod tests {
         ] {
             assert_eq!(doc(&dau).err(), Some(mong), "{dau}");
         }
-        assert!(da_xac_thuc("spf=pass smtp.mailfrom=thu.cong-ty.vn; dkim=none", "cong-ty.vn"));
+        // Tên miền con đã xác thực không đứng thay tên miền cha, trừ khi DMARC đạt với đúng header.from.
+        assert!(!da_xac_thuc("spf=pass smtp.mailfrom=thu.cong-ty.vn; dkim=none", "cong-ty.vn"));
+        assert!(!da_xac_thuc("dkim=pass header.d=thu.cong-ty.vn", "cong-ty.vn"));
+        assert!(!da_xac_thuc("dkim=pass header.d=cong-ty.vn", "thu.cong-ty.vn"));
+        assert!(da_xac_thuc("spf=pass smtp.mailfrom=thu.cong-ty.vn; dmarc=pass header.from=cong-ty.vn", "cong-ty.vn"));
+        assert!(!da_xac_thuc("dmarc=pass header.from=thu.cong-ty.vn", "cong-ty.vn"));
         assert!(!da_xac_thuc("dkim=pass header.d=xcong-ty.vn", "cong-ty.vn"));
         assert!(!da_xac_thuc("dkim=pass header.d=vn", "cong-ty.vn"));
         assert!(!da_xac_thuc(r#"spf=pass smtp.mailfrom="a; dkim=pass header.d=cong-ty.vn; "@gian.com"#, "cong-ty.vn"));
