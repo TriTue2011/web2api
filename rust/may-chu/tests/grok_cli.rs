@@ -783,6 +783,24 @@ async fn lien_ket_roi_chat_ngay_khong_cong_cu_khong_lo_moi_truong() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn muc_suy_nghi_cong_bo_deu_toi_dung_cli() {
+    let m = May::moi();
+    let id = m.luu_tk("muc@example.com").await;
+    assert_eq!(m.lien_ket(&id, "muc@example.com").await["thanh_cong"], true);
+    let (_, v) = m.api(Method::GET, "/v1/models", Value::Null).await;
+    let model = v["data"].as_array().expect("model").iter().find(|x| x["id"] == "grok-cli/grok-4.7").expect("model Grok").clone();
+    let cac_muc: Vec<&str> = model["muc"].as_array().expect("có mức").iter().filter_map(Value::as_str).collect();
+    assert!(cac_muc.len() > 1, "{model}");
+    for muc in cac_muc {
+        let truoc = m.so().len();
+        let (ma, v) = m.api(Method::POST, "/v1/chat/completions",
+            json!({"model": "grok-cli/grok-4.7", "reasoning_effort": muc, "messages": [{"role": "user", "content": "hỏi"}]})).await;
+        assert_eq!(ma, 200, "{v}");
+        assert!(m.so()[truoc..].iter().any(|x| x["args"].as_array().is_some_and(|a| a.iter().any(|t| t == muc))), "CLI phải nhận đúng mức {muc}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn dang_nhap_tu_dong_hong_roi_nguoi_tu_lien_ket_thi_tai_khoan_bao_xanh() {
     let m = May::moi();
     let id = m.luu_tk("cuong@example.com").await;
