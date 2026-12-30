@@ -218,12 +218,7 @@ impl AdGuard {
             return kq.clone();
         }
         let kq = self.doc().await.map(Arc::new);
-        // Đệm không sống qua mốc AdGuard tự bật lại.
-        let giu = match &kq {
-            Ok(t) if !t.bao_ve && t.tu_bat_lai_sau_giay.is_some_and(|g| g > 0) => self.chu_ky.min(Duration::from_secs(t.tu_bat_lai_sau_giay.unwrap_or(0))),
-            Ok(_) => self.chu_ky,
-            Err(_) => DEM_KHI_LOI,
-        };
+        let giu = if kq.is_ok() { self.chu_ky } else { DEM_KHI_LOI };
         *dem = Some((Instant::now() + giu, kq.clone()));
         kq
     }

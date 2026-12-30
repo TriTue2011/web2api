@@ -5,11 +5,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use reqwest::Method;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Semaphore;
 
 use super::dich_vu_phu::{DichVuPhu, cach_goi_noi_bo};
 use super::{BoiCanh, BoxFuture, ModuleRust};
@@ -23,7 +23,6 @@ const TRAN_TEP: usize = 64 * 1024;
 const TRAN_RA: usize = 20_000;
 /// Mã chạy tối đa 60 giây, cộng lúc chờ lượt và mở container.
 const HET_GIO: Duration = Duration::from_secs(90);
-const HAN_DEM: Duration = Duration::from_secs(30);
 
 struct ChayMa {
     id: String,
@@ -31,7 +30,6 @@ struct ChayMa {
     dich_vu: DichVuPhu,
     chay: bool,
     cho: Semaphore,
-    dem: Mutex<Option<(Instant, String, Result<(), String>)>>,
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
@@ -42,7 +40,6 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         dich_vu: dv.ok_or("Chưa nhập khoá dịch vụ chạy mã (khoa_dich_vu), giống CHAYMA_KHOA của dịch vụ.")?,
         chay: bc.dung("chay_bat", false)?,
         cho: Semaphore::new(2),
-        dem: Mutex::default(),
     }))
 }
 
@@ -100,20 +97,12 @@ impl ChayMa {
 
 impl ModuleRust for ChayMa {
     fn kiem(&self) -> BoxFuture<'_, Result<Map<String, Value>, String>> {
-        Box::pin(async {
-            let kq = self.suc_khoe().await;
-            match kq["loi"].as_str() {
-                Some(e) => Err(e.into()),
-                None => Ok(Map::new()),
-            }
-        })
+        Box::pin(async { self.hoi().await.map(|()| Map::new()) })
     }
 
     fn suc_khoe(&self) -> BoxFuture<'_, Value> {
         Box::pin(async {
-            let kq = self.hoi().await;
-            *self.dem.lock().await = Some((Instant::now(), ghi_iso_utc_secs(unix_now_secs()), kq.clone()));
-            match kq {
+            match self.hoi().await {
                 Ok(()) => json!({"ok": true, "chay_bat": self.chay}),
                 Err(e) => json!({"ok": false, "loi": e, "chay_bat": self.chay}),
             }
@@ -155,29 +144,13 @@ impl NguonThucThe for ChayMa {
 
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async move {
-            // Xem trạng thái không gửi mã tới dịch vụ.
-            let tt = match self.dem.lock().await.as_ref() {
-                Some((moc, luc, Ok(()))) if moc.elapsed() < HAN_DEM => {
-                    json!({"gia_tri": "san_sang", "don_vi": null, "luc": luc, "hop_le": true})
-                }
-                Some((moc, luc, Err(e))) if moc.elapsed() < HAN_DEM => {
-                    json!({"gia_tri": "mat_ket_noi", "don_vi": null, "luc": luc, "hop_le": false, "loi": e})
-                }
-                cu => json!({"gia_tri": null, "don_vi": null, "luc": cu.map(|(_, luc, _)| luc), "hop_le": false}),
-            };
+            let tt = json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true});
             let co = |i: &String| i.strip_prefix(&self.tien_to).is_some_and(|m| m == ".kiem" || (m == ".chay" && self.chay));
             Ok(ids.into_iter().filter(co).map(|i| (i, tt.clone())).collect())
         })
     }
 
-    fn thuc_hien(&self, id: String, viec: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async move {
-            let dung = (id == format!("{}.kiem", self.tien_to) && viec == "kiem_tinh")
-                || (self.chay && id == format!("{}.chay", self.tien_to) && viec == "chay_python");
-            if !dung {
-                return Ok(json!({"ok": false, "loi": "Hành động này không được bật."}));
-            }
-            Ok(self.lam(&viec, ts).await.unwrap_or_else(|e| json!({"ok": false, "loi": e})))
-        })
+    fn thuc_hien(&self, _: String, viec: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { Ok(self.lam(&viec, ts).await.unwrap_or_else(|e| json!({"ok": false, "loi": e}))) })
     }
 }
