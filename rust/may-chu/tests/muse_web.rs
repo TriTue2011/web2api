@@ -219,8 +219,10 @@ fn khung_tra(luong: u64, than: &[u8]) -> Vec<Vec<u8>> {
     let mut ra = vec![];
     for (i, k) in [[f_so(1, luong), f_b(3, &dau)].concat(), [f_so(1, luong), f_b(4, &sau)].concat()].iter().enumerate() {
         let tin = f_b(1, k);
-        let n = tin.chunks(40).count();
-        for (j, m) in tin.chunks(40).enumerate() {
+        // Mảnh 40 byte để thử phần ghép; câu trả lời dài thì mảnh to hơn, như Muse thật.
+        let co = (tin.len() / 100).max(40);
+        let n = tin.chunks(co).count();
+        for (j, m) in tin.chunks(co).enumerate() {
             ra.push([f_so(1, luong * 10 + i as u64 + 1), f_so(2, j as u64), f_so(3, n as u64), f_b(4, m)].concat());
         }
     }
@@ -276,12 +278,14 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
             }
             if let Kieu::Chung(kich_ban) = &kieu {
                 let chu = v["items"][0]["text"].as_str().expect("chữ").to_string();
+                let may_gui = v["node_id"].clone();
                 let ma = {
                     let mut ds = g.chung.lock().expect("khoá");
                     let c = ds.entry(tk.clone()).or_default();
                     let xong = c.sk.iter().filter(|e| e["event_name"] == "message.assistant" && e["payload"]["status"] == "completed").count();
                     g.luc_gui.lock().expect("khoá").push((g.so_lan_hoi.load(Ordering::SeqCst), xong));
-                    c.them("message.user", json!({"message_id": format!("u{}", c.seq + 1), "content": chu}));
+                    c.them("message.user", json!({"message_id": format!("u{}", c.seq + 1), "content": chu,
+                        "metadata": {"root_message_execution_id": format!("chay-u{}", c.seq + 1)}}));
                     format!("m{}", c.seq)
                 };
                 // Kịch bản chọn theo lời khách; lời dặn độc lập đứng đầu không tính vào.
@@ -296,6 +300,33 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
                             None => (ma.clone(), chu),
                         };
                         let mut p = json!({"message_id": ma, "display_text": chu});
+                        // Dấu lượt chạy như Muse thật (đo 30/12/2026): `[thang]` trỏ đúng lượt chạy của lời nhắn, `[sau]` là kết quả trợ
+                        // lý phụ trả ở lượt chạy khác, `[day]` là tin Muse khác đẩy vào, `[la]` là kiểu w2a chưa biết.
+                        for (dau, chay, may) in [("[thang]", format!("chay-u{}", &ma[1..]), true), ("[sau]", "chay-khac".into(), true), ("[day]", "chay-la".into(), false), ("[la]", "chay-la".into(), false)] {
+                            if let Some(c) = chu.strip_prefix(dau) {
+                                p["display_text"] = json!(c);
+                                p["reply_to_message_id"] = json!(chay);
+                                p["chat_context"] = if may { json!({"device_id": may_gui}) } else { json!({}) };
+                                if dau == "[day]" {
+                                    p["metadata"] = json!({"connection_sources": [{"kind": "report", "provider": "peer"}]});
+                                }
+                            }
+                        }
+                        // `[tep]tên|kiểu|đường`: sự kiện riêng mang tệp gửi kèm, đúng khuôn đo trên Muse thật 30/12/2026.
+                        if let Some(c) = chu.strip_prefix("[tep]") {
+                            let m: Vec<&str> = c.split('|').collect();
+                            let p = json!({"message_id": format!("{ma}-tep-{}", m[0]), "chat_context": {"device_id": may_gui}, "display_text": m[0], "status": "completed",
+                                "data": {"file": {"byte_len": 27, "label": m[0], "mime": m[1], "missing": false, "path": m[2]}}});
+                            gg.chung.lock().expect("khoá").entry(tt.clone()).or_default().them("delta.presentation", p);
+                            continue;
+                        }
+                        // `[dt]`: Muse trả lời khung chat trên điện thoại của chủ nhà, cùng tài khoản.
+                        if let Some(c) = chu.strip_prefix("[dt]") {
+                            let p = json!({"message_id": format!("{ma}-dt"), "display_text": c, "status": "completed", "reply_to_message_id": "chay-dt",
+                                "metadata": {"root_message_execution_id": "chay-dt"}, "chat_context": {"device_id": "dien-thoai"}});
+                            gg.chung.lock().expect("khoá").entry(tt.clone()).or_default().them("message.assistant", p);
+                            continue;
+                        }
                         // Bước mở đầu bằng `[anh]` mang kèm một ảnh (bỏ tiền tố khỏi chữ), như tin vẽ xong của Muse.
                         if let Some(chu) = chu.strip_prefix("[anh]") {
                             p["display_text"] = json!(chu);
@@ -310,8 +341,14 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
             }
             json!({"ok": true, "result": {}}).to_string().into_bytes()
         } else if let Some(tep) = duong.strip_prefix("/media/raw/") {
-            assert_eq!(tep, "workspace/imagine_media/t%C3%A1o%20%C4%91%E1%BB%8F.webp");
-            ANH.to_vec()
+            match tep {
+                "workspace/your_files/ket%20qua.txt" => "@@@TEP a.rs\nmã sửa".as_bytes().to_vec(),
+                "workspace/your_files/nhi-phan.bin" => vec![0xff, 0, 1],
+                _ => {
+                    assert_eq!(tep, "workspace/imagine_media/t%C3%A1o%20%C4%91%E1%BB%8F.webp");
+                    ANH.to_vec()
+                }
+            }
         } else {
             assert_eq!(duong, "/chat/history?limit=15");
             g.so_lan_hoi.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -515,7 +552,7 @@ async fn stream_tung_phan_va_loi_nhan_dai_chia_manh() {
     assert_eq!(chu, ["Một", " hai", " ba"]);
     assert_eq!(khuc.last().expect("khúc cuối")["choices"][0]["finish_reason"], "stop");
     assert!(t.trim_end().ends_with("data: [DONE]"));
-    assert_eq!(g.da_nhan()[0].1, format!("{}\n\n{dai}", DOC_LAP));
+    assert_eq!(tep_da_nhan(&g, 0), dai.as_bytes());
 }
 
 /// Tin mang `status = completed` thì lượt kết thúc sau đúng một lần hỏi xác nhận, không chờ hết thời gian im lặng.
@@ -650,6 +687,15 @@ async fn chat_stream_roi_bo(app: &Router, chu: &str) -> String {
     let mut than_tra = r.into_body().into_data_stream();
     let khuc = than_tra.next().await.expect("có khúc đầu").expect("khúc đầu");
     String::from_utf8_lossy(&khuc).into_owned()
+}
+
+/// Tệp đính kèm trong lời nhắn thứ `i` máy ảo nhận được.
+fn tep_da_nhan(g: &Gia, i: usize) -> Vec<u8> {
+    use base64::Engine as _;
+    let nhan = g.nhan.lock().expect("khoá");
+    let m = &nhan[i].1["items"][1];
+    assert_eq!((&m["type"], &m["mime_type"], &m["filename"]), (&json!("file"), &json!("text/plain"), &json!("noi-dung.txt")));
+    base64::engine::general_purpose::STANDARD.decode(m["data_base64"].as_str().expect("tệp")).expect("base64")
 }
 
 fn noi_dung(v: &Value) -> &str {
@@ -1013,6 +1059,19 @@ async fn may_ao_ngung_doc_giua_luc_gui_thi_dung_co_han_va_giu_dau_do_dang() {
 
 // ── Lượt vẽ bỏ cuộc mà ảnh tới muộn dưới mã tin mới ──
 
+/// Ảnh tới sau ngưỡng im chữ cũ (`lang × 5` = 1 s ở nhịp test) nhưng trước `im_anh` (2,8 s) thì vẫn phải nhận được ảnh,
+/// không báo `no_image` trong khi Muse còn đang vẽ.
+#[tokio::test(flavor = "multi_thread")]
+async fn im_chu_hon_lang_nam_van_cho_anh_toi_truoc_im_anh() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", ve_muon(Some(1600)));
+    let (st, t) = ve_tao(&app).await;
+    assert_eq!(st, 200, "{t}");
+    assert!(t.contains("b64_json"), "{t}");
+}
+
 async fn ve_tao(app: &Router) -> (u16, String) {
     goi(app, "POST", "/v1/images/generations", json!({"model": "muse2api/muse-anh", "prompt": "quả táo"})).await
 }
@@ -1111,4 +1170,122 @@ async fn anh_toi_muon_trong_quang_cho_anh_khong_lot_sang_luot_sau() {
     let (st, b) = tokio::time::timeout(Duration::from_secs(8), chat(&app, "B")).await.expect("B không được treo");
     assert_eq!((st, noi_dung(&b)), (200, "B xong"), "tin của A lọt sang B: {b}");
     assert_eq!(g.luc_gui.lock().expect("khoá")[1].1, 2, "B chỉ được gửi sau khi ảnh của A đã tới");
+}
+
+/// Câu trả lời thẳng vẫn có lúc mang `reply_to_message_id` (mã lượt chạy của chính lời nhắn). Từng bị coi là tin tự đẩy: câu có
+/// trong khung chat mà khách nhận 504 (30/12/2026).
+#[tokio::test(flavor = "multi_thread")]
+async fn cau_tra_loi_mang_ma_luot_chay_cua_loi_nhan_van_nhan_duoc() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban(|_| vec![(30, "[day]Muse khác báo cáo", true), (60, "[thang]ĐÃ NHẬN", true)]));
+    let (st, v) = chat(&app, "giao việc").await;
+    assert_eq!((st, noi_dung(&v)), (200, "ĐÃ NHẬN"), "{v}");
+}
+
+/// Muse giao trợ lý phụ làm rồi trả kết quả ở một lượt chạy khác; tin Muse khác đẩy vào cùng lúc thì không lẫn vào.
+#[tokio::test(flavor = "multi_thread")]
+async fn ket_qua_tro_ly_phu_tra_o_luot_chay_sau_van_nhan_duoc() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban(|_| vec![(30, "[day]Muse khác báo cáo", true), (100, "[moi][sau]kết quả ba việc", true)]));
+    let (st, v) = chat(&app, "trả kết quả").await;
+    assert_eq!((st, noi_dung(&v)), (200, "kết quả ba việc"), "{v}");
+}
+
+/// Chỉ có tin Muse khác đẩy vào thì không phải câu trả lời.
+#[tokio::test(flavor = "multi_thread")]
+async fn chi_co_tin_tu_day_thi_khong_lay_lam_cau_tra_loi() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban(|_| vec![(30, "[day]Muse khác báo cáo", true)]));
+    let (st, v) = chat(&app, "hỏi").await;
+    assert_eq!((st, &v["error"]["code"]), (504, &json!("timeout")), "{v}");
+}
+
+/// Muse đổi cách trả lời thành kiểu chưa biết: không nhận bừa, và phải nói rõ là có tin chứ không báo «không trả lời kịp».
+#[tokio::test(flavor = "multi_thread")]
+async fn tin_kieu_la_thi_bao_ro_chu_khong_bo_im_lang() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban(|_| vec![(30, "[la]chữ của người dùng", true)]));
+    let (st, v) = chat(&app, "hỏi").await;
+    assert_eq!((st, &v["error"]["code"]), (504, &json!("upstream_shape_changed")), "{v}");
+    assert!(!v.to_string().contains("chữ của người dùng"), "{v}");
+}
+
+/// Lượt A đã trả lời «đang làm» rồi trợ lý phụ mới xong, đúng lúc lượt B đang chờ: B chỉ nhận câu trả lời của mình.
+#[tokio::test(flavor = "multi_thread")]
+async fn ket_qua_lam_sau_cua_luot_truoc_khong_lot_sang_luot_sau() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban(|chu| if chu == "A" { vec![(10, "A đang làm", true), (200, "[moi][sau]A xong", true)] } else { vec![(180, "B", true)] }));
+    let (st, a) = chat(&app, "A").await;
+    assert_eq!((st, noi_dung(&a)), (200, "A đang làm"), "{a}");
+    let (st, b) = chat(&app, "B").await;
+    assert_eq!((st, noi_dung(&b)), (200, "B"), "lượt B nhận nhầm kết quả của A: {b}");
+    // Kết quả của A có thật trong lịch sử trước câu trả lời của B, kẻo bài này đạt vì A chưa kịp trả.
+    let ds = g.chung.lock().expect("khoá");
+    let chu: Vec<_> = ds["a"].sk.iter().filter(|e| e["event_name"] == "message.assistant").map(|e| e["payload"]["display_text"].as_str().expect("chữ")).collect();
+    assert_eq!(chu, ["A đang làm", "A xong", "B"]);
+}
+
+/// Muse trả mã bằng tệp đính kèm: người gọi nhận chữ trong tệp như khi trả lời bằng chữ. Tệp không phải chữ thì báo tên tệp.
+#[tokio::test(flavor = "multi_thread")]
+async fn muse_tra_bang_tep_thi_nhan_duoc_chu_trong_tep() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban(|chu| match chu {
+        "mã" => vec![(30, "Con gửi tệp ạ", true), (1, "[tep]ket qua.txt|text/plain|sandbox://workspace/your_files/ket qua.txt", true)],
+        "nhị phân" => vec![(30, "Đây", true), (1, "[tep]nhi-phan.bin|application/zip|sandbox://workspace/your_files/nhi-phan.bin", true)],
+        // Đường ra ngoài thư mục làm việc thì không tải.
+        _ => vec![(30, "Đây", true), (1, "[tep]x|text/plain|sandbox://workspace/../bi-mat", true)],
+    }));
+    let (st, v) = chat(&app, "mã").await;
+    assert_eq!((st, noi_dung(&v)), (200, "Con gửi tệp ạ\n\n@@@TEP a.rs\nmã sửa"), "{v}");
+    let (st, v) = chat(&app, "nhị phân").await;
+    assert_eq!((st, noi_dung(&v)), (200, "Đây\n\n[Muse gửi tệp «nhi-phan.bin» (application/zip, 27 byte), mở Muse để tải.]"), "{v}");
+    let (st, v) = chat(&app, "đường lạ").await;
+    assert_eq!((st, noi_dung(&v)), (200, "Đây"), "{v}");
+}
+
+/// Tin dài đi thành tệp đính kèm, đủ từng chữ; tin ngắn vẫn là chữ.
+#[tokio::test(flavor = "multi_thread")]
+async fn tin_dai_gui_thanh_tep_dinh_kem() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban(|_| vec![(30, "xong", true)]));
+    let (ngan, dai) = ("ữ".repeat(20_000), "ữ".repeat(20_001));
+    for chu in [&ngan, &dai] {
+        let (st, v) = chat(&app, chu).await;
+        assert_eq!((st, noi_dung(&v)), (200, "xong"), "{v}");
+    }
+    assert_eq!(g.da_nhan()[0].1, format!("{DOC_LAP}\n\n{ngan}"));
+    assert_eq!(g.nhan.lock().expect("khoá")[0].1["items"].as_array().map(Vec::len), Some(1));
+    let dan = g.da_nhan()[1].1.clone();
+    assert!(dan.starts_with(DOC_LAP) && dan.contains("noi-dung.txt") && dan.len() < 1_000, "{dan}");
+    assert_eq!(tep_da_nhan(&g, 1), dai.as_bytes());
+}
+
+/// Chủ nhà nhắn Muse bằng điện thoại cùng lúc: câu trả lời cho điện thoại không được lọt ra API, dù tới trước hay sau câu của w2a.
+#[tokio::test(flavor = "multi_thread")]
+async fn cau_tra_loi_cho_may_khac_khong_lot_ra_api() {
+    let (g, url) = may_gia().await;
+    let tam = Tam::tao();
+    let app = app_co_phien(&tam, &url, &["a"]);
+    g.dat("a", kich_ban(|chu| match chu {
+        "xen giữa" => vec![(30, "[dt]chuyện riêng", true), (1_500, "[thang]của w2a", true)],
+        _ => vec![(30, "[dt]chuyện riêng", true)],
+    }));
+    let (st, v) = chat(&app, "xen giữa").await;
+    assert_eq!((st, noi_dung(&v)), (200, "của w2a"), "{v}");
+    let (st, v) = chat(&app, "chỉ có điện thoại").await;
+    assert!(st == 504 && !v.to_string().contains("chuyện riêng"), "{st} {v}");
 }
