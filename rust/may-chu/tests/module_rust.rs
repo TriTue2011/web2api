@@ -715,7 +715,7 @@ async fn cai_giao_vien(st: &AppState, cau_hinh: Value) -> (String, String) {
 }
 
 #[tokio::test]
-async fn giao_vien_tu_choi_ma_trung_khi_luu_doc_va_cham() {
+async fn giao_vien_tu_choi_ma_trung_khi_luu_va_cham() {
     fn tim_de(goc: &std::path::Path) -> Option<std::path::PathBuf> {
         for muc in std::fs::read_dir(goc).ok()?.flatten() {
             let tep = muc.path();
@@ -747,14 +747,11 @@ async fn giao_vien_tu_choi_ma_trung_khi_luu_doc_va_cham() {
     // Dựng đề cũ có mã trùng, kể cả dạng bản Python.
     for cu in [de.clone(), json!({"questions": de["cau_hoi"]})] {
         std::fs::write(&tep, cu.to_string()).expect("ghi đề cũ");
-        for (duong, viec, ts) in [
-            (&kho, "doc_de", json!({"quiz_id": "de-gia"})),
-            (&thu_vien, "cham_de", json!({"quiz_id": "de-gia", "answers": {"ma-rieng": "is", "q2": "are"}})),
-        ] {
-            let (ma, v) = lam(duong, viec, ts).await;
-            assert!(ma >= 400 && v.to_string().contains("trùng"), "{viec}: {v}");
-            assert!(!v.to_string().to_ascii_lowercase().contains("ma-rieng"));
-        }
+        // Vẫn mở xem được để sửa mã, chỉ không chấm nhầm.
+        assert_eq!(lam(&kho, "doc_de", json!({"quiz_id": "de-gia"})).await.0, 200);
+        let (ma, v) = lam(&thu_vien, "cham_de", json!({"quiz_id": "de-gia", "answers": {"ma-rieng": "is", "q2": "are"}})).await;
+        assert!(ma >= 400 && v.to_string().contains("trùng"), "{v}");
+        assert!(!v.to_string().to_ascii_lowercase().contains("ma-rieng"));
     }
 }
 

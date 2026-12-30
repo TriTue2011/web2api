@@ -278,21 +278,6 @@ fn kiem_ma_cau(de: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Gán mã khác nhau cho các câu ghép từ nhiều đề.
-fn ma_duy_nhat(ds: &[Value]) -> Vec<String> {
-    let mut da = std::collections::HashSet::new();
-    ma_cau(ds).into_iter().enumerate().map(|(i, m)| {
-        if da.insert(m.to_ascii_lowercase()) {
-            return m;
-        }
-        let mut m = format!("q{}", i + 1);
-        while !da.insert(m.to_ascii_lowercase()) {
-            m.push('-');
-        }
-        m
-    }).collect()
-}
-
 fn cau_json(i: usize, c: &Cau) -> Value {
     json!({"id": format!("q{}", i + 1), "de_bai": c.de, "goi_y_dap_an": c.dap.first().map_or("", String::as_str), "dap_an": c.dap, "tu_luan": c.dap.is_empty()})
 }
@@ -462,7 +447,7 @@ impl GiaoVien {
         let m = mon(de["mon"].as_str().or_else(|| de["subject"].as_str()).unwrap_or("toan"), lop);
         let tra_loi = ts.get("answers").and_then(Value::as_object).ok_or("Thiếu bài làm.")?;
         let mut viec = Vec::new();
-        for (c, ma) in ds.iter().zip(ma_duy_nhat(ds)) {
+        for (c, ma) in ds.iter().zip(ma_cau(ds)) {
             let bai = tra_loi.iter().find(|(k, _)| k.eq_ignore_ascii_case(&ma)).map(|(_, v)| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
             if bai.chars().count() > BAI_TOI_DA {
                 return Err(format!("Bài làm câu {} dài hơn {BAI_TOI_DA} ký tự.", viec.len() + 1));
@@ -636,11 +621,7 @@ impl GiaoVien {
                 self.ghi_tep(nguoi, "de", id, de, DE_MOI_NGUOI)?;
                 Ok(json!({"ok": true, "quiz_id": id}))
             }
-            ("kho_de", "doc_de") => {
-                let de = self.doc_tep(nguoi, "de", id)?;
-                kiem_ma_cau(&de)?;
-                Ok(json!({"ok": true, "quiz_id": id, "de": de}))
-            }
+            ("kho_de", "doc_de") => Ok(json!({"ok": true, "quiz_id": id, "de": self.doc_tep(nguoi, "de", id)?})),
             ("kho_de", "liet_ke_de") => Ok(json!({"ok": true, "danh_sach": self.ma_da_luu(nguoi, "de")?})),
             ("kho_de", "xoa_de") => self.xoa_tep(nguoi, "de", id),
 
@@ -841,11 +822,10 @@ mod tests {
 
     #[test]
     fn sua_g068_giao_vien() {
-        // A3: mã trùng kể cả khác hoa thường bị nhận ra; đề cũ được gán mã duy nhất theo thứ tự.
+        // A3: mã trùng kể cả khác hoa thường bị nhận ra.
         let ds = json!([{"id": "q1", "de_bai": "a"}, {"id": "Q1", "de_bai": "b"}]);
         let ds = ds.as_array().expect("danh sách");
         assert_eq!(ma_trung(ds).as_deref(), Some("Q1"));
-        assert_eq!(ma_duy_nhat(ds), ["q1", "q2"]);
     }
 
     #[test]
