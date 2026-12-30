@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::anh_ai::yeu_cau::{self, YeuCau};
-use crate::be_tai_khoan::{Be, LyDo, NghiViec, TOI_DA_MOI_LOAI};
+use crate::be_tai_khoan::{Be, LoiBe, LyDo, NghiViec, TOI_DA_MOI_LOAI};
 use crate::cau_hinh::CauHinh;
 use crate::chuyen_tiep_openai::{ds_khoa, ket_noi_ghim};
 use crate::crypto::BoGiaiMaKhoa;
@@ -468,12 +468,31 @@ impl Codex {
 
     /// Chỉ ghi dấu đã dùng sau khi máy chủ cấp phiên.
     async fn doi_mot_hat(&self, hat: &str) -> Result<&'static str, LoiLamMoi> {
-        let t = self.doi_refresh(hat, None).await?;
-        Ok(match self.nhan_token(&t).await {
+        // Cập nhật phiên, ghi dấu và lưu kho trong cùng một lần giữ tt.
+        let t = match self.doi_refresh(hat, None).await {
+            Ok(t) => t,
+            Err(LoiLamMoi::Chet(ld)) => {
+                let mut tt = self.khoa_tt();
+                tt.ghi_hat(hat, if ld == LyDo::TaiKhoanBiKhoa { "khoa:" } else { "chet:" });
+                let _ = self.luu(&mut tt);
+                return Err(LoiLamMoi::Chet(ld));
+            }
+            Err(e) => return Err(e),
+        };
+        let khoa = self.khoa_tt().cung_tai_khoan(&t).map(|tk| tk.khoa_lam_moi.clone());
+        let _giu = match &khoa {
+            Some(k) => Some(k.lock().await),
+            None => None,
+        };
+        let mut tt = self.khoa_tt();
+        let dau = match tt.them_hoac_cap_nhat(&t) {
             KetQuaNhan::DaNhan => "",
             KetQuaNhan::DaDay => "day:",
             KetQuaNhan::DaCo => "trung:",
-        })
+        };
+        tt.ghi_hat(hat, dau);
+        self.luu(&mut tt).map_err(LoiLamMoi::Tam)?;
+        Ok(dau)
     }
 
     /// Đổi các refresh token quản trị vừa dán thành tài khoản, mỗi token đúng một lần.
@@ -515,10 +534,8 @@ impl Codex {
                 }
                 Err(_) => return,
             };
-            tt.ghi_hat(&hat, dau);
-            if self.luu(&mut tt).is_err() {
-                return;
-            }
+            let _ = dau;
+            drop(tt);
         }
     }
 
@@ -542,9 +559,6 @@ impl Codex {
             LoiLamMoi::TamDung => "Tài khoản đang tạm dừng.".into(),
             LoiLamMoi::Tam(e) => format!("Chưa đổi được token, hãy thử lại: {e}"),
         })?;
-        let mut tt = self.khoa_tt();
-        tt.ghi_hat(hat, dau);
-        self.luu(&mut tt).map_err(|_| "Đã đổi token nhưng chưa ghi được kho tài khoản.".to_string())?;
         TrangThai::ket_qua_dau(dau)
     }
 
@@ -1534,10 +1548,9 @@ impl TrangThai {
             } else {
                 KetQuaNhan::DaDay
             };
-            // Không làm mất bản ghi kho cũ trong lần ghi tiếp theo.
-            if tu_kho {
-                self.ds.push(tk);
-            }
+            // Bể đầy vẫn giữ bản ghi (phiên mới không mất), chỉ báo DaDay/DaCo.
+            let _ = tu_kho;
+            self.ds.push(tk);
             return kq;
         }
         self.ds.push(tk);
@@ -1573,7 +1586,11 @@ impl TrangThai {
             tk.ap_token(t);
             let ma = tk.ma().to_string();
             self.be.xu_ly_xong(&ma);
-            return KetQuaNhan::DaNhan;
+            // Có trong ds chưa chắc đã trong bể: thử đưa vào, hết chỗ thì DaDay.
+            return match self.be.them(&ma) {
+                Ok(()) | Err(LoiBe::DaCo) => KetQuaNhan::DaNhan,
+                Err(LoiBe::DaDay) => KetQuaNhan::DaDay,
+            };
         }
         let ma = json!(format!("tk-{:016x}", rand::random::<u64>()));
         let mut tk = TaiKhoan {
