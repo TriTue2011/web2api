@@ -1857,15 +1857,18 @@ async fn xoa_tri_nho_cho_luot_dang_tra_loi_xong() {
         }
     }).await.expect("AI nhận câu hỏi");
     let duong = "/api/thiet-bi/tro_ly.tri_nho/hanh-dong";
-    let xoa = qt(&c.st, "POST", duong, json!({"hanh_dong": "xoa_tri_nho", "tham_so": {}}));
+    let xoa = qt(&c.st, "POST", "/api/thiet-bi/tro_ly.hoi_dap/hanh-dong", json!({"hanh_dong": "xoa_tri_nho", "tham_so": {}, "xac_nhan": true}));
     tokio::pin!(xoa);
-    let dang_cho = tokio::time::timeout(Duration::from_millis(200), &mut xoa).await.is_err();
+    let som = tokio::time::timeout(Duration::from_millis(200), &mut xoa).await;
     *cong.0.lock().expect("khoá") = true;
     cong.1.notify_all();
-    assert!(dang_cho, "không được báo đã xoá khi lượt cũ còn chạy");
+    if let Ok((ma, v)) = som {
+        panic!("Yêu cầu xoá kết thúc khi lượt cũ còn chạy: HTTP {ma} {v}");
+    }
     assert_eq!(hoi.await.expect("lượt hỏi").0, 200);
     let (ma, v) = xoa.await;
     assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["ok"], true, "{v}");
     let (ma, v) = qt(&c.st, "POST", duong, json!({"hanh_dong": "xem_tri_nho", "tham_so": {}})).await;
     assert_eq!(ma, 200, "{v}");
     assert!(!v.to_string().contains("Câu thử trước khi xoá"));
