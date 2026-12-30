@@ -945,10 +945,9 @@ fn thu_thap_va_dong_tar(
     bo_giai_ma: &dyn BoGiaiMaKhoa,
     co_mat_khau: bool,
     kem_phien: bool,
-) -> Result<(Vec<u8>, usize, Vec<String>), LoiApi> {
+) -> Result<(Vec<u8>, usize), LoiApi> {
     let goc = &cau_hinh.data_dir;
     let mut tep_can_sao: Vec<(String, PathBuf)> = Vec::new();
-    let mut canh_bao: Vec<String> = Vec::new();
 
     for &ten in TEP_CONG_KHAI {
         let p = duong_du_lieu(goc, ten)?;
@@ -960,11 +959,15 @@ fn thu_thap_va_dong_tar(
     if co_mat_khau {
         let tm_bimat = duong_du_lieu(goc, "bi_mat")?;
         if tm_bimat.is_dir() {
-            let mut entries: Vec<PathBuf> = fs::read_dir(&tm_bimat)
-                .map_err(|_| loi_duong_kho())?
-                .flatten()
-                .map(|e| e.path())
-                .collect();
+            // Lỗi duyệt từng mục phải dừng sao lưu, không lặng lẽ bỏ
+            // tệp bí mật khỏi bản sao lưu (g090 A4).
+            let rd = fs::read_dir(&tm_bimat).map_err(|_| loi_duong_kho())?;
+            let mut entries: Vec<PathBuf> = Vec::new();
+            for e in rd {
+                entries.push(e.map_err(|_| {
+                    loi_sai_sao_luu("Không duyệt được thư mục bi_mat khi sao lưu.")
+                })?.path());
+            }
             entries.sort();
             for p in entries {
                 let Some(ten) = p.file_name().and_then(|n| n.to_str()) else {
@@ -1041,64 +1044,50 @@ fn thu_thap_va_dong_tar(
     let mut noi_dung_cac_tep: Vec<(String, Vec<u8>)> = Vec::new();
     let mut danh_sach_tep: Vec<Value> = Vec::new();
     let mut tong_kich_thuoc: usize = 0_usize;
-
-    for (rel, p) in tep_can_sao {
-        let data = if rel.starts_with("bi_mat/") {
-            let raw = match fs::read(&p) {
-                Ok(b) => b,
-                Err(e) => {
-                    canh_bao.push(format!(
-                        "Bỏ qua tệp hỏng hoặc không giải mã được {rel} khi sao lưu: {e}"
-                    ));
-                    continue;
-                }
-            };
-            let pt = match giai_ma_tep_bi_mat(&p, &raw, cau_hinh, bo_giai_ma) {
-                Ok(b) => b,
-                Err(e) => {
-                    canh_bao.push(format!(
-                        "Bỏ qua tệp hỏng hoặc không giải mã được {rel} khi sao lưu: {e}"
-                    ));
-                    continue;
-                }
-            };
-            match serde_json::from_slice::<Value>(&pt) {
-                Ok(val) => serde_json::to_vec_pretty(&val).unwrap_or(pt),
-                Err(_) => pt,
-            }
-        } else {
-            match fs::read(&p) {
-                Ok(b) => b,
-                Err(e) => {
-                    canh_bao.push(format!(
-                        "Bỏ qua tệp hỏng hoặc không giải mã được {rel} khi sao lưu: {e}"
-                    ));
-                    continue;
-                }
-            }
-        };
-
-        let Some(tong_moi) = tong_kich_thuoc.checked_add(data.len()) else {
-            return Err(LoiApi::new(
-                400_u16,
-                "Dữ liệu vượt trần khôi phục.",
-                Some("invalid_request_error"),
-                Some("sao_luu_qua_lon"),
-            ));
-        };
-        tong_kich_thuoc = tong_moi;
-        if data.len() > TRAN_MOI_TEP || tong_kich_thuoc > TRAN_TONG {
-            return Err(LoiApi::new(
-                400_u16,
+    let mut tinh_kich_thuoc = |rel: &str, kich_thuoc: usize| -> Result<(), LoiApi> {
+        if kich_thuoc > TRAN_MOI_TEP || kich_thuoc > TRAN_TONG - tong_kich_thuoc {
+            let thong_diep = if rel == "manifest.json" {
+                "Tổng dữ liệu kèm manifest vượt trần khôi phục.".to_string()
+            } else {
                 format!(
                     "Tệp {rel} hoặc tổng dữ liệu vượt trần khôi phục (mỗi tệp ≤ {} MiB, tổng ≤ {} MiB).",
                     TRAN_MOI_TEP / (1024_usize * 1024_usize),
                     TRAN_TONG / (1024_usize * 1024_usize),
-                ),
+                )
+            };
+            return Err(LoiApi::new(
+                400_u16,
+                thong_diep,
                 Some("invalid_request_error"),
                 Some("sao_luu_qua_lon"),
             ));
         }
+        tong_kich_thuoc += kich_thuoc;
+        Ok(())
+    };
+
+    for (rel, p) in tep_can_sao {
+        let loi_doc = || {
+            loi_sai_sao_luu(format!("Không đọc/giải mã được tệp {rel} khi sao lưu."))
+        };
+        let raw = fs::read(&p).map_err(|_| loi_doc())?;
+        let bi_mat = rel.starts_with("bi_mat/");
+        let data = if bi_mat {
+            giai_ma_tep_bi_mat(&p, &raw, cau_hinh, bo_giai_ma).map_err(|_| loi_doc())?
+        } else {
+            raw
+        };
+        let val = serde_json::from_slice::<Value>(&data).map_err(|_| {
+            loi_sai_sao_luu(format!(
+                "Tệp {rel} không phải JSON hợp lệ, không tạo bản sao lưu hỏng."
+            ))
+        })?;
+        let data = if bi_mat {
+            serde_json::to_vec_pretty(&val).unwrap_or(data)
+        } else {
+            data
+        };
+        tinh_kich_thuoc(&rel, data.len())?;
         danh_sach_tep.push(json!({
             "duong": rel,
             "sha256": sha256_hex(&data),
@@ -1123,12 +1112,13 @@ fn thu_thap_va_dong_tar(
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|_| loi_sai_sao_luu("Không tạo được manifest.json."))?;
 
+    tinh_kich_thuoc("manifest.json", manifest_bytes.len())?;
     let so_tep = noi_dung_cac_tep.len();
     let mut goi_tar: Vec<(String, Vec<u8>)> = Vec::with_capacity(so_tep + 1_usize);
     goi_tar.push(("manifest.json".to_string(), manifest_bytes));
     goi_tar.extend(noi_dung_cac_tep);
     let tar_bytes = tao_tar(&goi_tar)?;
-    Ok((tar_bytes, so_tep, canh_bao))
+    Ok((tar_bytes, so_tep))
 }
 
 fn thu_thap_json_de_quy(
@@ -1136,15 +1126,22 @@ fn thu_thap_json_de_quy(
     dir: &Path,
     ra: &mut Vec<(String, PathBuf)>,
 ) -> Result<(), LoiApi> {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return Ok(());
+    let rel = dir.strip_prefix(goc).map_err(|_| loi_duong_kho())?;
+    let rd = fs::read_dir(dir).map_err(|_| {
+        loi_sai_sao_luu(format!("Không liệt kê được thư mục {} khi sao lưu.", rel.display()))
+    })?;
+    let loi_duyet = || {
+        loi_sai_sao_luu(format!("Không duyệt được thư mục {} khi sao lưu.", rel.display()))
     };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for e in rd {
+        entries.push(e.map_err(|_| loi_duyet())?.path());
+    }
     entries.sort();
     for p in entries {
-        let Ok(meta) = fs::symlink_metadata(&p) else {
-            continue;
-        };
+        // Không xem được một mục đã liệt kê thì dừng, không báo
+        // thành công với bản sao lưu thiếu phiên (g090 A4).
+        let meta = fs::symlink_metadata(&p).map_err(|_| loi_duyet())?;
         if meta.file_type().is_symlink() {
             continue;
         }
@@ -1235,15 +1232,11 @@ async fn xu_ly_tao_sao_luu(state: &AppState, req: Request) -> Result<Response, L
     let cau_hinh = state.cau_hinh.clone();
     let bo_giai_ma = state.bo_giai_ma.clone();
 
-    let (tar_bytes, so_tep, canh_bao) = tokio::task::spawn_blocking(move || {
+    let (tar_bytes, so_tep) = tokio::task::spawn_blocking(move || {
         thu_thap_va_dong_tar(&cau_hinh, bo_giai_ma.as_ref(), co_mat_khau, kem_phien)
     })
     .await
     .map_err(|_| loi_khong_hop_le_chung())??;
-
-    for cb in canh_bao {
-        ghi_nhat_ky_qt(state, "canh_bao", &cb, BTreeMap::new());
-    }
 
     let du_lieu = dong_goi_w2a(tar_bytes, mat_khau, &state.quan_tri.sao_luu).await?;
     let ten_tep = format!("web2api-sao-luu-{}.w2a", ngay_hien_tai_utc());
@@ -1443,6 +1436,370 @@ fn kiem_tu_xa_ngoai(val: &Value) -> Result<Value, String> {
         return Err(r#"cần dạng {"modules": [{...}]}"#.to_string());
     }
     Ok(json!({ "modules": ds.clone() }))
+}
+
+#[cfg(test)]
+mod kiem_sao_luu {
+    use super::*;
+
+    #[test]
+    fn header_them_dang_doi_tuong_bi_tu_choi_khong_mat_gia_tri() {
+        // g091 B1: dạng {tên: giá trị} trước đây chỉ giữ tên.
+        let loi = kiem_header_them_tu_xa(&json!({ "X-Thu": "gia-tri-gia" }))
+            .expect_err("dạng đối tượng phải bị từ chối");
+        assert!(loi.contains("header_them"), "{loi}");
+    }
+
+    #[test]
+    fn header_them_dang_danh_sach_ten_van_duoc_nhan() {
+        let ds = kiem_header_them_tu_xa(&json!(["X-Thu"])).unwrap();
+        assert_eq!(ds, vec!["X-Thu".to_string()]);
+    }
+
+    #[test]
+    fn header_them_doi_tuong_rong_thanh_danh_sach_rong() {
+        let ds = kiem_header_them_tu_xa(&json!({})).unwrap();
+        assert!(ds.is_empty());
+    }
+
+    #[tokio::test]
+    async fn khoi_phuc_tu_xa_tu_choi_co_sai_kieu() {
+        let muc = json!({
+            "id": "thu-xa",
+            "ten": "Module thử",
+            "tien_to": "thuxa",
+            "base_url": "http://localhost:8765",
+            "bat": true,
+            "la_nut_gpu": false,
+        });
+        assert!(kiem_cac_ban_ghi_tu_xa(std::slice::from_ref(&muc), true).await.is_ok());
+        for truong in ["bat", "la_nut_gpu"] {
+            let mut sai = muc.clone();
+            sai[truong] = json!("true");
+            let loi = kiem_cac_ban_ghi_tu_xa(&[sai], true)
+                .await
+                .expect_err("cờ dạng chuỗi phải bị từ chối");
+            assert!(loi.thong_diep.contains(truong));
+        }
+    }
+
+    #[tokio::test]
+    async fn tu_xa_so_cau_hinh_sau_chuan_hoa() {
+        let cu = json!({
+            "id": "thu-xa",
+            "ten": "Module thử",
+            "tien_to": "thuxa",
+            "base_url": "http://localhost:8765",
+            "bat": true,
+            "la_nut_gpu": false,
+            "gioi_han_dong_thoi": "2",
+            "header_them": ["X-Thu"],
+            "cai_luc": "2000-01-01T00:00:00Z",
+        });
+        let mut moi = kiem_cac_ban_ghi_tu_xa(std::slice::from_ref(&cu), true)
+            .await.unwrap().remove(0);
+        moi["cai_luc"] = json!("2001-01-01T00:00:00Z");
+        let cu = cu.as_object().unwrap();
+        assert!(tu_xa_cung_cau_hinh(cu, &moi));
+        for (k, v) in [
+            ("bat", json!(false)),
+            ("la_nut_gpu", json!(true)),
+            ("gioi_han_dong_thoi", json!(3)),
+            ("header_them", json!(["X-Khac"])),
+        ] {
+            let mut doi = moi.clone();
+            doi[k] = v;
+            assert!(!tu_xa_cung_cau_hinh(cu, &doi), "{k}");
+        }
+    }
+
+    fn thu_muc_thu(ten: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "w2a-sao-luu-{ten}-{}-{}",
+            std::process::id(),
+            hex_ngau_nhien(3_usize)
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).expect("thư mục thử");
+        p
+    }
+
+    fn trang_thai_thu(goc: &Path) -> AppState {
+        let goc_chu = goc.to_string_lossy().into_owned();
+        AppState::moi(CauHinh::tu_tra_cuu(move |ten| {
+            (ten == "WEB2API_DATA").then(|| goc_chu.clone())
+        }))
+        .expect("AppState thử")
+    }
+
+    #[tokio::test]
+    async fn sao_luu_tep_json_rong_bi_tu_choi() {
+        // g090 A1: tệp rỗng đóng gói được nhưng khôi phục thì từ chối cả gói.
+        let goc = thu_muc_thu("json-rong");
+        fs::write(goc.join("modules.json"), b"").expect("ghi tệp rỗng");
+        let st = trang_thai_thu(&goc);
+        let kq = thu_thap_va_dong_tar(&st.cau_hinh, st.bo_giai_ma.as_ref(), false, false);
+        let _ = fs::remove_dir_all(&goc);
+        assert!(kq.expect_err("phải từ chối").thong_diep.contains("modules.json"));
+    }
+
+    #[tokio::test]
+    async fn sao_luu_tinh_ca_manifest_vao_tran_tong() {
+        // g090 A2: hai tệp vừa dưới trần tổng, cộng manifest thì vượt trần khôi phục.
+        let goc = thu_muc_thu("tran-manifest");
+        let noi_dung = format!("{{\"pad\":\"{}\"}}", "a".repeat(1_048_400_usize - 10_usize));
+        assert_eq!(noi_dung.len(), 1_048_400_usize);
+        fs::write(goc.join("modules.json"), &noi_dung).expect("ghi modules");
+        fs::write(goc.join("model.json"), &noi_dung).expect("ghi model");
+        let st = trang_thai_thu(&goc);
+        let kq = thu_thap_va_dong_tar(&st.cau_hinh, st.bo_giai_ma.as_ref(), false, false);
+        let _ = fs::remove_dir_all(&goc);
+        assert!(kq.is_err(), "manifest đẩy tổng qua trần thì phải từ chối");
+    }
+
+    #[tokio::test]
+    async fn sao_luu_bi_mat_hong_bi_tu_choi() {
+        // g090 B1: bí mật hỏng không được lặng lẽ bỏ khỏi bản sao lưu.
+        let goc = thu_muc_thu("bi-mat-hong");
+        fs::create_dir_all(goc.join("bi_mat")).expect("thư mục bi_mat");
+        fs::write(goc.join("bi_mat/thu.json"), b"khong-phai-json").expect("ghi bí mật hỏng");
+        let st = trang_thai_thu(&goc);
+        let kq = thu_thap_va_dong_tar(&st.cau_hinh, st.bo_giai_ma.as_ref(), true, false);
+        let _ = fs::remove_dir_all(&goc);
+        assert!(kq.expect_err("phải từ chối").thong_diep.contains("bi_mat/thu.json"));
+    }
+
+    #[tokio::test]
+    async fn sao_luu_bi_mat_w2a1_hong_dung_o_buoc_giai_ma() {
+        let goc = thu_muc_thu("w2a1-hong");
+        let st = trang_thai_thu(&goc);
+        fs::create_dir_all(goc.join("bi_mat")).unwrap();
+        let p = goc.join("bi_mat/thu.json");
+        let raw = b"W2A1";
+        fs::write(&p, raw).unwrap();
+        assert!(giai_ma_tep_bi_mat(&p, raw, &st.cau_hinh, st.bo_giai_ma.as_ref()).is_err());
+        let loi = thu_thap_va_dong_tar(&st.cau_hinh, st.bo_giai_ma.as_ref(), true, false)
+            .expect_err("không được bỏ qua bí mật không giải mã được");
+        let _ = fs::remove_dir_all(&goc);
+        assert_eq!(
+            loi.thong_diep,
+            "Không đọc/giải mã được tệp bi_mat/thu.json khi sao lưu."
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sao_luu_truoc_khoi_phuc_khong_bo_qua_loi_tao_lien_ket() {
+        let goc = thu_muc_thu("lien-ket");
+        let nguon = goc.join("nguon");
+        let dich = goc.join("dich");
+        fs::create_dir(&nguon).unwrap();
+        fs::create_dir(&dich).unwrap();
+        std::os::unix::fs::symlink("tep-thu", nguon.join("lien-ket")).unwrap();
+        fs::write(dich.join("lien-ket"), b"{}").unwrap();
+        let loi = chep_thu_muc_de_quy(&nguon, &dich)
+            .expect_err("không tạo được liên kết thì bản lưu chưa đầy đủ");
+        let _ = fs::remove_dir_all(&goc);
+        assert_eq!(loi.kind(), ErrorKind::AlreadyExists);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sao_luu_tep_cong_khai_khong_doc_duoc_bi_tu_choi() {
+        // g090 A3: tệp công khai đã chọn mà không đọc được thì dừng,
+        // không trả bản sao lưu thiếu cấu hình kèm cảnh báo nhật ký.
+        use std::os::unix::fs::PermissionsExt;
+        let goc = thu_muc_thu("tep-khong-doc");
+        let p = goc.join("model.json");
+        fs::write(&p, b"{}").expect("ghi model");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).expect("cấm đọc model");
+        if fs::read(&p).is_ok() {
+            // Chạy bằng root thì quyền 000 vẫn đọc được, bài này không đo được.
+            let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
+            let _ = fs::remove_dir_all(&goc);
+            return;
+        }
+        let st = trang_thai_thu(&goc);
+        let kq = thu_thap_va_dong_tar(&st.cau_hinh, st.bo_giai_ma.as_ref(), false, false);
+        let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
+        let _ = fs::remove_dir_all(&goc);
+        assert!(kq.expect_err("phải từ chối").thong_diep.contains("model.json"));
+    }
+
+    async fn kiem_ban_sao_thu(st: &AppState) -> (Vec<u8>, KeHoachKhoiPhuc) {
+        let (tar, _) = thu_thap_va_dong_tar(
+            &st.cau_hinh, st.bo_giai_ma.as_ref(), false, false,
+        ).unwrap();
+        let goi = dong_goi_w2a(tar, None, &st.quan_tri.sao_luu).await.unwrap();
+        let kh = lap_ke_hoach(st, goi.clone(), None, None).await.unwrap();
+        assert!(kh.tu_choi.is_empty());
+        (goi, kh)
+    }
+
+    #[tokio::test]
+    async fn khoi_phuc_sau_mot_luot_dung_khoa_van_ap_dung_duoc() {
+        let goc = thu_muc_thu("luot-dung-khoa");
+        let st = trang_thai_thu(&goc);
+        let p = goc.join("khoa_khach.json");
+        let mut kho = json!({"khoa": [{
+            "id": "khoa-thu",
+            "nhan": "Khoá thử",
+            "bam": sha256_hex(b"du-lieu-thu"),
+            "bat": true,
+            "pham_vi": ["*"],
+            "so_luot": 0,
+        }]});
+        fs::write(&p, kho.to_string()).unwrap();
+        let (goi, da_kiem) = kiem_ban_sao_thu(&st).await;
+        assert!(da_kiem.ghi.contains_key("khoa_khach.json"));
+        kho["khoa"][0]["so_luot"] = json!(1);
+        kho["khoa"][0]["dung_cuoi"] = json!("2025-01-01T00:00:00Z");
+        fs::write(&p, serde_json::to_vec_pretty(&kho).unwrap()).unwrap();
+        let kh = lap_ke_hoach(&st, goi, None, Some(&da_kiem.sha256)).await.unwrap();
+        assert!(kh.tu_choi.is_empty());
+        let kq = ap_dung_va_kiem_chung_khoi_phuc(
+            &st, &kh.ghi, Some(&da_kiem.dau_trang_thai),
+        );
+        let _ = fs::remove_dir_all(&goc);
+        assert!(matches!(kq, KetQuaApDungKhoiPhuc::ThanhCong(_)));
+    }
+
+    #[tokio::test]
+    async fn khoi_phuc_tu_choi_khi_them_module_sau_luc_kiem() {
+        let goc = thu_muc_thu("them-module");
+        let st = trang_thai_thu(&goc);
+        let p = goc.join("tu_xa.json");
+        fs::write(&p, br#"{"modules":[]}"#).unwrap();
+        let (goi, da_kiem) = kiem_ban_sao_thu(&st).await;
+        let moi = json!({"modules": [{
+            "id": "thu-xa",
+            "ten": "Module thử",
+            "tien_to": "thuxa",
+            "base_url": "https://dich-vu.invalid",
+            "bat": true,
+        }]}).to_string();
+        fs::write(&p, &moi).unwrap();
+        let kh = lap_ke_hoach(&st, goi, None, Some(&da_kiem.sha256)).await.unwrap();
+        assert_eq!(kh.khac_biet["tu_xa_se_go"], json!(["thu-xa"]));
+        let kq = ap_dung_va_kiem_chung_khoi_phuc(
+            &st, &kh.ghi, Some(&da_kiem.dau_trang_thai),
+        );
+        let KetQuaApDungKhoiPhuc::LoiGhi(loi) = kq else {
+            panic!("không được gỡ module chưa duyệt");
+        };
+        assert_eq!(loi_no_store(loi).status(), StatusCode::CONFLICT);
+        assert_eq!(fs::read_to_string(&p).unwrap(), moi);
+        let _ = fs::remove_dir_all(&goc);
+    }
+
+    #[tokio::test]
+    async fn khoi_phuc_thieu_dau_khong_duoc_ghi() {
+        let goc = thu_muc_thu("thieu-dau");
+        let st = trang_thai_thu(&goc);
+        let p = goc.join("tu_xa.json");
+        fs::write(&p, br#"{"modules":[]}"#).unwrap();
+        let (_, kh) = kiem_ban_sao_thu(&st).await;
+        let kq = ap_dung_va_kiem_chung_khoi_phuc(&st, &kh.ghi, None);
+        let KetQuaApDungKhoiPhuc::LoiGhi(loi) = kq else {
+            panic!("thiếu dấu phải kiểm tra lại");
+        };
+        assert_eq!(loi_no_store(loi).status(), StatusCode::CONFLICT);
+        assert_eq!(fs::read(&p).unwrap(), br#"{"modules":[]}"#);
+        let _ = fs::remove_dir_all(&goc);
+    }
+
+    #[test]
+    fn dau_trang_thai_doi_khi_tep_se_ghi_de_doi_ban_dau() {
+        // g091 A1: tệp sẽ ghi đè xuất hiện hoặc đổi nội dung sau lúc
+        // kiểm tra thì dấu phải lệch để lượt áp dụng trả 409.
+        let goc = thu_muc_thu("dau-trang-thai");
+        let ghi = BTreeMap::from([(
+            "tu_xa.json".to_string(),
+            json!({"modules": []}),
+        )]);
+        let dau_chua_co = dau_trang_thai_hien_tai(&goc, &ghi);
+        fs::create_dir(goc.join("tu_xa.json")).expect("thư mục cùng tên tệp");
+        let dau_khong_doc_duoc = dau_trang_thai_hien_tai(&goc, &ghi);
+        fs::remove_dir(goc.join("tu_xa.json")).expect("xoá thư mục thử");
+        fs::write(goc.join("tu_xa.json"), b"{\"modules\":[]}").expect("ghi tu_xa");
+        let dau_co_tep = dau_trang_thai_hien_tai(&goc, &ghi);
+        fs::write(goc.join("tu_xa.json"), b"{\"modules\":[{\"id\":\"thu\"}]}")
+            .expect("đổi tu_xa");
+        let dau_da_doi = dau_trang_thai_hien_tai(&goc, &ghi);
+        let _ = fs::remove_dir_all(&goc);
+        assert_ne!(dau_chua_co, dau_khong_doc_duoc);
+        assert_ne!(dau_chua_co, dau_co_tep);
+        assert_ne!(dau_co_tep, dau_da_doi);
+    }
+
+    #[test]
+    fn sao_luu_thu_muc_khong_doc_duoc_bi_tu_choi() {
+        // g090 A4: không liệt kê được thư mục phiên thì không báo thành công thiếu phiên.
+        let goc = thu_muc_thu("thu-muc-hong");
+        let kq = thu_thap_json_de_quy(&goc, &goc.join("khong-co"), &mut Vec::new());
+        let _ = fs::remove_dir_all(&goc);
+        assert!(kq.is_err());
+    }
+
+    #[tokio::test]
+    async fn bi_mat_doc_lai_tu_may_khong_bao_co_trong_ban_sao() {
+        // g091 A2: bản sao không có bí mật, máy đang có thì giữ nguyên nhưng không báo sai nguồn.
+        let goc = thu_muc_thu("bi-mat-may");
+        fs::create_dir_all(goc.join("bi_mat")).expect("thư mục bi_mat");
+        fs::write(goc.join("bi_mat/thu.json"), json!({"khoa": "gia"}).to_string()).expect("ghi bí mật");
+        let st = trang_thai_thu(&goc);
+        let sach = BTreeMap::from([(
+            "modules.json".to_string(),
+            json!({"modules": [{"id": "thu", "cai_luc": "2026-01-01T00:00:00Z", "cau_hinh_cong_khai": {}}]}),
+        )]);
+        let kh = doi_chieu(&st.cau_hinh, st.bo_giai_ma.as_ref(), json!({}), sach, "gia".to_string())
+            .ok()
+            .expect("kế hoạch");
+        let _ = fs::remove_dir_all(&goc);
+        assert!(!kh.ghi.contains_key("bi_mat/thu.json"), "không ghi lại bí mật đọc từ máy");
+        assert!(!kh.khac_biet.contains_key("bi_mat"), "không báo có trong bản sao lưu");
+        assert_eq!(trang_thai_bi_mat_kiem(&kh.ghi), "không có trong bản sao lưu");
+    }
+
+    #[test]
+    fn doi_ten_ban_truoc_hong_thi_xoa_thu_muc_dang_chep() {
+        // g091 A4: đổi tên hỏng không để lại bản dở dang.
+        let goc = thu_muc_thu("doi-ten-hong");
+        let dang_chep = goc.join(".truoc.dang-chep");
+        let chinh = goc.join("truoc");
+        fs::create_dir_all(&dang_chep).expect("thư mục đang chép");
+        fs::create_dir_all(&chinh).expect("thư mục chính");
+        fs::write(chinh.join("tep.json"), b"{}").expect("ghi tệp chặn đổi tên");
+        let kq = doi_ten_ban_truoc(&dang_chep, &chinh);
+        let con_lai = dang_chep.exists();
+        let _ = fs::remove_dir_all(&goc);
+        assert!(kq.is_err() && !con_lai);
+    }
+
+    #[test]
+    fn dau_trang_thai_doi_khi_tep_se_ghi_de_doi() {
+        // g091 A1: cấu hình đổi sau lúc kiểm thì dấu phải lệch.
+        let goc = thu_muc_thu("dau-trang-thai");
+        let ghi = BTreeMap::from([("tu_xa.json".to_string(), json!({"modules": []}))]);
+        fs::write(goc.join("tu_xa.json"), b"{\"modules\":[]}").expect("ghi bản đầu");
+        let dau = dau_trang_thai_hien_tai(&goc, &ghi);
+        fs::write(goc.join("tu_xa.json"), b"{\"modules\":[{\"id\":\"xa\"}]}").expect("ghi bản sau");
+        let dau_sau = dau_trang_thai_hien_tai(&goc, &ghi);
+        let _ = fs::remove_dir_all(&goc);
+        assert_ne!(dau, dau_sau);
+    }
+
+    #[test]
+    fn tu_xa_lech_cai_luc_van_giu_nguyen_nhung_doi_bat_thi_khong() {
+        let cu = json!({"id": "xa-1", "ten": "Xa", "tien_to": "xa", "base_url": "https://vi-du.test", "bat": true, "cai_luc": "2026-01-01T00:00:00Z"});
+        let cu_obj = cu.as_object().unwrap();
+        // Chỉ lệch mốc cài thì vẫn là giữ nguyên.
+        let moi = json!({"id": "xa-1", "ten": "Xa", "tien_to": "xa", "base_url": "https://vi-du.test", "bat": true, "cai_luc": "2026-12-30T00:00:00Z"});
+        assert!(tu_xa_cung_cau_hinh(cu_obj, &moi));
+        // `bat` là cấu hình có hiệu lực: bản sao lưu tắt module phải báo đổi.
+        let tat = json!({"id": "xa-1", "ten": "Xa", "tien_to": "xa", "base_url": "https://vi-du.test", "bat": false, "cai_luc": "2026-01-01T00:00:00Z"});
+        assert!(!tu_xa_cung_cau_hinh(cu_obj, &tat));
+    }
 }
 
 fn la_repo_git_hop_le(repo: &str) -> bool {
@@ -2291,32 +2648,9 @@ fn kiem_header_them_tu_xa(dang: &Value) -> Result<Vec<String>, String> {
             }
             Ok(ten_ds.into_iter().collect())
         }
-        Value::Object(map) => {
-            if map.len() > TOI_DA_HEADER_THEM {
-                return Err(format!("header_them tối đa {TOI_DA_HEADER_THEM} header"));
-            }
-            let mut ten_ds: BTreeSet<String> = BTreeSet::new();
-            for (k, v) in map {
-                kiem_ten_header_them(k)?;
-                let vs = v
-                    .as_str()
-                    .ok_or_else(|| format!("giá trị của header «{}» phải là chuỗi", nhac_lai(k, 64_usize)))?;
-                if vs.len() > TOI_DA_HEADER_GIA_TRI {
-                    return Err(format!(
-                        "giá trị của header «{}» quá dài (tối đa {TOI_DA_HEADER_GIA_TRI} ký tự)",
-                        nhac_lai(k, 64_usize)
-                    ));
-                }
-                if vs.bytes().any(|b| b < 0x20_u8 || b == 0x7f_u8) {
-                    return Err(format!(
-                        "giá trị của header «{}» chứa ký tự điều khiển",
-                        nhac_lai(k, 64_usize)
-                    ));
-                }
-                ten_ds.insert(k.clone());
-            }
-            Ok(ten_ds.into_iter().collect())
-        }
+        // Bản cũ có thể lưu đối tượng rỗng thay cho danh sách tên.
+        Value::Object(obj) if obj.is_empty() => Ok(Vec::new()),
+        Value::Object(_) => Err("header_them dạng đối tượng {tên: giá trị} không được hỗ trợ khi khôi phục vì giá trị sẽ bị mất; hãy dùng danh sách tên".to_string()),
         _ => Err("header_them phải là đối tượng {tên: giá trị} hoặc danh sách tên".to_string()),
     }
 }
@@ -2402,14 +2736,13 @@ async fn kiem_cac_ban_ghi_tu_xa(
             })?;
             chuan.insert("header_them".to_string(), json!(ds_ten));
         }
-        if let Some(v) = rec.get("la_nut_gpu") {
-            chuan.insert(
-                "la_nut_gpu".to_string(),
-                Value::Bool(v.as_bool().unwrap_or(false)),
-            );
-        }
-        if let Some(v) = rec.get("bat") {
-            chuan.insert("bat".to_string(), Value::Bool(v.as_bool().unwrap_or(false)));
+        for khoa_bool in ["la_nut_gpu", "bat"] {
+            if let Some(v) = rec.get(khoa_bool) {
+                let Some(b) = v.as_bool() else {
+                    return Err(loi_sai_sao_luu(format!("Bản sao lưu không hợp lệ (tu_xa.json: modules[{i}]: «{khoa_bool}» phải là boolean).")));
+                };
+                chuan.insert(khoa_bool.to_string(), Value::Bool(b));
+            }
         }
         if let Some(v) = rec.get("gioi_han_dong_thoi") {
             let gh = v
@@ -2444,6 +2777,55 @@ async fn kiem_cac_ban_ghi_tu_xa(
 }
 
 // ───────────── đối chiếu với trạng thái đang có ─────────────
+
+/// So cấu hình module từ xa bỏ `cai_luc`: mốc cài không phải cấu hình có
+/// hiệu lực (bản sao lưu thiếu trường này được chuẩn hoá thành giờ hiện
+/// tại), lệch riêng nó không được báo là «đổi»; `bat` và các trường còn
+/// lại vẫn so đầy đủ (g091 A3).
+fn tu_xa_cung_cau_hinh(cu: &Map<String, Value>, moi: &Value) -> bool {
+    let Some(moi_obj) = moi.as_object() else {
+        return false;
+    };
+    let chuan = |m: &Map<String, Value>| -> Option<Value> {
+        let mut ra = Map::new();
+        for k in ["id", "ten", "tien_to", "base_url"] {
+            if let Some(v) = m.get(k) {
+                ra.insert(k.to_string(), Value::String(v.as_str()?.trim().to_string()));
+            }
+        }
+        for (k, mac_dinh) in [("bat", true), ("la_nut_gpu", false)] {
+            let b = match m.get(k) {
+                Some(v) => v.as_bool()?,
+                None => mac_dinh,
+            };
+            ra.insert(k.to_string(), Value::Bool(b));
+        }
+        let gh = m.get("gioi_han_dong_thoi")
+            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse::<i64>().ok()))
+            .unwrap_or(1_i64)
+            .clamp(1_i64, 8_i64);
+        ra.insert("gioi_han_dong_thoi".to_string(), json!(gh));
+        let mut ds_ten = match m.get("header_them") {
+            Some(v) => kiem_header_them_tu_xa(v).ok()?,
+            None => Vec::new(),
+        };
+        ds_ten.sort();
+        ra.insert("header_them".to_string(), json!(ds_ten));
+        for k in ["kha_nang", "kha_nang_bat"] {
+            if let Some(Value::Array(arr)) = m.get(k) {
+                let ds: Vec<&str> = arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| la_ma_kha_nang(s))
+                    .take(16_usize)
+                    .collect();
+                ra.insert(k.to_string(), json!(ds));
+            }
+        }
+        Some(Value::Object(ra))
+    };
+    matches!((chuan(cu), chuan(moi_obj)), (Some(a), Some(b)) if a == b)
+}
 
 fn che_url(url: Option<&str>) -> Value {
     let Some(raw) = url else {
@@ -2630,6 +3012,7 @@ fn kiem_cau_hinh_cong_khai_manifest(
 
 struct KeHoachKhoiPhuc {
     sha256: String,
+    dau_trang_thai: String,
     manifest: Value,
     ghi: BTreeMap<String, Value>,
     bo: Vec<String>,
@@ -2644,6 +3027,68 @@ fn trang_thai_bi_mat_kiem(ghi: &BTreeMap<String, Value>) -> &'static str {
     } else {
         "không có trong bản sao lưu"
     }
+}
+
+/// Dấu cấu hình được ghi đè và dữ liệu dùng để đối chiếu.
+fn dau_trang_thai_hien_tai(goc: &Path, ghi: &BTreeMap<String, Value>) -> String {
+    let mut du_lieu = Vec::new();
+    let mut tep: BTreeSet<String> = ghi.keys().cloned().collect();
+    for ten in ["modules.json", "tu_xa.json"] {
+        if let Some(ds) = ghi.get(ten).and_then(|v| v["modules"].as_array()) {
+            for muc in ds {
+                if let Some(id) = muc["id"].as_str().filter(|id| id_hop_le(id)) {
+                    tep.insert(format!("bi_mat/{id}.json"));
+                    if ten == "modules.json" {
+                        tep.insert(format!("modules/{id}/manifest.json"));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(ds) = ghi.get("khoa_khach.json").and_then(|v| v["khoa"].as_array()) {
+        let chu: BTreeSet<&str> = ds.iter().filter_map(|k| k["chu_id"].as_str()).collect();
+        if !chu.is_empty() {
+            let (ds_nd, nd_hong) = match doc_nguoi_dung_chi_doc(goc) {
+                Ok(ds) => (ds, false),
+                Err(_) => (Vec::new(), true),
+            };
+            for id in chu {
+                du_lieu.extend_from_slice(
+                    json!([id, chu_cua_ly_do(&ds_nd, id, nd_hong)]).to_string().as_bytes(),
+                );
+            }
+        }
+    }
+    for rel in &tep {
+        du_lieu.extend_from_slice(rel.as_bytes());
+        du_lieu.push(0_u8);
+        match duong_an_toan_trong_goc(goc, rel) {
+            Ok(p) => match fs::read(&p) {
+                Ok(raw) => {
+                    du_lieu.push(1_u8);
+                    if rel == "khoa_khach.json"
+                        && let Ok(mut val) = serde_json::from_slice::<Value>(&raw)
+                        && let Some(ds) = val.get_mut("khoa").and_then(Value::as_array_mut)
+                    {
+                        // Lượt dùng không đổi quyền, chủ hay hiệu lực của khoá.
+                        for k in ds.iter_mut().filter_map(Value::as_object_mut) {
+                            k.remove("so_luot");
+                            k.remove("dung_cuoi");
+                        }
+                        du_lieu.extend_from_slice(val.to_string().as_bytes());
+                    } else {
+                        du_lieu.extend_from_slice(&raw);
+                    }
+                }
+                // Tệp vừa xuất hiện nhưng không đọc được vẫn là trạng
+                // thái khác với chưa có tệp (g091 A1).
+                Err(_) => du_lieu.push(if p.symlink_metadata().is_ok() { 2_u8 } else { 0_u8 }),
+            },
+            Err(_) => du_lieu.push(if goc.join(rel).symlink_metadata().is_ok() { 2_u8 } else { 0_u8 }),
+        }
+        du_lieu.push(0xff_u8);
+    }
+    sha256_hex(&du_lieu)
 }
 
 fn doi_chieu(
@@ -2796,13 +3241,7 @@ fn doi_chieu(
             let c = cu.get(id);
             let trang_thai = match c {
                 None => "moi",
-                Some(c_obj)
-                    if c_obj.get("ten").and_then(Value::as_str) == Some(ten)
-                        && c_obj.get("tien_to").and_then(Value::as_str) == Some(tien_to)
-                        && c_obj.get("base_url").and_then(Value::as_str) == Some(base_url) =>
-                {
-                    "giu_nguyen"
-                }
+                Some(c_obj) if tu_xa_cung_cau_hinh(c_obj, rec_v) => "giu_nguyen",
                 Some(_) => "doi",
             };
             ds_kb.push(json!({
@@ -2900,6 +3339,9 @@ fn doi_chieu(
             } else {
                 Map::new()
             };
+            // Bí mật đang có trên máy trước khi trộn cấu hình công khai,
+            // để biết có phải ghi lại tệp bí mật hay không (g091 A2).
+            let bi_mat_may = bi_mat_luu.clone();
 
             let mut cong_khai = m_obj
                 .get("cau_hinh_cong_khai")
@@ -2990,9 +3432,22 @@ fn doi_chieu(
             };
 
             if !bi_mat_luu.is_empty() {
+                // Chỉ ghi vào `sach` khi tệp bí mật thật sự có trong bản
+                // sao lưu; bí mật đọc lại từ máy hiện tại vẫn được ghi
+                // giữ nguyên nhưng không được báo là có trong bản sao
+                // lưu (g091 A2).
+                let tu_ban_sao = sach.contains_key(&duong_bm);
                 let bm_val = Value::Object(bi_mat_luu);
-                sach.insert(duong_bm.clone(), bm_val.clone());
-                ghi.insert(duong_bm, bm_val);
+                if tu_ban_sao {
+                    sach.insert(duong_bm.clone(), bm_val.clone());
+                }
+                // Bí mật đọc lại từ máy mà không đổi thì tệp trên đĩa
+                // đã đúng, không đưa vào `ghi`: đưa vào sẽ khiến báo
+                // cáo kiểm tra và áp dụng nói bản sao lưu có bí mật
+                // trong khi thực tế không có (g091 A2).
+                if tu_ban_sao || bm_val.as_object() != Some(&bi_mat_may) {
+                    ghi.insert(duong_bm, bm_val);
+                }
             }
 
             let c = cu.get(&id);
@@ -3286,8 +3741,10 @@ fn doi_chieu(
     }
 
     bo.sort();
+    let dau_trang_thai = dau_trang_thai_hien_tai(goc, &ghi);
     Ok(KeHoachKhoiPhuc {
         sha256: sha,
+        dau_trang_thai,
         manifest,
         ghi,
         bo,
@@ -3335,10 +3792,12 @@ async fn lap_ke_hoach(
         sach.insert("tu_xa.json".to_string(), json!({ "modules": chuan }));
     }
 
-    let cau_hinh = state.cau_hinh.clone();
-    let bo_giai_ma = state.bo_giai_ma.clone();
+    let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        doi_chieu(&cau_hinh, bo_giai_ma.as_ref(), manifest, sach, sha)
+        // Kế hoạch và dấu phải cùng phản ánh một lần đọc dưới khoá ghi.
+        let _ghi_web = state.xac_thuc_web.khoa_ghi();
+        let _combo_guard = giu_khoa_combo(&state.quan_tri.combo.khoa_tep);
+        doi_chieu(&state.cau_hinh, state.bo_giai_ma.as_ref(), manifest, sach, sha)
     })
     .await
     .map_err(|_| loi_khong_hop_le_chung())?
@@ -3357,7 +3816,7 @@ fn chep_thu_muc_de_quy(nguon: &Path, dich: &Path) -> std::io::Result<()> {
             #[cfg(unix)]
             {
                 let target = fs::read_link(&p_nguon)?;
-                let _ = std::os::unix::fs::symlink(target, &p_dich);
+                std::os::unix::fs::symlink(target, &p_dich)?;
             }
         } else if meta.is_dir() {
             chep_thu_muc_de_quy(&p_nguon, &p_dich)?;
@@ -3441,19 +3900,51 @@ struct NhatKyGhi {
     thu_muc_moi: Vec<PathBuf>,
 }
 
+fn doi_ten_ban_truoc(tm_truoc: &Path, tm_chinh: &Path) -> Result<(), std::io::Error> {
+    fs::rename(tm_truoc, tm_chinh).map_err(|e| {
+        let _ = fs::remove_dir_all(tm_truoc);
+        e
+    })
+}
+
 fn sao_luu_truoc_khi_ap_dung(goc: &Path) -> Result<(String, usize), std::io::Error> {
     let ten_truoc = format!(
         "{TIEN_TO_BAN_TRUOC}{}-{}",
         dau_thoi_gian_ban_truoc(),
         hex_ngau_nhien(3_usize)
     );
-    let tm_truoc = duong_an_toan_trong_goc(goc, &ten_truoc)
+    let tm_chinh = duong_an_toan_trong_goc(goc, &ten_truoc)
         .map_err(|e| std::io::Error::new(ErrorKind::InvalidInput, e))?;
-    tao_thu_muc_rieng(&tm_truoc)?;
+    let tm_truoc = goc.join(format!(".{ten_truoc}.dang-chep"));
+    let kq = sao_luu_truoc_vao(goc, &tm_truoc);
+    match kq {
+        Ok(()) => doi_ten_ban_truoc(&tm_truoc, &tm_chinh)?,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&tm_truoc);
+            return Err(e);
+        }
+    }
+    don_ban_truoc_khoi_phuc(goc);
+    let so_ban = fs::read_dir(goc).map_or(0_usize, |rd| {
+        rd.flatten()
+            .filter(|e| {
+                let name = e.file_name();
+                let s = name.to_string_lossy();
+                s.starts_with(TIEN_TO_BAN_TRUOC)
+                    && e.file_type()
+                        .is_ok_and(|ft| !ft.is_symlink() && ft.is_dir())
+            })
+            .count()
+    });
+    Ok((ten_truoc, so_ban))
+}
+
+fn sao_luu_truoc_vao(goc: &Path, tm_truoc: &Path) -> Result<(), std::io::Error> {
+    tao_thu_muc_rieng(tm_truoc)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tm_truoc, fs::Permissions::from_mode(0o700))?;
+        fs::set_permissions(tm_truoc, fs::Permissions::from_mode(0o700))?;
     }
     for &ten in TEP_CONG_KHAI {
         if let Ok(p) = duong_an_toan_trong_goc(goc, ten)
@@ -3481,19 +3972,7 @@ fn sao_luu_truoc_khi_ap_dung(goc: &Path) -> Result<(String, usize), std::io::Err
     {
         chep_thu_muc_de_quy(&bm, &tm_truoc.join("bi_mat"))?;
     }
-    don_ban_truoc_khoi_phuc(goc);
-    let so_ban = fs::read_dir(goc).map_or(0_usize, |rd| {
-        rd.flatten()
-            .filter(|e| {
-                let name = e.file_name();
-                let s = name.to_string_lossy();
-                s.starts_with(TIEN_TO_BAN_TRUOC)
-                    && e.file_type()
-                        .is_ok_and(|ft| !ft.is_symlink() && ft.is_dir())
-            })
-            .count()
-    });
-    Ok((ten_truoc, so_ban))
+    Ok(())
 }
 
 fn hoan_tac(nk: &mut NhatKyGhi) -> Vec<String> {
@@ -3709,10 +4188,22 @@ enum KetQuaApDungKhoiPhuc {
 fn ap_dung_va_kiem_chung_khoi_phuc(
     state: &AppState,
     ghi: &BTreeMap<String, Value>,
+    dau_can: Option<&str>,
 ) -> KetQuaApDungKhoiPhuc {
     // Thứ tự khoá cố định: xac_thuc_web.khoa_ghi() -> quan_tri.combo.khoa_tep
     let _ghi_web = state.xac_thuc_web.khoa_ghi();
     let _combo_guard = giu_khoa_combo(&state.quan_tri.combo.khoa_tep);
+    // Thiếu dấu cũng phải kiểm tra lại trước khi ghi.
+    if dau_can.is_none_or(|can| {
+        dau_trang_thai_hien_tai(&state.cau_hinh.data_dir, ghi) != can
+    }) {
+        return KetQuaApDungKhoiPhuc::LoiGhi(LoiApi::new(
+            409_u16,
+            "Cấu hình trên máy đã đổi sau lúc kiểm tra, hãy kiểm tra lại",
+            Some("conflict_error"),
+            Some("cau_hinh_da_doi"),
+        ));
+    }
     let mut nk = match ghi_ke_hoach_ra_dia(&state.cau_hinh, ghi) {
         Ok(nk) => nk,
         Err(e) => {
@@ -3823,9 +4314,14 @@ async fn xu_ly_khoi_phuc(state: &AppState, req: Request) -> Result<Response, Loi
             "ok": true,
             "che_do": "kiem",
             "sha256": kh.sha256,
+            "dau_trang_thai": kh.dau_trang_thai,
             "se_ap_dung": se_ap_dung,
             "se_bo": kh.bo,
-            "bi_mat": trang_thai_bi_mat_kiem(&kh.ghi),
+            "bi_mat": if kh.khac_biet.contains_key("bi_mat") {
+                "có trong bản sao lưu"
+            } else {
+                "không có trong bản sao lưu"
+            },
             "modules_git": modules_git,
             "co_the_ap_dung": co_the_ap_dung,
             "tu_choi": kh.tu_choi,
@@ -3847,6 +4343,11 @@ async fn xu_ly_khoi_phuc(state: &AppState, req: Request) -> Result<Response, Loi
             Some("chua_kiem_dung_tep"),
         ));
     };
+    let dau_can = yc
+        .lay_truong("dau_trang_thai")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let kh = match lap_ke_hoach(state, du_lieu, mat_khau, Some(sha_can)).await {
         Ok(kh) => kh,
@@ -3897,7 +4398,7 @@ async fn xu_ly_khoi_phuc(state: &AppState, req: Request) -> Result<Response, Loi
     let ghi = kh.ghi;
     let ghi_clone = ghi.clone();
     let kq_ap_dung = tokio::task::spawn_blocking(move || {
-        ap_dung_va_kiem_chung_khoi_phuc(&state_bg, &ghi_clone)
+        ap_dung_va_kiem_chung_khoi_phuc(&state_bg, &ghi_clone, dau_can.as_deref())
     })
     .await
     .map_err(|_| loi_khong_hop_le_chung())?;
@@ -3925,12 +4426,18 @@ async fn xu_ly_khoi_phuc(state: &AppState, req: Request) -> Result<Response, Loi
     };
 
     let da_ap_dung: Vec<String> = ghi.keys().cloned().collect();
-    let co_bm = ghi.keys().any(|k| k.starts_with("bi_mat/"));
+    // `ghi` có thể chứa bí mật giữ lại từ máy hiện tại; chỉ `khac_biet`
+    // (dựng từ `sach`) mới phản ánh bí mật thật có trong bản sao lưu.
+    let co_bm = kh.khac_biet.contains_key("bi_mat");
     let mut them = BTreeMap::new();
     them.insert("so_tep".to_string(), json!(da_ap_dung.len()));
     them.insert(
         "bi_mat".to_string(),
-        Value::String(trang_thai_bi_mat_kiem(&ghi).to_string()),
+        Value::String(if co_bm {
+            "có trong bản sao lưu".to_string()
+        } else {
+            "không có trong bản sao lưu".to_string()
+        }),
     );
     them.insert(
         "ban_truoc".to_string(),
@@ -4090,7 +4597,7 @@ mod tests {
         let state_thread = state.clone();
         let ghi_thread = ghi.clone();
         let luong = thread::spawn(move || {
-            let kq = ap_dung_va_kiem_chung_khoi_phuc(&state_thread, &ghi_thread);
+            let kq = ap_dung_va_kiem_chung_khoi_phuc(&state_thread, &ghi_thread, None);
             let _ = tx_xong.send(kq);
         });
 
