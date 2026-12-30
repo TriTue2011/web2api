@@ -23,6 +23,13 @@ pub(crate) struct NguoiHoi {
     pub duong: &'static str,
 }
 
+fn kiem_cai_dat_model(snap: &ThongTinSnapshot) -> Result<(), LoiApi> {
+    if snap.loi_model.is_some() {
+        return Err(LoiApi::new(500, "Không nạp được cài đặt model. Hãy kiểm tra tệp model.json.", Some("api_error"), Some("internal_error")));
+    }
+    Ok(())
+}
+
 impl NguoiHoi {
     /// Mỗi nhà cung cấp làm được việc `kn` góp một model: model chủ nhà đặt mặc định, không thì model đầu chưa bị tắt. Nơi còn tài khoản
     /// rảnh đứng trước.
@@ -51,16 +58,21 @@ impl NguoiHoi {
     pub(crate) async fn chat<T>(
         &self, neu: Option<&str>, viec: &str, loc: fn(&dyn NhaCungCapChat) -> bool, mut than: Value, nhan: impl Fn(&Value) -> Option<T>,
     ) -> Result<(String, T), LoiApi> {
+        kiem_cai_dat_model(&self.snap)?;
         let mut loi = LoiApi::new(503, format!("Chưa có nhà cung cấp nào {viec} được. Hãy thêm tài khoản ở Hệ thống → AI."), Some("api_error"), Some("no_account_available"));
+        let mut da_goi = false;
         for model in neu.map_or_else(|| self.ung_vien("chat", loc), |m| vec![m.to_string()]) {
             let cong = match self.cong("chat", viec, &model, loc) {
                 Ok(c) => c,
                 Err(e) => {
-                    loi = e;
+                    if !da_goi {
+                        loi = e;
+                    }
                     continue;
                 }
             };
             than["model"] = json!(model);
+            da_goi = true;
             loi = match cong.chat(&than, false).await {
                 Ok(PhanHoiChat::Json(raw)) => {
                     let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
@@ -73,21 +85,30 @@ impl NguoiHoi {
                 Err(e) => e,
             };
         }
+        // Đã gọi nguồn nội bộ thật thì giữ lỗi của lượt gọi, không thay bằng lỗi chế độ riêng tư.
+        if !da_goi && crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
+            return Err(crate::rieng_tu::chi_trong_nha::loi_chi_trong_nha());
+        }
         Err(loi)
     }
 
     /// Vẽ một ảnh; có `anh` thì sửa ảnh đó.
     pub(crate) async fn ve(&self, loi_nhan: &str, anh: Option<&[u8]>) -> Result<Vec<u8>, LoiApi> {
+        kiem_cai_dat_model(&self.snap)?;
         let (kn, viec) = if anh.is_some() { ("anh_sua", "sửa ảnh") } else { ("anh", "vẽ ảnh") };
         let mut loi = LoiApi::new(503, format!("Chưa có nhà cung cấp nào {viec} được. Hãy thêm tài khoản ở Hệ thống → AI."), Some("api_error"), Some("no_account_available"));
+        let mut da_goi = false;
         for model in self.ung_vien(kn, |_| true) {
             let cong = match self.cong(kn, viec, &model, |_| true) {
                 Ok(c) => c,
                 Err(e) => {
-                    loi = e;
+                    if !da_goi {
+                        loi = e;
+                    }
                     continue;
                 }
             };
+            da_goi = true;
             let kq = match anh {
                 None => cong.goi_kha_nang(kn, &json!({"model": model, "prompt": loi_nhan, "n": 1, "response_format": "b64_json"})).await,
                 Some(a) => {
@@ -107,6 +128,9 @@ impl NguoiHoi {
                 Err(e) => loi = e,
             }
         }
+        if !da_goi && crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
+            return Err(crate::rieng_tu::chi_trong_nha::loi_chi_trong_nha());
+        }
         Err(loi)
     }
 }
@@ -114,6 +138,24 @@ impl NguoiHoi {
 fn anh_dau(ph: &PhanHoiTho) -> Option<Vec<u8>> {
     let v: Value = serde_json::from_slice(&ph.than).ok()?;
     B64.decode(v["data"][0]["b64_json"].as_str()?).ok().filter(|b| kieu_anh(b).is_some())
+}
+
+#[tokio::test]
+async fn model_hong_tra_loi_cau_hinh_khong_lo_noi_dung() {
+    use axum::response::IntoResponse;
+
+    let goc = std::env::temp_dir().join(format!("w2a-hoi-model-{}", rand::random::<u64>()));
+    std::fs::create_dir(&goc).expect("thư mục");
+    assert!(kiem_cai_dat_model(&crate::kho::nap_snapshot_va_model(&goc)).is_ok());
+    std::fs::write(goc.join("model.json"), b"{\"noi_dung_gia\":").expect("ghi JSON hỏng");
+    let snap = crate::kho::nap_snapshot_va_model(&goc);
+    std::fs::remove_dir_all(&goc).expect("dọn");
+    let tra = kiem_cai_dat_model(&snap).expect_err("phải báo lỗi cấu hình").into_response();
+    assert_eq!(tra.status(), 500);
+    let raw = axum::body::to_bytes(tra.into_body(), 4096).await.expect("thân");
+    let v: Value = serde_json::from_slice(&raw).expect("JSON");
+    assert!(v["error"]["message"].as_str().is_some_and(|s| s.contains("model.json")));
+    assert!(!v.to_string().contains("noi_dung_gia"));
 }
 
 /// Đối tượng JSON trong câu trả lời, kể cả khi model bọc nó trong khối mã hay thêm lời dẫn.
