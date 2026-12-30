@@ -15,6 +15,8 @@ use may_chu::{AppState, tao_router};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+include!("chung_module/chuong_trinh_gia.rs");
+
 const KHOA_QT: &str = "khoa-quan-tri-gia-grok-0002";
 const KHOA_KHACH: &str = "w2a_0000000000000000000000000000000000000000001";
 const KHOA_CHINH: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -102,8 +104,7 @@ impl May {
         for d in ["bin", "data/bi_mat", "data/modules/grok-web"] {
             fs::create_dir_all(goc.join(d)).expect("thư mục");
         }
-        fs::write(goc.join("bin/grok"), CLI).expect("cli");
-        fs::set_permissions(goc.join("bin/grok"), fs::Permissions::from_mode(0o755)).expect("quyền");
+        ghi_chuong_trinh(&goc.join("bin/grok"), CLI);
         let mf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/grok-web/manifest.json");
         fs::copy(mf, goc.join("data/modules/grok-web/manifest.json")).expect("manifest");
         let khach = json!({"khoa": [{"id": "k1", "nhan": "Khách", "bat": true, "pham_vi": ["chat"], "so_luot": 0,
@@ -220,7 +221,7 @@ impl May {
         // Ghi tài khoản ngay khi mở CLI, kể cả khi chưa gửi lời nhắn.
         let cli = CLI.replace("ghi(env=sorted(os.environ)", "ghi(tk_mo=email, env=sorted(os.environ)");
         assert_ne!(cli, CLI);
-        fs::write(m.goc.join("bin/grok"), cli).expect("ghi CLI giả");
+        ghi_chuong_trinh(&m.goc.join("bin/grok"), cli);
         let mut ch = CauHinh::tu_tra_cuu(|ten| match ten {
             "WEB2API_DATA" => Some(m.goc.join("data").to_string_lossy().into_owned()),
             "GROK_CLI_BIN" => Some(m.goc.join("bin/grok").to_string_lossy().into_owned()),
