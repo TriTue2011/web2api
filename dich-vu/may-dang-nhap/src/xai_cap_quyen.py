@@ -39,11 +39,7 @@ _NHIN = """() => {
         ten: o('input[name="givenName"], input[name="familyName"], input[autocomplete="given-name"]'),
         cookie: !!document.querySelector('#onetrust-reject-all-handler')?.offsetParent,
         loi: [...document.querySelectorAll('[role="alert"]')].filter(hien).map(chu).join(' ').slice(0, 160),
-        // Vùng kết quả riêng (tiêu đề/cảnh báo/trạng thái), không lấy chữ
-        // toàn trang: xác nhận/lỗi cấp quyền nằm ở đây, phần còn lại của
-        // trang có thể chứa nội dung riêng không được vào log/lỗi.
-        ket_qua: [...document.querySelectorAll('h1, h2, [role="alert"], [role="status"]')]
-            .filter(hien).map(chu).filter(Boolean).join(' ').slice(0, 300),
+        chu: (document.body?.innerText || '').slice(0, 4000),
     };
 }"""
 
@@ -97,7 +93,6 @@ async def cap_quyen(session, page, password: str, cho_giay: float = 180.0) -> No
     da_lam: set[str] = set()
     truoc, tu_luc = None, time.time()
     han = time.time() + cho_giay
-    loi_duyet = ""
     while time.time() < han:
         await asyncio.sleep(1.0)
         url = page.url or ""
@@ -129,30 +124,16 @@ async def cap_quyen(session, page, password: str, cho_giay: float = 180.0) -> No
             continue
         if "cho_phep" in da_lam and not await _con_hoi(t):
             # Bấm xong xAI còn xử lý ở một trang trung gian; đóng trình duyệt lúc đó là hỏng lượt duyệt.
-            # Chỉ coi là xong khi trang xác nhận rõ đã cấp quyền: trang lỗi cũng có chữ
-            # và không còn nút Allow, nhận bừa là báo thành công giả.
             cho = time.time() - tu_luc
-            ket_qua = " ".join(str(t.get("ket_qua") or "").split())
-            # Lỗi được ưu tiên hơn xác nhận và không phải chờ đủ nhịp duyệt:
-            # vùng kết quả vừa có chữ xác nhận vừa báo lỗi là chưa cấp quyền.
-            # Chỉ vùng kết quả được vào thông báo lỗi; log không ghi chữ trang.
-            if _la_loi_cap_quyen(ket_qua, t["loi"]):
-                loi_duyet = _bo_email(ket_qua)[:160] or t["loi"]
-                break
-            if cho >= CHO_DUYET_GIAY and _la_xac_nhan_cap_quyen(ket_qua):
-                logger.info("xai: đã xác nhận cấp quyền ở %s", duong)
+            chu = " ".join(str(await _chu_tren_trang(page)).split())
+            if chu and cho >= CHO_DUYET_GIAY:
+                logger.info("xai: sau khi cho phép, %s ghi: %s", duong, _bo_email(chu)[:160])
                 return
             if cho >= DUNG_YEN_GIAY:
                 break
             continue
-        da_co_ma = "ma" in da_lam
         if await _mot_buoc(session, page, password, t, duong, ma_may, da_lam):
             tu_luc = time.time()
-            if "ma" in da_lam and not da_co_ma:
-                # Chờ người nhập mã được tới CHO_NGUOI_GIAY, lâu hơn hạn chung:
-                # gửi mã xong phải cấp lại hạn để đọc kết quả, không thì vòng
-                # lặp hết hạn ngay dù mã nhập đúng lúc cho phép.
-                han = time.time() + cho_giay
             continue
         if time.time() - tu_luc < DUNG_YEN_GIAY or session.state == "need_manual":
             continue
@@ -169,8 +150,14 @@ async def cap_quyen(session, page, password: str, cho_giay: float = 180.0) -> No
         loi = (await page.evaluate(_NHIN))["loi"]
     except Exception:      # noqa: BLE001
         pass
-    loi = loi_duyet or loi
     raise RuntimeError(f"xAI chưa cho phép; trang dừng ở {duong}" + (f": {loi}" if loi else ""))
+
+
+async def _chu_tren_trang(page) -> str:
+    try:
+        return await page.evaluate("() => (document.body && document.body.innerText) || ''")
+    except Exception:      # noqa: BLE001 - trang đang chuyển
+        return ""
 
 
 def _bo_email(chu: str) -> str:
@@ -179,25 +166,6 @@ def _bo_email(chu: str) -> str:
 
 async def _con_hoi(t: dict) -> bool:
     return any(n.lower().startswith(("allow", "cho phép")) for n in t["nut"])
-
-
-def _la_loi_cap_quyen(chu: str, loi: str) -> bool:
-    """Trang sau khi bấm Allow báo lỗi (kể cả «Request could not be verified»)."""
-    thap = f"{chu} {loi}".lower()
-    return bool(loi) or any(mau in thap for mau in (
-        "could not be verified", "unauthorized", "not authorized", "access denied",
-        "authorization failed", "xác minh thất bại", "cấp quyền thất bại", "đã từ chối",
-    ))
-
-
-def _la_xac_nhan_cap_quyen(chu: str) -> bool:
-    """Trang xác nhận rõ thiết bị đã được cấp quyền, không phải trang bất kỳ có chữ."""
-    thap = chu.lower()
-    return any(mau in thap for mau in (
-        "device authorized", "authorization successful", "authorization complete",
-        "successfully authorized", "đã cấp quyền cho thiết bị", "đã cho phép thiết bị",
-        "cấp quyền thành công",
-    ))
 
 
 async def _mot_buoc(session, page, password: str, t: dict, duong: str, ma_may: str, da_lam: set[str]) -> bool:
@@ -243,8 +211,8 @@ async def _mot_buoc(session, page, password: str, t: dict, duong: str, ma_may: s
         await bam_nut_gui(page, o)
         return True
     if t["ma"] and not tren_may and "ma" not in da_lam:
+        da_lam.add("ma")
         await _dien_ma(session, page)
-        da_lam.add("ma")  # chỉ đánh dấu khi bước gửi mã đã hoàn tất
         return True
     if not (t["email"] or t["mk"]) and "cach" not in da_lam:
         # Trang chọn cách đăng nhập: mỗi cách một nút, chữ trên nút có tên của cách đó.

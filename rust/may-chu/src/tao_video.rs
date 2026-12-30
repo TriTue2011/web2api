@@ -259,8 +259,7 @@ async fn doc_than(state: &AppState, req: Request) -> Result<YeuCauJson, LoiApi> 
 }
 
 async fn tao(state: &AppState, req: Request) -> Result<Value, LoiApi> {
-    let YeuCauJson { danh_tinh, giu: _giu, snap, mut than, .. } = doc_than(state, req).await?;
-    snap.doi_model_trong_than(&mut than);
+    let YeuCauJson { danh_tinh, giu: _giu, snap, than, .. } = doc_than(state, req).await?;
     let model = than["model"].as_str();
     let (id, tien_to) = chon_va_kiem(&danh_tinh, &snap, &[VIDEO, "video_tao"], "tạo video", DUONG, model)?;
     YeuCauVideo::tu(&than)?;

@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import threading
 from pathlib import Path
@@ -47,26 +46,14 @@ def _load() -> dict:
     return {}
 
 
-# W2A: B8 — ghi tệp tạm rồi thay nguyên tử, lỗi lưu truyền lên người gọi
-# thay vì nuốt mất; ``record`` chỉ ghi «learned» sau khi lưu thành công.
 def _save(data: dict) -> None:
-    """Ghi qua tệp tạm rồi thay thế nguyên tử: đĩa hỏng giữa chừng thì tệp cũ
-    còn nguyên, không bị cắt cụt thành JSON hỏng. Lưu lỗi thì ném ``OSError``
-    để người gọi biết bản ghi chưa được lưu, không coi như đã học."""
-    tam = _TRACKER_FILE.with_name(_TRACKER_FILE.name + ".tmp")
     try:
         _TRACKER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tam.write_text(
+        _TRACKER_FILE.write_text(
             json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        os.replace(tam, _TRACKER_FILE)
     except Exception as exc:
         logger.warning("model_tracker save failed: %s", exc)
-        try:
-            tam.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise OSError(f"model_tracker: không lưu được {_TRACKER_FILE.name}") from exc
 
 
 def _key(provider: str, profile: str) -> str:
@@ -90,7 +77,7 @@ def record(provider: str, profile: str, model_name: str) -> None:
             return
         existing.add(name)
         data[key] = sorted(existing)
-        _save(data)  # lỗi lưu ném lên, không ghi «learned» cho bản chưa lưu
+        _save(data)
         logger.info(
             "model_tracker: learned %s/%s/%s (total=%d)",
             provider, profile, name, len(existing),

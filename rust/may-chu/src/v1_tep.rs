@@ -171,15 +171,10 @@ async fn xu_ly(state: &AppState, req: Request, duong: DuongTep) -> Response {
         )
         .into_response();
     };
-    let mut yc = match doc(&parts.headers, than).await {
+    let yc = match doc(&parts.headers, than).await {
         Ok(yc) => yc,
         Err(e) => return e.into_response(),
     };
-    for (ten, gia_tri) in &mut yc.truong {
-        if ten == "model" {
-            *gia_tri = snap.model_chay(gia_tri);
-        }
-    }
 
     let (id, tien_to) = match chon_va_kiem(
         &danh_tinh,
