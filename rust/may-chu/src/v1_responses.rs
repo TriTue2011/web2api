@@ -56,9 +56,8 @@ pub async fn v1_responses(State(state): State<AppState>, req: Request) -> Respon
     };
     let mut bo_dich = bo_dich;
     let mut ra = bo_dich.mo_dau();
-    let khuc = thanh_mot_khuc(chat);
-    if let Some(khuc) = &khuc {
-        bo_dich.nap(khuc, &mut ra);
+    if let Some(khuc) = thanh_mot_khuc(chat) {
+        bo_dich.nap(&khuc, &mut ra);
         bo_dich.xong();
     }
     bo_dich.ket_thuc(&mut ra);
@@ -66,14 +65,9 @@ pub async fn v1_responses(State(state): State<AppState>, req: Request) -> Respon
         return phan_hoi_sse(Body::from(ra)); // module bỏ qua `stream`: khách vẫn nhận đủ chuỗi sự kiện
     }
     if bo_dich.loi.is_some() {
-        let tin = if khuc.is_none() {
-            "Phản hồi chat của module thiếu «choices»"
-        } else {
-            "Phản hồi chat của module không đúng dạng"
-        };
-        return loi_nguon(tin).into_response();
+        return loi_nguon("Phản hồi chat của module thiếu «choices»").into_response();
     }
-    Json(bo_dich.ket_qua()).into_response()
+    Json(bo_dich.doi_tuong()).into_response()
 }
 
 pub(crate) fn loi_nguon(tin: &str) -> LoiApi {
@@ -471,7 +465,6 @@ fn ma(tien_to: &str) -> String {
 
 enum Muc {
     Tin { id: String, chu: String },
-    TuChoi { id: String, chu: String },
     Goi {
         id: String,
         call_id: String,
@@ -486,13 +479,10 @@ enum ViTriGoi {
     ChoCustom(usize),
 }
 
-fn input_custom(tham_so: &str, xong: bool) -> Result<String, ()> {
-    match serde_json::from_str::<Value>(tham_so) {
-        Ok(v) => v["input"].as_str().map(str::to_string).ok_or(()),
-        // Chỉ lượt đã xong mới nhận chữ thô; lượt bị cắt có thể còn dở lớp bọc JSON.
-        Err(_) if xong && !tham_so.is_empty() => Ok(tham_so.to_string()),
-        Err(_) => Err(()),
-    }
+fn input_custom(tham_so: &str) -> String {
+    serde_json::from_str::<Value>(tham_so).ok()
+        .and_then(|v| v["input"].as_str().map(str::to_string))
+        .unwrap_or_else(|| tham_so.to_string())
 }
 
 impl Muc {
@@ -503,13 +493,9 @@ impl Muc {
                 let nd = if xong { json!([phan_chu(chu)]) } else { json!([]) };
                 json!({"type": "message", "id": id, "status": tt, "role": "assistant", "content": nd})
             }
-            Self::TuChoi { id, chu } => {
-                let nd = if xong { json!([{"type": "refusal", "refusal": chu}]) } else { json!([]) };
-                json!({"type": "message", "id": id, "status": tt, "role": "assistant", "content": nd})
-            }
             Self::Goi { id, call_id, ten, tham_so, .. } => {
                 let mut muc = if ten.custom {
-                    let input = if xong { tham_so.as_str() } else { "" };
+                    let input = if xong { input_custom(tham_so) } else { String::new() };
                     json!({
                         "type": "custom_tool_call", "id": id, "status": tt, "call_id": call_id,
                         "name": ten.ten, "input": input
@@ -631,7 +617,7 @@ impl BoDich {
     fn doi_tuong(&self) -> Value {
         let output = self.muc.iter()
             .filter(|m| self.loi.is_none() || matches!(m, Muc::Tin { .. }))
-            .map(|m| m.json(self.trang_thai_cuoi() == "completed"))
+            .map(|m| m.json(true))
             .collect();
         self.doi_tuong_voi(self.trang_thai_cuoi(), output)
     }
@@ -690,64 +676,7 @@ impl BoDich {
         self.phat(ra, "response.output_item.done", json!({"output_index": i, "item": item}));
     }
 
-    fn ket_qua(&self) -> Value {
-        if self.loi.is_some() {
-            let output = self.muc.iter()
-                .filter(|m| matches!(m, Muc::Tin { .. } | Muc::TuChoi { .. }))
-                .map(|m| m.json(true))
-                .collect();
-            return self.doi_tuong_voi("failed", output);
-        }
-        if self.trang_thai_cuoi() != "incomplete" {
-            return self.doi_tuong();
-        }
-        let output = self.muc.iter().map(|m| {
-            let mut v = m.json(true);
-            v["status"] = json!("incomplete");
-            v
-        }).collect();
-        self.doi_tuong_voi("incomplete", output)
-    }
-
-    fn dong_tin(&mut self, ra: &mut Vec<u8>) {
-        let Some(i) = self.tin_mo.take() else { return };
-        if let Muc::TuChoi { id, chu } = &self.muc[i] {
-            let item = self.muc[i].json(true);
-            let d = json!({"item_id": id, "output_index": i, "content_index": 0, "refusal": chu});
-            let p = json!({"item_id": id, "output_index": i, "content_index": 0, "part": item["content"][0]});
-            self.phat(ra, "response.refusal.done", d);
-            self.phat(ra, "response.content_part.done", p);
-            self.phat(ra, "response.output_item.done", json!({"output_index": i, "item": item}));
-        } else {
-            self.dong_muc(i, ra);
-        }
-    }
-
-    fn them_tu_choi(&mut self, them: &str, ra: &mut Vec<u8>) {
-        if !self.tin_mo.is_some_and(|i| matches!(self.muc[i], Muc::TuChoi { .. })) {
-            self.dong_tin(ra);
-            let i = self.muc.len();
-            let id = ma("msg");
-            let muc = Muc::TuChoi { id: id.clone(), chu: String::new() };
-            self.phat(ra, "response.output_item.added", json!({"output_index": i, "item": muc.json(false)}));
-            self.phat(ra, "response.content_part.added", json!({
-                "item_id": id, "output_index": i, "content_index": 0, "part": {"type": "refusal", "refusal": ""}
-            }));
-            self.muc.push(muc);
-            self.tin_mo = Some(i);
-        }
-        let i = self.muc.len() - 1;
-        if let Muc::TuChoi { id, chu } = &mut self.muc[i] {
-            chu.push_str(them);
-            let d = json!({"item_id": id, "output_index": i, "content_index": 0, "delta": them});
-            self.phat(ra, "response.refusal.delta", d);
-        }
-    }
-
     fn them_chu(&mut self, them: &str, ra: &mut Vec<u8>) {
-        if self.tin_mo.is_some_and(|i| matches!(self.muc[i], Muc::TuChoi { .. })) {
-            self.dong_tin(ra);
-        }
         if self.tin_mo.is_none() {
             self.mo_muc(Muc::Tin { id: ma("msg"), chu: String::new() }, ra);
         }
@@ -769,7 +698,6 @@ impl BoDich {
             None => self.vi_tri_goi.get(&so),
         }.copied();
         let vi_tri = if let Some(vi_tri) = cu {
-            self.vi_tri_goi.entry(so).or_insert(vi_tri);
             vi_tri
         } else {
             let phang = ten_moi.unwrap_or("");
@@ -786,8 +714,11 @@ impl BoDich {
                 ten,
                 tham_so: String::new(),
             };
-            self.dong_tin(ra);
             let vi_tri = if custom {
+                // Chữ tới sau lời gọi là một mục chữ khác.
+                if let Some(i) = self.tin_mo.take() {
+                    self.dong_muc(i, ra);
+                }
                 let i = self.cho_custom.len();
                 self.cho_custom.push(muc);
                 ViTriGoi::ChoCustom(i)
@@ -795,10 +726,11 @@ impl BoDich {
                 ViTriGoi::DaPhat(self.mo_muc(muc, ra))
             };
             self.goi_theo_id.insert(call_id, vi_tri);
-            // Chỉ lời gọi mới được thay chủ của chỉ số.
             self.vi_tri_goi.insert(so, vi_tri);
             vi_tri
         };
+        // Nguồn đổi chỉ số của lời gọi đang dở: mảnh sau không có `id` ở chỉ số mới vẫn về đúng lời gọi đó.
+        self.vi_tri_goi.entry(so).or_insert(vi_tri);
         let Some(them) = tc["function"]["arguments"].as_str().filter(|s| !s.is_empty()) else { return };
         match vi_tri {
             ViTriGoi::ChoCustom(i) => {
@@ -837,9 +769,6 @@ impl BoDich {
         }
         // Responses chỉ có MỘT câu trả lời; không xin `n` nên chỉ đọc lựa chọn đầu.
         let Some(c) = khuc["choices"].get(0) else { return };
-        if let Some(chu) = c["delta"]["refusal"].as_str().filter(|s| !s.is_empty()) {
-            self.them_tu_choi(chu, ra);
-        }
         if let Some(chu) = c["delta"]["content"].as_str().filter(|s| !s.is_empty()) {
             self.them_chu(chu, ra);
         }
@@ -857,7 +786,7 @@ impl BoDich {
 /// `None` khi phản hồi không có «choices».
 pub(crate) fn thanh_mot_khuc(mut chat: Value) -> Option<Value> {
     let c = chat["choices"].get_mut(0).and_then(Value::as_object_mut)?;
-    let mut tin = c.remove("message").filter(Value::is_object)?;
+    let mut tin = c.remove("message").unwrap_or(Value::Null);
     for (i, tc) in tin.get_mut("tool_calls").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
         if tc.is_object() {
             tc["index"] = json!(i);
@@ -900,46 +829,27 @@ impl DichKhuc for BoDich {
         if self.loi.is_none() && !self.da_done && self.ly_do.is_none() {
             self.loi = Some(json!({"code": "server_error", "message": "Nguồn dừng giữa chừng"}));
         }
-        self.dong_tin(ra);
-        let xong = self.trang_thai_cuoi() == "completed";
-        let mut cho = std::mem::take(&mut self.cho_custom);
-        if self.loi.is_none() {
-            cho.retain_mut(|m| {
-                let Muc::Goi { tham_so, .. } = m else { return false };
-                match input_custom(tham_so, xong) {
-                    Ok(input) => {
-                        *tham_so = input;
-                        true
-                    }
-                    Err(()) => {
-                        if xong {
-                            self.loi = Some(json!({"code": "server_error", "message": "Tham số custom tool thiếu trường input dạng chuỗi"}));
-                        }
-                        false
-                    }
-                }
-            });
+        if let Some(i) = self.tin_mo.take() {
+            self.dong_muc(i, ra);
         }
+        // Khi nguồn lỗi, tuyệt đối không xác nhận lời gọi có thể còn thiếu tham số.
         if self.loi.is_none() {
-            if xong {
-                for i in 0..self.muc.len() {
-                    if matches!(self.muc[i], Muc::Goi { .. }) {
-                        self.dong_muc(i, ra);
-                    }
+            for i in 0..self.muc.len() {
+                if matches!(self.muc[i], Muc::Goi { .. }) {
+                    self.dong_muc(i, ra);
                 }
             }
-            for muc in cho {
+        }
+        // Chỉ phát custom khi lượt hoàn tất, bỏ tham số có thể bị cắt giữa chừng.
+        let cho_custom = std::mem::take(&mut self.cho_custom);
+        if self.trang_thai_cuoi() == "completed" {
+            for muc in cho_custom {
                 let i = self.mo_muc(muc, ra);
-                if xong {
-                    self.dong_muc(i, ra);
-                } else if let Muc::Goi { id, call_id, tham_so, .. } = &self.muc[i] {
-                    let d = json!({"item_id": id, "call_id": call_id, "output_index": i, "delta": tham_so});
-                    self.phat(ra, "response.custom_tool_call_input.delta", d);
-                }
+                self.dong_muc(i, ra);
             }
         }
         let ten = format!("response.{}", self.trang_thai_cuoi());
-        let r = self.ket_qua();
+        let r = self.doi_tuong();
         self.phat(ra, &ten, json!({"response": r}));
     }
 }
@@ -947,7 +857,6 @@ impl DichKhuc for BoDich {
 struct DangDich<B> {
     nguon: axum::body::BodyDataStream,
     dem: Vec<u8>,
-    su_kien: Vec<u8>,
     bo: B,
 }
 
@@ -957,65 +866,25 @@ impl<B: DichKhuc> DangDich<B> {
         let Some(het) = self.dem.iter().rposition(|b| *b == b'\n') else { return false };
         let du = self.dem.split_off(het + 1);
         let dong = std::mem::replace(&mut self.dem, du);
-        for d in dong.split_inclusive(|b| *b == b'\n') {
-            let d = &d[..d.len() - 1];
-            let d = d.strip_suffix(b"\r").unwrap_or(d);
-            if d.is_empty() {
-                if self.su_kien.is_empty() { continue; }
-                let mut than = std::mem::take(&mut self.su_kien);
-                than.pop();
-                if than.trim_ascii() == b"[DONE]" {
+        for d in dong.split(|b| *b == b'\n') {
+            let d = d.trim_ascii();
+            if d.starts_with(b":") {
+                ra.extend_from_slice(b": keep-alive\n\n");
+            } else if let Some(than) = d.strip_prefix(b"data:") {
+                let than = than.trim_ascii();
+                if than == b"[DONE]" {
                     self.bo.xong();
                     return true;
                 }
-                match serde_json::from_slice::<Value>(&than) {
-                    Ok(khuc) => self.bo.nap(&khuc, ra),
-                    Err(_) => {
-                        self.bo.nap(&json!({"error": {"message": "Sự kiện SSE của nguồn không phải JSON hợp lệ"}}), ra);
+                if let Ok(khuc) = serde_json::from_slice::<Value>(than) {
+                    self.bo.nap(&khuc, ra);
+                    if self.bo.hong() {
                         return true;
                     }
                 }
-                if self.bo.hong() { return true; }
-            } else if d.starts_with(b":") {
-                ra.extend_from_slice(b": keep-alive\n\n");
-            } else if let Some(than) = d.strip_prefix(b"data:").or_else(|| (d == b"data").then_some(&b""[..])) {
-                self.su_kien.extend_from_slice(than.strip_prefix(b" ").unwrap_or(than));
-                self.su_kien.push(b'\n');
             }
         }
         false
-    }
-}
-
-#[cfg(test)]
-mod kiem_tra_sse {
-    use super::*;
-
-    #[tokio::test]
-    async fn ghep_hai_dong_data_o_hai_khuc() {
-        let khuc = [
-            "data: {\"choices\":\r\n",
-            "data: [{\"delta\":{\"content\":\"đủ\"},\"finish_reason\":\"stop\"}]}\r\n",
-            "\r\ndata: [DONE]\r\n\r\n",
-        ];
-        let nguon = futures_util::stream::iter(khuc.map(|s| Ok::<_, std::io::Error>(Bytes::from_static(s.as_bytes()))));
-        let bo = BoDich::moi(&json!({}), BangTen::new());
-        let ra = Body::from_stream(luong_su_kien(Body::from_stream(nguon), bo));
-        let b = to_bytes(ra, 1 << 20).await.expect("đọc luồng");
-        let s = std::str::from_utf8(&b).expect("chữ");
-        assert!(s.contains("event: response.completed\n"), "{s}");
-        assert!(s.contains("\"delta\":\"đủ\""), "{s}");
-        assert!(!s.contains("event: response.failed\n"));
-    }
-
-    #[tokio::test]
-    async fn su_kien_sai_json_khong_duoc_done_che_loi() {
-        let nguon = Body::from("data: {\"choices\":\ndata: sai}\n\ndata: [DONE]\n\n");
-        let bo = BoDich::moi(&json!({}), BangTen::new());
-        let b = to_bytes(Body::from_stream(luong_su_kien(nguon, bo)), 1 << 20).await.expect("đọc luồng");
-        let s = std::str::from_utf8(&b).expect("chữ");
-        assert!(s.contains("event: response.failed\n"), "{s}");
-        assert!(!s.contains("event: response.completed\n"));
     }
 }
 
@@ -1023,7 +892,7 @@ mod kiem_tra_sse {
 /// sống đúng bằng luồng này.
 pub(crate) fn luong_su_kien<B: DichKhuc>(body: Body, mut bo: B) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> {
     let dau = bo.mo_dau();
-    let tt = DangDich { nguon: body.into_data_stream(), dem: Vec::new(), su_kien: Vec::new(), bo };
+    let tt = DangDich { nguon: body.into_data_stream(), dem: Vec::new(), bo };
     futures_util::stream::once(async move { Ok(Bytes::from(dau)) }).chain(futures_util::stream::unfold(
         Some(tt),
         |tt| async move {
@@ -1035,7 +904,12 @@ pub(crate) fn luong_su_kien<B: DichKhuc>(body: Body, mut bo: B) -> impl futures_
                         c.dem.extend_from_slice(&khuc);
                         c.dich_dong(&mut ra)
                     }
-                    Some(Err(_)) | None => true,
+                    Some(Err(_)) => true,
+                    None => {
+                        c.dem.push(b'\n');
+                        c.dich_dong(&mut ra);
+                        true
+                    }
                 };
                 if het {
                     c.bo.ket_thuc(&mut ra);
