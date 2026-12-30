@@ -126,7 +126,8 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             if !muc.con {
                 continue;
             }
-            let full_id = if muc.id.starts_with(&format!("{tien_to}/")) {
+            // Module từ xa: sổ ghi id gốc của nhà cung cấp, id gốc có thể tự mang cùng tiền tố; luôn thêm một lớp như `api_modules`.
+            let full_id = if snap.catalog.contains_key(mod_id) && muc.id.starts_with(&format!("{tien_to}/")) {
                 muc.id.clone()
             } else {
                 format!("{tien_to}/{}", muc.id)
@@ -745,6 +746,7 @@ async fn goi_tu_xa(
     {
         // Mô hình mở chạy tại nhà bỏ qua lời dặn ngắn đặt sau ảnh (đo 24/12). Đặt ở đây để mọi đường chat tới nút
         // AI tại nhà (gọi thẳng, combo) đều qua; nguồn đám mây giữ nguyên thân.
+        crate::tin_chat::gop_loi_dan_giua_chung(v);
         crate::tin_chat::sap_loi_dan_truoc_anh(v);
     }
 
@@ -785,6 +787,9 @@ async fn goi_tu_xa(
     let mut bang = crate::rieng_tu::che::Bang::default();
     if la_ip_cong_khai_hop_le(resolved_ip, false) {
         (than, bang) = crate::rieng_tu::loc_tu_xa(state, duong_cuoi == "chat/completions", than).await?;
+    } else {
+        // Không công khai chưa chắc là trong nhà (dải nhà mạng, liên kết cục bộ): lượt đã khoá chỉ được tới mạng nhà.
+        crate::rieng_tu::chi_trong_nha::kiem_dich(crate::module_rust::trong_mang_nha(resolved_ip))?;
     }
 
     // Bỏ tiền tố `<tien_to>/` trong `model`, giữ nguyên mọi trường lạ (như `thought_signature`).

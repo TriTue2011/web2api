@@ -67,7 +67,7 @@ async fn tra_loi(State(g): State<Gia>, m: Method, uri: Uri, b: Bytes) -> Respons
     }
     if duong == "/api/template" {
         // Bình nóng lạnh, công tắc «eco» và ô số của nó nằm chung một máy.
-        return "[\"Phòng khách\", [\"light.tran\", \"fan.quat\"]]\n[\"water_heater.binh\", \"switch.eco\", \"number.binh_tran\"]\ntrue\n".into_response();
+        return "[\"Phòng khách\", [\"light.tran\", \"fan.quat\"]]\n[\"water_heater.binh\", \"switch.eco\", \"number.binh_tran\"]\n{\"an\": [\"switch.den_bi_boc\"]}\ntrue\n".into_response();
     }
     let mut than: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
     if let Some(id) = duong.strip_prefix("/api/config/automation/config/") {
@@ -132,6 +132,26 @@ async fn xem(st: &AppState, id: &str) -> Value {
 
 async fn gia_tri(st: &AppState, id: &str) -> String {
     xem(st, id).await["trang_thai"]["gia_tri"].as_str().expect("giá trị").to_string()
+}
+
+/// Lỗi thật 28/12: Home Assistant bọc công tắc thành «đèn» rồi ẩn công tắc; w2a vẫn kê cả hai nên câu «bật đèn ban công» bị hỏi lại mãi.
+#[tokio::test]
+async fn muc_ha_danh_dau_an_thi_khong_ke_ra() {
+    let (goc, _gia) = may_gia(
+        vec![
+            tb("light.den", "Đèn ban công", "off", json!({})),
+            tb("switch.den_bi_boc", "Đèn ban công", "off", json!({})),
+            tb("switch.quat_hut", "Quạt hút", "off", json!({})),
+        ],
+        Duration::ZERO,
+    )
+    .await;
+    let tam = Tam::tao(&["home-assistant"]);
+    let st = cai(&tam, &goc, MOI_NHOM).await;
+    let (_, v) = qt(&st, "GET", "/api/thiet-bi", Value::Null).await;
+    let ds: Vec<&str> = v["thuc_the"].as_array().expect("danh sách").iter().filter_map(|x| x["id"].as_str()).collect();
+    assert!(ds.contains(&"home_assistant.light.den") && ds.contains(&"home_assistant.switch.quat_hut"), "{ds:?}");
+    assert!(!ds.contains(&"home_assistant.switch.den_bi_boc"), "{ds:?}");
 }
 
 /// Lỗi thật: đọc lại 3 lần cách 400 ms sau lệnh, nhưng lần đầu nạp lại bộ đệm 20 giây nên hai lần sau thấy trạng thái cũ.

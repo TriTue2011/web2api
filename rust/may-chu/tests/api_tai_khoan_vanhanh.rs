@@ -219,6 +219,287 @@ fn kiem_no_store(headers: &HeaderMap, ngu_canh: &str) {
     );
 }
 
+#[tokio::test]
+async fn hang_loat_khong_luu_de_tai_khoan_dang_bi_chot() {
+    let tam = ThuMucTam::tao();
+    let module = "gemini-web";
+    cai_module(&tam.0, module, "gemini", true);
+    let email = "mau@example.invalid";
+    let id = ma_tk_tu_email(email);
+    ghi_tai_khoan_da_luu(&tam.0, json!({
+        (id.clone()): {"id": id, "module_id": module, "email": email, "mat_khau": MK_THU}
+    }));
+    ghi_tep(
+        &tam.0.join("bi_mat/khoi_phuc_phien.json"),
+        serde_json::to_vec(&json!({
+            "phien_ban": 1,
+            (format!("{module}\0{id}")): {
+                "can_nguoi": true,
+                "ma_ly_do": "can_nguoi",
+                "hong_b_lien_tiep": 0,
+                "hong_d_lien_tiep": 0,
+                "ngung_tu_dang_nhap": false
+            }
+        })).unwrap().as_slice(),
+    );
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let tep = tam.0.join("bi_mat/_tai_khoan_da_luu.json");
+    let truoc = fs::read(&tep).unwrap();
+    let (ma, _, body) = goi(
+        &app,
+        yc_admin("POST", "/api/tai-khoan/dang-nhap-hang-loat/bat-dau"),
+        Some(json!({"module_id": module, "van_ban": format!("{email}|mat-khau-moi-gia")})),
+    ).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(body["tong"], 1);
+    assert!(fs::read(&tep).unwrap() == truoc, "không được lưu đè bản ghi bị chốt");
+    let (ma, _, body) = goi(
+        &app,
+        yc_admin("POST", &format!("/api/tai-khoan/da-luu/{id}/dang-nhap")),
+        Some(json!({"module_id": module})),
+    ).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(body["ma_loi"], "can_nguoi");
+}
+
+#[tokio::test]
+async fn hai_tuyen_bat_dau_giu_dong_dung_va_bao_dong_loi() {
+    for duong in [
+        "/api/tai-khoan/dang-nhap-hang-loat/bat-dau",
+        "/api/tai-khoan/dang-nhap-tu-dong/bat-dau",
+    ] {
+        let tam = ThuMucTam::tao();
+        let module = "gemini-web";
+        cai_module(&tam.0, module, "gemini", true);
+        let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+        let (ma, _, body) = goi(
+            &app,
+            yc_admin("POST", duong),
+            Some(json!({
+                "module_id": module,
+                "van_ban": "mau@example.invalid\ndong-sai-dinh-dang"
+            })),
+        ).await;
+        assert_eq!(ma, StatusCode::OK, "{duong}");
+        assert_eq!(body["tong"], 1, "{duong}");
+        let ds_loi = body["loi"].as_array().unwrap();
+        assert_eq!(ds_loi.len(), 1);
+        assert_eq!(ds_loi[0]["dong"], 2);
+        assert!(ds_loi[0]["loi"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+}
+
+#[tokio::test]
+async fn xoa_lai_theo_id_khi_chi_con_tac_vu_go_phien() {
+    let tam = ThuMucTam::tao();
+    let id = "tk-0000000000000000";
+    ghi_tai_khoan_da_luu(&tam.0, json!({}));
+    // module_id không rỗng mà máy đăng nhập không xoá được phiên: lỗi thật.
+    ghi_tep(
+        &tam.0.join("bi_mat/_cho_xoa_phien.json"),
+        serde_json::to_vec(&json!({
+            (id): {
+                "id": id,
+                "email": "mau",
+                "module_id": "mod-chua-cai",
+                "nha_lien_ket": "nha-chua-cai"
+            }
+        })).unwrap().as_slice(),
+    );
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let duong = format!("/api/tai-khoan/da-luu/{id}");
+    let (ma, _, body) = goi(&app, yc_admin("DELETE", &duong), None).await;
+    assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "khong_xoa_duoc_phien");
+    assert_ne!(body["da_xoa"], true);
+    // Bỏ lỗi rồi xoá lại cùng ID phải thành công.
+    ghi_tep(
+        &tam.0.join("bi_mat/_cho_xoa_phien.json"),
+        serde_json::to_vec(&json!({
+            (id): {
+                "id": id,
+                "email": "mau",
+                "module_id": "",
+                "nha_lien_ket": "nha-chua-cai"
+            }
+        })).unwrap().as_slice(),
+    );
+    let (ma, _, body) = goi(&app, yc_admin("DELETE", &duong), None).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(body["da_xoa"], true);
+    let (ma, _, _) = goi(
+        &app,
+        yc_admin("GET", &format!("{duong}/chi-tiet")),
+        None,
+    ).await;
+    assert_eq!(ma, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn giu_tac_vu_go_phien_khi_xoa_lai_van_loi() {
+    let tam = ThuMucTam::tao();
+    let id = "tk-0000000000000000";
+    ghi_tai_khoan_da_luu(&tam.0, json!({}));
+    let tep = tam.0.join("bi_mat/_cho_xoa_phien.json");
+    let so = json!({
+        (id): {
+            "id": id,
+            "email": "mau",
+            "module_id": "mod-chua-cai",
+            "nha_lien_ket": "nha-chua-cai"
+        }
+    });
+    ghi_tep(&tep, &serde_json::to_vec(&so).unwrap());
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let duong = format!("/api/tai-khoan/da-luu/{id}");
+    for _ in 0..2 {
+        let (ma, dau, than) = goi(&app, yc_admin("DELETE", &duong), None).await;
+        assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(than["error"]["code"], "khong_xoa_duoc_phien");
+        assert_ne!(than["da_xoa"], true);
+        kiem_no_store(&dau, "xoá lại khi chưa gỡ được phiên");
+        let con_cho: Value = serde_json::from_slice(&fs::read(&tep).unwrap()).unwrap();
+        assert_eq!(con_cho, so);
+    }
+}
+
+#[tokio::test]
+async fn kho_module_hong_khong_bao_nham_tai_khoan_khong_co() {
+    let tam = ThuMucTam::tao();
+    cai_module(&tam.0, MOD_ID, "thu", true);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let duong = "/api/tai-khoan/khoi-phuc";
+    let than = json!({"module_id": MOD_ID, "khoa": "tk-0000000000000000"});
+    let (ma, _, body) = goi(&app, yc_admin("POST", duong), Some(than.clone())).await;
+    assert_eq!(ma, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "tai_khoan_khong_co");
+
+    ghi_tep(
+        &tam.0.join(format!("bi_mat/mo-dun/{MOD_ID}/tai_khoan.json")),
+        b"{",
+    );
+    let (ma, dau, body) = goi(&app, yc_admin("POST", duong), Some(than)).await;
+    assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "khong_doc_duoc");
+    kiem_no_store(&dau, "kho module hỏng");
+}
+
+#[tokio::test]
+async fn kho_module_hong_van_tra_duoc_tai_khoan_da_luu() {
+    let tam = ThuMucTam::tao();
+    cai_module(&tam.0, MOD_ID, "thu", true);
+    let email = "ok@example.com";
+    let id = ma_tk_tu_email(email);
+    ghi_tai_khoan_da_luu(&tam.0, json!({
+        (id.clone()): {"id": id, "module_id": MOD_ID, "email": email, "mat_khau": ""}
+    }));
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let duong = format!(
+        "/api/tai-khoan/khoi-phuc/trang-thai?module_id={MOD_ID}&khoa={id}"
+    );
+    let tep = tam.0.join(format!("bi_mat/mo-dun/{MOD_ID}/tai_khoan.json"));
+    for noi_dung in ["{", "{}", r#"{"ban_ghi":false}"#] {
+        ghi_tep(&tep, noi_dung.as_bytes());
+        let (ma, _, than) = goi(&app, yc_admin("GET", &duong), None).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(than["khoa"], id);
+    }
+}
+
+#[tokio::test]
+async fn hang_loat_chay_dong_dung_va_bao_dong_loi() {
+    let tam = ThuMucTam::tao();
+    cai_module(&tam.0, MOD_ID, "thu", true);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let (ma, _, than) = goi(
+        &app,
+        yc_admin("POST", "/api/tai-khoan/dang-nhap-hang-loat/bat-dau"),
+        Some(json!({
+            "module_id": MOD_ID,
+            "van_ban": format!("tk@thu.invalid|{MK_THU}\ndong-sai"),
+        })),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(than["tong"], 1);
+    assert_eq!(than["loi"].as_array().unwrap().len(), 1);
+    assert_eq!(than["loi"][0]["dong"], 2);
+    assert!(!than["loi"][0]["loi"].as_str().unwrap().is_empty());
+    assert!(!than.to_string().contains(MK_THU));
+}
+
+#[tokio::test]
+async fn tu_dong_khong_chan_dong_dung_khi_co_dong_loi() {
+    let tam = ThuMucTam::tao();
+    cai_module(&tam.0, MOD_ID, "thu", true);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let (ma, _, than) = goi(
+        &app,
+        yc_admin("POST", "/api/tai-khoan/dang-nhap-tu-dong/bat-dau"),
+        Some(json!({
+            "module_id": MOD_ID,
+            "van_ban": format!("tk@thu.invalid|{MK_THU}\ndong-sai"),
+        })),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::BAD_REQUEST);
+    assert_eq!(than["error"]["code"], "module_chua_ho_tro");
+}
+
+#[tokio::test]
+async fn kho_module_hong_khong_bao_nham_thieu_tai_khoan() {
+    let tam = ThuMucTam::tao();
+    cai_module(&tam.0, MOD_ID, "thu", true);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let duong = format!(
+        "/api/tai-khoan/khoi-phuc/trang-thai?module_id={MOD_ID}&khoa=tk-0000000000000000"
+    );
+    let (ma, _, than) = goi(&app, yc_admin("GET", &duong), None).await;
+    assert_eq!(ma, StatusCode::NOT_FOUND);
+    assert_eq!(than["error"]["code"], "tai_khoan_khong_co");
+
+    let tep = tam.0.join(format!("bi_mat/mo-dun/{MOD_ID}/tai_khoan.json"));
+    for noi_dung in ["{", "[]", r#"{"ban_ghi":false}"#] {
+        ghi_tep(&tep, noi_dung.as_bytes());
+        let (ma, dau, than) = goi(&app, yc_admin("GET", &duong), None).await;
+        assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(than["error"]["code"], "khong_doc_duoc");
+        kiem_no_store(&dau, "kho module hỏng");
+    }
+}
+
+#[tokio::test]
+async fn bat_dau_luot_kem_loi_dong_sai_o_ca_hai_tuyen() {
+    // Mỗi tuyến một app/thư mục riêng: lượt nền của tuyến đầu còn mở
+    // không được làm tuyến thứ hai nhận 409.
+    for duong in [
+        "/api/tai-khoan/dang-nhap-hang-loat/bat-dau",
+        "/api/tai-khoan/dang-nhap-tu-dong/bat-dau",
+    ] {
+        let tam = ThuMucTam::tao();
+        cai_module(&tam.0, "gemini-web", "gemini", true);
+        // Dòng đúng có mật khẩu nên kho phải mã hoá được, thiếu khoá chính là 503.
+        let khoa = khoa_chinh_hex_gia();
+        let app = tao_app(&tam.0, &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_KHOA_CHINH", &khoa),
+        ]);
+        let (ma, _, than) = goi(
+            &app,
+            yc_admin("POST", duong),
+            Some(json!({
+                "module_id": "gemini-web",
+                "van_ban": format!("a@example.com|{MK_THU}\ndong-sai-dinh-dang"),
+            })),
+        )
+        .await;
+        assert_eq!(ma, StatusCode::OK, "{duong}");
+        assert_eq!(than["tong"], 1, "{duong}");
+        assert_eq!(than["loi"].as_array().map(Vec::len), Some(1), "{duong}");
+        assert_eq!(than["loi"][0]["dong"], 2, "{duong}");
+    }
+}
+
 const TAT_CA_15_TUYEN: &[(&str, &str)] = &[
     ("POST", "/api/tai-khoan/da-luu/tk-0000000000000000/dang-nhap"),
     ("POST", "/api/tai-khoan/da-luu/tk-0000000000000000/ma-2fa"),
@@ -368,9 +649,10 @@ async fn cong_tac_tu_dang_nhap_lai_round_trip_va_ma_hoa_w2a1() {
     assert_eq!(body, json!({ "bat": false }));
 
     ghi_tep(&tam.0.join("bi_mat/_tu_dang_nhap_lai.json"), b"[1,2,3]");
-    let (_, _, body) =
+    let (ma, _, body) =
         goi(&app, yc_admin("GET", "/api/tai-khoan/tu-dang-nhap-lai"), None).await;
-    assert_eq!(body, json!({ "bat": true }));
+    assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "khong_doc_duoc");
 
     // Khi có khoá chính → tệp được mã hoá W2A1 và đọc lại chính xác.
     let tam_mk = ThuMucTam::tao();
@@ -722,6 +1004,76 @@ async fn khoi_phuc_trang_thai_va_xoa_can_nguoi_round_trip() {
     assert_eq!(ma, StatusCode::OK);
     assert_eq!(tt["can_nguoi"], false);
     assert_eq!(tt["hong_d_lien_tiep"], 0);
+}
+
+#[tokio::test]
+async fn kho_luu_hong_khong_bi_bo_qua_khi_module_co_ban_ghi() {
+    let tam = ThuMucTam::tao();
+    cai_module(&tam.0, MOD_ID, "mt", true);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    ghi_tep(
+        &tam.0.join(format!("bi_mat/mo-dun/{MOD_ID}/tai_khoan.json")),
+        br#"{"ban_ghi":{"tk_01":{}}}"#,
+    );
+    let duong = format!("/api/tai-khoan/khoi-phuc/trang-thai?module_id={MOD_ID}&khoa=tk_01");
+    let (ma, _, tt) = goi(&app, yc_admin("GET", &duong), None).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(tt["khoa"], "tk_01");
+
+    ghi_tep(&tam.0.join("bi_mat/_tai_khoan_da_luu.json"), b"{");
+    let (ma, _, than) = goi(&app, yc_admin("GET", &duong), None).await;
+    assert!(ma.is_server_error());
+    assert!(than["error"]["code"].is_string());
+}
+
+#[tokio::test]
+async fn kho_module_hong_van_nhan_tai_khoan_luu_qua_api() {
+    let tam = ThuMucTam::tao();
+    cai_module(&tam.0, MOD_ID, "mt", true);
+    let khoa = khoa_chinh_hex_gia();
+    let app = tao_app(&tam.0, &[
+        ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+        ("WEB2API_KHOA_CHINH", &khoa),
+    ]);
+    let (ma, _, than) = goi(
+        &app,
+        yc_admin("POST", "/api/tai-khoan/da-luu"),
+        Some(json!({
+            "module_id": MOD_ID,
+            "email": "ok@example.com",
+            "mat_khau": MK_THU,
+        })),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK, "mã lỗi: {}", than["error"]["code"]);
+    let id = than["tai_khoan"]["id"].as_str().unwrap();
+    ghi_tep(
+        &tam.0.join(format!("bi_mat/mo-dun/{MOD_ID}/tai_khoan.json")),
+        b"{",
+    );
+
+    let (ma, _, tt) = goi(
+        &app,
+        yc_admin("GET", &format!(
+            "/api/tai-khoan/khoi-phuc/trang-thai?module_id={MOD_ID}&khoa={id}"
+        )),
+        None,
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK, "mã lỗi: {}", tt["error"]["code"]);
+    assert_eq!(tt["khoa"], id);
+    assert_eq!(tt["module_id"], MOD_ID);
+
+    let (ma, _, than) = goi(
+        &app,
+        yc_admin("GET", &format!(
+            "/api/tai-khoan/khoi-phuc/trang-thai?module_id={MOD_ID}&khoa=tk-0000000000000000"
+        )),
+        None,
+    )
+    .await;
+    assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(than["error"]["code"], "khong_doc_duoc");
 }
 
 #[tokio::test]
