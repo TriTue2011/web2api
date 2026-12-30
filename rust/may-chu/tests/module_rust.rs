@@ -646,6 +646,10 @@ async fn tra_nhac(State(g): State<NhacPhienGia>, u: Uri, b: Bytes) -> Response {
         }
         "/api/integration/playlists" => Json(json!({"success": true, "playlists": []})).into_response(),
         "/api/" => Json(json!({"message": "API running."})).into_response(),
+        // Mẫu hỏi mã cấu hình của tích hợp «TriTue YouTube Player»: trả một mục đã cài.
+        "/api/template" if than["template"].as_str().is_some_and(|t| t.contains("integration_entities('tritue_youtube_player')")) => {
+            "[\"muc-gia\"]".into_response()
+        }
         "/api/template" => "[\"Phòng ngủ\", [\"media_player.ngu\"]]\n[\"Phòng khách\", [\"media_player.khach\"]]\ntrue\n".into_response(),
         "/api/states" => Json(json!([loa("khach"), loa("ngu")])).into_response(),
         "/api/states/media_player.khach" => Json(loa("khach")).into_response(),
