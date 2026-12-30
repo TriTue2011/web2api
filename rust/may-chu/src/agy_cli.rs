@@ -133,8 +133,7 @@ impl CauHinhAgy {
             bin,
             homes,
             toi_da_dong_thoi: so("AGY_TOI_DA_DONG_THOI", 4).max(1) as usize,
-            // Đo 28/12: model mức «high» nghĩ im quá 90 giây với đề trên 70 KB, hạn cũ giết oan lượt đang chạy.
-            han_gio_s: so("AGY_HAN_GIO_S", 300).max(1),
+            han_gio_s: so("AGY_HAN_GIO_S", 90).max(1),
             han_them_s: 5,
             cho_tai_khoan_s: so("AGY_CHO_TAI_KHOAN_S", 20),
             prompt_toi_da: (so("AGY_PROMPT_TOI_DA_KB", 120).max(1) as usize * 1024).min(PROMPT_TRAN_CUNG),
