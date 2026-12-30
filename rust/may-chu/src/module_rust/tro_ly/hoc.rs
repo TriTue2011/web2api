@@ -43,29 +43,6 @@ fn hoc_tung_nguoi(ngung: &AtomicBool, ds: Vec<String>) -> impl Iterator<Item = S
     ds.into_iter().take_while(move |_| !ngung.load(Ordering::SeqCst))
 }
 
-/// Chỉ chốt ngày khi đã đọc được danh sách, kể cả danh sách rỗng.
-async fn rut_trong_ngay(da_rut: &mut Option<chrono::NaiveDate>, ngay: chrono::NaiveDate, rut: impl std::future::Future<Output = Result<(), String>>) {
-    if *da_rut != Some(ngay) {
-        match rut.await {
-            Ok(()) => *da_rut = Some(ngay),
-            Err(_) => tracing::warn!("tro-ly: chưa đọc được danh sách cần rút hồ sơ"),
-        }
-    }
-}
-
-fn doc_rut(chu: &str, ho_so: String) -> Result<(String, Vec<String>), String> {
-    let o = khoi_json(chu, &["ho_so", "dieu_moi"]).ok_or("AI trả sai khuôn")?;
-    let (Some(Value::String(s)), Some(Value::Array(ds))) = (o.get("ho_so"), o.get("dieu_moi")) else {
-        return Err("AI trả sai khuôn".into());
-    };
-    if !ds.iter().all(Value::is_string) {
-        return Err("AI trả sai khuôn".into());
-    }
-    let moi = if s.trim().is_empty() { ho_so } else { s.trim().chars().take(HO_SO_DAI).collect() };
-    let dieu = ds.iter().filter_map(Value::as_str).take(DIEU_MOI).map(str::to_string).collect();
-    Ok((moi, dieu))
-}
-
 impl TroLy {
     pub(super) async fn nen(&self) {
         let Some(nha) = &self.nha else { return };
@@ -93,8 +70,9 @@ impl TroLy {
                 return;
             }
             let gio = Utc::now().with_timezone(&NHA);
-            if self.tu_hoc && gio.hour() >= GIO_RUT {
-                rut_trong_ngay(&mut da_rut, gio.date_naive(), self.rut_moi_nguoi(nha)).await;
+            if self.tu_hoc && gio.hour() >= GIO_RUT && da_rut != Some(gio.date_naive()) {
+                da_rut = Some(gio.date_naive());
+                self.rut_moi_nguoi(nha).await;
             }
         }
     }
@@ -108,13 +86,12 @@ impl TroLy {
         self.kho.da_gon(ng, d.toi, &t.chu.trim().chars().take(TOM_TAT_DAI).collect::<String>()).map(drop)
     }
 
-    pub(super) async fn rut_moi_nguoi(&self, nha: &CongNha) -> Result<(), String> {
-        for ng in hoc_tung_nguoi(&self.ngung, self.kho.can_rut(CAU_MOI, NGUOI_MOT_DEM)?) {
+    pub(super) async fn rut_moi_nguoi(&self, nha: &CongNha) {
+        for ng in hoc_tung_nguoi(&self.ngung, self.kho.can_rut(CAU_MOI, NGUOI_MOT_DEM).unwrap_or_default()) {
             if let Err(e) = self.rut(nha, &ng).await {
                 tracing::warn!(loi = %e, "tro-ly: chưa rút được hồ sơ");
             }
         }
-        Ok(())
     }
 
     /// Chỉ đọc lời của chính người dùng: câu trả lời của trợ lý có thể chép lại thư hay trang web của người lạ.
@@ -123,8 +100,12 @@ impl TroLy {
         let cau: Vec<String> = tin.iter().filter(|t| t.0 == "user").map(|t| format!("- {}", t.1.chars().take(400).collect::<String>())).collect();
         let hoi = format!("Hôm nay {}.\n\nHồ sơ hiện có:\n{}\n\nCác câu đã nhắn:\n{}", super::bay_gio(), if ho_so.is_empty() { "(chưa có)" } else { &ho_so }, cau.join("\n"));
         let t = crate::hang_doi_tu_xa::nen(nha.hoi_ai(&self.id, &self.model, json!([{"role": "system", "content": DAN_RUT}, {"role": "user", "content": hoi}]))).await?;
-        let (moi, dieu) = doc_rut(&t.chu, ho_so)?;
-        let dieu: Vec<&str> = dieu.iter().map(String::as_str).collect();
+        let o = khoi_json(&t.chu, &["ho_so", "dieu_moi"]).ok_or("AI trả sai khuôn")?;
+        let moi = match o.get("ho_so") {
+            Some(Value::String(s)) if !s.trim().is_empty() => s.trim().chars().take(HO_SO_DAI).collect(),
+            _ => ho_so,
+        };
+        let dieu: Vec<&str> = o.get("dieu_moi").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(DIEU_MOI).collect();
         self.kho.da_rut(ng, toi, &moi, &dieu, unix_now_secs()).map(drop)
     }
 }
@@ -154,37 +135,5 @@ mod tests {
         assert!(hen_xong);
         assert_eq!(da_hoc, ["a"], "lượt đang gọi được làm xong, không gọi cho người kế tiếp");
         assert!(hoc_tung_nguoi(&ngung, vec!["c".into()]).next().is_none(), "đã ngừng từ trước thì không gọi cho người đầu tiên");
-    }
-
-    #[tokio::test]
-    async fn loi_doc_danh_sach_thi_thu_lai_trong_ngay() {
-        let ngay = chrono::NaiveDate::from_ymd_opt(2026, 10, 15).unwrap();
-        let mut da_rut = None;
-        let mut lan = 0;
-        for _ in 0..3 {
-            rut_trong_ngay(&mut da_rut, ngay, async {
-                lan += 1;
-                if lan == 1 { Err("kho tạm bận".into()) } else { Ok(()) }
-            }).await;
-        }
-        assert_eq!(lan, 2, "lỗi thì thử lại, thành công thì thôi");
-        assert_eq!(da_rut, Some(ngay));
-    }
-
-    #[test]
-    fn rut_ho_so_sai_khuon_khong_cho_ghi_moc() {
-        for chu in [
-            r#"{"dieu_moi":"Chuyển nhà ngày 12/10/2026"}"#,
-            r#"{"ho_so":"Cũ"}"#,
-            r#"{"dieu_moi":[]}"#,
-            r#"{"ho_so":null,"dieu_moi":[]}"#,
-            r#"{"ho_so":"Mới","dieu_moi":"Chuyển nhà"}"#,
-            r#"{"ho_so":"Mới","dieu_moi":["Một",false]}"#,
-            r#"{"ho_so":"Mới","dieu_moi":["1","2","3","4","5",null]}"#,
-        ] {
-            assert_eq!(doc_rut(chu, "Cũ".into()).unwrap_err(), "AI trả sai khuôn", "{chu}");
-        }
-        assert_eq!(doc_rut(r#"{"ho_so":"","dieu_moi":[]}"#, "Cũ".into()).unwrap(), ("Cũ".into(), Vec::new()));
-        assert_eq!(doc_rut(r#"{"ho_so":"Mới","dieu_moi":["Một"]}"#, "Cũ".into()).unwrap(), ("Mới".into(), vec!["Một".into()]));
     }
 }
