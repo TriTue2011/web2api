@@ -2503,13 +2503,13 @@ def _chatgpt2api_auth_key() -> str:
 
 
 # W2A: Mặc định vô hiệu hoá đẩy token ra ngoài; chỉ chạy khi nhóm 'day_token_ngoai' có trong tinh_nang_bat VÀ có CHATGPT2API_URL hợp lệ.
-async def _update_chatgpt2api_token(access_token: str) -> None:
-    """POST fresh token to chatgpt2api's accounts pool (kèm admin auth)."""
+async def _update_chatgpt2api_token(access_token: str) -> bool:
+    """POST fresh token to chatgpt2api's accounts pool (kèm admin auth). Trả False khi đồng bộ hỏng."""
     if "day_token_ngoai" not in lay_cac_nhom_tinh_nang_bat():
-        return
+        return True
     chatgpt2api_url = (os.environ.get("CHATGPT2API_URL") or "").strip()
     if not chatgpt2api_url:
-        return
+        return True
     try:
         headers = {"Content-Type": "application/json"}
         _ak = _chatgpt2api_auth_key()
@@ -2523,10 +2523,11 @@ async def _update_chatgpt2api_token(access_token: str) -> None:
             )
             if r.status_code < 400:
                 logger.info("refresh_jwt: updated chatgpt2api pool OK")
-            else:
-                logger.warning("refresh_jwt: chatgpt2api returned %s: %s", r.status_code, r.text[:200])
+                return True
+            logger.warning("refresh_jwt: chatgpt2api returned %s", r.status_code)
     except Exception as exc:
-        logger.warning("refresh_jwt: failed to update chatgpt2api: %s", str(exc)[:120])
+        logger.warning("refresh_jwt: failed to update chatgpt2api: %s", type(exc).__name__)
+    return False
 
 
 @app.post("/v1/chatgpt/{profile}/relogin-via-google", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -2536,6 +2537,12 @@ async def api_chatgpt_relogin_via_google(profile: str) -> dict[str, Any]:
     if not acct:
         raise HTTPException(404, f"No saved credentials for profile '{profile}'")
 
+    # Lượt đang chạy thì từ chối TRƯỚC bước dọn, kẻo đóng trình duyệt của nó.
+    from .chatgpt_login import _CHO_NGUOI
+    cu = get_chatgpt_session(profile)
+    if cu is not None and (getattr(cu, "_giu_cho", False)
+                           or (cu.completed_at is None and cu.state in ("starting", "running", *_CHO_NGUOI))):
+        raise HTTPException(409, "Hồ sơ đang có lượt đăng nhập ChatGPT — thử lại sau khi việc kia xong.")
     if (ban := await _don_ho_so_truoc_khi_dang_nhap(profile)):
         raise HTTPException(409, ban)
     from .chatgpt_login import start_chatgpt_onboard
