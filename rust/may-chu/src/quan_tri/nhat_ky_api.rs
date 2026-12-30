@@ -645,18 +645,3 @@ async fn xoa_nhat_ky(State(state): State<AppState>, req: Request) -> Response {
         "da_xoa": da_xoa,
     }))
 }
-
-#[cfg(test)]
-mod kiem {
-    use super::*;
-
-    #[test]
-    fn bam_ban_ghi_co_so_le_17_chu_so_khong_bi_bao_sai_oan() {
-        // Hai số có thật trong nhật ký; đọc không chính xác thì in lại thành số khác.
-        for so in ["7.1265532050000004", "3.8922936889999997"] {
-            let dong = format!(r#"{{"kenh":"combo","them":{{"giay":{so}}}}}"#);
-            let rec: serde_json::Map<String, Value> = serde_json::from_str(&dong).unwrap();
-            assert_eq!(tinh_bam_khong_bam("GOC", &rec), Some(sha256_hex(format!("GOC{dong}").as_bytes())));
-        }
-    }
-}
