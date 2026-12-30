@@ -174,6 +174,19 @@ def test_chat_selector_du_phong(mo_the):
     assert ket["text"] == "câu dự phòng"
 
 
+# Lượt cũ vẽ bằng model-response, lượt mới chỉ có .markdown: phải đọc
+# lượt mới đứng sau cùng, không dừng ở selector của lượt cũ.
+def test_chat_luot_moi_khuon_markdown_sau_luot_cu_model_response():
+    trang = _TRANG_CHAT % """function bat_dau() {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = '<div class="markdown">câu mới khuôn khác</div>'
+        + '<button aria-label="Copy">c</button>';
+      document.body.append(wrap);
+    }"""
+    ket = asyncio.run(_chat_trang_gia("markdown_moi", timeout=10, trang=trang))
+    assert ket["text"] == "câu mới khuôn khác"
+
+
 def test_chat_markdown_trong_luot_khong_lan_chu_nut():
     trang = _TRANG_CHAT % """function bat_dau() {
       const mr = document.createElement('model-response');
@@ -551,6 +564,104 @@ def test_workspace_chan_webrtc_rieng_cho_ho_so_mo_tay(tmp_path, monkeypatch, tri
         assert co in tay["args"] and co not in thuong["args"]
 
 
+def _chuan_bi_proxy_dich_gia(monkeypatch):
+    """Proxy cục bộ thật, đích giả im lặng/không ra mạng, ghi lại kết nối ra."""
+    from unittest.mock import AsyncMock, Mock
+
+    from src import workspaces as ws
+
+    monkeypatch.delenv("CAPTCHA_SOLVER_BROWSER_PROXY", raising=False)
+    monkeypatch.delenv("BROWSER_PROXY", raising=False)
+    monkeypatch.setattr(ws.socket, "getaddrinfo",
+                        _dns_gia({"cong.example": [_IP_CONG_1]}))
+    mo_that = asyncio.open_connection
+    trang_thai = {}
+
+    async def noi_ra(host, cong):
+        assert (host, cong) == (_IP_CONG_1, 80)
+        doc = asyncio.StreamReader()
+        ghi = Mock(drain=AsyncMock())
+        da_gui = bytearray()
+        ghi.write.side_effect = da_gui.extend
+        trang_thai.update(doc=doc, ghi=ghi, da_gui=da_gui)
+        return doc, ghi
+
+    monkeypatch.setattr(asyncio, "open_connection", noi_ra)
+    return ws, mo_that, trang_thai
+
+
+# Yêu cầu đã gửi, đích im, trình duyệt đóng: kết nối ra phải đóng ngay,
+# không bị giữ mãi tới cạn socket.
+def test_workspace_trinh_duyet_dong_thi_dong_ket_noi_ra(monkeypatch):
+    from urllib.parse import urlsplit
+
+    ws, mo_that, tt = _chuan_bi_proxy_dich_gia(monkeypatch)
+
+    async def chay():
+        proxy = ws._ProxyChanDich()
+        dia_chi = urlsplit(await proxy.khoi_dong())
+        doc, ghi = await mo_that(dia_chi.hostname, dia_chi.port)
+        try:
+            ghi.write(b"GET http://cong.example/thu HTTP/1.1\r\n"
+                      b"Host: cong.example\r\n\r\n")
+            await ghi.drain()
+            for _ in range(50):
+                if tt.get("da_gui"):
+                    break
+                await asyncio.sleep(0.02)
+            assert tt["da_gui"].startswith(b"GET /thu ")
+            ghi.close()
+            await ghi.wait_closed()
+            for _ in range(100):
+                if tt["ghi"].close.called:
+                    break
+                await asyncio.sleep(0.02)
+            assert tt["ghi"].close.called
+        finally:
+            if tt.get("doc") is not None:
+                tt["doc"].feed_eof()
+            ghi.close()
+            proxy._server.close()
+            await proxy._server.wait_closed()
+
+    asyncio.run(chay())
+
+
+# Phản hồi chậm mà trình duyệt còn chờ thì không được cắt kết nối.
+def test_workspace_phan_hoi_cham_trinh_duyet_con_cho_khong_cat(monkeypatch):
+    from urllib.parse import urlsplit
+
+    ws, mo_that, tt = _chuan_bi_proxy_dich_gia(monkeypatch)
+
+    async def chay():
+        proxy = ws._ProxyChanDich()
+        dia_chi = urlsplit(await proxy.khoi_dong())
+        doc, ghi = await mo_that(dia_chi.hostname, dia_chi.port)
+        try:
+            ghi.write(b"GET http://cong.example/thu HTTP/1.1\r\n"
+                      b"Host: cong.example\r\n\r\n")
+            await ghi.drain()
+            for _ in range(50):
+                if tt.get("da_gui"):
+                    break
+                await asyncio.sleep(0.02)
+            assert tt["da_gui"].startswith(b"GET /thu ")
+            await asyncio.sleep(1.2)
+            tt["doc"].feed_data(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            dau = await asyncio.wait_for(doc.readuntil(b"\r\n\r\n"), 3)
+            assert dau.startswith(b"HTTP/1.1 200 OK\r\n")
+            assert await asyncio.wait_for(doc.readexactly(2), 3) == b"ok"
+        finally:
+            if tt.get("doc") is not None:
+                tt["doc"].feed_eof()
+            ghi.close()
+            proxy._server.close()
+            await proxy._server.wait_closed()
+
+    asyncio.run(chay())
+
+
 @pytest.mark.parametrize("dau_than,than", [
     (b"Content-Length: 3\r\n", b"abc"),
     (b"Transfer-Encoding: chunked\r\n", b"3\r\nabc\r\n0\r\n\r\n"),
@@ -676,7 +787,7 @@ def test_mo_workspace_qua_proxy_moi_truong_ghim_ip(tmp_path, monkeypatch, loai):
 
 
 @pytest.mark.parametrize("loai", ["http", "https"])
-def test_workspace_http_qua_proxy_khong_connect_cong_http(tmp_path, monkeypatch, loai):
+def test_workspace_http_qua_proxy_connect_cong_http(tmp_path, monkeypatch, loai):
     from types import SimpleNamespace
     from urllib.parse import urlsplit
     from unittest.mock import AsyncMock, Mock
@@ -698,10 +809,10 @@ def test_workspace_http_qua_proxy_khong_connect_cong_http(tmp_path, monkeypatch,
         def gui(du_lieu):
             da_gui.append(du_lieu)
             if du_lieu.startswith(b"CONNECT "):
-                doc.feed_data(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                doc.feed_data(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             else:
                 doc.feed_data(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-            doc.feed_eof()
+                doc.feed_eof()
 
         ghi.write.side_effect = gui
         return doc, ghi
@@ -730,11 +841,71 @@ def test_workspace_http_qua_proxy_khong_connect_cong_http(tmp_path, monkeypatch,
     ket = asyncio.run(mo("ho-so-gia", ws.OpenWorkspace(url="http://cong.example/thu?q=1")))
     assert ket == {"profile": "ho-so-gia", "open": True}
     assert da_noi == [("proxy.example", 8080, loai == "https")]
-    assert len(da_gui) == 1
-    assert da_gui[0].startswith(f"GET http://{_IP_CONG_1}:80/thu?q=1 HTTP/1.1\r\n".encode())
-    assert b"\r\nHost: cong.example\r\n" in da_gui[0]
-    assert b"proxy-authorization" not in da_gui[0].lower()
+    # HTTP thường cũng CONNECT tới IP đã ghim (không lộ tên miền cho proxy),
+    # rồi gửi đường dẫn gốc kèm Host tên miền để đúng trang nhiều tên miền.
+    assert len(da_gui) == 2
+    assert da_gui[0].startswith(f"CONNECT {_IP_CONG_1}:80 HTTP/1.1\r\n".encode())
+    assert b"cong.example" not in da_gui[0]
+    assert da_gui[1].startswith(b"GET /thu?q=1 HTTP/1.1\r\n")
+    assert b"\r\nHost: cong.example\r\n" in da_gui[1]
+    assert b"proxy-authorization" not in da_gui[1].lower()
     assert ket_qua[0].startswith(b"HTTP/1.1 200 OK\r\n") and ket_qua[0].endswith(b"\r\n\r\nok")
+
+
+# Proxy từ chối CONNECT cổng 80: báo lỗi rõ 502, không gửi tên miền chưa
+# kiểm cho proxy và không chuyển tiếp URL tuyệt đối chứa IP thay thế.
+def test_workspace_proxy_tu_choi_connect_cong_http_bao_loi_ro(monkeypatch):
+    from urllib.parse import urlsplit
+    from unittest.mock import AsyncMock, Mock
+
+    from src import workspaces as ws
+
+    monkeypatch.delenv("CAPTCHA_SOLVER_BROWSER_PROXY", raising=False)
+    monkeypatch.setenv("BROWSER_PROXY", "http://proxy.example:8080")
+    monkeypatch.setattr(ws.socket, "getaddrinfo",
+                        _dns_gia({"cong.example": [_IP_CONG_1]}))
+    mo_that = asyncio.open_connection
+    da_gui = []
+
+    async def noi_ra(host, cong, **kw):
+        assert (host, cong) == ("proxy.example", 8080)
+        doc = asyncio.StreamReader()
+        ghi = Mock(drain=AsyncMock())
+
+        def gui(du_lieu):
+            da_gui.append(du_lieu)
+            if du_lieu.startswith(b"CONNECT "):
+                doc.feed_data(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            else:
+                doc.feed_data(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            doc.feed_eof()
+
+        ghi.write.side_effect = gui
+        return doc, ghi
+
+    async def chay():
+        proxy = ws._ProxyChanDich()
+        dia_chi = urlsplit(await proxy.khoi_dong())
+        doc, ghi = await mo_that(dia_chi.hostname, dia_chi.port)
+        try:
+            ghi.write(b"GET http://cong.example/thu HTTP/1.1\r\n"
+                      b"Host: cong.example\r\n\r\n")
+            await ghi.drain()
+            return await asyncio.wait_for(doc.read(), 3)
+        finally:
+            ghi.close()
+            await ghi.wait_closed()
+            proxy._server.close()
+            await proxy._server.wait_closed()
+
+    monkeypatch.setattr(asyncio, "open_connection", noi_ra)
+    ket = asyncio.run(chay())
+    assert ket.startswith(b"HTTP/1.1 502 ")
+    assert ("Proxy trình duyệt từ chối CONNECT tới đích đã kiểm "
+            "ở cổng 80").encode() in ket
+    assert len(da_gui) == 1
+    assert da_gui[0].startswith(f"CONNECT {_IP_CONG_1}:80 ".encode())
+    assert b"cong.example" not in da_gui[0]
 
 
 def test_mo_dong_nhieu_workspace_dung_chung_mot_cong(tmp_path, monkeypatch):
