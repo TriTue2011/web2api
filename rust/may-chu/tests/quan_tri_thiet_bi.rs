@@ -1482,6 +1482,16 @@ async fn danh_sach_loi_trang_thai_van_du_thiet_bi_va_bao_loi_module() {
 
 #[tokio::test]
 async fn sse_nhan_su_kien_phat_sau_khi_mo_luong() {
+    // Đăng ký nguồn giả cho app của bài này để thực thể mẫu có trong danh mục lõi;
+    // thiếu bước này thì POST sự kiện bị 404 trước khi luồng kịp nhận sự kiện.
+    let tao_app = |du_lieu: &Path, tuy_chon: &[(&str, &str)]| {
+        let (state, app) = tao_app(du_lieu, tuy_chon);
+        state
+            .quan_tri
+            .thiet_bi
+            .dang_ky_nguon(MockNguon::mac_dinh());
+        (state, app)
+    };
     use axum::body::HttpBody as _;
     use std::pin::Pin;
 
