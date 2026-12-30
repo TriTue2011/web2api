@@ -347,6 +347,8 @@ pub(super) fn chu_chinh(h: &str) -> (String, String) {
     let mut bai_dai = Gom::default();
     // Tên thẻ đang mở, và nó có làm phần bên trong bị bỏ không.
     let mut mo: Vec<(String, bool)> = Vec::new();
+    // Không quét lại ngăn thẻ khi gặp cùng thẻ đóng thừa mà chưa mở thêm thẻ.
+    let mut dong_thua: Option<String> = None;
     let (mut bo, mut trong_bai, mut trong_khung, mut giu_dong) = (0usize, 0usize, 0usize, 0usize);
     let mut i = 0;
     while i < h.len() {
@@ -416,7 +418,14 @@ pub(super) fn chu_chinh(h: &str) -> (String, String) {
             }
         }
         let dong_tu = if t.dong {
-            mo.iter().rposition(|m| m.0 == ten)
+            if dong_thua.as_deref() == Some(ten) {
+                continue;
+            }
+            let Some(k) = mo.iter().rposition(|m| m.0 == ten) else {
+                dong_thua = Some(t.ten);
+                continue;
+            };
+            Some(k)
         } else if ten == "li" {
             // Đóng mục trước cùng danh sách, kể cả khi còn thẻ chữ bên trong.
             mo.iter().rposition(|m| matches!(m.0.as_str(), "li" | "ul" | "ol" | "menu"))
@@ -453,6 +462,7 @@ pub(super) fn chu_chinh(h: &str) -> (String, String) {
             trong_khung += usize::from(ten == "main");
             trong_bai += usize::from(ten == "article");
             giu_dong += usize::from(ten == "pre");
+            dong_thua = None;
             mo.push((t.ten, la_bo));
         }
     }

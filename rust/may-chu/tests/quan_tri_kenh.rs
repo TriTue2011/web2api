@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod chung_module;
+
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -96,6 +98,225 @@ async fn goi_trong(app: &Router, yc: axum::http::request::Builder) -> (StatusCod
     let (ma, dau, bytes) = goi_tho(app, req).await;
     let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     (ma, dau, json)
+}
+
+fn nhat_ky_thu() -> (chung_module::Tam, Router, PathBuf) {
+    let tam = chung_module::Tam::tao(&[]);
+    let app = tao_router(tam.trang_thai());
+    let thu_muc = tam.duong("nhat_ky");
+    fs::create_dir_all(&thu_muc).unwrap();
+    (tam, app, thu_muc)
+}
+
+async fn goi_nhat_ky(app: &Router, pt: &str, duong: &str) -> (StatusCode, HeaderMap, Value) {
+    goi_trong(
+        app,
+        yeu_cau(pt, duong)
+            .header(header::AUTHORIZATION, format!("Bearer {}", chung_module::KHOA_QT)),
+    ).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nhat_ky_mat_quyen_doc_tra_loi_qua_api() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_tam, app, thu_muc) = nhat_ky_thu();
+    let p = thu_muc.join("nhat_ky.1.jsonl");
+    fs::write(&p, "{\"luc\":\"2000-01-01T00:00:00Z\"}\n").unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();
+    // Tiến trình có đặc quyền vẫn đọc được tệp không cấp quyền.
+    if fs::File::open(&p).is_ok() {
+        return;
+    }
+    assert_eq!(fs::File::open(&p).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    for (pt, duong) in [
+        ("GET", "/api/nhat-ky"),
+        ("GET", "/api/nhat-ky/kenh"),
+        ("GET", "/api/nhat-ky/chuoi"),
+        ("DELETE", "/api/nhat-ky?truoc_ngay=1"),
+    ] {
+        let (ma, _, v) = goi_nhat_ky(&app, pt, duong).await;
+        assert_eq!(ma, StatusCode::INTERNAL_SERVER_ERROR, "{duong}");
+        assert_eq!(v["error"]["code"], "internal_error");
+    }
+    assert!(p.is_file());
+}
+
+#[tokio::test]
+async fn nhat_ky_khong_bo_qua_duong_tep_cu_la_thu_muc() {
+    let (_tam, app, thu_muc) = nhat_ky_thu();
+    let p = thu_muc.join("nhat_ky.1.jsonl");
+    fs::create_dir(&p).unwrap();
+    for (pt, duong) in [
+        ("GET", "/api/nhat-ky"),
+        ("GET", "/api/nhat-ky/kenh"),
+        ("GET", "/api/nhat-ky/chuoi"),
+        ("DELETE", "/api/nhat-ky?truoc_ngay=1"),
+    ] {
+        let (ma, _, v) = goi_nhat_ky(&app, pt, duong).await;
+        assert_eq!(ma, StatusCode::INTERNAL_SERVER_ERROR, "{duong}");
+        assert_eq!(v["error"]["code"], "internal_error");
+    }
+    fs::remove_dir(p).unwrap();
+    assert_eq!(goi_nhat_ky(&app, "GET", "/api/nhat-ky/chuoi").await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn nhat_ky_api_bao_dung_dong_cuoi_ghi_do() {
+    let (_tam, app, thu_muc) = nhat_ky_thu();
+    fs::write(
+        thu_muc.join("nhat_ky.jsonl"),
+        "{\"kenh\":\"thu\"}\n \n{\"kenh\":",
+    ).unwrap();
+    let (ma, _, v) = goi_nhat_ky(&app, "GET", "/api/nhat-ky/chuoi").await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["so_loi"], 1);
+    assert_eq!(v["loi"][0]["tep"], "nhat_ky.jsonl");
+    assert_eq!(v["loi"][0]["dong"], 3);
+    assert_eq!(v["loi"][0]["ly_do"], "ban_ghi_hong");
+}
+
+#[tokio::test]
+async fn nhat_ky_lat_trang_bang_tieu_de_khong_mat_dong_trung_luc() {
+    let (_tam, app, thu_muc) = nhat_ky_thu();
+    let luc = "2024-01-01T00:00:00Z";
+    let dong = |so| json!({"luc": luc, "kenh": "thu", "so": so}).to_string();
+    fs::write(
+        thu_muc.join("nhat_ky.1.jsonl"),
+        format!("{}\n{}\n", dong(1), dong(2)),
+    ).unwrap();
+    fs::write(thu_muc.join("nhat_ky.jsonl"), format!("{}\n", dong(3))).unwrap();
+
+    let goc = "/api/nhat-ky?kenh=thu&gioi_han=1";
+    let mut duong = goc.to_string();
+    for so in [3, 2, 1] {
+        let (ma, dau, v) = goi_nhat_ky(&app, "GET", &duong).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(v.as_array().unwrap().len(), 1);
+        assert_eq!(v[0]["so"], so);
+        let truoc = dau["x-nhat-ky-truoc"].to_str().unwrap().replace('|', "%7C");
+        duong = format!("{goc}&truoc={truoc}");
+    }
+    let (ma, _, v) = goi_nhat_ky(&app, "GET", &duong).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v, json!([]));
+
+    let (ma, _, v) = goi_nhat_ky(&app, "GET", &format!("{goc}&truoc={luc}")).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v, json!([]));
+}
+
+#[tokio::test]
+async fn nhat_ky_con_tro_co_thoi_diem_va_thu_tu_dong_trung_nhau() {
+    let (_tam, app, thu_muc) = nhat_ky_thu();
+    let luc = "2024-01-01T00:00:00.123456Z";
+    let dong = json!({"luc": luc, "kenh": "thu"}).to_string();
+    fs::write(thu_muc.join("nhat_ky.jsonl"), format!("{dong}\n{dong}\n")).unwrap();
+
+    let goc = "/api/nhat-ky?gioi_han=1";
+    let mut duong = goc.to_string();
+    for lan in [1, 2] {
+        let (ma, dau, v) = goi_nhat_ky(&app, "GET", &duong).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(v.as_array().unwrap().len(), 1);
+        assert_eq!(v[0]["luc"], luc);
+        let truoc = dau["x-nhat-ky-truoc"].to_str().unwrap();
+        assert_eq!(truoc, format!("{luc}|{}|{lan}", sha256_hex(dong.as_bytes())));
+        duong = format!("{goc}&truoc={}", truoc.replace('|', "%7C"));
+    }
+    let (ma, _, v) = goi_nhat_ky(&app, "GET", &duong).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v, json!([]));
+}
+
+#[tokio::test]
+async fn nhat_ky_lat_qua_dong_thieu_luc_va_dong_giong_het_nhau() {
+    let (_tam, app, thu_muc) = nhat_ky_thu();
+    fs::write(
+        thu_muc.join("nhat_ky.jsonl"),
+        "{\"so\":1}\n{\"so\":2}\n{\"so\":2}\n{\"so\":3,\"luc\":\"sai\"}\n",
+    ).unwrap();
+    let goc = "/api/nhat-ky?gioi_han=1";
+    let mut duong = goc.to_string();
+    for so in [3, 2, 2, 1] {
+        let (ma, dau, v) = goi_nhat_ky(&app, "GET", &duong).await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(v.as_array().unwrap().len(), 1);
+        assert_eq!(v[0]["so"], so);
+        let truoc = dau["x-nhat-ky-truoc"].to_str().unwrap().replace('|', "%7C");
+        duong = format!("{goc}&truoc={truoc}");
+    }
+    let (ma, _, v) = goi_nhat_ky(&app, "GET", &duong).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v, json!([]));
+}
+
+#[tokio::test]
+async fn nhat_ky_xoa_mot_phan_giu_loi_va_ghi_kiem_toan() {
+    let (_tam, app, thu_muc) = nhat_ky_thu();
+    let cu = thu_muc.join("nhat_ky.2.jsonl");
+    let hong = thu_muc.join("nhat_ky.1.jsonl");
+    fs::write(&cu, "{\"luc\":\"2000-01-01T00:00:00Z\"}\n").unwrap();
+    fs::create_dir(&hong).unwrap();
+
+    let (ma, _, v) = goi_nhat_ky(&app, "DELETE", "/api/nhat-ky?truoc_ngay=1").await;
+    assert_eq!(ma, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(v["error"]["code"], "internal_error");
+    assert_eq!(v["error"]["type"], "server_error");
+    assert_eq!(v["error"]["message"], "Không xoá được nhật ký cũ");
+    assert_eq!(v["mot_phan"], true);
+    assert_eq!(v["da_xoa"], 1);
+    assert!(!cu.exists());
+
+    fs::remove_dir(hong).unwrap();
+    let (ma, _, ds) = goi_nhat_ky(&app, "GET", "/api/nhat-ky?kenh=quan_tri").await;
+    assert_eq!(ma, StatusCode::OK);
+    assert!(ds.as_array().unwrap().iter().any(|m| {
+        m["them"]["mot_phan"] == true && m["them"]["da_xoa"] == 1
+            && m["tom_tat"].as_str().is_some_and(|s| s.contains("chỉ xoá được một phần"))
+    }));
+}
+
+#[tokio::test]
+async fn nhat_ky_api_giu_dong_qua_tuoi_khi_dong_ho_lui() {
+    let (_tam, app, thu_muc) = nhat_ky_thu();
+    let mut truoc = "GOC".to_string();
+    let mut dong = Vec::new();
+    for luc in [
+        "2000-01-01T00:00:00Z",
+        "2099-01-01T00:00:00Z",
+        "2000-01-02T00:00:00Z",
+        "2099-01-02T00:00:00Z",
+    ] {
+        let mut rec = json!({"luc": luc, "truoc": truoc});
+        let bam = sha256_hex(format!("{truoc}{rec}").as_bytes());
+        rec["bam"] = json!(bam);
+        truoc = bam;
+        dong.push(rec.to_string());
+    }
+    fs::write(
+        thu_muc.join("nhat_ky.1.jsonl"),
+        format!("{}\n{}\n", dong[0], dong[1]),
+    ).unwrap();
+    fs::write(
+        thu_muc.join("nhat_ky.jsonl"),
+        format!("{}\n{}\n", dong[2], dong[3]),
+    ).unwrap();
+
+    let (ma, _, v) = goi_nhat_ky(&app, "GET", "/api/nhat-ky/chuoi").await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v["ok"], true);
+    let (ma, _, v) = goi_nhat_ky(&app, "DELETE", "/api/nhat-ky?truoc_ngay=1").await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["da_xoa"], 1);
+    assert_eq!(v["giu_qua_tuoi"], 1);
+    let (ma, _, v) = goi_nhat_ky(&app, "GET", "/api/nhat-ky/chuoi").await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["neo_dau"], serde_json::from_str::<Value>(&dong[0]).unwrap()["bam"]);
 }
 
 fn khoa_khach_mau(ky_tu: char) -> String {
@@ -1030,6 +1251,23 @@ async fn kenh_vao_du_6_tuyen_nguoi_lenh_la_va_kho_hong() {
     assert_eq!(j_them["module"], "mod-gui");
     assert_eq!(j_them["nguoi_id"], "nguoi_1");
     assert_eq!(j_them["vai"], "nguoi_dung");
+
+    // Vai đúng khuôn nhưng không được hỗ trợ không được ghi đè vai cũ.
+    let (ma, _, j_sai_vai) = goi_json(
+        &app,
+        yeu_cau("PUT", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin_hdr),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dun" }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::BAD_REQUEST);
+    assert_eq!(j_sai_vai["error"]["code"], "invalid_request");
+    let (ma, _, j_giu_vai) = goi_trong(
+        &app,
+        yeu_cau("GET", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin_hdr),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j_giu_vai, json!([j_them]));
 
     let (ma, _, _) = goi_json(
         &app,

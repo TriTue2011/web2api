@@ -26,7 +26,8 @@ use may_chu::{AppState, tao_router};
 
 const KHOA_QT: &str = "khoa-quan-tri-gia-anh-0001";
 const PNG_B64: &str = "iVBORw0KGgpnaWE=";
-const MP4: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom-video-gia";
+/// MP4 tối thiểu có một track hình (moov/trak/mdia/hdlr «vide»), như tệp Gemini trả thật.
+const MP4: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom\0\0\0\x2cmoov\0\0\0\x24trak\0\0\0\x1cmdia\0\0\0\x14hdlr\0\0\0\0\0\0\0\0vide-video-gia";
 
 fn mp3_gia() -> Vec<u8> {
     // Header ff fb 90 khai khung MPEG dài đúng 417 byte.

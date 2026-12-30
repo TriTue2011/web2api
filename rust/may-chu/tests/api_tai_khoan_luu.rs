@@ -1263,6 +1263,53 @@ async fn phan_loai_nhom_loai_duong_dung_tong_quan_han_muc_luong_dung_va_codex() 
 }
 
 #[tokio::test]
+async fn luong_dung_loc_tai_khoan_da_xoa_truoc_phan_trang() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    luu_va_doc_lai(&app, json!({
+        "kieu_bi_mat": "khoa_api", "bi_mat": "khoa-gia-luong-dung-a"
+    })).await;
+    let ds = luu_va_doc_lai(&app, json!({
+        "kieu_bi_mat": "khoa_api", "bi_mat": "khoa-gia-luong-dung-b"
+    })).await;
+    assert_eq!(ds.len(), 2);
+    let mut ids = [ds[0]["id"].as_str().unwrap(), ds[1]["id"].as_str().unwrap()];
+    ids.sort();
+    let [xoa, giu] = ids;
+    let ngay = may_chu::thoi_gian::format_iso_utc(may_chu::thoi_gian::unix_now_secs());
+    let muc = json!({"ngay": {(&ngay[..10]): {"luot": 3}}});
+    let so = json!({"tai_khoan": {(xoa): muc, (giu): muc}});
+    let tep = tam.0.join("luong_dung_tai_khoan.json");
+    fs::write(&tep, serde_json::to_vec(&so).unwrap()).unwrap();
+
+    let duong = "/api/tai-khoan/luong-dung?trang=1&moi_trang=1";
+    let (ma, _, truoc) = goi(&app, yeu_cau_qt("GET", duong), None).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(truoc["tong_hang"], 2);
+    assert_eq!(truoc["tai_khoan"][0]["tai_khoan_id"], xoa);
+
+    let (ma, _, than) = goi(
+        &app,
+        yeu_cau_qt("DELETE", &format!("/api/tai-khoan/da-luu/{xoa}")),
+        None,
+    ).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(than["da_xoa"], true);
+
+    let (ma, _, sau) = goi(&app, yeu_cau_qt("GET", duong), None).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(sau["tong_hang"], 1);
+    assert_eq!(sau["tai_khoan"].as_array().unwrap().len(), 1);
+    assert_eq!(sau["tai_khoan"][0]["tai_khoan_id"], giu);
+    let (ma, _, _) = goi(
+        &app,
+        yeu_cau_qt("GET", &format!("/api/tai-khoan/luong-dung?tai_khoan_id={xoa}")),
+        None,
+    ).await;
+    assert_eq!(ma, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn danh_sach_phan_biet_thieu_va_hong_tep_ket_qua_dang_nhap() {
     let tam = ThuMucTam::tao();
     let app = tao_app(

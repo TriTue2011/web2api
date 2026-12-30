@@ -54,7 +54,7 @@ const DIEM_ANH_TOI_DA: u64 = 16_000_000;
 static LAN_CHAY: LazyLock<String> = LazyLock::new(sinh_token);
 static KHOA: Mutex<()> = Mutex::new(());
 /// Mỗi lúc chỉ dựng một tệp, để nhiều người gửi cùng lúc không cộng dồn bộ nhớ.
-static DUNG_TEP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static DUNG_TEP: LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> = LazyLock::new(|| std::sync::Arc::new(tokio::sync::Mutex::new(())));
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -103,7 +103,13 @@ struct TacVu {
     canh_bao: Option<String>,
     #[serde(default)]
     loi: Option<String>,
+    /// Vân tay yêu cầu để mã khách đặt không dùng lại cho nội dung khác.
+    #[serde(default)]
+    van_tay: String,
 }
+
+/// Trạng thái cuối chưa ghi được xuống sổ: giữ trong bộ nhớ, thử ghi lại mỗi lần đọc.
+static CHUA_GHI: Mutex<Vec<TacVu>> = Mutex::new(Vec::new());
 
 impl TacVu {
     fn json(&self, state: &AppState) -> Value {
@@ -144,7 +150,20 @@ fn ghi(goc: &Path, t: &TacVu) -> Result<(), LoiApi> {
 /// Đọc một tác vụ còn hạn. Tác vụ dở dang của lần chạy trước được chốt là hỏng.
 fn doc(goc: &Path, ma: &str) -> Option<TacVu> {
     let thu_muc = goc.join(ma);
-    let mut t: TacVu = serde_json::from_slice(&std::fs::read(thu_muc.join(SO_TAC_VU)).ok()?).ok()?;
+    let cho_ghi = {
+        let mut cho = CHUA_GHI.lock().unwrap_or_else(PoisonError::into_inner);
+        cho.iter().position(|x| x.ma == ma).map(|i| {
+            let t = cho[i].clone();
+            if ghi(goc, &t).is_ok() {
+                cho.remove(i);
+            }
+            t
+        })
+    };
+    let mut t: TacVu = match cho_ghi {
+        Some(t) => t,
+        None => serde_json::from_slice(&std::fs::read(thu_muc.join(SO_TAC_VU)).ok()?).ok()?,
+    };
     if t.tao + HAN_GIU < unix_now_secs() {
         // Chỉ xoá đúng thư mục của tác vụ: `ma` luôn là tên đã kiểm dạng.
         let _ = std::fs::remove_dir_all(&thu_muc);
@@ -236,7 +255,9 @@ fn xoa(state: &AppState, id: &str, req: &Request) -> Result<Value, LoiApi> {
     if t.trang_thai == TrangThai::Running {
         return Err(LoiApi::new(409, "Tác vụ đang chạy, chờ xong rồi xoá.", Some("invalid_request_error"), Some("task_running")));
     }
+    let mut cho = CHUA_GHI.lock().unwrap_or_else(PoisonError::into_inner);
     std::fs::remove_dir_all(goc.join(&t.ma)).map_err(|_| LoiApi::new(503, "Không xoá được tệp của tác vụ.", Some("server_error"), Some("store_unwritable")))?;
+    cho.retain(|x| x.ma != t.ma);
     Ok(json!({"task_id": t.id, "deleted": true}))
 }
 
@@ -417,29 +438,12 @@ async fn gui(state: &AppState, req: Request, duong: &'static str, loai: Option<L
         return Err(sai("«client_task_id» chỉ gồm chữ không dấu, số, «.», «_», «-», dài tối đa 160.", "invalid_task_id"));
     }
 
-    let (goc, chu, luc) = (kho_tac_vu(state), chu_cua(&danh_tinh), unix_now_secs());
-    let mut t = {
-        let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
-        let ds = cua(&goc, &chu);
-        // Gửi lại cùng mã thì nhận lại đúng tác vụ cũ, không làm hai lần.
-        if let Some(cu) = ds.iter().find(|t| !dat.is_empty() && t.id == dat) {
-            return Ok(cu.json(state));
-        }
-        if ds.iter().filter(|t| t.trang_thai == TrangThai::Running).count() >= DANG_CHAY_TOI_DA {
-            return Err(LoiApi::new(429, format!("Đang có {DANG_CHAY_TOI_DA} tác vụ chạy, chờ xong rồi gửi tiếp."), Some("rate_limit_error"), Some("too_many_tasks")));
-        }
-        if ds.len() >= GIU_TOI_DA {
-            return Err(LoiApi::new(409, format!("Đã giữ {GIU_TOI_DA} tác vụ. Hãy xoá bớt tác vụ cũ."), Some("invalid_request_error"), Some("too_many_tasks")));
-        }
-        let ma = sinh_token();
-        let t = TacVu {
-            id: if dat.is_empty() { ma[..22].to_string() } else { dat.to_string() },
-            ma, chu, loai, trang_thai: TrangThai::Running, lan_chay: LAN_CHAY.clone(), tao: luc, sua: luc, model: None, tep: vec![], canh_bao: None, loi: None,
-        };
-        ghi(&goc, &t)?;
-        t
-    };
+    let goc = kho_tac_vu(state);
+    let (mut t, moi) = nhan_tac_vu(&goc, chu_cua(&danh_tinh), dat, loai, &vao)?;
     let dau = t.json(state);
+    if !moi {
+        return Ok(dau);
+    }
     let hoi = NguoiHoi { state: state.clone(), danh_tinh, snap, duong };
     tokio::spawn(async move {
         // Giữ chỗ đồng thời của người gọi tới khi làm xong.
@@ -462,9 +466,125 @@ async fn gui(state: &AppState, req: Request, duong: &'static str, loai: Option<L
             Ok(x) => (t.trang_thai, t.model, t.canh_bao, t.tep) = (TrangThai::Success, Some(x.model), x.canh_bao, x.tep.into_iter().map(|(ten, _)| ten.to_string()).collect()),
             Err(e) => (t.trang_thai, t.loi) = (TrangThai::Error, Some(e)),
         }
-        let _ = ghi(&goc, &t);
+        ghi_cuoi(&goc, t);
     });
     Ok(dau)
+}
+
+/// Trả tác vụ và cho biết có cần chạy mới hay không.
+fn nhan_tac_vu(goc: &Path, chu: String, dat: &str, loai: Loai, vao: &DauVao) -> Result<(TacVu, bool), LoiApi> {
+    let van_tay = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (loai.ma(), &vao.loi_nhan, &vao.model, vao.anh.len()).hash(&mut h);
+        for a in &vao.anh {
+            a.hash(&mut h);
+        }
+        format!("{:x}", h.finish())
+    };
+    let luc = unix_now_secs();
+    let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
+    let ds = cua(goc, &chu);
+    // Gửi lại cùng mã thì nhận lại đúng tác vụ cũ, không làm hai lần.
+    if let Some(cu) = ds.iter().find(|t| !dat.is_empty() && t.id == dat) {
+        if !cu.van_tay.is_empty() && cu.van_tay != van_tay {
+            return Err(LoiApi::new(409, "Mã tác vụ này đã dùng cho yêu cầu khác.", Some("invalid_request_error"), Some("task_id_conflict")));
+        }
+        return Ok((cu.clone(), false));
+    }
+    if ds.iter().filter(|t| t.trang_thai == TrangThai::Running).count() >= DANG_CHAY_TOI_DA {
+        return Err(LoiApi::new(429, format!("Đang có {DANG_CHAY_TOI_DA} tác vụ chạy, chờ xong rồi gửi tiếp."), Some("rate_limit_error"), Some("too_many_tasks")));
+    }
+    if ds.len() >= GIU_TOI_DA {
+        return Err(LoiApi::new(409, format!("Đã giữ {GIU_TOI_DA} tác vụ. Hãy xoá bớt tác vụ cũ."), Some("invalid_request_error"), Some("too_many_tasks")));
+    }
+    let ma = sinh_token();
+    let t = TacVu {
+        id: if dat.is_empty() { ma[..22].to_string() } else { dat.to_string() },
+        ma, chu, loai, trang_thai: TrangThai::Running, lan_chay: LAN_CHAY.clone(), tao: luc, sua: luc, model: None, tep: vec![], canh_bao: None, loi: None, van_tay,
+    };
+    ghi(goc, &t)?;
+    Ok((t, true))
+}
+
+fn ghi_cuoi(goc: &Path, t: TacVu) {
+    if ghi(goc, &t).is_err() {
+        tracing::error!(ma = %t.ma, "chưa ghi được trạng thái cuối của tác vụ tạo tệp, giữ trong bộ nhớ và thử lại khi đọc");
+        CHUA_GHI.lock().unwrap_or_else(PoisonError::into_inner).push(t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cung_ma_chi_dung_lai_khi_trung_noi_dung() {
+        let goc = std::env::temp_dir().join(sinh_token());
+        let mut vao = DauVao { loi_nhan: "Bài thử".into(), model: None, anh: vec![] };
+        let nhan = |loai, vao: &DauVao| nhan_tac_vu(&goc, "khach:thu".into(), "bai-1", loai, vao);
+        let (dau, moi) = nhan(Loai::Ppt, &vao).ok().expect("tạo tác vụ");
+        assert!(moi);
+        let (cu, moi) = nhan(Loai::Ppt, &vao).ok().expect("gửi lại");
+        assert!(!moi);
+        assert_eq!(cu.ma, dau.ma);
+        let xung_dot = |loai, vao: &DauVao| {
+            let loi = nhan(loai, vao).err().expect("xung đột mã");
+            assert_eq!(loi.code.as_deref(), Some("task_id_conflict"));
+            assert_eq!(loi.into_response().status().as_u16(), 409);
+        };
+        xung_dot(Loai::Psd, &vao);
+        vao.loi_nhan = "Bài khác".into();
+        xung_dot(Loai::Ppt, &vao);
+        vao.loi_nhan = "Bài thử".into();
+        vao.model = Some("gia/chu".into());
+        xung_dot(Loai::Ppt, &vao);
+        vao.model = None;
+        vao.anh.push(png(&DynamicImage::new_rgba8(2, 2)).expect("ảnh thử"));
+        xung_dot(Loai::Ppt, &vao);
+        assert_eq!(cua(&goc, "khach:thu").len(), 1);
+        std::fs::remove_dir_all(goc).expect("dọn kho");
+    }
+
+    #[test]
+    fn so_cuoi_hong_van_doc_duoc_va_khong_chiem_luot() {
+        let goc = std::env::temp_dir().join(sinh_token());
+        let vao = DauVao { loi_nhan: "Bài thử".into(), model: None, anh: vec![] };
+        let nhan = |id: &str| nhan_tac_vu(&goc, "khach:thu".into(), id, Loai::Ppt, &vao);
+        let (mut t, _) = nhan("bai-1").ok().expect("tạo tác vụ");
+        assert!(nhan("bai-2").is_ok());
+        assert!(nhan("bai-3").is_ok());
+        assert_eq!(nhan("bai-4").err().expect("đủ lượt").into_response().status().as_u16(), 429);
+        let so = goc.join(&t.ma).join(SO_TAC_VU);
+        std::fs::remove_file(&so).expect("bỏ sổ cũ");
+        std::fs::create_dir(&so).expect("chặn ghi sổ");
+        t.trang_thai = TrangThai::Success;
+        t.tep = vec!["trinh-chieu.pptx".into(), "trinh-chieu.zip".into()];
+        ghi_cuoi(&goc, t);
+        let ds = cua(&goc, "khach:thu");
+        let cu = ds.iter().find(|t| t.id == "bai-1").expect("vẫn thấy tác vụ");
+        assert!(cu.trang_thai == TrangThai::Success);
+        assert_eq!(cu.tep, ["trinh-chieu.pptx", "trinh-chieu.zip"]);
+        assert!(so.is_dir());
+        assert!(nhan("bai-4").is_ok(), "tác vụ xong không chiếm lượt");
+        std::fs::remove_dir(&so).expect("cho ghi lại");
+        assert!(doc(&goc, &cu.ma).is_some_and(|t| t.trang_thai == TrangThai::Success));
+        let da_ghi: TacVu = serde_json::from_slice(&std::fs::read(&so).expect("sổ ghi lại")).expect("đọc sổ");
+        assert!(da_ghi.trang_thai == TrangThai::Success);
+        assert_eq!(da_ghi.tep, cu.tep);
+        std::fs::remove_dir_all(goc).expect("dọn kho");
+    }
+
+    #[test]
+    fn de_cuong_35_trang_bao_bo_5_trang() {
+        let trang: Vec<_> = (1..=35).map(|i| json!({"title": format!("Trang {i}"), "bullets": ["Ý thử"]})).collect();
+        let noi_dung = json!({"title": "Bài thử", "slides": trang}).to_string();
+        let tin = json!({"role": "assistant", "content": noi_dung});
+        let dc = doc_de_cuong(&tin).expect("đề cương hợp lệ");
+        assert_eq!(dc.trang.len(), 30);
+        assert_eq!(dc.trang[29].0.tieu_de, "Trang 30");
+        assert_eq!(canh_bao_ppt(None, dc.bi_cat).as_deref(), Some("Đề cương có 5 trang vượt giới hạn 30 nên đã bỏ."));
+    }
 }
 
 // ── Làm tệp ──
@@ -486,8 +606,12 @@ fn goi_zip(ds: &[(String, &[u8])]) -> Result<Vec<u8>, String> {
 
 /// Việc nặng (đọc, nén ảnh) chạy ngoài luồng phục vụ, lần lượt từng việc.
 async fn nang<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    let _luot = DUNG_TEP.lock().await;
-    tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err("Lỗi khi dựng tệp.".into()))
+    // Khoá đi cùng việc blocking: future bị huỷ thì khoá vẫn giữ tới khi việc thật sự xong.
+    let luot = DUNG_TEP.clone().lock_owned().await;
+    tokio::task::spawn_blocking(move || {
+        let _luot = luot;
+        f()
+    }).await.unwrap_or_else(|_| Err("Lỗi khi dựng tệp.".into()))
 }
 
 const DAN_PPT: &str = "You write slide decks. Reply with ONE JSON object and nothing else:\n\
@@ -502,17 +626,29 @@ struct DeCuong {
     phu: String,
     bia: Option<String>,
     trang: Vec<(pptx::Trang, Option<String>, Option<usize>)>,
+    bi_cat: usize,
 }
 
 fn doc_de_cuong(tin: &Value) -> Option<DeCuong> {
     let v = json_trong_cau(tin)?;
     let chu = |v: &Value, tran: usize| v.as_str().map(|s| s.trim().chars().take(tran).collect::<String>()).filter(|s| !s.is_empty());
-    let trang: Vec<_> = v["slides"].as_array()?.iter().take(TRANG_TOI_DA).filter_map(|t| {
+    let tat_ca = v["slides"].as_array()?;
+    let bi_cat = tat_ca.len().saturating_sub(TRANG_TOI_DA);
+    let trang: Vec<_> = tat_ca.iter().take(TRANG_TOI_DA).filter_map(|t| {
         let y = t["bullets"].as_array().into_iter().flatten().take(10).filter_map(|b| chu(b, 400)).collect();
         let so = t["photo"].as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|n| n.checked_sub(1));
         Some((pptx::Trang { tieu_de: chu(&t["title"], 200)?, y, anh: None }, chu(&t["image"], 1000), so))
     }).collect();
-    (!trang.is_empty()).then_some(DeCuong { ten: chu(&v["title"], 200)?, phu: chu(&v["subtitle"], 300).unwrap_or_default(), bia: chu(&v["cover"], 1000), trang })
+    (!trang.is_empty()).then_some(DeCuong { ten: chu(&v["title"], 200)?, phu: chu(&v["subtitle"], 300).unwrap_or_default(), bia: chu(&v["cover"], 1000), trang, bi_cat })
+}
+
+fn canh_bao_ppt(thieu: Option<String>, bi_cat: usize) -> Option<String> {
+    let mut canh_bao = thieu.map(|e| format!("Tệp thiếu ảnh minh hoạ: {e}"));
+    if bi_cat > 0 {
+        let them = format!("Đề cương có {bi_cat} trang vượt giới hạn {TRANG_TOI_DA} nên đã bỏ.");
+        canh_bao = Some(canh_bao.map_or(them.clone(), |c| format!("{c} {them}")));
+    }
+    canh_bao
 }
 
 async fn lam_ppt(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
@@ -553,7 +689,7 @@ async fn lam_ppt(hoi: &NguoiHoi, vao: DauVao) -> Result<Xong, String> {
             Err(e) => thieu = Some(e),
         }
     }
-    let canh_bao = thieu.map(|e| format!("Tệp thiếu ảnh minh hoạ: {e}"));
+    let canh_bao = canh_bao_ppt(thieu, dc.bi_cat);
     nang(move || {
         let trang: Vec<_> = dc.trang.into_iter().map(|t| t.0).collect();
         let tep = pptx::dung(&dc.ten, &dc.phu, bia.as_ref(), &trang)?;
