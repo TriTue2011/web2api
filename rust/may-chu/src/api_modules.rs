@@ -3573,46 +3573,57 @@ fn bang_doi_id_model(raw: &[Value]) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-type CaiDatModelGoc = (BTreeSet<String>, BTreeMap<String, String>);
+/// Cài đặt model đã gộp, kèm phần ID cũ còn chờ phân giải.
+#[derive(Default)]
+struct CaiDatModel {
+    tat: BTreeSet<String>,
+    mac_dinh: BTreeMap<String, String>,
+    tat_cho: BTreeSet<String>,
+    mac_dinh_cho: BTreeMap<String, String>,
+}
 
-fn doc_cai_dat_model(
-    data_dir: &Path,
-    id: &str,
-    raw: &[Value],
-) -> Result<(BTreeSet<String>, BTreeMap<String, String>, bool, CaiDatModelGoc), String> {
+fn doc_cai_dat_model(data_dir: &Path, id: &str, raw: &[Value]) -> Result<CaiDatModel, String> {
     let root = kho_module::doc_model_json(data_dir)?;
+    let mut ra = CaiDatModel::default();
     let Some(obj) = root.get(id).and_then(Value::as_object) else {
-        return Ok((BTreeSet::new(), BTreeMap::new(), true, Default::default()));
+        return Ok(ra);
     };
     let co_phien_ban = obj.contains_key("phien_ban_id");
-    let doi_id = if co_phien_ban {
-        BTreeMap::new()
-    } else {
-        bang_doi_id_model(raw)
+    let hien_co: BTreeSet<&str> = raw.iter().filter_map(|m| m["id"].as_str()).collect();
+    let doi_id = bang_doi_id_model(raw);
+    // Trả (ID dùng được, còn chờ phân giải). ID đã đóng dấu thì không đổi nữa.
+    let phan_giai = |mid: &str, da_dong_dau: bool| -> (String, bool) {
+        if da_dong_dau || hien_co.contains(mid) {
+            (mid.to_string(), false)
+        } else if let Some(moi) = doi_id.get(mid) {
+            (moi.to_string(), false)
+        } else {
+            (mid.to_string(), true)
+        }
     };
-    // Giữ riêng ID trên đĩa tới khi có thể đổi ID và đóng dấu cùng lúc.
-    let tat_goc: BTreeSet<String> = obj
-        .get("tat")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect();
-    let md_goc: BTreeMap<String, String> = obj
-        .get("mac_dinh")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-        .collect();
-    let id_hien_hanh = |mid: &str| doi_id.get(mid).copied().unwrap_or(mid).to_string();
-    let tat = tat_goc.iter().map(|mid| id_hien_hanh(mid)).collect();
-    let mac_dinh = md_goc
-        .iter()
-        .map(|(nhom, mid)| (nhom.clone(), id_hien_hanh(mid)))
-        .collect();
-    Ok((tat, mac_dinh, co_phien_ban, (tat_goc, md_goc)))
+    for (khoa, da_dong_dau) in [("tat", co_phien_ban), ("tat_id_cu", false)] {
+        let ds = obj.get(khoa).and_then(Value::as_array).into_iter().flatten();
+        for mid in ds.filter_map(Value::as_str) {
+            let (mid, cho) = phan_giai(mid, da_dong_dau);
+            if cho {
+                ra.tat_cho.insert(mid.clone());
+            }
+            ra.tat.insert(mid);
+        }
+    }
+    for (khoa, da_dong_dau) in [("mac_dinh", co_phien_ban), ("mac_dinh_id_cu", false)] {
+        for (nhom, v) in obj.get(khoa).and_then(Value::as_object).into_iter().flatten() {
+            let Some(mid) = v.as_str() else {
+                continue;
+            };
+            let (mid, cho) = phan_giai(mid, da_dong_dau);
+            if cho {
+                ra.mac_dinh_cho.insert(nhom.clone(), mid.clone());
+            }
+            ra.mac_dinh.insert(nhom.clone(), mid);
+        }
+    }
+    Ok(ra)
 }
 
 fn tom_tat_model(
@@ -3687,7 +3698,7 @@ async fn api_model(
             Ok(r) => r,
             Err(e) => return loi_resp(e),
         };
-        let (tat, mac_dinh, _, _) = match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
+        let cai = match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
             Ok(v) => v,
             Err(e) => {
                 return loi_resp(LoiApi::new(
@@ -3698,7 +3709,7 @@ async fn api_model(
                 ));
             }
         };
-        let mut val = tom_tat_model(&raw, &tat, &mac_dinh);
+        let mut val = tom_tat_model(&raw, &cai.tat, &cai.mac_dinh);
         if let Some(obj) = val.as_object_mut() {
             obj.insert("id".to_string(), json!(id));
         }
@@ -3763,7 +3774,7 @@ async fn api_model(
         .khoa_ghi
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let (tat_cu, md_cu, co_phien_ban, (tat_goc, mut md_goc)) =
+    let CaiDatModel { tat: tat_cu, mac_dinh: md_cu, tat_cho, mac_dinh_cho } =
         match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
         Ok(v) => v,
         Err(e) => {
@@ -3778,8 +3789,7 @@ async fn api_model(
 
     // Không đổi ID đã lưu của model tạm vắng thành bí danh.
     let doi_id = bang_doi_id_model(&raw);
-    // Mặc định cũ không phải căn cứ để tắt model. Chiều ngược lại
-    // cho phép bật lại và đặt mặc định trong cùng một PUT.
+    // Bí danh chỉ được đổi khi cài đặt cũ của cùng trường đã chứa ID mới.
     for (mid, la_mac_dinh) in tat_in
         .iter_mut()
         .flatten()
@@ -3792,8 +3802,11 @@ async fn api_model(
             }
             let moi = doi_id[s.as_str()];
             let va_cham = tat_cu.contains(s.as_str()) || md_cu.values().any(|v| v == s);
-            let co_can_cu = tat_cu.contains(moi)
-                || (la_mac_dinh && md_cu.values().any(|v| v == moi));
+            let co_can_cu = if la_mac_dinh {
+                md_cu.values().any(|v| v == moi)
+            } else {
+                tat_cu.contains(moi)
+            };
             if !va_cham && co_can_cu {
                 *s = moi.to_string();
             } else {
@@ -3804,7 +3817,6 @@ async fn api_model(
             }
         }
     }
-    let co_tat_in = tat_in.is_some();
     let mut bo_qua = BTreeSet::new();
 
     let tat_moi: BTreeSet<String> = match tat_in {
@@ -3861,34 +3873,25 @@ async fn api_model(
     // PUT không gửi mặc định thì giữ lựa chọn của model tạm vắng, chỉ loại model bị tắt.
     mac_dinh_moi.retain(|_, mid| !tat_moi.contains(mid) && (!co_mac_dinh_in || hop_le.contains(mid)));
 
-    // Chỉ xét ID còn giữ sau PUT. Kho chưa phân giải hết thì giữ
-    // nguyên ID gốc của phần không thay thế, kể cả bí danh đã biết.
-    let ghi_phien_ban_id = co_phien_ban
-        || (tat_moi.is_subset(&hop_le) && mac_dinh_moi.values().all(|mid| hop_le.contains(mid)));
-    let mut tat_luu = if !ghi_phien_ban_id && !co_tat_in {
-        tat_goc
-    } else {
-        tat_moi.clone()
-    };
-    if co_phien_ban && co_tat_in {
-        tat_luu.extend(tat_cu.difference(&hop_le).cloned());
-    }
-    let tat_luu: Vec<String> = tat_luu.into_iter().collect();
-    let md_luu = if !ghi_phien_ban_id && !co_mac_dinh_in {
-        md_goc.retain(|nhom, _| mac_dinh_moi.contains_key(nhom));
-        &md_goc
-    } else {
-        &mac_dinh_moi
-    };
+    // Giữ ID vắng mặt và ID cũ còn chờ; model đang có thì theo PUT.
+    let mut tat_giu = tat_moi.clone();
+    tat_giu.extend(tat_cu.difference(&hop_le).cloned());
+    let (tat_cho_luu, tat_luu): (Vec<String>, Vec<String>) =
+        tat_giu.into_iter().partition(|x| tat_cho.contains(x));
+    let (md_cho_luu, md_luu): (BTreeMap<String, String>, BTreeMap<String, String>) = mac_dinh_moi
+        .clone()
+        .into_iter()
+        .partition(|(nhom, mid)| !co_mac_dinh_in && mac_dinh_cho.get(nhom) == Some(mid));
 
     {
         if let Err(e) =
-            kho_module::luu_model_cai_dat(
+            kho_module::luu_model_cai_dat_phan_loai(
                 &state.cau_hinh.data_dir,
                 &id,
                 &tat_luu,
-                md_luu,
-                ghi_phien_ban_id,
+                &md_luu,
+                &tat_cho_luu,
+                &md_cho_luu,
             )
         {
             return loi_resp(LoiApi::new(

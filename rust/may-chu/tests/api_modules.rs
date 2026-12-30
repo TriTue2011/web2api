@@ -1360,8 +1360,9 @@ async fn put_kho_chua_dong_dau_giu_nguyen_id_tat_cu_tren_dia() {
 
     let kho: Value = serde_json::from_slice(&fs::read(&tep).unwrap()).unwrap();
     let muc = &kho["nguon-thu"];
-    assert!(muc.get("phien_ban_id").is_none(), "{muc}");
-    assert_eq!(muc["tat"], json!(["thu/nho", "thu/vang"]));
+    assert!(muc.get("phien_ban_id").is_some(), "{muc}");
+    assert_eq!(muc["tat"], json!(["thu/thu/nho"]));
+    assert_eq!(muc["tat_id_cu"], json!(["thu/vang"]));
     assert_eq!(muc["mac_dinh"]["chat"], "thu/lon");
 
     // ID đã đổi một lần không được trở thành bí danh của model khác.
@@ -1849,6 +1850,14 @@ async fn put_model_nhan_id_cu_cho_tat_va_mac_dinh() {
     assert_eq!(st, StatusCode::OK, "{body}");
     assert_eq!(body["tat"], json!(["thu/thu/nho"]));
     assert_eq!(body["bo_qua"], json!([]));
+
+    // Bí danh mặc định cần bằng chứng từ chính mặc định đã lưu.
+    let (st, body) = goi_model_thu(
+        &app,
+        Some(json!({"tat": [], "mac_dinh": {"chat": "thu/thu/nho"}})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
 
     let (st, body) = goi_model_thu(
         &app,

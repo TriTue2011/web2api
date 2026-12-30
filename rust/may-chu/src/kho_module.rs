@@ -22,6 +22,27 @@ use crate::kho::{
 use crate::loi::LoiApi;
 use crate::thoi_gian::{ghi_iso_utc_secs, parse_iso_utc_secs, unix_now_secs};
 
+/// Ghi cài đặt model trong một lần; ID cũ còn chờ phân giải nằm ở khoá riêng.
+pub fn luu_model_cai_dat_phan_loai(
+    data_dir: &Path,
+    id: &str,
+    tat: &[String],
+    mac_dinh: &BTreeMap<String, String>,
+    tat_id_cu: &[String],
+    mac_dinh_id_cu: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut root = serde_json::to_value(doc_model_json(data_dir)?).map_err(|e| e.to_string())?;
+    root[id] = json!({
+        "tat": tat,
+        "mac_dinh": mac_dinh,
+        "tat_id_cu": tat_id_cu,
+        "mac_dinh_id_cu": mac_dinh_id_cu,
+        "phien_ban_id": 2,
+    });
+    ghi_tep_cong_khai_json(data_dir, "model.json", &root)?;
+    Ok(())
+}
+
 /// Các ID module trùng tên tuyến API nên bị cấm đặt làm ID module.
 pub const ID_DANH_RIENG: &[&str] = &["catalog", "thong-bao", "nap-lai", "tu-xa"];
 
