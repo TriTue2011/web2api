@@ -357,15 +357,14 @@ async fn hoi_thoai_nhieu_luot_anh_va_model_chi_dinh() {
 #[tokio::test]
 async fn model_lay_tu_claude_theo_goi_cua_tai_khoan() {
     let (g, url) = may_chu_gia().await;
-    // Model của từng tài khoản có thể về lần lượt nên chờ đủ số cần kiểm.
-    let ten = async |app: &Router, can: usize| {
+    let ten = async |app: &Router| {
         for _ in 0..400 {
             let (st, _, t) = goi(app, "GET", "/v1/models", Value::Null).await;
             assert_eq!(st, StatusCode::OK);
             let v: Value = serde_json::from_str(&t).expect("json");
             let ds: Vec<String> = v["data"].as_array().expect("data").iter().filter_map(|m| m["id"].as_str())
                 .filter(|m| m.starts_with("clw/")).map(str::to_owned).collect();
-            if ds.len() >= can {
+            if ds.len() > 1 {
                 return ds;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -377,12 +376,12 @@ async fn model_lay_tu_claude_theo_goi_cua_tai_khoan() {
     }
     let tam = Tam::tao();
     tam.ghi("bi_mat/claude-web.json", &json!({"cookies": ["sk-thuong"]}));
-    assert_eq!(ten(&app(&tam, &url, &[]), 2).await, ["clw/auto", "clw/claude-vua"], "model khoá theo gói thì không kể");
+    assert_eq!(ten(&app(&tam, &url, &[])).await, ["clw/auto", "clw/claude-vua"], "model khoá theo gói thì không kể");
 
     let tam = Tam::tao();
     tam.ghi("bi_mat/claude-web.json", &json!({"cookies": ["sk-thuong", "sk-pro"]}));
     let app = app(&tam, &url, &[]);
-    assert_eq!(ten(&app, 3).await.len(), 3);
+    assert_eq!(ten(&app).await.len(), 3);
     let (st, _, v) = chat(&app, json!({"model": "clw/claude-to", "messages": [{"role": "user", "content": "x"}]})).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     let goi_chat = g.cac_goi("/completion");
