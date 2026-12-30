@@ -144,6 +144,21 @@ async fn nhat_ky_mat_quyen_doc_tra_loi_qua_api() {
 }
 
 #[tokio::test]
+async fn combo_json_hong_tra_500_khong_phai_danh_sach_trong() {
+    let tam = chung_module::Tam::tao(&[]);
+    let app = tao_router(tam.trang_thai());
+    fs::write(tam.duong("combo.json"), "{hong").unwrap();
+    let (ma, _, v) = goi_trong(
+        &app,
+        yeu_cau("GET", "/api/combo")
+            .header(header::AUTHORIZATION, format!("Bearer {}", chung_module::KHOA_QT)),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(v["error"]["code"], "internal_error");
+}
+
+#[tokio::test]
 async fn nhat_ky_khong_bo_qua_duong_tep_cu_la_thu_muc() {
     let (_tam, app, thu_muc) = nhat_ky_thu();
     let p = thu_muc.join("nhat_ky.1.jsonl");

@@ -1472,7 +1472,7 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"đã t
         let bin = goc.join("agy");
         let ma = std::fs::read_to_string(&bin).expect("đọc CLI giả");
         let ma = ma.replace("Gemini Models", "Họ khác").replace("*/0|*/1) exit 7", "*/0|*/1|*/2) exit 7");
-        ghi_chuong_trinh(&bin, ma);
+        std::fs::write(&bin, ma).expect("ghi CLI giả");
         a.chat(&yeu_cau(), false).await.expect("tài khoản thứ tư trả lời");
         for i in 0..4 {
             let tep = goc.join(i.to_string()).join("da_chat");
@@ -1487,7 +1487,7 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"đã t
         let goc = don.0.as_ref().expect("thư mục thử");
         let bin = goc.join("agy");
         let ma = std::fs::read_to_string(&bin).expect("đọc CLI giả");
-        ghi_chuong_trinh(&bin, ma.replace("Gemini Models", "Họ khác"));
+        std::fs::write(&bin, ma.replace("Gemini Models", "Họ khác")).expect("ghi CLI giả");
         let loi = a.chat(&yeu_cau(), false).await.expect_err("cả hai lượt đều hỏng");
         assert_eq!((loi.ma, loi.code.as_deref()), (502, Some("upstream_error")));
         for i in 0..2 {
@@ -1507,7 +1507,7 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"đã t
     while [ ! -f "$HOME/tiep" ]; do sleep 0.01; done
 fi
 echo 1 >>"#);
-        ghi_chuong_trinh(&bin, ma);
+        std::fs::write(&bin, ma).expect("ghi CLI giả");
         {
             let mut tt = a.khoa();
             tt.tam_dung.insert("tk-gia-0".into());
