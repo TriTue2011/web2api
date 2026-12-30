@@ -12,7 +12,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chon_model_rs::thuan::{
-    KetQuaChonModel, KetQuaChonModule, chon_module_cho_model, chon_theo_model, kiem_kha_nang,
+    KetQuaChonModel, chon_theo_model, kiem_kha_nang,
 };
 use chuyen_tiep_thuan_rs::thuan::lam_sach_content_type;
 use serde_json::Value;
@@ -177,6 +177,7 @@ async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
             Ok(yc) => yc,
             Err(e) => return e.into_response(),
         };
+    snap.doi_model_trong_than(&mut than);
     let model_opt = than.get("model").and_then(Value::as_str).map(str::to_string);
     if let Some(ten) = combo_cua_model(&snap, model_opt.as_deref()) {
         if let Err(e) = kiem_dau_vao(duong, &than) {
@@ -263,11 +264,8 @@ pub(crate) fn chon_va_kiem(
         }
     };
 
-    if let Some(cd) = snap.model_cai_dat.get(&id)
-        && !cd.tat.is_empty()
-        && let Some(model_str) = model_opt
-        && let KetQuaChonModule::Loi { ma, code, thong_diep } =
-            chon_module_cho_model(&snap_rs, model_str, &cd.tat)
+    if let Some(model) = model_opt
+        && let Err((ma, code, thong_diep)) = snap.kiem_model_bat(&snap_rs, &id, model)
     {
         return Err(LoiApi::new(ma, thong_diep, None, Some(code)));
     }

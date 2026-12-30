@@ -24,13 +24,9 @@ def kiem_bearer(authorization: str | None, token: str) -> None:
     latin-1, ASGI giải mã thành str) → server cũ trả 500 thay vì 401. Encode
     sang bytes thì mọi đầu vào lạ chỉ đơn giản là KHÔNG khớp → LoiXacThuc.
     """
-    # Tên phương thức xác thực HTTP không phân biệt hoa/thường ("bearer" cũng
-    # đúng), nhưng khoá thì có: tách khoá bằng `trich_bearer` rồi so riêng
-    # khoá, giữ nguyên hoa/thường của khoá.
-    nhan = trich_bearer(authorization)
-    if nhan is None or not hmac.compare_digest(
-        nhan.encode("utf-8"), str(token).encode("utf-8")
-    ):
+    nhan = str(authorization or "").encode("utf-8")
+    mong = f"Bearer {token}".encode("utf-8")
+    if not hmac.compare_digest(nhan, mong):
         raise LoiXacThuc("invalid_auth")
 
 
