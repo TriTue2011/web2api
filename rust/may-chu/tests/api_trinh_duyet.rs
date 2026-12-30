@@ -1059,6 +1059,19 @@ async fn luong_day_du_voi_mock_may_dang_nhap_step_up_bang_chung_tuoi_va_2fa() {
     .await;
     assert_eq!(ma, 200);
     let ho_so = j["ho_so"].as_str().unwrap();
+    // Đếm trước và sau khi đóng, không dựa vào mã hồ sơ có được ghi nguyên văn hay không.
+    let dem_nhat_ky = || {
+        let nhat_ky = doc_tat_ca_nhat_ky(&tam.0);
+        let thu_hoi = nhat_ky
+            .lines()
+            .filter(|dong| {
+                dong.contains(r#""hanh_dong":"thu_hoi_quyen_xem""#) && dong.contains(r#""ket_qua":"thanh_cong""#)
+            })
+            .count();
+        let da_dong = nhat_ky.lines().filter(|dong| dong.contains(r#""hanh_dong":"dong""#)).count();
+        (thu_hoi, da_dong)
+    };
+    let (thu_hoi_truoc, da_dong_truoc) = dem_nhat_ky();
     let (ma, _, j) = goi_rong(
         &app,
         yeu_cau("POST", &format!("/api/trinh-duyet/may-dang-nhap/{ho_so}/dong"))
@@ -1068,14 +1081,9 @@ async fn luong_day_du_voi_mock_may_dang_nhap_step_up_bang_chung_tuoi_va_2fa() {
     assert_eq!(ma, 501);
     assert_eq!(j["error"]["type"], "not_implemented_error");
     assert_eq!(j["error"]["message"], "Quyền xem đã bị thu hồi. Hồ sơ chỉ xem không có trình duyệt riêng để đóng.");
-    let nhat_ky = doc_tat_ca_nhat_ky(&tam.0);
-    // Lọc theo nội dung dòng, không phụ thuộc các trường thêm nằm ở tầng nào của bản ghi.
-    let cac_dong: Vec<&str> = nhat_ky.lines().filter(|dong| dong.contains(ho_so)).collect();
-    assert!(!cac_dong.is_empty(), "Không tìm thấy nhật ký của hồ sơ chỉ xem");
-    assert!(cac_dong.iter().any(|dong| {
-        dong.contains(r#""hanh_dong":"thu_hoi_quyen_xem""#) && dong.contains(r#""ket_qua":"thanh_cong""#)
-    }));
-    assert!(!cac_dong.iter().any(|dong| dong.contains(r#""hanh_dong":"dong""#)));
+    let (thu_hoi_sau, da_dong_sau) = dem_nhat_ky();
+    assert_eq!(thu_hoi_sau, thu_hoi_truoc + 1, "thiếu nhật ký thu hồi quyền xem");
+    assert_eq!(da_dong_sau, da_dong_truoc, "không được ghi là đã đóng");
 
     // 11. Kiểm tra 2FA trên POST /api/trinh-duyet/mat-khau-vnc/hien.
     let (ma, _, j_bd) = goi(
