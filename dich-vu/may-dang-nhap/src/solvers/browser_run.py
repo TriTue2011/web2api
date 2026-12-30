@@ -28,8 +28,9 @@ async def browser_run(
         if wait_for:
             try:
                 await page.wait_for_selector(wait_for, timeout=timeout * 1000)
-            except Exception as exc:
-                logger.warning("wait_for selector failed: %s", exc)
+            except Exception:
+                # W2A: Không chạy script và không để lỗi gốc lộ bộ chọn.
+                raise RuntimeError("Chờ phần tử quá hạn, trang chưa sẵn sàng") from None
         result: Any = None
         if script:
             result = await page.evaluate(script)
