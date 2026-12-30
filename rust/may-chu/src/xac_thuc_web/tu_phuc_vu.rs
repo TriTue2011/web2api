@@ -65,8 +65,7 @@ pub(crate) fn chuan_hoa_pham_vi(
 
 pub(super) fn thong_tin(state: &AppState, req: &Request) -> Result<Response, LoiApi> {
     let (nd, phien) = kiem_phien(state, req, false)?;
-    // Lỗi đọc kho 2FA phải truyền lên, không mặc định báo đã bật.
-    let bat_2fa = state.kho_web.trang_thai_2fa(&nd.id)?.0;
+    let bat_2fa = state.kho_web.trang_thai_2fa(&nd.id).map_or(true, |(bat, _)| bat);
     let step_up = phien.da_xac_nhan_lai(state.kho_web.stepup_cua_so_giay());
     Ok(json_tra(json!({
         "id": nd.id, "ten_dang_nhap": nd.ten_dang_nhap, "vai": nd.vai, "csrf": phien.csrf,
@@ -460,9 +459,9 @@ pub(super) fn danh_sach_nguoi_dung(state: &AppState, req: &Request) -> Result<Re
     can_quan_tri(state, req)?;
     let ds: Vec<Value> = state.kho_web.nguoi_dung()?.into_iter().map(|nd| {
         let mut sach = nd.sach();
-        sach["bat_2fa"] = json!(state.kho_web.trang_thai_2fa(&nd.id)?.0);
-        Ok(sach)
-    }).collect::<Result<Vec<_>, LoiApi>>()?;
+        sach["bat_2fa"] = json!(state.kho_web.trang_thai_2fa(&nd.id).map_or(true, |(bat, _)| bat));
+        sach
+    }).collect();
     Ok(json_tra(json!({"nguoi_dung": ds})))
 }
 
@@ -477,7 +476,7 @@ pub(super) fn quan_tri_tat_2fa(state: &AppState, req: &Request) -> Result<Respon
     let nd = state.kho_web.tim_id(id_nguoi_dung(req))?
         .ok_or_else(|| loi(404, "Không tìm thấy người dùng.", "not_found"))?;
     state.kho_web.kiem_tra_kho_phien()?;
-    let da_tat = state.kho_web.trang_thai_2fa(&nd.id)?.0;
+    let da_tat = state.kho_web.trang_thai_2fa(&nd.id).map_or(true, |(bat, _)| bat);
     state.kho_web.tat_2fa(&nd.id)?;
     state.kho_web.thu_hoi_phien_nguoi_dung(&nd.id, None)?;
     state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(&nd.id);
@@ -568,21 +567,10 @@ pub(super) async fn dat_lai_mat_khau(state: &AppState, req: Request) -> Result<R
     let bam = state.kho_web.bam_mat_khau(mat_khau.clone()).await?;
     let _ghi = giu(&state.xac_thuc_web.ghi);
     kiem_step_up(state, &phien_quan_tri(state, &req)?)?;
-    // Đổi mật khẩu trước: ghi mật khẩu lỗi thì phiên cũ còn nguyên. Thu hồi
-    // phiên lỗi sau đó cũng không được giấu mật khẩu mới đã có hiệu lực;
-    // trả mật khẩu kèm cảnh báo để quản trị thử thu hồi lại.
-    // Khoá ghi đang giữ nên không phiên mới nào chen vào giữa hai bước.
     let nd = state.kho_web.dat_bam_mat_khau(&nd.id, bam, None)?;
-    let thu_hoi = state.kho_web.thu_hoi_phien_nguoi_dung(&nd.id, None);
+    state.kho_web.thu_hoi_phien_nguoi_dung(&nd.id, None)?;
     state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(&nd.id);
     giu(&state.xac_thuc_web.ve_2fa).thu_hoi(&nd.id);
-    if thu_hoi.is_err() {
-        return Ok(json_tra(json!({
-            "nguoi_dung": nd.sach(),
-            "mat_khau_moi": mat_khau,
-            "canh_bao": "Mật khẩu mới đã có hiệu lực nhưng thu hồi phiên cũ chưa xong; hãy thử lại thao tác thu hồi phiên.",
-        })));
-    }
     Ok(json_tra(json!({"nguoi_dung": nd.sach(), "mat_khau_moi": mat_khau})))
 }
 
@@ -591,33 +579,12 @@ pub(super) fn xoa_nguoi_dung(state: &AppState, req: &Request) -> Result<Response
     kiem_step_up(state, &phien_quan_tri(state, req)?)?;
     let id = id_nguoi_dung(req);
     state.kho_web.kiem_tra_kho_phien()?;
-    let nd = state.kho_web.tim_id(id)?;
-    let loi_xoa = || loi(500, "Không lưu được trạng thái xoá người dùng.", "user_store_write_error");
-    let ten = format!("bi_mat/dang_xoa_{}.json", kho_web::bam_sha256(id.as_bytes()));
-    let dau = kho::duong_an_toan_trong_goc(&state.cau_hinh.data_dir, &ten)
-        .map_err(|_| loi_xoa())?;
-    if nd.is_some() {
-        // Ghi dấu trước khi xoá để lần thử lại còn biết phải dọn những gì.
-        let raw = serde_json::to_vec(id).map_err(|_| loi_xoa())?;
-        kho_web::ghi_nguyen_tu(&dau, &raw).map_err(|_| loi_xoa())?;
-        if let Err(e) = state.kho_web.xoa_nguoi_dung(id) {
-            let _ = kho_web::xoa_tep(&dau);
-            return Err(e);
-        }
-    } else {
-        let raw = kho_web::doc_tep(&dau).map_err(|_| loi_xoa())?
-            .ok_or_else(loi_nguoi_dung)?;
-        if serde_json::from_slice::<String>(&raw).map_err(|_| loi_xoa())? != id {
-            return Err(loi_nguoi_dung());
-        }
-    }
-    state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
     let (p, k) = tep_khoa(state)?;
+    state.kho_web.xoa_nguoi_dung(id)?;
     xoa_khoa_trong_tep(p, k, id, None)?;
     state.kho_xac_thuc.xoa_cache_khoa_khach_va_nguoi_dung();
     state.kho_web.thu_hoi_phien_nguoi_dung(id, None)?;
     state.api_trinh_duyet.thu_hoi_theo_nguoi_dung(id);
     giu(&state.xac_thuc_web.ve_2fa).thu_hoi(id);
-    kho_web::xoa_tep(&dau).map_err(|_| loi_xoa())?;
     Ok(json_tra(json!({"ok": true})))
 }
