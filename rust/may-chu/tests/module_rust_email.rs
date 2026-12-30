@@ -33,6 +33,8 @@ struct Kho {
     tu_choi_than: bool,
     /// Trả `NO` cho lệnh FETCH đầu thư mẫu lúc cài.
     tu_choi_mau: bool,
+    /// Trả `NO` cho lệnh đánh dấu đã đọc (UID STORE).
+    tu_choi_store: bool,
     /// LOGIN bị trả `NO [UNAVAILABLE]` như dịch vụ xác thực tạm ngừng.
     dang_nhap_tam: bool,
 }
@@ -116,8 +118,11 @@ async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
                     ra += &format!("* 1 FETCH (BODY[HEADER.FIELDS (AUTHENTICATION-RESULTS)] {{{}}}\r\n{dau}\r\n)\r\n", dau.len() + 2);
                 }
             } else if let Some(c) = lenh.strip_prefix("UID STORE ") {
-                let n = so(c);
-                k.thu.iter_mut().filter(|t| t.0 == n).for_each(|t| t.1 = true);
+                tu_choi = k.tu_choi_store;
+                if !tu_choi {
+                    let n = so(c);
+                    k.thu.iter_mut().filter(|t| t.0 == n).for_each(|t| t.1 = true);
+                }
             }
         }
         if ngat {
@@ -398,6 +403,49 @@ async fn nhan_lenh_dung_nguoi_mot_lan_va_tra_loi_ve_nguoi_gui() {
     }
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(m.kho.lock().unwrap().lenh.len(), truoc);
+}
+
+#[tokio::test]
+async fn thu_toi_sau_khi_cai_khong_bi_luot_hoi_dau_bo_qua() {
+    // Cài khi chưa cho phép ai gửi lệnh thì vòng hỏi chưa chạy; thư tới sau lúc cài vẫn phải được xử lý khi bật nhận lệnh.
+    let m = may(false).await;
+    for uid in 1..=3 {
+        m.them_thu(uid, &format!("{DAU}{SEP}"), "may-la");
+    }
+    let tam = Tam::tao(&["email"]);
+    let st = tam.trang_thai();
+    // Chỉ sửa `allowed_senders` trên cấu hình từ `cai_nhanh`, giữ nguyên mã hộp «nha» và mọi trường khác.
+    let mut cai = cai_nhanh(&m);
+    let mut tai_khoan: Value = serde_json::from_str(cai["cau_hinh"]["tai_khoan"].as_str().unwrap()).unwrap();
+    tai_khoan[0]["allowed_senders"] = json!([]);
+    cai["cau_hinh"]["tai_khoan"] = json!(tai_khoan.to_string());
+    assert_eq!(qt(&st, "POST", CAI, cai).await.0, 200);
+    assert_eq!(dau(&tam), Some(3), "mốc lúc cài phải được ghi ngay khi cài");
+    m.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
+    let vai = json!({"module": "email", "nguoi_id": "sep@cong-ty.vn", "vai": "quan_tri", "ten": "Sếp"});
+    assert_eq!(qt(&st, "PUT", "/api/kenh-vao/nguoi", vai).await.0, 200);
+    assert_eq!(qt(&st, "POST", CAI, cai_nhanh(&m)).await.0, 200);
+    let mut ds = Vec::new();
+    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "thư tới sau khi cài bị bỏ qua");
+    // Chờ qua vài nhịp hỏi nữa: thư mới chỉ được giao đúng một lần.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    ds.extend(m.da_gui());
+    assert_eq!(ds.len(), 1, "thư tới sau khi cài bị giao trùng: {ds:?}");
+}
+
+#[tokio::test]
+async fn store_bi_tu_choi_van_giao_lenh_mot_lan() {
+    let (m, tam, _st) = san_sang().await;
+    m.dat(|k| k.tu_choi_store = true);
+    m.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
+    let mut ds = Vec::new();
+    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "STORE bị từ chối mà lệnh không được giao");
+    // Đã thử đánh dấu (lệnh STORE có trong vết máy giả, nơi gọi ghi log khi hỏng) nhưng thư vẫn chưa đọc.
+    assert!(m.kho.lock().unwrap().lenh.iter().any(|l| l.starts_with("UID STORE 4")), "chưa hề thử đánh dấu đã đọc");
+    assert!(!m.kho.lock().unwrap().thu.iter().find(|t| t.0 == 4).unwrap().1, "thư bị coi là đã đọc dù STORE bị từ chối");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    ds.extend(m.da_gui());
+    assert_eq!(ds.len(), 1, "lệnh bị giao trùng khi STORE bị từ chối: {ds:?}");
 }
 
 #[tokio::test]

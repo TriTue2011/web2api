@@ -398,8 +398,20 @@ impl ViettelAi {
             _ => None,
         };
         let mut loi = None;
-        if let Some((ma, kieu)) = dang {
-            let toc = than["speed"].as_f64().unwrap_or(1.0).clamp(0.8, 1.2);
+        // Gói Trải nghiệm chỉ đọc tốc độ 0,8–1,2: ngoài khoảng (hoặc sai kiểu)
+        // thì không lặng lẽ kẹp tốc độ, để Model Hub đọc đúng yêu cầu; không
+        // có Model Hub thì báo rõ thay vì trả tiếng ở tốc độ khác.
+        let toc = match than.get("speed") {
+            None | Some(Value::Null) => Some(1.0),
+            Some(v) => v.as_f64().filter(|t| (0.8..=1.2).contains(t)),
+        };
+        if dang.is_some() && toc.is_none() {
+            loi = Some(sai(
+                format!("Gói Trải nghiệm của {TEN} chỉ đọc tốc độ từ 0,8 đến 1,2; tốc độ này cần khoá Model Hub."),
+                "unsupported_speed",
+            ));
+        }
+        if let (Some((ma, kieu)), Some(toc)) = (dang, toc) {
             let khong_tra = || LoiApi::new(502, format!("{TEN} không trả âm thanh."), Some("api_error"), Some("upstream_error"));
             let doan = chia_doan(chu);
             let mut am = Vec::new();

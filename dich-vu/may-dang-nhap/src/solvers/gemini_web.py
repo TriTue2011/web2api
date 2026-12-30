@@ -223,16 +223,27 @@ _DOC_LUOT = """() => {
     // Giữ đủ selector dự phòng bản cũ từng hỗ trợ: giao diện có thể chỉ vẽ
     // câu trả lời bằng .model-response-text/.markdown/response-content mà
     // không có model-response/message-content.
-    let luots = [];
-    let sel_dung = '';
+    // Xét MỌI selector rồi chọn phần tử đứng sau cùng trong trang: lượt cũ
+    // vẽ bằng model-response còn lượt mới chỉ có .markdown thì dừng ở
+    // selector đầu tiên có phần tử sẽ luôn thấy lượt cũ. Phần tử lồng nhau
+    // (message-content/.markdown trong model-response) chỉ lấy phần tử
+    // ngoài cùng, rồi mới gắn định danh ở dưới.
+    const ung_vien = [];
     for (const sel of ['model-response', 'message-content',
                        '.model-response-text', '.markdown',
                        '[data-test-id="response-content"]',
                        '.conversation-container .response']) {
-        luots = document.querySelectorAll(sel);
-        if (luots.length) { sel_dung = sel; break; }
+        for (const e of document.querySelectorAll(sel)) {
+            if (!ung_vien.some(x => x.e === e)) ung_vien.push({e, sel});
+        }
     }
-    const cuoi = luots.length ? luots[luots.length - 1] : null;
+    const luots = ung_vien.filter(x => !ung_vien.some(
+        y => y.e !== x.e && y.e.contains(x.e)));
+    luots.sort((a, b) => (a.e.compareDocumentPosition(b.e)
+        & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
+    const cuoi_obj = luots.length ? luots[luots.length - 1] : null;
+    const cuoi = cuoi_obj ? cuoi_obj.e : null;
+    const sel_dung = cuoi_obj ? cuoi_obj.sel : '';
     // Định danh riêng của lượt cuối, gắn ngay trên phần tử: vòng chờ bám
     // định danh này để biết lượt vừa gửi đã xuất hiện, không suy từ chữ
     // đổi hay số lượng lượt (lượt cũ sửa chữ không thành lượt mới).
