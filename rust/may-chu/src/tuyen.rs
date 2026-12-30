@@ -121,6 +121,7 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             .kha_nang_module(mod_id)
             .map(|(c, _)| c)
             .unwrap_or_else(|| vec!["chat".to_string()]);
+        let mut da_gom: BTreeSet<String> = BTreeSet::new();
 
         for muc in muc_list {
             if !muc.con {
@@ -132,6 +133,57 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             } else {
                 format!("{tien_to}/{}", muc.id)
             };
+            // Nhận nhóm trên mã nguồn như trong sổ: mã nguồn có thể tự mang
+            // tiền tố («thu/m-low»), dùng mã đã ghép «thu/thu/m-low» thì hai
+            // bên lệch một lớp tiền tố và không nhận ra nhóm.
+            if let Some((goc, cac_muc)) =
+                crate::kho::nhom_muc(muc_list, &format!("{tien_to}/"), &muc.id)
+            {
+                let goc_day = if goc.starts_with(&format!("{tien_to}/")) {
+                    goc.to_string()
+                } else {
+                    format!("{tien_to}/{goc}")
+                };
+                if !da_gom.insert(goc_day.clone()) {
+                    continue;
+                }
+                let goc_ngan = goc_day.strip_prefix(&format!("{tien_to}/")).unwrap_or(&goc_day);
+                let tat_goc = tat.iter().any(|t| t == &goc_day || t == goc_ngan);
+                let tat_het = cac_muc.iter().all(|m| {
+                    tat.iter().any(|t| t == &format!("{goc_day}-{m}") || t == &format!("{goc_ngan}-{m}"))
+                });
+                if tat_goc || tat_het {
+                    continue;
+                }
+                let Some((muc_chon, muc_day)) =
+                    crate::kho::muc_dang_chon(muc_list, tien_to, &goc_day, cai_dat)
+                else {
+                    continue;
+                };
+                let kns = muc_day.kha_nang.clone().unwrap_or_else(|| mod_kns.clone());
+                let mut obj = Map::new();
+                obj.insert("id".to_string(), Value::String(goc_day.clone()));
+                obj.insert("object".to_string(), Value::String("model".to_string()));
+                obj.insert("created".to_string(), Value::Number(0_u64.into()));
+                obj.insert("owned_by".to_string(), Value::String(mod_id.clone()));
+                obj.insert(
+                    "kha_nang".to_string(),
+                    Value::Array(kns.into_iter().map(Value::String).collect()),
+                );
+                if let Some(ref nhan) = muc_day.nhan {
+                    obj.insert(
+                        "nhan".to_string(),
+                        Value::String(crate::kho::bo_nhan_muc(nhan, muc_chon)),
+                    );
+                }
+                if mac_dinh_ids.contains(goc_day.as_str())
+                    || cac_muc.iter().any(|m| mac_dinh_ids.contains(format!("{goc_day}-{m}").as_str()))
+                {
+                    obj.insert("mac_dinh".to_string(), Value::Bool(true));
+                }
+                data.push(Value::Object(obj));
+                continue;
+            }
             if tat.iter().any(|t| t == &full_id || t == &muc.id) {
                 continue;
             }
@@ -162,9 +214,25 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             if !b.bat {
                 continue;
             }
-            if let Some(found) = data
+            // Khớp chính xác trước: model thật «thu/m» không được che model
+            // riêng «thu/m-high» khi bước combo ghi đúng mã sau.
+            let found = data
                 .iter()
                 .find(|m| m.get("id").and_then(|v| v.as_str()) == Some(b.model.as_str()))
+                .or_else(|| {
+                    data.iter().find(|m| {
+                        let Some(id) = m.get("id").and_then(|v| v.as_str()) else {
+                            return false;
+                        };
+                        b.model
+                            .strip_prefix(id)
+                            .and_then(|duoi| duoi.strip_prefix('-'))
+                            .is_some_and(|muc| {
+                                ["low", "medium", "high", "xhigh"].contains(&muc)
+                            })
+                    })
+                });
+            if let Some(found) = found
                 && let Some(arr) = found.get("kha_nang").and_then(|v| v.as_array())
             {
                 let set: BTreeSet<String> = arr
