@@ -411,20 +411,32 @@ impl TelegramBot {
         }
         let van_ban: String =
             tin["text"].as_str().unwrap_or("").chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
-        let van_ban: String = van_ban.trim().chars().take(VAN_BAN_VAO_TOI_DA).collect();
+        let van_ban = van_ban.trim();
         if van_ban.is_empty() {
             return Err("khong_phai_van_ban");
         }
         let rieng = tin["chat"]["type"] == json!("private");
         let chu_de = tin["message_thread_id"].as_i64();
         let cung_chat = |d: &&Dich| d.chat_id.as_i64().or_else(|| d.chat_id.as_str()?.parse().ok()) == Some(chat);
-        let dich = self.dich.iter().filter(cung_chat).max_by_key(|d| (d.chu_de == chu_de, d.chu_de.is_none()));
+        let dich = self.dich.iter().filter(cung_chat).filter(|d| d.chu_de.is_none() || d.chu_de == chu_de).max_by_key(|d| d.chu_de == chu_de);
         let (noi_gui, van_ban) = match dich {
             Some(d) => (d.id.as_str(), van_ban),
             // Chat riêng chưa khai: cho quản trị thấy mã người gửi ở danh sách người lạ, còn nội dung bỏ hẳn nên không gì chạy được.
-            None if rieng => (CHUA_KHAI, String::new()),
+            None if rieng => (CHUA_KHAI, ""),
             None => return Err("chat_la"),
         };
+        if van_ban.chars().nth(VAN_BAN_VAO_TOI_DA).is_some() {
+            let url = format!("{}/bot{}/sendMessage", self.goc, self.token);
+            let cach = self.cach;
+            let mut than = json!({"chat_id": chat, "text": format!("Tin nhắn vượt {VAN_BAN_VAO_TOI_DA} ký tự. Hãy chia nhỏ rồi gửi lại.")});
+            if let Some(c) = chu_de {
+                than["message_thread_id"] = json!(c);
+            }
+            tokio::spawn(async move {
+                let _ = goi_http(cach, Method::POST, &url, |yc| yc.json(&than)).await;
+            });
+            return Err("van_ban_qua_dai");
+        }
         let ten = ["first_name", "last_name"].iter().filter_map(|k| tin["from"][*k].as_str()).collect::<Vec<_>>().join(" ");
         Ok(json!({
             // `message_id` chỉ duy nhất trong từng cuộc chat; `update_id` duy nhất trong cả bot.
