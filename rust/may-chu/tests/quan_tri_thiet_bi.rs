@@ -98,6 +98,27 @@ async fn ket_qua_text(app: &Router, yc: Request<Body>) -> (StatusCode, HeaderMap
     (dau.status, dau.headers, text)
 }
 
+/// Đọc khung đầu tiên của luồng SSE rồi đóng thân: luồng thật không tự kết thúc nên
+/// không chờ EOF như `ket_qua_text`; đóng thân cũng nhả slot người nghe.
+async fn ket_qua_khung_dau(app: &Router, yc: Request<Body>) -> (StatusCode, HeaderMap, String) {
+    use axum::body::HttpBody as _;
+
+    let r = app.clone().oneshot(yc).await.unwrap();
+    let (dau, mut than) = r.into_parts();
+    let khung = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        std::future::poll_fn(|cx| std::pin::Pin::new(&mut than).poll_frame(cx)),
+    )
+    .await
+    .expect("luồng SSE phải gửi khung đầu tiên")
+    .expect("luồng SSE không được đóng ngay")
+    .unwrap();
+    let bytes = khung.into_data().unwrap();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    drop(than);
+    (dau.status, dau.headers, text)
+}
+
 fn tao_ma_khoa_khach(nhan_ngan: &str) -> String {
     assert!(nhan_ngan.len() <= 43_usize);
     let pad = "0".repeat(43_usize - nhan_ngan.len());
@@ -563,7 +584,7 @@ async fn sse_su_kien_an_phe_duyet_ghi_de_nguon_va_tran_nguoi_nghe() {
     assert_eq!(ma, StatusCode::FORBIDDEN);
 
     // GET /api/thiet-bi/su-kien: 200 kèm tiêu đề SSE chuẩn
-    let (ma, dau, than) = ket_qua_text(
+    let (ma, dau, than) = ket_qua_khung_dau(
         &app,
         yeu_cau("GET", "/api/thiet-bi/su-kien")
             .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
@@ -715,7 +736,7 @@ async fn sse_su_kien_an_phe_duyet_ghi_de_nguon_va_tran_nguoi_nghe() {
     assert_eq!(dau_429[header::RETRY_AFTER], "30");
 
     drop(giu_ds);
-    let (ma, _, _) = ket_qua_text(
+    let (ma, _, _) = ket_qua_khung_dau(
         &app,
         yeu_cau("GET", "/api/thiet-bi/su-kien")
             .header(header::AUTHORIZATION, format!("Bearer {k_sk}"))
@@ -1382,6 +1403,198 @@ async fn cong_cu_loc_theo_pham_vi_va_loai_bo_xac_nhan() {
     assert!(!props.contains_key("xac_nhan"));
     assert!(props.contains_key("muc"));
     assert!(props["muc"].get("description").is_none());
+}
+
+/// Nguồn giả chỉ hỏng ở `trang_thai()` để thử lỗi A3.
+struct NguonTrangThaiHong {
+    trong: Arc<MockNguon>,
+}
+
+impl NguonThucThe for NguonTrangThaiHong {
+    fn id(&self) -> &str {
+        self.trong.id()
+    }
+
+    fn tien_to(&self) -> &str {
+        self.trong.tien_to()
+    }
+
+    fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
+        self.trong.thuc_the()
+    }
+
+    fn trang_thai(
+        &self,
+        _ids: Vec<String>,
+    ) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
+        Box::pin(async { Err("loi-goc-cua-nguon-khong-duoc-lo".to_string()) })
+    }
+
+    fn thuc_hien(
+        &self,
+        id_thuc_the: String,
+        hanh_dong: String,
+        tham_so: Map<String, Value>,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        self.trong.thuc_hien(id_thuc_the, hanh_dong, tham_so)
+    }
+}
+
+#[tokio::test]
+async fn danh_sach_loi_trang_thai_van_du_thiet_bi_va_bao_loi_module() {
+    let tam = ThuMucTam::tao();
+    let (state, app) = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let mock = MockNguon::mac_dinh();
+    let so_thiet_bi = mock.entities.lock().unwrap().len();
+    state.quan_tri.thiet_bi.dang_ky_nguon(Arc::new(NguonTrangThaiHong {
+        trong: Arc::clone(&mock),
+    }));
+
+    let (ma, _, j) = goi(
+        &app,
+        yeu_cau("GET", "/api/thiet-bi")
+            .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK, "{j}");
+    let ds = j["thuc_the"].as_array().unwrap();
+    assert_eq!(ds.len(), so_thiet_bi, "{j}");
+    assert!(ds.iter().all(|e| e["trang_thai"].is_null()), "{j}");
+    let loi = j["loi_module"].as_array().unwrap();
+    assert_eq!(loi.len(), 1_usize, "{j}");
+    assert_eq!(loi[0]["module"], mock.id(), "{j}");
+    assert!(
+        !j.to_string().contains("loi-goc-cua-nguon-khong-duoc-lo"),
+        "{j}"
+    );
+}
+
+#[tokio::test]
+async fn sse_nhan_su_kien_phat_sau_khi_mo_luong() {
+    use axum::body::HttpBody as _;
+    use std::pin::Pin;
+
+    let tam = ThuMucTam::tao();
+    let (_state, app) = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let resp = app
+        .clone()
+        .oneshot(
+            yeu_cau("GET", "/api/thiet-bi/su-kien")
+                .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut than = resp.into_body();
+    let khung_dau = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        std::future::poll_fn(|cx| Pin::new(&mut than).poll_frame(cx)),
+    )
+    .await
+    .expect("luồng SSE phải gửi khung đầu")
+    .expect("luồng SSE không được đóng ngay")
+    .unwrap();
+    assert!(
+        String::from_utf8_lossy(&khung_dau.into_data().unwrap()).contains("giu_ket_noi")
+    );
+
+    let (ma, _, j) = goi(
+        &app,
+        yeu_cau("POST", "/api/thiet-bi/su-kien")
+            .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}")),
+        json!({"ma": "thiet_bi_thay_doi", "gia_tri": {"dau": "kiem-tra-sse-va70"}}),
+    )
+    .await;
+    assert!(ma.is_success(), "{ma} {j}");
+
+    let khung_sau = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        std::future::poll_fn(|cx| Pin::new(&mut than).poll_frame(cx)),
+    )
+    .await
+    .expect("sự kiện phát sau khi mở luồng phải tới người nghe")
+    .expect("luồng SSE không được đóng trước sự kiện")
+    .unwrap();
+    let chu = String::from_utf8_lossy(&khung_sau.into_data().unwrap()).into_owned();
+    assert!(chu.contains("kiem-tra-sse-va70"), "{chu}");
+}
+
+
+#[tokio::test]
+async fn sse_giu_ket_noi_va_tra_slot_khi_dong_than() {
+    use axum::body::HttpBody as _;
+    use std::pin::Pin;
+
+    let tam = ThuMucTam::tao();
+    let (_state, app) = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+
+    let mo_luong = |app: &Router| {
+        let app = app.clone();
+        async move {
+            app.oneshot(
+                yeu_cau("GET", "/api/thiet-bi/su-kien")
+                    .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let r = mo_luong(&app).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(
+        r.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("text/event-stream")
+    );
+    let mut than = r.into_body();
+    // Luồng đúng không tự đóng: khung đầu tiên là nhịp giữ kết nối sau ~15 giây.
+    let khung = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        std::future::poll_fn(|cx| Pin::new(&mut than).poll_frame(cx)),
+    )
+    .await
+    .expect("luồng SSE phải còn mở và gửi nhịp giữ kết nối")
+    .expect("luồng SSE không được đóng ngay")
+    .unwrap();
+    assert_eq!(&khung.into_data().unwrap()[..], b": giu_ket_noi\n\n");
+    drop(than);
+
+    // Đóng thân phải trả slot: mở đi mở lại quá trần mỗi danh tính vẫn được.
+    for _ in 0..10 {
+        let r = mo_luong(&app).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        drop(r.into_body());
+    }
+}
+
+#[tokio::test]
+async fn danh_sach_thieu_trang_thai_khong_bao_loi_module() {
+    let tam = ThuMucTam::tao();
+    let (state, app) = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    state
+        .quan_tri
+        .thiet_bi
+        .dang_ky_nguon(MockNguon::mac_dinh());
+
+    let (ma, _, j) = goi(
+        &app,
+        yeu_cau("GET", "/api/thiet-bi")
+            .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j["loi_module"], json!([]));
+    let ds = j["thuc_the"].as_array().unwrap();
+    assert!(!ds.is_empty());
+    assert!(ds.iter().all(|m| m.get("trang_thai_loi").is_none()));
 }
 
 #[test]

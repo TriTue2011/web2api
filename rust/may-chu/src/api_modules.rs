@@ -3577,7 +3577,6 @@ fn bang_doi_id_model(raw: &[Value]) -> BTreeMap<&str, &str> {
 struct CaiDatModel {
     tat: BTreeSet<String>,
     mac_dinh: BTreeMap<String, String>,
-    muc: BTreeMap<String, String>,
     kho_cu: bool,
     tat_cho: BTreeSet<String>,
     mac_dinh_cho: BTreeMap<String, String>,
@@ -3606,39 +3605,7 @@ fn doc_cai_dat_model(data_dir: &Path, id: &str, raw: &[Value]) -> Result<CaiDatM
             ra.mac_dinh.insert(nhom.clone(), phan_giai(mid));
         }
     }
-    for (goc, v) in obj.get("muc").and_then(Value::as_object).into_iter().flatten() {
-        if let Some(muc) = v.as_str() {
-            ra.muc.insert(goc.clone(), muc.to_string());
-        }
-    }
     Ok(ra)
-}
-
-/// Danh sách model dạng sổ để nhận nhóm mức, dựng một lần từ `raw`.
-fn ds_muc_so(raw: &[Value]) -> Vec<kho::MucModelSo> {
-    raw.iter()
-        .filter_map(|item| {
-            Some(kho::MucModelSo {
-                id: item.get("id")?.as_str()?.to_string(),
-                nhan: item.get("nhan").and_then(Value::as_str).map(str::to_string),
-                kha_nang: item.get("kha_nang").and_then(Value::as_array).map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .collect()
-                }),
-                con: true,
-            })
-        })
-        .collect()
-}
-
-/// Mã gốc đầy đủ: thêm tiền tố nếu mã gốc chưa mang nó.
-fn ma_goc_day(tien_to: &str, goc: &str) -> String {
-    if goc.starts_with(&format!("{tien_to}/")) {
-        goc.to_string()
-    } else {
-        format!("{tien_to}/{goc}")
-    }
 }
 
 fn tom_tat_model(
@@ -3646,38 +3613,18 @@ fn tom_tat_model(
     tat: &BTreeSet<String>,
     mac_dinh: &BTreeMap<String, String>,
 ) -> Value {
-    tom_tat_model_muc(raw_models, tat, mac_dinh, &BTreeMap::new())
-}
-
-fn tom_tat_model_muc(
-    raw_models: &[Value],
-    tat: &BTreeSet<String>,
-    mac_dinh: &BTreeMap<String, String>,
-    muc_da_luu: &BTreeMap<String, String>,
-) -> Value {
     let mut models = Vec::new();
     let mut tat_ra = Vec::new();
     let mut dang_bat = 0_u64;
-    // Tắt cả mã gốc thì mọi mức của nhóm đều tắt ở các trường cũ, và
-    // `tat` phải hiện mã gốc ấy thay vì báo mọi mức vẫn bật.
-    let ds_so = ds_muc_so(raw_models);
-    let mut goc_tat_ra: BTreeSet<String> = BTreeSet::new();
 
     for item in raw_models {
         let Some(mid) = item.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
             continue;
         };
         let nhom = nhom_cua_model(item);
-        let tien_to = mid.split('/').next().unwrap_or("");
-        let goc_tat = kho::nhom_muc(&ds_so, &format!("{tien_to}/"), mid).and_then(|(goc, _)| {
-            let goc_day = ma_goc_day(tien_to, goc);
-            tat.contains(&goc_day).then_some(goc_day)
-        });
-        let bat = !tat.contains(mid) && goc_tat.is_none();
+        let bat = !tat.contains(mid);
         if bat {
             dang_bat += 1_u64;
-        } else if let Some(goc_day) = goc_tat {
-            goc_tat_ra.insert(goc_day);
         } else {
             tat_ra.push(Value::String(mid.to_string()));
         }
@@ -3693,91 +3640,19 @@ fn tom_tat_model_muc(
         models.push(Value::Object(muc));
     }
 
-    tat_ra.extend(goc_tat_ra.into_iter().map(Value::String));
-
     let mut md_ra = Map::new();
     for (nh, mid) in mac_dinh {
         let hop_le = models.iter().any(|x| {
             x.get("id").and_then(Value::as_str) == Some(mid.as_str())
                 && x.get("bat").and_then(Value::as_bool).unwrap_or(false)
-        }) || raw_models.iter().any(|item| {
-            let Some(mid_day) = item.get("id").and_then(Value::as_str) else {
-                return false;
-            };
-            let tien_to = mid_day.split('/').next().unwrap_or("");
-            // `nhom_muc` cắt tiền tố khỏi mã đầy đủ: phải kèm dấu gạch,
-            // truyền «thu» thì «thu/m-low» còn «/m-low» và không nhận nhóm.
-            kho::nhom_muc(&ds_so, &format!("{tien_to}/"), mid_day)
-                .is_some_and(|(goc, _)| ma_goc_day(tien_to, goc) == *mid && !tat.contains(mid))
         });
         if hop_le {
             md_ra.insert(nh.clone(), Value::String(mid.clone()));
         }
     }
 
-    let cai = kho::CaiDatModelModule {
-        tat: tat.iter().cloned().collect(),
-        mac_dinh: mac_dinh.clone(),
-        muc: muc_da_luu.clone(),
-    };
-    let mut gom = Vec::new();
-    let mut da_gom: BTreeSet<String> = BTreeSet::new();
-    for item in raw_models {
-        let Some(mid) = item.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let tien_to = mid.split('/').next().unwrap_or("");
-        let nhom = nhom_cua_model(item);
-        // Tiền tố kèm dấu gạch như trên: không có nó `gom` tách mỗi mức
-        // thành một mục riêng thay vì một mục cho mã gốc.
-        if let Some((goc, cac_muc)) = kho::nhom_muc(&ds_so, &format!("{tien_to}/"), mid) {
-            let goc_day = ma_goc_day(tien_to, goc);
-            if !da_gom.insert(goc_day.clone()) {
-                continue;
-            }
-            let chon = kho::muc_dang_chon(&ds_so, tien_to, &goc_day, Some(&cai));
-            let tat_het = cac_muc
-                .iter()
-                .all(|m| tat.contains(&format!("{goc_day}-{m}")));
-            let bat = !tat.contains(&goc_day) && !tat_het;
-            let la_md = bat
-                && mac_dinh.values().any(|v| {
-                    v == &goc_day || cac_muc.iter().any(|m| v == &format!("{goc_day}-{m}"))
-                });
-            let mut cac_muc_ra: Vec<&str> = cac_muc.clone();
-            cac_muc_ra.reverse();
-            gom.push(json!({
-                "id": goc_day,
-                "nhan": chon
-                    .and_then(|(muc, day)| day.nhan.as_deref().map(|n| kho::bo_nhan_muc(n, muc)))
-                    .unwrap_or_else(|| goc_day.clone()),
-                "cac_muc": cac_muc_ra,
-                "muc": chon.map(|(muc, _)| muc),
-                "bat": bat,
-                "kha_nang": chon
-                    .and_then(|(_, day)| day.kha_nang.clone())
-                    .unwrap_or_default(),
-                "nhom": nhom,
-                "mac_dinh": la_md,
-            }));
-        } else {
-            let bat = !tat.contains(mid);
-            gom.push(json!({
-                "id": mid,
-                "nhan": item.get("nhan").and_then(Value::as_str).unwrap_or(mid),
-                "cac_muc": [],
-                "muc": Value::Null,
-                "bat": bat,
-                "kha_nang": item.get("kha_nang").cloned().unwrap_or_else(|| json!([])),
-                "nhom": nhom,
-                "mac_dinh": bat && mac_dinh.get(&nhom).map(String::as_str) == Some(mid),
-            }));
-        }
-    }
-
     json!({
         "models": models,
-        "gom": gom,
         "tat": tat_ra,
         "mac_dinh": Value::Object(md_ra),
         "tong_so": models.len(),
@@ -3816,7 +3691,7 @@ async fn api_model(
                 ));
             }
         };
-        let mut val = tom_tat_model_muc(&raw, &cai.tat, &cai.mac_dinh, &cai.muc);
+        let mut val = tom_tat_model(&raw, &cai.tat, &cai.mac_dinh);
         if let Some(obj) = val.as_object_mut() {
             obj.insert("id".to_string(), json!(id));
         }
@@ -3849,53 +3724,14 @@ async fn api_model(
         }
     };
 
-    let muc_in = match than.get("muc") {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(obj)) if obj.values().all(Value::is_string) => Some(obj.clone()),
-        Some(_) => {
-            return loi_resp(loi_bad_request(
-                "«muc» phải là đối tượng {mã gốc: mức}.",
-                "invalid_request",
-            ));
-        }
-    };
-
     let raw = match lay_raw_models_module(&state, &id).await {
         Ok(r) => r,
         Err(e) => return loi_resp(e),
     };
-    let ds_so = ds_muc_so(&raw);
-    let mut goc_muc: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
-    for item in &raw {
-        let Some(mid) = item.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let tien_to = mid.split('/').next().unwrap_or("");
-        if let Some((goc, cac_muc)) = kho::nhom_muc(&ds_so, tien_to, mid) {
-            goc_muc.entry(ma_goc_day(tien_to, goc)).or_insert(cac_muc);
-        }
-    }
-    if let Some(muc) = &muc_in {
-        for (goc, muc_chon) in muc {
-            let Some(cac_muc) = goc_muc.get(goc) else {
-                return loi_resp(loi_bad_request(
-                    format!("Không có nhóm mức «{goc}»."),
-                    "invalid_request",
-                ));
-            };
-            if !muc_chon.as_str().is_some_and(|m| cac_muc.contains(&m)) {
-                return loi_resp(loi_bad_request(
-                    format!("Model «{goc}» không có mức ấy."),
-                    "invalid_request",
-                ));
-            }
-        }
-    }
-    let mut hop_le: BTreeSet<String> = raw
+    let hop_le: BTreeSet<String> = raw
         .iter()
         .filter_map(|item| item.get("id").and_then(Value::as_str).map(str::to_string))
         .collect();
-    hop_le.extend(goc_muc.keys().cloned());
     let nhom_that: BTreeSet<String> = raw.iter().map(nhom_cua_model).collect();
 
     if let Some(ref md) = mac_dinh_in {
@@ -3914,7 +3750,7 @@ async fn api_model(
         .khoa_ghi
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let CaiDatModel { tat: tat_cu, mac_dinh: md_cu, muc: muc_cu, kho_cu, tat_cho, mac_dinh_cho } =
+    let CaiDatModel { tat: tat_cu, mac_dinh: md_cu, kho_cu, tat_cho, mac_dinh_cho } =
         match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
         Ok(v) => v,
         Err(e) => {
@@ -3926,25 +3762,14 @@ async fn api_model(
             ));
         }
     };
-    // Gộp lựa chọn mới vào bảng cũ: nhóm không được gửi giữ mức cũ,
-    // không bị xoá vì ghi đè cả bảng.
-    let muc_in = muc_in.map(|mut muc_moi| {
-        for (goc, muc_cu_gia) in &muc_cu {
-            muc_moi
-                .entry(goc.clone())
-                .or_insert_with(|| json!(muc_cu_gia));
-        }
-        muc_moi
-    });
 
     // PUT rỗng không đóng dấu kho cũ khi còn ID chưa phân giải.
     if kho_cu
         && tat_in.is_none()
         && mac_dinh_in.is_none()
-        && muc_in.is_none()
         && tat_cu.iter().chain(md_cu.values()).any(|mid| !hop_le.contains(mid))
     {
-        let mut val = tom_tat_model_muc(&raw, &tat_cu, &md_cu, &muc_cu);
+        let mut val = tom_tat_model(&raw, &tat_cu, &md_cu);
         if let Some(obj) = val.as_object_mut() {
             obj.insert("id".to_string(), json!(id));
             obj.insert("ok".to_string(), Value::Bool(true));
@@ -3984,41 +3809,6 @@ async fn api_model(
     }
     let mut bo_qua = BTreeSet::new();
 
-    // Kiểm xung đột tắt/mặc định TRƯỚC khi ghi `muc`: trả 400 mà mức đã
-    // đổi trên đĩa là sai. Kiểm này khớp kiểm ở phần dựng `mac_dinh_moi`.
-    if let Some(md) = &mac_dinh_in {
-        for (nhom, mid_v) in md {
-            let Some(mid) = mid_v.as_str() else {
-                continue;
-            };
-            let dang_tat = match &tat_in {
-                Some(arr) => arr.iter().any(|x| x.as_str() == Some(mid)),
-                None => tat_cu.contains(mid),
-            };
-            if dang_tat && hop_le.contains(mid) {
-                return loi_resp(loi_bad_request(
-                    format!("Không thể đặt model đã tắt «{mid}» làm mặc định cho nhóm «{nhom}»."),
-                    "model_disabled",
-                ));
-            }
-        }
-    }
-
-    if let Some(muc) = &muc_in {
-        let muc_moi: BTreeMap<String, String> = muc
-            .iter()
-            .filter_map(|(goc, v)| v.as_str().map(|m| (goc.clone(), m.to_string())))
-            .collect();
-        if let Err(e) = kho_module::ghi_muc_model(&state.cau_hinh.data_dir, &id, &muc_moi) {
-            return loi_resp(LoiApi::new(
-                500_u16,
-                format!("Không ghi được mức model: {e}"),
-                Some("server_error"),
-                Some("store_unreadable"),
-            ));
-        }
-    }
-
     let tat_moi: BTreeSet<String> = match tat_in {
         None => tat_cu.clone(),
         Some(arr) => {
@@ -4038,7 +3828,7 @@ async fn api_model(
     };
 
     let co_mac_dinh_in = mac_dinh_in.is_some();
-    let mut nhom_cua: BTreeMap<String, String> = raw
+    let nhom_cua: BTreeMap<String, String> = raw
         .iter()
         .filter_map(|item| {
             item.get("id")
@@ -4046,17 +3836,6 @@ async fn api_model(
                 .map(|mid| (mid.to_string(), nhom_cua_model(item)))
         })
         .collect();
-    for goc in goc_muc.keys() {
-        if let Some(nhom) = raw.iter().find_map(|item| {
-            let mid = item.get("id").and_then(Value::as_str)?;
-            mid.strip_prefix(goc)
-                .and_then(|duoi| duoi.strip_prefix('-'))
-                .filter(|muc| ["low", "medium", "high", "xhigh"].contains(muc))
-                .map(|_| nhom_cua_model(item))
-        }) {
-            nhom_cua.insert(goc.clone(), nhom);
-        }
-    }
     let mut mac_dinh_moi = match mac_dinh_in {
         None => md_cu,
         Some(obj) => {
@@ -4114,12 +3893,7 @@ async fn api_model(
         }
     }
 
-    // Đọc lại mức đã lưu sau khi ghi để bản tóm tắt cuối PUT không
-    // bỏ mất `muc` như `tom_tat_model` với bản đồ rỗng.
-    let muc_hien_hanh = doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw)
-        .map(|cai| cai.muc)
-        .unwrap_or_default();
-    let mut val = tom_tat_model_muc(&raw, &tat_moi, &mac_dinh_moi, &muc_hien_hanh);
+    let mut val = tom_tat_model(&raw, &tat_moi, &mac_dinh_moi);
     let bo_qua_vec: Vec<String> = bo_qua.into_iter().collect();
     if let Some(obj) = val.as_object_mut() {
         obj.insert("ok".to_string(), Value::Bool(true));

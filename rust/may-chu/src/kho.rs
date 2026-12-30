@@ -189,100 +189,6 @@ pub struct ThongTinSnapshot {
     pub combos: BTreeMap<String, MucCombo>,
 }
 
-/// Luật chọn mức duy nhất của một nhóm: mức đã lưu còn thật, rồi mức của
-/// model mặc định, rồi `high`, rồi mức cao nhất chưa tắt; bước mặc định
-/// và bước `high` đều bỏ qua mức đang tắt như đường gọi model.
-pub(crate) fn chon_muc(
-    cac_muc: &[&'static str],
-    goc: &str,
-    tien_to: &str,
-    cai: Option<&CaiDatModelModule>,
-) -> Option<&'static str> {
-    let tien_to = tien_to.strip_suffix('/').unwrap_or(tien_to);
-    let goc_ngan = goc.strip_prefix(&format!("{tien_to}/")).unwrap_or(goc);
-    let goc_day = format!("{tien_to}/{goc_ngan}");
-    let muc_tat = |muc: &str| {
-        cai.is_some_and(|c| {
-            c.tat
-                .iter()
-                .any(|t| t == &format!("{goc_day}-{muc}") || t == &format!("{goc_ngan}-{muc}"))
-        })
-    };
-    let da_luu = cai.and_then(|c| {
-        c.muc
-            .get(goc)
-            .or_else(|| c.muc.get(&goc_day))
-            .or_else(|| c.muc.get(goc_ngan))
-    });
-    let mac_dinh = cai.and_then(|c| {
-        c.mac_dinh.values().find_map(|mid| {
-            let muc = mid
-                .strip_prefix(&format!("{goc_day}-"))
-                .or_else(|| mid.strip_prefix(&format!("{goc_ngan}-")))?;
-            cac_muc
-                .iter()
-                .copied()
-                .find(|m| *m == muc && !muc_tat(m))
-        })
-    });
-    da_luu
-        .and_then(|m| cac_muc.iter().copied().find(|x| *x == m.as_str()))
-        .or(mac_dinh)
-        .or_else(|| {
-            cac_muc
-                .iter()
-                .copied()
-                .find(|m| *m == "high" && !muc_tat(m))
-        })
-        .or_else(|| cac_muc.iter().copied().find(|m| !muc_tat(m)))
-        .or_else(|| cac_muc.first().copied())
-}
-
-/// Mức đang chọn của một mã gốc và mục model của mức ấy.
-pub(crate) fn muc_dang_chon<'a>(
-    ds: &'a [MucModelSo],
-    tien_to: &str,
-    goc: &str,
-    cai: Option<&CaiDatModelModule>,
-) -> Option<(&'static str, &'a MucModelSo)> {
-    // Chuẩn hoá ranh giới tiền tố: nơi gọi truyền «thu» hay «thu/» đều
-    // cho cùng một mã gốc đầy đủ, không ghép thành «thu//m».
-    let tien_to = tien_to.strip_suffix('/').unwrap_or(tien_to);
-    let goc_ngan = goc.strip_prefix(&format!("{tien_to}/")).unwrap_or(goc);
-    let goc_day = format!("{tien_to}/{goc_ngan}");
-    // Chỉ thử nhận nhóm từ một mã mức có thật: nguồn có thể không có
-    // «high» (chỉ «low»/«medium»), thử mã không tồn tại sẽ nhận sai gốc.
-    let ung_vien = ds.iter().find(|m| {
-        m.con
-            && ["low", "medium", "high", "xhigh"].iter().any(|muc| {
-                m.id == format!("{goc_day}-{muc}")
-                    || m.id == format!("{goc_ngan}-{muc}")
-                    || m.id.ends_with(&format!("/{goc_ngan}-{muc}"))
-            })
-    })?;
-    let (_, cac_muc) = nhom_muc(ds, tien_to, &ung_vien.id)?;
-    let chon = chon_muc(&cac_muc, goc, tien_to, cai)?;
-    let muc = ds.iter().find(|m| {
-        m.con
-            && (m.id == format!("{goc_ngan}-{chon}")
-                || m.id == format!("{goc_day}-{chon}")
-                || m.id.ends_with(&format!("/{goc_ngan}-{chon}")))
-    })?;
-    Some((chon, muc))
-}
-
-/// Bỏ phần mức trong ngoặc ở cuối nhãn, ví dụ «M (high)» thành «M».
-pub(crate) fn bo_nhan_muc(nhan: &str, muc: &str) -> String {
-    let nhan = nhan.trim();
-    if let Some(mo) = nhan.rfind('(')
-        && nhan.ends_with(')')
-        && nhan[mo + 1..nhan.len() - 1].trim().eq_ignore_ascii_case(muc)
-    {
-        return nhan[..mo].trim_end().to_string();
-    }
-    nhan.to_string()
-}
-
 /// Nhận nhóm từ các mã còn trong sổ, xếp mức từ cao xuống thấp.
 pub(crate) fn nhom_muc<'a>(
     ds: &[MucModelSo],
@@ -290,17 +196,9 @@ pub(crate) fn nhom_muc<'a>(
     ma: &'a str,
 ) -> Option<(&'a str, Vec<&'static str>)> {
     const CAC_MUC: [&str; 4] = ["xhigh", "high", "medium", "low"];
-    // Chuẩn hoá ranh giới tiền tố ở một chỗ duy nhất: nơi gọi truyền
-    // «thu» hay «thu/», mã trong sổ và mã cần xét mang tiền tố hay
-    // không, đều so theo mã ngắn sau «thu/» để nhận cùng một nhóm.
-    let tien_to = tien_to.strip_suffix('/').unwrap_or(tien_to);
-    let tien_to_day = format!("{tien_to}/");
-    let co = |id: &str| {
-        let id_ngan = id.strip_prefix(&tien_to_day).unwrap_or(id);
-        ds.iter().any(|m| {
-            m.con && m.id.strip_prefix(&tien_to_day).unwrap_or(&m.id) == id_ngan
-        })
-    };
+    let co = |id: &str| ds.iter().any(|m| {
+        m.con && m.id.strip_prefix(tien_to).unwrap_or(&m.id) == id
+    });
     let goc = if co(ma) {
         let (goc, muc) = ma.rsplit_once('-')?;
         if goc.is_empty() || !CAC_MUC.contains(&muc) || co(goc) {
