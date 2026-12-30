@@ -9,14 +9,12 @@ bắt URL callback localhost chứa ?code=... trả về cho phía chatgpt2api e
 """
 import asyncio
 import logging
-import re
 import time
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel
 
-from .browser_pool import HoSoDangBan, TranNguCanh, pool
+from .browser_pool import pool
 from .auto_login import click_google_oauth_consent, tren_accounts
 from .chatgpt_login import _GOOGLE_BTN_SELECTORS, _openai_error_kind
 from .claude_web_login import _pick_google_account
@@ -91,10 +89,10 @@ async def _click_google_btn(page) -> bool:
             }"""
         )
         if ok:
-            logger.info("codex-g: JS-clicked Google btn")
+            logger.info("codex-g: JS-clicked Google btn %r", ok)
             return True
     except Exception as exc:
-        logger.warning("codex-g: JS Google click failed: %s", type(exc).__name__)
+        logger.warning("codex-g: JS Google click failed: %s", exc)
     return False
 
 
@@ -152,15 +150,20 @@ async def _pick_account_or_other(page, email: str, *, where: str) -> bool:
     try:
         result = await page.evaluate(_PICK_OR_OTHER_JS, (email or "").strip())
     except Exception as exc:
-        logger.warning("codex-g: %s pick-or-other failed: %s", where, type(exc).__name__)
+        logger.warning("codex-g: %s pick-or-other failed: %s", where, exc)
         return False
     if not result or result.get("action") == "none":
-        logger.info("codex-g: %s không có tài khoản phù hợp", where)
+        logger.info("codex-g: %s no tile for %r and no other-account btn", where, email)
         return False
     if result.get("action") == "tile":
-        logger.info("codex-g: %s clicked tile (via %s)", where, result.get("via"))
+        logger.info("codex-g: %s clicked tile %s (via %s)", where, email, result.get("via"))
     else:
-        logger.info("codex-g: %s chọn tài khoản khác", where)
+        logger.info(
+            "codex-g: %s target %r not in list → another account (%r)",
+            where,
+            email,
+            result.get("text"),
+        )
     await asyncio.sleep(2.0)
     return True
 
@@ -173,22 +176,12 @@ async def _google_chooser_pick(page, email: str) -> bool:
     if email:
         try:
             if await _pick_google_account(page, email):
-                logger.info("codex-g: _pick_google_account ok")
+                logger.info("codex-g: _pick_google_account ok %s", email)
                 await asyncio.sleep(2.0)
                 return True
         except Exception:
             pass
     return False
-
-
-async def _dung_tai_khoan(page, email: str) -> bool | None:
-    """Màn cấp quyền phải hiện duy nhất địa chỉ được yêu cầu; None nếu chưa đọc được."""
-    try:
-        chu = await page.locator("body").inner_text(timeout=1500)
-    except Exception:
-        return None
-    dia_chi = set(re.findall(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]+\w", chu.lower()))
-    return dia_chi == {email.strip().lower()} if dia_chi else None
 
 
 async def _bam_tiep_tuc(page, btn) -> bool:
@@ -218,7 +211,7 @@ async def _bam_tiep_tuc(page, btn) -> bool:
         return True
     except Exception as exc:
         logger.info("codex-g: click thường hỏng (%s) — thử bằng JS",
-                    type(exc).__name__)
+                    str(exc)[:120].replace("\n", " "))
     try:
         if await page.evaluate(
             """() => {
@@ -232,7 +225,7 @@ async def _bam_tiep_tuc(page, btn) -> bool:
             logger.info("codex-g: đã bấm Tiếp tục bằng JS")
             return True
     except Exception as exc:
-        logger.info("codex-g: click JS hỏng: %s", type(exc).__name__)
+        logger.info("codex-g: click JS hỏng: %s", str(exc)[:120])
     try:
         if await page.evaluate(
             """() => {
@@ -246,109 +239,32 @@ async def _bam_tiep_tuc(page, btn) -> bool:
             logger.info("codex-g: đã gửi thẳng form chọn workspace")
             return True
     except Exception as exc:
-        logger.info("codex-g: gửi form hỏng: %s", type(exc).__name__)
+        logger.info("codex-g: gửi form hỏng: %s", str(exc)[:120])
     return False
 
 
-_CALLBACK = "http://localhost:1455/auth/callback"
-
-# Dấu đang đăng nhập của pool là tập hợp không đếm lượt: đếm tại đây để
-# lượt kết thúc trước không xoá dấu của lượt chồng nhau còn đang chạy.
-_so_luot_dau: dict[str, int] = {}
-_tao_tac_vu = asyncio.create_task
-
-
-def _dau(profile: str) -> None:
-    _so_luot_dau[profile] = _so_luot_dau.get(profile, 0) + 1
-    if _so_luot_dau[profile] == 1:
-        pool.dau_dang_nhap(profile)
-
-
-def _xong(profile: str) -> None:
-    con = _so_luot_dau.get(profile, 0) - 1
-    if con > 0:
-        _so_luot_dau[profile] = con
-    else:
-        _so_luot_dau.pop(profile, None)
-        pool.xong_dang_nhap(profile)
-
-
-async def _tiep_tuc_cho(profile, page, on_request, captured) -> None:
-    """Giữ trang mở sau khi trả chờ người tới khi thấy callback hoặc hết
-    hạn rồi dọn. Callback do cổng nghe 1455 của máy chủ tự nhận khi trình
-    duyệt mở địa chỉ quay về, nên không giữ kết quả nào ở đây."""
-    try:
-        for _ in range(900):
-            if captured:
-                break
-            await asyncio.sleep(1.0)
-    finally:
-        if page is not None:
-            page.remove_listener("request", on_request)
-        _xong(profile)
-        try:
-            await pool.close_profile(profile, bo_qua_khi_dang_nhap=True)
-        except Exception:
-            logger.debug("codex-g: đóng hồ sơ sau chờ người bỏ qua", exc_info=True)
-
-
-def _dia_chi_nhat_ky(url: str) -> str:
-    dia_chi = urlsplit(url)
-    return (dia_chi.hostname or "") + dia_chi.path
-
-
 async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]:
-    tham_so = parse_qs(urlsplit(req.auth_url).query, keep_blank_values=True)
-    state = tham_so.get("state", [])
-    if len(state) != 1 or not state[0] or tham_so.get("redirect_uri") != [_CALLBACK]:
-        return {"state": "failed", "error": "Địa chỉ quay về hoặc state OAuth không hợp lệ"}
+    ctx = await pool.get(profile=req.profile, headless=req.headless)
+    pages = ctx.pages
+    page = pages[0] if pages else await ctx.new_page()
 
     captured: list[str] = []
-    loi_oauth = ""
-    cho_nguoi = False
-    page = None
 
     def on_request(request):
-        nonlocal loi_oauth
         u = request.url
-        if captured or u.partition("?")[0] != _CALLBACK:
-            return
-        dia_chi = urlsplit(u)
-        if dia_chi.fragment:
-            return
-        q = parse_qs(dia_chi.query, keep_blank_values=True)
-        if q.get("state") != state:
-            return
-        if "error" in q:
-            loi_oauth = ("Yêu cầu cấp quyền OAuth bị từ chối"
-                         if q["error"] == ["access_denied"] else "Cấp quyền OAuth thất bại")
-        elif len(q.get("code", [])) != 1 or not q["code"][0]:
-            return
-        captured.append(u)
+        if "localhost" in u and "code=" in u:
+            captured.append(u)
 
-    da_lay_ho_so = False
+    page.on("request", on_request)
+
     try:
-        # Nhận hồ sơ trước rồi mới đánh dấu: lấy thất bại (bận/trần ngữ
-        # cảnh) thì không để lại dấu của lượt này, không đụng dấu lượt khác.
-        ctx = await pool.get(profile=req.profile, headless=req.headless)
-        da_lay_ho_so = True
-        _dau(req.profile)
-        pages = ctx.pages
-        page = pages[0] if pages else await ctx.new_page()
-        page.on("request", on_request)
-        try:
-            await page.goto(req.auth_url, wait_until="domcontentloaded", timeout=60000)
-        except Exception:
-            if not captured:
-                raise
-        if not captured:
-            await asyncio.sleep(2.5)
+        await page.goto(req.auth_url, wait_until="domcontentloaded", timeout=60000)
+        await asyncio.sleep(2.5)
         # W2A: Ranh giới cứng — chỉ phát hiện thụ động Cloudflare/Turnstile;
         # gặp thử thách thì dừng can_nguoi, không tự bấm.
         try:
             from .solvers.turnstile import is_challenge_showing
-            if not captured and await is_challenge_showing(page):
-                cho_nguoi = True
+            if await is_challenge_showing(page):
                 return {
                     "ok": False,
                     "can_nguoi": True,
@@ -361,8 +277,7 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
         # Loop until OAuth callback — handle OpenAI login screens + Google chooser
         deadline = time.time() + 120
         google_btn_clicked = False
-        thu_mfa_luc = None
-        lan_cho_email = 0
+        mfa_alt_clicked = False
         rejected_tries = 0
         while time.time() < deadline and not captured:
             url = ""
@@ -374,7 +289,15 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                 await asyncio.sleep(1.0)
                 continue
 
-            logger.info("codex-g: screen url=%s", _dia_chi_nhat_ky(url))
+            # DEBUG: in màn hình THẬT mỗi vòng. Không có dòng này thì lúc kẹt
+            # (màn OpenAI không khớp nhánh nào, vd chọn workspace) log im lặng
+            # tới khi hết 120s, không biết đường nào mà lần.
+            try:
+                _dbg = (await page.locator("body").inner_text(timeout=1500))[:280]
+                _dbg = " | ".join(x.strip() for x in _dbg.splitlines() if x.strip())
+            except Exception:
+                _dbg = ""
+            logger.info("codex-g: screen url=%s body=%s", url[:110], _dbg[:260])
 
             # ── OpenAI đá sang trang lỗi tài khoản bị xóa/vô hiệu hóa ──────────
             # Google trả danh tính bình thường, OpenAI tra ra "không có tài
@@ -389,7 +312,7 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                 or "đã bị xóa hoặc vô hiệu hóa" in content
                 or "has been deleted or deactivated" in content
             ):
-                logger.warning("codex-g: account_deactivated — dừng ngay url=%s", _dia_chi_nhat_ky(url))
+                logger.warning("codex-g: account_deactivated — dừng ngay url=%s", url[:160])
                 return {
                     "state": "failed",
                     "error_code": "account_deactivated",
@@ -400,7 +323,8 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
             # Bấm "Hãy thử một phương pháp khác" để lộ các cách thay thế
             # (authenticator/TOTP, mã qua email…) rồi xử lý bằng pyotp/IMAP sẵn có.
             if "/mfa-challenge/" in url:
-                if thu_mfa_luc is None:
+                if not mfa_alt_clicked:
+                    mfa_alt_clicked = True
                     ok_alt = False
                     for _sel in (
                         'a:has-text("Hãy thử một phương pháp khác")',
@@ -420,18 +344,10 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                         except Exception:
                             continue
                     logger.info("codex-g: mfa-challenge -> clicked 'phuong phap khac'=%s", ok_alt)
-                    thu_mfa_luc = time.time()
-                # Chờ trang chuyển sau khi thử phương pháp khác.
-                if time.time() - thu_mfa_luc < 5.0:
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(2.5)
                     continue
-                cho_nguoi = True
-                return {
-                    "ok": False,
-                    "can_nguoi": True,
-                    "state": "need_human",
-                    "error": "OpenAI yêu cầu xác minh MFA — hãy mở noVNC để thao tác trực tiếp.",
-                }
+                await asyncio.sleep(1.5)
+                continue
 
             # ── Google accountchooser / consent ──
             if tren_accounts(url):
@@ -496,7 +412,7 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                             google_btn_clicked = True
                             logger.info(
                                 "codex-g: clicked Tiếp tục với Google url=%s",
-                                _dia_chi_nhat_ky(url),
+                                url[:120],
                             )
                             await asyncio.sleep(3.0)
                             continue
@@ -565,19 +481,11 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                         if "Tạo tài khoản" in label or "Google" in label:
                             pass
                         else:
-                            if is_codex_consent and req.email:
-                                dung = await _dung_tai_khoan(page, req.email)
-                                if dung is None and lan_cho_email < 3:
-                                    lan_cho_email += 1
-                                    await asyncio.sleep(1.0)
-                                    continue
-                                if not dung:
-                                    return {
-                                        "state": "failed",
-                                        "error": "Không xác nhận được đúng tài khoản trên màn cấp quyền Codex",
-                                    }
-                                lan_cho_email = 0
-                            logger.info("codex-g: consent Tiếp tục url=%s", _dia_chi_nhat_ky(url))
+                            logger.info(
+                                "codex-g: consent Tiếp tục (%r) url=%s",
+                                label or "primary",
+                                url[:100],
+                            )
                             if not await _bam_tiep_tuc(page, btn):
                                 # Bấm hỏng thì đừng ngồi chờ callback không bao
                                 # giờ tới — quay lại vòng, lần sau trang đã
@@ -592,7 +500,8 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                 except Exception as exc:
                     # KHÔNG nuốt im lặng: đúng chỗ này đã giấu nguyên nhân thật
                     # suốt nhiều ngày — xem chú thích ở _bam_tiep_tuc.
-                    logger.info("codex-g: nhánh consent lỗi: %s", type(exc).__name__)
+                    logger.info("codex-g: nhánh consent lỗi: %s: %s",
+                                type(exc).__name__, str(exc)[:160])
 
             await asyncio.sleep(1.2)
 
@@ -604,37 +513,25 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
         if not captured:
             cur = ""
             try:
-                cur = _dia_chi_nhat_ky(page.url)
+                cur = page.url
             except Exception:
                 pass
             return {"state": "failed", "error": f"no callback; stuck at {cur[:120]}"}
 
-        if loi_oauth:
-            return {"state": "failed", "error": loi_oauth}
         return {"state": "success", "redirect_url": captured[0]}
-    except (HoSoDangBan, TranNguCanh) as exc:
-        return {
-            "state": "failed",
-            "error": (f"{exc} — việc khác (khôi phục ChatGPT / tạo ảnh Flow) "
-                      f"đang dùng trình duyệt của hồ sơ này. Thử lại sau."),
-        }
     except Exception as e:
-        logger.error("codex google onboard error: %s", type(e).__name__)
-        return {"state": "failed", "error": f"Trình duyệt lỗi ({type(e).__name__})"}
+        logger.exception("codex google onboard error")
+        return {"state": "failed", "error": str(e)[:200]}
     finally:
-        if da_lay_ho_so and cho_nguoi:
-            # Chuyển quyền sở hữu listener, dấu và cửa sổ cho tác vụ tiếp
-            # tục: trả trạng thái sớm nhưng vẫn thu callback khi người xong.
-            _tao_tac_vu(_tiep_tuc_cho(req.profile, page, on_request, captured))
-        else:
-            if page is not None:
-                page.remove_listener("request", on_request)
-            # Lấy hồ sơ thất bại thì chưa từng đánh dấu: không nhả dấu,
-            # không đóng cửa sổ của lượt khác.
-            if da_lay_ho_so:
-                _xong(req.profile)
-                try:
-                    await pool.close_profile(req.profile, bo_qua_khi_dang_nhap=True)
-                except Exception as close_err:
-                    logger.warning({"event": "codex_google_onboard_close_error",
-                                    "error": type(close_err).__name__})
+        # ĐÓNG TAB NGAY khi xong (thành công hay thất bại): xong việc rồi thì cái
+        # tab chỉ còn đốt RAM/CPU trên Xvfb. Trước đây phải chờ browser_pool tự
+        # dọn khi rỗi (~5 phút) — đo thật 30/07: onboard xong 21:00:33 mà tới
+        # 21:05 mới thấy "auto-evicting idle profile". Cookie/session vẫn được
+        # giữ vì close_profile ghi user-data-dir xuống đĩa, không xoá profile.
+        try:
+            await pool.close_profile(req.profile, bo_qua_khi_dang_nhap=True)
+            logger.info("codex-g: đã đóng browser profile=%s", req.profile)
+        except Exception as close_err:
+            logger.warning({"event": "codex_google_onboard_close_error",
+                            "profile": req.profile,
+                            "error": str(close_err)[:160]})
