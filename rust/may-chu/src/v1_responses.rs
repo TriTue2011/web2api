@@ -486,11 +486,11 @@ enum ViTriGoi {
     ChoCustom(usize),
 }
 
-fn input_custom(tham_so: &str) -> Result<String, ()> {
+fn input_custom(tham_so: &str, xong: bool) -> Result<String, ()> {
     match serde_json::from_str::<Value>(tham_so) {
         Ok(v) => v["input"].as_str().map(str::to_string).ok_or(()),
-        // Custom tool nhận đầu vào tự do: chữ thô không phải JSON thì giữ nguyên.
-        Err(_) if !tham_so.is_empty() => Ok(tham_so.to_string()),
+        // Chỉ lượt đã xong mới nhận chữ thô; lượt bị cắt có thể còn dở lớp bọc JSON.
+        Err(_) if xong && !tham_so.is_empty() => Ok(tham_so.to_string()),
         Err(_) => Err(()),
     }
 }
@@ -906,7 +906,7 @@ impl DichKhuc for BoDich {
         if self.loi.is_none() {
             cho.retain_mut(|m| {
                 let Muc::Goi { tham_so, .. } = m else { return false };
-                match input_custom(tham_so) {
+                match input_custom(tham_so, xong) {
                     Ok(input) => {
                         *tham_so = input;
                         true
