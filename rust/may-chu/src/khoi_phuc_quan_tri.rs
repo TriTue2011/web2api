@@ -1,14 +1,15 @@
 //! Khôi phục quyền quản trị bằng dòng lệnh trên máy chủ (bản Rust của `app/khoi_phuc_quan_tri.py`).
 //!
 //! Tầng khôi phục cuối: mất mật khẩu quản trị hoặc mất thiết bị 2FA thì người vận hành vào máy chủ và chạy
-//!   web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau <mật khẩu>]
+//!   web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau-stdin]
 //!   web2api-may-chu khoi-phuc-quan-tri tat-2fa [--ten <tên>]
 //! (trong container: `docker exec -it <container> web2api-may-chu khoi-phuc-quan-tri …`).
 //! CỐ Ý không có đường web tương đương: đó sẽ là cửa hậu. Ai chạy được lệnh này đã có quyền ghi thư mục dữ liệu.
 //!
 //! - Đặt lại mật khẩu: bật lại tài khoản, tắt 2FA, thu hồi mọi phiên đăng nhập của admin đó (phiên cũ có thể là của
-//!   người đã chiếm tài khoản). Không truyền `--mat-khau` thì sinh ngẫu nhiên và in ra MỘT lần ở đầu ra của lệnh;
-//!   mật khẩu không bao giờ vào nhật ký.
+//!   người đã chiếm tài khoản). Mật khẩu tự đặt chỉ nhận qua đầu vào chuẩn (`--mat-khau-stdin`), không bao giờ qua
+//!   đối số tiến trình hay lịch sử shell; không truyền cờ đó thì sinh ngẫu nhiên và in ra MỘT lần ở đầu ra của lệnh.
+//!   Mật khẩu không bao giờ vào nhật ký.
 //! - Phiên màn hình trình duyệt từ xa và khoá đăng nhập sai nằm trong bộ nhớ của tiến trình máy chủ: lệnh không cắt được,
 //!   và nói rõ điều đó ở kết quả; muốn cắt ngay thì khởi động lại máy chủ.
 //! - Mỗi lần dùng ghi một dòng nhật ký kênh `quan_tri`.
@@ -17,7 +18,7 @@
 //! ghi đè cùng lúc); 1 lỗi bất ngờ (không dựng được trạng thái máy chủ, không in được kết quả).
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
 
 use serde_json::Value;
 
@@ -28,32 +29,40 @@ use crate::loi::LoiApi;
 /// Tên lệnh con của tệp chạy máy chủ.
 pub const LENH: &str = "khoi-phuc-quan-tri";
 
-const HUONG_DAN: &str = "Dùng: web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau <mật khẩu>]\n\
+const HUONG_DAN: &str = "Dùng: web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau-stdin]\n\
      \x20     web2api-may-chu khoi-phuc-quan-tri tat-2fa [--ten <tên>]";
 
 #[derive(Debug, PartialEq)]
 enum Lenh {
-    DatLaiMatKhau { ten: Option<String>, mat_khau: Option<String> },
+    DatLaiMatKhau { ten: Option<String>, mat_khau_stdin: bool },
     Tat2Fa { ten: Option<String> },
 }
 
 fn phan_tich(args: &[String]) -> Result<Lenh, String> {
     let (lenh, con) = args.split_first().ok_or_else(|| HUONG_DAN.to_string())?;
     let mut ten = None;
-    let mut mat_khau = None;
+    let mut mat_khau_stdin = false;
     let mut i = 0;
     while i < con.len() {
-        let gia_tri = con.get(i + 1).cloned();
-        match (con[i].as_str(), gia_tri) {
-            ("--ten", Some(v)) => ten = Some(v),
-            ("--mat-khau", Some(v)) if lenh == "dat-lai-mat-khau" => mat_khau = Some(v),
+        match con[i].as_str() {
+            "--ten" => {
+                let Some(v) = con.get(i + 1) else {
+                    return Err(format!("Tham số thứ {} không hợp lệ.\n{HUONG_DAN}", i + 2));
+                };
+                ten = Some(v.clone());
+                i += 2;
+            }
+            // Mật khẩu không bao giờ đi qua đối số: chỉ cờ báo đọc từ đầu vào chuẩn.
+            "--mat-khau-stdin" if lenh == "dat-lai-mat-khau" => {
+                mat_khau_stdin = true;
+                i += 1;
+            }
             // Không in lại đối số: gõ nhầm thứ tự thì đối số đó có thể chính là mật khẩu.
             _ => return Err(format!("Tham số thứ {} không hợp lệ.\n{HUONG_DAN}", i + 2)),
         }
-        i += 2;
     }
     match lenh.as_str() {
-        "dat-lai-mat-khau" => Ok(Lenh::DatLaiMatKhau { ten, mat_khau }),
+        "dat-lai-mat-khau" => Ok(Lenh::DatLaiMatKhau { ten, mat_khau_stdin }),
         "tat-2fa" => Ok(Lenh::Tat2Fa { ten }),
         _ => Err(format!("Lệnh không có: «{lenh}».\n{HUONG_DAN}")),
     }
@@ -118,7 +127,7 @@ fn loi_bi_ghi_de() -> LoiApi {
         Some("bi_ghi_de"))
 }
 
-async fn lam(state: &AppState, lenh: Lenh, ra: &mut impl Write) -> Result<(), LoiApi> {
+async fn lam(state: &AppState, lenh: Lenh, dau_vao: &mut impl Read, ra: &mut impl Write) -> Result<(), LoiApi> {
     std::fs::read_dir(&state.cau_hinh.data_dir).map_err(|_| {
         LoiApi::new(500, "Không đọc được thư mục dữ liệu: kiểm tra quyền của người chạy lệnh.", None, Some("khong_doc_du_lieu"))
     })?;
@@ -126,16 +135,28 @@ async fn lam(state: &AppState, lenh: Lenh, ra: &mut impl Write) -> Result<(), Lo
     // Kho phiên hỏng thì dừng TRƯỚC khi đổi gì: đổi mật khẩu xong mới hỏng ở bước thu hồi phiên là mất mật khẩu cũ.
     state.kho_web.kiem_tra_kho_phien()?;
     match lenh {
-        Lenh::DatLaiMatKhau { ten, mat_khau } => {
+        Lenh::DatLaiMatKhau { ten, mat_khau_stdin } => {
             let u = tim_admin(&ds, ten.as_deref())?;
-            let tu_sinh = mat_khau.is_none();
-            let mat_khau = mat_khau.unwrap_or_else(kho_web::sinh_mat_khau);
+            let tu_sinh = !mat_khau_stdin;
+            let mat_khau = if mat_khau_stdin {
+                let mut s = String::new();
+                dau_vao.read_to_string(&mut s).map_err(|_| {
+                    LoiApi::new(500, "Không đọc được mật khẩu từ đầu vào chuẩn.", None, Some("khong_doc_mat_khau"))
+                })?;
+                s.trim_end_matches(['\r', '\n']).to_string()
+            } else {
+                kho_web::sinh_mat_khau()
+            };
             kho_web::kiem_mat_khau_moi(&mat_khau, &u.ten_dang_nhap)?;
             let bam = state.kho_web.bam_mat_khau(mat_khau.clone()).await?;
             state.kho_web.dat_bam_mat_khau(&u.id, bam.clone(), None)?;
-            // In ngay khi mật khẩu đã đổi: bước sau có hỏng thì người vận hành vẫn có mật khẩu đang hiệu lực.
-            if tu_sinh {
-                in_ra(ra, &format!("Mật khẩu mới (chỉ hiện một lần): {mat_khau}"))?;
+            // In ngay khi mật khẩu đã đổi, nhưng đầu ra đóng không được chặn các bước
+            // thu hồi phiên và ghi nhật ký: giữ lỗi in lại, hoàn tất rồi mới trả lỗi.
+            let mut loi_in = None;
+            if tu_sinh
+                && let Err(e) = in_ra(ra, &format!("Mật khẩu mới (chỉ hiện một lần): {mat_khau}"))
+            {
+                loi_in = Some(e);
             }
             if !u.bat {
                 state.kho_web.sua_nguoi_dung(&u.id, None, Some(true), None)?;
@@ -155,6 +176,9 @@ async fn lam(state: &AppState, lenh: Lenh, ra: &mut impl Write) -> Result<(), Lo
                 ("bat_lai", Value::Bool(!u.bat)),
                 ("thu_hoi_phien", Value::from(so_phien)),
             ]);
+            if let Some(e) = loi_in {
+                return Err(e);
+            }
             in_ra(ra, &format!(
                 "Đã đặt lại mật khẩu cho «{}».{}{} Đã thu hồi {so_phien} phiên đăng nhập web.",
                 u.ten_dang_nhap,
@@ -188,6 +212,17 @@ async fn lam(state: &AppState, lenh: Lenh, ra: &mut impl Write) -> Result<(), Lo
 
 /// Chạy lệnh với các tham số sau tên lệnh; trả mã thoát.
 pub async fn chay(state: &AppState, args: &[String], ra: &mut impl Write, loi: &mut impl Write) -> i32 {
+    let mut dau_vao = std::io::stdin().lock();
+    chay_voi_dau_vao(state, args, &mut dau_vao, ra, loi).await
+}
+
+async fn chay_voi_dau_vao(
+    state: &AppState,
+    args: &[String],
+    dau_vao: &mut impl Read,
+    ra: &mut impl Write,
+    loi: &mut impl Write,
+) -> i32 {
     let lenh = match phan_tich(args) {
         Ok(l) => l,
         Err(e) => {
@@ -195,7 +230,7 @@ pub async fn chay(state: &AppState, args: &[String], ra: &mut impl Write, loi: &
             return 2;
         }
     };
-    match lam(state, lenh, ra).await {
+    match lam(state, lenh, dau_vao, ra).await {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(loi, "Lỗi: {}", e.thong_diep);
@@ -239,7 +274,21 @@ mod tests {
     async fn goi(state: &AppState, args: &[&str]) -> (i32, String, String) {
         let args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
         let (mut ra, mut loi) = (Vec::new(), Vec::new());
-        let ma = chay(state, &args, &mut ra, &mut loi).await;
+        let ma = chay_voi_dau_vao(state, &args, &mut std::io::Cursor::new(Vec::new()), &mut ra, &mut loi).await;
+        (ma, String::from_utf8(ra).expect("utf8"), String::from_utf8(loi).expect("utf8"))
+    }
+
+    async fn goi_stdin(state: &AppState, args: &[&str], stdin: &str) -> (i32, String, String) {
+        let args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+        let (mut ra, mut loi) = (Vec::new(), Vec::new());
+        let ma = chay_voi_dau_vao(
+            state,
+            &args,
+            &mut std::io::Cursor::new(stdin.as_bytes().to_vec()),
+            &mut ra,
+            &mut loi,
+        )
+        .await;
         (ma, String::from_utf8(ra).expect("utf8"), String::from_utf8(loi).expect("utf8"))
     }
 
@@ -279,10 +328,19 @@ mod tests {
     async fn mat_khau_tu_dat_khong_in_ra_va_mat_khau_yeu_bi_tu_choi() {
         let (_tam, state) = may();
         let id = them(&state, "quantri", "admin", true).await;
-        let (ma, _, loi) = goi(&state, &["dat-lai-mat-khau", "--mat-khau", "ngan"]).await;
+        // Mật khẩu qua đối số bị từ chối và không bị in lại trong lỗi.
+        let (ma, _, loi) = goi(&state, &["dat-lai-mat-khau", "--mat-khau", "mot-mat-khau-moi-du-dai"]).await;
+        assert_eq!(ma, 2);
+        assert!(!loi.contains("mot-mat-khau-moi-du-dai"), "{loi}");
+        let (ma, _, loi) = goi_stdin(&state, &["dat-lai-mat-khau", "--mat-khau-stdin"], "ngan\n").await;
         assert_eq!(ma, 2);
         assert!(loi.contains("12"), "{loi}");
-        let (ma, ra, _) = goi(&state, &["dat-lai-mat-khau", "--mat-khau", "mot-mat-khau-moi-du-dai"]).await;
+        let (ma, ra, _) = goi_stdin(
+            &state,
+            &["dat-lai-mat-khau", "--mat-khau-stdin"],
+            "mot-mat-khau-moi-du-dai\n",
+        )
+        .await;
         assert_eq!(ma, 0);
         assert!(!ra.contains("mot-mat-khau-moi-du-dai"), "mật khẩu người vận hành tự gõ không in lại");
         let nd = state.kho_web.tim_id(&id).expect("đọc").expect("có");
@@ -342,11 +400,82 @@ mod tests {
 
     #[tokio::test]
     async fn khong_in_duoc_mat_khau_thi_ma_1() {
-        let (_tam, state) = may();
-        them(&state, "quantri", "admin", true).await;
+        let (tam, state) = may();
+        let id = them(&state, "quantri", "admin", true).await;
+        let nd = state.kho_web.tim_id(&id).expect("đọc").expect("có");
+        let (_, token) = state.kho_web.tao_phien(&nd.id).expect("phiên");
         let mut loi = Vec::new();
         let ma = chay(&state, &["dat-lai-mat-khau".to_string()], &mut HongGhi, &mut loi).await;
         assert_eq!(ma, 1, "{}", String::from_utf8_lossy(&loi));
+        // Đầu ra đóng không được chặn thu hồi phiên và ghi nhật ký khôi phục.
+        assert!(state.kho_web.xac_thuc_phien(&token).expect("phiên").is_none(), "phiên cũ phải bị thu hồi");
+        assert!(nhat_ky(&tam).contains("đặt lại mật khẩu quản trị"), "phải ghi nhật ký khôi phục");
+    }
+
+    #[test]
+    fn tran_hien_thi_cua_admin_trung_tran_xet_quyen() {
+        let u = NguoiDung::moi("quantri".into(), "admin".into(), "bam-gia".into(), vec!["chat".into()]);
+        assert_eq!(u.pham_vi_toi_da_hien_thi(), u.tran_pham_vi());
+        assert_eq!(u.sach()["pham_vi_toi_da"], serde_json::json!(["*"]));
+    }
+
+    #[tokio::test]
+    async fn kho_phien_hong_bao_loi_kho_chu_khong_bao_phien_khong_hop_le() {
+        let (tam, state) = may();
+        std::fs::write(tam.0.join("phien_web.json"), b"{hong").expect("ghi hỏng");
+        let loi = state
+            .kho_web
+            .xac_thuc_phien(&kho_web::sinh_token())
+            .err()
+            .expect("kho hỏng phải báo lỗi kho");
+        assert_eq!(loi.code.as_deref(), Some("session_store_unreadable"));
+    }
+
+    #[tokio::test]
+    async fn ma_thiet_lap_rong_duoc_tao_lai() {
+        let (tam, state) = may();
+        std::fs::write(tam.0.join("ma_thiet_lap"), b"").expect("ghi rỗng");
+        state.kho_web.khoi_tao_thiet_lap().expect("khởi tạo lại");
+        let ma = state.kho_web.doc_ma_thiet_lap().expect("đọc").expect("phải có mã mới");
+        assert!(!ma.is_empty());
+    }
+
+    #[tokio::test]
+    async fn phien_cua_tai_khoan_tat_hoac_da_xoa_khong_con_hieu_luc() {
+        let (_tam, state) = may();
+        let id_tat = them(&state, "khach1", "user", true).await;
+        let (_, token_tat) = state.kho_web.tao_phien(&id_tat).expect("phiên");
+        state.kho_web.sua_nguoi_dung(&id_tat, None, Some(false), None).expect("tắt");
+        assert!(state.kho_web.xac_thuc_phien(&token_tat).expect("phiên").is_none());
+
+        let id_xoa = them(&state, "khach2", "user", true).await;
+        let (_, token_xoa) = state.kho_web.tao_phien(&id_xoa).expect("phiên");
+        state.kho_web.xoa_nguoi_dung(&id_xoa).expect("xoá");
+        assert!(state.kho_web.xac_thuc_phien(&token_xoa).expect("phiên").is_none());
+    }
+
+    #[test]
+    fn bi_mat_2fa_cho_xac_nhan_het_han_sau_muoi_phut() {
+        assert!(kho_web::cho_2fa_con_han(1_000.0, 1_600));
+        assert!(!kho_web::cho_2fa_con_han(1_000.0, 1_601));
+        assert!(!kho_web::cho_2fa_con_han(2_000.0, 1_000));
+    }
+
+    #[tokio::test]
+    async fn thong_ke_phien_bao_loi_va_giu_so_da_dem() {
+        let (tam, state) = may();
+        let thu_muc = tam.0.join("bi_mat/phien/mod-gia");
+        std::fs::create_dir_all(&thu_muc).expect("tạo thư mục phiên");
+        std::fs::write(thu_muc.join("tot.json"), br#"{"trang_thai":"can_dang_nhap"}"#).expect("ghi phiên tốt");
+        std::fs::write(thu_muc.join("hong.json"), b"khong-phai-json").expect("ghi phiên hỏng");
+        let kq = crate::kho_module::thong_ke_phien(&state.cau_hinh, &crate::crypto::BoGiaiMaKhoaThat);
+        assert_eq!((&kq["tong"], &kq["can_dang_nhap"], &kq["loi"]), (&serde_json::json!(1), &serde_json::json!(1), &serde_json::json!("khoa_hong")), "{kq}");
+
+        // Gốc kho phiên không liệt kê được: báo lỗi, không giả lập «không có phiên».
+        std::fs::remove_dir_all(tam.0.join("bi_mat/phien")).expect("xoá thư mục phiên");
+        std::fs::write(tam.0.join("bi_mat/phien"), b"x").expect("ghi tệp thay thư mục");
+        let kq = crate::kho_module::thong_ke_phien(&state.cau_hinh, &crate::crypto::BoGiaiMaKhoaThat);
+        assert_eq!(kq["loi"], "khong_doc_duoc", "{kq}");
     }
 
     /// Không có đường web tương đương: ngoài điểm vào nhị phân, không mã nào của máy chủ gọi tới mô-đun này.
@@ -374,6 +503,11 @@ mod tests {
     fn phan_tich_tham_so() {
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
         assert_eq!(phan_tich(&s(&["tat-2fa", "--ten", "x"])), Ok(Lenh::Tat2Fa { ten: Some("x".into()) }));
+        assert_eq!(
+            phan_tich(&s(&["dat-lai-mat-khau", "--mat-khau-stdin"])),
+            Ok(Lenh::DatLaiMatKhau { ten: None, mat_khau_stdin: true })
+        );
+        assert!(phan_tich(&s(&["dat-lai-mat-khau", "--mat-khau", "x"])).is_err(), "mật khẩu không đi qua đối số");
         assert!(phan_tich(&s(&["tat-2fa", "--mat-khau", "x"])).is_err(), "tắt 2FA không nhận mật khẩu");
         assert!(phan_tich(&s(&["dat-lai-mat-khau", "--ten"])).is_err(), "thiếu giá trị");
         assert!(phan_tich(&s(&["xoa-het"])).is_err());
