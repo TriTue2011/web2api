@@ -306,18 +306,21 @@ impl Hop {
             let h = i.mo_hop_thu(false).await?;
             let dau = i.dem_dong_dau(h.so_thu).await?;
             i.dong().await;
-            Ok::<_, LoiThu>((dau, vt))
+            Ok::<_, LoiThu>((dau, vt, h.validity, h.uid_toi))
         };
         let (nhan, gui) = tokio::join!(nhan, self.mo_smtp(true, thu));
         let loi = |e: LoiThu| {
             let them = if matches!(e, LoiThu::DangNhap(_)) { ". Gmail, Yahoo và Outlook cần «mật khẩu ứng dụng», không dùng mật khẩu đăng nhập" } else { "" };
             format!("Hộp thư «{}»: {}{them}.", self.ten, e.cau())
         };
-        let ((co, tong), vt_imap) = nhan.map_err(loi)?;
+        let ((co, tong), vt_imap, validity, uid_toi) = nhan.map_err(loi)?;
         let (_, vt_smtp) = gui.map_err(loi)?;
         let mut g = self.goc.clone();
         // Cần vài thư để kết luận: hộp mới tinh thì coi như chưa rõ.
         g["dong_dau"] = json!(tong >= 3 && co * 2 > tong);
+        // Mốc thư lúc cài: nơi gọi ghi xuống sổ đã đọc ngay, để thư tới sau khi cài không bị lượt hỏi đầu tiên bỏ qua.
+        g["validity_dau"] = json!(validity);
+        g["uid_dau"] = json!(uid_toi.saturating_sub(1));
         for (k, vt) in [("van_tay_imap", vt_imap), ("van_tay_smtp", vt_smtp)] {
             if let Some(vt) = vt {
                 g[k] = json!(vt.hex());
@@ -328,14 +331,22 @@ impl Hop {
 }
 
 impl Email {
-    fn so_da_doc(&self) -> Map<String, Value> {
-        let tho = std::fs::read(&self.tep).unwrap_or_default();
-        serde_json::from_slice(&tho).unwrap_or_default()
+    /// Sổ hỏng hoặc không đọc được là lỗi, không phải sổ rỗng: coi là rỗng rồi ghi đè sẽ mất mốc và bỏ qua thư chưa xử lý.
+    fn so_da_doc(&self) -> Result<Map<String, Value>, LoiThu> {
+        let tho = match std::fs::read(&self.tep) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+            Err(_) => return Err(LoiThu::Mang("không đọc được dấu thư đã đọc xuống đĩa nên chưa nhận lệnh".into())),
+        };
+        serde_json::from_slice::<Value>(&tho)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .ok_or_else(|| LoiThu::Mang("dấu thư đã đọc bị hỏng nên chưa nhận lệnh; kiểm tra tệp da_doc.json".into()))
     }
 
     /// Ghi thư cuối đã xử lý TRƯỚC khi giao lệnh: máy chủ sập giữa chừng thì mất một lệnh còn hơn chạy lệnh hai lần.
     fn ghi_da_doc(&self, hop: &Hop, validity: u32, uid: u32) -> Result<(), LoiThu> {
-        let mut so = self.so_da_doc();
+        let mut so = self.so_da_doc()?;
         so.insert(hop.id.clone(), json!({"validity": validity, "uid": uid}));
         let ghi = || {
             tao_thu_muc_rieng(self.tep.parent().unwrap_or(&self.tep))?;
@@ -347,6 +358,10 @@ impl Email {
     /// Lệnh thu được kèm lỗi phát sinh giữa lượt (nếu có): thư đã ghi dấu xuống đĩa thì lệnh của nó phải được giao,
     /// dù thư sau hỏng mạng — không thì lần hỏi sau bỏ qua thư đó và lệnh mất vĩnh viễn.
     async fn hoi(&self, hop: &Hop) -> (Vec<Value>, Option<LoiThu>) {
+        let so = match self.so_da_doc() {
+            Ok(so) => so,
+            Err(e) => return (Vec::new(), Some(e)),
+        };
         let mo = async {
             let (mut i, _) = hop.mo_imap(false, self.cho_phep_loopback).await?;
             let h = i.mo_hop_thu(hop.danh_dau).await?;
@@ -356,7 +371,6 @@ impl Email {
             Ok(v) => v,
             Err(e) => return (Vec::new(), Some(e)),
         };
-        let so = self.so_da_doc();
         let cu = &so.get(&hop.id).cloned().unwrap_or_default();
         let so_cu = |k: &str| cu[k].as_u64().and_then(|n| u32::try_from(n).ok());
         // Lần đầu, hoặc hộp thư bị dựng lại: bắt đầu từ thư kế tiếp, không đụng tới thư cũ.
@@ -391,9 +405,11 @@ impl Email {
                 Ok((tu, ten, lenh)) => {
                     ra.push(json!({"id_tin": format!("email:{}:{}:{uid}", hop.id, h.validity), "nguoi_gui": tu, "noi_gui": hop.id,
                         "la_nhom": false, "ten_tu_khai": ten, "van_ban": lenh}));
-                    // Đánh dấu đã đọc hỏng không được làm mất lệnh đã ghi dấu ở trên.
-                    if hop.danh_dau {
-                        let _ = i.danh_dau_da_doc(uid).await;
+                    // Đánh dấu đã đọc hỏng không được làm mất lệnh đã ghi dấu ở trên, nhưng phải có log để biết thư còn chưa đọc.
+                    if hop.danh_dau
+                        && let Err(e) = i.danh_dau_da_doc(uid).await
+                    {
+                        tracing::warn!(hop = %hop.id, uid, loi = %e.cau(), "email: không đánh dấu được thư đã đọc");
                     }
                 }
                 Err(ly_do) => *khoa(&hop.tt).bo.entry(ly_do).or_default() += 1,
@@ -454,6 +470,22 @@ impl ModuleRust for Email {
         Box::pin(async move {
             let kiem = self.ds.iter().map(|h| async move { if h.bat { h.kiem(self.cho_phep_loopback).await } else { Ok(h.goc.clone()) } });
             let ds: Vec<Value> = futures_util::future::join_all(kiem).await.into_iter().collect::<Result<_, _>>()?;
+            // Ghi mốc lúc cài cho hộp chưa có trong sổ; hộp đã có mốc thì giữ nguyên để không bỏ qua thư chưa xử lý.
+            let so = self.so_da_doc().map_err(|e| e.cau().to_string())?;
+            for (h, v) in self.ds.iter().zip(&ds) {
+                if h.bat && !so.contains_key(&h.id) {
+                    let so_u32 = |k: &str| v[k].as_u64().and_then(|n| u32::try_from(n).ok());
+                    if let (Some(validity), Some(uid)) = (so_u32("validity_dau"), so_u32("uid_dau")) {
+                        self.ghi_da_doc(h, validity, uid).map_err(|e| e.cau().to_string())?;
+                    }
+                }
+                // Vừa lưu cấu hình xong thì hỏi ngay ở vòng kế: mốc chờ của chu kỳ cũ (nhịp hỏi cũ dài hơn,
+                // hoặc đang tạm dừng vì sai mật khẩu) không được giữ vòng hỏi mới lại.
+                if h.bat {
+                    let mut t = khoa(&h.tt);
+                    (t.toi, t.loi, t.so_loi, t.sai_mat_khau) = (None, None, 0, 0);
+                }
+            }
             Ok(Map::from_iter([("tai_khoan".to_string(), json!(Value::Array(ds).to_string()))]))
         })
     }
@@ -496,6 +528,17 @@ impl ModuleRust for Email {
         Some(Box::pin(async move {
             let (mut tin, mut nghi) = (Vec::new(), Duration::from_secs(3600));
             for h in self.ds.iter().filter(|h| h.bat && !h.nguoi_gui.is_empty()) {
+                // Nhịp hỏi vừa được rút ngắn lúc lưu cấu hình: mốc chờ thường (không lỗi) còn xa hơn nhịp mới
+                // thì kéo về đúng nhịp mới, kẻo thư tới sau lúc lưu phải chờ hết chu kỳ cũ mới được xử lý.
+                {
+                    let mut t = khoa(&h.tt);
+                    if t.loi.is_none()
+                        && let Some(toi) = t.toi
+                        && toi > Instant::now() + h.moi
+                    {
+                        t.toi = Some(Instant::now() + h.moi);
+                    }
+                }
                 if khoa(&h.tt).toi.is_none_or(|t| t <= Instant::now()) {
                     let (ds, loi) = self.hoi(h).await;
                     tin.extend(ds);
@@ -614,5 +657,18 @@ mod tests {
         assert!(dung(json!({"user": "a@b.vn", "imap_host": "i.b.vn", "smtp_port": 25})).is_err());
         assert!(dung(json!({"user": "a@b.vn", "imap_host": "i.b.vn/x"})).is_err());
         assert!(!khop(&["@b.vn".into()], "a@xb.vn") && khop(&["@b.vn".into()], "a@b.vn") && !khop(&[], "a@b.vn"));
+    }
+
+    #[test]
+    fn so_da_doc_hong_khong_bi_coi_la_rong_va_khong_bi_ghi_de() {
+        let tep = std::env::temp_dir().join(format!("w2a-email-da-doc-{}", std::process::id()));
+        let _ = std::fs::remove_file(&tep);
+        let em = Email { id: "email".into(), ds: Vec::new(), nguoi_nhan: Vec::new(), cho_phep_loopback: false, tep: tep.clone() };
+        assert!(em.so_da_doc().expect("chưa có tệp thì sổ rỗng").is_empty());
+        std::fs::write(&tep, b"{hong").expect("ghi sổ hỏng");
+        assert!(em.so_da_doc().is_err(), "sổ hỏng không được coi là sổ rỗng");
+        assert!(em.ghi_da_doc(&hop(), 7, 3).is_err(), "không được ghi đè sổ hỏng");
+        assert_eq!(std::fs::read(&tep).expect("đọc lại"), b"{hong");
+        let _ = std::fs::remove_file(&tep);
     }
 }
