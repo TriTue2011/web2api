@@ -35,15 +35,18 @@ struct Chuyen {
 type So = BTreeMap<String, Chuyen>;
 
 /// Ghép kết quả một lượt kiểm vào sổ. Trả các mã cần báo mới và các mã đã hết hẳn.
-fn ghep(so: &mut So, thay: &BTreeMap<String, String>) -> (Vec<String>, Vec<String>) {
+fn ghep(so: &mut So, thay: &BTreeMap<String, String>, kiem_nguon: bool, kiem_dia: bool) -> (Vec<String>, Vec<String>) {
     so.retain(|ma, c| c.da_bao || thay.contains_key(ma));
     for (ma, cau) in thay {
         let c = so.entry(ma.clone()).or_default();
         c.cau.clone_from(cau);
         c.dem = if c.da_bao { 0 } else { c.dem.saturating_add(1) };
     }
-    for (_, c) in so.iter_mut().filter(|(ma, _)| !thay.contains_key(*ma)) {
-        c.dem = c.dem.saturating_add(1);
+    // Chỉ đếm hết lỗi khi nguồn tương ứng thật sự được kiểm tra lượt này.
+    for (ma, c) in so.iter_mut().filter(|(ma, _)| !thay.contains_key(*ma)) {
+        if (ma == "dia" && kiem_dia) || (ma != "dia" && kiem_nguon) {
+            c.dem = c.dem.saturating_add(1);
+        }
     }
     let loc = |da_bao: bool| so.iter().filter(|(_, c)| c.da_bao == da_bao && c.dem >= SO_LUOT).map(|(ma, _)| ma.clone()).collect();
     (loc(false), loc(true))
@@ -90,9 +93,18 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     }))
 }
 
+/// Chỉ xác nhận đã kiểm đĩa khi đọc được cả dung lượng và chỗ trống.
+fn ghi_dia(v: &Value, ra: &mut BTreeMap<String, String>) -> bool {
+    let (Some(tong), Some(trong)) = (v["tong"].as_f64().filter(|t| *t > 0.0), v["trong"].as_f64()) else { return false };
+    if 1.0 - trong / tong > DIA_DAY {
+        ra.insert("dia".into(), format!("Đĩa chứa dữ liệu chỉ còn trống {:.1} GB ({:.0}%)", trong / 1e9, trong / tong * 100.0));
+    }
+    true
+}
+
 impl TuVanHanh {
-    /// Mọi chuyện đang có, mã → câu báo.
-    async fn nhin(&self) -> BTreeMap<String, String> {
+    /// Mọi chuyện đang có và việc đã đọc được đĩa.
+    async fn nhin(&self) -> (BTreeMap<String, String>, bool) {
         let st = &self.nha.0;
         let mut ra = BTreeMap::new();
         if self.nguon {
@@ -111,24 +123,28 @@ impl TuVanHanh {
             });
             ra.extend(futures_util::future::join_all(hoi).await.into_iter().flatten());
         }
-        if self.dia {
+        let kiem_dia = if self.dia {
             let thu_muc = st.cau_hinh.data_dir.clone();
             let v = tokio::task::spawn_blocking(move || crate::api_he_thong::doc_dia(&thu_muc)).await.unwrap_or(Value::Null);
-            if let (Some(tong), Some(trong)) = (v["tong"].as_f64().filter(|t| *t > 0.0), v["trong"].as_f64())
-                && 1.0 - trong / tong > DIA_DAY
-            {
-                ra.insert("dia".into(), format!("Đĩa chứa dữ liệu chỉ còn trống {:.1} GB ({:.0}%)", trong / 1e9, trong / tong * 100.0));
-            }
-        }
-        ra.into_iter().map(|(ma, cau)| (ma, sach(&cau, 300))).collect()
+            ghi_dia(&v, &mut ra)
+        } else {
+            false
+        };
+        (ra.into_iter().map(|(ma, cau)| (ma, sach(&cau, 300))).collect(), kiem_dia)
     }
 
     /// Một lượt kiểm. Gửi không được thì giữ nguyên trong sổ để lượt sau gửi lại.
     async fn mot_luot(&self) -> Result<Value, String> {
         let _giu = self.luot.lock().await;
-        let thay = self.nhin().await;
-        let (so, moi, xong) = self.kho.sua(|so| {
-            let (moi, xong) = ghep(so, &thay);
+        let (thay, kiem_dia) = self.nhin().await;
+        Self::bao(&self.kho, thay, self.nguon, kiem_dia, |tin| async move { self.nha.bao(&self.id, &tin).await }).await
+    }
+
+    async fn bao<F: std::future::Future<Output = Result<(), String>>>(
+        kho: &KhoTep<So>, thay: BTreeMap<String, String>, kiem_nguon: bool, kiem_dia: bool, gui: impl FnOnce(String) -> F,
+    ) -> Result<Value, String> {
+        let (so, moi, xong) = kho.sua(|so| {
+            let (moi, xong) = ghep(so, &thay, kiem_nguon, kiem_dia);
             (so.clone(), moi, xong)
         })?;
         let cau = |ds: &[String]| ds.iter().filter_map(|m| so.get(m)).map(|c| format!("• {}", c.cau.trim_end_matches('.'))).collect::<Vec<_>>().join("\n");
@@ -143,19 +159,35 @@ impl TuVanHanh {
         if tin.is_empty() {
             return Ok(ra);
         }
-        match self.nha.bao(&self.id, &tin.join("\n\n")).await {
+        // Ghi dấu đã báo trước khi gửi; gửi hỏng thì khôi phục sổ để lượt sau gửi lại.
+        kho.sua(|so| {
+            so.retain(|ma, _| !xong.contains(ma));
+            for m in &moi {
+                if let Some(c) = so.get_mut(m) {
+                    (c.da_bao, c.dem) = (true, 0);
+                }
+            }
+        })?;
+        match gui(tin.join("\n\n")).await {
             Ok(()) => {
-                self.kho.sua(|so| {
-                    so.retain(|ma, _| !xong.contains(ma));
-                    for c in moi.iter().filter_map(|m| so.get_mut(m).map(|c| (c.da_bao, c.dem) = (true, 0)).map(|()| m)) {
-                        tracing::info!(chuyen = %c, "đã báo chủ nhà");
-                    }
-                })?;
+                for c in &moi {
+                    tracing::info!(chuyen = %c, "đã báo chủ nhà");
+                }
                 ra["da_bao"] = json!(true);
             }
-            Err(e) => ra["chua_gui_duoc"] = json!(format!("{}. Đặt nơi nhận bằng «dat_noi_nhan».", e.trim_end_matches('.'))),
+            Err(e) => {
+                let _ = kho.sua(|s| *s = so.clone());
+                ra["chua_gui_duoc"] = json!(format!("{}. Đặt nơi nhận bằng «dat_noi_nhan».", e.trim_end_matches('.')));
+            }
         }
         Ok(ra)
+    }
+}
+
+fn gia_tri_canh(so: &So) -> String {
+    match so.values().filter(|c| c.da_bao || c.dem >= SO_LUOT).count() {
+        0 => "Không có chuyện gì".to_string(),
+        n => format!("{n} chuyện cần để ý"),
     }
 }
 
@@ -213,10 +245,7 @@ impl NguonThucThe for TuVanHanh {
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async move {
             let so = self.kho.doc()?;
-            let gia_tri = match so.values().filter(|c| c.da_bao).count() {
-                0 => "Không có chuyện gì".to_string(),
-                n => format!("{n} chuyện cần để ý"),
-            };
+            let gia_tri = gia_tri_canh(&so);
             let tt = json!({"gia_tri": gia_tri, "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true});
             Ok(ids.into_iter().filter(|i| i.strip_prefix(&self.tien_to) == Some(".canh")).map(|i| (i, tt.clone())).collect())
         })
@@ -246,20 +275,86 @@ mod tests {
         let khong = BTreeMap::new();
         let (r, het): (Vec<String>, Vec<String>) = (vec!["dia".into()], vec![]);
         // Thoáng qua một lượt thì thôi.
-        assert_eq!(ghep(&mut so, &co), (vec![], vec![]));
-        assert_eq!(ghep(&mut so, &khong), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &co, true, true), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &khong, true, true), (vec![], vec![]));
         assert!(so.is_empty());
-        ghep(&mut so, &co);
-        assert_eq!(ghep(&mut so, &co), (r.clone(), het.clone()));
+        ghep(&mut so, &co, true, true);
+        assert_eq!(ghep(&mut so, &co, true, true), (r.clone(), het.clone()));
         // Chưa gửi được thì lượt sau vẫn đòi báo.
-        assert_eq!(ghep(&mut so, &co), (r.clone(), het.clone()));
+        assert_eq!(ghep(&mut so, &co, true, true), (r.clone(), het.clone()));
         so.get_mut("dia").expect("có").da_bao = true;
-        assert_eq!(ghep(&mut so, &co), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &co, true, true), (vec![], vec![]));
         // Hết một lượt rồi lại có: vẫn là chuyện cũ, không báo gì.
-        assert_eq!(ghep(&mut so, &khong), (vec![], vec![]));
-        assert_eq!(ghep(&mut so, &co), (vec![], vec![]));
-        assert_eq!(ghep(&mut so, &khong), (vec![], vec![]));
-        assert_eq!(ghep(&mut so, &khong), (het, r));
+        assert_eq!(ghep(&mut so, &khong, true, true), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &co, true, true), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &khong, true, true), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &khong, true, true), (het, r));
+    }
+
+    fn kho_tam(ten: &str) -> (std::path::PathBuf, KhoTep<So>) {
+        let p = std::env::temp_dir().join(format!("w2a-canh-{ten}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        let kho = KhoTep::moi(p.join("dang_bao.json"));
+        (p, kho)
+    }
+
+    #[tokio::test]
+    async fn cam_bien_van_bao_chuyen_khi_chua_gui_duoc() {
+        let (p, kho) = kho_tam("cam-bien");
+        let thay = BTreeMap::from([("tk:x:1".into(), "Tài khoản hỏng".into())]);
+        let gui = |_: String| async { Err("Chưa đặt nơi nhận".to_string()) };
+        TuVanHanh::bao(&kho, thay.clone(), true, false, gui).await.unwrap();
+        assert_eq!(gia_tri_canh(&kho.doc().unwrap()), "Không có chuyện gì");
+        let ra = TuVanHanh::bao(&kho, thay, true, false, gui).await.unwrap();
+        assert!(ra["chua_gui_duoc"].is_string());
+        assert_eq!(gia_tri_canh(&kho.doc().unwrap()), "1 chuyện cần để ý");
+        let _ = std::fs::remove_dir_all(p);
+    }
+
+    #[test]
+    fn tat_kiem_dia_hoac_doc_hong_khong_tinh_la_het_loi() {
+        let mut so = So::from([("dia".into(), Chuyen { cau: "đầy".into(), dem: 0, da_bao: true })]);
+        let mut thay = BTreeMap::new();
+        for _ in 0..SO_LUOT {
+            assert!(ghep(&mut so, &thay, true, false).1.is_empty());
+        }
+        for _ in 0..SO_LUOT {
+            let kiem_dia = ghi_dia(&Value::Null, &mut thay);
+            assert!(ghep(&mut so, &thay, true, kiem_dia).1.is_empty());
+        }
+        assert_eq!(so["dia"].dem, 0);
+        let kiem_dia = ghi_dia(&json!({"tong": 100, "trong": 50}), &mut thay);
+        assert!(ghep(&mut so, &thay, true, kiem_dia).1.is_empty());
+        assert_eq!(ghep(&mut so, &thay, true, kiem_dia).1, ["dia"]);
+    }
+
+    #[tokio::test]
+    async fn gui_hong_khoi_phuc_so_de_bao_lai() {
+        let (p, kho) = kho_tam("gui-hong");
+        let thay = BTreeMap::from([("tk:x:1".into(), "Tài khoản hỏng".into())]);
+        kho.sua(|so| {
+            so.insert("dia".into(), Chuyen { cau: "đầy".into(), dem: 1, da_bao: true });
+            so.insert("tk:x:1".into(), Chuyen { cau: "Tài khoản hỏng".into(), dem: 1, da_bao: false });
+        }).unwrap();
+        let mut truoc = kho.doc().unwrap();
+        ghep(&mut truoc, &thay, true, true);
+        let ra = TuVanHanh::bao(&kho, thay.clone(), true, true, |tin| {
+            let da_ghi = kho.doc().unwrap();
+            assert!(da_ghi["tk:x:1"].da_bao && !da_ghi.contains_key("dia"));
+            assert!(tin.contains("⚠️") && tin.contains("✅ Đã ổn"));
+            std::future::ready(Err("Không gửi được".to_string()))
+        }).await.unwrap();
+        assert!(ra["chua_gui_duoc"].is_string());
+        assert!(kho.doc().unwrap() == truoc);
+        let ra = TuVanHanh::bao(&kho, thay, true, true, |tin| async move {
+            assert!(tin.contains("⚠️") && tin.contains("✅ Đã ổn"));
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(ra["da_bao"], true);
+        let sau = kho.doc().unwrap();
+        assert!(sau["tk:x:1"].da_bao && !sau.contains_key("dia"));
+        let _ = std::fs::remove_dir_all(p);
     }
 
     #[test]
