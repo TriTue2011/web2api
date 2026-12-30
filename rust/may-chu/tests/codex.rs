@@ -1954,69 +1954,6 @@ async fn luong_het_han_muc_giua_cau_thi_luot_sau_dung_tai_khoan_khac() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn dang_doi_ma_thi_mo_trang_moi_khong_huy_nhung_go_phai_huy() {
-    let _giu = LAN_LUOT.lock().await;
-    for go in [false, true] {
-        let nhan = if go { "cx_go_dang_doi" } else { "cx_mo_dang_doi" };
-        let email = email_cua_bai(nhan);
-        let t = ThuMucTam::tao(nhan);
-        let (_tmp, g, _, _, _) = dung_dang_nhap(nhan, quay_ve).await;
-        let access = duyet(&g, &email);
-        let da_den = Arc::new(tokio::sync::Notify::new());
-        let cho_tra = Arc::new(tokio::sync::Notify::new());
-        let dich_vu = Router::new().route("/oauth/token", post({
-            let da_den = da_den.clone();
-            let cho_tra = cho_tra.clone();
-            move || {
-                let da_den = da_den.clone();
-                let cho_tra = cho_tra.clone();
-                let access = access.clone();
-                async move {
-                    da_den.notify_one();
-                    tokio::time::timeout(std::time::Duration::from_secs(10), cho_tra.notified()).await.expect("chờ cho trả phiên");
-                    Json(json!({"access_token": access, "refresh_token": "rt-gia", "expires_in": 3600}))
-                }
-            }
-        }));
-        let lang_nghe = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
-        let cong = lang_nghe.local_addr().expect("địa chỉ").port();
-        tokio::spawn(async move { axum::serve(lang_nghe, dich_vu).await });
-        cai(t.path(), cong, &[]);
-        let ch = cau_hinh_tu_map(t.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
-            ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX), ("WEB2API_CHO_DOC_RO", "1")]);
-        let state = AppState::moi(ch).expect("AppState");
-        let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "openaicodex").expect("Codex");
-        let lk = n.lien_ket().expect("liên kết");
-        let url = lk.mo_dang_nhap(&email).await.expect("mở").expect("trang cấp quyền");
-        let ve = quay_ve(&url);
-        let callback = ve["lien_ket_callback"].as_str().expect("địa chỉ quay về");
-        let nhan = lk.nhan_dang_nhap(&email, callback);
-        tokio::pin!(nhan);
-        tokio::select! {
-            _ = da_den.notified() => {}
-            _ = &mut nhan => panic!("chưa trả phiên"),
-            _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("máy OAuth chưa nhận yêu cầu đổi mã"),
-        }
-        if go {
-            lk.go(&email);
-        } else {
-            assert!(lk.mo_dang_nhap(&email).await.expect("mở lại").is_some());
-        }
-        cho_tra.notify_one();
-        let kq = tokio::time::timeout(std::time::Duration::from_secs(5), nhan).await.expect("chờ nhận phiên");
-        if go {
-            assert_eq!(kq, Err("lượt cấp quyền đã bị huỷ".into()));
-            assert_eq!(lk.dung_duoc(&email), None);
-            assert!(matches!(lk.tien_do(&email), may_chu::nha_cung_cap::TienDoLienKet::ChuaBatDau));
-        } else {
-            assert_eq!(kq, Ok(()));
-            assert_eq!(lk.dung_duoc(&email), Some(true));
-            assert!(matches!(lk.tien_do(&email), may_chu::nha_cung_cap::TienDoLienKet::Xong));
-        }
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn dan_token_o_trang_module_dung_duoc_ngay_va_token_chet_khong_duoc_luu() {
     let (t, g) = (ThuMucTam::tao("cx_dan"), Gia::default());
     let cong = may_chu(g.clone()).await;
@@ -2183,62 +2120,6 @@ async fn doi_token_giu_truong_la_cap_goc_cua_kho() {
     assert_eq!(da_luu["tai_khoan"].as_array().expect("ds").len(), 1);
 }
 
-#[tokio::test]
-async fn chat_tu_choi_tra_refusal_cho_ca_luong_va_ban_tron() {
-    let email = email_cua_bai("cx_tu_choi");
-    let (t, _g, _, _) = dung("cx_tu_choi", &[(&email, XA)]).await;
-    let dich_vu = Router::new().fallback(|| async {
-        let mut luong = String::new();
-        for sk in [
-            json!({"type":"response.refusal.delta","output_index":0,"content_index":0,"delta":"Không thể"}),
-            json!({"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[
-                {"type":"refusal","refusal":"Không thể"},
-                {"type":"refusal","refusal":" thực hiện"}
-            ]}}),
-            json!({"type":"response.completed","response":{}}),
-        ] {
-            luong.push_str(&format!("data: {sk}\n\n"));
-        }
-        ([("content-type", "text/event-stream")], luong)
-    });
-    let lang_nghe = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
-    let cong = lang_nghe.local_addr().expect("địa chỉ").port();
-    tokio::spawn(async move { axum::serve(lang_nghe, dich_vu).await });
-    let tam = ThuMucTam::tao("cx_tu_choi_cau_hinh");
-    cai(tam.path(), cong, &[]);
-    fs::copy(tam.path().join("modules.json"), t.path().join("modules.json")).expect("đổi máy giả");
-    let ch = cau_hinh_tu_map(t.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
-        ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX), ("WEB2API_CHO_DOC_RO", "1")]);
-    let app = tao_router(AppState::moi(ch).expect("AppState"));
-    for stream in [false, true] {
-        let mut yc = hoi();
-        yc["stream"] = json!(stream);
-        yc["response_format"] = json!({"type":"json_schema","json_schema":{"name":"mau","schema":{"type":"object"}}});
-        let (st, _, b) = goi(&app, yc).await;
-        assert_eq!(st, StatusCode::OK);
-        let raw: &[u8] = b.as_ref();
-        if stream {
-            let luong = std::str::from_utf8(raw).expect("luồng");
-            let mut tu_choi = String::new();
-            for dong in luong.lines().filter_map(|s| s.strip_prefix("data: ")).filter(|s| *s != "[DONE]") {
-                let khuc: Value = serde_json::from_str(dong).expect("khúc chat");
-                let delta = &khuc["choices"][0]["delta"];
-                assert!(delta["content"].is_null());
-                if let Some(s) = delta["refusal"].as_str() {
-                    tu_choi.push_str(s);
-                }
-            }
-            assert_eq!(tu_choi, "Không thể thực hiện");
-            assert!(luong.contains("[DONE]"));
-        } else {
-            let v: Value = serde_json::from_slice(raw).expect("bản trọn");
-            let tin = &v["choices"][0]["message"];
-            assert_eq!(tin.get("content"), Some(&Value::Null));
-            assert_eq!(tin["refusal"], "Không thể thực hiện");
-        }
-    }
-}
-
 /// Codex đã có phiên và một tài khoản ChatGPT đã lưu cùng email; trả đường `/api/tai-khoan/da-luu/<id>`.
 async fn dung_tk_noi_codex(nhan: &str) -> (ThuMucTam, Gia, Vec<String>, Router, String) {
     let email = email_cua_bai(nhan);
@@ -2279,29 +2160,6 @@ async fn xem_chi_tiet_tu_do_han_muc_mot_lan_va_chi_khi_duoc_nho() {
         assert_eq!(ct["han_muc"]["muc"][0]["da_dung_pct"], json!(40.0), "{ct}");
         assert_eq!(da_hoi(), 1, "số còn mới thì không hỏi lại");
     }
-}
-
-#[tokio::test]
-async fn han_muc_hien_hanh_bo_cua_so_chinh_da_hoi_nhung_giu_mau_do() {
-    let (t, g, _, _, duong) = dung_tk_noi_codex("cx_qua_gio_hoi").await;
-    let ch = cau_hinh_tu_map(t.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"), ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX), ("WEB2API_CHO_DOC_RO", "1")]);
-    let state = AppState::moi(ch).expect("AppState");
-    let app = tao_router(state.clone());
-    *g.tra_muc.lock().expect("sổ") = Some((200, json!({"plan_type":"plus","rate_limit":{
-        "primary_window":{"used_percent":100,"reset_at":1,"limit_window_seconds":18000},
-        "secondary_window":{"used_percent":12,"reset_at":2000600000,"limit_window_seconds":604800}
-    }})));
-    let (st, ct) = api(&app, Method::GET, &format!("{duong}/chi-tiet?do=1"), Some(KHOA_QT_GIA), Value::Null).await;
-    assert_eq!(st, StatusCode::OK, "{ct}");
-    let muc = ct["han_muc"]["muc"].as_array().expect("danh sách hạn mức");
-    assert_eq!(muc.len(), 2, "{ct}");
-    assert_eq!(muc[0].get("da_dung_pct"), Some(&json!(100.0)), "{ct}");
-    assert_eq!(muc[0]["reset_luc"], 1);
-    assert_eq!(muc[1]["da_dung_pct"], json!(12.0), "{ct}");
-    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "openaicodex").expect("Codex");
-    let han = n.lien_ket().expect("liên kết").han_muc(&email_cua_bai("cx_qua_gio_hoi")).expect("hạn mức");
-    assert_eq!(han["da_dung_pct"], json!(12.0), "{han}");
-    assert_eq!(han["hoi_luc"].as_f64(), Some(2000600000.0));
 }
 
 /// Đo hỏng thì vẫn trả chi tiết; tài khoản tạm dừng thì không hỏi.

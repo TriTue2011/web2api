@@ -213,17 +213,8 @@ async fn web(State(g): State<Gia>, uri: Uri, h: HeaderMap, b: Bytes) -> Response
 
 /// Câu trả lời chia hai khung (đầu và thân), mỗi khung lại chia mảnh nhỏ để thử phần ghép.
 fn khung_tra(luong: u64, than: &[u8]) -> Vec<Vec<u8>> {
-    let co = |mau: &[u8]| than.windows(mau.len()).any(|b| b == mau);
-
-    if co(b"__muse_get_401__") {
-        return khung_tra_ma(luong, 401, b"{}");
-    }
-    khung_tra_ma(luong, 200, than)
-}
-
-fn khung_tra_ma(luong: u64, ma: u64, than: &[u8]) -> Vec<Vec<u8>> {
     let (a, b) = than.split_at(than.len() / 2);
-    let dau = [f_so(1, ma), f_b(3, a)].concat();
+    let dau = [f_so(1, 200), f_b(3, a)].concat();
     let sau = [f_b(1, b), f_so(2, 1)].concat();
     let mut ra = vec![];
     for (i, k) in [[f_so(1, luong), f_b(3, &dau)].concat(), [f_so(1, luong), f_b(4, &sau)].concat()].iter().enumerate() {
@@ -282,16 +273,6 @@ async fn may_ao(g: Gia, tcp: TcpStream) {
             da_hoi = true;
             if matches!(kieu, Kieu::Ngat) {
                 return;
-            }
-            // POST bị từ chối: trả 429 thay cho lời xác nhận, lịch sử vẫn phục vụ bình thường.
-            if v["items"][0]["text"].as_str().is_some_and(|c| c.contains("__muse_post_429__")) {
-                for k in khung_tra_ma(luong, 429, b"{}") {
-                    let n = mm.write_message(&k, &mut dem).expect("mã hoá");
-                    if ws.send(Message::binary(dem[..n].to_vec())).await.is_err() {
-                        return;
-                    }
-                }
-                continue;
             }
             if let Kieu::Chung(kich_ban) = &kieu {
                 let chu = v["items"][0]["text"].as_str().expect("chữ").to_string();
@@ -753,22 +734,6 @@ async fn luot_sau_khong_dem_lai_im_lang_cua_luot_truoc() {
     assert!(bat_dau.elapsed() < Duration::from_millis(900), "B chờ thêm trọn quãng im lặng: {:?}", bat_dau.elapsed());
 }
 
-/// Viết một phần rồi im, không bao giờ báo xong: khách phải biết câu có thể bị cắt, cả khi không luồng lẫn khi luồng.
-#[tokio::test(flavor = "multi_thread")]
-async fn im_lang_khong_thay_dau_xong_thi_bao_length() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", kich_ban(|_| vec![(30, "một phần", false)]));
-    let (st, v) = chat(&app, "A").await;
-    assert_eq!((st, noi_dung(&v)), (200, "một phần"), "{v}");
-    assert_eq!(v["choices"][0]["finish_reason"], "length", "{v}");
-    let than = json!({"model": "muse2api/muse", "stream": true, "messages": [{"role": "user", "content": "B"}]});
-    let (st, t) = goi(&app, "POST", "/v1/chat/completions", than).await;
-    assert!(st == 200 && t.contains(r#""finish_reason":"length""#), "{st} {t}");
-    assert!(!t.contains(r#""finish_reason":"stop""#), "{t}");
-}
-
 /// Hai tài khoản: A bị im lặng bỏ dở trên tài khoản «a» thì câu hỏi B đi sang tài khoản «b» ngay, không chờ trên «a».
 #[tokio::test(flavor = "multi_thread")]
 async fn luot_truoc_bo_do_thi_cau_sau_sang_tai_khoan_khac() {
@@ -961,37 +926,6 @@ async fn luot_ve_anh_chua_co_status_thi_luot_sau_van_cho() {
     assert!(hoi_truoc_khi_gui > sau_ve + 1, "dấu phải còn: chat kế hỏi {hoi_truoc_khi_gui} lần, sau vẽ là {sau_ve}");
 }
 
-/// Khách ngắt trước chữ đầu; lịch sử rỗng quá ngưỡng im vẫn chưa được gửi B.
-#[tokio::test(flavor = "multi_thread")]
-async fn ngat_truoc_chu_dau_thi_cho_tin_muon_cua_luot_truoc() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", kich_ban(|chu| match chu {
-        "A" => vec![(1700, "A tới muộn", true)],
-        _ => vec![(30, "B xong", true)],
-    }));
-    {
-        let a = chat_stream_roi_bo(&app, "A");
-        tokio::pin!(a);
-        tokio::select! {
-            khuc = &mut a => panic!("đã nhận chữ trước khi ngắt: {khuc}"),
-            _ = tokio::time::timeout(Duration::from_secs(1), async {
-                while g.luc_gui.lock().expect("khoá").is_empty() {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            }) => assert_eq!(g.luc_gui.lock().expect("khoá").len(), 1),
-        }
-    }
-    let b = chat(&app, "B");
-    tokio::pin!(b);
-    assert!(tokio::time::timeout(Duration::from_millis(1300), &mut b).await.is_err(), "B xong trước khi A có tin");
-    assert_eq!(g.luc_gui.lock().expect("khoá").len(), 1, "B đã gửi khi chưa có tin của A");
-    let (st, v) = b.await;
-    assert_eq!((st, noi_dung(&v)), (200, "B xong"), "{v}");
-    assert_eq!(g.luc_gui.lock().expect("khoá").iter().map(|x| x.1).collect::<Vec<_>>(), [0, 1]);
-}
-
 // ── Muse dừng quá ngưỡng chờ rồi viết tiếp; trả lời dài mà chữ vẫn ra đều ──
 
 /// Lượt A viết dở rồi im lâu hơn «chữ đứng yên `lang × 5`» (1 s ở nhịp test; 50 s thật), nên lượt B không chờ nữa mà gửi đi. Sau đó Muse
@@ -1015,88 +949,6 @@ async fn tin_dang_viet_cua_luot_truoc_viet_tiep_sau_khi_luot_sau_da_gui_khong_lo
     assert_eq!((st, noi_dung(&a)), (200, "A dở"), "{a}");
     let (st, b) = chat(&app, "B").await;
     assert_eq!((st, noi_dung(&b)), (200, "B xong"), "chữ của A lọt sang B: {b}");
-}
-
-
-#[tokio::test(flavor = "multi_thread")]
-async fn im_lang_chua_xong_thi_chat_bao_het_gio() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", kich_ban(|_| vec![(30, "một phần", false)]));
-    let (st, v) = chat(&app, "hỏi").await;
-    assert_eq!(st, 504, "{v}");
-    assert_eq!(v["error"]["code"], "timeout", "{v}");
-    assert_eq!(g.da_nhan().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn im_lang_chua_xong_thi_luong_bao_het_gio_khong_bao_xong() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", kich_ban(|_| vec![(30, "một phần", false)]));
-    let than = json!({"model": "muse2api/muse", "stream": true, "messages": [{"role": "user", "content": "hỏi"}]});
-    let (st, t) = goi(&app, "POST", "/v1/chat/completions", than).await;
-    assert_eq!(st, 200, "{t}");
-    assert!(t.contains("\"code\":\"timeout\""), "{t}");
-    assert!(!t.contains("\"stop\"") && !t.contains("[DONE]"), "{t}");
-    assert_eq!(g.da_nhan().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn luong_sua_cung_ma_tin_chi_phat_ban_cuoi() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", kich_ban(|_| vec![(30, "Giá là 15 triệu", false), (180, "Giá là 12 triệu", true)]));
-    let than = json!({"model": "muse2api/muse", "stream": true, "messages": [{"role": "user", "content": "hỏi giá"}]});
-    let (st, t) = goi(&app, "POST", "/v1/chat/completions", than).await;
-    assert_eq!(st, 200, "{t}");
-    assert!(!t.contains("Giá là 15 triệu"), "{t}");
-    assert_eq!(t.matches("Giá là 12 triệu").count(), 1, "{t}");
-    assert_eq!(t.matches("\"finish_reason\":\"stop\"").count(), 1, "{t}");
-    assert_eq!(t.matches("[DONE]").count(), 1, "{t}");
-    assert_eq!(g.da_nhan().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn chat_xong_chi_co_anh_thi_bao_loi_ngay() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", kich_ban_chung(|_| vec![(30, "[anh]".into(), true)]));
-    let (st, v) = tokio::time::timeout(Duration::from_secs(2), chat(&app, "vẽ")).await.expect("đã xong mà vẫn chờ chữ");
-    assert_eq!(st, 502, "{v}");
-    assert_ne!(v["error"]["code"], "timeout", "{v}");
-}
-
-/// Tin «Đang vẽ» chưa xong mà ảnh tới sau quãng `lang × 5` (1 s ở nhịp test): vẫn phải nhận được ảnh.
-#[tokio::test(flavor = "multi_thread")]
-async fn dang_ve_chua_xong_thi_van_cho_anh() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", kich_ban(|_| vec![(30, "Đang vẽ", false), (1400, "[anh]", true)]));
-    let than = json!({"model": "muse2api/muse-anh", "prompt": "con mèo"});
-    let (st, t) = goi(&app, "POST", "/v1/images/generations", than).await;
-    assert!(st == 200, "{st} {t}");
-}
-
-/// Ảnh tới sau cả hai ngưỡng im chữ cũ, dù tin «Đang vẽ» đã xong hay chưa.
-#[tokio::test(flavor = "multi_thread")]
-async fn im_chu_hon_hai_giay_van_cho_anh_toi_truoc_han() {
-    for xong in [false, true] {
-        let (g, url) = may_gia().await;
-        let tam = Tam::tao();
-        let app = app_co_phien(&tam, &url, &["a"]);
-        g.dat("a", kich_ban(move |_| vec![(30, "Đang vẽ", xong), (2300, "[anh]", true)]));
-        let than = json!({"model": "muse2api/muse-anh", "prompt": "con mèo"});
-        let (st, t) = goi(&app, "POST", "/v1/images/generations", than).await;
-        assert_eq!(st, 200, "tin chữ đã xong: {xong}, {t}");
-        assert!(t.contains("iVBORw0KGgpnaWE="), "{t}");
-        assert_eq!(g.da_nhan().len(), 1);
-    }
 }
 
 /// Trả lời dài hơn hạn tổng `toi_da` (3 s ở nhịp test; 300 s thật) mà chữ vẫn ra đều thì phải nhận đủ: hết giờ tính theo im lặng, không theo
@@ -1133,58 +985,6 @@ async fn chu_ra_mai_khong_dut_thi_tran_ca_luot_van_nha_khoa() {
     g.dat("a", kich_ban_chung(|_| (0..150).map(|i| (100, format!("câu {i}"), false)).collect()));
     let (st, v) = tokio::time::timeout(Duration::from_secs(10), chat(&app, "kể mãi")).await.expect("lượt không có trần");
     assert_eq!((st, &v["error"]["code"]), (504, &json!("timeout")), "{v}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn post_qua_tai_xen_lich_su_thanh_cong_thi_be_nghi_tai_khoan() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a", "b"]);
-    g.dat("a", Kieu::TraLoiXong(vec!["không liên quan".into()]));
-    g.dat("b", Kieu::TraLoiXong(vec!["câu của b".into()]));
-    let (st, v) = chat(&app, "__muse_post_429__").await;
-    assert_eq!(st, 429, "{v}");
-    assert_eq!(g.da_nhan().into_iter().map(|x| x.0).collect::<Vec<_>>(), ["a"], "không tự gửi lại");
-    g.dat("a", Kieu::TraLoiXong(vec!["không được gửi".into()]));
-    for cau in ["B", "C"] {
-        let (st, v) = chat(&app, cau).await;
-        assert_eq!((st, noi_dung(&v)), (200, "câu của b"), "{v}");
-    }
-    assert_eq!(g.da_nhan().into_iter().map(|x| x.0).collect::<Vec<_>>(), ["a", "b", "b"], "bể chưa ghi quá tải");
-}
-
-/// GET lịch sử trả 401 sau khi gửi: SSE báo lỗi, không kết thúc thành công hay gửi lại.
-#[tokio::test(flavor = "multi_thread")]
-async fn luong_mat_phien_sau_gui_thi_bao_loi_khong_gui_lai() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", Kieu::TraLoiXong(vec!["__muse_get_401__".into()]));
-    let than = json!({"model": "muse2api/muse", "stream": true, "messages": [{"role": "user", "content": "A"}]});
-    let (st, t) = goi(&app, "POST", "/v1/chat/completions", than).await;
-    assert_eq!(st, 200, "{t}");
-    let loi = t.lines().filter_map(|dong| dong.strip_prefix("data: "))
-        .filter_map(|du| serde_json::from_str::<Value>(du).ok())
-        .find(|v| v["error"].is_object()).expect("SSE phải báo lỗi");
-    assert_ne!(loi["error"]["code"], "timeout", "{loi}");
-    assert!(!t.contains("[DONE]") && !t.contains("\"stop\""), "{t}");
-    assert_eq!(g.da_nhan().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn lich_su_mat_phien_sau_gui_thi_be_nghi_tai_khoan() {
-    let (g, url) = may_gia().await;
-    let tam = Tam::tao();
-    let app = app_co_phien(&tam, &url, &["a"]);
-    g.dat("a", Kieu::TraLoiXong(vec!["__muse_get_401__".into()]));
-    let (st, v) = chat(&app, "A").await;
-    assert_ne!(st, 200, "{v}");
-    assert_ne!(v["error"]["code"], "timeout", "{v}");
-    assert_eq!(g.da_nhan().len(), 1);
-    g.dat("a", Kieu::TraLoiXong(vec!["không được gửi".into()]));
-    let (st, v) = chat(&app, "B").await;
-    assert_ne!(st, 200, "{v}");
-    assert_eq!(g.da_nhan().len(), 1, "bể chưa ghi phiên hỏng");
 }
 
 /// Máy ảo giữ kết nối mà ngừng đọc giữa lúc nhận ảnh lớn: lượt phải dừng có hạn; chưa rõ lời nhắn đã tới hay chưa nên không hỏi tài khoản

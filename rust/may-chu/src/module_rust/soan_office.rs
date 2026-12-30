@@ -27,7 +27,7 @@ pub(crate) fn thoat(s: &str) -> String {
             '>' => ra += "&gt;",
             '"' => ra += "&quot;",
             '\u{FFFE}' | '\u{FFFF}' => {}
-            c if c < ' ' && !matches!(c, '\t' | '\n' | '\r') => {}
+            c if c < ' ' && c != '\t' => {}
             c => ra.push(c),
         }
     }
@@ -96,36 +96,7 @@ fn doan(kieu: &str, them: &str, chu: &str) -> String {
 }
 
 fn o_bang(d: &str) -> Vec<String> {
-    let d = d.trim();
-    let mut chu = d.strip_prefix('|').unwrap_or(d).chars().peekable();
-    let (mut hang, mut o) = (Vec::new(), String::new());
-    while let Some(c) = chu.next() {
-        match c {
-            '\\' => {
-                let mut n = 1;
-                while chu.next_if_eq(&'\\').is_some() {
-                    n += 1;
-                }
-                // Chỉ dãy gạch ngược đứng trước `|` mới là thoát: từng cặp thành một, lẻ một cái thì thoát `|`.
-                let truoc_vach = chu.peek() == Some(&'|');
-                o.push_str(&"\\".repeat(if truoc_vach { n / 2 } else { n }));
-                if truoc_vach && n % 2 == 1 {
-                    chu.next();
-                    o.push('|');
-                }
-            }
-            '|' => {
-                hang.push(o.trim().to_string());
-                o.clear();
-                if chu.peek().is_none() {
-                    return hang;
-                }
-            }
-            _ => o.push(c),
-        }
-    }
-    hang.push(o.trim().to_string());
-    hang
+    d.trim().trim_start_matches('|').trim_end_matches('|').split('|').map(|o| o.trim().to_string()).collect()
 }
 
 fn la_vach(o: &[String]) -> bool {
@@ -236,12 +207,6 @@ fn so_cua_o(s: &str) -> Result<Option<String>, ()> {
             return Ok(None); // «3.10» có thể là số mục
         }
     }
-    // So chỉ giữ tới phần triệu; không để phép làm tròn đổi giá trị ô.
-    if let Some(&(i, _)) = dau.last()
-        && than[i + 1..].trim_end_matches('0').len() > 6
-    {
-        return Ok(None);
-    }
     Ok(So::nguoi(s).map(So::chu))
 }
 
@@ -279,7 +244,7 @@ pub(super) fn xlsx(hang: &[Vec<O>]) -> Result<(Vec<u8>, usize), String> {
             });
             than += &match so {
                 Some(n) if i > 0 => format!("<c r=\"{ma}\"><v>{n}</v></c>"),
-                _ => format!("<c r=\"{ma}\" t=\"inlineStr\"{kieu}><is><t xml:space=\"preserve\">{}</t></is></c>", thoat(&s.replace("\r\n", "\n"))),
+                _ => format!("<c r=\"{ma}\" t=\"inlineStr\"{kieu}><is><t xml:space=\"preserve\">{}</t></is></c>", thoat(s)),
             };
         }
         than += "</row>";
@@ -315,21 +280,8 @@ fn chu_doan(p: Node<'_, '_>) -> String {
     p.descendants().filter(|n| n.is_element() && !n.ancestors().any(|a| a.tag_name().name() == "pPr")).map(mot).collect::<String>().trim().to_string()
 }
 
-/// Thoát `|`, nhân đôi các gạch ngược đứng ngay trước nó.
-fn thoat_o(c: &str) -> String {
-    let (mut ra, mut n) = (String::new(), 0);
-    for k in c.chars() {
-        if k == '|' {
-            ra += &"\\".repeat(n + 1);
-        }
-        n = if k == '\\' { n + 1 } else { 0 };
-        ra.push(k);
-    }
-    ra
-}
-
 fn hang_md(o: impl Iterator<Item = String>) -> String {
-    format!("| {} |\n", o.map(|c| thoat_o(&c).replace('\n', " ")).collect::<Vec<_>>().join(" | "))
+    format!("| {} |\n", o.map(|c| c.replace('|', "\\|").replace('\n', " ")).collect::<Vec<_>>().join(" | "))
 }
 
 fn bang_md(hang: &[Vec<String>]) -> String {
@@ -379,43 +331,11 @@ fn doc_docx(goi: &mut Goi<'_>) -> Result<Option<String>, String> {
     Ok(Some(ra))
 }
 
-fn doc_pptx(goi: &mut Goi<'_>, cat: &mut bool) -> Result<Option<String>, String> {
-    let mut trang = Vec::new();
-    let trinh_chieu = goi.doc("ppt/presentation.xml")?;
-    if let Some(x) = &trinh_chieu {
-        let tl = doc_xml(x)?;
-        let noi = goi.doc("ppt/_rels/presentation.xml.rels")?.ok_or("Thiếu quan hệ của bản trình chiếu.")?;
-        let qh = doc_xml(&noi)?;
-        let dich: std::collections::BTreeMap<_, _> = con(qh.root_element(), "Relationship")
-            .filter(|n| n.attribute("TargetMode") != Some("External"))
-            .filter_map(|n| Some((n.attribute("Id")?, n.attribute("Target")?)))
-            .collect();
-        for n in con(tl.root_element(), "sldIdLst").flat_map(|ds| con(ds, "sldId")) {
-            let ma = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some()).ok_or("Thiếu mã quan hệ của trang chiếu.")?;
-            let ten = dich.get(ma.value()).ok_or("Thiếu quan hệ của trang chiếu.")?;
-            let duong = match ten.strip_prefix('/') {
-                Some(t) => t.to_string(),
-                None => format!("ppt/{ten}"),
-            };
-            trang.push(duong);
-        }
-        if trang.len() > 500 {
-            trang.truncate(500);
-            *cat = true;
-        }
-    } else {
-        // Gói chỉ có phần trang, không có danh sách trình chiếu.
-        trang.extend((1..=500).map(|i| format!("ppt/slides/slide{i}.xml")));
-    }
+fn doc_pptx(goi: &mut Goi<'_>) -> Result<Option<String>, String> {
     let mut ra = String::new();
-    for (i, ten) in trang.iter().enumerate() {
-        let Some(x) = goi.doc(ten)? else {
-            if trinh_chieu.is_some() {
-                return Err("Thiếu trang trong bản trình chiếu.".into());
-            }
-            break;
-        };
-        ra += &format!("## Trang {}\n\n", i + 1);
+    for i in 1..=500 {
+        let Some(x) = goi.doc(&format!("ppt/slides/slide{i}.xml"))? else { break };
+        ra += &format!("## Trang {i}\n\n");
         for p in doc_xml(&x)?.descendants().filter(|n| n.is_element() && n.tag_name().name() == "p") {
             let chu = chu_doan(p);
             if !chu.is_empty() {
@@ -432,10 +352,9 @@ pub(crate) fn doc(tho: &[u8]) -> Result<(String, bool), String> {
         return Err("Chưa đọc được PDF. Hãy chụp trang cần đọc rồi dùng «ocr_anh», hoặc lưu lại thành .docx.".into());
     }
     let mut goi = Goi::mo(tho)?;
-    let mut cat = false;
     let md = match doc_docx(&mut goi)? {
         Some(m) => m,
-        None => match doc_pptx(&mut goi, &mut cat)? {
+        None => match doc_pptx(&mut goi)? {
             Some(m) => m,
             None => {
                 let chu = |o: &O| match o {
@@ -453,7 +372,7 @@ pub(crate) fn doc(tho: &[u8]) -> Result<(String, bool), String> {
     }
     match md.char_indices().nth(TRAN_CHU) {
         Some((i, _)) => Ok((md[..i].to_string(), true)),
-        None => Ok((md.to_string(), cat)),
+        None => Ok((md.to_string(), false)),
     }
 }
 
@@ -482,31 +401,6 @@ mod tests {
     }
 
     #[test]
-    fn word_giu_o_trong_o_hai_dau_hang() {
-        let tep = docx("|Mã|Mục|Giá|\n|---|---|---|\n||Giấy|50000|\n|X|Bút||").expect("soạn");
-        assert_eq!(doc(&tep).expect("đọc").0, "| Mã | Mục | Giá |\n|---|---|---|\n|  | Giấy | 50000 |\n| X | Bút |  |");
-    }
-
-    #[test]
-    fn word_doc_roi_soan_lai_giu_dau_vach_trong_o() {
-        let x = "<document><body><tbl><tr><tc><p><t>Mục</t></p></tc><tc><p><t>Giá</t></p></tc></tr>\
-            <tr><tc><p><t>A|B</t></p></tc><tc><p><t>5</t></p></tc></tr></tbl></body></document>";
-        let md = doc(&goi_thu(&[("word/document.xml", x.as_bytes())])).expect("đọc").0;
-        assert_eq!(md, "| Mục | Giá |\n|---|---|\n| A\\|B | 5 |");
-        let tep = docx(&md).expect("soạn lại");
-        assert_eq!(doc(&tep).expect("đọc lại").0, md);
-    }
-
-    #[test]
-    fn word_gach_nguoc_truoc_dau_vach_khong_nuot_cot() {
-        let tep = docx("|Ổ|Số|\n|---|---|\n|C:\\\\|5|").expect("soạn");
-        assert_eq!(doc(&tep).expect("đọc").0, "| Ổ | Số |\n|---|---|\n| C:\\ | 5 |");
-        let x = "<document><body><tbl><tr><tc><p><t>C:\\|x</t></p></tc><tc><p><t>5</t></p></tc></tr></tbl></body></document>";
-        let md = doc(&goi_thu(&[("word/document.xml", x.as_bytes())])).expect("đọc").0;
-        assert_eq!(doc(&docx(&md).expect("soạn lại")).expect("đọc lại").0, md);
-    }
-
-    #[test]
     fn excel_giu_dung_gia_tri() {
         let b = "| Mã | Giá |\n|---|---|\n| 0123 | 1.200.000 |\n| -5 | 1.234 |\n| =1+1 | 12,5 |\n| 1234567890123456 | 3.10 |";
         let (tep, mo_ho) = xlsx(&hang_tu_chu(b)).expect("soạn");
@@ -521,25 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn excel_khong_lam_tron_mat_phan_le() {
-        let c = |s: &str| O::Chu(s.into());
-        let hang = [vec![c("A"), c("B"), c("C")], vec![c("0,0000004"), c("-1,2345678"), c("0,0000010")]];
-        let (tep, mo_ho) = xlsx(&hang).expect("soạn");
-        assert_eq!(mo_ho, 0);
-        let ds = doc_xlsx(&tep).expect("đọc");
-        assert_eq!(ds[0].hang[1], [c("0,0000004"), c("-1,2345678"), O::So("0.000001".into())]);
-    }
-
-    #[test]
-    fn excel_giu_xuong_dong_trong_o_chu() {
-        let hang = [vec![O::Chu("Mục".into())], vec![O::Chu("Dòng một\nDòng hai\r\nDòng ba".into())]];
-        let (tep, _) = xlsx(&hang).expect("soạn");
-        let mut g = Goi::mo(&tep).expect("mở");
-        let x = g.doc("xl/worksheets/sheet1.xml").expect("đọc").expect("có");
-        assert!(x.contains("Dòng một\nDòng hai\nDòng ba"));
-    }
-
-    #[test]
     fn doc_trinh_chieu_va_tep_la() {
         let slide = r#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Xin </a:t></a:r><a:r><a:t>chào</a:t></a:r></a:p></p:sld>"#.as_bytes();
         assert_eq!(doc(&goi_thu(&[("ppt/slides/slide1.xml", slide)])).expect("đọc").0, "## Trang 1\n\nXin chào");
@@ -548,31 +423,5 @@ mod tests {
         let w = |x: &str| goi_thu(&[("word/document.xml", x.as_bytes())]);
         assert!(doc(&w("<!DOCTYPE a [<!ENTITY b \"c\">]><document><body><p><r><t>&b;</t></r></p></body></document>")).is_err_and(|e| e.contains("DOCTYPE")));
         assert!(doc(&w("<document><body><p/></body></document>")).is_err_and(|e| e.contains("không có chữ")));
-    }
-
-    #[test]
-    fn doc_trinh_chieu_qua_500_trang_thi_cat_va_bao() {
-        let ds = format!(r#"<presentation xmlns:r="{QH}"><sldIdLst>{}</sldIdLst></presentation>"#, r#"<sldId id="256" r:id="r1"/>"#.repeat(501));
-        let noi = format!(r#"<Relationships xmlns="{GOI}/relationships"><Relationship Id="r1" Type="{QH}/slide" Target="slides/slide1.xml"/></Relationships>"#);
-        let tep = goi_thu(&[
-            ("ppt/presentation.xml", ds.as_bytes()),
-            ("ppt/_rels/presentation.xml.rels", noi.as_bytes()),
-            ("ppt/slides/slide1.xml", b"<sld><p><t>A</t></p></sld>"),
-        ]);
-        let (md, cat) = doc(&tep).expect("đọc");
-        assert!(cat && md.contains("## Trang 500\n") && !md.contains("## Trang 501"));
-    }
-
-    #[test]
-    fn doc_trinh_chieu_theo_quan_he_khi_so_trang_bi_khuyet() {
-        let ds = format!(r#"<presentation xmlns:r="{QH}"><sldIdLst><sldId id="258" r:id="r3"/><sldId id="256" r:id="r1"/></sldIdLst></presentation>"#);
-        let noi = format!(r#"<Relationships xmlns="{GOI}/relationships"><Relationship Id="r1" Type="{QH}/slide" Target="slides/slide1.xml"/><Relationship Id="r3" Type="{QH}/slide" Target="/ppt/slides/slide3.xml"/></Relationships>"#);
-        let tep = goi_thu(&[
-            ("ppt/presentation.xml", ds.as_bytes()),
-            ("ppt/_rels/presentation.xml.rels", noi.as_bytes()),
-            ("ppt/slides/slide1.xml", b"<sld><p><t>A</t></p></sld>"),
-            ("ppt/slides/slide3.xml", b"<sld><p><t>C</t></p></sld>"),
-        ]);
-        assert_eq!(doc(&tep).expect("đọc"), ("## Trang 1\n\nC\n\n## Trang 2\n\nA".into(), false));
     }
 }
