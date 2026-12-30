@@ -269,8 +269,16 @@ async def _cho_nguoi_xong(session: ClaudeWebLoginSession, ctx, page, *, dang_noi
             continue
         key = await _scrape_session_key(ctx)
         if key:
+            dung = await _dung_chu(session, page)
+            # Khóa mới do người tự đăng nhập cũng phải xác minh chủ như
+            # khóa cũ: đã khai email mà chưa biết chủ thì chờ tiếp tới
+            # hết giờ, không báo thành công và không giữ khóa chưa rõ
+            # của ai. Không khai email (tự gõ trong noVNC) thì không có
+            # chủ để đối chiếu, giữ cách cũ với khóa mới.
+            if dung is None and session.email.strip():
+                continue
             if key == khoa_cu:
-                if await _dung_chu(session, page) is not True:
+                if dung is not True:
                     continue
                 session.session_key = key
                 await _bao_thanh_cong(session, page, "Đăng nhập Claude Web thành công")
@@ -919,7 +927,8 @@ async def _run_email_inner(session: ClaudeWebLoginSession) -> None:
         da_gui = False
         for _ in range(10):
             for sel in ('input[autocomplete="one-time-code"]', 'input[name="code"]',
-                        'input[type="tel"]', 'input[type="text"]'):
+                        'input[type="tel"]',
+                        'input[type="text"]:not([autocomplete="email"]):not([name="email"])'):
                 try:
                     loc = page.locator(sel).first
                     if await loc.count() > 0 and await loc.is_visible():
@@ -972,7 +981,7 @@ async def _run_email_inner(session: ClaudeWebLoginSession) -> None:
             'input[autocomplete="one-time-code"]',
             'input[name="code"]',
             'input[type="tel"]',
-            'input[type="text"]',
+            'input[type="text"]:not([autocomplete="email"]):not([name="email"])',
         ):
             try:
                 loc = page.locator(sel).first

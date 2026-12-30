@@ -1740,7 +1740,7 @@ class _O:
             self.khi_dien()
 
 
-def _claude_email(monkeypatch, co_o_ma, khoa=""):
+def _claude_email(monkeypatch, co_o_ma, khoa="", o_email_text=False):
     from unittest.mock import AsyncMock
     from src import claude_web_login as c
 
@@ -1753,6 +1753,11 @@ def _claude_email(monkeypatch, co_o_ma, khoa=""):
     def tim(sel):
         if 'name="code"' in sel:
             return _O(co_o_ma, khi_dien)
+        if o_email_text:
+            # Ô email dạng type="text" autocomplete="email" còn nguyên:
+            # chỉ khớp đúng hai bộ chọn của chính nó, không khớp bộ chọn
+            # ô mã đã loại trừ email.
+            return _O(sel in ('input[autocomplete="email"]', 'input[type="text"]'))
         return _O('type="email"' in sel)
 
     trang.locator = tim
@@ -1778,6 +1783,13 @@ def _claude_email(monkeypatch, co_o_ma, khoa=""):
 
 def test_claude_email_khong_gui_duoc_ma_thi_bao_loi(monkeypatch):
     s, _, _ = _claude_email(monkeypatch, co_o_ma=False)
+    assert s.state == "failed" and "chưa gửi được mã" in s.error
+
+
+def test_claude_email_o_email_text_con_nguyen_khong_bao_da_gui_ma(monkeypatch):
+    # Claude từ chối gửi mã, ô email type="text" autocomplete="email"
+    # còn nguyên thì không được nhận nhầm chính ô đó là ô mã.
+    s, _, _ = _claude_email(monkeypatch, co_o_ma=False, o_email_text=True)
     assert s.state == "failed" and "chưa gửi được mã" in s.error
 
 
@@ -1853,6 +1865,38 @@ def test_claude_cho_xac_minh_khong_nhan_ngay_khoa_cu(monkeypatch):
     nhom.ctx.clear_cookies.assert_not_awaited()
     assert s.state == "failed" and "Hết giờ" in s.error
     assert not s.session_key
+
+
+def test_claude_xac_minh_khoa_moi_chua_ro_chu_khong_bao_thanh_cong(monkeypatch):
+    # Người tự đăng nhập ra khóa mới nhưng /api/account không trả
+    # email: chưa xác minh được chủ thì không thành công, không giữ khóa.
+    from unittest.mock import AsyncMock
+    from src import claude_web_login as c
+
+    monkeypatch.setattr(c, "CHO_NGUOI_GIAY", c.NHIP_CHO_NGUOI_GIAY)
+    monkeypatch.setattr(c.pool, "ghi_nhan_xem", lambda: None)
+    monkeypatch.setattr(c, "_scrape_session_key", AsyncMock(return_value="khoa-moi-gia"))
+    monkeypatch.setattr(c, "_chu_phien", AsyncMock(return_value=""))
+    monkeypatch.setattr(c.asyncio, "sleep", AsyncMock())
+    s = c.ClaudeWebLoginSession(profile="hs-gia", email="b@example.invalid", state="need_captcha")
+    _chay(c._cho_nguoi_xong(s, _Ctx(_Trang()), _Trang(), khoa_cu="khoa-cu-gia"))
+    assert s.state == "failed" and not s.session_key
+
+
+def test_claude_xac_minh_khong_khai_email_khoa_moi_thi_thanh_cong(monkeypatch):
+    # Không khai email (tự gõ trong noVNC): không có chủ để đối chiếu
+    # nên khóa mới giữ cách cũ, dù /api/account không trả email.
+    from unittest.mock import AsyncMock
+    from src import claude_web_login as c
+
+    monkeypatch.setattr(c, "CHO_NGUOI_GIAY", c.NHIP_CHO_NGUOI_GIAY)
+    monkeypatch.setattr(c.pool, "ghi_nhan_xem", lambda: None)
+    monkeypatch.setattr(c, "_scrape_session_key", AsyncMock(return_value="khoa-moi-gia"))
+    monkeypatch.setattr(c, "_chu_phien", AsyncMock(return_value=""))
+    monkeypatch.setattr(c.asyncio, "sleep", AsyncMock())
+    s = c.ClaudeWebLoginSession(profile="hs-gia", email="", state="need_captcha")
+    _chay(c._cho_nguoi_xong(s, _Ctx(_Trang()), _Trang(), khoa_cu="khoa-cu-gia"))
+    assert s.state == "success" and s.session_key == "khoa-moi-gia"
 
 
 def test_claude_xac_minh_xong_sai_chu_thi_khong_bao_thanh_cong():
