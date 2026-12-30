@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use may_chu::agy_cli::{AgyCli, CauHinhAgy, LOI_DAN};
 use may_chu::nha_cung_cap::{NhaCungCapChat, PhanHoiChat};
 
+include!("chung_module/chuong_trinh_gia.rs");
+
 static DEM: AtomicU32 = AtomicU32::new(0);
 
 struct Tam(PathBuf);
@@ -59,7 +61,6 @@ fn luot_chat(home: &str) -> Vec<Value> {
 
 /// Bọc đầu ra JSON của agy giả cũ thành sự kiện, giữ nguyên tham số, mã thoát và nhật ký.
 fn agy_gia_luong(goc: &Path) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
     let tep = goc.join("agy_gia_luong.py");
     let ma = r#"#!/usr/bin/env python3
 import json
@@ -151,8 +152,7 @@ else:
 sys.exit(r.returncode)
 "#;
     let ma = ma.replace("__AGY_GIA__", &serde_json::to_string(&agy_gia()).expect("đường agy giả"));
-    fs::write(&tep, ma).expect("ghi agy giả");
-    fs::set_permissions(&tep, fs::Permissions::from_mode(0o700)).expect("quyền chạy");
+    ghi_chuong_trinh(&tep, ma);
     tep.to_string_lossy().into_owned()
 }
 

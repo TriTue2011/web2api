@@ -138,7 +138,7 @@ const CHO_TOI_THIEU: u64 = 30;
 const CHO_TOI_DA: u64 = 7 * 24 * 3600;
 
 #[derive(Clone, Debug)]
-struct LoiSlot { 
+struct LoiSlot {
     ly_do: LyDo,
     /// Hết lỗi vào lúc này (giây Unix); `None` = chờ người xử lý.
     het_luc: Option<u64>,
@@ -379,8 +379,15 @@ impl Be {
     /// Như [`Self::thu_tu_thu`] nhưng chỉ xét tài khoản mà `hop` nhận (ví dụ có model được gọi). Lọc trước khi giới hạn số lần
     /// thử, nên tài khoản hợp nằm ở cuối hàng dự trữ vẫn được dùng.
     pub fn thu_tu_thu_trong(&mut self, kn: &str, bay_gio: u64, hop: impl Fn(&str) -> bool) -> Vec<String> {
+        self.thu_tu_thu_theo(kn, bay_gio, hop, |_| ())
+    }
+
+    /// Xếp thứ tự trước khi giới hạn số lần thử; cùng mức ưu tiên thì giữ thứ tự trong bể.
+    pub(crate) fn thu_tu_thu_theo<K: Ord>(&mut self, kn: &str, bay_gio: u64, hop: impl Fn(&str) -> bool, uu_tien: impl Fn(&str) -> K) -> Vec<String> {
         self.chot(kn, bay_gio);
-        let khoe = self.vong(kn, bay_gio).into_iter().filter_map(|i| self.slots.get(i)).map(|s| s.id.as_str());
+        let mut vong = self.vong(kn, bay_gio);
+        vong.sort_by_key(|&i| uu_tien(&self.slots[i].id));
+        let khoe = vong.into_iter().filter_map(|i| self.slots.get(i)).map(|s| s.id.as_str());
         let ra: Vec<String> = khoe.filter(|id| hop(id)).take(THU_MOI_YEU_CAU).map(str::to_string).collect();
         if ra.is_empty() { self.cuoi(kn, hop).map(str::to_string).into_iter().collect() } else { ra }
     }
