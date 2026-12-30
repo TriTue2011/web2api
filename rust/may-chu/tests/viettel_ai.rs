@@ -398,6 +398,33 @@ async fn chi_co_mot_nguon() {
     assert!(ma == 501 && v.to_string().contains("Trải nghiệm"), "{ma} {v}");
 }
 
+#[tokio::test]
+async fn toc_do_ngoai_khoang_goi_trai_nghiem_sang_model_hub_khong_kep() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB], "token_trai_nghiem": [T_TOT]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    assert_eq!(doc(&st, json!({"speed": 1.5})).await.2, "HUB");
+    assert_eq!(da_goi(&so, "/tts/speech_synthesis").len(), truoc, "không gọi gói Trải nghiệm với tốc độ đã bị kẹp");
+    // Trong khoảng thì vẫn dùng gói Trải nghiệm trước như cũ.
+    assert_eq!(doc(&st, json!({"speed": 1.2})).await.0, 200);
+    assert_eq!(da_goi(&so, "/tts/speech_synthesis").len(), truoc + 1);
+}
+
+#[tokio::test]
+async fn toc_do_ngoai_khoang_khong_co_model_hub_thi_bao_ro() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_TOT]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    let (ma, _, than) = doc(&st, json!({"speed": 1.5})).await;
+    assert_eq!(ma, 400, "{than}");
+    assert!(than.contains("unsupported_speed"), "{than}");
+    assert_eq!(da_goi(&so, "/tts/speech_synthesis").len(), truoc);
+}
+
 /// Token đã gọi (theo thứ tự) cho việc đọc, bỏ `bo_qua` lượt đầu (các lượt kiểm khi cài).
 fn token_da_goi_doc(so: &So, bo_qua: usize) -> Vec<String> {
     da_goi(so, "/tts/speech_synthesis")
