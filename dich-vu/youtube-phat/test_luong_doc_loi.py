@@ -18,6 +18,7 @@ import asyncio
 import pytest
 
 import ro_le
+import streaming
 
 TONG = 1000
 DU_LIEU = bytes(i % 251 for i in range(TONG))
@@ -112,6 +113,18 @@ def _chay(bo: BoDem):
         return ra
 
     return asyncio.run(_thu())
+
+
+def test_dia_chi_goc_cong_ngoai_pham_vi_bi_tu_choi():
+    # Cổng 81233: urlsplit vẫn cho hostname, chỉ đọc .port mới báo lỗi;
+    # không kiểm thì build_signed_stream_url ký cả địa chỉ sai này.
+    with pytest.raises(ValueError, match="invalid_public_base_url"):
+        streaming.normalize_public_base_url("http://127.0.0.1:81233")
+    with pytest.raises(ValueError, match="invalid_public_base_url"):
+        streaming.build_signed_stream_url(
+            "http://127.0.0.1:81233", "baihat123", "khoa-gia", source="zing"
+        )
+    assert streaming.normalize_public_base_url("http://127.0.0.1:8080/") == "http://127.0.0.1:8080"
 
 
 def test_read_nem_connection_reset_giua_khuc_noi_lai_dung_offset():
