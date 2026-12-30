@@ -87,11 +87,16 @@ pub(super) struct Sheet {
     pub hang: Vec<Vec<O>>,
 }
 
-/// «AB12» thành 27.
-fn cot(ma: &str) -> Option<usize> {
+/// «AB12» thành 27. Cột cuối của Excel là XFD.
+fn chi_so_cot(ma: &str) -> Option<usize> {
     let chu = ma.bytes().take_while(u8::is_ascii_uppercase);
     let n = chu.take(4).fold(0_usize, |n, b| n * 26 + usize::from(b - b'A') + 1);
-    n.checked_sub(1).filter(|n| *n < TRAN_COT)
+    n.checked_sub(1).filter(|n| *n < 16_384)
+}
+
+#[cfg(test)]
+fn cot(ma: &str) -> Option<usize> {
+    chi_so_cot(ma).filter(|n| *n < TRAN_COT)
 }
 
 /// Chữ của một ô: gộp các đoạn định dạng, bỏ phần phiên âm.
@@ -120,25 +125,48 @@ pub(super) fn doc_xlsx(tho: &[u8]) -> Result<Vec<Sheet>, String> {
     };
     let mut ra = Vec::new();
     let mut tong = 0;
-    for s in so.descendants().filter(|n| n.is_element() && n.tag_name().name() == "sheet").take(TRAN_SHEET) {
+    for (i, s) in so.descendants().filter(|n| n.is_element() && n.tag_name().name() == "sheet").enumerate() {
+        if i >= TRAN_SHEET {
+            return Err(format!("Bảng tính có hơn {TRAN_SHEET} sheet."));
+        }
         let id = s.attributes().find(|a| a.name() == "id" && a.namespace().is_some()).map(|a| a.value());
         let Some(x) = id.and_then(duong).map(|d| goi.doc(&d)).transpose()?.flatten() else { continue };
         let d = doc_xml(&x)?;
         let mut hang = Vec::new();
         for r in con(d.root_element(), "sheetData").flat_map(|s| con(s, "row")) {
-            tong += 1;
-            if tong > TRAN_DONG {
+            let dong = match r.attribute("r") {
+                Some(s) => s.parse::<usize>().map_err(|_| "Số dòng bảng tính không hợp lệ.")?,
+                None => hang.len() + 1,
+            };
+            if dong <= hang.len() {
+                return Err("Số dòng bảng tính không hợp lệ.".into());
+            }
+            let them = dong - hang.len();
+            if them > TRAN_DONG - tong {
                 return Err(format!("Bảng tính có hơn {TRAN_DONG} dòng."));
             }
+            tong += them;
+            hang.resize_with(dong - 1, Vec::new);
             let mut o: Vec<O> = Vec::new();
+            let mut tiep = 0;
             for c in con(r, "c") {
                 // Ô không ghi vị trí thì nằm ngay sau ô trước.
-                let Some(i) = c.attribute("r").map_or(Some(o.len()), cot).filter(|i| *i < TRAN_COT) else { continue };
+                let Some(i) = c.attribute("r").map_or(Some(tiep), chi_so_cot) else { continue };
+                tiep = i + 1;
                 let v = con(c, "v").next().and_then(|v| v.text()).map(str::trim).unwrap_or("");
+                if i >= TRAN_COT {
+                    if !v.is_empty() || con(c, "f").next().is_some() || !chu_o(c).is_empty() {
+                        return Err(format!("Bảng tính có dữ liệu ngoài {TRAN_COT} cột đầu."));
+                    }
+                    continue;
+                }
                 let gt = match c.attribute("t") {
                     Some("inlineStr") => O::Chu(chu_o(c)),
                     Some("s") => v.parse::<usize>().ok().and_then(|i| chung.get(i)).cloned().map_or(O::Trong, O::Chu),
                     Some("str" | "b" | "d") => O::Chu(v.to_string()),
+                    Some("e") if con(c, "f").next().is_some() => {
+                        return Err(format!("Công thức bị lỗi ở dòng {dong}, cột {}.", i + 1));
+                    }
                     Some("e") => O::Trong,
                     _ if v.is_empty() => O::Trong,
                     _ => O::So(v.to_string()),
@@ -194,6 +222,70 @@ pub(super) mod tests {
         assert_eq!(ds[1].hang[0], [O::Chu("Tên hàng".into()), O::Trong, O::Chu("SL".into())]);
         assert_eq!(ds[1].hang[1], [O::Chu("Giấy A4".into()), O::So("1.234".into()), O::Trong, O::Trong]);
         assert_eq!((cot("A1"), cot("AB12"), cot("1"), cot("XFD1")), (Some(0), Some(27), None, None));
+    }
+
+    #[test]
+    fn khong_cat_bot_sheet() {
+        let tao = |n: usize| {
+            let mut so = String::from(r#"<workbook xmlns:r="urn:r"><sheets>"#);
+            let mut noi = String::from("<Relationships>");
+            for i in 1..=n {
+                so.push_str(&format!(r#"<sheet name="S{i}" r:id="s{i}"/>"#));
+                noi.push_str(&format!(r#"<Relationship Id="s{i}" Target="worksheets/s.xml"/>"#));
+            }
+            so.push_str("</sheets></workbook>");
+            noi.push_str("</Relationships>");
+            dong_goi(&[
+                ("xl/workbook.xml", so.as_bytes()),
+                ("xl/_rels/workbook.xml.rels", noi.as_bytes()),
+                ("xl/worksheets/s.xml", b"<worksheet><sheetData/></worksheet>"),
+            ])
+        };
+        assert_eq!(doc_xlsx(&tao(TRAN_SHEET)).expect("vừa trần").len(), TRAN_SHEET);
+        assert!(doc_xlsx(&tao(TRAN_SHEET + 1)).err().is_some_and(|e| e.contains("sheet")));
+    }
+
+    #[test]
+    fn khong_bo_du_lieu_ngoai_tran_cot() {
+        let ds = doc_xlsx(&xlsx(r#"<row><c r="IV1"><v>7</v></c><c r="IW1"/></row>"#)).expect("cột cuối");
+        assert_eq!(ds[1].hang[0][TRAN_COT - 1], O::So("7".into()));
+        for o in [
+            r#"<c r="IW1"><v>9</v></c>"#,
+            r#"<c r="XFD1" t="inlineStr"><is><t>Thử</t></is></c>"#,
+            r#"<c r="IV1"/><c><v>9</v></c>"#,
+            r#"<c r="IW1"/><c><v>9</v></c>"#,
+        ] {
+            assert!(doc_xlsx(&xlsx(&format!("<row>{o}</row>"))).err().is_some_and(|e| e.contains("cột")));
+        }
+    }
+
+    #[test]
+    fn giu_dong_trong_o_dau_va_giua_bang() {
+        let ds = doc_xlsx(&xlsx(
+            r#"<row r="10"><c r="A10"><v>1</v></c></row><row r="12"><c r="A12"><v>3</v></c></row>"#,
+        )).expect("đọc được");
+        let hang = &ds[1].hang;
+        assert_eq!(hang.len(), 12);
+        assert!(hang[..9].iter().all(Vec::is_empty));
+        assert_eq!(hang[9], [O::So("1".into())]);
+        assert!(hang[10].is_empty());
+        assert_eq!(hang[11], [O::So("3".into())]);
+    }
+
+    #[test]
+    fn tinh_ca_dong_chen_vao_tran_dong() {
+        let vua = format!(r#"<row r="{TRAN_DONG}"/>"#);
+        assert_eq!(doc_xlsx(&xlsx(&vua)).expect("vừa trần")[1].hang.len(), TRAN_DONG);
+        assert!(doc_xlsx(&xlsx(&format!("{vua}<row/>"))).err().is_some_and(|e| e.contains("dòng")));
+        assert!(doc_xlsx(&xlsx(r#"<row r="1048576"/>"#)).err().is_some_and(|e| e.contains("dòng")));
+    }
+
+    #[test]
+    fn bao_vi_tri_cong_thuc_loi() {
+        for ma in ["#DIV/0!", "#REF!"] {
+            let hang = format!(r#"<row r="3"><c r="B3" t="e"><f>1/0</f><v>{ma}</v></c></row>"#);
+            assert!(doc_xlsx(&xlsx(&hang)).err().is_some_and(|e| e.contains("dòng 3, cột 2")));
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! - thư mục tải lên không được chứa hay nằm trong thư mục dữ liệu của máy chủ (nơi có mọi khoá).
 
 use std::collections::BTreeMap;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
+use tokio::io::AsyncReadExt;
 use tokio::sync::{Mutex, Semaphore};
 
 use super::dich_vu_phu::{DichVuPhu, cach_goi_noi_bo};
@@ -135,6 +137,27 @@ fn doc_thu_muc_len(s: &str, rieng: &Path) -> Result<PathBuf, String> {
     Ok(that)
 }
 
+/// Kiểm và đọc cùng một tệp đã mở, kể cả khi đường dẫn vừa bị thay.
+async fn doc_tep_len(goc: &Path, tep: &Path) -> Result<Vec<u8>, String> {
+    let khong_thay = "Không thấy tệp này trong thư mục tải lên.";
+    let khong_doc = "Máy chủ không đọc được tệp này.";
+    let f = tokio::fs::File::open(tep).await.map_err(|_| khong_doc)?;
+    let that = tokio::fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd())).await.map_err(|_| khong_thay)?;
+    if !that.starts_with(goc) {
+        return Err(khong_thay.into());
+    }
+    let co = f.metadata().await.ok().filter(std::fs::Metadata::is_file).ok_or(khong_thay)?.len();
+    if co > TRAN_TEP as u64 {
+        return Err("Tệp lớn hơn 25 MB.".into());
+    }
+    let mut than = Vec::with_capacity(co as usize);
+    f.take(TRAN_TEP as u64 + 1).read_to_end(&mut than).await.map_err(|_| khong_doc)?;
+    if than.len() > TRAN_TEP {
+        return Err("Tệp lớn hơn 25 MB.".into());
+    }
+    Ok(than)
+}
+
 impl HanhDong {
     fn khai(&self, muc: &str) -> Value {
         let (mut thuoc_tinh, mut bat_buoc) = (Map::new(), Vec::new());
@@ -203,11 +226,7 @@ impl Rclone {
         if !tep.starts_with(goc) {
             return Err(khong_thay.into());
         }
-        let co = tokio::fs::metadata(&tep).await.ok().filter(std::fs::Metadata::is_file).ok_or(khong_thay)?.len();
-        if co > TRAN_TEP as u64 {
-            return Err("Tệp lớn hơn 25 MB.".into());
-        }
-        let than = tokio::fs::read(&tep).await.map_err(|_| "Máy chủ không đọc được tệp này.")?;
+        let than = doc_tep_len(goc, &tep).await?;
         let ten = Some(chu("ten")).filter(|t| !t.is_empty()).or(tep.file_name().and_then(|t| t.to_str())).ok_or("Tên tệp không đọc được.")?;
         let v = self.dich_vu.goi_tho(Method::POST, "/tep-len", cach_goi_noi_bo(HET_GIO, 64 * 1024), |yc| yc.body(than)).await?.json();
         let id = v["id_tep"].as_str().ok_or("Dịch vụ phụ không trả mã tệp.")?;
@@ -221,6 +240,38 @@ impl Rclone {
     fn thiet_bi_dang_co(&self) -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, &'static [HanhDong])> {
         let ghi = self.ghi;
         THIET_BI.iter().filter(move |(_, _, muc, _)| ghi || *muc == "doc")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn tu_choi_tep_bi_thay_sau_khi_kiem_duong_dan() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let tam = std::env::temp_dir().join(format!("w2a-rclone-thu-{}", std::process::id()));
+        fs::create_dir(&tam).expect("thư mục thử");
+        let goc = tam.join("len");
+        fs::create_dir(&goc).expect("thư mục tải lên");
+        let goc = goc.canonicalize().expect("đường dẫn thật");
+        let tep = goc.join("a");
+        let ngoai = tam.join("ngoai");
+        fs::write(&tep, b"trong").expect("ghi tệp");
+        fs::write(&ngoai, b"ngoai").expect("ghi tệp ngoài");
+        let da_kiem = tep.canonicalize().expect("kiểm đường dẫn");
+        assert!(da_kiem.starts_with(&goc));
+        assert_eq!(doc_tep_len(&goc, &da_kiem).await.expect("đọc tệp"), b"trong");
+        fs::remove_file(&tep).expect("bỏ tệp");
+        symlink(&ngoai, &tep).expect("thay bằng liên kết");
+        let loi = doc_tep_len(&goc, &da_kiem).await.expect_err("không đọc tệp ngoài");
+        assert_eq!(loi, "Không thấy tệp này trong thư mục tải lên.");
+        fs::remove_file(&tep).expect("bỏ liên kết");
+        fs::File::create(&tep).expect("tạo tệp").set_len(TRAN_TEP as u64 + 1).expect("tăng kích thước");
+        assert_eq!(doc_tep_len(&goc, &da_kiem).await.expect_err("quá trần"), "Tệp lớn hơn 25 MB.");
+        fs::remove_dir_all(&tam).expect("dọn thư mục thử");
     }
 }
 

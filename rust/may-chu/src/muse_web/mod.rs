@@ -71,6 +71,9 @@ struct Nhip {
     tran: Duration,
     /// Gửi lời nhắn mà máy ảo không nhận thêm tin nào trong bấy lâu thì coi là nó đã ngừng đọc.
     gui: Duration,
+    /// Lượt vẽ thiếu ảnh mà mọi tin đã `completed`, chữ và ảnh đứng yên bấy lâu thì nhả chỗ cho lượt sau. Dài hơn quãng của
+    /// lượt chữ vì ảnh thật thường tới sau 16–25 giây, tin «Đang vẽ» thì xong từ đầu; ngắn hơn hẳn `toi_da`.
+    im_anh: Duration,
 }
 
 /// Lượt đã gửi lời nhắn mà chưa được xác nhận xong; nằm trong khoá của tài khoản nên lượt sau luôn thấy.
@@ -342,7 +345,8 @@ impl Luot {
 /// về, qua ít nhất hai lần đọc; hoặc quá
 /// `het_han` của nó. Tin tới muộn hơn nữa dưới mã mới thì không phân biệt được với tin của lượt sau.
 /// Lượt vẽ chưa thấy ảnh (`DoDang::cho_anh`) thì chưa tính hai điều đầu cho tới khi ảnh hiện ra: tin «Đang vẽ» có thể đã xong từ lâu.
-/// Không bao giờ chờ lâu hơn lượt trước từng được phép chờ.
+/// Riêng khi mọi tin đã `completed` mà chữ và ảnh đứng yên quá `im_anh` thì cũng nhả chỗ: lượt vẽ hỏng không được chặn các lượt sau
+/// tới `het_han`. Tin chưa `completed` thì vẫn chờ như cũ. Không bao giờ chờ lâu hơn lượt trước từng được phép chờ.
 async fn cho_luot_truoc(cong: &mut Cong, dd: &DoDang, nhip: Nhip) -> Result<(), Hong> {
     let (mut xong_truoc, mut truoc) = (false, None);
     let mut bat_dau_cho = None;
@@ -370,7 +374,9 @@ async fn cho_luot_truoc(cong: &mut Cong, dd: &DoDang, nhip: Nhip) -> Result<(), 
         }
         // Chữ đứng yên đủ lâu (`im`, câu dài mất hơn nửa phút mới ra chữ đầu) thì thôi chờ, kể cả khi lượt trước chưa có tin nào (soát 26/12: Muse không nhận lời nhắn, hay khách
         // ngắt ngay sau khi gửi ⇒ khoá tài khoản bị giữ tới `het_han` 300 s, chặn mọi người gọi trên tài khoản đó).
-        if !thieu_anh && ((xong && xong_truoc && !doi) || (nay - doi_cuoi >= nhip.im.max(nhip.lang * 5) && so_lan_doc >= 2 && nay - bat_dau_cho >= nhip.lang * 2)) {
+        // Thiếu ảnh nhưng mọi tin đã xong và đứng yên quá `im_anh`: ảnh không tới nữa, nhả chỗ thay vì chờ tới `het_han`.
+        let nha_thieu_anh = thieu_anh && xong && xong_truoc && !doi && so_lan_doc >= 2 && nay - doi_cuoi >= nhip.im_anh;
+        if nha_thieu_anh || (!thieu_anh && ((xong && xong_truoc && !doi) || (nay - doi_cuoi >= nhip.im.max(nhip.lang * 5) && so_lan_doc >= 2 && nay - bat_dau_cho >= nhip.lang * 2))) {
             return Ok(());
         }
         if nay >= dd.het_han {
@@ -455,6 +461,8 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
             toi_da: Duration::from_secs(3),
             tran: Duration::from_secs(6),
             gui: Duration::from_secs(1),
+            // Gần hạn 3 s của nhịp thử để bài cũ «ảnh không bao giờ tới thì chờ tới hạn» giữ nguyên nghĩa.
+            im_anh: Duration::from_millis(2800),
         }
     } else {
         Nhip {
@@ -464,6 +472,7 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
             toi_da: Duration::from_secs(300),
             tran: Duration::from_secs(1800),
             gui: Duration::from_secs(30),
+            im_anh: Duration::from_secs(60),
         }
     };
     let mw = MuseWeb {
