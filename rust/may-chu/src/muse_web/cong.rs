@@ -58,6 +58,9 @@ pub struct Cong {
     nhan: MatMa,
     ghep: Ghep,
     luong: u64,
+    /// Luồng gửi lời nhắn, đọc phản hồi xen với lịch sử.
+    luong_gui: Option<u64>,
+    pub(super) tai_khoan: String,
 }
 
 fn chuoi_id(v: &Value) -> Option<String> {
@@ -158,7 +161,7 @@ async fn bat_tay(cong: &str, cho_phep_loopback: bool, vm: &str, token: &str) -> 
     let tin2 = nhan(&mut ws).await?;
     let (tin3, gui, nhan) = bt.ket_thuc(&tin2).map_err(|_| Hong::KetNoi("bắt tay mã hoá"))?;
     ws.send(Message::binary(tin3)).await.map_err(|_| ket())?;
-    Ok(Cong { vm_id: vm.to_string(), ws, gui, nhan, ghep: Ghep::default(), luong: 1 })
+    Ok(Cong { vm_id: vm.to_string(), ws, gui, nhan, ghep: Ghep::default(), luong: 1, luong_gui: None, tai_khoan: String::new() })
 }
 
 async fn nhan(ws: &mut WebSocketStream<Box<dyn Day>>) -> Result<Vec<u8>, Hong> {
@@ -183,10 +186,13 @@ impl Cong {
             let kin = self.gui.ma_hoa(&m).map_err(|_| Hong::KetNoi("mã hoá"))?;
             timeout(han, self.ws.send(Message::binary(kin))).await.map_err(|_| Hong::GuiDo)?.map_err(|_| Hong::KetNoi("cổng máy ảo"))?;
         }
+        if dong_tu == "POST" && duong == "/chat/stream" {
+            self.luong_gui = Some(luong);
+        }
         Ok(luong)
     }
 
-    /// Gọi `GET` và đọc trọn câu trả lời JSON; khung của luồng khác thì bỏ qua.
+    /// Gọi `GET` và đọc trọn câu trả lời JSON, đồng thời nhận lỗi của lời nhắn đã gửi.
     pub async fn hoi(&mut self, duong: &str) -> Result<Value, Hong> {
         timeout(HAN_HOI, self.hoi_khong_han(duong)).await.map_err(|_| Hong::HetGio)?
     }
@@ -215,7 +221,22 @@ impl Cong {
             let kin = nhan(&mut self.ws).await?;
             let ro = self.nhan.giai_ma(&kin).map_err(|_| Hong::KetNoi("giải mã"))?;
             let tin = self.ghep.nap(&ro).map_err(|()| Hong::Dang("khung tin của Muse không đọc được"))?;
-            let Some((_, tin)) = tin.filter(|(l, _)| *l == luong) else { continue };
+            let Some((so, tin)) = tin else { continue };
+            if Some(so) == self.luong_gui {
+                let Tin::Than { trang_thai, het, .. } = tin else { return Err(Hong::KetNoi("máy ảo huỷ yêu cầu")) };
+                match trang_thai {
+                    Some(401) => return Err(Hong::Phien),
+                    Some(m) if !(200..=299).contains(&m) => return Err(Hong::Ma(m, "/chat/stream")),
+                    _ => {}
+                }
+                if het {
+                    self.luong_gui = None;
+                }
+                continue;
+            }
+            if so != luong {
+                continue;
+            }
             let Tin::Than { trang_thai, than, het } = tin else { return Err(Hong::KetNoi("máy ảo huỷ yêu cầu")) };
             ma = ma.or(trang_thai);
             if du.len() + than.len() > TRAN_THAN {
