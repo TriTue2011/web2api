@@ -511,6 +511,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn canh_ma_nen_mat_phan_hoi_sau_khi_gui_ma_van_luu_phien() {
+        use axum::http::StatusCode;
+
+        let mut b = dung("w2a.thu.mat.phan.hoi.gia.00000000001@gmail.com", "success").await;
+        b.tai_khoan(json!({"module_id": "claude-web", "dang_nhap_bang": "truc_tiep"}));
+        let gui = Arc::new(AtomicUsize::new(0));
+        let dem = gui.clone();
+        let gmail = Arc::new(AtomicUsize::new(0));
+        let hoi_sau_gui = Arc::new(AtomicUsize::new(0));
+        let hoi = hoi_sau_gui.clone();
+        let app = Router::new().fallback(move |uri: Uri| {
+            let dem = dem.clone();
+            let gmail = gmail.clone();
+            let hoi = hoi.clone();
+            async move {
+                let duong = uri.path();
+                let than = if duong.ends_with("/ma-xac-minh") {
+                    if gmail.load(Ordering::SeqCst) == 0 {
+                        return (StatusCode::UNAUTHORIZED, "{}".to_owned());
+                    }
+                    json!({"ok": true, "ma": "123456"})
+                } else if duong == "/v1/gemini-web/onboard" {
+                    json!({"ok": true, "state": "need_captcha"})
+                } else if duong.starts_with("/v1/gemini-web/") && duong.ends_with("/onboard-status") {
+                    let lan = gmail.fetch_add(1, Ordering::SeqCst);
+                    json!({"ok": true, "state": if lan == 0 { "need_captcha" } else { "success" }})
+                } else if duong.ends_with("/onboard-2fa-code") {
+                    dem.fetch_add(1, Ordering::SeqCst);
+                    return (StatusCode::OK, "phản hồi đứt".to_owned());
+                } else if duong.ends_with("/onboard-status") && dem.load(Ordering::SeqCst) != 0 {
+                    hoi.fetch_add(1, Ordering::SeqCst);
+                    json!({"ok": true, "state": "success"})
+                } else if duong.ends_with("/session") {
+                    assert!(hoi.load(Ordering::SeqCst) > 0, "phải hỏi trạng thái sau khi mất phản hồi");
+                    json!({"ok": true, "session_key": "phien-gia"})
+                } else {
+                    json!({"ok": true, "state": "need_code"})
+                };
+                (StatusCode::OK, than.to_string())
+            }
+        });
+        let l = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        doi_dich_vu(&mut b, &format!("http://{}", l.local_addr().unwrap()));
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let ban_ghi = super::super::kho_tk::tim_theo_id(&b.state.cau_hinh, b.state.bo_giai_ma.as_ref(), &b.id)
+            .unwrap().unwrap();
+        let kq = may_dang_nhap::chay_mot_luot(&b.state, &b.id, "claude-web", &ban_ghi, false).await;
+        assert!(kq.cho_2fa);
+        assert!(may_dang_nhap::lay_tin_cho_bao(&b.state, &b.id).is_some());
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while !may_dang_nhap::da_ghi_thanh_cong(&b.state, &b.id) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.expect("tác vụ nền phải lưu phiên dù người dùng đã gửi mã trước");
+        assert_eq!(gui.load(Ordering::SeqCst), 1);
+        assert!(hoi_sau_gui.load(Ordering::SeqCst) > 0);
+        let m = may_dang_nhap::doc_tep_module(&b.state, "claude-web").unwrap();
+        assert_eq!(m["phien_dang_nhap_tu_dong"][b.ncc.email]["du_lieu"]["session_key"], "phien-gia");
+    }
+
+    #[tokio::test]
     async fn canh_ma_nen_gui_hong_thi_ban_giao_nhap_tay() {
         use axum::http::StatusCode;
 

@@ -1519,7 +1519,10 @@ async fn canh_ma_nen(state: AppState, kn: KetNoi, duong: &'static Duong, ban_ghi
                         so_cua_so().remove(&id);
                         let kq = KetQuaDn { cho_2fa: true, huong_dan: huong_dan_nhap_ma(duong, &Value::Null), ..KetQuaDn::loi("cho_2fa") };
                         bao_can_nguoi(&state, &id, &ban_ghi, &kq);
-                        break;
+                        // Mất phản hồi giữa chừng: dịch vụ có thể đã nhận mã, vẫn hỏi tiếp để lưu phiên khi trang vào được.
+                        if !matches!(&gui, Err(ma) if matches!(ma.as_str(), "mat_ket_noi_dv" | "het_gio_ket_noi_dv" | "phan_hoi_dv_khong_hop_le")) {
+                            break;
+                        }
                     }
                     tu_dien = false;
                     // Đợi trang nhận mã rồi mới hỏi, không thì còn thấy trạng thái chờ mã cũ.
