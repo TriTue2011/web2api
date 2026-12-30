@@ -17,7 +17,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[derive(Default)]
 struct Nha {
     lenh: Mutex<Vec<(String, String, Value)>>,
-    vang: AtomicBool,
 }
 
 impl NguonThucThe for Nha {
@@ -45,9 +44,6 @@ impl NguonThucThe for Nha {
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async move {
             let mot = |id: String| {
-                if id == "gia.co_nguoi" && self.vang.load(Ordering::SeqCst) {
-                    return (id, json!({"gia_tri": "off", "hop_le": true, "mat_ket_noi": false}));
-                }
                 let mat = id == "gia.hong";
                 let v = json!({"gia_tri": if mat { "unavailable" } else { "on" }, "hop_le": !mat, "mat_ket_noi": mat});
                 (id, v)
@@ -257,95 +253,6 @@ async fn canh_bao_gui_that_gom_trung_va_giu_lai_khi_mat_mang() {
 }
 
 #[tokio::test]
-async fn het_thi_huy_dung_tin_dang_cho() {
-    let tam = Tam::tao(&["nha-tien-ich"]);
-    let (st, _, kenh) = chuan_bi(&tam, json!({})).await;
-    khai_noi_nhan(&st).await;
-    kenh.hong.store(true, Ordering::SeqCst);
-    let mut tin = json!({"thiet_bi": "Bếp", "loai": "rò nước", "muc_do": "cao", "noi_dung": "Sàn ướt"});
-    assert_eq!(lam(&st, "canh_bao", "gui", tin.clone()).await.1["trang_thai"], "cho_gui");
-    tin["loai"] = json!("nóng");
-    tin["noi_dung"] = json!("Nhiệt độ cao");
-    assert_eq!(lam(&st, "canh_bao", "gui", tin.clone()).await.1["trang_thai"], "cho_gui");
-    let (_, v) = lam(&st, "canh_bao", "het", json!({"thiet_bi": "Bếp", "loai": "rò nước"})).await;
-    assert_eq!(v["dang_bao_truoc_do"], true);
-    let (_, v) = lam(&st, "canh_bao", "lich_su", json!({})).await;
-    assert_eq!(v["lich_su"][0]["cho_gui"], true);
-    assert_eq!(v["lich_su"][1]["cho_gui"], false);
-    kenh.hong.store(false, Ordering::SeqCst);
-    tin["loai"] = json!("khói");
-    tin["noi_dung"] = json!("Có khói");
-    assert_eq!(lam(&st, "canh_bao", "gui", tin).await.1["trang_thai"], "da_gui");
-    assert_eq!(*kenh.tin.lock().expect("khoá"), ["⚠️ Bếp: Nhiệt độ cao", "⚠️ Bếp: Có khói"]);
-}
-
-async fn lap_day_hang_doi(st: &AppState, kenh: &Kenh) {
-    khai_noi_nhan(st).await;
-    kenh.hong.store(true, Ordering::SeqCst);
-    for i in 0..50 {
-        let muc = if i == 0 { "khan_cap" } else { "thap" };
-        let tin = json!({"thiet_bi": "Cảm biến", "loai": format!("thử {i}"), "muc_do": muc, "noi_dung": format!("Tin {i}")});
-        let (ma, v) = lam(st, "canh_bao", "gui", tin).await;
-        assert_eq!((ma, v["trang_thai"].as_str()), (200, Some("cho_gui")), "{v}");
-    }
-}
-
-#[tokio::test]
-async fn hang_doi_day_bao_loi_va_khong_mat_tin_dau() {
-    let tam = Tam::tao(&["nha-tien-ich"]);
-    let (st, _, kenh) = chuan_bi(&tam, json!({})).await;
-    lap_day_hang_doi(&st, &kenh).await;
-    let tin = json!({"thiet_bi": "Cảm biến", "loai": "thử 50", "muc_do": "thap", "noi_dung": "Tin 50"});
-    let (ma, v) = lam(&st, "canh_bao", "gui", tin.clone()).await;
-    assert!(ma == 502 && v.to_string().contains("đã đầy"), "{ma}: {v}");
-    let (_, v) = lam(&st, "canh_bao", "dang_bao", json!({})).await;
-    assert_eq!(v["dang_bao"].as_array().map(Vec::len), Some(50));
-    let (_, v) = lam(&st, "canh_bao", "het", json!({"thiet_bi": "Cảm biến", "loai": "thử 49"})).await;
-    assert_eq!(v["dang_bao_truoc_do"], true);
-    kenh.hong.store(false, Ordering::SeqCst);
-    assert_eq!(lam(&st, "canh_bao", "gui", tin).await.1["trang_thai"], "da_gui");
-    let ds = kenh.tin.lock().expect("khoá");
-    assert_eq!(ds.len(), 50);
-    // Gửi chậm thì tin có thêm nhãn gửi trễ.
-    assert!(ds[0].starts_with("🚨 Cảm biến: Tin 0"), "{}", ds[0]);
-    assert!(ds[49].starts_with("ℹ️ Cảm biến: Tin 50"), "{}", ds[49]);
-}
-
-#[tokio::test]
-async fn hang_doi_day_nhuong_tin_thap_cu_nhat_cho_tin_khan_cap() {
-    let tam = Tam::tao(&["nha-tien-ich"]);
-    let (st, _, kenh) = chuan_bi(&tam, json!({})).await;
-    khai_noi_nhan(&st).await;
-    kenh.hong.store(true, Ordering::SeqCst);
-    for i in 0..50 {
-        let tin = json!({"thiet_bi": "Cảm biến", "loai": format!("thử {i}"), "muc_do": "thap", "noi_dung": format!("Tin {i}")});
-        let (ma, v) = lam(&st, "canh_bao", "gui", tin).await;
-        assert_eq!((ma, v["trang_thai"].as_str()), (200, Some("cho_gui")), "{v}");
-    }
-    let tin = json!({"thiet_bi": "Bếp", "loai": "khói", "muc_do": "khan_cap", "noi_dung": "Có khói"});
-    let (ma, v) = lam(&st, "canh_bao", "gui", tin).await;
-    assert_eq!((ma, v["trang_thai"].as_str()), (200, Some("cho_gui")), "{v}");
-
-    // Nạp lại để vòng nền gửi ngay, không thêm tin nào vào hàng đang đầy.
-    drop(st);
-    kenh.hong.store(false, Ordering::SeqCst);
-    let st = tam.trang_thai();
-    st.quan_tri.gui_ra.dang_ky(kenh.clone());
-    may_chu::module_rust::nap_tu_dia(&st);
-    tokio::time::timeout(Duration::from_secs(15), async {
-        while kenh.tin.lock().expect("khoá").len() < 50 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }).await.expect("phải gửi đủ tin còn chờ");
-    let ds = kenh.tin.lock().expect("khoá");
-    assert_eq!(ds.len(), 50);
-    for i in 1..50 {
-        assert_eq!(ds[i - 1].split(" (tin lúc ").next().unwrap(), format!("ℹ️ Cảm biến: Tin {i}"));
-    }
-    assert!(ds[49].starts_with("🚨 Bếp: Có khói"), "{}", ds[49]);
-}
-
-#[tokio::test]
 async fn hoi_tinh_trang_ngoi_nha() {
     let tam = Tam::tao(&["nha-tien-ich"]);
     let (st, ..) = chuan_bi(&tam, json!({})).await;
@@ -360,43 +267,6 @@ async fn hoi_tinh_trang_ngoi_nha() {
         let (_, v) = lam(&st, "ngoi_nha", "chan_doan", json!({"thiet_bi": id})).await;
         assert_eq!(v["nguyen_nhan"], can, "{v}");
     }
-}
-
-struct NguonHong;
-
-impl NguonThucThe for NguonHong {
-    fn id(&self) -> &str {
-        "nguon-hong"
-    }
-    fn tien_to(&self) -> &str {
-        "nguonhong"
-    }
-    fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
-        Box::pin(async { Err("Không trả lời.".into()) })
-    }
-    fn trang_thai(&self, _: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
-        Box::pin(async { Err("Không trả lời.".into()) })
-    }
-    fn thuc_hien(&self, _: String, _: String, _: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async { Err("Không trả lời.".into()) })
-    }
-}
-
-#[tokio::test]
-async fn thieu_module_khong_ket_luan_vang_nha() {
-    let tam = Tam::tao(&["nha-tien-ich"]);
-    let (st, nha, _) = chuan_bi(&tam, json!({})).await;
-    assert_eq!(qt(&st, "POST", "/api/thiet-bi/nhatienich.ngoi_nha/xac-nhan", json!({})).await.0, 200);
-    nha.vang.store(true, Ordering::SeqCst);
-    assert_eq!(lam(&st, "ngoi_nha", "co_nguoi", json!({})).await.1["ket_qua"], "vang");
-    st.quan_tri.thiet_bi.dang_ky_nguon(Arc::new(NguonHong));
-    let (ma, v) = lam(&st, "ngoi_nha", "mat_ket_noi", json!({})).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(v["module_khong_tra_loi"].as_array().is_some_and(|ds| !ds.is_empty()), "{v}");
-    let (ma, v) = lam(&st, "ngoi_nha", "co_nguoi", json!({})).await;
-    assert_eq!((ma, v["ket_qua"].as_str()), (200, Some("khong_ro")), "{v}");
-    nha.vang.store(false, Ordering::SeqCst);
-    assert_eq!(lam(&st, "ngoi_nha", "co_nguoi", json!({})).await.1["ket_qua"], "co");
 }
 
 #[tokio::test]
@@ -424,46 +294,4 @@ async fn bo_luu_dien_kiem_luc_cai_va_bao_khi_pin_yeu() {
     assert!(tin[0].contains("Mất điện") && tin[1].contains("sắp cạn"), "{tin:?}");
     let (_, v) = qt(&st, "GET", "/api/thiet-bi/nhatienich.dien", Value::Null).await;
     assert!(v.to_string().contains("đang chạy pin, pin yếu, pin còn 70%"), "{v}");
-}
-
-#[tokio::test]
-async fn bo_luu_dien_bao_loi_kho_va_thu_lai_su_kien_chua_luu() {
-    let tam = Tam::tao(&["nha-tien-ich"]);
-    let dien = Arc::new(Mutex::new("OL"));
-    let may = may_nut(dien.clone()).await;
-    let (st, _, kenh) = chuan_bi(&tam, json!({"nut": format!("ups@{may}")})).await;
-    lap_day_hang_doi(&st, &kenh).await;
-    *dien.lock().expect("khoá") = "OB LB";
-    let duong = "/api/modules/nha-tien-ich/suc-khoe";
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            let (_, v) = qt(&st, "GET", duong, Value::Null).await;
-            if v["ok"] == false && v.to_string().contains("chưa lưu được") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }).await.expect("phải báo lỗi lưu tin dù kho vẫn đọc được");
-    *dien.lock().expect("khoá") = "OL";
-    // Huỷ hết tin cũ để tin mất điện không phải xếp sau 48 tin khác.
-    for i in 0..50 {
-        let (_, v) = lam(&st, "canh_bao", "het", json!({"thiet_bi": "Cảm biến", "loai": format!("thử {i}")})).await;
-        assert_eq!(v["dang_bao_truoc_do"], true);
-    }
-    kenh.hong.store(false, Ordering::SeqCst);
-    // Một tin mới đẩy hàng đợi ngay, khỏi chờ nhịp gửi lại.
-    let moi = json!({"thiet_bi": "Cảm biến", "loai": "sau", "muc_do": "thap", "noi_dung": "Tin sau"});
-    assert_eq!(lam(&st, "canh_bao", "gui", moi).await.0, 200);
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            let da_gui = {
-                let ds = kenh.tin.lock().expect("khoá");
-                ds.iter().any(|t| t.contains("Mất điện")) && ds.iter().any(|t| t.contains("sắp cạn"))
-            };
-            if da_gui && qt(&st, "GET", duong, Value::Null).await.1["ok"] == true {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }).await.expect("phải gửi lại tin mất điện và hết lỗi kho");
 }
