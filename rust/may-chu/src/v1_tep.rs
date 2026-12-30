@@ -171,18 +171,10 @@ async fn xu_ly(state: &AppState, req: Request, duong: DuongTep) -> Response {
         )
         .into_response();
     };
-    let mut yc = match doc(&parts.headers, than).await {
+    let yc = match doc(&parts.headers, than).await {
         Ok(yc) => yc,
         Err(e) => return e.into_response(),
     };
-    for (ten, gia_tri) in &mut yc.truong {
-        if ten == "model" {
-            *gia_tri = match snap.model_chay(gia_tri) {
-                Ok(model) => model,
-                Err((ma, code, tin)) => return LoiApi::new(ma, tin, None, Some(code)).into_response(),
-            };
-        }
-    }
 
     let (id, tien_to) = match chon_va_kiem(
         &danh_tinh,
