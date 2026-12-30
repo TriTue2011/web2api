@@ -2086,6 +2086,14 @@ async fn dan_lai_token_bi_tu_choi_van_bao_loi_va_khong_doi_lai() {
     assert!(!v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").is_empty());
     assert_eq!(g.lam_moi.lock().expect("lock").len(), 1);
     assert_eq!(kho_that(t.path())["tai_khoan"], json!([]));
+    // Token chết dán tay thẳng vào cũng phải ghi dấu: dán lần hai không gửi lại.
+    for _ in 0..2 {
+        let (st, v) = api(&app, Method::POST, "/api/modules/openaicodex/cai", Some(KHOA_QT_GIA),
+            json!({"cau_hinh":{"refresh_token":{"them":["rt-gia-chet-dan-tay"]}}})).await;
+        assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
+    }
+    assert_eq!(g.lam_moi.lock().expect("lock").len(), 2);
+    assert_eq!(kho_that(t.path())["hat_giong_bi_tu_choi"].as_array().expect("từ chối").len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2149,7 +2157,8 @@ async fn be_day_dan_lai_token_khong_bao_thanh_cong_hay_doi_lai() {
         assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
         let loi = v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do");
         assert!(loi.contains("Đã đủ"), "{loi}");
-        assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI);
+        assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI + 1);
+        assert!(kho_that(t.path()).to_string().contains("rt-gia-vuot-so-moi"));
     }
     assert_eq!(g.lam_moi.lock().expect("lock").len(), truoc + 1);
     let app = app_that(t.path());
@@ -2158,7 +2167,7 @@ async fn be_day_dan_lai_token_khong_bao_thanh_cong_hay_doi_lai() {
     assert_eq!((st, &v["ok"]), (StatusCode::BAD_REQUEST, &json!(false)), "{v}");
     assert!(v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").contains("Đã đủ"));
     assert_eq!(g.lam_moi.lock().expect("lock").len(), truoc + 1);
-    assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI);
+    assert_eq!(kho_that(t.path())["tai_khoan"].as_array().expect("ds").len(), TOI_DA_MOI_LOAI + 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
