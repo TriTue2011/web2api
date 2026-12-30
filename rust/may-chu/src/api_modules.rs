@@ -2262,6 +2262,25 @@ pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<St
         Ok(c) => c,
         Err(e) => return loi_kho(e),
     };
+    // Khoá quản trị tự gõ trong thân yêu cầu, lấy TRƯỚC lần trộn đầu
+    // tiên với khoá đã lưu: mảng, chuỗi, hoặc phần «them»; «giu» không
+    // tính. Sau khi trộn không còn phân biệt được khoá tự gõ với khoá cũ.
+    let khoa_tu_go: Vec<String> = if dung_khoa_api {
+        let mut ds: Vec<String> = Vec::new();
+        for truong in ["api_keys", "api_key"] {
+            if let Some(v) = cau_hinh_moi.get(truong) {
+                let phan = if v.is_object() { &v["them"] } else { v };
+                for k in crate::chuyen_tiep_openai::ds_khoa(phan) {
+                    if !ds.contains(&k) {
+                        ds.push(k);
+                    }
+                }
+            }
+        }
+        ds
+    } else {
+        Vec::new()
+    };
     let cu = cau_hinh.day_du();
     if let Err(e) = cau_hinh.ghep(cau_hinh_moi, kieu) {
         return loi_resp(loi_bad_request(e, "invalid_request"));
@@ -2296,7 +2315,7 @@ pub(crate) async fn cai_module(state: &AppState, id: &str, cau_hinh_moi: &Map<St
     let mut tung_khoa = Vec::new();
     let mut ncc_moi = None;
     if dung_khoa_api {
-        let kiem = module_dung_san::kiem(&state.cau_hinh, id, &cu, &cau_hinh.day_du()).await;
+        let kiem = module_dung_san::kiem(&state.cau_hinh, id, &cu, &cau_hinh.day_du(), &khoa_tu_go).await;
         tung_khoa = kiem.tung_khoa;
         match kiem.kq {
             Ok((ncc, ghi_de)) => {
@@ -2488,7 +2507,19 @@ async fn api_go_module(
 
         let la_tu_xa = match tim_ban_ghi_tu_xa(&state.cau_hinh.data_dir, &id) {
             Ok(Some(_)) => true,
-            Ok(None) => false,
+            // Bản ghi đã mất nhưng còn dấu chờ xoá: dọn bí mật sót qua
+            // xoa_tu_xa trước nhánh catalog, không dấu thì đi tiếp như cũ.
+            Ok(None) => match kho_module::xoa_tu_xa(&state.cau_hinh.data_dir, &id) {
+                Ok(da_don) => da_don,
+                Err(e) => {
+                    return loi_resp(LoiApi::new(
+                        500_u16,
+                        format!("Không xoá được module từ xa: {e}"),
+                        Some("server_error"),
+                        Some("store_unreadable"),
+                    ));
+                }
+            },
             Err(e) => {
                 return loi_resp(LoiApi::new(
                     500_u16,
@@ -2611,14 +2642,17 @@ async fn api_go_module(
     };
 
     module_rust::go(&state, &id);
-    state.nguon_git.da_go(&state.cau_hinh, &id);
+    let chua_luu = state.nguon_git.da_go(&state.cau_hinh, &id).is_err().then_some(
+        "Đã gỡ nhưng chưa lưu được dấu đã gỡ: khởi động lại máy chủ thì module có thể tự cài lại.",
+    );
 
     match kq_go {
-        LoaiGo::TuXa => json_ok(json!({ "ok": true, "id": id, "loai": "tu_xa" })),
+        LoaiGo::TuXa => json_ok(json!({ "ok": true, "id": id, "loai": "tu_xa", "canh_bao": chua_luu })),
         LoaiGo::Anh => json_ok(json!({
             "ok": true,
             "id": id,
             "ghi_chu": "đã gỡ cấu hình; mã đi kèm ảnh vẫn còn",
+            "canh_bao": chua_luu,
         })),
         LoaiGo::DuLieu {
             hoi_giu_phu_thuoc,
@@ -2628,8 +2662,11 @@ async fn api_go_module(
             let rac_hien = rac.display().to_string();
             let don = tokio::task::spawn_blocking(move || fs::remove_dir_all(&rac)).await;
             let canh_bao = match don {
-                Ok(Ok(())) => Value::Null,
-                _ => json!(format!("Chưa dọn được thư mục rác {rac_hien}, cần xoá tay.")),
+                Ok(Ok(())) => json!(chua_luu),
+                _ => {
+                    let rac = format!("Chưa dọn được thư mục rác {rac_hien}, cần xoá tay.");
+                    json!(chua_luu.map_or(rac.clone(), |c| format!("{rac} {c}")))
+                }
             };
             json_ok(json!({
                 "ok": true,
@@ -3315,8 +3352,16 @@ fn nhom_cua_model(item: &Value) -> String {
     "chat".to_string()
 }
 
-fn them_model_bo_sung_vao_raw(data_dir: &Path, id: &str, tien_to: &str, raw: &mut Vec<Value>) {
-    let bo_sung = kho_module::doc_model_bo_sung(data_dir, id);
+fn loi_kho_model_bo_sung(e: String) -> LoiApi {
+    LoiApi::new(
+        500_u16,
+        format!("Không đọc được model bổ sung: {e}"),
+        Some("server_error"),
+        Some("store_unreadable"),
+    )
+}
+
+fn them_model_bo_sung_vao_raw(bo_sung: &[Value], tien_to: &str, raw: &mut Vec<Value>) {
     let mut da_co: BTreeSet<String> = raw
         .iter()
         .filter_map(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
@@ -3345,6 +3390,11 @@ fn them_model_bo_sung_vao_raw(data_dir: &Path, id: &str, tien_to: &str, raw: &mu
 }
 
 async fn lay_raw_models_module(state: &AppState, id: &str) -> Result<Vec<Value>, LoiApi> {
+    let bo_sung = kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, id)
+        .map_err(loi_kho_model_bo_sung)?;
+    let them_model_bo_sung_vao_raw = |_: &Path, _: &str, tien_to: &str, raw: &mut Vec<Value>| {
+        them_model_bo_sung_vao_raw(&bo_sung, tien_to, raw);
+    };
     if let Some(ncc) = state.nha_cung_cap.tim(id) {
         let tien_to = ncc.tien_to();
         let mut raw: Vec<Value> = ncc
@@ -3984,7 +4034,10 @@ async fn api_model_bo_sung(
     }
 
     if *req.method() == Method::GET {
-        let ds = kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, &id);
+        let ds = match kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, &id) {
+            Ok(ds) => ds,
+            Err(e) => return loi_resp(loi_kho_model_bo_sung(e)),
+        };
         return json_ok(json!({
             "id": id,
             "models": ds,
@@ -4005,7 +4058,12 @@ async fn api_model_bo_sung(
             .unwrap_or_else(|e| e.into_inner());
         match kho_module::kiem_va_luu_model_bo_sung(&state.cau_hinh.data_dir, &id, &than) {
             Ok(d) => d,
-            Err(msg) => return loi_resp(loi_bad_request(msg, "invalid_request")),
+            Err(msg) => {
+                if let Err(e) = kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, &id) {
+                    return loi_resp(loi_kho_model_bo_sung(e));
+                }
+                return loi_resp(loi_bad_request(msg, "invalid_request"));
+            }
         }
     };
 
