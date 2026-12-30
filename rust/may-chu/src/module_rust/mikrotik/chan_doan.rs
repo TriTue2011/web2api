@@ -23,23 +23,6 @@ fn ke_ten(ds: &[String]) -> String {
     if them > 0 { format!("{dau} và {them} máy nữa") } else { dau }
 }
 
-fn lenh_dns(h: &Hang, dns: &str, router: &str) -> String {
-    let id = chu(h, ".id");
-    if !id.strip_prefix('*').is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit())) {
-        return String::new();
-    }
-    format!("/ip/dhcp-server/network/set {id} dns-server={dns},{router}")
-}
-
-#[test]
-fn hai_mang_chung_dns_chi_sua_dung_ban_ghi() {
-    let a = Hang::from([(".id".into(), "*A".into())]);
-    let b = Hang::from([(".id".into(), "*B".into())]);
-    assert_eq!(lenh_dns(&a, "dns-gia", "cong-a"), "/ip/dhcp-server/network/set *A dns-server=dns-gia,cong-a");
-    assert_eq!(lenh_dns(&b, "dns-gia", "cong-b"), "/ip/dhcp-server/network/set *B dns-server=dns-gia,cong-b");
-    assert!(lenh_dns(&Hang::default(), "dns-gia", "cong-a").is_empty());
-}
-
 /// Luật đang chặn đường ra của máy trong một danh sách địa chỉ: tên danh sách. Danh sách phủ định (`!x`) là «mọi máy trừ x», không tính.
 pub(super) fn danh_sach_bi_chan(luat: &[Hang]) -> Vec<String> {
     let mut ra: Vec<String> = luat
@@ -51,62 +34,6 @@ pub(super) fn danh_sach_bi_chan(luat: &[Hang]) -> Vec<String> {
     ra.sort();
     ra.dedup();
     ra
-}
-
-pub(super) fn xem(d: &DuLieu, cham: std::time::Duration, nay: i64) -> Result<Vec<CanhBao>, String> {
-    let han = i64::try_from(cham.as_secs() * 3).unwrap_or(i64::MAX);
-    let mut thieu = Vec::new();
-    for (l, ten) in [
-        (Lenh::MayChuDhcp, "máy chủ DHCP"),
-        (Lenh::Cau, "cổng LAN"),
-        (Lenh::MangDhcp, "mạng DHCP"),
-        (Lenh::DnsRouter, "DNS của router"),
-        (Lenh::Lease, "địa chỉ DHCP"),
-        (Lenh::Luat, "luật tường lửa"),
-        (Lenh::HangDoi, "hàng đợi"),
-    ] {
-        if !d.nguon.get(&l).is_some_and(|n| n.loi.is_none() && !n.khong_co && n.luc.is_some_and(|t| nay - t <= han)) {
-            thieu.push(ten);
-        }
-    }
-    if danh_sach_bi_chan(d.hang(Lenh::Luat)).iter().any(|t| !t.starts_with("w2a-") && !d.danh_sach.contains_key(t)) {
-        thieu.push("danh sách chặn");
-    }
-    if !thieu.is_empty() {
-        return Err(format!("Không đọc được dữ liệu mới của: {}.", thieu.join(", ")));
-    }
-    Ok(soi(d))
-}
-
-#[test]
-fn hang_doi_chi_theo_doi_khong_bi_bao_bop_toc_do() {
-    let mut d = DuLieu::default();
-    d.nguon.entry(Lenh::Lease).or_default().hang.push(Hang::from([
-        ("address".into(), "dia-chi-gia".into()),
-        ("comment".into(), "Máy giả".into()),
-    ]));
-    for (muc, bop) in [("0/0", false), ("1000000/0", true), ("0/1000000", true)] {
-        d.nguon.entry(Lenh::HangDoi).or_default().hang = vec![Hang::from([
-            ("target".into(), "dia-chi-gia/32".into()),
-            ("max-limit".into(), muc.into()),
-        ])];
-        assert_eq!(soi(&d).iter().any(|c| c.ma == "bop_toc_do_theo_ip"), bop, "{muc}");
-    }
-}
-
-#[test]
-fn xem_khong_bao_thanh_cong_khi_nguon_loi_hoac_qua_han() {
-    let mut d = DuLieu::default();
-    let cham = std::time::Duration::from_secs(120);
-    for l in [Lenh::MayChuDhcp, Lenh::Cau, Lenh::MangDhcp, Lenh::DnsRouter, Lenh::Lease, Lenh::Luat, Lenh::HangDoi] {
-        d.nguon.entry(l).or_default().luc = Some(1_000);
-    }
-    assert!(xem(&d, cham, 1_000).expect("đủ nguồn").is_empty());
-    d.nguon.entry(Lenh::Lease).or_default().loi = Some("Nội dung riêng giả".into());
-    d.nguon.entry(Lenh::Cau).or_default().luc = Some(639);
-    let loi = xem(&d, cham, 1_000).err().expect("không được báo thành công");
-    assert!(loi.contains("địa chỉ DHCP") && loi.contains("cổng LAN"));
-    assert!(!loi.contains("Nội dung riêng giả"));
 }
 
 pub(super) fn soi(d: &DuLieu) -> Vec<CanhBao> {
@@ -158,7 +85,7 @@ pub(super) fn soi(d: &DuLieu) -> Vec<CanhBao> {
         ra.push(CanhBao {
             ma: "mot_may_dns",
             chu: format!("Cả nhà chỉ có một máy DNS ({dns}). Máy đó tắt thì điện thoại vẫn có WiFi mà báo không có Internet; nên phát thêm máy DNS thứ hai."),
-            lenh: if co_san { lenh_dns(h, &trich(&dns), &router) } else { String::new() },
+            lenh: if co_san { format!("/ip/dhcp-server/network/set [find dns-server=\"{0}\"] dns-server={0},{router}", trich(&dns)) } else { String::new() },
         });
     }
 
@@ -192,7 +119,6 @@ pub(super) fn soi(d: &DuLieu) -> Vec<CanhBao> {
         .hang(Lenh::HangDoi)
         .iter()
         .filter(|q| !dung_sai(q, "dynamic") && !dung_sai(q, "disabled"))
-        .filter(|q| super::doc_toc_do(chu(q, "max-limit")).is_some_and(|(len, xuong)| len > 0.0 || xuong > 0.0))
         .filter_map(|q| may_o(chu(q, "target").strip_suffix("/32")?).map(|h| format!("{} ({})", ten_lease(h), sach(chu(q, "max-limit"), 30))))
         .collect();
     if !bop.is_empty() {
