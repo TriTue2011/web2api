@@ -93,6 +93,19 @@ fn ke_nguoi(ds: &[Value]) -> String {
     if chu.is_empty() { "không thấy khuôn mặt nào".into() } else { chu.join(", ") }
 }
 
+fn mo_ta_camera(ds: Result<Vec<String>, String>) -> String {
+    match ds {
+        Err(e) => e,
+        Ok(ds) if ds.is_empty() => "Chưa có camera nào chụp được: cài module Camera nhà và bật «cho AI xem».".into(),
+        Ok(ds) => format!("Các camera chụp được: {}.", ds.join(", ")),
+    }
+}
+
+/// Lấy lượt ngay, không xếp hàng: lượt chờ vẫn giữ ảnh base64 trong bộ nhớ mà không có trần số lượt chờ.
+fn lay_luot(cho: &Semaphore) -> Result<tokio::sync::SemaphorePermit<'_>, String> {
+    cho.try_acquire().map_err(|_| "Đang có đủ lượt xem ảnh cùng lúc; thử lại sau ít giây.".to_string())
+}
+
 /// So tên không phân biệt hoa thường và dấu tiếng Việt.
 fn khoa_ten(ten: &str) -> String {
     ten.to_lowercase().chars().filter_map(|c| Some(match c {
@@ -148,9 +161,9 @@ impl NhinNha {
     }
 
     async fn cac_camera(&self) -> String {
-        let co = self.camera_chup_duoc().await.unwrap_or_default();
-        let ds: Vec<String> = co.iter().map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), m["ten"].as_str().unwrap_or(""))).collect();
-        if ds.is_empty() { "Chưa có camera nào chụp được: cài module Camera nhà và bật «cho AI xem».".into() } else { format!("Các camera chụp được: {}.", ds.join(", ")) }
+        // Đọc hỏng khác với chưa có camera: không khuyên cài module khi lỗi nằm ở việc đọc danh sách.
+        let ds = self.camera_chup_duoc().await.map(|co| co.iter().map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), m["ten"].as_str().unwrap_or(""))).collect());
+        mo_ta_camera(ds)
     }
 
     /// Ảnh người dùng gửi, hoặc chụp ngay từ camera của nhà.
@@ -178,7 +191,7 @@ impl NhinNha {
     }
 
     async fn quet(&self, ts: &Map<String, Value>, nhan_mat: bool) -> Result<(Value, String), String> {
-        let _giu = self.cho.acquire().await.map_err(|_| "đã dừng")?;
+        let _giu = lay_luot(&self.cho)?;
         let anh = tokio::time::timeout(HET_GIO, self.lay_anh(ts)).await.map_err(|_| "Quá hạn lấy ảnh.")??;
         // Lấy mốc khi đã nhận ảnh, trước khi quét.
         let luc = ghi_iso_utc_secs(unix_now_secs());
@@ -338,6 +351,20 @@ mod tests {
         let v = NhinNha::ket_qua_tim(vec![tot]).expect("xem được hết");
         assert_eq!(v["ok"], true);
         assert!(v.get("khong_day_du").is_none());
+    }
+
+    #[test]
+    fn loi_doc_camera_khong_bien_thanh_chua_co_camera() {
+        assert_eq!(mo_ta_camera(Err("Không đọc được danh sách camera.".into())), "Không đọc được danh sách camera.");
+        assert!(mo_ta_camera(Ok(Vec::new())).contains("Chưa có camera"));
+        assert!(mo_ta_camera(Ok(vec!["cam.cong (Cổng)".into()])).contains("cam.cong"));
+    }
+
+    #[test]
+    fn het_luot_xem_anh_thi_bao_ban_thay_vi_xep_hang() {
+        let cho = Semaphore::new(1);
+        let _giu = lay_luot(&cho).expect("lượt đầu");
+        assert!(lay_luot(&cho).is_err());
     }
 }
 
