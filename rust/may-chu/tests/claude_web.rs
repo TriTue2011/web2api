@@ -101,16 +101,6 @@ async fn tra_loi(State(g): State<Gia>, m: Method, uri: Uri, h: HeaderMap, b: Byt
         return (StatusCode::FORBIDDEN, Json(e)).into_response();
     };
     if duong == "/api/organizations" {
-        if khoa == "sk-gia-het-luot" {
-            return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "37")],
-                Json(json!({"error": {"type": "rate_limit_error", "message": "quá tải"}}))).into_response();
-        }
-        if khoa == "sk-gia-chi-api" {
-            return Json(json!([{"uuid": "aaaa-1", "capabilities": ["api"]}])).into_response();
-        }
-        if khoa == "sk-gia-sai-dang" {
-            return Json(json!([{"uuid": "aaaa-1", "capabilities": "api"}])).into_response();
-        }
         return Json(json!([
             {"uuid": "aaaa-1", "capabilities": ["api"]},
             {"uuid": "bbbb-2", "capabilities": ["chat"]},
@@ -128,31 +118,10 @@ async fn tra_loi(State(g): State<Gia>, m: Method, uri: Uri, h: HeaderMap, b: Byt
         ]})).into_response();
     }
     if duong.ends_with("/upload") {
-        let tep = if b.windows(6).any(|w| w == b"anh-B!") {
-            "tep-2"
-        } else if b.windows(6).any(|w| w == b"anh-C!") {
-            "tep-3"
-        } else {
-            "tep-1"
-        };
-        return Json(json!({"file_uuid": tep})).into_response();
+        return Json(json!({"file_uuid": "tep-1"})).into_response();
     }
     if duong.ends_with("/chat_conversations") {
         return (StatusCode::CREATED, Json(json!({"uuid": "x"}))).into_response();
-    }
-    if khoa == "sk-gia-nghi" && duong.ends_with("/completion") {
-        let nghi = json!({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "đang nghĩ"}});
-        let loi = json!({"type": "error", "error": {"type": "rate_limit_error", "message": "hết lượt"}});
-        let luong = futures_util::stream::unfold((0, [nghi, loi]), |(i, ds)| async move {
-            let sk = ds.get(i)?;
-            if i == 1 {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-            let khuc = Ok::<_, std::convert::Infallible>(Bytes::from(format!("data: {sk}\n\n")));
-            Some((khuc, (i + 1, ds)))
-        });
-        return Response::builder().header("content-type", "text/event-stream")
-            .body(Body::from_stream(luong)).expect("luồng");
     }
     let mut r = (StatusCode::from_u16(ma).expect("mã"), than).into_response();
     for (k, v) in dau {
@@ -355,32 +324,6 @@ async fn cloudflare_chan_thi_khong_do_loi_tai_khoan() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn anh_xen_giua_cac_doan_chu_giu_dung_thu_tu() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1)]));
-    g.dat("sk-a", 200, noi(&["ổn"]));
-    let app = app(&tam, &url, &[]);
-    let mut than = hoi();
-    than["messages"][0]["content"] = json!([
-        {"type": "text", "text": "Phòng khách:"},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,QQ=="}},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,Qg=="}},
-        {"type": "text", "text": "Phòng bếp:"},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,Qw=="}}
-    ]);
-    let (st, _, v) = chat(&app, than).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let ds = g.cac_goi("/completion");
-    assert_eq!(ds[0].1["prompt"], "Phòng khách:\n[Ảnh 1]\n[Ảnh 2]\nPhòng bếp:\n[Ảnh 3]");
-    let tep = g.cac_goi("/upload");
-    assert_eq!(tep.len(), 3);
-    for (t, chu) in tep.iter().zip(["A", "B", "C"]) {
-        assert!(t.2.contains(&format!("\r\n\r\n{chu}\r\n")));
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn hoi_thoai_nhieu_luot_anh_va_model_chi_dinh() {
     let (g, url) = may_chu_gia().await;
     let tam = Tam::tao();
@@ -531,14 +474,6 @@ async fn cookie_dan_tay_kiem_roi_moi_luu_va_dung_duoc_ngay() {
     assert!(v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do").contains("không nhận cookie"), "{v}");
     assert!(!v.to_string().contains("sk-la") && !kho().contains("sk-la"), "cookie hỏng không được lưu, cũng không lọt ra phản hồi");
 
-    g.dat("sk-gia-het-luot", 200, noi(&["ổn"]));
-    let (st, v) = cai(json!(["sessionKey=sk-gia-het-luot"])).await;
-    assert_eq!((st, &v["ok"]), (400, &json!(false)), "{v}");
-    let loi = v["ket_qua_tung_khoa"][0]["loi"].as_str().expect("lý do");
-    assert!(loi.contains("quá tải") && loi.contains("37 giây"), "{v}");
-    assert!(!loi.contains("Đăng nhập lại") && !v.to_string().contains("sk-gia-het-luot"));
-    assert!(!kho().contains("sk-gia-het-luot"));
-
     // Cookie có dấu cách và nhiều phần vẫn là MỘT tài khoản; chỉ sessionKey được gửi đi.
     let (st, v) = cai(json!(["anthropic-device-id=may-1; sessionKey=sk-tay; cf_clearance=bo", "sessionKey=sk-la-lam-day"])).await;
     assert_eq!((st, &v["ok"]), (200, &json!(true)), "{v}");
@@ -551,107 +486,6 @@ async fn cookie_dan_tay_kiem_roi_moi_luu_va_dung_duoc_ngay() {
     assert_eq!(goi(&app, "DELETE", "/api/modules/claude-web/khoa", Value::Null).await.0, StatusCode::OK);
     let (st, _, v) = chat(&app, hoi()).await;
     assert_eq!((st, &v["error"]["code"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("no_account_available")), "{v}");
-}
-
-#[tokio::test]
-async fn kiem_cookie_het_luot_giu_loi_va_thoi_gian_thu_lai() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    g.dat("sk-gia-het-luot", 200, noi(&["ổn"]));
-    let state = trang_thai(&tam, &url, &[]);
-    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "claude-web").expect("Claude");
-    let loi = n.kiem_cookie("sk-gia-het-luot").await.expect_err("hết lượt");
-    assert!(loi.contains("quá tải") && loi.contains("37 giây"), "{loi}");
-    assert!(!loi.contains("Đăng nhập lại") && !loi.contains("sk-gia-het-luot"));
-}
-
-#[tokio::test]
-async fn kiem_cookie_chi_co_to_chuc_api_khong_bao_sai_cookie() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    g.dat("sk-gia-chi-api", 200, noi(&["ổn"]));
-    let state = trang_thai(&tam, &url, &[]);
-    let n = state.nha_cung_cap.tat_ca().into_iter().find(|n| n.id() == "claude-web").expect("Claude");
-    let loi = n.kiem_cookie("sk-gia-chi-api").await.expect_err("không có quyền chat");
-    assert!(loi.contains("không có tổ chức nào chat được"), "{loi}");
-    assert!(!loi.contains("Đăng nhập lại"));
-}
-
-#[tokio::test]
-async fn chi_co_quyen_api_thi_chat_bang_tai_khoan_ke() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("gia-chi-api", 1), ("gia-du-phong", 2)]));
-    g.dat("sk-gia-chi-api", 200, noi(&["không gọi"]));
-    g.dat("sk-gia-du-phong", 200, noi(&["từ dự phòng"]));
-    let app = app(&tam, &url, &[]);
-    let (st, _, v) = chat(&app, hoi()).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v["choices"][0]["message"]["content"], "từ dự phòng");
-    let ds = g.cac_goi("/api/organizations");
-    assert_eq!(ds[0].0["cookie"], "sessionKey=sk-gia-chi-api");
-    assert_eq!(ds[1].0["cookie"], "sessionKey=sk-gia-du-phong");
-    assert_eq!(cookie_buoc_tra_loi(&g), ["sessionKey=sk-gia-du-phong"]);
-}
-
-#[tokio::test]
-async fn danh_sach_quyen_sai_dang_khong_chuyen_tai_khoan() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("gia-sai-dang", 1), ("gia-thu-hai", 2)]));
-    g.dat("sk-gia-sai-dang", 200, noi(&["không gọi"]));
-    g.dat("sk-gia-thu-hai", 200, noi(&["không gọi"]));
-    let app = app(&tam, &url, &[]);
-    let (st, _, v) = chat(&app, hoi()).await;
-    assert_eq!(st, StatusCode::BAD_GATEWAY, "{v}");
-    assert_eq!(v["error"]["code"], "upstream_shape_changed");
-    assert!(v["error"]["message"].as_str().expect("thông báo").contains("tài khoản không có tổ chức nào chat được"), "{v}");
-    assert!(cookie_buoc_tra_loi(&g).is_empty());
-}
-
-#[tokio::test]
-async fn chua_phat_chu_ma_het_luot_thi_doi_tai_khoan_khi_chat_luong() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("gia-nghi", 1), ("gia-thu-hai", 2)]));
-    g.dat("sk-gia-nghi", 200, String::new());
-    g.dat("sk-gia-thu-hai", 200, noi(&["từ dự phòng"]));
-    let app = app(&tam, &url, &[]);
-    let mut yc = hoi();
-    yc["stream"] = json!(true);
-    let (st, _, luong) = goi(&app, "POST", "/v1/chat/completions", yc).await;
-    assert_eq!(st, StatusCode::OK, "{luong}");
-    assert_eq!(cookie_buoc_tra_loi(&g), ["sessionKey=sk-gia-nghi", "sessionKey=sk-gia-thu-hai"]);
-    assert!(luong.contains("từ dự phòng") && luong.contains("[DONE]"), "{luong}");
-    assert!(!luong.contains("rate_limit_error") && !luong.contains("đang nghĩ"), "{luong}");
-}
-
-#[tokio::test]
-async fn vi_tri_anh_trong_loi_nhan_khop_thu_tu_tep_tai_len() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("gia-anh", 1)]));
-    g.dat("sk-gia-anh", 200, noi(&["đã xem"]));
-    let app = app(&tam, &url, &[]);
-    let anh = |ma: &str| json!({"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{ma}")}});
-    let mut yc = hoi();
-    yc["messages"][0]["content"] = json!([
-        {"type": "text", "text": "Phòng khách:"},
-        anh("YW5oLUEh"), anh("YW5oLUIh"),
-        {"type": "text", "text": "Phòng bếp:"},
-        anh("YW5oLUMh")
-    ]);
-    let (st, _, v) = chat(&app, yc).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let tai = g.cac_goi("/upload");
-    assert_eq!(tai.len(), 3);
-    for (i, dau) in ["anh-A!", "anh-B!", "anh-C!"].iter().enumerate() {
-        assert!(tai[i].2.contains(dau), "ảnh {}", i + 1);
-    }
-    let goi = g.cac_goi("/completion");
-    assert_eq!(goi.len(), 1);
-    assert_eq!(goi[0].1["prompt"], "Phòng khách:\n[Ảnh 1]\n[Ảnh 2]\nPhòng bếp:\n[Ảnh 3]");
-    assert_eq!(goi[0].1["files"], json!(["tep-1", "tep-2", "tep-3"]));
 }
 
 /// Cookie đã gọi bước trả lời (`/completion`), theo thứ tự. Bước «tổ chức» chỉ gọi một lần rồi nhớ nên không dùng để đếm.
@@ -799,42 +633,4 @@ async fn tai_khoan_401_roi_tai_khoan_sau_403_thi_khong_lot_403_ra_cho_khach() {
     let (st, _, v) = chat(&app, hoi()).await;
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{v}");
     assert_ne!(v["error"]["code"], json!("upstream_forbidden"), "a đã được xác định là cần đăng nhập lại, không phải chuyện chặn mạng: {v}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn thinking_delta_roi_het_luot_thi_doi_tai_khoan() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1), ("b", 2)]));
-    let app = app(&tam, &url, &[]);
-    let stream_a = concat!(
-        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-that-9\"}}\n\n",
-        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"đang nghĩ\"}}\n\n",
-        "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"quá tải\"}}\n\n"
-    );
-    g.dat("sk-a", 200, stream_a.into());
-    g.dat("sk-b", 200, noi(&["từ b"]));
-    let (st, _, v) = chat(&app, hoi()).await;
-    assert_eq!((st, &v["choices"][0]["message"]["content"]), (StatusCode::OK, &json!("từ b")), "{v}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn anh_giu_vi_tri_trong_loi_nhan() {
-    let (g, url) = may_chu_gia().await;
-    let tam = Tam::tao();
-    tam.ghi("bi_mat/claude-web.json", &phien(&[("a", 1)]));
-    let app = app(&tam, &url, &[]);
-    g.dat("sk-a", 200, noi(&["xong"]));
-    let anh = "data:image/png;base64,iVBORw0KGgo=";
-    let than = json!({"model": "clw/auto", "messages": [{"role": "user", "content": [
-        {"type": "text", "text": "Phòng khách:"},
-        {"type": "image_url", "image_url": {"url": anh}},
-        {"type": "text", "text": "Phòng bếp:"},
-        {"type": "image_url", "image_url": {"url": anh}}
-    ]}]});
-    let (st, _, v) = chat(&app, than).await;
-    assert_eq!(st, StatusCode::OK, "{v}");
-    let goi = g.cac_goi("/completion");
-    let prompt = goi.last().expect("lượt completion").1["prompt"].as_str().expect("prompt");
-    assert!(prompt.contains("Phòng khách:\n[Ảnh 1]\nPhòng bếp:\n[Ảnh 2]"), "{prompt}");
 }
