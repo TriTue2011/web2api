@@ -1138,7 +1138,6 @@ pub(crate) fn xoa_ket_qua_dang_nhap_best_effort(
     bo_giai_ma: &dyn BoGiaiMaKhoa,
     id: &str,
 ) {
-    let _khoa_so = super::may_dang_nhap::khoa_so_ket_qua();
     let Ok(Some(Value::Object(mut map))) =
         doc_tep_bi_mat_rel_json(cau_hinh, REL_KET_QUA_DANG_NHAP, bo_giai_ma)
     else {

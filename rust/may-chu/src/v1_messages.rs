@@ -3,6 +3,8 @@
 //!
 //! Công cụ chạy phía Anthropic (`code_execution_…`) trả 400: ở đây không có gì chạy chúng. Riêng `web_search_…` đi kèm công cụ khác thì bỏ qua.
 
+use std::collections::HashMap;
+
 use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -52,8 +54,14 @@ async fn chay(state: &AppState, req: Request) -> Result<Response, LoiApi> {
     let mut ra = bo.mo_dau();
     bo.nap(&khuc, &mut ra);
     bo.xong();
+    if !stream {
+        if let Some(tin) = &bo.loi {
+            return Err(loi_nguon(tin));
+        }
+        return Ok(Json(bo.tin()?).into_response());
+    }
     bo.ket_thuc(&mut ra);
-    Ok(if stream { phan_hoi_sse(Body::from(ra)) } else { Json(bo.tin()).into_response() })
+    Ok(phan_hoi_sse(Body::from(ra)))
 }
 
 /// Lỗi khuôn OpenAI → khuôn Anthropic, giữ nguyên mã và mọi tiêu đề (`Retry-After`, `Allow`).
@@ -164,14 +172,14 @@ fn them_tin(tin: &mut Vec<Value>, m: &Value) -> Result<(), LoiApi> {
         Value::Array(ds) => ds,
         _ => return Err(sai("«content» phải là chuỗi hoặc danh sách khối")),
     };
-    let (mut phan, mut goi) = (Vec::new(), Vec::new());
+    let (mut phan, mut goi, mut tep_rieng) = (Vec::new(), Vec::new(), Vec::new());
     for k in khoi {
         match k["type"].as_str().unwrap_or("") {
             // Kết quả công cụ là tin riêng ở chuẩn chat, và phải đứng ngay sau lượt gọi.
             "tool_result" => {
                 let (nd, tep) = ket_qua_cong_cu(k)?;
                 tin.push(json!({"role": "tool", "tool_call_id": k["tool_use_id"].as_str().ok_or_else(|| sai("«tool_result» thiếu «tool_use_id»"))?, "content": nd}));
-                phan.extend(tep);
+                tep_rieng.extend(tep);
             }
             "tool_use" => goi.push(json!({
                 "id": k["id"].as_str().ok_or_else(|| sai("«tool_use» thiếu «id»"))?, "type": "function",
@@ -181,6 +189,9 @@ fn them_tin(tin: &mut Vec<Value>, m: &Value) -> Result<(), LoiApi> {
             "thinking" | "redacted_thinking" => {}
             _ => phan.push(doi_khoi(k)?),
         }
+    }
+    if !tep_rieng.is_empty() {
+        tin.push(json!({"role": "user", "content": tep_rieng}));
     }
     if phan.is_empty() && goi.is_empty() {
         return Ok(());
@@ -252,14 +263,19 @@ fn doi_khoi(k: &Value) -> Result<Value, LoiApi> {
 
 enum Khoi {
     Chu(String),
-    Goi { chi_so: i64, id: String, ten: String, tham_so: String },
+    Goi { id: String, ten: String, tham_so: Vec<String> },
 }
 
 struct BoDich {
     id: String,
     model: String,
     khoi: Vec<Khoi>,
+    /// Từ lời gọi đầu tiên, chờ đủ mảnh để phát từng khối theo thứ tự.
+    cho: Vec<Khoi>,
+    goi_theo_id: HashMap<String, usize>,
+    vi_tri_goi: HashMap<i64, usize>,
     dang_mo: bool,
+    tu_choi: bool,
     ly_do: Option<String>,
     xong: bool,
     /// (vào, ra). Nguồn web không báo số token thì để 0, vì chuẩn này bắt buộc là số.
@@ -273,7 +289,11 @@ impl BoDich {
             id: format!("msg_{:032x}", rand::random::<u128>()),
             model: model.into(),
             khoi: Vec::new(),
+            cho: Vec::new(),
+            goi_theo_id: HashMap::new(),
+            vi_tri_goi: HashMap::new(),
             dang_mo: false,
+            tu_choi: false,
             ly_do: None,
             xong: false,
             token: (0, 0),
@@ -290,22 +310,29 @@ impl BoDich {
         match self.ly_do.as_deref() {
             Some("length") => "max_tokens",
             Some("content_filter") => "refusal",
-            _ if self.khoi.iter().any(|k| matches!(k, Khoi::Goi { .. })) => "tool_use",
+            _ if self.tu_choi => "refusal",
+            _ if self.khoi.iter().chain(&self.cho).any(|k| matches!(k, Khoi::Goi { .. })) => "tool_use",
             _ => "end_turn",
         }
     }
 
-    fn tin(&self) -> Value {
-        let nd: Vec<Value> = self
-            .khoi
-            .iter()
-            .map(|k| match k {
+    fn tin(&self) -> Result<Value, LoiApi> {
+        let mut nd = Vec::new();
+        for k in self.khoi.iter().chain(&self.cho) {
+            nd.push(match k {
                 Khoi::Chu(c) => json!({"type": "text", "text": c}),
-                Khoi::Goi { id, ten, tham_so, .. } => {
-                    json!({"type": "tool_use", "id": id, "name": ten, "input": serde_json::from_str::<Value>(tham_so).unwrap_or(json!({}))})
+                Khoi::Goi { id, ten, tham_so } => {
+                    let input = serde_json::from_str::<Value>(&tham_so.concat()).ok()
+                        .filter(Value::is_object)
+                        .ok_or_else(|| loi_nguon("Tham số công cụ của nguồn không phải JSON đối tượng"))?;
+                    json!({"type": "tool_use", "id": id, "name": ten, "input": input})
                 }
-            })
-            .collect();
+            });
+        }
+        Ok(self.khung_tin(nd))
+    }
+
+    fn khung_tin(&self, nd: Vec<Value>) -> Value {
         json!({
             "id": self.id, "type": "message", "role": "assistant", "model": self.model, "content": nd,
             "stop_reason": self.ly_do_dung(), "stop_sequence": null,
@@ -333,29 +360,55 @@ impl BoDich {
     fn them_goi(&mut self, tc: &Value, ra: &mut Vec<u8>) {
         let so = tc["index"].as_i64().unwrap_or(0);
         let id_moi = tc["id"].as_str().filter(|s| !s.is_empty());
-        // Có nguồn đánh cùng `index` cho nhiều lời gọi: `id` khác cũng là lời gọi mới.
-        let cung = self.dang_mo && matches!(self.khoi.last(), Some(Khoi::Goi { chi_so, id, .. }) if *chi_so == so && id_moi.is_none_or(|m| m == id));
-        if !cung {
-            let k = Khoi::Goi {
-                chi_so: so,
-                id: id_moi.map_or_else(|| format!("toolu_{:032x}", rand::random::<u128>()), str::to_string),
+        let cu = match id_moi {
+            Some(id) => self.goi_theo_id.get(id),
+            None => self.vi_tri_goi.get(&so),
+        }.copied();
+        let i = if let Some(i) = cu {
+            i
+        } else {
+            self.dong(ra);
+            let i = self.cho.len();
+            let id = id_moi.map_or_else(|| format!("toolu_{:032x}", rand::random::<u128>()), str::to_string);
+            self.goi_theo_id.insert(id.clone(), i);
+            self.cho.push(Khoi::Goi {
+                id,
                 ten: tc["function"]["name"].as_str().unwrap_or("").to_string(),
-                tham_so: String::new(),
-            };
-            self.mo(k, ra);
+                tham_so: Vec::new(),
+            });
+            i
+        };
+        self.vi_tri_goi.insert(so, i);
+        if let Khoi::Goi { tham_so, .. } = &mut self.cho[i]
+            && let Some(them) = tc["function"]["arguments"].as_str().filter(|s| !s.is_empty())
+        {
+            tham_so.push(them.to_string());
         }
-        let i = self.khoi.len() - 1;
-        if let (Some(Khoi::Goi { tham_so, .. }), Some(them)) = (self.khoi.last_mut(), tc["function"]["arguments"].as_str().filter(|s| !s.is_empty())) {
-            tham_so.push_str(them);
-            Self::phat(ra, "content_block_delta", json!({"index": i, "delta": {"type": "input_json_delta", "partial_json": them}}));
+    }
+
+    fn them_chu(&mut self, chu: &str, ra: &mut Vec<u8>) {
+        if !self.cho.is_empty() {
+            if let Some(Khoi::Chu(c)) = self.cho.last_mut() {
+                c.push_str(chu);
+            } else {
+                self.cho.push(Khoi::Chu(chu.to_string()));
+            }
+            return;
         }
+        if !(self.dang_mo && matches!(self.khoi.last(), Some(Khoi::Chu(_)))) {
+            self.mo(Khoi::Chu(String::new()), ra);
+        }
+        if let Some(Khoi::Chu(c)) = self.khoi.last_mut() {
+            c.push_str(chu);
+        }
+        Self::phat(ra, "content_block_delta", json!({"index": self.khoi.len() - 1, "delta": {"type": "text_delta", "text": chu}}));
     }
 }
 
 impl DichKhuc for BoDich {
     fn mo_dau(&mut self) -> Vec<u8> {
         let mut ra = Vec::new();
-        let mut tin = self.tin();
+        let mut tin = self.khung_tin(Vec::new());
         tin["stop_reason"] = Value::Null;
         Self::phat(&mut ra, "message_start", json!({"message": tin}));
         ra
@@ -370,14 +423,12 @@ impl DichKhuc for BoDich {
             self.token = (u["prompt_tokens"].as_u64().unwrap_or(0), u["completion_tokens"].as_u64().unwrap_or(0));
         }
         let Some(c) = khuc["choices"].get(0) else { return };
+        if let Some(chu) = c["delta"]["refusal"].as_str().filter(|s| !s.is_empty()) {
+            self.tu_choi = true;
+            self.them_chu(chu, ra);
+        }
         if let Some(chu) = c["delta"]["content"].as_str().filter(|s| !s.is_empty()) {
-            if !(self.dang_mo && matches!(self.khoi.last(), Some(Khoi::Chu(_)))) {
-                self.mo(Khoi::Chu(String::new()), ra);
-            }
-            if let Some(Khoi::Chu(c)) = self.khoi.last_mut() {
-                c.push_str(chu);
-            }
-            Self::phat(ra, "content_block_delta", json!({"index": self.khoi.len() - 1, "delta": {"type": "text_delta", "text": chu}}));
+            self.them_chu(chu, ra);
         }
         for tc in c["delta"]["tool_calls"].as_array().into_iter().flatten() {
             self.them_goi(tc, ra);
@@ -396,12 +447,30 @@ impl DichKhuc for BoDich {
     }
 
     fn ket_thuc(&mut self, ra: &mut Vec<u8>) {
+        if self.loi.is_none() && self.cho.iter().any(|k| matches!(k, Khoi::Goi { tham_so, .. }
+            if !tham_so.is_empty() && !matches!(serde_json::from_str::<Value>(&tham_so.concat()), Ok(Value::Object(_))))) {
+            self.loi = Some("Tham số công cụ của nguồn không phải JSON đối tượng".into());
+        }
         if self.loi.is_none() && !self.xong && self.ly_do.is_none() {
             self.loi = Some("Nguồn dừng giữa chừng".into());
         }
         if let Some(tin) = &self.loi {
             Self::phat(ra, "error", json!({"error": {"type": "api_error", "message": tin}}));
             return;
+        }
+        for k in std::mem::take(&mut self.cho) {
+            let i = self.khoi.len();
+            self.mo(k, ra);
+            match &self.khoi[i] {
+                Khoi::Chu(chu) => {
+                    Self::phat(ra, "content_block_delta", json!({"index": i, "delta": {"type": "text_delta", "text": chu}}));
+                }
+                Khoi::Goi { tham_so, .. } => {
+                    for them in tham_so {
+                        Self::phat(ra, "content_block_delta", json!({"index": i, "delta": {"type": "input_json_delta", "partial_json": them}}));
+                    }
+                }
+            }
         }
         self.dong(ra);
         let d = json!({"stop_reason": self.ly_do_dung(), "stop_sequence": null});
