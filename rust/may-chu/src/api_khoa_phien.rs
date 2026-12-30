@@ -556,9 +556,9 @@ fn sua_khoa_chung(
                     "invalid_value",
                 ));
             }
-            // «""» là xoá nhãn; chỉ toàn khoảng trắng là gõ nhầm, giữ nhãn cũ.
+            // Chuỗi rỗng xoá nhãn; chỉ có khoảng trắng thì giữ nhãn cũ.
             let sach = s.trim();
-            if sach.is_empty() && !s.is_empty() {
+            if !s.is_empty() && sach.is_empty() {
                 None
             } else {
                 Some(sach.to_owned())
@@ -993,7 +993,7 @@ async fn kiem_phien(
         };
         drop(ghi);
 
-        if state.cau_hinh.khoa_chinh.is_none() {
+        if state.cau_hinh.khoa_chinh.is_none() && state.cau_hinh.khoa_chinh_tep.is_none() {
             return Err(LoiApi::new(
                 503_u16,
                 "Thiếu khoá chính.",
