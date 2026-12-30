@@ -2095,18 +2095,6 @@ pub fn luu_model_cai_dat(
     ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(root))
 }
 
-pub fn ghi_muc_model(
-    data_dir: &Path,
-    mod_id: &str,
-    muc: &BTreeMap<String, String>,
-) -> Result<(), String> {
-    let mut root = doc_model_json(data_dir)?;
-    let mut muc_module = root.get(mod_id).and_then(Value::as_object).cloned().unwrap_or_default();
-    muc_module.insert("muc".to_string(), json!(muc));
-    root.insert(mod_id.to_string(), Value::Object(muc_module));
-    ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(root))
-}
-
 pub fn xoa_model_cai_dat(data_dir: &Path, mod_id: &str) -> Result<(), String> {
     let mut root = doc_model_json(data_dir)?;
     if root.remove(mod_id).is_some() {
