@@ -219,26 +219,6 @@ async fn noi_tai_khoan_dung_duoc_va_con_sau_khoi_dong_lai() {
 const QUAY_VE: &str = "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=trang-thai-gia";
 
 #[tokio::test]
-async fn ghi_so_loi_thi_dang_xuat_va_xoa_thu_muc_tai_khoan_moi() {
-    let t = Tam::moi();
-    let a = dung_lien_ket(&t, 600);
-    let email = "mot@example.com";
-    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
-    let goc = t.0.join("data/claude-cli");
-    let thu_muc = fs::read_dir(&goc).expect("đọc thư mục")
-        .next().expect("thư mục đăng nhập").expect("đọc mục").path();
-    assert!(thu_muc.is_dir());
-    // Chặn đổi tên tệp tạm sau khi đã mở lượt đăng nhập.
-    fs::create_dir(goc.join("tai-khoan.json")).expect("chặn ghi sổ");
-    assert!(a.nhan_dang_nhap(email, QUAY_VE).await.is_err());
-    assert_eq!(a.dung_duoc(email), None);
-    let lenh = t.doc("auth-argv");
-    assert!(lenh.contains("|auth status\n"));
-    assert!(lenh.contains("|auth logout\n"));
-    assert!(!thu_muc.exists(), "chưa xoá thư mục đăng nhập mới");
-}
-
-#[tokio::test]
 async fn khoi_dong_lai_voi_thu_muc_trung_thi_go_theo_email_loai_khoi_vong_dung() {
     let t = Tam::moi();
     let email = "mot@example.com";

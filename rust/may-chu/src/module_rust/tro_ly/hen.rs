@@ -181,7 +181,13 @@ pub(super) fn doc_hen(o: &Map<String, Value>, bay_gio: i64) -> Result<(i64, Lap,
         _ => return Err("\"bo_qua_le\" phải là true hoặc false".into()),
     };
     let luc = if let Some(p) = o.get("sau_phut").and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())) {
-        bay_gio + p.max(0) * 60
+        if p <= 0 {
+            return Err(format!("mốc {} đã qua hoặc quá gần; bây giờ là {}", ta_gio(bay_gio), ta_gio(bay_gio)));
+        }
+        p.checked_mul(60)
+            .filter(|giay| *giay <= XA_NHAT_NGAY * 86_400)
+            .and_then(|giay| bay_gio.checked_add(giay))
+            .ok_or_else(|| format!("mốc quá xa, chỉ đặt trong vòng {XA_NHAT_NGAY} ngày"))?
     } else {
         let chu = o.get("luc").and_then(Value::as_str).map(str::trim).unwrap_or("");
         let ngay_gio = ["%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"]
@@ -489,6 +495,32 @@ fn dich(h: &Hen) -> String {
     doc_viec(h).map_or_else(|| h.nguoi.clone(), |v| v.0)
 }
 
+/// Đã ngừng thì chỉ chờ những việc vừa nhận, không nhận thêm việc mới.
+async fn cho_viec_do<F: std::future::Future<Output = String>>(dang: &mut FuturesUnordered<F>, bao: impl Fn(usize)) {
+    bao(dang.len());
+    while dang.next().await.is_some() {
+        bao(dang.len());
+    }
+}
+
+/// Chỉ thử lại lúc chưa đọc được vai, trước khi gửi bất kỳ lệnh nào.
+async fn doc_vai_lai<T, E>(han: i64, nhip: std::time::Duration, mut doc: impl FnMut() -> Result<T, E>) -> Option<T> {
+    loop {
+        match doc() {
+            Ok(vai) => return Some(vai),
+            Err(_) => tracing::warn!("tro-ly: chưa đọc được sổ kênh vào cho việc hẹn"),
+        }
+        let con = han - unix_now_secs();
+        if con <= 0 || nhip > std::time::Duration::from_secs(con as u64) {
+            return None;
+        }
+        tokio::time::sleep(nhip).await;
+        if unix_now_secs() > han {
+            return None;
+        }
+    }
+}
+
 impl TroLy {
     /// Vòng nền của nhắc hẹn. Đích treo (máy ngoài, module chậm) chỉ giữ việc của chính nó: cứ mỗi nhịp, và mỗi khi một đích rảnh, lại
     /// xét các đích đang rảnh, không chờ đích bận.
@@ -509,8 +541,8 @@ impl TroLy {
             // Báo «còn việc» TRƯỚC khi xem đã bị thay chưa: `ngung_nen` làm ngược lại, nên không có việc nào vừa nhận mà khung không thấy.
             self.hen_do.store(dang.len() + 1, Ordering::SeqCst);
             if self.ngung.load(Ordering::SeqCst) {
-                self.hen_do.store(dang.len(), Ordering::SeqCst);
-                continue;
+                cho_viec_do(&mut dang, |so| self.hen_do.store(so, Ordering::SeqCst)).await;
+                return;
             }
             // Vai tra lại từ sổ kênh vào ngay lúc này, không dùng vai lúc tạo.
             let quyen = |module: &str, ma_nguoi: &str, nguoi: &str| {
@@ -558,9 +590,13 @@ fn doc_viec(h: &Hen) -> Option<ViecRo> {
 impl TroLy {
     /// Việc hẹn giờ: làm qua `lam()` như một lượt nhắn — vai dựng lại từ sổ ngay lúc này, việc nguy hiểm vẫn vào hàng duyệt.
     async fn lam_hen(&self, nha: &CongNha, h: &Hen) -> String {
-        let ro = doc_viec(h);
-        let ng = nha.vai(&h.module, &h.ma_nguoi).ok().and_then(|v| self.nguoi(&h.module, &h.ma_nguoi, &v));
-        let (Some(ro), Some(ng)) = (ro, ng) else { return format!("⏰ Chưa làm được việc hẹn «{}»: việc đã lưu không đọc được", h.noi_dung) };
+        let Some(ro) = doc_viec(h) else { return format!("⏰ Chưa làm được việc hẹn «{}»: việc đã lưu không đọc được", h.noi_dung) };
+        let Some(vai) = doc_vai_lai(h.gio_hen() + TRE_BO_VIEC, self.nhip_hen, || nha.vai(&h.module, &h.ma_nguoi)).await else {
+            return format!("⏰ Chưa làm được việc hẹn «{}»: không đọc được sổ kênh vào", h.noi_dung);
+        };
+        let Some(ng) = self.nguoi(&h.module, &h.ma_nguoi, &vai).filter(|ng| ng.khoa == h.nguoi) else {
+            return format!("⏰ Chưa làm được việc hẹn «{}»: người đặt không còn quyền", h.noi_dung);
+        };
         let (_, ngoai) = self.nhan(nha, &ro).await;
         match self.lam(nha, &ng, &ro, &format!("(việc hẹn giờ) {}", h.noi_dung)).await {
             Kq::Xong(kq, None) => format!("⏰ Đã làm theo hẹn: {}{}", h.noi_dung, ket_qua_ngoai(&kq, ngoai)),
@@ -580,6 +616,17 @@ mod tests {
 
     fn gio(s: &str) -> i64 {
         NHA.from_local_datetime(&NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").expect("giờ")).single().expect("giờ").timestamp()
+    }
+
+    #[test]
+    fn sau_phut_qua_lon_khong_tran_thanh_moc_hop_le() {
+        let t = gio("2026-10-15 12:00");
+        let doc = |p: Value| doc_hen(json!({"sau_phut": p, "noi_dung": "Tắt đèn"}).as_object().unwrap(), t);
+        let tran = XA_NHAT_NGAY * 1440;
+        assert_eq!(doc(json!(tran)).unwrap().0, t + tran * 60);
+        for p in [json!(tran + 1), json!(i64::MAX), json!((1_i64 << 62) + 1), json!(((1_i64 << 62) + 1).to_string())] {
+            assert_eq!(doc(p).unwrap_err(), format!("mốc quá xa, chỉ đặt trong vòng {XA_NHAT_NGAY} ngày"));
+        }
     }
 
     fn tam(ten: &str) -> Kho {
@@ -622,6 +669,40 @@ mod tests {
 
     fn loi(chac_chua_gui: bool) -> Result<(), LoiGui> {
         Err(LoiGui { chac_chua_gui, thong_diep: "thử".into() })
+    }
+
+    #[tokio::test]
+    async fn ngung_hen_cho_viec_do_roi_thoat_ke_ca_khi_rong() {
+        let mut dang = FuturesUnordered::new();
+        let so = std::cell::RefCell::new(Vec::new());
+        dang.push(async {
+            tokio::task::yield_now().await;
+            "đèn".to_string()
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            cho_viec_do(&mut dang, |n| so.borrow_mut().push(n)).await;
+            cho_viec_do(&mut dang, |n| so.borrow_mut().push(n)).await;
+        }).await.expect("vòng hẹn phải thoát");
+        assert_eq!(so.into_inner(), [1, 0, 0]);
+    }
+
+    #[tokio::test]
+    async fn viec_hen_doc_vai_loi_tam_thoi_thi_thu_lai_truoc_khi_lam() {
+        let nhip = std::time::Duration::from_millis(1);
+        let mut lan = 0;
+        let vai = doc_vai_lai(unix_now_secs() + TRE_BO_VIEC, nhip, || {
+            lan += 1;
+            if lan == 1 { Err(()) } else { Ok("nguoi_dung") }
+        }).await;
+        assert_eq!(vai, Some("nguoi_dung"));
+        assert_eq!(lan, 2);
+        let mut lan = 0;
+        let vai = doc_vai_lai(unix_now_secs(), nhip, || {
+            lan += 1;
+            Err::<&str, _>(())
+        }).await;
+        assert_eq!(vai, None);
+        assert_eq!(lan, 1, "hết hạn thì không thử lại");
     }
 
     /// Kênh hỏng đúng giờ nhắc rồi thông: đúng một tin, nói đúng độ trễ lúc gửi được. Tới mốc kế thì tin mốc kế thay chỗ.
