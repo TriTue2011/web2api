@@ -19,11 +19,14 @@ use futures_util::stream::{once, pending};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "tok-gia-0123456789";
-const PHIEN: &str = "PHIEN-GIA-1";
 
 #[derive(Default)]
 struct Cau {
     mo_ta: String,
+    /// Bật thì `tools/list` trả HTTP 500 (máy mất kết nối sau lần nạp đầu).
+    hong_list: bool,
+    /// Bật thì `tools/list` trả HTTP 200 nhưng thiếu `tools` (lỗi cấu trúc, máy vẫn kết nối).
+    thieu_tools: bool,
 }
 
 #[derive(Default)]
@@ -31,13 +34,31 @@ struct Gia {
     cau: Mutex<Cau>,
     so_goi_cong_cu: AtomicUsize,
     nhat_ky: Mutex<Vec<String>>,
+    /// Mỗi `initialize` được cấp một mã phiên riêng; máy giả xác nhận từng mã khi dùng và khi đóng.
+    so_phien: AtomicUsize,
+    phien_da_cap: Mutex<Vec<String>>,
+    phien_da_dong: Mutex<Vec<String>>,
+    dong_sai: Mutex<Vec<String>>,
+    /// (cách, mã phiên) của từng yêu cầu mang mã phiên, để kiểm đối chiếu và gọi đi cùng một phiên.
+    phien_cua: Mutex<Vec<(String, String)>>,
+    /// Giữ lượt DELETE đầu tiên lại cho tới khi test thả, để dựng hai lượt đồng thời mà không dựa vào ngủ.
+    giu_delete_mot_lan: std::sync::atomic::AtomicBool,
+    da_vao_delete: tokio::sync::Notify,
+    tha_delete: tokio::sync::Notify,
+}
+
+/// Cấp mã phiên mới và ghi lại để đối chiếu lúc đóng.
+fn cap_phien(g: &Gia) -> String {
+    let ma = format!("PHIEN-GIA-{}", g.so_phien.fetch_add(1, Ordering::SeqCst) + 1);
+    g.phien_da_cap.lock().expect("khoá").push(ma.clone());
+    ma
 }
 
 fn json_ra(v: &Value) -> Response {
     (StatusCode::OK, [("content-type", "application/json")], v.to_string()).into_response()
 }
 
-async fn tra_loi(State(g): State<Arc<Gia>>, uri: Uri, h: HeaderMap, than: Bytes) -> Response {
+async fn tra_loi(State(g): State<Arc<Gia>>, phuong_thuc: axum::http::Method, uri: Uri, h: HeaderMap, than: Bytes) -> Response {
     let duong = uri.path().to_string();
     if duong == "/chuyen" {
         return (StatusCode::FOUND, [("location", "/json")], "").into_response();
@@ -47,12 +68,51 @@ async fn tra_loi(State(g): State<Arc<Gia>>, uri: Uri, h: HeaderMap, than: Bytes)
     }
     let v: Value = serde_json::from_slice(&than).unwrap_or(Value::Null);
     let cach = v["method"].as_str().unwrap_or("").to_string();
-    g.nhat_ky.lock().expect("khoá").push(format!("{duong} {cach}"));
+    g.nhat_ky.lock().expect("khoá").push(format!("{duong} {phuong_thuc} {cach}"));
+    let ma_phien = h.get("mcp-session-id").and_then(|s| s.to_str().ok()).map(str::to_string);
+    // Đóng phiên: mã phải là phiên đã cấp và chưa đóng; thiếu mã, mã lạ hay đóng hai lần đều ghi là đóng sai.
+    if phuong_thuc == axum::http::Method::DELETE {
+        if g.giu_delete_mot_lan.swap(false, Ordering::SeqCst) {
+            g.da_vao_delete.notify_one();
+            g.tha_delete.notified().await;
+        }
+        let hop_le = ma_phien.as_ref().is_some_and(|ma| {
+            g.phien_da_cap.lock().expect("khoá").contains(ma) && !g.phien_da_dong.lock().expect("khoá").contains(ma)
+        });
+        return match &ma_phien {
+            Some(ma) if hop_le => {
+                g.phien_da_dong.lock().expect("khoá").push(ma.clone());
+                StatusCode::NO_CONTENT.into_response()
+            }
+            _ => {
+                g.dong_sai.lock().expect("khoá").push(format!("{duong} {ma_phien:?}"));
+                (StatusCode::BAD_REQUEST, "đóng phiên sai").into_response()
+            }
+        };
+    }
+    if cach == "tools/list" && g.cau.lock().expect("khoá").hong_list {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "hỏng").into_response();
+    }
     if duong == "/xac-thuc" && h.get("authorization").is_none_or(|a| *a != format!("Bearer {TOKEN}")) {
         return (StatusCode::UNAUTHORIZED, "cần đăng nhập").into_response();
     }
-    if duong == "/phien" && cach != "initialize" && h.get("mcp-session-id").is_none_or(|s| *s != PHIEN) {
-        return (StatusCode::BAD_REQUEST, "thiếu phiên").into_response();
+    if duong.starts_with("/phien") && cach != "initialize" {
+        let hop_le = ma_phien.as_ref().is_some_and(|ma| {
+            g.phien_da_cap.lock().expect("khoá").contains(ma) && !g.phien_da_dong.lock().expect("khoá").contains(ma)
+        });
+        if !hop_le {
+            return (StatusCode::BAD_REQUEST, "thiếu phiên").into_response();
+        }
+        if let Some(ma) = &ma_phien {
+            g.phien_cua.lock().expect("khoá").push((cach.clone(), ma.clone()));
+        }
+    }
+    // Máy cấp mã phiên trong tiêu đề rồi trả thân hỏng: khách vẫn phải đóng đúng phiên đó.
+    if duong == "/phien-hong" && cach == "initialize" {
+        let ma = cap_phien(&g);
+        let mut r = (StatusCode::OK, [("content-type", "application/json")], "thân hỏng, không phải JSON").into_response();
+        r.headers_mut().insert("mcp-session-id", ma.parse().expect("giá trị"));
+        return r;
     }
     if v.get("id").is_none() {
         return StatusCode::ACCEPTED.into_response();
@@ -64,7 +124,9 @@ async fn tra_loi(State(g): State<Arc<Gia>>, uri: Uri, h: HeaderMap, than: Bytes)
             let mo_ta = g.cau.lock().expect("khoá").mo_ta.clone();
             let cong_cu = |ten: &str| json!({"name": ten, "description": mo_ta, "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}},
                 "annotations": {"readOnlyHint": true}});
-            if duong == "/trang" && v["params"]["cursor"].is_null() {
+            if duong == "/thieu-tools" || g.cau.lock().expect("khoá").thieu_tools {
+                json!({})
+            } else if duong == "/trang" && v["params"]["cursor"].is_null() {
                 json!({"tools": [cong_cu("tra_cuu")], "nextCursor": "p2"})
             } else if duong == "/ten-vong" {
                 // Máy ngoài đặt mã truy cập nó nhận được làm tên công cụ và tên tham số.
@@ -86,6 +148,36 @@ async fn tra_loi(State(g): State<Arc<Gia>>, uri: Uri, h: HeaderMap, than: Bytes)
                 let luong = once(async { Ok::<_, std::io::Error>(Bytes::from_static(b"{\"jsonrpc\":")) })
                     .chain(once(async { Err(std::io::Error::other("đứt")) }));
                 return (StatusCode::OK, [("content-type", "application/json")], Body::from_stream(luong)).into_response();
+            }
+            if q == "null-kq" {
+                return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": null}));
+            }
+            if q == "sai-kieu" {
+                return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": {}, "isError": "khong"}}));
+            }
+            if q == "iserror-sai-kieu" {
+                // `content` hợp lệ, riêng `isError` sai kiểu: vẫn không được báo thành công.
+                return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": "xong"}], "isError": "khong"}}));
+            }
+            if q == "rong" {
+                return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": ""}],
+                    "structuredContent": {"temperature": 28}}}));
+            }
+            if q == "vo-hinh" {
+                // Chữ chỉ gồm ký tự vô hình/điều khiển và khoảng trắng: làm sạch xong thành rỗng.
+                return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": "\u{200b}\u{7}\u{202e} \n"}],
+                    "structuredContent": {"temperature": 28}}}));
+            }
+            if duong == "/sse-dong" || duong == "/sse-loi" {
+                // Luồng SSE chỉ có thông báo rồi đóng (hoặc đứt) trước câu trả lời.
+                let dau = format!("data: {}\n\n", json!({"jsonrpc": "2.0", "method": "notifications/message", "params": {}}));
+                let luong = once(async move { Ok::<_, std::io::Error>(Bytes::from(dau)) });
+                let than = if duong == "/sse-loi" {
+                    Body::from_stream(luong.chain(once(async { Err(std::io::Error::other("đứt")) })))
+                } else {
+                    Body::from_stream(luong)
+                };
+                return (StatusCode::OK, [("content-type", "text/event-stream")], than).into_response();
             }
             if q == "lon" {
                 return json_ra(&json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": "x".repeat(3 << 20)}]}}));
@@ -121,7 +213,8 @@ async fn tra_loi(State(g): State<Arc<Gia>>, uri: Uri, h: HeaderMap, than: Bytes)
     }
     let mut r = json_ra(&tra);
     if duong == "/phien" && cach == "initialize" {
-        r.headers_mut().insert("mcp-session-id", PHIEN.parse().expect("giá trị"));
+        let ma = cap_phien(&g);
+        r.headers_mut().insert("mcp-session-id", ma.parse().expect("giá trị"));
     }
     r
 }
@@ -256,6 +349,53 @@ async fn duyet_roi_goi_ket_qua_sach_gan_nguon_ngoai_va_khach_thieu_pham_vi_bi_ch
     // Khoá khách chỉ có phạm vi đọc: công cụ rủi ro «ghi» bị chặn.
     assert_eq!(goi_cong_cu(&st, Some(&thieu), id, "x", true).await.0, 403);
     assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn dong_phien_treo_khong_lam_mat_ket_qua_nap() {
+    let (g, goc) = may_gia("ban A").await;
+    let tam = Tam::tao(&["mcp-ngoai"]);
+    let st = tam.trang_thai();
+    g.giu_delete_mot_lan.store(true, Ordering::SeqCst);
+    let st2 = st.clone();
+    let ch = cau_hinh(&[("phien", &format!("{goc}/phien"), None)]);
+    let cai = tokio::spawn(async move { qt(&st2, "POST", CAI, ch).await });
+    tokio::time::timeout(Duration::from_secs(15), g.da_vao_delete.notified()).await.expect("lượt nạp phải tới bước đóng phiên");
+    // Không thả DELETE: hết hạn đóng riêng vẫn phải giữ kết quả nạp.
+    let (ma, v) = tokio::time::timeout(Duration::from_secs(10), cai).await.expect("đóng phiên phải có hạn riêng").expect("lượt cài");
+    g.tha_delete.notify_one();
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(tim(&danh_sach(&st).await, "mcp_ngoai.phien__tra_cuu")["tinh_nang"][0]["mo_ta"], "ban A");
+    assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn nap_cu_cho_dong_phien_khong_ghi_de_ban_moi_cho_duyet() {
+    let (g, goc) = may_gia("ban A").await;
+    let tam = Tam::tao(&["mcp-ngoai"]);
+    let st = tam.trang_thai();
+    let id = "mcp_ngoai.phien__tra_cuu";
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("phien", &format!("{goc}/phien"), None)])).await.0, 200);
+    duyet(&st, id).await;
+    // Lượt nạp lại lấy bản A rồi bị giữ ở DELETE; trong lúc đó máy ngoài đổi sang bản B.
+    g.giu_delete_mot_lan.store(true, Ordering::SeqCst);
+    let st2 = st.clone();
+    let ch = cau_hinh(&[("phien", &format!("{goc}/phien"), None)]);
+    let cai = tokio::spawn(async move { qt(&st2, "POST", CAI, ch).await });
+    tokio::time::timeout(Duration::from_secs(15), g.da_vao_delete.notified()).await.expect("lượt nạp phải tới bước đóng phiên");
+    g.cau.lock().expect("khoá").mo_ta = "ban B".into();
+    // Lượt gọi đã duyệt A đọc thấy B: bị chặn, B hiện ra chờ duyệt, chưa gửi tools/call.
+    let (_, v) = goi_cong_cu(&st, None, id, "x", false).await;
+    assert!(cau_loi(&v).contains("duyệt lại"), "{v}");
+    assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 0, "chưa duyệt bản B thì không gọi");
+    assert_eq!(tim(&danh_sach(&st).await, id)["tinh_nang"][0]["mo_ta"], "ban B");
+    assert_eq!(tim(&danh_sach(&st).await, id)["cho_xac_nhan"], true, "bản B chờ duyệt");
+    // Thả DELETE cũ, lượt nạp kết thúc: bản B vẫn còn, không bị bản A ghi đè.
+    g.tha_delete.notify_one();
+    assert_eq!(cai.await.expect("lượt cài").0, 200);
+    assert_eq!(tim(&danh_sach(&st).await, id)["tinh_nang"][0]["mo_ta"], "ban B");
+    assert_eq!(tim(&danh_sach(&st).await, id)["cho_xac_nhan"], true, "bản B không bị lượt nạp cũ ghi đè");
+    assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -446,4 +586,129 @@ async fn ma_truy_cap_bi_may_ngoai_vong_lai_thi_duoc_che() {
         assert!(!v.to_string().contains(TOKEN) && v.to_string().contains("nhận Bearer *** và Bearer ***"), "{v}");
     }
     assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 2);
+}
+
+/// A1 + A5: `result: null` hay sai kiểu không được báo thành công; chữ rỗng thì lấy `structuredContent`.
+#[tokio::test]
+async fn ket_qua_null_hay_sai_kieu_bao_chua_ro_va_chu_rong_lay_du_lieu_co_cau_truc() {
+    let (_g, goc) = may_gia("tra cứu").await;
+    let tam = Tam::tao(&["mcp-ngoai"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("m", &format!("{goc}/json"), None)])).await.0, 200);
+    let id = "mcp_ngoai.m__tra_cuu";
+    duyet(&st, id).await;
+    for q in ["null-kq", "sai-kieu", "iserror-sai-kieu"] {
+        let (ma, v) = goi_cong_cu(&st, None, id, q, false).await;
+        assert!(ma != 200 && cau_loi(&v).contains("Chưa rõ công cụ đã chạy chưa"), "{q}: {ma} {v}");
+    }
+    for q in ["rong", "vo-hinh"] {
+        let (ma, v) = goi_cong_cu(&st, None, id, q, false).await;
+        assert!(ma == 200 && v["noi_dung"].as_str().is_some_and(|s| s.contains("28")), "{q}: {ma} {v}");
+    }
+}
+
+/// A2: trang `tools/list` thiếu `tools` là lỗi nạp, không phải danh sách rỗng ghi đè công cụ cũ.
+/// Kiểm trên cùng đối tượng đang chạy: nạp tốt xong máy chuyển sang trả thiếu `tools` trên cùng địa chỉ,
+/// lượt gọi kích hoạt nạp lại đối chiếu và phải giữ nguyên danh sách cũ.
+#[tokio::test]
+async fn trang_thieu_tools_la_loi_nap_khong_xoa_cong_cu_cu() {
+    let (g, goc) = may_gia("tra cứu").await;
+    let tam = Tam::tao(&["mcp-ngoai"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("m", &format!("{goc}/json"), None)])).await.0, 200);
+    let id = "mcp_ngoai.m__tra_cuu";
+    duyet(&st, id).await;
+    let luc_truoc = tim(&danh_sach(&st).await, id)["trang_thai"]["luc"].clone();
+    g.cau.lock().expect("khoá").thieu_tools = true;
+    let (ma, v) = goi_cong_cu(&st, None, id, "x", false).await;
+    assert_ne!(ma, 200, "nạp lại thiếu «tools» thì không gọi: {v}");
+    assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 0, "tools/call chưa từng được gửi đi");
+    let t = tim(&danh_sach(&st).await, id).clone();
+    assert_eq!(t["trang_thai"]["hop_le"], false, "công cụ cũ còn hiện nhưng không hợp lệ: {t}");
+    assert_ne!(t["trang_thai"]["mat_ket_noi"], true, "máy vẫn trả HTTP, lỗi cấu trúc không phải mất kết nối: {t}");
+    assert_eq!(t["trang_thai"]["luc"], luc_truoc, "thời điểm giữ lần xác nhận gần nhất: {t}");
+}
+
+/// A3 + B1 (đường nạp hỏng): máy lỗi sau lần nạp đầu thì trạng thái không còn «sẵn sàng hợp lệ»,
+/// thời điểm giữ nguyên lần xác nhận gần nhất, và lượt gọi không tới được công cụ.
+#[tokio::test]
+async fn may_loi_sau_lan_nap_dau_trang_thai_khong_bao_san_sang_va_khong_goi() {
+    let (g, goc) = may_gia("tra cứu").await;
+    let tam = Tam::tao(&["mcp-ngoai"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("m", &format!("{goc}/json"), None)])).await.0, 200);
+    let id = "mcp_ngoai.m__tra_cuu";
+    duyet(&st, id).await;
+    let luc_truoc = tim(&danh_sach(&st).await, id)["trang_thai"]["luc"].clone();
+    assert!(luc_truoc.is_string(), "trạng thái tốt phải nêu lúc xác nhận: {luc_truoc}");
+    g.cau.lock().expect("khoá").hong_list = true;
+    let (ma, v) = goi_cong_cu(&st, None, id, "x", false).await;
+    assert_ne!(ma, 200, "không nạp lại được để đối chiếu định nghĩa thì không gọi: {v}");
+    assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 0, "tools/call chưa từng được gửi đi");
+    let tt = tim(&danh_sach(&st).await, id)["trang_thai"].clone();
+    assert_eq!(tt["hop_le"], false, "{tt}");
+    assert_ne!(tt["mat_ket_noi"], true, "máy trả HTTP 500 thì không suy thành mất kết nối: {tt}");
+    assert_ne!(tt["gia_tri"], "san_sang", "{tt}");
+    assert_eq!(tt["luc"], luc_truoc, "thời điểm là lần xác nhận gần nhất, không phải giờ được hỏi: {tt}");
+}
+
+/// B1: máy ngoài đổi định nghĩa dưới cùng một tên sau khi duyệt thì lượt gọi bị chặn trước khi gửi `tools/call`.
+#[tokio::test]
+async fn doi_dinh_nghia_sau_duyet_thi_luot_goi_bi_chan_truoc_tools_call() {
+    let (g, goc) = may_gia("bản A").await;
+    let tam = Tam::tao(&["mcp-ngoai"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("m", &format!("{goc}/json"), None)])).await.0, 200);
+    let id = "mcp_ngoai.m__tra_cuu";
+    duyet(&st, id).await;
+    g.cau.lock().expect("khoá").mo_ta = "bản B chưa ai duyệt".into();
+    let (ma, v) = goi_cong_cu(&st, None, id, "x", false).await;
+    assert!(ma != 200 && cau_loi(&v).contains("đã đổi"), "{ma} {v}");
+    assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 0, "định nghĩa mới chưa duyệt không được thực thi");
+    assert_eq!(tim(&danh_sach(&st).await, id)["cho_xac_nhan"], true, "bản mới hiện ra để duyệt lại");
+}
+
+/// A4: luồng SSE đóng hoặc đứt trước câu trả lời là chưa rõ công cụ đã chạy chưa, phải cảnh báo kiểm trước khi gọi lại.
+#[tokio::test]
+async fn sse_dong_hay_dut_truoc_cau_tra_loi_bao_chua_ro() {
+    for duong in ["/sse-dong", "/sse-loi"] {
+        let (g, goc) = may_gia("tra cứu").await;
+        let tam = Tam::tao(&["mcp-ngoai"]);
+        let st = tam.trang_thai();
+        assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("m", &format!("{goc}{duong}"), None)])).await.0, 200, "{duong}");
+        let id = "mcp_ngoai.m__tra_cuu";
+        duyet(&st, id).await;
+        let (ma, v) = goi_cong_cu(&st, None, id, "x", false).await;
+        assert!(ma != 200 && cau_loi(&v).contains("Chưa rõ công cụ đã chạy chưa"), "{duong}: {ma} {v}");
+        assert_eq!(g.so_goi_cong_cu.load(Ordering::SeqCst), 1, "{duong}: không tự gọi lại");
+    }
+}
+
+/// A6 + B1: mỗi phiên máy cấp được đóng đúng một lần bằng HTTP DELETE mang đúng mã của nó (máy giả xác nhận mã,
+/// thiếu mã hay đóng hai lần đều bị ghi là đóng sai), kể cả khi công cụ báo lỗi và khi thân `initialize` hỏng sau khi cấp mã.
+/// Lượt gọi đối chiếu định nghĩa và gửi `tools/call` trên cùng một phiên.
+#[tokio::test]
+async fn phien_co_ma_duoc_dong_bang_delete_sau_nap_va_goi() {
+    let (g, goc) = may_gia("tra cứu").await;
+    let tam = Tam::tao(&["mcp-ngoai"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("phien", &format!("{goc}/phien"), None)])).await.0, 200);
+    let id = "mcp_ngoai.phien__tra_cuu";
+    duyet(&st, id).await;
+    assert_eq!(goi_cong_cu(&st, None, id, "xin chào", false).await.0, 200);
+    // Đối chiếu định nghĩa và gọi phải đi trên cùng một phiên.
+    let pc = g.phien_cua.lock().expect("khoá").clone();
+    let ma_cua = |cach: &str| pc.iter().rev().find(|(c, _)| c.as_str() == cach).map(|(_, ma)| ma.clone());
+    assert!(ma_cua("tools/list").is_some() && ma_cua("tools/list") == ma_cua("tools/call"), "đối chiếu và gọi cùng phiên: {pc:?}");
+    assert_eq!(goi_cong_cu(&st, None, id, "loi", false).await.0, 502);
+    let cap_truoc = g.phien_da_cap.lock().expect("khoá").len();
+    // `initialize` cấp mã rồi trả thân hỏng: cài không thành nhưng phiên đó vẫn phải được đóng.
+    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&[("hong", &format!("{goc}/phien-hong"), None)])).await.0, 400);
+    let mut cap = g.phien_da_cap.lock().expect("khoá").clone();
+    assert!(cap.len() > cap_truoc, "lượt initialize hỏng vẫn được cấp mã phiên: {cap:?}");
+    let mut dong = g.phien_da_dong.lock().expect("khoá").clone();
+    cap.sort();
+    dong.sort();
+    assert_eq!(dong, cap, "từng phiên đã cấp được đóng đúng một lần");
+    assert!(g.dong_sai.lock().expect("khoá").is_empty(), "không lượt đóng nào thiếu mã, sai mã hay đóng hai lần");
 }
