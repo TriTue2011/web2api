@@ -168,7 +168,9 @@ impl May {
     async fn qt(&self, pt: &str, duong: &str, than: Value) -> (u16, Value) {
         let (ma, v) = qt(&self.st, pt, duong, than).await;
         let chu = v.to_string();
-        assert!(!chu.contains(MAT_KHAU) && !chu.contains(KHOA_DV) && !chu.contains("sk-"), "lọt bí mật ở {duong}: {chu}");
+        // Vé ngẫu nhiên có thể tình cờ chứa «sk-» ở giữa: chỉ khoá đứng đầu một từ mới là lọt.
+        let co_khoa = chu.match_indices("sk-").any(|(i, _)| !chu[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        assert!(!chu.contains(MAT_KHAU) && !chu.contains(KHOA_DV) && !co_khoa, "lọt bí mật ở {duong}: {chu}");
         (ma, v)
     }
 

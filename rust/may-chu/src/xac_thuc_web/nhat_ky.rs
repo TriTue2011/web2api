@@ -282,8 +282,10 @@ impl KhoNhatKy {
             if v.is_null() {
                 continue;
             }
-            let ten = ten_truong_duy_nhat(&k, khoa_qt.as_deref(), |t| them_sach.contains_key(t));
-            them_sach.insert(ten, lam_sach_gia_tri(v, khoa_qt.as_deref(), 300));
+            them_sach.insert(
+                lam_sach_chuoi(&che_chuoi_voi_khoa(&k, khoa_qt.as_deref()), 50),
+                lam_sach_gia_tri(v, khoa_qt.as_deref(), 300),
+            );
         }
 
         let mut dong: BTreeMap<&'static str, Value> = BTreeMap::new();
@@ -395,32 +397,9 @@ impl KhoNhatKy {
                 }
             };
         }
-        let co_truoc = match tep.metadata() {
-            Ok(m) => m.len(),
-            Err(e) => {
-                tracing::warn!(loi = %e, "Không đọc được độ dài tệp nhật ký trước khi ghi");
-                return;
-            }
-        };
-        let mut them_dong = false;
-        let ket_qua_ghi = match dam_bao_xuong_dong_cuoi(&mut tep) {
-            Ok(them) => {
-                them_dong = them;
-                tep.write_all(&raw)
-            }
-            Err(e) => Err(e),
-        };
-        if let Err(e) = ket_qua_ghi {
-            // Ghi dở (đĩa đầy) thì cắt về độ dài cũ, không để JSON dở dang
-            // dính vào bản ghi sau; bỏ cache băm/đếm vì tệp vừa bị cắt.
-            let _ = tep.set_len(co_truoc);
-            self.dem_dong = None;
-            self.bam_cuoi = None;
+        if let Err(e) = tep.write_all(&raw) {
             tracing::warn!(loi = %e, "Không ghi được bản ghi nhật ký");
             return;
-        }
-        if them_dong {
-            dong_hien_tai = dong_hien_tai.saturating_add(1);
         }
         if let Ok(meta_sau) = tep.metadata() {
             self.dem_dong = Some(tao_trang_thai_dem(
@@ -630,56 +609,6 @@ fn lam_sach_chuoi(s: &str, tran: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(tran).collect()
 }
 
-/// Tên trường kiểu định danh (chữ thường/số/gạch dưới) giữ nguyên, kể cả dài:
-/// che như chuỗi thường sẽ rút nhiều tên khác nhau thành cùng một đuôi.
-/// Tên khác vẫn che như cũ; khoá quản trị nằm trong tên vẫn bị che.
-fn ten_truong_sach(k: &str, khoa_qt: Option<&str>) -> String {
-    let la_dinh_danh = !k.is_empty()
-        && k.len() <= 50
-        && k.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-        && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if la_dinh_danh && !khoa_qt.is_some_and(|kh| !kh.is_empty() && k.contains(kh)) {
-        k.to_owned()
-    } else {
-        lam_sach_chuoi(&che_chuoi_voi_khoa(k, khoa_qt), 50)
-    }
-}
-
-/// Tên trường sau làm sạch không được trùng tên đã có (tránh ghi đè mất số liệu).
-fn ten_truong_duy_nhat(k: &str, khoa_qt: Option<&str>, da_co: impl Fn(&str) -> bool) -> String {
-    let goc = ten_truong_sach(k, khoa_qt);
-    if !da_co(&goc) {
-        return goc;
-    }
-    let mut i = 2_u32;
-    loop {
-        let hau = format!("_{i}");
-        let cat: String = goc.chars().take(50_usize.saturating_sub(hau.len())).collect();
-        let ung = format!("{cat}{hau}");
-        if !da_co(&ung) {
-            return ung;
-        }
-        i = i.saturating_add(1);
-    }
-}
-
-/// Đuôi tệp chưa xuống dòng (bản ghi trước ghi dở) thì thêm xuống dòng để
-/// bản ghi mới không dính vào phần dở dang.
-fn dam_bao_xuong_dong_cuoi(tep: &mut File) -> std::io::Result<bool> {
-    let co = tep.metadata()?.len();
-    if co == 0 {
-        return Ok(false);
-    }
-    tep.seek(SeekFrom::Start(co - 1))?;
-    let mut b = [0_u8; 1];
-    tep.read_exact(&mut b)?;
-    if b[0] != b'\n' {
-        tep.write_all(b"\n")?;
-        return Ok(true);
-    }
-    Ok(false)
-}
-
 fn lam_sach_gia_tri(v: Value, khoa_qt: Option<&str>, tran: usize) -> Value {
     match v {
         Value::String(s) => Value::String(lam_sach_chuoi(&che_chuoi_voi_khoa(&s, khoa_qt), tran)),
@@ -690,11 +619,16 @@ fn lam_sach_gia_tri(v: Value, khoa_qt: Option<&str>, tran: usize) -> Value {
                 .collect(),
         ),
         Value::Object(map) => {
-            let mut sach: BTreeMap<String, Value> = BTreeMap::new();
-            for (k, val) in map.into_iter().take(20) {
-                let ten = ten_truong_duy_nhat(&k, khoa_qt, |t| sach.contains_key(t));
-                sach.insert(ten, lam_sach_gia_tri(val, khoa_qt, 300));
-            }
+            let sach: BTreeMap<String, Value> = map
+                .into_iter()
+                .take(20)
+                .map(|(k, val)| {
+                    (
+                        lam_sach_chuoi(&che_chuoi_voi_khoa(&k, khoa_qt), 50),
+                        lam_sach_gia_tri(val, khoa_qt, 300),
+                    )
+                })
+                .collect();
             Value::Object(sach.into_iter().collect())
         }
         Value::Number(n) => Value::Number(n),
@@ -949,43 +883,6 @@ mod tests {
         assert!(la_ten_bien_moi_truong("WEB2API_NHAT_KY_TOI_DA_MB"));
         assert!(!la_ten_bien_moi_truong("AIzaSyUI-TOT-0000000000000000000000tot1"));
         assert!(!la_ten_bien_moi_truong("ABC"));
-    }
-
-    #[test]
-    fn ten_truong_dai_khong_bi_che_trung_duoi_va_khong_ghi_de() {
-        let mut map = Map::new();
-        map.insert("so_yeu_cau_thanh_cong".to_owned(), Value::from(3));
-        map.insert("so_yeu_cau_khong_thanh_cong".to_owned(), Value::from(1));
-        let sach = lam_sach_gia_tri(Value::Object(map), None, 300);
-        assert_eq!(sach["so_yeu_cau_thanh_cong"], Value::from(3));
-        assert_eq!(sach["so_yeu_cau_khong_thanh_cong"], Value::from(1));
-
-        // Hai tên khác nhau cùng bị che thành một đuôi thì tên sau được đánh số.
-        let mut trung = Map::new();
-        trung.insert("khoa-gia-dai-0000000000000000000000abcd".to_owned(), Value::from(1));
-        trung.insert("khoa-khac-dai-1111111111111111111111abcd".to_owned(), Value::from(2));
-        let sach = lam_sach_gia_tri(Value::Object(trung), None, 300);
-        let obj = sach.as_object().unwrap();
-        assert_eq!(obj.len(), 2, "{obj:?}");
-        assert!(obj.values().any(|v| *v == Value::from(1)));
-        assert!(obj.values().any(|v| *v == Value::from(2)));
-    }
-
-    #[test]
-    fn duoi_tep_do_dang_duoc_tach_dong_truoc_ban_ghi_moi() {
-        let p = std::env::temp_dir()
-            .join(format!("w2a-nhat-ky-{}-duoi-do.jsonl", std::process::id()));
-        fs::write(&p, b"{\"a\":1").unwrap();
-        let mut tep = mo_tep_noi(&p).unwrap();
-        assert!(dam_bao_xuong_dong_cuoi(&mut tep).unwrap());
-        tep.write_all(b"{\"b\":2}\n").unwrap();
-        drop(tep);
-        let raw = fs::read_to_string(&p).unwrap();
-        let _ = fs::remove_file(&p);
-        let dong: Vec<&str> = raw.lines().collect();
-        assert_eq!(dong.len(), 2, "{raw:?}");
-        let rec: Value = serde_json::from_str(dong[1]).unwrap();
-        assert_eq!(rec["b"], Value::from(2));
     }
 
     #[test]

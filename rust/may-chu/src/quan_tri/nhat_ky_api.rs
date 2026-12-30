@@ -76,7 +76,7 @@ fn duong_nhat_ky(data_dir: &Path, chi_so: Option<usize>) -> Result<PathBuf, Stri
     kho::duong_an_toan_trong_goc(data_dir, &rel)
 }
 
-fn cac_duong_nhat_ky(data_dir: &Path) -> Vec<(PathBuf, String)> {
+fn cac_duong_nhat_ky(data_dir: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut out = Vec::with_capacity(SO_TEP_XOAY);
     for idx in 0..SO_TEP_XOAY {
         let chi_so = (idx > 0).then_some(idx);
@@ -84,72 +84,69 @@ fn cac_duong_nhat_ky(data_dir: &Path) -> Vec<(PathBuf, String)> {
             None => "nhat_ky.jsonl".to_string(),
             Some(i) => format!("nhat_ky.{i}.jsonl"),
         };
-        if let Ok(p) = duong_nhat_ky(data_dir, chi_so) {
-            out.push((p, ten));
-        }
+        let p = duong_nhat_ky(data_dir, chi_so).map_err(std::io::Error::other)?;
+        out.push((p, ten));
     }
-    out
+    Ok(out)
 }
 
-fn mo_tep_thuong_doc(p: &Path) -> Option<File> {
-    let meta = fs::symlink_metadata(p).ok()?;
+fn mo_tep_thuong_doc(p: &Path) -> std::io::Result<Option<File>> {
+    let meta = match fs::symlink_metadata(p) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
     if meta.file_type().is_symlink() || !meta.is_file() {
-        return None;
+        return Err(std::io::Error::other("Nhật ký không phải tệp thường"));
     }
-    let tep = OpenOptions::new().read(true).open(p).ok()?;
-    let meta_mo = tep.metadata().ok()?;
+    let tep = OpenOptions::new().read(true).open(p)?;
+    let meta_mo = tep.metadata()?;
     if !meta_mo.is_file() {
-        return None;
+        return Err(std::io::Error::other("Nhật ký không phải tệp thường"));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if meta.dev() != meta_mo.dev() || meta.ino() != meta_mo.ino() {
-            return None;
+            return Err(std::io::Error::other("Tệp nhật ký đã thay đổi"));
         }
     }
-    Some(tep)
+    Ok(Some(tep))
 }
 
 /// Mở toàn bộ tệp nhật ký (mới → cũ) trong khi giữ khoá `nhat_ky` để tạo ảnh chụp nhất quán.
-fn mo_anh_chup(state: &AppState) -> Vec<(File, String)> {
+fn mo_anh_chup(state: &AppState) -> std::io::Result<Vec<(File, String)>> {
     let _guard = state.xac_thuc_web.khoa_nhat_ky();
     let mut out = Vec::new();
-    for (p, ten) in cac_duong_nhat_ky(&state.cau_hinh.data_dir) {
-        if let Some(tep) = mo_tep_thuong_doc(&p) {
+    for (p, ten) in cac_duong_nhat_ky(&state.cau_hinh.data_dir)? {
+        if let Some(tep) = mo_tep_thuong_doc(&p)? {
             out.push((tep, ten));
         }
     }
-    out
+    Ok(out)
 }
 
 /// Đọc từng dòng từ cuối tệp lên đầu; dừng ngay khi hàm `xu_ly` trả về `false`.
-fn quet_dong_nguoc<F>(tep: &mut File, mut xu_ly: F)
+fn quet_dong_nguoc<F>(tep: &mut File, mut xu_ly: F) -> std::io::Result<()>
 where
     F: FnMut(&[u8]) -> bool,
 {
-    let Ok(mut vi_tri) = tep.seek(SeekFrom::End(0)) else {
-        return;
-    };
+    let mut vi_tri = tep.seek(SeekFrom::End(0))?;
     let mut du: Vec<u8> = Vec::new();
     while vi_tri > 0_u64 {
         let doc_u64 = vi_tri.min(KHOI_DOC_NGUOC);
         let doc_len = usize::try_from(doc_u64).unwrap_or(65_536);
         vi_tri -= doc_u64;
-        if tep.seek(SeekFrom::Start(vi_tri)).is_err() {
-            return;
-        }
+        tep.seek(SeekFrom::Start(vi_tri))?;
         let mut buf = vec![0_u8; doc_len];
-        if tep.read_exact(&mut buf).is_err() {
-            return;
-        }
+        tep.read_exact(&mut buf)?;
         buf.extend_from_slice(&du);
         let mut phan = buf.split(|&b| b == b'\n');
         let dau = phan.next().unwrap_or(&[]).to_vec();
         let cac_dong: Vec<&[u8]> = phan.collect();
         for raw in cac_dong.into_iter().rev() {
             if !raw.trim_ascii().is_empty() && !xu_ly(raw) {
-                return;
+                return Ok(());
             }
         }
         du = dau;
@@ -157,6 +154,7 @@ where
     if !du.trim_ascii().is_empty() {
         let _ = xu_ly(&du);
     }
+    Ok(())
 }
 
 fn parse_ban_ghi(raw: &[u8]) -> Option<serde_json::Map<String, Value>> {
@@ -167,6 +165,26 @@ fn parse_ban_ghi(raw: &[u8]) -> Option<serde_json::Map<String, Value>> {
     }
 }
 
+struct ConTroNhatKy {
+    moc: (i64, u32),
+    bam: String,
+    lan: usize,
+}
+
+fn doc_con_tro(s: &str) -> Option<ConTroNhatKy> {
+    let mut phan = s.rsplitn(3, '|');
+    let lan = phan.next()?.parse::<usize>().ok()?;
+    let bam = phan.next()?;
+    if lan == 0 || bam.len() != 64 || !bam.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(ConTroNhatKy {
+        moc: parse_iso_utc_micros(phan.next()?)?,
+        bam: bam.to_ascii_lowercase(),
+        lan,
+    })
+}
+
 pub(crate) fn doc_nhat_ky_blocking(
     state: &AppState,
     kenh_loc: Option<&str>,
@@ -175,14 +193,41 @@ pub(crate) fn doc_nhat_ky_blocking(
     truoc_moc: Option<(i64, u32)>,
     gioi_han: usize,
 ) -> Vec<Value> {
+    doc_trang_nhat_ky(state, kenh_loc, muc_loc, q_loc, truoc_moc, None, gioi_han)
+        .map(|(ds, _)| ds)
+        .unwrap_or_default()
+}
+
+fn doc_trang_nhat_ky(
+    state: &AppState,
+    kenh_loc: Option<&str>,
+    muc_loc: Option<&str>,
+    q_loc: Option<&str>,
+    truoc_moc: Option<(i64, u32)>,
+    con_tro: Option<ConTroNhatKy>,
+    gioi_han: usize,
+) -> std::io::Result<(Vec<Value>, Option<String>)> {
     let mut ket_qua = Vec::new();
-    let tep_ds = mo_anh_chup(state);
+    let mut trang_sau = None;
+    let mut qua_moc = con_tro.is_none();
+    let mut so_lan = BTreeMap::<String, usize>::new();
+    let tep_ds = mo_anh_chup(state)?;
     for (mut tep, _) in tep_ds {
         let mut du = false;
         quet_dong_nguoc(&mut tep, |raw| {
             let Some(rec) = parse_ban_ghi(raw) else {
                 return true;
             };
+            // Phân biệt cả những dòng cũ giống hệt nhau, chưa có băm chuỗi.
+            let bam = sha256_hex(raw.trim_ascii());
+            let lan = so_lan.entry(bam.clone()).or_default();
+            *lan += 1;
+            if !qua_moc {
+                qua_moc = con_tro.as_ref().is_some_and(|c| {
+                    c.bam == bam && c.lan == *lan && moc_ban_ghi(&rec) == Some(c.moc)
+                });
+                return true;
+            }
             if let Some(k) = kenh_loc
                 && rec.get("kenh").and_then(Value::as_str) != Some(k)
             {
@@ -213,21 +258,26 @@ pub(crate) fn doc_nhat_ky_blocking(
             }
             ket_qua.push(Value::Object(rec));
             if ket_qua.len() >= gioi_han {
+                trang_sau = ket_qua.last()
+                    .and_then(|v| v.get("luc"))
+                    .and_then(Value::as_str)
+                    .filter(|luc| parse_iso_utc_micros(luc).is_some())
+                    .map(|luc| format!("{luc}|{bam}|{lan}"));
                 du = true;
                 return false;
             }
             true
-        });
+        })?;
         if du {
             break;
         }
     }
-    ket_qua
+    Ok((ket_qua, trang_sau))
 }
 
-fn danh_sach_kenh_blocking(state: &AppState) -> Vec<Value> {
+fn danh_sach_kenh_blocking(state: &AppState) -> std::io::Result<Vec<Value>> {
     let mut thong_ke: BTreeMap<String, (u64, String)> = BTreeMap::new();
-    for (tep, _) in mo_anh_chup(state) {
+    for (tep, _) in mo_anh_chup(state)? {
         let mut reader = BufReader::new(tep);
         let mut line = Vec::new();
         loop {
@@ -258,11 +308,11 @@ fn danh_sach_kenh_blocking(state: &AppState) -> Vec<Value> {
                         entry.1 = luc.to_string();
                     }
                 }
-                Err(_) => break,
+                Err(e) => return Err(e),
             }
         }
     }
-    thong_ke
+    Ok(thong_ke
         .into_iter()
         .map(|(kenh, (so_dong, lan_cuoi))| {
             json!({
@@ -271,7 +321,7 @@ fn danh_sach_kenh_blocking(state: &AppState) -> Vec<Value> {
                 "lan_cuoi": lan_cuoi,
             })
         })
-        .collect()
+        .collect())
 }
 
 fn tinh_bam_khong_bam(truoc: &str, rec: &serde_json::Map<String, Value>) -> Option<String> {
@@ -285,7 +335,11 @@ fn tinh_bam_khong_bam(truoc: &str, rec: &serde_json::Map<String, Value>) -> Opti
     Some(sha256_hex(format!("{truoc}{chuan}").as_bytes()))
 }
 
-fn kiem_tra_chuoi_blocking(state: &AppState) -> Value {
+fn kiem_tra_chuoi_blocking(state: &AppState) -> std::io::Result<Value> {
+    kiem_tra_anh_chup(mo_anh_chup(state)?)
+}
+
+fn kiem_tra_anh_chup(tep_ds: Vec<(File, String)>) -> std::io::Result<Value> {
     let mut loi: Vec<Value> = Vec::new();
     let mut so_loi = 0_u64;
     let mut so_ban_ghi = 0_u64;
@@ -296,7 +350,6 @@ fn kiem_tra_chuoi_blocking(state: &AppState) -> Value {
     let mut trong_chuoi = false;
     let mut vi_tri = 0_u64;
 
-    let tep_ds = mo_anh_chup(state);
     for (tep, ten_tep) in tep_ds.into_iter().rev() {
         let mut reader = BufReader::new(tep);
         let mut line = Vec::new();
@@ -312,6 +365,16 @@ fn kiem_tra_chuoi_blocking(state: &AppState) -> Value {
                     }
                     vi_tri = vi_tri.saturating_add(1_u64);
                     let Some(rec) = parse_ban_ghi(&line) else {
+                        so_loi = so_loi.saturating_add(1_u64);
+                        if loi.len() < TRAN_LOI_CHUOI {
+                            loi.push(json!({
+                                "vi_tri": vi_tri,
+                                "tep": ten_tep,
+                                "dong": dong,
+                                "ly_do": "ban_ghi_hong",
+                                "luc": null,
+                            }));
+                        }
                         continue;
                     };
                     let luc_hop_le = rec
@@ -378,12 +441,12 @@ fn kiem_tra_chuoi_blocking(state: &AppState) -> Value {
                     dau_cuoi = Some(bam.to_string());
                     so_ban_ghi = so_ban_ghi.saturating_add(1_u64);
                 }
-                Err(_) => break,
+                Err(e) => return Err(e),
             }
         }
     }
 
-    json!({
+    Ok(json!({
         "ok": so_loi == 0_u64,
         "so_ban_ghi": so_ban_ghi,
         "so_ban_ghi_cu": so_ban_ghi_cu,
@@ -391,7 +454,7 @@ fn kiem_tra_chuoi_blocking(state: &AppState) -> Value {
         "dau_cuoi": dau_cuoi,
         "loi": loi,
         "so_loi": so_loi,
-    })
+    }))
 }
 
 fn moc_cat_tu_ngay(truoc_ngay: f64) -> Option<(i64, u32)> {
@@ -417,16 +480,40 @@ fn moc_cat_tu_ngay(truoc_ngay: f64) -> Option<(i64, u32)> {
     }
 }
 
-fn xoa_cu_blocking(state: &AppState, truoc_ngay: f64) -> Result<u64, std::io::Error> {
+#[derive(Default)]
+struct KetQuaXoa {
+    da_xoa: u64,
+    giu_qua_tuoi: u64,
+    mot_phan: bool,
+}
+
+fn xoa_cu_blocking(state: &AppState, truoc_ngay: f64) -> std::io::Result<KetQuaXoa> {
+    let mut kq = KetQuaXoa::default();
     let Some(cutoff) = moc_cat_tu_ngay(truoc_ngay) else {
-        return Ok(0_u64);
+        return Ok(kq);
     };
     let mut guard = state.xac_thuc_web.khoa_nhat_ky();
-    let mut da_xoa = 0_u64;
-    let ds = cac_duong_nhat_ky(&state.cau_hinh.data_dir);
+    let ds = cac_duong_nhat_ky(&state.cau_hinh.data_dir)?;
+    let ket_qua = cat_dau_chuoi(ds, cutoff, &mut kq);
+    guard.dat_lai_cache();
+    if let Err(e) = ket_qua {
+        if kq.da_xoa == 0 {
+            return Err(e);
+        }
+        kq.mot_phan = true;
+    }
+    Ok(kq)
+}
 
-    for (idx, (p, _)) in ds.into_iter().enumerate() {
-        let Some(tep) = mo_tep_thuong_doc(&p) else {
+fn cat_dau_chuoi(
+    ds: Vec<(PathBuf, String)>,
+    cutoff: (i64, u32),
+    kq: &mut KetQuaXoa,
+) -> std::io::Result<()> {
+    let mut dang_cat = true;
+    // Đi theo thứ tự ghi; sau dòng đầu tiên cần giữ thì không cắt tiếp.
+    for (idx, (p, _)) in ds.into_iter().enumerate().rev() {
+        let Some(tep) = mo_tep_thuong_doc(&p)? else {
             continue;
         };
         let mut reader = BufReader::new(tep);
@@ -439,27 +526,28 @@ fn xoa_cu_blocking(state: &AppState, truoc_ngay: f64) -> Result<u64, std::io::Er
                 Err(e) => return Err(e),
             }
         }
-        let so_dong_goc = dong_goc.len();
         let mut giu: Vec<u8> = Vec::new();
-        let mut so_dong_giu = 0_usize;
         let mut xoa_tep = 0_u64;
 
         for raw in dong_goc {
             if raw.trim_ascii().is_empty() {
                 continue;
             }
-            let xoa_dong = parse_ban_ghi(&raw)
+            let qua_tuoi = parse_ban_ghi(&raw)
                 .and_then(|rec| moc_ban_ghi(&rec))
                 .is_some_and(|moc| moc < cutoff);
-            if xoa_dong {
+            if dang_cat && qua_tuoi {
                 xoa_tep = xoa_tep.saturating_add(1_u64);
             } else {
+                dang_cat = false;
+                if qua_tuoi {
+                    kq.giu_qua_tuoi = kq.giu_qua_tuoi.saturating_add(1_u64);
+                }
                 giu.extend_from_slice(&raw);
-                so_dong_giu += 1;
             }
         }
 
-        if so_dong_giu == so_dong_goc {
+        if xoa_tep == 0 {
             continue;
         }
         if giu.is_empty() && idx > 0 {
@@ -467,12 +555,9 @@ fn xoa_cu_blocking(state: &AppState, truoc_ngay: f64) -> Result<u64, std::io::Er
         } else {
             ghi_nguyen_tu_quyen(&p, &giu, 0o600)?;
         }
-        da_xoa = da_xoa.saturating_add(xoa_tep);
+        kq.da_xoa = kq.da_xoa.saturating_add(xoa_tep);
     }
-
-    guard.dat_lai_cache();
-    drop(guard);
-    Ok(da_xoa)
+    Ok(())
 }
 
 async fn xem_nhat_ky(State(state): State<AppState>, req: Request) -> Response {
@@ -483,19 +568,22 @@ async fn xem_nhat_ky(State(state): State<AppState>, req: Request) -> Response {
     let kenh_loc = query_get_trimmed(&params, "kenh");
     let muc_loc = query_get_trimmed(&params, "muc");
     let q_loc = query_get_trimmed(&params, "q").map(|s| s.to_lowercase());
-    let truoc_moc = match query_get_trimmed(&params, "truoc") {
-        None => None,
-        Some(t) => match parse_iso_utc_micros(&t) {
-            Some(m) => Some(m),
-            None => {
+    let (truoc_moc, con_tro) = match query_get_trimmed(&params, "truoc") {
+        None => (None, None),
+        Some(t) => {
+            if let Some(c) = doc_con_tro(&t) {
+                (None, Some(c))
+            } else if let Some(m) = parse_iso_utc_micros(&t) {
+                (Some(m), None)
+            } else {
                 return loi_no_store(LoiApi::new(
                     400_u16,
-                    "Tham số «truoc» phải là thời điểm ISO 8601 — lấy nguyên `luc` của dòng cuối trang trước",
+                    "Tham số «truoc» phải là thời điểm ISO 8601 hoặc con trỏ X-Nhat-Ky-Truoc của trang trước",
                     Some("invalid_request_error"),
                     Some("invalid_request"),
                 ));
             }
-        },
+        }
     };
     let gioi_han = match query_get(&params, "gioi_han") {
         None | Some("") => GIOI_HAN_MAC_DINH,
@@ -515,20 +603,29 @@ async fn xem_nhat_ky(State(state): State<AppState>, req: Request) -> Response {
 
     let state_bg = state.clone();
     let kq = tokio::task::spawn_blocking(move || {
-        doc_nhat_ky_blocking(
+        doc_trang_nhat_ky(
             &state_bg,
             kenh_loc.as_deref(),
             muc_loc.as_deref(),
             q_loc.as_deref(),
             truoc_moc,
+            con_tro,
             gioi_han,
         )
     })
     .await;
 
     match kq {
-        Ok(ds) => json_no_store(Value::Array(ds)),
-        Err(_) => loi_no_store(LoiApi::new(
+        Ok(Ok((ds, trang_sau))) => {
+            let mut phan_hoi = json_no_store(Value::Array(ds));
+            if let Some(s) = trang_sau
+                && let Ok(gia_tri) = axum::http::HeaderValue::from_str(&s)
+            {
+                phan_hoi.headers_mut().insert("x-nhat-ky-truoc", gia_tri);
+            }
+            phan_hoi
+        }
+        Ok(Err(_)) | Err(_) => loi_no_store(LoiApi::new(
             500_u16,
             "Không đọc được nhật ký hệ thống",
             Some("server_error"),
@@ -544,8 +641,8 @@ async fn cac_kenh_nhat_ky(State(state): State<AppState>, req: Request) -> Respon
     let state_bg = state.clone();
     let kq = tokio::task::spawn_blocking(move || danh_sach_kenh_blocking(&state_bg)).await;
     match kq {
-        Ok(ds) => json_no_store(Value::Array(ds)),
-        Err(_) => loi_no_store(LoiApi::new(
+        Ok(Ok(ds)) => json_no_store(Value::Array(ds)),
+        Ok(Err(_)) | Err(_) => loi_no_store(LoiApi::new(
             500_u16,
             "Không đọc được danh sách kênh nhật ký",
             Some("server_error"),
@@ -561,8 +658,8 @@ async fn kiem_tra_chuoi_nhat_ky(State(state): State<AppState>, req: Request) -> 
     let state_bg = state.clone();
     let kq = tokio::task::spawn_blocking(move || kiem_tra_chuoi_blocking(&state_bg)).await;
     match kq {
-        Ok(val) => json_no_store(val),
-        Err(_) => loi_no_store(LoiApi::new(
+        Ok(Ok(val)) => json_no_store(val),
+        Ok(Err(_)) | Err(_) => loi_no_store(LoiApi::new(
             500_u16,
             "Không kiểm tra được chuỗi băm nhật ký",
             Some("server_error"),
@@ -612,8 +709,8 @@ async fn xoa_nhat_ky(State(state): State<AppState>, req: Request) -> Response {
 
     let state_bg = state.clone();
     let kq = tokio::task::spawn_blocking(move || xoa_cu_blocking(&state_bg, truoc_ngay)).await;
-    let da_xoa = match kq {
-        Ok(Ok(n)) => n,
+    let KetQuaXoa { da_xoa, giu_qua_tuoi, mot_phan } = match kq {
+        Ok(Ok(kq)) => kq,
         Ok(Err(_)) | Err(_) => {
             return loi_no_store(LoiApi::new(
                 500_u16,
@@ -632,18 +729,31 @@ async fn xoa_nhat_ky(State(state): State<AppState>, req: Request) -> Response {
         them.insert("ip".to_string(), Value::String(ip));
     }
     them.insert("truoc_ngay".to_string(), json!(truoc_ngay));
+    let mut ket_qua = json!({"ok": !mot_phan, "da_xoa": da_xoa});
+    let mut tom_tat = format!("Xoá nhật ký kiểm toán cũ hơn {truoc_ngay} ngày: đã xoá {da_xoa} dòng");
+    if mot_phan {
+        them.insert("mot_phan".to_string(), json!(true));
+        ket_qua["mot_phan"] = json!(true);
+        tom_tat.push_str("; chỉ xoá được một phần");
+    }
+    if giu_qua_tuoi > 0 {
+        them.insert("giu_qua_tuoi".to_string(), json!(giu_qua_tuoi));
+        ket_qua["giu_qua_tuoi"] = json!(giu_qua_tuoi);
+        tom_tat.push_str(&format!("; giữ {giu_qua_tuoi} dòng quá tuổi để tránh đứt chuỗi"));
+    }
     state.xac_thuc_web.ghi_nhat_ky(
         &state,
         "quan_tri",
         "canh_bao",
-        &format!("Xoá nhật ký kiểm toán cũ hơn {truoc_ngay} ngày: đã xoá {da_xoa} dòng"),
+        &tom_tat,
         them,
     );
 
-    json_no_store(json!({
-        "ok": true,
-        "da_xoa": da_xoa,
-    }))
+    let mut phan_hoi = json_no_store(ket_qua);
+    if mot_phan {
+        *phan_hoi.status_mut() = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
+    }
+    phan_hoi
 }
 
 #[cfg(test)]
@@ -658,5 +768,150 @@ mod kiem {
             let rec: serde_json::Map<String, Value> = serde_json::from_str(&dong).unwrap();
             assert_eq!(tinh_bam_khong_bam("GOC", &rec), Some(sha256_hex(format!("GOC{dong}").as_bytes())));
         }
+    }
+
+    struct ThuMucTam(PathBuf);
+
+    impl Drop for ThuMucTam {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn nhat_ky_thu() -> (ThuMucTam, AppState, PathBuf) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static DEM: AtomicU64 = AtomicU64::new(0);
+        let so = DEM.fetch_add(1, Ordering::Relaxed);
+        let tam = ThuMucTam(std::env::temp_dir().join(format!(
+            "w2a-nhat-ky-thu-{}-{so}", std::process::id()
+        )));
+        let _ = fs::remove_dir_all(&tam.0);
+        let thu_muc = tam.0.join("nhat_ky");
+        fs::create_dir_all(&thu_muc).unwrap();
+        let cau_hinh = crate::cau_hinh::CauHinh::tu_tra_cuu(|ten| {
+            (ten == "WEB2API_DATA").then(|| tam.0.to_string_lossy().into_owned())
+        });
+        let state = AppState::moi(cau_hinh).unwrap();
+        (tam, state, thu_muc)
+    }
+
+    #[tokio::test]
+    async fn tep_cu_khong_doc_duoc_khong_bi_coi_la_thieu() {
+        let (_tam, state, thu_muc) = nhat_ky_thu();
+        let p = thu_muc.join("nhat_ky.1.jsonl");
+        fs::create_dir(&p).unwrap();
+
+        assert!(doc_trang_nhat_ky(&state, None, None, None, None, None, 10).is_err());
+        assert!(danh_sach_kenh_blocking(&state).is_err());
+        assert!(kiem_tra_chuoi_blocking(&state).is_err());
+        assert!(xoa_cu_blocking(&state, 1.0).is_err());
+
+        fs::remove_dir(p).unwrap();
+        assert!(kiem_tra_chuoi_blocking(&state).is_ok());
+    }
+
+    #[tokio::test]
+    async fn kiem_tra_bao_dung_dong_cuoi_ghi_do() {
+        let (_tam, state, thu_muc) = nhat_ky_thu();
+        fs::write(
+            thu_muc.join("nhat_ky.jsonl"),
+            "{\"kenh\":\"thu\"}\n \n{\"kenh\":",
+        ).unwrap();
+
+        let kq = kiem_tra_chuoi_blocking(&state).unwrap();
+        assert_eq!(kq["ok"], false);
+        assert_eq!(kq["so_loi"], 1);
+        assert_eq!(kq["loi"][0]["tep"], "nhat_ky.jsonl");
+        assert_eq!(kq["loi"][0]["dong"], 3);
+        assert_eq!(kq["loi"][0]["ly_do"], "ban_ghi_hong");
+    }
+
+    #[tokio::test]
+    async fn loi_doc_khong_phai_cuoi_tep() {
+        let (_tam, _state, thu_muc) = nhat_ky_thu();
+        let p = thu_muc.join("nhat_ky.jsonl");
+        fs::write(&p, "{\"kenh\":\"thu\"}\n").unwrap();
+
+        // Tệp chỉ mở để ghi gây lỗi đọc mà không cần ổ hỏng.
+        let mut tep = OpenOptions::new().write(true).open(&p).unwrap();
+        assert!(quet_dong_nguoc(&mut tep, |_| true).is_err());
+        let ds = vec![(tep, "nhat_ky.jsonl".to_string())];
+        assert!(kiem_tra_anh_chup(ds).is_err());
+    }
+
+    #[tokio::test]
+    async fn lat_trang_khong_mat_dong_trung_luc_qua_hai_tep() {
+        let (_tam, state, thu_muc) = nhat_ky_thu();
+        let luc = "2024-01-01T00:00:00Z";
+        let dong = |so| json!({"luc": luc, "kenh": "thu", "so": so}).to_string();
+        fs::write(
+            thu_muc.join("nhat_ky.1.jsonl"),
+            format!("{}\n{}\n", dong(1), dong(2)),
+        ).unwrap();
+        fs::write(thu_muc.join("nhat_ky.jsonl"), format!("{}\n", dong(3))).unwrap();
+
+        let mut con_tro = None;
+        for so in [3, 2, 1] {
+            let (ds, sau) = doc_trang_nhat_ky(
+                &state, Some("thu"), None, None, None, con_tro, 1,
+            ).unwrap();
+            assert_eq!(ds.len(), 1);
+            assert_eq!(ds[0]["so"], so);
+            con_tro = Some(doc_con_tro(&sau.unwrap()).unwrap());
+        }
+        let (ds, _) = doc_trang_nhat_ky(
+            &state, Some("thu"), None, None, None, con_tro, 1,
+        ).unwrap();
+        assert!(ds.is_empty());
+    }
+
+    #[tokio::test]
+    async fn xoa_loi_o_tep_sau_bao_so_dong_da_xoa() {
+        let (_tam, state, thu_muc) = nhat_ky_thu();
+        let cu = thu_muc.join("nhat_ky.2.jsonl");
+        fs::write(&cu, "{\"luc\":\"2000-01-01T00:00:00Z\"}\n").unwrap();
+        fs::create_dir(thu_muc.join("nhat_ky.1.jsonl")).unwrap();
+
+        let kq = xoa_cu_blocking(&state, 1.0).unwrap();
+        assert!(kq.mot_phan);
+        assert_eq!(kq.da_xoa, 1);
+        assert!(!cu.exists());
+    }
+
+    #[tokio::test]
+    async fn dong_ho_lui_chi_xoa_phan_dau_lien_tuc() {
+        let (_tam, state, thu_muc) = nhat_ky_thu();
+        let mut truoc = "GOC".to_string();
+        let mut dong = Vec::new();
+        for luc in [
+            "2000-01-01T00:00:00Z",
+            "2099-01-01T00:00:00Z",
+            "2000-01-02T00:00:00Z",
+            "2099-01-02T00:00:00Z",
+        ] {
+            let mut rec = json!({"luc": luc, "truoc": truoc});
+            let bam = tinh_bam_khong_bam(&truoc, rec.as_object().unwrap()).unwrap();
+            rec["bam"] = json!(bam);
+            truoc = bam;
+            dong.push(rec.to_string());
+        }
+        fs::write(
+            thu_muc.join("nhat_ky.1.jsonl"),
+            format!("{}\n{}\n", dong[0], dong[1]),
+        ).unwrap();
+        fs::write(
+            thu_muc.join("nhat_ky.jsonl"),
+            format!("{}\n{}\n", dong[2], dong[3]),
+        ).unwrap();
+
+        assert_eq!(kiem_tra_chuoi_blocking(&state).unwrap()["ok"], true);
+        let kq = xoa_cu_blocking(&state, 1.0).unwrap();
+        assert_eq!(kq.da_xoa, 1);
+        assert_eq!(kq.giu_qua_tuoi, 1);
+        assert!(!kq.mot_phan);
+        let chuoi = kiem_tra_chuoi_blocking(&state).unwrap();
+        assert_eq!(chuoi["ok"], true);
+        assert_eq!(chuoi["so_ban_ghi"], 3);
     }
 }
