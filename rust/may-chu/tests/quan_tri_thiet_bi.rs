@@ -1445,7 +1445,17 @@ async fn danh_sach_loi_trang_thai_van_du_thiet_bi_va_bao_loi_module() {
     let tam = ThuMucTam::tao();
     let (state, app) = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
     let mock = MockNguon::mac_dinh();
-    let so_thiet_bi = mock.entities.lock().unwrap().len();
+    let so_thiet_bi = mock
+        .entities
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            e.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with(&format!("{}.", mock.tien_to())))
+        })
+        .count();
     state.quan_tri.thiet_bi.dang_ky_nguon(Arc::new(NguonTrangThaiHong {
         trong: Arc::clone(&mock),
     }));
@@ -1505,7 +1515,7 @@ async fn sse_nhan_su_kien_phat_sau_khi_mo_luong() {
         &app,
         yeu_cau("POST", "/api/thiet-bi/su-kien")
             .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}")),
-        json!({"ma": "thiet_bi_thay_doi", "gia_tri": {"dau": "kiem-tra-sse-va70"}}),
+        json!({"ma": "thiet_bi_thay_doi", "id": "nha.cam_bien", "gia_tri": {"dau": "kiem-tra-sse-va70"}}),
     )
     .await;
     assert!(ma.is_success(), "{ma} {j}");
