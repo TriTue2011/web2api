@@ -35,19 +35,9 @@ impl NguoiHoi {
         co.iter().filter_map(|n| {
             let cd = self.snap.model_cai_dat.get(n.id());
             let mut ds = n.danh_sach_models();
-            let tien_to = format!("{}/", n.tien_to());
-            ds.retain(|m| {
-                if !m.kha_nang.iter().any(|k| k == kn_model) {
-                    return false;
-                }
-                let model = self.snap.model_chay(&m.id);
-                !cd.is_some_and(|c| c.tat.iter().any(|t| {
-                    t == &model || model.strip_prefix(&tien_to) == Some(t.as_str())
-                }))
-            });
-            let mac_dinh = cd.and_then(|c| c.mac_dinh.get(kn_model)).map(|m| self.snap.model_chay(m));
-            let chon = ds.iter().position(|m| mac_dinh.as_ref().is_some_and(|md| *md == self.snap.model_chay(&m.id))).unwrap_or(0);
-            (!ds.is_empty()).then(|| self.snap.model_chay(&ds.swap_remove(chon).id))
+            ds.retain(|m| m.kha_nang.iter().any(|k| k == kn_model) && !cd.is_some_and(|c| c.tat.contains(&m.id)));
+            let chon = ds.iter().position(|m| cd.is_some_and(|c| c.mac_dinh.get(kn_model) == Some(&m.id))).unwrap_or(0);
+            (!ds.is_empty()).then(|| ds.swap_remove(chon).id)
         }).collect()
     }
 
@@ -62,7 +52,7 @@ impl NguoiHoi {
         &self, neu: Option<&str>, viec: &str, loc: fn(&dyn NhaCungCapChat) -> bool, mut than: Value, nhan: impl Fn(&Value) -> Option<T>,
     ) -> Result<(String, T), LoiApi> {
         let mut loi = LoiApi::new(503, format!("Chưa có nhà cung cấp nào {viec} được. Hãy thêm tài khoản ở Hệ thống → AI."), Some("api_error"), Some("no_account_available"));
-        for model in neu.map_or_else(|| self.ung_vien("chat", loc), |m| vec![self.snap.model_chay(m)]) {
+        for model in neu.map_or_else(|| self.ung_vien("chat", loc), |m| vec![m.to_string()]) {
             let cong = match self.cong("chat", viec, &model, loc) {
                 Ok(c) => c,
                 Err(e) => {

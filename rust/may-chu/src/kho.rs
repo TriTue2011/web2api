@@ -95,12 +95,11 @@ pub struct MucCatalog {
     pub can_gpu: bool,
 }
 
-/// Cài đặt bật/tắt, mặc định và mức suy nghĩ trong `model.json`.
+/// Cài đặt bật/tắt và mặc định model cho một module trong `model.json`.
 #[derive(Debug, Clone, Default)]
 pub struct CaiDatModelModule {
     pub tat: Vec<String>,
     pub mac_dinh: BTreeMap<String, String>,
-    pub muc: BTreeMap<String, String>,
 }
 
 /// Một mục model đọc từ `model_so.json`.
@@ -188,93 +187,7 @@ pub struct ThongTinSnapshot {
     pub combos: BTreeMap<String, MucCombo>,
 }
 
-/// Nhận nhóm từ các mã còn trong sổ, xếp mức từ cao xuống thấp.
-pub(crate) fn nhom_muc<'a>(
-    ds: &[MucModelSo],
-    tien_to: &str,
-    ma: &'a str,
-) -> Option<(&'a str, Vec<&'static str>)> {
-    const CAC_MUC: [&str; 4] = ["xhigh", "high", "medium", "low"];
-    let co = |id: &str| ds.iter().any(|m| {
-        m.con && (m.id == id || m.id.strip_prefix(tien_to) == Some(id))
-    });
-    let goc = if co(ma) {
-        let (goc, muc) = ma.rsplit_once('-')?;
-        if goc.is_empty() || !CAC_MUC.contains(&muc) || co(goc) {
-            return None;
-        }
-        goc
-    } else {
-        ma
-    };
-    let cac_muc: Vec<_> = CAC_MUC.into_iter()
-        .filter(|muc| co(&format!("{goc}-{muc}")))
-        .collect();
-    (cac_muc.len() >= 2).then_some((goc, cac_muc))
-}
-
 impl ThongTinSnapshot {
-    /// Giữ mã gốc khi cả nhóm bị tắt để bộ chọn trả đúng lỗi cũ.
-    pub(crate) fn model_chay(&self, model: &str) -> String {
-        let (tien_to, ma) = match model.split_once('/') {
-            Some((tt, ma)) => (&model[..tt.len() + 1], ma),
-            None => ("", model),
-        };
-        let id;
-        let mod_id = if tien_to.is_empty() {
-            let chon_model_rs::thuan::KetQuaChonModule::Ok { id: chon, .. } =
-                chon_model_rs::thuan::chon_module_cho_model(&self.thanh_snapshot_chon_model(), model, &[])
-            else {
-                return model.to_string();
-            };
-            id = chon;
-            id.as_str()
-        } else {
-            let Some(id) = self.tim_theo_tien_to(tien_to.trim_end_matches('/')) else {
-                return model.to_string();
-            };
-            id
-        };
-        let Some(ds) = self.model_so.get(mod_id) else {
-            return model.to_string();
-        };
-        let Some((goc, cac_muc)) = nhom_muc(ds, tien_to, ma) else {
-            return model.to_string();
-        };
-        let cd = self.model_cai_dat.get(mod_id);
-        let tat = |m: &str| cd.is_some_and(|c| c.tat.iter().any(|t| {
-            t == m || t.strip_prefix(tien_to) == Some(m)
-        }));
-        let day_du = format!("{tien_to}{goc}");
-        if tat(goc) {
-            return day_du;
-        }
-        let da_luu = cd.and_then(|c| c.muc.get(goc).or_else(|| c.muc.get(&day_du)));
-        if ma != goc && da_luu.is_none() {
-            return model.to_string();
-        }
-        if let Some(muc) = da_luu.filter(|m| cac_muc.contains(&m.as_str())) {
-            return format!("{day_du}-{muc}");
-        }
-        let bat = |muc: &&str| !tat(&format!("{goc}-{muc}"));
-        let mac_dinh = cd.and_then(|c| c.mac_dinh.values().find_map(|m| {
-            let m = m.strip_prefix(tien_to).unwrap_or(m);
-            cac_muc.iter().copied().find(|muc| bat(muc) && m == format!("{goc}-{muc}"))
-        }));
-        let muc = mac_dinh
-            .or_else(|| cac_muc.iter().copied().find(|m| *m == "high" && bat(m)))
-            .or_else(|| cac_muc.iter().copied().find(bat))
-            // Mọi mức đều tắt: để bộ chọn báo lỗi trên một mã đã tắt.
-            .unwrap_or(cac_muc[0]);
-        format!("{day_du}-{muc}")
-    }
-
-    pub(crate) fn doi_model_trong_than(&self, than: &mut Value) {
-        if let Some(Value::String(model)) = than.get_mut("model") {
-            *model = self.model_chay(model);
-        }
-    }
-
     /// Kiểm tra module có tồn tại trên máy (catalog hoặc từ xa).
     pub fn module_ton_tai(&self, mod_id: &str) -> bool {
         self.catalog.contains_key(mod_id) || self.tu_xa.contains_key(mod_id)
@@ -1366,12 +1279,8 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     }
                 }
             }
-            let muc = muc.get("muc").and_then(Value::as_object)
-                .into_iter().flatten()
-                .filter_map(|(goc, v)| v.as_str().map(|m| (goc.clone(), m.to_string())))
-                .collect();
             snap.model_cai_dat
-                .insert(mod_id.clone(), CaiDatModelModule { tat, mac_dinh, muc });
+                .insert(mod_id.clone(), CaiDatModelModule { tat, mac_dinh });
         }
     }
 

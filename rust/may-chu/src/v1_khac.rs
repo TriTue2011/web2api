@@ -177,7 +177,6 @@ async fn xu_ly(state: &AppState, req: Request, duong: Duong) -> Response {
             Ok(yc) => yc,
             Err(e) => return e.into_response(),
         };
-    snap.doi_model_trong_than(&mut than);
     let model_opt = than.get("model").and_then(Value::as_str).map(str::to_string);
     if let Some(ten) = combo_cua_model(&snap, model_opt.as_deref()) {
         if let Err(e) = kiem_dau_vao(duong, &than) {

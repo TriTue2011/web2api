@@ -2071,10 +2071,17 @@ pub fn luu_model_cai_dat(
     mac_dinh: &BTreeMap<String, String>,
 ) -> Result<(), String> {
     let mut root = doc_model_json(data_dir)?;
-    let mut muc = root.get(mod_id).and_then(Value::as_object).cloned().unwrap_or_default();
-    muc.insert("tat".to_string(), json!(tat));
-    muc.insert("mac_dinh".to_string(), json!(mac_dinh));
-    root.insert(mod_id.to_string(), Value::Object(muc));
+    let mut md_obj = Map::new();
+    for (k, v) in mac_dinh {
+        md_obj.insert(k.clone(), Value::String(v.clone()));
+    }
+    root.insert(
+        mod_id.to_string(),
+        json!({
+            "tat": tat,
+            "mac_dinh": Value::Object(md_obj),
+        }),
+    );
     ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(root))
 }
 
