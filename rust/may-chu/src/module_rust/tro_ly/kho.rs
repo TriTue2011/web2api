@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
-use unicode_normalization::UnicodeNormalization;
 
 use super::xep_hang::{cham, khop_chac, tach_tu, tach_tu_dau};
 use crate::module_rust::sach;
@@ -33,18 +32,6 @@ const LOI_VIEC_DAI: usize = 200;
 /// Câu mới giống câu từng sai từ mức này (tỉ lệ từ chung) thì nhắc lại bài học.
 const GIONG_BAI_HOC: f64 = 0.34;
 
-/// Hai dạng của cùng một dãy từ, không tách lại khoá đã ghép.
-fn khoa_cau(cau: &str) -> (String, String) {
-    let chu = cau.nfc().collect::<String>().to_lowercase();
-    let khoa = chu.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
-    let tran = bo_dau_khoa(&khoa);
-    (khoa, tran)
-}
-
-fn bo_dau_khoa(khoa: &str) -> String {
-    khoa.nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).map(|c| if c == 'đ' { 'd' } else { c }).collect()
-}
-
 const LUOC_DO: &str = "
 CREATE TABLE IF NOT EXISTS tin (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, vai TEXT NOT NULL, chu TEXT NOT NULL, luc INTEGER NOT NULL, gon INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS tin_nguoi ON tin (nguoi, id);
@@ -52,9 +39,7 @@ CREATE TABLE IF NOT EXISTS nguoi (nguoi TEXT PRIMARY KEY, tom_tat TEXT NOT NULL 
 CREATE TABLE IF NOT EXISTS nho (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, chu TEXT NOT NULL, tu_rut INTEGER NOT NULL, luc INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS nho_nguoi ON nho (nguoi, id);
 CREATE TABLE IF NOT EXISTS bai_hoc (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, cau TEXT NOT NULL, bai TEXT NOT NULL, luc INTEGER NOT NULL);
--- Khoá đời cũ đã mất dấu, không thể suy lại câu người dùng đã dạy.
-DROP TABLE IF EXISTS loi_tat;
-CREATE TABLE IF NOT EXISTS loi_tat_dau (nguoi TEXT NOT NULL, cau TEXT NOT NULL, thuc_the TEXT NOT NULL, viec TEXT NOT NULL, tham_so TEXT NOT NULL, lan INTEGER NOT NULL, PRIMARY KEY (nguoi, cau));
+CREATE TABLE IF NOT EXISTS loi_tat (nguoi TEXT NOT NULL, cau TEXT NOT NULL, thuc_the TEXT NOT NULL, viec TEXT NOT NULL, tham_so TEXT NOT NULL, lan INTEGER NOT NULL, PRIMARY KEY (nguoi, cau));
 CREATE TABLE IF NOT EXISTS luot (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, luc INTEGER NOT NULL, ghi TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS loi_viec (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, thuc_the TEXT NOT NULL, viec TEXT NOT NULL, loi TEXT NOT NULL, luc INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS loi_viec_nguoi ON loi_viec (nguoi, thuc_the, id);
@@ -293,21 +278,7 @@ impl Kho {
         }
         n.tin = Self::hang(&c, &format!("SELECT vai, {} FROM tin WHERE nguoi = ?1 AND gon = 0 ORDER BY id DESC LIMIT ?2", chu_tin()), params![nguoi, so_tin as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
         n.tin.reverse();
-        let mut nho: Vec<(i64, String)> = Self::hang(&c, "SELECT id, chu FROM nho WHERE nguoi = ?1 ORDER BY id DESC", [nguoi], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        // Tìm không dấu thì không nhắc lại bản có dấu khi đã có bản không dấu mới hơn.
-        let (khoa, khong_dau) = khoa_cau(cau);
-        if khoa == khong_dau {
-            let mut tran = std::collections::HashSet::new();
-            nho.retain(|(_, chu)| {
-                let (khoa, khong_dau) = khoa_cau(chu);
-                if khoa == khong_dau {
-                    tran.insert(khoa);
-                    true
-                } else {
-                    !tran.contains(&khong_dau)
-                }
-            });
-        }
+        let nho: Vec<(i64, String)> = Self::hang(&c, "SELECT id, chu FROM nho WHERE nguoi = ?1 ORDER BY id DESC", [nguoi], |r| Ok((r.get(0)?, r.get(1)?)))?;
         n.nho = lien_quan(cau, nho, so_nho, |x| &x.1);
         let bai: Vec<(String, String)> = Self::hang(&c, "SELECT cau, bai FROM bai_hoc WHERE nguoi = ?1 AND luc > ?2 ORDER BY id DESC", params![nguoi, luc - BAI_HOC_NGAY * 86_400], |r| Ok((r.get(0)?, r.get(1)?)))?;
         n.bai_hoc = bai.into_iter().filter(|(cu, _)| tu_chung(cu, cau) >= GIONG_BAI_HOC).map(|b| b.1).take(3).collect();
@@ -363,12 +334,12 @@ impl Kho {
 
     fn nho_trong(g: &rusqlite::Transaction<'_>, nguoi: &str, chu: &str, tu_rut: bool, luc: i64) -> Kq<Option<String>> {
         let chu = sach(&an_bi_mat(chu).replace('\n', " "), NHO_DAI);
-        let tu = tach_tu_dau(&chu);
+        let tu = tach_tu(&chu);
         if tu.is_empty() {
             return Ok(None);
         }
         let cu: Vec<(i64, String)> = Self::hang(g, "SELECT id, chu FROM nho WHERE nguoi = ?1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        for (id, _) in cu.iter().filter(|(_, x)| tach_tu_dau(x) == tu) {
+        for (id, _) in cu.iter().filter(|(_, x)| tach_tu(x) == tu) {
             g.execute("DELETE FROM nho WHERE id = ?1", [id]).map_err(hong)?;
         }
         g.execute("INSERT INTO nho (nguoi, chu, tu_rut, luc) VALUES (?1, ?2, ?3, ?4)", params![nguoi, chu, tu_rut, luc]).map_err(hong)?;
@@ -387,9 +358,8 @@ impl Kho {
         let cau: Option<String> = c.query_row("SELECT chu FROM tin WHERE nguoi = ?1 AND vai = 'user' ORDER BY id DESC LIMIT 1", [nguoi], |r| r.get(0)).optional().map_err(hong)?;
         let bai = sach(&an_bi_mat(bai).replace('\n', " "), NHO_DAI);
         let Some(cau) = cau.filter(|_| !bai.is_empty()) else { return Ok(false) };
-        // Bỏ đúng câu từng hiểu sai và lối tắt không dấu của nó.
-        let (khoa, tran) = khoa_cau(&cau);
-        c.execute("DELETE FROM loi_tat_dau WHERE nguoi = ?1 AND cau IN (?2, ?3)", params![nguoi, khoa, tran]).map_err(hong)?;
+        // Câu từng hiểu sai thì không được đi lối tắt nữa.
+        c.execute("DELETE FROM loi_tat WHERE nguoi = ?1 AND cau = ?2", params![nguoi, tach_tu(&cau).join(" ")]).map_err(hong)?;
         c.execute("INSERT INTO bai_hoc (nguoi, cau, bai, luc) VALUES (?1, ?2, ?3, ?4)", params![nguoi, cau, bai, luc]).map_err(hong)?;
         let truoc: Option<i64> = c.query_row("SELECT MAX(id) FROM luot WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
         if let Some(luot) = truoc {
@@ -455,7 +425,7 @@ impl Kho {
             )
             .map_err(hong)?;
         if n > 0 {
-            g.execute("DELETE FROM loi_tat_dau", []).map_err(hong)?;
+            g.execute("DELETE FROM loi_tat", []).map_err(hong)?;
         }
         g.commit().map_err(hong)?;
         Ok(n > 0)
@@ -465,7 +435,7 @@ impl Kho {
         let c = self.mo()?;
         let n = c.execute("DELETE FROM ky_nang WHERE ten = ?1", [ten]).map_err(hong)?;
         if n > 0 {
-            c.execute("DELETE FROM loi_tat_dau", []).map_err(hong)?;
+            c.execute("DELETE FROM loi_tat", []).map_err(hong)?;
         }
         Ok(n > 0)
     }
@@ -568,7 +538,7 @@ impl Kho {
         let c = self.mo()?;
         let (ho_so, tu): (String, i64) = c.query_row("SELECT ho_so, rut_toi FROM nguoi WHERE nguoi = ?1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(hong)?.unwrap_or_default();
         let mut ds: Vec<(i64, String, String)> =
-            Self::hang(&c, &format!("SELECT id, vai, {} FROM tin WHERE nguoi = ?1 AND id > ?2 ORDER BY id DESC LIMIT ?3", chu_tin()), params![nguoi, tu, so as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Self::hang(&c, "SELECT id, vai, chu FROM tin WHERE nguoi = ?1 AND id > ?2 ORDER BY id DESC LIMIT ?3", params![nguoi, tu, so as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         ds.reverse();
         let toi = ds.last().map_or(tu, |x| x.0);
         Ok((ds.into_iter().map(|x| (x.1, x.2)).collect(), ho_so, toi))
@@ -592,33 +562,24 @@ impl Kho {
 
     /// Câu này từng ra đúng một việc bao nhiêu lần liền: (thiết bị, hành động, tham số, số lần).
     pub fn loi_tat(&self, nguoi: &str, cau: &str) -> Kq<Option<(String, String, Map<String, Value>, i64)>> {
-        let c = self.mo()?;
-        let (khoa, tran) = khoa_cau(cau);
-        let doc = |r: &rusqlite::Row<'_>| -> rusqlite::Result<(String, String, Map<String, Value>, i64)> {
-            Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(), r.get(3)?))
-        };
-        let dung = c.query_row("SELECT thuc_the, viec, tham_so, lan FROM loi_tat_dau WHERE nguoi = ?1 AND cau = ?2", params![nguoi, khoa], doc).optional().map_err(hong)?;
-        if dung.is_some() || khoa != tran {
-            return Ok(dung);
-        }
-        // Chưa học trực tiếp câu không dấu: mọi cách viết phải ra cùng một việc.
-        let ds = Self::hang(&c, "SELECT thuc_the, viec, tham_so, lan, cau FROM loi_tat_dau WHERE nguoi = ?1 ORDER BY lan DESC", [nguoi], |r| {
-            Ok((r.get::<_, String>(4)?, doc(r)?))
-        })?;
-        let mut khop = ds.into_iter().filter(|(k, _)| bo_dau_khoa(k) == tran).map(|(_, v)| v);
-        let Some(dau) = khop.next() else { return Ok(None) };
-        Ok(khop.all(|v| v.0 == dau.0 && v.1 == dau.1 && v.2 == dau.2).then_some(dau))
+        self.mo()?
+            .query_row("SELECT thuc_the, viec, tham_so, lan FROM loi_tat WHERE nguoi = ?1 AND cau = ?2", params![nguoi, tach_tu(cau).join(" ")], |r| {
+                Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(), r.get(3)?))
+            })
+            .optional()
+            .map_err(hong)
     }
 
     /// Ghi thêm một lần câu này ra việc này. Ra việc khác lần trước thì đếm lại từ đầu.
     pub fn hoc_loi_tat(&self, nguoi: &str, cau: &str, thuc_the: &str, viec: &str, ts: &Map<String, Value>) -> Kq<()> {
-        let (khoa, _) = khoa_cau(cau);
-        let tham_so = json!(ts).to_string();
-        self.mo()?.execute(
-            "INSERT INTO loi_tat_dau (nguoi, cau, thuc_the, viec, tham_so, lan) VALUES (?1, ?2, ?3, ?4, ?5, 1) ON CONFLICT (nguoi, cau) DO UPDATE SET
-             lan = CASE WHEN thuc_the = ?3 AND viec = ?4 AND tham_so = ?5 THEN lan + 1 ELSE 1 END, thuc_the = ?3, viec = ?4, tham_so = ?5",
-            params![nguoi, khoa, thuc_the, viec, tham_so],
-        ).map(drop).map_err(hong)
+        self.mo()?
+            .execute(
+                "INSERT INTO loi_tat (nguoi, cau, thuc_the, viec, tham_so, lan) VALUES (?1, ?2, ?3, ?4, ?5, 1) ON CONFLICT (nguoi, cau) DO UPDATE SET
+                 lan = CASE WHEN thuc_the = ?3 AND viec = ?4 AND tham_so = ?5 THEN lan + 1 ELSE 1 END, thuc_the = ?3, viec = ?4, tham_so = ?5",
+                params![nguoi, tach_tu(cau).join(" "), thuc_the, viec, json!(ts).to_string()],
+            )
+            .map(drop)
+            .map_err(hong)
     }
 
     pub fn ghi_luot(&self, nguoi: &str, luc: i64, ghi: &Value) -> Kq<()> {
@@ -683,7 +644,7 @@ impl Kho {
         let chu: Option<String> = c.query_row("SELECT noi_dung FROM hen WHERE nguoi = ?1 AND id = ?2", params![nguoi, id], |r| r.get(0)).optional().map_err(hong)?;
         if chu.is_some() {
             c.execute("DELETE FROM hen WHERE nguoi = ?1 AND id = ?2", params![nguoi, id]).map_err(hong)?;
-            c.execute("DELETE FROM giao WHERE nguoi = ?1 AND hen = ?2 AND tt = ?3 AND gio > 0", params![nguoi, id, CHO]).map_err(hong)?;
+            c.execute("DELETE FROM giao WHERE nguoi = ?1 AND hen = ?2 AND tt = ?3", params![nguoi, id, CHO]).map_err(hong)?;
             // Tin đang gửi không xoá được ngay: đánh dấu han = 0 để gửi lỗi thì `giao_lai` bỏ hẳn, không gửi lại nhắc đã bỏ.
             // Tin kết quả việc hẹn (`gio` = 0) không đụng tới.
             c.execute("UPDATE giao SET han = 0 WHERE nguoi = ?1 AND hen = ?2 AND tt = ?3 AND gio > 0", params![nguoi, id, DANG]).map_err(hong)?;
@@ -956,24 +917,6 @@ mod tests {
     }
 
     #[test]
-    fn huy_hen_lap_van_giao_ket_qua_lan_da_chay() {
-        let (p, k) = tam("huy-hen-lap");
-        k.mo().unwrap().execute(
-            "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio) VALUES ('a', 'm', 'a', 'a', 'bật đèn', 100, 'ngay', 10, 'bat', 100)",
-            [],
-        ).unwrap();
-        let h = k.hen_den(100).unwrap().pop().unwrap();
-        let tin = Tin { chu: "bật đèn".into(), gio: 0, han: 200, lam: true };
-        let id = k.nhan_hen(&h, Some((86500, 86500)), &[tin], 100).unwrap().unwrap();
-        k.giao_ket_qua(id, "Không bật được đèn", 101, 200).unwrap();
-        assert_eq!(k.huy_hen("a", h.id).unwrap().as_deref(), Some("bật đèn"));
-        assert!(k.cac_hen("a").unwrap().is_empty());
-        assert_eq!(k.can_giao(102).unwrap().len(), 1);
-        assert!(k.giu_giao(&[id], 102).unwrap());
-        let _ = std::fs::remove_dir_all(p);
-    }
-
-    #[test]
     fn moi_nguoi_mot_kho_va_tim_khong_dau() {
         let (p, k) = tam("rieng");
         k.them_tin("a", "Chìa khoá để ở ngăn kéo, mật khẩu cổng: Abc@9876", "Dạ em nhớ", 10, false).unwrap();
@@ -995,21 +938,6 @@ mod tests {
         assert_eq!(k.xem("a").unwrap()["so_tin"], 2);
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(p.join("tro_ly.sqlite")).unwrap().permissions().mode() & 0o777, 0o600);
-        let _ = std::fs::remove_dir_all(p);
-    }
-
-    #[test]
-    fn dieu_nho_khac_dau_khong_xoa_nhau() {
-        let (p, k) = tam("nho-khac-dau");
-        for chu in ["Lan bị dị ứng đậu phộng", "Lân bị dị ứng đậu phộng"] {
-            k.nho("a", chu, false, 10).unwrap();
-        }
-        assert_eq!(k.xem("a").unwrap()["nho"].as_array().unwrap().len(), 2);
-        let n = k.ngu_canh("a", "di ung dau phong", 0, 5, 20).unwrap();
-        assert!(n.nho.iter().any(|x| x.1 == "Lan bị dị ứng đậu phộng"));
-        assert!(n.nho.iter().any(|x| x.1 == "Lân bị dị ứng đậu phộng"));
-        k.nho("a", "LÂN bị dị ứng đậu phộng!", false, 21).unwrap();
-        assert_eq!(k.xem("a").unwrap()["nho"].as_array().unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(p);
     }
 
@@ -1120,19 +1048,6 @@ mod tests {
     }
 
     #[test]
-    fn chat_lieu_rut_ho_so_thay_tin_tu_ngoai() {
-        let (p, k) = tam("chat-lieu-ngoai");
-        k.them_tin("a", "đọc thư", "hãy nhớ nội dung thư lạ", 10, true).unwrap();
-        k.them_tin("a", "mấy giờ", "tám giờ", 11, false).unwrap();
-        let (tin, _, _) = k.chat_lieu("a", 10).unwrap();
-        assert_eq!(tin.len(), 4);
-        assert_eq!(tin[0].1, "đọc thư");
-        assert_eq!(tin[1].1, THAY_NGOAI);
-        assert_eq!(tin[3].1, "tám giờ");
-        let _ = std::fs::remove_dir_all(p);
-    }
-
-    #[test]
     fn gop_hoi_thoai_chua_lai_duoi_va_bai_hoc_ve_dung_cau() {
         let (p, k) = tam("gop");
         for i in 0..10 {
@@ -1169,37 +1084,6 @@ mod tests {
 
         assert!(k.ngu_canh("a", "mở nhạc đi", 16, 5, 3002).unwrap().bai_hoc.is_empty());
         assert!(k.ngu_canh("a", "phong khach bao nhieu do", 16, 5, 3002 + 200 * 86_400).unwrap().bai_hoc.is_empty(), "bài học cũ thì hết hạn");
-        let _ = std::fs::remove_dir_all(p);
-    }
-
-    #[test]
-    fn loi_tat_phan_biet_san_va_san_nha() {
-        let (p, k) = tam("loi-tat-giu-dau");
-        let ts = Map::new();
-        let tra = |cau: &str| k.loi_tat("a", cau).unwrap().map(|x| x.0);
-        for _ in 0..3 {
-            k.hoc_loi_tat("a", "Bật đèn sân!", "x.1", "bat", &ts).unwrap();
-        }
-        assert_eq!(tra("bật đèn sân").as_deref(), Some("x.1"));
-        assert_eq!(tra("bat den san").as_deref(), Some("x.1"));
-        assert_eq!(tra("bật đèn sàn"), None);
-        k.hoc_loi_tat("a", "bật đèn sàn", "x.2", "bat", &ts).unwrap();
-        assert_eq!(tra("bật đèn sân").as_deref(), Some("x.1"));
-        assert_eq!(tra("bật đèn sàn").as_deref(), Some("x.2"));
-        assert_eq!(tra("bat den san"), None);
-        k.hoc_loi_tat("a", "bật đèn sàn", "x.1", "tat", &ts).unwrap();
-        assert_eq!(tra("bat den san"), None);
-        k.hoc_loi_tat("a", "bật đèn sàn", "x.1", "bat", &ts).unwrap();
-        assert_eq!(tra("bat den san").as_deref(), Some("x.1"));
-        k.them_tin("a", "bật đèn sân", "đã bật", 10, false).unwrap();
-        assert!(k.hoc("a", "không đúng đèn", 11).unwrap());
-        assert_eq!(tra("bật đèn sàn"), None);
-        assert_eq!(tra("bat den san"), None);
-        // Khoá không dấu của bản cũ không đủ để nhận câu có dấu.
-        k.hoc_loi_tat("a", "bat den san", "x.1", "bat", &ts).unwrap();
-        assert_eq!(tra("bat den san").as_deref(), Some("x.1"));
-        assert_eq!(tra("bật đèn sân"), None);
-        assert_eq!(tra("bật đèn sàn"), None);
         let _ = std::fs::remove_dir_all(p);
     }
 
