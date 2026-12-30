@@ -106,8 +106,9 @@ def _goi_that(ten_goi: str) -> bool:
 
 
 def _tim_firefox() -> str | None:
-    """Đường dẫn nhị phân Firefox nếu có (PLAYWRIGHT_BROWSERS_PATH, cache
-    playwright, hoặc firefox hệ thống)."""
+    """Đường dẫn nhị phân Firefox của Playwright nếu có
+    (PLAYWRIGHT_BROWSERS_PATH hoặc cache playwright). Không nhận firefox hệ
+    thống: Playwright chỉ điều khiển được bản Firefox đã vá kèm theo."""
     goc = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip() or os.path.expanduser(
         "~/.cache/ms-playwright"
     )
@@ -118,10 +119,6 @@ def _tim_firefox() -> str | None:
                 return str(ung_vien)
     except Exception:
         pass
-    for _bin in ("firefox", "firefox-esr"):
-        p = shutil.which(_bin)
-        if p:
-            return p
     return None
 
 
@@ -763,6 +760,8 @@ class BrowserPool:
             assert self._playwright_goc is not None
             context = await self._playwright_goc.firefox.launch_persistent_context(
                 user_data_dir=str(user_data_dir),
+                # Không truyền executable_path: để Playwright tự dùng bản
+                # Firefox đã vá kèm theo, bản hệ thống không điều khiển được.
                 headless=headless,
                 viewport=_DEFAULT_VIEWPORT,
                 locale="vi-VN",

@@ -365,6 +365,14 @@ pub async fn tai_video_ve(
         }
     };
     'url: for url in ds_url {
+        // Lọc ảnh xem trước và địa chỉ ngoài Google trước khi tải: chỉ địa chỉ video thật mới tính lượt tải.
+        let duong = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+        if kiem_dich(goc, url).is_none()
+            || [".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp", ".svg"].iter().any(|d| duong.ends_with(d))
+        {
+            continue;
+        }
+        let mut da_cho_dung = false;
         for _ in 0..LAN_CHO_VIDEO {
             let mut dich = kiem_dich(goc, url);
             let mut resp = None;
@@ -396,6 +404,8 @@ pub async fn tai_video_ve(
             };
             match r.status().as_u16() {
                 206 => {
+                    // Đang dựng: chờ rồi hỏi lại đúng địa chỉ này.
+                    da_cho_dung = true;
                     drop(r);
                     tokio::time::sleep(CHO_VIDEO).await;
                 }
@@ -410,7 +420,11 @@ pub async fn tai_video_ve(
                     if kieu_video(&b).is_some_and(|k| k != "video/mp4" || co_track_video(&b)) {
                         return Ok(b);
                     }
-                    ghi_loi(LoiGeminiWeb::may_chu("địa chỉ trong khối video không trả về video"));
+                    // Chưa từng gặp 206 thì đây là địa chỉ không phải video (ảnh xem trước): bỏ qua lặng lẽ.
+                    // Đã chờ dựng mà hỏi lại vẫn không phải video mới kết luận lỗi.
+                    if da_cho_dung {
+                        ghi_loi(LoiGeminiWeb::may_chu("địa chỉ trong khối video không trả về video"));
+                    }
                     continue 'url;
                 }
                 m => {
