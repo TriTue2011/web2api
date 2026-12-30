@@ -547,11 +547,60 @@ fn ten_tar_an_toan(ten: &str) -> Result<(), String> {
 }
 
 fn tach_rel_module<'a>(ten_goc: &'a str, tien: &str) -> Option<&'a str> {
-    if let Some(rest) = ten_goc.strip_prefix(tien) {
-        return Some(rest);
+    ten_goc.strip_prefix(tien)
+}
+
+#[cfg(test)]
+mod thu_tach_module {
+    use super::tach_tar_module;
+
+    fn tao_tar(ten_tep: &[&str]) -> Vec<u8> {
+        let mut tar = Vec::new();
+        for ten in ten_tep {
+            let mut dau = [0_u8; 512];
+            dau[..ten.len()].copy_from_slice(ten.as_bytes());
+            dau[124..136].copy_from_slice(b"00000000002\0");
+            dau[148..156].fill(b' ');
+            dau[156] = b'0';
+            let tong: u32 = dau.iter().map(|&b| u32::from(b)).sum();
+            dau[148..156].copy_from_slice(format!("{tong:06o}\0 ").as_bytes());
+            tar.extend_from_slice(&dau);
+            tar.extend_from_slice(b"{}");
+            tar.extend_from_slice(&[0; 510]);
+        }
+        tar.extend_from_slice(&[0; 1024]);
+        tar
     }
-    let (_, sau_goc) = ten_goc.split_once('/')?;
-    sau_goc.strip_prefix(tien)
+
+    #[test]
+    fn khong_tron_module_voi_ban_vi_du() {
+        for boc in ["", "kho-gia/"] {
+            let manifest = format!("{boc}modules/camera/manifest.json");
+            let module = format!("{boc}modules/camera/module.py");
+            let vi_du = format!("{boc}examples/modules/camera/manifest.json");
+            let phu = format!("{boc}examples/modules/camera/phu.py");
+            for ds in [
+                [&vi_du[..], &phu, &manifest, &module],
+                [&manifest[..], &module, &vi_du, &phu],
+            ] {
+                let tar = tao_tar(&ds);
+                let tep = tach_tar_module(&tar, "modules", "camera").expect("module thật");
+                assert_eq!(tep.len(), 2);
+                assert!(tep.iter().any(|t| t.duong == "manifest.json"));
+                assert!(tep.iter().any(|t| t.duong == "module.py"));
+            }
+        }
+    }
+
+    #[test]
+    fn tar_phai_du_hai_block_ket_thuc() {
+        let tar = tao_tar(&["modules/camera/manifest.json", "modules/camera/module.py"]);
+        assert!(tach_tar_module(&tar, "modules", "camera").is_ok());
+        for thieu in [512, 1024] {
+            let cut = &tar[..tar.len() - thieu];
+            assert!(tach_tar_module(cut, "modules", "camera").is_err());
+        }
+    }
 }
 
 /// Tách các tệp thuộc `{thu_muc_goc}/{mod_id}/` từ byte archive tar đã giải nén.
@@ -567,7 +616,9 @@ pub fn tach_tar_module(
     if goc_sach.is_empty() || mod_id.is_empty() {
         return Err("Thư mục gốc hoặc ID module không được rỗng".to_string());
     }
-    let tien = format!("{goc_sach}/{mod_id}/");
+    let mut tien = format!("{goc_sach}/{mod_id}/");
+    let mut thu_muc_boc: Option<String> = None;
+    let mut thanh_vien = Vec::new();
 
     let mut off = 0_usize;
     let mut zero_blocks = 0_u8;
@@ -579,7 +630,7 @@ pub fn tach_tar_module(
     let mut da_thay: BTreeSet<String> = BTreeSet::new();
     let mut tong = 0_usize;
 
-    while off < tar_bytes.len() {
+    loop {
         let header_slice = tar_bytes
             .get(off..off + 512)
             .ok_or_else(|| "Archive tar bị cắt cụt (thiếu header block)".to_string())?;
@@ -689,6 +740,24 @@ pub fn tach_tar_module(
             }
         };
 
+        let dau = match ten_goc.split_once('/') {
+            Some((dau, _)) => dau,
+            None if typeflag == b'5' => ten_goc.as_str(),
+            None => "",
+        };
+        match &mut thu_muc_boc {
+            None => thu_muc_boc = Some(dau.to_string()),
+            Some(goc) if goc != dau => goc.clear(),
+            _ => {}
+        }
+        thanh_vien.push((ten_goc, typeflag, size, payload));
+    }
+
+    // Chỉ bỏ thư mục bọc chung, không bỏ riêng từng thành phần đầu.
+    if let Some(goc) = thu_muc_boc.filter(|g| !g.is_empty() && !tien.starts_with(&format!("{g}/"))) {
+        tien = format!("{goc}/{tien}");
+    }
+    for (ten_goc, typeflag, size, payload) in thanh_vien {
         // Kiểm tra an toàn trên MỌI thành viên của tarball, kể cả ngoài thư mục module.
         ten_tar_an_toan(&ten_goc)?;
 
