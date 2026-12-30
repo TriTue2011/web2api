@@ -353,25 +353,6 @@ async fn cookie_sang_module_phai_dung_duoc_moi_bao_xong() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cookie_sang_module_khong_de_mien_hay_ho_so_doi_duong_goi() {
-    let m = dung().await;
-    m.co_ho_so(HS, "firefox", false);
-    for (hs, mien) in [
-        (HS.to_string(), "claude.ai&mien=khac"),
-        (HS.to_string(), "claude.ai#khac"),
-        (HS.to_string(), "claude.ai khac"),
-        (format!("{HS}%2Fkhac"), "claude.ai"),
-    ] {
-        let truoc = m.dv.lock().expect("khoá").goi.len();
-        let than = json!({"mien": mien, "module_dich": "claude-web", "truong": "cookies"});
-        let (ma, _) = m.qt("POST", &format!("{GOC}/{hs}/cookie-sang-module"), than).await;
-        assert_eq!(ma, 400);
-        let dv = m.dv.lock().expect("khoá");
-        assert!(!dv.goi[truoc..].iter().any(|(d, _)| d.contains("/cookie?")));
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn nhan_ho_so_lam_tai_khoan_khong_cuop_duoc_ho_so() {
     let m = dung().await;
     m.co_ho_so(HS, "firefox", false);

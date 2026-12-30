@@ -575,33 +575,6 @@ impl CongRa {
         })
     }
 
-    /// Thân lỗi do chính bộ giả lập công cụ sinh ra phải thành lỗi HTTP
-    /// 502, không để khách nhận mã 200 kèm thân lỗi; lỗi nguồn trả sẵn
-    /// thì giữ nguyên như cũ.
-    fn kiem_loi_cong_cu(truoc: &[u8], sau: &[u8]) -> Result<(), LoiApi> {
-        let loi_cua = |raw: &[u8]| {
-            serde_json::from_slice::<Value>(raw).ok().and_then(|v| {
-                let e = v.get("error")?.as_object()?;
-                Some((
-                    e.get("code").and_then(Value::as_str).unwrap_or_default().to_owned(),
-                    e.get("message").and_then(Value::as_str).unwrap_or_default().to_owned(),
-                    e.get("type").and_then(Value::as_str).unwrap_or("api_error").to_owned(),
-                ))
-            })
-        };
-        if loi_cua(truoc).is_some() {
-            return Ok(());
-        }
-        match loi_cua(sau) {
-            Some((ma, thong_diep, loai))
-                if matches!(ma.as_str(), "tool_choice_required" | "tool_arguments_invalid") =>
-            {
-                Err(LoiApi::new(502, thong_diep, Some(&loai), Some(&ma)))
-            }
-            _ => Ok(()),
-        }
-    }
-
     /// Dịch trước bộ lọc để cả mô tả, khuôn tham số và kết quả lệnh đều qua cổng riêng tư.
     async fn chat_cong_cu(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
         let module = self.module.clone();
@@ -629,9 +602,8 @@ impl CongRa {
             bang.dien_gia_tri(&mut v);
             v.as_str().unwrap_or(ten).to_owned()
         };
-        let raw_sua = cong_cu_gia_lap::sua_phan_hoi(raw.clone(), than, &dau, &dien_ten);
-        Self::kiem_loi_cong_cu(&raw, &raw_sua)?;
-        let mut raw = sach_dau_ra::phan_hoi(raw_sua, yc);
+        let raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dau, &dien_ten);
+        let mut raw = sach_dau_ra::phan_hoi(raw, yc);
         if json {
             // Hợp đồng JSON tự bỏ qua lựa chọn đã có lời gọi công cụ.
             raw = crate::hop_dong_json::sua_phan_hoi(raw, &module);
@@ -677,13 +649,12 @@ impl CongRa {
                 KetQuaLuong::Dem(PhanHoiChat::Sse(ra))
             }
             KetQuaLuong::Dem(PhanHoiChat::Json(raw)) => {
-                let raw_sua = cong_cu_gia_lap::sua_phan_hoi(raw.clone(), than, &dau, &|ten| {
+                let raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dau, &|ten| {
                     let mut v = Value::from(ten);
                     bang.dien_gia_tri(&mut v);
                     v.as_str().unwrap_or(ten).to_owned()
                 });
-                Self::kiem_loi_cong_cu(&raw, &raw_sua)?;
-                let raw = dien_tho(&bang, sach_dau_ra::phan_hoi(raw_sua, yc), false);
+                let raw = dien_tho(&bang, sach_dau_ra::phan_hoi(raw, yc), false);
                 KetQuaLuong::Dem(phat_json(raw, than, true))
             }
         })

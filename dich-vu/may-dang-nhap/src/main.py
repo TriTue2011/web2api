@@ -876,14 +876,11 @@ def _loi_flow_rest(exc: Exception) -> HTTPException:
     hết thành 502 như đường cũ thì bên gọi không phân biệt được.
     """
     from .solvers.flow_rest import LoiFlowRest
-    # W2A: VA-36 A3 — lệnh tạo đã được nhận thì trả kèm gen_ids, không kèm lời thô của Google.
-    gen_ids = getattr(exc, "gen_ids", None)
-    duoi = f"; gen_ids={', '.join(gen_ids)}" if gen_ids else ""
     if isinstance(exc, LoiFlowRest):
-        return HTTPException(status_code=exc.status, detail=_chi_tiet_loi_http("lỗi Flow REST", exc) + duoi)
+        return HTTPException(status_code=exc.status, detail=_chi_tiet_loi_http("lỗi Flow REST", exc))
     if isinstance(exc, ValueError):
-        return HTTPException(status_code=400, detail=_chi_tiet_loi_http("tham số không hợp lệ", exc) + duoi)
-    return HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi xử lý Flow", exc) + duoi)
+        return HTTPException(status_code=400, detail=_chi_tiet_loi_http("tham số không hợp lệ", exc))
+    return HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi xử lý Flow", exc))
 
 
 @app.post("/v1/google/flow/check-project", dependencies=[Depends(can_tinh_nang("luong_anh"))])
@@ -2503,13 +2500,13 @@ def _chatgpt2api_auth_key() -> str:
 
 
 # W2A: Mặc định vô hiệu hoá đẩy token ra ngoài; chỉ chạy khi nhóm 'day_token_ngoai' có trong tinh_nang_bat VÀ có CHATGPT2API_URL hợp lệ.
-async def _update_chatgpt2api_token(access_token: str) -> bool:
-    """POST fresh token to chatgpt2api's accounts pool (kèm admin auth). Trả False khi đồng bộ hỏng."""
+async def _update_chatgpt2api_token(access_token: str) -> None:
+    """POST fresh token to chatgpt2api's accounts pool (kèm admin auth)."""
     if "day_token_ngoai" not in lay_cac_nhom_tinh_nang_bat():
-        return True
+        return
     chatgpt2api_url = (os.environ.get("CHATGPT2API_URL") or "").strip()
     if not chatgpt2api_url:
-        return True
+        return
     try:
         headers = {"Content-Type": "application/json"}
         _ak = _chatgpt2api_auth_key()
@@ -2523,11 +2520,10 @@ async def _update_chatgpt2api_token(access_token: str) -> bool:
             )
             if r.status_code < 400:
                 logger.info("refresh_jwt: updated chatgpt2api pool OK")
-                return True
-            logger.warning("refresh_jwt: chatgpt2api returned %s", r.status_code)
+            else:
+                logger.warning("refresh_jwt: chatgpt2api returned %s: %s", r.status_code, r.text[:200])
     except Exception as exc:
-        logger.warning("refresh_jwt: failed to update chatgpt2api: %s", type(exc).__name__)
-    return False
+        logger.warning("refresh_jwt: failed to update chatgpt2api: %s", str(exc)[:120])
 
 
 @app.post("/v1/chatgpt/{profile}/relogin-via-google", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -2537,12 +2533,6 @@ async def api_chatgpt_relogin_via_google(profile: str) -> dict[str, Any]:
     if not acct:
         raise HTTPException(404, f"No saved credentials for profile '{profile}'")
 
-    # Lượt đang chạy thì từ chối TRƯỚC bước dọn, kẻo đóng trình duyệt của nó.
-    from .chatgpt_login import _CHO_NGUOI
-    cu = get_chatgpt_session(profile)
-    if cu is not None and (getattr(cu, "_giu_cho", False)
-                           or (cu.completed_at is None and cu.state in ("starting", "running", *_CHO_NGUOI))):
-        raise HTTPException(409, "Hồ sơ đang có lượt đăng nhập ChatGPT — thử lại sau khi việc kia xong.")
     if (ban := await _don_ho_so_truoc_khi_dang_nhap(profile)):
         raise HTTPException(409, ban)
     from .chatgpt_login import start_chatgpt_onboard

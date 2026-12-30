@@ -48,12 +48,6 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_VIEWPORT = {"width": 1366, "height": 768}
 
-
-def proxy_moi_truong() -> str:
-    """Đường ra dùng chung cho trình duyệt và proxy chặn đích."""
-    return (os.environ.get("CAPTCHA_SOLVER_BROWSER_PROXY")
-            or os.environ.get("BROWSER_PROXY") or "").strip()
-
 # W2A: KHÔNG đặt user_agent. Trước đây máy khai «Windows NT 10.0» trong khi trình duyệt chạy Linux: navigator.platform vẫn là
 # «Linux x86_64», nên trang nào đối chiếu cũng thấy khai sai (đo 23/12/2026). Để trình duyệt tự khai đúng nó là gì.
 
@@ -106,9 +100,8 @@ def _goi_that(ten_goi: str) -> bool:
 
 
 def _tim_firefox() -> str | None:
-    """Đường dẫn nhị phân Firefox của Playwright nếu có
-    (PLAYWRIGHT_BROWSERS_PATH hoặc cache playwright). Không nhận firefox hệ
-    thống: Playwright chỉ điều khiển được bản Firefox đã vá kèm theo."""
+    """Đường dẫn nhị phân Firefox nếu có (PLAYWRIGHT_BROWSERS_PATH, cache
+    playwright, hoặc firefox hệ thống)."""
     goc = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip() or os.path.expanduser(
         "~/.cache/ms-playwright"
     )
@@ -119,6 +112,10 @@ def _tim_firefox() -> str | None:
                 return str(ung_vien)
     except Exception:
         pass
+    for _bin in ("firefox", "firefox-esr"):
+        p = shutil.which(_bin)
+        if p:
+            return p
     return None
 
 
@@ -288,7 +285,6 @@ class _PoolEntry:
     headless: bool
     last_used: float = 0.0
     last_view: float = 0.0  # W2A: NV300 — lần cuối có người XEM màn hình (kéo dài hạn chờ người)
-    chan_dich: bool = False  # context mở qua proxy chặn đích nội bộ của workspace (B2)
 
 
 class BrowserPool:
@@ -307,9 +303,6 @@ class BrowserPool:
         self._manual_profiles: set[str] = set()
         self._locks: dict[str, asyncio.Lock] = {}
         self._global_lock = asyncio.Lock()
-        self._khoa_mo = asyncio.Lock()
-        self._cho_dat: set[str] = set()
-        self._dang_dong: dict[str, asyncio.Task] = {}
         self._evict_task: asyncio.Task | None = None
         # Hồ sơ đang có một luồng ĐĂNG NHẬP chạy dở.
         #
@@ -341,11 +334,6 @@ class BrowserPool:
         """Đánh dấu hồ sơ đang đăng nhập — việc khác đừng đóng trình duyệt. Mỗi lần đánh dấu là một LƯỢT mới
         (số tăng dần): ảnh chụp theo hồ sơ gắn với lượt + ngữ cảnh, không trả ảnh của lượt đã kết thúc."""
         self._dang_dang_nhap.add(profile)
-        try:
-            chu = asyncio.current_task()
-        except RuntimeError:
-            chu = None
-        self.__dict__.setdefault("_chu_dau", {}).setdefault(profile, set()).add(chu)
         luot = getattr(self, "_luot_dang_nhap", None)
         if luot is None:
             luot = self._luot_dang_nhap = {}
@@ -353,7 +341,6 @@ class BrowserPool:
 
     def xong_dang_nhap(self, profile: str) -> None:
         self._dang_dang_nhap.discard(profile)
-        self.__dict__.get("_chu_dau", {}).pop(profile, None)
         cache_ho_so = getattr(self, "_anh_cuoi_theo_ho_so", None)
         if cache_ho_so is not None:
             cache_ho_so.pop(profile, None)
@@ -574,50 +561,32 @@ class BrowserPool:
                 da_dong.append(profile)
         return da_dong
 
-    def _so_cho_da_dung(self) -> int:
-        return len(self._contexts.keys() | self._cho_dat | self._dang_dong.keys())
-
-    async def _giu_cho_ngu_canh(self, profile: str, han: float) -> None:
-        """Chỉ giữ khoá lúc xét và đặt chỗ, không giữ trong lúc đóng."""
+    async def _giu_cho_ngu_canh(self) -> None:
+        """W2A: NV300 — trần số trình duyệt mở đồng thời. Nhả trình duyệt nhàn rỗi (không đăng nhập, không
+        mở tay) lâu nhất trước; vẫn đủ trần thì chờ tối đa `CHO_CHO_TRONG_GIAY` rồi ném `TranNguCanh`."""
+        han = time.monotonic() + CHO_CHO_TRONG_GIAY
         while True:
-            con_lai = han - time.monotonic()
-            if con_lai <= 0:
-                raise TranNguCanh(self._so_cho_da_dung())
-            try:
-                await asyncio.wait_for(self._khoa_mo.acquire(), con_lai)
-            except asyncio.TimeoutError:
-                raise TranNguCanh(self._so_cho_da_dung()) from None
-            try:
-                if time.monotonic() >= han:
-                    raise TranNguCanh(self._so_cho_da_dung())
-                dong = self._dang_dong.get(profile)
-                if dong is None:
-                    if self._so_cho_da_dung() < TRAN_NGU_CANH_DONG_THOI:
-                        self._cho_dat.add(profile)
-                        return
-                    ung_vien = sorted(
-                        (p for p in ([] if self._dang_dong else self._contexts)  # đã có chỗ đang đóng thì chờ nó
-                         if not self.dang_dang_nhap(p) and not self.is_manual(p)),
-                        key=lambda p: self._contexts[p].last_used)
-                    for p in ung_vien:
-                        lock = self._locks.get(p)
-                        if lock is not None and lock.locked():
-                            continue
+            if len(self._contexts) < TRAN_NGU_CANH_DONG_THOI:
+                return
+            ung_vien = sorted(
+                (p for p in self._contexts
+                 if not self.dang_dang_nhap(p) and not self.is_manual(p)),
+                key=lambda p: self._contexts[p].last_used)
+            for p in ung_vien:
+                lock = self._locks.get(p)
+                if lock is not None and lock.locked():
+                    continue
+                lk = await self._lock_for(p)
+                async with lk:
+                    if p in self._contexts and not self.dang_dang_nhap(p) and not self.is_manual(p):
                         logger.info("nhả trình duyệt nhàn rỗi để nhường chỗ (trần) profile=%s", p)
-                        entry = self._contexts.pop(p)
-                        dong = self._bat_dau_dong(p, entry.ctx)
-                        break
-                dang_dong = [dong] if dong is not None else list(self._dang_dong.values())
-            finally:
-                self._khoa_mo.release()
-            con_lai = han - time.monotonic()
-            if con_lai <= 0:
-                raise TranNguCanh(self._so_cho_da_dung())
-            if dang_dong:
-                await asyncio.wait(dang_dong, timeout=min(1.0, con_lai),
-                                   return_when=asyncio.FIRST_COMPLETED)
-            else:
-                await asyncio.sleep(min(1.0, con_lai))
+                        await self._evict(p)
+                break
+            if len(self._contexts) < TRAN_NGU_CANH_DONG_THOI:
+                return
+            if time.monotonic() >= han:
+                raise TranNguCanh(len(self._contexts))
+            await asyncio.sleep(min(1.0, max(0.0, han - time.monotonic())))
 
     def _profile_dir(self, profile: str) -> Path:
         # Tên profile đến từ request. Ghép thẳng vào đường dẫn thì "../../etc"
@@ -721,8 +690,7 @@ class BrowserPool:
         except Exception:
             pass
 
-    async def _open_context(self, profile: str, headless: bool,
-                            proxy_chan_dich: str | None = None) -> tuple[BrowserContext, Any]:
+    async def _open_context(self, profile: str, headless: bool) -> tuple[BrowserContext, Any]:
         user_data_dir = self._profile_dir(profile)
         browser = settings.browser.lower()
         self._clear_singleton_locks(profile)
@@ -736,13 +704,14 @@ class BrowserPool:
         # (Cloudflare managed challenge hard-blocks datacenter ranges).
         # Env: CAPTCHA_SOLVER_BROWSER_PROXY=http://user:pass@host:port
         #   or socks5://user:pass@host:port
-        proxy_url = proxy_moi_truong()
+        import os as _os
+        proxy_url = (
+            _os.environ.get("CAPTCHA_SOLVER_BROWSER_PROXY")
+            or _os.environ.get("BROWSER_PROXY")
+            or ""
+        ).strip()
         proxy_cfg = None
-        if proxy_chan_dich:
-            # Workspace: HTTP(S) kể cả loopback qua lớp chặn đích.
-            # WebRTC phải chặn đường UDP riêng ở từng trình duyệt.
-            proxy_cfg = {"server": proxy_chan_dich, "bypass": ""}
-        elif proxy_url:
+        if proxy_url:
             proxy_cfg = {"server": proxy_url}
             logger.info("browser proxy enabled for profile=%s server=%s", profile, proxy_url.split("@")[-1])
         # MỌI nhánh launch bên dưới ĐỀU phải truyền `proxy_cfg` này. Đo thật
@@ -760,21 +729,12 @@ class BrowserPool:
             assert self._playwright_goc is not None
             context = await self._playwright_goc.firefox.launch_persistent_context(
                 user_data_dir=str(user_data_dir),
-                # Không truyền executable_path: để Playwright tự dùng bản
-                # Firefox đã vá kèm theo, bản hệ thống không điều khiển được.
                 headless=headless,
                 viewport=_DEFAULT_VIEWPORT,
                 locale="vi-VN",
                 timezone_id="Asia/Ho_Chi_Minh",
                 env=env,
                 **({"proxy": proxy_cfg} if proxy_cfg else {}),
-                # Firefox tự bỏ qua proxy cho localhost: tắt để đích
-                # loopback của workspace cũng qua lớp chặn kết nối.
-                **({"firefox_user_prefs": {
-                    "network.proxy.allow_hijacking_localhost": True,
-                    "network.proxy.no_proxies_on": "",
-                    "media.peerconnection.enabled": False,
-                }} if proxy_chan_dich else {}),
             )
         else:
             # W2A: Trình duyệt Chromium chuẩn, không tiêm script giả lập hay cờ AutomationControlled.
@@ -800,32 +760,22 @@ class BrowserPool:
                     "--disable-popup-blocking",
                     "--disk-cache-size=1048576",
                     "--media-cache-size=1048576",
-                    # Chromium tự bỏ qua proxy cho loopback; ``<-loopback>``
-                    # gỡ ngoại lệ đó để đích loopback cũng qua proxy chặn.
-                    * (["--proxy-bypass-list=<-loopback>",
-                        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
-                       if proxy_chan_dich else []),
                 ],
                 **_CHROME_LAUNCH_KWARGS,
                 **({"proxy": proxy_cfg} if proxy_cfg else {}),
             )
 
-        try:
-            await self._ap_cookie_moi(profile, context)  # W2A
-            self._attach_close_handler(profile, context)
-            chan_doan.gan_ngu_canh(context, profile)  # Q-D: ghi điều hướng cho mọi nhà cung cấp tại MỘT chỗ
-            pages = context.pages
-            page = pages[0] if pages else await context.new_page()
-            if browser == "firefox":
-                mode = "playwright-firefox (goc)"  # W2A: NV206 — nhãn đúng runtime thật
-            else:
-                mode = "patchright-chromium (via real Chrome)"
-            logger.info("opened context profile=%s headless=%s engine=%s", profile, headless, mode)
-            return context, page
-        except BaseException:
-            # Chưa ghi sổ nên phải tự đóng, kể cả khi tác vụ bị huỷ.
-            await asyncio.shield(self._bat_dau_dong(profile, context))
-            raise
+        await self._ap_cookie_moi(profile, context)  # W2A
+        self._attach_close_handler(profile, context)
+        chan_doan.gan_ngu_canh(context, profile)  # Q-D: ghi điều hướng cho mọi nhà cung cấp tại MỘT chỗ
+        pages = context.pages
+        page = pages[0] if pages else await context.new_page()
+        if browser == "firefox":
+            mode = "playwright-firefox (goc)"  # W2A: NV206 — nhãn đúng runtime thật
+        else:
+            mode = "patchright-chromium (via real Chrome)"
+        logger.info("opened context profile=%s headless=%s engine=%s", profile, headless, mode)
+        return context, page
 
     async def nhan_cookie_moi(self, profile: str, cookies: dict[str, str]) -> None:
         """W2A: web2api dùng chung phiên Google với hồ sơ này và đã được Google đổi cookie. Mở lại hồ sơ bằng cookie cũ thì
@@ -862,34 +812,11 @@ class BrowserPool:
             pass
         await asyncio.to_thread(shutil.rmtree, self._profile_dir(profile) / "component_crx_cache", ignore_errors=True)
 
-    def _bat_dau_dong(self, profile: str, ctx: BrowserContext) -> asyncio.Task:
-        """Tác vụ đóng giữ chỗ riêng, kể cả khi bên chờ bị huỷ."""
-        async def dong():
-            try:
-                await self._dong_ctx(profile, ctx)
-            finally:
-                self._dang_dong.pop(profile, None)
-
-        viec = asyncio.create_task(dong())
-        self._dang_dong[profile] = viec
-        return viec
-
     async def _evict(self, profile: str) -> None:
-        """Drop + close a cached context; đang đóng vẫn chiếm một chỗ."""
+        """Drop + close a cached context (called when stale or mode-mismatched)."""
         entry = self._contexts.pop(profile, None)
-        if entry is None:
-            return
-        self._manual_profiles.discard(profile)
-        await asyncio.shield(self._bat_dau_dong(profile, entry.ctx))
-
-    @asynccontextmanager
-    async def _cho_mo(self, profile: str) -> AsyncIterator[None]:
-        han = time.monotonic() + CHO_CHO_TRONG_GIAY
-        await self._giu_cho_ngu_canh(profile, han)
-        try:
-            yield
-        finally:
-            self._cho_dat.discard(profile)
+        if entry is not None:
+            await self._dong_ctx(profile, entry.ctx)
 
     async def get(
         self,
@@ -898,7 +825,6 @@ class BrowserPool:
         force_recreate: bool = False,
         cho_toi_da: float | None = None,
         manual: bool = False,
-        proxy_chan_dich: str | None = None,
     ) -> BrowserContext:
         """Return a context for the given profile, creating one if needed.
 
@@ -934,18 +860,10 @@ class BrowserPool:
         try:
             if (self.is_manual(profile) and not manual) or (manual and self.dang_dang_nhap(profile)):
                 raise HoSoDangBan(profile, 0)
-            # Lượt đăng nhập được mở lại trình duyệt của chính nó, lượt khác thì không.
-            chu = {t for t in self.__dict__.get("_chu_dau", {}).get(profile, ()) if t is None or not t.done()}
-            if force_recreate and self.dang_dang_nhap(profile) and chu != {asyncio.current_task()}:
-                raise HoSoDangBan(profile, 0)
             entry = self._contexts.get(profile)
             if entry is not None and not force_recreate:
-                # Context đã mở mà chưa qua proxy chặn đích thì không dùng
-                # cho workspace được: mở lại qua proxy, không thả kết nối
-                # tự do chỉ vì context có sẵn.
-                thieu_chan = bool(proxy_chan_dich) and not entry.chan_dich
                 # Reuse only when the mode matches AND the context is still alive.
-                if not thieu_chan and entry.headless == headless and await self._is_alive(entry.ctx):
+                if entry.headless == headless and await self._is_alive(entry.ctx):
                     entry.last_used = time.time()
                     if manual:
                         self._manual_profiles.add(profile)
@@ -953,7 +871,6 @@ class BrowserPool:
                 logger.info(
                     "evicting stale context profile=%s reason=%s",
                     profile,
-                    "thieu_chan_dich" if thieu_chan else
                     "mode_mismatch" if entry.headless != headless else "dead",
                 )
                 await self._evict(profile)
@@ -961,21 +878,20 @@ class BrowserPool:
                 logger.info("force-recreate profile=%s", profile)
                 await self._evict(profile)
 
-            # W2A: NV300 — kiểm trần, mở và ghi sổ trong cùng một khoá.
-            async with self._cho_mo(profile):
-                # Chỉ workspace mới đưa proxy; hồ sơ thường giữ nguyên chữ ký gọi cũ.
-                them = {"proxy_chan_dich": proxy_chan_dich} if proxy_chan_dich else {}
-                ctx, page = await self._open_context(profile, headless=headless, **them)
-                self._contexts[profile] = _PoolEntry(
-                    ctx=ctx, page=page, headless=headless,
-                    last_used=time.time(), chan_dich=bool(proxy_chan_dich))
+            # W2A: NV300 — trần số trình duyệt đồng thời; kiểm trần + mở + ghi sổ trong MỘT khoá để hai hồ sơ cùng
+            # lúc không cùng lọt qua trần.
+            khoa_mo = self.__dict__.setdefault("_khoa_mo", asyncio.Lock())
+            async with khoa_mo:
+                await self._giu_cho_ngu_canh()
+                ctx, page = await self._open_context(profile, headless=headless)
+                self._contexts[profile] = _PoolEntry(ctx=ctx, page=page, headless=headless, last_used=time.time())
             if manual:
                 self._manual_profiles.add(profile)
             return ctx
         finally:
             lock.release()
 
-    async def read_cookies(self, profile: str, url: str, cho_toi_da: float = 5) -> list[dict]:
+    async def read_cookies(self, profile: str, url: str) -> list[dict]:
         """Read saved cookies without retaining a new browser or navigating.
 
         Existing windows (including manual login) stay open. A cold reader owns
@@ -989,20 +905,19 @@ class BrowserPool:
         await self.start()
         lock = await self._lock_for(profile)
         try:
-            await asyncio.wait_for(lock.acquire(), timeout=cho_toi_da)
+            await asyncio.wait_for(lock.acquire(), timeout=5)
         except asyncio.TimeoutError:
-            raise HoSoDangBan(profile, cho_toi_da) from None
+            raise HoSoDangBan(profile, 5) from None
         try:
             entry = self._contexts.get(profile)
             if entry is not None:
                 return await entry.ctx.cookies(url)
-            # Ngữ cảnh tạm không ghi sổ nên giữ chỗ đến khi đóng xong.
-            async with self._cho_mo(profile):
-                ctx, _ = await self._open_context(profile, headless=False)
-                try:
-                    return await ctx.cookies(url)
-                finally:
-                    await asyncio.shield(self._bat_dau_dong(profile, ctx))
+            # W2A: cùng chế độ có màn hình như lúc đăng nhập, để mỗi hồ sơ chỉ có một cách mở.
+            ctx, _ = await self._open_context(profile, headless=False)
+            try:
+                return await ctx.cookies(url)
+            finally:
+                await ctx.close()
         finally:
             lock.release()
 
@@ -1048,9 +963,10 @@ class BrowserPool:
             if bo_qua_khi_dang_nhap and self.dang_dang_nhap(profile):
                 return False
             self._manual_profiles.discard(profile)
-            if profile not in self._contexts:
+            entry = self._contexts.pop(profile, None)
+            if entry is None:
                 return False
-            await self._evict(profile)
+            await self._dong_ctx(profile, entry.ctx)
             return True
         finally:
             lock.release()
@@ -1102,15 +1018,10 @@ class BrowserPool:
                     await self._evict(profile)
                     entry = None
             if entry is None:
-                async with self._cho_mo(profile):
-                    ctx, p = await self._open_context(profile, headless=headless)
-                    try:
-                        _attach_model_tracker(p, profile)
-                        entry = _PoolEntry(ctx=ctx, page=p, headless=headless, last_used=time.time())
-                        self._contexts[profile] = entry
-                    except BaseException:
-                        await asyncio.shield(self._bat_dau_dong(profile, ctx))
-                        raise
+                ctx, p = await self._open_context(profile, headless=headless)
+                _attach_model_tracker(p, profile)
+                entry = _PoolEntry(ctx=ctx, page=p, headless=headless, last_used=time.time())
+                self._contexts[profile] = entry
                 
             entry.last_used = time.time()
             try:
