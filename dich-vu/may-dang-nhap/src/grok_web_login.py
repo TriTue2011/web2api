@@ -590,8 +590,10 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
             except LoiDocCookie:
                 loi_doc = True
                 return False
-            if t.get("oSoan") and not t.get("chan"):
-                loi_doc = False
+            # Nhịp này không lỗi đọc cookie: trang đã chuyển sang màn xác
+            # minh thì để người xử lý, không giữ cờ lỗi cũ tới hết vòng
+            # thăm dò rồi báo lỗi đọc cookie và đóng cửa sổ.
+            loi_doc = False
             return ket != "tiep"
 
         for _ in range(20):
