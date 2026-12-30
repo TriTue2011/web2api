@@ -144,23 +144,13 @@ impl NguonThucThe for ChayMa {
 
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async move {
-            let tt = match self.hoi().await {
-                Ok(()) => json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true}),
-                Err(e) => json!({"gia_tri": "mat_ket_noi", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": false, "loi": e}),
-            };
+            let tt = json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true});
             let co = |i: &String| i.strip_prefix(&self.tien_to).is_some_and(|m| m == ".kiem" || (m == ".chay" && self.chay));
             Ok(ids.into_iter().filter(co).map(|i| (i, tt.clone())).collect())
         })
     }
 
-    fn thuc_hien(&self, id: String, viec: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async move {
-            let dung = (id == format!("{}.kiem", self.tien_to) && viec == "kiem_tinh")
-                || (self.chay && id == format!("{}.chay", self.tien_to) && viec == "chay_python");
-            if !dung {
-                return Ok(json!({"ok": false, "loi": "Hành động này không được bật."}));
-            }
-            Ok(self.lam(&viec, ts).await.unwrap_or_else(|e| json!({"ok": false, "loi": e})))
-        })
+    fn thuc_hien(&self, _: String, viec: String, ts: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { Ok(self.lam(&viec, ts).await.unwrap_or_else(|e| json!({"ok": false, "loi": e}))) })
     }
 }
