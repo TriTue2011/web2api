@@ -90,6 +90,7 @@ fn ban() -> LoiApi {
 struct CuaSo {
     da_dung: Option<f64>,
     hoi_luc: Option<u64>,
+    luc_do: u64,
     het: bool,
 }
 
@@ -98,6 +99,7 @@ impl CuaSo {
         Self {
             da_dung: v["utilization"].as_f64().map(|n| n.clamp(0.0, 1.0)),
             hoi_luc: v["resetsAt"].as_u64(),
+            luc_do: bay_gio(),
             het: v["status"] == "rejected",
         }
     }
@@ -152,6 +154,7 @@ impl TaiKhoan {
             }
             if let Some(n) = v["utilization"].as_f64() {
                 c.da_dung = Some(n.clamp(0.0, 1.0));
+                c.luc_do = luc;
             }
             if v["status"].is_string() {
                 c.het = tu_choi;
@@ -1180,8 +1183,7 @@ impl LienKetTaiKhoan for ClaudeCli {
                 self.xoa_thu_muc(&thu_muc);
                 return Err(loi(400, "Trang đang đăng nhập bằng tài khoản khác", "email_khong_khop").thong_diep);
             }
-            let da_dong_bo;
-            {
+            let ket_qua_ghi = 'ghi: {
                 let mut tt = self.khoa();
                 if tt.dang_noi.get(&email) != Some(&DangNoi::DangNoi) {
                     return Err(loi(409, "Lượt đăng nhập đã bị huỷ.", "login_cancelled").thong_diep);
@@ -1195,7 +1197,11 @@ impl LienKetTaiKhoan for ClaudeCli {
                 // Ghi xong mới đưa vào vòng dùng, không nhả khoá giữa hai bước.
                 let mut so = tt.so.clone();
                 so.insert(email.clone(), ten_thu_muc(&email));
-                da_dong_bo = self.ghi_so(&so).map_err(|e| e.thong_diep)?;
+                let da_dong_bo = match self.ghi_so(&so) {
+                    Ok(da_dong_bo) => da_dong_bo,
+                    Err(e) if !tt.so.contains_key(&email) => break 'ghi Err(e.thong_diep),
+                    Err(e) => return Err(e.thong_diep),
+                };
                 tt.so = so;
                 let home = thu_muc.to_string_lossy().into_owned();
                 if let Some(t) = tt.tk.iter_mut().find(|t| t.email.as_deref() == Some(email.as_str())) {
@@ -1213,7 +1219,16 @@ impl LienKetTaiKhoan for ClaudeCli {
                 }
                 tt.dang_noi.remove(&email);
                 giu.xong = true;
-            }
+                Ok(da_dong_bo)
+            };
+            let da_dong_bo = match ket_qua_ghi {
+                Ok(da_dong_bo) => da_dong_bo,
+                Err(e) => {
+                    let _ = self.chay_auth(&thu_muc, &["auth", "logout"]).await;
+                    self.xoa_thu_muc(&thu_muc);
+                    return Err(e);
+                }
+            };
             self.giai_phong.notify_waiters();
             if !da_dong_bo {
                 return Err(hong().thong_diep);
