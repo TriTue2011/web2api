@@ -42,6 +42,20 @@ fn so_tien_do() -> std::sync::MutexGuard<'static, HashMap<String, TienDo>> {
     SO.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn cap_nhat_tien_do(id: &str, td: TienDo) {
+    if let Some(muc) = so_tien_do().get_mut(id) {
+        *muc = td;
+    }
+}
+
+fn ket_thuc_luot<T, E>(id: &str, td: TienDo, tai_khoan: Result<Option<T>, E>) {
+    if matches!(tai_khoan, Ok(None)) {
+        so_tien_do().remove(id);
+    } else {
+        cap_nhat_tien_do(id, td);
+    }
+}
+
 /// Vì sao một lượt không lấy được phiên.
 pub(super) struct Hong {
     pub(super) cau: String,
@@ -51,6 +65,18 @@ pub(super) struct Hong {
 
 fn hong(cau: &str) -> Hong {
     Hong { cau: cau.to_owned(), can_nguoi: false }
+}
+
+fn hong_luu_phien(ma: &str) -> Hong {
+    Hong {
+        cau: match ma {
+            may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC => "Phiên vừa đăng nhập là của một tài khoản khác. Đăng xuất trong cửa sổ đó rồi vào đúng tài khoản này.",
+            may_dang_nhap::TAI_KHOAN_DA_XOA => "Tài khoản đã bị xoá nên không lưu phiên.",
+            _ => "Chưa ghi được phiên, hãy thử lại.",
+        }
+        .to_owned(),
+        can_nguoi: ma == may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC,
+    }
 }
 
 /// Mở trình duyệt của đúng tài khoản này rồi chờ phiên. `lam_moi`: không ai ngồi trước màn hình, chỉ chờ ngắn. Người gọi giữ [`DangChay`].
@@ -125,11 +151,7 @@ async fn cho_phien(state: &AppState, id: &str, ban_ghi: &Map<String, Value>, kn:
     if may_dang_nhap::da_tam_dung(state, id) {
         return Err(hong("Đã tạm dừng tài khoản nên huỷ lượt đăng nhập."));
     }
-    may_dang_nhap::luu_phien_tay(state, chu, &email, ho_so, &du_lieu).map_err(|ma| hong(match ma {
-        may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC => "Phiên vừa đăng nhập là của một tài khoản khác. Đăng xuất trong cửa sổ đó rồi vào đúng tài khoản này.",
-        may_dang_nhap::TAI_KHOAN_DA_XOA => "Tài khoản đã bị xoá nên không lưu phiên.",
-        _ => "Chưa ghi được phiên, hãy thử lại.",
-    }))?;
+    may_dang_nhap::luu_phien_tay(state, chu, &email, ho_so, &du_lieu).map_err(hong_luu_phien)?;
     Ok(may_dang_nhap::da_doi_chieu_nguoi(state, &email, &du_lieu))
 }
 
@@ -149,7 +171,7 @@ async fn noi_not(state: &AppState, id: &str, ban_ghi: &Map<String, Value>) -> Re
             tracing::info!(%ma, "máy đăng nhập không mở được trang cho phép");
             "Máy đăng nhập đang bận hoặc không mở được trình duyệt, thử lại sau ít phút."
         })?;
-        so_tien_do().insert(id.to_owned(), TienDo {
+        cap_nhat_tien_do(id, TienDo {
             giai_doan: "dang_chay",
             huong_dan: format!("Còn một bước để nối {}: trong cửa sổ đó, bấm tiếp tục rồi đồng ý (Continue, Allow).", lk.ten_duong()),
         });
@@ -229,6 +251,10 @@ async fn luot_nguoi(state: &AppState, id: &str, ban_ghi: &Map<String, Value>, co
 
 /// Tài khoản đã xoá thì phiên trong hồ sơ trình duyệt của nó cũng phải đi. Chạy nền; máy đăng nhập đang tắt thì chỉ ghi nhật ký.
 pub(super) fn xoa_ho_so(state: &AppState, ban_ghi: &Map<String, Value>) {
+    let id = str_cua(ban_ghi, "id");
+    if !id.is_empty() {
+        so_tien_do().remove(id);
+    }
     if !may_dang_nhap::co_cua_web_rieng(str_cua(ban_ghi, "module_id").trim()) {
         return;
     }
@@ -290,7 +316,7 @@ fn xu_ly(state: &AppState, id: &str, req: &Request) -> Result<Response, LoiApi> 
     tokio::spawn(async move {
         let _giu = giu;
         let td = luot_nguoi(&state, &id, &ban_ghi, con_thieu).await;
-        so_tien_do().insert(id, td);
+        ket_thuc_luot(&id, td, tim_theo_id(&state.cau_hinh, state.bo_giai_ma.as_ref(), &id));
     });
     Ok(Json(json!({"ok": true})).into_response())
 }
@@ -298,4 +324,39 @@ fn xu_ly(state: &AppState, id: &str, req: &Request) -> Result<Response, LoiApi> 
 /// `POST` mở trình duyệt cho người dùng đăng nhập, trả ngay (`?con_thieu=1`: bỏ qua cửa đã dùng được); `GET` hỏi tiến độ.
 pub(super) async fn mo(State(state): State<AppState>, Path(id): Path<String>, req: Request) -> Response {
     xu_ly(&state, &id, &req).unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod kiem {
+    use super::*;
+
+    #[test]
+    fn phien_cua_tai_khoan_khac_can_nguoi_xu_ly() {
+        assert!(hong_luu_phien(may_dang_nhap::PHIEN_CUA_TAI_KHOAN_KHAC).can_nguoi);
+        assert!(!hong_luu_phien(may_dang_nhap::TAI_KHOAN_DA_XOA).can_nguoi);
+    }
+
+    #[test]
+    fn khong_tao_lai_tien_do_da_xoa() {
+        let id = "tk-gia-da-xoa";
+        so_tien_do().insert(id.to_owned(), TienDo { giai_doan: "dang_chay", huong_dan: String::new() });
+        let tai_khoan = Ok::<_, ()>(Some(Map::<String, Value>::new()));
+        // Hồ sơ bị xoá sau khi đọc kho nhưng trước khi ghi tiến độ.
+        so_tien_do().remove(id);
+        cap_nhat_tien_do(id, TienDo { giai_doan: "dang_chay", huong_dan: "Chờ đồng ý.".to_owned() });
+        assert!(!so_tien_do().contains_key(id));
+        ket_thuc_luot(id, TienDo { giai_doan: "thanh_cong", huong_dan: String::new() }, tai_khoan);
+        assert!(!so_tien_do().contains_key(id));
+    }
+
+    #[test]
+    fn loi_doc_kho_van_giu_ket_qua_cuoi() {
+        let id = "tk-gia-loi-doc-kho";
+        so_tien_do().insert(id.to_owned(), TienDo { giai_doan: "dang_chay", huong_dan: String::new() });
+        let td = TienDo { giai_doan: "loi", huong_dan: "Hết giờ chờ đăng nhập.".to_owned() };
+        ket_thuc_luot(id, td, Err::<Option<Map<String, Value>>, _>(()));
+        let kq = so_tien_do().remove(id).unwrap();
+        assert_eq!(kq.giai_doan, "loi");
+        assert_eq!(kq.huong_dan, "Hết giờ chờ đăng nhập.");
+    }
 }
