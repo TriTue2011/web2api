@@ -1,10 +1,8 @@
 //! Tuyến `/api/thiet-bi/*`: thực thể thiết bị, xác nhận/ghi đè rủi ro, thực hiện hành động và sự kiện SSE.
 //!
-//! # Lưu ý giới hạn SSE hiện tại
-//! Vì `tokio-stream` và `futures-util` không phải phụ thuộc trực tiếp của `rust/may-chu/Cargo.toml`,
-//! tuyến `GET /api/thiet-bi/su-kien` trả phản hồi `200 OK` kiểu `text/event-stream; charset=utf-8`
-//! theo dạng snapshot: xả toàn bộ sự kiện đang chờ cho người nghe (hoặc `: giu_ket_noi\n\n` nếu rỗng),
-//! vẫn áp đầy đủ trần người nghe (`BoPhatSuKien` -> `429 too_many_listeners` + `Retry-After: 30`),
+//! Tuyến `GET /api/thiet-bi/su-kien` là luồng SSE thật (`text/event-stream; charset=utf-8`):
+//! giữ người nghe suốt vòng đời luồng, phát sự kiện mới và nhịp `: giu_ket_noi` giữ kết nối,
+//! áp đầy đủ trần người nghe (`BoPhatSuKien` -> `429 too_many_listeners` + `Retry-After: 30`),
 //! lọc sự kiện `phe_duyet*` chỉ cho `QuanTri`, và đóng dấu trường `nguon` do lõi quản lý.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -14,10 +12,12 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes, HttpBody};
+use hyper::body::Frame;
 use axum::extract::{Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
@@ -262,6 +262,7 @@ impl BoPhatSuKien {
 struct BoGioiHanTanSuat {
     burst: BTreeMap<String, Vec<Instant>>,
     phut: BTreeMap<(String, String), Vec<Instant>>,
+    quet_lan_cuoi: Option<Instant>,
 }
 
 /// Trạng thái tuyến thiết bị lưu trong `TrangThaiQuanTri`.
@@ -321,6 +322,21 @@ impl TrangThaiThietBi {
         let tran_luot = tran_luot_thiet_bi();
         let tran_phut = tran_phut_thiet_bi();
         let mut st = khoa(&self.tan_suat);
+        // Quét định kỳ cả hai bản đồ dưới cùng khoá để mục hết cửa sổ không tích luỹ theo số khoá từng dùng.
+        let den_luc_quet = st
+            .quet_lan_cuoi
+            .is_none_or(|lan_cuoi| now.duration_since(lan_cuoi) >= Duration::from_secs(60_u64));
+        if den_luc_quet {
+            st.burst.retain(|_, ds| {
+                ds.retain(|t| now.duration_since(*t) < Duration::from_secs(5_u64));
+                !ds.is_empty()
+            });
+            st.phut.retain(|_, ds| {
+                ds.retain(|t| now.duration_since(*t) < Duration::from_secs(60_u64));
+                !ds.is_empty()
+            });
+            st.quet_lan_cuoi = Some(now);
+        }
 
         let ds_burst = st.burst.entry(id_khoa.to_string()).or_default();
         ds_burst.retain(|t| now.duration_since(*t) < Duration::from_secs(5_u64));
@@ -359,6 +375,36 @@ impl TrangThaiThietBi {
 
 fn khoa<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod kiem_tan_suat {
+    use super::*;
+
+    #[test]
+    fn quet_dinh_ky_don_muc_het_han_duoi_nguong_va_giu_muc_con_han() {
+        let tb = TrangThaiThietBi::moi();
+        let now = Instant::now();
+        let Some(cu) = now.checked_sub(Duration::from_secs(61_u64)) else {
+            return;
+        };
+        {
+            let mut st = khoa(&tb.tan_suat);
+            st.burst.insert("khoa-cu".to_string(), vec![cu]);
+            st.phut
+                .insert(("khoa-cu".to_string(), "nha.den".to_string()), vec![cu]);
+            st.burst.insert("khoa-con-han".to_string(), vec![now; 64]);
+            st.quet_lan_cuoi = Some(cu);
+        }
+        // Mục còn hạn vẫn bị giới hạn tần suất như cũ.
+        assert!(tb.kiem_tra_tan_suat("khoa-con-han", "nha.den").is_err());
+        let st = khoa(&tb.tan_suat);
+        assert!(!st.burst.contains_key("khoa-cu"));
+        assert!(!st
+            .phut
+            .contains_key(&("khoa-cu".to_string(), "nha.den".to_string())));
+        assert!(st.burst.contains_key("khoa-con-han"));
+    }
 }
 
 // ───────────── Router & Dispatch ─────────────
@@ -1429,18 +1475,23 @@ pub(crate) async fn lay_danh_sach_thuc_the(
             ));
         }
 
-        if !ids.is_empty()
-            && let Ok(Ok(tt_map)) = tokio::time::timeout(
-                Duration::from_secs(5_u64),
-                nguon.trang_thai(ids),
-            )
-            .await
-        {
-            for muc in &mut hop_le {
-                if let Some(id_s) = muc.get("id").and_then(Value::as_str)
-                    && let Some(tt) = tt_map.get(id_s)
-                {
-                    muc.insert("trang_thai".to_string(), tt.clone());
+        if !ids.is_empty() {
+            match tokio::time::timeout(Duration::from_secs(5_u64), nguon.trang_thai(ids)).await {
+                Ok(Ok(tt_map)) => {
+                    for muc in &mut hop_le {
+                        if let Some(id_s) = muc.get("id").and_then(Value::as_str)
+                            && let Some(tt) = tt_map.get(id_s)
+                        {
+                            muc.insert("trang_thai".to_string(), tt.clone());
+                        }
+                    }
+                }
+                Ok(Err(_)) => {
+                    // Giữ danh sách thiết bị với `trang_thai: null`, chỉ báo lỗi cố định, không trả nguyên lỗi nguồn.
+                    loi_module.push(json!({"module": mod_id, "loi": "không đọc được trạng thái thiết bị"}));
+                }
+                Err(_) => {
+                    loi_module.push(json!({"module": mod_id, "loi": "quá hạn đọc trạng thái thiết bị"}));
                 }
             }
         }
@@ -1516,10 +1567,18 @@ pub(crate) async fn lay_mot_thuc_the(
     {
         Ok(Ok(ds)) => ds,
         // Module không trả lời khác hẳn thiết bị không có: nói nhầm thì yêu cầu duyệt bị bỏ, người hỏi tưởng thiết bị đã bị gỡ.
-        _ => {
+        Ok(Err(_)) => {
             return Err(LoiApi::new(
                 503_u16,
-                format!("Module «{}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
+                format!("Module «{}» báo lỗi, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
+                Some("api_error"),
+                Some("module_unavailable"),
+            ));
+        }
+        Err(_) => {
+            return Err(LoiApi::new(
+                503_u16,
+                format!("Module «{}» trả lời quá chậm, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
                 Some("api_error"),
                 Some("module_unavailable"),
             ));
@@ -1846,10 +1905,62 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
     }))
 }
 
-/// Snapshot SSE stub cho `GET /api/thiet-bi/su-kien`.
-///
-/// Hiện trả phản hồi một lượt (trả `: giu_ket_noi\n\n` khi hàng đợi trống) vì
-/// `Cargo.toml` chưa có `tokio-stream`/`futures-util`.
+/// Thân phản hồi SSE giữ `GiuListener` suốt vòng đời luồng; đóng thân là nhả slot người nghe.
+struct LuongSse {
+    giu: GiuListener,
+    nhip: u32,
+    cho: Pin<Box<tokio::time::Sleep>>,
+}
+
+impl HttpBody for LuongSse {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        loop {
+            let cac_sk = self.giu.rut_su_kien();
+            if !cac_sk.is_empty() {
+                let mut out = String::new();
+                for sk in cac_sk {
+                    if let Ok(s) = serde_json::to_string(&sk) {
+                        out.push_str(&dong_sse(&s));
+                    }
+                }
+                if !out.is_empty() {
+                    self.nhip = 1;
+                    return Poll::Ready(Some(Ok(Frame::data(Bytes::from(out)))));
+                }
+            }
+            if self.nhip == 0 {
+                // Nhịp đầu gửi ngay khi mở luồng để trình duyệt biết kết nối đã sẵn sàng;
+                // các nhịp sau vẫn cách nhau ~15 giây, luồng không tự đóng.
+                self.nhip = 1;
+                return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(
+                    b": giu_ket_noi\n\n",
+                )))));
+            }
+            match self.cho.as_mut().poll(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(()) => {
+                    self.cho = Box::pin(tokio::time::sleep(Duration::from_millis(500)));
+                    self.nhip += 1;
+                    if self.nhip >= 30 {
+                        // Nhịp giữ kết nối mỗi ~15 giây.
+                        self.nhip = 1;
+                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(
+                            b": giu_ket_noi\n\n",
+                        )))));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Luồng SSE cho `GET /api/thiet-bi/su-kien`: giữ kết nối, phát sự kiện mới.
 fn sse_su_kien(state: &AppState, req: Request) -> Response {
     let (danh_tinh, _phien, _slot) = match xac_thuc_v1(state, &req) {
         Ok(v) => v,
@@ -1874,28 +1985,15 @@ fn sse_su_kien(state: &AppState, req: Request) -> Response {
         Err(e) => return loi_no_store(e),
     };
 
-    // Snapshot một lượt (vì crate `tokio-stream`/`futures-util` không có trong Cargo.toml).
+    // Luồng SSE thật: giữ listener trong thân phản hồi suốt vòng đời luồng, chờ sự kiện mới.
     // Mọi sự kiện `phe_duyet*` đã được lọc chỉ phát cho `QuanTri` tại `BoPhatSuKien::phat`.
-    let cac_sk = giu.rut_su_kien();
-    drop(giu);
-
-    let body_text = if cac_sk.is_empty() {
-        ": giu_ket_noi\n\n".to_string()
-    } else {
-        let mut out = String::new();
-        for sk in cac_sk {
-            if let Ok(s) = serde_json::to_string(&sk) {
-                out.push_str(&dong_sse(&s));
-            }
-        }
-        if out.is_empty() {
-            ": giu_ket_noi\n\n".to_string()
-        } else {
-            out
-        }
+    let luong = LuongSse {
+        giu,
+        nhip: 0,
+        cho: Box::pin(tokio::time::sleep(Duration::from_millis(500))),
     };
 
-    let mut resp = Response::new(Body::from(body_text));
+    let mut resp = Response::new(Body::new(luong));
     *resp.status_mut() = StatusCode::OK;
     let headers = resp.headers_mut();
     headers.insert(
