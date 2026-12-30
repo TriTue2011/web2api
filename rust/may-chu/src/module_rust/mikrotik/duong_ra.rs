@@ -3,7 +3,6 @@
 //! Đo trên RouterOS 7.20.5: giao diện WireGuard tắt thì tuyến của nó mất hiệu lực, máy tự về đường chính; giao diện bật mà không bắt
 //! tay được thì mọi máy được đưa qua nó mất mạng. Nên VPN phải bắt tay xong mới đưa máy qua, không xong thì trả lại như cũ.
 
-use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
@@ -13,28 +12,9 @@ use tokio::time::{Instant, sleep};
 use super::super::routeros::ghi::{LenhGhi, MangCon, NHAN_CANH_DNS, NHAN_DNS};
 use super::super::routeros::{Hang, Lenh};
 use super::dieu_khien::{Tay, dang_chay, ma, xong};
-use super::{DuLieu, Ruot, WG_CON_NOI, chu, dung_sai, giay, sach};
+use super::{DuLieu, WG_CON_NOI, chu, dung_sai, giay, sach};
 
 const CHO_BAT_TAY: u64 = 15;
-
-// Mỗi router và đường VPN có một sổ luật cần mở lại.
-fn tep_luat(ruot: &Ruot, cong: &str) -> std::path::PathBuf {
-    let khoa = crate::kho_web::bam_sha256(format!("{}\n{cong}", ruot.dia_chi).as_bytes());
-    ruot.tep_so.with_file_name(format!("luat_vpn_{khoa}.json"))
-}
-
-fn doc_luat(tep: &std::path::Path) -> Result<HashSet<String>, String> {
-    match std::fs::read(tep) {
-        Ok(b) => serde_json::from_slice(&b).map_err(|_| "Sổ luật VPN không hợp lệ.".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashSet::new()),
-        Err(_) => Err("Không đọc được sổ luật VPN.".into()),
-    }
-}
-
-fn ghi_luat(tep: &std::path::Path, luat: &HashSet<String>) -> Result<(), String> {
-    let b = serde_json::to_vec(luat).map_err(|_| "Không lập được sổ luật VPN.")?;
-    crate::kho::ghi_nguyen_tu_quyen(tep, &b, 0o600).map_err(|_| "Không ghi được sổ luật VPN.".into())
-}
 
 /// Một đường VPN ra ngoài: giao diện WireGuard có nơi để gọi tới. Giao diện chỉ chờ máy khác gọi vào thì không tính.
 pub(super) struct Vpn {
@@ -153,50 +133,19 @@ impl Tay<'_> {
     }
 
     /// Đưa máy qua đường này, hoặc thôi.
-    async fn dan_may(&mut self, cong: &str, bat: bool) -> Result<(usize, usize), String> {
+    async fn dan_may(&mut self, cong: &str, bat: bool) -> Result<usize, String> {
         let (tuyen, dau) = (self.doc(Lenh::Tuyen).await?, self.doc(Lenh::DanhDau).await?);
         let bang = bang_cua(&tuyen, cong);
-        let tep = tep_luat(self.ruot, cong);
-        let mut luat = doc_luat(&tep)?;
-        if !bat {
-            // Router có thể đã tắt luật dù chưa trả lời. Giữ cả luật của lượt dở trước.
-            let cu = luat.len();
-            for m in luat_dan(&dau, &bang).filter(|m| !dung_sai(m, "disabled")) {
-                ma(m)?;
-                luat.insert(chu(m, ".id").into());
-            }
-            if luat.len() != cu {
-                ghi_luat(&tep, &luat)?;
-            }
-        }
-        let (mut so, mut giu) = (0, 0);
+        let mut so = 0;
         for m in luat_dan(&dau, &bang) {
-            let id = chu(m, ".id");
-            if bat {
-                if dung_sai(m, "disabled") {
-                    if !luat.contains(id) {
-                        giu += 1;
-                        continue;
-                    }
-                    self.ghi(LenhGhi::DanhDauDat(ma(m)?, true)).await?;
-                }
-                so += 1;
-            } else if !dung_sai(m, "disabled") {
-                self.ghi(LenhGhi::DanhDauDat(ma(m)?, false)).await?;
-            }
-        }
-        if bat && !luat.is_empty() {
-            let sau = self.doc(Lenh::DanhDau).await?;
-            if luat_dan(&sau, &bang).any(|m| luat.contains(chu(m, ".id")) && dung_sai(m, "disabled")) {
-                return Err("Router chưa bật lại đủ luật dẫn máy qua VPN.".into());
-            }
-            std::fs::remove_file(&tep).map_err(|_| "Không xoá được sổ luật VPN đã khôi phục.")?;
+            self.ghi(LenhGhi::DanhDauDat(ma(m)?, bat)).await?;
+            so += 1;
         }
         // Luật đi kèm (ép cỡ gói) chỉ có ích khi đường đang chạy; tắt đường thì để nguyên, vô hại.
-        for m in dau.iter().filter(|m| bat && chu(m, "action") != "mark-routing" && chu(m, "out-interface") == cong && dung_sai(m, "disabled")) {
+        for m in dau.iter().filter(|m| bat && chu(m, "out-interface") == cong && dung_sai(m, "disabled")) {
             self.ghi(LenhGhi::DanhDauDat(ma(m)?, true)).await?;
         }
-        Ok((so, giu))
+        Ok(so)
     }
 
     async fn dat_giao_dien(&mut self, cong: &str, bat: bool) -> Result<(), String> {
@@ -216,7 +165,9 @@ impl Tay<'_> {
     async fn mo_vpn(&mut self, cong: &str) -> Result<bool, String> {
         // Luật có thể đang bật sẵn trong lúc giao diện tắt.
         self.dan_may(cong, false).await?;
-        // Peer quản trị đã tắt không thuộc quyền điều khiển của web2api.
+        for p in peer_ra(&self.doc(Lenh::WireGuard).await?, cong).filter(|p| dung_sai(p, "disabled")) {
+            self.ghi(LenhGhi::PeerDat(ma(p)?, true)).await?;
+        }
         for n in self.doc(Lenh::Nat).await?.iter().filter(|n| chu(n, "out-interface") == cong && dung_sai(n, "disabled")) {
             self.ghi(LenhGhi::NatDat(ma(n)?, true)).await?;
         }
@@ -226,7 +177,7 @@ impl Tay<'_> {
             sleep(Duration::from_secs(1)).await;
             let peer = self.doc(Lenh::WireGuard).await?;
             // Bắt tay của lần bật trước không tính.
-            if peer_ra(&peer, cong).filter(|p| !dung_sai(p, "disabled")).filter_map(|p| giay(chu(p, "last-handshake"))).any(|g| g <= dau.elapsed().as_secs() + 1) {
+            if peer_ra(&peer, cong).filter_map(|p| giay(chu(p, "last-handshake"))).any(|g| g <= dau.elapsed().as_secs() + 1) {
                 return Ok(true);
             }
         }
@@ -240,79 +191,45 @@ impl Tay<'_> {
             self.tat_vpn(cong).await?;
             return Ok(xong(&format!("Đã tắt VPN «{}». Máy trong nhà ra bằng đường mạng chính.", v.ten)));
         }
-        if v.bat && v.dan && v.bat_tay.is_some_and(|s| s <= WG_CON_NOI) && doc_luat(&tep_luat(self.ruot, cong))?.is_empty() {
+        if v.bat && v.dan && v.bat_tay.is_some_and(|s| s <= WG_CON_NOI) {
             return Ok(xong(&format!("VPN «{}» đang chạy rồi.", v.ten)));
         }
         let khac: Vec<&Vpn> = ds.iter().filter(|k| !song_song && k.bat && k.cong != cong).collect();
         for k in &khac {
             self.tat_vpn(&k.cong).await?;
         }
-        let mo = match self.mo_vpn(cong).await {
-            Ok(true) => self.dan_may(cong, true).await,
-            Ok(false) => Err(format!("VPN «{}» không trả lời sau {CHO_BAT_TAY} giây nên chưa đưa máy nào đi qua.", v.ten)),
-            Err(e) => Err(e),
-        };
-        let (so, giu) = match mo {
-            Ok(dem) => dem,
-            Err(mut loi) => {
-                if self.tat_vpn(cong).await.is_err() && (self.noi_lai().await.is_err() || self.tat_vpn(cong).await.is_err()) {
-                    loi += " Chưa tắt được VPN vừa mở.";
+        if !self.mo_vpn(cong).await? {
+            self.tat_vpn(cong).await?;
+            let mut hong = String::new();
+            for k in &khac {
+                if !self.mo_vpn(&k.cong).await? {
+                    self.tat_vpn(&k.cong).await?;
+                    hong = format!(" «{}» đang chạy trước đó cũng không nối lại được nên đã tắt, máy trong nhà ra bằng đường mạng chính.", k.ten);
+                } else if k.dan {
+                    self.dan_may(&k.cong, true).await?;
                 }
-                for k in &khac {
-                    let lai = match self.mo_vpn(&k.cong).await {
-                        Ok(true) if k.dan => self.dan_may(&k.cong, true).await.is_ok(),
-                        Ok(true) => true,
-                        Ok(false) | Err(_) => false,
-                    };
-                    if !lai {
-                        let tat = self.tat_vpn(&k.cong).await.is_ok();
-                        loi += &format!(" Không khôi phục được VPN «{}»{}.", k.ten, if tat { " nên đã tắt" } else { ", chưa xác định được trạng thái" });
-                    }
-                }
-                return Err(loi);
             }
-        };
+            return Err(format!("VPN «{}» không trả lời sau {CHO_BAT_TAY} giây nên chưa đưa máy nào đi qua.{hong}", v.ten));
+        }
+        let so = self.dan_may(cong, true).await?;
         let tat = if khac.is_empty() { String::new() } else { format!(" Đã tắt {}.", khac.iter().map(|k| format!("«{}»", k.ten)).collect::<Vec<_>>().join(", ")) };
-        let luu_y = match (so, giu) {
-            (0, 0) => " Router chưa có luật nào đưa máy đi qua đường này.",
-            (0, _) => " Luật dẫn máy đang tắt và web2api không nhớ đã tắt nên giữ nguyên; hãy bật trên router nếu muốn máy đi qua đường này.",
-            _ => "",
-        };
+        let luu_y = if so == 0 { " Router chưa có luật nào đưa máy đi qua đường này." } else { "" };
         Ok(xong(&format!("Đã bật VPN «{}», đã nối được tới máy chủ.{tat}{luu_y}", v.ten)))
     }
 
-    async fn go_ep_dns(&mut self, giu_canh: &HashSet<String>, giu_nat: &HashSet<String>) -> Result<(), String> {
-        for h in self.doc(Lenh::Canh).await?.iter().filter(|h| chu(h, "comment") == NHAN_CANH_DNS && !giu_canh.contains(chu(h, ".id"))) {
+    async fn go_ep_dns(&mut self) -> Result<(), String> {
+        for h in self.doc(Lenh::Canh).await?.iter().filter(|h| chu(h, "comment") == NHAN_CANH_DNS) {
             self.ghi(LenhGhi::CanhXoa(ma(h)?)).await?;
         }
-        for h in self.doc(Lenh::Nat).await?.iter().filter(|h| chu(h, "comment") == NHAN_DNS && !giu_nat.contains(chu(h, ".id"))) {
+        for h in self.doc(Lenh::Nat).await?.iter().filter(|h| chu(h, "comment") == NHAN_DNS) {
             self.ghi(LenhGhi::NatXoa(ma(h)?)).await?;
         }
         Ok(())
     }
 
-    async fn thu_ep_dns(&mut self, dns: Ipv4Addr, dai: MangCon, cong: &[String], nat_cu: &HashSet<String>) -> Result<bool, String> {
-        for tcp in [false, true] {
-            self.ghi(LenhGhi::DnsVe { tcp, dns, mang: dai }).await?;
-            for c in cong {
-                self.ghi(LenhGhi::DnsChuyen { tcp, dns, cong: c.clone() }).await?;
-            }
-        }
-        self.ghi(LenhGhi::CanhDnsThem(dns)).await?;
-        for _ in 0..15 {
-            sleep(Duration::from_secs(1)).await;
-            let nat = self.doc(Lenh::Nat).await?;
-            let moi: Vec<&Hang> = nat.iter().filter(|h| chu(h, "comment") == NHAN_DNS && !nat_cu.contains(chu(h, ".id"))).collect();
-            if moi.len() == 2 * (1 + cong.len()) && moi.iter().all(|h| !dung_sai(h, "disabled")) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     pub(super) async fn dat_ep_dns(&mut self, bat: bool) -> Result<Value, String> {
         if !bat {
-            self.go_ep_dns(&HashSet::new(), &HashSet::new()).await?;
+            self.go_ep_dns().await?;
             return Ok(xong("Đã tắt. Máy tự đặt DNS riêng lại hỏi thẳng ra ngoài."));
         }
         let mang = self.doc(Lenh::MangDhcp).await?;
@@ -321,36 +238,26 @@ impl Tay<'_> {
         if cong.is_empty() {
             return Err(format!("Chưa máy nào nhận địa chỉ ở mạng dùng máy DNS {dns} nên chưa biết áp cho cổng nào."));
         }
-        let canh = self.doc(Lenh::Canh).await?;
-        let nat = self.doc(Lenh::Nat).await?;
-        let canh_cu: HashSet<String> = canh.iter().filter(|h| chu(h, "comment") == NHAN_CANH_DNS).map(|h| chu(h, ".id").into()).collect();
-        let nat_cu: HashSet<String> = nat.iter().filter(|h| chu(h, "comment") == NHAN_DNS).map(|h| chu(h, ".id").into()).collect();
-        // Chỉ bỏ bộ canh và luật cũ khi cấu hình mới đã chạy.
-        match self.thu_ep_dns(dns, dai, &cong, &nat_cu).await {
-            Ok(true) => {
-                for h in canh.iter().filter(|h| canh_cu.contains(chu(h, ".id"))) {
-                    self.ghi(LenhGhi::CanhXoa(ma(h)?)).await?;
-                }
-                for h in nat.iter().filter(|h| nat_cu.contains(chu(h, ".id"))) {
-                    self.ghi(LenhGhi::NatXoa(ma(h)?)).await?;
-                }
+        self.go_ep_dns().await?;
+        for tcp in [false, true] {
+            self.ghi(LenhGhi::DnsVe { tcp, dns, mang: dai }).await?;
+            for c in &cong {
+                self.ghi(LenhGhi::DnsChuyen { tcp, dns, cong: c.clone() }).await?;
             }
-            kq => {
-                // Mất kết nối thì nối lại để còn trả được cấu hình cũ.
-                if kq.is_err() {
-                    let _ = self.noi_lai().await;
-                }
-                self.go_ep_dns(&canh_cu, &nat_cu).await?;
-                let sau = self.doc(Lenh::Nat).await?;
-                // Hai bộ canh dùng chung nhãn, nên trả cả trạng thái luật cũ.
-                for h in nat.iter().filter(|h| nat_cu.contains(chu(h, ".id"))) {
-                    if sau.iter().any(|m| chu(m, ".id") == chu(h, ".id") && dung_sai(m, "disabled") != dung_sai(h, "disabled")) {
-                        self.ghi(LenhGhi::NatDat(ma(h)?, !dung_sai(h, "disabled"))).await?;
-                    }
-                }
-                kq?;
-                return Err(format!("Router không gọi được máy DNS {dns} nên chưa bật; mạng trong nhà vẫn như trước."));
+        }
+        // Luật đang tắt; chính router bật nó khi gọi được máy DNS, nên không có lúc nào luật bật mà máy DNS chết.
+        self.ghi(LenhGhi::CanhDnsThem(dns)).await?;
+        let mut song = false;
+        for _ in 0..15 {
+            sleep(Duration::from_secs(1)).await;
+            song = tinh_ep_dns(&self.doc(Lenh::Nat).await?) == EpDns::Bat;
+            if song {
+                break;
             }
+        }
+        if !song {
+            self.go_ep_dns().await?;
+            return Err(format!("Router không gọi được máy DNS {dns} nên chưa bật; mạng trong nhà vẫn như trước."));
         }
         Ok(xong(&format!(
             "Đã bật. Máy nào tự đặt DNS riêng cũng được đưa về máy DNS của nhà ({dns}). Máy DNS chết thì router tự bỏ luật này, sống lại thì tự bật \

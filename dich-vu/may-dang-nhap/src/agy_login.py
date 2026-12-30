@@ -36,7 +36,7 @@ from .gemini_web_login import _pick_google_account
 
 logger = logging.getLogger(__name__)
 
-#: Giây tối đa từ lúc mở URL tới lúc bắt được callback (đã gồm 2FA qua do_google_login_steps).
+#: Hạn chờ callback, tính lại sau khi đăng nhập Google thành công.
 HAN_CHO_S = 180.0
 #: Vừa đăng nhập xong thì chỉ còn chọn tài khoản và đồng ý.
 HAN_NOI_NGAY_S = 60.0
@@ -167,6 +167,20 @@ async def _bam_cap_quyen(page) -> bool:
         return False
 
 
+async def _co_o_dang_nhap(page) -> bool:
+    """Không nhầm nút Tiếp theo của ô đăng nhập với nút đồng ý."""
+    try:
+        return await page.locator(
+            'input[type="email"]:visible, input#identifierId:visible, '
+            'input[name="identifier"]:visible, input[autocomplete="username"]:visible, '
+            'input[autocomplete="email"]:visible, input[type="password"]:visible, '
+            'input[name="Passwd"]:visible, input[name="password"]:visible, '
+            'input[autocomplete="current-password"]:visible'
+        ).count() > 0
+    except Exception:
+        return False
+
+
 async def noi_ngay(profile: str, email: str, password: str, auth_url: str) -> str:
     """Cấp quyền cho agy trong hồ sơ VỪA đăng nhập Google, trình duyệt còn mở. Trả URL callback; ném RuntimeError kèm lý do."""
     state = kiem_auth_url(auth_url)
@@ -215,18 +229,27 @@ async def _run_inner(session: AgyLoginSession, password: str, auth_url: str, sta
             if await _co_thu_thach(page):
                 session.state = "need_captcha"
                 session.message = "Gặp thử thách xác minh bảo mật — hãy mở noVNC để thao tác trực tiếp."
-                session.completed_at = time.time()
-                return
+                if not mo_lai:
+                    session.error = session.message
+                    session.completed_at = time.time()
+                    return
+                # Người dùng cần thời gian mở noVNC và làm xong: chờ tới hết hạn chung.
+                await asyncio.sleep(1.0)
+                continue
+            if session.state == "need_captcha":
+                session.state = "running"
+                session.message = "Mở trang đồng ý của Google..."
             thao_tac = False
             if tren_accounts(getattr(page, "url", "") or ""):
                 da_bam = await _bam_cap_quyen(page)
+                co_o_nhap = not da_bam and await _co_o_dang_nhap(page)
                 if da_bam:
                     session.message = "Đã bấm đồng ý..."
                     thao_tac = True
-                elif await _pick_google_account(page, session.email):
+                elif not co_o_nhap and await _pick_google_account(page, session.email):
                     session.message = "Đã chọn tài khoản Google (SSO)..."
                     thao_tac = True
-                if not da_bam and await click_google_oauth_consent(page, timeout=4.0):
+                if not da_bam and not co_o_nhap and await click_google_oauth_consent(page, timeout=4.0):
                     session.message = "Đã bấm đồng ý..."
                     thao_tac = True
                 if not thao_tac and not bat and not da_nhap_mat_khau:
@@ -239,6 +262,8 @@ async def _run_inner(session: AgyLoginSession, password: str, auth_url: str, sta
                             session.error = "Đăng nhập Google không hoàn tất"
                         session.completed_at = session.completed_at or time.time()
                         return
+                    session.completed_at = None
+                    han = time.monotonic() + HAN_CHO_S
             if not bat:
                 await asyncio.sleep(1.0)
 
@@ -246,6 +271,9 @@ async def _run_inner(session: AgyLoginSession, password: str, auth_url: str, sta
             session.callback_url = bat[0]
             session.state = "success"
             session.message = "Đã lấy URL callback — đưa cho agy login"
+        elif session.state == "need_captcha":
+            session.error = "hết hạn chờ, hãy đăng nhập lại"
+            session.message = session.error
         else:
             session.state = "failed"
             session.error = f"Hết {int(HAN_CHO_S)} s mà không thấy callback hợp lệ của agy"
