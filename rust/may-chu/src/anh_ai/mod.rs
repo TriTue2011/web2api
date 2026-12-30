@@ -232,10 +232,6 @@ impl AnhAi {
         self.khoa_tt().dem.get(url).filter(|(luc, _)| luc.elapsed().as_secs() < DEM_GIAY).map(|(_, v)| v.clone())
     }
 
-    fn xoa_dem(&self, url: &str) {
-        self.khoa_tt().dem.remove(url);
-    }
-
     fn ghi_dem(&self, url: &str, v: Value) -> Arc<Value> {
         let v = Arc::new(v);
         let mut tt = self.khoa_tt();
@@ -404,11 +400,7 @@ impl AnhAi {
                 }
             };
             match kq {
-                Ok((moi, _)) if moi.is_empty() && anh.is_empty() => return Err(LoiApi::new(502, format!("{} không trả ảnh nào.", self.cfg.ten), Some("api_error"), Some("no_image"))),
-                Ok((moi, _)) if moi.is_empty() => {
-                    thieu = Some(format!("Chỉ vẽ được {}/{tong} ảnh: nhà cung cấp không trả thêm ảnh.", anh.len()));
-                    break;
-                }
+                Ok((moi, _)) if moi.is_empty() => return Err(LoiApi::new(502, format!("{} không trả ảnh nào.", self.cfg.ten), Some("api_error"), Some("no_image"))),
                 Ok((moi, Some(e))) => {
                     anh.extend(moi);
                     if anh.len() < tong {
