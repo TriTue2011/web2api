@@ -202,6 +202,8 @@ async fn cai_ghi_nho_chung_chi_doc_du_bang_va_chi_gui_lenh_doc() {
     qt(&st, "GET", "/api/modules/mikrotik-routeros/suc-khoe", Value::Null).await;
     assert!(!r.da_nhan().iter().any(|c| c[0] == "/login"), "lượt sau dùng lại phiên cũ");
     assert!(nhan.iter().all(|c| c[0] == "/login" || (c[0].ends_with("/print") && c[1].starts_with("=.proplist=") && c.len() == if c[0] == "/ip/route/print" { 3 } else { 2 })));
+    // Lệnh sửa DNS chỉ đúng một mạng bằng `.id`: không hỏi trường này thì không bao giờ có lệnh.
+    assert!(nhan.iter().any(|c| c[0] == "/ip/dhcp-server/network/print" && c[1].starts_with("=.proplist=.id,")), "{nhan:?}");
     let so = tam.doc("du_lieu/mikrotik-routeros/thay_lan_cuoi.json");
     assert!(so.contains("aa:00:00:00:00:01"), "{so}");
 
@@ -274,4 +276,19 @@ async fn khong_ma_hoa_phai_bat_ro_va_dut_giua_chung_giu_phan_da_doc() {
     let (_, v) = qt(&st, "GET", "/api/modules/mikrotik-routeros/suc-khoe", Value::Null).await;
     let s = v.to_string();
     assert!(s.contains("Mất kết nối với router giữa chừng"), "{s}");
+}
+
+#[tokio::test]
+async fn dut_sau_lease_va_host_van_nhan_ra_may_moi_dang_noi() {
+    let r = router_gia(true).await;
+    r.dut.store(true, Ordering::SeqCst);
+    let tam = Tam::tao(&[ID]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, json!({"cau_hinh": r.cau_hinh(json!({}))})).await.0, 200);
+    let b = bang(&st).await;
+    assert!(r.da_nhan().iter().any(|c| c[0] == "/interface/wireguard/peers/print"));
+    let tt = &b["aa0000000001"]["trang_thai"];
+    assert_eq!(tt["hop_le"], true);
+    assert_eq!(tt["gia_tri"], "len");
+    assert!(tam.doc("du_lieu/mikrotik-routeros/thay_lan_cuoi.json").contains("aa:00:00:00:00:01"));
 }

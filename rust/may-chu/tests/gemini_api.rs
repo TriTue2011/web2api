@@ -542,6 +542,64 @@ async fn test_veo_xoay_khoa_hoi_thao_tac_va_tai_bo_khoa_khi_sang_may_khac() {
     assert!(!tim("gemini-api/gemini-2.5-flash").to_string().contains("video"), "{m}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_veo_trang_thai_json_dut_thi_hoi_lai() {
+    let tmp = ThuMucTam::tao("g_veo_json_dut");
+    let hoi = Arc::new(AtomicU64::new(0));
+    let hoi2 = hoi.clone();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let cong = l.local_addr().expect("addr").port();
+    let app_gia = Router::new().fallback(axum::routing::any(move |uri: axum::http::Uri| {
+        let hoi = hoi2.clone();
+        async move {
+            let duong = uri.path().to_string();
+            let j = |ma: u16, v: Value| {
+                (StatusCode::from_u16(ma).expect("ma"), [("content-type", "application/json")], v.to_string()).into_response()
+            };
+            match duong.as_str() {
+                "/v1beta/models/veo-gia:predictLongRunning" => {
+                    j(200, json!({"name": "models/veo-gia/operations/op-1"}))
+                }
+                "/v1beta/models/veo-gia/operations/op-1" => {
+                    if hoi.fetch_add(1, Ordering::SeqCst) == 0 {
+                        // Thân JSON bị đứt giữa chừng: phải hỏi lại, không báo hỏng ngay.
+                        (StatusCode::OK, [("content-type", "application/json")], "{\"done\":").into_response()
+                    } else {
+                        let uri = format!("http://127.0.0.1:{cong}/v1beta/files/v1:download?alt=media");
+                        j(200, json!({"done": true, "response": {"generateVideoResponse": {"generatedSamples": [{"video": {"uri": uri}}]}}}))
+                    }
+                }
+                "/v1beta/files/v1:download" => {
+                    (StatusCode::OK, [("content-type", "video/mp4")], MP4_GIA.to_vec()).into_response()
+                }
+                "/v1beta/openai/models" => j(200, json!({"data": [{"id": "models/gemini-2.5-flash"}]})),
+                "/v1beta/models" => j(200, json!({"models": [
+                    {"name": "models/veo-gia", "supportedGenerationMethods": ["predictLongRunning"]},
+                ]})),
+                _ => j(404, json!({"error": {"message": "không có"}})),
+            }
+        }
+    }));
+    tokio::spawn(async move { let _ = axum::serve(l, app_gia).await; });
+    ghi_module_gemini(tmp.path(), &format!("http://127.0.0.1:{cong}"), &["khoa-aaaa-0001"], None);
+    let app = app_g(tmp.path());
+    let (st, _, b) = post_g(&app, "/v1/videos", json!({"model": "gemini-api/veo-gia", "prompt": "mèo chạy"})).await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    let id = serde_json::from_slice::<Value>(&b).expect("json")["id"].as_str().expect("id").to_string();
+    let mut v = Value::Null;
+    for _ in 0..120 {
+        let (_, b) = lay_g(&app, &format!("/v1/videos/{id}")).await;
+        v = serde_json::from_slice(&b).expect("json");
+        if v["status"] != "in_progress" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(v["status"], "completed", "{v}");
+    assert!(hoi.load(Ordering::SeqCst) >= 2, "phải hỏi lại sau JSON đứt");
+    assert_eq!(lay_g(&app, &format!("/v1/videos/{id}/content")).await, (StatusCode::OK, MP4_GIA.to_vec()));
+}
+
 async fn kiem_veo_tu_choi_truoc_khi_goi_google(mut than: Value) {
     let tmp = ThuMucTam::tao("g_veo_tu_choi");
     let vet = VetVeo::default();

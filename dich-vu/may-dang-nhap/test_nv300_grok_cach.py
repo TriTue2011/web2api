@@ -19,11 +19,33 @@ from src.browser_pool import pool
 _NGU_THAT = asyncio.sleep
 
 
+class _PhanHoiGia:
+    def __init__(self, email, ok=True):
+        self._email = email
+        self.ok = ok
+
+    async def json(self):
+        return {"user": {"email": self._email}}
+
+    async def dispose(self):
+        pass
+
+
+class _YeuCauGia:
+    def __init__(self, email):
+        self._email = email
+
+    async def get(self, url, headers=None, **k):
+        cookie = (headers or {}).get("Cookie", "")
+        return _PhanHoiGia(self._email, ok="sso=" in cookie)
+
+
 class _TrangGia:
     url = "https://grok.com/"
 
-    def __init__(self):
+    def __init__(self, email="chu@example.com"):
         self.da_mo = []
+        self.request = _YeuCauGia(email)
 
     async def goto(self, url, **k):
         self.da_mo.append(url)
@@ -190,5 +212,6 @@ def test_khach_la_go_thu_khong_bi_nham_la_da_dang_nhap(monkeypatch):
 
 
 def test_het_gio_cho_nguoi_thi_van_la_can_nguoi(monkeypatch):
-    session, _ = _chay_cho_nguoi(monkeypatch, [_CHAN], lambda _: {})
+    session, thay = _chay_cho_nguoi(monkeypatch, [_CHAN], lambda _: {})
+    assert "need_manual" in thay
     assert session.state == "need_manual"
