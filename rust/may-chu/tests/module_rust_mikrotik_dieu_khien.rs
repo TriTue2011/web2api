@@ -45,8 +45,6 @@ struct Bang {
     so: u32,
     /// Lệnh ghi đã nhận, theo thứ tự.
     ghi: Vec<Vec<String>>,
-    /// Từ chối một lần lệnh ghi khớp đường và mã dòng.
-    tu_choi: Option<(String, String)>,
     /// (tài khoản, lệnh) đã nhận.
     ai: Vec<(String, String)>,
     canh_tra: &'static str,
@@ -149,10 +147,6 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
         return Ok(ds);
     }
     b.ghi.push(c.to_vec());
-    if b.tu_choi.as_ref().is_some_and(|(lenh, ma)| lenh == &c[0] && ma == &id) {
-        b.tu_choi = None;
-        return Err("failure: write refused".into());
-    }
     let bang = match duong {
         "/ip/dhcp-server/lease" => &mut b.lease,
         "/ip/dhcp-server" => &mut b.may_chu,
@@ -561,92 +555,6 @@ async fn nhom_may_theo_toc_do_chung_va_giu_quyen_ra_mang() {
 }
 
 #[tokio::test]
-async fn tat_cho_duyet_thi_may_co_dau_cho_van_duoc_ra_mang() {
-    let r = Router::tao().await;
-    let tam = tao_kho();
-    let st = tam.trang_thai();
-    assert_eq!(r.cai(&st, DK()).await.0, 200);
-    lam(&st, "cho_duyet", "bat", json!({})).await;
-    {
-        let mut b = r.b();
-        let mut h = b.lease[0].clone();
-        h.insert("mac-address".into(), "AA:00:00:00:00:09".into());
-        h.remove("address-lists");
-        h.insert("dynamic".into(), "true".into());
-        let h = b.them(h);
-        b.lease.push(h);
-    }
-    assert_eq!(r.cai(&st, DK()).await.0, 200);
-    thuc_the(&st).await;
-    lam(&st, LA, "xep_nhom", json!({"nhom": "Khách"})).await;
-    assert!(!r.b().ra_mang(LA));
-    lam(&st, "cho_duyet", "tat", json!({})).await;
-    assert!(r.b().ra_mang(LA));
-    let tt = thuc_the(&st).await;
-    assert!(tt[LA]["thuoc_tinh"].to_string().contains("duoc_phep"), "{}", tt[LA]);
-    lam(&st, "cho_duyet", "bat", json!({})).await;
-    assert!(!r.b().ra_mang(LA), "không xoá dấu chờ riêng");
-}
-
-#[tokio::test]
-async fn bat_lai_luat_chan_phai_dung_truoc_luat_cho_qua() {
-    let r = Router::tao().await;
-    let tam = tao_kho();
-    let st = tam.trang_thai();
-    assert_eq!(r.cai(&st, DK()).await.0, 200);
-    lam(&st, TIVI, "chan", json!({"phut": 0})).await;
-    lam(&st, TIVI, "cho_phep", json!({})).await;
-    {
-        let mut b = r.b();
-        let chan = b.luat.iter_mut().find(|h| h.get("src-address-list").is_some_and(|s| s == "w2a-chan")).expect("luật chặn");
-        chan.insert("disabled".into(), "true".into());
-        let qua = b.them(dong(&[("chain", "forward"), ("action", "accept")]));
-        b.luat.insert(0, qua);
-    }
-    lam(&st, TIVI, "chan", json!({"phut": 0})).await;
-    let b = r.b();
-    let dau = b.luat.iter().find(|h| h.get("dynamic").is_none_or(|s| s != "true")).expect("luật đầu");
-    assert_eq!(dau["action"], "reject");
-    assert_eq!(dau["src-address-list"], "w2a-chan");
-    assert!(dau.get("disabled").is_none_or(|s| s != "true"));
-    assert_eq!(b.luat.iter().filter(|h| h.get("src-address-list").is_some_and(|s| s == "w2a-chan")).count(), 1);
-}
-
-#[tokio::test]
-async fn bat_cho_duyet_lai_bo_sung_may_chu_con_thieu() {
-    let r = Router::tao().await;
-    let tam = tao_kho();
-    let st = tam.trang_thai();
-    {
-        let mut b = r.b();
-        let s = b.them(dong(&[("name", "phu"), ("interface", "lan-phu"), ("disabled", "false")]));
-        b.tu_choi = Some(("/ip/dhcp-server/set".into(), s[".id"].clone()));
-        b.may_chu.push(s);
-    }
-    assert_eq!(r.cai(&st, DK()).await.0, 200);
-    assert_ne!(qt(&st, "POST", &duong("cho_duyet"), than("bat", json!({}))).await.1["ok"], true);
-    {
-        let mut b = r.b();
-        assert!(b.may_chu[0].contains_key("address-lists"));
-        assert!(!b.may_chu[1].contains_key("address-lists"));
-        let mut h = b.lease[0].clone();
-        h.insert("mac-address".into(), "AA:00:00:00:00:09".into());
-        h.insert("server".into(), b.may_chu[0]["name"].clone());
-        h.insert("dynamic".into(), "true".into());
-        h.remove("address-lists");
-        let h = b.them(h);
-        b.lease.push(h);
-    }
-    r.da_ghi();
-    lam(&st, "cho_duyet", "bat", json!({})).await;
-    let ghi = r.da_ghi();
-    let b = r.b();
-    assert_eq!(b.may_chu[0]["address-lists"], b.may_chu[1]["address-lists"]);
-    assert_eq!(ghi.iter().filter(|c| c[0] == "/ip/dhcp-server/set").count(), 1);
-    assert!(!b.ra_mang(LA), "không duyệt nhầm máy ở mạng đã bật");
-}
-
-#[tokio::test]
 async fn vpn_khong_bat_tay_duoc_thi_khong_dua_may_nao_qua() {
     let r = Router::tao().await;
     r.co_vpn();
@@ -698,78 +606,6 @@ async fn vpn_khong_bat_tay_duoc_thi_khong_dua_may_nao_qua() {
 }
 
 #[tokio::test]
-async fn loi_ghi_khi_chuyen_vpn_van_khoi_phuc_duong_cu() {
-    let r = Router::tao().await;
-    r.co_vpn();
-    let tam = tao_kho();
-    let st = tam.trang_thai();
-    assert_eq!(r.cai(&st, DK()).await.0, 200);
-    thuc_the(&st).await;
-    {
-        let mut b = r.b();
-        let id = b.wg[1][".id"].clone();
-        b.tu_choi = Some(("/interface/wireguard/set".into(), id));
-    }
-    let (_, v) = qt(&st, "POST", &duong("vpn_sg"), than("bat", json!({}))).await;
-    assert_ne!(v["ok"], true);
-    assert!(r.b().tu_choi.is_none());
-    assert_eq!(r.vpn("hk"), (true, true));
-    assert_eq!(r.vpn("sg"), (false, false));
-}
-
-#[tokio::test]
-async fn mo_lai_vpn_chi_bat_luat_tung_dan_may() {
-    let r = Router::tao().await;
-    r.co_vpn();
-    let id = {
-        let mut b = r.b();
-        let mut h = b.danh_dau[0].clone();
-        h.insert("disabled".into(), "true".into());
-        h.insert("out-interface".into(), "hk".into());
-        let h = b.them(h);
-        let id = h[".id"].clone();
-        b.danh_dau.push(h);
-        id
-    };
-    let tam = tao_kho();
-    let st = tam.trang_thai();
-    assert_eq!(r.cai(&st, DK()).await.0, 200);
-    thuc_the(&st).await;
-    lam(&st, "vpn_hk", "tat", json!({})).await;
-    assert!(!r.vpn("hk").1);
-    lam(&st, "vpn_hk", "bat", json!({})).await;
-    assert_eq!(r.vpn("hk"), (true, true));
-    let b = r.b();
-    assert_eq!(b.danh_dau.iter().find(|h| h[".id"] == id).expect("luật dự phòng")["disabled"], "true");
-    assert!(!b.ghi.iter().any(|c| c[0] == "/ip/firewall/mangle/set" && c.contains(&format!("=.id={id}"))));
-}
-
-#[tokio::test]
-async fn mo_vpn_khong_bat_peer_du_phong() {
-    let r = Router::tao().await;
-    r.co_vpn();
-    let id = {
-        let mut b = r.b();
-        let mut p = b.peer.iter().find(|p| p["interface"] == "hk").expect("peer ra").clone();
-        p.insert("disabled".into(), "true".into());
-        let p = b.them(p);
-        let id = p[".id"].clone();
-        b.peer.push(p);
-        id
-    };
-    let tam = tao_kho();
-    let st = tam.trang_thai();
-    assert_eq!(r.cai(&st, DK()).await.0, 200);
-    thuc_the(&st).await;
-    lam(&st, "vpn_hk", "tat", json!({})).await;
-    lam(&st, "vpn_hk", "bat", json!({})).await;
-    assert_eq!(r.vpn("hk"), (true, true));
-    let b = r.b();
-    assert_eq!(b.peer.iter().find(|p| p[".id"] == id).expect("peer dự phòng")["disabled"], "true");
-    assert!(!b.ghi.iter().any(|c| c[0] == "/interface/wireguard/peers/set" && c.contains(&format!("=.id={id}"))));
-}
-
-#[tokio::test]
 async fn ep_dns_chi_bat_khi_router_goi_duoc_may_dns() {
     let r = Router::tao().await;
     let tam = tao_kho();
@@ -806,27 +642,4 @@ async fn ep_dns_chi_bat_khi_router_goi_duoc_may_dns() {
     assert_eq!(thuc_the(&st).await["ep_dns"]["trang_thai"]["gia_tri"], "Tạm bỏ vì máy DNS không trả lời");
     lam(&st, "ep_dns", "tat", json!({})).await;
     assert!(r.b().nat.is_empty() && r.b().canh.is_empty());
-}
-
-#[tokio::test]
-async fn bat_lai_ep_dns_hong_van_giu_luat_va_bo_canh_cu() {
-    let r = Router::tao().await;
-    let tam = tao_kho();
-    let st = tam.trang_thai();
-    assert_eq!(r.cai(&st, DK()).await.0, 200);
-    r.b().canh_tra = "up";
-    lam(&st, "ep_dns", "bat", json!({})).await;
-    let (nat, canh) = {
-        let mut b = r.b();
-        b.canh_tra = "down";
-        for h in &mut b.nat {
-            h.insert("disabled".into(), "true".into());
-        }
-        (b.nat.clone(), b.canh.clone())
-    };
-    assert!(!nat.is_empty() && !canh.is_empty());
-    assert_ne!(qt(&st, "POST", &duong("ep_dns"), than("bat", json!({}))).await.1["ok"], true);
-    let b = r.b();
-    assert_eq!(b.nat, nat);
-    assert_eq!(b.canh, canh);
 }

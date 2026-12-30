@@ -351,6 +351,24 @@ def test_codex_bo_qua_callback_sai_va_nhan_dung_luot(codex_gia, sai):
     assert chay() == {"state": "success", "redirect_url": _CODEX_CB}
 
 
+def test_codex_url_ipv6_sai_khong_mo_trinh_duyet(codex_gia, monkeypatch):
+    from src import codex_google_onboard as c
+
+    _, _, p = codex_gia
+
+    async def cam_mo(**kw):
+        pytest.fail("URL sai không được mở trình duyệt")
+
+    monkeypatch.setattr(p, "get", cam_mo)
+    req = c.CodexGoogleOnboardReq(
+        profile="ho-so-gia",
+        auth_url=_CODEX_AUTH.replace("auth.openai.com", "[sai"),
+    )
+    assert _chay(c.run_codex_google_onboard(req)) == {
+        "state": "failed", "error": "URL OAuth không hợp lệ",
+    }
+
+
 def test_codex_callback_tu_choi_thi_dung_ngay(codex_gia):
     trang, chay, _ = codex_gia
     trang.yeu_cau = [
@@ -463,6 +481,21 @@ def test_codex_ho_so_ban_giu_ly_do(codex_gia, monkeypatch, ten_loi):
     assert p.dang == [], "lấy hồ sơ thất bại thì không để lại dấu đang đăng nhập"
 
 
+def test_codex_tran_ngu_canh_khong_bao_ho_so_dang_ban(codex_gia, monkeypatch):
+    from src import browser_pool
+
+    _, chay, p = codex_gia
+
+    async def day(**kw):
+        raise browser_pool.TranNguCanh(3)
+
+    monkeypatch.setattr(p, "get", day)
+    kq = chay()
+    assert kq["state"] == "failed"
+    assert "giới hạn số ngữ cảnh đang mở" in kq["error"]
+    assert "đang dùng trình duyệt của hồ sơ này" not in kq["error"]
+
+
 # ── (4) cần mật khẩu ──────────────────────────────────────────────
 
 def test_khong_chon_duoc_tai_khoan_thi_dang_nhap_mat_khau_dung_mot_lan(monkeypatch, moi):
@@ -564,6 +597,21 @@ def test_codex_gap_thu_thach_giu_cua_so_cho_nguoi(codex_gia):
     assert p.dang == [("bat", "ho-so-gia"), ("xong", "ho-so-gia")]
 
 
+def test_codex_callback_den_khi_dang_kiem_thu_thach(codex_gia, monkeypatch):
+    from src.solvers import turnstile
+
+    trang, chay, _ = codex_gia
+
+    async def thu_thach(page):
+        page.ham(_Req(_CODEX_CB))
+        return True
+
+    monkeypatch.setattr(turnstile, "is_challenge_showing", thu_thach)
+    assert chay() == {"state": "success", "redirect_url": _CODEX_CB}
+    assert not trang.tac_vu_cho and trang.dong == 1
+    assert trang.ham is None
+
+
 def test_codex_con_mfa_sau_lan_thu_dau_thi_cho_nguoi(codex_gia):
     trang, chay, p = codex_gia
     trang.url = "https://auth.openai.com/mfa-challenge/passkey"
@@ -578,6 +626,31 @@ def test_codex_con_mfa_sau_lan_thu_dau_thi_cho_nguoi(codex_gia):
     _chay(trang.tac_vu_cho.pop())
     assert trang.dong == 1 and trang.ham is None
     assert p.dang == [("bat", "ho-so-gia"), ("xong", "ho-so-gia")]
+
+
+@pytest.mark.parametrize("tu_choi", [False, True])
+def test_codex_callback_den_khi_doc_man_mfa_sau_nam_giay(codex_gia, monkeypatch, tu_choi):
+    trang, chay, _ = codex_gia
+    trang.url = "https://auth.openai.com/mfa-challenge/passkey"
+    callback = (_CODEX_CB.replace("code=ma-gia", "error=access_denied")
+                if tu_choi else _CODEX_CB)
+    bat_dau = []
+
+    async def noi_dung():
+        if not bat_dau:
+            bat_dau.append(trang.giay)
+        if trang.giay - bat_dau[0] >= 5:
+            trang.ham(_Req(callback))
+        return trang.chu
+
+    monkeypatch.setattr(trang, "content", noi_dung)
+    kq = chay()
+    if tu_choi:
+        assert kq == {"state": "failed", "error": "Yêu cầu cấp quyền OAuth bị từ chối"}
+    else:
+        assert kq == {"state": "success", "redirect_url": _CODEX_CB}
+    assert not trang.tac_vu_cho and trang.dong == 1
+    assert trang.ham is None
 
 
 def test_codex_mfa_chuyen_trang_cham_van_cap_quyen(codex_gia, monkeypatch):
@@ -754,6 +827,68 @@ def test_gemini_sai_tai_khoan_khong_gui_loi_chao(monkeypatch, phien_cu):
     s, goi = _chay_gemini(monkeypatch, phien_cu=phien_cu, dung=False)
     assert s.state == "failed" and s.completed_at and "tài khoản" in s.error
     assert goi == []
+
+
+def _gemini_nhan_tai_khoan(monkeypatch, nhan, hien_sau):
+    from src import gemini_web_login as g
+    from src.solvers import turnstile
+
+    trang = _Trang()
+    giay = 0
+    chao_luc = []
+
+    async def danh_gia(ma, *doi_so):
+        co_nut = f'button[aria-label*="{nhan}"]' in ma
+        if not doi_so:
+            return {"ready": co_nut}
+        if not co_nut or giay < hien_sau:
+            return None
+        return doi_so == ("dich@example.invalid",)
+
+    async def ngu(so_giay):
+        nonlocal giay
+        giay += so_giay
+
+    async def khong(*a, **kw):
+        return False
+
+    async def chao(page):
+        chao_luc.append(giay)
+        return True
+
+    trang.evaluate = danh_gia
+    monkeypatch.setattr(g, "pool", _Pool(trang))
+    monkeypatch.setattr(g, "_cho_trang_ve", khong)
+    monkeypatch.setattr(g, "_bam_dang_nhap", khong)
+    monkeypatch.setattr(g, "_gemini_send_hello", chao)
+    monkeypatch.setattr(turnstile, "is_challenge_showing", khong)
+    monkeypatch.setattr(g.asyncio, "sleep", ngu)
+
+    async def chay():
+        s = await g.start_gemini_web_login("gemini-gia", "dich@example.invalid", "mk-gia")
+        await g._tasks[s.profile]
+        return s
+
+    return _chay(chay()), chao_luc, giay
+
+
+@pytest.mark.parametrize("nhan", ["Google Account", "Tài khoản Google"])
+def test_gemini_chi_co_button_tai_khoan_van_kich_hoat(monkeypatch, nhan):
+    s, chao_luc, _ = _gemini_nhan_tai_khoan(monkeypatch, nhan, 0)
+    assert s.state == "success"
+    assert chao_luc == [0]
+
+
+def test_gemini_cho_dia_chi_hien_tre_roi_moi_chao(monkeypatch):
+    s, chao_luc, _ = _gemini_nhan_tai_khoan(monkeypatch, "Google Account", 2)
+    assert s.state == "success"
+    assert chao_luc == [2]
+
+
+def test_gemini_het_muoi_giay_chua_co_dia_chi_thi_khong_chao(monkeypatch):
+    s, chao_luc, giay = _gemini_nhan_tai_khoan(monkeypatch, "Google Account", 11)
+    assert s.state == "failed" and "tài khoản" in s.error
+    assert giay == 10 and not chao_luc
 
 
 @pytest.mark.parametrize("phien_cu", [True, False])
