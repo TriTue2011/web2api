@@ -876,11 +876,14 @@ def _loi_flow_rest(exc: Exception) -> HTTPException:
     hết thành 502 như đường cũ thì bên gọi không phân biệt được.
     """
     from .solvers.flow_rest import LoiFlowRest
+    # W2A: VA-36 A3 — lệnh tạo đã được nhận thì trả kèm gen_ids, không kèm lời thô của Google.
+    gen_ids = getattr(exc, "gen_ids", None)
+    duoi = f"; gen_ids={', '.join(gen_ids)}" if gen_ids else ""
     if isinstance(exc, LoiFlowRest):
-        return HTTPException(status_code=exc.status, detail=_chi_tiet_loi_http("lỗi Flow REST", exc))
+        return HTTPException(status_code=exc.status, detail=_chi_tiet_loi_http("lỗi Flow REST", exc) + duoi)
     if isinstance(exc, ValueError):
-        return HTTPException(status_code=400, detail=_chi_tiet_loi_http("tham số không hợp lệ", exc))
-    return HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi xử lý Flow", exc))
+        return HTTPException(status_code=400, detail=_chi_tiet_loi_http("tham số không hợp lệ", exc) + duoi)
+    return HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi xử lý Flow", exc) + duoi)
 
 
 @app.post("/v1/google/flow/check-project", dependencies=[Depends(can_tinh_nang("luong_anh"))])
