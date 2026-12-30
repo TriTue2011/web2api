@@ -604,6 +604,139 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     assert!(gia.lan("/switch/turn_on").is_empty());
 }
 
+#[derive(Clone, Default)]
+struct NhacPhienGia {
+    goi: Arc<Mutex<Vec<(String, Value)>>>,
+    vi_tri: Arc<Mutex<usize>>,
+    phien: Arc<Mutex<Vec<Value>>>,
+}
+
+impl NhacPhienGia {
+    fn phien(loa: &str, bai: &str) -> Value {
+        let muc = json!({"source": "youtube", "id": bai, "title": "Bài thử"});
+        json!({
+            "session_id": loa, "state": "playing", "item": muc,
+            "output_entity_ids": [format!("media_player.{loa}")],
+            "queue": {"index": 0, "items": [muc]}
+        })
+    }
+
+    fn hang_doi(&self) -> Value {
+        let i = *self.vi_tri.lock().expect("khoá");
+        let ds = json!([
+            {"uid": "mot", "source": "youtube", "id": "aaaaaaaaaaa", "title": "Bài một"},
+            {"uid": "hai", "source": "youtube", "id": "bbbbbbbbbbb", "title": "Bài hai"}
+        ]);
+        json!({"queue": {"current": ds[i]["uid"], "items": ds}, "item": ds[i]})
+    }
+}
+
+async fn tra_nhac(State(g): State<NhacPhienGia>, u: Uri, b: Bytes) -> Response {
+    let d = u.path();
+    let than: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+    g.goi.lock().expect("khoá").push((d.into(), than.clone()));
+    let loa = |ten: &str| json!({
+        "entity_id": format!("media_player.{ten}"), "state": "paused",
+        "attributes": {"friendly_name": ten, "supported_features": 65535}
+    });
+    match d {
+        "/api/integration/health" => Json(json!({"success": true})).into_response(),
+        "/api/integration/status" => {
+            Json(json!({"success": true, "sessions": *g.phien.lock().expect("khoá")})).into_response()
+        }
+        "/api/integration/playlists" => Json(json!({"success": true, "playlists": []})).into_response(),
+        "/api/" => Json(json!({"message": "API running."})).into_response(),
+        "/api/template" => "[\"Phòng ngủ\", [\"media_player.ngu\"]]\n[\"Phòng khách\", [\"media_player.khach\"]]\ntrue\n".into_response(),
+        "/api/states" => Json(json!([loa("khach"), loa("ngu")])).into_response(),
+        "/api/states/media_player.khach" => Json(loa("khach")).into_response(),
+        "/api/states/media_player.ngu" => Json(loa("ngu")).into_response(),
+        _ if d.contains("queue") || d.contains("hang_doi") => {
+            if than["action"] == "next" {
+                *g.vi_tri.lock().expect("khoá") = 1;
+            }
+            let mut v = g.hang_doi();
+            v["success"] = json!(true);
+            v["service_response"] = v.clone();
+            Json(v).into_response()
+        }
+        _ if d.starts_with("/api/services/") => Json(json!([])).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn nha_nhac(tam: &Tam) -> (AppState, NhacPhienGia) {
+    let g = NhacPhienGia::default();
+    let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+    let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+    let app = Router::new().fallback(tra_nhac).with_state(g.clone());
+    tokio::spawn(async move { axum::serve(nghe, app).await });
+    let st = tam.trang_thai();
+    let ch = json!({"cau_hinh": {"dia_chi": goc, "khoa_dich_vu": "khoa-gia-chi-de-thu-aaaaaaaaaaaaaa"}});
+    for (ma, cau_hinh) in [("home-assistant", cau_hinh_ha(&goc)), ("youtube", ch)] {
+        let (ma, v) = qt(&st, "POST", &format!("/api/modules/{ma}/cai"), cau_hinh).await;
+        assert_eq!(ma, 200, "{v}");
+    }
+    assert_eq!(qt(&st, "GET", "/api/thiet-bi", Value::Null).await.0, 200);
+    for id in ["home_assistant.media_player.ngu", "home_assistant.media_player.khach", "youtube.dieu_khien"] {
+        let (ma, v) = qt(&st, "POST", &format!("/api/thiet-bi/{id}/xac-nhan"), json!({})).await;
+        assert_eq!(ma, 200, "{v}");
+    }
+    (st, g)
+}
+
+const LENH_NHAC: &str = "/api/thiet-bi/youtube.dieu_khien/hanh-dong";
+
+#[tokio::test]
+async fn hang_doi_chung_sang_bai_ke_khi_phien_khong_co_uid() {
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let (st, g) = nha_nhac(&tam).await;
+    *g.phien.lock().expect("khoá") = vec![NhacPhienGia::phien("khach", "aaaaaaaaaaa")];
+    let phat = json!({"hanh_dong": "phat_hang_doi", "tham_so": {"thiet_bi": ["media_player.khach"]}});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, phat).await;
+    assert_eq!(ma, 200, "{v}");
+    let ke = json!({"hanh_dong": "bai_ke", "tham_so": {"phien": "khach"}});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, ke).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(g.hang_doi()["queue"]["current"], "hai");
+}
+
+#[tokio::test]
+async fn phat_rieng_trung_bai_khong_chuyen_hang_doi_chung() {
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let (st, g) = nha_nhac(&tam).await;
+    *g.phien.lock().expect("khoá") = vec![
+        NhacPhienGia::phien("ngu", "aaaaaaaaaaa"), NhacPhienGia::phien("khach", "aaaaaaaaaaa")
+    ];
+    let phat = json!({"hanh_dong": "phat", "tham_so": {
+        "thiet_bi": ["media_player.ngu"], "muc_tieu": "aaaaaaaaaaa"
+    }});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, phat).await;
+    assert_eq!(ma, 200, "{v}");
+    g.goi.lock().expect("khoá").clear();
+    let ke = json!({"hanh_dong": "bai_ke", "tham_so": {"phien": "ngu"}});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, ke).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(g.hang_doi()["queue"]["current"], "mot");
+    assert!(g.goi.lock().expect("khoá").iter().any(|(d, t)| {
+        d.starts_with("/api/services/") && t["session_id"] == "ngu"
+    }), "phải chuyển bài trong phiên riêng");
+}
+
+#[tokio::test]
+async fn phat_tiep_dung_loa_da_chon_du_phien_cu_hon() {
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let (st, g) = nha_nhac(&tam).await;
+    *g.phien.lock().expect("khoá") = vec![
+        NhacPhienGia::phien("khach", "aaaaaaaaaaa"), NhacPhienGia::phien("ngu", "bbbbbbbbbbb")
+    ];
+    let phat = json!({"hanh_dong": "phat", "tham_so": {"thiet_bi": ["media_player.ngu"]}});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, phat).await;
+    assert_eq!(ma, 200, "{v}");
+    let goi = g.goi.lock().expect("khoá");
+    let loa: Vec<_> = goi.iter().filter(|(d, _)| d.ends_with("/media_play")).map(|(_, t)| t["entity_id"].clone()).collect();
+    assert_eq!(loa, vec![json!("media_player.ngu")]);
+}
+
 /// Chưa hỏi được công tắc nào thuộc camera thì công tắc nào cũng phải duyệt; đèn vẫn như thường.
 #[tokio::test]
 async fn home_assistant_chua_biet_may_an_ninh_thi_cong_tac_phai_duyet() {
@@ -664,6 +797,22 @@ async fn khoa_khach_khong_cai_khong_go_duoc_module() {
         assert_eq!(goi(&st, pt, &duong, Some(&khoa), cau_hinh_ha(&goc)).await.0, 403, "{duong}");
     }
     assert!(gia.goi.lock().expect("khoá").is_empty() && tam.doc("modules.json").is_empty());
+}
+
+#[tokio::test]
+async fn khoa_khach_khong_xoa_duoc_playlist_chung() {
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let khoa = khoa_khach(&tam);
+    let (st, g) = nha_nhac(&tam).await;
+    let xoa = json!({"hanh_dong": "xoa_playlist", "tham_so": {"playlist_id": "thu"}});
+    let da_xoa = || g.goi.lock().expect("khoá").iter()
+        .filter(|(d, t)| d == "/api/integration/playlists" && t["action"] == "delete").count();
+    let (ma, v) = goi(&st, "POST", LENH_NHAC, Some(&khoa), xoa.clone()).await;
+    assert_eq!(ma, 403, "{v}");
+    assert_eq!(da_xoa(), 0);
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, xoa).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(da_xoa(), 1);
 }
 
 /// Máy mới chưa có khoá nào: nhập khoá là chat được ngay, thêm bớt khoá có hiệu lực ngay, gỡ là hết.

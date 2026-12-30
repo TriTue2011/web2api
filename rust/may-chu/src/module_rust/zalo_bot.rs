@@ -104,11 +104,18 @@ fn doc_dich(v: Option<&Value>, bots: &[Bot]) -> Result<Vec<Dich>, String> {
         if bots.iter().filter(|b| b.ten == ten_bot).count() > 1 {
             return Err(format!("Đích «{id}» nêu bot «{ten_bot}» nhưng có nhiều bot cùng tên đó; hãy đặt tên khác nhau hoặc nêu số thứ tự."));
         }
-        let bot = bots
-            .iter()
-            .position(|b| b.ten == ten_bot)
-            .or_else(|| ten_bot.parse().ok().filter(|n| *n < bots.len()))
-            .ok_or_else(|| format!("Đích «{id}» phải nêu «bot» là tên bot hoặc số thứ tự 0, 1, 2…"))?;
+        // Số JSON là chỉ số; chuỗi số trùng tên bot khác chỉ số thì mơ hồ, từ chối.
+        let bot = if muc["bot"].is_number() {
+            ten_bot.parse::<usize>().ok().filter(|n| *n < bots.len())
+        } else {
+            let theo_ten = bots.iter().position(|b| b.ten == ten_bot);
+            let theo_so = ten_bot.parse::<usize>().ok().filter(|n| *n < bots.len());
+            if let (Some(t), Some(n)) = (theo_ten, theo_so) && t != n {
+                return Err(format!("Đích «{id}» nêu bot «{ten_bot}» vừa là tên một bot vừa là số thứ tự bot khác; hãy đổi tên bot hoặc nêu số không kèm ngoặc kép."));
+            }
+            theo_ten.or(theo_so)
+        }
+        .ok_or_else(|| format!("Đích «{id}» phải nêu «bot» là tên bot hoặc số thứ tự 0, 1, 2…"))?;
         if ra.iter().any(|d| d.id == id || d.chat_id == chat_id) {
             return Err(format!("Đích «{id}» bị trùng «id» hoặc «chat_id» với đích khác."));
         }
@@ -298,8 +305,20 @@ impl WebhookProvider for ZaloBot {
     /// Kèm mã chat: mã tin của hai bot khác nhau có thể trùng, chỉ dùng mã tin thì tin của bot thứ hai bị coi là gửi lại.
     fn id_su_kien(&self, body: &Value) -> Option<String> {
         let tin = &body["result"]["message"];
-        let ma = tin["message_id"].as_str().map(str::trim).filter(|m| !m.is_empty())?;
-        Some(format!("zalo-{}-{ma}", tin["chat"]["id"].as_str().unwrap_or("")))
+        let ma = match &tin["message_id"] {
+            Value::String(m) => m.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => return None,
+        };
+        if ma.is_empty() {
+            return None;
+        }
+        let chat = match &tin["chat"]["id"] {
+            Value::String(c) => c.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        };
+        Some(format!("zalo-{chat}-{ma}"))
     }
 
     /// Luôn nhận: trả lỗi thì Zalo gửi lại mãi một nội dung mà module không hiểu.
@@ -347,5 +366,36 @@ mod tests {
                 assert_eq!(kq.expect("gửi"), json!({"ok": false, "ma": "kenh_khong_gui_duoc_tep", "chac_chua_gui": false}));
             }
         }
+    }
+
+    #[test]
+    fn so_chon_theo_chi_so_chuoi_hai_nghia_bi_tu_choi() {
+        let bots = ["1", "2"].map(|ten| Bot { ten: ten.into(), token: "gia".into() });
+        let dich = |bot: Value| json!([{"id": "thu", "chat_id": "c1", "bot": bot}]);
+        let ds = doc_dich(Some(&dich(json!(1))), &bots).expect("chỉ số");
+        assert_eq!(ds[0].bot, 1);
+        assert_eq!(bots[ds[0].bot].ten, "2");
+        assert!(doc_dich(Some(&dich(json!("1"))), &bots).is_err());
+    }
+
+    #[test]
+    fn webhook_ma_so_chong_trung_rieng_tung_chat() {
+        let ch = json!({"bot_token": "123:gia", "danh_sach_dich": [
+            {"id": "thu1", "chat_id": 11, "bot": 0},
+            {"id": "thu2", "chat_id": 22, "bot": 0}
+        ]});
+        let bc = BoiCanh {
+            id: "zalo-bot", tien_to: "zalo", cau_hinh: ch.as_object().expect("cấu hình"),
+            cho_phep_loopback: true, thu_muc: "/x".into(), nha: None,
+        };
+        let bot = dung(&bc).expect("dựng").webhook().expect("webhook");
+        let tin = |chat: Value, ma: Value| json!({"result": {"message": {
+            "chat": {"id": chat}, "message_id": ma, "from": {"id": 33}, "text": "thử"
+        }}});
+        let mot = bot.id_su_kien(&tin(json!(11), json!(7))).expect("mã tin số");
+        let hai = bot.id_su_kien(&tin(json!(22), json!(7))).expect("chat khác");
+        assert_ne!(mot, hai);
+        assert_eq!(bot.id_su_kien(&tin(json!("11"), json!("7"))), Some(mot));
+        assert_eq!(bot.id_su_kien(&tin(json!(22), json!(7))), Some(hai));
     }
 }
