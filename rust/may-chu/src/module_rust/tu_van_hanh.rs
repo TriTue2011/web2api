@@ -35,18 +35,15 @@ struct Chuyen {
 type So = BTreeMap<String, Chuyen>;
 
 /// Ghép kết quả một lượt kiểm vào sổ. Trả các mã cần báo mới và các mã đã hết hẳn.
-fn ghep(so: &mut So, thay: &BTreeMap<String, String>, kiem_nguon: bool, kiem_dia: bool) -> (Vec<String>, Vec<String>) {
+fn ghep(so: &mut So, thay: &BTreeMap<String, String>) -> (Vec<String>, Vec<String>) {
     so.retain(|ma, c| c.da_bao || thay.contains_key(ma));
     for (ma, cau) in thay {
         let c = so.entry(ma.clone()).or_default();
         c.cau.clone_from(cau);
         c.dem = if c.da_bao { 0 } else { c.dem.saturating_add(1) };
     }
-    // Chỉ đếm hết lỗi khi nguồn tương ứng thật sự được kiểm tra lượt này.
-    for (ma, c) in so.iter_mut().filter(|(ma, _)| !thay.contains_key(*ma)) {
-        if (ma == "dia" && kiem_dia) || (ma != "dia" && kiem_nguon) {
-            c.dem = c.dem.saturating_add(1);
-        }
+    for (_, c) in so.iter_mut().filter(|(ma, _)| !thay.contains_key(*ma)) {
+        c.dem = c.dem.saturating_add(1);
     }
     let loc = |da_bao: bool| so.iter().filter(|(_, c)| c.da_bao == da_bao && c.dem >= SO_LUOT).map(|(ma, _)| ma.clone()).collect();
     (loc(false), loc(true))
@@ -131,7 +128,7 @@ impl TuVanHanh {
         let _giu = self.luot.lock().await;
         let thay = self.nhin().await;
         let (so, moi, xong) = self.kho.sua(|so| {
-            let (moi, xong) = ghep(so, &thay, self.nguon, self.dia);
+            let (moi, xong) = ghep(so, &thay);
             (so.clone(), moi, xong)
         })?;
         let cau = |ds: &[String]| ds.iter().filter_map(|m| so.get(m)).map(|c| format!("• {}", c.cau.trim_end_matches('.'))).collect::<Vec<_>>().join("\n");
@@ -146,26 +143,17 @@ impl TuVanHanh {
         if tin.is_empty() {
             return Ok(ra);
         }
-        // Ghi dấu đã báo trước khi gửi; gửi hỏng thì khôi phục sổ để lượt sau gửi lại.
-        self.kho.sua(|so| {
-            so.retain(|ma, _| !xong.contains(ma));
-            for m in &moi {
-                if let Some(c) = so.get_mut(m) {
-                    (c.da_bao, c.dem) = (true, 0);
-                }
-            }
-        })?;
         match self.nha.bao(&self.id, &tin.join("\n\n")).await {
             Ok(()) => {
-                for c in &moi {
-                    tracing::info!(chuyen = %c, "đã báo chủ nhà");
-                }
+                self.kho.sua(|so| {
+                    so.retain(|ma, _| !xong.contains(ma));
+                    for c in moi.iter().filter_map(|m| so.get_mut(m).map(|c| (c.da_bao, c.dem) = (true, 0)).map(|()| m)) {
+                        tracing::info!(chuyen = %c, "đã báo chủ nhà");
+                    }
+                })?;
                 ra["da_bao"] = json!(true);
             }
-            Err(e) => {
-                let _ = self.kho.sua(|s| *s = so.clone());
-                ra["chua_gui_duoc"] = json!(format!("{}. Đặt nơi nhận bằng «dat_noi_nhan».", e.trim_end_matches('.')));
-            }
+            Err(e) => ra["chua_gui_duoc"] = json!(format!("{}. Đặt nơi nhận bằng «dat_noi_nhan».", e.trim_end_matches('.'))),
         }
         Ok(ra)
     }
@@ -225,7 +213,7 @@ impl NguonThucThe for TuVanHanh {
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         Box::pin(async move {
             let so = self.kho.doc()?;
-            let gia_tri = match so.values().filter(|c| c.da_bao || c.dem >= SO_LUOT).count() {
+            let gia_tri = match so.values().filter(|c| c.da_bao).count() {
                 0 => "Không có chuyện gì".to_string(),
                 n => format!("{n} chuyện cần để ý"),
             };
@@ -258,20 +246,20 @@ mod tests {
         let khong = BTreeMap::new();
         let (r, het): (Vec<String>, Vec<String>) = (vec!["dia".into()], vec![]);
         // Thoáng qua một lượt thì thôi.
-        assert_eq!(ghep(&mut so, &co, true, true), (vec![], vec![]));
-        assert_eq!(ghep(&mut so, &khong, true, true), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &co), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &khong), (vec![], vec![]));
         assert!(so.is_empty());
-        ghep(&mut so, &co, true, true);
-        assert_eq!(ghep(&mut so, &co, true, true), (r.clone(), het.clone()));
+        ghep(&mut so, &co);
+        assert_eq!(ghep(&mut so, &co), (r.clone(), het.clone()));
         // Chưa gửi được thì lượt sau vẫn đòi báo.
-        assert_eq!(ghep(&mut so, &co, true, true), (r.clone(), het.clone()));
+        assert_eq!(ghep(&mut so, &co), (r.clone(), het.clone()));
         so.get_mut("dia").expect("có").da_bao = true;
-        assert_eq!(ghep(&mut so, &co, true, true), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &co), (vec![], vec![]));
         // Hết một lượt rồi lại có: vẫn là chuyện cũ, không báo gì.
-        assert_eq!(ghep(&mut so, &khong, true, true), (vec![], vec![]));
-        assert_eq!(ghep(&mut so, &co, true, true), (vec![], vec![]));
-        assert_eq!(ghep(&mut so, &khong, true, true), (vec![], vec![]));
-        assert_eq!(ghep(&mut so, &khong, true, true), (het, r));
+        assert_eq!(ghep(&mut so, &khong), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &co), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &khong), (vec![], vec![]));
+        assert_eq!(ghep(&mut so, &khong), (het, r));
     }
 
     #[test]

@@ -252,7 +252,15 @@ impl YouTube {
 
     /// Tạm dừng, phát tiếp, âm lượng, tua: đúng nút của từng loa ở trang Thiết bị.
     async fn lenh_tung_loa(&self, nguoi: &str, ts: &ThamSo, viec: &str, tham_so: &ThamSo) -> Kq {
-        let p = self.phien(ts).await?;
+        // Có chọn loa thì phiên phải là phiên của loa đó, không lấy phiên mới nhất.
+        let chon = ds_chu(ts.get("thiet_bi").unwrap_or(&Value::Null));
+        let p = if chon.is_empty() {
+            self.phien(ts).await?
+        } else {
+            self.cac_phien().await?.into_iter()
+                .find(|s| ds_chu(&s["output_entity_ids"]).iter().any(|l| chon.contains(l)))
+                .ok_or("Loa đã chọn không có phiên nào đang phát.")?
+        };
         let mut ds = ds_chu(&p["output_entity_ids"]);
         let loa = self.kiem_loa(&ds).await?;
         if viec == "tua" {
@@ -333,9 +341,13 @@ impl YouTube {
     }
 
     async fn sua_hang_doi(&self, viec: &str, ts: &ThamSo) -> Kq {
+        self.sua_hang_doi_bai(viec, ts, None).await
+    }
+
+    async fn sua_hang_doi_bai(&self, viec: &str, ts: &ThamSo, bai_san: Option<Value>) -> Kq {
         let noi = self.noi_loa()?;
         let doi = match viec {
-            "them_vao_hang_doi" => json!({"action": "add", "items": [self.bai_xep_hang(ts).await?]}),
+            "them_vao_hang_doi" => json!({"action": "add", "items": [match bai_san { Some(b) => b, None => self.bai_xep_hang(ts).await? }]}),
             "bo_khoi_hang_doi" => json!({"action": "remove", "uid": chu(ts, "ma_bai")}),
             "xoa_het_hang_doi" => json!({"action": "clear"}),
             _ => return Err("Hành động này không có.".into()),
@@ -369,7 +381,7 @@ impl YouTube {
             let chung = loa.hang_doi(None).await.unwrap_or_default();
             let hien_tai = &chung["queue"]["current"];
             let ds_bai = chung["queue"]["items"].as_array().map_or(&[][..], Vec::as_slice);
-            if ds_bai.iter().any(|b| b["uid"] == *hien_tai && cung_bai(b, &p["item"])) {
+            if p["item"]["uid"] == *hien_tai && ds_bai.iter().any(|b| b["uid"] == *hien_tai && cung_bai(b, &p["item"])) {
                 let v = loa.hang_doi(Some(json!({"action": if buoc > 0 { "next" } else { "prev" }}))).await?;
                 if !v["item"].is_object() {
                     return Err(format!("{het}."));
@@ -455,6 +467,8 @@ impl YouTube {
     }
 
     async fn dieu_khien(&self, nguoi: &str, viec: &str, ts: &ThamSo) -> Kq {
+        // Tra tên bài (có thể chờ lâu) trước khi giữ khoá lệnh chung.
+        let bai_san = if viec == "them_vao_hang_doi" { Some(self.bai_xep_hang(ts).await?) } else { None };
         let _mot = self.lenh.lock().await;
         match viec {
             "phat" => self.phat(nguoi, ts).await,
@@ -469,7 +483,7 @@ impl YouTube {
             "phat_playlist" => self.phat_playlist(ts).await,
             "phat_hang_doi" => self.phat_hang_doi(ts).await,
             "chinh_lech_loa" => self.chinh_lech_loa(ts).await,
-            _ => self.sua_hang_doi(viec, ts).await,
+            _ => self.sua_hang_doi_bai(viec, ts, bai_san).await,
         }
     }
 
@@ -581,15 +595,15 @@ fn cac_hanh_dong_dieu_khien() -> Vec<Value> {
             "loa": chuoi(128, "Loa trong Home Assistant, dạng media_player.phong_khach"),
             "mili_giay": {"type": "integer", "minimum": -10_000, "maximum": 10_000, "description": "Âm là phát sớm hơn, dương là muộn hơn"},
         }))),
-        hanh_dong("nhap_playlist", "Nhập playlist từ link YouTube, link Zing hoặc mã chia sẻ TTPL1", &["text"], json!({
+        quan_tri(hanh_dong("nhap_playlist", "Nhập playlist từ link YouTube, link Zing hoặc mã chia sẻ TTPL1", &["text"], json!({
             "text": chuoi(400_000, "Link playlist hoặc mã chia sẻ"), "ten": chuoi(120, "Tên đặt cho playlist"),
-        })),
-        hanh_dong("tao_playlist", "Tạo playlist trống", &["ten"], json!({"ten": chuoi(120, "Tên playlist")})),
-        hanh_dong("xoa_playlist", "Xoá một playlist khỏi kho", &["playlist_id"], json!({"playlist_id": ma_playlist})),
-        hanh_dong("them_vao_playlist", "Thêm một bài vào playlist", &["playlist_id", "muc_tieu"], json!({
+        }))),
+        quan_tri(hanh_dong("tao_playlist", "Tạo playlist trống", &["ten"], json!({"ten": chuoi(120, "Tên playlist")}))),
+        quan_tri(hanh_dong("xoa_playlist", "Xoá một playlist khỏi kho", &["playlist_id"], json!({"playlist_id": ma_playlist}))),
+        quan_tri(hanh_dong("them_vao_playlist", "Thêm một bài vào playlist", &["playlist_id", "muc_tieu"], json!({
             "playlist_id": ma_playlist, "muc_tieu": muc_tieu, "nguon": nguon,
             "tieu_de": {"type": "string", "maxLength": 512, "description": "Tên bài"},
-        })),
+        }))),
     ]
 }
 

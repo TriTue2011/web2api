@@ -257,7 +257,6 @@ impl Ruot {
 
     async fn dang_nhap(&self, p: &mut Phien) -> Result<(), Loi> {
         p.cookie.clear();
-        p.dang_nhap_luc = Some(Instant::now());
         let la = "Trang này không giống trang quản trị ZTE E2633: kiểm lại địa chỉ.";
         let (_, trang) = self.goi(p, "/", None).await?;
         let so = ma_phien(&trang).ok_or(la)?;
@@ -275,7 +274,11 @@ impl Ruot {
             .append_pair("Frm_Logintoken", "")
             .append_pair("captchaCode", "")
             .append_pair("_sessionTOKEN", so);
-        let (_, tra) = self.goi(p, "/", Some(form.query().unwrap_or("").into())).await?;
+        p.dang_nhap_luc = Some(Instant::now());
+        let (ma_http, tra) = self.goi(p, "/", Some(form.query().unwrap_or("").into())).await?;
+        if ma_http >= 500 {
+            return Err(Loi { chu: format!("Bộ phát báo lỗi HTTP {ma_http} khi đăng nhập."), tu_choi: false });
+        }
         let khoa = serde_json::from_str::<Value>(&tra).is_ok_and(|v| match &v["bi_khoa"] {
             Value::Bool(b) => *b,
             Value::Number(n) => n.as_f64() != Some(0.0),

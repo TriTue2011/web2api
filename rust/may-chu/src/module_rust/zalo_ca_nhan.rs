@@ -41,6 +41,8 @@ struct TrangThai {
 
 struct ZaloCaNhan {
     id: String,
+    /// Mốc khởi động (giây unix): lượt đọc đầu chỉ bỏ tin trước mốc này.
+    khoi_dong: i64,
     /// `None` khi quản trị chưa bật: không gọi mạng, không có đích.
     dich_vu: Option<DichVuPhu>,
     cho_phep: Vec<String>,
@@ -59,7 +61,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         true => Some(dich_vu.ok_or("Bật kênh thì phải nhập khoá dịch vụ (khoa_dich_vu), giống ZALO_KHOA của dịch vụ.")?),
         false => None,
     };
-    Ok(Arc::new(ZaloCaNhan { id: bc.id.into(), dich_vu, cho_phep, tt: Mutex::default(), bo_qua_nguoi_la: AtomicU64::new(0) }))
+    Ok(Arc::new(ZaloCaNhan { id: bc.id.into(), khoi_dong: crate::thoi_gian::unix_now_secs(), dich_vu, cho_phep, tt: Mutex::default(), bo_qua_nguoi_la: AtomicU64::new(0) }))
 }
 
 /// Chưa mở được kết nối tới dịch vụ.
@@ -122,8 +124,15 @@ impl ZaloCaNhan {
         let nhan = |v: &Value| chu(&v["phien"]).unwrap_or_default();
         let den = |v: &Value| v["tu_moi"].as_u64().ok_or("phan_hoi_sai");
         let Some((phien, _)) = da_xem else {
-            self.khoa().da_xem = Some((nhan(&v), den(&v)?));
-            return Ok(Vec::new());
+            // Lượt thành công đầu tiên: chỉ bỏ tin trước lúc khởi động, tin sau đó vẫn giao.
+            let phien = nhan(&v);
+            let tin = v["tin"].as_array().map_or(&[][..], Vec::as_slice);
+            let ra = tin.iter()
+                .filter(|t| t["luc"].as_i64().is_some_and(|luc| luc >= self.khoi_dong))
+                .filter_map(|t| self.chuan_hoa(t, &phien))
+                .collect();
+            self.khoa().da_xem = Some((phien, den(&v)?));
+            return Ok(ra);
         };
         if nhan(&v) != phien || den(&v)? < tu {
             v = self.goi(Method::GET, "/tin-moi?tu=0", None).await?;
