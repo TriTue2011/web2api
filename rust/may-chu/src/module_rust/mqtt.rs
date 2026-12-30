@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
+use super::kho_tep::KhoTep;
 use super::mqtt_day::{self, GIU_NOI, Goi, LoiNoi};
 use super::{BoiCanh, BoxFuture, ModuleRust, sach};
 use crate::quan_tri::thiet_bi::NguonThucThe;
@@ -43,8 +44,8 @@ const CHO_BAN_KHAI: Duration = Duration::from_secs(2);
 const GOC_KHAI: &str = "homeassistant";
 /// Trần cho chủ đề không thuộc thiết bị nào.
 const CHU_DE_TOI_DA: usize = 5000;
-const THUC_THE_TOI_DA: usize = 5000;
 const GIA_TRI_TOI_DA: usize = 8192;
+const THUC_THE_TOI_DA: usize = 5000;
 /// Số chủ đề hiện ra cho mỗi nhánh chưa nhận ra.
 const THO_MOI_NHANH: usize = 40;
 
@@ -179,6 +180,7 @@ struct ThucThe {
     /// `all`, `any` hoặc theo tin mới nhất.
     che_do: String,
     lenh: Vec<Lenh>,
+    mau_quat: Option<String>,
     giu: bool,
 }
 
@@ -303,6 +305,7 @@ fn doc_thuc_the(loai: &str, d: &Bang, ma: &str) -> Option<ThucThe> {
         san_sang,
         che_do: chu(d, "availability_mode").unwrap_or_default(),
         lenh,
+        mau_quat: if loai == "fan" { chu(d, "command_template") } else { None },
         giu: d.get("retain") == Some(&json!(true)),
     })
 }
@@ -361,6 +364,13 @@ fn tinh_gia_tri(tho: &str, mau: Option<&str>) -> Option<String> {
 
 // ───────────── Sổ đang sống ─────────────
 
+fn gioi_han_gia_tri(chu: &mut String) {
+    if chu.len() > GIA_TRI_TOI_DA {
+        chu.truncate(chu.floor_char_boundary(GIA_TRI_TOI_DA));
+        chu.shrink_to_fit();
+    }
+}
+
 enum ViecGui {
     Lenh(LenhGui),
     DangKy(Vec<String>),
@@ -375,16 +385,45 @@ struct LenhGui {
 
 #[derive(Default)]
 struct So {
-    /// chủ đề → (giá trị thô, giây Unix, số thứ tự tin)
-    gia_tri: HashMap<String, (String, i64, u64)>,
+    /// Chủ đề → (giá trị thô, giây Unix, số thứ tự tin, phiên).
+    gia_tri: HashMap<String, (String, i64, u64, u64)>,
     tin: u64,
+    phien: u64,
     /// (chủ đề khai, mã trong bản khai) → thực thể
     khai: BTreeMap<(String, String), Arc<ThucThe>>,
+    /// Số thực thể đang khai cùng mã gốc.
+    so_lan: HashMap<String, usize>,
+    /// Mã từng trùng không được dùng lại khi gỡ một thiết bị.
+    tung_trung: HashSet<String>,
+    tep_trung: Option<KhoTep<HashSet<String>>>,
+    can_luu: bool,
     /// Chủ đề mà thiết bị đã khai cần tới.
     can: HashSet<String>,
     gui: Option<mpsc::UnboundedSender<ViecGui>>,
     loi: Option<String>,
     bi_tu_choi: usize,
+}
+
+fn ma_goc(ten_tb: &str, ten: &str) -> String {
+    format!("{}_{}", manh_ma(ten_tb), manh_ma(ten))
+}
+
+impl So {
+    fn luu_ma_trung(&mut self) {
+        if self.can_luu && let Some(tep) = &self.tep_trung {
+            match tep.sua(|ds| ds.extend(self.tung_trung.iter().cloned())) {
+                Ok(()) => self.can_luu = false,
+                Err(_) => tracing::warn!("Chưa lưu được danh sách mã MQTT từng trùng."),
+            }
+        }
+    }
+}
+
+/// Chỉ tin khả dụng đã nhận trong phiên hiện tại.
+fn con_song(t: &ThucThe, so: &So) -> bool {
+    let mut da_nhan = t.san_sang.iter().map(|s| so.gia_tri.get(&s.doc.chu_de).is_some_and(|v| v.3 == so.phien));
+    let du = t.san_sang.is_empty() || if t.che_do == "all" { da_nhan.all(|x| x) } else { da_nhan.any(|x| x) };
+    du && san_sang(t, so)
 }
 
 struct Mqtt {
@@ -429,6 +468,8 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
     if user.is_empty() && !mat_khau.is_empty() {
         return Err("Có mật khẩu thì phải có tài khoản.".into());
     }
+    let tep_trung = KhoTep::moi(bc.thu_muc.join("ma_tung_trung.json"));
+    let tung_trung = tep_trung.doc()?;
     Ok(Arc::new(Mqtt {
         id: bc.id.into(),
         tien_to: bc.tien_to.into(),
@@ -438,7 +479,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         mat_khau: mat_khau.into(),
         dieu_khien: bc.dung("cho_phep_dieu_khien", false)?,
         cho_phep_loopback: bc.cho_phep_loopback,
-        so: Mutex::default(),
+        so: Mutex::new(So { tung_trung, tep_trung: Some(tep_trung), ..So::default() }),
     }))
 }
 
@@ -449,7 +490,13 @@ impl Mqtt {
         let (_, _, _, ip) = kiem.map_err(|_| LoiNoi::mang("không phân giải được tên máy chủ MQTT, hoặc địa chỉ bị chặn"))?;
         let (mut r, mut w) = mqtt_day::noi(SocketAddr::new(ip, self.cong), &self.user, &self.mat_khau).await?;
         let dut = |_| LoiNoi::mang("máy chủ MQTT ngắt kết nối");
-        khoa(&self.so).bi_tu_choi = 0;
+        {
+            let mut so = khoa(&self.so);
+            so.bi_tu_choi = 0;
+            // Mở phiên trước khi nhận tin, kể cả tin tới trước xác nhận đăng ký.
+            so.phien += 1;
+            so.gia_tri.clear();
+        }
         w.write_all(&mqtt_day::goi_dang_ky(1, &LOC_KHAI)).await.map_err(dut)?;
         let (tx, mut rx) = mpsc::unbounded_channel::<ViecGui>();
         let cho: Mutex<HashMap<u16, oneshot::Sender<()>>> = Mutex::default();
@@ -521,32 +568,76 @@ impl Mqtt {
         if chu_de.starts_with("homeassistant/") && chu_de.ends_with("/config") {
             let moi = doc_ban_khai(&chu_de, &than);
             let mut so = khoa(&self.so);
-            so.khai.retain(|(c, _), _| *c != chu_de);
+            let truoc = so.khai.len();
+            let So { khai, so_lan, .. } = &mut *so;
+            khai.retain(|(c, _), t| {
+                if *c != chu_de {
+                    return true;
+                }
+                let m = ma_goc(&t.ten_tb, &t.ten);
+                if let Some(n) = so_lan.get_mut(&m) {
+                    *n -= 1;
+                    if *n == 0 {
+                        so_lan.remove(&m);
+                    }
+                }
+                false
+            });
+            let cu = if so.khai.len() != truoc {
+                let can = so.khai.values()
+                    .flat_map(|t| t.doc.iter().chain(t.san_sang.iter().map(|s| &s.doc)))
+                    .map(|d| d.chu_de.clone())
+                    .collect();
+                std::mem::replace(&mut so.can, can)
+            } else {
+                HashSet::new()
+            };
             for (ma, t) in moi {
                 if so.khai.len() < THUC_THE_TOI_DA && so.can.len() < THUC_THE_TOI_DA * 4 {
-                    can_nghe.extend(t.doc.iter().chain(t.san_sang.iter().map(|s| &s.doc)).map(|d| d.chu_de.clone()));
-                    so.can.extend(can_nghe.iter().cloned());
+                    for d in t.doc.iter().chain(t.san_sang.iter().map(|s| &s.doc)) {
+                        so.can.insert(d.chu_de.clone());
+                        can_nghe.push(d.chu_de.clone());
+                    }
+                    let m = ma_goc(&t.ten_tb, &t.ten);
+                    let n = so.so_lan.entry(m.clone()).or_default();
+                    *n += 1;
+                    if *n > 1 && so.tung_trung.insert(m) {
+                        so.can_luu = true;
+                    }
                     so.khai.insert((chu_de.clone(), ma), Arc::new(t));
+                }
+            }
+            // Ghi ngay cả khi chưa ai mở danh sách trước lúc gỡ thiết bị.
+            so.luu_ma_trung();
+            for c in cu {
+                if !so.can.contains(&c) {
+                    if so.gia_tri.len() > CHU_DE_TOI_DA {
+                        so.gia_tri.remove(&c);
+                    } else if let Some((chu, _, _, _)) = so.gia_tri.get_mut(&c) {
+                        gioi_han_gia_tri(chu);
+                    }
                 }
             }
             return can_nghe;
         }
         // Ảnh và dữ liệu nhị phân không phải trạng thái.
         let Ok(mut chu) = String::from_utf8(than) else { return can_nghe };
-        if chu.len() > GIA_TRI_TOI_DA {
-            chu.truncate(chu.floor_char_boundary(GIA_TRI_TOI_DA));
-        }
         let mut so = khoa(&self.so);
         so.tin += 1;
-        let muc = (chu, unix_now_secs(), so.tin);
-        if so.gia_tri.len() < CHU_DE_TOI_DA || so.can.contains(&chu_de) || so.gia_tri.contains_key(&chu_de) {
+        let can = so.can.contains(&chu_de);
+        if so.gia_tri.len() < CHU_DE_TOI_DA || can || so.gia_tri.contains_key(&chu_de) {
+            // Mẫu của thiết bị cần cả bản tin JSON.
+            if !can {
+                gioi_han_gia_tri(&mut chu);
+            }
+            let muc = (chu, unix_now_secs(), so.tin, so.phien);
             so.gia_tri.insert(chu_de, muc);
         }
         can_nghe
     }
 
     fn danh_sach(&self) -> Vec<Dong> {
-        let so = khoa(&self.so);
+        let mut so = khoa(&self.so);
         // (khoá gốc của mã, chủ đề phân biệt, dòng)
         let mut ds: Vec<(String, Dong)> = Vec::new();
         let mut da_dung: HashSet<&str> = HashSet::new();
@@ -577,17 +668,20 @@ impl Mqtt {
             };
             ds.push((c.clone(), Dong { id: String::new(), ten_tb: sach(&ten_tb, 80), ten: sach(&ten, 80), loai: loai.into(), nguon: Nguon::Tho(c.clone()) }));
         }
-        let ma: Vec<String> = ds.iter().map(|(_, d)| format!("{}_{}", manh_ma(&d.ten_tb), manh_ma(&d.ten))).collect();
-        let mut so_lan: HashMap<&str, usize> = HashMap::new();
+        let ma: Vec<String> = ds.iter().map(|(_, d)| ma_goc(&d.ten_tb, &d.ten)).collect();
+        // Tính cả những dòng lấy từ chủ đề chưa có bản khai.
+        let mut da_gap = HashSet::new();
         for m in &ma {
-            *so_lan.entry(m).or_default() += 1;
+            if !da_gap.insert(m) && so.tung_trung.insert(m.clone()) {
+                so.can_luu = true;
+            }
         }
+        so.luu_ma_trung();
         ds.into_iter()
             .zip(&ma)
             .map(|((nguon, mut d), m)| {
-                // Trùng tên thì mọi bên đều thêm đuôi theo chủ đề. Đánh số theo thứ tự thì thêm bớt một thiết bị là mã của
-                // thiết bị này nhảy sang thiết bị khác, kéo theo cả xác nhận của quản trị.
-                let duoi = if so_lan[m.as_str()] > 1 { format!("_{}", &hex4(&nguon)) } else { String::new() };
+                // Giữ đuôi theo nguồn kể cả khi chỉ còn một thiết bị mang tên này.
+                let duoi = if so.tung_trung.contains(m) { format!("_{}", &hex4(&nguon)) } else { String::new() };
                 d.id = format!("{}.{m}{duoi}", self.tien_to);
                 d
             })
@@ -613,7 +707,7 @@ impl Mqtt {
         });
         let loi = if !noi {
             Some("Đang mất kết nối với máy chủ MQTT.")
-        } else if t.is_some_and(|t| !san_sang(t, &so)) {
+        } else if t.is_some_and(|t| !con_song(t, &so)) {
             Some("Thiết bị đang mất kết nối.")
         } else if doc.is_none() {
             Some("Thiết bị không báo trạng thái.")
@@ -629,7 +723,7 @@ impl Mqtt {
             "don_vi": t.and_then(|t| t.don_vi.as_deref()),
             "luc": tho.map(|(v, _)| ghi_iso_utc_secs(v.1)),
             "hop_le": loi.is_none(),
-            "mat_ket_noi": !noi || t.is_some_and(|t| !san_sang(t, &so)),
+            "mat_ket_noi": !noi || t.is_some_and(|t| !con_song(t, &so)),
         });
         if let Some(l) = loi {
             ra["loi"] = json!(l);
@@ -646,9 +740,15 @@ impl Mqtt {
         };
         let l = t.lenh.iter().find(|l| l.ma == hanh_dong).ok_or("Thiết bị này không hỗ trợ hành động đó.")?;
         let than = than_lenh(&l.gui, ts)?;
+        let than = match (&t.mau_quat, l.ma) {
+            (Some(mau), "bat" | "tat") => tinh_mau(mau, json!({"value": than}))
+                .filter(|v| !v.is_empty())
+                .ok_or("Không dựng được lệnh theo mẫu của thiết bị.")?,
+            _ => than,
+        };
         let gui = {
             let so = khoa(&self.so);
-            if !san_sang(&t, &so) {
+            if !con_song(&t, &so) {
                 return Err("Thiết bị đang mất kết nối.".into());
             }
             so.gui.clone().ok_or("Đang mất kết nối với máy chủ MQTT.")?
