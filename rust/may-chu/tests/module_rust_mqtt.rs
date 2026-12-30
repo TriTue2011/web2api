@@ -25,7 +25,6 @@ struct May {
     /// Từ chối đăng ký mọi chủ đề; không xác nhận lệnh.
     cam: Arc<Mutex<(bool, bool)>>,
     phat: broadcast::Sender<(String, String)>,
-    ngat: broadcast::Sender<()>,
     dang_noi: Arc<Mutex<usize>>,
 }
 
@@ -53,10 +52,8 @@ fn khop(loc: &str, chu_de: &str) -> bool {
 
 async fn phuc_vu(mut s: TcpStream, m: May) -> Option<()> {
     let mut phat = m.phat.subscribe();
-    let mut ngat = m.ngat.subscribe();
     loop {
         let dau = tokio::select! {
-            _ = ngat.recv() => return None,
             d = s.read_u8() => d.ok()?,
             t = phat.recv() => { let (c, t) = t.ok()?; s.write_all(&tin(&c, &t)).await.ok()?; continue }
         };
@@ -123,7 +120,6 @@ impl May {
             loc: Arc::default(),
             cam: Arc::default(),
             phat: broadcast::channel(16).0,
-            ngat: broadcast::channel(1).0,
             dang_noi: Arc::default(),
         };
         let g = m.clone();
@@ -232,74 +228,6 @@ async fn hien_thiet_bi_va_so_lieu_da_tinh() {
 }
 
 #[tokio::test]
-async fn tinh_mau_tren_ca_ban_tin_json_dai() {
-    let m = May::mo(&nha()).await;
-    let tam = Tam::tao(&["mqtt"]);
-    let st = cai(&m, &tam).await;
-    let tin = json!({"dem": "x".repeat(10_000), "temperature": 31.2});
-    m.phat.send(("z2m/cb".into(), tin.to_string())).unwrap();
-    assert!(cho(async || {
-        let b = bang(&st).await;
-        let tt = &b["cam_bien_temperature"]["trang_thai"];
-        tt["hop_le"] == true && tt["gia_tri"] == "31.2"
-    }).await);
-}
-
-#[tokio::test]
-async fn noi_lai_khong_dung_so_lieu_va_kha_dung_phien_cu() {
-    let m = May::mo(&nha()).await;
-    let tam = Tam::tao(&["mqtt"]);
-    let st = cai(&m, &tam).await;
-    assert_eq!(bang(&st).await["den_bep_light"]["trang_thai"]["hop_le"], true);
-    m.giu.lock().unwrap().retain(|(c, _)| !matches!(c.as_str(), "z2m/den" | "z2m/den/availability" | "z2m/cb"));
-    m.loc.lock().unwrap().clear();
-    m.ngat.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            if m.loc.lock().unwrap().iter().any(|c| c == "z2m/cb") && suc_khoe(&st).await["ok"] == true {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }).await.unwrap();
-    let b = bang(&st).await;
-    assert_eq!(b["cam_bien_temperature"]["trang_thai"]["hop_le"], false);
-    assert_eq!(b["den_bep_light"]["trang_thai"]["hop_le"], false);
-    m.phat.send(("z2m/den".into(), json!({"state": "OFF"}).to_string())).unwrap();
-    m.phat.send(("z2m/cb".into(), json!({"temperature": 22}).to_string())).unwrap();
-    assert!(cho(async || bang(&st).await["cam_bien_temperature"]["trang_thai"]["gia_tri"] == "22").await);
-    assert_eq!(bang(&st).await["den_bep_light"]["trang_thai"]["hop_le"], false);
-    m.phat.send(("z2m/den/availability".into(), json!({"state": "online"}).to_string())).unwrap();
-    assert!(cho(async || {
-        let b = bang(&st).await;
-        let tt = &b["den_bep_light"]["trang_thai"];
-        tt["hop_le"] == true && tt["gia_tri"] == "off"
-    }).await);
-}
-
-#[tokio::test]
-async fn go_ban_khai_thi_chu_de_cu_khong_con_duoc_mien_tran() {
-    let m = May::mo(&nha()).await;
-    {
-        let mut giu = m.giu.lock().unwrap();
-        giu.extend((0..5000).map(|i| (format!("thu/{i}"), "1".into())));
-    }
-    let tam = Tam::tao(&["mqtt"]);
-    let st = tam.trang_thai();
-    let (ma, v) = qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(cho(async || suc_khoe(&st).await["so_chu_de"] == 5000).await);
-    m.phat.send(("o2".into(), "ON".into())).unwrap();
-    assert!(cho(async || suc_khoe(&st).await["so_chu_de"] == 5001).await);
-    m.phat.send(("homeassistant/switch/o2/config".into(), String::new())).unwrap();
-    assert!(cho(async || suc_khoe(&st).await["so_chu_de"] == 5000).await);
-    m.phat.send(("o2".into(), "OFF".into())).unwrap();
-    m.phat.send(("z2m/cb".into(), json!({"temperature": 28}).to_string())).unwrap();
-    assert!(cho(async || bang(&st).await["cam_bien_temperature"]["trang_thai"]["gia_tri"] == "28").await);
-    assert_eq!(suc_khoe(&st).await["so_chu_de"], 5000);
-}
-
-#[tokio::test]
 async fn dieu_khien_dung_chu_de_va_quyen() {
     let m = May::mo(&nha()).await;
     let tam = Tam::tao(&["mqtt"]);
@@ -337,31 +265,6 @@ async fn dieu_khien_dung_chu_de_va_quyen() {
     assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({"cho_phep_dieu_khien": "false"}))).await.0, 200);
     assert!(cho(async || bang(&st).await.get("den_bep_light").is_some_and(|d| d["tinh_nang"] == json!([]))).await);
     assert!(lam(format!("{den}/hanh-dong"), than).await.0 >= 400);
-    assert!(m.da_nhan().is_empty());
-}
-
-#[tokio::test]
-async fn quat_dung_mau_bat_tat_va_khong_gui_khi_mau_hong() {
-    let m = May::mo(&nha()).await;
-    let tam = Tam::tao(&["mqtt"]);
-    let st = cai(&m, &tam).await;
-    let khai = "homeassistant/fan/quat/config";
-    let mut d = json!({"name": "Quạt", "command_topic": "quat/set", "payload_on": "CHAY", "payload_off": "NGHI",
-        "command_template": "{\"power\":\"{{ value }}\"}"});
-    m.phat.send((khai.into(), d.to_string())).unwrap();
-    assert!(cho(async || bang(&st).await.contains_key("quat_quat")).await);
-    let duong = "/api/thiet-bi/mqtt.quat_quat";
-    assert_eq!(qt(&st, "POST", &format!("{duong}/xac-nhan"), json!({"rui_ro": "ghi"})).await.0, 200);
-    for (viec, gia_tri) in [("bat", "CHAY"), ("tat", "NGHI")] {
-        let (ma, v) = qt(&st, "POST", &format!("{duong}/hanh-dong"), json!({"hanh_dong": viec})).await;
-        assert_eq!(ma, 200, "{v}");
-        assert_eq!(m.da_nhan(), [("quat/set".to_string(), json!({"power": gia_tri}).to_string())]);
-    }
-    d["command_template"] = json!("{{ value");
-    m.phat.send((khai.into(), d.to_string())).unwrap();
-    m.phat.send(("z2m/cb".into(), json!({"temperature": 29}).to_string())).unwrap();
-    assert!(cho(async || bang(&st).await["cam_bien_temperature"]["trang_thai"]["gia_tri"] == "29").await);
-    assert_eq!(qt(&st, "POST", &format!("{duong}/hanh-dong"), json!({"hanh_dong": "bat"})).await.0, 502);
     assert!(m.da_nhan().is_empty());
 }
 

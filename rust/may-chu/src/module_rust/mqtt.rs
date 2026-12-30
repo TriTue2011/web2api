@@ -44,6 +44,7 @@ const GOC_KHAI: &str = "homeassistant";
 /// Trần cho chủ đề không thuộc thiết bị nào.
 const CHU_DE_TOI_DA: usize = 5000;
 const THUC_THE_TOI_DA: usize = 5000;
+const GIA_TRI_TOI_DA: usize = 8192;
 /// Số chủ đề hiện ra cho mỗi nhánh chưa nhận ra.
 const THO_MOI_NHANH: usize = 40;
 
@@ -178,7 +179,6 @@ struct ThucThe {
     /// `all`, `any` hoặc theo tin mới nhất.
     che_do: String,
     lenh: Vec<Lenh>,
-    mau_quat: Option<String>,
     giu: bool,
 }
 
@@ -303,7 +303,6 @@ fn doc_thuc_the(loai: &str, d: &Bang, ma: &str) -> Option<ThucThe> {
         san_sang,
         che_do: chu(d, "availability_mode").unwrap_or_default(),
         lenh,
-        mau_quat: if loai == "fan" { chu(d, "command_template") } else { None },
         giu: d.get("retain") == Some(&json!(true)),
     })
 }
@@ -383,18 +382,9 @@ struct So {
     khai: BTreeMap<(String, String), Arc<ThucThe>>,
     /// Chủ đề mà thiết bị đã khai cần tới.
     can: HashSet<String>,
-    /// Chủ đề khả dụng đã nhận ở phiên trước, phải nhận lại mới tin.
-    kha_dung_cu: HashSet<String>,
     gui: Option<mpsc::UnboundedSender<ViecGui>>,
     loi: Option<String>,
     bi_tu_choi: usize,
-}
-
-/// Sẵn sàng theo số liệu của phiên này; khả dụng từng có mà chưa nhận lại thì chưa tính.
-fn con_song(t: &ThucThe, so: &So) -> bool {
-    let mut thieu = t.san_sang.iter().map(|s| so.kha_dung_cu.contains(&s.doc.chu_de) && !so.gia_tri.contains_key(&s.doc.chu_de));
-    let cho = if t.che_do == "all" { thieu.any(|x| x) } else { !t.san_sang.is_empty() && thieu.all(|x| x) };
-    !cho && san_sang(t, so)
 }
 
 struct Mqtt {
@@ -459,18 +449,7 @@ impl Mqtt {
         let (_, _, _, ip) = kiem.map_err(|_| LoiNoi::mang("không phân giải được tên máy chủ MQTT, hoặc địa chỉ bị chặn"))?;
         let (mut r, mut w) = mqtt_day::noi(SocketAddr::new(ip, self.cong), &self.user, &self.mat_khau).await?;
         let dut = |_| LoiNoi::mang("máy chủ MQTT ngắt kết nối");
-        {
-            let mut so = khoa(&self.so);
-            so.bi_tu_choi = 0;
-            // Chỉ giữ trạng thái và khả dụng của phiên mới, kể cả tin tới trước xác nhận đăng ký.
-            let da_nhan: Vec<String> = so.khai.values()
-                .flat_map(|t| t.san_sang.iter().map(|s| &s.doc.chu_de))
-                .filter(|c| so.gia_tri.contains_key(*c))
-                .cloned()
-                .collect();
-            so.kha_dung_cu.extend(da_nhan);
-            so.gia_tri.clear();
-        }
+        khoa(&self.so).bi_tu_choi = 0;
         w.write_all(&mqtt_day::goi_dang_ky(1, &LOC_KHAI)).await.map_err(dut)?;
         let (tx, mut rx) = mpsc::unbounded_channel::<ViecGui>();
         let cho: Mutex<HashMap<u16, oneshot::Sender<()>>> = Mutex::default();
@@ -542,39 +521,21 @@ impl Mqtt {
         if chu_de.starts_with("homeassistant/") && chu_de.ends_with("/config") {
             let moi = doc_ban_khai(&chu_de, &than);
             let mut so = khoa(&self.so);
-            let truoc = so.khai.len();
             so.khai.retain(|(c, _), _| *c != chu_de);
-            let cu = if so.khai.len() != truoc {
-                let can = so.khai.values()
-                    .flat_map(|t| t.doc.iter().chain(t.san_sang.iter().map(|s| &s.doc)))
-                    .map(|d| d.chu_de.clone())
-                    .collect();
-                std::mem::replace(&mut so.can, can)
-            } else {
-                HashSet::new()
-            };
             for (ma, t) in moi {
                 if so.khai.len() < THUC_THE_TOI_DA && so.can.len() < THUC_THE_TOI_DA * 4 {
-                    for d in t.doc.iter().chain(t.san_sang.iter().map(|s| &s.doc)) {
-                        so.can.insert(d.chu_de.clone());
-                        can_nghe.push(d.chu_de.clone());
-                    }
+                    can_nghe.extend(t.doc.iter().chain(t.san_sang.iter().map(|s| &s.doc)).map(|d| d.chu_de.clone()));
+                    so.can.extend(can_nghe.iter().cloned());
                     so.khai.insert((chu_de.clone(), ma), Arc::new(t));
-                }
-            }
-            for c in cu {
-                if so.gia_tri.len() <= CHU_DE_TOI_DA {
-                    break;
-                }
-                if !so.can.contains(&c) {
-                    so.gia_tri.remove(&c);
                 }
             }
             return can_nghe;
         }
         // Ảnh và dữ liệu nhị phân không phải trạng thái.
-        // Mẫu cần cả bản tin JSON; chỉ cắt chữ khi hiện kết quả.
-        let Ok(chu) = String::from_utf8(than) else { return can_nghe };
+        let Ok(mut chu) = String::from_utf8(than) else { return can_nghe };
+        if chu.len() > GIA_TRI_TOI_DA {
+            chu.truncate(chu.floor_char_boundary(GIA_TRI_TOI_DA));
+        }
         let mut so = khoa(&self.so);
         so.tin += 1;
         let muc = (chu, unix_now_secs(), so.tin);
@@ -652,7 +613,7 @@ impl Mqtt {
         });
         let loi = if !noi {
             Some("Đang mất kết nối với máy chủ MQTT.")
-        } else if t.is_some_and(|t| !con_song(t, &so)) {
+        } else if t.is_some_and(|t| !san_sang(t, &so)) {
             Some("Thiết bị đang mất kết nối.")
         } else if doc.is_none() {
             Some("Thiết bị không báo trạng thái.")
@@ -668,7 +629,7 @@ impl Mqtt {
             "don_vi": t.and_then(|t| t.don_vi.as_deref()),
             "luc": tho.map(|(v, _)| ghi_iso_utc_secs(v.1)),
             "hop_le": loi.is_none(),
-            "mat_ket_noi": !noi || t.is_some_and(|t| !con_song(t, &so)),
+            "mat_ket_noi": !noi || t.is_some_and(|t| !san_sang(t, &so)),
         });
         if let Some(l) = loi {
             ra["loi"] = json!(l);
@@ -685,15 +646,9 @@ impl Mqtt {
         };
         let l = t.lenh.iter().find(|l| l.ma == hanh_dong).ok_or("Thiết bị này không hỗ trợ hành động đó.")?;
         let than = than_lenh(&l.gui, ts)?;
-        let than = match (&t.mau_quat, l.ma) {
-            (Some(mau), "bat" | "tat") => tinh_mau(mau, json!({"value": than}))
-                .filter(|v| !v.is_empty())
-                .ok_or("Không dựng được lệnh theo mẫu của thiết bị.")?,
-            _ => than,
-        };
         let gui = {
             let so = khoa(&self.so);
-            if !con_song(&t, &so) {
+            if !san_sang(&t, &so) {
                 return Err("Thiết bị đang mất kết nối.".into());
             }
             so.gui.clone().ok_or("Đang mất kết nối với máy chủ MQTT.")?

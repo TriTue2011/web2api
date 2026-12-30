@@ -258,8 +258,19 @@ impl NhinNha {
         ra.extend(c);
         ra.extend(d);
         ra.sort_by_key(|m| m.0);
-        let ra: Vec<Value> = ra.into_iter().map(|m| m.1).collect();
-        Ok(json!({"ok": true, "camera": ra, "rieng_tu": true, "nguon_ngoai": true}))
+        Self::ket_qua_tim(ra.into_iter().map(|m| m.1).collect())
+    }
+
+    fn ket_qua_tim(ra: Vec<Value>) -> Result<Value, String> {
+        let duoc = ra.iter().filter(|m| m["ok"] == true).count();
+        if duoc == 0 {
+            return Err("Không xem được camera nào.".into());
+        }
+        let mut v = json!({"ok": true, "camera": ra, "rieng_tu": true, "nguon_ngoai": true});
+        if duoc < ra.len() {
+            v["khong_day_du"] = json!(true);
+        }
+        Ok(v)
     }
 
     async fn lam(&self, viec: &str, ts: &Map<String, Value>) -> Result<Value, String> {
@@ -308,6 +319,25 @@ impl NhinNha {
             }),
             _ => Err("Thiết bị này không có hành động đó.".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tim_nguoi_phan_biet_khong_xem_duoc_va_khong_thay_nguoi() {
+        let hong = json!({"camera": "gia.hong", "ok": false, "loi": "không xem được"});
+        let tot = json!({"camera": "gia.tot", "ok": true, "mat": []});
+        assert!(NhinNha::ket_qua_tim(vec![hong.clone(), hong.clone()]).is_err());
+        let v = NhinNha::ket_qua_tim(vec![hong.clone(), tot.clone()]).expect("xem được một camera");
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["khong_day_du"], true);
+        assert_eq!(v["camera"], json!([hong, tot]));
+        let v = NhinNha::ket_qua_tim(vec![tot]).expect("xem được hết");
+        assert_eq!(v["ok"], true);
+        assert!(v.get("khong_day_du").is_none());
     }
 }
 
