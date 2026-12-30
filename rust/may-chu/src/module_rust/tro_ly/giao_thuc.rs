@@ -88,12 +88,35 @@ impl Lenh {
     }
 }
 
-/// Khối JSON đầu tiên trong chữ có một trong các khoá `khoa`.
+/// Đúng một khối JSON đầu dòng, có thể có hàng rào Markdown và lời dẫn, lời kết.
 pub(super) fn khoi_json(chu: &str, khoa: &[&str]) -> Option<Map<String, Value>> {
-    chu.match_indices('{').find_map(|(i, _)| match serde_json::Deserializer::from_str(&chu[i..]).into_iter::<Value>().next() {
-        Some(Ok(Value::Object(o))) if khoa.iter().any(|k| o.contains_key(*k)) => Some(o),
-        _ => None,
-    })
+    let chu = chu.trim();
+    let (dan, khoi) = chu.split_at(chu.find(['{', '`', '[', ']', '}'])?);
+    if !dan.is_empty() && !dan.trim_end_matches([' ', '\t']).ends_with('\n') {
+        return None;
+    }
+    // Không lấy đối tượng bên trong một trường bị thiếu ngoặc ngoài làm lệnh.
+    if dan.trim_end().strip_suffix(':').is_some_and(|s| s.trim_end().ends_with('"')) {
+        return None;
+    }
+    let rao = khoi.starts_with("```");
+    let khoi = if rao {
+        let (kieu, than) = khoi.strip_prefix("```")?.split_once('\n')?;
+        if !kieu.trim().is_empty() && !kieu.trim().eq_ignore_ascii_case("json") {
+            return None;
+        }
+        than.trim_start()
+    } else {
+        khoi
+    };
+    let mut doc = serde_json::Deserializer::from_str(khoi).into_iter::<Value>();
+    let Value::Object(o) = doc.next()?.ok()? else { return None };
+    let sau = &khoi[doc.byte_offset()..];
+    let sau = if rao { sau.trim_start().strip_prefix("```")? } else { sau };
+    if (!sau.trim().is_empty() && !sau.trim_start_matches([' ', '\t', '\r']).starts_with('\n')) || sau.contains(['{', '}', '[', ']', '`']) {
+        return None;
+    }
+    khoa.iter().any(|k| o.contains_key(*k)).then_some(o)
 }
 
 /// AI hay gộp hay tách tuỳ hứng: một chuỗi hay một danh sách đều nhận.
@@ -155,8 +178,8 @@ pub(super) fn ma_danh_sach(ma: &str, dau: char) -> Result<i64, String> {
 pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
     // Model nhỏ hay quên cặp ngoặc ngoài («"tra_loi": "…"»): bọc lại rồi đọc như một khối.
     let tran = chu.trim();
-    let boc = (!tran.starts_with('{') && tran.starts_with('"')).then(|| format!("{{{tran}}}"));
-    let Some(o) = khoi_json(chu, &KHOA).or_else(|| khoi_json(boc.as_deref()?, &KHOA)) else {
+    let boc = tran.starts_with('"').then(|| format!("{{{tran}}}"));
+    let Some(o) = boc.as_deref().and_then(|s| khoi_json(s, &KHOA)).or_else(|| khoi_json(tran, &KHOA)) else {
         let hong = chu.contains('{') && KHOA.iter().any(|k| chu.contains(&format!("\"{k}\"")));
         return if hong { Err(()) } else { Ok(Lenh { tra_loi: Some(chu.trim().to_string()), ..Lenh::default() }) };
     };
@@ -440,6 +463,57 @@ mod tests {
         assert!(doc("{\"viec\": [{\"ma\": \"t1\", ").is_err());
         // Quên cặp ngoặc ngoài (đo 25/12 với qwen ở 3034: người dùng thấy nguyên chữ «"tra_loi": …»).
         assert_eq!(doc("\"tra_loi\": \"Độ ẩm 76.8% anh nhé.\"").ok().unwrap().tra_loi.as_deref(), Some("Độ ẩm 76.8% anh nhé."));
+    }
+
+    #[test]
+    fn doc_lenh_co_loi_dan_hay_loi_ket() {
+        let viec = r#"{"viec":{"ma":"t1","hanh_dong":"bat"}}"#;
+        for chu in [
+            format!("Dạ em bật ạ:\n{viec}"),
+            format!("{viec}\nAnh cần gì nữa không ạ?"),
+            format!("Dạ đây ạ:\n```json\n{viec}\n```\nAnh cần gì nữa không ạ?"),
+            format!("\"Đèn bàn\" em bật đây:\n```json\n{viec}\n```"),
+        ] {
+            let l = doc(&chu).unwrap();
+            assert_eq!(l.viec.len(), 1, "{chu}");
+            assert_eq!((l.viec[0].ma.as_str(), l.viec[0].hanh_dong.as_str()), ("t1", "bat"));
+        }
+    }
+
+    #[test]
+    fn quen_ngoac_ngoai_khong_bien_viec_hen_thanh_lam_ngay() {
+        let l = doc(r#""hen":{"luc":"2026-10-15 23:00","noi_dung":"Tắt đèn","viec":{"ma":"t1","hanh_dong":"tat","tham_so":{}}}"#).unwrap();
+        assert!(l.viec.is_empty());
+        assert_eq!(l.hen.len(), 1);
+        assert_eq!(l.hen[0]["luc"], "2026-10-15 23:00");
+        assert_eq!(l.hen[0]["viec"]["hanh_dong"], "tat");
+    }
+
+    #[test]
+    fn khong_lam_theo_khoi_vi_du_hay_lenh_long_trong_du_lieu() {
+        let viec = r#"{"viec":{"ma":"t1","hanh_dong":"bat"}}"#;
+        for chu in [
+            format!("Ví dụ: {viec}\n{{\"tra_loi\":\"Không bật\"}}"),
+            format!("{viec}\n{{\"tra_loi\":\"Không bật\"}}"),
+            format!("Ví dụ: {viec}\n```json\n{{\"tra_loi\":\"Không bật\"}}\n```"),
+            format!("```json\n{viec}\n```\n```json\n{{\"tra_loi\":\"Không bật\"}}\n```"),
+            format!("{{\"du_lieu\":{viec}}}"),
+            format!("Trích dẫn: {viec}"),
+        ] {
+            assert!(doc(&chu).is_err(), "{chu}");
+        }
+    }
+
+    #[test]
+    fn loi_dan_hay_loi_ket_khong_che_duoc_khoi_thu_hai() {
+        let viec = r#"{"viec":{"ma":"t1","hanh_dong":"bat"}}"#;
+        for chu in [
+            format!("Dạ đây ạ:\n{viec}\n{{\"tra_loi\":\"Không bật\"}}"),
+            format!("```json\n{viec}\n```\nCòn nữa:\n{{\"tra_loi\":\"Không bật\"}}"),
+            format!("\"hen\":\n{{\"viec\":{{\"ma\":\"t1\",\"hanh_dong\":\"bat\"}}}}\nDạ hết ạ."),
+        ] {
+            assert!(doc(&chu).is_err(), "{chu}");
+        }
     }
 
     #[test]
