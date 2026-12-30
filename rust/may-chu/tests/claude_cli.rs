@@ -13,6 +13,8 @@ use tokio::time::{sleep, timeout};
 use may_chu::claude_cli::{CauHinhClaude, ClaudeCli};
 use may_chu::nha_cung_cap::{KetQuaLuong, LienKetTaiKhoan, NhaCungCapChat, PhanHoiChat};
 
+include!("chung_module/chuong_trinh_gia.rs");
+
 struct Tam(PathBuf);
 
 impl Tam {
@@ -64,8 +66,7 @@ het() {
         ma.push_str("\ncat > \"$goc/stdin-$tk\"\n");
         ma.push_str(kich_ban);
         ma.push('\n');
-        fs::write(&bin, ma).expect("ghi chương trình giả");
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).expect("quyền chạy");
+        ghi_chuong_trinh(&bin, ma);
         let homes = (0..so).map(|i| {
             let p = self.0.join(format!("acc{i}"));
             fs::create_dir(&p).expect("tạo thư mục tài khoản");
@@ -93,7 +94,7 @@ impl Drop for Tam {
 
 fn dung_lien_ket(t: &Tam, han_cho_giay: u64) -> Arc<ClaudeCli> {
     let bin = t.0.join("claude-gia");
-    fs::write(&bin, r#"#!/bin/sh
+    ghi_chuong_trinh(&bin, r#"#!/bin/sh
 set -eu
 goc=${0%/*}
 printf '%s|%s\n' "$CLAUDE_CONFIG_DIR" "$*" >> "$goc/auth-argv"
@@ -149,8 +150,7 @@ if [ -f "$goc/loi-chat" ]; then
 fi
 printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}}'
 printf '%s\n' '{"type":"result","is_error":false}'
-"#).expect("ghi chương trình giả");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).expect("quyền chạy");
+"#);
     ClaudeCli::khoi_tao(CauHinhClaude {
         bin: bin.to_string_lossy().into_owned(),
         homes: Vec::new(),
