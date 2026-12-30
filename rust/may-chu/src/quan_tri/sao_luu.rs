@@ -1460,6 +1460,18 @@ mod kiem_sao_luu {
         let ds = kiem_header_them_tu_xa(&json!(["X-Thu"])).unwrap();
         assert_eq!(ds, vec!["X-Thu".to_string()]);
     }
+
+    #[test]
+    fn tu_xa_lech_cai_luc_van_giu_nguyen_nhung_doi_bat_thi_khong() {
+        let cu = json!({"id": "xa-1", "ten": "Xa", "tien_to": "xa", "base_url": "https://vi-du.test", "bat": true, "cai_luc": "2026-01-01T00:00:00Z"});
+        let cu_obj = cu.as_object().unwrap();
+        // Chỉ lệch mốc cài thì vẫn là giữ nguyên.
+        let moi = json!({"id": "xa-1", "ten": "Xa", "tien_to": "xa", "base_url": "https://vi-du.test", "bat": true, "cai_luc": "2026-12-30T00:00:00Z"});
+        assert!(tu_xa_cung_cau_hinh(cu_obj, &moi));
+        // `bat` là cấu hình có hiệu lực: bản sao lưu tắt module phải báo đổi.
+        let tat = json!({"id": "xa-1", "ten": "Xa", "tien_to": "xa", "base_url": "https://vi-du.test", "bat": false, "cai_luc": "2026-01-01T00:00:00Z"});
+        assert!(!tu_xa_cung_cau_hinh(cu_obj, &tat));
+    }
 }
 
 fn la_repo_git_hop_le(repo: &str) -> bool {
@@ -2445,6 +2457,21 @@ async fn kiem_cac_ban_ghi_tu_xa(
 
 // ───────────── đối chiếu với trạng thái đang có ─────────────
 
+/// So cấu hình module từ xa bỏ `cai_luc`: mốc cài không phải cấu hình có
+/// hiệu lực (bản sao lưu thiếu trường này được chuẩn hoá thành giờ hiện
+/// tại), lệch riêng nó không được báo là «đổi»; `bat` và các trường còn
+/// lại vẫn so đầy đủ (g091 A3).
+fn tu_xa_cung_cau_hinh(cu: &Map<String, Value>, moi: &Value) -> bool {
+    let Some(moi_obj) = moi.as_object() else {
+        return false;
+    };
+    let mut cu = cu.clone();
+    let mut moi_obj = moi_obj.clone();
+    cu.remove("cai_luc");
+    moi_obj.remove("cai_luc");
+    cu == moi_obj
+}
+
 fn che_url(url: Option<&str>) -> Value {
     let Some(raw) = url else {
         return Value::Null;
@@ -2796,7 +2823,7 @@ fn doi_chieu(
             let c = cu.get(id);
             let trang_thai = match c {
                 None => "moi",
-                Some(c_obj) if Value::Object(c_obj.clone()) == *rec_v => "giu_nguyen",
+                Some(c_obj) if tu_xa_cung_cau_hinh(c_obj, rec_v) => "giu_nguyen",
                 Some(_) => "doi",
             };
             ds_kb.push(json!({
