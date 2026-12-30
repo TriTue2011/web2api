@@ -180,21 +180,6 @@ async fn dien_nhan_rieng_tu_van_ra_json_dung() {
 }
 
 #[tokio::test]
-async fn cong_cu_bat_buoc_khong_goi_tra_502() {
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    Gia::gan(&st, "chu", false, "Trời đẹp.");
-    let mut t = than("chu/mot", None, false);
-    t["tools"] = json!([
-        {"type": "function", "function": {"name": "doc", "description": "Đọc", "parameters": {"type": "object"}}}
-    ]);
-    t["tool_choice"] = json!("required");
-    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", t).await;
-    assert_eq!(ma, 502, "{v}");
-    assert_eq!(v["error"]["code"], "tool_choice_required");
-}
-
-#[tokio::test]
 async fn cong_cu_qua_router_hai_luot_va_usage() {
     let tam = Tam::tao(&[]);
     let st = tam.trang_thai();

@@ -21,7 +21,8 @@ static TRUONG: LazyLock<[Regex; 5]> = LazyLock::new(|| {
         mau(r"((?:/|\b)bot\d+:)[A-Za-z0-9_\-]+"),
         mau(r"(?i)\b(authorization['\x22]?\s*[:=]\s*['\x22]?(?:(?:bearer|basic)\s+)?)[A-Za-z0-9_\-./+=]+"),
         mau(r"(?i)\b(bearer\s+)[A-Za-z0-9_\-./+=]+"),
-        mau(r"(?i)\b((?:api_?key|(?:access_?|refresh_?|id_?)?token|key|password|passwd|mat_?khau|totp_?secret|secret|(?:set-)?cookie|session_?key|passcode|otp|totp|pin)\\*['\x22]?\s*[:=]\s*)(?:\\*\x22[^\x22]*\x22?|\\*'[^']*'?|[^\s'\x22,;}\]&]+)"),
+
+        mau(r"(?i)\b((?:[A-Za-z0-9]+[_-])*(?:api_?key|(?:access_?|refresh_?|id_?)?token|key|password|passwd|mat_?khau|totp_?secret|secret|session_?key|passcode|otp|totp|pin)\\*['\x22]?[ \t]*[:=][ \t]*(?:\\*['\x22])?)(?:[^\x22\r\n]*(\x22)|[^'\r\n]*(')|[^,'\x22;}\]&\r\n]+)"),
         mau(r"(?i)\b((?:otp|totp|2fa|mfa|ma_xac_minh|passcode|verification_?code|code)\b[^\n\r]{0,16}?)\b\d{6}\b"),
     ]
 });
@@ -41,15 +42,87 @@ fn la_bi_mat(s: &str) -> bool {
     hex || base32 || ngau_nhien
 }
 
+/// Che Cookie/Set-Cookie trước các mẫu trường: giá trị có nháy che tới
+/// dấu nháy đóng cùng loại, tiêu đề thô che tới cuối dòng (ranh giới
+/// «khoảng trắng rồi tên trường=» nhận nhầm cặp cookie sau dấu «;»).
+/// Giữ nguyên tên trường và dấu phân cách.
+fn che_cookie(s: &str) -> Cow<'_, str> {
+    let thap = s.to_ascii_lowercase();
+    let mut ra = String::new();
+    let mut tu = 0_usize;
+    let mut co = false;
+    while let Some(vt) = thap[tu..].find("cookie") {
+        let dau = tu + vt;
+        // Tên trường đứng riêng hoặc sau «set-», không dính chữ phía trước.
+        let truoc_ok = dau == 0 || {
+            let c = s.as_bytes()[dau - 1];
+            !(c.is_ascii_alphanumeric() || c == b'_')
+        };
+        let mut i = dau + "cookie".len();
+        let bytes = s.as_bytes();
+        while i < bytes.len() && bytes[i] == b'\\' {
+            i += 1;
+        }
+        if i < bytes.len() && (bytes[i] == b'\'' || bytes[i] == b'"') {
+            i += 1;
+        }
+        while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+            i += 1;
+        }
+        if !truoc_ok || i >= bytes.len() || (bytes[i] != b':' && bytes[i] != b'=') {
+            ra.push_str(&s[tu..dau + "cookie".len()]);
+            tu = dau + "cookie".len();
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+            i += 1;
+        }
+        // Giá trị: có nháy (kể cả nháy thoát trong log JSON) thì tới dấu
+        // nháy đóng; không nháy thì tới cuối dòng.
+        let (dau_gt, cuoi_gt) = if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+            let nhay = bytes[i];
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] != nhay && bytes[j] != b'\n' {
+                j += 1;
+            }
+            (i + 1, j)
+        } else if i + 1 < bytes.len() && bytes[i] == b'\\' && (bytes[i + 1] == b'"' || bytes[i + 1] == b'\'') {
+            let nhay = bytes[i + 1];
+            let mut j = i + 2;
+            while j + 1 < bytes.len() && !(bytes[j] == b'\\' && bytes[j + 1] == nhay) && bytes[j] != b'\n' {
+                j += 1;
+            }
+            (i + 2, j)
+        } else {
+            let mut j = i;
+            while j < bytes.len() && bytes[j] != b'\n' && bytes[j] != b'\r' {
+                j += 1;
+            }
+            (i, j)
+        };
+        ra.push_str(&s[tu..dau_gt]);
+        ra.push('…');
+        tu = cuoi_gt;
+        co = true;
+    }
+    if !co {
+        return Cow::Borrowed(s);
+    }
+    ra.push_str(&s[tu..]);
+    Cow::Owned(ra)
+}
+
 pub fn che(s: &str) -> Cow<'_, str> {
-    let mut s = Cow::Borrowed(s);
+    let mut s = che_cookie(s);
     let mut thay = |r: &Regex, f: &dyn Fn(&Captures<'_>) -> String| {
         if let Cow::Owned(moi) = r.replace_all(&s, |c: &Captures<'_>| f(c)) {
             s = Cow::Owned(moi);
         }
     };
     for r in TRUONG.iter() {
-        thay(r, &|c| format!("{}…", &c[1]));
+        // Nhóm 2/3 là dấu nháy đóng của giá trị có nháy, giữ lại sau dấu che.
+        thay(r, &|c| format!("{}…{}", &c[1], c.get(2).or_else(|| c.get(3)).map_or("", |m| m.as_str())));
     }
     thay(&EMAIL, &|c| format!("…@{}", &c[1]));
     thay(&DOAN, &|c| if la_bi_mat(&c[0]) { format!("…{}", &c[0][c[0].len() - 4..]) } else { c[0].to_string() });
@@ -110,6 +183,12 @@ mod tests {
             ("totp GEZDGNBVGY3TQOJQ", "GEZDGNBVGY3TQOJQ"),
             ("sk-Gia0000aaaaBBBB1111cccc", "aaaaBBBB"),
             ("băm 0123456789abcdef0123456789abcdef", "89abcdef0123"),
+            ("new_password=ngan1, x=1", "ngan1"),
+            (r#""client_secret":"abc123xyz""#, "abc123xyz"),
+            ("WEB2API_ADMIN_KEY=nha-toi-2026 xong", "nha-toi-2026"),
+            ("Cookie: theme=dark; session=k3j9x0q7m2p5w8z1a4b6", "k3j9x0q7m2p5w8z1a4b6"),
+            ("Set-Cookie: sid=gia123; Path=/; HttpOnly", "Path=/"),
+            ("Set-Cookie: sid=gia123; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/; HttpOnly", "HttpOnly"),
         ] {
             assert!(!che(vao).contains(bi_mat), "{vao} → {}", che(vao));
         }
@@ -117,6 +196,14 @@ mod tests {
             assert_eq!(che(giu), giu);
         }
         assert_eq!(che("x token=abc&y=1"), "x token=…&y=1");
+        // B1: tiền tố nối bằng «_»/«-» vẫn che giá trị, giữ phần log còn lại.
+        assert_eq!(che("new_password=ngan1, x=1"), "new_password=…, x=1");
+        assert_eq!(che(r#""client_secret":"abc123xyz", "x": 1"#), r#""client_secret":"…", "x": 1"#);
+        assert_eq!(che("WEB2API_ADMIN_KEY=nha-toi-2026 xong"), "WEB2API_ADMIN_KEY=…");
+        // B2: mọi cặp cookie sau dấu «;» đều bị che, kể cả thuộc tính.
+        assert_eq!(che("Cookie: theme=dark; session=k3j9x0q7"), "Cookie: …");
+        assert_eq!(che("Set-Cookie: sid=gia123; Path=/; HttpOnly"), "Set-Cookie: …");
+        assert_eq!(che(r#"{"cookie": "a=1; b=2", "x": 1}"#), r#"{"cookie": "…", "x": 1}"#);
     }
 
     #[derive(Clone, Default)]
