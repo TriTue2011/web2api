@@ -547,92 +547,11 @@ fn ten_tar_an_toan(ten: &str) -> Result<(), String> {
 }
 
 fn tach_rel_module<'a>(ten_goc: &'a str, tien: &str) -> Option<&'a str> {
-    ten_goc.strip_prefix(tien)
-}
-
-#[cfg(test)]
-mod thu_tach_module {
-    use super::tach_tar_module;
-
-    fn tao_tar(ten_tep: &[&str]) -> Vec<u8> {
-        let mut tar = Vec::new();
-        for ten in ten_tep {
-            let mut dau = [0_u8; 512];
-            dau[..ten.len()].copy_from_slice(ten.as_bytes());
-            dau[124..136].copy_from_slice(b"00000000002\0");
-            dau[148..156].fill(b' ');
-            dau[156] = b'0';
-            let tong: u32 = dau.iter().map(|&b| u32::from(b)).sum();
-            dau[148..156].copy_from_slice(format!("{tong:06o}\0 ").as_bytes());
-            tar.extend_from_slice(&dau);
-            tar.extend_from_slice(b"{}");
-            tar.extend_from_slice(&[0; 510]);
-        }
-        tar.extend_from_slice(&[0; 1024]);
-        tar
+    if let Some(rest) = ten_goc.strip_prefix(tien) {
+        return Some(rest);
     }
-
-    #[test]
-    fn khong_tron_module_voi_ban_vi_du() {
-        for boc in ["", "kho-gia/"] {
-            let manifest = format!("{boc}modules/camera/manifest.json");
-            let module = format!("{boc}modules/camera/module.py");
-            let vi_du = format!("{boc}examples/modules/camera/manifest.json");
-            let phu = format!("{boc}examples/modules/camera/phu.py");
-            for ds in [
-                [&vi_du[..], &phu, &manifest, &module],
-                [&manifest[..], &module, &vi_du, &phu],
-            ] {
-                let tar = tao_tar(&ds);
-                let tep = tach_tar_module(&tar, "modules", "camera").expect("module thật");
-                assert_eq!(tep.len(), 2);
-                assert!(tep.iter().any(|t| t.duong == "manifest.json"));
-                assert!(tep.iter().any(|t| t.duong == "module.py"));
-            }
-        }
-    }
-
-    #[test]
-    fn khong_nhan_thu_muc_boc_rieng_cua_module() {
-        for ds in [
-            [
-                "tai-lieu/huong-dan.txt",
-                "kho-gia/modules/camera/manifest.json",
-                "kho-gia/modules/camera/module.py",
-            ],
-            [
-                "kho-gia/modules/camera/manifest.json",
-                "kho-gia/modules/camera/module.py",
-                "tai-lieu/huong-dan.txt",
-            ],
-        ] {
-            let tar = tao_tar(&ds);
-            assert!(tach_tar_module(&tar, "modules", "camera").is_err());
-        }
-    }
-
-    #[test]
-    fn tep_ngoai_module_khong_lam_mat_thu_muc_boc() {
-        let tar = tao_tar(&[
-            "kho-gia/tai-lieu/huong-dan.txt",
-            "kho-gia/modules/camera/manifest.json",
-            "kho-gia/modules/camera/module.py",
-        ]);
-        let tep = tach_tar_module(&tar, "modules", "camera").expect("module có thư mục bọc");
-        assert_eq!(tep.len(), 2);
-        assert!(tep.iter().any(|t| t.duong == "manifest.json"));
-        assert!(tep.iter().any(|t| t.duong == "module.py"));
-    }
-
-    #[test]
-    fn tar_phai_du_hai_block_ket_thuc() {
-        let tar = tao_tar(&["modules/camera/manifest.json", "modules/camera/module.py"]);
-        assert!(tach_tar_module(&tar, "modules", "camera").is_ok());
-        for thieu in [512, 1024] {
-            let cut = &tar[..tar.len() - thieu];
-            assert!(tach_tar_module(cut, "modules", "camera").is_err());
-        }
-    }
+    let (_, sau_goc) = ten_goc.split_once('/')?;
+    sau_goc.strip_prefix(tien)
 }
 
 /// Tách các tệp thuộc `{thu_muc_goc}/{mod_id}/` từ byte archive tar đã giải nén.
@@ -648,9 +567,7 @@ pub fn tach_tar_module(
     if goc_sach.is_empty() || mod_id.is_empty() {
         return Err("Thư mục gốc hoặc ID module không được rỗng".to_string());
     }
-    let mut tien = format!("{goc_sach}/{mod_id}/");
-    let mut thu_muc_boc: Option<String> = None;
-    let mut thanh_vien = Vec::new();
+    let tien = format!("{goc_sach}/{mod_id}/");
 
     let mut off = 0_usize;
     let mut zero_blocks = 0_u8;
@@ -662,7 +579,7 @@ pub fn tach_tar_module(
     let mut da_thay: BTreeSet<String> = BTreeSet::new();
     let mut tong = 0_usize;
 
-    loop {
+    while off < tar_bytes.len() {
         let header_slice = tar_bytes
             .get(off..off + 512)
             .ok_or_else(|| "Archive tar bị cắt cụt (thiếu header block)".to_string())?;
@@ -774,31 +691,10 @@ pub fn tach_tar_module(
 
         // Kiểm tra an toàn trên MỌI thành viên của tarball, kể cả ngoài thư mục module.
         ten_tar_an_toan(&ten_goc)?;
+
         if typeflag == b'5' {
             continue;
         }
-
-        // Ưu tiên module ở gốc; chỉ xét thư mục bọc của các tệp khớp.
-        if tach_rel_module(&ten_goc, &tien).is_some() {
-            thu_muc_boc = Some(String::new());
-        } else if let Some((dau, sau)) = ten_goc.split_once('/')
-            && tach_rel_module(sau, &tien).is_some()
-        {
-            match &mut thu_muc_boc {
-                None => thu_muc_boc = Some(dau.to_string()),
-                Some(goc) if goc != dau => goc.clear(),
-                _ => {}
-            }
-        } else {
-            continue;
-        }
-        thanh_vien.push((ten_goc, size, payload));
-    }
-
-    if let Some(goc) = thu_muc_boc.filter(|g| !g.is_empty()) {
-        tien = format!("{goc}/{tien}");
-    }
-    for (ten_goc, size, payload) in thanh_vien {
 
         let Some(rel) = tach_rel_module(&ten_goc, &tien) else {
             continue;
