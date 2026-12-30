@@ -1230,14 +1230,6 @@ impl Codex {
                     id: format!("{ID}/{}", m["slug"].as_str().filter(|s| !s.is_empty())?),
                     nhan: m["display_name"].as_str().map(str::to_string),
                     kha_nang: vec!["chat".into()],
-                    // Mức suy nghĩ lấy nguyên thứ tự Codex công bố; không có thì trống.
-                    muc: m["supported_reasoning_levels"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|muc| muc["effort"].as_str().filter(|s| !s.is_empty()))
-                        .map(str::to_string)
-                        .collect(),
                 })
             })
             .collect();
@@ -1690,7 +1682,7 @@ impl NhaCungCapChat for Codex {
         let mut ds = ds;
         if !ds.is_empty() {
             let kha_nang = vec![ANH.into(), "anh_sua".into()];
-            ds.push(ThongTinModel { id: format!("{ID}/image"), nhan: Some("ChatGPT tạo ảnh".into()), kha_nang, muc: vec![] });
+            ds.push(ThongTinModel { id: format!("{ID}/image"), nhan: Some("ChatGPT tạo ảnh".into()), kha_nang });
         }
         ds
     }

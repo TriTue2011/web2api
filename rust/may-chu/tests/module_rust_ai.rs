@@ -49,7 +49,7 @@ impl NhaCungCapChat for AiGia {
         vec!["chat".into()]
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        vec![ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] }]
+        vec![ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()] }]
     }
     fn trang_thai_suc_khoe(&self) -> Option<Value> {
         Some(self.suc_khoe.lock().expect("khoá").clone())
@@ -339,7 +339,13 @@ async fn tu_van_hanh_bao_tai_khoan_hong_mot_lan() {
     for _ in 0..3 {
         lam(&st, "tuvanhanh.canh", "kiem_ngay", json!({})).await;
     }
+    // Không đọc được sức khoẻ thì chưa phải đã ổn; chỉ báo ổn khi thấy tài khoản dùng lại được.
     *xau.suc_khoe.lock().expect("khoá") = Value::Null;
+    for _ in 0..3 {
+        lam(&st, "tuvanhanh.canh", "kiem_ngay", json!({})).await;
+    }
+    assert_eq!(kenh.tin.lock().expect("khoá").len(), 1);
+    *xau.suc_khoe.lock().expect("khoá") = json!({"tai_khoan": [{"thu_tu": 1, "vai_tro": "du_phong"}, {"thu_tu": 0, "vai_tro": "dang_dung"}]});
     for _ in 0..3 {
         lam(&st, "tuvanhanh.canh", "kiem_ngay", json!({})).await;
     }

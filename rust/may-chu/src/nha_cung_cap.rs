@@ -42,8 +42,6 @@ pub struct ThongTinModel {
     pub id: String,
     pub nhan: Option<String>,
     pub kha_nang: Vec<String>,
-    /// Các mức suy nghĩ model nhận qua `reasoning_effort`; trống là không chọn được mức.
-    pub muc: Vec<String>,
 }
 
 /// Kết quả trả về của một lượt chat qua nhà cung cấp dựng sẵn.

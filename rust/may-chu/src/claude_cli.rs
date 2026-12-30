@@ -1418,7 +1418,6 @@ impl NhaCungCapChat for ClaudeCli {
             id: id.to_string(),
             nhan: id.to_string().into(),
             kha_nang: Default::default(),
-            muc: vec![],
         }).collect()
     }
 

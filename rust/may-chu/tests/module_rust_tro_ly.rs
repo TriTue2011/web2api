@@ -67,7 +67,7 @@ impl NhaCungCapChat for Ai {
         vec!["chat".into()]
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        vec![ThongTinModel { id: "gia/mot".into(), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] }]
+        vec![ThongTinModel { id: "gia/mot".into(), nhan: None, kha_nang: vec!["chat".into()] }]
     }
     fn trang_thai_suc_khoe(&self) -> Option<Value> {
         None
@@ -713,11 +713,15 @@ async fn cau_quen_lam_ngay_khong_hoi_ai_va_noi_sai_thi_thoi() {
     let thay = c.ai.cuoi();
     assert!(thay.contains("Gọi người nhắn là anh.") && thay.contains("đang: off") && thay.contains("Người dùng: bat den bep giup anh"), "{thay}");
     c.nha.tat_tay();
-    assert_eq!(c.nhan("chu", "Bật đèn bếp giúp anh!").await, "✅ Bật · Đèn bếp");
+    assert_eq!(c.nhan("chu", "Bat den bep giup anh!").await, "✅ Bật · Đèn bếp");
     assert_eq!((c.ai.so(), c.nha.da_lam().len()), (3, 4), "lần thứ tư không gọi AI");
+    // Quen câu không dấu chưa đủ để đoán câu có dấu (sân, sàn): câu có dấu vẫn hỏi AI.
+    c.nha.tat_tay();
+    assert_eq!(c.nhan("chu", "Bật đèn bếp giúp anh!").await, "Dạ em bật rồi ạ.\n✅ Bật · Đèn bếp");
+    assert_eq!((c.ai.so(), c.nha.da_lam().len()), (4, 5));
     // Người khác nói câu ấy thì không dùng thói quen của chủ nhà.
     c.nhan("me", "bat den bep giup anh").await;
-    assert_eq!(c.nha.da_lam().len(), 4, "người nhà chưa được mở module nào");
+    assert_eq!(c.nha.da_lam().len(), 5, "người nhà chưa được mở module nào");
     // Nói sai thì ghi bài học và câu đó phải hỏi AI trở lại.
     c.ai.dat(|_, _| json!({"bai_hoc": "Câu này là đèn ngoài sân", "tra_loi": "Dạ em nhớ rồi."}));
     assert_eq!(c.nhan("chu", "sai rồi, đèn ngoài sân cơ").await, "Dạ em nhớ rồi.\n📝 Lần sau: Câu này là đèn ngoài sân");

@@ -51,8 +51,8 @@ impl NhaCungCapChat for Gia {
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
         vec![
-            ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] },
-            ThongTinModel { id: format!("{}/ve", self.ten), nhan: None, kha_nang: vec!["anh".into()], muc: vec![] },
+            ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()] },
+            ThongTinModel { id: format!("{}/ve", self.ten), nhan: None, kha_nang: vec!["anh".into()] },
         ]
     }
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {

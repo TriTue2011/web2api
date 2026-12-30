@@ -2625,7 +2625,6 @@ async fn thu_chat_dung_san_tra_sse_khong_bao_thanh_cong() {
                 id: "nho".into(),
                 nhan: None,
                 kha_nang: vec!["chat".into()],
-                muc: vec![],
             }]
         }
 

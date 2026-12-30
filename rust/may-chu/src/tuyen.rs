@@ -176,14 +176,6 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
                         Value::String(crate::kho::bo_nhan_muc(nhan, muc_chon)),
                     );
                 }
-                // Mục nhóm công bố các mức của nhóm, thấp tới cao như
-                // `gom` ở trang quản trị; mục lẻ đã gắn `muc` ở dưới.
-                obj.insert(
-                    "muc".to_string(),
-                    Value::Array(
-                        cac_muc.iter().rev().map(|m| Value::String(m.to_string())).collect(),
-                    ),
-                );
                 if mac_dinh_ids.contains(goc_day.as_str())
                     || cac_muc.iter().any(|m| mac_dinh_ids.contains(format!("{goc_day}-{m}").as_str()))
                 {
@@ -208,7 +200,6 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             if let Some(ref nhan) = muc.nhan {
                 obj.insert("nhan".to_string(), Value::String(nhan.clone()));
             }
-
             if mac_dinh_ids.contains(full_id.as_str()) {
                 obj.insert("mac_dinh".to_string(), Value::Bool(true));
             }
