@@ -147,18 +147,53 @@ pub fn tu_dia(cau_hinh: &CauHinh, v: &Map<String, Value>) -> Result<Arc<dyn NhaC
 }
 
 /// Kiểm lúc cài: gọi thật bằng từng khoá, câu hỏi không tốn tiền. `cu` là cấu hình đang lưu.
-pub async fn kiem(cau_hinh: &CauHinh, cu: &Map<String, Value>, moi: &Map<String, Value>) -> KetQuaKiem {
+/// `khoa_tu_go` là khoá quản trị tự gõ trong thân yêu cầu (không tính «giu»),
+/// vì tới đây khoá đã lưu đã trộn vào `moi` nên không đoán lại được.
+pub async fn kiem(cau_hinh: &CauHinh, cu: &Map<String, Value>, moi: &Map<String, Value>, khoa_tu_go: &[String]) -> KetQuaKiem {
     let mut tung_khoa = Vec::new();
     let khoa_cu = khoa_trong(cu);
-    // Chỉ đổi tên tự đặt của cùng một máy chủ tự khai thì khoá vẫn là của máy đó.
-    let tu_khai = |v: &Map<String, Value>| v.get("nha_cung_cap").and_then(Value::as_str).is_some_and(|n| n.starts_with("custom:"));
-    let cung_may = tu_khai(cu) && tu_khai(moi) && cu.get("base_url").is_some_and(|b| Some(b) == moi.get("base_url"));
-    let doi_nha = !cung_may && cu.get("nha_cung_cap").is_some_and(|n| Some(n) != moi.get("nha_cung_cap"));
+    // Nơi nhận khoá là nhà cung cấp kèm địa chỉ máy chủ thực sự dùng,
+    // chuẩn hoá như CauHinhAnh::doc: thiếu nhà cung cấp là gemini mặc
+    // định, gemini/sdwebui cũng nhận base_url nên đổi proxy của chúng
+    // là đổi nơi. Chỉ đổi tên tự đặt của cùng một máy tự khai thì khoá
+    // vẫn là của máy đó.
+    let noi = |v: &Map<String, Value>| -> (String, Option<String>) {
+        let chu = |k: &str| v.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let ma = chu("nha_cung_cap").unwrap_or("gemini").to_string();
+        let khai = chu("base_url");
+        let dc = match ma.as_str() {
+            "gemini" => khai.map(|b| {
+                chuan_hoa_base_xai(b.trim_end_matches('/').trim_end_matches("/v1beta"), "")
+                    .map(|b| b.trim_end_matches("/v1").to_string())
+                    .unwrap_or_else(|| b.to_string())
+            }),
+            "sdwebui" => khai.map(|b| {
+                chuan_hoa_base_xai(b, "")
+                    .map(|b| b.trim_end_matches("/v1").to_string())
+                    .unwrap_or_else(|| b.to_string())
+            }),
+            m if m.starts_with("custom:") => {
+                khai.map(|b| chuan_hoa_base_xai(b, "").unwrap_or_else(|| b.to_string()))
+            }
+            _ => None,
+        };
+        (ma, dc)
+    };
+    let (ma_cu, dc_cu) = noi(cu);
+    let (ma_moi, dc_moi) = noi(moi);
+    let cung_may = ma_cu.starts_with("custom:")
+        && ma_moi.starts_with("custom:")
+        && dc_cu.is_some()
+        && dc_cu == dc_moi;
+    let doi_nha = !cung_may && (ma_cu != ma_moi || dc_cu != dc_moi);
     let mut moi = moi.clone();
     let mut khoa = khoa_trong(&moi);
     if doi_nha {
-        // Khoá của nơi cũ không bao giờ đúng ở nơi mới: gửi đi chỉ làm lộ khoá.
-        khoa.retain(|k| !khoa_cu.contains(k));
+        // Đổi nơi cung cấp hoặc đổi địa chỉ: chỉ giữ khoá quản trị tự gõ
+        // (kể cả gõ lại đúng khoá cũ), bỏ mọi khoá còn lại để khoá của
+        // nơi cũ không bị gửi sang nơi mới. Máy tự khai không còn khoá
+        // nào thì vẫn kiểm không kèm khoá ở dưới.
+        khoa.retain(|k| khoa_tu_go.contains(k));
     }
     moi.insert("api_key".into(), json!(""));
     moi.insert("api_keys".into(), json!(khoa));
@@ -214,21 +249,66 @@ impl AnhAi {
             return;
         }
         rt.spawn(async move {
-            let khoa = me.cac_khoa().into_iter().next().unwrap_or_default();
-            let ds: Vec<ThongTinModel> = Phien { m: &me, khoa: &khoa }
-                .models()
-                .await
-                .into_iter()
-                .map(|(ten, sua)| ThongTinModel {
-                    id: format!("{}/{ten}", me.cfg.ma),
-                    nhan: None,
-                    kha_nang: if sua { vec!["anh".into(), "anh_sua".into()] } else { vec!["anh".into()] },
-                })
-                .collect();
-            let mut tt = me.khoa_tt();
-            let cu = tt.models.take().map(|x| x.1).unwrap_or_default();
-            tt.models = Some((Instant::now(), if ds.is_empty() { cu } else { ds }));
-            tt.dang_lay_models = false;
+            // Lấy danh sách model không được ăn lượt xoay khoá của lượt vẽ kế tiếp.
+            let mut cac_khoa: Vec<String> = {
+                let (now, tt) = (bay_gio(), me.khoa_tt());
+                me.cfg.khoa.iter().filter(|k| tt.nghi.get(*k).is_none_or(|(het, _)| *het <= now)).cloned().collect()
+            };
+            if cac_khoa.is_empty() {
+                // Mọi khoá đang nghỉ vẫn thử danh mục công khai bằng khoá rỗng.
+                cac_khoa.push(String::new());
+            }
+            let ma_nha = me.cfg.ma.clone();
+            let doi = |ds: Vec<(String, bool)>| -> Vec<ThongTinModel> {
+                ds.into_iter()
+                    .map(|(ten, sua)| ThongTinModel {
+                        id: format!("{ma_nha}/{ten}"),
+                        nhan: None,
+                        kha_nang: if sua { vec!["anh".into(), "anh_sua".into()] } else { vec!["anh".into()] },
+                    })
+                    .collect()
+            };
+            let mut mot_phan: Option<Vec<ThongTinModel>> = None;
+            let mut day_du = false;
+            for khoa in cac_khoa {
+                let (ds, loi) = match (Phien { m: &me, khoa: &khoa }).models().await {
+                    Ok(kq) => kq,
+                    Err(LoiNha::Khoa { .. } | LoiNha::Chan403 { .. }) => continue,
+                    Err(_) => break,
+                };
+                if let Some(loi) = loi {
+                    // Lấy được một phần: giữ lại, khoá hỏng thì thử khoá kế
+                    // để lấy đủ, lỗi khác thì dừng và công bố phần đã có.
+                    if mot_phan.is_none() {
+                        mot_phan = Some(doi(ds));
+                    }
+                    if matches!(loi, LoiNha::Khoa { .. } | LoiNha::Chan403 { .. }) {
+                        continue;
+                    }
+                    break;
+                }
+                let ds = doi(ds);
+                let mut tt = me.khoa_tt();
+                let giu_cu = ds.is_empty() && tt.models.as_ref().is_some_and(|(_, cu)| !cu.is_empty());
+                if !giu_cu {
+                    tt.models = Some((Instant::now(), ds));
+                }
+                drop(tt);
+                day_du = true;
+                break;
+            }
+            if !day_du && let Some(ds) = mot_phan {
+                // Chưa có danh sách cũ thì công bố phần lấy được, nhưng
+                // không ghi mốc thành công đầy đủ để lượt sau lấy lại.
+                let mut tt = me.khoa_tt();
+                if tt.models.as_ref().is_none_or(|(_, cu)| cu.is_empty()) {
+                    let moc = Instant::now()
+                        .checked_sub(Duration::from_secs(DEM_GIAY + 1))
+                        .unwrap_or_else(Instant::now);
+                    tt.models = Some((moc, ds));
+                }
+            }
+            me.khoa_tt().dang_lay_models = false;
         });
     }
 
@@ -256,13 +336,13 @@ impl AnhAi {
         LoiApi::new(tra, cau, Some(loai), Some(code)).voi_tieu_de("Retry-After", con.to_string())
     }
 
-    async fn ve_mot_luot(&self, yc: &YeuCau) -> Result<Vec<Vec<u8>>, LoiApi> {
+    async fn ve_mot_luot(&self, yc: &YeuCau, chon_kich: bool, da_tai: &mut Vec<Vec<u8>>) -> Result<(Vec<Vec<u8>>, Option<LoiApi>), LoiApi> {
         // Khoá nhận 403 không mã trong lượt này: chưa ghi nghỉ, chờ biết khoá khác vẽ được không.
         let mut nghi_403: Vec<(String, f64)> = Vec::new();
         let mut loi_403: Option<LoiApi> = None;
         let mut co_khoa_nghi = false;
         for khoa in self.cac_khoa() {
-            match (Phien { m: self, khoa: &khoa }).ve(yc).await {
+            match (Phien { m: self, khoa: &khoa }).ve(yc, chon_kich, da_tai).await {
                 Ok(anh) => {
                     let mut tt = self.khoa_tt();
                     tt.nghi.remove(&khoa);
@@ -270,7 +350,16 @@ impl AnhAi {
                         tracing::warn!(module = ID, khoa = %nhan_khoa(&k), "khoá ảnh tạm nghỉ (403 trong khi khoá khác vẽ được)");
                         tt.nghi.insert(k, (bay_gio() + nghi, 403));
                     }
-                    return Ok(anh);
+                    return Ok((anh, None));
+                }
+                Err(LoiNha::MotPhan { anh, loi }) => {
+                    // Khoá này đã vẽ được một phần: khoá 403 trước đó cũng ghi nghỉ như nhánh Ok.
+                    let mut tt = self.khoa_tt();
+                    tt.nghi.remove(&khoa);
+                    for (k, nghi) in nghi_403 {
+                        tt.nghi.insert(k, (bay_gio() + nghi, 403));
+                    }
+                    return Ok((anh, Some(loi)));
                 }
                 Err(LoiNha::Dung(e)) => return Err(e),
                 Err(LoiNha::Chan403 { loi, nghi }) => {
@@ -291,7 +380,7 @@ impl AnhAi {
         }
     }
 
-    async fn ve(&self, mut yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
+    async fn ve(&self, mut yc: YeuCau, chon_kich: bool) -> Result<PhanHoiTho, LoiApi> {
         let _cho = self.cho.try_acquire().map_err(|_| {
             LoiApi::new(429, "Đang vẽ quá nhiều ảnh cùng lúc. Thử lại sau ít giây.", Some("rate_limit_error"), Some("too_many_image_jobs")).voi_tieu_de("Retry-After", "5".to_string())
         })?;
@@ -301,16 +390,31 @@ impl AnhAi {
         let het = tokio::time::Instant::now() + self.cfg.het_gio;
         while anh.len() < tong {
             yc.so = (tong - anh.len()) as u32;
-            let kq = tokio::time::timeout_at(het, self.ve_mot_luot(&yc)).await.unwrap_or_else(|_| {
-                Err(LoiApi::new(504, format!("{} vẽ quá {} giây chưa xong.", self.cfg.ten, self.cfg.het_gio.as_secs()), Some("api_error"), Some("timeout")))
-            });
+            // Giữ ảnh ngoài lượt bị huỷ khi hết hạn, không rút ngắn thời gian tải.
+            let mut da_tai = Vec::new();
+            let kq = match tokio::time::timeout_at(het, self.ve_mot_luot(&yc, chon_kich, &mut da_tai)).await {
+                Ok(kq) => kq,
+                Err(_) => {
+                    anh.extend(da_tai);
+                    Err(LoiApi::new(504, format!("{} vẽ quá {} giây chưa xong.", self.cfg.ten, self.cfg.het_gio.as_secs()), Some("api_error"), Some("timeout")))
+                }
+            };
             match kq {
-                Ok(moi) if moi.is_empty() => return Err(LoiApi::new(502, format!("{} không trả ảnh nào.", self.cfg.ten), Some("api_error"), Some("no_image"))),
-                Ok(moi) => anh.extend(moi),
+                Ok((moi, _)) if moi.is_empty() => return Err(LoiApi::new(502, format!("{} không trả ảnh nào.", self.cfg.ten), Some("api_error"), Some("no_image"))),
+                Ok((moi, Some(e))) => {
+                    anh.extend(moi);
+                    if anh.len() < tong {
+                        thieu = Some(format!("Chỉ vẽ được {}/{tong} ảnh: {}", anh.len(), e.thong_diep));
+                    }
+                    break;
+                }
+                Ok((moi, None)) => anh.extend(moi),
                 Err(e) if anh.is_empty() => return Err(e),
-                // Các ảnh đã vẽ đã tính tiền: trả về kèm lời báo thiếu, không bỏ đi.
+                // Các ảnh đã vẽ đã tính tiền: trả về kèm lời báo thiếu nếu chưa đủ số ảnh.
                 Err(e) => {
-                    thieu = Some(format!("Chỉ vẽ được {}/{tong} ảnh: {}", anh.len(), e.thong_diep));
+                    if anh.len() < tong {
+                        thieu = Some(format!("Chỉ vẽ được {}/{tong} ảnh: {}", anh.len(), e.thong_diep));
+                    }
                     break;
                 }
             }
@@ -353,11 +457,19 @@ impl NhaCungCapChat for AnhAi {
     }
 
     fn goi_kha_nang<'a>(&'a self, _kha_nang: &'a str, than: &'a Value) -> BoxFutureTho<'a> {
-        Box::pin(async move { self.ve(yeu_cau::tu_json(than, TIEN_TO, &self.cfg.ma)?).await })
+        Box::pin(async move {
+            let yc = yeu_cau::tu_json(than, TIEN_TO, &self.cfg.ma)?;
+            let chon_kich = yc.kich.is_some() && than["size"].as_str().is_some_and(|s| !s.trim().is_empty() && s.trim() != "auto");
+            self.ve(yc, chon_kich).await
+        })
     }
 
     fn goi_kha_nang_tep<'a>(&'a self, _kha_nang: &'a str, yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
-        Box::pin(async move { self.ve(yeu_cau::tu_tep(yc, TIEN_TO, &self.cfg.ma)?).await })
+        Box::pin(async move {
+            let yc = yeu_cau::tu_tep(yc, TIEN_TO, &self.cfg.ma)?;
+            let chon_kich = yc.kich.is_some();
+            self.ve(yc, chon_kich).await
+        })
     }
 
     fn trang_thai_suc_khoe(&self) -> Option<Value> {

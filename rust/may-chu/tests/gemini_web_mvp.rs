@@ -1291,11 +1291,17 @@ async fn khong_stream_tra_ban_cuoi_khi_gemini_sua_doan_da_viet() {
     }
 }
 
-/// Đường stream không rút lại được chữ đã gửi, nên giữ cách cũ: phát tiếp từ chỗ bắt đầu khác.
+/// Đường stream giữ nguyên chữ đã phát và báo lỗi khi Gemini sửa đoạn đó.
 #[tokio::test]
-async fn stream_van_phat_tiep_tu_cho_khac_khi_gemini_sua() {
+async fn stream_bao_loi_khi_gemini_sua_phan_da_phat() {
     let (ma, b) = hoi_mot_cau("sua-stream", &["sua:Xin chào Lan|Xin chào Mai!"], true).await;
+    let cac_khung = phan_tich_sse(&b);
     let chu: Vec<String> =
-        phan_tich_sse(&b).iter().filter_map(|e| e["choices"][0]["delta"]["content"].as_str().map(str::to_string)).collect();
-    assert_eq!((ma, chu), (StatusCode::OK, vec!["Xin chào Lan".to_string(), "Mai!".into()]));
+        cac_khung.iter().filter_map(|e| e["choices"][0]["delta"]["content"].as_str().map(str::to_string)).collect();
+    assert_eq!((ma, chu), (StatusCode::OK, vec!["Xin chào Lan".to_string()]));
+    let cuoi = cac_khung.iter().rev().find(|e| e.as_str() != Some("[DONE]")).expect("khung cuối");
+    assert!(
+        cuoi["error"]["message"].as_str().is_some_and(|s| !s.trim().is_empty()),
+        "luồng phải kết thúc bằng thông báo lỗi khi Gemini sửa chữ đã phát"
+    );
 }

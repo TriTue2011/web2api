@@ -530,6 +530,32 @@ fn doc_cpu_tien_trinh_giay(tep: &Path) -> Option<f64> {
     Some(utime.saturating_add(stime) as f64 / CLK_TCK_MAC_DINH)
 }
 
+fn mau_cpu_tien_trinh() -> (Option<f64>, Instant) {
+    (doc_cpu_tien_trinh_giay(Path::new(PROC_SELF_STAT)), Instant::now())
+}
+
+fn tinh_cpu_tien_trinh(
+    (d, td): (Option<f64>, Instant),
+    (c, tc): (Option<f64>, Instant),
+) -> (Option<f64>, f64) {
+    let cua_so = tc.duration_since(td).as_secs_f64().max(0.01);
+    let cpu = match (d, c) {
+        (Some(d), Some(c)) => Some(round1(100.0 * (c - d).max(0.0) / cua_so)),
+        _ => None,
+    };
+    (cpu, cua_so)
+}
+
+#[test]
+fn cpu_tien_trinh_tinh_ca_thoi_gian_cho_doc_mau_cuoi() {
+    let dau = Instant::now();
+    let het_ngu = dau + Duration::from_secs(2);
+    let cuoi = het_ngu + Duration::from_secs(1);
+    let (cpu, cua_so) = tinh_cpu_tien_trinh((Some(5.0), dau), (Some(8.0), cuoi));
+    assert_eq!(cua_so, 3.0);
+    assert_eq!(cpu, Some(100.0));
+}
+
 fn tim_thu_muc_cgroup(ten: &str, goc: &Path, sau_toi_da: usize) -> Option<PathBuf> {
     if ten.is_empty() || !goc.is_dir() {
         return None;
@@ -571,6 +597,17 @@ fn tim_thu_muc_cgroup(ten: &str, goc: &Path, sau_toi_da: usize) -> Option<PathBu
     None
 }
 
+fn thu_muc_cgroup_dich_vu(dv: &[String], goc: &Path) -> Vec<Option<PathBuf>> {
+    let mut ps = Vec::new();
+    for ten in dv {
+        let p = tim_thu_muc_cgroup(ten, goc, 4);
+        if p.is_none() || !ps.contains(&p) {
+            ps.push(p);
+        }
+    }
+    ps
+}
+
 #[test]
 fn tim_cgroup_dung_ten_dich_vu() {
     let goc = std::env::temp_dir().join(format!("w2a-cgroup-ten-{}", std::process::id()));
@@ -586,6 +623,36 @@ fn tim_cgroup_dung_ten_dich_vu() {
     }
     fs::remove_dir_all(goc.join("camera.service")).unwrap();
     assert_eq!(tim_thu_muc_cgroup("camera", &goc, 4), None);
+    fs::remove_dir_all(goc).unwrap();
+}
+
+#[test]
+fn do_cgroup_khong_cong_trung_va_giu_dich_vu_thieu() {
+    let goc = std::env::temp_dir().join(format!("w2a-cgroup-trung-{}", std::process::id()));
+    let p = goc.join("camera.service");
+    fs::create_dir_all(&p).unwrap();
+    fs::write(p.join("memory.current"), "104857600").unwrap();
+    fs::write(p.join("cpu.stat"), "usage_usec 200000").unwrap();
+    let mut dv = vec!["camera".to_owned(), "camera.service".to_owned()];
+    for thieu in [false, true] {
+        if thieu {
+            dv.push("dich-vu-thieu".to_owned());
+        }
+        let ps = thu_muc_cgroup_dich_vu(&dv, &goc);
+        let dau: Vec<_> = ps
+            .iter()
+            .map(|p| p.as_deref().and_then(|p| mau_cgroup(p).1))
+            .collect();
+        let muc = do_cgroup(&ps, &dau);
+        assert_eq!(muc["ram_mb"], json!(100.0));
+        if thieu {
+            assert_eq!(muc["nguon"], json!("do_mot_phan"));
+            assert!(muc["cpu_pct"].is_null());
+        } else {
+            assert_eq!(muc["nguon"], json!("do"));
+            assert_eq!(muc["cpu_pct"], json!(0.0));
+        }
+    }
     fs::remove_dir_all(goc).unwrap();
 }
 
@@ -613,6 +680,11 @@ fn mau_cgroup(thu_muc: &Path) -> (Option<u64>, Option<(u64, Instant)>) {
     (ram, cpu.map(|us| (us, Instant::now())))
 }
 
+fn tinh_cpu_cgroup((cd, td): (u64, Instant), (cc, tc): (u64, Instant)) -> Option<f64> {
+    let delta = cc.checked_sub(cd)? as f64;
+    Some(100.0 * delta / 1_000_000.0 / tc.duration_since(td).as_secs_f64())
+}
+
 fn do_cgroup(ps: &[Option<PathBuf>], dau: &[Option<(u64, Instant)>]) -> Value {
     let mut ram_tong = 0.0;
     let mut cpu_tong = 0.0;
@@ -626,9 +698,10 @@ fn do_cgroup(ps: &[Option<PathBuf>], dau: &[Option<(u64, Instant)>]) -> Value {
             so_ram += 1;
             ram_tong += ram_byte as f64 / MB;
         }
-        if let (Some((cd, td)), Some((cc, tc))) = (cpu_d, cpu_c) {
-            let delta = cc.saturating_sub(cd) as f64;
-            cpu_tong += 100.0 * delta / 1_000_000.0 / tc.duration_since(td).as_secs_f64();
+        if let (Some(d), Some(c)) = (cpu_d, cpu_c)
+            && let Some(cpu) = tinh_cpu_cgroup(d, c)
+        {
+            cpu_tong += cpu;
             so_cpu += 1;
         }
     }
@@ -646,6 +719,32 @@ fn do_cgroup(ps: &[Option<PathBuf>], dau: &[Option<(u64, Instant)>]) -> Value {
         "rieng": true,
         "goc": "cgroup",
     })
+}
+
+#[test]
+fn cpu_cgroup_bo_mau_khi_bo_dem_giam() {
+    let goc = std::env::temp_dir().join(format!("w2a-cgroup-giam-{}", std::process::id()));
+    fs::create_dir_all(&goc).unwrap();
+    fs::write(goc.join("memory.current"), "1048576").unwrap();
+    fs::write(goc.join("cpu.stat"), "usage_usec 5000000").unwrap();
+    let dau = mau_cgroup(&goc).1;
+    fs::write(goc.join("cpu.stat"), "usage_usec 200000").unwrap();
+    let muc = do_cgroup(&[Some(goc.clone())], &[dau]);
+    assert_eq!(muc["ram_mb"], json!(1.0));
+    assert!(muc["cpu_pct"].is_null());
+    assert_eq!(muc["nguon"], json!("do_mot_phan"));
+    fs::remove_dir_all(goc).unwrap();
+}
+
+#[test]
+fn cpu_cgroup_hai_khoang_do_co_moc_co_dinh() {
+    let luc = Instant::now();
+    let dau = (1_000_000, luc);
+    let cuoi = (6_000_000, luc + Duration::from_secs(5));
+    let dau_khac = (3_000_000, luc + Duration::from_secs(1));
+    let cuoi_khac = (5_000_000, luc + Duration::from_secs(3));
+    assert_eq!(tinh_cpu_cgroup(dau, cuoi), Some(100.0));
+    assert_eq!(tinh_cpu_cgroup(dau_khac, cuoi_khac), Some(100.0));
 }
 
 #[test]
@@ -858,10 +957,7 @@ async fn xu_ly_do_tai_nguyen(State(state): State<AppState>, req: Request) -> Res
                 })
                 .unwrap_or_default();
             if !dv.is_empty() {
-                let ps: Vec<Option<PathBuf>> = dv
-                    .iter()
-                    .map(|ten| tim_thu_muc_cgroup(ten, goc_cg, 4_usize))
-                    .collect();
+                let ps = thu_muc_cgroup_dich_vu(&dv, goc_cg);
                 let dau_cpu = ps
                     .iter()
                     .map(|p_opt| p_opt.as_deref().and_then(|p| mau_cgroup(p).1))
@@ -870,7 +966,7 @@ async fn xu_ly_do_tai_nguyen(State(state): State<AppState>, req: Request) -> Res
                 cg_dau.insert(mid.clone(), dau_cpu);
             }
         }
-        let cpu_dau = doc_cpu_tien_trinh_giay(Path::new(PROC_SELF_STAT));
+        let cpu_dau = mau_cpu_tien_trinh();
         (luc, catalog, tu_xa, chi_phi, thu_muc_dv, cg_dau, cpu_dau, gpu)
     })
     .await;
@@ -886,17 +982,12 @@ async fn xu_ly_do_tai_nguyen(State(state): State<AppState>, req: Request) -> Res
         .into_response();
     };
 
-    let t0 = Instant::now();
     tokio::time::sleep(Duration::from_secs_f64(cua_so_yeu_cau)).await;
-    let cua_so = t0.elapsed().as_secs_f64().max(0.01);
 
     let cau_hinh_cuoi = state.cau_hinh.clone();
     let kq_cuoi = tokio::task::spawn_blocking(move || {
-        let cpu_cuoi = doc_cpu_tien_trinh_giay(Path::new(PROC_SELF_STAT));
-        let cpu_loi_pct = match (cpu_dau, cpu_cuoi) {
-            (Some(d), Some(c)) => Some(round1(100.0 * (c - d).max(0.0) / cua_so)),
-            _ => None,
-        };
+        let cpu_cuoi = mau_cpu_tien_trinh();
+        let (cpu_loi_pct, cua_so) = tinh_cpu_tien_trinh(cpu_dau, cpu_cuoi);
         let vmrss = doc_vmrss_mb(Path::new(PROC_SELF_STATUS));
         let (ram_may_tong, _) = doc_ram_may_theo_cau_hinh(&cau_hinh_cuoi);
 
