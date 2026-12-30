@@ -403,42 +403,17 @@ fn trich_chuoi_json(s: &str, tu: usize) -> Option<String> {
     let colon = s[tu..].find(':')? + tu;
     let q1 = s[colon + 1..].find('"')? + colon + 1;
     let mut out = String::new();
-    let mut chars = s[q1 + 1..].chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                'u' => {
-                    let doc4 = |chars: &mut std::str::Chars<'_>| -> Option<u32> {
-                        let mut v = 0_u32;
-                        for _ in 0..4 {
-                            v = v * 16 + chars.next()?.to_digit(16)?;
-                        }
-                        Some(v)
-                    };
-                    let mut cp = doc4(&mut chars)?;
-                    if (0xD800..0xDC00).contains(&cp) {
-                        // Cặp thay thế (surrogate pair).
-                        if chars.next()? != '\\' || chars.next()? != 'u' {
-                            return None;
-                        }
-                        let lo = doc4(&mut chars)?;
-                        if !(0xDC00..0xE000).contains(&lo) {
-                            return None;
-                        }
-                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                    }
-                    out.push(char::from_u32(cp)?);
-                }
-                c @ ('"' | '\\' | '/') => out.push(c),
-                _ => return None,
-            },
-            _ => out.push(ch),
+    let mut escaped = false;
+    for ch in s[q1 + 1..].chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some(out);
+        } else {
+            out.push(ch);
         }
     }
     None
@@ -467,8 +442,7 @@ pub(super) fn ghi_goi_v2<W: Write>(mat_khau: &str, ds_tep: &[TepNguon<'_>], ra: 
         if tep.duong_dan_tuong_doi == "manifest.json" {
             return Err(LoiGoi::NoiDung("tên tệp trùng manifest.json".into()));
         }
-        // Cùng quy tắc với bộ đọc: trùng không phân biệt hoa thường thì từ chối ngay khi ghi.
-        if !da_thay.insert(rel_chuan.to_string_lossy().to_lowercase()) {
+        if !da_thay.insert(rel_chuan) {
             return Err(LoiGoi::NoiDung("trùng đường dẫn trong gói".into()));
         }
         let meta = fs::symlink_metadata(tep.duong_dan_thuc).map_err(LoiGoi::Dia)?;
@@ -574,34 +548,6 @@ impl<R: Read> Read for LuongDocGiaiMa<R> {
     }
 }
 
-/// Thư mục khôi phục chỉ chủ sở hữu đi qua được (0700 trên Unix).
-fn tao_thu_muc_rieng(duong: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut b = fs::DirBuilder::new();
-        b.recursive(true).mode(0o700);
-        match b.create(duong) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            Err(e) => Err(e),
-        }
-    }
-    #[cfg(not(unix))]
-    fs::create_dir_all(duong)
-}
-
-/// Tệp khôi phục chỉ chủ sở hữu đọc được (0600 trên Unix), kể cả bí mật module.
-fn tao_tep_rieng(duong: &Path) -> io::Result<File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(duong)
-    }
-    #[cfg(not(unix))]
-    File::create(duong)
-}
-
 fn mo_goi_v2_noi_bo<R: Read>(mat_khau: &str, vao: R, thu_muc_dich: &Path, tran_tong_co: u64) -> Result<(), LoiGoi> {
     let doc_ma = DocMa::moi(vao, mat_khau).map_err(LoiGoi::from)?;
     // Bọc `DocMa` để mọi lỗi đọc/giải mã ở tầng giải mã (sai mật khẩu, sửa byte, cắt cụt, đổi chỗ khúc) luôn quy về `KhongMoDuoc`.
@@ -647,9 +593,9 @@ fn mo_goi_v2_noi_bo<R: Read>(mat_khau: &str, vao: R, thu_muc_dich: &Path, tran_t
 
         let dich = thu_muc_dich.join(&rel_path);
         if let Some(cha) = dich.parent() {
-            tao_thu_muc_rieng(cha).map_err(LoiGoi::Dia)?;
+            fs::create_dir_all(cha).map_err(LoiGoi::Dia)?;
         }
-        let mut f = tao_tep_rieng(&dich).map_err(LoiGoi::Dia)?;
+        let mut f = File::create(&dich).map_err(LoiGoi::Dia)?;
         let mut hasher = Sha256::new();
         let mut da_ghi = 0_u64;
         loop {

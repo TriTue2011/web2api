@@ -59,8 +59,6 @@ struct Tin {
     chu: String,
     /// Các máy tin này nói tới; rỗng là tin cảnh báo chung, không ghi vào máy nào.
     mac: Vec<String>,
-    /// Tin cảnh báo bão: gửi xong mới xoá trạng thái chờ trong sổ.
-    bao: bool,
 }
 
 /// Một lượt quét. Sổ hỏng thì dừng, không ghi đè.
@@ -146,8 +144,6 @@ fn ghi_vao_so(state: &AppState, thay: &ThayDuoc) -> Result<(Value, Option<Vec<St
     let la_bao = so["da_chot"] == true && moi.len() > (thay.may.len() / 2).max(5);
     if la_bao {
         so["tam_dung"] = json!(true);
-        // Lưu bền cảnh báo bão đang chờ để thử gửi lại dù đang tạm dừng.
-        so["bao_cho"] = json!(moi);
         let cau = format!("Phát hiện bão thiết bị ({} máy mới). Tạm dừng báo tự động.", moi.len());
         ghi_nhat_ky(state, "canh_bao", &cau, [("so_may_moi".to_string(), json!(moi.len()))].into());
     }
@@ -157,10 +153,7 @@ fn ghi_vao_so(state: &AppState, thay: &ThayDuoc) -> Result<(Value, Option<Vec<St
 
 fn soan_tin(state: &AppState, so: &Value, bao: Option<&Vec<String>>) -> Vec<Tin> {
     let cfg = &so["cau_hinh_bao"];
-    let bao_cho: Vec<String> = so["bao_cho"].as_array().into_iter().flatten()
-        .filter_map(|v| v.as_str().map(str::to_string)).collect();
-    let ds_bao: Option<Vec<String>> = bao.cloned().or_else(|| (!bao_cho.is_empty()).then_some(bao_cho));
-    if so["da_chot"] != true || cfg["bat"] != true || (so["tam_dung"] == true && ds_bao.is_none()) {
+    if so["da_chot"] != true || cfg["bat"] != true || (so["tam_dung"] == true && bao.is_none()) {
         return Vec::new();
     }
     let trong = Map::new();
@@ -171,12 +164,11 @@ fn soan_tin(state: &AppState, so: &Value, bao: Option<&Vec<String>>) -> Vec<Tin>
         if !kiem_tra_dich_hop_le(state, module, kenh_id) {
             continue;
         }
-        let mut them = |chu: String, mac: Vec<String>| ra.push(Tin { module: module.into(), kenh_id: kenh_id.into(), chu, mac, bao: false });
-        if let Some(moi) = &ds_bao {
+        let mut them = |chu: String, mac: Vec<String>| ra.push(Tin { module: module.into(), kenh_id: kenh_id.into(), chu, mac });
+        if let Some(moi) = bao {
             let mac = liet_ke(moi.iter().map(|m| che_mac(m)), moi.len(), ", ");
             let chu = "máy mới cùng vào mạng một lúc. Em tạm dừng báo từng máy để khỏi dồn tin; mở lại ở trang Mạng nhà. MAC";
-            ra.push(Tin { module: module.into(), kenh_id: kenh_id.into(),
-                chu: format!("Cảnh báo: {} {chu}: {mac}.", moi.len()), mac: moi.clone(), bao: true });
+            them(format!("Cảnh báo: {} {chu}: {mac}.", moi.len()), Vec::new());
             continue;
         }
         let khoa = khoa_dich(module, kenh_id);
@@ -235,9 +227,6 @@ fn ghi_ket_qua(state: &AppState, kq: &[(Tin, bool)]) -> Result<(), LoiApi> {
     let mut so = doc_so_raw(state)?;
     let bay_gio = ghi_iso_utc_secs(unix_now_secs());
     for (t, xong) in kq {
-        if t.bao && *xong {
-            so["bao_cho"] = json!([]);
-        }
         let khoa = khoa_dich(&t.module, &t.kenh_id);
         for mac in &t.mac {
             // Quản trị vừa xoá máy khỏi sổ thì thôi.
