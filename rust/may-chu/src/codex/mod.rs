@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::anh_ai::yeu_cau::{self, YeuCau};
-use crate::be_tai_khoan::{Be, LyDo, NghiViec, TOI_DA_MOI_LOAI};
+use crate::be_tai_khoan::{Be, LoiBe, LyDo, NghiViec, TOI_DA_MOI_LOAI};
 use crate::cau_hinh::CauHinh;
 use crate::chuyen_tiep_openai::{ds_khoa, ket_noi_ghim};
 use crate::crypto::BoGiaiMaKhoa;
@@ -154,6 +154,8 @@ enum LoiLamMoi {
     Chet(LyDo),
     /// Lỗi tạm (mạng, máy chủ OAuth, kho không ghi được): giữ nguyên tài khoản.
     Tam(String),
+    /// Đã đổi token (token đã bị tiêu thụ) nhưng chưa ghi được kho: không đổi lại, chỉ ghi lại kho.
+
     /// Bỏ qua tài khoản vừa tạm dừng, không thay lỗi của tài khoản trước.
     TamDung,
 }
@@ -244,6 +246,13 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
     let hat = ds_khoa(bi_mat.as_ref().and_then(|b| b.get("refresh_token")).unwrap_or(&Value::Null));
     let cx = Codex::khoi_tao(cau_hinh.clone(), da_cai, thay, kho_tk, hat);
     so.dang_ky(cx);
+}
+
+/// Lỗi riêng của đường đổi hạt giống: đã đổi token nhưng chưa ghi được kho
+/// thì không được đổi lại lần hai, khác hẳn lỗi làm mới thông thường.
+enum LoiDoiHat {
+    LamMoi(LoiLamMoi),
+    DaDoiChuaLuu(String),
 }
 
 /// Kết quả nhận phiên vào bể tài khoản.
@@ -467,13 +476,33 @@ impl Codex {
     }
 
     /// Chỉ ghi dấu đã dùng sau khi máy chủ cấp phiên.
-    async fn doi_mot_hat(&self, hat: &str) -> Result<&'static str, LoiLamMoi> {
-        let t = self.doi_refresh(hat, None).await?;
-        Ok(match self.nhan_token(&t).await {
+    async fn doi_mot_hat(&self, hat: &str) -> Result<&'static str, LoiDoiHat> {
+        // Cập nhật phiên, ghi dấu và lưu kho trong cùng một lần giữ tt.
+        let t = match self.doi_refresh(hat, None).await {
+            Ok(t) => t,
+            Err(LoiLamMoi::Chet(ld)) => {
+                let mut tt = self.khoa_tt();
+                tt.ghi_hat(hat, if ld == LyDo::TaiKhoanBiKhoa { "khoa:" } else { "chet:" });
+                let _ = self.luu(&mut tt);
+                return Err(LoiDoiHat::LamMoi(LoiLamMoi::Chet(ld)));
+            }
+            Err(e) => return Err(LoiDoiHat::LamMoi(e)),
+        };
+        let khoa = self.khoa_tt().cung_tai_khoan(&t).map(|tk| tk.khoa_lam_moi.clone());
+        let _giu = match &khoa {
+            Some(k) => Some(k.lock().await),
+            None => None,
+        };
+        let mut tt = self.khoa_tt();
+        let dau = match tt.them_hoac_cap_nhat(&t) {
             KetQuaNhan::DaNhan => "",
             KetQuaNhan::DaDay => "day:",
             KetQuaNhan::DaCo => "trung:",
-        })
+        };
+        tt.ghi_hat(hat, dau);
+        // Token đã đổi xong: lỗi ghi kho phải tách khỏi lỗi đổi token để bên gọi không đổi lại lần hai.
+        self.luu(&mut tt).map_err(LoiDoiHat::DaDoiChuaLuu)?;
+        Ok(dau)
     }
 
     /// Đổi các refresh token quản trị vừa dán thành tài khoản, mỗi token đúng một lần.
@@ -502,23 +531,25 @@ impl Codex {
             };
             let kq = self.doi_mot_hat(&hat).await;
             let mut tt = self.khoa_tt();
-            let dau = match kq {
-                Ok(dau) => dau,
-                Err(LoiLamMoi::Chet(ld)) => {
+            match kq {
+                // doi_mot_hat đã ghi_hat và luu trong cùng một lần giữ tt, không ghi dấu lại ở đây.
+                Ok(_dau) => {}
+                Err(LoiDoiHat::LamMoi(LoiLamMoi::Chet(ld))) => {
                     tracing::warn!(module = ID, ly_do = ld.thong_diep(), "refresh token dán vào không dùng được");
-                    if ld == LyDo::TaiKhoanBiKhoa { "khoa:" } else { "chet:" }
                 }
-                Err(LoiLamMoi::Tam(e)) => {
+                Err(LoiDoiHat::DaDoiChuaLuu(e)) => {
+                    tracing::warn!(module = ID, loi = %e, "đã đổi refresh token dán vào nhưng chưa ghi được kho, sẽ ghi lại sau");
+                    tt.hat_thu_lai = bay_gio().saturating_add(60);
+                    return;
+                }
+                Err(LoiDoiHat::LamMoi(LoiLamMoi::Tam(e))) => {
                     tracing::warn!(module = ID, loi = %e, "chưa đổi được refresh token dán vào, sẽ thử lại");
                     tt.hat_thu_lai = bay_gio().saturating_add(60);
                     return;
                 }
                 Err(_) => return,
-            };
-            tt.ghi_hat(&hat, dau);
-            if self.luu(&mut tt).is_err() {
-                return;
             }
+            drop(tt);
         }
     }
 
@@ -538,13 +569,11 @@ impl Codex {
             self.luu(&mut tt).map_err(|_| "Không ghi được kho tài khoản nên chưa đổi token này.".to_string())?;
         }
         let dau = self.doi_mot_hat(hat).await.map_err(|e| match e {
-            LoiLamMoi::Chet(ld) => ld.thong_diep().to_string(),
-            LoiLamMoi::TamDung => "Tài khoản đang tạm dừng.".into(),
-            LoiLamMoi::Tam(e) => format!("Chưa đổi được token, hãy thử lại: {e}"),
+            LoiDoiHat::LamMoi(LoiLamMoi::Chet(ld)) => ld.thong_diep().to_string(),
+            LoiDoiHat::LamMoi(LoiLamMoi::TamDung) => "Tài khoản đang tạm dừng.".into(),
+            LoiDoiHat::DaDoiChuaLuu(_) => "Đã đổi token nhưng chưa ghi được kho tài khoản.".into(),
+            LoiDoiHat::LamMoi(LoiLamMoi::Tam(e)) => format!("Chưa đổi được token, hãy thử lại: {e}"),
         })?;
-        let mut tt = self.khoa_tt();
-        tt.ghi_hat(hat, dau);
-        self.luu(&mut tt).map_err(|_| "Đã đổi token nhưng chưa ghi được kho tài khoản.".to_string())?;
         TrangThai::ket_qua_dau(dau)
     }
 
@@ -1534,10 +1563,9 @@ impl TrangThai {
             } else {
                 KetQuaNhan::DaDay
             };
-            // Không làm mất bản ghi kho cũ trong lần ghi tiếp theo.
-            if tu_kho {
-                self.ds.push(tk);
-            }
+            // Bể đầy vẫn giữ bản ghi (phiên mới không mất), chỉ báo DaDay/DaCo.
+            let _ = tu_kho;
+            self.ds.push(tk);
             return kq;
         }
         self.ds.push(tk);
@@ -1573,7 +1601,11 @@ impl TrangThai {
             tk.ap_token(t);
             let ma = tk.ma().to_string();
             self.be.xu_ly_xong(&ma);
-            return KetQuaNhan::DaNhan;
+            // Có trong ds chưa chắc đã trong bể: thử đưa vào, hết chỗ thì DaDay.
+            return match self.be.them(&ma) {
+                Ok(()) | Err(LoiBe::DaCo) => KetQuaNhan::DaNhan,
+                Err(LoiBe::DaDay) => KetQuaNhan::DaDay,
+            };
         }
         let ma = json!(format!("tk-{:016x}", rand::random::<u64>()));
         let mut tk = TaiKhoan {
