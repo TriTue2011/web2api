@@ -539,11 +539,12 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
     if let Some(m) = crate::v1_model_module::tim(state, &danh_tinh, &than) {
         return crate::v1_model_module::tra_loi(m, &danh_tinh, &than, stream, giu, nhip).await;
     }
-    let than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
+    let mut than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
         Ok(t) => t,
         Err(e) => return e.into_response(),
     };
 
+    snap.doi_model_trong_than(&mut than);
     let snap_rs = snap.thanh_snapshot_chon_model();
     let model_opt = than.get("model").and_then(|v| v.as_str()).map(str::to_string);
     let mut kq = chon_theo_model(&snap_rs, model_opt.as_deref(), None, &[]);
@@ -587,18 +588,11 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
         }
     };
 
-    if let Some(cd) = snap.model_cai_dat.get(&id)
-        && !cd.tat.is_empty()
-        && let Some(ref model_str) = model_opt
-        && let KetQuaChonModule::Loi {
-            ma,
-            code,
-            thong_diep,
-        } = chon_module_cho_model(&snap_rs, model_str, &cd.tat)
+    if let Some(model) = model_opt.as_deref()
+        && let Err((ma, code, thong_diep)) = snap.kiem_model_bat(&snap_rs, &id, model)
     {
         return LoiApi::new(ma, thong_diep, None, Some(code)).into_response();
     }
-
     if let Err(e) = kiem_tra_pham_vi(&danh_tinh, &["chat"], Some(&id), Some(&snap)) {
         return e.into_response();
     }
