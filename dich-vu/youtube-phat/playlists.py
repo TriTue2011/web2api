@@ -165,13 +165,8 @@ class PlaylistStore:
             return self._playlists
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
+        except (OSError, ValueError):
             data = {}
-        except (OSError, ValueError) as error:
-            # Tệp có mà không đọc/giải mã được thì báo lỗi và giữ _playlists
-            # là None để lần sau đọc lại; coi như rỗng rồi _save sẽ ghi đè
-            # mất toàn bộ playlist cũ.
-            raise PlaylistError("playlist_store_unreadable") from error
         playlists = []
         for entry in (data.get("playlists") if isinstance(data, dict) else None) or []:
             if not isinstance(entry, dict) or not PLAYLIST_ID.fullmatch(str(entry.get("id") or "")):
@@ -188,44 +183,11 @@ class PlaylistStore:
         self._playlists = playlists[:MAX_PLAYLISTS]
         return self._playlists
 
-    def _save(self, playlists):
+    def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"playlists": playlists}, ensure_ascii=False), encoding="utf-8")
+        temporary.write_text(json.dumps({"playlists": self._playlists}, ensure_ascii=False), encoding="utf-8")
         temporary.replace(self.path)
-
-    def _commit(self, playlists):
-        """Ghi tệp thành công rồi mới thay bộ nhớ đệm: ghi hỏng thì RAM vẫn
-        khớp tệp cũ, không để thay đổi dở dang hiện ra rồi mất khi khởi động lại."""
-        self._save(playlists)
-        self._playlists = playlists
-
-    def _replaced(self, playlist):
-        return [playlist if p["id"] == playlist["id"] else p for p in self._playlists]
-
-    @staticmethod
-    def _check_expected(item, expected):
-        """Bài ở vị trí lệnh trỏ tới phải đúng bài người dùng dự kiến.
-
-        `expected` là dict bài (có source/id) hoặc cặp (source, id); danh
-        sách đã đổi khiến vị trí trỏ sang bài khác thì từ chối thay vì
-        xoá/di chuyển nhầm. Thiếu `expected` (None hoặc không có khoá, như
-        thẻ và tích hợp cũ chỉ gửi vị trí) thì chạy theo vị trí như trước,
-        không từ chối; `expected` có mà sai kiểu thì từ chối."""
-        if expected is None:
-            return
-        if isinstance(expected, dict):
-            source, item_id = expected.get("source"), expected.get("id")
-            if not isinstance(source, str) or not isinstance(item_id, str):
-                raise PlaylistError("playlist_changed")
-            key = (source.strip().lower(), item_id.strip())
-        elif (isinstance(expected, (list, tuple)) and len(expected) == 2
-              and all(isinstance(v, str) for v in expected)):
-            key = (expected[0].strip().lower(), expected[1].strip())
-        else:
-            key = None
-        if key != _key(item):
-            raise PlaylistError("playlist_changed")
 
     def _find(self, playlist_id):
         playlist = next((p for p in self._load() if p["id"] == str(playlist_id or "")), None)
@@ -257,16 +219,13 @@ class PlaylistStore:
             clean, seen = [], set()
             for item in items:
                 item = normalize_item(item)
-                if item and _key(item) not in seen:
+                if item and _key(item) not in seen and len(clean) < MAX_ITEMS:
                     seen.add(_key(item))
                     clean.append(item)
-                    if len(clean) > MAX_ITEMS:
-                        # Không cắt bớt âm thầm: báo đầy trước khi ghi để
-                        # người dùng biết danh sách chưa được lưu đủ.
-                        raise PlaylistError("playlist_full")
             playlist = {"id": secrets.token_hex(6), "name": name, "created_at": now, "updated_at": now,
                         "source_url": _https_url(source_url), "items": clean}
-            self._commit([*playlists, playlist])
+            playlists.append(playlist)
+            self._save()
             return self._copy(playlist)
 
     def rename(self, playlist_id, name):
@@ -274,62 +233,56 @@ class PlaylistStore:
         if not name:
             raise PlaylistError("playlist_name_required")
         with self._lock:
-            playlist = self._copy(self._find(playlist_id))
+            playlist = self._find(playlist_id)
             playlist["name"], playlist["updated_at"] = name, int(time.time())
-            self._commit(self._replaced(playlist))
+            self._save()
             return self._copy(playlist)
 
     def delete(self, playlist_id):
         with self._lock:
             playlist = self._find(playlist_id)
-            self._commit([p for p in self._playlists if p["id"] != playlist["id"]])
+            self._playlists.remove(playlist)
+            self._save()
 
     def add(self, playlist_id, items):
         """Append songs not already in the playlist; returns (playlist, added count)."""
         with self._lock:
             playlist = self._find(playlist_id)
             seen = {_key(item) for item in playlist["items"]}
-            # Chuẩn hoá/lọc trùng cả lô và xét sức chứa trước khi đụng vào
-            # playlist: chạm trần giữa lô thì từ chối cả lô, không để phần
-            # đã nối nằm lại trong RAM mà chưa lưu.
-            new_items = []
+            added = 0
             for item in items:
                 item = normalize_item(item)
                 if not item or _key(item) in seen:
                     continue
-                seen.add(_key(item))
-                new_items.append(item)
-                if len(playlist["items"]) + len(new_items) > MAX_ITEMS:
+                if len(playlist["items"]) >= MAX_ITEMS:
                     raise PlaylistError("playlist_full")
-            if not new_items:
-                return self._copy(playlist), 0
-            updated = self._copy(playlist)
-            updated["items"] = [*playlist["items"], *new_items]
-            updated["updated_at"] = int(time.time())
-            self._commit(self._replaced(updated))
-            return self._copy(updated), len(new_items)
+                seen.add(_key(item))
+                playlist["items"].append(item)
+                added += 1
+            if added:
+                playlist["updated_at"] = int(time.time())
+                self._save()
+            return self._copy(playlist), added
 
-    def remove(self, playlist_id, index, expected=None):
+    def remove(self, playlist_id, index):
         with self._lock:
-            playlist = self._copy(self._find(playlist_id))
+            playlist = self._find(playlist_id)
             if not isinstance(index, int) or not 0 <= index < len(playlist["items"]):
                 raise PlaylistError("invalid_playlist_index")
-            self._check_expected(playlist["items"][index], expected)
             del playlist["items"][index]
             playlist["updated_at"] = int(time.time())
-            self._commit(self._replaced(playlist))
+            self._save()
             return self._copy(playlist)
 
-    def move(self, playlist_id, index, to, expected=None):
+    def move(self, playlist_id, index, to):
         with self._lock:
-            playlist = self._copy(self._find(playlist_id))
+            playlist = self._find(playlist_id)
             items = playlist["items"]
             if not all(isinstance(v, int) and 0 <= v < len(items) for v in (index, to)):
                 raise PlaylistError("invalid_playlist_index")
-            self._check_expected(items[index], expected)
             items.insert(to, items.pop(index))
             playlist["updated_at"] = int(time.time())
-            self._commit(self._replaced(playlist))
+            self._save()
             return self._copy(playlist)
 
     def contains(self, source, target):
