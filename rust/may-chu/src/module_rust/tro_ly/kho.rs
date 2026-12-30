@@ -359,12 +359,7 @@ impl Kho {
         let bai = sach(&an_bi_mat(bai).replace('\n', " "), NHO_DAI);
         let Some(cau) = cau.filter(|_| !bai.is_empty()) else { return Ok(false) };
         // Câu từng hiểu sai thì không được đi lối tắt nữa.
-        for khoa in Self::hang(&c, "SELECT cau FROM loi_tat WHERE nguoi = ?1", [nguoi], |r| r.get::<_, String>(0))?
-            .into_iter()
-            .filter(|k| tach_tu(k) == tach_tu(&cau))
-        {
-            c.execute("DELETE FROM loi_tat WHERE nguoi = ?1 AND cau = ?2", params![nguoi, khoa]).map_err(hong)?;
-        }
+        c.execute("DELETE FROM loi_tat WHERE nguoi = ?1 AND cau = ?2", params![nguoi, tach_tu(&cau).join(" ")]).map_err(hong)?;
         c.execute("INSERT INTO bai_hoc (nguoi, cau, bai, luc) VALUES (?1, ?2, ?3, ?4)", params![nguoi, cau, bai, luc]).map_err(hong)?;
         let truoc: Option<i64> = c.query_row("SELECT MAX(id) FROM luot WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
         if let Some(luot) = truoc {
@@ -543,7 +538,7 @@ impl Kho {
         let c = self.mo()?;
         let (ho_so, tu): (String, i64) = c.query_row("SELECT ho_so, rut_toi FROM nguoi WHERE nguoi = ?1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(hong)?.unwrap_or_default();
         let mut ds: Vec<(i64, String, String)> =
-            Self::hang(&c, &format!("SELECT id, vai, {} FROM tin WHERE nguoi = ?1 AND id > ?2 ORDER BY id DESC LIMIT ?3", chu_tin()), params![nguoi, tu, so as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Self::hang(&c, "SELECT id, vai, chu FROM tin WHERE nguoi = ?1 AND id > ?2 ORDER BY id DESC LIMIT ?3", params![nguoi, tu, so as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         ds.reverse();
         let toi = ds.last().map_or(tu, |x| x.0);
         Ok((ds.into_iter().map(|x| (x.1, x.2)).collect(), ho_so, toi))
@@ -567,7 +562,6 @@ impl Kho {
 
     /// Câu này từng ra đúng một việc bao nhiêu lần liền: (thiết bị, hành động, tham số, số lần).
     pub fn loi_tat(&self, nguoi: &str, cau: &str) -> Kq<Option<(String, String, Map<String, Value>, i64)>> {
-        // Quy tắc «cùng câu» dùng chung: bỏ dấu, như nho_trong, hoc_loi_tat và hoc.
         self.mo()?
             .query_row("SELECT thuc_the, viec, tham_so, lan FROM loi_tat WHERE nguoi = ?1 AND cau = ?2", params![nguoi, tach_tu(cau).join(" ")], |r| {
                 Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(), r.get(3)?))
@@ -650,7 +644,7 @@ impl Kho {
         let chu: Option<String> = c.query_row("SELECT noi_dung FROM hen WHERE nguoi = ?1 AND id = ?2", params![nguoi, id], |r| r.get(0)).optional().map_err(hong)?;
         if chu.is_some() {
             c.execute("DELETE FROM hen WHERE nguoi = ?1 AND id = ?2", params![nguoi, id]).map_err(hong)?;
-            c.execute("DELETE FROM giao WHERE nguoi = ?1 AND hen = ?2 AND tt = ?3 AND gio > 0", params![nguoi, id, CHO]).map_err(hong)?;
+            c.execute("DELETE FROM giao WHERE nguoi = ?1 AND hen = ?2 AND tt = ?3", params![nguoi, id, CHO]).map_err(hong)?;
             // Tin đang gửi không xoá được ngay: đánh dấu han = 0 để gửi lỗi thì `giao_lai` bỏ hẳn, không gửi lại nhắc đã bỏ.
             // Tin kết quả việc hẹn (`gio` = 0) không đụng tới.
             c.execute("UPDATE giao SET han = 0 WHERE nguoi = ?1 AND hen = ?2 AND tt = ?3 AND gio > 0", params![nguoi, id, DANG]).map_err(hong)?;

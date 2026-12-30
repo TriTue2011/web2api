@@ -135,7 +135,7 @@ impl TroLy {
         let truoc = self.kho.vua_noi(&ng.khoa, unix_now_secs() - CHO_CHON.as_secs() as i64).unwrap_or_default();
         let khac = cung_khop(&l.cau, &truoc, &l.muc, chon, viec);
         let da_chon = |i: &usize| cung.iter().any(|(a, b)| a == ma(*i) && b == viec) || l.da_lam.iter().any(|v| v.0 == ma(*i) && v.1 == *viec);
-        if khac.is_empty() || khac.iter().all(da_chon) {
+        if khac.is_empty() || khac.iter().any(da_chon) {
             return Vec::new();
         }
         let vua_dung = khoa(&self.gan).get(&ng.khoa).and_then(|g| g.iter().filter(|x| x.0.elapsed() < CHO_CHON).map(|x| x.1.clone()).find(|x| x == id || khac.iter().any(|i| ma(*i) == x)));
