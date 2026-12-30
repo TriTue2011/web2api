@@ -917,22 +917,16 @@ async fn test_noi_tai_khoan_roi_chat_mo_lai_van_con_va_go_thi_sach() {
     let lk = a.lien_ket().expect("liên kết");
     assert!(!a.dang_dung() && !lk.bang_ma() && lk.dung_duoc("a@example.com").is_none(), "chưa có tài khoản thì ẩn");
 
-    // Địa chỉ quay về lạ: không nhận và không để lại HOME.
-    let sai = "https://antigravity.google.evil.example/oauth-callback?code=x&state=ST-GIA-1";
-    let url = lk.mo_dang_nhap("a@example.com").await.expect("mở").expect("địa chỉ");
-    assert!(url.starts_with("https://accounts.google.com/"));
-    assert!(lk.nhan_dang_nhap("a@example.com", sai).await.is_err());
-    assert!(k.home().is_empty() && lk.dung_duoc("a@example.com").is_none(), "{sai}");
+    // Địa chỉ quay về lạ, hoặc không phải của lượt này: không nhận và không để lại HOME.
+    for sai in ["https://antigravity.google.evil.example/oauth-callback?code=x&state=ST-GIA-1", "https://antigravity.google/oauth-callback?code=x&state=KHAC"] {
+        let url = lk.mo_dang_nhap("a@example.com").await.expect("mở").expect("địa chỉ");
+        assert!(url.starts_with("https://accounts.google.com/"));
+        assert!(lk.nhan_dang_nhap("a@example.com", sai).await.is_err());
+        assert!(k.home().is_empty() && lk.dung_duoc("a@example.com").is_none(), "{sai}");
+    }
+    assert!(lk.nhan_dang_nhap("a@example.com", CB).await.is_err(), "không có lượt nào đang chờ");
 
-    // Callback của lượt cũ (state khác): bị từ chối nhưng lượt đang chờ vẫn còn,
-    // nên callback đúng của lượt này sau đó vẫn nối được.
-    let url = lk.mo_dang_nhap("a@example.com").await.expect("mở").expect("địa chỉ");
-    assert!(url.starts_with("https://accounts.google.com/"));
-    assert!(lk.nhan_dang_nhap("a@example.com", "https://antigravity.google/oauth-callback?code=x&state=KHAC").await.is_err());
-    assert_eq!(k.home().len(), 1, "callback state khác không được giết lượt đang chờ");
-    assert!(lk.dung_duoc("a@example.com").is_none());
-    lk.nhan_dang_nhap("a@example.com", CB).await.expect("callback đúng vẫn nối được");
-    assert!(lk.nhan_dang_nhap("a@example.com", CB).await.is_err(), "không có lượt nào đang chờ nữa");
+    noi(&a, "A@example.com").await;
     assert!(a.dang_dung() && lk.dung_duoc("a@example.com") == Some(true) && a.vai_tro("a@example.com") == Some("dang_dung"));
     assert!(lk.mo_dang_nhap("a@example.com").await.expect("mở").is_none(), "đang dùng được thì không nối lại");
     let home = k.home();
