@@ -265,6 +265,7 @@ impl AnhAi {
                         id: format!("{ma_nha}/{ten}"),
                         nhan: None,
                         kha_nang: if sua { vec!["anh".into(), "anh_sua".into()] } else { vec!["anh".into()] },
+                        muc: vec![],
                     })
                     .collect()
             };

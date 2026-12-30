@@ -335,7 +335,7 @@ fn phan_tich_models(van_ban: &str) -> Vec<ThongTinModel> {
             let id = cot[0].trim();
             if mau_id_model(id) && thay.insert(id.to_string()) {
                 let nhan: String = cot[1].trim().chars().filter(|c| !c.is_control()).take(80).collect();
-                ds.push(ThongTinModel { id: id.to_string(), nhan: Some(nhan), kha_nang: vec!["chat".to_string()] });
+                ds.push(ThongTinModel { id: id.to_string(), nhan: Some(nhan), kha_nang: vec!["chat".to_string()], muc: vec![] });
                 if ds.len() >= 500 {
                     break;
                 }
