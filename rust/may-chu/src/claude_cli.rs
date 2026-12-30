@@ -90,7 +90,6 @@ fn ban() -> LoiApi {
 struct CuaSo {
     da_dung: Option<f64>,
     hoi_luc: Option<u64>,
-    luc_do: u64,
     het: bool,
 }
 
@@ -99,7 +98,6 @@ impl CuaSo {
         Self {
             da_dung: v["utilization"].as_f64().map(|n| n.clamp(0.0, 1.0)),
             hoi_luc: v["resetsAt"].as_u64(),
-            luc_do: bay_gio(),
             het: v["status"] == "rejected",
         }
     }
@@ -154,7 +152,6 @@ impl TaiKhoan {
             }
             if let Some(n) = v["utilization"].as_f64() {
                 c.da_dung = Some(n.clamp(0.0, 1.0));
-                c.luc_do = luc;
             }
             if v["status"].is_string() {
                 c.het = tu_choi;
