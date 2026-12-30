@@ -32,6 +32,12 @@ struct May {
     khoa_mo: Arc<AtomicBool>,
     /// Thu token đang dùng: lượt kế tiếp trả 1010.
     thu_token: Arc<AtomicBool>,
+    loi_dac_ta: Arc<AtomicBool>,
+    qua_trang: Arc<AtomicBool>,
+    treo_danh_sach: Arc<AtomicBool>,
+    giu_doc: Arc<AtomicBool>,
+    da_doc: Arc<tokio::sync::Notify>,
+    tra_doc: Arc<tokio::sync::Notify>,
 }
 
 impl May {
@@ -67,11 +73,17 @@ async fn dam_may(State(g): State<May>, m: Method, uri: Uri, h: HeaderMap, b: Byt
     }
     let tb = |id: &str, ten: &str, nganh: &str, bat: bool| json!({"id": id, "name": ten, "category": nganh, "is_online": bat});
     match uri.path() {
+        "/v2.0/cloud/thing/device" if g.treo_danh_sach.load(Ordering::SeqCst) => std::future::pending().await,
+        "/v2.0/cloud/thing/device" if g.qua_trang.load(Ordering::SeqCst) => {
+            let trang = g.lan("/cloud/thing/device?").len();
+            kq(json!({"last_row_key": format!("trang{trang}"), "list": [tb(&format!("den{trang}"), "Đèn", "dj", true)]}))
+        }
         "/v2.0/cloud/thing/device" if !duong.contains("last_row_key") => kq(json!({"last_row_key": "trang2", "list": [
             tb("den1", "Đèn\u{7} bàn", "dj", true), tb("khoa1", "Khoá", "jtmspro", true), tb("nong1", "Bình", "rs", true),
             tb("../x", "Mã lạ", "dj", true)]})),
         "/v2.0/cloud/thing/device" => kq(json!({"list": [tb("nhiet1", "Nhiệt", "wsdcg", true), tb("la1", "Lạ", "xyz", true),
             tb("tat1", "Đèn tắt", "dj", false)]})),
+        "/v1.0/devices/nhiet1/specifications" if g.loi_dac_ta.load(Ordering::SeqCst) => StatusCode::BAD_GATEWAY.into_response(),
         p if p.ends_with("/specifications") => {
             let cong_tac = json!({"code": "switch_led", "type": "Boolean", "values": "{}", "dp_id": 20});
             let sang = json!({"code": "bright", "type": "Integer", "dp_id": 22,
@@ -87,6 +99,11 @@ async fn dam_may(State(g): State<May>, m: Method, uri: Uri, h: HeaderMap, b: Byt
         "/v2.0/cloud/thing/nhiet1/shadow/properties" => kq(json!({"properties": [{"code": "va_temperature", "value": 253}]})),
         "/v2.0/cloud/thing/khoa1/shadow/properties" => {
             kq(json!({"properties": [{"code": "lock_motor_state", "value": g.khoa_mo.load(Ordering::SeqCst)}]}))
+        }
+        "/v2.0/cloud/thing/den1/shadow/properties" if g.giu_doc.swap(false, Ordering::SeqCst) => {
+            g.da_doc.notify_one();
+            g.tra_doc.notified().await;
+            kq(json!({"properties": [{"code": "switch_led", "value": false}]}))
         }
         p if p.ends_with("/shadow/properties") => kq(json!({"properties": [{"code": "switch_led", "value": true}]})),
         "/v1.0/devices/den1" => kq(json!({"id": "den1", "local_key": KHOA_LAN})),
@@ -115,6 +132,10 @@ async fn may_gia() -> (String, May) {
 
 /// Thiết bị giả bản 3.3: công tắc ở điểm 20. Trả cổng và các lệnh đặt đã nhận.
 async fn thiet_bi_gia(khoa: &'static str) -> (u16, Arc<Mutex<Vec<Value>>>) {
+    thiet_bi_tra(khoa, 0).await
+}
+
+async fn thiet_bi_tra(khoa: &'static str, ma_tra: u32) -> (u16, Arc<Mutex<Vec<Value>>>) {
     fn crc(b: &[u8]) -> u32 {
         let mut c = u32::MAX;
         for x in b {
@@ -131,22 +152,37 @@ async fn thiet_bi_gia(khoa: &'static str) -> (u16, Arc<Mutex<Vec<Value>>>) {
     let (ghi, bat) = (nhan.clone(), Arc::new(AtomicBool::new(false)));
     tokio::spawn(async move {
         while let Ok((mut s, _)) = nghe.accept().await {
-            let mut b = vec![0_u8; 4096];
-            let n = s.read(&mut b).await.unwrap_or(0);
-            if n < 24 {
+            let mut b = vec![0_u8; 16];
+            if s.read_exact(&mut b).await.is_err() {
                 continue;
             }
+            let n = 16 + u32::from_be_bytes(b[12..16].try_into().expect("độ dài")) as usize;
+            b.resize(n, 0);
+            s.read_exact(&mut b[16..]).await.expect("đủ khung");
             let c = Aes128::new_from_slice(khoa.as_bytes()).expect("khoá");
-            assert_eq!(&b[16..19], b"3.3");
-            let mut than = b[31..n - 8].to_vec();
+            let lenh = b[11];
+            let dau = if lenh == 7 {
+                assert_eq!(&b[16..19], b"3.3");
+                assert_eq!(&b[19..31], &[0; 12]);
+                31
+            } else {
+                assert_eq!(lenh, 10);
+                16
+            };
+            let mut than = b[dau..n - 8].to_vec();
+            assert!(!than.is_empty() && than.len().is_multiple_of(16), "thân phải gồm các khối AES");
             than.chunks_exact_mut(16).for_each(|k| c.decrypt_block(Block::<Aes128>::from_mut_slice(k)));
             than.truncate(than.len() - usize::from(than[than.len() - 1]).min(16));
-            let lenh = b[11];
             let mut tra = vec![0_u8; 4];
             // Khoá lệch thì thiết bị thật không hiểu; ở đây trả thân mã hoá bằng khoá của nó.
             if lenh == 7 {
                 if let Ok(v) = serde_json::from_slice::<Value>(&than) {
-                    bat.store(v["dps"]["20"] == json!(true), Ordering::SeqCst);
+                    if ma_tra == 0 {
+                        bat.store(v["dps"]["20"] == json!(true), Ordering::SeqCst);
+                    } else {
+                        tra = ma_tra.to_be_bytes().to_vec();
+                        tra.extend_from_slice(b"{\"error\":\"tu-choi\"}");
+                    }
                     ghi.lock().expect("khoá").push(v["dps"].clone());
                 }
             } else {
@@ -230,6 +266,56 @@ async fn tuya_qua_dam_may_dung_chu_ky_dung_so_va_khong_dong_toi_khoa_cua() {
 }
 
 #[tokio::test]
+async fn tuya_loi_dac_ta_khong_cong_bo_so_tho_va_hoi_lai_duoc() {
+    let (goc, may) = may_gia().await;
+    may.loi_dac_ta.store(true, Ordering::SeqCst);
+    let tam = Tam::tao(&["tuya"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", "/api/modules/tuya/cai", cau_hinh_tuya(&goc, json!({}))).await.0, 200);
+    let v = xem(&st, "tuya.nhiet1").await.to_string();
+    assert!(v.contains("\"hop_le\":false") && !v.contains("\"gia_tri\":253"), "{v}");
+    assert!(!may.lan("/nhiet1/specifications").is_empty());
+    may.loi_dac_ta.store(false, Ordering::SeqCst);
+    let v = xem(&st, "tuya.nhiet1").await.to_string();
+    assert!(v.contains("\"gia_tri\":25.3") && v.contains("\"hop_le\":true"), "{v}");
+}
+
+#[tokio::test]
+async fn tuya_con_con_tro_o_trang_cuoi_thi_khong_cai_danh_sach_cat() {
+    let (goc, may) = may_gia().await;
+    may.qua_trang.store(true, Ordering::SeqCst);
+    let tam = Tam::tao(&["tuya"]);
+    let st = tam.trang_thai();
+    let (ma, v) = qt(&st, "POST", "/api/modules/tuya/cai", cau_hinh_tuya(&goc, json!({}))).await;
+    assert_eq!(may.lan("/cloud/thing/device?").len(), 25);
+    assert!(ma == 400 && v.to_string().contains("danh sách thiết bị bị cắt"), "{v}");
+    assert!(!tam.doc("modules.json").contains(ID));
+}
+
+#[tokio::test]
+async fn tuya_doc_cu_ve_sau_lenh_khong_ghi_lai_dem() {
+    let (goc, may) = may_gia().await;
+    let tam = Tam::tao(&["tuya"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", "/api/modules/tuya/cai", cau_hinh_tuya(&goc, json!({}))).await.0, 200);
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/tuya.den1/xac-nhan", json!({})).await.0, 200);
+    assert_eq!(lam(&st, "tuya.den1", "tat_switch_led", json!({})).await.0, 200);
+    may.giu_doc.store(true, Ordering::SeqCst);
+    let bat = async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), may.da_doc.notified()).await.expect("đã lấy trạng thái cũ");
+        let kq = lam(&st, "tuya.den1", "bat_switch_led", json!({})).await;
+        may.tra_doc.notify_one();
+        assert_eq!(kq.0, 200);
+    };
+    let (cu, ()) = tokio::join!(xem(&st, "tuya.den1"), bat);
+    assert!(cu.to_string().contains("\"gia_tri\":\"off\""), "{cu}");
+    let so = may.lan("/den1/shadow/properties").len();
+    let moi = xem(&st, "tuya.den1").await;
+    assert!(moi.to_string().contains("\"gia_tri\":\"on\""), "{moi}");
+    assert!(may.lan("/den1/shadow/properties").len() > so);
+}
+
+#[tokio::test]
 async fn tuya_trong_mang_nha_di_truoc_va_nganh_tu_khai_khong_mo_duoc_khoa() {
     let (goc, may) = may_gia().await;
     let (cong, nhan) = thiet_bi_gia(KHOA_LAN).await;
@@ -276,6 +362,89 @@ async fn tuya_trong_mang_nha_di_truoc_va_nganh_tu_khai_khong_mo_duoc_khoa() {
     assert_eq!(ma, 200, "{v}");
     assert!(!tam.doc("modules.json").contains(KHOA_LAN));
     assert!(xem(&st, "tuya.den9").await.to_string().contains("bat_1"));
+}
+
+#[tokio::test]
+async fn tuya_lan_khai_diem_20_de_doc_va_dieu_khien() {
+    let (cong, nhan) = thiet_bi_gia(KHOA_LAN).await;
+    let tam = Tam::tao(&["tuya"]);
+    let st = tam.trang_thai();
+    let ds = json!([{"id": "den20", "ip": "127.0.0.1", "cong": cong, "nganh": "dj",
+        "diem": [{"code": "den", "dp_id": 20, "type": "Boolean"},
+                 {"code": "sang", "dp_id": 22, "type": "Integer", "values": "{\"min\":0,\"max\":1000,\"scale\":1}"}]}]);
+    let cai = |bat: &str| json!({"cau_hinh": {"thiet_bi_lan": ds.to_string(), "local_key_lan": [KHOA_LAN], "cho_phep_dieu_khien": bat}});
+    let duong = "/api/modules/tuya/cai";
+    assert_eq!(qt(&st, "POST", duong, cai("bat")).await.0, 200);
+    let v = xem(&st, "tuya.den20").await.to_string();
+    assert!(v.contains("bat_den") && v.contains("dat_sang") && !v.contains("bat_1"), "{v}");
+    assert!(v.contains("\"gia_tri\":\"off\""), "{v}");
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/tuya.den20/xac-nhan", json!({})).await.0, 200);
+    assert_ne!(lam(&st, "tuya.den20", "bat_1", json!({})).await.0, 200);
+    assert_eq!(lam(&st, "tuya.den20", "bat_den", json!({})).await.0, 200);
+    assert!(xem(&st, "tuya.den20").await.to_string().contains("\"gia_tri\":\"on\""));
+    assert_eq!(lam(&st, "tuya.den20", "dat_sang", json!({"gia_tri": 25.5})).await.0, 200);
+    assert_eq!(*nhan.lock().expect("khoá"), [json!({"20": true}), json!({"22": 255})]);
+    assert_eq!(qt(&st, "POST", duong, cai("tat")).await.0, 200);
+    assert!(xem(&st, "tuya.den20").await.to_string().contains("\"tinh_nang\":[]"));
+    assert_ne!(lam(&st, "tuya.den20", "bat_den", json!({})).await.0, 200);
+    assert_eq!(nhan.lock().expect("khoá").len(), 2);
+}
+
+#[tokio::test]
+async fn tuya_lan_chi_co_diem_phu_thi_chua_ro_trang_thai() {
+    let (cong, _) = thiet_bi_gia(KHOA_LAN).await;
+    let tam = Tam::tao(&["tuya"]);
+    let st = tam.trang_thai();
+    let ds = json!([{"id": "denphu", "ip": "127.0.0.1", "cong": cong, "nganh": "dj",
+        "diem": [{"code": "chinh", "dp_id": 21, "type": "Boolean"}, {"code": "phu", "dp_id": 22, "type": "Integer"}]}]);
+    let cai = json!({"cau_hinh": {"thiet_bi_lan": ds.to_string(), "local_key_lan": [KHOA_LAN]}});
+    assert_eq!(qt(&st, "POST", "/api/modules/tuya/cai", cai).await.0, 200);
+    let v = xem(&st, "tuya.denphu").await.to_string();
+    assert!(v.contains("\"hop_le\":false") && v.contains("chưa rõ điểm trạng thái chính"), "{v}");
+    assert!(!v.contains("\"gia_tri\":500"), "{v}");
+}
+
+#[tokio::test]
+async fn tuya_lan_tu_choi_kem_json_khong_bao_thanh_cong_hay_gui_lai() {
+    let (goc, may) = may_gia().await;
+    let (cong, nhan) = thiet_bi_tra(KHOA_LAN, 1).await;
+    let tam = Tam::tao(&["tuya"]);
+    let st = tam.trang_thai();
+    let ds = json!([{"id": "den1", "ip": "127.0.0.1", "cong": cong}]);
+    let cai = cau_hinh_tuya(&goc, json!({"thiet_bi_lan": ds.to_string()}));
+    assert_eq!(qt(&st, "POST", "/api/modules/tuya/cai", cai).await.0, 200);
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/tuya.den1/xac-nhan", json!({})).await.0, 200);
+    let (ma, v) = lam(&st, "tuya.den1", "bat_switch_led", json!({})).await;
+    assert!(ma != 200 && v.to_string().contains("thiết bị từ chối lệnh"), "{v}");
+    assert_eq!(*nhan.lock().expect("khoá"), [json!({"20": true})]);
+    assert!(may.lan("/commands").is_empty());
+}
+
+#[tokio::test]
+async fn tuya_lan_dem_het_han_khong_cho_dam_may_treo() {
+    let (goc, may) = may_gia().await;
+    let (cong, nhan) = thiet_bi_gia(KHOA_LAN).await;
+    let tam = Tam::tao(&["tuya"]);
+    let st = tam.trang_thai();
+    let ds = json!([{"id": "den1", "ip": "127.0.0.1", "cong": cong}]);
+    let cai = cau_hinh_tuya(&goc, json!({"thiet_bi_lan": ds.to_string()}));
+    assert_eq!(qt(&st, "POST", "/api/modules/tuya/cai", cai).await.0, 200);
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/tuya.den1/xac-nhan", json!({})).await.0, 200);
+    assert!(xem(&st, "tuya.den1").await.to_string().contains("\"gia_tri\":\"off\""));
+    let so = may.lan("/cloud/thing/device?").len();
+    may.treo_danh_sach.store(true, Ordering::SeqCst);
+    tokio::time::sleep(std::time::Duration::from_secs(61)).await;
+    tokio::time::timeout(std::time::Duration::from_millis(1500), async {
+        let (a, b) = tokio::join!(xem(&st, "tuya.den1"), xem(&st, "tuya.den1"));
+        for v in [a, b] {
+            assert!(v.to_string().contains("\"gia_tri\":\"off\""), "{v}");
+        }
+        assert_eq!(lam(&st, "tuya.den1", "bat_switch_led", json!({})).await.0, 200);
+        assert!(xem(&st, "tuya.den1").await.to_string().contains("\"gia_tri\":\"on\""));
+    }).await.expect("không chờ đám mây");
+    assert_eq!(may.lan("/cloud/thing/device?").len(), so + 1);
+    assert_eq!(*nhan.lock().expect("khoá"), [json!({"20": true})]);
+    assert!(may.lan("/commands").is_empty());
 }
 
 fn cau_hinh_khoa(goc: &str, dieu_khien: &str) -> Value {
