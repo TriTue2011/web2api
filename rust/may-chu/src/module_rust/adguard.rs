@@ -37,7 +37,8 @@ const SO_LIEU: [(&str, &str, Option<&str>); 5] = [
 struct ThongKe {
     luc: String,
     bao_ve: bool,
-    tu_bat_lai_sau_giay: Option<u64>,
+    /// Mốc tự bật lại; số giây còn lại tính lại mỗi lần trả, không giữ số đã cũ trong đệm.
+    tu_bat_lai_luc: Option<Instant>,
     /// Cùng thứ tự với [`SO_LIEU`].
     so_lieu: [Value; SO_LIEU.len()],
     top_mien: Value,
@@ -45,6 +46,23 @@ struct ThongKe {
 }
 
 type KetQuaDoc = Result<Arc<ThongKe>, String>;
+
+impl ThongKe {
+    fn tu_bat_lai_sau_giay(&self) -> Option<u64> {
+        self.tu_bat_lai_luc.and_then(|moc| moc.checked_duration_since(Instant::now())).map(|con| con.as_secs().max(1))
+    }
+
+    fn bao_ve_hien(&self) -> bool {
+        self.bao_ve || self.tu_bat_lai_luc.is_some_and(|moc| Instant::now() >= moc)
+    }
+}
+
+/// Đệm không được sống qua mốc AdGuard tự bật lại.
+fn han_giu(chu_ky: Duration, tu_bat_lai_luc: Option<Instant>) -> Duration {
+    tu_bat_lai_luc
+        .and_then(|moc| moc.checked_duration_since(Instant::now()))
+        .map_or(chu_ky, |con| chu_ky.min(con))
+}
 
 struct AdGuard {
     id: String,
@@ -166,12 +184,15 @@ impl AdGuard {
         }
     }
 
-    async fn trang_thai_bao_ve(&self) -> Result<(bool, Option<u64>), String> {
+    async fn trang_thai_bao_ve(&self) -> Result<(bool, Option<Instant>), String> {
         let v = self.goi("status", None).await?;
         let bat = v["protection_enabled"].as_bool().ok_or("Địa chỉ này trả lời không giống AdGuard Home.")?;
         // Mili giây; 0 khi đang bật hoặc tắt vô thời hạn.
-        let con = v["protection_disabled_duration"].as_f64().filter(|n| !bat && *n > 0.0).map(|n| (n / 1000.0).ceil() as u64);
-        Ok((bat, con))
+        let moc = v["protection_disabled_duration"]
+            .as_f64()
+            .filter(|n| !bat && *n > 0.0)
+            .map(|n| Instant::now() + Duration::from_millis(n.ceil() as u64));
+        Ok((bat, moc))
     }
 
     async fn doc(&self) -> Result<ThongKe, String> {
@@ -181,7 +202,7 @@ impl AdGuard {
             self.goi("filtering/status", None),
             self.goi("clients", None),
         );
-        let ((bao_ve, tu_bat_lai_sau_giay), tk, loc) = (bao_ve?, tk?, loc?);
+        let ((bao_ve, tu_bat_lai_luc), tk, loc) = (bao_ve?, tk?, loc?);
         // Tên máy khách chỉ để dễ đọc: không lấy được thì hiện IP.
         let ten = ten_may(&may.unwrap_or(Value::Null));
         let so = |k: &str| tk[k].as_f64().ok_or_else(|| format!("AdGuard không trả số liệu «{k}»."));
@@ -193,7 +214,7 @@ impl AdGuard {
         Ok(ThongKe {
             luc: ghi_iso_utc_secs(unix_now_secs()),
             bao_ve,
-            tu_bat_lai_sau_giay,
+            tu_bat_lai_luc,
             so_lieu: [
                 json!(tong as u64),
                 json!(chan as u64),
@@ -218,7 +239,10 @@ impl AdGuard {
             return kq.clone();
         }
         let kq = self.doc().await.map(Arc::new);
-        let giu = if kq.is_ok() { self.chu_ky } else { DEM_KHI_LOI };
+        let giu = match &kq {
+            Ok(t) => han_giu(self.chu_ky, t.tu_bat_lai_luc),
+            Err(_) => DEM_KHI_LOI,
+        };
         *dem = Some((Instant::now() + giu, kq.clone()));
         kq
     }
@@ -289,7 +313,7 @@ impl NguonThucThe for AdGuard {
             let tk = self.thong_ke().await.ok();
             let thuoc_tinh = tk.map_or_else(
                 || json!({}),
-                |t| json!({"top_mien_bi_chan": t.top_mien, "top_may_khach": t.top_may, "tu_bat_lai_sau_giay": t.tu_bat_lai_sau_giay}),
+                |t| json!({"top_mien_bi_chan": t.top_mien, "top_may_khach": t.top_may, "tu_bat_lai_sau_giay": t.tu_bat_lai_sau_giay()}),
             );
             ds.push(json!({
                 "id": self.ma("bao_ve"),
@@ -326,7 +350,7 @@ impl NguonThucThe for AdGuard {
                     for ((id, _, don_vi), gia_tri) in SO_LIEU.iter().zip(&t.so_lieu) {
                         dat(id, gia_tri.clone(), *don_vi);
                     }
-                    dat("bao_ve", json!(if t.bao_ve { "bat" } else { "tat" }), None);
+                    dat("bao_ve", json!(if t.bao_ve_hien() { "bat" } else { "tat" }), None);
                 }
                 Err(e) => {
                     for id in SO_LIEU.iter().map(|(id, ..)| *id).chain(["bao_ve"]) {
@@ -353,6 +377,16 @@ impl NguonThucThe for AdGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dem_het_han_khi_tu_bat_lai() {
+        let chu_ky = Duration::from_secs(30);
+        let moc = Instant::now() + Duration::from_secs(8);
+        let giu = han_giu(chu_ky, Some(moc));
+        assert!(giu <= Duration::from_secs(8) && giu > Duration::from_secs(7), "{giu:?}");
+        assert_eq!(han_giu(chu_ky, None), chu_ky);
+        assert_eq!(han_giu(chu_ky, Some(Instant::now() + Duration::from_secs(60))), chu_ky);
+    }
 
     #[test]
     fn dia_chi_giu_dung_cong_nguoi_dung_go() {

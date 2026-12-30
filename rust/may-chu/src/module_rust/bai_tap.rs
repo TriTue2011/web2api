@@ -159,6 +159,34 @@ fn toan(b: &BaiToan, lop: u8, so: usize, kho: DoKho, rng: &mut impl Rng) -> Vec<
     ra
 }
 
+/// Cộng có nhớ ở bất kỳ hàng nào.
+fn co_nho(mut x: u64, mut y: u64) -> bool {
+    let mut nho = 0;
+    while x > 0 || y > 0 {
+        if x % 10 + y % 10 + nho >= 10 {
+            return true;
+        }
+        nho = 0;
+        x /= 10;
+        y /= 10;
+    }
+    false
+}
+
+/// Trừ có mượn ở bất kỳ hàng nào (x ≥ y).
+fn co_muon(mut x: u64, mut y: u64) -> bool {
+    let mut muon = 0;
+    while x > 0 || y > 0 {
+        if x % 10 < y % 10 + muon {
+            return true;
+        }
+        muon = 0;
+        x /= 10;
+        y /= 10;
+    }
+    false
+}
+
 /// Sinh thử một bài; không đúng điều kiện nhớ, mượn hay phạm vi thì `None` để thử lại.
 fn mot_bai_toan(b: &BaiToan, phep: Phep, lop: u8, kho: DoKho, rng: &mut impl Rng) -> Option<Cau> {
     use Phep::*;
@@ -182,13 +210,13 @@ fn mot_bai_toan(b: &BaiToan, phep: Phep, lop: u8, kho: DoKho, rng: &mut impl Rng
             let tong = rng.gen_range(day.max(3)..=tran_dung);
             let x = rng.gen_range(1..tong);
             let y = tong - x;
-            (nho.is_none_or(|n| (x % 10 + y % 10 >= 10) == n)).then_some(())?;
+            (nho.is_none_or(|n| co_nho(x, y) == n)).then_some(())?;
             cau(format!("Tính: {x} + {y} = ?"), tong.to_string())
         }
         Tru => {
             let x = rng.gen_range(day.max(3)..=tran_dung);
             let y = rng.gen_range(1..x);
-            (nho.is_none_or(|n| (x % 10 < y % 10) == n)).then_some(())?;
+            (nho.is_none_or(|n| co_muon(x, y) == n)).then_some(())?;
             cau(format!("Tính: {x} − {y} = ?"), (x - y).to_string())
         }
         Nhan if b.bang.is_some() || lop <= 3 || kho == DoKho::De => {
@@ -272,14 +300,39 @@ fn gia_tri(s: &str) -> Vec<f64> {
     }
 }
 
-/// Các số trong câu theo thứ tự. Dấu trừ đứng sau một số hay chữ là phép trừ, không phải số âm.
-fn cac_so(s: &str) -> Vec<Vec<f64>> {
+/// Đơn vị ngay sau một số: (nhóm, hệ số về đơn vị gốc của nhóm).
+fn don_vi_sau(s: &str, sau: usize) -> Option<(&'static str, f64)> {
+    let tu: String = s[sau..].trim_start().chars().take_while(|c| c.is_alphabetic()).collect();
+    Some(match tu.as_str() {
+        "giây" => ("thời gian", 1.0),
+        "phút" => ("thời gian", 60.0),
+        "giờ" | "h" => ("thời gian", 3600.0),
+        "mm" => ("độ dài", 1.0),
+        "cm" => ("độ dài", 10.0),
+        "dm" => ("độ dài", 100.0),
+        "m" => ("độ dài", 1000.0),
+        "km" => ("độ dài", 1_000_000.0),
+        "g" => ("khối lượng", 1.0),
+        "kg" => ("khối lượng", 1000.0),
+        "ml" => ("thể tích", 1.0),
+        "lít" | "l" => ("thể tích", 1000.0),
+        _ => return None,
+    })
+}
+
+/// Các số trong câu theo thứ tự kèm đơn vị. Dấu trừ chỉ là phép trừ khi đứng sau một số hay dấu đóng ngoặc;
+/// «Kết quả là -5» là số âm, không phải phép trừ.
+fn so_va_don_vi(s: &str) -> Vec<(Vec<f64>, Option<(&'static str, f64)>)> {
     static MAU: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[-−]?\d+(?:[.,]\d+)*(?:/\d+(?:[.,]\d+)*)?").expect("mẫu"));
     MAU.find_iter(s).map(|m| {
         let truoc = s[..m.start()].trim_end().chars().next_back();
-        let tru = truoc.is_some_and(|c| c.is_alphanumeric() || c == ')');
-        gia_tri(if tru { m.as_str().trim_start_matches(['-', '−']) } else { m.as_str() })
+        let tru = truoc.is_some_and(|c| c.is_ascii_digit() || c == ')');
+        (gia_tri(if tru { m.as_str().trim_start_matches(['-', '−']) } else { m.as_str() }), don_vi_sau(s, m.end()))
     }).collect()
+}
+
+fn cac_so(s: &str) -> Vec<Vec<f64>> {
+    so_va_don_vi(s).into_iter().map(|(v, _)| v).collect()
 }
 
 /// Đáp án là một kết quả số: có số, và chữ kèm theo chỉ là đơn vị.
@@ -306,9 +359,20 @@ pub(super) fn so_dap_an(dap: &[String], bai: &str) -> SoKhop {
         }
         if la_so(&d) {
             co_so = true;
-            let (cua_bai, dung) = (cac_so(&bai), cac_so(&d));
-            // Kết quả đứng cuối bài làm: so đúng ngần ấy số cuối cùng.
-            if cua_bai.len() >= dung.len() && cua_bai[cua_bai.len() - dung.len()..].iter().zip(&dung).all(|(x, y)| x.iter().any(|x| y.iter().any(|y| (x - y).abs() <= 1e-9 * y.abs().max(1.0)))) {
+            let (cua_bai, dung) = (so_va_don_vi(&bai), so_va_don_vi(&d));
+            // Kết quả đứng cuối bài làm: so đúng ngần ấy số cuối cùng. Cả hai bên đều nêu đơn vị thì phải
+            // cùng nhóm và quy đổi ra bằng nhau («3 phút» không phải «3 giờ», «180 phút» thì phải).
+            let khop = |(x, dv_x): &(Vec<f64>, Option<(&str, f64)>), (y, dv_y): &(Vec<f64>, Option<(&str, f64)>)| {
+                x.iter().any(|x| {
+                    y.iter().any(|y| match (dv_x, dv_y) {
+                        (Some((nhom_x, he_x)), Some((nhom_y, he_y))) => {
+                            nhom_x == nhom_y && (x * he_x - y * he_y).abs() <= 1e-9 * (y * he_y).abs().max(1.0)
+                        }
+                        _ => (x - y).abs() <= 1e-9 * y.abs().max(1.0),
+                    })
+                })
+            };
+            if cua_bai.len() >= dung.len() && cua_bai[cua_bai.len() - dung.len()..].iter().zip(&dung).all(|(x, y)| khop(x, y)) {
                 return SoKhop::Dung;
             }
         } else if b.chars().any(char::is_alphanumeric) {
@@ -340,9 +404,25 @@ mod tests {
             ("5", "15", Sai), ("5", "50", Sai), ("7", "10-3", Sai), ("7", "10 - 3 = 7", Dung), ("-3", "x = -3", Dung), ("-3", "3", Sai), ("3", "10 − 3", Dung),
             ("1000", "1.000", Dung), ("1.000", "1000", Dung), ("3,5", "3.5", Dung), ("1.234,5", "1234,5", Dung), ("0,5", "1/2", Dung), ("1/2", "2", Sai), ("1/2", "2/4", Dung),
             ("7 giờ 45 phút", "7h45", Dung), ("7 giờ 45 phút", "7:45", Dung), ("7 giờ 45 phút", "8 giờ 45", Sai), ("7 giờ 45 phút", "45", Sai),
+            ("5", "Kết quả là -5", Sai), ("-5", "Kết quả là -5", Dung),
+            ("3 giờ", "3 phút", Sai), ("3 giờ", "180 phút", Dung), ("3 giờ", "3 giờ", Dung), ("2 m", "200 cm", Dung), ("2 m", "2 cm", Sai),
             ("12", "mười hai", KhongChac), ("12", "", KhongChac),
         ] {
             assert_eq!(so(dap, bai), kq, "{dap} / {bai}");
+        }
+    }
+
+    #[test]
+    fn nho_muon_moi_hang() {
+        assert!(co_nho(150, 160) && co_nho(95, 7) && !co_nho(123, 456));
+        assert!(co_muon(310, 150) && co_muon(100, 1) && !co_muon(456, 123));
+        // Sinh bài «không nhớ/không mượn trong phạm vi 1000» không được lọt bài nhớ/mượn ở hàng chục, hàng trăm.
+        for (cd, dau) in [("cộng không nhớ trong phạm vi 1000", '+'), ("trừ không mượn trong phạm vi 1000", '−')] {
+            for c in chon("toan", 3, cd, 10, DoKho::Vua) {
+                let so: Vec<u64> = c.de.split(|ch: char| !ch.is_ascii_digit()).filter(|t| !t.is_empty()).map(|t| t.parse().expect("số")).collect();
+                assert_eq!(so.len(), 2, "{c:?}");
+                assert!(!if dau == '+' { co_nho(so[0], so[1]) } else { co_muon(so[0], so[1]) }, "{cd}: {c:?}");
+            }
         }
     }
 
@@ -397,7 +477,7 @@ mod tests {
                         };
                         assert!(dung, "{c:?}");
                         if cd.ends_with("phạm vi 100") {
-                            assert!(x.max(y).max(r) <= 100 && if cd.starts_with("cộng") { x % 10 + y % 10 >= 10 } else { x % 10 >= y % 10 }, "{c:?}");
+                            assert!(x.max(y).max(r) <= 100 && if cd.starts_with("cộng") { co_nho(x, y) } else { !co_muon(x, y) }, "{c:?}");
                         }
                     }
                 }

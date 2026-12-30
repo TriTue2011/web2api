@@ -547,9 +547,9 @@ fn sua_khoa_chung(
                     "invalid_value",
                 ));
             }
-            // Chuỗi rỗng xoá nhãn; chỉ có khoảng trắng thì giữ nhãn cũ.
+            // «""» là xoá nhãn; chỉ toàn khoảng trắng là gõ nhầm, giữ nhãn cũ.
             let sach = s.trim();
-            if !s.is_empty() && sach.is_empty() {
+            if sach.is_empty() && !s.is_empty() {
                 None
             } else {
                 Some(sach.to_owned())

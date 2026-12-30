@@ -69,6 +69,12 @@ async fn tra_loi(State(so): State<SoGoi>, pt: Method, u: Uri, h: HeaderMap, than
             json!({"vat_the": [], "mat": [{"hop": [0, 0, 90, 90], "diem_do": 0.9, "vector_b64": vec_to(), "net": 40.0}]})
         }
         ("POST /quet", _) => json!({"mat": [], "vat_the": [{"ten": "người", "diem": 0.9}, {"ten": "chó", "diem": 0.8}, {"ten": "người", "diem": 0.7}]}),
+        ("POST /dang-ky", _) => json!({"ok": true}),
+        ("POST /bo_dam/mo", _) => json!({"ok": true, "phien": format!("phien-{}", v["cam_id"].as_str().unwrap_or(""))}),
+        ("POST /bo_dam/them", _) | ("POST /bo_dam/dong", _) => json!({"ok": true, "giay": 1}),
+        ("POST /kiem-tinh", _) if so.lock().expect("khoá").iter().any(|m| m.0 == "hong_chay_ma") => {
+            return (StatusCode::BAD_GATEWAY, json!({"loi": "dich vu hong"}).to_string()).into_response();
+        }
         ("POST /kiem-tinh", _) => json!({"ok": true, "goi_y": true, "ly_do": "", "kiem_tinh": "không thấy lỗi"}),
         ("POST /chay", "input()") => json!({"ok": false, "da_chay": false, "ly_do_bo_qua": "mã chờ người nhập"}),
         ("POST /chay", _) => json!({"ok": false, "da_chay": true, "ma_thoat": 1, "stdout": "a\nb", "stderr": "x".repeat(30_000), "chan_doan": "chia cho 0",
@@ -347,6 +353,10 @@ async fn chay_ma_mac_dinh_tat_va_luon_phai_dong_y() {
     assert_eq!(v["thuc_the"].as_array().map(Vec::len), Some(1), "chưa bật thì không có thiết bị chạy mã: {v}");
     xac_nhan(&st, "chay_ma.kiem").await;
     assert_eq!(lam(&st, None, "chay_ma.kiem", "kiem_tinh", json!({"ma": "print(1)"}), false).await.1["nen_chay_thu"], true);
+    // Chưa bật chay_bat: thực thể chạy mã không được khai, gọi thẳng cũng không tới dịch vụ.
+    so.lock().expect("khoá").clear();
+    assert_ne!(lam(&st, None, "chay_ma.chay", "chay_python", json!({"ma": "print(1)"}), true).await.0, 200);
+    assert!(!so.lock().expect("khoá").iter().any(|m| m.0 == "POST /chay"), "mã không được chạy khi chưa bật");
 
     assert_eq!(qt(&st, "POST", cai, ch(&goc, KHOA, "1")).await.0, 200);
     // Hạ mức thiết bị cũng không bỏ được bước đồng ý từng lần.
@@ -366,4 +376,46 @@ async fn chay_ma_mac_dinh_tat_va_luon_phai_dong_y() {
     assert_eq!(so.lock().expect("khoá").last().expect("có").1, ma_py);
     let (ma, v) = lam(&st, None, "chay_ma.chay", "chay_python", json!({"ma": "input()"}), true).await;
     assert!(ma == 502 && v.to_string().contains("chờ người nhập"), "{v}");
+
+    // Dịch vụ hỏng: trạng thái không được vẫn báo sẵn sàng.
+    so.lock().expect("khoá").push(("hong_chay_ma".into(), json!(true)));
+    assert_ne!(qt(&st, "GET", "/api/modules/chay-ma/suc-khoe", Value::Null).await.0, 200);
+    let (_, v) = qt(&st, "GET", "/api/thiet-bi?module=chay-ma", Value::Null).await;
+    let kiem = v["thuc_the"].as_array().expect("thiết bị").iter().find(|t| t["id"] == "chay_ma.kiem").expect("soi mã");
+    assert_eq!((&kiem["trang_thai"]["gia_tri"], &kiem["trang_thai"]["hop_le"]), (&Value::Null, &json!(false)), "{kiem}");
+}
+
+#[tokio::test]
+async fn camera_kiem_src_ai_va_phien_bo_dam_dung_camera() {
+    let (so, goc) = may().await;
+    let tam = Tam::tao(&["cameranha"]);
+    let st = tam.trang_thai();
+    let cai = "/api/modules/cameranha/cai";
+    // Chụp thẳng go2rtc + cho AI xem: src đúng mà src_ai sai thì không lưu được cấu hình.
+    let sai = json!([{"name": "San", "base": goc, "src": "cong", "src_ai": "khong_co"}]).to_string();
+    let (ma, v) = qt(&st, "POST", cai, json!({"cau_hinh": {"danh_sach_camera": sai, "cho_ai_xem": "1"}})).await;
+    assert!(ma == 400 && v.to_string().contains("khong_co"), "{ma} {v}");
+
+    let ds = json!([
+        {"name": "A", "base": goc, "src": "cong"},
+        {"name": "B", "base": goc, "src": "tot"}
+    ]).to_string();
+    let ch = json!({"cau_hinh": {"danh_sach_camera": ds, "dich_vu_url": goc, "dich_vu_khoa": KHOA, "cho_ai_xem": "1", "loa_bat": "1"}});
+    let (ma, v) = qt(&st, "POST", cai, ch).await;
+    assert_eq!(ma, 200, "{v}");
+    xac_nhan(&st, "cam.phat_a").await;
+    xac_nhan(&st, "cam.phat_b").await;
+    let (ma, v) = lam(&st, None, "cam.phat_a", "bo_dam_mo", json!({}), true).await;
+    assert_eq!((ma, &v["phien"]), (200, &json!("phien-a")), "{v}");
+    // Phiên của camera A không gửi tiếng hay đóng qua loa camera B được, và không chạm dịch vụ phụ.
+    so.lock().expect("khoá").clear();
+    for viec in ["bo_dam_them", "bo_dam_dong"] {
+        let ts = if viec == "bo_dam_them" { json!({"phien": "phien-a", "alaw_b64": "AAAA"}) } else { json!({"phien": "phien-a"}) };
+        let (ma, v) = lam(&st, None, "cam.phat_b", viec, ts, true).await;
+        assert!(ma == 502 && v.to_string().contains("không thuộc camera"), "{viec}: {ma} {v}");
+    }
+    assert!(so.lock().expect("khoá").is_empty(), "phiên chéo camera không tới dịch vụ phụ");
+    assert_eq!(lam(&st, None, "cam.phat_a", "bo_dam_them", json!({"phien": "phien-a", "alaw_b64": "AAAA"}), true).await.0, 200);
+    assert_eq!(lam(&st, None, "cam.phat_a", "bo_dam_dong", json!({"phien": "phien-a"}), true).await.0, 200);
+    assert_eq!(lam(&st, None, "cam.phat_a", "bo_dam_them", json!({"phien": "phien-a", "alaw_b64": "AAAA"}), true).await.0, 502);
 }

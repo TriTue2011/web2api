@@ -9,9 +9,9 @@
 //! - lưu cấu hình thì gọi thật: dịch vụ phụ phải nhận khoá và mọi camera, go2rtc phải có đúng tên luồng;
 //! - đăng ký bảng camera trước mỗi lượt gọi: dịch vụ phụ khởi động lại là quên bảng, bản Python khi đó hỏng tới lúc lưu lại.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
@@ -58,6 +58,8 @@ struct CameraNha {
     phat_toi_da: u64,
     co_webhook: bool,
     canh_bao: Mutex<VecDeque<CanhBao>>,
+    /// Phiên bộ đàm → (camera, người mở, lúc dùng gần nhất): phiên của camera này không dùng qua loa camera khác.
+    phien_bo_dam: Mutex<HashMap<String, (String, String, Instant)>>,
 }
 
 /// Tên camera thành mã: bỏ dấu, chữ thường, số và «-».
@@ -141,6 +143,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         phat_toi_da: bc.so("phat_toi_da_giay", 10, 1..=30)?,
         co_webhook: !bc.chu("ma_webhook").is_empty(),
         canh_bao: Mutex::default(),
+        phien_bo_dam: Mutex::default(),
     }))
 }
 
@@ -188,10 +191,15 @@ impl Camera {
         }
     }
 
-    async fn chup_thang(&self, goc: &str, cho_ai: bool) -> Result<Vec<u8>, String> {
+    /// Luồng `chup_thang` sẽ chọn; kiểm cấu hình phải kiểm đúng luồng này.
+    fn luong_chup(&self, cho_ai: bool) -> &str {
         let phu = self.chu("src_ai");
         // Luồng phụ dạng rtsp:// chỉ dịch vụ phụ mở được.
-        let src = if cho_ai && !phu.is_empty() && !phu.contains("://") { phu } else { self.chu("src") };
+        if cho_ai && !phu.is_empty() && !phu.contains("://") { phu } else { self.chu("src") }
+    }
+
+    async fn chup_thang(&self, goc: &str, cho_ai: bool) -> Result<Vec<u8>, String> {
+        let src = self.luong_chup(cho_ai);
         let mut tham_so = vec![("src", src)];
         if cho_ai {
             tham_so.push(("w", RONG_CHO_AI));
@@ -224,9 +232,18 @@ impl CameraNha {
         }}))
     }
 
-    async fn loa(&self, cam: &Camera, hanh_dong: &str, tham_so: &Map<String, Value>) -> Result<Value, String> {
+    async fn loa(&self, cam: &Camera, nguoi_goi: &str, hanh_dong: &str, tham_so: &Map<String, Value>) -> Result<Value, String> {
         let dv = self.dich_vu.as_ref().filter(|_| self.loa).ok_or("Loa camera đang tắt trong cấu hình.")?;
         let chu = |k: &str| tham_so.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or(format!("Thiếu «{k}»."));
+        // Dịch vụ phụ chỉ biết mã phiên: module phải tự gắn phiên với camera và người mở.
+        if matches!(hanh_dong, "bo_dam_them" | "bo_dam_dong") {
+            let phien = chu("phien")?;
+            let mut bang = self.phien_bo_dam.lock().unwrap_or_else(PoisonError::into_inner);
+            bang.retain(|_, (_, _, luc)| luc.elapsed() < Duration::from_secs(300));
+            if bang.get(phien).is_none_or(|(slug, nguoi, _)| slug != &cam.slug || nguoi != nguoi_goi) {
+                return Err("Phiên bộ đàm không thuộc camera hoặc người mở này; hãy mở phiên mới.".into());
+            }
+        }
         let (duong, than) = match hanh_dong {
             "phat" => {
                 let giay = tham_so.get("toi_da_giay").and_then(Value::as_u64).unwrap_or(self.phat_toi_da).clamp(1, self.phat_toi_da);
@@ -241,7 +258,52 @@ impl CameraNha {
         if than.get("cam_id").is_some() {
             self.dang_ky(dv).await?;
         }
-        dv.lenh(duong, &than, cach_goi_noi_bo(Duration::from_secs(40), 64 * 1024)).await
+        let kq = dv.lenh(duong, &than, cach_goi_noi_bo(Duration::from_secs(40), 64 * 1024)).await?;
+        let mut bang = self.phien_bo_dam.lock().unwrap_or_else(PoisonError::into_inner);
+        bang.retain(|_, (_, _, luc)| luc.elapsed() < Duration::from_secs(300));
+        match hanh_dong {
+            "bo_dam_mo" => {
+                if let Some(phien) = kq["phien"].as_str().filter(|p| !p.is_empty()) {
+                    bang.insert(phien.to_string(), (cam.slug.clone(), nguoi_goi.to_string(), Instant::now()));
+                }
+            }
+            "bo_dam_them" => {
+                if let Some(muc) = bang.get_mut(chu("phien")?) {
+                    muc.2 = Instant::now();
+                }
+            }
+            "bo_dam_dong" => {
+                bang.remove(chu("phien")?);
+            }
+            _ => {}
+        }
+        Ok(kq)
+    }
+
+    async fn lam(&self, nguoi_goi: &str, id: &str, hanh_dong: &str, tham_so: &Map<String, Value>) -> Result<Value, String> {
+        let ma = id.strip_prefix(&self.tien_to).and_then(|s| s.strip_prefix('.')).unwrap_or("");
+        let (la_loa, ma) = ma.strip_prefix("phat_").map_or((false, ma), |m| (true, m));
+        let Some(cam) = self.ds.iter().find(|c| c.slug == ma) else {
+            return Ok(json!({"ok": false, "loi": "Không có camera này."}));
+        };
+        let kq = match hanh_dong {
+            _ if la_loa => self.loa(cam, nguoi_goi, hanh_dong, tham_so).await,
+            "canh_bao_moi_nhat" => {
+                let giu = self.canh_bao.lock().unwrap_or_else(PoisonError::into_inner);
+                let ds: Vec<Value> = giu
+                    .iter()
+                    .rev()
+                    .filter(|cb| self.cua(cam, cb))
+                    .map(|cb| json!({"id": cb.id, "loai": cb.loai, "camera": cb.camera, "luc": cb.luc}))
+                    .collect();
+                Ok(json!({"ok": true, "canh_bao": ds}))
+            }
+            // Chặn theo dữ liệu trả ra: mọi đường lấy ảnh đều qua đây.
+            "chup" | "chup_cho_ai" if !self.cho_anh => Err("Chưa cho phép lấy ảnh camera (cho_ai_xem) trong cấu hình.".into()),
+            "chup" | "chup_cho_ai" => self.chup(cam, hanh_dong == "chup_cho_ai").await,
+            _ => Err("Camera không có hành động đó.".into()),
+        };
+        Ok(kq.unwrap_or_else(|e| json!({"ok": false, "loi": e})))
     }
 
     /// Frigate đặt tên camera riêng: khớp theo tên hiển thị hoặc tên luồng.
@@ -278,8 +340,11 @@ impl ModuleRust for CameraNha {
             for (cam, goc) in self.ds.iter().filter_map(|c| Some((c, c.go2rtc.as_ref()?))) {
                 // Danh sách luồng chứ không chụp thử: camera chạy pin hay đang tắt vẫn lưu được cấu hình.
                 let luong = cam.goi_go2rtc(goc, "/api/streams", &[]).await?.json();
-                if luong.get(cam.chu("src")).is_none() {
-                    return Err(format!("Camera «{}»: go2rtc không có luồng tên «{}».", cam.ten, sach(cam.chu("src"), 60)));
+                // Bật cho AI xem thì luồng phụ `src_ai` cũng phải có thật, không đợi tới lúc chụp mới hỏng.
+                for ten_luong in [cam.luong_chup(false), cam.luong_chup(self.cho_anh)] {
+                    if luong.get(ten_luong).is_none() {
+                        return Err(format!("Camera «{}»: go2rtc không có luồng tên «{}».", cam.ten, sach(ten_luong, 60)));
+                    }
                 }
             }
             Ok(Map::new())
@@ -351,31 +416,11 @@ impl NguonThucThe for CameraNha {
     }
 
     fn thuc_hien(&self, id: String, hanh_dong: String, tham_so: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async move {
-            let ma = id.strip_prefix(&self.tien_to).and_then(|s| s.strip_prefix('.')).unwrap_or("");
-            let (la_loa, ma) = ma.strip_prefix("phat_").map_or((false, ma), |m| (true, m));
-            let Some(cam) = self.ds.iter().find(|c| c.slug == ma) else {
-                return Ok(json!({"ok": false, "loi": "Không có camera này."}));
-            };
-            let kq = match hanh_dong.as_str() {
-                _ if la_loa => self.loa(cam, &hanh_dong, &tham_so).await,
-                "canh_bao_moi_nhat" => {
-                    let giu = self.canh_bao.lock().unwrap_or_else(PoisonError::into_inner);
-                    let ds: Vec<Value> = giu
-                        .iter()
-                        .rev()
-                        .filter(|cb| self.cua(cam, cb))
-                        .map(|cb| json!({"id": cb.id, "loai": cb.loai, "camera": cb.camera, "luc": cb.luc}))
-                        .collect();
-                    Ok(json!({"ok": true, "canh_bao": ds}))
-                }
-                // Chặn theo dữ liệu trả ra: mọi đường lấy ảnh đều qua đây.
-                "chup" | "chup_cho_ai" if !self.cho_anh => Err("Chưa cho phép lấy ảnh camera (cho_ai_xem) trong cấu hình.".into()),
-                "chup" | "chup_cho_ai" => self.chup(cam, hanh_dong == "chup_cho_ai").await,
-                _ => Err("Camera không có hành động đó.".into()),
-            };
-            Ok(kq.unwrap_or_else(|e| json!({"ok": false, "loi": e})))
-        })
+        Box::pin(async move { self.lam("", &id, &hanh_dong, &tham_so).await })
+    }
+
+    fn thuc_hien_cho(&self, nguoi_goi: String, id: String, hanh_dong: String, tham_so: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.lam(&nguoi_goi, &id, &hanh_dong, &tham_so).await })
     }
 }
 
@@ -416,6 +461,13 @@ impl WebhookProvider for CameraNha {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn luong_cho_ai_la_src_ai() {
+        let cam = doc_camera(0, &json!({"name": "Sân", "base": "http://127.0.0.1:1984", "src": "san", "src_ai": "san_ai"})).expect("camera");
+        assert_eq!(cam.luong_chup(false), "san");
+        assert_eq!(cam.luong_chup(true), "san_ai", "kiem phải kiểm cả luồng này khi bật cho_ai_xem");
+    }
 
     #[test]
     fn ten_thanh_ma() {
