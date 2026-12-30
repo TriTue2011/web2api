@@ -498,6 +498,11 @@ class ChatGPTOnboardSession:
     _da_cho: float = field(default=0.0, init=False, repr=False)
     _giu_cho: bool = field(default=False, init=False, repr=False)
     _da_dau: bool = field(default=False, init=False, repr=False)
+    # Đã đăng nhập xong nhưng chưa công bố «success»: chỉ công bố sau khi
+    # đã gỡ dấu và đóng hồ sơ, để bên gọi thấy thành công là dùng được ngay.
+    _thanh_cong: bool = field(default=False, init=False, repr=False)
+    _dong_bo_xong: bool = field(default=False, init=False, repr=False)
+    _da_dong_ho_so: bool = field(default=False, init=False, repr=False)
 
     def __setattr__(self, ten, gia_tri):
         if ten == "state":
@@ -555,6 +560,11 @@ async def _has_google_session(profile: str) -> bool:
             cookies = await pool.read_cookies(profile, [], cho_toi_da=10.0)  # [] = mọi cookie, như ngữ cảnh đang mở
         names = {c.get("name") for c in cookies}
         return any(ck in names for ck in _GOOGLE_LOGIN_COOKIES)
+    except (HoSoDangBan, TranNguCanh):
+        # Hết chỗ/đang bận là CHƯA BIẾT có phiên hay không, không phải
+        # «không có phiên»: nuốt thành False thì lượt tái dùng có mật khẩu
+        # đi theo nhánh đăng nhập mới và xoá cookie Google phải giữ.
+        raise
     except Exception as exc:
         logger.warning("chatgpt_login: google-session probe failed for %s: %s", profile, exc)
         return False
@@ -619,6 +629,15 @@ async def start_chatgpt_onboard(
     # nguyên hành vi cũ cho lượt "đăng nhập mới có mật khẩu".
     try:
         cuoi_duoc = (reuse_session or not co_mat_khau) and await _has_google_session(profile)
+    except (HoSoDangBan, TranNguCanh) as exc:
+        # Chưa dò được phiên vì máy đang bận: dừng lượt này với mã bận để
+        # thử lại sau, tuyệt đối không xoá cookie của phiên chưa dò được.
+        session.state = "failed"
+        session.error_code = ma_loi_ban(exc)
+        session.error = f"{exc} — thử lại sau khi việc kia xong."
+        session.completed_at = time.time()
+        session._giu_cho = False
+        return session
     except asyncio.CancelledError:
         session.state = "failed"
         session.completed_at = time.time()
@@ -749,7 +768,7 @@ async def _chay_onboard_co_han(session: ChatGPTOnboardSession, password: str) ->
             session.state = "failed"
             session.error = "Tác vụ đăng nhập gặp lỗi"
             session.completed_at = time.time()
-        elif not cho_nguoi and session.state not in ("success", "failed", "need_human"):
+        elif not cho_nguoi and not getattr(session, "_thanh_cong", False) and session.state not in ("success", "failed", "need_human"):
             session.state = "failed"
             session.error = (f"Quá {_NGAN_SACH_ONBOARD_S:.0f}s chưa xong — đã dừng và "
                              f"nhả trình duyệt để việc khác trên hồ sơ này chạy được")
@@ -765,13 +784,28 @@ async def _chay_onboard_co_han(session: ChatGPTOnboardSession, password: str) ->
                         == getattr(session, "_luot", None)):
                     pool.xong_dang_nhap(session.profile)
                     session._da_dau = False
-                if not cho_nguoi:
+                if not cho_nguoi and not getattr(session, "_da_dong_ho_so", False):
                     try:
                         await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
                     except Exception:
                         logger.debug("close_profile sau khi dừng onboard bỏ qua")
         finally:
             session._giu_cho = False
+            # Công bố thành công SAU khi đã gỡ dấu, đóng hồ sơ và nhả chỗ:
+            # bên gọi thấy «success» rồi gọi pool.page() không còn ăn 429.
+            # Đường này cũng cứu lượt bị hủy ở bước đồng bộ token khi đã
+            # đăng nhập xong: giữ cảnh báo đồng bộ thay vì lỗi quá hạn.
+            if getattr(session, "_thanh_cong", False) and session.state != "success" and (muc is None or muc is session):
+                if not getattr(session, "_dong_bo_xong", False):
+                    session.message = "Đăng nhập thành công nhưng chưa đồng bộ được token sang chatgpt2api"
+                # Bị huỷ giữa lúc nối Codex thì chưa có callback lẫn lỗi:
+                # phải nói rõ Codex chưa nối, kẻo bên gọi tưởng không nhờ nối.
+                if session.lien_ket_url and not session.lien_ket_callback and not session.lien_ket_loi:
+                    session.lien_ket_loi = "Hết giờ khi nối Codex"
+                session.error = None
+                session.error_code = ""
+                session.state = "success"
+                session.completed_at = time.time()
 
 
 async def _nuke_profile(profile: str, max_wait: float = 10.0) -> None:
@@ -2130,6 +2164,12 @@ async def _run_onboard_v2(session, password: str) -> None:
                 session.access_token = token
                 session.access_token_preview = preview
                 session.captured_email = email
+                # Token đã hợp lệ và đúng danh tính: từ đây lượt là thành
+                # công, kể cả khi nối Codex/đồng bộ token bị hủy vì hết
+                # ngân sách. Chưa đặt state «success» vội — bộ canh công
+                # bố sau khi đóng hồ sơ (xem _chay_onboard_co_han).
+                session._thanh_cong = True
+                session.message = "Đăng nhập thành công nhưng chưa đồng bộ được token sang chatgpt2api"
                 # W2A: nối luôn Codex trong cùng trình duyệt, trước khi báo xong.
                 if session.lien_ket_url:
                     from .openai_native_login import _dong_y_codex
@@ -2142,19 +2182,21 @@ async def _run_onboard_v2(session, password: str) -> None:
                         session.lien_ket_loi = f"Trình duyệt lỗi ({type(exc).__name__})"
                 try:
                     from .main import _update_chatgpt2api_token as _upd
-                    dong_bo = await _upd(token)
+                    # Đồng bộ có hạn riêng: treo ở đây không được ăn hết
+                    # ngân sách rồi biến lượt thành công thành lỗi quá hạn.
+                    dong_bo = await asyncio.wait_for(_upd(token), timeout=30.0)
                 except Exception:
                     dong_bo = False
-                session.message = "Dang nhap thanh cong"
-                if dong_bo is False:
-                    session.message = "Đăng nhập thành công nhưng chưa đồng bộ được token sang chatgpt2api"
-                session.state = "success"
+                if dong_bo is not False:
+                    session._dong_bo_xong = True
+                    session.message = "Dang nhap thanh cong"
             elif session.state not in ("failed", "need_human"):
                 session.state = "failed"
                 session.error = ("Phiên ChatGPT thuộc tài khoản khác hoặc chưa xác minh được "
                                  "danh tính — không lưu token." if token else
                                  "ChatGPT SSO chua hoan tat (token rac/khong co) - kiem tra noVNC")
-            session.completed_at = time.time()
+            if not getattr(session, "_thanh_cong", False):
+                session.completed_at = time.time()
     except Exception as exc:
         session.state = "failed"
         session.error_code = ma_loi_ban(exc) or session.error_code
@@ -2167,5 +2209,27 @@ async def _run_onboard_v2(session, password: str) -> None:
         session.completed_at = time.time()
         logger.exception("onboard_v2 failed")
 
-    # Gỡ dấu và đóng hồ sơ do bộ canh làm trong finally, sau khi tác vụ
-    # này đã dừng hẳn; đóng tại đây là đóng trùng và nhả đặt chỗ sớm.
+    # Thành công thì tự gỡ dấu và đóng hồ sơ TRƯỚC khi công bố «success»,
+    # bộ canh thấy _da_dong_ho_so sẽ không đóng lại. Bị hủy giữa chừng ở
+    # đây thì cờ chưa đặt, bộ canh đóng nốt rồi mới công bố.
+    if getattr(session, "_thanh_cong", False) and session.state != "success":
+        try:
+            if (getattr(session, "_da_dau", False)
+                    and getattr(pool, "_luot_dang_nhap", {}).get(session.profile)
+                    == getattr(session, "_luot", None)):
+                pool.xong_dang_nhap(session.profile)
+                session._da_dau = False
+            await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
+        except Exception:
+            logger.debug("close_profile trước khi công bố thành công bỏ qua")
+        session._da_dong_ho_so = True
+        if not getattr(session, "_dong_bo_xong", False):
+            session.message = "Đăng nhập thành công nhưng chưa đồng bộ được token sang chatgpt2api"
+        # Công bố thành công ở đây cũng như ở bộ canh: nhờ nối Codex mà
+        # chưa có callback/lỗi thì ghi rõ, và không mang lỗi cũ theo.
+        if session.lien_ket_url and not session.lien_ket_callback and not session.lien_ket_loi:
+            session.lien_ket_loi = "Hết giờ khi nối Codex"
+        session.error = None
+        session.error_code = ""
+        session.state = "success"
+        session.completed_at = time.time()

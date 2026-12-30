@@ -149,13 +149,7 @@ fn kiem_dau_vao(duong: Duong, than: &Value) -> Result<(), LoiApi> {
                 }
             }
         },
-        Duong::Noi => match than.get("input").and_then(Value::as_str) {
-            Some(chu) if !chu.trim().is_empty() => Ok(()),
-            _ => Err(loi(
-                "invalid_input",
-                "Thiếu hoặc sai trường «input» (chuỗi không rỗng)".to_string(),
-            )),
-        },
+        Duong::Noi => Ok(()),
     }
 }
 
