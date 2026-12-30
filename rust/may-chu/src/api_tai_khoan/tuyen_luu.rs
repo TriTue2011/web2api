@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::AppState;
 use crate::be_tai_khoan::NghiViec;
-use crate::kho::{doc_manifest_nhom_va_loai_module, doc_tep_bi_mat_rel_json, ghi_tep_bi_mat_rel_json};
+use crate::kho::doc_manifest_nhom_va_loai_module;
 use crate::kho_web::sinh_totp_hien_tai;
 use crate::loi::LoiApi;
 use crate::nha_cung_cap::{BoxFutureNhan, NhaCungCapChat, TienDoLienKet};
@@ -468,27 +468,6 @@ pub(crate) fn nha_lien_ket(
     state.nha_cung_cap.co_lien_ket().find(|n| n.nhom().map_or_else(|| nhom_cua_module(state, n.id()), str::to_owned) == nhom)
 }
 
-/// Còn bản ghi đang bật ở đúng module này với cùng email (không phân biệt hoa thường, bỏ khoảng trắng hai đầu) hay không.
-fn con_ban_bat_cung_email(kho: &Map<String, Value>, module: &str, email: &str) -> bool {
-    kho.values().filter_map(Value::as_object).any(|bg| {
-        str_cua(bg, "trang_thai") != TRANG_THAI_TAM_DUNG
-            && str_cua(bg, "module_id").trim() == module
-            && str_cua(bg, "email").trim().eq_ignore_ascii_case(email.trim())
-    })
-}
-
-/// Sổ dừng thật: nhà liên kết còn bản ghi bật cùng email thì không đưa đích đó vào sổ,
-/// để tài khoản đang bật ở chính module liên kết vẫn dùng được.
-fn so_tam_dung_that(
-    kho: &Map<String, Value>,
-    lien_ket: impl Fn(&Map<String, Value>) -> Option<String>,
-) -> BTreeMap<String, BTreeSet<String>> {
-    lap_so_tam_dung(kho, |bg| {
-        let noi = lien_ket(bg)?;
-        (!con_ban_bat_cung_email(kho, noi.trim(), str_cua(bg, "email"))).then_some(noi)
-    })
-}
-
 /// Chỉ bản ghi còn bật cùng module gốc và email mới được gỡ chặn, trước khi mở rộng sang nhà liên kết.
 fn lap_so_tam_dung(
     kho: &Map<String, Value>,
@@ -564,97 +543,21 @@ mod tests_so_tam_dung {
         assert!(so["c"].contains("user@example.com"));
         assert!(!so.contains_key("b"));
     }
-
-    #[test]
-    fn dung_a_khong_chan_b_bat_o_chinh_nha_lien_ket() {
-        let kho = json!({
-            "a": {"module_id": "a", "email": " user@example.com ", "trang_thai": TRANG_THAI_TAM_DUNG},
-            "b": {"module_id": "b", "email": "user@example.com", "trang_thai": ""}
-        });
-        let kho = kho.as_object().unwrap();
-        // Đích b còn bản bật cùng email nên sổ thật chỉ chặn a.
-        let so = so_tam_dung_that(kho, |_| Some("b".to_owned()));
-        assert!(so["a"].contains("user@example.com"));
-        assert!(!so.contains_key("b"));
-        // Bỏ bộ lọc ở callback thì b bị chặn: bài này đỏ đúng chỗ đó.
-        let so_khong_loc = lap_so_tam_dung(kho, |_| Some("b".to_owned()));
-        assert!(so_khong_loc["b"].contains("user@example.com"));
-    }
-
-    #[test]
-    fn giu_phien_lien_ket_khi_con_ban_ghi_cung_nha_va_email() {
-        let kho = json!({
-            "b": {"module_id": "b", "email": " MAU ", "nhom": "chung"}
-        });
-        let kho = kho.as_object().unwrap();
-        let lien_ket = |bg: &Map<String, Value>| Some(str_cua(bg, "nhom").to_owned());
-        assert!(con_dung_phien_lien_ket(kho, "mau", "chung", lien_ket));
-        assert!(!con_dung_phien_lien_ket(kho, "mau", "khac", lien_ket));
-        assert!(!con_dung_phien_lien_ket(kho, "khac", "chung", lien_ket));
-        assert!(!con_dung_phien_lien_ket(&Map::new(), "mau", "chung", lien_ket));
-    }
-
-    #[test]
-    fn giu_phien_khi_con_ban_ghi_o_chinh_module_lien_ket() {
-        let kho = json!({
-            "b": {"module_id": "noi", "email": " MAU "}
-        });
-        let kho = kho.as_object().unwrap();
-        assert!(con_dung_phien_lien_ket(kho, "mau", "noi", |_| None));
-        assert!(!con_dung_phien_lien_ket(kho, "khac", "noi", |_| None));
-        assert!(!con_dung_phien_lien_ket(kho, "mau", "khac", |_| None));
-    }
-
-    #[test]
-    fn chi_go_phien_o_noi_khong_con_ban_ghi_dung() {
-        let kho = json!({
-            "b": {"module_id": "noi", "email": "MAU"}
-        });
-        let kho = kho.as_object().unwrap();
-        assert_eq!(can_go_phien(kho, "mau", "noi", "lk", |_| None), (true, false));
-        assert_eq!(can_go_phien(kho, "mau", "khac", "noi", |_| None), (false, true));
-        assert_eq!(can_go_phien(kho, "khac", "noi", "", |_| None), (false, true));
-    }
-
-    #[test]
-    fn hai_id_chung_phien_chi_go_khi_xoa_id_cuoi() {
-        let mut kho = json!({
-            "tk-a": {"id": "tk-a", "module_id": "web-a", "email": " MAU ", "nhom": "chung"},
-            "tk-b": {"id": "tk-b", "module_id": "web-b", "email": "mau", "nhom": "chung"}
-        });
-        let kho = kho.as_object_mut().unwrap();
-        let lien_ket = |bg: &Map<String, Value>| {
-            (str_cua(bg, "nhom") == "chung").then(|| "noi".to_owned())
-        };
-        assert_eq!(kho.len(), 2);
-        let a = kho["tk-a"].as_object().unwrap();
-        let b = kho["tk-b"].as_object().unwrap();
-        assert_ne!(a["id"], b["id"]);
-        assert_eq!(lien_ket(a), Some("noi".to_owned()));
-        assert_eq!(lien_ket(a), lien_ket(b));
-        assert!(str_cua(a, "email").trim().eq_ignore_ascii_case(str_cua(b, "email")));
-        kho.remove("tk-a");
-        assert!(con_dung_phien_lien_ket(kho, "mau", "noi", lien_ket));
-        kho.remove("tk-b");
-        assert!(!con_dung_phien_lien_ket(kho, "mau", "noi", lien_ket));
-    }
 }
 
 /// Đọc lại sau khi nhả khoá ghi; không để lần đồng bộ cũ ghi đè lần mới.
-fn dong_bo_tam_dung_mot_lan(state: &AppState) -> Result<(), LoiApi> {
+pub(crate) fn dong_bo_tam_dung(state: &AppState) {
     static KHOA: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _dong_bo = KHOA.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let kho = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()).map_err(|_| {
-        tracing::warn!("không đọc được kho tài khoản, giữ nguyên sổ tạm dừng");
-        LoiApi::new(
-            503_u16,
-            "Đã lưu nhưng thay đổi tạm dừng chưa có hiệu lực.",
-            Some("server_error"),
-            Some("khong_dong_bo_tam_dung"),
-        )
-    })?;
+    let kho = match doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()) {
+        Ok(kho) => kho,
+        Err(_) => {
+            tracing::warn!("không đọc được kho tài khoản, giữ nguyên sổ tạm dừng");
+            return;
+        }
+    };
     let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
-    let so = so_tam_dung_that(&kho, |bg| nha_lien_ket(state, &bang, bg).map(|n| n.id().to_owned()));
+    let so = lap_so_tam_dung(&kho, |bg| nha_lien_ket(state, &bang, bg).map(|n| n.id().to_owned()));
     state.nha_cung_cap.dat_tam_dung(so);
     // Dừng bằng đường nào (nút, lưu đơn, lưu hàng loạt) cũng qua đây, nên lượt đăng nhập đang chờ của tài khoản bị dừng được đóng ở đây.
     // `huy_luot` tự bỏ qua tài khoản không giữ lượt nào.
@@ -669,21 +572,6 @@ fn dong_bo_tam_dung_mot_lan(state: &AppState) -> Result<(), LoiApi> {
             }
         });
     }
-    Ok(())
-}
-
-pub(crate) fn dong_bo_tam_dung(state: &AppState) -> Result<(), LoiApi> {
-    let ket_qua = dong_bo_tam_dung_mot_lan(state);
-    if ket_qua.is_err()
-        && let Ok(chay) = tokio::runtime::Handle::try_current()
-    {
-        let state = state.clone();
-        chay.spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            let _ = dong_bo_tam_dung_mot_lan(&state);
-        });
-    }
-    ket_qua
 }
 
 /// Trạng thái từng đường, trong đó đường liên kết bằng mã lấy từ phiên THẬT ở nhà cung cấp: phiên chết thì báo cần đăng
@@ -1449,8 +1337,7 @@ async fn xu_ly_luong_dung(state: &AppState, req: Request) -> Result<Response, Lo
     let now = lay_thoi_gian_hien_tai();
 
     if tai_khoan_id.is_empty() {
-        let kho = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref())?;
-        let mut ids: Vec<&String> = so_luong.keys().filter(|id| kho.contains_key(*id)).collect();
+        let mut ids: Vec<&String> = so_luong.keys().collect();
         ids.sort();
         let mut hang = Vec::with_capacity(ids.len());
         for id in ids {
@@ -1623,11 +1510,9 @@ pub(super) fn luu_danh_sach(
             xoa_trang_thai_thu_lai_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), id);
         }
     }
-    let dong_bo = if ket_qua.iter().any(Result::is_ok) {
-        dong_bo_tam_dung(state)
-    } else {
-        Ok(())
-    };
+    if ket_qua.iter().any(Result::is_ok) {
+        dong_bo_tam_dung(state);
+    }
     for id in &ids_can_reset {
         super::hang_loat::xoa_can_nguoi_theo_khoa(state, id);
     }
@@ -1639,8 +1524,6 @@ pub(super) fn luu_danh_sach(
         &format!("Lưu hàng loạt tài khoản đã lưu ({xong} xong, {} lỗi)", ket_qua.len() - xong),
         BTreeMap::from([("nguoi_thuc_hien".to_owned(), Value::String(nguoi.to_owned()))]),
     );
-    // Đồng bộ tạm dừng hỏng thì báo rõ, không coi như đã có hiệu lực.
-    dong_bo?;
     Ok(ket_qua)
 }
 
@@ -1755,7 +1638,7 @@ async fn xu_ly_luu_da_luu(state: &AppState, req: Request) -> Result<Response, Lo
         let bk = ban_cong_khai(&bang, &loai_manifest, &so_luong, &bg, kq, false, now);
         (bk, id_final, doi)
     };
-    let dong_bo = dong_bo_tam_dung(state);
+    dong_bo_tam_dung(state);
 
     if thong_tin_doi {
         super::hang_loat::xoa_can_nguoi_theo_khoa(state, &id_saved);
@@ -1780,7 +1663,6 @@ async fn xu_ly_luu_da_luu(state: &AppState, req: Request) -> Result<Response, Lo
         &format!("Lưu tài khoản đã lưu ({dinh_danh_che})"),
         them,
     );
-    dong_bo?;
     Ok(json_tra(json!({"tai_khoan": bk})))
 }
 
@@ -1794,131 +1676,38 @@ pub async fn luu_da_luu(State(state): State<AppState>, req: Request) -> Response
 
 // ── 14. DELETE /api/tai-khoan/da-luu/{id} ────────────────────────────────────
 
-fn con_dung_phien_lien_ket(
-    kho: &Map<String, Value>,
-    email: &str,
-    nha: &str,
-    lien_ket: impl Fn(&Map<String, Value>) -> Option<String>,
-) -> bool {
-    kho.values().filter_map(Value::as_object).any(|bg| {
-        str_cua(bg, "email").trim().eq_ignore_ascii_case(email.trim())
-            && (str_cua(bg, "module_id").trim() == nha || lien_ket(bg).as_deref() == Some(nha))
-    })
-}
-
-const REL_CHO_XOA_PHIEN: &str = "bi_mat/_cho_xoa_phien.json";
-
-fn doc_cho_xoa_phien(state: &AppState) -> Result<Map<String, Value>, LoiApi> {
-    match doc_tep_bi_mat_rel_json(&state.cau_hinh, REL_CHO_XOA_PHIEN, state.bo_giai_ma.as_ref()) {
-        Ok(None) => Ok(Map::new()),
-        Ok(Some(Value::Object(so))) => Ok(so),
-        _ => Err(LoiApi::new(
-            503_u16,
-            "Không đọc được sổ chờ gỡ phiên.",
-            Some("server_error"),
-            Some("khong_doc_duoc"),
-        )),
-    }
-}
-
-fn ghi_cho_xoa_phien(state: &AppState, so: &Map<String, Value>) -> Result<(), LoiApi> {
-    ghi_tep_bi_mat_rel_json(&state.cau_hinh, REL_CHO_XOA_PHIEN, &Value::Object(so.clone()), false)
-        .map_err(super::kho_tk::map_loi_ghi_bi_mat)?;
-    Ok(())
-}
-
-/// Trả `(gỡ phiên liên kết, gỡ phiên module)`: chỉ gỡ ở nơi không còn bản ghi nào dùng.
-fn can_go_phien(
-    kho: &Map<String, Value>,
-    email: &str,
-    module: &str,
-    nha: &str,
-    lien_ket: impl Fn(&Map<String, Value>) -> Option<String>,
-) -> (bool, bool) {
-    let con = |noi: &str| con_dung_phien_lien_ket(kho, email, noi, &lien_ket);
-    (!nha.is_empty() && !con(nha), !module.is_empty() && !con(module))
-}
-
-/// Tác vụ chỉ giữ định danh phiên, không giữ mật khẩu của tài khoản đã xoá.
-fn go_phien_dang_cho(
-    state: &AppState,
-    kho: &Map<String, Value>,
-    so: &mut Map<String, Value>,
-    id: &str,
-) -> Result<(), LoiApi> {
-    let Some(viec) = so.get(id).and_then(Value::as_object) else {
-        return Ok(());
-    };
-    let email = str_cua(viec, "email");
-    let module = str_cua(viec, "module_id");
-    let nha = str_cua(viec, "nha_lien_ket");
-    let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
-    let (go_lien_ket, go_module) = can_go_phien(kho, email, module, nha, |bg| {
-        nha_lien_ket(state, &bang, bg).map(|n| n.id().to_owned())
-    });
-    if go_lien_ket
-        && let Some(ncc) = state.nha_cung_cap.co_lien_ket().find(|n| n.id() == nha)
-        && let Some(lk) = ncc.lien_ket()
-    {
-        lk.go(email);
-    }
-    // Module đã gỡ cài vẫn gỡ được phiên; chỉ lỗi thật khi xoá mới giữ tác vụ lại.
-    if go_module && may_dang_nhap::xoa_phien(state, module, email).is_err() {
-        return Err(loi_chua_go_phien());
-    }
-    so.remove(id);
-    ghi_cho_xoa_phien(state, so)
-}
-
-fn loi_chua_go_phien() -> LoiApi {
-    LoiApi::new(
-        503_u16,
-        "Chưa gỡ được phiên tài khoản, hãy thử xoá lại.",
-        Some("server_error"),
-        Some("khong_xoa_duoc_phien"),
-    )
-}
-
-/// Xoá bản ghi và dọn chốt kể cả khi phiên còn phải thử lại.
+/// Xoá một tài khoản đã lưu cùng mọi thứ đi theo nó (sổ thử lại, kết quả đăng nhập, phiên ở nhà cung cấp, chốt «cần người»).
+/// Dùng chung cho quản trị bấm xoá và cho lúc nhà cung cấp báo tài khoản bị cấm. `Ok(None)`: không có tài khoản này.
 pub(crate) fn xoa_tai_khoan_luu(state: &AppState, id: &str) -> Result<Option<Map<String, Value>>, LoiApi> {
-    let (real_id, da_xoa, go_phien) = {
+    let (real_id, da_xoa) = {
         let _ghi = state.xac_thuc_web.khoa_ghi();
         let mut du_lieu = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref())?;
-        let mut so = doc_cho_xoa_phien(state)?;
-        let (key, da_xoa) = if let Some((k, v)) = tim_id_trong_map(&du_lieu, id) {
-            let key = k.clone();
-            let da_xoa = v.clone();
-            let email = str_cua(&da_xoa, "email");
-            let module = str_cua(&da_xoa, "module_id").trim();
-            let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
-            let nha = nha_lien_ket(state, &bang, &da_xoa).map(|n| n.id().to_owned());
-            if !email.is_empty() && (!module.is_empty() || nha.is_some()) {
-                so.insert(key.clone(), json!({
-                    "id": key,
-                    "email": email,
-                    "module_id": module,
-                    "nha_lien_ket": nha,
-                }));
-                ghi_cho_xoa_phien(state, &so)?;
-            }
-            du_lieu.remove(&key);
-            ghi_kho_tai_khoan(&state.cau_hinh, &du_lieu)?;
-            xoa_trang_thai_thu_lai_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
-            xoa_ket_qua_dang_nhap_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
-            super::dang_nhap_tay::xoa_ho_so(state, &da_xoa);
-            (key, da_xoa)
-        } else if let Some((k, viec)) = tim_id_trong_map(&so, id) {
-            (k.clone(), viec.clone())
-        } else {
+        let Some((k, v)) = tim_id_trong_map(&du_lieu, id) else {
             return Ok(None);
         };
-        let go_phien = go_phien_dang_cho(state, &du_lieu, &mut so, &key);
-        (key, da_xoa, go_phien)
+        let key = k.clone();
+        let da_xoa = v.clone();
+        du_lieu.remove(&key);
+        ghi_kho_tai_khoan(&state.cau_hinh, &du_lieu)?;
+        xoa_trang_thai_thu_lai_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
+        xoa_ket_qua_dang_nhap_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
+        // Phiên liên kết đi theo tài khoản: xoá tài khoản thì nhà cung cấp cũng thôi dùng phiên đó.
+        let bang = BangPhanLoaiAi::tai(&state.cau_hinh.data_dir);
+        let email = str_cua(&da_xoa, "email");
+        if !email.is_empty()
+            && let Some(ncc) = nha_lien_ket(state, &bang, &da_xoa)
+            && let Some(lk) = ncc.lien_ket()
+        {
+            lk.go(email);
+        }
+        if let Err(ma) = super::may_dang_nhap::xoa_phien(state, str_cua(&da_xoa, "module_id").trim(), email) {
+            tracing::warn!(%ma, "không xoá được phiên của tài khoản vừa xoá");
+        }
+        super::dang_nhap_tay::xoa_ho_so(state, &da_xoa);
+        (key, da_xoa)
     };
-    let dong_bo = dong_bo_tam_dung(state);
+    dong_bo_tam_dung(state);
     super::hang_loat::xoa_can_nguoi_theo_khoa(state, &real_id);
-    go_phien?;
-    dong_bo?;
     Ok(Some(da_xoa))
 }
 
@@ -1953,9 +1742,8 @@ pub(crate) fn tam_dung_vi_bi_cam(state: &AppState, id: &str) -> Result<Option<Ma
         }
         (key, ban_ghi)
     };
-    let dong_bo = dong_bo_tam_dung(state);
+    dong_bo_tam_dung(state);
     super::hang_loat::xoa_can_nguoi_theo_khoa(state, &real_id);
-    dong_bo?;
     Ok(Some(ban_ghi))
 }
 
@@ -1968,27 +1756,16 @@ async fn xu_ly_xoa_da_luu(
     let phien = phien_quan_tri(state, &req)?;
     kiem_step_up(state, &phien)?;
     let nguoi = nguoi_thuc_hien_tu_phien(&phien);
-    // Bản ghi đã xoá mà bước sau còn dở thì vẫn phải có dòng nhật ký.
-    let chua_xong = match xoa_tai_khoan_luu(state, id) {
-        Ok(da_xoa) => {
-            da_xoa.ok_or_else(loi_khong_tim_thay)?;
-            None
-        }
-        Err(e) if matches!(e.code.as_deref(), Some("khong_xoa_duoc_phien" | "khong_dong_bo_tam_dung")) => Some(e),
-        Err(e) => return Err(e),
-    };
+    xoa_tai_khoan_luu(state, id)?.ok_or_else(loi_khong_tim_thay)?;
     let mut them = BTreeMap::new();
     them.insert("nguoi_thuc_hien".to_owned(), Value::String(nguoi));
     ghi_nhat_ky(
         state,
         "quan_tri",
         "thong_tin",
-        if chua_xong.is_some() { "Đã xoá tài khoản đã lưu, chưa hoàn tất" } else { "Xoá tài khoản đã lưu" },
+        "Xoá tài khoản đã lưu",
         them,
     );
-    if let Some(e) = chua_xong {
-        return Err(e);
-    }
     Ok(json_tra(json!({"da_xoa": true})))
 }
 
@@ -2056,7 +1833,7 @@ async fn xu_ly_tam_dung_da_luu(
         let kq = ket_qua_map.get(&key).and_then(Value::as_object);
         ban_cong_khai(&bang, &loai_manifest, &so_luong, &bg_cloned, kq, false, now)
     };
-    let dong_bo = dong_bo_tam_dung(state);
+    dong_bo_tam_dung(state);
 
     let email_che = bk
         .get("email_che")
@@ -2072,7 +1849,6 @@ async fn xu_ly_tam_dung_da_luu(
         &format!("{hanh} tài khoản đã lưu ({email_che})"),
         them,
     );
-    dong_bo?;
     Ok(json_tra(json!({"tai_khoan": bk})))
 }
 
