@@ -25,7 +25,7 @@ _DB_PATH = os.environ.get("ACCOUNTS_DB", "/data/accounts.db")
 
 
 def _conn() -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(_DB_PATH) or ".", exist_ok=True)
+    os.makedirs(os.path.dirname(_DB_PATH), exist_ok=True)
     c = sqlite3.connect(_DB_PATH)
     c.execute("PRAGMA journal_mode=WAL")
     c.row_factory = sqlite3.Row
@@ -107,7 +107,7 @@ def init_db() -> None:
         # sang UNIQUE(email, loai) — SQLite không ALTER được UNIQUE. Làm gọn
         # trong MỘT transaction: DDL của SQLite có transaction, nên hoặc xong
         # hẳn hoặc không đổi gì. Kho này giữ credential, nửa vời là mất mật khẩu.
-        cu = c.execute("SELECT id, email, password, totp_secret, label, "
+        cu = c.execute("SELECT email, password, totp_secret, label, "
                        "created_at, updated_at FROM accounts").fetchall()
         c.execute("BEGIN")
         try:
@@ -126,9 +126,9 @@ def init_db() -> None:
             """)
             for r in cu:
                 c.execute(
-                    "INSERT INTO accounts_moi (id, email, password, totp_secret, label, "
-                    "loai, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-                    (r["id"], r["email"], r["password"], r["totp_secret"], r["label"],
+                    "INSERT INTO accounts_moi (email, password, totp_secret, label, "
+                    "loai, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+                    (r["email"], r["password"], r["totp_secret"], r["label"],
                      _loai_theo_ho_so(r["email"]), r["created_at"], r["updated_at"]),
                 )
             c.execute("DROP TABLE accounts")
@@ -246,7 +246,7 @@ def resolve_account(profile_or_email: str, loai: str | None = None) -> Optional[
         return None
     kho = _chuan_loai(loai) if loai else loai_theo_profile(profile_or_email)
     acct = get_account(profile_or_email, kho)     # khớp email chính xác
-    if acct or "@" in profile_or_email:
+    if acct:
         return acct
     name = chuan_localpart(profile_or_email)
     if not name:
@@ -261,7 +261,7 @@ def resolve_account(profile_or_email: str, loai: str | None = None) -> Optional[
     return get_account(khop[0]["email"], kho)
 
 
-def save_account(email: str, password: str, totp_secret: str | None = None, label: str | None = None,
+def save_account(email: str, password: str, totp_secret: str = "", label: str = "",
                  loai: str | None = None) -> dict:
     """Insert or update an account. Returns the saved row (without password).
 
@@ -272,16 +272,14 @@ def save_account(email: str, password: str, totp_secret: str | None = None, labe
     # Mã hoá TRƯỚC khi chạm SQL — không để giá trị thường đi vào câu lệnh,
     # vì SQLite ghi cả câu lệnh vào WAL.
     mk = vault.ma_hoa(password, email, "password")
-    # Bỏ trường thì giữ nguyên; gửi chuỗi rỗng thì xoá.
-    tt = vault.ma_hoa(totp_secret, email, "totp_secret") if totp_secret is not None else None
+    tt = vault.ma_hoa(totp_secret, email, "totp_secret")
     c = _conn()
     existing = c.execute("SELECT id FROM accounts WHERE email = ? AND loai = ?",
                          (email, kho)).fetchone()
     if existing:
         c.execute(
             """UPDATE accounts
-               SET password = ?, totp_secret = COALESCE(?, totp_secret),
-                   label = COALESCE(?, label), updated_at = CURRENT_TIMESTAMP
+               SET password = ?, totp_secret = ?, label = ?, updated_at = CURRENT_TIMESTAMP
                WHERE email = ? AND loai = ?""",
             (mk, tt, label, email, kho),
         )
@@ -289,7 +287,7 @@ def save_account(email: str, password: str, totp_secret: str | None = None, labe
         c.execute(
             "INSERT INTO accounts (email, password, totp_secret, label, loai) "
             "VALUES (?, ?, ?, ?, ?)",
-            (email, mk, tt or "", label or "", kho),
+            (email, mk, tt, label, kho),
         )
     c.commit()
     row = c.execute("SELECT id, email, totp_secret, label, loai, created_at, updated_at "

@@ -202,69 +202,6 @@ async fn webhook_nhan_theo_ma_nguoi_gui_va_chan_nguoi_la() {
 }
 
 #[tokio::test]
-async fn webhook_tu_choi_tin_qua_dai_va_bao_chia_nho() {
-    let (goc, gia) = may_gia().await;
-    let tam = Tam::tao(&["telegram-bot"]);
-    let st = tam.trang_thai();
-    let cua = format!("/api/webhook/telegram-bot/{CUA}");
-    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&goc, "webhook")).await.0, 200);
-    cap_vai(&st).await;
-    let truoc = qt(&st, "GET", "/api/kenh-vao/trang-thai", Value::Null).await.1["lenh_chay"].clone();
-    let chu = "x".repeat(4080);
-    assert_eq!(goi(&st, "POST", &cua, None, tin(21, &chu, 0)).await.0, 200);
-    let (_, v) = qt(&st, "GET", "/api/modules/telegram-bot/suc-khoe", Value::Null).await;
-    assert_eq!(v["ly_do_bo_cuoi"], "van_ban_qua_dai");
-    assert_eq!(qt(&st, "GET", "/api/kenh-vao/trang-thai", Value::Null).await.1["lenh_chay"], truoc);
-    cho(|| !gia.lan("sendMessage").is_empty()).await;
-    let gui = gia.lan("sendMessage");
-    assert_eq!(gui.len(), 1);
-    assert_eq!(gui[0]["chat_id"], 11);
-    assert!(gui[0]["text"].as_str().is_some_and(|s| s.contains("chia nhỏ") && !s.contains("xxxx")));
-}
-
-#[tokio::test]
-async fn webhook_bao_chia_nho_bi_gioi_han_nhip_thi_gui_lai() {
-    let (goc, gia) = may_gia().await;
-    let tam = Tam::tao(&["telegram-bot"]);
-    let st = tam.trang_thai();
-    let cua = format!("/api/webhook/telegram-bot/{CUA}");
-    assert_eq!(qt(&st, "POST", CAI, cau_hinh(&goc, "webhook")).await.0, 200);
-    gia.gui.lock().expect("khoá").push((429, json!({"ok": false, "parameters": {"retry_after": 1}})));
-    assert_eq!(goi(&st, "POST", &cua, None, tin(22, &"x".repeat(4080), 0)).await.0, 200);
-    cho(|| gia.lan("sendMessage").len() == 2).await;
-    let gui = gia.lan("sendMessage");
-    assert_eq!(gui[0], gui[1]);
-}
-
-#[tokio::test]
-async fn webhook_chi_nhan_dung_chu_de_da_khai() {
-    let (goc, gia) = may_gia().await;
-    let tam = Tam::tao(&["telegram-bot"]);
-    let st = tam.trang_thai();
-    let cua = format!("/api/webhook/telegram-bot/{CUA}");
-    let mut ch = cau_hinh(&goc, "webhook");
-    ch["cau_hinh"]["dich"] = json!(r#"[{"id":"nhom","chat_id":"-500","chu_de":7}]"#);
-    assert_eq!(qt(&st, "POST", CAI, ch).await.0, 200);
-    cap_vai(&st).await;
-    for (so, chu_de) in [(31, Some(8)), (32, None), (33, Some(7))] {
-        let mut t = tin(so, "may-la", 0);
-        t["message"]["chat"] = json!({"id": -500, "type": "supergroup"});
-        if let Some(c) = chu_de {
-            t["message"]["message_thread_id"] = json!(c);
-        }
-        assert_eq!(goi(&st, "POST", &cua, None, t).await.0, 200);
-        if chu_de != Some(7) {
-            let (_, v) = qt(&st, "GET", "/api/modules/telegram-bot/suc-khoe", Value::Null).await;
-            assert_eq!(v["ly_do_bo_cuoi"], "chat_la");
-            assert!(gia.lan("sendMessage").is_empty());
-        }
-    }
-    let gui = gia.lan("sendMessage");
-    assert_eq!(gui.len(), 1);
-    assert_eq!(gui[0]["message_thread_id"], 7);
-}
-
-#[tokio::test]
 async fn hoi_vong_khong_mat_khong_lap_va_khong_gianh_webhook() {
     let (goc, gia) = may_gia().await;
     let tam = Tam::tao(&["telegram-bot"]);

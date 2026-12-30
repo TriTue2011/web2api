@@ -634,14 +634,10 @@ def _dang_ky_routes(app: FastAPI) -> None:
             return _json(400, {"error": ma})
         except (json.JSONDecodeError, UnicodeDecodeError):
             return _json(400, {"error": "invalid_request"})
-        # Nguồn youtube: thông tin bài đi cùng luồng để loa hiện đúng bài, thiếu gì thì vắng khoá đó. Nguồn khác giữ như cũ.
-        if source == "youtube":
-            bai = {k: resolved[k] for k in ("title", "artist", "thumbnail", "duration") if resolved.get(k)}
-        else:
-            bai = {"duration": resolved.get("duration") or 0}
         return _json(200, {"success": True, "source": source, "stream_url": stream_url,
                            "media_content_type": resolved.get("content_type", "audio/mpeg"),
-                           "expires_in": 3600, **bai,
+                           "duration": resolved.get("duration") or 0,
+                           "expires_in": 3600,
                            **(_luong_hinh(resolved) if source in {"youtube_video", "facebook_video"} else {})})
 
     @app.post("/api/integration/play")

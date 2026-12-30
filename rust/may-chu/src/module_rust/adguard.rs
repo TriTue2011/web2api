@@ -218,12 +218,7 @@ impl AdGuard {
             return kq.clone();
         }
         let kq = self.doc().await.map(Arc::new);
-        // Đệm không sống qua mốc AdGuard tự bật lại.
-        let giu = match &kq {
-            Ok(t) if !t.bao_ve && t.tu_bat_lai_sau_giay.is_some_and(|g| g > 0) => self.chu_ky.min(Duration::from_secs(t.tu_bat_lai_sau_giay.unwrap_or(0))),
-            Ok(_) => self.chu_ky,
-            Err(_) => DEM_KHI_LOI,
-        };
+        let giu = if kq.is_ok() { self.chu_ky } else { DEM_KHI_LOI };
         *dem = Some((Instant::now() + giu, kq.clone()));
         kq
     }
@@ -374,37 +369,5 @@ mod tests {
         for sai in ["", "a:b@192.168.1.2", "192.168.1.2/control", "ftp://192.168.1.2", "192.168.1.2:99999", "fd00::1"] {
             assert!(doc_dia_chi(sai).is_err(), "{sai}");
         }
-    }
-
-    #[tokio::test]
-    async fn dem_khong_song_qua_moc_tu_bat_lai() {
-        let nghe = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("mở cổng");
-        let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
-        let lan = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
-            let lan = lan.clone();
-            async move {
-                // Lượt hỏi trạng thái đầu: đang tắt, còn 1 giây; các lượt sau: đã bật.
-                let bat = uri.path() == "/control/status" && lan.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
-                axum::Json(json!({"protection_enabled": bat, "protection_disabled_duration": if bat { 0 } else { 1000 },
-                    "num_dns_queries": 1, "num_blocked_filtering": 0, "avg_processing_time": 0.0}))
-            }
-        });
-        tokio::spawn(async move { axum::serve(nghe, app).await });
-        let ag = AdGuard {
-            id: "adguard".into(),
-            tien_to: "adguard".into(),
-            goc,
-            tai_khoan: "gia".into(),
-            mat_khau: String::new(),
-            gioi_han_top: 10,
-            tat_mac_dinh: 300,
-            chu_ky: Duration::from_secs(30),
-            cach: CachGoi { cho_phep_loopback: true, pham_vi: PhamVi::MangNha, kiem_tls: true, het_gio: Duration::from_secs(4), tran_byte: 1 << 20 },
-            dem: Mutex::default(),
-        };
-        assert!(!ag.thong_ke().await.expect("lượt đầu").bao_ve);
-        tokio::time::sleep(Duration::from_millis(1100)).await;
-        assert!(ag.thong_ke().await.expect("lượt sau").bao_ve, "quá mốc thì phải hỏi lại");
     }
 }

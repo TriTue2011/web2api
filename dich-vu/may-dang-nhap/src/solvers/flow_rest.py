@@ -109,7 +109,6 @@ import random
 import re
 import time
 import uuid
-from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -123,9 +122,6 @@ TOOL = "PINHOLE"
 # lúc ~21:2x). Cache ngắn hơn hẳn để không bao giờ dùng token sắp hết hạn.
 _TOKEN_SONG_S = 45 * 60
 _token_cache: dict[str, tuple[str, float]] = {}
-
-# W2A: VA-36 A2/B4 — tiến độ vừa đọc, để vòng chờ còn giữ được khi bước đổi link bị huỷ.
-_DA_DOC: ContextVar[dict | None] = ContextVar("flow_da_doc", default=None)
 
 # Các tên đã đo là KHÔNG tồn tại. Danh sách này chỉ để chặn cái đã biết sai —
 # tên lạ vẫn cho đi qua, vì Flow thêm model mới liên tục và chặn cứng sẽ khoá
@@ -336,12 +332,10 @@ class LoiFlowRest(RuntimeError):
     định cho tài khoản nghỉ (cooldown) hay đẩy xuống cuối danh sách.
     """
 
-    def __init__(self, status: int, message: str,
-                 gen_ids: list[str] | None = None) -> None:
+    def __init__(self, status: int, message: str) -> None:
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
         self.message = message
-        self.gen_ids = gen_ids
 
 
 # ── Dựng thân yêu cầu (hàm thuần, không I/O — test bám vào đây) ────────────
@@ -457,9 +451,7 @@ def tach_prompt_theo_anh(prompt: str, anh: list[dict[str, Any]]) -> list[dict[st
 
     # Tên dài trước, để "Lan Anh" không bị "Lan" cắt mất.
     moc.sort(key=lambda m: len(m["token"]), reverse=True)
-    # Không dùng \b: tên như «Lan (1)» kết thúc bằng ký tự không thuộc \w nên
-    # \b cuối không khớp; chỉ đòi ký tự kề hai bên không phải ký tự từ.
-    mau = re.compile(r"(?<!\w)(" + "|".join(re.escape(m["token"]) for m in moc) + r")(?!\w)",
+    mau = re.compile(r"\b(" + "|".join(re.escape(m["token"]) for m in moc) + r")\b",
                      re.IGNORECASE)
 
     phan: list[dict[str, Any]] = []
@@ -638,18 +630,14 @@ def gom_ket_qua(trang_thai: dict[str, dict[str, Any]]) -> tuple[list[dict[str, A
     for gen_id, tt in trang_thai.items():
         if tt.get("status") == "COMPLETED" and tt.get("url"):
             xong.append({"url": tt["url"], "id": gen_id})
-        # W2A: VA-36 A2/B4 — COMPLETED chưa URL là thiếu link, không phải dựng hỏng;
-        # tao_video phân loại riêng sau khi hết hạn chờ.
         elif tt.get("status") == "FAILED":
             hong.append(f"{gen_id}: {tt.get('reason') or 'không rõ lý do'}")
     return xong, hong
 
 
 def con_dang_chay(trang_thai: dict[str, dict[str, Any]]) -> bool:
-    """Còn ID nào chưa ngã ngũ không. COMPLETED mà chưa có URL là chưa lấy xong
-    kết quả (lượt đổi link có thể hỏng tạm thời), phải thử lại trong hạn chờ."""
+    """Còn ID nào chưa ngã ngũ không (chưa COMPLETED và chưa FAILED)."""
     return any(tt.get("status") not in ("COMPLETED", "FAILED")
-               or (tt.get("status") == "COMPLETED" and not tt.get("url"))
                for tt in trang_thai.values())
 
 
@@ -687,77 +675,26 @@ def doc_trang_thai(dap: dict[str, Any], gen_ids: list[str]) -> dict[str, dict[st
 
 # ── Trình duyệt: chỉ để lấy token ─────────────────────────────────────────
 
-# W2A: VA-36 A4/B1 — chỉ lấy access_token; hạn phiên không phải hạn OAuth.
 _JS_LAY_TOKEN = (
     "(async()=>{try{const r=await fetch('/fx/api/auth/session');"
-    "const d=await r.json();return d.access_token||null;}"
-    "catch(e){return null;}})()"
+    "const d=await r.json();return d.access_token||null;}catch(e){return null;}})()"
 )
 
 
-def _han_token(token: str) -> float | None:
-    """Mốc hết hạn đã biết của token (epoch giây) từ `exp` JWT, nếu đọc được.
-
-    Token mờ (ya29) không mang hạn: trả None, cache theo _TOKEN_SONG_S và bị
-    xoá ngay khi Google trả 401. Không ghi token vào nhật ký.
-    """
-    phan = token.split(".")
-    if len(phan) != 3:
-        return None
-    try:
-        import json as _json
-
-        dem = phan[1] + "=" * (-len(phan[1]) % 4)
-        exp = _json.loads(base64.urlsafe_b64decode(dem)).get("exp")
-    except Exception:
-        return None
-    if isinstance(exp, (int, float)) and exp > 0:
-        return float(exp)
-    return None
-
-
-def _token_da_het_han(token: str) -> bool:
-    # W2A: VA-36 soát tiếp — hết hạn là so với hiện tại; khoảng đệm 60 giây
-    # chỉ quyết định có lưu cache hay không, không từ chối token còn hạn.
-    han = _han_token(token)
-    return han is not None and han <= time.time()
-
-
-def _token_cache_con_dung(profile: str) -> str | None:
-    cache = _token_cache.get(profile)
-    if not cache:
-        return None
-    if cache[1] <= time.time() or _token_da_het_han(cache[0]):
-        _token_cache.pop(profile, None)
-        return None
-    return cache[0]
-
-
 async def _bearer_tu_trang(page, profile: str) -> str:
-    con_dung = _token_cache_con_dung(profile)
-    if con_dung:
-        return con_dung
+    cache = _token_cache.get(profile)
+    if cache and cache[1] > time.time():
+        return cache[0]
     if "labs.google" not in (page.url or ""):
         await page.goto("https://labs.google/fx/tools/flow",
                         wait_until="domcontentloaded", timeout=30_000)
-    lay = await page.evaluate(_JS_LAY_TOKEN)
-    token = str(lay) if lay else None
-    # Endpoint phiên cũ có thể trả OAuth đã hết hạn: không dùng, không cache,
-    # lùi về rình header Authorization của chính trang.
-    if not token or _token_da_het_han(token):
+    token = await page.evaluate(_JS_LAY_TOKEN)
+    if not token:
+        # Lùi về cách cũ: rình header Authorization của chính trang.
         from .flow_google import _capture_bearer
-        token = str(await _capture_bearer(page, timeout_s=25.0))
-    if not token or _token_da_het_han(token):
-        _token_cache.pop(profile, None)
-        raise LoiFlowRest(401, "token Flow đã hết hạn, cần đăng nhập lại Google")
-    het_cache = time.time() + _TOKEN_SONG_S
-    han = _han_token(token)
-    if han is not None:
-        het_cache = min(het_cache, han - 60)
-    # Token còn hạn ngắn vẫn dùng cho lượt này nhưng không lưu cache.
-    if het_cache > time.time():
-        _token_cache[profile] = (token, het_cache)
-    return token
+        token = await _capture_bearer(page, timeout_s=25.0)
+    _token_cache[profile] = (str(token), time.time() + _TOKEN_SONG_S)
+    return str(token)
 
 
 async def lay_bearer(profile: str, headless: bool = True) -> str:
@@ -766,9 +703,9 @@ async def lay_bearer(profile: str, headless: bool = True) -> str:
     Tách khỏi việc đúc reCAPTCHA vì hai thứ có tuổi thọ chênh nhau rất xa: token
     này sống ~1 giờ, token reCAPTCHA sống ~2 phút.
     """
-    con_dung = _token_cache_con_dung(profile)
-    if con_dung:
-        return con_dung
+    cache = _token_cache.get(profile)
+    if cache and cache[1] > time.time():
+        return cache[0]
     from ..browser_pool import pool
     async with pool.page(profile=profile, headless=headless) as page:
         return await _bearer_tu_trang(page, profile)
@@ -817,62 +754,25 @@ async def lay_link_media(profile: str, ten_media: list[str],
     return {k: v for k, v in (ra or {}).items() if v}
 
 
-# W2A: VA-36 A6/B2, A7/B3 — tách nhận header khỏi đọc thân, chung một hạn:
-# mã HTTP về Python ngay khi có header (401 xoá cache không chờ thân, thân
-# 429/503 vẫn đọc lấy error.message), thân đọc text() một lần rồi JSON.parse.
 _JS_POST = """
-async ({url, bearer, body, timeout_ms}) => {
-  const dieu_khien = new AbortController();
-  const hen_huy = setTimeout(() => dieu_khien.abort(), timeout_ms);
-  let r;
+async ({url, bearer, body}) => {
   try {
-    r = await fetch(url, {
+    const r = await fetch(url, {
       method: 'POST',
       headers: {'Authorization': 'Bearer ' + bearer,
                 'Content-Type': 'application/json'},
       body: JSON.stringify(body),
-      signal: dieu_khien.signal,
     });
-  } catch (e) {
-    clearTimeout(hen_huy);
-    const het_han = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
-    return het_han ? {status: 504, data: 'hết hạn chờ Flow', chua_co_header: true}
-                   : {status: 0, data: String(e), chua_co_header: true};
-  }
-  window.__w2a_phan_hoi = {r, hen_huy};
-  return {status: r.status};
-}
-"""
-
-# W2A: VA-36 soát tiếp — giai đoạn hai đọc thân của phản hồi đã nhận header;
-# đồng hồ huỷ của giai đoạn một vẫn chạy nên hai giai đoạn chung một hạn.
-_JS_DOC_THAN = """
-async () => {
-  const phan_hoi = window.__w2a_phan_hoi;
-  delete window.__w2a_phan_hoi;
-  if (!phan_hoi) {
-    return {status: 0, data: '', doc_than_loi: true, het_han: false};
-  }
-  const {r, hen_huy} = phan_hoi;
-  let text;
-  try {
-    text = await r.text();
-  } catch (e) {
-    const het_han = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
-    return {status: r.status, data: '', doc_than_loi: true, het_han};
-  } finally {
-    clearTimeout(hen_huy);
-  }
-  let data = text;
-  try { data = JSON.parse(text); } catch (e) {}
-  return {status: r.status, data};
+    let data;
+    try { data = await r.json(); } catch (e) { data = await r.text(); }
+    return {status: r.status, data};
+  } catch (e) { return {status: 0, data: String(e)}; }
 }
 """
 
 
 async def _goi_video_trong_trang(profile: str, headless: bool, url: str,
-                                 dung_than, action: str,
-                                 timeout: float = 180) -> dict[str, Any]:
+                                 dung_than, action: str) -> dict[str, Any]:
     """Đúc reCAPTCHA và GỬI request video NGAY TRONG TRANG, một lượt mở duy nhất.
 
     VÌ SAO KHÔNG DÙNG httpx NHƯ ĐƯỜNG ẢNH. Đo 09/08/2026: đường ẢNH gửi bằng
@@ -908,53 +808,16 @@ async def _goi_video_trong_trang(profile: str, headless: bool, url: str,
         recaptcha, sitekey = await _get_recaptcha_token(page, action=action)
         logger.info("flow_rest gửi video trong trang profile=%s sitekey=%s",
                     profile, sitekey[:16])
-        # W2A: VA-36 A6/B2 — một hạn đơn điệu cho cả nhận header lẫn đọc
-        # thân; chờ Python và huỷ trong trình duyệt cùng ngân sách đó.
-        han = time.monotonic() + timeout
-        try:
-            dau = await asyncio.wait_for(page.evaluate(_JS_POST, {
-                "url": url, "bearer": bearer, "body": dung_than(recaptcha),
-                "timeout_ms": int(timeout * 1000)}), timeout)
-        except TimeoutError:
-            raise LoiFlowRest(504, f"Flow không trả lời trong {timeout:g}s")
-        ma = int((dau or {}).get("status") or 0)
-        if ma == 401:
-            # W2A: VA-36 A4/B1 — có header 401 là bỏ cache ngay, không chờ
-            # thân phản hồi tải xong hay treo.
-            _token_cache.pop(profile, None)
-        if ma == 0 or (dau or {}).get("chua_co_header"):
-            raise LoiFlowRest(ma or 502,
-                              str((dau or {}).get("data") or "")[:300]
-                              or f"Flow trả HTTP {ma or 502}")
-        con_lai = han - time.monotonic()
-        if con_lai <= 0:
-            if ma != 200:
-                raise LoiFlowRest(
-                    ma, f"Flow trả HTTP {ma} nhưng không đọc được nội dung lỗi")
-            raise LoiFlowRest(504, f"Flow không trả lời trong {timeout:g}s")
-        try:
-            kq = await asyncio.wait_for(page.evaluate(_JS_DOC_THAN), con_lai)
-        except TimeoutError:
-            # Đã có mã lỗi HTTP thì giữ mã đó, không biến thành 504.
-            if ma != 200:
-                raise LoiFlowRest(
-                    ma, f"Flow trả HTTP {ma} nhưng không đọc được nội dung lỗi")
-            raise LoiFlowRest(504, f"Flow không trả lời trong {timeout:g}s")
+        kq = await page.evaluate(_JS_POST, {
+            "url": url, "bearer": bearer, "body": dung_than(recaptcha)})
 
+    ma = int((kq or {}).get("status") or 0)
     du_lieu = (kq or {}).get("data")
-    if (kq or {}).get("doc_than_loi"):
-        if ma != 200:
-            raise LoiFlowRest(
-                ma, f"Flow trả HTTP {ma} nhưng không đọc được nội dung lỗi")
-        if (kq or {}).get("het_han"):
-            raise LoiFlowRest(504, f"Flow không trả lời trong {timeout:g}s")
-        raise LoiFlowRest(502, "không đọc được thân đáp video của Flow")
     if ma != 200:
         msg = du_lieu
         if isinstance(du_lieu, dict):
             msg = (du_lieu.get("error") or {}).get("message") or str(du_lieu)[:200]
-        raise LoiFlowRest(ma or 502, str(msg)[:300]
-                          or f"Flow trả HTTP {ma or 502}")
+        raise LoiFlowRest(ma or 502, str(msg)[:300])
     if not isinstance(du_lieu, dict):
         raise LoiFlowRest(502, f"đáp video không phải JSON: {str(du_lieu)[:200]}")
     return du_lieu
@@ -1073,7 +936,6 @@ async def tao_video(*, profile: str, project_id: str, prompt: str,
             aspect_ratio=aspect_ratio, count=count, anh=anh, recaptcha=rc,
             tier=tier),
         "VIDEO_GENERATION",
-        timeout=timeout,
     )
     gen_ids = doc_gen_ids(dap)
     if not gen_ids:
@@ -1095,128 +957,43 @@ async def tao_video(*, profile: str, project_id: str, prompt: str,
     if not cho_xong:
         return ket
 
-    # W2A: VA-36 A2/B4, A3, A5, B5 — một hạn đơn điệu cho cả pha chờ, bọc toàn
-    # bộ lượt tra (lấy bearer, _post và đổi link đều trong ngân sách còn lại).
-    han = time.monotonic() + cho_toi_da
+    han = time.time() + cho_toi_da
     trang_thai: dict[str, dict[str, Any]] = {}
-    loi_tra: LoiFlowRest | None = None
-    loi_khong_tam_thoi: LoiFlowRest | None = None
-    # Tra ngay lượt đầu, chỉ ngủ giữa các lượt.
-    while (con_lai := han - time.monotonic()) > 0:
-        # W2A: VA-36 soát tiếp — mỗi lượt tra tối đa 60 giây như giới hạn
-        # riêng của trang_thai_video, và không vượt ngân sách chờ còn lại.
-        han_tra = min(60.0, con_lai)
-        bang: dict[str, dict[str, Any]] = {}
-        moi = bang
-        the = _DA_DOC.set(bang)
-        try:
-            moi = await asyncio.wait_for(
-                trang_thai_video(profile=profile, project_id=project_id,
-                                 gen_ids=gen_ids, headless=headless,
-                                 timeout=han_tra),
-                han_tra)
-            loi_tra = None
-        except LoiFlowRest as e:
-            loi_tra = e
-            if not (e.status in (0, 408, 429) or e.status >= 500):
-                loi_khong_tam_thoi = e
-        except (TimeoutError, httpx.TransportError) as e:
-            loi_tra = LoiFlowRest(504, f"tra tiến độ lỗi: {type(e).__name__}")
-        except Exception as e:
-            # Chưa đọc được tiến độ thì lỗi nổi lên nguyên vẹn, kèm ID đã nhận.
-            if not bang:
-                e.gen_ids = gen_ids
-                raise
-            logger.warning("đổi link video lỗi: %s", type(e).__name__)
-        finally:
-            _DA_DOC.reset(the)
-        if bang:
-            # Tiến độ đã đọc được: lỗi (nếu có) chỉ là thiếu link.
-            loi_tra = None
-        # W2A: VA-36 soát tiếp — URL đã lấy được ở lượt trước không bị
-        # bảng lượt sau ghi đè khi lượt đổi link của chính video đó lỗi
-        # mạng tạm thời; video kia lấy được link ở lượt sau vẫn cộng dồn.
-        for gen_id, tt in moi.items():
-            cu = trang_thai.get(gen_id) or {}
-            if cu.get("url") and not tt.get("url"):
-                moi[gen_id] = {**tt, "status": "COMPLETED", "url": cu["url"]}
-        for gen_id, cu in trang_thai.items():
-            moi.setdefault(gen_id, cu)
-        trang_thai = moi
-        if loi_khong_tam_thoi is not None or (
-                loi_tra is None and not con_dang_chay(trang_thai)):
+    while time.time() < han:
+        await asyncio.sleep(nhip)
+        trang_thai = await trang_thai_video(profile=profile, project_id=project_id,
+                                            gen_ids=gen_ids, headless=headless)
+        if not con_dang_chay(trang_thai):
             break
-        await asyncio.sleep(max(0.0, min(nhip, han - time.monotonic())))
-    # Phân loại đủ gen_ids khi kết thúc chờ: có URL, dựng thất bại, thiếu link,
-    # còn xử lý (kể cả ID chưa tra được lượt nào).
     xong, hong = gom_ket_qua(trang_thai)
-    thieu_link = [g for g in gen_ids
-                  if (trang_thai.get(g) or {}).get("status") == "COMPLETED"
-                  and not (trang_thai.get(g) or {}).get("url")]
-    dang_xu_ly = [g for g in gen_ids
-                  if (trang_thai.get(g) or {}).get("status")
-                  not in ("COMPLETED", "FAILED")]
     ket["data"] = xong
     ket["elapsed_ms"] = int((time.time() - bat_dau) * 1000)
     if hong:
         ket["that_bai"] = hong
-    if thieu_link:
-        ket["thieu_link"] = thieu_link
-    if dang_xu_ly:
-        ket["dang_xu_ly"] = dang_xu_ly
-    cac_id = f"(gen_ids={', '.join(gen_ids)})"
-    if xong:
-        # Đã có video thành công: giữ data[].url, trả rõ phần chưa xong và mã lỗi tra.
-        loi_cuoi = loi_khong_tam_thoi or loi_tra
-        if loi_cuoi is not None:
-            ket["loi_tra"] = loi_cuoi.status
-        return ket
-    if loi_khong_tam_thoi is not None:
-        # Giữ mã lỗi không tạm thời và ID kể cả khi đã có bảng tiến độ cũ.
-        raise LoiFlowRest(loi_khong_tam_thoi.status,
-                          f"{loi_khong_tam_thoi.message} {cac_id}", gen_ids)
-    # Không có video nào ra thì phải ném, nếu không bên gọi nhận `data: []`
-    # rồi coi như thành công. Mọi đường ném đều kèm gen_ids đã nhận.
-    if thieu_link and not dang_xu_ly:
-        phan = [f"video đã dựng xong nhưng chưa lấy được link: {', '.join(thieu_link)}"]
+    if not xong:
+        # Không có video nào ra thì đây là hỏng thật — phải ném, nếu không bên
+        # gọi nhận `data: []` rồi coi như thành công và ghi một mục rỗng vào
+        # thư viện.
         if hong:
-            phan.append("Google báo thất bại: " + "; ".join(hong))
-        raise LoiFlowRest(502, "; ".join(phan) + f" {cac_id}", gen_ids)
-    if hong and not dang_xu_ly and not thieu_link:
-        raise LoiFlowRest(502, "Google báo thất bại: " + "; ".join(hong)
-                          + f" {cac_id}", gen_ids)
-    if loi_tra is not None and not trang_thai:
-        raise LoiFlowRest(loi_tra.status, f"{loi_tra.message} {cac_id}", gen_ids)
-    chi_tiet = []
-    if dang_xu_ly:
-        chi_tiet.append(f"còn đang xử lý: {', '.join(dang_xu_ly)}")
-    if thieu_link:
-        chi_tiet.append(f"đã dựng xong nhưng chưa lấy được link: {', '.join(thieu_link)}")
-    if hong:
-        chi_tiet.append("Google báo thất bại: " + "; ".join(hong))
-    raise LoiFlowRest(504, f"hết {cho_toi_da:g}s chờ Google dựng video"
-                           + ("; " + "; ".join(chi_tiet) if chi_tiet else "")
-                           + f" {cac_id}", gen_ids)
+            raise LoiFlowRest(502, "Google báo thất bại: " + "; ".join(hong))
+        raise LoiFlowRest(504, f"hết {int(cho_toi_da)}s chờ Google dựng video "
+                               f"(gen_ids={', '.join(gen_ids)})")
+    return ket
 
 
-async def _trang_thai_video_noi(*, profile: str, project_id: str,
-                                gen_ids: list[str], headless: bool,
-                                timeout: float) -> dict[str, Any]:
+async def trang_thai_video(*, profile: str, project_id: str, gen_ids: list[str],
+                           headless: bool = True, timeout: float = 60) -> dict[str, Any]:
+    """Tra tiến độ. Dùng token đã cache nên thường KHÔNG mở trình duyệt.
+
+    Lệnh này không cần reCAPTCHA (chỉ đọc), nên chừng nào token còn hạn thì cả
+    vòng chờ chạy hoàn toàn bằng HTTP.
+    """
     bearer = await lay_bearer(profile, headless)
-    try:
-        dap = await _post(f"{API_HOST}/v1/video:batchCheckAsyncVideoGenerationStatus",
-                          bearer,
-                          {"media": [{"name": g, "projectId": project_id} for g in gen_ids]},
-                          timeout)
-    except LoiFlowRest as e:
-        if e.status == 401:
-            # W2A: VA-36 A4/B1 — 401 thì vô hiệu hoá cache token ngay.
-            _token_cache.pop(profile, None)
-        raise
+    dap = await _post(f"{API_HOST}/v1/video:batchCheckAsyncVideoGenerationStatus",
+                      bearer,
+                      {"media": [{"name": g, "projectId": project_id} for g in gen_ids]},
+                      timeout)
     tt = doc_trang_thai(dap, gen_ids)
-    da_doc = _DA_DOC.get()
-    if da_doc is not None:
-        da_doc.update(tt)
 
     # Xong mà không có link thì đi đổi id lấy link — đáp thật KHÔNG kèm
     # `videoUrl` (xem `doc_trang_thai`). Chỉ mở trình duyệt khi thật sự có cái
@@ -1228,21 +1005,3 @@ async def _trang_thai_video_noi(*, profile: str, project_id: str,
             if g in tt:
                 tt[g]["url"] = u
     return tt
-
-
-async def trang_thai_video(*, profile: str, project_id: str, gen_ids: list[str],
-                           headless: bool = True, timeout: float = 60) -> dict[str, Any]:
-    """Tra tiến độ. Dùng token đã cache nên thường KHÔNG mở trình duyệt.
-
-    Lệnh này không cần reCAPTCHA (chỉ đọc), nên chừng nào token còn hạn thì cả
-    vòng chờ chạy hoàn toàn bằng HTTP.
-    """
-    # W2A: VA-36 B5 — timeout bọc toàn bộ lượt tra, không chỉ _post.
-    try:
-        return await asyncio.wait_for(
-            _trang_thai_video_noi(profile=profile, project_id=project_id,
-                                  gen_ids=gen_ids, headless=headless,
-                                  timeout=timeout),
-            timeout)
-    except TimeoutError:
-        raise LoiFlowRest(504, f"tra tiến độ video quá {timeout:g}s")
