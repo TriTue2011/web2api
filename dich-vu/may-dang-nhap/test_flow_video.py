@@ -161,6 +161,21 @@ def test_giu_dung_duong_cua_tai_khoan_google_thu_hai():
     assert re.match(mau, "/u/1/project/x")[0] == "/u/1"
 
 
+def test_ten_anh_co_dau_ngoac_van_tao_manh_reference():
+    phan = flow_rest.tach_prompt_theo_anh(
+        "Lan (1) đi dạo cùng Lana",
+        [{"name": "Lan (1).jpg", "mediaId": "m1"}],
+    )
+    assert phan == [
+        {"reference": {"media": {"handle": "Lan (1).jpg", "mediaId": "m1"}}},
+        {"text": " đi dạo cùng Lana"},
+    ]
+    # «Lan» không được khớp vào giữa «Lana».
+    assert flow_rest.tach_prompt_theo_anh(
+        "Lana đi dạo", [{"name": "Lan.jpg", "mediaId": "m2"}]
+    ) == [{"text": "Lana đi dạo"}]
+
+
 @pytest.mark.parametrize("so", [0, 5])
 def test_so_anh_ngoai_1_4_thi_tu_choi_truoc_khi_mo_trang(monkeypatch, so):
     _mo(monkeypatch, None)
