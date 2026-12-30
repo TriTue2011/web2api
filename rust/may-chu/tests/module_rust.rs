@@ -26,6 +26,7 @@ struct Gia {
     tele: Arc<Mutex<Vec<(u16, Value)>>>,
     den: Arc<Mutex<&'static str>>,
     khoa_tot: Arc<Mutex<Vec<&'static str>>>,
+    de_ai: Arc<Mutex<Option<Value>>>,
     khong_khu: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -55,7 +56,10 @@ async fn tra_loi(State(g): State<Gia>, _m: Method, uri: Uri, h: HeaderMap, b: By
         }
         return match d {
             "models" => Json(json!({"data": [{"id": "grok-gia"}]})).into_response(),
-            _ => Json(json!({"choices": [{"message": {"role": "assistant", "content": "chào"}}]})).into_response(),
+            _ => {
+                let chu = g.de_ai.lock().expect("khoá").as_ref().map_or_else(|| "chào".to_string(), Value::to_string);
+                Json(json!({"choices": [{"message": {"role": "assistant", "content": chu}}]})).into_response()
+            }
         };
     }
     if h.get("authorization").and_then(|a| a.to_str().ok()) != Some(&format!("Bearer {TOKEN_HA}")) {
@@ -695,6 +699,87 @@ async fn api_dung_khoa_nhap_khoa_la_chat_duoc_ngay() {
 
     assert_eq!(qt(&st, "DELETE", "/api/modules/grok-api/khoa", Value::Null).await.0, 200);
     assert_ne!(qt(&st, "POST", "/v1/chat/completions", chat).await.0, 200);
+}
+
+async fn cai_giao_vien(st: &AppState, cau_hinh: Value) -> (String, String) {
+    let (ma, v) = qt(st, "POST", "/api/modules/tro-ly-giao-vien/cai", json!({"cau_hinh": cau_hinh})).await;
+    assert_eq!(ma, 200, "{v}");
+    let (_, v) = qt(st, "GET", "/api/thiet-bi", Value::Null).await;
+    let ds = v["thuc_the"].as_array().or_else(|| v["thiet_bi"].as_array()).expect("thiết bị");
+    let id = |duoi: &str| ds.iter().filter_map(|t| t["id"].as_str()).find(|id| id.ends_with(duoi)).expect("công cụ").to_string();
+    let (kho, thu_vien) = (id(".kho_de"), id(".thu_vien"));
+    for id in [&kho, &thu_vien] {
+        assert_eq!(qt(st, "POST", &format!("/api/thiet-bi/{id}/xac-nhan"), json!({})).await.0, 200);
+    }
+    (format!("/api/thiet-bi/{kho}/hanh-dong"), format!("/api/thiet-bi/{thu_vien}/hanh-dong"))
+}
+
+#[tokio::test]
+async fn giao_vien_tu_choi_ma_trung_khi_luu_va_cham() {
+    fn tim_de(goc: &std::path::Path) -> Option<std::path::PathBuf> {
+        for muc in std::fs::read_dir(goc).ok()?.flatten() {
+            let tep = muc.path();
+            if tep.ends_with("de/de-gia.json") {
+                return Some(tep);
+            }
+            if tep.is_dir() && let Some(t) = tim_de(&tep) {
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    let tam = Tam::tao(&["tro-ly-giao-vien"]);
+    let st = tam.trang_thai();
+    let (kho, thu_vien) = cai_giao_vien(&st, json!({})).await;
+    let lam = async |duong: &str, viec: &str, ts: Value| qt(&st, "POST", duong, json!({"hanh_dong": viec, "tham_so": ts})).await;
+    let mut de = json!({"cau_hoi": [
+        {"id": "ma-rieng", "de_bai": "It ___ blue.", "dap_an": ["is"]},
+        {"id": "q2", "de_bai": "They ___ blue.", "dap_an": ["are"]}
+    ]});
+    let luu = |de: &Value| json!({"quiz_id": "de-gia", "de": de});
+    assert_eq!(lam(&kho, "luu_de", luu(&de)).await.0, 200);
+    let tep = tim_de(&st.cau_hinh.data_dir).expect("đề đã lưu");
+    de["cau_hoi"][1]["id"] = json!("MA-RIENG");
+    let (ma, v) = lam(&kho, "luu_de", luu(&de)).await;
+    assert!(ma >= 400 && v.to_string().contains("trùng"), "{v}");
+    assert!(!v.to_string().to_ascii_lowercase().contains("ma-rieng"));
+    // Dựng đề cũ có mã trùng, kể cả dạng bản Python.
+    for cu in [de.clone(), json!({"questions": de["cau_hoi"]})] {
+        std::fs::write(&tep, cu.to_string()).expect("ghi đề cũ");
+        // Vẫn mở xem được để sửa mã, chỉ không chấm nhầm.
+        assert_eq!(lam(&kho, "doc_de", json!({"quiz_id": "de-gia"})).await.0, 200);
+        let (ma, v) = lam(&thu_vien, "cham_de", json!({"quiz_id": "de-gia", "answers": {"ma-rieng": "is", "q2": "are"}})).await;
+        assert!(ma >= 400 && v.to_string().contains("trùng"), "{v}");
+        assert!(!v.to_string().to_ascii_lowercase().contains("ma-rieng"));
+    }
+}
+
+#[tokio::test]
+async fn giao_vien_ra_de_ai_giu_dap_an_so_va_bo_mang_chi_co_khoang_trang() {
+    let (goc, gia) = may_gia().await;
+    let tam = Tam::tao(&["tro-ly-giao-vien", "grok-api"]);
+    let st = tam.trang_thai();
+    *gia.khoa_tot.lock().expect("khoá") = vec!["khoa-gia-1111"];
+    let cai = json!({"cau_hinh": {"api_keys": ["khoa-gia-1111"], "base_url": goc}});
+    assert_eq!(qt(&st, "POST", "/api/modules/grok-api/cai", cai).await.0, 200);
+    let (_, thu_vien) = cai_giao_vien(&st, json!({"model_cham": "grok-api/grok-gia"})).await;
+    *gia.de_ai.lock().expect("khoá") = Some(json!({"cau": [
+        {"de": "2 + 2 bằng bao nhiêu?", "dap_an": [4]},
+        {"de": "Câu thiếu đáp án", "dap_an": [" "]},
+        {"de": "Giải thích cách cộng.", "dap_an": []}
+    ]}));
+    let yc = json!({"hanh_dong": "ra_de", "tham_so": {"lop": 3, "mon": "Môn thử", "so_cau": 3}});
+    let (ma, v) = qt(&st, "POST", &thu_vien, yc).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["de"]["nguon"], "ai", "{v}");
+    let ds = v["de"]["cau_hoi"].as_array().expect("câu hỏi");
+    assert_eq!(ds.len(), 2, "{v}");
+    assert_eq!(ds[0]["dap_an"], json!(["4"]));
+    assert_eq!(ds[0]["goi_y_dap_an"], "4");
+    assert_eq!(ds[0]["tu_luan"], false);
+    assert_eq!(ds[1]["de_bai"], "Giải thích cách cộng.");
+    assert_eq!(ds[1]["tu_luan"], true);
 }
 
 #[tokio::test]
