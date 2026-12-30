@@ -1034,6 +1034,52 @@ async fn luong_day_du_voi_mock_may_dang_nhap_step_up_bang_chung_tuoi_va_2fa() {
     assert_eq!(j_del, json!({ "ok": true, "so_phien": 0 }));
     kiem_no_store(&dau, "DELETE phien mock");
 
+    // Không cấp vé khi mã tài khoản sai kiểu hoặc rỗng.
+    for id in [json!(123), json!(false), json!([]), json!({}), json!(""), json!("   ")] {
+        let (ma, _, j) = goi(
+            &app,
+            yeu_cau("POST", "/api/trinh-duyet/may-dang-nhap/xem")
+                .header(header::AUTHORIZATION, &bearer_auth),
+            json!({ "tai_khoan_id": id }),
+        )
+        .await;
+        assert_eq!(ma, 400);
+        assert_eq!(j["error"]["type"], "invalid_request_error");
+        assert_eq!(j["error"]["message"], "Trường «tai_khoan_id» phải là chuỗi không rỗng");
+        assert!(j.get("ve").is_none());
+    }
+
+    // Đóng hồ sơ chỉ xem chỉ ghi nhận thu hồi quyền xem.
+    let (ma, _, j) = goi(
+        &app,
+        yeu_cau("POST", "/api/trinh-duyet/may-dang-nhap/xem")
+            .header(header::AUTHORIZATION, &bearer_auth),
+        json!({ "tai_khoan_id": null }),
+    )
+    .await;
+    assert_eq!(ma, 200);
+    let ho_so = j["ho_so"].as_str().unwrap();
+    let (ma, _, j) = goi_rong(
+        &app,
+        yeu_cau("POST", &format!("/api/trinh-duyet/may-dang-nhap/{ho_so}/dong"))
+            .header(header::AUTHORIZATION, &bearer_auth),
+    )
+    .await;
+    assert_eq!(ma, 501);
+    assert_eq!(j["error"]["type"], "not_implemented_error");
+    assert_eq!(j["error"]["message"], "Quyền xem đã bị thu hồi. Hồ sơ chỉ xem không có trình duyệt riêng để đóng.");
+    let nhat_ky = doc_tat_ca_nhat_ky(&tam.0);
+    let cac_dong: Vec<Value> = nhat_ky
+        .lines()
+        .filter_map(|dong| serde_json::from_str::<Value>(dong).ok())
+        .filter(|v| v["module"] == "may-dang-nhap" && v["ho_so"] == ho_so)
+        .collect();
+    assert!(!cac_dong.is_empty(), "Không tìm thấy nhật ký của hồ sơ chỉ xem");
+    assert!(cac_dong.iter().any(|v| {
+        v["hanh_dong"] == "thu_hoi_quyen_xem" && v["ket_qua"] == "thanh_cong"
+    }));
+    assert!(!cac_dong.iter().any(|v| v["hanh_dong"] == "dong"));
+
     // 11. Kiểm tra 2FA trên POST /api/trinh-duyet/mat-khau-vnc/hien.
     let (ma, _, j_bd) = goi(
         &app,
