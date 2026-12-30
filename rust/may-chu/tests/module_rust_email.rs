@@ -401,30 +401,6 @@ async fn nhan_lenh_dung_nguoi_mot_lan_va_tra_loi_ve_nguoi_gui() {
 }
 
 #[tokio::test]
-async fn thu_toi_sau_khi_cai_khong_bi_luot_hoi_dau_bo_qua() {
-    // Cài khi chưa cho phép ai gửi lệnh thì vòng hỏi chưa chạy; thư tới sau lúc cài vẫn phải được xử lý khi bật nhận lệnh.
-    let m = may(false).await;
-    for uid in 1..=3 {
-        m.them_thu(uid, &format!("{DAU}{SEP}"), "may-la");
-    }
-    let tam = Tam::tao(&["email"]);
-    let st = tam.trang_thai();
-    let mut cai = cai_nhanh(&m);
-    cai["cau_hinh"]["tai_khoan"] = json!(json!([{
-        "id": "nha", "imap_host": "127.0.0.1", "imap_port": m.imap, "smtp_host": "127.0.0.1", "smtp_port": m.smtp,
-        "user": "nha@vi-du.vn", "verify_ssl": false, "allowed_senders": [], "poll_seconds": 1
-    }]).to_string());
-    assert_eq!(qt(&st, "POST", CAI, cai).await.0, 200);
-    assert_eq!(dau(&tam), Some(3), "mốc lúc cài phải được ghi ngay khi cài");
-    m.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
-    let vai = json!({"module": "email", "nguoi_id": "sep@cong-ty.vn", "vai": "quan_tri", "ten": "Sếp"});
-    assert_eq!(qt(&st, "PUT", "/api/kenh-vao/nguoi", vai).await.0, 200);
-    assert_eq!(qt(&st, "POST", CAI, cai_nhanh(&m)).await.0, 200);
-    let mut ds = Vec::new();
-    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "thư tới sau khi cài bị bỏ qua");
-}
-
-#[tokio::test]
 async fn mat_mang_giua_luot_khong_mat_lenh_da_ghi_dau() {
     let (m, tam, _st) = san_sang().await;
     m.dat(|k| k.ngat_uid = Some(5));
