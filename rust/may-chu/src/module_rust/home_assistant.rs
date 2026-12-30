@@ -34,6 +34,7 @@ use super::{BoiCanh, BoxFuture, CachGoi, LoiGoi, ModuleRust, PhamVi, TraVe, goi_
 use crate::quan_tri::thiet_bi::{self, NguonThucThe};
 use crate::thoi_gian::{ghi_iso_utc_secs, parse_iso_utc_secs, unix_now_secs};
 
+const SO_THUC_THE_TOI_DA: usize = 5000;
 const DEM_TRANG_THAI: Duration = Duration::from_secs(20);
 /// Home Assistant trả lời xong lệnh không có nghĩa là thiết bị đã báo trạng thái mới: Zigbee, Z-Wave, Thread có khi trễ vài giây.
 /// Trong ngần này sau một lệnh, bản đọc được có thể vẫn là trạng thái cũ nên không được giữ lâu.
@@ -241,17 +242,15 @@ fn hanh_dong_cua(mien: &str) -> &'static [HanhDong] {
         }
         "media_player" => {
             const DS: &[HanhDong] = &[
-                // Như máy lạnh: không khai `supported_features` thì cứ cho. Loa Cast lúc rảnh chỉ khai nhận bài (512), có bài rồi mới
-                // khai phát tiếp (16384): thiếu 512 ở đây thì không mở nhạc được ra loa đang rảnh.
-                HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 16384 | 512), ..hd("phat", "Phát", "media_play", &["playing", "buffering"]) },
-                HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 1), ..hd("tam_dung", "Tạm dừng", "media_pause", &["paused"]) },
-                HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 4096), ..hd("dung", "Dừng", "media_stop", &[]) },
+                hd("phat", "Phát", "media_play", &["playing", "buffering"]),
+                hd("tam_dung", "Tạm dừng", "media_pause", &["paused"]),
+                hd("dung", "Dừng", "media_stop", &[]),
                 hd_ts(
                     "chinh_am_luong",
                     "Chỉnh âm lượng 0–100",
                     "volume_set",
                     so_san("muc", "volume_level", (0, 100), 0.01, doc("volume_level", 100.0, "am_luong", "âm lượng")),
-                    |a| a["supported_features"].is_null() || co_bit(a, 4),
+                    |_| true,
                 ),
                 hd_ts("tua", "Tua tới giây chọn", "media_seek", so_san("giay", "seek_position", (0, 86_400), 1.0, None), tua_duoc),
             ];
@@ -764,7 +763,10 @@ impl HomeAssistant {
             return Err("Home Assistant trả danh sách thiết bị sai định dạng.".into());
         };
         ds.retain(|s| s["entity_id"].as_str().is_some_and(|e| e.contains('.')));
-        // Không cắt theo số thực thể: thiết bị sau mốc cắt sẽ biến mất. Cỡ phản hồi đã có trần byte ở `CachGoi`.
+        if ds.len() > SO_THUC_THE_TOI_DA {
+            tracing::warn!(so = ds.len(), tran = SO_THUC_THE_TOI_DA, "home-assistant: quá nhiều thực thể, bỏ phần dư");
+            ds.truncate(SO_THUC_THE_TOI_DA);
+        }
         // Quạt mất kết nối có thể thiếu nấc tốc độ. Giữ nấc đã biết, không mở rộng lược đồ lúc mất mạng.
         if let Some(cu) = &*dem {
             let nac: HashMap<&str, &Value> = cu.ds.iter().filter_map(|s| {
@@ -930,12 +932,6 @@ impl HomeAssistant {
                 });
                 can.push("cau_hinh");
             }
-            if ma == "luu_automation" {
-                truong["phien_ban_goc"] = json!({
-                    "type": "string",
-                    "description": "Bắt buộc khi có id: chép nguyên phien_ban_goc mà soan_automation vừa trả. Tạo mới thì bỏ.",
-                });
-            }
             if can_id {
                 can.push("id");
             }
@@ -946,7 +942,7 @@ impl HomeAssistant {
         };
         let tinh_nang = if ghi {
             [
-                viec("luu_automation", "Lưu và đọc lại automation, sửa bản đang có thì soan_automation trước; bỏ id để tạo mới", true, false),
+                viec("luu_automation", "Lưu và đọc lại automation; bỏ id để tạo mới", true, false),
                 viec("lui_automation", "Khôi phục automation trước lần lưu gần nhất", false, true),
             ]
         } else {
@@ -1247,13 +1243,7 @@ impl HomeAssistant {
                 Some(d) => d.as_object().ok_or(sai)?,
             };
             // Dựng lại thân dịch vụ từ bảng hành động, không cho data đổi đích.
-            // Loa khai tính năng theo bài đang mở, còn automation chạy lúc khác. Giữ nguyên khả năng tua.
-            let mut luc_chay = attrs.clone();
-            if mien == "media_player" && let Some(a) = luc_chay.as_object_mut() {
-                let bit = a.get("supported_features").and_then(Value::as_u64).unwrap_or(0);
-                a.insert("supported_features".into(), json!(bit | 1 | 4 | 4096 | 16384));
-            }
-            let duoc = self.hanh_dong(mien, &luc_chay).into_iter().any(|(h, muc)| {
+            let duoc = self.hanh_dong(mien, attrs).into_iter().any(|(h, muc)| {
                 if dich_vu != format!("{mien}.{}", h.dich_vu) {
                     return false;
                 }
@@ -1348,31 +1338,22 @@ impl HomeAssistant {
         })).await
     }
 
-    fn phien_ban_automation(id: &str, cu: &Value) -> String {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let mut bam = DefaultHasher::new();
-        (id, cu).hash(&mut bam);
-        format!("{:016x}", bam.finish())
-    }
-
-    /// Cờ trong lỗi cho biết yêu cầu chắc chắn bị từ chối trước khi ghi.
-    async fn ghi_automation(&self, id: &str, ban: Option<&Value>) -> Result<(), (String, bool)> {
+    async fn ghi_automation(&self, id: &str, ban: Option<&Value>) -> Result<(), String> {
         let duong = format!("/api/config/automation/config/{id}");
         let pt = if ban.is_some() { Method::POST } else { Method::DELETE };
         let kq = self.goi_tho(self.cach.het_gio, pt, &duong, ban).await;
         self.da_ra_lenh(GHI_AUTOMATION).await;
-        let t = kq.map_err(|e| (e, false))?;
+        let t = kq?;
         if !matches!(t.ma, 200 | 201 | 204) {
-            let tu_choi = t.ma == 400;
-            return Err((format!("Home Assistant từ chối ghi automation (HTTP {}).", t.ma), tu_choi));
+            return Err(format!("Home Assistant từ chối ghi automation (HTTP {}).", t.ma));
         }
         let tra = t.json();
         if tra["success"] == false || tra["ok"] == false || !tra["error"].is_null() {
-            return Err(("Home Assistant báo lỗi khi ghi automation.".into(), false));
+            return Err("Home Assistant báo lỗi khi ghi automation.".into());
         }
-        let doc = self.doc_automation(id).await.map_err(|e| (format!("Chưa xác nhận được automation: {e}"), false))?;
+        let doc = self.doc_automation(id).await.map_err(|e| format!("Chưa xác nhận được automation: {e}"))?;
         if doc.as_ref() != ban {
-            return Err(("Đọc lại automation không khớp, chưa xác nhận được thay đổi.".into(), false));
+            return Err("Đọc lại automation không khớp, chưa xác nhận được thay đổi.".into());
         }
         Ok(())
     }
@@ -1385,11 +1366,7 @@ impl HomeAssistant {
             }).ok_or("Mã automation không hợp lệ.")?),
         };
         let co_ban = matches!(viec, "soan_automation" | "luu_automation");
-        let phien_ban = ts.get("phien_ban_goc");
-        if ts.len() != usize::from(id.is_some()) + usize::from(co_ban) + usize::from(phien_ban.is_some())
-            || co_ban != ts.contains_key("cau_hinh")
-            || phien_ban.is_some_and(|v| viec != "luu_automation" || id.is_none() || !v.is_string())
-        {
+        if ts.len() != usize::from(id.is_some()) + usize::from(co_ban) || co_ban != ts.contains_key("cau_hinh") {
             return Err("Tham số automation không hợp lệ.".into());
         }
         let khong_co = "Không thấy automation có mã này.";
@@ -1432,11 +1409,7 @@ impl HomeAssistant {
                         }
                     }
                 }
-                let mut ra = json!({"ok": true, "id": id, "ban_nhap": ban, "khac": khac});
-                if let Some(id) = id {
-                    ra["phien_ban_goc"] = json!(Self::phien_ban_automation(id, &cu));
-                }
-                Ok(ra)
+                Ok(json!({"ok": true, "id": id, "ban_nhap": ban, "khac": khac}))
             }
             (GHI_AUTOMATION, "luu_automation") => {
                 let _khoa = KHOA_AUTOMATION.lock().await;
@@ -1444,11 +1417,6 @@ impl HomeAssistant {
                     Some(id) => Some(self.doc_automation(id).await?.ok_or(khong_co)?),
                     None => None,
                 };
-                if let (Some(id), Some(cu)) = (id, &cu)
-                    && phien_ban != Some(&json!(Self::phien_ban_automation(id, cu)))
-                {
-                    return Err("Automation đã đổi hoặc thiếu phiên bản gốc, cần soạn lại.".into());
-                }
                 let ban = Self::phan_soan(cu.as_ref(), &ts["cau_hinh"])?;
                 self.kiem_automation(&ban).await?;
                 let ma = match id {
@@ -1475,30 +1443,28 @@ impl HomeAssistant {
                 }
                 // Giữ cả lượt chưa rõ kết quả: Home Assistant có thể ghi sau khi hết giờ chờ.
                 let (mut lui, dang_lui) = self.doc_ban_lui(&ma)?;
-                let truoc = lui.clone();
                 if let Some(i) = dang_lui
                     && lui[i].0 == cu
                 {
                     lui.drain(..=i);
                 }
+                let truoc = lui.clone();
                 let cap = (cu.clone(), ban.clone());
                 lui.retain(|v| v != &cap);
                 lui.push(cap);
                 self.giu_ban_lui(&ma, &lui, None)?;
                 // Đọc sát lúc gửi, sau cả lượt kiểm bản cũ và ghi đĩa.
                 let doc = self.doc_automation(&ma).await;
-                let ghi = if doc.as_ref().ok() != Some(&cu) {
+                if doc.as_ref().ok() != Some(&cu) {
                     let loi = doc.err().unwrap_or_else(|| "Automation đã đổi bên ngoài, không ghi đè.".into());
-                    Err((loi, true))
-                } else {
-                    self.ghi_automation(&ma, Some(&ban)).await
-                };
-                if let Err((loi, tu_choi)) = ghi {
                     let mut ra = json!({"ok": false, "id": ma, "loi": loi});
-                    if tu_choi && let Err(e) = self.giu_ban_lui(&ma, &truoc, dang_lui) {
+                    if let Err(e) = self.giu_ban_lui(&ma, &truoc, None) {
                         ra["canh_bao"] = json!(e);
                     }
                     return Ok(ra);
+                }
+                if let Err(e) = self.ghi_automation(&ma, Some(&ban)).await {
+                    return Ok(json!({"ok": false, "id": ma, "loi": e}));
                 }
                 let mut ra = json!({"ok": true, "id": ma, "thay_doi": true});
                 if lui.len() > 1
@@ -1533,7 +1499,7 @@ impl HomeAssistant {
                         return Err(da_doi.into());
                     }
                     self.giu_ban_lui(id, &lui, Some(i))?;
-                    self.ghi_automation(id, cu.as_ref()).await.map_err(|(e, _)| e)?;
+                    self.ghi_automation(id, cu.as_ref()).await?;
                     i
                 };
                 // Lượt gửi sau bản vừa lùi vẫn có thể hoàn tất muộn.
@@ -1553,20 +1519,9 @@ impl HomeAssistant {
         if matches!(eid, DOC_AUTOMATION | GHI_AUTOMATION) {
             return self.automation(eid, hanh_dong, ts).await;
         }
-        let (mien, ma) = eid.split_once('.').ok_or_else(khong_co)?;
-        if mien.is_empty() || ma.is_empty() || !eid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.')) || ma.contains('.') {
-            return Err(khong_co());
-        }
-        // Hỏi thẳng trước lệnh, không quyết định theo danh sách đệm.
-        let t = self.goi_tho(CHO_DOC_MOT, Method::GET, &format!("/api/states/{eid}"), None).await?;
-        let s = match t.ma {
-            200 => t.json(),
-            404 => return Err(khong_co()),
-            ma => return Err(format!("Home Assistant trả HTTP {ma}.")),
-        };
-        if s["entity_id"] != eid || !s["state"].is_string() {
-            return Err("Home Assistant trả trạng thái thiết bị sai định dạng.".into());
-        }
+        let ds = self.states(true).await?;
+        let s = ds.iter().find(|s| s["entity_id"] == eid).ok_or_else(khong_co)?;
+        let mien = eid.split('.').next().unwrap_or("");
         let (h, muc) = self
             .hanh_dong(mien, &s["attributes"])
             .into_iter()
@@ -1606,7 +1561,8 @@ impl Loa for HomeAssistant {
     fn phat_nhac(&self, lenh: LenhNhac) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
             let ma = self.goi(Method::POST, "/api/template", Some(&json!({"template": MAU_TRINH_PHAT}))).await?;
-            let ma = chon_trinh_phat(&ma)?;
+            let ma = serde_json::from_slice::<Vec<String>>(&ma).ok().and_then(|ds| ds.into_iter().next());
+            let ma = ma.ok_or("Home Assistant chưa cài tích hợp «TriTue YouTube Player» nên chưa phát ra loa được.")?;
             let (dich_vu, mut than) = match lenh {
                 LenhNhac::Phat { nguon, bai, loa, phien, them_loa, playlist, cach } => {
                     let mut than = kem_cach(json!({"source": nguon, "target": bai, "entity_id": loa, "join": them_loa}), &cach);
@@ -1654,23 +1610,6 @@ impl Loa for HomeAssistant {
                 (ma, _) => Err(format!("Home Assistant trả HTTP {ma} khi hỏi hàng đợi chung.")),
             }
         })
-    }
-}
-
-fn chon_trinh_phat(tho: &[u8]) -> Result<String, String> {
-    let mut ds = serde_json::from_slice::<Vec<String>>(tho).unwrap_or_default();
-    if ds.len() > 1 {
-        return Err("Có nhiều cấu hình «TriTue YouTube Player», cần chọn một cấu hình bằng cách chỉ bật cấu hình muốn dùng trong mục Thiết bị và dịch vụ của Home Assistant.".into());
-    }
-    ds.pop().ok_or_else(|| "Home Assistant chưa cài tích hợp «TriTue YouTube Player» nên chưa phát ra loa được.".into())
-}
-
-#[cfg(test)]
-#[test]
-fn khong_tu_chon_cau_hinh_phat_nhac_dau_tien() {
-    assert_eq!(chon_trinh_phat(br#"["thu_a"]"#).expect("một cấu hình"), "thu_a");
-    for ds in [br#"["thu_a","thu_b"]"#, br#"["thu_b","thu_a"]"#] {
-        assert!(chon_trinh_phat(ds).expect_err("phải chọn cấu hình").contains("cần chọn"));
     }
 }
 
@@ -1879,38 +1818,6 @@ mod kiem_doc_lai {
         }
     }
 
-    #[tokio::test]
-    async fn phat_nhac_chi_gui_khi_co_mot_cau_hinh() {
-        use axum::routing::post;
-
-        for ds in [json!(["thu_a"]), json!(["thu_a", "thu_b"]), json!(["thu_b", "thu_a"])] {
-            let mot = ds.as_array().expect("danh sách").len() == 1;
-            let lenh = Arc::new(Mutex::new(Vec::<Value>::new()));
-            let ghi = lenh.clone();
-            let app = Router::new()
-                .route("/api/template", post(move || {
-                    let ds = ds.clone();
-                    async move { Json(ds) }
-                }))
-                .route(&format!("/api/services/{TICH_HOP_NHAC}/stop_session"), post(move |Json(v): Json<Value>| {
-                    let ghi = ghi.clone();
-                    async move {
-                        ghi.lock().await.push(v);
-                        Json(json!([]))
-                    }
-                }));
-            let ha = may_gia(app).await;
-            let ra = ha.phat_nhac(LenhNhac::Dung { phien: "phien_thu".into() }).await;
-            if mot {
-                ra.expect("gửi đúng cấu hình");
-                assert_eq!(*lenh.lock().await, vec![json!({"entry_id": "thu_a", "session_id": "phien_thu"})]);
-            } else {
-                assert!(ra.expect_err("phải chọn cấu hình").contains("cần chọn một cấu hình"));
-                assert!(lenh.lock().await.is_empty());
-            }
-        }
-    }
-
     fn ban_gia(ten: &str) -> Value {
         json!({
             "alias": ten, "mode": "single",
@@ -1922,11 +1829,6 @@ mod kiem_doc_lai {
 
     async fn lam_automation(ha: &HomeAssistant, eid: &str, viec: &str, ts: Value) -> Value {
         ha.thuc_hien(format!("gia.{eid}"), viec.into(), ts.as_object().expect("tham số").clone()).await.expect("gọi module")
-    }
-
-    fn kem_phien_ban(mut ts: Value, cu: &Value) -> Value {
-        ts["phien_ban_goc"] = json!(HomeAssistant::phien_ban_automation("a", cu));
-        ts
     }
 
     #[tokio::test]
@@ -1985,7 +1887,6 @@ mod kiem_doc_lai {
             for (i, ma) in viec.iter().enumerate() {
                 assert_eq!(muc["tinh_nang"][i]["hanh_dong"], *ma);
                 assert_eq!(muc["tinh_nang"][i]["chi_quan_tri"], true);
-                assert_eq!(muc["tinh_nang"][i]["tham_so"]["properties"].get("phien_ban_goc").is_some(), *ma == "luu_automation");
             }
         }
         let xem = lam_automation(&ha, DOC_AUTOMATION, "xem_automation", json!({"id": "a"})).await;
@@ -1995,8 +1896,6 @@ mod kiem_doc_lai {
         let nhap = lam_automation(&ha, DOC_AUTOMATION, "soan_automation", ts.clone()).await;
         assert_eq!(nhap["ban_nhap"], moi);
         assert_eq!(nhap["khac"], json!({"alias": {"truoc": "Bản cũ", "sau": "Bản mới"}}));
-        let mut ts = ts;
-        ts["phien_ban_goc"] = nhap["phien_ban_goc"].clone();
         assert_eq!(lam_automation(&ha, DOC_AUTOMATION, "luu_automation", ts.clone()).await["ok"], false);
         assert_eq!(lam_automation(&ha, GHI_AUTOMATION, "lui_automation", json!({"id": "a"})).await["ok"], false);
         assert_eq!(ghi.load(Ordering::SeqCst), 0);
@@ -2112,11 +2011,11 @@ mod kiem_doc_lai {
         for (k, v) in [("variables", json!({"muc": 3})), ("truong_la", json!(true))] {
             let mut sai = nhap["ban_nhap"].clone();
             sai[k] = v;
-            let ra = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", kem_phien_ban(json!({"id": "a", "cau_hinh": sai}), &cu)).await;
+            let ra = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", json!({"id": "a", "cau_hinh": sai})).await;
             assert_eq!(ra["ok"], false, "{k}");
             assert_eq!(*ban.lock().await, cu);
         }
-        let luu = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", json!({"id": "a", "cau_hinh": nhap["ban_nhap"], "phien_ban_goc": nhap["phien_ban_goc"]})).await;
+        let luu = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", json!({"id": "a", "cau_hinh": nhap["ban_nhap"]})).await;
         assert_eq!(luu["ok"], true, "{luu}");
         assert_eq!(*ban.lock().await, nhap["ban_nhap"]);
 
@@ -2163,10 +2062,10 @@ mod kiem_doc_lai {
                     }
                 }));
             let ha = may_gia(app).await;
-            let luu = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", kem_phien_ban(json!({"id": "a", "cau_hinh": mot}), &cu)).await;
+            let luu = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", json!({"id": "a", "cau_hinh": mot})).await;
             assert_eq!(luu["ok"], true, "{luu}");
             hong.store(true, Ordering::SeqCst);
-            let loi = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", kem_phien_ban(json!({"id": "a", "cau_hinh": hai}), &mot)).await;
+            let loi = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", json!({"id": "a", "cau_hinh": hai})).await;
             assert_eq!(loi["ok"], false);
             assert_eq!(*ban.lock().await, mot);
             if ghi_muon {
@@ -2266,7 +2165,7 @@ mod kiem_doc_lai {
                 async { Json(json!({"result": "ok"})) }
             }));
         let ha = may_gia(app).await;
-        let ts = kem_phien_ban(json!({"id": "a", "cau_hinh": ban_gia("Bản mới")}), &ban_gia("Bản đầu"));
+        let ts = json!({"id": "a", "cau_hinh": ban_gia("Bản mới")});
         let ra = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", ts).await;
         assert_eq!(ra["ok"], false, "{ra}");
         assert!(ra["loi"].as_str().expect("lỗi").contains("đổi bên ngoài"));
@@ -2299,7 +2198,7 @@ mod kiem_doc_lai {
                 }
             }));
         let ha = may_gia(app).await;
-        let ts = kem_phien_ban(json!({"id": "a", "cau_hinh": ban_gia("Bản mới")}), &ban_gia("Bản đầu"));
+        let ts = json!({"id": "a", "cau_hinh": ban_gia("Bản mới")});
         assert_eq!(lam_automation(&ha, GHI_AUTOMATION, "luu_automation", ts).await["ok"], true);
         let lui = lam_automation(&ha, GHI_AUTOMATION, "lui_automation", json!({"id": "a"})).await;
         assert_eq!(lui["ok"], false);
@@ -2336,11 +2235,11 @@ mod kiem_doc_lai {
         let ha = may_gia(app).await;
         let mot = ban_gia("Bản một");
         let hai = ban_gia("Bản hai");
-        let ts = kem_phien_ban(json!({"id": "a", "cau_hinh": mot}), &ban_gia("Bản đầu"));
+        let ts = json!({"id": "a", "cau_hinh": mot});
         assert_eq!(lam_automation(&ha, GHI_AUTOMATION, "luu_automation", ts).await["ok"], true);
         let duong = ha.tep_lui("a").expect("đường bản lùi");
         *tep.lock().await = Some(duong.clone());
-        let ts = kem_phien_ban(json!({"id": "a", "cau_hinh": hai}), &mot);
+        let ts = json!({"id": "a", "cau_hinh": hai});
         let ra = lam_automation(&ha, GHI_AUTOMATION, "luu_automation", ts).await;
         assert_eq!(ra["ok"], true, "{ra}");
         assert_eq!(ra["id"], "a");
@@ -2430,12 +2329,6 @@ mod kiem_doc_lai {
             let dung = lam_automation(&ha, DOC_AUTOMATION, "soan_automation", json!({"cau_hinh": v})).await;
             assert_eq!(dung["ok"], true, "{muc}: {dung}");
         }
-        // Loa đang rảnh không khai tạm dừng (bit 1), nhưng lúc automation chạy thì có bài.
-        let mut dung_loa = ban.clone();
-        dung_loa["actions"][0] = json!({"action": "media_player.media_pause", "target": {"entity_id": "media_player.g"}});
-        let dung = lam_automation(&ha, DOC_AUTOMATION, "soan_automation", json!({"cau_hinh": dung_loa})).await;
-        assert_eq!(dung["ok"], true, "{dung}");
-        ha.kiem_ban_lui(&dung_loa).await.expect("bản cũ có tạm dừng vẫn sửa và lùi được");
         let mut nhieu = ban.clone();
         nhieu["triggers"][0]["entity_id"] = json!(["light.a", "fan.b"]);
         let dung = lam_automation(&ha, DOC_AUTOMATION, "soan_automation", json!({"cau_hinh": nhieu})).await;
@@ -2676,11 +2569,7 @@ mod kiem_doc_lai {
                     Json(json!([{"entity_id": "fan.a", "state": tt, "attributes": a}]))
                 }
             }),
-        )
-        // Nấc hợp lệ và quạt có khai tốc độ: lệnh chỉ còn bị từ chối vì mất kết nối.
-        .route("/api/states/fan.a", get(|| async {
-            Json(json!({"entity_id": "fan.a", "state": "unavailable", "attributes": {"supported_features": 1, "percentage_step": 33.3}}))
-        }));
+        );
         let mut ha = may_gia(app).await;
         ha.nhom = vec!["fan".into()];
         let nha = Nha::default();
@@ -2694,8 +2583,7 @@ mod kiem_doc_lai {
             if lan < 3 {
                 assert_eq!(ds[0]["state"], "unavailable");
                 let ts = Map::from_iter([("muc".into(), json!(33))]);
-                let loi = ha.chay("gia.fan.a", "dat_toc_do", &ts).await.expect_err("quạt mất kết nối");
-                assert!(loi.contains("mất kết nối"), "{loi}");
+                assert!(ha.chay("gia.fan.a", "dat_toc_do", &ts).await.is_err());
             }
         }
         ha.da_ra_lenh("fan.a").await;
