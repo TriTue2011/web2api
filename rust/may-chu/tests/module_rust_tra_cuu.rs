@@ -906,6 +906,17 @@ async fn thoi_tiet_dung_noi_va_khong_doan_noi_trung_ten() {
 }
 
 #[tokio::test]
+async fn ngay_dong_van_goi_la_mua() {
+    let c = Canh::dung("").await;
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": "Đà Lạt"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let chu = v["trinh_bay"].as_str().expect("bản tin");
+    assert!(chu.contains("dông") && chu.contains("Khả năng mưa 90%"), "{chu}");
+    assert!(chu.contains("lượng mưa 12 mm"), "{chu}");
+    assert!(!chu.contains("giáng thuỷ"), "{chu}");
+}
+
+#[tokio::test]
 async fn nguon_dia_danh_loi_khong_can_cai_cong_cu_khac() {
     let c = Canh::dung("Nguồn lỗi").await;
     let (ma, v) = c.doc("/lua").await;
