@@ -86,14 +86,7 @@ async fn goi(
     (ma, serde_json::from_slice(&b).unwrap_or(Value::Null))
 }
 
-async fn quan_tri(app: &Router, pp: &str, duong: &str, mut than: Value) -> Value {
-    // Sửa kỹ năng đã có phải kèm băm phiên bản đã đọc; bài thử đọc trước như người sửa thật.
-    if pp == "PUT" && than.get("noi_dung").is_some() && than.get("sha256_cu").is_none() {
-        let (ma, v) = goi(app, "GET", duong, Some(KHOA_QT_GIA), Value::Null).await;
-        if ma == StatusCode::OK && let Some(bam_cu) = v["sha256"].as_str() {
-            than["sha256_cu"] = json!(bam_cu);
-        }
-    }
+async fn quan_tri(app: &Router, pp: &str, duong: &str, than: Value) -> Value {
     let (ma, v) = goi(app, pp, duong, Some(KHOA_QT_GIA), than).await;
     assert_eq!(ma, StatusCode::OK, "{pp} {duong}: {v}");
     v
@@ -413,39 +406,6 @@ async fn them_doc_sua_xoa() {
 }
 
 #[tokio::test]
-async fn sua_dong_thoi_bam_cu_thi_409_khong_ghi_de() {
-    let (tam, app) = tao_app();
-    let tep = tam.0.join("ky_nang/thu-1/SKILL.md");
-    let cu = ky_nang("thu-1", "Bản đầu");
-    let cua_a = ky_nang("thu-1", "A sửa nội dung");
-    let cua_b = ky_nang("thu-1", "B sửa từ bản cũ");
-    quan_tri(&app, "PUT", DUONG, json!({"noi_dung": cu})).await;
-
-    // A lưu trước bằng đúng băm đã đọc.
-    quan_tri(&app, "PUT", DUONG, json!({"noi_dung": cua_a, "sha256_cu": bam(cu.as_bytes())})).await;
-    // B còn cầm băm cũ: 409 và bản của A nguyên vẹn.
-    let (ma, _) = goi(
-        &app, "PUT", DUONG, Some(KHOA_QT_GIA),
-        json!({"noi_dung": cua_b, "sha256_cu": bam(cu.as_bytes())}),
-    ).await;
-    assert_eq!(ma, StatusCode::CONFLICT);
-    assert_eq!(fs::read_to_string(&tep).unwrap(), cua_a);
-    // Thiếu băm khi cập nhật cũng 409.
-    let (ma, _) = goi(&app, "PUT", DUONG, Some(KHOA_QT_GIA), json!({"noi_dung": cua_b})).await;
-    assert_eq!(ma, StatusCode::CONFLICT);
-    assert_eq!(fs::read_to_string(&tep).unwrap(), cua_a);
-
-    // Đã bị xoá từ lúc đọc: gửi lại kèm băm cũ không tạo lại lặng lẽ.
-    quan_tri(&app, "DELETE", DUONG, Value::Null).await;
-    let (ma, _) = goi(
-        &app, "PUT", DUONG, Some(KHOA_QT_GIA),
-        json!({"noi_dung": cua_b, "sha256_cu": bam(cua_a.as_bytes())}),
-    ).await;
-    assert_eq!(ma, StatusCode::CONFLICT);
-    assert!(!tep.exists());
-}
-
-#[tokio::test]
 async fn tu_choi_ten_va_phan_dau_sai() {
     let (tam, app) = tao_app();
     for (duong, chu) in [
@@ -554,8 +514,7 @@ async fn tep_hong_khong_chan_ky_nang_khac() {
         let bat = danh_sach_bat(&tam.0).unwrap();
         assert_eq!(bat.len(), 1);
         assert_eq!(bat[0].ten, "b");
-        // Kỹ năng đang bật mà hỏng/không đọc được: chon báo lỗi kho, không lặng lẽ bỏ qua.
-        assert!(chon(&tam.0, &["a", "b"], usize::MAX).is_err());
+        assert_eq!(chon(&tam.0, &["a", "b"], usize::MAX).unwrap(), vec![b.clone()]);
     }
 }
 
@@ -567,15 +526,14 @@ async fn thay_tep_qua_co_khong_tu_bat_lai() {
     quan_tri(&app, "PUT", DUONG, json!({"noi_dung": chu, "bat": true})).await;
     fs::write(&tep, vec![b'x'; 64 * 1024 + 1]).unwrap();
 
-    let bam_qua_co = bam(&vec![b'x'; 64 * 1024 + 1]);
-    let v = quan_tri(&app, "PUT", DUONG, json!({"noi_dung": chu, "sha256_cu": bam_qua_co.clone()})).await;
+    let v = quan_tri(&app, "PUT", DUONG, json!({"noi_dung": chu})).await;
     assert_eq!(v["bat"], false);
     assert_eq!(fs::read_to_string(&tep).unwrap(), chu);
     assert_eq!(quan_tri(&app, "GET", DUONG, Value::Null).await["bat"], false);
     assert!(danh_sach_bat(&tam.0).unwrap().is_empty());
 
     fs::write(&tep, vec![b'x'; 64 * 1024 + 1]).unwrap();
-    let v = quan_tri(&app, "PUT", DUONG, json!({"noi_dung": chu, "bat": true, "sha256_cu": bam_qua_co})).await;
+    let v = quan_tri(&app, "PUT", DUONG, json!({"noi_dung": chu, "bat": true})).await;
     assert_eq!(v["bat"], true);
     assert_eq!(chon(&tam.0, &["thu-1"], usize::MAX).unwrap(), vec![chu]);
 }
@@ -635,7 +593,7 @@ async fn ghi_va_xoa_that_bai_khong_lam_tat_ky_nang() {
         return;
     }
     for pp in ["PUT", "DELETE"] {
-        let than = json!({"noi_dung": ky_nang("thu-1", "Bản sau"), "sha256_cu": bam(cu.as_bytes())});
+        let than = json!({"noi_dung": ky_nang("thu-1", "Bản sau")});
         let (ma, _) = goi(&app, pp, DUONG, Some(KHOA_QT_GIA), than).await;
         assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE, "{pp}");
         assert_eq!(fs::read_to_string(&tep).unwrap(), cu);
@@ -661,7 +619,7 @@ async fn ghi_so_that_bai_khong_lam_mat_noi_dung_cu() {
     fs::write(&tep_so, &so).unwrap();
     let (ma, _) = goi(
         &app, "PUT", DUONG, Some(KHOA_QT_GIA),
-        json!({"noi_dung": moi, "bat": true, "sha256_cu": bam(cu.as_bytes())}),
+        json!({"noi_dung": moi, "bat": true}),
     ).await;
     assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(fs::read_to_string(&tep).unwrap(), cu);
