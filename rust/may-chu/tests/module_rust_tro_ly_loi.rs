@@ -58,8 +58,16 @@ impl NhaCungCapChat for Ai {
     fn chat<'a>(&'a self, than: &'a Value, _: bool) -> BoxFutureChat<'a> {
         let tin: Vec<&str> = than["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
         let tat_ca = tin.join("\n=====\n");
-        let ra = (self.0.lock().expect("khoá"))(&tat_ca, tin.len()).to_string();
-        self.1.lock().expect("khoá").push(tat_ca);
+        // Câu xét đi riêng, không lấy mất câu trả lời của kịch bản và không tính vào số cuộc gọi.
+        let ra = if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy định làm:") {
+            assert_eq!(tin.len(), 1);
+            assert_eq!(than["messages"][0]["role"], "user");
+            "LÀM".to_string()
+        } else {
+            let ra = (self.0.lock().expect("khoá"))(&tat_ca, tin.len()).to_string();
+            self.1.lock().expect("khoá").push(tat_ca);
+            ra
+        };
         Box::pin(async move { Ok::<_, LoiApi>(PhanHoiChat::Json(json!({"choices": [{"message": {"role": "assistant", "content": ra}, "finish_reason": "stop"}]}).to_string().into_bytes())) })
     }
 }
