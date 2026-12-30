@@ -233,8 +233,8 @@ impl CameraNha {
                 ("/phat", json!({"cam_id": cam.slug, "am_thanh_b64": chu("am_thanh_b64")?, "toi_da_giay": giay}))
             }
             "bo_dam_mo" => ("/bo_dam/mo", json!({"cam_id": cam.slug})),
-            "bo_dam_them" => ("/bo_dam/them", json!({"phien": chu("phien")?, "alaw_b64": chu("alaw_b64")?})),
-            "bo_dam_dong" => ("/bo_dam/dong", json!({"phien": chu("phien")?})),
+            "bo_dam_them" => ("/bo_dam/them", json!({"cam_id": cam.slug, "phien": chu("phien")?, "alaw_b64": chu("alaw_b64")?})),
+            "bo_dam_dong" => ("/bo_dam/dong", json!({"cam_id": cam.slug, "phien": chu("phien")?})),
             _ => return Err("Loa camera không có hành động đó.".into()),
         };
         // Phiên bộ đàm đang mở không cần tra bảng camera nữa.
@@ -280,6 +280,10 @@ impl ModuleRust for CameraNha {
                 let luong = cam.goi_go2rtc(goc, "/api/streams", &[]).await?.json();
                 if luong.get(cam.chu("src")).is_none() {
                     return Err(format!("Camera «{}»: go2rtc không có luồng tên «{}».", cam.ten, sach(cam.chu("src"), 60)));
+                }
+                let phu = cam.chu("src_ai");
+                if self.cho_anh && !phu.is_empty() && !phu.contains("://") && luong.get(phu).is_none() {
+                    return Err(format!("Camera «{}»: go2rtc không có luồng phụ cho AI tên «{}».", cam.ten, sach(phu, 60)));
                 }
             }
             Ok(Map::new())

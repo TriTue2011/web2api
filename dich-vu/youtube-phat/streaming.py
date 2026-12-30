@@ -771,8 +771,22 @@ def resolve_youtube_audio(
         "url": stream_url,
         "headers": headers,
         "content_type": content_type,
-        "duration": _thoi_luong_cua(info),
+        **_thong_tin_bai(info),
     }
+
+
+def _thong_tin_bai(info: dict) -> dict:
+    """Thông tin bài yt-dlp đã đọc kèm luồng. Thiếu gì thì vắng khoá đó."""
+    ca_si = str(info.get("artist") or info.get("channel") or info.get("uploader") or "")
+    bai = {
+        "title": str(info.get("title") or "")[:300],
+        "artist": ca_si.removesuffix(" - Topic")[:200],
+        "thumbnail": str(info.get("thumbnail") or ""),
+    }
+    dai = info.get("duration")
+    if isinstance(dai, (int, float)) and dai > 0:
+        bai["duration"] = dai
+    return {khoa: gia_tri for khoa, gia_tri in bai.items() if gia_tri}
 
 
 def doc_muc_luc_mp4(buf: bytes) -> tuple[int, list[tuple[int, int, float]]] | None:

@@ -238,11 +238,6 @@ impl Luot {
         ds.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n\n")
     }
 
-    /// Dùng sau khi `ke` trả `None`: dấu dở dang còn nghĩa là chưa thấy Muse báo xong, câu có thể bị cắt.
-    fn ly_do_ket(&self) -> &'static str {
-        if self.giu.is_some() { "length" } else { "stop" }
-    }
-
     /// Nghỉ một nhịp rồi hỏi lịch sử thêm một lần, như hai lần hỏi liên tiếp của `ke` (hỏi ngay thì Muse chưa kịp viết tiếp): chữ và ảnh của lượt này y như `truoc` và mọi tin vẫn `completed`. Hỏi lỗi thì
     /// coi như chưa chắc ⇒ `false`, giữ dấu (an toàn: lượt sau tự chờ).
     async fn con_nguyen(&mut self, truoc: &Value) -> bool {
@@ -258,16 +253,12 @@ impl Luot {
 
     /// Chờ trợ lý gửi ảnh rồi tải về. Muse có thể nhắn vài chữ trước khi vẽ, nên chờ lâu hơn lúc trò chuyện.
     async fn cho_anh(&mut self) -> Result<Vec<Vec<u8>>, Hong> {
-        // Lần đọc lịch sử gần nhất thấy mọi tin đã xong.
-        let mut xong = false;
         loop {
             let nay = Instant::now();
             if nay >= self.het_han {
                 return Err(Hong::HetGio);
             }
-            // Muse chưa báo xong thì có thể còn đang vẽ: chờ lâu hơn (`im` ở nhịp thật).
-            let cho = if xong { self.nhip.lang * 5 } else { self.nhip.im.max(self.nhip.lang * 10) };
-            if self.chu_cuoi.is_some_and(|l| nay - l >= cho) {
+            if self.chu_cuoi.is_some_and(|l| nay - l >= self.nhip.lang * 5) {
                 return Err(Hong::KhongAnh);
             }
             tokio::time::sleep(self.nhip.hoi).await;
@@ -290,7 +281,6 @@ impl Luot {
                 }
                 return Ok(anh);
             }
-            xong = tat_ca_xong(&v, self.moc, &self.cu);
             gom_tra_loi(&v, self.moc, &self.cu, &mut self.biet);
             let du = self.tron();
             if du != self.da_phat {
@@ -300,7 +290,7 @@ impl Luot {
         }
     }
 
-    /// Trả đoạn chữ mới; `None` khi trợ lý đã trả lời xong.
+    /// Phần chữ mới; `None` khi trợ lý đã trả lời xong.
     async fn ke(&mut self) -> Result<Option<String>, Hong> {
         let mut loi_lien_tiep = 0;
         loop {
@@ -324,8 +314,8 @@ impl Luot {
                     self.xong_truoc = xong;
                     lien
                 }
-                // Chỉ hỏi lại lịch sử, không bỏ qua lỗi của lời nhắn đã gửi.
-                Err(Hong::Ma(500..=599, "máy ảo")) if loi_lien_tiep < 2 => {
+                // Máy ảo bận thì hỏi lại; mất kết nối hay mất phiên thì hỏi lại cũng vô ích.
+                Err(Hong::Ma(500..=599, _)) if loi_lien_tiep < 2 => {
                     loi_lien_tiep += 1;
                     continue;
                 }
@@ -333,12 +323,9 @@ impl Luot {
             };
             let du = self.tron();
             if du == self.da_phat {
-                if xong_lien {
+                if xong_lien && self.chu_cuoi.is_some() {
                     tracing::info!(module = ID, ms = self.bat_dau.elapsed().as_millis(), "muse: xong theo status");
                     *self.giu = None;
-                    if du.is_empty() {
-                        return Err(Hong::Dang("Muse trả lời không có văn bản"));
-                    }
                     return Ok(None);
                 }
                 continue;
@@ -385,9 +372,10 @@ async fn cho_luot_truoc(cong: &mut Cong, dd: &DoDang, nhip: Nhip) -> Result<(), 
         if doi {
             doi_cuoi = luc_cu.unwrap_or(nay);
         }
+        // Chữ đứng yên đủ lâu (`im`, câu dài mất hơn nửa phút mới ra chữ đầu) thì thôi chờ, kể cả khi lượt trước chưa có tin nào (soát 26/12: Muse không nhận lời nhắn, hay khách
+        // ngắt ngay sau khi gửi ⇒ khoá tài khoản bị giữ tới `het_han` 300 s, chặn mọi người gọi trên tài khoản đó).
         // Thiếu ảnh nhưng mọi tin đã xong và đứng yên quá `im_anh`: ảnh không tới nữa, nhả chỗ thay vì chờ tới `het_han`.
         let nha_thieu_anh = thieu_anh && xong && xong_truoc && !doi && so_lan_doc >= 2 && nay - doi_cuoi >= nhip.im_anh;
-        // Chữ đứng yên đủ lâu (`im`, ít nhất `lang × 5`) cũng cho lượt sau đi tiếp, kẻo tin không bao giờ báo xong chặn mọi người gọi trên tài khoản đó.
         if nha_thieu_anh || (!thieu_anh && ((xong && xong_truoc && !doi) || (nay - doi_cuoi >= nhip.im.max(nhip.lang * 5) && so_lan_doc >= 2 && nay - bat_dau_cho >= nhip.lang * 2))) {
             return Ok(());
         }
@@ -443,8 +431,6 @@ pub struct MuseWeb {
     da_cai: bool,
     goc: String,
     nhip: Nhip,
-    /// Lỗi tài khoản mà luồng SSE gặp, chờ ghi vào bể (luồng sống lâu hơn lời mượn `self`).
-    loi_luong: Arc<Mutex<Vec<(String, LyDo)>>>,
     /// Cookie quản trị dán tay.
     khai_tay: Mutex<Vec<(String, String)>>,
     tt: Mutex<TrangThai>,
@@ -490,7 +476,6 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
         }
     };
     let mw = MuseWeb {
-        loi_luong: Default::default(),
         cho_phep_loopback: cau_hinh.cho_phep_loopback,
         da_cai: kho::co_cau_hinh_module(&cau_hinh.data_dir, ID),
         goc: goc.to_string(),
@@ -673,7 +658,6 @@ impl MuseWeb {
     /// Gửi lời nhắn, đổi tài khoản tới khi có tài khoản GỬI ĐƯỢC. Sau đó không đổi nữa để khỏi hỏi Muse hai lần. Tài khoản còn dấu
     /// lượt trước chưa xác nhận xong thì để sau cùng: hết tài khoản khác mới chờ nó.
     async fn mo(&self, kn: &str, muc: Value) -> Result<Luot, LoiApi> {
-        self.ghi_loi_luong();
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
         let mut hang: VecDeque<_> = self.ung_vien(kn).into_iter().map(|tk| (tk, false)).collect();
@@ -683,10 +667,7 @@ impl MuseWeb {
             }
             crate::luong_dung::bao_phuc_vu(&tk);
             let e = match self.mo_voi(&tk, kn, &muc, cho).await {
-                Ok(Some(mut l)) => {
-                    l.cong.tai_khoan = tk;
-                    return Ok(l);
-                }
+                Ok(Some(l)) => return Ok(l),
                 Ok(None) => {
                     if !cho && !self.khoa_tt().be.dang_tam_dung(&tk) {
                         hang.push_back((tk, true));
@@ -726,23 +707,6 @@ impl MuseWeb {
         self.mo(CHAT, cac_muc(&format!("{DOC_LAP}\n\n{}", tin_chat::gop(&tin)), &anh)?).await
     }
 
-    /// Ghi vào bể các lỗi mà luồng SSE gặp sau khi đã trả về cho khách.
-    fn ghi_loi_luong(&self) {
-        let ds = std::mem::take(&mut *self.loi_luong.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (tk, ly_do) in ds {
-            self.khoa_tt().be.bao_loi(&tk, ly_do, CHAT, None, bay_gio());
-        }
-    }
-
-    /// Lời nhắn đã gửi: ghi nhận lỗi nhưng không thử lại trên tài khoản khác.
-    fn loi_sau_gui(&self, l: &Luot, kn: &str, e: Hong) -> LoiApi {
-        let (loi, ly_do) = phan_loai(&e);
-        if let Some(ly_do) = ly_do {
-            self.khoa_tt().be.bao_loi(&l.cong.tai_khoan, ly_do, kn, None, bay_gio());
-        }
-        loi
-    }
-
     async fn ve(&self, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
         if yc.mat_na.is_some() {
             return Err(yeu_cau::sai(format!("{TEN} chưa nhận «mask». Hãy mô tả chỗ cần sửa trong «prompt»."), "unsupported_parameter"));
@@ -751,7 +715,7 @@ impl MuseWeb {
         let mut anh = Vec::new();
         while anh.len() < so {
             let kq = match self.mo(ANH, muc.clone()).await {
-                Ok(mut l) => l.cho_anh().await.map_err(|e| self.loi_sau_gui(&l, ANH, e)),
+                Ok(mut l) => l.cho_anh().await.map_err(|e| phan_loai(&e).0),
                 Err(e) => Err(e),
             };
             match kq {
@@ -815,17 +779,16 @@ impl NhaCungCapChat for MuseWeb {
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
         Box::pin(async move {
             let mut l = self.mo_chat(than).await?;
-            while l.ke().await.map_err(|e| self.loi_sau_gui(&l, CHAT, e))?.is_some() {}
-            let (chu, ket) = (l.tron(), l.ly_do_ket());
-            let (id, luc) = (format!("chatcmpl-{:032x}", rand::random::<u128>()), bay_gio());
+            while l.ke().await.map_err(|e| phan_loai(&e).0)?.is_some() {}
+            let (id, luc, chu) = (format!("chatcmpl-{:032x}", rand::random::<u128>()), bay_gio(), l.tron());
             if stream {
                 let dau = khuc(&id, luc, &json!({"role": "assistant", "content": chu}), None);
-                let cuoi = khuc(&id, luc, &json!({}), Some(ket));
+                let cuoi = khuc(&id, luc, &json!({}), Some("stop"));
                 return Ok(PhanHoiChat::Sse(vec![format!("{dau}{cuoi}data: [DONE]\n\n").into_bytes()]));
             }
             let tron = json!({
                 "id": id, "object": "chat.completion", "created": luc, "model": MODEL,
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": chu}, "finish_reason": ket}],
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": chu}, "finish_reason": "stop"}],
                 // Muse không báo số token.
                 "usage": null
             });
@@ -837,35 +800,23 @@ impl NhaCungCapChat for MuseWeb {
         Box::pin(async move {
             let l = self.mo_chat(than).await?;
             let (id, luc) = (format!("chatcmpl-{:032x}", rand::random::<u128>()), bay_gio());
-            let loi_luong = Arc::clone(&self.loi_luong);
-            let ds = futures_util::stream::unfold(Some(l), move |l| {
-                let (id, loi_luong) = (id.clone(), Arc::clone(&loi_luong));
-                async move {
-                    let Some(mut l) = l else { return None };
-                    let dau = l.da_phat.is_empty();
-                    match l.ke().await {
-                        Ok(Some(chu)) => {
-                            let delta = if dau { json!({"role": "assistant", "content": chu}) } else { json!({"content": chu}) };
-                            Some((khuc(&id, luc, &delta, None), Some(l)))
-                        }
-                        Ok(None) => {
-                            let cuoi = khuc(&id, luc, &json!({}), Some(l.ly_do_ket()));
-                            Some((format!("{cuoi}data: [DONE]\n\n"), None))
-                        }
-                        Err(e) => {
-                            tracing::warn!(module = ID, loi = ?e, "stream chat dừng sớm");
-                            let (loi, ly_do) = phan_loai(&e);
-                            if let Some(ly_do) = ly_do {
-                                let mut ds = loi_luong.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                                ds.push((l.cong.tai_khoan.clone(), ly_do));
-                            }
-                            let v = json!({"error": {"message": loi.thong_diep, "type": loi.loai, "code": loi.code}});
-                            Some((format!("data: {v}\n\n"), None))
-                        }
+            Ok(KetQuaLuong::Luong(Box::pin(futures_util::stream::unfold(Some((l, id, luc)), |tt| async move {
+                let (mut l, id, luc) = tt?;
+                let dau = l.da_phat.is_empty();
+                Some(match l.ke().await {
+                    Ok(Some(chu)) => {
+                        let d = if dau { json!({"role": "assistant", "content": chu}) } else { json!({"content": chu}) };
+                        (Ok(khuc(&id, luc, &d, None).into()), Some((l, id, luc)))
                     }
-                }
-            });
-            Ok(KetQuaLuong::Luong(Box::pin(futures_util::StreamExt::map(ds, |s: String| Ok(s.into())))))
+                    Ok(None) => (Ok(format!("{}data: [DONE]\n\n", khuc(&id, luc, &json!({}), Some("stop"))).into()), None),
+                    Err(e) => {
+                        tracing::warn!(module = ID, loi = ?e, "stream chat dừng sớm");
+                        let loi = phan_loai(&e).0;
+                        let v = json!({"error": {"message": loi.thong_diep, "type": loi.loai, "code": loi.code}});
+                        (Ok(format!("data: {v}\n\n").into()), None)
+                    }
+                })
+            }))))
         })
     }
 
@@ -907,7 +858,6 @@ impl NhaCungCapChat for MuseWeb {
 
     fn phien_hong(&self) -> Vec<String> {
         let tay = self.khoa_khai_tay();
-        self.ghi_loi_luong();
         let hong = self.khoa_tt().be.trang_thai("chat", bay_gio());
         hong.into_iter()
             .filter(|s| s.ly_do == Some(LyDo::CanDangNhapLai) && !tay.iter().any(|(m, _)| *m == s.id))
