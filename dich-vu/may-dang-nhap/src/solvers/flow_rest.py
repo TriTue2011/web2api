@@ -457,7 +457,9 @@ def tach_prompt_theo_anh(prompt: str, anh: list[dict[str, Any]]) -> list[dict[st
 
     # Tên dài trước, để "Lan Anh" không bị "Lan" cắt mất.
     moc.sort(key=lambda m: len(m["token"]), reverse=True)
-    mau = re.compile(r"\b(" + "|".join(re.escape(m["token"]) for m in moc) + r")\b",
+    # Không dùng \b: tên như «Lan (1)» kết thúc bằng ký tự không thuộc \w nên
+    # \b cuối không khớp; chỉ đòi ký tự kề hai bên không phải ký tự từ.
+    mau = re.compile(r"(?<!\w)(" + "|".join(re.escape(m["token"]) for m in moc) + r")(?!\w)",
                      re.IGNORECASE)
 
     phan: list[dict[str, Any]] = []

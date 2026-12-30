@@ -51,10 +51,23 @@ TRANG = {
                  "/mk": f"<form><input type=password name=password><div class=cf-turnstile>ô</div><button type=button>Login</button></form>"},
     "sai_mk": {"/oauth2/device": MA_MAY.format(_di("/mk")),
                "/mk": "<form><input type=password name=password><p role=alert>Wrong password</p><button type=button>Login</button></form>"},
+    # Bấm Allow xong xAI báo lỗi, nút Allow biến mất: không được coi là đã cấp quyền.
+    "cho_phep_loi": {"/oauth2/device": MA_MAY.format(_di("/authorize")),
+                     "/authorize": f"<h1>Authorize Grok Build</h1><button {_di('/oauth2/device/loi')}>Allow</button>",
+                     "/oauth2/device/loi": "<h1>Request could not be verified</h1><p role=alert>Allow scripts to verify</p>"},
+    # Người nhập mã xác minh chậm hơn hạn chung của vòng lặp.
+    # Sau Allow chỉ có câu chung «you can close this», không xác nhận cấp
+    # quyền cụ thể: không được coi là đã xong.
+    "cho_phep_chung": {"/oauth2/device": MA_MAY.format(_di("/authorize")),
+                       "/oauth2/device/approve": "<script>location.href='/oauth2/device/chung'</script>",
+                       "/oauth2/device/chung": "<h1>You can close this window</h1>"},
+    "ma_cham": {"/oauth2/device": MA_MAY.format(_di("/sign-in")), "/sign-in": CACH,
+                "/sign-in?email=1": f"<form><input type=email name=email><button type=submit {_di('/ma')}>Next</button></form>",
+                "/ma": f"<form><input name=code autocomplete=one-time-code><button type=submit {_di('/authorize')}>Verify</button></form>"},
 }
 
 
-async def _chay(ten: str, cach: str = "email"):
+async def _chay(ten: str, cach: str = "email", cho_giay: float = 40.0, hen_ma: float | None = None):
     da_mo: list[str] = []
 
     async def tra(route):
@@ -74,11 +87,27 @@ async def _chay(ten: str, cach: str = "email"):
             page = await b.new_page()
             await page.route("https://accounts.x.ai/**", tra)
             await page.route("https://accounts.google.com/**", tra)
+
+            async def _hen_ma():
+                # Đồng bộ với lúc máy thật sự chờ mã, không hẹn từ đầu:
+                # chỉ khi phiên vào need_code mới bắt đầu tính thời gian
+                # người nhập mã, lâu hơn hạn chung của vòng lặp.
+                for _ in range(150):
+                    if phien.state == "need_code":
+                        break
+                    await asyncio.sleep(0.2)
+                await asyncio.sleep(hen_ma)
+                phien.pending_code = "123456"
+
+            hen = asyncio.create_task(_hen_ma()) if hen_ma is not None else None
             try:
-                await xai.cap_quyen(phien, page, "mat-khau-gia", cho_giay=40.0)
+                await xai.cap_quyen(phien, page, "mat-khau-gia", cho_giay=cho_giay)
                 loi = ""
             except RuntimeError as exc:
                 loi = str(exc)
+            finally:
+                if hen is not None:
+                    hen.cancel()
             return phien, da_mo, loi
         finally:
             await b.close()
@@ -103,6 +132,27 @@ def test_o_xac_minh_thi_dung_cho_nguoi(monkeypatch):
     monkeypatch.setattr(xai, "CHO_NGUOI_GIAY", 5.0)
     phien, _, loi = asyncio.run(_chay("xac_minh"))
     assert phien.state == "need_manual" and "/mk" in loi
+
+
+def test_cho_phep_bao_loi_thi_khong_coi_la_xong():
+    _, da_mo, loi = asyncio.run(_chay("cho_phep_loi"))
+    # Kiểm lỗi cấp quyền chính, không chỉ câu phụ trong role=alert.
+    assert "could not be verified" in loi.lower()
+    assert "/oauth2/device/done" not in da_mo
+
+
+def test_cau_chung_dong_trang_khong_phai_xac_nhan(monkeypatch):
+    monkeypatch.setattr(xai, "DUNG_YEN_GIAY", 8.0)
+    _, da_mo, loi = asyncio.run(_chay("cho_phep_chung"))
+    assert loi and "/oauth2/device/done" not in da_mo
+
+
+def test_nhap_ma_cham_hon_han_chung_van_xong():
+    # Hạn chung 12 giây nhưng người nhập mã sau 14 giây kể từ lúc máy bắt
+    # đầu chờ mã (vẫn trong hạn chờ người): gửi mã xong phải cấp lại hạn
+    # đọc kết quả, không thoát ngay vì hạn cũ đã hết.
+    _, da_mo, loi = asyncio.run(_chay("ma_cham", cho_giay=12.0, hen_ma=14.0))
+    assert loi == "" and da_mo[-1] == "/oauth2/device/done"
 
 
 def test_chi_nhan_dia_chi_cua_xai():

@@ -876,7 +876,7 @@ async fn xem_phien(State(state): State<AppState>, req: Request) -> Response {
                     Err(_) => return Err(loi_kho_phien()),
                 };
                 let Some(mut obj) = val.as_object().cloned() else {
-                    continue;
+                    return Err(loi_kho_phien());
                 };
                 if da_het_han_phien(&obj, now)
                     && obj.get("trang_thai").and_then(Value::as_str) != Some("can_dang_nhap")
@@ -981,7 +981,7 @@ async fn kiem_phien(
             Err(_) => return Err(loi_kho_phien()),
         };
         let Some(mut obj) = val.as_object().cloned() else {
-            return Err(loi_khong_tim_thay_phien());
+            return Err(loi_kho_phien());
         };
 
         // Không xoá cảnh báo cần đăng nhập khi chưa kiểm được với nhà cung cấp.

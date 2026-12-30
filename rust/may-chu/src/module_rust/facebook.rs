@@ -227,6 +227,7 @@ impl Facebook {
         let token = doi["access_token"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| Loi::chac("Facebook không trả token dài hạn."))?;
         let mut trang: Vec<Value> = Vec::new();
         let mut sau = String::new();
+        let mut con_nua = false;
         for _ in 0..TRANG_DANH_SACH_TOI_DA {
             let mut ts = vec![("fields", "id,name,access_token"), ("limit", "100")];
             if !sau.is_empty() {
@@ -239,9 +240,17 @@ impl Facebook {
                 }
             }
             sau = v["paging"]["cursors"]["after"].as_str().unwrap_or("").to_string();
-            if sau.is_empty() || v["paging"]["next"].is_null() {
+            con_nua = !sau.is_empty() && !v["paging"]["next"].is_null();
+            if !con_nua {
                 break;
             }
+        }
+        if con_nua {
+            // Hết trần vòng mà còn Trang chưa lấy: báo rõ thay vì lưu danh sách thiếu lặng lẽ.
+            return Err(Loi::chac(format!(
+                "Tài khoản quản lý hơn {} Trang; chưa lấy hết danh sách nên chưa lưu, hãy giảm số Trang cấp cho ứng dụng rồi cài lại.",
+                TRANG_DANH_SACH_TOI_DA * 100
+            )));
         }
         if trang.is_empty() {
             return Err(Loi::chac("Token dùng được nhưng tài khoản chưa cấp Trang nào (cần quyền pages_show_list và pages_manage_posts)."));
@@ -367,6 +376,9 @@ impl Facebook {
 
     /// Hỏi Facebook xem token từng Trang còn dùng được không.
     async fn kiem_trang(&self) -> Result<Value, String> {
+        if self.trang.is_empty() {
+            return Err("Chưa kết nối Trang nào.".into());
+        }
         let mut hong = Vec::new();
         for t in &self.trang {
             if let Err(e) = self.doc(&t.id, &t.token, &[("fields", "id")]).await {
@@ -486,5 +498,25 @@ impl NguonThucThe for Facebook {
 
     fn thuc_hien(&self, id: String, hanh_dong: String, tham_so: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move { Ok(self.chay(&id, &hanh_dong, &tham_so).await.unwrap_or_else(|e| json!({"ok": false, "loi": e}))) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn kiem_trang_chua_co_trang_nao_thi_bao_hong() {
+        let fb = Facebook {
+            id: "facebook".into(),
+            tien_to: "facebook".into(),
+            goc: GOC.into(),
+            app_id: "1".into(),
+            app_secret: "x".into(),
+            token_nguoi_dung: String::new(),
+            trang: Vec::new(),
+            cach: CachGoi { cho_phep_loopback: false, pham_vi: PhamVi::Internet, kiem_tls: true, het_gio: Duration::from_secs(30), tran_byte: 1024 },
+        };
+        assert!(fb.kiem_trang().await.is_err(), "0/0 Trang không được báo ok");
     }
 }

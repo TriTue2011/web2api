@@ -224,6 +224,10 @@ fn kiem_han_dong(trang_thai: &TrangThaiGuiRa, nguoi_goi: &str, module: &str) -> 
     let bay_gio = Instant::now();
     let khoa = (nguoi_goi.to_string(), module.to_string());
     let mut g = giu(&trang_thai.gioi_han);
+    // Dọn mục của các cặp không còn gọi nữa khi bảng phình to, kẻo mục rỗng tích mãi trong bộ nhớ.
+    if g.han_dong.len() > 1024 {
+        g.han_dong.retain(|_, moc| moc.back().is_some_and(|&cuoi| bay_gio.saturating_duration_since(cuoi) < CUA_SO_HAN_DONG));
+    }
     let moc = g.han_dong.entry(khoa).or_default();
     while let Some(&dau) = moc.front() {
         if bay_gio.saturating_duration_since(dau) >= CUA_SO_HAN_DONG {
@@ -513,11 +517,16 @@ pub(crate) fn kiem_dich(state: &AppState, module: &str, kenh_id: Option<&str>, b
     chon_dich(provider.as_ref(), module, kenh_id, bot).map(|d| d.kenh_id)
 }
 
+/// Tên bot gửi cho một đích theo đúng provider đang cầm; `None` khi module không có khái niệm bot.
+fn ten_bot_cua(provider: &dyn KenhRaProvider, kenh_id: &str) -> Option<String> {
+    let i = provider.bot_cua(kenh_id)?;
+    provider.cac_bot().into_iter().nth(i).map(|b| b.ten)
+}
+
 /// Tên bot gửi cho một đích; `None` khi module không có khái niệm bot.
 pub(crate) fn ten_bot(state: &AppState, module: &str, kenh_id: &str) -> Option<String> {
     let p = state.quan_tri.gui_ra.lay_provider(module)?;
-    let i = p.bot_cua(kenh_id)?;
-    p.cac_bot().into_iter().nth(i).map(|b| b.ten)
+    ten_bot_cua(p.as_ref(), kenh_id)
 }
 
 fn do_dai_json(v: &Value) -> usize {
@@ -533,7 +542,7 @@ pub(crate) async fn gui_den_dich(
     nguoi_goi: &str,
 ) -> Result<String, LoiApi> {
     let do_dai = do_dai_json(&noi_dung);
-    gui_den_dich_voi_do_dai(state, module, kenh_id, None, noi_dung, nguoi_goi, do_dai).await.map_err(|e| e.api)
+    gui_den_dich_voi_do_dai(state, module, kenh_id, None, noi_dung, nguoi_goi, do_dai).await.map(|(kenh, _)| kenh).map_err(|e| e.api)
 }
 
 /// Như [`gui_den_dich`], nhưng gặp trần của chính cổng này (429) thì chờ tới lượt, tối đa `cho`. Trần chặn TRƯỚC khi tin rời máy nên
@@ -553,7 +562,7 @@ pub(crate) async fn gui_cho_luot(
     let (provider, dich) = tim_dich(state, module, kenh_id, None)?;
     loop {
         let e = match gui_toi(state, module, provider.as_ref(), dich.clone(), noi_dung.clone(), nguoi_goi, do_dai).await {
-            Ok(k) => return Ok(k),
+            Ok((k, _)) => return Ok(k),
             Err(e) => e,
         };
         let sau = e.api.tieu_de.iter().find(|(k, _)| k == "Retry-After").and_then(|(_, v)| v.parse().ok()).map(Duration::from_secs);
@@ -576,7 +585,7 @@ async fn gui_den_dich_voi_do_dai(
     noi_dung: Value,
     nguoi_goi: &str,
     do_dai: usize,
-) -> Result<String, LoiGuiRa> {
+) -> Result<(String, Option<String>), LoiGuiRa> {
     let (provider, dich) = tim_dich(state, module, kenh_id, bot)?;
     gui_toi(state, module, provider.as_ref(), dich, noi_dung, nguoi_goi, do_dai).await
 }
@@ -604,8 +613,10 @@ async fn gui_toi(
     noi_dung: Value,
     nguoi_goi: &str,
     do_dai: usize,
-) -> Result<String, LoiGuiRa> {
+) -> Result<(String, Option<String>), LoiGuiRa> {
     let k_id = dich.kenh_id.clone();
+    // Chốt tên bot theo provider sẽ gửi ngay từ đầu: provider bị ghi đè trong lúc chờ không đổi được tên bot của tin này.
+    let bot = ten_bot_cua(provider, &k_id);
 
     // Giữ chỗ trước, tính suất sau: lượt bị từ chối vì đang đầy không được ăn mất suất tin mỗi phút.
     let giu_slot = giu_cho_dong_thoi(&state.quan_tri.gui_ra).map_err(LoiGuiRa::chac)?;
@@ -652,7 +663,7 @@ async fn gui_toi(
     match obj.get("ok") {
         Some(Value::Bool(true)) => {
             ghi_nhat_ky(state, module, Some(&k_id), "ok", do_dai);
-            Ok(k_id)
+            Ok((k_id, bot))
         }
         Some(Value::Bool(false)) => {
             ghi_nhat_ky(state, module, Some(&k_id), "that_bai", do_dai);
@@ -877,7 +888,7 @@ async fn xu_ly_gui_ra(state: &AppState, module: &str, req: Request) -> Result<Re
 
     let id_khoa = danh_tinh.id.clone();
     let than = doc_than_gui(req).await?;
-    let kenh = gui_den_dich_voi_do_dai(
+    let (kenh, bot) = gui_den_dich_voi_do_dai(
         state,
         module,
         than.kenh_id.as_deref(),
@@ -890,7 +901,7 @@ async fn xu_ly_gui_ra(state: &AppState, module: &str, req: Request) -> Result<Re
     .map_err(|e| e.api)?;
 
     let mut ra = json!({"ok": true, "kenh": kenh});
-    if let Some(b) = ten_bot(state, module, &kenh) {
+    if let Some(b) = bot {
         ra["bot"] = json!(b);
     }
     Ok(json_no_store(ra))
@@ -899,4 +910,48 @@ async fn xu_ly_gui_ra(state: &AppState, module: &str, req: Request) -> Result<Re
 /// Dựng router con cho `/api/gui/{module}`.
 pub fn tao_router() -> Router<AppState> {
     Router::new().route("/api/gui/{module}", post(gui_ra))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct BotGia(&'static str);
+
+    impl KenhRaProvider for BotGia {
+        fn id(&self) -> &str {
+            "gia"
+        }
+        fn kenh_ra(&self) -> Result<Vec<KenhDich>, String> {
+            Ok(vec![KenhDich { kenh_id: "d1".into(), ten: None }])
+        }
+        fn gui_tin(&self, _dich: KenhDich, _noi_dung: Value) -> BoxFuture<'_, Result<Value, String>> {
+            Box::pin(async { Ok(json!({"ok": true})) })
+        }
+        fn cac_bot(&self) -> Vec<BotRa> {
+            vec![BotRa { ma: "1".into(), ten: self.0.into() }]
+        }
+        fn bot_cua(&self, _kenh_id: &str) -> Option<usize> {
+            Some(0)
+        }
+    }
+
+    #[test]
+    fn ten_bot_lay_theo_provider_dang_cam() {
+        assert_eq!(ten_bot_cua(&BotGia("bot-a"), "d1").as_deref(), Some("bot-a"));
+    }
+
+    #[test]
+    fn bang_han_dong_don_muc_cu_khi_phinh_to() {
+        let tt = TrangThaiGuiRa::moi();
+        let cu = Instant::now() - Duration::from_secs(120);
+        {
+            let mut g = giu(&tt.gioi_han);
+            for i in 0..1030 {
+                g.han_dong.insert((format!("k{i}"), "m".into()), VecDeque::from([cu]));
+            }
+        }
+        kiem_han_dong(&tt, "moi", "m").expect("còn suất");
+        assert_eq!(giu(&tt.gioi_han).han_dong.len(), 1, "mục quá cửa sổ phải bị dọn");
+    }
 }
