@@ -35,12 +35,16 @@ struct TrangThai {
     dich_luc: Option<Instant>,
     /// Nhãn lần chạy của dịch vụ và số thứ tự tin cuối đã xem; `None` là chưa hỏi lần nào.
     da_xem: Option<(String, u64)>,
+    /// Tin cuối trong đệm lúc đọc thành công lần đầu, nếu còn trang chưa đọc.
+    loc_den: Option<u64>,
     so_loi: u32,
     loi: Option<&'static str>,
 }
 
 struct ZaloCaNhan {
     id: String,
+    /// Mốc khởi động (mili giây unix): lượt đọc đầu chỉ bỏ tin trước mốc này, kể cả tin cùng giây nhưng trước lúc khởi động.
+    khoi_dong: i64,
     /// `None` khi quản trị chưa bật: không gọi mạng, không có đích.
     dich_vu: Option<DichVuPhu>,
     cho_phep: Vec<String>,
@@ -59,7 +63,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         true => Some(dich_vu.ok_or("Bật kênh thì phải nhập khoá dịch vụ (khoa_dich_vu), giống ZALO_KHOA của dịch vụ.")?),
         false => None,
     };
-    Ok(Arc::new(ZaloCaNhan { id: bc.id.into(), dich_vu, cho_phep, tt: Mutex::default(), bo_qua_nguoi_la: AtomicU64::new(0) }))
+    Ok(Arc::new(ZaloCaNhan { id: bc.id.into(), khoi_dong: chrono::Utc::now().timestamp_millis(), dich_vu, cho_phep, tt: Mutex::default(), bo_qua_nguoi_la: AtomicU64::new(0) }))
 }
 
 /// Chưa mở được kết nối tới dịch vụ.
@@ -116,24 +120,34 @@ impl ZaloCaNhan {
 
     /// Dịch vụ đánh số tin từ 1 mỗi lần chạy, nên số thứ tự chỉ có nghĩa kèm nhãn lần chạy.
     async fn tin_moi(&self) -> Result<Vec<Value>, &'static str> {
-        let da_xem = self.khoa().da_xem.clone();
+        let (da_xem, mut loc_den) = {
+            let t = self.khoa();
+            (t.da_xem.clone(), t.loc_den)
+        };
         let tu = da_xem.as_ref().map_or(0, |d| d.1);
         let mut v = self.goi(Method::GET, &format!("/tin-moi?tu={tu}"), None).await?;
         let nhan = |v: &Value| chu(&v["phien"]).unwrap_or_default();
         let den = |v: &Value| v["tu_moi"].as_u64().ok_or("phan_hoi_sai");
-        let Some((phien, _)) = da_xem else {
-            self.khoa().da_xem = Some((nhan(&v), den(&v)?));
-            return Ok(Vec::new());
-        };
-        if nhan(&v) != phien || den(&v)? < tu {
-            v = self.goi(Method::GET, "/tin-moi?tu=0", None).await?;
+        if let Some((phien, _)) = da_xem {
+            if nhan(&v) != phien || den(&v)? < tu {
+                v = self.goi(Method::GET, "/tin-moi?tu=0", None).await?;
+                loc_den = None;
+            }
+        } else {
+            loc_den = Some(den(&v)?);
         }
         let phien = nhan(&v);
         let tin = v["tin"].as_array().map_or(&[][..], Vec::as_slice);
         // Mỗi lượt dịch vụ trả tối đa 100 tin: chỉ tính là đã xem tới tin cuối thật sự nhận được.
         let toi = tin.iter().filter_map(|t| t["seq"].as_u64()).max().map_or_else(|| den(&v), Ok)?;
-        let ra = tin.iter().filter_map(|t| self.chuan_hoa(t, &phien)).collect();
-        self.khoa().da_xem = Some((phien, toi));
+        let ra = tin.iter()
+            .filter(|t| loc_den.is_none_or(|m| t["seq"].as_u64().is_some_and(|n| n > m)
+                || sau_khoi_dong(t["luc"].as_str(), self.khoi_dong)))
+            .filter_map(|t| self.chuan_hoa(t, &phien))
+            .collect();
+        let mut t = self.khoa();
+        t.da_xem = Some((phien, toi));
+        t.loc_den = loc_den.filter(|m| toi < *m);
         Ok(ra)
     }
 
@@ -234,6 +248,12 @@ impl ModuleRust for ZaloCaNhan {
     }
 }
 
+/// Tin có tới từ lúc khởi động trở đi không, xét tới mili giây: tin cùng giây nhưng trước lúc khởi động vẫn là tin cũ.
+fn sau_khoi_dong(luc: Option<&str>, khoi_dong: i64) -> bool {
+    luc.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .is_some_and(|luc| luc.timestamp_millis() >= khoi_dong)
+}
+
 impl KenhRaProvider for ZaloCaNhan {
     fn id(&self) -> &str {
         &self.id
@@ -253,5 +273,109 @@ impl KenhRaProvider for ZaloCaNhan {
                 }
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dich_vu_hong_luc_khoi_dong_van_giao_tin_moi_dung_mot_lan() {
+        use axum::http::{StatusCode, Uri};
+        use axum::{Json, Router};
+
+        let luot = Arc::new(AtomicU64::new(0));
+        let app = Router::new().fallback(move |u: Uri| {
+            let luot = luot.clone();
+            async move {
+                if luot.fetch_add(1, Ordering::Relaxed) == 0 {
+                    return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false})));
+                }
+                let tin = if u.query() == Some("tu=2") {
+                    json!([])
+                } else {
+                    json!([
+                        {"seq": 1, "nguoi_gui": "gia", "thread_id": "thu", "van_ban": "cũ", "luc": "2026-12-30T06:31:03.999Z"},
+                        {"seq": 2, "nguoi_gui": "gia", "thread_id": "thu", "van_ban": "mới", "luc": "2026-12-30T06:31:05.123Z"}
+                    ])
+                };
+                (StatusCode::OK, Json(json!({"ok": true, "phien": "thu", "tu_moi": 2, "tin": tin})))
+            }
+        });
+        let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+        let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+        tokio::spawn(async move { axum::serve(nghe, app).await });
+        let ch = json!({"dich_vu_url": goc, "khoa_dich_vu": "khoa-gia-chi-de-thu-aaaaaaaaaaaaaa"});
+        let bc = BoiCanh {
+            id: "zalo-ca-nhan", tien_to: "zalo", cau_hinh: ch.as_object().expect("cấu hình"),
+            cho_phep_loopback: true, thu_muc: "/x".into(), nha: None,
+        };
+        let zalo = ZaloCaNhan {
+            id: bc.id.into(),
+            khoi_dong: chrono::DateTime::parse_from_rfc3339("2026-12-30T06:31:04.900Z").expect("mốc").timestamp_millis(),
+            dich_vu: DichVuPhu::doc(&bc, "dich_vu_url", &goc, "khoa_dich_vu").expect("dịch vụ"),
+            cho_phep: vec!["gia".into()],
+            tt: Mutex::default(),
+            bo_qua_nguoi_la: AtomicU64::new(0),
+        };
+        assert_eq!(zalo.tin_moi().await, Err("may_chu_loi"));
+        let tin = zalo.tin_moi().await.expect("đọc lại");
+        assert_eq!(tin.len(), 1);
+        assert_eq!(tin[0]["van_ban"], "mới");
+        assert_eq!(tin[0]["luc"], "2026-12-30T06:31:05.123Z");
+        assert!(zalo.tin_moi().await.expect("lượt kế").is_empty());
+    }
+
+    #[tokio::test]
+    async fn phuc_hoi_doc_het_cac_trang_va_loc_tin_cu_tren_tung_trang() {
+        use axum::http::{StatusCode, Uri};
+        use axum::{Json, Router};
+
+        let luot = Arc::new(AtomicU64::new(0));
+        let app = Router::new().fallback(move |u: Uri| {
+            let luot = luot.clone();
+            async move {
+                if u.path() == "/hop-thoai" {
+                    return (StatusCode::OK, Json(json!({"ok": true, "hop_thoai": []})));
+                }
+                if luot.fetch_add(1, Ordering::Relaxed) == 0 {
+                    return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false})));
+                }
+                let tu = u.query().and_then(|q| q.strip_prefix("tu=")).expect("con trỏ").parse::<u64>().expect("số");
+                let tin: Vec<Value> = (tu + 1..=103).take(100).map(|seq| {
+                    let luc = if seq <= 101 { "2000-01-01T00:00:00.000Z" } else { "2099-01-01T00:00:00.000Z" };
+                    json!({"seq": seq, "nguoi_gui": "gia", "thread_id": "thu", "van_ban": "thử", "luc": luc})
+                }).collect();
+                (StatusCode::OK, Json(json!({"ok": true, "phien": "thu", "tu_moi": 103, "tin": tin})))
+            }
+        });
+        let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+        let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+        tokio::spawn(async move { axum::serve(nghe, app).await });
+        let ch = json!({"bat": true, "dich_vu_url": goc, "khoa_dich_vu": "khoa-gia-chi-de-thu-aaaaaaaaaaaaaa",
+            "danh_sach_cho_phep": ["gia"]});
+        let bc = BoiCanh {
+            id: "zalo-ca-nhan", tien_to: "zalo", cau_hinh: ch.as_object().expect("cấu hình"),
+            cho_phep_loopback: true, thu_muc: "/x".into(), nha: None,
+        };
+        let zalo = dung(&bc).expect("dựng");
+        assert!(zalo.hoi_vong().expect("hỏi").await.0.is_empty());
+        assert_eq!(zalo.suc_khoe().await["loi_cuoi"], "may_chu_loi");
+        assert!(zalo.hoi_vong().expect("trang đầu").await.0.is_empty());
+        let tin = zalo.hoi_vong().expect("trang sau").await.0;
+        assert_eq!(tin.len(), 2);
+        assert_eq!(tin[0]["id_tin"], "thu:thu:102");
+        assert_eq!(tin[1]["id_tin"], "thu:thu:103");
+        assert!(zalo.hoi_vong().expect("lượt kế").await.0.is_empty());
+    }
+
+    #[test]
+    fn tin_cung_giay_truoc_khoi_dong_van_la_tin_cu() {
+        let moc = chrono::DateTime::parse_from_rfc3339("2026-12-30T06:31:04.900Z").expect("mốc").timestamp_millis();
+        assert!(!sau_khoi_dong(Some("2026-12-30T06:31:04.100Z"), moc));
+        assert!(sau_khoi_dong(Some("2026-12-30T06:31:04.900Z"), moc));
+        assert!(sau_khoi_dong(Some("2026-12-30T06:31:04.950Z"), moc));
+        assert!(!sau_khoi_dong(None, moc));
     }
 }
