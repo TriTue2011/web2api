@@ -3,6 +3,7 @@
 //! Trang meta.ai gửi câu hỏi qua một kết nối WebSocket tới `gateway.meta.ai`: khung nhị phân, bên trong là protobuf bọc JSON. Khoá truy
 //! cập nằm trong trang chủ sau khi đăng nhập, dịch vụ đăng nhập đọc giúp. Định dạng đo trên tài khoản thật ngày 23 và 24/12/2026.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -55,6 +56,8 @@ const ANH_TOI_DA_MB: usize = 25;
 const CHAT: &str = "chat";
 /// Tính năng tạo ảnh trong bể tài khoản, tách khỏi chat vì có thể hết lượt riêng.
 const ANH: &str = "anh";
+const THU_KHI_TRA_CHU: usize = 3;
+const XEP_SAU_KHI_TRA_CHU: Duration = Duration::from_secs(30 * 60);
 
 fn mili() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
@@ -624,6 +627,8 @@ struct TaiKhoan {
 struct TrangThai {
     ds: Vec<TaiKhoan>,
     be: Be,
+    /// Chỉ đổi thứ tự thử theo từng khả năng, chưa ghi lỗi tài khoản.
+    xep_sau: BTreeMap<String, BTreeMap<String, Instant>>,
 }
 
 fn doc_phien(du_lieu: &Value) -> Result<String, &'static str> {
@@ -694,7 +699,12 @@ impl MetaAi {
     }
 
     fn ung_vien(&self, kn: &str) -> Vec<String> {
-        self.khoa_tt().be.thu_tu_thu(kn, bay_gio())
+        let mut tt = self.khoa_tt();
+        let TrangThai { be, xep_sau, .. } = &mut *tt;
+        let Some(sau) = xep_sau.get_mut(kn) else { return be.thu_tu_thu(kn, bay_gio()) };
+        let luc = Instant::now();
+        sau.retain(|_, han| *han > luc);
+        be.thu_tu_thu_theo(kn, bay_gio(), |_| true, |email| sau.get(email).copied())
     }
 
     fn khoa_duoc_dung(&self, email: &str) -> Option<String> {
@@ -708,17 +718,23 @@ impl MetaAi {
     /// Chạy `viec` với từng tài khoản tới khi có tài khoản làm được. Lỗi không thuộc về tài khoản thì không đổi tài khoản.
     async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(String) -> LuotThu<'a, T> + Send + Sync) -> Result<T, LoiApi> {
         let mut loi_cuoi = None;
-        // Tài khoản bị 403 trơn: chưa biết lỗi của tài khoản hay của nguồn, nên chỉ ghi sổ khi tài khoản sau làm được.
-        let mut bi_chan: Vec<String> = Vec::new();
+        // 403 trơn hoặc chỉ trả chữ: chỉ ghi sổ khi tài khoản sau làm được cùng yêu cầu.
+        let mut cho_ghi: Vec<(String, LyDo)> = Vec::new();
+        let mut da_thu = 0;
+        let mut tra_chu = false;
         for email in self.ung_vien(kn) {
+            if tra_chu && da_thu >= THU_KHI_TRA_CHU {
+                break;
+            }
             let Some(khoa) = self.khoa_duoc_dung(&email) else { continue };
+            da_thu += 1;
             crate::luong_dung::bao_phuc_vu(&email);
             let e = match viec(khoa).await {
                 Ok(v) => {
-                    if !bi_chan.is_empty() {
+                    if !cho_ghi.is_empty() {
                         let mut tt = self.khoa_tt();
-                        for email in &bi_chan {
-                            tt.be.bao_loi(email, LyDo::KhongRo, kn, None, bay_gio());
+                        for (email, ly_do) in &cho_ghi {
+                            tt.be.bao_loi(email, *ly_do, kn, None, bay_gio());
                         }
                     }
                     return Ok(v);
@@ -726,9 +742,16 @@ impl MetaAi {
                 Err(e) => e,
             };
             let (loi, ly_do) = phan_loai(&e);
+            if matches!(e, Hong::KhongCo(..)) {
+                tra_chu = true;
+                self.khoa_tt().xep_sau.entry(kn.to_owned()).or_default().insert(email.clone(), Instant::now() + XEP_SAU_KHI_TRA_CHU);
+                cho_ghi.push((email, LyDo::HetHanMuc));
+                loi_cuoi = Some(loi);
+                continue;
+            }
             tracing::warn!(module = ID, tinh_nang = kn, ma = loi.code.as_deref().unwrap_or(""), "tài khoản không làm được lượt này");
             if e == Hong::Chan {
-                bi_chan.push(email);
+                cho_ghi.push((email, LyDo::KhongRo));
                 loi_cuoi = Some(loi);
                 continue;
             }
@@ -750,14 +773,14 @@ impl MetaAi {
         Ok((model, l))
     }
 
-    async fn ve(&self, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
+    async fn ve(&self, kn: &str, yc: YeuCau) -> Result<PhanHoiTho, LoiApi> {
         if yc.mat_na.is_some() {
             return Err(yeu_cau::sai(format!("{TEN} chưa nhận «mask». Hãy mô tả chỗ cần sửa trong «prompt»."), "unsupported_parameter"));
         }
         let (yc, so) = (&yc, yc.so as usize);
         let mut anh = Vec::new();
         while anh.len() < so {
-            match self.xoay(ANH, |khoa| Box::pin(async move { ve_mot(&self.noi, &khoa, yc).await })).await {
+            match self.xoay(kn, |khoa| Box::pin(async move { ve_mot(&self.noi, &khoa, yc).await })).await {
                 Ok(a) => anh.extend(a),
                 Err(e) if anh.is_empty() => return Err(e),
                 Err(e) => {
@@ -950,11 +973,11 @@ impl NhaCungCapChat for MetaAi {
                 Ok(PhanHoiTho { ma: 200, kieu: "video/mp4".into(), than, retry_after: None })
             });
         }
-        Box::pin(async move { self.ve(yeu_cau::tu_json(than, TIEN_TO, TIEN_TO)?).await })
+        Box::pin(async move { self.ve(kha_nang, yeu_cau::tu_json(than, TIEN_TO, TIEN_TO)?).await })
     }
 
-    fn goi_kha_nang_tep<'a>(&'a self, _kha_nang: &'a str, yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
-        Box::pin(async move { self.ve(yeu_cau::tu_tep(yc, TIEN_TO, TIEN_TO)?).await })
+    fn goi_kha_nang_tep<'a>(&'a self, kha_nang: &'a str, yc: &'a YeuCauTep) -> BoxFutureTho<'a> {
+        Box::pin(async move { self.ve(kha_nang, yeu_cau::tu_tep(yc, TIEN_TO, TIEN_TO)?).await })
     }
 
     fn nap_phien(&self, phien: &Map<String, Value>) {
@@ -974,6 +997,9 @@ impl NhaCungCapChat for MetaAi {
         for e in bo {
             tt.be.go(&e);
             tt.ds.retain(|t| t.email != e);
+            for sau in tt.xep_sau.values_mut() {
+                sau.remove(&e);
+            }
         }
         for (_, tk) in moi {
             if let Some(t) = tt.ds.iter_mut().find(|t| t.email == tk.email) {
