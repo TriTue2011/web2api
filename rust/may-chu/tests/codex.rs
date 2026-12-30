@@ -2181,6 +2181,7 @@ async fn doi_token_giu_truong_la_cap_goc_cua_kho() {
     let da_luu = kho_that(t.path());
     assert_eq!(da_luu["truong_la"], la);
     assert_eq!(da_luu["tai_khoan"].as_array().expect("ds").len(), 1);
+}
 
 #[tokio::test]
 async fn chat_tu_choi_tra_refusal_cho_ca_luong_va_ban_tron() {
