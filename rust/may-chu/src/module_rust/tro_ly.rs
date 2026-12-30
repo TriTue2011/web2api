@@ -201,11 +201,15 @@ fn cac_so(chu: &str) -> Vec<Vec<(f64, i32)>> {
             i += 1;
             continue;
         }
+        let am = i > 0 && matches!(k[i - 1], '-' | '−') && (i < 2 || !k[i - 2].is_ascii_digit());
         let dau = i;
         while i < k.len() && k[i].is_ascii_digit() {
             i += 1;
         }
         let mut nhom: Vec<String> = vec![k[dau..i].iter().collect()];
+        if am {
+            nhom[0].insert(0, '-');
+        }
         let mut dau_cach: Option<char> = None;
         while i + 1 < k.len() && (k[i] == '.' || k[i] == ',') && k[i + 1].is_ascii_digit() && dau_cach.is_none_or(|c| c == k[i]) {
             dau_cach = Some(k[i]);
@@ -217,6 +221,20 @@ fn cac_so(chu: &str) -> Vec<Vec<(f64, i32)>> {
             nhom.push(k[b..i].iter().collect());
         }
         let mut cach = Vec::new();
+        if nhom.len() >= 2 && nhom[1..].iter().all(|g| g.len() == 3)
+            && i + 1 < k.len() && matches!(k[i], '.' | ',') && dau_cach != Some(k[i]) && k[i + 1].is_ascii_digit()
+        {
+            i += 1;
+            let b = i;
+            while i < k.len() && k[i].is_ascii_digit() {
+                i += 1;
+            }
+            let le: String = k[b..i].iter().collect();
+            if let Ok(n) = format!("{}.{le}", nhom.concat()).parse() {
+                ra.push(vec![(n, le.len() as i32)]);
+            }
+            continue;
+        }
         if nhom.len() <= 2 {
             let le = nhom.get(1).map_or(0, |g| g.len() as i32);
             if let Ok(n) = nhom.join(".").parse() {
@@ -462,6 +480,35 @@ fn dong_dem(ds: &[(String, usize)], toi_da: usize) -> String {
 
 fn tom_tat_loai(muc: &[Map<String, Value>], hien: usize) -> String {
     format!("Đang hiện {hien} trong {} mục. Cả nhà có: {}", muc.len(), dong_dem(&dem_theo(muc.iter(), "loai"), 20))
+}
+
+#[cfg(test)]
+mod kiem_so_tra_loi {
+    use super::*;
+
+    #[test]
+    fn khong_doi_dau_nhiet_do_hay_coi_so_am_la_so_dem() {
+        let mut l = Luot::moi(Vec::new());
+        l.du_lieu.push(("Ngăn đông".into(), "-18°C".into()));
+        assert_eq!(l.kiem_so("Nhiệt độ -18°C".into(), ""), "Nhiệt độ -18°C");
+        assert!(l.kiem_so("Nhiệt độ 18°C".into(), "").contains("số không khớp"));
+        assert!(l.kiem_so("Nhiệt độ -1°C".into(), "").contains("số không khớp"));
+        l.du_lieu[0].1 = "18°C".into();
+        assert!(l.kiem_so("Nhiệt độ -18°C".into(), "").contains("số không khớp"));
+    }
+
+    #[test]
+    fn so_co_ca_dau_hang_nghin_va_dau_thap_phan() {
+        let mut l = Luot::moi(Vec::new());
+        l.du_lieu.push(("Điện năng".into(), "1234.56 kWh".into()));
+        for cau in ["Đã dùng 1.234,56 kWh", "Đã dùng 1,234.56 kWh"] {
+            assert_eq!(l.kiem_so(cau.into(), ""), cau);
+        }
+        assert!(l.kiem_so("Đã dùng 1.234,57 kWh".into(), "").contains("số không khớp"));
+        l.du_lieu[0].1 = "1.234.567,89 kWh".into();
+        assert_eq!(l.kiem_so("Đã dùng 1234567.89 kWh".into(), ""), "Đã dùng 1234567.89 kWh");
+        assert!(l.kiem_so("Đã dùng 89 kWh".into(), "").contains("số không khớp"));
+    }
 }
 
 /// Lọc và đếm trên toàn bộ mục người đang nhắn được thấy; mọi dòng khớp đều vào `cat` để đọc tiếp được.
@@ -805,7 +852,7 @@ impl Luot {
         // Viết n với `le` chữ số thập phân: khớp khi số nguồn làm tròn hay cắt tới `le` chữ số ra đúng n (19.52 → «19,5», 21.6 → «22»).
         let co_nguon = |(n, le): (f64, i32)| {
             let p = 10f64.powi(le);
-            (le == 0 && n <= self.du_lieu.len() as f64) || nguon.iter().any(|s| ((s * p).round() / p - n).abs() < 1e-9 || ((s * p).trunc() / p - n).abs() < 1e-9)
+            (le == 0 && n >= 0.0 && n <= self.du_lieu.len() as f64) || nguon.iter().any(|s| ((s * p).round() / p - n).abs() < 1e-9 || ((s * p).trunc() / p - n).abs() < 1e-9)
         };
         let ten = model.rsplit('/').next().unwrap_or("").to_lowercase();
         let xet = if ten.is_empty() { tra_loi.clone() } else { tra_loi.to_lowercase().replace(&ten, "") };
@@ -1006,7 +1053,9 @@ impl TroLy {
             if lan > 0 {
                 tokio::time::sleep(NHIP_DOC_LAI).await;
             }
-            if let Some(moi) = thiet_bi::doc_trang_thai(st, id).await {
+            if let Some(moi) = thiet_bi::doc_trang_thai(st, id).await
+                && !moi.is_null() && doc_lai::dung_het(&[], &moi)
+            {
                 doc_duoc = true;
                 if &moi != cu {
                     return None;
@@ -1149,7 +1198,7 @@ impl TroLy {
             }
             None => {}
         }
-        if !noi_tiep
+        if !co_cho
             && let Ok(Some((id, viec, ts, lan))) = self.kho.loi_tat(&ng.khoa, &cau)
             && lan >= DU_QUEN
         {
@@ -1165,7 +1214,10 @@ impl TroLy {
                     ghi["duong"] = json!("cau_quen");
                     return format!("⏳ {nhan}: {c}.");
                 }
-                _ => {}
+                Kq::Hong(e, _) => {
+                    ghi["duong"] = json!("cau_quen");
+                    return format!("❌ {nhan}: {e}.");
+                }
             }
         }
         let muc = self.cac_muc(nha, ng).await;
@@ -1446,7 +1498,10 @@ impl TroLy {
             doc.push(loc_muc(l, dk));
         }
         for t in &lenh.tim_lai {
-            let ds = self.kho.tim_cu(&ng.khoa, t, 8).unwrap_or_default();
+            let Ok(ds) = self.kho.tim_cu(&ng.khoa, t, 8) else {
+                doc.push(format!("Hội thoại cũ về «{t}»: không đọc được lịch sử."));
+                continue;
+            };
             let co_chu = ds.iter().any(|x| x.3);
             l.da_doc_ngoai |= co_chu;
             l.co_chu_ngoai |= co_chu;
@@ -1864,7 +1919,13 @@ impl TroLy {
             _ => giao_thuc::ma_danh_sach(ma, dau)?,
         };
         let tu = tach_tu(&l.cau);
-        let so: Vec<usize> = tu.iter().filter_map(|t| t.parse().ok()).collect();
+        let so: Vec<usize> = tu.iter().enumerate().filter_map(|(i, t)| {
+            let n = t.parse().ok()?;
+            if !bo_muc && tu.get(i + 1).is_some_and(|s| matches!(s.as_str(), "giay" | "phut" | "gio" | "ngay" | "tuan" | "thang" | "nam")) {
+                return None;
+            }
+            Some(n)
+        }).collect();
         let (chu, dong) = match dau {
             giao_thuc::MA_NHO => {
                 let chu = self.kho.cac_nho(&ng.khoa)?.into_iter().find(|x| x.0 == id).map(|x| x.1).unwrap_or_default();
@@ -2055,6 +2116,8 @@ impl NguonThucThe for TroLy {
                 "xem_tri_nho" => self.kho.xem(&self.khoa_xem(&ts, &nguoi_goi)).map(|v| json!({"ok": true, "tri_nho": v})),
                 "xoa_tri_nho" => {
                     let k = self.khoa_xem(&ts, &nguoi_goi);
+                    let luot = khoa(&self.dang).entry(k.clone()).or_default().clone();
+                    let _giu = luot.lock().await;
                     khoa(&self.gan).remove(&k);
                     self.kho.xoa_het(&k).map(|()| json!({"ok": true}))
                 }
