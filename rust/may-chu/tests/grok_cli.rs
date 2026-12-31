@@ -242,6 +242,65 @@ async fn go_hong_luu_danh_sach_thi_khoi_dong_lai_khong_dung_phien_da_xoa() {
 }
 
 #[tokio::test]
+async fn go_hong_luu_danh_sach_bao_loi_giu_ban_ghi_va_cho_xoa_lai() {
+    let mut m = May::moi();
+    let id = m.them("go").await;
+    let duong = format!("/api/tai-khoan/da-luu/{id}");
+    let tep = m.goc.join("data/bi_mat/mo-dun/grok-cli/tai_khoan.json");
+    let cu = tep.with_extension("cu");
+    fs::rename(&tep, &cu).expect("cất danh sách");
+    fs::create_dir(&tep).expect("chặn ghi danh sách");
+
+    let (ma, v) = m.api(Method::DELETE, &duong, Value::Null).await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (500, Some("go_phien_that_bai")), "{v}");
+    let tin = v["error"]["message"].as_str().expect("lời báo lỗi").to_lowercase();
+    assert!(tin.contains("đã xoá khỏi danh sách"), "{v}");
+    assert!(tin.contains("chưa xoá được phiên trên máy"), "{v}");
+    assert!(tin.contains("bấm xoá lại") && tin.contains("ổ đĩa"), "{v}");
+    assert!(!tin.contains("go@example.com") && !tin.contains("token-gia"), "{v}");
+    assert!(!tin.contains(m.goc.to_string_lossy().as_ref()), "{v}");
+
+    // Bản ghi quản trị vẫn còn để người dùng bấm xoá lại.
+    let (ma, v) = m.api(Method::GET, "/api/tai-khoan/duong-dung", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(v["tai_khoan"].as_array().expect("tài khoản").iter().any(|t| t.to_string().contains(&id)), "{v}");
+
+    // Dù chưa ghi được danh sách, bể trong bộ nhớ không được cấp tài khoản này nữa.
+    let (ma, v) = m.chat().await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (503, Some("no_account_available")), "{v}");
+    assert!(!m.so().iter().any(|x| x["hoi"].is_array()));
+
+    fs::remove_dir(&tep).expect("bỏ chặn");
+    fs::rename(&cu, &tep).expect("trả danh sách cũ");
+    let (ma, v) = m.api(Method::DELETE, &duong, Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+
+    m.app = May::mo(&m.goc);
+    let (ma, v) = m.api(Method::GET, "/api/tai-khoan/duong-dung", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!v["tai_khoan"].as_array().expect("tài khoản").iter().any(|t| t.to_string().contains(&id)), "{v}");
+    let (ma, v) = m.chat().await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (503, Some("no_account_available")), "{v}");
+    assert!(!m.so().iter().any(|x| x["hoi"].is_array()));
+}
+
+#[tokio::test]
+async fn go_binh_thuong_tra_200_va_khoi_dong_lai_khong_con_tai_khoan() {
+    let mut m = May::moi();
+    let id = m.them("go").await;
+    let (ma, v) = m.api(Method::DELETE, &format!("/api/tai-khoan/da-luu/{id}"), Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+
+    m.app = May::mo(&m.goc);
+    let (ma, v) = m.api(Method::GET, "/api/tai-khoan/duong-dung", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!v["tai_khoan"].as_array().expect("tài khoản").iter().any(|t| t.to_string().contains(&id)), "{v}");
+    let (ma, v) = m.chat().await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (503, Some("no_account_available")), "{v}");
+    assert!(!m.so().iter().any(|x| x["hoi"].is_array()));
+}
+
+#[tokio::test]
 async fn go_hong_ca_hai_viec_thi_lan_luu_sau_khong_ghi_lai_tai_khoan() {
     let mut m = May::moi();
     let id = m.them("go").await;
@@ -333,6 +392,60 @@ async fn khong_stream_tai_khoan_du_phong_ban_thi_cho_het_han_chung() {
         assert_eq!(v["choices"][0]["message"]["content"], "chào cham");
     };
     tokio::join!(giu, thu);
+}
+
+#[tokio::test]
+async fn ca_hai_ban_thi_dung_tai_khoan_ranh_truoc() {
+    let mut m = May::moi();
+    m.app = May::mo_voi_han(&m.goc, Some(30));   // nửa hạn chung là 15 giây
+    let giu_id = m.them("giu").await;
+    let cham_id = m.them("cham").await;
+    for _ in 0..100 {
+        if m.duong(&giu_id).await["han_muc"]["goi"] == "Free" && m.duong(&cham_id).await["han_muc"]["goi"] == "Free" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Tài khoản đầu giữ lâu tới khi được thả.
+    let giu = m.chat();
+    tokio::pin!(giu);
+    let thu = async {
+        for _ in 0..100 {
+            if m.so().iter().any(|x| x["dang_giu"] == true) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(m.so().iter().any(|x| x["dang_giu"] == true));
+        // Tài khoản sau bận thêm khoảng năm giây rưỡi giữa câu trả lời.
+        fs::write(m.goc.join("bin/giua-cau"), "cham-hon").expect("kịch bản");
+        let cham = m.chat();
+        tokio::pin!(cham);
+        let thu2 = async {
+            for _ in 0..100 {
+                if m.so().iter().any(|x| x["tk"] == "cham") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(m.so().iter().any(|x| x["tk"] == "cham"));
+            // Cả hai cùng bận, tài khoản sau còn khoảng một giây nữa là rảnh.
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            let bat_dau = std::time::Instant::now();
+            let (ma, v) = m.chat().await;
+            let cho = bat_dau.elapsed();
+            fs::write(m.goc.join("bin/tha"), "").expect("thả");
+            assert_eq!(ma, 200, "{v}");
+            assert_eq!(v["choices"][0]["message"]["content"], "chào cham");
+            assert!(cho < Duration::from_secs(9), "chờ {cho:?}, tới nửa hạn chung mới xét tài khoản sau");
+        };
+        let ((ma_cham, v_cham), ()) = tokio::join!(cham, thu2);
+        assert_eq!(ma_cham, 200, "{v_cham}");
+        assert_eq!(v_cham["choices"][0]["message"]["content"], "chào cham");
+    };
+    let ((ma_giu, v_giu), ()) = tokio::join!(giu, thu);
+    assert_eq!(ma_giu, 200, "{v_giu}");
+    assert_eq!(v_giu["choices"][0]["message"]["content"], "chào giu");
 }
 
 #[tokio::test]
@@ -780,6 +893,24 @@ async fn lien_ket_roi_chat_ngay_khong_cong_cu_khong_lo_moi_truong() {
     assert!(fs::read_dir(&kho).expect("kho").flatten().all(|e| !e.path().is_dir()));
     assert_ne!(m2.chat().await.0, 200);
     std::mem::forget(m2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn muc_suy_nghi_cong_bo_deu_toi_dung_cli() {
+    let m = May::moi();
+    let id = m.luu_tk("muc@example.com").await;
+    assert_eq!(m.lien_ket(&id, "muc@example.com").await["thanh_cong"], true);
+    let (_, v) = m.api(Method::GET, "/v1/models", Value::Null).await;
+    let model = v["data"].as_array().expect("model").iter().find(|x| x["id"] == "grok-cli/grok-4.7").expect("model Grok").clone();
+    let cac_muc: Vec<&str> = model["muc"].as_array().expect("có mức").iter().filter_map(Value::as_str).collect();
+    assert!(cac_muc.len() > 1, "{model}");
+    for muc in cac_muc {
+        let truoc = m.so().len();
+        let (ma, v) = m.api(Method::POST, "/v1/chat/completions",
+            json!({"model": "grok-cli/grok-4.7", "reasoning_effort": muc, "messages": [{"role": "user", "content": "hỏi"}]})).await;
+        assert_eq!(ma, 200, "{v}");
+        assert!(m.so()[truoc..].iter().any(|x| x["args"].as_array().is_some_and(|a| a.iter().any(|t| t == muc))), "CLI phải nhận đúng mức {muc}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
