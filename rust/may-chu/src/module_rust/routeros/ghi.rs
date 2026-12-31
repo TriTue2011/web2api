@@ -69,6 +69,8 @@ pub enum LenhGhi {
     LeaseDanhSach(MaDong, Vec<String>),
     /// (tải lên, tải xuống) tính bằng kbit/s; 0 là không giới hạn chiều đó; `None` là bỏ giới hạn.
     LeaseTocDo(MaDong, Option<(u32, u32)>),
+    /// Đổi danh sách và bỏ giới hạn tốc độ trong CÙNG một lệnh: router không bao giờ chỉ nhận được một nửa.
+    LeaseDatLai(MaDong, Vec<String>),
     LeaseTen(MaDong, String),
     LeaseThoiTuChoi(MaDong),
     LeaseXoa(MaDong),
@@ -95,6 +97,8 @@ pub enum LenhGhi {
     DnsVe { tcp: bool, dns: Ipv4Addr, mang: MangCon },
     NatXoa(MaDong),
     CanhDnsThem(Ipv4Addr),
+    /// Chỉ hỏi thử máy DNS, không kèm lệnh nào nên không đụng tới luật đang có.
+    CanhDnsThu(Ipv4Addr),
 }
 
 /// Dải địa chỉ dạng `192.0.2.0/24`.
@@ -142,6 +146,7 @@ impl LenhGhi {
         match self {
             Self::LeaseTinh(m) => vec!["/ip/dhcp-server/lease/make-static".into(), id(m)],
             Self::LeaseDanhSach(m, ds) => vec!["/ip/dhcp-server/lease/set".into(), id(m), format!("=address-lists={}", ds.join(","))],
+            Self::LeaseDatLai(m, ds) => vec!["/ip/dhcp-server/lease/set".into(), id(m), format!("=address-lists={}", ds.join(",")), "=rate-limit=".into()],
             Self::LeaseTocDo(m, t) => {
                 let v = t.map_or_else(String::new, |(len, xuong)| format!("{}/{}", kbit(len), kbit(xuong)));
                 vec!["/ip/dhcp-server/lease/set".into(), id(m), format!("=rate-limit={v}")]
@@ -217,6 +222,16 @@ impl LenhGhi {
                 format!("=comment={NHAN_DNS}"),
             ],
             Self::NatXoa(m) => vec!["/ip/firewall/nat/remove".into(), id(m)],
+            Self::CanhDnsThu(dns) => vec![
+                "/tool/netwatch/add".into(),
+                format!("=comment={NHAN_CANH_DNS}"),
+                format!("=host={dns}"),
+                "=port=53".into(),
+                "=type=tcp-conn".into(),
+                "=interval=10s".into(),
+                "=timeout=3s".into(),
+                "=startup-delay=0s".into(),
+            ],
             Self::CanhDnsThem(dns) => vec![
                 "/tool/netwatch/add".into(),
                 format!("=comment={NHAN_CANH_DNS}"),
@@ -255,7 +270,8 @@ mod tests {
             LenhGhi::WgDat(m(), true), LenhGhi::PeerDat(m(), true), LenhGhi::DanhDauDat(m(), false), LenhGhi::NatDat(m(), true), LenhGhi::NatXoa(m()),
             LenhGhi::DnsChuyen { tcp: false, dns: Ipv4Addr::new(192, 0, 2, 5), cong: "lan".into() },
             LenhGhi::DnsVe { tcp: true, dns: Ipv4Addr::new(192, 0, 2, 5), mang: MangCon(Ipv4Addr::new(192, 0, 2, 0), 24) },
-            LenhGhi::CanhDnsThem(Ipv4Addr::new(192, 0, 2, 5)),
+            LenhGhi::CanhDnsThem(Ipv4Addr::new(192, 0, 2, 5)), LenhGhi::CanhDnsThu(Ipv4Addr::new(192, 0, 2, 5)),
+            LenhGhi::LeaseDatLai(m(), vec![CHO.into()]),
         ]
     }
 

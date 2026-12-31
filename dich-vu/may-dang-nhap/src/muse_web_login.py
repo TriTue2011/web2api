@@ -14,10 +14,12 @@ khoản Meta thì không tự lập tài khoản thay chủ. Đăng nhập xong 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
 
 try:
@@ -115,9 +117,13 @@ async def _hien(page, chon: str) -> bool:
 
 
 async def _da_vao(page, email: str = "", han_giay: float = 5.0, *, han_chung: bool = False) -> bool:
-    """Phiên muse.ai có đúng tài khoản được yêu cầu hay chưa, chờ tối đa han_giay."""
-    dich = (email or "").strip().lower()
-    if not dich or han_giay <= 0:
+    """Phiên muse.ai còn sống hay chưa, chờ tối đa han_giay.
+
+    Đo thật 31/12/2026: ``/api/session`` không trả email, chỉ trả thông tin máy ảo,
+    nên chỉ cần mã 2xx và thân là đối tượng JSON. Việc phiên thuộc tài khoản nào
+    do dấu băm trong hồ sơ giữ (xem ``_chuan_bi_dau``), không so email ở đây.
+    """
+    if han_giay <= 0:
         return False
     try:
         do = page.evaluate(
@@ -128,23 +134,60 @@ async def _da_vao(page, email: str = "", han_giay: float = 5.0, *, han_chung: bo
             }""".replace("HAN_MS", str(int(han_giay * 1000))))
         # Khi dò song song, _cho_buoc giữ hạn chung và huỷ cả hai lần dò.
         ok, du_lieu = await do if han_chung else await asyncio.wait_for(do, han_giay)
-        if not ok or not isinstance(du_lieu, dict):
-            return False
-
-        def khop(gia_tri):
-            return isinstance(gia_tri, str) and gia_tri.strip().lower() == dich
-
-        # Chỉ user.email xác nhận danh tính; không nhận phiên có email mâu thuẫn.
-        nguoi_dung = du_lieu.get("user")
-        if not isinstance(nguoi_dung, dict) or not khop(nguoi_dung.get("email")):
-            return False
-        tai_khoan = du_lieu.get("account")
-        return all(x is None or khop(x) for x in (
-            du_lieu.get("email"),
-            tai_khoan.get("email") if isinstance(tai_khoan, dict) else None,
-        ))
+        return bool(ok and isinstance(du_lieu, dict))
     except Exception:
         return False  # trang đang chuyển hướng hoặc máy chủ trả chậm quá hạn
+
+
+def _bam_email(email: str) -> str:
+    return hashlib.sha256((email or "").strip().lower().encode()).hexdigest()
+
+
+def _tep_dau(profile: str) -> Path:
+    # profile là TÊN hồ sơ, không phải đường dẫn: thư mục thật lấy từ pool,
+    # chính là thư mục Chrome dùng. Dấu chỉ chứa băm, không chứa email.
+    lay_thu_muc = getattr(pool, "_profile_dir", None)
+    thu_muc = lay_thu_muc(profile) if callable(lay_thu_muc) else Path(profile)
+    return Path(thu_muc) / ".muse-tai-khoan.sha256"
+
+
+async def _chuan_bi_dau(session: MuseWebLoginSession, page) -> bool:
+    """Đối chiếu dấu tài khoản của hồ sơ trước lần dò phiên đầu tiên.
+
+    Dấu khác email yêu cầu: xoá cookie muse.ai của tài khoản cũ (không đụng
+    meta.ai/facebook.com dùng chung hồ sơ) rồi ghi dấu mới. Chưa có dấu hoặc
+    dấu trùng: ghi dấu nếu cần và nhận phiên đang sống như thường, để người
+    tự đăng nhập tay sau need_manual bấm lại vẫn được nhận.
+    Trả False khi không xoá được cookie cũ, tránh nhận nhầm phiên của người khác.
+    """
+    bam = _bam_email(session.email)
+    tep = _tep_dau(session.profile)
+    try:
+        cu = tep.read_text().strip()
+    except FileNotFoundError:
+        cu = ""
+    except Exception as exc:
+        logger.info("muse_web_login: không đọc được dấu tài khoản, lỗi=%s", type(exc).__name__)
+        cu = ""
+    if cu and cu != bam:
+        try:
+            ctx = page.context
+            for c in await ctx.cookies():
+                mien = str(c.get("domain") or "").lstrip(".").lower()
+                if mien == "muse.ai" or mien.endswith(".muse.ai"):
+                    await ctx.clear_cookies(name=c.get("name"), domain=c.get("domain"), path=c.get("path"))
+        except Exception as exc:
+            logger.info("muse_web_login: không xoá được cookie cũ, lỗi=%s", type(exc).__name__)
+            _ket(session, "need_manual", "Hồ sơ đang giữ phiên của tài khoản khác mà không xoá được. "
+                                         "Mở màn hình trình duyệt để đăng xuất rồi thử lại.")
+            return False
+    if cu != bam:
+        try:
+            tep.write_text(bam)
+        except Exception as exc:
+            # Ghi dấu hỏng thì đăng nhập vẫn chạy, chỉ ghi tên loại lỗi.
+            logger.info("muse_web_login: không ghi được dấu tài khoản, lỗi=%s", type(exc).__name__)
+    return True
 
 
 async def _gui_o(page, theo_doi: _TheoDoi, chon: str, gia_tri: str) -> None:
@@ -278,6 +321,8 @@ async def _cho_buoc(page, theo_doi: _TheoDoi, email: str = "") -> bool:
 
 async def _dang_nhap(session: MuseWebLoginSession, page, password: str) -> bool:
     """Đi từng bước cho tới khi vào được tài khoản. Trả False khi đã ghi trạng thái dừng vào ``session``."""
+    if not await _chuan_bi_dau(session, page):
+        return False
     theo_doi = _TheoDoi(page)
     await page.goto(_NHA, wait_until="domcontentloaded", timeout=45_000)
     if await _da_vao(page, session.email):

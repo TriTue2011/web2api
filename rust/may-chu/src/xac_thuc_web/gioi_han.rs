@@ -352,18 +352,14 @@ impl GioiHan {
     }
 
     pub(super) fn hai_buoc_sai(&mut self, cfg: &CauHinhWeb, ip: DiaChiKhach, id: &str) {
-        self.ghi(
-            PhamVi::CapHaiBuoc(ip.ip, id.to_owned()),
-            nguong_rl(cfg),
-            cua_so_rl(cfg),
-            khoa_rl(cfg),
-        );
-        self.ghi(
-            PhamVi::HaiBuoc(id.to_owned()),
-            nguong_rl(cfg),
-            cua_so_rl(cfg),
-            khoa_rl(cfg),
-        );
+        // Ngưỡng riêng theo cấu hình khoá đăng nhập (không tắt được bằng 0):
+        // tắt chặn IP xác thực API không được tắt luôn giới hạn dò mã 2FA,
+        // kể cả khi cấu hình đăng nhập đặt 0 cho số lần sai/thời gian khoá.
+        let t = Duration::from_secs(u64::from(cfg.khoa_phut.max(5)) * 60);
+        let sai_cap = if cfg.sai_toi_da == 0 { 5 } else { cfg.sai_toi_da };
+        let sai_toan_cuc = if cfg.sai_toan_cuc == 0 { 10 } else { cfg.sai_toan_cuc };
+        self.ghi(PhamVi::CapHaiBuoc(ip.ip, id.to_owned()), sai_cap, t, t);
+        self.ghi(PhamVi::HaiBuoc(id.to_owned()), sai_toan_cuc, t, t);
     }
 
     pub(super) fn danh_sach(&self) -> Vec<Value> {
@@ -400,13 +396,17 @@ impl GioiHan {
                     "con_lai_giay": d.as_secs().saturating_add(1),
                 }));
             }
-            for &den in bg.khoa_cap.values() {
+            for (bam, &den) in &bg.khoa_cap {
                 if den > now {
                     let giay = den.duration_since(now).as_secs().saturating_add(1);
+                    // Khoá theo cặp IP–khoá, không phải toàn IP: loại riêng kèm
+                    // đầu băm khoá để nhận diện, không lộ khoá thô.
                     ra.push(json!({
-                        "loai": "ip",
+                        "loai": "ip_cap_khoa",
                         "ten": Value::Null,
                         "ip": ip_str,
+                        "dau_khoa": bam.chars().take(8).collect::<String>(),
+                        "gia_tri": ma_cap_khoa(*ip, bam),
                         "con_lai_giay": giay,
                     }));
                 }
@@ -416,6 +416,20 @@ impl GioiHan {
     }
 
     pub(super) fn bo_chan(&mut self, loai: &str, gia_tri: &str) -> usize {
+        if loai == "ip_cap_khoa" {
+            let now = Instant::now();
+            for (ip, bg) in &mut self.ip_rl {
+                let bam = bg.khoa_cap.iter().find_map(|(bam, &den)| {
+                    (den > now && ma_cap_khoa(*ip, bam) == gia_tri).then(|| bam.clone())
+                });
+                if let Some(bam) = bam {
+                    bg.khoa_cap.remove(&bam);
+                    bg.loi.remove(&bam);
+                    return 1;
+                }
+            }
+            return 0;
+        }
         let cu = self.ds.len();
         self.ds.retain(|pv, _| {
             !match pv {
@@ -450,6 +464,11 @@ impl GioiHan {
     }
 }
 
+fn ma_cap_khoa(ip: Option<IpAddr>, bam: &str) -> String {
+    let ip = ip.map(|x| x.to_string()).unwrap_or_default();
+    crate::kho_web::bam_sha256(format!("{ip}|{bam}").as_bytes())
+}
+
 fn trung_ip(ip: Option<IpAddr>, gia_tri: &str) -> bool {
     gia_tri
         .parse::<IpAddr>()
@@ -470,4 +489,75 @@ fn cua_so_rl(cfg: &CauHinhWeb) -> Duration {
 
 fn khoa_rl(cfg: &CauHinhWeb) -> Duration {
     Duration::from_secs(u64::from(cfg.rl_khoa))
+}
+
+#[cfg(test)]
+mod kiem_thu {
+    use super::*;
+
+    fn ip_ngoai() -> DiaChiKhach {
+        DiaChiKhach {
+            ip: Some(std::net::Ipv4Addr::new(203, 0, 113, 20).into()),
+            vong_lap_truc_tiep: false,
+        }
+    }
+
+    #[test]
+    fn tat_chan_ip_khong_tat_gioi_han_ma_hai_buoc() {
+        let cfg = CauHinhWeb::tu_tra_cuu(|ten| match ten {
+            "WEB2API_RL_LOI_XAC_THUC" | "WEB2API_RL_KHOA_GIAY" => Some("0".to_owned()),
+            _ => None,
+        });
+        let mut han = GioiHan::default();
+        for _ in 0..cfg.sai_toi_da {
+            han.hai_buoc_sai(&cfg, ip_ngoai(), "nd_mau");
+        }
+        assert!(han.hai_buoc_kiem(ip_ngoai(), "nd_mau").is_err());
+    }
+
+    #[test]
+    fn danh_sach_phan_biet_khoa_cap_ip_khoa_voi_khoa_toan_ip() {
+        let cfg = CauHinhWeb::tu_tra_cuu(|_| None);
+        let mut han = GioiHan::default();
+        for _ in 0..=cfg.rl_loi {
+            han.ip_sai(&cfg, ip_ngoai(), "bamkhoa-mau-0000");
+        }
+        let ds = han.danh_sach();
+        assert!(ds.iter().any(|m| m["loai"] == "ip_cap_khoa" && m["dau_khoa"] == "bamkhoa-"), "{ds:?}");
+        assert!(!ds.iter().any(|m| m["loai"] == "ip"), "{ds:?}");
+    }
+
+    #[test]
+    fn bo_chan_rieng_cap_ip_khoa_trung_dau_bam() {
+        let cfg = CauHinhWeb::tu_tra_cuu(|_| None);
+        let mut han = GioiHan::default();
+        let ip = ip_ngoai();
+        let a = "01234567aaaaaaaaaaaaaaaaaaaaaaaa";
+        let b = "01234567bbbbbbbbbbbbbbbbbbbbbbbb";
+        for bam in [a, b] {
+            for _ in 0..=cfg.rl_loi {
+                han.ip_sai(&cfg, ip, bam);
+            }
+            assert!(han.ip_kiem(&cfg, ip, bam, true).is_err());
+        }
+        let ds = han.danh_sach();
+        assert_eq!(ds.len(), 2);
+        assert_eq!(ds[0]["dau_khoa"], ds[1]["dau_khoa"]);
+        assert_ne!(ds[0]["gia_tri"], ds[1]["gia_tri"]);
+        let muc = &ds[0];
+        let loai = muc["loai"].as_str().unwrap();
+        let gia_tri = muc["gia_tri"].as_str().unwrap();
+        assert_eq!(han.bo_chan(loai, gia_tri), 1);
+        assert_eq!(han.bo_chan(loai, gia_tri), 0);
+        assert_eq!(han.danh_sach().len(), 1);
+        let a_mo = han.ip_kiem(&cfg, ip, a, true).is_ok();
+        let b_mo = han.ip_kiem(&cfg, ip, b, true).is_ok();
+        assert_ne!(a_mo, b_mo);
+        let da_mo = if a_mo { a } else { b };
+        han.ip_sai(&cfg, ip, da_mo);
+        assert!(han.ip_kiem(&cfg, ip, da_mo, true).is_ok());
+        assert_eq!(han.bo_chan("ip", muc["ip"].as_str().unwrap()), 1);
+        assert!(han.ip_kiem(&cfg, ip, a, true).is_ok());
+        assert!(han.ip_kiem(&cfg, ip, b, true).is_ok());
+    }
 }

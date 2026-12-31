@@ -3,7 +3,7 @@
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::{Engine as _, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
 use hmac::{Hmac, Mac};
@@ -202,11 +202,14 @@ pub fn ghi_nguyen_tu(p: &Path, raw: &[u8]) -> io::Result<()> {
     tao_thu_muc_rieng(cha)?;
     let tam = cha.join(format!(".w2a-{}", sinh_token()));
     ghi_tep_moi(&tam, raw)?;
-    let kq = fs::rename(&tam, p);
-    if kq.is_err() {
+    if let Err(e) = fs::rename(&tam, p) {
         let _ = fs::remove_file(tam);
+        return Err(e);
     }
-    kq
+    // Đồng bộ thư mục cha để giữ lần đổi tên sau mất điện.
+    #[cfg(unix)]
+    fs::File::open(cha)?.sync_all()?;
+    Ok(())
 }
 
 pub(crate) fn doc_tep(p: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -263,9 +266,9 @@ impl NguoiDung {
     }
 
     pub fn pham_vi_toi_da_hien_thi(&self) -> Vec<String> {
-        self.pham_vi_toi_da
-            .clone()
-            .unwrap_or_else(|| if self.vai == "admin" { vec!["*".into()] } else { Vec::new() })
+        // Cùng một hàm tính trần cho hiển thị và xét quyền: admin luôn là ["*"],
+        // kể cả khi trường đã lưu còn giữ trần cũ từ trước lúc nâng quyền.
+        self.tran_pham_vi()
     }
 
     pub fn sach(&self) -> Value {
@@ -341,9 +344,55 @@ struct TepPhien {
     them: Map<String, Value>,
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static THU_KHOA_PHIEN: std::cell::Cell<Option<Box<dyn FnOnce(&Path)>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Bí mật 2FA chờ xác nhận chỉ sống mười phút kể từ lúc bắt đầu thiết lập.
+pub(crate) fn cho_2fa_con_han(tao_luc: f64, now: i64) -> bool {
+    tao_luc.is_finite() && tao_luc <= now as f64 + 60.0 && now as f64 - tao_luc <= 600.0
+}
+
+/// Khoá ghi của kho web: khoá trong tiến trình kèm khoá tệp liên tiến trình, để
+/// máy chủ và công cụ khôi phục không đọc–sửa–ghi đè nhau (phiên vừa đăng xuất
+/// không sống lại vì bản kho cũ bị ghi đè sau).
+struct KhoaGhi {
+    trong: Mutex<()>,
+    duong_khoa: PathBuf,
+}
+
+struct GiuKhoaGhi<'a> {
+    _trong: MutexGuard<'a, ()>,
+    _tep: fs::File,
+}
+
+impl KhoaGhi {
+    fn lock(&self) -> io::Result<GiuKhoaGhi<'_>> {
+        let trong = self
+            .trong
+            .lock()
+            .map_err(|_| io::Error::other("Khoá ghi kho web đã hỏng"))?;
+        if let Some(cha) = self.duong_khoa.parent() {
+            tao_thu_muc_rieng(cha)?;
+        }
+        let mut tuy_chon = OpenOptions::new();
+        tuy_chon.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            tuy_chon.mode(0o600);
+        }
+        let tep = tuy_chon.open(&self.duong_khoa)?;
+        tep.lock()?;
+        Ok(GiuKhoaGhi { _trong: trong, _tep: tep })
+    }
+}
+
 pub struct KhoWeb {
     cau_hinh: Arc<CauHinh>,
-    khoa_ghi: Mutex<()>,
+    khoa_ghi: KhoaGhi,
     slot_scrypt: Arc<Semaphore>,
     hang_cho_scrypt: Arc<Semaphore>,
 }
@@ -351,9 +400,10 @@ pub struct KhoWeb {
 impl KhoWeb {
     pub fn moi(cau_hinh: Arc<CauHinh>) -> Self {
         let cho = cau_hinh.xac_thuc_web.hang_cho_scrypt.min(Semaphore::MAX_PERMITS);
+        let duong_khoa = cau_hinh.data_dir.join(".khoa-kho-web.lock");
         Self {
             cau_hinh,
-            khoa_ghi: Mutex::new(()),
+            khoa_ghi: KhoaGhi { trong: Mutex::new(()), duong_khoa },
             slot_scrypt: Arc::new(Semaphore::new(2)),
             hang_cho_scrypt: Arc::new(Semaphore::new(cho)),
         }
@@ -529,19 +579,19 @@ impl KhoWeb {
             return self.xoa_ma_thiet_lap();
         }
         let p = self.duong(KHO_MA_THIET_LAP, loi_kho_nguoi_dung)?;
-        if doc_tep(&p).map_err(|_| loi_kho_nguoi_dung())?.is_some() {
+        let da_co = doc_tep(&p).map_err(|_| loi_kho_nguoi_dung())?;
+        // Chỉ coi là đã có mã khi đọc được nội dung hợp lệ; tệp rỗng/hỏng còn lại
+        // sau một lần ngắt giữa chừng phải được tạo lại, không báo thành công suông.
+        if da_co
+            .as_deref()
+            .is_some_and(|raw| std::str::from_utf8(raw).is_ok_and(|s| !s.trim().is_empty()))
+        {
             return Ok(());
         }
-        tao_thu_muc_rieng(&self.cau_hinh.data_dir).map_err(|_| loi_kho_nguoi_dung())?;
         let ma = Zeroizing::new(format!("{}\n", sinh_mat_khau()));
-        match ghi_tep_moi(&p, ma.as_bytes()) {
-            Ok(()) => {
-                tracing::warn!(tep = %KHO_MA_THIET_LAP, "Cần thiết lập tài khoản quản trị lần đầu. Mã nằm trong thư mục dữ liệu.");
-                Ok(())
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
-            Err(_) => Err(loi_kho_nguoi_dung()),
-        }
+        ghi_nguyen_tu(&p, ma.as_bytes()).map_err(|_| loi_kho_nguoi_dung())?;
+        tracing::warn!(tep = %KHO_MA_THIET_LAP, "Cần thiết lập tài khoản quản trị lần đầu. Mã nằm trong thư mục dữ liệu.");
+        Ok(())
     }
 
     pub fn khoi_tao_admin_key(&self, kho_xac_thuc: &KhoXacThuc) -> Result<(), LoiApi> {
@@ -647,13 +697,19 @@ impl KhoWeb {
         }
         let bam = bam_sha256(token.as_bytes());
         let _giu = self.khoa_ghi.lock().map_err(|_| loi_kho_phien())?;
-        let Ok(mut kho) = self.doc_json::<TepPhien>(KHO_PHIEN, loi_kho_phien) else {
-            return Ok(None);
-        };
+        // Kho phiên hỏng là sự cố kho, không phải phiên không hợp lệ: truyền lỗi ra.
+        let mut kho: TepPhien = self.doc_json(KHO_PHIEN, loi_kho_phien)?;
         let Some(i) = kho.phien.iter().position(|p| so_bang_thoi_gian_hang(p.bam.as_bytes(), bam.as_bytes())) else {
             return Ok(None);
         };
         let now = unix_now_secs();
+        // Tài khoản đã tắt hoặc đã xoá thì phiên cũ không còn hiệu lực và bị thu hồi ngay.
+        let nguoi_dung_id = kho.phien[i].nguoi_dung_id.clone();
+        if !self.tim_id(&nguoi_dung_id)?.is_some_and(|u| u.bat) {
+            kho.phien.remove(i);
+            self.ghi_json(KHO_PHIEN, &kho, loi_kho_phien)?;
+            return Ok(None);
+        }
         let p = &mut kho.phien[i];
         if !p.con_han(now, self.cau_hinh.xac_thuc_web.phien_ranh_gio) {
             kho.phien.remove(i);
@@ -686,6 +742,11 @@ impl KhoWeb {
         kho.phien.retain(giu);
         let da_xoa = truoc - kho.phien.len();
         if da_xoa != 0 {
+            // Thử khoá liên tiến trình sau khi lọc, trước khi ghi.
+            #[cfg(test)]
+            if let Some(thu) = THU_KHOA_PHIEN.take() {
+                thu(&self.khoa_ghi.duong_khoa);
+            }
             self.ghi_json(KHO_PHIEN, &kho, loi_kho_phien)?;
         }
         Ok(da_xoa)
@@ -830,7 +891,13 @@ impl KhoWeb {
         let Some(cho) = dl.cho_xac_nhan.take() else {
             return Ok(None);
         };
-        let Some(moc) = kiem_totp(&cho.bi_mat, ma, -1, unix_now_secs()) else {
+        let now = unix_now_secs();
+        if !cho_2fa_con_han(cho.tao_luc, now) {
+            // Hết hạn thiết lập: xoá hẳn bản ghi chờ (đã lấy ra khỏi `dl`) rồi mới từ chối.
+            self.ghi_2fa(id, &dl)?;
+            return Ok(None);
+        }
+        let Some(moc) = kiem_totp(&cho.bi_mat, ma, -1, now) else {
             return Ok(None);
         };
         let (ma_tho, ma_bam) = sinh_ma_khoi_phuc();

@@ -472,7 +472,8 @@ impl GrokCli {
             email.to_string(),
             json!({"goi": goi, "chu_ky_den": moc, "da_dung_pct": c["creditUsagePercent"].as_f64(), "luc_do": bay_gio()}),
         );
-        den
+        // Đã cập nhật số đo kể cả khi gói không cho mốc chu kỳ.
+        Some(moc.unwrap_or(0))
     }
 
     /// Mở một lượt với một tài khoản, chờ tới chữ đầu tiên.
@@ -840,6 +841,44 @@ impl GrokCli {
         Ok((l.dau, k))
     }
 
+    /// Hỏi lại hạn mức một tài khoản: giữ khoá phiên như lượt chat nên không mở tiến trình thứ hai khi đang bận.
+    async fn do_han_muc(&self, email: &str) -> Result<(), String> {
+        let email = email.trim().to_lowercase();
+        let tk = self.khoa_tt().ds.iter().find(|t| t.email.eq_ignore_ascii_case(&email) && !t.chet).cloned()
+            .ok_or_else(|| "Tài khoản không còn dùng được.".to_string())?;
+        // Dùng đúng email đã lưu cho tệp phiên và sổ hạn mức, tránh lệch hoa thường.
+        let email = tk.email.clone();
+        // Chụp mốc đo trước khi chờ: lượt nền hoặc lượt chat đo xong trong lúc chờ thì không mở thêm phiên.
+        let luc_do_cu = self.khoa_tt().han_muc.get(&email).and_then(|m| m["luc_do"].as_u64());
+        // Chờ khoá với hạn CHO_RANH như lượt mở phiên và làm mới model, quá hạn mới báo bận;
+        // giữ _giu tới hết hàm nên không mở tiến trình thứ hai trong lúc đo.
+        let _giu = tokio::time::timeout(CHO_RANH, tk.khoa.clone().lock_owned()).await
+            .map_err(|_| "Tài khoản đang bận, chưa đo lại được hạn mức.".to_string())?;
+        // Trong lúc chờ khoá, tài khoản có thể vừa hỏng phiên hoặc bị tạm dừng.
+        {
+            let tt = self.khoa_tt();
+            if tt.ds.iter().all(|t| t.email != email || t.chet) || tt.be.dang_tam_dung(&email) {
+                return Err("Tài khoản không còn dùng được.".into());
+            }
+            // Đã có lượt khác đo xong sau lúc xin đo thì số đang giữ là số mới, không hỏi lại.
+            if tt.han_muc.get(&email).and_then(|m| m["luc_do"].as_u64()) != luc_do_cu {
+                return Ok(());
+            }
+        }
+        let han = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay);
+        let do_lai = async {
+            let bin = self.cai().await.map_err(|_| format!("{TEN}: chưa mở được CLI để đo hạn mức."))?;
+            let (mut acp, _) = Acp::mo(&bin, &self.tep_phien(&email), None, "low", None).await
+                .map_err(|_| format!("{TEN}: chưa mở được phiên để đo hạn mức."))?;
+            let ket = self.doc_han_muc(&mut acp, &email).await;
+            drop(acp);
+            ket.ok_or_else(|| format!("{TEN}: chưa hỏi được hạn mức."))
+        };
+        tokio::time::timeout(han, do_lai).await
+            .map_err(|_| format!("{TEN}: hỏi hạn mức quá lâu."))??;
+        Ok(())
+    }
+
     /// Đọc danh sách model bằng một phiên trống, không tốn lượt.
     fn lam_moi_models_nen(&self) {
         {
@@ -1135,6 +1174,15 @@ impl LienKetTaiKhoan for GrokCli {
         self.khoa_tt().tim(&email.trim().to_lowercase()).map(|t| !t.chet)
     }
 
+    fn cac_muc(&self, email: &str) -> Vec<Value> {
+        let tt = self.khoa_tt();
+        let Some(m) = tt.han_muc.get(&email.trim().to_lowercase()) else {
+            return Vec::new();
+        };
+        vec![json!({"ten": "chu_ky", "nhan": "Chu kỳ", "con_lai": null, "tong": null,
+            "da_dung_pct": m["da_dung_pct"], "reset_luc": m["chu_ky_den"], "luc_do": m["luc_do"]})]
+    }
+
     fn han_muc(&self, email: &str) -> Option<Value> {
         let email = email.trim().to_lowercase();
         let now = bay_gio();
@@ -1151,6 +1199,13 @@ impl LienKetTaiKhoan for GrokCli {
         let het = vai.ly_do == Some(LyDo::HetHanMuc);
         Some(json!({"goi": m["goi"], "da_dung_pct": m["da_dung_pct"], "hoi_luc": vai.het_luc.filter(|_| het).map(|h| json!(h)).unwrap_or(m["chu_ky_den"].clone()),
             "het": het, "luot": dung["luot"], "token": dung["token"], "luc_do": m["luc_do"]}))
+    }
+
+    fn do_lai<'a>(&'a self, email: &'a str) -> Option<BoxFutureNhan<'a>> {
+        let email_chuan = email.trim().to_lowercase();
+        // Không có tài khoản hoặc phiên đã hỏng thì không có cách hỏi.
+        self.khoa_tt().ds.iter().find(|t| t.email == email_chuan && !t.chet)?;
+        Some(Box::pin(self.do_han_muc(email)))
     }
 
     fn go(&self, email: &str) {
