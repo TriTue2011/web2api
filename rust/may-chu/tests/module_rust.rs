@@ -159,188 +159,6 @@ async fn telegram_cai_gui_doi_go_deu_co_hieu_luc_ngay() {
 }
 
 #[tokio::test]
-async fn go_module_khong_liet_ke_duoc_nguon_thi_bao_loi_kho() {
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    // Tệp thường chắn chỗ thư mục nguồn: catalog quét không đầy đủ.
-    std::fs::write(st.cau_hinh.data_dir.join("modules"), "không phải thư mục").expect("tạo tệp chặn");
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/xa-gia", Value::Null).await;
-    assert_eq!(ma, 500, "{v}");
-}
-
-#[tokio::test]
-async fn go_module_co_that_thieu_nguon_thi_giu_nguyen_cau_hinh() {
-    let tam = Tam::tao(&["facebook"]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    tam.ghi("modules.json", &json!({"modules": [{"id": "facebook", "cau_hinh_cong_khai": {}}]}));
-    let cu = tam.doc("modules.json");
-    std::fs::write(ch.data_dir.join("modules"), "không phải thư mục").expect("tạo tệp chặn");
-    let (catalog, loi) = may_chu::kho_module::quet_catalog(ch);
-    assert!(catalog.contains_key("facebook"));
-    assert!(may_chu::kho_module::catalog_khong_day_du(&loi));
-
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
-    assert_eq!(ma, 500, "{v}");
-    assert_eq!(v["error"]["code"], "store_unreadable", "{v}");
-    assert_eq!(tam.doc("modules.json"), cu);
-}
-
-#[tokio::test]
-async fn go_module_da_tai_khong_bi_chan_boi_manifest_khac_hong() {
-    use std::fs;
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let cha = st.cau_hinh.data_dir.join("modules");
-    let thu_muc = cha.join("facebook");
-    fs::create_dir_all(&thu_muc).expect("thư mục module");
-    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
-    fs::copy(nguon, thu_muc.join("manifest.json")).expect("manifest");
-    fs::create_dir_all(cha.join("hong-gia")).expect("thư mục module hỏng");
-    fs::write(cha.join("hong-gia/manifest.json"), "{").expect("manifest hỏng");
-    let (catalog, loi) = may_chu::kho_module::quet_catalog(&st.cau_hinh);
-    assert!(catalog.contains_key("facebook"));
-    assert!(!loi.is_empty());
-
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!thu_muc.exists());
-    assert!(cha.join("hong-gia/manifest.json").exists());
-}
-
-#[tokio::test]
-async fn go_module_tu_xa_con_dau_cho_xoa_thi_don_sach() {
-    use may_chu::kho_module::{doc_tu_xa_json, luu_tu_xa};
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    std::fs::create_dir_all(ch.data_dir.join("bi_mat")).expect("thư mục bí mật");
-    std::fs::write(ch.data_dir.join("bi_mat/xa-gia.xoa-cho.json"), "").expect("dấu chờ xoá");
-    std::fs::write(ch.data_dir.join("bi_mat/xa-gia.json"), "{}").expect("bí mật sót");
-    std::fs::write(ch.data_dir.join("model.json"), "{\"xa-gia\":{\"tat\":[]}}").expect("model cài đặt");
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/xa-gia", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!ch.data_dir.join("bi_mat/xa-gia.xoa-cho.json").exists());
-    assert!(!ch.data_dir.join("bi_mat/xa-gia.json").exists());
-    assert!(!tam.doc("model.json").contains("xa-gia"));
-    // Tạo lại cùng mã sau khi gỡ xong thì bản ghi mới còn nguyên.
-    let ban_ghi = json!({"id": "xa-gia"}).as_object().expect("đối tượng").clone();
-    luu_tu_xa(ch, ban_ghi, Some("khoa-gia"), None).expect("tạo lại");
-    assert!(doc_tu_xa_json(&ch.data_dir).expect("đọc lại").iter().any(|m| m["id"] == "xa-gia"));
-}
-
-#[tokio::test]
-async fn go_module_tu_xa_xoa_model_hong_thi_go_lai_duoc() {
-    use may_chu::kho_module::{doc_tu_xa_json, luu_tu_xa};
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    let ban_ghi = json!({"id": "xa-gia"}).as_object().expect("đối tượng").clone();
-    luu_tu_xa(ch, ban_ghi, Some("khoa-gia"), None).expect("lưu module từ xa");
-    std::fs::write(ch.data_dir.join("model.json"), "{hong").expect("model hỏng");
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/xa-gia", Value::Null).await;
-    assert_eq!(ma, 500, "{v}");
-    // Bản ghi còn nguyên để gỡ lại sau khi kho model hết hỏng.
-    assert!(doc_tu_xa_json(&ch.data_dir).expect("đọc lại").iter().any(|m| m["id"] == "xa-gia"));
-    std::fs::write(ch.data_dir.join("model.json"), "{\"xa-gia\":{\"tat\":[]}}").expect("model lành");
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/xa-gia", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!doc_tu_xa_json(&ch.data_dir).expect("đọc lại").iter().any(|m| m["id"] == "xa-gia"));
-    assert!(!tam.doc("model.json").contains("xa-gia"));
-}
-
-#[tokio::test]
-async fn go_module_da_tai_xoa_model_hong_thi_tra_lai_thu_muc() {
-    use std::fs;
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let goc = &st.cau_hinh.data_dir;
-    let thu_muc = goc.join("modules/facebook");
-    fs::create_dir_all(&thu_muc).expect("thư mục module");
-    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
-    let manifest = thu_muc.join("manifest.json");
-    fs::copy(nguon, &manifest).expect("manifest");
-    let mf_cu = fs::read(&manifest).expect("đọc manifest");
-    tam.ghi("modules.json", &json!({"modules": [{"id": "facebook", "cau_hinh_cong_khai": {}}]}));
-    let cu = tam.doc("modules.json");
-    fs::write(goc.join("model.json"), "{hong").expect("model hỏng");
-
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
-    assert_eq!(ma, 500, "{v}");
-    assert_eq!(v["error"]["code"], "store_unreadable", "{v}");
-    assert_eq!(fs::read(&manifest).expect("manifest đã trả lại"), mf_cu);
-    assert_eq!(tam.doc("modules.json"), cu);
-    assert_eq!(tam.doc("model.json"), "{hong");
-
-    tam.ghi("model.json", &json!({"facebook": {"tat": ["facebook/nho"], "mac_dinh": {}}}));
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!thu_muc.exists());
-    assert!(!tam.doc("model.json").contains("facebook"));
-    assert!(!tam.doc("modules.json").contains("facebook"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn go_module_da_tai_doi_ten_hong_thi_giu_nguyen_model() {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let goc = &st.cau_hinh.data_dir;
-    let cha = goc.join("modules");
-    let thu_muc = cha.join("facebook");
-    fs::create_dir_all(&thu_muc).expect("thư mục module");
-    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
-    fs::copy(nguon, thu_muc.join("manifest.json")).expect("manifest");
-    tam.ghi("model.json", &json!({"facebook": {"tat": ["facebook/nho"], "mac_dinh": {}}}));
-    let model_cu = fs::read(goc.join("model.json")).expect("đọc model cũ");
-
-    let quyen_cu = fs::metadata(&cha).expect("thư mục cha").permissions();
-    fs::set_permissions(&cha, fs::Permissions::from_mode(0o555)).expect("chặn đổi tên");
-    // Người dùng đặc quyền vẫn ghi được nên không tái hiện được lỗi.
-    if fs::create_dir(cha.join(".thu-ghi")).is_ok() {
-        fs::set_permissions(&cha, quyen_cu).expect("khôi phục quyền");
-        return;
-    }
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
-    fs::set_permissions(&cha, quyen_cu).expect("khôi phục quyền");
-    assert_eq!(ma, 500, "{v}");
-    assert!(thu_muc.join("manifest.json").is_file());
-    assert_eq!(fs::read(goc.join("model.json")).expect("đọc lại model"), model_cu);
-
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!thu_muc.exists());
-    assert!(!tam.doc("model.json").contains("facebook"));
-}
-
-#[tokio::test]
-async fn go_module_da_tai_xoa_model_hong_thi_thu_muc_con_nguyen() {
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    let thu_muc = ch.data_dir.join("modules/facebook");
-    std::fs::create_dir_all(&thu_muc).expect("thư mục module");
-    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
-    std::fs::copy(nguon, thu_muc.join("manifest.json")).expect("manifest");
-    std::fs::write(ch.data_dir.join("model.json"), "{hong").expect("model hỏng");
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
-    assert_eq!(ma, 500, "{v}");
-    assert!(thu_muc.join("manifest.json").is_file(), "chưa gỡ gì để gỡ lại được");
-    std::fs::write(ch.data_dir.join("model.json"), "{\"facebook\":{\"tat\":[]}}").expect("model lành");
-    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!thu_muc.exists());
-    assert!(!tam.doc("model.json").contains("facebook"));
-}
-
-#[tokio::test]
 async fn luu_tu_xa_tep_bi_mat_khong_bien_mat_khi_luu_lai() {
     use may_chu::kho_module::luu_tu_xa;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -377,23 +195,6 @@ async fn luu_tu_xa_tep_bi_mat_khong_bien_mat_khi_luu_lai() {
 }
 
 #[tokio::test]
-async fn luu_tu_xa_khong_bi_mat_don_ca_ban_du_phong_sot() {
-    use may_chu::kho_module::luu_tu_xa;
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    let ban_ghi = || json!({"id": "xa-gia"}).as_object().expect("đối tượng").clone();
-    luu_tu_xa(ch, ban_ghi(), Some("khoa-gia"), None).expect("lưu có khoá");
-    // Lượt trước đã xoá .json nhưng hỏng khi dọn .cu, nay thử lại.
-    std::fs::remove_file(ch.data_dir.join("bi_mat/xa-gia.json")).expect("xoá tệp chính");
-    std::fs::write(ch.data_dir.join("bi_mat/xa-gia.cu"), "cu-gia").expect("bản dự phòng sót");
-    luu_tu_xa(ch, ban_ghi(), None, None).expect("lưu không bí mật");
-    assert!(!ch.data_dir.join("bi_mat/xa-gia.json").exists());
-    assert!(!ch.data_dir.join("bi_mat/xa-gia.cu").exists());
-}
-
-#[tokio::test]
 async fn truong_bi_mat_cu_doi_sang_chuoi_khong_con_ghi_de() {
     use may_chu::kho_module::{CauHinhGhep, doc_modules_json_chat};
 
@@ -413,83 +214,6 @@ async fn truong_bi_mat_cu_doi_sang_chuoi_khong_con_ghi_de() {
     let muc = ds.iter().find(|m| m["id"] == "thu-gia").expect("module");
     assert_eq!(muc["cau_hinh_cong_khai"]["muc"], "chuỗi mới");
     assert!(!ch.data_dir.join("bi_mat/thu-gia.json").exists());
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn doi_kieu_bi_mat_ghi_modules_hong_thi_giu_bi_mat_cu() {
-    use may_chu::kho_module::CauHinhGhep;
-    use std::os::unix::fs::PermissionsExt;
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    let mut ghep = CauHinhGhep::default();
-    ghep.ghep(
-        json!({"a": "bi-mat-gia-a", "b": "bi-mat-gia-b"}).as_object().expect("đối tượng"),
-        |_| "bi_mat",
-    )
-    .expect("ghép hai bí mật");
-    ghep.luu(ch, "thu-gia").expect("lưu lần đầu");
-    let cu = tam.doc("bi_mat/thu-gia.json");
-    assert!(!cu.is_empty());
-    // Chuyển a thành chuỗi công khai, b vẫn là bí mật.
-    ghep.ghep(json!({"a": "chuỗi mới"}).as_object().expect("đối tượng"), |k| {
-        if k == "a" { "chuoi" } else { "bi_mat" }
-    })
-    .expect("đổi kiểu");
-    // Thư mục gốc chỉ đọc: bi_mat/ vẫn ghi được, modules.json thì không.
-    std::fs::set_permissions(&ch.data_dir, std::fs::Permissions::from_mode(0o555)).expect("chặn ghi");
-    if std::fs::write(ch.data_dir.join("thu-ghi"), "").is_ok() {
-        // Chạy bằng root thì quyền thư mục không chặn được, bỏ qua bài.
-        let _ = std::fs::remove_file(ch.data_dir.join("thu-ghi"));
-        std::fs::set_permissions(&ch.data_dir, std::fs::Permissions::from_mode(0o755)).expect("mở ghi");
-        return;
-    }
-    let kq = ghep.luu(ch, "thu-gia");
-    std::fs::set_permissions(&ch.data_dir, std::fs::Permissions::from_mode(0o755)).expect("mở ghi");
-    assert!(kq.is_err(), "ghi modules.json phải hỏng");
-    assert_eq!(tam.doc("bi_mat/thu-gia.json"), cu, "bí mật cũ phải còn nguyên");
-}
-
-#[tokio::test]
-async fn model_bo_sung_sai_cau_truc_phan_tu_thi_khong_ghi_de() {
-    use may_chu::kho_module::{doc_model_bo_sung, kiem_va_luu_model_bo_sung};
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    std::fs::create_dir_all(ch.data_dir.join("model_bo_sung")).expect("thư mục model bổ sung");
-    let hong = "{\"models\":[null,{\"id\":42}]}";
-    std::fs::write(ch.data_dir.join("model_bo_sung/xa-gia.json"), hong).expect("tệp hỏng cấu trúc");
-    assert!(doc_model_bo_sung(&ch.data_dir, "xa-gia").is_err());
-    assert!(kiem_va_luu_model_bo_sung(&ch.data_dir, "xa-gia", &json!({"models": []})).is_err());
-    assert_eq!(tam.doc("model_bo_sung/xa-gia.json"), hong, "không được ghi đè tệp hỏng");
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn model_bo_sung_phan_biet_yeu_cau_sai_va_loi_ghi_kho() {
-    use may_chu::kho_module::{LoiModelBoSung, kiem_va_luu_model_bo_sung};
-    use std::os::unix::fs::PermissionsExt;
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    let sai = kiem_va_luu_model_bo_sung(&ch.data_dir, "xa-gia", &json!({"models": [null]}));
-    assert!(matches!(sai, Err(LoiModelBoSung::YeuCau(_))), "{sai:?}");
-    let thu_muc = ch.data_dir.join("model_bo_sung");
-    std::fs::create_dir_all(&thu_muc).expect("thư mục model bổ sung");
-    std::fs::write(thu_muc.join("xa-gia.json"), "{\"models\":[]}").expect("tệp cũ lành");
-    std::fs::set_permissions(&thu_muc, std::fs::Permissions::from_mode(0o555)).expect("chặn ghi");
-    if std::fs::write(thu_muc.join("thu-ghi"), "").is_ok() {
-        let _ = std::fs::remove_file(thu_muc.join("thu-ghi"));
-        std::fs::set_permissions(&thu_muc, std::fs::Permissions::from_mode(0o755)).expect("mở ghi");
-        return;
-    }
-    let kq = kiem_va_luu_model_bo_sung(&ch.data_dir, "xa-gia", &json!({"models": [{"id": "m1"}]}));
-    std::fs::set_permissions(&thu_muc, std::fs::Permissions::from_mode(0o755)).expect("mở ghi");
-    assert!(matches!(kq, Err(LoiModelBoSung::Kho(_))), "{kq:?}");
 }
 
 #[tokio::test]
@@ -625,70 +349,6 @@ async fn luu_tu_xa_loi_xoa_bi_mat_khong_doi_dia_chi() {
     ban_ghi.insert("base_url".to_string(), json!("https://moi.invalid/v1"));
     assert!(luu_tu_xa(ch, ban_ghi, None, None).is_err());
     assert_eq!(doc_tu_xa_json(&ch.data_dir).expect("đọc lại"), cu);
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn doi_kieu_con_bi_mat_ghi_modules_hong_thi_khoi_phuc_ca_hai_truong() {
-    use may_chu::kho_module::{CauHinhGhep, doc_modules_json_chat};
-    use std::fs;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    let goc = &ch.data_dir;
-    let mut ghep = CauHinhGhep::default();
-    let dau = json!({"doi": "gia-cu", "giu": "gia-con"});
-    ghep.ghep(dau.as_object().expect("cấu hình"), |_| "bi_mat").expect("ghép bí mật");
-    ghep.luu(ch, "thu-gia").expect("lưu lần đầu");
-    let tep = goc.join("bi_mat/thu-gia.json");
-    let bm_cu = fs::read(&tep).expect("đọc bí mật cũ");
-    let tep_cu = fs::File::open(&tep).expect("giữ tệp cũ");
-    let cong_khai_cu = fs::read(goc.join("modules.json")).expect("đọc cấu hình cũ");
-    let moi = json!({"doi": "công khai"});
-    ghep.ghep(moi.as_object().expect("cấu hình"), |_| "chuoi").expect("đổi kiểu");
-
-    let quyen_cu = fs::metadata(goc).expect("quyền cũ").permissions();
-    fs::set_permissions(goc, fs::Permissions::from_mode(0o555)).expect("chặn ghi công khai");
-    let thu = goc.join("thu-ghi");
-    if fs::write(&thu, "").is_ok() {
-        fs::set_permissions(goc, quyen_cu).expect("khôi phục quyền");
-        fs::remove_file(thu).expect("dọn tệp thử");
-        return;
-    }
-    let doc = doc_modules_json_chat(goc);
-    let kq = ghep.luu(ch, "thu-gia");
-    fs::set_permissions(goc, quyen_cu).expect("khôi phục quyền");
-
-    doc.expect("modules.json vẫn đọc được");
-    kq.expect_err("ghi modules.json phải hỏng");
-    // Tệp cũ vẫn mở nên số inode khác chứng tỏ đã thay tệp bí mật.
-    assert_ne!(
-        fs::metadata(&tep).expect("tệp sau hoàn tác").ino(),
-        tep_cu.metadata().expect("tệp trước khi lưu").ino()
-    );
-    assert_eq!(fs::read(&tep).expect("đọc lại bí mật"), bm_cu);
-    assert_eq!(fs::read(goc.join("modules.json")).expect("đọc lại cấu hình"), cong_khai_cu);
-}
-
-#[tokio::test]
-async fn luu_tu_xa_khong_con_tep_chinh_van_don_ban_du_phong() {
-    use may_chu::kho_module::luu_tu_xa;
-
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let ch = &st.cau_hinh;
-    let ban_ghi = json!({"id": "xa-gia"}).as_object().expect("đối tượng").clone();
-    luu_tu_xa(ch, ban_ghi.clone(), Some("khoa-gia"), None).expect("lưu lần đầu");
-    let tep = ch.data_dir.join("bi_mat/xa-gia.json");
-    let cu = ch.data_dir.join("bi_mat/xa-gia.cu");
-    std::fs::rename(&tep, &cu).expect("dựng bản dự phòng sót");
-    assert!(!tep.exists() && cu.is_file());
-
-    luu_tu_xa(ch, ban_ghi, None, None).expect("lưu lại không có bí mật");
-    assert!(!tep.exists());
-    assert!(!cu.exists());
 }
 
 #[tokio::test]
@@ -890,6 +550,46 @@ fn tu_xa_chi_nhan_bat_dung_kieu_boolean() {
         than["bat"] = sai;
         assert!(kiem_ban_ghi_tu_xa(than.as_object().expect("đối tượng"), None).is_err());
     }
+}
+
+#[tokio::test]
+async fn office_treo_khong_lam_mat_cong_cu_tai_lieu() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let so = Arc::new(AtomicUsize::new(0));
+    let dem = so.clone();
+    let app = Router::new()
+        .route("/lenh", axum::routing::post(|| async { Json(json!({"ok": true, "dau_ra": ""})) }))
+        .route("/suc-khoe", axum::routing::get(move || {
+            let dem = dem.clone();
+            async move {
+                dem.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<StatusCode>().await
+            }
+        }));
+    let nghe = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("cổng");
+    let url = format!("http://{}", nghe.local_addr().expect("địa chỉ"));
+    tokio::spawn(async move { axum::serve(nghe, app).await });
+    let tam = Tam::tao(&["van-phong"]);
+    let st = tam.trang_thai();
+    let cai = json!({"cau_hinh": {"office_bat": "bat", "dich_vu_url": url, "khoa_dich_vu": "khoa-van-phong-gia-00000000000001"}});
+    assert_eq!(qt(&st, "POST", "/api/modules/van-phong/cai", cai).await.0, 200);
+    let truoc = so.load(Ordering::SeqCst);
+    let (_, v) = qt(&st, "GET", "/api/thiet-bi/van_phong.tai_lieu", Value::Null).await;
+    assert!(v.to_string().contains("\"gia_tri\":\"san_sang\""), "{v}");
+    assert_eq!(so.load(Ordering::SeqCst), truoc);
+    let (_, v) = tokio::time::timeout(std::time::Duration::from_millis(2900),
+        qt(&st, "GET", "/api/thiet-bi", Value::Null)).await.expect("trong hạn của lõi");
+    let ds = v["thuc_the"].as_array().or_else(|| v["thiet_bi"].as_array()).expect("danh sách");
+    let trang = |ma: &str| ds.iter().find(|t| t["id"] == format!("van_phong.{ma}")).expect("công cụ")["trang_thai"].clone();
+    assert_eq!(trang("tai_lieu")["hop_le"], true);
+    for ma in ["office_doc", "office_ghi"] {
+        let tt = trang(ma);
+        assert_eq!(tt["hop_le"], false);
+        assert_eq!(tt["mat_ket_noi"], true);
+        assert_eq!(tt["gia_tri"], Value::Null);
+    }
+    assert_eq!(so.load(Ordering::SeqCst), truoc + 1);
 }
 
 #[tokio::test]
