@@ -151,7 +151,40 @@ async fn doi_moi_tep_gioi_han(mut than: Value, doi: fn(&Value) -> Result<Value, 
             lenh.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()
         }) {
             Ok(con) => con,
-            Err(_) => return Err(false),
+            Err(_) => {
+                // Helper w2a-doc-tep chưa có cạnh máy chủ (tệp bin không nằm trong
+                // danh sách được sửa của việc này): đọc trong spawn_blocking và vẫn
+                // giữ chỗ semaphore tới khi đọc xong thật, kể cả khi đã quá hạn,
+                // để số lượt đọc còn sống không vượt trần CHO_DOC.
+                let mut viec = tokio::task::spawn_blocking(move || {
+                    let (kieu, ds): (String, Vec<Value>) =
+                        serde_json::from_slice(&gui).map_err(|_| ())?;
+                    let doi = match kieu.as_str() {
+                        "tep" => doi_mot as fn(&Value) -> Result<Value, LoiApi>,
+                        "pdf" => doi_pdf,
+                        #[cfg(test)]
+                        "cham" => tests::cham,
+                        #[cfg(test)]
+                        "treo" => tests::treo,
+                        _ => return Err(()),
+                    };
+                    let kq: Result<Vec<Value>, String> =
+                        ds.iter().map(|p| doi(p).map_err(|e| e.thong_diep)).collect();
+                    serde_json::to_vec(&kq).map_err(|_| ())
+                });
+                return match tokio::time::timeout_at(het, &mut viec).await {
+                    Ok(Ok(Ok(nhan))) => Ok(nhan),
+                    Ok(_) => Err(false),
+                    Err(_) => {
+                        let giu = _giu;
+                        tokio::spawn(async move {
+                            let _giu = giu;
+                            let _ = viec.await;
+                        });
+                        Err(true)
+                    }
+                };
+            }
         };
         let (Some(mut vao), Some(mut ra)) = (con.stdin.take(), con.stdout.take()) else {
             let _ = con.start_kill();
