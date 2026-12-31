@@ -104,6 +104,8 @@ struct CongCu {
 struct Nho {
     cong_cu: Vec<CongCu>,
     loi: Option<String>,
+    /// Cảnh báo chỉ để hiện (ví dụ danh sách bị cắt vì vượt trần): không làm máy thành lỗi.
+    canh_bao: Option<String>,
     het_han: Option<Instant>,
     luc: Option<i64>,
     /// Lúc bắt đầu lượt đọc đã ghi bản này: lượt đọc cũ hơn không được ghi đè.
@@ -441,8 +443,9 @@ impl McpNgoai {
     }
 
     /// Lấy danh sách công cụ, đi theo `nextCursor` có trần. Công cụ tên lạ hoặc trùng bị bỏ.
-    async fn liet_ke_trang(&self, may: &May, phien: &Phien, han: Instant) -> Result<Vec<CongCu>, Loi> {
-        let (mut ra, mut da, mut con_tro) = (Vec::new(), BTreeSet::new(), None::<String>);
+    /// Trả kèm cờ danh sách bị cắt vì vượt trần công cụ/trang để nơi nạp báo ra, không lặng lẽ bỏ phần thừa.
+    async fn liet_ke_trang(&self, may: &May, phien: &Phien, han: Instant) -> Result<(Vec<CongCu>, bool), Loi> {
+        let (mut ra, mut da, mut con_tro, mut bi_cat) = (Vec::new(), BTreeSet::new(), None::<String>, false);
         for trang in 0..TOI_DA_TRANG {
             let id = 10 + trang;
             let tham = con_tro.as_ref().map_or_else(|| json!({}), |c| json!({"cursor": c}));
@@ -456,7 +459,11 @@ impl McpNgoai {
             };
             for t in ds {
                 let Some(ten) = t["name"].as_str().filter(|s| may.ten_sach(s)) else { continue };
-                if ra.len() >= TOI_DA_CONG_CU || !da.insert(ten.to_string()) {
+                if ra.len() >= TOI_DA_CONG_CU {
+                    bi_cat |= !da.contains(ten);
+                    continue;
+                }
+                if !da.insert(ten.to_string()) {
                     continue;
                 }
                 let tham_so = luoc_do_gon(may, &t["inputSchema"]);
@@ -464,20 +471,25 @@ impl McpNgoai {
             }
             con_tro = r["nextCursor"].as_str().filter(|c| !c.is_empty() && c.len() <= 512).map(str::to_string);
             if con_tro.is_none() || ra.len() >= TOI_DA_CONG_CU {
+                bi_cat |= con_tro.is_some();
                 break;
             }
         }
-        Ok(ra)
+        // Hết trần trang mà vẫn còn con trỏ là danh sách bị cắt.
+        bi_cat |= con_tro.is_some();
+        Ok((ra, bi_cat))
     }
 
     /// Ghi danh sách vừa đọc vào bộ nhớ đệm để bản mới hiện ra chờ duyệt lại.
-    fn ghi_nho(&self, may: &May, cc: &[CongCu], moc: Instant) {
+    fn ghi_nho(&self, may: &May, cc: &[CongCu], moc: Instant, bi_cat: bool) {
         let cc = cc.to_vec();
         let mut o = self.nho(&may.ten);
         if o.moc.is_some_and(|m| m > moc) {
             return;
         }
-        *o = Nho { cong_cu: cc, loi: None, het_han: Some(Instant::now() + LAM_MOI), luc: Some(unix_now_secs()), moc: Some(moc) };
+        // Bị cắt chỉ là cảnh báo: phần trong trần vẫn dùng tốt, không ghi vào `loi` kẻo cả máy thành không hợp lệ.
+        let canh_bao = bi_cat.then(|| format!("Máy «{}»: danh sách công cụ vượt trần {TOI_DA_CONG_CU} công cụ/{TOI_DA_TRANG} trang nên đã bị cắt.", may.ten));
+        *o = Nho { cong_cu: cc, loi: None, canh_bao, het_han: Some(Instant::now() + LAM_MOI), luc: Some(unix_now_secs()), moc: Some(moc) };
     }
 
     /// Ghi lỗi nạp vào bản ghi nhớ, giữ danh sách cũ (thực thể không chớp tắt) và hẹn thử lại sớm. Trả câu lỗi.
@@ -506,8 +518,8 @@ impl McpNgoai {
         let moc = Instant::now();
         let ds = tokio::time::timeout_at(tokio::time::Instant::from_std(han), self.liet_ke_trang(may, &phien, han)).await.unwrap_or(Err(Loi::Goi(LoiGoi::HetGio)));
         let kq = match ds {
-            Ok(cc) => {
-                self.ghi_nho(may, &cc, moc);
+            Ok((cc, bi_cat)) => {
+                self.ghi_nho(may, &cc, moc, bi_cat);
                 Ok(())
             }
             Err(e) => Err(self.ghi_loi_nap(may, &e, moc)),
@@ -549,8 +561,8 @@ impl McpNgoai {
             let ds = tokio::time::timeout_at(tokio::time::Instant::from_std(han), self.liet_ke_trang(may, &phien, han)).await.unwrap_or(Err(Loi::Goi(LoiGoi::HetGio)));
             match ds {
                 Err(e) => Err(self.ghi_loi_nap(may, &e, moc)),
-                Ok(cc) => {
-                    self.ghi_nho(may, &cc, moc);
+                Ok((cc, bi_cat)) => {
+                    self.ghi_nho(may, &cc, moc, bi_cat);
                     match cc.iter().find(|c| c.ten == ten) {
                         Some(c) if c.dau_van_tay == dau_da_duyet => self.goi_trong(may, &ten, ts, &phien).await,
                         Some(_) => Err("Chưa gọi: công cụ đã đổi, cần duyệt lại.".into()),
@@ -639,7 +651,11 @@ impl ModuleRust for McpNgoai {
                 .iter()
                 .map(|m| {
                     let o = self.nho(&m.ten);
-                    json!({"ten": m.ten, "ok": o.loi.is_none() && o.luc.is_some(), "so_cong_cu": o.cong_cu.len(), "loi": o.loi.clone()})
+                    let mut tt = json!({"ten": m.ten, "ok": o.loi.is_none() && o.luc.is_some(), "so_cong_cu": o.cong_cu.len(), "loi": o.loi.clone()});
+                    if let Some(canh_bao) = &o.canh_bao {
+                        tt["canh_bao"] = json!(canh_bao);
+                    }
+                    tt
                 })
                 .collect();
             json!({"ok": may.iter().all(|m| m["ok"] == true), "may": may})
@@ -665,12 +681,26 @@ impl ModuleRust for McpNgoai {
 
 /// Tên lạ và kiểu ngoài bộ kiểu của JSON Schema bị bỏ; `additionalProperties` mở để tham số bị bỏ ở đây vẫn gửi đi được.
 fn luoc_do_gon(may: &May, goc: &Value) -> Value {
+    let can_truoc: BTreeSet<&str> = goc["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut ds: Vec<_> = goc["properties"].as_object().into_iter().flatten().filter(|(k, _)| may.ten_sach(k)).collect();
+    // Tham số bắt buộc giữ trước khi cắt trần, không để `required` mất mục tương ứng.
+    ds.sort_by_key(|(k, _)| !can_truoc.contains(k.as_str()));
     let mut tt = Map::new();
-    for (ten, p) in goc["properties"].as_object().into_iter().flatten().filter(|(k, _)| may.ten_sach(k)).take(TOI_DA_THAM_SO) {
+    for (ten, p) in ds.into_iter().take(TOI_DA_THAM_SO) {
         let kieu = p["type"].as_str().filter(|k| ["string", "integer", "number", "boolean", "array", "object"].contains(k));
         tt.insert(ten.clone(), kieu.map_or_else(|| json!({}), |k| json!({"type": k})));
     }
-    let can: Vec<&str> = goc["required"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|k| tt.contains_key(*k)).collect();
+    // `required` lấy từ tên hợp lệ trong lược đồ gốc, không lọc theo phần đã cắt trần:
+    // mục bắt buộc bị cắt khỏi `properties` vẫn bắt buộc gửi nhờ `additionalProperties`.
+    let thuoc_goc = goc["properties"].as_object();
+    let mut da_thay = BTreeSet::new();
+    let can: Vec<&str> = goc["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|k| may.ten_sach(k) && thuoc_goc.is_some_and(|t| t.contains_key(*k)) && da_thay.insert(*k))
+        .collect();
     json!({"type": "object", "additionalProperties": true, "required": can, "properties": tt})
 }
 
@@ -722,11 +752,14 @@ impl NguonThucThe for McpNgoai {
                     continue;
                 };
                 let luc = o.luc.map(ghi_iso_utc_secs);
-                let tt = match &o.loi {
+                let mut tt = match &o.loi {
                     // Lỗi nạp không tự nó là mất kết nối (máy vẫn trả HTTP mà sai cấu trúc): chỉ nêu lỗi, không suy nguyên nhân.
                     Some(loi) => json!({"gia_tri": null, "don_vi": null, "luc": luc, "hop_le": false, "loi": loi}),
                     None => json!({"gia_tri": "san_sang", "don_vi": null, "luc": luc, "hop_le": o.luc.is_some()}),
                 };
+                if let Some(canh_bao) = &o.canh_bao {
+                    tt["canh_bao"] = json!(canh_bao);
+                }
                 ra.insert(i, tt);
             }
             Ok(ra)
@@ -747,7 +780,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{CachGoi, HET_GIO_LIET_KE, Loi, LoiGoi, May, McpNgoai, ModuleRust, NguonThucThe, PhamVi, TRAN_THAN, con_lai, nho_chung, trong_han_roi_dong};
+    use super::{CachGoi, HET_GIO_LIET_KE, Loi, LoiGoi, May, McpNgoai, ModuleRust, NguonThucThe, PhamVi, TRAN_THAN, con_lai, luoc_do_gon, nho_chung, trong_han_roi_dong};
 
     #[test]
     fn ten_vong_lai_ma_thi_bo_con_chu_thuong_trung_truy_van_thi_giu() {
@@ -757,6 +790,39 @@ mod tests {
             assert_eq!(m.ten_sach(ten), sach, "{ten}");
         }
         assert_eq!(m.che("khoá khoa-gia-0123456789 sai"), "khoá *** sai");
+    }
+
+    #[test]
+    fn luoc_do_gon_giu_tham_so_bat_buoc_khi_cat_tran() {
+        let may = May { ten: "m".into(), url: "https://mcp.example.com/mcp".into(), token: None };
+        let mut thuoc = serde_json::Map::new();
+        for i in 0..13 {
+            thuoc.insert(format!("p{i:02}"), json!({"type": "string"}));
+        }
+        let goc = json!({"type": "object", "properties": thuoc, "required": ["p12"]});
+        let ra = luoc_do_gon(&may, &goc);
+        assert_eq!(ra["properties"].as_object().expect("properties").len(), 12);
+        assert!(ra["properties"].get("p12").is_some(), "tham số bắt buộc ở cuối không bị cắt: {ra}");
+        assert_eq!(ra["required"], json!(["p12"]));
+    }
+
+    #[test]
+    fn luoc_do_gon_hon_12_muc_bat_buoc_van_giu_du_required() {
+        let may = May { ten: "m".into(), url: "https://mcp.example.com/mcp".into(), token: None };
+        let mut thuoc = serde_json::Map::new();
+        for i in 0..13 {
+            thuoc.insert(format!("p{i:02}"), json!({"type": "string"}));
+        }
+        thuoc.insert("tên lạ".into(), json!({"type": "string"}));
+        let mut can: Vec<Value> = (0..13).map(|i| json!(format!("p{i:02}"))).collect();
+        can.extend([json!("khong_co"), json!("tên lạ"), json!("p00")]);
+        let goc = json!({"type": "object", "properties": thuoc, "required": can});
+        let ra = luoc_do_gon(&may, &goc);
+        assert_eq!(ra["properties"].as_object().expect("properties").len(), 12, "trần properties giữ nguyên: {ra}");
+        let can_ra: Vec<&str> = ra["required"].as_array().expect("required").iter().filter_map(Value::as_str).collect();
+        assert_eq!(can_ra.len(), 13, "đủ 13 mục bắt buộc hợp lệ, không trùng, không tên lạ/không có: {ra}");
+        assert!(can_ra.contains(&"p12"), "mục bắt buộc bị cắt khỏi properties vẫn trong required: {ra}");
+        assert_eq!(ra["additionalProperties"], true);
     }
 
     async fn may_gia() -> (String, Arc<AtomicBool>, Arc<AtomicBool>) {
@@ -823,6 +889,53 @@ mod tests {
         let kq = m.thuc_hien(id, "goi".into(), Default::default()).await.expect("gọi sau khi duyệt lại");
         assert_eq!(kq["ok"], true);
         assert!(da_goi.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn danh_sach_khong_bi_cat_khong_them_khoa_canh_bao() {
+        let (goc, _, _) = may_gia().await;
+        let m = noi_may_gia(&goc, false);
+        m.kiem().await.expect("nạp máy bình thường");
+        let id = "mcp_ngoai.may__thu";
+        let sk = m.suc_khoe().await;
+        assert_eq!(sk, json!({"ok": true, "may": [{"ten": "may", "ok": true, "so_cong_cu": 1, "loi": null}]}));
+        let tt = m.trang_thai(vec![id.into()]).await.expect("trạng thái");
+        assert_eq!(tt[id]["hop_le"], true);
+        assert!(tt[id].get("canh_bao").is_none(), "{tt:?}");
+
+        m.ghi_loi_nap(&m.may[0], &Loi::Khac("lỗi giả".into()), Instant::now());
+        let sk = m.suc_khoe().await;
+        assert_eq!(sk["ok"], false);
+        assert!(sk["may"][0].get("canh_bao").is_none(), "{sk}");
+        let loi = m.trang_thai(vec![id.into()]).await.expect("trạng thái lỗi");
+        assert_eq!(loi[id]["hop_le"], false);
+        assert_eq!(loi[id]["luc"], tt[id]["luc"]);
+        assert!(loi[id]["loi"].is_string());
+        assert!(loi[id].get("canh_bao").is_none(), "{loi:?}");
+    }
+
+    #[tokio::test]
+    async fn nap_lai_du_danh_sach_thi_bo_khoa_canh_bao() {
+        let (goc, _, _) = may_gia().await;
+        let m = noi_may_gia(&goc, false);
+        let may = &m.may[0];
+        let id = "mcp_ngoai.may__thu";
+        m.nap(may).await.expect("nạp lần đầu");
+        let cc = m.nho(&may.ten).cong_cu.clone();
+        m.ghi_nho(may, &cc, Instant::now(), true);
+        let sk = m.suc_khoe().await;
+        let tt = m.trang_thai(vec![id.into()]).await.expect("trạng thái bị cắt");
+        assert!(sk["may"][0]["canh_bao"].is_string());
+        assert_eq!(tt[id]["canh_bao"], sk["may"][0]["canh_bao"]);
+        assert_eq!(tt[id]["hop_le"], true);
+
+        m.nap(may).await.expect("nạp lại đủ danh sách");
+        let sk = m.suc_khoe().await;
+        let tt = m.trang_thai(vec![id.into()]).await.expect("trạng thái mới");
+        assert_eq!(sk["ok"], true);
+        assert_eq!(tt[id]["gia_tri"], "san_sang");
+        assert!(sk["may"][0].get("canh_bao").is_none(), "{sk}");
+        assert!(tt[id].get("canh_bao").is_none(), "{tt:?}");
     }
 
     #[tokio::test]
