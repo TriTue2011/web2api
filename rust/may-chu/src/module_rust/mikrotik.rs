@@ -418,7 +418,6 @@ impl Ruot {
         }
         let han = tokio::time::Instant::now() + HET_GIO_LUOT;
         let mut hong = None;
-        let mut bang_may = 0;
         match self.phien_doc().await {
             Err(e) => hong = Some(e),
             Ok(mut p) => {
@@ -432,21 +431,8 @@ impl Ruot {
                             if l == Lenh::Cong {
                                 d.tinh_toc_do(Instant::now());
                             }
-                            if l == Lenh::Luat {
-                                d.danh_sach.clear();
-                            }
                             if l == Lenh::WireGuard {
                                 d.xet_vpn();
-                            }
-                            if matches!(l, Lenh::Lease | Lenh::Host) {
-                                bang_may += 1;
-                                if bang_may == 2 {
-                                    let ghi = d.cap_nhat_so(unix_now_secs(), Instant::now());
-                                    drop(d);
-                                    if let Some(tho) = ghi {
-                                        self.luu_so(&tho);
-                                    }
-                                }
                             }
                         }
                         Err(LoiRos::TuChoi(_)) if l.tuy_chon() => *n = Nguon { khong_co: true, ..Nguon::default() },
@@ -498,6 +484,13 @@ impl Ruot {
         }
         if cham {
             d.han_cham = sau(self.cham);
+            if hong.is_none() {
+                let ghi = d.cap_nhat_so(unix_now_secs(), nay);
+                drop(d);
+                if let Some(tho) = ghi {
+                    self.luu_so(&tho);
+                }
+            }
         }
     }
 
@@ -578,16 +571,14 @@ impl DuLieu {
             if chu(h, "status") == "bound" {
                 dang_noi.insert(mac);
             } else {
-                let thay = giay(chu(h, "last-seen")).and_then(|g| i64::try_from(g).ok()).map(|g| nay.saturating_sub(g));
-                vang.push((mac, thay));
+                vang.push((mac, giay(chu(h, "last-seen")).and_then(|g| i64::try_from(g).ok())));
             }
         }
         let so_cu = self.thay_cuoi.len();
-        for (mac, thay) in vang {
-            // Vắng không rõ từ bao giờ thì giữ mốc phát hiện.
-            let cu = self.thay_cuoi.entry(mac).or_insert(thay.unwrap_or(nay));
-            if let Some(t) = thay {
-                *cu = (*cu).max(t);
+        for (mac, truoc) in vang {
+            match truoc {
+                Some(g) => drop(self.thay_cuoi.insert(mac, nay.saturating_sub(g))),
+                None => drop(self.thay_cuoi.entry(mac).or_insert(nay)),
             }
         }
         for mac in &dang_noi {
@@ -676,39 +667,6 @@ fn ma_tu_ten(ten: &str) -> String {
     }
 }
 
-fn ma_vpn(cong: &str, da_co: &mut BTreeSet<String>) -> String {
-    let mut ma = format!("vpn_{}", ma_tu_ten(cong));
-    if !da_co.insert(ma.clone()) {
-        ma = format!("{ma}_{}", &bam_sha256(cong.as_bytes())[..6]);
-        da_co.insert(ma.clone());
-    }
-    ma
-}
-
-/// Mã của từng cổng VPN, xét theo thứ tự tên nên router đổi thứ tự trả hàng cũng không đổi mã.
-fn ma_cac_vpn<'a>(cong: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, String> {
-    let mut da_co = BTreeSet::new();
-    cong.collect::<BTreeSet<_>>().into_iter().map(|c| (c, ma_vpn(c, &mut da_co))).collect()
-}
-
-#[test]
-fn router_doi_thu_tu_cong_vpn_thi_ma_khong_doi() {
-    assert_eq!(ma_cac_vpn(["wg-1", "wg_1"].into_iter()), ma_cac_vpn(["wg_1", "wg-1"].into_iter()));
-}
-
-#[test]
-fn hai_cong_vpn_trung_ma_van_chon_duoc_dung_cong() {
-    let cong = ["wg-1", "wg_1"];
-    let mut da_co = BTreeSet::new();
-    let ma = cong.map(|t| ma_vpn(t, &mut da_co));
-    assert_eq!(ma[0], "vpn_wg_1");
-    assert_eq!(ma[1], format!("vpn_wg_1_{}", &bam_sha256(b"wg_1")[..6]));
-    for (i, m) in ma.iter().enumerate() {
-        let mut da_co = BTreeSet::new();
-        assert_eq!(cong.into_iter().find(|t| ma_vpn(t, &mut da_co) == *m), Some(cong[i]));
-    }
-}
-
 fn hd(ten: &str, mo_ta: &str, nguy_hiem: bool, can: &[&str], thuoc: Value) -> Value {
     json!({"hanh_dong": ten, "mo_ta": mo_ta, "chi_quan_tri": true, "rui_ro": if nguy_hiem { "nguy_hiem" } else { "ghi" },
         "tham_so": {"type": "object", "required": can, "additionalProperties": false, "properties": thuoc}})
@@ -745,45 +703,6 @@ fn hanh_dong_cong() -> Value {
         hd("bat", "Bật", true, &[], json!({})),
         hd("tat", "Tắt", true, &[], json!({})),
     ])
-}
-
-fn gom_wireguard(g: &mut Gom<'_>, n: &Nguon, nhanh: Duration) {
-    for (i, h) in n.hang.iter().take(TRAN_PEER).enumerate() {
-        let khoa = chu(h, "public-key");
-        if khoa.is_empty() {
-            continue;
-        }
-        let ma = &bam_sha256(khoa.as_bytes())[..12];
-        let ten = [chu(h, "comment"), chu(h, "name")].iter().map(|s| sach(s, 40)).find(|s| !s.is_empty());
-        let ten = ten.unwrap_or_else(|| format!("peer {}", i + 1));
-        let bat_tay = giay(chu(h, "last-handshake"));
-        let noi = !dung_sai(h, "disabled") && bat_tay.is_some_and(|s| s <= WG_CON_NOI);
-        for (duoi, nhan, gia_tri, don_vi) in [
-            ("ket_noi", "kết nối", json!(if noi { "len" } else { "xuong" }), None),
-            ("bat_tay_giay", "bắt tay gần nhất", json!(bat_tay), Some("s")),
-        ] {
-            g.them(n, nhanh, Muc {
-                ma: format!("wg_{ma}_{duoi}"),
-                ten: format!("WireGuard {ten} ({nhan})"),
-                loai: "cam_bien",
-                nhom: "vpn",
-                thuoc_tinh: json!({"ten_peer": ten}),
-                gia_tri,
-                don_vi,
-                ..Muc::default()
-            });
-        }
-    }
-}
-
-#[test]
-fn wireguard_qua_ba_nhip_nhanh_thi_ca_hai_chi_so_het_han() {
-    let mut g = Gom { tien_to: "gia", nay: 1_000, ra: Vec::new(), da_co: BTreeSet::new() };
-    let h = Hang::from([("public-key".into(), "khoa-gia".into()), ("last-handshake".into(), "5s".into())]);
-    let n = Nguon { luc: Some(760), hang: vec![h], ..Nguon::default() };
-    gom_wireguard(&mut g, &n, Duration::from_secs(15));
-    assert_eq!(g.ra.len(), 2);
-    assert!(g.ra.iter().all(|(_, tt)| tt["hop_le"] == false && tt["gia_tri"].is_null()));
 }
 
 fn hanh_dong_chan_doan(co_quyen: bool) -> Value {
@@ -868,7 +787,33 @@ impl MikroTik {
             });
         }
 
-        gom_wireguard(&mut g, nguon(Lenh::WireGuard), r.nhanh);
+        let n = nguon(Lenh::WireGuard);
+        for (i, h) in n.hang.iter().take(TRAN_PEER).enumerate() {
+            let khoa = chu(h, "public-key");
+            if khoa.is_empty() {
+                continue;
+            }
+            let ma = &bam_sha256(khoa.as_bytes())[..12];
+            let ten = [chu(h, "comment"), chu(h, "name")].iter().map(|s| sach(s, 40)).find(|s| !s.is_empty());
+            let ten = ten.unwrap_or_else(|| format!("peer {}", i + 1));
+            let bat_tay = giay(chu(h, "last-handshake"));
+            let noi = !dung_sai(h, "disabled") && bat_tay.is_some_and(|s| s <= WG_CON_NOI);
+            for (duoi, nhan, gia_tri, don_vi) in [
+                ("ket_noi", "kết nối", json!(if noi { "len" } else { "xuong" }), None),
+                ("bat_tay_giay", "bắt tay gần nhất", json!(bat_tay), Some("s")),
+            ] {
+                g.them(n, r.cham, Muc {
+                    ma: format!("wg_{ma}_{duoi}"),
+                    ten: format!("WireGuard {ten} ({nhan})"),
+                    loai: "cam_bien",
+                    nhom: "vpn",
+                    thuoc_tinh: json!({"ten_peer": ten}),
+                    gia_tri,
+                    don_vi,
+                    ..Muc::default()
+                });
+            }
+        }
 
         let n = nguon(Lenh::KidControl);
         for h in n.hang.iter().take(TRAN_MAY) {
@@ -986,7 +931,6 @@ impl MikroTik {
         let (vpn, n) = (d.vpn(), nguon(Lenh::GiaoDienWg));
         let co_quyen = r.dieu_khien.is_some();
         let bat_tat = |co: bool| if co { hanh_dong_cong() } else { json!([]) };
-        let ma = ma_cac_vpn(vpn.iter().map(|v| v.cong.as_str()));
         for v in &vpn {
             let gia_tri = match (v.bat, v.dan) {
                 _ if d.vpn_chet.contains(&v.cong) => "Mất kết nối, máy đi qua đây không có mạng",
@@ -994,7 +938,7 @@ impl MikroTik {
                 (true, false) => "Bật nhưng chưa đưa máy nào đi qua",
                 (false, _) => "Đang tắt",
             };
-            g.them(n, r.cham, Muc { ma: ma[v.cong.as_str()].clone(), ten: v.ten.clone(), nhom: "vpn", gia_tri: json!(gia_tri), tinh_nang: bat_tat(co_quyen), ..Muc::default() });
+            g.them(n, r.cham, Muc { ma: format!("vpn_{}", ma_tu_ten(&v.cong)), ten: v.ten.clone(), nhom: "vpn", gia_tri: json!(gia_tri), tinh_nang: bat_tat(co_quyen), ..Muc::default() });
         }
         if co_quyen {
             let cd = r.cai_dat();
@@ -1091,13 +1035,12 @@ impl MikroTik {
             }
             ("ep_dns", "bat" | "tat") => Viec::EpDns(hanh_dong == "bat"),
             (m, "bat" | "tat") if m.starts_with("vpn_") => {
-                let ds = self.r.khoa().vpn();
-                let cong = ma_cac_vpn(ds.iter().map(|v| v.cong.as_str())).into_iter().find(|(_, x)| x == m).map(|(c, _)| c.to_string());
+                let cong = self.r.khoa().vpn().into_iter().find(|v| m[4..] == ma_tu_ten(&v.cong)).map(|v| v.cong);
                 Viec::Vpn(cong.ok_or("Router không có đường VPN này.")?, hanh_dong == "bat")
             }
             ("de_rot_mang", "xem") => {
                 self.r.lam_moi().await;
-                let ds = chan_doan::xem(&self.r.khoa(), self.r.cham, unix_now_secs())?;
+                let ds = chan_doan::soi(&self.r.khoa());
                 return Ok(json!({"ok": true, "muc": ds.iter().map(|c| json!({"ma": c.ma, "chu": c.chu, "lenh": c.lenh})).collect::<Vec<_>>()}));
             }
             ("de_rot_mang", "sua_arp") => Viec::SuaArp,
@@ -1166,7 +1109,20 @@ impl MikroTik {
                 .await;
         }
 
-        c.canh_vpn(chet, tu_ve, |cong| self.r.lam(Viec::Vpn(cong, false))).await;
+        c.vpn_da_bao.retain(|v| chet.iter().any(|(g, _)| g == v));
+        for (cong, ten) in chet {
+            if c.vpn_da_bao.contains(&cong) {
+                continue;
+            }
+            let ve = if tu_ve { Some(self.r.lam(Viec::Vpn(cong.clone(), false)).await) } else { None };
+            let sau = match ve {
+                Some(Ok(_)) => "Đã tắt VPN đó để cả nhà về đường mạng chính.".to_string(),
+                Some(Err(e)) => format!("Chưa tắt được VPN đó: {e}"),
+                None => "Mở Nhà → Mạng → VPN, bấm «Tắt» để về đường mạng chính.".into(),
+            };
+            c.cho_bao.push(format!("⚠️ VPN «{ten}» mất kết nối nên máy đi qua đó không có mạng. {sau}"));
+            c.vpn_da_bao.insert(cong);
+        }
 
         // Đang mất mạng thì tin cũng không đi được: ghi lại rồi báo lúc có lại.
         match duong {
@@ -1194,56 +1150,8 @@ struct Canh {
     tung_co_mang: bool,
     mat_tu: Option<Instant>,
     vpn_da_bao: BTreeSet<String>,
-    vpn_da_tat: BTreeSet<String>,
     /// Tin chưa gửi được.
     cho_bao: Vec<String>,
-}
-
-impl Canh {
-    async fn canh_vpn<F>(&mut self, chet: Vec<(String, String)>, tu_ve: bool, mut tat: impl FnMut(String) -> F)
-    where
-        F: std::future::Future<Output = Result<Value, String>>,
-    {
-        self.vpn_da_bao.retain(|v| chet.iter().any(|(g, _)| g == v));
-        self.vpn_da_tat.retain(|v| chet.iter().any(|(g, _)| g == v));
-        for (cong, ten) in chet {
-            let ve = if tu_ve && !self.vpn_da_tat.contains(&cong) { Some(tat(cong.clone()).await) } else { None };
-            if matches!(ve, Some(Ok(_))) {
-                self.vpn_da_tat.insert(cong.clone());
-            }
-            if !self.vpn_da_bao.insert(cong) {
-                continue;
-            }
-            let sau = match ve {
-                Some(Ok(_)) => "Đã tắt VPN đó để cả nhà về đường mạng chính.".to_string(),
-                Some(Err(e)) => format!("Chưa tắt được VPN đó: {e}"),
-                None => "Mở Nhà → Mạng → VPN, bấm «Tắt» để về đường mạng chính.".into(),
-            };
-            self.cho_bao.push(format!("⚠️ VPN «{ten}» mất kết nối nên máy đi qua đó không có mạng. {sau}"));
-        }
-    }
-}
-
-#[tokio::test]
-async fn vpn_tat_loi_thi_thu_lai_nhung_khong_bao_lap() {
-    let mut c = Canh::default();
-    let chet = vec![("wg-gia".to_string(), "VPN giả".to_string())];
-    let mut lan = 0;
-    let mut tat = |cong: String| {
-        assert_eq!(cong, "wg-gia");
-        lan += 1;
-        std::future::ready(if lan == 1 { Err("Lỗi giả".into()) } else { Ok(json!({"ok": true})) })
-    };
-    for _ in 0..3 {
-        c.canh_vpn(chet.clone(), true, &mut tat).await;
-    }
-    assert_eq!(c.cho_bao.len(), 1);
-    assert!(c.cho_bao[0].contains("Chưa tắt được"));
-    c.canh_vpn(Vec::new(), true, &mut tat).await;
-    c.canh_vpn(chet, true, &mut tat).await;
-    assert_eq!(lan, 3);
-    assert_eq!(c.cho_bao.len(), 2);
-    assert!(c.cho_bao[1].contains("Đã tắt"));
 }
 
 impl ModuleRust for MikroTik {

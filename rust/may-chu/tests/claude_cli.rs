@@ -13,8 +13,6 @@ use tokio::time::{sleep, timeout};
 use may_chu::claude_cli::{CauHinhClaude, ClaudeCli};
 use may_chu::nha_cung_cap::{KetQuaLuong, LienKetTaiKhoan, NhaCungCapChat, PhanHoiChat};
 
-include!("chung_module/chuong_trinh_gia.rs");
-
 struct Tam(PathBuf);
 
 impl Tam {
@@ -66,7 +64,8 @@ het() {
         ma.push_str("\ncat > \"$goc/stdin-$tk\"\n");
         ma.push_str(kich_ban);
         ma.push('\n');
-        ghi_chuong_trinh(&bin, ma);
+        fs::write(&bin, ma).expect("ghi chương trình giả");
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).expect("quyền chạy");
         let homes = (0..so).map(|i| {
             let p = self.0.join(format!("acc{i}"));
             fs::create_dir(&p).expect("tạo thư mục tài khoản");
@@ -94,7 +93,7 @@ impl Drop for Tam {
 
 fn dung_lien_ket(t: &Tam, han_cho_giay: u64) -> Arc<ClaudeCli> {
     let bin = t.0.join("claude-gia");
-    ghi_chuong_trinh(&bin, r#"#!/bin/sh
+    fs::write(&bin, r#"#!/bin/sh
 set -eu
 goc=${0%/*}
 printf '%s|%s\n' "$CLAUDE_CONFIG_DIR" "$*" >> "$goc/auth-argv"
@@ -150,7 +149,8 @@ if [ -f "$goc/loi-chat" ]; then
 fi
 printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}}'
 printf '%s\n' '{"type":"result","is_error":false}'
-"#);
+"#).expect("ghi chương trình giả");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).expect("quyền chạy");
     ClaudeCli::khoi_tao(CauHinhClaude {
         bin: bin.to_string_lossy().into_owned(),
         homes: Vec::new(),
@@ -216,166 +216,7 @@ async fn noi_tai_khoan_dung_duoc_va_con_sau_khoi_dong_lai() {
     assert_eq!(json_cua(b.chat(&than(), false).await.expect("chat sau khởi động lại"))["choices"][0]["message"]["content"], "ok");
 }
 
-/// Bọc chương trình giả: `/usage` trả tệp theo email của đúng thư mục, lượt chat chèn thêm `su-kien`.
-fn boc_usage(t: &Tam) {
-    fs::rename(t.0.join("claude-gia"), t.0.join("claude-goc")).expect("đổi tên");
-    ghi_chuong_trinh(&t.0.join("claude-gia"), r#"#!/bin/sh
-set -eu
-goc=${0%/*}
-if [ "$1" = -p ] && [ "$2" = /usage ]; then
-    printf x >> "$goc/luot-usage"
-    if [ -f "$goc/treo" ]; then
-        sleep 60 &
-        printf '%s' "$!" > "$goc/pid-treo"
-        wait
-    fi
-    cat "$goc/usage-$(cat "$CLAUDE_CONFIG_DIR/email")"
-    exit 0
-fi
-if [ "$1" = -p ] && [ -f "$goc/su-kien" ]; then cat "$goc/su-kien"; fi
-exec "$goc/claude-goc" "$@"
-"#);
-}
-
-async fn noi_de_do(t: &Tam, han_cho_giay: u64, ds: &[&str]) -> Arc<ClaudeCli> {
-    let a = dung_lien_ket(t, 600);
-    for email in ds {
-        a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
-        a.nhan_dang_nhap(email, QUAY_VE).await.expect("nhận");
-    }
-    drop(a);
-    let a = dung_lien_ket(t, han_cho_giay);
-    boc_usage(t);
-    a
-}
-
-fn ghi_usage(t: &Tam, email: &str, phien: u64, tuan: u64) {
-    let dong = json!({"type": "assistant", "usage_report": {"rate_limits": {"limits": [
-        {"kind": "session", "group": "session", "percent": phien, "resets_at": "2099-01-01T08:10:00+00:00", "scope": null},
-        {"kind": "weekly_all", "group": "weekly", "percent": tuan, "resets_at": "2099-01-04T04:00:00+00:00", "scope": null}
-    ]}}});
-    fs::write(t.0.join(format!("usage-{email}")), format!("{dong}\n")).expect("ghi số giả");
-}
-
-async fn do_lai(a: &ClaudeCli, email: &str) -> Result<(), String> {
-    LienKetTaiKhoan::do_lai(a, email).expect("đo được").await
-}
-
-fn so_do(a: &ClaudeCli, email: &str) -> Vec<(String, f64, u64)> {
-    LienKetTaiKhoan::cac_muc(a, email).iter().map(|m| (
-        m["nhan"].as_str().expect("nhãn").to_string(),
-        m["da_dung_pct"].as_f64().expect("phần trăm"),
-        m["reset_luc"].as_u64().expect("giờ hồi"),
-    )).collect()
-}
-
-fn hai_dong(phien: f64, tuan: f64) -> Vec<(String, f64, u64)> {
-    vec![("5 giờ".into(), phien, 4_070_938_200), ("7 ngày".into(), tuan, 4_071_182_400)]
-}
-
-#[tokio::test]
-async fn do_lai_doc_dung_hai_cua_so_va_khong_lan_tai_khoan() {
-    let t = Tam::moi();
-    let (mot, hai) = ("mot@example.com", "hai@example.com");
-    let a = noi_de_do(&t, 600, &[mot, hai]).await;
-    ghi_usage(&t, mot, 18, 74);
-    ghi_usage(&t, hai, 3, 9);
-    do_lai(&a, mot).await.expect("đo một");
-    do_lai(&a, hai).await.expect("đo hai");
-    assert_eq!(so_do(&a, mot), hai_dong(18.0, 74.0));
-    assert_eq!(so_do(&a, hai), hai_dong(3.0, 9.0));
-    let h = a.han_muc(mot).expect("hạn mức");
-    assert_eq!((h["da_dung_pct"].as_f64(), h["hoi_luc"].as_u64()), (Some(74.0), Some(4_071_182_400)));
-    assert!(LienKetTaiKhoan::cac_muc(&*a, mot).iter().all(|m| m["luc_do"].as_u64().is_some_and(|l| l > 0)));
-}
-
-#[tokio::test]
-async fn su_kien_khi_chat_cap_nhat_dung_dong_da_do() {
-    let t = Tam::moi();
-    let email = "mot@example.com";
-    let a = noi_de_do(&t, 600, &[email]).await;
-    ghi_usage(&t, email, 18, 74);
-    do_lai(&a, email).await.expect("đo");
-    let su_kien = json!({"type": "rate_limit_event", "rate_limit_info": {
-        "status": "allowed", "rateLimitType": "five_hour", "utilization": 0.5, "resetsAt": 4_070_938_200u64,
-        "unifiedWindows": {"seven_day": {"utilization": 0.8, "resetsAt": 4_071_182_400u64}}
-    }});
-    fs::write(t.0.join("su-kien"), format!("{su_kien}\n")).expect("ghi sự kiện");
-    a.chat(&than(), false).await.expect("chat");
-    assert_eq!(so_do(&a, email), hai_dong(50.0, 80.0));
-}
-
-#[tokio::test]
-async fn usage_thieu_so_thi_giu_so_cu_va_treo_thi_het_gio() {
-    let t = Tam::moi();
-    let email = "mot@example.com";
-    let a = noi_de_do(&t, 1, &[email]).await;
-    ghi_usage(&t, email, 18, 74);
-    do_lai(&a, email).await.expect("đo");
-    for dong in [
-        r#"{"type":"assistant"}"#,
-        r#"{"type":"assistant","usage_report":{}}"#,
-        r#"{"type":"assistant","usage_report":{"rate_limits":{"limits":[]}}}"#,
-        r#"{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":"?"}]}}}"#,
-    ] {
-        fs::write(t.0.join(format!("usage-{email}")), dong).expect("ghi số giả");
-        assert_eq!(do_lai(&a, email).await, Err("Claude CLI chưa cho biết hạn mức".to_string()));
-        assert_eq!(so_do(&a, email), hai_dong(18.0, 74.0));
-    }
-    fs::write(t.0.join("treo"), "").expect("bật treo");
-    let kq = timeout(Duration::from_secs(40), do_lai(&a, email)).await.expect("phải có hạn giờ");
-    assert!(kq.is_err());
-    let pid = t.doc("pid-treo");
-    // Tiến trình đã chết có thể còn nằm chờ thu dọn (trạng thái Z).
-    let con_song = || fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "));
-    timeout(Duration::from_secs(5), async {
-        while con_song() {
-            sleep(Duration::from_millis(20)).await;
-        }
-    }).await.expect("không để lại tiến trình");
-    assert_eq!(so_do(&a, email), hai_dong(18.0, 74.0));
-}
-
-#[tokio::test]
-async fn dang_chat_thi_do_lai_bao_ban_va_khong_chay_them_lenh() {
-    let t = Tam::moi();
-    let email = "mot@example.com";
-    let a = noi_de_do(&t, 600, &[email]).await;
-    fs::write(t.0.join("giu-chat"), "").expect("giữ chat");
-    let b = a.clone();
-    let chat = tokio::spawn(async move { b.chat(&than(), false).await.is_ok() });
-    timeout(Duration::from_secs(10), async {
-        while !t.0.join("dang-chat").exists() {
-            sleep(Duration::from_millis(20)).await;
-        }
-    }).await.expect("chat đã chạy");
-    assert_eq!(do_lai(&a, email).await, Err("Tài khoản đang bận, thử lại sau.".to_string()));
-    assert!(!t.0.join("luot-usage").exists());
-    fs::remove_file(t.0.join("giu-chat")).expect("thả chat");
-    assert!(chat.await.expect("tác vụ chat"));
-}
-
 const QUAY_VE: &str = "https://platform.claude.com/oauth/code/callback?code=ma-gia&state=trang-thai-gia";
-
-#[tokio::test]
-async fn ghi_so_loi_thi_dang_xuat_va_xoa_thu_muc_tai_khoan_moi() {
-    let t = Tam::moi();
-    let a = dung_lien_ket(&t, 600);
-    let email = "mot@example.com";
-    a.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
-    let goc = t.0.join("data/claude-cli");
-    let thu_muc = fs::read_dir(&goc).expect("đọc thư mục")
-        .next().expect("thư mục đăng nhập").expect("đọc mục").path();
-    assert!(thu_muc.is_dir());
-    // Chặn đổi tên tệp tạm sau khi đã mở lượt đăng nhập.
-    fs::create_dir(goc.join("tai-khoan.json")).expect("chặn ghi sổ");
-    assert!(a.nhan_dang_nhap(email, QUAY_VE).await.is_err());
-    assert_eq!(a.dung_duoc(email), None);
-    let lenh = t.doc("auth-argv");
-    assert!(lenh.contains("|auth status\n"));
-    assert!(lenh.contains("|auth logout\n"));
-    assert!(!thu_muc.exists(), "chưa xoá thư mục đăng nhập mới");
-}
 
 #[tokio::test]
 async fn khoi_dong_lai_voi_thu_muc_trung_thi_go_theo_email_loai_khoi_vong_dung() {

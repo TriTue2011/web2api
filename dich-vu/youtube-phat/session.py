@@ -13,13 +13,8 @@ Clean-room playback-session model shared by the add-on API and Web UI."""
 from __future__ import annotations
 
 import re
-import secrets
-from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import datetime, timezone
-from functools import wraps
 from pathlib import PurePosixPath
-from threading import Lock
 from urllib.parse import unquote, urlsplit
 
 
@@ -152,15 +147,6 @@ def validate_session_id(value):
     return session_id
 
 
-def _trong_khoa_phien(ham):
-    @wraps(ham)
-    def goi(self, *args, **kwargs):
-        with self._khoa_phien:
-            return ham(self, *args, **kwargs)
-
-    return goi
-
-
 class PlaybackSession:
     """In-memory playback sessions shared by every Home Assistant client.
 
@@ -175,9 +161,6 @@ class PlaybackSession:
     """
 
     def __init__(self):
-        self._khoa_phien = Lock()
-        self._luot_tim = ContextVar("luot_tim", default=None)
-        self._ma_da_luu = ContextVar("ma_da_luu", default=None)
         self._search_queues = {}
         self._revision = 0
         self._sessions = {}
@@ -204,41 +187,13 @@ class PlaybackSession:
             "auto_advance": False,
         }
 
-    def tim_co_ma(self, tim, source, query, limit):
-        """Lấy đúng mã đã lưu trong lần gọi tìm kiếm này."""
-        moc = self._ma_da_luu.set(None)
-        try:
-            items = tim(source, query, limit)
-            ma = self._ma_da_luu.get()
-            if ma is None:
-                ma = self.remember_search(source, items)
-            return items, ma
-        finally:
-            self._ma_da_luu.reset(moc)
-
-    @_trong_khoa_phien
-    def remember_search(self, source, results, search_id=None):
+    def remember_search(self, source, results):
         queue = [
             normalize_session_item(source, item)
             for item in list(results or [])[:MAX_QUEUE_ITEMS]
             if isinstance(item, dict)
         ]
-        ma = str(search_id or "") or secrets.token_hex(16)
-        cac_hang = self._search_queues.setdefault(source, {})
-        cac_hang[ma] = queue
-        while len(cac_hang) > 64:
-            cac_hang.pop(next(iter(cac_hang)))
-        self._ma_da_luu.set(ma)
-        return ma
-
-    @contextmanager
-    def theo_luot_tim(self, search_id):
-        """Truyền mã riêng của yêu cầu qua record_session tới start."""
-        moc = self._luot_tim.set(search_id)
-        try:
-            yield
-        finally:
-            self._luot_tim.reset(moc)
+        self._search_queues[source] = queue
 
     def _session_id_for(self, requested, outputs):
         if requested:
@@ -249,14 +204,8 @@ class PlaybackSession:
         for session_id, session in self._sessions.items():
             if set(session["output_entity_ids"]) == wanted:
                 return session_id
-        # ID tự sinh không được trùng ID khách đã đặt (vd «s2» sau khi
-        # khởi động lại) — trùng là ghi đè phiên đang phát (g022 A3).
-        so = self._revision + 1
-        while f"s{so}" in self._sessions:
-            so += 1
-        return f"s{so}"
+        return f"s{self._revision + 1}"
 
-    @_trong_khoa_phien
     def start(
         self,
         source,
@@ -270,7 +219,6 @@ class PlaybackSession:
         controller="",
         auto_advance=True,
         queue_items=None,
-        search_id=None,
     ):
         outputs = validate_output_entity_ids(output_entity_ids or [])
         session_id = self._session_id_for(session_id, outputs)
@@ -306,21 +254,21 @@ class PlaybackSession:
                     -1,
                 )
 
-            # Ưu tiên playlist, rồi đúng lượt tìm (g022 A4/B4).
+            # Next/previous inside a session keeps that session's own queue,
+            # even after someone searched for something else.
+            existing = self._sessions.get(session_id)
+            queue = existing["queue"]["items"] if existing else []
+            index = -1
             if queue_items:
+                # Playing a saved playlist: its songs are the queue.
                 queue = [dict(candidate) for candidate in queue_items if isinstance(candidate, dict)]
-            else:
-                search_id = search_id or self._luot_tim.get()
-                cac_hang = self._search_queues.get(source, {})
-                if search_id:
-                    queue = cac_hang.get(str(search_id), [])
-                else:
-                    phien = self._sessions.get(session_id)
-                    queue = phien["queue"]["items"] if phien else []
-                    if find(queue) < 0:
-                        # Khách cũ không gửi mã: dùng lượt tìm gần nhất như trước.
-                        queue = next(reversed(cac_hang.values()), [])
-            index = find(queue)
+                index = find(queue)
+            if index < 0:
+                queue = existing["queue"]["items"] if existing else []
+                index = find(queue)
+            if index < 0:
+                queue = self._search_queues.get(source, [])
+                index = find(queue)
             if index >= 0:
                 item = dict(queue[index])
                 for key in ("embed_url", "playlist_id"):
@@ -492,7 +440,7 @@ class PlaybackSession:
         self._revision += 1
         session["output_entity_ids"] = outputs
         session["revision"] = self._revision
-        # Giữ updated_at vì đó là mốc của position.
+        session["updated_at"] = self._timestamp()
         return {"stopped": False, "session": self._copy(session)}
 
     @staticmethod

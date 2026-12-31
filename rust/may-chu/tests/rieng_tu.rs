@@ -116,7 +116,7 @@ mod so_luot {
         }
 
         fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-            vec![ThongTinModel { id: "nguon-gia/m".into(), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] }]
+            vec![ThongTinModel { id: "nguon-gia/m".into(), nhan: None, kha_nang: vec!["chat".into()] }]
         }
 
         fn dang_dung(&self) -> bool {
