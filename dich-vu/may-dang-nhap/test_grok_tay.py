@@ -1,3 +1,14 @@
+import os
+import sys
+
+try:
+    import _gia_goi  # noqa: F401  (mô-đun giả, phải nạp trước khi import src)
+except ImportError:
+    _APP = "/app"
+    if os.path.isdir(os.path.join(_APP, "src")) and _APP not in sys.path:
+        sys.path.insert(0, _APP)
+
+import asyncio
 import shutil
 import sqlite3
 import stat
@@ -7,9 +18,445 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.grok_tay import GrokTay, LoiGrokTay
+
+
+class KiemPhienGrokWeb(unittest.TestCase):
+    def _dang_nhap(self, cac_trang, email="", loi_doc=None, danh_tinh=(), ham=None):
+        from src import grok_web_login as gwl
+
+        page = MagicMock()
+        page.goto = AsyncMock()
+        page.bring_to_front = AsyncMock()
+        ctx = MagicMock()
+        ctx.pages = [page]
+        trang = iter(cac_trang)
+        page.evaluate = AsyncMock(side_effect=lambda _: next(trang, cac_trang[-1]))
+        # Phản hồi danh tính độc lập với chuỗi DOM và email yêu cầu.
+        phien = iter(danh_tinh)
+
+        async def doc_tai_khoan(url, **tuy_chon):
+            tra_loi = MagicMock(ok=True)
+            dia_chi = next(phien, danh_tinh[-1] if danh_tinh else "")
+            tra_loi.json = AsyncMock(return_value={"user": {"email": dia_chi}})
+            tra_loi.dispose = AsyncMock()
+            return tra_loi
+
+        page.request.get = AsyncMock(side_effect=doc_tai_khoan)
+        doc = AsyncMock(return_value=[{"name": "sso", "value": "gia"}], side_effect=loi_doc)
+        dien = AsyncMock(return_value=True)
+        session = gwl.GrokWebLoginSession(profile="grok-gia", email=email, method="email")
+        with patch.object(gwl.pool, "get", AsyncMock(return_value=ctx)), \
+                patch.object(gwl.pool, "read_cookies", doc), \
+                patch.object(gwl, "_dien_email_mat_khau", dien), \
+                patch.object(asyncio, "sleep", AsyncMock()):
+            asyncio.run((ham or gwl._chay_trong)(session, "mat-khau-gia"))
+        return session, page, doc, dien
+
+    def test_phien_san_khong_yeu_cau_email(self):
+        session, page, doc, dien = self._dang_nhap([{"oSoan": True}])
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+        self.assertEqual(page.goto.await_count, 1)
+        doc.assert_awaited_once()
+        dien.assert_not_awaited()
+
+    def test_phien_khac_tai_khoan_khong_di_tim_o_email(self):
+        session, page, doc, dien = self._dang_nhap(
+            [{"oSoan": True}], "moi@vi-du.invalid", danh_tinh=["cu@vi-du.invalid"])
+        self.assertEqual(session.state, "failed")
+        self.assertIn("một tài khoản khác", session.error)
+        self.assertNotIn("@", session.error)
+        self.assertIsNotNone(session.completed_at)
+        self.assertFalse(session.cookies)
+        self.assertEqual(page.goto.await_count, 1)
+        doc.assert_awaited_once()
+        dien.assert_not_awaited()
+
+    def test_phien_khac_tai_khoan_giu_cua_so_de_dang_xuat(self):
+        from src import grok_web_login as gwl
+
+        with patch.object(gwl.pool, "close_profile", AsyncMock()) as dong, \
+                patch.object(gwl.pool, "ghi_nhan_xem", MagicMock()) as xem:
+            session, *_ = self._dang_nhap(
+                [{"oSoan": True}], "moi@vi-du.invalid", danh_tinh=["cu@vi-du.invalid"], ham=gwl._chay)
+        self.assertEqual(session.state, "failed")
+        dong.assert_not_awaited()
+        xem.assert_called_once_with()
+
+    def test_khong_nhan_nhan_nut_thay_danh_tinh_cua_cookie(self):
+        # Trang giả trả dict thật; nhãn nút chứa email yêu cầu nhưng
+        # máy chủ giả trả danh tính khác theo cookie thì phải từ chối.
+        session, page, doc, dien = self._dang_nhap(
+            [{"oSoan": True, "nhanNut": "tai-khoan@vi-du.invalid"}], "tai-khoan@vi-du.invalid",
+            danh_tinh=["khac@vi-du.invalid"])
+        self.assertEqual(session.state, "failed")
+        self.assertIn("một tài khoản khác", session.error)
+        self.assertFalse(session.cookies)
+        doc.assert_awaited_once()
+        dien.assert_not_awaited()
+        goi = page.request.get.await_args
+        self.assertEqual(goi.kwargs["headers"]["Cookie"], "sso=gia")
+        self.assertEqual(goi.kwargs["max_redirects"], 0)
+
+    def test_phien_san_chua_ro_danh_tinh_khong_bao_khac_tai_khoan(self):
+        session, _, doc, dien = self._dang_nhap(
+            [{"oSoan": True}], "mau@vi-du.invalid")
+        self.assertEqual(session.state, "failed")
+        self.assertIn("Không xác minh được", session.error)
+        self.assertNotIn("tài khoản khác", session.error)
+        self.assertIsNotNone(session.completed_at)
+        self.assertFalse(session.cookies)
+        doc.assert_awaited_once()
+        dien.assert_not_awaited()
+
+    def test_phien_moi_thieu_danh_tinh_khong_nhan_cookie(self):
+        session, _, doc, dien = self._dang_nhap(
+            [{"oEmail": True}, {"oSoan": True}], "mau@vi-du.invalid")
+        dien.assert_awaited_once()
+        doc.assert_awaited_once()
+        self.assertEqual(session.state, "failed")
+        self.assertIn("Không xác minh được", session.error)
+        self.assertFalse(session.cookies)
+
+    def test_phien_moi_khac_tai_khoan_sau_khi_nguoi_xac_minh(self):
+        session, _, _, dien = self._dang_nhap(
+            [{"oEmail": True}] * 21 + [{"oSoan": True}],
+            "moi@vi-du.invalid", danh_tinh=["cu@vi-du.invalid"])
+        dien.assert_awaited_once()
+        self.assertEqual(session.state, "failed")
+        self.assertIn("một tài khoản khác", session.error)
+        self.assertIsNotNone(session.completed_at)
+        self.assertFalse(session.cookies)
+
+    def test_qua_xac_minh_cho_nhan_tai_khoan_hien_muon(self):
+        session, page, doc, dien = self._dang_nhap(
+            [{"chan": True}, {"oSoan": True}],
+            "mau@vi-du.invalid", danh_tinh=["", "mau@vi-du.invalid"])
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+        self.assertEqual(page.goto.await_count, 1)
+        doc.assert_awaited_once()
+        dien.assert_not_awaited()
+
+    def test_qua_xac_minh_phien_dung_khong_mo_man_dang_nhap(self):
+        session, page, doc, dien = self._dang_nhap(
+            [{"chan": True}, {"oSoan": True}],
+            "mau@vi-du.invalid", danh_tinh=["mau@vi-du.invalid"])
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+        self.assertEqual(page.goto.await_count, 1)
+        doc.assert_awaited_once()
+        dien.assert_not_awaited()
+        self.assertEqual(page.request.get.await_args.kwargs["headers"]["Cookie"], "sso=gia")
+
+    def test_phien_moi_dung_tai_khoan_sau_khi_gui_email(self):
+        session, page, doc, dien = self._dang_nhap(
+            [{"oEmail": True, "nutGoogle": True}, {"oSoan": True}],
+            "mau@vi-du.invalid", danh_tinh=["mau@vi-du.invalid"])
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+        dien.assert_awaited_once()
+        doc.assert_awaited_once()
+        self.assertEqual(page.request.get.await_args.kwargs["headers"]["Cookie"], "sso=gia")
+
+    def test_phien_moi_dung_tai_khoan_sau_khi_nguoi_xac_minh(self):
+        session, page, doc, dien = self._dang_nhap(
+            [{"oEmail": True}] * 21 + [{"oSoan": True}],
+            "mau@vi-du.invalid", danh_tinh=["mau@vi-du.invalid"])
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+        dien.assert_awaited_once()
+        doc.assert_awaited_once()
+        self.assertEqual(page.request.get.await_args.kwargs["headers"]["Cookie"], "sso=gia")
+
+    def test_het_gio_khong_hua_tu_lam_tiep(self):
+        session, _, doc, dien = self._dang_nhap([{"chan": True}])
+        self.assertEqual(session.state, "need_manual")
+        self.assertIn("hết thời gian chờ", session.error)
+        self.assertEqual(session.message, session.error)
+        self.assertIsNotNone(session.completed_at)
+        self.assertFalse(session.cookies)
+        doc.assert_not_awaited()
+        dien.assert_not_awaited()
+
+    def test_form_email_bao_dung_buoc_hong(self):
+        from src import grok_web_login as gwl
+
+        for buoc, ly_do in (
+            ("gui_email", "Không điền hoặc gửi được email"),
+            ("cho_mat_khau", "Đã điền email nhưng Grok chưa chuyển sang bước mật khẩu"),
+            ("gui_mat_khau", "Không điền hoặc gửi được mật khẩu"),
+        ):
+            with self.subTest(buoc=buoc):
+                page = MagicMock()
+                page.goto = AsyncMock()
+                page.bring_to_front = AsyncMock()
+                page.evaluate = AsyncMock(return_value={"oEmail": True, "nutGoogle": True})
+                ctx = MagicMock()
+                ctx.pages = [page]
+                o_email, o_mk = MagicMock(), MagicMock()
+                o_email.count = AsyncMock(return_value=1)
+                o_email.is_visible = AsyncMock(return_value=True)
+                o_email.fill = AsyncMock()
+                o_mk.count = AsyncMock(return_value=int(buoc == "gui_mat_khau"))
+                o_mk.is_visible = AsyncMock(return_value=True)
+                o_mk.fill = AsyncMock()
+
+                def tim_o(chon):
+                    o = o_mk if 'type="password"' in chon else o_email
+                    return MagicMock(first=o)
+
+                async def gui(trang, o):
+                    if (o is o_email and buoc == "gui_email") or o is o_mk:
+                        raise RuntimeError("noi-dung-rieng-gia")
+
+                page.locator.side_effect = tim_o
+                bam = AsyncMock(side_effect=gui)
+                session = gwl.GrokWebLoginSession(
+                    profile="grok-gia", email="mau@vi-du.invalid", method="email")
+                with patch.object(gwl.pool, "get", AsyncMock(return_value=ctx)), \
+                        patch.object(gwl, "bam_nut_gui", bam), \
+                        patch.object(gwl, "_bam_nut_google", AsyncMock()) as google, \
+                        patch.object(asyncio, "sleep", AsyncMock()):
+                    asyncio.run(gwl._chay_trong(session, "mat-khau-gia"))
+                self.assertEqual(session.state, "failed")
+                self.assertIn(ly_do, session.error)
+                self.assertNotIn("noi-dung-rieng-gia", session.error)
+                self.assertIsNotNone(session.completed_at)
+                o_email.fill.assert_awaited_once()
+                self.assertEqual(bam.await_count, 2 if buoc == "gui_mat_khau" else 1)
+                google.assert_not_awaited()
+
+    def test_form_cho_o_email_hien_muon_roi_gui_ca_hai_buoc(self):
+        from src import grok_web_login as gwl
+
+        page = MagicMock()
+        page.goto = AsyncMock()
+        page.bring_to_front = AsyncMock()
+        page.evaluate = AsyncMock(side_effect=[{}, {}, {"oSoan": True}])
+        ctx = MagicMock()
+        ctx.pages = [page]
+        o_email, o_mk = MagicMock(), MagicMock()
+        o_email.count = AsyncMock(return_value=0)
+        o_email.is_visible = AsyncMock(return_value=False)
+        o_email.wait_for = AsyncMock()
+        o_email.fill = AsyncMock()
+        o_mk.count = AsyncMock(return_value=0)
+        o_mk.is_visible = AsyncMock(return_value=True)
+        o_mk.fill = AsyncMock()
+
+        def tim_o(chon):
+            return MagicMock(first=o_mk if 'type="password"' in chon else o_email)
+
+        async def gui(trang, o):
+            if o is o_email:
+                o_mk.count.return_value = 1
+            return True
+
+        page.locator.side_effect = tim_o
+        session = gwl.GrokWebLoginSession(
+            profile="grok-gia", email="mau@vi-du.invalid", method="email")
+        with patch.object(gwl.pool, "get", AsyncMock(return_value=ctx)), \
+                patch.object(gwl, "bam_nut_gui", AsyncMock(side_effect=gui)) as bam, \
+                patch.object(gwl, "doc_cookie_phien", AsyncMock(return_value={"sso": "gia"})), \
+                patch.object(gwl, "_email_phien", AsyncMock(return_value="mau@vi-du.invalid".lower())), \
+                patch.object(asyncio, "sleep", AsyncMock()):
+            asyncio.run(gwl._chay_trong(session, "mat-khau-gia"))
+        self.assertEqual(session.state, "success")
+        o_email.wait_for.assert_awaited_once_with(state="visible", timeout=8_000)
+        o_email.fill.assert_awaited_once_with("mau@vi-du.invalid", timeout=8_000)
+        o_mk.fill.assert_awaited_once_with("mat-khau-gia", timeout=8_000)
+        self.assertEqual([lan.args[1] for lan in bam.await_args_list], [o_email, o_mk])
+
+    def test_thay_nut_google_nhung_khong_bam_duoc(self):
+        from src import grok_web_login as gwl
+
+        page = MagicMock()
+        page.goto = AsyncMock()
+        page.bring_to_front = AsyncMock()
+        page.evaluate = AsyncMock(return_value={"nutGoogle": True, "oEmail": True})
+        ctx = MagicMock()
+        ctx.pages = [page]
+        session = gwl.GrokWebLoginSession(
+            profile="grok-gia", email="mau@vi-du.invalid", method="google")
+        with patch.object(gwl.pool, "get", AsyncMock(return_value=ctx)), \
+                patch.object(gwl, "_bam_nut_google", AsyncMock(return_value=False)) as google, \
+                patch.object(gwl, "_dien_email_mat_khau", AsyncMock()) as dien, \
+                patch.object(asyncio, "sleep", AsyncMock()):
+            asyncio.run(gwl._chay_trong(session, "mat-khau-gia"))
+        self.assertEqual(session.state, "failed")
+        self.assertIn("Không bấm được nút đăng nhập bằng Google", session.error)
+        self.assertIsNotNone(session.completed_at)
+        google.assert_awaited_once()
+        dien.assert_not_awaited()
+
+    def test_loi_doc_cookie_khong_bien_thanh_cho_xac_minh(self):
+        session, _, doc, dien = self._dang_nhap(
+            [{"oSoan": True}], loi_doc=OSError("noi-dung-rieng-gia"))
+        self.assertEqual(doc.await_count, 3)
+        self.assertEqual(session.state, "failed")
+        self.assertEqual(session.error, "Không đọc được cookie của hồ sơ trình duyệt")
+        self.assertIsNotNone(session.completed_at)
+        dien.assert_not_awaited()
+
+    def test_api_phien_bao_503_khi_khong_doc_duoc_cookie(self):
+        from fastapi import HTTPException
+        from src import grok_web_login as gwl
+        from src.main import api_grok_web_session
+
+        with patch.object(gwl.pool, "read_cookies", AsyncMock(side_effect=OSError("noi-dung-rieng-gia"))), \
+                patch.object(asyncio, "sleep", AsyncMock()):
+            with self.assertRaises(HTTPException) as bat:
+                asyncio.run(api_grok_web_session("grok-gia"))
+        self.assertEqual(bat.exception.status_code, 503)
+        self.assertNotIn("noi-dung-rieng-gia", bat.exception.detail)
+
+    def test_doc_cookie_loi_tam_thoi_thi_thu_lai(self):
+        session, _, doc, dien = self._dang_nhap(
+            [{"oSoan": True}],
+            loi_doc=[OSError("loi-gia"), [{"name": "sso", "value": "gia"}]])
+        self.assertEqual(doc.await_count, 2)
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+        dien.assert_not_awaited()
+
+    def test_sau_khi_gui_loi_doc_cookie_thi_cho_nhip_ke_tiep(self):
+        session, page, doc, dien = self._dang_nhap(
+            [{"oEmail": True}, {"oSoan": True}], "mau@vi-du.invalid",
+            loi_doc=[OSError("loi-gia")] * 3 + [[{"name": "sso", "value": "gia"}]],
+            danh_tinh=["mau@vi-du.invalid"])
+        dien.assert_awaited_once()
+        self.assertEqual(page.evaluate.await_count, 3)
+        self.assertEqual(doc.await_count, 4)
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+
+    def test_sau_khi_gui_het_han_van_loi_doc_cookie(self):
+        session, page, doc, dien = self._dang_nhap(
+            [{"oEmail": True}, {"oSoan": True}], "mau@vi-du.invalid",
+            loi_doc=OSError("noi-dung-rieng-gia"))
+        dien.assert_awaited_once()
+        self.assertEqual(page.evaluate.await_count, 21)
+        self.assertEqual(doc.await_count, 60)
+        self.assertEqual(session.state, "failed")
+        self.assertEqual(session.error, "Không đọc được cookie của hồ sơ trình duyệt")
+        self.assertIsNotNone(session.completed_at)
+        self.assertFalse(session.cookies)
+
+    def test_loi_doc_cookie_roi_gap_xac_minh_thi_cho_nguoi(self):
+        # Đã gửi thông tin, có ô soạn tin nhưng đọc cookie lỗi, rồi Grok
+        # hiện màn Cloudflare: phải chờ người xác minh chứ không báo lỗi
+        # đọc cookie và đóng cửa sổ.
+        session, page, doc, dien = self._dang_nhap(
+            [{"oEmail": True}, {"oSoan": True}] + [{"chan": True}] * 19
+            + [{"oSoan": True}],
+            "mau@vi-du.invalid",
+            loi_doc=[OSError("loi-gia")] * 3 + [[{"name": "sso", "value": "gia"}]],
+            danh_tinh=["mau@vi-du.invalid"])
+        dien.assert_awaited_once()
+        self.assertEqual(doc.await_count, 4)
+        self.assertEqual(session.state, "success")
+        self.assertEqual(session.cookies, {"sso": "gia"})
+
+    def test_huy_truoc_khi_chay_van_don_tac_vu_va_bi_mat(self):
+        from src import grok_web_login as gwl
+
+        async def chay():
+            session = await gwl.start_grok_web_login(
+                profile="grok-gia", totp_secret="bi-mat-gia")
+            session.pending_code = "ma-gia"
+            task = gwl._tasks[session.profile]
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            await asyncio.sleep(0)
+            self.assertNotIn(session.profile, gwl._tasks)
+            self.assertFalse(session.totp_secret)
+            self.assertFalse(session.pending_code)
+
+        with patch.dict(gwl._sessions, {}, clear=True), \
+                patch.dict(gwl._tasks, {}, clear=True), \
+                patch.object(gwl, "_chay_trong", AsyncMock()) as chay_trong:
+            asyncio.run(chay())
+        chay_trong.assert_not_awaited()
+
+    def test_hen_het_han_chi_xoa_ket_qua_dung_luot(self):
+        from src import grok_web_login as gwl
+
+        async def chay_trong(session, mk):
+            session.cookies = {"sso": "gia"}
+            session.state = "success"
+            session.completed_at = time.time()
+
+        async def chay():
+            vong = asyncio.get_running_loop()
+            hen = []
+            tay_hen = []
+
+            def dat_hen(giay, ham, *tham_so):
+                hen.append((giay, ham, tham_so))
+                tay_hen.append(MagicMock(spec=asyncio.TimerHandle))
+                return tay_hen[-1]
+
+            with patch.object(vong, "call_later", side_effect=dat_hen):
+                cu = await gwl.start_grok_web_login(profile="grok-gia")
+                await gwl._tasks[cu.profile]
+                await asyncio.sleep(0)
+                self.assertIs(gwl.get_session(cu.profile), cu)
+                self.assertEqual(cu.cookies, {"sso": "gia"})
+                moi = await gwl.start_grok_web_login(profile=cu.profile)
+                await gwl._tasks[moi.profile]
+                await asyncio.sleep(0)
+            self.assertEqual(len(hen), 2)
+            tay_hen[0].cancel.assert_called_once_with()
+            tay_hen[1].cancel.assert_not_called()
+            for luot, (giay, ham, tham_so) in zip((cu, moi), hen):
+                self.assertEqual(giay, 3600)
+                ham(*tham_so)
+                self.assertFalse(luot.cookies)
+                if luot is cu:
+                    self.assertIs(gwl.get_session(cu.profile), moi)
+                    self.assertEqual(moi.cookies, {"sso": "gia"})
+                    tay_hen[1].cancel.assert_not_called()
+            self.assertIsNone(gwl.get_session(moi.profile))
+
+        with patch.dict(gwl._sessions, {}, clear=True), \
+                patch.dict(gwl._tasks, {}, clear=True), \
+                patch.object(gwl, "_chay_trong", chay_trong), \
+                patch.object(gwl.pool, "close_profile", AsyncMock()):
+            asyncio.run(chay())
+
+    def test_xong_luot_xoa_ma_cho_khong_xoa_phien_moi(self):
+        from src import grok_web_login as gwl
+
+        async def chay_trong(session, mk):
+            session.pending_code = "ma-gia"
+            session.cookies = {"sso": "gia"}
+            session.state = "success"
+            session.completed_at = time.time()
+
+        async def chay():
+            cu = await gwl.start_grok_web_login(profile="grok-gia", totp_secret="bi-mat-gia")
+            await gwl._tasks[cu.profile]
+            await asyncio.sleep(0)
+            self.assertNotIn(cu.profile, gwl._tasks)
+            self.assertFalse(cu.pending_code)
+            self.assertFalse(cu.totp_secret)
+            self.assertEqual(cu.cookies, {"sso": "gia"})
+            moi = await gwl.start_grok_web_login(profile=cu.profile)
+            gwl._xoa_phien(cu.profile, cu)
+            self.assertIs(gwl.get_session(cu.profile), moi)
+            self.assertFalse(cu.cookies)
+            await gwl._tasks[moi.profile]
+
+        with patch.dict(gwl._sessions, {}, clear=True), \
+                patch.dict(gwl._tasks, {}, clear=True), \
+                patch.object(gwl, "_chay_trong", chay_trong), \
+                patch.object(gwl.pool, "close_profile", AsyncMock()):
+            asyncio.run(chay())
 
 
 class KiemGrokTay(unittest.TestCase):
