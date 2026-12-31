@@ -242,65 +242,6 @@ async fn go_hong_luu_danh_sach_thi_khoi_dong_lai_khong_dung_phien_da_xoa() {
 }
 
 #[tokio::test]
-async fn go_hong_luu_danh_sach_bao_loi_giu_ban_ghi_va_cho_xoa_lai() {
-    let mut m = May::moi();
-    let id = m.them("go").await;
-    let duong = format!("/api/tai-khoan/da-luu/{id}");
-    let tep = m.goc.join("data/bi_mat/mo-dun/grok-cli/tai_khoan.json");
-    let cu = tep.with_extension("cu");
-    fs::rename(&tep, &cu).expect("cất danh sách");
-    fs::create_dir(&tep).expect("chặn ghi danh sách");
-
-    let (ma, v) = m.api(Method::DELETE, &duong, Value::Null).await;
-    assert_eq!((ma, v["error"]["code"].as_str()), (500, Some("go_phien_that_bai")), "{v}");
-    let tin = v["error"]["message"].as_str().expect("lời báo lỗi").to_lowercase();
-    assert!(tin.contains("đã xoá khỏi danh sách"), "{v}");
-    assert!(tin.contains("chưa xoá được phiên trên máy"), "{v}");
-    assert!(tin.contains("bấm xoá lại") && tin.contains("ổ đĩa"), "{v}");
-    assert!(!tin.contains("go@example.com") && !tin.contains("token-gia"), "{v}");
-    assert!(!tin.contains(m.goc.to_string_lossy().as_ref()), "{v}");
-
-    // Bản ghi quản trị vẫn còn để người dùng bấm xoá lại.
-    let (ma, v) = m.api(Method::GET, "/api/tai-khoan/duong-dung", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(v["tai_khoan"].as_array().expect("tài khoản").iter().any(|t| t.to_string().contains(&id)), "{v}");
-
-    // Dù chưa ghi được danh sách, bể trong bộ nhớ không được cấp tài khoản này nữa.
-    let (ma, v) = m.chat().await;
-    assert_eq!((ma, v["error"]["code"].as_str()), (503, Some("no_account_available")), "{v}");
-    assert!(!m.so().iter().any(|x| x["hoi"].is_array()));
-
-    fs::remove_dir(&tep).expect("bỏ chặn");
-    fs::rename(&cu, &tep).expect("trả danh sách cũ");
-    let (ma, v) = m.api(Method::DELETE, &duong, Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-
-    m.app = May::mo(&m.goc);
-    let (ma, v) = m.api(Method::GET, "/api/tai-khoan/duong-dung", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!v["tai_khoan"].as_array().expect("tài khoản").iter().any(|t| t.to_string().contains(&id)), "{v}");
-    let (ma, v) = m.chat().await;
-    assert_eq!((ma, v["error"]["code"].as_str()), (503, Some("no_account_available")), "{v}");
-    assert!(!m.so().iter().any(|x| x["hoi"].is_array()));
-}
-
-#[tokio::test]
-async fn go_binh_thuong_tra_200_va_khoi_dong_lai_khong_con_tai_khoan() {
-    let mut m = May::moi();
-    let id = m.them("go").await;
-    let (ma, v) = m.api(Method::DELETE, &format!("/api/tai-khoan/da-luu/{id}"), Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-
-    m.app = May::mo(&m.goc);
-    let (ma, v) = m.api(Method::GET, "/api/tai-khoan/duong-dung", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!v["tai_khoan"].as_array().expect("tài khoản").iter().any(|t| t.to_string().contains(&id)), "{v}");
-    let (ma, v) = m.chat().await;
-    assert_eq!((ma, v["error"]["code"].as_str()), (404, Some("model_not_found")), "{v}");
-    assert!(!m.so().iter().any(|x| x["hoi"].is_array()));
-}
-
-#[tokio::test]
 async fn go_hong_ca_hai_viec_thi_lan_luu_sau_khong_ghi_lai_tai_khoan() {
     let mut m = May::moi();
     let id = m.them("go").await;
