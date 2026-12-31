@@ -1804,26 +1804,22 @@ impl LienKetTaiKhoan for AgyCli {
         }))
     }
 
-    fn go(&self, email: &str) -> Result<(), String> {
+    fn go(&self, email: &str) {
         let email = email.trim().to_lowercase();
         let mut tt = self.khoa();
         tt.dang_noi.remove(&email);
         self.khoa_mo().remove(&email);
-        let Some(i) = tt.cua(&email) else { return Ok(()) };
-        tt.tk[i].bo = true;
-        // Lưu danh sách và xoá phiên độc lập: một việc hỏng vẫn làm việc kia, vẫn thôi dùng trong bộ nhớ.
-        let luu = self.luu(&tt).map_err(|_| "không lưu được danh sách khi gỡ tài khoản".to_string());
-        let xoa = if tt.tk[i].ban {
-            Ok(())
-        } else {
-            match std::fs::remove_dir_all(&tt.tk[i].home) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(_) => Err("không xoá được phiên của tài khoản đã gỡ".to_string()),
+        if let Some(i) = tt.cua(&email) {
+            tt.tk[i].bo = true;
+            if self.luu(&tt).is_err() {
+                // Ghi kho hỏng vẫn giữ bỏ trong bộ nhớ để thôi dùng ngay; không xoá home.
+                tracing::warn!(tk = i, "agy: gỡ tài khoản chưa ghi được kho, vẫn thôi dùng trong bộ nhớ");
+                return;
             }
-        };
-        luu?;
-        xoa
+            if !tt.tk[i].ban {
+                let _ = std::fs::remove_dir_all(&tt.tk[i].home);
+            }
+        }
     }
 
     fn mo_dang_nhap<'a>(&'a self, email: &'a str) -> BoxFutureMo<'a> {

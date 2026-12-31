@@ -1866,19 +1866,14 @@ fn go_phien_dang_cho(
     let (go_lien_ket, go_module) = can_go_phien(kho, email, module, nha, |bg| {
         nha_lien_ket(state, &bang, bg).map(|n| n.id().to_owned())
     });
-    let mut go_lien_ket_hong = false;
     if go_lien_ket
         && let Some(ncc) = state.nha_cung_cap.co_lien_ket().find(|n| n.id() == nha)
         && let Some(lk) = ncc.lien_ket()
     {
-        go_lien_ket_hong = lk.go(email).is_err();
+        lk.go(email);
     }
-    // Module đã gỡ cài vẫn gỡ được phiên; chỉ lỗi thật khi xoá mới giữ tác vụ lại để xoá lại được.
-    let go_module_hong = go_module && may_dang_nhap::xoa_phien(state, module, email).is_err();
-    if go_lien_ket_hong {
-        return Err(loi_go_phien_that_bai());
-    }
-    if go_module_hong {
+    // Module đã gỡ cài vẫn gỡ được phiên; chỉ lỗi thật khi xoá mới giữ tác vụ lại.
+    if go_module && may_dang_nhap::xoa_phien(state, module, email).is_err() {
         return Err(loi_chua_go_phien());
     }
     so.remove(id);
@@ -1891,15 +1886,6 @@ fn loi_chua_go_phien() -> LoiApi {
         "Chưa gỡ được phiên tài khoản, hãy thử xoá lại.",
         Some("server_error"),
         Some("khong_xoa_duoc_phien"),
-    )
-}
-
-fn loi_go_phien_that_bai() -> LoiApi {
-    LoiApi::new(
-        500_u16,
-        "Đã xoá khỏi danh sách nhưng chưa xoá được phiên trên máy, hãy bấm xoá lại hoặc xem ổ đĩa.",
-        Some("server_error"),
-        Some("go_phien_that_bai"),
     )
 }
 
@@ -1969,10 +1955,8 @@ pub(crate) fn tam_dung_vi_bi_cam(state: &AppState, id: &str) -> Result<Option<Ma
         if !email.is_empty()
             && let Some(ncc) = nha_lien_ket(state, &bang, &ban_ghi)
             && let Some(lk) = ncc.lien_ket()
-            && let Err(loi) = lk.go(email)
         {
-            // Tạm dừng vì bị cấm vẫn tạm dừng, chỉ ghi nhật ký cảnh báo.
-            tracing::warn!(%loi, "không gỡ được phiên của tài khoản vừa tạm dừng");
+            lk.go(email);
         }
         if let Err(ma) = super::may_dang_nhap::xoa_phien(state, str_cua(&ban_ghi, "module_id").trim(), email) {
             tracing::warn!(%ma, "không gỡ được phiên của tài khoản vừa tạm dừng");
@@ -2000,7 +1984,7 @@ async fn xu_ly_xoa_da_luu(
             da_xoa.ok_or_else(loi_khong_tim_thay)?;
             None
         }
-        Err(e) if matches!(e.code.as_deref(), Some("khong_xoa_duoc_phien" | "go_phien_that_bai")) => Some(e),
+        Err(e) if e.code.as_deref() == Some("khong_xoa_duoc_phien") => Some(e),
         Err(e) => return Err(e),
     };
     let mut them = BTreeMap::new();

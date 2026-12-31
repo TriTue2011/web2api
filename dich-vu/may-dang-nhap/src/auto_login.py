@@ -901,7 +901,7 @@ async def do_google_login_steps(
         logger.warning("auto_login: %s — email rỗng, bỏ lượt thay vì bấm 'Tiếp theo' "
                        "trên ô trống (thứ làm Google bung captcha)", session.profile)
         return False
-    
+
     async def _click_try_again() -> bool:
         # 1. Attribute-based reliable locators
         for _sel in (
@@ -1313,17 +1313,20 @@ async def do_google_login_steps(
             'div[role="button"]:has-text("Tiếp theo")'
         )
         if not clicked:
-            await page.evaluate("""() => {
+            clicked = await page.evaluate("""() => {
                 const all = document.querySelectorAll('button, div[role="button"], span[role="button"]');
                 for (const el of all) {
-                    if (!el.offsetParent) continue;
+                    if (!el.offsetParent || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
                     const t = (el.innerText || '').trim().toLowerCase();
                     if (t === 'next' || t === 'tiếp theo' || t === 'tiep theo') {
                         el.click();
-                        return;
+                        return true;
                     }
                 }
+                return false;
             }""")
+        # Chỉ lượt đã gửi mật khẩu thật mới được coi là đã thử nó; vào bằng phiên có sẵn thì chưa.
+        session.da_thu_mat_khau = bool(clicked)
     except Exception as exc:
         session.state = "failed"
         session.error_code = ma_loi_ban(exc) or session.error_code

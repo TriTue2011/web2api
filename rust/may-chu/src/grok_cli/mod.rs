@@ -1153,8 +1153,10 @@ impl LienKetTaiKhoan for GrokCli {
             "het": het, "luot": dung["luot"], "token": dung["token"], "luc_do": m["luc_do"]}))
     }
 
-    fn go(&self, email: &str) -> Result<(), String> {
-        self.go_tai_khoan(email).map_err(str::to_owned)
+    fn go(&self, email: &str) {
+        if let Err(tin) = self.go_tai_khoan(email) {
+            tracing::error!(module = ID, "{tin}");
+        }
     }
 }
 
