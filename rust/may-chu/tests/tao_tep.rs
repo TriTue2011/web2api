@@ -92,6 +92,33 @@ fn may(tam: &Tam, cham: u64) -> AppState {
     st
 }
 
+/// Chỉ trả video khi bài kiểm thử cho phép.
+struct VideoGia {
+    bat_dau: tokio::sync::Notify,
+    xong: tokio::sync::Notify,
+}
+
+impl NhaCungCapChat for VideoGia {
+    fn id(&self) -> &str { "phim" }
+    fn ten(&self) -> &str { "Phim giả" }
+    fn tien_to(&self) -> &str { "phim" }
+    fn cung_cap(&self) -> Vec<String> { vec!["video".into()] }
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        vec![ThongTinModel { id: "phim/ve".into(), nhan: None, kha_nang: vec!["video".into()] }]
+    }
+    fn chat<'a>(&'a self, _: &'a Value, _: bool) -> BoxFutureChat<'a> {
+        Box::pin(async { panic!("không gọi chat ở nguồn video") })
+    }
+    fn goi_kha_nang<'a>(&'a self, kha_nang: &'a str, _: &'a Value) -> BoxFutureTho<'a> {
+        Box::pin(async move {
+            assert_eq!(kha_nang, "video");
+            self.bat_dau.notify_one();
+            self.xong.notified().await;
+            Ok(PhanHoiTho { ma: 200, kieu: "video/mp4".into(), than: vec![1, 2, 3], retry_after: None })
+        })
+    }
+}
+
 async fn cho_xong(st: &AppState, khoa: &str, id: &str) -> Value {
     for _ in 0..200 {
         let (_, v) = goi(st, "GET", &format!("/v1/editable-file-tasks?ids={id}"), Some(khoa), Value::Null).await;
@@ -272,6 +299,36 @@ async fn quyen_va_tai_nguyen_cua_nguoi_khac() {
     }
     assert_eq!(goi(&st, "DELETE", "/v1/editable-file-tasks/chung", Some(&a), Value::Null).await, (200, json!({"task_id": "chung", "deleted": true})));
     assert_eq!(tai(&st, &link).await.0, 404);
+}
+
+#[tokio::test]
+async fn video_nen_giu_cho_cua_khoa_toi_khi_xong() {
+    let tam = Tam::tao(&[]);
+    let [a, b, ..] = khoa(&tam);
+    let mut st = may(&tam, 0);
+    st.cau_hinh.khach_dong_thoi = Some(1);
+    st.bo_dem_dong_thoi = may_chu::xac_thuc::BoDemDongThoi::moi(None, Some(1));
+    let phim = Arc::new(VideoGia { bat_dau: tokio::sync::Notify::new(), xong: tokio::sync::Notify::new() });
+    st.nha_cung_cap.dang_ky(phim.clone());
+    let (ma, v) = goi(&st, "POST", "/v1/videos", Some(&a), json!({"model": "phim/ve", "prompt": "Ô đỏ"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let duong = format!("/v1/videos/{}", v["id"].as_str().expect("mã video"));
+    tokio::time::timeout(Duration::from_secs(5), phim.bat_dau.notified()).await.expect("đã bắt đầu tạo video");
+    let chat = json!({"model": "gia/chu", "messages": [{"role": "user", "content": "Ô đỏ"}]});
+    assert_eq!(goi(&st, "POST", "/v1/chat/completions", Some(&a), chat.clone()).await.0, 429);
+    assert_eq!(goi(&st, "POST", "/v1/chat/completions", Some(&b), chat.clone()).await.0, 200);
+    phim.xong.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (ma, v) = goi(&st, "GET", &duong, Some(&a), Value::Null).await;
+            if ma == 200 && v["status"] == "completed" {
+                break;
+            }
+            assert!(ma == 429 || (ma == 200 && v["status"] == "in_progress"), "{ma} {v}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("video xong và trả chỗ");
+    assert_eq!(goi(&st, "POST", "/v1/chat/completions", Some(&a), chat).await.0, 200);
 }
 
 #[tokio::test]

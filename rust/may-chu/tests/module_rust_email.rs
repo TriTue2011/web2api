@@ -33,6 +33,10 @@ struct Kho {
     tu_choi_than: bool,
     /// Trả `NO` cho lệnh FETCH đầu thư mẫu lúc cài.
     tu_choi_mau: bool,
+    /// Trả `NO` cho lệnh đánh dấu đã đọc (UID STORE).
+    tu_choi_store: bool,
+    /// Chặn lần SELECT đầu tiên của vòng hỏi, không chặn EXAMINE lúc cài.
+    chan_select: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     /// LOGIN bị trả `NO [UNAVAILABLE]` như dịch vụ xác thực tạm ngừng.
     dang_nhap_tam: bool,
 }
@@ -84,6 +88,13 @@ async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
     noi(&mut s, "* CAPABILITY IMAP4rev1\r\na0 OK xong\r\n").await?;
     while let Some(d) = dong(&mut s).await {
         let (nhan, lenh) = d.split_once(' ')?;
+        if lenh.starts_with("SELECT") {
+            let chan = kho.lock().unwrap().chan_select.take();
+            if let Some((toi, tha)) = chan {
+                toi.notify_one();
+                tha.notified().await;
+            }
+        }
         let mut ra = String::new();
         let (mut ngat, mut tu_choi) = (false, false);
         {
@@ -116,8 +127,11 @@ async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
                     ra += &format!("* 1 FETCH (BODY[HEADER.FIELDS (AUTHENTICATION-RESULTS)] {{{}}}\r\n{dau}\r\n)\r\n", dau.len() + 2);
                 }
             } else if let Some(c) = lenh.strip_prefix("UID STORE ") {
-                let n = so(c);
-                k.thu.iter_mut().filter(|t| t.0 == n).for_each(|t| t.1 = true);
+                tu_choi = k.tu_choi_store;
+                if !tu_choi {
+                    let n = so(c);
+                    k.thu.iter_mut().filter(|t| t.0 == n).for_each(|t| t.1 = true);
+                }
             }
         }
         if ngat {
@@ -355,7 +369,9 @@ async fn nhan_lenh_dung_nguoi_mot_lan_va_tra_loi_ve_nguoi_gui() {
     let st = tam.trang_thai();
     assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await.0, 200);
     let dau = || serde_json::from_str::<Value>(&tam.doc("du_lieu/email/da_doc.json")).unwrap_or_default()["nha"]["uid"].as_u64();
-    assert!(cho(|| dau() == Some(3)).await, "lượt đầu chỉ ghi mốc");
+    assert_eq!(dau(), Some(3), "mốc ghi ngay lúc cài");
+    // Mốc không còn cho biết vòng hỏi đầu đã xong: chờ đúng lệnh tìm thư của nó, kẻo thư thêm bên dưới rơi vào vòng sắp bị thay.
+    assert!(cho(|| m.kho.lock().unwrap().lenh.iter().any(|l| l.contains("UID SEARCH"))).await, "vòng hỏi đầu chưa chạy");
     let vai = json!({"module": "email", "nguoi_id": "sep@cong-ty.vn", "vai": "quan_tri", "ten": "Sếp"});
     let (ma, v) = qt(&st, "PUT", "/api/kenh-vao/nguoi", vai).await;
     assert_eq!(ma, 200, "{v}");
@@ -398,6 +414,102 @@ async fn nhan_lenh_dung_nguoi_mot_lan_va_tra_loi_ve_nguoi_gui() {
     }
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(m.kho.lock().unwrap().lenh.len(), truoc);
+}
+
+#[tokio::test]
+async fn thu_toi_sau_khi_cai_khong_bi_luot_hoi_dau_bo_qua() {
+    // Hộp nhận lệnh ngay từ lúc cài; thư mới tới trước khi vòng hỏi đầu đọc UIDNEXT.
+    let m = may(false).await;
+    let (toi, tha) = (Arc::new(tokio::sync::Notify::new()), Arc::new(tokio::sync::Notify::new()));
+    m.dat(|k| k.chan_select = Some((toi.clone(), tha.clone())));
+    for uid in 1..=3 {
+        m.them_thu(uid, &format!("{DAU}{SEP}"), "may-la");
+    }
+    let tam = Tam::tao(&["email"]);
+    let st = tam.trang_thai();
+    let cai = cai_nhanh(&m);
+    assert_eq!(qt(&st, "POST", CAI, cai).await.0, 200);
+    assert_eq!(dau(&tam), Some(3), "mốc lúc cài phải được ghi ngay khi cài");
+    tokio::time::timeout(Duration::from_secs(10), toi.notified()).await.expect("vòng hỏi đầu chưa mở hộp");
+    m.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
+    let vai = json!({"module": "email", "nguoi_id": "sep@cong-ty.vn", "vai": "quan_tri", "ten": "Sếp"});
+    assert_eq!(qt(&st, "PUT", "/api/kenh-vao/nguoi", vai).await.0, 200);
+    tha.notify_one();
+    assert!(cho(|| !m.kho.lock().unwrap().da_gui.is_empty()).await, "vòng hỏi đầu bỏ qua thư mới");
+    assert_eq!(qt(&st, "POST", CAI, cai_nhanh(&m)).await.0, 200);
+    let mut ds = Vec::new();
+    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "thư tới sau khi cài bị bỏ qua");
+    // Chờ qua vài nhịp hỏi nữa: thư mới chỉ được giao đúng một lần.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    ds.extend(m.da_gui());
+    assert_eq!(ds.len(), 1, "thư tới sau khi cài bị giao trùng: {ds:?}");
+}
+
+#[tokio::test]
+async fn hop_chi_gui_khong_de_lai_moc_cho_hop_nhan_cung_ma() {
+    let a = may(false).await;
+    let b = may(false).await;
+    a.them_thu(100, &format!("{DAU}{SEP}"), "may-la");
+    for uid in 1..=3 {
+        b.them_thu(uid, &format!("{DAU}{SEP}"), "may-la");
+    }
+    let tam = Tam::tao(&["email"]);
+    let st = tam.trang_thai();
+    assert_eq!(qt(&st, "POST", CAI, a.cau_hinh(json!({"allowed_senders": []}))).await.0, 200);
+    assert!(a.kho.lock().unwrap().lenh.iter().any(|l| l.starts_with("EXAMINE")), "hộp chỉ gửi vẫn phải kiểm IMAP");
+    assert_eq!(a.kho.lock().unwrap().mat_khau_nhan, 2, "phải kiểm cả IMAP và SMTP");
+    // Hai máy cùng trả UIDVALIDITY 7, cùng mã «nha» nhưng UID của B thấp hơn A.
+    assert_eq!(qt(&st, "POST", CAI, cai_nhanh(&b)).await.0, 200);
+    assert!(cho(|| b.kho.lock().unwrap().lenh.iter().any(|l| l.starts_with("UID SEARCH"))).await);
+    assert_eq!(dau(&tam), Some(3), "hộp B không được kế thừa mốc 100 của A");
+    let vai = json!({"module": "email", "nguoi_id": "sep@cong-ty.vn", "vai": "quan_tri", "ten": "Sếp"});
+    assert_eq!(qt(&st, "PUT", "/api/kenh-vao/nguoi", vai).await.0, 200);
+    b.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
+    let mut ds = Vec::new();
+    assert!(cho(|| { ds.extend(b.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "B bỏ qua thư mới có UID thấp hơn mốc của A");
+    assert_eq!(ds.len(), 1);
+    assert!(a.da_gui().is_empty());
+}
+
+#[tokio::test]
+async fn store_bi_tu_choi_van_giao_lenh_mot_lan() {
+    #[derive(Clone, Default)]
+    struct NhatKy(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for NhatKy {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let nhat_ky = NhatKy::default();
+    let ghi = nhat_ky.clone();
+    let theo_doi = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .without_time()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || ghi.clone())
+        .finish();
+    let _giu = tracing::subscriber::set_default(theo_doi);
+    let (m, tam, _st) = san_sang().await;
+    m.dat(|k| k.tu_choi_store = true);
+    m.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
+    let mut ds = Vec::new();
+    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "STORE bị từ chối mà lệnh không được giao");
+    // Đã thử đánh dấu (lệnh STORE có trong vết máy giả, nơi gọi ghi log khi hỏng) nhưng thư vẫn chưa đọc.
+    assert!(m.kho.lock().unwrap().lenh.iter().any(|l| l.starts_with("UID STORE 4")), "chưa hề thử đánh dấu đã đọc");
+    assert!(!m.kho.lock().unwrap().thu.iter().find(|t| t.0 == 4).unwrap().1, "thư bị coi là đã đọc dù STORE bị từ chối");
+    let log = String::from_utf8_lossy(&nhat_ky.0.lock().unwrap()).into_owned();
+    assert!(log.lines().any(|d| d.contains("WARN") && d.contains("email: không đánh dấu được thư đã đọc")
+        && d.contains("uid=4") && d.contains("NO [UNAVAILABLE]")), "thiếu cảnh báo STORE bị từ chối: {log}");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    ds.extend(m.da_gui());
+    assert_eq!(ds.len(), 1, "lệnh bị giao trùng khi STORE bị từ chối: {ds:?}");
 }
 
 #[tokio::test]
