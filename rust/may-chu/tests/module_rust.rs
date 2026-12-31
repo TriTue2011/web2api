@@ -348,6 +348,25 @@ async fn go_module_da_tai_xoa_model_hong_thi_thu_muc_con_nguyen() {
     assert!(!tam.doc("model.json").contains("facebook"));
 }
 
+/// Xoá cấu hình module hỏng: thư mục, cấu hình module và cấu hình model đều còn nguyên, gỡ lại được.
+#[tokio::test]
+async fn go_module_xoa_cau_hinh_hong_thi_cau_hinh_model_con_nguyen() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let thu_muc = ch.data_dir.join("modules/facebook");
+    std::fs::create_dir_all(&thu_muc).expect("thư mục module");
+    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
+    std::fs::copy(nguon, thu_muc.join("manifest.json")).expect("manifest");
+    tam.ghi("model.json", &json!({"facebook": {"tat": ["facebook/nho"], "mac_dinh": {}}}));
+    let cu = tam.doc("model.json");
+    std::fs::write(ch.data_dir.join("modules.json"), "{hong").expect("cấu hình module hỏng");
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 500, "{v}");
+    assert!(thu_muc.join("manifest.json").is_file());
+    assert_eq!(tam.doc("model.json"), cu);
+}
+
 #[tokio::test]
 async fn luu_tu_xa_tep_bi_mat_khong_bien_mat_khi_luu_lai() {
     use may_chu::kho_module::luu_tu_xa;

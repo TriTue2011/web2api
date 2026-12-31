@@ -2168,6 +2168,22 @@ pub fn xoa_model_cai_dat(data_dir: &Path, mod_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Gỡ model cài đặt rồi cấu hình module. Bước sau hỏng thì trả `model.json` về như cũ, để lần gỡ hỏng không làm mất gì.
+pub fn xoa_cau_hinh_va_model(data_dir: &Path, id: &str) -> Result<(), String> {
+    let loi_model = |e| format!("Không xoá được cấu hình model: {e}");
+    let cu = doc_model_json(data_dir).map_err(loi_model)?;
+    xoa_model_cai_dat(data_dir, id).map_err(loi_model)?;
+    if let Err(e) = xoa_cau_hinh_module(data_dir, id) {
+        if cu.contains_key(id)
+            && let Err(loi) = ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(cu))
+        {
+            tracing::error!(module = %id, %loi, "gỡ module hỏng và không trả lại được cấu hình model");
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
 pub fn doc_model_so_json_chat(data_dir: &Path) -> Result<Value, String> {
     let p = duong_an_toan_trong_goc(data_dir, "model_so.json")?;
     let raw = match fs::read(&p) {
