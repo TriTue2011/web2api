@@ -50,7 +50,7 @@ impl NhaCungCapChat for Ai {
         vec!["chat".into()]
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        vec![ThongTinModel { id: "gia/mot".into(), nhan: None, kha_nang: vec!["chat".into()] }]
+        vec![ThongTinModel { id: "gia/mot".into(), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] }]
     }
     fn trang_thai_suc_khoe(&self) -> Option<Value> {
         None

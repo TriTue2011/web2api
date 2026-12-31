@@ -6,7 +6,7 @@
 //! chống phát lại FIFO theo `(module, id_su_kien)`, hạn dòng + trần đồng thời theo
 //! module, đóng dấu `nguon_ngoai: true`, và chuyển tiếp `tin_vao` tới cổng kênh vào.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -110,6 +110,7 @@ pub trait WebhookProvider: Send + Sync {
 
 #[derive(Default)]
 struct BoDemWebhook {
+    dang_giu: HashSet<(String, String)>,
     da_thay: HashMap<(String, String), Instant>,
     thu_tu_thay: VecDeque<(String, String)>,
     han_dong: HashMap<String, VecDeque<Instant>>,
@@ -147,6 +148,7 @@ impl TrangThaiWebhook {
     /// Xoá trạng thái chống phát lại, hạn dòng và đồng thời (dùng trong kiểm thử).
     pub fn dat_lai_trang_thai(&self) {
         let mut b = giu(&self.bo_dem);
+        b.dang_giu.clear();
         b.da_thay.clear();
         b.thu_tu_thay.clear();
         b.han_dong.clear();
@@ -331,36 +333,57 @@ fn don_het_han_phat_lai(b: &mut BoDemWebhook, bay_gio: Instant) {
     }
 }
 
-fn da_thay_phat_lai(trang_thai: &TrangThaiWebhook, module: &str, id_su_kien: Option<&str>) -> bool {
-    let Some(id) = id_su_kien.filter(|s| !s.is_empty()) else {
-        return false;
-    };
-    let bay_gio = Instant::now();
-    let khoa = (module.to_string(), id.to_string());
-    let mut b = giu(&trang_thai.bo_dem);
-    don_het_han_phat_lai(&mut b, bay_gio);
-    b.da_thay.contains_key(&khoa)
+struct GiuMaPhatLai<'a> {
+    trang_thai: &'a TrangThaiWebhook,
+    khoa: Option<(String, String)>,
 }
 
-fn ghi_nhan_phat_lai(trang_thai: &TrangThaiWebhook, module: &str, id_su_kien: Option<&str>) {
-    let Some(id) = id_su_kien.filter(|s| !s.is_empty()) else {
-        return;
-    };
-    let bay_gio = Instant::now();
-    let khoa = (module.to_string(), id.to_string());
-    let mut b = giu(&trang_thai.bo_dem);
-    don_het_han_phat_lai(&mut b, bay_gio);
-    if b.da_thay.contains_key(&khoa) {
-        return;
+impl Drop for GiuMaPhatLai<'_> {
+    fn drop(&mut self) {
+        // Kể cả khi yêu cầu bị huỷ trong lúc chờ module.
+        if let Some(khoa) = &self.khoa {
+            giu(&self.trang_thai.bo_dem).dang_giu.remove(khoa);
+        }
     }
-    while b.da_thay.len() >= TRAN_PHAT_LAI {
-        let Some(cu) = b.thu_tu_thay.pop_front() else {
-            break;
+}
+
+impl GiuMaPhatLai<'_> {
+    fn xac_nhan(mut self) {
+        let Some(khoa) = self.khoa.take() else {
+            return;
         };
-        b.da_thay.remove(&cu);
+        let mut b = giu(&self.trang_thai.bo_dem);
+        b.dang_giu.remove(&khoa);
+        let bay_gio = Instant::now();
+        don_het_han_phat_lai(&mut b, bay_gio);
+        while b.da_thay.len() >= TRAN_PHAT_LAI {
+            let Some(cu) = b.thu_tu_thay.pop_front() else {
+                break;
+            };
+            b.da_thay.remove(&cu);
+        }
+        b.thu_tu_thay.push_back(khoa.clone());
+        b.da_thay.insert(khoa, bay_gio);
     }
-    b.thu_tu_thay.push_back(khoa.clone());
-    b.da_thay.insert(khoa, bay_gio);
+}
+
+/// Kiểm tra và giữ mã dưới cùng một khoá. Chỉ mã đã xác nhận mới tính TTL.
+fn giu_ma_phat_lai<'a>(
+    trang_thai: &'a TrangThaiWebhook,
+    module: &str,
+    id_su_kien: Option<&str>,
+) -> Option<GiuMaPhatLai<'a>> {
+    let khoa = id_su_kien
+        .filter(|s| !s.is_empty())
+        .map(|id| (module.to_string(), id.to_string()));
+    if let Some(k) = &khoa {
+        let mut b = giu(&trang_thai.bo_dem);
+        don_het_han_phat_lai(&mut b, Instant::now());
+        if b.da_thay.contains_key(k) || !b.dang_giu.insert(k.clone()) {
+            return None;
+        }
+    }
+    Some(GiuMaPhatLai { trang_thai, khoa })
 }
 
 fn kiem_han_dong(trang_thai: &TrangThaiWebhook, module: &str) -> Result<(), LoiApi> {
@@ -580,10 +603,10 @@ pub async fn nhan_webhook(
         .as_ref()
         .and_then(|p| p.id_su_kien(&Value::Object(payload_map.clone())))
         .filter(|s| !s.is_empty());
-    if da_thay_phat_lai(&state.quan_tri.webhook, &module, id_su_kien.as_deref()) {
+    let Some(giu_ma) = giu_ma_phat_lai(&state.quan_tri.webhook, &module, id_su_kien.as_deref()) else {
         ghi_nhat_ky(&state, &module, "phat_lai", do_dai, id_su_kien.as_deref(), ms());
         return phan_hoi_trong(StatusCode::OK);
-    }
+    };
 
     // 10. Hạn dòng và trần đồng thời theo module.
     if let Err(loi) = kiem_han_dong(&state.quan_tri.webhook, &module) {
@@ -645,19 +668,36 @@ pub async fn nhan_webhook(
         ));
     };
 
-    ghi_nhan_phat_lai(&state.quan_tri.webhook, &module, id_su_kien.as_deref());
-
-    // 12. Tách `tin_vao` và chuyển tối đa 20 mục object sang cổng kênh vào.
-    if let Some(Value::Array(ds_tin)) = ket_qua_map.remove("tin_vao") {
-        let mut da_chuyen: usize = 0;
-        for tin in ds_tin {
-            if da_chuyen >= TRAN_TIN_VAO_MOI_LAN {
-                break;
+    // 12. Giao cả hàng đợi trước khi xác nhận; huỷ yêu cầu không huỷ việc chuyển tin.
+    let mut hang: VecDeque<Value> = match ket_qua_map.remove("tin_vao") {
+        Some(Value::Array(ds)) => ds.into_iter().filter(Value::is_object).collect(),
+        _ => VecDeque::new(),
+    };
+    if hang.is_empty() {
+        giu_ma.xac_nhan();
+    } else {
+        let trang_thai = state.clone();
+        let ten_module = module.clone();
+        let chuyen_tin = tokio::spawn(async move {
+            while !hang.is_empty() {
+                let so_tin = hang.len().min(TRAN_TIN_VAO_MOI_LAN);
+                for tin in hang.drain(..so_tin) {
+                    kenh_vao::nhan_tin(&trang_thai, &ten_module, tin).await;
+                }
+                if !hang.is_empty() {
+                    tokio::task::yield_now().await;
+                }
             }
-            if tin.is_object() {
-                kenh_vao::nhan_tin(&state, &module, tin).await;
-                da_chuyen += 1;
-            }
+        });
+        giu_ma.xac_nhan();
+        if chuyen_tin.await.is_err() {
+            ghi_nhat_ky(&state, &module, "loi_module", do_dai, id_su_kien.as_deref(), ms());
+            return loi_no_store(LoiApi::new(
+                500_u16,
+                "Module xử lý webhook thất bại",
+                Some("server_error"),
+                Some("webhook_loi_module"),
+            ));
         }
     }
 

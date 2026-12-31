@@ -100,6 +100,81 @@ async fn goi_trong(app: &Router, yc: axum::http::request::Builder) -> (StatusCod
     (ma, dau, json)
 }
 
+#[tokio::test]
+async fn webhook_giu_ma_khi_dang_goi_va_nha_ma_khi_huy() {
+    struct WebhookCho {
+        so_lan: AtomicU64,
+        da_vao: tokio::sync::Notify,
+    }
+
+    impl WebhookProvider for WebhookCho {
+        fn id(&self) -> &str {
+            "webhook-cho"
+        }
+
+        fn cau_hinh(&self) -> CauHinhWebhook {
+            CauHinhWebhook {
+                bi_mat: Some("ma_thu".to_string()),
+                ..CauHinhWebhook::default()
+            }
+        }
+
+        fn id_su_kien(&self, body: &Value) -> Option<String> {
+            body.get("id")?.as_str().map(str::to_string)
+        }
+
+        fn xu_ly(&self, _: Value) -> BoxFuture<'_, Result<Value, String>> {
+            Box::pin(async move {
+                if self.so_lan.fetch_add(1, Ordering::SeqCst) == 0 {
+                    self.da_vao.notify_one();
+                    std::future::pending::<()>().await;
+                }
+                Ok(json!({"ok": true}))
+            })
+        }
+    }
+
+    let tam = ThuMucTam::tao();
+    let state = tao_state(&tam.0, &[]);
+    fs::create_dir_all(tam.0.join("bi_mat")).unwrap();
+    fs::write(
+        tam.0.join("bi_mat/webhook-cho.json"),
+        json!({"ma_thu": BI_MAT_WEBHOOK}).to_string(),
+    ).unwrap();
+    let provider = Arc::new(WebhookCho {
+        so_lan: AtomicU64::new(0),
+        da_vao: tokio::sync::Notify::new(),
+    });
+    state.quan_tri.webhook.dang_ky(provider.clone());
+    let app = tao_router(state);
+    let duong = format!("/api/webhook/webhook-cho/{BI_MAT_WEBHOOK}");
+    let gui = || goi_json(&app, yeu_cau("POST", &duong), json!({"id": "su-kien-gia"}));
+
+    {
+        let dau = gui();
+        tokio::pin!(dau);
+        tokio::select! {
+            _ = provider.da_vao.notified() => {}
+            _ = &mut dau => panic!("Yêu cầu đầu chưa chờ module"),
+        }
+        let (ma, _, v) = gui().await;
+        assert_eq!(ma, StatusCode::OK);
+        assert_eq!(v, Value::Null);
+        assert_eq!(provider.so_lan.load(Ordering::SeqCst), 1);
+        // Ra khỏi khối sẽ huỷ yêu cầu đầu ngay tại lượt chờ module.
+    }
+
+    let (ma, _, v) = gui().await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v["ok"], true);
+    assert_eq!(provider.so_lan.load(Ordering::SeqCst), 2);
+
+    let (ma, _, v) = gui().await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(v, Value::Null);
+    assert_eq!(provider.so_lan.load(Ordering::SeqCst), 2);
+}
+
 fn nhat_ky_thu() -> (chung_module::Tam, Router, PathBuf) {
     let tam = chung_module::Tam::tao(&[]);
     let app = tao_router(tam.trang_thai());
@@ -141,6 +216,23 @@ async fn nhat_ky_mat_quyen_doc_tra_loi_qua_api() {
         assert_eq!(v["error"]["code"], "internal_error");
     }
     assert!(p.is_file());
+}
+
+#[tokio::test]
+async fn combo_json_hong_tra_500_khong_phai_danh_sach_trong() {
+    let tam = chung_module::Tam::tao(&[]);
+    let app = tao_router(tam.trang_thai());
+    fs::write(tam.duong("combo.json"), "{hong").unwrap();
+    for duong in ["/api/combo", "/api/combo/trang-thai", "/api/combo/ten-gia"] {
+        let (ma, _, v) = goi_trong(
+            &app,
+            yeu_cau("GET", duong)
+                .header(header::AUTHORIZATION, format!("Bearer {}", chung_module::KHOA_QT)),
+        )
+        .await;
+        assert_eq!(ma, StatusCode::INTERNAL_SERVER_ERROR, "{duong}");
+        assert_eq!(v["error"]["code"], "internal_error", "{duong}");
+    }
 }
 
 #[tokio::test]
@@ -1356,4 +1448,93 @@ async fn kenh_vao_du_6_tuyen_nguoi_lenh_la_va_kho_hong() {
     .await;
     assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(j_nguoi_loi["error"]["code"], "kho_loi");
+}
+
+#[tokio::test]
+async fn webhook_chuyen_het_tin_vao_va_chong_phat_lai_dong_thoi() {
+    // g096 A1/B3: 25 tin_vao phải chuyển hết, không mất 5 tin sau trần đợt 20.
+    // g096 B2: hai webhook trùng id_su_kien tới đồng thời chỉ xử lý một lần.
+    let tam = ThuMucTam::tao();
+    let state = tao_state(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let cfg = CauHinhWebhook {
+        bi_mat: Some("webhook_secret".to_string()),
+        chu_ky: None,
+        thuat_toan: "hmac-sha256".to_string(),
+        tran_byte: Some(65_536),
+    };
+    let tin_vao: Vec<Value> = (1..=25)
+        .map(|i| {
+            json!({
+                "id_tin": format!("tin-{i}"),
+                "nguoi_gui": format!("nguoi_{i}"),
+                "noi_gui": "kenh-1",
+                "van_ban": "xin chao",
+            })
+        })
+        .collect();
+    let (prov, da_goi) = MockWebhook::moi("mod-wh", cfg, tin_vao);
+    state.quan_tri.webhook.dang_ky(prov);
+    ghi_bi_mat_webhook(&tam.0, "mod-wh", BI_MAT_WEBHOOK);
+    let app = tao_router(state);
+
+    let duong = format!("/api/webhook/mod-wh/{BI_MAT_WEBHOOK}");
+    let (ma, _, _) = goi_json(&app, yeu_cau("POST", &duong), json!({ "event_id": "evt-25" })).await;
+    assert_eq!(ma, StatusCode::OK);
+    let (ma, _, j_la) = goi_trong(
+        &app,
+        yeu_cau("GET", "/api/kenh-vao/la")
+            .header(header::AUTHORIZATION, format!("Bearer {KHOA_QT_GIA}")),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j_la.as_array().unwrap().len(), 25_usize);
+
+    // Hai yêu cầu trùng mã sự kiện chạy song song: provider chỉ được gọi thêm một lần.
+    let truoc = da_goi.lock().unwrap().len();
+    let than = json!({ "event_id": "evt-trung" });
+    let (r1, r2) = tokio::join!(
+        goi_json(&app, yeu_cau("POST", &duong), than.clone()),
+        goi_json(&app, yeu_cau("POST", &duong), than),
+    );
+    assert_eq!(r1.0, StatusCode::OK);
+    assert_eq!(r2.0, StatusCode::OK);
+    assert_eq!(da_goi.lock().unwrap().len(), truoc + 1_usize);
+}
+
+#[tokio::test]
+async fn tim_kiem_noi_ro_chua_tim_o_nguon_nao() {
+    // g096 A2: chỉ có chuoi, không nguồn nào: rỗng kèm lời báo chưa tìm.
+    // g096 B1: muc khách tự gửi được lọc, cắt, đếm nhưng ghi rõ không phải kết quả tìm.
+    // g096 A7: cấu hình chi_muc không được trả thay kết quả đã đếm.
+    let tam = ThuMucTam::tao();
+    let state = tao_state(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let app = tao_router(state);
+    let admin_hdr = format!("Bearer {KHOA_QT_GIA}");
+
+    let (ma, _, j) = goi_json(
+        &app,
+        yeu_cau("POST", "/api/tim-kiem").header(header::AUTHORIZATION, &admin_hdr),
+        json!({ "chuoi": "huong dan camera" }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!((&j["muc"], &j["da_tim"]), (&json!([]), &json!(false)));
+    assert!(j["canh_bao"].as_str().is_some_and(|c| c.contains("chưa tìm gì")), "{j}");
+
+    let (ma, _, j) = goi_json(
+        &app,
+        yeu_cau("POST", "/api/tim-kiem").header(header::AUTHORIZATION, &admin_hdr),
+        json!({
+            "chuoi": "an",
+            "muc": [{ "tieu_de": "An" }],
+            "chi_muc": { "truong": "tieu_de" },
+            "pheu": [{ "ten": "cat", "kha_nang": "cat", "tham_so": { "so_luong": 10 } }],
+        }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j["muc"], json!([{ "tieu_de": "An", "nguon": "khong_ro", "nguon_ngoai": true }]));
+    assert_eq!(j["da_tim"], json!(false));
+    assert!(j["canh_bao"].as_str().is_some_and(|c| c.contains("dữ liệu gửi kèm")), "{j}");
+    assert_eq!(j["chi_muc"], json!({ "A": 1 }));
 }
