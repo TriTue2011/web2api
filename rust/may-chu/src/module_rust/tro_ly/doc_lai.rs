@@ -83,14 +83,7 @@ impl Can {
     fn dung(&self, tt: &Value) -> bool {
         let co = &tt[self.truong.as_str()];
         match &self.gia {
-            Gia::Mot(ds) => ds.iter().any(|v| {
-                if v == co {
-                    return true;
-                }
-                let (nguyen, thuc) = if v.is_f64() { (co, v) } else { (v, co) };
-                let n = nguyen.as_i64().map(i128::from).or_else(|| nguyen.as_u64().map(i128::from));
-                n.is_some_and(|n| thuc.is_f64() && thuc.as_f64().is_some_and(|x| x.fract() == 0.0 && x as i128 == n))
-            }),
+            Gia::Mot(ds) => ds.contains(co),
             Gia::So(can, sai) => so(co).is_some_and(|c| (c - can).abs() <= sai + 1e-6),
         }
     }
@@ -145,15 +138,5 @@ mod tests {
         assert_eq!(ta_lech(&dat, Some(&lech)), "nhiệt độ đang là «26», cần «24»");
         assert!(!dung_het(&dat, &json!({"gia_tri": "cool"})), "không có số thì không xác nhận");
         assert!(mong_doi(&tn, "nhay", &ts).is_empty() && mong_doi(&tn, "dat", &Map::new()).is_empty());
-    }
-
-    #[test]
-    fn so_co_dinh_khop_ca_so_nguyen_va_so_thuc() {
-        let tn = json!([{"hanh_dong": "dat", "sau_khi_lam": {"nhiet_do_dat": 24, "muc": [1.0, 2.0]}}]);
-        let can = mong_doi(&tn, "dat", &Map::new());
-        assert!(dung_het(&can, &json!({"nhiet_do_dat": 24.0, "muc": 2})));
-        assert!(!dung_het(&can, &json!({"nhiet_do_dat": 24.1, "muc": 2})));
-        assert!(!dung_het(&can, &json!({"nhiet_do_dat": "24", "muc": 2})));
-        assert!(!dung_het(&can, &json!({"nhiet_do_dat": 24, "muc": 3})));
     }
 }

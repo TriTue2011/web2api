@@ -2828,7 +2828,7 @@ def test_muse_phan_hoi_da_toi_van_cho_phien_trong_han_buoc(monkeypatch):
         if luot == 1:
             return False, None
         await asyncio.sleep(2.0)
-        return True, {"user": {"email": "tai-khoan-gia"}}
+        return True, {"vm_id": "vm-gia", "status": "ready"}
 
     async def gui_o(page, theo_doi, chon, gia_tri):
         phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
@@ -2850,7 +2850,7 @@ def test_muse_phan_hoi_da_toi_phien_san_sang_sau_chuyen_huong(monkeypatch, trang
     trang.evaluate = AsyncMock(side_effect=[
         (False, None),  # Hồ sơ chưa đăng nhập.
         (False, None),  # Đã có phản hồi nhưng trang chưa chuyển hướng xong.
-        (True, {"user": {"email": "tai-khoan-gia"}}),
+        (True, {"vm_id": "vm-gia", "status": "ready"}),
     ])
 
     async def gui_o(page, theo_doi, chon, gia_tri):
@@ -2886,7 +2886,7 @@ def test_muse_phan_hoi_danh_thuc_lan_do_phien_dang_treo(monkeypatch):
                     await asyncio.Event().wait()
                 finally:
                     da_huy.set()
-            return True, {"user": {"email": "tai-khoan-gia"}}
+            return True, {"vm_id": "vm-gia", "status": "ready"}
 
         trang.evaluate = danh_gia
         monkeypatch.setattr(m, "_CHO_BUOC_GIAY", 2.0)
@@ -2922,7 +2922,7 @@ def test_muse_giu_lan_do_dung_truoc_phan_hoi_va_nhan_cookie(monkeypatch, trang_m
             if len(luot) == 2:
                 dang_do.set()
                 await da_do_lai.wait()
-                return True, {"user": {"email": "tai-khoan-gia"}}
+                return True, {"vm_id": "vm-gia", "status": "ready"}
             da_do_lai.set()
             if lan_sau_treo:
                 try:
@@ -2972,7 +2972,7 @@ def test_muse_phan_hoi_giua_lan_do_cho_chuyen_huong_roi_nhan_cookie(monkeypatch,
             if len(luot) == 3:
                 da_do_lai.set()
                 return False, None
-            return True, {"user": {"email": "tai-khoan-gia"}}
+            return True, {"vm_id": "vm-gia", "status": "ready"}
 
         trang.evaluate = danh_gia
         monkeypatch.setattr(m, "_gui_o", AsyncMock())
@@ -3003,7 +3003,7 @@ def test_muse_giu_phien_dung_khi_phan_hoi_cung_toi():
         async def danh_gia(ma):
             luot.append(ma)
             theo_doi.moi.set()
-            return len(luot) == 1, {"user": {"email": "tai-khoan-gia"}}
+            return len(luot) == 1, {"vm_id": "vm-gia", "status": "ready"}
 
         trang.evaluate = danh_gia
         assert await m._cho_buoc(trang, theo_doi, "tai-khoan-gia")
@@ -3047,8 +3047,9 @@ def test_muse_phan_hoi_chi_nhan_cookie_dung_tai_khoan_trong_han(monkeypatch, tra
             except asyncio.CancelledError:
                 da_huy.set()
                 raise
-        tai_khoan = "tai-khoan-gia" if truong_hop == "dung" else "tai-khoan-khac"
-        return True, {"user": {"email": tai_khoan}}
+        if truong_hop != "dung":
+            return False, None  # Chưa có phiên sống.
+        return True, {"vm_id": "vm-gia", "status": "ready"}
 
     async def gui_o(page, theo_doi, chon, gia_tri):
         phan_hoi = MagicMock(url=m._NHA + "api/auth/native/gui", ok=True)
@@ -3072,31 +3073,52 @@ def test_muse_phan_hoi_chi_nhan_cookie_dung_tai_khoan_trong_han(monkeypatch, tra
         assert da_huy.is_set()
 
 
-@pytest.mark.parametrize("du_lieu", [
-    {"email": "tai-khoan-gia"},
-    {"user": {"email": "tai-khoan-khac"}, "email": "tai-khoan-gia"},
-    {"user": {"email": "tai-khoan-gia"}, "account": {"email": "tai-khoan-khac"}},
-    {"user": {"email": " "}, "data": {"email": "tai-khoan-gia"}},
+@pytest.mark.parametrize("dau_cu,xoa", [
+    ("a@example.com", True),   # A rồi B: xoá cookie muse.ai của A trước khi mở trang.
+    ("b@example.com", False),  # Dấu trùng: không xoá, nhận phiên đang sống.
+    (None, False),             # Chưa có dấu: nhận phiên đang sống và ghi dấu.
 ])
-def test_muse_khong_doc_cookie_khi_danh_tinh_khong_hop_le(monkeypatch, trang_muse, du_lieu):
+def test_muse_dau_tai_khoan_trong_ho_so(monkeypatch, trang_muse, tmp_path, dau_cu, xoa):
+    import hashlib
     from unittest.mock import AsyncMock
     from src import muse_web_login as m
 
     trang, doc_cookie = trang_muse
-    trang.evaluate = AsyncMock(return_value=(True, du_lieu))
+    thu_muc = tmp_path / "muse-gia"
+    thu_muc.mkdir()
+    tep = thu_muc / ".muse-tai-khoan.sha256"
+    if dau_cu:
+        tep.write_text(hashlib.sha256(dau_cu.encode()).hexdigest())
+    # Không thay _tep_dau: pool giả trả thư mục hồ sơ thật như BrowserPool._profile_dir,
+    # để bài đỏ nếu dấu lại ghi theo tên hồ sơ thay vì thư mục hồ sơ.
+    m.pool._profile_dir = lambda profile: tmp_path / profile
+    thu_tu = []
 
-    async def gui_o(page, theo_doi, chon, gia_tri):
-        theo_doi.ok = False
-        theo_doi.du_lieu = {"type": "tu_choi_gia"}
-        theo_doi.moi.set()
+    async def mo_trang(*a, **k):
+        thu_tu.append("mo")
 
-    monkeypatch.setattr(m, "_gui_o", gui_o)
-    phien = m.MuseWebLoginSession(profile="muse-gia", email="tai-khoan-gia", state="running")
+    async def xoa_cookie(**k):
+        thu_tu.append(k["domain"])
+
+    async def danh_gia(ma):
+        thu_tu.append("do")
+        return True, {"vm_id": "vm-gia", "status": "ready"}
+
+    trang.goto = AsyncMock(side_effect=mo_trang)
+    trang.context.cookies = AsyncMock(return_value=[
+        {"name": "phien", "domain": ".muse.ai", "path": "/"},
+        {"name": "meta", "domain": ".meta.ai", "path": "/"},
+    ])
+    trang.context.clear_cookies = AsyncMock(side_effect=xoa_cookie)
+    trang.evaluate = danh_gia
+    phien = m.MuseWebLoginSession(profile="muse-gia", email="B@Example.com", state="running")
     _chay(asyncio.wait_for(m._chay(phien, ""), 2.0))
-    assert phien.state == "failed"
-    assert "tu_choi_gia" in phien.error
-    assert not phien.cookies
-    doc_cookie.assert_not_awaited()
+    assert phien.state == "success"
+    # Cookie meta.ai còn nguyên: chỉ miền muse.ai bị xoá, và xoá trước khi mở trang/dò phiên.
+    assert thu_tu == ([".muse.ai", "mo", "do"] if xoa else ["mo", "do"])
+    noi_dung = tep.read_text()
+    assert noi_dung == hashlib.sha256(b"b@example.com").hexdigest()
+    assert "b@example.com" not in noi_dung.lower()
 
 
 @pytest.mark.parametrize("het_han", [False, True])
@@ -3212,8 +3234,10 @@ def test_muse_kiem_phien_trong_han_khi_da_co_phan_hoi(monkeypatch, truong_hop, t
                             await nha_cho.wait()
                             return
                         await asyncio.sleep(0.1)
-                        tai_khoan = "tai-khoan-gia" if truong_hop == "dung" else "tai-khoan-khac"
-                        await route.fulfill(json={"user": {"email": tai_khoan}})
+                        if truong_hop != "dung":
+                            await route.fulfill(status=401, json={})
+                            return
+                        await route.fulfill(json={"vm_id": "vm-gia", "status": "ready"})
                     elif route.request.url == nha + "api/auth/native/gui":
                         await route.fulfill(json={"redirect_to": "/"})
                     else:
@@ -3250,13 +3274,8 @@ def test_muse_kiem_phien_trong_han_khi_da_co_phan_hoi(monkeypatch, truong_hop, t
     _chay(chay())
 
 
-@pytest.mark.parametrize("du_lieu", [
-    {"email": "tai-khoan-gia"},
-    {"user": {"email": "tai-khoan-khac"}, "email": "tai-khoan-gia"},
-    {"user": {"email": "tai-khoan-gia"}, "account": {"email": "tai-khoan-khac"}},
-    {"user": {"email": " "}, "data": {"email": "tai-khoan-gia"}},
-])
-def test_muse_khong_nhan_cookie_khi_thieu_hoac_mau_thuan_danh_tinh(monkeypatch, du_lieu, trinh_duyet_muse):
+@pytest.mark.parametrize("du_lieu", [[], "chuoi", 123])
+def test_muse_khong_nhan_cookie_khi_phien_khong_phai_doi_tuong(monkeypatch, du_lieu, trinh_duyet_muse):
     from src.settings import settings
     from src import muse_web_login as m
 
