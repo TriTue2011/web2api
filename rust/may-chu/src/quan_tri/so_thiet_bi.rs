@@ -396,6 +396,10 @@ fn lay_trang_thai(state: &AppState) -> Response {
     let mut bo_qua: usize = 0;
     let mut chua_bao: usize = 0;
     let mut bao_loi = false;
+    let cfg = &so["cau_hinh_bao"];
+    let dang_bao = quet::dang_bao(&so);
+    let tam_dung = so.get("tam_dung").and_then(Value::as_bool).unwrap_or(false);
+    let cac_khoa: Vec<_> = quet::dich_hien_hanh(cfg).map(|(_, _, khoa)| khoa).collect();
 
     if let Some(m) = tb_map {
         tong = m.len();
@@ -410,17 +414,19 @@ fn lay_trang_thai(state: &AppState) -> Response {
                     if da_bao_trong {
                         chua_bao += 1;
                     }
+                    if dang_bao && !tam_dung
+                        && !(tb["ngau_nhien"] == true && cfg["bao_mac_ngau_nhien"] == "khong")
+                        && cac_khoa.iter().any(|khoa| {
+                            tb["da_bao"][khoa].is_null()
+                                && tb["lan_loi_bao"][khoa].as_u64().unwrap_or(0) >= TOI_DA_THU_LAI_BAO
+                        })
+                    {
+                        bao_loi = true;
+                    }
                 }
                 Some("quen") => quen += 1,
                 Some("bo_qua") => bo_qua += 1,
                 _ => {}
-            }
-            if let Some(loi_map) = tb.get("lan_loi_bao").and_then(Value::as_object)
-                && loi_map
-                    .values()
-                    .any(|v| v.as_u64().is_some_and(|n| n >= TOI_DA_THU_LAI_BAO))
-            {
-                bao_loi = true;
             }
         }
     }
@@ -435,7 +441,11 @@ fn lay_trang_thai(state: &AppState) -> Response {
     let (_, co_dich_hop_le) = trich_dich_hop_le(state, cac_dich);
 
     let da_chot = so.get("da_chot").and_then(Value::as_bool).unwrap_or(false);
-    let tam_dung = so.get("tam_dung").and_then(Value::as_bool).unwrap_or(false);
+    if dang_bao && tam_dung && cac_khoa.iter().any(|khoa| {
+        so["bao_cho"][khoa]["lan_loi"].as_u64().unwrap_or(0) >= TOI_DA_THU_LAI_BAO
+    }) {
+        bao_loi = true;
+    }
     let trang_thai_nguon = so
         .get("trang_thai_nguon")
         .cloned()
@@ -474,6 +484,7 @@ fn chot_so(state: &AppState) -> Result<Response, LoiApi> {
         }
         so["da_chot"] = Value::Bool(true);
         so["tam_dung"] = Value::Bool(false);
+        so["bao_cho"] = json!({});
         ghi_so_raw(state, &so)?;
         dem
     };
@@ -498,6 +509,9 @@ fn tiep_tuc(state: &AppState) -> Result<Response, LoiApi> {
         let _g = giu(&state.quan_tri.so_thiet_bi.khoa_ghi);
         let mut so = doc_so_raw(state)?;
         so["tam_dung"] = Value::Bool(false);
+        // Báo tiếp là tiêu thụ cảnh báo bão đang chờ: các máy đang chờ sẽ được
+        // gộp vào tin báo thường ở lượt quét sau.
+        so["bao_cho"] = json!({});
         ghi_so_raw(state, &so)?;
     }
     ghi_nhat_ky(
@@ -547,7 +561,28 @@ async fn luu_cau_hinh_bao(state: &AppState, req: Request) -> Result<Response, Lo
 
 /// Kiểm và lưu cấu hình báo tin; trả cấu hình đã lưu.
 pub(crate) fn dat_cau_hinh_bao(state: &AppState, body: &Map<String, Value>) -> Result<Value, LoiApi> {
-    let bat = body.get("bat").and_then(Value::as_bool).unwrap_or(false);
+    dat_cau_hinh_voi_kenh(state, body, |mid| {
+        gui_ra::lay_danh_sach_kenh(state, mid).map(|ds| ds.into_iter().map(|k| k.kenh_id).collect())
+    })
+}
+
+fn dat_cau_hinh_voi_kenh(
+    state: &AppState,
+    body: &Map<String, Value>,
+    lay_kenh: impl Fn(&str) -> Result<Vec<String>, LoiApi>,
+) -> Result<Value, LoiApi> {
+    let bat = match body.get("bat") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            return Err(LoiApi::new(
+                400_u16,
+                "Trường «bat» phải là true hoặc false.",
+                Some("invalid_request_error"),
+                Some("invalid_request"),
+            ));
+        }
+    };
     let bao_nn = match body.get("bao_mac_ngau_nhien") {
         None => "gop",
         Some(Value::String(s)) => s.as_str(),
@@ -606,7 +641,7 @@ pub(crate) fn dat_cau_hinh_bao(state: &AppState, body: &Map<String, Value>) -> R
             ));
         };
 
-        let ds_kenh = match gui_ra::lay_danh_sach_kenh(state, mid) {
+        let ds_kenh = match lay_kenh(mid) {
             Ok(ds) => ds,
             Err(e) if e.ma == 404 => {
                 return Err(LoiApi::new(
@@ -651,7 +686,7 @@ pub(crate) fn dat_cau_hinh_bao(state: &AppState, body: &Map<String, Value>) -> R
             Some(id) => id,
             None => {
                 if ds_kenh.len() == 1 {
-                    ds_kenh[0].kenh_id.clone()
+                    ds_kenh[0].clone()
                 } else {
                     return Err(LoiApi::new(
                         400_u16,
@@ -663,7 +698,7 @@ pub(crate) fn dat_cau_hinh_bao(state: &AppState, body: &Map<String, Value>) -> R
             }
         };
 
-        if !ds_kenh.iter().any(|k| k.kenh_id == kid) {
+        if !ds_kenh.contains(&kid) {
             return Err(LoiApi::new(
                 400_u16,
                 format!("Đích «{kid}» không tồn tại trong module «{mid}»."),
@@ -672,6 +707,10 @@ pub(crate) fn dat_cau_hinh_bao(state: &AppState, body: &Map<String, Value>) -> R
             ));
         }
 
+        // Loại trùng cặp (module, kenh_id) để không gửi hai tin giống nhau.
+        if dich_luu.iter().any(|d: &Value| d["module"] == mid && d["kenh_id"] == kid) {
+            continue;
+        }
         // Lưu sạch KHÔNG kèm cờ `hop_le`.
         dich_luu.push(json!({
             "module": mid,
