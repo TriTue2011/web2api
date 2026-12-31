@@ -4,6 +4,7 @@
 //! Mã trả khách là `<tiền tố module>:<mã>`. Chỉ người đã tạo hỏi và tải được; mã của người khác trả 404 như mã không có.
 //! Video tự xoá sau hai ngày; mỗi người giữ tối đa [`GIU_TOI_DA`] video, quá thì bỏ video cũ nhất đã xong.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
@@ -45,6 +46,8 @@ pub const VIDEO_TOI_DA_MB: usize = 200;
 /// Lần khởi động này. Video dở dang mang số khác là của lần chạy trước, không còn ai làm tiếp.
 static LAN_CHAY: LazyLock<String> = LazyLock::new(sinh_token);
 static KHOA: Mutex<()> = Mutex::new(());
+/// Trạng thái cuối chưa ghi được xuống đĩa (đĩa đầy…): giữ trong bộ nhớ để hỏi trạng thái, tải và đếm lượt đang chạy vẫn đúng.
+static DA_XONG: LazyLock<Mutex<HashMap<(PathBuf, String), Video>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 // ── Yêu cầu, cho nhà cung cấp đọc ──
 
@@ -149,12 +152,103 @@ fn loi_ghi(e: &dyn std::fmt::Display) -> LoiApi {
     LoiApi::new(503, "Không ghi được vào kho dữ liệu.", Some("server_error"), Some("store_unwritable"))
 }
 
+fn ghi_thu(goc: &Path, v: &Video) -> Result<(), String> {
+    ghi_nguyen_tu(&goc.join(&v.ma).join(SO), &serde_json::to_vec(v).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
 fn ghi(goc: &Path, v: &Video) -> Result<(), LoiApi> {
-    ghi_nguyen_tu(&goc.join(&v.ma).join(SO), &serde_json::to_vec(v).unwrap_or_default()).map_err(|e| loi_ghi(&e))
+    ghi_thu(goc, v).map_err(|e| loi_ghi(&e))
+}
+
+/// Ghi trạng thái cuối: thử lại vài lần, vẫn không được thì giữ trong bộ nhớ thay vì để sổ mãi ghi đang chạy.
+/// Ghi và đệm cùng dưới KHOA với dọn cũ, để bản đệm không ghi lại video vừa bị dọn.
+async fn ghi_cuoi(goc: &Path, v: &Video, lan_thu: u32, nghi: Duration) {
+    let khoa_dem = (goc.to_path_buf(), v.ma.clone());
+    let mut loi_cuoi = String::new();
+    for lan in 0..lan_thu.max(1) {
+        let kq = {
+            let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
+            let kq = ghi_thu(goc, v);
+            if kq.is_ok() {
+                DA_XONG.lock().unwrap_or_else(PoisonError::into_inner).remove(&khoa_dem);
+            }
+            kq
+        };
+        match kq {
+            Ok(()) => return,
+            Err(e) => loi_cuoi = e,
+        }
+        if lan + 1 < lan_thu {
+            tokio::time::sleep(nghi).await;
+        }
+    }
+    let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
+    if ghi_thu(goc, v).is_ok() {
+        DA_XONG.lock().unwrap_or_else(PoisonError::into_inner).remove(&khoa_dem);
+        return;
+    }
+    tracing::error!(ma = %v.ma, loi = %loi_cuoi, "không ghi được trạng thái cuối của video, giữ trong bộ nhớ");
+    DA_XONG.lock().unwrap_or_else(PoisonError::into_inner).insert(khoa_dem, v.clone());
+}
+
+/// Ghi sổ cho video mới xong mới xoá video cũ quá hạn giữ: ghi hỏng thì không mất video cũ.
+/// Người gọi phải giữ KHOA (như `tao`), để dọn cũ không xen với `doc` ghi lại bản đệm.
+fn ghi_va_don_cu(goc: &Path, ds: &[Video], v: &Video) -> Result<(), LoiApi> {
+    ghi(goc, v)?;
+    for cu in ds.iter().filter(|x| x.trang_thai != TrangThai::InProgress).take((ds.len() + 1).saturating_sub(GIU_TOI_DA)) {
+        if std::fs::remove_dir_all(goc.join(&cu.ma)).is_ok() {
+            DA_XONG.lock().unwrap_or_else(PoisonError::into_inner).remove(&(goc.to_path_buf(), cu.ma.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// Lỗi khi xin tải nội dung: hỏng hẳn thì báo nguyên nhân đã lưu, đang làm mới bảo chờ.
+fn loi_noi_dung(v: &Video) -> Option<LoiApi> {
+    match v.trang_thai {
+        TrangThai::Completed if v.kieu.is_some() => None,
+        TrangThai::Completed => Some(LoiApi::new(409, "Video đã xong nhưng thiếu thông tin nội dung.", Some("invalid_request_error"), Some("video_failed"))),
+        TrangThai::Failed => {
+            let tin = v.loi.as_ref().map_or_else(|| "Video tạo không thành công.".to_string(), |(_, tin)| tin.clone());
+            Some(LoiApi::new(409, tin, Some("invalid_request_error"), Some("video_failed")))
+        }
+        _ => Some(LoiApi::new(409, "Video chưa có nội dung. Hỏi trạng thái tới khi «completed» rồi tải.", Some("invalid_request_error"), Some("video_not_ready"))),
+    }
+}
+
+fn loi_doc_tep(e: &std::io::Error) -> LoiApi {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        LoiApi::new(404, "Tệp video không còn.", Some("invalid_request_error"), Some("video_not_found"))
+    } else {
+        tracing::error!(loi = %e, "không đọc được tệp video");
+        LoiApi::new(503, "Không đọc được tệp video. Hãy thử lại sau.", Some("server_error"), Some("store_unreadable"))
+    }
 }
 
 /// Đọc một video còn hạn; `ma` phải là tên đã kiểm dạng. Video dở dang của lần chạy trước được chốt là hỏng.
+/// Cùng KHOA với dọn cũ: bản đệm lấy ra không thể ghi lại video vừa bị dọn.
 fn doc(goc: &Path, ma: &str) -> Option<Video> {
+    let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
+    doc_trong_khoa(goc, ma)
+}
+
+/// Như `doc`, cho nơi đã giữ KHOA (`tao` qua `cua`).
+fn doc_trong_khoa(goc: &Path, ma: &str) -> Option<Video> {
+    let khoa_dem = (goc.to_path_buf(), ma.to_string());
+    // Lấy ra trước: để khoá trong điều kiện `if let` thì khoá sống hết khối, lần khoá bên trong tự chờ chính nó.
+    let chua_ghi = DA_XONG.lock().unwrap_or_else(PoisonError::into_inner).get(&khoa_dem).cloned();
+    if let Some(v) = chua_ghi {
+        if v.tao + HAN_GIU < unix_now_secs() {
+            DA_XONG.lock().unwrap_or_else(PoisonError::into_inner).remove(&khoa_dem);
+            let _ = std::fs::remove_dir_all(goc.join(ma));
+            return None;
+        }
+        // Đĩa ghi lại được thì chốt xuống sổ và thôi giữ trong bộ nhớ.
+        if ghi_thu(goc, &v).is_ok() {
+            DA_XONG.lock().unwrap_or_else(PoisonError::into_inner).remove(&khoa_dem);
+        }
+        return Some(v);
+    }
     let mut v: Video = serde_json::from_slice(&std::fs::read(goc.join(ma).join(SO)).ok()?).ok()?;
     if v.tao + HAN_GIU < unix_now_secs() {
         let _ = std::fs::remove_dir_all(goc.join(ma));
@@ -169,10 +263,11 @@ fn doc(goc: &Path, ma: &str) -> Option<Video> {
 }
 
 /// Mọi video còn hạn của `chu`, cũ nhất trước; đọc tới đâu dọn video hết hạn tới đó.
+/// Người gọi phải giữ KHOA (như `tao`).
 fn cua(goc: &Path, chu: &str) -> Vec<Video> {
     let mut ds: Vec<Video> = std::fs::read_dir(goc).into_iter().flatten().flatten()
         .filter_map(|e| e.file_name().into_string().ok()).filter(|t| la_dang_token(t))
-        .filter_map(|ma| doc(goc, &ma)).filter(|v| v.chu == chu).collect();
+        .filter_map(|ma| doc_trong_khoa(goc, &ma)).filter(|v| v.chu == chu).collect();
     ds.sort_by_key(|v| v.tao);
     ds
 }
@@ -180,6 +275,7 @@ fn cua(goc: &Path, chu: &str) -> Vec<Video> {
 fn chu_cua(d: &DanhTinh) -> String {
     format!("{}:{}", if d.loai == LoaiNguoiGoi::QuanTri { "quan_tri" } else { "khach" }, d.id)
 }
+
 
 // ── Các đường ──
 
@@ -225,10 +321,11 @@ fn tim(state: &AppState, ma: &str, viec: &str, req: &Request) -> Result<Video, L
 }
 
 async fn noi_dung(state: &AppState, v: Video) -> Result<Response, LoiApi> {
-    let Some(kieu) = v.kieu.as_deref().filter(|_| v.trang_thai == TrangThai::Completed) else {
-        return Err(LoiApi::new(409, "Video chưa có nội dung. Hỏi trạng thái tới khi «completed» rồi tải.", Some("invalid_request_error"), Some("video_not_ready")));
-    };
-    let b = tokio::fs::read(kho_video(state).join(&v.ma).join(TEP)).await.map_err(|_| LoiApi::new(404, "Tệp video không còn.", Some("invalid_request_error"), Some("video_not_found")))?;
+    if let Some(e) = loi_noi_dung(&v) {
+        return Err(e);
+    }
+    let kieu = v.kieu.clone().unwrap_or_default();
+    let b = tokio::fs::read(kho_video(state).join(&v.ma).join(TEP)).await.map_err(|e| loi_doc_tep(&e))?;
     Ok(([(header::CONTENT_TYPE, kieu.to_string()), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into())], b).into_response())
 }
 
@@ -259,7 +356,7 @@ async fn doc_than(state: &AppState, req: Request) -> Result<YeuCauJson, LoiApi> 
 }
 
 async fn tao(state: &AppState, req: Request) -> Result<Value, LoiApi> {
-    let YeuCauJson { danh_tinh, giu: _giu, snap, mut than, .. } = doc_than(state, req).await?;
+    let YeuCauJson { danh_tinh, giu, snap, mut than, .. } = doc_than(state, req).await?;
     snap.doi_model_trong_than(&mut than);
     let model = than["model"].as_str();
     let (id, tien_to) = chon_va_kiem(&danh_tinh, &snap, &[VIDEO, "video_tao"], "tạo video", DUONG, model)?;
@@ -271,21 +368,20 @@ async fn tao(state: &AppState, req: Request) -> Result<Value, LoiApi> {
         let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
         let ds = cua(&goc, &chu);
         let chay = |v: &&Video| v.trang_thai == TrangThai::InProgress;
-        if ds.iter().filter(chay).count() >= DANG_CHAY_TOI_DA {
-            return Err(LoiApi::new(429, format!("Đang tạo {DANG_CHAY_TOI_DA} video, chờ xong rồi gửi tiếp."), Some("rate_limit_error"), Some("too_many_videos")));
-        }
-        for cu in ds.iter().filter(|v| !chay(v)).take((ds.len() + 1).saturating_sub(GIU_TOI_DA)) {
-            let _ = std::fs::remove_dir_all(goc.join(&cu.ma));
+        let tran = DANG_CHAY_TOI_DA;
+        if ds.iter().filter(chay).count() >= tran {
+            return Err(LoiApi::new(429, format!("Đang tạo {tran} video, chờ xong rồi gửi tiếp."), Some("rate_limit_error"), Some("too_many_videos")));
         }
         let v = Video {
             ma: sinh_token(), tien_to: tien_to.unwrap_or_else(|| id.clone()), module: id, chu, model: model.unwrap_or("").to_string(),
             trang_thai: TrangThai::InProgress, lan_chay: LAN_CHAY.clone(), tao: unix_now_secs(), xong: None, kieu: None, loi: None,
         };
-        ghi(&goc, &v)?;
+        ghi_va_don_cu(&goc, &ds, &v)?;
         v
     };
     let dau = v.json();
     tokio::spawn(async move {
+        let _giu = giu;
         let lam = async {
             let ph = ncc.goi_kha_nang(VIDEO, &than).await?;
             if ph.ma != 200 || !ph.kieu.starts_with("video/") {
@@ -301,7 +397,116 @@ async fn tao(state: &AppState, req: Request) -> Result<Value, LoiApi> {
             Ok(kieu) => (v.trang_thai, v.kieu) = (TrangThai::Completed, Some(kieu)),
             Err(e) => (v.trang_thai, v.loi) = (TrangThai::Failed, Some((e.code.unwrap_or_else(|| "video_failed".into()).to_string(), e.thong_diep))),
         }
-        let _ = ghi(&goc, &v);
+        ghi_cuoi(&goc, &v, 3, Duration::from_millis(200)).await;
     });
     Ok(dau)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video(trang_thai: TrangThai) -> Video {
+        Video {
+            ma: sinh_token(), tien_to: "gia".into(), module: "gia".into(), chu: "khach:kh_0".into(), model: "gia/ve".into(),
+            trang_thai, lan_chay: LAN_CHAY.clone(), tao: unix_now_secs(), xong: None, kieu: None, loi: None,
+        }
+    }
+
+    fn thu_muc() -> PathBuf {
+        let goc = std::env::temp_dir().join(format!("w2a-video-test-{}", sinh_token()));
+        std::fs::create_dir_all(&goc).expect("tạo thư mục tạm");
+        goc
+    }
+
+    #[tokio::test]
+    async fn ghi_cuoi_that_bai_van_doc_duoc_trang_thai_xong() {
+        let goc = thu_muc();
+        let mut v = video(TrangThai::Completed);
+        v.kieu = Some("video/mp4".into());
+        let mut cu = v.clone();
+        (cu.trang_thai, cu.kieu) = (TrangThai::InProgress, None);
+        ghi(&goc, &cu).expect("ghi sổ đang chạy");
+        // Chặn ghi sổ cuối như đĩa đầy: video.json thành thư mục thì ghi đè hỏng.
+        std::fs::remove_file(goc.join(&v.ma).join(SO)).expect("xoá sổ");
+        std::fs::create_dir(goc.join(&v.ma).join(SO)).expect("chặn ghi");
+        ghi_cuoi(&goc, &v, 2, Duration::ZERO).await;
+        let doc_duoc = doc(&goc, &v.ma).expect("đọc được");
+        assert!(doc_duoc.trang_thai == TrangThai::Completed);
+        assert_eq!(doc_duoc.kieu.as_deref(), Some("video/mp4"));
+        let ds = cua(&goc, &v.chu);
+        assert_eq!(ds.len(), 1, "sổ cũ còn đọc được, danh sách không rỗng");
+        assert_eq!(ds[0].ma, v.ma);
+        assert!(ds[0].trang_thai == TrangThai::Completed, "không còn chiếm chỗ đang chạy");
+        // Đĩa ghi lại được: lượt hỏi kế tiếp chốt xuống sổ, không tự khoá mình.
+        std::fs::remove_dir(goc.join(&v.ma).join(SO)).expect("gỡ chặn");
+        assert!(doc(&goc, &v.ma).expect("đọc được").trang_thai == TrangThai::Completed);
+        assert!(goc.join(&v.ma).join(SO).is_file());
+        assert!(!DA_XONG.lock().unwrap_or_else(PoisonError::into_inner).contains_key(&(goc.clone(), v.ma.clone())));
+        let _ = std::fs::remove_dir_all(&goc);
+    }
+
+    #[test]
+    fn ghi_moi_that_bai_khong_xoa_video_cu() {
+        let goc = thu_muc();
+        let ds: Vec<Video> = (0..GIU_TOI_DA).map(|i| {
+            let mut v = video(TrangThai::Completed);
+            v.tao += i as i64;
+            ghi(&goc, &v).expect("ghi video cũ");
+            v
+        }).collect();
+        let moi = video(TrangThai::InProgress);
+        std::fs::create_dir_all(goc.join(&moi.ma).join(SO)).expect("chặn ghi");
+        assert!(ghi_va_don_cu(&goc, &ds, &moi).is_err());
+        assert!(ds.iter().all(|cu| goc.join(&cu.ma).join(SO).is_file()), "video cũ còn nguyên");
+        std::fs::remove_dir(goc.join(&moi.ma).join(SO)).expect("gỡ chặn");
+        ghi_va_don_cu(&goc, &ds, &moi).expect("ghi video mới");
+        assert!(!goc.join(&ds[0].ma).exists(), "cũ nhất bị xoá sau khi ghi xong");
+        assert!(goc.join(&moi.ma).join(SO).is_file());
+        let _ = std::fs::remove_dir_all(&goc);
+    }
+
+    #[tokio::test]
+    async fn don_video_cu_xoa_ca_trang_thai_chua_ghi_duoc() {
+        let goc = thu_muc();
+        let mut cu = video(TrangThai::Completed);
+        cu.tao -= 60;
+        cu.kieu = Some("video/mp4".into());
+        std::fs::create_dir_all(goc.join(&cu.ma).join(SO)).expect("chặn ghi sổ");
+        ghi_cuoi(&goc, &cu, 1, Duration::ZERO).await;
+        for _ in 1..GIU_TOI_DA {
+            ghi(&goc, &video(TrangThai::Completed)).expect("ghi video khác");
+        }
+        let ds = cua(&goc, &cu.chu);
+        assert_eq!(ds.len(), GIU_TOI_DA);
+        assert_eq!(ds[0].ma, cu.ma);
+        ghi_va_don_cu(&goc, &ds, &video(TrangThai::InProgress)).expect("ghi video mới");
+        assert!(!goc.join(&cu.ma).exists());
+        assert!(doc(&goc, &cu.ma).is_none(), "không trả lại video đã dọn");
+        assert!(!goc.join(&cu.ma).exists(), "không tạo lại sổ đã dọn");
+        let _ = std::fs::remove_dir_all(&goc);
+    }
+
+
+    #[test]
+    fn tai_noi_dung_phan_biet_hong_dang_chay_va_loi_doc_tep() {
+        let mut hong = video(TrangThai::Failed);
+        hong.loi = Some(("no_video".into(), "Nhà cung cấp không trả về tệp video.".into()));
+        let e = loi_noi_dung(&hong).expect("lỗi kết thúc");
+        assert_eq!(e.code.as_deref(), Some("video_failed"));
+        assert!(e.thong_diep.contains("Nhà cung cấp"), "{}", e.thong_diep);
+        let e = loi_noi_dung(&video(TrangThai::InProgress)).expect("đang chạy");
+        assert_eq!(e.code.as_deref(), Some("video_not_ready"));
+        let mut xong = video(TrangThai::Completed);
+        xong.kieu = Some("video/mp4".into());
+        assert!(loi_noi_dung(&xong).is_none());
+        let e = loi_noi_dung(&video(TrangThai::Completed)).expect("xong mà thiếu kiểu");
+        assert_eq!(e.code.as_deref(), Some("video_failed"));
+        assert!(!e.thong_diep.contains("completed"), "{}", e.thong_diep);
+        let e = loi_doc_tep(&std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert_eq!(e.code.as_deref(), Some("video_not_found"));
+        let e = loi_doc_tep(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(e.code.as_deref(), Some("store_unreadable"));
+        assert!(e.thong_diep.contains("thử lại"), "{}", e.thong_diep);
+    }
 }
