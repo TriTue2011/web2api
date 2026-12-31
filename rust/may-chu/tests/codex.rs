@@ -307,7 +307,7 @@ async fn may_chu(g: Gia) -> u16 {
             return Json(json!({"models": [{"slug": m, "visibility": "list"}]}));
         }
         Json(json!({"models": [
-            {"slug":"gpt-b","display_name":"B","visibility":"list","priority":2},
+            {"slug":"gpt-b","display_name":"B","visibility":"list","priority":2,"supported_reasoning_levels":[{"effort":"high"},{"effort":"low"}]},
             {"slug":"gpt-an","display_name":"Ẩn","visibility":"hide","priority":0},
             {"slug":"gpt-a","display_name":"A","visibility":"list","priority":1}]}))
     }
@@ -1505,17 +1505,21 @@ async fn token_dan_vao_doi_dung_mot_lan_va_model_lay_tu_openai() {
     assert_eq!(k["tai_khoan"].as_array().expect("ds").len(), 1);
     assert!(!k["hat_giong_da_doi"].to_string().contains("rt-"), "chỉ lưu băm");
 
-    let mut ids = Vec::new();
+    // Sổ trên đĩa của bản cũ không có mức: vẫn đọc được, mức lấy theo model đang có.
+    fs::write(t.path().join("model_so.json"), json!({"modules": {"openaicodex": {"gpt-a": {"con": true}, "gpt-b": {"con": true}, "image": {"con": true}}}}).to_string()).expect("sổ cũ");
+    let (mut ids, mut muc) = (Vec::new(), Vec::new());
     for _ in 0..50 {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         let r = app.clone().oneshot(Request::builder().uri("/v1/models").header("Authorization", format!("Bearer {KHOA_QT_GIA}")).body(Body::empty()).expect("req")).await.expect("resp");
         let (_, _, v) = doc_json(r).await;
         ids = v["data"].as_array().expect("data").iter().map(|m| m["id"].as_str().expect("id").to_string()).collect();
-        if !ids.is_empty() {
+        muc = v["data"].as_array().expect("data").iter().map(|m| m.get("muc").cloned()).collect();
+        if muc.iter().any(Option::is_some) {
             break;
         }
     }
     assert_eq!(ids, ["openaicodex/gpt-a", "openaicodex/gpt-b", "openaicodex/image"]);
+    assert_eq!(muc, [None, Some(json!(["high", "low"])), None], "mức giữ nguyên thứ tự hãng trả; không có thì không hiện trường");
     assert_eq!(g.models.lock().expect("lock")[0], "client_version=9.8.7");
 }
 
@@ -2245,6 +2249,74 @@ async fn chat_tu_choi_tra_refusal_cho_ca_luong_va_ban_tron() {
             assert_eq!(tin.get("content"), Some(&Value::Null));
             assert_eq!(tin["refusal"], "Không thể thực hiện");
         }
+    }
+}
+
+#[tokio::test]
+async fn ollama_giu_loi_goi_da_xong_khi_codex_het_token() {
+    let email = email_cua_bai("cx_ngat_goi");
+    let (t, _g, _, _) = dung("cx_ngat_goi", &[(&email, XA)]).await;
+    let dich_vu = Router::new().fallback(|| async {
+        let mut luong = String::new();
+        for sk in [
+            json!({"type":"response.output_item.added","output_index":0,"item":{
+                "type":"function_call","id":"fc_a","call_id":"call_a",
+                "name":"doc_nhiet_do","arguments":"","status":"in_progress"
+            }}),
+            json!({"type":"response.function_call_arguments.delta","output_index":0,
+                "item_id":"fc_a","delta":"{\"phong\":\"khach\"}"}),
+            json!({"type":"response.function_call_arguments.done","output_index":0,
+                "item_id":"fc_a","arguments":"{\"phong\":\"khach\"}"}),
+            json!({"type":"response.output_item.done","output_index":0,"item":{
+                "type":"function_call","id":"fc_a","call_id":"call_a",
+                "name":"doc_nhiet_do","arguments":"{\"phong\":\"khach\"}","status":"completed"
+            }}),
+            json!({"type":"response.output_item.added","output_index":1,"item":{
+                "type":"function_call","id":"fc_b","call_id":"call_b",
+                "name":"doc_nhiet_do","arguments":"","status":"in_progress"
+            }}),
+            json!({"type":"response.function_call_arguments.delta","output_index":1,
+                "item_id":"fc_b","delta":"{\"phong\":\"ngu\"}"}),
+            json!({"type":"response.incomplete","response":{
+                "status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}
+            }}),
+        ] {
+            luong.push_str(&format!("data: {sk}\n\n"));
+        }
+        ([("content-type", "text/event-stream")], luong)
+    });
+    let lang_nghe = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+    let cong = lang_nghe.local_addr().expect("địa chỉ").port();
+    tokio::spawn(async move { axum::serve(lang_nghe, dich_vu).await });
+    let tam = ThuMucTam::tao("cx_ngat_goi_cau_hinh");
+    cai(tam.path(), cong, &[]);
+    fs::copy(tam.path().join("modules.json"), t.path().join("modules.json")).expect("đổi máy giả");
+    let ch = cau_hinh_tu_map(t.path(), &[("WEB2API_TEST_CHO_PHEP_LOOPBACK", "1"),
+        ("WEB2API_KHOA_CHINH", KHOA_CHINH_HEX), ("WEB2API_CHO_DOC_RO", "1")]);
+    let app = tao_router(AppState::moi(ch).expect("AppState"));
+    for stream in [false, true] {
+        let yc = json!({"model":hoi()["model"],"stream":stream,
+            "messages":[{"role":"user","content":"Đọc nhiệt độ hai phòng"}],
+            "tools":[{"type":"function","function":{"name":"doc_nhiet_do","parameters":{
+                "type":"object","properties":{"phong":{"type":"string"}},"required":["phong"]
+            }}}]});
+        let req = Request::post("/api/chat")
+            .header("authorization", format!("Bearer {KHOA_QT_GIA}"))
+            .header("content-type", "application/json")
+            .body(Body::from(yc.to_string())).expect("yêu cầu");
+        let resp = app.clone().oneshot(req).await.expect("phản hồi");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let ra = to_bytes(resp.into_body(), 1 << 20).await.expect("đọc phản hồi");
+        let ds: Vec<Value> = serde_json::Deserializer::from_slice(&ra).into_iter()
+            .collect::<Result<_, _>>().expect("JSON hoặc NDJSON");
+        let goi: Vec<_> = ds.iter().filter_map(|v| v["message"].get("tool_calls")).collect();
+        assert_eq!(goi.len(), 1);
+        assert_eq!(goi[0], &json!([{"id":"call_a","function":{
+            "index":0,"name":"doc_nhiet_do","arguments":{"phong":"khach"}
+        }}]));
+        let cuoi = ds.last().expect("dòng cuối");
+        assert_eq!(cuoi["done"], true);
+        assert_eq!(cuoi["done_reason"], "length");
     }
 }
 
