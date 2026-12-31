@@ -44,7 +44,7 @@ const NGHI_429_MAC_DINH: f64 = 60.0;
 const NGHI_429_TRAN: f64 = 600.0;
 const TRAN_GIAY_AN_TOAN: f64 = 86_400.0;
 const NOI_DUONG: &str = " > ";
-const TEN_DANH_RIENG: &[&str] = &["combo", "trang-thai", "vi-tri", "goi-y"];
+const TEN_DANH_RIENG: &[&str] = &["combo", "trang-thai", "vi-tri"];
 const HEADER_BO_COMBO: &[&str] = &[
     "content-length",
     "content-type",
@@ -109,133 +109,12 @@ fn lam_tron_1(v: f64) -> f64 {
 }
 
 fn doc_retry_after(gia_tri: Option<&str>) -> f64 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    doc_retry_after_tai(gia_tri, now)
-}
-
-fn doc_retry_after_tai(gia_tri: Option<&str>, now_epoch: f64) -> f64 {
     let Some(s) = gia_tri.map(str::trim).filter(|s| !s.is_empty()) else {
         return NGHI_429_MAC_DINH;
     };
-    if let Ok(v) = s.parse::<f64>() {
-        // Số âm là tiêu đề hỏng, không phải lệnh thử lại ngay.
-        return if v.is_finite() && v >= 0.0 {
-            v.clamp(1.0, NGHI_429_TRAN)
-        } else {
-            NGHI_429_MAC_DINH
-        };
-    }
-    doc_ngay_http(s, now_epoch).unwrap_or(NGHI_429_MAC_DINH)
-}
-
-/// `Retry-After` dạng ngày giờ HTTP (IMF-fixdate, ví dụ «Wed, 21 Oct 2015 07:28:00 GMT»).
-fn doc_ngay_http(s: &str, now_epoch: f64) -> Option<f64> {
-    let p: Vec<&str> = s.split_whitespace().collect();
-    if p.len() != 6 || !p[0].ends_with(',') || (p[5] != "GMT" && p[5] != "UTC") {
-        return None;
-    }
-    let ngay: i64 = p[1].parse().ok()?;
-    let thang: i64 = match p[2] {
-        "Jan" => 1,
-        "Feb" => 2,
-        "Mar" => 3,
-        "Apr" => 4,
-        "May" => 5,
-        "Jun" => 6,
-        "Jul" => 7,
-        "Aug" => 8,
-        "Sep" => 9,
-        "Oct" => 10,
-        "Nov" => 11,
-        "Dec" => 12,
-        _ => return None,
-    };
-    let nam: i64 = p[3].parse().ok()?;
-    let gio: Vec<i64> = p[4]
-        .split(':')
-        .map(|x| x.parse::<i64>().ok())
-        .collect::<Option<Vec<_>>>()?;
-    if !(1..=31).contains(&ngay)
-        || gio.len() != 3
-        || !(0..24).contains(&gio[0])
-        || !(0..60).contains(&gio[1])
-        || !(0..61).contains(&gio[2])
-    {
-        return None;
-    }
-    // Số ngày từ 1970-01-01 theo lịch Gregorian (thuật toán days-from-civil).
-    let nam_adj = if thang <= 2 { nam - 1 } else { nam };
-    let ky = if nam_adj >= 0 { nam_adj } else { nam_adj - 399 } / 400;
-    let nam_ky = nam_adj - ky * 400;
-    let thang_adj = if thang > 2 { thang - 3 } else { thang + 9 };
-    let ngay_nam = (153 * thang_adj + 2) / 5 + ngay - 1;
-    let ngay_ky = nam_ky * 365 + nam_ky / 4 - nam_ky / 100 + ngay_nam;
-    let so_ngay = ky * 146_097 + ngay_ky - 719_468;
-    let epoch = so_ngay as f64 * 86_400.0 + (gio[0] * 3600 + gio[1] * 60 + gio[2]) as f64;
-    Some((epoch - now_epoch).clamp(1.0, NGHI_429_TRAN))
-}
-
-/// Khoá dính phiên phải thuộc về chủ thể đã xác thực: hai khoá API khác nhau
-/// mở cùng một lời chào không được dùng chung tuyến đã dính. Không có tiêu đề
-/// xác thực ổn định thì tắt dính phiên thay vì dùng khoá chung.
-fn khoa_phien_theo_chu_the(khoa: Option<String>, headers: &HeaderMap) -> Option<String> {
-    let khoa = khoa?;
-    let xac_thuc = headers
-        .get(header::AUTHORIZATION)
-        .or_else(|| headers.get("x-api-key"))
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    Some(sha256_hex(format!("{xac_thuc}\0{khoa}").as_bytes()))
-}
-
-#[cfg(test)]
-mod kiem_g086 {
-    use super::*;
-
-    #[test]
-    fn retry_after_dang_ngay_http_va_so_am() {
-        // Wed, 21 Oct 2015 07:28:00 GMT = epoch 1445412480.
-        let now = 1_445_412_480.0 - 300.0;
-        assert_eq!(
-            doc_retry_after_tai(Some("Wed, 21 Oct 2015 07:28:00 GMT"), now),
-            300.0
-        );
-        assert_eq!(doc_retry_after_tai(Some("-10"), now), NGHI_429_MAC_DINH);
-        assert_eq!(doc_retry_after_tai(Some("hong"), now), NGHI_429_MAC_DINH);
-        assert_eq!(doc_retry_after_tai(Some("120"), now), 120.0);
-        assert_eq!(doc_retry_after_tai(Some("99999"), now), NGHI_429_TRAN);
-    }
-
-    #[test]
-    fn khoa_phien_khac_chu_the_thi_khac_nhau() {
-        let mut a = HeaderMap::new();
-        a.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer khoa-a"));
-        let mut b = HeaderMap::new();
-        b.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer khoa-b"));
-        let khoa = || Some("cung-loi-chao".to_string());
-        assert_ne!(khoa_phien_theo_chu_the(khoa(), &a), khoa_phien_theo_chu_the(khoa(), &b));
-        assert_eq!(khoa_phien_theo_chu_the(khoa(), &a), khoa_phien_theo_chu_the(khoa(), &a));
-        assert_eq!(khoa_phien_theo_chu_the(khoa(), &HeaderMap::new()), None);
-    }
-
-    #[test]
-    fn ten_goi_y_la_ten_danh_rieng() {
-        assert!(TEN_DANH_RIENG.contains(&"goi-y"));
-    }
-
-    #[test]
-    fn combo_json_hong_la_loi_toan_tep() {
-        let thu_muc = std::env::temp_dir().join(format!("w2a-combo-hong-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&thu_muc);
-        fs::create_dir_all(&thu_muc).unwrap();
-        fs::write(thu_muc.join("combo.json"), "{hong").unwrap();
-        let (tat_ca, hong) = doc_tat_ca_hop_le(&thu_muc);
-        assert!(tat_ca.is_empty());
-        assert_eq!(hong, usize::MAX);
-        let _ = fs::remove_dir_all(&thu_muc);
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() => v.clamp(1.0, NGHI_429_TRAN),
+        _ => NGHI_429_MAC_DINH,
     }
 }
 
@@ -947,9 +826,7 @@ fn doc_tat_ca_hop_le(data_dir: &Path) -> (BTreeMap<String, MucCombo>, usize) {
         Ok(m) => m,
         Err(e) => {
             tracing::warn!(loi = %e, "combo.json không đọc được, coi như chưa có combo");
-            // Lỗi toàn tệp, khác mục hỏng lẻ: nơi gọi phải trả 500 chứ không
-            // được coi như chưa có combo nào.
-            return (BTreeMap::new(), usize::MAX);
+            return (BTreeMap::new(), 1_usize);
         }
     };
     let mut ra = BTreeMap::new();
@@ -1036,14 +913,6 @@ async fn dispatch_goc(State(state): State<AppState>, req: Request) -> Response {
         return loi_405("/api/combo", req.method(), "GET");
     }
     let (tat_ca, hong) = doc_tat_ca_hop_le(&state.cau_hinh.data_dir);
-    if hong == usize::MAX {
-        return loi_no_store(LoiApi::new(
-            500_u16,
-            "Không đọc được combo.json".to_string(),
-            Some("api_error"),
-            Some("internal_error"),
-        ));
-    }
     let combos: Vec<Value> = tat_ca.values().map(combo_to_json).collect();
     json_no_store(json!({
         "combos": combos,
@@ -1943,12 +1812,6 @@ pub(super) async fn chay_buoc(
                 continue;
             }
         };
-        // Cùng điều kiện lúc lưu báo «model_khong_co» trong bo_qua: model
-        // không còn trong sổ của module thì không đưa vào hàng thử.
-        if model_co_trong_so(snap, &mod_id, tien_to.as_deref(), &model) == Some(false) {
-            ly_do.push(format!("bước {so_buoc}: model_khong_co"));
-            continue;
-        }
         if let Some((cung_cap, _)) = snap.kha_nang_module(&mod_id) {
             let co_refs: Vec<&str> = cung_cap.iter().map(String::as_str).collect();
             if kiem_kha_nang(&co_refs, &mod_id, viec.ten, &[viec.ma]).is_err() {
@@ -2015,11 +1878,7 @@ pub(super) async fn chay_buoc(
 
     let x_user = headers.get("x-user").and_then(|v| v.to_str().ok());
     // Lượt phụ của combo code (tên có «#») mỗi lần một nội dung: dính phiên chỉ đẩy phiên của người khác ra.
-    let khoa_phien = if ten.contains('#') {
-        None
-    } else {
-        khoa_phien_theo_chu_the(BoDinhPhien::lay_khoa_phien(&than, x_user), headers)
-    };
+    let khoa_phien = if ten.contains('#') { None } else { BoDinhPhien::lay_khoa_phien(&than, x_user) };
     let cb_state = &state.quan_tri.combo;
 
     // Xếp thứ tự: tốt (kèm bước dính lên đầu) → hạ bậc → cầu chì mở/đang thăm dò.
@@ -2096,38 +1955,34 @@ pub(super) async fn chay_buoc(
         idx += 1_usize;
 
         let mut tham_do_guard: Option<GiuThamDo<'_>> = None;
-        // Mọi bước đều phải chiếm cầu chì ngay trước khi gọi, kể cả bước xếp
-        // cuối vì đang mở hoặc đang có lượt thăm dò khác chạy.
-        let kq_chiem =
-            giu(&cb_state.cau_chi).chiem(&b.module, viec.ma, Instant::now(), nghi_giay);
-        match kq_chiem {
-            None => {
-                if !b.cuoi {
+        if !b.cuoi {
+            let kq_chiem =
+                giu(&cb_state.cau_chi).chiem(&b.module, viec.ma, Instant::now(), nghi_giay);
+            match kq_chiem {
+                None => {
                     b.cuoi = true;
                     hang.push(b);
-                } else if idx >= hang.len() && loi_cuoi.is_none() && loi_400.is_none() {
-                    return loi_khong_con_buoc(ten, &ly_do, viec);
+                    continue;
                 }
-                continue;
-            }
-            Some((kind, vua_nua_mo)) => {
-                if kind == "tham_do" {
-                    tham_do_guard = Some(GiuThamDo::moi(
-                        &cb_state.cau_chi,
-                        b.module.clone(),
-                        viec.ma,
-                    ));
-                }
-                if vua_nua_mo {
-                    ghi_log_combo(
-                        state,
-                        "thong_tin",
-                        &format!("Cầu chì NỬA MỞ cho ({}, {})", b.module, viec.ma),
-                        &[
-                            ("module", Value::String(b.module.clone())),
-                            ("viec", Value::String(viec.ma.to_string())),
-                        ],
-                    );
+                Some((kind, vua_nua_mo)) => {
+                    if kind == "tham_do" {
+                        tham_do_guard = Some(GiuThamDo::moi(
+                            &cb_state.cau_chi,
+                            b.module.clone(),
+                            viec.ma,
+                        ));
+                    }
+                    if vua_nua_mo {
+                        ghi_log_combo(
+                            state,
+                            "thong_tin",
+                            &format!("Cầu chì NỬA MỞ cho ({}, {})", b.module, viec.ma),
+                            &[
+                                ("module", Value::String(b.module.clone())),
+                                ("viec", Value::String(viec.ma.to_string())),
+                            ],
+                        );
+                    }
                 }
             }
         }
