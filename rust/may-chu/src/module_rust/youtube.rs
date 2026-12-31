@@ -197,7 +197,10 @@ impl YouTube {
             if !dung {
                 return Err(format!("«{}» không phải loa hay tivi.", sach(l, 80)));
             }
-            let kiem = self.nha.kiem_lenh(&loa.ma_thiet_bi(l), "phat", &Map::new()).await;
+            let mut kiem = self.nha.kiem_thiet_bi(&loa.ma_thiet_bi(l)).await;
+            if kiem.is_ok() && !loa.xem(l).await.is_some_and(|x| x.nhan_bai) {
+                kiem = Err("loa không nhận bài gửi tới".into());
+            }
             kiem.map_err(|e| format!("Chưa phát ra «{l}» được: {e}."))?;
         }
         Ok(loa)
