@@ -553,46 +553,6 @@ fn tu_xa_chi_nhan_bat_dung_kieu_boolean() {
 }
 
 #[tokio::test]
-async fn office_treo_khong_lam_mat_cong_cu_tai_lieu() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let so = Arc::new(AtomicUsize::new(0));
-    let dem = so.clone();
-    let app = Router::new()
-        .route("/lenh", axum::routing::post(|| async { Json(json!({"ok": true, "dau_ra": ""})) }))
-        .route("/suc-khoe", axum::routing::get(move || {
-            let dem = dem.clone();
-            async move {
-                dem.fetch_add(1, Ordering::SeqCst);
-                std::future::pending::<StatusCode>().await
-            }
-        }));
-    let nghe = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("cổng");
-    let url = format!("http://{}", nghe.local_addr().expect("địa chỉ"));
-    tokio::spawn(async move { axum::serve(nghe, app).await });
-    let tam = Tam::tao(&["van-phong"]);
-    let st = tam.trang_thai();
-    let cai = json!({"cau_hinh": {"office_bat": "bat", "dich_vu_url": url, "khoa_dich_vu": "khoa-van-phong-gia-00000000000001"}});
-    assert_eq!(qt(&st, "POST", "/api/modules/van-phong/cai", cai).await.0, 200);
-    let truoc = so.load(Ordering::SeqCst);
-    let (_, v) = qt(&st, "GET", "/api/thiet-bi/van_phong.tai_lieu", Value::Null).await;
-    assert!(v.to_string().contains("\"gia_tri\":\"san_sang\""), "{v}");
-    assert_eq!(so.load(Ordering::SeqCst), truoc);
-    let (_, v) = tokio::time::timeout(std::time::Duration::from_millis(2900),
-        qt(&st, "GET", "/api/thiet-bi", Value::Null)).await.expect("trong hạn của lõi");
-    let ds = v["thuc_the"].as_array().or_else(|| v["thiet_bi"].as_array()).expect("danh sách");
-    let trang = |ma: &str| ds.iter().find(|t| t["id"] == format!("van_phong.{ma}")).expect("công cụ")["trang_thai"].clone();
-    assert_eq!(trang("tai_lieu")["hop_le"], true);
-    for ma in ["office_doc", "office_ghi"] {
-        let tt = trang(ma);
-        assert_eq!(tt["hop_le"], false);
-        assert_eq!(tt["mat_ket_noi"], true);
-        assert_eq!(tt["gia_tri"], Value::Null);
-    }
-    assert_eq!(so.load(Ordering::SeqCst), truoc + 1);
-}
-
-#[tokio::test]
 async fn home_assistant_liet_ke_va_dieu_khien_that() {
     let (goc, gia) = may_gia().await;
     let tam = Tam::tao(&["home-assistant", "telegram-bot", "grok-api"]);

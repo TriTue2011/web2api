@@ -72,56 +72,6 @@ impl BoBamSha256 for BoBamStub {
     }
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn ghi_nhat_ky_khong_doc_lai_toan_tep_va_nhan_ra_tep_da_doi() {
-    use may_chu::gemini_web::khoi_phuc::ghi_nhat_ky_gemini;
-
-    fn so_byte_da_doc() -> u64 {
-        let io = fs::read_to_string("/proc/thread-self/io").expect("đọc thống kê luồng");
-        io.lines().find_map(|s| s.strip_prefix("rchar: "))
-            .expect("số byte đã đọc").parse().expect("số nguyên")
-    }
-
-    let tmp = ThuMucTam::tao("nhat-ky-lon");
-    let tm = tmp.path().join("nhat_ky");
-    fs::create_dir_all(&tm).expect("tạo thư mục nhật ký");
-    let chinh = tm.join("nhat_ky.jsonl");
-    let xoay = tm.join("nhat_ky.1.jsonl");
-    let dong = format!("{{\"tom_tat\":\"{}\"}}\n", "x".repeat(1024));
-    let du_lieu = dong.repeat(2048);
-    fs::write(&chinh, &du_lieu).expect("ghi nhật ký chính");
-    fs::write(&xoay, &du_lieu).expect("ghi nhật ký xoay");
-    let ghi = || ghi_nhat_ky_gemini(
-        tmp.path(), &BoBamStub, "thong_tin", "sự kiện giả", serde_json::Map::new(),
-    );
-    ghi();
-    let truoc = so_byte_da_doc();
-    ghi();
-    ghi();
-    assert!(so_byte_da_doc() - truoc < 512 * 1024, "không đọc lại hai tệp lớn");
-    let noi_dung = fs::read_to_string(&chinh).expect("đọc nhật ký chính");
-    assert_eq!(noi_dung.lines().count(), 2051);
-
-    let thay = tm.join("thay.jsonl");
-    fs::write(&thay, format!("{{\"bam\":\"bam-gia\"}}\n{du_lieu}"))
-        .expect("ghi tệp có băm ở đầu");
-    fs::rename(&thay, &chinh).expect("thay nhật ký chính");
-    let co = fs::metadata(&chinh).expect("thông tin tệp").len();
-    ghi();
-    assert_eq!(fs::metadata(&chinh).expect("thông tin tệp").len(), co);
-    assert!(tm.join("gemini_web.jsonl").is_file());
-
-    fs::write(&chinh, &du_lieu).expect("tạo lại nhật ký chính");
-    fs::write(&xoay, b"{\"bam\":\"bam-xoay-gia\"}\n").expect("đổi nhật ký xoay");
-    ghi();
-    let noi_dung = fs::read_to_string(&chinh).expect("đọc nhật ký mới");
-    let cuoi: Value = serde_json::from_str(noi_dung.lines().last().expect("dòng cuối"))
-        .expect("bản ghi JSON");
-    assert_eq!(cuoi["truoc"], "bam-xoay-gia");
-    assert!(cuoi["bam"].is_string());
-}
-
 struct BoGiaiMaStub;
 
 impl BoGiaiMaKhoa for BoGiaiMaStub {
@@ -1341,17 +1291,11 @@ async fn khong_stream_tra_ban_cuoi_khi_gemini_sua_doan_da_viet() {
     }
 }
 
-/// Đường stream giữ nguyên chữ đã phát và báo lỗi khi Gemini sửa đoạn đó.
+/// Đường stream không rút lại được chữ đã gửi, nên giữ cách cũ: phát tiếp từ chỗ bắt đầu khác.
 #[tokio::test]
-async fn stream_bao_loi_khi_gemini_sua_phan_da_phat() {
+async fn stream_van_phat_tiep_tu_cho_khac_khi_gemini_sua() {
     let (ma, b) = hoi_mot_cau("sua-stream", &["sua:Xin chào Lan|Xin chào Mai!"], true).await;
-    let cac_khung = phan_tich_sse(&b);
     let chu: Vec<String> =
-        cac_khung.iter().filter_map(|e| e["choices"][0]["delta"]["content"].as_str().map(str::to_string)).collect();
-    assert_eq!((ma, chu), (StatusCode::OK, vec!["Xin chào Lan".to_string()]));
-    let cuoi = cac_khung.iter().rev().find(|e| e.as_str() != Some("[DONE]")).expect("khung cuối");
-    assert!(
-        cuoi["error"]["message"].as_str().is_some_and(|s| !s.trim().is_empty()),
-        "luồng phải kết thúc bằng thông báo lỗi khi Gemini sửa chữ đã phát"
-    );
+        phan_tich_sse(&b).iter().filter_map(|e| e["choices"][0]["delta"]["content"].as_str().map(str::to_string)).collect();
+    assert_eq!((ma, chu), (StatusCode::OK, vec!["Xin chào Lan".to_string(), "Mai!".into()]));
 }

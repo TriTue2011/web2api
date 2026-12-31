@@ -1175,7 +1175,7 @@ async def api_auto_login(req: AutoLoginReq, request: Request) -> dict[str, Any]:
     # nó với chuỗi rỗng là xoá mất mật khẩu đã lưu — mà form giờ luôn rỗng sau
     # khi chọn một tài khoản có sẵn.
     if req.email.strip() and str(req.password or "").strip():
-        try: save_account(req.email, req.password, req.totp_secret or None, None)
+        try: save_account(req.email, req.password, req.totp_secret, "")
         except Exception: pass
     return {
         **session.to_dict(),
@@ -1639,7 +1639,7 @@ async def api_gemini_web_onboard(req: GeminiWebOnboardReq, request: Request) -> 
         totp_secret=hat_giong, prefer_method=prefer, lien_ket_url=req.lien_ket_url,
     )
     if req.email.strip() and str(req.password or "").strip():
-        try: save_account(req.email, req.password, req.totp_secret or None, None)
+        try: save_account(req.email, req.password, req.totp_secret, "")
         except Exception: pass
     return {
         **session.to_dict(),
@@ -1751,7 +1751,7 @@ async def api_openai_native_onboard(req: OpenAIOnboardReq, request: Request) -> 
         try:
             # Kho RIÊNG: mật khẩu ở đây là mật khẩu của chính OpenAI. Ghi chung
             # kho Google là đè mất mật khẩu Google của cùng địa chỉ email đó.
-            save_account(req.email, req.password, req.totp_secret or None, None, LOAI_OPENAI)
+            save_account(req.email, req.password, req.totp_secret, "", LOAI_OPENAI)
         except Exception:
             pass
     return {
@@ -1805,7 +1805,7 @@ async def api_claude_web_onboard(req: ClaudeWebOnboardReq, request: Request) -> 
     )
     # Chỉ lưu credential khi có email thực, tránh ghi đè rác vào DB
     if req.email.strip() and req.password.strip():
-        try: save_account(req.email, req.password, req.totp_secret or None, None)
+        try: save_account(req.email, req.password, req.totp_secret, "")
         except Exception: pass
     return {
         **session.to_dict(),
@@ -1894,7 +1894,7 @@ async def api_grok_web_onboard(req: GrokWebOnboardReq, request: Request) -> dict
         lien_ket_url=req.lien_ket_url,
     )
     if qua_google and req.email.strip() and req.password.strip():
-        try: save_account(req.email, req.password, req.totp_secret or None, None)
+        try: save_account(req.email, req.password, req.totp_secret, "")
         except Exception: pass
     return {
         **session.to_dict(),
@@ -2350,7 +2350,7 @@ async def api_chatgpt_onboard(req: ChatGPTOnboardReq) -> dict[str, Any]:
         lien_ket_url=req.lien_ket_url,
     )
     if req.email.strip() and str(req.password or "").strip():
-        try: save_account(req.email, req.password, req.totp_secret or None, None)
+        try: save_account(req.email, req.password, req.totp_secret, "")
         except Exception: pass
     return {
         **session.to_dict(),
@@ -2896,8 +2896,7 @@ async def api_accounts_save(req: SaveAccountReq) -> dict[str, Any]:
     if "@" not in email:
         email = f"{email}@gmail.com"
         
-    # Bỏ trống mã hai lớp hay nhãn là giữ cái đang lưu; muốn xoá mã thì dùng PUT …/totp.
-    return save_account(email, req.password, req.totp_secret or None, req.label or None, req.loai)
+    return save_account(email, req.password, req.totp_secret, req.label, req.loai)
 
 
 @app.delete("/v1/accounts/saved/{email}", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
