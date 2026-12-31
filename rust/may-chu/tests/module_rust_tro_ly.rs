@@ -769,6 +769,19 @@ async fn cau_quen_lam_ngay_khong_hoi_ai_va_noi_sai_thi_thoi() {
 }
 
 #[tokio::test]
+async fn loi_dan_rieng_chi_dung_khi_chu_nha_nhan() {
+    let c = Canh::dung(json!({"loi_dan": "Dặn chung.", "loi_dan_chu": "Dặn riêng chủ."}), |_, _| json!({"tra_loi": "chào"})).await;
+    for (ai, co) in [("chu", true), ("me", false)] {
+        let truoc = c.ai.so();
+        c.nhan(ai, "kể chuyện vui đi").await;
+        assert_eq!(c.ai.so(), truoc + 1, "{ai}");
+        let thay = c.ai.cuoi();
+        assert!(thay.contains("Dặn chung."), "{ai}");
+        assert_eq!(thay.contains("Dặn riêng chủ."), co, "{ai}");
+    }
+}
+
+#[tokio::test]
 async fn cau_ro_lam_ngay_tu_lan_dau_va_doc_lai_trang_thai() {
     let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "đã hỏi AI"})).await;
     for (cau, viec, nhan, gia_tri) in [

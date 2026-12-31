@@ -276,6 +276,11 @@ pub struct TrangThaiThietBi {
     khoa_ghi: Mutex<()>,
 }
 
+/// Giây chờ tới khi mốc cũ nhất ra khỏi cửa sổ phút, làm tròn lên để thử lại đúng lúc báo không còn bị giữ.
+fn giay_cho_phut(da_qua: f64) -> u64 {
+    (60.0 - da_qua).ceil().max(1.0) as u64
+}
+
 impl TrangThaiThietBi {
     pub fn moi() -> Self {
         Self::default()
@@ -359,7 +364,7 @@ impl TrangThaiThietBi {
         if ds_phut.len() >= tran_phut {
             let cu_nhat = ds_phut[0];
             let da_qua = now.duration_since(cu_nhat).as_secs_f64();
-            let cho = (60.0 - da_qua).max(1.0) as u64;
+            let cho = giay_cho_phut(da_qua);
             return Err(LoiApi::new(
                 429_u16,
                 format!(
@@ -406,6 +411,14 @@ mod kiem_tan_suat {
             .phut
             .contains_key(&("khoa-cu".to_string(), "nha.den".to_string())));
         assert!(st.burst.contains_key("khoa-con-han"));
+    }
+
+    #[test]
+    fn retry_after_phut_lam_tron_len() {
+        // Mốc cũ nhất mới 31,4 giây: còn 28,6 giây, báo 28 thì thử lại vẫn bị giữ.
+        assert_eq!(giay_cho_phut(31.4), 29);
+        assert_eq!(giay_cho_phut(59.0), 1);
+        assert_eq!(giay_cho_phut(60.0), 1);
     }
 }
 

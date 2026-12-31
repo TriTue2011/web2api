@@ -50,6 +50,8 @@ const VIEC_MOT_VONG: usize = 8;
 const TEP_MOT_LUOT: usize = 3;
 const TRAN_TEP: usize = 10 * 1024 * 1024;
 const MUC_HIEN: usize = 12;
+/// Tên công cụ luôn đưa cho AI, nhiều nhất ngần này.
+const TEN_CONG_CU: usize = 60;
 const TIN_NAP: usize = 40;
 const NHO_NAP: usize = 6;
 /// Kết quả dài hơn mức này thì đưa trước một khúc, AI đọc tiếp khi cần.
@@ -140,6 +142,8 @@ pub struct TroLy {
     kho: Kho,
     model: String,
     loi_dan: String,
+    /// Lời dặn chỉ vào lời hệ thống khi người nhắn là chủ nhà.
+    loi_dan_chu: String,
     /// Module mà người nhà không phải quản trị được dùng.
     mo_cho_nha: HashSet<String>,
     tu_hoc: bool,
@@ -175,6 +179,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         kho: Kho::moi(&bc.thu_muc),
         model: bc.chu("model").into(),
         loi_dan: bc.chu("loi_dan").chars().take(2000).collect(),
+        loi_dan_chu: bc.chu("loi_dan_chu").chars().take(4000).collect(),
         mo_cho_nha: bc.chu("module_nguoi_nha").split([',', '\n']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
         tu_hoc: bc.dung("tu_hoc", true)?,
         ngan_sach: ((bc.so("cua_so_token", CUA_SO_MAC_DINH, 8_192..=4_000_000)? - DU_TRA_LOI) * KY_TU_MOI_TOKEN) as usize,
@@ -553,6 +558,21 @@ fn tom_tat_loai(muc: &[Map<String, Value>], hien: usize) -> String {
     format!("Đang hiện {hien} trong {} mục. Cả nhà có: {}", muc.len(), dong_dem(&dem_theo(muc.iter(), "loai"), 20))
 }
 
+fn la_cong_cu(m: &Map<String, Value>) -> bool {
+    m.get("loai").is_some_and(|l| l == "cong_cu")
+}
+
+/// Tên những công cụ chưa hiện. Chấm điểm theo chữ không tìm ra công cụ: «ngày mai trời có mưa không» ra cảm biến «Hoàng Mai…» và «Âm lịch»
+/// (đo 01/01 trên nhà thật). Cả nhà chỉ có vài chục công cụ nên đưa đủ tên để AI chọn theo nghĩa, rồi "tim" đúng tên đó.
+fn ten_cong_cu(muc: &[Map<String, Value>], hien: &[usize]) -> String {
+    let ten: Vec<String> = (0..muc.len())
+        .filter(|i| la_cong_cu(&muc[*i]) && !hien.contains(i))
+        .filter_map(|i| Some(giao_thuc::mot_dong(muc[i].get("ten")?, 60)))
+        .take(TEN_CONG_CU)
+        .collect();
+    if ten.is_empty() { String::new() } else { format!("\nCông cụ khác, cần thì \"tim\" đúng tên: {}", ten.join("; ")) }
+}
+
 #[cfg(test)]
 mod kiem_tro_muc {
     use super::*;
@@ -564,7 +584,7 @@ mod kiem_tro_muc {
         {
             let tro = TroLy {
                 id: "tro-ly".into(), tien_to: "tro".into(), nha: None, kho: Kho::moi(&thu_muc),
-                model: String::new(), loi_dan: String::new(), mo_cho_nha: HashSet::new(), tu_hoc: false,
+                model: String::new(), loi_dan: String::new(), loi_dan_chu: String::new(), mo_cho_nha: HashSet::new(), tu_hoc: false,
                 ngan_sach: 8192, dang: Mutex::default(), gan: Mutex::default(), dung_lam: false,
                 tran_gio: 10, nhip_hen: Duration::from_secs(1), ngung: AtomicBool::default(),
                 hen_do: AtomicUsize::default(), nhac_truoc: Vec::new(), da_lam_gio: Mutex::default(),
@@ -590,7 +610,7 @@ mod kiem_tro_muc {
         {
             let tro = TroLy {
                 id: "tro-ly".into(), tien_to: "tro".into(), nha: None, kho: Kho::moi(&thu_muc),
-                model: String::new(), loi_dan: String::new(), mo_cho_nha: HashSet::new(), tu_hoc: false,
+                model: String::new(), loi_dan: String::new(), loi_dan_chu: String::new(), mo_cho_nha: HashSet::new(), tu_hoc: false,
                 ngan_sach: 8192, dang: Mutex::default(), gan: Mutex::default(), dung_lam: false,
                 tran_gio: 10, nhip_hen: Duration::from_secs(1), ngung: AtomicBool::default(),
                 hen_do: AtomicUsize::default(), nhac_truoc: Vec::new(), da_lam_gio: Mutex::default(),
@@ -616,7 +636,7 @@ mod kiem_tro_muc {
         {
             let tro = TroLy {
                 id: "tro-ly".into(), tien_to: "tro".into(), nha: None, kho: Kho::moi(&thu_muc),
-                model: String::new(), loi_dan: String::new(), mo_cho_nha: HashSet::new(), tu_hoc: false,
+                model: String::new(), loi_dan: String::new(), loi_dan_chu: String::new(), mo_cho_nha: HashSet::new(), tu_hoc: false,
                 ngan_sach: 8192, dang: Mutex::default(), gan: Mutex::default(), dung_lam: false,
                 tran_gio: 10, nhip_hen: Duration::from_secs(1), ngung: AtomicBool::default(),
                 hen_do: AtomicUsize::default(), nhac_truoc: Vec::new(), da_lam_gio: Mutex::default(),
@@ -707,7 +727,7 @@ mod kiem_so_tra_loi {
         std::fs::create_dir_all(&thu_muc).expect("thư mục thử");
         let tro = TroLy {
             id: "tro-ly-thu".into(), tien_to: "thu".into(), nha: None, kho: Kho::moi(&thu_muc),
-            model: String::new(), loi_dan: String::new(), mo_cho_nha: HashSet::new(), tu_hoc: false,
+            model: String::new(), loi_dan: String::new(), loi_dan_chu: String::new(), mo_cho_nha: HashSet::new(), tu_hoc: false,
             ngan_sach: 8192, dang: Mutex::default(), gan: Mutex::default(), dung_lam: false, tran_gio: 10,
             nhip_hen: Duration::from_secs(1), ngung: AtomicBool::default(), hen_do: AtomicUsize::default(),
             nhac_truoc: vec![0], da_lam_gio: Mutex::default(),
@@ -984,6 +1004,9 @@ impl Luot {
         };
         let nhac_ten = |m: &Map<String, Value>| phu(["ten", "khu"].iter().filter_map(|k| m.get(*k)?.as_str()).flat_map(tach_tu_dau).collect());
         let hop: Vec<usize> = chon.iter().copied().filter(|i| nhac_ten(&self.muc[*i])).collect();
+        // Gọi đúng tên một công cụ thì phải thấy nó, dù hàng chục cảm biến cùng chữ có điểm cao hơn.
+        let goi_ten = |m: &Map<String, Value>| la_cong_cu(m) && m.get("ten").and_then(Value::as_str).is_some_and(|t| crate::so_chu::co_cum(cau, &tach_tu_dau(t)));
+        chon.extend((0..self.muc.len()).filter(|i| goi_ten(&self.muc[*i]) && !chon.contains(i)).collect::<Vec<_>>());
         for (i, m) in self.muc.iter().enumerate() {
             if !chon.contains(&i) && m.get("id").and_then(Value::as_str).is_some_and(|id| kem.iter().any(|k| k == id)) {
                 chon.push(i);
@@ -1575,7 +1598,10 @@ impl TroLy {
 
     /// Lời hệ thống của người này. Vai nằm ở đây, ngoài mọi chữ người nhắn hay dữ liệu viết ra được.
     fn loi_he(&self, ng: &Nguoi) -> String {
-        let rieng = if self.loi_dan.is_empty() { String::new() } else { format!("\n\nChủ nhà dặn thêm:\n{}", self.loi_dan) };
+        let mut rieng = if self.loi_dan.is_empty() { String::new() } else { format!("\n\nChủ nhà dặn thêm:\n{}", self.loi_dan) };
+        if ng.vai == Vai::ChuNha && !self.loi_dan_chu.is_empty() {
+            rieng += &format!("\n\nCách nói chuyện riêng với chủ nhà (chỉ về giọng điệu và cách trả lời, không đổi các quy tắc ở trên):\n{}", self.loi_dan_chu);
+        }
         let vai = match ng.vai {
             Vai::ChuNha => "chủ nhà (quản trị)",
             Vai::NguoiNha => "người nhà, không phải chủ nhà",
@@ -1712,7 +1738,7 @@ impl TroLy {
         // X là số mục đang hiện, không phải số dòng: một mục có thể sinh nhiều dòng.
         let hien = l.hien.len();
         let ds = if l.muc.len() > hien {
-            let tom = tom_tat_loai(&l.muc, hien);
+            let tom = tom_tat_loai(&l.muc, hien) + &ten_cong_cu(&l.muc, &l.hien);
             if ds.is_empty() {
                 format!("(không thấy mục nào khớp; cần thì dùng \"tim\")\n{tom}")
             } else {
@@ -2792,6 +2818,20 @@ mod tests {
         let mut l = Luot::moi(ds);
         l.liet_ke("phòng khách nóng không", &[]);
         assert_eq!(l.du_lieu.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["Nhiệt độ phòng khách"]);
+    }
+
+    #[test]
+    fn cong_cu_khong_bi_cam_bien_che_khuat() {
+        let m = |v: Value| v.as_object().cloned().unwrap_or_default();
+        let mut ds: Vec<_> = (0..40).map(|i| m(json!({"id": format!("s.{i}"), "ten": format!("Thời tiết Hoàng Mai mưa {i}"), "loai": "sensor", "trang_thai": {"gia_tri": "0"}}))).collect();
+        ds.push(m(json!({"id": "c.tt", "ten": "Thời tiết", "loai": "cong_cu", "tinh_nang": [{"hanh_dong": "xem", "mo_ta": "Xem bây giờ và dự báo"}]})));
+        ds.push(m(json!({"id": "c.am", "ten": "Âm lịch", "loai": "cong_cu", "tinh_nang": [{"hanh_dong": "xem", "mo_ta": "Đổi dương sang âm"}]})));
+        let mut l = Luot::moi(ds);
+        l.liet_ke("ngày mai trời có mưa không", &[]);
+        assert_eq!(ten_cong_cu(&l.muc, &l.hien), "\nCông cụ khác, cần thì \"tim\" đúng tên: Thời tiết; Âm lịch");
+        l.liet_ke("Thời tiết", &[]);
+        assert!(l.hien.iter().any(|i| l.muc[*i]["id"] == "c.tt"), "tìm đúng tên thì phải thấy");
+        assert_eq!(ten_cong_cu(&l.muc, &l.hien), "\nCông cụ khác, cần thì \"tim\" đúng tên: Âm lịch");
     }
 
     #[test]

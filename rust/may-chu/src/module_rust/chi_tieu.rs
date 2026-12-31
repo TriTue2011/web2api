@@ -881,6 +881,9 @@ impl<'a> So<'a> {
     }
 
     fn sua_hu(&self, id: i64, ts: &Map<String, Value>) -> Kq<Value> {
+        if !["ten", "ty_le", "thu_tu", "thu_tu_bu", "thu_tu_dac_biet"].iter().any(|k| ts.contains_key(*k)) {
+            return hong("Không có gì để sửa.");
+        }
         let ten = ts.get("ten").map(|t| self.ten_hu(t, Some(id))).transpose()?;
         let so = |k: &str| ts.get(k).and_then(Value::as_i64);
         let sua = self.tx.execute(

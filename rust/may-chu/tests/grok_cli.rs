@@ -96,7 +96,10 @@ for dong in sys.stdin:
     elif m == "_x.ai/billing":
         if os.path.exists(os.path.join(goc, "khong-moc")):
             gui(id=i, result={"config": {}, "subscription_tier": "Free"}); continue
-        gui(id=i, result={"config": {"currentPeriod": {"start": "2026-12-22T03:02:26Z", "end": "2099-12-29T03:02:26Z"}}, "subscription_tier": "Free"})
+        cfg = {"currentPeriod": {"start": "2026-12-22T03:02:26Z", "end": "2099-12-29T03:02:26Z"}}
+        tep_pct = os.path.join(goc, "phan-tram")
+        if os.path.exists(tep_pct): cfg["creditUsagePercent"] = float(open(tep_pct).read())
+        gui(id=i, result={"config": cfg, "subscription_tier": "Free"})
 "#;
 
 struct May {
@@ -222,6 +225,47 @@ impl May {
         let tk = v["tai_khoan"].as_array().expect("tài khoản").iter().find(|t| t.to_string().contains(id)).expect("có tài khoản").clone();
         tk["duong"].as_array().expect("đường").iter().find(|d| d["dich"] == "cli").cloned().unwrap_or(Value::Null)
     }
+}
+
+#[tokio::test]
+async fn do_lai_han_muc_qua_api_thay_so_moi() {
+    let m = May::moi();
+    let id = m.them("do").await;
+    // Số mới chỉ xuất hiện sau khi đo lại qua đường API thật.
+    fs::write(m.goc.join("bin/phan-tram"), "42.5").expect("phần trăm");
+    let (ma, v) = m.api(Method::POST, &format!("/api/tai-khoan/da-luu/{id}/chi-tiet/lam-moi"), json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(v.to_string().contains("42.5"), "{v}");
+}
+
+#[tokio::test]
+async fn do_lai_khi_dang_chat_khong_mo_tien_trinh_thu_hai() {
+    let m = May::moi();
+    let id = m.them("giu").await;
+    let app = m.app.clone();
+    let chat = tokio::spawn(async move {
+        let req = Request::builder().method(Method::POST).uri("/v1/chat/completions")
+            .header("Host", "testserver").header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {KHOA_QT}"))
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1234))))
+            .body(Body::from(json!({"model": "grok-cli/grok-4.7", "messages": [{"role": "user", "content": "hỏi"}]}).to_string()))
+            .expect("req");
+        app.oneshot(req).await.expect("resp").status().as_u16()
+    });
+    for _ in 0..100 {
+        if m.so().iter().any(|d| d["dang_giu"] == true) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(m.so().iter().any(|d| d["dang_giu"] == true), "lượt chat chưa giữ tài khoản");
+    let so_phien = m.so().iter().filter(|d| !d["phien"].is_null()).count();
+    let (ma, v) = m.api(Method::POST, &format!("/api/tai-khoan/da-luu/{id}/chi-tiet/lam-moi"), json!({})).await;
+    // Đang bận thì báo bận/lỗi đo, không mở thêm phiên cho cùng tài khoản.
+    assert!(ma == 502 || v.to_string().contains("đang bận"), "{ma} {v}");
+    assert_eq!(m.so().iter().filter(|d| !d["phien"].is_null()).count(), so_phien);
+    fs::write(m.goc.join("bin/tha"), "").expect("thả");
+    assert_eq!(chat.await.expect("chat"), 200);
 }
 
 #[tokio::test]

@@ -908,6 +908,20 @@ mod tests {
     }
 
     #[test]
+    fn hang_doi_day_thi_khong_bo_tin_chua_gui() {
+        let mut k = Kho::default();
+        for i in 0..HANG_DOI_TOI_DA {
+            k.xep(format!("tin {i}"), i as i64, None, 0);
+        }
+        assert!(k.du_cho(1).is_err());
+        k.cho_dien.push_back((vec!["tin điện".into()], 100));
+        k.xep_dien();
+        assert_eq!(k.hang_doi.len(), HANG_DOI_TOI_DA);
+        assert_eq!(k.hang_doi[0].van_ban, "tin 0");
+        assert_eq!(k.so_tin_dien_cho(), 1);
+    }
+
+    #[test]
     fn vang_nha_chi_khi_cam_bien_hien_dien_noi_vay() {
         let m = |loai: &str, lop: &str, g: &str| {
             json!({"id": "a", "ten": "A", "loai": loai, "thuoc_tinh": {"device_class": lop},
