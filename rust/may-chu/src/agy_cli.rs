@@ -1809,7 +1809,9 @@ impl LienKetTaiKhoan for AgyCli {
         let mut tt = self.khoa();
         tt.dang_noi.remove(&email);
         self.khoa_mo().remove(&email);
-        let Some(i) = tt.cua(&email) else { return Ok(()) };
+        // Lần gỡ trước hỏng giữa chừng thì tài khoản đã thôi dùng nhưng còn trên đĩa: xoá lại phải làm nốt.
+        let da_bo = |t: &TaiKhoan| t.quan_ly && t.email.eq_ignore_ascii_case(&email);
+        let Some(i) = tt.cua(&email).or_else(|| tt.tk.iter().rposition(da_bo)) else { return Ok(()) };
         tt.tk[i].bo = true;
         // Lưu danh sách và xoá phiên độc lập: một việc hỏng vẫn làm việc kia, vẫn thôi dùng trong bộ nhớ.
         let luu = self.luu(&tt).map_err(|_| "không lưu được danh sách khi gỡ tài khoản".to_string());
