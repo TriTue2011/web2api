@@ -20,10 +20,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-try:
-    import pyotp
-except ImportError:  # pragma: no cover - môi trường thiếu gói
-    pyotp = None  # type: ignore
+import pyotp
 
 from .auto_login import LoginSession
 from .browser_pool import ma_loi_ban, pool
@@ -114,37 +111,12 @@ async def _hien(page, chon: str) -> bool:
     return await loc.count() > 0 and await loc.is_visible()
 
 
-async def _da_vao(page, email: str = "", han_giay: float = 5.0, *, han_chung: bool = False) -> bool:
-    """Phiên muse.ai có đúng tài khoản được yêu cầu hay chưa, chờ tối đa han_giay."""
-    dich = (email or "").strip().lower()
-    if not dich or han_giay <= 0:
-        return False
+async def _da_vao(page) -> bool:
+    """Máy chủ muse.ai nhận phiên này hay chưa."""
     try:
-        do = page.evaluate(
-            """async () => {
-              const signal = AbortSignal.timeout(HAN_MS);
-              const r = await fetch('/api/session', {signal});
-              return [r.ok, r.ok ? await r.json() : null];
-            }""".replace("HAN_MS", str(int(han_giay * 1000))))
-        # Khi dò song song, _cho_buoc giữ hạn chung và huỷ cả hai lần dò.
-        ok, du_lieu = await do if han_chung else await asyncio.wait_for(do, han_giay)
-        if not ok or not isinstance(du_lieu, dict):
-            return False
-
-        def khop(gia_tri):
-            return isinstance(gia_tri, str) and gia_tri.strip().lower() == dich
-
-        # Chỉ user.email xác nhận danh tính; không nhận phiên có email mâu thuẫn.
-        nguoi_dung = du_lieu.get("user")
-        if not isinstance(nguoi_dung, dict) or not khop(nguoi_dung.get("email")):
-            return False
-        tai_khoan = du_lieu.get("account")
-        return all(x is None or khop(x) for x in (
-            du_lieu.get("email"),
-            tai_khoan.get("email") if isinstance(tai_khoan, dict) else None,
-        ))
+        return bool(await page.evaluate("async () => (await fetch('/api/session')).ok"))
     except Exception:
-        return False  # trang đang chuyển hướng hoặc máy chủ trả chậm quá hạn
+        return False  # trang đang chuyển hướng
 
 
 async def _gui_o(page, theo_doi: _TheoDoi, chon: str, gia_tri: str) -> None:
@@ -200,7 +172,7 @@ async def _cho_ma_nguoi_nhap(session: MuseWebLoginSession, page, theo_doi: _Theo
     han = time.time() + _CHO_MA_GIAY
     while time.time() < han and not session.pending_code:
         await asyncio.sleep(1.0)
-        if not session.pending_code and (theo_doi.moi.is_set() or await _da_vao(page, session.email)):
+        if not session.pending_code and (theo_doi.moi.is_set() or await _da_vao(page)):
             session.state = "running"
             return None
     ma, session.pending_code = session.pending_code or "", None
@@ -216,71 +188,23 @@ def _ket(session: MuseWebLoginSession, state: str, loi: str) -> None:
         session.completed_at = time.time()
 
 
-async def _cho_buoc(page, theo_doi: _TheoDoi, email: str = "") -> bool:
-    """Chờ trang trả lời bước vừa gửi. Trả True nếu đã vào đúng tài khoản."""
-    han = time.monotonic() + _CHO_BUOC_GIAY
-
-    async def do_sau_phan_hoi(*, han_chung: bool = False) -> bool:
-        while True:
-            con_lai = han - time.monotonic()
-            if con_lai <= 0:
-                return False
-            if await _da_vao(page, email, con_lai, han_chung=han_chung):
-                return True
-            if not theo_doi.ok or not theo_doi.du_lieu.get("redirect_to"):
-                return False
-            # Trang có thể chưa chuyển hướng xong khi phản hồi vừa tới.
-            await asyncio.sleep(min(0.5, max(0.0, han - time.monotonic())))
-
-    while True:
-        con_lai = han - time.monotonic()
-        if con_lai <= 0:
-            return False
+async def _cho_buoc(page, theo_doi: _TheoDoi) -> bool:
+    """Chờ trang trả lời bước vừa gửi. Trả True nếu đã vào được tài khoản."""
+    han = time.time() + _CHO_BUOC_GIAY
+    while time.time() < han:
         if theo_doi.moi.is_set():
-            return await do_sau_phan_hoi()
-        do_phien = asyncio.create_task(_da_vao(page, email, con_lai, han_chung=True))
-        phan_hoi = asyncio.create_task(theo_doi.moi.wait())
-        cac_lan_do = [do_phien]
-        try:
-            await asyncio.wait((do_phien, phan_hoi), timeout=con_lai,
-                               return_when=asyncio.FIRST_COMPLETED)
-            if do_phien.done() and do_phien.result():
-                return True
-            if theo_doi.moi.is_set():
-                con_lai = han - time.monotonic()
-                if con_lai <= 0:
-                    return False
-                # Giữ lần dò cũ: phiên đúng có thể về trước lần dò sau phản hồi.
-                cac_lan_do.append(asyncio.create_task(do_sau_phan_hoi(han_chung=True)))
-                dang_cho = set(cac_lan_do)
-                while dang_cho:
-                    xong, dang_cho = await asyncio.wait(
-                        dang_cho, timeout=han - time.monotonic(),
-                        return_when=asyncio.FIRST_COMPLETED)
-                    if not xong:
-                        return False
-                    if any(lan.result() for lan in xong):
-                        return True
-                return False
-        finally:
-            for lan in cac_lan_do:
-                lan.cancel()
-            phan_hoi.cancel()
-            await asyncio.gather(*cac_lan_do, phan_hoi, return_exceptions=True)
-        con_lai = han - time.monotonic()
-        if con_lai <= 0:
-            return False
-        try:
-            await asyncio.wait_for(theo_doi.moi.wait(), min(1.0, con_lai))
-        except asyncio.TimeoutError:
-            pass
+            break
+        if await _da_vao(page):
+            return True
+        await asyncio.sleep(1.0)
+    return await _da_vao(page)
 
 
 async def _dang_nhap(session: MuseWebLoginSession, page, password: str) -> bool:
     """Đi từng bước cho tới khi vào được tài khoản. Trả False khi đã ghi trạng thái dừng vào ``session``."""
     theo_doi = _TheoDoi(page)
     await page.goto(_NHA, wait_until="domcontentloaded", timeout=45_000)
-    if await _da_vao(page, session.email):
+    if await _da_vao(page):
         return True
     try:
         await page.locator(_O_LIEN_HE).first.wait_for(state="visible", timeout=20_000)
@@ -295,7 +219,7 @@ async def _dang_nhap(session: MuseWebLoginSession, page, password: str) -> bool:
     await _gui_o(page, theo_doi, _O_LIEN_HE, session.email)
 
     for _ in range(_TOI_DA_BUOC):
-        if await _cho_buoc(page, theo_doi, session.email):
+        if await _cho_buoc(page, theo_doi):
             return True
         if not theo_doi.moi.is_set():
             _ket(session, "need_manual", "muse.ai không trả lời bước vừa gửi. Mở màn hình trình duyệt để xem trang.")
@@ -322,7 +246,7 @@ async def _dang_nhap(session: MuseWebLoginSession, page, password: str) -> bool:
             ma = await _cho_ma_nguoi_nhap(session, page, theo_doi, "muse.ai đã gửi mã xác nhận về email hoặc điện thoại — nhập mã rồi bấm gửi.")
         elif buoc == "two_factor_required":
             hat_giong = (session.totp_secret or "").replace(" ", "")
-            if hat_giong and pyotp and await _chon_totp(page, theo_doi):
+            if hat_giong and await _chon_totp(page, theo_doi):
                 session.message = "Nhập mã xác minh 2 bước..."
                 ma = pyotp.TOTP(hat_giong).now()
             elif await _hien(page, _O_MA):

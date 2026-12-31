@@ -308,7 +308,6 @@ fn models_cong_bo(ds: &[TaiKhoanGemini]) -> Vec<ThongTinModel> {
             id: id_day_du(&m.model_name),
             nhan: Some(m.display_name),
             kha_nang: vec!["chat".to_string()],
-            muc: vec![],
         })
         .collect()
 }
@@ -422,90 +421,18 @@ async fn vong_nen_hoi_model(weak: Weak<GeminiWebLoi>) {
         let Some(loi) = weak.upgrade() else { break };
         let bao = Arc::clone(&loi.thong_bao_model);
         let _ = loi.hoi_model().await;
-        let (thieu, han_thu_lai) = {
-            let tam_dung = loi.tam_dung.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let thieu = {
             let ds = loi.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
-            let mut thieu = false;
-            let mut han_thu_lai = None;
-            for tk in ds.iter() {
-                if tk.phien.as_ref().is_some_and(|p| tam_dung.contains(&p.email.to_lowercase())) {
-                    continue;
-                }
-                if tk.trang_thai.la_san_sang() {
-                    thieu |= tk.models_kha_dung.is_empty();
-                } else if tk.trang_thai == TrangThaiTaiKhoan::ChuaXacThuc
-                    && let Some(han) = tk.nghi_den
-                {
-                    if han > Instant::now() {
-                        han_thu_lai = Some(han_thu_lai.map_or(han, |cu: Instant| cu.min(han)));
-                    } else {
-                        thieu = true;
-                    }
-                }
-            }
-            (thieu, han_thu_lai)
+            ds.iter().any(|tk| tk.trang_thai.la_san_sang() && tk.models_kha_dung.is_empty())
         };
         drop(loi);
-        let mut cho = if thieu { thu_lai } else { CHU_KY_HOI_MODEL };
-        if let Some(han) = han_thu_lai {
-            cho = cho.min(han.saturating_duration_since(Instant::now()));
-        }
+        let cho = if thieu { thu_lai } else { CHU_KY_HOI_MODEL };
         thu_lai = if thieu { (thu_lai * 2).min(Duration::from_secs(3600)) } else { THU_LAI_HOI_MODEL };
         tokio::select! {
             () = tokio::time::sleep(cho) => {}
             () = bao.notified() => thu_lai = THU_LAI_HOI_MODEL,
         }
     }
-}
-
-#[cfg(test)]
-fn tao_tep_cookie_gia() -> PathBuf {
-    use std::io::Write as _;
-    #[cfg(unix)]
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let path = std::env::temp_dir().join(format!("w2a-cookie-{}.txt", tao_uuid_v4_hoa()));
-    let mut mo = std::fs::OpenOptions::new();
-    mo.write(true).create_new(true);
-    #[cfg(unix)]
-    mo.mode(0o600);
-    let mut tep = mo.open(&path).expect("tạo tệp cookie giả");
-    tep.write_all(b"__Secure-1PSID=phien-gia; __Secure-1PSIDTS=thoi-gian-gia; SID=gia\n")
-        .expect("ghi tệp cookie giả");
-    path
-}
-
-#[cfg(test)]
-#[test]
-fn tep_cookie_ngoai_khong_bi_loi_kho_module_chan() {
-    let path = tao_tep_cookie_gia();
-    let mut cau_hinh = CauHinh::tu_tra_cuu(|_| None);
-    cau_hinh.gemini_cookies_file = Some(path.clone());
-    cau_hinh.gemini_bat_buoc_cookie_day_du = false;
-    let nha_cung_cap = GeminiWebProvider::khoi_tao_tu_kho(&cau_hinh, Err("Kho giả bị lỗi".into()));
-    std::fs::remove_file(path).expect("xoá tệp cookie giả");
-    assert!(nha_cung_cap.loi.loi_kho.is_none());
-    assert_eq!(nha_cung_cap.loi.thu_tu_tai_khoan(VIEC_CHAT).len(), 1);
-}
-
-#[cfg(test)]
-#[test]
-fn tep_cookie_ngoai_chi_nap_tai_khoan_ngoai_va_giu_tuy_chon_anh() {
-    let path = tao_tep_cookie_gia();
-    let mut cau_hinh = CauHinh::tu_tra_cuu(|_| None);
-    cau_hinh.gemini_cookies_file = Some(path.clone());
-    cau_hinh.gemini_bat_buoc_cookie_day_du = false;
-    let bi_mat = serde_json::json!({
-        "cookies": ["__Secure-1PSID=phien-trong-kho-gia; __Secure-1PSIDTS=thoi-gian-gia; SID=gia"],
-        "xoa_dau_anh": false
-    });
-    let nha_cung_cap = GeminiWebProvider::khoi_tao_tu_kho(&cau_hinh, Ok(Some(bi_mat)));
-    std::fs::remove_file(path).expect("xoá tệp cookie giả");
-    assert!(nha_cung_cap.loi.loi_kho.is_none());
-    let ds = nha_cung_cap.loi.thu_tu_tai_khoan(VIEC_CHAT);
-    assert_eq!(ds.len(), 1);
-    assert_eq!(ds[0].id_mo, tao_id_mo("phien-gia"));
-    assert!(!nha_cung_cap.loi.xoa_dau_anh);
 }
 
 impl GeminiWebProvider {
@@ -524,14 +451,6 @@ impl GeminiWebProvider {
         cau_hinh: &CauHinh,
         bo_giai_ma: &dyn BoGiaiMaKhoa,
     ) -> Self {
-        let bi_mat = kho::doc_bi_mat_module_json(cau_hinh, TIEN_TO, bo_giai_ma);
-        Self::khoi_tao_tu_kho(cau_hinh, bi_mat)
-    }
-
-    fn khoi_tao_tu_kho(
-        cau_hinh: &CauHinh,
-        bi_mat: Result<Option<Value>, String>,
-    ) -> Self {
         let co_file = cau_hinh.gemini_cookies_file.is_some();
         let co_data = kho::co_cau_hinh_module(&cau_hinh.data_dir, "gemini-web");
 
@@ -542,6 +461,7 @@ impl GeminiWebProvider {
         let mut xoa_dau_anh = true;
         let mut tu_dong = Map::new();
 
+        let bi_mat = kho::doc_bi_mat_module_json(cau_hinh, TIEN_TO, bo_giai_ma);
         if let Ok(Some(v)) = &bi_mat
             && let Some(p) = v["cookie_dang_nhap_tu_dong"].as_object()
         {
@@ -555,11 +475,11 @@ impl GeminiWebProvider {
                     loi_kho = Some(e);
                 }
             }
-        }
-        match bi_mat {
+        } else {
+            match bi_mat {
                 Ok(Some(val)) => {
                     if let Some(obj) = val.as_object() {
-                        if !co_file && let Some(arr) = obj.get("cookies").and_then(Value::as_array) {
+                        if let Some(arr) = obj.get("cookies").and_then(Value::as_array) {
                             for muc in arr {
                                 if let Some(s) = muc.as_str() {
                                     let trimmed = s.trim();
@@ -591,10 +511,9 @@ impl GeminiWebProvider {
                 Ok(None) => {}
                 Err(e) => {
                     tracing::warn!("gemini-web: không đọc được kho bí mật module");
-                    if !co_file {
-                        loi_kho = Some(e);
-                    }
+                    loi_kho = Some(e);
                 }
+            }
         }
 
         let tai_khoan: Vec<TaiKhoanGemini> = ds_cookie_tho
@@ -703,24 +622,6 @@ impl GeminiWebLoi {
             ds.iter().find(|tk| tk.so == so).and_then(|tk| tk.phien.as_ref().map(|p| p.email.clone()))
         };
         self.dang_tam_dung(email.as_deref())
-    }
-
-    /// Như `con_duoc_gui`, nhưng bị tạm dừng thì lưu cookie mới trước khi
-    /// trả lỗi, không bỏ mất cookie vừa cập nhật lúc chuẩn bị.
-    fn kiem_con_duoc_gui_giu_cookie(
-        &self,
-        tk: &BanSaoTaiKhoan,
-        cookies_cap_nhat: &BTreeMap<String, String>,
-    ) -> Result<(), LoiGeminiWeb> {
-        match self.con_duoc_gui(tk) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                if cookies_cap_nhat != &tk.cookies {
-                    self.luu_cookie_sau_loi_khong_xac_thuc(tk.idx, &tk.cookies, cookies_cap_nhat);
-                }
-                Err(e)
-            }
-        }
     }
 
     /// Các bước chuẩn bị (BotGuard, mở phiên, tải tệp) lâu nhiều giây: hỏi lại ngay trước khi gửi câu hỏi.
@@ -971,14 +872,10 @@ impl GeminiWebLoi {
             let tam_dung = self.tam_dung.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let ds = self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
             ds.iter()
+                .filter(|tk| tk.trang_thai.la_san_sang())
                 .filter(|tk| !tk.phien.as_ref().is_some_and(|p| tam_dung.contains(&p.email.to_lowercase())))
                 .filter(|tk| {
-                    if tk.trang_thai == TrangThaiTaiKhoan::ChuaXacThuc {
-                        return tk.nghi_den.is_some_and(|han| Instant::now() >= han);
-                    }
-                    tk.trang_thai.la_san_sang()
-                        && (tk.models_kha_dung.is_empty() || !tk.da_goi_user_status
-                            || tk.lay_model_cuoi.is_none_or(|l| l.elapsed() >= CHU_KY_HOI_MODEL))
+                    tk.models_kha_dung.is_empty() || !tk.da_goi_user_status || tk.lay_model_cuoi.is_none_or(|l| l.elapsed() >= CHU_KY_HOI_MODEL)
                 })
                 .map(|tk| (tk.so, tk.che_psid.clone(), tk.cookies.clone()))
                 .collect()
@@ -1004,9 +901,7 @@ impl GeminiWebLoi {
             .await;
             match kq {
                 Ok((snl, xoay, us)) => {
-                    // Hỏi model không phải phục vụ một lượt: chỉ cập nhật
-                    // phiên, giữ nguyên thời gian nghỉ (vd hết hạn mức).
-                    self.cap_nhat_phien(idx, Some(snl), None, &ban_goc, Some(ck), xoay.is_some(), xoay);
+                    self.danh_dau_thanh_cong(idx, Some(snl), None, &ban_goc, Some(ck), xoay.is_some(), xoay);
                     self.cap_nhat_ket_qua_user_status(idx, &us);
                     tracing::info!(tai_khoan = %che_psid, so_model = us.models.len(), trang_thai = ?us.trang_thai, "gemini-web: đã lấy danh sách model");
                     if !us.trang_thai.la_san_sang() {
@@ -1093,40 +988,15 @@ impl GeminiWebLoi {
     }
 
     fn cap_nhat_ket_qua_user_status(&self, idx: usize, kq: &KetQuaTrangThaiNguoiDung) {
-        let mut can_thong_bao = false;
-        {
-            let mut ds = self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(tk) = theo_so(&mut ds, idx) {
-                tk.models_kha_dung = kq.models.clone();
-                tk.lay_model_cuoi = Some(Instant::now());
-                tk.personal_context_disabled = kq.personal_context_disabled;
-                tk.da_goi_user_status = true;
-                if kq.trang_thai == TrangThaiTaiKhoan::SanSang {
-                    if !tk.trang_thai.la_san_sang() {
-                        tk.trang_thai = TrangThaiTaiKhoan::SanSang;
-                        // Giữ nghi_den: hết nghỉ mới thử lại, và vòng xoay
-                        // cookie phải được đánh thức khi tài khoản hồi lại.
-                        if tk.cau_hinh_xoay.is_some() {
-                            if tk.lan_xoay_tiep.is_none() {
-                                tk.lan_xoay_tiep =
-                                    Some(Instant::now() + Duration::from_secs(tk.khoang_xoay_giay));
-                            }
-                            can_thong_bao = true;
-                        }
-                    }
-                } else if kq.trang_thai == TrangThaiTaiKhoan::ChuaXacThuc {
-                    tk.trang_thai = TrangThaiTaiKhoan::ChuaXacThuc;
-                    tk.khoe = false;
-                    // Luôn đặt hạn thử lại, không để nghi_den trống.
-                    tk.nghi_den =
-                        Some(Instant::now() + Duration::from_secs(NGHI_XAC_THUC_GIAY));
-                } else {
-                    tk.trang_thai = kq.trang_thai;
-                }
+        let mut ds = self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tk) = theo_so(&mut ds, idx) {
+            tk.models_kha_dung = kq.models.clone();
+            tk.lay_model_cuoi = Some(Instant::now());
+            tk.personal_context_disabled = kq.personal_context_disabled;
+            tk.da_goi_user_status = true;
+            if kq.trang_thai != TrangThaiTaiKhoan::SanSang {
+                tk.trang_thai = kq.trang_thai;
             }
-        }
-        if can_thong_bao {
-            self.thong_bao_xoay.notify_one();
         }
     }
 
@@ -1145,7 +1015,6 @@ impl GeminiWebLoi {
                 tk.thong_tin_moi = None;
                 tk.khoe = false;
                 tk.nghi_den = Some(Instant::now() + Duration::from_secs(NGHI_XAC_THUC_GIAY));
-                self.thong_bao_model.notify_one();
             }
         }
     }
@@ -1244,10 +1113,8 @@ impl GeminiWebLoi {
         }
     }
 
-    /// Chỉ cập nhật phiên: snlm0e, cookie, mốc khởi tạo, cấu hình và lịch
-    /// xoay. Không đụng trạng thái, sức khoẻ hay thời gian nghỉ.
     #[allow(clippy::too_many_arguments)]
-    fn cap_nhat_phien(
+    fn danh_dau_thanh_cong(
         &self,
         idx: usize,
         snlm0e: Option<String>,
@@ -1262,6 +1129,11 @@ impl GeminiWebLoi {
             let mut ds = self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(tk) = theo_so(&mut ds, idx) {
                 let now = Instant::now();
+                tk.trang_thai = TrangThaiTaiKhoan::SanSang;
+                tk.khoe = true;
+                tk.nghi_den = None;
+                tk.hoat_dong_cuoi = Some(now);
+                tk.thanh_cong_cuoi = Some(now);
                 if da_khoi_tao_lai {
                     tk.khoi_tao_cuoi = now;
                 }
@@ -1286,45 +1158,6 @@ impl GeminiWebLoi {
                         can_thong_bao = true;
                     }
                 }
-            }
-        }
-        if can_thong_bao {
-            self.thong_bao_xoay.notify_one();
-        }
-    }
-
-    /// Đã phục vụ xong một lượt: cập nhật phiên rồi mới ghi nhận thành công.
-    #[allow(clippy::too_many_arguments)]
-    fn danh_dau_thanh_cong(
-        &self,
-        idx: usize,
-        snlm0e: Option<String>,
-        thong_tin_moi: Option<ThongTinPhienMoi>,
-        ban_goc_cookies: &BTreeMap<String, String>,
-        cookies_moi: Option<BTreeMap<String, String>>,
-        da_khoi_tao_lai: bool,
-        cau_hinh_xoay: Option<CauHinhXoayCookie>,
-    ) {
-        self.cap_nhat_phien(
-            idx,
-            snlm0e,
-            thong_tin_moi,
-            ban_goc_cookies,
-            cookies_moi,
-            da_khoi_tao_lai,
-            cau_hinh_xoay,
-        );
-        let mut can_thong_bao = false;
-        {
-            let mut ds = self.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(tk) = theo_so(&mut ds, idx) {
-                let now = Instant::now();
-                can_thong_bao = !tk.trang_thai.la_san_sang() && tk.cau_hinh_xoay.is_some();
-                tk.trang_thai = TrangThaiTaiKhoan::SanSang;
-                tk.khoe = true;
-                tk.nghi_den = None;
-                tk.hoat_dong_cuoi = Some(now);
-                tk.thanh_cong_cuoi = Some(now);
             }
         }
         if can_thong_bao {
@@ -1384,9 +1217,6 @@ impl GeminiWebLoi {
             }
             tk.khoe = false;
             tk.nghi_den = Some(den);
-            if loai == LoaiLoiGemini::XacThuc {
-                self.thong_bao_model.notify_one();
-            }
             tk.ly_do_nghi = match loai {
                 LoaiLoiGemini::XacThuc => LyDo::PhienHetHan,
                 LoaiLoiGemini::HanMuc => LyDo::HetHanMuc,
@@ -1501,7 +1331,6 @@ impl GeminiWebLoi {
                 tuy_chon_moi.personal_context_disabled = tat_ngu_canh;
                 tuy_chon_moi.temporary |= phai_chat_tam(tat_ngu_canh);
                 for t in &tuy_chon.tep {
-                    self.kiem_con_duoc_gui_giu_cookie(tk, &cookies_cap_nhat)?;
                     let da_tai = tep::tai_len(http_client, base_url, &thong_tin, &cookies_cap_nhat, t, self.timeout_dur).await?;
                     tuy_chon_moi.tep.push(da_tai);
                 }
@@ -1661,7 +1490,6 @@ impl GeminiWebLoi {
                 })
                 .collect();
 
-            self.kiem_con_duoc_gui_giu_cookie(tk, &cookies_cap_nhat)?;
             let kq = generate_stream_cu_voi_cookies(
                 http_client,
                 base_url,
@@ -1716,7 +1544,7 @@ impl GeminiWebLoi {
         prompt: &str,
         ten_model: &str,
         tuy_chon: &TuyChonChat,
-    ) -> Result<(String, bool), LoiGeminiWeb> {
+    ) -> Result<String, LoiGeminiWeb> {
         let (tx, mut rx) = mpsc::channel::<String>(64_usize);
         let (kq, van_ban) = tokio::join!(
             self.chay_mot_luot_tk(http_client, base_url, tk, prompt, ten_model, tuy_chon, tx),
@@ -1728,7 +1556,8 @@ impl GeminiWebLoi {
                 gop
             }
         );
-        Ok((van_ban, !kq?.is_empty()))
+        kq?;
+        Ok(van_ban)
     }
 
     fn chuyen_loi_het_tai_khoan(
@@ -1797,27 +1626,18 @@ impl GeminiWebLoi {
         tuy_chon: &TuyChonChat,
         van_ban: &str,
         response_format: Option<&Map<String, Value>>,
-        da_ve: bool,
     ) -> Result<Option<String>, Result<LoiApi, LoiGeminiWeb>> {
         let Some(rf) = response_format else {
             return Ok(None);
         };
         let rf_type = rf.get("type").and_then(Value::as_str).unwrap_or("");
         if rf_type == "json_object" {
-            if let Ok(parsed) = schema_validator::trich_xuat_json_theo(van_ban, |v| {
-                if v.is_object() { Ok(()) } else { Err("không phải đối tượng JSON".to_string()) }
-            }) {
+            if let Ok(parsed) = trich_xuat_json(van_ban)
+                && parsed.is_object()
+            {
                 return Ok(Some(
                     serde_json::to_string(&parsed).unwrap_or_else(|_| "{}".to_string()),
                 ));
-            }
-            if da_ve {
-                return Err(Ok(LoiApi::new(
-                    502_u16,
-                    "Không thể tạo đầu ra JSON hợp lệ",
-                    Some("server_error"),
-                    Some("structured_output_failed"),
-                )));
             }
             let prompt_sua = format!(
                 "{prompt}\n\nSystem: Your previous response was not valid JSON. \
@@ -1826,7 +1646,7 @@ impl GeminiWebLoi {
             if self.dang_tam_dung(tk.email.as_deref()) {
                 return Err(Ok(LoiApi::new(503, "Tài khoản Gemini đang tạm dừng.", Some("api_error"), Some("account_paused"))));
             }
-            let (van_ban_2, _) = self
+            let van_ban_2 = self
                 .thu_gom_van_ban_khong_stream(
                     http_client,
                     base_url,
@@ -1837,9 +1657,9 @@ impl GeminiWebLoi {
                 )
                 .await
                 .map_err(Err)?;
-            if let Ok(parsed) = schema_validator::trich_xuat_json_theo(&van_ban_2, |v| {
-                if v.is_object() { Ok(()) } else { Err("không phải đối tượng JSON".to_string()) }
-            }) {
+            if let Ok(parsed) = trich_xuat_json(&van_ban_2)
+                && parsed.is_object()
+            {
                 return Ok(Some(
                     serde_json::to_string(&parsed).unwrap_or_else(|_| "{}".to_string()),
                 ));
@@ -1860,9 +1680,9 @@ impl GeminiWebLoi {
                 .and_then(|o| o.get("schema"))
                 .unwrap_or(&empty_schema);
 
-            let err_msg = match schema_validator::trich_xuat_json_theo(van_ban, |v| {
-                kiem_tra_json_schema(v, schema)
-            }) {
+            let err_msg = match trich_xuat_json(van_ban)
+                .and_then(|parsed| kiem_tra_json_schema(&parsed, schema).map(|()| parsed))
+            {
                 Ok(parsed) => {
                     return Ok(Some(
                         serde_json::to_string(&parsed).unwrap_or_else(|_| "{}".to_string()),
@@ -1870,14 +1690,6 @@ impl GeminiWebLoi {
                 }
                 Err(e) => e,
             };
-            if da_ve {
-                return Err(Ok(LoiApi::new(
-                    502_u16,
-                    "Không thể tạo đầu ra JSON Schema hợp lệ",
-                    Some("server_error"),
-                    Some("structured_output_failed"),
-                )));
-            }
             let schema_str = serde_json::to_string(schema).unwrap_or_else(|_| "{}".to_string());
             let prompt_sua = format!(
                 "{prompt}\n\nSystem: Your previous response did not match the JSON Schema. Error: {err_msg}. \
@@ -1887,7 +1699,7 @@ impl GeminiWebLoi {
             if self.dang_tam_dung(tk.email.as_deref()) {
                 return Err(Ok(LoiApi::new(503, "Tài khoản Gemini đang tạm dừng.", Some("api_error"), Some("account_paused"))));
             }
-            let (van_ban_2, _) = self
+            let van_ban_2 = self
                 .thu_gom_van_ban_khong_stream(
                     http_client,
                     base_url,
@@ -1898,9 +1710,9 @@ impl GeminiWebLoi {
                 )
                 .await
                 .map_err(Err)?;
-            let err_msg_2 = match schema_validator::trich_xuat_json_theo(&van_ban_2, |v| {
-                kiem_tra_json_schema(v, schema)
-            }) {
+            let err_msg_2 = match trich_xuat_json(&van_ban_2)
+                .and_then(|parsed| kiem_tra_json_schema(&parsed, schema).map(|()| parsed))
+            {
                 Ok(parsed) => {
                     return Ok(Some(
                         serde_json::to_string(&parsed).unwrap_or_else(|_| "{}".to_string()),
@@ -1958,27 +1770,7 @@ impl GeminiWebLoi {
         }
     }
 
-    async fn cho_luot_json<T>(kenh: &mpsc::Sender<Vec<u8>>, luot: impl std::future::Future<Output = T>) -> Option<T> {
-        tokio::select! {
-            biased;
-            () = kenh.closed() => None,
-            kq = luot => Some(kq),
-        }
-    }
-
     async fn thuc_hien_chat(&self, than: &Value, stream: bool, kenh: Option<mpsc::Sender<Vec<u8>>>) -> Result<PhanHoiChat, LoiApi> {
-        if stream
-            && let Some(tx) = &kenh
-            && matches!(than["response_format"]["type"].as_str(), Some("json_object" | "json_schema"))
-        {
-            // Huỷ cả lượt sửa JSON đang chờ Gemini khi khách ngắt SSE.
-            return Self::cho_luot_json(tx, self.chay_chat(than, stream, kenh.clone())).await
-                .unwrap_or_else(|| Err(LoiApi::new(499, "Khách đã ngắt kết nối.", None, None)));
-        }
-        self.chay_chat(than, stream, kenh).await
-    }
-
-    async fn chay_chat(&self, than: &Value, stream: bool, kenh: Option<mpsc::Sender<Vec<u8>>>) -> Result<PhanHoiChat, LoiApi> {
         if let Some(ref err_msg) = self.loi_kho {
             tracing::warn!(loi = %err_msg, "gemini-web: kho cookie không đọc được");
             return Err(LoiApi::new(
@@ -2072,17 +1864,12 @@ impl GeminiWebLoi {
                     .and_then(Value::as_str)
             })
             .and_then(MucSuyLuan::tu_chuoi);
-        // Stream có định dạng JSON phải gom bản cuối: Gemini viết lại phần
-        // đã phát thì chuỗi gom theo delta có thể hỏng JSON.
-        let dinh_dang_json = response_format.filter(|rf| {
-            matches!(rf.get("type").and_then(Value::as_str), Some("json_object" | "json_schema"))
-        });
         let tuy_chon = TuyChonChat {
             temporary,
             thinking_level,
             tep,
             cong_cu: CongCu::Khong,
-            chi_ban_cuoi: !stream || dinh_dang_json.is_some(),
+            chi_ban_cuoi: !stream,
         };
         // Tài khoản biết chắc là không có model này thì bỏ qua, không đổi sang model khác.
         let ds: Vec<BanSaoTaiKhoan> = self
@@ -2110,7 +1897,7 @@ impl GeminiWebLoi {
                     )
                     .await
                 {
-                    Ok((van_ban, da_ve)) => {
+                    Ok(van_ban) => {
                         if !cac_tk_bi_403.is_empty() {
                             self.danh_dau_403_chua_xac_thuc(&cac_tk_bi_403);
                         }
@@ -2133,7 +1920,6 @@ impl GeminiWebLoi {
                                     &tuy_chon,
                                     &van_ban,
                                     response_format,
-                                    da_ve,
                                 )
                                 .await
                             {
@@ -2211,9 +1997,6 @@ impl GeminiWebLoi {
         }
 
         // Đường stream SSE
-        let dinh_dang_json = response_format.filter(|rf| {
-            matches!(rf.get("type").and_then(Value::as_str), Some("json_object" | "json_schema"))
-        });
         let hoan_thanh_id = tao_hoan_thanh_id();
         let tao_luc = crate::thoi_gian::unix_now_secs();
         let mut loi_cuoi: Option<LoiGeminiWeb> = None;
@@ -2228,7 +2011,6 @@ impl GeminiWebLoi {
             let (tx, mut rx) = mpsc::channel::<String>(64_usize);
             let mut loc_opt = tools_hieu_luc.map(|_| LocToolCallStream::moi());
             let mut da_ra_du_lieu = false;
-            let mut van_ban_json = String::new();
 
             let (kq_luot, _) = tokio::join!(
                 self.chay_mot_luot_tk(
@@ -2242,13 +2024,6 @@ impl GeminiWebLoi {
                 ),
                 async {
                     while let Some(delta) = rx.recv().await {
-                        if dinh_dang_json.is_some() {
-                            van_ban_json.push_str(&delta);
-                            if ra.kenh.as_ref().is_some_and(|k| k.is_closed()) {
-                                rx.close();
-                            }
-                            continue;
-                        }
                         da_ra_du_lieu = true;
                         let phat = loc_opt.as_mut().map_or_else(|| delta.clone(), |loc| loc.feed(&delta));
                         if !phat.is_empty() && !ra.phat(chunk_delta(&model_id, &hoan_thanh_id, tao_luc, &phat)).await {
@@ -2259,42 +2034,6 @@ impl GeminiWebLoi {
                 }
             );
 
-            if kq_luot.is_ok() && dinh_dang_json.is_some()
-                && ra.kenh.as_ref().is_some_and(|k| k.is_closed())
-            {
-                return Ok(PhanHoiChat::Sse(ra.gom));
-            }
-            let kq_luot = if let (Ok(anh), Some(rf)) = (&kq_luot, dinh_dang_json) {
-                let co_goi_cong_cu = tools_hieu_luc.is_some_and(|tools| {
-                    !trich_xuat_tool_calls_chi_tiet(&van_ban_json, tools).tool_calls.is_empty()
-                });
-                if co_goi_cong_cu {
-                    if let Some(loc) = &mut loc_opt {
-                        let phat = loc.feed(&van_ban_json);
-                        if !phat.is_empty() {
-                            ra.phat(chunk_delta(&model_id, &hoan_thanh_id, tao_luc, &phat)).await;
-                        }
-                    }
-                    kq_luot
-                } else {
-                    // Đã trừ lượt vẽ, kể cả khi tải ảnh về hỏng.
-                    match self.xu_ly_response_format(
-                        &http_client, &base_url, tk, &prompt, &ten_model, &tuy_chon, &van_ban_json, Some(rf), !anh.is_empty(),
-                    ).await {
-                        Ok(sach) => {
-                            loc_opt = None;
-                            let chu = sach.as_deref().unwrap_or(&van_ban_json);
-                            ra.phat(chunk_delta(&model_id, &hoan_thanh_id, tao_luc, chu)).await;
-                            kq_luot
-                        }
-                        Err(Ok(e)) if e.code.as_deref() == Some("account_paused") => continue,
-                        Err(Ok(e)) => return Err(e),
-                        Err(Err(e)) => Err(e),
-                    }
-                }
-            } else {
-                kq_luot
-            };
             match kq_luot {
                 Ok(_) => {
                     if !cac_tk_bi_403.is_empty() {
@@ -2592,80 +2331,6 @@ impl GeminiWebLoi {
     }
 }
 
-#[cfg(test)]
-#[tokio::test]
-async fn khong_gui_lai_luot_ve_khi_sua_json() {
-    let cau_hinh = CauHinh::tu_tra_cuu(|_| None);
-    let nha_cung_cap = GeminiWebProvider::khoi_tao_tu_kho(&cau_hinh, Ok(None));
-    let loi = &nha_cung_cap.loi;
-    let tk = tao_tai_khoan_tu_chuoi("__Secure-1PSID=phien-gia; SID=gia", false).expect("tài khoản giả");
-    loi.tai_khoan.lock().expect("khoá").push(tk);
-    let ds = loi.thu_tu_tai_khoan(VIEC_CHAT);
-    let tuy_chon = TuyChonChat {
-        temporary: false,
-        thinking_level: None,
-        tep: Vec::new(),
-        cong_cu: CongCu::Khong,
-        chi_ban_cuoi: false,
-    };
-    let http = reqwest::Client::new();
-    let anh = tep::anh_markdown(b"anh-gia");
-    for rf in [
-        serde_json::json!({"type": "json_object"}),
-        serde_json::json!({"type": "json_schema", "json_schema": {"schema": {"type": "object"}}}),
-    ] {
-        let kq = loi.xu_ly_response_format(
-            &http, "", &ds[0], "Vẽ hình tròn", "model-gia", &tuy_chon, &anh, rf.as_object(), true,
-        ).await;
-        assert!(matches!(kq, Err(Ok(e)) if e.code.as_deref() == Some("structured_output_failed")));
-        let kq = loi.xu_ly_response_format(
-            &http, "", &ds[0], "Vẽ hình tròn", "model-gia", &tuy_chon, r#"{"ok":true}"#, rf.as_object(), true,
-        ).await;
-        assert!(matches!(kq, Ok(Some(chu)) if chu == r#"{"ok":true}"#));
-        let chu = r#"Các lựa chọn: ["đỏ","xanh"]. Kết quả: {"mau":"đỏ"}"#;
-        let kq = loi.xu_ly_response_format(
-            &http, "", &ds[0], "Chọn màu", "model-gia", &tuy_chon, chu, rf.as_object(), true,
-        ).await;
-        assert!(matches!(kq, Ok(Some(chu)) if chu == r#"{"mau":"đỏ"}"#));
-        let chu = r#"Tham khảo [1]. Dữ liệu: {"ok":true}"#;
-        let kq = loi.xu_ly_response_format(
-            &http, "", &ds[0], "Trả dữ liệu", "model-gia", &tuy_chon, chu, rf.as_object(), false,
-        ).await;
-        assert!(matches!(kq, Ok(Some(chu)) if chu == r#"{"ok":true}"#));
-    }
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn ngat_sse_huy_luot_sua_json_dang_cho_gemini() {
-    let cau_hinh = CauHinh::tu_tra_cuu(|_| None);
-    let nha_cung_cap = GeminiWebProvider::khoi_tao_tu_kho(&cau_hinh, Ok(None));
-    let loi = &nha_cung_cap.loi;
-    let _khoa = loi.khoa_hoi_model.lock().await;
-    let tk = tao_tai_khoan_tu_chuoi("__Secure-1PSID=phien-gia; SID=gia", false).expect("tài khoản giả");
-    loi.tai_khoan.lock().expect("khoá").push(tk);
-    let ds = loi.thu_tu_tai_khoan(VIEC_CHAT);
-    let nghe = tokio::net::TcpListener::bind("localhost:0").await.expect("mở máy giả");
-    let goc = format!("http://{}", nghe.local_addr().expect("địa chỉ"));
-    let http = reqwest::Client::builder().no_proxy().build().expect("máy khách");
-    let rf = serde_json::json!({"type": "json_object"});
-    let tuy_chon = TuyChonChat { chi_ban_cuoi: true, ..Default::default() };
-    let (tx, rx) = mpsc::channel(1);
-    let sua = loi.xu_ly_response_format(
-        &http, &goc, &ds[0], "Trả JSON", "model-gia", &tuy_chon, "sai định dạng", rf.as_object(), false,
-    );
-    let luot = GeminiWebLoi::cho_luot_json(&tx, sua);
-    tokio::pin!(luot);
-    let (_noi, _) = tokio::select! {
-        kq = nghe.accept() => kq.expect("Gemini nhận lượt sửa"),
-        _ = &mut luot => panic!("lượt sửa kết thúc trước khi gửi"),
-        () = tokio::time::sleep(Duration::from_secs(3)) => panic!("không gửi lượt sửa"),
-    };
-    drop(rx);
-    let kq = tokio::time::timeout(Duration::from_secs(1), luot).await.expect("phải huỷ ngay");
-    assert!(kq.is_none());
-}
-
 /// Tỉ lệ gần nhất trong các tỉ lệ Gemini vẽ được.
 fn ti_le_gan(r: u32, c: u32) -> &'static str {
     let can = f64::from(r) / f64::from(c);
@@ -2723,8 +2388,8 @@ impl NhaCungCapChat for GeminiWebProvider {
         let mut ds = models_cong_bo(&self.loi.tai_khoan.lock().unwrap_or_else(|e| e.into_inner()));
         if !ds.is_empty() && self.loi.duong_truyen == "moi" {
             let kha_nang = vec!["anh".to_string(), "anh_sua".to_string()];
-            ds.push(ThongTinModel { id: MODEL_ANH.to_string(), nhan: Some("Vẽ và sửa ảnh".to_string()), kha_nang, muc: vec![] });
-            ds.push(ThongTinModel { id: MODEL_VIDEO.to_string(), nhan: Some("Tạo video".to_string()), kha_nang: vec![crate::tao_video::VIDEO.to_string()], muc: vec![] });
+            ds.push(ThongTinModel { id: MODEL_ANH.to_string(), nhan: Some("Vẽ và sửa ảnh".to_string()), kha_nang });
+            ds.push(ThongTinModel { id: MODEL_VIDEO.to_string(), nhan: Some("Tạo video".to_string()), kha_nang: vec![crate::tao_video::VIDEO.to_string()] });
         }
         ds
     }
@@ -2779,12 +2444,8 @@ impl NhaCungCapChat for GeminiWebProvider {
         let mut ds = self.loi.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
         ds.retain(|tk| tk.phien.as_ref().is_none_or(|p| phien.contains_key(&p.email)));
         for (email, chuoi) in phien {
+            let Some(chuoi) = chuoi.as_str() else { continue };
             let cua_email = |tk: &TaiKhoanGemini| tk.phien.as_ref().is_some_and(|p| p.email == *email);
-            let Some(chuoi) = chuoi.as_str() else {
-                ds.retain(|tk| !cua_email(tk));
-                tracing::warn!("gemini-web: không nạp được phiên, dữ liệu cookie không hợp lệ");
-                continue;
-            };
             // Đĩa vẫn là bản tài khoản đang giữ, hoặc bản do chính nó đưa đi lưu: giữ nguyên trạng thái đang chạy.
             if let Some(p) = ds.iter_mut().find(|tk| cua_email(tk)).and_then(|tk| tk.phien.as_mut())
                 && (p.tren_dia == chuoi || p.dang_ghi.as_deref() == Some(chuoi))
@@ -2792,11 +2453,7 @@ impl NhaCungCapChat for GeminiWebProvider {
                 p.tren_dia = chuoi.to_string();
                 continue;
             }
-            let Some(mut moi) = tao_tai_khoan_tu_chuoi(chuoi, self.loi.bat_buoc_cookie_day_du) else {
-                ds.retain(|tk| !cua_email(tk));
-                tracing::warn!("gemini-web: không nạp được phiên, cookie chưa đủ");
-                continue;
-            };
+            let Some(mut moi) = tao_tai_khoan_tu_chuoi(chuoi, self.loi.bat_buoc_cookie_day_du) else { continue };
             moi.phien = Some(PhienLuu { email: email.clone(), tren_dia: chuoi.to_string(), dang_ghi: None });
             let vi_tri = ds.iter().position(|tk| cua_email(tk) || tk.id_mo == moi.id_mo).unwrap_or(ds.len());
             // Cùng tài khoản, chỉ đổi phiên: giữ danh sách model cũ cho tới khi hỏi lại xong.
@@ -2858,14 +2515,9 @@ impl NhaCungCapChat for GeminiWebProvider {
     /// Theo đúng thứ tự `thu_tu_tai_khoan` chọn khi chat: tài khoản khoẻ đứng trước thì được hỏi trước.
     fn vai_tro(&self, email: &str) -> Option<&'static str> {
         use crate::be_tai_khoan::VaiTro;
-        let tam_dung = self.loi.tam_dung.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let ds = self.loi.tai_khoan.lock().unwrap_or_else(|e| e.into_inner());
         let bay_gio = Instant::now();
-        let dung_duoc = |tk: &&TaiKhoanGemini| {
-            !tk.phien.as_ref().is_some_and(|p| tam_dung.contains(&p.email.to_lowercase()))
-                && tk.trang_thai.la_san_sang()
-                && (tk.khoe || tk.nghi_den.is_some_and(|han| bay_gio >= han))
-        };
+        let dung_duoc = |tk: &&TaiKhoanGemini| tk.trang_thai.la_san_sang() && (tk.khoe || tk.nghi_den.is_some_and(|han| bay_gio >= han));
         let vt = ds.iter().position(|tk| tk.phien.as_ref().is_some_and(|p| p.email.eq_ignore_ascii_case(email.trim())))?;
         let vai = match ds[..vt].iter().filter(dung_duoc).count() {
             _ if !dung_duoc(&&ds[vt]) => VaiTro::Loi,
@@ -2950,159 +2602,6 @@ impl NhaCungCapChat for GeminiWebProvider {
             }
         }
         ra
-    }
-}
-
-#[cfg(test)]
-mod thu_nap_phien {
-    use super::*;
-    use serde_json::json;
-
-    fn nha_cung_cap() -> GeminiWebProvider {
-        let mut ch = CauHinh::tu_tra_cuu(|_| None);
-        ch.gemini_bat_buoc_cookie_day_du = false;
-        GeminiWebProvider::khoi_tao_tu_kho(&ch, Ok(None))
-    }
-
-    #[test]
-    fn tep_cookie_ngoai_van_doc_tuy_chon_anh() {
-        let mut ch = CauHinh::tu_tra_cuu(|_| None);
-        let tep = std::env::temp_dir().join(format!("gemini-{}.json", tao_uuid_v4_hoa()));
-        std::fs::write(&tep, "[]").expect("ghi tệp cookie giả");
-        ch.gemini_cookies_file = Some(tep.clone());
-        let ncc = GeminiWebProvider::khoi_tao_tu_kho(&ch, Ok(Some(json!({
-            "xoa_dau_anh": false,
-            "cookies": ["__Secure-1PSID=gia-trong-kho; phu=gia"]
-        }))));
-        std::fs::remove_file(tep).expect("xoá tệp giả");
-        assert!(!ncc.loi.xoa_dau_anh);
-        assert!(ncc.trang_thai_cac_tai_khoan().is_empty());
-    }
-
-    #[test]
-    fn phien_moi_hong_khong_dung_lai_cookie_cu() {
-        let ncc = nha_cung_cap();
-        let mut phien = Map::new();
-        phien.insert("tk-gia".into(), json!("__Secure-1PSID=gia-cu; phu=gia"));
-        phien.insert("tk-khac".into(), json!("__Secure-1PSID=gia-khac; phu=gia"));
-        ncc.nap_phien(&phien);
-        assert_eq!(ncc.loi.thu_tu_tai_khoan(VIEC_CHAT).len(), 2);
-        phien.insert("tk-gia".into(), json!("phu=gia-moi"));
-        ncc.nap_phien(&phien);
-        let ds = ncc.loi.thu_tu_tai_khoan(VIEC_CHAT);
-        assert_eq!(ds.len(), 1);
-        assert_eq!(ds[0].email.as_deref(), Some("tk-khac"));
-        assert!(ncc.vai_tro("tk-gia").is_none());
-    }
-
-    #[test]
-    fn vai_tro_bo_qua_tai_khoan_tam_dung() {
-        use crate::be_tai_khoan::VaiTro;
-        let ncc = nha_cung_cap();
-        let mut phien = Map::new();
-        phien.insert("tk-a".into(), json!("__Secure-1PSID=gia-a; phu=gia"));
-        phien.insert("tk-b".into(), json!("__Secure-1PSID=gia-b; phu=gia"));
-        ncc.nap_phien(&phien);
-        assert_eq!(ncc.vai_tro("tk-b"), Some(VaiTro::DuPhong.ma()));
-        ncc.dat_tam_dung(&BTreeSet::from(["tk-a".to_string()]));
-        assert_eq!(ncc.loi.thu_tu_tai_khoan(VIEC_CHAT)[0].email.as_deref(), Some("tk-b"));
-        assert_eq!(ncc.vai_tro("tk-b"), Some(VaiTro::DangDung.ma()));
-        assert_ne!(ncc.vai_tro("tk-a"), Some(VaiTro::DangDung.ma()));
-        ncc.dat_tam_dung(&BTreeSet::new());
-        assert_eq!(ncc.vai_tro("tk-a"), Some(VaiTro::DangDung.ma()));
-    }
-
-    #[test]
-    fn cap_nhat_phien_khong_xoa_nghi_va_status_hong_co_han_thu_lai() {
-        let ncc = nha_cung_cap();
-        ncc.nap_cookie(&["__Secure-1PSID=gia; phu=gia".to_string()]);
-        let tk = ncc.loi.thu_tu_tai_khoan(VIEC_CHAT).remove(0);
-        let han_nghi = Instant::now() + Duration::from_secs(600);
-        {
-            let mut ds = ncc.loi.tai_khoan.lock().expect("khoá");
-            let tk_goc = theo_so(&mut ds, tk.idx).expect("tài khoản giả");
-            tk_goc.khoe = false;
-            tk_goc.nghi_den = Some(han_nghi);
-            tk_goc.thanh_cong_cuoi = None;
-        }
-        // Hỏi model thành công không được xoá nghỉ hết hạn mức.
-        ncc.loi.cap_nhat_phien(
-            tk.idx,
-            Some("snl-gia".to_string()),
-            None,
-            &tk.cookies,
-            Some(tk.cookies.clone()),
-            true,
-            None,
-        );
-        {
-            let ds = ncc.loi.tai_khoan.lock().expect("khoá");
-            let tk_goc = ds.iter().find(|t| t.so == tk.idx).expect("tài khoản giả");
-            assert_eq!(tk_goc.nghi_den, Some(han_nghi));
-            assert!(!tk_goc.khoe);
-            assert!(tk_goc.thanh_cong_cuoi.is_none());
-        }
-        // User status vẫn chưa xác thực: phải có hạn thử lại.
-        ncc.loi.cap_nhat_ket_qua_user_status(
-            tk.idx,
-            &KetQuaTrangThaiNguoiDung {
-                trang_thai: TrangThaiTaiKhoan::ChuaXacThuc,
-                models: Vec::new(),
-                capacity_mac_dinh: Default::default(),
-                personal_context_disabled: Some(false),
-            },
-        );
-        let ds = ncc.loi.tai_khoan.lock().expect("khoá");
-        let tk_goc = ds.iter().find(|t| t.so == tk.idx).expect("tài khoản giả");
-        assert_eq!(tk_goc.trang_thai, TrangThaiTaiKhoan::ChuaXacThuc);
-        assert!(tk_goc.nghi_den.is_some_and(|han| han > Instant::now()));
-    }
-
-    #[test]
-    fn user_status_moi_khoi_phuc_tai_khoan_tam_khong_kha_dung() {
-        let ncc = nha_cung_cap();
-        ncc.nap_cookie(&["__Secure-1PSID=gia; phu=gia".to_string()]);
-        let tk = ncc.loi.thu_tu_tai_khoan(VIEC_CHAT).remove(0);
-        let mut kq = KetQuaTrangThaiNguoiDung {
-            trang_thai: TrangThaiTaiKhoan::TamKhongKhaDung,
-            models: Vec::new(),
-            capacity_mac_dinh: Default::default(),
-            personal_context_disabled: Some(false),
-        };
-        // Lượt chat ghi trạng thái trong khi lượt hỏi model còn chờ.
-        ncc.loi.cap_nhat_ket_qua_user_status(tk.idx, &kq);
-        ncc.loi.danh_dau_loi(tk.idx, &tk.che_psid, LoaiLoiGemini::HanMuc, Some(600), VIEC_CHAT);
-        let han_nghi = {
-            let ds = ncc.loi.tai_khoan.lock().expect("khoá");
-            assert_eq!(ds[0].trang_thai, TrangThaiTaiKhoan::TamKhongKhaDung);
-            ds[0].nghi_den.expect("đang nghỉ hạn mức")
-        };
-        kq.trang_thai = TrangThaiTaiKhoan::SanSang;
-        ncc.loi.cap_nhat_ket_qua_user_status(tk.idx, &kq);
-        let ds = ncc.loi.tai_khoan.lock().expect("khoá");
-        assert_eq!(ds[0].trang_thai, TrangThaiTaiKhoan::SanSang);
-        assert_eq!(ds[0].nghi_den, Some(han_nghi));
-        assert!(!ds[0].khoe);
-        assert!(ds[0].thanh_cong_cuoi.is_none());
-    }
-
-    #[test]
-    fn hoi_lai_model_sau_khi_het_nghi_xac_thuc() {
-        let mut ch = CauHinh::tu_tra_cuu(|_| None);
-        ch.gemini_bat_buoc_cookie_day_du = false;
-        ch.gemini_base_url = Some("khong-phai-url".to_string());
-        let ncc = GeminiWebProvider::khoi_tao_tu_kho(&ch, Ok(None));
-        ncc.nap_cookie(&["__Secure-1PSID=gia; phu=gia".to_string()]);
-        let tk = ncc.loi.thu_tu_tai_khoan(VIEC_CHAT).remove(0);
-        ncc.loi.danh_dau_loi(tk.idx, &tk.che_psid, LoaiLoiGemini::XacThuc, None, VIEC_CHAT);
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
-        rt.block_on(async {
-            assert!(ncc.loi.hoi_model().await.is_none());
-            ncc.loi.tai_khoan.lock().expect("khoá")[0].nghi_den = Some(Instant::now());
-            // Đã thử kết nối lại nên gặp lỗi địa chỉ giả, không bỏ qua tài khoản.
-            let loi = ncc.loi.hoi_model().await.expect("phải thử hỏi lại");
-            assert!(loi.loai == LoaiLoiGemini::MayChu);
-        });
     }
 }
 

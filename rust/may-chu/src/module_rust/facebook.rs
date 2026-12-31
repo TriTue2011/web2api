@@ -227,7 +227,6 @@ impl Facebook {
         let token = doi["access_token"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| Loi::chac("Facebook không trả token dài hạn."))?;
         let mut trang: Vec<Value> = Vec::new();
         let mut sau = String::new();
-        let mut con_nua = false;
         for _ in 0..TRANG_DANH_SACH_TOI_DA {
             let mut ts = vec![("fields", "id,name,access_token"), ("limit", "100")];
             if !sau.is_empty() {
@@ -240,22 +239,9 @@ impl Facebook {
                 }
             }
             sau = v["paging"]["cursors"]["after"].as_str().unwrap_or("").to_string();
-            // Còn trang hay không xét riêng `paging.next`, không suy từ cursor: trang cuối vẫn có thể
-            // kèm cursor, và còn `next` mà thiếu cursor thì không lấy tiếp được chứ không phải đã hết.
-            con_nua = con_trang_sau(&v);
-            if !con_nua {
+            if sau.is_empty() || v["paging"]["next"].is_null() {
                 break;
             }
-            if sau.is_empty() {
-                return Err(Loi::chac("Facebook còn Trang chưa lấy nhưng không trả con trỏ để lấy tiếp; chưa lưu danh sách thiếu."));
-            }
-        }
-        if con_nua {
-            // Chạm trần vòng mà còn trang tiếp theo: báo rõ thay vì lưu danh sách thiếu lặng lẽ,
-            // không suy ra tài khoản quản lý bao nhiêu Trang.
-            return Err(Loi::chac(format!(
-                "Chưa lấy hết danh sách Trang sau {TRANG_DANH_SACH_TOI_DA} vòng (vẫn còn trang tiếp theo) nên chưa lưu; hãy giảm số Trang cấp cho ứng dụng rồi cài lại."
-            )));
         }
         if trang.is_empty() {
             return Err(Loi::chac("Token dùng được nhưng tài khoản chưa cấp Trang nào (cần quyền pages_show_list và pages_manage_posts)."));
@@ -381,9 +367,6 @@ impl Facebook {
 
     /// Hỏi Facebook xem token từng Trang còn dùng được không.
     async fn kiem_trang(&self) -> Result<Value, String> {
-        if self.trang.is_empty() {
-            return Err("Chưa kết nối Trang nào.".into());
-        }
         let mut hong = Vec::new();
         for t in &self.trang {
             if let Err(e) = self.doc(&t.id, &t.token, &[("fields", "id")]).await {
@@ -415,11 +398,6 @@ impl Facebook {
         let trang = self.trang.iter().find(|t| self.ma_trang(t) == id).ok_or("Trang này không còn trong cấu hình.")?;
         self.dang_co_nhip(trang, hanh_dong, ts).await
     }
-}
-
-/// Facebook có báo còn trang danh sách tiếp theo không, xét riêng `paging.next`.
-fn con_trang_sau(v: &Value) -> bool {
-    v["paging"]["next"].as_str().is_some_and(|s| !s.is_empty())
 }
 
 impl ModuleRust for Facebook {
@@ -508,80 +486,5 @@ impl NguonThucThe for Facebook {
 
     fn thuc_hien(&self, id: String, hanh_dong: String, tham_so: Map<String, Value>) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move { Ok(self.chay(&id, &hanh_dong, &tham_so).await.unwrap_or_else(|e| json!({"ok": false, "loi": e}))) })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn con_trang_sau_xet_rieng_paging_next() {
-        // Trang cuối: có cursor nhưng không có `next` thì đã hết.
-        assert!(!con_trang_sau(&json!({"paging": {"cursors": {"after": "x"}}})));
-        assert!(!con_trang_sau(&json!({"paging": {"next": "", "cursors": {"after": "x"}}})));
-        assert!(!con_trang_sau(&json!({})));
-        // Còn `next` thì còn trang, kể cả khi không kèm cursor.
-        assert!(con_trang_sau(&json!({"paging": {"next": "https://graph.facebook.com/v23.0/me/accounts?after=x"}})));
-        assert!(con_trang_sau(&json!({"paging": {"next": "https://graph.facebook.com/v23.0/me/accounts?after=x", "cursors": {"after": "x"}}})));
-    }
-
-    #[tokio::test]
-    async fn ket_noi_cham_tran_con_trang_sau_thi_khong_luu_danh_sach_thieu() {
-        use axum::{Json, Router, routing::get};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let dem = Arc::new(AtomicUsize::new(0));
-        let luot = dem.clone();
-        let app = Router::new()
-            .route("/oauth/access_token", get(|| async { Json(json!({"access_token": "dai"})) }))
-            .route("/me/accounts", get(move |uri: axum::http::Uri| {
-                let n = luot.fetch_add(1, Ordering::SeqCst) + 1;
-                async move {
-                    let query = uri.query().unwrap_or("");
-                    assert!(query.split('&').any(|p| p == "limit=100"));
-                    if n > 1 {
-                        let sau = format!("after={}", n - 1);
-                        assert!(query.split('&').any(|p| p == sau));
-                    }
-                    Json(json!({
-                        "data": [{"id": n.to_string(), "name": "Trang thử", "access_token": "trang"}],
-                        "paging": {"next": "trang-tiep", "cursors": {"after": n.to_string()}}
-                    }))
-                }
-            }));
-        let nghe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let goc = format!("http://{}", nghe.local_addr().unwrap());
-        let may = tokio::spawn(async move { axum::serve(nghe, app).await.unwrap() });
-        let fb = Facebook {
-            id: "facebook".into(),
-            tien_to: "facebook".into(),
-            goc,
-            app_id: "1".into(),
-            app_secret: "x".into(),
-            token_nguoi_dung: "ngan".into(),
-            trang: Vec::new(),
-            cach: CachGoi { cho_phep_loopback: true, pham_vi: PhamVi::Internet, kiem_tls: true, het_gio: Duration::from_secs(5), tran_byte: 1024 },
-        };
-        let kq = fb.ket_noi().await;
-        may.abort();
-        assert_eq!(dem.load(Ordering::SeqCst), 20, "phải lấy đủ 20 lượt và không gọi lượt 21");
-        let loi = kq.expect_err("không được lưu danh sách thiếu khi vẫn còn paging.next");
-        assert!(loi.cau.contains("20 vòng") && loi.cau.contains("chưa lưu"), "{}", loi.cau);
-    }
-
-    #[tokio::test]
-    async fn kiem_trang_chua_co_trang_nao_thi_bao_hong() {
-        let fb = Facebook {
-            id: "facebook".into(),
-            tien_to: "facebook".into(),
-            goc: GOC.into(),
-            app_id: "1".into(),
-            app_secret: "x".into(),
-            token_nguoi_dung: String::new(),
-            trang: Vec::new(),
-            cach: CachGoi { cho_phep_loopback: false, pham_vi: PhamVi::Internet, kiem_tls: true, het_gio: Duration::from_secs(30), tran_byte: 1024 },
-        };
-        assert!(fb.kiem_trang().await.is_err(), "0/0 Trang không được báo ok");
     }
 }

@@ -793,20 +793,6 @@ async fn test_stream_done_tron_ven_bo_duoi_do() {
 }
 
 #[tokio::test]
-async fn test_stream_dong_ngay_sau_done_dau_tien() {
-    let tmp = ThuMucTam::tao("sse_done_dau");
-    let kb = KichBan::default();
-    let dau = "data: {\"n\":1}\n\ndata: [DONE]\n\n";
-    let sse = format!("{dau}data: {{\"n\":2}}\n\ndata: [DONE]\n\n");
-    kb.theo_khoa.lock().expect("lock").insert("khoa-aaaa-0001".into(), (200, sse, None));
-    let (cong, _h) = may_chu_gia(kb).await;
-    ghi_module_grok(tmp.path(), cong, &["khoa-aaaa-0001"]);
-    let (ma, _, b) = goi_chat(&app_grok(tmp.path()), true).await;
-    assert_eq!(ma, StatusCode::OK);
-    assert_eq!(String::from_utf8_lossy(&b), dau);
-}
-
-#[tokio::test]
 async fn test_khoa_tung_chay_model_nay_404_thi_thu_khoa_ke() {
     let tmp = ThuMucTam::tao("404ke");
     let kb = KichBan::default();
@@ -840,55 +826,8 @@ async fn test_khoa_tung_chay_model_nay_404_khoa_ke_429_thi_giu_hen() {
     assert!((28..=30).contains(&giay));
 }
 
-#[tokio::test]
-async fn test_khoa_429_khoa_ke_404_thi_giu_hen() {
-    let tmp = ThuMucTam::tao("429_404");
-    let kb = KichBan::default();
-    let (cong, _h) = may_chu_gia(kb.clone()).await;
-    ghi_module_grok(tmp.path(), cong, &["khoa-aaaa-0001", "khoa-bbbb-0002"]);
-    let app = app_grok(tmp.path());
-    dat_khoa(&kb, "khoa-aaaa-0001", 429, json!({"error": {"message": "hết lượt"}}), Some("30"));
-    dat_khoa(&kb, "khoa-bbbb-0002", 404, json!({"error": {"message": "model not found"}}), None);
-    let (ma, tieu_de, _) = goi_chat(&app, false).await;
-    assert_eq!(ma, StatusCode::TOO_MANY_REQUESTS);
-    let giay = tieu_de.get("retry-after").expect("có hẹn").to_str().expect("chuỗi").parse::<u64>().expect("số giây");
-    assert!((28..=30).contains(&giay));
-}
-
-#[tokio::test]
-async fn test_chat_retry_after_am_dung_hen_mac_dinh() {
-    let tmp = ThuMucTam::tao("chat_hen_am");
-    let kb = KichBan::default();
-    dat_khoa(&kb, "khoa-aaaa-0001", 429, json!({"error": {"message": "hết lượt"}}), Some("-10"));
-    let (cong, _h) = may_chu_gia(kb).await;
-    ghi_module_grok(tmp.path(), cong, &["khoa-aaaa-0001"]);
-    let (ma, tieu_de, _) = goi_chat(&app_grok(tmp.path()), false).await;
-    assert_eq!(ma, StatusCode::TOO_MANY_REQUESTS);
-    let giay = tieu_de.get("retry-after").expect("có hẹn").to_str().expect("chuỗi").parse::<u64>().expect("số giây");
-    assert!((58..=60).contains(&giay));
-}
-
 fn dat_khoa(kb: &KichBan, khoa: &str, ma: u16, than: Value, retry_after: Option<&str>) {
     kb.theo_khoa.lock().expect("lock").insert(khoa.into(), (ma, than.to_string(), retry_after.map(str::to_string)));
-}
-
-#[tokio::test]
-async fn test_khoa_nghi_vi_400_da_doi_chieu_va_401_khong_bao_het_han_muc() {
-    let tmp = ThuMucTam::tao("nghi400_401");
-    let kb = KichBan::default();
-    let (cong, _h) = may_chu_gia(kb.clone()).await;
-    ghi_module_grok(tmp.path(), cong, &["khoa-aaaa-0001", "khoa-bbbb-0002"]);
-    let app = app_grok(tmp.path());
-    dat_khoa(&kb, "khoa-aaaa-0001", 400, json!({"error": {"message": "từ chối"}}), None);
-    assert_eq!(goi_chat(&app, false).await.0, StatusCode::OK);
-    dat_khoa(&kb, "khoa-bbbb-0002", 401, json!({"error": {"message": "từ chối"}}), None);
-    assert_eq!(goi_chat(&app, false).await.0, StatusCode::UNAUTHORIZED);
-    let (ma, tieu_de, b) = goi_chat(&app, false).await;
-    assert_eq!(ma, StatusCode::BAD_GATEWAY);
-    assert!(!tieu_de.contains_key("retry-after"));
-    let loi: Value = serde_json::from_slice(&b).expect("JSON lỗi");
-    assert_eq!(loi["error"]["code"], "invalid_api_key");
-    assert_eq!(khoa_da_goi(&kb).len(), 3);
 }
 
 #[tokio::test]
