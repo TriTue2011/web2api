@@ -19,7 +19,7 @@ pub fn go(du: Vec<u8>) -> Result<Vec<u8>, &'static str> {
         None if du.get(4..8) == Some(b"ftyp") || du.starts_with(b"II*\0") || du.starts_with(b"MM\0*") => {
             return if co_dau_an(&du) { Err("Ảnh dạng này có thông tin ẩn (vị trí, máy chụp) mà máy chủ chưa gỡ được. Hãy đổi sang JPEG hoặc PNG rồi gửi lại.") } else { Ok(du) };
         }
-        None => None,
+        None => return Ok(du),
     };
     match sach {
         Some(s) => Ok(s),
@@ -70,6 +70,13 @@ fn jpeg(du: &[u8]) -> Option<Vec<u8>> {
         let trong = khoi.get(2..)?;
         i += dai;
         let giu = match ma {
+            0xe0 if trong.starts_with(b"JFIF\0") && trong.len() >= 14 => {
+                // Giữ phiên bản và mật độ điểm ảnh, bỏ ảnh thu nhỏ.
+                ra.extend([0xff, 0xe0, 0, 16]);
+                ra.extend_from_slice(&trong[..12]);
+                ra.extend([0, 0]);
+                false
+            }
             0xe0 => trong.starts_with(b"JFIF"),
             0xe2 => trong.starts_with(b"ICC_PROFILE"),
             0xee => trong.starts_with(b"Adobe"),
@@ -201,6 +208,14 @@ mod tests {
     }
 
     #[test]
+    fn jpeg_bo_anh_thu_nho_trong_jfif() {
+        let anh = |jfif: &[u8]| [&[0xff, 0xd8][..], &khoi_jpeg(0xe0, jfif), &khoi_jpeg(0xda, b"quet"), &[1, 2, 0xff, 0xd9]].concat();
+        let vao = anh(b"JFIF\0\x01\x02\x01\0\x48\0\x48\x02\x01ANH-CU");
+        let dung = anh(b"JFIF\0\x01\x02\x01\0\x48\0\x48\0\0");
+        assert_eq!(go(vao).expect("gỡ ảnh thu nhỏ"), dung);
+    }
+
+    #[test]
     fn png_va_webp_chi_giu_khoi_hien_anh() {
         let k = |ten: &[u8], du: &[u8]| [&u32::try_from(du.len()).expect("ngắn").to_be_bytes()[..], ten, du, b"crc!"].concat();
         let dau = b"\x89PNG\r\n\x1a\n";
@@ -218,5 +233,19 @@ mod tests {
         assert!(go(b"\0\0\0\x18ftypheic....Exif\0\0GPS".to_vec()).is_err());
         assert!(go([&[0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff][..], b"Exif\0\0GPS"].concat()).is_err(), "ảnh cụt mà có EXIF");
         assert_eq!(go(b"khong phai anh".to_vec()).expect("nguyên"), b"khong phai anh");
+    }
+
+    #[test]
+    fn tiff_co_exif_khong_duoc_gui_nguyen() {
+        for dau in [b"II*\0", b"MM\0*"] {
+            let anh = [&dau[..], b"\0\0\0\x08Exif\0\0GPS"].concat();
+            assert!(go(anh).is_err());
+        }
+    }
+
+    #[test]
+    fn pdf_co_xmp_khong_phai_anh_hong() {
+        let pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Metadata /Subtype /XML >>\nstream\n<x:xmpmeta xmlns:x=\"http://ns.adobe.com/xap/1.0/\"/>\nendstream\nendobj\n%%EOF";
+        assert_eq!(go(pdf.to_vec()).expect("giữ nguyên PDF"), pdf);
     }
 }
