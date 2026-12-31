@@ -51,12 +51,45 @@ fn phan_loai_grok(ma: u16, _tin: &str) -> Option<&'static str> {
 const GOI_Y_CHAN_VUNG: &str =
     "máy chủ bị chặn vùng — đặt base_url qua proxy (ví dụ Cloudflare Worker deploy/cloudflare-gemini-proxy.js)";
 
-/// gemini-api: chặn vùng là lỗi của MÁY CHỦ (Google trả 400 hoặc 403 kèm «location»), không của khoá.
+/// gemini-api: chặn vùng là lỗi của MÁY CHỦ, không của khoá. Chỉ nhận câu đặc trưng của Google
+/// («User location is not supported…»); chữ «location» trơn có thể là tên tham số trong lỗi đầu vào
+/// (ví dụ `properties[location]` sai kiểu) thì không được phân loại là chặn vùng.
 fn phan_loai_gemini(ma: u16, tin: &str) -> Option<&'static str> {
-    if matches!(ma, 400 | 403) && tin.to_lowercase().contains("location") {
+    let tin = tin.to_lowercase();
+    let chan_vung = [
+        "user location is not supported",
+        "location is not supported",
+        "unsupported location",
+        "not supported in your country",
+        "not supported in your region",
+    ]
+    .iter()
+    .any(|mau| tin.contains(mau));
+    if matches!(ma, 400 | 403) && chan_vung {
         Some("chan_vung")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::phan_loai_gemini;
+
+    #[test]
+    fn chi_chan_vung_khi_dung_cau_dac_trung() {
+        assert_eq!(
+            phan_loai_gemini(400, "User location is not supported for the API use."),
+            Some("chan_vung")
+        );
+        assert_eq!(phan_loai_gemini(403, "location is not supported"), Some("chan_vung"));
+        // Lỗi đầu vào nhắc tên tham số location không phải chặn vùng.
+        assert_eq!(
+            phan_loai_gemini(400, "Invalid value at 'tools[0].function_declarations[0].parameters.properties[location].type'"),
+            None
+        );
+        assert_eq!(phan_loai_gemini(400, "location"), None);
+        assert_eq!(phan_loai_gemini(500, "User location is not supported"), None);
     }
 }
 

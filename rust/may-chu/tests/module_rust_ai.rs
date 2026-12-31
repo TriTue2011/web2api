@@ -49,7 +49,7 @@ impl NhaCungCapChat for AiGia {
         vec!["chat".into()]
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        vec![ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] }]
+        vec![ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()] }]
     }
     fn trang_thai_suc_khoe(&self) -> Option<Value> {
         Some(self.suc_khoe.lock().expect("khoá").clone())

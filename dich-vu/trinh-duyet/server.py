@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
-import fcntl
 import ipaddress
 import hmac
 import json
@@ -49,193 +48,15 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from functools import cached_property
-from itertools import zip_longest
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
-
-
-def _plugin_ws_co_khoa(lop_goc):
-    """Giữ khoá chia sẻ suốt đời tiến trình con phục vụ kết nối đã xác thực."""
-
-    class BasicCoKhoa(lop_goc):
-        def __init__(self, src=None):
-            super().__init__(src)
-            self._tep = src
-            self._khoa = None
-
-        def authenticate(self, headers, target_host, target_port):
-            if self._khoa is not None:
-                return super().authenticate(headers, target_host, target_port)
-            try:
-                fd = os.open(self._tep, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-            except OSError:
-                self._tu_choi()
-            try:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                except OSError:
-                    self._tu_choi()
-                super().authenticate(headers, target_host, target_port)
-            except BaseException:
-                os.close(fd)
-                raise
-            self._khoa = fd
-
-    return BasicCoKhoa
-
-
-if __name__ == "__main__" and sys.argv[1:2] == ["--websockify"]:
-    # Python hệ thống của websockify không có FastAPI. Nạp plugin trước khi chạy lệnh gốc.
-    import runpy
-    import xac_thuc_ws
-
-    xac_thuc_ws.BasicCoKhoa = _plugin_ws_co_khoa(xac_thuc_ws.BasicTuTep)
-    sys.argv = sys.argv[2:]
-    runpy.run_path(shutil.which(sys.argv[0]), run_name="__main__")
-    sys.exit(0)
-
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from marionette import LoiMarionette
-
-
-class CongMangFirefox:
-    """SOCKS5 cục bộ: chỉ cho máy điều khiển nối tới địa chỉ công khai."""
-
-    def __init__(self):
-        self.may_chu: asyncio.Server | None = None
-        self.cac_luot: set[asyncio.Task] = set()
-        self.luot_noi_bo: set[asyncio.Task] = set()
-        self.chan_noi_bo = False
-
-    async def ngat_noi_bo(self) -> None:
-        """Chỉ ngắt các đường nội bộ khi xác nhận bàn giao cho máy."""
-        await self._ngat(list(self.luot_noi_bo))
-
-    @staticmethod
-    async def _ngat(cac_luot: list[asyncio.Task]) -> None:
-        for luot in cac_luot:
-            luot.cancel()
-        await asyncio.gather(*cac_luot, return_exceptions=True)
-
-    async def mo(self) -> tuple[str, int]:
-        dia_chi = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4, "big"))
-        self.may_chu = await asyncio.start_server(self._nhan, dia_chi, 0)
-        return dia_chi, self.may_chu.sockets[0].getsockname()[1]
-
-    async def dong(self) -> None:
-        if self.may_chu is not None:
-            self.may_chu.close()
-        await self._ngat(list(self.cac_luot))
-        if self.may_chu is not None:
-            await self.may_chu.wait_closed()
-
-    def _nhan(self, doc, ghi) -> None:
-        luot = asyncio.create_task(self._noi(doc, ghi))
-        self.cac_luot.add(luot)
-        luot.add_done_callback(self.cac_luot.discard)
-        # Tác vụ bị huỷ trước lần chạy đầu chưa vào được finally của _noi.
-        luot.add_done_callback(lambda _: ghi.close())
-
-    @staticmethod
-    async def _chuyen(doc, ghi) -> None:
-        while du_lieu := await doc.read(65536):
-            ghi.write(du_lieu)
-            await ghi.drain()
-        ghi.write_eof()
-
-    async def _noi(self, doc, ghi) -> None:
-        ghi_dich = None
-        hai_chieu = []
-        try:
-            phien_ban, so_cach = await doc.readexactly(2)
-            if phien_ban != 5 or 0 not in await doc.readexactly(so_cach):
-                return
-            ghi.write(b"\x05\x00")
-            await ghi.drain()
-            phien_ban, lenh, du, loai = await doc.readexactly(4)
-            if (phien_ban, lenh, du) != (5, 1, 0):
-                return
-            if loai == 3:
-                do_dai = (await doc.readexactly(1))[0]
-                ten = (await doc.readexactly(do_dai)).decode("ascii")
-            elif loai in (1, 4):
-                ten = str(ipaddress.ip_address(await doc.readexactly(4 if loai == 1 else 16)))
-            else:
-                return
-            cong = int.from_bytes(await doc.readexactly(2), "big")
-            ket_qua = await asyncio.get_running_loop().getaddrinfo(
-                ten, cong, type=socket.SOCK_STREAM)
-            cac_ip = [ipaddress.ip_address(muc[4][0]) for muc in ket_qua]
-            noi_bo = any(not ip.is_global or ip.is_multicast for ip in cac_ip)
-            if not cac_ip or (self.chan_noi_bo and noi_bo):
-                ghi.write(b"\x05\x02\x00\x01" + bytes(6))
-                await ghi.drain()
-                return
-            if noi_bo:
-                # Đăng ký trước khi chờ nối để lượt giành ngắt cả kết nối đang dựng.
-                self.luot_noi_bo.add(asyncio.current_task())
-            # Xen kẽ hai họ địa chỉ, giữ họ đứng đầu trong kết quả DNS.
-            cung_ho = [ip for ip in cac_ip if ip.version == cac_ip[0].version]
-            khac_ho = [ip for ip in cac_ip if ip.version != cac_ip[0].version]
-            thu_tu = [ip for cap in zip_longest(cung_ho, khac_ho) for ip in cap if ip is not None]
-            doc_dich = None
-
-            async def thu_noi(ip):
-                nonlocal doc_dich, ghi_dich
-                try:
-                    doc_moi, ghi_moi = await asyncio.open_connection(str(ip), cong)
-                except OSError:
-                    return
-                if ghi_dich is None:
-                    doc_dich, ghi_dich = doc_moi, ghi_moi
-                else:
-                    ghi_moi.close()
-
-            # Chỉ nối IP đã kiểm. Thử tiếp sau 250 ms hoặc ngay khi nối hỏng.
-            dang_noi = set()
-            try:
-                for i, ip in enumerate(thu_tu):
-                    dang_noi.add(asyncio.create_task(thu_noi(ip)))
-                    con_ip = i + 1 < len(thu_tu)
-                    while dang_noi and ghi_dich is None:
-                        xong, dang_noi = await asyncio.wait(
-                            dang_noi, timeout=0.25 if con_ip else None,
-                            return_when=asyncio.FIRST_COMPLETED)
-                        for luot in xong:
-                            luot.result()
-                        if con_ip:
-                            break
-                    if ghi_dich is not None:
-                        break
-            finally:
-                await self._ngat(list(dang_noi))
-            if ghi_dich is None:
-                ghi.write(b"\x05\x05\x00\x01" + bytes(6))
-                await ghi.drain()
-                return
-            ghi.write(b"\x05\x00\x00\x01" + bytes(6))
-            await ghi.drain()
-            hai_chieu = [
-                asyncio.create_task(self._chuyen(doc, ghi_dich)),
-                asyncio.create_task(self._chuyen(doc_dich, ghi)),
-            ]
-            await asyncio.gather(*hai_chieu)
-        except (OSError, ValueError, asyncio.IncompleteReadError):
-            pass
-        finally:
-            self.luot_noi_bo.discard(asyncio.current_task())
-            for luot in hai_chieu:
-                luot.cancel()
-            ghi.close()
-            if ghi_dich is not None:
-                ghi_dich.close()
-            await asyncio.gather(*hai_chieu, return_exceptions=True)
 
 # ── Nhật ký & Mẫu kiểm tra ────────────────────────────────────────────────────
 
@@ -624,9 +445,7 @@ def _doc_json_khong_theo(tep: Path) -> Any:
     try:
         with os.fdopen(fd, "rb") as f:
             return json.loads(f.read(64 * 1024).decode("utf-8"))
-    except (OSError, ValueError, RecursionError):
-        # JSON lồng quá sâu (tệp trong hồ sơ, trình duyệt cùng uid ghi được)
-        # làm bộ phân tích đệ quy tràn ngăn xếp — coi như hỏng, không ném.
+    except (OSError, ValueError):
         return None
 
 
@@ -856,17 +675,7 @@ class ThongTinHoSoMo:
     marionette: Any = field(default=None, repr=False)
     #: Cờ «đang bận»: True khi máy đang giữ quyền điều khiển — người không mở
     #: noVNC cùng lúc và máy khác không giành được (mở/giành lúc đang bận → 409).
-    #: Đặt ngay từ lúc ĐẶT CHỖ giành quyền (trước khi nối Marionette), không đợi nối xong.
     dang_ban: bool = False
-    #: Đang thay websockify, tiến trình cũ được dừng có chủ đích.
-    dang_ban_giao: bool = False
-    #: Mã của lượt giành quyền hiện tại (đặt chỗ hoặc đang giữ). Nhả quyền kèm mã
-    #: cũ của lượt trước không được đóng phiên của lượt đang giữ. Không log.
-    ma_gianh: str = field(default="", repr=False)
-    #: Khoá độc quyền trên tệp bí mật, giữ từ lúc đặt chỗ tới khi nhả.
-    khoa_dieu_khien: int | None = field(default=None, repr=False)
-    #: Đã nhả thành công bằng mã trong lần mở này.
-    khach_gui_ma: bool = False
 
 
 class _LoiKhoiDong(Exception):
@@ -970,116 +779,26 @@ class QuanLyHoSo:
             dong_cu = tep.read_text(encoding="utf-8").splitlines()
         except OSError:
             dong_cu = []
-        giu = [d for d in dong_cu
-               if 'user_pref("marionette.' not in d
-               and 'user_pref("network.lna.' not in d]
+        giu = [d for d in dong_cu if 'user_pref("marionette.' not in d]
         giu.append('user_pref("marionette.enabled", true);')
         giu.append(f'user_pref("marionette.port", {int(cong)});')
-        # Chặn trang công khai (kể cả sau chuyển hướng) chạm mạng nội bộ ở tầng
-        # mạng của Firefox: Local Network Access bật + chặn khi chưa được phép.
-        # Người dùng tay qua noVNC vẫn được hỏi; máy điều khiển không tự cho phép được.
-        giu.append('user_pref("network.lna.enabled", true);')
-        giu.append('user_pref("network.lna.blocking", true);')
         fd = mo_tep_thuong(tep, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write("\n".join(giu) + "\n")
 
-    @cached_property
-    def _cong_mang_firefox(self) -> dict[str, CongMangFirefox]:
-        return {}
-
-    @staticmethod
-    def _ghi_cong_mang_firefox(duong_dan: Path, dia_chi: str, cong: int) -> None:
-        """Buộc Firefox chuyển cả tên miền và đích cục bộ qua cổng kiểm mạng."""
-        cau_hinh = {
-            "network.proxy.type": 1,
-            "network.proxy.socks": dia_chi,
-            "network.proxy.socks_port": cong,
-            "network.proxy.socks_version": 5,
-            "network.proxy.socks_remote_dns": True,
-            "network.proxy.socks5_remote_dns": True,
-            "network.proxy.no_proxies_on": "",
-            "network.proxy.allow_hijacking_localhost": True,
-            "network.proxy.failover_direct": False,
-            "network.proxy.http": "",
-            "network.proxy.ssl": "",
-            "network.http.http3.enable": False,
-            # ICE có thể gửi UDP trực tiếp ngoài cổng SOCKS5 chỉ nhận TCP.
-            "media.peerconnection.enabled": False,
-            # Quay lại trang cũ phải mở kết nối mới, để đi qua cổng kiểm mạng.
-            "browser.sessionhistory.max_total_viewers": 0,
-            # Trang còn trong bộ nhớ đệm cũng phải hỏi lại máy chủ, nên vẫn qua cổng.
-            "browser.cache.check_doc_frequency": 1,
-            # Trang do service worker trả từ kho riêng thì không qua cổng.
-            "dom.serviceWorkers.enabled": False,
-        }
-        fd = mo_tep_thuong(duong_dan / "user.js", os.O_RDWR)
-        with os.fdopen(fd, "r+", encoding="utf-8") as f:
-            tien_to = tuple(f'user_pref("{ten}",' for ten in cau_hinh)
-            giu = [dong for dong in f if not dong.lstrip().startswith(tien_to)]
-            f.seek(0)
-            f.writelines(giu)
-            for ten, gia_tri in cau_hinh.items():
-                f.write(f'user_pref("{ten}", {json.dumps(gia_tri)});\n')
-            f.truncate()
-
     async def _dong_marionette_noi_bo(self, ho_so_mo: ThongTinHoSoMo) -> None:
         """Ngắt máy khách Marionette và nhả cờ bận (không ném)."""
         khach = ho_so_mo.marionette
-        ma_gianh = ho_so_mo.ma_gianh
         ho_so_mo.marionette = None
-        try:
-            if khach is not None:
-                for fn in (khach.xoa_phien, khach.dong):
-                    try:
-                        await asyncio.to_thread(fn)
-                    except Exception:
-                        pass
-        finally:
-            self._huy_dat_cho(ho_so_mo, ma_gianh)
+        ho_so_mo.dang_ban = False
+        if khach is not None:
+            for fn in (khach.xoa_phien, khach.dong):
+                try:
+                    await asyncio.to_thread(fn)
+                except Exception:
+                    pass
 
-    async def _dong_dung_luot(self, ho_so_mo: ThongTinHoSoMo, khach: Any,
-                              ma_gianh: str) -> None:
-        """Lỗi trả về muộn không được đóng máy khách của lượt kế tiếp."""
-        async with self.khoa:
-            if (self.danh_sach_mo.get(ho_so_mo.ho_so_id) is ho_so_mo
-                    and ho_so_mo.marionette is khach and ho_so_mo.ma_gianh == ma_gianh):
-                await self._dong_marionette_noi_bo(ho_so_mo)
-
-    def _huy_dat_cho(self, ho_so_mo: ThongTinHoSoMo, ma_gianh: str) -> None:
-        """Huỷ đặt chỗ giành quyền của đúng lượt ``ma_gianh`` (lượt khác đã thay thì không đụng)."""
-        if ho_so_mo.ma_gianh == ma_gianh:
-            ho_so_mo.dang_ban_giao = False
-            ho_so_mo.dang_ban = False
-            ho_so_mo.ma_gianh = ""
-            if ho_so_mo.khoa_dieu_khien is not None:
-                if self.danh_sach_mo.get(ho_so_mo.ho_so_id) is ho_so_mo:
-                    self._cong_mang_firefox[ho_so_mo.ho_so_id].chan_noi_bo = False
-                os.close(ho_so_mo.khoa_dieu_khien)
-                ho_so_mo.khoa_dieu_khien = None
-
-    def _lenh_websockify(self, tep_bi_mat: Path, cong: int, vnc_port: int,
-                         env_con: dict[str, str], firefox: bool = False) -> tuple[list[str], dict[str, str]]:
-        """Lệnh + môi trường websockify đòi Basic auth bằng bí mật riêng của hồ sơ."""
-        lenh = [
-            self.cau_hinh["websockify_bin"],
-            "--web",
-            self.novnc_dir,
-            "--web-auth",
-            "--auth-plugin",
-            "xac_thuc_ws.BasicTuTep",
-            "--auth-source",
-            str(tep_bi_mat),
-            str(cong),
-            f"127.0.0.1:{vnc_port}",
-        ]
-        if firefox:
-            lenh[lenh.index("--auth-plugin") + 1] = "xac_thuc_ws.BasicCoKhoa"
-            lenh[:0] = ["/usr/bin/python3", str(THU_MUC_MA / "server.py"), "--websockify"]
-        env = dict(env_con, PYTHONPATH=str(THU_MUC_MA), PYTHONDONTWRITEBYTECODE="1")
-        return lenh, env
-
-    def _lay_dieu_khien(self, ho_so_id: str) -> tuple[ThongTinHoSoMo, Any, str]:
+    def _lay_dieu_khien(self, ho_so_id: str) -> tuple[ThongTinHoSoMo, Any]:
         """Hồ sơ + máy khách Marionette đã giành; chưa giành → 409, chưa mở → 404."""
         kiem_tra_duong_dan_ho_so(ho_so_id, self.thu_muc_goc)
         ho_so_mo = self.danh_sach_mo.get(ho_so_id)
@@ -1095,9 +814,9 @@ class QuanLyHoSo:
                 detail="Chưa giành quyền điều khiển máy cho hồ sơ này — "
                        "gọi /dieu-khien/gianh trước.",
             )
-        return ho_so_mo, ho_so_mo.marionette, ho_so_mo.ma_gianh
+        return ho_so_mo, ho_so_mo.marionette
 
-    async def _goi_marionette(self, luot: tuple[ThongTinHoSoMo, Any, str],
+    async def _goi_marionette(self, ho_so_mo: ThongTinHoSoMo,
                               fn: Any, *doi_so: Any) -> Any:
         """Gọi máy khách (blocking) trong to_thread.
 
@@ -1107,13 +826,6 @@ class QuanLyHoSo:
         NV94-P3: mọi thao tác điều khiển đều cập nhật `lan_hoat_dong_cuoi`
         (vòng dọn idle không đóng nhầm hồ sơ máy đang dùng).
         """
-        ho_so_mo, khach, ma_gianh = luot
-        if ho_so_mo.marionette is not khach or ho_so_mo.ma_gianh != ma_gianh:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Chưa giành quyền điều khiển máy cho hồ sơ này — "
-                       "gọi /dieu-khien/gianh trước.",
-            )
         ho_so_mo.lan_hoat_dong_cuoi = self.dong_ho()
         try:
             return await asyncio.to_thread(fn, *doi_so)
@@ -1125,7 +837,7 @@ class QuanLyHoSo:
         except Exception:
             log.warning("Điều khiển hồ sơ %s lỗi lạ — đóng cửa, nhả quyền.",
                         ho_so_mo.ho_so_id)
-            await asyncio.shield(self._dong_dung_luot(*luot))
+            await self._dong_marionette_noi_bo(ho_so_mo)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="loi_dieu_khien",
@@ -1137,16 +849,16 @@ class QuanLyHoSo:
 
         Không thấy/không đọc được → None. Không ném (đường gọi tự quyết 404).
         """
-        # Đọc không theo symlink/FIFO (hồ sơ cùng uid đặt được): thiếu/hỏng → None.
-        du_lieu = _doc_json_khong_theo(thu_muc_goc / ho_so_id / ".thong_tin.json")
+        try:
+            du_lieu = json.loads(
+                (thu_muc_goc / ho_so_id / ".thong_tin.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
         loai = du_lieu.get("loai") if isinstance(du_lieu, dict) else None
         return loai if loai in LOAI_HOP_LE else None
 
-    async def gianh_dieu_khien(self, ho_so_id: str) -> dict[str, Any]:
+    async def gianh_dieu_khien(self, ho_so_id: str) -> dict[str, bool]:
         """Máy giành quyền điều khiển hồ sơ Firefox (NV92 P1, NV94-a).
-
-        Trả ``ma_gianh`` của lượt này: khi nhả kèm mã, mã của lượt trước
-        không đóng được phiên của lượt đang giữ.
 
         NV94-a: hồ sơ Firefox tồn tại trên đĩa nhưng chưa mở → TỰ MỞ rồi giành
         (đường /api/danh-tinh/dang-nhap, /tai-dung, /ma-2fa không phải mở tay
@@ -1180,11 +892,6 @@ class QuanLyHoSo:
                     detail="Tự mở hồ sơ không thành công.",
                 )
         async with self.khoa:
-            if self.danh_sach_mo.get(ho_so_id) is not ho_so_mo:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Không thấy hồ sơ đang mở: '{ho_so_id}'.",
-                )
             if ho_so_mo.loai != "firefox":
                 raise HTTPException(
                     status_code=status.HTTP_501_NOT_IMPLEMENTED,
@@ -1209,88 +916,10 @@ class QuanLyHoSo:
                            "đóng rồi mở lại.",
                 )
             cong = ho_so_mo.cong_marionette
-            # Đặt chỗ TRƯỚC khi thả khoá nối Marionette: trong lúc nối, mo()
-            # thấy dang_ban mà từ chối noVNC, lượt giành khác cũng bị 409.
-            ma_gianh = secrets.token_hex(16)
-            tep_bi_mat = self._thu_muc_bi_mat() / ho_so_id
-            try:
-                fd = mo_tep_thuong(tep_bi_mat, os.O_RDONLY)
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BaseException:
-                    os.close(fd)
-                    raise
-            except BlockingIOError:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="Đang có người dùng noVNC trong hồ sơ — người và "
-                           "máy không điều khiển cùng lúc.",
-                ) from None
-            except OSError:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail="Không giành được quyền điều khiển hồ sơ này.",
-                ) from None
-            ho_so_mo.khoa_dieu_khien = fd
-            ho_so_mo.dang_ban = True
-            ho_so_mo.ma_gianh = ma_gianh
-            ho_so_mo.lan_hoat_dong_cuoi = self.dong_ho()
-            ho_so_mo.dang_ban_giao = True
-            # Chặn kết nối mới nhưng giữ lượt tải cũ tới khi bàn giao.
-            self._cong_mang_firefox[ho_so_id].chan_noi_bo = True
-
-        # Dựng lại websockify ngoài khoá chung, vẫn giữ khoá độc quyền trên tệp.
-        ws_moi = None
-        try:
-            bi_mat_moi = secrets.token_hex(32)
-            tep_bi_mat, thu_muc_dau = self._ghi_tep_bi_mat(ho_so_id, bi_mat_moi)
-            env_con = _loc_moi_truong_con(
-                display=f":{ho_so_mo.display_num}", home=str(ho_so_mo.duong_dan))
-            lenh_ws, env_ws = self._lenh_websockify(
-                tep_bi_mat, ho_so_mo.cong, ho_so_mo.vnc_port, env_con, firefox=True)
-            await ho_so_mo.tien_trinh[-1].dung()
-            ws_moi = await self.bo_chay.chay(lenh_ws, env_ws)
-            if self.cho_khoi_dong_giay > 0:
-                await asyncio.sleep(self.cho_khoi_dong_giay)
-            async with self.khoa:
-                if self.danh_sach_mo.get(ho_so_id) is not ho_so_mo:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"Không thấy hồ sơ đang mở: '{ho_so_id}'.",
-                    )
-                if ho_so_mo.ma_gianh != ma_gianh or not ho_so_mo.dang_ban_giao:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Quyền điều khiển đã bị nhả trong lúc nối — "
-                               "giành lại từ đầu.",
-                    )
-                if not ws_moi.dang_chay():
-                    raise _LoiKhoiDong()
-                ho_so_mo.tien_trinh[-1] = ws_moi
-                ho_so_mo.bi_mat = bi_mat_moi
-                ho_so_mo.thu_muc_ket_noi = thu_muc_dau
-                ho_so_mo.dang_ban_giao = False
-        except BaseException as e:
-            try:
-                if ws_moi is not None:
-                    await asyncio.shield(ws_moi.dung())
-            finally:
-                self._huy_dat_cho(ho_so_mo, ma_gianh)
-            if not isinstance(e, Exception) or isinstance(e, HTTPException):
-                raise
-            log.warning("Không dựng lại được websockify cho hồ sơ %s (%s).",
-                        ho_so_id, type(e).__name__)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Không giành được quyền điều khiển hồ sơ này.",
-            ) from None
         # Nối Marionette NGOÀI khoá toàn cục (NV94-P3): nối có thể treo tới
-        # 40 s, giữ khoá sẽ chặn mọi đường khác của dịch vụ. Dựng máy khách
-        # cũng trong khối thử: dựng hỏng mà đặt chỗ còn nguyên thì hồ sơ kẹt
-        # «bận» tới khi được dọn.
-        khach: Any = None
+        # 40 s, giữ khoá sẽ chặn mọi đường khác của dịch vụ.
+        khach = _tao_marionette(cong)
         try:
-            khach = _tao_marionette(cong)
             await asyncio.to_thread(khach.ket_noi)
             await asyncio.to_thread(khach.phien_moi)
             # NV94-P3: xác minh phiên đúng là hồ sơ đã yêu cầu (chống nối
@@ -1300,121 +929,48 @@ class QuanLyHoSo:
             mp = getattr(khach, "moz_profile", None)
             if not isinstance(mp, str) or Path(mp).resolve() != duong_mong:
                 raise LoiMarionette("sai_ho_so_phien")
-            # Chỉ phân loại thẻ, chưa thay trang khi chưa xác nhận quyền.
-            the_noi_bo = await self._the_noi_bo(khach)
-
-            def kiem_quyen():
-                # Xác nhận quyền: hồ sơ phải còn đúng đối tượng trong danh
-                # sách (đóng giữa lúc nối → 404), đặt chỗ phải còn của lượt
-                # này (nhả giữa lúc nối → 409) và không ai kịp vào noVNC.
-                if self.danh_sach_mo.get(ho_so_id) is not ho_so_mo:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"Không thấy hồ sơ đang mở: '{ho_so_id}'.",
-                    )
-                if ho_so_mo.ma_gianh != ma_gianh or not ho_so_mo.dang_ban:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Quyền điều khiển đã bị nhả trong lúc nối — "
-                               "giành lại từ đầu.",
-                    )
-                if self.bo_kiem_tra.dem_ket_noi(ho_so_mo) > 0:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Đang có người dùng noVNC trong hồ sơ — người "
-                               "và máy không điều khiển cùng lúc.",
-                    )
-
-            async with self.khoa:
-                kiem_quyen()
-                cong_mang = self._cong_mang_firefox[ho_so_id]
-            # Giữ đặt chỗ và khoá websockify, không giữ khoá chung khi chờ mạng.
-            if the_noi_bo:
-                await asyncio.to_thread(khach.dieu_huong, "about:blank")
-            await cong_mang.ngat_noi_bo()
-            # Trang nội bộ tải chậm có thể vừa hiện ra ngay trước khi ngắt.
-            if await self._the_noi_bo(khach):
-                async with self.khoa:
-                    kiem_quyen()
-                await asyncio.to_thread(khach.dieu_huong, "about:blank")
-            async with self.khoa:
-                kiem_quyen()
-                ho_so_mo.marionette = khach
-                ho_so_mo.lan_hoat_dong_cuoi = self.dong_ho()
-                log.info("Đã giành quyền điều khiển máy cho hồ sơ %s", ho_so_id)
-                return {"ok": True, "ma_gianh": ma_gianh}
-        except BaseException as e:
-            await asyncio.shield(self._don_luot_gianh(ho_so_mo, ma_gianh, khach))
-            if not isinstance(e, Exception):
-                raise
-            if await _trang_thai() is not ho_so_mo:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Không thấy hồ sơ đang mở: '{ho_so_id}'.",
-                ) from None
-            if isinstance(e, HTTPException):
-                raise
-            if isinstance(e, LoiMarionette):
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=e.ma_loi,
-                ) from None
+        except LoiMarionette as e:
+            await self._dong_khach_an_toan(khach)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=e.ma_loi,
+            ) from None
+        except Exception:
+            await self._dong_khach_an_toan(khach)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="loi_noi_dieu_khien",
             ) from None
-
-    async def _don_luot_gianh(self, ho_so_mo: ThongTinHoSoMo, ma_gianh: str,
-                              khach: Any) -> None:
-        """Giữ chỗ tới khi đóng xong máy khách lỗi, không cần khoá."""
-        await self._dong_khach_an_toan(khach)
-        # Đồng bộ trên event loop nên không cần khoá; chờ khoá ở đây làm lượt bị huỷ treo theo người đang giữ khoá.
-        self._huy_dat_cho(ho_so_mo, ma_gianh)
+        async with self.khoa:
+            # Nối xong mới giành: có lượt khác chen giữa lúc nối thì 409.
+            if ho_so_mo.dang_ban:
+                await self._dong_khach_an_toan(khach)
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Hồ sơ vừa bị lượt khác giành trong lúc nối — "
+                           "nhả quyền rồi giành lại.",
+                )
+            ho_so_mo.marionette = khach
+            ho_so_mo.dang_ban = True
+            ho_so_mo.lan_hoat_dong_cuoi = self.dong_ho()
+            log.info("Đã giành quyền điều khiển máy cho hồ sơ %s", ho_so_id)
+            return {"ok": True}
 
     @staticmethod
     async def _dong_khach_an_toan(khach: Any) -> None:
         """Đóng socket máy khách Marionette, không ném (mọi nhánh lỗi)."""
-        if khach is None:
-            return
         try:
             await asyncio.to_thread(khach.dong)
         except Exception:
             pass
 
-    async def nha_dieu_khien(self, ho_so_id: str, ma_gianh: Any = None) -> dict[str, bool]:
-        """Nhả quyền điều khiển máy (luỹ đẳng khi không ai giữ).
-
-        Khách cũ không gửi mã vẫn nhả được phiên đã giành, không huỷ lượt
-        đang nối; hồ sơ đã từng nhận mã thì nhả thiếu mã bị 409. Có
-        ``ma_gianh`` thì phải khớp lượt đang giữ, nếu không trả 409. Không
-        ai giữ thì nhả lặp vẫn ok.
-        """
+    async def nha_dieu_khien(self, ho_so_id: str) -> dict[str, bool]:
+        """Nhả quyền điều khiển máy (luỹ đẳng)."""
         kiem_tra_duong_dan_ho_so(ho_so_id, self.thu_muc_goc)
-        if ma_gianh is not None and not isinstance(ma_gianh, str):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="«ma_gianh» phải là chuỗi mã của lượt giành quyền.",
-            )
         async with self.khoa:
             ho_so_mo = self.danh_sach_mo.get(ho_so_id)
-            if ho_so_mo is not None and ho_so_mo.dang_ban:
-                if ho_so_mo.dang_ban_giao:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Hồ sơ đang được máy điều khiển (lượt khác) — "
-                               "nhả quyền rồi giành lại.",
-                    )
-                if (ho_so_mo.marionette is None or ho_so_mo.khach_gui_ma if ma_gianh is None else
-                        not hmac.compare_digest(ma_gianh.encode("utf-8", "surrogatepass"),
-                                                ho_so_mo.ma_gianh.encode("utf-8"))):
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Mã giành quyền không khớp lượt đang giữ — "
-                               "không nhả quyền của lượt khác.",
-                    )
+            if ho_so_mo is not None:
                 await self._dong_marionette_noi_bo(ho_so_mo)
-                if ma_gianh is not None:
-                    ho_so_mo.khach_gui_ma = True
             log.info("Đã nhả quyền điều khiển máy cho hồ sơ %s", ho_so_id)
             return {"ok": True}
 
@@ -1475,119 +1031,48 @@ class QuanLyHoSo:
                     )
         return quy_tac
 
-    @staticmethod
-    async def _kiem_dich_cong_khai(url: str, chi_tiet_ip: str, chi_tiet_dns: str) -> None:
-        """Đích http(s) phải công khai: IP chữ nội bộ/metadata → 400; hostname
-        phân giải vào dải riêng/loopback/link-local/metadata → 400 (NV94-P3).
-        Không phân giải được → bỏ qua (Firefox tự báo lỗi khi điều hướng)."""
-        try:
-            ten_may = urlsplit(url).hostname or ""
-            ip = ipaddress.ip_address(ten_may)
-        except ValueError:
-            ip = None
-        if ip is not None:
-            if not ip.is_global:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST, detail=chi_tiet_ip)
-            return
-        if not ten_may:
-            return
-        try:
-            ket_qua = await asyncio.to_thread(
-                socket.getaddrinfo, ten_may, None, socket.AF_UNSPEC,
-                socket.SOCK_STREAM)
-        except OSError:
-            ket_qua = []
-        for muc in ket_qua:
-            try:
-                ip_phan_giai = ipaddress.ip_address(muc[4][0])
-            except ValueError:
-                continue
-            if not ip_phan_giai.is_global:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST, detail=chi_tiet_dns)
-
-    async def _the_noi_bo(self, khach: Any) -> bool:
-        """Phân loại như cổng SOCKS; không xác định được thì từ chối bàn giao."""
-        url_the = await asyncio.to_thread(khach.url_hien_tai)
-        if not isinstance(url_the, str) or not url_the:
-            raise LoiMarionette("url_the_khong_hop_le")
-        try:
-            # Khung cách ly tạo `blob:null/…`: không biết của trang nào, coi như trang nội bộ.
-            if url_the.startswith("blob:null/"):
-                return True
-            # `blob:` thuộc trang đã tạo ra nó, phân loại theo địa chỉ trang ấy.
-            phan = urlsplit(url_the.removeprefix("blob:"))
-            # Chế độ Đọc hiển thị bài viết bên ngoài, phải kiểm chính URL bài.
-            che_do_doc = phan.scheme == "about" and phan.path == "reader" and not phan.netloc
-            if che_do_doc:
-                cac_url = parse_qs(phan.query, keep_blank_values=True, errors="strict").get("url", [])
-                if len(cac_url) != 1 or not cac_url[0] or re.search(r"[\s\x00-\x1f\\]", cac_url[0]):
-                    raise ValueError()
-                phan = urlsplit(cac_url[0])
-            elif phan.scheme == "about" and not phan.query:
-                return False
-            ten_may = phan.hostname
-            if phan.scheme not in ("http", "https") or not ten_may:
-                raise ValueError()
-            # Đọc cổng để phát hiện cổng sai dạng hoặc ngoài phạm vi.
-            _ = phan.port
-        except ValueError:
-            raise LoiMarionette("url_the_khong_hop_le") from None
-        try:
-            cac_ip = [ipaddress.ip_address(ten_may)]
-        except ValueError:
-            try:
-                ket_qua = await asyncio.to_thread(
-                    socket.getaddrinfo, ten_may, None,
-                    socket.AF_UNSPEC, socket.SOCK_STREAM)
-                cac_ip = [ipaddress.ip_address(muc[4][0]) for muc in ket_qua]
-            except (OSError, ValueError, IndexError):
-                raise LoiMarionette("khong_phan_giai_duoc_ten") from None
-            if not cac_ip:
-                raise LoiMarionette("khong_phan_giai_duoc_ten")
-        return any(not ip.is_global or ip.is_multicast for ip in cac_ip)
-
     async def dieu_huong(self, ho_so_id: str, url: Any) -> dict[str, bool]:
-        luot = self._lay_dieu_khien(ho_so_id)
-        khach = luot[1]
+        ho_so_mo, khach = self._lay_dieu_khien(ho_so_id)
         url_sach = _kiem_url_bat_dau(url)
         if url_sach is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="«url» phải là http/https hợp lệ, không trỏ metadata/LAN.",
             )
-        # Máy điều khiển không được lái trình duyệt vào dịch vụ nội bộ.
-        await self._kiem_dich_cong_khai(
-            url_sach,
-            "«url» không được trỏ địa chỉ IP nội bộ/metadata.",
-            "«url» phân giải vào địa chỉ nội bộ/metadata — không được phép.")
-        await self._goi_marionette(luot, khach.dieu_huong, url_sach)
-        # Kiểm đích cuối để không đọc trang nội bộ sau chuyển hướng.
-        # Không thay thế việc chặn yêu cầu ở tầng mạng.
-        url_cuoi = await self._goi_marionette(luot, khach.url_hien_tai)
+        # Chặn IP chữ (metadata/LAN): máy điều khiển không được lái trình duyệt
+        # vào dịch vụ nội bộ.
         try:
-            scheme_cuoi = urlsplit(url_cuoi).scheme if isinstance(url_cuoi, str) else ""
+            ten_may = urlsplit(url_sach).hostname or ""
+            ip = ipaddress.ip_address(ten_may)
         except ValueError:
-            scheme_cuoi = ""
-        if scheme_cuoi in ("http", "https"):
+            ip = None
+        if ip is not None and not ip.is_global:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="«url» không được trỏ địa chỉ IP nội bộ/metadata.",
+            )
+        if ip is None and ten_may:
+            # NV94-P3: hostname chữ cũng phải phân giải rồi kiểm — chặn tên
+            # phân giải vào dải riêng/loopback/link-local/metadata (kẻo lách
+            # bằng DNS). Không phân giải được → để Firefox tự báo lỗi.
             try:
-                await self._kiem_dich_cong_khai(
-                    url_cuoi,
-                    "Trang chuyển hướng vào địa chỉ nội bộ/metadata — "
-                    "không được phép.",
-                    "Trang chuyển hướng vào địa chỉ nội bộ/metadata — "
-                    "không được phép.")
-            except HTTPException:
+                ket_qua = await asyncio.to_thread(
+                    socket.getaddrinfo, ten_may, None, socket.AF_UNSPEC,
+                    socket.SOCK_STREAM)
+            except OSError:
+                ket_qua = []
+            for muc in ket_qua:
                 try:
-                    await self._goi_marionette(luot, khach.dieu_huong, "about:blank")
-                except HTTPException:
-                    # Rời trang hỏng: chỉ ngắt phiên của lượt đã điều hướng.
-                    await asyncio.shield(self._dong_dung_luot(*luot))
-                except BaseException:
-                    await asyncio.shield(self._dong_dung_luot(*luot))
-                    raise
-                raise
+                    ip_phan_giai = ipaddress.ip_address(muc[4][0])
+                except ValueError:
+                    continue
+                if not ip_phan_giai.is_global:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="«url» phân giải vào địa chỉ nội bộ/metadata — "
+                               "không được phép.",
+                    )
+        await self._goi_marionette(ho_so_mo, khach.dieu_huong, url_sach)
         return {"ok": True}
 
     async def dien_vao(self, ho_so_id: str, bo_chon: Any, van_ban: Any) -> dict[str, bool]:
@@ -1597,16 +1082,16 @@ class QuanLyHoSo:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="«van_ban» phải là chuỗi tối đa 100000 ký tự.",
             )
-        luot = self._lay_dieu_khien(ho_so_id)
-        await self._goi_marionette(luot, luot[1].dien, bo_chon, van_ban)
+        ho_so_mo, khach = self._lay_dieu_khien(ho_so_id)
+        await self._goi_marionette(ho_so_mo, khach.dien, bo_chon, van_ban)
         # Giá trị điền KHÔNG bao giờ vào log.
         log.info("dien: hồ sơ %s, bộ chọn %d ký tự", ho_so_id, len(bo_chon))
         return {"ok": True}
 
     async def bam_vao(self, ho_so_id: str, bo_chon: Any) -> dict[str, bool]:
         bo_chon = self._kiem_bo_chon(bo_chon)
-        luot = self._lay_dieu_khien(ho_so_id)
-        await self._goi_marionette(luot, luot[1].bam, bo_chon)
+        ho_so_mo, khach = self._lay_dieu_khien(ho_so_id)
+        await self._goi_marionette(ho_so_mo, khach.bam, bo_chon)
         return {"ok": True}
 
     async def cho_phan_tu(self, ho_so_id: str, bo_chon: Any, giay: Any) -> dict[str, bool]:
@@ -1620,22 +1105,21 @@ class QuanLyHoSo:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="«giay» phải trong khoảng 0-60.",
             )
-        luot = self._lay_dieu_khien(ho_so_id)
-        thay = await self._goi_marionette(luot, luot[1].cho_phan_tu, bo_chon, giay_f)
+        ho_so_mo, khach = self._lay_dieu_khien(ho_so_id)
+        thay = await self._goi_marionette(ho_so_mo, khach.cho_phan_tu, bo_chon, giay_f)
         return {"thay": bool(thay)}
 
     async def doc_tin_hieu(self, ho_so_id: str, quy_tac: Any) -> dict[str, list[str]]:
         """Tín hiệu = script cấu trúc chung (mã mở) ∪ quy tắc của module."""
         quy_tac = self._kiem_quy_tac(quy_tac)
-        luot = self._lay_dieu_khien(ho_so_id)
-        khach = luot[1]
+        ho_so_mo, khach = self._lay_dieu_khien(ho_so_id)
         ra: set[str] = set()
-        script_ra = await self._goi_marionette(luot, khach.thuc_thi, SCRIPT_TIN_HIEU, [])
+        script_ra = await self._goi_marionette(ho_so_mo, khach.thuc_thi, SCRIPT_TIN_HIEU, [])
         for s in script_ra or []:
             if isinstance(s, str) and MAU_TEN_TIN_HIEU.fullmatch(s):
                 ra.add(s)
-        url = await self._goi_marionette(luot, khach.url_hien_tai)
-        tieu_de = await self._goi_marionette(luot, khach.tieu_de)
+        url = await self._goi_marionette(ho_so_mo, khach.url_hien_tai)
+        tieu_de = await self._goi_marionette(ho_so_mo, khach.tieu_de)
         url = url if isinstance(url, str) else ""
         tieu_de = tieu_de if isinstance(tieu_de, str) else ""
         for q in quy_tac:
@@ -1647,11 +1131,11 @@ class QuanLyHoSo:
                 if q["gia_tri"] in tieu_de:
                     ra.add(q["tin_hieu"])
             elif loai == "bo_chon":
-                if await self._goi_marionette(luot, khach.cho_phan_tu,
+                if await self._goi_marionette(ho_so_mo, khach.cho_phan_tu,
                                               q["bo_chon"], 0.5):
                     ra.add(q["tin_hieu"])
             else:  # cookie
-                cookies = await self._goi_marionette(luot, khach.cookie) or []
+                cookies = await self._goi_marionette(ho_so_mo, khach.cookie) or []
                 for c in cookies:
                     if (isinstance(c, dict)
                             and _khop_mien(str(c.get("domain") or ""), q["mien"])
@@ -1667,10 +1151,9 @@ class QuanLyHoSo:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="«mien» phải là chuỗi 1-253 ký tự.",
             )
-        luot = self._lay_dieu_khien(ho_so_id)
-        cookies = await self._goi_marionette(luot, luot[1].cookie) or []
-        cac_muc: list[str] = []
-        tong = 0
+        ho_so_mo, khach = self._lay_dieu_khien(ho_so_id)
+        cookies = await self._goi_marionette(ho_so_mo, khach.cookie) or []
+        chon: list[tuple[str, str]] = []
         for c in cookies:
             if not isinstance(c, dict):
                 continue
@@ -1680,25 +1163,21 @@ class QuanLyHoSo:
                 continue
             if not isinstance(gt, str) or not MAU_GIA_TRI_COOKIE.fullmatch(gt):
                 continue
-            if not _khop_mien(str(c.get("domain") or ""), mien):
-                continue
-            # Áp trần khi thêm từng mục nguyên vẹn (như đường đọc SQLite):
-            # không cắt ngang giá trị, chỉ đếm mục thật sự trả về.
-            muc = f"{ten}={gt}"
-            them = len(muc) + (2 if cac_muc else 0)
-            if len(cac_muc) >= TRAN_SO_COOKIE or tong + them > TRAN_CHUOI_COOKIE:
+            if _khop_mien(str(c.get("domain") or ""), mien):
+                chon.append((ten, gt))
+            if len(chon) >= TRAN_SO_COOKIE:
                 break
-            cac_muc.append(muc)
-            tong += them
-        return {"cookie": "; ".join(cac_muc), "so_cookie": len(cac_muc)}
+        chuoi = "; ".join(f"{t}={g}" for t, g in chon)
+        if len(chuoi) > TRAN_CHUOI_COOKIE:
+            chuoi = chuoi[:TRAN_CHUOI_COOKIE]
+        return {"cookie": chuoi, "so_cookie": len(chon)}
 
     async def chup_trang_thai(self, ho_so_id: str) -> dict[str, Any]:
         """Trạng thái trang để chẩn đoán: url + tiêu đề + tín hiệu (KHÔNG ảnh)."""
-        luot = self._lay_dieu_khien(ho_so_id)
-        khach = luot[1]
-        url = await self._goi_marionette(luot, khach.url_hien_tai)
-        tieu_de = await self._goi_marionette(luot, khach.tieu_de)
-        ra = await self._goi_marionette(luot, khach.thuc_thi, SCRIPT_TIN_HIEU, [])
+        ho_so_mo, khach = self._lay_dieu_khien(ho_so_id)
+        url = await self._goi_marionette(ho_so_mo, khach.url_hien_tai)
+        tieu_de = await self._goi_marionette(ho_so_mo, khach.tieu_de)
+        ra = await self._goi_marionette(ho_so_mo, khach.thuc_thi, SCRIPT_TIN_HIEU, [])
         tin_hieu = sorted(s for s in (ra or [])
                           if isinstance(s, str) and MAU_TEN_TIN_HIEU.fullmatch(s))
         return {
@@ -1783,17 +1262,13 @@ class QuanLyHoSo:
             await self._dong_marionette_noi_bo(ho_so_mo)
             self._nha_cong_marionette(ho_so_mo.cong_marionette)
             await self._dung_bo(ho_so_mo.tien_trinh)
-            cong_mang = self._cong_mang_firefox.pop(ho_so_id, None)
-            if cong_mang is not None:
-                await cong_mang.dong()
             self._xoa_tep_bi_mat(ho_so_id)
             self._thu_don_xac_song()
         return ho_so_mo
 
     async def _don_ho_so_chet(self) -> list[str]:
         """Dọn hồ sơ có bất kỳ tiến trình nào đã chết — không để hồ sơ «ma» giữ chỗ và trả `dich` cũ."""
-        chet = [i for i, h in self.danh_sach_mo.items()
-                if not h.dang_ban_giao and not all(p.dang_chay() for p in h.tien_trinh)]
+        chet = [i for i, h in self.danh_sach_mo.items() if not all(p.dang_chay() for p in h.tien_trinh)]
         for ho_so_id in chet:
             log.warning("Hồ sơ %s có tiến trình đã chết, dọn cả bộ.", ho_so_id)
             await self._dong_noi_bo(ho_so_id)
@@ -1819,19 +1294,11 @@ class QuanLyHoSo:
             self.thu_muc_goc.resolve().mkdir(parents=True, exist_ok=True)
             duong_dan = kiem_tra_duong_dan_ho_so(ho_so_id, self.thu_muc_goc)
             duong_dan.mkdir(mode=0o700)
-            try:
-                os.chmod(duong_dan, 0o700)
-                for ten_tep, du_lieu in ((TEN_TEP_WORKSPACE, {"name": ten}), (".thong_tin.json", {"loai": loai})):
-                    fd = mo_tep_thuong(duong_dan / ten_tep, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-                    with os.fdopen(fd, "w", encoding="utf-8") as f:
-                        json.dump(du_lieu, f, ensure_ascii=False)
-            except BaseException:
-                # Ghi metadata hỏng (đĩa đầy…) không để thư mục dở dang chiếm
-                # trần hồ sơ; lỗi gốc vẫn là lỗi trả ra.
-                shutil.rmtree(duong_dan, ignore_errors=True)
-                if duong_dan.exists():
-                    log.warning("Không xoá được workspace dở dang %s.", ho_so_id)
-                raise
+            os.chmod(duong_dan, 0o700)
+            for ten_tep, du_lieu in ((TEN_TEP_WORKSPACE, {"name": ten}), (".thong_tin.json", {"loai": loai})):
+                fd = mo_tep_thuong(duong_dan / ten_tep, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(du_lieu, f, ensure_ascii=False)
         log.info("Đã tạo workspace %s.", ho_so_id)
         return {"ho_so": ho_so_id, "ten": ten}
 
@@ -1858,16 +1325,6 @@ class QuanLyHoSo:
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Hồ sơ đang được máy điều khiển tự động — hãy đợi lượt "
                            "chạy xong (hoặc dừng nó) rồi mở noVNC.",
-                )
-
-            # Kiểm loại trước khi trả đích cũ hoặc dựng lại hồ sơ.
-            loai_tren_dia = (ho_so_dang_mo.loai if ho_so_dang_mo is not None else
-                             self._loai_ho_so_tren_dia(ho_so_id, self.thu_muc_goc)
-                             if duong_dan.exists() else None)
-            if loai_tren_dia is not None and loai_tren_dia != loai:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Hồ sơ đã lưu là '{loai_tren_dia}', không mở bằng '{loai}'.",
                 )
 
             # Hồ sơ đang mở VÀ cả bộ tiến trình còn sống: trả lại đích cũ, không mở trùng
@@ -1912,6 +1369,13 @@ class QuanLyHoSo:
                 duong_dan.mkdir(parents=True, exist_ok=True, mode=0o700)
                 os.chmod(duong_dan, 0o700)
 
+                # Lưu metadata loại trình duyệt để khi đóng vẫn nhận diện được
+                # O_NOFOLLOW: trình duyệt (cùng uid) có thể đã đặt tệp này thành symlink tới tệp của hồ sơ KHÁC — khi đó
+                # ELOOP → dựng hỏng (502), không ghi xuyên sang hồ sơ khác.
+                fd = mo_tep_thuong(duong_dan / ".thong_tin.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump({"loai": loai}, f)
+
                 tep_bi_mat, thu_muc_dau = self._ghi_tep_bi_mat(ho_so_id, bi_mat)
 
                 # 1. Xvfb màn hình ảo
@@ -1944,10 +1408,6 @@ class QuanLyHoSo:
                     # NV92 P1: bật máy chủ điều khiển Marionette trên 127.0.0.1
                     # (cổng qua user.js — xem _ghi_user_js_marionette).
                     self._ghi_user_js_marionette(duong_dan, cong_marionette)
-                    cong_mang = CongMangFirefox()
-                    self._cong_mang_firefox[ho_so_id] = cong_mang
-                    dia_chi_mang, cong_mang_so = await cong_mang.mo()
-                    self._ghi_cong_mang_firefox(duong_dan, dia_chi_mang, cong_mang_so)
                     lenh_browser = [
                         self.cau_hinh["firefox_bin"],
                         "--profile",
@@ -1982,8 +1442,19 @@ class QuanLyHoSo:
 
                 # 4. websockify phục vụ noVNC, đòi Basic auth bằng bí mật riêng của hồ sơ cho CẢ WebSocket
                 #    lẫn trang tĩnh (--web-auth). Bí mật đọc từ tệp 0600 qua plugin xac_thuc_ws.
-                lenh_ws, env_ws = self._lenh_websockify(
-                    tep_bi_mat, cong, vnc_port, env_con, firefox=loai == "firefox")
+                env_ws = dict(env_con, PYTHONPATH=str(THU_MUC_MA), PYTHONDONTWRITEBYTECODE="1")
+                lenh_ws = [
+                    self.cau_hinh["websockify_bin"],
+                    "--web",
+                    self.novnc_dir,
+                    "--web-auth",
+                    "--auth-plugin",
+                    "xac_thuc_ws.BasicTuTep",
+                    "--auth-source",
+                    str(tep_bi_mat),
+                    str(cong),
+                    f"127.0.0.1:{vnc_port}",
+                ]
                 cac_tien_trinh.append(await self.bo_chay.chay(lenh_ws, env_ws))
 
                 # Chờ ngắn rồi kiểm cả bộ còn sống: tiến trình chết ngay (thiếu thư viện, display trùng,
@@ -1993,36 +1464,14 @@ class QuanLyHoSo:
                 if not all(p.dang_chay() for p in cac_tien_trinh):
                     raise _LoiKhoiDong()
 
-                # Chỉ ghi metadata loại SAU khi khởi động thành công, và chỉ khi
-                # chưa có loại đúng trên đĩa: dựng hỏng không ghi đè nhận diện
-                # của hồ sơ cũ. Ghi tệp tạm rồi thay nguyên tử — symlink/FIFO
-                # tại .thong_tin.json bị thay chính nó, không ghi xuyên.
-                if loai_tren_dia != loai:
-                    tep_tam = duong_dan / f".thong_tin.json.tam-{secrets.token_hex(4)}"
-                    try:
-                        fd = mo_tep_thuong(tep_tam, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-                        with os.fdopen(fd, "w", encoding="utf-8") as f:
-                            json.dump({"loai": loai}, f)
-                        os.replace(tep_tam, duong_dan / ".thong_tin.json")
-                    except BaseException:
-                        tep_tam.unlink(missing_ok=True)
-                        raise
-
             except BaseException as e:
                 # Dọn sạch: giết cả nhóm mọi tiến trình đã dựng, xoá tệp bí mật; cổng/display tự được
                 # giải phóng vì hồ sơ chưa vào danh_sach_mo.
                 await self._dung_bo(cac_tien_trinh)
-                cong_mang = self._cong_mang_firefox.pop(ho_so_id, None)
-                if cong_mang is not None:
-                    await cong_mang.dong()
                 self._xoa_tep_bi_mat(ho_so_id)
                 self._nha_cong_marionette(cong_marionette)
                 if tao_moi:
-                    try:
-                        await self._xoa_thu_muc_ho_so(duong_dan)
-                    except HTTPException:
-                        # Lỗi dọn không che lỗi dựng gốc (502 bên dưới).
-                        log.warning("Không xoá được thư mục hồ sơ mới dựng hỏng %s.", ho_so_id)
+                    await self._xoa_thu_muc_ho_so(duong_dan)
                 if not isinstance(e, Exception):
                     raise
                 log.warning("Không khởi động được hồ sơ %s (%s).", ho_so_id, type(e).__name__)
@@ -2054,50 +1503,16 @@ class QuanLyHoSo:
 
     async def _xoa_thu_muc_ho_so(self, duong_dan: Path) -> None:
         """Xoá thư mục hồ sơ (đã kiểm bằng kiem_tra_duong_dan_ho_so) — chỉ thư mục con dưới gốc, ngoài event loop.
-        Gọi SAU khi cả nhóm tiến trình đã chết (không còn ai ghi vào).
-
-        Không xoá được thì NÉM 500: đóng-không-giữ-phiên không được báo thành
-        công khi dữ liệu đăng nhập vẫn còn trên đĩa. Thư mục đã biến mất thì
-        coi như đã xoá."""
+        Gọi SAU khi cả nhóm tiến trình đã chết (không còn ai ghi vào)."""
         goc_chuan = self.thu_muc_goc.resolve()
-        if duong_dan == goc_chuan or goc_chuan not in duong_dan.parents:
-            return
-        # Python trước 3.13: một tệp con biến mất giữa lúc rmtree đang xoá
-        # cũng ném FileNotFoundError dù thư mục gốc còn nguyên — không được
-        # coi là «đã xoá xong». Gốc còn thì thử lại (có trần); hết lượt mà
-        # gốc còn thì rơi xuống kiểm tra cuối và báo 500.
-        for _lan in range(3):
-            try:
-                await asyncio.to_thread(shutil.rmtree, duong_dan)
-                break
-            except FileNotFoundError:
-                if not os.path.lexists(duong_dan):
-                    return
-            except OSError as e:
-                log.warning("Không xoá được thư mục hồ sơ %s (%s).",
-                            duong_dan.name, type(e).__name__)
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="Không xoá được dữ liệu hồ sơ trên đĩa — dữ liệu phiên vẫn còn, thử lại sau.",
-                ) from None
-        if os.path.lexists(duong_dan):
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Không xoá được dữ liệu hồ sơ trên đĩa — dữ liệu phiên vẫn còn, thử lại sau.",
-            )
+        if duong_dan.exists() and duong_dan != goc_chuan and goc_chuan in duong_dan.parents:
+            await asyncio.to_thread(shutil.rmtree, duong_dan, ignore_errors=True)
 
     async def dong(self, ho_so_id: str, giu_phien: bool = True) -> None:
         """Đóng hồ sơ, dừng mọi tiến trình con và tuỳ chọn xoá thư mục."""
         duong_dan = kiem_tra_duong_dan_ho_so(ho_so_id, self.thu_muc_goc)
 
         async with self.khoa:
-            ho_so_mo = self.danh_sach_mo.get(ho_so_id)
-            if ho_so_mo is not None and ho_so_mo.dang_ban_giao:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="Hồ sơ đang được máy điều khiển (lượt khác) — "
-                           "nhả quyền rồi giành lại.",
-                )
             if await self._dong_noi_bo(ho_so_id) is not None:
                 log.info("Đã dừng các tiến trình của hồ sơ %s", ho_so_id)
 
@@ -2196,13 +1611,6 @@ class QuanLyHoSo:
             het_han: list[str] = []
 
             for ho_so_id, ho_so in list(self.danh_sach_mo.items()):
-                if bay_gio - ho_so.luc_mo_don_dieu >= nguong_tuyet_doi_giay:
-                    # Hạn tuyệt đối áp dụng cả khi máy đang điều khiển đều đặn:
-                    # thao tác định kỳ làm mới lan_hoat_dong_cuoi không được
-                    # giữ hồ sơ sống quá hạn quản trị. Kết nối treo (hay khách
-                    # quên đóng tab) cũng không giữ hồ sơ sống mãi.
-                    het_han.append(ho_so_id)
-                    continue
                 if ho_so.dang_ban and \
                         bay_gio - ho_so.lan_hoat_dong_cuoi < nguong_idle_giay:
                     # Máy đang điều khiển VÀ còn hoạt động gần đây (mọi thao tác
@@ -2211,6 +1619,10 @@ class QuanLyHoSo:
                     # quyền mồ côi (web2api chết/khởi động lại mà chưa nhả) — để
                     # rơi xuống dọn bình thường, kẻo hồ sơ kẹt «bận» vĩnh viễn và
                     # noVNC bị từ chối 409.
+                    continue
+                if bay_gio - ho_so.luc_mo_don_dieu >= nguong_tuyet_doi_giay:
+                    # Kết nối treo (hay khách quên đóng tab) không giữ hồ sơ sống mãi
+                    het_han.append(ho_so_id)
                     continue
                 so_ket_noi = self.bo_kiem_tra.dem_ket_noi(ho_so)
                 if so_ket_noi > 0:
@@ -2251,10 +1663,6 @@ class DongHoSoYeuCau(BaseModel):
 
 
 # ── Điều khiển tự động qua Marionette (NV92 P1, Cách B) ──
-
-
-class NhaDieuKhienYeuCau(BaseModel):
-    ma_gianh: Any = Field(None, description="Mã của lượt giành quyền cần nhả (kiểm ở QuanLyHoSo.nha_dieu_khien)")
 
 
 class DieuHuongYeuCau(BaseModel):
@@ -2429,15 +1837,15 @@ async def dong_ho_so(id: str, req: DongHoSoYeuCau | None = None) -> dict[str, bo
 
 
 @app.post("/ho-so/{id}/dieu-khien/gianh")
-async def gianh_dieu_khien(id: str) -> dict[str, Any]:
-    """Máy giành quyền điều khiển hồ sơ Firefox đã mở; trả mã của lượt giành."""
+async def gianh_dieu_khien(id: str) -> dict[str, bool]:
+    """Máy giành quyền điều khiển hồ sơ Firefox đã mở."""
     return await _quan_ly().gianh_dieu_khien(id)
 
 
 @app.post("/ho-so/{id}/dieu-khien/nha")
-async def nha_dieu_khien(id: str, req: NhaDieuKhienYeuCau | None = None) -> dict[str, bool]:
-    """Nhả quyền điều khiển máy (luỹ đẳng); kèm mã lượt giành thì chỉ nhả đúng lượt đó."""
-    return await _quan_ly().nha_dieu_khien(id, None if req is None else req.ma_gianh)
+async def nha_dieu_khien(id: str) -> dict[str, bool]:
+    """Nhả quyền điều khiển máy (luỹ đẳng)."""
+    return await _quan_ly().nha_dieu_khien(id)
 
 
 @app.post("/ho-so/{id}/dieu-huong")

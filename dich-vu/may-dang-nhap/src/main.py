@@ -14,7 +14,6 @@ Endpoints (all require Authorization: Bearer <CAPTCHA_SOLVER_API_KEY>):
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import hmac
 import logging
 import os
@@ -447,8 +446,7 @@ def bu_credential(req, tu_kho: bool = True) -> tuple[str, str, str]:
     thẳng `req.email` nên cả sáu cùng dính.
     """
     email = str(getattr(req, "email", "") or "").strip()
-    # Mật khẩu giữ nguyên từng ký tự: dấu cách đầu/cuối có thể là thật.
-    mk = str(getattr(req, "password", "") or "")
+    mk = str(getattr(req, "password", "") or "").strip()
     tt = str(getattr(req, "totp_secret", "") or "").strip()
     # Kho chỉ giữ danh tính Google và OpenAI. Trang đăng nhập bằng danh tính KHÁC (tài khoản Meta, email x.ai) mà bù từ
     # kho thì tra theo email trúng bản ghi Google cùng địa chỉ: mã TOTP Google bị gõ vào ô mã Meta (đo thật 25/12/2026),
@@ -469,7 +467,7 @@ def bu_credential(req, tu_kho: bool = True) -> tuple[str, str, str]:
     except Exception:
         return email, mk, tt
     return (email or str(acct.get("email") or "").strip(),
-            mk or str(acct.get("password") or ""),
+            mk or str(acct.get("password") or "").strip(),
             tt or str(acct.get("totp_secret") or "").strip())
 
 
@@ -669,7 +667,7 @@ async def api_flow_generate(req: FlowImageReq):
             ok_results = [r for r in results if isinstance(r, dict)]
             failures = [r for r in results if not isinstance(r, dict)]
             if not ok_results:
-                raise RuntimeError(f"all {n} parallel calls failed: {type(failures[0]).__name__}")
+                raise RuntimeError(f"all {n} parallel calls failed: {failures[0]}")
             # Merge: keep first result's metadata, concatenate `images`.
             result = dict(ok_results[0])
             merged_images = []
@@ -678,12 +676,7 @@ async def api_flow_generate(req: FlowImageReq):
             result["images"] = merged_images
             if failures:
                 logger.warning("flow_partial_failure ok=%d failed=%d first_error=%s",
-                                len(ok_results), len(failures), type(failures[0]).__name__)
-                result["partial"] = True
-                result["requested"] = n
-                result["succeeded"] = len(ok_results)
-                result["failed"] = len(failures)
-                result["errors"] = [type(f).__name__ for f in failures]
+                                len(ok_results), len(failures), failures[0])
     except HTTPException:
         raise
     except TimeoutError as exc:
@@ -701,22 +694,12 @@ async def api_flow_generate(req: FlowImageReq):
         # (auto_login, chatgpt_login, claude_web_login, codex onboard); riêng hai
         # đường tạo ảnh/tạo video Flow thì chưa — đây là chỗ rò tài nguyên.
         try:
-            await pool.close_profile(req.profile, bo_qua_khi_dang_nhap=True, cho_toi_da=0.2)
-        except HoSoDangBan:
-            pass
+            await pool.close_profile(req.profile, bo_qua_khi_dang_nhap=True)
         except Exception:
             logger.debug("close_profile sau khi tạo ảnh Flow bỏ qua", exc_info=True)
 
     if not req.return_binary:
-        # Chỉ trả trường công khai; cookie phiên chỉ dùng nội bộ tải ảnh.
-        truong = ("project_id", "model", "aspect_ratio", "count", "elapsed_ms",
-                  "partial", "requested", "succeeded", "failed", "errors")
-        truong_anh = ("id", "url", "mime", "model", "seed", "width", "height")
-        return {
-            **{k: result[k] for k in truong if k in result},
-            "images": [{k: anh[k] for k in truong_anh if k in anh}
-                       for anh in result.get("images") or []],
-        }
+        return result
 
     images = result.get("images") or []
     if not images:
@@ -795,14 +778,12 @@ async def api_flow_generate_video(req: FlowVideoReq):
         # RAM/CPU, nếu không thì mỗi lượt tạo video để lại một Chromium sống và
         # health check của container bị quá hạn.
         try:
-            await pool.close_profile(req.profile, bo_qua_khi_dang_nhap=True, cho_toi_da=0.2)
-        except HoSoDangBan:
-            pass
+            await pool.close_profile(req.profile, bo_qua_khi_dang_nhap=True)
         except Exception:
             logger.debug("close_profile sau khi tạo video Flow bỏ qua", exc_info=True)
 
     if not req.return_binary:
-        return {k: v for k, v in result.items() if k != "cookies"}
+        return result
 
     try:
         import httpx
@@ -895,14 +876,11 @@ def _loi_flow_rest(exc: Exception) -> HTTPException:
     hết thành 502 như đường cũ thì bên gọi không phân biệt được.
     """
     from .solvers.flow_rest import LoiFlowRest
-    # W2A: VA-36 A3 — lệnh tạo đã được nhận thì trả kèm gen_ids, không kèm lời thô của Google.
-    gen_ids = getattr(exc, "gen_ids", None)
-    duoi = f"; gen_ids={', '.join(gen_ids)}" if gen_ids else ""
     if isinstance(exc, LoiFlowRest):
-        return HTTPException(status_code=exc.status, detail=_chi_tiet_loi_http("lỗi Flow REST", exc) + duoi)
+        return HTTPException(status_code=exc.status, detail=_chi_tiet_loi_http("lỗi Flow REST", exc))
     if isinstance(exc, ValueError):
-        return HTTPException(status_code=400, detail=_chi_tiet_loi_http("tham số không hợp lệ", exc) + duoi)
-    return HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi xử lý Flow", exc) + duoi)
+        return HTTPException(status_code=400, detail=_chi_tiet_loi_http("tham số không hợp lệ", exc))
+    return HTTPException(status_code=502, detail=_chi_tiet_loi_http("lỗi xử lý Flow", exc))
 
 
 @app.post("/v1/google/flow/check-project", dependencies=[Depends(can_tinh_nang("luong_anh"))])
@@ -910,15 +888,10 @@ async def api_flow_check_project(req: FlowProjectCheckReq) -> dict[str, Any]:
     """Verify that the saved Google session can open this Flow project and RPC."""
     page = None
     try:
-        async def _kiem():
-            nonlocal page
-            async with pool.page(profile=req.profile, headless=req.headless) as page:
-                await flow_open_project(page, req.project_id, req.profile)
-                ready = bool(await page.evaluate(FLOW_READY))
-                return {"ready": ready, "project_id": req.project_id if ready else ""}
-        return await asyncio.wait_for(_kiem(), timeout=req.timeout)
-    except TimeoutError:
-        raise HTTPException(status_code=504, detail="kiểm tra dự án Flow quá thời gian") from None
+        async with pool.page(profile=req.profile, headless=req.headless) as page:
+            await flow_open_project(page, req.project_id, req.profile)
+            ready = bool(await page.evaluate(FLOW_READY))
+            return {"ready": ready, "project_id": req.project_id if ready else ""}
     except HTTPException:
         raise
     except Exception as exc:
@@ -1141,11 +1114,6 @@ async def api_manual_login(req: ManualLoginReq, request: Request) -> dict[str, A
         url_sach = kiem_url_cong_khai(req.url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    bat_mac_dinh = os.environ.get("CAPTCHA_SOLVER_BAT_NOVNC", "").strip().lower() in ("1", "true", "yes") or settings.bat_novnc
-    tt_novnc = await asyncio.to_thread(
-        novnc_bat_tat.trang_thai, settings.key_dir, bat_mac_dinh=bat_mac_dinh)
-    if not tt_novnc.get("dang_chay"):
-        raise HTTPException(status_code=503, detail="Màn hình xem noVNC chưa bật, chưa mở được phiên đăng nhập thủ công")
     ctx = await pool.get(
         profile=req.profile,
         headless=False,
@@ -1181,38 +1149,6 @@ async def api_manual_login(req: ManualLoginReq, request: Request) -> dict[str, A
     }
 
 
-def _luu_khi_thanh_cong(session, req, *them, can_thu_mat_khau: bool = True) -> None:
-    """Lưu tài khoản ngay trước khi đúng phiên này công bố ``success``; kết quả lưu nằm riêng trong ``to_dict``."""
-    if not (req.email.strip() and str(req.password or "")):
-        return
-
-    class PhienCoLuu(type(session)):
-        luu_tai_khoan = "cho_xac_nhan"
-
-        def __setattr__(self, ten, gia_tri):
-            if ten == "state" and gia_tri == "success" and self.luu_tai_khoan == "cho_xac_nhan":
-                if can_thu_mat_khau and not getattr(self, "da_thu_mat_khau", False):
-                    self.luu_tai_khoan = "chua_xac_thuc"
-                else:
-                    try:
-                        save_account(req.email, req.password, req.totp_secret or None, None, *them)
-                        self.luu_tai_khoan = "da_luu"
-                    except Exception as exc:
-                        logger.warning("lưu tài khoản thất bại: %s", type(exc).__name__)
-                        self.luu_tai_khoan = "that_bai"
-            super().__setattr__(ten, gia_tri)
-
-        def to_dict(self):
-            d = {**super().to_dict(), "luu_tai_khoan": self.luu_tai_khoan}
-            if self.luu_tai_khoan == "that_bai":
-                d["canh_bao_luu"] = "Chưa lưu được thông tin tài khoản vào kho; lần sau có thể phải nhập lại."
-            return d
-
-    session.__class__ = PhienCoLuu
-    if getattr(session, "state", None) == "success":
-        session.state = "success"
-
-
 @app.post("/v1/session/auto-login", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_auto_login(req: AutoLoginReq, request: Request) -> dict[str, Any]:
     """Start a CLI-driven Google login. Returns immediately with the
@@ -1232,12 +1168,14 @@ async def api_auto_login(req: AutoLoginReq, request: Request) -> dict[str, Any]:
         prefer_method=req.prefer_method,
         totp_secret=hat_giong,
     )
-    # Chỉ cập nhật kho sau khi phiên xác nhận thành công: mật khẩu gõ
-    # nhầm không được ghi đè mật khẩu đúng đã lưu.
-    _luu_khi_thanh_cong(session, req)
+    # Chỉ ghi lại kho khi THẬT SỰ có giá trị mới. `save_account` ghi đè, nên gọi
+    # nó với chuỗi rỗng là xoá mất mật khẩu đã lưu — mà form giờ luôn rỗng sau
+    # khi chọn một tài khoản có sẵn.
+    if req.email.strip() and str(req.password or "").strip():
+        try: save_account(req.email, req.password, req.totp_secret, "")
+        except Exception: pass
     return {
         **session.to_dict(),
-        "luu_tai_khoan": getattr(session, "luu_tai_khoan", "khong_can"),
         "novnc": _novnc_url(request),
         "note": "Theo dõi tiến trình ở /v1/session/{profile}/auto-login-status. "
                 "Mở noVNC để giám sát/can thiệp khi cần.",
@@ -1253,26 +1191,7 @@ async def api_auto_login(req: AutoLoginReq, request: Request) -> dict[str, Any]:
 _MULTI_STATES: dict[str, dict[str, Any]] = {}
 
 
-_HAN_LUU_MULTI = 3600
-
-
-def _het_han_multi(profile: str, bat_dau: float) -> None:
-    state = _MULTI_STATES.get(profile)
-    if state is not None and state["started_at"] is bat_dau:
-        state["results"] = {}
-        _MULTI_STATES.pop(profile)
-
-
-def _don_multi_cu() -> None:
-    han = time.time() - _HAN_LUU_MULTI
-    for profile, state in list(_MULTI_STATES.items()):
-        if state.get("completed_at") and state["completed_at"] < han:
-            state["results"] = {}
-            _MULTI_STATES.pop(profile, None)
-
-
 def _multi_state(profile: str) -> dict[str, Any]:
-    _don_multi_cu()
     return _MULTI_STATES.setdefault(profile, {
         "profile": profile,
         "stage": "idle",
@@ -1292,12 +1211,12 @@ async def _run_multi(req: MultiOnboardReq) -> None:
     # Giải credential MỘT lần cho cả lượt: form có thể rỗng vì người dùng chọn
     # tài khoản đã lưu thay vì gõ lại (máy chủ không trả mật khẩu về trình duyệt
     # nữa). Mọi bước dịch vụ bên dưới dùng chung hai biến này.
+    email_tk, mat_khau, hat_giong = bu_credential(req)
     state = _multi_state(req.profile)
+    state["stage"] = "google_login"
+    state["started_at"] = time.time()
+    state["error"] = None
     try:
-        email_tk, mat_khau, hat_giong = bu_credential(req)
-        state["stage"] = "google_login"
-        state["started_at"] = time.time()
-        state["error"] = None
         # Step 1 — Google login (shared session for every service below).
         await start_auto_login(
             profile=req.profile,
@@ -1335,10 +1254,9 @@ async def _run_multi(req: MultiOnboardReq) -> None:
                         profile=req.profile, email=email_tk, password=mat_khau,
                     )
                 elif svc == "flow":
-                    # Phiên Google không chứng minh quyền dùng Flow:
-                    # chưa mở Flow kiểm tra thì không ghi success.
-                    state["results"][svc] = {"state": "chua_xac_minh",
-                                             "note": "mới có phiên Google, chưa xác minh quyền dùng Flow"}
+                    # Flow login = Google session + open labs.google. The
+                    # existing Google session is enough; we just record success.
+                    state["results"][svc] = {"state": "success", "note": "uses shared Google session"}
                     continue
                 elif svc == "chatgpt":
                     # ChatGPT rides the shared Google session via reuse_session
@@ -1357,7 +1275,7 @@ async def _run_multi(req: MultiOnboardReq) -> None:
                             state["results"][svc] = {
                                 "state": "success",
                                 "token": getattr(cur, "access_token", None),
-                                "email": getattr(cur, "captured_email", None) or email_tk,
+                                "email": getattr(cur, "captured_email", None) or req.email,
                             }
                             break
                         if cur.state in ("failed", "error"):
@@ -1384,7 +1302,7 @@ async def _run_multi(req: MultiOnboardReq) -> None:
                             state["results"][svc] = {
                                 "state": "success",
                                 "session_key": getattr(cur, "session_key", None),
-                                "email": getattr(cur, "captured_email", None) or email_tk,
+                                "email": req.email,
                             }
                             break
                         if cur.state in ("failed", "error"):
@@ -1442,7 +1360,7 @@ async def _run_multi(req: MultiOnboardReq) -> None:
                         state["results"][svc] = {
                             "state": "success",
                             "token": token,
-                            "email": getattr(cur, "captured_email", None) or email_tk,
+                            "email": getattr(cur, "captured_email", None) or req.email,
                         }
                         break
                     if cur.state in ("failed", "error"):
@@ -1462,10 +1380,6 @@ async def _run_multi(req: MultiOnboardReq) -> None:
         state["stage"] = "failed"
         state["error"] = str(exc)[:300]
         state["completed_at"] = time.time()
-    finally:
-        if state["completed_at"] is not None:
-            _asyncio.get_running_loop().call_later(
-                _HAN_LUU_MULTI, _het_han_multi, req.profile, state["started_at"])
 
 
 @app.post("/v1/codex-google-onboard", dependencies=[Depends(can_tinh_nang("tu_dang_ky"))])
@@ -1525,10 +1439,6 @@ async def api_multi_onboard(req: MultiOnboardReq, request: Request) -> dict[str,
          feed into chatgpt2api's account pool.
     """
     import asyncio as _asyncio
-    _don_multi_cu()
-    cu = _MULTI_STATES.get(req.profile)
-    if cu is not None and cu.get("stage") not in ("idle", "done", "failed"):
-        raise HTTPException(status_code=409, detail="Hồ sơ đang có lượt multi-onboard chạy")
     state = _multi_state(req.profile)
     state.update({
         "profile": req.profile,
@@ -1554,10 +1464,7 @@ async def api_multi_onboard(req: MultiOnboardReq, request: Request) -> dict[str,
 
 @app.get("/v1/multi-onboard/{profile}/status", dependencies=[Depends(can_tinh_nang("tu_dang_ky"))])
 async def api_multi_onboard_status(profile: str) -> dict[str, Any]:
-    _don_multi_cu()
-    state = dict(_MULTI_STATES.get(profile) or {
-        "profile": profile, "stage": "idle", "results": {},
-        "started_at": None, "completed_at": None, "error": None})
+    state = dict(_multi_state(profile))
     # Surface the embedded Google login state so the UI can detect
     # need_code / need_tap without polling a second endpoint.
     g = get_login_session(profile)
@@ -1728,11 +1635,11 @@ async def api_gemini_web_onboard(req: GeminiWebOnboardReq, request: Request) -> 
         profile=req.profile, email=email_tk, password=mat_khau,
         totp_secret=hat_giong, prefer_method=prefer, lien_ket_url=req.lien_ket_url,
     )
-    # Chỉ lưu sau khi đúng phiên của lượt này xác nhận thành công.
-    _luu_khi_thanh_cong(session, req)
+    if req.email.strip() and str(req.password or "").strip():
+        try: save_account(req.email, req.password, req.totp_secret, "")
+        except Exception: pass
     return {
         **session.to_dict(),
-        "luu_tai_khoan": getattr(session, "luu_tai_khoan", "khong_can"),
         "novnc": _novnc_url(request),
         "note": "Theo dõi tiến trình ở /v1/gemini-web/{profile}/onboard-status. "
                 "Khi state=success, gọi /v1/gemini-web/chat để chat.",
@@ -1837,12 +1744,15 @@ async def api_openai_native_onboard(req: OpenAIOnboardReq, request: Request) -> 
         profile=req.profile, email=email_tk, password=mat_khau,
         totp_secret=hat_giong, lien_ket_url=req.lien_ket_url,
     )
-    # Kho RIÊNG: mật khẩu ở đây là mật khẩu của chính OpenAI. Ghi chung
-    # kho Google là đè mất mật khẩu Google của cùng địa chỉ email đó.
-    _luu_khi_thanh_cong(session, req, LOAI_OPENAI, can_thu_mat_khau=False)
+    if req.email.strip() and req.password.strip():
+        try:
+            # Kho RIÊNG: mật khẩu ở đây là mật khẩu của chính OpenAI. Ghi chung
+            # kho Google là đè mất mật khẩu Google của cùng địa chỉ email đó.
+            save_account(req.email, req.password, req.totp_secret, "", LOAI_OPENAI)
+        except Exception:
+            pass
     return {
         **session.to_dict(),
-        "luu_tai_khoan": getattr(session, "luu_tai_khoan", "khong_can"),
         "novnc": _novnc_url(request),
         "note": "Theo dõi /v1/openai-native/{profile}/onboard-status. "
                 "Không có hạt giống TOTP thì phiên dừng ở state=need_code.",
@@ -1890,12 +1800,12 @@ async def api_claude_web_onboard(req: ClaudeWebOnboardReq, request: Request) -> 
         totp_secret=hat_giong, prefer_method=prefer,
         lien_ket_url=req.lien_ket_url,
     )
-    # Chỉ lưu credential khi có email thực và đúng phiên của lượt này
-    # đã xác nhận thành công, tránh ghi đè mật khẩu đúng bằng mật khẩu gõ nhầm.
-    _luu_khi_thanh_cong(session, req)
+    # Chỉ lưu credential khi có email thực, tránh ghi đè rác vào DB
+    if req.email.strip() and req.password.strip():
+        try: save_account(req.email, req.password, req.totp_secret, "")
+        except Exception: pass
     return {
         **session.to_dict(),
-        "luu_tai_khoan": getattr(session, "luu_tai_khoan", "khong_can"),
         "novnc": _novnc_url(request),
         "note": "Theo dõi /v1/claude-web/{profile}/onboard-status. Khi state=success, "
                 "lấy sessionKey ở /v1/claude-web/{profile}/session.",
@@ -1980,20 +1890,11 @@ async def api_grok_web_onboard(req: GrokWebOnboardReq, request: Request) -> dict
         totp_secret=hat_giong, novnc_url=novnc, method=req.method,
         lien_ket_url=req.lien_ket_url,
     )
-    luu, canh_bao = "khong_can", {}
-    if qua_google and req.email.strip() and str(req.password or ""):
-        # Grok qua Google ghi kho ngay lúc gọi (yêu cầu đã chốt bằng test); lỗi ghi phải báo ra.
-        try:
-            save_account(req.email, req.password, req.totp_secret or None, None)
-            luu = "da_luu"
-        except Exception as exc:
-            logger.warning("lưu tài khoản thất bại: %s", type(exc).__name__)
-            luu = "that_bai"
-            canh_bao = {"canh_bao_luu": "Chưa lưu được thông tin tài khoản vào kho; lần sau có thể phải nhập lại."}
+    if qua_google and req.email.strip() and req.password.strip():
+        try: save_account(req.email, req.password, req.totp_secret, "")
+        except Exception: pass
     return {
         **session.to_dict(),
-        "luu_tai_khoan": luu,
-        **canh_bao,
         "novnc": novnc,
         "note": "Theo dõi /v1/grok-web/{profile}/onboard-status. state=need_manual nghĩa là "
                 "cần mở noVNC tích ô xác minh của Cloudflare rồi gọi lại onboard. "
@@ -2294,27 +2195,22 @@ async def api_session_list() -> dict[str, Any]:
     """List all known profiles (each is a chromium user-data-dir) along
     with whether they're currently held open in the pool."""
     root = settings.data_dir / "profiles"
-
-    def _quet():
-        profiles: list[dict[str, Any]] = []
-        if root.exists():
-            for child in sorted(root.iterdir()):
-                if not child.is_dir():
-                    continue
-                size = 0
-                try:
-                    size = sum(p.stat().st_size for p in child.rglob("*") if p.is_file())
-                except Exception:
-                    pass
-                profiles.append({
-                    "name": child.name,
-                    "loaded": pool.is_loaded(child.name),
-                    "size_bytes": size,
-                    "path": str(child),
-                })
-        return profiles
-
-    profiles = await asyncio.to_thread(_quet)
+    profiles: list[dict[str, Any]] = []
+    if root.exists():
+        for child in sorted(root.iterdir()):
+            if not child.is_dir():
+                continue
+            size = 0
+            try:
+                size = sum(p.stat().st_size for p in child.rglob("*") if p.is_file())
+            except Exception:
+                pass
+            profiles.append({
+                "name": child.name,
+                "loaded": pool.is_loaded(child.name),
+                "size_bytes": size,
+                "path": str(child),
+            })
     return {"profiles": profiles, "count": len(profiles)}
 
 
@@ -2421,18 +2317,6 @@ async def api_google_ma_xac_minh(profile: str, req: MaXacMinhReq) -> dict[str, A
 
 # ── ChatGPT onboard ──────────────────────────────────────────────────────
 
-def _ho_so_chatgpt(email: str) -> str:
-    """Tên hồ sơ riêng theo toàn bộ địa chỉ, kể cả tên miền."""
-    return "chatgpt-" + hashlib.sha256(email.strip().lower().encode()).hexdigest()[:16]
-
-
-def _ho_so_chatgpt_cu(email: str) -> str:
-    return "chatgpt-" + email.split("@")[0].replace(".", "-")
-
-
-_TEN_THEO_DOI_CHATGPT: dict[str, set[str]] = {}
-
-
 class ChatGPTOnboardReq(BaseModel):
     profile: str = "chatgpt-default"
     email: str = ""
@@ -2447,39 +2331,14 @@ class ChatGPT2FACodeReq(BaseModel):
     code: str
 
 
-def _kiem_ten_chatgpt(ten: str, email: str | None = None, them: str = "") -> None:
-    """Tên theo dõi chỉ được trỏ tới một tài khoản khi có phiên trực tiếp."""
-    cac_ten = _TEN_THEO_DOI_CHATGPT.get(ten, set())
-    if them:
-        cac_ten = cac_ten | {them}
-    if not cac_ten:
-        return
-    if email is None:
-        phien = get_chatgpt_session(ten)
-        if phien is None and them:
-            return  # Không có phiên trực tiếp cần giữ khi thêm bí danh.
-        email = getattr(phien, "email", "") or ""
-    if len(cac_ten) > 1 or (email.strip() and _ho_so_chatgpt(email) not in cac_ten):
-        raise HTTPException(409, "Tên hồ sơ trùng nhiều tài khoản, dùng profile trả về khi onboard")
-
-
 @app.post("/v1/chatgpt/onboard", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_chatgpt_onboard(req: ChatGPTOnboardReq) -> dict[str, Any]:
     """Onboard ChatGPT via Google. If totp_secret provided, 2FA is automatic."""
     _kiem_lien_ket(req.lien_ket_url, "https://auth.openai.com/oauth/authorize?")
     email_tk, mat_khau, hat_giong = bu_credential(req)
     prefer = getattr(req, "prefer_method", "auth" if hat_giong else "tap")
-    profile = req.profile
-    if email_tk and not req.reuse_session:
-        ten_cu = _ho_so_chatgpt_cu(email_tk)
-        if profile in ("chatgpt-default", ten_cu):
-            profile = _ho_so_chatgpt(email_tk)
-    _kiem_ten_chatgpt(profile, email_tk)
-    if req.profile != profile:
-        _kiem_ten_chatgpt(req.profile, them=profile)
-    bat_dau = time.monotonic_ns()
     session = await start_chatgpt_onboard(
-        profile=profile,
+        profile=req.profile,
         email=email_tk,
         password=mat_khau,
         totp_secret=hat_giong,
@@ -2487,15 +2346,11 @@ async def api_chatgpt_onboard(req: ChatGPTOnboardReq) -> dict[str, Any]:
         reuse_session=req.reuse_session,
         lien_ket_url=req.lien_ket_url,
     )
-    session._bat_dau_onboard = bat_dau
-    # Chỉ ghi bí danh khi tên thật khác tên người dùng gửi.
-    if req.profile != profile:
-        _TEN_THEO_DOI_CHATGPT.setdefault(req.profile, set()).add(profile)
-    _luu_khi_thanh_cong(session, req)
+    if req.email.strip() and str(req.password or "").strip():
+        try: save_account(req.email, req.password, req.totp_secret, "")
+        except Exception: pass
     return {
         **session.to_dict(),
-        "profile": profile,
-        "luu_tai_khoan": getattr(session, "luu_tai_khoan", "khong_can"),
         "note": "Poll /v1/chatgpt/{profile}/onboard-status. "
                 "Mo noVNC de giam sat/can thiep khi can.",
     }
@@ -2503,20 +2358,8 @@ async def api_chatgpt_onboard(req: ChatGPTOnboardReq) -> dict[str, Any]:
 
 @app.get("/v1/chatgpt/{profile}/onboard-status", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_chatgpt_onboard_status(profile: str) -> dict[str, Any]:
-    _kiem_ten_chatgpt(profile)
     session = get_chatgpt_session(profile)
-    cac_ten = _TEN_THEO_DOI_CHATGPT.get(profile)
-    if cac_ten:
-        dich = next(iter(cac_ten))
-        moi = get_chatgpt_session(dich)
-        if session is None or (moi is not None and getattr(moi, "_bat_dau_onboard", 0)
-                               > getattr(session, "_bat_dau_onboard", 0)):
-            # Bí danh chỉ trỏ tới hồ sơ băm theo email; hồ sơ ấy đang chạy bằng email khác thì không phải tài khoản của người hỏi.
-            email = (getattr(moi, "email", "") or "").strip()
-            if email and _ho_so_chatgpt(email) != dich:
-                raise HTTPException(409, "Hồ sơ này đang đăng nhập bằng tài khoản khác, dùng profile trả về khi onboard")
-            profile, session = dich, moi
-    if session is None:
+    if not session:
         return {"profile": profile, "state": "none", "message": "Chua co phien onboard"}
     return session.to_dict()
 
@@ -2657,13 +2500,13 @@ def _chatgpt2api_auth_key() -> str:
 
 
 # W2A: Mặc định vô hiệu hoá đẩy token ra ngoài; chỉ chạy khi nhóm 'day_token_ngoai' có trong tinh_nang_bat VÀ có CHATGPT2API_URL hợp lệ.
-async def _update_chatgpt2api_token(access_token: str) -> bool:
-    """POST fresh token to chatgpt2api's accounts pool (kèm admin auth). Trả False khi đồng bộ hỏng."""
+async def _update_chatgpt2api_token(access_token: str) -> None:
+    """POST fresh token to chatgpt2api's accounts pool (kèm admin auth)."""
     if "day_token_ngoai" not in lay_cac_nhom_tinh_nang_bat():
-        return True
+        return
     chatgpt2api_url = (os.environ.get("CHATGPT2API_URL") or "").strip()
     if not chatgpt2api_url:
-        return True
+        return
     try:
         headers = {"Content-Type": "application/json"}
         _ak = _chatgpt2api_auth_key()
@@ -2675,13 +2518,12 @@ async def _update_chatgpt2api_token(access_token: str) -> bool:
                 json={"tokens": [access_token]},
                 headers=headers,
             )
-            if 200 <= r.status_code < 300:
+            if r.status_code < 400:
                 logger.info("refresh_jwt: updated chatgpt2api pool OK")
-                return True
-            logger.warning("refresh_jwt: chatgpt2api returned %s", r.status_code)
+            else:
+                logger.warning("refresh_jwt: chatgpt2api returned %s: %s", r.status_code, r.text[:200])
     except Exception as exc:
-        logger.warning("refresh_jwt: failed to update chatgpt2api: %s", type(exc).__name__)
-    return False
+        logger.warning("refresh_jwt: failed to update chatgpt2api: %s", str(exc)[:120])
 
 
 @app.post("/v1/chatgpt/{profile}/relogin-via-google", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -2691,12 +2533,6 @@ async def api_chatgpt_relogin_via_google(profile: str) -> dict[str, Any]:
     if not acct:
         raise HTTPException(404, f"No saved credentials for profile '{profile}'")
 
-    # Lượt đang chạy thì từ chối TRƯỚC bước dọn, kẻo đóng trình duyệt của nó.
-    from .chatgpt_login import _CHO_NGUOI
-    cu = get_chatgpt_session(profile)
-    if cu is not None and (getattr(cu, "_giu_cho", False)
-                           or (cu.completed_at is None and cu.state in ("starting", "running", *_CHO_NGUOI))):
-        raise HTTPException(409, "Hồ sơ đang có lượt đăng nhập ChatGPT — thử lại sau khi việc kia xong.")
     if (ban := await _don_ho_so_truoc_khi_dang_nhap(profile)):
         raise HTTPException(409, ban)
     from .chatgpt_login import start_chatgpt_onboard
@@ -2733,7 +2569,7 @@ def _auto_refresh_bo_qua_profile(profile: str, bay_gio: float | None = None) -> 
     if nghi_den > now:
         return "backoff"
     # Kiểm trạng thái phiên đăng nhập/onboard hiện có: nếu đang chạy hoặc can_nguoi → dừng thật
-    for get_fn in (get_login_session, get_chatgpt_session):
+    for get_fn in (get_session, get_chatgpt_session):
         try:
             sess = get_fn(profile)
             if sess is not None and getattr(sess, "state", "") in _REFRESH_CAN_NGUOI_STATES:
@@ -2778,9 +2614,6 @@ async def _auto_refresh_loop(interval_minutes: int = 30):
             # (bấm "Continue with Google"). Cho tài khoản OpenAI gốc vào đây là
             # gõ mật khẩu OpenAI vào form Google — sai liên tiếp thì bị khoá.
             accounts = db_list(LOAI_GOOGLE)
-            from collections import Counter
-            so_tai_khoan = Counter(_ho_so_chatgpt_cu(a["email"]) for a in accounts)
-            goc = settings.data_dir / "profiles"
             gian_cach = _auto_refresh_gian_cach_giay()
             da_thu_luot = False
             for acct in accounts:
@@ -2788,63 +2621,48 @@ async def _auto_refresh_loop(interval_minutes: int = 30):
                     break
                 email = acct["email"]
                 email_che = _che_email_log(email)
-                profile = _ho_so_chatgpt(email)
-                ten_cu = _ho_so_chatgpt_cu(email)
-                # Thư mục mới có thể do một lượt onboard thất bại tạo ra.
-                ung_vien = [profile]
-                if (so_tai_khoan[ten_cu] == 1 and _PROFILE_SLUG.fullmatch(ten_cu)
-                        and ten_cu != profile and (goc / ten_cu).is_dir()):
-                    ung_vien = [profile, ten_cu] if (goc / profile).is_dir() else [ten_cu]
-                # Lỗi đẩy áp dụng cho cả tài khoản, không riêng hồ sơ vừa đọc.
-                if _REFRESH_BACKOFF.get(profile, (0, 0.0))[1] > time.time():
+                profile = "chatgpt-" + email.split("@")[0].replace(".", "-")
+                ly_do_bo = _auto_refresh_bo_qua_profile(profile)
+                if ly_do_bo:
+                    logger.info("auto_refresh: bỏ qua profile=%s (%s)", profile, ly_do_bo)
                     continue
                 if da_thu_luot and gian_cach > 0:
                     await asyncio.sleep(gian_cach)
-                da_thu_ho_so = False
+                da_thu_luot = True
+                _REFRESH_DANG_CHAY.add(profile)
                 try:
-                    for ten in ung_vien:
-                        ly_do_bo = _auto_refresh_bo_qua_profile(ten)
-                        if ly_do_bo:
-                            logger.info("auto_refresh: bỏ qua hồ sơ (%s)", ly_do_bo)
-                            continue
-                        _REFRESH_DANG_CHAY.add(ten)
-                        da_thu_luot = da_thu_ho_so = True
-                        try:
-                            async with pool.page(profile=ten, headless=True) as page:
-                                if "chatgpt.com" not in (page.url or ""):
-                                    await page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=20_000)
-                                    await asyncio.sleep(3.0)
-                                from .solvers.turnstile import is_challenge_showing
-                                if await is_challenge_showing(page):
-                                    logger.warning("auto_refresh: phát hiện thử thách Cloudflare cho %s — tạm nghỉ backoff", email_che)
-                                    continue
-                                from .chatgpt_login import _scrape_chatgpt_token
-                                token, email_phien, _ = await _scrape_chatgpt_token(page)
-                                if not token or not email_phien or email_phien.strip().lower() != email.strip().lower():
-                                    continue
-                        except Exception as exc:
-                            logger.warning("auto_refresh: scrape failed for %s (%s)", email_che, type(exc).__name__)
-                            continue
-                        else:
-                            # Đã xác nhận đúng phiên: lỗi đẩy không phải lý do đổi hồ sơ.
-                            if await _update_chatgpt2api_token(token) is False:
+                    try:
+                        logger.info("auto_refresh: refreshing %s (profile=%s)", email_che, profile)
+                        scrape_ok = False
+                        async with pool.page(profile=profile, headless=True) as page:
+                            if "chatgpt.com" not in (page.url or ""):
+                                await page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=20_000)
+                                await asyncio.sleep(3.0)
+                            from .solvers.turnstile import is_challenge_showing
+                            if await is_challenge_showing(page):
+                                logger.warning("auto_refresh: phát hiện thử thách Cloudflare cho %s — tạm nghỉ backoff", email_che)
                                 _auto_refresh_ghi_loi(profile)
-                            else:
+                                continue
+                            from .chatgpt_login import _scrape_chatgpt_token
+                            token, _, preview = await _scrape_chatgpt_token(page)
+                            if token:
+                                await _update_chatgpt2api_token(token)
                                 _auto_refresh_xoa_loi(profile)
                                 logger.info("auto_refresh: %s OK (scrape)", email_che)
-                            break
-                        finally:
-                            try:
-                                await pool.close_profile(ten, bo_qua_khi_dang_nhap=True)
-                            finally:
-                                _REFRESH_DANG_CHAY.discard(ten)
-                    else:
-                        if da_thu_ho_so:
-                            logger.warning("auto_refresh: chưa xác nhận được phiên, cần đăng nhập lại hồ sơ %s", profile)
-                            _auto_refresh_ghi_loi(profile)
-                except Exception as exc:
-                    _auto_refresh_ghi_loi(profile)
-                    logger.warning("auto_refresh: scrape failed for %s (%s)", email_che, type(exc).__name__)
+                                scrape_ok = True
+                            else:
+                                _auto_refresh_ghi_loi(profile)
+                        if scrape_ok:
+                            continue
+                    except Exception as exc:
+                        _auto_refresh_ghi_loi(profile)
+                        logger.warning("auto_refresh: scrape failed for %s (%s)", email_che, type(exc).__name__)
+
+                finally:
+                    _REFRESH_DANG_CHAY.discard(profile)
+                    # Đảm bảo tắt ngay trình duyệt sau khi xử lý xong tài khoản này
+                    # — trừ khi một lượt đăng nhập khác đang dùng đúng hồ sơ đó.
+                    await pool.close_profile(profile, bo_qua_khi_dang_nhap=True)
 
         except Exception as exc:
             logger.warning("auto_refresh: loop error (%s)", type(exc).__name__)
@@ -2859,7 +2677,7 @@ async def _auto_refresh_loop(interval_minutes: int = 30):
 
 
 @app.post("/v1/chatgpt/auto-refresh/start", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
-async def api_auto_refresh_start(interval_minutes: int = Query(30, ge=1)) -> dict[str, Any]:
+async def api_auto_refresh_start(interval_minutes: int = 30) -> dict[str, Any]:
     """Start background auto-refresh for all saved accounts."""
     global _refresh_task, _refresh_running
     if _refresh_running:
@@ -3060,7 +2878,7 @@ async def api_accounts_save(req: SaveAccountReq) -> dict[str, Any]:
     """Save or update a saved account."""
     email = req.email.strip()
     name_lower = email.lower()
-    if "@" not in email and name_lower.startswith(("google-", "chatgpt-", "claude-", "gemini-", "flow-")):
+    if name_lower.startswith(("google-", "chatgpt-", "claude-", "gemini-", "flow-")):
         raise HTTPException(
             status_code=400,
             detail="Vui lòng nhập địa chỉ email Google hợp lệ (chứa @), không nhập tên Profile (bắt đầu bằng google-, chatgpt-,...)"
@@ -3068,8 +2886,7 @@ async def api_accounts_save(req: SaveAccountReq) -> dict[str, Any]:
     if "@" not in email:
         email = f"{email}@gmail.com"
         
-    # Bỏ trống mã hai lớp hay nhãn là giữ cái đang lưu; muốn xoá mã thì dùng PUT …/totp.
-    return save_account(email, req.password, req.totp_secret or None, req.label or None, req.loai)
+    return save_account(email, req.password, req.totp_secret, req.label, req.loai)
 
 
 @app.delete("/v1/accounts/saved/{email}", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
@@ -3105,9 +2922,8 @@ async def api_delete_profile(profile: str) -> dict[str, Any]:
 
     try:
         await pool.close_profile(ten, user_requested=True)
-    except Exception as exc:
-        logger.warning("close before delete failed for profile=%s: %s", ten, type(exc).__name__)
-        raise HTTPException(status_code=500, detail="Chưa đóng được hồ sơ, không xoá thư mục") from exc
+    except Exception:
+        logger.warning("close before delete failed for profile=%s", ten)
     if not profile_dir.exists():
         return {"profile": ten, "deleted": False, "reason": "not_found"}
     try:

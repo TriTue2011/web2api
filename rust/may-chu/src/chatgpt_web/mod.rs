@@ -579,7 +579,6 @@ impl NhaCungCapChat for ChatGptWeb {
             id: format!("{TIEN_TO}/{id}"),
             nhan: Some(nhan.into()),
             kha_nang: kn.iter().map(|k| (*k).to_string()).collect(),
-            muc: vec![],
         };
         let mut ra = vec![m("transcribe", "Giọng nói thành chữ", &[NGHE])];
         if tt.gui_duoc {
