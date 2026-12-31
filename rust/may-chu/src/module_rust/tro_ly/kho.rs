@@ -796,7 +796,9 @@ impl Kho {
         // Đếm và chèn trong một câu lệnh: hai lượt chồng nhau không cùng lọt qua trần.
         let them = c
             .execute(
-                "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc)                  SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11                  WHERE (SELECT COUNT(*) FROM hen WHERE nguoi = ?1) < ?12",
+                "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 \
+                 WHERE (SELECT COUNT(*) FROM hen WHERE nguoi = ?1) < ?12",
                 params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc, HEN_MOI_NGUOI as i64],
             )
             .map_err(hong)?;

@@ -1845,12 +1845,6 @@ impl TroLy {
             let i = k.trim_start_matches('k').parse::<usize>().ok().and_then(|n| n.checked_sub(1)).unwrap_or(usize::MAX);
             doc.push(l.khuc(i));
         }
-        // "loc" hỏng mà khối còn câu hỏi: trả lỗi lọc cho AI sửa ở vòng sau, kèm nguyên câu hỏi
-        // chưa gửi người dùng, thay vì trả câu hỏi làm đáp cuối và nuốt mất loc_loi.
-        if lenh.loc_loi.is_some() && let Some(hoi) = &lenh.hoi {
-            doc.push(format!("Câu hỏi chưa gửi người dùng: «{hoi}». Sửa \"loc\" cho đúng rồi gửi lại \"loc\" kèm \"hoi\" ấy, không gửi lại phần còn lại của khối."));
-            return Err(doc.join("\n"));
-        }
 
         let mut chi_hoi = false;
         // Việc ghi ở vòng này do AI nghĩ ra sau khi đã đọc chữ từ ngoài thì phải hỏi người dùng.
@@ -2035,11 +2029,7 @@ impl TroLy {
     /// Phần nhớ, quên, học của một khối. Điều AI đọc từ ngoài không được đi vào trí nhớ.
     fn ghi_nho(&self, ng: &Nguoi, l: &mut Luot, lenh: &Lenh, doc: &mut Vec<String>) {
         let luc = unix_now_secs();
-        // Khối còn việc chưa xét hỏi hoặc dữ liệu chưa đọc: hoãn ghi, AI gửi lại khối riêng sau.
-        let hoan = !lenh.viec.is_empty() || !lenh.tim_lai.is_empty() || !lenh.doc_tiep.is_empty();
-        if hoan && (!lenh.nho.is_empty() || !lenh.bai_hoc.is_empty() || !lenh.quen.is_empty()) {
-            doc.push("Chưa ghi nhớ, học hay quên trong khối còn việc chưa xét; gửi lại ở khối riêng sau khi việc xong.".into());
-        } else if l.da_doc_ngoai && (!lenh.nho.is_empty() || !lenh.bai_hoc.is_empty()) {
+        if l.da_doc_ngoai && (!lenh.nho.is_empty() || !lenh.bai_hoc.is_empty()) {
             doc.push("Không ghi nhớ sau khi đã đọc dữ liệu từ ngoài; người dùng cần nhắn riêng điều muốn nhớ.".into());
         } else {
             for n in lenh.nho.iter().take(5) {
@@ -2056,10 +2046,10 @@ impl TroLy {
             }
         }
         // Xoá cũng là ghi: dữ liệu từ ngoài (thư, trang web) không được khiến trợ lý xoá trí nhớ hay nhắc của người dùng.
-        if !hoan && l.da_doc_ngoai && !lenh.quen.is_empty() {
+        if l.da_doc_ngoai && !lenh.quen.is_empty() {
             doc.push("Không xoá điều nhớ sau khi đã đọc dữ liệu từ ngoài; người dùng cần nhắn riêng điều muốn quên.".into());
         }
-        for q in lenh.quen.iter().take(if hoan || l.da_doc_ngoai { 0 } else { 10 }) {
+        for q in lenh.quen.iter().take(if l.da_doc_ngoai { 0 } else { 10 }) {
             match self.tro_muc(ng, l, q, giao_thuc::MA_NHO, true).and_then(|so| self.kho.quen(&ng.khoa, so)) {
                 Ok(Some(c)) => l.bao(format!("🗑 Đã quên: {c}")),
                 Ok(None) => doc.push(format!("Không có điều nhớ {q}.")),
@@ -2081,14 +2071,8 @@ impl TroLy {
     /// Đặt, bỏ, xem nhắc hẹn. Đích luôn là người đang nhắn, ở nơi đang nhắn; AI đọc dữ liệu từ ngoài rồi thì không đặt.
     fn dat_hen(&self, ng: &Nguoi, l: &mut Luot, lenh: &Lenh, doc: &mut Vec<String>) {
         let bay_gio = unix_now_secs();
-        // Khối còn việc chưa xét hỏi hoặc dữ liệu chưa đọc: hoãn đặt, đổi, bỏ nhắc như ghi nhớ.
-        let hoan = !lenh.viec.is_empty() || !lenh.tim_lai.is_empty() || !lenh.doc_tiep.is_empty();
-        if hoan && (!lenh.doi_hen.is_empty() || !lenh.huy_hen.is_empty()) {
-            doc.push("Chưa đổi hay bỏ nhắc trong khối còn việc chưa xét; gửi lại ở khối riêng sau khi việc xong.".into());
-        }
         if !lenh.hen.is_empty() {
             match &ng.noi {
-                _ if hoan => doc.push("Chưa đặt nhắc trong khối còn việc chưa xét; gửi lại ở khối riêng sau khi việc xong.".into()),
                 _ if l.da_doc_ngoai => doc.push("Không đặt nhắc sau khi đã đọc dữ liệu từ ngoài; người dùng cần nhắn riêng điều muốn nhắc.".into()),
                 None => doc.push("Nhắc hẹn chỉ đặt được khi người dùng nhắn qua kênh tin nhắn.".into()),
                 Some((module, ma, noi)) => {
@@ -2175,19 +2159,19 @@ impl TroLy {
                 }
             }
         }
-        if !hoan && l.da_doc_ngoai && !lenh.doi_hen.is_empty() {
+        if l.da_doc_ngoai && !lenh.doi_hen.is_empty() {
             doc.push("Không đổi nhắc sau khi đã đọc dữ liệu từ ngoài; người dùng cần nhắn riêng nhắc muốn đổi.".into());
         }
-        for o in lenh.doi_hen.iter().take(if hoan || l.da_doc_ngoai { 0 } else { 10 }) {
+        for o in lenh.doi_hen.iter().take(if l.da_doc_ngoai { 0 } else { 10 }) {
             match self.doi_moc(ng, l, o, bay_gio) {
                 Ok(dong) => l.bao(dong),
                 Err(e) => doc.push(format!("Nhắc chưa đổi: {e}.")),
             }
         }
-        if !hoan && l.da_doc_ngoai && !lenh.huy_hen.is_empty() {
+        if l.da_doc_ngoai && !lenh.huy_hen.is_empty() {
             doc.push("Không bỏ nhắc sau khi đã đọc dữ liệu từ ngoài; người dùng cần nhắn riêng nhắc muốn bỏ.".into());
         }
-        for ma in lenh.huy_hen.iter().take(if hoan || l.da_doc_ngoai { 0 } else { 10 }) {
+        for ma in lenh.huy_hen.iter().take(if l.da_doc_ngoai { 0 } else { 10 }) {
             match self.tro_muc(ng, l, ma, giao_thuc::MA_HEN, true).and_then(|so| self.kho.huy_hen(&ng.khoa, so)) {
                 Ok(Some(c)) => l.bao(format!("🗑 Đã bỏ nhắc: {c}")),
                 Ok(None) => doc.push(format!("Không có nhắc {ma}.")),

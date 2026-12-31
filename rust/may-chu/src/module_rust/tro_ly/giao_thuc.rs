@@ -245,8 +245,6 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
             }
         }
     };
-    // "loc" hỏng thì câu hỏi gốc vẫn phải tới người dùng; chỉ "loc" đúng mới giữ "hoi" lại chờ kết quả lọc.
-    let giu_hoi = o_loc.is_none() || loc_loi.is_some();
     Ok(Lenh {
         viec,
         tim: cac_chu(&o, "tim"),
@@ -262,7 +260,7 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
         doi_hen: cac_khoi("doi_hen"),
         huy_hen: cac_ma("huy_hen"),
         xem_hen: o.get("xem_hen") == Some(&Value::Bool(true)),
-        hoi: mot("hoi").filter(|_| giu_hoi),
+        hoi: mot("hoi").filter(|_| o_loc.is_none()),
         lua_chon: cac_chu(&o, "lua_chon"),
         tra_loi: mot("tra_loi").filter(|_| o_loc.is_none()),
     })
@@ -470,15 +468,6 @@ mod tests {
         assert!(doc("{\"viec\": [{\"ma\": \"t1\", ").is_err());
         // Quên cặp ngoặc ngoài (đo 25/12 với qwen ở 3034: người dùng thấy nguyên chữ «"tra_loi": …»).
         assert_eq!(doc("\"tra_loi\": \"Độ ẩm 76.8% anh nhé.\"").ok().unwrap().tra_loi.as_deref(), Some("Độ ẩm 76.8% anh nhé."));
-    }
-
-    #[test]
-    fn loc_hong_thi_cau_hoi_goc_van_con() {
-        let l = doc(r#"{"loc":{"sai":"light"},"hoi":"Đèn nào đang bật?"}"#).unwrap();
-        assert!(l.loc_loi.is_some());
-        assert_eq!(l.hoi.as_deref(), Some("Đèn nào đang bật?"));
-        let l = doc(r#"{"loc":{"loai":"light"},"hoi":"Đèn nào đang bật?"}"#).unwrap();
-        assert!(l.loc_loi.is_none() && l.hoi.is_none());
     }
 
     #[test]

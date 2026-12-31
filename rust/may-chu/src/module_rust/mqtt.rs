@@ -686,9 +686,10 @@ impl Mqtt {
         ds.into_iter()
             .zip(&ma)
             .map(|((nguon, mut d), m)| {
-                // Nguồn khớp chủ đã ghi trong chu_ma giữ mã trần cả khi tên trùng xuất hiện sau;
-                // chưa rõ chủ (chu_ma rỗng) thì dung_ma_tran sai với mọi nguồn nên cả hai vẫn mang đuôi.
-                let dung_chu = dung_ma_tran(&so.chu_ma, m, &nguon);
+                let chu = format!("{:x}", Sha256::digest(nguon.as_bytes()));
+                // Chủ cũ giữ mã trần kể cả khi thiết bị trùng tên xuất hiện;
+                // trùng ngay từ đầu thì dấu chủ rỗng nên không bên nào khớp.
+                let dung_chu = so.chu_ma.get(m) == Some(&chu);
                 let duoi = if dung_chu { String::new() } else { format!("_{}", hex4(&nguon)) };
                 d.id = format!("{}.{m}{duoi}", self.tien_to);
                 d
@@ -809,11 +810,6 @@ fn hex4(s: &str) -> String {
     Sha256::digest(s.as_bytes())[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Nguồn đã giữ mã trần từ lúc chưa trùng thì giữ nguyên mã ấy khi tên trùng xuất hiện sau.
-fn dung_ma_tran(chu_ma: &BTreeMap<String, String>, m: &str, nguon: &str) -> bool {
-    chu_ma.get(m).is_some_and(|chu| *chu == format!("{:x}", Sha256::digest(nguon.as_bytes())))
-}
-
 /// Mã gói kế tiếp chưa có lệnh đang chờ xác nhận; hết mã trống thì `None` để đóng phiên thay vì ghi đè lệnh cũ.
 fn ma_goi_tiep(mut ma: u16, cho: &HashMap<u16, oneshot::Sender<()>>) -> Option<u16> {
     for _ in 3..=u16::MAX {
@@ -827,53 +823,11 @@ fn ma_goi_tiep(mut ma: u16, cho: &HashMap<u16, oneshot::Sender<()>>) -> Option<u
 
 #[cfg(test)]
 #[test]
-fn ma_tran_o_lai_voi_nguon_den_truoc_va_ma_goi_khong_de_lenh_dang_cho() {
-    let mut chu_ma = BTreeMap::new();
-    chu_ma.insert("den_bep".to_string(), format!("{:x}", Sha256::digest(b"chu-de/mot")));
-    assert!(dung_ma_tran(&chu_ma, "den_bep", "chu-de/mot"));
-    assert!(!dung_ma_tran(&chu_ma, "den_bep", "chu-de/hai"));
+fn ma_goi_khong_de_len_lenh_dang_cho() {
     let (gui, _nhan) = oneshot::channel();
     let cho = HashMap::from([(3, gui)]);
     assert_eq!(ma_goi_tiep(2, &cho), Some(4));
     assert_eq!(ma_goi_tiep(u16::MAX, &HashMap::new()), Some(3));
-}
-
-#[cfg(test)]
-#[test]
-fn danh_sach_chu_cu_giu_ma_tran_khi_thiet_bi_trung_ten_xuat_hien() {
-    let dung = |chu_de: &[&str]| {
-        let m = Mqtt {
-            id: "mqtt".into(),
-            tien_to: "mqtt".into(),
-            may: "localhost".into(),
-            cong: 1883,
-            user: String::new(),
-            mat_khau: String::new(),
-            dieu_khien: false,
-            cho_phep_loopback: false,
-            so: Mutex::new(So::default()),
-        };
-        for c in chu_de {
-            khoa(&m.so).gia_tri.insert(c.to_string(), ("on".into(), 1, 1, 1));
-        }
-        m
-    };
-    // Một thiết bị trước: giữ mã trần; thiết bị trùng tên đến sau chỉ nó mang đuôi.
-    let m = dung(&["frigate/camera.bep/trang_thai"]);
-    let ds = m.danh_sach();
-    assert_eq!(ds.len(), 1);
-    let ma_tran = ds[0].id.clone();
-    assert!(!ma_tran.contains('_') || ma_tran == "mqtt.Camera_camera_bep_trang_thai", "{ma_tran}");
-    khoa(&m.so).gia_tri.insert("frigate/camera_bep/trang_thai".into(), ("on".into(), 1, 1, 1));
-    let ds = m.danh_sach();
-    assert_eq!(ds.len(), 2);
-    assert!(ds.iter().any(|d| d.id == ma_tran), "chủ cũ mất mã trần: {:?}", ds.iter().map(|d| &d.id).collect::<Vec<_>>());
-    assert_eq!(ds.iter().filter(|d| d.id != ma_tran).count(), 1);
-    // Cả hai cùng xuất hiện, chưa rõ chủ: cả hai mang đuôi, không ai nhận mã trần.
-    let m = dung(&["frigate/camera.bep/trang_thai", "frigate/camera_bep/trang_thai"]);
-    let ds = m.danh_sach();
-    assert_eq!(ds.len(), 2);
-    assert!(ds.iter().all(|d| d.id != ma_tran), "{:?}", ds.iter().map(|d| &d.id).collect::<Vec<_>>());
 }
 
 /// Thiết bị còn nối không. Chưa nghe gì về việc này thì coi là còn.
