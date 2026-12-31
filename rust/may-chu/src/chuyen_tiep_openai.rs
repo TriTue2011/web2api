@@ -767,7 +767,7 @@ impl ChuyenTiepOpenai {
         let mut ds: Vec<ThongTinModel> = data
             .iter()
             .filter_map(|m| m.get("id").and_then(Value::as_str))
-            .map(|id| ThongTinModel { id: (self.cfg.doi_id_model)(id), nhan: None, kha_nang: vec!["chat".to_string()] })
+            .map(|id| ThongTinModel { id: (self.cfg.doi_id_model)(id), nhan: None, kha_nang: vec!["chat".to_string()], muc: vec![] })
             .collect();
         if !data.is_empty() && ds.is_empty() {
             return Err(LoiApi::new(502, "trả 200 nhưng không phải danh sách model OpenAI", None, None));
@@ -776,7 +776,7 @@ impl ChuyenTiepOpenai {
             for (id, kn) in nhan(self, &khoa).await {
                 match ds.iter_mut().find(|m| m.id == id) {
                     Some(m) => m.kha_nang = kn,
-                    None => ds.push(ThongTinModel { id, nhan: None, kha_nang: kn }),
+                    None => ds.push(ThongTinModel { id, nhan: None, kha_nang: kn, muc: vec![] }),
                 }
             }
         }
@@ -1499,7 +1499,7 @@ fn giay_retry_after(retry_after: Option<&str>) -> Option<f64> {
 }
 
 /// Ba dạng ngày HTTP: IMF-fixdate, RFC 850 và asctime.
-fn ngay_http(s: &str) -> Option<f64> {
+pub(crate) fn ngay_http(s: &str) -> Option<f64> {
     fn so(s: &str, dai: usize) -> Option<i64> {
         if s.len() != dai || !s.bytes().all(|b| b.is_ascii_digit()) {
             return None;
