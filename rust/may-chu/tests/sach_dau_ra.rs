@@ -50,7 +50,7 @@ impl NhaCungCapChat for Gia {
         vec!["chat".into()]
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        vec![ThongTinModel { id: "gia/mot".into(), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] }]
+        vec![ThongTinModel { id: "gia/mot".into(), nhan: None, kha_nang: vec!["chat".into()] }]
     }
     fn chat<'a>(&'a self, _: &'a Value, stream: bool) -> BoxFutureChat<'a> {
         let chu = self.0.lock().expect("khoá").clone();

@@ -204,7 +204,7 @@ impl NhaCungCapChat for GoogleFlow {
     }
 
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        vec![ThongTinModel { id: format!("{ID}/video"), nhan: Some("Tạo video".into()), kha_nang: vec![VIDEO.to_string()], muc: vec![] }]
+        vec![ThongTinModel { id: format!("{ID}/video"), nhan: Some("Tạo video".into()), kha_nang: vec![VIDEO.to_string()] }]
     }
 
     fn chat<'a>(&'a self, _than: &'a Value, _stream: bool) -> BoxFutureChat<'a> {

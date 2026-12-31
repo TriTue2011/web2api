@@ -298,10 +298,7 @@ def _dia_chi_nhat_ky(url: str) -> str:
 
 
 async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]:
-    try:
-        tham_so = parse_qs(urlsplit(req.auth_url).query, keep_blank_values=True)
-    except ValueError:
-        return {"state": "failed", "error": "URL OAuth không hợp lệ"}
+    tham_so = parse_qs(urlsplit(req.auth_url).query, keep_blank_values=True)
     state = tham_so.get("state", [])
     if len(state) != 1 or not state[0] or tham_so.get("redirect_uri") != [_CALLBACK]:
         return {"state": "failed", "error": "Địa chỉ quay về hoặc state OAuth không hợp lệ"}
@@ -350,7 +347,7 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
         # gặp thử thách thì dừng can_nguoi, không tự bấm.
         try:
             from .solvers.turnstile import is_challenge_showing
-            if not captured and await is_challenge_showing(page) and not captured:
+            if not captured and await is_challenge_showing(page):
                 cho_nguoi = True
                 return {
                     "ok": False,
@@ -377,8 +374,6 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                 await asyncio.sleep(1.0)
                 continue
 
-            if captured:
-                break
             logger.info("codex-g: screen url=%s", _dia_chi_nhat_ky(url))
 
             # ── OpenAI đá sang trang lỗi tài khoản bị xóa/vô hiệu hóa ──────────
@@ -430,8 +425,6 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
                 if time.time() - thu_mfa_luc < 5.0:
                     await asyncio.sleep(1.0)
                     continue
-                if captured:
-                    break
                 cho_nguoi = True
                 return {
                     "ok": False,
@@ -619,16 +612,11 @@ async def run_codex_google_onboard(req: CodexGoogleOnboardReq) -> dict[str, Any]
         if loi_oauth:
             return {"state": "failed", "error": loi_oauth}
         return {"state": "success", "redirect_url": captured[0]}
-    except HoSoDangBan as exc:
+    except (HoSoDangBan, TranNguCanh) as exc:
         return {
             "state": "failed",
             "error": (f"{exc} — việc khác (khôi phục ChatGPT / tạo ảnh Flow) "
                       f"đang dùng trình duyệt của hồ sơ này. Thử lại sau."),
-        }
-    except TranNguCanh as exc:
-        return {
-            "state": "failed",
-            "error": f"{exc} — pool đã đạt giới hạn số ngữ cảnh đang mở. Thử lại sau.",
         }
     except Exception as e:
         logger.error("codex google onboard error: %s", type(e).__name__)

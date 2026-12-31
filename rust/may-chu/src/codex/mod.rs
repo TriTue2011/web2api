@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::anh_ai::yeu_cau::{self, YeuCau};
-use crate::be_tai_khoan::{Be, LoiBe, LyDo, NghiViec, TOI_DA_MOI_LOAI};
+use crate::be_tai_khoan::{Be, LyDo, NghiViec, TOI_DA_MOI_LOAI};
 use crate::cau_hinh::CauHinh;
 use crate::chuyen_tiep_openai::{ds_khoa, ket_noi_ghim};
 use crate::crypto::BoGiaiMaKhoa;
@@ -246,13 +246,6 @@ pub fn dang_ky(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &SoNhaCung
     so.dang_ky(cx);
 }
 
-/// Lỗi riêng của đường đổi hạt giống: đã đổi token nhưng chưa ghi được kho
-/// thì không được đổi lại lần hai, khác hẳn lỗi làm mới thông thường.
-enum LoiDoiHat {
-    LamMoi(LoiLamMoi),
-    DaDoiChuaLuu(String),
-}
-
 /// Kết quả nhận phiên vào bể tài khoản.
 enum KetQuaNhan {
     DaNhan,
@@ -313,7 +306,7 @@ impl Codex {
             if du.get("ma_tai_khoan").and_then(Value::as_str).is_none_or(str::is_empty) {
                 du.insert("ma_tai_khoan".into(), json!(format!("tk-{:016x}", rand::random::<u64>())));
             }
-            tt.them_vao_be(TaiKhoan { du, khoa_lam_moi: Arc::default(), luc_gui: HashMap::new() });
+            tt.nhap_vao_be(TaiKhoan { du, khoa_lam_moi: Arc::default(), luc_gui: HashMap::new() }, true);
         }
         let goc = thay.clone().unwrap_or_else(|| "https://chatgpt.com".into());
         let cx = Arc::new_cyclic(|w| Self {
@@ -474,33 +467,13 @@ impl Codex {
     }
 
     /// Chỉ ghi dấu đã dùng sau khi máy chủ cấp phiên.
-    async fn doi_mot_hat(&self, hat: &str) -> Result<&'static str, LoiDoiHat> {
-        // Cập nhật phiên, ghi dấu và lưu kho trong cùng một lần giữ tt.
-        let t = match self.doi_refresh(hat, None).await {
-            Ok(t) => t,
-            Err(LoiLamMoi::Chet(ld)) => {
-                let mut tt = self.khoa_tt();
-                tt.ghi_hat(hat, if ld == LyDo::TaiKhoanBiKhoa { "khoa:" } else { "chet:" });
-                let _ = self.luu(&mut tt);
-                return Err(LoiDoiHat::LamMoi(LoiLamMoi::Chet(ld)));
-            }
-            Err(e) => return Err(LoiDoiHat::LamMoi(e)),
-        };
-        let khoa = self.khoa_tt().cung_tai_khoan(&t).map(|tk| tk.khoa_lam_moi.clone());
-        let _giu = match &khoa {
-            Some(k) => Some(k.lock().await),
-            None => None,
-        };
-        let mut tt = self.khoa_tt();
-        let dau = match tt.them_hoac_cap_nhat(&t) {
+    async fn doi_mot_hat(&self, hat: &str) -> Result<&'static str, LoiLamMoi> {
+        let t = self.doi_refresh(hat, None).await?;
+        Ok(match self.nhan_token(&t).await {
             KetQuaNhan::DaNhan => "",
             KetQuaNhan::DaDay => "day:",
             KetQuaNhan::DaCo => "trung:",
-        };
-        tt.ghi_hat(hat, dau);
-        // Token đã đổi xong: lỗi ghi kho phải tách khỏi lỗi đổi token để bên gọi không đổi lại lần hai.
-        self.luu(&mut tt).map_err(LoiDoiHat::DaDoiChuaLuu)?;
-        Ok(dau)
+        })
     }
 
     /// Đổi các refresh token quản trị vừa dán thành tài khoản, mỗi token đúng một lần.
@@ -529,25 +502,23 @@ impl Codex {
             };
             let kq = self.doi_mot_hat(&hat).await;
             let mut tt = self.khoa_tt();
-            match kq {
-                // doi_mot_hat đã ghi_hat và luu trong cùng một lần giữ tt, không ghi dấu lại ở đây.
-                Ok(_dau) => {}
-                Err(LoiDoiHat::LamMoi(LoiLamMoi::Chet(ld))) => {
+            let dau = match kq {
+                Ok(dau) => dau,
+                Err(LoiLamMoi::Chet(ld)) => {
                     tracing::warn!(module = ID, ly_do = ld.thong_diep(), "refresh token dán vào không dùng được");
+                    if ld == LyDo::TaiKhoanBiKhoa { "khoa:" } else { "chet:" }
                 }
-                Err(LoiDoiHat::DaDoiChuaLuu(e)) => {
-                    tracing::warn!(module = ID, loi = %e, "đã đổi refresh token dán vào nhưng chưa ghi được kho, sẽ ghi lại sau");
-                    tt.hat_thu_lai = bay_gio().saturating_add(60);
-                    return;
-                }
-                Err(LoiDoiHat::LamMoi(LoiLamMoi::Tam(e))) => {
+                Err(LoiLamMoi::Tam(e)) => {
                     tracing::warn!(module = ID, loi = %e, "chưa đổi được refresh token dán vào, sẽ thử lại");
                     tt.hat_thu_lai = bay_gio().saturating_add(60);
                     return;
                 }
                 Err(_) => return,
+            };
+            tt.ghi_hat(&hat, dau);
+            if self.luu(&mut tt).is_err() {
+                return;
             }
-            drop(tt);
         }
     }
 
@@ -567,11 +538,13 @@ impl Codex {
             self.luu(&mut tt).map_err(|_| "Không ghi được kho tài khoản nên chưa đổi token này.".to_string())?;
         }
         let dau = self.doi_mot_hat(hat).await.map_err(|e| match e {
-            LoiDoiHat::LamMoi(LoiLamMoi::Chet(ld)) => ld.thong_diep().to_string(),
-            LoiDoiHat::LamMoi(LoiLamMoi::TamDung) => "Tài khoản đang tạm dừng.".into(),
-            LoiDoiHat::DaDoiChuaLuu(_) => "Đã đổi token nhưng chưa ghi được kho tài khoản.".into(),
-            LoiDoiHat::LamMoi(LoiLamMoi::Tam(e)) => format!("Chưa đổi được token, hãy thử lại: {e}"),
+            LoiLamMoi::Chet(ld) => ld.thong_diep().to_string(),
+            LoiLamMoi::TamDung => "Tài khoản đang tạm dừng.".into(),
+            LoiLamMoi::Tam(e) => format!("Chưa đổi được token, hãy thử lại: {e}"),
         })?;
+        let mut tt = self.khoa_tt();
+        tt.ghi_hat(hat, dau);
+        self.luu(&mut tt).map_err(|_| "Đã đổi token nhưng chưa ghi được kho tài khoản.".to_string())?;
         TrangThai::ket_qua_dau(dau)
     }
 
@@ -1230,14 +1203,6 @@ impl Codex {
                     id: format!("{ID}/{}", m["slug"].as_str().filter(|s| !s.is_empty())?),
                     nhan: m["display_name"].as_str().map(str::to_string),
                     kha_nang: vec!["chat".into()],
-                    // Mức suy nghĩ lấy nguyên thứ tự Codex công bố; không có thì trống.
-                    muc: m["supported_reasoning_levels"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|muc| muc["effort"].as_str().filter(|s| !s.is_empty()))
-                        .map(str::to_string)
-                        .collect(),
                 })
             })
             .collect();
@@ -1553,6 +1518,10 @@ impl TrangThai {
     }
 
     fn them_vao_be(&mut self, tk: TaiKhoan) -> KetQuaNhan {
+        self.nhap_vao_be(tk, false)
+    }
+
+    fn nhap_vao_be(&mut self, tk: TaiKhoan, tu_kho: bool) -> KetQuaNhan {
         let ma = tk.ma().to_string();
         let ly_do = match tk.chuoi("trang_thai") {
             "deactivated" => Some(LyDo::TaiKhoanBiKhoa),
@@ -1565,8 +1534,10 @@ impl TrangThai {
             } else {
                 KetQuaNhan::DaDay
             };
-            // Bể đầy vẫn giữ bản ghi để không mất phiên vừa đổi.
-            self.ds.push(tk);
+            // Không làm mất bản ghi kho cũ trong lần ghi tiếp theo.
+            if tu_kho {
+                self.ds.push(tk);
+            }
             return kq;
         }
         self.ds.push(tk);
@@ -1602,11 +1573,7 @@ impl TrangThai {
             tk.ap_token(t);
             let ma = tk.ma().to_string();
             self.be.xu_ly_xong(&ma);
-            // Có trong ds chưa chắc đã trong bể: thử đưa vào, hết chỗ thì DaDay.
-            return match self.be.them(&ma) {
-                Ok(()) | Err(LoiBe::DaCo) => KetQuaNhan::DaNhan,
-                Err(LoiBe::DaDay) => KetQuaNhan::DaDay,
-            };
+            return KetQuaNhan::DaNhan;
         }
         let ma = json!(format!("tk-{:016x}", rand::random::<u64>()));
         let mut tk = TaiKhoan {
@@ -1690,7 +1657,7 @@ impl NhaCungCapChat for Codex {
         let mut ds = ds;
         if !ds.is_empty() {
             let kha_nang = vec![ANH.into(), "anh_sua".into()];
-            ds.push(ThongTinModel { id: format!("{ID}/image"), nhan: Some("ChatGPT tạo ảnh".into()), kha_nang, muc: vec![] });
+            ds.push(ThongTinModel { id: format!("{ID}/image"), nhan: Some("ChatGPT tạo ảnh".into()), kha_nang });
         }
         ds
     }

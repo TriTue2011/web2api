@@ -81,7 +81,6 @@ FLOW_CAPTCHA_INIT = """() => {
     });
 }"""
 
-# W2A: VA-36 A1/B6 — mẫu RegExp dạng chuỗi với [0-9]+, không escape dấu /.
 POST_RPC = """async ({rpc, body, timeout}) => {
     const wiz = window.WIZ_global_data || {};
     const at = wiz.SNlM0e;
@@ -98,7 +97,7 @@ POST_RPC = """async ({rpc, body, timeout}) => {
         _reqid: String(Math.floor(Math.random() * 900000) + 100000),
         rt: 'c',
     });
-    const account = (location.pathname.match(new RegExp('^/u/[0-9]+')) || [''])[0];
+        const account = (location.pathname.match(new RegExp('^/u/\\d+')) || [''])[0];
     const response = await fetch(account + '/_/AiSandboxAngularFrontend/data/batchexecute?' + query, {
         method: 'POST', credentials: 'include',
         headers: {
@@ -186,12 +185,9 @@ def image_body(project_id: str, prompt: str, model: str, aspect_ratio: str,
     model = kiem_model_anh(model)
     if aspect_ratio not in ASPECTS:
         raise ValueError(f"Tỷ lệ ảnh Flow không hợp lệ: {aspect_ratio}")
-    # W2A: VA-36 A8/B7 — từ chối count ngoài 1–4, không âm thầm cắt xuống 4.
-    if not 1 <= count <= 4:
-        raise ValueError(f"Số ảnh Flow mỗi lượt phải từ 1 đến 4, nhận được {count}")
     ctx = context(project_id, recaptcha)
     requests = []
-    for _ in range(count):
+    for _ in range(max(1, min(4, count))):
         # imageInputs=3: name=1, imageInputType=5 (REFERENCE=1).
         requests.append([
             None, None, [[name, None, None, None, 1] for name in media_ids] or None,
@@ -342,9 +338,6 @@ def image_result(result: list) -> tuple[list[str], list[str]]:
 async def generate_image(*, profile: str, project_id: str, prompt: str, model: str,
                          aspect_ratio: str, count: int, anh_tham_chieu: list[bytes] | None,
                          headless: bool, timeout: float) -> dict:
-    # W2A: VA-36 A8/B7 — chặn count trước khi mở trang hay tải ảnh tham chiếu.
-    if not 1 <= count <= 4:
-        raise ValueError(f"Số ảnh Flow mỗi lượt phải từ 1 đến 4, nhận được {count}")
     from ..browser_pool import pool
     from .flow_google import _get_recaptcha_token
 
