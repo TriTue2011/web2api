@@ -307,7 +307,7 @@ async fn may_chu(g: Gia) -> u16 {
             return Json(json!({"models": [{"slug": m, "visibility": "list"}]}));
         }
         Json(json!({"models": [
-            {"slug":"gpt-b","display_name":"B","visibility":"list","priority":2},
+            {"slug":"gpt-b","display_name":"B","visibility":"list","priority":2,"supported_reasoning_levels":[{"effort":"high"},{"effort":"low"}]},
             {"slug":"gpt-an","display_name":"Ẩn","visibility":"hide","priority":0},
             {"slug":"gpt-a","display_name":"A","visibility":"list","priority":1}]}))
     }
@@ -1505,17 +1505,21 @@ async fn token_dan_vao_doi_dung_mot_lan_va_model_lay_tu_openai() {
     assert_eq!(k["tai_khoan"].as_array().expect("ds").len(), 1);
     assert!(!k["hat_giong_da_doi"].to_string().contains("rt-"), "chỉ lưu băm");
 
-    let mut ids = Vec::new();
+    // Sổ trên đĩa của bản cũ không có mức: vẫn đọc được, mức lấy theo model đang có.
+    fs::write(t.path().join("model_so.json"), json!({"modules": {"openaicodex": {"gpt-a": {"con": true}, "gpt-b": {"con": true}, "image": {"con": true}}}}).to_string()).expect("sổ cũ");
+    let (mut ids, mut muc) = (Vec::new(), Vec::new());
     for _ in 0..50 {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         let r = app.clone().oneshot(Request::builder().uri("/v1/models").header("Authorization", format!("Bearer {KHOA_QT_GIA}")).body(Body::empty()).expect("req")).await.expect("resp");
         let (_, _, v) = doc_json(r).await;
         ids = v["data"].as_array().expect("data").iter().map(|m| m["id"].as_str().expect("id").to_string()).collect();
-        if !ids.is_empty() {
+        muc = v["data"].as_array().expect("data").iter().map(|m| m.get("muc").cloned()).collect();
+        if muc.iter().any(Option::is_some) {
             break;
         }
     }
     assert_eq!(ids, ["openaicodex/gpt-a", "openaicodex/gpt-b", "openaicodex/image"]);
+    assert_eq!(muc, [None, Some(json!(["high", "low"])), None], "mức giữ nguyên thứ tự hãng trả; không có thì không hiện trường");
     assert_eq!(g.models.lock().expect("lock")[0], "client_version=9.8.7");
 }
 
