@@ -80,3 +80,25 @@ def test_grok_chi_bu_bi_mat_google_khi_noi_ro_qua_google(cach, phai_bu, tmp_path
     assert r.status_code == 200, r.text
     assert (phien.call_args.kwargs["totp_secret"] == BAN_GHI_GOOGLE["totp_secret"]) == phai_bu
     assert ghi.called == phai_bu, "mật khẩu không qua Google không được ghi đè bản ghi Google"
+
+
+@pytest.mark.parametrize("duong,than", [
+    ("/v1/accounts/saved", {}),
+    ("/v1/grok-web/onboard", {"profile": "grok-nguoi-gia", "method": "google"}),
+])
+def test_gui_moi_mat_khau_thi_giu_ma_hai_lop_va_nhan(tmp_path, monkeypatch, duong, than):
+    from fastapi.testclient import TestClient
+    from src import accounts_db
+    monkeypatch.setenv("CAPTCHA_SOLVER_API_KEY", KHOA_TEST)
+    monkeypatch.setenv("CAPTCHA_SOLVER_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(accounts_db, "_DB_PATH", str(tmp_path / "accounts.db"))
+    accounts_db.init_db()
+    accounts_db.save_account(BAN_GHI_GOOGLE["email"], "mat-khau-cu", BAN_GHI_GOOGLE["totp_secret"], "nhan-gia", "google")
+    phien = AsyncMock()
+    phien.return_value.to_dict = lambda: {"state": "starting"}
+    with patch("src.grok_web_login.start_grok_web_login", phien):
+        r = TestClient(main.app).post(duong, json={**than, "email": BAN_GHI_GOOGLE["email"], "password": "mat-khau-moi"},
+                                      headers={"Authorization": f"Bearer {KHOA_TEST}"})
+    assert r.status_code == 200, r.text
+    con = accounts_db.get_account(BAN_GHI_GOOGLE["email"], "google")
+    assert (con["password"], con["totp_secret"], con["label"]) == ("mat-khau-moi", BAN_GHI_GOOGLE["totp_secret"], "nhan-gia")
