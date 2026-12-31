@@ -15,8 +15,6 @@ use crate::quan_tri::gui_ra::LoiGui;
 use crate::quan_tri::{gui_ra, kenh_vao, so_thiet_bi, thiet_bi, thong_bao};
 use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
 
-const CAN_XAC_NHAN: &str = "việc này phải có người xác nhận từng lần (thiết bị nguy hiểm, hoặc thiết bị mới chưa được xác nhận)";
-
 #[derive(Clone)]
 pub struct CongNha(pub(super) AppState);
 
@@ -32,13 +30,6 @@ impl CongNha {
         Ok((ds, loi.iter().filter_map(|l| l["module"].as_str()).map(str::to_string).collect()))
     }
 
-    /// Thiết bị có thật và đã được xác nhận để ra lệnh không, chưa xét nó có hành động nào. Dùng cho lệnh đi đường riêng của
-    /// module (gửi bài ra loa), không phải một nút của thiết bị.
-    pub(super) async fn kiem_thiet_bi(&self, id: &str) -> Result<(), String> {
-        let m = thiet_bi::lay_mot_thuc_the(&self.0, id).await.map_err(|e| e.thong_diep)?.ok_or("không có thiết bị này")?;
-        if thiet_bi::hanh_dong_nguy_hiem(&m, "") { Err(CAN_XAC_NHAN.into()) } else { Ok(()) }
-    }
-
     /// Kiểm một lệnh có chạy được mà không cần ai xác nhận không; trả tên thiết bị. Chưa chạm thiết bị.
     pub async fn kiem_lenh(&self, id: &str, viec: &str, ts: &Map<String, Value>) -> Result<String, String> {
         let m = thiet_bi::lay_mot_thuc_the(&self.0, id).await.map_err(|e| e.thong_diep)?.ok_or("không có thiết bị này")?;
@@ -48,7 +39,7 @@ impl CongNha {
         }
         thiet_bi::kiem_tra_tham_so(&tinh_nang, viec, ts).map_err(|e| e.thong_diep)?;
         if thiet_bi::hanh_dong_nguy_hiem(&m, viec) {
-            return Err(CAN_XAC_NHAN.into());
+            return Err("việc này phải có người xác nhận từng lần (thiết bị nguy hiểm, hoặc thiết bị mới chưa được xác nhận)".into());
         }
         if thiet_bi::hanh_dong_chi_quan_tri(&tinh_nang, viec) {
             return Err("việc này quản trị phải tự làm".into());
