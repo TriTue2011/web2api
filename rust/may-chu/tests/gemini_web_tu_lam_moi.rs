@@ -177,6 +177,344 @@ fn ghi_bi_mat_w2a1(dir: &Path, rel: &str, gia_tri: &Value) {
     ghi_bi_mat_tho(dir, rel, &goi);
 }
 
+#[tokio::test]
+async fn test_ho_so_suy_tu_email_khong_trung_dau_cau_hay_mien() {
+    use may_chu::gemini_web::khoi_phuc::{
+        KetQuaDangNhapLai, TaiKhoanLuuGemini, ThamSoDangNhapLai,
+        goi_dang_nhap_lai_may_dang_nhap, kiem_ho_so_hop_le,
+    };
+
+    let (dv, da_nhan, may) = may_onboard_gia().await;
+    let dau = "x".repeat(60);
+    for email in [
+        "gia.01@mot.invalid".to_string(),
+        "gia-01@mot.invalid".to_string(),
+        "gia.01@hai.invalid".to_string(),
+        " GIA.01@MOT.INVALID ".to_string(),
+        format!("{dau}1@mot.invalid"),
+        format!("{dau}2@mot.invalid"),
+    ] {
+        let tai_khoan = TaiKhoanLuuGemini {
+            id: "tk-gia".to_string(),
+            email,
+            mat_khau: String::new(),
+            totp_secret: String::new(),
+            ho_so: None,
+            cach_dang_nhap: "google".to_string(),
+        };
+        let kq = goi_dang_nhap_lai_may_dang_nhap(&ThamSoDangNhapLai {
+            cau_hinh_dv: &dv,
+            tai_khoan: &tai_khoan,
+            cho_phep_loopback: true,
+            cho_toi_da: Duration::from_secs(5),
+            poll_ms: 10,
+        }).await;
+        assert!(matches!(kq, KetQuaDangNhapLai::CanNguoi { .. }));
+    }
+    may.abort();
+    let ds = da_nhan.lock().expect("khoá");
+    assert_eq!(ds.len(), 6);
+    assert_ne!(ds[0], ds[1]);
+    assert_ne!(ds[0], ds[2]);
+    assert_eq!(ds[0], ds[3]);
+    assert_ne!(ds[4], ds[5]);
+    assert_eq!(kiem_ho_so_hop_le(&ds[4]).expect("tên hợp lệ"), ds[4]);
+}
+
+#[tokio::test]
+async fn test_dang_nhap_lai_khong_dung_ho_so_du_phong_trung_ho_so_chinh() {
+    use may_chu::gemini_web::khoi_phuc::{
+        KetQuaDangNhapLai, ThamSoDangNhapLai, doc_tai_khoan_da_luu_gemini,
+        goi_dang_nhap_lai_may_dang_nhap,
+    };
+
+    let tmp = ThuMucTam::tao("ho-so-du-phong");
+    let kho = json!({
+        "a_du_phong": {
+            "nhom": "google",
+            "email": "phu@thu.invalid",
+            "cach_dang_nhap": "google",
+            "ho_so_google": null,
+            "ho_so": " google-chinh "
+        },
+        "b_chinh": {
+            "nhom": "google",
+            "email": "chinh@thu.invalid",
+            "cach_dang_nhap": "google",
+            "ho_so_google": "google-chinh"
+        },
+        "c_rieng": {
+            "nhom": "google",
+            "email": "rieng@thu.invalid",
+            "cach_dang_nhap": "google",
+            "ho_so_google": "  ",
+            "ho_so": " google-da-luu "
+        }
+    });
+    ghi_bi_mat_tho(tmp.path(), "bi_mat/_tai_khoan_da_luu.json", kho.to_string().as_bytes());
+    let ch = cau_hinh_tu_map(tmp.path(), &[]);
+    let tai_khoan = doc_tai_khoan_da_luu_gemini(&ch, &BoGiaiMaStub::rong())
+        .expect("đọc kho tài khoản");
+    assert_eq!(tai_khoan.len(), 3);
+
+    let (dv, da_nhan, may) = may_onboard_gia().await;
+    for tk in &tai_khoan {
+        let kq = goi_dang_nhap_lai_may_dang_nhap(&ThamSoDangNhapLai {
+            cau_hinh_dv: &dv,
+            tai_khoan: tk,
+            cho_phep_loopback: true,
+            cho_toi_da: Duration::from_secs(5),
+            poll_ms: 10,
+        }).await;
+        assert!(matches!(kq, KetQuaDangNhapLai::CanNguoi { .. }));
+    }
+    may.abort();
+
+    let ds = da_nhan.lock().expect("khoá");
+    assert_eq!(ds.len(), 3);
+    assert_ne!(ds[0], ds[1]);
+    let bam = sha256_hex(tai_khoan[0].email.as_bytes());
+    assert_eq!(ds[0], format!("google-phu_{}", &bam[..24]));
+    assert_eq!(ds[1], "google-chinh");
+    assert_eq!(ds[2], "google-da-luu");
+}
+
+#[tokio::test]
+async fn test_dang_nhap_lai_khong_nhan_ho_so_cu_cua_email_co_hai_id() {
+    use may_chu::gemini_web::khoi_phuc::{
+        KetQuaDangNhapLai, ThamSoDangNhapLai, doc_tai_khoan_da_luu_gemini,
+        goi_dang_nhap_lai_may_dang_nhap,
+    };
+
+    let tmp = ThuMucTam::tao("ho-so-hai-id");
+    let kho = json!({
+        "a": {"nhom": "google", "email": "a@example.invalid", "cach_dang_nhap": "google",
+              "ho_so_google": null, "ho_so": "google-p"},
+        "b": {"nhom": "google", "email": "b@example.invalid", "cach_dang_nhap": "google"}
+    });
+    let metadata = json!({"ban_ghi": {
+        "id-1": {"email": " B@example.invalid ", "ho_so": "google-p"},
+        "id-2": {"email": "b@example.invalid", "ho_so": "google-q"}
+    }});
+    ghi_bi_mat_tho(tmp.path(), "bi_mat/_tai_khoan_da_luu.json", kho.to_string().as_bytes());
+    ghi_bi_mat_tho(tmp.path(), "bi_mat/mo-dun/gemini-web/tai_khoan.json", metadata.to_string().as_bytes());
+    let ch = cau_hinh_tu_map(tmp.path(), &[]);
+    let tai_khoan = doc_tai_khoan_da_luu_gemini(&ch, &BoGiaiMaStub::rong()).expect("đọc kho");
+    assert_eq!(tai_khoan.len(), 2);
+
+    let (dv, da_nhan, may) = may_onboard_gia().await;
+    for tk in &tai_khoan {
+        let kq = goi_dang_nhap_lai_may_dang_nhap(&ThamSoDangNhapLai {
+            cau_hinh_dv: &dv,
+            tai_khoan: tk,
+            cho_phep_loopback: true,
+            cho_toi_da: Duration::from_secs(5),
+            poll_ms: 10,
+        }).await;
+        assert!(matches!(kq, KetQuaDangNhapLai::CanNguoi { .. }));
+    }
+    may.abort();
+
+    let ds = da_nhan.lock().expect("khoá");
+    assert_eq!(ds.len(), 2);
+    let bam = sha256_hex(b"a@example.invalid");
+    assert_eq!(ds[0], format!("google-a_{}", &bam[..24]));
+    assert_eq!(ds[1], "google-q");
+}
+
+#[tokio::test]
+async fn test_dang_nhap_lai_khong_suy_trung_ho_so_da_luu_cua_email_khac() {
+    use may_chu::gemini_web::khoi_phuc::{
+        KetQuaDangNhapLai, ThamSoDangNhapLai, doc_tai_khoan_da_luu_gemini,
+        goi_dang_nhap_lai_may_dang_nhap, kiem_ho_so_hop_le,
+    };
+
+    let tmp = ThuMucTam::tao("ho-so-trung-ten-suy");
+    let bam = sha256_hex(b"a@example.invalid");
+    let ten_b = format!("google-a_{}", &bam[..24]);
+    let kho = json!({
+        "a": {"nhom": "google", "email": "a@example.invalid", "cach_dang_nhap": "google"},
+        "b": {"nhom": "google", "email": "b@example.invalid", "cach_dang_nhap": "google",
+              "ho_so_google": ten_b}
+    });
+    ghi_bi_mat_tho(tmp.path(), "bi_mat/_tai_khoan_da_luu.json", kho.to_string().as_bytes());
+    let ch = cau_hinh_tu_map(tmp.path(), &[]);
+    let tai_khoan = doc_tai_khoan_da_luu_gemini(&ch, &BoGiaiMaStub::rong()).expect("đọc kho");
+    assert_eq!(tai_khoan.len(), 2);
+
+    let (dv, da_nhan, may) = may_onboard_gia().await;
+    for tk in &tai_khoan {
+        let kq = goi_dang_nhap_lai_may_dang_nhap(&ThamSoDangNhapLai {
+            cau_hinh_dv: &dv,
+            tai_khoan: tk,
+            cho_phep_loopback: true,
+            cho_toi_da: Duration::from_secs(5),
+            poll_ms: 10,
+        }).await;
+        assert!(matches!(kq, KetQuaDangNhapLai::CanNguoi { .. }));
+    }
+    may.abort();
+
+    let ds = da_nhan.lock().expect("khoá");
+    assert_eq!(ds.len(), 2);
+    assert_eq!(ds[1], ten_b);
+    assert_ne!(ds[0], ds[1]);
+    assert!(kiem_ho_so_hop_le(&ds[0]).is_ok());
+    assert!(ds[0].len() <= 64);
+}
+
+async fn may_onboard_gia() -> (
+    may_chu::gemini_web::khoi_phuc::CauHinhMayDangNhap,
+    Arc<Mutex<Vec<String>>>,
+    tokio::task::JoinHandle<()>,
+) {
+    use may_chu::gemini_web::khoi_phuc::CauHinhMayDangNhap;
+
+    let da_nhan = Arc::new(Mutex::new(Vec::<String>::new()));
+    let ghi_nhan = da_nhan.clone();
+    let app = Router::new().route(
+        "/v1/gemini-web/onboard",
+        post(move |axum::Json(than): axum::Json<Value>| {
+            let ghi_nhan = ghi_nhan.clone();
+            async move {
+                let ho_so = than["profile"].as_str().expect("tên hồ sơ").to_string();
+                ghi_nhan.lock().expect("khoá").push(ho_so);
+                axum::Json(json!({"state": "need_human"}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("mở máy giả");
+    let dv = CauHinhMayDangNhap {
+        base_url: format!("http://{}", listener.local_addr().expect("địa chỉ")),
+        khoa_dich_vu: KHOA_DN_GIA.to_string(),
+    };
+    let may = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (dv, da_nhan, may)
+}
+
+#[tokio::test]
+async fn test_onboard_phan_biet_ho_so_suy_va_uu_tien_ho_so_da_luu() {
+    use may_chu::gemini_web::khoi_phuc::{
+        KetQuaDangNhapLai, TaiKhoanLuuGemini, ThamSoDangNhapLai,
+        goi_dang_nhap_lai_may_dang_nhap, kiem_ho_so_hop_le,
+    };
+
+    let (dv, da_nhan, may) = may_onboard_gia().await;
+    let dau = "x".repeat(60);
+    let ds = [
+        ("a.b@mot.invalid".to_string(), None),
+        ("a-b@mot.invalid".to_string(), None),
+        ("a.b@hai.invalid".to_string(), None),
+        (" A.B@MOT.INVALID ".to_string(), None),
+        (format!("{dau}a@mot.invalid"), None),
+        (format!("{dau}b@mot.invalid"), None),
+        ("a.b@mot.invalid".to_string(), Some("google-da-luu".to_string())),
+    ];
+    for (email, ho_so) in ds {
+        let tk = TaiKhoanLuuGemini {
+            id: "gia".to_string(),
+            email,
+            mat_khau: MAT_KHAU_GIA.to_string(),
+            totp_secret: String::new(),
+            ho_so,
+            cach_dang_nhap: "google".to_string(),
+        };
+        let kq = goi_dang_nhap_lai_may_dang_nhap(&ThamSoDangNhapLai {
+            cau_hinh_dv: &dv,
+            tai_khoan: &tk,
+            cho_phep_loopback: true,
+            cho_toi_da: Duration::from_secs(5),
+            poll_ms: 10,
+        }).await;
+        assert!(matches!(kq, KetQuaDangNhapLai::CanNguoi { .. }));
+    }
+    may.abort();
+
+    let ds = da_nhan.lock().expect("khoá");
+    assert_eq!(ds.len(), 7);
+    assert_ne!(ds[0], ds[1]);
+    assert_ne!(ds[0], ds[2]);
+    assert_eq!(ds[0], ds[3]);
+    assert_ne!(ds[4], ds[5]);
+    assert_eq!(ds[6], "google-da-luu");
+    assert!(ds.iter().all(|hs| kiem_ho_so_hop_le(hs).is_ok()));
+}
+
+#[test]
+fn test_doc_ho_so_du_phong_khi_ho_so_google_rong() {
+    use may_chu::gemini_web::khoi_phuc::doc_tai_khoan_da_luu_gemini;
+
+    let tmp = ThuMucTam::tao("ho_so_du_phong");
+    let ch = cau_hinh_tu_map(tmp.path(), &[]);
+    for gia_tri in [Value::Null, json!("   ")] {
+        let ds = json!({"gia": {
+            "module_id": "gemini-web",
+            "email": "gia@mot.invalid",
+            "cach_dang_nhap": "google",
+            "ho_so_google": gia_tri,
+            "ho_so": " google-gia "
+        }});
+        ghi_bi_mat_tho(tmp.path(), "bi_mat/_tai_khoan_da_luu.json", ds.to_string().as_bytes());
+        let tk = doc_tai_khoan_da_luu_gemini(&ch, &BoGiaiMaStub::rong()).expect("đọc kho");
+        assert_eq!(tk.len(), 1);
+        assert_eq!(tk[0].ho_so.as_deref(), Some("google-gia"));
+    }
+}
+
+#[test]
+fn test_co_tu_dang_nhap_sai_kieu_thi_tam_tat() {
+    use may_chu::gemini_web::khoi_phuc::tu_dang_nhap_lai_bat;
+
+    let tmp = ThuMucTam::tao("co_dang_nhap");
+    let ch = cau_hinh_tu_map(tmp.path(), &[]);
+    let bo = BoGiaiMaStub::rong();
+    assert!(tu_dang_nhap_lai_bat(&ch, &bo));
+    for (val, bat) in [
+        (json!({}), true),
+        (json!({"bat": true}), true),
+        (json!({"bat": false}), false),
+        (json!({"bat": "false"}), false),
+        (json!({"bat": null}), false),
+    ] {
+        ghi_bi_mat_tho(tmp.path(), "bi_mat/_tu_dang_nhap_lai.json", val.to_string().as_bytes());
+        assert_eq!(tu_dang_nhap_lai_bat(&ch, &bo), bat);
+    }
+}
+
+#[test]
+fn test_khoa_co_san_khong_che_loi_doc_url_dich_vu() {
+    use may_chu::gemini_web::khoi_phuc::doc_cau_hinh_may_dang_nhap;
+
+    let tmp = ThuMucTam::tao("loi_url_dich_vu");
+    let mut ch = cau_hinh_tu_map(tmp.path(), &[]);
+    ch.may_dang_nhap_key = Some(KHOA_DN_GIA.to_string());
+    ch.may_dang_nhap_url = None;
+    let bo = BoGiaiMaStub::rong();
+    assert!(doc_cau_hinh_may_dang_nhap(&ch, &bo).expect("chưa có tệp").is_some());
+    ghi_bi_mat_tho(tmp.path(), "bi_mat/may-dang-nhap.json", b"{");
+    assert!(doc_cau_hinh_may_dang_nhap(&ch, &bo).is_err());
+}
+
+#[test]
+fn test_ghi_nhat_ky_noi_sau_dong_thieu_xuong_dong() {
+    use may_chu::gemini_web::khoi_phuc::ghi_nhat_ky_gemini;
+
+    let tmp = ThuMucTam::tao("nhat_ky_thieu_xuong_dong");
+    let p = ghi_tep_cookie_0600(tmp.path(), "nhat_ky/nhat_ky.jsonl", br#"{"ms":1}"#);
+    ghi_nhat_ky_gemini(tmp.path(), &BoBamStub, "thong_tin", "Thử", Default::default());
+    let noi_dung = fs::read_to_string(p).expect("đọc nhật ký");
+    let ds: Vec<Value> = noi_dung.lines()
+        .map(|dong| serde_json::from_str(dong).expect("dòng JSON hợp lệ"))
+        .collect();
+    assert_eq!(ds.len(), 2);
+    assert_eq!(ds[0], json!({"ms":1}));
+    assert_eq!(ds[1]["tom_tat"], "Thử");
+}
+
 fn ghi_metadata_tai_khoan_w2a1(dir: &Path, ds: &[(&str, &str, &str)]) {
     let mut ban_ghi = serde_json::Map::new();
     for &(psid, email, ho_so) in ds {
