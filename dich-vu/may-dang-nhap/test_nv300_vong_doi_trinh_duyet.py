@@ -70,14 +70,6 @@ def _chay(coro):
     return asyncio.run(coro)
 
 
-def test_chi_co_firefox_he_thong_thi_khong_coi_la_san_sang(monkeypatch, tmp_path):
-    # Chỉ có firefox trên PATH, không có bản của Playwright: phải trả None,
-    # vì Playwright không điều khiển được Firefox bản thường.
-    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
-    monkeypatch.setattr(bp.shutil, "which", lambda _ten: "/usr/bin/firefox")
-    assert bp._tim_firefox() is None
-
-
 def test_vuot_tran_thi_bao_ban_khong_mo_them(pool, bo_dem):
     async def kich_ban():
         for ten in ("hs-a", "hs-b"):

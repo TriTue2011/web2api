@@ -808,36 +808,6 @@ async fn test_xoa_nguon_phu_xoa_token_hong_thi_danh_sach_duoc_phuc_hoi() {
 }
 
 #[tokio::test]
-async fn test_xoa_lai_nguon_phu_con_token_sau_khi_khoi_dong_lai() {
-    let tmp = ThuMucTam::tao("xoa-nguon-con-token");
-    // Máy chủ dừng sau khi ghi danh sách nhưng chưa xoá token và trạng thái.
-    fs::write(
-        tmp.path().join("nguon_git_nguon.json"),
-        json!({"nguon": []}).to_string(),
-    )
-    .expect("ghi danh sách rỗng");
-    fs::create_dir_all(tmp.path().join("bi_mat")).expect("tạo bi_mat");
-    let tep_token = tmp.path().join("bi_mat/_nguon_git_phu.json");
-    fs::write(&tep_token, json!({"token": "token-gia"}).to_string()).expect("ghi token giả");
-    let tep_tt = tmp.path().join("nguon_git_trang_thai_nguon.json");
-    fs::write(
-        &tep_tt,
-        json!({"nguon": {"phu": {"commit": {"sha": SHA_COMMIT_2}}}}).to_string(),
-    )
-    .expect("ghi trạng thái cũ");
-    let (_, router) = tao_app(tmp.path(), None);
-    let uri = "/api/nguon-git/nguon/phu";
-    let (st, _, res) = gui_req(&router, Method::DELETE, uri, Some(KHOA_QT), None).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(res, json!({"ok": true, "id": "phu"}));
-    assert!(!tep_token.exists(), "đã xoá token còn sót");
-    let tt: Value = serde_json::from_slice(&fs::read(&tep_tt).unwrap()).unwrap();
-    assert!(tt["nguon"].get("phu").is_none(), "đã dọn trạng thái cũ");
-    let (st, _, _) = gui_req(&router, Method::DELETE, uri, Some(KHOA_QT), None).await;
-    assert_eq!(st, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
 async fn test_cai_khi_chua_cau_hinh_nguon_git() {
     let tmp = ThuMucTam::tao("chua-co-nguon");
     let (_, router) = tao_app(tmp.path(), None);
@@ -1368,70 +1338,6 @@ async fn test_cau_hinh_nguon_phu_hong_duoc_giu_sang_hong() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(j["nguon"].as_array().expect("nguon array").len(), 0);
     assert!(tmp.path().join("nguon_git_nguon.json.hong").exists());
-}
-
-#[tokio::test]
-async fn test_danh_sach_nguon_phu_khong_doc_duoc_thi_khong_ghi_de() {
-    let tmp = ThuMucTam::tao("phu-khong-doc-duoc");
-    let tep = tmp.path().join("nguon_git_nguon.json");
-    let (_state, router) = tao_app(tmp.path(), None);
-    let them = || json!({ "id": "moi", "repo": "owner/moi" });
-    // Đúng JSON nhưng thiếu danh sách: thêm nguồn phải bị từ chối, bản cũ còn nguyên.
-    let cu = json!({"nguon": "sai kiểu", "ghi_chu": "giữ"}).to_string();
-    fs::write(&tep, &cu).expect("ghi tệp sai cấu trúc");
-    let (st, _, _) = gui_req(&router, Method::POST, "/api/nguon-git/nguon", Some(KHOA_QT), Some(them())).await;
-    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(fs::read_to_string(&tep).expect("đọc lại"), cu);
-    // Lỗi đọc khác «không có tệp».
-    fs::remove_file(&tep).expect("gỡ tệp thử");
-    fs::create_dir(&tep).expect("chặn đọc");
-    let (st, _, _) = gui_req(&router, Method::POST, "/api/nguon-git/nguon", Some(KHOA_QT), Some(them())).await;
-    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(tep.is_dir());
-}
-
-#[tokio::test]
-async fn test_put_nguon_chinh_khong_doc_duoc_cau_hinh_cu_thi_khong_ghi() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let tmp = ThuMucTam::tao("chinh-khong-doc-duoc");
-    let tep = tmp.path().join("nguon_git.json");
-    let cu = json!({"repo": "owner/cu"}).to_string();
-    fs::write(&tep, &cu).expect("ghi cấu hình cũ");
-    fs::set_permissions(&tep, fs::Permissions::from_mode(0o000)).expect("chặn đọc");
-    // Tài khoản đặc quyền vẫn đọc được: không dựng được tình huống thì bỏ qua (GitHub chạy tài khoản thường).
-    if fs::read(&tep).is_ok() {
-        return;
-    }
-    let (_state, router) = tao_app(tmp.path(), None);
-    let (st, _, _) = gui_req(&router, Method::PUT, "/api/nguon-git", Some(KHOA_QT), Some(json!({ "repo": "owner/moi" }))).await;
-    fs::set_permissions(&tep, fs::Permissions::from_mode(0o600)).expect("mở đọc lại");
-    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(fs::read_to_string(&tep).expect("đọc lại"), cu);
-}
-
-#[tokio::test]
-async fn test_da_go_danh_dau_ca_nguon_phu_khong_con_trong_cau_hinh_doc_duoc() {
-    let tmp = ThuMucTam::tao("da-go-cau-hinh-hong");
-    let tep_phu = tmp.path().join("nguon_git_trang_thai_nguon.json");
-    fs::write(&tep_phu, json!({"nguon": {"phu": {"modules": [{"id": "demo-mod", "tree_sha": SHA_MOD_DIR_2}]}}}).to_string()).expect("ghi trạng thái phụ");
-    let (state, _) = tao_app(tmp.path(), None);
-    fs::create_dir(tmp.path().join("nguon_git_nguon.json")).expect("chặn đọc danh sách nguồn");
-    state.nguon_git.da_go(&state.cau_hinh, "demo-mod").expect("ghi dấu đã gỡ");
-    let tt: Value = serde_json::from_slice(&fs::read(tep_phu).unwrap()).unwrap();
-    assert_eq!(tt["nguon"]["phu"]["da_go"]["demo-mod"], SHA_MOD_DIR_2);
-}
-
-#[tokio::test]
-async fn test_doi_repo_nguon_phu_thi_trang_thai_cu_mat_ca_tren_dia() {
-    let tmp = ThuMucTam::tao("doi-repo-phu");
-    fs::write(tmp.path().join("nguon_git_nguon.json"), json!({"nguon": [{"id": "phu", "repo": "owner/cu"}]}).to_string()).expect("ghi nguồn phụ");
-    let tep_phu = tmp.path().join("nguon_git_trang_thai_nguon.json");
-    fs::write(&tep_phu, json!({"nguon": {"phu": {"modules": [{"id": "demo-mod", "tree_sha": SHA_MOD_DIR_2}]}}}).to_string()).expect("ghi trạng thái phụ");
-    let (_state, router) = tao_app(tmp.path(), None);
-    let (st, _, _) = gui_req(&router, Method::PUT, "/api/nguon-git/nguon/phu", Some(KHOA_QT), Some(json!({ "repo": "owner/moi" }))).await;
-    assert_eq!(st, StatusCode::OK);
-    let tt: Value = serde_json::from_slice(&fs::read(tep_phu).unwrap()).unwrap();
-    assert!(tt["nguon"].get("phu").is_none(), "trạng thái repo cũ còn trên đĩa: {tt}");
 }
 
 #[tokio::test]

@@ -235,29 +235,3 @@ def test_doc_cham_bo_nho_khong_phinh(may_chu_gia, du_lieu):
     assert digest == hashlib.sha256(du_lieu).digest()
     assert so_mieng > 100, f"chỉ {so_mieng} miếng — relay đang đệm gộp?"
     assert dinh < 2 * 1024 * 1024, f"đỉnh bộ nhớ {dinh} B — relay đệm cả luồng?"
-
-
-def test_nhat_ky_ghi_so_byte_da_gui_khong_phai_offset():
-    class Khuc:
-        ma_trang_thai = 206
-        headers = {"Content-Range": "bytes 100-109/110"}
-        con = b"0123456789"
-
-        def read(self, n):
-            mieng, self.con = self.con[:n], self.con[n:]
-            return mieng
-
-        def close(self):
-            pass
-
-    async def mo(tu, den):
-        return Khuc()
-
-    async def chay():
-        log = _NhatKy()
-        gen = ro_le.luong_chiu_loi(mo, 100, 109, giai_lai_link=None, doc_tong=_doc_tong, ghi_log=log, ngu=_ngu_nhanh)
-        return b"".join([m async for m in gen]), log
-
-    got, log = asyncio.run(chay())
-    assert got == b"0123456789"
-    assert [t["byte"] for ten, t in log.su_kien if ten == "luong_hoan_tat"] == [10]

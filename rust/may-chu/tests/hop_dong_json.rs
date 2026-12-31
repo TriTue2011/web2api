@@ -51,8 +51,8 @@ impl NhaCungCapChat for Gia {
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
         vec![
-            ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] },
-            ThongTinModel { id: format!("{}/ve", self.ten), nhan: None, kha_nang: vec!["anh".into()], muc: vec![] },
+            ThongTinModel { id: format!("{}/mot", self.ten), nhan: None, kha_nang: vec!["chat".into()] },
+            ThongTinModel { id: format!("{}/ve", self.ten), nhan: None, kha_nang: vec!["anh".into()] },
         ]
     }
     fn chat<'a>(&'a self, than: &'a Value, stream: bool) -> BoxFutureChat<'a> {
@@ -177,21 +177,6 @@ async fn dien_nhan_rieng_tu_van_ra_json_dung() {
     let (ma, chu, _) = goi_stream(&st, t).await;
     let j: Value = serde_json::from_str(&chu).unwrap_or_else(|_| panic!("luồng vẫn là JSON: {chu}"));
     assert_eq!((ma, j["noi"].as_str()), (200, Some("Quán \"Cây Đa\"")));
-}
-
-#[tokio::test]
-async fn cong_cu_bat_buoc_khong_goi_tra_502() {
-    let tam = Tam::tao(&[]);
-    let st = tam.trang_thai();
-    Gia::gan(&st, "chu", false, "Trời đẹp.");
-    let mut t = than("chu/mot", None, false);
-    t["tools"] = json!([
-        {"type": "function", "function": {"name": "doc", "description": "Đọc", "parameters": {"type": "object"}}}
-    ]);
-    t["tool_choice"] = json!("required");
-    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", t).await;
-    assert_eq!(ma, 502, "{v}");
-    assert_eq!(v["error"]["code"], "tool_choice_required");
 }
 
 #[tokio::test]

@@ -20,12 +20,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 import uuid
-from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
-from urllib.parse import urlsplit
 
 from ..auto_login import _pick_authenticator_method
 from ..browser_pool import pool
@@ -44,164 +41,6 @@ DEFAULT_TOOL = "PINHOLE"
 DEFAULT_ASPECT = "IMAGE_ASPECT_RATIO_LANDSCAPE"
 DEFAULT_COUNT = 1
 API_HOST = "https://aisandbox-pa.googleapis.com"
-
-
-class _LuotFlow:
-    """Chỉ nhận kết quả có định danh từ phản hồi của lần bấm Tạo này."""
-
-    def __init__(self, page, loai, duong_tao):
-        self.page = page
-        self.loai = loai
-        self.duong_tao = duong_tao
-        self.yeu_cau = None
-        self.phan_hoi = []
-        self.ma = {}
-        self.ten_tac_vu = {}
-        self.media_xong = {}
-        self.ket_qua = {}
-        self.tin_dung = None
-        self.loi = ""
-        self.bi_tu_choi = False
-        page.on("request", self._gui)
-        page.on("response", self._nhan)
-
-    def dong(self):
-        self.page.remove_listener("request", self._gui)
-        self.page.remove_listener("response", self._nhan)
-
-    def _gui(self, req):
-        if self.yeu_cau is not None or req.method != "POST":
-            return
-        dia_chi = urlsplit(req.url)
-        if dia_chi.hostname != "aisandbox-pa.googleapis.com":
-            return
-        if any(mau in dia_chi.path for mau in self.duong_tao):
-            self.yeu_cau = req
-
-    def _nhan(self, resp):
-        if self.yeu_cau is None:
-            return
-        if resp.request is self.yeu_cau:
-            self.phan_hoi.insert(0, resp)
-            return
-        dia_chi = urlsplit(resp.url)
-        if ((dia_chi.hostname == "aisandbox-pa.googleapis.com"
-             and "batchCheckAsync" in dia_chi.path)
-                or (dia_chi.hostname == "labs.google"
-                    and "media.poll" in dia_chi.path)):
-            self.phan_hoi.append(resp)
-
-    def _doc_muc(self, muc, luc_tao, la_tac_vu):
-        tac_vu = muc.get("operation") or {}
-        meta = tac_vu.get("metadata") or {}
-        ma_tac_vu = tac_vu.get("name")
-        ma_media = muc.get("mediaId") or meta.get("mediaId")
-        if la_tac_vu:
-            ma_tac_vu = ma_tac_vu or muc.get("name")
-        elif not ma_tac_vu:
-            ma_media = ma_media or muc.get("name")
-        dinh_danh = [
-            (k, v) for k, v in (("operation", ma_tac_vu), ("media", ma_media))
-            if isinstance(v, str) and v
-        ]
-        if not dinh_danh:
-            return
-        ma = next((self.ma[k] for k in dinh_danh if k in self.ma), None)
-        if ma is None:
-            if not luc_tao:
-                return
-            ma = dinh_danh[0]
-        for k in dinh_danh:
-            if not luc_tao and self.loai == "video":
-                if k not in self.ma and k[0] != "media":
-                    continue
-                if k in self.ma and self.ma[k] != ma:
-                    continue
-            self.ma[k] = ma
-            if k[0] == "operation":
-                self.ten_tac_vu[ma] = k[1]
-        du_lieu = muc.get(self.loai) or meta.get(self.loai) or {}
-        if not isinstance(du_lieu, dict):
-            return
-        tao = du_lieu.get("generatedImage" if self.loai == "image" else "generatedVideo") or du_lieu
-        for url in (tao.get("fifeUrl"), tao.get("url"), muc.get("fifeUrl"),
-                    muc.get("videoUrl") if self.loai == "video" else None,
-                    tao.get("gcsUri"), du_lieu.get("gcsUri"), muc.get("gcsUri")):
-            if isinstance(url, str) and url.startswith(("https://", "blob:")):
-                self.ket_qua[ma] = url
-                break
-
-    def _doc_than(self, than, luc_tao):
-        if isinstance(than, list):
-            for muc in than:
-                self._doc_than(muc, luc_tao)
-            return
-        if not isinstance(than, dict):
-            return
-        if luc_tao and "remainingCredits" in than:
-            self.tin_dung = than["remainingCredits"]
-        if luc_tao and self.loai == "video" and than.get("workflows"):
-            from .flow_rest import doc_gen_ids
-
-            for ten_media in doc_gen_ids(than):
-                self._doc_muc({"name": ten_media}, True, False)
-        for ten in ("operations", "media", "images", "videos"):
-            for muc in than.get(ten) or []:
-                if isinstance(muc, dict):
-                    self._doc_muc(muc, luc_tao, ten == "operations")
-        if self.loai == "video" and than.get("media"):
-            from .flow_rest import doc_trang_thai
-
-            cac_ma = [v for k, v in self.ma if k == "media"]
-            for ten_media, tt in doc_trang_thai(than, cac_ma).items():
-                if tt["status"] == "COMPLETED":
-                    ma = self.ma[("media", ten_media)]
-                    self.media_xong[ma] = ten_media
-        for ten in ("result", "data", "json", "response"):
-            if ten in than:
-                self._doc_than(than[ten], luc_tao)
-
-    async def doc(self, han):
-        # Phản hồi tra cứu có thể đến trước khi đọc xong phản hồi tạo.
-        while self.phan_hoi and time.time() < han:
-            resp = self.phan_hoi[0]
-            luc_tao = resp.request is self.yeu_cau
-            if not luc_tao and not self.ma:
-                return
-            self.phan_hoi.pop(0)
-            if luc_tao and resp.status >= 400:
-                self.bi_tu_choi = resp.status in (400, 401, 403, 429)
-                self.loi = ("Flow đã hết hạn mức" if resp.status == 429
-                            else f"Flow từ chối yêu cầu: HTTP {resp.status}")
-                return
-            try:
-                # Thân phản hồi tra cứu gửi chậm thì bỏ, lần tra sau có lại; không giữ cả lượt.
-                cho = han - time.time() if luc_tao else min(10, han - time.time())
-                than = await asyncio.wait_for(resp.json(), cho)
-                self._doc_than(than, luc_tao)
-            except asyncio.TimeoutError:
-                if luc_tao:
-                    return
-            except Exception:
-                logger.warning("flow: không đọc được phản hồi %s, HTTP %s",
-                               self.loai, resp.status)
-
-        # Flow báo dựng xong trước khi có link. Đổi mã ngay trên trang đang giữ.
-        thieu = [ten for ma, ten in self.media_xong.items() if ma not in self.ket_qua]
-        if thieu and time.time() < han:
-            from .flow_rest import _JS_LINK_MEDIA
-
-            try:
-                bang = await asyncio.wait_for(
-                    self.page.evaluate(_JS_LINK_MEDIA, thieu), min(10, han - time.time()))
-            except Exception:
-                logger.warning("flow_video: chưa đổi được mã media lấy link")
-                return
-            for ten in thieu:
-                url = (bang or {}).get(ten)
-                if isinstance(url, str) and url.startswith("https://"):
-                    self.ket_qua[self.ma[("media", ten)]] = url
-
 
 # Aspect ratio labels in the Flow UI dropdown (Vietnamese locale).
 _ASPECT_LABELS = {
@@ -474,7 +313,9 @@ async def generate_image(
     """Run the full Flow batchGenerateImages flow and return image refs.
 
     Args:
-        count: 1-4. Kiểm chứng số lượng trên giao diện trước mỗi lần gửi.
+        count: 1-4. Flow's UI supports 1x/2x/3x/4x. We best-effort drive
+            the dropdown; if Flow stored a different default on the project
+            you may get a different number back.
 
     Returns:
         {
@@ -630,7 +471,7 @@ async def generate_image(
             () => {
                 const buttons = Array.from(document.querySelectorAll('button'));
                 const submit = buttons.find(b => /arrow_forward[\\s\\n]+(Tạo|Generate|Create|Send|Submit)/i.test(b.innerText||''));
-                return submit ? submit.getAttribute('aria-disabled') : 'no-submit';
+                if (submit && submit.getAttribute('aria-disabled') !== 'true') submit.click(); return submit ? submit.getAttribute('aria-disabled') : 'no-submit';
             }
         """)
         logger.info("flow_prompt_injected submit_aria_disabled=%s", submit_state)
@@ -678,17 +519,14 @@ async def generate_image(
         aspect_label = _ASPECT_LABEL.get(aspect_ratio, aspect_ratio)
         model_label = _MODEL_LABEL.get(model, model)
         
-        menu_btn = page.locator("button[aria-haspopup='menu']:has-text('crop_')").first
-
-        async def _mo_bang_anh() -> None:
-            try:
-                if await menu_btn.count() > 0 and await menu_btn.get_attribute("aria-expanded") == "false":
-                    await menu_btn.click(timeout=1500)
-                    await page.wait_for_timeout(500)
-            except Exception:
-                logger.debug("flow_image: không mở được bảng cài đặt")
-
-        await _mo_bang_anh()
+        # Open the settings menu if it's closed
+        try:
+            menu_btn = page.locator("button[aria-haspopup='menu']").first
+            if await menu_btn.count() > 0 and await menu_btn.get_attribute("aria-expanded") == "false":
+                await menu_btn.click(timeout=1500)
+                await page.wait_for_timeout(500)
+        except Exception as e:
+            logger.debug("flow_menu_open skipped: %s", e)
 
         # ── KIỂM CHỨNG TỶ LỆ KHUNG HÌNH ──────────────────────────────────────
         #
@@ -703,7 +541,7 @@ async def generate_image(
                   const ds = Array.from(document.querySelectorAll('button, div[role=button], [aria-haspopup]'));
                   const t = ds.find(b => {
                     const s = (b.innerText || '').trim();
-                    return b.getClientRects().length && s.length < 30 && /arrow_drop_down/i.test(s)
+                    return s.length < 30 && /arrow_drop_down/i.test(s)
                            && /\\d+\\s*:\\s*\\d+/.test(s);
                   });
                   if (!t) return "";
@@ -722,79 +560,69 @@ async def generate_image(
                 break
             logger.warning("flow_image: tỷ lệ đang là %r nhưng xin %r — bấm lại",
                            _ty_le_that, aspect_label)
-        await _mo_bang_anh()
-        await _set_dropdown(page, model_label, "model")
+        # Đọc không ra thì đi tiếp (giao diện có thể đã đổi) — chỉ chặn khi đọc
+        # ĐƯỢC và thấy sai, y như nhánh model bên dưới.
+        if _ty_le_that and _ty_le_that != aspect_label:
+            raise RuntimeError(
+                f"Flow đang để khung hình {_ty_le_that!r} chứ không phải "
+                f"{aspect_label!r} — dừng, chưa bấm Tạo. Flow nhớ lựa chọn theo "
+                f"hồ sơ, nên một lượt video dọc để lại dropdown ở 9:16 và mọi "
+                f"lượt ảnh sau đó ra ảnh dọc mà không ai hay.")
 
-        # New Google Flow UI count labels: 1x, x2, x3, x4
-        count_label = "1x" if count == 1 else f"x{count}"
-        await _mo_bang_anh()
-        await _set_dropdown(page, count_label, "count")
+        # ── KIỂM CHỨNG MODEL — giống hệt cách đường VIDEO đã làm từ 02/08 ────
+        #
+        # Model là thứ duy nhất trong ba dropdown mà chọn hụt sẽ đổi hẳn LOẠI sản
+        # phẩm và tiêu tín dụng của loại khác. Tỉ lệ khung hình hay số lượng bấm
+        # hụt thì chỉ ra ảnh sai kích thước — nay tỷ lệ cũng được kiểm ở trên,
+        # vì "sai kích thước" hoá ra là lỗi im lặng kéo dài nhiều ngày.
+        #
+        # KHÔNG tin vào giá trị trả về của `_set_dropdown`: có nhánh nó trả
+        # `clicked`, tức "đã bấm một cái gì đó", chứ không phải "đã chọn đúng
+        # mục". Phải đọc ngược cái chip đang hiện rồi so.
+        _dat_ok = await _set_dropdown(page, model_label, "model")
+        _model_that = ""
+        try:
+            _model_that = await page.evaluate("""() => {
+              const ds = Array.from(document.querySelectorAll('button, div[role=button], [aria-haspopup]'));
+              const t = ds.find(b => {
+                const s = (b.innerText || '').trim();
+                return s.length < 60 && /arrow_drop_down/i.test(s)
+                       && /veo|omni|nano|banana|imagen/i.test(s);
+              });
+              return t ? (t.innerText || '').replace(/arrow_drop_down/ig, '').replace(/\\s+/g, ' ').trim() : "";
+            }""")
+        except Exception as _exc:
+            logger.warning("flow_image: không đọc được model đang chọn: %s", _exc)
+        logger.info("flow_image: MODEL đang chọn = %r (yêu cầu %r, đặt được=%s)",
+                    _model_that, model_label, _dat_ok)
 
         def _chuan(s: str) -> str:
             return "".join(c for c in (s or "").lower() if c.isalnum())
 
-        async def _kiem_thiet_lap_anh() -> None:
-            # Bấm được không có nghĩa là chọn đúng. Đọc lại cả ba trước mỗi lần gửi.
-            await _mo_bang_anh()
-            _ty_le_that = await _doc_ty_le_dang_chon()
-            if not _ty_le_that:
-                logger.warning("flow_image: không đọc được tỷ lệ đang chọn — tiếp tục")
-            elif _ty_le_that != aspect_label:
-                raise RuntimeError(
-                    f"Flow đang để khung hình {_ty_le_that!r} chứ không phải "
-                    f"{aspect_label!r} — dừng, chưa bấm Tạo. Flow nhớ lựa chọn theo "
-                    f"hồ sơ, nên một lượt video dọc để lại dropdown ở 9:16 và mọi "
-                    f"lượt ảnh sau đó ra ảnh dọc mà không ai hay.")
-
-            try:
-                _model_that = await page.evaluate("""() => {
-                  const ds = Array.from(document.querySelectorAll('button, div[role=button], [aria-haspopup]'));
-                  const t = ds.find(b => {
-                    const s = (b.innerText || '').trim();
-                    return b.getClientRects().length && s.length < 60 && /arrow_drop_down/i.test(s)
-                           && /veo|omni|nano|banana|imagen/i.test(s);
-                  });
-                  return t ? (t.innerText || '').replace(/arrow_drop_down/ig, '').replace(/\\s+/g, ' ').trim() : "";
-                }""")
-            except Exception:
-                _model_that = ""
-            if not _model_that:
-                raise RuntimeError(
-                    f"Không đặt được model {model_label!r} và cũng không đọc được "
-                    f"model đang chọn — dừng để không tạo bằng model còn sót lại của "
-                    f"lượt trước. Nếu Flow vừa đổi giao diện thì cập nhật bảng nhãn.")
-            if _chuan(model_label) != _chuan(_model_that):
-                raise RuntimeError(
-                    f"Flow đang để model {_model_that!r} chứ không phải "
-                    f"{model_label!r} — dừng, chưa bấm Tạo. Sự cố 08/08/2026: bước "
-                    f"này bấm hụt rồi vẫn tạo, một yêu cầu ẢNH chạy 98 giây và trừ "
-                    f"tín dụng video Omni Flash 8 giây.")
-
-            try:
-                so_luong = await page.evaluate(r"""() => {
-                  const muc = Array.from(document.querySelectorAll('[aria-selected=true]'))
-                    .find(b => b.getClientRects().length && /^(x\d|\dx)$/i.test((b.innerText || '').trim()));
-                  if (muc) return muc.innerText.trim().toLowerCase();
-                  const chip = Array.from(document.querySelectorAll('button[aria-haspopup=menu]'))
-                    .find(b => b.getClientRects().length && /crop_/.test(b.innerText || ''));
-                  const nhan = (chip?.innerText || '').match(/(?:^|[\s|])(x\d|\dx)(?=$|[\s|])/i);
-                  return nhan ? nhan[1].toLowerCase() : "";
-                }""")
-            except Exception:
-                so_luong = ""
-            if so_luong not in (f"x{count}", f"{count}x"):
-                raise RuntimeError(
-                    f"Không xác minh được số lượng {count} ảnh trên Flow "
-                    "— dừng, chưa bấm Tạo.")
+        if _model_that and _chuan(model_label) not in _chuan(_model_that):
+            raise RuntimeError(
+                f"Flow đang để model {_model_that!r} chứ không phải "
+                f"{model_label!r} — dừng, chưa bấm Tạo. Sự cố 08/08/2026: bước "
+                f"này bấm hụt rồi vẫn tạo, một yêu cầu ẢNH chạy 98 giây và trừ "
+                f"tín dụng video Omni Flash 8 giây.")
+        if not _dat_ok and not _model_that:
+            raise RuntimeError(
+                f"Không đặt được model {model_label!r} và cũng không đọc được "
+                f"model đang chọn — dừng để không tạo bằng model còn sót lại của "
+                f"lượt trước. Nếu Flow vừa đổi giao diện thì cập nhật bảng nhãn.")
         
-            # Đóng bảng để không chắn nút Tạo.
-            try:
-                if await menu_btn.count() > 0 and await menu_btn.get_attribute("aria-expanded") == "true":
-                    await menu_btn.click(timeout=1500)
-            except Exception:
-                pass
+        # New Google Flow UI count labels: 1x, x2, x3, x4
+        count_label = "1x" if count == 1 else f"x{count}"
+        await _set_dropdown(page, count_label, "count")
+        
+        # Close the settings menu to avoid intercepting other clicks
+        try:
+            if await menu_btn.count() > 0 and await menu_btn.get_attribute("aria-expanded") == "true":
+                await menu_btn.click(timeout=1500)
+        except Exception:
+            pass
 
-            logger.info("flow_dropdowns_done aspect=%s model=%s count=%d", aspect_label, model_label, count)
+        logger.info("flow_dropdowns_done aspect=%s model=%s count=%d", aspect_label, model_label, count)
 
         # 2.5) reCAPTCHA token helper — re-fetched FRESH on every submit attempt.
         # Enterprise score is borderline on a GPU-less server, and each token
@@ -814,9 +642,9 @@ async def generate_image(
                     }""",
                     tok,
                 )
-                logger.info("flow_recaptcha_ok")
-            except Exception:
-                logger.warning("flow_recaptcha_failed")
+                logger.info("flow_recaptcha_ok token_preview=%s", tok[:25])
+            except Exception as _exc:
+                logger.warning("flow_recaptcha_failed: %s", _exc)
 
         # 3) Click the "Tạo" submit button. On fresh projects the welcome
         # dialog overlay intercepts mouse clicks, so JS .click() is more
@@ -880,6 +708,7 @@ async def generate_image(
                     btn.dispatchEvent(new PointerEvent('pointerup', opts));
                     btn.dispatchEvent(new MouseEvent('mouseup', opts));
                     btn.dispatchEvent(new MouseEvent('click', opts));
+                    btn.click();
                     return {clicked: true, text: (btn.innerText || '').slice(0, 50).replace(/\\n/g, '|')};
                 }
             """)
@@ -987,14 +816,7 @@ async def generate_image(
         logger.info("flow_waiting_for_post budget_s=%d", _budget)
         while time.time() < _deadline:
             remaining = _deadline - time.time()
-            # Mức dự trù chỉ cho lần thử lại; lần đầu chạy nếu còn thời gian.
-            # Còn quá ít thì không gửi: bấm Tạo lúc sắp hết hạn chỉ tiêu
-            # tín dụng mà người gọi không nhận được ảnh.
-            if remaining < 12:
-                last_err = last_err or "không còn đủ thời gian để gửi yêu cầu tạo ảnh"
-                logger.info("flow_budget_low remaining=%.0fs — stop (no room to submit)", remaining)
-                break
-            if _attempt >= 1 and remaining < _GEN_RESERVE:
+            if remaining < _GEN_RESERVE:
                 logger.info("flow_budget_low remaining=%.0fs — stop (no room for a win)", remaining)
                 break
             _attempt += 1
@@ -1007,61 +829,36 @@ async def generate_image(
                     logger.warning("flow_reprep failed attempt=%d", _attempt)
                     await asyncio.sleep(1.0)
                     continue
-            await _kiem_thiet_lap_anh()
             await _refresh_recaptcha()
-            luot = _LuotFlow(page, "image", api_patterns)
             try:
                 logger.info("flow_submit attempt=%d budget_left=%.0fs", _attempt, _deadline - time.time())
                 
-                # Kiểm lại hạn ngay trước khi bấm Tạo: làm mới reCAPTCHA
-                # hay tìm nút có thể đã dùng hết thời gian còn lại.
-                if _deadline - time.time() < 12:
-                    last_err = last_err or "không còn đủ thời gian để gửi yêu cầu tạo ảnh"
-                    break
+                # Get baseline images to know when new ones arrive
+                old_imgs = await page.evaluate('''() => {
+                    return Array.from(document.querySelectorAll('img')).map(img => img.src);
+                }''')
+                
                 await _click_generate()
-
-                # Mỗi ảnh đã tải thuộc đúng một media của lượt này.
-                tai = {}
-                so_lan_tai = {}
-                while time.time() < _deadline:
-                    await luot.doc(_deadline)
-                    if luot.loi:
-                        last_err = luot.loi
+                
+                # Wait for images to appear in the DOM
+                logger.info("flow_waiting_for_dom_images")
+                
+                new_imgs = []
+                wait_time = int(_deadline - time.time())
+                for _ in range(max(1, wait_time // 2)):
+                    await page.wait_for_timeout(2000)
+                    curr_imgs = await page.evaluate('''() => {
+                        return Array.from(document.querySelectorAll('img')).map(img => img.src);
+                    }''')
+                    diff = set(curr_imgs) - set(old_imgs)
+                    # Ignore avatars, google icons, and svgs
+                    diff = {src for src in diff if '/a/' not in src and 'avatar' not in src and not src.endswith('.svg') and 'gstatic.com' not in src}
+                    if diff:
+                        new_imgs = list(diff)
                         break
-                    for ma, src in luot.ket_qua.items():
-                        if len(tai) == count or time.time() >= _deadline:
-                            break
-                        if ma in tai or so_lan_tai.get(ma, 0) >= 3:
-                            continue
-                        so_lan_tai[ma] = so_lan_tai.get(ma, 0) + 1
-                        # Chia đều thời gian còn lại, kẻo một ảnh chậm làm mất các ảnh đã sẵn.
-                        cho = (_deadline - time.time()) / (count - len(tai))
-                        try:
-                            ket = await asyncio.wait_for(page.evaluate('''async (url) => {
-                                const response = await fetch(url);
-                                if (!response.ok) return null;
-                                const blob = await response.blob();
-                                if (!blob.size || !blob.type.startsWith('image/')) return null;
-                                const du_lieu = await new Promise((resolve, reject) => {
-                                    const reader = new FileReader();
-                                    reader.onloadend = () => resolve(reader.result);
-                                    reader.onerror = reject;
-                                    reader.readAsDataURL(blob);
-                                });
-                                return {du_lieu, mime: blob.type};
-                            }''', src), cho)
-                        except Exception:
-                            logger.warning("flow_tai_anh lỗi lần %d", so_lan_tai[ma])
-                            ket = None
-                        if ket:
-                            tai[ma] = {"url": ket["du_lieu"], "mime": ket["mime"]}
-                    if len(tai) == count:
-                        images = [tai[ma] for ma in luot.ket_qua if ma in tai]
-                        logger.info("flow_extracted_images count=%d", len(images))
-                        break
-                    if len(luot.ket_qua) >= count and all(
-                            ma in tai or so_lan_tai.get(ma, 0) >= 3 for ma in luot.ket_qua):
-                        break
+                    # Upstream error toast (daily limit / policy / generic fail)
+                    # → no image will ever come; bail with the real reason
+                    # instead of burning the rest of the budget in silence.
                     try:
                         toast = await page.evaluate('''() => {
                             const sel = '[role="alert"], [class*="toast"], [class*="Toast"], [class*="snackbar"]';
@@ -1070,33 +867,35 @@ async def generate_image(
                         }''')
                     except Exception:
                         toast = ""
-                    low_t = (toast or "").lower()
-                    if any(k in low_t for k in ("limit", "quota", "hạn mức", "giới hạn")):
-                        luot.loi = last_err = "Flow đã hết hạn mức"
-                        break
-                    if any(k in low_t for k in ("error", "fail", "can't", "cannot", "unable", "wrong")):
-                        luot.loi = last_err = "Flow báo lỗi khi tạo ảnh"
-                        break
-                    con_lai = _deadline - time.time()
-                    if con_lai > 0:
-                        await page.wait_for_timeout(min(2000, con_lai * 1000))
-
-                if images:
+                    if toast:
+                        low_t = toast.lower()
+                        if any(k in low_t for k in ("limit", "quota", "error", "fail", "can't", "cannot", "unable", "wrong")):
+                            last_err = f"Flow UI error: {toast[:250]}"
+                            logger.warning("flow_error_toast attempt=%d: %s", _attempt, toast[:200])
+                            break
+                
+                if new_imgs:
+                    images = []
+                    for src in new_imgs:
+                        # Convert both blob: and normal URLs to base64 within the browser context
+                        # to avoid httpx 400 Bad Request errors for protected internal URLs
+                        b64 = await page.evaluate('''async (url) => {
+                            const response = await fetch(url);
+                            const blob = await response.blob();
+                            return new Promise((resolve, reject) => {
+                                const reader = new FileReader();
+                                reader.onloadend = () => resolve(reader.result);
+                                reader.onerror = reject;
+                                reader.readAsDataURL(blob);
+                            });
+                        }''', src)
+                        images.append({"url": b64, "mime": "image/jpeg"})
+                    logger.info("flow_extracted_images count=%d", len(images))
                     break
-                if luot.loi:
-                    if luot.bi_tu_choi and luot.loi.endswith("HTTP 403"):
-                        continue
-                    break
-                last_err = f"Chỉ tải được {len(tai)}/{count} ảnh hợp lệ"
-                logger.warning("flow_extracted_images thiếu: %s", last_err)
-                # Không gửi tạo lại khi chưa xác nhận Flow từ chối lượt này.
-                break
                     
             except Exception as exc:
-                last_err = luot.loi or "Không đọc được kết quả tạo ảnh từ Flow"
-                logger.warning("flow_dom_extract attempt=%d failed", _attempt)
-                if luot.yeu_cau is not None and not luot.bi_tu_choi:
-                    break
+                last_err = f"DOM extraction failed: {exc}"
+                logger.warning("flow_dom_extract attempt=%d failed: %s", _attempt, str(exc)[:120])
 
                 # Trình duyệt đã đóng → dừng hẳn, đừng quay vòng trên một trang
                 # đã chết cho tới hết ngân sách.
@@ -1124,12 +923,17 @@ async def generate_image(
                     
                 await asyncio.sleep(1.0)
                 continue
-            finally:
-                luot.dong()
 
     if not images:
         if not last_err:
-            last_err = "no new images in DOM (page text unavailable)"
+            # No exception and no error toast — capture what the page actually
+            # shows so the failure is diagnosable instead of an empty reason.
+            try:
+                snippet = await page.evaluate(
+                    "() => (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 300)")
+                last_err = f"no new images in DOM; page says: {snippet}"
+            except Exception:
+                last_err = "no new images in DOM (page text unavailable)"
         raise RuntimeError(
             f"Flow generate failed after {_attempt} attempts within {_budget}s budget: {last_err}"
         )
@@ -1583,47 +1387,45 @@ async def get_or_create_project(
             "elapsed_ms": int((time.time() - started) * 1000),
         }
 
-async def _doc_anh_khung(nguon: str, ten: str) -> bytes | None:
-    """Đọc ảnh trước khi tạo tệp để hủy lúc tải không bỏ lại tệp."""
-    import base64
+def _ghi_anh_tam(nguon: str, ten: str) -> str | None:
+    """Ghi ảnh (data URL / base64 thuần / http URL) ra tệp tạm để nạp lên Flow.
 
+    Trả về đường dẫn, hoặc None nếu không lấy được ảnh.
+    """
+    import base64
+    import tempfile
+    from pathlib import Path
+
+    raw = b""
     s = (nguon or "").strip()
     if not s:
         return None
     if s.startswith(("http://", "https://")):
         try:
             import httpx
-            async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
-                r = await client.get(s)
+            with httpx.Client(timeout=60, follow_redirects=True) as client:
+                r = client.get(s)
                 r.raise_for_status()
-                return r.content
-        except Exception:
-            logger.warning("flow_video: tải ảnh %s lỗi", ten)
+                raw = r.content
+        except Exception as exc:
+            logger.warning("flow_video: tải ảnh %s lỗi: %s", ten, str(exc)[:120])
             return None
-    try:
-        return base64.b64decode(s.split(",", 1)[1] if s.startswith("data:") else s)
-    except Exception:
-        logger.warning("flow_video: giải mã ảnh %s lỗi", ten)
+    else:
+        try:
+            raw = base64.b64decode(s.split(",", 1)[1] if s.startswith("data:") else s)
+        except Exception as exc:
+            logger.warning("flow_video: giải mã ảnh %s lỗi: %s", ten, str(exc)[:120])
+            return None
+    if not raw:
         return None
-
-
-def _ghi_anh_tam(raw: bytes, ten: str) -> str:
-    """Ghi ảnh đã đọc ra tệp riêng để nạp lên Flow."""
-    import tempfile
-
     duoi = ".png"
     if raw[:3] == b"\xff\xd8\xff":
         duoi = ".jpg"
     elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
         duoi = ".webp"
-    fd, duong = tempfile.mkstemp(prefix=f"flow_{ten}_", suffix=duoi)
-    try:
-        with os.fdopen(fd, "wb") as tep:
-            tep.write(raw)
-    except BaseException:
-        os.unlink(duong)
-        raise
-    return duong
+    p = Path(tempfile.gettempdir()) / f"flow_{ten}{duoi}"
+    p.write_bytes(raw)
+    return str(p)
 
 
 async def _gan_khung_hinh(page, anh_dau: str | None, anh_cuoi: str | None,
@@ -1706,23 +1508,28 @@ async def _gan_khung_hinh(page, anh_dau: str | None, anh_cuoi: str | None,
         return
     logger.info("flow_khung: tab 'Khung hình' đang được chọn (đã kiểm chứng)")
 
-    async def _nap_anh(nhan, duong_dan):
+    for nhan, nguon, ten in (("Bắt đầu", anh_dau, "dau"), ("Kết thúc", anh_cuoi, "cuoi")):
+        if not nguon:
+            continue
+        duong_dan = _ghi_anh_tam(nguon, ten)
+        if not duong_dan:
+            continue
         if not await _bam(_JS_O, f"ô '{nhan}'", nhan, cho=2.5):
-            return
+            continue
         await _bam(_JS_THEO_CHU, "mục 'Tệp tải lên'", r"tệp tải lên")
         nut = await page.evaluate(_JS_THEO_CHU, r"tải nội dung nghe nhìn lên")
         if not nut:
             logger.warning("flow_khung: KHÔNG thấy nút tải lên cho ô '%s'", nhan)
-            return
+            continue
         try:
             async with page.expect_file_chooser(timeout=15_000) as fc:
                 await page.mouse.click(nut["x"] + nut["w"] / 2, nut["y"] + nut["h"] / 2)
             chooser = await fc.value
             await chooser.set_files(duong_dan)
-            logger.info("flow_khung: đã nạp tệp cho ô '%s'", nhan)
-        except Exception:
-            logger.warning("flow_khung: nạp tệp cho ô '%s' lỗi", nhan)
-            return
+            logger.info("flow_khung: đã nạp tệp cho ô '%s': %s", nhan, duong_dan)
+        except Exception as exc:
+            logger.warning("flow_khung: nạp tệp cho ô '%s' lỗi: %s", nhan, str(exc)[:140])
+            continue
         # Chờ ĐÚNG dấu hiệu: TÊN TỆP xuất hiện trong danh sách "Tệp tải lên".
         #
         # Không chờ nút "Thêm vào câu lệnh": nút đó có sẵn trong hộp thoại từ
@@ -1748,16 +1555,17 @@ async def _gan_khung_hinh(page, anh_dau: str | None, anh_cuoi: str | None,
             if hang:
                 break
         if not hang:
-            logger.warning("flow_khung: tệp KHÔNG lên danh sách sau 48s — bỏ ô '%s'", nhan)
-            return
-        logger.info("flow_khung: tệp đã lên danh sách, bấm chọn")
+            logger.warning("flow_khung: tệp %r KHÔNG lên danh sách sau 48s — bỏ ô '%s'",
+                           ten_tep, nhan)
+            continue
+        logger.info("flow_khung: tệp %r đã lên danh sách, bấm chọn", ten_tep)
         await page.mouse.click(hang["x"] + hang["w"] / 2, hang["y"] + hang["h"] / 2)
         await asyncio.sleep(1.5)
 
         them = await page.evaluate(_JS_THEO_CHU, r"thêm vào câu lệnh")
         if not them:
             logger.warning("flow_khung: KHÔNG thấy nút 'Thêm vào câu lệnh' cho ô '%s'", nhan)
-            return
+            continue
         await page.mouse.click(them["x"] + them["w"] / 2, them["y"] + them["h"] / 2)
         await asyncio.sleep(2.5)
         co_anh = await page.evaluate("""(nhan) => {
@@ -1773,18 +1581,6 @@ async def _gan_khung_hinh(page, anh_dau: str | None, anh_cuoi: str | None,
         logger.info("flow_khung: ô '%s' %s", nhan,
                     "ĐÃ có ảnh (nhãn biến mất)" if co_anh else "VẪN trống (nhãn còn)")
 
-    for nhan, nguon, ten in (("Bắt đầu", anh_dau, "dau"), ("Kết thúc", anh_cuoi, "cuoi")):
-        if not nguon:
-            continue
-        raw = await _doc_anh_khung(nguon, ten)
-        if not raw:
-            continue
-        duong_dan = _ghi_anh_tam(raw, ten)
-        try:
-            await _nap_anh(nhan, duong_dan)
-        finally:
-            os.unlink(duong_dan)
-
 
 async def flow_generate_video(
     project_id: str,
@@ -1799,10 +1595,15 @@ async def flow_generate_video(
     headless: bool = True,
     timeout: int = 300,
 ) -> dict:
-    """Tạo video qua giao diện Flow, nhận kết quả theo mã tác vụ hoặc media."""
-    import re as _re
+    """Tạo video qua Google Flow:
+    1. Đăng ký network interceptor TRƯỚC khi navigate (không miss response).
+    2. Click UI "Tạo" để Google's own JS xử lý reCAPTCHA (bypass 403).
+    3. Interceptor bắt op_name + bearer từ batchAsyncGenerateVideoText response.
+    4. Poll batchCheckAsyncVideoGenerationStatus cho đến SUCCESSFUL.
+    5. Lấy fifeUrl từ operations[0].operation.metadata.video.fifeUrl.
+    """
+    import json as _json, time, asyncio, re as _re
     started = time.time()
-    _deadline = started + timeout
 
     model_name_map = {
         "flow/veo-3.1-lite":    "veo_3_1_t2v_lite",
@@ -1820,46 +1621,131 @@ async def flow_generate_video(
     model_key = model_name_map.get(model, "veo_3_1_t2v_lite")
     if is_portrait and not model_key.endswith("_portrait"):
         model_key += "_portrait"
-    aspect_label = aspect_ratio if aspect_ratio in ("9:16", "1:1") else "16:9"
+    aspect_label = "9:16" if is_portrait else "16:9"
     aspect_enum = "VIDEO_ASPECT_RATIO_PORTRAIT" if is_portrait else "VIDEO_ASPECT_RATIO_LANDSCAPE"
 
-    da_bam = False
-    video_da_tai = {}
-    loi_da_bam = (
-        "Đã bấm Tạo nhưng chưa đọc được video trên DOM — không gửi lại "
-        "để tránh trừ tín dụng hai lần; kiểm tra tác vụ trong dự án Flow.")
-
-    @asynccontextmanager
-    async def _gioi_han():
-        han = asyncio.timeout(timeout)
-        try:
-            async with han:
-                yield
-        except TimeoutError:
-            if not han.expired():
-                raise
-            if video_da_tai:
-                # Giữ video đã tải nếu hết hạn lúc tải tiếp hoặc tra số dư.
-                return
-            if da_bam:
-                raise RuntimeError(loi_da_bam) from None
-            raise RuntimeError("Hết thời gian tạo video — chưa bấm Tạo.") from None
-
-    async with _gioi_han(), pool.page(profile=profile, headless=headless) as page, AsyncExitStack() as don:
-        _cap: dict = {}
+    async with pool.page(profile=profile, headless=headless) as page:
+        # ── Interceptor đăng ký TRƯỚC mọi navigation ─────────────────────
+        _cap: dict = {
+            "bearer":    None,
+            "op_name":   None,
+            "op_scene":  None,
+            "op_status": None,
+            "media_name": None,
+            "video_url": None,
+        }
 
         async def _on_resp(resp):
-            if "getUserProfile" not in urlsplit(resp.url).path:
-                return
             try:
-                body = await resp.json()
-                if isinstance(body, dict) and "remainingCredits" in body:
-                    _cap["remaining_credits"] = body["remainingCredits"]
+                url = resp.url
+                # Bắt bearer từ request header
+                if "aisandbox-pa.googleapis.com" in url and not _cap["bearer"]:
+                    ah = resp.request.headers.get("authorization", "")
+                    if ah.startswith("Bearer "):
+                        _cap["bearer"] = ah[7:]
+                        logger.info("flow_video: bearer captured len=%d", len(_cap["bearer"]))
+
+                # THÂN YÊU CẦU THẬT mà giao diện Flow gửi đi. Đường REST
+                # (`flow_rest.py`) phải dựng lại đúng thân này, và 09/08/2026
+                # nó nhận 403 "The caller does not have permission" ở đường
+                # video trong khi đường ảnh chạy tốt — nghĩa là còn lệch ở đâu
+                # đó mà thông báo của Google không chỉ ra. Ghi lại một lần cho
+                # có bản đối chiếu; không có bí mật nào trong thân (bearer nằm
+                # ở header), nên cắt 900 ký tự là đủ mà không lộ gì.
+                if "aisandbox-pa.googleapis.com/v1/video:" in url and resp.request.method == "POST":
+                    try:
+                        logger.info("flow_video: THÂN YÊU CẦU THẬT %s -> %s",
+                                    url.rsplit("/", 1)[-1],
+                                    (resp.request.post_data or "")[:900])
+                    except Exception:
+                        pass
+
+                # Bắt thông tin gen từ batchAsyncGenerateVideoText response
+                if "batchAsyncGenerateVideoText" in url and resp.request.method == "POST":
+                    try:
+                        body = await resp.json()
+                        if "remainingCredits" in body:
+                            _cap["remaining_credits"] = body["remainingCredits"]
+                            
+                        # N8N format: operations[]
+                        ops = body.get("operations", [])
+                        if ops:
+                            op = ops[0]
+                            _cap["op_name"]   = op.get("operation", {}).get("name") or op.get("name")
+                            _cap["op_scene"]  = op.get("sceneId", "")
+                            _cap["op_status"] = op.get("status", "")
+                            logger.info("flow_video: op_name=%s status=%s", _cap["op_name"], _cap["op_status"])
+                        
+                        # UI Web format: media[]
+                        media_arr = body.get("media", [])
+                        if media_arr:
+                            _cap["media_name"] = media_arr[0].get("name")
+                            logger.info("flow_video: media_name=%s", _cap["media_name"])
+                    except Exception as e:
+                        logger.warning("flow_video: parse gen response failed: %s", e)
+                        
+                # UI Load profile
+                if "getUserProfile" in url:
+                    try:
+                        body = await resp.json()
+                        if "remainingCredits" in body:
+                            _cap["remaining_credits"] = body["remainingCredits"]
+                    except Exception:
+                        pass
+
+                # Bắt fifeUrl nếu có sẵn
+                if "batchCheckAsyncVideoGenerationStatus" in url or "aisandbox" in url or "media.poll" in url:
+                    try:
+                        text = await resp.text()
+                        if "aisandbox" in url:
+                            logger.info("--- FLOW API RESPONSE CAPTURE ---")
+                            logger.info("URL: %s", url)
+                            if len(text) < 2000:
+                                logger.info("RESP: %s", text)
+                            else:
+                                logger.info("RESP (truncated): %s", text[:2000])
+                            logger.info("-------------------------------------")
+
+                        if "media.poll" in url and "MEDIA_URL_TYPE_MP4" in text or "gcsUri" in text or "fifeUrl" in text or "storage.googleapis.com" in text:
+                            logger.info("flow_video: media.poll returned: %s", text[:800])
+                            
+                        m = _re.search(r'"fifeUrl"\s*:\s*"([^"]+)"', text)
+                        if not m:
+                            m = _re.search(r'"gcsUri"\s*:\s*"([^"]+)"', text)
+                        if not m:
+                            m = _re.search(r'"url"\s*:\s*"([^"]+\.mp4[^"]*)"', text)
+                            
+                        if m and not _cap["video_url"]:
+                            _cap["video_url"] = m.group(1)
+                            logger.info("flow_video: fifeUrl intercepted from %s", url)
+                    except Exception:
+                        pass
             except Exception:
                 pass
 
+        async def _on_req(req: Request):
+            try:
+                url = req.url
+                if "aisandbox-pa.googleapis.com/v1/video" in url:
+                    logger.info("--- FLOW API RAW REQUEST CAPTURE ---")
+                    logger.info("METHOD: %s", req.method)
+                    logger.info("URL: %s", url)
+                    try:
+                        body = req.post_data_json if req.method == "POST" else None
+                        if body:
+                            logger.info("POST_DATA: %s", json.dumps(body, ensure_ascii=False, separators=(',', ':')))
+                            if "generateVideoText" in url:
+                                media_arr = body.get("media", [])
+                                if media_arr:
+                                    _cap["media_name"] = media_arr[0].get("name")
+                    except:
+                        pass
+                    logger.info("------------------------------------")
+            except Exception:
+                pass
+
+        page.on("request", _on_req)
         page.on("response", _on_resp)
-        don.callback(page.remove_listener, "response", _on_resp)
 
         # ── Warm up + navigate ────────────────────────────────────────────
         await _prime_flow_session(page, profile)
@@ -1922,7 +1808,7 @@ async def flow_generate_video(
               // cài đặt mới có. Nhãn model của tác phẩm cũ trong thư viện không
               // kèm 'crop_', nên không lẫn (đúng cái bẫy chú thích 31/07 nói).
               const chip = Array.from(document.querySelectorAll('button[aria-haspopup=menu]'))
-                .find(b => b.getClientRects().length && /crop_/.test(b.innerText || ''));
+                .find(b => /crop_/.test(b.innerText || ''));
               if (!chip) return false;
               const s = (chip.innerText || '').trim();
               // DOM thật 31/07 — chip đổi hẳn nội dung theo chế độ:
@@ -1954,15 +1840,42 @@ async def flow_generate_video(
                 logger.warning("flow_video: bấm %s lỗi: %s", mo_ta, exc)
                 return False
 
-        # Bấm chính chip có crop_, không tìm theo tên model của tác phẩm cũ.
+        # Mọi tìm kiếm dưới đây PHẢI giới hạn trong KHUNG NHẬP, không quét cả trang.
+        #
+        # Vì sao: thư viện hiển thị mỗi tác phẩm kèm TÊN MODEL đã tạo nó. Sau khi có
+        # một video Veo trong thư viện, quét cả trang tìm "veo|nano banana" sẽ bám
+        # vào nhãn của tác phẩm cũ thay vì chip cài đặt. Đo thật 31/07: chạy lẻ một
+        # lượt thì THÀNH CÔNG (113s, video 2,7 MB), nhưng chạy loạt 5 model thì cả 4
+        # model flow trượt trong 12–16s — đúng vì thư viện đã có video Veo từ lượt
+        # trước, và trước đó chưa có nên lượt lẻ mới chạy được.
+        _JS_KHUNG = """
+          const bs = Array.from(document.querySelectorAll('button'));
+          const send = bs.find(b => /arrow_forward/i.test(b.innerText || ''));
+          if (!send) return null;
+          let khung = send;
+          for (let i = 0; i < 5 && khung.parentElement; i++) khung = khung.parentElement;
+        """
+
+        # Chip cài đặt cạnh nút gửi — nơi MỞ RA bảng chứa cặp tab Hình ảnh/Video.
+        # Đo thật: khi bảng chưa mở, trong DOM KHÔNG có nút "Video" nào cả.
         _JS_CHIP = """() => {
-          const chip_cai = Array.from(document.querySelectorAll('button[aria-haspopup=menu]'))
-            .find(b => b.getClientRects().length && /crop_/.test(b.innerText || ''));
-          if (!chip_cai) return null;
-          const r = chip_cai.getBoundingClientRect();
+          %s
+          const ds = Array.from(khung.querySelectorAll('button[aria-haspopup=menu], button, div[role=button]'));
+          const chip = ds.find(b => {
+            const s = (b.innerText || b.textContent || '').trim();
+            if (!s || s.length > 60) return false;
+            // Ở chế độ tạo ẢNH chip ghi tên model ("🍌 Nano Banana 2|crop_16_9|x1"),
+            // nhưng ở chế độ tạo VIDEO nó ghi "Video · 4s|crop_16_9|x1" — KHÔNG có
+            // tên model nào. Đo thật 31/07: thiếu nhánh 'video ·' thì lượt sau (khi
+            // Flow còn nhớ chế độ video) không mở được bảng cài đặt, nên model/thời
+            // lượng/số lượng đều giữ nguyên của lượt trước.
+            return /nano\\s*banana|veo|omni|imagen|video\\s*[\\u00b7.]/i.test(s);
+          });
+          if (!chip) return null;
+          const r = chip.getBoundingClientRect();
           if (!r.width || !r.height) return null;
           return {x: r.x, y: r.y, w: r.width, h: r.height};
-        }"""
+        }""" % _JS_KHUNG
 
         # Tab "Video": chữ đứng RIÊNG, cho phép tên icon đứng trước ("videocam").
         # Bảng bật lên KHÔNG nằm trong khung nhập (portal ra body) nên phần này
@@ -2303,7 +2216,6 @@ async def flow_generate_video(
         # Thà dừng và báo lỗi còn hơn tiêu tín dụng vào model sai.
         _model_that = ""
         try:
-            await _bao_dam_bang_mo("trước khi kiểm chứng model")
             _model_that = await page.evaluate("""() => {
               const ds = Array.from(document.querySelectorAll('button, div[role=button], [aria-haspopup]'));
               const t = ds.find(b => {
@@ -2313,23 +2225,24 @@ async def flow_generate_video(
               });
               return t ? (t.innerText || '').replace(/arrow_drop_down/ig, '').replace(/\\s+/g, ' ').trim() : "";
             }""")
-        except Exception:
-            logger.warning("flow_video: không đọc được model đang chọn")
+        except Exception as _exc:
+            logger.warning("flow_video: không đọc được model đang chọn: %s", _exc)
         logger.info("flow_video: MODEL đang chọn = %r (yêu cầu %r, đặt được=%s)",
                     _model_that, model_lbl, _dat_model_ok)
 
         def _chuan(s: str) -> str:
             return "".join(c for c in (s or "").lower() if c.isalnum())
 
-        if _model_that and _chuan(model_lbl) != _chuan(_model_that):
+        if _model_that and _chuan(model_lbl) not in _chuan(_model_that):
             logger.error("flow_video: LỆCH MODEL — yêu cầu %r nhưng giao diện đang %r",
                          model_lbl, _model_that)
             return {"state": "failed", "error_code": "model_mismatch",
                     "error": f"Flow đang để model {_model_that!r} chứ không phải "
                              f"{model_lbl!r} — dừng để không tiêu tín dụng vào "
                              f"model sai. Chưa bấm Tạo."}
-        if not _model_that:
-            logger.error("flow_video: không đọc được model đang chọn — dừng")
+        if not _dat_model_ok and not _model_that:
+            logger.error("flow_video: không đặt được model %r và cũng không đọc "
+                         "được model đang chọn — dừng", model_lbl)
             return {"state": "failed", "error_code": "model_unverified",
                     "error": f"Không đặt được model {model_lbl!r} trên giao diện "
                              f"Flow và không đọc được model đang chọn — dừng để "
@@ -2392,58 +2305,36 @@ async def flow_generate_video(
         # lượt trước.
         try:
             await _bao_dam_bang_mo("trước khi kiểm chứng")
-            _dang_chon = await page.evaluate(r"""() => {
+            _dang_chon = await page.evaluate("""() => {
               const ra = {};
-              const ty_le = s => {
-                const m = s.match(/(?:^|[\s|])crop_(\d+)_(\d+)(?=$|[\s|])/);
-                if (m) return `${m[1]}:${m[2]}`;
-                if (/(?:^|[\s|])crop_square(?=$|[\s|])/.test(s)) return '1:1';
-                const t = s.match(/(?:^|[\s|])(\d+)\s*:\s*(\d+)(?=$|[\s|])/);
-                return t ? `${t[1]}:${t[2]}` : '';
-              };
               for (const b of Array.from(document.querySelectorAll('[aria-selected=true]'))) {
-                if (!b.getClientRects().length) continue;
-                const s = (b.innerText || '').trim().replace(/\n/g, '|');
+                const s = (b.innerText || '').trim().replace(/\\n/g, '|');
                 if (!s || s.length > 40) continue;
-                if (/^\d+s$/i.test(s)) ra.thoi_luong = s;
-                else if (/^(x\d|\dx)$/i.test(s)) ra.so_luong = s;
-                else if (ty_le(s)) ra.ty_le = ty_le(s);
+                if (/^\\d+s$/i.test(s)) ra.thoi_luong = s;
+                else if (/^x\\d$/i.test(s)) ra.so_luong = s;
+                else if (/^crop_\\d+_\\d+\\|/.test(s) || /^\\d+:\\d+$/.test(s)) ra.ty_le = s;
                 else if (/khung hình|thành phần/i.test(s)) ra.che_do_anh = s;
                 else if (/hình ảnh|video/i.test(s)) ra.tab = s;
               }
               const chip = Array.from(document.querySelectorAll('button[aria-haspopup=menu]'))
-                .find(b => b.getClientRects().length && /crop_/.test(b.innerText || ''));
-              if (!ra.ty_le && chip) ra.ty_le = ty_le(chip.innerText);
-              if (!ra.ty_le) {
-                for (const b of document.querySelectorAll('button, div[role=button], [aria-haspopup]')) {
-                  const s = (b.innerText || '').trim();
-                  if (!b.getClientRects().length || s.length >= 30 || !/arrow_drop_down/i.test(s)) continue;
-                  ra.ty_le = ty_le(s);
-                  if (ra.ty_le) break;
-                }
-              }
+                .map(b => (b.innerText || '').trim().replace(/\\n/g, '|'))
+                .find(s => s && s.length < 60);
+              if (chip) ra.chip = chip;
               return ra;
             }""")
-            _ty_le_that = str(_dang_chon.get("ty_le") or "")
-            _mong = {"thoi_luong": dur_da_dat, "so_luong": f"x{count}", "ty_le": aspect_label}
-            _lech = []
+            logger.info("flow_video: ĐANG CHỌN = %s", _dang_chon)
+            _mong = {"thoi_luong": dur_da_dat, "so_luong": f"x{count}"}
             for _k, _v in _mong.items():
                 if not _v:
                     continue
-                _that = _ty_le_that if _k == "ty_le" else str(_dang_chon.get(_k) or "")
+                _that = str(_dang_chon.get(_k) or "")
+                # 'x1' trên giao diện hiện là '1x' ở hàng số lượng — so lỏng theo số.
                 if _that.replace("x", "") != _v.replace("x", "").replace("s", "").rstrip("s") \
                         and _that.rstrip("s") != _v.rstrip("s"):
-                    _lech.append((_k, _v, _that))
-            if _lech:
-                logger.error("flow_video: LỆCH lựa chọn %s — dừng, chưa bấm Tạo", _lech)
-                return {"state": "failed", "error_code": "settings_mismatch",
-                        "error": "Flow đang để " + ", ".join(
-                            f"{k}={t or '(không đọc được)'!r} thay vì {v!r}" for k, v, t in _lech)
-                        + " — dừng để không tiêu tín dụng sai thiết lập. Chưa bấm Tạo."}
-        except Exception:
-            logger.warning("flow_video: không kiểm chứng được lựa chọn")
-            return {"state": "failed", "error_code": "settings_mismatch",
-                    "error": "Không kiểm chứng được thiết lập video — dừng, chưa bấm Tạo."}
+                    logger.warning("flow_video: LỆCH %s — yêu cầu %r nhưng giao diện đang %r",
+                                   _k, _v, _that or "(không đọc được)")
+        except Exception as _exc:
+            logger.warning("flow_video: không kiểm chứng được lựa chọn: %s", _exc)
 
         # ── Ảnh đầu / ảnh cuối (tab "Khung hình") ─────────────────────────
         if image_b64 or last_frame_b64:
@@ -2463,8 +2354,8 @@ async def flow_generate_video(
                 # Dùng insert_text (tương đương với hành động Paste/Ctrl+V của người thật)
                 await page.keyboard.insert_text(prompt)
                 await asyncio.sleep(0.5)
-            except Exception:
-                logger.warning("flow_video: không nhập được câu lệnh")
+            except Exception as e:
+                logger.warning("flow_video: type prompt error: %s", e)
             await asyncio.sleep(1.0)
             
             # Secondary check: if still disabled, type another char natively
@@ -2486,18 +2377,18 @@ async def flow_generate_video(
 
         await _type_prompt()
 
-        # Chỉ thử bấm lại khi nút chưa nhận lần bấm trước.
-        video_urls = []
+        # Lấy danh sách các video cũ trên DOM trước khi click
+        old_vids = await page.evaluate("() => Array.from(document.querySelectorAll('video')).map(v => v.src)")
+
+        # ── Click nút "Tạo" - retry tối đa 3 lần ────────────────────────
+        _budget = max(300, timeout)
+        _deadline = started + _budget
         _attempt = 0
-        luot = _LuotFlow(page, "video", ("batchAsyncGenerateVideo",))
-        don.callback(luot.dong)
 
         while time.time() < _deadline:
             _attempt += 1
             logger.info("flow_video_submit attempt=%d", _attempt)
 
-            # Trình duyệt có thể đã bấm trước khi trả kết quả.
-            da_bam = True
             clicked = await page.evaluate("""() => {
                 const btns = Array.from(document.querySelectorAll('button'));
                 let btn = btns.find(b => {
@@ -2513,34 +2404,108 @@ async def flow_generate_video(
             logger.info("flow_video_click=%s", clicked)
 
             if not clicked.get("ok"):
-                da_bam = False
                 if _attempt >= 3:
                     raise RuntimeError(f"Không click được nút Tạo sau {_attempt} lần: {clicked.get('reason')}")
-                if time.time() >= _deadline:
-                    break
                 await _type_prompt()
-                await asyncio.sleep(max(0, min(1.5, _deadline - time.time())))
+                await asyncio.sleep(1.5)
                 continue
 
-            break
+            # ── Chờ video render trên DOM (không phụ thuộc cấu trúc API) ──
+            #
+            # Chọn x2/x3/x4 thì Flow sinh ngần ấy video và trừ ngần ấy tín dụng.
+            # Trước đây khối này dùng `.find()` rồi `break` ngay ở video ĐẦU
+            # TIÊN, nên chọn 4 video là trả tiền 4 nhưng chỉ nhận về 1. Nay gom
+            # cho đủ `count`; hết giờ mà chưa đủ thì lấy những cái đã có và GHI
+            # LOG rõ thiếu mấy cái — không im lặng cắt bớt.
+            wait_start = time.time()
+            nav_detected = False
+            video_urls: list[str] = []
+            remaining_credits = None
 
-        if not da_bam:
+            while time.time() - wait_start < 300:
+                # Trình duyệt đóng giữa lúc chờ render thì mọi `page.evaluate`
+                # bên dưới ném lỗi thô của Playwright, lọt thẳng ra ngoài thành
+                # 502 khó hiểu. Kiểm một lần ở đầu mỗi vòng để dừng sớm với lý
+                # do đọc được — cùng bệnh đã sửa ở `generate_image`.
+                if page.is_closed():
+                    raise RuntimeError(
+                        "Trình duyệt đóng giữa lúc chờ video render — chưa lấy được "
+                        f"video nào sau {int(time.time() - wait_start)}s")
+                # Phát hiện UI navigate sang gallery
+                if not nav_detected:
+                    nav = await page.evaluate("""() =>
+                        Array.from(document.querySelectorAll('button')).some(b => /arrow_back/i.test(b.innerText||''))
+                    """)
+                    if nav:
+                        nav_detected = True
+                        logger.info("flow_video: UI navigated (submit OK) - waiting for video DOM")
+
+                if nav_detected:
+                    # Kiểm tra xem có video nào MỚI load xong chưa
+                    moi = await page.evaluate("""(old_vids) => {
+                        const progress = document.querySelector('div[role="progressbar"]');
+                        if (progress) return [];   // Vẫn đang gen
+
+                        const vids = Array.from(document.querySelectorAll('video')).map(v => v.src);
+                        const news = vids.filter(src => src && !old_vids.includes(src));
+                        if (news.length) return news;
+
+                        // Chưa có thẻ video, thử click vào thumbnail đầu tiên
+                        // Trong Google Labs, gallery có các ảnh img hoặc div
+                        const firstThumb = document.querySelector('img[alt*="Hiện tượng"], img[src*="blob:"], main img, [data-slate-editor] ~ div img');
+                        if (firstThumb) {
+                            firstThumb.click();
+                            console.log("Clicked thumbnail to open video modal");
+                        }
+
+                        return [];
+                    }""", old_vids)
+
+                    for src in (moi or []):
+                        if src not in video_urls:
+                            video_urls.append(src)
+                    if video_urls:
+                        logger.info("flow_video: có %d/%d video mới trên DOM",
+                                    len(video_urls), count)
+                    if len(video_urls) >= count:
+                        break
+
+                await asyncio.sleep(4)
+
+            if video_urls:
+                if len(video_urls) < count:
+                    logger.warning(
+                        "flow_video: CHỈ lấy được %d/%d video sau %ds — đã trừ tín dụng cho "
+                        "%d video. Kiểm tra lại hàng 'Số bản ghi' trên giao diện Flow.",
+                        len(video_urls), count, int(time.time() - wait_start), count)
+                break
+
+            # Miss response - reload + retry
+            logger.warning("flow_video: no video_url after 300s, retrying (attempt %d)", _attempt)
+            if _attempt >= 3:
+                raise RuntimeError("Không lấy được video từ DOM sau 3 lần click Tạo (quá timeout)")
+            await page.goto(nav_url, wait_until="domcontentloaded", timeout=30_000)
+            try:
+                await page.wait_for_function(
+                    "() => document.querySelector('[contenteditable=true]') !== null",
+                    timeout=20_000,
+                )
+            except Exception:
+                pass
+            await _type_prompt()
+            await asyncio.sleep(0.5)
+
+        if not video_urls:
             raise RuntimeError(f"Timeout {int(time.time()-started)}s waiting for video DOM.")
+
+        video_urls = video_urls[:count]
+        logger.info("flow_video: got %d video_url, cái đầu %s",
+                    len(video_urls), video_urls[0][:100])
 
         # ── Download bytes trong browser (có session cookies) ─────────────
         _TAI_MOT = """async (src) => {
             const r = await fetch(src);
-            if (!r.ok) return null;
-            let blob = await r.blob();
-            if (!blob.size) return null;
-            if (blob.type === 'application/octet-stream') {
-                const dau = await blob.slice(0, 12).arrayBuffer();
-                if (dau.byteLength < 12) return null;
-                const co = new DataView(dau).getUint32(0);
-                const nhan = new TextDecoder().decode(dau.slice(4));
-                if (co < 16 || co > blob.size || !/^ftyp(?:isom|iso[2-9]|mp4[12]|avc1|M4V )$/.test(nhan)) return null;
-                blob = blob.slice(0, blob.size, 'video/mp4');
-            } else if (!blob.type.startsWith('video/')) return null;
+            const blob = await r.blob();
             return new Promise((res, rej) => {
                 const reader = new FileReader();
                 reader.onloadend = () => res(reader.result);
@@ -2548,68 +2513,19 @@ async def flow_generate_video(
                 reader.readAsDataURL(blob);
             });
         }"""
-        remaining_credits = _cap.get("remaining_credits")
-
-        async def _tai_video(_i, _ma, _src):
+        b64_list: list[str] = []
+        for _i, _src in enumerate(video_urls):
             try:
                 _b64 = await page.evaluate(_TAI_MOT, _src)
                 logger.info("flow_video: b64[%d] len=%d", _i, len(_b64 or ""))
-            except Exception:
-                logger.warning("flow_video: tải video %d lỗi", _i)
-                return
-            if _b64:
-                video_da_tai[_i] = (_ma, _src, _b64)
-
-        # Có link là tải ngay, vẫn nhận các video còn lại đến hết hạn chung.
-        wait_start = time.time()
-        dang_tai = {}
-        try:
-            while time.time() < _deadline:
-                if page.is_closed():
-                    raise RuntimeError(
-                        "Trình duyệt đóng giữa lúc chờ video render — chưa lấy được "
-                        f"video nào sau {int(time.time() - wait_start)}s")
-                await luot.doc(_deadline)
-                if luot.loi:
-                    raise RuntimeError(luot.loi)
-                if luot.tin_dung is not None:
-                    remaining_credits = luot.tin_dung
-                else:
-                    remaining_credits = _cap.get("remaining_credits")
-                for ma, src in luot.ket_qua.items():
-                    if len(video_urls) >= count or time.time() >= _deadline:
-                        break
-                    if ma not in dang_tai:
-                        i = len(video_urls)
-                        video_urls.append((ma, src))
-                        dang_tai[ma] = asyncio.create_task(_tai_video(i, ma, src))
-                if len(video_urls) >= count:
-                    break
-                con_lai = _deadline - time.time()
-                if con_lai <= 0:
-                    break
-                await asyncio.sleep(min(4, con_lai))
-
-            if not video_urls:
-                raise RuntimeError(loi_da_bam)
-            if len(video_urls) < count:
-                logger.warning("flow_video: chỉ nhận được %d/%d video",
-                               len(video_urls), count)
-            logger.info("flow_video: nhận được %d video", len(video_urls))
-            await asyncio.wait(dang_tai.values(), timeout=max(0, _deadline - time.time()))
-        finally:
-            for viec in dang_tai.values():
-                if not viec.done():
-                    viec.cancel()
-            if dang_tai:
-                await asyncio.gather(*dang_tai.values(), return_exceptions=True)
-        if not video_da_tai:
-            raise RuntimeError("Thấy URL video nhưng không tải được dữ liệu video hợp lệ")
-        if len(video_da_tai) < len(video_urls):
-            logger.warning("flow_video: chỉ tải hợp lệ %d/%d video", len(video_da_tai), len(video_urls))
+            except Exception as exc:
+                logger.warning("flow_video: download video %d failed: %s", _i, exc)
+                _b64 = ""
+            b64_list.append(_b64 or "")
 
         # ── Lấy số dư tín dụng ────────────────────────────────────────────
-        if remaining_credits is None and time.time() < _deadline:
+        remaining_credits = _cap.get("remaining_credits")
+        if remaining_credits is None:
             try:
                 credits_str = await page.evaluate("""async () => {
                     const r = await fetch('https://labs.google/fx/api/trpc/user.getUserProfile?batch=1', {
@@ -2630,21 +2546,21 @@ async def flow_generate_video(
             except Exception as e:
                 logger.warning("flow_video: fetch credits failed: %s", e)
 
-    return {
-        "created": int(time.time()),
-        "data": [{
-            "url": _u,
-            "b64_json": _b64,
-            "metadata": {
-                "source":           "flow_ui_intercept",
-                "elapsed_s":        int(time.time() - started),
-                "model":            model_key,
-                "duration":         dur_da_dat,
-                "count_requested":  count,
-                "count_returned":   len(video_da_tai),
-                "remainingCredits": remaining_credits,
-                "operation_name":   luot.ten_tac_vu.get(_ma),
-            }
-        } for _ma, _u, _b64 in (video_da_tai[i] for i in sorted(video_da_tai))]
-    }
+        return {
+            "created": int(time.time()),
+            "data": [{
+                "url": _u,
+                "b64_json": b64_list[_i],
+                "metadata": {
+                    "source":           "flow_ui_intercept",
+                    "elapsed_s":        int(time.time() - started),
+                    "model":            model_key,
+                    "duration":         dur_da_dat,
+                    "count_requested":  count,
+                    "count_returned":   len(video_urls),
+                    "remainingCredits": remaining_credits,
+                    "operation_name":   _cap.get("op_name"),
+                }
+            } for _i, _u in enumerate(video_urls)]
+        }
 

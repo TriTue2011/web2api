@@ -40,7 +40,7 @@ Khác biệt của bản viết lại
    biết. Bản sai → tính 1 lần thất bại, KHÔNG yield byte nào của nó.
 5. Học tổng byte từ ``Content-Range`` khúc đầu → biết điểm kết thúc thật;
    đọc rỗng sớm khi chưa đủ tổng → coi như đứt, nối lại (chống cắt im).
-   416 → đối chiếu tổng và đích trước khi kết thúc luồng.
+   416 (Range Not Satisfiable) → coi như hết luồng, kết thúc sạch.
 6. Yield từng miếng 64 KiB ngay khi đọc (áp lực ngược tự nhiên qua
    ``yield``); KHÔNG tích cả khúc 4 MiB vào bộ nhớ.
 7. Client ngắt (``GeneratorExit`` tại ``yield`` hoặc khi đang chờ I/O) →
@@ -100,10 +100,6 @@ class LoiNguonKhongCuuDuoc(Exception):
     """Hết 5 lần nối lại — server.py bắt và NGẮT luồng."""
 
 
-class LoiTokenHetHan(LoiNguonKhongCuuDuoc):
-    """Token hết hạn giữa luồng, không giải lại link."""
-
-
 class LoiMoKhuc(Exception):
     """Lỗi logic khi mở/nhận khúc: bản không hợp lệ, hết sớm, obj lỗi.
 
@@ -112,11 +108,9 @@ class LoiMoKhuc(Exception):
     nối lại biết phải gọi ``giai_lai_link()`` trước khi thử.
     """
 
-    def __init__(self, ly_do, *, ma_trang_thai=None, loai_loi_403_410=False,
-                 headers=None):
+    def __init__(self, ly_do, *, ma_trang_thai=None, loai_loi_403_410=False):
         super().__init__(ly_do)
         self.ma_trang_thai = ma_trang_thai
-        self.headers = headers
         self.loai_loi_403_410 = bool(loai_loi_403_410) or (
             ma_trang_thai in _MA_CAN_GIAI_LAI_LINK
         )
@@ -150,8 +144,8 @@ def _can_giai_lai_link(exc):
     return getattr(exc, "ma_trang_thai", None) in _MA_CAN_GIAI_LAI_LINK
 
 
-def _pham_vi_content_range(headers):
-    """(đầu, cuối) từ Content-Range "bytes a-b/T"; None nếu thiếu/sai."""
+def _dau_content_range(headers):
+    """Offset bắt đầu từ header Content-Range "bytes a-b/T"; None nếu thiếu/sai."""
     try:
         cr = headers.get("Content-Range") or headers.get("content-range")
     except AttributeError:
@@ -160,30 +154,9 @@ def _pham_vi_content_range(headers):
         return None
     try:
         pham_vi = cr[len("bytes "):].split("/", 1)[0]
-        dau, cuoi = pham_vi.split("-", 1)
-        return int(dau), int(cuoi)
+        return int(pham_vi.split("-", 1)[0])
     except (ValueError, IndexError):
         return None
-
-
-def _dau_content_range(headers):
-    """Offset bắt đầu từ header Content-Range "bytes a-b/T"; None nếu thiếu/sai."""
-    pham_vi = _pham_vi_content_range(headers)
-    return pham_vi[0] if pham_vi is not None else None
-
-
-# W2A: Content-Length của phản hồi 200 toàn tệp để biết đã đọc đủ chưa.
-def _do_dai_noi_dung(headers):
-    """Content-Length dạng int >= 0; None nếu thiếu/sai."""
-    try:
-        gia_tri = headers.get("Content-Length") or headers.get("content-length")
-    except AttributeError:
-        return None
-    try:
-        do_dai = int(gia_tri)
-    except (TypeError, ValueError):
-        return None
-    return do_dai if do_dai >= 0 else None
 
 
 def _ban_hop_le(ma, headers, tu):
@@ -193,18 +166,11 @@ def _ban_hop_le(ma, headers, tu):
         return True, ""
     if ma != 206:
         return False, f"ma_trang_thai={ma}"
-    pham_vi = _pham_vi_content_range(headers)
-    if pham_vi is None:
+    dau_cr = _dau_content_range(headers)
+    if dau_cr is None:
         return False, "thiếu Content-Range"
-    dau_cr, cuoi_cr = pham_vi
     if dau_cr != tu:
         return False, f"Content-Range bắt đầu ở {dau_cr}, đã xin {tu}"
-    # W2A: phạm vi rỗng đúng offset (cuối = đầu - 1) là cách nguồn báo
-    # hết khi tổng chưa biết; ngược hơn nữa mới là Content-Range hỏng.
-    # Rỗng ngay từ đầu hay còn thiếu đích đã biết thì vòng đọc xử lý
-    # như đọc thiếu, không coi là hết ở đây.
-    if cuoi_cr < dau_cr - 1:
-        return False, f"Content-Range ngược {dau_cr}-{cuoi_cr}"
     return True, ""
 
 
@@ -219,7 +185,7 @@ async def _dong(ban):
 
 
 async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log,
-                         kiem_dung=None, ngu=None, tong=None):
+                         kiem_dung=None, ngu=None):
     """Yield bytes từ ``dau`` đến ``cuoi`` (None = tới hết), tự nối lại khi đứt.
 
     - ``mo_khuc``: async ``(tu, den) -> obj`` (xem hợp đồng ở docstring module).
@@ -233,7 +199,6 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
       thượng nguồn.
     - ``ngu``: async ``(giay) -> None`` (mặc định ``asyncio.sleep``; test
       truyền bản giả).
-    - ``tong``: tổng byte đã biết từ khúc thăm dò (None = chưa biết).
 
     Raise ``LoiNguonKhongCuuDuoc`` khi hết 5 lần nối lại. Client ngắt
     (``GeneratorExit``) → return im lặng.
@@ -241,20 +206,11 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
     bat_dau = time.monotonic()
     _ngu = asyncio.sleep if ngu is None else ngu
     da_gui = dau
+    tong = None   # tổng byte đã biết từ Content-Range (None = chưa biết)
     dich = cuoi   # điểm kết thúc hiệu dụng; thắt lại khi biết tổng
-    if tong is not None:
-        dich = tong - 1 if cuoi is None else min(cuoi, tong - 1)
     so_lan_noi_lai = 0
-    rong_o = None   # offset vừa nhận phản hồi rỗng khi chưa biết tổng
     ban = None
     _DEM["luong"] += 1
-
-    async def _cho_noi_lai(giay):
-        """Đã dừng thì không ngủ, không mở lại."""
-        if kiem_dung is not None and await _cho(kiem_dung()):
-            return False
-        await _cho(_ngu(giay))
-        return True
 
     async def _ghi_nhan_loi(exc):
         """Xử lý một lần thất bại.
@@ -264,75 +220,36 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
         Ngược lại ngủ backoff rồi trả True để mở lại từ ``da_gui``.
         """
         nonlocal so_lan_noi_lai
-        can_giai = _can_giai_lai_link(exc)
+        so_lan_noi_lai += 1
         ten_loi = type(exc).__name__
-        while True:
-            # W2A: dừng là dừng hẳn — kiểm cờ dừng TRƯỚC mỗi lượt giải
-            # lại link, không gửi thêm yêu cầu thượng nguồn sau lệnh dừng.
-            if kiem_dung is not None and await _cho(kiem_dung()):
-                return False
-            so_lan_noi_lai += 1
-            het_luot = so_lan_noi_lai >= len(CHO_NOI_LAI)
-            giai_loi = False
-            if can_giai and not het_luot:
-                # Link hết hạn: quên bản đệm, giải lại rồi mới mở lại.
-                logger.debug("giải lại link sau lỗi %s ở offset %d",
-                             ten_loi, da_gui)
-                try:
-                    await _cho(giai_lai_link())
-                except LoiTokenHetHan:
-                    raise
-                except (OSError, LoiNguonKhongCuuDuoc) as exc_giai:
-                    # Thử lại bước giải nguồn trong cùng ngân sách lượt.
-                    giai_loi = True
-                    ten_loi = type(exc_giai).__name__
-                    logger.debug("giải lại link lỗi %s ở offset %d",
-                                 ten_loi, da_gui)
-            _DEM["lan_noi_lai"] += 1
-            if het_luot:
-                ghi_log("luong_that_bai", da_gui=da_gui,
-                        lan_thu=so_lan_noi_lai, loai_loi=ten_loi)
-                _DEM["that_bai"] += 1
-                raise LoiNguonKhongCuuDuoc(
-                    f"thượng nguồn đứt ở offset {da_gui} sau "
-                    f"{so_lan_noi_lai} lần nối lại (lỗi cuối: {ten_loi})"
-                )
-            ghi_log("luong_dut_noi_lai", offset=da_gui,
-                    lan_thu=so_lan_noi_lai, loai_loi=ten_loi, da_gui=da_gui)
-            logger.debug("nối lại lần %d ở offset %d (%s)",
-                         so_lan_noi_lai, da_gui, ten_loi)
-            if not await _cho_noi_lai(CHO_NOI_LAI[so_lan_noi_lai - 1]):
-                return False
-            if not giai_loi:
-                return True
-            # Giải link chưa xong: vòng lại thử giải tiếp, chưa mở khúc.
-
-    async def _nhan_tong(headers):
-        """Đối chiếu tổng nguồn công bố trước khi thắt đích."""
-        nonlocal tong, dich
-        if not headers:
-            return None
-        try:
-            tong_moi = await _cho(doc_tong(headers))
-        except Exception:
-            logger.debug("doc_tong lỗi (bỏ qua)")
-            return None
-        if tong_moi is None:
-            return None
-        if tong is not None and tong_moi != tong:
-            return LoiMoKhuc(
-                f"tổng đổi {tong} -> {tong_moi} ở khúc [{tu}-{den}]")
-        if da_gui > dau and tong_moi < da_gui:
-            return LoiMoKhuc(
-                f"tổng {tong_moi} nhỏ hơn offset đã gửi {da_gui}")
-        tong = tong_moi
-        dich = tong - 1 if cuoi is None else min(cuoi, tong - 1)
-        return None
+        het_luot = so_lan_noi_lai >= len(CHO_NOI_LAI)
+        if not het_luot and _can_giai_lai_link(exc):
+            # Link hết hạn: quên bản đệm, giải lại rồi mới tính lần thử.
+            logger.debug("giải lại link sau lỗi %s ở offset %d", ten_loi, da_gui)
+            await _cho(giai_lai_link())
+        _DEM["lan_noi_lai"] += 1
+        if het_luot:
+            ghi_log("luong_that_bai", da_gui=da_gui,
+                    lan_thu=so_lan_noi_lai, loai_loi=ten_loi)
+            _DEM["that_bai"] += 1
+            raise LoiNguonKhongCuuDuoc(
+                f"thượng nguồn đứt ở offset {da_gui} sau "
+                f"{so_lan_noi_lai} lần nối lại (lỗi cuối: {ten_loi})"
+            )
+        ghi_log("luong_dut_noi_lai", offset=da_gui, lan_thu=so_lan_noi_lai,
+                loai_loi=ten_loi, da_gui=da_gui)
+        logger.debug("nối lại lần %d ở offset %d (%s)",
+                     so_lan_noi_lai, da_gui, ten_loi)
+        if kiem_dung is not None and await _cho(kiem_dung()):
+            # «dừng là dừng hẳn»: không ngủ, không mở lại, không request thêm.
+            return False
+        await _cho(_ngu(CHO_NOI_LAI[so_lan_noi_lai - 1]))
+        return True
 
     try:
         if dich is not None and dich < da_gui:
             # Khoảng rỗng (vd cuoi < dau): xong ngay, không chạm thượng nguồn.
-            ghi_log("luong_hoan_tat", byte=da_gui - dau, so_lan_noi_lai=0,
+            ghi_log("luong_hoan_tat", byte=da_gui, so_lan_noi_lai=0,
                     giay=round(time.monotonic() - bat_dau, 3))
             return
         while True:
@@ -345,31 +262,17 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
                 ban = await _cho(mo_khuc(tu, den))
             except Exception as exc:  # OSError mất mạng/timeout, lỗi HTTP khi mở
                 ban = None
-                ma = getattr(exc, "ma_trang_thai", None)
-                if ma != 416:
-                    if not await _ghi_nhan_loi(exc):
-                        return
-                    continue
-                headers = getattr(exc, "headers", None)
-            else:
-                ma = getattr(ban, "ma_trang_thai", None)
-                headers = getattr(ban, "headers", None)
-
-            if ma == 416:
-                # Tổng trong «bytes */T» có thể nhỏ hơn khoảng khách xin.
-                loi = await _nhan_tong(headers)
-                await _dong(ban)
-                ban = None
-                if loi is None:
-                    # Chưa biết tổng thì khoảng khách xin có thể vượt cuối tệp.
-                    if tong is None or da_gui > dich:
-                        break
-                    loi = LoiMoKhuc(
-                        f"416 ở offset {da_gui} nhưng còn thiếu tới {dich}",
-                        ma_trang_thai=416)
-                if not await _ghi_nhan_loi(loi):
+                if not await _ghi_nhan_loi(exc):
                     return
                 continue
+
+            ma = getattr(ban, "ma_trang_thai", None)
+            headers = getattr(ban, "headers", None)
+            if ma == 416:
+                # Thượng nguồn báo không còn gì từ da_gui → hết luồng, xong sạch.
+                await _dong(ban)
+                ban = None
+                break
             if ma in _MA_CAN_GIAI_LAI_LINK or getattr(
                     ban, "loai_loi_403_410", False):
                 # mo_khuc trả obj lỗi thay vì ném — xử như lỗi mở 403/404/410.
@@ -389,24 +292,26 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
                     return
                 continue
 
-            loi = await _nhan_tong(headers)
-            if loi is not None:
-                await _dong(ban)
-                ban = None
-                if not await _ghi_nhan_loi(loi):
-                    return
-                continue
+            # Học tổng từ Content-Range; thắt điểm kết thúc nếu biết.
+            try:
+                tong_moi = await _cho(doc_tong(headers))
+            except Exception:
+                logger.debug("doc_tong lỗi (bỏ qua)", exc_info=True)
+                tong_moi = None
+            if tong_moi is not None:
+                if tong is not None and tong_moi != tong:
+                    await _dong(ban)
+                    ban = None
+                    if not await _ghi_nhan_loi(LoiMoKhuc(
+                            f"tổng đổi {tong} -> {tong_moi} ở khúc [{tu}-{den}]")):
+                        return
+                    continue
+                tong = tong_moi
+                dich = tong - 1 if dich is None else min(dich, tong - 1)
             if dich is not None and da_gui > dich:
                 await _dong(ban)
                 ban = None
                 break
-
-            # W2A: phạm vi phản hồi 206 công bố có thể ngắn hơn khúc đã
-            # xin (thượng nguồn giới hạn mỗi phản hồi) — chỉ đòi đủ phần
-            # công bố; phản hồi 200 toàn tệp đối chiếu Content-Length.
-            pham_vi = _pham_vi_content_range(headers) if ma == 206 else None
-            cong_bo = pham_vi[1] - tu + 1 if pham_vi is not None else None
-            do_dai = _do_dai_noi_dung(headers) if ma == 200 else None
 
             # Đọc khúc này, yield từng miếng 64 KiB ngay (áp lực ngược tự nhiên).
             nhan_duoc = 0
@@ -438,58 +343,29 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
 
             if dich is not None and da_gui > dich:
                 break  # đã đủ byte
-            if ma == 200:
-                # W2A: 200 toàn tệp đọc tới EOF là hết tệp, không mở khúc
-                # kế ở offset cuối (thượng nguồn bỏ qua Range sẽ trả 200
-                # lần nữa và bị từ chối). Chỉ coi là đứt khi đọc thiếu
-                # Content-Length đã công bố, hoặc đích đã biết (tổng từ
-                # khúc 206 trước, thắt theo khoảng client xin `cuoi`)
-                # mà chưa gửi đủ: 200 ngắn hơn tổng đã biết không được
-                # ghi hoàn tất. Ngoại lệ: tổng chưa biết mà 200 đọc đủ
-                # Content-Length của chính nó thì đó là toàn tệp, đích
-                # client xin vượt quá cuối tệp không tính là thiếu.
-                thieu_dich = dich is not None and da_gui <= dich and not (
-                    tong is None and do_dai is not None
-                    and nhan_duoc >= do_dai)
-                if (do_dai is not None and nhan_duoc < do_dai) or thieu_dich:
-                    if not await _ghi_nhan_loi(LoiMoKhuc(
-                            f"200 đọc {nhan_duoc} byte, đã gửi {da_gui}, "
-                            f"đích đã biết {dich}")):
+            if nhan_duoc >= den - tu + 1:
+                continue  # đủ (hoặc thừa) cả khúc → mở khúc kế
+            # Tới đây: phản hồi ngắn hơn đã xin.
+            if dich is None:
+                # Tổng chưa biết: vừa đọc hết một phản hồi.
+                if nhan_duoc == 0:
+                    if da_gui == dau and ma == 200:
+                        break  # 200 rỗng = tệp rỗng
+                    if da_gui > dau:
+                        break  # khúc sau rỗng → thượng nguồn hết thật
+                    # Khúc đầu 206 rỗng: bất thường → nối lại cho chắc.
+                    if not await _ghi_nhan_loi(LoiMoKhuc("khúc đầu 206 rỗng")):
                         return
                     continue
-                break
-            if ma == 206 and nhan_duoc == 0 and pham_vi is not None \
-                    and pham_vi[1] == tu - 1:
-                # W2A: khúc 206 công bố phạm vi rỗng đúng offset là
-                # nguồn báo hết. Tổng/đích chưa biết và đã gửi được
-                # byte nào đó thì kết thúc sạch, không tính đọc thiếu
-                # tới hết lượt thử. Rỗng ngay từ đầu (chưa gửi byte
-                # nào) hoặc đích đã biết mà còn thiếu vẫn là bất
-                # thường: nối lại như đọc thiếu.
-                if dich is None and da_gui > dau:
-                    break
+                # Phản hồi ngắn mà chưa biết tổng: nối lại để chắc chắn
+                # (hết thật thì lần mở sau 416/rỗng → xong sạch).
                 if not await _ghi_nhan_loi(LoiMoKhuc(
-                        f"206 rỗng ở offset {tu}, đã gửi {da_gui}, "
-                        f"đích đã biết {dich}")):
+                        f"đọc {nhan_duoc}/{den - tu + 1} byte, tổng chưa biết")):
                     return
                 continue
-            can = den - tu + 1
-            if cong_bo is not None:
-                can = min(can, cong_bo)
-            if nhan_duoc >= can:
-                continue  # đủ phần công bố → mở khúc kế, không tính đứt
-            # Tới đây: phản hồi 206 ngắn hơn phạm vi đã công bố (kể cả
-            # khúc sau rỗng, tổng chưa biết) → hết sớm, nối lại từ
-            # da_gui; hết thật thì lần mở sau 416 khớp đích → xong.
-            # W2A: chưa biết tổng mà rỗng lần đầu ở offset này thì có thể đã
-            # hết tệp: hỏi lại một lần cho nguồn trả 416, chưa tính là đứt.
-            if nhan_duoc == 0 and tong is None and da_gui > dau and rong_o != da_gui:
-                rong_o = da_gui
-                if not await _cho_noi_lai(CHO_NOI_LAI[0]):
-                    return
-                continue
+            # dich đã biết mà phản hồi ngắn → hết sớm → nối lại từ da_gui.
             if not await _ghi_nhan_loi(LoiMoKhuc(
-                    f"đọc {nhan_duoc}/{can} byte đã công bố")):
+                    f"đọc {nhan_duoc}/{den - tu + 1} byte, còn thiếu tới {dich}")):
                 return
             continue
     except GeneratorExit:
@@ -502,7 +378,7 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
             except Exception:
                 pass
 
-    ghi_log("luong_hoan_tat", byte=da_gui - dau, so_lan_noi_lai=so_lan_noi_lai,
+    ghi_log("luong_hoan_tat", byte=da_gui, so_lan_noi_lai=so_lan_noi_lai,
             giay=round(time.monotonic() - bat_dau, 3))
     logger.debug("luồng hoàn tất: %d byte, %d lần nối lại",
                  da_gui, so_lan_noi_lai)

@@ -388,13 +388,8 @@ def youtube_url_query(query):
         return None
     if "://" not in text:
         text = f"https://{text}"
-    try:
-        parsed = urlsplit(text)
-        host = (parsed.hostname or "").lower()
-    except ValueError:
-        # Từ khóa dạng [Vietsub]/[MV] thành host ngoặc vuông không hợp lệ:
-        # không phải link, để đường tìm theo từ khóa xử lý.
-        return None
+    parsed = urlsplit(text)
+    host = (parsed.hostname or "").lower()
     if parsed.scheme not in {"http", "https"} or host not in YOUTUBE_URL_HOSTS:
         return None
     values = parse_qs(parsed.query)
@@ -561,20 +556,14 @@ def youtube_playlist_id(text):
 
 
 def fetch_youtube_playlist(text, *, limit=500, timeout=120):
-    """(tên, các bài) của cả một playlist YouTube công khai — để lưu nguyên playlist.
-
-    W2A: xin thừa một mục so với ``limit`` để phát hiện playlist dài hơn
-    giới hạn và báo rõ ``playlist_too_large`` thay vì trả danh sách đã bị
-    cắt như một lần đọc thành công.
-    """
+    """(tên, các bài) của cả một playlist YouTube công khai — để lưu nguyên playlist."""
     playlist_id = youtube_playlist_id(text)
     if playlist_id is None:
         raise ValueError("invalid_playlist_link")
-    gioi_han_muc = int(limit)
     command = [
         sys.executable, "-m", "yt_dlp",
         "--flat-playlist", "--dump-single-json", "--skip-download", "--no-warnings", "--ignore-errors",
-        "--playlist-end", str(gioi_han_muc + 1),
+        "--playlist-end", str(int(limit)),
         f"https://www.youtube.com/playlist?list={playlist_id}",
     ]
     try:
@@ -589,14 +578,7 @@ def fetch_youtube_playlist(text, *, limit=500, timeout=120):
     except (json.JSONDecodeError, TypeError) as error:
         raise SearchUnavailableError("invalid_search_response") from error
     title = str(payload.get("title") or "").strip() if isinstance(payload, dict) else ""
-    # Phát hiện cắt từ entries THÔ trước khi lọc: mục bị lọc (id sai,
-    # không khả dụng) vẫn là một mục của playlist, không được che mất
-    # mục thứ limit+1.
-    entries = payload.get("entries") if isinstance(payload, dict) else None
-    if isinstance(entries, list) and len(entries) > gioi_han_muc:
-        raise SearchUnavailableError("playlist_too_large")
-    cac_bai = parse_search_payload(payload, limit=gioi_han_muc)
-    return title or "Playlist YouTube", cac_bai
+    return title or "Playlist YouTube", parse_search_payload(payload, limit=int(limit))
 
 
 def search_zing(query, *, limit=20, timeout=10):

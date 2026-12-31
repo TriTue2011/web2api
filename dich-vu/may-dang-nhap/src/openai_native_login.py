@@ -304,18 +304,6 @@ async def _bao_sai(page) -> bool:
     return any(h in chu for h in _BAO_MA_SAI)
 
 
-# W2A: Giữ kết quả một lúc sau khi hoàn tất cả bước nối Codex.
-_GIU_KET_QUA_GIAY = 300.0
-
-
-def _het_han_phien(session: OpenAILoginSession) -> None:
-    if _sessions.get(session.profile) is session:
-        _sessions.pop(session.profile, None)
-    session.access_token = session.access_token_preview = ""
-    session.totp_secret = session.lien_ket_url = session.lien_ket_callback = ""
-    session.pending_code = None
-
-
 async def start_openai_login(
     profile: str,
     email: str,
@@ -337,17 +325,7 @@ async def start_openai_login(
         lien_ket_url=lien_ket_url,
     )
     _sessions[profile] = session
-    tac_vu = asyncio.create_task(_run(session, password))
-    _tasks[profile] = tac_vu
-
-    def da_xong(viec):
-        if _tasks.get(profile) is viec:
-            _tasks.pop(profile, None)
-            viec.get_loop().call_later(_GIU_KET_QUA_GIAY, _het_han_phien, session)
-        else:
-            _het_han_phien(session)
-
-    tac_vu.add_done_callback(da_xong)
+    _tasks[profile] = asyncio.create_task(_run(session, password))
     return session
 
 
@@ -389,14 +367,7 @@ async def _phien_da_chet(page, token: str) -> bool:
 
 
 async def _run_inner(session: OpenAILoginSession, password: str) -> None:
-    from .chatgpt_login import _email_trong_token, _scrape_chatgpt_token
-
-    def email_dung(token, captured) -> Optional[str]:
-        # W2A: Ưu tiên danh tính trong token cuối sau khi đổi không gian.
-        email = (token and _email_trong_token(token)) or captured
-        if email and email.strip() and email.strip().lower() == session.email.strip().lower():
-            return email
-        return None
+    from .chatgpt_login import _scrape_chatgpt_token
 
     session.state = "starting"
     session.message = "Đang mở Chrome (headful → noVNC)"
@@ -419,16 +390,9 @@ async def _run_inner(session: OpenAILoginSession, password: str) -> None:
         token = None
         for mien in ("chatgpt.com", "openai.com"):
             await ctx.clear_cookies(domain=re.compile(rf"(^|\.){re.escape(mien)}$"))
-    captured = email_dung(token, captured)
-    if token and not captured:
-        # Phiên sẵn của tài khoản khác: bỏ cookie rồi đăng nhập đúng người được yêu cầu.
-        logger.info("openai_login: phien san khong dung tai khoan, dang nhap lai")
-        token = None
-        for mien in ("chatgpt.com", "openai.com"):
-            await ctx.clear_cookies(domain=re.compile(rf"(^|\.){re.escape(mien)}$"))
     if token:
         session.access_token = token
-        session.captured_email = captured
+        session.captured_email = captured or session.email
         session.access_token_preview = preview or ""
         session.state = "success"
         session.message = "Hồ sơ đã có phiên ChatGPT — không cần đăng nhập lại"
@@ -497,10 +461,9 @@ async def _run_inner(session: OpenAILoginSession, password: str) -> None:
             _dat_loi_openai(session, loi)
             return
         token, captured, preview = await _scrape_chatgpt_token(page)
-        captured = email_dung(token, captured)
-        if token and captured:
+        if token:
             session.access_token = token
-            session.captured_email = captured
+            session.captured_email = captured or session.email
             session.access_token_preview = preview or ""
             session.state = "success"
             session.message = f"Lấy token thành công ({session.captured_email})"
@@ -542,9 +505,7 @@ async def _noi_codex(session: OpenAILoginSession, password: str) -> None:
         session.lien_ket_loi = f"Trình duyệt lỗi ({type(exc).__name__})"
     logger.info("openai_login: noi codex %s", session.lien_ket_loi or "xong")
     session.state = "success"
-    # Chỉ có địa chỉ quay về, chưa có xác nhận đổi mã thành phiên:
-    # không báo «Đã nối Codex» khi việc đổi mã chưa được xác nhận.
-    session.message = "Đã nhận địa chỉ quay về Codex" if session.lien_ket_callback else session.lien_ket_loi
+    session.message = "Đã nối Codex" if session.lien_ket_callback else session.lien_ket_loi
     session.completed_at = time.time()
 
 
@@ -559,42 +520,23 @@ async def _dong_y_codex(session: OpenAILoginSession, page, password: str, cho_gi
     from .solvers.turnstile import is_challenge_showing
 
     ve: list[str] = []
-    loi_ve: list[bool] = []
-    cac_state = parse_qs(urlsplit(session.lien_ket_url or "").query, keep_blank_values=True).get("state") or []
-    if len(cac_state) != 1 or not cac_state[0].strip():
-        raise RuntimeError("Địa chỉ cấp quyền Codex thiếu state của lượt này")
-    state_yeu_cau = cac_state[0]
 
     def _bat(yc) -> None:
-        # Chỉ nhận callback đúng đích, có một mã và state khớp lượt này.
-        o = urlsplit(yc.url or "")
-        if (o.scheme, o.netloc.lower(), o.path) != ("http", "localhost:1455", "/auth/callback"):
-            return
-        tham_so = parse_qs(o.query, keep_blank_values=True)
-        if tham_so.get("state") != [state_yeu_cau]:
-            return
-        if "error" in tham_so:
-            # Lỗi cố định, không lặp dữ liệu từ địa chỉ quay về.
-            loi_ve.append(True)
-            return
-        ma = tham_so.get("code", [])
-        if len(ma) != 1 or not ma[0].strip():
-            return
-        ve.append(yc.url)
+        # Không có gì nghe ở cổng này: chỉ cần địa chỉ mà OpenAI chuyển tới.
+        if yc.url.startswith("http://localhost:1455/auth/callback?"):
+            ve.append(yc.url)
 
     page.on("request", _bat)
     try:
         await page.goto(session.lien_ket_url, wait_until="domcontentloaded", timeout=45_000)
     except Exception:
-        if loi_ve:
-            raise RuntimeError("OpenAI từ chối cấp quyền Codex") from None
         if not ve:
             raise
     # Mỗi bước chỉ điền một lần: điền lại mật khẩu hay mã sai là đốt lượt thử của tài khoản.
     da_lam: set[tuple[str, ...]] = set()
     so_bam, duong_ma = 0, ""
     han = time.time() + cho_giay
-    while time.time() < han and not ve and not loi_ve:
+    while time.time() < han and not ve:
         await asyncio.sleep(1.0)
         o = urlsplit(page.url or "")
         if tren_accounts(page.url or ""):
@@ -645,8 +587,6 @@ async def _dong_y_codex(session: OpenAILoginSession, page, password: str, cho_gi
         else:
             continue
         await asyncio.sleep(2.0)
-    if loi_ve:
-        raise RuntimeError("OpenAI từ chối cấp quyền Codex")
     if not ve:
         raise RuntimeError(f"OpenAI chưa cấp quyền Codex; trang dừng ở {urlsplit(page.url or '').path or '/'}")
     return ve[0]
