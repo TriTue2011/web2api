@@ -1499,7 +1499,7 @@ fn giay_retry_after(retry_after: Option<&str>) -> Option<f64> {
 }
 
 /// Ba dạng ngày HTTP: IMF-fixdate, RFC 850 và asctime.
-fn ngay_http(s: &str) -> Option<f64> {
+pub(crate) fn ngay_http(s: &str) -> Option<f64> {
     fn so(s: &str, dai: usize) -> Option<i64> {
         if s.len() != dai || !s.bytes().all(|b| b.is_ascii_digit()) {
             return None;
