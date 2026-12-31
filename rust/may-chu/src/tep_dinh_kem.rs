@@ -3,8 +3,6 @@
 //! Tệp chữ và tệp Office được đọc thành chữ ngay ở lõi nên model nào cũng phân tích được; ảnh thành phần ảnh. PDF giữ nguyên cho
 //! nơi cung cấp nào tự đọc được; nơi khác nhận phần chữ ([`pdf_thanh_chu`]).
 
-use std::sync::{Arc, LazyLock};
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
@@ -15,9 +13,6 @@ use crate::module_rust::soan_office;
 
 const TRAN_KY_TU: usize = 400_000;
 const HAN_DOC: std::time::Duration = std::time::Duration::from_secs(60);
-/// Số tiến trình đọc tệp còn sống tối đa.
-const DOC_CUNG_LUC: usize = 4;
-static CHO_DOC: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(DOC_CUNG_LUC)));
 
 fn cac_tep(than: &mut Value) -> impl Iterator<Item = &mut Value> {
     let tin = than["messages"].as_array_mut().map(|a| a.iter_mut()).into_iter().flatten();
@@ -81,100 +76,21 @@ pub(crate) async fn pdf_thanh_chu(than: Value) -> Result<Value, LoiApi> {
     doi_moi_tep(than, doi_pdf).await
 }
 
-/// Tiến trình con chỉ nhận các phần tệp qua ống, không nhận phần trò chuyện.
-pub fn doc_tep_con() -> std::io::Result<()> {
-    let (kieu, ds): (String, Vec<Value>) = serde_json::from_reader(std::io::stdin().lock())?;
-    let doi = match kieu.as_str() {
-        "tep" => doi_mot as fn(&Value) -> Result<Value, LoiApi>,
-        "pdf" => doi_pdf,
-        #[cfg(test)]
-        "cham" => tests::cham,
-        #[cfg(test)]
-        "treo" => tests::treo,
-        _ => return Err(std::io::ErrorKind::InvalidInput.into()),
-    };
-    let kq: Result<Vec<Value>, String> = ds.iter().map(|p| doi(p).map_err(|e| e.thong_diep)).collect();
-    serde_json::to_writer(std::io::stdout().lock(), &kq)?;
-    Ok(())
-}
-
-fn lenh_doc_tep() -> std::io::Result<tokio::process::Command> {
-    let may = std::env::current_exe()?;
-    #[cfg(test)]
-    {
-        let mut lenh = tokio::process::Command::new(may);
-        lenh.args(["--exact", "tep_dinh_kem::tests::tien_trinh_doc_tep", "--ignored", "--nocapture"]);
-        Ok(lenh)
-    }
-    #[cfg(not(test))]
-    {
-        let mut thu_muc = may.parent().ok_or(std::io::ErrorKind::NotFound)?;
-        if thu_muc.ends_with("deps") {
-            thu_muc = thu_muc.parent().ok_or(std::io::ErrorKind::NotFound)?;
-        }
-        Ok(tokio::process::Command::new(thu_muc.join(format!("w2a-doc-tep{}", std::env::consts::EXE_SUFFIX))))
-    }
-}
-
-async fn doi_moi_tep(than: Value, doi: fn(&Value) -> Result<Value, LoiApi>) -> Result<Value, LoiApi> {
-    doi_moi_tep_gioi_han(than, doi, HAN_DOC, CHO_DOC.clone()).await
-}
-
-async fn doi_moi_tep_gioi_han(mut than: Value, doi: fn(&Value) -> Result<Value, LoiApi>, han: std::time::Duration, cho: Arc<tokio::sync::Semaphore>) -> Result<Value, LoiApi> {
-    use std::process::Stdio;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
+/// Đọc tệp tốn CPU nên chạy ngoài luồng phục vụ; thư viện hoảng loạn vì tệp hỏng cũng chỉ thành một lỗi.
+async fn doi_moi_tep(mut than: Value, doi: fn(&Value) -> Result<Value, LoiApi>) -> Result<Value, LoiApi> {
     if cac_tep(&mut than).next().is_none() {
         return Ok(than);
     }
-    let het = tokio::time::Instant::now() + han;
-    let qua_han = || loi("Tệp gửi kèm đọc quá lâu.".into());
-    let hong = || loi("Không đọc được tệp gửi kèm.".into());
-    let _giu = tokio::time::timeout_at(het, cho.acquire_owned()).await
-        .map_err(|_| qua_han())?.map_err(|_| hong())?;
-    let kieu = if std::ptr::fn_addr_eq(doi, doi_pdf as fn(&Value) -> Result<Value, LoiApi>) { "pdf" } else { "tep" };
-    #[cfg(test)]
-    let kieu = if std::ptr::fn_addr_eq(doi, tests::cham as fn(&Value) -> Result<Value, LoiApi>) {
-        "cham"
-    } else if std::ptr::fn_addr_eq(doi, tests::treo as fn(&Value) -> Result<Value, LoiApi>) {
-        "treo"
-    } else {
-        kieu
-    };
-    let ds: Vec<_> = cac_tep(&mut than).collect();
-    let gui = serde_json::to_vec(&(kieu, &ds)).map_err(|_| hong())?;
-    let mut con = lenh_doc_tep().map_err(|_| hong())?
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .kill_on_drop(true).spawn().map_err(|_| hong())?;
-    let mut vao = con.stdin.take().ok_or_else(hong)?;
-    let mut ra = con.stdout.take().ok_or_else(hong)?;
-    let mut nhan = Vec::new();
-    let viec = async {
-        vao.write_all(&gui).await?;
-        drop(vao);
-        ra.read_to_end(&mut nhan).await?;
-        con.wait().await
-    };
-    match tokio::time::timeout_at(het, viec).await {
-        Ok(Ok(ma)) if ma.success() => {}
-        Ok(Ok(_)) => return Err(hong()),
-        kq => {
-            let _ = con.start_kill();
-            let _ = con.wait().await;
-            return Err(if kq.is_err() { qua_han() } else { hong() });
+    let viec = tokio::task::spawn_blocking(move || {
+        for p in cac_tep(&mut than) {
+            *p = doi(p)?;
         }
+        Ok(than)
+    });
+    match tokio::time::timeout(HAN_DOC, viec).await {
+        Ok(kq) => kq.unwrap_or_else(|_| Err(loi("Không đọc được tệp gửi kèm.".into()))),
+        Err(_) => Err(loi("Tệp gửi kèm đọc quá lâu.".into())),
     }
-    #[cfg(test)]
-    let nhan = nhan.split(|b| *b == b'\n').next_back().ok_or_else(hong)?;
-    let kq: Result<Vec<Value>, String> = serde_json::from_slice(&nhan).map_err(|_| hong())?;
-    let kq = kq.map_err(loi)?;
-    if kq.len() != ds.len() {
-        return Err(hong());
-    }
-    for (p, moi) in ds.into_iter().zip(kq) {
-        *p = moi;
-    }
-    Ok(than)
 }
 
 #[cfg(test)]
@@ -211,67 +127,5 @@ mod tests {
         assert!(pdf_thanh_chu(rong).await.is_err_and(|e| e.thong_diep.contains("bản quét")));
         let hong = json!({"messages": [{"content": [{"type": "file", "file": {"file_data": B64.encode("%PDF-1.4 hỏng")}}]}]});
         assert!(pdf_thanh_chu(doi_thanh_chu(hong).await.expect("nhận")).await.is_err());
-    }
-
-    #[test]
-    #[ignore = "chỉ chạy trong tiến trình đọc tệp"]
-    fn tien_trinh_doc_tep() {
-        use std::io::Write;
-        std::io::stdout().write_all(b"\n").expect("tách đầu ra kiểm thử");
-        doc_tep_con().expect("đọc tệp");
-        std::io::stdout().flush().expect("gửi kết quả");
-        std::process::exit(0);
-    }
-
-    pub(super) fn cham(p: &Value) -> Result<Value, LoiApi> {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        Ok(p.clone())
-    }
-
-    pub(super) fn treo(p: &Value) -> Result<Value, LoiApi> {
-        let moc = p["file"]["filename"].as_str().expect("đường tín hiệu");
-        std::fs::write(moc, std::process::id().to_string()).expect("báo đã bắt đầu");
-        std::thread::sleep(std::time::Duration::from_secs(60));
-        Ok(p.clone())
-    }
-
-    #[tokio::test]
-    async fn doc_qua_han_van_chiem_cho_toi_khi_chay_xong() {
-        let cho = Arc::new(tokio::sync::Semaphore::new(1));
-        let than = json!({"messages": [{"content": [{"type": "file", "file": {"filename": "a.txt", "file_data": "aGk="}}]}]});
-        let han = std::time::Duration::from_millis(50);
-        assert!(doi_moi_tep_gioi_han(than.clone(), cham, han, cho.clone()).await.is_err(), "quá hạn chờ");
-        assert!(doi_moi_tep_gioi_han(than.clone(), cham, han, cho.clone()).await.is_err(), "lượt trước còn sống nên chưa chen được");
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        assert!(doi_moi_tep_gioi_han(than, cham, std::time::Duration::from_secs(1), cho).await.is_ok(), "xong thật thì nhả chỗ");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn qua_han_thu_hoi_bo_doc_treo_va_doc_duoc_tep_ke() {
-        use std::time::Duration;
-
-        let cho = Arc::new(tokio::sync::Semaphore::new(1));
-        let moc = std::env::temp_dir().join(format!("w2a-doc-{}", crate::kho_web::sinh_token()));
-        let than = json!({"messages": [{"content": [{"type": "file", "file": {"filename": moc, "file_data": "aGk="}}]}]});
-        let viec = tokio::spawn(doi_moi_tep_gioi_han(than, treo, Duration::from_secs(2), cho.clone()));
-        let pid = tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                if let Some(pid) = std::fs::read_to_string(&moc).ok().and_then(|s| s.parse::<u32>().ok()) {
-                    break pid;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        }).await.expect("bộ đọc đã bắt đầu");
-        let _ = std::fs::remove_file(&moc);
-        let tien_trinh = std::path::PathBuf::from(format!("/proc/{pid}"));
-        assert!(tien_trinh.exists());
-        assert_eq!(cho.available_permits(), 0);
-        let e = viec.await.expect("chờ đọc").expect_err("phải quá hạn");
-        assert_eq!(e.thong_diep, "Tệp gửi kèm đọc quá lâu.");
-        assert!(!tien_trinh.exists(), "đã dừng và thu hồi tiến trình đọc");
-        let nhanh = json!({"messages": [{"content": [{"type": "file", "file": {"filename": "a.txt", "file_data": "aGk="}}]}]});
-        let v = doi_moi_tep_gioi_han(nhanh, doi_mot, Duration::from_secs(1), cho).await.expect("đọc được ngay");
-        assert!(v["messages"][0]["content"][0]["text"].as_str().is_some_and(|s| s.contains("hi")));
     }
 }

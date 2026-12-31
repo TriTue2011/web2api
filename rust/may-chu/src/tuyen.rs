@@ -34,19 +34,6 @@ use crate::xac_thuc::{
 };
 use crate::{AppState, phien_ban};
 
-#[doc(hidden)]
-pub use crate::tep_dinh_kem::doc_tep_con;
-
-/// Chat nội bộ nhận 200; các đường trả kết quả đầy đủ khác giữ nguyên 201.
-fn ma_phan_hoi_tu_xa(ma: u16, duong: &str, luong: bool, la_sse: bool) -> Result<u16, LoiApi> {
-    match ma {
-        200 if !la_sse || luong => Ok(200),
-        201 if !la_sse => Ok(if duong == "chat/completions" { 200 } else { 201 }),
-        200..=299 => Err(LoiApi::new(502, "Module từ xa trả phản hồi không hợp lệ.", Some("api_error"), Some("upstream_error"))),
-        _ => Ok(ma),
-    }
-}
-
 const HEADER_HOP_BY_HOP_VA_CAM: &[&str] = &[
     "connection",
     "keep-alive",
@@ -966,8 +953,7 @@ async fn goi_tu_xa(
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ct| lam_sach_content_type(ct.split(';').next().unwrap_or(ct).trim()) == "text/event-stream");
-        let status = ma_phan_hoi_tu_xa(status, duong_cuoi, luong, la_sse)?;
-        if status == 200 && la_sse {
+        if luong && status == 200 && la_sse {
             let tran = state.cau_hinh.phan_hoi_toi_da_bytes();
             let luong = luong_sse(resp, tran, tx.ten.clone());
             let luong = match sach {
@@ -1006,10 +992,7 @@ async fn goi_tu_xa(
         }
     };
 
-    if matches!(status, 200 | 201) {
-        if raw_bytes.is_empty() {
-            return Err(LoiApi::new(502, "Module từ xa trả phản hồi không hợp lệ.", Some("api_error"), Some("upstream_error")));
-        }
+    if status == 200 {
         let raw_bytes = match sach {
             Some(yc) => crate::sach_dau_ra::phan_hoi(raw_bytes, yc),
             None => raw_bytes,
