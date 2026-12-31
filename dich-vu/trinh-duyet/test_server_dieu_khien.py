@@ -350,6 +350,254 @@ def test_dong_nha_quyen_va_dong_marionette(mt_dk):
         assert gia.da_noi is False
 
 
+def test_gianh_chi_dua_the_noi_bo_ve_blank(mt_dk):
+    """Thẻ công khai giữ nguyên; đọc lỗi thì không bàn giao, không thay trang."""
+    with TestClient(app) as client:
+        ho_so = _mo_firefox(mt_dk, client)
+        tao_goc = mt_dk["tao_gia"]
+        trang = {"url": "about:blank", "loi_doc": False}
+
+        def tao(cong):
+            gia = tao_goc(cong)
+            gia._moz_profile = str(mt_dk["thu_muc_hoso"] / ho_so)
+            gia.url = trang["url"]
+            if trang["loi_doc"]:
+                def url_hong():
+                    raise LoiMarionette("loi_doc_url_gia")
+                gia.url_hien_tai = url_hong
+            return gia
+
+        mt_dk["monkeypatch"].setattr(server, "_tao_marionette", tao)
+        duong = f"/ho-so/{ho_so}/dieu-khien"
+        for url, loi_doc, mong_doi in [
+            ("http://127.0.0.1/quan-tri", False, "about:blank"),
+            ("http://localhost/quan-tri", False, "about:blank"),
+            ("https://93.184.216.34/", False, "https://93.184.216.34/"),
+            ("about:newtab", False, "about:newtab"),
+            ("blob:https://93.184.216.34/ma-gia", False, "blob:https://93.184.216.34/ma-gia"),
+            ("blob:http://127.0.0.1/ma-gia", False, "about:blank"),
+            ("blob:null/ma-gia", False, "about:blank"),
+            ("about:reader?url=http://localhost/", False, "about:blank"),
+            ("https://cong-khai.example/bieu-mau", True, "https://cong-khai.example/bieu-mau"),
+        ]:
+            trang.update(url=url, loi_doc=loi_doc)
+            res = client.post(f"{duong}/gianh", headers=HEADER_AUTH)
+            gia = mt_dk["lay_gia"]()
+            assert gia.url == mong_doi, (url, loi_doc, gia.url)
+            if loi_doc:
+                assert res.status_code == 502
+                assert res.json()["detail"] == "loi_doc_url_gia"
+                assert gia.hanh_dong == []
+                assert not gia.da_noi
+                assert not mt_dk["quan_ly"].danh_sach_mo[ho_so].dang_ban
+                continue
+            assert res.status_code == 200, res.text
+            assert client.post(
+                f"{duong}/nha", headers=HEADER_AUTH,
+                json={"ma_gianh": res.json()["ma_gianh"]}).status_code == 200
+
+
+def test_trang_noi_bo_tai_cham_hien_ra_luc_ban_giao_van_ve_blank(mt_dk):
+    """Lúc phân loại còn là trang công khai, trang nội bộ hiện ra trước khi ngắt mạng."""
+    with TestClient(app) as client:
+        ho_so = _mo_firefox(mt_dk, client)
+
+        def tao(cong):
+            gia = mt_dk["tao_gia"](cong)
+            gia._moz_profile = str(mt_dk["thu_muc_hoso"] / ho_so)
+            gia.url = "https://93.184.216.34/"
+            doc = gia.url_hien_tai
+
+            def doc_roi_hien_trang_noi_bo():
+                url = doc()
+                if url == "https://93.184.216.34/":
+                    gia.url = "http://localhost/quan-tri"
+                return url
+
+            gia.url_hien_tai = doc_roi_hien_trang_noi_bo
+            return gia
+
+        mt_dk["monkeypatch"].setattr(server, "_tao_marionette", tao)
+        res = client.post(f"/ho-so/{ho_so}/dieu-khien/gianh", headers=HEADER_AUTH)
+        assert res.status_code == 200, res.text
+        assert mt_dk["lay_gia"]().url == "about:blank"
+
+
+def test_gianh_dns_lan_hai_khong_chan_ho_so_khac(mt_dk, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    dang_phan_giai = threading.Event()
+    cho = threading.Event()
+    phan_giai = socket.getaddrinfo
+    so_lan = 0
+
+    def phan_giai_gia(ten, *args, **kwargs):
+        nonlocal so_lan
+        if ten == "bai-viet.example":
+            so_lan += 1
+            if so_lan == 2:
+                dang_phan_giai.set()
+                assert cho.wait(5)
+            # Dùng kết quả DNS công khai giả của mt_dk.
+            return phan_giai("accounts.google.com", *args, **kwargs)
+        return phan_giai(ten, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", phan_giai_gia)
+    with TestClient(app) as client:
+        ho_so = _mo_firefox(mt_dk, client, "a")
+        khac = _mo_firefox(mt_dk, client, "b")
+
+        def tao(cong):
+            gia = mt_dk["tao_gia"](cong)
+            gia._moz_profile = str(mt_dk["thu_muc_hoso"] / ho_so)
+            gia.url = "https://bai-viet.example/thu"
+            return gia
+
+        monkeypatch.setattr(server, "_tao_marionette", tao)
+        with ThreadPoolExecutor(max_workers=2) as luong:
+            gianh = luong.submit(client.post, f"/ho-so/{ho_so}/dieu-khien/gianh",
+                                 headers=HEADER_AUTH)
+            try:
+                assert dang_phan_giai.wait(5)
+                dong = luong.submit(client.post, f"/ho-so/{khac}/dong", headers=HEADER_AUTH)
+                assert dong.result(timeout=2).status_code == 200
+                assert not gianh.done()
+            finally:
+                cho.set()
+            assert gianh.result(timeout=5).status_code == 200
+
+
+def test_gianh_websockify_cham_khong_chan_ho_so_khac(mt_dk, monkeypatch):
+    """Đang thay websockify của A vẫn liệt kê, mở và đóng được B."""
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    dang_dung = threading.Event()
+    cho = threading.Event()
+    bo_chay = mt_dk["bo_chay"]
+    chay_gia = bo_chay.chay
+
+    with TestClient(app) as client:
+        a = _mo_firefox(mt_dk, client, "a")
+        tao = client.post("/ho-so", headers=HEADER_AUTH,
+                          json={"ten": "b", "loai": "firefox"})
+        assert tao.status_code == 200
+        b = tao.json()["ho_so"]
+
+        async def chay_cham(lenh, env, cwd=None):
+            if "--auth-source" in lenh and env["HOME"] == str(mt_dk["thu_muc_hoso"] / a):
+                dang_dung.set()
+                assert await asyncio.to_thread(cho.wait, 5)
+            return await chay_gia(lenh, env, cwd=cwd)
+
+        monkeypatch.setattr(bo_chay, "chay", chay_cham)
+
+        def thao_tac():
+            ds = client.get("/ho-so", headers=HEADER_AUTH)
+            assert ds.status_code == 200
+            assert any(m["ho_so"] == b for m in ds.json())
+            mo = client.post("/ho-so/mo", headers=HEADER_AUTH,
+                             json={"ho_so": b, "loai": "firefox"})
+            assert mo.status_code == 200
+            assert client.post(f"/ho-so/{b}/dong", headers=HEADER_AUTH).status_code == 200
+            mo_a = client.post("/ho-so/mo", headers=HEADER_AUTH,
+                               json={"ho_so": a, "loai": "firefox"})
+            assert mo_a.status_code == 409
+            assert client.post(f"/ho-so/{a}/dong", headers=HEADER_AUTH).status_code == 409
+
+        with ThreadPoolExecutor(max_workers=2) as luong:
+            gianh = luong.submit(_gianh, mt_dk, client, a)
+            try:
+                assert dang_dung.wait(5)
+                luong.submit(thao_tac).result(timeout=2)
+                assert not gianh.done()
+            finally:
+                cho.set()
+            gianh.result(timeout=5)
+
+
+@pytest.mark.parametrize("url", [None, "", "https://", "http://localhost:sai/", "about:reader?url=ftp://localhost/"])
+def test_gianh_url_khong_xac_dinh_giu_nguyen_trang(mt_dk, url):
+    with TestClient(app) as client:
+        ho_so = _mo_firefox(mt_dk, client)
+
+        def tao(cong):
+            gia = mt_dk["tao_gia"](cong)
+            gia._moz_profile = str(mt_dk["thu_muc_hoso"] / ho_so)
+            gia.url = "https://cong-khai.example/bieu-mau"
+            gia.url_hien_tai = lambda: url
+            return gia
+
+        mt_dk["monkeypatch"].setattr(server, "_tao_marionette", tao)
+        res = client.post(f"/ho-so/{ho_so}/dieu-khien/gianh", headers=HEADER_AUTH)
+        assert res.status_code == 502
+        gia = mt_dk["lay_gia"]()
+        assert gia.url == "https://cong-khai.example/bieu-mau"
+        assert gia.hanh_dong == []
+        assert not gia.da_noi
+        assert not mt_dk["quan_ly"].danh_sach_mo[ho_so].dang_ban
+
+
+def test_gianh_che_do_doc_giu_nguyen_bai_cong_khai(mt_dk, monkeypatch):
+    from urllib.parse import urlencode
+
+    url = "about:reader?" + urlencode({"url": "https://bai-viet.example/doc?a=1&b=2"})
+    phan_giai = socket.getaddrinfo
+    da_kiem = []
+
+    def phan_giai_gia(ten, *args, **kwargs):
+        if ten == "bai-viet.example":
+            da_kiem.append(ten)
+            return phan_giai("accounts.google.com", *args, **kwargs)
+        return phan_giai(ten, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", phan_giai_gia)
+    with TestClient(app) as client:
+        ho_so = _mo_firefox(mt_dk, client)
+
+        def tao(cong):
+            gia = mt_dk["tao_gia"](cong)
+            gia._moz_profile = str(mt_dk["thu_muc_hoso"] / ho_so)
+            gia.url = url
+            return gia
+
+        monkeypatch.setattr(server, "_tao_marionette", tao)
+        res = client.post(f"/ho-so/{ho_so}/dieu-khien/gianh", headers=HEADER_AUTH)
+        assert res.status_code == 200, res.text
+        assert da_kiem
+        gia = mt_dk["lay_gia"]()
+        assert gia.url == url
+        assert gia.hanh_dong == []
+
+
+def test_gianh_co_novnc_luc_xac_nhan_khong_roi_trang_noi_bo(mt_dk):
+    with TestClient(app) as client:
+        ho_so = _mo_firefox(mt_dk, client)
+        ho_so_mo = mt_dk["quan_ly"].danh_sach_mo[ho_so]
+
+        def tao(cong):
+            gia = mt_dk["tao_gia"](cong)
+            gia._moz_profile = str(mt_dk["thu_muc_hoso"] / ho_so)
+            gia.url = "http://localhost/bieu-mau"
+
+            def doc_url():
+                mt_dk["bo_kiem_tra"].dat_ket_noi(ho_so_mo.cong, 1)
+                return gia.url
+
+            gia.url_hien_tai = doc_url
+            return gia
+
+        mt_dk["monkeypatch"].setattr(server, "_tao_marionette", tao)
+        res = client.post(f"/ho-so/{ho_so}/dieu-khien/gianh", headers=HEADER_AUTH)
+        assert res.status_code == 409
+        gia = mt_dk["lay_gia"]()
+        assert gia.url == "http://localhost/bieu-mau"
+        assert gia.hanh_dong == []
+        assert not gia.da_noi
+        assert not ho_so_mo.dang_ban
+
+
 # ── Nguyên thuỷ ────────────────────────────────────────────────────────────────
 
 def _gianh(mt_dk, client: TestClient, ho_so: str):
@@ -535,13 +783,35 @@ def test_gianh_marionette_hong_thi_502(mt_dk):
     with TestClient(app) as client:
         ho_so = _mo_firefox(mt_dk, client)
 
+        da_noi = []
+
         class Hong:
+            url = "about:blank"
+            moz_profile = None
+
             def ket_noi(self):
+                da_noi.append(1)
                 raise LoiMarionette("ket_noi_that_bai")
+
+            def phien_moi(self):
+                pass
+
+            def dong(self):
+                pass
+
+            def xoa_phien(self):
+                pass
+
+            def url_hien_tai(self):
+                return self.url
+
+            def dieu_huong(self, url):
+                self.url = url
 
         mt_dk["monkeypatch"].setattr(server, "_tao_marionette", lambda cong: Hong())
         res = client.post(f"/ho-so/{ho_so}/dieu-khien/gianh", headers=HEADER_AUTH)
         assert res.status_code == 502
+        assert da_noi, "502 phải đến từ lúc kết nối, không phải từ bước kiểm hồ sơ"
         assert mt_dk["quan_ly"].danh_sach_mo[ho_so].dang_ban is False
 
 

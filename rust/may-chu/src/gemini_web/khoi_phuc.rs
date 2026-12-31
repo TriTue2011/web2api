@@ -1,7 +1,7 @@
 //! Kho cookie bền, đọc kho tài khoản/cấu hình `may-dang-nhap`, gọi HTTP đăng nhập lại
 //! và ghi nhật ký có bảo toàn chuỗi băm cho nhà cung cấp `gemini_web`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
@@ -43,7 +43,34 @@ const REL_METADATA_MODULE_GEMINI: &str = "bi_mat/mo-dun/gemini-web/tai_khoan.jso
 const REL_BI_MAT_MAY_DANG_NHAP: &str = "bi_mat/may-dang-nhap.json";
 
 static DEM_TAM: AtomicU64 = AtomicU64::new(0_u64);
-static KHOA_NHAT_KY: Mutex<()> = Mutex::new(());
+
+// Nhớ trạng thái đã kiểm của hai tệp nhật ký chính và bản xoay vòng:
+// cờ đúng là không có chuỗi băm, cờ sai là không xác định được chuỗi.
+static KHOA_NHAT_KY: Mutex<[Option<(DauTepNhatKy, bool)>; 2]> = Mutex::new([None, None]);
+
+#[derive(PartialEq)]
+struct DauTepNhatKy {
+    duong: PathBuf,
+    co: u64,
+    sua: SystemTime,
+    #[cfg(unix)]
+    dinh_danh: (u64, u64, i64, i64),
+}
+
+fn dau_tep_nhat_ky(p: &Path, meta: &fs::Metadata) -> Option<DauTepNhatKy> {
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(DauTepNhatKy {
+        duong: p.to_path_buf(),
+        co: meta.len(),
+        sua: meta.modified().ok()?,
+        #[cfg(unix)]
+        dinh_danh: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+    })
+}
 
 // ---------------------------------------------------------------------------
 // 1. Kho cookie bền (`bi_mat/gemini-web/cookies_ben.json`)
@@ -273,6 +300,10 @@ fn ghi_raw_cookies_ben_nguyen_tu(data_dir: &Path, noi_dung: &[u8]) -> Result<(),
         let _ = fs::remove_file(&duong_tam);
         return Err(format!("Không đổi tên nguyên tử kho cookie bền: {e}"));
     }
+    #[cfg(unix)]
+    File::open(&tm_cookie)
+        .and_then(|tm| tm.sync_all())
+        .map_err(|e| format!("Không đồng bộ được thư mục kho cookie bền: {e}"))?;
     Ok(())
 }
 
@@ -350,7 +381,14 @@ impl fmt::Debug for TaiKhoanLuuGemini {
 pub fn tu_dang_nhap_lai_bat(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> bool {
     match kho::doc_tep_bi_mat_rel_json(cau_hinh, REL_TU_DANG_NHAP_LAI, bo_giai_ma) {
         Ok(None) => true,
-        Ok(Some(val)) => val.get("bat").and_then(Value::as_bool).unwrap_or(true),
+        Ok(Some(val)) => match val.get("bat") {
+            None => true,
+            Some(Value::Bool(bat)) => *bat,
+            Some(_) => {
+                tracing::warn!("gemini-web: cờ tự đăng nhập lại sai kiểu, tạm tắt");
+                false
+            }
+        },
         Err(e) => {
             tracing::warn!(loi = %e, "gemini-web: không đọc được cờ tự đăng nhập lại, tạm tắt");
             false
@@ -401,6 +439,17 @@ fn duong_gemini_bi_chan(obj: &Map<String, Value>) -> bool {
     false
 }
 
+/// Trả tên hồ sơ và cờ cho biết tên lấy từ trường chính.
+fn ho_so_da_luu(obj: &Map<String, Value>) -> Option<(String, bool)> {
+    ["ho_so_google", "ho_so"].into_iter().find_map(|k| {
+        obj.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| (s.to_string(), k == "ho_so_google"))
+    })
+}
+
 /// Đọc danh sách tài khoản phục vụ `gemini_web` từ `bi_mat/_tai_khoan_da_luu.json` (hỗ trợ W2A1).
 pub fn doc_tai_khoan_da_luu_gemini(
     cau_hinh: &CauHinh,
@@ -413,6 +462,28 @@ pub fn doc_tai_khoan_da_luu_gemini(
     let obj_root = root
         .as_object()
         .ok_or_else(|| "Kho tài khoản đã lưu phải là đối tượng JSON".to_string())?;
+
+    // Ghi nhận mọi hồ sơ từng dùng trước khi chọn một hồ sơ theo email.
+    let mut ho_so_theo_email = BTreeMap::new();
+    let mut chu: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (email, ho_so) in doc_metadata_tai_khoan_module(cau_hinh, bo_giai_ma).into_values() {
+        if let (Some(email), Some(ten)) = (email, ho_so) {
+            let email = email.trim().to_ascii_lowercase();
+            chu.entry(ten.clone()).or_default().insert(email.clone());
+            ho_so_theo_email.insert(email, ten);
+        }
+    }
+    for obj in obj_root.values().filter_map(Value::as_object) {
+        if !ban_ghi_cho_gemini_web(obj) {
+            continue;
+        }
+        let email = chuoi_thuong_cat(obj, "email");
+        for k in ["ho_so_google", "ho_so"] {
+            if let Some(ten) = obj.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                chu.entry(ten.to_string()).or_default().insert(email.clone());
+            }
+        }
+    }
 
     let mut ket_qua = Vec::new();
     for (id, val) in obj_root {
@@ -468,17 +539,42 @@ pub fn doc_tai_khoan_da_luu_gemini(
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
 
-        let ho_so = obj
-            .get("ho_so_google")
-            .or_else(|| obj.get("ho_so"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        let ho_so = ho_so_da_luu(obj);
 
         let cach_dang_nhap = chuoi_thuong_cat(obj, "cach_dang_nhap");
         if mat_khau.is_empty() && cach_dang_nhap != "google" && ho_so.is_none() {
             continue;
+        }
+        // Ưu tiên hồ sơ chính, hồ sơ cấu hình riêng, ánh xạ đúng email rồi tên dự phòng.
+        let email_thuong = email.trim().to_ascii_lowercase();
+        let cua_rieng = |ten: &String| !chu.get(ten).is_some_and(|ds| ds.iter().any(|e| e != &email_thuong));
+        let mut ho_so = match ho_so {
+            Some((ten, true)) => Some(ten),
+            Some((ten, false))
+                if cua_rieng(&ten)
+                    && suy_ho_so_tu_email(&email).ok().as_ref() != Some(&ten)
+                    && suy_ho_so_dang_nhap_lai(&email).ok().as_ref() != Some(&ten) =>
+            {
+                Some(ten)
+            }
+            khac => ho_so_theo_email
+                .get(&email_thuong)
+                .cloned()
+                .filter(cua_rieng)
+                .or_else(|| khac.map(|(ten, _)| ten).filter(cua_rieng)),
+        };
+
+        // Tên tự suy cũng có thể đã được cấu hình cho email khác.
+        if ho_so.is_none() && let Ok(mut ten) = suy_ho_so_dang_nhap_lai(&email) {
+            if !cua_rieng(&ten) {
+                let bam = crate::crypto::sha256_hex(email_thuong.as_bytes());
+                ten = format!("google-{}", &bam[..56]);
+                if !cua_rieng(&ten) {
+                    continue;
+                }
+                ho_so = Some(ten.clone());
+            }
+            chu.entry(ten).or_default().insert(email_thuong);
         }
 
         ket_qua.push(TaiKhoanLuuGemini {
@@ -604,9 +700,7 @@ pub fn doc_cau_hinh_may_dang_nhap(
 
     let (khoa_dich_vu, url_bi_mat) = if let Some(khoa_env) = khoa_tu_env {
         let url_bm = if url_tu_env.is_none() && url_cong_khai.is_none() {
-            kho::doc_tep_bi_mat_rel_json(cau_hinh, REL_BI_MAT_MAY_DANG_NHAP, bo_giai_ma)
-                .ok()
-                .flatten()
+            kho::doc_tep_bi_mat_rel_json(cau_hinh, REL_BI_MAT_MAY_DANG_NHAP, bo_giai_ma)?
                 .and_then(|v| {
                     v.get("dich_vu_url")
                         .and_then(Value::as_str)
@@ -683,7 +777,7 @@ pub fn kiem_ho_so_hop_le(ho_so: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
-/// Suy mã hồ sơ an toàn từ email Google (`google-<slug>`).
+/// Suy mã hồ sơ an toàn từ email Google theo quy ước cũ.
 pub fn suy_ho_so_tu_email(email: &str) -> Result<String, String> {
     let s = email.trim().to_ascii_lowercase();
     let Some((local, _mien)) = s.split_once('@') else {
@@ -704,6 +798,18 @@ pub fn suy_ho_so_tu_email(email: &str) -> Result<String, String> {
         return Err("Không suy được mã hồ sơ hợp lệ từ email".to_string());
     }
     kiem_ho_so_hop_le(&format!("google-{slug}"))
+}
+
+/// Hồ sơ tự suy khi đăng nhập lại phải phân biệt cả dấu câu và tên miền.
+fn suy_ho_so_dang_nhap_lai(email: &str) -> Result<String, String> {
+    let mut ho_so = suy_ho_so_tu_email(email)?;
+    let s = email.trim().to_ascii_lowercase();
+    if !s.contains('@') {
+        return Ok(ho_so);
+    }
+    ho_so.truncate(39_usize);
+    let bam = crate::crypto::sha256_hex(s.as_bytes());
+    kiem_ho_so_hop_le(&format!("{ho_so}_{}", &bam[..24_usize]))
 }
 
 /// Kết quả gọi quy trình đăng nhập lại qua `dich-vu/may-dang-nhap`.
@@ -1001,6 +1107,10 @@ async fn doc_json_co_han(
 
 /// Gọi 3 bước `onboard` -> `onboard-status` -> `cookies` trên `dich-vu/may-dang-nhap`.
 pub async fn goi_dang_nhap_lai_may_dang_nhap(ts: &ThamSoDangNhapLai<'_>) -> KetQuaDangNhapLai {
+    let cho_an_toan = ts.cho_toi_da.min(Duration::from_secs(3600_u64));
+    let deadline = Instant::now()
+        .checked_add(cho_an_toan)
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(180_u64));
     let ho_so = match ts.tai_khoan.ho_so.as_deref() {
         Some(hs) => match kiem_ho_so_hop_le(hs) {
             Ok(h) => h,
@@ -1010,7 +1120,7 @@ pub async fn goi_dang_nhap_lai_may_dang_nhap(ts: &ThamSoDangNhapLai<'_>) -> KetQ
                 };
             }
         },
-        None => match suy_ho_so_tu_email(&ts.tai_khoan.email) {
+        None => match suy_ho_so_dang_nhap_lai(&ts.tai_khoan.email) {
             Ok(h) => h,
             Err(_) => {
                 return KetQuaDangNhapLai::ThatBai {
@@ -1033,19 +1143,19 @@ pub async fn goi_dang_nhap_lai_may_dang_nhap(ts: &ThamSoDangNhapLai<'_>) -> KetQ
         };
     };
 
-    let (client, base) = match tao_client_dv_an_toan(ts).await {
-        Ok(cap) => cap,
-        Err(_) => {
+    let (client, base) = match tokio::time::timeout_at(
+        deadline.into(), tao_client_dv_an_toan(ts),
+    ).await {
+        Ok(Ok(cap)) => cap,
+        Ok(Err(_)) => {
             return KetQuaDangNhapLai::ThatBai {
                 ma_loi: "url_dich_vu_bi_chan".to_string(),
             };
         }
+        Err(_) => return KetQuaDangNhapLai::ThatBai {
+            ma_loi: "het_gio_dang_nhap".to_string(),
+        },
     };
-
-    let cho_an_toan = ts.cho_toi_da.min(Duration::from_secs(3600_u64));
-    let deadline = Instant::now()
-        .checked_add(cho_an_toan)
-        .unwrap_or_else(|| Instant::now() + Duration::from_secs(180_u64));
 
     // Bước 1: POST /v1/gemini-web/onboard
     let url_onboard = format!("{base}/v1/gemini-web/onboard");
@@ -1206,6 +1316,31 @@ enum TrangThaiChuoiNhatKy {
     KhongXacDinh,
 }
 
+fn doc_bam_co_nho(
+    p: &Path,
+    nho: &mut Option<(DauTepNhatKy, bool)>,
+) -> TrangThaiChuoiNhatKy {
+    let dau = fs::symlink_metadata(p).ok().and_then(|m| dau_tep_nhat_ky(p, &m));
+    if let (Some(dau), Some((dau_nho, chua_co_chuoi))) = (&dau, nho.as_ref())
+        && dau == dau_nho
+    {
+        // Tệp không đổi kể từ lần kiểm trước thì không quét lại dưới khoá,
+        // kể cả khi lần trước không xác định được chuỗi băm.
+        return if *chua_co_chuoi {
+            TrangThaiChuoiNhatKy::ChuaCoChuoi
+        } else {
+            TrangThaiChuoiNhatKy::KhongXacDinh
+        };
+    }
+    let trang_thai = doc_bam_dong_cuoi(p);
+    *nho = match &trang_thai {
+        TrangThaiChuoiNhatKy::ChuaCoChuoi => dau.map(|d| (d, true)),
+        TrangThaiChuoiNhatKy::KhongXacDinh => dau.map(|d| (d, false)),
+        TrangThaiChuoiNhatKy::CoBam(_) => None,
+    };
+    trang_thai
+}
+
 fn doc_bam_dong_cuoi(p: &Path) -> TrangThaiChuoiNhatKy {
     match fs::symlink_metadata(p) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
@@ -1240,7 +1375,7 @@ fn doc_bam_dong_cuoi(p: &Path) -> TrangThaiChuoiNhatKy {
         return TrangThaiChuoiNhatKy::KhongXacDinh;
     }
     let mut buf = Vec::new();
-    if f.take(TOI_DA_DUOI_NHAT_KY).read_to_end(&mut buf).is_err() {
+    if (&mut f).take(TOI_DA_DUOI_NHAT_KY).read_to_end(&mut buf).is_err() {
         return TrangThaiChuoiNhatKy::KhongXacDinh;
     }
     let text = String::from_utf8_lossy(&buf);
@@ -1282,11 +1417,36 @@ fn doc_bam_dong_cuoi(p: &Path) -> TrangThaiChuoiNhatKy {
         }
     }
 
-    if bi_cat_dau || co_dong_khong_hop_le || !thay_dong_co_du_lieu {
-        TrangThaiChuoiNhatKy::KhongXacDinh
-    } else {
-        TrangThaiChuoiNhatKy::ChuaCoChuoi
+    if co_dong_khong_hop_le || !thay_dong_co_du_lieu {
+        return TrangThaiChuoiNhatKy::KhongXacDinh;
     }
+    if bi_cat_dau {
+        use std::io::{BufRead, BufReader};
+        if f.rewind().is_err() {
+            return TrangThaiChuoiNhatKy::KhongXacDinh;
+        }
+        // Kiểm cả dòng vắt qua ranh giới phần đuôi đã đọc.
+        let mut dau = BufReader::new(f);
+        let mut con = co_tep - TOI_DA_DUOI_NHAT_KY + 1;
+        let mut dong = String::new();
+        while con > 0 {
+            dong.clear();
+            let Ok(n) = (&mut dau).take(TOI_DA_DUOI_NHAT_KY).read_line(&mut dong) else {
+                return TrangThaiChuoiNhatKy::KhongXacDinh;
+            };
+            if !dong.ends_with('\n') {
+                return TrangThaiChuoiNhatKy::KhongXacDinh;
+            }
+            con = con.saturating_sub(n as u64);
+            if !dong.trim().is_empty()
+                && !serde_json::from_str::<Value>(&dong)
+                    .is_ok_and(|v| v.is_object() && v.get("bam").is_none())
+            {
+                return TrangThaiChuoiNhatKy::KhongXacDinh;
+            }
+        }
+    }
+    TrangThaiChuoiNhatKy::ChuaCoChuoi
 }
 
 fn tao_thu_muc_nhat_ky(data_dir: &Path) -> Result<PathBuf, String> {
@@ -1296,6 +1456,14 @@ fn tao_thu_muc_nhat_ky(data_dir: &Path) -> Result<PathBuf, String> {
 }
 
 fn ghi_noi_dong(p: &Path, dong: &str) -> Result<(), String> {
+    ghi_noi_dong_co_nho(p, dong, &mut None)
+}
+
+fn ghi_noi_dong_co_nho(
+    p: &Path,
+    dong: &str,
+    nho: &mut Option<(DauTepNhatKy, bool)>,
+) -> Result<(), String> {
     match fs::symlink_metadata(p) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_file() {
@@ -1317,14 +1485,40 @@ fn ghi_noi_dong(p: &Path, dong: &str) -> Result<(), String> {
     let mut f = opts
         .open(p)
         .map_err(|e| format!("Không mở được tệp nhật ký: {e}"))?;
+    let meta = f.metadata().map_err(|e| format!("Không kiểm tra được tệp nhật ký: {e}"))?;
+    let da_kiem = nho
+        .as_ref()
+        .is_some_and(|(dau, chua_co_chuoi)| {
+            *chua_co_chuoi && Some(dau) == dau_tep_nhat_ky(p, &meta).as_ref()
+        });
+    *nho = None;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = f.set_permissions(fs::Permissions::from_mode(0o600_u32));
     }
+    let mut cuoi = [0_u8; 1];
+    let mut co_moi = meta.len() + dong.len() as u64 + 1;
+    if meta.len() > 0 {
+        let mut doc = File::open(p)
+            .map_err(|e| format!("Không mở được tệp nhật ký: {e}"))?;
+        doc.seek(SeekFrom::End(-1)).and_then(|_| doc.read_exact(&mut cuoi))
+            .map_err(|e| format!("Không đọc được cuối tệp nhật ký: {e}"))?;
+        if cuoi[0] != b'\n' {
+            f.write_all(b"\n").map_err(|e| format!("Không ghi được dòng nhật ký: {e}"))?;
+            co_moi += 1;
+        }
+    }
     f.write_all(dong.as_bytes())
         .and_then(|()| f.write_all(b"\n"))
-        .map_err(|e| format!("Không ghi được dòng nhật ký: {e}"))
+        .map_err(|e| format!("Không ghi được dòng nhật ký: {e}"))?;
+    if da_kiem {
+        *nho = f.metadata().ok()
+            .filter(|m| m.len() == co_moi)
+            .and_then(|m| dau_tep_nhat_ky(p, &m))
+            .map(|dau| (dau, true));
+    }
+    Ok(())
 }
 
 fn lam_sach_chuoi_nhat_ky(raw: &str, tran_ky_tu: usize) -> String {
@@ -1335,17 +1529,42 @@ fn lam_sach_chuoi_nhat_ky(raw: &str, tran_ky_tu: usize) -> String {
 }
 
 fn lam_sach_them_nhat_ky(them: Map<String, Value>) -> Map<String, Value> {
+    // Làm sạch đệ quy mọi cấp, bỏ khoá nhạy cảm, giới hạn số mục,
+    // độ sâu và cỡ toàn bộ để bí mật/dữ liệu lớn không vào nhật ký.
+    fn nhay_cam(k: &str) -> bool {
+        let k = k.to_ascii_lowercase();
+        ["khoa", "token", "mat_khau", "password", "cookie", "secret", "bi_mat"]
+            .iter().any(|m| k.contains(m))
+    }
+    fn sach(v: Value, sau: usize) -> Value {
+        match v {
+            Value::String(s) => Value::String(lam_sach_chuoi_nhat_ky(&s, 300_usize)),
+            Value::Array(ds) if sau < 3 => Value::Array(
+                ds.into_iter().take(20_usize).map(|x| sach(x, sau + 1)).collect()),
+            Value::Object(obj) if sau < 3 => Value::Object(obj.into_iter()
+                .take(20_usize)
+                .filter(|(k, _)| !nhay_cam(k))
+                .map(|(k, x)| (lam_sach_chuoi_nhat_ky(&k, 64_usize), sach(x, sau + 1)))
+                .filter(|(k, _)| !k.is_empty())
+                .collect()),
+            Value::Array(_) | Value::Object(_) => Value::Null,
+            khac => khac,
+        }
+    }
     let mut out = Map::new();
     for (k, v) in them.into_iter().take(20_usize) {
+        if nhay_cam(&k) {
+            continue;
+        }
         let k_sach = lam_sach_chuoi_nhat_ky(&k, 64_usize);
         if k_sach.is_empty() {
             continue;
         }
-        let v_sach = match v {
-            Value::String(s) => Value::String(lam_sach_chuoi_nhat_ky(&s, 300_usize)),
-            khac => khac,
-        };
-        out.insert(k_sach, v_sach);
+        out.insert(k_sach.clone(), sach(v, 0));
+        if serde_json::to_string(&out).is_ok_and(|s| s.len() > 4096) {
+            out.remove(&k_sach);
+            break;
+        }
     }
     out
 }
@@ -1392,7 +1611,7 @@ pub fn ghi_nhat_ky_gemini(
         tracing::info!(muc = muc_sach, tom_tat = %tom_tat_sach, "gemini-web");
     }
 
-    let _guard = KHOA_NHAT_KY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut nho = KHOA_NHAT_KY.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(e) = tao_thu_muc_nhat_ky(data_dir) {
         tracing::warn!(loi = %e, "gemini-web: bỏ qua ghi nhật ký");
         return;
@@ -1419,15 +1638,15 @@ pub fn ghi_nhat_ky_gemini(
     ban_ghi.insert("ms".to_string(), Value::Null);
     ban_ghi.insert("them".to_string(), Value::Object(them_sach));
 
-    let trang_thai_chuoi = match doc_bam_dong_cuoi(&duong_chinh) {
-        TrangThaiChuoiNhatKy::ChuaCoChuoi => doc_bam_dong_cuoi(&duong_xoay_1),
+    let trang_thai_chuoi = match doc_bam_co_nho(&duong_chinh, &mut nho[0]) {
+        TrangThaiChuoiNhatKy::ChuaCoChuoi => doc_bam_co_nho(&duong_xoay_1, &mut nho[1]),
         khac => khac,
     };
 
     let ket_qua = match trang_thai_chuoi {
         TrangThaiChuoiNhatKy::ChuaCoChuoi => serde_json::to_string(&Value::Object(ban_ghi))
             .map_err(|_| "Không tuần tự hoá được bản ghi nhật ký".to_string())
-            .and_then(|dong| ghi_noi_dong(&duong_chinh, &dong)),
+            .and_then(|dong| ghi_noi_dong_co_nho(&duong_chinh, &dong, &mut nho[0])),
         TrangThaiChuoiNhatKy::KhongXacDinh => serde_json::to_string(&Value::Object(ban_ghi))
             .map_err(|_| "Không tuần tự hoá được bản ghi nhật ký".to_string())
             .and_then(|dong| ghi_noi_dong(&duong_phu, &dong)),
@@ -1734,6 +1953,85 @@ mod tests {
     }
 
     #[test]
+    fn test_tai_khoan_da_luu_chi_giu_ho_so_co_bang_chung() {
+        let tm = ThuMucTam::tao("ho-so-cu");
+        fs::create_dir_all(tm.duong.join(REL_THU_MUC_BI_MAT)).expect("tao bi_mat");
+        let tk = |email: &str| {
+            serde_json::json!({"nhom": "google", "email": email, "cach_dang_nhap": "google"})
+        };
+        let kho = serde_json::json!({
+            "a": tk("rieng.le@example.com"),
+            "b": tk("a.b@example.com"),
+            "c": tk("a-b@example.com"),
+            "d": {"nhom": "google", "email": "d@example.com", "cach_dang_nhap": "google",
+                  "ho_so_google": null, "ho_so": "google-rieng-d"},
+            "e": {"nhom": "google", "email": "e@example.com", "cach_dang_nhap": "google",
+                  "ho_so_google": null, "ho_so": "google-chinh-f"},
+            "f": {"nhom": "google", "email": "f@example.com", "cach_dang_nhap": "google",
+                  "ho_so_google": "google-chinh-f"},
+            "g": {"nhom": "google", "email": "g@example.com", "cach_dang_nhap": "google",
+                  "ho_so_google": null, "ho_so": "google-chung"},
+            "h": {"nhom": "google", "email": "h@example.com", "cach_dang_nhap": "google",
+                  "ho_so_google": null, "ho_so": "google-chung"},
+            "i": tk("i@example.com")
+        });
+        fs::write(tm.duong.join(REL_TAI_KHOAN_DA_LUU), kho.to_string()).expect("ghi kho");
+        // Chỉ b có ánh xạ đã lưu chứng minh hồ sơ cũ là của b; thêm c trùng
+        // tên tự suy kiểu cũ không làm b mất hồ sơ, còn a và c không tự nhận
+        // tên cũ chỉ vì hiện không trùng ai.
+        let tm_metadata = tm.duong.join("bi_mat/mo-dun/gemini-web");
+        fs::create_dir_all(&tm_metadata).expect("tao metadata");
+        fs::write(
+            tm_metadata.join("tai_khoan.json"),
+            serde_json::json!({"ban_ghi": {
+                "id-b": {"email": "a.b@example.com", "ho_so": "google-a-b"},
+                "id-i": {"email": "i@example.com", "ho_so": "google-chinh-f"}}})
+            .to_string(),
+        )
+        .expect("ghi metadata");
+        let mut ch = CauHinh::tu_tra_cuu(|_| None);
+        ch.data_dir = tm.duong.clone();
+
+        let ds = doc_tai_khoan_da_luu_gemini(&ch, &BoGiaiMaStub { aad_mong_doi: b"" })
+            .expect("doc kho");
+        assert!(ds[0].ho_so.is_none(), "ten tu suy khong phai bang chung");
+        assert_eq!(ds[1].ho_so.as_deref(), Some("google-a-b"));
+        assert!(ds[2].ho_so.is_none());
+        assert_eq!(ds[3].ho_so.as_deref(), Some("google-rieng-d"));
+        assert!(ds[4].ho_so.is_none(), "du phong trung ten chinh cua f");
+        assert_eq!(ds[5].ho_so.as_deref(), Some("google-chinh-f"));
+        assert!(ds[6].ho_so.is_none() && ds[7].ho_so.is_none(), "hai email cùng tên dự phòng thì không ai giữ");
+        assert!(ds[8].ho_so.is_none(), "ánh xạ cũ trỏ vào hồ sơ chính của f");
+    }
+
+    #[test]
+    fn test_uu_tien_ho_so_cau_hinh_rieng_hon_metadata_cu() {
+        let tm = ThuMucTam::tao("ho-so-hien-tai");
+        let tm_metadata = tm.duong.join("bi_mat/mo-dun/gemini-web");
+        fs::create_dir_all(&tm_metadata).expect("tạo thư mục metadata");
+        let email = "tai-khoan-gia@example.invalid";
+        let kho = serde_json::json!({"gia": {
+            "nhom": "google",
+            "email": email,
+            "cach_dang_nhap": "google",
+            "ho_so": "google-hien-tai"
+        }});
+        fs::write(tm.duong.join(REL_TAI_KHOAN_DA_LUU), kho.to_string()).expect("ghi kho");
+        let metadata = serde_json::json!({"ban_ghi": {
+            "id-gia": {"email": email, "ho_so": "google-cu"}
+        }});
+        fs::write(tm_metadata.join("tai_khoan.json"), metadata.to_string())
+            .expect("ghi metadata");
+        let mut ch = CauHinh::tu_tra_cuu(|_| None);
+        ch.data_dir = tm.duong.clone();
+
+        let ds = doc_tai_khoan_da_luu_gemini(&ch, &BoGiaiMaStub { aad_mong_doi: b"" })
+            .expect("đọc kho");
+        assert_eq!(ds.len(), 1);
+        assert_eq!(ds[0].ho_so.as_deref(), Some("google-hien-tai"));
+    }
+
+    #[test]
     fn test_kiem_ho_so_va_suy_tu_email() {
         assert_eq!(
             kiem_ho_so_hop_le("google-test").expect("ok"),
@@ -1838,6 +2136,34 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn test_ghi_nhat_ky_phu_chi_co_quyen_ghi_va_thieu_xuong_dong() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tm = ThuMucTam::tao("nhat-ky-chi-ghi");
+        let tm_nk = tm.duong.join("nhat_ky");
+        fs::create_dir_all(&tm_nk).expect("tạo thư mục nhật ký");
+        fs::write(tm_nk.join("nhat_ky.jsonl"), r#"{"bam":"abc123"}"#)
+            .expect("ghi nhật ký có băm");
+        let phu = tm_nk.join("gemini_web.jsonl");
+        fs::write(&phu, r#"{"tom_tat":"cũ"}"#).expect("ghi dòng cũ");
+        fs::set_permissions(&phu, fs::Permissions::from_mode(0o200)).expect("đặt quyền 0200");
+
+        ghi_nhat_ky_gemini(&tm.duong, &BoBamChuaDuyet, "thong_tin", "mới", Map::new());
+
+        let quyen = fs::metadata(&phu).expect("thông tin tệp").permissions().mode();
+        assert_eq!(quyen & 0o777, 0o600);
+        let noi_dung = fs::read_to_string(&phu).expect("đọc nhật ký phụ");
+        let ds: Vec<Value> = noi_dung.lines()
+            .map(|dong| serde_json::from_str(dong).expect("dòng JSON độc lập"))
+            .collect();
+        assert_eq!(ds.len(), 2);
+        assert_eq!(ds[0]["tom_tat"], "cũ");
+        assert_eq!(ds[1]["tom_tat"], "mới");
+        assert!(noi_dung.ends_with('\n'));
+    }
+
     #[test]
     fn test_doc_bam_dong_cuoi_bo_qua_dong_cuoi_hong_json_va_khong_xac_dinh() {
         let tm = ThuMucTam::tao("bam-dong-cuoi");
@@ -1897,6 +2223,28 @@ mod tests {
             doc_bam_dong_cuoi(&p_chinh_hong),
             TrangThaiChuoiNhatKy::CoBam(ref b) if b == "abc123"
         ));
+    }
+
+    #[test]
+    fn test_ghi_nhat_ky_dau_co_bam_duoi_dai_khong_bam_van_ghi_phu() {
+        let tm = ThuMucTam::tao("nhat-ky-dau-bam");
+        let tm_nk = tm.duong.join("nhat_ky");
+        fs::create_dir_all(&tm_nk).expect("tao nhat_ky");
+        let p_chinh = tm_nk.join("nhat_ky.jsonl");
+        let mut noi_dung = String::from("{\"luc\":\"2026-01-01T00:00:00Z\",\"bam\":\"abc123\"}\n");
+        while noi_dung.len() <= 70_000_usize {
+            noi_dung.push_str("{\"tom_tat\":\"khong bam\"}\n");
+        }
+        fs::write(&p_chinh, &noi_dung).expect("ghi nhat ky chinh");
+
+        // Hai lần ghi liên tiếp: nhật ký chính không đổi, cả hai bản ghi
+        // sang tệp phụ và lần hai dùng trạng thái đã nhớ theo dấu tệp.
+        ghi_nhat_ky_gemini(&tm.duong, &BoBamGia, "thong_tin", "mot", Map::new());
+        ghi_nhat_ky_gemini(&tm.duong, &BoBamGia, "thong_tin", "hai", Map::new());
+
+        assert_eq!(fs::read_to_string(&p_chinh).expect("doc chinh"), noi_dung);
+        let phu = fs::read_to_string(tm_nk.join("gemini_web.jsonl")).expect("doc phu");
+        assert_eq!(phu.lines().count(), 2_usize);
     }
 
     #[test]
