@@ -85,6 +85,17 @@ pub(super) fn dang_chay(ds: &[Hang]) -> impl Iterator<Item = &Hang> {
     ds.iter().filter(|h| !dung_sai(h, "disabled"))
 }
 
+/// Câu thêm khi xếp nhóm: chặn có hạn nằm ở mục theo IP, không nằm trên lease, vẫn phải nói rõ.
+fn them_xep_nhom(chan: bool, cho: bool, chan_co_han: bool) -> &'static str {
+    match (chan, cho, chan_co_han) {
+        (true, _, _) => ", vẫn đang bị chặn",
+        (false, true, true) => ", vẫn đang chờ duyệt và bị chặn có hạn",
+        (false, true, false) => ", vẫn đang chờ duyệt",
+        (false, false, true) => ", vẫn đang bị chặn có hạn",
+        (false, false, false) => "",
+    }
+}
+
 fn tinh_cong(may_chu: &[Hang], luat: &[Hang]) -> Cong {
     if !dang_chay(may_chu).any(|s| co(s, CHO)) {
         Cong::Tat
@@ -239,7 +250,8 @@ impl Tay<'_> {
         };
         let cu = self.doc(Lenh::Canh).await?;
         for h in cu.iter().filter(|h| chu(h, "comment") == NHAN_CANH) {
-            if chu(h, "host") == ip.to_string() && chu(h, "port") == cong.to_string() {
+            // Mục cũ đúng địa chỉ nhưng đang «down» thì chưa xác nhận gọi được: gỡ và đặt lại để kiểm như mục mới.
+            if chu(h, "host") == ip.to_string() && chu(h, "port") == cong.to_string() && chu(h, "status") != "down" {
                 return Ok(None);
             }
             self.ghi(LenhGhi::CanhXoa(ma(h)?)).await?;
@@ -381,13 +393,18 @@ impl Tay<'_> {
     async fn xep_nhom(&mut self, mac: &str, n: &Nhom) -> Result<Value, String> {
         let h = self.lease(mac).await?;
         let m = self.giu_dia_chi(&h).await?;
-        // Đổi nhóm không đổi quyền ra mạng.
+        // Đổi nhóm không đổi quyền ra mạng; chặn có hạn theo IP cũng không bị gỡ khi xếp nhóm.
+        let chan_co_han = match dia_chi(&h) {
+            Ok(ip) => self.p.doc_theo(Lenh::DanhSach, CHAN).await.map_err(cau_loi)?.iter()
+                .any(|m| chu(m, "address") == ip.to_string() && !chu(m, "timeout").is_empty() && chu(m, "comment") != NHAN_XOA),
+            Err(_) => false,
+        };
         let (quyen, them) = if co(&h, CHAN) {
-            (CHAN, ", vẫn đang bị chặn")
+            (CHAN, them_xep_nhom(true, false, chan_co_han))
         } else if co(&h, CHO) || danh_sach_rieng(&h).is_empty() && self.cong().await? != Cong::Tat {
-            (CHO, ", vẫn đang chờ duyệt")
+            (CHO, them_xep_nhom(false, true, chan_co_han))
         } else {
-            (QUEN, "")
+            (QUEN, them_xep_nhom(false, false, chan_co_han))
         };
         self.vao_nhom(&h, &m, n, quyen).await?;
         Ok(xong(&format!("«{}» vào nhóm «{}»{them}.", ten_lease(&h), n.ten)))
@@ -516,6 +533,13 @@ fn ket_qua_don(da_don: usize, bo_qua: usize, loi: usize) -> Result<Value, String
     } else {
         Ok(xong(&cau))
     }
+}
+
+#[test]
+fn xep_nhom_noi_ro_chan_co_han() {
+    assert_eq!(them_xep_nhom(false, false, true), ", vẫn đang bị chặn có hạn");
+    assert_eq!(them_xep_nhom(false, true, true), ", vẫn đang chờ duyệt và bị chặn có hạn");
+    assert_eq!(them_xep_nhom(false, false, false), "");
 }
 
 #[test]

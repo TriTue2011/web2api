@@ -341,6 +341,20 @@ mod kiem_dau {
         assert_eq!((dung.0.as_str(), dung.3), ("den.1", 3));
         let _ = std::fs::remove_dir_all(p);
     }
+
+    #[test]
+    fn hoc_moi_don_bai_hoc_qua_han_giu() {
+        let (p, kho) = kho_tam("don-bai-hoc");
+        kho.them_tin("n0", "câu cũ", "đáp cũ", 1, false).unwrap();
+        assert!(kho.hoc("n0", "bài cũ", 1).unwrap());
+        let luc = 1 + (BAI_HOC_NGAY + 1) * 86_400;
+        kho.them_tin("n0", "câu mới", "đáp mới", luc, false).unwrap();
+        assert!(kho.hoc("n0", "bài mới", luc).unwrap());
+        let so: i64 = Connection::open(p.join("tro_ly.sqlite")).unwrap()
+            .query_row("SELECT COUNT(*) FROM bai_hoc", [], |r| r.get(0)).unwrap();
+        assert_eq!(so, 1);
+        let _ = std::fs::remove_dir_all(p);
+    }
 }
 
 impl Kho {
@@ -494,6 +508,8 @@ impl Kho {
             c.execute("DELETE FROM loi_tat_dau WHERE nguoi = ?1 AND cau = ?2", params![nguoi, k]).map_err(hong)?;
         }
         c.execute("INSERT INTO bai_hoc (nguoi, cau, bai, luc) VALUES (?1, ?2, ?3, ?4)", params![nguoi, cau, bai, luc]).map_err(hong)?;
+        // Dọn bài quá hạn giữ ngay khi ghi, bảng không phình mãi.
+        c.execute("DELETE FROM bai_hoc WHERE luc <= ?1", [luc - BAI_HOC_NGAY * 86_400]).map_err(hong)?;
         let truoc: Option<i64> = c.query_row("SELECT MAX(id) FROM luot WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
         if let Some(luot) = truoc {
             Self::ghi_cham(&c, luot, false, true, &bai, luc)?;

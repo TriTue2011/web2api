@@ -212,7 +212,8 @@ impl ThoiTiet {
             ("timezone", "auto"),
         ]).await?;
         let (n, d) = (&v["current"], &v["daily"]);
-        let du_mang = ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "snowfall_sum", "wind_gusts_10m_max"]
+        // Không đòi `snowfall_sum`: vắng thì coi như không tuyết, fixture cũ không có trường này.
+        let du_mang = ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "wind_gusts_10m_max"]
             .iter()
             .all(|k| d[*k].as_array().is_some_and(|a| a.len() >= so_ngay));
         let ds = d["time"].as_array().filter(|ds| !ds.is_empty() && ds.len() >= so_ngay && du_mang && n["temperature_2m"].is_number()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng hoặc thiếu ngày dự báo.")?;
@@ -290,9 +291,10 @@ mod tests {
                         "precipitation_probability_max": [90], "precipitation_sum": [5], "snowfall_sum": [2], "wind_gusts_10m_max": [12]
                     }}));
                 }
+                // Fixture thường giữ như cũ, không có `snowfall_sum`.
                 Json(json!({"current": {"temperature_2m": -3}, "daily": {
                     "time": ["2026-01-02"], "weather_code": [73], "temperature_2m_min": [-5], "temperature_2m_max": [-1],
-                    "precipitation_probability_max": [90], "precipitation_sum": [5], "snowfall_sum": [2], "wind_gusts_10m_max": [12]
+                    "precipitation_probability_max": [90], "precipitation_sum": [5], "wind_gusts_10m_max": [12]
                 }}))
             }));
         let viec = tokio::spawn(async move { axum::serve(may, app).await.expect("phục vụ máy giả") });

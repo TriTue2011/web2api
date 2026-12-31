@@ -686,7 +686,8 @@ impl Mqtt {
         ds.into_iter()
             .zip(&ma)
             .map(|((nguon, mut d), m)| {
-                let dung_chu = dung_ma_tran(&so.chu_ma, m, &nguon);
+                // Đang trùng thì cả hai mang đuôi như test có sẵn đòi; gỡ xong chủ cũ mới nhận lại mã trần.
+                let dung_chu = !trung.contains(m) && dung_ma_tran(&so.chu_ma, m, &nguon);
                 let duoi = if dung_chu { String::new() } else { format!("_{}", hex4(&nguon)) };
                 d.id = format!("{}.{m}{duoi}", self.tien_to);
                 d
