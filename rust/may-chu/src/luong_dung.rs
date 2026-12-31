@@ -141,22 +141,6 @@ pub(crate) async fn trong_luot<F: Future>(f: F) -> (F::Output, BaoCao) {
     (kq, BaoCao { loi, phuc_vu, o })
 }
 
-/// Một dòng chưa vào sổ. Chỉ nằm trong bộ nhớ: máy chủ khởi động lại lúc kho đang lỗi thì mất.
-struct DongCho {
-    goc: std::path::PathBuf,
-    module_id: String,
-    email: String,
-    ma: u16,
-    hoi_sau: Option<i64>,
-    token: Token,
-    luc: i64,
-}
-
-/// Quá số này thì bỏ dòng cũ nhất.
-const TRAN_CHO: usize = 2000;
-static CHO_GHI: Mutex<std::collections::VecDeque<DongCho>> = Mutex::new(std::collections::VecDeque::new());
-static LUOT_GHI: Mutex<()> = Mutex::new(());
-
 /// Ghi sổ cho tài khoản đã lưu của `module_id`: mỗi lỗi giữa lượt một dòng, rồi kết quả cuối (`ma`, `hoi_sau` = `retry-after`)
 /// cho tài khoản phục vụ — trừ khi lượt hỏng và tài khoản ấy đã có dòng lỗi của chính nó (không đếm hai lần).
 pub(crate) async fn ghi(state: &AppState, module_id: &str, bc: BaoCao, ma: u16, hoi_sau: Option<i64>) {
@@ -170,69 +154,18 @@ pub(crate) async fn ghi(state: &AppState, module_id: &str, bc: BaoCao, ma: u16, 
     if dong.is_empty() {
         return;
     }
-    let luc = unix_now_secs();
-    {
-        let mut cho = CHO_GHI.lock().unwrap_or_else(PoisonError::into_inner);
-        cho.extend(dong.into_iter().map(|(email, ma, hoi_sau, token)| DongCho {
-            goc: state.cau_hinh.data_dir.clone(),
-            module_id: module_id.to_owned(),
-            email,
-            ma,
-            hoi_sau,
-            token,
-            luc,
-        }));
-        let thua = cho.len().saturating_sub(TRAN_CHO);
-        cho.drain(..thua);
-    }
-    let state = state.clone();
-    let _ = tokio::task::spawn_blocking(move || ghi_cac_dong_cho(&state)).await;
-}
-
-/// Mỗi lượt chỉ ghi một lô đã chốt. Dòng đến trong lúc ghi dành cho lượt sau.
-fn ghi_cac_dong_cho(state: &AppState) {
-    let goc = &state.cau_hinh.data_dir;
-    // Một người ghi một lúc, kẻo mốc hết hạn mức cũ ghi sau mốc mới.
-    let _luot = LUOT_GHI.lock().unwrap_or_else(PoisonError::into_inner);
-    let khoa_cho = || CHO_GHI.lock().unwrap_or_else(PoisonError::into_inner);
-    let lo = {
-        let mut cho = khoa_cho();
-        let (lo, con): (Vec<_>, _) = cho.drain(..).partition(|d| d.goc == *goc);
-        *cho = con.into();
-        lo
-    };
-    if lo.is_empty() {
-        return;
-    }
-    let tra_lai = |lo: Vec<DongCho>| {
-        let mut cho = khoa_cho();
-        for d in lo.into_iter().rev() {
-            cho.push_front(d);
+    let (state, module_id) = (state.clone(), module_id.to_owned());
+    let _ = tokio::task::spawn_blocking(move || {
+        let Ok(kho) = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()) else { return };
+        let bay_gio = unix_now_secs();
+        for (email, ma, hoi_sau, token) in dong {
+            let Some((id, chinh)) = tim_ma(&state, &kho, &module_id, &email) else { continue };
+            if let Err(e) = ghi_vao_so(&state.cau_hinh.data_dir, &id, chinh, ma, hoi_sau, bay_gio, token) {
+                tracing::warn!(chi_tiet = %e, "sổ lượng dùng: không ghi được (bỏ qua, không chặn lượt gọi)");
+            }
         }
-        let thua = cho.len().saturating_sub(TRAN_CHO);
-        cho.drain(..thua);
-    };
-    let Ok(kho) = doc_kho_tai_khoan(&state.cau_hinh, state.bo_giai_ma.as_ref()) else {
-        tracing::warn!("sổ lượng dùng: không đọc được kho tài khoản, giữ lượt này lại để ghi bù");
-        tra_lai(lo);
-        return;
-    };
-    let dong: Vec<_> = lo.into_iter().filter_map(|d| {
-        let (id, chinh) = tim_ma(state, &kho, &d.module_id, &d.email)?;
-        Some((id, chinh, d))
-    }).collect();
-    if dong.is_empty() {
-        return;
-    }
-    if let Err(e) = ghi_lo(goc, |ds| {
-        for (id, chinh, d) in &dong {
-            cap_nhat_dong(ds, id, *chinh, d.ma, d.hoi_sau, d.luc, d.token)?;
-        }
-        Ok(())
-    }) {
-        tracing::warn!(chi_tiet = %e, "sổ lượng dùng: không ghi được, giữ lại để ghi bù (không chặn lượt gọi)");
-        tra_lai(dong.into_iter().map(|(_, _, d)| d).collect());
-    }
+    })
+    .await;
 }
 
 /// Số giây trong tiêu đề `retry-after` (chỉ nhận số).
@@ -258,51 +191,19 @@ fn tim_ma(state: &AppState, kho: &Map<String, Value>, module_id: &str, email: &s
         .map(|(id, _)| (id.clone(), false))
 }
 
-#[cfg(test)]
+/// `chinh` = lượt đi bằng module gốc của tài khoản; hết hạn mức ở đường nối thêm không được khoá luôn module gốc.
 fn ghi_vao_so(data_dir: &Path, id: &str, chinh: bool, ma: u16, hoi_sau: Option<i64>, bay_gio: i64, token: Token) -> Result<(), String> {
-    ghi_lo(data_dir, |ds| cap_nhat_dong(ds, id, chinh, ma, hoi_sau, bay_gio, token))
-}
-
-#[cfg(test)]
-static THU_CONG_BO: Mutex<Option<(std::path::PathBuf, usize, Option<DongCho>)>> = Mutex::new(None);
-
-/// Đọc và công bố sổ đúng một lần cho cả lô.
-fn ghi_lo(data_dir: &Path, cap_nhat: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>) -> Result<(), String> {
     let p = crate::kho::duong_an_toan_trong_goc(data_dir, REL_LUONG_DUNG)?;
     let _khoa = KHOA.lock().unwrap_or_else(PoisonError::into_inner);
     let mut goc = match std::fs::read(&p) {
-        Ok(b) => match serde_json::from_slice::<Value>(&b) {
-            Ok(Value::Object(o)) if o.get("tai_khoan").is_none_or(Value::is_object) => o,
-            _ => {
-                // Cất bản hỏng để còn khôi phục lịch sử, rồi ghi sổ mới: mốc hết hạn mức của lượt này vẫn phải được lưu.
-                let hong = p.with_extension(format!("hong-{}", crate::kho_web::sinh_token()));
-                std::fs::rename(&p, hong).map_err(|e| format!("không cất được sổ hỏng: {e}"))?;
-                tracing::warn!("sổ lượng dùng hỏng, đã cất sang tệp .hong và ghi sổ mới");
-                Map::new()
-            }
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
-        Err(e) => return Err(format!("không đọc được sổ: {e}")),
+        Ok(b) => serde_json::from_slice::<Value>(&b).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default(),
+        Err(_) => Map::new(),
     };
     let ds = goc.entry("tai_khoan").or_insert_with(|| json!({}));
-    let ds = ds.as_object_mut().ok_or("sổ hỏng")?;
-    cap_nhat(ds)?;
-    let raw = serde_json::to_vec(&goc).map_err(|e| e.to_string())?;
-    crate::kho::ghi_nguyen_tu_quyen(&p, &raw, 0o644).map_err(|e| e.to_string())?;
-    #[cfg(test)]
-    if let Some((goc, dem, moi)) = THU_CONG_BO.lock().expect("khoá thử").as_mut()
-        && goc.as_path() == data_dir
-    {
-        *dem += 1;
-        if let Some(d) = moi.take() {
-            CHO_GHI.lock().expect("hàng chờ").push_back(d);
-        }
+    if !ds.is_object() {
+        *ds = json!({});
     }
-    Ok(())
-}
-
-/// `chinh` = lượt đi bằng module gốc của tài khoản; hết hạn mức ở đường nối thêm không được khoá luôn module gốc.
-fn cap_nhat_dong(ds: &mut Map<String, Value>, id: &str, chinh: bool, ma: u16, hoi_sau: Option<i64>, bay_gio: i64, token: Token) -> Result<(), String> {
+    let ds = ds.as_object_mut().ok_or("sổ hỏng")?;
     let ban = ds.entry(id.to_owned()).or_insert_with(|| json!({"ngay": {}, "thay_lan_cuoi": 0}));
     if !ban.get("ngay").is_some_and(Value::is_object) {
         *ban = json!({"ngay": {}, "thay_lan_cuoi": 0});
@@ -341,7 +242,8 @@ fn cap_nhat_dong(ds: &mut Map<String, Value>, id: &str, chinh: bool, ma: u16, ho
             ds.remove(k);
         }
     }
-    Ok(())
+    let raw = serde_json::to_vec(&goc).map_err(|e| e.to_string())?;
+    crate::kho::ghi_nguyen_tu_quyen(&p, &raw, 0o644).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -381,118 +283,11 @@ mod tests {
         let d = tam();
         std::fs::write(d.join(REL_LUONG_DUNG), b"khong phai json").expect("ghi");
         ghi_vao_so(&d, "tk-1", true, 429, None, 1_000_000, Token::default()).expect("ghi đè sổ hỏng");
-        // Bản hỏng được cất nguyên, kể cả khi hỏng nhiều lần.
-        std::fs::write(d.join(REL_LUONG_DUNG), br#"{"tai_khoan":[1]}"#).expect("ghi");
-        ghi_vao_so(&d, "tk-1", true, 429, None, 1_000_000, Token::default()).expect("ghi đè sổ hỏng lần hai");
-        let mut hong: Vec<_> = std::fs::read_dir(&d).expect("thư mục").map(|t| t.expect("tệp").path())
-            .filter(|p| p.to_string_lossy().contains(".hong-")).map(|p| std::fs::read(p).expect("đọc")).collect();
-        hong.sort();
-        assert_eq!(hong, [b"khong phai json".to_vec(), br#"{"tai_khoan":[1]}"#.to_vec()]);
         assert_eq!(doc_so_luong_dung(&d)["tk-1"]["het_han_muc_den"], json!(1_000_000 + CHO_MAC_DINH));
         for i in 0..(TRAN_NGAY as i64 + 5) {
             ghi_vao_so(&d, "tk-1", true, 200, None, 1_000_000 + i * 86_400, Token::default()).expect("ghi");
         }
         assert_eq!(doc_so_luong_dung(&d)["tk-1"]["ngay"].as_object().map(Map::len), Some(TRAN_NGAY));
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    /// Kho tài khoản hay sổ đang lỗi thì dòng không mất: lượt sau ghi bù, đúng thứ tự.
-    #[tokio::test]
-    async fn kho_loi_thi_giu_lai_luot_sau_ghi_bu() {
-        use crate::api_tai_khoan::kho_tk::{REL_TAI_KHOAN_DA_LUU, ghi_kho_tai_khoan, ma_tai_khoan};
-        let d = tam();
-        let st = AppState::moi(crate::cau_hinh::CauHinh::tu_tra_cuu(|k| match k {
-            "WEB2API_DATA" => Some(d.to_string_lossy().into_owned()),
-            "WEB2API_ADMIN_KEY" => Some("khoa-quan-tri-gia-kiem-thu-0000000001".to_owned()),
-            _ => None,
-        }))
-        .expect("máy chủ");
-        let luot = async |ma, cho| {
-            let (_, bc) = trong_luot(async { bao_phuc_vu("tai-khoan-a") }).await;
-            ghi(&st, "module-gia", bc, ma, cho).await;
-        };
-        let kho = d.join(REL_TAI_KHOAN_DA_LUU);
-        std::fs::create_dir_all(kho.parent().expect("thư mục")).expect("tạo");
-        std::fs::write(&kho, b"hong").expect("ghi");
-        luot(429, Some(9000)).await;
-        assert!(doc_so_luong_dung(&d).is_empty());
-        std::fs::remove_file(&kho).expect("xoá");
-        let id = ma_tai_khoan("tai-khoan-a", "");
-        let ban = json!({"id": id, "module_id": "module-gia", "email": "tai-khoan-a", "mat_khau": ""});
-        ghi_kho_tai_khoan(&st.cau_hinh, &Map::from_iter([(id.clone(), ban)])).expect("lưu kho");
-        // Sổ không đọc được (đường dẫn là thư mục).
-        std::fs::create_dir(d.join(REL_LUONG_DUNG)).expect("tạo");
-        luot(200, None).await;
-        std::fs::remove_dir(d.join(REL_LUONG_DUNG)).expect("xoá");
-        let truoc = unix_now_secs();
-        luot(429, Some(60)).await;
-        let so = doc_so_luong_dung(&d);
-        let cong = |k: &str| so[&id]["ngay"].as_object().expect("ngày").values().filter_map(|o| o[k].as_u64()).sum::<u64>();
-        assert_eq!((cong("luot"), cong("loi_han_muc")), (1, 2));
-        let den = so[&id]["het_han_muc_den"].as_i64().expect("mốc");
-        assert!((truoc + 60..truoc + 120).contains(&den), "mốc của thông báo mới nhất, không phải của dòng ghi bù");
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[tokio::test]
-    async fn ghi_bu_mot_lan_va_de_dong_moi_cho_lo_sau() {
-        use crate::api_tai_khoan::kho_tk::{REL_TAI_KHOAN_DA_LUU, ghi_kho_tai_khoan, ma_tai_khoan};
-        let d = tam();
-        let st = AppState::moi(crate::cau_hinh::CauHinh::tu_tra_cuu(|k| match k {
-            "WEB2API_DATA" => Some(d.to_string_lossy().into_owned()),
-            "WEB2API_ADMIN_KEY" => Some("khoa-quan-tri-gia-kiem-thu-0000000001".to_owned()),
-            _ => None,
-        }))
-        .expect("máy chủ");
-        let luot = async |ma, cho| {
-            let (_, bc) = trong_luot(async {
-                bao_phuc_vu_voi_token("tai-khoan-gia", Token { vao: 3, ra: 2 });
-            }).await;
-            ghi(&st, "module-gia", bc, ma, cho).await;
-        };
-        let kho = d.join(REL_TAI_KHOAN_DA_LUU);
-        std::fs::create_dir_all(kho.parent().expect("thư mục")).expect("tạo");
-        std::fs::write(&kho, b"hong").expect("ghi");
-        luot(429, Some(9000)).await;
-        for _ in 0..100 {
-            luot(200, None).await;
-        }
-        assert!(doc_so_luong_dung(&d).is_empty());
-        std::fs::remove_file(&kho).expect("xoá");
-        let id = ma_tai_khoan("tai-khoan-gia", "");
-        let ban = json!({"id": id, "module_id": "module-gia", "email": "tai-khoan-gia", "mat_khau": ""});
-        ghi_kho_tai_khoan(&st.cau_hinh, &Map::from_iter([(id.clone(), ban)])).expect("lưu kho");
-
-        // Một dòng đến ngay khi công bố sổ, trước lúc nhả khoá lượt ghi.
-        let moi = DongCho {
-            goc: d.clone(),
-            module_id: "module-gia".to_owned(),
-            email: "tai-khoan-gia".to_owned(),
-            ma: 200,
-            hoi_sau: None,
-            token: Token { vao: 11, ra: 7 },
-            luc: unix_now_secs(),
-        };
-        *THU_CONG_BO.lock().expect("khoá thử") = Some((d.clone(), 0, Some(moi)));
-        let truoc = unix_now_secs();
-        luot(429, Some(60)).await;
-        let sau = unix_now_secs();
-        assert_eq!(THU_CONG_BO.lock().expect("khoá thử").as_ref().expect("đếm").1, 1);
-        let tong = |so: &Map<String, Value>, k: &str| {
-            so[&id]["ngay"].as_object().expect("ngày").values().filter_map(|o| o[k].as_u64()).sum::<u64>()
-        };
-        let so = doc_so_luong_dung(&d);
-        assert_eq!((tong(&so, "luot"), tong(&so, "loi_han_muc")), (100, 2));
-        assert_eq!((tong(&so, "token_vao"), tong(&so, "token_ra")), (306, 204));
-        let den = so[&id]["het_han_muc_den"].as_i64().expect("mốc");
-        assert!((truoc + 60..=sau + 60).contains(&den));
-
-        luot(200, None).await;
-        assert_eq!(THU_CONG_BO.lock().expect("khoá thử").take().expect("đếm").1, 2);
-        let so = doc_so_luong_dung(&d);
-        assert_eq!((tong(&so, "luot"), tong(&so, "loi_han_muc")), (102, 2));
-        assert_eq!((tong(&so, "token_vao"), tong(&so, "token_ra")), (320, 213));
-        assert_eq!(so[&id]["het_han_muc_den"], json!(den));
         let _ = std::fs::remove_dir_all(&d);
     }
 

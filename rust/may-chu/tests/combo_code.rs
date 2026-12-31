@@ -157,6 +157,233 @@ fn cac_luot(so: &So) -> Vec<Value> {
     so.lock().expect("khoá").clone()
 }
 
+const HAN_COMBO: std::time::Duration = std::time::Duration::from_secs(4);
+
+// Đặt hạn trong tiến trình riêng để không ảnh hưởng các bài chạy song song.
+fn chay_voi_han_ngan() -> bool {
+    let bien = "WEB2API_COMBO_TOI_DA_GIAY";
+    let giay = HAN_COMBO.as_secs().to_string();
+    if std::env::var(bien).ok().as_ref() == Some(&giay) {
+        return true;
+    }
+    let ket_qua = std::process::Command::new(std::env::current_exe().expect("tệp chạy bài thử"))
+        .arg("--exact")
+        .arg(std::thread::current().name().expect("tên bài thử"))
+        .env(bien, giay)
+        .status()
+        .expect("chạy bài thử với hạn ngắn");
+    assert!(ket_qua.success());
+    false
+}
+
+fn tra_cham(v: &Value, cho: Option<std::time::Duration>) -> Response {
+    let (dau, than) = phan_hoi(v, Ok("Đã chờ".into())).into_parts();
+    let dong = futures_util::stream::once(async move {
+        match cho {
+            Some(cho) => tokio::time::sleep(cho).await,
+            None => std::future::pending::<()>().await,
+        }
+        to_bytes(than, usize::MAX).await
+    });
+    Response::from_parts(dau, Body::from_stream(dong))
+}
+
+async fn dung_combo_thuong(
+    buoc: Value,
+    kich_ban: impl Fn(usize, &Value) -> Response + Send + Sync + 'static,
+) -> (Tam, AppState, So) {
+    let (tam, st, so, _) = dung_phan_hoi(nhom(), kich_ban).await;
+    let (ma, v) = qt(&st, "PUT", DUONG, json!({"buoc":buoc,"nhom":null})).await;
+    assert!(matches!(ma, 200 | 201), "{ma} {v}");
+    so.lock().expect("khoá").clear();
+    (tam, st, so)
+}
+
+#[tokio::test]
+async fn buoc_dau_treo_thi_sang_buoc_ke() {
+    if !chay_voi_han_ngan() {
+        return;
+    }
+    let (_tam, st, so) = dung_combo_thuong(
+        json!([{"model":"grok-api/m-viet"},{"model":"grok-api/m-viet2"}]),
+        |_, v| match model(v) {
+            "m-viet" => tra_cham(v, None),
+            "m-viet2" => phan_hoi(v, Ok("Bước thứ hai".into())),
+            m => panic!("Model ngoài kịch bản: {m}"),
+        },
+    ).await;
+    let bat_dau = std::time::Instant::now();
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("Thử dự phòng")).await;
+    let da_cho = bat_dau.elapsed();
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "Bước thứ hai");
+    assert!(da_cho < HAN_COMBO, "Đã chờ {da_cho:?}");
+    let luot = cac_luot(&so);
+    assert_eq!(luot.iter().map(model).collect::<Vec<_>>(), ["m-viet", "m-viet2"]);
+}
+
+#[tokio::test]
+async fn hai_buoc_treo_khong_vuot_han_chung() {
+    if !chay_voi_han_ngan() {
+        return;
+    }
+    let (_tam, st, so) = dung_combo_thuong(
+        json!([{"model":"grok-api/m-viet"},{"model":"grok-api/m-viet2"}]),
+        |_, v| tra_cham(v, None),
+    ).await;
+    let bat_dau = std::time::Instant::now();
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("Thử quá giờ")).await;
+    let da_cho = bat_dau.elapsed();
+    assert_eq!(ma, 504, "{v}");
+    assert_eq!(v["error"]["code"], "combo_timeout");
+    assert!(da_cho <= HAN_COMBO + std::time::Duration::from_secs(1), "Đã chờ {da_cho:?}");
+    let luot = cac_luot(&so);
+    assert_eq!(luot.iter().map(model).collect::<Vec<_>>(), ["m-viet", "m-viet2"]);
+}
+
+#[tokio::test]
+async fn combo_mot_buoc_duoc_cho_hon_nua_han_chung() {
+    if !chay_voi_han_ngan() {
+        return;
+    }
+    let (_tam, st, so) = dung_combo_thuong(
+        json!([{"model":"grok-api/m-viet"}]),
+        |_, v| tra_cham(v, Some(HAN_COMBO * 3 / 4)),
+    ).await;
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("Thử bước chậm")).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "Đã chờ");
+    assert_eq!(cac_luot(&so).len(), 1);
+}
+
+#[tokio::test]
+async fn combo_code_ai_ke_hoach_treo_thi_ai_ke_lam_thay() {
+    if !chay_voi_han_ngan() {
+        return;
+    }
+    let mut n = nhom();
+    n["ke_hoach"] = json!(["grok-api/m-viet2", "grok-api/m-kh"]);
+    let (_tam, st, so, _) = dung_phan_hoi(n, |i, v| {
+        if model(v) == "m-viet2" {
+            return tra_cham(v, None);
+        }
+        phan_hoi(v, mac_dinh(i, v))
+    }).await;
+    let (ma, v) = qt(&st, "POST", "/v1/chat/completions", hoi("Viết hàm tính tổng")).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["choices"][0]["message"]["content"], "Bản viết");
+    let luot = cac_luot(&so);
+    let ds = luot.iter().map(model).collect::<Vec<_>>();
+    assert!(ds.starts_with(&["m-viet2", "m-kh"]), "{ds:?}");
+    assert!(ds.contains(&"m-viet"), "{ds:?}");
+    assert!(ds.contains(&"m-kiem"), "{ds:?}");
+}
+
+#[tokio::test]
+async fn mot_model_mot_muc_qua_chat_va_combo() {
+    let (_tam, st, so, _) = dung(nhom(), |_, _| Ok("Đã nhận".into())).await;
+    let dir = &st.cau_hinh.data_dir;
+    let ghi_so = |them_muc: bool| {
+        let mut ds = json!({
+            "m-low":{}, "m-medium":{}, "m-high":{},
+            "don-high":{}, "thuong":{}
+        });
+        if them_muc {
+            ds["m-xhigh"] = json!({});
+        }
+        std::fs::write(
+            dir.join("model_so.json"),
+            json!({"phien":1,"modules":{"grok-api":ds}}).to_string(),
+        ).expect("ghi sổ model");
+    };
+    let ghi_cai_dat = |cd: Value| {
+        std::fs::write(
+            dir.join("model.json"),
+            json!({"grok-api":cd}).to_string(),
+        ).expect("ghi cài đặt model");
+    };
+
+    async fn thu(st: &AppState, so: &So, gui: &str, nhan: Option<&str>) {
+        so.lock().expect("khoá").clear();
+        let mut than = hoi("Thử mức");
+        than["model"] = json!(gui);
+        let (ma, v) = qt(st, "POST", "/v1/chat/completions", than).await;
+        let luot = cac_luot(so);
+        if let Some(nhan) = nhan {
+            assert_eq!(ma, 200, "{gui}: {v}");
+            assert_eq!(luot.len(), 1, "{gui}");
+            assert_eq!(model(&luot[0]), nhan, "{gui}");
+        } else {
+            assert_eq!(ma, 404, "{gui}: {v}");
+            assert_eq!(v["error"]["code"], "model_not_found", "{gui}: {v}");
+            assert_eq!(v["error"]["type"], "not_found_error", "{gui}: {v}");
+            assert!(
+                v["error"]["message"].as_str().is_some_and(|tin| {
+                    tin.contains("đã tắt trong Hệ thống → AI (xem GET /v1/models).")
+                }),
+                "{gui}: {v}"
+            );
+            assert!(luot.is_empty(), "{gui}");
+        }
+    }
+
+    ghi_so(true);
+    ghi_cai_dat(json!({"tat":[],"mac_dinh":{}}));
+    for (gui, nhan) in [
+        ("grok-api/m-low", "m-low"),
+        ("grok-api/m", "m-high"),
+        ("grok-api/don-high", "don-high"),
+        ("grok-api/thuong", "thuong"),
+    ] {
+        thu(&st, &so, gui, Some(nhan)).await;
+    }
+
+    ghi_cai_dat(json!({"tat":["grok-api/m-low"]}));
+    thu(&st, &so, "grok-api/m-low", None).await;
+    ghi_cai_dat(json!({"mac_dinh":{"chat":"grok-api/m-low"}}));
+    thu(&st, &so, "grok-api/m", Some("m-low")).await;
+    ghi_cai_dat(json!({"tat":["grok-api/m-high"]}));
+    thu(&st, &so, "grok-api/m", Some("m-xhigh")).await;
+    ghi_cai_dat(json!({"tat":[
+        "grok-api/m-low","grok-api/m-medium","grok-api/m-high","grok-api/m-xhigh"
+    ]}));
+    thu(&st, &so, "grok-api/m", None).await;
+    thu(&st, &so, "grok-api/m-high", None).await;
+
+    ghi_so(false);
+    ghi_cai_dat(json!({"tat":[],"mac_dinh":{},"muc":{"m":"medium"}}));
+    thu(&st, &so, "grok-api/m", Some("m-medium")).await;
+    thu(&st, &so, "grok-api/m-high", Some("m-medium")).await;
+    let (ma, v) = qt(&st, "PUT", DUONG, json!({
+        "buoc":[{"model":"grok-api/m-high"}],
+        "nhom":null
+    })).await;
+    assert!(matches!(ma, 200 | 201), "{ma} {v}");
+    thu(&st, &so, "combo/ma", Some("m-medium")).await;
+
+    ghi_so(true);
+    thu(&st, &so, "grok-api/m", Some("m-medium")).await;
+    thu(&st, &so, "grok-api/m-xhigh", Some("m-medium")).await;
+    ghi_so(false);
+    ghi_cai_dat(json!({"tat":["grok-api/m"],"muc":{"m":"medium"}}));
+    thu(&st, &so, "grok-api/m", None).await;
+    thu(&st, &so, "grok-api/m-high", None).await;
+    ghi_so(true);
+    thu(&st, &so, "grok-api/m", None).await;
+    thu(&st, &so, "grok-api/m-xhigh", None).await;
+
+    // Lưu danh sách tắt từ trang quản trị không được làm mất mức đã chọn.
+    ghi_cai_dat(json!({"tat":["grok-api/m-low"],"muc":{"m":"medium"}}));
+    let (ma, v) = qt(&st, "PUT", "/api/modules/grok-api/model", json!({"tat":[]})).await;
+    assert_eq!(ma, 200, "{v}");
+    let luu: Value = serde_json::from_slice(
+        &std::fs::read(dir.join("model.json")).expect("đọc cài đặt"),
+    ).expect("cài đặt JSON");
+    assert_eq!(luu["grok-api"]["muc"], json!({"m":"medium"}));
+    thu(&st, &so, "grok-api/m", Some("m-medium")).await;
+    thu(&st, &so, "grok-api/m-high", Some("m-medium")).await;
+}
+
 fn thu_tu(so: &So) -> Vec<String> {
     cac_luot(so).iter().map(|v| model(v).to_owned()).collect()
 }
@@ -844,16 +1071,9 @@ async fn dat_ky_nang(st: &AppState, ten: &str, chu: &str, bat: bool) {
 
 async fn dat_ky_nang_mo_ta(st: &AppState, ten: &str, mo_ta: &str, chu: &str, bat: bool) {
     let tep = format!("---\nname: {ten}\ndescription: {mo_ta}\n---\n{chu}\n");
-    let duong = format!("/api/ky-nang/{ten}");
-    // Cập nhật phải kèm băm của bản đã đọc; tạo mới thì không gửi trường này.
-    let (ma_cu, cu) = qt(st, "GET", &duong, Value::Null).await;
-    let mut than = json!({"noi_dung": tep, "bat": bat});
-    if ma_cu == 200 {
-        than["sha256_cu"] = cu["sha256"].clone();
-    } else {
-        assert_eq!(ma_cu, 404, "{cu}");
-    }
-    let (ma, v) = qt(st, "PUT", &duong, than).await;
+    let (ma, v) = qt(st, "PUT", &format!("/api/ky-nang/{ten}"), json!({
+        "noi_dung":tep, "bat":bat
+    })).await;
     assert_eq!(ma, 200, "{v}");
 }
 

@@ -258,6 +258,35 @@ fn dap_an_cua(c: &Value) -> Vec<String> {
     }
 }
 
+/// Mã hiệu dụng của từng câu: mã ghi sẵn, thiếu thì q theo thứ tự.
+fn ma_cau(ds: &[Value]) -> Vec<String> {
+    ds.iter().enumerate().map(|(i, c)| c["id"].as_str().filter(|s| !s.trim().is_empty()).map_or_else(|| format!("q{}", i + 1), str::to_string)).collect()
+}
+
+/// Mã câu bị trùng, kể cả chỉ khác chữ hoa thường.
+fn ma_trung(ds: &[Value]) -> Option<String> {
+    let mut da = std::collections::HashSet::new();
+    ma_cau(ds).into_iter().find(|m| !da.insert(m.to_ascii_lowercase()))
+}
+
+/// Đề cũ và đề mới dùng cùng quy tắc so mã với bài làm.
+fn kiem_ma_cau(de: &Value) -> Result<(), String> {
+    let ds = de["cau_hoi"].as_array().filter(|d| !d.is_empty()).or_else(|| de["questions"].as_array());
+    if ds.is_some_and(|d| ma_trung(d).is_some()) {
+        return Err("Mã câu bị trùng. Mỗi câu cần một mã riêng.".into());
+    }
+    Ok(())
+}
+
+/// Câu AI thiếu «dap_an» bị bỏ khi đọc; thiếu câu so với yêu cầu thì ghi chú phải nói rõ, không lặng lẽ đưa đề ngắn.
+fn ghi_chu_de_ai(co: usize, can: usize) -> String {
+    if co < can {
+        format!("Đề do AI soạn, chỉ có {co} câu thay vì {can} câu yêu cầu. Thầy cô xem lại đề và đáp án trước khi dùng.")
+    } else {
+        "Đề do AI soạn. Thầy cô xem lại đề và đáp án trước khi dùng.".to_string()
+    }
+}
+
 fn cau_json(i: usize, c: &Cau) -> Value {
     json!({"id": format!("q{}", i + 1), "de_bai": c.de, "goi_y_dap_an": c.dap.first().map_or("", String::as_str), "dap_an": c.dap, "tu_luan": c.dap.is_empty()})
 }
@@ -350,8 +379,8 @@ impl GiaoVien {
         if cau.len() < so {
             match self.soan_de(nguoi, &json!({"lop": lop, "mon": m.ten, "chu_de": chu_de, "so_cau": so, "do_kho": ten_kho})).await {
                 Ok((ds, md)) => {
+                    ghi_chu = Some(ghi_chu_de_ai(ds.len(), so));
                     (cau, nguon, model) = (ds, "ai", md);
-                    ghi_chu = Some("Đề do AI soạn. Thầy cô xem lại đề và đáp án trước khi dùng.".to_string());
                 }
                 Err(e) if cau.is_empty() => return Err(e),
                 Err(_) => ghi_chu = Some(format!("Ngân hàng chỉ có {} câu cho chủ đề này.", cau.len())),
@@ -421,16 +450,16 @@ impl GiaoVien {
     async fn cham_de(&self, nguoi: &str, ts: &ThamSo) -> Kq {
         let id = chu(ts, "quiz_id");
         let de = self.doc_tep(nguoi, "de", id)?;
+        kiem_ma_cau(&de)?;
         let ds = de["cau_hoi"].as_array().filter(|d| !d.is_empty()).or_else(|| de["questions"].as_array()).filter(|d| !d.is_empty()).ok_or("Đề này không có câu nào.")?;
         let lop = de["lop"].as_u64().or_else(|| de["grade"].as_u64()).and_then(|l| u8::try_from(l).ok()).filter(|l| (1..=12).contains(l)).unwrap_or(5);
         let m = mon(de["mon"].as_str().or_else(|| de["subject"].as_str()).unwrap_or("toan"), lop);
         let tra_loi = ts.get("answers").and_then(Value::as_object).ok_or("Thiếu bài làm.")?;
         let mut viec = Vec::new();
-        for (i, c) in ds.iter().enumerate() {
-            let ma = c["id"].as_str().map_or_else(|| format!("q{}", i + 1), str::to_string);
+        for (c, ma) in ds.iter().zip(ma_cau(ds)) {
             let bai = tra_loi.iter().find(|(k, _)| k.eq_ignore_ascii_case(&ma)).map(|(_, v)| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
             if bai.chars().count() > BAI_TOI_DA {
-                return Err(format!("Bài làm câu {ma} dài hơn {BAI_TOI_DA} ký tự."));
+                return Err(format!("Bài làm câu {} dài hơn {BAI_TOI_DA} ký tự.", viec.len() + 1));
             }
             viec.push((ma, sach_dong(c["de_bai"].as_str().or_else(|| c["prompt"].as_str()).unwrap_or(""), DE_TOI_DA), dap_an_cua(c), bai));
         }
@@ -597,6 +626,7 @@ impl GiaoVien {
                 if !hop || de.to_string().len() > TEP_DE_TOI_DA {
                     return Err(format!("«de» phải có «cau_hoi» là danh sách 1 đến {CAU_TOI_DA} câu, mỗi câu có «de_bai»."));
                 }
+                kiem_ma_cau(de)?;
                 self.ghi_tep(nguoi, "de", id, de, DE_MOI_NGUOI)?;
                 Ok(json!({"ok": true, "quiz_id": id}))
             }
@@ -640,9 +670,13 @@ fn doc_de_ai(chu: &str) -> Vec<Cau> {
     let v = json_trong_cau(&json!({"content": chu})).unwrap_or_default();
     v["cau"].as_array().into_iter().flatten().filter_map(|c| {
         let de = sach_dong(c["de"].as_str()?.trim(), DE_TOI_DA);
-        let mot = c["dap_an"].as_str().map(|s| vec![json!(s)]);
-        let dap = c["dap_an"].as_array().cloned().or(mot)?.iter().filter_map(Value::as_str).map(|d| sach(d, 300)).filter(|d| !d.is_empty()).take(5).collect();
-        (!de.is_empty()).then_some(Cau { de, dap })
+        let mot = (c["dap_an"].is_string() || c["dap_an"].is_number()).then(|| vec![c["dap_an"].clone()]);
+        let goc = c["dap_an"].as_array().cloned().or(mot)?;
+        // Đáp án số thành chuỗi; danh sách có đáp án mà không đọc được cái nào thì bỏ câu, không giữ thành tự luận.
+        let co_dap = !goc.is_empty();
+        let dap: Vec<String> = goc.iter().filter_map(|v| v.as_str().map(str::to_string).or_else(|| v.as_number().map(ToString::to_string)))
+            .map(|d| sach(&d, 300)).filter(|d| !d.is_empty()).take(5).collect();
+        (!de.is_empty() && (!co_dap || !dap.is_empty())).then_some(Cau { de, dap })
     }).collect()
 }
 
@@ -793,5 +827,31 @@ mod tests {
             assert!(doc_barem(&sai).is_err(), "{sai}");
         }
         assert_eq!(doc_barem(&Value::Null).map(|b| b.len()), Ok(1));
+    }
+
+    #[test]
+    fn sua_g068_giao_vien() {
+        // A3: mã trùng kể cả khác hoa thường bị nhận ra.
+        let ds = json!([{"id": "q1", "de_bai": "a"}, {"id": "Q1", "de_bai": "b"}]);
+        let ds = ds.as_array().expect("danh sách");
+        assert_eq!(ma_trung(ds).as_deref(), Some("Q1"));
+    }
+
+    #[test]
+    fn de_ai_thieu_cau_thi_ghi_chu_noi_ro() {
+        assert!(ghi_chu_de_ai(3, 5).contains("chỉ có 3 câu thay vì 5 câu"));
+        assert!(!ghi_chu_de_ai(5, 5).contains("chỉ có"));
+        // Câu thiếu hẳn «dap_an» bị bỏ, nên số câu còn lại là số phải báo.
+        let ds = doc_de_ai(r#"{"cau": [{"de": "Một", "dap_an": ["1"]}, {"de": "Hai"}]}"#);
+        assert_eq!(ds.len(), 1);
+    }
+
+    #[test]
+    fn dap_an_so_va_cau_tu_luan() {
+        // A7: đáp án số thành chuỗi; đáp án không đọc được thì bỏ câu; tự luận rỗng vẫn giữ.
+        let ds = doc_de_ai(r#"{"cau": [{"de": "2 + 2 bằng bao nhiêu?", "dap_an": [4]}, {"de": "Hỏng", "dap_an": [true]}, {"de": "Viết đoạn văn", "dap_an": []}]}"#);
+        assert_eq!(ds.len(), 2);
+        assert_eq!(ds[0].dap, ["4"]);
+        assert!(ds[1].dap.is_empty());
     }
 }
