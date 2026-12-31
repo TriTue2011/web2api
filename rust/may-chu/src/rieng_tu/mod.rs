@@ -135,6 +135,12 @@ fn ghi_nhan_san(v: &Value, bang: &mut Bang) {
 
 /// Giá trị mẫu cũng phải dùng số thay thế hợp lệ trong khuôn chứa nó.
 fn ghi_khuon(khuon: &Value, bang: &mut Bang, duong: &Duong) {
+    ghi_khuon_trong(khuon, khuon, bang, duong, &mut Vec::new());
+}
+
+/// `$defs`/`definitions` không tự ghi đường ở gốc: chỉ ghi khi có `$ref` dùng tới,
+/// tại đúng đường của nơi dùng. `dang` giữ các tham chiếu đang mở để vòng tự trỏ dừng lại.
+fn ghi_khuon_trong(khuon: &Value, goc: &Value, bang: &mut Bang, duong: &Duong, dang: &mut Vec<(String, Duong)>) {
     let Some(o) = khuon.as_object() else { return };
     for (k, x) in o {
         match k.as_str() {
@@ -144,30 +150,61 @@ fn ghi_khuon(khuon: &Value, bang: &mut Bang, duong: &Duong) {
                     bang.ghi_gioi_han(muc, khuon, duong);
                 }
             }
-            "properties" | "$defs" | "definitions" | "dependentSchemas" | "patternProperties" => {
-                for (ten, muc) in x.as_object().into_iter().flatten() {
-                    if k == "properties" {
-                        ghi_khuon(muc, bang, &duong.con(ten));
-                    } else {
-                        ghi_khuon(muc, bang, duong);
+            "$ref" => {
+                // Trần độ sâu cho khuôn đệ quy: mỗi vòng đệ quy đường lại dài thêm nên không tự trùng.
+                if let Some(tham) = x.as_str()
+                    && dang.len() < 32
+                    && !dang.contains(&(tham.to_owned(), duong.clone()))
+                    && let Some(duong_dan) = tham.strip_prefix('#')
+                {
+                    // Giải mã mảnh URI trước khi tra JSON Pointer, như lúc che tham chiếu.
+                    let b = duong_dan.as_bytes();
+                    let mut byte = Vec::new();
+                    let mut i = 0;
+                    while i < b.len() {
+                        if b[i] == b'%' && i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()
+                            && let Ok(n) = u8::from_str_radix(&duong_dan[i + 1..i + 3], 16)
+                        {
+                            byte.push(n);
+                            i += 3;
+                        } else {
+                            byte.push(b[i]);
+                            i += 1;
+                        }
                     }
+                    if let Some(dich) = goc.pointer(&String::from_utf8_lossy(&byte)) {
+                        dang.push((tham.to_owned(), duong.clone()));
+                        ghi_khuon_trong(dich, goc, bang, duong, dang);
+                        dang.pop();
+                    }
+                }
+            }
+            "$defs" | "definitions" => {}
+            "properties" => {
+                for (ten, muc) in x.as_object().into_iter().flatten() {
+                    ghi_khuon_trong(muc, goc, bang, &duong.con(ten), dang);
+                }
+            }
+            "dependentSchemas" | "patternProperties" => {
+                for (_, muc) in x.as_object().into_iter().flatten() {
+                    ghi_khuon_trong(muc, goc, bang, duong, dang);
                 }
             }
             "items" | "prefixItems" => {
                 if let Some(ds) = x.as_array() {
                     for (i, muc) in ds.iter().enumerate() {
-                        ghi_khuon(muc, bang, &duong.muc(Some(i)));
+                        ghi_khuon_trong(muc, goc, bang, &duong.muc(Some(i)), dang);
                     }
                 } else {
-                    ghi_khuon(x, bang, &duong.muc(None));
+                    ghi_khuon_trong(x, goc, bang, &duong.muc(None), dang);
                 }
             }
             "allOf" | "anyOf" | "oneOf" => {
                 for muc in x.as_array().into_iter().flatten() {
-                    ghi_khuon(muc, bang, duong);
+                    ghi_khuon_trong(muc, goc, bang, duong, dang);
                 }
             }
-            "additionalProperties" | "contains" | "not" | "if" | "then" | "else" => ghi_khuon(x, bang, duong),
+            "additionalProperties" | "contains" | "not" | "if" | "then" | "else" => ghi_khuon_trong(x, goc, bang, duong, dang),
             _ => {}
         }
     }
@@ -254,33 +291,73 @@ fn che_tham_chieu(s: &str, bang: &mut Bang) -> String {
     ma
 }
 
+/// Hằng số của chính nút và các nhánh tổ hợp áp lên cùng một giá trị.
+fn gom_hang_so(v: &Value, ra: &mut Vec<Value>) {
+    if let Some(x) = v.get("const") {
+        ra.push(x.clone());
+    }
+    ra.extend(v["enum"].as_array().into_iter().flatten().cloned());
+    for k in ["allOf", "anyOf", "oneOf"] {
+        for muc in v[k].as_array().into_iter().flatten() {
+            gom_hang_so(muc, ra);
+        }
+    }
+}
+
+/// Bỏ ràng buộc chuỗi mà nhãn thay thế không thoả, kể cả trong nhánh tổ hợp của nút.
+fn no_rang_buoc(v: &mut Value, chu: &[String]) {
+    if chu.is_empty() {
+        return;
+    }
+    let bo_mau = v["pattern"].as_str().is_some_and(|mau| {
+        regex::Regex::new(mau).map_or(true, |r| chu.iter().any(|s| !r.is_match(s)))
+    });
+    let bo_ngan = v["minLength"].as_u64().is_some_and(|n| chu.iter().any(|s| (s.chars().count() as u64) < n));
+    let bo_dai = v["maxLength"].as_u64().is_some_and(|n| chu.iter().any(|s| (s.chars().count() as u64) > n));
+    if let Some(o) = v.as_object_mut() {
+        // Nhãn không phải email, ngày, uuid… nên `format` cũ không còn giá trị nào thoả cùng hằng số.
+        o.remove("format");
+        if bo_mau {
+            o.remove("pattern");
+        }
+        if bo_ngan {
+            o.remove("minLength");
+        }
+        if bo_dai {
+            o.remove("maxLength");
+        }
+    }
+    for k in ["allOf", "anyOf", "oneOf"] {
+        if let Some(ds) = v.get_mut(k).and_then(Value::as_array_mut) {
+            for muc in ds {
+                no_rang_buoc(muc, chu);
+            }
+        }
+    }
+}
+
 /// Giữ các ràng buộc còn chấp nhận được giá trị sau khi che.
 fn che_khuon(v: &mut Value, bang: &mut Bang) {
-    let cu = v.get("const").cloned();
-    let ds = v.get("enum").cloned();
+    let mut truoc = Vec::new();
+    gom_hang_so(v, &mut truoc);
     let ngan = v.get("minLength").cloned();
     let dai = v.get("maxLength").cloned();
     che_nut_khuon(v, bang);
-    if cu.as_ref() == v.get("const") && ds.as_ref() == v.get("enum") {
+    let mut sau = Vec::new();
+    gom_hang_so(v, &mut sau);
+    if truoc == sau {
         return;
     }
-    let chu: Vec<&str> = v.get("const").into_iter()
-        .chain(v["enum"].as_array().into_iter().flatten())
-        .filter_map(Value::as_str).collect();
+    let chu: Vec<String> = sau.iter().filter_map(Value::as_str).map(str::to_owned).collect();
     let giu_ngan = ngan.as_ref().and_then(Value::as_u64).is_some_and(|n| chu.iter().all(|s| s.chars().count() as u64 >= n));
     let giu_dai = dai.as_ref().and_then(Value::as_u64).is_some_and(|n| chu.iter().all(|s| s.chars().count() as u64 <= n));
-    let bo_mau = !chu.is_empty() && v["pattern"].as_str().is_some_and(|mau| {
-        regex::Regex::new(mau).map_or(true, |r| chu.iter().any(|s| !r.is_match(s)))
-    });
+    no_rang_buoc(v, &chu);
     if let Some(o) = v.as_object_mut() {
         if giu_ngan && let Some(n) = ngan {
             o.insert("minLength".into(), n);
         }
         if giu_dai && let Some(n) = dai {
             o.insert("maxLength".into(), n);
-        }
-        if bo_mau {
-            o.remove("pattern");
         }
     }
 }

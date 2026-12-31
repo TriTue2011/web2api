@@ -1222,6 +1222,64 @@ mod tests {
     }
 
     #[test]
+    fn rang_buoc_trong_nhanh_to_hop_khong_chan_nhan_thay_the() {
+        let thu = concat!("hop-gia", "@", "thu.invalid");
+        let chat = json!({"pattern": "^.+@.+$", "format": "email", "minLength": 100, "maxLength": 3});
+        let khuon = json!({"type": "object", "properties": {
+            "thu": {"type": "string", "const": thu, "format": "email",
+                "allOf": [chat.clone(), {"pattern": "^.+$", "maxLength": 30}],
+                "anyOf": [chat.clone()], "oneOf": [chat]},
+            "chon": {"type": "string", "enum": [thu], "format": "email",
+                "allOf": [{"pattern": "^.+@.+$", "format": "email", "minLength": 100}]}
+        }});
+        let (_, _, gui) = loc_co_khuon("{}", khuon, &[]);
+        assert!(!gui.to_string().contains(thu));
+        for ten in ["thu", "chon"] {
+            let muc = &gui["properties"][ten];
+            assert!(muc.get("format").is_none(), "{ten}: {muc}");
+            for k in ["allOf", "anyOf", "oneOf"] {
+                for nhanh in muc[k].as_array().into_iter().flatten() {
+                    for rang in ["pattern", "format", "minLength", "maxLength"] {
+                        if nhanh.get(rang).is_some() {
+                            // Nhánh còn giữ ràng buộc phải là nhánh nhãn vẫn thoả.
+                            assert_eq!(nhanh["pattern"], "^.+$", "{ten}/{k}: {nhanh}");
+                            assert_eq!(nhanh["maxLength"], 30, "{ten}/{k}: {nhanh}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(gui["properties"]["thu"]["allOf"][1]["pattern"], "^.+$");
+        assert_eq!(gui["properties"]["thu"]["allOf"][1]["maxLength"], 30);
+    }
+
+    #[test]
+    fn hang_so_trong_defs_ghi_duong_o_noi_dung_va_vong_tham_chieu_dung() {
+        let khuon = json!({"type": "object",
+            "$defs": {
+                "ma_goc": {"type": "integer", "const": 246813},
+                "vong": {"$ref": "#/$defs/vong2"},
+                "vong2": {"$ref": "#/$defs/vong"},
+                "tu": {"$ref": "#/$defs/tu"}
+            },
+            "definitions": {"ma_lap": {"$ref": "#/$defs/ma_goc"}},
+            "properties": {
+                "ma": {"$ref": "#/$defs/ma_goc"},
+                "lap": {"$ref": "#/definitions/ma_lap"},
+                "gia": {"type": "integer"},
+                "vong": {"$ref": "#/$defs/vong"},
+                "tu": {"$ref": "#/$defs/tu"}
+            }});
+        let (b, _, gui) = loc_co_khuon("{}", khuon, &["246813"]);
+        assert!(!gui.to_string().contains("246813"));
+        let so = gui["$defs"]["ma_goc"]["const"].clone();
+        assert!(so.is_number());
+        assert_ne!(so, 246813);
+        let tra = json!({"ma": so, "lap": so, "gia": so});
+        assert_eq!(dien_doi_so(&b, &tra), json!({"ma": 246813, "lap": 246813, "gia": so}));
+    }
+
+    #[test]
     fn so_rieng_trong_gia_tri_mac_dinh_va_vi_du_duoc_che() {
         let khuon = json!({"type": "object", "properties": {
             "ma": {"type": "integer", "default": 246813, "example": 246813}

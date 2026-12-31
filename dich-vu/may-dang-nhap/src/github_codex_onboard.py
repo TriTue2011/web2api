@@ -4,6 +4,7 @@ import hashlib
 import html
 import imaplib
 import email
+import email.message
 import re
 import time
 import email.utils
