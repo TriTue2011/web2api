@@ -3622,7 +3622,6 @@ fn ds_muc_so(raw: &[Value]) -> Vec<kho::MucModelSo> {
         .filter_map(|item| {
             let id = item.get("id")?.as_str()?;
             Some(kho::MucModelSo {
-                muc: Vec::new(),
                 id: id
                     .split_once('/')
                     .map_or(id, |(_, ngan)| ngan)

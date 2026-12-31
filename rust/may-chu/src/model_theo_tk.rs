@@ -81,7 +81,7 @@ mod tests {
     use super::*;
 
     fn ds(ten: &[&str]) -> Vec<ThongTinModel> {
-        ten.iter().map(|t| ThongTinModel { id: t.to_string(), nhan: None, kha_nang: vec!["chat".into()], muc: vec![] }).collect()
+        ten.iter().map(|t| ThongTinModel { id: t.to_string(), nhan: None, kha_nang: vec!["chat".into()] }).collect()
     }
 
     #[test]

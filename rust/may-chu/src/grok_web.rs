@@ -705,7 +705,7 @@ impl NhaCungCapChat for GrokWeb {
         if tt.ds.is_empty() {
             return Vec::new();
         }
-        let m = |id: &str, nhan: &str, kn: &str| ThongTinModel { id: id.into(), nhan: Some(nhan.into()), kha_nang: vec![kn.into()], muc: vec![] };
+        let m = |id: &str, nhan: &str, kn: &str| ThongTinModel { id: id.into(), nhan: Some(nhan.into()), kha_nang: vec![kn.into()] };
         // Phiên thiếu mã người dùng chỉ vẽ được: không công bố model chat sẽ luôn trả 503.
         if tt.ds.iter().all(|t| t.nguoi.is_empty()) {
             return vec![m("grok/imagine", "Grok Imagine", ANH)];

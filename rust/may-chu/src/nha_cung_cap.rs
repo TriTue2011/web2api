@@ -42,8 +42,6 @@ pub struct ThongTinModel {
     pub id: String,
     pub nhan: Option<String>,
     pub kha_nang: Vec<String>,
-    /// Các mức suy nghĩ model nhận qua `reasoning_effort`; trống là không chọn được mức.
-    pub muc: Vec<String>,
 }
 
 /// Kết quả trả về của một lượt chat qua nhà cung cấp dựng sẵn.
@@ -423,27 +421,17 @@ impl SoNhaCungCap {
             }
             snap.dang_chay.insert(id.clone());
 
-            let dang_co = ncc.danh_sach_models();
-            let so = snap.model_so.entry(id.clone()).or_insert_with(|| {
-                dang_co
-                    .iter()
+            snap.model_so.entry(id.clone()).or_insert_with(|| {
+                ncc.danh_sach_models()
+                    .into_iter()
                     .map(|m| MucModelSo {
-                        id: m.id.clone(),
-                        nhan: m.nhan.clone(),
-                        kha_nang: Some(m.kha_nang.clone()),
-                        muc: Vec::new(),
+                        id: m.id,
+                        nhan: m.nhan,
+                        kha_nang: Some(m.kha_nang),
                         con: true,
                     })
                     .collect()
             });
-            // Sổ có thể đọc từ đĩa, nên mức luôn lấy theo model đang có.
-            let tien_to = format!("{}/", ncc.tien_to());
-            let ngan = |m: &str| m.strip_prefix(tien_to.as_str()).unwrap_or(m).to_string();
-            for m in so {
-                if let Some(co) = dang_co.iter().find(|co| ngan(&co.id) == ngan(&m.id)) {
-                    m.muc.clone_from(&co.muc);
-                }
-            }
         }
     }
 }

@@ -174,9 +174,6 @@ fn noi_chu(khoi: &mut Vec<Value>, text: &str, cach: &str) {
     }
 }
 
-/// Các mức suy nghĩ Grok CLI nhận, dùng chung cho kiểm `reasoning_effort` và công bố ở `/v1/models`.
-const MUC_SUY_NGHI: [&str; 4] = ["low", "medium", "high", "xhigh"];
-
 /// CLI nhận một lời nhắn mỗi phiên, nên cả cuộc trò chuyện của khách gộp thành một lời nhắn có ghi vai.
 fn doc_yeu_cau(than: &Value) -> Result<YeuCau, LoiApi> {
     let sai = |t: &str| loi(400, format!("{TEN}: {t}"), "invalid_request");
@@ -194,12 +191,11 @@ fn doc_yeu_cau(than: &Value) -> Result<YeuCau, LoiApi> {
     }
     // Suy nghĩ tính vào hạn mức, nên khách không nói gì thì dùng mức thấp nhất.
     let suy_nghi = match than["reasoning_effort"].as_str() {
-        None | Some("none" | "minimal") => MUC_SUY_NGHI[0],
-        Some("max") => MUC_SUY_NGHI[3],
-        Some(muc) => match MUC_SUY_NGHI.iter().find(|m| **m == muc) {
-            Some(muc) => muc,
-            None => return Err(sai("«reasoning_effort» là low, medium, high hoặc xhigh")),
-        },
+        None | Some("none" | "minimal" | "low") => "low",
+        Some("medium") => "medium",
+        Some("high") => "high",
+        Some("xhigh" | "max") => "xhigh",
+        Some(_) => return Err(sai("«reasoning_effort» là low, medium, high hoặc xhigh")),
     };
     let tin = than["messages"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| sai("thiếu «messages»"))?;
     // Giữ đúng thứ tự chữ/ảnh và ranh giới từng lượt.
@@ -1045,7 +1041,7 @@ fn doc_models(phien: &Value) -> Vec<ThongTinModel> {
     let ds = phien["models"]["availableModels"].as_array().into_iter().flatten();
     ds.filter_map(|m| {
         let id = m["modelId"].as_str()?;
-        Some(ThongTinModel { id: format!("{ID}/{id}"), nhan: m["name"].as_str().map(str::to_string), kha_nang: vec!["chat".into()], muc: MUC_SUY_NGHI.map(String::from).to_vec() })
+        Some(ThongTinModel { id: format!("{ID}/{id}"), nhan: m["name"].as_str().map(str::to_string), kha_nang: vec!["chat".into()] })
     })
     .collect()
 }

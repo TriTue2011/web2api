@@ -109,8 +109,6 @@ pub struct MucModelSo {
     pub id: String,
     pub nhan: Option<String>,
     pub kha_nang: Option<Vec<String>>,
-    /// Mức suy nghĩ model nhận qua `reasoning_effort`, lấy từ nhà cung cấp đang chạy; tệp sổ không ghi.
-    pub muc: Vec<String>,
     pub con: bool,
 }
 
@@ -1633,7 +1631,6 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     });
                     list.push(MucModelSo {
                         id: mid.clone(),
-                        muc: Vec::new(),
                         nhan,
                         kha_nang,
                         con,
@@ -1658,7 +1655,6 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                         });
                         list.push(MucModelSo {
                             id: mid.to_string(),
-                            muc: Vec::new(),
                             nhan,
                             kha_nang,
                             con,

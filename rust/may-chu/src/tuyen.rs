@@ -200,9 +200,6 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             if let Some(ref nhan) = muc.nhan {
                 obj.insert("nhan".to_string(), Value::String(nhan.clone()));
             }
-            if !muc.muc.is_empty() {
-                obj.insert("muc".to_string(), Value::from(muc.muc.clone()));
-            }
             if mac_dinh_ids.contains(full_id.as_str()) {
                 obj.insert("mac_dinh".to_string(), Value::Bool(true));
             }

@@ -910,7 +910,6 @@ impl NhaCungCapChat for MetaAi {
             id: id.into(),
             nhan: Some(nhan.into()),
             kha_nang: kn.iter().map(|k| (*k).to_string()).collect(),
-            muc: vec![],
         };
         vec![
             m("meta-ai/fast", "Meta AI (nhanh)", &[CHAT]),

@@ -798,7 +798,7 @@ impl NhaCungCapChat for ClaudeWeb {
         }
         ds.insert(0, ("auto".into(), "Tự chọn".into()));
         ds.into_iter()
-            .map(|(m, ten)| ThongTinModel { id: format!("{TIEN_TO}/{m}"), nhan: Some(ten), kha_nang: vec!["chat".into()], muc: vec![] })
+            .map(|(m, ten)| ThongTinModel { id: format!("{TIEN_TO}/{m}"), nhan: Some(ten), kha_nang: vec!["chat".into()] })
             .collect()
     }
 

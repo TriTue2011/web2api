@@ -771,8 +771,8 @@ impl NhaCungCapChat for MuseWeb {
             return Vec::new();
         }
         vec![
-            ThongTinModel { id: MODEL.into(), nhan: Some(TEN.into()), kha_nang: vec![CHAT.into()], muc: vec![] },
-            ThongTinModel { id: MODEL_ANH.into(), nhan: Some("Vẽ và sửa ảnh".into()), kha_nang: vec![ANH.into(), "anh_sua".into()], muc: vec![] },
+            ThongTinModel { id: MODEL.into(), nhan: Some(TEN.into()), kha_nang: vec![CHAT.into()] },
+            ThongTinModel { id: MODEL_ANH.into(), nhan: Some("Vẽ và sửa ảnh".into()), kha_nang: vec![ANH.into(), "anh_sua".into()] },
         ]
     }
 
