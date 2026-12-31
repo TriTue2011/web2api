@@ -2360,38 +2360,93 @@ pub fn thu_muc_cho_duyet(data_dir: &Path, id: &str) -> Result<PathBuf, String> {
 // ──────────────────────── Thống kê phiên (chỉ-đọc) ────────────────────────
 
 pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Value {
+    // Chỉ thư mục chưa có mới là «chưa có phiên nào»; lỗi truy cập phải báo ra,
+    // không giả lập tổng bằng 0.
+    let loi_kho = |loi: &str| {
+        json!({
+            "tong": 0_u64,
+            "can_dang_nhap": 0_u64,
+            "loi": loi,
+            "chi_tiet": "Không đọc được kho phiên.",
+        })
+    };
     let goc_phien = match duong_an_toan_trong_goc(&cau_hinh.data_dir, "bi_mat/phien") {
         Ok(p) => p,
-        Err(_) => return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 }),
+        Err(_) => return loi_kho("khong_doc_duoc"),
     };
-    let Ok(mods) = fs::read_dir(&goc_phien) else {
-        return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 });
+    let mods = match fs::read_dir(&goc_phien) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 });
+        }
+        Err(_) => return loi_kho("khong_doc_duoc"),
     };
     let now = unix_now_secs();
     let mut tong = 0_u64;
     let mut can_dang_nhap = 0_u64;
+    // Đếm riêng hai loại lỗi, không phụ thuộc thứ tự duyệt thư mục.
+    let mut loi: Option<(&str, String)> = None;
+    let mut loi_duyet = 0_u64;
+    let mut loi_tep = 0_u64;
+    let mut ghi_loi = |loi: &mut Option<(&str, String)>, ma: &'static str, _: String| {
+        if ma == "khong_doc_duoc" {
+            loi_duyet += 1;
+        } else {
+            loi_tep += 1;
+        }
+        let ma = if loi_duyet != 0 { "khong_doc_duoc" } else { "khoa_hong" };
+        *loi = Some((ma, format!("Lỗi duyệt kho phiên: {loi_duyet}. Tệp phiên không đọc được: {loi_tep}.")));
+    };
 
-    for mod_entry in mods.flatten() {
-        let Ok(ft) = mod_entry.file_type() else {
-            continue;
+    for mod_entry in mods {
+        let mod_entry = match mod_entry {
+            Ok(e) => e,
+            Err(_) => {
+                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
+                continue;
+            }
+        };
+        let ft = match mod_entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => {
+                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
+                continue;
+            }
         };
         if !ft.is_dir() || ft.is_symlink() {
             continue;
         }
         let Some(mod_name) = mod_entry.file_name().to_str().map(str::to_string) else {
+            ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
             continue;
         };
-        let Ok(files) = fs::read_dir(mod_entry.path()) else {
-            continue;
-        };
-        for f_entry in files.flatten() {
-            let Ok(fft) = f_entry.file_type() else {
+        let files = match fs::read_dir(mod_entry.path()) {
+            Ok(f) => f,
+            Err(_) => {
+                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
                 continue;
+            }
+        };
+        for f_entry in files {
+            let f_entry = match f_entry {
+                Ok(e) => e,
+                Err(_) => {
+                    ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
+                    continue;
+                }
+            };
+            let fft = match f_entry.file_type() {
+                Ok(ft) => ft,
+                Err(_) => {
+                    ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
+                    continue;
+                }
             };
             if !fft.is_file() || fft.is_symlink() {
                 continue;
             }
             let Some(fname) = f_entry.file_name().to_str().map(str::to_string) else {
+                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
                 continue;
             };
             if !fname.ends_with(".json") {
@@ -2402,12 +2457,8 @@ pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Valu
                 Ok(Some(v)) => v,
                 Ok(None) => continue,
                 Err(e) => {
-                    return json!({
-                        "tong": 0_u64,
-                        "can_dang_nhap": 0_u64,
-                        "loi": "khoa_hong",
-                        "chi_tiet": e,
-                    });
+                    ghi_loi(&mut loi, "khoa_hong", e);
+                    continue;
                 }
             };
             tong = tong.saturating_add(1_u64);
@@ -2425,7 +2476,12 @@ pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Valu
         }
     }
 
-    json!({ "tong": tong, "can_dang_nhap": can_dang_nhap })
+    let mut kq = json!({ "tong": tong, "can_dang_nhap": can_dang_nhap });
+    if let Some((ma, chi_tiet)) = loi {
+        kq["loi"] = json!(ma);
+        kq["chi_tiet"] = json!(chi_tiet);
+    }
+    kq
 }
 
 // ──────────────────────── Đồ thị & kế hoạch phụ thuộc ────────────────────────
@@ -2590,10 +2646,38 @@ pub fn ke_hoach_cai(
             dep != id && !catalog.contains_key(dep)
         })
         .collect();
+    // Đồ thị vẫn vẽ được cạnh tới module lạ, nhưng kế hoạch cài thì không thể gồm thứ không nguồn nào có.
+    if let Some(thieu) = ke_hoach.iter().find(|dep| !map.contains_key(*dep)) {
+        return Err(LoiApi::new(
+            409_u16,
+            format!("Module «{id}» cần module «{thieu}» nhưng không nguồn nào có module này."),
+            Some("invalid_request_error"),
+            Some("thieu_phu_thuoc"),
+        ));
+    }
     let da_du = ke_hoach.is_empty();
     Ok(json!({
         "id": id,
         "ke_hoach": ke_hoach,
         "da_du": da_du,
     }))
+}
+
+#[cfg(test)]
+mod kiem_ke_hoach_cai {
+    use super::*;
+
+    #[test]
+    fn phu_thuoc_khong_nguon_nao_co_thi_bao_ro_thieu_gi() {
+        let git = [
+            json!({"id": "mod-a", "can_module": ["mod-b"]}),
+            json!({"id": "mod-b", "can_module": []}),
+            json!({"id": "mod-c", "can_module": ["mod-la"]}),
+        ];
+        let kq = ke_hoach_cai("mod-a", &BTreeMap::new(), &git).expect("đủ nguồn");
+        assert_eq!(kq["ke_hoach"], json!(["mod-b"]));
+        let loi = ke_hoach_cai("mod-c", &BTreeMap::new(), &git).expect_err("mod-la không có ở đâu");
+        assert_eq!((loi.ma, loi.code.as_deref()), (409, Some("thieu_phu_thuoc")));
+        assert!(loi.thong_diep.contains("mod-la"));
+    }
 }
