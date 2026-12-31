@@ -212,7 +212,10 @@ impl ThoiTiet {
             ("timezone", "auto"),
         ]).await?;
         let (n, d) = (&v["current"], &v["daily"]);
-        let ds = d["time"].as_array().filter(|ds| !ds.is_empty() && ds.len() >= so_ngay && n["temperature_2m"].is_number()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng hoặc thiếu ngày dự báo.")?;
+        let du_mang = ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "snowfall_sum", "wind_gusts_10m_max"]
+            .iter()
+            .all(|k| d[*k].as_array().is_some_and(|a| a.len() >= so_ngay));
+        let ds = d["time"].as_array().filter(|ds| !ds.is_empty() && ds.len() >= so_ngay && du_mang && n["temperature_2m"].is_number()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng hoặc thiếu ngày dự báo.")?;
         let mut muc = vec![(
             format!("Bây giờ: {}, {}°C, cảm giác {}°C", troi(n["weather_code"].as_i64()), tron(&n["temperature_2m"]), tron(&n["apparent_temperature"])),
             format!("Độ ẩm {}%, gió {} km/h, giật {} km/h", tron(&n["relative_humidity_2m"]), tron(&n["wind_speed_10m"]), tron(&n["wind_gusts_10m"])),
@@ -279,10 +282,17 @@ mod tests {
                     Json(json!({}))
                 }
             }))
-            .route("/v1/forecast", get(|| async {
+            .route("/v1/forecast", get(|u: axum::http::Uri| async move {
+                // Vĩ độ 17: mảng số liệu ngắn hơn mảng ngày.
+                if u.query().is_some_and(|q| q.contains("latitude=17")) {
+                    return Json(json!({"current": {"temperature_2m": -3}, "daily": {
+                        "time": ["2026-01-02"], "weather_code": [73], "temperature_2m_min": [-5], "temperature_2m_max": [],
+                        "precipitation_probability_max": [90], "precipitation_sum": [5], "snowfall_sum": [2], "wind_gusts_10m_max": [12]
+                    }}));
+                }
                 Json(json!({"current": {"temperature_2m": -3}, "daily": {
                     "time": ["2026-01-02"], "weather_code": [73], "temperature_2m_min": [-5], "temperature_2m_max": [-1],
-                    "precipitation_probability_max": [90], "precipitation_sum": [5], "wind_gusts_10m_max": [12]
+                    "precipitation_probability_max": [90], "precipitation_sum": [5], "snowfall_sum": [2], "wind_gusts_10m_max": [12]
                 }}))
             }));
         let viec = tokio::spawn(async move { axum::serve(may, app).await.expect("phục vụ máy giả") });
@@ -335,5 +345,13 @@ mod tests {
         assert!(chu.contains("tuyết") && chu.contains("lượng giáng thuỷ 5 mm"));
         assert!(chu.contains("Khả năng có giáng thuỷ 90%"));
         assert!(!chu.contains("lượng mưa") && !chu.contains("Khả năng mưa"));
+    }
+
+    #[tokio::test]
+    async fn mang_so_lieu_ngan_hon_mang_ngay_thi_bao_loi() {
+        let (nguon, viec) = nguon_gia().await;
+        let kq = nguon.xem("17, 16", 1).await;
+        viec.abort();
+        assert!(kq.is_err(), "{kq:?}");
     }
 }

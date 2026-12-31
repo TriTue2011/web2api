@@ -558,7 +558,8 @@ impl Mqtt {
                         continue;
                     }
                 };
-                ma = ma.checked_add(1).unwrap_or(3);
+                // Không dùng lại mã còn lệnh chờ: xác nhận đến muộn sẽ đánh thức nhầm lệnh mới.
+                ma = ma_goi_tiep(ma, &khoa(&cho)).ok_or_else(|| LoiNoi::mang("máy chủ MQTT hết mã gói trống"))?;
                 let goi = match viec {
                     Some(ViecGui::DangKy(ds)) => mqtt_day::goi_dang_ky(ma, &ds),
                     Some(ViecGui::Lenh(l)) => {
@@ -685,8 +686,7 @@ impl Mqtt {
         ds.into_iter()
             .zip(&ma)
             .map(|((nguon, mut d), m)| {
-                let chu = format!("{:x}", Sha256::digest(nguon.as_bytes()));
-                let dung_chu = !trung.contains(m) && so.chu_ma.get(m) == Some(&chu);
+                let dung_chu = dung_ma_tran(&so.chu_ma, m, &nguon);
                 let duoi = if dung_chu { String::new() } else { format!("_{}", hex4(&nguon)) };
                 d.id = format!("{}.{m}{duoi}", self.tien_to);
                 d
@@ -805,6 +805,35 @@ fn manh_ma(s: &str) -> String {
 
 fn hex4(s: &str) -> String {
     Sha256::digest(s.as_bytes())[..4].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Nguồn đã giữ mã trần từ lúc chưa trùng thì giữ nguyên mã ấy khi tên trùng xuất hiện sau.
+fn dung_ma_tran(chu_ma: &BTreeMap<String, String>, m: &str, nguon: &str) -> bool {
+    chu_ma.get(m).is_some_and(|chu| *chu == format!("{:x}", Sha256::digest(nguon.as_bytes())))
+}
+
+/// Mã gói kế tiếp chưa có lệnh đang chờ xác nhận; hết mã trống thì `None` để đóng phiên thay vì ghi đè lệnh cũ.
+fn ma_goi_tiep(mut ma: u16, cho: &HashMap<u16, oneshot::Sender<()>>) -> Option<u16> {
+    for _ in 3..=u16::MAX {
+        ma = ma.checked_add(1).unwrap_or(3);
+        if !cho.contains_key(&ma) {
+            return Some(ma);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn ma_tran_o_lai_voi_nguon_den_truoc_va_ma_goi_khong_de_lenh_dang_cho() {
+    let mut chu_ma = BTreeMap::new();
+    chu_ma.insert("den_bep".to_string(), format!("{:x}", Sha256::digest(b"chu-de/mot")));
+    assert!(dung_ma_tran(&chu_ma, "den_bep", "chu-de/mot"));
+    assert!(!dung_ma_tran(&chu_ma, "den_bep", "chu-de/hai"));
+    let (gui, _nhan) = oneshot::channel();
+    let cho = HashMap::from([(3, gui)]);
+    assert_eq!(ma_goi_tiep(2, &cho), Some(4));
+    assert_eq!(ma_goi_tiep(u16::MAX, &HashMap::new()), Some(3));
 }
 
 /// Thiết bị còn nối không. Chưa nghe gì về việc này thì coi là còn.

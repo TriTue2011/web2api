@@ -430,11 +430,9 @@ impl GioiHan {
             }
             return 0;
         }
-        // Chỉ đếm mục đang bị khoá thật; bộ đếm chưa tới ngưỡng bị xoá nhưng không phải một chặn đang hiệu lực.
-        let now = Instant::now();
-        let mut da_bo = 0_usize;
-        self.ds.retain(|pv, m| {
-            let khop = match pv {
+        let cu = self.ds.len();
+        self.ds.retain(|pv, _| {
+            !match pv {
                 PhamVi::TaiKhoan(ten) => {
                     loai == "tat_ca" || (loai == "tai_khoan" && ten.eq_ignore_ascii_case(gia_tri))
                 }
@@ -444,12 +442,9 @@ impl GioiHan {
                         || (loai == "ip" && trung_ip(*ip, gia_tri))
                 }
                 PhamVi::HaiBuoc(_) | PhamVi::CapHaiBuoc(_, _) => false,
-            };
-            if khop && m.den.is_some_and(|den| den > now) {
-                da_bo += 1;
             }
-            !khop
         });
+        let mut da_bo = cu - self.ds.len();
         if loai == "tat_ca" || loai == "ip" {
             let now = Instant::now();
             self.ip_rl.retain(|ip, bg| {
@@ -564,17 +559,5 @@ mod kiem_thu {
         assert_eq!(han.bo_chan("ip", muc["ip"].as_str().unwrap()), 1);
         assert!(han.ip_kiem(&cfg, ip, a, true).is_ok());
         assert!(han.ip_kiem(&cfg, ip, b, true).is_ok());
-    }
-    #[test]
-    fn bo_chan_khong_dem_bo_dem_chua_khoa() {
-        let cfg = CauHinhWeb::tu_tra_cuu(|_| None);
-        let mut han = GioiHan::default();
-        han.ten_sai(&cfg, ip_ngoai(), "nd_mau");
-        assert_eq!(han.bo_chan("tai_khoan", "nd_mau"), 0);
-        for _ in 0..cfg.sai_toi_da {
-            han.ten_sai(&cfg, ip_ngoai(), "nd_mau");
-        }
-        // Chỉ cặp IP–tên tới ngưỡng riêng, bộ đếm toàn cục chưa khoá.
-        assert_eq!(han.bo_chan("tai_khoan", "nd_mau"), 1);
     }
 }

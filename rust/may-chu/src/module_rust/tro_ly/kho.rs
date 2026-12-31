@@ -766,17 +766,15 @@ impl Kho {
     /// Thêm một nhắc. `None`: người này đã đủ số nhắc đang chờ.
     pub fn them_hen(&self, h: &Hen, luc: i64) -> Kq<Option<i64>> {
         let c = self.mo()?;
-        let co: i64 = c.query_row("SELECT COUNT(*) FROM hen WHERE nguoi = ?1", [&h.nguoi], |r| r.get(0)).map_err(hong)?;
-        if co >= HEN_MOI_NGUOI {
-            return Ok(None);
-        }
         let noi_dung = sach(&an_bi_mat(&h.noi_dung).replace(['\n', '\r'], " "), HEN_DAI);
-        c.execute(
-            "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc],
-        )
-        .map_err(hong)?;
-        Ok(Some(c.last_insert_rowid()))
+        // Đếm và chèn trong một câu lệnh: hai lượt chồng nhau không cùng lọt qua trần.
+        let them = c
+            .execute(
+                "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc)                  SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11                  WHERE (SELECT COUNT(*) FROM hen WHERE nguoi = ?1) < ?12",
+                params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc, HEN_MOI_NGUOI as i64],
+            )
+            .map_err(hong)?;
+        Ok((them > 0).then(|| c.last_insert_rowid()))
     }
 
     /// Bỏ nhắc số `id` của đúng người này; trả nội dung đã bỏ.
@@ -965,7 +963,9 @@ impl Kho {
         let nho = Self::hang(&c, "SELECT id, chu, tu_rut, luc FROM nho WHERE nguoi = ?1 ORDER BY id DESC", [nguoi], |r| {
             Ok(json!({"ma": format!("{}{}", super::giao_thuc::MA_NHO, r.get::<_, i64>(0)?), "dieu": r.get::<_, String>(1)?, "tu_rut": r.get::<_, bool>(2)?, "luc": r.get::<_, i64>(3)?}))
         })?;
-        let bai = Self::hang(&c, "SELECT cau, bai FROM bai_hoc WHERE nguoi = ?1 ORDER BY id DESC LIMIT 50", [nguoi], |r| Ok(json!({"cau": r.get::<_, String>(0)?, "bai_hoc": r.get::<_, String>(1)?})))?;
+        // Bài quá hạn giữ không hiện nữa, cùng mốc với đường đọc bài học cho AI.
+        let han = crate::thoi_gian::unix_now_secs() - BAI_HOC_NGAY * 86_400;
+        let bai = Self::hang(&c, &format!("SELECT cau, bai FROM bai_hoc WHERE nguoi = ?1 AND luc > {han} ORDER BY id DESC LIMIT 50"), [nguoi], |r| Ok(json!({"cau": r.get::<_, String>(0)?, "bai_hoc": r.get::<_, String>(1)?})))?;
         let so_tin: i64 = c.query_row("SELECT COUNT(*) FROM tin WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
         // Sổ lỗi không ra đây: sổ mang mã thiết bị người này có thể không còn được thấy.
         let hen: Vec<Value> = self.cac_hen(nguoi)?.into_iter().map(|h| json!({"ma": format!("{}{}", super::giao_thuc::MA_HEN, h.id), "noi_dung": h.noi_dung, "luc_toi": h.luc_toi, "gio_hen": h.gio_hen(), "nhac_truoc": h.truoc, "lap": h.lap})).collect();
