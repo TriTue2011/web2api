@@ -598,7 +598,7 @@ impl NhaCungCapChat for ViettelAi {
         let giay = GIAY_TO.iter().copied().take(if self.hub.is_some() { GIAY_TO_HIEN } else { 0 });
         for id in [M_DOC, M_NGHE].into_iter().chain(bien).chain(giay) {
             if !ds.iter().any(|m| m.id == id) {
-                ds.push(ThongTinModel { id: id.to_string(), nhan: None, kha_nang: vec![kha_nang_model(id).to_string()] });
+                ds.push(ThongTinModel { id: id.to_string(), nhan: None, kha_nang: vec![kha_nang_model(id).to_string()], muc: vec![] });
             }
         }
         ds

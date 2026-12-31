@@ -2516,7 +2516,17 @@ async fn api_go_module(
             .khoa_ghi
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let (catalog, _loi) = kho_module::quet_catalog(&state.cau_hinh);
+        let (catalog, loi_quet) = kho_module::quet_catalog(&state.cau_hinh);
+        // Không liệt kê được thư mục nguồn thì catalog có thể thiếu
+        // module đang cần module này: từ chối gỡ thay vì đoán.
+        if kho_module::catalog_khong_day_du(&loi_quet) {
+            return loi_resp(LoiApi::new(
+                500_u16,
+                "Không liệt kê được thư mục module nên chưa kiểm tra được phụ thuộc.".to_string(),
+                Some("server_error"),
+                Some("store_unreadable"),
+            ));
+        }
         let dang_duoc_can = tim_dang_duoc_can_boi(&catalog, &id);
         if !dang_duoc_can.is_empty() {
             return json_ma(
@@ -2532,10 +2542,10 @@ async fn api_go_module(
 
         let la_tu_xa = match tim_ban_ghi_tu_xa(&state.cau_hinh.data_dir, &id) {
             Ok(Some(_)) => true,
-            // Bản ghi đã mất nhưng còn dấu chờ xoá: dọn bí mật sót qua
-            // xoa_tu_xa trước nhánh catalog, không dấu thì đi tiếp như cũ.
-            Ok(None) => match kho_module::xoa_tu_xa(&state.cau_hinh.data_dir, &id) {
-                Ok(da_don) => da_don,
+            // Bản ghi đã mất nhưng còn dấu chờ xoá vẫn là module từ xa;
+            // chỉ xem dấu, chưa dọn, để gỡ model cài đặt trước.
+            Ok(None) => match kho_module::co_dau_cho_xoa_tu_xa(&state.cau_hinh.data_dir, &id) {
+                Ok(co_dau) => co_dau,
                 Err(e) => {
                     return loi_resp(LoiApi::new(
                         500_u16,
@@ -2555,17 +2565,36 @@ async fn api_go_module(
             }
         };
 
-        if la_tu_xa {
-            if let Err(e) = kho_module::xoa_tu_xa(&state.cau_hinh.data_dir, &id) {
+        // Xoá model cài đặt trước xoa_tu_xa: hỏng thì trả 500 và bản ghi
+        // cùng dấu chờ xoá còn nguyên để gỡ lại được. xoa_tu_xa gọi đúng
+        // một lần, false thì đi tiếp nhánh catalog như cũ.
+        let loai_go_tu_xa = if la_tu_xa {
+            if let Err(e) = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id) {
                 return loi_resp(LoiApi::new(
                     500_u16,
-                    format!("Không xoá được module từ xa: {e}"),
+                    format!("Không xoá được cấu hình model: {e}"),
                     Some("server_error"),
                     Some("store_unreadable"),
                 ));
             }
-            let _ = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id);
-            LoaiGo::TuXa
+            match kho_module::xoa_tu_xa(&state.cau_hinh.data_dir, &id) {
+                Ok(true) => Some(LoaiGo::TuXa),
+                Ok(false) => None,
+                Err(e) => {
+                    return loi_resp(LoiApi::new(
+                        500_u16,
+                        format!("Không xoá được module từ xa: {e}"),
+                        Some("server_error"),
+                        Some("store_unreadable"),
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+
+        if let Some(loai) = loai_go_tu_xa {
+            loai
         } else if let Some(muc) = catalog.get(&id) {
             if muc.nguon == "anh" {
                 let co_cau_hinh = kho::co_cau_hinh_module(&state.cau_hinh.data_dir, &id);
@@ -2577,6 +2606,16 @@ async fn api_go_module(
                         "invalid_request",
                     ));
                 }
+                // Xoá model cài đặt trước cấu hình: hỏng thì 500 và
+                // cấu hình còn nguyên để gỡ lại được.
+                if let Err(e) = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id) {
+                    return loi_resp(LoiApi::new(
+                        500_u16,
+                        format!("Không xoá được cấu hình model: {e}"),
+                        Some("server_error"),
+                        Some("store_unreadable"),
+                    ));
+                }
                 if let Err(e) = kho_module::xoa_cau_hinh_module(&state.cau_hinh.data_dir, &id) {
                     return loi_resp(LoiApi::new(
                         500_u16,
@@ -2585,7 +2624,6 @@ async fn api_go_module(
                         Some("store_unreadable"),
                     ));
                 }
-                let _ = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id);
                 LoaiGo::Anh
             } else {
                 let can_cu: Vec<String> = muc
@@ -2616,6 +2654,15 @@ async fn api_go_module(
                         Some("internal_error"),
                     ));
                 };
+                // Như hai nhánh trên: hỏng ở đây thì chưa gỡ gì, gỡ lại được.
+                if let Err(e) = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id) {
+                    return loi_resp(LoiApi::new(
+                        500_u16,
+                        format!("Không xoá được cấu hình model: {e}"),
+                        Some("server_error"),
+                        Some("store_unreadable"),
+                    ));
+                }
                 let rac = cha.join(format!(".xoa-{id}-{}", sinh_hex_ngau_nhien_8()));
                 if let Err(e) = fs::rename(&muc.thu_muc, &rac) {
                     return loi_resp(LoiApi::new(
@@ -2634,7 +2681,6 @@ async fn api_go_module(
                         Some("store_unreadable"),
                     ));
                 }
-                let _ = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id);
                 let _ = kho_module::xoa_cho_duyet(&state.cau_hinh.data_dir, &id);
 
                 let (catalog_moi, loi_moi) = kho_module::quet_catalog(&state.cau_hinh);
@@ -3622,6 +3668,7 @@ fn ds_muc_so(raw: &[Value]) -> Vec<kho::MucModelSo> {
         .filter_map(|item| {
             let id = item.get("id")?.as_str()?;
             Some(kho::MucModelSo {
+                muc: Vec::new(),
                 id: id
                     .split_once('/')
                     .map_or(id, |(_, ngan)| ngan)
@@ -4330,10 +4377,10 @@ async fn api_model_bo_sung(
             .unwrap_or_else(|e| e.into_inner());
         match kho_module::kiem_va_luu_model_bo_sung(&state.cau_hinh.data_dir, &id, &than) {
             Ok(d) => d,
-            Err(msg) => {
-                if let Err(e) = kho_module::doc_model_bo_sung(&state.cau_hinh.data_dir, &id) {
-                    return loi_resp(loi_kho_model_bo_sung(e));
-                }
+            Err(kho_module::LoiModelBoSung::Kho(e)) => {
+                return loi_resp(loi_kho_model_bo_sung(e));
+            }
+            Err(kho_module::LoiModelBoSung::YeuCau(msg)) => {
                 return loi_resp(loi_bad_request(msg, "invalid_request"));
             }
         }

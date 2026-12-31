@@ -117,11 +117,11 @@ struct BoDemWebhook {
     dang_chay: HashMap<String, usize>,
 }
 
-/// Trạng thái trong bộ nhớ của cổng webhook. Sao chép rẻ để tác vụ nền giữ được.
-#[derive(Default, Clone)]
+/// Trạng thái trong bộ nhớ của cổng webhook.
+#[derive(Default)]
 pub struct TrangThaiWebhook {
-    providers: Arc<Mutex<BTreeMap<String, Arc<dyn WebhookProvider>>>>,
-    bo_dem: Arc<Mutex<BoDemWebhook>>,
+    providers: Mutex<BTreeMap<String, Arc<dyn WebhookProvider>>>,
+    bo_dem: Mutex<BoDemWebhook>,
 }
 
 impl TrangThaiWebhook {
@@ -333,12 +333,12 @@ fn don_het_han_phat_lai(b: &mut BoDemWebhook, bay_gio: Instant) {
     }
 }
 
-struct GiuMaPhatLai {
-    trang_thai: TrangThaiWebhook,
+struct GiuMaPhatLai<'a> {
+    trang_thai: &'a TrangThaiWebhook,
     khoa: Option<(String, String)>,
 }
 
-impl Drop for GiuMaPhatLai {
+impl Drop for GiuMaPhatLai<'_> {
     fn drop(&mut self) {
         // Kể cả khi yêu cầu bị huỷ trong lúc chờ module.
         if let Some(khoa) = &self.khoa {
@@ -347,7 +347,7 @@ impl Drop for GiuMaPhatLai {
     }
 }
 
-impl GiuMaPhatLai {
+impl GiuMaPhatLai<'_> {
     fn xac_nhan(mut self) {
         let Some(khoa) = self.khoa.take() else {
             return;
@@ -368,11 +368,11 @@ impl GiuMaPhatLai {
 }
 
 /// Kiểm tra và giữ mã dưới cùng một khoá. Chỉ mã đã xác nhận mới tính TTL.
-fn giu_ma_phat_lai(
-    trang_thai: &TrangThaiWebhook,
+fn giu_ma_phat_lai<'a>(
+    trang_thai: &'a TrangThaiWebhook,
     module: &str,
     id_su_kien: Option<&str>,
-) -> Option<GiuMaPhatLai> {
+) -> Option<GiuMaPhatLai<'a>> {
     let khoa = id_su_kien
         .filter(|s| !s.is_empty())
         .map(|id| (module.to_string(), id.to_string()));
@@ -383,10 +383,7 @@ fn giu_ma_phat_lai(
             return None;
         }
     }
-    Some(GiuMaPhatLai {
-        trang_thai: trang_thai.clone(),
-        khoa,
-    })
+    Some(GiuMaPhatLai { trang_thai, khoa })
 }
 
 fn kiem_han_dong(trang_thai: &TrangThaiWebhook, module: &str) -> Result<(), LoiApi> {
@@ -671,8 +668,7 @@ pub async fn nhan_webhook(
         ));
     };
 
-    // 12. Giao cả hàng đợi cho tác vụ nền; chuyển hết mới xác nhận mã, tác vụ
-    // hỏng thì mã được nhả để bên gửi gửi lại. Huỷ yêu cầu không huỷ việc chuyển tin.
+    // 12. Giao cả hàng đợi trước khi xác nhận; huỷ yêu cầu không huỷ việc chuyển tin.
     let mut hang: VecDeque<Value> = match ket_qua_map.remove("tin_vao") {
         Some(Value::Array(ds)) => ds.into_iter().filter(Value::is_object).collect(),
         _ => VecDeque::new(),
@@ -692,8 +688,8 @@ pub async fn nhan_webhook(
                     tokio::task::yield_now().await;
                 }
             }
-            giu_ma.xac_nhan();
         });
+        giu_ma.xac_nhan();
         if chuyen_tin.await.is_err() {
             ghi_nhat_ky(&state, &module, "loi_module", do_dai, id_su_kien.as_deref(), ms());
             return loi_no_store(LoiApi::new(

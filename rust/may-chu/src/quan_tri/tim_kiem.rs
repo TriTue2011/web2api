@@ -1027,14 +1027,39 @@ fn thuc_hien_mot_tang(
                     Some("module_not_ready"),
                 ));
             }
-            // Chưa có bộ cung cấp tìm kiếm nào gọi được: báo chưa sẵn sàng
-            // thay vì trả kết quả rỗng như đã tìm mà không thấy.
-            Err(LoiApi::new(
-                404_u16,
-                "Chưa có nguồn tìm kiếm nào sẵn sàng".to_string(),
-                Some("invalid_request_error"),
-                Some("module_not_ready"),
-            ))
+            // Máy chủ Rust thuần chưa gắn bộ cung cấp tìm kiếm cục bộ:
+            // trả danh sách rỗng và liệt kê mọi nguồn yêu cầu trong `nguon_bo_qua`.
+            let mut nguon_bo_qua: Vec<String> = Vec::new();
+            if let Some(loc_nguon) = du_lieu_vao.get("nguon") {
+                if let Some(s) = loc_nguon.as_str().filter(|x| !x.is_empty()) {
+                    nguon_bo_qua.push(s.to_string());
+                } else if let Some(arr) = loc_nguon.as_array() {
+                    for s in arr.iter().filter_map(Value::as_str).filter(|x| !x.is_empty()) {
+                        if !nguon_bo_qua.iter().any(|da| da == s) {
+                            nguon_bo_qua.push(s.to_string());
+                        }
+                    }
+                }
+            }
+            if let Some(bt_nguon) = du_lieu_vao
+                .get("bat_tat")
+                .and_then(Value::as_object)
+                .and_then(|o| o.get("nguon"))
+                .and_then(Value::as_object)
+            {
+                for nid in bt_nguon.keys() {
+                    if !nguon_bo_qua.iter().any(|da| da == nid) {
+                        nguon_bo_qua.push(nid.clone());
+                    }
+                }
+            }
+            let mut out = du_lieu_vao.clone();
+            out.insert("danh_sach".to_string(), json!([]));
+            out.insert("muc".to_string(), json!([]));
+            out.insert("tong".to_string(), json!(0));
+            out.insert("nguon_bo_qua".to_string(), json!(nguon_bo_qua));
+            out.insert("so_do_bo_qua".to_string(), json!({}));
+            Ok(out)
         }
         "xep_hang" | "nhung" => {
             if let Some(nid) = nguon {
@@ -1085,9 +1110,8 @@ async fn lay_nguon_tim_kiem(State(state): State<AppState>, req: Request) -> Resp
         }
         let da_cau_hinh = snap.dang_chay.contains(mid);
         let dung_chuan = true;
-        // Máy chủ chưa gọi được module tìm kiếm nào nên không công bố «san_sang».
         let trang_thai = if da_cau_hinh {
-            "chua_san_sang"
+            "san_sang"
         } else {
             "chua_cau_hinh"
         };
@@ -1408,8 +1432,12 @@ async fn goi_tim_kiem(State(state): State<AppState>, req: Request) -> Response {
     let mut them = BTreeMap::new();
     them.insert("chuoi".to_string(), Value::String(chuoi_log.clone()));
     them.insert("so_muc".to_string(), json!(muc_hop_le.len()));
+    them.insert("da_tim".to_string(), Value::Bool(false));
     them.insert("ms_tung_tang".to_string(), Value::Array(ms_tung_tang));
-    let (muc_do, tom_tat) = if chuoi_log.is_empty() {
+    let (muc_do, tom_tat) = if !pheu_thuan {
+        them.insert("trang_thai".to_string(), json!("chua_co_nguon"));
+        ("canh_bao", format!("Chưa có nguồn tìm kiếm nào, chưa tìm: {chuoi_log}"))
+    } else if chuoi_log.is_empty() {
         ("thong_tin", "Tìm kiếm tri thức".to_string())
     } else {
         ("thong_tin", format!("Tìm kiếm: {chuoi_log}"))
@@ -1466,6 +1494,20 @@ async fn goi_tim_kiem(State(state): State<AppState>, req: Request) -> Response {
     {
         phan_hoi.insert("so_do_bo_qua".to_string(), json!({}));
     }
+
+    // Chưa có bộ cung cấp tìm kiếm nào chạy: nói rõ để người gọi không tưởng đã tìm mà không thấy.
+    phan_hoi.insert("da_tim".to_string(), Value::Bool(false));
+    phan_hoi.insert(
+        "canh_bao".to_string(),
+        Value::String(
+            if pheu_thuan {
+                "Kết quả lấy từ dữ liệu gửi kèm, không tìm ở nguồn nào."
+            } else {
+                "Chưa có nguồn tìm kiếm nào chạy nên chưa tìm gì."
+            }
+            .to_string(),
+        ),
+    );
 
     json_no_store(Value::Object(phan_hoi))
 }

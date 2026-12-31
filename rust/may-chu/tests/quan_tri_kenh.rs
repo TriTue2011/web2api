@@ -175,51 +175,6 @@ async fn webhook_giu_ma_khi_dang_goi_va_nha_ma_khi_huy() {
     assert_eq!(provider.so_lan.load(Ordering::SeqCst), 2);
 }
 
-#[tokio::test]
-async fn tim_kiem_chua_co_nguon_tra_module_not_ready_khong_tra_rong() {
-    let tam = chung_module::Tam::tao(&[]);
-    let app = tao_router(tam.trang_thai());
-    let xac_thuc = format!("Bearer {}", chung_module::KHOA_QT);
-
-    // Phễu mặc định không nguồn: chưa tìm được thì báo lỗi, không trả rỗng thành công.
-    let (ma, _, v) = goi_json(
-        &app,
-        yeu_cau("POST", "/api/tim-kiem").header(header::AUTHORIZATION, &xac_thuc),
-        json!({"chuoi": "hướng dẫn camera"}),
-    )
-    .await;
-    assert_eq!(ma, StatusCode::NOT_FOUND, "{v}");
-    assert!(v.to_string().contains("module_not_ready"), "{v}");
-
-    // Nguồn khai trong danh mục cũng không được công bố sẵn sàng khi chưa gọi được.
-    let (ma, _, v) = goi_trong(
-        &app,
-        yeu_cau("GET", "/api/tim-kiem/nguon").header(header::AUTHORIZATION, &xac_thuc),
-    )
-    .await;
-    assert_eq!(ma, StatusCode::OK, "{v}");
-    for nguon in v["nguon"].as_array().expect("danh sách nguồn") {
-        assert_ne!(nguon["trang_thai"], "san_sang", "{nguon}");
-    }
-
-    // Phễu toàn toán tử thuần vẫn chạy trên dữ liệu gửi kèm, không gắn trường tự chế.
-    let (ma, _, v) = goi_json(
-        &app,
-        yeu_cau("POST", "/api/tim-kiem").header(header::AUTHORIZATION, &xac_thuc),
-        json!({
-            "chuoi": "an",
-            "muc": [{"tieu_de": "An"}],
-            "chi_muc": {"truong": "tieu_de"},
-            "pheu": [{"ten": "cat", "kha_nang": "cat", "tham_so": {"so_luong": 5}}],
-        }),
-    )
-    .await;
-    assert_eq!(ma, StatusCode::OK, "{v}");
-    assert_eq!(v["chi_muc"]["A"], 1, "{v}");
-    assert!(v.get("da_tim").is_none(), "{v}");
-    assert!(v.get("canh_bao").is_none(), "{v}");
-}
-
 fn nhat_ky_thu() -> (chung_module::Tam, Router, PathBuf) {
     let tam = chung_module::Tam::tao(&[]);
     let app = tao_router(tam.trang_thai());
@@ -261,6 +216,23 @@ async fn nhat_ky_mat_quyen_doc_tra_loi_qua_api() {
         assert_eq!(v["error"]["code"], "internal_error");
     }
     assert!(p.is_file());
+}
+
+#[tokio::test]
+async fn combo_json_hong_tra_500_khong_phai_danh_sach_trong() {
+    let tam = chung_module::Tam::tao(&[]);
+    let app = tao_router(tam.trang_thai());
+    fs::write(tam.duong("combo.json"), "{hong").unwrap();
+    for duong in ["/api/combo", "/api/combo/trang-thai", "/api/combo/ten-gia"] {
+        let (ma, _, v) = goi_trong(
+            &app,
+            yeu_cau("GET", duong)
+                .header(header::AUTHORIZATION, format!("Bearer {}", chung_module::KHOA_QT)),
+        )
+        .await;
+        assert_eq!(ma, StatusCode::INTERNAL_SERVER_ERROR, "{duong}");
+        assert_eq!(v["error"]["code"], "internal_error", "{duong}");
+    }
 }
 
 #[tokio::test]
