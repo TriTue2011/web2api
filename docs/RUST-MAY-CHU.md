@@ -507,14 +507,13 @@ Mỗi tệp mã hoá trên đĩa tuân theo cấu trúc nhị phân chính xác 
 ### 9. Lệnh khôi phục quản trị (`src/khoi_phuc_quan_tri.rs`, bản Rust của `app/khoi_phuc_quan_tri.py`)
 
 Mất mật khẩu hoặc thiết bị 2FA của admin thì người vận hành vào máy chủ chạy
-`web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau-stdin]` hoặc
+`web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau <mật khẩu>]` hoặc
 `web2api-may-chu khoi-phuc-quan-tri tat-2fa [--ten <tên>]` (tên tệp chạy tuỳ cách đóng gói; trong container:
 `docker exec -it -u <người dùng của máy chủ> <container> <tệp chạy> khoi-phuc-quan-tri …`).
 Không có đường web tương đương (test `khong_co_duong_web_goi_toi` ghim: chỉ `main.rs` gọi tới mô-đun). Đặt lại mật khẩu
 thì bật lại tài khoản, tắt 2FA và thu hồi phiên đăng nhập web của admin đó; `tat-2fa` cũng thu hồi phiên web. Kho phiên
-hỏng thì dừng trước khi đổi gì; mật khẩu tự sinh in ra stdout một lần ngay khi đã đổi, không vào nhật ký. Muốn tự đặt mật khẩu
-thì thêm `--mat-khau-stdin` và đưa mật khẩu qua đầu vào chuẩn, không gõ vào dòng lệnh. Máy chủ và lệnh này dùng chung khoá
-tệp `.khoa-kho-web.lock`; lệnh vẫn chờ 1 giây rồi đọc lại kho, gặp bản máy chủ cũ ghi đè thì báo lỗi để chạy lại.
+hỏng thì dừng trước khi đổi gì; mật khẩu tự sinh in ra stdout một lần ngay khi đã đổi, không vào nhật ký. Khoá ghi kho chỉ
+có trong một tiến trình, nên lệnh chờ 1 giây rồi đọc lại kho: máy chủ đang chạy ghi đè cùng lúc thì báo lỗi để chạy lại.
 Mỗi lần dùng ghi một dòng kênh `quan_tri`. Mã thoát 0 xong; 2 lỗi dự kiến (sai cú pháp, không có hoặc nhiều admin mà thiếu
 `--ten`, mật khẩu yếu, không đọc được thư mục dữ liệu, bị ghi đè); 1 lỗi bất ngờ (không in được kết quả). Không chạm được:
 phiên màn hình trình duyệt từ xa (noVNC) và khoá đăng nhập sai, vì nằm trong bộ nhớ tiến trình máy chủ; lệnh nói rõ điều

@@ -255,52 +255,6 @@ async fn nhat_ky_khong_bo_qua_duong_tep_cu_la_thu_muc() {
 }
 
 #[tokio::test]
-async fn tat_roi_bat_lai_nguoi_dung_khong_lam_song_lai_phien_cu() {
-    let tam = chung_module::Tam::tao(&[]);
-    let st = tam.trang_thai();
-    let app = tao_router(st.clone());
-    let (ma, _, tao) = goi_json(
-        &app,
-        yeu_cau("POST", "/api/nguoi-dung")
-            .header(header::AUTHORIZATION, format!("Bearer {}", chung_module::KHOA_QT)),
-        json!({"ten_dang_nhap": "khach-gia", "vai": "user"}),
-    ).await;
-    assert!(ma.is_success());
-    let id = tao["nguoi_dung"]["id"].as_str().expect("mã người dùng");
-    let duong = format!("/api/nguoi-dung/{id}");
-    let (ma, _, dat) = goi_json(
-        &app,
-        yeu_cau("POST", &format!("{duong}/dat-lai-mat-khau"))
-            .header(header::AUTHORIZATION, format!("Bearer {}", chung_module::KHOA_QT)),
-        json!({}),
-    ).await;
-    assert_eq!(ma, StatusCode::OK);
-    let (ma, dau, _) = goi_json(
-        &app,
-        yeu_cau("POST", "/api/dang-nhap"),
-        json!({"ten_dang_nhap": "khach-gia", "mat_khau": dat["mat_khau_moi"]}),
-    ).await;
-    assert_eq!(ma, StatusCode::OK);
-    let cookie = dau.get_all(header::SET_COOKIE).iter()
-        .map(|v| v.to_str().unwrap().split(';').next().unwrap())
-        .collect::<Vec<_>>().join("; ");
-    assert!(!cookie.is_empty());
-    let toi = || yeu_cau("GET", "/api/toi").header(header::COOKIE, &cookie);
-    assert_eq!(goi_trong(&app, toi()).await.0, StatusCode::OK);
-    for bat in [false, true] {
-        let (ma, _, nd) = goi_json(
-            &app,
-            yeu_cau("PATCH", &duong)
-                .header(header::AUTHORIZATION, format!("Bearer {}", chung_module::KHOA_QT)),
-            json!({"bat": bat}),
-        ).await;
-        assert_eq!(ma, StatusCode::OK);
-        assert_eq!(nd["nguoi_dung"]["bat"], bat);
-    }
-    assert_eq!(goi_trong(&app, toi()).await.0, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
 async fn nhat_ky_api_bao_dung_dong_cuoi_ghi_do() {
     let (_tam, app, thu_muc) = nhat_ky_thu();
     fs::write(

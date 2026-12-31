@@ -1117,9 +1117,9 @@ impl LienKetTaiKhoan for ClaudeCli {
             .map(|t| !t.hong_phien)
     }
 
-    fn go(&self, email: &str) {
+    fn go(&self, email: &str) -> Result<(), String> {
         let email = email.trim().to_ascii_lowercase();
-        let ten = {
+        let (ten, loi) = 'khoi: {
             let mut tt = self.khoa();
             // Chỉ chuyển đang nối thành đã huỷ nối; đang đăng xuất thì
             // giữ nguyên trạng thái, gỡ lần nữa không được đổi dấu của
@@ -1135,12 +1135,14 @@ impl LienKetTaiKhoan for ClaudeCli {
             self.don_luot_het_han(&mut tt, &email);
             let mut so = tt.so.clone();
             let Some(ten) = so.remove(&email) else {
-                return;
+                break 'khoi (None, None);
             };
-            // Ghi hỏng thì vẫn gỡ khỏi vòng dùng và đăng xuất: thư mục đã xoá nên khởi động lại cũng không nạp mục cũ.
-            if !matches!(self.ghi_so(&so), Ok(true)) {
-                tracing::warn!("Claude Code: không ghi được sổ tài khoản khi gỡ");
-            }
+            // Ghi hỏng thì vẫn gỡ khỏi vòng dùng và đăng xuất, nhưng báo lỗi cho bên gọi.
+            let loi = if matches!(self.ghi_so(&so), Ok(true)) {
+                None
+            } else {
+                Some("không ghi được sổ tài khoản khi gỡ".to_string())
+            };
             tt.so = so;
             if !dang_noi {
                 // Không cho mở lại thư mục khi lệnh đăng xuất chưa xong.
@@ -1151,18 +1153,24 @@ impl LienKetTaiKhoan for ClaudeCli {
                 if t.ban {
                     t.huy_chat.notify_one();
                     self.giai_phong.notify_waiters();
-                    return;
+                    break 'khoi (None, loi);
                 }
             }
             if dang_noi {
                 // Lượt nối bị huỷ giữ quyền dọn thư mục.
                 self.giai_phong.notify_waiters();
-                return;
+                break 'khoi (None, loi);
             }
-            ten
+            (Some(ten), loi)
         };
         self.giai_phong.notify_waiters();
-        self.dang_xuat(self.goc.join(ten), email);
+        if let Some(ten) = ten {
+            self.dang_xuat(self.goc.join(ten), email);
+        }
+        match loi {
+            Some(loi) => Err(loi),
+            None => Ok(()),
+        }
     }
 
     fn tien_do(&self, email: &str) -> TienDoLienKet {
