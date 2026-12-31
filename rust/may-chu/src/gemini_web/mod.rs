@@ -308,6 +308,7 @@ fn models_cong_bo(ds: &[TaiKhoanGemini]) -> Vec<ThongTinModel> {
             id: id_day_du(&m.model_name),
             nhan: Some(m.display_name),
             kha_nang: vec!["chat".to_string()],
+            muc: vec![],
         })
         .collect()
 }
@@ -2722,8 +2723,8 @@ impl NhaCungCapChat for GeminiWebProvider {
         let mut ds = models_cong_bo(&self.loi.tai_khoan.lock().unwrap_or_else(|e| e.into_inner()));
         if !ds.is_empty() && self.loi.duong_truyen == "moi" {
             let kha_nang = vec!["anh".to_string(), "anh_sua".to_string()];
-            ds.push(ThongTinModel { id: MODEL_ANH.to_string(), nhan: Some("Vẽ và sửa ảnh".to_string()), kha_nang });
-            ds.push(ThongTinModel { id: MODEL_VIDEO.to_string(), nhan: Some("Tạo video".to_string()), kha_nang: vec![crate::tao_video::VIDEO.to_string()] });
+            ds.push(ThongTinModel { id: MODEL_ANH.to_string(), nhan: Some("Vẽ và sửa ảnh".to_string()), kha_nang, muc: vec![] });
+            ds.push(ThongTinModel { id: MODEL_VIDEO.to_string(), nhan: Some("Tạo video".to_string()), kha_nang: vec![crate::tao_video::VIDEO.to_string()], muc: vec![] });
         }
         ds
     }

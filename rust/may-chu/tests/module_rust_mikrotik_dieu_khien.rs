@@ -45,9 +45,15 @@ struct Bang {
     so: u32,
     /// Lệnh ghi đã nhận, theo thứ tự.
     ghi: Vec<Vec<String>>,
+    /// Từ chối một lần lệnh ghi khớp đường và mã dòng.
+    tu_choi: Option<(String, String)>,
+    /// Đã ghi nhưng ngắt kết nối trước khi trả lời.
+    dut_sau_ghi: Option<(String, String)>,
     /// (tài khoản, lệnh) đã nhận.
     ai: Vec<(String, String)>,
     canh_tra: &'static str,
+    /// Bộ canh cũ đổi trạng thái khi thêm bộ canh DNS mới.
+    doi_canh: Option<(String, &'static str)>,
     ipv6: &'static str,
 }
 
@@ -106,6 +112,21 @@ async fn nhan_cau(s: &mut TcpStream) -> Option<Vec<String>> {
     }
 }
 
+fn chay_canh_dns(nat: &mut [Dong], canh: &mut Dong, trang_thai: &str) {
+    canh.insert("status".into(), trang_thai.into());
+    let (lenh, tat) = match trang_thai {
+        "up" => ("up-script", "false"),
+        "down" => ("down-script", "true"),
+        _ => return,
+    };
+    let script = &canh[lenh];
+    let (_, sau) = script.split_once("find comment=\"").expect("tìm luật theo nhãn");
+    let (nhan, _) = sau.split_once('"').expect("nhãn luật DNS");
+    for h in nat.iter_mut().filter(|h| h.get("comment").is_some_and(|s| s == nhan)) {
+        h.insert("disabled".into(), tat.into());
+    }
+}
+
 fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
     let ts: Dong = c[1..].iter().filter_map(|t| t.strip_prefix('=')?.split_once('=')).map(|(k, v)| {
         // Router nhận yes/no nhưng trả lại true/false.
@@ -139,7 +160,9 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
     if viec == "print" {
         let mut ds: Vec<Dong> = bang.iter().filter(|d| loc.iter().all(|(k, v)| d.get(*k).is_some_and(|x| x == v))).cloned().collect();
         if duong == "/tool/netwatch" {
-            ds.iter_mut().for_each(|d| drop(d.insert("status".into(), canh_tra.into())));
+            for d in &mut ds {
+                d.entry("status".into()).or_insert_with(|| canh_tra.into());
+            }
         }
         if duong == "/interface/wireguard/peers" {
             ds.iter_mut().filter(|d| noi.contains(&d["interface"])).for_each(|d| drop(d.insert("last-handshake".into(), "1s".into())));
@@ -147,6 +170,10 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
         return Ok(ds);
     }
     b.ghi.push(c.to_vec());
+    if b.tu_choi.as_ref().is_some_and(|(lenh, ma)| lenh == &c[0] && ma == &id) {
+        b.tu_choi = None;
+        return Err("failure: write refused".into());
+    }
     let bang = match duong {
         "/ip/dhcp-server/lease" => &mut b.lease,
         "/ip/dhcp-server" => &mut b.may_chu,
@@ -183,9 +210,14 @@ fn xu_ly(b: &mut Bang, c: &[String]) -> Result<Vec<Dong>, String> {
                 "/ip/firewall/address-list" => &mut b.muc,
                 "/ip/firewall/nat" => &mut b.nat,
                 _ => {
-                    // Lần kiểm đầu đã chạy script: máy chủ sống thì bật các luật mang nhãn DNS.
-                    if d["comment"] == "w2a: canh may dns" && canh_tra == "up" {
-                        b.nat.iter_mut().for_each(|n| drop(n.insert("disabled".into(), "false".into())));
+                    if d.get("up-script").is_some_and(|s| s.contains("/ip/firewall/nat/find")) {
+                        chay_canh_dns(&mut b.nat, &mut d, canh_tra);
+                    }
+                    // Bộ canh cũ còn đó thì có thể đổi trạng thái ngay sau khi thêm bộ mới.
+                    if let Some((ma, trang_thai)) = b.doi_canh.clone()
+                        && let Some(cu) = b.canh.iter_mut().find(|h| h[".id"] == ma)
+                    {
+                        chay_canh_dns(&mut b.nat, cu, trang_thai);
                     }
                     &mut b.canh
                 }
@@ -218,6 +250,10 @@ async fn phuc_vu(mut s: TcpStream, r: Router) {
             let mut b = r.0.lock().expect("khoá");
             b.ai.push((ten.clone(), c[0].clone()));
             match xu_ly(&mut b, &c) {
+                Ok(_) if b.dut_sau_ghi.as_ref().is_some_and(|(lenh, ma)| lenh == &c[0] && c.contains(&format!("=.id={ma}"))) => {
+                    b.dut_sau_ghi = None;
+                    return;
+                }
                 Ok(ds) => ds.into_iter().for_each(|d| them(std::iter::once("!re".to_string()).chain(d.into_iter().map(|(k, v)| format!("={k}={v}"))).collect())),
                 Err(e) => them(vec!["!trap".into(), format!("=message={e}")]),
             }
@@ -502,6 +538,160 @@ async fn router_khong_goi_duoc_web2api_thi_chua_bat_va_chua_doi_gi() {
 }
 
 #[tokio::test]
+async fn nang_cap_chua_co_so_luat_vpn_thi_giu_duong_dang_chay() {
+    let r = Router::tao().await;
+    r.co_vpn();
+    r.b().vpn_song = vec!["hk", "sg"];
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    thuc_the(&st).await;
+    r.da_ghi();
+    let (_, v) = qt(&st, "POST", &duong("vpn_sg"), than("bat", json!({}))).await;
+    assert!(v["ok"] != true && v.to_string().contains("bật đúng luật"), "{v}");
+    assert_eq!((r.vpn("hk"), r.vpn("sg")), ((true, true), (false, false)));
+    assert!(r.da_ghi().is_empty());
+    // Quản trị chọn đúng luật một lần thì chuyển được như thường.
+    r.b().danh_dau[1].insert("disabled".into(), "false".into());
+    lam(&st, "vpn_sg", "bat", json!({})).await;
+    assert_eq!((r.vpn("hk").1, r.vpn("sg")), (false, (true, true)));
+}
+
+#[tokio::test]
+async fn dns_cu_song_lai_khong_the_bao_thay_dns_moi() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    r.b().canh_tra = "up";
+    lam(&st, "ep_dns", "bat", json!({})).await;
+    let (ma, luat) = {
+        let mut b = r.b();
+        let ma = b.canh.iter().find(|h| h.contains_key("up-script") && h["up-script"].contains("/ip/firewall/nat/find")).expect("bộ canh DNS").get(".id").unwrap().clone();
+        let mut cu = b.canh.iter().find(|h| h[".id"] == ma).unwrap().clone();
+        chay_canh_dns(&mut b.nat, &mut cu, "down");
+        let luat = b.nat.iter().filter(|h| h.get("dst-port").is_some_and(|p| p == "53")).map(|h| h[".id"].clone()).collect::<Vec<_>>();
+        assert!(!luat.is_empty());
+        *b.canh.iter_mut().find(|h| h[".id"] == ma).unwrap() = cu;
+        b.canh_tra = "down";
+        b.doi_canh = Some((ma.clone(), "up"));
+        (ma, luat)
+    };
+    assert_ne!(qt(&st, "POST", &duong("ep_dns"), than("bat", json!({}))).await.1["ok"], true);
+    let b = r.b();
+    assert!(b.canh.iter().any(|h| h[".id"] == ma && h["status"] == "up"));
+    let sau: Vec<_> = b.nat.iter().filter(|h| h.get("dst-port").is_some_and(|p| p == "53")).collect();
+    assert_eq!(sau.len(), luat.len());
+    assert!(sau.iter().all(|h| luat.contains(&h[".id"]) && h["disabled"] == "false"));
+}
+
+#[tokio::test]
+async fn thu_dns_that_bai_khong_bat_lai_luat_cu_da_tu_tat() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    r.b().canh_tra = "up";
+    lam(&st, "ep_dns", "bat", json!({})).await;
+    let (ma, luat) = {
+        let mut b = r.b();
+        let ma = b.canh.iter().find(|h| h.get("up-script").is_some_and(|s| s.contains("/ip/firewall/nat/find"))).expect("bộ canh DNS")[".id"].clone();
+        let luat = b.nat.iter().filter(|h| h.get("dst-port").is_some_and(|p| p == "53")).map(|h| h[".id"].clone()).collect::<Vec<_>>();
+        assert!(!luat.is_empty());
+        b.canh_tra = "down";
+        b.doi_canh = Some((ma.clone(), "down"));
+        (ma, luat)
+    };
+    assert_ne!(qt(&st, "POST", &duong("ep_dns"), than("bat", json!({}))).await.1["ok"], true);
+    let b = r.b();
+    assert!(b.canh.iter().any(|h| h[".id"] == ma && h["status"] == "down"));
+    let sau: Vec<_> = b.nat.iter().filter(|h| h.get("dst-port").is_some_and(|p| p == "53")).collect();
+    assert_eq!(sau.len(), luat.len());
+    assert!(sau.iter().all(|h| luat.contains(&h[".id"]) && h["disabled"] == "true"));
+}
+
+#[tokio::test]
+async fn hoi_dns_thanh_cong_nhung_ghi_luat_moi_hong_thi_giu_nguyen_bo_cu() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, "ep_dns", "bat", json!({})).await;
+    let (nat, canh) = {
+        let mut b = r.b();
+        let mut cu = b.canh[0].clone();
+        chay_canh_dns(&mut b.nat, &mut cu, "down");
+        b.canh[0] = cu;
+        assert!(!b.nat.is_empty() && b.nat.iter().all(|h| h["disabled"] == "true"));
+        b.tu_choi = Some(("/ip/firewall/nat/add".into(), String::new()));
+        (b.nat.clone(), b.canh.clone())
+    };
+    let (_, v) = qt(&st, "POST", &duong("ep_dns"), than("bat", json!({}))).await;
+    assert_ne!(v["ok"], true);
+    let mut b = r.b();
+    assert!(b.tu_choi.is_none());
+    assert_eq!(b.nat, nat);
+    assert_eq!(b.canh, canh);
+    // Máy DNS sống lại thì bộ canh cũ vẫn tự bật được đủ luật.
+    let mut cu = b.canh[0].clone();
+    chay_canh_dns(&mut b.nat, &mut cu, "up");
+    assert!(b.nat.iter().all(|h| h["disabled"] == "false"));
+}
+
+/// Bộ canh cũ và mới nhận ra luật qua cùng một nhãn, nên không được chạy song song.
+#[tokio::test]
+async fn doi_ep_dns_thi_bo_canh_cu_khong_tat_duoc_luat_moi_va_hoi_thu_khong_tat_luat_cu() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    r.b().canh_tra = "up";
+    lam(&st, "ep_dns", "bat", json!({})).await;
+    let nat = r.b().nat.clone();
+    assert!(!nat.is_empty() && nat.iter().all(|h| h["disabled"] == "false"));
+    // Hỏi thử không được: luật cũ vẫn bật.
+    r.b().canh_tra = "down";
+    assert_ne!(qt(&st, "POST", &duong("ep_dns"), than("bat", json!({}))).await.1["ok"], true);
+    assert_eq!(r.b().nat, nat);
+    // Máy DNS cũ chết đúng lúc đổi: luật mới vẫn phải bật.
+    {
+        let mut b = r.b();
+        b.canh_tra = "up";
+        b.doi_canh = Some((b.canh[0][".id"].clone(), "down"));
+        b.ghi.clear();
+    }
+    lam(&st, "ep_dns", "bat", json!({})).await;
+    let b = r.b();
+    assert_eq!((b.nat.len(), b.canh.len()), (nat.len(), 1));
+    assert!(b.nat.iter().all(|h| h["disabled"] == "false" && nat.iter().all(|c| c[".id"] != h[".id"])));
+    // Bộ canh mới xoá kết nối DNS đang mở, nên luật cũ phải mất trước lúc đó.
+    let vt = |duong: &str| b.ghi.iter().rposition(|c| c[0] == duong).expect("có lệnh");
+    assert!(vt("/ip/firewall/nat/remove") < vt("/tool/netwatch/add"));
+}
+
+#[tokio::test]
+async fn khong_xoa_duoc_luat_dns_cu_thi_giu_bo_canh_cu() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    r.b().canh_tra = "up";
+    lam(&st, "ep_dns", "bat", json!({})).await;
+    let (ma, luat) = {
+        let mut b = r.b();
+        let ma = b.canh.iter().find(|h| h.get("up-script").is_some_and(|s| s.contains("/ip/firewall/nat/find"))).expect("bộ canh DNS")[".id"].clone();
+        let luat = b.nat.iter().find(|h| h.get("action").is_some_and(|s| s == "dst-nat") && h.get("dst-port").is_some_and(|p| p == "53")).expect("luật chuyển DNS")[".id"].clone();
+        b.tu_choi = Some(("/ip/firewall/nat/remove".into(), luat.clone()));
+        (ma, luat)
+    };
+    assert_ne!(qt(&st, "POST", &duong("ep_dns"), than("bat", json!({}))).await.1["ok"], true);
+    let b = r.b();
+    assert!(b.tu_choi.is_none());
+    assert!(b.nat.iter().any(|h| h[".id"] == luat));
+    assert!(b.canh.iter().any(|h| h[".id"] == ma));
+}
+
+#[tokio::test]
 async fn nhom_may_theo_toc_do_chung_va_giu_quyen_ra_mang() {
     let r = Router::tao().await;
     let tam = tao_kho();
@@ -552,6 +742,141 @@ async fn nhom_may_theo_toc_do_chung_va_giu_quyen_ra_mang() {
     assert!(rieng(LA).0.starts_with("w2a-quen,w2a-n-nho,w2a-han-") && !rieng(LA).0.ends_with("w2a-han-1000"), "{:?}", rieng(LA));
     lam(&st, LA, "xep_nhom", json!({"nhom": "Người nhà"})).await;
     assert_eq!(rieng(LA), ("w2a-quen,w2a-n-nha".into(), String::new()));
+}
+
+#[tokio::test]
+async fn tat_cho_duyet_thi_may_co_dau_cho_van_duoc_ra_mang() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, "cho_duyet", "bat", json!({})).await;
+    {
+        let mut b = r.b();
+        let mut h = b.lease[0].clone();
+        h.insert("mac-address".into(), "AA:00:00:00:00:09".into());
+        h.remove("address-lists");
+        h.insert("dynamic".into(), "true".into());
+        let h = b.them(h);
+        b.lease.push(h);
+    }
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    thuc_the(&st).await;
+    lam(&st, LA, "xep_nhom", json!({"nhom": "Khách"})).await;
+    assert!(!r.b().ra_mang(LA));
+    lam(&st, "cho_duyet", "tat", json!({})).await;
+    assert!(r.b().ra_mang(LA));
+    let tt = thuc_the(&st).await;
+    assert!(tt[LA]["thuoc_tinh"].to_string().contains("duoc_phep"), "{}", tt[LA]);
+    lam(&st, "cho_duyet", "bat", json!({})).await;
+    assert!(!r.b().ra_mang(LA), "không xoá dấu chờ riêng");
+}
+
+#[tokio::test]
+async fn tat_cho_duyet_do_dang_thi_dau_rieng_van_bi_chan() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, "cho_duyet", "bat", json!({})).await;
+    {
+        let mut b = r.b();
+        let cho = b.may_chu[0]["address-lists"].clone();
+        let luat = b.luat.iter().find(|h| h.get("src-address-list") == Some(&cho)).expect("luật chờ");
+        let ma = luat[".id"].clone();
+        b.lease[0].insert("address-lists".into(), cho);
+        b.lease[1].remove("address-lists");
+        b.tu_choi = Some(("/ip/firewall/filter/remove".into(), ma));
+    }
+    assert_ne!(qt(&st, "POST", &duong("cho_duyet"), than("tat", json!({}))).await.1["ok"], true);
+    {
+        let b = r.b();
+        assert!(b.tu_choi.is_none());
+        assert!(!b.ra_mang(DIEN_THOAI));
+        assert!(b.ra_mang(TIVI));
+    }
+    let tt = thuc_the(&st).await;
+    assert!(tt[DIEN_THOAI]["thuoc_tinh"].to_string().contains("cho_duyet"), "{}", tt[DIEN_THOAI]);
+    assert!(tt[TIVI]["thuoc_tinh"].to_string().contains("duoc_phep"), "{}", tt[TIVI]);
+}
+
+#[tokio::test]
+async fn bat_lai_luat_chan_phai_dung_truoc_luat_cho_qua() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, TIVI, "chan", json!({"phut": 0})).await;
+    lam(&st, TIVI, "cho_phep", json!({})).await;
+    {
+        let mut b = r.b();
+        let chan = b.luat.iter_mut().find(|h| h.get("src-address-list").is_some_and(|s| s == "w2a-chan")).expect("luật chặn");
+        chan.insert("disabled".into(), "true".into());
+        let qua = b.them(dong(&[("chain", "forward"), ("action", "accept")]));
+        b.luat.insert(0, qua);
+    }
+    lam(&st, TIVI, "chan", json!({"phut": 0})).await;
+    let b = r.b();
+    let dau = b.luat.iter().find(|h| h.get("dynamic").is_none_or(|s| s != "true")).expect("luật đầu");
+    assert_eq!(dau["action"], "reject");
+    assert_eq!(dau["src-address-list"], "w2a-chan");
+    assert!(dau.get("disabled").is_none_or(|s| s != "true"));
+    assert_eq!(b.luat.iter().filter(|h| h.get("src-address-list").is_some_and(|s| s == "w2a-chan")).count(), 1);
+}
+
+#[tokio::test]
+async fn may_khong_co_dau_rieng_chi_theo_may_chu_cua_minh() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    lam(&st, "cho_duyet", "bat", json!({})).await;
+    {
+        let mut b = r.b();
+        let s = b.them(dong(&[("name", "phu"), ("interface", "lan-phu"), ("disabled", "false")]));
+        b.may_chu.push(s);
+        b.lease[0].remove("address-lists");
+        b.lease[1].remove("address-lists");
+        b.lease[1].insert("server".into(), "phu".into());
+    }
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    let tt = thuc_the(&st).await;
+    assert!(tt[DIEN_THOAI]["thuoc_tinh"].to_string().contains("cho_duyet"), "{}", tt[DIEN_THOAI]);
+    assert!(tt[TIVI]["thuoc_tinh"].to_string().contains("duoc_phep"), "{}", tt[TIVI]);
+}
+
+#[tokio::test]
+async fn bat_cho_duyet_lai_bo_sung_may_chu_con_thieu() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    {
+        let mut b = r.b();
+        let s = b.them(dong(&[("name", "phu"), ("interface", "lan-phu"), ("disabled", "false")]));
+        b.tu_choi = Some(("/ip/dhcp-server/set".into(), s[".id"].clone()));
+        b.may_chu.push(s);
+    }
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    assert_ne!(qt(&st, "POST", &duong("cho_duyet"), than("bat", json!({}))).await.1["ok"], true);
+    {
+        let mut b = r.b();
+        assert!(b.may_chu[0].contains_key("address-lists"));
+        assert!(!b.may_chu[1].contains_key("address-lists"));
+        let mut h = b.lease[0].clone();
+        h.insert("mac-address".into(), "AA:00:00:00:00:09".into());
+        h.insert("server".into(), b.may_chu[0]["name"].clone());
+        h.insert("dynamic".into(), "true".into());
+        h.remove("address-lists");
+        let h = b.them(h);
+        b.lease.push(h);
+    }
+    r.da_ghi();
+    lam(&st, "cho_duyet", "bat", json!({})).await;
+    let ghi = r.da_ghi();
+    let b = r.b();
+    assert_eq!(b.may_chu[0]["address-lists"], b.may_chu[1]["address-lists"]);
+    assert_eq!(ghi.iter().filter(|c| c[0] == "/ip/dhcp-server/set").count(), 1);
+    assert!(!b.ra_mang(LA), "không duyệt nhầm máy ở mạng đã bật");
 }
 
 #[tokio::test]
@@ -606,6 +931,78 @@ async fn vpn_khong_bat_tay_duoc_thi_khong_dua_may_nao_qua() {
 }
 
 #[tokio::test]
+async fn loi_ghi_khi_chuyen_vpn_van_khoi_phuc_duong_cu() {
+    let r = Router::tao().await;
+    r.co_vpn();
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    thuc_the(&st).await;
+    {
+        let mut b = r.b();
+        let id = b.wg[1][".id"].clone();
+        b.tu_choi = Some(("/interface/wireguard/set".into(), id));
+    }
+    let (_, v) = qt(&st, "POST", &duong("vpn_sg"), than("bat", json!({}))).await;
+    assert_ne!(v["ok"], true);
+    assert!(r.b().tu_choi.is_none());
+    assert_eq!(r.vpn("hk"), (true, true));
+    assert_eq!(r.vpn("sg"), (false, false));
+}
+
+#[tokio::test]
+async fn mo_lai_vpn_chi_bat_luat_tung_dan_may() {
+    let r = Router::tao().await;
+    r.co_vpn();
+    let id = {
+        let mut b = r.b();
+        let mut h = b.danh_dau[0].clone();
+        h.insert("disabled".into(), "true".into());
+        h.insert("out-interface".into(), "hk".into());
+        let h = b.them(h);
+        let id = h[".id"].clone();
+        b.danh_dau.push(h);
+        id
+    };
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    thuc_the(&st).await;
+    lam(&st, "vpn_hk", "tat", json!({})).await;
+    assert!(!r.vpn("hk").1);
+    lam(&st, "vpn_hk", "bat", json!({})).await;
+    assert_eq!(r.vpn("hk"), (true, true));
+    let b = r.b();
+    assert_eq!(b.danh_dau.iter().find(|h| h[".id"] == id).expect("luật dự phòng")["disabled"], "true");
+    assert!(!b.ghi.iter().any(|c| c[0] == "/ip/firewall/mangle/set" && c.contains(&format!("=.id={id}"))));
+}
+
+#[tokio::test]
+async fn mo_vpn_khong_bat_peer_du_phong() {
+    let r = Router::tao().await;
+    r.co_vpn();
+    let id = {
+        let mut b = r.b();
+        let mut p = b.peer.iter().find(|p| p["interface"] == "hk").expect("peer ra").clone();
+        p.insert("disabled".into(), "true".into());
+        let p = b.them(p);
+        let id = p[".id"].clone();
+        b.peer.push(p);
+        id
+    };
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    thuc_the(&st).await;
+    lam(&st, "vpn_hk", "tat", json!({})).await;
+    lam(&st, "vpn_hk", "bat", json!({})).await;
+    assert_eq!(r.vpn("hk"), (true, true));
+    let b = r.b();
+    assert_eq!(b.peer.iter().find(|p| p[".id"] == id).expect("peer dự phòng")["disabled"], "true");
+    assert!(!b.ghi.iter().any(|c| c[0] == "/interface/wireguard/peers/set" && c.contains(&format!("=.id={id}"))));
+}
+
+#[tokio::test]
 async fn ep_dns_chi_bat_khi_router_goi_duoc_may_dns() {
     let r = Router::tao().await;
     let tam = tao_kho();
@@ -642,4 +1039,27 @@ async fn ep_dns_chi_bat_khi_router_goi_duoc_may_dns() {
     assert_eq!(thuc_the(&st).await["ep_dns"]["trang_thai"]["gia_tri"], "Tạm bỏ vì máy DNS không trả lời");
     lam(&st, "ep_dns", "tat", json!({})).await;
     assert!(r.b().nat.is_empty() && r.b().canh.is_empty());
+}
+
+#[tokio::test]
+async fn bat_lai_ep_dns_hong_van_giu_luat_va_bo_canh_cu() {
+    let r = Router::tao().await;
+    let tam = tao_kho();
+    let st = tam.trang_thai();
+    assert_eq!(r.cai(&st, DK()).await.0, 200);
+    r.b().canh_tra = "up";
+    lam(&st, "ep_dns", "bat", json!({})).await;
+    let (nat, canh) = {
+        let mut b = r.b();
+        b.canh_tra = "down";
+        for h in &mut b.nat {
+            h.insert("disabled".into(), "true".into());
+        }
+        (b.nat.clone(), b.canh.clone())
+    };
+    assert!(!nat.is_empty() && !canh.is_empty());
+    assert_ne!(qt(&st, "POST", &duong("ep_dns"), than("bat", json!({}))).await.1["ok"], true);
+    let b = r.b();
+    assert_eq!(b.nat, nat);
+    assert_eq!(b.canh, canh);
 }

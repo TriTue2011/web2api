@@ -53,7 +53,7 @@ impl NhaCungCapChat for AiGia {
         ["chat", "anh", "anh_sua"].map(str::to_string).to_vec()
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        [("gia/chu", "chat"), ("gia/ve", "anh")].map(|(id, k)| ThongTinModel { id: id.into(), nhan: None, kha_nang: vec![k.into()] }).to_vec()
+        [("gia/chu", "chat"), ("gia/ve", "anh")].map(|(id, k)| ThongTinModel { id: id.into(), nhan: None, kha_nang: vec![k.into()], muc: vec![] }).to_vec()
     }
     fn chat<'a>(&'a self, than: &'a Value, _: bool) -> BoxFutureChat<'a> {
         Box::pin(async move {
