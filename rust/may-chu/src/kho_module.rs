@@ -22,18 +22,6 @@ use crate::kho::{
 use crate::loi::LoiApi;
 use crate::thoi_gian::{ghi_iso_utc_secs, parse_iso_utc_secs, unix_now_secs};
 
-pub fn luu_model_cai_dat_phan_loai(
-    data_dir: &Path,
-    id: &str,
-    tat: &[String],
-    mac_dinh: &BTreeMap<String, String>,
-    _tat_id_cu: &[String],
-    _mac_dinh_id_cu: &BTreeMap<String, String>,
-    muc: &BTreeMap<String, String>,
-) -> Result<(), String> {
-    luu_model_cai_dat(data_dir, id, tat, mac_dinh, muc, true)
-}
-
 /// Các ID module trùng tên tuyến API nên bị cấm đặt làm ID module.
 pub const ID_DANH_RIENG: &[&str] = &["catalog", "thong-bao", "nap-lai", "tu-xa"];
 

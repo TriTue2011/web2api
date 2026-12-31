@@ -916,8 +916,12 @@ def mo_kenh(ip: str, user: str, mk: str, kieu: str = "") -> KenhNoi | KenhNoi808
         try:
             return KenhNoi8086(ip, user, mk).__enter__()
         except (LoiLoa, OSError) as exc:
+            # Chỉ nhớ lùi cổng khi 37777 mở được thật: lỗi 8086 thoáng qua
+            # mà 37777 cũng hỏng thì lượt sau vẫn thử lại 8086.
+            kenh = KenhNoi(ip, user, mk).__enter__()
             _lui_37777[ip] = time.monotonic() + _LUI_37777_GIAY
             logger.warning({"event": "loa_camera_lui_37777", "ip": ip, "loi": str(exc)[:160]})
+            return kenh
     return KenhNoi(ip, user, mk).__enter__()
 
 
