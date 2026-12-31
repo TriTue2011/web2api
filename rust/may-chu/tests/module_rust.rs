@@ -175,7 +175,13 @@ async fn go_module_co_that_thieu_nguon_thi_giu_nguyen_cau_hinh() {
     let ch = &st.cau_hinh;
     tam.ghi("modules.json", &json!({"modules": [{"id": "facebook", "cau_hinh_cong_khai": {}}]}));
     let cu = tam.doc("modules.json");
-    // Tam::tao đã tạo thư mục modules/; xoá trước để tệp chặn dựng được.
+    // Đặt facebook ở nguồn ảnh còn đọc được rồi chặn nguồn dữ liệu:
+    // fixture của Tam nằm trong modules/ sắp xoá nên không dựa vào đó.
+    let anh = ch.modules_anh_dir.clone().expect("nguồn ảnh của Tam");
+    let dich = anh.join("facebook");
+    std::fs::create_dir_all(&dich).expect("thư mục module ở nguồn ảnh");
+    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
+    std::fs::copy(nguon, dich.join("manifest.json")).expect("manifest ở nguồn ảnh");
     std::fs::remove_dir_all(ch.data_dir.join("modules")).expect("xoá thư mục nguồn");
     std::fs::write(ch.data_dir.join("modules"), "không phải thư mục").expect("tạo tệp chặn");
     let (catalog, loi) = may_chu::kho_module::quet_catalog(ch);

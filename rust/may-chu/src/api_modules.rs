@@ -2654,15 +2654,8 @@ async fn api_go_module(
                         Some("internal_error"),
                     ));
                 };
-                // Như hai nhánh trên: hỏng ở đây thì chưa gỡ gì, gỡ lại được.
-                if let Err(e) = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id) {
-                    return loi_resp(LoiApi::new(
-                        500_u16,
-                        format!("Không xoá được cấu hình model: {e}"),
-                        Some("server_error"),
-                        Some("store_unreadable"),
-                    ));
-                }
+                // Dời thư mục trước, xoá model sau: đổi tên hỏng thì chưa
+                // đụng model; xoá model hỏng thì trả thư mục về chỗ cũ.
                 let rac = cha.join(format!(".xoa-{id}-{}", sinh_hex_ngau_nhien_8()));
                 if let Err(e) = fs::rename(&muc.thu_muc, &rac) {
                     return loi_resp(LoiApi::new(
@@ -2670,6 +2663,15 @@ async fn api_go_module(
                         format!("Không gỡ được thư mục module: {e}"),
                         Some("server_error"),
                         Some("internal_error"),
+                    ));
+                }
+                if let Err(e) = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id) {
+                    let _ = fs::rename(&rac, &muc.thu_muc);
+                    return loi_resp(LoiApi::new(
+                        500_u16,
+                        format!("Không xoá được cấu hình model: {e}"),
+                        Some("server_error"),
+                        Some("store_unreadable"),
                     ));
                 }
                 if let Err(e) = kho_module::xoa_cau_hinh_module(&state.cau_hinh.data_dir, &id) {
