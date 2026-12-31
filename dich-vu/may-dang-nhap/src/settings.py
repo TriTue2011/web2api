@@ -80,7 +80,11 @@ def lay_khoa_dich_vu(key_dir: Path | None = None, data_dir: Path | None = None) 
     3. Nếu chưa có, sinh mới bằng secrets.token_urlsafe(32) và ghi file quyền 0600 nguyên tử (tệp tạm rồi os.replace).
     Tuyệt đối không log giá trị khoá.
     """
-    env_key = os.environ.get("CAPTCHA_SOLVER_API_KEY", "").strip()
+    # Khóa chỉ đặt trong .env nằm ở settings.api_key, không tự vào
+    # os.environ. Biến vắng mới dùng .env; biến có mặt mà rỗng thì
+    # không lấy khóa .env thay thế.
+    env_tho = os.environ.get("CAPTCHA_SOLVER_API_KEY")
+    env_key = (env_tho if env_tho is not None else settings.api_key or "").strip()
     if env_key:
         if env_key == "change-me":
             raise RuntimeError("CAPTCHA_SOLVER_API_KEY không được dùng giá trị mặc định 'change-me'.")
@@ -115,19 +119,19 @@ def lay_khoa_dich_vu(key_dir: Path | None = None, data_dir: Path | None = None) 
     k = secrets.token_urlsafe(32)
     thu_muc.mkdir(parents=True, exist_ok=True)
     tep_tmp = thu_muc / f".khoa-dich-vu.tmp.{secrets.token_hex(6)}"
+    fd = os.open(tep_tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
-        fd = os.open(tep_tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with open(fd, "w", encoding="utf-8") as f:
             f.write(k + "\n")
         os.chmod(tep_tmp, 0o600)
-        if tep_khoa.is_file():
-            tep_tmp.unlink(missing_ok=True)
-            return lay_khoa_dich_vu(key_dir=thu_muc)
-        os.replace(tep_tmp, tep_khoa)
+        # os.link không ghi đè đích: tiến trình thua đọc lại khóa đã công bố.
+        os.link(tep_tmp, tep_khoa)
     except FileExistsError:
         if tep_khoa.is_file():
             return lay_khoa_dich_vu(key_dir=thu_muc)
         raise
+    finally:
+        tep_tmp.unlink(missing_ok=True)
     logger.info("Đã sinh khoá dịch vụ mới tại: %s", tep_khoa)
     return k
 

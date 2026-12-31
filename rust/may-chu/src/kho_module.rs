@@ -22,6 +22,18 @@ use crate::kho::{
 use crate::loi::LoiApi;
 use crate::thoi_gian::{ghi_iso_utc_secs, parse_iso_utc_secs, unix_now_secs};
 
+pub fn luu_model_cai_dat_phan_loai(
+    data_dir: &Path,
+    id: &str,
+    tat: &[String],
+    mac_dinh: &BTreeMap<String, String>,
+    _tat_id_cu: &[String],
+    _mac_dinh_id_cu: &BTreeMap<String, String>,
+    muc: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    luu_model_cai_dat(data_dir, id, tat, mac_dinh, muc, true)
+}
+
 /// Các ID module trùng tên tuyến API nên bị cấm đặt làm ID module.
 pub const ID_DANH_RIENG: &[&str] = &["catalog", "thong-bao", "nap-lai", "tu-xa"];
 
@@ -2069,19 +2081,22 @@ pub fn luu_model_cai_dat(
     mod_id: &str,
     tat: &[String],
     mac_dinh: &BTreeMap<String, String>,
+    muc_model: &BTreeMap<String, String>,
+    ghi_phien_ban_id: bool,
 ) -> Result<(), String> {
     let mut root = doc_model_json(data_dir)?;
-    let mut md_obj = Map::new();
-    for (k, v) in mac_dinh {
-        md_obj.insert(k.clone(), Value::String(v.clone()));
+    // Giữ các khoá khác đã có trong mục của module.
+    let mut muc = root.get(mod_id).and_then(Value::as_object).cloned().unwrap_or_default();
+    // Không bỏ dấu đã có khi model tạm vắng.
+    if ghi_phien_ban_id {
+        muc.insert("phien_ban_id".to_string(), json!(2));
     }
-    root.insert(
-        mod_id.to_string(),
-        json!({
-            "tat": tat,
-            "mac_dinh": Value::Object(md_obj),
-        }),
-    );
+    muc.insert("tat".to_string(), json!(tat));
+    muc.insert("mac_dinh".to_string(), json!(mac_dinh));
+    if !muc_model.is_empty() {
+        muc.insert("muc".to_string(), json!(muc_model));
+    }
+    root.insert(mod_id.to_string(), Value::Object(muc));
     ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(root))
 }
 

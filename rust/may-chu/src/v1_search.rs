@@ -332,7 +332,24 @@ fn nguon(chu: &str, chu_thich: &Value) -> Vec<Value> {
         them(c["url"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or(""));
     }
     for (i, url) in duong_dan(chu) {
-        let ten = chu[..i].strip_suffix("](").and_then(|t| t.rsplit_once('[')).map_or("", |t| t.1);
+        // Nhãn có thể chứa ngoặc lồng như «Báo [PDF]»: lấy dấu «[» mở nhãn
+        // ngoài cùng mà phần nhãn cân ngoặc và không chứa đích liên kết khác.
+        let ten = chu[..i].strip_suffix("](").map_or("", |t| {
+            t.char_indices()
+                .filter(|(_, c)| *c == '[')
+                .map(|(j, _)| &t[j + 1..])
+                .find(|ten| {
+                    !ten.contains("](")
+                        && !ten.contains('\n')
+                        && ten.chars().try_fold(0_i32, |sau, c| match c {
+                            '[' => Some(sau + 1),
+                            ']' if sau > 0 => Some(sau - 1),
+                            ']' => None,
+                            _ => Some(sau),
+                        }) == Some(0)
+                })
+                .unwrap_or_else(|| t.rsplit_once('[').map_or("", |t| t.1))
+        });
         them(url, ten);
     }
     ra
@@ -353,6 +370,15 @@ mod tests {
                 json!({"title": "", "url": "https://b.vn/x?y=1"}), json!({"title": "", "url": "https://c.vn/z"}),
             ]
         );
+    }
+
+    #[test]
+    fn nhan_lien_ket_co_ngoac_long_giu_du_ten() {
+        let chu = "Theo [Báo [PDF]](https://a.example/x), [ghi] rồi [Tin](https://b.example/y).";
+        assert_eq!(nguon(chu, &Value::Null), [
+            json!({"title": "Báo [PDF]", "url": "https://a.example/x"}),
+            json!({"title": "Tin", "url": "https://b.example/y"}),
+        ]);
     }
 
     #[test]

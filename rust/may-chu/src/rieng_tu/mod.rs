@@ -35,7 +35,7 @@ use crate::quan_tri::tien_ich::{doc_than_json_tuy_chon, json_no_store, loi_no_st
 use crate::sach_dau_ra::{self, YeuCau};
 use crate::xac_thuc_web::{can_quan_tri, ghi_nhat_ky, kiem_step_up, nguoi_goi_quan_tri, nguoi_thuc_hien_tu_phien};
 use crate::yeu_cau_tep::YeuCauTep;
-use che::{Bang, DienLuong};
+use che::{Bang, DienLuong, Duong};
 
 const TEP: &str = "bi_mat/_rieng_tu.json";
 const TU_TOI_DA: usize = 200;
@@ -77,8 +77,23 @@ fn anh_hong(cau: &str) -> LoiApi {
     LoiApi::new(400, cau, Some("invalid_request_error"), Some("image_metadata"))
 }
 
-/// Gỡ thông tin ẩn khỏi mọi ảnh `data:` nằm ở bất kỳ đâu trong thân.
+/// Chỉ địa chỉ trong khối ảnh mới là ảnh đính kèm.
 fn go_anh(v: &mut Value) -> Result<(), LoiApi> {
+    for m in v["messages"].as_array().into_iter().flatten() {
+        for p in m["content"].as_array().into_iter().flatten() {
+            if matches!(p["type"].as_str(), Some("image_url" | "input_image"))
+                && let Some(url) = p["image_url"].as_str().or_else(|| p["image_url"]["url"].as_str())
+                && !url.starts_with("data:image/")
+            {
+                return Err(anh_hong("Không gỡ được thông tin ẩn của ảnh từ địa chỉ ngoài. Hãy gửi trực tiếp tệp ảnh."));
+            }
+        }
+    }
+    go_anh_nhung(v)
+}
+
+/// Gỡ thông tin ẩn khỏi mọi ảnh `data:` nằm ở bất kỳ đâu trong thân.
+fn go_anh_nhung(v: &mut Value) -> Result<(), LoiApi> {
     match v {
         Value::String(s) => {
             // Base64 hỏng để nguyên: nơi nhận tự báo lỗi, và không giải ra được thì cũng không lộ gì.
@@ -90,37 +105,418 @@ fn go_anh(v: &mut Value) -> Result<(), LoiApi> {
             }
             Ok(())
         }
-        Value::Array(a) => a.iter_mut().try_for_each(go_anh),
-        Value::Object(o) => o.values_mut().try_for_each(go_anh),
+        Value::Array(a) => a.iter_mut().try_for_each(go_anh_nhung),
+        Value::Object(o) => o.values_mut().try_for_each(go_anh_nhung),
         _ => Ok(()),
+    }
+}
+
+/// Ghi nhận hết nhãn của khách trước khi cấp nhãn cho bất kỳ trường nào.
+fn ghi_nhan_san(v: &Value, bang: &mut Bang) {
+    match v {
+        Value::String(s) => bang.ghi_nhan_san(s),
+        Value::Number(n) => bang.ghi_so_san(n),
+        Value::Array(a) => a.iter().for_each(|x| ghi_nhan_san(x, bang)),
+        Value::Object(o) => {
+            for (k, x) in o {
+                bang.ghi_nhan_san(k);
+                ghi_nhan_san(x, bang);
+                if k == "arguments" && let Some(s) = x.as_str()
+                    && let Ok(doi_so) = serde_json::from_str::<Value>(s)
+                {
+                    bang.ghi_toa_do(s);
+                    ghi_nhan_san(&doi_so, bang);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Giá trị mẫu cũng phải dùng số thay thế hợp lệ trong khuôn chứa nó.
+fn ghi_khuon(khuon: &Value, bang: &mut Bang, duong: &Duong) {
+    ghi_khuon_trong(khuon, khuon, bang, duong, &mut Vec::new());
+}
+
+/// `$defs`/`definitions` không tự ghi đường ở gốc: chỉ ghi khi có `$ref` dùng tới,
+/// tại đúng đường của nơi dùng. `dang` giữ các tham chiếu đang mở để vòng tự trỏ dừng lại.
+fn ghi_khuon_trong(khuon: &Value, goc: &Value, bang: &mut Bang, duong: &Duong, dang: &mut Vec<(String, Duong)>) {
+    let Some(o) = khuon.as_object() else { return };
+    for (k, x) in o {
+        match k.as_str() {
+            "const" | "default" | "example" => bang.ghi_gioi_han(x, khuon, duong),
+            "enum" | "examples" => {
+                for muc in x.as_array().into_iter().flatten() {
+                    bang.ghi_gioi_han(muc, khuon, duong);
+                }
+            }
+            "$ref" => {
+                // Trần độ sâu cho khuôn đệ quy: mỗi vòng đệ quy đường lại dài thêm nên không tự trùng.
+                if let Some(tham) = x.as_str()
+                    && dang.len() < 32
+                    && !dang.contains(&(tham.to_owned(), duong.clone()))
+                    && let Some(duong_dan) = tham.strip_prefix('#')
+                {
+                    // Giải mã mảnh URI trước khi tra JSON Pointer, như lúc che tham chiếu.
+                    let b = duong_dan.as_bytes();
+                    let mut byte = Vec::new();
+                    let mut i = 0;
+                    while i < b.len() {
+                        if b[i] == b'%' && i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()
+                            && let Ok(n) = u8::from_str_radix(&duong_dan[i + 1..i + 3], 16)
+                        {
+                            byte.push(n);
+                            i += 3;
+                        } else {
+                            byte.push(b[i]);
+                            i += 1;
+                        }
+                    }
+                    if let Some(dich) = goc.pointer(&String::from_utf8_lossy(&byte)) {
+                        dang.push((tham.to_owned(), duong.clone()));
+                        ghi_khuon_trong(dich, goc, bang, duong, dang);
+                        dang.pop();
+                    }
+                }
+            }
+            "$defs" | "definitions" => {}
+            "properties" => {
+                for (ten, muc) in x.as_object().into_iter().flatten() {
+                    ghi_khuon_trong(muc, goc, bang, &duong.con(ten), dang);
+                }
+            }
+            "dependentSchemas" | "patternProperties" => {
+                for (_, muc) in x.as_object().into_iter().flatten() {
+                    ghi_khuon_trong(muc, goc, bang, duong, dang);
+                }
+            }
+            "items" | "prefixItems" => {
+                if let Some(ds) = x.as_array() {
+                    for (i, muc) in ds.iter().enumerate() {
+                        ghi_khuon_trong(muc, goc, bang, &duong.muc(Some(i)), dang);
+                    }
+                } else {
+                    ghi_khuon_trong(x, goc, bang, &duong.muc(None), dang);
+                }
+            }
+            "allOf" | "anyOf" | "oneOf" => {
+                for muc in x.as_array().into_iter().flatten() {
+                    ghi_khuon_trong(muc, goc, bang, duong, dang);
+                }
+            }
+            "additionalProperties" | "contains" | "not" | "if" | "then" | "else" => ghi_khuon_trong(x, goc, bang, duong, dang),
+            _ => {}
+        }
+    }
+}
+
+fn ghi_gioi_han(than: &Value, bang: &mut Bang) {
+    let ham: Vec<&Value> = than["tools"].as_array().into_iter().flatten().map(|t| &t["function"])
+        .chain(than["functions"].as_array().into_iter().flatten()).collect();
+    bang.da_gom = true;
+    for f in &ham {
+        ghi_khuon(&f["parameters"], bang, &Duong::ham(f["name"].as_str().unwrap_or("")));
+    }
+    ghi_khuon(&than["response_format"]["json_schema"]["schema"], bang, &Duong::default());
+    for m in than["messages"].as_array().into_iter().flatten() {
+        let goi = m["tool_calls"].as_array().into_iter().flatten().map(|t| &t["function"])
+            .chain(m.get("function_call"));
+        for f in goi {
+            if let Some(s) = f["arguments"].as_str()
+                && let Ok(v) = serde_json::from_str::<Value>(s)
+            {
+                let khuon = ham.iter().find(|h| h["name"] == f["name"]).map_or(&Value::Null, |h| &h["parameters"]);
+                bang.ghi_gioi_han(&v, khuon, &Duong::ham(f["name"].as_str().unwrap_or("")));
+            }
+        }
+    }
+}
+
+/// Định danh công cụ phải khớp giữa khai báo, lịch sử và lựa chọn.
+fn dinh_danh_cong_cu(duong: &[&str]) -> bool {
+    matches!(duong,
+        ["messages", "tool_calls", "id" | "type"]
+        | ["messages", "tool_calls", "function", "name"]
+        | ["messages", "function_call", "name"]
+        | ["tools" | "tool_choice", "type"]
+        | ["tools" | "tool_choice", "function", "name"]
+        | ["functions" | "function_call", "name"]
+        | ["tool_choice", "allowed_tools", "mode"]
+        | ["tool_choice", "allowed_tools", "tools", "type" | "name"]
+        | ["tool_choice", "allowed_tools", "tools", "function", "name"]
+    )
+}
+
+/// Tham chiếu nội bộ: che từng thành phần của JSON Pointer như tên thuộc tính nó trỏ tới, không che nguyên chuỗi.
+fn che_tham_chieu(s: &str, bang: &mut Bang) -> String {
+    let Some(tho) = s.strip_prefix('#') else { return bang.che_giai_ma(s) };
+    // Giải mã mảnh URI trước khi tách và giải thoát JSON Pointer.
+    let b = tho.as_bytes();
+    let mut byte = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit()
+            && let Ok(n) = u8::from_str_radix(&tho[i + 1..i + 3], 16)
+        {
+            byte.push(n);
+            i += 3;
+        } else {
+            byte.push(b[i]);
+            i += 1;
+        }
+    }
+    let giai = String::from_utf8_lossy(&byte);
+    let mut ra = String::new();
+    if let Some(duong) = giai.strip_prefix('/') {
+        for phan in duong.split('/') {
+            ra.push('/');
+            let ten = phan.replace("~1", "/").replace("~0", "~");
+            let moi = bang.che_giai_ma(&ten);
+            ra.push_str(&moi.replace('~', "~0").replace('/', "~1"));
+        }
+    } else {
+        ra = bang.che_giai_ma(&giai);
+    }
+    if ra == giai {
+        return s.to_owned();
+    }
+    let mut ma = "#".to_string();
+    for b in ra.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?[]".contains(&b) {
+            ma.push(char::from(b));
+        } else {
+            ma.push_str(&format!("%{b:02X}"));
+        }
+    }
+    ma
+}
+
+/// Hằng số của chính nút và các nhánh tổ hợp áp lên cùng một giá trị.
+fn gom_hang_so(v: &Value, ra: &mut Vec<Value>) {
+    if let Some(x) = v.get("const") {
+        ra.push(x.clone());
+    }
+    ra.extend(v["enum"].as_array().into_iter().flatten().cloned());
+    for k in ["allOf", "anyOf", "oneOf"] {
+        for muc in v[k].as_array().into_iter().flatten() {
+            gom_hang_so(muc, ra);
+        }
+    }
+}
+
+/// Bỏ ràng buộc chuỗi mà nhãn thay thế không thoả, kể cả trong nhánh tổ hợp của nút.
+fn no_rang_buoc(v: &mut Value, chu: &[String]) {
+    if chu.is_empty() {
+        return;
+    }
+    let bo_mau = v["pattern"].as_str().is_some_and(|mau| {
+        regex::Regex::new(mau).map_or(true, |r| chu.iter().any(|s| !r.is_match(s)))
+    });
+    let bo_ngan = v["minLength"].as_u64().is_some_and(|n| chu.iter().any(|s| (s.chars().count() as u64) < n));
+    let bo_dai = v["maxLength"].as_u64().is_some_and(|n| chu.iter().any(|s| (s.chars().count() as u64) > n));
+    if let Some(o) = v.as_object_mut() {
+        // Nhãn không phải email, ngày, uuid… nên `format` cũ không còn giá trị nào thoả cùng hằng số.
+        o.remove("format");
+        if bo_mau {
+            o.remove("pattern");
+        }
+        if bo_ngan {
+            o.remove("minLength");
+        }
+        if bo_dai {
+            o.remove("maxLength");
+        }
+    }
+    for k in ["allOf", "anyOf", "oneOf"] {
+        if let Some(ds) = v.get_mut(k).and_then(Value::as_array_mut) {
+            for muc in ds {
+                no_rang_buoc(muc, chu);
+            }
+        }
+    }
+}
+
+/// Giữ các ràng buộc còn chấp nhận được giá trị sau khi che.
+fn che_khuon(v: &mut Value, bang: &mut Bang) {
+    let mut truoc = Vec::new();
+    gom_hang_so(v, &mut truoc);
+    let ngan = v.get("minLength").cloned();
+    let dai = v.get("maxLength").cloned();
+    che_nut_khuon(v, bang);
+    let mut sau = Vec::new();
+    gom_hang_so(v, &mut sau);
+    if truoc == sau {
+        return;
+    }
+    let chu: Vec<String> = sau.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+    let giu_ngan = ngan.as_ref().and_then(Value::as_u64).is_some_and(|n| chu.iter().all(|s| s.chars().count() as u64 >= n));
+    let giu_dai = dai.as_ref().and_then(Value::as_u64).is_some_and(|n| chu.iter().all(|s| s.chars().count() as u64 <= n));
+    no_rang_buoc(v, &chu);
+    if let Some(o) = v.as_object_mut() {
+        if giu_ngan && let Some(n) = ngan {
+            o.insert("minLength".into(), n);
+        }
+        if giu_dai && let Some(n) = dai {
+            o.insert("maxLength".into(), n);
+        }
+    }
+}
+
+/// Chỉ diễn giải từ khoá ở nút khuôn, không diễn giải tên thuộc tính như từ khoá.
+fn che_nut_khuon(v: &mut Value, bang: &mut Bang) {
+    let Value::Object(o) = v else {
+        if let Value::Array(a) = v {
+            a.iter_mut().for_each(|x| che_khuon(x, bang));
+        }
+        return;
+    };
+    let mut hang_so_doi = false;
+    for (k, x) in o.iter_mut() {
+        match k.as_str() {
+            "type" => {
+                let mut che_kieu = |v: &mut Value| {
+                    if let Value::String(s) = v
+                        && !matches!(s.as_str(), "object" | "array" | "string" | "number" | "integer" | "boolean" | "null")
+                    {
+                        *s = bang.che_giai_ma(s);
+                    }
+                };
+                if let Value::Array(a) = x {
+                    a.iter_mut().for_each(che_kieu);
+                } else {
+                    che_kieu(x);
+                }
+            }
+            "$schema" if x.as_str().is_some_and(|s| {
+                s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"))
+                    .is_some_and(|d| d == "json-schema.org" || d.starts_with("json-schema.org/"))
+            }) => {}
+            "$ref" | "$dynamicRef" => {
+                if let Value::String(s) = x {
+                    *s = che_tham_chieu(s, bang);
+                }
+            }
+            "pattern" => {
+                if let Value::String(s) = x {
+                    *s = bang.che_mau(s);
+                }
+            }
+            "properties" | "$defs" | "definitions" | "dependentSchemas" | "patternProperties" => {
+                if let Value::Object(ds) = x {
+                    for (ten, mut muc) in std::mem::take(ds) {
+                        let moi = if k == "patternProperties" { bang.che_mau(&ten) } else { bang.che_giai_ma(&ten) };
+                        che_khuon(&mut muc, bang);
+                        ds.insert(moi, muc);
+                    }
+                }
+            }
+            "items" | "prefixItems" | "additionalItems" | "additionalProperties" | "unevaluatedProperties"
+            | "unevaluatedItems" | "propertyNames" | "contains" | "allOf" | "anyOf" | "oneOf"
+            | "not" | "if" | "then" | "else" | "contentSchema" => che_khuon(x, bang),
+            "const" | "enum" => {
+                let goc = x.clone();
+                if k == "enum" && let Value::Array(ds) = x {
+                    ds.iter_mut().for_each(|muc| bang.che_doi_so(muc, ""));
+                } else {
+                    bang.che_doi_so(x, "");
+                }
+                hang_so_doi |= *x != goc;
+            }
+            "default" | "example" => bang.che_doi_so(x, ""),
+            "examples" if x.is_array() => {
+                for muc in x.as_array_mut().into_iter().flatten() {
+                    bang.che_doi_so(muc, "");
+                }
+            }
+            _ if x.is_string() || x.is_array() || x.is_object() => bang.che_doi_so(x, ""),
+            _ => {}
+        }
+    }
+    // Nhãn dài ngắn khác giá trị thật: giữ giới hạn độ dài thì không chuỗi nào thoả cả hai.
+    if hang_so_doi {
+        o.remove("maxLength");
+        o.remove("minLength");
+    }
+}
+
+/// Che chữ trong thân chat, giữ các trường điều khiển và dữ liệu tệp.
+fn che_than(v: &mut Value, bang: &mut Bang, duong: &[&str]) {
+    if matches!(duong,
+        ["tools", "function", "parameters"]
+        | ["functions", "parameters"]
+        | ["response_format", "json_schema", "schema"]
+    ) {
+        che_khuon(v, bang);
+        return;
+    }
+    if duong == ["metadata"] {
+        bang.che_doi_so(v, "");
+        return;
+    }
+    match v {
+        Value::String(s) => {
+            if dinh_danh_cong_cu(duong) || matches!(duong,
+                ["model" | "tool_choice" | "function_call" | "service_tier" | "reasoning_effort" | "modalities"]
+                | ["messages", "role" | "name" | "tool_call_id"]
+                | ["messages", "content", "type" | "image_url"]
+                | ["messages", "content", "image_url", "url" | "detail"]
+                | ["messages", "content", "input_audio", "data" | "format"]
+                | ["messages", "content", "file", "file_data" | "file_id"]
+                | ["response_format", "type"]
+                | ["response_format", "json_schema", "name"]
+                | ["audio", "voice" | "format"]
+                | ["messages", "reasoning_details", "data" | "id" | "format" | "type"]
+                // Chữ ký suy luận phải về đúng nguyên văn cho nơi đã cấp, đổi một ký tự là bị từ chối.
+                | [.., "thought_signature" | "signature" | "encrypted_content"]
+            ) || (s.starts_with("data:") && s.contains(";base64,"))
+            {
+                return;
+            }
+            let la_doi_so = matches!(duong,
+                ["messages", "tool_calls", "function", "arguments"]
+                | ["messages", "function_call", "arguments"]
+            );
+            if la_doi_so {
+                *s = bang.che_chuoi_doi_so(s);
+            } else {
+                *s = bang.che_giai_ma(s);
+            }
+        }
+        // Phần tử mảng vẫn thuộc cùng đường dẫn giao thức.
+        Value::Array(a) => {
+            bang.che_mang(a, |b, x| che_than(x, b, duong));
+        }
+        Value::Object(o) => {
+            for (k, x) in o {
+                let mut con = duong.to_vec();
+                con.push(k.as_str());
+                che_than(x, bang, &con);
+            }
+        }
+        _ => {}
     }
 }
 
 /// Lọc thân của một lượt trò chuyện. Trả bảng nhãn để điền lại câu trả lời.
 fn loc_chat(than: &mut Value, cd: &CaiDat) -> Result<Bang, LoiApi> {
     let mut bang = Bang::moi(&cd.tu_rieng);
-    // Chỉ sửa trường đã có: thêm trường rỗng vào thân là vài nơi từ chối cả yêu cầu.
-    for m in than.get_mut("messages").and_then(Value::as_array_mut).into_iter().flatten() {
-        match m.get_mut("content") {
-            Some(Value::String(s)) if cd.che_chu => *s = bang.che(s),
-            Some(Value::Array(ds)) => {
-                for p in ds {
-                    if !cd.tep_ra_ngoai && !matches!(p["type"].as_str(), Some("text" | "refusal")) {
-                        return Err(cam_tep());
-                    }
-                    if cd.che_chu
-                        && let Some(Value::String(s)) = p.get_mut("text")
-                    {
-                        *s = bang.che(s);
-                    }
+    bang.noi_dung_json = crate::hop_dong_json::doc_yeu_cau(than).is_some();
+    if !cd.tep_ra_ngoai {
+        for m in than["messages"].as_array().into_iter().flatten() {
+            for p in m["content"].as_array().into_iter().flatten() {
+                if !matches!(p["type"].as_str(), Some("text" | "refusal")) {
+                    return Err(cam_tep());
                 }
             }
-            _ => {}
         }
-        for t in m.get_mut("tool_calls").and_then(Value::as_array_mut).into_iter().flatten().filter(|_| cd.che_chu) {
-            if let Some(Value::String(s)) = t.pointer_mut("/function/arguments") {
-                *s = bang.che(s);
-            }
+    }
+    go_anh(than)?;
+    if cd.che_chu {
+        ghi_nhan_san(than, &mut bang);
+        ghi_gioi_han(than, &mut bang);
+        che_than(than, &mut bang, &[]);
+        if bang.thieu_so {
+            return Err(LoiApi::new(400, "Không thể che số riêng mà vẫn đúng khuôn dữ liệu.", Some("invalid_request_error"), Some("privacy_blocked")));
         }
     }
     if !bang.trong()
@@ -131,7 +527,6 @@ fn loc_chat(than: &mut Value, cd: &CaiDat) -> Result<Bang, LoiApi> {
             _ => ds.insert(0, json!({"role": "system", "content": DAN})),
         }
     }
-    go_anh(than)?;
     Ok(bang)
 }
 
@@ -575,6 +970,33 @@ impl CongRa {
         })
     }
 
+    /// Thân lỗi do chính bộ giả lập công cụ sinh ra phải thành lỗi HTTP
+    /// 502, không để khách nhận mã 200 kèm thân lỗi; lỗi nguồn trả sẵn
+    /// thì giữ nguyên như cũ.
+    fn kiem_loi_cong_cu(truoc: &[u8], sau: &[u8]) -> Result<(), LoiApi> {
+        let loi_cua = |raw: &[u8]| {
+            serde_json::from_slice::<Value>(raw).ok().and_then(|v| {
+                let e = v.get("error")?.as_object()?;
+                Some((
+                    e.get("code").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    e.get("message").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    e.get("type").and_then(Value::as_str).unwrap_or("api_error").to_owned(),
+                ))
+            })
+        };
+        if loi_cua(truoc).is_some() {
+            return Ok(());
+        }
+        match loi_cua(sau) {
+            Some((ma, thong_diep, loai))
+                if matches!(ma.as_str(), "tool_choice_required" | "tool_arguments_invalid") =>
+            {
+                Err(LoiApi::new(502, thong_diep, Some(&loai), Some(&ma)))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Dịch trước bộ lọc để cả mô tả, khuôn tham số và kết quả lệnh đều qua cổng riêng tư.
     async fn chat_cong_cu(self, than: &Value, stream: bool) -> Result<PhanHoiChat, LoiApi> {
         let module = self.module.clone();
@@ -602,8 +1024,9 @@ impl CongRa {
             bang.dien_gia_tri(&mut v);
             v.as_str().unwrap_or(ten).to_owned()
         };
-        let raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dau, &dien_ten);
-        let mut raw = sach_dau_ra::phan_hoi(raw, yc);
+        let raw_sua = cong_cu_gia_lap::sua_phan_hoi(raw.clone(), than, &dau, &dien_ten);
+        Self::kiem_loi_cong_cu(&raw, &raw_sua)?;
+        let mut raw = sach_dau_ra::phan_hoi(raw_sua, yc);
         if json {
             // Hợp đồng JSON tự bỏ qua lựa chọn đã có lời gọi công cụ.
             raw = crate::hop_dong_json::sua_phan_hoi(raw, &module);
@@ -649,12 +1072,13 @@ impl CongRa {
                 KetQuaLuong::Dem(PhanHoiChat::Sse(ra))
             }
             KetQuaLuong::Dem(PhanHoiChat::Json(raw)) => {
-                let raw = cong_cu_gia_lap::sua_phan_hoi(raw, than, &dau, &|ten| {
+                let raw_sua = cong_cu_gia_lap::sua_phan_hoi(raw.clone(), than, &dau, &|ten| {
                     let mut v = Value::from(ten);
                     bang.dien_gia_tri(&mut v);
                     v.as_str().unwrap_or(ten).to_owned()
                 });
-                let raw = dien_tho(&bang, sach_dau_ra::phan_hoi(raw, yc), false);
+                Self::kiem_loi_cong_cu(&raw, &raw_sua)?;
+                let raw = dien_tho(&bang, sach_dau_ra::phan_hoi(raw_sua, yc), false);
                 KetQuaLuong::Dem(phat_json(raw, than, true))
             }
         })
@@ -783,11 +1207,12 @@ pub(crate) async fn loc_tu_xa(state: &AppState, la_chat: bool, than: crate::tuye
 }
 
 pub(crate) fn dien_tu_xa(bang: &Bang, raw: Vec<u8>) -> Vec<u8> {
-    dien_tho(bang, raw, false)
+    dien_tho(bang, raw, bang.noi_dung_json)
 }
 
 pub(crate) fn dien_luong_tu_xa(bang: Bang, luong: LuongByte) -> LuongByte {
-    dien_luong(bang, luong, false)
+    let json = bang.noi_dung_json;
+    dien_luong(bang, luong, json)
 }
 
 #[cfg(test)]
@@ -795,11 +1220,272 @@ mod tests_usage {
     use super::*;
 
     #[test]
+    fn khuon_tham_chieu_va_phu_thuoc_doi_ten_cung_nhan() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![] };
+        let thu = "an.binh@example.com";
+        let mut than = json!({"messages": [{"role": "user", "content": "chào"}],
+            "tools": [{"type": "function", "function": {"name": "thu", "parameters": {
+                "type": "object",
+                "properties": {(thu): {"type": "string"}, "lien_ket": {"$ref": format!("#/$defs/{thu}")}},
+                "required": [thu],
+                "dependentRequired": {(thu): [thu]},
+                "$defs": {(thu): {"type": "string"}}
+            }}}]});
+        loc_chat(&mut than, &cd).ok().expect("lọc");
+        assert!(!than.to_string().contains(thu), "{than}");
+        let khuon = &than["tools"][0]["function"]["parameters"];
+        let nhan = khuon["properties"].as_object().expect("thuộc tính").keys().find(|k| k.starts_with("[[")).expect("nhãn").clone();
+        assert_eq!(khuon["properties"]["lien_ket"]["$ref"], format!("#/$defs/{nhan}"));
+        assert_eq!(khuon["required"], json!([nhan]));
+        assert_eq!(khuon["dependentRequired"], json!({(nhan.clone()): [nhan.clone()]}));
+        assert!(khuon["$defs"].as_object().expect("định nghĩa").contains_key(&nhan));
+    }
+
+    #[test]
+    fn chu_ky_suy_luan_va_tep_nhung_giu_nguyen() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![] };
+        let ky = "GiaAbC123dEfGhI456jKlMnO789pQr";
+        let video = format!("data:video/mp4;base64,{ky}");
+        let mut than = json!({"messages": [
+            {"role": "assistant", "content": ky, "reasoning_details": [{"type": "reasoning.encrypted", "data": ky}],
+                "tool_calls": [{"id": "goi_1", "type": "function", "function": {"name": "thu", "arguments": "{}"},
+                    "extra_content": {"google": {"thought_signature": ky}}}]},
+            {"role": "user", "content": [{"type": "video_url", "video_url": {"url": video}}]}
+        ]});
+        loc_chat(&mut than, &cd).ok().expect("lọc");
+        let ds = than["messages"].as_array().expect("tin");
+        let (goi, hoi) = (&ds[ds.len() - 2], &ds[ds.len() - 1]);
+        assert_eq!(goi["content"], "[[KHOA_1]]", "cùng chuỗi ấy trong lời nhắn vẫn che");
+        assert_eq!(goi["reasoning_details"][0]["data"], ky);
+        assert_eq!(goi["tool_calls"][0]["extra_content"]["google"]["thought_signature"], ky);
+        assert_eq!(hoi["content"][0]["video_url"]["url"], video);
+    }
+
+    #[test]
+    fn mau_khop_cum_rieng_da_thoat_regex_van_duoc_che() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cụm.giả".into()] };
+        let mut than = json!({"messages": [{"role": "assistant", "tool_calls": [
+                {"type": "function", "function": {"name": "thu", "arguments": json!({"x": "cụm.giả"}).to_string()}}
+            ]}],
+            "tools": [{"type": "function", "function": {"name": "thu", "parameters": {
+                "type": "object", "properties": {"x": {"type": "string", "pattern": "^cụm\\.giả$"}}
+            }}}]});
+        loc_chat(&mut than, &cd).ok().expect("lọc");
+        assert!(!than.to_string().contains("cụm"), "{than}");
+        assert_eq!(than["tools"][0]["function"]["parameters"]["properties"]["x"]["pattern"], "^\\[\\[RIENG_1\\]\\]$");
+        let m = than["messages"].as_array().expect("tin").last().expect("lời gọi");
+        let doi_so: Value = serde_json::from_str(m["tool_calls"][0]["function"]["arguments"].as_str().expect("chuỗi")).expect("JSON");
+        assert_eq!(doi_so["x"], "[[RIENG_1]]");
+    }
+
+    #[test]
+    fn hai_khoa_gach_cheo_khong_ghi_de_nhau() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["D:\\Work".into()] };
+        let doi_so = json!({"D:\\Work": 1, "D:\\\\Work": 2});
+        let mut than = json!({"messages": [{"role": "assistant", "tool_calls": [
+            {"type": "function", "function": {"name": "thu", "arguments": doi_so.to_string()}}
+        ]}]});
+        let bang = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let m = than["messages"].as_array().expect("tin").last().expect("lời gọi");
+        let gui = m["tool_calls"][0]["function"]["arguments"].as_str().expect("chuỗi").to_string();
+        assert!(!gui.contains("Work"), "{gui}");
+        let ra: Value = serde_json::from_str(&gui).expect("JSON");
+        assert_eq!(ra.as_object().expect("đối tượng").len(), 2, "{ra}");
+        let mut resp = json!({"choices": [{"message": {"tool_calls": [{"function": {"arguments": gui}}]}}]});
+        bang.dien_gia_tri(&mut resp);
+        let ve: Value = serde_json::from_str(resp["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"].as_str().expect("chuỗi")).expect("JSON");
+        assert_eq!(ve, doi_so);
+    }
+
+    #[test]
     fn khong_dem_cong_cu_khi_chon_none() {
         let mut t = json!({"messages": [{"content": "abc"}], "tools": [{"type": "function"}]});
         assert!(dem_vao(&t) > 3);
         t["tool_choice"] = json!("none");
         assert_eq!(dem_vao(&t), 3);
+    }
+
+    #[test]
+    fn loc_lich_su_cong_cu_giu_kieu_va_cau_truc_doi_so() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cụm giả".into()] };
+        let vi_do = 12.3125;
+        let kinh_do = 123.6875;
+        let doi_so = json!({"coords": [vi_do, kinh_do], "ds": [{"name": "cụm giả"}, true, null]});
+        // Đầu vào phải là JSON hợp lệ, và che thẳng trên chuỗi thô phải làm hỏng nó.
+        let tho = doi_so.to_string();
+        assert!(serde_json::from_str::<Value>(&tho).is_ok());
+        assert!(serde_json::from_str::<Value>(&Bang::moi(&[]).che(&tho)).is_err());
+        let mut than = json!({"messages": [{"role": "assistant", "tool_calls": [
+            {"type": "function", "function": {"name": "thu", "arguments": tho}}
+        ]}]});
+        let bang = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let m = than["messages"].as_array().expect("tin").last().expect("lời gọi");
+        let mut ra: Value = serde_json::from_str(m["tool_calls"][0]["function"]["arguments"].as_str().expect("chuỗi")).expect("đối số vẫn là JSON");
+        assert!(ra["coords"].as_array().is_some_and(|a| a.len() == 2 && a.iter().all(Value::is_number)));
+        assert_ne!(ra["coords"], doi_so["coords"], "toạ độ thật không được gửi nguyên: {ra}");
+        assert_ne!(ra["coords"], json!([0.0, 0.0]));
+        assert_eq!(ra["ds"], json!([{"name": "[[RIENG_1]]"}, true, null]));
+        ra = json!({"choices": [{"message": {"tool_calls": [
+            {"function": {"name": "thu", "arguments": ra.to_string()}}
+        ]}}]});
+        bang.dien_gia_tri(&mut ra);
+        let s = ra["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"].as_str().expect("đối số");
+        let ra: Value = serde_json::from_str(s).expect("JSON");
+        assert_eq!(ra, doi_so);
+    }
+
+    #[test]
+    fn che_email_lam_khoa_tra_cuu_trong_doi_so() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![] };
+        let thu = format!("hop-thu-gia@{}", "thu.invalid");
+        let doi_so = json!({"bang": {(thu.as_str()): 7, "[[EMAIL_1]]": 8}});
+        let mut than = json!({"messages": [{"role": "assistant", "tool_calls": [
+            {"type": "function", "function": {"name": "tra", "arguments": doi_so.to_string()}}
+        ]}]});
+        than["tools"] = json!([{"type": "function", "function": {
+            "name": "tra",
+            "parameters": {"type": "object", "properties": {"bang": {
+                "type": "object",
+                "properties": {(thu.as_str()): {"type": "integer"}, "[[EMAIL_1]]": {"type": "integer"}},
+                "required": [thu, "[[EMAIL_1]]"]
+            }}}
+        }}]);
+        let bang = loc_chat(&mut than, &cd).ok().expect("lọc");
+        assert!(!than.to_string().contains(&thu));
+        let khuon = &than["tools"][0]["function"]["parameters"]["properties"]["bang"];
+        assert_eq!(khuon["properties"], json!({"[[EMAIL_2]]": {"type": "integer"}, "[[EMAIL_1]]": {"type": "integer"}}));
+        assert_eq!(khuon["required"], json!(["[[EMAIL_2]]", "[[EMAIL_1]]"]));
+        let m = than["messages"].as_array().expect("tin").last().expect("lời gọi");
+        let mut f = m["tool_calls"][0]["function"].clone();
+        let da: Value = serde_json::from_str(f["arguments"].as_str().expect("chuỗi")).expect("đối số");
+        // Khách đã có sẵn khoá trông như nhãn: email phải nhận nhãn khác, không thì hai khoá đè nhau.
+        assert_eq!(da["bang"], json!({"[[EMAIL_2]]": 7, "[[EMAIL_1]]": 8}));
+        bang.dien_gia_tri(&mut f);
+        let ra: Value = serde_json::from_str(f["arguments"].as_str().expect("chuỗi")).expect("đối số");
+        assert_eq!(ra, doi_so);
+    }
+
+    #[test]
+    fn che_ca_mo_ta_cong_cu_khuon_va_chu_ngoai_tin_nhan() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cum_gia".into()] };
+        let mut than = json!({
+            "model": "cum_gia",
+            "messages": [{"role": "user", "content": "thử"}],
+            "system": "cum_gia",
+            "tools": [{"type": "function", "function": {
+                "name": "cum_gia", "description": "gọi cum_gia",
+                "parameters": {"type": "object", "properties": {"x": {"type": "string", "description": "cum_gia"}}}
+            }}],
+            "metadata": {"ghi_chu": ["cum_gia"]}
+        });
+        let _ = loc_chat(&mut than, &cd).ok().expect("lọc");
+        assert_eq!(than["model"], "cum_gia");
+        assert_eq!(than["system"], "[[RIENG_1]]");
+        assert_eq!(than["metadata"]["ghi_chu"][0], "[[RIENG_1]]");
+        let f = &than["tools"][0]["function"];
+        assert_eq!(f["name"], "cum_gia");
+        assert_eq!(f["description"], "gọi [[RIENG_1]]");
+        assert_eq!(f["parameters"]["properties"]["x"]["description"], "[[RIENG_1]]");
+    }
+
+    #[test]
+    fn ten_cong_cu_duoc_phep_khop_ten_khai_bao() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cum_gia".into()] };
+        let mut than = json!({
+            "messages": [{"role": "user", "content": "thử"}],
+            "tools": [{"type": "function", "function": {"name": "cum_gia"}}],
+            "tool_choice": {"type": "allowed_tools", "allowed_tools": {
+                "mode": "auto",
+                "tools": [{"type": "function", "function": {"name": "cum_gia"}}]
+            }},
+            "metadata": {"name": "cum_gia"}
+        });
+        let _ = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let ten = &than["tools"][0]["function"]["name"];
+        assert_eq!(ten, "cum_gia");
+        assert_eq!(&than["tool_choice"]["allowed_tools"]["tools"][0]["function"]["name"], ten);
+        assert_eq!(than["metadata"]["name"], "[[RIENG_1]]");
+    }
+
+    #[test]
+    fn mau_tham_so_khop_nguyen_nhan_da_che() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cum_gia".into()] };
+        let mut than = json!({
+            "messages": [{"role": "user", "content": "cum_gia"}],
+            "tools": [{"type": "function", "function": {
+                "name": "thu",
+                "parameters": {"type": "object", "properties": {
+                    "x": {"type": "string", "pattern": "^(cum_gia|khac)$"}
+                }}
+            }}]
+        });
+        let _ = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let mau = than["tools"][0]["function"]["parameters"]["properties"]["x"]["pattern"].as_str().expect("mẫu");
+        assert!(!mau.contains("cum_gia"));
+        let r = regex::Regex::new(mau).expect("mẫu hợp lệ");
+        let m = than["messages"].as_array().expect("tin").last().expect("tin cuối");
+        assert_eq!(m["content"], "[[RIENG_1]]");
+        assert!(r.is_match(m["content"].as_str().expect("nhãn")));
+        assert!(r.is_match("khac"));
+        assert!(!r.is_match("R"));
+    }
+
+    #[test]
+    fn nhan_trong_tin_khong_bi_cap_cho_mo_ta_ham() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cụm giả".into()] };
+        let mut than = json!({
+            "functions": [{"name": "thu", "description": "cụm giả"}],
+            "messages": [{"role": "user", "content": "giữ [[RIENG_1]]"}]
+        });
+        let bang = loc_chat(&mut than, &cd).ok().expect("lọc");
+        assert_eq!(than["functions"][0]["description"], "[[RIENG_2]]");
+        let m = than["messages"].as_array().expect("tin").last().expect("tin cuối");
+        let mut ra = json!({"choices": [{"message": {"content": m["content"]}}]});
+        bang.dien_gia_tri(&mut ra);
+        assert_eq!(ra["choices"][0]["message"]["content"], "giữ [[RIENG_1]]");
+    }
+
+    #[test]
+    fn chi_giu_truong_dieu_khien_dung_vi_tri() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cum_gia".into()] };
+        let mut than = json!({
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "data:cum_gia"}
+            ]}],
+            "metadata": [{
+                "type": "cum_gia",
+                "function": {"name": "cum_gia"},
+                "image_url": {"url": "https://anh.invalid/cum_gia"}
+            }],
+            "tool_choice": {"type": "function", "function": {"name": "cum_gia"}}
+        });
+        let _ = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let m = than["messages"].as_array().expect("tin").last().expect("tin cuối");
+        assert_eq!(m["content"][0]["text"], "data:[[RIENG_1]]");
+        assert_eq!(than["metadata"][0]["type"], "[[RIENG_1]]");
+        assert_eq!(than["metadata"][0]["function"]["name"], "[[RIENG_1]]");
+        assert_eq!(than["metadata"][0]["image_url"]["url"], "https://anh.invalid/[[RIENG_1]]");
+        assert_eq!(than["tool_choice"]["function"]["name"], "cum_gia");
+    }
+
+    #[test]
+    fn truong_image_url_trong_du_lieu_khong_phai_anh_dinh_kem() {
+        let cd = CaiDat { che_chu: false, tep_ra_ngoai: true, tu_rieng: vec![] };
+        let url = "https://anh.invalid/anh-gia.jpg";
+        let mut than = json!({
+            "messages": [{"role": "user", "content": [{"type": "text", "text": url}]}],
+            "metadata": {"image_url": url},
+            "tools": [{"type": "function", "function": {
+                "name": "thu", "parameters": {"type": "object", "examples": [{"image_url": {"url": url}}]}
+            }}]
+        });
+        let goc = than.clone();
+        let _ = loc_chat(&mut than, &cd).ok().expect("cho gửi văn bản");
+        assert_eq!(than, goc);
+        than["messages"][0]["content"] = json!([{"type": "image_url", "image_url": {"url": url}}]);
+        assert_eq!(loc_chat(&mut than, &cd).err().expect("chặn ảnh ngoài").ma, 400);
+        let cam = CaiDat { tep_ra_ngoai: false, ..cd };
+        assert_eq!(loc_chat(&mut than, &cam).err().expect("cấm tệp").ma, 403);
     }
 
     #[test]
@@ -864,6 +1550,70 @@ mod tests_usage {
         }
     }
 
+    #[tokio::test]
+    async fn luong_tu_xa_cat_giua_ky_tu_van_dien_dung() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cụm giả".into()] };
+        let mut than = json!({"messages": [{"role": "user", "content": "cụm giả"}]});
+        let bang = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let v = json!({"choices": [{"index": 0, "delta": {"content": "ở [[RIENG_1]]"}}]});
+        let s = format!("data: {v}\r\n\r\ndata: [DONE]\r\n\r\n");
+        let cat = s.find('ở').expect("chữ Việt") + 1;
+        let ds: Vec<Result<axum::body::Bytes, std::io::Error>> =
+            [&s.as_bytes()[..cat], &s.as_bytes()[cat..]].map(|b| Ok(axum::body::Bytes::copy_from_slice(b))).into();
+        let l = dien_luong_tu_xa(bang, Box::pin(futures_util::stream::iter(ds)));
+        let ra: Vec<u8> = l.map(|b| b.expect("đọc").to_vec()).concat().await;
+        let ra = String::from_utf8(ra).expect("UTF-8");
+        assert!(ra.contains("ở cụm giả"), "{ra}");
+        assert!(ra.ends_with("data: [DONE]\r\n\r\n"));
+    }
+
+    #[tokio::test]
+    async fn luong_tu_xa_dien_duong_dan_trong_json_theo_yeu_cau_goc() {
+        let goc = r"D:\Work";
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![goc.into()] };
+        let mut than = json!({
+            "messages": [{"role": "user", "content": goc}],
+            "response_format": {"type": "json_object"},
+            "stream": true
+        });
+        let bang = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let nhan = &than["messages"].as_array().expect("tin").last().expect("tin cuối")["content"];
+        assert_eq!(nhan, "[[RIENG_1]]");
+        let noi_dung = json!({"duong": nhan}).to_string();
+        let cat = noi_dung.find("[[").expect("nhãn") + 4;
+        let ds: Vec<Result<axum::body::Bytes, std::io::Error>> = [&noi_dung[..cat], &noi_dung[cat..]]
+            .into_iter().map(|s| {
+                let v = json!({"choices": [{"index": 0, "delta": {"content": s}}]});
+                Ok(format!("data: {v}\n\n").into())
+            }).collect();
+        let l = dien_luong_tu_xa(bang, Box::pin(futures_util::stream::iter(ds)));
+        let ra: Vec<u8> = l.map(|b| b.expect("đọc").to_vec()).concat().await;
+        let mut chu = String::new();
+        for dong in std::str::from_utf8(&ra).expect("UTF-8").lines() {
+            if let Some(s) = dong.strip_prefix("data: ") {
+                let v: Value = serde_json::from_str(s).expect("sự kiện");
+                chu.push_str(v["choices"][0]["delta"]["content"].as_str().expect("nội dung"));
+            }
+        }
+        assert_eq!(serde_json::from_str::<Value>(&chu).expect("JSON bên trong"), json!({"duong": goc}));
+    }
+
+    #[tokio::test]
+    async fn luong_tu_xa_dien_duong_dan_trong_json() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![r"D:\Work".into()] };
+        let mut than = json!({"messages": [{"role": "user", "content": r"D:\Work"}], "response_format": {"type": "json_object"}});
+        let bang = loc_chat(&mut than, &cd).ok().expect("lọc");
+        let v = json!({"choices": [{"index": 0, "delta": {"content": r#"{"tep":"[[RIENG_1]]"}"#}}]});
+        let ds: Vec<Result<axum::body::Bytes, std::io::Error>> = vec![Ok(format!("data: {v}\n\ndata: [DONE]\n\n").into())];
+        let l = dien_luong_tu_xa(bang, Box::pin(futures_util::stream::iter(ds)));
+        let ra: Vec<u8> = l.map(|b| b.expect("đọc").to_vec()).concat().await;
+        let ra = String::from_utf8(ra).expect("chữ");
+        let dong = ra.lines().next().expect("sự kiện").strip_prefix("data: ").expect("dữ liệu");
+        let v: Value = serde_json::from_str(dong).expect("JSON ngoài");
+        let noi_dung: Value = serde_json::from_str(v["choices"][0]["delta"]["content"].as_str().expect("nội dung")).expect("JSON trong");
+        assert_eq!(noi_dung["tep"], r"D:\Work");
+    }
+
     #[test]
     fn khong_xin_usage_thi_khong_chen() {
         let ds = vec![b"data: [DONE]\n\n".to_vec()];
@@ -917,6 +1667,9 @@ async fn dat(State(state): State<AppState>, req: Request) -> Response {
             Some(_) => return Err(sai(format!("«tu_rieng» phải là danh sách tối đa {TU_TOI_DA} cụm từ."))),
         };
         let (che_chu, tep) = (co("che_chu")?, co("tep_ra_ngoai")?);
+        // Cả yêu cầu đủ ba trường cũng phải chờ lượt đọc–ghép–ghi đang chạy.
+        static KHOA_GHI: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let khoa = KHOA_GHI.lock().unwrap_or_else(|e| e.into_inner());
         let moi = match (che_chu, tep, tu) {
             (Some(che_chu), Some(tep_ra_ngoai), Some(tu_rieng)) => CaiDat { che_chu, tep_ra_ngoai, tu_rieng },
             (a, b, c) => {
@@ -928,6 +1681,7 @@ async fn dat(State(state): State<AppState>, req: Request) -> Response {
             tracing::error!(loi = %e, "không ghi được cài đặt riêng tư");
             LoiApi::new(500, "Không lưu được cài đặt riêng tư.", Some("server_error"), Some("store_write_failed"))
         })?;
+        drop(khoa);
         let bat = |b: bool| if b { "bật" } else { "tắt" };
         ghi_nhat_ky(
             &state,
@@ -948,7 +1702,11 @@ async fn thu(State(state): State<AppState>, req: Request) -> Response {
         can_quan_tri(&state, &req)?;
         let than = doc_than_json_tuy_chon(&state, req).await?.unwrap_or_default();
         let chu = than.get("van_ban").and_then(Value::as_str).filter(|s| s.len() <= 200_000).ok_or_else(|| sai("Thiếu «van_ban» hoặc quá dài.".into()))?;
-        let mut b = Bang::moi(&doc(&state)?.tu_rieng);
+        let cd = doc(&state)?;
+        if !cd.che_chu {
+            return Ok(json!({"gui_di": chu, "da_che": {}}));
+        }
+        let mut b = Bang::moi(&cd.tu_rieng);
         Ok(json!({"gui_di": b.che(chu), "da_che": b.dem()}))
     }
     .await;

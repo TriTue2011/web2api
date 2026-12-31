@@ -20,7 +20,9 @@ mod duong_ra;
 mod nhom;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::Ordering;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -126,8 +128,8 @@ struct Ruot {
     kid_control: bool,
     tep_so: PathBuf,
     du_lieu: Mutex<DuLieu>,
-    /// Mỗi lúc chỉ một lượt đọc router.
-    luot: tokio::sync::Mutex<()>,
+    /// Lấy khóa trước khi sinh tác vụ; tác vụ giữ khóa tới khi đọc xong.
+    luot: Arc<tokio::sync::Mutex<()>>,
     /// Vân tay lạ vừa thấy lúc kiểm.
     la: Mutex<Option<VanTay>>,
     dieu_khien: Option<TaiKhoan>,
@@ -197,7 +199,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
             kid_control: bc.dung("bat_kid_control", true)?,
             tep_so,
             du_lieu: Mutex::new(DuLieu { thay_cuoi, ..DuLieu::default() }),
-            luot: tokio::sync::Mutex::default(),
+            luot: Arc::default(),
             la: Mutex::default(),
             dieu_khien,
             cai_dat: KhoTep::moi(bc.thu_muc.join("cai_dat.json")),
@@ -417,60 +419,16 @@ impl Ruot {
             return;
         }
         let han = tokio::time::Instant::now() + HET_GIO_LUOT;
-        let mut hong = None;
-        match self.phien_doc().await {
-            Err(e) => hong = Some(e),
+        let hong = match self.phien_doc().await {
+            Err(e) => Some(e),
             Ok(mut p) => {
-                while let Some(l) = can.first().copied() {
-                    let kq = timeout_at(han, p.doc(l)).await.unwrap_or(Err(LoiRos::Dut));
-                    let mut d = self.khoa();
-                    let n = d.nguon.entry(l).or_default();
-                    match kq {
-                        Ok(hang) => {
-                            *n = Nguon { luc: Some(unix_now_secs()), hang, khong_co: false, loi: None };
-                            if l == Lenh::Cong {
-                                d.tinh_toc_do(Instant::now());
-                            }
-                            if l == Lenh::WireGuard {
-                                d.xet_vpn();
-                            }
-                        }
-                        Err(LoiRos::TuChoi(_)) if l.tuy_chon() => *n = Nguon { khong_co: true, ..Nguon::default() },
-                        Err(LoiRos::TuChoi(m)) => n.loi = Some(format!("Router từ chối đọc: {m}")),
-                        Err(LoiRos::QuaLon) => hong = Some("Router trả dữ liệu lớn hơn mức cho phép.".to_string()),
-                        Err(_) => hong = Some("Mất kết nối với router giữa chừng.".to_string()),
-                    }
-                    if hong.is_some() {
-                        break;
-                    }
-                    can.remove(0);
-                }
-                let mut giu = hong.is_none();
-                if cham && giu {
-                    let ten = chan_doan::danh_sach_bi_chan(self.khoa().hang(Lenh::Luat));
-                    let mut moi = BTreeMap::new();
-                    for t in ten.into_iter().take(TRAN_DANH_SACH) {
-                        // Danh sách không đọc được thì chỉ mất phần chẩn đoán của nó.
-                        match timeout_at(han, p.doc_theo(Lenh::DanhSach, &t)).await {
-                            Ok(Ok(mut muc)) => {
-                                muc.truncate(TRAN_MUC);
-                                moi.insert(t, muc);
-                            }
-                            Ok(Err(LoiRos::TuChoi(_))) => {}
-                            // Bỏ dở giữa câu trả lời: phiên này lệch câu, không dùng tiếp được.
-                            _ => {
-                                giu = false;
-                                break;
-                            }
-                        }
-                    }
-                    self.khoa().danh_sach = moi;
-                }
+                let (hong, giu) = self.doc_tren(&mut p, &mut can, cham, han).await;
                 if giu {
                     self.cat_phien(p);
                 }
+                hong
             }
-        }
+        };
         let mut d = self.khoa();
         if let Some(e) = &hong {
             for l in &can {
@@ -484,14 +442,71 @@ impl Ruot {
         }
         if cham {
             d.han_cham = sau(self.cham);
-            if hong.is_none() {
-                let ghi = d.cap_nhat_so(unix_now_secs(), nay);
-                drop(d);
-                if let Some(tho) = ghi {
-                    self.luu_so(&tho);
+        }
+    }
+
+    /// Đọc các bảng rồi các danh sách chặn trên một phiên đã mở. Trả (lỗi làm đứt lượt, phiên còn dùng tiếp được).
+    /// Danh sách chặn chỉ thay bản cũ khi đọc hết; đọc dở thì giữ nguyên bản cũ.
+    async fn doc_tren(&self, p: &mut impl PhienDoc, can: &mut Vec<Lenh>, cham: bool, han: tokio::time::Instant) -> (Option<String>, bool) {
+        let mut hong = None;
+        let mut bang_may = 0;
+        while let Some(l) = can.first().copied() {
+            let kq = timeout_at(han, p.doc_lenh(l)).await.unwrap_or(Err(LoiRos::Dut));
+            let mut d = self.khoa();
+            let n = d.nguon.entry(l).or_default();
+            match kq {
+                Ok(hang) => {
+                    *n = Nguon { luc: Some(unix_now_secs()), hang, khong_co: false, loi: None };
+                    if l == Lenh::Cong {
+                        d.tinh_toc_do(Instant::now());
+                    }
+                    if l == Lenh::WireGuard {
+                        d.xet_vpn();
+                    }
+                    if matches!(l, Lenh::Lease | Lenh::Host) {
+                        bang_may += 1;
+                        if bang_may == 2 {
+                            let ghi = d.cap_nhat_so(unix_now_secs(), Instant::now());
+                            drop(d);
+                            if let Some(tho) = ghi {
+                                self.luu_so(&tho);
+                            }
+                        }
+                    }
+                }
+                Err(LoiRos::TuChoi(_)) if l.tuy_chon() => *n = Nguon { khong_co: true, ..Nguon::default() },
+                Err(LoiRos::TuChoi(m)) => n.loi = Some(format!("Router từ chối đọc: {m}")),
+                Err(LoiRos::QuaLon) => hong = Some("Router trả dữ liệu lớn hơn mức cho phép.".to_string()),
+                Err(_) => hong = Some("Mất kết nối với router giữa chừng.".to_string()),
+            }
+            if hong.is_some() {
+                break;
+            }
+            can.remove(0);
+        }
+        let mut giu = hong.is_none();
+        if cham && giu {
+            let ten = chan_doan::danh_sach_bi_chan(self.khoa().hang(Lenh::Luat));
+            let mut moi = BTreeMap::new();
+            for t in ten.into_iter().take(TRAN_DANH_SACH) {
+                // Danh sách không đọc được thì chỉ mất phần chẩn đoán của nó.
+                match timeout_at(han, p.doc_danh_sach(&t)).await {
+                    Ok(Ok(mut muc)) => {
+                        muc.truncate(TRAN_MUC);
+                        moi.insert(t, muc);
+                    }
+                    Ok(Err(LoiRos::TuChoi(_))) => {}
+                    // Bỏ dở giữa câu trả lời: phiên này lệch câu, không dùng tiếp được.
+                    _ => {
+                        giu = false;
+                        break;
+                    }
                 }
             }
+            // Đọc dở vì hết giờ/đứt kết nối thì giữ bản cũ, không thay bằng phần đọc được.
+            self.khoa().thay_danh_sach(moi, giu);
         }
+        (hong, giu)
     }
 
     fn luu_so(&self, tho: &[u8]) {
@@ -504,11 +519,11 @@ impl Ruot {
     /// Làm mới nếu tới hạn. Lượt đọc chạy ở tác vụ riêng nên người xem bỏ đi giữa chừng cũng không cắt ngang phiên với router.
     async fn lam_moi(self: &Arc<Self>) {
         let r = self.clone();
-        let viec = tokio::spawn(async move {
-            let _luot = r.luot.lock().await;
+        mot_luot_doc(self.luot.clone(), CHO_LUOT_DOC, move || async move {
+            // Tính lại cả hai hạn sau khi lượt trước đã nhả khóa.
             r.doc().await;
-        });
-        let _ = timeout(CHO_LUOT_DOC, viec).await;
+        })
+        .await;
     }
 
     fn tinh_trang_nguon(&self) -> Value {
@@ -534,7 +549,48 @@ impl Ruot {
     }
 }
 
+/// Phiên đọc router, tách ra để thử đường đọc bằng phiên giả mà không cần router thật.
+/// Trả `BoxFuture` với vòng đời gắn vào lần mượn phiên (và tên danh sách) để lượt đọc
+/// chạy trong tác vụ nền không đòi cài đặt riêng cho từng vòng đời của kênh.
+trait PhienDoc {
+    fn doc_lenh<'a>(&'a mut self, l: Lenh) -> BoxFuture<'a, Result<Vec<Hang>, LoiRos>>;
+    fn doc_danh_sach<'a>(&'a mut self, ten: &'a str) -> BoxFuture<'a, Result<Vec<Hang>, LoiRos>>;
+}
+
+impl<'a> PhienDoc for Phien<Box<dyn Kenh + 'a>> {
+    fn doc_lenh<'b>(&'b mut self, l: Lenh) -> BoxFuture<'b, Result<Vec<Hang>, LoiRos>> {
+        Box::pin(async move { self.doc(l).await })
+    }
+
+    fn doc_danh_sach<'b>(&'b mut self, ten: &'b str) -> BoxFuture<'b, Result<Vec<Hang>, LoiRos>> {
+        Box::pin(async move { self.doc_theo(Lenh::DanhSach, ten).await })
+    }
+}
+
+/// Chờ khóa và chờ đọc dùng chung một hạn. Hết hạn khi chờ khóa thì không sinh tác vụ;
+/// hết hạn khi đang đọc thì tác vụ vẫn giữ khóa và đọc nốt.
+async fn mot_luot_doc<F, Fut>(luot: Arc<tokio::sync::Mutex<()>>, cho: Duration, viec: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let han = tokio::time::Instant::now() + cho;
+    let Ok(guard) = timeout_at(han, luot.lock_owned()).await else { return };
+    let tac_vu = tokio::spawn(async move {
+        let _guard = guard;
+        viec().await;
+    });
+    let _ = timeout_at(han, tac_vu).await;
+}
+
 impl DuLieu {
+    /// Chỉ thay danh sách chặn khi lượt đọc đi hết; đọc dở thì giữ bản cũ.
+    fn thay_danh_sach(&mut self, moi: BTreeMap<String, Vec<Hang>>, day_du: bool) {
+        if day_du {
+            self.danh_sach = moi;
+        }
+    }
+
     fn hang(&self, l: Lenh) -> &[Hang] {
         self.nguon.get(&l).map_or(&[], |n| n.hang.as_slice())
     }
@@ -571,14 +627,16 @@ impl DuLieu {
             if chu(h, "status") == "bound" {
                 dang_noi.insert(mac);
             } else {
-                vang.push((mac, giay(chu(h, "last-seen")).and_then(|g| i64::try_from(g).ok())));
+                let thay = giay(chu(h, "last-seen")).and_then(|g| i64::try_from(g).ok()).map(|g| nay.saturating_sub(g));
+                vang.push((mac, thay));
             }
         }
         let so_cu = self.thay_cuoi.len();
-        for (mac, truoc) in vang {
-            match truoc {
-                Some(g) => drop(self.thay_cuoi.insert(mac, nay.saturating_sub(g))),
-                None => drop(self.thay_cuoi.entry(mac).or_insert(nay)),
+        for (mac, thay) in vang {
+            // Vắng không rõ từ bao giờ thì giữ mốc phát hiện.
+            let cu = self.thay_cuoi.entry(mac).or_insert(thay.unwrap_or(nay));
+            if let Some(t) = thay {
+                *cu = (*cu).max(t);
             }
         }
         for mac in &dang_noi {
@@ -667,6 +725,39 @@ fn ma_tu_ten(ten: &str) -> String {
     }
 }
 
+fn ma_vpn(cong: &str, da_co: &mut BTreeSet<String>) -> String {
+    let mut ma = format!("vpn_{}", ma_tu_ten(cong));
+    if !da_co.insert(ma.clone()) {
+        ma = format!("{ma}_{}", &bam_sha256(cong.as_bytes())[..6]);
+        da_co.insert(ma.clone());
+    }
+    ma
+}
+
+/// Mã của từng cổng VPN, xét theo thứ tự tên nên router đổi thứ tự trả hàng cũng không đổi mã.
+fn ma_cac_vpn<'a>(cong: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, String> {
+    let mut da_co = BTreeSet::new();
+    cong.collect::<BTreeSet<_>>().into_iter().map(|c| (c, ma_vpn(c, &mut da_co))).collect()
+}
+
+#[test]
+fn router_doi_thu_tu_cong_vpn_thi_ma_khong_doi() {
+    assert_eq!(ma_cac_vpn(["wg-1", "wg_1"].into_iter()), ma_cac_vpn(["wg_1", "wg-1"].into_iter()));
+}
+
+#[test]
+fn hai_cong_vpn_trung_ma_van_chon_duoc_dung_cong() {
+    let cong = ["wg-1", "wg_1"];
+    let mut da_co = BTreeSet::new();
+    let ma = cong.map(|t| ma_vpn(t, &mut da_co));
+    assert_eq!(ma[0], "vpn_wg_1");
+    assert_eq!(ma[1], format!("vpn_wg_1_{}", &bam_sha256(b"wg_1")[..6]));
+    for (i, m) in ma.iter().enumerate() {
+        let mut da_co = BTreeSet::new();
+        assert_eq!(cong.into_iter().find(|t| ma_vpn(t, &mut da_co) == *m), Some(cong[i]));
+    }
+}
+
 fn hd(ten: &str, mo_ta: &str, nguy_hiem: bool, can: &[&str], thuoc: Value) -> Value {
     json!({"hanh_dong": ten, "mo_ta": mo_ta, "chi_quan_tri": true, "rui_ro": if nguy_hiem { "nguy_hiem" } else { "ghi" },
         "tham_so": {"type": "object", "required": can, "additionalProperties": false, "properties": thuoc}})
@@ -703,6 +794,45 @@ fn hanh_dong_cong() -> Value {
         hd("bat", "Bật", true, &[], json!({})),
         hd("tat", "Tắt", true, &[], json!({})),
     ])
+}
+
+fn gom_wireguard(g: &mut Gom<'_>, n: &Nguon, nhanh: Duration) {
+    for (i, h) in n.hang.iter().take(TRAN_PEER).enumerate() {
+        let khoa = chu(h, "public-key");
+        if khoa.is_empty() {
+            continue;
+        }
+        let ma = &bam_sha256(khoa.as_bytes())[..12];
+        let ten = [chu(h, "comment"), chu(h, "name")].iter().map(|s| sach(s, 40)).find(|s| !s.is_empty());
+        let ten = ten.unwrap_or_else(|| format!("peer {}", i + 1));
+        let bat_tay = giay(chu(h, "last-handshake"));
+        let noi = !dung_sai(h, "disabled") && bat_tay.is_some_and(|s| s <= WG_CON_NOI);
+        for (duoi, nhan, gia_tri, don_vi) in [
+            ("ket_noi", "kết nối", json!(if noi { "len" } else { "xuong" }), None),
+            ("bat_tay_giay", "bắt tay gần nhất", json!(bat_tay), Some("s")),
+        ] {
+            g.them(n, nhanh, Muc {
+                ma: format!("wg_{ma}_{duoi}"),
+                ten: format!("WireGuard {ten} ({nhan})"),
+                loai: "cam_bien",
+                nhom: "vpn",
+                thuoc_tinh: json!({"ten_peer": ten}),
+                gia_tri,
+                don_vi,
+                ..Muc::default()
+            });
+        }
+    }
+}
+
+#[test]
+fn wireguard_qua_ba_nhip_nhanh_thi_ca_hai_chi_so_het_han() {
+    let mut g = Gom { tien_to: "gia", nay: 1_000, ra: Vec::new(), da_co: BTreeSet::new() };
+    let h = Hang::from([("public-key".into(), "khoa-gia".into()), ("last-handshake".into(), "5s".into())]);
+    let n = Nguon { luc: Some(760), hang: vec![h], ..Nguon::default() };
+    gom_wireguard(&mut g, &n, Duration::from_secs(15));
+    assert_eq!(g.ra.len(), 2);
+    assert!(g.ra.iter().all(|(_, tt)| tt["hop_le"] == false && tt["gia_tri"].is_null()));
 }
 
 fn hanh_dong_chan_doan(co_quyen: bool) -> Value {
@@ -787,33 +917,7 @@ impl MikroTik {
             });
         }
 
-        let n = nguon(Lenh::WireGuard);
-        for (i, h) in n.hang.iter().take(TRAN_PEER).enumerate() {
-            let khoa = chu(h, "public-key");
-            if khoa.is_empty() {
-                continue;
-            }
-            let ma = &bam_sha256(khoa.as_bytes())[..12];
-            let ten = [chu(h, "comment"), chu(h, "name")].iter().map(|s| sach(s, 40)).find(|s| !s.is_empty());
-            let ten = ten.unwrap_or_else(|| format!("peer {}", i + 1));
-            let bat_tay = giay(chu(h, "last-handshake"));
-            let noi = !dung_sai(h, "disabled") && bat_tay.is_some_and(|s| s <= WG_CON_NOI);
-            for (duoi, nhan, gia_tri, don_vi) in [
-                ("ket_noi", "kết nối", json!(if noi { "len" } else { "xuong" }), None),
-                ("bat_tay_giay", "bắt tay gần nhất", json!(bat_tay), Some("s")),
-            ] {
-                g.them(n, r.cham, Muc {
-                    ma: format!("wg_{ma}_{duoi}"),
-                    ten: format!("WireGuard {ten} ({nhan})"),
-                    loai: "cam_bien",
-                    nhom: "vpn",
-                    thuoc_tinh: json!({"ten_peer": ten}),
-                    gia_tri,
-                    don_vi,
-                    ..Muc::default()
-                });
-            }
-        }
+        gom_wireguard(&mut g, nguon(Lenh::WireGuard), r.nhanh);
 
         let n = nguon(Lenh::KidControl);
         for h in n.hang.iter().take(TRAN_MAY) {
@@ -931,6 +1035,7 @@ impl MikroTik {
         let (vpn, n) = (d.vpn(), nguon(Lenh::GiaoDienWg));
         let co_quyen = r.dieu_khien.is_some();
         let bat_tat = |co: bool| if co { hanh_dong_cong() } else { json!([]) };
+        let ma = ma_cac_vpn(vpn.iter().map(|v| v.cong.as_str()));
         for v in &vpn {
             let gia_tri = match (v.bat, v.dan) {
                 _ if d.vpn_chet.contains(&v.cong) => "Mất kết nối, máy đi qua đây không có mạng",
@@ -938,7 +1043,7 @@ impl MikroTik {
                 (true, false) => "Bật nhưng chưa đưa máy nào đi qua",
                 (false, _) => "Đang tắt",
             };
-            g.them(n, r.cham, Muc { ma: format!("vpn_{}", ma_tu_ten(&v.cong)), ten: v.ten.clone(), nhom: "vpn", gia_tri: json!(gia_tri), tinh_nang: bat_tat(co_quyen), ..Muc::default() });
+            g.them(n, r.cham, Muc { ma: ma[v.cong.as_str()].clone(), ten: v.ten.clone(), nhom: "vpn", gia_tri: json!(gia_tri), tinh_nang: bat_tat(co_quyen), ..Muc::default() });
         }
         if co_quyen {
             let cd = r.cai_dat();
@@ -1035,12 +1140,13 @@ impl MikroTik {
             }
             ("ep_dns", "bat" | "tat") => Viec::EpDns(hanh_dong == "bat"),
             (m, "bat" | "tat") if m.starts_with("vpn_") => {
-                let cong = self.r.khoa().vpn().into_iter().find(|v| m[4..] == ma_tu_ten(&v.cong)).map(|v| v.cong);
+                let ds = self.r.khoa().vpn();
+                let cong = ma_cac_vpn(ds.iter().map(|v| v.cong.as_str())).into_iter().find(|(_, x)| x == m).map(|(c, _)| c.to_string());
                 Viec::Vpn(cong.ok_or("Router không có đường VPN này.")?, hanh_dong == "bat")
             }
             ("de_rot_mang", "xem") => {
                 self.r.lam_moi().await;
-                let ds = chan_doan::soi(&self.r.khoa());
+                let ds = chan_doan::xem(&self.r.khoa(), self.r.cham, unix_now_secs())?;
                 return Ok(json!({"ok": true, "muc": ds.iter().map(|c| json!({"ma": c.ma, "chu": c.chu, "lenh": c.lenh})).collect::<Vec<_>>()}));
             }
             ("de_rot_mang", "sua_arp") => Viec::SuaArp,
@@ -1109,37 +1215,15 @@ impl MikroTik {
                 .await;
         }
 
-        c.vpn_da_bao.retain(|v| chet.iter().any(|(g, _)| g == v));
-        for (cong, ten) in chet {
-            if c.vpn_da_bao.contains(&cong) {
-                continue;
-            }
-            let ve = if tu_ve { Some(self.r.lam(Viec::Vpn(cong.clone(), false)).await) } else { None };
-            let sau = match ve {
-                Some(Ok(_)) => "Đã tắt VPN đó để cả nhà về đường mạng chính.".to_string(),
-                Some(Err(e)) => format!("Chưa tắt được VPN đó: {e}"),
-                None => "Mở Nhà → Mạng → VPN, bấm «Tắt» để về đường mạng chính.".into(),
-            };
-            c.cho_bao.push(format!("⚠️ VPN «{ten}» mất kết nối nên máy đi qua đó không có mạng. {sau}"));
-            c.vpn_da_bao.insert(cong);
-        }
+        c.canh_vpn(chet, tu_ve, |cong| self.r.lam(Viec::Vpn(cong, false))).await;
 
         // Đang mất mạng thì tin cũng không đi được: ghi lại rồi báo lúc có lại.
-        match duong {
-            Some(None) if c.tung_co_mang => drop(c.mat_tu.get_or_insert_with(Instant::now)),
-            Some(Some(qua)) => {
-                c.tung_co_mang = true;
-                if let Some(t) = c.mat_tu.take() {
-                    let phut = t.elapsed().as_secs().div_ceil(60).max(1);
-                    c.cho_bao.push(format!("Internet nhà vừa có lại sau khi mất khoảng {phut} phút, đang ra qua {qua}."));
-                }
-            }
-            _ => {}
-        }
-        c.cho_bao.truncate(TRAN_CHO_BAO);
-        while c.mat_tu.is_none() && !c.cho_bao.is_empty() && self.bao(&c.cho_bao[0]).await {
-            c.cho_bao.remove(0);
-        }
+        c.ghi_duong(duong);
+        c.gui_cho_bao(|tin| {
+            let m = self;
+            async move { m.bao(&tin).await }
+        })
+        .await;
     }
 }
 
@@ -1150,8 +1234,137 @@ struct Canh {
     tung_co_mang: bool,
     mat_tu: Option<Instant>,
     vpn_da_bao: BTreeSet<String>,
+    vpn_da_tat: BTreeSet<String>,
     /// Tin chưa gửi được.
     cho_bao: Vec<String>,
+}
+
+impl Canh {
+    /// Thêm tin vào hàng chờ, đầy thì bỏ tin cũ nhất để tin mới nhất không bị cắt.
+    fn them_bao(&mut self, tin: String) {
+        self.cho_bao.push(tin);
+        if self.cho_bao.len() > TRAN_CHO_BAO {
+            let thua = self.cho_bao.len() - TRAN_CHO_BAO;
+            self.cho_bao.drain(..thua);
+        }
+    }
+
+    /// Ghi nhận đường ra Internet: mất thì giữ mốc, có lại thì xếp tin phục hồi vào hàng chờ.
+    fn ghi_duong(&mut self, duong: Option<Option<String>>) {
+        match duong {
+            Some(None) if self.tung_co_mang => drop(self.mat_tu.get_or_insert_with(Instant::now)),
+            Some(Some(qua)) => {
+                self.tung_co_mang = true;
+                if let Some(t) = self.mat_tu.take() {
+                    let phut = t.elapsed().as_secs().div_ceil(60).max(1);
+                    self.them_bao(format!("Internet nhà vừa có lại sau khi mất khoảng {phut} phút, đang ra qua {qua}."));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Gửi lần lượt tin đang chờ khi còn mạng; gửi hỏng thì giữ nguyên hàng chờ cho lượt sau.
+    async fn gui_cho_bao<F>(&mut self, mut bao: impl FnMut(String) -> F)
+    where
+        F: Future<Output = bool>,
+    {
+        while self.mat_tu.is_none() && !self.cho_bao.is_empty() && bao(self.cho_bao[0].clone()).await {
+            self.cho_bao.remove(0);
+        }
+    }
+
+    async fn canh_vpn<F>(&mut self, chet: Vec<(String, String)>, tu_ve: bool, mut tat: impl FnMut(String) -> F)
+    where
+        F: std::future::Future<Output = Result<Value, String>>,
+    {
+        self.vpn_da_bao.retain(|v| chet.iter().any(|(g, _)| g == v));
+        self.vpn_da_tat.retain(|v| chet.iter().any(|(g, _)| g == v));
+        for (cong, ten) in chet {
+            let ve = if tu_ve && !self.vpn_da_tat.contains(&cong) { Some(tat(cong.clone()).await) } else { None };
+            if matches!(ve, Some(Ok(_))) {
+                self.vpn_da_tat.insert(cong.clone());
+            }
+            if !self.vpn_da_bao.insert(cong) {
+                continue;
+            }
+            let sau = match ve {
+                Some(Ok(_)) => "Đã tắt VPN đó để cả nhà về đường mạng chính.".to_string(),
+                Some(Err(e)) => format!("Chưa tắt được VPN đó: {e}"),
+                None => "Mở Nhà → Mạng → VPN, bấm «Tắt» để về đường mạng chính.".into(),
+            };
+            self.them_bao(format!("⚠️ VPN «{ten}» mất kết nối nên máy đi qua đó không có mạng. {sau}"));
+        }
+    }
+}
+
+#[test]
+fn hang_cho_bao_day_thi_bo_tin_cu_nhat_giu_tin_moi() {
+    let mut c = Canh::default();
+    for i in 0..7 {
+        c.them_bao(format!("tin {i}"));
+    }
+    assert_eq!(c.cho_bao, ["tin 2", "tin 3", "tin 4", "tin 5", "tin 6"]);
+}
+
+#[tokio::test]
+async fn canh_hang_day_tin_phuc_hoi_van_duoc_gui() {
+    let mut c = Canh::default();
+    for i in 0..TRAN_CHO_BAO {
+        c.them_bao(format!("tin {i}"));
+    }
+    c.tung_co_mang = true;
+    c.ghi_duong(Some(None));
+    let da_gui = Arc::new(Mutex::new(Vec::new()));
+    let ghi = da_gui.clone();
+    c.gui_cho_bao(move |tin| {
+        let ghi = ghi.clone();
+        async move {
+            ghi.lock().expect("khoá").push(tin);
+            true
+        }
+    })
+    .await;
+    assert!(da_gui.lock().expect("khoá").is_empty(), "đang mất mạng thì chưa gửi");
+    c.ghi_duong(Some(Some("ether1".into())));
+    assert_eq!(c.cho_bao.len(), TRAN_CHO_BAO);
+    assert!(c.cho_bao.last().is_some_and(|t| t.contains("Internet nhà vừa có lại")), "tin phục hồi không bị cắt: {:?}", c.cho_bao);
+    let ghi = da_gui.clone();
+    c.gui_cho_bao(move |tin| {
+        let ghi = ghi.clone();
+        async move {
+            ghi.lock().expect("khoá").push(tin);
+            true
+        }
+    })
+    .await;
+    let da_gui = da_gui.lock().expect("khoá");
+    assert_eq!(da_gui.len(), TRAN_CHO_BAO);
+    assert_eq!(da_gui[0], "tin 1", "tin cũ nhất bị bỏ khi hàng đầy");
+    assert!(da_gui.last().is_some_and(|t| t.contains("Internet nhà vừa có lại")), "tin phục hồi được gửi: {da_gui:?}");
+    assert!(c.cho_bao.is_empty());
+}
+
+#[tokio::test]
+async fn vpn_tat_loi_thi_thu_lai_nhung_khong_bao_lap() {
+    let mut c = Canh::default();
+    let chet = vec![("wg-gia".to_string(), "VPN giả".to_string())];
+    let mut lan = 0;
+    let mut tat = |cong: String| {
+        assert_eq!(cong, "wg-gia");
+        lan += 1;
+        std::future::ready(if lan == 1 { Err("Lỗi giả".into()) } else { Ok(json!({"ok": true})) })
+    };
+    for _ in 0..3 {
+        c.canh_vpn(chet.clone(), true, &mut tat).await;
+    }
+    assert_eq!(c.cho_bao.len(), 1);
+    assert!(c.cho_bao[0].contains("Chưa tắt được"));
+    c.canh_vpn(Vec::new(), true, &mut tat).await;
+    c.canh_vpn(chet, true, &mut tat).await;
+    assert_eq!(lan, 3);
+    assert_eq!(c.cho_bao.len(), 2);
+    assert!(c.cho_bao[1].contains("Đã tắt"));
 }
 
 impl ModuleRust for MikroTik {
@@ -1269,6 +1482,209 @@ mod tests {
         ] {
             assert_eq!(giay(s), ra, "{s}");
         }
+    }
+
+    #[test]
+    fn danh_sach_doc_do_khong_thay_ban_cu() {
+        let mut d = DuLieu::default();
+        d.danh_sach.insert("cu".into(), vec![Hang::from([("list", "cu".into())])]);
+        let moi = BTreeMap::from([("moi".into(), vec![Hang::from([("list", "moi".into())])])]);
+        d.thay_danh_sach(moi.clone(), false);
+        assert!(d.danh_sach.contains_key("cu") && !d.danh_sach.contains_key("moi"), "đọc dở phải giữ bản cũ");
+        d.thay_danh_sach(moi, true);
+        assert!(d.danh_sach.contains_key("moi") && !d.danh_sach.contains_key("cu"));
+    }
+
+    #[tokio::test]
+    async fn doc_danh_sach_dut_giua_chung_giu_ban_cu() {
+        struct PhienGia {
+            so_danh_sach: usize,
+        }
+        impl PhienDoc for PhienGia {
+            fn doc_lenh<'a>(&'a mut self, l: Lenh) -> BoxFuture<'a, Result<Vec<Hang>, LoiRos>> {
+                Box::pin(async move {
+                    if l != Lenh::Luat {
+                        return Ok(Vec::new());
+                    }
+                    let luat = |ten: &str| {
+                        Hang::from([
+                            ("chain", "forward".into()),
+                            ("action", "drop".into()),
+                            ("src-address-list", ten.into()),
+                            ("dst-address-list", ten.into()),
+                            ("address-list", ten.into()),
+                            ("list", ten.into()),
+                            ("disabled", "false".into()),
+                            ("invalid", "false".into()),
+                            ("dynamic", "false".into()),
+                        ])
+                    };
+                    Ok(vec![luat("chan-mot"), luat("chan-hai")])
+                })
+            }
+
+            fn doc_danh_sach<'a>(&'a mut self, _ten: &'a str) -> BoxFuture<'a, Result<Vec<Hang>, LoiRos>> {
+                self.so_danh_sach += 1;
+                let lan = self.so_danh_sach;
+                Box::pin(async move {
+                    if lan == 1 {
+                        Ok(vec![Hang::from([("list", "chan-mot".into())])])
+                    } else {
+                        Err(LoiRos::Dut)
+                    }
+                })
+            }
+        }
+        let thu_muc = std::env::temp_dir().join("mikrotik-thu-doc-do");
+        let r = Ruot {
+            dia_chi: "127.0.0.1:8728".parse().expect("địa chỉ"),
+            tai_khoan: String::new(),
+            mat_khau: String::new(),
+            ma_hoa: MaHoa::ChuTron,
+            nhanh: Duration::from_secs(60),
+            cham: Duration::from_secs(60),
+            giu_giay: 0,
+            kid_control: false,
+            tep_so: thu_muc.join("so.json"),
+            du_lieu: Mutex::new(DuLieu {
+                danh_sach: BTreeMap::from([("cu".into(), vec![Hang::from([("list", "cu".into())])])]),
+                ..DuLieu::default()
+            }),
+            luot: Arc::default(),
+            la: Mutex::default(),
+            dieu_khien: None,
+            cai_dat: KhoTep::moi(thu_muc.join("cai_dat.json")),
+            phien: Mutex::default(),
+            luot_ghi: tokio::sync::Mutex::default(),
+        };
+        let mut gia = PhienGia { so_danh_sach: 0 };
+        let mut can = NHOM_CHAM.to_vec();
+        let (hong, giu) = r.doc_tren(&mut gia, &mut can, true, tokio::time::Instant::now() + Duration::from_secs(5)).await;
+        assert!(hong.is_none(), "đứt ở danh sách không phải lỗi cả lượt: {hong:?}");
+        assert!(!giu, "phiên đứt giữa danh sách không dùng tiếp được");
+        assert_eq!(gia.so_danh_sach, 2, "đã lấy được một danh sách rồi mới đứt");
+        let d = r.khoa();
+        assert!(d.danh_sach.contains_key("cu") && d.danh_sach.len() == 1, "bản cũ vẫn nguyên: {:?}", d.danh_sach.keys().collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn lam_moi_dong_thoi_khong_sinh_them_tac_vu_doc() {
+        use std::sync::atomic::AtomicUsize;
+        let chia = Arc::<tokio::sync::Mutex<()>>::default();
+        let so_luot = Arc::new(AtomicUsize::new(0));
+        let bat_dau = Arc::new(tokio::sync::Notify::new());
+        let tha = Arc::new(tokio::sync::Semaphore::new(0));
+        // Lượt đầu bị giữ bằng chốt: người gọi đầu hết hạn chờ nhưng tác vụ đọc vẫn chạy.
+        let (dem, bao, cho_tha) = (so_luot.clone(), bat_dau.clone(), tha.clone());
+        let dau = tokio::spawn(mot_luot_doc(chia.clone(), Duration::from_millis(50), move || async move {
+            dem.fetch_add(1, Ordering::SeqCst);
+            bao.notify_one();
+            let _ = cho_tha.acquire().await;
+        }));
+        tokio::time::timeout(Duration::from_secs(2), bat_dau.notified()).await.expect("lượt đầu phải bắt đầu");
+        // Người gọi sau chưa được sinh tác vụ đọc khi lượt đầu vẫn giữ khóa.
+        let dem = so_luot.clone();
+        let sau = tokio::spawn(mot_luot_doc(chia.clone(), Duration::from_secs(2), move || async move {
+            dem.fetch_add(1, Ordering::SeqCst);
+        }));
+        tokio::task::yield_now().await;
+        assert!(!sau.is_finished(), "người gọi sau đang chờ lượt hiện tại");
+        // Những người hết hạn không để lại tác vụ giữ bản sao bộ đếm.
+        let cho = (0..16).map(|_| {
+            let dem = so_luot.clone();
+            mot_luot_doc(chia.clone(), Duration::from_millis(50), move || async move {
+                dem.fetch_add(1, Ordering::SeqCst);
+            })
+        });
+        futures_util::future::join_all(cho).await;
+        dau.await.expect("người gọi đầu");
+        assert_eq!(so_luot.load(Ordering::SeqCst), 1, "chỉ một lượt đọc đang chạy");
+        assert_eq!(Arc::strong_count(&so_luot), 3, "chỉ còn bộ đếm gốc, lượt đầu và người còn hạn chờ");
+        assert!(chia.try_lock().is_err(), "lượt đầu vẫn giữ khóa sau khi người gọi hết hạn");
+        tha.add_permits(1);
+        sau.await.expect("người gọi sau");
+        assert_eq!(so_luot.load(Ordering::SeqCst), 2, "chỉ người còn hạn được kiểm tra lại sau lượt đầu");
+        let dem = so_luot.clone();
+        mot_luot_doc(chia.clone(), Duration::from_secs(2), move || async move {
+            dem.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(so_luot.load(Ordering::SeqCst), 3, "không còn việc đọc tồn đọng của người hết hạn");
+        assert!(chia.try_lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn lam_moi_kiem_lai_han_cham_den_giua_luot_nhanh() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let thu_muc = std::env::temp_dir().join("mikrotik-thu-han-cham");
+        let r = Arc::new(Ruot {
+            dia_chi: "127.0.0.1:8728".parse().expect("địa chỉ"),
+            tai_khoan: String::new(),
+            mat_khau: String::new(),
+            ma_hoa: MaHoa::Ghim(None),
+            nhanh: Duration::from_secs(60),
+            cham: Duration::from_secs(120),
+            giu_giay: 0,
+            kid_control: false,
+            tep_so: thu_muc.join("so.json"),
+            du_lieu: Mutex::new(DuLieu {
+                han_cham: Some(Instant::now() + Duration::from_secs(120)),
+                ghi_so: Some(Instant::now()),
+                ..DuLieu::default()
+            }),
+            luot: Arc::default(),
+            la: Mutex::default(),
+            dieu_khien: None,
+            cai_dat: KhoTep::moi(thu_muc.join("cai_dat.json")),
+            phien: Mutex::default(),
+            luot_ghi: tokio::sync::Mutex::default(),
+        });
+        let (khach, mut router) = tokio::io::duplex(65536);
+        r.cat_phien(Phien::moi(Box::new(khach) as Box<dyn Kenh>));
+        let dau = r.clone();
+        let nhanh = tokio::spawn(async move { dau.lam_moi().await });
+
+        // Lệnh kiểm phiên đã đi: doc đã chọn nhóm nhanh, chưa chọn nhóm chậm.
+        let mut byte = [0_u8; 1];
+        timeout(Duration::from_secs(2), router.read_exact(&mut byte)).await.expect("bắt đầu đọc").expect("lệnh kiểm phiên");
+        r.khoa().han_cham = Some(Instant::now());
+        let xem = r.lam_moi();
+        tokio::pin!(xem);
+        let dang_cho = std::future::poll_fn(|cx| std::task::Poll::Ready(xem.as_mut().poll(cx).is_pending())).await;
+        assert!(dang_cho, "lượt xem phải chờ lượt nhanh");
+
+        // Mỗi lệnh nhận một câu !done rỗng, kể cả lệnh kiểm phiên của mỗi lượt.
+        let so_lenh = 2 + NHOM_NHANH.len() - 1 + NHOM_CHAM.len();
+        router.write_all(&b"\x05!done\x00".repeat(so_lenh)).await.expect("trả lời router giả");
+        nhanh.await.expect("lượt nhanh");
+        xem.await;
+
+        let d = r.khoa();
+        assert!(d.nguon.get(&Lenh::Cong).is_some_and(|n| n.luc.is_some() && n.loi.is_none()));
+        for l in NHOM_CHAM {
+            assert!(d.nguon.get(&l).is_some_and(|n| n.luc.is_some() && n.loi.is_none()), "phải đọc đủ nhóm chậm vừa tới hạn");
+        }
+        assert!(d.han_cham.is_some_and(|h| h > Instant::now()), "đã đặt hạn mới cho nhóm chậm");
+    }
+
+    #[tokio::test]
+    async fn luot_doc_panic_thi_luot_sau_van_doc_duoc() {
+        use std::sync::atomic::AtomicUsize;
+        let chia = Arc::<tokio::sync::Mutex<()>>::default();
+        mot_luot_doc(chia.clone(), Duration::from_secs(2), move || async move {
+            panic!("lỗi giả để thử nhả khóa");
+        })
+        .await;
+        assert!(chia.try_lock().is_ok(), "panic cũng phải nhả khóa");
+        let so_luot = Arc::new(AtomicUsize::new(0));
+        let dem = so_luot.clone();
+        mot_luot_doc(chia.clone(), Duration::from_secs(2), move || async move {
+            dem.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(so_luot.load(Ordering::SeqCst), 1, "lượt sau vẫn đọc được");
+        assert!(chia.try_lock().is_ok());
     }
 
     #[test]
