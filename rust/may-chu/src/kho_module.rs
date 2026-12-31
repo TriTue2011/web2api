@@ -2360,88 +2360,38 @@ pub fn thu_muc_cho_duyet(data_dir: &Path, id: &str) -> Result<PathBuf, String> {
 // ──────────────────────── Thống kê phiên (chỉ-đọc) ────────────────────────
 
 pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Value {
-    // Chỉ thư mục chưa có mới là «chưa có phiên nào»; lỗi truy cập phải báo ra,
-    // không giả lập tổng bằng 0.
-    let loi_kho = |loi: &str| {
-        json!({
-            "tong": 0_u64,
-            "can_dang_nhap": 0_u64,
-            "loi": loi,
-            "chi_tiet": "Không đọc được kho phiên.",
-        })
-    };
     let goc_phien = match duong_an_toan_trong_goc(&cau_hinh.data_dir, "bi_mat/phien") {
         Ok(p) => p,
-        Err(_) => return loi_kho("khong_doc_duoc"),
+        Err(_) => return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 }),
     };
-    let mods = match fs::read_dir(&goc_phien) {
-        Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 });
-        }
-        Err(_) => return loi_kho("khong_doc_duoc"),
+    let Ok(mods) = fs::read_dir(&goc_phien) else {
+        return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 });
     };
     let now = unix_now_secs();
     let mut tong = 0_u64;
     let mut can_dang_nhap = 0_u64;
-    // Lỗi đầu tiên gặp phải: vẫn đếm tiếp các phiên đọc được, cuối cùng báo kèm số đã đếm.
-    let mut loi: Option<(&str, String)> = None;
-    let mut ghi_loi = |loi: &mut Option<(&str, String)>, ma: &'static str, chi_tiet: String| {
-        if loi.is_none() {
-            *loi = Some((ma, chi_tiet));
-        }
-    };
 
-    for mod_entry in mods {
-        let mod_entry = match mod_entry {
-            Ok(e) => e,
-            Err(_) => {
-                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
-                continue;
-            }
-        };
-        let ft = match mod_entry.file_type() {
-            Ok(ft) => ft,
-            Err(_) => {
-                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
-                continue;
-            }
+    for mod_entry in mods.flatten() {
+        let Ok(ft) = mod_entry.file_type() else {
+            continue;
         };
         if !ft.is_dir() || ft.is_symlink() {
             continue;
         }
         let Some(mod_name) = mod_entry.file_name().to_str().map(str::to_string) else {
-            ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
             continue;
         };
-        let files = match fs::read_dir(mod_entry.path()) {
-            Ok(f) => f,
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(_) => {
-                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
-                continue;
-            }
+        let Ok(files) = fs::read_dir(mod_entry.path()) else {
+            continue;
         };
-        for f_entry in files {
-            let f_entry = match f_entry {
-                Ok(e) => e,
-                Err(_) => {
-                    ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
-                    continue;
-                }
-            };
-            let fft = match f_entry.file_type() {
-                Ok(ft) => ft,
-                Err(_) => {
-                    ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
-                    continue;
-                }
+        for f_entry in files.flatten() {
+            let Ok(fft) = f_entry.file_type() else {
+                continue;
             };
             if !fft.is_file() || fft.is_symlink() {
                 continue;
             }
             let Some(fname) = f_entry.file_name().to_str().map(str::to_string) else {
-                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
                 continue;
             };
             if !fname.ends_with(".json") {
@@ -2452,8 +2402,12 @@ pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Valu
                 Ok(Some(v)) => v,
                 Ok(None) => continue,
                 Err(e) => {
-                    ghi_loi(&mut loi, "khoa_hong", e);
-                    continue;
+                    return json!({
+                        "tong": 0_u64,
+                        "can_dang_nhap": 0_u64,
+                        "loi": "khoa_hong",
+                        "chi_tiet": e,
+                    });
                 }
             };
             tong = tong.saturating_add(1_u64);
@@ -2471,12 +2425,7 @@ pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Valu
         }
     }
 
-    let mut kq = json!({ "tong": tong, "can_dang_nhap": can_dang_nhap });
-    if let Some((ma, chi_tiet)) = loi {
-        kq["loi"] = json!(ma);
-        kq["chi_tiet"] = json!(chi_tiet);
-    }
-    kq
+    json!({ "tong": tong, "can_dang_nhap": can_dang_nhap })
 }
 
 // ──────────────────────── Đồ thị & kế hoạch phụ thuộc ────────────────────────
