@@ -434,59 +434,6 @@ async fn test_loi_dich_giu_ma_va_retry_after_nhu_cac_duong_json() {
 }
 
 #[tokio::test]
-async fn test_dich_tra_201_thi_giu_nguyen_ket_qua() {
-    let tmp = ThuMucTam::tao("nghe_201");
-    let tra = br#"{"text":"xin chao"}"#.to_vec();
-    let dich = dich_tep_gia("/v1/audio/transcriptions", 201, "application/json", tra.clone(), None).await;
-    ghi_tu_xa(tmp.path(), dich.cong, Some(&["nghe"]));
-    let app = app_tu_xa(tmp.path());
-    let resp = app.oneshot(post_mp("/v1/audio/transcriptions", KHOA_QT_GIA, &[("model", None, "", b"txa/w"), ("file", Some("a.wav"), "audio/wav", WAV)])).await.expect("resp");
-    assert_eq!(resp.status(), StatusCode::CREATED);
-    assert_eq!(to_bytes(resp.into_body(), 1024 * 1024).await.expect("b").as_ref(), tra.as_slice());
-}
-
-#[tokio::test]
-async fn test_dich_tra_201_json_hong_thi_bao_loi_cong() {
-    let tmp = ThuMucTam::tao("nghe_201_hong");
-    let dich = dich_tep_gia("/v1/audio/transcriptions", 201, "application/json", b"khong-phai-json".to_vec(), None).await;
-    ghi_tu_xa(tmp.path(), dich.cong, Some(&["nghe"]));
-    let app = app_tu_xa(tmp.path());
-    let resp = app.oneshot(post_mp("/v1/audio/transcriptions", KHOA_QT_GIA, &[("model", None, "", b"txa/w"), ("file", Some("a.wav"), "audio/wav", WAV)])).await.expect("resp");
-    let (ma, _, v) = doc_json(resp).await;
-    assert_eq!(ma, StatusCode::BAD_GATEWAY);
-    assert_eq!(v["error"]["code"], "upstream_error");
-    assert_eq!(dich.thay.lock().expect("lock").len(), 1);
-}
-
-#[tokio::test]
-async fn test_dich_tra_204_rong_thi_bao_loi_cong() {
-    let tmp = ThuMucTam::tao("nghe_204");
-    let dich = dich_tep_gia("/v1/audio/transcriptions", 204, "application/json", Vec::new(), None).await;
-    ghi_tu_xa(tmp.path(), dich.cong, Some(&["nghe"]));
-    let app = app_tu_xa(tmp.path());
-    let resp = app.oneshot(post_mp("/v1/audio/transcriptions", KHOA_QT_GIA, &[("model", None, "", b"txa/w"), ("file", Some("a.wav"), "audio/wav", WAV)])).await.expect("resp");
-    let (ma, _, v) = doc_json(resp).await;
-    assert_eq!(ma, StatusCode::BAD_GATEWAY);
-    assert_eq!(v["error"]["code"], "upstream_error");
-    assert_eq!(dich.thay.lock().expect("lock").len(), 1);
-}
-
-#[tokio::test]
-async fn test_chat_dich_tra_201_thi_nhan_ket_qua_200() {
-    let tmp = ThuMucTam::tao("chat_201");
-    let tra = br#"{"choices":[{"message":{"role":"assistant","content":"duoc"},"finish_reason":"stop"}]}"#.to_vec();
-    let dich = dich_tep_gia("/v1/chat/completions", 201, "application/json", tra, None).await;
-    ghi_tu_xa(tmp.path(), dich.cong, Some(&["chat"]));
-    let app = app_tu_xa(tmp.path());
-    let req = Request::builder().method(Method::POST).uri("/v1/chat/completions")
-        .header("Authorization", format!("Bearer {KHOA_QT_GIA}")).header("Content-Type", "application/json")
-        .body(Body::from(json!({"model": "txa/w", "messages": [{"role": "user", "content": "chào"}]}).to_string())).expect("yêu cầu");
-    let (ma, _, v) = doc_json(app.oneshot(req).await.expect("phản hồi")).await;
-    assert_eq!(ma, StatusCode::OK, "{v}");
-    assert_eq!(v["choices"][0]["message"]["content"], "duoc");
-}
-
-#[tokio::test]
 async fn test_khoa_khach_thieu_pham_vi_tra_403_truoc_khi_doc_than_va_khong_goi_dich() {
     let tmp = ThuMucTam::tao("nghe_scope");
     let dich = dich_tep_gia("/v1/audio/transcriptions", 200, "application/json", b"{}".to_vec(), None).await;

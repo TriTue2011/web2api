@@ -1013,6 +1013,95 @@ async fn test_stream_chu_toi_ngay_va_nguon_dut_thi_bao_failed() {
 }
 
 #[tokio::test]
+async fn test_stream_ghep_nhieu_dong_data_qua_nhieu_khuc() {
+    let tmp = ThuMucTam::tao("r_sse_nhieu_dong");
+    let nghe = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+    let cong = nghe.local_addr().expect("địa chỉ").port();
+    let nguon = Router::new().fallback(post(|| async {
+        let khuc = [
+            "data: {\"choices\":[\r\n",
+            "data: {\"index\":0,\"delta\":{\"content\":\"đủ chữ\"},\r\n",
+            "data: \"finish_reason\":\"stop\"}]}\r\n\r\ndata: [DONE]\r\n\r\n",
+        ];
+        let luong = futures_util::stream::unfold(khuc.into_iter(), |mut ds| async move {
+            let k = ds.next()?;
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            Some((Ok::<_, std::io::Error>(k), ds))
+        });
+        axum::response::Response::builder()
+            .header("content-type", "text/event-stream")
+            .body(Body::from_stream(luong)).expect("phản hồi")
+    }));
+    let h = tokio::spawn(async move {
+        axum::serve(nghe, nguon).await.expect("nguồn giả");
+    });
+    ghi_module_grok(tmp.path(), cong, &["khoa-aaaa-0001"]);
+    let (st, _, b) = goi_r(&app_grok(tmp.path()), KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"thử","stream":true
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    let (cuoi, d) = ds.last().expect("cuối");
+    assert_eq!(cuoi, "response.completed", "{b}");
+    assert_eq!(d["response"]["output"][0]["content"][0]["text"], "đủ chữ");
+    assert!(ds.iter().any(|(t, d)| t == "response.output_text.delta" && d["delta"] == "đủ chữ"));
+    h.abort();
+}
+
+#[tokio::test]
+async fn test_stream_het_nguon_khong_co_dong_trong_cuoi() {
+    for duoi in ["", "\n", "\r\n"] {
+        let sse = format!("data: {{\"choices\":[\ndata: {{\"index\":0,\"delta\":{{\"content\":\"đoạn cuối\"}},\"finish_reason\":\"stop\"}}]}}{duoi}");
+        let (_t, _kb, app, h) = dung("r_sse_het_nguon", Some((200, sse, None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+            "model":"grok-api/grok-4","input":"thử","stream":true
+        })).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        let ds = su_kien(&b);
+        let (cuoi, d) = ds.last().expect("cuối");
+        // Thiếu cả dòng trống kết sự kiện lẫn [DONE] là đứt luồng, không phải hoàn tất.
+        assert_eq!(cuoi, "response.failed", "{b}");
+        assert_eq!(d["response"]["status"], "failed");
+        assert_eq!(d["response"]["error"]["code"], "stream_interrupted");
+        assert!(!ten(&ds).contains(&"completed"), "{b}");
+        h.abort();
+    }
+}
+
+#[tokio::test]
+async fn test_stream_bo_qua_su_kien_data_rong() {
+    let k = json!({"choices":[{"index":0,"delta":{"content":"đủ chữ"},"finish_reason":"stop"}]});
+    let sse = format!("data:\n\ndata: {k}\n\ndata: [DONE]\n\n");
+    let (_t, _kb, app, h) = dung("r_sse_data_rong", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"thử","stream":true
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    let (cuoi, d) = ds.last().expect("cuối");
+    assert_eq!(cuoi, "response.completed", "{b}");
+    assert_eq!(d["response"]["output"][0]["content"][0]["text"], "đủ chữ");
+    assert!(!ten(&ds).contains(&"failed"));
+    h.abort();
+}
+
+#[tokio::test]
+async fn test_stream_json_loi_truoc_done_khong_bao_xong() {
+    let sse = "data: {\"choices\":[\ndata: sai]}\n\ndata: [DONE]\n\n";
+    let (_t, _kb, app, _h) = dung("r_sse_json_loi", Some((200, sse.to_string(), None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"thử","stream":true
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert!(!ten(&ds).contains(&"completed"), "{b}");
+    let (cuoi, d) = ds.last().expect("cuối");
+    assert_eq!(cuoi, "response.failed", "{b}");
+    assert_eq!(d["response"]["status"], "failed");
+    assert!(d["response"]["error"].is_object());
+}
+
+#[tokio::test]
 async fn test_het_token_tra_incomplete_va_module_bo_qua_stream_van_du_su_kien() {
     let chat = json!({"choices":[{"index":0,"finish_reason":"length","message":{"role":"assistant","content":"dở"}}]}).to_string();
     let (_t, _kb, app, _h) = dung("r_len", Some((200, chat.clone(), None))).await;
@@ -1034,6 +1123,373 @@ async fn test_het_token_tra_incomplete_va_module_bo_qua_stream_van_du_su_kien() 
     let ds = su_kien(&b);
     assert_eq!(ds.last().expect("cuối").0, "response.incomplete");
     assert!(ten(&ds).contains(&"output_text.delta"));
+}
+
+#[tokio::test]
+async fn test_het_token_chu_muc_dong_la_incomplete() {
+    let k = json!({"choices":[{"index":0,"delta":{"content":"dở"},"finish_reason":"length"}]});
+    let sse = format!("data: {k}\n\ndata: [DONE]\n\n");
+    let (_t, _kb, app, _h) = dung("r_chu_het_token", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"thử","stream":true
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert_eq!(ds.last().expect("cuối").0, "response.incomplete", "{b}");
+    assert!(ds.iter().any(|(t, d)| t == "response.output_item.done" && d["item"]["status"] == "incomplete"), "{b}");
+    assert!(!ds.iter().any(|(t, d)| t == "response.output_item.done" && d["item"]["status"] == "completed"), "{b}");
+    assert!(!ten(&ds).contains(&"output_text.done"), "{b}");
+}
+
+#[tokio::test]
+async fn test_het_token_giu_trang_thai_muc_da_dong() {
+    for truong in ["content", "refusal"] {
+        let mut delta = json!({"tool_calls":[
+            {"index":0,"id":"a","type":"function","function":{"name":"doc","arguments":"{\"x\":"}}
+        ]});
+        delta[truong] = json!("đủ chữ");
+        let k = json!({"choices":[{"index":0,"delta":delta,"finish_reason":"length"}]});
+        let sse = format!("data: {k}\n\ndata: [DONE]\n\n");
+        let (_t, _kb, app, h) = dung("r_muc_da_dong", Some((200, sse, None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+            "model":"grok-api/grok-4","input":"thử","stream":true,
+            "tools":[{"type":"function","name":"doc"}]
+        })).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        let ds = su_kien(&b);
+        let (cuoi, d) = ds.last().expect("cuối");
+        assert_eq!(cuoi, "response.incomplete", "{b}");
+        let output = &d["response"]["output"];
+        let (_, dong) = ds.iter().find(|(t, d)| t == "response.output_item.done" && d["output_index"] == 0).expect("đóng mục chữ");
+        assert_eq!(dong["item"]["status"], "completed");
+        assert_eq!(output[0], dong["item"]);
+        assert_eq!(output[1]["status"], "incomplete");
+        assert!(!ten(&ds).contains(&"function_call_arguments.done"));
+        h.abort();
+    }
+}
+
+#[tokio::test]
+async fn test_loi_giua_luong_giu_trang_thai_muc_dang_mo() {
+    for delta in [json!({"content":"dở"}), json!({"refusal":"dở"})] {
+        let k = json!({"choices":[{"index":0,"delta":delta}]});
+        let loi = json!({"error":{"code":"server_error","message":"Lỗi nguồn giả"}});
+        let sse = format!("data: {k}\n\ndata: {loi}\n\n");
+        let (_t, _kb, app, h) = dung("r_loi_muc_mo", Some((200, sse, None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+            "model":"grok-api/grok-4","input":"thử","stream":true
+        })).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        let ds = su_kien(&b);
+        let (cuoi, d) = ds.last().expect("cuối");
+        assert_eq!(cuoi, "response.failed", "{b}");
+        let (_, dong) = ds.iter().find(|(t, _)| t == "response.output_item.done").expect("đóng mục");
+        assert_eq!(dong["item"]["status"], "incomplete");
+        assert_eq!(d["response"]["output"][0], dong["item"]);
+        h.abort();
+    }
+}
+
+#[tokio::test]
+async fn test_custom_input_sai_kieu_bao_loi_khong_lo_tham_so() {
+    for stream in [false, true] {
+        let tin = json!({"role":"assistant","content":null,"tool_calls":[
+            {"index":0,"id":"a","type":"function","function":{"name":"viet","arguments":"{\"input\":{\"text\":\"noi-dung-gia-khong-tra-lai\"}}"}}
+        ]});
+        let nguon = if stream {
+            let k = json!({"choices":[{"index":0,"delta":tin,"finish_reason":"tool_calls"}]});
+            format!("data: {k}\n\ndata: [DONE]\n\n")
+        } else {
+            json!({"choices":[{"index":0,"message":tin,"finish_reason":"tool_calls"}]}).to_string()
+        };
+        let (_t, _kb, app, h) = dung("r_custom_chu_tho_loi", Some((200, nguon, None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+            "model":"grok-api/grok-4","input":"thử","stream":stream,
+            "tools":[{"type":"custom","name":"viet"}]
+        })).await;
+        assert!(!b.contains("noi-dung-gia-khong-tra-lai"));
+        if stream {
+            assert_eq!(st, StatusCode::OK);
+            let ds = su_kien(&b);
+            assert_eq!(ds.last().expect("cuối").0, "response.failed");
+            assert!(!ten(&ds).contains(&"custom_tool_call_input.done"));
+            assert!(!ten(&ds).contains(&"completed"));
+        } else {
+            assert_eq!(st, StatusCode::BAD_GATEWAY);
+            assert!(js(&b)["error"].is_object());
+        }
+        h.abort();
+    }
+}
+
+#[tokio::test]
+async fn test_custom_input_chuoi_co_ky_tu_thoat() {
+    let chu = "dòng 1\ndòng \"2\"\\cuối";
+    for stream in [false, true] {
+        let tin = json!({"role":"assistant","content":null,"tool_calls":[
+            {"index":0,"id":"a","type":"function","function":{"name":"viet","arguments":json!({"input":chu}).to_string()}}
+        ]});
+        let nguon = if stream {
+            let k = json!({"choices":[{"index":0,"delta":tin,"finish_reason":"tool_calls"}]});
+            format!("data: {k}\n\ndata: [DONE]\n\n")
+        } else {
+            json!({"choices":[{"index":0,"message":tin,"finish_reason":"tool_calls"}]}).to_string()
+        };
+        let (_t, _kb, app, h) = dung("r_custom_ky_tu_thoat", Some((200, nguon, None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+            "model":"grok-api/grok-4","input":"thử","stream":stream,
+            "tools":[{"type":"custom","name":"viet"}]
+        })).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        let r = if stream {
+            let ds = su_kien(&b);
+            let (cuoi, d) = ds.last().expect("cuối");
+            assert_eq!(cuoi, "response.completed");
+            let (_, them) = ds.iter().find(|(t, _)| t == "response.custom_tool_call_input.delta").expect("mảnh input");
+            assert_eq!(them["delta"], chu);
+            let (_, dong) = ds.iter().find(|(t, _)| t == "response.custom_tool_call_input.done").expect("đủ input");
+            assert_eq!(dong["input"], chu);
+            d["response"].clone()
+        } else {
+            js(&b)
+        };
+        assert_eq!(r["status"], "completed");
+        assert_eq!(r["output"][0]["type"], "custom_tool_call");
+        assert_eq!(r["output"][0]["status"], "completed");
+        assert_eq!(r["output"][0]["input"], chu);
+        h.abort();
+    }
+}
+
+#[tokio::test]
+async fn test_custom_chu_tho_va_json_sai_khong_chot_loi_goi() {
+    for tham_so in [
+        r#"{"input":"chữ thô",}"#,
+        r#"{"input":"chữ thô"#,
+        r#""chữ thô""#,
+        r#"["chữ thô"]"#,
+        r#"{"text":"chữ thô"}"#,
+        "chữ thô",
+    ] {
+        for stream in [false, true] {
+            let tin = json!({"role":"assistant","content":null,"tool_calls":[
+                {"index":0,"id":"a","type":"function","function":{"name":"doc","arguments":"{}"}},
+                {"index":1,"id":"b","type":"function","function":{"name":"viet","arguments":"{\"input\":\"đủ\"}"}},
+                {"index":2,"id":"c","type":"function","function":{"name":"viet","arguments":tham_so}}
+            ]});
+            let nguon = if stream {
+                let k = json!({"choices":[{"index":0,"delta":tin,"finish_reason":"tool_calls"}]});
+                format!("data: {k}\n\ndata: [DONE]\n\n")
+            } else {
+                json!({"choices":[{"index":0,"message":tin,"finish_reason":"tool_calls"}]}).to_string()
+            };
+            let (_t, _kb, app, h) = dung("r_custom_json_sai", Some((200, nguon, None))).await;
+            let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+                "model":"grok-api/grok-4","input":"thử","stream":stream,
+                "tools":[{"type":"function","name":"doc"},{"type":"custom","name":"viet"}]
+            })).await;
+            assert!(!b.contains("chữ thô"));
+            if stream {
+                assert_eq!(st, StatusCode::OK);
+                let ds = su_kien(&b);
+                let (cuoi, d) = ds.last().expect("cuối");
+                assert_eq!(cuoi, "response.failed");
+                assert_eq!(d["response"]["status"], "failed");
+                assert_eq!(d["response"]["output"], json!([]));
+                let cac_ten = ten(&ds);
+                assert!(!cac_ten.contains(&"custom_tool_call_input.delta"));
+                assert!(!cac_ten.contains(&"custom_tool_call_input.done"));
+                assert!(!cac_ten.contains(&"function_call_arguments.done"));
+                assert!(!cac_ten.contains(&"output_item.done"));
+                assert!(!cac_ten.contains(&"completed"));
+                assert!(!ds.iter().any(|(_, d)| d["item"]["type"] == "custom_tool_call"));
+            } else {
+                assert_eq!(st, StatusCode::BAD_GATEWAY);
+                assert_eq!(js(&b)["error"]["code"], "upstream_error");
+            }
+            h.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_het_token_giu_chu_va_khong_chot_loi_goi() {
+    for stream in [false, true] {
+        let tin = json!({"role":"assistant","content":"dở","tool_calls":[
+            {"index":0,"id":"a","type":"function","function":{"name":"doc","arguments":"{\"x\":"}}
+        ]});
+        let nguon = if stream {
+            let k = json!({"choices":[{"index":0,"delta":tin,"finish_reason":"length"}]});
+            format!("data: {k}\n\ndata: [DONE]\n\n")
+        } else {
+            json!({"choices":[{"index":0,"message":tin,"finish_reason":"length"}]}).to_string()
+        };
+        let (_t, _kb, app, _h) = dung("r_goi_do", Some((200, nguon, None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+            "model":"grok-api/grok-4","input":"thử","stream":stream,
+            "tools":[{"type":"function","name":"doc"}]
+        })).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        let r = if stream {
+            let ds = su_kien(&b);
+            assert!(!ten(&ds).contains(&"function_call_arguments.done"), "{b}");
+            assert!(!ds.iter().any(|(t, d)| t == "response.output_item.done" && d["item"]["type"] == "function_call"), "{b}");
+            ds.last().expect("cuối").1["response"].clone()
+        } else {
+            js(&b)
+        };
+        assert_eq!(r["status"], "incomplete");
+        assert_eq!(r["output"][0]["content"][0]["text"], "dở");
+        assert_eq!(r["output"][1]["status"], "incomplete");
+        assert_eq!(r["output"][1]["arguments"], "{\"x\":");
+    }
+}
+
+#[tokio::test]
+async fn test_het_token_giu_custom_da_du_input_nhung_khong_chot() {
+    let k = json!({"choices":[{"index":0,"delta":{"tool_calls":[
+        {"index":0,"id":"a","function":{"name":"viet","arguments":"{\"input\":\"đủ\"}"}}
+    ]},"finish_reason":"length"}]});
+    let sse = format!("data: {k}\n\ndata: [DONE]\n\n");
+    let (_t, _kb, app, _h) = dung("r_custom_du_input", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"thử","stream":true,
+        "tools":[{"type":"custom","name":"viet"}]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert!(ten(&ds).contains(&"custom_tool_call_input.delta"), "{b}");
+    assert!(!ten(&ds).contains(&"custom_tool_call_input.done"), "{b}");
+    assert!(!ten(&ds).contains(&"output_item.done"), "{b}");
+    let r = &ds.last().expect("cuối").1["response"];
+    assert_eq!(r["status"], "incomplete");
+    assert_eq!(r["output"][0]["type"], "custom_tool_call");
+    assert_eq!(r["output"][0]["status"], "incomplete");
+    assert_eq!(r["output"][0]["input"], "đủ");
+}
+
+#[tokio::test]
+async fn test_custom_input_sai_kieu_hoac_thieu() {
+    for tham_so in ["", "{}", "{\"input\":null}", "{\"input\":{\"text\":\"thử\"}}"] {
+        let chat = json!({"choices":[{"message":{"role":"assistant","tool_calls":[
+            {"id":"a","type":"function","function":{"name":"viet","arguments":tham_so}}
+        ]},"finish_reason":"tool_calls"}]});
+        let (_t, _kb, app, _h) = dung("r_custom_sai", Some((200, chat.to_string(), None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+            "model":"grok-api/grok-4","input":"thử","tools":[{"type":"custom","name":"viet"}]
+        })).await;
+        assert_eq!(st, StatusCode::BAD_GATEWAY, "{tham_so} {b}");
+        assert_eq!(js(&b)["error"]["code"], "upstream_error");
+        assert!(!b.contains("thiếu «choices»"), "{b}");
+    }
+}
+
+#[tokio::test]
+async fn test_custom_json_khong_phai_doi_tuong_bao_loi() {
+    for tham_so in ["[\"noi-dung-gia-khong-tra-lai\"]", "123", "null", "true", "\"noi-dung-gia-khong-tra-lai\""] {
+        for stream in [false, true] {
+            let tin = json!({"role":"assistant","content":null,"tool_calls":[
+                {"index":0,"id":"a","type":"function","function":{"name":"viet","arguments":tham_so}}
+            ]});
+            let nguon = if stream {
+                let k = json!({"choices":[{"index":0,"delta":tin,"finish_reason":"tool_calls"}]});
+                format!("data: {k}\n\ndata: [DONE]\n\n")
+            } else {
+                json!({"choices":[{"index":0,"message":tin,"finish_reason":"tool_calls"}]}).to_string()
+            };
+            let (_t, _kb, app, h) = dung("r_custom_sai_json", Some((200, nguon, None))).await;
+            let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+                "model":"grok-api/grok-4","input":"thử","stream":stream,
+                "tools":[{"type":"custom","name":"viet"}]
+            })).await;
+            assert!(!b.contains("noi-dung-gia-khong-tra-lai"));
+            if stream {
+                assert_eq!(st, StatusCode::OK);
+                let ds = su_kien(&b);
+                assert_eq!(ds.last().expect("cuối").0, "response.failed");
+                assert!(!ten(&ds).contains(&"custom_tool_call_input.delta"));
+                assert!(!ten(&ds).contains(&"completed"));
+            } else {
+                assert_eq!(st, StatusCode::BAD_GATEWAY);
+                assert_eq!(js(&b)["error"]["code"], "upstream_error");
+            }
+            h.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_stream_loi_nguon_giu_chu_va_tu_choi_khong_chot_goi() {
+    let khuc = [
+        json!({"choices":[{"index":0,"delta":{"content":"Đã đọc."}}]}),
+        json!({"choices":[{"index":0,"delta":{"refusal":"Không thể."}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"a","function":{"name":"doc","arguments":"{"}}
+        ]}}]}),
+        json!({"error":{"code":"server_error","message":"Lỗi giả"}}),
+    ];
+    let sse: String = khuc.iter().map(|k| format!("data: {k}\n\n"))
+        .chain(["data: [DONE]\n\n".to_string()]).collect();
+    let (_t, _kb, app, _h) = dung("r_loi_giu_tu_choi", Some((200, sse, None))).await;
+    let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({
+        "model":"grok-api/grok-4","input":"thử","stream":true,
+        "tools":[{"type":"function","name":"doc"}]
+    })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let ds = su_kien(&b);
+    assert!(ten(&ds).contains(&"refusal.delta"), "{b}");
+    assert!(!ten(&ds).contains(&"function_call_arguments.done"), "{b}");
+    assert!(!ds.iter().any(|(t, d)| t == "response.output_item.done" && d["item"]["type"] == "function_call"), "{b}");
+    let (cuoi, d) = ds.last().expect("cuối");
+    assert_eq!(cuoi, "response.failed", "{b}");
+    let ra = &d["response"]["output"];
+    assert_eq!(ra.as_array().expect("danh sách").len(), 2);
+    assert_eq!(ra[0]["content"][0]["text"], "Đã đọc.");
+    assert_eq!(ra[1]["content"], json!([{"type":"refusal","refusal":"Không thể."}]));
+}
+
+#[tokio::test]
+async fn test_tu_choi_dung_phan_va_su_kien_rieng() {
+    for stream in [false, true] {
+        let nguon = if stream {
+            let khuc = [
+                json!({"choices":[{"delta":{"refusal":"Không "}}]}),
+                json!({"choices":[{"delta":{"refusal":"thể."},"finish_reason":"stop"}]}),
+            ];
+            khuc.iter().map(|k| format!("data: {k}\n\n")).chain(["data: [DONE]\n\n".to_string()]).collect::<String>()
+        } else {
+            json!({"choices":[{"message":{"role":"assistant","content":null,"refusal":"Không thể."},"finish_reason":"stop"}]}).to_string()
+        };
+        let (_t, _kb, app, _h) = dung("r_tu_choi", Some((200, nguon, None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({"model":"grok-api/grok-4","input":"thử","stream":stream})).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        let r = if stream {
+            let ds = su_kien(&b);
+            assert_eq!(ten(&ds), [
+                "created", "in_progress", "output_item.added", "content_part.added",
+                "refusal.delta", "refusal.delta", "refusal.done", "content_part.done",
+                "output_item.done", "completed"
+            ]);
+            assert_eq!(ds[3].1["part"], json!({"type":"refusal","refusal":""}));
+            assert_eq!(ds[6].1["refusal"], "Không thể.");
+            ds.last().expect("cuối").1["response"].clone()
+        } else {
+            js(&b)
+        };
+        assert_eq!(r["status"], "completed");
+        assert_eq!(r["output"][0]["content"], json!([{"type":"refusal","refusal":"Không thể."}]));
+    }
+}
+
+#[tokio::test]
+async fn test_thieu_message_bao_loi_nguon() {
+    for c in [json!({"text":"câu trả lời cũ","finish_reason":"stop"}), json!({"message":null,"finish_reason":"stop"})] {
+        let chat = json!({"choices":[c]});
+        let (_t, _kb, app, _h) = dung("r_thieu_message", Some((200, chat.to_string(), None))).await;
+        let (st, _, b) = goi_r(&app, KHOA_QT_GIA, json!({"model":"grok-api/grok-4","input":"thử"})).await;
+        assert_eq!(st, StatusCode::BAD_GATEWAY, "{b}");
+        assert_eq!(js(&b)["error"]["code"], "upstream_error");
+    }
 }
 
 /// Codex CLI gửi `web_search` cạnh công cụ của nó ở mọi lượt: phải chạy được, và nguồn không nhận mục đó. Công cụ khác chạy phía OpenAI vẫn bị từ chối.
