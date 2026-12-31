@@ -1642,10 +1642,18 @@ pub(crate) async fn lay_mot_thuc_the(
     {
         Ok(Ok(ds)) => ds,
         // Module không trả lời khác hẳn thiết bị không có: nói nhầm thì yêu cầu duyệt bị bỏ, người hỏi tưởng thiết bị đã bị gỡ.
-        // Giữ hợp đồng cũ 503 `module_unavailable` cho cả lỗi module lẫn quá hạn, không đổi sang 502/504.
-        _ket_qua => {
+        // Lỗi module là 502, quá hạn là 504; câu báo chung, không lộ lỗi gốc của nguồn.
+        Ok(Err(_)) => {
             return Err(LoiApi::new(
-                503_u16,
+                502_u16,
+                format!("Module «{}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
+                Some("api_error"),
+                Some("module_unavailable"),
+            ));
+        }
+        Err(_) => {
+            return Err(LoiApi::new(
+                504_u16,
                 format!("Module «{}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
                 Some("api_error"),
                 Some("module_unavailable"),
@@ -1919,7 +1927,20 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
         module.as_deref(),
         Some(&snap),
     ) {
-        return loi_no_store(e);
+        // Khách chỉ có quyền đọc/ghi gắn một module mà không lọc theo module thì cổng trên
+        // không khớp được module nào; cho vào rồi lọc thiết bị và `loi_module` theo quyền
+        // ở dưới, thay vì chặn cả danh sách. Lọc rõ một module khác vẫn bị chặn như cũ.
+        let co_quyen_theo_module = module.is_none()
+            && danh_tinh.loai == LoaiNguoiGoi::Khach
+            && state.quan_tri.thiet_bi.danh_sach_nguon().iter().any(|nguon| {
+                danh_tinh.pham_vi.iter().any(|pv| {
+                    khop_pham_vi(pv, "thiet_bi:doc", Some(nguon.id()), Some(&snap))
+                        || khop_pham_vi(pv, "thiet_bi:ghi", Some(nguon.id()), Some(&snap))
+                })
+            });
+        if !co_quyen_theo_module {
+            return loi_no_store(e);
+        }
     }
 
     let (mut ds, mut loi_module) = match lay_danh_sach_thuc_the(
