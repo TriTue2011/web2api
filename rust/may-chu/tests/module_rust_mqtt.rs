@@ -25,6 +25,7 @@ struct May {
     /// Từ chối đăng ký mọi chủ đề; không xác nhận lệnh.
     cam: Arc<Mutex<(bool, bool)>>,
     phat: broadcast::Sender<(String, String)>,
+    ngat: broadcast::Sender<()>,
     dang_noi: Arc<Mutex<usize>>,
 }
 
@@ -52,8 +53,10 @@ fn khop(loc: &str, chu_de: &str) -> bool {
 
 async fn phuc_vu(mut s: TcpStream, m: May) -> Option<()> {
     let mut phat = m.phat.subscribe();
+    let mut ngat = m.ngat.subscribe();
     loop {
         let dau = tokio::select! {
+            _ = ngat.recv() => return None,
             d = s.read_u8() => d.ok()?,
             t = phat.recv() => { let (c, t) = t.ok()?; s.write_all(&tin(&c, &t)).await.ok()?; continue }
         };
@@ -120,6 +123,7 @@ impl May {
             loc: Arc::default(),
             cam: Arc::default(),
             phat: broadcast::channel(16).0,
+            ngat: broadcast::channel(1).0,
             dang_noi: Arc::default(),
         };
         let g = m.clone();
@@ -228,6 +232,244 @@ async fn hien_thiet_bi_va_so_lieu_da_tinh() {
 }
 
 #[tokio::test]
+async fn ma_tung_trung_giu_duoi_khi_go_va_khoi_dong_lai() {
+    let mut ds = nha();
+    let khai_b = "homeassistant/switch/o2/config";
+    ds.retain(|(c, _)| *c != khai_b);
+    let m = May::mo(&ds).await;
+    let tam = Tam::tao(&["mqtt"]);
+    let st = cai(&m, &tam).await;
+    let b = bang(&st).await;
+    assert!(b.contains_key("o_o") && b.contains_key("den_bep_light"));
+
+    let tin_b = json!({"name": "Ổ", "cmd_t": "o2/set", "stat_t": "o2"}).to_string();
+    m.giu.lock().unwrap().push((khai_b.into(), tin_b.clone()));
+    m.phat.send((khai_b.into(), tin_b)).unwrap();
+    m.phat.send(("o2".into(), "ON".into())).unwrap();
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        !b.contains_key("o_o") && b.iter().any(|(k, d)| k.starts_with("o_o_") && d["trang_thai"]["gia_tri"] == "on")
+    }).await);
+    let b = bang(&st).await;
+    let ma_b = b.iter().find(|(k, d)| k.starts_with("o_o_") && d["trang_thai"]["gia_tri"] == "on").unwrap().0.clone();
+
+    let khai_a = "homeassistant/switch/o1/config";
+    m.giu.lock().unwrap().retain(|(c, _)| c != khai_a);
+    m.phat.send((khai_a.into(), String::new())).unwrap();
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        b.keys().filter(|k| k.starts_with("o_o_")).count() == 1 && b.contains_key(&ma_b) && !b.contains_key("o_o")
+    }).await);
+    assert!(bang(&st).await.contains_key("den_bep_light"));
+
+    drop(st);
+    let st = tam.trang_thai();
+    may_chu::module_rust::nap_tu_dia(&st);
+    assert!(cho(async || suc_khoe(&st).await["ok"] == true).await);
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        b.contains_key(&ma_b) && !b.contains_key("o_o") && b.contains_key("den_bep_light")
+    }).await);
+}
+
+#[tokio::test]
+async fn go_thiet_bi_moi_thi_chu_cu_nhan_lai_dung_ma() {
+    let mut ds = nha();
+    let khai_b = "homeassistant/switch/o2/config";
+    ds.retain(|(c, _)| *c != khai_b);
+    let m = May::mo(&ds).await;
+    let tam = Tam::tao(&["mqtt"]);
+    let st = cai(&m, &tam).await;
+    assert!(bang(&st).await.contains_key("o_o"));
+    let duong = "/api/thiet-bi/mqtt.o_o";
+    assert_eq!(qt(&st, "POST", &format!("{duong}/xac-nhan"), json!({"rui_ro": "ghi"})).await.0, 200);
+
+    let tin = json!({"name": "Ổ", "cmd_t": "o2/set", "stat_t": "o2"});
+    m.phat.send((khai_b.into(), tin.to_string())).unwrap();
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        !b.contains_key("o_o") && b.keys().filter(|k| k.starts_with("o_o_")).count() == 2
+    }).await);
+    m.phat.send((khai_b.into(), String::new())).unwrap();
+    assert!(cho(async || bang(&st).await.contains_key("o_o")).await);
+    let (ma, v) = qt(&st, "POST", &format!("{duong}/hanh-dong"), json!({"hanh_dong": "bat"})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(m.da_nhan(), [("o1/set".to_string(), "ON".to_string())]);
+
+    drop(st);
+    let st = tam.trang_thai();
+    may_chu::module_rust::nap_tu_dia(&st);
+    assert!(cho(async || bang(&st).await.contains_key("o_o")).await);
+}
+
+#[tokio::test]
+async fn go_chu_cu_truoc_khi_them_thiet_bi_cung_ten_khong_chuyen_ma() {
+    let mut ds = nha();
+    let khai_a = "homeassistant/switch/o1/config";
+    let khai_b = "homeassistant/switch/o2/config";
+    ds.retain(|(c, _)| *c != khai_b);
+    let m = May::mo(&ds).await;
+    let tam = Tam::tao(&["mqtt"]);
+    let st = cai(&m, &tam).await;
+    assert!(bang(&st).await.contains_key("o_o"));
+    m.phat.send((khai_a.into(), String::new())).unwrap();
+    assert!(cho(async || !bang(&st).await.contains_key("o_o")).await);
+    let tin = json!({"name": "Ổ", "cmd_t": "o2/set", "stat_t": "o2"});
+    m.phat.send((khai_b.into(), tin.to_string())).unwrap();
+    m.phat.send(("o2".into(), "ON".into())).unwrap();
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        !b.contains_key("o_o") && b.iter().any(|(k, d)| k.starts_with("o_o_") && d["trang_thai"]["gia_tri"] == "on")
+    }).await);
+    let (ma, _) = qt(&st, "POST", "/api/thiet-bi/mqtt.o_o/hanh-dong", json!({"hanh_dong": "bat", "xac_nhan": true})).await;
+    assert!(ma >= 400);
+    assert!(m.da_nhan().is_empty());
+}
+
+#[tokio::test]
+async fn tinh_mau_tren_ca_ban_tin_json_dai() {
+    let m = May::mo(&nha()).await;
+    let tam = Tam::tao(&["mqtt"]);
+    let st = cai(&m, &tam).await;
+    let tin = json!({"dem": "x".repeat(10_000), "temperature": 31.2});
+    m.phat.send(("z2m/cb".into(), tin.to_string())).unwrap();
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        let tt = &b["cam_bien_temperature"]["trang_thai"];
+        tt["hop_le"] == true && tt["gia_tri"] == "31.2"
+    }).await);
+}
+
+#[tokio::test]
+async fn chu_de_chua_khai_chi_giu_toi_8192_byte() {
+    let m = May::mo(&nha()).await;
+    let tam = Tam::tao(&["mqtt"]);
+    let st = cai(&m, &tam).await;
+    let dai = format!("{}đ{}", "x".repeat(8191), "y".repeat(2000));
+    m.phat.send(("thu/dai".into(), dai.clone())).unwrap();
+    assert!(cho(async || bang(&st).await.contains_key("thu_thu_dai")).await);
+    // Bản khai tới sau đọc giá trị đang giữ, máy chủ không phát lại tin cũ.
+    let khai = json!({"name": "Đếm", "state_topic": "thu/dai", "value_template": "{{ value | length }}"});
+    m.phat.send(("homeassistant/sensor/dem/config".into(), khai.to_string())).unwrap();
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        b.get("dem_dem").is_some_and(|d| d["trang_thai"]["gia_tri"] == "8191")
+    }).await);
+    m.phat.send(("thu/dai".into(), dai)).unwrap();
+    assert!(cho(async || bang(&st).await["dem_dem"]["trang_thai"]["gia_tri"] == "10192").await);
+}
+
+#[tokio::test]
+async fn noi_lai_khong_dung_so_lieu_va_kha_dung_phien_cu() {
+    let m = May::mo(&nha()).await;
+    let tam = Tam::tao(&["mqtt"]);
+    let st = cai(&m, &tam).await;
+    assert_eq!(bang(&st).await["den_bep_light"]["trang_thai"]["hop_le"], true);
+    m.giu.lock().unwrap().retain(|(c, _)| !matches!(c.as_str(), "z2m/den" | "z2m/den/availability" | "z2m/cb"));
+    m.loc.lock().unwrap().clear();
+    m.ngat.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if m.loc.lock().unwrap().iter().any(|c| c == "z2m/cb") && suc_khoe(&st).await["ok"] == true {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.unwrap();
+    let b = bang(&st).await;
+    assert_eq!(b["cam_bien_temperature"]["trang_thai"]["hop_le"], false);
+    assert_eq!(b["den_bep_light"]["trang_thai"]["hop_le"], false);
+    m.phat.send(("z2m/den".into(), json!({"state": "OFF"}).to_string())).unwrap();
+    m.phat.send(("z2m/cb".into(), json!({"temperature": 22}).to_string())).unwrap();
+    assert!(cho(async || bang(&st).await["cam_bien_temperature"]["trang_thai"]["gia_tri"] == "22").await);
+    assert_eq!(bang(&st).await["den_bep_light"]["trang_thai"]["hop_le"], false);
+    m.phat.send(("z2m/den/availability".into(), json!({"state": "online"}).to_string())).unwrap();
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        let tt = &b["den_bep_light"]["trang_thai"];
+        tt["hop_le"] == true && tt["gia_tri"] == "off"
+    }).await);
+}
+
+#[tokio::test]
+async fn go_ban_khai_thi_chu_de_cu_khong_con_duoc_mien_tran() {
+    let m = May::mo(&nha()).await;
+    {
+        let mut giu = m.giu.lock().unwrap();
+        giu.extend((0..5000).map(|i| (format!("thu/{i}"), "1".into())));
+    }
+    let tam = Tam::tao(&["mqtt"]);
+    let st = tam.trang_thai();
+    let (ma, v) = qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(cho(async || suc_khoe(&st).await["so_chu_de"] == 5000).await);
+    m.phat.send(("o2".into(), "ON".into())).unwrap();
+    assert!(cho(async || suc_khoe(&st).await["so_chu_de"] == 5001).await);
+    m.phat.send(("homeassistant/switch/o2/config".into(), String::new())).unwrap();
+    assert!(cho(async || suc_khoe(&st).await["so_chu_de"] == 5000).await);
+    m.phat.send(("o2".into(), "OFF".into())).unwrap();
+    m.phat.send(("z2m/cb".into(), json!({"temperature": 28}).to_string())).unwrap();
+    assert!(cho(async || bang(&st).await["cam_bien_temperature"]["trang_thai"]["gia_tri"] == "28").await);
+    assert_eq!(suc_khoe(&st).await["so_chu_de"], 5000);
+
+    // Khai lại trong cùng phiên, chỉ máy chủ còn giữ trạng thái.
+    m.giu.lock().unwrap().push(("o2".into(), "ON".into()));
+    let so_lan = || m.loc.lock().unwrap().iter().filter(|c| c.as_str() == "o2").count();
+    let truoc = so_lan();
+    assert!(truoc > 0);
+    let khai = json!({"name": "Ổ", "cmd_t": "o2/set", "stat_t": "o2"});
+    m.phat.send(("homeassistant/switch/o2/config".into(), khai.to_string())).unwrap();
+    assert!(cho(async || {
+        let b = bang(&st).await;
+        so_lan() == truoc + 1 && b.iter().any(|(k, d)| {
+            k.starts_with("o_o_") && d["trang_thai"]["hop_le"] == true && d["trang_thai"]["gia_tri"] == "on"
+        })
+    }).await, "phải đăng ký lại để nhận trạng thái máy chủ đang giữ");
+    assert_eq!(suc_khoe(&st).await["so_chu_de"], 5001);
+}
+
+#[tokio::test]
+async fn khai_lai_cung_phien_khong_de_tin_luu_giu_ghi_de_trang_thai_moi() {
+    let mut ds = nha();
+    ds.retain(|(c, _)| *c != "homeassistant/switch/o2/config");
+    let m = May::mo(&ds).await;
+    let tam = Tam::tao(&["mqtt"]);
+    let st = cai(&m, &tam).await;
+    let khai = "homeassistant/switch/o1/config";
+    let so_lan = || m.loc.lock().unwrap().iter().filter(|c| c.as_str() == "o1").count();
+    assert_eq!(so_lan(), 1);
+    assert_eq!(bang(&st).await["o_o"]["trang_thai"]["gia_tri"], "off");
+
+    // Máy chủ vẫn giữ OFF, ổ chỉ phát ON cho phiên đang nghe.
+    m.phat.send(("o1".into(), "ON".into())).unwrap();
+    assert!(cho(async || bang(&st).await["o_o"]["trang_thai"]["gia_tri"] == "on").await);
+    m.phat.send((khai.into(), String::new())).unwrap();
+    assert!(cho(async || !bang(&st).await.contains_key("o_o")).await);
+
+    let tin = json!({"name": "Ổ", "cmd_t": "o1/set", "stat_t": "o1"});
+    m.phat.send((khai.into(), tin.to_string())).unwrap();
+    // Chờ tin lưu giữ của chủ đề mới để biết máy chủ đã xử lý các đăng ký trước đó.
+    m.giu.lock().unwrap().push(("thu/moc".into(), "1".into()));
+    let moc = json!({"name": "Mốc", "state_topic": "thu/moc"});
+    m.phat.send(("homeassistant/sensor/moc/config".into(), moc.to_string())).unwrap();
+    assert!(cho(async || bang(&st).await.get("moc_moc").is_some_and(|d| d["trang_thai"]["gia_tri"] == "1")).await);
+    let b = bang(&st).await;
+    assert_eq!(b["o_o"]["trang_thai"]["hop_le"], true);
+    assert_eq!(b["o_o"]["trang_thai"]["gia_tri"], "on");
+    assert_eq!(so_lan(), 1);
+
+    m.ngat.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if so_lan() == 2 && bang(&st).await.get("o_o").is_some_and(|d| d["trang_thai"]["gia_tri"] == "off") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.expect("phiên mới phải đăng ký lại và nhận OFF");
+}
+
+#[tokio::test]
 async fn dieu_khien_dung_chu_de_va_quyen() {
     let m = May::mo(&nha()).await;
     let tam = Tam::tao(&["mqtt"]);
@@ -265,6 +507,31 @@ async fn dieu_khien_dung_chu_de_va_quyen() {
     assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({"cho_phep_dieu_khien": "false"}))).await.0, 200);
     assert!(cho(async || bang(&st).await.get("den_bep_light").is_some_and(|d| d["tinh_nang"] == json!([]))).await);
     assert!(lam(format!("{den}/hanh-dong"), than).await.0 >= 400);
+    assert!(m.da_nhan().is_empty());
+}
+
+#[tokio::test]
+async fn quat_dung_mau_bat_tat_va_khong_gui_khi_mau_hong() {
+    let m = May::mo(&nha()).await;
+    let tam = Tam::tao(&["mqtt"]);
+    let st = cai(&m, &tam).await;
+    let khai = "homeassistant/fan/quat/config";
+    let mut d = json!({"name": "Quạt", "command_topic": "quat/set", "payload_on": "CHAY", "payload_off": "NGHI",
+        "command_template": "{\"power\":\"{{ value }}\"}"});
+    m.phat.send((khai.into(), d.to_string())).unwrap();
+    assert!(cho(async || bang(&st).await.contains_key("quat_quat")).await);
+    let duong = "/api/thiet-bi/mqtt.quat_quat";
+    assert_eq!(qt(&st, "POST", &format!("{duong}/xac-nhan"), json!({"rui_ro": "ghi"})).await.0, 200);
+    for (viec, gia_tri) in [("bat", "CHAY"), ("tat", "NGHI")] {
+        let (ma, v) = qt(&st, "POST", &format!("{duong}/hanh-dong"), json!({"hanh_dong": viec})).await;
+        assert_eq!(ma, 200, "{v}");
+        assert_eq!(m.da_nhan(), [("quat/set".to_string(), json!({"power": gia_tri}).to_string())]);
+    }
+    d["command_template"] = json!("{{ value");
+    m.phat.send((khai.into(), d.to_string())).unwrap();
+    m.phat.send(("z2m/cb".into(), json!({"temperature": 29}).to_string())).unwrap();
+    assert!(cho(async || bang(&st).await["cam_bien_temperature"]["trang_thai"]["gia_tri"] == "29").await);
+    assert_eq!(qt(&st, "POST", &format!("{duong}/hanh-dong"), json!({"hanh_dong": "bat"})).await.0, 502);
     assert!(m.da_nhan().is_empty());
 }
 
