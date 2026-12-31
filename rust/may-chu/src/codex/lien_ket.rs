@@ -443,7 +443,7 @@ impl LienKetTaiKhoan for Codex {
         Box::pin(self.nhan_web(email, url))
     }
 
-    fn go(&self, email: &str) {
+    fn go(&self, email: &str) -> Result<(), String> {
         let email = email.trim().to_lowercase();
         let mut tt = self.khoa_tt();
         self.lien_ket.khoa_web().retain(|_, l| l.email != email);
@@ -452,15 +452,13 @@ impl LienKetTaiKhoan for Codex {
             std::mem::take(&mut tt.ds).into_iter().partition(|t| t.email().eq_ignore_ascii_case(&email));
         tt.ds = giu;
         if bo.is_empty() && !tt.can_luu {
-            return;
+            return Ok(());
         }
         for t in &bo {
             tt.han_muc.remove(t.ma());
             tt.be.go(t.ma());
         }
-        if self.luu(&mut tt).is_err() {
-            // A1: LienKetTaiKhoan::go trả () nên chưa thể báo lỗi ghi kho cho bên gọi; giữ thay đổi để ghi lại.
-            tracing::warn!(module = super::ID, "không ghi được kho khi gỡ tài khoản");
-        }
+        // Giữ thay đổi trong bộ nhớ để ghi lại được; hỏng ghi kho thì báo lỗi.
+        self.luu(&mut tt).map_err(|_| "không ghi được kho khi gỡ tài khoản".to_string())
     }
 }

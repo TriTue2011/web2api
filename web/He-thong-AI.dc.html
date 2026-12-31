@@ -800,7 +800,8 @@ function chuHanMucDuong(hm) {
   if (!hm || typeof hm !== 'object' || !('het' in hm)) return '';
   const gio = (g) => new Date(g * 1000).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   const ra = [];
-  if (hm.goi) ra.push('Gói ' + hm.goi);
+  if (hm.uoc_luong) ra.push('Ước lượng');
+  else if (hm.goi) ra.push('Gói ' + hm.goi);
   ra.push(hm.het ? 'đã hết lượt' : (so(hm.da_dung_pct) != null ? 'đã dùng ' + Math.round(hm.da_dung_pct) + '%' : 'còn dùng được'));
   if (so(hm.hoi_luc) != null) ra.push('làm mới lúc ' + gio(hm.hoi_luc));
   if (so(hm.luot) != null) ra.push('w2a đã hỏi ' + hm.luot + ' câu, ' + Number(hm.token || 0).toLocaleString('vi-VN') + ' token trong chu kỳ này');
@@ -1049,7 +1050,9 @@ class Component extends DCLogic {
   knLuu(chu) {
     const ten = ((/^name:\s*(.+)$/m.exec(chu) || [])[1] || '').trim().replace(/^["']|["']$/g, '');
     if (!ten) { this.msg('Phần đầu SKILL.md phải có dòng «name: ten-ky-nang».', true); return; }
-    this.knLam(async () => { await K.goi('api/ky-nang/' + encodeURIComponent(ten), { method: 'PUT', json: { noi_dung: chu, bat: true } }); this.setState({ cbKnChu: null }); }, 'Đã lưu và bật kỹ năng «' + ten + '».');
+    // Băm của bản đã mở để sửa: người khác vừa đổi thì máy chủ từ chối, không ghi đè.
+    const goc = this.state.cbKnGoc && this.state.cbKnGoc.ten === ten ? this.state.cbKnGoc : null;
+    this.knLam(async () => { await K.goi('api/ky-nang/' + encodeURIComponent(ten), { method: 'PUT', json: { noi_dung: chu, bat: true, ...(goc ? { sha256_cu: goc.sha256 } : {}) } }); this.setState({ cbKnChu: null, cbKnGoc: null }); }, 'Đã lưu và bật kỹ năng «' + ten + '».');
   }
   // Chỉ đổ chữ vào ô để người dùng đọc; lưu và bật là bước riêng.
   knTai() {
@@ -2820,12 +2823,12 @@ class Component extends DCLogic {
             ds: nguoi(v.ma).map((id) => Object.assign({ id, bo: () => datNhom(Object.assign({}, nhom, { [v.ma]: nguoi(v.ma).filter((x) => x !== id) })) }, ta(id))),
             chon: [{ id: '', ten: 'Chọn model…' }].concat(mdChat.filter((m) => !nguoi(v.ma).includes(m.id)).map((m) => ({ id: m.id, ten: ta(m.id).ten + ' · ' + ta(m.id).phu }))),
             them: (e) => { const id = e.target.value; if (id) datNhom(Object.assign({}, nhom, { [v.ma]: nguoi(v.ma).concat(id) })); } })),
-          coKyNang: !!s.cbKyNang, knTrong: !kyNang.length, knSua: s.cbKnChu !== null, knChu: s.cbKnChu || '', knDang: !!s.cbKnDang, knMoi: () => this.setState({ cbKnChu: '', cbKnLk: '' }), knHuy: () => this.setState({ cbKnChu: null }),
+          coKyNang: !!s.cbKyNang, knTrong: !kyNang.length, knSua: s.cbKnChu !== null, knChu: s.cbKnChu || '', knDang: !!s.cbKnDang, knMoi: () => this.setState({ cbKnChu: '', cbKnLk: '', cbKnGoc: null }), knHuy: () => this.setState({ cbKnChu: null }),
           knLk: s.cbKnLk || '', knLkTat: !!s.cbKnDang || !(s.cbKnLk || '').trim(), knDoiLk: (e) => this.setState({ cbKnLk: e.target.value }), knTai: () => this.knTai(),
           knMau: '---\nname: ten-ky-nang\ndescription: Dùng khi nào\n---\nCách làm từng bước…', knDoiChu: (e) => this.setState({ cbKnChu: e.target.value }), knLuu: (e) => { if (e) e.preventDefault(); this.knLuu(s.cbKnChu || ''); },
           kn: kyNang.map((k) => { const u = 'api/ky-nang/' + encodeURIComponent(k.ten); return { ten: k.ten, moTa: k.mo_ta, on: k.bat ? 'true' : 'false', nhanBat: k.bat ? 'Tắt' : 'Bật',
-            bat: () => this.knLam(async () => { const { j } = await K.goi(u); await K.goi(u, { method: 'PUT', json: { noi_dung: j.noi_dung, bat: !k.bat } }); }),
-            sua: () => this.knLam(async () => { const { j } = await K.goi(u); this.setState({ cbKnChu: j.noi_dung, cbKnLk: '' }); }),
+            bat: () => this.knLam(async () => { const { j } = await K.goi(u); await K.goi(u, { method: 'PUT', json: { noi_dung: j.noi_dung, bat: !k.bat, sha256_cu: j.sha256 } }); }),
+            sua: () => this.knLam(async () => { const { j } = await K.goi(u); this.setState({ cbKnChu: j.noi_dung, cbKnLk: '', cbKnGoc: { ten: k.ten, sha256: j.sha256 } }); }),
             xoa: () => { if (window.confirm('Xoá kỹ năng «' + k.ten + '»?')) this.knLam(() => K.goi(u, { method: 'DELETE' }), 'Đã xoá kỹ năng «' + k.ten + '».'); } }; }),
           coDs: ds.length > 0, chuaCo: !!s.cbChuaCo, trong: !!s.cbDs && !s.cbDangTai && !s.cbChuaCo && ds.length === 0,
           ds: ds.map((c) => ({

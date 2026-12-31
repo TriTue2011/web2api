@@ -32,13 +32,16 @@ struct Ai {
     /// Câu xét đi riêng, không lấy mất câu trả lời của kịch bản.
     xet: Mutex<Vec<String>>,
     dap_xet: Mutex<&'static str>,
+    /// Câu xét hứa suông đi riêng, đếm riêng để bài cũ giữ nguyên số đếm.
+    xet_tra_loi: Mutex<Vec<String>>,
+    dap_xet_tra_loi: Mutex<&'static str>,
     /// Số cuộc gọi đã bắt đầu, kể cả đang chờ.
     vao: std::sync::atomic::AtomicUsize,
 }
 
 impl Ai {
     fn gan(st: &AppState, kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) -> Arc<Self> {
-        let a = Arc::new(Self { kich: Mutex::new(Box::new(kich)), thay: Mutex::default(), xet: Mutex::default(), dap_xet: Mutex::new("LÀM"), vao: Default::default() });
+        let a = Arc::new(Self { kich: Mutex::new(Box::new(kich)), thay: Mutex::default(), xet: Mutex::default(), dap_xet: Mutex::new("LÀM"), xet_tra_loi: Mutex::default(), dap_xet_tra_loi: Mutex::new("ĐỦ"), vao: Default::default() });
         st.nha_cung_cap.dang_ky(a.clone());
         a
     }
@@ -75,7 +78,15 @@ impl NhaCungCapChat for Ai {
     fn chat<'a>(&'a self, than: &'a Value, _: bool) -> BoxFutureChat<'a> {
         let tin: Vec<&str> = than["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
         let tat_ca = tin.join("\n=====\n");
-        let chu = if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy định làm:") {
+        let chu = if tat_ca.starts_with("Máy trong nhà vừa soạn câu trả lời dưới đây.") {
+            assert_eq!(tin.len(), 1);
+            assert_eq!(than["messages"][0]["role"], "user");
+            self.xet_tra_loi.lock().expect("khoá").push(tat_ca);
+            match *self.dap_xet_tra_loi.lock().expect("khoá") {
+                "lỗi" => return Box::pin(async { Ok(PhanHoiChat::Json(b"{}".to_vec())) }),
+                dap => dap.to_string(),
+            }
+        } else if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy định làm:") {
             assert_eq!(tin.len(), 1);
             assert_eq!(than["messages"][0]["role"], "user");
             self.xet.lock().expect("khoá").push(tat_ca);
@@ -769,6 +780,19 @@ async fn cau_quen_lam_ngay_khong_hoi_ai_va_noi_sai_thi_thoi() {
 }
 
 #[tokio::test]
+async fn loi_dan_rieng_chi_dung_khi_chu_nha_nhan() {
+    let c = Canh::dung(json!({"loi_dan": "Dặn chung.", "loi_dan_chu": "Dặn riêng chủ."}), |_, _| json!({"tra_loi": "chào"})).await;
+    for (ai, co) in [("chu", true), ("me", false)] {
+        let truoc = c.ai.so();
+        c.nhan(ai, "kể chuyện vui đi").await;
+        assert_eq!(c.ai.so(), truoc + 1, "{ai}");
+        let thay = c.ai.cuoi();
+        assert!(thay.contains("Dặn chung."), "{ai}");
+        assert_eq!(thay.contains("Dặn riêng chủ."), co, "{ai}");
+    }
+}
+
+#[tokio::test]
 async fn cau_ro_lam_ngay_tu_lan_dau_va_doc_lai_trang_thai() {
     let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "đã hỏi AI"})).await;
     for (cau, viec, nhan, gia_tri) in [
@@ -1058,6 +1082,57 @@ async fn chi_doc_thu_khong_xet_viec() {
     assert_eq!(c.nhan("chu", "có thư mới không").await, "Có thư mới.");
     assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu"]);
     assert!(c.ai.xet.lock().expect("khoá").is_empty());
+}
+
+#[tokio::test]
+async fn hua_suong_xet_chua_thi_tra_lai_de_tra_that() {
+    let c = Canh::dung(json!({}), |t, n| match n {
+        2 => json!({"tra_loi": "Em đang kiểm tra hộp thư nhé."}),
+        4 => json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]}),
+        _ => json!({"tra_loi": "Có thư mới ạ."}),
+    }).await;
+    *c.ai.dap_xet_tra_loi.lock().expect("khoá") = "CHƯA";
+    let r = c.nhan("chu", "có thư mới không").await;
+    assert_eq!(r, "Có thư mới ạ.");
+    assert!(!r.contains("đang kiểm tra"), "{r}");
+    assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu"]);
+    let xet = c.ai.xet_tra_loi.lock().expect("khoá");
+    assert_eq!(xet.len(), 1);
+    assert!(xet[0].contains("Câu nhắn: «có thư mới không»"), "{}", xet[0]);
+    assert!(xet[0].contains("Câu trả lời: «Em đang kiểm tra hộp thư nhé.»"), "{}", xet[0]);
+}
+
+#[tokio::test]
+async fn hua_suong_mai_chi_xet_mot_lan_roi_ket_o_vong_hai() {
+    let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "Em đang kiểm tra xem mai có mưa không nhé."})).await;
+    *c.ai.dap_xet_tra_loi.lock().expect("khoá") = "CHƯA";
+    assert_eq!(c.nhan("chu", "ngày mai trời có mưa không").await, "Em đang kiểm tra xem mai có mưa không nhé.");
+    assert_eq!(c.ai.so(), 2);
+    assert_eq!(c.ai.xet_tra_loi.lock().expect("khoá").len(), 1);
+    assert!(c.nha.da_lam().is_empty());
+}
+
+#[tokio::test]
+async fn xet_tra_loi_loi_hoac_chu_la_thi_van_gui_cau_dau() {
+    for dap in ["lỗi", "có"] {
+        let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "Em đang kiểm tra xem mai có mưa không nhé."})).await;
+        *c.ai.dap_xet_tra_loi.lock().expect("khoá") = dap;
+        assert_eq!(c.nhan("chu", "ngày mai trời có mưa không").await, "Em đang kiểm tra xem mai có mưa không nhé.", "{dap}");
+        assert_eq!(c.ai.so(), 1, "{dap}");
+        assert_eq!(c.ai.xet_tra_loi.lock().expect("khoá").len(), 1, "{dap}");
+    }
+}
+
+#[tokio::test]
+async fn da_co_viec_doc_xong_thi_khong_xet_tra_loi() {
+    let c = Canh::dung(json!({}), |t, n| match n {
+        2 => json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]}),
+        _ => json!({"tra_loi": "Có thư mới."}),
+    }).await;
+    *c.ai.dap_xet_tra_loi.lock().expect("khoá") = "CHƯA";
+    assert_eq!(c.nhan("chu", "có thư mới không").await, "Có thư mới.");
+    assert_eq!(c.nha.da_lam(), ["nha.thu/doc_thu"]);
+    assert!(c.ai.xet_tra_loi.lock().expect("khoá").is_empty());
 }
 
 async fn xet_khong_duoc_phai_hoi_truoc(dap: &'static str) {

@@ -23,6 +23,25 @@ fn tep_luat(ruot: &Ruot, cong: &str) -> std::path::PathBuf {
     ruot.tep_so.with_file_name(format!("luat_vpn_{khoa}.json"))
 }
 
+/// Sổ luật NAT web2api tự bật khi mở VPN, để tắt VPN thì trả lại trạng thái tắt như trước.
+fn tep_nat(ruot: &Ruot, cong: &str) -> std::path::PathBuf {
+    let khoa = crate::kho_web::bam_sha256(format!("{}\n{cong}", ruot.dia_chi).as_bytes());
+    ruot.tep_so.with_file_name(format!("nat_vpn_{khoa}.json"))
+}
+
+fn loi_tat_vpn(ten: &str, con_vpn_khac_dan: bool) -> String {
+    if con_vpn_khac_dan {
+        format!("Đã tắt VPN «{ten}». Vẫn còn VPN khác đang dẫn máy, nên máy trong nhà chưa hẳn ra bằng đường mạng chính.")
+    } else {
+        format!("Đã tắt VPN «{ten}». Máy trong nhà ra bằng đường mạng chính.")
+    }
+}
+
+/// Chỉ tắt lại luật NAT web2api đã ghi sổ là tự bật và hiện đang chạy.
+fn la_nat_da_mo(id: &str, dang_tat: bool, so: &HashSet<String>) -> bool {
+    !dang_tat && so.contains(id)
+}
+
 fn doc_luat(tep: &std::path::Path) -> Result<HashSet<String>, String> {
     match std::fs::read(tep) {
         Ok(b) => serde_json::from_slice(&b).map_err(|_| "Sổ luật VPN không hợp lệ.".into()),
@@ -206,19 +225,42 @@ impl Tay<'_> {
         Ok(())
     }
 
-    /// Thôi đưa máy qua trước, rồi mới tắt đường.
+    /// Thôi đưa máy qua trước, rồi mới tắt đường và trả lại luật NAT đã tự bật.
     async fn tat_vpn(&mut self, cong: &str) -> Result<(), String> {
         self.dan_may(cong, false).await?;
-        self.dat_giao_dien(cong, false).await
+        self.dat_giao_dien(cong, false).await?;
+        let tep = tep_nat(self.ruot, cong);
+        let so = doc_luat(&tep)?;
+        if !so.is_empty() {
+            for n in self.doc(Lenh::Nat).await?.iter().filter(|n| la_nat_da_mo(chu(n, ".id"), dung_sai(n, "disabled"), &so)) {
+                self.ghi(LenhGhi::NatDat(ma(n)?, false)).await?;
+            }
+            match std::fs::remove_file(&tep) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("Không xoá được sổ luật NAT của VPN.".into()),
+            }
+        }
+        Ok(())
     }
 
     /// Bật đường và chờ bắt tay. Chưa máy nào đi qua ở bước này.
     async fn mo_vpn(&mut self, cong: &str) -> Result<bool, String> {
         // Luật có thể đang bật sẵn trong lúc giao diện tắt.
         self.dan_may(cong, false).await?;
-        // Peer quản trị đã tắt không thuộc quyền điều khiển của web2api.
-        for n in self.doc(Lenh::Nat).await?.iter().filter(|n| chu(n, "out-interface") == cong && dung_sai(n, "disabled")) {
-            self.ghi(LenhGhi::NatDat(ma(n)?, true)).await?;
+        // Ghi sổ trước khi bật luật NAT đang tắt, để tắt VPN còn trả lại được trạng thái cũ.
+        let nat_tat: Vec<_> = self.doc(Lenh::Nat).await?.into_iter().filter(|n| chu(n, "out-interface") == cong && dung_sai(n, "disabled")).collect();
+        if !nat_tat.is_empty() {
+            let tep = tep_nat(self.ruot, cong);
+            let mut so = doc_luat(&tep)?;
+            for n in &nat_tat {
+                ma(n)?;
+                so.insert(chu(n, ".id").into());
+            }
+            ghi_luat(&tep, &so)?;
+            for n in &nat_tat {
+                self.ghi(LenhGhi::NatDat(ma(n)?, true)).await?;
+            }
         }
         let dau = Instant::now();
         self.dat_giao_dien(cong, true).await?;
@@ -247,8 +289,9 @@ impl Tay<'_> {
         let ds = self.doc_vpn().await?;
         let v = ds.iter().find(|v| v.cong == cong).ok_or("Router không còn đường VPN này.")?;
         if !bat {
+            let con_khac = ds.iter().any(|k| k.cong != cong && k.bat && k.dan);
             self.tat_vpn(cong).await?;
-            return Ok(xong(&format!("Đã tắt VPN «{}». Máy trong nhà ra bằng đường mạng chính.", v.ten)));
+            return Ok(xong(&loi_tat_vpn(&v.ten, con_khac)));
         }
         if v.bat && v.dan && v.bat_tay.is_some_and(|s| s <= WG_CON_NOI) && doc_luat(&tep_luat(self.ruot, cong))?.is_empty() {
             return Ok(xong(&format!("VPN «{}» đang chạy rồi.", v.ten)));
@@ -409,5 +452,24 @@ impl Tay<'_> {
             "Đã bật. Máy nào tự đặt DNS riêng cũng được đưa về máy DNS của nhà ({dns}). Máy DNS chết thì router tự bỏ luật này, sống lại thì tự bật \
              lại. Máy dùng DNS mã hoá (DNS riêng tư, DNS trong trình duyệt) thì không đưa về được."
         )))
+    }
+}
+
+#[cfg(test)]
+mod thu {
+    use super::*;
+
+    #[test]
+    fn tat_vpn_con_duong_khac_khong_khang_dinh_duong_chinh() {
+        assert!(loi_tat_vpn("A", true).contains("Vẫn còn VPN khác"));
+        assert!(loi_tat_vpn("A", false).contains("ra bằng đường mạng chính"));
+    }
+
+    #[test]
+    fn chi_tat_lai_nat_da_ghi_so() {
+        let so: HashSet<String> = ["*1".to_string()].into_iter().collect();
+        assert!(la_nat_da_mo("*1", false, &so));
+        assert!(!la_nat_da_mo("*1", true, &so));
+        assert!(!la_nat_da_mo("*2", false, &so));
     }
 }

@@ -1,0 +1,167 @@
+/* Kiểu riêng của trang nhac; kiểu dùng chung ở moi/kieu.css */
+/* Trang Nhạc và loa: nghe nhạc, danh sách, loa, popup chọn nơi phát. */
+.nl-bia{width:44px;height:44px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:12px;color:var(--chu-nhan);font-size:18px;font-weight:700}
+.nl-bia-lon{width:72px;height:72px;border-radius:16px;font-size:28px}
+.nl-so-tieng{flex:none;min-width:32px;text-align:right;font-variant-numeric:tabular-nums}
+.nl-keo-tieng,.nl-keo-tua{flex:1;min-width:44px;min-height:44px;accent-color:var(--nhan);cursor:pointer}
+.nl-thanh-tieng{display:inline-flex;align-items:center;gap:8px;flex:1;min-width:0}
+.nl-hang-tren{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.nl-hang-tren input[type="search"]{flex:1;min-width:160px;width:auto}
+.nl-nghe-boc{display:flex;flex-direction:column;gap:8px;min-width:0}
+.nl-mat-ket-noi{margin:0}
+.nl-nghe{display:grid;grid-template-columns:minmax(0,42fr) minmax(0,58fr);gap:16px;align-items:stretch;min-height:0}
+.nl-the-phat{display:flex;flex-direction:column;gap:12px;align-items:center;text-align:center;min-width:0}
+.nl-the-phat select{max-width:100%}
+.nl-vung-phien:empty{display:none}
+.nl-nut-mo-rong{display:none}
+.nl-chu-mo-rong{display:inline}
+.nl-hinh-vuong{display:block;width:16px;height:16px;background:currentColor;border-radius:3px}
+.nl-the-tim{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
+.nl-hang-tim{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.nl-hang-tim .o-xo{flex:none;width:auto}
+.nl-o-tim-boc{flex:1;min-width:160px;display:flex;gap:8px;align-items:center}
+.nl-o-tim-boc input[type="search"]{flex:1;min-width:0;width:auto;scroll-margin-top:12px}
+.nl-nut-tim{flex:none}
+.nl-nhac-tim{display:none}
+.nl-ket-qua{display:flex;flex-direction:column;overflow-y:auto;min-height:0;max-height:calc(100dvh - 300px)}
+.nl-bia-quay{display:flex;justify-content:center}
+.nl-bia-quay .nl-bia-lon{border-radius:50%;width:160px;height:160px;font-size:28px}
+.nl-bia-quay.dang-quay .nl-bia-lon{animation:nl-quay 14s linear infinite}
+.nl-ten-bai-phat{font-size:20px;font-weight:650;overflow-wrap:anywhere}
+.nl-hang-nhan{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+.nl-nhan-nguon{font-size:14px;border:1px solid var(--vien);border-radius:999px;padding:2px 10px;background:var(--nut);color:var(--phu)}
+.nl-hang-dieu-khien{display:flex;gap:8px;align-items:center;justify-content:center}
+.nl-nut-phat-dung{width:56px;height:56px;min-height:56px;border-radius:50%;padding:0}
+.nl-hang-tua,.nl-hang-am{display:flex;gap:8px;align-items:center;width:100%}
+.nl-moc-gio{flex:none;font-size:14px;color:var(--phu);font-variant-numeric:tabular-nums}
+.nl-hang-nut-phat{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.nl-hang-bai{display:flex;align-items:center;gap:12px;height:60px;min-height:60px;padding:6px 0;border-bottom:1px solid var(--vien);min-width:0}
+.nl-chu-bai{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;text-align:left}
+.nl-ten-bai{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nl-phu-bai{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nl-hang-doi{display:flex;flex-direction:column;gap:12px;min-width:0}
+.nl-ds-hang{display:flex;flex-direction:column}
+.nl-hang-hang-doi{display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 8px;border-bottom:1px solid var(--vien);border-radius:12px;min-width:0}
+.nl-hang-hang-doi.dang-phat{background:var(--chon)}
+.nl-nut-bai{border:0;background:transparent;color:var(--chu);cursor:pointer;padding:4px 0;font-size:16px;min-height:44px}
+.nl-chon-loa{display:flex;flex-direction:column;gap:12px;min-width:0}
+.nl-hai-cot-chon{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.nl-cot-chon{min-width:0}
+.nl-cot-chon h3{margin-top:0}
+.nl-hang-chon-loa{display:flex;align-items:center;gap:10px;height:48px;min-height:48px;padding:0 4px;border-bottom:1px solid var(--vien);min-width:0}
+.nl-hang-chon-loa input[type="checkbox"]{width:24px;height:24px;flex:none}
+/* Ô tích và tên loa chung một nhãn: chạm vào tên cũng tích được. */
+.nl-chon-loa-nhan{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:48px;cursor:pointer}
+.nl-ten-chon-loa{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--chu);font-size:16px}
+.nl-hang-chon-loa .nl-thanh-tieng{flex:none;width:150px}
+.nl-dem-loa{flex:1;color:var(--phu)}
+.nl-danh-sach,.nl-loa{display:flex;flex-direction:column;min-width:0}
+.nl-luoi-danh-sach{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:16px}
+.nl-the-danh-sach{display:flex;align-items:center;gap:12px;cursor:pointer;min-width:0}
+.nl-chu-danh-sach{flex:1;min-width:0}
+/* «2 bài, 6 phút» giữ trên một dòng, không xuống dòng giữa chừng. */
+.nl-chu-danh-sach .chu-phu{white-space:nowrap}
+.nl-ten-danh-sach{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nl-nut-phat-tron{width:48px;height:48px;min-height:48px;border-radius:50%;padding:0;flex:none}
+.nl-popup-danh-sach,.nl-ds-bai-pl{display:flex;flex-direction:column;min-width:0}
+.nl-nut-bai-pl{width:100%;border:0;border-bottom:1px solid var(--vien);background:transparent;color:var(--chu);cursor:pointer;text-align:left;font-size:16px}
+.nl-tao-danh-sach{display:flex;flex-direction:column;gap:12px;min-width:0}
+.nl-tao-danh-sach input[type="text"]{width:100%}
+.nl-nhap-danh-sach{display:flex;flex-direction:column;gap:8px}
+.nl-luoi-loa{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media (max-width:1100px){.nl-luoi-loa{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.nl-the-loa{display:flex;flex-direction:column;gap:8px;padding:12px;min-width:0}
+.nl-the-loa.mat-tin{opacity:.65}
+.nl-dau-the-loa{display:flex;align-items:center;gap:12px;min-width:0}
+.nl-nut-hinh-loa{width:48px;height:48px;min-width:48px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--vien);border-radius:12px;background:var(--nut);color:var(--chu);cursor:pointer;padding:0;overflow:hidden}
+.nl-nut-hinh-loa:disabled{cursor:not-allowed}
+.nl-hinh-loa-nho{display:flex;align-items:center;justify-content:center;width:44px;height:44px;overflow:hidden;pointer-events:none}
+.nl-hinh-loa-nho>*{max-width:44px;max-height:44px}
+.nl-chu-loa{flex:1;min-width:0;min-height:48px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;border:0;background:transparent;color:var(--chu);cursor:pointer;text-align:left;padding:2px 0}
+.nl-ten-loa{display:block;max-width:100%;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nl-dong-nho-loa{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nl-day-the-loa{display:flex;align-items:center}
+.nl-popup-loa-than{display:flex;flex-direction:column;gap:12px;min-width:0}
+.nl-dieu-khien-loa{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
+.nl-vong{position:relative;width:260px;height:260px;max-width:82vw;aspect-ratio:1;flex:none;cursor:pointer;touch-action:none;border-radius:50%;margin:0 auto}
+.nl-vong-svg{position:absolute;inset:0;width:100%;height:100%}
+.nl-vong-nen,.nl-vong-chay{fill:none;stroke-width:12;stroke-linecap:round;transform:rotate(135deg);transform-origin:center}
+.nl-vong-nen{stroke:var(--vien)}
+.nl-vong-chay{stroke:var(--nhan)}
+.nl-vong-cham{fill:var(--nhan);stroke:var(--the);stroke-width:3}
+.nl-hinh-loa-giua{position:absolute;inset:52px;display:flex;align-items:center;justify-content:center;pointer-events:none;overflow:hidden}
+.nl-hinh-loa-giua>*{max-width:100%;max-height:100%}
+.nl-so-vong{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-size:18px;font-weight:650;pointer-events:none;font-variant-numeric:tabular-nums}
+.nl-ben-phai-loa{flex:1;min-width:min(260px,100%);display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.nl-bai-loa{font-size:18px;font-weight:650;overflow-wrap:anywhere}
+.nl-hang-nut-loa{display:flex;gap:8px;flex-wrap:wrap}
+.nl-phat-cung{display:flex;flex-direction:column;gap:4px;width:100%}
+.nl-phat-cung h3{margin:4px 0}
+.nl-hang-phat-cung{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 4px;border-bottom:1px solid var(--vien);color:var(--chu);font-size:16px;cursor:pointer;min-width:0}
+.nl-hang-phat-cung input[type="checkbox"]{width:24px;height:24px;flex:none}
+.nl-hang-phat-cung span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nl-menu-loa{display:flex;flex-direction:column;gap:12px}
+@media (max-width:767px){
+  .nl-nghe{grid-template-columns:minmax(0,1fr);gap:10px}
+  .nl-the-phat,.nl-the-tim{background:transparent;border:0;padding:0;border-radius:0}
+  /* Phần đang phát gọn: bìa đĩa 104px, khoảng cách các hàng 8px,
+     tên loa gộp vào nút chọn loa nên dòng loa riêng ẩn đi. */
+  .nl-the-phat{gap:8px}
+  .nl-dong-loa{display:none}
+  .nl-bia-quay .nl-bia-lon{width:104px;height:104px}
+  /* Đã có kết quả tìm: thẻ đang phát thu thành một hàng bìa nhỏ, tên,
+     nút phát/dừng, nút chọn loa và nút mở rộng; bấm Mở rộng mới hiện
+     đủ điều khiển. Nút chọn loa vẫn bấm được ngay ở hàng thu gọn. */
+  .nl-the-phat.nl-co-ket-qua .nl-nut-mo-rong{display:inline-flex}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong){flex-direction:row;align-items:center;text-align:left;gap:8px}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-vung-phien,
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-hang-nhan,
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-hang-tua,
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-hang-am,
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-hang-dieu-khien .nut:not(.nl-nut-phat-dung){display:none}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-bia-quay{order:1;flex:none}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-bia-quay .nl-bia-lon{width:44px;height:44px;font-size:16px}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-ten-bai-phat{order:2;flex:1 1 auto;min-width:110px;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-hang-dieu-khien{order:3;flex:none}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-nut-phat-dung{width:48px;height:48px;min-height:48px}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-hang-nut-phat{order:4;flex:none;flex-wrap:nowrap;gap:6px}
+  /* Hàng thu gọn hẹp: nút chọn loa và nút mở rộng chỉ còn biểu tượng
+     44px (aria-label và title vẫn giữ ở nghe.js), tên bài lấy phần
+     rộng còn lại và không hẹp dưới 110px. */
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) [data-bam="chon-loa"]{width:44px;min-width:44px;padding:0}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) [data-bam="chon-loa"] span{display:none}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-nut-mo-rong{width:44px;min-width:44px;padding:0;justify-content:center}
+  .nl-the-phat.nl-co-ket-qua:not(.nl-mo-rong) .nl-chu-mo-rong{display:none}
+  .nl-ket-qua{max-height:none;overflow:visible}
+  /* Ô tìm một hàng rộng hết màn, nút kính lúp đứng cạnh ô chứ không
+     chồng lên ô; Nguồn ở hàng dưới, không lặp dòng gợi ý. */
+  .nl-hang-tim{flex-wrap:wrap}
+  .nl-o-tim-boc{order:-1;flex:1 1 100%;min-width:0}
+  .nl-o-tim-boc input[type="search"]{height:44px;min-height:44px}
+  .nl-nut-tim{width:44px;padding:0}
+  .nl-chu-nut-tim{display:none}
+  .nl-hang-tim .o-xo{flex:none;width:auto}
+  .nl-nhac-tim{display:none}
+  .nl-hang-bai{height:auto;min-height:60px;flex-wrap:wrap}
+  .nl-hang-bai .nut{padding:0 12px}
+  .nl-hai-cot-chon{grid-template-columns:minmax(0,1fr)}
+  .nl-hang-chon-loa .nl-thanh-tieng{width:120px}
+  /* Chân popup danh sách: ô nơi phát một hàng riêng, hai nút phát
+     cạnh nhau ở hàng dưới, không ép ba thứ lên một hàng hẹp. */
+  dialog.popup.nl-popup-pl .popup-chan{flex-wrap:wrap;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+  dialog.popup.nl-popup-pl .popup-chan .o-xo{flex:1 1 100%;min-width:0}
+  dialog.popup.nl-popup-pl .popup-chan .nut{flex:1;padding:0 12px}
+  .nl-luoi-loa{grid-template-columns:minmax(0,1fr)}
+  .nl-luoi-danh-sach{grid-template-columns:minmax(0,1fr)}
+  /* Thẻ danh sách điện thoại: bìa và khoảng cách thu lại; dòng thời
+     lượng được xuống hàng trong phần chữ, không tràn vào vùng nút. */
+  .nl-the-danh-sach{gap:8px}
+  .nl-the-danh-sach .nl-bia-lon{width:56px;height:56px;border-radius:12px;font-size:20px}
+  .nl-chu-danh-sach{min-width:0}
+  .nl-chu-danh-sach .chu-phu{white-space:normal;overflow-wrap:anywhere}
+  .nl-dieu-khien-loa{flex-direction:column;align-items:center}
+  .nl-ben-phai-loa{align-items:stretch;width:100%}
+  .nl-hang-nut-loa .nut{flex:1;min-width:0;padding:0 8px}
+  .nl-hang-tren .nut{flex:1}
+}

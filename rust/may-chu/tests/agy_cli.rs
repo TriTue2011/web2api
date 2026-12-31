@@ -954,6 +954,29 @@ async fn test_noi_tai_khoan_roi_chat_mo_lai_van_con_va_go_thi_sach() {
 }
 
 #[tokio::test]
+async fn test_go_hong_ghi_kho_thi_bao_loi_va_go_lai_moi_sach() {
+    let k = Kho::moi("go-lai");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    let email = "tk-gia-go-lai";
+    lk.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    lk.nhan_dang_nhap(email, CB).await.expect("nối");
+    let tep = k.0.0.join("bi_mat/mo-dun/antigravity/tai_khoan.json");
+    let cu = tep.with_extension("cu");
+    fs::rename(&tep, &cu).expect("cất kho");
+    fs::create_dir(&tep).expect("chặn ghi kho");
+    let loi = lk.go(email).expect_err("ghi kho hỏng phải báo");
+    assert!(!loi.contains(email) && !a.dang_dung(), "{loi}");
+    fs::remove_dir(&tep).expect("bỏ chặn");
+    fs::rename(&cu, &tep).expect("trả kho cũ");
+    assert!(fs::read_to_string(&tep).expect("kho").contains(email));
+    lk.go(email).expect("gỡ lại");
+    assert!(!fs::read_to_string(&tep).expect("kho").contains(email), "gỡ lại phải ghi kho");
+    let (_st2, b) = k.mo();
+    assert_eq!(b.lien_ket().expect("liên kết").dung_duoc(email), None);
+}
+
+#[tokio::test]
 async fn test_cap_lai_url_khong_phai_cho_het_han() {
     let k = Kho::moi("cap-lai-url");
     let (_st, a) = k.mo();
