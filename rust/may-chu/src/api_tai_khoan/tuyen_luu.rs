@@ -1866,19 +1866,14 @@ fn go_phien_dang_cho(
     let (go_lien_ket, go_module) = can_go_phien(kho, email, module, nha, |bg| {
         nha_lien_ket(state, &bang, bg).map(|n| n.id().to_owned())
     });
-    let mut go_lien_ket_hong = false;
     if go_lien_ket
         && let Some(ncc) = state.nha_cung_cap.co_lien_ket().find(|n| n.id() == nha)
         && let Some(lk) = ncc.lien_ket()
     {
-        go_lien_ket_hong = lk.go(email).is_err();
+        lk.go(email);
     }
-    // Module đã gỡ cài vẫn gỡ được phiên; chỉ lỗi thật khi xoá mới giữ tác vụ lại để xoá lại được.
-    let go_module_hong = go_module && may_dang_nhap::xoa_phien(state, module, email).is_err();
-    if go_lien_ket_hong {
-        return Err(loi_go_phien_that_bai());
-    }
-    if go_module_hong {
+    // Module đã gỡ cài vẫn gỡ được phiên; chỉ lỗi thật khi xoá mới giữ tác vụ lại.
+    if go_module && may_dang_nhap::xoa_phien(state, module, email).is_err() {
         return Err(loi_chua_go_phien());
     }
     so.remove(id);
@@ -1894,16 +1889,7 @@ fn loi_chua_go_phien() -> LoiApi {
     )
 }
 
-fn loi_go_phien_that_bai() -> LoiApi {
-    LoiApi::new(
-        500_u16,
-        "Đã xoá khỏi danh sách nhưng chưa xoá được phiên trên máy, hãy bấm xoá lại hoặc xem ổ đĩa.",
-        Some("server_error"),
-        Some("go_phien_that_bai"),
-    )
-}
-
-/// Gỡ phiên trước, xoá bản ghi sau: gỡ hỏng thì bản ghi còn để bấm xoá lại.
+/// Xoá bản ghi và dọn chốt kể cả khi phiên còn phải thử lại.
 pub(crate) fn xoa_tai_khoan_luu(state: &AppState, id: &str) -> Result<Option<Map<String, Value>>, LoiApi> {
     let (real_id, da_xoa, go_phien) = {
         let _ghi = state.xac_thuc_web.khoa_ghi();
@@ -1925,38 +1911,23 @@ pub(crate) fn xoa_tai_khoan_luu(state: &AppState, id: &str) -> Result<Option<Map
                 }));
                 ghi_cho_xoa_phien(state, &so)?;
             }
+            du_lieu.remove(&key);
+            ghi_kho_tai_khoan(&state.cau_hinh, &du_lieu)?;
+            xoa_trang_thai_thu_lai_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
+            xoa_ket_qua_dang_nhap_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
+            super::dang_nhap_tay::xoa_ho_so(state, &da_xoa);
             (key, da_xoa)
         } else if let Some((k, viec)) = tim_id_trong_map(&so, id) {
             (k.clone(), viec.clone())
         } else {
             return Ok(None);
         };
-        // Gỡ phiên trước khi xoá bản ghi: gỡ hỏng thì bản ghi còn nguyên
-        // trong kho để bấm xoá lại, còn trong bộ nhớ hãng đã thôi dùng
-        // tài khoản. Kho để xét «còn bản ghi nào dùng phiên» phải trừ
-        // chính bản ghi đang xoá, không thì không bao giờ gỡ.
-        let con_ban_ghi = du_lieu.contains_key(&key);
-        let mut kho_con_lai = du_lieu.clone();
-        kho_con_lai.remove(&key);
-        let go_phien = go_phien_dang_cho(state, &kho_con_lai, &mut so, &key);
-        let go_phien = match go_phien {
-            Ok(()) if con_ban_ghi => {
-                du_lieu.remove(&key);
-                ghi_kho_tai_khoan(&state.cau_hinh, &du_lieu)?;
-                xoa_trang_thai_thu_lai_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
-                xoa_ket_qua_dang_nhap_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
-                super::dang_nhap_tay::xoa_ho_so(state, &da_xoa);
-                Ok(())
-            }
-            khac => khac,
-        };
+        let go_phien = go_phien_dang_cho(state, &du_lieu, &mut so, &key);
         (key, da_xoa, go_phien)
     };
-    if go_phien.is_ok() {
-        // Đồng bộ phụ: hỏng thì đã ghi nhật ký và hẹn thử lại, không làm hỏng lệnh xoá đã xong.
-        let _ = dong_bo_tam_dung(state);
-        super::hang_loat::xoa_can_nguoi_theo_khoa(state, &real_id);
-    }
+    // Đồng bộ phụ: hỏng thì đã ghi nhật ký và hẹn thử lại, không làm hỏng lệnh xoá đã xong.
+    let _ = dong_bo_tam_dung(state);
+    super::hang_loat::xoa_can_nguoi_theo_khoa(state, &real_id);
     go_phien?;
     Ok(Some(da_xoa))
 }
@@ -1984,10 +1955,8 @@ pub(crate) fn tam_dung_vi_bi_cam(state: &AppState, id: &str) -> Result<Option<Ma
         if !email.is_empty()
             && let Some(ncc) = nha_lien_ket(state, &bang, &ban_ghi)
             && let Some(lk) = ncc.lien_ket()
-            && let Err(loi) = lk.go(email)
         {
-            // Tạm dừng vì bị cấm vẫn tạm dừng, chỉ ghi nhật ký cảnh báo.
-            tracing::warn!(%loi, "không gỡ được phiên của tài khoản vừa tạm dừng");
+            lk.go(email);
         }
         if let Err(ma) = super::may_dang_nhap::xoa_phien(state, str_cua(&ban_ghi, "module_id").trim(), email) {
             tracing::warn!(%ma, "không gỡ được phiên của tài khoản vừa tạm dừng");
@@ -2009,13 +1978,13 @@ async fn xu_ly_xoa_da_luu(
     let phien = phien_quan_tri(state, &req)?;
     kiem_step_up(state, &phien)?;
     let nguoi = nguoi_thuc_hien_tu_phien(&phien);
-    // Xoá chưa xong vẫn phải có dòng nhật ký, nhưng không nói đã xoá khi bản ghi còn để xoá lại.
+    // Bản ghi đã xoá mà bước sau còn dở thì vẫn phải có dòng nhật ký.
     let chua_xong = match xoa_tai_khoan_luu(state, id) {
         Ok(da_xoa) => {
             da_xoa.ok_or_else(loi_khong_tim_thay)?;
             None
         }
-        Err(e) if matches!(e.code.as_deref(), Some("khong_xoa_duoc_phien" | "go_phien_that_bai")) => Some(e),
+        Err(e) if e.code.as_deref() == Some("khong_xoa_duoc_phien") => Some(e),
         Err(e) => return Err(e),
     };
     let mut them = BTreeMap::new();
@@ -2024,7 +1993,7 @@ async fn xu_ly_xoa_da_luu(
         state,
         "quan_tri",
         "thong_tin",
-        if chua_xong.is_some() { "Xoá tài khoản đã lưu chưa hoàn tất" } else { "Xoá tài khoản đã lưu" },
+        if chua_xong.is_some() { "Đã xoá tài khoản đã lưu, chưa hoàn tất" } else { "Xoá tài khoản đã lưu" },
         them,
     );
     if let Some(e) = chua_xong {
