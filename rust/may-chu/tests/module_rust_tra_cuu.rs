@@ -879,7 +879,7 @@ async fn thoi_tiet_dung_noi_va_khong_doan_noi_trung_ten() {
     assert_eq!((ma, v["noi"].as_str(), v["nguon_ngoai"].as_bool()), (200, Some("Đà Lạt, Thành Phố Đà Lạt, Lâm Đồng, Việt Nam"), Some(true)), "{v}");
     assert_eq!(v["noi_khac"], json!(["Đà Lạt, Tỉnh Khác, Việt Nam"]));
     assert_eq!(v["trinh_bay"], "# 🌤️ THỜI TIẾT ĐÀ LẠT, THÀNH PHỐ ĐÀ LẠT, LÂM ĐỒNG, VIỆT NAM\n---\n1. Bây giờ: mưa nhẹ, 19°C, cảm giác 18°C\n↳ Độ ẩm 80%, gió 9 km/h, giật 20 km/h\n\
-        2. 26/12: dông, 14–22°C\n↳ Khả năng mưa 90%, lượng mưa 12 mm, gió giật 45 km/h\n3. 27/12: nhiều mây, 0–22°C\n↳ Khả năng mưa ?%, lượng mưa 0 mm, gió giật 20 km/h");
+        2. Hôm nay 26/12: dông, 14–22°C\n↳ Khả năng mưa 90%, lượng mưa 12 mm, gió giật 45 km/h\n3. Ngày mai 27/12: nhiều mây, 0–22°C\n↳ Khả năng mưa ?%, lượng mưa 0 mm, gió giật 20 km/h");
     assert_eq!(c.da_thay(), ["tìm Đà Lạt", "dự báo 11.95 108.44 2"]);
 
     // Nguồn không nhận «Hồ Chí Minh» vì tỉnh ghi «Thành phố Hồ Chí Minh»: tìm lại, và chọn đúng nơi thuộc vùng đã nêu.

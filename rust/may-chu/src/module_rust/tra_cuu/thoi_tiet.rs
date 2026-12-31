@@ -221,8 +221,16 @@ impl ThoiTiet {
             format!("Bây giờ: {}, {}°C, cảm giác {}°C", troi(n["weather_code"].as_i64()), tron(&n["temperature_2m"]), tron(&n["apparent_temperature"])),
             format!("Độ ẩm {}%, gió {} km/h, giật {} km/h", tron(&n["relative_humidity_2m"]), tron(&n["wind_speed_10m"]), tron(&n["wind_gusts_10m"])),
         )];
+        // Theo giờ của nơi đang xem: ghi rõ ngày nào là «ngày mai», người đọc (và AI) khỏi tự tính nhầm.
+        let nay = n["time"].as_str().and_then(|t| chrono::NaiveDate::parse_from_str(t.get(..10)?, "%Y-%m-%d").ok());
         for (i, t) in ds.iter().take(so_ngay).enumerate() {
             let t = t.as_str().and_then(|t| chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d").ok()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng.")?;
+            let goi = match nay.map(|n| (t - n).num_days()) {
+                Some(0) => "Hôm nay ",
+                Some(1) => "Ngày mai ",
+                Some(2) => "Ngày kia ",
+                _ => "",
+            };
             let ma = d["weather_code"][i].as_i64();
             // Mã đại diện cả ngày có thể là dông dù trong ngày có tuyết.
             let co_tuyet = d["snowfall_sum"][i].as_f64().is_some_and(|n| n > 0.0);
@@ -232,7 +240,7 @@ impl ThoiTiet {
                 ("Khả năng mưa", "lượng mưa")
             };
             muc.push((
-                format!("{}: {}, {}–{}°C", t.format("%d/%m"), troi(ma), tron(&d["temperature_2m_min"][i]), tron(&d["temperature_2m_max"][i])),
+                format!("{goi}{}: {}, {}–{}°C", t.format("%d/%m"), troi(ma), tron(&d["temperature_2m_min"][i]), tron(&d["temperature_2m_max"][i])),
                 format!("{kha_nang} {}%, {luong} {} mm, gió giật {} km/h", tron(&d["precipitation_probability_max"][i]), tron(&d["precipitation_sum"][i]), tron(&d["wind_gusts_10m_max"][i])),
             ));
         }

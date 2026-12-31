@@ -687,9 +687,7 @@ impl Mqtt {
             .zip(&ma)
             .map(|((nguon, mut d), m)| {
                 let chu = format!("{:x}", Sha256::digest(nguon.as_bytes()));
-                // Chủ cũ giữ mã trần kể cả khi thiết bị trùng tên xuất hiện;
-                // trùng ngay từ đầu thì dấu chủ rỗng nên không bên nào khớp.
-                let dung_chu = so.chu_ma.get(m) == Some(&chu);
+                let dung_chu = !trung.contains(m) && so.chu_ma.get(m) == Some(&chu);
                 let duoi = if dung_chu { String::new() } else { format!("_{}", hex4(&nguon)) };
                 d.id = format!("{}.{m}{duoi}", self.tien_to);
                 d

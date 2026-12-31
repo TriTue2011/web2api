@@ -3577,7 +3577,7 @@ Nhắc lặp hằng ngày hoặc theo thứ có thể đặt `bo_qua_le` khi ng�
 lệnh: `{"nhiet_do_dat": {"tham_so": "muc", "sai": 0.5, "ten": "nhiệt độ"}}` (tên trường là trường của `trang_thai()`). Trợ lý đọc lại rồi
 nói đúng một trong: đã đổi, vốn đã như vậy, chưa xác nhận được, không làm được. Không khai thì chỉ biết trạng thái có đổi hay không.
 
-**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `module_nguoi_nha`, `tu_hoc`, `nhac_truoc_phut`.
+**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `loi_dan_chu` (chỉ khi chủ nhà nhắn), `module_nguoi_nha`, `tu_hoc`, `nhac_truoc_phut`.
 
 **Thực thể** (chỉ quản trị): `tro_ly.hoi_dap` có `hoi {cau}` để hỏi thử ngay trên web, `cham {ma, ket_qua: dung|sai, ghi_chu?}`,
 `day_ky_nang {ten, khi_nao, noi_dung, chi_chu_nha?}`, `xoa_ky_nang {ten}` và `xoa_tri_nho {nguoi?}`;
