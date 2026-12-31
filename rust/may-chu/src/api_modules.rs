@@ -3579,8 +3579,6 @@ struct CaiDatModel {
     mac_dinh: BTreeMap<String, String>,
     muc: BTreeMap<String, String>,
     kho_cu: bool,
-    tat_cho: BTreeSet<String>,
-    mac_dinh_cho: BTreeMap<String, String>,
 }
 
 fn doc_cai_dat_model(data_dir: &Path, id: &str, raw: &[Value]) -> Result<CaiDatModel, String> {
@@ -3921,7 +3919,7 @@ async fn api_model(
         .khoa_ghi
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let CaiDatModel { tat: tat_cu, mac_dinh: md_cu, muc: muc_cu, kho_cu, tat_cho, mac_dinh_cho } =
+    let CaiDatModel { tat: tat_cu, mac_dinh: md_cu, muc: muc_cu, kho_cu } =
         match doc_cai_dat_model(&state.cau_hinh.data_dir, &id, &raw) {
         Ok(v) => v,
         Err(e) => {
@@ -4052,32 +4050,17 @@ async fn api_model(
     // Giữ ID vắng mặt và ID cũ còn chờ; model đang có thì theo PUT.
     let mut tat_giu = tat_moi.clone();
     tat_giu.extend(tat_cu.difference(&hop_le).cloned());
-    let (tat_cho_luu, tat_luu): (Vec<String>, Vec<String>) =
-        tat_giu.into_iter().partition(|x| tat_cho.contains(x));
-    let (md_cho_luu, md_luu): (BTreeMap<String, String>, BTreeMap<String, String>) = mac_dinh_moi
-        .clone()
-        .into_iter()
-        .partition(|(nhom, mid)| !co_mac_dinh_in && mac_dinh_cho.get(nhom) == Some(mid));
+    let tat_luu: Vec<String> = tat_giu.into_iter().collect();
 
+    if let Err(e) =
+        kho_module::luu_model_cai_dat(&state.cau_hinh.data_dir, &id, &tat_luu, &mac_dinh_moi, &muc_moi, true)
     {
-        if let Err(e) =
-            kho_module::luu_model_cai_dat_phan_loai(
-                &state.cau_hinh.data_dir,
-                &id,
-                &tat_luu,
-                &md_luu,
-                &tat_cho_luu,
-                &md_cho_luu,
-                &muc_moi,
-            )
-        {
-            return loi_resp(LoiApi::new(
-                500_u16,
-                format!("Không lưu được cài đặt model: {e}"),
-                Some("server_error"),
-                Some("store_unreadable"),
-            ));
-        }
+        return loi_resp(LoiApi::new(
+            500_u16,
+            format!("Không lưu được cài đặt model: {e}"),
+            Some("server_error"),
+            Some("store_unreadable"),
+        ));
     }
 
     let mut val = tom_tat_model_muc(&raw, &tat_moi, &mac_dinh_moi, &muc_moi);

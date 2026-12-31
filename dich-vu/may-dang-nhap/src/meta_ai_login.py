@@ -10,6 +10,7 @@ trang chủ sau khi đăng nhập, nên lượt đăng nhập nào cũng đọc 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 _NHA = "https://www.meta.ai/"
 _PHIEN = "ecto_1_sess"
+_DAU_DANH_TINH = "w2a_meta_danh_tinh"
 _CHO_NGUOI_GIAY = 540.0
 _TOI_DA_BUOC = 10
 
@@ -36,6 +38,8 @@ _O_CHU = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):
 _sessions: dict[str, MuseWebLoginSession] = {}
 _tasks: dict[str, asyncio.Task] = {}
 _khoa: dict[str, str] = {}
+_cookie_khoa: dict[str, str] = {}
+_dau_da_xac_minh: dict[str, str] = {}
 _KHOA = re.compile(r'accessToken\\*"\s*:\s*\\*"(ecto1:[\w.~+/=:-]{40,4000})')
 
 
@@ -54,8 +58,47 @@ def submit_2fa_code(profile: str, code: str) -> bool:
 
 async def doc_phien(profile: str) -> dict:
     """Cookie và khoá truy cập của lượt đăng nhập gần nhất. Rỗng khi chưa có lượt nào xong."""
-    khoa, ck = _khoa.get(profile), _thanh_dict(await pool.read_cookies(profile, _NHA))
-    return {"cookies": ck, "access_token": khoa} if khoa and _PHIEN in ck else {}
+    session = get_session(profile)
+    # Không trả phiên cũ khi lượt đăng nhập mới chưa thành công.
+    if session is not None and session.state != "success":
+        return {}
+    dang_chay = _tasks.get(profile)
+    if dang_chay is not None and not dang_chay.done():
+        # Đã nhận đủ phiên, tác vụ chỉ còn chờ đóng trình duyệt.
+        if session and _khoa.get(profile) and session.cookies.get(_PHIEN):
+            return {"cookies": session.cookies, "access_token": _khoa[profile]}
+        return {}
+    ck = _thanh_dict(await pool.read_cookies(profile, _NHA))
+    if get_session(profile) is not session:
+        return {}
+    if _cookie_khoa.get(profile) != ck.get(_PHIEN):
+        _khoa.pop(profile, None)
+        _cookie_khoa.pop(profile, None)
+    if not ck.get(_PHIEN):
+        return {}
+    khoa = _khoa.get(profile)
+    if not khoa:
+        # Người dùng có thể đã đổi tài khoản qua màn hình trình duyệt sau lượt đăng nhập.
+        # Chỉ nhận khoá nếu cookie không đổi trong lúc đọc trang chủ.
+        try:
+            async with pool.page(profile=profile, headless=True) as page:
+                khoa = await _doc_khoa(page)
+        except Exception:
+            khoa = ""
+        finally:
+            try:
+                await pool.close_profile(profile, bo_qua_khi_dang_nhap=True)
+            except Exception:
+                logger.debug("doc_phien: bỏ qua bước đóng hồ sơ", exc_info=True)
+        if get_session(profile) is not session or not khoa:
+            return {}
+        moi = _thanh_dict(await pool.read_cookies(profile, _NHA))
+        if get_session(profile) is not session or moi.get(_PHIEN) != ck[_PHIEN]:
+            return {}
+        ck = moi
+        _cookie_khoa[profile] = ck[_PHIEN]
+        _khoa[profile] = khoa
+    return {"cookies": ck, "access_token": khoa} if khoa else {}
 
 
 async def _doc_khoa(page) -> str:
@@ -70,6 +113,38 @@ async def _doc_khoa(page) -> str:
 
 async def _da_vao(ctx) -> bool:
     return any(c["name"] == _PHIEN and c.get("value") for c in await ctx.cookies(_NHA))
+
+
+def _bam_email(email: str) -> str:
+    return hashlib.sha256((email or "").strip().lower().encode()).hexdigest()
+
+
+def _dau_danh_tinh(email: str, phien: str) -> str:
+    """Dấu gắn email với đúng cookie phiên lúc đăng nhập: người khác đăng nhập tay vào hồ sơ thì dấu cũ hết hiệu lực."""
+    return hashlib.sha256(f"{_bam_email(email)}:{phien}".encode()).hexdigest()
+
+
+async def _danh_tinh_khop(ctx, email: str) -> bool:
+    """Dấu danh tính lưu trong hồ sơ có khớp email được yêu cầu không."""
+    ck = _thanh_dict(await ctx.cookies(_NHA))
+    if not (email or "").strip() or not ck.get(_PHIEN):
+        return False
+    return ck.get(_DAU_DANH_TINH) == _dau_danh_tinh(email, ck[_PHIEN])
+
+
+async def _ghi_dau_danh_tinh(ctx, email: str, phien_da_xac_minh: str = "") -> None:
+    for cookie in await ctx.cookies(_NHA):
+        if cookie["name"] != _PHIEN or not cookie.get("value"):
+            continue
+        phien = cookie["value"]
+        if phien_da_xac_minh and phien != phien_da_xac_minh:
+            return
+        dau = {"name": _DAU_DANH_TINH, "value": _dau_danh_tinh(email, phien), "url": _NHA}
+        # Cookie phiên không có hạn thì dấu cũng chỉ tồn tại trong phiên.
+        if cookie.get("expires", -1) > 0:
+            dau["expires"] = cookie["expires"]
+        await ctx.add_cookies([dau])
+        return
 
 
 async def _o_dang_hien(page, da_gui_email: bool = False) -> str:
@@ -157,17 +232,37 @@ async def _dang_nhap(session: MuseWebLoginSession, ctx, page, password: str) -> 
     await page.goto(_NHA, wait_until="domcontentloaded", timeout=45_000)
     await asyncio.sleep(4.0)
     if await _da_vao(ctx):
-        return True
+        if await _danh_tinh_khop(ctx, session.email):
+            return True
+        ck = _thanh_dict(await ctx.cookies(_NHA))
+        phien = ck.get(_PHIEN)
+        # Chromium có thể bỏ dấu phiên khi đóng nhưng vẫn giữ cookie đăng nhập.
+        if (phien and session.email.strip() and not ck.get(_DAU_DANH_TINH)
+                and _dau_da_xac_minh.get(session.profile) == _dau_danh_tinh(session.email, phien)):
+            await _ghi_dau_danh_tinh(ctx, session.email, phien)
+            if await _danh_tinh_khop(ctx, session.email):
+                return True
+        # Chỉ xoá cookie của Meta, giữ phiên các dịch vụ khác trong hồ sơ.
+        _dau_da_xac_minh.pop(session.profile, None)
+        await ctx.clear_cookies(domain=re.compile(r"(^|\.)meta\.(ai|com)$"))
+    return await _dang_nhap_moi(session, ctx, page, password)
+
+
+async def _dang_nhap_moi(session: MuseWebLoginSession, ctx, page, password: str) -> bool:
     session.message = "Mở trang đăng nhập của Meta..."
     await page.goto(_NHA + "api/oidc/start", wait_until="domcontentloaded", timeout=45_000)
     await asyncio.sleep(3.0)
     if not await _mo_o_email(page):
         return await _cho_nguoi_lam(session, ctx, "Trang đăng nhập của Meta không có lối nhập email. Mở màn hình trình duyệt để làm bước này.")
-    truoc, da_qua_hop = "", 0
+    truoc, da_qua_hop, da_dien_email = "", 0, False
     for _ in range(_TOI_DA_BUOC):
         buoc = await _cho(ctx, page, truoc)
         logger.info("meta_ai_login: bước=%s ở %s", buoc or "không rõ", (page.url or "").split("?")[0])
         if buoc == "xong":
+            # Chỉ ghi dấu khi chính lượt này đã điền email: người dùng
+            # làm tay có thể đã chọn tài khoản khác.
+            if da_dien_email:
+                await _ghi_dau_danh_tinh(ctx, session.email)
             return True
         if (not buoc or buoc == truoc) and da_qua_hop < 2 and await _qua_hop_thoai(page):
             da_qua_hop += 1
@@ -181,6 +276,7 @@ async def _dang_nhap(session: MuseWebLoginSession, ctx, page, password: str) -> 
         if buoc == "email":
             session.message = "Nhập email..."
             await _gui(page, _O_EMAIL, session.email)
+            da_dien_email = True
         elif buoc == "mat_khau":
             if not password:
                 return await _cho_nguoi_lam(session, ctx, "Tài khoản chưa lưu mật khẩu. Mở màn hình trình duyệt để tự nhập.")
@@ -188,7 +284,18 @@ async def _dang_nhap(session: MuseWebLoginSession, ctx, page, password: str) -> 
             await _gui(page, _O_MAT_KHAU, password)
         else:
             hat_giong = (session.totp_secret or "").replace(" ", "")
-            ma = pyotp.TOTP(hat_giong).now() if hat_giong else await _cho_ma_nguoi_nhap(session, ctx)
+            # Ô one-time-code cũng được dùng cho mã gửi về email.
+            dung_totp = False
+            if hat_giong and await _hien(page, _O_MA):
+                noi_dung = (await page.locator("body").inner_text()).lower()
+                nhan = (await page.locator(_O_MA).first.get_attribute("aria-label") or "").lower()
+                mo_ta = noi_dung + " " + nhan
+                qua_email = any(c in mo_ta for c in ("email", "e-mail", "thư điện tử", "hộp thư"))
+                qua_ung_dung = any(c in mo_ta for c in (
+                    "authenticator app", "authentication app", "ứng dụng xác thực"))
+                dung_totp = not qua_email and (qua_ung_dung or (
+                    truoc == "mat_khau" and not mo_ta.strip().removesuffix("tiếp").strip()))
+            ma = pyotp.TOTP(hat_giong).now() if dung_totp else await _cho_ma_nguoi_nhap(session, ctx)
             if not ma:
                 return await _da_vao(ctx)
             await _gui(page, _O_MA if await _hien(page, _O_MA) else _O_CHU, ma)
@@ -215,6 +322,10 @@ async def _chay(session: MuseWebLoginSession, password: str) -> None:
 
 
 async def _chay_mot_minh(session: MuseWebLoginSession, password: str) -> None:
+    # Chỉ giữ cục bộ cho tới khi xác nhận lại cookie và danh tính.
+    khoa_cu = _khoa.pop(session.profile, None)
+    cookie_cu = _cookie_khoa.pop(session.profile, None)
+    ctx = None
     pool.dau_dang_nhap(session.profile)
     try:
         session.state = "running"
@@ -222,13 +333,26 @@ async def _chay_mot_minh(session: MuseWebLoginSession, password: str) -> None:
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
         if await _dang_nhap(session, ctx, page, password):
             await asyncio.sleep(3.0)  # trang ghi nốt cookie sau khi quay về
-            _khoa[session.profile] = khoa = await _doc_khoa(page)
-            session.cookies = _thanh_dict(await ctx.cookies(_NHA))
-            if khoa:
+            truoc = _thanh_dict(await ctx.cookies(_NHA)).get(_PHIEN)
+            khoa = await _doc_khoa(page)
+            ck = _thanh_dict(await ctx.cookies(_NHA))
+            if get_session(session.profile) is not session:
+                return
+            if khoa and truoc and ck.get(_PHIEN) == truoc:
+                session.cookies = ck
+                _cookie_khoa[session.profile] = truoc
+                _khoa[session.profile] = khoa
+                dau = _dau_danh_tinh(session.email, truoc)
+                if ck.get(_DAU_DANH_TINH) == dau:
+                    _dau_da_xac_minh[session.profile] = dau
+                else:
+                    _dau_da_xac_minh.pop(session.profile, None)
                 session.state, session.message, session.error = "success", "Đăng nhập Meta AI thành công", None
                 session.completed_at = time.time()
-            else:
+            elif not khoa:
                 _ket(session, "failed", "Đã vào meta.ai nhưng trang chủ không có khoá truy cập, không gửi được câu hỏi.")
+            else:
+                _ket(session, "failed", "Chưa nhận được cookie phiên Meta AI.")
         elif session.state != "failed":
             _ket(session, "failed", "Chưa đăng nhập được Meta AI: " + session.message)
     except asyncio.CancelledError:
@@ -240,7 +364,26 @@ async def _chay_mot_minh(session: MuseWebLoginSession, password: str) -> None:
         _ket(session, "failed", f"Trình duyệt gặp lỗi khi đăng nhập ({type(exc).__name__})")
         session.error_code = ma_loi_ban(exc)
     finally:
-        pool.xong_dang_nhap(session.profile)
+        try:
+            if (khoa_cu and cookie_cu and session.email.strip()
+                    and session.profile not in _khoa):
+                try:
+                    ds = (await ctx.cookies(_NHA) if ctx is not None
+                          else await pool.read_cookies(session.profile, _NHA))
+                    ck = _thanh_dict(ds)
+                except Exception:
+                    ck = {}
+                dau = _dau_danh_tinh(session.email, cookie_cu)
+                if (ck.get(_PHIEN) == cookie_cu
+                        and (ck.get(_DAU_DANH_TINH) or _dau_da_xac_minh.get(session.profile)) == dau):
+                    _cookie_khoa[session.profile] = cookie_cu
+                    _khoa[session.profile] = khoa_cu
+                    session.cookies = ck
+                    session.state, session.message, session.error = "success", "Đăng nhập Meta AI thành công", None
+                    session.error_code = ""
+                    session.completed_at = time.time()
+        finally:
+            pool.xong_dang_nhap(session.profile)
     try:
         await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
     except Exception:
