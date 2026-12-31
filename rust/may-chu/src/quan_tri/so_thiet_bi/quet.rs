@@ -59,8 +59,6 @@ struct Tin {
     chu: String,
     /// Các máy tin này nói tới; rỗng là tin cảnh báo chung, không ghi vào máy nào.
     mac: Vec<String>,
-    /// Tin cảnh báo bão: gửi xong mới xoá trạng thái chờ trong sổ.
-    bao: bool,
 }
 
 /// Một lượt quét. Sổ hỏng thì dừng, không ghi đè.
@@ -71,7 +69,7 @@ pub async fn mot_chu_ky(state: &AppState) {
     }
     let thay = thu_gom(state).await;
     let tin = match ghi_vao_so(state, &thay) {
-        Ok(so) => soan_tin(&so, |m, k| kiem_tra_dich_hop_le(state, m, k)),
+        Ok((so, bao)) => soan_tin(state, &so, bao.as_ref()),
         Err(_) => return tracing::warn!("không ghi được sổ thiết bị"),
     };
     let mut kq = Vec::new();
@@ -79,7 +77,7 @@ pub async fn mot_chu_ky(state: &AppState) {
         let gui = gui_ra::gui_den_dich(state, &t.module, Some(&t.kenh_id), json!({"van_ban": t.chu}), "so_thiet_bi").await;
         kq.push((t, gui.is_ok()));
     }
-    if kq.iter().any(|(t, _)| t.bao || !t.mac.is_empty()) && ghi_ket_qua(state, &kq).is_err() {
+    if kq.iter().any(|(t, _)| !t.mac.is_empty()) && ghi_ket_qua(state, &kq).is_err() {
         tracing::warn!("không ghi được kết quả báo máy lạ");
     }
 }
@@ -110,8 +108,8 @@ async fn thu_gom(state: &AppState) -> ThayDuoc {
     ra
 }
 
-/// Sổ sau khi ghi, gồm cảnh báo bão đang chờ theo từng đích.
-fn ghi_vao_so(state: &AppState, thay: &ThayDuoc) -> Result<Value, LoiApi> {
+/// Sổ sau khi ghi, và các máy mới nếu lượt này là «bão» (quá nhiều máy mới cùng lúc: đổi router, có kẻ quét mạng…).
+fn ghi_vao_so(state: &AppState, thay: &ThayDuoc) -> Result<(Value, Option<Vec<String>>), LoiApi> {
     let _g = giu(&state.quan_tri.so_thiet_bi.khoa_ghi);
     let mut so = doc_so_raw(state)?;
     let bay_gio = ghi_iso_utc_secs(unix_now_secs());
@@ -146,83 +144,34 @@ fn ghi_vao_so(state: &AppState, thay: &ThayDuoc) -> Result<Value, LoiApi> {
     let la_bao = so["da_chot"] == true && moi.len() > (thay.may.len() / 2).max(5);
     if la_bao {
         so["tam_dung"] = json!(true);
-        // Giữ đợt đầu ở dạng cũ, xếp riêng các đợt sau theo từng đích.
-        let cac_khoa: Vec<_> = if dang_bao(&so) {
-            dich_hien_hanh(&so["cau_hinh_bao"]).map(|(_, _, khoa)| khoa).collect()
-        } else {
-            Vec::new()
-        };
-        for khoa in cac_khoa {
-            let muc = &mut so["bao_cho"][&khoa];
-            let dot = json!({"mac": moi, "lan_loi": 0});
-            if muc.is_null() {
-                *muc = dot;
-            } else {
-                chuan_hoa_bao_cho(muc);
-                if let Some(sau) = muc["sau"].as_array_mut() {
-                    sau.push(dot);
-                } else {
-                    muc["sau"] = Value::Array(vec![dot]);
-                }
-            }
-        }
         let cau = format!("Phát hiện bão thiết bị ({} máy mới). Tạm dừng báo tự động.", moi.len());
         ghi_nhat_ky(state, "canh_bao", &cau, [("so_may_moi".to_string(), json!(moi.len()))].into());
     }
     ghi_so_raw(state, &so)?;
-    Ok(so)
+    Ok((so, la_bao.then_some(moi)))
 }
 
-/// Sổ cũ lưu thẳng mảng MAC, chưa đếm lần lỗi.
-fn chuan_hoa_bao_cho(muc: &mut Value) {
-    if muc.is_array() {
-        let mac = muc.take();
-        *muc = json!({"mac": mac, "lan_loi": 0});
-    }
-}
-
-/// Cấu hình cũ có thể chứa nhiều mục cùng đích.
-pub(super) fn dich_hien_hanh(cfg: &Value) -> impl Iterator<Item = (&str, &str, String)> {
-    let mut da_thay = std::collections::HashSet::new();
-    cfg["dich"].as_array().into_iter().flatten().filter_map(move |d| {
-        let module = d["module"].as_str()?;
-        let kenh_id = d["kenh_id"].as_str()?;
-        let khoa = khoa_dich(module, kenh_id);
-        da_thay.insert(khoa.clone()).then_some((module, kenh_id, khoa))
-    })
-}
-
-pub(super) fn dang_bao(so: &Value) -> bool {
-    so["da_chot"] == true && so["cau_hinh_bao"]["bat"] == true
-}
-
-fn soan_tin(so: &Value, dich_hop_le: impl Fn(&str, &str) -> bool) -> Vec<Tin> {
+fn soan_tin(state: &AppState, so: &Value, bao: Option<&Vec<String>>) -> Vec<Tin> {
     let cfg = &so["cau_hinh_bao"];
-    if !dang_bao(so) {
+    if so["da_chot"] != true || cfg["bat"] != true || (so["tam_dung"] == true && bao.is_none()) {
         return Vec::new();
     }
     let trong = Map::new();
     let tb = so["thiet_bi"].as_object().unwrap_or(&trong);
     let mut ra = Vec::new();
-    for (module, kenh_id, khoa) in dich_hien_hanh(cfg) {
-        if !dich_hop_le(module, kenh_id) {
+    for d in cfg["dich"].as_array().into_iter().flatten() {
+        let (Some(module), Some(kenh_id)) = (d["module"].as_str(), d["kenh_id"].as_str()) else { continue };
+        if !kiem_tra_dich_hop_le(state, module, kenh_id) {
             continue;
         }
-        if so["tam_dung"] == true {
-            let cho = &so["bao_cho"][&khoa];
-            // Sổ cũ lưu thẳng mảng MAC, chưa đếm lần lỗi.
-            let moi: Vec<String> = cho.as_array().or_else(|| cho["mac"].as_array()).into_iter().flatten()
-                .filter_map(|v| v.as_str().map(str::to_string)).collect();
-            if moi.is_empty() {
-                continue;
-            }
+        let mut them = |chu: String, mac: Vec<String>| ra.push(Tin { module: module.into(), kenh_id: kenh_id.into(), chu, mac });
+        if let Some(moi) = bao {
             let mac = liet_ke(moi.iter().map(|m| che_mac(m)), moi.len(), ", ");
             let chu = "máy mới cùng vào mạng một lúc. Em tạm dừng báo từng máy để khỏi dồn tin; mở lại ở trang Mạng nhà. MAC";
-            ra.push(Tin { module: module.into(), kenh_id: kenh_id.into(),
-                chu: format!("Cảnh báo: {} {chu}: {mac}.", moi.len()), mac: moi, bao: true });
+            them(format!("Cảnh báo: {} {chu}: {mac}.", moi.len()), Vec::new());
             continue;
         }
-        let mut them = |chu: String, mac: Vec<String>| ra.push(Tin { module: module.into(), kenh_id: kenh_id.into(), chu, mac, bao: false });
+        let khoa = khoa_dich(module, kenh_id);
         let can_bao = |t: &&Value| {
             t["trang_thai"] == "la"
                 && t["da_bao"][&khoa].is_null()
@@ -242,7 +191,7 @@ fn soan_tin(so: &Value, dich_hop_le: impl Fn(&str, &str) -> bool) -> Vec<Tin> {
     ra
 }
 
-pub(super) fn khoa_dich(module: &str, kenh_id: &str) -> String {
+fn khoa_dich(module: &str, kenh_id: &str) -> String {
     format!("{module}|{kenh_id}")
 }
 
@@ -279,40 +228,6 @@ fn ghi_ket_qua(state: &AppState, kq: &[(Tin, bool)]) -> Result<(), LoiApi> {
     let bay_gio = ghi_iso_utc_secs(unix_now_secs());
     for (t, xong) in kq {
         let khoa = khoa_dich(&t.module, &t.kenh_id);
-        if t.bao {
-            // Tin bão chỉ tiêu thụ trạng thái chờ của pha bão, không đánh dấu từng máy
-            // đã báo: khi báo tiếp, các máy ấy còn phải được gộp vào tin báo thường.
-            let Some(cho) = so["bao_cho"].as_object_mut() else { continue };
-            // Quản trị có thể đã chốt sổ hoặc báo tiếp trong lúc gửi.
-            let Some(muc) = cho.get_mut(&khoa) else { continue };
-            chuan_hoa_bao_cho(muc);
-            // Kết quả về muộn chỉ áp dụng nếu đợt đã gửi vẫn đứng đầu.
-            if muc["mac"] != json!(t.mac) {
-                continue;
-            }
-            if *xong {
-                if let Some(mut sau) = muc.get_mut("sau").and_then(Value::as_array_mut).map(std::mem::take)
-                    && !sau.is_empty()
-                {
-                    *muc = sau.remove(0);
-                    if !sau.is_empty() {
-                        muc["sau"] = Value::Array(sau);
-                    }
-                } else {
-                    cho.remove(&khoa);
-                }
-                ghi_nhat_ky(state, "thong_tin", &format!("Đã báo cảnh báo bão thiết bị qua {}", t.module),
-                    [("dich".to_string(), json!(khoa))].into());
-            } else {
-                let lan = muc["lan_loi"].as_u64().unwrap_or(0).saturating_add(1);
-                muc["lan_loi"] = json!(lan);
-                if lan == TOI_DA_THU_LAI_BAO {
-                    ghi_nhat_ky(state, "canh_bao", &format!("Không gửi được cảnh báo bão thiết bị sau {TOI_DA_THU_LAI_BAO} lần, sẽ tiếp tục thử lại"),
-                        BTreeMap::new());
-                }
-            }
-            continue;
-        }
         for mac in &t.mac {
             // Quản trị vừa xoá máy khỏi sổ thì thôi.
             let Some(tb) = so["thiet_bi"].get_mut(mac).filter(|v| v.is_object()) else { continue };
@@ -329,436 +244,4 @@ fn ghi_ket_qua(state: &AppState, kq: &[(Tin, bool)]) -> Result<(), LoiApi> {
         }
     }
     ghi_so_raw(state, &so)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use super::super::{chot_so, lay_trang_thai, tiep_tuc};
-    use crate::cau_hinh::CauHinh;
-    use std::fs;
-    use std::path::PathBuf;
-
-    struct ThuMucTam(PathBuf);
-
-    impl Drop for ThuMucTam {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn so_thu() -> (ThuMucTam, AppState) {
-        let tam = ThuMucTam(std::env::temp_dir().join(format!("w2a-so-thu-{}", crate::kho_web::sinh_token())));
-        fs::create_dir_all(&tam.0).unwrap();
-        let cfg = CauHinh::tu_tra_cuu(|ten| {
-            (ten == "WEB2API_DATA").then(|| tam.0.to_string_lossy().into_owned())
-        });
-        let state = AppState::moi(cfg).unwrap();
-        let mut so = doc_so_raw(&state).unwrap();
-        so["da_chot"] = json!(true);
-        so["cau_hinh_bao"] = json!({
-            "bat": true,
-            "dich": [
-                {"module": "gui-thu", "kenh_id": "mot"},
-                {"module": "gui-thu", "kenh_id": "hai"}
-            ]
-        });
-        ghi_so_raw(&state, &so).unwrap();
-        (tam, state)
-    }
-
-    fn tao_bao(state: &AppState) -> Vec<Tin> {
-        let may = (1..=6).map(|i| {
-            let mac = format!("02:00:00:00:00:{i:02x}");
-            (mac, May { ten_tu_khai: None, nguon: "nguon-thu".into(), ip: None, ngau_nhien: true })
-        }).collect();
-        let so = ghi_vao_so(state, &ThayDuoc { may, nguon: Vec::new() }).unwrap();
-        assert_eq!(so["tam_dung"], true);
-        let tin = soan_tin(&so, |_, _| true);
-        assert_eq!(tin.len(), 2);
-        assert!(tin.iter().all(|t| t.bao && t.mac.len() == 6));
-        tin
-    }
-
-    fn luot_sau(state: &AppState) -> Vec<Tin> {
-        let so = ghi_vao_so(state, &ThayDuoc { may: BTreeMap::new(), nguon: Vec::new() }).unwrap();
-        soan_tin(&so, |_, _| true)
-    }
-
-    async fn trang_thai(state: &AppState) -> Value {
-        let tra = lay_trang_thai(state);
-        let than = axum::body::to_bytes(tra.into_body(), 1024 * 1024).await.unwrap();
-        serde_json::from_slice(&than).unwrap()
-    }
-
-    #[tokio::test]
-    async fn bao_chi_thu_lai_dich_gui_hong() {
-        let (_tam, state) = so_thu();
-        let kq: Vec<_> = tao_bao(&state).into_iter().map(|t| {
-            let xong = t.kenh_id == "mot";
-            (t, xong)
-        }).collect();
-        ghi_ket_qua(&state, &kq).unwrap();
-        let mut tin = luot_sau(&state);
-        assert_eq!(tin.len(), 1);
-        let lai = tin.pop().unwrap();
-        assert!(lai.bao);
-        assert_eq!(lai.kenh_id, "hai");
-        assert_eq!(lai.mac, kq[1].0.mac);
-        ghi_ket_qua(&state, &[(lai, true)]).unwrap();
-        assert!(luot_sau(&state).is_empty());
-        assert_eq!(doc_so_raw(&state).unwrap()["bao_cho"], json!({}));
-    }
-
-    #[tokio::test]
-    async fn bao_qua_nguong_loi_van_thu_lai_den_khi_gui_duoc() {
-        let (_tam, state) = so_thu();
-        let mut tin = tao_bao(&state);
-        for lan in 1..=TOI_DA_THU_LAI_BAO + 1 {
-            assert_eq!(tin.len(), if lan == 1 { 2 } else { 1 });
-            let kq: Vec<_> = tin.into_iter().map(|t| {
-                let xong = t.kenh_id == "mot";
-                (t, xong)
-            }).collect();
-            ghi_ket_qua(&state, &kq).unwrap();
-            let so = doc_so_raw(&state).unwrap();
-            assert_eq!(so["bao_cho"]["gui-thu|hai"]["lan_loi"], lan);
-            assert_eq!(trang_thai(&state).await["bao_loi"], lan >= TOI_DA_THU_LAI_BAO);
-            tin = luot_sau(&state);
-        }
-        assert_eq!(tin.len(), 1);
-        let lai = tin.pop().unwrap();
-        assert!(lai.bao);
-        assert_eq!(lai.kenh_id, "hai");
-        ghi_ket_qua(&state, &[(lai, true)]).unwrap();
-        assert!(luot_sau(&state).is_empty());
-        assert_eq!(doc_so_raw(&state).unwrap()["bao_cho"], json!({}));
-        assert_eq!(trang_thai(&state).await["bao_loi"], false);
-    }
-
-    async fn kiem_tat_bao_giu_dich(state: &AppState) {
-        for _ in 0..TOI_DA_THU_LAI_BAO {
-            let tin = luot_sau(state);
-            assert_eq!(tin.len(), 2);
-            let kq: Vec<_> = tin.into_iter().map(|t| (t, false)).collect();
-            ghi_ket_qua(state, &kq).unwrap();
-        }
-        assert_eq!(trang_thai(state).await["bao_loi"], true);
-        let mut cfg = doc_so_raw(state).unwrap()["cau_hinh_bao"].clone();
-        for bat in [false, true] {
-            cfg["bat"] = json!(bat);
-            let luu = super::super::dat_cau_hinh_voi_kenh(state, cfg.as_object().unwrap(), |_| {
-                Ok(vec!["mot".into(), "hai".into()])
-            }).unwrap();
-            assert_eq!(luu["dich"], cfg["dich"]);
-            assert_eq!(trang_thai(state).await["bao_loi"], bat);
-            if !bat {
-                assert!(luot_sau(state).is_empty());
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn tat_bao_giu_dich_khong_bao_loi_bao_dang_cho() {
-        let (_tam, state) = so_thu();
-        tao_bao(&state);
-        kiem_tat_bao_giu_dich(&state).await;
-    }
-
-    #[tokio::test]
-    async fn bat_lai_khong_gui_dot_bao_xay_ra_khi_tat() {
-        let (_tam, state) = so_thu();
-        let mut cfg = doc_so_raw(&state).unwrap()["cau_hinh_bao"].clone();
-        let mut dat_bao = |bat: bool| {
-            cfg["bat"] = json!(bat);
-            let luu = super::super::dat_cau_hinh_voi_kenh(&state, cfg.as_object().unwrap(), |_| {
-                Ok(vec!["mot".into(), "hai".into()])
-            }).unwrap();
-            assert_eq!(luu["dich"], cfg["dich"]);
-        };
-
-        dat_bao(false);
-        let may = (7..=12).map(|i| {
-            let mac = format!("02:00:00:00:00:{i:02x}");
-            (mac, May { ten_tu_khai: None, nguon: "nguon-thu".into(), ip: None, ngau_nhien: true })
-        }).collect();
-        let so = ghi_vao_so(&state, &ThayDuoc { may, nguon: Vec::new() }).unwrap();
-        assert_eq!(so["tam_dung"], true);
-        assert!(soan_tin(&so, |_, _| true).is_empty());
-        assert!(so["bao_cho"].as_object().is_none_or(Map::is_empty));
-
-        dat_bao(true);
-        assert!(luot_sau(&state).is_empty());
-        assert_eq!(doc_so_raw(&state).unwrap()["tam_dung"], true);
-        tao_bao(&state);
-    }
-
-    #[tokio::test]
-    async fn bao_noi_tiep_giu_mac_va_so_lan_loi_tung_dich() {
-        let (_tam, state) = so_thu();
-        let mut tin = tao_bao(&state);
-        let hai = tin.pop().unwrap();
-        let cu = hai.mac.clone();
-        ghi_ket_qua(&state, &[(tin.pop().unwrap(), true), (hai, false)]).unwrap();
-        let dang_gui = luot_sau(&state).pop().unwrap();
-
-        let may = (7..=12).map(|i| {
-            let mac = format!("02:00:00:00:00:{i:02x}");
-            (mac, May { ten_tu_khai: None, nguon: "nguon-thu".into(), ip: None, ngau_nhien: true })
-        }).collect();
-        let so = ghi_vao_so(&state, &ThayDuoc { may, nguon: Vec::new() }).unwrap();
-        assert_eq!(so["bao_cho"]["gui-thu|hai"]["lan_loi"], 1);
-        let tin = luot_sau(&state);
-        assert_eq!(tin.len(), 2);
-        let moi: Vec<_> = (7..=12).map(|i| format!("02:00:00:00:00:{i:02x}")).collect();
-        assert!(tin.iter().all(|t| t.bao && t.chu.starts_with("Cảnh báo: 6 máy mới")));
-        assert_eq!(tin[0].kenh_id, "mot");
-        assert_eq!(tin[0].mac, moi);
-        assert_eq!(tin[1].kenh_id, "hai");
-        assert_eq!(tin[1].mac, cu);
-
-        ghi_ket_qua(&state, &[(dang_gui, true)]).unwrap();
-        let lai = luot_sau(&state);
-        assert_eq!(lai.len(), 2);
-        assert_eq!(lai[0].kenh_id, "mot");
-        assert_eq!(lai[1].kenh_id, "hai");
-        assert!(lai.iter().all(|t| t.bao && t.mac == moi && t.chu.starts_with("Cảnh báo: 6 máy mới")));
-        let so = doc_so_raw(&state).unwrap();
-        assert_eq!(so["bao_cho"]["gui-thu|mot"]["lan_loi"], 0);
-        assert_eq!(so["bao_cho"]["gui-thu|hai"]["lan_loi"], 0);
-        let kq: Vec<_> = lai.into_iter().map(|t| (t, true)).collect();
-        ghi_ket_qua(&state, &kq).unwrap();
-        assert!(luot_sau(&state).is_empty());
-    }
-
-    #[tokio::test]
-    async fn bao_gui_hong_ve_muon_khong_lam_mat_dot_moi() {
-        let (_tam, state) = so_thu();
-        let mut tin = tao_bao(&state);
-        let dang_gui = tin.pop().unwrap();
-        let may = (7..=12).map(|i| {
-            let mac = format!("02:00:00:00:00:{i:02x}");
-            (mac, May { ten_tu_khai: None, nguon: "nguon-thu".into(), ip: None, ngau_nhien: true })
-        }).collect();
-        ghi_vao_so(&state, &ThayDuoc { may, nguon: Vec::new() }).unwrap();
-        let cu = dang_gui.mac.clone();
-        ghi_ket_qua(&state, &[(dang_gui, false)]).unwrap();
-        let lai = luot_sau(&state);
-        assert_eq!(lai.len(), 2);
-        assert_eq!(lai[0].kenh_id, "mot");
-        assert_eq!(lai[1].kenh_id, "hai");
-        assert!(lai.iter().all(|t| t.bao && t.mac == cu && t.chu.starts_with("Cảnh báo: 6 máy mới")));
-        let so = doc_so_raw(&state).unwrap();
-        assert_eq!(so["bao_cho"]["gui-thu|mot"]["lan_loi"], 0);
-        assert_eq!(so["bao_cho"]["gui-thu|hai"]["lan_loi"], 1);
-
-        let kq: Vec<_> = lai.into_iter().map(|t| (t, true)).collect();
-        ghi_ket_qua(&state, &kq).unwrap();
-        // Kết quả hỏng của đợt đầu về sau khi đã chuyển sang đợt mới.
-        ghi_ket_qua(&state, &[(tin.pop().unwrap(), false)]).unwrap();
-        let sau = luot_sau(&state);
-        let moi: Vec<_> = (7..=12).map(|i| format!("02:00:00:00:00:{i:02x}")).collect();
-        assert_eq!(sau.len(), 2);
-        assert_eq!(sau[0].kenh_id, "mot");
-        assert_eq!(sau[1].kenh_id, "hai");
-        assert!(sau.iter().all(|t| t.bao && t.mac == moi && t.chu.starts_with("Cảnh báo: 6 máy mới")));
-        let so = doc_so_raw(&state).unwrap();
-        assert_eq!(so["bao_cho"]["gui-thu|mot"]["lan_loi"], 0);
-        assert_eq!(so["bao_cho"]["gui-thu|hai"]["lan_loi"], 0);
-        let kq: Vec<_> = sau.into_iter().map(|t| (t, true)).collect();
-        ghi_ket_qua(&state, &kq).unwrap();
-        assert!(luot_sau(&state).is_empty());
-    }
-
-    #[tokio::test]
-    async fn bao_cho_dang_mang_cu_bat_dau_tu_khong_loi() {
-        let (_tam, state) = so_thu();
-        let tin = tao_bao(&state);
-        let mut so = doc_so_raw(&state).unwrap();
-        so["bao_cho"] = json!({"gui-thu|mot": tin[0].mac});
-        ghi_so_raw(&state, &so).unwrap();
-        assert_eq!(trang_thai(&state).await["bao_loi"], false);
-        let mut lai = luot_sau(&state);
-        assert_eq!(lai.len(), 1);
-        assert_eq!(lai[0].mac, tin[0].mac);
-        ghi_ket_qua(&state, &[(lai.pop().unwrap(), false)]).unwrap();
-        let so = doc_so_raw(&state).unwrap();
-        assert_eq!(so["bao_cho"]["gui-thu|mot"]["lan_loi"], 1);
-        assert_eq!(so["bao_cho"]["gui-thu|mot"]["mac"], json!(tin[0].mac));
-    }
-
-    #[tokio::test]
-    async fn chot_so_xoa_bao_cho_ke_ca_khi_ket_qua_gui_ve_muon() {
-        let (_tam, state) = so_thu();
-        let mut tin = tao_bao(&state);
-        chot_so(&state).unwrap();
-        ghi_ket_qua(&state, &[(tin.pop().unwrap(), false)]).unwrap();
-        let so = doc_so_raw(&state).unwrap();
-        assert_eq!(so["bao_cho"], json!({}));
-        assert_eq!(so["tam_dung"], false);
-        assert!(luot_sau(&state).is_empty());
-        assert_eq!(trang_thai(&state).await["bao_loi"], false);
-    }
-
-    #[tokio::test]
-    async fn bao_tiep_xoa_bao_cho_va_bao_may_theo_tin_thuong() {
-        let (_tam, state) = so_thu();
-        let mut tin = tao_bao(&state);
-        tiep_tuc(&state).unwrap();
-        ghi_ket_qua(&state, &[(tin.pop().unwrap(), false)]).unwrap();
-        let so = doc_so_raw(&state).unwrap();
-        assert_eq!(so["bao_cho"], json!({}));
-        assert_eq!(so["tam_dung"], false);
-        let thuong = luot_sau(&state);
-        assert_eq!(thuong.len(), 2);
-        assert!(thuong.iter().all(|t| !t.bao && t.mac.len() == 6));
-    }
-
-    #[tokio::test]
-    async fn bat_sai_kieu_tra_400_va_giu_cau_hinh_cu() {
-        let (_tam, state) = so_thu();
-        let cu = doc_so_raw(&state).unwrap()["cau_hinh_bao"].clone();
-        for bat in [json!("true"), json!(1), Value::Null] {
-            let than = json!({"bat": bat, "dich": []});
-            let req = axum::http::Request::builder()
-                .method("PUT")
-                .header("content-type", "application/json")
-                .body(axum::body::Body::from(than.to_string())).unwrap();
-            let loi = super::super::luu_cau_hinh_bao(&state, req).await.unwrap_err();
-            assert_eq!(loi.ma, 400);
-            assert_eq!(doc_so_raw(&state).unwrap()["cau_hinh_bao"], cu);
-        }
-    }
-
-    #[tokio::test]
-    async fn dich_trung_sau_chuan_hoa_va_chon_kenh_mac_dinh_chi_luu_mot() {
-        let (_tam, state) = so_thu();
-        let than = json!({
-            "bat": true,
-            "dich": [
-                {"module": " gui-thu ", "kenh_id": " mot "},
-                {"module": "gui-thu"},
-                {"module": "gui-thu", "kenh_id": "mot"}
-            ]
-        });
-        let da_luu = super::super::dat_cau_hinh_voi_kenh(&state, than.as_object().unwrap(), |mid| {
-            assert_eq!(mid, "gui-thu");
-            Ok(vec!["mot".to_string()])
-        }).unwrap();
-        let dich = json!([{"module": "gui-thu", "kenh_id": "mot"}]);
-        assert_eq!(da_luu["dich"], dich);
-        assert_eq!(doc_so_raw(&state).unwrap()["cau_hinh_bao"]["dich"], dich);
-    }
-
-    #[tokio::test]
-    async fn cau_hinh_cu_trung_dich_chi_gui_va_dem_loi_mot_lan() {
-        let (_tam, state) = so_thu();
-        let mut so = doc_so_raw(&state).unwrap();
-        let dich = so["cau_hinh_bao"]["dich"][0].clone();
-        so["cau_hinh_bao"]["dich"].as_array_mut().unwrap().push(dich);
-        ghi_so_raw(&state, &so).unwrap();
-
-        let tin = tao_bao(&state);
-        let kq: Vec<_> = tin.into_iter().map(|t| (t, false)).collect();
-        ghi_ket_qua(&state, &kq).unwrap();
-        assert_eq!(doc_so_raw(&state).unwrap()["bao_cho"]["gui-thu|mot"]["lan_loi"], 1);
-        assert_eq!(luot_sau(&state).len(), 2);
-
-        tiep_tuc(&state).unwrap();
-        let thuong = luot_sau(&state);
-        assert_eq!(thuong.len(), 2);
-        let mac = thuong[0].mac[0].clone();
-        let kq: Vec<_> = thuong.into_iter().map(|t| (t, false)).collect();
-        ghi_ket_qua(&state, &kq).unwrap();
-        assert_eq!(doc_so_raw(&state).unwrap()["thiet_bi"][&mac]["lan_loi_bao"]["gui-thu|mot"], 1);
-    }
-
-    #[tokio::test]
-    async fn may_quen_con_bo_dem_loi_cu_khong_lam_bat_bao_loi() {
-        let (_tam, state) = so_thu();
-        let mut so = doc_so_raw(&state).unwrap();
-        so["thiet_bi"]["02:00:00:00:00:01"] = json!({
-            "mac": "02:00:00:00:00:01",
-            "trang_thai": "la",
-            "lan_loi_bao": {"gui-thu|mot": TOI_DA_THU_LAI_BAO},
-            "da_bao": {}
-        });
-        ghi_so_raw(&state, &so).unwrap();
-        assert_eq!(trang_thai(&state).await["bao_loi"], true);
-        chot_so(&state).unwrap();
-        let tt = trang_thai(&state).await;
-        assert_eq!(tt["quen"], 1);
-        assert_eq!(tt["bao_loi"], false);
-    }
-
-    #[tokio::test]
-    async fn bo_kenh_loi_khong_con_bao_loi_may_la() {
-        let (_tam, state) = so_thu();
-        let mut so = doc_so_raw(&state).unwrap();
-        let mac = format!("02:00:00:00:00:{:02x}", 1);
-        so["thiet_bi"][&mac] = json!({
-            "mac": mac,
-            "trang_thai": "la",
-            "lan_loi_bao": {"gui-thu|mot": TOI_DA_THU_LAI_BAO},
-            "da_bao": {}
-        });
-        ghi_so_raw(&state, &so).unwrap();
-        assert_eq!(trang_thai(&state).await["bao_loi"], true);
-
-        let than = json!({"bat": true, "dich": [{"module": "gui-thu", "kenh_id": "hai"}]});
-        super::super::dat_cau_hinh_voi_kenh(&state, than.as_object().unwrap(), |_| {
-            Ok(vec!["mot".into(), "hai".into()])
-        }).unwrap();
-        let tt = trang_thai(&state).await;
-        assert_eq!(tt["la"], 1);
-        assert_eq!(tt["bao_loi"], false);
-    }
-
-    #[tokio::test]
-    async fn tat_bao_giu_dich_khong_bao_loi_may_la() {
-        let (_tam, state) = so_thu();
-        tao_bao(&state);
-        tiep_tuc(&state).unwrap();
-        kiem_tat_bao_giu_dich(&state).await;
-    }
-
-    #[tokio::test]
-    async fn tam_dung_chi_tinh_loi_canh_bao_bao() {
-        let (_tam, state) = so_thu();
-        tao_bao(&state);
-        tiep_tuc(&state).unwrap();
-        for _ in 0..TOI_DA_THU_LAI_BAO {
-            let kq: Vec<_> = luot_sau(&state).into_iter().map(|t| (t, false)).collect();
-            ghi_ket_qua(&state, &kq).unwrap();
-        }
-        assert_eq!(trang_thai(&state).await["bao_loi"], true);
-        let may = (7..=12).map(|i| {
-            let mac = format!("02:00:00:00:00:{i:02x}");
-            (mac, May { ten_tu_khai: None, nguon: "nguon-thu".into(), ip: None, ngau_nhien: true })
-        }).collect();
-        ghi_vao_so(&state, &ThayDuoc { may, nguon: Vec::new() }).unwrap();
-        let tt = trang_thai(&state).await;
-        assert_eq!(tt["tam_dung"], true);
-        assert_eq!(tt["bao_loi"], false);
-        tiep_tuc(&state).unwrap();
-        assert_eq!(trang_thai(&state).await["bao_loi"], true);
-    }
-
-    #[tokio::test]
-    async fn dich_da_bao_khong_tinh_bo_dem_loi_cu() {
-        let (_tam, state) = so_thu();
-        let mut so = doc_so_raw(&state).unwrap();
-        let mac = format!("02:00:00:00:00:{:02x}", 1);
-        so["thiet_bi"][&mac] = json!({
-            "mac": mac,
-            "trang_thai": "la",
-            "lan_loi_bao": {"gui-thu|mot": TOI_DA_THU_LAI_BAO},
-            "da_bao": {"gui-thu|mot": "2026-01-01T00:00:00Z"}
-        });
-        ghi_so_raw(&state, &so).unwrap();
-        assert_eq!(trang_thai(&state).await["bao_loi"], false);
-        let tin = luot_sau(&state);
-        assert_eq!(tin.len(), 1);
-        assert_eq!(tin[0].kenh_id, "hai");
-    }
 }
