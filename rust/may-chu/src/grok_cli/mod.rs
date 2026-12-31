@@ -596,22 +596,41 @@ impl GrokCli {
             if t.khoa.try_lock().is_ok() { hang.push_back(t) } else { ban.push(t) }
         }
         hang.extend(ban);
+        // Hàng dùng chung với các lượt đang thử: lượt chờ nhiều khoá trả tài khoản chưa dùng về đây.
+        let hang = Arc::new(std::sync::Mutex::new(hang));
         let me = self.tu_than.upgrade().ok_or_else(|| self.loi_het_tai_khoan())?;
         let nguong = Duration::from_secs(self.cau_hinh.phan_hoi_toi_da_giay) / 2;
         let tien_do = Arc::new(TienDoTraLoi { nguong, cuoi: Mutex::default() });
         let da_xong = Arc::new(tokio::sync::watch::Sender::new(false));
-        let thu = |tk: TaiKhoan| {
+        let thu = |mut ds: Vec<TaiKhoan>| {
             let (me, bin, yc) = (me.clone(), bin.clone(), yc.clone());
             let (tien_do, da_xong) = (tien_do.clone(), da_xong.clone());
+            let hang = hang.clone();
             async move {
-                if me.khoa_tt().be.dang_tam_dung(&tk.email) {
+                ds.retain(|t| !me.khoa_tt().be.dang_tam_dung(&t.email));
+                if ds.is_empty() {
                     return Ok(ThuKetQua::BoQua);
                 }
                 let den = tokio::time::Instant::now() + CHO_RANH;
                 let den = han_chung.map_or(den, |h| h.min(den));
-                let Ok(giu) = tokio::time::timeout_at(den, tk.khoa.clone().lock_owned()).await else {
-                    return if me.khoa_tt().be.dang_tam_dung(&tk.email) { Ok(ThuKetQua::BoQua) } else { Err(None) };
+                // Không còn ai rảnh thì chờ khoá của mọi tài khoản cùng lúc, ai rảnh trước dùng người đó
+                // và giữ luôn khoá vừa lấy; người còn lại về hàng, không giữ khoá của họ.
+                let mut cho_khoa = futures_util::stream::FuturesUnordered::new();
+                for (i, t) in ds.iter().enumerate() {
+                    let khoa = t.khoa.clone();
+                    cho_khoa.push(async move { (i, khoa.lock_owned().await) });
+                }
+                let Ok(Some((i, giu))) = tokio::time::timeout_at(den, cho_khoa.next()).await else {
+                    return if ds.iter().all(|t| me.khoa_tt().be.dang_tam_dung(&t.email)) { Ok(ThuKetQua::BoQua) } else { Err(None) };
                 };
+                drop(cho_khoa);
+                let tk = ds.remove(i);
+                if !ds.is_empty() {
+                    let mut h = hang.lock().unwrap_or_else(|e| e.into_inner());
+                    for t in ds.into_iter().rev() {
+                        h.push_front(t);
+                    }
+                }
                 // Lượt trước có thể vừa báo hết hạn mức trong lúc chờ khoá.
                 if *da_xong.borrow() || !me.ung_vien(&yc.model).iter().any(|t| t.email == tk.email) {
                     return Ok(ThuKetQua::BoQua);
@@ -652,17 +671,26 @@ impl GrokCli {
                 break None;
             }
             let cho_chu = tien_do.cho_den();
-            if cho_chu.is_none() && let Some(tk) = hang.pop_front() {
-                dang_thu.push(thu(tk));
+            if cho_chu.is_none() {
+                let mut h = hang.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(vi_tri) = h.iter().position(|t| t.khoa.try_lock().is_ok()) {
+                    // Còn tài khoản rảnh thì lấy tài khoản rảnh trước như trước nay.
+                    if let Some(tk) = h.remove(vi_tri) {
+                        drop(h);
+                        dang_thu.push(thu(vec![tk]));
+                    }
+                } else if !h.is_empty() {
+                    // Bận hết: một lượt chờ khoá của tất cả, thay vì chờ riêng tài khoản đầu.
+                    let ds: Vec<TaiKhoan> = h.drain(..).collect();
+                    drop(h);
+                    dang_thu.push(thu(ds));
+                }
             }
             let kq = if let Some(den) = han_chung {
                 let now = tokio::time::Instant::now();
-                let moc = if hang.is_empty() {
-                    den
-                } else {
-                    // Chưa có chữ thì có thể thử thêm; đang có chữ thì xét lại tiến độ khi thức dậy.
-                    cho_chu.map_or_else(|| now + den.saturating_duration_since(now) / 2, |m| m.min(den))
-                };
+                // Chưa có chữ thì có thể thử thêm; đang có chữ thì xét lại tiến độ khi thức dậy.
+                // Thức dậy giữa chừng cả khi hàng đang rỗng, vì lượt chờ khoá có thể vừa trả tài khoản về hàng.
+                let moc = cho_chu.map_or_else(|| now + den.saturating_duration_since(now) / 2, |m| m.min(den));
                 match tokio::time::timeout_at(moc, dang_thu.next()).await {
                     Ok(kq) => kq,
                     Err(_) if tokio::time::Instant::now() < den => continue,
@@ -682,7 +710,7 @@ impl GrokCli {
                 // Tài khoản nhường chưa gửi câu hỏi: trả về đầu hàng đợi
                 // để lượt có chữ hỏng thì nó được thử ngay.
                 Some(Ok(ThuKetQua::Nhuong(tk))) => {
-                    hang.push_front(tk);
+                    hang.lock().unwrap_or_else(|e| e.into_inner()).push_front(tk);
                     continue;
                 }
                 Some(Err(None)) => {
