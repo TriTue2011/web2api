@@ -335,7 +335,7 @@ fn phan_tich_models(van_ban: &str) -> Vec<ThongTinModel> {
             let id = cot[0].trim();
             if mau_id_model(id) && thay.insert(id.to_string()) {
                 let nhan: String = cot[1].trim().chars().filter(|c| !c.is_control()).take(80).collect();
-                ds.push(ThongTinModel { id: id.to_string(), nhan: Some(nhan), kha_nang: vec!["chat".to_string()] });
+                ds.push(ThongTinModel { id: id.to_string(), nhan: Some(nhan), kha_nang: vec!["chat".to_string()], muc: vec![] });
                 if ds.len() >= 500 {
                     break;
                 }
@@ -564,13 +564,9 @@ impl TrangThai {
 
     fn chua_thu(&self, model: &str, da_thu: &HashSet<usize>) -> Vec<usize> {
         let (now, song) = (bay_gio(), self.song());
-        let mut ra: Vec<usize> = self.tk.iter().enumerate()
-            .filter(|(i, t)| !da_thu.contains(i) && self.duoc_dung(t) && self.models.co(&song, &t.home, model))
-            .map(|(i, _)| i).collect();
-        // Hạn mức đã biết còn thì xếp trước; họ lạ hay chưa đo không bị loại khỏi lượt thử tiếp.
-        ra.sort_by_key(|&i| !self.tk[i].san_sang(model, now));
-        ra.truncate(LAM_VIEC);
-        ra
+        self.tk.iter().enumerate()
+            .filter(|(i, t)| !da_thu.contains(i) && self.duoc_dung(t) && self.models.co(&song, &t.home, model) && t.san_sang(model, now))
+            .map(|(i, _)| i).take(LAM_VIEC).collect()
     }
 
     fn cua(&self, email: &str) -> Option<usize> {
@@ -1281,8 +1277,7 @@ impl AgyCli {
                         }
                     }
                 }
-            } else if con_tk() {
-                // Còn tài khoản chưa thử thì thử tiếp bất kể hạn mức đo được sau lượt hỏng.
+            } else if sau.is_none() && con_tk() {
                 loi_truoc.get_or_insert(loi);
                 continue;
             }

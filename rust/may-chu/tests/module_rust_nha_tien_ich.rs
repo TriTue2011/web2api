@@ -285,6 +285,7 @@ impl may_chu::nha_cung_cap::NhaCungCapChat for NguonChatGia {
             id: "m".into(),
             nhan: None,
             kha_nang: vec!["chat".into(), "tools".into()],
+            muc: vec![],
         }]
     }
 
