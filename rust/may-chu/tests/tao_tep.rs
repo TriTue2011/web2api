@@ -53,7 +53,7 @@ impl NhaCungCapChat for AiGia {
         ["chat", "anh", "anh_sua"].map(str::to_string).to_vec()
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        [("gia/chu", "chat"), ("gia/ve", "anh")].map(|(id, k)| ThongTinModel { id: id.into(), nhan: None, kha_nang: vec![k.into()] }).to_vec()
+        [("gia/chu", "chat"), ("gia/ve", "anh")].map(|(id, k)| ThongTinModel { id: id.into(), nhan: None, kha_nang: vec![k.into()], muc: vec![] }).to_vec()
     }
     fn chat<'a>(&'a self, than: &'a Value, _: bool) -> BoxFutureChat<'a> {
         Box::pin(async move {
@@ -90,6 +90,37 @@ fn may(tam: &Tam, cham: u64) -> AppState {
     let st = tam.trang_thai();
     st.nha_cung_cap.dang_ky(Arc::new(AiGia { cham: Duration::from_millis(cham) }));
     st
+}
+
+/// Chỉ trả video khi bài kiểm thử cho phép.
+struct VideoGia {
+    bat_dau: tokio::sync::Notify,
+    xong: tokio::sync::Notify,
+    hong: bool,
+}
+
+impl NhaCungCapChat for VideoGia {
+    fn id(&self) -> &str { "phim" }
+    fn ten(&self) -> &str { "Phim giả" }
+    fn tien_to(&self) -> &str { "phim" }
+    fn cung_cap(&self) -> Vec<String> { vec!["video".into()] }
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        vec![ThongTinModel { id: "phim/ve".into(), nhan: None, kha_nang: vec!["video".into()], muc: vec![] }]
+    }
+    fn chat<'a>(&'a self, _: &'a Value, _: bool) -> BoxFutureChat<'a> {
+        Box::pin(async { panic!("không gọi chat ở nguồn video") })
+    }
+    fn goi_kha_nang<'a>(&'a self, kha_nang: &'a str, _: &'a Value) -> BoxFutureTho<'a> {
+        Box::pin(async move {
+            assert_eq!(kha_nang, "video");
+            self.bat_dau.notify_one();
+            if self.hong {
+                return Ok(PhanHoiTho { ma: 500, kieu: "application/json".into(), than: Vec::new(), retry_after: None });
+            }
+            self.xong.notified().await;
+            Ok(PhanHoiTho { ma: 200, kieu: "video/mp4".into(), than: vec![1, 2, 3], retry_after: None })
+        })
+    }
 }
 
 async fn cho_xong(st: &AppState, khoa: &str, id: &str) -> Value {
@@ -272,6 +303,65 @@ async fn quyen_va_tai_nguyen_cua_nguoi_khac() {
     }
     assert_eq!(goi(&st, "DELETE", "/v1/editable-file-tasks/chung", Some(&a), Value::Null).await, (200, json!({"task_id": "chung", "deleted": true})));
     assert_eq!(tai(&st, &link).await.0, 404);
+}
+
+#[tokio::test]
+async fn video_nen_giu_cho_cua_khoa_toi_khi_xong() {
+    let tam = Tam::tao(&[]);
+    let [a, b, ..] = khoa(&tam);
+    let mut st = may(&tam, 0);
+    st.cau_hinh.khach_dong_thoi = Some(1);
+    st.bo_dem_dong_thoi = may_chu::xac_thuc::BoDemDongThoi::moi(None, Some(1));
+    let phim = Arc::new(VideoGia { bat_dau: tokio::sync::Notify::new(), xong: tokio::sync::Notify::new(), hong: false });
+    st.nha_cung_cap.dang_ky(phim.clone());
+    let (ma, v) = goi(&st, "POST", "/v1/videos", Some(&a), json!({"model": "phim/ve", "prompt": "Ô đỏ"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let duong = format!("/v1/videos/{}", v["id"].as_str().expect("mã video"));
+    tokio::time::timeout(Duration::from_secs(5), phim.bat_dau.notified()).await.expect("đã bắt đầu tạo video");
+    let chat = json!({"model": "gia/chu", "messages": [{"role": "user", "content": "Ô đỏ"}]});
+    assert_eq!(goi(&st, "POST", "/v1/chat/completions", Some(&a), chat.clone()).await.0, 429);
+    assert_eq!(goi(&st, "POST", "/v1/chat/completions", Some(&b), chat.clone()).await.0, 200);
+    phim.xong.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (ma, v) = goi(&st, "GET", &duong, Some(&a), Value::Null).await;
+            if ma == 200 && v["status"] == "completed" {
+                break;
+            }
+            assert!(ma == 429 || (ma == 200 && v["status"] == "in_progress"), "{ma} {v}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("video xong và trả chỗ");
+    assert_eq!(goi(&st, "POST", "/v1/chat/completions", Some(&a), chat).await.0, 200);
+}
+
+#[tokio::test]
+async fn video_hong_bao_nguyen_nhan_khong_bao_cho() {
+    let tam = Tam::tao(&[]);
+    let [a, ..] = khoa(&tam);
+    let st = may(&tam, 0);
+    let phim = Arc::new(VideoGia { bat_dau: tokio::sync::Notify::new(), xong: tokio::sync::Notify::new(), hong: true });
+    st.nha_cung_cap.dang_ky(phim);
+    let (ma, v) = goi(&st, "POST", "/v1/videos", Some(&a), json!({"model": "phim/ve", "prompt": "Ô đỏ"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let duong = format!("/v1/videos/{}", v["id"].as_str().expect("mã video"));
+    let mut trang_thai = Value::Null;
+    for _ in 0..200 {
+        let (ma, v) = goi(&st, "GET", &duong, Some(&a), Value::Null).await;
+        assert_eq!(ma, 200, "{v}");
+        if v["status"] == "failed" {
+            trang_thai = v;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(trang_thai["status"], "failed", "{trang_thai}");
+    let (ma, v) = goi(&st, "GET", &format!("{duong}/content"), Some(&a), Value::Null).await;
+    assert_eq!(ma, 409, "{v}");
+    assert_eq!(v["error"]["code"], "video_failed", "{v}");
+    let tin = v["error"]["message"].as_str().expect("nguyên nhân");
+    assert!(tin.contains("Nhà cung cấp không trả về tệp video"), "{tin}");
+    assert!(!tin.contains("completed"), "{tin}");
 }
 
 #[tokio::test]

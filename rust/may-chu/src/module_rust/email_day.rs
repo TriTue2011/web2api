@@ -135,6 +135,16 @@ pub(super) struct HopThu {
     pub uid_toi: u32,
 }
 
+/// `[UNAVAILABLE]` là dịch vụ xác thực của nhà cung cấp đang tạm ngừng, không phải sai mật khẩu: tính là lỗi mạng
+/// để thử lại sớm, thay vì đếm vào số lần sai mật khẩu rồi dừng hỏi thư cả ngày.
+fn loi_dang_nhap(e: &str) -> LoiThu {
+    if e.to_ascii_uppercase().contains("[UNAVAILABLE]") {
+        LoiThu::Mang(format!("máy chủ IMAP đang tạm ngừng, thử lại sau ({e})"))
+    } else {
+        LoiThu::DangNhap(format!("máy chủ IMAP từ chối đăng nhập ({e})"))
+    }
+}
+
 /// Số đứng ngay sau `khoa` trong một dòng.
 fn so_sau(s: &str, khoa: &str) -> Option<u32> {
     let i = s.find(khoa)? + khoa.len();
@@ -161,14 +171,14 @@ impl Imap {
         .await?;
         match i.doc_het("a0", 0).await? {
             Ok(_) => Ok((i, vt)),
-            Err(e) => Err(LoiThu::DangNhap(format!("máy chủ IMAP từ chối đăng nhập ({e})"))),
+            Err(e) => Err(loi_dang_nhap(&e)),
         }
     }
 
     async fn cho_moi(&mut self) -> Kq<()> {
         self.s.flush().await.map_err(dut)?;
         let d = doc_dong(&mut self.s).await?;
-        if d.starts_with(b"+") { Ok(()) } else { Err(LoiThu::DangNhap(format!("máy chủ IMAP từ chối đăng nhập ({})", loi_may(&d)))) }
+        if d.starts_with(b"+") { Ok(()) } else { Err(loi_dang_nhap(&loi_may(&d))) }
     }
 
     /// Đọc tới dòng kết của lệnh `nhan`. Trong: `Err` là máy chủ từ chối lệnh, kết nối vẫn dùng tiếp được.
@@ -245,15 +255,16 @@ impl Imap {
         Ok(ra)
     }
 
-    /// Nội dung một thư. `None`: thư không còn, lớn quá `tran`, hoặc máy chủ không cho đọc.
+    /// Nội dung một thư. `None`: thư không còn hoặc lớn quá `tran`. Máy chủ từ chối FETCH là lỗi mạng để thử lại:
+    /// coi như thư lớn quá thì nơi gọi ghi dấu đã xử lý và thư lệnh bị bỏ vĩnh viễn dù lỗi chỉ tạm thời.
     pub(super) async fn doc_thu(&mut self, uid: u32, tran: usize) -> Kq<Option<Vec<u8>>> {
         let co = |ds: &[TraLoi]| ds.iter().find_map(|t| so_sau(&t.chu, "RFC822.SIZE "));
-        let lon = self.goi(&format!("UID FETCH {uid} (RFC822.SIZE)"), 0).await?.ok().and_then(|ds| co(&ds));
-        if lon.is_none_or(|n| n as usize > tran) {
+        let ds = self.goi(&format!("UID FETCH {uid} (RFC822.SIZE)"), 0).await?.map_err(|e| LoiThu::Mang(format!("máy chủ thư chưa cho đọc thư ({e})")))?;
+        if co(&ds).is_none_or(|n| n as usize > tran) {
             return Ok(None);
         }
-        let ds = self.goi(&format!("UID FETCH {uid} (BODY.PEEK[])"), tran + 1024).await?;
-        Ok(ds.ok().and_then(|ds| ds.into_iter().find_map(|t| t.khoi.into_iter().next())))
+        let ds = self.goi(&format!("UID FETCH {uid} (BODY.PEEK[])"), tran + 1024).await?.map_err(|e| LoiThu::Mang(format!("máy chủ thư chưa cho đọc thư ({e})")))?;
+        Ok(ds.into_iter().find_map(|t| t.khoi.into_iter().next()))
     }
 
     /// Trong các thư gần nhất, có mấy thư mang dấu `Authentication-Results`, trên tổng số đã xem.
@@ -262,13 +273,18 @@ impl Imap {
             return Ok((0, 0));
         }
         let lenh = format!("FETCH {}:{so_thu} (BODY.PEEK[HEADER.FIELDS (AUTHENTICATION-RESULTS)])", so_thu.saturating_sub(19).max(1));
-        let ds = self.goi(&lenh, 1024 * 1024).await?.unwrap_or_default();
+        // Đo hỏng mà trả (0, 0) thì nơi gọi lưu «máy chủ không đóng dấu» và mọi thư lệnh sau đó bị bỏ qua.
+        let ds = self.goi(&lenh, 1024 * 1024).await?.map_err(|e| LoiThu::Mang(format!("chưa đo được dấu xác thực người gửi ({e})")))?;
         let khoi: Vec<&Vec<u8>> = ds.iter().filter_map(|t| t.khoi.first()).collect();
         Ok((khoi.iter().filter(|k| !k.trim_ascii().is_empty()).count(), khoi.len()))
     }
 
     pub(super) async fn danh_dau_da_doc(&mut self, uid: u32) -> Kq<()> {
-        self.goi(&format!("UID STORE {uid} +FLAGS.SILENT (\\Seen)"), 0).await.map(drop)
+        // Máy chủ từ chối lệnh (NO/BAD) là lỗi để nơi gọi ghi log, không được nuốt mất.
+        self.goi(&format!("UID STORE {uid} +FLAGS.SILENT (\\Seen)"), 0)
+            .await?
+            .map_err(|e| LoiThu::Mang(format!("máy chủ thư không cho đánh dấu đã đọc ({e})")))?;
+        Ok(())
     }
 
     pub(super) async fn dong(mut self) {

@@ -602,9 +602,10 @@ fn quet_ten_nhay(s: &str, start: usize) -> KetQuaTen {
             doan1
                 .split(|&b| matches!(b, b'_' | b'-' | b'.'))
                 .any(|phan| {
-                    khop_tu_khoa_ascii_ci(phan, 0_usize, kw)
+                    !phan.eq_ignore_ascii_case(b"side")
+                        && (khop_tu_khoa_ascii_ci(phan, 0_usize, kw)
                         || ket_thuc_ascii_ci(phan, kw)
-                        || chua_ascii_ci(phan, b"psid")
+                        || chua_ascii_ci(phan, b"psid"))
                 })
         } else {
             chua_ascii_ci(doan1, kw)
@@ -1096,6 +1097,21 @@ mod tests {
         assert_eq!(sach["tai_khoan_id"], KHOA_DA_CHE);
         assert_eq!(sach["long"][0]["ma_phien"], DA_CHE);
         assert_eq!(sach["long"][0]["phien_id"], KHOA_DA_CHE);
+    }
+
+    #[test]
+    fn test_side_khong_bi_che_nham_la_sid() {
+        let sach = che_chuoi_mot(
+            "side_door=open side_temp=28 outside_temp=30 inside_temp=29 session_id=abc123 sid=xyz789",
+            TRAN_CHUOI,
+            None,
+        );
+        assert!(sach.contains("side_door=open"), "{sach}");
+        assert!(sach.contains("side_temp=28"), "{sach}");
+        assert!(sach.contains("outside_temp=30"), "{sach}");
+        assert!(sach.contains("inside_temp=29"), "{sach}");
+        assert!(!sach.contains("abc123"), "{sach}");
+        assert!(!sach.contains("xyz789"), "{sach}");
     }
 
     #[test]

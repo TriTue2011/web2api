@@ -381,13 +381,8 @@ fn tuy_chon_doc() -> fs::OpenOptions {
 
 /// Chỉ đọc tệp thường, có trần cả khi tệp bị thay đổi ngoài kho.
 fn doc_tep(p: &Duong, tran: usize) -> Result<Option<Vec<u8>>, LoiApi> {
-    doc_tep_cho(p, tran, false)
-}
-
-fn doc_tep_cho(p: &Duong, tran: usize, bo_qua_hong: bool) -> Result<Option<Vec<u8>>, LoiApi> {
-    let hong = || if bo_qua_hong { Ok(None) } else { Err(loi_kho()) };
     match fs::symlink_metadata(p) {
-        Ok(m) if !m.is_file() || m.len() > tran as u64 => return hong(),
+        Ok(m) if !m.is_file() || m.len() > tran as u64 => return Err(loi_kho()),
         Ok(_) => {}
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(loi_kho()),
@@ -399,7 +394,7 @@ fn doc_tep_cho(p: &Duong, tran: usize, bo_qua_hong: bool) -> Result<Option<Vec<u
     };
     let m = tep.metadata().map_err(|_| loi_kho())?;
     if !m.is_file() || m.len() > tran as u64 {
-        return hong();
+        return Err(loi_kho());
     }
     #[cfg(unix)]
     {
@@ -414,47 +409,9 @@ fn doc_tep_cho(p: &Duong, tran: usize, bo_qua_hong: bool) -> Result<Option<Vec<u
         .read_to_end(&mut b)
         .map_err(|_| loi_kho())?;
     if b.len() > tran {
-        return hong();
-    }
-    Ok(Some(b))
-}
-
-/// Băm theo luồng cả tệp hỏng hoặc quá cỡ, không nạp cả tệp vào bộ nhớ.
-fn bam_tep(p: &Duong) -> Result<Option<String>, LoiApi> {
-    use sha2::{Digest, Sha256};
-
-    match fs::symlink_metadata(p) {
-        Ok(m) if m.is_file() => {}
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        _ => return Err(loi_kho()),
-    }
-    let mut tep = match tuy_chon_doc().open(p) {
-        Ok(tep) => tep,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(loi_kho()),
-    };
-    let m = tep.metadata().map_err(|_| loi_kho())?;
-    if !m.is_file() {
         return Err(loi_kho());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let hien_tai = fs::symlink_metadata(p).map_err(|_| loi_kho())?;
-        if !hien_tai.is_file() || hien_tai.dev() != m.dev() || hien_tai.ino() != m.ino() {
-            return Err(loi_kho());
-        }
-    }
-    let mut bam = Sha256::new();
-    let mut dem = [0_u8; 8192];
-    loop {
-        let n = tep.read(&mut dem).map_err(|_| loi_kho())?;
-        if n == 0 {
-            break;
-        }
-        bam.update(&dem[..n]);
-    }
-    Ok(Some(format!("{:x}", bam.finalize())))
+    Ok(Some(b))
 }
 
 fn doc_so(goc: &Duong) -> Result<SoBat, LoiApi> {
@@ -496,11 +453,6 @@ fn chuan_bi_so(goc: &Duong, so: &SoBat) -> Result<(ThuMuc, PathBuf), LoiApi> {
     Ok((kho, tam))
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static THU_LOI_CONG_BO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 /// Chuẩn bị sổ trước, chỉ công bố sau khi đổi tệp để không tắt nhầm bản cũ.
 fn doi_tep(
     goc: &Duong,
@@ -509,7 +461,6 @@ fn doi_tep(
     bam: Option<&str>,
     bam_moi: Option<&str>,
     doi: impl FnOnce() -> Result<(), LoiApi>,
-    hoan: impl FnOnce(),
 ) -> Result<(), LoiApi> {
     if so.get(ten).map(String::as_str) == bam {
         return doi();
@@ -521,10 +472,6 @@ fn doi_tep(
     let (kho, tam) = chuan_bi_so(goc, so)?;
     let p = kho.p.join(SO_BAT);
     let cong_bo = || {
-        #[cfg(test)]
-        if THU_LOI_CONG_BO.with(|thu| thu.replace(false)) {
-            fs::remove_file(&tam).map_err(|_| loi_kho())?;
-        }
         fs::rename(&tam, &p).map_err(|_| {
             let _ = fs::remove_file(&tam);
             loi_kho()
@@ -550,28 +497,19 @@ fn doi_tep(
         let _ = fs::remove_file(&tam);
         return Err(e);
     }
-    // Công bố sổ hỏng sau khi đã đổi tệp: hoàn tác tệp (xoá thì khôi phục bản sao lưu) thay vì mất nội dung.
-    cong_bo().inspect_err(|_| hoan())
+    cong_bo()
 }
 
 fn doc(goc: &Duong, ten: &str, so: &SoBat) -> Result<Option<KyNang>, LoiApi> {
-    doc_cho(goc, ten, so, false)
-}
-
-fn doc_cho(goc: &Duong, ten: &str, so: &SoBat, bo_qua_hong: bool) -> Result<Option<KyNang>, LoiApi> {
     let Some(muc) = muc_ky_nang_cho(goc, ten, false, true)? else {
         return Ok(None);
     };
-    let Some(b) = doc_tep_cho(&muc.p.join("SKILL.md"), TRAN_BYTE, bo_qua_hong)? else {
+    let Some(b) = doc_tep(&muc.p.join("SKILL.md"), TRAN_BYTE)? else {
         return Ok(None);
     };
     let sha256 = sha256_hex(&b);
-    let Ok(noi_dung) = String::from_utf8(b) else {
-        return if bo_qua_hong { Ok(None) } else { Err(loi_kho()) };
-    };
-    let Ok(mo_ta) = phan_tich_cho(ten, &noi_dung, true) else {
-        return if bo_qua_hong { Ok(None) } else { Err(loi_kho()) };
-    };
+    let noi_dung = String::from_utf8(b).map_err(|_| loi_kho())?;
+    let mo_ta = phan_tich_cho(ten, &noi_dung, true).map_err(|_| loi_kho())?;
     Ok(Some(KyNang {
         ten: ten.to_string(),
         mo_ta,
@@ -617,38 +555,27 @@ fn cac_ten(goc: &Duong) -> Result<Vec<String>, LoiApi> {
     Ok(ra)
 }
 
-type DanhSach = (Vec<KyNang>, Vec<String>, BTreeMap<String, String>);
-
-fn danh_sach(goc: &Duong, chi_bat: bool) -> Result<DanhSach, LoiApi> {
+fn danh_sach(goc: &Duong, chi_bat: bool) -> Result<(Vec<KyNang>, Vec<String>), LoiApi> {
     let so = doc_so(goc)?;
     let mut ra = Vec::new();
     let mut hong = Vec::new();
-    let mut sha256_hong = BTreeMap::new();
     for ten in cac_ten(goc)? {
         if chi_bat && !so.contains_key(&ten) {
             continue;
         }
         match doc(goc, &ten, &so) {
             Ok(Some(k)) if !chi_bat || k.bat => ra.push(k),
-            Err(_) if !chi_bat => {
-                // Chỉ trả băm để quản trị sửa đúng phiên bản, không trả nội dung hỏng.
-                if let Ok(Some(muc)) = muc_ky_nang_cho(goc, &ten, false, true)
-                    && let Ok(Some(bam)) = bam_tep(&muc.p.join("SKILL.md"))
-                {
-                    sha256_hong.insert(ten.clone(), bam);
-                }
-                hong.push(ten);
-            }
+            Err(_) if !chi_bat => hong.push(ten),
             _ => {}
         }
     }
-    Ok((ra, hong, sha256_hong))
+    Ok((ra, hong))
 }
 
 /// Các kỹ năng đang bật, theo thứ tự tên.
 pub fn danh_sach_bat(data_dir: &Duong) -> Result<Vec<KyNang>, LoiApi> {
     let _g = KHOA_GHI.lock().map_err(|_| loi_kho())?;
-    danh_sach(data_dir, true).map(|(ds, _, _)| ds)
+    danh_sach(data_dir, true).map(|(ds, _)| ds)
 }
 
 /// Lấy trọn từng kỹ năng đang bật theo thứ tự yêu cầu, dừng trước kỹ năng vượt trần.
@@ -667,8 +594,7 @@ pub fn chon(
         if !so.contains_key(ten) {
             continue;
         }
-        // Bỏ qua nội dung hỏng, không nuốt lỗi đọc kho.
-        let Some(k) = doc_cho(data_dir, ten, &so, true)? else {
+        let Ok(Some(k)) = doc(data_dir, ten, &so) else {
             continue;
         };
         if !k.bat {
@@ -694,11 +620,10 @@ fn tra(kq: Result<Value, LoiApi>) -> Response {
 async fn api_danh_sach(State(state): State<AppState>, req: Request) -> Response {
     tra(can_quan_tri(&state, &req).and_then(|()| {
         let _g = KHOA_GHI.lock().map_err(|_| loi_kho())?;
-        let (ds, hong, sha256_hong) = danh_sach(&state.cau_hinh.data_dir, false)?;
+        let (ds, hong) = danh_sach(&state.cau_hinh.data_dir, false)?;
         let mut v = json!({"ky_nang": ds});
         if !hong.is_empty() {
             v["hong"] = json!(hong);
-            v["sha256_hong"] = json!(sha256_hong);
         }
         Ok(v)
     }))
@@ -853,36 +778,32 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
         Some(Value::Bool(b)) => Some(*b),
         Some(_) => return Err(sai(400, "Trường «bat» phải là đúng hoặc sai.")),
     };
-    // Cập nhật phải kèm băm của phiên bản đã đọc để hai người sửa cùng lúc không ghi đè nhau.
-    let sha256_cu = match than.get("sha256_cu") {
-        None => None,
-        Some(Value::String(s)) => Some(s.as_str()),
-        Some(_) => return Err(sai(400, "Trường «sha256_cu» phải là chuỗi.")),
-    };
     let mo_ta = phan_tich_cho(ten, noi_dung, cu)?;
     let sha256 = sha256_hex(noi_dung.as_bytes());
     let _g = KHOA_GHI.lock().map_err(|_| loi_kho())?;
     let mut so = doc_so(goc)?;
     let muc = muc_ky_nang_cho(goc, ten, false, cu)?;
-    let bam_hien_tai = match &muc {
-        Some(muc) => bam_tep(&muc.p.join("SKILL.md"))?,
-        None => None,
+    let (da_co, giong_cu) = match &muc {
+        Some(muc) => {
+            let p = muc.p.join("SKILL.md");
+            match fs::symlink_metadata(&p) {
+                Ok(m) if !m.is_file() => return Err(loi_kho()),
+                // Bản quá cỡ vẫn chiếm một chỗ nhưng không thể giống bản mới.
+                Ok(m) if m.len() > TRAN_BYTE as u64 => (true, false),
+                Ok(_) => {
+                    let cu = doc_tep(&p, TRAN_BYTE)?;
+                    (cu.is_some(), cu.as_deref() == Some(noi_dung.as_bytes()))
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => (false, false),
+                Err(_) => return Err(loi_kho()),
+            }
+        }
+        None => (false, false),
     };
-    let da_co = bam_hien_tai.is_some();
-    let giong_cu = bam_hien_tai.as_ref() == Some(&sha256);
     // Kiểm lại dưới khoá ghi: kỹ năng cũ có thể vừa bị xoá trong lúc đọc thân yêu cầu,
     // khi đó không được tạo lại bằng tên đã dành riêng.
     if ten == "tu-lien-ket" && !da_co {
         return Err(sai(400, "Tên «tu-lien-ket» đã dành cho đường xem trước kỹ năng."));
-    }
-    // So băm dưới khoá ghi: phiên bản đã đổi hoặc đã bị xoá từ lúc đọc thì 409, không ghi đè bản mới hơn.
-    let phien_ban_dung = if da_co {
-        sha256_cu.is_some() && sha256_cu == bam_hien_tai.as_deref()
-    } else {
-        sha256_cu.is_none_or(str::is_empty)
-    };
-    if !phien_ban_dung {
-        return Err(sai(409, "Kỹ năng đã đổi hoặc bị xoá từ lúc đọc. Tải lại bản mới nhất rồi sửa tiếp."));
     }
     let giu_bat = giong_cu && so.get(ten) == Some(&sha256);
     let bat = bat.map_or(giu_bat, |b| b);
@@ -905,7 +826,7 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
     let bam_moi = (!giong_cu).then_some(sha256.as_str());
     let kq = doi_tep(goc, &mut so, ten, bat.then_some(sha256.as_str()), bam_moi, || {
         fs::rename(&tam, &p).map_err(|_| loi_kho())
-    }, || {});
+    });
     if let Err(e) = kq {
         let _ = fs::remove_file(&tam);
         return Err(e);
@@ -929,17 +850,9 @@ async fn api_xoa(State(state): State<AppState>, Path(ten): Path<String>, req: Re
             _ => return Err(loi_kho()),
         }
         let mut so = doc_so(goc)?;
-        // Đổi tên sang bản sao lưu trước; chỉ xoá hẳn sau khi sổ đã công bố xong.
-        // Công bố sổ hỏng thì khôi phục SKILL.md từ bản sao lưu.
-        let sao_luu = muc.p.join(format!(".w2a-xoa-{}", crate::kho_web::sinh_token()));
-        let (p_doi, sao_doi) = (p.clone(), sao_luu.clone());
-        let (p_hoan, sao_hoan) = (p.clone(), sao_luu.clone());
-        doi_tep(goc, &mut so, &ten, None, None, move || {
-            fs::rename(&p_doi, &sao_doi).map_err(|_| loi_kho())
-        }, move || {
-            let _ = fs::rename(&sao_hoan, &p_hoan);
+        doi_tep(goc, &mut so, &ten, None, None, || {
+            fs::remove_file(&p).map_err(|_| loi_kho())
         })?;
-        let _ = fs::remove_file(&sao_luu);
         // Chỉ bỏ thư mục rỗng, không xoá các tệp khác do chủ nhà đặt vào.
         let _ = fs::remove_dir(cha);
         ghi_nhat_ky(&state, "quan_tri", "thong_tin", "xoá kỹ năng", BTreeMap::new());
@@ -981,87 +894,11 @@ fn chua_doi_tep_thi_ban_cu_van_bat() {
             assert_eq!(dang_bat.len(), 1);
             assert_eq!(dang_bat[0].noi_dung, cu);
             Err(loi_kho())
-        }, || {});
+        });
         assert!(kq.is_err());
         assert_eq!(fs::read_to_string(&tep).unwrap(), cu);
         assert_eq!(danh_sach_bat(&goc).unwrap().len(), 1);
     }
-    fs::remove_dir_all(goc).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn cong_bo_so_hong_sau_khi_xoa_thi_khoi_phuc_tep() {
-    let goc = std::env::temp_dir().join(format!("w2a-ky-nang-{}", crate::kho_web::sinh_token()));
-    let muc = goc.join("ky_nang/thu");
-    let tep = muc.join("SKILL.md");
-    let sao_luu = muc.join(".w2a-xoa-thu");
-    let cu = "---\nname: thu\ndescription: Thử\n---\nBản cũ";
-    fs::create_dir_all(&muc).unwrap();
-    fs::write(&tep, cu).unwrap();
-    let mut so = SoBat::from([("thu".to_string(), sha256_hex(cu.as_bytes()))]);
-    fs::write(goc.join("ky_nang/bat.json"), serde_json::to_vec(&so).unwrap()).unwrap();
-
-    let (tep_doi, sao_doi, goc_doi) = (tep.clone(), sao_luu.clone(), goc.clone());
-    let (tep_hoan, sao_hoan) = (tep.clone(), sao_luu.clone());
-    let kq = doi_tep(&goc, &mut so, "thu", None, None, move || {
-        fs::rename(&tep_doi, &sao_doi).map_err(|_| loi_kho())?;
-        // Làm bước đổi tên sổ tạm thành bat.json hỏng sau khi tệp đã rời chỗ.
-        fs::remove_file(goc_doi.join("ky_nang/bat.json")).map_err(|_| loi_kho())?;
-        fs::create_dir(goc_doi.join("ky_nang/bat.json")).map_err(|_| loi_kho())
-    }, move || {
-        let _ = fs::rename(&sao_hoan, &tep_hoan);
-    });
-    assert!(kq.is_err());
-    assert_eq!(fs::read_to_string(&tep).unwrap(), cu, "xoá hỏng ở bước sổ không được mất nội dung");
-    assert!(!sao_luu.exists());
-    fs::remove_dir_all(goc).unwrap();
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn delete_loi_cong_bo_so_van_giu_ky_nang_dang_bat() {
-    use axum::body::Body;
-    use axum::extract::ConnectInfo;
-    use axum::http::{StatusCode, header};
-    use std::net::{Ipv4Addr, SocketAddr};
-    use tower::ServiceExt;
-
-    let goc = std::env::temp_dir().join(format!("w2a-ky-nang-{}", crate::kho_web::sinh_token()));
-    fs::create_dir_all(&goc).unwrap();
-    let khoa = "khoa-quan-tri-gia-kiem-thu-xoa-0000000001";
-    let cau_hinh = crate::cau_hinh::CauHinh::tu_tra_cuu(|ten| match ten {
-        "WEB2API_DATA" => Some(goc.to_string_lossy().into_owned()),
-        "WEB2API_ADMIN_KEY" => Some(khoa.to_string()),
-        _ => None,
-    });
-    let app = crate::tao_router(AppState::moi(cau_hinh).unwrap());
-    let goi = |pp: &str, than: Body| {
-        let req = Request::builder()
-            .method(pp)
-            .uri("/api/ky-nang/thu")
-            .header(header::HOST, "testserver")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::AUTHORIZATION, format!("Bearer {khoa}"))
-            .extension(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 12345))))
-            .body(than).unwrap();
-        app.clone().oneshot(req)
-    };
-    let cu = "---\nname: thu\ndescription: Thử\n---\nBản cũ";
-    let than = json!({"noi_dung": cu, "bat": true});
-    assert_eq!(goi("PUT", Body::from(than.to_string())).await.unwrap().status(), StatusCode::OK);
-    let so = fs::read(goc.join("ky_nang/bat.json")).unwrap();
-
-    THU_LOI_CONG_BO.with(|thu| thu.set(true));
-    let resp = goi("DELETE", Body::empty()).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert!(!THU_LOI_CONG_BO.with(std::cell::Cell::get));
-    assert_eq!(fs::read(goc.join("ky_nang/bat.json")).unwrap(), so);
-    assert_eq!(fs::read_to_string(goc.join("ky_nang/thu/SKILL.md")).unwrap(), cu);
-    assert_eq!(chon(&goc, &["thu"], usize::MAX).unwrap(), vec![cu]);
-    assert_eq!(fs::read_dir(goc.join("ky_nang/thu")).unwrap().count(), 1);
-    assert_eq!(goi("DELETE", Body::empty()).await.unwrap().status(), StatusCode::OK);
-    assert!(!goc.join("ky_nang/thu/SKILL.md").exists());
     fs::remove_dir_all(goc).unwrap();
 }
 

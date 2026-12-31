@@ -35,6 +35,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from fastapi import HTTPException
+
 from .auto_login import (
     LoginSession,
     click_google_oauth_consent,
@@ -42,10 +44,25 @@ from .auto_login import (
     tren_accounts,
 )
 from . import chan_doan
-from .browser_pool import ma_loi_ban, pool
+from .browser_pool import HoSoDangBan, ma_loi_ban, pool
 from .nut_gui import bam_nut_gui  # W2A: gửi bằng nút của chính ô vừa điền
 
 logger = logging.getLogger(__name__)
+
+
+class LoiDocCookie(HTTPException):
+    """Không đọc được cookie của hồ sơ sau khi đã thử lại; lọt ra API thì thành 503."""
+
+    def __init__(self):
+        super().__init__(503, "Không đọc được cookie của hồ sơ trình duyệt")
+
+
+class LoiBuocDangNhap(RuntimeError):
+    """Bước email/mật khẩu hỏng, kèm lý do theo bước."""
+
+    def __init__(self, ly_do: str):
+        super().__init__(ly_do)
+        self.ly_do = ly_do
 
 _GROK_HOME = "https://grok.com/"
 _GROK_LOGIN = "https://grok.com/?showLogin=true"
@@ -83,6 +100,9 @@ class GrokWebLoginSession(LoginSession):
     method: str = ""
     #: W2A: trang của accounts.x.ai để cho phép Grok CLI dùng tài khoản. Có thì không mở grok.com.
     lien_ket_url: str = ""
+    #: Phiên của tài khoản khác: giữ cửa sổ để người dùng đăng xuất.
+    giu_cua_so: bool = field(default=False, init=False)
+    hen_xoa: Optional[asyncio.TimerHandle] = field(default=None, init=False, repr=False)
 
     def to_dict(self) -> dict:
         base = super().to_dict()
@@ -94,6 +114,36 @@ class GrokWebLoginSession(LoginSession):
 
 _sessions: dict[str, GrokWebLoginSession] = {}
 _tasks: dict[str, asyncio.Task] = {}
+
+
+def _xoa_phien(profile: str, session) -> None:
+    # Hẹn thuộc từng lượt, không huỷ nhầm hẹn của lượt mới.
+    if session.hen_xoa is not None:
+        session.hen_xoa.cancel()
+        session.hen_xoa = None
+    session.cookies = {}
+    session.totp_secret = ""
+    session.pending_code = None
+    if _sessions.get(profile) is session:
+        _sessions.pop(profile, None)
+
+
+def _hen_don(session, task) -> None:
+    # Chạy cả khi tác vụ bị huỷ trước lúc vào _chay: chốt trạng thái
+    # huỷ ngay, không để phiên kẹt ở «starting»/«running».
+    if task.cancelled() and session.state not in ("success", "failed"):
+        session.state = "failed"
+        session.error = "Bị huỷ (có yêu cầu đăng nhập mới)"
+        session.completed_at = session.completed_at or time.time()
+    session.totp_secret = ""
+    session.pending_code = None
+    if _tasks.get(session.profile) is task:
+        _tasks.pop(session.profile, None)
+    if _sessions.get(session.profile) is not session:
+        _xoa_phien(session.profile, session)
+        return
+    session.hen_xoa = asyncio.get_running_loop().call_later(
+        3600, _xoa_phien, session.profile, session)
 
 
 def get_session(profile: str) -> Optional[GrokWebLoginSession]:
@@ -116,11 +166,22 @@ async def doc_cookie_phien(profile: str) -> dict[str, str]:
     ``/ws/mgw/`` chỉ chấp nhận khi có clearance của đúng máy này. Vẫn bỏ
     ``cf_chl_*`` — đó là dấu Cloudflare đang hạn chế trình duyệt, không phải phiên.
     """
-    try:
-        cookies = await pool.read_cookies(profile, _GROK_HOME)
-    except Exception:
-        logger.debug("grok_login: không đọc được cookie hồ sơ %s", profile, exc_info=True)
-        return {}
+    # Lỗi đọc hồ sơ khác hẳn đọc được mà không có phiên: thử lại có
+    # giới hạn rồi báo lỗi, không biến thành tập cookie rỗng. Hồ sơ
+    # đang bận và tên hồ sơ sai là lỗi xác định, ném thẳng không thử
+    # lại để nơi gọi giữ đúng mã 429/400.
+    for lan in range(3):
+        try:
+            cookies = await pool.read_cookies(profile, _GROK_HOME)
+            break
+        except (HoSoDangBan, ValueError):
+            raise
+        except Exception:
+            if lan == 2:
+                # Không đưa ngoại lệ thô vào log hay phản hồi.
+                logger.warning("grok_login: không đọc được cookie hồ sơ")
+                raise LoiDocCookie() from None
+            await asyncio.sleep(1.0)
     giu_cf = {"cf_clearance", "__cf_bm"}
     out: dict[str, str] = {}
     for c in cookies:
@@ -144,10 +205,10 @@ async def _nhin_trang(page) -> dict[str, Any]:
     """
     try:
         return await page.evaluate(
-            """() => {
+            r"""() => {
                 const chu = (document.body?.innerText || '');
                 const chan = /xác minh bảo mật|just a moment|checking your browser|verify you are human/i.test(chu)
-                    || /cf-chl|challenges\\.cloudflare\\.com/.test(document.documentElement.innerHTML.slice(0, 4000));
+                    || /cf-chl|challenges\.cloudflare\.com/.test(document.documentElement.innerHTML.slice(0, 4000));
                 const oSoan = !!document.querySelector('textarea, [contenteditable="true"]');
                 const nutGoogle = [...document.querySelectorAll('button, a, div[role="button"]')]
                     .some((el) => el.offsetParent
@@ -168,15 +229,53 @@ async def _het_chan(trang: dict) -> bool:
     return not trang.get("chan") and any(trang.get(k) for k in ("oSoan", "nutGoogle", "oEmail"))
 
 
-async def _phien_da_vao(session, trang: dict) -> bool:
-    """Đã đăng nhập thật chưa. Grok cho khách lạ gõ thử nên có ô soạn tin chưa đủ: phải có cookie phiên ``sso``."""
+async def _email_phien(page, cookies: dict[str, str]) -> str:
+    # Hỏi Grok bằng chính bộ cookie sắp lưu, không lấy email từ form.
+    try:
+        phan_hoi = await page.request.get(
+            _GROK_HOME + "rest/auth/get-user",
+            headers={"Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items())},
+            max_redirects=0, timeout=5_000,
+        )
+        try:
+            if not phan_hoi.ok:
+                return ""
+            du_lieu = await phan_hoi.json()
+            tai_khoan = du_lieu.get("user", du_lieu)
+            email = tai_khoan.get("email")
+            return email.strip().lower() if isinstance(email, str) else ""
+        finally:
+            await phan_hoi.dispose()
+    except Exception:
+        return ""
+
+
+async def _phien_da_vao(session, trang: dict, page) -> str:
+    """Kiểm cả phiên sẵn lẫn phiên mới: chưa vào, đã vào hoặc sai danh tính."""
     if not trang.get("oSoan") or trang.get("chan"):
-        return False
+        return "tiep"
     cookies = await doc_cookie_phien(session.profile)
     if not cookies.get("sso"):
-        return False
+        return "tiep"
+    email = session.email.strip().lower()
+    if email:
+        # Thông tin tài khoản có thể sẵn sàng sau ô soạn tin.
+        for lan in range(6):
+            email_trang = await _email_phien(page, cookies)
+            if email_trang or lan == 5:
+                break
+            await asyncio.sleep(1.0)
+        if email_trang != email:
+            session.giu_cua_so = bool(email_trang)
+            session.state = "failed"
+            session.error = (
+                "Hồ sơ trình duyệt đang giữ phiên Grok của một tài khoản khác; đăng xuất trong cửa sổ đó rồi đăng nhập lại đúng tài khoản này"
+                if email_trang else "Không xác minh được tài khoản của phiên Grok"
+            )
+            session.completed_at = time.time()
+            return "hong"
     session.cookies = cookies
-    return True
+    return "vao"
 
 
 async def _cho_nguoi(session, page, loi_nhan: str, xong) -> dict | None:
@@ -192,8 +291,14 @@ async def _cho_nguoi(session, page, loi_nhan: str, xong) -> dict | None:
         await asyncio.sleep(NHIP_CHO_NGUOI_GIAY)
         trang = await _nhin_trang(page)
         if await xong(trang):
+            if session.state == "failed":
+                return None
             session.state = "running"
             return trang
+    # Hết giờ vẫn là «cần người», nhưng không còn hứa máy tự làm tiếp.
+    session.message = "Đã hết thời gian chờ, hãy đăng nhập lại."
+    session.error = session.message
+    session.completed_at = time.time()
     return None
 
 
@@ -230,30 +335,43 @@ async def _dien_email_mat_khau(page, email: str, password: str) -> bool:
     """Đường đăng nhập thẳng: gõ email rồi mật khẩu vào đúng ô đang hiện.
 
     Grok chia hai bước (email trước, mật khẩu sau) nên phải điền rồi chờ, không
-    gõ cả hai một lượt.
+    gõ cả hai một lượt. Hỏng theo bước thì ném LoiBuocDangNhap kèm lý do.
     """
     if not email or not password:
-        return False
+        raise LoiBuocDangNhap("thieu_thong_tin")
+    buoc = "loi_gui_email"
     try:
         o_email = page.locator('input[type="email"], input[name="email"], input[autocomplete="username"]').first
-        if await o_email.count() > 0:
-            await o_email.fill(email, timeout=8_000)
-            await bam_nut_gui(page, o_email)
-            await asyncio.sleep(3.0)
         o_mk = page.locator('input[type="password"]').first
+        da_dien_email = False
+        co_email = await o_email.count() > 0 and await o_email.is_visible()
+        if co_email or not (await o_mk.count() > 0 and await o_mk.is_visible()):
+            if not co_email:
+                buoc = "khong_thay_o_email"
+                await o_email.wait_for(state="visible", timeout=8_000)
+                buoc = "loi_gui_email"
+            await o_email.fill(email, timeout=8_000)
+            if await bam_nut_gui(page, o_email) is False:
+                raise LoiBuocDangNhap(buoc)
+            da_dien_email = True
+            await asyncio.sleep(3.0)
+        buoc = "loi_mat_khau"
         for _ in range(6):
             if await o_mk.count() > 0 and await o_mk.is_visible():
                 break
             await asyncio.sleep(1.5)
-        if await o_mk.count() == 0:
-            return False
+        if await o_mk.count() == 0 or not await o_mk.is_visible():
+            raise LoiBuocDangNhap(
+                "email_chua_chuyen_buoc" if da_dien_email else "khong_thay_o_email")
         await o_mk.fill(password, timeout=8_000)
-        await bam_nut_gui(page, o_mk)
+        if await bam_nut_gui(page, o_mk) is False:
+            raise LoiBuocDangNhap(buoc)
         await asyncio.sleep(4.0)
         return True
+    except LoiBuocDangNhap:
+        raise
     except Exception:
-        logger.debug("grok_login: điền email/mật khẩu không xong", exc_info=True)
-        return False
+        raise LoiBuocDangNhap(buoc) from None
 
 
 async def start_grok_web_login(
@@ -270,6 +388,11 @@ async def start_grok_web_login(
     cu = _tasks.pop(profile, None)
     if cu and not cu.done():
         cu.cancel()
+    # Thay kết quả lượt cũ thì xoá ngay bí mật của lượt đó, không để
+    # bộ hẹn giữ cookie/TOTP tới hết giờ mới dọn.
+    phien_cu = _sessions.get(profile)
+    if phien_cu is not None:
+        _xoa_phien(profile, phien_cu)
 
     session = GrokWebLoginSession(
         profile=profile,
@@ -283,7 +406,9 @@ async def start_grok_web_login(
         lien_ket_url=lien_ket_url,
     )
     _sessions[profile] = session
-    _tasks[profile] = asyncio.create_task(_chay(session, password))
+    task = asyncio.create_task(_chay(session, password))
+    _tasks[profile] = task
+    task.add_done_callback(lambda xong: _hen_don(session, xong))
     return session
 
 
@@ -295,11 +420,13 @@ async def _chay(session: GrokWebLoginSession, password: str) -> None:
         pool.xong_dang_nhap(session.profile)
     # Ở trạng thái «need_manual» thì CỐ Ý GIỮ cửa sổ: chủ máy sắp vào noVNC tích
     # ô xác minh, đóng đi là đóng đúng thứ họ cần. Chỉ dọn khi đã xong hẳn.
-    if session.state in ("success", "failed", "need_human"):
+    if session.giu_cua_so:
+        pool.ghi_nhan_xem()
+    elif session.state in ("success", "failed", "need_human"):
         try:
             await pool.close_profile(session.profile, bo_qua_khi_dang_nhap=True)
         except Exception:
-            logger.debug("grok_login: bỏ qua bước đóng hồ sơ", exc_info=True)
+            logger.debug("grok_login: bỏ qua bước đóng hồ sơ")
 
 
 async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
@@ -332,8 +459,11 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
         await asyncio.sleep(5.0)
         trang = await _nhin_trang(page)
 
-        # ── Đã đăng nhập sẵn trên hồ sơ này? Xong luôn. ──
-        if await _phien_da_vao(session, trang):
+        # ── Đã đăng nhập sẵn trên hồ sơ này? ──
+        ket = await _phien_da_vao(session, trang, page)
+        if ket == "hong":
+            return
+        if ket == "vao":
             session.state = "success"
             session.message = "Hồ sơ đã có phiên Grok — không cần đăng nhập lại"
             session.completed_at = time.time()
@@ -343,6 +473,15 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
         if trang.get("chan"):
             trang = await _cho_nguoi(session, page, LOI_NHAN_TICH, _het_chan)
             if trang is None:
+                return
+            # Qua xác minh có thể đã vào thẳng ứng dụng bằng phiên sẵn.
+            ket = await _phien_da_vao(session, trang, page)
+            if ket == "hong":
+                return
+            if ket == "vao":
+                session.state = "success"
+                session.message = "Hồ sơ đã có phiên Grok — không cần đăng nhập lại"
+                session.completed_at = time.time()
                 return
 
         # ── Cửa đã thông: tới phần tự làm được. ──
@@ -363,8 +502,17 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
                 trang = await _cho_nguoi(session, page, LOI_NHAN_TICH, _het_chan)
                 if trang is None:
                     return
+            ket = await _phien_da_vao(session, trang, page)
+            if ket == "hong":
+                return
+            if ket == "vao":
+                session.state = "success"
+                session.message = "Hồ sơ đã có phiên Grok — không cần đăng nhập lại"
+                session.completed_at = time.time()
+                return
 
         da_vao = False
+        ly_do = ""
 
         # Đường 1: dùng lại tài khoản Google sẵn có trên hồ sơ (không phải nhập lại 2FA).
         if trang.get("nutGoogle") and not chi_email:
@@ -401,16 +549,37 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
                             break
                         await click_google_oauth_consent(trang_google, timeout=3.0)
                         await asyncio.sleep(1.5)
+                # Cửa sổ chính đã đóng thì chưa vào được gì cả; cửa sổ
+                # phụ đồng ý quyền tự đóng sau khi đồng ý là bình thường.
+                # Chỉ xét đóng trang ở đây, không xét ở nhánh email.
+                if page.is_closed():
+                    session.state = "failed"
+                    session.error = "Cửa sổ trình duyệt đã đóng trong lúc chờ đồng ý quyền Google"
+                    session.completed_at = time.time()
+                    return
                 da_vao = True
+            else:
+                ly_do = "loi_bam_google"
 
         # Đường 2: đăng nhập thẳng bằng email + mật khẩu.
-        if not da_vao and session.email and not chi_google:
+        if not da_vao and (session.email or chi_email) and not chi_google:
             session.message = "Đăng nhập thẳng bằng email..."
-            da_vao = await _dien_email_mat_khau(page, session.email, password)
+            try:
+                da_vao = await _dien_email_mat_khau(page, session.email, password)
+            except LoiBuocDangNhap as loi:
+                if loi.ly_do != "khong_thay_o_email" or not ly_do:
+                    ly_do = loi.ly_do
 
         if not da_vao:
             session.state = "failed"
-            session.error = "Không tìm thấy đường đăng nhập nào trên grok.com (cả nút Google lẫn ô email)"
+            session.error = {
+                "loi_bam_google": "Không bấm được nút đăng nhập bằng Google trên grok.com",
+                "email_chua_chuyen_buoc": "Đã điền email nhưng Grok chưa chuyển sang bước mật khẩu",
+                "loi_gui_email": "Không điền hoặc gửi được email đăng nhập Grok",
+                "loi_mat_khau": "Không điền hoặc gửi được mật khẩu đăng nhập Grok",
+                "thieu_thong_tin": "Tài khoản chưa có đủ email và mật khẩu để đăng nhập Grok",
+            }.get(ly_do,
+                  "Không tìm thấy đường đăng nhập nào trên grok.com (cả nút Google lẫn ô email)")
             session.completed_at = time.time()
             return
 
@@ -420,19 +589,43 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
             await page.bring_to_front()
         except Exception:
             pass
+        loi_doc = False
+
+        async def da_xong(t):
+            nonlocal loi_doc
+            try:
+                ket = await _phien_da_vao(session, t, page)
+            except LoiDocCookie:
+                loi_doc = True
+                return False
+            # Nhịp này không lỗi đọc cookie: trang đã chuyển sang màn xác
+            # minh thì để người xử lý, không giữ cờ lỗi cũ tới hết vòng
+            # thăm dò rồi báo lỗi đọc cookie và đóng cửa sổ.
+            loi_doc = False
+            return ket != "tiep"
+
         for _ in range(20):
+            dau_nhip = time.monotonic()
             trang = await _nhin_trang(page)
-            if await _phien_da_vao(session, trang):
+            if await da_xong(trang):
+                if session.state == "failed":
+                    return
                 break
-            await asyncio.sleep(2.0)
+            # Thời gian thử đọc lại cookie đã tính trong nhịp thăm dò.
+            await asyncio.sleep(max(0.0, 2.0 - (time.monotonic() - dau_nhip)))
         else:
+            if loi_doc:
+                raise LoiDocCookie()
             # Đã điền mà chưa vào: thường là ô xác minh ngay trên form. Để người làm nốt trong cửa sổ này.
+
             if await _cho_nguoi(
                 session, page,
-                "Đã điền sẵn email và mật khẩu nhưng Grok chưa cho vào. Mở màn hình trình duyệt, tích ô xác minh "
+                "Grok chưa cho vào. Mở màn hình trình duyệt, tích ô xác minh "
                 "(hoặc xem trang báo gì) rồi bấm đăng nhập trong đó; vào được là máy tự lưu phiên.",
-                lambda t: _phien_da_vao(session, t),
+                da_xong,
             ) is None:
+                if loi_doc:
+                    raise LoiDocCookie()
                 return
         session.state = "success"
         session.message = "Đăng nhập Grok Web thành công"
@@ -443,8 +636,13 @@ async def _chay_trong(session: GrokWebLoginSession, password: str) -> None:
         session.error = "Bị huỷ (có yêu cầu đăng nhập mới)"
         session.completed_at = time.time()
         raise
+    except LoiDocCookie:
+        # Lỗi đọc cookie: báo sạch, không ghi ngoại lệ gốc.
+        session.state = "failed"
+        session.error = "Không đọc được cookie của hồ sơ trình duyệt"
+        session.completed_at = time.time()
     except Exception as exc:
-        logger.exception("grok_web_login hỏng, hồ sơ=%s", session.profile)
+        logger.exception("grok_login lỗi profile=%s", session.profile)
         session.state = "failed"
         session.error_code = ma_loi_ban(exc) or session.error_code
         session.error = str(exc)
