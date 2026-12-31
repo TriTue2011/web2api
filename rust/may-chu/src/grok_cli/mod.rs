@@ -1135,15 +1135,6 @@ impl LienKetTaiKhoan for GrokCli {
         self.khoa_tt().tim(&email.trim().to_lowercase()).map(|t| !t.chet)
     }
 
-    fn cac_muc(&self, email: &str) -> Vec<Value> {
-        let tt = self.khoa_tt();
-        let Some(m) = tt.han_muc.get(&email.trim().to_lowercase()) else {
-            return Vec::new();
-        };
-        vec![json!({"ten": "chu_ky", "nhan": "Chu kỳ", "con_lai": null, "tong": null,
-            "da_dung_pct": m["da_dung_pct"], "reset_luc": m["chu_ky_den"], "luc_do": m["luc_do"]})]
-    }
-
     fn han_muc(&self, email: &str) -> Option<Value> {
         let email = email.trim().to_lowercase();
         let now = bay_gio();
