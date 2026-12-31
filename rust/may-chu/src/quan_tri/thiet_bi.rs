@@ -1626,11 +1626,37 @@ fn tim_nguon_theo_id(state: &AppState, id_thuc_the: &str) -> Option<Arc<dyn Nguo
         .find(|n| n.tien_to() == tien_to)
 }
 
+/// Lỗi đọc một thực thể, phân biệt module báo lỗi với quá hạn để từng đường gọi ánh xạ mã HTTP riêng.
+enum LoiDocThucThe {
+    ModuleChuaTraLoi(String),
+    QuaHan(String),
+    Loi(LoiApi),
+}
+
 /// Lấy thông tin và trạng thái của một thực thể theo `id`: `None` là không có thật, lỗi là module chưa trả lời.
+/// Caller cũ giữ nguyên hợp đồng 503 `module_unavailable` dù module lỗi hay quá hạn.
 pub(crate) async fn lay_mot_thuc_the(
     state: &AppState,
     id_thuc_the: &str,
 ) -> Result<Option<Map<String, Value>>, LoiApi> {
+    match lay_mot_thuc_the_loi(state, id_thuc_the).await {
+        Ok(v) => Ok(v),
+        Err(LoiDocThucThe::ModuleChuaTraLoi(mod_id) | LoiDocThucThe::QuaHan(mod_id)) => {
+            Err(LoiApi::new(
+                503_u16,
+                format!("Module «{mod_id}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút."),
+                Some("api_error"),
+                Some("module_unavailable"),
+            ))
+        }
+        Err(LoiDocThucThe::Loi(e)) => Err(e),
+    }
+}
+
+async fn lay_mot_thuc_the_loi(
+    state: &AppState,
+    id_thuc_the: &str,
+) -> Result<Option<Map<String, Value>>, LoiDocThucThe> {
     let Some(nguon) = tim_nguon_theo_id(state, id_thuc_the) else {
         return Ok(None);
     };
@@ -1642,23 +1668,9 @@ pub(crate) async fn lay_mot_thuc_the(
     {
         Ok(Ok(ds)) => ds,
         // Module không trả lời khác hẳn thiết bị không có: nói nhầm thì yêu cầu duyệt bị bỏ, người hỏi tưởng thiết bị đã bị gỡ.
-        // Lỗi module là 502, quá hạn là 504; câu báo chung, không lộ lỗi gốc của nguồn.
-        Ok(Err(_)) => {
-            return Err(LoiApi::new(
-                502_u16,
-                format!("Module «{}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
-                Some("api_error"),
-                Some("module_unavailable"),
-            ));
-        }
-        Err(_) => {
-            return Err(LoiApi::new(
-                504_u16,
-                format!("Module «{}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
-                Some("api_error"),
-                Some("module_unavailable"),
-            ));
-        }
+        // Chỉ lõi phân biệt lỗi với quá hạn; câu báo chung, không lộ lỗi gốc của nguồn.
+        Ok(Err(_)) => return Err(LoiDocThucThe::ModuleChuaTraLoi(nguon.id().to_string())),
+        Err(_) => return Err(LoiDocThucThe::QuaHan(nguon.id().to_string())),
     };
 
     let Some(raw) = raw_entities
@@ -1669,7 +1681,7 @@ pub(crate) async fn lay_mot_thuc_the(
         return Ok(None);
     };
 
-    let (ghi_de, da_xn) = doc_ghi_de_va_xac_nhan(state)?;
+    let (ghi_de, da_xn) = doc_ghi_de_va_xac_nhan(state).map_err(LoiDocThucThe::Loi)?;
     let trang_thai = match tokio::time::timeout(
         Duration::from_secs(5_u64),
         nguon.trang_thai(vec![id_thuc_the.to_string()]),
@@ -1909,6 +1921,15 @@ pub(crate) async fn thuc_hien_hanh_dong(
 // ───────────── Handlers HTTP ─────────────
 
 async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
+    // Phạm vi gắn một module dạng `thiet_bi:doc:<module>`/`thiet_bi:ghi:<module>` chỉ khớp đúng
+    // nguồn đã đăng ký đó; phạm vi thường vẫn qua `khop_pham_vi` với snapshot như cũ.
+    fn pham_vi_gan_module(pv: &str, mod_id: Option<&str>, snap: &kho::ThongTinSnapshot) -> bool {
+        khop_pham_vi(pv, "thiet_bi:doc", mod_id, Some(snap))
+            || khop_pham_vi(pv, "thiet_bi:ghi", mod_id, Some(snap))
+            || mod_id.is_some_and(|m| {
+                pv == format!("thiet_bi:doc:{m}") || pv == format!("thiet_bi:ghi:{m}")
+            })
+    }
     let (danh_tinh, _phien, _slot) = match xac_thuc_v1(&state, &req) {
         Ok(v) => v,
         Err(e) => return loi_no_store(e),
@@ -1930,13 +1951,13 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
         // Khách chỉ có quyền đọc/ghi gắn một module mà không lọc theo module thì cổng trên
         // không khớp được module nào; cho vào rồi lọc thiết bị và `loi_module` theo quyền
         // ở dưới, thay vì chặn cả danh sách. Lọc rõ một module khác vẫn bị chặn như cũ.
-        let co_quyen_theo_module = module.is_none()
-            && danh_tinh.loai == LoaiNguoiGoi::Khach
+        let co_quyen_theo_module = danh_tinh.loai == LoaiNguoiGoi::Khach
             && state.quan_tri.thiet_bi.danh_sach_nguon().iter().any(|nguon| {
-                danh_tinh.pham_vi.iter().any(|pv| {
-                    khop_pham_vi(pv, "thiet_bi:doc", Some(nguon.id()), Some(&snap))
-                        || khop_pham_vi(pv, "thiet_bi:ghi", Some(nguon.id()), Some(&snap))
-                })
+                module.as_deref().is_none_or(|m| m == nguon.id())
+                    && danh_tinh
+                        .pham_vi
+                        .iter()
+                        .any(|pv| pham_vi_gan_module(pv, Some(nguon.id()), &snap))
             });
         if !co_quyen_theo_module {
             return loi_no_store(e);
@@ -1959,10 +1980,10 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
 
     if danh_tinh.loai == LoaiNguoiGoi::Khach {
         let duoc_xem = |mod_id: Option<&str>| {
-            danh_tinh.pham_vi.iter().any(|pv| {
-                khop_pham_vi(pv, "thiet_bi:doc", mod_id, Some(&snap))
-                    || khop_pham_vi(pv, "thiet_bi:ghi", mod_id, Some(&snap))
-            })
+            danh_tinh
+                .pham_vi
+                .iter()
+                .any(|pv| pham_vi_gan_module(pv, mod_id, &snap))
         };
         ds.retain(|e| duoc_xem(e.get("module").and_then(Value::as_str)));
         loi_module.retain(|e| duoc_xem(e.get("module").and_then(Value::as_str)));
@@ -2323,7 +2344,7 @@ async fn lay_chi_tiet(state: &AppState, id_thuc_the: &str, req: Request) -> Resp
     {
         return loi_no_store(e);
     }
-    let item = match lay_mot_thuc_the(state, id_thuc_the).await {
+    let item = match lay_mot_thuc_the_loi(state, id_thuc_the).await {
         Ok(Some(v)) => v,
         Ok(None) => {
             return loi_no_store(LoiApi::new(
@@ -2333,7 +2354,24 @@ async fn lay_chi_tiet(state: &AppState, id_thuc_the: &str, req: Request) -> Resp
                 Some("not_found"),
             ));
         }
-        Err(e) => return loi_no_store(e),
+        // Chỉ đường chi tiết phân biệt module lỗi 502 với quá hạn 504; caller cũ vẫn 503 qua `lay_mot_thuc_the`.
+        Err(LoiDocThucThe::ModuleChuaTraLoi(mod_id)) => {
+            return loi_no_store(LoiApi::new(
+                502_u16,
+                format!("Module «{mod_id}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút."),
+                Some("api_error"),
+                Some("module_unavailable"),
+            ));
+        }
+        Err(LoiDocThucThe::QuaHan(mod_id)) => {
+            return loi_no_store(LoiApi::new(
+                504_u16,
+                format!("Module «{mod_id}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút."),
+                Some("api_error"),
+                Some("module_unavailable"),
+            ));
+        }
+        Err(LoiDocThucThe::Loi(e)) => return loi_no_store(e),
     };
     let mod_id = item.get("module").and_then(Value::as_str);
     if let Err(e) = kiem_tra_pham_vi(
