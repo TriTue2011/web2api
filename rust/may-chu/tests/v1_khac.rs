@@ -327,6 +327,26 @@ async fn test_embeddings_thieu_hoac_sai_input_tra_400_khong_goi_dich() {
 }
 
 #[tokio::test]
+async fn test_noi_thieu_hoac_sai_input_tra_400_khong_goi_dich() {
+    let tmp = ThuMucTam::tao("noi_400");
+    let dich = dich_gia("/v1/audio/speech", 200, "audio/mpeg", vec![1, 2, 3], None).await;
+    ghi_tu_xa(tmp.path(), dich.cong, Some(&["noi"]));
+    let app = app_tu_xa(tmp.path());
+    for body in [
+        json!({"model":"txa/tts"}),
+        json!({"model":"txa/tts","input":5}),
+        json!({"model":"txa/tts","input":null}),
+        json!({"model":"txa/tts","input":""}),
+        json!({"model":"txa/tts","input":"   "}),
+    ] {
+        let (st, _, b) = doc_json(app.clone().oneshot(post_json("/v1/audio/speech", KHOA_QT_GIA, body)).await.expect("resp")).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(b["error"]["code"], json!("invalid_input"));
+    }
+    assert!(dich.thay.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
 async fn test_rerank_kiem_dau_vao_roi_chuyen_tiep() {
     let tmp = ThuMucTam::tao("rerank");
     let tra = json!({"results":[{"index":1,"relevance_score":0.9}]});

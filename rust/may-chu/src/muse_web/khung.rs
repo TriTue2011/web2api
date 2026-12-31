@@ -166,17 +166,18 @@ fn doc_tra_loi(b: &[u8]) -> Result<Option<(u64, Tin)>, ()> {
             match t {
                 (1, GiaTri::So(v)) => luong = v,
                 (3, GiaTri::Byte(b)) => {
-                    // Protobuf bỏ trường bằng 0 hoặc rỗng, nên thiếu «status» đọc là 0.
-                    let (mut st, mut than, mut het) = (0, Vec::new(), false);
+                    // Khung mở đầu bắt buộc có «status»: thiếu thì là khung hỏng,
+                    // không tự điền mã 0 rồi báo khách «trả mã 0».
+                    let (mut st, mut than, mut het) = (None, Vec::new(), false);
                     for t in doc(b).ok_or(())? {
                         match t {
-                            (1, GiaTri::So(v)) => st = u16::try_from(v).map_err(|_| ())?,
+                            (1, GiaTri::So(v)) => st = Some(u16::try_from(v).map_err(|_| ())?),
                             (3, GiaTri::Byte(b)) => than = b.to_vec(),
                             (4, GiaTri::So(v)) => het = v != 0,
                             _ => {}
                         }
                     }
-                    tin = Some(Tin::Than { trang_thai: Some(st), than, het });
+                    tin = Some(Tin::Than { trang_thai: Some(st.ok_or(())?), than, het });
                 }
                 (4, GiaTri::Byte(b)) => {
                     let (mut than, mut het) = (Vec::new(), false);
@@ -195,4 +196,40 @@ fn doc_tra_loi(b: &[u8]) -> Result<Option<(u64, Tin)>, ()> {
         }
     }
     Ok(tin.map(|t| (luong, t)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn khung_tra_loi(trang_thai: Option<u64>) -> Vec<u8> {
+        let mut phan_hoi = Vec::new();
+        if let Some(st) = trang_thai {
+            so(1, st, &mut phan_hoi);
+        }
+        byte(3, b"x", &mut phan_hoi);
+        so(4, 1, &mut phan_hoi);
+        let mut khung = Vec::new();
+        so(1, 7, &mut khung);
+        byte(3, &phan_hoi, &mut khung);
+        let mut ngoai = Vec::new();
+        byte(1, &khung, &mut ngoai);
+        // Ghep::nap nhận khung mảnh Noise chứ không nhận thẳng ServiceResponse:
+        // bọc đủ một mảnh để khung thiếu status thật sự tới doc_tra_loi.
+        let mut manh = Vec::new();
+        so(1, 1, &mut manh);
+        so(2, 0, &mut manh);
+        so(3, 1, &mut manh);
+        byte(4, &ngoai, &mut manh);
+        manh
+    }
+
+    #[test]
+    fn khung_mo_dau_thieu_trang_thai_la_khung_hong() {
+        assert_eq!(Ghep::default().nap(&khung_tra_loi(None)), Err(()));
+        assert_eq!(
+            Ghep::default().nap(&khung_tra_loi(Some(200))),
+            Ok(Some((7, Tin::Than { trang_thai: Some(200), than: b"x".to_vec(), het: true })))
+        );
+    }
 }

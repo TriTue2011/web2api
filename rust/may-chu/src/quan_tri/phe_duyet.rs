@@ -12,6 +12,7 @@ use axum::extract::{Request, State};
 use axum::http::Method;
 use axum::response::Response;
 use axum::routing::{any, get};
+use futures_util::{StreamExt, stream};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -419,15 +420,22 @@ async fn danh_sach_phe_duyet(State(state): State<AppState>, req: Request) -> Res
         .filter_map(|m| m.get("thuc_the").and_then(Value::as_str).map(str::to_string))
         .collect();
     let mut ban_do_thuc_the: BTreeMap<String, Option<Map<String, Value>>> = BTreeMap::new();
-    // Hỏi cùng lúc: một module treo làm chậm cả danh sách nhiều nhất 3 giây, không phải 3 giây cho mỗi thực thể của nó.
-    let cho = cac_id.into_iter().map(|eid| {
-        let state = &state;
-        async move {
-            let ent = tokio::time::timeout(Duration::from_secs(3_u64), lay_mot_thuc_the(state, &eid)).await;
-            (eid, ent.ok().and_then(Result::ok).flatten())
+    // Tối đa 8 tra cứu cùng lúc, chung hạn 3 giây; giữ các kết quả đã về.
+    let mut cho = stream::iter(cac_id)
+        .map(|eid| {
+            let state = &state;
+            async move {
+                let ent = lay_mot_thuc_the(state, &eid).await;
+                (eid, ent.ok().flatten())
+            }
+        })
+        .buffer_unordered(8);
+    let _ = tokio::time::timeout(Duration::from_secs(3_u64), async {
+        while let Some((eid, ent)) = cho.next().await {
+            ban_do_thuc_the.insert(eid, ent);
         }
-    });
-    ban_do_thuc_the.extend(futures_util::future::join_all(cho).await);
+    }).await;
+    drop(cho);
 
     let mut res = Vec::with_capacity(raw_list.len());
     for mut item in raw_list {
@@ -492,8 +500,7 @@ async fn xu_ly_duyet(state: &AppState, pd_id: &str, req: Request) -> Response {
         }
     };
 
-    // Chống TOCTOU: kiểm `bam` trước khi xoá (không khớp -> giữ nguyên mục và trả 409),
-    // rồi xoá nguyên tử trong khoá TRƯỚC mọi `.await`.
+    // Giữ mục trong hàng chờ khi kiểm tra; chỉ chốt xoá ngay trước khi gửi lệnh.
     let tim_thay = {
         let _guard = khoa(&state.quan_tri.phe_duyet.khoa_ghi);
         let ds = match doc_hang_cho_da_khoa(state) {
@@ -522,14 +529,31 @@ async fn xu_ly_duyet(state: &AppState, pd_id: &str, req: Request) -> Response {
                 Some("conflict"),
             ));
         }
-        let con_lai: Vec<Map<String, Value>> = ds
-            .into_iter()
-            .filter(|m| m.get("id").and_then(Value::as_str) != Some(pd_id))
-            .collect();
-        if let Err(e) = luu_hang_cho(state, &con_lai) {
-            return loi_no_store(e);
-        }
         muc
+    };
+
+    // Chỉ lượt còn thấy đúng mục đã kiểm tra mới được gửi lệnh.
+    let chot_duyet = || -> Result<(), LoiApi> {
+        let _guard = khoa(&state.quan_tri.phe_duyet.khoa_ghi);
+        let mut ds = doc_hang_cho_da_khoa(state)?;
+        let Some(i) = ds.iter().position(|m| m.get("id").and_then(Value::as_str) == Some(pd_id)) else {
+            return Err(LoiApi::new(
+                404_u16,
+                format!("Không tìm thấy mục phê duyệt «{pd_id}» hoặc mục đã quá hạn."),
+                Some("invalid_request_error"),
+                Some("not_found"),
+            ));
+        };
+        if ds[i] != tim_thay {
+            return Err(LoiApi::new(
+                409_u16,
+                "Băm nội dung phê duyệt không khớp với phiên bản quản trị đã xem.",
+                Some("invalid_request_error"),
+                Some("conflict"),
+            ));
+        }
+        ds.remove(i);
+        luu_hang_cho(state, &ds)
     };
 
     let thuc_the_id = tim_thay
@@ -582,13 +606,7 @@ async fn xu_ly_duyet(state: &AppState, pd_id: &str, req: Request) -> Response {
                 Some("conflict"),
             ));
         }
-        // Module chưa trả lời thì chưa có gì chạy: trả mục về hàng chờ để quản trị duyệt lại được.
-        Err(e) => {
-            if let Err(l) = tra_lai_hang_cho(state, tim_thay) {
-                tracing::warn!(ma = l.code.as_deref().unwrap_or(""), "không trả được mục phê duyệt về hàng chờ");
-            }
-            return loi_no_store(e);
-        }
+        Err(e) => return loi_no_store(e),
     };
 
     // 2. Hành động còn trong tinh_nang
@@ -656,7 +674,12 @@ async fn xu_ly_duyet(state: &AppState, pd_id: &str, req: Request) -> Response {
     }
 
     // Thực thi hành động qua module
-    let kq = match goi_module_thuc_hien(state, &ai_de_xuat, &thuc_the_id, &hanh_dong, &tham_so).await {
+    let kq = match ({
+        if let Err(e) = chot_duyet() {
+            return loi_no_store(e);
+        }
+        goi_module_thuc_hien
+    })(state, &ai_de_xuat, &thuc_the_id, &hanh_dong, &tham_so).await {
         Ok(v) => v,
         Err(e) => {
             ghi_loi_duyet(&format!(

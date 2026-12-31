@@ -51,10 +51,121 @@ fn doc_data_url(s: &str) -> Option<Vec<u8>> {
     dau.ends_with(";base64").then(|| B64.decode(b64.trim()).ok()).flatten().filter(|d| !d.is_empty())
 }
 
+/// Không đưa lại dữ liệu ảnh đã vẽ vào phần chữ của lượt sau. Giữ nguyên ví dụ mã.
+fn rut_gon_anh_cu(chu: &mut String) {
+    let mut hang_rao = None;
+    let mut ma_noi_dong = 0;
+    let mut ma_thut_le = false;
+    let mut dong_truoc_trong = true;
+    let mut ra = String::new();
+    let mut da_chep = 0;
+    let mut dau_dong = 0;
+    for dong in chu.split_inclusive('\n') {
+        let goc = dau_dong;
+        dau_dong += dong.len();
+        let cat = dong.trim_start_matches(' ');
+        if dong.len() - cat.len() <= 3
+            && let Some(dau @ (b'`' | b'~')) = cat.bytes().next()
+        {
+            let dai = cat.bytes().take_while(|b| *b == dau).count();
+            if let Some((mo, so)) = hang_rao {
+                if dau == mo && dai >= so && cat[dai..].trim().is_empty() {
+                    hang_rao = None;
+                }
+                continue;
+            }
+            if dai >= 3 && (dau != b'`' || !cat[dai..].contains('`')) {
+                hang_rao = Some((dau, dai));
+                ma_noi_dong = 0;
+                continue;
+            }
+        }
+        if hang_rao.is_some() {
+            continue;
+        }
+        if cat.trim().is_empty() {
+            ma_noi_dong = 0;
+            dong_truoc_trong = true;
+            continue;
+        }
+        // Khối mã thụt bốn dấu cách (hoặc một tab) sau dòng trống là ví dụ, giữ nguyên.
+        if (dong.starts_with("    ") || dong.starts_with('\t')) && (ma_thut_le || dong_truoc_trong) {
+            ma_thut_le = true;
+            dong_truoc_trong = false;
+            continue;
+        }
+        ma_thut_le = false;
+        dong_truoc_trong = false;
+        let mut i = 0;
+        while let Some(pos) = dong[i..].find(['`', '!']) {
+            i += pos;
+            if dong[i..].starts_with('`') {
+                let dai = dong[i..].bytes().take_while(|b| *b == b'`').count();
+                if ma_noi_dong == 0 {
+                    ma_noi_dong = dai;
+                } else if ma_noi_dong == dai {
+                    ma_noi_dong = 0;
+                }
+                i += dai;
+                continue;
+            }
+            i += 1;
+            if ma_noi_dong != 0 || !dong[i..].starts_with("[Ảnh](data:image/") {
+                continue;
+            }
+            let dau = i + "[Ảnh](".len();
+            let Some((dinh_dang, du_lieu)) = dong[dau..].split_once(',') else { continue };
+            if !dinh_dang.ends_with(";base64") || dinh_dang.contains(char::is_whitespace) {
+                continue;
+            }
+            let dai = du_lieu.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')).count();
+            let cuoi = dau + dinh_dang.len() + 1 + dai;
+            if dai == 0 || !dong[cuoi..].starts_with(')') {
+                continue;
+            }
+            ra.push_str(&chu[da_chep..goc + dau]);
+            ra.push_str("[Ảnh cũ]");
+            da_chep = goc + cuoi;
+            i = cuoi + 1;
+        }
+    }
+    if da_chep != 0 {
+        ra.push_str(&chu[da_chep..]);
+        *chu = ra;
+    }
+}
+
 /// Tách ảnh và PDF khỏi tin nhắn. Phần chữ giữ nguyên chỗ.
 pub fn tach(than: &Value) -> Result<(Value, Vec<TepVao>), LoiApi> {
     let mut than = than.clone();
     let mut ra = Vec::new();
+    if let Some(tin) = than["messages"].as_array_mut()
+        && let Some((cuoi, lich_su)) = tin.split_last_mut()
+    {
+        let la_tep = |p: &Value| matches!(p["type"].as_str(), Some("image_url" | "file"));
+        let so_moi = cuoi["content"].as_array().map_or(0, |a| a.iter().filter(|p| la_tep(p)).count());
+        let mut con = TOI_DA_TEP.saturating_sub(so_moi);
+        for m in lich_su.iter_mut().rev() {
+            let tro_ly = m["role"] == "assistant";
+            match m.get_mut("content") {
+                Some(Value::String(chu)) if tro_ly => rut_gon_anh_cu(chu),
+                Some(Value::Array(ds)) => {
+                    for p in ds.iter_mut().rev() {
+                        if la_tep(p) {
+                            if con == 0 {
+                                *p = json!({"type": "text", "text": "[Tệp từ lượt trước]"});
+                            } else {
+                                con -= 1;
+                            }
+                        } else if tro_ly && let Some(Value::String(chu)) = p.get_mut("text") {
+                            rut_gon_anh_cu(chu);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let tin = than["messages"].as_array_mut().map(|a| a.iter_mut()).into_iter().flatten();
     for phan in tin.filter_map(|m| m.get_mut("content").and_then(Value::as_array_mut)).flatten() {
         let du = match phan["type"].as_str() {
@@ -206,6 +317,44 @@ pub fn kieu_video(b: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Khối kết quả Gemini web có cả ảnh và âm thanh MP4: phải tìm thấy track video.
+fn co_track_video(b: &[u8]) -> bool {
+    if matches!(
+        b.get(8..12),
+        Some(b"avif" | b"avis" | b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"mif2" | b"msf1")
+    ) {
+        return false;
+    }
+    fn tim(mut b: &[u8], duong: &[&[u8; 4]]) -> bool {
+        let Some((ten, con)) = duong.split_first() else {
+            // Trong hdlr, handler_type nằm ở byte 8..12.
+            return b.get(8..12) == Some(b"vide");
+        };
+        while b.len() >= 8 {
+            let co = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+            let (dau, cuoi) = match co {
+                0 => (8, b.len()),
+                1 => {
+                    let Some(mo_rong) = b.get(8..16) else { return false };
+                    let Ok(mang) = mo_rong.try_into() else { return false };
+                    let Ok(dai) = usize::try_from(u64::from_be_bytes(mang)) else { return false };
+                    (16, dai)
+                }
+                _ => (8, co as usize),
+            };
+            if cuoi < dau || cuoi > b.len() {
+                return false;
+            }
+            if &b[4..8] == *ten && tim(&b[dau..cuoi], con) {
+                return true;
+            }
+            b = &b[cuoi..];
+        }
+        false
+    }
+    tim(b, &[b"moov", b"trak", b"mdia", b"hdlr"])
+}
+
 /// Mỗi lần hỏi lại khi máy chủ còn đang dựng video (mã 206), và số lần hỏi tối đa. Đường gọi tự dừng ở hạn 15 phút của `/v1/videos`.
 const CHO_VIDEO: Duration = Duration::from_secs(10);
 const LAN_CHO_VIDEO: usize = 90;
@@ -221,6 +370,16 @@ pub async fn tai_video_ve(
 ) -> Result<Vec<u8>, LoiGeminiWeb> {
     let tran = crate::tao_video::VIDEO_TOI_DA_MB << 20;
     let mut loi = LoiGeminiWeb::may_chu("Gemini không trả địa chỉ video nào");
+    let mut ghi_loi = |moi: LoiGeminiWeb| {
+        // Lỗi «không trả về video» chỉ là địa chỉ ảnh xem trước: không
+        // được ghi đè lỗi đọc/kết nối thật của địa chỉ video trước đó.
+        let khong_phai_video = moi.thong_diep == "địa chỉ trong khối video không trả về video";
+        let loi_cu_la_that = loi.thong_diep != "Gemini không trả địa chỉ video nào"
+            && loi.thong_diep != "địa chỉ trong khối video không trả về video";
+        if loi.loai != super::client::LoaiLoiGemini::HetGio && !(khong_phai_video && loi_cu_la_that) {
+            loi = moi;
+        }
+    };
     'url: for url in ds_url {
         for _ in 0..LAN_CHO_VIDEO {
             let mut dich = kiem_dich(goc, url);
@@ -232,7 +391,13 @@ pub async fn tai_video_ve(
                 if !ck.is_empty() {
                     rb = rb.header(COOKIE, ck);
                 }
-                let r = rb.send().await.map_err(|e| loi_gui(&e, "tải video Gemini"))?;
+                let r = match rb.send().await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        ghi_loi(loi_gui(&e, "tải video Gemini"));
+                        continue 'url;
+                    }
+                };
                 if r.status().is_redirection() {
                     let toi = r.headers().get(LOCATION).and_then(|v| v.to_str().ok()).and_then(|l| u.join(l).ok());
                     dich = toi.and_then(|t| kiem_dich(goc, t.as_str()));
@@ -242,7 +407,7 @@ pub async fn tai_video_ve(
                 break;
             }
             let Some(r) = resp else {
-                loi = LoiGeminiWeb::may_chu("địa chỉ video không thuộc Google hoặc chuyển hướng quá nhiều lần");
+                ghi_loi(LoiGeminiWeb::may_chu("địa chỉ video không thuộc Google hoặc chuyển hướng quá nhiều lần"));
                 continue 'url;
             };
             match r.status().as_u16() {
@@ -251,20 +416,26 @@ pub async fn tai_video_ve(
                     tokio::time::sleep(CHO_VIDEO).await;
                 }
                 200 => {
-                    let b = doc_co_tran(r, tran, "tải video Gemini").await?;
-                    if kieu_video(&b).is_some() {
+                    let b = match doc_co_tran(r, tran, "tải video Gemini").await {
+                        Ok(b) => b,
+                        Err(e) => {
+                            ghi_loi(e);
+                            continue 'url;
+                        }
+                    };
+                    if kieu_video(&b).is_some_and(|k| k != "video/mp4" || co_track_video(&b)) {
                         return Ok(b);
                     }
-                    loi = LoiGeminiWeb::may_chu("địa chỉ trong khối video không trả về video");
+                    ghi_loi(LoiGeminiWeb::may_chu("địa chỉ trong khối video không trả về video"));
                     continue 'url;
                 }
                 m => {
-                    loi = LoiGeminiWeb::may_chu(format!("máy chủ video trả mã {m}"));
+                    ghi_loi(LoiGeminiWeb::may_chu(format!("máy chủ video trả mã {m}")));
                     continue 'url;
                 }
             }
         }
-        loi = LoiGeminiWeb::het_gio("Gemini dựng video quá lâu");
+        ghi_loi(LoiGeminiWeb::het_gio("Gemini dựng video quá lâu"));
     }
     Err(loi)
 }
@@ -577,6 +748,158 @@ mod tests {
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1];
 
     #[test]
+    fn tach_giu_data_url_vi_du_chi_rut_gon_anh_tro_ly_da_ve() {
+        let vi_du = format!("`let url = \"{}\";`", data_url(PNG));
+        let anh = anh_markdown(PNG);
+        let than = json!({"messages": [
+            {"role": "user", "content": anh},
+            {"role": "assistant", "content": vi_du},
+            {"role": "user", "content": [{"type": "text", "text": vi_du}]},
+            {"role": "assistant", "content": [{"type": "text", "text": anh}]},
+            {"role": "user", "content": "Giải thích ví dụ"}
+        ]});
+        let (sach, tep) = tach(&than).expect("tách lịch sử");
+        assert!(tep.is_empty());
+        for i in 0..3 {
+            assert_eq!(sach["messages"][i], than["messages"][i]);
+        }
+        let chu = sach["messages"][3]["content"][0]["text"].as_str().expect("chữ");
+        assert!(chu.contains("[Ảnh cũ]"));
+        assert!(!chu.contains("base64"));
+    }
+
+    #[test]
+    fn tach_giu_anh_markdown_trong_ma_chi_rut_gon_anh_hien_thi() {
+        let anh = format!("![Ảnh]({})", data_url(PNG));
+        let ma = format!("`{anh}` và `` `{anh}` ``\n```markdown\n{anh}\n```\n~~~\n{anh}\n~~~");
+        let chu = format!("{anh}\n{ma}\n{anh}");
+        let than = json!({"messages":[
+            {"role":"assistant","content":chu},
+            {"role":"assistant","content":[{"type":"text","text":chu}]},
+            {"role":"user","content":"Giải thích ví dụ"}
+        ]});
+        let (sach, tep) = tach(&than).expect("tách lịch sử");
+        assert!(tep.is_empty());
+        let mong = format!("![Ảnh]([Ảnh cũ])\n{ma}\n![Ảnh]([Ảnh cũ])");
+        assert_eq!(sach["messages"][0]["content"], mong);
+        assert_eq!(sach["messages"][1]["content"][0]["text"], mong);
+    }
+
+    #[test]
+    fn tach_giu_anh_trong_khoi_ma_thut_le() {
+        let anh = format!("![Ảnh]({})", data_url(PNG));
+        let chu = format!("Ví dụ:\n\n    {anh}\n\n{anh}");
+        let than = json!({"messages":[
+            {"role":"assistant","content":chu},
+            {"role":"user","content":"Giải thích ví dụ"}
+        ]});
+        let (sach, tep) = tach(&than).expect("tách lịch sử");
+        assert!(tep.is_empty());
+        let mong = format!("Ví dụ:\n\n    {anh}\n\n![Ảnh]([Ảnh cũ])");
+        assert_eq!(sach["messages"][0]["content"], mong);
+    }
+
+    fn video_gia() -> Vec<u8> {
+        fn hop(ten: &[u8; 4], noi: &[u8]) -> Vec<u8> {
+            let mut b = ((noi.len() + 8) as u32).to_be_bytes().to_vec();
+            b.extend(ten);
+            b.extend(noi);
+            b
+        }
+        let hdlr = hop(b"hdlr", b"\0\0\0\0\0\0\0\0vide");
+        let moov = hop(b"moov", &hop(b"trak", &hop(b"mdia", &hdlr)));
+        [hop(b"ftyp", b"mp42\0\0\0\0mp42isom"), moov, hop(b"mdat", b"gia")].concat()
+    }
+
+    async fn may_video_gia() -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let nghe = tokio::net::TcpListener::bind("localhost:0").await.expect("mở máy giả");
+        let dia_chi = nghe.local_addr().expect("địa chỉ");
+        tokio::spawn(async move {
+            while let Ok((mut noi, _)) = nghe.accept().await {
+                let mut yeu_cau = [0; 4096];
+                let Ok(n) = noi.read(&mut yeu_cau).await else { continue };
+                let dau = &yeu_cau[..n];
+                if dau.starts_with(b"GET /dut ") {
+                    continue;
+                }
+                if dau.starts_with(b"GET /cho ") {
+                    tokio::spawn(async move {
+                        let _ = noi.read(&mut [0; 1]).await;
+                    });
+                    continue;
+                }
+                if dau.starts_with(b"GET /thieu ") {
+                    let _ = noi.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nx").await;
+                    continue;
+                }
+                let than = if dau.starts_with(b"GET /anh ") {
+                    b"\0\0\0\x18ftypavif\0\0\0\0avifmif1".to_vec()
+                } else if dau.starts_with(b"GET /khong-track ") {
+                    b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom\0\0\0\x0cmdatvide".to_vec()
+                } else {
+                    video_gia()
+                };
+                let dau = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", than.len());
+                let _ = noi.write_all(dau.as_bytes()).await;
+                let _ = noi.write_all(&than).await;
+            }
+        });
+        format!("http://{dia_chi}")
+    }
+
+    #[tokio::test]
+    async fn tai_video_bo_qua_anh_avif_dung_truoc() {
+        let goc = may_video_gia().await;
+        let ds = [format!("{goc}/anh"), format!("{goc}/video")];
+        let http = reqwest::Client::builder().no_proxy().build().expect("máy khách");
+        let b = tai_video_ve(&http, &goc, &BTreeMap::new(), &ds, Duration::from_secs(3)).await.expect("video");
+        assert_eq!(b, video_gia());
+    }
+
+    #[tokio::test]
+    async fn tai_video_bo_qua_mp4_khong_co_track_video() {
+        let goc = may_video_gia().await;
+        let ds = [format!("{goc}/khong-track"), format!("{goc}/video")];
+        let http = reqwest::Client::builder().no_proxy().build().expect("máy khách");
+        let b = tai_video_ve(&http, &goc, &BTreeMap::new(), &ds, Duration::from_secs(3)).await.expect("video dự phòng");
+        assert_eq!(b, video_gia());
+        assert!(tai_video_ve(&http, &goc, &BTreeMap::new(), &ds[..1], Duration::from_secs(3)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn tai_video_thu_dia_chi_sau_khi_gui_hoac_doc_hong() {
+        let goc = may_video_gia().await;
+        let http = reqwest::Client::builder().no_proxy().build().expect("máy khách");
+        for duong in ["dut", "thieu"] {
+            let ds = [format!("{goc}/{duong}"), format!("{goc}/video")];
+            let b = tai_video_ve(&http, &goc, &BTreeMap::new(), &ds, Duration::from_secs(3)).await.expect("video dự phòng");
+            assert_eq!(b, video_gia());
+        }
+    }
+
+    #[tokio::test]
+    async fn tai_video_giu_loi_het_gio_khi_dia_chi_sau_la_anh() {
+        let goc = may_video_gia().await;
+        let http = reqwest::Client::builder().no_proxy().build().expect("máy khách");
+        let ds = [format!("{goc}/cho"), format!("{goc}/anh")];
+        let loi = tai_video_ve(&http, &goc, &BTreeMap::new(), &ds, Duration::from_millis(500))
+            .await.expect_err("không có video");
+        assert_eq!(loi.loai, super::super::client::LoaiLoiGemini::HetGio);
+        assert_eq!(loi.thong_diep, "hết giờ khi tải video Gemini");
+    }
+
+    #[tokio::test]
+    async fn tai_video_giu_loi_doc_khi_dia_chi_sau_la_anh() {
+        let goc = may_video_gia().await;
+        let http = reqwest::Client::builder().no_proxy().build().expect("máy khách");
+        let ds = [format!("{goc}/thieu"), format!("{goc}/anh")];
+        let loi = tai_video_ve(&http, &goc, &BTreeMap::new(), &ds, Duration::from_secs(3))
+            .await.expect_err("không có video");
+        assert_eq!(loi.thong_diep, "không kết nối được khi tải video Gemini");
+    }
+
+    #[test]
     fn tach_anh_va_pdf_giu_chu() {
         let pdf = format!("data:application/pdf;base64,{}", B64.encode(b"%PDF-1.7 x"));
         let than = json!({"messages": [{"role": "user", "content": [
@@ -594,6 +917,44 @@ mod tests {
             let than = json!({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}]});
             assert_eq!(tach(&than).expect_err(url).ma, 400, "{url}");
         }
+    }
+
+    #[test]
+    fn tran_tep_chi_tu_choi_luot_moi_qua_muc() {
+        let anh = json!({"type":"image_url","image_url":{"url":data_url(PNG)}});
+        let mut tin = vec![json!({"role":"user","content":[anh.clone()]}); TOI_DA_TEP + 1];
+        tin.push(json!({"role":"user","content":"Tiếp tục"}));
+        let (sach, tep) = tach(&json!({"messages":tin})).expect("lượt chỉ có chữ");
+        assert!(tep.len() <= TOI_DA_TEP);
+        assert!(crate::nha_cung_cap::chi_nhan_chu(&sach).is_ok());
+
+        let pdf = format!("data:application/pdf;base64,{}", B64.encode(b"%PDF-1.7 gia"));
+        *tin.last_mut().expect("tin cuối") = json!({"role":"user","content":[
+            {"type":"file","file":{"filename":"moi.pdf","file_data":pdf}}
+        ]});
+        let (_, tep) = tach(&json!({"messages":tin})).expect("lượt mới có một tệp");
+        assert!(tep.len() <= TOI_DA_TEP);
+        assert_eq!(tep.last().expect("tệp mới").ten, "moi.pdf");
+
+        let qua_muc = vec![anh; TOI_DA_TEP + 1];
+        let than = json!({"messages":[{"role":"user","content":qua_muc}]});
+        assert_eq!(tach(&than).expect_err("quá trần").code.as_deref(), Some("too_many_files"));
+    }
+
+    #[test]
+    fn anh_ve_trong_lich_su_khong_vao_prompt_dang_base64() {
+        let anh = anh_markdown(&vec![7; super::super::converter::TOI_DA_KY_TU_PROMPT]);
+        let than = json!({"messages":[
+            {"role":"assistant","content":format!("Đầu{anh} cuối")},
+            {"role":"user","content":"Tiếp tục"}
+        ]});
+        let (sach, tep) = tach(&than).expect("tách lịch sử");
+        assert!(tep.is_empty());
+        let chu = sach["messages"][0]["content"].as_str().expect("chữ");
+        assert!(chu.starts_with("Đầu") && chu.ends_with(" cuối"));
+        assert!(!chu.contains("data:image/"));
+        assert!(chu.len() < 100);
+        assert_eq!(sach["messages"][1]["content"], "Tiếp tục");
     }
 
     #[test]

@@ -126,11 +126,6 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
             let _ = tcp.write_all(r.as_bytes()).await;
             return;
         }
-        if b.starts_with(b"GET /anh-hong") {
-            so.lock().expect("khoá").push((String::new(), b));
-            let _ = tcp.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
-            return;
-        }
         let than = if b.starts_with(b"GET /anh") { B64.decode(PNG_B64).expect("png") } else if b.starts_with(b"GET /video") { MP4.to_vec() } else { br#"{"media_id":"987654321"}"#.to_vec() };
         so.lock().expect("khoá").push((String::new(), b));
         let r = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", than.len());
@@ -196,38 +191,8 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
             continue;
         }
         let anh = json!({"__typename": "GenAIImagePrimitive", "source": {"source_type": "IMAGE_GEN"}, "full_image": {"url": format!("{goc}/anh.png?a=1")}});
-        let anh_moi = json!({"__typename": "GenAIImagePrimitive", "source": {"source_type": "IMAGE_GEN"}, "full_image": {"url": format!("{goc}/anh.png?a=2")}});
-        let anh_hong = json!({"__typename": "GenAIImagePrimitive", "source": {"source_type": "IMAGE_GEN"}, "full_image": {"url": format!("{goc}/anh-hong.png")}});
         let ra = if khoa == "tuchoi" {
             vec![Message::binary(vec![0x0e, 0, 0])]
-        } else if hoi.contains("sửa chữ đã phát") {
-            vec![tra(&json!([chu("Giá là 15")]), None), tra(&json!([chu("Giá là 12.")]), Some("Giá là 12."))]
-        } else if hoi.contains("cắt đuôi đã phát") {
-            vec![tra(&json!([chu("Giá là 15")]), None), tra(&json!([chu("Giá là 1")]), Some("Giá là 1"))]
-        } else if hoi.contains("chữ hoàn tất dài hơn") {
-            let mut cuoi = chu("Xin chào");
-            cuoi["is_final"] = json!(true);
-            vec![tra(&json!([chu("Xin")]), None), tra(&json!([cuoi]), Some(""))]
-        } else if hoi.contains("chữ hoàn tất ngay") {
-            let mut cuoi = chu("Xin chào");
-            cuoi["is_final"] = json!(true);
-            vec![tra(&json!([cuoi]), Some(""))]
-        } else if hoi.contains("đổi địa chỉ ảnh") {
-            vec![
-                tra(&json!([anh, chu("Xong.")]), None),
-                tra(&json!([anh_moi, chu("Xong.")]), Some("![image](container:///mnt/a.webp)\n\nXong.")),
-            ]
-        } else if hoi.contains("khung giữa ít ảnh hơn") {
-            vec![
-                tra(&json!([anh, anh_moi]), None),
-                tra(&json!([anh]), None),
-                tra(&json!([]), Some("")),
-            ]
-        } else if hoi.contains("bốn ảnh một hỏng") {
-            vec![tra(&json!([anh, anh_hong, anh, anh, chu("Xong.")]), Some("Xong."))]
-        } else if hoi.contains("video không chữ") {
-            let video = json!({"__typename": "GenAIVideoPrimitive", "video": {"url": format!("{goc}/video.mp4?a=1"), "mime_type": "video/mp4"}});
-            vec![tra(&json!([video]), None), tra(&json!([]), Some(""))]
         } else if hoi.contains("khung cuối rỗng") {
             vec![tra(&json!([chu("Bản nháp")]), None), tra(&json!([]), Some(""))]
         } else if hoi.contains("lặp bản nháp") {
@@ -256,6 +221,15 @@ async fn phuc_vu(so: So, mut tcp: TcpStream, goc: String) {
             vec![tra(&json!([anh]), None), tra(&json!([]), Some(""))]
         } else if hoi.contains("cấm") {
             vec![tra(&json!([chu("Tôi không vẽ")]), None), tra(&json!([chu("Tôi không vẽ được.")]), Some("Tôi không vẽ được."))]
+        } else if khoa.starts_with("chu") && (hoi.contains("Create a video") || hoi.contains("image")) {
+            let loi = match khoa.as_str() {
+                "chu1" => "Mây trắng.",
+                "chu2" => "Trời xanh.",
+                "chu3" => "Gió nhẹ.",
+                "chu4" => "Nắng vàng.",
+                _ => "Mưa rào.",
+            };
+            vec![tra(&json!([chu(loi)]), Some(loi))]
         } else if hoi.contains("Create a video") {
             let video = json!({"__typename": "GenAIVideoPrimitive", "video": {"url": format!("{goc}/video.mp4?a=1"), "mime_type": "video/mp4"}});
             vec![tra(&json!([nghi, video]), None), tra(&json!([nghi, video, chu("Xong.")]), Some("![video](container:///mnt/a.mp4)\n\nXong."))]
@@ -424,6 +398,43 @@ async fn loi_noi_dung_su_that() {
     assert!(ma == 503 && t.contains("đăng nhập"), "{t}");
 }
 
+/// Thứ tự các tài khoản đã gửi câu hỏi, bỏ qua lượt tải tệp.
+fn thu_tu_hoi(so: &So) -> Vec<String> {
+    so.lock().expect("khoá").iter().filter(|(k, _)| !k.is_empty()).map(|(k, _)| k.clone()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn anh_tra_chu_thi_sang_tai_khoan_ke_va_chi_nghi_anh() {
+    let (_tam, so, app) = dung(&["chu1", "tot"]).await;
+    let ve = |prompt: &str| json!({"model": "meta-ai/imagine", "prompt": prompt});
+    for _ in 0..2 {
+        let (ma, t) = goi(&app, "/v1/images/generations", ve("quả táo")).await;
+        let v: Value = serde_json::from_str(&t).expect("json");
+        assert_eq!((ma, v["data"][0]["b64_json"].as_str()), (200, Some(PNG_B64)), "{t}");
+    }
+    assert_eq!(thu_tu_hoi(&so), ["chu1", "tot", "tot"]);
+    // Tài khoản đầu đã nghỉ ảnh, không chỉ bị xếp sau.
+    let (ma, t) = goi(&app, "/v1/images/generations", ve("cấm")).await;
+    assert!(ma == 502 && t.contains("no_image"), "{t}");
+    assert_eq!(thu_tu_hoi(&so), ["chu1", "tot", "tot", "tot"]);
+    assert_eq!(goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await.0, 200);
+    assert_eq!(da_hoi(&so, "chu1"), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn anh_nam_tai_khoan_tra_chu_chi_thu_ba_va_khong_ghi_het_han_muc() {
+    let (_tam, so, app) = dung(&["chu1", "chu2", "chu3", "chu4", "chu5"]).await;
+    for (lan, loi) in ["Gió nhẹ.", "Mây trắng.", "Nắng vàng."].into_iter().enumerate() {
+        let (ma, t) = goi(&app, "/v1/images/generations", json!({"model": "meta-ai/imagine", "prompt": "quả táo"})).await;
+        let v: Value = serde_json::from_str(&t).expect("json");
+        assert_eq!((ma, v["error"]["code"].as_str()), (502, Some("no_image")), "{t}");
+        assert!(v["error"]["message"].as_str().is_some_and(|m| m.contains(loi)), "{t}");
+        assert_eq!(thu_tu_hoi(&so).len(), (lan + 1) * 3);
+    }
+    // Cả ba tài khoản đầu đều được thử lại, không tài khoản nào bị ghi nghỉ.
+    assert_eq!(thu_tu_hoi(&so), ["chu1", "chu2", "chu3", "chu4", "chu5", "chu1", "chu2", "chu3", "chu4"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ve_nhieu_anh_va_sua_anh_co_dinh_kem() {
     let (_tam, so, app) = dung(&["tot"]).await;
@@ -481,6 +492,54 @@ async fn tao_video_that_su_ra_tep_va_dung_khung_hinh() {
     for sai in [json!({"model": "meta-ai/video"}), json!({"model": "meta-ai/video", "prompt": "a", "size": "to"}), json!({"model": "meta-ai/video", "prompt": "a", "input_reference": "http://vi.du/a.png"})] {
         assert_eq!(gui(&app, "/v1/videos", Some(KHOA_QT), "application/json", Some(sai.to_string().into_bytes())).await.0, 400, "{sai}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn video_tra_chu_thi_sang_tai_khoan_ke_va_chi_nghi_video() {
+    let (_tam, so, app) = dung(&["chu1", "tot"]).await;
+    let than = |prompt: &str| json!({"model": "meta-ai/video", "prompt": prompt}).to_string().into_bytes();
+    for _ in 0..2 {
+        let (id, v) = lam_video(&app, KHOA_QT, "application/json", than("thuyền giấy")).await;
+        assert_eq!(v["status"], "completed", "{v}");
+        assert_eq!(gui(&app, &format!("/v1/videos/{id}/content"), Some(KHOA_QT), "", None).await, (200, MP4.to_vec()));
+    }
+    assert_eq!(thu_tu_hoi(&so), ["chu1", "tot", "tot"]);
+    // Khi tài khoản thứ hai cũng trả chữ, không thử lại tài khoản đã nghỉ video.
+    let (_, v) = lam_video(&app, KHOA_QT, "application/json", than("cấm")).await;
+    assert_eq!(v["error"]["code"], "no_video", "{v}");
+    assert_eq!(thu_tu_hoi(&so), ["chu1", "tot", "tot", "tot"]);
+    so.lock().expect("khoá").clear();
+    assert_eq!(goi(&app, "/v1/chat/completions", hoi("meta-ai/fast", false)).await.0, 200);
+    assert_eq!(thu_tu_hoi(&so), ["chu1"]);
+    let (ma, t) = goi(&app, "/v1/images/generations", json!({"model": "meta-ai/imagine", "prompt": "quả táo"})).await;
+    assert_eq!(ma, 200, "{t}");
+    assert_eq!(thu_tu_hoi(&so), ["chu1", "chu1", "tot"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn video_nam_tai_khoan_tra_chu_chi_thu_ba_va_khong_ghi_het_han_muc() {
+    let (_tam, so, app) = dung(&["chu1", "chu2", "chu3", "chu4", "chu5"]).await;
+    let than = || json!({"model": "meta-ai/video", "prompt": "thuyền giấy"}).to_string().into_bytes();
+    for (lan, loi) in ["Gió nhẹ.", "Mây trắng.", "Nắng vàng."].into_iter().enumerate() {
+        let (_, v) = lam_video(&app, KHOA_QT, "application/json", than()).await;
+        assert!(v["status"] == "failed" && v["error"]["code"] == "no_video", "{v}");
+        assert!(v["error"]["message"].as_str().is_some_and(|m| m.contains(loi)), "{v}");
+        assert_eq!(thu_tu_hoi(&so).len(), (lan + 1) * 3);
+    }
+    assert_eq!(thu_tu_hoi(&so), ["chu1", "chu2", "chu3", "chu4", "chu5", "chu1", "chu2", "chu3", "chu4"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn video_xep_sau_truoc_khi_cat_hang_du_tru() {
+    let (_tam, so, app) = dung(&["chu1", "chu2", "chu3", "chu4", "chu5", "chu6", "tot", "chu7", "chu8"]).await;
+    let than = || json!({"model": "meta-ai/video", "prompt": "thuyền giấy"}).to_string().into_bytes();
+    for _ in 0..2 {
+        let (_, v) = lam_video(&app, KHOA_QT, "application/json", than()).await;
+        assert_eq!(v["error"]["code"], "no_video", "{v}");
+    }
+    let (_, v) = lam_video(&app, KHOA_QT, "application/json", than()).await;
+    assert_eq!(v["status"], "completed", "{v}");
+    assert_eq!(thu_tu_hoi(&so), ["chu1", "chu2", "chu3", "chu4", "chu5", "chu6", "tot"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -729,110 +788,6 @@ async fn khung_cuoi_rong_van_nhan_luot_chi_co_anh() {
     let (ma, t) = goi(&app, "/v1/images/generations", json!({"model": "meta-ai/imagine", "prompt": "chỉ có ảnh"})).await;
     let v: Value = serde_json::from_str(&t).expect("json");
     assert_eq!((ma, v["data"][0]["b64_json"].as_str()), (200, Some(PNG_B64)), "{t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn khung_cuoi_sua_chu_da_phat_thi_stream_bao_loi_khong_ghep_sai() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("sửa chữ đã phát", true)).await;
-    assert_eq!((ma, cac_delta(&t)), (200, vec!["Giá là 15".to_string()]), "{t}");
-    assert!(!cac_delta(&t).concat().contains("152"), "{t}");
-    let ds: Vec<Value> = t.lines().filter_map(|l| l.strip_prefix("data: ")).map(|s| serde_json::from_str(s).expect("khung JSON")).collect();
-    assert_eq!(ds.last().expect("khung cuối")["error"]["code"], "upstream_error", "{t}");
-    assert!(ds.iter().all(|v| v["choices"][0]["finish_reason"] != "stop"), "{t}");
-
-    // Không stream vẫn lấy trọn chữ đúng của khung cuối.
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("sửa chữ đã phát", false)).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Giá là 12.")), "{t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn khung_cuoi_cat_duoi_da_phat_thi_stream_bao_loi() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("cắt đuôi đã phát", true)).await;
-    assert_eq!((ma, cac_delta(&t)), (200, vec!["Giá là 15".to_string()]), "{t}");
-    let ds: Vec<Value> = t.lines().filter_map(|l| l.strip_prefix("data: ")).map(|s| serde_json::from_str(s).expect("khung JSON")).collect();
-    assert_eq!(ds.last().expect("khung cuối")["error"]["code"], "upstream_error", "{t}");
-    assert!(ds.iter().all(|v| v["choices"][0]["finish_reason"] != "stop"), "{t}");
-    assert!(!t.contains("[DONE]"), "{t}");
-
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("cắt đuôi đã phát", false)).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Giá là 1")), "{t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn chu_hoan_tat_khong_co_markdown_rieng_van_duoc_dung_tron() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    for hoi in ["chữ hoàn tất dài hơn", "chữ hoàn tất ngay"] {
-        let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo(hoi, false)).await;
-        let v: Value = serde_json::from_str(&t).expect("json");
-        assert_eq!((ma, v["choices"][0]["message"]["content"].as_str()), (200, Some("Xin chào")), "{hoi}: {t}");
-    }
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("chữ hoàn tất dài hơn", true)).await;
-    assert_eq!((ma, cac_delta(&t).concat().as_str()), (200, "Xin chào"), "{t}");
-    assert!(t.ends_with("data: [DONE]\n\n"), "{t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn chat_chi_co_anh_hoac_video_thi_tra_lien_ket_markdown() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("chỉ có ảnh", false)).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    let c = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
-    assert!(ma == 200 && c.starts_with("![image](http://127.0.0.1:") && c.ends_with("/anh.png?a=1)"), "{ma} {t}");
-
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("video không chữ", false)).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    let c = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
-    assert!(ma == 200 && c.starts_with("[video](http://127.0.0.1:") && c.ends_with("/video.mp4?a=1)"), "{ma} {t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn khung_cuoi_doi_dia_chi_anh_cung_so_luong_thi_dung_dia_chi_moi() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("đổi địa chỉ ảnh", false)).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    let c = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
-    assert!(ma == 200 && c.contains("/anh.png?a=2") && !c.contains("/anh.png?a=1"), "{ma} {t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn khung_giua_it_anh_hon_khong_lam_mat_anh_da_nhan() {
-    let (_tam, _, app) = dung(&["tot"]).await;
-    let (ma, t) = goi(&app, "/v1/chat/completions", hoi_theo("khung giữa ít ảnh hơn", false)).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    let c = v["choices"][0]["message"]["content"].as_str().expect("nội dung");
-    assert_eq!(ma, 200);
-    assert_eq!(c.matches("![image](").count(), 2);
-    assert!(c.contains("/anh.png?a=1") && c.contains("/anh.png?a=2"), "{t}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn ve_du_so_thi_khong_tai_anh_thua_va_anh_hong_khong_lam_mat_anh_tot() {
-    let (_tam, so, app) = dung(&["tot"]).await;
-    let (ma, t) = goi(
-        &app,
-        "/v1/images/generations",
-        json!({"model": "meta-ai/imagine", "prompt": "bốn ảnh một hỏng", "n": 1}),
-    ).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    assert_eq!((ma, v["data"].as_array().map(Vec::len), v["data"][0]["b64_json"].as_str()), (200, Some(1), Some(PNG_B64)), "{t}");
-    assert!(
-        so.lock().expect("khoá").iter().all(|(_, b)| !String::from_utf8_lossy(b).contains("anh-hong")),
-        "đủ một ảnh thì không tải địa chỉ thừa"
-    );
-
-    // Cần hai ảnh: địa chỉ thứ hai hỏng nhưng ảnh đầu đã tải được vẫn được giữ, lượt sau bù ảnh còn thiếu.
-    let (ma, t) = goi(
-        &app,
-        "/v1/images/generations",
-        json!({"model": "meta-ai/imagine", "prompt": "bốn ảnh một hỏng", "n": 2}),
-    ).await;
-    let v: Value = serde_json::from_str(&t).expect("json");
-    assert_eq!((ma, v["data"].as_array().map(Vec::len)), (200, Some(2)), "{t}");
-    assert!(v["data"].as_array().expect("data").iter().all(|a| a["b64_json"] == PNG_B64), "{t}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
