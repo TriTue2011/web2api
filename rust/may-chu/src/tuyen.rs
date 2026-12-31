@@ -950,7 +950,7 @@ async fn goi_tu_xa(
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ct| lam_sach_content_type(ct.split(';').next().unwrap_or(ct).trim()) == "text/event-stream");
-        if luong && (200..300).contains(&status) && la_sse {
+        if luong && status == 200 && la_sse {
             let tran = state.cau_hinh.phan_hoi_toi_da_bytes();
             let luong = luong_sse(resp, tran, tx.ten.clone());
             let luong = match sach {
@@ -989,7 +989,7 @@ async fn goi_tu_xa(
         }
     };
 
-    if (200..300).contains(&status) {
+    if status == 200 {
         let raw_bytes = match sach {
             Some(yc) => crate::sach_dau_ra::phan_hoi(raw_bytes, yc),
             None => raw_bytes,

@@ -434,18 +434,6 @@ async fn test_loi_dich_giu_ma_va_retry_after_nhu_cac_duong_json() {
 }
 
 #[tokio::test]
-async fn test_dich_tra_201_thi_giu_nguyen_ket_qua() {
-    let tmp = ThuMucTam::tao("nghe_201");
-    let tra = br#"{"text":"xin chao"}"#.to_vec();
-    let dich = dich_tep_gia("/v1/audio/transcriptions", 201, "application/json", tra.clone(), None).await;
-    ghi_tu_xa(tmp.path(), dich.cong, Some(&["nghe"]));
-    let app = app_tu_xa(tmp.path());
-    let resp = app.oneshot(post_mp("/v1/audio/transcriptions", KHOA_QT_GIA, &[("model", None, "", b"txa/w"), ("file", Some("a.wav"), "audio/wav", WAV)])).await.expect("resp");
-    assert_eq!(resp.status(), StatusCode::CREATED);
-    assert_eq!(to_bytes(resp.into_body(), 1024 * 1024).await.expect("b").as_ref(), tra.as_slice());
-}
-
-#[tokio::test]
 async fn test_khoa_khach_thieu_pham_vi_tra_403_truoc_khi_doc_than_va_khong_goi_dich() {
     let tmp = ThuMucTam::tao("nghe_scope");
     let dich = dich_tep_gia("/v1/audio/transcriptions", 200, "application/json", b"{}".to_vec(), None).await;

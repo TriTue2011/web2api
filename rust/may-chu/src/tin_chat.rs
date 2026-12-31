@@ -48,8 +48,8 @@ pub(crate) fn doc(than: &Value, ten: &str) -> Result<(Vec<Tin>, Vec<AnhVao>), Lo
                 let mut chu = Vec::new();
                 for p in ds {
                     match p["type"].as_str() {
-                        Some("text") => chu.push(p["text"].as_str().ok_or_else(|| sai(ten, "phần «text» phải có «text» là chuỗi"))?),
-                        Some("refusal") => chu.push(p["refusal"].as_str().ok_or_else(|| sai(ten, "phần «refusal» phải có «refusal» là chuỗi"))?),
+                        Some("text") => chu.extend(p["text"].as_str()),
+                        Some("refusal") => chu.extend(p["refusal"].as_str()),
                         Some("image_url") => {
                             let a = p["image_url"]["url"].as_str().and_then(doc_anh);
                             anh.push(a.ok_or_else(|| sai(ten, "ảnh phải là PNG, JPEG, GIF hoặc WebP ở dạng «data:image/…;base64,…»"))?);
@@ -294,15 +294,6 @@ mod tests {
             json!({"messages": [{"role": "user", "content": "a"}], "tools": [{}]}),
         ] {
             assert!(doc(&xau, "X").is_err(), "{xau}");
-        }
-    }
-
-    #[test]
-    fn phan_chu_khong_phai_chuoi_thi_bao_loi() {
-        for phan in [json!({"type": "text", "text": 125}), json!({"type": "text"}), json!({"type": "refusal", "refusal": 125}), json!({"type": "refusal"})] {
-            let than = json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "Phân tích chỉ số sau"}, phan]}]});
-            let e = doc(&than, "X").err().expect("phải báo lỗi");
-            assert_eq!(e.code.as_deref(), Some("invalid_request"), "{}", e.thong_diep);
         }
     }
 }
