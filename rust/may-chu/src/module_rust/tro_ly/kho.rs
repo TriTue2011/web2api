@@ -355,6 +355,16 @@ mod kiem_dau {
         assert_eq!(so, 1);
         let _ = std::fs::remove_dir_all(p);
     }
+
+    #[test]
+    fn xem_khong_hien_bai_hoc_qua_han_giu() {
+        let (p, kho) = kho_tam("xem-bai-hoc-cu");
+        kho.them_tin("n0", "câu cũ", "đáp cũ", 1, false).unwrap();
+        assert!(kho.hoc("n0", "bài quá cũ", 1).unwrap());
+        let xem = kho.xem("n0").unwrap();
+        assert_eq!(xem["bai_hoc"].as_array().map(Vec::len), Some(0), "{xem}");
+        let _ = std::fs::remove_dir_all(p);
+    }
 }
 
 impl Kho {

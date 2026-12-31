@@ -45,6 +45,8 @@ const CHO_NHAN_GIAY: u32 = 40;
 const TAT: &str = "tat";
 /// Chờ một tài khoản đang bận trả lời xong lượt trước.
 const CHO_RANH: Duration = Duration::from_secs(120);
+/// Bấm đo lại hạn mức: đủ chờ một lượt hỏi model hay hạn mức chạy nền, không chờ hết một câu trả lời dài.
+const CHO_DO_LAI: Duration = Duration::from_secs(10);
 
 fn bay_gio() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -848,9 +850,9 @@ impl GrokCli {
             .ok_or_else(|| "Tài khoản không còn dùng được.".to_string())?;
         // Dùng đúng email đã lưu cho tệp phiên và sổ hạn mức, tránh lệch hoa thường.
         let email = tk.email.clone();
-        // Thử lấy khoá ngay: đang chat hay đang đo thì báo bận, không xếp hàng chờ;
-        // giữ _giu tới hết hàm nên không mở tiến trình thứ hai trong lúc đo.
-        let _giu = tk.khoa.clone().try_lock_owned()
+        // Vừa thêm tài khoản thì lượt đo nền còn giữ khoá, chờ ngắn cho nó xong; đang chat lâu hơn thì báo bận.
+        // Giữ _giu tới hết hàm nên không mở tiến trình thứ hai trong lúc đo.
+        let _giu = tokio::time::timeout(CHO_DO_LAI, tk.khoa.clone().lock_owned()).await
             .map_err(|_| "Tài khoản đang bận, chưa đo lại được hạn mức.".to_string())?;
         // Tài khoản có thể vừa hỏng phiên hoặc bị tạm dừng trước khi lấy được khoá.
         {
@@ -1202,10 +1204,8 @@ impl LienKetTaiKhoan for GrokCli {
         Some(Box::pin(self.do_han_muc(email)))
     }
 
-    fn go(&self, email: &str) {
-        if let Err(tin) = self.go_tai_khoan(email) {
-            tracing::error!(module = ID, "{tin}");
-        }
+    fn go(&self, email: &str) -> Result<(), String> {
+        self.go_tai_khoan(email).map_err(str::to_owned)
     }
 }
 

@@ -1111,7 +1111,7 @@ async fn phat_tiep_xet_dung_loa_tam_dung_trong_phien_nhieu_loa() {
     p["output_entity_ids"] = json!(["media_player.khach", "media_player.ngu"]);
     g.phien.lock().expect("khoá").push(p);
     let loa = |ma: &str, tt: &str| json!({"entity_id": format!("media_player.{ma}"), "state": tt,
-        "attributes": {"friendly_name": ma, "supported_features": 16383}});
+        "attributes": {"friendly_name": ma, "supported_features": 65535}});
     let khach = loa("khach", "playing");
     let ngu = loa("ngu", "paused");
     let ds = json!([khach, ngu]);
@@ -1326,7 +1326,7 @@ async fn phat_tiep_chi_gui_lenh_den_loa_da_chon_trong_phien_hai_loa() {
     p["output_entity_ids"] = json!(["media_player.khach", "media_player.ngu"]);
     *g.phien.lock().expect("khoá") = vec![p];
     let loa = |ma: &str| json!({"entity_id": ma, "state": "paused",
-        "attributes": {"friendly_name": ma, "supported_features": 16385}});
+        "attributes": {"friendly_name": ma, "supported_features": 65535}});
     let khach = loa("media_player.khach");
     let ngu = loa("media_player.ngu");
     let ds = json!([khach, ngu]);
@@ -1393,6 +1393,10 @@ async fn phat_tiep_khong_chon_phien_dang_phat_tren_loa_da_neu() {
                 {"entity_id": "media_player.ngu", "state": "paused",
                     "attributes": {"friendly_name": "ngu", "supported_features": 65535}}
             ]))
+        }))
+        .route("/api/states/media_player.khach", get(|| async {
+            Json(json!({"entity_id": "media_player.khach", "state": "playing",
+                "attributes": {"friendly_name": "khach", "supported_features": 65535}}))
         }))
         .fallback(tra_nhac)
         .with_state(g.clone());

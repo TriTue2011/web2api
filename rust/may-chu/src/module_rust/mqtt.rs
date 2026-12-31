@@ -686,8 +686,9 @@ impl Mqtt {
         ds.into_iter()
             .zip(&ma)
             .map(|((nguon, mut d), m)| {
-                // Đang trùng thì cả hai mang đuôi như test có sẵn đòi; gỡ xong chủ cũ mới nhận lại mã trần.
-                let dung_chu = !trung.contains(m) && dung_ma_tran(&so.chu_ma, m, &nguon);
+                // Nguồn khớp chủ đã ghi trong chu_ma giữ mã trần cả khi tên trùng xuất hiện sau;
+                // chưa rõ chủ (chu_ma rỗng) thì dung_ma_tran sai với mọi nguồn nên cả hai vẫn mang đuôi.
+                let dung_chu = dung_ma_tran(&so.chu_ma, m, &nguon);
                 let duoi = if dung_chu { String::new() } else { format!("_{}", hex4(&nguon)) };
                 d.id = format!("{}.{m}{duoi}", self.tien_to);
                 d
@@ -835,6 +836,44 @@ fn ma_tran_o_lai_voi_nguon_den_truoc_va_ma_goi_khong_de_lenh_dang_cho() {
     let cho = HashMap::from([(3, gui)]);
     assert_eq!(ma_goi_tiep(2, &cho), Some(4));
     assert_eq!(ma_goi_tiep(u16::MAX, &HashMap::new()), Some(3));
+}
+
+#[cfg(test)]
+#[test]
+fn danh_sach_chu_cu_giu_ma_tran_khi_thiet_bi_trung_ten_xuat_hien() {
+    let dung = |chu_de: &[&str]| {
+        let m = Mqtt {
+            id: "mqtt".into(),
+            tien_to: "mqtt".into(),
+            may: "localhost".into(),
+            cong: 1883,
+            user: String::new(),
+            mat_khau: String::new(),
+            dieu_khien: false,
+            cho_phep_loopback: false,
+            so: Mutex::new(So::default()),
+        };
+        for c in chu_de {
+            khoa(&m.so).gia_tri.insert(c.to_string(), ("on".into(), 1, 1, 1));
+        }
+        m
+    };
+    // Một thiết bị trước: giữ mã trần; thiết bị trùng tên đến sau chỉ nó mang đuôi.
+    let m = dung(&["frigate/camera.bep/trang_thai"]);
+    let ds = m.danh_sach();
+    assert_eq!(ds.len(), 1);
+    let ma_tran = ds[0].id.clone();
+    assert!(!ma_tran.contains('_') || ma_tran == "mqtt.Camera_camera_bep_trang_thai", "{ma_tran}");
+    khoa(&m.so).gia_tri.insert("frigate/camera_bep/trang_thai".into(), ("on".into(), 1, 1, 1));
+    let ds = m.danh_sach();
+    assert_eq!(ds.len(), 2);
+    assert!(ds.iter().any(|d| d.id == ma_tran), "chủ cũ mất mã trần: {:?}", ds.iter().map(|d| &d.id).collect::<Vec<_>>());
+    assert_eq!(ds.iter().filter(|d| d.id != ma_tran).count(), 1);
+    // Cả hai cùng xuất hiện, chưa rõ chủ: cả hai mang đuôi, không ai nhận mã trần.
+    let m = dung(&["frigate/camera.bep/trang_thai", "frigate/camera_bep/trang_thai"]);
+    let ds = m.danh_sach();
+    assert_eq!(ds.len(), 2);
+    assert!(ds.iter().all(|d| d.id != ma_tran), "{:?}", ds.iter().map(|d| &d.id).collect::<Vec<_>>());
 }
 
 /// Thiết bị còn nối không. Chưa nghe gì về việc này thì coi là còn.

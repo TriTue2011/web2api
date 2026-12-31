@@ -1845,6 +1845,12 @@ impl TroLy {
             let i = k.trim_start_matches('k').parse::<usize>().ok().and_then(|n| n.checked_sub(1)).unwrap_or(usize::MAX);
             doc.push(l.khuc(i));
         }
+        // "loc" hỏng mà khối còn câu hỏi: trả lỗi lọc cho AI sửa ở vòng sau, kèm nguyên câu hỏi
+        // chưa gửi người dùng, thay vì trả câu hỏi làm đáp cuối và nuốt mất loc_loi.
+        if lenh.loc_loi.is_some() && let Some(hoi) = &lenh.hoi {
+            doc.push(format!("Câu hỏi chưa gửi người dùng: «{hoi}». Sửa \"loc\" cho đúng rồi gửi lại \"loc\" kèm \"hoi\" ấy, không gửi lại phần còn lại của khối."));
+            return Err(doc.join("\n"));
+        }
 
         let mut chi_hoi = false;
         // Việc ghi ở vòng này do AI nghĩ ra sau khi đã đọc chữ từ ngoài thì phải hỏi người dùng.
