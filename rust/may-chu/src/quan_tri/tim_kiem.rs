@@ -458,7 +458,7 @@ pub(crate) fn dem_mat(muc_ds: &[Value], danh_sach_mat: &[Value]) -> Map<String, 
         let Some(ten_mat) = mat_v.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             continue;
         };
-        let mut dem: BTreeMap<String, usize> = BTreeMap::new();
+            let mut dem: BTreeMap<String, usize> = BTreeMap::new();
         for item in muc_ds.iter().filter_map(Value::as_object) {
             let Some(val) = lay_gia_tri_truong(item, ten_mat) else {
                 continue;
@@ -593,11 +593,12 @@ pub(crate) fn dem_chi_muc(muc_ds: &[Value], chi_muc_cfg: &Map<String, Value>) ->
 
     let mut dem: BTreeMap<String, usize> = BTreeMap::new();
     for item in muc_ds.iter().filter_map(Value::as_object) {
+        // Trường null coi như không có, để còn rơi xuống đoạn/tên thay vì đếm dưới «N» của chữ "None".
         let chu_nguon = lay_gia_tri_truong(item, truong_ten)
             .filter(|v| !v.is_null())
-            .or_else(|| item.get("tieu_de"))
-            .or_else(|| item.get("doan"))
-            .or_else(|| item.get("ten"))
+            .or_else(|| item.get("tieu_de").filter(|v| !v.is_null()))
+            .or_else(|| item.get("doan").filter(|v| !v.is_null()))
+            .or_else(|| item.get("ten").filter(|v| !v.is_null()))
             .map(gia_tri_cho_so_sanh)
             .unwrap_or_default();
         let chu = chuan_hoa_chu_cai_dau(&chu_nguon);
@@ -651,9 +652,9 @@ pub(crate) fn toan_tu_chi_muc(
         for item in muc_in.iter().filter_map(Value::as_object) {
             let chu_nguon = lay_gia_tri_truong(item, truong_ten)
                 .filter(|v| !v.is_null())
-                .or_else(|| item.get("tieu_de"))
-                .or_else(|| item.get("doan"))
-                .or_else(|| item.get("ten"))
+                .or_else(|| item.get("tieu_de").filter(|v| !v.is_null()))
+                .or_else(|| item.get("doan").filter(|v| !v.is_null()))
+                .or_else(|| item.get("ten").filter(|v| !v.is_null()))
                 .map(gia_tri_cho_so_sanh)
                 .unwrap_or_default();
             if chuan_hoa_chu_cai_dau(&chu_nguon) == chon_chuan {
@@ -665,6 +666,25 @@ pub(crate) fn toan_tu_chi_muc(
 
     out.insert("chi_muc".to_string(), Value::Object(dem));
     out
+}
+
+#[cfg(test)]
+mod kiem_thap_11_chi_muc {
+    use super::*;
+
+    #[test]
+    fn tieu_de_null_roi_xuong_doan_khi_dem_va_chon_chu() {
+        let muc = vec![json!({"tieu_de": null, "doan": "Cam"})];
+        let cfg = json!({"truong": "tieu_de", "chon": "C"});
+        let cfg = cfg.as_object().unwrap();
+        let dem = dem_chi_muc(&muc, cfg);
+        assert_eq!(dem.get("C"), Some(&json!(1)));
+        assert!(!dem.contains_key("N"));
+        let mut vao = Map::new();
+        vao.insert("muc".to_string(), Value::Array(muc));
+        let ra = toan_tu_chi_muc(&vao, cfg);
+        assert_eq!(ra["muc"].as_array().map(Vec::len), Some(1));
+    }
 }
 
 fn item_co_thong_tin_muc(item: &Map<String, Value>) -> bool {

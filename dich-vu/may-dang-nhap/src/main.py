@@ -2716,6 +2716,7 @@ async def api_chatgpt_relogin_via_google(profile: str) -> dict[str, Any]:
 
 _refresh_task: Optional[asyncio.Task] = None
 _refresh_running = False
+_refresh_interval = 30  # chu kỳ thật của vòng đang chạy
 
 
 # W2A: TRUNG-3 — single-flight, backoff luỹ thừa, giãn cách và dừng thật khi can_nguoi cho auto-refresh.
@@ -2861,9 +2862,11 @@ async def _auto_refresh_loop(interval_minutes: int = 30):
 @app.post("/v1/chatgpt/auto-refresh/start", dependencies=[Depends(can_tinh_nang("dang_nhap"))])
 async def api_auto_refresh_start(interval_minutes: int = Query(30, ge=1)) -> dict[str, Any]:
     """Start background auto-refresh for all saved accounts."""
-    global _refresh_task, _refresh_running
+    global _refresh_task, _refresh_running, _refresh_interval
     if _refresh_running:
-        return {"ok": True, "message": "Auto-refresh da chay san", "interval_minutes": interval_minutes}
+        # Trả chu kỳ vòng đang chạy thật, không phải số trong yêu cầu mới.
+        return {"ok": True, "message": "Auto-refresh da chay san", "interval_minutes": _refresh_interval}
+    _refresh_interval = interval_minutes
     _refresh_task = asyncio.create_task(_auto_refresh_loop(interval_minutes))
     return {"ok": True, "message": f"Auto-refresh started (interval={interval_minutes} min)"}
 

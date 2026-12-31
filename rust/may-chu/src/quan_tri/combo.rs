@@ -640,6 +640,43 @@ impl BoDinhPhien {
     }
 }
 
+/// Bước tắt hoặc thiếu khả năng của combo thì không dùng được, kèm mã lý do như lúc chạy.
+fn dung_duoc_va_ly_do(bat: bool, thieu_kha_nang: bool) -> (bool, Value) {
+    if !bat {
+        (false, Value::String("buoc_tat".to_string()))
+    } else if thieu_kha_nang {
+        (false, Value::String("capability_not_supported".to_string()))
+    } else {
+        (true, Value::Null)
+    }
+}
+
+/// Hạn chung đã qua thì không bắt đầu bước nào nữa, kể cả bước đầu.
+fn da_het_han(han: Instant) -> bool {
+    Instant::now() >= han
+}
+
+#[cfg(test)]
+mod kiem_thap_11_combo {
+    use super::*;
+
+    #[test]
+    fn buoc_thieu_kha_nang_khong_bao_dung_duoc() {
+        assert_eq!(dung_duoc_va_ly_do(true, true), (false, json!("capability_not_supported")));
+        assert_eq!(dung_duoc_va_ly_do(true, false), (true, Value::Null));
+        assert_eq!(dung_duoc_va_ly_do(false, false), (false, json!("buoc_tat")));
+    }
+
+    #[test]
+    fn han_da_qua_thi_khong_bat_dau_buoc_dau() {
+        let now = Instant::now();
+        if let Some(qua) = now.checked_sub(std::time::Duration::from_secs(1)) {
+            assert!(da_het_han(qua));
+        }
+        assert!(!da_het_han(now + std::time::Duration::from_secs(60)));
+    }
+}
+
 /// Trạng thái quản trị và runtime của hệ thống combo.
 pub struct TrangThaiCombo {
     pub(crate) cau_chi: Mutex<BoCauChi>,
@@ -1070,16 +1107,23 @@ fn xu_ly_trang_thai(state: &AppState) -> Response {
                 Ok((mod_id, _, _)) => {
                     let cau_chi = giu(&cb_state.cau_chi).cua_module(&mod_id, now, nghi_giay);
                     let ha_bac = giu(&cb_state.han_muc).cua_buoc(&mod_id, &b.model, now);
-                    let ly_do = if b.bat {
-                        Value::Null
-                    } else {
-                        Value::String("buoc_tat".to_string())
+                    // Xét khả năng như lúc chạy: bước chỉ có embeddings không dùng được cho combo chat.
+                    let kha_nang_cb = json!(cb.kha_nang);
+                    let cac_kha_nang: Vec<&str> = match &kha_nang_cb {
+                        Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
+                        Value::String(k) => vec![k.as_str()],
+                        _ => Vec::new(),
                     };
+                    let thieu_kha_nang = snap.kha_nang_module(&mod_id).is_some_and(|(cung_cap, _)| {
+                        let co_refs: Vec<&str> = cung_cap.iter().map(String::as_str).collect();
+                        cac_kha_nang.iter().any(|k| kiem_kha_nang(&co_refs, &mod_id, *k, &[*k]).is_err())
+                    });
+                    let (dung_duoc, ly_do) = dung_duoc_va_ly_do(b.bat, thieu_kha_nang);
                     buoc_ra.push(json!({
                         "model": b.model,
                         "bat": b.bat,
                         "module": mod_id,
-                        "dung_duoc": b.bat,
+                        "dung_duoc": dung_duoc,
                         "ly_do": ly_do,
                         "cau_chi": cau_chi,
                         "ha_bac": ha_bac,
@@ -2095,7 +2139,7 @@ pub(super) async fn chay_buoc(
             }
         }
 
-        if da_thu > 0_usize && Instant::now() >= han {
+        if da_het_han(han) {
             return loi_het_gio(ten, toi_da);
         }
         da_thu += 1_usize;

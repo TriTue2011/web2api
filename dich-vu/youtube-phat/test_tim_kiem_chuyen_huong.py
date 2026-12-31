@@ -114,3 +114,8 @@ def test_handler_gioi_han_so_buoc_chuyen_huong():
         xu_ly.redirect_request(
             _yeu_cau_goc(), None, 302, "Found", {},
             "https://www.facebook.com/reel/1234567890123")
+
+
+@pytest.mark.parametrize("tu_khoa", ["[Vietsub]", "[MV]"])
+def test_tu_khoa_trong_ngoac_vuong_khong_phai_link(tu_khoa):
+    assert search.youtube_url_query(tu_khoa) is None

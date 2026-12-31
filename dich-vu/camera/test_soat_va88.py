@@ -184,3 +184,27 @@ def test_hik_ngung_doc_lam_day_ong_thi_xong_van_nha_khoa(monkeypatch):
         for tien_trinh in [tg.p, *ma_hoa]:
             if tien_trinh.poll() is None:
                 tien_trinh.kill()
+
+
+@pytest.mark.parametrize("hong_37777", [True, False])
+def test_chi_nho_lui_cong_khi_37777_mo_duoc(monkeypatch, hong_37777):
+    class Kenh:
+        def __init__(self, *a):
+            pass
+
+        def __enter__(self):
+            return self
+
+    class Hong(Kenh):
+        def __enter__(self):
+            raise kenh.LoiLoa("mạng chập chờn")
+
+    monkeypatch.setattr(kenh, "_lui_37777", {})
+    monkeypatch.setattr(kenh, "KenhNoi8086", Hong)
+    monkeypatch.setattr(kenh, "KenhNoi", Hong if hong_37777 else Kenh)
+    if hong_37777:
+        with pytest.raises(kenh.LoiLoa):
+            kenh.mo_kenh("may-gia", "", "")
+    else:
+        assert isinstance(kenh.mo_kenh("may-gia", "", ""), Kenh)
+    assert ("may-gia" in kenh._lui_37777) is not hong_37777
