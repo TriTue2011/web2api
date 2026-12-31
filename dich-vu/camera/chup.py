@@ -29,7 +29,6 @@ import re
 import socket
 import subprocess
 import sys
-import urllib.error
 import urllib.request
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -282,10 +281,6 @@ def _chup_go2rtc(cam: dict, timeout: float) -> bytes:
     try:
         with mo_go2rtc(cam, req, timeout) as r:
             ma, noi_dung = r.status, r.read(TOI_DA_BYTE + 1)
-    except urllib.error.HTTPError as exc:
-        # urlopen ném HTTPError cho 401/403/404 thay vì trả phản hồi:
-        # lấy mã trạng thái để các nhánh dưới xử lý đúng từng mã.
-        ma, noi_dung = exc.code, b""
     except Exception as exc:
         raise LoiCamera(f"không nối được máy chủ go2rtc ({str(exc)[:120]})") from exc
     if ma == 404:

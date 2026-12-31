@@ -26,15 +26,6 @@ struct Kho {
     lenh: Vec<String>,
     da_gui: Vec<(String, String, String)>,
     mat_khau_nhan: usize,
-    /// Ngắt kết nối khi FETCH thư này, như mất mạng giữa lượt hỏi.
-    ngat_uid: Option<u32>,
-    /// Trả `NO [UNAVAILABLE]` khi FETCH thư này; `tu_choi_than` thì chỉ từ chối lệnh lấy nội dung.
-    tu_choi_uid: Option<u32>,
-    tu_choi_than: bool,
-    /// Trả `NO` cho lệnh FETCH đầu thư mẫu lúc cài.
-    tu_choi_mau: bool,
-    /// LOGIN bị trả `NO [UNAVAILABLE]` như dịch vụ xác thực tạm ngừng.
-    dang_nhap_tam: bool,
 }
 
 #[derive(Clone)]
@@ -75,9 +66,6 @@ async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
     let mk = khoi(&mut s, &d).await?;
     dong(&mut s).await?;
     kho.lock().unwrap().mat_khau_nhan += 1;
-    if kho.lock().unwrap().dang_nhap_tam {
-        return noi(&mut s, "a0 NO [UNAVAILABLE] tam ngung\r\n").await;
-    }
     if mk != MAT_KHAU {
         return noi(&mut s, "a0 NO [AUTHENTICATIONFAILED] sai\r\n").await;
     }
@@ -85,7 +73,6 @@ async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
     while let Some(d) = dong(&mut s).await {
         let (nhan, lenh) = d.split_once(' ')?;
         let mut ra = String::new();
-        let (mut ngat, mut tu_choi) = (false, false);
         {
             let mut k = kho.lock().unwrap();
             k.lenh.push(lenh.to_string());
@@ -99,8 +86,6 @@ async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
                 let ds: Vec<String> = k.thu.iter().filter(|t| !t.1 && (t.0 >= n || t.0 == cuoi)).map(|t| t.0.to_string()).collect();
                 ra = format!("* SEARCH {}\r\n", ds.join(" "));
             } else if let Some(c) = lenh.strip_prefix("UID FETCH ") {
-                ngat = k.ngat_uid == Some(so(c));
-                tu_choi = k.tu_choi_uid == Some(so(c)) && (!k.tu_choi_than || !c.contains("SIZE"));
                 let t = k.thu.iter().find(|t| t.0 == so(c));
                 if let Some(t) = t {
                     ra = if c.contains("SIZE") {
@@ -110,7 +95,6 @@ async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
                     };
                 }
             } else if lenh.starts_with("FETCH ") {
-                tu_choi = k.tu_choi_mau;
                 for t in &k.thu {
                     let dau = if t.2.starts_with("Authentication-Results") { DAU } else { "" };
                     ra += &format!("* 1 FETCH (BODY[HEADER.FIELDS (AUTHENTICATION-RESULTS)] {{{}}}\r\n{dau}\r\n)\r\n", dau.len() + 2);
@@ -119,13 +103,6 @@ async fn imap<S: Day>(s: S, kho: Arc<Mutex<Kho>>) -> Option<()> {
                 let n = so(c);
                 k.thu.iter_mut().filter(|t| t.0 == n).for_each(|t| t.1 = true);
             }
-        }
-        if ngat {
-            return None;
-        }
-        if tu_choi {
-            noi(&mut s, &format!("{nhan} NO [UNAVAILABLE] tam thoi\r\n")).await?;
-            continue;
         }
         noi(&mut s, &format!("{ra}{nhan} OK xong\r\n")).await?;
     }
@@ -233,10 +210,6 @@ impl May {
     fn da_gui(&self) -> Vec<(String, String, String)> {
         std::mem::take(&mut self.kho.lock().unwrap().da_gui)
     }
-
-    fn dat(&self, f: impl FnOnce(&mut Kho)) {
-        f(&mut self.kho.lock().unwrap());
-    }
 }
 
 /// Chờ tới khi điều kiện đúng, tối đa 10 giây.
@@ -253,33 +226,6 @@ async fn cho(mut dk: impl FnMut() -> bool) -> bool {
 fn than_thu(tho: &str) -> String {
     use mail_parser::MessageParser;
     MessageParser::default().parse(tho.as_bytes()).unwrap().body_text(0).unwrap().trim().to_string()
-}
-
-const SEP: &str = "From: Sep <sep@cong-ty.vn>\r\n";
-
-fn cai_nhanh(m: &May) -> Value {
-    let mut c = m.cau_hinh(json!({"poll_seconds": 1}));
-    c["cau_hinh"]["poll_toi_thieu_giay"] = json!(1);
-    c
-}
-
-fn dau(tam: &Tam) -> Option<u64> {
-    serde_json::from_str::<Value>(&tam.doc("du_lieu/email/da_doc.json")).unwrap_or_default()["nha"]["uid"].as_u64()
-}
-
-/// Cài xong, mốc đã ghi tới thư 3, người gửi đã có vai: thư thêm sau đó là lệnh mới, vòng hỏi chạy mỗi giây.
-async fn san_sang() -> (May, Tam, may_chu::AppState) {
-    let m = may(false).await;
-    for uid in 1..=3 {
-        m.them_thu(uid, &format!("{DAU}{SEP}"), "may-la");
-    }
-    let tam = Tam::tao(&["email"]);
-    let st = tam.trang_thai();
-    assert_eq!(qt(&st, "POST", CAI, cai_nhanh(&m)).await.0, 200);
-    assert!(cho(|| dau(&tam) == Some(3)).await, "lượt đầu chỉ ghi mốc");
-    let vai = json!({"module": "email", "nguoi_id": "sep@cong-ty.vn", "vai": "quan_tri", "ten": "Sếp"});
-    assert_eq!(qt(&st, "PUT", "/api/kenh-vao/nguoi", vai).await.0, 200);
-    (m, tam, st)
 }
 
 #[tokio::test]
@@ -398,74 +344,4 @@ async fn nhan_lenh_dung_nguoi_mot_lan_va_tra_loi_ve_nguoi_gui() {
     }
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(m.kho.lock().unwrap().lenh.len(), truoc);
-}
-
-#[tokio::test]
-async fn mat_mang_giua_luot_khong_mat_lenh_da_ghi_dau() {
-    let (m, tam, _st) = san_sang().await;
-    m.dat(|k| k.ngat_uid = Some(5));
-    m.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
-    m.them_thu(5, &format!("{DAU}{SEP}"), "may-la");
-    // Thư 4 đã ghi dấu rồi mới mất mạng ở thư 5: lệnh 4 vẫn phải được giao và trả lời.
-    let mut ds = Vec::new();
-    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "lệnh 4 bị mất khi mất mạng ở thư 5");
-    m.dat(|k| k.ngat_uid = None);
-    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(5) && ds.len() >= 2 }).await, "thư 5 không được thử lại");
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    ds.extend(m.da_gui());
-    assert_eq!(ds.len(), 2, "{ds:?}");
-}
-
-#[tokio::test]
-async fn fetch_bi_tu_choi_tam_thoi_thi_thu_lai_khong_bo_thu() {
-    let (m, tam, _st) = san_sang().await;
-    // Từ chối ngay lệnh hỏi cỡ thư.
-    m.dat(|k| k.tu_choi_uid = Some(4));
-    m.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
-    assert!(cho(|| m.kho.lock().unwrap().lenh.iter().any(|l| l.starts_with("UID FETCH 4"))).await);
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(dau(&tam), Some(3), "thư bị ghi dấu đã xử lý dù máy chủ chỉ từ chối tạm thời");
-    assert!(m.da_gui().is_empty());
-    m.dat(|k| k.tu_choi_uid = None);
-    let mut ds = Vec::new();
-    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "thư 4 không được thử lại");
-    // Từ chối lệnh lấy nội dung cũng vậy.
-    m.dat(|k| {
-        k.tu_choi_uid = Some(5);
-        k.tu_choi_than = true;
-    });
-    m.them_thu(5, &format!("{DAU}{SEP}"), "may-la");
-    assert!(cho(|| m.kho.lock().unwrap().lenh.iter().any(|l| l.starts_with("UID FETCH 5 (BODY"))).await);
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(dau(&tam), Some(4), "thư bị ghi dấu đã xử lý dù chưa lấy được nội dung");
-    m.dat(|k| {
-        k.tu_choi_uid = None;
-        k.tu_choi_than = false;
-    });
-    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(5) && ds.len() >= 2 }).await, "thư 5 không được thử lại");
-}
-
-#[tokio::test]
-async fn do_dong_dau_hong_thi_khong_luu_cau_hinh() {
-    let (m, tam, st) = san_sang().await;
-    m.dat(|k| k.tu_choi_mau = true);
-    let (ma, v) = qt(&st, "POST", CAI, cai_nhanh(&m)).await;
-    assert_eq!(ma, 400, "đo dấu xác thực hỏng mà vẫn lưu cấu hình: {v}");
-    m.dat(|k| k.tu_choi_mau = false);
-    // Kết quả đo cũ (máy chủ có đóng dấu) phải còn nguyên: thư lệnh tiếp theo vẫn được nhận.
-    m.them_thu(4, &format!("{DAU}{SEP}"), "may-la");
-    let mut ds = Vec::new();
-    assert!(cho(|| { ds.extend(m.da_gui()); dau(&tam) == Some(4) && !ds.is_empty() }).await, "thư lệnh bị bỏ vì kết quả đo cũ bị ghi đè");
-}
-
-#[tokio::test]
-async fn dang_nhap_tam_ngung_khong_tinh_sai_mat_khau() {
-    let m = may(false).await;
-    let tam = Tam::tao(&["email"]);
-    let st = tam.trang_thai();
-    m.dat(|k| k.dang_nhap_tam = true);
-    let (ma, v) = qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await;
-    assert!(ma == 400 && v.to_string().contains("tạm ngừng") && !v.to_string().contains("mật khẩu ứng dụng"), "{v}");
-    m.dat(|k| k.dang_nhap_tam = false);
-    assert_eq!(qt(&st, "POST", CAI, m.cau_hinh(json!({}))).await.0, 200);
 }

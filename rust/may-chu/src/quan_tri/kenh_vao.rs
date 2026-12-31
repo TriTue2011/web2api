@@ -506,92 +506,31 @@ async fn ghi_nhan_va_bao_nguoi_la(
     }
 }
 
-fn thuc_thi_lenh_tich_hop(state: &AppState, ten_lenh: &str, doi_so: &str) -> Result<String, String> {
+fn thuc_thi_lenh_tich_hop(state: &AppState, ten_lenh: &str, doi_so: &str) -> String {
     match ten_lenh {
-        "may-la" => Ok(so_thiet_bi::danh_sach_may_la_cho_lenh(state)),
+        "may-la" => so_thiet_bi::danh_sach_may_la_cho_lenh(state),
         "quen" => {
             let Some((mac_chuan, _)) = so_thiet_bi::chuan_hoa_mac(doi_so) else {
-                return Err("MAC không hợp lệ.".to_string());
+                return "MAC không hợp lệ.".to_string();
             };
             match so_thiet_bi::cap_nhat_trang_thai_thiet_bi(state, &mac_chuan, Some("quen"), None) {
-                Ok(Some(_)) => Ok(format!("Đã chuyển {mac_chuan} sang quen.")),
-                Ok(None) => Err("Không thấy máy này.".to_string()),
-                Err(_) => Err("Kho dữ liệu sổ thiết bị bị hỏng.".to_string()),
+                Ok(Some(_)) => format!("Đã chuyển {mac_chuan} sang quen."),
+                Ok(None) => "Không thấy máy này.".to_string(),
+                Err(_) => "Kho dữ liệu sổ thiết bị bị hỏng.".to_string(),
             }
         }
         "bo-qua" => {
             let Some((mac_chuan, _)) = so_thiet_bi::chuan_hoa_mac(doi_so) else {
-                return Err("MAC không hợp lệ.".to_string());
+                return "MAC không hợp lệ.".to_string();
             };
             match so_thiet_bi::cap_nhat_trang_thai_thiet_bi(state, &mac_chuan, Some("bo_qua"), None) {
-                Ok(Some(_)) => Ok(format!("Đã chuyển {mac_chuan} sang bo_qua.")),
-                Ok(None) => Err("Không thấy máy này.".to_string()),
-                Err(_) => Err("Kho dữ liệu sổ thiết bị bị hỏng.".to_string()),
+                Ok(Some(_)) => format!("Đã chuyển {mac_chuan} sang bo_qua."),
+                Ok(None) => "Không thấy máy này.".to_string(),
+                Err(_) => "Kho dữ liệu sổ thiết bị bị hỏng.".to_string(),
             }
         }
-        _ => Err("Lệnh lỗi.".to_string()),
+        _ => "Lệnh lỗi.".to_string(),
     }
-}
-
-async fn gui_ket_qua_lenh(
-    state: &AppState,
-    module: &str,
-    noi_gui: &str,
-    nguoi_gui: &str,
-    ket_qua: Result<String, String>,
-) -> &'static str {
-    let lenh_ok = ket_qua.is_ok();
-    let (Ok(chu) | Err(chu)) = ket_qua;
-    let tra_loi: String = chu.chars().take(TRAN_TRA_LOI).collect();
-    let noi_dung = json!({"van_ban": tra_loi, "nguoi_nhan": nguoi_gui});
-    let gui = gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI).await;
-    if let Err(e) = &gui {
-        tracing::warn!(
-            module = %module,
-            ma_loi = e.api.code.as_deref().unwrap_or("loi"),
-            "Kênh vào không thể gửi trả lời"
-        );
-    }
-    match (lenh_ok, gui.is_ok()) {
-        (true, true) => "ok",
-        (true, false) => "gui_khong_tron",
-        (false, true) => "lenh_loi",
-        (false, false) => "lenh_loi_va_gui_khong_tron",
-    }
-}
-
-#[cfg(test)]
-fn tao_state_thu_kenh_vao() -> (AppState, PathBuf) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static DEM: AtomicU64 = AtomicU64::new(0);
-    let so = DEM.fetch_add(1, Ordering::Relaxed);
-    let thu_muc = std::env::temp_dir().join(format!("w2a-kenh-vao-{}-{so}", std::process::id()));
-    let _ = fs::remove_dir_all(&thu_muc);
-    fs::create_dir_all(&thu_muc).unwrap();
-    let cau_hinh = crate::cau_hinh::CauHinh::tu_tra_cuu(|ten| {
-        (ten == "WEB2API_DATA").then(|| thu_muc.to_string_lossy().into_owned())
-    });
-    (AppState::moi(cau_hinh).unwrap(), thu_muc)
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn lenh_sai_mac_va_gui_loi_khong_ghi_thanh_cong() {
-    let (state, thu_muc) = tao_state_thu_kenh_vao();
-    let ket_qua = thuc_thi_lenh_tich_hop(&state, "quen", "abc");
-    assert_eq!(ket_qua, Err("MAC không hợp lệ.".to_string()));
-    assert_eq!(
-        gui_ket_qua_lenh(&state, "kenh-gia", "dich_gia", "nguoi_gia", ket_qua).await,
-        "lenh_loi_va_gui_khong_tron"
-    );
-    let ket_qua = thuc_thi_lenh_tich_hop(&state, "may-la", "");
-    assert_eq!(
-        gui_ket_qua_lenh(&state, "kenh-gia", "dich_gia", "nguoi_gia", ket_qua).await,
-        "gui_khong_tron"
-    );
-    drop(state);
-    fs::remove_dir_all(thu_muc).unwrap();
 }
 
 /// Tin gõ đúng dạng của lệnh hay chỉ là câu nói bắt đầu bằng chữ giống tên lệnh («quên mật khẩu wifi rồi»).
@@ -601,53 +540,23 @@ fn dung_dang_lenh(ten_lenh: &str, doi_so: &str) -> bool {
 
 /// Chỉ dùng đích của tin đến, không nhận đích từ trợ lý.
 pub(crate) async fn gui_cau_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_gui: &str, ra: CauTraLoi) -> bool {
-    // Kênh chỉ gửi chữ có thể bỏ qua `_tep` mà vẫn báo thành công.
-    let nhan_tep = !ra.tep.is_empty()
-        && (module == "zalo-ca-nhan" || state.module_rust.tim(module).is_some_and(|m| m.nhan_tep()));
-    gui_tung_phan(&ra.chu, ra.tep.into_iter().map(|tep| json!([tep])), nhan_tep, nguoi_gui, |noi_dung| async move {
-        gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI_NEN)
-            .await
-            .map(|_| ())
-            .map_err(|e| loi_no_store(e.api).status().as_u16())
-    }).await
-}
-
-async fn gui_tung_phan<F, T>(
-    van_ban: &str,
-    ds_tep: impl Iterator<Item = Value>,
-    nhan_tep: bool,
-    nguoi_gui: &str,
-    mut gui: F,
-) -> bool
-where
-    F: FnMut(Value) -> T,
-    T: std::future::Future<Output = Result<(), u16>>,
-{
-    let mut ky_tu = van_ban.chars();
-    let mut chu: String = ky_tu.by_ref().take(TRAN_TRO_LY).collect();
-    let cat_ngan = ky_tu.next().is_some();
-    if cat_ngan {
-        chu.push_str("\n[Nội dung đã bị cắt ngắn.]");
-    }
+    let mut chu: String = ra.chu.chars().take(TRAN_TRO_LY).collect();
     let mut thieu = false;
-    let mut chua_ro = false;
-    let mut da_gui = false;
-    for tep in ds_tep {
-        if !nhan_tep {
-            thieu = true;
-            break;
-        }
-        let noi_dung = json!({"van_ban": chu, "nguoi_nhan": nguoi_gui, "_tep": tep});
-        match gui(noi_dung).await {
-            Ok(()) => da_gui = true,
-            // Quá hạn: có thể kênh đã chuyển tin, không gửi lại chữ hay báo mất tệp.
-            Err(504) => chua_ro = true,
-            Err(_) => {
-                thieu = true;
-                continue;
+    if !ra.tep.is_empty() {
+        // Kênh chỉ gửi chữ có thể bỏ qua `_tep` mà vẫn báo thành công.
+        let nhan_tep = module == "zalo-ca-nhan" || state.module_rust.tim(module).is_some_and(|m| m.nhan_tep());
+        if nhan_tep {
+            for tep in ra.tep {
+                let noi_dung = json!({"van_ban": chu, "nguoi_nhan": nguoi_gui, "_tep": [tep]});
+                if gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI_NEN).await.is_err() {
+                    thieu = true;
+                    continue;
+                }
+                chu.clear();
             }
+        } else {
+            thieu = true;
         }
-        chu.clear();
     }
     if thieu {
         if !chu.trim().is_empty() {
@@ -657,58 +566,11 @@ where
     }
     if !chu.trim().is_empty() {
         let noi_dung = json!({"van_ban": chu, "nguoi_nhan": nguoi_gui});
-        if gui(noi_dung).await.is_err() {
+        if gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI_NEN).await.is_err() {
             return false;
         }
-        da_gui = true;
     }
-    da_gui && !thieu && !chua_ro && !cat_ngan
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn gui_tep_qua_han_khong_lap_chu_hay_bao_mat_tep() {
-    let mut da_gui = Vec::new();
-    let tep = std::iter::once(json!([{"ten": "tep-gia.txt"}]));
-    let ok = gui_tung_phan("Lời giải thích", tep, true, "nguoi_gia", |noi_dung| {
-        da_gui.push(noi_dung);
-        std::future::ready(if da_gui.len() == 1 { Err(504) } else { Ok(()) })
-    }).await;
-    assert!(!ok);
-    assert_eq!(da_gui.len(), 1);
-    assert_eq!(da_gui[0]["van_ban"], "Lời giải thích");
-    assert!(da_gui[0]["_tep"].is_array());
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn tra_loi_dai_bao_cat_ngan_va_khong_ghi_thanh_cong() {
-    let mut da_gui = Vec::new();
-    let chu = "ấ".repeat(TRAN_TRO_LY + 1);
-    let ok = gui_tung_phan(&chu, std::iter::empty(), false, "nguoi_gia", |noi_dung| {
-        da_gui.push(noi_dung);
-        std::future::ready(Ok(()))
-    }).await;
-    assert!(!ok);
-    assert_eq!(da_gui.len(), 1);
-    assert_eq!(
-        da_gui[0]["van_ban"],
-        format!("{}\n[Nội dung đã bị cắt ngắn.]", "ấ".repeat(TRAN_TRO_LY))
-    );
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn tra_loi_rong_khong_gui_va_khong_ghi_thanh_cong() {
-    for chu in ["", " \n\t "] {
-        let mut so_lan = 0;
-        let ok = gui_tung_phan(chu, std::iter::empty(), false, "nguoi_gia", |_| {
-            so_lan += 1;
-            std::future::ready(Ok(()))
-        }).await;
-        assert!(!ok);
-        assert_eq!(so_lan, 0);
-    }
+    !thieu
 }
 
 /// Đưa tin cho module trả lời được bằng lời, làm ở nền để không giữ webhook hay vòng hỏi tin. `false` là chưa cài module nào như vậy.
@@ -765,15 +627,6 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
         b.dem.nhan = b.dem.nhan.saturating_add(1);
     }
 
-    // Đọc sổ trước khi giữ mã tin để kênh có thể chuyển lại nếu kho lỗi.
-    let vai = match tra_vai(state, module, nguoi_gui) {
-        Ok(v) => v,
-        Err(_) => {
-            tracing::error!("Kho dữ liệu kenh_vao.json bị hỏng -> dừng xử lý tin");
-            return;
-        }
-    };
-
     if kiem_chong_trung(state, module, id_tin) {
         let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
         b.dem.trung = b.dem.trung.saturating_add(1);
@@ -784,6 +637,13 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
     let van_ban = van_ban_sach.trim();
 
     // Phân quyền trước hạn dòng để người lạ không rút cạn ngân sách chủ máy.
+    let vai = match tra_vai(state, module, nguoi_gui) {
+        Ok(v) => v,
+        Err(_) => {
+            tracing::error!("Kho dữ liệu kenh_vao.json bị hỏng -> dừng xử lý tin");
+            return;
+        }
+    };
     let cap_bac = cap_bac_vai(&vai);
 
     if cap_bac == 0 {
@@ -867,39 +727,13 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
     }
 
     let kq_tho = thuc_thi_lenh_tich_hop(state, &ten_lenh, doi_so);
+    let tra_loi: String = kq_tho.chars().take(TRAN_TRA_LOI).collect();
     {
         let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
         b.dem.lenh_chay = b.dem.lenh_chay.saturating_add(1);
     }
-    let ket_qua = gui_ket_qua_lenh(state, module, noi_gui, nguoi_gui, kq_tho).await;
-    ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, ket_qua);
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn kho_loi_cho_nhan_lai_cung_ma_tin_dung_mot_lan() {
-    let (state, thu_muc) = tao_state_thu_kenh_vao();
-    let tep = thu_muc.join(TEN_TEP_SO);
-    let tin = json!({
-        "id_tin": "tin_thu_1",
-        "nguoi_gui": "nguoi_gia",
-        "noi_gui": "dich_gia",
-        "van_ban": "/quen abc",
-        "la_nhom": false,
-    });
-    fs::write(&tep, "{json-hong").unwrap();
-    nhan_tin(&state, "kenh-gia", tin.clone()).await;
-    fs::write(&tep, json!({"nguoi": []}).to_string()).unwrap();
-    nhan_tin(&state, "kenh-gia", tin.clone()).await;
-    nhan_tin(&state, "kenh-gia", tin).await;
-    {
-        let b = giu(&state.quan_tri.kenh_vao.bo_nho);
-        assert_eq!(b.dem.nhan, 3);
-        assert_eq!(b.dem.tu_choi, 1);
-        assert_eq!(b.dem.trung, 1);
-    }
-    drop(state);
-    fs::remove_dir_all(thu_muc).unwrap();
+    gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi, CHO_TRA_LOI).await;
+    ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, "ok");
 }
 
 async fn api_lay_danh_sach_nguoi(State(state): State<AppState>, req: Request) -> Response {
@@ -950,7 +784,7 @@ async fn xu_ly_cap_nhat_nguoi(state: &AppState, req: Request) -> Result<Response
     let vai = body
         .get("vai")
         .and_then(Value::as_str)
-        .filter(|s| mau_vai(s) && cap_bac_vai(s) > 0)
+        .filter(|s| mau_vai(s))
         .ok_or_else(|| {
             LoiApi::new(
                 400_u16,

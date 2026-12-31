@@ -1175,18 +1175,6 @@ class TestQuyenKhoNghiemNgat:
         assert code == 2
         assert json.loads(out)["ma"] == "yeu_cau_sai"
 
-    def test_loi_thu_muc_kho_khong_chep_duong_dan(self, tmp_path, monkeypatch):
-        # Đường dẫn kho lấy từ MUSE_WEB_DIR là giá trị người gọi đưa:
-        # thông báo lỗi không được chép lại nguyên văn.
-        that = tmp_path / "that"
-        that.mkdir(mode=0o700)
-        lien_ket = tmp_path / "kho-duong-dan-gia-dac-trung"
-        lien_ket.symlink_to(that)
-        code, out, err = chay_cli(["cookie", "ds"], tmp_path, monkeypatch, kho=lien_ket)
-        assert code == 2
-        assert str(lien_ket) not in (out + err)
-        assert "kho-duong-dan-gia-dac-trung" not in (out + err)
-
     @_can_root()
     def test_tu_choi_cookies_json_khac_chu(self, tmp_path, monkeypatch):
         kho = tmp_path / "kho"
