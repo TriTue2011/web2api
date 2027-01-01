@@ -501,6 +501,12 @@ struct Luot {
     y_dinh: Option<YDinh>,
     /// Đã xét câu trả lời có hứa suông hay chưa: mỗi lượt chỉ xét một lần.
     da_xet_tra_loi: bool,
+    /// Loại của câu trả lời lượt này để đánh dấu khi ghi (`hong`/`so_lieu`), xem kho::tin_loai.
+    loai_tin: Option<&'static str>,
+    /// Câu trước bị xét CHƯA vì nêu số chưa tra: câu làm lại vẫn nêu số ngoài dữ liệu thì không gửi số đó.
+    cho_so_chua_tra: bool,
+    /// Đã cho AI viết lại một lần vì số không khớp dữ liệu.
+    da_viet_lai_so: bool,
     /// Mã tệp chỉ có nghĩa trong tham số `tep_base64` của lượt này.
     tep: Vec<TepTin>,
     ma_luot: String,
@@ -914,7 +920,7 @@ impl Luot {
                 chu.push((i, Some(v), c));
             }
         }
-        Self { cau: String::new(), y_dinh: None, da_xet_tra_loi: false, cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
+        Self { cau: String::new(), y_dinh: None, da_xet_tra_loi: false, loai_tin: None, cho_so_chua_tra: false, da_viet_lai_so: false, cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
     }
 
     fn ma_tep(&self, so: usize) -> String {
@@ -1062,9 +1068,14 @@ impl Luot {
         self.co_chu_ngoai |= co_chu;
         let ds: Vec<String> = ds
             .iter()
-            .map(|(luc, vai, chu, _)| {
-                let ngay = chrono::DateTime::from_timestamp(*luc, 0).map(|d| d.with_timezone(&NHA).format("%d/%m/%Y").to_string()).unwrap_or_default();
-                format!("{ngay} {}: {}", if vai == "user" { "Người dùng" } else { "Em" }, chu.chars().take(400).collect::<String>())
+            .map(|(luc, vai, chu, _, loai)| {
+                let ngay = chrono::DateTime::from_timestamp(*luc, 0).map(|d| d.with_timezone(&NHA).format("%d/%m/%Y %H:%M").to_string()).unwrap_or_default();
+                let duoi = match loai.as_deref() {
+                    Some("so_lieu") => " (số lúc đó)",
+                    Some("hong") => " (lần đó chưa làm được)",
+                    _ => "",
+                };
+                format!("{ngay} {}: {}{duoi}", if vai == "user" { "Người dùng" } else { "Em" }, chu.chars().take(400).collect::<String>())
             })
             .collect();
         format!("Hội thoại cũ về «{t}»:\n{}", if ds.is_empty() { "không có".into() } else { ds.join("\n") })
@@ -1128,9 +1139,10 @@ impl Luot {
     /// Câu trả lời sau khi đã đọc dữ liệu mà có số không lấy từ đâu (AI tự nghĩ ra hoặc nhớ nhầm) thì không gửi câu đó: gửi nguyên
     /// dữ liệu đã đọc. Nguồn là mọi chữ hệ thống đã đưa AI (`nguon`) cộng dữ liệu đã đọc. Số được làm tròn, và số nguyên không quá số kết quả đã đọc (để đếm), vẫn tính là có nguồn.
     /// Tên model đang chạy (`model`) có số nhưng không phải số liệu: bỏ ra trước khi xét.
-    fn kiem_so(&self, tra_loi: String, model: &str) -> String {
+    /// `None`: câu trả lời có số không có trong dữ liệu đã đọc.
+    fn kiem_so_chung(&self, tra_loi: String, model: &str) -> Option<String> {
         if self.du_lieu.is_empty() {
-            return tra_loi;
+            return Some(tra_loi);
         }
         let nguon: Vec<f64> = std::iter::once(&self.nguon).chain(self.du_lieu.iter().flat_map(|(nhan, chu)| [nhan, chu])).flat_map(|c| cac_so(c)).flatten().map(|x| x.0).collect();
         // Viết n với `le` chữ số thập phân: khớp khi số nguồn làm tròn hay cắt tới `le` chữ số ra đúng n (19.52 → «19,5», 21.6 → «22»).
@@ -1158,12 +1170,28 @@ impl Luot {
         }
         let la: Vec<f64> = cac_so(&xet).into_iter().filter(|cach| !cach.iter().any(|x| co_nguon(*x))).map(|cach| cach[0].0).collect();
         if la.is_empty() {
-            return tra_loi;
+            return Some(tra_loi);
         }
         // Chỉ ghi SỐ LƯỢNG: số trong câu trả lời có thể là dữ liệu riêng (mã, số điện thoại) không được vào nhật ký.
-        tracing::info!(so_luong = la.len(), "tro-ly: câu trả lời có số không có trong dữ liệu, gửi nguyên dữ liệu");
-        let dong: Vec<String> = self.du_lieu.iter().map(|(nhan, chu)| format!("- {nhan}: {chu}")).collect();
+        tracing::info!(so_luong = la.len(), "tro-ly: câu trả lời có số không có trong dữ liệu");
+        None
+    }
+
+    /// Dữ liệu đã đọc để gửi thay câu sai số: kết quả JSON có `trinh_bay` thì gửi chuỗi ấy, không gửi JSON thô.
+    fn du_lieu_trinh_bay(&self) -> String {
+        let dong: Vec<String> = self
+            .du_lieu
+            .iter()
+            .map(|(nhan, chu)| {
+                let bay = serde_json::from_str::<Value>(chu).ok().and_then(|v| v.get("trinh_bay").and_then(Value::as_str).map(str::to_string));
+                format!("- {nhan}: {}", bay.unwrap_or_else(|| chu.clone()))
+            })
+            .collect();
         format!("Dữ liệu em đọc được (gửi nguyên vì câu em định trả lời có số không khớp dữ liệu):\n{}", dong.join("\n"))
+    }
+
+    fn kiem_so(&self, tra_loi: String, model: &str) -> String {
+        self.kiem_so_chung(tra_loi, model).unwrap_or_else(|| self.du_lieu_trinh_bay())
     }
 
     fn ket(&self, loi: &str) -> String {
@@ -1172,6 +1200,17 @@ impl Luot {
         ra.extend(self.danh_sach.iter().map(String::as_str));
         ra.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
     }
+}
+
+#[cfg(test)]
+#[test]
+fn kiem_so_sai_gui_trinh_bay_khong_gui_json() {
+    let mut l = Luot::moi(Vec::new());
+    l.du_lieu.push(("Giá".into(), json!({"trinh_bay": "Giá vàng hôm nay đã đọc được", "gia": 123}).to_string()));
+    assert!(l.kiem_so_chung("Giá là 999".into(), "gia/mot").is_none());
+    let ra = l.kiem_so("Giá là 999".into(), "gia/mot");
+    assert!(ra.contains("Giá vàng hôm nay đã đọc được"), "{ra}");
+    assert!(!ra.contains('{'), "{ra}");
 }
 
 #[cfg(test)]
@@ -1300,6 +1339,16 @@ impl TroLy {
             Ok(None) => return Err(("không còn thiết bị này".into(), false)),
             Err(e) => return Ok(Kq::Hong(e.thong_diep, false)),
         };
+        // Cảm biến không có việc nào mà có trạng thái: gọi việc gì cũng là đọc số đang đo, không phải lỗi việc.
+        if cac_viec(&m).is_empty()
+            && let Some(tt) = m.get("trang_thai").filter(|v| !v.is_null())
+        {
+            let tt = thiet_bi::doc_trang_thai(st, id).await.unwrap_or_else(|| tt.clone());
+            if tt.get("mat_ket_noi") == Some(&Value::Bool(true)) || m.get("mat_ket_noi") == Some(&Value::Bool(true)) {
+                return Ok(Kq::Xong(json!({"mat_ket_noi": true, "thong_diep": "mục đang mất kết nối"}), None));
+            }
+            return Ok(Kq::Xong(tt, None));
+        }
         if !cac_viec(&m).contains(viec) {
             return Err((format!("không có việc «{viec}»; các việc có: {}", cac_viec(&m).join(", ")), true));
         }
@@ -1466,8 +1515,13 @@ impl TroLy {
         ghi["ms"] = json!(luc.elapsed().as_millis() as u64);
         let bay_gio = unix_now_secs();
         let ngoai = ghi["ngoai"].as_bool() == Some(true);
+        // Lượt kết thúc bằng lỗi thì câu trả lời là `hong`, bất kể dấu nào khác.
+        let loai = if ghi["loi"].is_null() { ghi["loai_tin"].as_str().map(str::to_string) } else { Some("hong".into()) };
         let kq = self.kho.them_tin(&ng.khoa, cau_goc, &ra, bay_gio, ngoai).and_then(|tin| {
             ghi["tin"] = json!(tin);
+            if let Some(loai) = &loai {
+                self.kho.ghi_loai_tin(&ng.khoa, tin, loai)?;
+            }
             self.kho.ghi_luot(&ng.khoa, bay_gio, &ghi)
         });
         if let Err(e) = kq {
@@ -1688,6 +1742,15 @@ impl TroLy {
         if l.co_chu_ngoai {
             ghi["ngoai"] = json!(true);
         }
+        // Đánh dấu loại câu trả lời: `hong` thắng; đã đọc dữ liệu mà câu có số khớp dữ liệu/trạng thái đang hiện thì `so_lieu`.
+        // Trạng thái mục đang hiện đã vào `du_lieu` lúc liệt kê khi câu nhắc đúng tên mục.
+        let so_du_lieu: Vec<f64> = l.du_lieu.iter().flat_map(|(nhan, chu)| [nhan.as_str(), chu.as_str()]).flat_map(cac_so).flatten().map(|x| x.0).collect();
+        let co_so_khop = cac_so(&ra.0).into_iter().flatten().any(|(n, _)| so_du_lieu.iter().any(|s| (s - n).abs() < 1e-9));
+        if l.loai_tin == Some("hong") || ra.0.starts_with("Em chưa tra được số này") {
+            ghi["loai_tin"] = json!("hong");
+        } else if !l.du_lieu.is_empty() && co_so_khop {
+            ghi["loai_tin"] = json!("so_lieu");
+        }
         *tep = l.tep;
         ra
     }
@@ -1789,7 +1852,7 @@ impl TroLy {
                 .collect::<Vec<_>>()
                 .join("\n");
             let doc = match giao_thuc::doc(&t.chu) {
-                Ok(lenh) => match self.mot_vong(nha, ng, cau, het, l, lenh, &t.model).await {
+                Ok(lenh) => match self.mot_vong(nha, ng, cau, het, l, lenh, &t.model, vong).await {
                     Ok(chu) => {
                         ghi["viec"] = l.da_lam.iter().map(|v| json!([v.0, v.1])).collect();
                         return (chu, if vong == 1 { l.viec_quen(cau) } else { None });
@@ -1832,9 +1895,9 @@ impl TroLy {
         }
     }
 
-    /// Hỏi riêng model vừa trả lời xem câu soạn có chỉ hứa suông không. Lỗi hay chữ khác «CHƯA» đều coi là đủ, để người dùng
-    /// không mất câu trả lời vì bước xét.
-    async fn xet_tra_loi(&self, nha: &CongNha, model: &str, cau: &str, tra_loi: &str, het: tokio::time::Instant) -> bool {
+    /// Hỏi riêng model vừa trả lời xem câu soạn có chỉ hứa suông, nêu số chưa tra, hay nói không làm được không. Lỗi hay chữ
+    /// lạ đều coi là «ĐỦ», để người dùng không mất câu trả lời vì bước xét.
+    async fn xet_tra_loi(&self, nha: &CongNha, model: &str, cau: &str, tra_loi: &str, het: tokio::time::Instant) -> &'static str {
         let chu = format!(
             "{}\n\nCâu nhắn: «{}»\nCâu trả lời: «{}»",
             giao_thuc::XET_TRA_LOI,
@@ -1844,14 +1907,18 @@ impl TroLy {
         let tin = json!([{"role": "user", "content": chu}]);
         let han = het.min(tokio::time::Instant::now() + std::time::Duration::from_secs(20));
         match tokio::time::timeout_at(han, nha.hoi_ai(&self.id, model, tin)).await {
-            Ok(Ok(t)) => t.chu.trim() == "CHƯA",
-            _ => false,
+            Ok(Ok(t)) => match t.chu.trim() {
+                "CHƯA" => "CHƯA",
+                "KHÔNG" => "KHÔNG",
+                _ => "ĐỦ",
+            },
+            _ => "ĐỦ",
         }
     }
 
     /// Làm theo một khối của AI. `Ok` là câu trả lời cuối; `Err` là kết quả cần đưa AI đọc tiếp.
     #[expect(clippy::too_many_arguments, reason = "một nơi gọi")]
-    async fn mot_vong(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &mut Luot, lenh: Lenh, model: &str) -> Result<String, String> {
+    async fn mot_vong(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &mut Luot, lenh: Lenh, model: &str, vong: usize) -> Result<String, String> {
         let mut doc: Vec<String> = Vec::new();
         let chi_xem = lenh.chi_xem_danh_sach();
         // Xét ý định trước mọi việc ghi của khối, kể cả ghi nhớ và đặt hẹn:
@@ -2066,14 +2133,42 @@ impl TroLy {
         }
         match lenh.tra_loi {
             Some(t) => {
-                // Chưa làm gì mà câu chỉ hứa thì trả lại cho AI một lần để tra thật hoặc nói thẳng chưa làm được.
+                // Chưa làm gì mà câu chỉ hứa hay nêu số chưa tra thì trả lại cho AI một lần để tra thật; nói không làm được thì
+                // câu vẫn gửi như thường, chỉ đánh dấu `hong` để lịch sử lượt sau không giữ nguyên câu đó.
                 if !l.da_xet_tra_loi && l.da_lam.is_empty() && l.dong.is_empty() && l.danh_sach.is_empty() {
                     l.da_xet_tra_loi = true;
-                    if self.xet_tra_loi(nha, model, cau, &t, het).await {
-                        return Err("Câu vừa soạn CHƯA được gửi cho người dùng vì mới chỉ hứa, chưa có kết quả. Cần tra thì đưa \"viec\" hoặc \"tim\" ngay trong khối này. Không tra được thì nói thẳng là chưa làm được, không hẹn.".into());
+                    match self.xet_tra_loi(nha, model, cau, &t, het).await {
+                        "CHƯA" => {
+                            l.cho_so_chua_tra = true;
+                            return Err("Câu vừa soạn CHƯA được gửi cho người dùng vì mới chỉ hứa, chưa có kết quả. Cần tra thì đưa \"viec\" hoặc \"tim\" ngay trong khối này. Không tra được thì nói thẳng là chưa làm được, không hẹn.".into());
+                        }
+                        "KHÔNG" => l.loai_tin = Some("hong"),
+                        _ => {}
                     }
+                } else if l.cho_so_chua_tra {
+                    // Lượt làm lại vẫn nêu số không có trong câu hỏi, bối cảnh hay dữ liệu đã đọc: không gửi số đó.
+                    let nguon_so: Vec<f64> = [cau, l.nguon.as_str()]
+                        .into_iter()
+                        .chain(l.du_lieu.iter().flat_map(|(nhan, chu)| [nhan.as_str(), chu.as_str()]))
+                        .flat_map(cac_so)
+                        .flatten()
+                        .map(|x| x.0)
+                        .collect();
+                    if cac_so(&t).into_iter().flatten().any(|(n, _)| !nguon_so.iter().any(|s| (s - n).abs() < 1e-9)) {
+                        l.loai_tin = Some("hong");
+                        return Ok(l.ket("Em chưa tra được số này nên không dám nói."));
+                    }
+                    l.cho_so_chua_tra = false;
                 }
-                Ok(l.ket(&l.kiem_so(t, &self.model)))
+                match l.kiem_so_chung(t, &self.model) {
+                    Some(s) => Ok(l.ket(&s)),
+                    // Số không khớp: cho viết lại đúng một lần trong số vòng còn lại, vẫn sai hay hết vòng thì gửi `trinh_bay`.
+                    None if vong < VONG && !l.da_viet_lai_so => {
+                        l.da_viet_lai_so = true;
+                        Err("Câu trả lời có số không có trong dữ liệu. Viết lại, chỉ dùng số trong KẾT QUẢ.".into())
+                    }
+                    None => Ok(l.ket(&l.du_lieu_trinh_bay())),
+                }
             }
             None if !l.dong.is_empty() => Ok(l.ket("")),
             None => Err("Khối vừa rồi không có gì để làm. Hãy trả lời người dùng.".into()),
