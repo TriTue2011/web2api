@@ -3294,7 +3294,14 @@ impl TroLy {
         }
         if t.gio.is_none() && t.sau_phut.is_none() {
             if let Some(d) = NHA.timestamp_opt(h.gio_hen(), 0).single() {
-                (t.gio, t.phut, t.kem, t.buoi) = (Some(d.hour()), Some(d.minute()), false, None);
+                // Giờ cũ là giờ tuyệt đối đã rõ: mã hoá kèm buổi để `tinh` không hỏi sáng/tối như giờ người dùng vừa nói mơ hồ.
+                let (gio, buoi) = match d.hour() {
+                    0 => (12, Some(hen::tinh_gio::Buoi::Dem)),
+                    1..=11 => (d.hour(), Some(hen::tinh_gio::Buoi::Sang)),
+                    12 => (12, Some(hen::tinh_gio::Buoi::Trua)),
+                    gio => (gio, None),
+                };
+                (t.gio, t.phut, t.kem, t.buoi) = (Some(gio), Some(d.minute()), false, buoi);
             }
         }
         if t.sau_phut.is_none() {
