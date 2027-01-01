@@ -967,13 +967,13 @@ mod kiem_so_tra_loi {
         tro.hien_danh_sach(&ng, &mut l, giao_thuc::MA_HEN, "Lịch thử", hien, 0);
         let doi = |id| json!({"ma": format!("{}{id}", giao_thuc::MA_HEN), "nhac_truoc": [5, 0]});
         l.cau = "Đổi nhắc đi khám thành nhắc 5 phút trước".into();
-        tro.doi_moc(&ng, &l, doi(ds[0].id).as_object().expect("lệnh đổi"), luc).expect("đổi mục đầu");
+        tro.doi_moc(&ng, &l, doi(ds[0].id).as_object().expect("lệnh đổi"), luc, (0, 1)).expect("đổi mục đầu");
         let moi = tro.kho.cac_hen(&ng.khoa).expect("đọc lại");
         assert_eq!(moi[0].truoc, hen::ma_truoc(&[5, 0]));
         assert_eq!(moi[4].truoc, ds[4].truoc);
         l.cau = "Đổi nhắc 2. Giờ báo trước là 5 phút.".into();
-        assert!(tro.doi_moc(&ng, &l, doi(ds[0].id).as_object().expect("lệnh sai mục"), luc).is_err());
-        tro.doi_moc(&ng, &l, doi(ds[1].id).as_object().expect("lệnh đúng mục"), luc).expect("đổi mục hai");
+        assert!(tro.doi_moc(&ng, &l, doi(ds[0].id).as_object().expect("lệnh sai mục"), luc, (0, 1)).is_err());
+        tro.doi_moc(&ng, &l, doi(ds[1].id).as_object().expect("lệnh đúng mục"), luc, (0, 1)).expect("đổi mục hai");
         drop(tro);
         std::fs::remove_dir_all(thu_muc).expect("dọn kho thử");
     }
@@ -1013,7 +1013,7 @@ mod kiem_so_tra_loi {
             ..Tach::default()
         }]);
         let o = json!({"ma": format!("h{id_cung}")});
-        let dong = tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi"), bay_gio).expect("đổi hằng năm");
+        let dong = tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi"), bay_gio, (0, 1)).expect("đổi hằng năm");
         assert!(dong.contains("30/01/2027") && dong.contains("Trước:"), "{dong}");
         let ds = tro.kho.cac_hen(&ng.khoa).expect("đọc nhắc");
         assert_eq!(ds.len(), 1, "sửa đúng hàng cũ, không thêm hàng");
@@ -1029,7 +1029,7 @@ mod kiem_so_tra_loi {
             ..Tach::default()
         }]);
         let o = json!({"ma": format!("h{id_hop}")});
-        tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi năm"), bay_gio).expect("đổi năm");
+        tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi năm"), bay_gio, (0, 1)).expect("đổi năm");
         let ds = tro.kho.cac_hen(&ng.khoa).expect("đọc nhắc");
         let hop = ds.iter().find(|h| h.id == id_hop).expect("nhắc họp");
         assert_eq!((hop.gio_hen(), hop.noi_dung.as_str()), (luc_gio(2028, 12, 21, 9, 0), "Họp"), "cùng mã, nội dung giữ nguyên");
@@ -1037,15 +1037,78 @@ mod kiem_so_tra_loi {
         l.cau = "đổi sang mười giờ tối".into();
         l.cau_tach = l.cau.clone();
         l.tach_hen = Some(vec![Tach { gio: Some(10), buoi: Some(Buoi::Toi), ..Tach::default() }]);
-        tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi giờ"), bay_gio).expect("đổi giờ");
+        tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi giờ"), bay_gio, (0, 1)).expect("đổi giờ");
         let ds = tro.kho.cac_hen(&ng.khoa).expect("đọc nhắc");
         assert_eq!(ds.iter().find(|h| h.id == id_hop).expect("nhắc họp").gio_hen(), luc_gio(2028, 12, 21, 22, 0), "chỉ giờ đổi");
 
+        // Giờ cũ 00:30 đổi ngày vẫn 00:30 đúng ngày mới, không bị đẩy sang hôm sau.
+        let id_dem = them("Uống thuốc đêm", luc_gio(2027, 1, 10, 0, 30), false);
+        l.cau = "đổi sang ngày mười hai".into();
+        l.cau_tach = l.cau.clone();
+        l.tach_hen = Some(vec![Tach {
+            ngay: Some(Ngay { kieu: KieuNgay::Ngay, ngay: Some(12), thang: Some(1), nam: Some(2027), ..Ngay::default() }),
+            ..Tach::default()
+        }]);
+        let o = json!({"ma": format!("h{id_dem}")});
+        tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi ngày đêm"), bay_gio, (0, 1)).expect("đổi ngày nhắc đêm");
+        let ds = tro.kho.cac_hen(&ng.khoa).expect("đọc nhắc");
+        assert_eq!(ds.iter().find(|h| h.id == id_dem).expect("nhắc đêm").gio_hen(), luc_gio(2027, 1, 12, 0, 30), "00:30 đúng ngày mới");
+
+        // «Ngày 5 tháng sau» với nhắc 21/12/2027: tháng sau là tháng 2/2027, không lấy tháng/năm của nhắc cũ.
+        let id_thang = them("Đóng tiền nhà", luc_gio(2027, 12, 21, 9, 0), false);
+        l.cau = "đổi sang ngày năm tháng sau".into();
+        l.cau_tach = l.cau.clone();
+        l.tach_hen = Some(vec![Tach {
+            ngay: Some(Ngay { kieu: KieuNgay::Ngay, ngay: Some(5), thang_sau: true, ..Ngay::default() }),
+            ..Tach::default()
+        }]);
+        let o = json!({"ma": format!("h{id_thang}")});
+        tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi tháng sau"), bay_gio, (0, 1)).expect("đổi tháng sau");
+        let ds = tro.kho.cac_hen(&ng.khoa).expect("đọc nhắc");
+        assert_eq!(ds.iter().find(|h| h.id == id_thang).expect("nhắc tháng sau").gio_hen(), luc_gio(2027, 2, 5, 9, 0), "ngày 5 tháng sau");
+
+        // Hai nhắc, hai ô tách: mỗi nhắc lấy ô của mình.
+        let id_a = them("Việc A", luc_gio(2027, 3, 10, 9, 0), false);
+        let id_b = them("Việc B", luc_gio(2027, 3, 11, 9, 0), false);
+        l.cau = "đổi hai nhắc".into();
+        l.cau_tach = l.cau.clone();
+        l.tach_hen = Some(vec![
+            Tach { ngay: Some(Ngay { kieu: KieuNgay::Ngay, ngay: Some(15), thang: Some(3), nam: Some(2027), ..Ngay::default() }), ..Tach::default() },
+            Tach { ngay: Some(Ngay { kieu: KieuNgay::Ngay, ngay: Some(20), thang: Some(3), nam: Some(2027), ..Ngay::default() }), ..Tach::default() },
+        ]);
+        let o_a = json!({"ma": format!("h{id_a}")});
+        let o_b = json!({"ma": format!("h{id_b}")});
+        tro.doi_moc(&ng, &l, o_a.as_object().expect("lệnh đổi A"), bay_gio, (0, 2)).expect("đổi A");
+        tro.doi_moc(&ng, &l, o_b.as_object().expect("lệnh đổi B"), bay_gio, (1, 2)).expect("đổi B");
+        let ds = tro.kho.cac_hen(&ng.khoa).expect("đọc nhắc");
+        assert_eq!(ds.iter().find(|h| h.id == id_a).expect("nhắc A").gio_hen(), luc_gio(2027, 3, 15, 9, 0), "A lấy ô thứ nhất");
+        assert_eq!(ds.iter().find(|h| h.id == id_b).expect("nhắc B").gio_hen(), luc_gio(2027, 3, 20, 9, 0), "B lấy ô thứ hai");
+
+        // Nhắc hằng tuần thứ Hai mà chỉ nói «đổi sang thứ 4», không nói lặp: hỏi lại, kho không đổi.
+        let h_tuan = kho::Hen {
+            id: 0, nguoi: ng.khoa.clone(), module: "kenh-thu".into(), ma_nguoi: "muc-thu".into(),
+            noi_gui: "noi-thu".into(), noi_dung: "Họp tuần".into(), luc_toi: luc_gio(2027, 1, 4, 9, 0), gio: luc_gio(2027, 1, 4, 9, 0),
+            truoc: hen::ma_truoc(&[0]), lap: "tuan:2".into(), viec: String::new(), am: false,
+        };
+        let id_tuan = tro.kho.them_hen(&h_tuan, bay_gio).expect("ghi nhắc tuần").expect("mã nhắc tuần");
+        l.cau = "đổi sang thứ tư".into();
+        l.cau_tach = l.cau.clone();
+        l.tach_hen = Some(vec![Tach {
+            ngay: Some(Ngay { kieu: KieuNgay::Thu, thu: Some(4), ..Ngay::default() }),
+            ..Tach::default()
+        }]);
+        let o = json!({"ma": format!("h{id_tuan}")});
+        let loi = tro.doi_moc(&ng, &l, o.as_object().expect("lệnh đổi thứ"), bay_gio, (0, 1)).expect_err("nhắc lặp đổi ngày phải hỏi");
+        assert!(loi.contains("đang lặp"), "{loi}");
+        let ds = tro.kho.cac_hen(&ng.khoa).expect("đọc nhắc");
+        let tuan = ds.iter().find(|h| h.id == id_tuan).expect("nhắc tuần");
+        assert_eq!((tuan.gio_hen(), tuan.lap.as_str()), (luc_gio(2027, 1, 4, 9, 0), "tuan:2"), "kho không đổi");
+
         // Người khác không sửa được nhắc này; nhiều nhắc mà không nói cái nào thì hỏi.
         let ng_khac = tro.nguoi("kenh-thu", "muc-khac", "quan_tri").expect("người khác");
-        assert!(tro.doi_moc(&ng_khac, &l, o.as_object().expect("lệnh người khác"), bay_gio).is_err());
+        assert!(tro.doi_moc(&ng_khac, &l, o.as_object().expect("lệnh người khác"), bay_gio, (0, 1)).is_err());
         let o_rong = json!({"ma": ""});
-        assert!(tro.doi_moc(&ng, &l, o_rong.as_object().expect("lệnh thiếu mã"), bay_gio).unwrap_err().contains("nhắc nào"));
+        assert!(tro.doi_moc(&ng, &l, o_rong.as_object().expect("lệnh thiếu mã"), bay_gio, (0, 1)).unwrap_err().contains("nhắc nào"));
         drop(tro);
         std::fs::remove_dir_all(thu_muc).expect("dọn kho thử");
     }
@@ -3189,8 +3252,19 @@ impl TroLy {
         if l.da_doc_ngoai && !lenh.doi_hen.is_empty() {
             doc.push("Không đổi nhắc sau khi đã đọc dữ liệu từ ngoài; người dùng cần nhắn riêng nhắc muốn đổi.".into());
         }
-        for o in lenh.doi_hen.iter().take(if l.da_doc_ngoai { 0 } else { 10 }) {
-            match self.doi_moc(ng, l, o, bay_gio) {
+        for (thu, o) in lenh.doi_hen.iter().enumerate().take(if l.da_doc_ngoai { 0 } else { 10 }) {
+            // Vừa đặt nhắc mới trong cùng tin: các ô đã tách là của nhắc mới, đổi ngày/giờ theo đó là đổi nhầm.
+            // Chỉ đổi được mốc nhắc trước khi lệnh kèm `nhac_truoc`, và khi ấy cũng không lấy ô tách.
+            if !lenh.hen.is_empty() && o.get("nhac_truoc").is_none_or(Value::is_null) {
+                doc.push("Nhắc chưa đổi: trong tin này vừa đặt nhắc mới, nhắn riêng nhắc muốn đổi giúp em.".into());
+                continue;
+            }
+            let tach_cu = if lenh.hen.is_empty() { None } else { l.tach_hen.take() };
+            let kq = self.doi_moc(ng, l, o, bay_gio, (thu, lenh.doi_hen.len()));
+            if tach_cu.is_some() {
+                l.tach_hen = tach_cu;
+            }
+            match kq {
                 Ok(dong) => l.bao(dong),
                 Err(e) => doc.push(format!("Nhắc chưa đổi: {e}.")),
             }
@@ -3251,7 +3325,7 @@ impl TroLy {
 
     /// Đổi một nhắc đã đặt: chỉ mốc nhắc trước thì như cũ; đổi ngày, giờ, nội dung hay lặp thì lấy ô đã tách,
     /// ô nào null giữ của nhắc cũ rồi tính mốc mới bằng `tinh`. Chỉ sửa nhắc của chính người đang nhắn.
-    fn doi_moc(&self, ng: &Nguoi, l: &Luot, o: &Map<String, Value>, bay_gio: i64) -> Result<String, String> {
+    fn doi_moc(&self, ng: &Nguoi, l: &Luot, o: &Map<String, Value>, bay_gio: i64, (thu, tong): (usize, usize)) -> Result<String, String> {
         let ma = o.get("ma").map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
         let ds = self.kho.cac_hen(&ng.khoa)?;
         let id = if ma.trim().is_empty() {
@@ -3265,7 +3339,14 @@ impl TroLy {
             self.tro_muc(ng, l, &ma, giao_thuc::MA_HEN, false)?
         };
         let mut h = ds.into_iter().find(|h| h.id == id).ok_or_else(|| format!("không có nhắc {ma}"))?;
-        let tach = l.tach_hen.as_ref().and_then(|ds| ds.first()).filter(|t| {
+        // Một ô tách áp cho mọi nhắc («dời cả hai sang mai»); số ô bằng số nhắc thì lấy ô của nhắc này; còn lại không đoán.
+        let o_tach = match l.tach_hen.as_deref() {
+            None | Some([]) => None,
+            Some([t]) => Some(t),
+            Some(ds) if ds.len() == tong => ds.get(thu),
+            Some(_) => return Err("nói giúp em từng nhắc một để khỏi đổi nhầm ạ".into()),
+        };
+        let tach = o_tach.filter(|t| {
             t.gio.is_some()
                 || t.ngay.is_some()
                 || t.lap.is_some()
@@ -3292,16 +3373,15 @@ impl TroLy {
         if !h.viec.is_empty() || t.noi_dung.as_deref().is_none_or(|s| s.trim().is_empty()) {
             t.noi_dung = Some(h.noi_dung.clone());
         }
+        // Nhắc đang lặp mà chỉ nói ngày khác, không nói lặp: giữ luật cũ thì lần đầu một ngày, các lần sau lại ngày cũ.
+        if hen::tu_ma(&h.lap) != hen::Lap::Mot && t.lap.is_none() && t.sau_phut.is_none() && t.ngay.as_ref().is_some_and(|n| !n.nhu_truoc) {
+            return Err(format!("nhắc này đang lặp {}; anh muốn đổi cách lặp hay chỉ nhắc một lần ngày đó ạ", hen::ta_lap(&hen::tu_ma(&h.lap))));
+        }
         if t.gio.is_none() && t.sau_phut.is_none() {
             if let Some(d) = NHA.timestamp_opt(h.gio_hen(), 0).single() {
-                // Giờ cũ là giờ tuyệt đối đã rõ: mã hoá kèm buổi để `tinh` không hỏi sáng/tối như giờ người dùng vừa nói mơ hồ.
-                let (gio, buoi) = match d.hour() {
-                    0 => (12, Some(hen::tinh_gio::Buoi::Dem)),
-                    1..=11 => (d.hour(), Some(hen::tinh_gio::Buoi::Sang)),
-                    12 => (12, Some(hen::tinh_gio::Buoi::Trua)),
-                    gio => (gio, None),
-                };
-                (t.gio, t.phut, t.kem, t.buoi) = (Some(gio), Some(d.minute()), false, buoi);
+                // Giờ cũ là giờ tuyệt đối đã rõ: kèm buổi sáng thì `phut_buoi` trả đúng giờ đồng hồ cho cả 0–23,
+                // không hỏi sáng/tối như giờ người dùng vừa nói mơ hồ, cũng không đẩy 0 giờ sang hôm sau.
+                (t.gio, t.phut, t.kem, t.buoi) = (Some(d.hour()), Some(d.minute()), false, Some(hen::tinh_gio::Buoi::Sang));
             }
         }
         if t.sau_phut.is_none() {
@@ -3313,15 +3393,19 @@ impl TroLy {
                         if n.ngay.is_none() {
                             n.ngay = cu_ngay.ngay;
                         }
-                        if n.thang.is_none() {
+                        // Chỉ tháng vừa điền từ nhắc cũ mới kéo theo năm và nhuận của nhắc cũ: người dùng nói tháng
+                        // mà không nói năm («ngày 5 tháng sau», «5/2») thì để `tinh` chọn lần tới gần nhất.
+                        if n.thang.is_none() && !n.thang_sau {
                             n.thang = cu_ngay.thang;
+                            n.nhuan = cu_ngay.nhuan;
+                            if n.nam.is_none() {
+                                n.nam = cu_ngay.nam;
+                            }
                         }
-                        if n.nam.is_none() && !n.thang_sau && !n.tuan_sau {
-                            n.nam = cu_ngay.nam;
+                        // «Mai», «thứ 4» không mang dấu âm của nhắc cũ.
+                        if n.am.is_none() {
+                            n.am = cu_ngay.am;
                         }
-                    }
-                    if n.am.is_none() {
-                        n.am = cu_ngay.am;
                     }
                 }
             }
