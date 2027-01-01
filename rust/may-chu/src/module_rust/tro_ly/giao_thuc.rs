@@ -39,12 +39,6 @@ Trả lời THIẾU khi dữ liệu không nói gì tới điều được hỏi
 Trả lời ĐÚNG khi câu trả lời khớp dữ liệu hoặc suy ra được chắc chắn từ dữ liệu, không đòi dữ liệu viết sẵn đúng câu ấy (cả tháng bằng 0 thì hôm nay cũng bằng 0; có đủ từng mức mà không mức nào bằng 0 thì là không cái nào hết), chỉ đổi đơn vị hay cộng trừ nhân chia từ dữ liệu, «năm nay» và «năm ngoái» tính đúng theo ngày hôm nay ghi dưới đây, hoặc câu trả lời nói thẳng là chưa tra được hay dữ liệu không có mà không nêu đáp án thay thế.
 Dòng đầu chỉ ghi ĐÚNG, SAI hoặc THIẾU. Nếu SAI hay THIẾU, dòng hai ghi ngắn lý do."#;
 
-pub(super) const CHON_DO: &str = r#"Câu dưới đây hỏi hoặc nhờ làm việc với đồ trong nhà. Chọn đồ cần xem để trả lời hay làm đúng câu đó.
-"khu": các phòng mà câu nói tới, chép đúng trong: {khu}. Câu không nói phòng nào thì để [].
-"loai": các loại đồ cần xem, chép đúng trong: {loai}. Nghĩ xem số đo nào trả lời được câu, không dò chữ giống nhau. Chỉ chọn loại cần, ít nhất một loại.
-Chỉ trả JSON {"khu":[],"loai":[]}.
-Câu: «{cau}»"#;
-
 pub(super) const LOAI: &str = r#"Xếp câu nhắn vào một loại. Không trả lời câu đó.
 A: chào hỏi, trò chuyện, chuyện cười, hỏi về em, phép tính một bước, sự thật phổ thông trả lời đủ trong một hai câu.
 B: phải giải nhiều bước, tính lãi hay trả góp, chứng minh, viết hay sửa mã, dò lỗi kỹ thuật, tư vấn luật, sức khoẻ, thuốc, tiền bạc, so sánh, phân tích, soạn đơn thư hay bài viết.

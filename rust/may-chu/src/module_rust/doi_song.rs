@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::chi_duong::{ChiDuong, PHUONG_TIEN};
+use super::may_tinh;
 use super::cong_nha::CongNha;
 use super::kho_tep::KhoTep;
 use super::{BoiCanh, BoxFuture, ModuleRust, sach};
@@ -564,6 +565,7 @@ impl Than {
                 let co = self.kho.sua(|k| k.remove(&sach(chu("ban_tin"), 60)).is_some())?;
                 if co { Ok(json!({"ok": true})) } else { Err("Không có bản tin tên này.".into()) }
             }
+            ("may_tinh", v) => may_tinh::lam(v, ts).unwrap_or_else(|| Err("Không có hành động này.".into())),
             _ => Err("Không có hành động này.".into()),
         }
     }
@@ -590,6 +592,21 @@ impl Than {
             hd("danh_sach", "Các bản tin và mục đang chờ", true, json!({}), &[]),
             hd("xoa", "Xoá bản tin cùng các mục đang chờ", true, json!({"ban_tin": ten}), &["ban_tin"]),
         ]))];
+        let tien = |mo_ta: &str| json!({"type": "number", "minimum": 0, "maximum": 1000000000000000i64, "description": mo_ta});
+        let lai = json!({"type": "number", "minimum": 0, "maximum": 1000, "description": "Lãi phần trăm mỗi năm, ví dụ 30 là 30%/năm"});
+        let thang = json!({"type": "integer", "minimum": 1, "maximum": 600, "description": "Số tháng"});
+        ra.push(muc("may_tinh", "Máy tính", "doc", json!([
+            hd("tinh", "Tính một biểu thức số", false, json!({"bieu_thuc": {"type": "string", "minLength": 1, "maxLength": 300,
+                "description": "Ví dụ (1500000+250000)*3, 15% * 200, 2^10. Dấu chấm là phần thập phân, không viết dấu ngăn nghìn"}}), &["bieu_thuc"]),
+            hd("tra_no", "Trả nợ góp đều hằng tháng, lãi tính trên dư nợ còn lại", false, json!({
+                "so_no": tien("Số nợ ban đầu"), "lai_phan_tram_nam": lai.clone(),
+                "tra_moi_thang": tien("Khoản trả mỗi tháng, chọn một trong hai cách này"),
+                "so_thang": thang.clone()}), &["so_no", "lai_phan_tram_nam"]),
+            hd("tich_luy", "Tiền gửi hay góp hằng tháng lãi kép thành bao nhiêu, hoặc bao lâu đủ số cần", false, json!({
+                "von_dau": tien("Vốn ban đầu, mặc định 0"), "gop_moi_thang": tien("Khoản góp cuối mỗi tháng, mặc định 0"),
+                "lai_phan_tram_nam": lai, "so_thang": thang,
+                "muc_tieu": tien("Số tiền cần đạt, chọn một trong hai cách này")}), &["lai_phan_tram_nam"]),
+        ])));
         if self.duong.is_some() {
             ra.push(muc("chi_duong", "Chỉ đường và tìm địa điểm", "doc", json!([
                 hd("tim_duong", "Đường đi giữa hai nơi: quãng đường, thời gian, từng bước, link Google Maps", false, json!({
@@ -638,6 +655,7 @@ impl NguonThucThe for DoiSong {
             let mot = |id: String| {
                 let gia_tri = match id.strip_prefix(&self.0.tien_to)? {
                     ".chi_duong" => "san_sang".to_string(),
+                    ".may_tinh" => "san_sang".to_string(),
                     ".tin_tuc" => format!("{} mục đang chờ", self.0.kho.doc().ok()?.values().map(|n| n.cho.len()).sum::<usize>()),
                     _ => return None,
                 };

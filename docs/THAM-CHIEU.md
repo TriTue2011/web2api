@@ -4168,6 +4168,7 @@ SHA; hạng là lời khai của tác giả).
   (chỉ khi người dùng dán link ghim Maps rút gọn: giải chuyển hướng, đích cuối phải
   vẫn là máy chủ Google). Khớp `tai_nguyen.mang_ra` trong manifest.
 - RAM/đĩa thêm: chưa đo (ghi «chưa đo»).
+- Máy tính (`tienich.may_tinh`, mức đọc): `tinh` tính biểu thức số, `tra_no` trả nợ góp đều hằng tháng, `tich_luy` tích luỹ lãi kép; tính thuần trong máy, không mạng và không phụ thuộc `bat_tim_duong`.
 
 **Cách cài.**
 
