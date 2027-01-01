@@ -128,7 +128,16 @@ fn cung_khop(cau: &str, truoc: &str, muc: &[Muc], chon: usize, viec: &str) -> Ve
 /// Các mục khác còn phải hỏi: rỗng khi không có mục nào cùng khớp, hoặc mọi mục cùng khớp đều đã được chọn trong cùng khối.
 /// `TroLy::mo_ho` đi qua đúng hàm này nên bài test dưới đây đỏ khi quyết định hỏi lại bị đổi.
 fn khac_can_hoi(cau: &str, truoc: &str, muc: &[Muc], chon: usize, viec: &str, da_chon: impl Fn(&usize) -> bool) -> Vec<usize> {
-    let khac = cung_khop(cau, truoc, muc, chon, viec);
+    let mut khac = cung_khop(cau, truoc, muc, chon, viec);
+    // AI chọn cả nhóm mà chừa đúng mục câu gọi tên rõ hơn («tắt đèn phòng khách trừ đèn trần»): mục ấy bị loại ra, không phải còn mơ hồ.
+    if khac.iter().any(&da_chon) {
+        let tu = |i: usize| chu(&muc[i], &["ten", "khu", "nhom"]);
+        let ro_hon = |i: usize| {
+            let (kia, nay) = (tu(i), tu(chon));
+            tach_tu_dau(cau).iter().any(|x| kia.iter().any(|t| khop(x, t) >= 1.0) && !nay.iter().any(|t| khop(x, t) >= 1.0))
+        };
+        khac.retain(|i| da_chon(i) || !ro_hon(*i));
+    }
     if khac.iter().all(da_chon) { Vec::new() } else { khac }
 }
 
@@ -222,6 +231,19 @@ mod tests {
         // Đèn khác thì có, kịch bản tên dài và công cụ thì không.
         let den = k("bật đèn", 2);
         assert!(den.contains(&0) && den.contains(&7) && !den.contains(&6) && !den.contains(&8), "{den:?}");
+    }
+
+    #[test]
+    fn tru_mot_den_thi_khong_hoi_lai() {
+        let mut m = vec![nha()[4].clone(); 3];
+        m[1].insert("ten".into(), json!("Đèn cửa sổ"));
+        m[2].insert("ten".into(), json!("Đèn tủ lạnh"));
+        for chon in [1, 2] {
+            let khac = khac_can_hoi("tắt đèn phòng khách trừ đèn trần", "", &m, chon, "bat", |i| [1, 2].contains(i));
+            assert!(khac.is_empty(), "đèn trần được gọi tên để chừa ra: {khac:?}");
+        }
+        // Chỉ chọn một mục thì vẫn hỏi: câu gọi rõ mục kia.
+        assert!(!khac_can_hoi("tắt đèn trần phòng khách", "", &m, 1, "bat", |i| *i == 1).is_empty());
     }
 
     #[test]

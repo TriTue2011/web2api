@@ -112,6 +112,16 @@ impl CongNha {
         kenh_vao::tra_vai(&self.0, module, nguoi).map_err(|e| e.thong_diep)
     }
 
+    /// Vai lúc này của người gọi từ web (`quan_tri` là khoá quản trị, `nguoi_dung:<id>` là tài khoản). Tài khoản đã xoá, bị tắt hay không
+    /// còn là quản trị thì vai rỗng: việc họ hẹn từ trước không được chạy bằng quyền cũ.
+    pub(super) fn vai_web(&self, nguoi: &str) -> Result<String, String> {
+        let con = match nguoi.strip_prefix("nguoi_dung:") {
+            Some(id) => self.0.kho_web.tim_id(id).map_err(|e| e.thong_diep)?.is_some_and(|u| u.admin_bat()),
+            None => nguoi == "quan_tri",
+        };
+        Ok(if con { "quan_tri".into() } else { String::new() })
+    }
+
     /// Gửi riêng cho một người, về đúng nơi người đó đã nhắn. Nơi gọi phải lấy `noi_gui` và `nguoi` từ tin người đó gửi, không
     /// từ chữ của AI. Lỗi nói rõ có chắc tin chưa đi để nơi gọi biết gửi lại có sinh tin đôi không.
     pub async fn gui_nguoi(&self, module: &str, noi_gui: &str, nguoi: &str, van_ban: &str) -> Result<(), LoiGui> {
