@@ -35,6 +35,14 @@
       "mo_ta": "Model dùng để trả lời, đúng dạng trong danh sách model. Để trống thì máy chủ tự chọn và tự đổi khi hỏng."
     },
     {
+      "khoa": "model_phu",
+      "nhan": "Model hỏi thêm",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": null,
+      "mo_ta": "AI hỏi thêm khi gặp câu khó: một model hoặc một combo, dạng `combo/<tên>` (combo bình đẳng thì tự đổi khi hỏng). Để trống thì không hỏi ra ngoài."
+    },
+    {
       "khoa": "loi_dan",
       "nhan": "Dặn riêng",
       "kieu": "chuoi",

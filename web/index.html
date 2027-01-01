@@ -1,63 +1,96 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>web2api</title>
-<link rel="stylesheet" href="./khung.css">
-<script src="./khung.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nhà thông minh</title>
+<link rel="stylesheet" href="./moi/mau.css">
+<script src="./moi/mau.js"></script>
+<script src="./khung.js" defer></script>
+<link rel="modulepreload" href="./moi/chinh.js">
+<link rel="modulepreload" href="./moi/bo-phan.js">
+<style>
+/* Chữ chờ nằm sẵn trong trang, không cần tệp nào khác: mạng rớt gói thì vẫn có chữ và nút tải lại thay vì màn trắng. */
+#cho-tai{position:fixed;inset:0;z-index:9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;font:18px/1.5 system-ui,sans-serif;background:var(--nen);color:var(--chu)}
+#cho-tai:has(~ [data-trang] > *){display:none}
+#cho-tai p{margin:0}
+#cho-tai .cham{display:flex;flex-direction:column;align-items:center;gap:16px;visibility:hidden;animation:cho-tai-cham 1ms 10s forwards!important}
+#cho-tai a{display:flex;align-items:center;min-height:44px;padding:0 24px;border:1px solid currentColor;border-radius:12px;color:inherit;text-decoration:none}
+@keyframes cho-tai-cham{to{visibility:visible}}
+</style>
 </head>
 <body>
-<!-- Địa chỉ gốc «/»: kiểm tra thiết lập ban đầu (chưa có admin → Thiết lập), kiểm tra phiên
-     (chưa đăng nhập → Đăng nhập), đã đăng nhập → trang đầu theo tính năng đang có. -->
-<main class="goc" style="align-items:center;justify-content:center;padding:24px;box-sizing:border-box">
-<p role="status" id="tt">Đang mở web2api… Nếu trang không tự chuyển, mở <a href="Dang-nhap.dc.html">Đăng nhập</a>.</p>
-</main>
-<script>
-(async () => {
-  try {
-    const resTl = await fetch('api/thiet-lap', { cache: 'no-store' });
-    if (resTl.ok) {
-      const jTl = await resTl.json();
-      if (jTl && jTl.can_thiet_lap) {
-        location.replace('Thiet-lap.dc.html');
-        return;
-      }
-    }
-  } catch (e) {
-    // Tiếp tục kiểm tra phiên
-  }
+<div id="cho-tai" role="status">
+<p>Đang tải…</p>
+<div class="cham"><p>Mạng đang chậm, trang chưa tải xong.</p><a href="">Tải lại</a></div>
+</div>
+<div id="dang-nhap" data-trang></div>
+<div id="ung-dung" data-trang></div>
+<!-- Cả web nằm trong một trang: đăng nhập và mọi mục, đổi chỗ không nạp lại. Tệp kiểu của hai phần cùng đặt luật cho html, body, input nên
+     chỉ bật một phần một lúc; media="not all" cho tải sẵn mà không áp dụng và không chặn chữ chờ. -->
+<link rel="stylesheet" href="./moi/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/tro-ly/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/nha/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/camera/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/nhac/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/doi-song/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/ai/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/ai/kieu-2.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/mang/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/kenh/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/he-thong/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/he-thong/kieu-2.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/he-thong/kieu-3.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/tong-quan/kieu.css" media="not all" data-phan="ung-dung">
+<link rel="stylesheet" href="./moi/dang-nhap/kieu.css" media="not all" data-phan="dang-nhap">
+<script type="module">
+const K = window.Khung, $ = (s) => document.querySelector(s);
+const KHO_MAN = $('meta[name=viewport]').content;
 
+async function batKieu(phan) {
+  await Promise.all([...document.querySelectorAll('link[data-phan]')].map((l) => {
+    if (l.dataset.phan !== phan) { l.media = 'not all'; return null; }
+    const xong = l.sheet ? null : new Promise((r) => { l.onload = r; l.onerror = r; setTimeout(r, 8000); }); // tệp hỏng thì vẫn mở trang
+    l.media = 'all';
+    return xong;
+  }));
+}
+
+async function moUngDung() {
+  await batKieu('ung-dung');
+  $('#dang-nhap')?.remove();
+  $('meta[name=viewport]').content = KHO_MAN;
+  document.title = 'Nhà thông minh';
+  await import('./moi/chinh.js');
+}
+
+async function moDangNhap() {
+  $('meta[name=viewport]').content = KHO_MAN + ', interactive-widget=resizes-content';
+  document.title = 'Đăng nhập · Nhà thông minh';
+  await batKieu('dang-nhap');
+  const { daVao } = await import('./moi/dang-nhap/chinh.js');
+  await daVao;
+  await moUngDung();
+}
+
+async function canThietLap() {
   try {
-    const tn = await Khung.taiTinhNang();
-    location.replace(Khung.trangDau(tn));
-  } catch (err) {
-    if (err && err.ma === 401) {
-      location.replace('Dang-nhap.dc.html');
-    } else if (err && err.ma === 403) {
-      // 403 = đã đăng nhập nhưng không phải quản trị: đưa tới trang tự phục vụ (khoá/mật khẩu của chính mình).
-      location.replace('He-thong-Bao-mat.dc.html');
-    } else if (err && err.ma === 501 && err.code === 'not_yet_ported') {
-      // Phiên quản trị đã được kiểm tra. Trang Hệ thống có thể mở khi danh mục tính năng chưa sẵn sàng.
-      location.replace('He-thong.dc.html');
-    } else {
-      // Lỗi tạm (500, 503, 429, đứt mạng...): ở lại trang «/», hiện thông báo kèm nút «Thử lại»
-      const tt = document.getElementById('tt');
-      if (tt) {
-        tt.setAttribute('role', 'alert');
-        tt.textContent = '';
-        const msg = document.createElement('span');
-        msg.textContent = (err && err.message) || 'Không thể kết nối máy chủ.';
-        const btn = document.createElement('button');
-        btn.textContent = 'Thử lại';
-        btn.onclick = () => location.reload();
-        btn.style.marginLeft = '12px';
-        tt.appendChild(msg);
-        tt.appendChild(btn);
-      }
-    }
-  }
-})();
+    const r = await fetch('api/thiet-lap', { cache: 'no-store' });
+    return r.ok && !!(await r.json())?.can_thiet_lap;
+  } catch { return false; }
+}
+
+// Người không phải quản trị mở trang đầu thì tới trang khoá và mật khẩu của chính mình, như trước.
+async function chiTuPhucVu(toi) {
+  if (toi.vai === 'admin' || location.hash) return false;
+  try { await K.taiTinhNang(); return false; } catch (e) { return e?.ma === 403; }
+}
+
+const [thietLap, phien] = await Promise.all([canThietLap(), K.napToi().then((toi) => ({ toi }), (loi) => ({ loi }))]);
+if (thietLap) location.replace('Thiet-lap.dc.html');
+else if (!phien.loi && !phien.toi) await moDangNhap();
+else if (phien.toi && await chiTuPhucVu(phien.toi)) location.replace('He-thong-Bao-mat.dc.html');
+else await moUngDung(); // không hỏi được phiên thì trang tự báo lỗi kèm nút Thử lại
 </script>
 </body>
 </html>
