@@ -191,7 +191,7 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
     // Quên ngoặc mở mà còn ngoặc đóng («"hoi": "…"}») thì chỉ thêm ngoặc mở.
     let tran = chu.trim();
     let boc = tran.starts_with('"').then(|| format!("{{{tran}}}"));
-    let mo = (tran.starts_with('"') && tran.ends_with('}')).then(|| format!("{{{tran}"));
+    let mo = tran.starts_with('"').then(|| format!("{{{tran}"));
     let Some(o) = boc
         .as_deref()
         .and_then(|s| khoi_json(s, &KHOA))
@@ -201,7 +201,7 @@ pub(super) fn doc(chu: &str) -> Result<Lenh, ()> {
         // Đầu câu là «"<khoá>":» mà đọc không ra thì là khối viết hỏng, không gửi nguyên khuôn cho người dùng.
         let khoa_dau = KHOA.iter().any(|k| {
             tran.strip_prefix(&format!("\"{k}\""))
-                .is_some_and(|s| s.trim_start_matches([' ', '\t']).starts_with(':'))
+                .is_some_and(|s| s.trim_start().starts_with(':'))
         });
         let hong = khoa_dau || (chu.contains('{') && KHOA.iter().any(|k| chu.contains(&format!("\"{k}\""))));
         return if hong { Err(()) } else { Ok(Lenh { tra_loi: Some(chu.trim().to_string()), ..Lenh::default() }) };
@@ -498,6 +498,10 @@ mod tests {
         // Đứt giữa chừng thì để AI viết lại, không gửi nguyên khuôn.
         assert!(doc(r#""tra_loi": "Dạ xong"#).is_err());
         assert!(doc(r#""tra_loi" : "Dạ"#).is_err());
+        // Khoảng trắng nào trước dấu hai chấm cũng vẫn là khuôn đứt.
+        assert!(doc("\"tra_loi\"\n: \"Dạ").is_err());
+        // Thiếu ngoặc mở mà có lời kết sau ngoặc đóng vẫn đọc được.
+        assert_eq!(doc("\"tra_loi\": \"Dạ xong\"}\nAnh cần gì nữa không ạ?").unwrap().tra_loi.as_deref(), Some("Dạ xong"));
         // Câu thường mở đầu bằng chữ trong ngoặc kép vẫn là lời đáp.
         assert_eq!(doc("\"Đèn bàn\" đang bật ạ.").unwrap().tra_loi.as_deref(), Some("\"Đèn bàn\" đang bật ạ."));
     }

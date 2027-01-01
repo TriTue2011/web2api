@@ -1488,7 +1488,7 @@ async fn nhac_hen_ve_dung_nguoi_dung_noi_khong_theo_chu_ai() {
     // Đường hỏi trên web không có nơi để nhắc về.
     c.ai.dat(|t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"hen": {"sau_phut": 5, "noi_dung": "x"}}) });
     qt(&c.st, "POST", "/api/thiet-bi/tro_ly.hoi_dap/hanh-dong", json!({"hanh_dong": "hoi", "tham_so": {"cau": "nhac"}, "xac_nhan": true})).await;
-    assert!(c.ai.cuoi().contains("chỉ đặt được khi người dùng nhắn qua kênh"), "{}", c.ai.cuoi());
+    assert!(c.ai.cuoi().contains("chỉ gửi được qua kênh tin nhắn"), "{}", c.ai.cuoi());
 
     // Xoá trí nhớ một người là xoá cả nhắc của người đó.
     c.ai.dat(|t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"hen": [{"sau_phut": 5, "noi_dung": "a"}, {"luc": "2099-01-01 07:00", "noi_dung": "quá xa"}]}) });
