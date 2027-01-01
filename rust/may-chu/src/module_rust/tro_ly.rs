@@ -494,6 +494,23 @@ enum YDinh {
     Lam,
     Hoi,
     HoiTruoc,
+    /// Bảo làm, nhưng vào lúc khác.
+    Hen,
+}
+
+/// Số nhắc đặt được từ một tin.
+const HEN_MOI_TIN: usize = 10;
+
+/// Việc hẹn giờ không đặt được: chỉ nhắc thôi, hay phải hỏi người dùng rồi mới đặt.
+enum LoiViecHen {
+    ChiNhac(String),
+    HoiLai(String),
+}
+
+impl From<String> for LoiViecHen {
+    fn from(e: String) -> Self {
+        Self::ChiNhac(e)
+    }
 }
 
 /// Phần của một lượt đang chạy.
@@ -546,8 +563,12 @@ struct Luot {
     co_chu_ngoai: bool,
     /// Nhắc đã đặt trong lượt này (lúc tới, nội dung, việc, chu kỳ): vòng sau AI gửi lại y hệt thì không đặt thêm nhắc thứ hai.
     da_hen: Vec<(i64, String, String, String)>,
-    /// Đã gọi lượt tách nhắc trong lượt này chưa: mỗi lượt chỉ tách một lần.
-    da_tach_hen: bool,
+    /// Các việc ghi đã xét ý định; khối sau thêm việc khác thì xét lại, kẻo «bật 45 phút rồi tắt» thành tắt ngay.
+    da_xet: Vec<String>,
+    /// Đã bảo AI chuyển việc để lúc khác sang `hen` chưa.
+    da_bao_hen: bool,
+    /// Kết quả lượt tách nhắc: mỗi lượt chỉ tách một lần.
+    tach_hen: Option<Vec<hen::tinh_gio::Tach>>,
     /// Câu mới nối các câu người dùng gần đây, để `lap.chu` tìm thấy chữ lặp.
     cau_tach: String,
     /// Dòng báo việc đã làm, viết từ kết quả thật.
@@ -1074,7 +1095,7 @@ impl Luot {
                 chu.push((i, Some(v), c));
             }
         }
-        Self { cau: String::new(), y_dinh: None, da_xet_tra_loi: false, hua_hen: false, con_cho: false, loai_tin: None, cho_so_chua_tra: false, da_viet_lai_so: false, cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, nguon_chon: None, y_kien_ngoai: None, hoi_ngoai: None, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), da_tach_hen: false, cau_tach: String::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
+        Self { cau: String::new(), y_dinh: None, da_xet_tra_loi: false, hua_hen: false, con_cho: false, loai_tin: None, cho_so_chua_tra: false, da_viet_lai_so: false, cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, nguon_chon: None, y_kien_ngoai: None, hoi_ngoai: None, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), tach_hen: None, da_xet: Vec::new(), da_bao_hen: false, cau_tach: String::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
     }
 
     fn ma_tep(&self, so: usize) -> String {
@@ -1143,11 +1164,12 @@ impl Luot {
 
     /// Những mục hợp câu nhất cùng `kem` (thiết bị vừa dùng), viết cho AI xem. Mục đã hiện giữ nguyên mã cũ.
     fn liet_ke(&mut self, cau: &str, kem: &[String]) -> String {
-        self.liet_ke_loc(cau, kem, &|_| true)
+        self.liet_ke_loc(cau, kem, false, &|_| true)
     }
 
     /// Như [`Self::liet_ke`], chỉ xét mục qua được `cho_phep` (nguồn thiết bị bỏ công cụ và mục cập nhật).
-    fn liet_ke_loc(&mut self, cau: &str, kem: &[String], cho_phep: &dyn Fn(&Map<String, Value>) -> bool) -> String {
+    /// `de_hen`: chỉ để chọn thiết bị cho một việc hẹn giờ — mục được gọi tên và điều khiển được, không kèm trạng thái lúc này.
+    fn liet_ke_loc(&mut self, cau: &str, kem: &[String], de_hen: bool, cho_phep: &dyn Fn(&Map<String, Value>) -> bool) -> String {
         let chu: Vec<Vec<String>> = self.chu.iter().map(|c| c.2.clone()).collect();
         let diem = cham(&tach_tu_dau(cau), &chu);
         let mut cua_muc: HashMap<usize, Vec<(f64, String)>> = HashMap::new();
@@ -1171,6 +1193,9 @@ impl Luot {
         };
         let nhac_ten = |m: &Map<String, Value>| phu(["ten", "khu"].iter().filter_map(|k| m.get(*k)?.as_str()).flat_map(tach_tu_dau).collect());
         let hop: Vec<usize> = chon.iter().copied().filter(|i| nhac_ten(&self.muc[*i])).collect();
+        if de_hen {
+            chon.clone_from(&hop);
+        }
         // Gọi đúng tên một công cụ thì phải thấy nó, dù hàng chục cảm biến cùng chữ có điểm cao hơn.
         let goi_ten = |m: &Map<String, Value>| cho_phep(m) && la_cong_cu(m) && m.get("ten").and_then(Value::as_str).is_some_and(|t| crate::so_chu::co_cum(cau, &tach_tu_dau(t)));
         chon.extend((0..self.muc.len()).filter(|i| goi_ten(&self.muc[*i]) && !chon.contains(i)).collect::<Vec<_>>());
@@ -1181,7 +1206,7 @@ impl Luot {
         }
         // Danh sách hiện ra là dữ liệu AI đọc như kết quả một việc đọc, nên cùng luật: trạng thái/thuộc tính có CÂU (co_cau — cảm biến
         // chữ, thông báo) hay tên máy tự khai (module_rust::ten_may_tu_khai, người ngoài đặt) thì lượt này như đã đọc dữ liệu ngoài.
-        let co_chu = chon.iter().map(|i| &self.muc[*i]).any(|m| {
+        let co_chu = !de_hen && chon.iter().map(|i| &self.muc[*i]).any(|m| {
             ["trang_thai", "thuoc_tinh"].iter().filter_map(|k| m.get(*k)).any(co_cau)
                 || m.get("thuoc_tinh").and_then(|t| t.get("ten_may_tu_khai")).and_then(Value::as_str).is_some_and(|s| !s.is_empty())
         });
@@ -1196,6 +1221,13 @@ impl Luot {
             let mut viec = cua_muc.remove(&i).unwrap_or_default();
             viec.sort_by(|a, b| b.0.total_cmp(&a.0));
             let viec: Vec<String> = viec.into_iter().map(|x| x.1).filter(|v| !v.is_empty()).collect();
+            if de_hen {
+                let mut m = self.muc[i].clone();
+                m.remove("trang_thai");
+                m.remove("thuoc_tinh");
+                dong.push(dong_muc(&format!("t{}", vt + 1), &m, &viec));
+                continue;
+            }
             dong.push(dong_muc(&format!("t{}", vt + 1), &self.muc[i], &viec));
             // Trạng thái hiện trong danh sách là dữ liệu AI được đọc như kết quả một việc đọc.
             let m = &self.muc[i];
@@ -2020,7 +2052,7 @@ impl TroLy {
     /// (`l.muc` đã lọc theo quyền ở `cac_muc`). Lỗi, quá 15 giây, sai khuôn, mã ngoài danh sách thì `None` để đi đường cũ.
     async fn chon_nguon(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &Luot) -> Option<(Vec<String>, String)> {
         let mut dong = vec![
-            "- nha: Nhà. Mọi thiết bị và cảm biến thật trong nhà: đèn, quạt, cửa, khoá, máy giặt, điện nước tiêu thụ, nhiệt độ từng phòng, ai ở đâu. Xem số đo, trạng thái và điều khiển".to_string(),
+            "- nha: Nhà. Mọi thiết bị và cảm biến thật trong nhà: đèn, quạt, cửa, khoá, máy giặt, điện nước tiêu thụ, nhiệt độ từng phòng, ai ở đâu. Xem số đo, trạng thái và điều khiển, làm ngay hay hẹn giờ («bật một lúc rồi tắt»)".to_string(),
             "- hen: Nhắc hẹn. Nhắc giờ, hẹn việc, lịch đã hẹn: đặt, xem, bỏ".to_string(),
             "- khong: Không cần nguồn. Trò chuyện, tính toán, kiến thức không đổi theo thời gian".to_string(),
         ];
@@ -2064,11 +2096,14 @@ impl TroLy {
                 if !cong_cu.is_empty() {
                     phan.push(l.liet_ke_chon(&cong_cu));
                 }
-                if nguon.iter().any(|ma| ma == "nha") {
+                // Câu gọi tên một thiết bị điều khiển được thì luôn kèm thiết bị ấy, dù AI chọn nguồn nhắc hẹn hay công cụ khác: không thấy
+                // mục nào thì AI bịa mã, hoặc dùng công cụ sai chỗ. Chỉ tên và việc, không kèm trạng thái.
+                let nha = nguon.iter().any(|ma| ma == "nha");
+                if nha || nguon.iter().any(|ma| ma != "khong") {
                     let tim = if tu.trim().is_empty() { cau } else { tu.as_str() };
-                    phan.push(l.liet_ke_loc(tim, &gan, &|m| !la_cong_cu(m) && m.get("loai").and_then(Value::as_str) != Some("update")));
+                    phan.push(l.liet_ke_loc(tim, if nha { &gan } else { &[] }, !nha, &|m| !la_cong_cu(m) && m.get("loai").and_then(Value::as_str) != Some("update") && (nha || !cac_viec(m).is_empty())));
                 }
-                // Nguồn nhắc hay không cần nguồn: không đưa thiết bị (nhắc đang chờ vẫn ở bối cảnh). Mọi trường hợp vẫn có dòng công cụ khác.
+                // Không cần nguồn: không đưa thiết bị. Mọi trường hợp vẫn có dòng công cụ khác.
                 let ds = phan.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
                 ds + &ten_cong_cu(&l.muc, &l.hien)
             }
@@ -2217,7 +2252,8 @@ impl TroLy {
             Ok(Ok(t)) => match t.chu.trim() {
                 "LÀM" => YDinh::Lam,
                 "HỎI" => YDinh::Hoi,
-                // Chữ khác hai chữ trên, kể cả khối JSON, đều hỏi trước.
+                "HẸN" => YDinh::Hen,
+                // Chữ khác ba chữ trên, kể cả khối JSON, đều hỏi trước.
                 _ => YDinh::HoiTruoc,
             },
             _ => YDinh::HoiTruoc,
@@ -2307,69 +2343,105 @@ impl TroLy {
     #[expect(clippy::too_many_arguments, reason = "một nơi gọi")]
     async fn mot_vong(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &mut Luot, mut lenh: Lenh, model: &str, vong: usize) -> Result<String, String> {
         let mut doc: Vec<String> = Vec::new();
+        let mut da_dat_hen = false;
         let chi_xem = lenh.chi_xem_danh_sach();
         // Xét ý định trước mọi việc ghi của khối, kể cả ghi nhớ và đặt hẹn:
         // người dùng chỉ hỏi thì không việc ghi nào của lượt được chạy.
-        if l.y_dinh.is_none() {
-            let ghi: Vec<String> = lenh.viec.iter().take(VIEC_MOT_VONG).filter_map(|v| {
-                let m = l.tim_ma(&v.ma)?;
-                // Cảm biến không có việc mà có trạng thái là một lần đọc, không phải việc ghi.
-                let doc_cam_bien = cac_viec(m).is_empty() && m.get("trang_thai").is_some_and(|tt| !tt.is_null());
-                (!doc_cam_bien && !thiet_bi::viec_chi_doc(m, &v.hanh_dong)).then(|| format!("{} {}", ten_viec(m, &v.hanh_dong), ten_muc(m)))
-            }).collect();
-            if !ghi.is_empty() {
-                l.y_dinh = Some(self.xet_viec(nha, model, cau, &ghi.join(", "), het).await);
+        if matches!(l.y_dinh, None | Some(YDinh::Lam)) {
+            let ten_ghi = |viec: &[giao_thuc::Viec]| -> Vec<String> {
+                viec.iter().take(VIEC_MOT_VONG).filter_map(|v| {
+                    let m = l.tim_ma(&v.ma)?;
+                    // Cảm biến không có việc mà có trạng thái là một lần đọc, không phải việc ghi.
+                    let doc_cam_bien = cac_viec(m).is_empty() && m.get("trang_thai").is_some_and(|tt| !tt.is_null());
+                    (!doc_cam_bien && !thiet_bi::viec_chi_doc(m, &v.hanh_dong)).then(|| format!("{} {}", ten_viec(m, &v.hanh_dong), ten_muc(m)))
+                }).collect()
+            };
+            let mut ghi = ten_ghi(&lenh.viec);
+            if ghi.iter().any(|g| !l.da_xet.contains(g)) {
+                let mut y = self.xet_viec(nha, model, cau, &ghi.join(", "), het).await;
+                let hen_viec: Vec<(String, String)> = lenh.hen.iter().filter_map(|h| h.get("viec")).filter_map(|v| Some((v["ma"].as_str()?.trim().to_string(), v["hanh_dong"].as_str()?.trim().to_string()))).collect();
+                if y == YDinh::Hen && !hen_viec.is_empty() {
+                    // AI đã đưa việc để lúc khác vào `hen`: bỏ bản làm ngay của đúng việc ấy, phần còn lại là việc làm ngay.
+                    lenh.viec.retain(|v| !hen_viec.contains(&(v.ma.trim().to_string(), v.hanh_dong.trim().to_string())));
+                    ghi = ten_ghi(&lenh.viec);
+                    y = YDinh::Lam;
+                } else if y == YDinh::Hen && l.da_bao_hen {
+                    // Đã bảo xếp lại một lần mà vẫn đòi làm ngay thì hỏi người dùng trước khi làm.
+                    y = YDinh::HoiTruoc;
+                }
+                if y == YDinh::Hen {
+                    l.da_bao_hen = true;
+                    // Không việc nào của khối chạy; `y_dinh` để trống nên khối sau được xét lại từ đầu.
+                    return Err(format!("CHƯA làm: {}. Câu nhắn có việc để làm vào lúc khác, không phải bây giờ. Việc làm lúc khác thì đưa vào \"hen\" kèm \"viec\", dù lúc này thiết bị đã ở trạng thái đó; chỉ việc làm ngay bây giờ mới để ở \"viec\". Người nhắn không nói rõ lúc nào thì vẫn đưa \"hen\", hệ thống tự hỏi lại giờ.", ghi.join(", ")));
+                }
+                if !ghi.is_empty() {
+                    l.y_dinh = Some(y);
+                }
+                l.da_xet = ghi;
             }
         }
         if l.y_dinh != Some(YDinh::Hoi) {
             self.ghi_nho(ng, l, &lenh, &mut doc);
             // Nhắc mới: AI chỉ tách chữ người dùng nói, máy tính mốc. Khối `hen` của AI bị thay hẳn bằng mốc máy tính;
-            // chỉ `nhac_truoc`, `bo_qua_le` và `viec` (khi cả hai bên đều đúng một nhắc) còn được dùng.
-            let mut da_dat_hen = false;
+            // chỉ `nhac_truoc`, `bo_qua_le` và `viec` của đúng nhắc đó còn được dùng.
             if !lenh.hen.is_empty() && ng.noi.is_some() && !l.da_doc_ngoai {
-                if l.da_tach_hen {
-                    // Mỗi lượt chỉ tách một lần; khối `hen` vòng sau không đặt thêm bằng giờ AI tự tính.
-                    lenh.hen.clear();
-                } else {
-                    l.da_tach_hen = true;
-                    let Some(ds) = self.tach_hen(nha, model, ng, cau, het, l).await else {
-                        return Ok(l.ket("Em chưa hiểu rõ giờ nhắc, nói lại giúp em ngày, giờ và việc cần nhắc nhé."));
-                    };
-                    let mot_mot = lenh.hen.len() == 1 && ds.len() == 1;
-                    let mut hoi = None;
-                    let mut hen_moi = Vec::new();
-                    for (i, t) in ds.iter().enumerate() {
-                        match hen::tinh_gio::tinh(t, &l.cau_tach, None, l.luc) {
-                            hen::tinh_gio::Moc::Du { luc, lap, am } => {
-                                let mut o = Map::new();
-                                o.insert("_luc_tinh".into(), json!(luc));
-                                o.insert("_lap_ma".into(), json!(hen::ma(&lap)));
-                                o.insert("_am".into(), json!(am));
-                                o.insert("noi_dung".into(), json!(t.noi_dung.clone().unwrap_or_default()));
-                                if let Some(goc) = lenh.hen.get(i) {
-                                    for k in ["nhac_truoc", "bo_qua_le"] {
-                                        if let Some(v) = goc.get(k) {
-                                            o.insert(k.into(), v.clone());
-                                        }
-                                    }
-                                    if mot_mot && let Some(v) = goc.get("viec") {
-                                        o.insert("viec".into(), v.clone());
+                // Mỗi lượt chỉ tách một lần; khối `hen` vòng sau dùng lại kết quả đó, nhắc đã đặt thì `dat_hen` bỏ qua.
+                let ds = match l.tach_hen.take() {
+                    Some(ds) => ds,
+                    None => match self.tach_hen(nha, model, ng, cau, het, l).await {
+                        Some(ds) => ds,
+                        None => return Ok(l.ket("Em chưa hiểu rõ giờ nhắc, nói lại giúp em ngày, giờ và việc cần nhắc nhé.")),
+                    },
+                };
+                let goc = std::mem::take(&mut lenh.hen);
+                let co_viec = |g: &Map<String, Value>| g.get("viec").is_some_and(|v| !v.is_null());
+                let (mut hoi, mut da_ghep) = (None, vec![false; goc.len()]);
+                for (i, t) in ds.iter().enumerate() {
+                    match hen::tinh_gio::tinh(t, &l.cau_tach, None, l.luc) {
+                        hen::tinh_gio::Moc::Du { luc, lap, am } => {
+                            let mut o = Map::new();
+                            o.insert("_luc_tinh".into(), json!(luc));
+                            o.insert("_lap_ma".into(), json!(hen::ma(&lap)));
+                            o.insert("_am".into(), json!(am));
+                            o.insert("noi_dung".into(), json!(t.noi_dung.clone().unwrap_or_default()));
+                            // Ghép với khối của AI khi chắc là cùng một nhắc: mỗi bên đúng một, hoặc cùng giờ trong ngày (bằng số
+                            // nhắc thì theo thứ tự; lệch số là một câu hẹn nhiều thiết bị cùng lúc).
+                            let mot_mot = goc.len() == 1 && ds.len() == 1;
+                            let cung: Vec<usize> = (0..goc.len()).filter(|&j| mot_mot || ((goc.len() != ds.len() || i == j) && hen::cung_gio(&goc[j], luc, l.luc))).collect();
+                            if cung.is_empty() {
+                                lenh.hen.push(o);
+                                continue;
+                            }
+                            let mut da_nhac = false;
+                            for j in cung {
+                                let mut o = o.clone();
+                                for k in ["nhac_truoc", "bo_qua_le", "viec"] {
+                                    if let Some(v) = goc[j].get(k) {
+                                        o.insert(k.into(), v.clone());
                                     }
                                 }
-                                hen_moi.push(o);
-                            }
-                            hen::tinh_gio::Moc::Hoi(c) => {
-                                hoi.get_or_insert(c);
+                                da_ghep[j] = true;
+                                // Mỗi việc một nhắc; lời nhắc suông cùng giờ thì một là đủ.
+                                if co_viec(&goc[j]) || !std::mem::replace(&mut da_nhac, true) {
+                                    lenh.hen.push(o);
+                                }
                             }
                         }
+                        hen::tinh_gio::Moc::Hoi(c) => {
+                            hoi.get_or_insert(c);
+                        }
                     }
-                    lenh.hen = hen_moi;
-                    self.dat_hen(ng, l, &lenh, &mut doc);
-                    da_dat_hen = true;
-                    if let Some(c) = hoi {
-                        // Nhắc đủ đã đặt ở trên; kết lượt bằng đúng câu hỏi của máy, không để AI viết lại.
-                        return Ok(l.ket(&c));
-                    }
+                }
+                l.tach_hen = Some(ds);
+                // Việc không ghép được vào giờ nào thì nói ra, không để người dùng tưởng tới giờ máy tự làm.
+                if hoi.is_none() && goc.iter().zip(&da_ghep).any(|(g, da)| co_viec(g) && !da) {
+                    l.bao("Có việc em chỉ nhắc, tới giờ không tự làm. Muốn em tự làm thì nhắn riêng từng việc nhé.".into());
+                }
+                self.dat_hen(ng, l, &lenh, &mut doc);
+                da_dat_hen = true;
+                if let Some(c) = hoi {
+                    // Nhắc đủ đã đặt ở trên; kết lượt bằng đúng câu hỏi của máy, không để AI viết lại.
+                    return Ok(l.ket(&c));
                 }
             }
             if !da_dat_hen {
@@ -2584,8 +2656,9 @@ impl TroLy {
             doc.extend(xong);
             return Err(doc.join("\n\n"));
         }
-        // Có nhắc vừa đặt thì bỏ câu AI viết kèm, vì AI hay viết sai giờ; dòng «⏰ Đã hẹn» của máy đã đủ.
-        if !l.da_hen.is_empty() {
+        // Câu AI viết cùng khối với nhắc là viết trước khi máy tính giờ, hay sai giờ: bỏ, dòng «⏰ Đã hẹn» của máy đã đủ.
+        // Câu ở vòng sau (trả lời chuyện khác, báo nhắc nào chưa đặt được) thì giữ.
+        if da_dat_hen && !l.da_hen.is_empty() {
             return Ok(l.ket(""));
         }
         match lenh.tra_loi {
@@ -2732,18 +2805,23 @@ impl TroLy {
                             Some((l.tim_ma(v["ma"].as_str()?.trim())?.get("id")?.as_str()?.to_string(), v["hanh_dong"].as_str()?.trim().to_string()))
                         })
                         .collect();
-                    for o in lenh.hen.iter().take(3) {
+                    for o in lenh.hen.iter().take(HEN_MOI_TIN) {
                         let mut o = o.clone();
                         let viec = match o.get("viec") {
                             None | Some(Value::Null) => String::new(),
                             Some(v) => match self.viec_hen(ng, l, v, &cung) {
                                 Ok((viec, nhan)) => {
-                                    if o.get("noi_dung").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()) {
+                                    // Việc máy sẽ tự làm thì ghi đúng tên việc và thiết bị, không theo lời AI chép.
+                                    if o.contains_key("_luc_tinh") || o.get("noi_dung").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()) {
                                         o.insert("noi_dung".into(), json!(nhan));
                                     }
                                     viec
                                 }
-                                Err(e) => {
+                                Err(LoiViecHen::HoiLai(e)) => {
+                                    doc.push(format!("Nhắc chưa đặt: {e}."));
+                                    continue;
+                                }
+                                Err(LoiViecHen::ChiNhac(e)) => {
                                     // Việc kèm theo không hợp lệ: vẫn đặt lời nhắc, chỉ không tự làm việc.
                                     l.bao(format!("Em chỉ nhắc, không tự làm được việc này: {e}."));
                                     String::new()
@@ -2802,8 +2880,8 @@ impl TroLy {
                             Err(e) => doc.push(e),
                         }
                     }
-                    if lenh.hen.len() > 3 {
-                        doc.push(format!("Mỗi khối chỉ đặt 3 nhắc: {} nhắc sau CHƯA đặt, gửi tiếp ở khối kế.", lenh.hen.len() - 3));
+                    if lenh.hen.len() > HEN_MOI_TIN {
+                        l.bao(format!("Mỗi tin em đặt được {HEN_MOI_TIN} nhắc; còn {} nhắc sau CHƯA đặt, nhắn tiếp giúp em nhé.", lenh.hen.len() - HEN_MOI_TIN));
                     }
                 }
             }
@@ -2960,33 +3038,33 @@ impl TroLy {
     }
 
     /// Việc gắn vào nhắc hẹn: kiểm ngay lúc đặt, vì tới giờ không ai xem. Trả (việc dạng lưu, nhãn).
-    fn viec_hen(&self, ng: &Nguoi, l: &Luot, v: &Value, cung: &[(String, String)]) -> Result<(String, String), String> {
+    fn viec_hen(&self, ng: &Nguoi, l: &Luot, v: &Value, cung: &[(String, String)]) -> Result<(String, String), LoiViecHen> {
         if ng.vai == Vai::ChiXem {
-            return Err("người chỉ được xem không đặt được việc hẹn giờ".into());
+            return Err("người chỉ được xem không đặt được việc hẹn giờ".to_string().into());
         }
         let (ma, viec) = (v["ma"].as_str().unwrap_or("").trim(), v["hanh_dong"].as_str().unwrap_or("").trim().to_string());
         let ts = v["tham_so"].as_object().cloned().unwrap_or_default();
         if ts.contains_key("tep_base64") {
-            return Err("tệp chỉ dùng trong lượt hiện tại, không hẹn giờ được".into());
+            return Err("tệp chỉ dùng trong lượt hiện tại, không hẹn giờ được".to_string().into());
         }
-        let m = l.tim_ma(ma).ok_or_else(|| format!("không có mã «{ma}» trong danh sách"))?;
+        let m = l.tim_ma(ma).ok_or_else(|| "không thấy thiết bị này trong nhà".to_string())?;
         let id = m.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         if thiet_bi::viec_chi_doc(m, &viec) {
-            return Err("việc hẹn giờ chỉ dành cho việc điều khiển, không cho việc tra cứu".into());
+            return Err("việc hẹn giờ chỉ dành cho việc điều khiển, không cho việc tra cứu".to_string().into());
         }
         if !cac_viec(m).contains(&viec) || !self.duoc_lam(ng, m, &viec) {
-            return Err(format!("không làm được «{viec}» với mục này"));
+            return Err(format!("không làm được «{viec}» với mục này").into());
         }
         let tn = m.get("tinh_nang").cloned().unwrap_or_else(|| json!([]));
         thiet_bi::kiem_tra_tham_so(&tn, &viec, &ts).map_err(|e| e.thong_diep)?;
         if thiet_bi::hanh_dong_nguy_hiem(m, &viec) || m.get("cho_xac_nhan") == Some(&Value::Bool(true)) {
-            return Err("việc này cần người duyệt từng lần, không hẹn giờ được".into());
+            return Err("việc này cần người duyệt từng lần, không hẹn giờ được".to_string().into());
         }
         let ro: ViecRo = (id, viec, ts);
         let lua_chon = self.mo_ho(ng, l, &ro, cung);
         if !lua_chon.is_empty() {
             let ten: Vec<&str> = lua_chon.iter().map(|x| x.0.as_str()).collect();
-            return Err(format!("câu này hợp với nhiều mục: {}. Hỏi người dùng chọn bằng \"hoi\" kèm \"lua_chon\" rồi mới hẹn", ten.join("; ")));
+            return Err(LoiViecHen::HoiLai(format!("câu này hợp với nhiều mục: {}. Hỏi người dùng chọn bằng \"hoi\" kèm \"lua_chon\" rồi mới hẹn", ten.join("; "))));
         }
         Ok((json!(ro).to_string(), format!("{} · {}", ten_viec(m, &ro.1), ten_muc(m))))
     }
@@ -3033,7 +3111,7 @@ impl TraLoiTin for TroLy {
 }
 
 /// Trợ lý hiện thành model `<mã module>/nha`. Người hỏi là quản trị, đi đúng đường của nút «Hỏi trợ lý» trên web: cùng trí nhớ, cùng
-/// vai, cùng công tắc dừng, trần việc và hàng duyệt; không có nơi gửi nên không đặt được nhắc hẹn.
+/// vai, cùng công tắc dừng, trần việc và hàng duyệt; nhắc đặt ở đây về web.
 impl ModelChat for TroLy {
     fn ma_model(&self) -> String {
         format!("{}/nha", self.id)
@@ -3045,7 +3123,8 @@ impl ModelChat for TroLy {
 
     fn tra_loi<'a>(&'a self, nguoi_goi: &'a str, cau: &'a str) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
-            let ng = self.nguoi("web", nguoi_goi, "quan_tri").ok_or("Không rõ ai đang gọi.")?;
+            let mut ng = self.nguoi(hen::WEB, nguoi_goi, "quan_tri").ok_or("Không rõ ai đang gọi.")?;
+            ng.noi = Some((hen::WEB.into(), nguoi_goi.into(), nguoi_goi.into()));
             Ok(self.tra_loi_web(ng, cau).await)
         })
     }
@@ -3081,6 +3160,8 @@ impl NguonThucThe for TroLy {
             ]}),
             json!({"id": format!("{}.tri_nho", self.tien_to), "ten": "Trí nhớ của trợ lý", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "tinh_nang": [
                 hd("xem_tri_nho", "Xem trợ lý đang nhớ gì về một người", "doc", json!({"nguoi": nguoi}), &[]),
+                hd("nhac_moi", "Nhắc hẹn mới tới giờ trên web của chính người đang gọi", "doc",
+                    json!({"sau": {"type": "integer", "minimum": 0}}), &[]),
                 hd("nhat_ky", "Các lượt trả lời gần đây: đi đường nào, model nào, mất bao lâu, làm việc gì", "doc",
                     json!({"so": {"type": "integer", "minimum": 1, "maximum": 200}}), &[]),
                 hd("xem_ky_nang", "Các kỹ năng đã dạy, kèm số câu dùng nó được chấm đúng, sai", "doc", json!({}), &[]),
@@ -3104,10 +3185,17 @@ impl NguonThucThe for TroLy {
             match viec.as_str() {
                 "hoi" => {
                     let cau = ts.get("cau").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("Cần câu hỏi.")?;
-                    let ng = self.nguoi("web", &nguoi_goi, "quan_tri").ok_or("Không rõ ai đang gọi.")?;
+                    let mut ng = self.nguoi(hen::WEB, &nguoi_goi, "quan_tri").ok_or("Không rõ ai đang gọi.")?;
+                    ng.noi = Some((hen::WEB.into(), nguoi_goi.clone(), nguoi_goi.clone()));
                     Ok(json!({"ok": true, "tra_loi": self.tra_loi_web(ng, cau).await}))
                 }
                 "xem_tri_nho" => self.kho.xem(&self.khoa_xem(&ts, &nguoi_goi)).map(|v| json!({"ok": true, "tri_nho": v})),
+                "nhac_moi" => {
+                    let ng = self.nguoi(hen::WEB, &nguoi_goi, "quan_tri").ok_or("Không rõ ai đang gọi.")?;
+                    let sau = ts.get("sau").and_then(Value::as_i64);
+                    let (nhac, cuoi) = self.kho.doc_nhac_web(&ng.khoa, sau)?;
+                    Ok(json!({"ok": true, "nhac": nhac, "cuoi": cuoi}))
+                }
                 "xoa_tri_nho" => {
                     let k = self.khoa_xem(&ts, &nguoi_goi);
                     let luot = khoa(&self.dang).entry(k.clone()).or_default().clone();

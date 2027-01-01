@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS tin_ngoai (id INTEGER PRIMARY KEY, nguoi TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS tin_loai (id INTEGER PRIMARY KEY, nguoi TEXT NOT NULL, loai TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS da_cham (luot INTEGER PRIMARY KEY, nguoi TEXT NOT NULL, hoi TEXT NOT NULL, dap TEXT NOT NULL, model TEXT, dung INTEGER NOT NULL, tu_nguoi_dung INTEGER NOT NULL, ghi_chu TEXT NOT NULL, luc INTEGER NOT NULL, ky_nang TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ky_nang (ten TEXT PRIMARY KEY, khi_nao TEXT NOT NULL, noi_dung TEXT NOT NULL, chi_chu_nha INTEGER NOT NULL, luc INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS nhac_web (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT, chu TEXT, luc INTEGER);
 ";
 
 /// Câu trả lời viết ra sau khi đã đọc chữ từ ngoài (thư, trang web, kết quả thiết bị có chữ) có thể mang lệnh cài sẵn. Cờ «đã đọc
@@ -1086,10 +1087,35 @@ impl Kho {
         Ok(json!({"tom_tat": tom_tat, "ho_so": ho_so, "nho": nho, "bai_hoc": bai, "so_tin": so_tin, "hen": hen}))
     }
 
+    /// Ghi một lời nhắc tới giờ cho người đặt trên web; hàng cũ hơn 30 ngày dọn ngay lúc ghi.
+    pub fn ghi_nhac_web(&self, nguoi: &str, chu: &str, luc: i64) -> Kq<()> {
+        let mut c = self.mo()?;
+        let g = c.transaction().map_err(hong)?;
+        g.execute("DELETE FROM nhac_web WHERE luc < ?1", [luc - 30 * 86_400]).map_err(hong)?;
+        g.execute("INSERT INTO nhac_web (nguoi, chu, luc) VALUES (?1, ?2, ?3)", params![nguoi, chu, luc]).map_err(hong)?;
+        g.commit().map_err(hong)
+    }
+
+    /// Nhắc web của đúng một người: có `sau` thì các hàng mới hơn, cũ trước, tối đa 50; luôn kèm mã lớn nhất của người đó.
+    pub fn doc_nhac_web(&self, nguoi: &str, sau: Option<i64>) -> Kq<(Vec<Value>, i64)> {
+        let c = self.mo()?;
+        let cuoi: i64 = c.query_row("SELECT COALESCE(MAX(id), 0) FROM nhac_web WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
+        let nhac = match sau {
+            Some(sau) => Self::hang(
+                &c,
+                "SELECT id, chu, luc FROM nhac_web WHERE nguoi = ?1 AND id > ?2 ORDER BY id LIMIT 50",
+                params![nguoi, sau],
+                |r| Ok(json!({"id": r.get::<_, i64>(0)?, "chu": r.get::<_, String>(1)?, "luc": r.get::<_, i64>(2)?})),
+            )?,
+            None => Vec::new(),
+        };
+        Ok((nhac, cuoi))
+    }
+
     pub fn xoa_het(&self, nguoi: &str) -> Kq<()> {
         let mut c = self.mo()?;
         let g = c.transaction().map_err(hong)?;
-        for bang in ["tin", "tin_ngoai", "tin_loai", "nguoi", "nho", "bai_hoc", "loi_tat_dau", "luot", "loi_viec", "hen", "da_cham", "cho", "da_hien", "ket_qua", "giao"] {
+        for bang in ["tin", "tin_ngoai", "tin_loai", "nguoi", "nho", "bai_hoc", "loi_tat_dau", "luot", "loi_viec", "hen", "da_cham", "cho", "da_hien", "ket_qua", "giao", "nhac_web"] {
             g.execute(&format!("DELETE FROM {bang} WHERE nguoi = ?1"), [nguoi]).map_err(hong)?;
         }
         g.commit().map_err(hong)

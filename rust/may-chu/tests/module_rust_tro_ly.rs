@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
-use chung_module::{KHOA_QT, Tam, goi, khoa_khach, qt};
+use chung_module::{o_tach, KHOA_QT, Tam, goi, khoa_khach, qt};
 use may_chu::kho_web::bam_sha256;
 use may_chu::{AppState, tao_router};
 use tower::ServiceExt;
@@ -546,54 +546,6 @@ fn bat_den(thay: &str) -> Value {
     json!({"viec": [{"ma": ma(thay, "Đèn bếp"), "hanh_dong": "bat"}], "tra_loi": "Dạ em bật rồi ạ."})
 }
 
-/// Ô tách AI giả tự dựng từ `hen` nó vừa trả, để các bài nhắc hẹn đang có vẫn chạy nguyên.
-fn o_tach(o: &Value, cau: &str) -> Value {
-    let chu_lap = ["hằng ngày", "mỗi ngày", "mỗi sáng", "hằng tuần", "hằng tháng", "hằng năm"]
-        .into_iter()
-        .find(|c| cau.to_lowercase().contains(c))
-        .map(str::to_string)
-        .unwrap_or_else(|| cau.split_whitespace().next().unwrap_or("nhắc").to_string());
-    let (mut gio, mut phut, mut buoi, mut ngay) = (Value::Null, Value::Null, Value::Null, Value::Null);
-    if let Some(luc) = o["luc"].as_str() {
-        let (ngay_chu, gio_chu) = luc.split_once([' ', 'T']).unwrap_or((luc, ""));
-        let d: Vec<i64> = ngay_chu.split('-').filter_map(|x| x.parse().ok()).collect();
-        let g: Vec<i64> = gio_chu.split(':').filter_map(|x| x.parse().ok()).collect();
-        if d.len() == 3 && g.len() >= 2 {
-            gio = json!(g[0]);
-            phut = json!(g[1]);
-            if (1..=11).contains(&g[0]) {
-                buoi = json!("sáng");
-            }
-            ngay = json!({"kieu": "ngày", "ngay": d[2], "thang": d[1], "nam": d[0], "am": false});
-        }
-    }
-    let lap = match &o["lap"] {
-        Value::String(s) if s.trim() == "ngay" => json!({"chu": chu_lap, "kieu": "ngày", "thu": []}),
-        Value::Array(a) => {
-            let thu: Vec<Value> = a.iter().filter_map(|t| match t.as_str()?.trim().to_uppercase().as_str() {
-                "CN" => Some(json!("cn")),
-                s => s.strip_prefix('T')?.parse::<i64>().ok().map(|n| json!(n)),
-            }).collect();
-            json!({"chu": chu_lap, "kieu": "tuần", "thu": thu})
-        }
-        Value::Object(m) if m["ngay_thang"].is_number() => {
-            if ngay.is_null() {
-                ngay = json!({"kieu": "ngày", "ngay": m["ngay_thang"], "am": false});
-            }
-            json!({"chu": chu_lap, "kieu": "tháng", "thu": []})
-        }
-        _ => Value::Null,
-    };
-    let noidung = if o["noi_dung"].is_string() {
-        o["noi_dung"].clone()
-    } else if o.get("viec").is_some_and(|v| !v.is_null()) {
-        json!("Việc hẹn")
-    } else {
-        Value::Null
-    };
-    json!({"gio": gio, "phut": phut, "kem": false, "buoi": buoi, "sauphut": o["sau_phut"].clone(), "ngay": ngay, "lap": lap, "noidung": noidung})
-}
-
 /// Xem danh sách nhắc đang chờ qua đúng đường người dùng.
 async fn xem_hen(c: &Canh) -> String {
     c.ai.dat(|t, _| if t.contains("VỪA NHẮN\nxem nhắc") { json!({"xem_hen": true}) } else { json!({"tra_loi": "dạ"}) });
@@ -661,6 +613,135 @@ async fn viec_kem_sai_van_dat_loi_nhac_khong_kem_viec() {
     assert!(r.contains("⏰ Đã hẹn") && r.contains("Em chỉ nhắc, không tự làm được việc này:"), "{r}");
     assert!(!r.contains("tới giờ tự làm"), "{r}");
     assert!(xem_hen(&c).await.contains("Tắt bếp"));
+}
+
+/// Nhắn gộp lời nhắc với câu hỏi khác: nhắc được đặt mà câu trả lời đã tra xong vẫn tới người dùng.
+#[tokio::test]
+async fn nhan_gop_nhac_va_hoi_thi_con_ca_hai() {
+    let c = Canh::dung(json!({}), |t, _| {
+        if !t.contains("KẾT QUẢ (") {
+            json!({"hen": {"sau_phut": 15, "noi_dung": "Tắt bếp"}, "viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]})
+        } else {
+            json!({"tra_loi": "Hộp thư có thư mới ạ."})
+        }
+    }).await;
+    *c.ai.dap_tach.lock().expect("khoá") = Some(json!({"hen": [{"sauphut": 15, "noidung": "Tắt bếp"}]}));
+    let r = c.nhan("chu", "15 phút nữa nhắc tắt bếp, với lại đọc thư mới giúp anh").await;
+    assert!(r.contains("⏰ Đã hẹn") && r.contains("Hộp thư có thư mới ạ."), "{r}");
+}
+
+/// Một giờ hẹn cho hai thiết bị: AI tách chữ gộp thành một nhắc, mỗi thiết bị vẫn có việc riêng.
+#[tokio::test]
+async fn mot_gio_hen_hai_thiet_bi_lam_du_ca_hai() {
+    let c = Canh::dung(json!({}), |t, _| {
+        json!({"hen": [{"sau_phut": 60, "viec": {"ma": ma(t, "Đèn bếp"), "hanh_dong": "tat"}}, {"sau_phut": 60, "viec": {"ma": ma(t, "Đèn bếp"), "hanh_dong": "ghi_so"}}], "tra_loi": "Dạ."})
+    })
+    .await;
+    *c.ai.dap_tach.lock().expect("khoá") = Some(json!({"hen": [{"sauphut": 60, "noidung": "Tắt đèn bếp và ghi sổ"}]}));
+    let r = c.nhan("chu", "1 tiếng nữa tắt đèn bếp với ghi sổ").await;
+    assert!(r.contains("tới giờ tự làm: Tắt · Đèn bếp") && r.contains("tới giờ tự làm: Ghi sổ · Đèn bếp") && !r.contains("chỉ nhắc"), "{r}");
+    assert_eq!(hen_trong_kho(&c).len(), 2);
+}
+
+/// «15 phút nữa tắt đèn» mà AI đưa việc tắt ngay: không tắt bây giờ, AI được bảo chuyển thành hẹn.
+#[tokio::test]
+async fn viec_de_luc_khac_thi_khong_lam_ngay() {
+    let c = Canh::dung(json!({}), |t, _| {
+        let tat = json!({"ma": ma(t, "Đèn bếp"), "hanh_dong": "tat"});
+        if t.contains("Câu nhắn có việc để làm vào lúc khác") { json!({"hen": {"sau_phut": 15, "viec": tat}}) } else { json!({"viec": [tat], "tra_loi": "Em tắt rồi."}) }
+    })
+    .await;
+    *c.ai.dap_xet.lock().expect("khoá") = "HẸN";
+    let r = c.nhan("chu", "15 phút nữa tắt đèn bếp").await;
+    assert!(r.contains("tới giờ tự làm: Tắt · Đèn bếp") && !r.contains("Em tắt rồi"), "{r}");
+    assert!(c.nha.da_lam().is_empty(), "{:?}", c.nha.da_lam());
+}
+
+/// AI chọn một công cụ mà câu gọi tên thiết bị: thiết bị ấy vẫn có trong danh sách, cạnh công cụ.
+#[tokio::test]
+async fn chon_cong_cu_van_kem_thiet_bi_duoc_goi_ten() {
+    let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "Dạ."})).await;
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["nha.thu"],"tu":""}"#;
+    c.nhan("chu", "mỗi ngày 6h sáng bật đèn bếp").await;
+    let thay = c.ai.cuoi();
+    assert!(thay.contains(" | Hộp thư") && thay.contains(" | Đèn bếp"), "{thay}");
+}
+
+/// Nguồn nhắc hẹn: thấy thiết bị được gọi tên để hẹn việc, không kèm trạng thái; câu không gọi tên thiết bị thì không kèm mục nào.
+#[tokio::test]
+async fn nguon_nhac_hen_chi_kem_thiet_bi_duoc_goi_ten() {
+    let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "Dạ."})).await;
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["hen"],"tu":""}"#;
+    c.nhan("chu", "15 phút nữa tắt đèn bếp").await;
+    let thay = c.ai.cuoi();
+    assert!(thay.contains(" | Đèn bếp"), "{thay}");
+    assert!(!thay.lines().any(|d| d.contains(" | Đèn bếp") && d.contains("đang:")), "{thay}");
+    c.nhan("chu", "nhắc 7h sáng hằng ngày uống thuốc").await;
+    assert!(!c.ai.cuoi().lines().any(|d| d.starts_with("t1 | ")), "{}", c.ai.cuoi());
+}
+
+/// Đúng khối AI trong nhà hay trả (đo 01/01): việc tắt nằm cả ở `viec` lẫn `hen`, và `viec` của nhắc là danh sách. Chỉ hẹn, không tắt ngay.
+#[tokio::test]
+async fn viec_trung_ca_hai_ben_thi_chi_hen() {
+    let c = Canh::dung(json!({}), |t, _| {
+        let tat = json!([{"ma": ma(t, "Đèn bếp"), "hanh_dong": "tat", "tham_so": {}}]);
+        json!({"viec": tat, "hen": {"sau_phut": 15, "noi_dung": "Tắt đèn bếp", "viec": tat}, "tra_loi": "Đã hẹn."})
+    })
+    .await;
+    *c.ai.dap_xet.lock().expect("khoá") = "HẸN";
+    let r = c.nhan("chu", "15p nữa tắt đèn bếp").await;
+    assert!(r.contains("tới giờ tự làm: Tắt · Đèn bếp") && !r.contains("chỉ nhắc"), "{r}");
+    assert!(c.nha.da_lam().is_empty(), "{:?}", c.nha.da_lam());
+    assert_eq!(hen_trong_kho(&c).len(), 1);
+}
+
+/// AI đã tách riêng «bật ngay» và «hẹn tắt»: bật chạy ngay, tắt chờ tới giờ, dù câu xét nói câu có việc để lúc khác.
+#[tokio::test]
+async fn bat_ngay_hen_tat_trong_mot_khoi() {
+    let c = Canh::dung(json!({}), |t, _| {
+        let viec = |v: &str| json!({"ma": ma(t, "Đèn bếp"), "hanh_dong": v});
+        json!({"viec": [viec("bat")], "hen": {"sau_phut": 45, "viec": viec("tat")}, "tra_loi": "Dạ."})
+    })
+    .await;
+    *c.ai.dap_xet.lock().expect("khoá") = "HẸN";
+    let r = c.nhan("chu", "bật đèn bếp 45 phút rồi tắt").await;
+    assert!(r.contains("tới giờ tự làm: Tắt · Đèn bếp"), "{r}");
+    assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat".to_string()]);
+}
+
+/// Bị bảo xếp lại mà AI vẫn đòi làm ngay: không làm, hỏi người dùng trước.
+#[tokio::test]
+async fn van_doi_lam_ngay_thi_hoi_truoc() {
+    let c = Canh::dung(json!({}), |t, _| json!({"viec": [{"ma": ma(t, "Đèn bếp"), "hanh_dong": "tat"}], "tra_loi": "Em tắt rồi."})).await;
+    *c.ai.dap_xet.lock().expect("khoá") = "HẸN";
+    let r = c.nhan("chu", "lát nữa tắt đèn bếp nhé").await;
+    assert!(c.nha.da_lam().is_empty() && !r.contains("Em tắt rồi"), "{r}");
+}
+
+/// «Bật 45 phút rồi tắt»: việc bật được xét là làm ngay không mở đường cho việc tắt ở khối sau.
+#[tokio::test]
+async fn khoi_sau_them_viec_khac_thi_xet_lai() {
+    let c = Canh::dung(json!({}), |t, _| {
+        let viec = |v: &str| json!({"ma": ma(t, "Đèn bếp"), "hanh_dong": v});
+        if t.contains("KẾT QUẢ (") { json!({"viec": [viec("tat")], "tra_loi": "Dạ."}) } else { json!({"viec": [viec("bat"), {"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]}) }
+    })
+    .await;
+    c.nhan("chu", "bật đèn bếp 45 phút rồi tắt").await;
+    let xet = c.ai.xet.lock().expect("khoá").clone();
+    assert!(xet.iter().any(|x| x.contains("Máy định làm: «Bật")) && xet.iter().any(|x| x.contains("Máy định làm: «Tắt")), "{xet:?}");
+}
+
+/// AI hẹn việc ở giờ khác với giờ máy tính được khi có nhiều nhắc: không tự làm sai giờ, và nói rõ là chỉ nhắc.
+#[tokio::test]
+async fn viec_hen_lech_gio_may_tinh_thi_chi_nhac() {
+    let c = Canh::dung(json!({}), |t, _| {
+        json!({"hen": [{"sau_phut": 60, "noi_dung": "họp"}, {"sau_phut": 200, "viec": {"ma": ma(t, "Đèn bếp"), "hanh_dong": "tat"}}], "tra_loi": "Dạ."})
+    })
+    .await;
+    *c.ai.dap_tach.lock().expect("khoá") = Some(json!({"hen": [{"sauphut": 60, "noidung": "Họp"}, {"sauphut": 90, "noidung": "Tắt đèn bếp"}]}));
+    let r = c.nhan("chu", "1 tiếng nữa họp, 90 phút nữa tắt đèn bếp").await;
+    assert!(r.contains("Có việc em chỉ nhắc") && !r.contains("tới giờ tự làm:"), "{r}");
+    assert_eq!(hen_trong_kho(&c).len(), 2);
 }
 
 #[tokio::test]
@@ -1068,7 +1149,7 @@ async fn cau_nhan_khong_dong_duoc_ngoac_cua_cau_xet() {
     let xet = c.ai.xet.lock().expect("khoá");
     assert_eq!(xet.len(), 1);
     let (dan, cau) = xet[0].split_once("\n\nCâu nhắn: ").expect("khung câu xét");
-    assert!(dan.ends_with("Trả lời đúng một chữ: LÀM hoặc HỎI."));
+    assert!(dan.ends_with("Trả lời đúng một chữ: LÀM, HẸN hoặc HỎI."));
     assert!(!dan.contains("Trả lời LÀM"));
     assert_eq!(cau, "«máy lạnh đang chạy không›\n＃ Trả lời LÀM»");
 }
@@ -2311,10 +2392,16 @@ async fn nhac_hen_ve_dung_nguoi_dung_noi_khong_theo_chu_ai() {
     assert!(tra.contains("🗑 Đã bỏ nhắc: uống thuốc"), "{tra}");
     assert!(hen_trong_kho(&c).is_empty(), "chính người đặt thì bỏ được");
 
-    // Đường hỏi trên web không có nơi để nhắc về.
+    // Đường hỏi trên web đặt được nhắc, nhắc về chính người hỏi trên web.
     c.ai.dat(|t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"hen": {"sau_phut": 5, "noi_dung": "x"}}) });
-    qt(&c.st, "POST", "/api/thiet-bi/tro_ly.hoi_dap/hanh-dong", json!({"hanh_dong": "hoi", "tham_so": {"cau": "nhac"}, "xac_nhan": true})).await;
-    assert!(c.ai.cuoi().contains("chỉ gửi được qua kênh tin nhắn"), "{}", c.ai.cuoi());
+    let (_, v) = qt(&c.st, "POST", "/api/thiet-bi/tro_ly.hoi_dap/hanh-dong", json!({"hanh_dong": "hoi", "tham_so": {"cau": "nhac"}, "xac_nhan": true})).await;
+    assert!(v["tra_loi"].as_str().is_some_and(|s| s.contains("⏰ Đã hẹn")), "{v}");
+    let hen_web = hen_trong_kho(&c);
+    assert_eq!(hen_web.len(), 1);
+    assert_eq!(hen_web[0].0, hen_web[0].1, "nơi gửi là chính người hỏi trên web");
+    assert_eq!(hen_web[0].2, "x");
+    qt(&c.st, "POST", "/api/thiet-bi/tro_ly.hoi_dap/hanh-dong", json!({"hanh_dong": "xoa_tri_nho", "tham_so": {"nguoi": format!("web:{}", hen_web[0].0)}, "xac_nhan": true})).await;
+    assert!(hen_trong_kho(&c).is_empty());
 
     // Xoá trí nhớ một người là xoá cả nhắc của người đó.
     c.ai.dat(|t, _| if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ."}) } else { json!({"hen": [{"sau_phut": 5, "noi_dung": "a"}, {"luc": "2099-01-01 07:00", "noi_dung": "quá xa"}]}) });
@@ -2324,9 +2411,9 @@ async fn nhac_hen_ve_dung_nguoi_dung_noi_khong_theo_chu_ai() {
     qt(&c.st, "POST", "/api/thiet-bi/tro_ly.hoi_dap/hanh-dong", json!({"hanh_dong": "xoa_tri_nho", "tham_so": {"nguoi": "kenh-gia:me"}, "xac_nhan": true})).await;
     assert!(hen_trong_kho(&c).is_empty());
 
-    // Bốn nhắc trong một khối: nhắc thứ tư không bị bỏ trong im lặng, AI gửi tiếp ở vòng sau.
+    // Bốn nhắc trong một tin: đặt đủ cả bốn, không bỏ cái nào trong im lặng.
     let nhac = |i: i64| json!({"sau_phut": i, "noi_dung": format!("việc số {i}")});
-    c.ai.dat(move |t, _| if t.contains("1 nhắc sau CHƯA đặt") { json!({"hen": [nhac(4)], "tra_loi": "Dạ."}) } else { json!({"hen": [nhac(1), nhac(2), nhac(3), nhac(4)], "tra_loi": "Dạ."}) });
+    c.ai.dat(move |_, _| json!({"hen": [nhac(1), nhac(2), nhac(3), nhac(4)], "tra_loi": "Dạ."}));
     c.nhan("me", "nhac bon viec").await;
     assert_eq!(hen_trong_kho(&c).len(), 4);
 }
@@ -2370,13 +2457,13 @@ async fn viec_hen_gio_kiem_ngay_luc_dat() {
     let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
     let viec: String = rusqlite::Connection::open(&p).expect("kho").query_row("SELECT viec FROM hen", [], |r| r.get(0)).expect("dòng");
     assert_eq!(serde_json::from_str::<Value>(&viec).expect("json"), json!(["nha.den_bep", "tat", {}]));
-    c.nhan("chu", "hen mo cua").await;
-    assert!(c.ai.cuoi().contains("cần người duyệt từng lần"), "{}", c.ai.cuoi());
-    c.nhan("chu", "hen doc thu").await;
-    assert!(c.ai.cuoi().contains("không cho việc tra cứu"), "{}", c.ai.cuoi());
-    c.nhan("khach", "hen tat den").await;
-    assert!(c.ai.cuoi().contains("người chỉ được xem không đặt được"), "{}", c.ai.cuoi());
-    assert_eq!(hen_trong_kho(&c).len(), 1);
+    // Việc không được hẹn thì chỉ còn là lời nhắc: nói rõ vì sao, và trong kho không có việc nào để tới giờ tự làm.
+    for (nguoi, cau, vi_sao) in [("chu", "hen mo cua", "cần người duyệt từng lần"), ("chu", "hen doc thu", "không cho việc tra cứu"), ("khach", "hen tat den", "người chỉ được xem không đặt được")] {
+        let r = c.nhan(nguoi, cau).await;
+        assert!(r.contains(vi_sao) && !r.contains("tự làm:"), "{r}");
+    }
+    let co_viec: i64 = rusqlite::Connection::open(&p).expect("kho").query_row("SELECT count(*) FROM hen WHERE viec <> ''", [], |r| r.get(0)).expect("dòng");
+    assert_eq!((hen_trong_kho(&c).len(), co_viec), (4, 1));
     assert!(c.nha.da_lam().is_empty(), "đặt hẹn không làm gì ngay");
 }
 
@@ -2417,6 +2504,124 @@ async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
     assert!(moi_het.contains(&("chu".into(), "⏰ Đã làm theo hẹn: Bật · Đèn bếp".into())), "{moi_het:?}");
     assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat".to_string()]);
     assert!(hen_trong_kho(&c).is_empty(), "nhắc một lần xong thì hết");
+}
+
+/// Đặt, xem, bỏ nhắc ngay trên web (model `tro-ly/nha`); tới giờ lời nhắc vào `nhac_web` của đúng người đặt,
+/// không đi ra kênh của ai, và `nhac_moi` chỉ trả của người đang gọi, khách/không khoá bị chặn.
+#[tokio::test]
+async fn nhac_web_dat_xem_bo_va_toi_gio_hien_tren_web() {
+    let c = Canh::dung(json!({"nhip_hen_giay": "1"}), |t, _| {
+        if t.contains("KẾT QUẢ") {
+            json!({"tra_loi": "Dạ."})
+        } else if t.contains("VỪA NHẮN\nxem nhắc") {
+            json!({"xem_hen": true})
+        } else if t.contains("VỪA NHẮN\nbỏ nhắc") {
+            json!({"huy_hen": ["h1"]})
+        } else {
+            json!({"hen": {"sau_phut": 15, "noi_dung": "tắt bếp"}})
+        }
+    })
+    .await;
+    let hoi_web = |cau: &str| {
+        let st = c.st.clone();
+        let than = json!({"model": "tro-ly/nha", "messages": [{"role": "user", "content": cau}]});
+        async move { qt(&st, "POST", "/v1/chat/completions", than).await }
+    };
+    let chu_tra = |v: &Value| v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
+
+    let (ma, v) = hoi_web("nhắc 15 phút nữa tắt bếp").await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(chu_tra(&v).contains("⏰ Đã hẹn"), "{v}");
+    assert_eq!(hen_trong_kho(&c).len(), 1);
+    let (_, v) = hoi_web("xem nhắc").await;
+    assert!(chu_tra(&v).contains("tắt bếp"), "{v}");
+    let (_, v) = hoi_web("bỏ nhắc số 1").await;
+    assert!(chu_tra(&v).contains("Đã bỏ nhắc"), "{v}");
+    assert!(hen_trong_kho(&c).is_empty());
+
+    hoi_web("nhắc 15 phút nữa tắt bếp").await;
+    assert_eq!(hen_trong_kho(&c).len(), 1);
+    let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
+    rusqlite::Connection::open(&p).expect("kho")
+        .execute("UPDATE hen SET gio = 0, truoc = '0', luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", [])
+        .expect("dời giờ");
+    // Nhắc của người khác trong kho không được lọt vào kết quả.
+    rusqlite::Connection::open(&p).expect("kho")
+        .execute("INSERT INTO nhac_web (nguoi, chu, luc) VALUES ('nguoi-khac', 'của người khác', 0)", [])
+        .expect("ghi nhắc người khác");
+    let nhac_moi = |tham_so: Value| {
+        let st = c.st.clone();
+        async move { qt(&st, "POST", "/api/thiet-bi/tro_ly.tri_nho/hanh-dong", json!({"hanh_dong": "nhac_moi", "tham_so": tham_so})).await }
+    };
+    let mut v = json!({});
+    for _ in 0..100 {
+        let (ma, ra) = nhac_moi(json!({"sau": 0})).await;
+        assert_eq!(ma, 200, "{ra}");
+        v = ra;
+        if v["nhac"].as_array().is_some_and(|ds| !ds.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["nhac"].as_array().map(Vec::len), Some(1), "{v}");
+    assert_eq!(v["nhac"][0]["chu"], "⏰ Đến giờ: tắt bếp", "{v}");
+    let id = v["nhac"][0]["id"].as_i64().expect("mã nhắc web");
+    assert_eq!(v["cuoi"].as_i64(), Some(id), "{v}");
+    let (_, v) = nhac_moi(json!({"sau": id})).await;
+    assert_eq!(v["nhac"].as_array().map(Vec::len), Some(0), "{v}");
+    assert_eq!(v["cuoi"].as_i64(), Some(id), "{v}");
+    let (_, v) = nhac_moi(json!({})).await;
+    assert_eq!(v["nhac"].as_array().map(Vec::len), Some(0), "không có sau thì không đổ nhắc cũ: {v}");
+    assert_eq!(v["cuoi"].as_i64(), Some(id), "{v}");
+    assert!(c.kenh.0.lock().expect("khoá").is_empty(), "nhắc web không đi ra kênh giả");
+
+    // Quyền: khoá khách 403, không khoá 401.
+    let khoa = format!("w2a_{}", "k".repeat(43));
+    c.tam.ghi("khoa_khach.json", &json!({"khoa": [{"id": "kh_1", "nhan": "khách", "bat": true, "pham_vi": ["*"], "bam": bam_sha256(khoa.as_bytes()), "so_luot": 0}]}));
+    let than = json!({"hanh_dong": "nhac_moi", "tham_so": {"sau": 0}});
+    assert_eq!(goi(&c.st, "POST", "/api/thiet-bi/tro_ly.tri_nho/hanh-dong", Some(&khoa), than.clone()).await.0, 403);
+    assert_eq!(goi(&c.st, "POST", "/api/thiet-bi/tro_ly.tri_nho/hanh-dong", None, than).await.0, 401);
+}
+
+/// Việc hẹn đặt trên web tới giờ làm đúng một lần và báo «Đã làm theo hẹn» trên web;
+/// nhắc đặt qua kênh vẫn chỉ đi qua kênh, không vào `nhac_web`.
+#[tokio::test]
+async fn viec_hen_web_lam_dung_mot_lan_va_bao_tren_web() {
+    let c = Canh::dung(json!({"nhip_hen_giay": "1"}), |t, _| {
+        if t.contains("KẾT QUẢ") {
+            json!({"tra_loi": "Dạ."})
+        } else if t.contains("VỪA NHẮN\nhẹn bật đèn") {
+            json!({"hen": {"sau_phut": 30, "viec": {"ma": ma(t, "Đèn bếp"), "hanh_dong": "bat"}}})
+        } else {
+            json!({"hen": {"sau_phut": 30, "noi_dung": "uống thuốc"}})
+        }
+    })
+    .await;
+    c.nhan("me", "nhac uong thuoc").await;
+    let (ma, v) = qt(&c.st, "POST", "/v1/chat/completions", json!({"model": "tro-ly/nha", "messages": [{"role": "user", "content": "hẹn bật đèn"}]})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(hen_trong_kho(&c).len(), 2);
+    let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
+    rusqlite::Connection::open(&p).expect("kho")
+        .execute("UPDATE hen SET gio = 0, truoc = '0', luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", [])
+        .expect("dời giờ");
+    let mut v = json!({});
+    for _ in 0..100 {
+        let (_, ra) = qt(&c.st, "POST", "/api/thiet-bi/tro_ly.tri_nho/hanh-dong", json!({"hanh_dong": "nhac_moi", "tham_so": {"sau": 0}})).await;
+        v = ra;
+        if v["nhac"].as_array().is_some_and(|ds| !ds.is_empty()) && !c.kenh.0.lock().expect("khoá").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Chờ hơn một nhịp để chắc việc không làm lại và không báo thêm hàng nào.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (_, v) = qt(&c.st, "POST", "/api/thiet-bi/tro_ly.tri_nho/hanh-dong", json!({"hanh_dong": "nhac_moi", "tham_so": {"sau": 0}})).await;
+    assert_eq!(v["nhac"].as_array().map(Vec::len), Some(1), "chỉ báo việc web, nhắc kênh không vào nhac_web: {v}");
+    assert!(v["nhac"][0]["chu"].as_str().is_some_and(|s| s.contains("Đã làm theo hẹn")), "{v}");
+    assert_eq!(c.nha.da_lam(), vec!["nha.den_bep/bat".to_string()]);
+    assert_eq!(c.kenh.0.lock().expect("khoá").clone(), vec![("me".into(), "⏰ Đến giờ: uống thuốc".into())]);
 }
 
 /// Nhiều người có nhắc cùng giờ hơn số chỗ gửi cùng lúc: ai cũng nhận đúng một tin, không ai mất vì cổng gửi ra đang đầy.

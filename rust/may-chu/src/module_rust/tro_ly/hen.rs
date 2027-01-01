@@ -18,6 +18,8 @@ use crate::quan_tri::gui_ra::LoiGui;
 use crate::rieng_tu::che::an_bi_mat;
 use crate::thoi_gian::unix_now_secs;
 
+/// Module của người hỏi trên web: nhắc về bảng `nhac_web`, vai luôn là quản trị.
+pub(super) const WEB: &str = "web";
 /// Đặt sớm nhất ngần này giây sau bây giờ, xa nhất ngần này ngày.
 const SOM_NHAT: i64 = 60;
 const XA_NHAT_NGAY: i64 = 3660;
@@ -358,6 +360,14 @@ pub(super) fn moc_dau(lap: &Lap, gio: i64, truoc: &[i64], bay_gio: i64) -> Optio
     xet_moc(lap, g, truoc, i64::MAX, bay_gio).ke.map(|(t, g)| (t, g, false))
 }
 
+/// Nhắc AI gửi có cùng giờ trong ngày với mốc máy tính không.
+pub(super) fn cung_gio(o: &Map<String, Value>, luc: i64, bay_gio: i64) -> bool {
+    let mut o = o.clone();
+    o.insert("noi_dung".into(), Value::from("x"));
+    // AI viết giờ tới phút, máy tính tới giây.
+    doc_hen(&o, bay_gio).is_ok_and(|(l, ..)| (l - luc + 90).rem_euclid(86400) <= 180)
+}
+
 /// Dòng hệ thống báo cho người dùng — viết từ giờ code đã tính, để AI hiểu sai giờ thì người dùng thấy ngay.
 pub(super) fn dong_hen(dau: &str, h: &Hen, qua_het: bool, bay_gio: i64, am: bool) -> String {
     let khi = format!("{dau} ({}{}) lúc {}, {}", super::giao_thuc::MA_HEN, h.id, tinh_gio::ta_moc(h.gio_hen(), am), ta_lap(&tu_ma(&h.lap)));
@@ -548,6 +558,11 @@ async fn cho_viec_do<F: std::future::Future<Output = String>>(dang: &mut Futures
     }
 }
 
+/// Vai lúc tới giờ: web chỉ mở cho quản trị nên không hỏi sổ kênh; kênh thì tra sổ như cũ.
+fn vai_hen(nha: &CongNha, module: &str, ma_nguoi: &str) -> Result<String, String> {
+    if module == WEB { Ok("quan_tri".into()) } else { nha.vai(module, ma_nguoi) }
+}
+
 /// Chỉ thử lại lúc chưa đọc được vai, trước khi gửi bất kỳ lệnh nào.
 async fn doc_vai_lai<T, E>(han: i64, nhip: std::time::Duration, mut doc: impl FnMut() -> Result<T, E>) -> Option<T> {
     loop {
@@ -591,7 +606,7 @@ impl TroLy {
             }
             // Vai tra lại từ sổ kênh vào ngay lúc này, không dùng vai lúc tạo.
             let quyen = |module: &str, ma_nguoi: &str, nguoi: &str| {
-                let vai = nha.vai(module, ma_nguoi).map_err(|e| tracing::warn!(loi = %e, "tro-ly: chưa đọc được sổ kênh vào, nhắc để phút sau")).ok()?;
+                let vai = vai_hen(nha, module, ma_nguoi).map_err(|e| tracing::warn!(loi = %e, "tro-ly: chưa đọc được sổ kênh vào, nhắc để phút sau")).ok()?;
                 Some(self.nguoi(module, ma_nguoi, &vai).is_some_and(|ng| ng.khoa == nguoi))
             };
             let bay_gio = unix_now_secs();
@@ -617,7 +632,21 @@ impl TroLy {
             }
             Chay::Gui(luot) => {
                 let g = &luot[0];
-                let kq = nha.gui_nguoi(&g.module, &g.noi_gui, &g.ma_nguoi, &cau_luot(&luot, unix_now_secs())).await;
+                let chu = cau_luot(&luot, unix_now_secs());
+                let kq = if g.module == WEB {
+                    // Ghi được vào bảng web là đã giao; báo thêm qua kênh thông báo, hỏng cũng không gửi lại.
+                    match self.kho.ghi_nhac_web(&g.nguoi, &chu, unix_now_secs()) {
+                        Ok(()) => {
+                            if let Err(e) = nha.bao(&self.id, &chu).await {
+                                tracing::debug!(loi = %e, "tro-ly: không báo thêm được nhắc web qua kênh thông báo");
+                            }
+                            Ok(())
+                        }
+                        Err(e) => Err(LoiGui { chac_chua_gui: true, thong_diep: e }),
+                    }
+                } else {
+                    nha.gui_nguoi(&g.module, &g.noi_gui, &g.ma_nguoi, &chu).await
+                };
                 if let Err(e) = &kq {
                     tracing::warn!(loi = %e.thong_diep, gui_lai = e.chac_chua_gui, "tro-ly: chưa gửi được nhắc hẹn");
                 }
@@ -636,7 +665,7 @@ impl TroLy {
     /// Việc hẹn giờ: làm qua `lam()` như một lượt nhắn — vai dựng lại từ sổ ngay lúc này, việc nguy hiểm vẫn vào hàng duyệt.
     async fn lam_hen(&self, nha: &CongNha, h: &Hen) -> String {
         let Some(ro) = doc_viec(h) else { return format!("⏰ Chưa làm được việc hẹn «{}»: việc đã lưu không đọc được", h.noi_dung) };
-        let Some(vai) = doc_vai_lai(h.gio_hen() + TRE_BO_VIEC, self.nhip_hen, || nha.vai(&h.module, &h.ma_nguoi)).await else {
+        let Some(vai) = doc_vai_lai(h.gio_hen() + TRE_BO_VIEC, self.nhip_hen, || vai_hen(nha, &h.module, &h.ma_nguoi)).await else {
             return format!("⏰ Chưa làm được việc hẹn «{}»: không đọc được sổ kênh vào", h.noi_dung);
         };
         let Some(ng) = self.nguoi(&h.module, &h.ma_nguoi, &vai).filter(|ng| ng.khoa == h.nguoi) else {
@@ -936,7 +965,7 @@ mod tests {
             json!({"luc": "2026-12-25 18:00"}),
             json!({"luc": "2026-12-25 18:00", "noi_dung": "x", "lap": "moi_phut"}),
             json!({"luc": "2026-12-25 18:00", "noi_dung": "x", "lap": ["T9"]}),
-            json!({"luc": "2028-12-25 18:00", "noi_dung": "quá xa"}),
+            json!({"luc": "2040-12-25 18:00", "noi_dung": "quá xa"}),
         ] {
             assert!(d(sai.clone()).is_err(), "{sai}");
         }
@@ -1134,7 +1163,7 @@ mod tests {
         let k = tam("moc");
         let t = gio("2026-12-25 16:00");
         let xn = dat(&k, t, &[60, 30, 15, 0], Lap::Mot, gio("2026-12-25 10:00"));
-        assert!(xn.contains("lúc 16:00 25/12/2026, một lần: họp\n↳ Nhắc trước 1 giờ, 30 phút, 15 phút và đúng giờ"), "{xn}");
+        assert!(xn.contains("lúc 16:00 thứ Sáu 25/12/2026, một lần: họp\n↳ Nhắc trước 1 giờ, 30 phút, 15 phút và đúng giờ"), "{xn}");
         let du = cap(&[("15:00", "⏰ Còn 1 giờ: họp (16:00)"), ("15:30", "⏰ Còn 30 phút: họp (16:00)"), ("15:45", "⏰ Còn 15 phút: họp (16:00)"), ("16:00", "⏰ Đến giờ: họp")]);
         assert_eq!(quet(&k, gio("2026-12-25 10:00"), t + 3600), du);
         assert!(k.cac_hen("A").expect("đọc").is_empty(), "hết mốc thì hết nhắc");

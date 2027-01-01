@@ -2,6 +2,7 @@
 import {
   h, bieuTuong, hoi, toast, baoLoi, trong, chonXo, popup, cho, mo404,
 } from './bo-phan.js';
+import { lenh } from './thiet-bi.js';
 
 const K = window.Khung;
 const GOC = document.getElementById('ung-dung');
@@ -97,6 +98,69 @@ const trangDaXet = new Map();
 
 function nguCanhCan() {
   return { toi, tinhNang };
+}
+
+// Nhắc hẹn tới giờ trên web: hỏi đều khi trang đang hiện, hiện chung một popup.
+let henHoiNhac = null;
+let dangHoiNhac = false;
+let thoiHoiNhac = false;
+let daGanHoiNhac = false;
+let hopNhac = null;
+let thanNhac = null;
+
+function hienNhac(ds) {
+  if (!hopNhac?.dangHien?.()) {
+    thanNhac = h('div', {});
+    const p = popup({
+      ten: 'Nhắc việc',
+      than: thanNhac,
+      chan: h('div', {}, h('button', { type: 'button', class: 'nut', onclick: () => p.dong() }, 'Đã biết')),
+    });
+    hopNhac = p;
+  }
+  for (const n of ds) {
+    const dong = h('div', {});
+    dong.textContent = String(n?.chu ?? '');
+    thanNhac.append(dong);
+  }
+}
+
+async function hoiNhac() {
+  if (dangHoiNhac || thoiHoiNhac || document.visibilityState !== 'visible' || !laQuanTri(nguCanhCan())) return;
+  dangHoiNhac = true;
+  try {
+    const luu = localStorage.getItem('w2a_nhac_cuoi');
+    const sau = luu === null ? null : Number(luu);
+    const coSau = sau !== null && Number.isFinite(sau);
+    const kq = await lenh('tro_ly.tri_nho', 'nhac_moi', coSau ? { sau } : {});
+    const ds = Array.isArray(kq?.nhac) ? kq.nhac : [];
+    // Đủ 50 hàng thì mới lưu tới hàng cuối đã nhận, lượt sau hỏi tiếp phần còn lại.
+    const moc = ds.length ? Number(ds[ds.length - 1]?.id) : Number(kq?.cuoi);
+    if (Number.isFinite(moc)) {
+      localStorage.setItem('w2a_nhac_cuoi', String(Math.max(moc, coSau ? sau : 0)));
+    }
+    if (ds.length) hienNhac(ds);
+  } catch (e) {
+    if (e?.ma === 403 || e?.ma === 404) thoiHoiNhac = true;
+  } finally {
+    dangHoiNhac = false;
+  }
+}
+
+function batDauHoiNhac() {
+  if (henHoiNhac !== null) return;
+  void hoiNhac();
+  henHoiNhac = setInterval(() => { void hoiNhac(); }, 30_000);
+  if (!daGanHoiNhac) {
+    daGanHoiNhac = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void hoiNhac();
+    });
+  }
+  window.addEventListener('pagehide', () => {
+    clearInterval(henHoiNhac);
+    henHoiNhac = null;
+  }, { once: true });
 }
 
 function taiTinhNang() {
@@ -1907,6 +1971,7 @@ async function khoiDong() {
     if (phien !== phienKhoiDong) return;
 
     veVo();
+    batDauHoiNhac();
 
     if (!location.hash) thayDuong('#/tong-quan');
 
