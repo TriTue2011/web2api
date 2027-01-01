@@ -36,7 +36,7 @@ const SU_KIEN_LOI: [(&str, &str); 3] =
     [(NGUOI_LA, "Người lạ nhắn tin cho bot"), ("tai_khoan", "Tài khoản AI bị nhà cung cấp cấm"), ("can_nguoi", "Đăng nhập cần người làm nốt")];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Noi {
+pub(crate) struct Noi {
     module: String,
     kenh_id: String,
 }
@@ -182,6 +182,75 @@ async fn phat(state: &AppState, ma: &str, van_ban: &str, cho: bool) -> Result<()
     let kq = gui_moi_noi(state, ma, van_ban, cho).await;
     ghi_ket_qua(state, ma, kq.as_ref().err().map(String::as_str));
     kq
+}
+
+/// Chốt mã đích thật trước khi ghi lô, kể cả khi cấu hình chỉ ghi tên module.
+pub(crate) fn dich_lo(state: &AppState, ma: &str) -> Result<Vec<Noi>, String> {
+    let mut h = hieu_luc(state, ma).map_err(|e| e.thong_diep)?;
+    if let Some(ly_do) = h.vi_sao_khong_gui() {
+        return Err(ly_do.to_string());
+    }
+    let mut loi = Vec::new();
+    h.dich.retain_mut(|d| {
+        match gui_ra::kiem_dich(state, &d.module, Some(&d.kenh_id), None) {
+            Ok(id) => {
+                d.kenh_id = id;
+                true
+            }
+            Err(e) => {
+                loi.push(format!("{}: {}", d.module, e.thong_diep));
+                false
+            }
+        }
+    });
+    if h.dich.is_empty() { Err(loi.join("; ")) } else { Ok(h.dich) }
+}
+
+/// Chỉ gửi tới các đích đã ghi cùng lô. Lỗi kèm cờ chắc chắn chưa gửi.
+pub(crate) async fn gui_lo(state: &AppState, ma: &str, dich: &[Noi], ma_lo: &str, tin: &str) -> Result<(), (String, bool)> {
+    let viec = dich.iter().map(|d| async move {
+        let nd = json!({"van_ban": tin, "ma_lo": ma_lo});
+        gui_ra::gui_cho_luot(state, &d.module, Some(&d.kenh_id), nd, ma, gui_ra::CHO_LUOT_NEN).await
+            .map_err(|e| (format!("{}: {}", d.module, e.api.thong_diep), e.chac_chua_gui))
+    });
+    let mut hong = Vec::new();
+    let mut chac = true;
+    for kq in join_all(viec).await {
+        match kq {
+            Ok(_) => {
+                ghi_ket_qua(state, ma, None);
+                return Ok(());
+            }
+            Err((e, chua_gui)) => {
+                hong.push(e);
+                chac &= chua_gui;
+            }
+        }
+    }
+    let loi = hong.join("; ");
+    ghi_ket_qua(state, ma, Some(&loi));
+    Err((loi, chac))
+}
+
+/// Một nơi đã nhận là đủ; chỉ gửi lại khi mọi nơi ban đầu xác nhận chưa nhận.
+pub(crate) async fn da_nhan_lo(state: &AppState, ma: &str, dich: &[Noi], ma_lo: &str) -> Result<Option<bool>, String> {
+    // Lô cũ chưa lưu đích: chỉ tin xác nhận đã nhận, không suy ra chưa nhận.
+    let cu;
+    let mut ket = if dich.is_empty() { None } else { Some(false) };
+    let dich = if dich.is_empty() {
+        cu = hieu_luc(state, ma).map_err(|e| e.thong_diep)?.dich;
+        cu.as_slice()
+    } else {
+        dich
+    };
+    for d in dich {
+        match state.quan_tri.gui_ra.da_nhan_lo(&d.module, &d.kenh_id, ma_lo).await {
+            Some(true) => return Ok(Some(true)),
+            Some(false) => {}
+            None => ket = None,
+        }
+    }
+    Ok(ket)
 }
 
 /// Phát một thông báo và chờ kết quả; gặp trần gửi ra thì chờ tới lượt chứ không bỏ tin. Tới được một nơi là đạt. `Err` là chưa

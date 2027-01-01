@@ -1,0 +1,530 @@
+{
+ "buoi": [
+  {
+   "ma": "binh-minh",
+   "tu": "5:30",
+   "den": "7:00",
+   "theo_mua": {
+    "tu_thang": 5,
+    "den_thang": 8,
+    "tu": "4:45",
+    "den": "6:15"
+   },
+   "anh": "canh/binh-minh-quang.webp"
+  },
+  {
+   "ma": "ngay",
+   "tu": "7:00",
+   "den": "17:00",
+   "theo_mua": {
+    "tu_thang": 5,
+    "den_thang": 8,
+    "tu": "6:15",
+    "den": "18:00"
+   },
+   "anh": "canh/ngay-quang.webp"
+  },
+  {
+   "ma": "hoang-hon",
+   "tu": "17:00",
+   "den": "18:15",
+   "theo_mua": {
+    "tu_thang": 5,
+    "den_thang": 8,
+    "tu": "18:00",
+    "den": "19:15"
+   },
+   "anh": "canh/hoang-hon-quang.webp"
+  },
+  {
+   "ma": "dem",
+   "tu": "18:15",
+   "den": "5:30",
+   "theo_mua": {
+    "tu_thang": 5,
+    "den_thang": 8,
+    "tu": "19:15",
+    "den": "4:45"
+   },
+   "anh": "canh/dem-quang.webp"
+  }
+ ],
+ "troi": [
+  {
+   "ma": "quang",
+   "gan": [],
+   "hieu_ung": "quang"
+  },
+  {
+   "ma": "nang-gat",
+   "gan": [
+    "quang"
+   ],
+   "hieu_ung": "nang-gat"
+  },
+  {
+   "ma": "may",
+   "gan": [
+    "quang"
+   ],
+   "hieu_ung": "may"
+  },
+  {
+   "ma": "mua-phun",
+   "gan": [
+    "mua",
+    "may"
+   ],
+   "hieu_ung": "mua-phun"
+  },
+  {
+   "ma": "mua",
+   "gan": [
+    "may"
+   ],
+   "hieu_ung": "mua"
+  },
+  {
+   "ma": "dong",
+   "gan": [
+    "mua",
+    "may"
+   ],
+   "hieu_ung": "dong"
+  },
+  {
+   "ma": "bao",
+   "gan": [
+    "dong",
+    "mua"
+   ],
+   "hieu_ung": "bao"
+  },
+  {
+   "ma": "suong",
+   "gan": [
+    "may"
+   ],
+   "hieu_ung": "suong"
+  },
+  {
+   "ma": "gio-ret",
+   "gan": [
+    "may"
+   ],
+   "hieu_ung": "gio-ret"
+  },
+  {
+   "ma": "cau-vong",
+   "gan": [
+    "quang"
+   ],
+   "hieu_ung": "cau-vong"
+  }
+ ],
+ "phim": [
+  {
+   "buoi": "binh-minh",
+   "troi": "quang",
+   "tep": "canh/binh-minh-quang.mp4",
+   "anh": "canh/binh-minh-quang.webp",
+   "be": [
+    0.192,
+    0.894,
+    0.325
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "binh-minh",
+   "troi": "may",
+   "tep": "canh/binh-minh-may.mp4",
+   "anh": "canh/binh-minh-may.webp",
+   "be": [
+    0.193,
+    0.893,
+    0.327
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "binh-minh",
+   "troi": "mua-phun",
+   "tep": "canh/binh-minh-mua-phun.mp4",
+   "anh": "canh/binh-minh-mua-phun.webp",
+   "be": [
+    0.217,
+    0.892,
+    0.365
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "binh-minh",
+   "troi": "mua",
+   "tep": "canh/binh-minh-mua.mp4",
+   "anh": "canh/binh-minh-mua.webp",
+   "be": [
+    0.192,
+    0.894,
+    0.325
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "binh-minh",
+   "troi": "dong",
+   "tep": "canh/binh-minh-dong.mp4",
+   "anh": "canh/binh-minh-dong.webp",
+   "be": [
+    0.2,
+    0.906,
+    0.32
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "binh-minh",
+   "troi": "suong",
+   "tep": "canh/binh-minh-suong.mp4",
+   "anh": "canh/binh-minh-suong.webp",
+   "be": [
+    0.198,
+    0.871,
+    0.362
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "quang",
+   "tep": "canh/ngay-quang.mp4",
+   "anh": "canh/ngay-quang.webp",
+   "be": [
+    0.208,
+    0.959,
+    0.36
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "nang-gat",
+   "tep": "canh/ngay-nang-gat.mp4",
+   "anh": "canh/ngay-nang-gat.webp",
+   "be": [
+    0.236,
+    0.967,
+    0.48
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "may",
+   "tep": "canh/ngay-may.mp4",
+   "anh": "canh/ngay-may.webp",
+   "be": [
+    0.217,
+    0.931,
+    0.309
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "mua-phun",
+   "tep": "canh/ngay-mua-phun.mp4",
+   "anh": "canh/ngay-mua-phun.webp",
+   "be": [
+    0.245,
+    0.888,
+    0.459
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "mua",
+   "tep": "canh/ngay-mua.mp4",
+   "anh": "canh/ngay-mua.webp",
+   "be": [
+    0.219,
+    0.985,
+    0.396
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "dong",
+   "tep": "canh/ngay-dong.mp4",
+   "anh": "canh/ngay-dong.webp",
+   "be": [
+    0.224,
+    0.985,
+    0.396
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "bao",
+   "tep": "canh/ngay-bao.mp4",
+   "anh": "canh/ngay-bao.webp",
+   "be": [
+    0.264,
+    0.904,
+    0.45
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "suong",
+   "tep": "canh/ngay-suong.mp4",
+   "anh": "canh/ngay-suong.webp",
+   "be": [
+    0.243,
+    0.896,
+    0.49
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "gio-ret",
+   "tep": "canh/ngay-gio-ret.mp4",
+   "anh": "canh/ngay-gio-ret.webp",
+   "be": [
+    0.228,
+    0.929,
+    0.385
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "ngay",
+   "troi": "cau-vong",
+   "tep": "canh/ngay-cau-vong.mp4",
+   "anh": "canh/ngay-cau-vong.webp",
+   "be": [
+    0.228,
+    0.842,
+    0.385
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "hoang-hon",
+   "troi": "quang",
+   "tep": "canh/hoang-hon-quang.mp4",
+   "anh": "canh/hoang-hon-quang.webp",
+   "be": [
+    0.203,
+    0.935,
+    0.355
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "hoang-hon",
+   "troi": "may",
+   "tep": "canh/hoang-hon-may.mp4",
+   "anh": "canh/hoang-hon-may.webp",
+   "be": [
+    0.208,
+    0.944,
+    0.345
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "hoang-hon",
+   "troi": "mua-phun",
+   "tep": "canh/hoang-hon-mua-phun.mp4",
+   "anh": "canh/hoang-hon-mua-phun.webp",
+   "be": [
+    0.258,
+    0.875,
+    0.452
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "hoang-hon",
+   "troi": "mua",
+   "tep": "canh/hoang-hon-mua.mp4",
+   "anh": "canh/hoang-hon-mua.webp",
+   "be": [
+    0.203,
+    0.935,
+    0.356
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "hoang-hon",
+   "troi": "dong",
+   "tep": "canh/hoang-hon-dong.mp4",
+   "anh": "canh/hoang-hon-dong.webp",
+   "be": [
+    0.203,
+    0.939,
+    0.354
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "hoang-hon",
+   "troi": "suong",
+   "tep": "canh/hoang-hon-suong.mp4",
+   "anh": "canh/hoang-hon-suong.webp",
+   "be": [
+    0.203,
+    0.827,
+    0.356
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "hoang-hon",
+   "troi": "cau-vong",
+   "tep": "canh/hoang-hon-cau-vong.mp4",
+   "anh": "canh/hoang-hon-cau-vong.webp",
+   "be": [
+    0.203,
+    0.81,
+    0.356
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "dem",
+   "troi": "quang",
+   "tep": "canh/dem-quang.mp4",
+   "anh": "canh/dem-quang.webp",
+   "be": [
+    0.183,
+    0.863,
+    0.307
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "dem",
+   "troi": "may",
+   "tep": "canh/dem-may.mp4",
+   "anh": "canh/dem-may.webp",
+   "be": [
+    0.181,
+    0.869,
+    0.308
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "dem",
+   "troi": "mua-phun",
+   "tep": "canh/dem-mua-phun.mp4",
+   "anh": "canh/dem-mua-phun.webp",
+   "be": [
+    0.238,
+    0.85,
+    0.405
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "dem",
+   "troi": "mua",
+   "tep": "canh/dem-mua.mp4",
+   "anh": "canh/dem-mua.webp",
+   "be": [
+    0.182,
+    0.867,
+    0.307
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "dem",
+   "troi": "dong",
+   "tep": "canh/dem-dong.mp4",
+   "anh": "canh/dem-dong.webp",
+   "be": [
+    0.184,
+    0.865,
+    0.302
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "dem",
+   "troi": "bao",
+   "tep": "canh/dem-bao.mp4",
+   "anh": "canh/dem-bao.webp",
+   "be": [
+    0.215,
+    0.906,
+    0.36
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "dem",
+   "troi": "suong",
+   "tep": "canh/dem-suong.mp4",
+   "anh": "canh/dem-suong.webp",
+   "be": [
+    0.241,
+    0.846,
+    0.41
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  },
+  {
+   "buoi": "dem",
+   "troi": "gio-ret",
+   "tep": "canh/dem-gio-ret.mp4",
+   "anh": "canh/dem-gio-ret.webp",
+   "be": [
+    0.244,
+    0.85,
+    0.411
+   ],
+   "tu_ngay": "",
+   "den_ngay": ""
+  }
+ ]
+}

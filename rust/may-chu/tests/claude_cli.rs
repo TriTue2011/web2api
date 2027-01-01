@@ -1015,9 +1015,10 @@ async fn hai_luot_cuoi_khong_ghi_qua_hai_muoi_tai_khoan() {
 #[tokio::test]
 async fn email_khac_khong_nhan_va_bo_thu_muc() {
     let t = Tam::moi();
-    fs::write(t.0.join("email-dang-nhap"), "khac@example.com").expect("email giả");
     let a = dung_lien_ket(&t, 600);
     a.mo_dang_nhap("mot@example.com").await.expect("mở").expect("địa chỉ");
+    // Email khác chỉ lộ ra sau khi người dùng duyệt đăng nhập, như luồng thật.
+    fs::write(t.0.join("email-dang-nhap"), "khac@example.com").expect("email giả");
     let e = a.nhan_dang_nhap("mot@example.com", "https://console.anthropic.com/oauth/code/callback?code=ma-gia&state=trang-thai-gia")
         .await.expect_err("email khác");
     assert!(e.contains("Trang đang đăng nhập bằng tài khoản khác"), "{e}");

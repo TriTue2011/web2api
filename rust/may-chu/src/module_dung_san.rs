@@ -51,12 +51,45 @@ fn phan_loai_grok(ma: u16, _tin: &str) -> Option<&'static str> {
 const GOI_Y_CHAN_VUNG: &str =
     "máy chủ bị chặn vùng — đặt base_url qua proxy (ví dụ Cloudflare Worker deploy/cloudflare-gemini-proxy.js)";
 
-/// gemini-api: chặn vùng là lỗi của MÁY CHỦ (Google trả 400 hoặc 403 kèm «location»), không của khoá.
+/// gemini-api: chặn vùng là lỗi của MÁY CHỦ, không của khoá. Chỉ nhận câu đặc trưng của Google
+/// («User location is not supported…»); chữ «location» trơn có thể là tên tham số trong lỗi đầu vào
+/// (ví dụ `properties[location]` sai kiểu) thì không được phân loại là chặn vùng.
 fn phan_loai_gemini(ma: u16, tin: &str) -> Option<&'static str> {
-    if matches!(ma, 400 | 403) && tin.to_lowercase().contains("location") {
+    let tin = tin.to_lowercase();
+    let chan_vung = [
+        "user location is not supported",
+        "location is not supported",
+        "unsupported location",
+        "not supported in your country",
+        "not supported in your region",
+    ]
+    .iter()
+    .any(|mau| tin.contains(mau));
+    if matches!(ma, 400 | 403) && chan_vung {
         Some("chan_vung")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::phan_loai_gemini;
+
+    #[test]
+    fn chi_chan_vung_khi_dung_cau_dac_trung() {
+        assert_eq!(
+            phan_loai_gemini(400, "User location is not supported for the API use."),
+            Some("chan_vung")
+        );
+        assert_eq!(phan_loai_gemini(403, "location is not supported"), Some("chan_vung"));
+        // Lỗi đầu vào nhắc tên tham số location không phải chặn vùng.
+        assert_eq!(
+            phan_loai_gemini(400, "Invalid value at 'tools[0].function_declarations[0].parameters.properties[location].type'"),
+            None
+        );
+        assert_eq!(phan_loai_gemini(400, "location"), None);
+        assert_eq!(phan_loai_gemini(500, "User location is not supported"), None);
     }
 }
 
@@ -68,6 +101,10 @@ fn chuan_hoa_base_gemini(gia_tri: &str, mac_dinh: &str) -> Option<String> {
     }
     let u = reqwest::Url::parse(s).ok()?;
     if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
+        return None;
+    }
+    // Cấu hình công khai không được chứa tài khoản hay mật khẩu trong địa chỉ.
+    if !u.username().is_empty() || u.password().is_some() {
         return None;
     }
     if s.ends_with("/v1beta/openai") {
@@ -246,5 +283,21 @@ pub fn dang_ky_tat_ca(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &So
             Ok(ncc) => so.dang_ky(ncc),
             Err(e) => tracing::warn!(module = id, loi = %e, "bỏ qua module dựng sẵn"),
         }
+    }
+}
+
+#[cfg(test)]
+mod thu {
+    use super::*;
+
+    #[test]
+    fn base_gemini_khong_nhan_tai_khoan_mat_khau() {
+        let mac_dinh = "https://generativelanguage.googleapis.com/v1beta/openai";
+        assert_eq!(chuan_hoa_base_gemini("https://user:pass@proxy.example", mac_dinh), None);
+        assert_eq!(chuan_hoa_base_gemini("https://user@proxy.example", mac_dinh), None);
+        assert_eq!(
+            chuan_hoa_base_gemini("https://proxy.example", mac_dinh).as_deref(),
+            Some("https://proxy.example/v1beta/openai")
+        );
     }
 }
