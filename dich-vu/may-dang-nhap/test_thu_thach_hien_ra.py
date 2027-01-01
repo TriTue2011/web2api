@@ -64,7 +64,7 @@ def test_claude_khong_hoi_gi_thi_di_tiep():
     assert phien.state == "running"
 
 
-@pytest.mark.parametrize("tra_loi,trang_thai", [(True, "success"), (False, "need_captcha")])
+@pytest.mark.parametrize("tra_loi,trang_thai", [(True, "success"), (False, "failed")])
 def test_claude_nguoi_tra_loi_xong_thi_nhan_phien_khong_phai_bam_lai(monkeypatch, tra_loi, trang_thai):
     phien = cl.ClaudeWebLoginSession(profile="p", email="a@example.com", state="need_captcha", message="")
     monkeypatch.setattr(cl, "NHIP_CHO_NGUOI_GIAY", 0.01)
@@ -77,5 +77,9 @@ def test_claude_nguoi_tra_loi_xong_thi_nhan_phien_khong_phai_bam_lai(monkeypatch
             self.lan += 1
             return [{"name": cl._SESSION_COOKIE, "value": "phien-gia"}] if tra_loi and self.lan > 2 else []
 
-    asyncio.run(cl._cho_nguoi_xong(phien, Ctx()))
+    class Trang:
+        async def evaluate(self, *_):
+            return {"email": "a@example.com"}
+
+    asyncio.run(cl._cho_nguoi_xong(phien, Ctx(), Trang()))
     assert (phien.state, phien.session_key) == (trang_thai, "phien-gia" if tra_loi else "")

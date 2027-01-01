@@ -742,7 +742,11 @@ impl<'a> So<'a> {
     }
 
     fn ghi_chi(&self, ts: &Map<String, Value>) -> Kq<Value> {
-        let h = self.tim_hu(&ts["hu"])?;
+        let Some(h) = ts.get("hu") else {
+            let ten: Vec<String> = self.ds_hu()?.into_iter().map(|h| h.ten).collect();
+            return hong(format!("Chưa ghi vì thiếu hũ. Các hũ: {}. Khoản chi hợp rõ một hũ thì ghi vào hũ đó và nói là hũ nào; không rõ thì hỏi người dùng.", ten.join("; ")));
+        };
+        let h = self.tim_hu(h)?;
         let n = tien(&ts["so_tien"], "Số tiền")?;
         let ghi_chu = chu(ts.get("ghi_chu").unwrap_or(&Value::Null), "Ghi chú", 500, false)?;
         let (luc, ky) = self.luc_chi(ts)?;
@@ -881,6 +885,9 @@ impl<'a> So<'a> {
     }
 
     fn sua_hu(&self, id: i64, ts: &Map<String, Value>) -> Kq<Value> {
+        if !["ten", "ty_le", "thu_tu", "thu_tu_bu", "thu_tu_dac_biet"].iter().any(|k| ts.contains_key(*k)) {
+            return hong("Không có gì để sửa.");
+        }
         let ten = ts.get("ten").map(|t| self.ten_hu(t, Some(id))).transpose()?;
         let so = |k: &str| ts.get(k).and_then(Value::as_i64);
         let sua = self.tx.execute(
@@ -1210,7 +1217,7 @@ fn khai(tien_to: &str) -> Vec<Value> {
     ]);
     let ghi = json!([
         hd("ghi_chi", "Ghi một khoản chi vào hũ. Nếu trả can_xac_nhan=true thì CHƯA ghi: hỏi người dùng trước khi gọi lại",
-            json!({"hu": hu, "so_tien": so, "ghi_chu": chu, "ngay": ngay, "xac_nhan_vuot_tong": vuot}), &["hu", "so_tien"]),
+            json!({"hu": hu, "so_tien": so, "ghi_chu": chu, "ngay": ngay, "xac_nhan_vuot_tong": vuot}), &["so_tien"]),
         hd("sua_chi", "Sửa một khoản chi",
             json!({"id": id, "hu": hu, "so_tien": so, "ghi_chu": chu, "ngay": ngay, "xac_nhan_vuot_tong": vuot}), &["id"]),
         hd("xoa_chi", "Xoá một khoản chi", json!({"id": id}), &["id"]),

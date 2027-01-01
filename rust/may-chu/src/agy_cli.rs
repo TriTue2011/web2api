@@ -1472,7 +1472,7 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"đã t
         let bin = goc.join("agy");
         let ma = std::fs::read_to_string(&bin).expect("đọc CLI giả");
         let ma = ma.replace("Gemini Models", "Họ khác").replace("*/0|*/1) exit 7", "*/0|*/1|*/2) exit 7");
-        std::fs::write(&bin, ma).expect("ghi CLI giả");
+        ghi_chuong_trinh(&bin, ma);
         a.chat(&yeu_cau(), false).await.expect("tài khoản thứ tư trả lời");
         for i in 0..4 {
             let tep = goc.join(i.to_string()).join("da_chat");
@@ -1487,7 +1487,7 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"đã t
         let goc = don.0.as_ref().expect("thư mục thử");
         let bin = goc.join("agy");
         let ma = std::fs::read_to_string(&bin).expect("đọc CLI giả");
-        std::fs::write(&bin, ma.replace("Gemini Models", "Họ khác")).expect("ghi CLI giả");
+        ghi_chuong_trinh(&bin, ma.replace("Gemini Models", "Họ khác"));
         let loi = a.chat(&yeu_cau(), false).await.expect_err("cả hai lượt đều hỏng");
         assert_eq!((loi.ma, loi.code.as_deref()), (502, Some("upstream_error")));
         for i in 0..2 {
@@ -1507,7 +1507,7 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"đã t
     while [ ! -f "$HOME/tiep" ]; do sleep 0.01; done
 fi
 echo 1 >>"#);
-        std::fs::write(&bin, ma).expect("ghi CLI giả");
+        ghi_chuong_trinh(&bin, ma);
         {
             let mut tt = a.khoa();
             tt.tam_dung.insert("tk-gia-0".into());
@@ -1804,22 +1804,28 @@ impl LienKetTaiKhoan for AgyCli {
         }))
     }
 
-    fn go(&self, email: &str) {
+    fn go(&self, email: &str) -> Result<(), String> {
         let email = email.trim().to_lowercase();
         let mut tt = self.khoa();
         tt.dang_noi.remove(&email);
         self.khoa_mo().remove(&email);
-        if let Some(i) = tt.cua(&email) {
-            tt.tk[i].bo = true;
-            if self.luu(&tt).is_err() {
-                // Ghi kho hỏng vẫn giữ bỏ trong bộ nhớ để thôi dùng ngay; không xoá home.
-                tracing::warn!(tk = i, "agy: gỡ tài khoản chưa ghi được kho, vẫn thôi dùng trong bộ nhớ");
-                return;
+        // Lần gỡ trước hỏng giữa chừng thì tài khoản đã thôi dùng nhưng còn trên đĩa: xoá lại phải làm nốt.
+        let da_bo = |t: &TaiKhoan| t.quan_ly && t.email.eq_ignore_ascii_case(&email);
+        let Some(i) = tt.cua(&email).or_else(|| tt.tk.iter().rposition(da_bo)) else { return Ok(()) };
+        tt.tk[i].bo = true;
+        // Lưu danh sách và xoá phiên độc lập: một việc hỏng vẫn làm việc kia, vẫn thôi dùng trong bộ nhớ.
+        let luu = self.luu(&tt).map_err(|_| "không lưu được danh sách khi gỡ tài khoản".to_string());
+        let xoa = if tt.tk[i].ban {
+            Ok(())
+        } else {
+            match std::fs::remove_dir_all(&tt.tk[i].home) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(_) => Err("không xoá được phiên của tài khoản đã gỡ".to_string()),
             }
-            if !tt.tk[i].ban {
-                let _ = std::fs::remove_dir_all(&tt.tk[i].home);
-            }
-        }
+        };
+        luu?;
+        xoa
     }
 
     fn mo_dang_nhap<'a>(&'a self, email: &'a str) -> BoxFutureMo<'a> {

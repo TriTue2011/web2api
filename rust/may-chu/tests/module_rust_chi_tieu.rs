@@ -148,6 +148,7 @@ async fn ghi_sua_tach_va_cong_vuot_tong() {
 
     for (ts, mong) in [
         (json!({"hu": "không có", "so_tien": 1}), "Các hũ"),
+        (json!({"so_tien": 50_000, "ghi_chu": "tiền rau"}), "thiếu hũ. Các hũ: Thiết Yếu"),
         (json!({"hu": "tiết", "so_tien": 0}), "từ 1 đồng"),
         (json!({"hu": "tiết", "so_tien": 1.5}), "từ 1 đồng"),
         (json!({"hu": "tiết", "so_tien": 1, "ghi_chu": "a".repeat(501)}), "quá dài"),

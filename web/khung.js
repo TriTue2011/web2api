@@ -190,12 +190,13 @@
 
   function chuyenDangNhap() {
     if (typeof location === 'undefined') return;
-    const pathHienTai = location.pathname || '';
-    const trangHienTai = pathHienTai.split('/').pop() || '';
-    if (trangHienTai === 'Dang-nhap.dc.html' || trangHienTai === 'Thiet-lap.dc.html') return;
+    const trangHienTai = (location.pathname || '').split('/').pop() || '';
+    if (trangHienTai === 'Thiet-lap.dc.html' || document.querySelector('#dang-nhap > *')) return;
+    // index.html tự hỏi phiên rồi hiện đăng nhập; đăng nhập xong mở lại đúng mục đang ghi sau dấu #.
+    if (trangHienTai === '' || trangHienTai === 'index.html') { location.reload(); return; }
     const duongHienTai = location.pathname + location.search + location.hash;
     const ve = duongVeHopLe(duongHienTai);
-    location.replace('Dang-nhap.dc.html' + (ve ? '?ve=' + encodeURIComponent(ve) : ''));
+    location.replace('./' + (ve ? '?ve=' + encodeURIComponent(ve) : ''));
   }
 
   async function dangXuat() {
@@ -235,7 +236,7 @@
     } catch (e) { /* nuốt lỗi khi storage bị chặn */ }
     csrfToken = '';
     nguoiDungHienTai = null;
-    location.replace('Dang-nhap.dc.html');
+    location.replace('./');
   }
 
   // Tương thích giao diện cũ nếu còn gọi, không lưu đĩa
@@ -527,11 +528,8 @@
   }
   // «Quay lại» của Hệ thống: về trang chính đầu tiên đang có; chưa có trang chính nào → null.
   function quayLai(tn) { const n = navChinh(tn, ''); return n.length ? n[0] : null; }
-  // Địa chỉ gốc: trang chính đầu tiên trong DIEU_KIEN đang đủ điều kiện (đã cài là đủ); chưa có → Hệ thống → Module.
-  function trangDau(tn) {
-    const c = Object.entries(DIEU_KIEN).find(([ma, dk]) => dk.trang && du(ma, tn));
-    return c ? c[1].trang : 'He-thong.dc.html';
-  }
+  // Từ 30/12/2026 trang đầu là web mới; nó tự chọn trang theo quyền và mở trang bản cũ khi cần.
+  function trangDau() { return './'; }
   // Trang/tab gõ tay mà chưa đủ điều kiện → về trang Module kèm mã tính năng (trang Module tự soạn câu giải thích
   // từ DIEU_KIEN — không đưa chữ tuỳ ý qua URL).
   function chanNeuThieu(ma, tn) {

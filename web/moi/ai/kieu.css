@@ -1,0 +1,1883 @@
+/* Nhà cung cấp và tài khoản. */
+.ai-nha-cung-cap,
+.ai-hop-hang,
+.ai-chi-tiet,
+.ai-them-tai-khoan,
+.ai-noi-dung-con,
+.ai-tien-trinh,
+.ai-chan-hop {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    color: var(--chu);
+    font: inherit;
+    overflow-wrap: anywhere;
+}
+
+.ai-nha-cung-cap *,
+.ai-hop-hang *,
+.ai-chi-tiet *,
+.ai-them-tai-khoan *,
+.ai-noi-dung-con *,
+.ai-tien-trinh *,
+.ai-chan-hop * {
+    box-sizing: border-box;
+    min-inline-size: 0;
+}
+
+.ai-nha-cung-cap [hidden],
+.ai-hop-hang [hidden],
+.ai-chi-tiet [hidden],
+.ai-them-tai-khoan [hidden],
+.ai-noi-dung-con [hidden],
+.ai-tien-trinh [hidden],
+.ai-chan-hop [hidden] {
+    display: none !important;
+}
+
+.ai-nha-cung-cap,
+.ai-hop-hang,
+.ai-cot,
+.ai-cac-loi,
+.ai-loi-phan,
+.ai-noi-ngan,
+.ai-bieu-mau,
+.ai-chi-tiet,
+.ai-them-tai-khoan,
+.ai-noi-dung-con,
+.ai-tien-trinh {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-inline-size: 0;
+}
+
+.ai-cac-loi:empty,
+.ai-loi-phan:empty,
+.ai-viec-chan:empty,
+.ai-noi-ngan:empty,
+.ai-dang-tai:empty,
+.ai-rong:empty,
+.ai-phan-cai-dat:empty,
+.ai-cum:empty,
+.ai-cot:empty {
+    display: none;
+}
+
+.ai-cum,
+.ai-thanh-hang,
+.ai-bo-loc,
+.ai-ngan-hang,
+.ai-thanh-model,
+.ai-viec-model,
+.ai-chan-hop,
+.ai-viec-chan,
+.ai-thanh-tai-khoan,
+.ai-bo-loc-tai-khoan,
+.ai-thanh-chon-nhieu,
+.ai-hanh-dong,
+.ai-dau-chi-tiet {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.ai-thanh-hang {
+    gap: 12px;
+}
+
+.ai-thanh-hang > .ai-tim {
+    flex: 1 1 17rem;
+    max-inline-size: 27rem;
+}
+
+.ai-bo-loc-loai {
+    max-inline-size: 100%;
+}
+
+.ai-bo-loc-loai > .ai-chon {
+    inline-size: auto;
+    max-inline-size: 100%;
+}
+
+.ai-phu,
+.ai-tinh-trang-hang,
+.ai-ghi-chu {
+    color: var(--phu);
+    font-size: 0.875rem;
+    line-height: 1.4;
+}
+
+.ai-thanh-cong {
+    color: var(--luc);
+}
+
+.ai-canh-bao {
+    color: var(--cam);
+}
+
+.ai-loi-chu {
+    color: var(--do);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.ai-tieu-de-nho {
+    margin: 0;
+    color: var(--chu);
+    font-size: 1.125rem;
+    font-weight: 650;
+    line-height: 1.35;
+}
+
+.ai-nut,
+.ai-o {
+    box-sizing: border-box;
+    min-block-size: 44px;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    border: 1px solid var(--vien);
+    border-radius: 12px;
+    padding: 9px 14px;
+    color: var(--chu);
+    background: var(--nut);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.35;
+}
+
+.ai-nut {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: normal;
+    word-break: normal;
+    font-weight: 550;
+    touch-action: manipulation;
+}
+
+.ai-nut:hover:not(:disabled),
+.ai-nut-loc[aria-pressed="true"] {
+    background: var(--chon);
+    color: var(--nhan-chu);
+    border-color: var(--nhan-chu);
+}
+
+.ai-nut:disabled {
+    cursor: default;
+    opacity: 0.62;
+}
+
+.ai-nut[aria-busy="true"] {
+    cursor: progress;
+}
+
+.ai-nut.ai-chinh,
+.ai-nut.ai-chinh:hover:not(:disabled) {
+    background: var(--nhan);
+    color: var(--chu-nhan);
+    border-color: var(--nhan);
+    font-weight: 650;
+}
+
+.ai-nut.ai-nguy-hiem,
+.ai-nut.ai-nguy-hiem:hover:not(:disabled) {
+    color: var(--do);
+    border-color: var(--do);
+    background: var(--nen-loi);
+}
+
+.ai-nut.ai-nut-nhe {
+    color: var(--nhan-chu);
+    background: none;
+    border-color: var(--vien);
+}
+
+.ai-nut.ai-nut-nhe:hover:not(:disabled) {
+    background: var(--chon);
+}
+
+.ai-nut:focus-visible,
+.ai-o:focus-visible,
+.ai-tich input:focus-visible,
+.ai-hop-hang a:focus-visible,
+.ai-chi-tiet a:focus-visible,
+.ai-chi-tiet summary:focus-visible,
+.ai-hop-hang summary:focus-visible,
+.ai-noi-dung-con summary:focus-visible,
+.ai-noi-dung-con a:focus-visible {
+    outline: 2px solid var(--nhan-chu);
+    outline-offset: 3px;
+}
+
+.ai-o {
+    inline-size: 100%;
+    min-inline-size: 44px;
+    color: var(--chu);
+    background: var(--o);
+}
+
+.ai-o::placeholder {
+    color: var(--phu);
+    opacity: 1;
+}
+
+.ai-o:disabled {
+    opacity: 0.65;
+}
+
+.ai-o[aria-invalid="true"] {
+    border-color: var(--do);
+}
+
+.ai-o.ai-chon {
+    padding-inline-end: 12px;
+    text-overflow: ellipsis;
+}
+
+textarea.ai-o {
+    min-block-size: 7rem;
+    resize: vertical;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.ai-tim {
+    flex: 1 1 13rem;
+}
+
+/* Ô tìm trong cột không lấy chiều cao theo chiều rộng dự kiến. */
+.ai-cot > .ai-tim,
+.ai-xem-truoc > .ai-tim {
+    flex: 0 0 auto;
+    inline-size: 100%;
+}
+
+.ai-truong {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-inline-size: 0;
+    color: var(--chu);
+    font-size: 1rem;
+    line-height: 1.4;
+}
+
+.ai-truong > span {
+    display: block;
+    max-inline-size: 100%;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+    writing-mode: horizontal-tb;
+}
+
+.ai-tich {
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
+    min-inline-size: 0;
+    gap: 10px;
+    cursor: pointer;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.ai-tich input[type="checkbox"],
+.ai-chon-dong input[type="checkbox"] {
+    flex: 0 0 auto;
+    inline-size: 20px;
+    block-size: 20px;
+    margin: 0;
+    accent-color: var(--nhan);
+    cursor: pointer;
+}
+
+.ai-tich input:disabled {
+    cursor: default;
+}
+
+.ai-tich:has(input:disabled) {
+    cursor: default;
+}
+
+.ai-luoi-hang {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    min-inline-size: 0;
+}
+
+.ai-nut.ai-the-hang {
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+    min-inline-size: 0;
+    min-block-size: 76px;
+    inline-size: 100%;
+    gap: 14px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    color: var(--chu);
+    background: var(--the);
+    text-align: start;
+    font-weight: 400;
+}
+
+.ai-nut.ai-the-hang:hover:not(:disabled) {
+    color: var(--chu);
+    background: var(--chon);
+}
+
+.ai-bieu-hang {
+    position: relative;
+    display: grid;
+    flex: 0 0 42px;
+    place-items: center;
+    inline-size: 42px;
+    block-size: 42px;
+    border-radius: 12px;
+    background: var(--chu-nhan);
+    color: var(--nhan);
+}
+
+.ai-chu-dau {
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.ai-bieu-hang img {
+    display: block;
+    inline-size: 30px;
+    block-size: 30px;
+    object-fit: contain;
+}
+
+.ai-so-loi {
+    position: absolute;
+    inset-block-start: -9px;
+    inset-inline-end: -9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 22px;
+    min-block-size: 22px;
+    padding: 2px 5px;
+    border-radius: 12px;
+    background: var(--do);
+    color: var(--chu-nhan);
+    box-shadow: 0 0 0 3px var(--the);
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.ai-noi-the {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    min-inline-size: 0;
+}
+
+.ai-ten-hang {
+    display: block;
+    color: var(--chu);
+    font-size: 1rem;
+    font-weight: 650;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.ai-tinh-trang-hang {
+    display: block;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.ai-hang-tat .ai-bieu-hang,
+.ai-hang-tat .ai-ten-hang {
+    opacity: 0.65;
+}
+
+.ai-loc-dt,
+.ai-chon-ngan {
+    display: none;
+}
+
+.ai-xem-them {
+    align-self: center;
+    min-inline-size: min(100%, 9rem);
+}
+
+/* Các ngăn dùng hết chiều ngang của thân hộp thoại. */
+.ai-hop-hang,
+.ai-noi-ngan,
+.ai-noi-ngan > .ai-cot,
+.ai-noi-dung-con,
+.ai-them-tai-khoan,
+.ai-bieu-mau {
+    box-sizing: border-box;
+    align-self: stretch;
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.ai-hop-hang {
+    min-block-size: 0;
+}
+
+.ai-ngan-hang {
+    padding-block: 2px;
+}
+
+.ai-nut-loc {
+    flex: 0 0 auto;
+    max-inline-size: 100%;
+    font-size: 0.875rem;
+    padding-inline: 13px;
+}
+
+.ai-ngan-hang .ai-nut-loc {
+    font-size: 1rem;
+}
+
+/*
+ * Chân hộp có hai phần: việc chính và nút trở về.
+ * Khi thiếu chỗ, chuyển nguyên nút xuống dòng.
+ */
+.ai-chan-hop {
+    box-sizing: border-box;
+    display: flex;
+    flex: 1 1 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-self: stretch;
+    align-items: center;
+    justify-content: space-between;
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    gap: 8px;
+}
+
+.ai-chan-hop > .ai-nut:last-child {
+    flex: 0 0 auto;
+    min-inline-size: max-content;
+    max-inline-size: 100%;
+    margin-inline-start: auto;
+    white-space: nowrap;
+}
+
+.ai-chan-hop > .ai-viec-chan {
+    flex: 1 0 max-content;
+    inline-size: auto;
+    min-inline-size: min-content;
+    max-inline-size: 100%;
+}
+
+.ai-chan-hop > .ai-viec-chan > button.ai-nut {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    inline-size: auto;
+    min-inline-size: max-content;
+    max-inline-size: 100%;
+    min-block-size: 44px;
+    block-size: auto;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+    writing-mode: horizontal-tb;
+}
+
+.ai-thanh-model {
+    justify-content: space-between;
+}
+
+.ai-thanh-model .ai-tim {
+    max-inline-size: 24rem;
+}
+
+.ai-ds-model,
+.ai-ds-tai-khoan,
+.ai-ds-ket-qua,
+.ai-ds-duong,
+.ai-ds-han-muc {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+}
+
+.ai-dong-model,
+.ai-dong-tai-khoan,
+.ai-dong-ket-qua,
+.ai-dong-sua,
+.ai-dong-duong {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-inline-size: 0;
+    min-block-size: 56px;
+    padding-block: 6px;
+    border-block-end: 1px solid var(--vien);
+}
+
+.ai-dong-model:last-child,
+.ai-dong-tai-khoan:last-child,
+.ai-dong-ket-qua:last-child,
+.ai-dong-sua:last-child,
+.ai-dong-duong:last-child {
+    border-block-end: 0;
+}
+
+.ai-dong-model > .ai-tich {
+    flex: 1 1 12rem;
+    overflow-wrap: anywhere;
+}
+
+.ai-viec-model {
+    flex: 0 1 auto;
+    justify-content: flex-end;
+}
+
+.ai-viec-model .ai-nut {
+    flex: 0 0 auto;
+    padding-inline: 12px;
+    font-size: 0.875rem;
+}
+
+.ai-nhan-mac-dinh {
+    color: var(--nhan-chu);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.ai-model-tat {
+    color: var(--phu);
+}
+
+.ai-nut-mo-tat {
+    justify-content: flex-start;
+    inline-size: 100%;
+    color: var(--phu);
+    background: var(--o);
+}
+
+.ai-ket-qua-thu,
+.ai-khoi-nho,
+.ai-khoi-tien-do,
+.ai-xem-truoc,
+.ai-ma-lien-ket {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-inline-size: 0;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--o);
+    overflow-wrap: anywhere;
+}
+
+.ai-ket-qua-thu > .ai-cum,
+.ai-khoi-tien-do > .ai-cum {
+    justify-content: space-between;
+}
+
+.ai-tien-do {
+    display: block;
+    inline-size: 100%;
+    max-inline-size: 100%;
+    block-size: 8px;
+    border: 0;
+    border-radius: 8px;
+    overflow: hidden;
+    accent-color: var(--nhan);
+    background: var(--vien);
+}
+
+.ai-tien-do::-webkit-progress-bar {
+    background: var(--vien);
+    border-radius: 8px;
+}
+
+.ai-tien-do::-webkit-progress-value {
+    background: var(--nhan);
+    border-radius: 8px;
+}
+
+.ai-tien-do::-moz-progress-bar {
+    background: var(--nhan);
+    border-radius: 8px;
+}
+
+.ai-cai-dat .ai-phan-cai-dat {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.ai-cai-dat .ai-phan-cai-dat > .ai-tich {
+    min-block-size: 52px;
+    border-block-end: 1px solid var(--vien);
+}
+
+.ai-thong-tin {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 12px;
+    min-block-size: 32px;
+    line-height: 1.45;
+}
+
+.ai-thong-tin > :last-child {
+    overflow-wrap: anywhere;
+}
+
+.ai-thanh-tai-khoan {
+    inline-size: 100%;
+    justify-content: space-between;
+}
+
+.ai-thanh-tai-khoan > .ai-tim {
+    max-inline-size: 24rem;
+}
+
+.ai-thanh-tai-khoan > .ai-chinh {
+    flex: 0 0 auto;
+    max-inline-size: 100%;
+}
+
+.ai-bo-loc-tai-khoan {
+    gap: 6px;
+}
+
+.ai-dong-tai-khoan {
+    padding-inline: 8px;
+}
+
+.ai-dong-tai-khoan.ai-can-xu-ly {
+    border-radius: 12px;
+    background: var(--nen-loi);
+}
+
+.ai-mo-tai-khoan {
+    display: flex;
+    flex: 1 1 auto;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 12px;
+    min-inline-size: 0;
+    min-block-size: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--chu);
+    text-align: start;
+    font-weight: 400;
+}
+
+.ai-nut.ai-mo-tai-khoan:hover:not(:disabled) {
+    background: none;
+    color: var(--nhan-chu);
+}
+
+.ai-ten-tai-khoan {
+    flex: 1 1 12rem;
+    color: var(--chu);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.ai-trang-thai-tai-khoan {
+    flex: 1 1 12rem;
+    color: var(--phu);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.ai-can-xu-ly .ai-trang-thai-tai-khoan {
+    color: var(--do);
+}
+
+.ai-chon-dong {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 12px;
+    min-block-size: 44px;
+    cursor: pointer;
+}
+
+.ai-chon-dong > .ai-ten-tai-khoan {
+    flex: 1 1 auto;
+}
+
+.ai-thanh-chon-nhieu {
+    padding-block: 4px;
+}
+
+.ai-thanh-chon-nhieu > .ai-nut,
+.ai-dau-chi-tiet > .ai-nut {
+    flex: 0 0 auto;
+}
+
+.ai-dau-chi-tiet {
+    justify-content: flex-start;
+}
+
+.ai-dau-chi-tiet > strong {
+    flex: 1 1 10rem;
+    font-size: 1.125rem;
+    overflow-wrap: anywhere;
+}
+
+.ai-hai-cot {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+    min-inline-size: 0;
+}
+
+.ai-dong-sua {
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.ai-dong-sua > .ai-phu {
+    flex: 0 1 8rem;
+}
+
+.ai-dong-sua > .ai-gia-tri {
+    flex: 1 1 7rem;
+    overflow-wrap: anywhere;
+}
+
+.ai-dong-sua > .ai-nut {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    font-size: 0.875rem;
+    padding-inline: 12px;
+}
+
+.ai-bieu-mau-sua {
+    display: flex;
+    flex: 1 1 100%;
+    flex-direction: column;
+    min-inline-size: 0;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 12px;
+    background: var(--o);
+}
+
+.ai-dong-duong,
+.ai-dong-ket-qua {
+    flex-wrap: wrap;
+}
+
+.ai-dong-duong > .ai-cot,
+.ai-dong-ket-qua > .ai-cot {
+    flex: 1 1 12rem;
+    gap: 4px;
+}
+
+.ai-cua-so-han-muc {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-inline-size: 0;
+    padding-block: 10px;
+    border-block-end: 1px solid var(--vien);
+}
+
+.ai-cua-so-han-muc:last-child {
+    border-block-end: 0;
+}
+
+.ai-cua-so-han-muc > .ai-cum {
+    justify-content: space-between;
+}
+
+.ai-cac-truong {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 16px;
+}
+
+.ai-tron-hang {
+    grid-column: 1 / -1;
+}
+
+.ai-ma-lien-ket .ai-ma,
+.ai-ma-xac-minh {
+    display: block;
+    max-inline-size: 100%;
+    color: var(--chu);
+    font-size: 1.25rem;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.ai-hop-hang a,
+.ai-chi-tiet a,
+.ai-noi-dung-con a,
+.ai-tien-trinh a {
+    color: var(--nhan-chu);
+    overflow-wrap: anywhere;
+}
+
+.ai-hop-hang details,
+.ai-chi-tiet details,
+.ai-noi-dung-con details {
+    min-inline-size: 0;
+}
+
+.ai-hop-hang summary,
+.ai-chi-tiet summary,
+.ai-noi-dung-con summary {
+    min-block-size: 44px;
+    padding-block: 10px;
+    cursor: pointer;
+    color: var(--nhan-chu);
+    line-height: 1.4;
+}
+
+.ai-danh-sach-viec {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-inline-size: 0;
+}
+
+.ai-danh-sach-viec .ai-nut {
+    justify-content: flex-start;
+}
+
+.ai-danh-sach-viec .ai-nut.ai-nguy-hiem {
+    justify-content: center;
+}
+
+/* Nút có nhãn ngắn không bị ép thành nhiều dòng. */
+.ai-hop-hang .ai-thanh-tai-khoan > button.ai-nut.ai-chinh,
+.ai-noi-dung-con > .ai-cum > button.ai-nut.ai-nut-loc {
+    box-sizing: border-box;
+    flex-shrink: 0;
+    min-inline-size: max-content;
+    min-block-size: 44px;
+    block-size: auto;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+    line-height: 1.35;
+    writing-mode: horizontal-tb;
+}
+
+/* Hai cách thêm tài khoản xếp theo chiều rộng thật của chữ. */
+.ai-noi-dung-con > .ai-cum:has(> .ai-nut-loc) {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+    align-self: stretch;
+    align-items: center;
+    justify-content: flex-start;
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    gap: 8px;
+}
+
+.ai-noi-dung-con > .ai-cum > button.ai-nut.ai-nut-loc {
+    flex: 0 0 max-content;
+    inline-size: max-content;
+}
+
+/*
+ * Biểu mẫu nhận chiều rộng từ thân hộp.
+ * Các nhóm trường không tự co theo nội dung ngắn nhất.
+ */
+.ai-noi-dung-con .ai-them-tai-khoan,
+.ai-them-tai-khoan > form.ai-bieu-mau,
+.ai-them-tai-khoan form.ai-bieu-mau .ai-cot,
+.ai-them-tai-khoan form.ai-bieu-mau .ai-cac-truong,
+.ai-them-tai-khoan form.ai-bieu-mau details {
+    box-sizing: border-box;
+    align-self: stretch;
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.ai-them-tai-khoan > form.ai-bieu-mau,
+.ai-them-tai-khoan form.ai-bieu-mau .ai-cot {
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: stretch;
+}
+
+/*
+ * Nhãn và ô nhập là hai khối độc lập.
+ * Không dùng lưới bên trong từng nhãn.
+ * Nhờ vậy ô nhập không chia chiều ngang với phần chữ.
+ */
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong {
+    display: block;
+    position: static;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    align-self: stretch;
+    justify-self: stretch;
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    block-size: auto;
+    min-block-size: 0;
+    margin: 0;
+    padding: 0;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: normal;
+    word-break: normal;
+    writing-mode: horizontal-tb;
+}
+
+/*
+ * Chữ của nhãn nằm trên một hàng riêng rộng bằng trường.
+ * Không kế thừa cách ngắt giữa từng ký tự của khung chứa.
+ */
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > span {
+    display: block;
+    position: static;
+    box-sizing: border-box;
+    flex: none;
+    float: none;
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    block-size: auto;
+    min-block-size: 0;
+    margin: 0 0 6px;
+    padding: 0;
+    color: var(--chu);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.4;
+    text-align: start;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+    hyphens: none;
+    writing-mode: horizontal-tb;
+}
+
+/*
+ * Tên gợi nhớ và email là nhãn ngắn.
+ * Giữ nguyên cả cụm chữ thay vì cho phép co về một ký tự.
+ */
+.ai-noi-dung-con .ai-them-tai-khoan .ai-cac-truong
+    > label.ai-truong:has(> input[type="text"]) > span,
+.ai-noi-dung-con .ai-them-tai-khoan .ai-cac-truong
+    > label.ai-truong:has(> input[type="email"]) > span {
+    inline-size: max-content;
+    min-inline-size: max-content;
+    max-inline-size: 100%;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+}
+
+/*
+ * Ô nhập nằm dưới nhãn, nhận toàn bộ chiều ngang của trường.
+ * Chiều rộng tối thiểu tính cả phần đệm và đường viền.
+ */
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > input.ai-o,
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > select.ai-o,
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > textarea.ai-o {
+    display: block;
+    position: static;
+    inset: auto;
+    float: none;
+    box-sizing: border-box;
+    flex: none;
+    align-self: stretch;
+    justify-self: stretch;
+    inline-size: 100%;
+    min-inline-size: 44px;
+    max-inline-size: 100%;
+    block-size: auto;
+    min-block-size: 44px;
+    margin: 0;
+    padding-block: 9px;
+    padding-inline: 12px;
+    border: 1px solid var(--vien);
+    border-radius: 12px;
+    background: var(--o);
+    color: var(--chu);
+    font-family: inherit;
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.35;
+    text-align: start;
+    writing-mode: horizontal-tb;
+    touch-action: manipulation;
+}
+
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > textarea.ai-o {
+    min-block-size: 7rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    resize: vertical;
+}
+
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > select.ai-o.ai-chon {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    word-break: normal;
+    overflow-wrap: normal;
+    appearance: auto;
+    opacity: 1;
+    cursor: pointer;
+}
+
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > .ai-o:focus-visible {
+    outline: 2px solid var(--nhan-chu);
+    outline-offset: 2px;
+}
+
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > .ai-o:disabled {
+    cursor: default;
+    opacity: 0.65;
+}
+
+.ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > .ai-o[aria-invalid="true"] {
+    border-color: var(--do);
+}
+
+/* Lưới thu theo chỗ thực sự còn lại bên cạnh cột trái. */
+.ai-nha-cung-cap {
+    container-type: inline-size;
+    container-name: ai-hang;
+}
+
+@container ai-hang (max-width: 59rem) {
+    .ai-luoi-hang {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@container ai-hang (max-width: 44rem) {
+    .ai-luoi-hang {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    .ai-thanh-hang > .ai-tim {
+        flex-basis: 100%;
+        max-inline-size: none;
+    }
+}
+
+@container ai-hang (max-width: 29rem) {
+    .ai-luoi-hang {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+    }
+
+    .ai-nut.ai-the-hang {
+        padding: 12px 14px;
+        min-block-size: 72px;
+    }
+}
+
+@media (max-width: 767px) {
+    /*
+     * Hộp thoại lấy chiều rộng từ màn hình.
+     * Danh sách trống không làm hộp co theo nội dung.
+     * Phần cuộn do hộp thoại chung quản lý.
+     */
+    dialog:has(.ai-hop-hang, .ai-noi-dung-con, .ai-chan-hop) {
+        box-sizing: border-box;
+        inline-size: calc(100dvw - 2rem);
+        min-inline-size: 0;
+        max-inline-size: calc(100dvw - 2rem);
+        max-block-size: 75dvh;
+        margin-inline: auto;
+    }
+
+    /*
+     * Giữ đủ chiều ngang từ hộp thoại đến thân và chân.
+     * Áp dụng cả khi chuyển sang màn thêm hoặc sửa tài khoản.
+     */
+    dialog :is(div, section, article, form, main, footer):has(
+        .ai-hop-hang,
+        .ai-noi-dung-con,
+        .ai-chan-hop
+    ) {
+        box-sizing: border-box;
+        align-self: stretch;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+    }
+
+    .ai-nha-cung-cap,
+    .ai-hop-hang,
+    .ai-chi-tiet,
+    .ai-them-tai-khoan,
+    .ai-noi-dung-con,
+    .ai-tien-trinh {
+        gap: 12px;
+    }
+
+    .ai-thanh-hang {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .ai-thanh-hang > .ai-tim {
+        grid-column: 1 / -1;
+        max-inline-size: none;
+    }
+
+    .ai-thanh-hang > .ai-bo-loc-loai {
+        inline-size: 100%;
+    }
+
+    .ai-bo-loc-loai > .ai-chon {
+        inline-size: 100%;
+    }
+
+    .ai-thanh-hang:has(.ai-bo-loc-loai[hidden]) .ai-loc-dt,
+    .ai-thanh-hang:has(.ai-loc-dt[hidden]) .ai-bo-loc-loai {
+        grid-column: 1 / -1;
+    }
+
+    .ai-bo-loc,
+    .ai-ngan-hang {
+        display: none;
+    }
+
+    .ai-loc-dt {
+        display: block;
+        inline-size: 100%;
+        max-inline-size: 100%;
+    }
+
+    .ai-nut,
+    .ai-o {
+        min-block-size: 44px;
+        padding-inline: 12px;
+    }
+
+    .ai-nut.ai-chinh {
+        flex: 1 0 100%;
+        inline-size: 100%;
+        max-inline-size: 100%;
+    }
+
+    /* Ô chọn ngăn là một ô độc lập trong hộp thoại. */
+    dialog .ai-hop-hang > select.ai-o.ai-chon.ai-chon-ngan[data-chon-ngan]:not([hidden]) {
+        display: block;
+        position: static;
+        inset: auto;
+        box-sizing: border-box;
+        flex: 0 0 auto;
+        align-self: stretch;
+        justify-self: stretch;
+        inline-size: 100%;
+        min-inline-size: 44px;
+        max-inline-size: 100%;
+        block-size: auto;
+        min-block-size: 44px;
+        margin: 0;
+        padding-block: 9px;
+        padding-inline: 12px;
+        border: 1px solid var(--vien);
+        border-radius: 12px;
+        background: var(--o);
+        color: var(--chu);
+        font-family: inherit;
+        font-size: 1rem;
+        font-weight: 550;
+        line-height: 1.35;
+        text-align: start;
+        text-overflow: clip;
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: normal;
+        writing-mode: horizontal-tb;
+        appearance: auto;
+        opacity: 1;
+        cursor: pointer;
+        touch-action: manipulation;
+    }
+
+    dialog .ai-hop-hang > select.ai-chon-ngan[data-chon-ngan]:focus-visible {
+        outline: 2px solid var(--nhan-chu);
+        outline-offset: 2px;
+    }
+
+    /*
+     * Nút lưu và nút quay lại cùng tham gia xếp hàng.
+     * Không lấy chiều rộng còn thừa của một ô đã bị co nhỏ.
+     */
+    dialog .ai-chan-hop {
+        box-sizing: border-box;
+        display: flex;
+        flex: 1 0 100%;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-self: stretch;
+        align-items: center;
+        justify-content: flex-end;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        gap: 8px;
+    }
+
+    dialog .ai-chan-hop > .ai-viec-chan:not(:empty) {
+        display: contents;
+    }
+
+    dialog .ai-chan-hop > .ai-viec-chan:empty {
+        display: none;
+    }
+
+    dialog .ai-chan-hop > .ai-viec-chan > button.ai-nut,
+    dialog .ai-chan-hop > .ai-viec-chan > button.ai-nut.ai-chinh,
+    dialog .ai-chan-hop > button.ai-nut {
+        display: inline-flex;
+        box-sizing: border-box;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 max-content;
+        inline-size: auto;
+        min-inline-size: max-content;
+        max-inline-size: 100%;
+        min-block-size: 44px;
+        block-size: auto;
+        margin: 0;
+        padding-inline: 12px;
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: normal;
+        hyphens: none;
+        line-height: 1.35;
+        writing-mode: horizontal-tb;
+    }
+
+    dialog .ai-chan-hop > .ai-viec-chan > button.ai-nut,
+    dialog .ai-chan-hop > .ai-viec-chan > button.ai-nut.ai-chinh {
+        flex: 1 0 max-content;
+    }
+
+    dialog .ai-chan-hop > button.ai-nut:last-child {
+        flex: 0 0 max-content;
+        margin-inline-start: auto;
+    }
+
+    .ai-thanh-model {
+        align-items: stretch;
+    }
+
+    .ai-thanh-model > .ai-tim {
+        flex: 1 1 100%;
+        max-inline-size: none;
+    }
+
+    .ai-thanh-model > .ai-nut {
+        flex: 1 0 auto;
+    }
+
+    dialog .ai-hop-hang,
+    dialog .ai-hop-hang > .ai-noi-ngan,
+    dialog .ai-hop-hang > .ai-noi-ngan > .ai-cot,
+    dialog .ai-noi-dung-con,
+    dialog .ai-them-tai-khoan {
+        box-sizing: border-box;
+        align-self: stretch;
+        align-items: stretch;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+    }
+
+    /*
+     * Trên điện thoại, biểu mẫu chỉ có một cột.
+     * Không dùng nhiều lưới lồng nhau để tính chiều rộng trường.
+     */
+    dialog .ai-noi-dung-con .ai-them-tai-khoan > form.ai-bieu-mau {
+        display: flex;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        flex: 0 0 auto;
+        align-self: stretch;
+        align-items: stretch;
+        justify-content: flex-start;
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        margin: 0;
+        gap: 12px;
+    }
+
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        form.ai-bieu-mau .ai-cac-truong,
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        form.ai-bieu-mau .ai-cot:not(:empty) {
+        display: flex;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        flex: 0 0 auto;
+        align-self: stretch;
+        align-items: stretch;
+        justify-content: flex-start;
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        gap: 12px;
+    }
+
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        form.ai-bieu-mau > details {
+        display: block;
+        flex: 0 0 auto;
+        align-self: stretch;
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+    }
+
+    /*
+     * Mỗi trường chiếm một hàng trọn vẹn.
+     * Đặt lại cả kích thước, cách xếp và hướng chữ của nhãn.
+     * Không để kiểu chung của hộp thoại chia nhãn thành hai cột.
+     */
+    dialog .ai-noi-dung-con .ai-them-tai-khoan label.ai-truong {
+        display: block;
+        position: static;
+        inset: auto;
+        float: none;
+        flex: 0 0 auto;
+        align-self: stretch;
+        justify-self: stretch;
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        block-size: auto;
+        min-block-size: 0;
+        margin: 0;
+        padding: 0;
+        white-space: normal;
+        overflow-wrap: normal;
+        word-break: normal;
+        hyphens: none;
+        text-align: start;
+        writing-mode: horizontal-tb;
+    }
+
+    /*
+     * Phần chữ không phải là một ô co giãn cạnh ô nhập.
+     * Nhãn dài chỉ xuống dòng giữa các từ khi cần thiết.
+     */
+    dialog .ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > span {
+        display: block;
+        position: static;
+        inset: auto;
+        float: none;
+        flex: none;
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        block-size: auto;
+        min-block-size: 0;
+        margin: 0 0 6px;
+        padding: 0;
+        color: var(--chu);
+        font-family: inherit;
+        font-size: 1rem;
+        line-height: 1.4;
+        text-align: start;
+        white-space: normal;
+        overflow-wrap: break-word;
+        word-break: normal;
+        hyphens: none;
+        writing-mode: horizontal-tb;
+    }
+
+    /*
+     * Hai nhãn ngắn này đủ chỗ ngay cả khi phóng chữ.
+     * Lấy chiều rộng tự nhiên của cả cụm, không phải từng ký tự.
+     */
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        form.ai-bieu-mau .ai-cac-truong
+        > label.ai-truong:has(> input[type="text"]) > span,
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        form.ai-bieu-mau .ai-cac-truong
+        > label.ai-truong:has(> input[type="email"]) > span {
+        display: block;
+        flex: none;
+        inline-size: max-content;
+        min-inline-size: max-content;
+        max-inline-size: 100%;
+        block-size: auto;
+        white-space: nowrap;
+        word-break: normal;
+        overflow-wrap: normal;
+        hyphens: none;
+        writing-mode: horizontal-tb;
+    }
+
+    /* Vùng nhận thao tác luôn cao và rộng ít nhất 44px. */
+    .ai-noi-dung-con input.ai-o,
+    .ai-noi-dung-con textarea.ai-o,
+    .ai-noi-dung-con select.ai-o {
+        box-sizing: border-box;
+        min-inline-size: 44px;
+        min-block-size: 44px;
+    }
+
+    /*
+     * Ô email, tên, mật khẩu, khoá OTP, ô xổ và ô dán
+     * dùng hết chiều ngang của trường, ở hàng dưới nhãn.
+     */
+    dialog .ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > input.ai-o,
+    dialog .ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > textarea.ai-o,
+    dialog .ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > select.ai-o {
+        display: block;
+        position: static;
+        inset: auto;
+        float: none;
+        flex: none;
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-inline-size: 44px;
+        max-inline-size: 100%;
+        block-size: auto;
+        min-block-size: 44px;
+        margin: 0;
+        padding: 9px 12px;
+        font-size: 1rem;
+        line-height: 1.35;
+        text-align: start;
+        writing-mode: horizontal-tb;
+        touch-action: manipulation;
+    }
+
+    dialog .ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > textarea.ai-o {
+        min-block-size: 7rem;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    dialog .ai-noi-dung-con .ai-them-tai-khoan label.ai-truong > select.ai-o {
+        appearance: auto;
+    }
+
+    /*
+     * Ô tìm và nút thêm có hàng riêng.
+     * Trục chính của phần này là chiều dọc.
+     */
+    .ai-hop-hang .ai-thanh-tai-khoan {
+        display: flex;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        flex: 0 0 auto;
+        align-self: stretch;
+        align-items: stretch;
+        justify-content: flex-start;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        gap: 8px;
+    }
+
+    .ai-hop-hang .ai-thanh-tai-khoan > .ai-tim {
+        flex: 0 0 auto;
+        align-self: stretch;
+        inline-size: 100%;
+        min-inline-size: 44px;
+        max-inline-size: 100%;
+    }
+
+    .ai-hop-hang .ai-thanh-tai-khoan > button.ai-nut.ai-chinh {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-self: stretch;
+        align-items: center;
+        justify-content: center;
+        inline-size: 100%;
+        min-inline-size: max-content;
+        max-inline-size: 100%;
+        min-block-size: 44px;
+        block-size: auto;
+        padding-inline: 12px;
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: normal;
+    }
+
+    /*
+     * Mỗi nút lấy đủ chỗ cho nhãn trước khi chia chỗ dư.
+     * Nếu không vừa, chuyển nguyên nút thứ hai xuống hàng.
+     */
+    .ai-noi-dung-con > .ai-cum:has(> .ai-nut-loc) {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        flex: 0 0 auto;
+        align-self: stretch;
+        align-items: center;
+        justify-content: flex-start;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        gap: 8px;
+    }
+
+    .ai-noi-dung-con > .ai-cum > button.ai-nut.ai-nut-loc {
+        display: inline-flex;
+        flex: 1 0 max-content;
+        align-self: center;
+        align-items: center;
+        justify-content: center;
+        inline-size: max-content;
+        min-inline-size: max-content;
+        max-inline-size: 100%;
+        min-block-size: 44px;
+        block-size: auto;
+        padding-inline: 12px;
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: normal;
+    }
+
+    .ai-dong-model {
+        flex-wrap: wrap;
+        gap: 4px 8px;
+        padding-block: 8px;
+    }
+
+    .ai-dong-model > .ai-tich {
+        flex: 1 1 10rem;
+        min-block-size: 52px;
+    }
+
+    .ai-viec-model {
+        flex: 1 1 auto;
+        justify-content: flex-start;
+    }
+
+    .ai-dong-model > .ai-viec-model:has(.ai-nhan-mac-dinh:not([hidden])) {
+        justify-content: space-between;
+    }
+
+    .ai-dong-tai-khoan {
+        flex-wrap: wrap;
+        gap: 4px 8px;
+        padding: 8px 4px;
+    }
+
+    .ai-dong-tai-khoan.ai-can-xu-ly {
+        padding-inline: 10px;
+    }
+
+    .ai-mo-tai-khoan {
+        flex: 1 1 10rem;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 4px;
+        padding: 0;
+    }
+
+    .ai-mo-tai-khoan .ai-ten-tai-khoan,
+    .ai-mo-tai-khoan .ai-trang-thai-tai-khoan {
+        flex: 0 1 auto;
+        inline-size: 100%;
+    }
+
+    .ai-chon-dong {
+        min-block-size: 52px;
+    }
+
+    .ai-dong-tai-khoan > .ai-nut:not(.ai-mo-tai-khoan) {
+        flex: 0 0 auto;
+        max-inline-size: 100%;
+        font-size: 0.875rem;
+    }
+
+    .ai-hai-cot,
+    .ai-cac-truong {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+    }
+
+    .ai-khoi-nho {
+        padding: 0;
+        border-radius: 0;
+        background: none;
+    }
+
+    .ai-khoi-nho + .ai-khoi-nho {
+        padding-block-start: 12px;
+        border-block-start: 1px solid var(--vien);
+    }
+
+    .ai-dong-sua {
+        gap: 6px 10px;
+        min-block-size: 52px;
+    }
+
+    .ai-dong-sua > .ai-phu {
+        flex: 1 1 6rem;
+    }
+
+    .ai-dong-sua > .ai-gia-tri {
+        flex: 1 1 6rem;
+    }
+
+    .ai-bieu-mau-sua {
+        padding: 10px;
+    }
+
+    .ai-dau-chi-tiet {
+        gap: 8px;
+    }
+
+    .ai-dau-chi-tiet > strong {
+        flex-basis: 8rem;
+    }
+
+    .ai-tich {
+        min-block-size: 52px;
+    }
+
+    .ai-nut.ai-xem-them {
+        inline-size: 100%;
+    }
+
+    .ai-danh-sach-viec .ai-nut {
+        min-block-size: 52px;
+    }
+
+    .ai-noi-dung-con .ai-cum > .ai-nut:not(.ai-chinh),
+    .ai-hop-hang .ai-cum > .ai-nut:not(.ai-chinh) {
+        flex-shrink: 0;
+        max-inline-size: 100%;
+    }
+}
+
+@media (max-width: 374px) {
+    .ai-thanh-hang {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    dialog .ai-chan-hop {
+        gap: 6px;
+    }
+
+    dialog .ai-chan-hop > .ai-viec-chan > button.ai-nut,
+    dialog .ai-chan-hop > .ai-viec-chan > button.ai-nut.ai-chinh,
+    dialog .ai-chan-hop > button.ai-nut {
+        padding-inline: 10px;
+        font-size: 0.875rem;
+    }
+
+    .ai-viec-model {
+        gap: 6px;
+    }
+
+    .ai-viec-model > .ai-nut {
+        padding-inline: 10px;
+    }
+
+    .ai-dong-sua > .ai-gia-tri {
+        flex-basis: 5rem;
+    }
+
+    /* Màn hẹp dùng một nút trên mỗi hàng. */
+    .ai-noi-dung-con > .ai-cum:has(> .ai-nut-loc) {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+    }
+
+    .ai-noi-dung-con > .ai-cum > button.ai-nut.ai-nut-loc {
+        flex: 0 0 auto;
+        align-self: stretch;
+        inline-size: 100%;
+        min-inline-size: max-content;
+        max-inline-size: 100%;
+        white-space: nowrap;
+    }
+
+    /*
+     * Màn rất hẹp dùng luồng khối thông thường cho các trường chính.
+     * Không phụ thuộc phép chia cột hoặc chiều rộng tối thiểu của lưới.
+     */
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        > form.ai-bieu-mau > .ai-cac-truong {
+        display: block;
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        margin: 0;
+        padding: 0;
+    }
+
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        > form.ai-bieu-mau > .ai-cac-truong
+        > label.ai-truong:not([hidden]) {
+        display: block;
+        position: static;
+        box-sizing: border-box;
+        inline-size: 100%;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        margin: 0;
+        padding: 0;
+        writing-mode: horizontal-tb;
+    }
+
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        > form.ai-bieu-mau > .ai-cac-truong
+        > label.ai-truong:not([hidden])
+        ~ label.ai-truong:not([hidden]) {
+        margin-block-start: 12px;
+    }
+
+    /*
+     * Tên gợi nhớ nhận chiều rộng của chính cụm chữ.
+     * Ô nhập phía dưới vẫn rộng bằng toàn bộ biểu mẫu.
+     */
+    dialog .ai-noi-dung-con .ai-them-tai-khoan
+        > form.ai-bieu-mau > .ai-cac-truong
+        > label.ai-truong:has(> input.ai-o[type="text"])
+        > span {
+        display: block;
+        position: static;
+        float: none;
+        inline-size: max-content;
+        min-inline-size: max-content;
+        max-inline-size: 100%;
+        block-size: auto;
+        margin: 0 0 6px;
+        padding: 0;
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: normal;
+        hyphens: none;
+        writing-mode: horizontal-tb;
+    }
+}
+
+@media (max-height: 420px) and (orientation: landscape) {
+    .ai-hop-hang,
+    .ai-noi-ngan,
+    .ai-chi-tiet,
+    .ai-them-tai-khoan,
+    .ai-tien-trinh {
+        gap: 8px;
+    }
+
+    .ai-chan-hop,
+    .ai-viec-chan {
+        gap: 6px;
+    }
+
+    .ai-nut {
+        min-block-size: 44px;
+        padding-block: 8px;
+    }
+
+    .ai-thanh-model > .ai-tim {
+        flex: 1 1 12rem;
+    }
+}
+
+@media (min-width: 600px) and (max-width: 767px)
+    and (max-height: 420px) and (orientation: landscape) {
+    /*
+     * Khi xoay ngang, ô tìm và nút thêm có thể đứng cạnh nhau.
+     * Nếu thiếu chỗ, chuyển nguyên nút xuống hàng.
+     */
+    .ai-hop-hang .ai-thanh-tai-khoan {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-start;
+    }
+
+    .ai-hop-hang .ai-thanh-tai-khoan > .ai-tim {
+        flex: 1 1 12rem;
+        align-self: center;
+        inline-size: auto;
+        min-inline-size: 44px;
+        max-inline-size: 100%;
+    }
+
+    .ai-hop-hang .ai-thanh-tai-khoan > button.ai-nut.ai-chinh {
+        flex: 0 0 max-content;
+        align-self: center;
+        inline-size: max-content;
+        min-inline-size: max-content;
+        max-inline-size: 100%;
+        white-space: nowrap;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ai-nha-cung-cap *,
+    .ai-hop-hang *,
+    .ai-chi-tiet *,
+    .ai-them-tai-khoan *,
+    .ai-noi-dung-con *,
+    .ai-tien-trinh *,
+    .ai-chan-hop * {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* Logo hãng: lớp bọc phải đầy ô, không thì ảnh 70% tính theo chữ và bé tí. */
+.ai-bieu-hang > span[aria-hidden="true"]:not(.ai-so-loi) {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}

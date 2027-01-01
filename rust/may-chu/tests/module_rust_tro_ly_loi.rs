@@ -59,10 +59,19 @@ impl NhaCungCapChat for Ai {
         let tin: Vec<&str> = than["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
         let tat_ca = tin.join("\n=====\n");
         // Câu xét đi riêng, không lấy mất câu trả lời của kịch bản và không tính vào số cuộc gọi.
-        let ra = if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy định làm:") {
+        let ra = if tat_ca.starts_with("Máy trong nhà vừa soạn câu trả lời dưới đây.") {
+            assert_eq!(tin.len(), 1);
+            assert_eq!(than["messages"][0]["role"], "user");
+            "ĐỦ".to_string()
+        } else if tat_ca.starts_with("Đối chiếu câu trả lời với dữ liệu vừa lấy.") {
+            "ĐÚNG".to_string()
+        } else if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy định làm:") {
             assert_eq!(tin.len(), 1);
             assert_eq!(than["messages"][0]["role"], "user");
             "LÀM".to_string()
+        } else if tat_ca.starts_with("Chọn nguồn để trả lời câu của người trong nhà.") {
+            // Không chọn được nguồn: đi đường liệt kê theo chữ.
+            "{}".to_string()
         } else {
             let ra = (self.0.lock().expect("khoá"))(&tat_ca, tin.len()).to_string();
             self.1.lock().expect("khoá").push(tat_ca);

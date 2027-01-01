@@ -20,7 +20,7 @@ use crate::thoi_gian::unix_now_secs;
 
 /// Đặt sớm nhất ngần này giây sau bây giờ, xa nhất ngần này ngày.
 const SOM_NHAT: i64 = 60;
-const XA_NHAT_NGAY: i64 = 366;
+const XA_NHAT_NGAY: i64 = 3660;
 /// Tới hạn mà trễ quá ngần này (máy tắt, mất kết nối) thì bỏ lần đó; trễ quá mức nhỏ thì báo trễ bao lâu. Việc hẹn giờ (bật bình
 /// nóng lạnh 6:00…) trễ lâu thì làm cũng vô ích hoặc có hại: ngưỡng riêng, ngắn hơn, và bỏ thì báo người đặt.
 const TRE_BO: i64 = 6 * 3600;
@@ -43,6 +43,8 @@ const NOI_DUNG_DAI: usize = 300;
 /// Khuôn đóng của thứ trong tuần; vị trí + 1 là số thứ ISO (thứ Hai = 1).
 #[path = "ngay_le.rs"]
 mod ngay_le;
+#[path = "tinh_gio.rs"]
+pub(super) mod tinh_gio;
 
 const THU: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
 const MAU_LAP: &str = "\"lap\" phải là \"ngay\", danh sách thứ như [\"T2\",\"T6\",\"CN\"], hoặc {\"ngay_thang\": 1–31}; bỏ trống là một lần";
@@ -57,6 +59,12 @@ pub(super) enum Lap {
     /// Như `Ngay`/`Tuan` nhưng lần rơi vào ngày lễ bị bỏ hẳn.
     NgayLe,
     TuanLe(Vec<u32>),
+    /// Ngày âm hằng tháng; tháng thiếu ngày đó thì lấy ngày cuối tháng, tháng nhuận không tính thêm.
+    ThangAm(u32),
+    /// Ngày/tháng dương hằng năm; thiếu ngày đó thì lấy ngày cuối tháng (29/02 thành 28/02 ở năm thường).
+    Nam(u32, u32),
+    /// Ngày/tháng âm hằng năm, cùng luật ngày cuối tháng và tháng nhuận như `ThangAm`.
+    NamAm(u32, u32),
 }
 
 impl Lap {
@@ -97,6 +105,9 @@ pub(super) fn ma(lap: &Lap) -> String {
         Lap::Tuan(t) => format!("tuan:{}", t.iter().map(u32::to_string).collect::<Vec<_>>().join(",")),
         Lap::TuanLe(t) => format!("tuan:{}:le", t.iter().map(u32::to_string).collect::<Vec<_>>().join(",")),
         Lap::Thang(n) => format!("thang:{n}"),
+        Lap::ThangAm(n) => format!("thangam:{n}"),
+        Lap::Nam(ngay, thang) => format!("nam:{ngay}-{thang}"),
+        Lap::NamAm(ngay, thang) => format!("namam:{ngay}-{thang}"),
     }
 }
 
@@ -105,6 +116,12 @@ pub(super) fn tu_ma(s: &str) -> Lap {
         Some(goc) => (goc, true),
         None => (s, false),
     };
+    // Cặp ngày-tháng của lặp năm, ngày không quá `tran`, tháng 1–12.
+    let cap = |s: &str, tran: u32| -> Option<(u32, u32)> {
+        let (ngay, thang) = s.split_once('-')?;
+        let (ngay, thang) = (ngay.parse().ok()?, thang.parse().ok()?);
+        ((1..=tran).contains(&ngay) && (1..=12).contains(&thang)).then_some((ngay, thang))
+    };
     match s.split_once(':') {
         _ if s == "ngay" => if le { Lap::NgayLe } else { Lap::Ngay },
         Some(("tuan", t)) => {
@@ -112,6 +129,9 @@ pub(super) fn tu_ma(s: &str) -> Lap {
             if le { Lap::TuanLe(thu) } else { Lap::Tuan(thu) }
         }
         Some(("thang", n)) => n.parse().ok().filter(|n| (1..=31).contains(n)).map_or(Lap::Mot, Lap::Thang),
+        Some(("thangam", n)) => n.parse().ok().filter(|n| (1..=30).contains(n)).map_or(Lap::Mot, Lap::ThangAm),
+        Some(("nam", s)) => cap(s, 31).map_or(Lap::Mot, |(ngay, thang)| Lap::Nam(ngay, thang)),
+        Some(("namam", s)) => cap(s, 30).map_or(Lap::Mot, |(ngay, thang)| Lap::NamAm(ngay, thang)),
         _ => Lap::Mot,
     }
 }
@@ -122,6 +142,9 @@ pub(super) fn ta_lap(lap: &Lap) -> String {
         Lap::Ngay | Lap::NgayLe => "mỗi ngày".into(),
         Lap::Tuan(t) | Lap::TuanLe(t) => format!("{} hằng tuần", t.iter().filter_map(|x| THU.get(*x as usize - 1)).copied().collect::<Vec<_>>().join(", ")),
         Lap::Thang(n) => format!("ngày {n} hằng tháng"),
+        Lap::ThangAm(n) => format!("ngày {n} âm hằng tháng"),
+        Lap::Nam(ngay, thang) => format!("ngày {ngay}/{thang} hằng năm"),
+        Lap::NamAm(ngay, thang) => format!("ngày {ngay}/{thang} âm hằng năm"),
     };
     if lap.bo_qua_le() { format!("{goc}, bỏ qua ngày lễ ({})", ngay_le::MO_TA) } else { goc }
 }
@@ -139,10 +162,21 @@ fn khop(lap: &Lap, d: NaiveDate) -> bool {
     if lap.bo_qua_le() && ngay_le::la_ngay_le(d) {
         return false;
     }
+    // Ngày âm của một ngày dương; tháng âm thiếu ngày 30 thì ngày 29 cuối tháng tính là lần của ngày 30.
+    let am_cua = |d: NaiveDate| {
+        crate::module_rust::tra_cuu::am_lich::duong_sang_am(i64::from(d.day()), i64::from(d.month()), i64::from(d.year()))
+    };
+    let khop_ngay_am = |d: NaiveDate, n: u32| {
+        let (na, _, _, nhuan) = am_cua(d);
+        !nhuan && (na == i64::from(n) || (n == 30 && na == 29 && am_cua(d + Khoang::days(1)).0 == 1))
+    };
     match lap {
         Lap::Mot | Lap::Ngay | Lap::NgayLe => true,
         Lap::Tuan(t) | Lap::TuanLe(t) => t.contains(&d.weekday().number_from_monday()),
         Lap::Thang(n) => d.day() == (*n).min(ngay_cuoi_thang(d)),
+        Lap::ThangAm(n) => khop_ngay_am(d, *n),
+        Lap::Nam(ngay, thang) => d.month() == *thang && d.day() == (*ngay).min(ngay_cuoi_thang(d)),
+        Lap::NamAm(ngay, thang) => am_cua(d).1 == i64::from(*thang) && khop_ngay_am(d, *ngay),
     }
 }
 
@@ -154,7 +188,9 @@ pub(super) fn ke_tiep(lap: &Lap, moc: i64, sau: i64) -> Option<i64> {
     let goc = NHA.timestamp_opt(moc, 0).single()?.naive_local();
     // Dò từ ngày muộn hơn trong hai mốc: máy tắt bao lâu thì lần kế vẫn nằm trong vài chục ngày sau đó, lịch không bị coi là hết.
     let tu = goc.date().max(NHA.timestamp_opt(sau, 0).single()?.date_naive());
-    (0..=62).find_map(|i| {
+    // Lặp năm phải dò đủ hơn một năm âm nhuận; lặp khác chu kỳ dài nhất một tháng nên 62 ngày là đủ.
+    let tam_do = if matches!(lap, Lap::Nam(..) | Lap::NamAm(..)) { 400 } else { 62 };
+    (0..=tam_do).find_map(|i| {
         let ngay = tu + Khoang::days(i);
         let t = NHA.from_local_datetime(&ngay.and_time(goc.time())).single()?.timestamp();
         (t > moc.max(sau) && khop(lap, ngay)).then_some(t)
@@ -168,7 +204,12 @@ pub(super) fn doc_hen(o: &Map<String, Value>, bay_gio: i64) -> Result<(i64, Lap,
     if noi_dung.trim().is_empty() {
         return Err("thiếu \"noi_dung\"".into());
     }
-    let lap = doc_lap(o.get("lap"))?;
+    // Nhắc mới do máy tính mốc (`_luc_tinh`/`_lap_ma` do mã trong nhà ghi, AI không ghi được vì khối của AI bị thay hẳn):
+    // bỏ qua giờ và lặp AI tự điền, giữ nguyên mọi kiểm còn lại ở dưới.
+    let lap = match o.get("_lap_ma") {
+        Some(Value::String(s)) => tu_ma(s),
+        _ => doc_lap(o.get("lap"))?,
+    };
     // Có mặt trường này là đặt tuỳ chọn: sai loại lặp thì báo lỗi kể cả khi false, và null không phải bool.
     let lap = match o.get("bo_qua_le") {
         None => lap,
@@ -180,7 +221,9 @@ pub(super) fn doc_hen(o: &Map<String, Value>, bay_gio: i64) -> Result<(i64, Lap,
         },
         _ => return Err("\"bo_qua_le\" phải là true hoặc false".into()),
     };
-    let luc = if let Some(p) = o.get("sau_phut").and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())) {
+    let luc = if let Some(luc) = o.get("_luc_tinh").and_then(Value::as_i64) {
+        luc
+    } else if let Some(p) = o.get("sau_phut").and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())) {
         if p <= 0 {
             return Err(format!("mốc {} đã qua hoặc quá gần; bây giờ là {}", ta_gio(bay_gio), ta_gio(bay_gio)));
         }
@@ -270,7 +313,9 @@ struct Xet {
 fn xet_moc(lap: &Lap, gio: i64, truoc: &[i64], tu: i64, bay_gio: i64) -> Xet {
     let xa = truoc.iter().max().copied().unwrap_or(0) * 60;
     let (mut x, mut dau) = (Xet::default(), None);
-    let mut lan = if *lap != Lap::Mot && bay_gio - gio > LUI_DO { ke_tiep(lap, gio, bay_gio - LUI_DO) } else { Some(gio) };
+    // Lặp năm chu kỳ hơn một năm âm nhuận nên đoạn lùi dò cũng dài tương ứng, lặp khác giữ `LUI_DO`.
+    let lui = if matches!(lap, Lap::Nam(..) | Lap::NamAm(..)) { 400 * 86_400 } else { LUI_DO };
+    let mut lan = if *lap != Lap::Mot && bay_gio - gio > lui { ke_tiep(lap, gio, bay_gio - lui) } else { Some(gio) };
     while let Some(g) = lan {
         if x.ke.is_some_and(|(t, _)| g - xa > t) {
             break;
@@ -314,8 +359,8 @@ pub(super) fn moc_dau(lap: &Lap, gio: i64, truoc: &[i64], bay_gio: i64) -> Optio
 }
 
 /// Dòng hệ thống báo cho người dùng — viết từ giờ code đã tính, để AI hiểu sai giờ thì người dùng thấy ngay.
-pub(super) fn dong_hen(dau: &str, h: &Hen, qua_het: bool, bay_gio: i64) -> String {
-    let khi = format!("{dau} ({}{}) lúc {}, {}", super::giao_thuc::MA_HEN, h.id, ta_gio(h.gio_hen()), ta_lap(&tu_ma(&h.lap)));
+pub(super) fn dong_hen(dau: &str, h: &Hen, qua_het: bool, bay_gio: i64, am: bool) -> String {
+    let khi = format!("{dau} ({}{}) lúc {}, {}", super::giao_thuc::MA_HEN, h.id, tinh_gio::ta_moc(h.gio_hen(), am), ta_lap(&tu_ma(&h.lap)));
     if !h.viec.is_empty() {
         return format!("⏰ {khi}, tới giờ tự làm: {}", h.noi_dung);
     }
@@ -1065,7 +1110,7 @@ mod tests {
         let (luc_toi, gio, qua) = moc_dau(&lap, gio_hen, truoc, bay_gio).expect("còn ở phía trước");
         let mut h = Hen { gio, truoc: ma_truoc(truoc), noi_dung: "họp".into(), ..hen("A", "a", luc_toi, &ma(&lap)) };
         h.id = k.them_hen(&h, bay_gio).expect("ghi").expect("còn chỗ");
-        dong_hen("Đã hẹn", &h, qua, bay_gio)
+        dong_hen("Đã hẹn", &h, qua, bay_gio, matches!(tu_ma(&h.lap), Lap::ThangAm(_) | Lap::NamAm(..)))
     }
 
     /// Vòng nền quét mỗi phút từ `tu` tới `den`, tay đồng hồ: (giờ, tin) của mọi tin đã gửi.
