@@ -61,12 +61,6 @@ impl CongNha {
         crate::rieng_tu::chi_trong_nha::trong_pham_vi_luot(self.hoi_ai_dat_trong(module, model, tin, |_| Ok(()), Some(them))).await
     }
 
-    /// Lượt trả lời chính: như lượt chọn nguồn, chỉ khác là kèm khuôn phiếu để AI điền đúng mã và việc đang hiện.
-    pub(super) async fn hoi_ai_khuon(&self, module: &str, model: &str, tin: Value, khuon: Value) -> Result<TraLoiAi, String> {
-        let them = json!({"temperature": 0, "response_format": {"type": "json_schema", "json_schema": {"name": "phieu", "schema": khuon}}});
-        crate::rieng_tu::chi_trong_nha::trong_pham_vi_luot(self.hoi_ai_dat_trong(module, model, tin, |_| Ok(()), Some(them))).await
-    }
-
     /// Lượt xét một chữ: chỉ kèm `temperature` 0, không đòi JSON object.
     pub(super) async fn hoi_ai_xet(&self, module: &str, model: &str, tin: Value) -> Result<TraLoiAi, String> {
         let them = json!({"temperature": 0});
@@ -119,15 +113,9 @@ impl CongNha {
         let tho = axum::body::to_bytes(r.into_body(), self.0.cau_hinh.phan_hoi_toi_da_bytes()).await.map_err(|_| "phản hồi quá dài")?;
         let v: Value = serde_json::from_slice(&tho).unwrap_or(Value::Null);
         if ma != StatusCode::OK {
-            // Nguồn từ chối trường kèm theo: khuôn bị từ chối thì hỏi lại bằng JSON object trước, bị từ chối nữa mới bỏ hết;
-            // trường kèm khác bị từ chối thì bỏ hết như cũ. Giữ nguyên mọi thứ còn lại, không nhớ nguồn nào từ chối.
+            // Nguồn từ chối trường kèm theo: hỏi lại đúng một lần không kèm, giữ nguyên mọi thứ còn lại.
             if ma == StatusCode::BAD_REQUEST && them.is_some() {
-                let ke = them.as_ref().filter(|t| t["response_format"]["type"] == "json_schema").map(|t| {
-                    let mut ke = t.clone();
-                    ke["response_format"] = json!({"type": "json_object"});
-                    ke
-                });
-                return Box::pin(self.mot_luot(ai, model, tin, &ke)).await;
+                return Box::pin(self.mot_luot(ai, model, tin, &None)).await;
             }
             return Err(v["error"]["message"].as_str().map_or_else(|| format!("lỗi HTTP {}", ma.as_u16()), |m| sach(m, 300)));
         }

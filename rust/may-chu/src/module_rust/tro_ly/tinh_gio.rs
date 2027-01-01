@@ -450,6 +450,24 @@ fn phut_buoi(gio: u32, phut: i64, kem: bool, buoi: Buoi) -> i64 {
     lech * 1440 + i64::from(h) * 60 + if kem { -phut } else { phut }
 }
 
+/// «9h tối nay tắt đèn, 10h tắt quạt»: giờ sau không nói buổi mà không nói ngày hay lặp nào khác thì theo giờ ngay trước, chỉ khi như
+/// vậy nó vẫn tới sau.
+/// Không tới sau («9h tối nay …, 6h …») thì để nguyên cho `tinh` hỏi.
+pub fn noi_tiep(ds: &mut [Tach]) {
+    for i in 1..ds.len() {
+        let (truoc, sau) = ds.split_at_mut(i);
+        let (tr, t) = (&truoc[i - 1], &mut sau[0]);
+        let (Some(gio_tr), Some(buoi), Some(gio)) = (tr.gio, tr.buoi, t.gio) else { continue };
+        if t.buoi.is_some() || (t.ngay.is_some() && t.ngay != tr.ngay) || (t.lap.is_some() && t.lap != tr.lap) {
+            continue;
+        }
+        let phut = |t: &Tach, gio: u32| phut_buoi(gio, i64::from(t.phut.unwrap_or(0)), t.kem, buoi);
+        if gio <= 12 && phut(t, gio) > phut(tr, gio_tr) {
+            (t.buoi, t.ngay, t.lap) = (Some(buoi), tr.ngay.clone(), tr.lap.clone());
+        }
+    }
+}
+
 /// Tính mốc từ các trường đã tách. `truoc` là ngày của câu trước cho «như trước».
 pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
     let thieu_viec = t.noi_dung.as_deref().is_none_or(|s| s.trim().is_empty());
@@ -938,6 +956,32 @@ mod tests {
     fn gio_dau_chieu_hoi_sang_hay_chieu() {
         let h = hoi(json!({"gio": 3, "ngay": {"kieu": "mai"}, "noidung": "họp"}), "mai 3h họp");
         assert!(h.contains("3 giờ sáng hay chiều"), "{h}");
+    }
+
+    #[test]
+    fn gio_sau_theo_buoi_cua_gio_truoc() {
+        let moc = |v: Value, cau: &str| -> Vec<Moc> {
+            let mut ds: Vec<Tach> = v.as_array().expect("danh sách").iter().map(|x| doc_tach(x).expect("tách")).collect();
+            noi_tiep(&mut ds);
+            ds.iter().map(|t| tinh(t, cau, None, bay())).collect()
+        };
+        let toi = json!({"gio": 9, "buoi": "tối", "ngay": {"kieu": "hôm nay"}, "noidung": "tắt đèn trần"});
+        let m = moc(json!([toi, {"gio": 10, "noidung": "tắt điều hòa"}]), "9h tối nay tắt đèn trần, 10h tắt điều hòa");
+        assert_eq!(m[1], Moc::Du { luc: gio("2027-01-01 22:00"), lap: Lap::Mot, am: false });
+        let m = moc(json!([toi, {"gio": 6, "noidung": "tắt quạt"}]), "9h tối nay tắt đèn trần, 6h tắt quạt");
+        assert!(matches!(&m[1], Moc::Hoi(h) if h.contains("6 giờ sáng hay")), "{:?}", m[1]);
+        // AI chép cả ngày sang giờ sau thì vẫn là một buổi; ngày khác thì phải hỏi.
+        let mai = json!({"gio": 9, "buoi": "tối", "ngay": {"kieu": "mai"}, "noidung": "tắt đèn trần"});
+        let m = moc(json!([mai, {"gio": 10, "ngay": {"kieu": "mai"}, "noidung": "tắt điều hòa"}]), "9h tối mai tắt đèn trần, 10h tắt điều hòa");
+        assert_eq!(m[1], Moc::Du { luc: gio("2027-01-02 22:00"), lap: Lap::Mot, am: false });
+        let m = moc(json!([mai, {"gio": 10, "ngay": {"kieu": "mốt"}, "noidung": "tắt điều hòa"}]), "9h tối mai tắt đèn trần, 10h ngày kia tắt điều hòa");
+        assert!(matches!(&m[1], Moc::Hoi(_)), "{:?}", m[1]);
+        // Đã tự nói buổi thì theo đúng buổi ấy.
+        let m = moc(json!([toi, {"gio": 6, "buoi": "sáng", "ngay": {"kieu": "mai"}, "noidung": "bật đèn"}]), "9h tối nay tắt đèn trần, 6h sáng mai bật đèn");
+        assert_eq!(m[1], Moc::Du { luc: gio("2027-01-02 06:00"), lap: Lap::Mot, am: false });
+        let lap = json!({"gio": 9, "buoi": "tối", "lap": {"chu": "mỗi tối", "kieu": "ngày"}, "noidung": "tắt đèn"});
+        let m = moc(json!([lap, {"gio": 10, "noidung": "tắt quạt"}]), "mỗi tối 9h tắt đèn, 10h tắt quạt");
+        assert_eq!(m[1], Moc::Du { luc: gio("2027-01-01 22:00"), lap: Lap::Ngay, am: false });
     }
 
     #[test]

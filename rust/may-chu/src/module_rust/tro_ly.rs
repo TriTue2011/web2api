@@ -50,6 +50,8 @@ const VIEC_MOT_VONG: usize = 8;
 const TEP_MOT_LUOT: usize = 3;
 const TRAN_TEP: usize = 10 * 1024 * 1024;
 const MUC_HIEN: usize = 12;
+/// Danh sách đồ AI chọn phòng/loại hiện nhiều nhất ngần này mục.
+const DO_HIEN: usize = 20;
 /// Tên công cụ luôn đưa cho AI, nhiều nhất ngần này.
 const TEN_CONG_CU: usize = 60;
 const TIN_NAP: usize = 40;
@@ -120,7 +122,7 @@ type ViecRo = (String, String, Map<String, Value>);
 enum Cho {
     /// Các lựa chọn AI đưa ra, chúng có được viết sau khi đã đọc dữ liệu ngoài không, và nguồn của lượt đã hỏi: người dùng chỉ bấm
     /// số, chữ của lựa chọn thành câu của lượt mới, nên lượt đó mang theo cả hai.
-    Chon(Vec<String>, bool, Vec<String>),
+    Chon(Vec<String>, bool, Vec<String>, Option<(Vec<String>, Vec<String>)>),
     Lam(Vec<ViecRo>),
     /// Câu hợp với nhiều thiết bị: (nhãn, việc) của từng lựa chọn và câu người dùng đã nói.
     Muc(Vec<(String, ViecRo)>, String),
@@ -562,6 +564,8 @@ struct Luot {
     con_hoi: bool,
     /// Nguồn AI đã chọn cho lượt này (mã nguồn, điều cần tìm), hoặc nguồn của lượt trước khi đang trả lời câu chọn/hỏi lại.
     nguon_chon: Option<(Vec<String>, String)>,
+    /// Phòng và loại đồ AI đã chọn cho lượt này, hoặc của lượt trước khi đang trả lời câu chọn.
+    chon_do: Option<(Vec<String>, Vec<String>)>,
     /// Ý kiến AI ngoài đã hỏi được trong lượt này, giữ nguyên văn để nối khi AI chính ghi `dung_nguyen`.
     y_kien_ngoai: Option<String>,
     /// Đã hỏi model phụ chưa và được hay không: dòng cuối câu trả lời nói đúng một trong hai.
@@ -1113,7 +1117,7 @@ impl Luot {
                 chu.push((i, Some(v), c));
             }
         }
-        Self { cau: String::new(), y_dinh: None, da_xet_tra_loi: false, hua_hen: false, con_cho: false, loai_tin: None, cho_so_chua_tra: false, da_viet_lai_so: false, cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, nguon_chon: None, y_kien_ngoai: None, hoi_ngoai: None, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), tach_hen: None, da_xet: Vec::new(), da_bao_hen: false, cau_tach: String::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
+        Self { cau: String::new(), y_dinh: None, da_xet_tra_loi: false, hua_hen: false, con_cho: false, loai_tin: None, cho_so_chua_tra: false, da_viet_lai_so: false, cau_cua_ai: false, biet: Vec::new(), tep: Vec::new(), ma_luot: crate::kho_web::sinh_token(), ghi_thieu_tep: Vec::new(), con_hoi: false, nguon_chon: None, chon_do: None, y_kien_ngoai: None, hoi_ngoai: None, muc, chu, hien: Vec::new(), dai: Vec::new(), luc: unix_now_secs(), da_doc_ngoai: false, co_chu_ngoai: false, da_hen: Vec::new(), tach_hen: None, da_xet: Vec::new(), da_bao_hen: false, cau_tach: String::new(), dong: Vec::new(), danh_sach: Vec::new(), da_lam: Vec::new(), tran_kq: KET_QUA_DAI, du_lieu: Vec::new(), nguon: String::new() }
     }
 
     fn ma_tep(&self, so: usize) -> String {
@@ -1222,20 +1226,80 @@ impl Luot {
                 chon.push(i);
             }
         }
+        let chon: Vec<(usize, Vec<String>)> = chon
+            .into_iter()
+            .map(|i| {
+                let mut viec = cua_muc.remove(&i).unwrap_or_default();
+                viec.sort_by(|a, b| b.0.total_cmp(&a.0));
+                (i, viec.into_iter().map(|x| x.1).filter(|v| !v.is_empty()).collect())
+            })
+            .collect();
+        self.viet_dong(chon, &hop, de_hen)
+    }
+
+    /// Mục hợp phòng/loại AI chọn: gọi đủ tên, hoặc đúng loại và đúng khu (mục không khai khu thì tên khu phải nằm trong tên mục).
+    fn chon_muc_do(&self, cau: &str, de_hen: bool, khu: &[String], loai: &[String]) -> Vec<usize> {
+        let cau_tu = tach_tu_dau(cau);
+        let du_tu = |tu: &[String], trong: &[String]| !tu.is_empty() && tu.iter().all(|t| trong.iter().any(|q| khop_chac(q, t) >= 1.0));
+        let ten_tu = |i: usize| tach_tu_dau(self.muc[i].get("ten").and_then(Value::as_str).unwrap_or_default());
+        let mut chon: Vec<usize> = Vec::new();
+        for (i, m) in self.muc.iter().enumerate() {
+            let loai_muc = m.get("loai").and_then(Value::as_str);
+            if matches!(loai_muc, Some("cong_cu" | "update")) || (de_hen && cac_viec(m).is_empty()) {
+                continue;
+            }
+            let dc = m.get("thuoc_tinh").and_then(|t| t.get("device_class")).and_then(Value::as_str);
+            let dung_loai = [loai_muc, dc].into_iter().flatten().any(|x| loai.iter().any(|l| l == x));
+            let dung_khu = khu.is_empty()
+                || m.get("khu").and_then(Value::as_str).is_some_and(|k| khu.iter().any(|x| x == k))
+                || khu.iter().any(|k| du_tu(&tach_tu_dau(k), &ten_tu(i)));
+            if du_tu(&ten_tu(i), &cau_tu) || (dung_loai && dung_khu) {
+                chon.push(i);
+            }
+        }
+        let trung = |i: usize| ten_tu(i).iter().filter(|t| cau_tu.iter().any(|q| khop_chac(q, t) >= 1.0)).count();
+        chon.sort_by(|a, b| {
+            du_tu(&ten_tu(*b), &cau_tu)
+                .cmp(&du_tu(&ten_tu(*a), &cau_tu))
+                .then(giao_thuc::gia_tri_muc(&self.muc[*a]).1.cmp(&giao_thuc::gia_tri_muc(&self.muc[*b]).1))
+                .then(trung(*b).cmp(&trung(*a)))
+                .then(a.cmp(b))
+        });
+        chon.truncate(DO_HIEN);
+        chon
+    }
+
+    /// Như [`Self::liet_ke_loc`], nhưng mục do phòng/loại AI chọn quyết, cộng `kem` như thường.
+    fn liet_ke_do(&mut self, cau: &str, kem: &[String], de_hen: bool, khu: &[String], loai: &[String]) -> String {
+        let hop = self.chon_muc_do(cau, de_hen, khu, loai);
+        let mut chon = hop.clone();
+        for (i, m) in self.muc.iter().enumerate() {
+            let loai_muc = m.get("loai").and_then(Value::as_str);
+            if !matches!(loai_muc, Some("cong_cu" | "update"))
+                && !(de_hen && cac_viec(m).is_empty())
+                && !chon.contains(&i)
+                && m.get("id").and_then(Value::as_str).is_some_and(|id| kem.iter().any(|k| k == id))
+            {
+                chon.push(i);
+            }
+        }
+        let chon: Vec<(usize, Vec<String>)> = chon.into_iter().map(|i| (i, cac_viec(&self.muc[i]))).collect();
+        self.viet_dong(chon, &hop, de_hen)
+    }
+
+    /// Viết dòng cho các mục đã chọn; `hop` là mục câu nhắc tới, trạng thái của chúng là dữ liệu để kiểm số.
+    fn viet_dong(&mut self, chon: Vec<(usize, Vec<String>)>, hop: &[usize], de_hen: bool) -> String {
         // Danh sách hiện ra là dữ liệu AI đọc như kết quả một việc đọc, nên cùng luật: trạng thái/thuộc tính có CÂU (co_cau — cảm biến
         // chữ, thông báo) hay tên máy tự khai (module_rust::ten_may_tu_khai, người ngoài đặt) thì lượt này như đã đọc dữ liệu ngoài.
-        let co_chu = !de_hen && chon.iter().map(|i| &self.muc[*i]).any(muc_co_chu);
+        let co_chu = !de_hen && chon.iter().map(|(i, _)| &self.muc[*i]).any(muc_co_chu);
         self.da_doc_ngoai |= co_chu;
         self.co_chu_ngoai |= co_chu;
         let mut dong = Vec::new();
-        for i in chon {
+        for (i, viec) in chon {
             let vt = self.hien.iter().position(|h| *h == i).unwrap_or_else(|| {
                 self.hien.push(i);
                 self.hien.len() - 1
             });
-            let mut viec = cua_muc.remove(&i).unwrap_or_default();
-            viec.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let viec: Vec<String> = viec.into_iter().map(|x| x.1).filter(|v| !v.is_empty()).collect();
             if de_hen {
                 let mut m = self.muc[i].clone();
                 m.remove("trang_thai");
@@ -1258,7 +1322,6 @@ impl Luot {
         }
         dong.join("\n")
     }
-
     /// Đúng các công cụ đã chọn, đủ mọi việc và tham số, không kèm mục nào khác.
     fn liet_ke_chon(&mut self, ma: &[String]) -> String {
         let chon: Vec<usize> = ma.iter().filter_map(|id| self.muc.iter().position(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str()))).collect();
@@ -1795,6 +1858,7 @@ impl TroLy {
         let mut noi_tiep = false;
         let mut tu_ngoai = false;
         let mut nguon_truoc: Option<Vec<String>> = None;
+        let mut do_truoc: Option<(Vec<String>, Vec<String>)> = None;
         // Đang chờ chọn mà người dùng gõ một con số ngoài các lựa chọn: giữ nguyên câu đang chờ, nhắc chọn lại.
         if let Some(cho) = dang_cho.take() {
             let n = match &cho {
@@ -1831,12 +1895,13 @@ impl TroLy {
                     return dong.join("\n");
                 }
             }
-            Some(Cho::Chon(ds, ngoai, nguon)) => {
+            Some(Cho::Chon(ds, ngoai, nguon, do_chon)) => {
                 if let Some(i) = chon_so(cau_goc, &ds) {
                     cau = format!("{} (chọn ở câu em vừa hỏi)", ds[i]);
                     noi_tiep = true;
                     tu_ngoai = ngoai;
                     nguon_truoc = Some(nguon);
+                    do_truoc = do_chon;
                 }
             }
             None => {}
@@ -1869,7 +1934,7 @@ impl TroLy {
                 Kq::Hong(e, _) => format!("❌ {nhan}: {e}."),
             };
         }
-        let (chu, mot_viec) = self.hoi_ai(nha, ng, &cau, muc, ghi, tu_ngoai, nguon_truoc, tep).await;
+        let (chu, mot_viec) = self.hoi_ai(nha, ng, &cau, muc, ghi, tu_ngoai, nguon_truoc, do_truoc, tep).await;
         if let Some(v) = mot_viec.filter(|_| !noi_tiep)
             && let Err(e) = self.kho.hoc_loi_tat(&ng.khoa, &cau, &v.0, &v.1, &v.2)
         {
@@ -1986,7 +2051,7 @@ impl TroLy {
 
     /// Trả câu trả lời, và việc duy nhất câu này dẫn tới nếu đáng ghi lại làm câu quen.
     #[expect(clippy::too_many_arguments, reason = "một nơi gọi")]
-    async fn hoi_ai(&self, nha: &CongNha, ng: &Nguoi, cau: &str, muc: Option<(Vec<Map<String, Value>>, Vec<String>)>, ghi: &mut Value, tu_ngoai: bool, nguon_truoc: Option<Vec<String>>, tep: &mut Vec<TepTin>) -> (String, Option<ViecRo>) {
+    async fn hoi_ai(&self, nha: &CongNha, ng: &Nguoi, cau: &str, muc: Option<(Vec<Map<String, Value>>, Vec<String>)>, ghi: &mut Value, tu_ngoai: bool, nguon_truoc: Option<Vec<String>>, do_truoc: Option<(Vec<String>, Vec<String>)>, tep: &mut Vec<TepTin>) -> (String, Option<ViecRo>) {
         let het = tokio::time::Instant::now() + HAN_LUOT;
         let da_tai = muc.is_some();
         let (muc, loi) = muc.unwrap_or_default();
@@ -1995,6 +2060,7 @@ impl TroLy {
         (l.cau, l.cau_cua_ai) = (cau.to_string(), tu_ngoai);
         // Nguồn rỗng coi như chưa có nguồn: lượt chọn hỏng thì chọn lại, chọn lại hỏng nữa thì đi đường cũ.
         l.nguon_chon = nguon_truoc.filter(|ds| !ds.is_empty()).map(|ds| (ds, String::new()));
+        l.chon_do = do_truoc;
         // Mục chưa kiểm được quyền nằm ngoài lượt, không đưa cho AI.
         let cu = da_tai.then(|| self.nap_doc_do(ng, &mut l, &loi)).flatten();
         let ra = self.hoi_ai_voi(nha, ng, cau, ghi, het, &mut l).await;
@@ -2060,6 +2126,71 @@ impl TroLy {
         if self.model.is_empty() { String::new() } else { format!("Em đang chạy bằng model AI «{}».\n", self.model) }
     }
 
+    /// Lượt hỏi riêng chọn phòng và loại đồ cần xem, chạy cùng lúc với chọn nguồn. Lỗi, quá 15 giây, sai khuôn,
+    /// loại trả về không có trong danh sách thì `None` để đi đường cũ.
+    async fn chon_do(&self, nha: &CongNha, cau: &str, het: tokio::time::Instant, l: &Luot) -> Option<(Vec<String>, Vec<String>)> {
+        let khu: Vec<String> = l
+            .muc
+            .iter()
+            .filter_map(|m| m.get("khu").and_then(Value::as_str))
+            .filter(|k| !k.trim().is_empty())
+            .map(str::to_string)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut dem: BTreeMap<String, usize> = BTreeMap::new();
+        for m in &l.muc {
+            let dc = m.get("thuoc_tinh").and_then(|t| t.get("device_class")).and_then(Value::as_str);
+            let mut ds: Vec<&str> = Vec::new();
+            for x in [m.get("loai").and_then(Value::as_str), dc].into_iter().flatten() {
+                if !matches!(x, "cong_cu" | "update") && !ds.contains(&x) {
+                    ds.push(x);
+                }
+            }
+            for x in ds {
+                *dem.entry(x.to_string()).or_default() += 1;
+            }
+        }
+        let mut loai: Vec<(String, usize)> = dem.into_iter().collect();
+        loai.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let loai: Vec<String> = loai.into_iter().map(|x| x.0).collect();
+        if loai.is_empty() {
+            return None;
+        }
+        let chu = giao_thuc::CHON_DO
+            .replace("{khu}", &khu.join(", "))
+            .replace("{loai}", &loai.join(", "))
+            .replace("{cau}", &trung_tinh(cau).replace('»', "›"));
+        let tin = json!([{"role": "user", "content": chu}]);
+        let han = het.min(tokio::time::Instant::now() + Duration::from_secs(15));
+        let t = match tokio::time::timeout_at(han, nha.hoi_ai_chon(&self.id, &self.model, tin)).await {
+            Ok(Ok(t)) => t,
+            _ => return None,
+        };
+        let o = giao_thuc::khoi_json(&t.chu, &["khu", "loai"])?;
+        let lay = |khoa: &str, hop_le: &[String]| -> Vec<String> {
+            o.get(khoa)
+                .and_then(Value::as_array)
+                .map(|ds| {
+                    ds.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|x| hop_le.iter().any(|h| h == x))
+                        .fold(Vec::new(), |mut ra: Vec<String>, x| {
+                            if !ra.iter().any(|y| y == x) {
+                                ra.push(x.to_string());
+                            }
+                            ra
+                        })
+                })
+                .unwrap_or_default()
+        };
+        let loai_chon = lay("loai", &loai);
+        if loai_chon.is_empty() {
+            return None;
+        }
+        Some((lay("khu", &khu), loai_chon))
+    }
+
     /// Lượt hỏi riêng chọn nguồn theo nghĩa, chưa thấy thiết bị nào: ba nguồn cố định ở đầu, rồi mọi công cụ người này được dùng
     /// (`l.muc` đã lọc theo quyền ở `cac_muc`). Lỗi, quá 15 giây, sai khuôn, mã ngoài danh sách thì `None` để đi đường cũ.
     async fn chon_nguon(&self, nha: &CongNha, ng: &Nguoi, cau: &str, het: tokio::time::Instant, l: &Luot) -> Option<(Vec<String>, String)> {
@@ -2094,7 +2225,9 @@ impl TroLy {
         let gan: Vec<String> = khoa(&self.gan).get(&ng.khoa).into_iter().flatten().map(|x| x.1.clone()).collect();
         // Đang trả lời câu chọn thì dùng nguồn lượt trước, không hỏi chọn lại. Việc nhanh và câu quen không tới đây.
         if l.nguon_chon.is_none() {
-            l.nguon_chon = self.chon_nguon(nha, ng, cau, het, l).await;
+            let (nguon, do_chon) = tokio::join!(self.chon_nguon(nha, ng, cau, het, l), self.chon_do(nha, cau, het, l));
+            l.nguon_chon = nguon;
+            l.chon_do = do_chon;
         }
         // Câu khó ở nguồn không cần nhà thì hỏi ý AI ngoài trước khi dựng bối cảnh; ý kiến chỉ là tham khảo cho model chính.
         let y_kien = self.hoi_ngoai(nha, cau, ghi, het, l).await;
@@ -2113,7 +2246,26 @@ impl TroLy {
                 let nha = nguon.iter().any(|ma| ma == "nha");
                 if nha || nguon.iter().any(|ma| ma != "khong") {
                     let tim = if tu.trim().is_empty() { cau } else { tu.as_str() };
-                    phan.push(l.liet_ke_loc(tim, if nha { &gan } else { &[] }, !nha, &|m| !la_cong_cu(m) && m.get("loai").and_then(Value::as_str) != Some("update") && (nha || !cac_viec(m).is_empty())));
+                    let kem: &[String] = if nha { &gan } else { &[] };
+                    // Khu AI chọn mà câu người dùng và câu viết lại đều không nhắc thì bỏ, kẻo AI tự thêm phòng.
+                    let mut ds_do: Option<String> = None;
+                    if let Some((khu, loai)) = l.chon_do.clone() {
+                        let cau_tu: Vec<String> = tach_tu_dau(cau).into_iter().chain(tach_tu_dau(tim)).collect();
+                        let khu: Vec<String> = khu
+                            .into_iter()
+                            .filter(|k| {
+                                let tu = tach_tu_dau(k);
+                                !tu.is_empty() && tu.iter().all(|t| cau_tu.iter().any(|q| khop_chac(q, t) >= 1.0))
+                            })
+                            .collect();
+                        l.chon_do = Some((khu.clone(), loai.clone()));
+                        if !l.chon_muc_do(tim, !nha, &khu, &loai).is_empty() {
+                            ds_do = Some(l.liet_ke_do(tim, kem, !nha, &khu, &loai));
+                        }
+                    }
+                    phan.push(ds_do.unwrap_or_else(|| {
+                        l.liet_ke_loc(tim, kem, !nha, &|m| !la_cong_cu(m) && m.get("loai").and_then(Value::as_str) != Some("update") && (nha || !cac_viec(m).is_empty()))
+                    }));
                 }
                 // Không cần nguồn: không đưa thiết bị. Mọi trường hợp vẫn có dòng công cụ khác.
                 let ds = phan.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
@@ -2146,8 +2298,6 @@ impl TroLy {
         let boi_canh = self.boi_canh(ng, cau, &ds, &loi, &ky_nang, &l.doc_do());
         let mut tin = vec![json!({"role": "system", "content": self.loi_he(ng)}), json!({"role": "user", "content": format!("{boi_canh}{y_kien}")})];
         ghi["duong"] = json!("ai");
-        // Mã hay hành động sai chỉ trả lại cho AI một lần trong cả lượt; lần hai vẫn sai thì nói với người dùng.
-        let mut da_tra_ma_sai = false;
         for vong in 1..=VONG {
             ghi["vong"] = json!(vong);
             // Con trỏ đọc kết quả dài trước vòng này: kết quả bị cắt vì ngữ cảnh đầy thì trả con trỏ về đây, không bỏ sót phần bị cắt.
@@ -2156,19 +2306,7 @@ impl TroLy {
             if ghi["model"].is_null() && !self.model.is_empty() {
                 ghi["model"] = json!(self.model);
             }
-            // Khuôn dựng lại mỗi vòng: vòng trước tìm thêm mục thì mã và việc đang hiện đã khác.
-            let ma_ds: Vec<String> = (1..=l.hien.len()).map(|n| format!("t{n}")).collect();
-            let mut viec_ds: Vec<String> = Vec::new();
-            for &i in &l.hien {
-                if let Some(m) = l.muc.get(i) {
-                    for v in cac_viec(m) {
-                        if !viec_ds.contains(&v) {
-                            viec_ds.push(v);
-                        }
-                    }
-                }
-            }
-            let t = match tokio::time::timeout_at(het, nha.hoi_ai_khuon(&self.id, &self.model, json!(tin), giao_thuc::khuon(&ma_ds, &viec_ds))).await {
+            let t = match tokio::time::timeout_at(het, nha.hoi_ai_chon(&self.id, &self.model, json!(tin))).await {
                 Ok(Ok(t)) => t,
                 Ok(Err(e)) => {
                     ghi["loi"] = json!(e);
@@ -2190,55 +2328,13 @@ impl TroLy {
                 .collect::<Vec<_>>()
                 .join("\n");
             let doc = match giao_thuc::doc(&t.chu) {
-                Ok(lenh) => {
-                    // Phiếu đọc được mà mã không có trong danh sách, hay hành động không thuộc đúng mục đó: không chạy phần nào,
-                    // trả lại cho AI một lần kèm các mã, việc đúng đang hiện. Cảm biến chỉ đọc trạng thái thì không có hành động
-                    // nào để thuộc, vẫn đi đường cũ.
-                    let kiem = |cho: &str, ma: &str, hanh_dong: &str, sai: &mut Vec<String>| match l.tim_ma(ma) {
-                        None => sai.push(format!("{cho}: mã \"{ma}\" không có trong danh sách đang hiện")),
-                        Some(m) => {
-                            let ds = cac_viec(m);
-                            let doc_cam_bien = ds.is_empty() && m.get("trang_thai").is_some_and(|tt| !tt.is_null());
-                            if !doc_cam_bien && !ds.iter().any(|v| v == hanh_dong) && !thiet_bi::viec_chi_doc(m, hanh_dong) {
-                                sai.push(format!("{cho}: hành động \"{hanh_dong}\" không thuộc mục \"{ma}\" (việc của mục này: {})", if ds.is_empty() { "không có".into() } else { ds.join(", ") }));
-                            }
-                        }
-                    };
-                    let mut sai: Vec<String> = Vec::new();
-                    for v in &lenh.viec {
-                        kiem("\"viec\"", &v.ma, &v.hanh_dong, &mut sai);
+                Ok(lenh) => match self.mot_vong(nha, ng, cau, het, l, lenh, &t.model, vong).await {
+                    Ok(chu) => {
+                        ghi["viec"] = l.da_lam.iter().map(|v| json!([v.0, v.1])).collect();
+                        return (chu, if vong == 1 { l.viec_quen(cau) } else { None });
                     }
-                    for h in &lenh.hen {
-                        match h.get("viec") {
-                            None | Some(Value::Null) => {}
-                            Some(Value::Array(ds)) => {
-                                for v in ds {
-                                    kiem("\"hen.viec\"", v["ma"].as_str().unwrap_or("").trim(), v["hanh_dong"].as_str().unwrap_or("").trim(), &mut sai);
-                                }
-                            }
-                            Some(v) => kiem("\"hen.viec\"", v["ma"].as_str().unwrap_or("").trim(), v["hanh_dong"].as_str().unwrap_or("").trim(), &mut sai),
-                        }
-                    }
-                    if sai.is_empty() {
-                        match self.mot_vong(nha, ng, cau, het, l, lenh, &t.model, vong).await {
-                            Ok(chu) => {
-                                ghi["viec"] = l.da_lam.iter().map(|v| json!([v.0, v.1])).collect();
-                                return (chu, if vong == 1 { l.viec_quen(cau) } else { None });
-                            }
-                            Err(kq) => kq,
-                        }
-                    } else if da_tra_ma_sai {
-                        return (l.ket(&format!("Em chưa làm được vì phiếu AI đưa mã hoặc hành động không có trong danh sách đang hiện: {}.", sai.join("; "))), None);
-                    } else {
-                        da_tra_ma_sai = true;
-                        format!(
-                            "Phiếu vừa rồi sai: {}. Các mã đang hiện: {}. Các việc đang hiện: {}. Viết lại đúng một khối JSON, chỉ dùng mã đang hiện và hành động thuộc đúng mục đó; không lặng lẽ bỏ phần sai.",
-                            sai.join("; "),
-                            if ma_ds.is_empty() { "không có".into() } else { ma_ds.join(", ") },
-                            if viec_ds.is_empty() { "không có".into() } else { viec_ds.join(", ") }
-                        )
-                    }
-                }
+                    Err(kq) => kq,
+                },
                 Err(()) => "Khối JSON vừa rồi viết hỏng, hãy viết lại.".into(),
             };
             tin.push(json!({"role": "assistant", "content": t.chu}));
@@ -2413,7 +2509,9 @@ impl TroLy {
         if ds.is_empty() {
             return None;
         }
-        ds.iter().map(hen::tinh_gio::doc_tach).collect()
+        let mut ds: Vec<_> = ds.iter().map(hen::tinh_gio::doc_tach).collect::<Option<_>>()?;
+        hen::tinh_gio::noi_tiep(&mut ds);
+        Some(ds)
     }
 
     /// Làm theo một khối của AI. `Ok` là câu trả lời cuối; `Err` là kết quả cần đưa AI đọc tiếp.
@@ -2732,7 +2830,7 @@ impl TroLy {
                 // Hỏi lại không kèm lựa chọn thì không giữ nguồn: câu sau chọn nguồn như thường.
                 return Ok(chu);
             }
-            self.dat_cho(ng, Cho::Chon(lenh.lua_chon.clone(), l.co_chu_ngoai, l.nguon_chon.as_ref().map(|x| x.0.clone()).unwrap_or_default()));
+            self.dat_cho(ng, Cho::Chon(lenh.lua_chon.clone(), l.co_chu_ngoai, l.nguon_chon.as_ref().map(|x| x.0.clone()).unwrap_or_default(), l.chon_do.clone()));
             return Ok(ghep_lua_chon(&chu, &lenh.lua_chon));
         }
         if !doc.is_empty() {

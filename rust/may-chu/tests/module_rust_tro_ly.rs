@@ -39,6 +39,9 @@ struct Ai {
     /// Lượt chọn nguồn đi riêng, không lấy mất câu trả lời của kịch bản; mặc định trả rác để đi đường cũ như bài cũ.
     chon_nguon: Mutex<Vec<String>>,
     dap_chon_nguon: Mutex<&'static str>,
+    /// Lượt chọn phòng/loại đồ đi riêng; mặc định `{}` để bài cũ đi đường cũ.
+    chon_do: Mutex<Vec<String>>,
+    dap_chon_do: Mutex<&'static str>,
     /// Lượt đối chiếu đi riêng; hàng đáp lấy dần, hết hàng thì «ĐÚNG» để bài cũ giữ nguyên.
     doi_chieu: Mutex<Vec<String>>,
     dap_doi_chieu: Mutex<VecDeque<&'static str>>,
@@ -63,7 +66,7 @@ struct Ai {
 
 impl Ai {
     fn gan(st: &AppState, kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) -> Arc<Self> {
-        let a = Arc::new(Self { kich: Mutex::new(Box::new(kich)), thay: Mutex::default(), xet: Mutex::default(), dap_xet: Mutex::new("LÀM"), dap_ke_hoach: Mutex::new("ĐÚNG"), xet_tra_loi: Mutex::default(), dap_xet_tra_loi: Mutex::new("ĐỦ"), chon_nguon: Mutex::default(), dap_chon_nguon: Mutex::new("rác"), doi_chieu: Mutex::default(), dap_doi_chieu: Mutex::default(), truong: Mutex::default(), tu_choi_truong: Mutex::default(), loai: Mutex::default(), dap_loai: Mutex::new(r#"{"loai":"B"}"#), viet_lai: Mutex::default(), dap_viet_lai: Mutex::new(r#"{"hoi":"Câu hỏi thử đã viết lại."}"#), phu: Mutex::default(), dap_phu: Mutex::new("Ý kiến ngoài thử."), dap_tach: Mutex::default(), hen_cuoi: Mutex::default(), cau_cuoi: Mutex::default(), vao: Default::default() });
+        let a = Arc::new(Self { kich: Mutex::new(Box::new(kich)), thay: Mutex::default(), xet: Mutex::default(), dap_xet: Mutex::new("LÀM"), dap_ke_hoach: Mutex::new("ĐÚNG"), xet_tra_loi: Mutex::default(), dap_xet_tra_loi: Mutex::new("ĐỦ"), chon_nguon: Mutex::default(), dap_chon_nguon: Mutex::new("rác"), chon_do: Mutex::default(), dap_chon_do: Mutex::new("{}"), doi_chieu: Mutex::default(), dap_doi_chieu: Mutex::default(), truong: Mutex::default(), tu_choi_truong: Mutex::default(), loai: Mutex::default(), dap_loai: Mutex::new(r#"{"loai":"B"}"#), viet_lai: Mutex::default(), dap_viet_lai: Mutex::new(r#"{"hoi":"Câu hỏi thử đã viết lại."}"#), phu: Mutex::default(), dap_phu: Mutex::new("Ý kiến ngoài thử."), dap_tach: Mutex::default(), hen_cuoi: Mutex::default(), cau_cuoi: Mutex::default(), vao: Default::default() });
         st.nha_cung_cap.dang_ky(a.clone());
         a
     }
@@ -111,6 +114,10 @@ impl NhaCungCapChat for Ai {
                     json!({"hen": hen}).to_string()
                 }
             }
+        } else if tat_ca.starts_with("Câu dưới đây hỏi hoặc nhờ làm việc với đồ") {
+            assert_eq!(tin.len(), 1);
+            self.chon_do.lock().expect("khoá").push(tat_ca);
+            (*self.dap_chon_do.lock().expect("khoá")).to_string()
         } else if tat_ca.starts_with("Chọn nguồn để trả lời câu của người trong nhà.") {
             assert_eq!(tin.len(), 1);
             self.chon_nguon.lock().expect("khoá").push(tat_ca);
@@ -440,6 +447,91 @@ impl Canh {
         }
         panic!("không có câu trả lời cho «{cau}»");
     }
+}
+
+fn muc_cam_bien(id: &str, ten: &str, khu: &str, dc: &str, gia_tri: Value) -> (Value, Value) {
+    let (mut m, tt) = muc_loc(id, ten, khu, "sensor", gia_tri, false);
+    m["thuoc_tinh"] = json!({"device_class": dc});
+    m["tinh_nang"] = json!([]);
+    (m, tt)
+}
+
+#[tokio::test]
+async fn chon_do_loc_dung_phong_va_loai() {
+    let c = Canh::dung_voi_nha(json!({"module_nguoi_nha": "nha-loc"}), |_, _| json!({"tra_loi": "Dạ."}), false).await;
+    dang_ky_loc(
+        &c,
+        NguonLoc::moi(
+            "nha-loc",
+            "loc",
+            vec![
+                muc_cam_bien("loc.nhiet_pk", "Nhiệt độ phòng khách", "Phòng khách", "temperature", json!(31)),
+                muc_cam_bien("loc.nhiet_bep", "Nhiệt độ bếp", "Bếp", "temperature", json!(28)),
+                muc_loc("loc.binh", "Bình nóng lạnh", "Phòng khách", "water_heater", json!("on"), false),
+                muc_loc("loc.den_pk", "Đèn phòng khách", "Phòng khách", "light", json!("off"), false),
+            ],
+        ),
+    )
+    .await;
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["nha"],"tu":"phòng khách nóng"}"#;
+    *c.ai.dap_chon_do.lock().expect("khoá") = r#"{"khu":["Phòng khách"],"loai":["temperature"]}"#;
+    c.nhan("chu", "phòng khách nóng không").await;
+    let thay = c.ai.cuoi();
+    assert!(thay.contains("Nhiệt độ phòng khách"), "{thay}");
+    assert!(!thay.contains("Bình nóng lạnh") && !thay.contains("Nhiệt độ bếp") && !thay.contains("Đèn phòng khách"), "{thay}");
+    assert_eq!(c.ai.chon_do.lock().expect("khoá").len(), 1);
+
+    // Khu câu không nhắc thì bị bỏ: cả hai cảm biến nhiệt độ đều hiện.
+    *c.ai.dap_chon_do.lock().expect("khoá") = r#"{"khu":["Bếp"],"loai":["temperature"]}"#;
+    c.nhan("chu", "phòng khách nóng không").await;
+    let thay = c.ai.cuoi();
+    assert!(thay.contains("Nhiệt độ phòng khách") && thay.contains("Nhiệt độ bếp"), "{thay}");
+
+    // Loại lạ hay lượt chọn hỏng thì danh sách y như đường cũ.
+    for dap in [r#"{"khu":[],"loai":["la"]}"#, "rác", "{}"] {
+        *c.ai.dap_chon_do.lock().expect("khoá") = dap;
+        c.nhan("chu", "phòng khách nóng không").await;
+        assert!(c.ai.cuoi().contains("Bình nóng lạnh"), "{dap}: {}", c.ai.cuoi());
+    }
+}
+
+#[tokio::test]
+async fn chon_do_de_hen_bo_cam_bien_va_trang_thai() {
+    let c = Canh::dung_voi_nha(json!({"module_nguoi_nha": "nha-loc"}), |_, _| json!({"tra_loi": "Dạ."}), false).await;
+    dang_ky_loc(
+        &c,
+        NguonLoc::moi(
+            "nha-loc",
+            "loc",
+            vec![
+                muc_cam_bien("loc.nhiet_pk", "Nhiệt độ phòng khách", "Phòng khách", "temperature", json!(31)),
+                muc_loc("loc.den_bep", "Đèn bếp", "Bếp", "light", json!("off"), false),
+            ],
+        ),
+    )
+    .await;
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["hen"],"tu":"tắt đèn bếp"}"#;
+    *c.ai.dap_chon_do.lock().expect("khoá") = r#"{"khu":[],"loai":["light","temperature"]}"#;
+    c.nhan("chu", "nhắc tắt đèn bếp").await;
+    let thay = c.ai.cuoi();
+    assert!(thay.contains("Đèn bếp"), "{thay}");
+    assert!(!thay.contains("Nhiệt độ phòng khách") && !thay.contains("off"), "{thay}");
+}
+
+#[tokio::test]
+async fn chon_do_qua_hai_muoi_muc_van_giu_muc_goi_du_ten() {
+    let mut ds: Vec<(Value, Value)> = (0..25)
+        .map(|i| muc_cam_bien(&format!("loc.cam{i}"), &format!("Cảm biến nhiệt {i}"), "Phòng khách", "temperature", json!(30)))
+        .collect();
+    ds.push(muc_cam_bien("loc.goi_ten", "Phòng khách nóng", "Phòng khách", "humidity", json!(70)));
+    let c = Canh::dung_voi_nha(json!({"module_nguoi_nha": "nha-loc"}), |_, _| json!({"tra_loi": "Dạ."}), false).await;
+    dang_ky_loc(&c, NguonLoc::moi("nha-loc", "loc", ds)).await;
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["nha"],"tu":"phòng khách nóng"}"#;
+    *c.ai.dap_chon_do.lock().expect("khoá") = r#"{"khu":["Phòng khách"],"loai":["temperature"]}"#;
+    c.nhan("chu", "phòng khách nóng không").await;
+    let thay = c.ai.cuoi();
+    assert!(thay.contains("Phòng khách nóng"), "{thay}");
+    assert!(thay.matches("Cảm biến nhiệt").count() <= 19, "{thay}");
 }
 
 #[tokio::test]
@@ -1997,50 +2089,10 @@ async fn luot_hoi_chinh_co_truong_kem_nguon_bao_400_thi_hoi_lai_khong_kem() {
     *c.ai.tu_choi_truong.lock().expect("khoá") = true;
     assert_eq!(c.nhan("chu", "chào em").await, "Dạ chào anh ạ.");
     let truong = c.ai.truong.lock().expect("khoá");
-    // Khuôn bị từ chối thì hỏi lại bằng JSON object, bị từ chối nữa mới bỏ hết trường kèm.
-    assert_eq!(truong.len(), 3, "{truong:?}");
+    assert_eq!(truong.len(), 2, "{truong:?}");
     assert_eq!(truong[0]["temperature"], json!(0));
-    assert_eq!(truong[0]["response_format"]["type"], json!("json_schema"));
-    assert_eq!(truong[0]["response_format"]["json_schema"]["name"], json!("phieu"));
-    assert_eq!(truong[0]["response_format"]["json_schema"]["schema"]["additionalProperties"], json!(false));
-    assert_eq!(truong[1]["temperature"], json!(0));
-    assert_eq!(truong[1]["response_format"], json!({"type": "json_object"}));
-    assert!(truong[2]["temperature"].is_null() && truong[2]["response_format"].is_null(), "{truong:?}");
-}
-
-/// Khuôn lượt chính mang `enum` đúng mục đang hiện; mã sai được trả lại cho AI đúng một lần kèm mã, việc đúng,
-/// lần hai vẫn sai thì nói với người dùng và không làm gì.
-#[tokio::test]
-async fn khuon_enum_dung_muc_hien_va_ma_sai_tra_lai_mot_lan() {
-    let c = Canh::dung(json!({}), |_, n| {
-        if n == 2 {
-            json!({"viec": [{"ma": "t999", "hanh_dong": "bat", "tham_so": {}}], "tra_loi": "Dạ em đã bật đèn bếp."})
-        } else {
-            json!({"tra_loi": "Dạ em chưa bật được ạ."})
-        }
-    })
-    .await;
-    let r = c.nhan("chu", "bật đèn bếp").await;
-    assert_eq!(c.ai.so(), 2);
-    assert!(c.nha.da_lam().is_empty(), "{:?} {r}", c.nha.da_lam());
-    assert!(r.contains("chưa bật được") && !r.contains("đã bật đèn"), "{r}");
-    let cuoi = c.ai.cuoi();
-    assert!(cuoi.contains("t999") && cuoi.contains("Các mã đang hiện:") && cuoi.contains("Các việc đang hiện:") && cuoi.contains("bat"), "{cuoi}");
-    let truong = c.ai.truong.lock().expect("khoá");
-    let schema = &truong[0]["response_format"]["json_schema"]["schema"];
-    let ma_enum = schema["properties"]["viec"]["items"]["properties"]["ma"]["enum"].as_array().expect("enum mã");
-    assert!(!ma_enum.is_empty() && ma_enum.iter().all(|m| m.as_str().is_some_and(|m| m.starts_with('t'))), "{schema}");
-    let viec_enum = schema["properties"]["viec"]["items"]["properties"]["hanh_dong"]["enum"].as_array().expect("enum việc");
-    assert!(viec_enum.contains(&json!("bat")) && viec_enum.contains(&json!("tat")), "{schema}");
-    assert_eq!(schema["properties"]["hen"]["anyOf"][0]["properties"]["viec"]["items"]["properties"]["ma"]["enum"], json!(ma_enum));
-    drop(truong);
-
-    // AI vẫn đưa mã sai ở lần hai: không trả lại nữa, nói thẳng với người dùng.
-    let c = Canh::dung(json!({}), |_, _| json!({"viec": [{"ma": "t999", "hanh_dong": "bat", "tham_so": {}}], "tra_loi": "Dạ em đã bật đèn bếp."})).await;
-    let r = c.nhan("chu", "bật đèn bếp").await;
-    assert_eq!(c.ai.so(), 2);
-    assert!(c.nha.da_lam().is_empty(), "{:?} {r}", c.nha.da_lam());
-    assert!(r.contains("chưa làm được") && r.contains("t999") && !r.contains("đã bật đèn"), "{r}");
+    assert_eq!(truong[0]["response_format"], json!({"type": "json_object"}));
+    assert!(truong[1]["temperature"].is_null() && truong[1]["response_format"].is_null(), "{truong:?}");
 }
 
 #[tokio::test]
