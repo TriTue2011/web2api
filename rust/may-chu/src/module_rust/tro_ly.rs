@@ -1339,14 +1339,26 @@ impl TroLy {
             Ok(None) => return Err(("không còn thiết bị này".into(), false)),
             Err(e) => return Ok(Kq::Hong(e.thong_diep, false)),
         };
-        // Cảm biến không có việc nào mà có trạng thái: gọi việc gì cũng là đọc số đang đo, không phải lỗi việc.
+        // Cảm biến không có việc nào mà có trạng thái: gọi việc gì cũng là đọc số đang đo, không phải lỗi việc. Vẫn phải qua
+        // quyền thấy mục như mọi việc khác, kẻo trả trạng thái cho người không được thấy mục đó.
         if cac_viec(&m).is_empty()
             && let Some(tt) = m.get("trang_thai").filter(|v| !v.is_null())
         {
+            if !self.thay_muc(ng, &m) {
+                return Ok(Kq::Hong("người đang nhắn không được phép làm việc này".into(), false));
+            }
             let tt = thiet_bi::doc_trang_thai(st, id).await.unwrap_or_else(|| tt.clone());
             if tt.get("mat_ket_noi") == Some(&Value::Bool(true)) || m.get("mat_ket_noi") == Some(&Value::Bool(true)) {
-                return Ok(Kq::Xong(json!({"mat_ket_noi": true, "thong_diep": "mục đang mất kết nối"}), None));
+                return Ok(Kq::Xong(json!({"mat_ket_noi": true, "thong_diep": "mục đang mất kết nối", "ghi_chu": "mục này chỉ xem, không điều khiển được"}), None));
             }
+            // Kèm câu chỉ xem để AI không nói «đã bật» khi đây chỉ là một lần đọc.
+            let tt = match tt {
+                Value::Object(mut o) => {
+                    o.insert("ghi_chu".into(), json!("mục này chỉ xem, không điều khiển được"));
+                    Value::Object(o)
+                }
+                khac => json!({"trang_thai": khac, "ghi_chu": "mục này chỉ xem, không điều khiển được"}),
+            };
             return Ok(Kq::Xong(tt, None));
         }
         if !cac_viec(&m).contains(viec) {
