@@ -1,0 +1,58 @@
+/* Kiểu riêng ba tab Nhật ký, Kết nối, Tài nguyên. Chỉ dùng biến màu chung. */
+.ht-nhat-ky,.ht-ket-noi,.ht-tai-nguyen{display:flex;flex-direction:column;gap:12px;min-width:0;color:var(--chu)}
+.ht-the{background:var(--the);border:1px solid var(--vien);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.ht-the[hidden]{display:none}
+.ht-the h3{font-size:18px;margin:0}
+.ht-the h4{font-size:16px;margin:4px 0 0}
+.ht-thanh{display:flex;flex-wrap:wrap;gap:12px;align-items:center;min-width:0}
+.ht-thanh[hidden]{display:none}
+.ht-o{min-height:44px;border:1px solid var(--vien);border-radius:12px;background:var(--o);color:var(--chu);font-size:16px;padding:0 12px;min-width:0;max-width:100%}
+.ht-o-rong{width:100%;box-sizing:border-box}
+.ht-o-ngay{width:6.5rem}
+input[type="search"].ht-o{flex:1 1 12rem}
+.ht-nut-chinh,.ht-nut-phu{min-height:44px;border-radius:12px;font-size:16px;padding:0 16px;cursor:pointer;border:1px solid var(--vien)}
+.ht-nut-chinh{background:var(--nhan);color:var(--chu-nhan);border-color:transparent}
+.ht-nut-phu{background:var(--nut);color:var(--chu)}
+.ht-nut-chinh:disabled,.ht-nut-phu:disabled{opacity:.55;cursor:default}
+/* Vùng bọc nút dòng mới: cao 0 và lề âm triệt tiêu hai khe 12px quanh
+   nó, nên hiện hay ẩn nút đều không đổi chiều cao bố cục. Nút tràn ra
+   ngoài vùng bọc, dính theo vùng bọc ở đầu chỗ cuộn. */
+.ht-vung-nut-moi{position:sticky;top:8px;z-index:2;height:0;margin:-12px 0;display:flex;justify-content:center;pointer-events:none}
+.ht-nut-dong-moi{pointer-events:auto;flex:0 1 auto;max-width:100%}
+.ht-nut-dong-moi[hidden]{display:none}
+.ht-hang-nut{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.ht-hang-nut[hidden]{display:none}
+.ht-dong{display:flex;justify-content:space-between;gap:16px;align-items:baseline;min-height:28px;min-width:0}
+.ht-nhan{color:var(--phu);font-size:14px;flex:0 1 auto}
+.ht-gia-tri{font-size:16px;text-align:right;overflow-wrap:anywhere;min-width:0}
+.ht-phu{color:var(--phu);font-size:14px;margin:0;overflow-wrap:anywhere}
+.ht-canh-bao{color:var(--cam);font-size:14px;margin:0;overflow-wrap:anywhere}
+.ht-muc{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--vien);padding-top:12px;min-width:0}
+.ht-ma{position:relative;min-width:0}
+.ht-ma pre{background:var(--o);border:1px solid var(--vien);border-radius:12px;padding:12px;padding-right:5.5rem;overflow:auto;font-size:14px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ht-ma .ht-nut-phu{position:absolute;top:8px;right:8px;min-height:44px}
+.ht-danh-sach{display:flex;flex-direction:column;min-width:0}
+.ht-muc-dong{display:flex;gap:12px;align-items:baseline;width:100%;box-sizing:border-box;min-height:44px;padding:10px 8px;background:none;border:0;border-bottom:1px solid var(--vien);color:var(--chu);font-size:14px;text-align:left;cursor:pointer;min-width:0}
+.ht-muc-dong:hover{background:var(--chon)}
+.ht-gio{color:var(--phu);flex:0 0 auto}
+.ht-the-muc{color:var(--nhan-chu);flex:0 0 auto}
+.ht-kenh{color:var(--phu);flex:0 1 auto;overflow-wrap:anywhere}
+.ht-tom-tat{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-size:16px}
+.ht-chi-tiet{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin:0;max-height:60dvh;overflow:auto}
+.ht-chi-tiet-cong-cu{min-width:0}
+.ht-chi-tiet-cong-cu summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px;color:var(--nhan-chu)}
+.ht-nhat-ky button:focus-visible,.ht-ket-noi button:focus-visible,.ht-tai-nguyen button:focus-visible,.ht-nhat-ky .ht-o:focus-visible,.ht-ket-noi .ht-o:focus-visible,.ht-tai-nguyen .ht-o:focus-visible,.ht-chi-tiet-cong-cu summary:focus-visible{outline:2px solid var(--nhan-chu);outline-offset:2px}
+@media (max-width:767px){
+ .ht-the{padding:16px}
+ .ht-thanh>*{flex:1 1 auto}
+ .ht-thanh .ht-nhan{flex:0 0 auto}
+ .ht-o-ngay{flex:0 1 6.5rem}
+ .ht-hang-nut .ht-nut-chinh{flex:1 1 100%}
+ .ht-muc-dong{flex-wrap:wrap;row-gap:2px}
+ .ht-tom-tat{flex-basis:100%}
+ .ht-dong{flex-wrap:wrap;row-gap:2px}
+ .ht-gia-tri{text-align:left}
+}
+@media (prefers-reduced-motion:reduce){
+ .ht-nhat-ky *,.ht-ket-noi *,.ht-tai-nguyen *{transition:none;animation:none}
+}

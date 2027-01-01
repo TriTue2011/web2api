@@ -52,10 +52,16 @@ impl CongNha {
     /// Như [`Self::hoi_ai`], nhưng câu trả lời không qua được `dat` thì tính là model đó hỏng.
     pub(super) async fn hoi_ai_dat(&self, module: &str, model: &str, tin: Value, dat: fn(&str) -> Result<(), &'static str>) -> Result<TraLoiAi, String> {
         // Mở phạm vi lượt thật: nơi đọc dữ liệu hạn chế trong lượt bật dấu thì chốt ở cổng ra thấy được.
-        crate::rieng_tu::chi_trong_nha::trong_pham_vi_luot(self.hoi_ai_dat_trong(module, model, tin, dat)).await
+        crate::rieng_tu::chi_trong_nha::trong_pham_vi_luot(self.hoi_ai_dat_trong(module, model, tin, dat, None)).await
     }
 
-    async fn hoi_ai_dat_trong(&self, module: &str, model: &str, tin: Value, dat: fn(&str) -> Result<(), &'static str>) -> Result<TraLoiAi, String> {
+    /// Lượt chọn nguồn: `temperature` 0 và trả JSON object, truyền qua đúng đường `chay_chat` như mọi lượt khác.
+    pub(super) async fn hoi_ai_chon(&self, module: &str, model: &str, tin: Value) -> Result<TraLoiAi, String> {
+        let them = json!({"temperature": 0, "response_format": {"type": "json_object"}});
+        crate::rieng_tu::chi_trong_nha::trong_pham_vi_luot(self.hoi_ai_dat_trong(module, model, tin, |_| Ok(()), Some(them))).await
+    }
+
+    async fn hoi_ai_dat_trong(&self, module: &str, model: &str, tin: Value, dat: fn(&str) -> Result<(), &'static str>, them: Option<Value>) -> Result<TraLoiAi, String> {
         let ai = DanhTinh { loai: LoaiNguoiGoi::QuanTri, id: format!("module:{module}"), pham_vi: Vec::new() };
         let thu = if model.is_empty() {
             let mut snap = kho::nap_snapshot_va_model(&self.0.cau_hinh.data_dir);
@@ -66,7 +72,7 @@ impl CongNha {
         };
         let mut loi = "Chưa có nguồn AI nào dùng được. Hãy thêm tài khoản ở Hệ thống → AI.".to_string();
         for m in thu {
-            match tokio::time::timeout(HET_GIO, self.mot_luot(&ai, &m, &tin)).await {
+            match tokio::time::timeout(HET_GIO, self.mot_luot(&ai, &m, &tin, &them)).await {
                 Ok(Ok(t)) => match dat(&t.chu) {
                     Ok(()) => return Ok(t),
                     Err(e) => loi = format!("Model {m}: {e}"),
@@ -83,13 +89,18 @@ impl CongNha {
         Err(loi)
     }
 
-    async fn mot_luot(&self, ai: &DanhTinh, model: &str, tin: &Value) -> Result<TraLoiAi, String> {
+    async fn mot_luot(&self, ai: &DanhTinh, model: &str, tin: &Value, them: &Option<Value>) -> Result<TraLoiAi, String> {
         // Lượt ngoài đã giữ một chỗ cho cả việc này thì dùng chung chỗ đó: bộ đếm riêng, không trần.
         let dem = if crate::v1_model_module::da_giu_cho() { BoDemDongThoi::moi(None, None) } else { self.0.bo_dem_dong_thoi.clone() };
         let giu = dem.giu_cho(None).map_err(|e| e.thong_diep)?;
         let mut snap = kho::nap_snapshot_va_model(&self.0.cau_hinh.data_dir);
         self.0.nha_cung_cap.gop_vao_snapshot(&mut snap);
-        let than = json!({"model": model, "messages": tin, "stream": false});
+        let mut than = json!({"model": model, "messages": tin, "stream": false});
+        if let Some(them) = them.as_ref().and_then(Value::as_object) {
+            for (k, v) in them {
+                than[k] = v.clone();
+            }
+        }
         // Hộp lại: combo và module gọi lồng nhau làm khối tương lai rất lớn.
         let r = Box::pin(chay_chat(&self.0, YeuCauJson { danh_tinh: ai.clone(), giu, snap, headers: HeaderMap::new(), than })).await;
         let ma = r.status();

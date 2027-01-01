@@ -124,4 +124,16 @@ impl CongNha {
     pub async fn bao(&self, module: &str, van_ban: &str) -> Result<(), String> {
         thong_bao::gui(&self.0, module, van_ban).await
     }
+
+    pub(super) fn dich_lo(&self, module: &str) -> Result<Vec<thong_bao::Noi>, String> {
+        thong_bao::dich_lo(&self.0, module)
+    }
+
+    pub(super) async fn gui_lo(&self, module: &str, dich: &[thong_bao::Noi], ma_lo: &str, tin: &str) -> Result<(), (String, bool)> {
+        thong_bao::gui_lo(&self.0, module, dich, ma_lo, tin).await
+    }
+
+    pub(super) async fn da_nhan_lo(&self, module: &str, dich: &[thong_bao::Noi], ma_lo: &str) -> Result<Option<bool>, String> {
+        thong_bao::da_nhan_lo(&self.0, module, dich, ma_lo).await
+    }
 }

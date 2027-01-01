@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS da_hien (nguoi TEXT NOT NULL, dau TEXT NOT NULL, ma T
 CREATE TABLE IF NOT EXISTS ket_qua (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, thuc_the TEXT NOT NULL, viec TEXT NOT NULL, nhan TEXT NOT NULL, chu TEXT NOT NULL, luc INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ket_qua_nguoi ON ket_qua (nguoi, id);
 CREATE TABLE IF NOT EXISTS tin_ngoai (id INTEGER PRIMARY KEY, nguoi TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tin_loai (id INTEGER PRIMARY KEY, nguoi TEXT NOT NULL, loai TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS da_cham (luot INTEGER PRIMARY KEY, nguoi TEXT NOT NULL, hoi TEXT NOT NULL, dap TEXT NOT NULL, model TEXT, dung INTEGER NOT NULL, tu_nguoi_dung INTEGER NOT NULL, ghi_chu TEXT NOT NULL, luc INTEGER NOT NULL, ky_nang TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ky_nang (ten TEXT PRIMARY KEY, khi_nao TEXT NOT NULL, noi_dung TEXT NOT NULL, chi_chu_nha INTEGER NOT NULL, luc INTEGER NOT NULL);
 ";
@@ -74,9 +75,55 @@ const THAY_NGOAI: &str = "(câu trả lời này dùng dữ liệu đọc từ n
 const LUOT_KEM_CHU: &str = "luot l JOIN tin h ON h.id = json_extract(l.ghi, '$.tin') AND h.nguoi = l.nguoi \
     JOIN tin d ON d.id = (SELECT MIN(id) FROM tin WHERE nguoi = l.nguoi AND id > h.id AND vai = 'assistant')";
 
-/// Biểu thức SQL cho chữ của một tin khi đưa vào lượt sau hay bản gộp. [`THAY_NGOAI`] là hằng, không có dấu nháy.
+/// Câu trả lời hỏng không vào nguyên văn lượt sau hay bản gộp: giữ nguyên câu hỏng hay thêm nhãn «có thể sai» đều làm AI
+/// sai tiếp, thay bằng dòng này thì không.
+const THAY_HONG: &str = "(lần đó em chưa làm xong việc này)";
+
+/// Biểu thức SQL cho chữ của một tin khi đưa vào lượt sau hay bản gộp. [`THAY_NGOAI`] ưu tiên trước `hong`. Các hằng
+/// không có dấu nháy. Tin `so_lieu` che số bằng Rust sau khi đọc hàng (xem [`chu_theo_loai`]), không làm trong SQL.
 fn chu_tin() -> String {
-    format!("CASE WHEN EXISTS (SELECT 1 FROM tin_ngoai x WHERE x.id = tin.id) THEN '{THAY_NGOAI}' ELSE chu END")
+    format!(
+        "CASE WHEN EXISTS (SELECT 1 FROM tin_ngoai x WHERE x.id = tin.id) THEN '{THAY_NGOAI}' \
+         WHEN EXISTS (SELECT 1 FROM tin_loai x WHERE x.id = tin.id AND x.loai = 'hong') THEN '{THAY_HONG}' ELSE chu END"
+    )
+}
+
+/// Biểu thức SQL lấy loại của một tin (`hong`/`so_lieu`/không có dấu).
+fn loai_tin() -> &'static str {
+    "(SELECT loai FROM tin_loai WHERE tin_loai.id = tin.id)"
+}
+
+/// Che mọi con số thành «…»: số cũ trong lịch sử không được dùng lại, cần số thì đọc lại lúc hỏi.
+fn che_so(chu: &str) -> String {
+    let ky: Vec<char> = chu.chars().collect();
+    let mut ra = String::new();
+    let mut i = 0;
+    while i < ky.len() {
+        let dau = ky[i].is_ascii_digit() || ((ky[i] == '-' || ky[i] == '−') && ky.get(i + 1).is_some_and(|c| c.is_ascii_digit()));
+        if !dau {
+            ra.push(ky[i]);
+            i += 1;
+            continue;
+        }
+        if !ky[i].is_ascii_digit() {
+            i += 1;
+        }
+        while i < ky.len() && (ky[i].is_ascii_digit() || ((ky[i] == '.' || ky[i] == ',') && ky.get(i + 1).is_some_and(|c| c.is_ascii_digit()))) {
+            i += 1;
+        }
+        ra.push('…');
+    }
+    ra
+}
+
+/// Chữ đưa cho AI theo loại tin: `so_lieu` giữ câu chữ, che số, kèm đuôi nhắc đọc lại; loại khác giữ nguyên (câu `hong`
+/// và tin ngoài đã được [`chu_tin`] thay trong SQL).
+fn chu_theo_loai(chu: String, loai: Option<String>) -> String {
+    if loai.as_deref() == Some("so_lieu") {
+        format!("{} (số lúc đó, cần thì đọc lại)", che_so(&chu))
+    } else {
+        chu
+    }
 }
 
 /// Mỗi người giữ nhiều nhất ngần này nhắc đang chờ.
@@ -341,6 +388,30 @@ mod kiem_dau {
         assert_eq!((dung.0.as_str(), dung.3), ("den.1", 3));
         let _ = std::fs::remove_dir_all(p);
     }
+
+    #[test]
+    fn hoc_moi_don_bai_hoc_qua_han_giu() {
+        let (p, kho) = kho_tam("don-bai-hoc");
+        kho.them_tin("n0", "câu cũ", "đáp cũ", 1, false).unwrap();
+        assert!(kho.hoc("n0", "bài cũ", 1).unwrap());
+        let luc = 1 + (BAI_HOC_NGAY + 1) * 86_400;
+        kho.them_tin("n0", "câu mới", "đáp mới", luc, false).unwrap();
+        assert!(kho.hoc("n0", "bài mới", luc).unwrap());
+        let so: i64 = Connection::open(p.join("tro_ly.sqlite")).unwrap()
+            .query_row("SELECT COUNT(*) FROM bai_hoc", [], |r| r.get(0)).unwrap();
+        assert_eq!(so, 1);
+        let _ = std::fs::remove_dir_all(p);
+    }
+
+    #[test]
+    fn xem_khong_hien_bai_hoc_qua_han_giu() {
+        let (p, kho) = kho_tam("xem-bai-hoc-cu");
+        kho.them_tin("n0", "câu cũ", "đáp cũ", 1, false).unwrap();
+        assert!(kho.hoc("n0", "bài quá cũ", 1).unwrap());
+        let xem = kho.xem("n0").unwrap();
+        assert_eq!(xem["bai_hoc"].as_array().map(Vec::len), Some(0), "{xem}");
+        let _ = std::fs::remove_dir_all(p);
+    }
 }
 
 impl Kho {
@@ -400,7 +471,9 @@ impl Kho {
         if let Some((t, h)) = c.query_row("SELECT tom_tat, ho_so FROM nguoi WHERE nguoi = ?1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(hong)? {
             (n.tom_tat, n.ho_so) = (t, h);
         }
-        n.tin = Self::hang(&c, &format!("SELECT vai, {} FROM tin WHERE nguoi = ?1 AND gon = 0 ORDER BY id DESC LIMIT ?2", chu_tin()), params![nguoi, so_tin as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        n.tin = Self::hang(&c, &format!("SELECT vai, {}, {} FROM tin WHERE nguoi = ?1 AND gon = 0 ORDER BY id DESC LIMIT ?2", chu_tin(), loai_tin()), params![nguoi, so_tin as i64], |r| {
+            Ok((r.get(0)?, chu_theo_loai(r.get(1)?, r.get(2)?)))
+        })?;
         n.tin.reverse();
         let nho: Vec<(i64, String)> = Self::hang(&c, "SELECT id, chu FROM nho WHERE nguoi = ?1 ORDER BY id DESC", [nguoi], |r| Ok((r.get(0)?, r.get(1)?)))?;
         n.nho = lien_quan(cau, nho, so_nho, |x| &x.1);
@@ -423,7 +496,9 @@ impl Kho {
 
     /// Cặp hỏi–đáp gần nhất của người này nếu còn mới hơn `tu`; rỗng khi đã lâu không nói gì.
     pub fn vua_noi(&self, nguoi: &str, tu: i64) -> Kq<String> {
-        let ds: Vec<String> = Self::hang(&self.mo()?, &format!("SELECT {} FROM tin WHERE nguoi = ?1 AND luc >= ?2 ORDER BY id DESC LIMIT 2", chu_tin()), params![nguoi, tu], |r| r.get(0))?;
+        let ds: Vec<String> = Self::hang(&self.mo()?, &format!("SELECT {}, {} FROM tin WHERE nguoi = ?1 AND luc >= ?2 ORDER BY id DESC LIMIT 2", chu_tin(), loai_tin()), params![nguoi, tu], |r| {
+            Ok(chu_theo_loai(r.get(0)?, r.get(1)?))
+        })?;
         Ok(ds.join("\n"))
     }
 
@@ -443,8 +518,21 @@ impl Kho {
         }
         g.execute("DELETE FROM tin WHERE nguoi = ?1 AND id <= (SELECT id FROM tin WHERE nguoi = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)", params![nguoi, TIN_GIU]).map_err(hong)?;
         g.execute("DELETE FROM tin_ngoai WHERE nguoi = ?1 AND id NOT IN (SELECT id FROM tin WHERE nguoi = ?1)", [nguoi]).map_err(hong)?;
+        g.execute("DELETE FROM tin_loai WHERE nguoi = ?1 AND id NOT IN (SELECT id FROM tin WHERE nguoi = ?1)", [nguoi]).map_err(hong)?;
         g.commit().map_err(hong)?;
         Ok(ma_hoi)
+    }
+
+    /// Đánh dấu loại cho câu trả lời ngay sau câu hỏi `ma_hoi` (`hong`/`so_lieu`, xem [`chu_tin`]).
+    pub fn ghi_loai_tin(&self, nguoi: &str, ma_hoi: i64, loai: &str) -> Kq<()> {
+        self.mo()?
+            .execute(
+                "INSERT OR REPLACE INTO tin_loai (id, nguoi, loai) \
+                 SELECT id, ?1, ?3 FROM tin WHERE nguoi = ?1 AND id > ?2 AND vai = 'assistant' ORDER BY id LIMIT 1",
+                params![nguoi, ma_hoi, loai],
+            )
+            .map(drop)
+            .map_err(hong)
     }
 
     /// Nhớ một điều. Điều đã có (trùng mọi từ) thì chỉ làm mới; trả `None` khi không có gì để nhớ.
@@ -494,6 +582,8 @@ impl Kho {
             c.execute("DELETE FROM loi_tat_dau WHERE nguoi = ?1 AND cau = ?2", params![nguoi, k]).map_err(hong)?;
         }
         c.execute("INSERT INTO bai_hoc (nguoi, cau, bai, luc) VALUES (?1, ?2, ?3, ?4)", params![nguoi, cau, bai, luc]).map_err(hong)?;
+        // Dọn bài quá hạn giữ ngay khi ghi, bảng không phình mãi.
+        c.execute("DELETE FROM bai_hoc WHERE luc <= ?1", [luc - BAI_HOC_NGAY * 86_400]).map_err(hong)?;
         let truoc: Option<i64> = c.query_row("SELECT MAX(id) FROM luot WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
         if let Some(luot) = truoc {
             Self::ghi_cham(&c, luot, false, true, &bai, luc)?;
@@ -608,15 +698,18 @@ impl Kho {
         )
     }
 
-    /// Tìm lại hội thoại cũ: (lúc, vai, chữ, có dùng dữ liệu đọc từ ngoài không) — xem [`THAY_NGOAI`].
-    pub fn tim_cu(&self, nguoi: &str, cau: &str, so: usize) -> Kq<Vec<(i64, String, String, bool)>> {
+    /// Tìm lại hội thoại cũ: (lúc, vai, chữ nguyên văn, có dùng dữ liệu đọc từ ngoài không, loại tin) — xem [`THAY_NGOAI`].
+    pub fn tim_cu(&self, nguoi: &str, cau: &str, so: usize) -> Kq<Vec<(i64, String, String, bool, Option<String>)>> {
         let ds = Self::hang(
             &self.mo()?,
-            "SELECT luc, vai, chu, EXISTS (SELECT 1 FROM tin_ngoai x WHERE x.id = tin.id) FROM tin WHERE nguoi = ?1 ORDER BY id DESC",
+            &format!(
+                "SELECT luc, vai, chu, EXISTS (SELECT 1 FROM tin_ngoai x WHERE x.id = tin.id), {} FROM tin WHERE nguoi = ?1 ORDER BY id DESC",
+                loai_tin()
+            ),
             [nguoi],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
-        Ok(lien_quan(cau, ds, so, |x: &(i64, String, String, bool)| &x.2))
+        Ok(lien_quan(cau, ds, so, |x: &(i64, String, String, bool, Option<String>)| &x.2))
     }
 
     /// Những người có hội thoại cần gộp: đủ dài, hoặc đã nghỉ quá lâu.
@@ -627,14 +720,18 @@ impl Kho {
     /// Phần hội thoại đem gộp, chừa lại `chua` tin cuối (nghỉ lâu rồi thì gộp hết).
     pub fn doan_cu(&self, nguoi: &str, chua: usize, truoc: i64) -> Kq<Option<DoanCu>> {
         let c = self.mo()?;
-        let mut ds: Vec<(i64, String, String, i64)> =
-            Self::hang(&c, &format!("SELECT id, vai, {}, luc FROM tin WHERE nguoi = ?1 AND gon = 0 ORDER BY id", chu_tin()), [nguoi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let mut ds: Vec<(i64, String, String, i64, Option<String>)> = Self::hang(
+            &c,
+            &format!("SELECT id, vai, {}, luc, {} FROM tin WHERE nguoi = ?1 AND gon = 0 ORDER BY id", chu_tin(), loai_tin()),
+            [nguoi],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
         if ds.last().is_none_or(|x| x.3 >= truoc) {
             ds.truncate(ds.len().saturating_sub(chua));
         }
         let Some(toi) = ds.last().map(|x| x.0) else { return Ok(None) };
         let tom_tat = c.query_row("SELECT tom_tat FROM nguoi WHERE nguoi = ?1", [nguoi], |r| r.get(0)).optional().map_err(hong)?.unwrap_or_default();
-        Ok(Some(DoanCu { tin: ds.into_iter().map(|x| (x.1, x.2)).collect(), toi, tom_tat }))
+        Ok(Some(DoanCu { tin: ds.into_iter().map(|x| (x.1, chu_theo_loai(x.2, x.4))).collect(), toi, tom_tat }))
     }
 
     /// Việc nền (gộp, rút) đọc hội thoại tới tin `toi` rồi hỏi AI rất lâu mới ghi. Trong lúc đó người dùng có thể đã «xoá hết»: khi
@@ -766,17 +863,17 @@ impl Kho {
     /// Thêm một nhắc. `None`: người này đã đủ số nhắc đang chờ.
     pub fn them_hen(&self, h: &Hen, luc: i64) -> Kq<Option<i64>> {
         let c = self.mo()?;
-        let co: i64 = c.query_row("SELECT COUNT(*) FROM hen WHERE nguoi = ?1", [&h.nguoi], |r| r.get(0)).map_err(hong)?;
-        if co >= HEN_MOI_NGUOI {
-            return Ok(None);
-        }
         let noi_dung = sach(&an_bi_mat(&h.noi_dung).replace(['\n', '\r'], " "), HEN_DAI);
-        c.execute(
-            "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc],
-        )
-        .map_err(hong)?;
-        Ok(Some(c.last_insert_rowid()))
+        // Đếm và chèn trong một câu lệnh: hai lượt chồng nhau không cùng lọt qua trần.
+        let them = c
+            .execute(
+                "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 \
+                 WHERE (SELECT COUNT(*) FROM hen WHERE nguoi = ?1) < ?12",
+                params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc, HEN_MOI_NGUOI as i64],
+            )
+            .map_err(hong)?;
+        Ok((them > 0).then(|| c.last_insert_rowid()))
     }
 
     /// Bỏ nhắc số `id` của đúng người này; trả nội dung đã bỏ.
@@ -965,7 +1062,9 @@ impl Kho {
         let nho = Self::hang(&c, "SELECT id, chu, tu_rut, luc FROM nho WHERE nguoi = ?1 ORDER BY id DESC", [nguoi], |r| {
             Ok(json!({"ma": format!("{}{}", super::giao_thuc::MA_NHO, r.get::<_, i64>(0)?), "dieu": r.get::<_, String>(1)?, "tu_rut": r.get::<_, bool>(2)?, "luc": r.get::<_, i64>(3)?}))
         })?;
-        let bai = Self::hang(&c, "SELECT cau, bai FROM bai_hoc WHERE nguoi = ?1 ORDER BY id DESC LIMIT 50", [nguoi], |r| Ok(json!({"cau": r.get::<_, String>(0)?, "bai_hoc": r.get::<_, String>(1)?})))?;
+        // Bài quá hạn giữ không hiện nữa, cùng mốc với đường đọc bài học cho AI.
+        let han = crate::thoi_gian::unix_now_secs() - BAI_HOC_NGAY * 86_400;
+        let bai = Self::hang(&c, &format!("SELECT cau, bai FROM bai_hoc WHERE nguoi = ?1 AND luc > {han} ORDER BY id DESC LIMIT 50"), [nguoi], |r| Ok(json!({"cau": r.get::<_, String>(0)?, "bai_hoc": r.get::<_, String>(1)?})))?;
         let so_tin: i64 = c.query_row("SELECT COUNT(*) FROM tin WHERE nguoi = ?1", [nguoi], |r| r.get(0)).map_err(hong)?;
         // Sổ lỗi không ra đây: sổ mang mã thiết bị người này có thể không còn được thấy.
         let hen: Vec<Value> = self.cac_hen(nguoi)?.into_iter().map(|h| json!({"ma": format!("{}{}", super::giao_thuc::MA_HEN, h.id), "noi_dung": h.noi_dung, "luc_toi": h.luc_toi, "gio_hen": h.gio_hen(), "nhac_truoc": h.truoc, "lap": h.lap})).collect();
@@ -975,7 +1074,7 @@ impl Kho {
     pub fn xoa_het(&self, nguoi: &str) -> Kq<()> {
         let mut c = self.mo()?;
         let g = c.transaction().map_err(hong)?;
-        for bang in ["tin", "tin_ngoai", "nguoi", "nho", "bai_hoc", "loi_tat_dau", "luot", "loi_viec", "hen", "da_cham", "cho", "da_hien", "ket_qua", "giao"] {
+        for bang in ["tin", "tin_ngoai", "tin_loai", "nguoi", "nho", "bai_hoc", "loi_tat_dau", "luot", "loi_viec", "hen", "da_cham", "cho", "da_hien", "ket_qua", "giao"] {
             g.execute(&format!("DELETE FROM {bang} WHERE nguoi = ?1"), [nguoi]).map_err(hong)?;
         }
         g.commit().map_err(hong)
@@ -1196,6 +1295,34 @@ mod tests {
         k.xoa_het("a").unwrap();
         k.them_tin("a", "chào", "chào anh", 30, false).unwrap();
         assert!(k.tim_cu("a", "chao", 4).unwrap().iter().all(|x| !x.3), "mã tin cũ không để lại cờ");
+        let _ = std::fs::remove_dir_all(p);
+    }
+
+    /// Câu hỏng và câu số liệu không vào nguyên văn lượt sau hay bản gộp; lời người dùng và trò chuyện thường giữ nguyên;
+    /// tìm lại vẫn nguyên văn kèm loại; xoá hết thì mất cả dấu.
+    #[test]
+    fn lich_su_hong_va_so_lieu_khong_vao_nguyen_van_luot_sau() {
+        let (p, k) = tam("loai-tin");
+        let ma = k.them_tin("a", "nhắc tôi lúc 7 giờ", "em chưa tìm được công cụ nhắc", 10, false).unwrap();
+        k.ghi_loai_tin("a", ma, "hong").unwrap();
+        let ma = k.them_tin("a", "giá vàng bao nhiêu", "Giá vàng là 123456 đồng", 11, false).unwrap();
+        k.ghi_loai_tin("a", ma, "so_lieu").unwrap();
+        k.them_tin("a", "15 × 12 bằng mấy", "15 × 12 = 180", 12, false).unwrap();
+        let n = k.ngu_canh("a", "giá", 16, 5, 20).unwrap();
+        let chu: Vec<&str> = n.tin.iter().map(|x| x.1.as_str()).collect();
+        assert!(chu.contains(&"nhắc tôi lúc 7 giờ"), "lời người dùng giữ nguyên văn: {chu:?}");
+        assert!(chu.contains(&THAY_HONG) && !chu.iter().any(|c| c.contains("công cụ nhắc")), "{chu:?}");
+        assert!(chu.iter().any(|c| c.contains("Giá vàng là …") && c.contains("số lúc đó")), "{chu:?}");
+        assert!(!chu.iter().any(|c| c.contains("123456")), "số cũ không vào ngữ cảnh: {chu:?}");
+        assert!(chu.contains(&"15 × 12 = 180"), "trò chuyện thường giữ nguyên số: {chu:?}");
+        let d = k.doan_cu("a", 0, 100).unwrap().unwrap();
+        assert!(d.tin.iter().all(|x| !x.1.contains("công cụ nhắc") && !x.1.contains("123456")), "bản gộp cũng vậy");
+        let tim = k.tim_cu("a", "gia vang", 4).unwrap();
+        let x = tim.iter().find(|x| x.2.contains("123456")).expect("tìm lại vẫn thấy đủ con số");
+        assert_eq!(x.4.as_deref(), Some("so_lieu"));
+        k.xoa_het("a").unwrap();
+        k.them_tin("a", "chào", "chào anh", 30, false).unwrap();
+        assert!(k.tim_cu("a", "chao", 4).unwrap().iter().all(|x| x.4.is_none()), "xoá hết thì tin_loai trống");
         let _ = std::fs::remove_dir_all(p);
     }
 

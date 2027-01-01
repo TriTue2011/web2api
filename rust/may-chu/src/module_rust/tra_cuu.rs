@@ -142,18 +142,19 @@ impl TraCuu {
     async fn thuc_hien(&self, muc: &str, viec: &str, ts: &Map<String, Value>) -> Result<Value, String> {
         let chu = |k: &str| ts.get(k).and_then(Value::as_str).unwrap_or("").trim();
         let so = |k: &str, mac_dinh: usize| ts.get(k).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(mac_dinh);
+        let so_lieu = ts.get("so_lieu").and_then(Value::as_bool).unwrap_or(false);
         match (muc, viec) {
             ("tim_web", "tim") => self.tim_web(chu("cau_hoi")).await,
             ("doc_trang", "doc") => khuc_trang(doc_web::doc(chu("dia_chi"), self.cho_phep_loopback).await?, so("tu", 0), chu("ban_trang")),
-            ("thoi_tiet", "xem") => self.troi.xem(chu("noi"), so("so_ngay", 3)).await,
+            ("thoi_tiet", "xem") => self.troi.xem(chu("noi"), so("so_ngay", 3), so_lieu).await,
             ("thoi_tiet", "canh_bao") => self.tin.canh_bao(so("so", 5)).await,
             ("hoc_lieu", "bach_khoa") => self.hoc.bach_khoa(chu("cau_hoi"), ts.get("tieng")).await,
             ("hoc_lieu", "doc_bai") => self.hoc.doc_bai(chu("tieu_de"), ts.get("tieng")).await,
             ("hoc_lieu", "nghien_cuu") => self.hoc.nghien_cuu(chu("cau_hoi"), so("so", 5)).await,
             ("gia_ca", "ty_gia") => self.gia.ty_gia(chu("ma")).await,
             ("gia_ca", "doi_tien") => self.gia.doi_tien(ts.get("so").and_then(Value::as_f64).unwrap_or(-1.0), chu("tu"), chu("sang")).await,
-            ("gia_ca", "vang") => self.gia.vang().await,
-            ("gia_ca", "xang_dau") => self.gia.xang_dau().await,
+            ("gia_ca", "vang") => self.gia.vang(so_lieu).await,
+            ("gia_ca", "xang_dau") => self.gia.xang_dau(so_lieu).await,
             ("am_lich", "xem") => am_lich::xem(chu("ngay")),
             ("am_lich", "doi_ra_duong") => am_lich::doi_ra_duong(
                 ts.get("ngay").and_then(Value::as_i64).unwrap_or(0),
@@ -169,7 +170,7 @@ impl TraCuu {
                 }
                 Ok(v)
             }
-            ("tin_tuc", "tin_moi") => self.tin.tin_moi(chu("muc"), so("so", 5)).await,
+            ("tin_tuc", "tin_moi") => self.tin.tin_moi(chu("muc"), so("so", 5), so_lieu).await,
             ("tin_tuc", "doc_tin") => {
                 let link = self.tin.chon_bai(chu("tieu_de"), chu("ma_bai"))?;
                 khuc_trang(doc_web::doc(&link, self.cho_phep_loopback).await?, so("tu", 0), chu("ban_trang"))
@@ -201,6 +202,7 @@ impl TraCuu {
         let tim = hd("tim", "Tìm trên web, trả câu trả lời kèm tên, địa chỉ và đoạn trích của từng nguồn",
             json!({"cau_hoi": cau_tim}), &["cau_hoi"]);
         let tieng = json!({"type": "string", "enum": ["vi", "en"], "description": "Tiếng Việt (vi, mặc định) hoặc tiếng Anh (en)"});
+        let so_lieu = json!({"type": "boolean", "description": "Chỉ cho giao diện web: trả thêm số liệu từng dòng. Trợ lý không dùng."});
         let hoi = kin("Điều cần tìm; không đưa thông tin riêng của nhà vào", 1000);
         vec![
             muc("tim_web", "Tìm trên web", json!([tim])),
@@ -210,7 +212,7 @@ impl TraCuu {
             muc("thoi_tiet", "Thời tiết", json!([
                 hd("xem", "Thời tiết bây giờ và dự báo", json!({
                     "noi": kin("Tên tỉnh, thành phố, quận huyện, có thể kèm tỉnh sau dấu phẩy; bỏ trống là nơi mặc định trong cài đặt", 200),
-                    "so_ngay": so("Số ngày dự báo, mặc định 3", 1, 7)}), &[]),
+                    "so_ngay": so("Số ngày dự báo, mặc định 3", 1, 7), "so_lieu": so_lieu.clone()}), &[]),
                 hd("canh_bao", "Bản tin cảnh báo mưa bão, lũ, rét của Trung tâm Dự báo khí tượng thuỷ văn quốc gia", json!({"so": so("Số bản tin, mặc định 5", 1, 10)}), &[]),
             ])),
             muc("hoc_lieu", "Bách khoa và nghiên cứu", json!([
@@ -226,8 +228,8 @@ impl TraCuu {
                     json!({"ma": kin_de_trong("Mã tiền 3 chữ, ví dụ USD", 3)}), &[]),
                 hd("doi_tien", "Đổi một số tiền giữa hai đồng theo tỷ giá nguồn ghi rõ",
                     json!({"so": {"type": "number", "minimum": 0, "bi_mat": true}, "tu": kin("Mã tiền nguồn, ví dụ USD", 3), "sang": kin("Mã tiền đích, ví dụ VND", 3)}), &["so", "tu", "sang"]),
-                hd("vang", "Giá vàng Bảo Tín Minh Châu theo chỉ", json!({}), &[]),
-                hd("xang_dau", "Giá xăng dầu Petrolimex vùng 1 và vùng 2, webgia chép lại", json!({}), &[]),
+                hd("vang", "Giá vàng Bảo Tín Minh Châu theo chỉ", json!({"so_lieu": so_lieu.clone()}), &[]),
+                hd("xang_dau", "Giá xăng dầu Petrolimex vùng 1 và vùng 2, webgia chép lại", json!({"so_lieu": so_lieu.clone()}), &[]),
             ])),
             muc("am_lich", "Âm lịch", json!([
                 hd("xem", "Ngày âm, tháng nhuận và can chi của một ngày dương; bỏ trống là hôm nay giờ Việt Nam, tính tại chỗ",
@@ -242,7 +244,7 @@ impl TraCuu {
             ])),
             muc("tin_tuc", "Tin tức", json!([
                 hd("tin_moi", "Tin mới trên báo, theo mục", json!({
-                    "muc": {"type": "string", "enum": tin_tuc::MUC.iter().map(|m| m.0).collect::<Vec<_>>(), "description": "Mặc định moi_nhat"}, "so": so("Số tin, mặc định 5", 1, 10)}), &[]),
+                    "muc": {"type": "string", "enum": tin_tuc::MUC.iter().map(|m| m.0).collect::<Vec<_>>(), "description": "Mặc định moi_nhat"}, "so": so("Số tin, mặc định 5", 1, 10), "so_lieu": so_lieu}), &[]),
                 hd("doc_tin", "Đọc bài trong danh sách tin hoặc cảnh báo vừa hiện. Người dùng nhắn «tin 2» thì chép tiêu đề và mã bài thứ hai của chính danh sách ấy",
                     json!({"tieu_de": kin("Tiêu đề bài, chép từ danh sách", 400), "ma_bai": kin("Mã cùng thứ tự trong «ma_bai» của danh sách vừa hiện", 64), "tu": tu, "ban_trang": ban}), &["tieu_de", "ma_bai"]),
             ])),

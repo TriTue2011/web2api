@@ -220,6 +220,8 @@ pub struct Bang {
     so_san: BTreeSet<String>,
     pub(super) thieu_so: bool,
     dem: BTreeMap<&'static str, usize>,
+    /// Số thứ tự nhãn đã cấp theo loại, tách khỏi số chỗ đã che để chỗ lặp không làm nhảy số nhãn.
+    so_nhan: BTreeMap<&'static str, usize>,
     /// Nhãn đã nằm sẵn trong chữ của khách: không cấp trùng, không thì lúc điền lại chữ của khách bị đổi thành giá trị khác.
     san: BTreeSet<String>,
     /// Giữ yêu cầu JSON tới lúc điền luồng của module từ xa.
@@ -261,16 +263,18 @@ impl Bang {
     }
 
     fn nhan(&mut self, loai: &'static str, that: &str) -> String {
+        // Đếm mọi chỗ đã che, kể cả chỗ lặp lại cùng một giá trị dùng chung nhãn.
+        *self.dem.entry(loai).or_default() += 1;
         if let Some((n, _)) = self.that.iter().find(|(n, v)| *v == that && n.starts_with(loai)) {
             return format!("[[{n}]]");
         }
-        let mut so = self.dem.get(loai).copied().unwrap_or(0) + 1;
+        let mut so = self.so_nhan.get(loai).copied().unwrap_or(0) + 1;
         let mut n = format!("{loai}_{so}");
         while self.san.contains(&n) || self.that.contains_key(&n) {
             so += 1;
             n = format!("{loai}_{so}");
         }
-        *self.dem.entry(loai).or_default() += 1;
+        self.so_nhan.insert(loai, so);
         self.that.insert(n.clone(), that.to_string());
         format!("[[{n}]]")
     }
@@ -915,6 +919,13 @@ mod tests {
         assert_eq!(da, "chữ [[IP_1]] trong mã là sai, máy thật là [[IP_2]] và [[IP_3]], nghe ở 127.0.0.1:80");
         assert_eq!(b.dien(&da, false), vao);
         assert_eq!(b.dem(), json!({"IP": 2}));
+    }
+
+    #[test]
+    fn dem_moi_cho_che_ke_ca_gia_tri_lap_lai() {
+        let (b, da) = che("a@example.com a@example.com b@example.com a@example.com");
+        assert_eq!(da, "[[EMAIL_1]] [[EMAIL_1]] [[EMAIL_2]] [[EMAIL_1]]");
+        assert_eq!(b.dem(), json!({"EMAIL": 4}));
     }
 
     #[test]
