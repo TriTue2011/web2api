@@ -121,11 +121,9 @@ enum Cho {
     /// Các lựa chọn AI đưa ra, chúng có được viết sau khi đã đọc dữ liệu ngoài không, và nguồn của lượt đã hỏi: người dùng chỉ bấm
     /// số, chữ của lựa chọn thành câu của lượt mới, nên lượt đó mang theo cả hai.
     Chon(Vec<String>, bool, Vec<String>),
-    Lam(Vec<ViecRo>, Vec<String>),
-    /// Câu hợp với nhiều thiết bị: (nhãn, việc) của từng lựa chọn, câu người dùng đã nói, và nguồn của lượt đã hỏi.
-    Muc(Vec<(String, ViecRo)>, String, Vec<String>),
-    /// AI hỏi lại không kèm lựa chọn: câu trả lời dùng nguồn của lượt đã hỏi.
-    Hoi(Vec<String>),
+    Lam(Vec<ViecRo>),
+    /// Câu hợp với nhiều thiết bị: (nhãn, việc) của từng lựa chọn và câu người dùng đã nói.
+    Muc(Vec<(String, ViecRo)>, String),
 }
 
 enum Kq {
@@ -596,7 +594,11 @@ fn doc_chon_nguon(chu: &str, hop_le: &[String]) -> Option<(Vec<String>, String)>
     if ds.is_empty() || ds.len() > 2 {
         return None;
     }
-    let tu = v.get("tu")?.as_str()?.trim().to_string();
+    // Thiếu `tu` hoặc `tu` là null thì coi là trống, chỗ dùng sẽ lấy câu gốc; `tu` sai kiểu khác vẫn bỏ kết quả.
+    let tu = match v.get("tu") {
+        None | Some(Value::Null) => String::new(),
+        Some(t) => t.as_str()?.trim().to_string(),
+    };
     let mut ra: Vec<String> = Vec::new();
     for ma in ds {
         let ma = bo_dau_ma(ma.as_str()?);
@@ -1625,7 +1627,6 @@ impl TroLy {
                 Cho::Lam(..) => 2,
                 Cho::Muc(ds, ..) => ds.len(),
                 Cho::Chon(ds, ..) => ds.len(),
-                Cho::Hoi(_) => 0,
             };
             let tu = tach_tu(cau_goc);
             if n > 0 && tu.len() == 1 && tu[0].parse::<usize>().is_ok_and(|so| so == 0 || so > n) {
@@ -1636,7 +1637,7 @@ impl TroLy {
         }
         let co_cho = dang_cho.is_some();
         match dang_cho {
-            Some(Cho::Lam(ds, _)) => match chon_so(cau_goc, &["Làm".into(), "Thôi".into()]) {
+            Some(Cho::Lam(ds)) => match chon_so(cau_goc, &["Làm".into(), "Thôi".into()]) {
                 Some(0) => {
                     ghi["duong"] = json!("chon");
                     let (dong, ngoai) = self.lam_loat_voi_tep(nha, ng, &ds, cau_goc, tep).await;
@@ -1646,7 +1647,7 @@ impl TroLy {
                 Some(_) => return "Dạ, em không làm nữa.".into(),
                 None => {}
             },
-            Some(Cho::Muc(ds, goc, _)) => {
+            Some(Cho::Muc(ds, goc)) => {
                 let nhan: Vec<String> = ds.iter().map(|x| x.0.clone()).collect();
                 if let Some(i) = chon_so(cau_goc, &nhan) {
                     ghi["duong"] = json!("chon");
@@ -1663,10 +1664,6 @@ impl TroLy {
                     tu_ngoai = ngoai;
                     nguon_truoc = Some(nguon);
                 }
-            }
-            Some(Cho::Hoi(nguon)) => {
-                noi_tiep = true;
-                nguon_truoc = Some(nguon);
             }
             None => {}
         }
@@ -1822,7 +1819,8 @@ impl TroLy {
         let mut l = Luot::moi(muc);
         (l.da_doc_ngoai, l.co_chu_ngoai) = (tu_ngoai, tu_ngoai);
         (l.cau, l.cau_cua_ai) = (cau.to_string(), tu_ngoai);
-        l.nguon_chon = nguon_truoc.map(|ds| (ds, String::new()));
+        // Nguồn rỗng coi như chưa có nguồn: lượt chọn hỏng thì chọn lại, chọn lại hỏng nữa thì đi đường cũ.
+        l.nguon_chon = nguon_truoc.filter(|ds| !ds.is_empty()).map(|ds| (ds, String::new()));
         // Mục chưa kiểm được quyền nằm ngoài lượt, không đưa cho AI.
         let cu = da_tai.then(|| self.nap_doc_do(ng, &mut l, &loi)).flatten();
         let ra = self.hoi_ai_voi(nha, ng, cau, ghi, het, &mut l).await;
@@ -1920,7 +1918,7 @@ impl TroLy {
 
     async fn hoi_ai_voi(&self, nha: &CongNha, ng: &Nguoi, cau: &str, ghi: &mut Value, het: tokio::time::Instant, l: &mut Luot) -> (String, Option<ViecRo>) {
         let gan: Vec<String> = khoa(&self.gan).get(&ng.khoa).into_iter().flatten().map(|x| x.1.clone()).collect();
-        // Đang trả lời câu chọn/hỏi lại thì dùng nguồn lượt trước, không hỏi chọn lại. Việc nhanh và câu quen không tới đây.
+        // Đang trả lời câu chọn thì dùng nguồn lượt trước, không hỏi chọn lại. Việc nhanh và câu quen không tới đây.
         if l.nguon_chon.is_none() {
             l.nguon_chon = self.chon_nguon(nha, ng, cau, het, l).await;
         }
@@ -2256,7 +2254,7 @@ impl TroLy {
             } else {
                 l.ket(&format!("{}\nViệc này em chưa làm, có làm không?", lenh.tra_loi.as_deref().unwrap_or("")))
             };
-            self.dat_cho(ng, Cho::Lam(hoi_truoc, l.nguon_chon.as_ref().map(|x| x.0.clone()).unwrap_or_default()));
+            self.dat_cho(ng, Cho::Lam(hoi_truoc));
             return Ok(ghep_lua_chon(&chu, &["Làm".into(), "Thôi".into()]));
         }
         if let Some((_, ro)) = chon_muc.first() {
@@ -2265,13 +2263,13 @@ impl TroLy {
             let chu = l.ket(&format!("Có mấy mục cùng hợp câu này nên em chưa làm. «{ten}» mục nào ạ?"));
             let nhan: Vec<String> = chon_muc.iter().map(|x| x.0.clone()).collect();
             l.con_hoi = true;
-            self.dat_cho(ng, Cho::Muc(chon_muc, l.cau.clone(), l.nguon_chon.as_ref().map(|x| x.0.clone()).unwrap_or_default()));
+            self.dat_cho(ng, Cho::Muc(chon_muc, l.cau.clone()));
             return Ok(ghep_lua_chon(&chu, &nhan));
         }
         if let Some(h) = &lenh.hoi {
             let chu = l.ket(h);
             if lenh.lua_chon.is_empty() {
-                self.dat_cho(ng, Cho::Hoi(l.nguon_chon.as_ref().map(|x| x.0.clone()).unwrap_or_default()));
+                // Hỏi lại không kèm lựa chọn thì không giữ nguồn: câu sau chọn nguồn như thường.
                 return Ok(chu);
             }
             self.dat_cho(ng, Cho::Chon(lenh.lua_chon.clone(), l.co_chu_ngoai, l.nguon_chon.as_ref().map(|x| x.0.clone()).unwrap_or_default()));

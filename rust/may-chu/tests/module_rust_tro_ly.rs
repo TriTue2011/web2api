@@ -1122,10 +1122,10 @@ impl NguonThucThe for NguonThu {
     }
     fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
         let mut ds: Vec<Value> = (0..6)
-            .map(|i| json!({"id": format!("nha.cam_mai{i}"), "ten": format!("Cảm biến Mai {i}"), "loai": "sensor", "rui_ro_mac_dinh": "doc", "trang_thai": {"gia_tri": "0"}}))
+            .map(|i| json!({"id": format!("tracuu.cam_mai{i}"), "ten": format!("Cảm biến Mai {i}"), "loai": "sensor", "rui_ro_mac_dinh": "doc", "trang_thai": {"gia_tri": "0"}}))
             .collect();
-        ds.push(json!({"id": "nha.nhiet_phong_ngu", "ten": "Nhiệt độ phòng ngủ", "loai": "sensor", "rui_ro_mac_dinh": "doc", "trang_thai": {"gia_tri": "26"}}));
-        ds.push(json!({"id": "nha.cap_nhat", "ten": "Cập nhật nhắc hẹn", "loai": "update", "rui_ro_mac_dinh": "ghi", "tinh_nang": [{"hanh_dong": "cai_dat", "mo_ta": "Cài bản cập nhật"}]}));
+        ds.push(json!({"id": "tracuu.nhiet_phong_ngu", "ten": "Nhiệt độ phòng ngủ", "loai": "sensor", "rui_ro_mac_dinh": "doc", "trang_thai": {"gia_tri": "26"}}));
+        ds.push(json!({"id": "tracuu.cap_nhat", "ten": "Cập nhật nhắc hẹn", "loai": "update", "rui_ro_mac_dinh": "ghi", "tinh_nang": [{"hanh_dong": "cai_dat", "mo_ta": "Cài bản cập nhật"}]}));
         ds.push(json!({"id": "tracuu.thoi_tiet", "ten": "Thời tiết", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "tinh_nang": [
             {"hanh_dong": "xem", "mo_ta": "Xem thời tiết và dự báo mưa", "tham_so": {"type": "object", "properties": {"dia_diem": {"type": "string"}}, "required": ["dia_diem"]}}]}));
         ds.push(json!({"id": "tracuu.am_lich", "ten": "Âm lịch", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "tinh_nang": [
@@ -1142,7 +1142,7 @@ impl NguonThucThe for NguonThu {
 
 async fn gan_nguon_thu(c: &Canh) {
     c.st.quan_tri.thiet_bi.dang_ky_nguon(Arc::new(NguonThu));
-    for id in ["nha.cam_mai0", "nha.cam_mai1", "nha.cam_mai2", "nha.cam_mai3", "nha.cam_mai4", "nha.cam_mai5", "nha.nhiet_phong_ngu", "nha.cap_nhat", "tracuu.thoi_tiet", "tracuu.am_lich"] {
+    for id in ["tracuu.cam_mai0", "tracuu.cam_mai1", "tracuu.cam_mai2", "tracuu.cam_mai3", "tracuu.cam_mai4", "tracuu.cam_mai5", "tracuu.nhiet_phong_ngu", "tracuu.cap_nhat", "tracuu.thoi_tiet", "tracuu.am_lich"] {
         assert_eq!(qt(&c.st, "POST", &format!("/api/thiet-bi/{id}/xac-nhan"), json!({})).await.0, 200, "{id}");
     }
 }
@@ -1217,6 +1217,47 @@ async fn chon_nguon_ma_co_dau_van_nhan() {
     let thay = c.ai.cuoi();
     assert!(thay.contains("Âm lịch") && thay.contains("xem: Đổi dương sang âm"), "{thay}");
     assert!(!thay.contains("Cảm biến Mai"), "{thay}");
+}
+
+/// AI hỏi lại không kèm lựa chọn thì không giữ nguồn cũ: người ta nhắn sang chuyện khác, lượt chọn nguồn phải chạy lại và
+/// danh sách đưa AI theo nguồn mới, không theo nguồn của câu hỏi lại.
+#[tokio::test]
+async fn chon_nguon_hoi_lai_roi_doi_chuyen_thi_chon_moi() {
+    let c = Canh::dung(json!({}), |t, _| {
+        if t.contains("VỪA NHẮN\nnhắc em nhé") {
+            json!({"hoi": "Mấy giờ ạ?"})
+        } else {
+            json!({"tra_loi": "Dạ."})
+        }
+    })
+    .await;
+    gan_nguon_thu(&c).await;
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["hen"],"tu":"nhắc giờ"}"#;
+    assert_eq!(c.nhan("chu", "nhắc em nhé").await, "Mấy giờ ạ?");
+    assert_eq!(c.ai.chon_nguon.lock().expect("khoá").len(), 1);
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["tracuu.thoi_tiet"],"tu":"thời tiết ngày mai"}"#;
+    assert_eq!(c.nhan("chu", "mai có mưa không").await, "Dạ.");
+    let chon = c.ai.chon_nguon.lock().expect("khoá");
+    assert_eq!(chon.len(), 2, "phải có lượt chọn nguồn mới");
+    assert!(chon[1].contains("mai có mưa không"), "{}", chon[1]);
+    drop(chon);
+    let thay = c.ai.cuoi();
+    assert!(thay.contains("Thời tiết") && thay.contains("xem: Xem thời tiết và dự báo mưa") && thay.contains("dia_diem"), "{thay}");
+    assert!(!thay.contains("Cảm biến Mai"), "{thay}");
+}
+
+/// Kết quả chọn nguồn thiếu khoá `tu` (hay `tu` là null) vẫn dùng nguồn đã chọn, điều cần tìm lấy câu gốc.
+#[tokio::test]
+async fn chon_nguon_thieu_tu_van_dung_nguon() {
+    let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "Dạ."})).await;
+    gan_nguon_thu(&c).await;
+    for dap in [r#"{"nguon":["tracuu.thoi_tiet"]}"#, r#"{"nguon":["tracuu.thoi_tiet"],"tu":null}"#] {
+        *c.ai.dap_chon_nguon.lock().expect("khoá") = dap;
+        assert_eq!(c.nhan("chu", "mai có mưa không").await, "Dạ.");
+        let thay = c.ai.cuoi();
+        assert!(thay.contains("Thời tiết") && thay.contains("xem: Xem thời tiết và dự báo mưa") && thay.contains("dia_diem"), "{thay}");
+        assert!(!thay.contains("Cảm biến Mai"), "{thay}");
+    }
 }
 
 /// Cảnh chỉ có một cảm biến nhiệt không có việc nào, đang đo 19.52 độ.
