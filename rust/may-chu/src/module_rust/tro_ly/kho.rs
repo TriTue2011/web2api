@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS loi_tat_dau (nguoi TEXT NOT NULL, cau TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS luot (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, luc INTEGER NOT NULL, ghi TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS loi_viec (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, thuc_the TEXT NOT NULL, viec TEXT NOT NULL, loi TEXT NOT NULL, luc INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS loi_viec_nguoi ON loi_viec (nguoi, thuc_the, id);
-CREATE TABLE IF NOT EXISTS hen (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, module TEXT NOT NULL, ma_nguoi TEXT NOT NULL, noi_gui TEXT NOT NULL, noi_dung TEXT NOT NULL, luc_toi INTEGER NOT NULL, lap TEXT NOT NULL, luc INTEGER NOT NULL, viec TEXT NOT NULL DEFAULT '', gio INTEGER NOT NULL DEFAULT 0, truoc TEXT NOT NULL DEFAULT '0');
+CREATE TABLE IF NOT EXISTS hen (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, module TEXT NOT NULL, ma_nguoi TEXT NOT NULL, noi_gui TEXT NOT NULL, noi_dung TEXT NOT NULL, luc_toi INTEGER NOT NULL, lap TEXT NOT NULL, luc INTEGER NOT NULL, viec TEXT NOT NULL DEFAULT '', gio INTEGER NOT NULL DEFAULT 0, truoc TEXT NOT NULL DEFAULT '0', am INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS hen_toi ON hen (luc_toi);
 CREATE INDEX IF NOT EXISTS hen_nguoi ON hen (nguoi, id);
 CREATE TABLE IF NOT EXISTS cho (nguoi TEXT PRIMARY KEY, cho TEXT NOT NULL, luc INTEGER NOT NULL);
@@ -150,6 +150,8 @@ pub(super) struct Hen {
     pub lap: String,
     /// Rỗng: chỉ báo tin. Có: `[mã thiết bị, việc, tham số]` sẽ làm lúc tới giờ, qua đúng cổng làm việc của lượt nhắn.
     pub viec: String,
+    /// Ngày của nhắc là ngày âm (nhắc một lần đặt theo âm lịch, lặp âm thì mã lặp cũng đã nói).
+    pub am: bool,
 }
 
 impl Hen {
@@ -158,7 +160,7 @@ impl Hen {
     }
 }
 
-const COT_HEN: &str = "id, nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, viec, gio, truoc";
+const COT_HEN: &str = "id, nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, viec, gio, truoc, am";
 
 fn doc_dong_hen(r: &rusqlite::Row<'_>) -> rusqlite::Result<Hen> {
     Ok(Hen {
@@ -173,6 +175,7 @@ fn doc_dong_hen(r: &rusqlite::Row<'_>) -> rusqlite::Result<Hen> {
         viec: r.get(8)?,
         gio: r.get(9)?,
         truoc: r.get(10)?,
+        am: r.get(11)?,
     })
 }
 
@@ -442,15 +445,26 @@ impl Kho {
     /// Kho của bản cũ chưa có giờ hẹn và mốc nhắc trước: thêm cột, nhắc đã đặt giữ nguyên là nhắc đúng giờ. Hai kết nối cùng nâng cấp
     /// thì cái sau hỏng ở `ALTER` và chỉ cần thấy cột đã có.
     fn them_cot_hen(c: &Connection) -> Kq<()> {
-        let da_co = || c.query_row("SELECT COUNT(*) FROM pragma_table_info('hen') WHERE name = 'truoc'", [], |r| r.get::<_, i64>(0)).map(|n| n > 0).map_err(hong);
-        if da_co()? {
-            return Ok(());
+        let da_co = |ten: &str| {
+            c.query_row("SELECT COUNT(*) FROM pragma_table_info('hen') WHERE name = ?1", [ten], |r| r.get::<_, i64>(0)).map(|n| n > 0).map_err(hong)
+        };
+        // Hai lần kiểm riêng: kho đã có giờ hẹn và mốc nhắc trước vẫn có thể thiếu dấu âm.
+        if !da_co("truoc")? {
+            let them = "BEGIN IMMEDIATE; ALTER TABLE hen ADD COLUMN gio INTEGER NOT NULL DEFAULT 0; ALTER TABLE hen ADD COLUMN truoc TEXT NOT NULL DEFAULT '0'; COMMIT;";
+            if let Err(e) = c.execute_batch(them) {
+                let _ = c.execute_batch("ROLLBACK");
+                if !da_co("truoc")? {
+                    return Err(hong(e));
+                }
+            }
         }
-        let them = "BEGIN IMMEDIATE; ALTER TABLE hen ADD COLUMN gio INTEGER NOT NULL DEFAULT 0; ALTER TABLE hen ADD COLUMN truoc TEXT NOT NULL DEFAULT '0'; COMMIT;";
-        if let Err(e) = c.execute_batch(them) {
-            let _ = c.execute_batch("ROLLBACK");
-            if !da_co()? {
-                return Err(hong(e));
+        if !da_co("am")? {
+            let them = "BEGIN IMMEDIATE; ALTER TABLE hen ADD COLUMN am INTEGER NOT NULL DEFAULT 0; COMMIT;";
+            if let Err(e) = c.execute_batch(them) {
+                let _ = c.execute_batch("ROLLBACK");
+                if !da_co("am")? {
+                    return Err(hong(e));
+                }
             }
         }
         Ok(())
@@ -883,10 +897,10 @@ impl Kho {
         // Đếm và chèn trong một câu lệnh: hai lượt chồng nhau không cùng lọt qua trần.
         let them = c
             .execute(
-                "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc) \
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 \
-                 WHERE (SELECT COUNT(*) FROM hen WHERE nguoi = ?1) < ?12",
-                params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc, HEN_MOI_NGUOI as i64],
+                "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc, am) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 \
+                 WHERE (SELECT COUNT(*) FROM hen WHERE nguoi = ?1) < ?13",
+                params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc, h.am, HEN_MOI_NGUOI as i64],
             )
             .map_err(hong)?;
         Ok((them > 0).then(|| c.last_insert_rowid()))
@@ -1024,6 +1038,27 @@ impl Kho {
         }
         g.execute("DELETE FROM giao WHERE hen = ?1 AND tt = ?2 AND gio > 0 AND gio >= ?3", params![h.id, CHO, h.gio]).map_err(hong)?;
         g.execute("UPDATE giao SET han = 0 WHERE hen = ?1 AND tt = ?2 AND gio > 0 AND gio >= ?3", params![h.id, DANG, h.gio]).map_err(hong)?;
+        g.commit().map_err(hong)?;
+        Ok(true)
+    }
+
+    /// Sửa nhắc `cu` thành `moi` trên đúng hàng cũ, giữ nguyên mã, việc và nơi gửi. Tin chờ theo mốc cũ bị xoá và tin đang
+    /// gửi bị đánh dấu `han` = 0, cùng một giao dịch với câu UPDATE; sửa không thành thì không xoá gì. `false`: dòng đã khác lúc đọc.
+    pub fn sua_hen(&self, cu: &Hen, moi: &Hen) -> Kq<bool> {
+        let mut c = self.mo()?;
+        let g = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(hong)?;
+        let noi_dung = sach(&an_bi_mat(&moi.noi_dung).replace(['\n', '\r'], " "), HEN_DAI);
+        if g.execute(
+            "UPDATE hen SET noi_dung = ?1, luc_toi = ?2, gio = ?3, truoc = ?4, lap = ?5, am = ?6 WHERE id = ?7 AND nguoi = ?8 AND luc_toi = ?9",
+            params![noi_dung, moi.luc_toi, moi.gio, moi.truoc, moi.lap, moi.am, cu.id, cu.nguoi, cu.luc_toi],
+        )
+        .map_err(hong)?
+            == 0
+        {
+            return Ok(false);
+        }
+        g.execute("DELETE FROM giao WHERE hen = ?1 AND tt = ?2 AND gio > 0 AND gio >= ?3", params![cu.id, CHO, cu.gio]).map_err(hong)?;
+        g.execute("UPDATE giao SET han = 0 WHERE hen = ?1 AND tt = ?2 AND gio > 0 AND gio >= ?3", params![cu.id, DANG, cu.gio]).map_err(hong)?;
         g.commit().map_err(hong)?;
         Ok(true)
     }

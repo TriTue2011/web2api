@@ -710,7 +710,7 @@ mod tests {
     }
 
     fn hen(nguoi: &str, ma: &str, luc_toi: i64, lap: &str) -> Hen {
-        Hen { id: 0, nguoi: nguoi.into(), module: "kenh".into(), ma_nguoi: ma.into(), noi_gui: ma.into(), noi_dung: format!("việc của {ma}"), luc_toi, gio: luc_toi, truoc: "0".into(), lap: lap.into(), viec: String::new() }
+        Hen { id: 0, nguoi: nguoi.into(), module: "kenh".into(), ma_nguoi: ma.into(), noi_gui: ma.into(), noi_dung: format!("việc của {ma}"), luc_toi, gio: luc_toi, truoc: "0".into(), lap: lap.into(), viec: String::new(), am: false }
     }
 
     #[derive(Debug, PartialEq)]

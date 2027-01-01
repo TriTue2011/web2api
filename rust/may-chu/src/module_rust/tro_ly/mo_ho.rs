@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
-use super::giao_thuc::{cac_viec, mot_dong, ten_muc};
+use super::giao_thuc::{cac_viec, mot_dong, ten_muc, ten_viec};
 use super::xep_hang::{khop, tach_tu_dau};
 use super::{CHO_CHON, Luot, Nguoi, TroLy, ViecRo, khoa};
 use crate::quan_tri::thiet_bi;
@@ -23,6 +23,8 @@ type Muc = Map<String, Value>;
 /// Các từ của câu (theo số thứ tự) khớp với một mục, và số từ trong TÊN mục mà câu không nhắc tới.
 struct BangChung {
     tu: HashSet<usize>,
+    /// Như `tu` nhưng kể cả khớp gần: tên đặt thiếu dấu («ir quat») vẫn là được câu «quạt» gọi tới, dù nhà có đồ khác viết đúng «Quạt».
+    gan: HashSet<usize>,
     thieu: usize,
 }
 
@@ -91,6 +93,7 @@ fn bang_chung(cau: &str, muc: &[&Muc]) -> Vec<BangChung> {
         .zip(&het)
         .map(|(m, c)| BangChung {
             tu: (0..q.len()).filter(|i| c.iter().any(|t| dung(*i, t))).collect(),
+            gan: (0..q.len()).filter(|i| c.iter().any(|t| khop(&q[*i], t) > 0.0)).collect(),
             thieu: chu(m, &["ten"]).iter().filter(|t| !(0..q.len()).any(|i| dung(i, t))).count(),
         })
         .collect()
@@ -109,9 +112,9 @@ fn cung_khop(cau: &str, truoc: &str, muc: &[Muc], chon: usize, viec: &str) -> Ve
     let ung: Vec<usize> = (0..muc.len()).filter(|i| *i == chon || (loai(*i) != "cong_cu" && lam_duoc(&muc[*i]))).collect();
     let ds: Vec<&Muc> = ung.iter().map(|i| &muc[*i]).collect();
     let bc = bang_chung(cau, &ds);
-    let Some(c) = ung.iter().position(|i| *i == chon).filter(|c| !bc[*c].tu.is_empty()) else { return Vec::new() };
+    let Some(c) = ung.iter().position(|i| *i == chon).filter(|c| !bc[*c].gan.is_empty()) else { return Vec::new() };
     let mut ra: Vec<usize> = (0..ung.len())
-        .filter(|i| *i != c && bc[*i].tu.is_superset(&bc[c].tu))
+        .filter(|i| *i != c && bc[*i].tu.is_superset(&bc[c].tu) && bc[*i].gan.is_superset(&bc[c].gan))
         // Mục được gọi đủ tên thắng mục chỉ được gọi một phần tên.
         .filter(|i| bc[c].thieu > 0 || bc[*i].thieu == 0)
         // Khác loại (quạt với đèn, đèn với kịch bản) thì tên phải vừa câu ít nhất bằng mục đã chọn.
@@ -123,6 +126,21 @@ fn cung_khop(cau: &str, truoc: &str, muc: &[Muc], chon: usize, viec: &str) -> Ve
         ra.retain(|i| bc[*i].tu.len() > bc[c].tu.len() || cu[*i].tu.is_superset(&cu[c].tu));
     }
     ra.into_iter().map(|i| ung[i]).collect()
+}
+
+/// Câu chỉ gọi một việc («bật») mà AI chọn việc dài hơn cùng mục («bật quay»): trả nhãn của việc khớp câu hơn. So bằng chính nhãn việc
+/// mục khai, không có bảng từ nào; câu nhắc đủ nhãn dài thì thôi.
+pub(super) fn viec_gon_hon(cau: &str, m: &Muc, viec: &str) -> Option<(String, String)> {
+    let tu = super::tach_tu(cau);
+    let nhan = |v: &str| super::tach_tu(&ten_viec(m, v));
+    let da_chon = nhan(viec);
+    if da_chon.iter().all(|t| tu.contains(t)) {
+        return None;
+    }
+    cac_viec(m).into_iter().filter(|v| v != viec).find_map(|v| {
+        let n = nhan(&v);
+        (!n.is_empty() && n.len() < da_chon.len() && n.iter().all(|t| da_chon.contains(t) && tu.contains(t))).then(|| (ten_viec(m, &v), v))
+    })
 }
 
 /// Các mục khác còn phải hỏi: rỗng khi không có mục nào cùng khớp, hoặc mọi mục cùng khớp đều đã được chọn trong cùng khối.
@@ -231,6 +249,31 @@ mod tests {
         // Đèn khác thì có, kịch bản tên dài và công cụ thì không.
         let den = k("bật đèn", 2);
         assert!(den.contains(&0) && den.contains(&7) && !den.contains(&6) && !den.contains(&8), "{den:?}");
+    }
+
+    /// Đo 02/01: quạt phòng khách tên «ir quat», nhà có quạt khác viết đúng «Quạt»; «bật quạt phòng khách» bị hỏi lẫn đèn và camera.
+    #[test]
+    fn ten_thieu_dau_khong_bi_hoi_lan_do_cung_phong() {
+        let mut m = vec![nha()[4].clone(); 4];
+        for (i, (ten, khu, loai)) in [("ir quat Phòng khách", "", "fan"), ("Đèn trần", "Phòng khách", "light"), ("Phong-Khach Motion", "", "switch"), ("Quạt", "Nhà tắm", "fan")].into_iter().enumerate() {
+            m[i].insert("ten".into(), json!(ten));
+            m[i].insert("khu".into(), json!(khu));
+            m[i].insert("loai".into(), json!(loai));
+        }
+        assert!(cung_khop("bật quạt phòng khách", "", &m, 0, "bat").is_empty());
+        assert_eq!(cung_khop("bật quạt", "", &m, 0, "bat"), [3], "không nói phòng thì vẫn phải hỏi");
+    }
+
+    #[test]
+    fn viec_dai_hon_cau_thi_chi_ra_viec_gon() {
+        let m = json!({"ten": "ir quat", "rui_ro_mac_dinh": "ghi", "tinh_nang": [
+            {"hanh_dong": "bat", "mo_ta": "Bật"}, {"hanh_dong": "tat", "mo_ta": "Tắt"}, {"hanh_dong": "bat_quay", "mo_ta": "Bật quay"}]});
+        let m = m.as_object().expect("mục");
+        let k = |cau: &str, viec: &str| viec_gon_hon(cau, m, viec).map(|x| x.1);
+        assert_eq!(k("bật quạt phòng khách", "bat_quay").as_deref(), Some("bat"));
+        assert_eq!(k("bật quay quạt phòng khách", "bat_quay"), None);
+        assert_eq!(k("bật quạt phòng khách", "bat"), None);
+        assert_eq!(k("cho quạt xoay đi", "bat_quay"), None, "câu không gọi việc nào gọn hơn thì theo AI");
     }
 
     #[test]
