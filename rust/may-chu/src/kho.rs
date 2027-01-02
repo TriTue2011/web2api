@@ -91,7 +91,6 @@ pub struct MucCatalog {
     pub loai: Option<String>,
     pub so_do_tim_kiem: Vec<String>,
     pub webhook: Option<Value>,
-    pub quyen_tab: Option<Value>,
     pub dich_vu_phu: Vec<String>,
     pub can_gpu: bool,
 }
@@ -1452,8 +1451,6 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                 .filter(|s| !s.is_empty());
             let so_do_tim_kiem = mang_chuoi(obj.get("so_do_tim_kiem"));
             let webhook = obj.get("webhook").filter(|v| v.is_object()).cloned();
-            // Giữ cả `null` hay kiểu sai: đã khai mà không đọc được thì `quyen::tab_cua` đóng, không coi như chưa khai.
-            let quyen_tab = obj.get("quyen_tab").cloned();
             let dich_vu_phu = mang_chuoi(obj.get("dich_vu_phu"));
             let can_gpu = obj
                 .get("tai_nguyen")
@@ -1472,7 +1469,6 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     loai,
                     so_do_tim_kiem,
                     webhook,
-                    quyen_tab,
                     dich_vu_phu,
                     can_gpu,
                 },

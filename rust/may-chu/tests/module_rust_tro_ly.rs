@@ -131,6 +131,8 @@ impl NhaCungCapChat for Ai {
             assert_eq!(tin.len(), 1);
             self.chon_do.lock().expect("khoá").push(tat_ca);
             (*self.dap_chon_do.lock().expect("khoá")).to_string()
+        } else if tat_ca.starts_with("Người trong nhà vừa gửi một tệp") {
+            json!({"ve": if tat_ca.contains("Câu nhắn: «bên trái") { "tep" } else { "khac" }}).to_string()
         } else if tat_ca.starts_with("Chọn nguồn để trả lời câu của người trong nhà.") {
             assert_eq!(tin.len(), 1);
             self.chon_nguon.lock().expect("khoá").push(tat_ca);
@@ -3886,7 +3888,7 @@ async fn ai_local_chon_model_nao_cung_qua_tro_ly() {
         ("khoá quản trị", qt(&c.st, "POST", "/v1/chat/completions", hoi("tai-nha/mot")).await),
         ("khoá khách", goi(&c.st, "POST", "/v1/chat/completions", Some(&khach), hoi("tai-nha/mot")).await),
         ("cầu nối", { let r = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), hoi("cau-noi/mot")).await; (r.0, r.1) }),
-        ("kèm ảnh", { let r = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), anh).await; (r.0, r.1) }),
+        ("kèm ảnh", { let r = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), anh.clone()).await; (r.0, r.1) }),
     ];
     // Tài khoản thường trên web bị chặn hẳn ở `/v1`.
     for (pt, duong, than) in [("GET", "/v1/models", json!({})), ("POST", "/v1/chat/completions", hoi("tai-nha/mot"))] {
@@ -3899,6 +3901,14 @@ async fn ai_local_chon_model_nao_cung_qua_tro_ly() {
     }
     // Qua trợ lý thì một câu hỏi model nhiều lần; đi thẳng thì đúng một lần mỗi lượt.
     assert_eq!((c.ai.model_da_hoi.lock().expect("khoá").len(), c.nha.da_lam().len()), (da_hoi + 4, lam), "không lượt nào ở trên được tới trợ lý");
+
+    // Câu ngay sau ảnh: hỏi tiếp về ảnh thì chính model đọc, còn việc khác vẫn qua trợ lý.
+    for (cau, them) in [("bên trái là cái gì", 0), ("bat den bep giup anh", 1)] {
+        let than = json!({"model": "tai-nha/mot", "messages": [anh["messages"][0], {"role": "assistant", "content": "Dạ."}, {"role": "user", "content": cau}]});
+        let (ma, v, _) = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), than).await;
+        assert_eq!(ma, 200, "{cau}: {v}");
+        assert_eq!(c.nha.da_lam().len(), lam + them, "{cau}: {v}");
+    }
 
     // Máy khai tại nhà mà địa chỉ ở ngoài thì không phải trong nhà.
     c.tam.ghi("tu_xa.json", &json!({"modules": [{"id": "tai-nha", "ten": "x", "tien_to": "tai-nha", "base_url": "http://203.0.113.9:1/v1", "bat": true, "la_nut_gpu": true, "kha_nang": ["chat"]}]}));

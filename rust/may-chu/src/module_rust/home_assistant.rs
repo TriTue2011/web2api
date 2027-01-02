@@ -64,17 +64,10 @@ type BanLui = (Option<Value>, Value);
 /// Vị trí bản đang lùi, để nhận ra lệnh đã làm xong sau khi hết giờ chờ.
 type SoLui = (Vec<BanLui>, Option<usize>);
 /// Mỗi khu vực một dòng JSON `["tên khu", ["entity_id", …]]`; rồi mỗi máy an ninh (hay bình nóng lạnh, van) một dòng
-/// `["entity_id", …]` gồm mọi thực thể của máy đó, một dòng `{"cam": […]}` gồm mọi thực thể chung máy với camera,
-/// một dòng `{"nguoi": […]}` gồm mọi thực thể chung máy với điện thoại (`device_tracker` có `source_type` là `gps`),
-/// một dòng `{"an": […]}` gồm các thực thể bị ẩn, và một dòng `true` ở cuối để biết đã đọc hết. Mẫu cố định, không ghép chữ từ ngoài vào.
+/// `["entity_id", …]` gồm mọi thực thể của máy đó, một dòng `{"an": […]}` gồm các thực thể bị ẩn, và một dòng `true` ở cuối để biết đã đọc hết. Mẫu cố định, không ghép chữ từ ngoài vào.
 const MAU_KHU: &str = "{% for a in areas() %}{{ [area_name(a), area_entities(a) | list] | to_json }}\n{% endfor %}\
 {% for m in ['camera', 'alarm_control_panel', 'lock', 'water_heater', 'valve'] %}{% for s in states[m] %}{% set d = device_id(s.entity_id) %}\
 {% if d %}{{ device_entities(d) | list | to_json }}\n{% endif %}{% endfor %}{% endfor %}\
-{% set ns = namespace(ds=[]) %}{% for s in states.camera %}{% set d = device_id(s.entity_id) %}\
-{% if d %}{% set ns.ds = ns.ds + (device_entities(d) | list) %}{% endif %}{% endfor %}{{ {'cam': ns.ds} | to_json }}\n\
-{% set ns = namespace(ds=[]) %}{% for s in states.device_tracker %}{% if state_attr(s.entity_id, 'source_type') == 'gps' %}\
-{% set d = device_id(s.entity_id) %}{% if d %}{% set ns.ds = ns.ds + (device_entities(d) | list) %}{% endif %}{% endif %}{% endfor %}\
-{{ {'nguoi': ns.ds} | to_json }}\n\
 {{ {'an': states | map(attribute='entity_id') | select('is_hidden_entity') | list} | to_json }}\ntrue\n";
 /// Tích hợp phát YouTube/Zing trong Home Assistant (kho TriTue2011/youtube) và mẫu lấy mã cấu hình của nó.
 const TICH_HOP_NHAC: &str = "tritue_youtube_player";
@@ -1016,13 +1009,6 @@ impl HomeAssistant {
         if let Some(ma) = nha.vat_ly.get(eid) {
             ra["ma_vat_ly"] = json!(ma);
         }
-        // Người thắng camera: cảm biến của điện thoại lộ vị trí, thói quen. Chưa đọc được lần nào thì đóng
-        // sensor/binary_sensor/switch thành người, vì chưa biết chúng có thuộc điện thoại hay không.
-        if nha.nguoi.contains(eid) || (!nha.ro && matches!(mien, "sensor" | "binary_sensor" | "switch")) {
-            ra["cung_may"] = json!("nguoi");
-        } else if mien != "camera" && nha.cam.contains(eid) {
-            ra["cung_may"] = json!("camera");
-        }
         ra
     }
 
@@ -1846,10 +1832,6 @@ struct Nha {
     khu: HashMap<String, String>,
     /// Mọi thực thể nằm chung máy với camera, báo động, khoá, bình nóng lạnh hay van.
     an_ninh: HashSet<String>,
-    /// Mọi thực thể nằm chung máy với một camera.
-    cam: HashSet<String>,
-    /// Mọi thực thể nằm chung máy với một điện thoại (`device_tracker` GPS).
-    nguoi: HashSet<String>,
     /// Thực thể Home Assistant đánh dấu ẩn: công tắc đã được bọc thành «đèn» (một bóng đèn, hai mục cùng tên), hàng trăm mục gửi tin.
     an: HashSet<String>,
     /// Thực thể lộ diện. Trống là chưa biết: để lõi theo mặc định từng loại.
@@ -1878,27 +1860,11 @@ fn doc_khu(van_ban: &str) -> Nha {
             ra.an_ninh.extend(ds);
         } else if let Ok(mut m) = serde_json::from_str::<HashMap<String, HashSet<String>>>(dong) {
             ra.an.extend(m.remove("an").unwrap_or_default());
-            ra.cam.extend(m.remove("cam").unwrap_or_default());
-            ra.nguoi.extend(m.remove("nguoi").unwrap_or_default());
         } else if dong.trim() == "true" {
             ra.ro = true;
         }
     }
     ra
-}
-
-#[cfg(test)]
-mod thu_mau_khu {
-    use super::MAU_KHU;
-
-    /// `device_tracker` của bộ định tuyến không phải điện thoại: chỉ GPS mới tính là người, kẻo tivi chung máy bị đóng oan.
-    #[test]
-    fn device_tracker_phai_la_gps() {
-        assert!(MAU_KHU.contains("states.device_tracker"), "{MAU_KHU}");
-        assert!(MAU_KHU.contains("state_attr(s.entity_id, 'source_type') == 'gps'"), "{MAU_KHU}");
-        assert!(MAU_KHU.contains("{'cam':"), "{MAU_KHU}");
-        assert!(MAU_KHU.contains("{'nguoi':"), "{MAU_KHU}");
-    }
 }
 
 /// Trạng thái có nghĩa: thiết bị còn nối và đã báo giá trị.

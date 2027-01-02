@@ -413,7 +413,6 @@ impl SoNhaCungCap {
                 loai: Some("ai".to_string()),
                 so_do_tim_kiem: Vec::new(),
                 webhook: None,
-                quyen_tab: None,
                 dich_vu_phu: Vec::new(),
                 can_gpu: false,
             });

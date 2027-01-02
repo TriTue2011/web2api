@@ -1574,10 +1574,6 @@ fn dung_ban_ghi_thuc_the(
     if let Some(ma) = raw.get("ma_vat_ly").and_then(Value::as_str).filter(|m| !m.is_empty()) {
         muc.insert("ma_vat_ly".to_string(), Value::String(ma.to_string()));
     }
-    // Mục này nằm chung máy với thứ gì (điện thoại của người, camera…): sổ quyền tra theo đây. Mã mở, chỉ giữ chuỗi dạng mã.
-    if let Some(ma) = raw.get("cung_may").and_then(Value::as_str).filter(|m| (1..=32).contains(&m.len()) && m.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')) {
-        muc.insert("cung_may".to_string(), Value::String(ma.to_string()));
-    }
     muc.insert("module".to_string(), Value::String(mod_id.to_string()));
     muc.insert("trang_thai".to_string(), trang_thai);
     muc
