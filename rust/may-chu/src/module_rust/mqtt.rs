@@ -558,7 +558,8 @@ impl Mqtt {
                         continue;
                     }
                 };
-                ma = ma.checked_add(1).unwrap_or(3);
+                // Không dùng lại mã còn lệnh chờ: xác nhận đến muộn sẽ đánh thức nhầm lệnh mới.
+                ma = ma_goi_tiep(ma, &khoa(&cho)).ok_or_else(|| LoiNoi::mang("máy chủ MQTT hết mã gói trống"))?;
                 let goi = match viec {
                     Some(ViecGui::DangKy(ds)) => mqtt_day::goi_dang_ky(ma, &ds),
                     Some(ViecGui::Lenh(l)) => {
@@ -807,6 +808,26 @@ fn hex4(s: &str) -> String {
     Sha256::digest(s.as_bytes())[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Mã gói kế tiếp chưa có lệnh đang chờ xác nhận; hết mã trống thì `None` để đóng phiên thay vì ghi đè lệnh cũ.
+fn ma_goi_tiep(mut ma: u16, cho: &HashMap<u16, oneshot::Sender<()>>) -> Option<u16> {
+    for _ in 3..=u16::MAX {
+        ma = ma.checked_add(1).unwrap_or(3);
+        if !cho.contains_key(&ma) {
+            return Some(ma);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn ma_goi_khong_de_len_lenh_dang_cho() {
+    let (gui, _nhan) = oneshot::channel();
+    let cho = HashMap::from([(3, gui)]);
+    assert_eq!(ma_goi_tiep(2, &cho), Some(4));
+    assert_eq!(ma_goi_tiep(u16::MAX, &HashMap::new()), Some(3));
+}
+
 /// Thiết bị còn nối không. Chưa nghe gì về việc này thì coi là còn.
 fn san_sang(t: &ThucThe, so: &So) -> bool {
     let mut ds: Vec<(u64, bool)> = Vec::new();
@@ -956,7 +977,8 @@ impl NguonThucThe for Mqtt {
                         }
                     }
                     let ten = if d.ten == d.ten_tb { d.ten.clone() } else { format!("{} — {}", d.ten_tb, d.ten) };
-                    json!({"id": d.id, "ten": ten, "loai": d.loai, "tinh_nang": tinh_nang, "rui_ro_mac_dinh": rui_ro, "thuoc_tinh": thuoc_tinh})
+                    json!({"id": d.id, "ten": ten, "loai": d.loai, "tinh_nang": tinh_nang, "rui_ro_mac_dinh": rui_ro, "thuoc_tinh": thuoc_tinh,
+                        "dung_ngay": super::home_assistant::do_thuong(&d.loai)})
                 })
                 .collect())
         })

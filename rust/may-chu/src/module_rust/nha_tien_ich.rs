@@ -319,6 +319,44 @@ fn mat_ket_noi(m: &Map<String, Value>) -> bool {
     m.get("trang_thai").is_some_and(|t| t["mat_ket_noi"] == true)
 }
 
+/// Mức pin mọi thiết bị, thấp trước. Nhận bằng `device_class`, không dò tên. Cùng một thiết bị hiện ở hai module thì chỉ kể một lần.
+fn muc_pin(ds: &[Map<String, Value>]) -> Value {
+    const YEU: f64 = 20.0;
+    let (mut so, mut yeu, mut ro) = (Vec::new(), Vec::new(), Vec::new());
+    let mut da = BTreeSet::new();
+    for m in ds {
+        if m.get("thuoc_tinh").and_then(|t| t["device_class"].as_str()) != Some("battery") {
+            continue;
+        }
+        let ten = sach(m.get("ten").and_then(Value::as_str).unwrap_or(""), 80);
+        let tt = m.get("trang_thai").cloned().unwrap_or_default();
+        let gia = tt["gia_tri"].as_str().filter(|_| tt["hop_le"] == true);
+        match (gia, gia.and_then(|g| g.parse::<f64>().ok()).filter(|n| n.is_finite())) {
+            (_, Some(n)) if da.insert(ten.clone()) => so.push((n, ten)),
+            (Some("on"), None) if da.insert(ten.clone()) => yeu.push(format!("{ten}: báo pin yếu")),
+            (None, None) => ro.push(ten),
+            _ => {}
+        }
+    }
+    ro.retain(|t| !da.contains(t));
+    ro.sort();
+    ro.dedup();
+    so.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (thap, con): (Vec<_>, Vec<_>) = so.into_iter().partition(|x| x.0 <= YEU);
+    let ta = |ds: Vec<(f64, String)>| ds.into_iter().map(|(n, t)| format!("{t}: {n}%")).collect::<Vec<_>>();
+    let (mut thap, con) = (ta(thap), ta(con));
+    thap.append(&mut yeu);
+    let mut bay = if thap.is_empty() {
+        format!("Không có thiết bị nào pin từ {YEU}% trở xuống trong {} thiết bị báo được pin.", con.len())
+    } else {
+        format!("Pin yếu, từ {YEU}% trở xuống:\n{}", thap.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"))
+    };
+    if !ro.is_empty() {
+        bay += &format!("\nKhông đọc được pin: {}", ro.join(", "));
+    }
+    json!({"ok": true, "pin_yeu": thap, "pin_con_tot": con, "khong_doc_duoc": ro, "trinh_bay": bay})
+}
+
 /// `Some(true)` có người, `Some(false)` vắng, `None` không rõ; kèm tên các cảm biến đang báo có người.
 fn co_nguoi(ds: &[Map<String, Value>]) -> (Option<bool>, Vec<String>) {
     let (mut co, mut vang, mut ho) = (Vec::new(), 0, 0);
@@ -457,6 +495,7 @@ impl Than {
             }
         };
         let gui = async {
+            let mut lan_hong = 0_u32;
             loop {
                 // Thử lại khi lần ghi kho trước hỏng.
                 {
@@ -469,14 +508,19 @@ impl Than {
                     }
                 }
                 match self.gui_dau_hang().await {
-                    Ok(true) => continue,
+                    Ok(true) => {
+                        lan_hong = 0;
+                        continue;
+                    }
                     Ok(false) => {}
                     Err(_) => {
+                        lan_hong += 1;
                         tracing::warn!(module = %self.id, "chưa gửi được tin báo, sẽ thử lại");
                         let con_tin = !khoa(&cho_ghi).is_empty()
                             || self.kho.doc().is_ok_and(|k| !k.hang_doi.is_empty());
                         if con_tin {
-                            tokio::time::sleep(NHIP_UPS).await;
+                            // Mất mạng lâu thì giãn ra, khỏi ghi đầy nhật ký.
+                            tokio::time::sleep(if lan_hong <= 36 { NHIP_UPS } else { GUI_LAI }).await;
                             continue;
                         }
                     }
@@ -635,6 +679,13 @@ impl Than {
         Ok(json!({"ok": true, "so_thiet_bi_mat": tong, "theo_module": ra, "module_khong_tra_loi": loi}))
     }
 
+    async fn pin(&self) -> Result<Value, String> {
+        let (ds, loi) = self.nha.thiet_bi().await?;
+        let mut ra = muc_pin(&ds);
+        ra["module_khong_tra_loi"] = json!(loi);
+        Ok(ra)
+    }
+
     async fn chan_doan(&self, id: &str) -> Result<Value, String> {
         let (ds, loi) = self.nha.thiet_bi().await?;
         let ra = |nguyen_nhan: &str, chi_tiet: String| Ok(json!({"ok": true, "nguyen_nhan": nguyen_nhan, "chi_tiet": chi_tiet}));
@@ -712,6 +763,7 @@ impl Than {
                 Ok(json!({"ok": true, "ket_qua": ma, "thong_bao": cau, "dang_bao_co_nguoi": ai}))
             }
             ("ngoi_nha", "mat_ket_noi") => self.mat_ket_noi().await,
+            ("ngoi_nha", "pin") => self.pin().await,
             ("ngoi_nha", "chan_doan") => self.chan_doan(chu("thiet_bi")).await,
             _ => Err("Không có hành động này.".into()),
         }
@@ -789,6 +841,7 @@ impl Than {
             muc("ngoi_nha", "Tình trạng ngôi nhà", "doc", json!([
                 hd("co_nguoi", "Có người ở nhà không", true, json!({}), &[]),
                 hd("mat_ket_noi", "Các thiết bị đang mất kết nối", true, json!({}), &[]),
+                hd("pin", "Mức pin các thiết bị, cái nào hết pin hay sắp hết", true, json!({}), &[]),
                 hd("chan_doan", "Vì sao một thiết bị không hoạt động", true, json!({"thiet_bi": chu("Mã thiết bị", 200)}), &["thiet_bi"]),
             ])),
         ];
@@ -902,6 +955,20 @@ mod tests {
     }
 
     #[test]
+    fn hang_doi_day_thi_khong_bo_tin_chua_gui() {
+        let mut k = Kho::default();
+        for i in 0..HANG_DOI_TOI_DA {
+            k.xep(format!("tin {i}"), i as i64, None, 0);
+        }
+        assert!(k.du_cho(1).is_err());
+        k.cho_dien.push_back((vec!["tin điện".into()], 100));
+        k.xep_dien();
+        assert_eq!(k.hang_doi.len(), HANG_DOI_TOI_DA);
+        assert_eq!(k.hang_doi[0].van_ban, "tin 0");
+        assert_eq!(k.so_tin_dien_cho(), 1);
+    }
+
+    #[test]
     fn vang_nha_chi_khi_cam_bien_hien_dien_noi_vay() {
         let m = |loai: &str, lop: &str, g: &str| {
             json!({"id": "a", "ten": "A", "loai": loai, "thuoc_tinh": {"device_class": lop},
@@ -914,5 +981,32 @@ mod tests {
         assert_eq!(xet(&[m("binary_sensor", "occupancy", "off"), m("person", "", "Công ty")]), Some(false));
         assert_eq!(xet(&[m("binary_sensor", "occupancy", "off"), m("person", "", "unavailable")]), None, "mất kết nối không phải là vắng");
         assert_eq!(xet(&[m("person", "", "home"), m("binary_sensor", "presence", "unavailable")]), Some(true));
+    }
+}
+
+#[cfg(test)]
+mod kiem_pin {
+    use super::*;
+
+    #[test]
+    fn pin_xep_thap_truoc_khong_do_ten_khong_ke_trung() {
+        let muc = |ten: &str, lop: &str, gia: Value, hop_le: bool| {
+            json!({"id": "x", "ten": ten, "thuoc_tinh": {"device_class": lop}, "trang_thai": {"gia_tri": gia, "hop_le": hop_le}}).as_object().cloned().expect("mục")
+        };
+        let ds = [
+            muc("Khoá giả", "battery", json!("19"), true),
+            muc("Quạt giả", "battery", json!("1"), true),
+            muc("Quạt giả", "battery", json!("1"), true),
+            muc("Cửa giả", "battery", json!("on"), true),
+            muc("Cửa tốt giả", "battery", json!("off"), true),
+            muc("Cảm biến giả", "battery", json!("98"), true),
+            muc("Máy mất giả", "battery", Value::Null, false),
+            muc("Đèn pin giả", "power", json!("0"), true),
+        ];
+        let v = muc_pin(&ds);
+        assert_eq!(v["pin_yeu"], json!(["Quạt giả: 1%", "Khoá giả: 19%", "Cửa giả: báo pin yếu"]), "{v}");
+        assert_eq!((&v["pin_con_tot"], &v["khong_doc_duoc"]), (&json!(["Cảm biến giả: 98%"]), &json!(["Máy mất giả"])), "{v}");
+        let it = muc_pin(&ds[5..6]);
+        assert!(it["trinh_bay"].as_str().is_some_and(|t| t.starts_with("Không có thiết bị nào pin từ 20%")), "{it}");
     }
 }

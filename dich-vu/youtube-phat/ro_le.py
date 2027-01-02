@@ -332,7 +332,7 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
     try:
         if dich is not None and dich < da_gui:
             # Khoảng rỗng (vd cuoi < dau): xong ngay, không chạm thượng nguồn.
-            ghi_log("luong_hoan_tat", byte=da_gui, so_lan_noi_lai=0,
+            ghi_log("luong_hoan_tat", byte=da_gui - dau, so_lan_noi_lai=0,
                     giay=round(time.monotonic() - bat_dau, 3))
             return
         while True:
@@ -502,7 +502,7 @@ async def luong_chiu_loi(mo_khuc, dau, cuoi, *, giai_lai_link, doc_tong, ghi_log
             except Exception:
                 pass
 
-    ghi_log("luong_hoan_tat", byte=da_gui, so_lan_noi_lai=so_lan_noi_lai,
+    ghi_log("luong_hoan_tat", byte=da_gui - dau, so_lan_noi_lai=so_lan_noi_lai,
             giay=round(time.monotonic() - bat_dau, 3))
     logger.debug("luồng hoàn tất: %d byte, %d lần nối lại",
                  da_gui, so_lan_noi_lai)

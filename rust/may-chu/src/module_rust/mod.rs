@@ -9,6 +9,7 @@ mod bai_tap;
 pub mod cameranha;
 pub mod chay_ma;
 mod chi_duong;
+mod may_tinh;
 pub mod chi_tieu;
 mod chu_viet_tat;
 mod cong_ai;

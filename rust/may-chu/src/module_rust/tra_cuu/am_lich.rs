@@ -124,7 +124,7 @@ pub(in crate::module_rust) fn duong_sang_am(d: i64, m: i64, y: i64) -> (i64, i64
     (ngay_am, thang_am, nam_am, nhuan)
 }
 
-fn am_sang_duong(d: i64, m: i64, y: i64, nhuan: bool) -> Option<(i64, i64, i64)> {
+pub(in crate::module_rust) fn am_sang_duong(d: i64, m: i64, y: i64, nhuan: bool) -> Option<(i64, i64, i64)> {
     let (a11, b11) = if m < 11 { (thang_11(y - 1), thang_11(y)) } else { (thang_11(y), thang_11(y + 1)) };
     let k = ((a11 - 2415021) as f64 / 29.530588853 + 0.5).floor() as i64;
     let mut off = m - 11;
@@ -164,10 +164,21 @@ fn ket_qua(d: i64, m: i64, y: i64) -> Value {
         can_chi(can_nam * 2 + ta + 1, ta + 1),
         can_chi(ya + 6, ya + 8),
     );
-    let dong = format!("{na:02}/{ta:02}/{ya}{}", if nhuan { " (tháng nhuận)" } else { "" });
+    let ta_am = |na: i64, ta: i64, ya: i64, nhuan: bool| format!("{na:02}/{ta:02}/{ya}{}", if nhuan { " (tháng nhuận)" } else { "" });
+    let dong = ta_am(na, ta, ya, nhuan);
+    // Mùng 1 và rằm gần nhất kể từ chính ngày này, dò từng ngày nên tự đúng với tháng nhuận và lúc qua năm.
+    let ke = |ngay_am: i64| {
+        (j..j + 31).map(tu_jd).find_map(|(d, m, y)| {
+            let (na, ta, ya, nhuan) = duong_sang_am(d, m, y);
+            (na == ngay_am).then(|| (format!("{d:02}/{m:02}/{y}"), ta_am(na, ta, ya, nhuan)))
+        }).unwrap_or_default()
+    };
+    let (ram, mung_1) = (ke(15), ke(1));
     json!({"ok": true, "ngay_duong": format!("{d:02}/{m:02}/{y}"), "ngay_am": na, "thang_am": ta, "nam_am": ya,
         "nhuan": nhuan, "can_chi_ngay": cc_ngay, "can_chi_thang": cc_thang, "can_chi_nam": cc_nam, "nguon_ngoai": false,
-        "trinh_bay": khuon("🌙 ÂM LỊCH", &[(format!("{d:02}/{m:02}/{y} là {dong} âm lịch"), format!("Ngày {cc_ngay}, tháng {cc_thang}, năm {cc_nam}"))], "")})
+        "ram_toi": ram.0, "mung_1_toi": mung_1.0,
+        "trinh_bay": khuon("🌙 ÂM LỊCH", &[(format!("{d:02}/{m:02}/{y} là {dong} âm lịch"), format!("Ngày {cc_ngay}, tháng {cc_thang}, năm {cc_nam}")),
+            (format!("Rằm tới là {} dương lịch", ram.0), format!("{} âm lịch", ram.1)), (format!("Mùng 1 tới là {} dương lịch", mung_1.0), format!("{} âm lịch", mung_1.1))], "")})
 }
 
 pub(super) fn xem(ngay: &str) -> Result<Value, String> {
@@ -217,6 +228,15 @@ pub(super) fn doi_ra_duong(ngay: i64, thang: i64, nam: i64, nhuan: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ram_va_mung_mot_toi() {
+        for (ngay, ram, mung) in [("2027-01-01", "22/01/2027", "08/01/2027"), ("2027-01-22", "22/01/2027", "06/02/2027"), ("2025-07-26", "08/08/2025", "23/08/2025")] {
+            let v = xem(ngay).expect("xem");
+            assert_eq!((v["ram_toi"].as_str(), v["mung_1_toi"].as_str()), (Some(ram), Some(mung)), "{ngay}");
+            assert!(v["trinh_bay"].as_str().is_some_and(|t| t.contains(&format!("Rằm tới là {ram}"))), "{v}");
+        }
+    }
 
     #[test]
     fn tet_va_thang_nhuan() {

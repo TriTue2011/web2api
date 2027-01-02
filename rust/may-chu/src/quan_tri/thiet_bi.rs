@@ -1,10 +1,8 @@
 //! Tuyến `/api/thiet-bi/*`: thực thể thiết bị, xác nhận/ghi đè rủi ro, thực hiện hành động và sự kiện SSE.
 //!
-//! # Lưu ý giới hạn SSE hiện tại
-//! Vì `tokio-stream` và `futures-util` không phải phụ thuộc trực tiếp của `rust/may-chu/Cargo.toml`,
-//! tuyến `GET /api/thiet-bi/su-kien` trả phản hồi `200 OK` kiểu `text/event-stream; charset=utf-8`
-//! theo dạng snapshot: xả toàn bộ sự kiện đang chờ cho người nghe (hoặc `: giu_ket_noi\n\n` nếu rỗng),
-//! vẫn áp đầy đủ trần người nghe (`BoPhatSuKien` -> `429 too_many_listeners` + `Retry-After: 30`),
+//! Tuyến `GET /api/thiet-bi/su-kien` là luồng SSE thật (`text/event-stream; charset=utf-8`):
+//! giữ người nghe suốt vòng đời luồng, phát sự kiện mới và nhịp `: giu_ket_noi` giữ kết nối,
+//! áp đầy đủ trần người nghe (`BoPhatSuKien` -> `429 too_many_listeners` + `Retry-After: 30`),
 //! lọc sự kiện `phe_duyet*` chỉ cho `QuanTri`, và đóng dấu trường `nguon` do lõi quản lý.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -14,12 +12,14 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes, HttpBody};
+use hyper::body::Frame;
 use axum::extract::{Request, State};
-use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{any, get};
 use serde_json::{Map, Value, json};
@@ -45,6 +45,8 @@ pub const DO_SAU_GIA_TRI_TOI_DA: usize = 4;
 pub const TRAN_THAM_SO_BYTE: usize = 8192;
 pub const RETRY_AFTER_NGHE_QUA_TRAN: u64 = 30;
 const TRAN_HANG_DOI_MOI_NGHE: usize = 100;
+/// Nhịp giữ kết nối SSE; tới mỗi nhịp phải kiểm lại quyền của người nghe.
+const NHIP_GIU_KET_NOI: Duration = Duration::from_secs(15_u64);
 
 /// Future hộp hoá có `Send` để định nghĩa trait `NguonThucThe` tương thích dyn-dispatch.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -262,6 +264,7 @@ impl BoPhatSuKien {
 struct BoGioiHanTanSuat {
     burst: BTreeMap<String, Vec<Instant>>,
     phut: BTreeMap<(String, String), Vec<Instant>>,
+    quet_lan_cuoi: Option<Instant>,
 }
 
 /// Trạng thái tuyến thiết bị lưu trong `TrangThaiQuanTri`.
@@ -271,6 +274,11 @@ pub struct TrangThaiThietBi {
     bo_phat: Arc<BoPhatSuKien>,
     tan_suat: Mutex<BoGioiHanTanSuat>,
     khoa_ghi: Mutex<()>,
+}
+
+/// Giây chờ tới khi mốc cũ nhất ra khỏi cửa sổ phút, làm tròn lên để thử lại đúng lúc báo không còn bị giữ.
+fn giay_cho_phut(da_qua: f64) -> u64 {
+    (60.0 - da_qua).ceil().max(1.0) as u64
 }
 
 impl TrangThaiThietBi {
@@ -321,6 +329,21 @@ impl TrangThaiThietBi {
         let tran_luot = tran_luot_thiet_bi();
         let tran_phut = tran_phut_thiet_bi();
         let mut st = khoa(&self.tan_suat);
+        // Quét định kỳ cả hai bản đồ dưới cùng khoá để mục hết cửa sổ không tích luỹ theo số khoá từng dùng.
+        let den_luc_quet = st
+            .quet_lan_cuoi
+            .is_none_or(|lan_cuoi| now.duration_since(lan_cuoi) >= Duration::from_secs(60_u64));
+        if den_luc_quet {
+            st.burst.retain(|_, ds| {
+                ds.retain(|t| now.duration_since(*t) < Duration::from_secs(5_u64));
+                !ds.is_empty()
+            });
+            st.phut.retain(|_, ds| {
+                ds.retain(|t| now.duration_since(*t) < Duration::from_secs(60_u64));
+                !ds.is_empty()
+            });
+            st.quet_lan_cuoi = Some(now);
+        }
 
         let ds_burst = st.burst.entry(id_khoa.to_string()).or_default();
         ds_burst.retain(|t| now.duration_since(*t) < Duration::from_secs(5_u64));
@@ -341,7 +364,7 @@ impl TrangThaiThietBi {
         if ds_phut.len() >= tran_phut {
             let cu_nhat = ds_phut[0];
             let da_qua = now.duration_since(cu_nhat).as_secs_f64();
-            let cho = (60.0 - da_qua).max(1.0) as u64;
+            let cho = giay_cho_phut(da_qua);
             return Err(LoiApi::new(
                 429_u16,
                 format!(
@@ -359,6 +382,118 @@ impl TrangThaiThietBi {
 
 fn khoa<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod kiem_tan_suat {
+    use super::*;
+
+    #[test]
+    fn quet_dinh_ky_don_muc_het_han_duoi_nguong_va_giu_muc_con_han() {
+        let tb = TrangThaiThietBi::moi();
+        let now = Instant::now();
+        let Some(cu) = now.checked_sub(Duration::from_secs(61_u64)) else {
+            return;
+        };
+        {
+            let mut st = khoa(&tb.tan_suat);
+            st.burst.insert("khoa-cu".to_string(), vec![cu]);
+            st.phut
+                .insert(("khoa-cu".to_string(), "nha.den".to_string()), vec![cu]);
+            st.burst.insert("khoa-con-han".to_string(), vec![now; 64]);
+            st.quet_lan_cuoi = Some(cu);
+        }
+        // Mục còn hạn vẫn bị giới hạn tần suất như cũ.
+        assert!(tb.kiem_tra_tan_suat("khoa-con-han", "nha.den").is_err());
+        let st = khoa(&tb.tan_suat);
+        assert!(!st.burst.contains_key("khoa-cu"));
+        assert!(!st
+            .phut
+            .contains_key(&("khoa-cu".to_string(), "nha.den".to_string())));
+        assert!(st.burst.contains_key("khoa-con-han"));
+    }
+
+    #[test]
+    fn retry_after_phut_lam_tron_len() {
+        // Mốc cũ nhất mới 31,4 giây: còn 28,6 giây, báo 28 thì thử lại vẫn bị giữ.
+        assert_eq!(giay_cho_phut(31.4), 29);
+        assert_eq!(giay_cho_phut(59.0), 1);
+        assert_eq!(giay_cho_phut(60.0), 1);
+    }
+}
+
+#[cfg(test)]
+mod kiem_sse {
+    use super::*;
+
+    #[test]
+    fn thu_hep_pham_vi_loc_lai_su_kien_dang_cho() {
+        let tam = std::env::temp_dir().join(format!("w2a-sse-pham-vi-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tam);
+        fs::create_dir_all(&tam).unwrap();
+        let snap = kho::nap_snapshot_va_model(&tam);
+        let tb = TrangThaiThietBi::moi();
+        let giu = tb
+            .dang_ky_listener(
+                LoaiNguoiGoi::Khach,
+                "kk_loc",
+                vec!["thiet_bi:su_kien_doc".to_string()],
+            )
+            .unwrap();
+        let sk = json!({"loai": "trang_thai", "module": "nha-gia", "id": "nha.den"});
+        tb.phat_su_kien(sk.clone(), Some(&snap));
+        giu.cap_nhat_pham_vi(vec!["thiet_bi:su_kien_doc".to_string()], &snap);
+        assert_eq!(giu.rut_su_kien(), vec![sk.clone()]);
+
+        tb.phat_su_kien(sk, Some(&snap));
+        giu.cap_nhat_pham_vi(vec!["thiet_bi:doc".to_string()], &snap);
+        assert!(giu.rut_su_kien().is_empty());
+        let _ = fs::remove_dir_all(&tam);
+    }
+
+    /// Khoá không còn trong sổ (đã thu hồi) thì tới nhịp kiểm lại quyền luồng tự đóng;
+    /// đặt hạn kiểm ngay hiện tại nên không chờ 15 giây thật, không cần `test-util`.
+    #[tokio::test]
+    async fn khoa_bi_thu_hoi_thi_luong_sse_tu_dong() {
+        let tam = std::env::temp_dir().join(format!("w2a-sse-thu-hoi-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tam);
+        fs::create_dir_all(&tam).unwrap();
+        fs::write(tam.join("khoa_khach.json"), "{\"khoa\":[]}").unwrap();
+        let cau_hinh = crate::cau_hinh::CauHinh::tu_tra_cuu(|ten| {
+            if ten == "WEB2API_DATA" {
+                Some(tam.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        });
+        let state = AppState::moi(cau_hinh).unwrap();
+        let tb = TrangThaiThietBi::moi();
+        let giu = tb
+            .dang_ky_listener(
+                LoaiNguoiGoi::Khach,
+                "kk_sse",
+                vec!["thiet_bi:su_kien_doc".to_string()],
+            )
+            .unwrap();
+        let mut tieu_de = HeaderMap::new();
+        tieu_de.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer khoa-da-thu-hoi"),
+        );
+        let mut luong = LuongSse {
+            giu,
+            state,
+            tieu_de,
+            mo_rong: Default::default(),
+            da_gui_nhip_dau: true,
+            han_kiem_lai: tokio::time::Instant::now(),
+            cho: Box::pin(tokio::time::sleep(Duration::from_millis(500))),
+        };
+        let khung = std::future::poll_fn(|cx| Pin::new(&mut luong).poll_frame(cx)).await;
+        assert!(khung.is_none(), "khoá bị thu hồi thì luồng phải tự đóng");
+        drop(luong);
+        let _ = fs::remove_dir_all(&tam);
+    }
 }
 
 // ───────────── Router & Dispatch ─────────────
@@ -406,9 +541,10 @@ async fn dispatch_con(State(state): State<AppState>, req: Request) -> Response {
         }
         return match (sub, method) {
             ("rui-ro", Method::PUT) => dat_rui_ro(&state, &id, req).await,
+            ("lo-dien", Method::PUT) => dat_lo_dien(&state, &id, req).await,
             ("xac-nhan", Method::POST) => xac_nhan(&state, &id, req).await,
             ("hanh-dong", Method::POST) => tuyen_hanh_dong(&state, &id, req).await,
-            ("rui-ro" | "xac-nhan" | "hanh-dong", _) => loi_no_store(loi_405()),
+            ("rui-ro" | "lo-dien" | "xac-nhan" | "hanh-dong", _) => loi_no_store(loi_405()),
             _ => loi_no_store(LoiApi::new(
                 404_u16,
                 "Không tìm thấy đường yêu cầu.",
@@ -487,6 +623,38 @@ pub(crate) fn bam_tinh_nang(tinh_nang: &Value, rui_ro_mac_dinh: Option<&str>) ->
     sha256_hex(chuan.as_bytes())[..if ngoai { 64 } else { 16 }].to_string()
 }
 
+/// Mục không ai khai lộ diện thì theo loại, như mặc định của Home Assistant: đồ dùng hằng ngày và số đo về chính căn nhà thì lộ, nút chỉnh
+/// và số đo kỹ thuật của máy thì không. Hai bảng dưới là từ vựng đóng của chuẩn đó, không phải tên thiết bị. Thêm `occupancy` vì cảm
+/// biến Zigbee báo có người bằng lớp này. Loại ngoài chuẩn (công cụ, camera, mục riêng của module) thì lộ.
+fn lo_dien_mac_dinh(loai: &str, lop: &str) -> bool {
+    match loai {
+        "binary_sensor" => matches!(lop, "door" | "garage_door" | "lock" | "motion" | "opening" | "presence" | "window" | "occupancy"),
+        "sensor" => matches!(
+            lop,
+            "aqi" | "carbon_monoxide" | "carbon_dioxide" | "humidity" | "pm10" | "pm25" | "temperature" | "volatile_organic_compounds"
+        ),
+        "button" | "event" | "number" | "select" | "text" | "update" => false,
+        _ => true,
+    }
+}
+
+/// Trợ lý có tính mục này là đồ trong nhà không: quản trị đặt, rồi tới nguồn khai, rồi tới mặc định theo loại. Đây là chuyện gọn hay
+/// rối, KHÔNG phải quyền: mục không lộ diện vẫn điều khiển được khi gọi đủ tên.
+pub(crate) fn lo_dien(m: &Map<String, Value>) -> bool {
+    m.get("lo_dien") != Some(&Value::Bool(false))
+}
+
+/// Mục module khai `"dung_ngay": true`: đồ thường ngày (đèn, quạt, loa, điều hòa) hay công cụ chỉ tra cứu, tính toán. Quản trị không
+/// phải xác nhận từng mục. Lời khai không có giá trị với mục mức nguy hiểm, mục của bên thứ ba, và mục «doc» có việc không phải đọc.
+fn dung_ngay(entity: &Map<String, Value>, rr_mac_dinh: &str) -> bool {
+    let cac_viec = || entity.get("tinh_nang").and_then(Value::as_array).into_iter().flatten();
+    entity.get("dung_ngay") == Some(&Value::Bool(true))
+        && rr_mac_dinh != "nguy_hiem"
+        && entity.get("thuoc_tinh").is_none_or(|t| t["nguon_ngoai"] != true)
+        && !cac_viec().any(|t| t.get("dau_van_tay").is_some())
+        && (rr_mac_dinh != "doc" || cac_viec().all(|t| t.get("rui_ro").is_none_or(|r| r == "doc")))
+}
+
 pub(crate) fn tinh_rui_ro_hieu_luc(
     id_thuc_the: &str,
     entity: &Map<String, Value>,
@@ -517,6 +685,11 @@ pub(crate) fn tinh_rui_ro_hieu_luc(
 
     let bam = bam_tinh_nang(&tn_val, Some(&rr_mac_dinh));
     if da_xn.get(id_thuc_the).map(String::as_str) != Some(bam.as_str()) {
+        if dung_ngay(entity, &rr_mac_dinh) {
+            // Mức quản trị đã NÂNG thì giữ; mức đã hạ là cho định nghĩa cũ nên không dùng.
+            let hieu_luc = ghi_de.get(id_thuc_the).filter(|r| bac_rui_ro(r) > bac_rui_ro(&rr_mac_dinh)).unwrap_or(&rr_mac_dinh).clone();
+            return (rr_mac_dinh, hieu_luc, false);
+        }
         let cho_xn = rr_mac_dinh != "nguy_hiem";
         return (rr_mac_dinh, "nguy_hiem".to_string(), cho_xn);
     }
@@ -594,9 +767,10 @@ fn luu_kho_thiet_bi_raw(state: &AppState, du_lieu: &Map<String, Value>) -> Resul
     })
 }
 
-fn doc_ghi_de_va_xac_nhan(
-    state: &AppState,
-) -> Result<(BTreeMap<String, String>, BTreeMap<String, String>), LoiApi> {
+/// Mức rủi ro quản trị đặt, dấu băm đã xác nhận, và mục quản trị cho lộ diện hay ẩn.
+type SoThietBi = (BTreeMap<String, String>, BTreeMap<String, String>, BTreeMap<String, bool>);
+
+fn doc_ghi_de_va_xac_nhan(state: &AppState) -> Result<SoThietBi, LoiApi> {
     let _guard = khoa(&state.quan_tri.thiet_bi.khoa_ghi);
     let doc = doc_kho_thiet_bi_raw(state)?;
     let mut ghi_de = BTreeMap::new();
@@ -619,7 +793,25 @@ fn doc_ghi_de_va_xac_nhan(
             }
         }
     }
-    Ok((ghi_de, da_xn))
+    let lo = doc.get("lo_dien").and_then(Value::as_object).into_iter().flatten();
+    Ok((ghi_de, da_xn, lo.filter_map(|(k, v)| Some((k.clone(), v.as_bool()?))).collect()))
+}
+
+/// `None`: bỏ lựa chọn của quản trị, theo lại nguồn.
+fn luu_lo_dien(state: &AppState, id_thuc_the: &str, lo: Option<bool>) -> Result<(), LoiApi> {
+    let _guard = khoa(&state.quan_tri.thiet_bi.khoa_ghi);
+    let mut du_lieu = doc_kho_thiet_bi_raw(state)?;
+    let so = du_lieu.entry("lo_dien").or_insert_with(|| json!({}));
+    if !so.is_object() {
+        *so = json!({});
+    }
+    if let Some(so) = so.as_object_mut() {
+        match lo {
+            Some(b) => so.insert(id_thuc_the.to_string(), Value::Bool(b)),
+            None => so.remove(id_thuc_the),
+        };
+    }
+    luu_kho_thiet_bi_raw(state, &du_lieu)
 }
 
 fn luu_ghi_de_rui_ro(
@@ -1317,8 +1509,7 @@ fn dung_ban_ghi_thuc_the(
     id_thuc_the: &str,
     mod_id: &str,
     raw: &Map<String, Value>,
-    ghi_de: &BTreeMap<String, String>,
-    da_xn: &BTreeMap<String, String>,
+    (ghi_de, da_xn, lo): &SoThietBi,
     trang_thai: Value,
 ) -> Map<String, Value> {
     let (rr_mac_dinh, rr_hieu_luc, cho_xac_nhan) =
@@ -1345,7 +1536,11 @@ fn dung_ban_ghi_thuc_the(
         .cloned()
         .unwrap_or_default();
 
+    let lop = thuoc_tinh.get("device_class").and_then(Value::as_str).unwrap_or("");
+    let lo_dien = lo.get(id_thuc_the).copied().or_else(|| raw.get("lo_dien")?.as_bool()).unwrap_or_else(|| lo_dien_mac_dinh(loai, lop));
+
     let mut muc = Map::new();
+    muc.insert("lo_dien".to_string(), Value::Bool(lo_dien));
     muc.insert("id".to_string(), Value::String(id_thuc_the.to_string()));
     muc.insert("ten".to_string(), Value::String(ten.to_string()));
     muc.insert("loai".to_string(), Value::String(loai.to_string()));
@@ -1375,7 +1570,7 @@ pub(crate) async fn lay_danh_sach_thuc_the(
     loc_module: Option<&str>,
     loc_rui_ro: Option<&str>,
 ) -> Result<(Vec<Map<String, Value>>, Vec<Value>), LoiApi> {
-    let (ghi_de, da_xn) = doc_ghi_de_va_xac_nhan(state)?;
+    let so = doc_ghi_de_va_xac_nhan(state)?;
     let ds_nguon = state.quan_tri.thiet_bi.danh_sach_nguon();
     let mut ket_qua = Vec::new();
     let mut loi_module = Vec::new();
@@ -1423,24 +1618,28 @@ pub(crate) async fn lay_danh_sach_thuc_the(
                 e_id,
                 &mod_id,
                 obj,
-                &ghi_de,
-                &da_xn,
+                &so,
                 Value::Null,
             ));
         }
 
-        if !ids.is_empty()
-            && let Ok(Ok(tt_map)) = tokio::time::timeout(
-                Duration::from_secs(5_u64),
-                nguon.trang_thai(ids),
-            )
-            .await
-        {
-            for muc in &mut hop_le {
-                if let Some(id_s) = muc.get("id").and_then(Value::as_str)
-                    && let Some(tt) = tt_map.get(id_s)
-                {
-                    muc.insert("trang_thai".to_string(), tt.clone());
+        if !ids.is_empty() {
+            match tokio::time::timeout(Duration::from_secs(5_u64), nguon.trang_thai(ids)).await {
+                Ok(Ok(tt_map)) => {
+                    for muc in &mut hop_le {
+                        if let Some(id_s) = muc.get("id").and_then(Value::as_str)
+                            && let Some(tt) = tt_map.get(id_s)
+                        {
+                            muc.insert("trang_thai".to_string(), tt.clone());
+                        }
+                    }
+                }
+                Ok(Err(_)) => {
+                    // Giữ danh sách thiết bị với `trang_thai: null`, chỉ báo lỗi cố định, không trả nguyên lỗi nguồn.
+                    loi_module.push(json!({"module": mod_id, "loi": "không đọc được trạng thái thiết bị"}));
+                }
+                Err(_) => {
+                    loi_module.push(json!({"module": mod_id, "loi": "quá hạn đọc trạng thái thiết bị"}));
                 }
             }
         }
@@ -1501,6 +1700,7 @@ fn tim_nguon_theo_id(state: &AppState, id_thuc_the: &str) -> Option<Arc<dyn Nguo
 }
 
 /// Lấy thông tin và trạng thái của một thực thể theo `id`: `None` là không có thật, lỗi là module chưa trả lời.
+/// Module lỗi hay quá hạn đều là 503 `module_unavailable`.
 pub(crate) async fn lay_mot_thuc_the(
     state: &AppState,
     id_thuc_the: &str,
@@ -1516,7 +1716,8 @@ pub(crate) async fn lay_mot_thuc_the(
     {
         Ok(Ok(ds)) => ds,
         // Module không trả lời khác hẳn thiết bị không có: nói nhầm thì yêu cầu duyệt bị bỏ, người hỏi tưởng thiết bị đã bị gỡ.
-        _ => {
+        // Chỉ lõi phân biệt lỗi với quá hạn; câu báo chung, không lộ lỗi gốc của nguồn.
+        Ok(Err(_)) | Err(_) => {
             return Err(LoiApi::new(
                 503_u16,
                 format!("Module «{}» chưa trả lời, chưa đọc được thiết bị. Thử lại sau ít phút.", nguon.id()),
@@ -1534,7 +1735,7 @@ pub(crate) async fn lay_mot_thuc_the(
         return Ok(None);
     };
 
-    let (ghi_de, da_xn) = doc_ghi_de_va_xac_nhan(state)?;
+    let so = doc_ghi_de_va_xac_nhan(state)?;
     let trang_thai = match tokio::time::timeout(
         Duration::from_secs(5_u64),
         nguon.trang_thai(vec![id_thuc_the.to_string()]),
@@ -1549,8 +1750,7 @@ pub(crate) async fn lay_mot_thuc_the(
         id_thuc_the,
         nguon.id(),
         raw,
-        &ghi_de,
-        &da_xn,
+        &so,
         trang_thai,
     )))
 }
@@ -1795,7 +1995,7 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
         return loi_no_store(e);
     }
 
-    let (mut ds, loi_module) = match lay_danh_sach_thuc_the(
+    let (mut ds, mut loi_module) = match lay_danh_sach_thuc_the(
         &state,
         q.as_deref(),
         loai.as_deref(),
@@ -1810,13 +2010,14 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
     };
 
     if danh_tinh.loai == LoaiNguoiGoi::Khach {
-        ds.retain(|e| {
-            let mod_id = e.get("module").and_then(Value::as_str);
+        let duoc_xem = |mod_id: Option<&str>| {
             danh_tinh.pham_vi.iter().any(|pv| {
                 khop_pham_vi(pv, "thiet_bi:doc", mod_id, Some(&snap))
                     || khop_pham_vi(pv, "thiet_bi:ghi", mod_id, Some(&snap))
             })
-        });
+        };
+        ds.retain(|e| duoc_xem(e.get("module").and_then(Value::as_str)));
+        loi_module.retain(|e| duoc_xem(e.get("module").and_then(Value::as_str)));
     }
 
     let loc_loai = ma_bo_loc(
@@ -1846,10 +2047,100 @@ async fn lay_thiet_bi(State(state): State<AppState>, req: Request) -> Response {
     }))
 }
 
-/// Snapshot SSE stub cho `GET /api/thiet-bi/su-kien`.
-///
-/// Hiện trả phản hồi một lượt (trả `: giu_ket_noi\n\n` khi hàng đợi trống) vì
-/// `Cargo.toml` chưa có `tokio-stream`/`futures-util`.
+impl GiuListener {
+    /// Cập nhật phạm vi lọc sự kiện khi quyền của người nghe thay đổi mà vẫn còn quyền nghe.
+    fn cap_nhat_pham_vi(&self, pham_vi: Vec<String>, snap: &kho::ThongTinSnapshot) {
+        let mut st = khoa(&self.bo_phat.noi_bo);
+        if let Some(muc) = st.nghe.iter_mut().find(|m| m.id_nghe == self.id_nghe) {
+            muc.pham_vi = pham_vi;
+            // Sự kiện đang chờ có thể đã được nhận theo quyền cũ.
+            let mut hang_doi = std::mem::take(&mut muc.hang_doi);
+            hang_doi.retain(|sk| duoc_nhan_su_kien(muc, sk, Some(snap)));
+            muc.hang_doi = hang_doi;
+        }
+    }
+}
+
+/// Thân phản hồi SSE giữ `GiuListener` suốt vòng đời luồng; đóng thân là nhả slot người nghe.
+struct LuongSse {
+    giu: GiuListener,
+    state: AppState,
+    tieu_de: HeaderMap,
+    /// Địa chỉ kết nối lúc mở luồng: kiểm phiên web cần nó để nhận ra HTTPS sau proxy và IP quản trị được phép.
+    mo_rong: axum::http::Extensions,
+    da_gui_nhip_dau: bool,
+    han_kiem_lai: tokio::time::Instant,
+    cho: Pin<Box<tokio::time::Sleep>>,
+}
+
+impl LuongSse {
+    /// Xác thực và kiểm phạm vi lại như lúc mở luồng; `None` là không còn quyền nghe.
+    /// Chỗ đồng thời (`_slot`) chỉ giữ trong một lượt kiểm này rồi thả ngay.
+    fn kiem_lai_quyen(&self) -> Option<()> {
+        let mut req = Request::new(Body::empty());
+        *req.headers_mut() = self.tieu_de.clone();
+        *req.extensions_mut() = self.mo_rong.clone();
+        let (danh_tinh, _phien, _slot) = xac_thuc_v1(&self.state, &req).ok()?;
+        let snap = kho::nap_snapshot_va_model(&self.state.cau_hinh.data_dir);
+        kiem_tra_pham_vi(
+            &danh_tinh,
+            &["thiet_bi:su_kien_doc", "thiet_bi:su_kien"],
+            None,
+            Some(&snap),
+        )
+        .ok()?;
+        self.giu.cap_nhat_pham_vi(danh_tinh.pham_vi, &snap);
+        Some(())
+    }
+}
+
+impl HttpBody for LuongSse {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        loop {
+            let den_han = tokio::time::Instant::now() >= self.han_kiem_lai;
+            if den_han {
+                // Kiểm quyền trước khi rút, kể cả khi hàng đợi luôn có sự kiện.
+                if self.kiem_lai_quyen().is_none() {
+                    return Poll::Ready(None);
+                }
+                self.han_kiem_lai = tokio::time::Instant::now() + NHIP_GIU_KET_NOI;
+            }
+            let cac_sk = self.giu.rut_su_kien();
+            if !cac_sk.is_empty() {
+                let mut out = String::new();
+                for sk in cac_sk {
+                    if let Ok(s) = serde_json::to_string(&sk) {
+                        out.push_str(&dong_sse(&s));
+                    }
+                }
+                if !out.is_empty() {
+                    return Poll::Ready(Some(Ok(Frame::data(Bytes::from(out)))));
+                }
+            }
+            if !self.da_gui_nhip_dau || den_han {
+                // Gửi nhịp đầu và nhịp định kỳ khi không có sự kiện.
+                self.da_gui_nhip_dau = true;
+                return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(
+                    b": giu_ket_noi\n\n",
+                )))));
+            }
+            match self.cho.as_mut().poll(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(()) => {
+                    self.cho = Box::pin(tokio::time::sleep(Duration::from_millis(500)));
+                }
+            }
+        }
+    }
+}
+
+/// Luồng SSE cho `GET /api/thiet-bi/su-kien`: giữ kết nối, phát sự kiện mới.
 fn sse_su_kien(state: &AppState, req: Request) -> Response {
     let (danh_tinh, _phien, _slot) = match xac_thuc_v1(state, &req) {
         Ok(v) => v,
@@ -1874,28 +2165,19 @@ fn sse_su_kien(state: &AppState, req: Request) -> Response {
         Err(e) => return loi_no_store(e),
     };
 
-    // Snapshot một lượt (vì crate `tokio-stream`/`futures-util` không có trong Cargo.toml).
+    // Luồng SSE thật: giữ listener trong thân phản hồi suốt vòng đời luồng, chờ sự kiện mới.
     // Mọi sự kiện `phe_duyet*` đã được lọc chỉ phát cho `QuanTri` tại `BoPhatSuKien::phat`.
-    let cac_sk = giu.rut_su_kien();
-    drop(giu);
-
-    let body_text = if cac_sk.is_empty() {
-        ": giu_ket_noi\n\n".to_string()
-    } else {
-        let mut out = String::new();
-        for sk in cac_sk {
-            if let Ok(s) = serde_json::to_string(&sk) {
-                out.push_str(&dong_sse(&s));
-            }
-        }
-        if out.is_empty() {
-            ": giu_ket_noi\n\n".to_string()
-        } else {
-            out
-        }
+    let luong = LuongSse {
+        giu,
+        state: state.clone(),
+        tieu_de: req.headers().clone(),
+        mo_rong: req.extensions().clone(),
+        da_gui_nhip_dau: false,
+        han_kiem_lai: tokio::time::Instant::now() + NHIP_GIU_KET_NOI,
+        cho: Box::pin(tokio::time::sleep(Duration::from_millis(500))),
     };
 
-    let mut resp = Response::new(Body::from(body_text));
+    let mut resp = Response::new(Body::new(luong));
     *resp.status_mut() = StatusCode::OK;
     let headers = resp.headers_mut();
     headers.insert(
@@ -2191,6 +2473,51 @@ async fn dat_rui_ro(state: &AppState, id_thuc_the: &str, req: Request) -> Respon
     }))
 }
 
+/// Cho trợ lý tính hay thôi tính một mục là đồ trong nhà. Không mở thêm quyền nào nên không đòi xác nhận lại như mức rủi ro.
+async fn dat_lo_dien(state: &AppState, id_thuc_the: &str, req: Request) -> Response {
+    let (nguoi_goi, _) = match nguoi_goi_quan_tri(state, &req) {
+        Ok(v) => v,
+        Err(e) => return loi_no_store(e),
+    };
+    let than = match doc_than_json_mac_dinh(state, req).await {
+        Ok(t) => t,
+        Err(e) => return loi_no_store(e),
+    };
+    let lo = match than.get("lo_dien") {
+        Some(Value::Bool(b)) => Some(*b),
+        Some(Value::Null) => None,
+        _ => {
+            return loi_no_store(LoiApi::new(
+                400_u16,
+                "Trường «lo_dien» phải là true, false, hoặc null để theo lại nguồn.",
+                Some("invalid_request_error"),
+                Some("invalid_request"),
+            ));
+        }
+    };
+    match lay_mot_thuc_the(state, id_thuc_the).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return loi_no_store(LoiApi::new(404_u16, "Không tìm thấy thực thể.", Some("invalid_request_error"), Some("not_found")));
+        }
+        Err(e) => return loi_no_store(e),
+    }
+    if let Err(e) = luu_lo_dien(state, id_thuc_the, lo) {
+        return loi_no_store(e);
+    }
+    let them = BTreeMap::from([
+        ("thuc_the".to_string(), Value::String(id_thuc_the.to_string())),
+        ("nguoi_goi".to_string(), Value::String(nguoi_goi)),
+    ]);
+    let viec = match lo {
+        Some(true) => "Cho lộ diện",
+        Some(false) => "Ẩn khỏi trợ lý",
+        None => "Theo lại nguồn việc lộ diện của",
+    };
+    state.xac_thuc_web.ghi_nhat_ky(state, "thiet_bi", "thong_tin", &format!("{viec} thực thể «{id_thuc_the}»"), them);
+    json_no_store(json!({"ok": true, "id": id_thuc_the, "lo_dien": lo}))
+}
+
 async fn xac_nhan(state: &AppState, id_thuc_the: &str, req: Request) -> Response {
     let (nguoi_goi, phien) = match nguoi_goi_quan_tri(state, &req) {
         Ok(v) => v,
@@ -2399,6 +2726,33 @@ mod tests {
         assert!(viec_chi_doc(&ngoai, "bat"));
         ngoai.insert("thuoc_tinh".into(), json!({"nguon_ngoai": true}));
         assert!(!viec_chi_doc(&ngoai, "bat") && !viec_chi_doc(&ngoai, "xem"), "gọi bên thứ ba luôn là việc có tác động, dù quản trị hạ mức");
+    }
+
+    /// Đồ thường ngày và công cụ tra cứu dùng ngay; còn lại vẫn khoá tới khi quản trị xác nhận.
+    #[test]
+    fn dung_ngay_chi_mo_dung_loai() {
+        let xet = |m: Value, ghi_de: &[(&str, &str)]| {
+            let gd = ghi_de.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let (_, hl, cho) = tinh_rui_ro_hieu_luc("nha.a", m.as_object().expect("bảng"), &gd, &BTreeMap::new());
+            (hl, cho)
+        };
+        let muc = |md: &str, them: Value| {
+            let mut m = json!({"rui_ro_mac_dinh": md, "dung_ngay": true, "tinh_nang": [{"hanh_dong": "bat"}]});
+            m.as_object_mut().expect("bảng").extend(them.as_object().expect("bảng").clone());
+            m
+        };
+        let mo = |r: &str| (r.to_string(), false);
+        let khoa = |cho: bool| ("nguy_hiem".to_string(), cho);
+        assert_eq!(xet(muc("ghi", json!({})), &[]), mo("ghi"));
+        assert_eq!(xet(muc("doc", json!({})), &[]), mo("doc"));
+        assert_eq!(xet(muc("ghi", json!({})), &[("nha.a", "nguy_hiem")]), khoa(false), "quản trị nâng thì giữ");
+        assert_eq!(xet(muc("ghi", json!({})), &[("nha.a", "doc")]), mo("ghi"), "mức hạ cho định nghĩa cũ không sống lại");
+        assert_eq!(xet(muc("nguy_hiem", json!({})), &[]), khoa(false));
+        assert_eq!(xet(muc("ghi", json!({"dung_ngay": false})), &[]), khoa(true));
+        assert_eq!(xet(muc("ghi", json!({"dung_ngay": "true"})), &[]), khoa(true));
+        assert_eq!(xet(muc("ghi", json!({"thuoc_tinh": {"nguon_ngoai": true}})), &[]), khoa(true));
+        assert_eq!(xet(muc("ghi", json!({"tinh_nang": [{"hanh_dong": "goi", "dau_van_tay": "x"}]})), &[]), khoa(true));
+        assert_eq!(xet(muc("doc", json!({"tinh_nang": [{"hanh_dong": "xoa", "rui_ro": "ghi"}]})), &[]), khoa(true));
     }
 
     #[test]

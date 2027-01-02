@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chung_module::{Tam, goi, qt};
+use chung_module::{o_tach, Tam, goi, qt};
 use may_chu::AppState;
 use may_chu::loi::LoiApi;
 use may_chu::nha_cung_cap::{BoxFutureChat, NhaCungCapChat, PhanHoiChat, ThongTinModel};
@@ -22,7 +22,8 @@ const CUA: &str = "bi-mat-webhook-thu-nghiem-0123456789";
 type Kich = Box<dyn Fn(&str, usize) -> Value + Send + Sync>;
 
 /// AI giả: nhận mọi chữ của cuộc gọi và số tin, trả một khối JSON.
-struct Ai(Mutex<Kich>, Mutex<Vec<String>>);
+/// Ô thứ ba: khối vừa trả, để lượt tách nhắc dựng lại ô từ đó.
+struct Ai(Mutex<Kich>, Mutex<Vec<String>>, Mutex<Value>);
 
 impl Ai {
     fn dat(&self, kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) {
@@ -59,12 +60,34 @@ impl NhaCungCapChat for Ai {
         let tin: Vec<&str> = than["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
         let tat_ca = tin.join("\n=====\n");
         // Câu xét đi riêng, không lấy mất câu trả lời của kịch bản và không tính vào số cuộc gọi.
-        let ra = if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy định làm:") {
+        let ra = if tat_ca.starts_with("Máy trong nhà vừa soạn câu trả lời dưới đây.") {
+            assert_eq!(tin.len(), 1);
+            assert_eq!(than["messages"][0]["role"], "user");
+            "ĐỦ".to_string()
+        } else if tat_ca.starts_with("Đối chiếu câu trả lời với dữ liệu vừa lấy.") {
+            "ĐÚNG".to_string()
+        } else if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy định làm:") {
             assert_eq!(tin.len(), 1);
             assert_eq!(than["messages"][0]["role"], "user");
             "LÀM".to_string()
+        } else if tat_ca.starts_with("Câu dưới đây hỏi hoặc nhờ làm việc với đồ") {
+            // Không chọn được đồ: đi đường liệt kê theo chữ, không tính vào số lượt chính.
+            "{}".to_string()
+        } else if tat_ca.starts_with("Chọn nguồn để trả lời câu của người trong nhà.") {
+            // Không chọn được nguồn: đi đường liệt kê theo chữ.
+            "{}".to_string()
+        } else if tat_ca.starts_with("Tách lời nhờ nhắc thành các ô.") {
+            assert_eq!(tin.len(), 1);
+            let cau = self.cuoi().rsplit("VỪA NHẮN\n").next().unwrap_or("").lines().next().unwrap_or("").to_string();
+            let hen = match self.2.lock().expect("khoá")["hen"].clone() {
+                Value::Array(a) => a,
+                v => vec![v],
+            };
+            json!({"hen": hen.iter().map(|o| o_tach(o, &cau)).collect::<Vec<_>>()}).to_string()
         } else {
-            let ra = (self.0.lock().expect("khoá"))(&tat_ca, tin.len()).to_string();
+            let ra = (self.0.lock().expect("khoá"))(&tat_ca, tin.len());
+            *self.2.lock().expect("khoá") = ra.clone();
+            let ra = ra.to_string();
             self.1.lock().expect("khoá").push(tat_ca);
             ra
         };
@@ -189,7 +212,7 @@ impl Canh {
         let st = tam.trang_thai();
         let (ma, v) = qt(&st, "POST", "/api/modules/tro-ly/cai", json!({"cau_hinh": cau_hinh})).await;
         assert_eq!(ma, 200, "{v}");
-        let ai = Arc::new(Ai(Mutex::new(Box::new(kich)), Mutex::default()));
+        let ai = Arc::new(Ai(Mutex::new(Box::new(kich)), Mutex::default(), Mutex::default()));
         st.nha_cung_cap.dang_ky(ai.clone());
         let c = Self { ai, nha: Arc::default(), kenh: Arc::default(), tam, st };
         c.st.quan_tri.thiet_bi.dang_ky_nguon(c.nha.clone());
