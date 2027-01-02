@@ -164,6 +164,23 @@ struct KetQuaGui {
     con_cho: usize,
     loi: Option<String>,
     het_hieu_luc: bool,
+    /// Số mục vừa bỏ vì gửi lại đủ số lần mà vẫn không xác minh được kết quả.
+    da_bo_khong_xac_minh: usize,
+}
+
+/// Kết quả «gửi ngay» nói rõ cả số mục vừa bỏ, kẻo trông như hàng trống.
+fn ket_qua_gui_ngay(kq: KetQuaGui) -> Result<Value, String> {
+    let bo = kq.da_bo_khong_xac_minh;
+    match (kq.da_gui, kq.loi) {
+        (so, None) => Ok(json!({"ok": true, "da_gui": so, "da_bo_khong_xac_minh": bo})),
+        (so, Some(e)) if bo > 0 => Err(format!(
+            "Đã gửi {so} mục, đã bỏ {bo} mục vì không xác minh được, còn {} mục trong hàng chờ. Lỗi: {}.",
+            kq.con_cho,
+            e.trim_end_matches('.')
+        )),
+        (0, Some(e)) => Err(format!("Chưa gửi được, tin vẫn giữ lại: {}.", e.trim_end_matches('.'))),
+        (so, Some(e)) => Err(format!("Đã gửi {so} mục, còn {} mục trong hàng chờ. Lỗi: {}.", kq.con_cho, e.trim_end_matches('.'))),
+    }
 }
 
 impl Than {
@@ -206,11 +223,12 @@ impl Than {
         let khoa = self.khoa_nguon(ten);
         let giu = khoa.lock().await;
         let (mut so, mut con) = (0, 0);
+        let bo = std::sync::atomic::AtomicUsize::new(0);
         let ket = |da_gui, mut con_cho, loi: Option<String>, het_hieu_luc| {
             if loi.is_some() && let Ok(k) = self.kho.doc() {
                 con_cho = k.get(ten).map_or(0, |n| n.cho.len());
             }
-            KetQuaGui { da_gui, con_cho, loi, het_hieu_luc }
+            KetQuaGui { da_gui, con_cho, loi, het_hieu_luc, da_bo_khong_xac_minh: bo.load(Ordering::Relaxed) }
         };
         // Đối soát lô cũ trước khi xét lịch hay chia lại hàng đã bị cắt.
         let cu = match self.kho.doc() {
@@ -243,6 +261,7 @@ impl Than {
                         if let Err(e) = self.hoan_tat(ten, &lo, &mut con) {
                             return ket(0, con, Some(e), false);
                         }
+                        bo.fetch_add(lo.id_muc.len(), Ordering::Relaxed);
                     }
                     Ok(Some(false)) => {
                         if let Err(e) = self.kho.sua(|k| {
@@ -323,6 +342,7 @@ impl Than {
                             if let Err(e) = self.hoan_tat(ten, lo, &mut con) {
                                 return ket(so, con, Some(e), false);
                             }
+                            bo.fetch_add(lo.id_muc.len(), Ordering::Relaxed);
                             continue;
                         }
                         _ => return ket(so, con, Some("Chưa xác minh được kết quả gửi lô trước.".into()), false),
@@ -547,12 +567,7 @@ impl Than {
             ("tin_tuc", "dat_gio") => self.dat_gio(chu("ban_tin"), chu("gio")).await,
             ("tin_tuc", "gui_ngay") => {
                 let ten = sach(chu("ban_tin"), 60);
-                let kq = self.gui(&ten, None).await;
-                match (kq.da_gui, kq.loi) {
-                    (so, None) => Ok(json!({"ok": true, "da_gui": so})),
-                    (0, Some(e)) => Err(format!("Chưa gửi được, tin vẫn giữ lại: {}.", e.trim_end_matches('.'))),
-                    (so, Some(e)) => Err(format!("Đã gửi {so} mục, còn {} mục trong hàng chờ. Lỗi: {}.", kq.con_cho, e.trim_end_matches('.'))),
-                }
+                ket_qua_gui_ngay(self.gui(&ten, None).await)
             }
             ("tin_tuc", "danh_sach") => {
                 let mot = |(ten, n): (String, Nguon)| {
@@ -723,5 +738,11 @@ mod tests {
         // Mục đã bị dọn khỏi hàng từ trước thì không xoá oan mục giống hệt còn lại.
         bo_khoi_hang(&mut cho, &["b".to_string()]);
         assert_eq!(cho.len(), 2);
+    }
+
+    #[test]
+    fn gui_ngay_noi_ro_so_muc_bo_vi_khong_xac_minh_duoc() {
+        let kq = KetQuaGui { da_gui: 0, con_cho: 0, loi: None, het_hieu_luc: false, da_bo_khong_xac_minh: 2 };
+        assert_eq!(ket_qua_gui_ngay(kq).unwrap(), json!({"ok": true, "da_gui": 0, "da_bo_khong_xac_minh": 2}));
     }
 }

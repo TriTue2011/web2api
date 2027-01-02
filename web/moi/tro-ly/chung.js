@@ -7,7 +7,7 @@ const aiNgoai = new Set();
 export const laAiNha = (id) => aiNha.has(id);
 // Lượt cũ có được gửi sang AI ngoài không: có dấu lúc hỏi thì theo dấu; không có thì chỉ model máy chủ đang kê là ở ngoài mới được.
 // Model trong nhà đã tắt hay đổi tên không còn trong danh sách nên vẫn là riêng tư.
-export const laRiengTu = (t) => t.riengTu === true || !aiNgoai.has(t.model);
+export const laRiengTu = (t) => (typeof t.riengTu === 'boolean' ? t.riengTu : !aiNgoai.has(t.model));
 function ganAiNha(ds) {
   aiNha.clear(); aiNgoai.clear();
   for (const m of ds) (m.trong_nha === true ? aiNha : aiNgoai).add(m.id);

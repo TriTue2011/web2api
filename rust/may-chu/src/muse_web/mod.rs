@@ -268,12 +268,25 @@ fn nho_su_kien(lich_su: &mut Value, moc: u64, nho: &mut Vec<Value>) {
     // Tệp có thể mang cùng mã với tin của nó.
     let cung = |a: &Value, b: &Value| a["event_name"] == b["event_name"] && ma_tin(a) == ma_tin(b);
     let thay: Vec<Value> = tin_sau_moc(lich_su, moc).cloned().collect();
+    // Muse cập nhật tin cũ tại chỗ với `seq` mới: giữ `seq` lần đầu thấy để xét thứ tự, kẻo tệp của lượt trước
+    // bị gán cho lượt này vì tin của nó nhảy qua tệp và qua tin của lượt này.
+    let dau: Vec<((String, String), u64)> =
+        nho.iter().map(|n| ((n["event_name"].as_str().unwrap_or_default().to_string(), ma_tin(n)), so_thu_tu(n))).collect();
     if let Some(ds) = lich_su["chat_events"].as_array_mut() {
+        for sk in ds.iter_mut() {
+            if let Some((_, seq)) = dau.iter().find(|(k, _)| k.0 == sk["event_name"].as_str().unwrap_or_default() && k.1 == ma_tin(sk)) {
+                sk["seq"] = json!(seq);
+            }
+        }
         ds.splice(0..0, nho.iter().filter(|n| !thay.iter().any(|t| cung(t, n))).cloned());
     }
     for t in thay {
         match nho.iter_mut().find(|n| cung(n, &t)) {
-            Some(n) => *n = t,
+            Some(n) => {
+                let seq = so_thu_tu(n);
+                *n = t;
+                n["seq"] = json!(seq);
+            }
             None => nho.push(t),
         }
     }
@@ -310,6 +323,67 @@ fn cua_luot<'a>(lich_su: &'a Value, moc: u64, cu: &'a HashSet<String>, ca_lam_sa
                 Loai::TuDay | Loai::La => false,
             }
     })
+}
+
+/// Câu trả lời thẳng có chữ thật; câu thẳng rỗng giao trợ lý phụ chưa phải là đã trả lời.
+fn thang_co_chu(lich_su: &Value, moc: u64, cu: &HashSet<String>) -> bool {
+    tin_tra_loi(lich_su, moc, cu, false).any(|sk| {
+        [&sk["payload"]["display_text"], &sk["payload"]["content"]].into_iter().filter_map(Value::as_str).any(|s| !s.is_empty())
+    })
+}
+
+fn la_lam_sau(sk: &Value, lich_su: &Value, moc: u64, cu: &HashSet<String>, chay: &HashSet<&str>) -> bool {
+    sk["event_name"] != "message.user"
+        && !cua_loi_truoc(sk, cu)
+        && (if tep_cua(sk).is_some() { loai_tep(sk, lich_su, moc, chay, cu) } else { loai_tin(sk, chay) }) == Loai::LamSau
+}
+
+/// Kết quả làm sau chỉ nối được với lượt này khi mã liên kết thuộc lời nhắn của lượt, hoặc tin thẳng của lượt đã đứng
+/// trước nó (việc làm sau bắt đầu sau khi lời nhắn của lượt được nhận). Không có bằng chứng ấy thì có thể là kết quả
+/// muộn của người trước tới sau khi lượt này đã gửi.
+fn lam_sau_co_bang_chung(sk: &Value, lich_su: &Value, moc: u64, cu: &HashSet<String>) -> bool {
+    let chay = luot_chay(lich_su, moc);
+    let lien_ket = [&sk["reply_to_message_id"], &sk["payload"]["reply_to_message_id"], &sk["payload"]["metadata"]["root_message_execution_id"]]
+        .into_iter()
+        .any(|m| m.as_str().is_some_and(|m| chay.contains(m)));
+    lien_ket || tin_tra_loi(lich_su, moc, cu, false).any(|t| so_thu_tu(t) < so_thu_tu(sk))
+}
+
+fn co_lam_sau_nhan(lich_su: &Value, moc: u64, cu: &HashSet<String>) -> bool {
+    let chay = luot_chay(lich_su, moc);
+    tin_sau_moc(lich_su, moc).any(|sk| la_lam_sau(sk, lich_su, moc, cu, &chay) && lam_sau_co_bang_chung(sk, lich_su, moc, cu))
+}
+
+/// Kết quả làm sau là tin duy nhất của lượt (trợ lý phụ trả ở lượt chạy sau, không có câu thẳng nào): không có tin thẳng
+/// để nối, nhưng cũng không có câu trả lời nào khác, nên vẫn nhận sau quãng chờ như cũ. Có tin thẳng rồi thì chỉ nhận
+/// kết quả nối được với lượt này, kẻo kết quả muộn của người trước lọt vào.
+fn lam_sau_mot_minh(lich_su: &Value, moc: u64, cu: &HashSet<String>) -> bool {
+    let chay = luot_chay(lich_su, moc);
+    tin_tra_loi(lich_su, moc, cu, false).next().is_none()
+        && tin_sau_moc(lich_su, moc).any(|sk| la_lam_sau(sk, lich_su, moc, cu, &chay))
+}
+
+fn nhan_lam_sau(lich_su: &Value, moc: u64, cu: &HashSet<String>) -> bool {
+    co_lam_sau_nhan(lich_su, moc, cu) || lam_sau_mot_minh(lich_su, moc, cu)
+}
+
+/// Bỏ kết quả làm sau không nối được với lượt này khỏi bản lịch sử đem gom.
+fn loc_lam_sau(mut lich_su: Value, moc: u64, cu: &HashSet<String>) -> Value {
+    let chay = luot_chay(&lich_su, moc);
+    let bo: Vec<(String, String, u64)> = tin_sau_moc(&lich_su, moc)
+        .filter(|sk| la_lam_sau(sk, &lich_su, moc, cu, &chay) && !lam_sau_co_bang_chung(sk, &lich_su, moc, cu))
+        .map(|sk| (sk["event_name"].as_str().unwrap_or_default().to_string(), ma_tin(sk), so_thu_tu(sk)))
+        .collect();
+    if let Some(ds) = lich_su["chat_events"].as_array_mut() {
+        ds.retain(|sk| !bo.contains(&(sk["event_name"].as_str().unwrap_or_default().to_string(), ma_tin(sk), so_thu_tu(sk))));
+    }
+    lich_su
+}
+
+/// Chỉ lỗi tải tệp tạm thời mới thử lại; mã 5xx của POST gửi tin đọc được trong lúc tải tệp là lỗi của cả lượt,
+/// thử lại tải tệp sẽ làm mất nó.
+fn loi_tep_tam(e: &Hong) -> bool {
+    matches!(e, Hong::Ma(500..=599, buoc) if *buoc != "/chat/stream")
 }
 
 /// Khuôn các tin tới sau lời nhắn mà w2a không lấy được chữ, để biết Muse đổi cách trả lời. Chỉ có tên trường và dấu phân loại,
@@ -578,17 +652,26 @@ impl Luot {
             let xong_lien = match self.doc().await {
                 Ok(v) => {
                     loi_lien_tiep = 0;
-                    // Chỉ có kết quả làm sau mà chưa có câu trả lời thẳng: có thể là kết quả muộn của lời nhắn TRƯỚC. Câu trả lời
-                    // thẳng thường tới trong vài giây, nên đợi thêm `lang` rồi mới nhận.
-                    let co = |ca| tin_tra_loi(&v, self.moc, &self.cu, ca).next().is_some();
-                    // Đã từng thấy câu thẳng thì nhớ, dù nó có trôi khỏi cửa sổ lịch sử.
-                    self.da_thang |= co(false);
-                    self.lam_sau = if !self.da_thang && co(true) { self.lam_sau.or(Some(nay)) } else { None };
+                    // Chỉ nhận kết quả làm sau nối được với lượt này (xem `lam_sau_co_bang_chung`), và đợi thêm `lang`
+                    // rồi mới nhận. Câu thẳng rỗng giao trợ lý phụ không tính là đã trả lời; đã từng thấy câu thẳng có
+                    // chữ thì nhớ, dù nó có trôi khỏi cửa sổ lịch sử.
+                    let thang_chu = thang_co_chu(&v, self.moc, &self.cu);
+                    let thang_tep = cua_luot(&v, self.moc, &self.cu, false).any(|sk| tep_cua(sk).is_some());
+                    self.da_thang |= thang_chu || thang_tep;
+                    let mot_minh = lam_sau_mot_minh(&v, self.moc, &self.cu);
+                    let lam_sau_nhan = nhan_lam_sau(&v, self.moc, &self.cu);
+                    self.lam_sau = if !self.da_thang && lam_sau_nhan { self.lam_sau.or(Some(nay)) } else { None };
                     let ca = self.lam_sau.is_some_and(|l| nay - l >= self.nhip.lang);
+                    let la = tin_chua_nhan(&v, self.moc, &self.cu);
+                    if !la.is_empty() {
+                        self.chua_nhan = la;
+                    }
+                    // Chỉ lọc kết quả làm sau không nối được khi đã có tin thẳng; kết quả một mình thì giữ để gom.
+                    let v = if mot_minh { v } else { loc_lam_sau(v, self.moc, &self.cu) };
                     gom_tra_loi(&v, self.moc, &self.cu, ca, &mut self.biet);
                     match self.gom_tep(&v, ca).await {
                         Ok(()) => {}
-                        Err(Hong::Ma(500..=599, _)) if loi_tep < 2 => {
+                        Err(e) if loi_tep_tam(&e) && loi_tep < 2 => {
                             loi_tep += 1;
                             self.xong_truoc = false;
                             continue;
@@ -598,11 +681,9 @@ impl Luot {
                     let xong = tat_ca_xong(&v, self.moc, &self.cu, ca);
                     let lien = xong && self.xong_truoc;
                     self.xong_truoc = xong;
-                    self.rong = if xong && self.biet.is_empty() { self.rong.or(Some(nay)) } else { None };
-                    let la = tin_chua_nhan(&v, self.moc, &self.cu);
-                    if !la.is_empty() {
-                        self.chua_nhan = la;
-                    }
+                    // Chỉ chờ kết quả làm sau hợp lệ chưa tới lúc nhận; tin đã xong mà không có chữ và không có kết
+                    // quả như vậy thì kết luận trả lời rỗng sau quãng chờ, không chờ tới hết hạn.
+                    self.rong = if xong && self.biet.is_empty() && !(lam_sau_nhan && !ca) { self.rong.or(Some(nay)) } else { None };
                     if self.rong.is_some_and(|l| nay - l >= self.nhip.lang) {
                         *self.giu = None;
                         // Câu trả lời thẳng có ô chữ mà trống thì đúng là Muse không viết gì, dù trong khung còn tin lạ khác.
@@ -956,7 +1037,8 @@ impl MuseWeb {
             nhip: self.nhip,
             moc,
             cu,
-            da_thay: Vec::new(),
+            // Nhớ cả tin trước mốc để giữ `seq` lần đầu thấy của chúng (xem `nho_su_kien`).
+            da_thay: truoc["chat_events"].as_array().cloned().unwrap_or_default(),
             biet: BTreeMap::new(),
             da_phat: String::new(),
             chu_cuoi: None,
@@ -1275,6 +1357,62 @@ mod tests {
             su_kien(14, "message.assistant", "lam-sau", "w2a"),
         ]});
         assert_eq!(cua_luot(&v, 10, &cu, true).map(so_thu_tu).collect::<Vec<_>>(), [14], "cả tệp đi liền sau câu ấy cũng bỏ");
+    }
+
+    #[test]
+    fn lam_sau_khong_noi_duoc_voi_luot_nay_thi_bo() {
+        let khong = HashSet::new();
+        let loi = su_kien(11, "message.user", "a", "w2a");
+        let muon = su_kien(12, "message.assistant", "lam-sau", "w2a");
+        let v = json!({"chat_events": [loi.clone(), muon.clone()]});
+        assert!(!co_lam_sau_nhan(&v, 10, &khong), "kết quả làm sau không mã liên kết và chưa có tin thẳng của lượt này");
+        assert_eq!(loc_lam_sau(v, 10, &khong)["chat_events"].as_array().unwrap().len(), 1);
+        // Câu thẳng rỗng giao việc đứng trước kết quả làm sau: nối được, và câu rỗng không tính là đã trả lời.
+        let mut giao = su_kien(12, "message.assistant", "a", "w2a");
+        giao["payload"]["display_text"] = json!("");
+        let v = json!({"chat_events": [loi.clone(), giao, su_kien(13, "message.assistant", "lam-sau", "w2a")]});
+        assert!(!thang_co_chu(&v, 10, &khong));
+        assert!(co_lam_sau_nhan(&v, 10, &khong));
+        // Kết quả muộn đứng trước câu giao việc của lượt này vẫn bị bỏ, kết quả sau câu giao việc thì giữ.
+        let mut giao = su_kien(13, "message.assistant", "a", "w2a");
+        giao["payload"]["display_text"] = json!("");
+        let v = json!({"chat_events": [loi, giao, su_kien(14, "message.assistant", "lam-sau", "w2a"), muon]});
+        let v = loc_lam_sau(v, 10, &khong);
+        assert_eq!(v["chat_events"].as_array().unwrap().iter().map(so_thu_tu).collect::<Vec<_>>(), [11, 13, 14]);
+    }
+
+    #[test]
+    fn lam_sau_mot_minh_van_nhan_duoc() {
+        let khong = HashSet::new();
+        let loi = su_kien(11, "message.user", "a", "w2a");
+        let muon = su_kien(12, "message.assistant", "lam-sau", "w2a");
+        // Không có câu thẳng nào: kết quả trợ lý phụ là câu trả lời duy nhất của lượt.
+        let v = json!({"chat_events": [loi.clone(), muon.clone()]});
+        assert!(nhan_lam_sau(&v, 10, &khong));
+        // Đã có câu thẳng đứng sau kết quả ấy thì nó không nối được với lượt này nữa.
+        let mut giao = su_kien(13, "message.assistant", "a", "w2a");
+        giao["payload"]["display_text"] = json!("");
+        let v = json!({"chat_events": [loi, muon, giao]});
+        assert!(!nhan_lam_sau(&v, 10, &khong));
+    }
+
+    #[test]
+    fn tin_cap_nhat_tai_cho_giu_seq_lan_dau_thay() {
+        let khong = HashSet::new();
+        let mut nho = vec![su_kien(9, "message.assistant", "lam-sau", "w2a")];
+        let mut cap_nhat = su_kien(14, "message.assistant", "lam-sau", "w2a");
+        cap_nhat["payload"]["message_id"] = json!("m9");
+        let mut v = json!({"chat_events": [su_kien(11, "message.user", "a", "w2a"), su_kien(12, "delta.presentation", "", ""), cap_nhat]});
+        nho_su_kien(&mut v, 10, &mut nho);
+        assert_eq!(nho[0]["seq"], 9);
+        assert_eq!(cua_luot(&v, 10, &khong, true).map(so_thu_tu).collect::<Vec<_>>(), [0_u64; 0], "tệp của tin trước mốc không bị gán cho lượt này");
+    }
+
+    #[test]
+    fn loi_5xx_cua_post_gui_tin_khong_phai_loi_tai_tep() {
+        assert!(!loi_tep_tam(&Hong::Ma(503, "/chat/stream")));
+        assert!(loi_tep_tam(&Hong::Ma(503, "máy ảo")));
+        assert!(!loi_tep_tam(&Hong::Ma(404, "máy ảo")));
     }
 
     #[test]

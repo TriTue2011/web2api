@@ -100,7 +100,8 @@ fn doc_dich(v: Option<&Value>, bots: &[Bot]) -> Result<Vec<Dich>, String> {
         if id.is_empty() || chat_id.is_empty() {
             return Err(format!("Đích thứ {} thiếu «id» hoặc «chat_id».", i + 1));
         }
-        // Số JSON là chỉ số; chuỗi số trùng tên bot khác chỉ số thì mơ hồ, từ chối.
+        // Số JSON luôn là số thứ tự 0, 1, 2… như bản cũ; chuỗi là tên bot, trùng cả
+        // tên lẫn thứ tự thì tên thắng, không có tên ấy mới hiểu chuỗi là số thứ tự.
         let bot = if muc["bot"].is_number() {
             ten_bot.parse::<usize>().ok().filter(|n| *n < bots.len())
         } else {
@@ -109,9 +110,6 @@ fn doc_dich(v: Option<&Value>, bots: &[Bot]) -> Result<Vec<Dich>, String> {
             }
             let theo_ten = bots.iter().position(|b| b.ten == ten_bot);
             let theo_so = ten_bot.parse::<usize>().ok().filter(|n| *n < bots.len());
-            if let (Some(t), Some(n)) = (theo_ten, theo_so) && t != n {
-                return Err(format!("Đích «{id}» nêu bot «{ten_bot}» vừa là tên một bot vừa là số thứ tự bot khác; hãy đổi tên bot hoặc nêu số không kèm ngoặc kép."));
-            }
             theo_ten.or(theo_so)
         }
         .ok_or_else(|| format!("Đích «{id}» phải nêu «bot» là tên bot hoặc số thứ tự 0, 1, 2…"))?;
@@ -122,6 +120,29 @@ fn doc_dich(v: Option<&Value>, bots: &[Bot]) -> Result<Vec<Dich>, String> {
         ra.push(Dich { id, ten, chat_id, bot });
     }
     Ok(ra)
+}
+
+#[cfg(test)]
+mod kiem_doc_dich {
+    use super::*;
+
+    #[test]
+    fn so_la_thu_tu_chuoi_la_ten_bot() {
+        let bots = vec![
+            Bot { ten: "1".into(), token: "token-gia-1".into() },
+            Bot { ten: "2".into(), token: "token-gia-2".into() },
+        ];
+        let dich = doc_dich(
+            Some(&json!([
+                {"id": "a", "chat_id": "chat-a", "bot": "1"},
+                {"id": "b", "chat_id": "chat-b", "bot": 1},
+            ])),
+            &bots,
+        )
+        .expect("đích hợp lệ");
+        assert_eq!(dich[0].bot, 0, "chuỗi «1» là tên bot đầu tiên, tên thắng thứ tự");
+        assert_eq!(dich[1].bot, 1, "số 1 là số thứ tự như bản cũ");
+    }
 }
 
 impl ZaloBot {

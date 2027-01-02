@@ -417,6 +417,7 @@ impl So {
             return;
         }
         if let Some(tep) = &self.tep_chu_ma {
+            let du_phong = moi.clone();
             match tep.sua(|ds| {
                 for (ma, nguon) in moi {
                     ds.entry(ma).or_insert(nguon);
@@ -424,7 +425,13 @@ impl So {
                 ds.clone()
             }) {
                 Ok(ds) => self.chu_ma = ds,
-                Err(_) => tracing::warn!("Chưa lưu được nguồn sở hữu mã MQTT."),
+                Err(_) => {
+                    // Kho không ghi được: giữ chủ mã trong bộ nhớ để thiết bị tên duy nhất vẫn giữ mã cũ, không thêm hậu tố.
+                    for (ma, nguon) in du_phong {
+                        self.chu_ma.entry(ma).or_insert(nguon);
+                    }
+                    tracing::warn!("Chưa lưu được nguồn sở hữu mã MQTT.");
+                }
             }
         } else {
             self.chu_ma.extend(moi);
@@ -432,11 +439,15 @@ impl So {
     }
 }
 
-/// Chỉ tin khả dụng đã nhận trong phiên hiện tại.
+/// Chỉ đúng khi đã biết thiết bị còn nối trong phiên này; «chưa rõ» không phải còn sống.
 fn con_song(t: &ThucThe, so: &So) -> bool {
-    let mut da_nhan = t.san_sang.iter().map(|s| so.gia_tri.get(&s.doc.chu_de).is_some_and(|v| v.3 == so.phien));
-    let du = t.san_sang.is_empty() || if t.che_do == "all" { da_nhan.all(|x| x) } else { da_nhan.any(|x| x) };
-    du && san_sang(t, so)
+    san_sang(t, so)
+}
+
+/// Cổng điều khiển: nối lại mà chưa rõ khả dụng vẫn cho điều khiển,
+/// chỉ chặn khi phiên này đã có tin báo mất kết nối.
+fn cho_dieu_khien(t: &ThucThe, so: &So) -> bool {
+    kha_dung(t, so) != KhaDung::Mat
 }
 
 struct Mqtt {
@@ -759,7 +770,7 @@ impl Mqtt {
         };
         let gui = {
             let so = khoa(&self.so);
-            if !con_song(&t, &so) {
+            if !cho_dieu_khien(&t, &so) {
                 return Err("Thiết bị đang mất kết nối.".into());
             }
             so.gui.clone().ok_or("Đang mất kết nối với máy chủ MQTT.")?
@@ -832,21 +843,51 @@ fn ma_goi_khong_de_len_lenh_dang_cho() {
     assert_eq!(ma_goi_tiep(u16::MAX, &HashMap::new()), Some(3));
 }
 
-/// Thiết bị còn nối không. Chưa nghe gì về việc này thì coi là còn.
-fn san_sang(t: &ThucThe, so: &So) -> bool {
+/// Khả dụng của thiết bị trong phiên hiện tại.
+#[derive(Clone, Copy, PartialEq)]
+enum KhaDung {
+    Con,
+    Mat,
+    ChuaRo,
+}
+
+/// Xét khả dụng chỉ bằng tin của phiên hiện tại; không có chủ đề khả dụng thì giữ hành vi cũ là còn.
+fn kha_dung(t: &ThucThe, so: &So) -> KhaDung {
+    if t.san_sang.is_empty() {
+        return KhaDung::Con;
+    }
     let mut ds: Vec<(u64, bool)> = Vec::new();
     for s in &t.san_sang {
         let Some(v) = so.gia_tri.get(&s.doc.chu_de) else { continue };
+        // Tin của phiên trước không còn chứng minh được gì sau khi nối lại.
+        if v.3 != so.phien {
+            continue;
+        }
         let Some(g) = tinh_gia_tri(&v.0, s.doc.mau.as_deref()) else { continue };
         if g == s.co || g == s.khong {
             ds.push((v.2, g == s.co));
         }
     }
     match t.che_do.as_str() {
-        "all" => ds.iter().all(|d| d.1),
-        "any" => ds.is_empty() || ds.iter().any(|d| d.1),
-        _ => ds.iter().max().is_none_or(|d| d.1),
+        // Một tin mất là mất; đủ mọi tin còn mới là còn, thiếu tin là chưa rõ.
+        "all" if ds.iter().any(|d| !d.1) => KhaDung::Mat,
+        "all" if ds.len() == t.san_sang.len() => KhaDung::Con,
+        // Một tin còn là còn; đủ mọi tin mất mới là mất, thiếu tin là chưa rõ.
+        "any" if ds.iter().any(|d| d.1) => KhaDung::Con,
+        "any" if ds.len() == t.san_sang.len() => KhaDung::Mat,
+        "all" | "any" => KhaDung::ChuaRo,
+        // Chế độ còn lại lấy tin mới nhất trong phiên; chưa có tin là chưa rõ.
+        _ => match ds.iter().max() {
+            Some(d) if d.1 => KhaDung::Con,
+            Some(_) => KhaDung::Mat,
+            None => KhaDung::ChuaRo,
+        },
     }
+}
+
+/// Thiết bị đã biết còn nối không; chưa rõ thì chưa coi là còn.
+fn san_sang(t: &ThucThe, so: &So) -> bool {
+    kha_dung(t, so) == KhaDung::Con
 }
 
 /// Chữ gửi đi. Lõi đã kiểm theo lược đồ; kiểm lại vì bản khai có thể đổi giữa lúc xin và lúc được duyệt.
@@ -1036,6 +1077,60 @@ mod tests {
             assert!(doc_ban_khai("homeassistant/sensor/a/config", hong.as_bytes()).is_empty());
         }
         assert!(doc_ban_khai("homeassistant/config", b"{}").is_empty());
+    }
+
+    #[test]
+    fn noi_lai_chua_ro_kha_dung_van_dieu_khien_duoc() {
+        let ds = khai("homeassistant/switch/a/config", json!({"name": "Ổ 1", "cmd_t": "nha/o1/cmd", "stat_t": "nha/o1/stat",
+            "avty_t": "nha/o1/lwt", "dev": {"name": "Ổ cắm bếp"}}));
+        let t = &ds[0].1;
+        // Phiên mới, thiết bị chỉ phát tin khả dụng không lưu giữ nên chưa nghe lại:
+        // chưa rõ nên chưa coi là còn sống, nhưng cổng điều khiển vẫn mở.
+        let mut so = So { phien: 2, ..So::default() };
+        assert!(!con_song(t, &so));
+        assert!(cho_dieu_khien(t, &so));
+        // Tin báo mất của phiên trước cũng không chứng minh được gì cho phiên này.
+        so.gia_tri.insert("nha/o1/lwt".into(), ("offline".into(), 0, 1, 1));
+        assert!(!con_song(t, &so));
+        assert!(cho_dieu_khien(t, &so));
+        // Chỉ tin báo mất trong chính phiên này mới đóng cổng điều khiển.
+        so.gia_tri.insert("nha/o1/lwt".into(), ("offline".into(), 0, 2, 2));
+        assert!(!con_song(t, &so));
+        assert!(!cho_dieu_khien(t, &so));
+        // Tin còn trong phiên này thì mới coi là còn sống.
+        so.gia_tri.insert("nha/o1/lwt".into(), ("online".into(), 0, 3, 2));
+        assert!(con_song(t, &so));
+        assert!(cho_dieu_khien(t, &so));
+    }
+
+    #[test]
+    fn kho_khong_ghi_duoc_thiet_bi_ten_duy_nhat_giu_ma_cu() {
+        let ds = khai("homeassistant/switch/a/config", json!({"name": "Ổ 1", "cmd_t": "nha/o1/cmd", "stat_t": "nha/o1/stat",
+            "dev": {"name": "Ổ cắm bếp"}}));
+        let (ma, t) = ds.into_iter().next().unwrap();
+        // Đường kho là một thư mục: đọc/ghi sổ chủ mã đều hỏng.
+        let goc = std::env::temp_dir().join(format!("mqtt-chu-ma-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&goc);
+        std::fs::create_dir_all(&goc).unwrap();
+        let m = Mqtt {
+            id: "thu".into(),
+            tien_to: "mqtt".into(),
+            may: "localhost".into(),
+            cong: 1883,
+            user: String::new(),
+            mat_khau: String::new(),
+            dieu_khien: false,
+            cho_phep_loopback: false,
+            so: Mutex::new(So {
+                khai: BTreeMap::from([(("homeassistant/switch/a/config".to_string(), ma), Arc::new(t))]),
+                tep_chu_ma: Some(KhoTep::moi(goc.clone())),
+                ..So::default()
+            }),
+        };
+        let danh_sach = m.danh_sach();
+        assert_eq!(danh_sach.len(), 1);
+        assert_eq!(danh_sach[0].id, format!("mqtt.{}", ma_goc("Ổ cắm bếp", "Ổ 1")));
+        let _ = std::fs::remove_dir_all(goc);
     }
 
     #[test]
