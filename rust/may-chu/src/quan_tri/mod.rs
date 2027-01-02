@@ -220,7 +220,6 @@ async fn dat(state: &AppState, req: Request) -> Result<Value, LoiApi> {
     let nghe_gui = doc_o::<NguoiNghe>(&than, "nghe", |x: &NguoiNghe, n| x.kiem(n), nam)?;
     let bot_gui = doc_o::<VaiBot>(&than, "bot", |x: &VaiBot, n| x.kiem(n), nam)?;
     kiem_nguoi_ton_tai(state, &module, &nguoi_id)?;
-    let co_bot_gui = bot_gui.is_some();
     // Gộp trong khoá ghi của `sua_so`: trường không gửi giữ nguyên của bản ghi cũ, hai lần sửa không mất nhau.
     let (muc, nghe, bot, bang) = vai::sua_so(&state.cau_hinh.data_dir, |so| {
         let vi_tri = match so.nguoi.iter().position(|x| x.module == module && x.nguoi_id == nguoi_id) {
@@ -238,16 +237,11 @@ async fn dat(state: &AppState, req: Request) -> Result<Value, LoiApi> {
         };
         let bang = vai::bang_tu_so(so);
         // Xem trước đúng vai sẽ dùng thật: bot riêng, không có (hoặc rỗng) thì vai chung.
-        let co_bot_rieng = bot_rieng.as_ref().is_some_and(|b| b.co_o());
         let bot = bot_rieng
             .filter(|b| b.co_o())
             .or_else(|| so.chung.bot.clone().filter(|b| b.co_o()));
-        // Ô lấy từ mẫu (kể cả mẫu riêng) cũng phải qua kiểm như ô đặt trực tiếp. Nhưng chỉ
-        // đổi `nghe` mà vai đang dùng là vai chung kế thừa thì không kiểm vai chung: vai
-        // chung sai vẫn phải lưu được tên người nghe.
-        if (co_bot_gui || co_bot_rieng)
-            && let Some(bot) = &bot
-        {
+        // Ô lấy từ mẫu (kể cả mẫu riêng) cũng phải qua kiểm như ô đặt trực tiếp.
+        if let Some(bot) = &bot {
             bang.dien_mau(bot).kiem(nam).map_err(|e| format!("kiem:{e}"))?;
         }
         Ok((muc, nghe, bot, bang))

@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use chrono::Datelike;
 use serde_json::{Map, Value, json};
 
 use super::loa::Loa;
@@ -125,22 +124,6 @@ impl CongNha {
         crate::kho::nap_snapshot_va_model(&self.0.cau_hinh.data_dir).catalog.into_iter().map(|(id, muc)| (id, muc.quyen_tab)).collect()
     }
 
-    /// Khối vai và xưng hô cho một người: bản ghi khớp đúng cả kênh lẫn mã, không có vai
-    /// riêng thì vai chung, kênh rỗng chỉ xét vai chung. Khối rỗng hoặc sổ hỏng là `None`
-    /// (sổ hỏng ghi một dòng cảnh báo, không kèm nội dung sổ). Tên khác `vai` ở trên vì
-    /// hàm đó đã là vai trong sổ kênh vào.
-    pub fn vai_bot(&self, kenh: &str, ma: &str) -> Option<(String, (String, String))> {
-        let so = match crate::vai::doc_so(&self.0.cau_hinh.data_dir) {
-            Ok(so) => so,
-            Err(_) => {
-                tracing::warn!("cong-nha: không đọc được sổ vai, coi như chưa đặt vai");
-                return None;
-            }
-        };
-        let nam = chrono::Utc::now().with_timezone(&chrono_tz::Asia::Ho_Chi_Minh).year();
-        vai_tu_so(&so, kenh, ma, nam)
-    }
-
     /// Vai lúc này của người gọi từ web (`quan_tri` là khoá quản trị, `nguoi_dung:<id>` là tài khoản). Tài khoản đã xoá, bị tắt hay không
     /// còn là quản trị thì vai rỗng: việc họ hẹn từ trước không được chạy bằng quyền cũ.
     pub(super) fn vai_web(&self, nguoi: &str) -> Result<String, String> {
@@ -174,68 +157,5 @@ impl CongNha {
 
     pub(super) async fn da_nhan_lo(&self, module: &str, dich: &[thong_bao::Noi], ma_lo: &str) -> Result<Option<bool>, String> {
         thong_bao::da_nhan_lo(&self.0, module, dich, ma_lo).await
-    }
-}
-
-/// Dựng khối vai và xưng hô từ sổ đã đọc một lần. Xưng hô tính trên vai đã điền mẫu theo
-/// bảng đã gộp, đúng cách `khoi` tính: bỏ tên mẫu sau khi điền để `xung_ho` không điền lại
-/// bằng bảng kèm theo (mẫu riêng để trống ô nào thì ô đó phải trống).
-fn vai_tu_so(so: &crate::vai::SoVai, kenh: &str, ma: &str, nam: i32) -> Option<(String, (String, String))> {
-    let ban_ghi = if kenh.is_empty() {
-        None
-    } else {
-        so.nguoi.iter().find(|b| b.module == kenh && b.nguoi_id == ma)
-    };
-    let nghe = ban_ghi.and_then(|b| b.nghe.clone()).unwrap_or_default();
-    // Vai riêng rỗng (đã bỏ hết ô) coi như không có, theo vai chung.
-    let bot = ban_ghi
-        .and_then(|b| b.bot.clone())
-        .filter(|b| b.co_o())
-        .or_else(|| so.chung.bot.clone().filter(|b| b.co_o()));
-    let bang = crate::vai::bang_tu_so(so);
-    let khoi = crate::vai::khoi(&nghe, bot.as_ref(), &bang, nam);
-    if khoi.is_empty() {
-        return None;
-    }
-    let bot_rong = crate::vai::VaiBot::default();
-    let mut bot_da_dien = bang.dien_mau(bot.as_ref().unwrap_or(&bot_rong));
-    bot_da_dien.mau = None;
-    Some((khoi, crate::vai::xung_ho(&nghe, &bot_da_dien, nam)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn so(v: Value) -> crate::vai::SoVai {
-        serde_json::from_value(v).expect("sổ vai thử")
-    }
-
-    /// Vai riêng thắng vai chung, khác kênh không nhận nhầm, kênh rỗng chỉ vai chung,
-    /// chưa đặt gì thì không có khối.
-    #[test]
-    fn vai_tu_so_rieng_chung_va_khac_kenh() {
-        let so = so(json!({
-            "chung": {"bot": {"nghe": "Nghề chung thử"}},
-            "nguoi": [
-                {"module": "kenh-gia", "nguoi_id": "me",
-                 "nghe": {"ten_goi": "Tên mẹ thử", "nghe": "Nghề mẹ thử", "nam_sinh": 1957, "gioi": "Nữ"},
-                 "bot": {"gioi": "Nữ", "tuoi": 30, "nghe": "Nghề bot mẹ thử"}},
-                {"module": "kenh-khac", "nguoi_id": "bo",
-                 "nghe": {"ten_goi": "Tên bố thử"}, "bot": {"nghe": "Nghề bot bố thử"}}
-            ]
-        }));
-        let (khoi, xung) = vai_tu_so(&so, "kenh-gia", "me", 2027).expect("vai riêng");
-        assert!(khoi.contains("Tên mẹ thử") && khoi.contains("Nghề mẹ thử") && khoi.contains("Nghề bot mẹ thử"), "{khoi}");
-        assert!(!khoi.contains("Nghề chung thử") && !khoi.contains("Tên bố thử"), "{khoi}");
-        assert_eq!(xung, ("cháu".to_string(), "bà".to_string()));
-        // Cùng mã nhưng khác kênh: không nhận vai riêng của kênh kia, nhận vai chung.
-        let (khoi, _) = vai_tu_so(&so, "kenh-gia", "bo", 2027).expect("vai chung");
-        assert!(khoi.contains("Nghề chung thử") && !khoi.contains("Tên bố thử"), "{khoi}");
-        // Kênh rỗng: chỉ vai chung, không xét bản ghi nào.
-        let (khoi, _) = vai_tu_so(&so, "", "me", 2027).expect("vai chung khi kênh rỗng");
-        assert!(khoi.contains("Nghề chung thử") && !khoi.contains("Tên mẹ thử"), "{khoi}");
-        // Chưa đặt vai chung lẫn riêng: không có khối.
-        assert!(vai_tu_so(&crate::vai::SoVai::default(), "kenh-gia", "me", 2027).is_none());
     }
 }

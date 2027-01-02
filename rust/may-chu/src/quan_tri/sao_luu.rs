@@ -7,7 +7,6 @@
 //! - Khôi phục dùng một kế hoạch chung cho cả `kiem` và `ap_dung`, giữ bản trước tối đa 3 bản (0700),
 //!   ghi nguyên tử theo đúng quyền và hoàn tác nếu ghi hoặc kiểm chứng sau ghi lỗi.
 
-#[allow(dead_code)] // nối vào đường sao lưu ở việc kế
 mod goi_v2;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
@@ -942,58 +941,48 @@ async fn giai_ma_goi_w2a(
 
 // ───────────── tạo bản sao lưu (POST /api/sao-luu) ─────────────
 
-fn thu_thap_va_dong_tar(
-    cau_hinh: &CauHinh,
-    bo_giai_ma: &dyn BoGiaiMaKhoa,
-    co_mat_khau: bool,
+fn thu_thap_bi_mat(
+    goc: &Path,
     kem_phien: bool,
-) -> Result<(Vec<u8>, usize), LoiApi> {
-    let goc = &cau_hinh.data_dir;
-    let mut tep_can_sao: Vec<(String, PathBuf)> = Vec::new();
+    mut tep_can_sao: &mut Vec<(String, PathBuf)>,
+) -> Result<(), LoiApi> {
+    let tm_bimat = duong_du_lieu(goc, "bi_mat")?;
+    if tm_bimat.is_dir() {
+        // Lỗi duyệt từng mục phải dừng sao lưu, không lặng lẽ bỏ
+        // tệp bí mật khỏi bản sao lưu (g090 A4).
+        let rd = fs::read_dir(&tm_bimat).map_err(|_| loi_duong_kho())?;
+        let mut entries: Vec<PathBuf> = Vec::new();
+        for e in rd {
+            entries.push(e.map_err(|_| {
+                loi_sai_sao_luu("Không duyệt được thư mục bi_mat khi sao lưu.")
+            })?.path());
+        }
+        entries.sort();
+        for p in entries {
+            let Some(ten) = p.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let rel = format!("bi_mat/{ten}");
+            if la_tep_cho_phep(&rel) && duong_du_lieu(goc, &rel)?.is_file() {
+                tep_can_sao.push((rel, p));
+            }
+        }
 
-    for &ten in TEP_CONG_KHAI {
-        let p = duong_du_lieu(goc, ten)?;
-        if p.is_file() {
-            tep_can_sao.push((ten.to_string(), p));
+        let tm_modun = duong_du_lieu(goc, "bi_mat/mo-dun")?;
+        if tm_modun.is_dir() {
+            thu_thap_json_de_quy(goc, &tm_modun, &mut tep_can_sao)?;
         }
     }
-
-    if co_mat_khau {
-        let tm_bimat = duong_du_lieu(goc, "bi_mat")?;
-        if tm_bimat.is_dir() {
-            // Lỗi duyệt từng mục phải dừng sao lưu, không lặng lẽ bỏ
-            // tệp bí mật khỏi bản sao lưu (g090 A4).
-            let rd = fs::read_dir(&tm_bimat).map_err(|_| loi_duong_kho())?;
-            let mut entries: Vec<PathBuf> = Vec::new();
-            for e in rd {
-                entries.push(e.map_err(|_| {
-                    loi_sai_sao_luu("Không duyệt được thư mục bi_mat khi sao lưu.")
-                })?.path());
-            }
-            entries.sort();
-            for p in entries {
-                let Some(ten) = p.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                let rel = format!("bi_mat/{ten}");
-                if la_tep_cho_phep(&rel) && duong_du_lieu(goc, &rel)?.is_file() {
-                    tep_can_sao.push((rel, p));
-                }
-            }
-
-            let tm_modun = duong_du_lieu(goc, "bi_mat/mo-dun")?;
-            if tm_modun.is_dir() {
-                thu_thap_json_de_quy(goc, &tm_modun, &mut tep_can_sao)?;
-            }
-        }
-        if kem_phien {
-            let tm_phien = duong_du_lieu(goc, "bi_mat/phien")?;
-            if tm_phien.is_dir() {
-                thu_thap_json_de_quy(goc, &tm_phien, &mut tep_can_sao)?;
-            }
+    if kem_phien {
+        let tm_phien = duong_du_lieu(goc, "bi_mat/phien")?;
+        if tm_phien.is_dir() {
+            thu_thap_json_de_quy(goc, &tm_phien, &mut tep_can_sao)?;
         }
     }
+    Ok(())
+}
 
+fn doc_modules_git(goc: &Path) -> Result<Vec<Value>, LoiApi> {
     let mut modules_git: Vec<Value> = Vec::new();
     let tm_modules = duong_du_lieu(goc, "modules")?;
     if tm_modules.is_dir()
@@ -1033,6 +1022,317 @@ fn thu_thap_va_dong_tar(
             }
         }
     }
+    Ok(modules_git)
+}
+
+// ───────────── tạo bản sao lưu đời 2 (có mật khẩu) ─────────────
+
+const TRAN_TONG_V2: u64 = 512_u64 * 1024_u64 * 1024_u64;
+
+/// Mục không vào gói đời 2: (đường đầu hoặc mẫu đuôi, lý do). Mọi tệp còn lại đều vào.
+const BO_QUA: &[(&str, &str)] = &[
+    ("bi_mat", "bí mật đi đường riêng đã giải mã"),
+    ("phien_web.json", "phiên đăng nhập"),
+    ("nhat_ky", "nhật ký"),
+    ("tep_tao", "tệp sinh ra"),
+    ("video", "tệp sinh ra, lớn"),
+    ("modules", "mã module tải lại từ nguồn git, đã ghi sha"),
+    ("claude-cli", "hồ sơ tiến trình ngoài, đăng nhập lại"),
+    ("ho-so-grok", "hồ sơ tiến trình ngoài, đăng nhập lại"),
+    ("manifest.json", "bản kê do gói tự tạo"),
+    ("thong_tin.json", "thông tin do bản sao lưu tự tạo"),
+    ("*.lock", "tệp khoá"),
+    ("*.tmp", "tệp tạm"),
+    ("*.temp", "tệp tạm"),
+    ("*-wal", "tệp phụ SQLite, dữ liệu đã chụp bằng VACUUM INTO"),
+    ("*-shm", "tệp phụ SQLite"),
+    ("*-journal", "tệp phụ SQLite"),
+    (".truoc-khoi-phuc-*", "bản trước khôi phục"),
+    (".khoi-phuc-cho", "thư mục chờ khôi phục"),
+    (".*", "mục bắt đầu bằng dấu chấm"),
+];
+
+fn ly_do_bo_qua(rel: &str) -> Option<&'static str> {
+    let ten = rel.rsplit('/').next().unwrap_or(rel);
+    for (mau, ly_do) in BO_QUA {
+        let khop = if let Some(duoi) = mau.strip_prefix('*') {
+            ten.ends_with(duoi)
+        } else if let Some(dau) = mau.strip_suffix('*') {
+            ten.starts_with(dau)
+        } else {
+            rel == *mau || rel.starts_with(&format!("{mau}/"))
+        };
+        if khop {
+            return Some(ly_do);
+        }
+    }
+    None
+}
+
+/// Thư mục tạm của một lượt sao lưu đời 2; xoá ở mọi nhánh bằng `Drop`.
+struct ThuMucTamSaoLuu {
+    duong: PathBuf,
+}
+
+impl Drop for ThuMucTamSaoLuu {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.duong);
+    }
+}
+
+fn tao_thu_muc_tam_sao_luu(goc: &Path) -> Result<ThuMucTamSaoLuu, LoiApi> {
+    // Dọn bản sót của lượt trước bị ngắt giữa chừng.
+    if let Ok(rd) = fs::read_dir(goc) {
+        for e in rd.flatten() {
+            let ten = e.file_name();
+            if ten.to_string_lossy().starts_with(".sao-luu-tam-") {
+                let p = e.path();
+                let _ = if e.file_type().map(|t| t.is_symlink()).unwrap_or(false) {
+                    fs::remove_file(&p)
+                } else {
+                    fs::remove_dir_all(&p)
+                };
+            }
+        }
+    }
+    let duong = goc.join(format!(".sao-luu-tam-{}", hex_ngau_nhien(8_usize)));
+    tao_thu_muc_rieng(&duong).map_err(|_| loi_duong_kho())?;
+    Ok(ThuMucTamSaoLuu { duong })
+}
+
+fn duyet_du_lieu_v2(
+    goc: &Path,
+    rel_dir: &str,
+    tep: &mut Vec<(String, PathBuf, u64)>,
+    bo_qua: &mut Vec<Value>,
+) -> Result<(), LoiApi> {
+    let dir = if rel_dir.is_empty() {
+        goc.to_path_buf()
+    } else {
+        goc.join(rel_dir)
+    };
+    let rd = fs::read_dir(&dir).map_err(|_| {
+        loi_sai_sao_luu(format!("Không liệt kê được thư mục {rel_dir} khi sao lưu."))
+    })?;
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for e in rd {
+        entries.push(
+            e.map_err(|_| loi_sai_sao_luu("Không duyệt được thư mục dữ liệu khi sao lưu."))?
+                .path(),
+        );
+    }
+    entries.sort();
+    for p in entries {
+        let Some(ten) = p.file_name().and_then(|n| n.to_str()) else {
+            bo_qua.push(json!({"duong": p.to_string_lossy(), "ly_do": "tên không phải UTF-8"}));
+            continue;
+        };
+        let rel = if rel_dir.is_empty() {
+            ten.to_string()
+        } else {
+            format!("{rel_dir}/{ten}")
+        };
+        let meta = fs::symlink_metadata(&p)
+            .map_err(|_| loi_sai_sao_luu(format!("Không xem được mục {rel} khi sao lưu.")))?;
+        if meta.file_type().is_symlink() {
+            bo_qua.push(json!({"duong": rel, "ly_do": "liên kết tượng trưng"}));
+            continue;
+        }
+        if let Some(ly_do) = ly_do_bo_qua(&rel) {
+            bo_qua.push(json!({"duong": rel, "ly_do": ly_do}));
+            continue;
+        }
+        if meta.is_dir() {
+            duyet_du_lieu_v2(goc, &rel, tep, bo_qua)?;
+        } else if meta.is_file() {
+            tep.push((rel, p, meta.len()));
+        } else {
+            bo_qua.push(json!({"duong": rel, "ly_do": "không phải tệp thường"}));
+        }
+    }
+    Ok(())
+}
+
+fn ghi_tep_tam(dich: &Path, data: &[u8]) -> Result<(), LoiApi> {
+    if let Some(cha) = dich.parent() {
+        tao_thu_muc_rieng(cha).map_err(|_| loi_duong_kho())?;
+    }
+    fs::write(dich, data).map_err(|_| loi_duong_kho())
+}
+
+fn chup_tep_v2(nguon: &Path, dich: &Path, rel: &str) -> Result<u64, LoiApi> {
+    if let Some(cha) = dich.parent() {
+        tao_thu_muc_rieng(cha).map_err(|_| loi_duong_kho())?;
+    }
+    let mut dau = [0_u8; 16];
+    let la_sqlite = {
+        use std::io::Read as _;
+        fs::File::open(nguon)
+            .and_then(|mut f| f.read_exact(&mut dau))
+            .is_ok()
+            && &dau == b"SQLite format 3\0"
+    };
+    if la_sqlite {
+        // Chụp nhất quán kể cả dữ liệu còn trong WAL; hỏng thì lỗi cả lượt, nêu tên tệp.
+        let ket_noi = rusqlite::Connection::open_with_flags(
+            nguon,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|_| loi_chup_sqlite(rel))?;
+        ket_noi
+            .execute("VACUUM INTO ?1", [dich.to_string_lossy().as_ref()])
+            .map_err(|_| loi_chup_sqlite(rel))?;
+    } else {
+        fs::copy(nguon, dich)
+            .map_err(|_| loi_sai_sao_luu(format!("Không chép được tệp {rel} khi sao lưu.")))?;
+    }
+    fs::metadata(dich)
+        .map(|m| m.len())
+        .map_err(|_| loi_duong_kho())
+}
+
+fn loi_chup_sqlite(rel: &str) -> LoiApi {
+    LoiApi::new(
+        500_u16,
+        format!("Không chụp được tệp SQLite {rel} khi sao lưu, không trả bản thiếu."),
+        Some("server_error"),
+        Some("sao_luu_khong_doc_duoc"),
+    )
+}
+
+fn loi_vuot_tran_v2(tep_lon_nhat: &str, co_lon_nhat: u64) -> LoiApi {
+    LoiApi::new(
+        400_u16,
+        format!(
+            "Bản sao lưu vượt trần {} MiB; mục lớn nhất là {tep_lon_nhat} ({} MiB).",
+            TRAN_TONG_V2 / (1024_u64 * 1024_u64),
+            co_lon_nhat / (1024_u64 * 1024_u64),
+        ),
+        Some("invalid_request_error"),
+        Some("sao_luu_qua_lon"),
+    )
+}
+
+/// Tạo gói đời 2 trong thư mục tạm; người gọi giữ thư mục tới khi gửi xong.
+fn tao_goi_v2(
+    cau_hinh: &CauHinh,
+    bo_giai_ma: &dyn BoGiaiMaKhoa,
+    mat_khau: &str,
+    kem_phien: bool,
+) -> Result<(ThuMucTamSaoLuu, PathBuf, usize), LoiApi> {
+    let goc = &cau_hinh.data_dir;
+    let tam = tao_thu_muc_tam_sao_luu(goc)?;
+    let tm_du_lieu = tam.duong.join("du_lieu");
+    tao_thu_muc_rieng(&tm_du_lieu).map_err(|_| loi_duong_kho())?;
+
+    let mut tep: Vec<(String, PathBuf, u64)> = Vec::new();
+    let mut bo_qua: Vec<Value> = Vec::new();
+    duyet_du_lieu_v2(goc, "", &mut tep, &mut bo_qua)?;
+
+    // Bí mật đi đường riêng: gom và giải mã đúng như đời 1.
+    let mut tep_bi_mat: Vec<(String, PathBuf)> = Vec::new();
+    thu_thap_bi_mat(goc, kem_phien, &mut tep_bi_mat)?;
+
+    let mut tong: u64 = 0_u64;
+    let mut lon_nhat: (String, u64) = (String::new(), 0_u64);
+    let mut ghi_nhan = |rel: &str, co: u64, tong: &mut u64, lon_nhat: &mut (String, u64)| {
+        *tong = tong.saturating_add(co);
+        if co > lon_nhat.1 {
+            *lon_nhat = (rel.to_string(), co);
+        }
+    };
+    for (rel, _, co) in &tep {
+        ghi_nhan(rel, *co, &mut tong, &mut lon_nhat);
+    }
+    if tong > TRAN_TONG_V2 {
+        return Err(loi_vuot_tran_v2(&lon_nhat.0, lon_nhat.1));
+    }
+    // Cỡ thật sau khi chụp/chép mới là cỡ tính trần.
+    tong = 0_u64;
+    lon_nhat = (String::new(), 0_u64);
+
+    let mut ds_rel: Vec<String> = Vec::new();
+    for (rel, nguon, _) in &tep {
+        let co = chup_tep_v2(nguon, &tm_du_lieu.join(rel), rel)?;
+        ghi_nhan(rel, co, &mut tong, &mut lon_nhat);
+        ds_rel.push(rel.clone());
+    }
+    for (rel, p) in &tep_bi_mat {
+        let loi_doc = || loi_sai_sao_luu(format!("Không đọc/giải mã được tệp {rel} khi sao lưu."));
+        let raw = fs::read(p).map_err(|_| loi_doc())?;
+        let data = giai_ma_tep_bi_mat(p, &raw, cau_hinh, bo_giai_ma).map_err(|_| loi_doc())?;
+        let val = serde_json::from_slice::<Value>(&data).map_err(|_| {
+            loi_sai_sao_luu(format!("Tệp {rel} không phải JSON hợp lệ, không tạo bản sao lưu hỏng."))
+        })?;
+        let data = serde_json::to_vec_pretty(&val).unwrap_or(data);
+        ghi_tep_tam(&tm_du_lieu.join(rel), &data)?;
+        ghi_nhan(rel, data.len() as u64, &mut tong, &mut lon_nhat);
+        ds_rel.push(rel.clone());
+    }
+
+    let thong_tin = json!({
+        "phien_ban_may_chu": crate::phien_ban(),
+        "tao_luc": bay_gio_iso(),
+        "modules_git": doc_modules_git(goc)?,
+        "co_phien": tep_bi_mat.iter().any(|(rel, _)| rel.starts_with("bi_mat/phien/")),
+        "bo_qua": bo_qua,
+    });
+    let thong_tin_bytes = serde_json::to_vec_pretty(&thong_tin)
+        .map_err(|_| loi_sai_sao_luu("Không tạo được thong_tin.json."))?;
+    ghi_tep_tam(&tm_du_lieu.join("thong_tin.json"), &thong_tin_bytes)?;
+    ghi_nhan("thong_tin.json", thong_tin_bytes.len() as u64, &mut tong, &mut lon_nhat);
+    ds_rel.push("thong_tin.json".to_string());
+
+    if tong > TRAN_TONG_V2 {
+        return Err(loi_vuot_tran_v2(&lon_nhat.0, lon_nhat.1));
+    }
+
+    ds_rel.sort();
+    let duong_thuc: Vec<PathBuf> = ds_rel.iter().map(|rel| tm_du_lieu.join(rel)).collect();
+    let ds_tep: Vec<goi_v2::TepNguon<'_>> = ds_rel
+        .iter()
+        .zip(&duong_thuc)
+        .map(|(rel, thuc)| goi_v2::TepNguon {
+            duong_dan_tuong_doi: rel,
+            duong_dan_thuc: thuc,
+        })
+        .collect();
+    let duong_goi = tam.duong.join("goi.w2a");
+    let tep_goi = fs::File::create(&duong_goi).map_err(|_| loi_duong_kho())?;
+    goi_v2::ghi_goi_v2(mat_khau, &ds_tep, tep_goi).map_err(|e| match e {
+        goi_v2::LoiGoi::NoiDung(s) => loi_sai_sao_luu(s),
+        _ => LoiApi::new(
+            500_u16,
+            "Không ghi được gói sao lưu.",
+            Some("server_error"),
+            Some("sao_luu_khong_ghi_duoc"),
+        ),
+    })?;
+    let so_tep = ds_rel.len();
+    Ok((tam, duong_goi, so_tep))
+}
+
+fn thu_thap_va_dong_tar(
+    cau_hinh: &CauHinh,
+    bo_giai_ma: &dyn BoGiaiMaKhoa,
+    co_mat_khau: bool,
+    kem_phien: bool,
+) -> Result<(Vec<u8>, usize), LoiApi> {
+    let goc = &cau_hinh.data_dir;
+    let mut tep_can_sao: Vec<(String, PathBuf)> = Vec::new();
+
+    for &ten in TEP_CONG_KHAI {
+        let p = duong_du_lieu(goc, ten)?;
+        if p.is_file() {
+            tep_can_sao.push((ten.to_string(), p));
+        }
+    }
+
+    if co_mat_khau {
+        thu_thap_bi_mat(goc, kem_phien, &mut tep_can_sao)?;
+    }
+
+    let modules_git = doc_modules_git(goc)?;
 
     if tep_can_sao.len() + 1_usize > TRAN_SO_THANH_VIEN {
         return Err(LoiApi::new(
@@ -1234,13 +1534,43 @@ async fn xu_ly_tao_sao_luu(state: &AppState, req: Request) -> Result<Response, L
     let cau_hinh = state.cau_hinh.clone();
     let bo_giai_ma = state.bo_giai_ma.clone();
 
-    let (tar_bytes, so_tep) = tokio::task::spawn_blocking(move || {
-        thu_thap_va_dong_tar(&cau_hinh, bo_giai_ma.as_ref(), co_mat_khau, kem_phien)
-    })
-    .await
-    .map_err(|_| loi_khong_hop_le_chung())??;
-
-    let du_lieu = dong_goi_w2a(tar_bytes, mat_khau, &state.quan_tri.sao_luu).await?;
+    // Có mật khẩu: gói đời 2 đủ mọi kho, trả theo luồng từ tệp tạm.
+    // Không mật khẩu: giữ nguyên đường đời 1 từng byte như hôm nay.
+    let (than_resp, so_tep, co_goi) = if let Some(mk) = mat_khau {
+        let _suat = giu_suat_scrypt(&state.quan_tri.sao_luu)?;
+        let (tam, duong_goi, so_tep) = tokio::task::spawn_blocking(move || {
+            let _suat = _suat;
+            tao_goi_v2(&cau_hinh, bo_giai_ma.as_ref(), &mk, kem_phien)
+        })
+        .await
+        .map_err(|_| loi_khong_hop_le_chung())??;
+        let co_goi = tokio::fs::metadata(&duong_goi).await.map(|m| m.len()).ok();
+        let tep = tokio::fs::File::open(&duong_goi)
+            .await
+            .map_err(|_| loi_khong_hop_le_chung())?;
+        // Giữ thư mục tạm trong trạng thái luồng: chỉ xoá khi gửi xong hoặc người tải ngắt.
+        let luong = futures_util::stream::unfold((tep, tam), |(mut tep, tam)| async move {
+            use tokio::io::AsyncReadExt as _;
+            let mut dem = vec![0_u8; 64_usize * 1024_usize];
+            match tep.read(&mut dem).await {
+                Ok(0_usize) => None,
+                Ok(n) => {
+                    dem.truncate(n);
+                    Some((Ok::<Bytes, std::io::Error>(Bytes::from(dem)), (tep, tam)))
+                }
+                Err(e) => Some((Err(e), (tep, tam))),
+            }
+        });
+        (Body::from_stream(luong), so_tep, co_goi)
+    } else {
+        let (tar_bytes, so_tep) = tokio::task::spawn_blocking(move || {
+            thu_thap_va_dong_tar(&cau_hinh, bo_giai_ma.as_ref(), false, kem_phien)
+        })
+        .await
+        .map_err(|_| loi_khong_hop_le_chung())??;
+        let du_lieu = dong_goi_w2a(tar_bytes, None, &state.quan_tri.sao_luu).await?;
+        (Body::from(du_lieu), so_tep, None)
+    };
     let ten_tep = format!("web2api-sao-luu-{}.w2a", ngay_hien_tai_utc());
 
     let mut them = BTreeMap::new();
@@ -1257,7 +1587,11 @@ async fn xu_ly_tao_sao_luu(state: &AppState, req: Request) -> Result<Response, L
         them,
     );
 
-    let mut resp = Response::new(Body::from(du_lieu));
+    let mut resp = Response::new(than_resp);
+    if let Some(co) = co_goi {
+        resp.headers_mut()
+            .insert(header::CONTENT_LENGTH, HeaderValue::from(co));
+    }
     *resp.status_mut() = StatusCode::OK;
     resp.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -1557,6 +1891,115 @@ mod kiem_sao_luu {
         let kq = thu_thap_va_dong_tar(&st.cau_hinh, st.bo_giai_ma.as_ref(), false, false);
         let _ = fs::remove_dir_all(&goc);
         assert!(kq.is_err(), "manifest đẩy tổng qua trần thì phải từ chối");
+    }
+
+    #[test]
+    fn sao_luu_v2_du_du_lieu_va_bo_qua_dung_luat() {
+        let goc = thu_muc_thu("v2-du");
+        let khoa_hex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        let goc_chu = goc.to_string_lossy().into_owned();
+        let st = AppState::moi(CauHinh::tu_tra_cuu(move |ten| match ten {
+            "WEB2API_DATA" => Some(goc_chu.clone()),
+            "WEB2API_KHOA_CHINH" => Some(khoa_hex.to_string()),
+            _ => None,
+        }))
+        .expect("AppState thử");
+        for (ten, noi_dung) in [
+            ("nguoi_dung.json", "{\"nguoi\":[]}"),
+            ("thiet_bi.json", "{\"thiet_bi\":[]}"),
+            ("quyen_nguoi.json", "{\"quyen\":[]}"),
+            ("vai.json", "{\"vai\":{}}"),
+            ("tep_la_chua_tung_co.json", "{\"la\":true}"),
+            ("phien_web.json", "{\"phien\":[]}"),
+        ] {
+            fs::write(goc.join(ten), noi_dung).expect("ghi tệp thử");
+        }
+        fs::create_dir_all(goc.join("nhat_ky")).unwrap();
+        fs::write(goc.join("nhat_ky/a.log"), "nhật ký").unwrap();
+        fs::create_dir_all(goc.join("modules/mau")).unwrap();
+        fs::write(goc.join("modules/mau/module.py"), "x=1").unwrap();
+        // SQLite còn dữ liệu trong WAL: giữ kết nối mở khi sao lưu.
+        let ket_noi = rusqlite::Connection::open(goc.join("chi_tieu.db")).unwrap();
+        ket_noi
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('trong-wal');",
+            )
+            .unwrap();
+        // Bí mật mã hoá trên đĩa; gói phải chứa bản đã giải mã.
+        fs::create_dir_all(goc.join("bi_mat")).unwrap();
+        let p_bm = goc.join("bi_mat/khoa.json");
+        let ban_ro = b"{\"khoa\":\"gia-tri-gia\"}";
+        let ban_ma = ma_hoa_tep_bi_mat(&p_bm, ban_ro, &st.cau_hinh).expect("mã hoá bí mật thử");
+        fs::write(&p_bm, &ban_ma).unwrap();
+        fs::write(goc.join("bi_mat/khoa_van_tay"), "vân tay giả").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/etc/hostname", goc.join("lien_ket.json")).unwrap();
+
+        let (tam, duong_goi, _) =
+            tao_goi_v2(&st.cau_hinh, st.bo_giai_ma.as_ref(), "mat-khau-sao-luu-dai", false)
+                .expect("tạo gói đời 2");
+        let dich = thu_muc_thu("v2-mo");
+        goi_v2::mo_goi_v2(
+            "mat-khau-sao-luu-dai",
+            fs::File::open(&duong_goi).unwrap(),
+            &dich,
+            TRAN_TONG_V2,
+        )
+        .expect("mở gói đời 2");
+        for ten in [
+            "nguoi_dung.json",
+            "thiet_bi.json",
+            "quyen_nguoi.json",
+            "vai.json",
+            "tep_la_chua_tung_co.json",
+            "thong_tin.json",
+        ] {
+            assert!(dich.join(ten).is_file(), "thiếu {ten}");
+        }
+        for ten in [
+            "phien_web.json",
+            "nhat_ky/a.log",
+            "modules/mau/module.py",
+            "chi_tieu.db-wal",
+            "bi_mat/khoa_van_tay",
+            "lien_ket.json",
+        ] {
+            assert!(!dich.join(ten).exists(), "không được có {ten}");
+        }
+        let bm = fs::read(dich.join("bi_mat/khoa.json")).unwrap();
+        assert!(!bm.starts_with(b"W2A1"), "bí mật trong gói phải đã giải mã");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bm).unwrap(),
+            json!({"khoa": "gia-tri-gia"})
+        );
+        let ban_chup = rusqlite::Connection::open(dich.join("chi_tieu.db")).unwrap();
+        let v: String = ban_chup
+            .query_row("SELECT v FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, "trong-wal");
+        drop(tam);
+        let _ = fs::remove_dir_all(&dich);
+        let _ = fs::remove_dir_all(&goc);
+    }
+
+    #[test]
+    fn sao_luu_v2_sqlite_hong_loi_neu_ten_tep_va_don_tam() {
+        let goc = thu_muc_thu("v2-sqlite-hong");
+        let mut hong = b"SQLite format 3\0".to_vec();
+        hong.extend_from_slice(&[0xff_u8; 64]);
+        fs::write(goc.join("hong.db"), hong).unwrap();
+        let st = trang_thai_thu(&goc);
+        let loi = match tao_goi_v2(&st.cau_hinh, st.bo_giai_ma.as_ref(), "mat-khau-sao-luu-dai", false) {
+            Ok(_) => panic!("SQLite hỏng phải lỗi cả lượt"),
+            Err(e) => e,
+        };
+        assert!(loi.thong_diep.contains("hong.db"), "{}", loi.thong_diep);
+        let con_tam = fs::read_dir(&goc)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(".sao-luu-tam-"));
+        assert!(!con_tam, "thư mục tạm phải đã xoá");
+        let _ = fs::remove_dir_all(&goc);
     }
 
     #[tokio::test]
