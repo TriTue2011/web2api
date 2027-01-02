@@ -75,7 +75,7 @@ fn doc_rss(xml: &str, nguon: &'static str) -> Option<Vec<Bai>> {
         let t = |ten: &str| n.children().find(|c| c.has_tag_name(ten)).map(|c| c.descendants().filter_map(|x| x.text().filter(|_| x.is_text())).collect::<String>());
         let (tieu_de, link) = (chu_rss(&t("title")?, 200), t("link")?.trim().to_string());
         let hop = !tieu_de.is_empty() && link.starts_with("http");
-        hop.then(|| Bai { tieu_de, link, luc: t("pubDate").and_then(|g| doc_gio(&g)).unwrap_or(0), nguon, tom_tat: chu_rss(&t("description").unwrap_or_default(), 160) })
+        hop.then(|| Bai { tieu_de, link, luc: t("pubDate").and_then(|g| doc_gio(&g)).unwrap_or(0), nguon, tom_tat: chu_rss(&t("description").unwrap_or_default(), 600) })
     });
     Some(muc.collect())
 }
@@ -144,13 +144,13 @@ impl TinTuc {
             .iter()
             .map(|b| {
                 let luc = if b.luc > 0 { format!(", {}", luc_nha(b.luc)) } else { String::new() };
-                (format!("{} ({}{luc})", b.tieu_de, b.nguon), b.tom_tat.clone())
+                (format!("{} ({}{luc})", b.tieu_de, b.nguon), mot_dong(&b.tom_tat, 160))
             })
             .collect();
         khuon(tieu_de, &muc, goi_y)
     }
 
-    pub async fn tin_moi(&self, muc: &str, so: usize) -> Result<Value, String> {
+    pub async fn tin_moi(&self, muc: &str, so: usize, so_lieu: bool) -> Result<Value, String> {
         let (_, ten, duong) = MUC.iter().find(|m| m.0 == muc).unwrap_or(&MUC[0]);
         let tai = |i: usize| {
             let (bao, goc) = (self.bao[i].0, self.bao[i].1.as_str());
@@ -171,6 +171,20 @@ impl TinTuc {
             "ghi_chu": "Đưa nguyên «trinh_bay» cho người dùng, giữ số thứ tự. Người dùng nhắn «tin 2» thì gọi doc_tin với tiêu đề và mã thứ hai trong «ma_bai» của chính danh sách này."});
         if !hong.is_empty() {
             v["khong_lay_duoc"] = json!(hong);
+        }
+        if so_lieu {
+            v["bai"] = json!(ds.iter().map(|b| json!({
+                "ma": bam_sha256(b.link.as_bytes()), "tieu_de": b.tieu_de, "nguon": b.nguon,
+                "luc": if b.luc > 0 {
+                    chrono::DateTime::from_timestamp(b.luc, 0).map(|t| t.with_timezone(&NHA).format("%Y-%m-%dT%H:%M:%S+07:00").to_string())
+                } else { None },
+                "tom_tat": b.tom_tat, "dia_chi": b.link})).collect::<Vec<_>>());
+            v["cac_muc"] = json!(MUC.iter().map(|m| {
+                let thuong = m.1.to_lowercase();
+                let mut ky_tu = thuong.chars();
+                let ten_hien = ky_tu.next().map(|c| c.to_uppercase().collect::<String>() + ky_tu.as_str()).unwrap_or_default();
+                json!({"ma": m.0, "ten": ten_hien})
+            }).collect::<Vec<_>>());
         }
         Ok(v)
     }

@@ -775,6 +775,23 @@ struct KetLuong {
     do_dang: Vec<u8>,
     vua_cr: bool,
     ma: Option<u16>,
+    vao: usize,
+    ra: usize,
+    da_co_usage: bool,
+    da_uoc: bool,
+}
+
+impl KetLuong {
+    fn moi(than: &Value) -> Self {
+        Self { vao: dem_vao(than), ..Self::default() }
+    }
+
+    fn uoc_cho_so(&mut self, bc: &BaoCao) {
+        if self.ma == Some(200) && !self.da_co_usage && !self.da_uoc {
+            self.da_uoc = true;
+            bc.nhan_usage(&uoc_tinh(self.vao, self.ra));
+        }
+    }
 }
 
 impl KetLuong {
@@ -801,7 +818,13 @@ impl KetLuong {
             }
             self.doc.nhan(if xong { b"" } else { d }, &mut ds);
             for v in ds.drain(..) {
+                if !v["usage"].is_null() {
+                    self.da_co_usage = true;
+                }
                 bc.nhan_usage(&v["usage"]);
+                for c in v["choices"].as_array().into_iter().flatten() {
+                    self.ra += dem_chu(&c["delta"]);
+                }
                 if !v["error"].is_null() {
                     self.ma = Some(502);
                 }
@@ -809,6 +832,7 @@ impl KetLuong {
             self.do_dang.clear();
             if xong || self.ma.is_some() {
                 self.ma.get_or_insert(200);
+                self.uoc_cho_so(bc);
                 break;
             }
         }
@@ -820,19 +844,26 @@ impl KetLuong {
     }
 }
 
-fn ma_chat(ph: &PhanHoiChat, bc: &BaoCao) -> u16 {
+fn ma_chat(ph: &PhanHoiChat, bc: &BaoCao, than: &Value) -> u16 {
     match ph {
         PhanHoiChat::Json(raw) => {
             if let Ok(v) = serde_json::from_slice::<Value>(raw) {
-                bc.nhan_usage(&v["usage"]);
                 if !v["error"].is_null() {
                     return 502;
+                }
+                if v["usage"].is_null() {
+                    if let Some(ds) = v["choices"].as_array() {
+                        let ra = ds.iter().map(|c| dem_chu(&c["message"])).sum();
+                        bc.nhan_usage(&uoc_tinh(dem_vao(than), ra));
+                    }
+                } else {
+                    bc.nhan_usage(&v["usage"]);
                 }
             }
             200
         }
         PhanHoiChat::Sse(ds) => {
-            let mut ket = KetLuong::default();
+            let mut ket = KetLuong::moi(than);
             for b in ds {
                 ket.khuc(b, bc);
             }
@@ -855,7 +886,7 @@ impl SoLuong {
         let (state, module) = (self.state.clone(), self.module.clone());
         let rt = tokio::runtime::Handle::try_current().ok()?;
         Some(rt.spawn(async move {
-            luong_dung::ghi(&state, &module, bc, ma, None).await;
+            luong_dung::ghi_kn(&state, &module, "chat", bc, ma, None).await;
         }))
     }
 }
@@ -866,8 +897,8 @@ impl Drop for SoLuong {
     }
 }
 
-fn ghi_luong(l: LuongByte, state: AppState, module: String, bc: BaoCao) -> LuongByte {
-    let so = SoLuong { state, module, bc: Some(bc), ket: KetLuong::default() };
+fn ghi_luong(l: LuongByte, state: AppState, module: String, bc: BaoCao, than: &Value) -> LuongByte {
+    let so = SoLuong { state, module, bc: Some(bc), ket: KetLuong::moi(than) };
     Box::pin(futures_util::stream::unfold((l, so), |(mut l, mut so)| async move {
         let khuc = l.next().await;
         if let Some(bc) = &so.bc {
@@ -915,13 +946,16 @@ impl CongRa {
     }
 
     /// Chạy một lượt gọi nhà cung cấp rồi ghi sổ lượng dùng cho tài khoản nó báo đã phục vụ.
-    async fn ghi_so<T>(state: AppState, module: String, f: impl std::future::Future<Output = Result<T, LoiApi>>, ma_ok: impl Fn(&T, &BaoCao) -> (u16, Option<i64>)) -> Result<T, LoiApi> {
-        let (kq, bc) = luong_dung::trong_luot(f).await;
+    async fn ghi_so<T>(state: AppState, module: String, kn: &str, f: impl std::future::Future<Output = Result<T, LoiApi>>, ma_ok: impl Fn(&T, &BaoCao) -> (u16, Option<i64>)) -> Result<T, LoiApi> {
+        let (kq, bc) = luong_dung::trong_luot(async move {
+            luong_dung::dat_kha_nang(kn);
+            f.await
+        }).await;
         let (ma, hoi_sau) = match &kq {
             Ok(t) => ma_ok(t, &bc),
             Err(e) => ma_loi(e),
         };
-        luong_dung::ghi(&state, &module, bc, ma, hoi_sau).await;
+        luong_dung::ghi_kn(&state, &module, kn, bc, ma, hoi_sau).await;
         kq
     }
 
@@ -930,7 +964,7 @@ impl CongRa {
         // Kiểm lúc gọi chứ không lúc lấy cổng, nên cổng lấy trước khi bật dấu vẫn bị chặn.
         chi_trong_nha::kiem_dich(false)?;
         let (state, module) = (self.state.clone(), self.module.clone());
-        let ph = Self::ghi_so(state, module, self.chat_trong(than, stream), |ph, bc| (ma_chat(ph, bc), None)).await?;
+        let ph = Self::ghi_so(state, module, "chat", self.chat_trong(than, stream), |ph, bc| (ma_chat(ph, bc, than), None)).await?;
         // Chỉ bổ sung số ước lượng sau khi đã ghi sổ.
         Ok(usage_dem(ph, than, stream))
     }
@@ -1105,17 +1139,20 @@ impl CongRa {
     pub(crate) async fn chat_luong(self, than: &Value) -> Result<KetQuaLuong, LoiApi> {
         chi_trong_nha::kiem_dich(false)?;
         let (state, module) = (self.state.clone(), self.module.clone());
-        let (kq, bc) = luong_dung::trong_luot(self.chat_luong_trong(than)).await;
+        let (kq, bc) = luong_dung::trong_luot(async {
+            luong_dung::dat_kha_nang("chat");
+            self.chat_luong_trong(than).await
+        }).await;
         let kq = match kq {
-            Ok(KetQuaLuong::Luong(l)) => KetQuaLuong::Luong(ghi_luong(l, state, module, bc)),
+            Ok(KetQuaLuong::Luong(l)) => KetQuaLuong::Luong(ghi_luong(l, state, module, bc, than)),
             Ok(KetQuaLuong::Dem(ph)) => {
-                let ma = ma_chat(&ph, &bc);
-                luong_dung::ghi(&state, &module, bc, ma, None).await;
+                let ma = ma_chat(&ph, &bc, than);
+                luong_dung::ghi_kn(&state, &module, "chat", bc, ma, None).await;
                 KetQuaLuong::Dem(ph)
             }
             Err(e) => {
                 let (ma, hoi_sau) = ma_loi(&e);
-                luong_dung::ghi(&state, &module, bc, ma, hoi_sau).await;
+                luong_dung::ghi_kn(&state, &module, "chat", bc, ma, hoi_sau).await;
                 return Err(e);
             }
         };
@@ -1160,7 +1197,13 @@ impl CongRa {
             chi_trong_nha::kiem_dich(false)?;
             self.trong.goi_kha_nang(kha_nang, &than).await
         };
-        Self::ghi_so(state, module, lam, ma_tho).await
+        let kn = kha_nang.to_owned();
+        Self::ghi_so(state, module, kha_nang, lam, move |ph, bc| {
+            if (200..300).contains(&ph.ma) {
+                bc.dat_so_dung(dem_ket_qua(&kn, ph));
+            }
+            ma_tho(ph, bc)
+        }).await
     }
 
     pub(crate) async fn goi_kha_nang_tep(self, kha_nang: &str, mut yc: YeuCauTep) -> Result<PhanHoiTho, LoiApi> {
@@ -1172,7 +1215,13 @@ impl CongRa {
             chi_trong_nha::kiem_dich(false)?;
             self.trong.goi_kha_nang_tep(kha_nang, &yc).await
         };
-        Self::ghi_so(state, module, lam, ma_tho).await
+        let kn = kha_nang.to_owned();
+        Self::ghi_so(state, module, kha_nang, lam, move |ph, bc| {
+            if (200..300).contains(&ph.ma) {
+                bc.dat_so_dung(dem_ket_qua(&kn, ph));
+            }
+            ma_tho(ph, bc)
+        }).await
     }
 }
 
@@ -1187,6 +1236,67 @@ fn ma_loi(e: &LoiApi) -> (u16, Option<i64>) {
 
 fn ma_tho(ph: &PhanHoiTho, _: &BaoCao) -> (u16, Option<i64>) {
     (ma_nguon(ph.ma), luong_dung::giay(ph.retry_after.as_deref()))
+}
+
+/// Đếm từ kết quả thật: ảnh theo số phần tử `data` (thân tệp ảnh là 1),
+/// video theo độ dài trong hộp `mvhd`; khả năng khác chỉ đếm lượt ở sổ.
+fn dem_ket_qua(kn: &str, ph: &PhanHoiTho) -> f64 {
+    dem_ket_qua_than(kn, &ph.than)
+}
+
+fn dem_ket_qua_than(kn: &str, than: &[u8]) -> f64 {
+    match kn {
+        "anh" | "anh_sua" => match serde_json::from_slice::<Value>(than) {
+            Ok(v) => v["data"].as_array().map_or(0, Vec::len) as f64,
+            Err(_) => f64::from(!than.is_empty()),
+        },
+        "video" => giay_mp4(than).unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Độ dài MP4 từ hộp `mvhd` (bản 0 và 1). Tệp không tin: mọi kích thước đều kiểm bounds.
+fn giay_mp4(than: &[u8]) -> Option<f64> {
+    fn hop(than: &[u8], ten: &[u8; 4]) -> Option<(usize, usize)> {
+        let mut i = 0_usize;
+        while i + 8 <= than.len() {
+            let co32 = u32::from_be_bytes(than[i..i + 4].try_into().ok()?) as usize;
+            let (co, dau) = match co32 {
+                1 => {
+                    if i + 16 > than.len() {
+                        return None;
+                    }
+                    (usize::try_from(u64::from_be_bytes(than[i + 8..i + 16].try_into().ok()?)).ok()?, 16)
+                }
+                0 => (than.len() - i, 8),
+                n => (n, 8),
+            };
+            if co < dau || i.checked_add(co)? > than.len() {
+                return None;
+            }
+            if &than[i + 4..i + 8] == ten {
+                return Some((i + dau, i + co));
+            }
+            i += co;
+        }
+        None
+    }
+    let (moov_dau, moov_cuoi) = hop(than, b"moov")?;
+    let (dau, cuoi) = hop(&than[moov_dau..moov_cuoi], b"mvhd")?;
+    let mvhd = &than[moov_dau + dau..moov_dau + cuoi];
+    let u32_tai = |i: usize| mvhd.get(i..i + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+    let (timescale, duration) = match mvhd.first()? {
+        0 => (u32_tai(12)? as u64, u32_tai(16)? as u64),
+        1 => {
+            let duration = mvhd.get(24..32).and_then(|b| b.try_into().ok()).map(u64::from_be_bytes)?;
+            (u32_tai(20)? as u64, duration)
+        }
+        _ => return None,
+    };
+    if timescale == 0 {
+        return None;
+    }
+    Some(duration as f64 / timescale as f64)
 }
 
 /// Cổng cho module từ xa có địa chỉ ngoài nhà. Trả bảng nhãn để điền lại.
@@ -1497,6 +1607,65 @@ mod tests_usage {
         assert_eq!(uoc_tinh(0, 0)["total_tokens"], 2);
         let raw = br#"{ "choices": [], "usage": {"total_tokens": 123} }"#.to_vec();
         assert_eq!(usage_json(raw.clone(), &t), raw);
+    }
+
+    #[tokio::test]
+    async fn so_nhan_uoc_tinh_ca_json_sse_dem_va_luong_that() {
+        let t = json!({"messages": [{"role": "user", "content": "ếếếếế"}]});
+        let so = |bc: &BaoCao| { let tk = bc.token(); (tk.vao, tk.ra, tk.uoc_vao, tk.uoc_ra) };
+        let (_, bc) = luong_dung::trong_luot(async {}).await;
+        let raw = json!({"choices": [{"message": {"content": "abcdefghij"}}], "usage": null}).to_string().into_bytes();
+        assert_eq!(ma_chat(&PhanHoiChat::Json(raw), &bc, &t), 200);
+        assert_eq!(so(&bc), (0, 0, 2, 3));
+        let (_, bc) = luong_dung::trong_luot(async {}).await;
+        let raw = json!({"choices": [{"message": {"content": "abcdefghij"}}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 8}}).to_string().into_bytes();
+        assert_eq!(ma_chat(&PhanHoiChat::Json(raw), &bc, &t), 200);
+        assert_eq!(so(&bc), (7, 8, 0, 0));
+        let ds = vec![
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"abcdefghij\"}}]}\n\n".to_vec(),
+            b"data: [DONE]\n\n".to_vec(),
+        ];
+        let (_, bc) = luong_dung::trong_luot(async {}).await;
+        assert_eq!(ma_chat(&PhanHoiChat::Sse(ds), &bc, &t), 200);
+        assert_eq!(so(&bc), (0, 0, 2, 3));
+        // Luồng thật không xin usage: KetLuong vẫn ước tính khi thấy [DONE].
+        let (_, bc) = luong_dung::trong_luot(async {}).await;
+        let mut ket = KetLuong::moi(&t);
+        ket.khuc(b"data: {\"choices\":[{\"delta\":{\"content\":\"abcdefghij\"}}]}\n\n", &bc);
+        assert_eq!(so(&bc), (0, 0, 0, 0));
+        ket.khuc(b"data: [DONE]\n\n", &bc);
+        assert_eq!(so(&bc), (0, 0, 2, 3));
+    }
+
+    #[test]
+    fn dem_anh_va_giay_video_tu_ket_qua_that() {
+        assert_eq!(dem_ket_qua_than("anh", br#"{"data":[{},{}]}"#), 2.0);
+        assert_eq!(dem_ket_qua_than("anh_sua", b"\x89PNG"), 1.0);
+        let mp4 = |ban: u8, timescale: u32, duration: u64| {
+            let mut mvhd = vec![ban, 0, 0, 0];
+            if ban == 1 {
+                mvhd.extend_from_slice(&[0; 16]);
+                mvhd.extend_from_slice(&timescale.to_be_bytes());
+                mvhd.extend_from_slice(&duration.to_be_bytes());
+            } else {
+                mvhd.extend_from_slice(&[0; 8]);
+                mvhd.extend_from_slice(&timescale.to_be_bytes());
+                mvhd.extend_from_slice(&(duration as u32).to_be_bytes());
+            }
+            let hop = |ten: &[u8; 4], than: &[u8]| {
+                let mut ra = ((than.len() + 8) as u32).to_be_bytes().to_vec();
+                ra.extend_from_slice(ten);
+                ra.extend_from_slice(than);
+                ra
+            };
+            hop(b"moov", &hop(b"mvhd", &mvhd))
+        };
+        assert_eq!(dem_ket_qua_than("video", &mp4(0, 600, 6_000)), 10.0);
+        assert_eq!(dem_ket_qua_than("video", &mp4(1, 1_000, 5_000)), 5.0);
+        assert_eq!(dem_ket_qua_than("video", &mp4(0, 0, 6_000)), 0.0);
+        assert_eq!(dem_ket_qua_than("video", b"khong phai mp4"), 0.0);
+        assert_eq!(dem_ket_qua_than("video", &[0, 0, 0, 4, b'm', b'o', b'o', b'v']), 0.0);
     }
 
     #[tokio::test]

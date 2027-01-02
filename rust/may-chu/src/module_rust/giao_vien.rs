@@ -278,6 +278,24 @@ fn kiem_ma_cau(de: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Chưa có thư mục kho thì danh sách trống; lỗi đọc khác phải báo, không giả vờ kho trống.
+fn ma_trong_thu_muc(thu_muc: &std::path::Path) -> Result<Vec<String>, String> {
+    let muc = match std::fs::read_dir(thu_muc) {
+        Ok(ds) => ds,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err("Không đọc được kho dữ liệu.".into()),
+    };
+    let mut ds = Vec::new();
+    for e in muc {
+        let e = e.map_err(|_| "Không đọc được kho dữ liệu.".to_string())?;
+        if let Some(ma) = e.file_name().into_string().ok().as_deref().and_then(|t| t.strip_suffix(".json")).filter(|t| !t.starts_with('.')) {
+            ds.push(ma.to_string());
+        }
+    }
+    ds.sort_unstable();
+    Ok(ds)
+}
+
 /// Câu AI thiếu «dap_an» bị bỏ khi đọc; thiếu câu so với yêu cầu thì ghi chú phải nói rõ, không lặng lẽ đưa đề ngắn.
 fn ghi_chu_de_ai(co: usize, can: usize) -> String {
     if co < can {
@@ -349,10 +367,7 @@ impl GiaoVien {
     }
 
     fn ma_da_luu(&self, nguoi: &str, loai: &str) -> Result<Vec<String>, String> {
-        let mut ds: Vec<String> = std::fs::read_dir(self.thu_muc_cua(nguoi, loai)?).into_iter().flatten().flatten()
-            .filter_map(|e| e.file_name().into_string().ok()?.strip_suffix(".json").filter(|t| !t.starts_with('.')).map(str::to_string)).collect();
-        ds.sort_unstable();
-        Ok(ds)
+        ma_trong_thu_muc(&self.thu_muc_cua(nguoi, loai)?)
     }
 
     fn xoa_tep(&self, nguoi: &str, loai: &str, id: &str) -> Kq {
@@ -721,7 +736,7 @@ impl NguonThucThe for GiaoVien {
         let dap = chu("Đáp án gợi ý", 1000);
         let bai = kin(chu("Bài làm của học sinh", BAI_TOI_DA));
         let barem = json!({"type": "array", "maxItems": TIEU_CHI_TOI_DA, "description": "[{\"tieu_chi\", \"diem_toi_da\"}]; để trống là chấm cả bài trên thang 10"});
-        let muc = |ma: &str, ten: &str, rui_ro: &str, tn: Value| json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "rui_ro_mac_dinh": rui_ro, "tinh_nang": tn});
+        let muc = |ma: &str, ten: &str, rui_ro: &str, tn: Value| json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "rui_ro_mac_dinh": rui_ro, "tinh_nang": tn, "dung_ngay": rui_ro == "doc"});
         let ds = vec![
             muc("thu_vien", "Công cụ giáo viên", "doc", json!([
                 hd("ra_de", "Ra một đề luyện tập kèm đáp án; chưa lưu vào kho", json!({"lop": lop, "mon": mon, "chu_de": chu("Chủ đề, ví dụ cộng có nhớ trong phạm vi 100; để trống là ôn chung", 200),
@@ -844,6 +859,17 @@ mod tests {
         // Câu thiếu hẳn «dap_an» bị bỏ, nên số câu còn lại là số phải báo.
         let ds = doc_de_ai(r#"{"cau": [{"de": "Một", "dap_an": ["1"]}, {"de": "Hai"}]}"#);
         assert_eq!(ds.len(), 1);
+    }
+
+    #[test]
+    fn doc_kho_hong_khong_gia_vo_trong() {
+        let goc = std::env::temp_dir().join(format!("giao-vien-thu-{}", std::process::id()));
+        let _ = std::fs::remove_file(&goc);
+        assert_eq!(ma_trong_thu_muc(&goc), Ok(Vec::new()));
+        std::fs::write(&goc, b"x").expect("tệp thử");
+        // Đường dẫn là tệp thường chứ không phải thư mục: lỗi đọc phải nổi lên.
+        assert!(ma_trong_thu_muc(&goc).is_err());
+        let _ = std::fs::remove_file(&goc);
     }
 
     #[test]

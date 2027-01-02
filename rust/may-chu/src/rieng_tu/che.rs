@@ -53,12 +53,19 @@ fn ngau_nhien(s: &str) -> bool {
     dem(u8::is_ascii_digit) >= 3 && dem(u8::is_ascii_uppercase) >= 3 && dem(u8::is_ascii_lowercase) >= 3
 }
 
+/// «Pin: 4%» là mức pin, không phải mã PIN: tỷ lệ phần trăm rồi hết, hoặc tới dấu câu hay `\n` của JSON.
+fn la_phan_tram(s: &str) -> bool {
+    s.split_once('%').is_some_and(|(so, sau)| {
+        so.len() <= 6 && so.replace(',', ".").parse::<f64>().is_ok() && !sau.trim_start_matches("\\n").contains(char::is_alphanumeric)
+    })
+}
+
 /// Loại của một chỗ khớp, sau khi kiểm bằng phép kiểm riêng của loại đó.
 fn xac_nhan(loai: &'static str, s: &str) -> Option<&'static str> {
     let so: Vec<u8> = s.bytes().filter(u8::is_ascii_digit).collect();
     let dung = match loai {
         // `password: string` trong mã nguồn không phải mật khẩu.
-        "MAT_KHAU" => !s.starts_with("[[") && !s.starts_with("http") && s.bytes().any(|b| b.is_ascii_digit() || b.is_ascii_punctuation()),
+        "MAT_KHAU" => !la_phan_tram(s) && !s.starts_with("[[") && !s.starts_with("http") && s.bytes().any(|b| b.is_ascii_digit() || b.is_ascii_punctuation()),
         "IP" => s.split('.').count() == 4 && s.split('.').all(|p| p.parse::<u8>().is_ok()),
         "KHOA" => ngau_nhien(s),
         "SO" => {
@@ -220,6 +227,8 @@ pub struct Bang {
     so_san: BTreeSet<String>,
     pub(super) thieu_so: bool,
     dem: BTreeMap<&'static str, usize>,
+    /// Số thứ tự nhãn đã cấp theo loại, tách khỏi số chỗ đã che để chỗ lặp không làm nhảy số nhãn.
+    so_nhan: BTreeMap<&'static str, usize>,
     /// Nhãn đã nằm sẵn trong chữ của khách: không cấp trùng, không thì lúc điền lại chữ của khách bị đổi thành giá trị khác.
     san: BTreeSet<String>,
     /// Giữ yêu cầu JSON tới lúc điền luồng của module từ xa.
@@ -261,16 +270,18 @@ impl Bang {
     }
 
     fn nhan(&mut self, loai: &'static str, that: &str) -> String {
+        // Đếm mọi chỗ đã che, kể cả chỗ lặp lại cùng một giá trị dùng chung nhãn.
+        *self.dem.entry(loai).or_default() += 1;
         if let Some((n, _)) = self.that.iter().find(|(n, v)| *v == that && n.starts_with(loai)) {
             return format!("[[{n}]]");
         }
-        let mut so = self.dem.get(loai).copied().unwrap_or(0) + 1;
+        let mut so = self.so_nhan.get(loai).copied().unwrap_or(0) + 1;
         let mut n = format!("{loai}_{so}");
         while self.san.contains(&n) || self.that.contains_key(&n) {
             so += 1;
             n = format!("{loai}_{so}");
         }
-        *self.dem.entry(loai).or_default() += 1;
+        self.so_nhan.insert(loai, so);
         self.that.insert(n.clone(), that.to_string());
         format!("[[{n}]]")
     }
@@ -918,6 +929,13 @@ mod tests {
     }
 
     #[test]
+    fn dem_moi_cho_che_ke_ca_gia_tri_lap_lai() {
+        let (b, da) = che("a@example.com a@example.com b@example.com a@example.com");
+        assert_eq!(da, "[[EMAIL_1]] [[EMAIL_1]] [[EMAIL_2]] [[EMAIL_1]]");
+        assert_eq!(b.dem(), json!({"EMAIL": 4}));
+    }
+
+    #[test]
     fn che_dung_thu_va_dien_lai_nguyen_van() {
         for (vao, ra) in [
             ("gọi 0912 345 678 hoặc +84912345678", "gọi [[SDT_1]] hoặc [[SDT_2]]"),
@@ -1137,6 +1155,15 @@ mod tests {
         let m = than["messages"].as_array().expect("tin").last().expect("lời gọi");
         let s = m["tool_calls"][0]["function"]["arguments"].as_str().expect("đối số");
         (b, serde_json::from_str(s).expect("JSON"), than["tools"][0]["function"]["parameters"].clone())
+    }
+
+    #[test]
+    fn muc_pin_phan_tram_khong_phai_ma_pin() {
+        for c in ["Cảm biến cửa sau Pin: 4%\\n- Cảm biến rò nước Pin: 13%", "Pin: 100%.", "pin = 7,5%"] {
+            assert_eq!(che(c).1, c);
+        }
+        assert_eq!(che("pin: 2468").1, "pin: [[MAT_KHAU_1]]");
+        assert_eq!(che("mật khẩu là 12%Meo").1, "mật khẩu là [[MAT_KHAU_1]]");
     }
 
     #[test]

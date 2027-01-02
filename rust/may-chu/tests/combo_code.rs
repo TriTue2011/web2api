@@ -1071,9 +1071,16 @@ async fn dat_ky_nang(st: &AppState, ten: &str, chu: &str, bat: bool) {
 
 async fn dat_ky_nang_mo_ta(st: &AppState, ten: &str, mo_ta: &str, chu: &str, bat: bool) {
     let tep = format!("---\nname: {ten}\ndescription: {mo_ta}\n---\n{chu}\n");
-    let (ma, v) = qt(st, "PUT", &format!("/api/ky-nang/{ten}"), json!({
-        "noi_dung":tep, "bat":bat
-    })).await;
+    let duong = format!("/api/ky-nang/{ten}");
+    // Cập nhật phải kèm băm của bản đã đọc; tạo mới thì không gửi trường này.
+    let (ma_cu, cu) = qt(st, "GET", &duong, Value::Null).await;
+    let mut than = json!({"noi_dung": tep, "bat": bat});
+    if ma_cu == 200 {
+        than["sha256_cu"] = cu["sha256"].clone();
+    } else {
+        assert_eq!(ma_cu, 404, "{cu}");
+    }
+    let (ma, v) = qt(st, "PUT", &duong, than).await;
     assert_eq!(ma, 200, "{v}");
 }
 

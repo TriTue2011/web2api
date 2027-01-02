@@ -39,8 +39,16 @@ const HAN_DOC_TRANG_THAI: Duration = Duration::from_millis(2700);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Nhom {
     Doc,
+    /// Đèn, quạt, điều hoà: dùng ngay, không đợi quản trị xác nhận.
+    Ngay,
     Ghi,
     Cam,
+}
+
+impl Nhom {
+    fn ghi_duoc(self) -> bool {
+        matches!(self, Self::Ngay | Self::Ghi)
+    }
 }
 
 /// Mã ngành Tuya → tên và nhóm. Bảng đóng do Tuya đặt mã; ngành không có ở đây thì không điều khiển được.
@@ -56,15 +64,15 @@ const NGANH: &[(&str, &str, Nhom)] = &[
     ("kg", "Công tắc", Nhom::Ghi),
     ("cz", "Ổ cắm", Nhom::Ghi),
     ("pc", "Ổ cắm dài", Nhom::Ghi),
-    ("dj", "Đèn", Nhom::Ghi),
-    ("dd", "Dây đèn", Nhom::Ghi),
-    ("fwd", "Đèn không khí", Nhom::Ghi),
-    ("xdd", "Đèn trần", Nhom::Ghi),
-    ("dc", "Dây đèn", Nhom::Ghi),
+    ("dj", "Đèn", Nhom::Ngay),
+    ("dd", "Dây đèn", Nhom::Ngay),
+    ("fwd", "Đèn không khí", Nhom::Ngay),
+    ("xdd", "Đèn trần", Nhom::Ngay),
+    ("dc", "Dây đèn", Nhom::Ngay),
     ("wk", "Điều nhiệt", Nhom::Ghi),
-    ("ktkzq", "Điều hoà", Nhom::Ghi),
-    ("ks", "Quạt", Nhom::Ghi),
-    ("fs", "Quạt", Nhom::Ghi),
+    ("ktkzq", "Điều hoà", Nhom::Ngay),
+    ("ks", "Quạt", Nhom::Ngay),
+    ("fs", "Quạt", Nhom::Ngay),
     ("cl", "Rèm cửa", Nhom::Ghi),
     ("clkg", "Công tắc rèm", Nhom::Ghi),
     ("wsdcg", "Cảm biến nhiệt ẩm", Nhom::Doc),
@@ -466,7 +474,7 @@ impl Tuya {
 
     /// Mọi điểm được phép ghi. Một cửa duy nhất quyết việc này, dùng cả lúc khai lẫn lúc thực hiện.
     fn diem_ghi(&self, tb: &ThietBi<'_>) -> Vec<Diem> {
-        if !self.dieu_khien || tra_nganh(tb.nganh).1 != Nhom::Ghi {
+        if !self.dieu_khien || !tra_nganh(tb.nganh).1.ghi_duoc() {
             return Vec::new();
         }
         tb.dac_ta.as_ref().map_or_else(Vec::new, |d| d.ghi.clone())
@@ -616,7 +624,7 @@ impl Tuya {
         // Đã chuyển sang đám mây thì chờ lượt làm mới và tìm lại thiết bị.
         let ds = self.ds_may(false).await?;
         let m = ds.iter().find(|m| m.ma == tb.ma).ok_or("Không thấy thiết bị này trong Tuya.")?;
-        if tra_nganh(&m.nganh).1 != Nhom::Ghi {
+        if !tra_nganh(&m.nganh).1.ghi_duoc() {
             return Err("Thiết bị này không được phép hoặc không hỗ trợ hành động đó.".into());
         }
         if !m.truc_tuyen {
@@ -734,7 +742,8 @@ impl NguonThucThe for Tuya {
                         .collect();
                     json!({
                         "id": format!("{}.{}", self.tien_to, tb.ma), "ten": tb.ten, "loai": loai, "tinh_nang": tinh_nang,
-                        "rui_ro_mac_dinh": match nhom { Nhom::Doc => "doc", Nhom::Ghi => "ghi", Nhom::Cam => "nguy_hiem" },
+                        "rui_ro_mac_dinh": match nhom { Nhom::Doc => "doc", Nhom::Ngay | Nhom::Ghi => "ghi", Nhom::Cam => "nguy_hiem" },
+                        "dung_ngay": nhom == Nhom::Ngay,
                         "thuoc_tinh": {"trong_mang_nha": tb.lan.is_some(), "dam_may": tb.may.is_some()},
                     })
                 })

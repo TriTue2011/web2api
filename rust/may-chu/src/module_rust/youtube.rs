@@ -221,7 +221,10 @@ impl YouTube {
             if !dung {
                 return Err(format!("«{}» không phải loa hay tivi.", sach(l, 80)));
             }
-            let kiem = self.nha.kiem_lenh(&loa.ma_thiet_bi(l), "phat", &Map::new()).await;
+            let mut kiem = self.nha.kiem_thiet_bi(&loa.ma_thiet_bi(l)).await;
+            if kiem.is_ok() && !loa.xem(l).await.is_some_and(|x| x.nhan_bai) {
+                kiem = Err("loa không nhận bài gửi tới".into());
+            }
             kiem.map_err(|e| format!("Chưa phát ra «{l}» được: {e}."))?;
         }
         Ok(loa)
@@ -592,6 +595,11 @@ fn vi_tri(ts: &ThamSo) -> usize {
     ts.get("chi_so").and_then(Value::as_u64).unwrap_or(0).min(100_000) as usize
 }
 
+/// Chỉ hai mục module này khai mới có trạng thái ở đây; mã ngoài không nhận nhầm trạng thái phát.
+fn la_muc_cua(tien_to: &str, id: &str) -> bool {
+    id.strip_prefix(tien_to).and_then(|d| d.strip_prefix('.')).is_some_and(|d| matches!(d, "xem" | "dieu_khien"))
+}
+
 fn gia_tri(phien: Option<&Value>) -> &'static str {
     match phien.map(|p| p["state"] == "paused") {
         None => "dung",
@@ -739,7 +747,7 @@ impl NguonThucThe for YouTube {
         Box::pin(async move {
             let ds = self.cac_phien().await?;
             let tt = json!({"gia_tri": gia_tri(ds.first()), "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true});
-            Ok(ids.into_iter().map(|id| (id, tt.clone())).collect())
+            Ok(ids.into_iter().filter(|id| la_muc_cua(&self.tien_to, id)).map(|id| (id, tt.clone())).collect())
         })
     }
 
@@ -776,6 +784,15 @@ mod tests {
         }
         for s in ["", "ngan", "https://youtube.com.gia.example/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/playlist?list=PL1"] {
             assert_eq!(ma_youtube(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn trang_thai_chi_tra_hai_muc_cua_module() {
+        assert!(la_muc_cua("youtube", "youtube.xem"));
+        assert!(la_muc_cua("youtube", "youtube.dieu_khien"));
+        for id in ["youtube.khac", "ha.light_a", "youtube", "youtube2.xem"] {
+            assert!(!la_muc_cua("youtube", id), "{id}");
         }
     }
 

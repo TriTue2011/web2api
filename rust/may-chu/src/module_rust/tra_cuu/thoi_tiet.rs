@@ -192,7 +192,7 @@ impl ThoiTiet {
         }
     }
 
-    pub async fn xem(&self, noi: &str, so_ngay: usize) -> Result<Value, String> {
+    pub async fn xem(&self, noi: &str, so_ngay: usize, so_lieu: bool) -> Result<Value, String> {
         let hoi = if noi.is_empty() { self.mac_dinh.as_str() } else { noi };
         if hoi.is_empty() {
             return Err("Chưa biết xem thời tiết ở đâu: hãy hỏi người dùng tên nơi, hoặc đặt «Nơi xem thời tiết» trong cài đặt module.".into());
@@ -203,22 +203,38 @@ impl ThoiTiet {
             (cho.ten, khac) = ("nơi mặc định".into(), Vec::new());
         }
         let ngay = so_ngay.to_string();
-        let v = self.goi(&self.du_bao, "/v1/forecast", &[
+        let mut hoi_du_bao = vec![
             ("latitude", cho.vi_do.as_str()),
             ("longitude", cho.kinh_do.as_str()),
             ("current", "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m"),
             ("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,snowfall_sum,wind_gusts_10m_max"),
             ("forecast_days", ngay.as_str()),
             ("timezone", "auto"),
-        ]).await?;
+        ];
+        if so_lieu {
+            hoi_du_bao.push(("hourly", "temperature_2m,weather_code,precipitation_probability"));
+        }
+        let v = self.goi(&self.du_bao, "/v1/forecast", &hoi_du_bao).await?;
         let (n, d) = (&v["current"], &v["daily"]);
-        let ds = d["time"].as_array().filter(|ds| !ds.is_empty() && ds.len() >= so_ngay && n["temperature_2m"].is_number()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng hoặc thiếu ngày dự báo.")?;
+        // Không đòi `snowfall_sum`: vắng thì coi như không tuyết, fixture cũ không có trường này.
+        let du_mang = ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "wind_gusts_10m_max"]
+            .iter()
+            .all(|k| d[*k].as_array().is_some_and(|a| a.len() >= so_ngay));
+        let ds = d["time"].as_array().filter(|ds| !ds.is_empty() && ds.len() >= so_ngay && du_mang && n["temperature_2m"].is_number()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng hoặc thiếu ngày dự báo.")?;
         let mut muc = vec![(
             format!("Bây giờ: {}, {}°C, cảm giác {}°C", troi(n["weather_code"].as_i64()), tron(&n["temperature_2m"]), tron(&n["apparent_temperature"])),
             format!("Độ ẩm {}%, gió {} km/h, giật {} km/h", tron(&n["relative_humidity_2m"]), tron(&n["wind_speed_10m"]), tron(&n["wind_gusts_10m"])),
         )];
+        // Theo giờ của nơi đang xem: ghi rõ ngày nào là «ngày mai», người đọc (và AI) khỏi tự tính nhầm.
+        let nay = n["time"].as_str().and_then(|t| chrono::NaiveDate::parse_from_str(t.get(..10)?, "%Y-%m-%d").ok());
         for (i, t) in ds.iter().take(so_ngay).enumerate() {
             let t = t.as_str().and_then(|t| chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d").ok()).ok_or("Nguồn thời tiết trả dữ liệu không đúng dạng.")?;
+            let goi = match nay.map(|n| (t - n).num_days()) {
+                Some(0) => "Hôm nay ",
+                Some(1) => "Ngày mai ",
+                Some(2) => "Ngày kia ",
+                _ => "",
+            };
             let ma = d["weather_code"][i].as_i64();
             // Mã đại diện cả ngày có thể là dông dù trong ngày có tuyết.
             let co_tuyet = d["snowfall_sum"][i].as_f64().is_some_and(|n| n > 0.0);
@@ -228,7 +244,7 @@ impl ThoiTiet {
                 ("Khả năng mưa", "lượng mưa")
             };
             muc.push((
-                format!("{}: {}, {}–{}°C", t.format("%d/%m"), troi(ma), tron(&d["temperature_2m_min"][i]), tron(&d["temperature_2m_max"][i])),
+                format!("{goi}{}: {}, {}–{}°C", t.format("%d/%m"), troi(ma), tron(&d["temperature_2m_min"][i]), tron(&d["temperature_2m_max"][i])),
                 format!("{kha_nang} {}%, {luong} {} mm, gió giật {} km/h", tron(&d["precipitation_probability_max"][i]), tron(&d["precipitation_sum"][i]), tron(&d["wind_gusts_10m_max"][i])),
             ));
         }
@@ -237,6 +253,28 @@ impl ThoiTiet {
         if !khac.is_empty() {
             ra["noi_khac"] = json!(khac);
             ra["ghi_chu"] = json!("Có nơi khác trùng tên: nói rõ đang xem nơi nào, và hỏi lại nếu người dùng có thể muốn nơi kia.");
+        }
+        if so_lieu {
+            // Số nguồn không có thì null, không điền 0 và không bỏ cả dòng.
+            let so = |v: &Value| if v.is_number() { v.clone() } else { Value::Null };
+            let h = &v["hourly"];
+            let moc = n["time"].as_str().and_then(|t| t.get(..13));
+            let bat_dau = moc.and_then(|moc| h["time"].as_array()?.iter().position(|t| t.as_str().is_some_and(|t| t.get(..13) == Some(moc))));
+            let gio: Vec<Value> = match (h["time"].as_array(), bat_dau) {
+                (Some(ds_gio), Some(dau)) => ds_gio.iter().skip(dau).take(24).enumerate().map(|(j, t)| json!({
+                    "luc": t.as_str(), "ma": so(&h["weather_code"][dau + j]),
+                    "nhiet": so(&h["temperature_2m"][dau + j]), "mua": so(&h["precipitation_probability"][dau + j])})).collect(),
+                _ => Vec::new(),
+            };
+            let ngay_ds: Vec<Value> = ds.iter().take(so_ngay).enumerate().map(|(i, t)| json!({
+                "ngay": t.as_str(), "ma": so(&d["weather_code"][i]), "chu": troi(d["weather_code"][i].as_i64()),
+                "thap": so(&d["temperature_2m_min"][i]), "cao": so(&d["temperature_2m_max"][i]),
+                "mua": so(&d["precipitation_probability_max"][i])})).collect();
+            ra["du_lieu"] = json!({
+                "bay_gio": {"ma": so(&n["weather_code"]), "chu": troi(n["weather_code"].as_i64()),
+                    "nhiet": so(&n["temperature_2m"]), "cam_giac": so(&n["apparent_temperature"]),
+                    "am": so(&n["relative_humidity_2m"]), "gio": so(&n["wind_speed_10m"]), "mua": so(&n["precipitation"])},
+                "gio": gio, "ngay": ngay_ds});
         }
         Ok(ra)
     }
@@ -279,7 +317,15 @@ mod tests {
                     Json(json!({}))
                 }
             }))
-            .route("/v1/forecast", get(|| async {
+            .route("/v1/forecast", get(|u: axum::http::Uri| async move {
+                // Vĩ độ 17: mảng số liệu ngắn hơn mảng ngày.
+                if u.query().is_some_and(|q| q.contains("latitude=17")) {
+                    return Json(json!({"current": {"temperature_2m": -3}, "daily": {
+                        "time": ["2026-01-02"], "weather_code": [73], "temperature_2m_min": [-5], "temperature_2m_max": [],
+                        "precipitation_probability_max": [90], "precipitation_sum": [5], "snowfall_sum": [2], "wind_gusts_10m_max": [12]
+                    }}));
+                }
+                // Fixture thường giữ như cũ, không có `snowfall_sum`.
                 Json(json!({"current": {"temperature_2m": -3}, "daily": {
                     "time": ["2026-01-02"], "weather_code": [73], "temperature_2m_min": [-5], "temperature_2m_max": [-1],
                     "precipitation_probability_max": [90], "precipitation_sum": [5], "wind_gusts_10m_max": [12]
@@ -299,7 +345,7 @@ mod tests {
     #[tokio::test]
     async fn tim_lai_ten_ngan_van_phai_dung_ca_tinh_va_nuoc() {
         let (nguon, viec) = nguon_gia().await;
-        let v = nguon.xem("Thành phố thử, Tỉnh thử, Nước thử", 1).await.expect("dự báo");
+        let v = nguon.xem("Thành phố thử, Tỉnh thử, Nước thử", 1, false).await.expect("dự báo");
         viec.abort();
         assert_eq!(v["noi"], "Thành phố thử, Tỉnh thử, Nước thử");
         assert!(v.get("noi_khac").is_none());
@@ -309,18 +355,18 @@ mod tests {
     async fn tim_lai_ten_ngan_khop_dung_tinh_va_ma_nuoc() {
         let (nguon, viec) = nguon_gia().await;
         for ma in ["XZ", "xz", "Xz"] {
-            let v = nguon.xem(&format!("Thành phố mã, Tỉnh thử, {ma}"), 1).await.expect("dự báo");
+            let v = nguon.xem(&format!("Thành phố mã, Tỉnh thử, {ma}"), 1, false).await.expect("dự báo");
             assert_eq!(v["noi"], "Thành phố mã, Tỉnh thử, Nước thử");
             assert!(v.get("noi_khac").is_none());
         }
-        assert!(nguon.xem("Thành phố mã, Tỉnh thử, X", 1).await.is_err());
+        assert!(nguon.xem("Thành phố mã, Tỉnh thử, X", 1, false).await.is_err());
         viec.abort();
     }
 
     #[tokio::test]
     async fn huyen_o_admin3_van_khop_vung() {
         let (nguon, viec) = nguon_gia().await;
-        let v = nguon.xem("Thành phố thử, Huyện thử, Tỉnh thử", 1).await.expect("dự báo");
+        let v = nguon.xem("Thành phố thử, Huyện thử, Tỉnh thử", 1, false).await.expect("dự báo");
         viec.abort();
         assert_eq!(v["noi"], "Thành phố thử, Tỉnh thử, Nước thử");
         assert!(v.get("noi_khac").is_none());
@@ -329,11 +375,19 @@ mod tests {
     #[tokio::test]
     async fn ngay_co_tuyet_khong_goi_giang_thuy_la_mua() {
         let (nguon, viec) = nguon_gia().await;
-        let v = nguon.xem("15, 16", 1).await.expect("dự báo");
+        let v = nguon.xem("15, 16", 1, false).await.expect("dự báo");
         viec.abort();
         let chu = v["trinh_bay"].as_str().expect("bản tin");
         assert!(chu.contains("tuyết") && chu.contains("lượng giáng thuỷ 5 mm"));
         assert!(chu.contains("Khả năng có giáng thuỷ 90%"));
         assert!(!chu.contains("lượng mưa") && !chu.contains("Khả năng mưa"));
+    }
+
+    #[tokio::test]
+    async fn mang_so_lieu_ngan_hon_mang_ngay_thi_bao_loi() {
+        let (nguon, viec) = nguon_gia().await;
+        let kq = nguon.xem("17, 16", 1, false).await;
+        viec.abort();
+        assert!(kq.is_err(), "{kq:?}");
     }
 }

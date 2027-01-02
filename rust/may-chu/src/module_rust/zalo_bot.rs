@@ -227,7 +227,13 @@ impl ModuleRust for ZaloBot {
                     .await
                     .map_err(|e| format!("Không gọi được Zalo: {}.", e.cau()))?;
                 if ma != 200 || v["ok"] != json!(true) {
-                    return Err(format!("Zalo không nhận token của bot «{}».", b.ten));
+                    // Giới hạn lượt và lỗi máy chủ là thoáng qua, không phải token hỏng.
+                    let ma_loi = v["error_code"].as_i64().unwrap_or(i64::from(ma));
+                    return Err(match ma_loi {
+                        429 => format!("Zalo đang giới hạn số lượt hỏi bot «{}», thử lại sau; chưa kết luận được token.", b.ten),
+                        500.. => format!("Zalo đang lỗi máy chủ (mã {ma_loi}) khi kiểm bot «{}», thử lại sau; chưa kết luận được token.", b.ten),
+                        _ => format!("Zalo không nhận token của bot «{}».", b.ten),
+                    });
                 }
             }
             Ok(Map::new())
@@ -365,6 +371,23 @@ mod tests {
                 assert_eq!(kq.expect("gửi"), json!({"ok": false, "ma": "kenh_khong_gui_duoc_tep", "chac_chua_gui": false}));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn kiem_gap_loi_may_chu_khong_noi_token_hong() {
+        use axum::{Json, Router, http::StatusCode, routing::get};
+
+        let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+        let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+        let app = Router::new().route("/bot111:gia/getMe", get(|| async { (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false}))) }));
+        tokio::spawn(async move { axum::serve(nghe, app).await });
+        let ch = json!({"bot_token": "111:gia", "goc_thu": goc, "danh_sach_dich": [{"id": "thu", "chat_id": "c1", "bot": 0}]});
+        let bc = BoiCanh {
+            id: "zalo-bot", tien_to: "zalo", cau_hinh: ch.as_object().expect("cấu hình"),
+            cho_phep_loopback: true, thu_muc: "/x".into(), nha: None,
+        };
+        let loi = dung(&bc).expect("dựng").kiem().await.expect_err("phải báo lỗi máy chủ");
+        assert!(loi.contains("503") && !loi.contains("không nhận token"), "{loi}");
     }
 
     #[test]

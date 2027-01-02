@@ -42,6 +42,8 @@ def test_noi_claude_trong_ho_so(monkeypatch, co_noi, email_trang, may_chu, da_gu
             url = route.request.url
             if url == "https://claude.ai/":
                 await route.fulfill(content_type="text/html", body="<p>Đã đăng nhập</p>")
+            elif url == "https://claude.ai/api/account":
+                await route.fulfill(json={"email_address": _EMAIL})
             elif url == lien_ket:
                 da_mo.append("sessionKey=phien-gia" in (await route.request.all_headers()).get("cookie", ""))
                 await route.fulfill(content_type="text/html", body=f"""
