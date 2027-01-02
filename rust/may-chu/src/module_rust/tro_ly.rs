@@ -885,7 +885,9 @@ mod kiem_chon_nguon_thieu_dau {
 }
 
 fn tom_tat_loai(muc: &[Map<String, Value>], hien: usize) -> String {
-    format!("Đang hiện {hien} trong {} mục. Cả nhà có: {}", muc.len(), dong_dem(&dem_loai(muc), 20))
+    // Tổng cùng cách đếm với từng loại: đưa số mục thô thì AI có hai con số khác nhau để trả lời «có bao nhiêu thiết bị».
+    let dem = dem_loai(muc);
+    format!("Đang hiện {hien} trong {} mục. Cả nhà có: {}", dem.iter().map(|d| d.1).sum::<usize>(), dong_dem(&dem, 20))
 }
 
 fn la_cong_cu(m: &Map<String, Value>) -> bool {
@@ -1348,7 +1350,16 @@ mod kiem_so_tra_loi {
             let ra = loc(&mut l, dk);
             assert!(ra.contains("1 khớp trên tổng 3 mục") && ra.contains("Đèn kho"), "{ra}");
         }
-        assert!(tom_tat_loai(&l.muc, 0).contains("light 2"), "{}", tom_tat_loai(&l.muc, 0));
+        let tom = tom_tat_loai(&l.muc, 0);
+        let tong: usize = dem_loai(&l.muc).iter().map(|d| d.1).sum();
+        assert!(tong < l.muc.len() && tom.contains("light 2") && tom.contains(&format!("trong {tong} mục")), "{tom}");
+        // Gọi đúng tên mục ẩn khi có mục lộ diện tên dài hơn: vẫn thấy mục ẩn.
+        let mut hai = nha_lo_dien();
+        let mut dai = hai.muc[0].clone();
+        dai.extend([("id".into(), json!("h.dai")), ("ten".into(), json!("Đèn kho chính")), ("khu".into(), json!("Kho"))]);
+        hai.muc.push(dai);
+        let ra = loc(&mut hai, json!({"loai": "light", "ten": "đèn kho"}));
+        assert!(ra.contains("2 khớp"), "{ra}");
 
         let chon = |cau: &str, khu: &[&str], loai: &[&str]| {
             let chu = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -1417,8 +1428,10 @@ fn loc_muc(l: &mut Luot, dk: &Map<String, Value>) -> String {
         })
     };
     let hop = |i: &usize| khop_chu(khu, l.muc[*i].get("khu").and_then(Value::as_str)) && khop_chu(ten, Some(&ten_muc(&l.muc[*i])));
-    // Xét lộ diện sau khu và tên: hỏi riêng một phòng chỉ có mục không lộ diện thì vẫn phải thấy.
-    let trong_hop = giu_lo_dien(&l.muc, cua_loai.iter().copied().filter(hop).collect(), |_| false);
+    // Xét lộ diện sau khu và tên: hỏi riêng một phòng chỉ có mục không lộ diện thì vẫn phải thấy. Gọi đúng hết tên («đèn kho») thì giữ cả
+    // khi có mục lộ diện tên dài hơn («đèn kho chính»).
+    let ten_tron = ten.map(tach_tu_dau);
+    let trong_hop = giu_lo_dien(&l.muc, cua_loai.iter().copied().filter(hop).collect(), |i| ten_tron.as_ref().is_some_and(|t| *t == tach_tu_dau(&ten_muc(&l.muc[i]))));
     let mut cua_loai = giu_lo_dien(&l.muc, cua_loai, |_| false);
     cua_loai.extend(trong_hop.iter().filter(|i| !cua_loai.contains(i)).copied().collect::<Vec<_>>());
     let (mut khop, mut mat, mut chua) = (Vec::new(), 0, 0);

@@ -158,7 +158,7 @@ fn cap_bac_vai(vai: &str) -> u8 {
     }
 }
 
-fn mau_id_hop_le(s: &str) -> bool {
+pub(super) fn mau_id_hop_le(s: &str) -> bool {
     let bytes = s.as_bytes();
     if !(2..=41).contains(&bytes.len()) {
         return false;
@@ -172,7 +172,7 @@ fn mau_id_hop_le(s: &str) -> bool {
         .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-fn mau_nguoi_gui(s: &str) -> bool {
+pub(super) fn mau_nguoi_gui(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.is_empty() || bytes.len() > 64 {
         return false;
@@ -248,7 +248,7 @@ fn duong_dan_so(state: &AppState) -> Result<PathBuf, LoiApi> {
     duong_an_toan_trong_goc(&state.cau_hinh.data_dir, TEN_TEP_SO).map_err(|_| loi_kho_hong())
 }
 
-fn doc_so_raw(state: &AppState) -> Result<Value, LoiApi> {
+pub(super) fn doc_so_raw(state: &AppState) -> Result<Value, LoiApi> {
     let p = duong_dan_so(state)?;
     let raw = match fs::read(&p) {
         Ok(b) => b,
@@ -1211,8 +1211,8 @@ async fn xu_ly_cap_nhat_nguoi(state: &AppState, req: Request) -> Result<Response
         };
         let da_het = da_het_han(&muc);
         if let Some(obj) = muc.as_object_mut() {
-            // Hết hạn mà việc nền chưa dọn: coi như đã dọn, để lần cấp mới không dính hạn cũ.
-            if da_het {
+            // Hết hạn mà việc nền chưa dọn: coi như đã dọn, để lần cấp mới không dính hạn cũ. Riêng gửi hạn mới là gia hạn: giữ quyền cũ.
+            if da_het && !matches!(het_gui, Some(Some(_))) {
                 go_quyen(obj);
                 obj.insert("vai".to_string(), json!("la"));
             }
@@ -1289,6 +1289,10 @@ async fn xu_ly_cap_nhat_nguoi(state: &AppState, req: Request) -> Result<Response
                 }
                 obj.remove("quyen");
                 obj.remove("goi");
+            }
+            // Việc nền đã gỡ quyền rồi thì không còn gì để gia hạn: báo ra, đừng trả «xong» mà người đó vẫn là người lạ.
+            if obj.get("vai").and_then(Value::as_str) == Some("la") && matches!(het_gui, Some(Some(_))) {
+                return Err(loi400("Quyền đã hết và đã gỡ, không gia hạn được: chọn lại gói hoặc quyền."));
             }
             // Quản trị không đi kèm quyền theo tab hay hạn.
             if obj.get("vai").and_then(Value::as_str) == Some("quan_tri")
@@ -1549,35 +1553,11 @@ async fn api_bang_quyen(State(state): State<AppState>, req: Request) -> Response
     if let Err(loi) = can_quan_tri(&state, &req) {
         return loi_no_store(loi);
     }
-    let mut tab: Vec<Value> = quyen::TAB
+    let tab: Vec<Value> = quyen::TAB
         .iter()
         .filter(|t| !t.chi_quan_tri)
         .map(|t| json!({ "ma": t.ma, "ten": t.ten, "chi_quan_tri": false }))
         .collect();
-    // Module đang chạy có thiết bị hay công cụ, danh mục không khai `quyen_tab` và không có
-    // trong bảng kèm bản phát hành thì có ô quyền riêng `module.<id>`, xếp theo id.
-    // Tính lúc hỏi: cài xong là thấy, gỡ là mất.
-    let catalog = nap_snapshot_va_model(&state.cau_hinh.data_dir).catalog;
-    let mut ds = state.module_rust.tat_ca();
-    ds.sort_by(|a, b| a.0.cmp(&b.0));
-    for (id, module) in ds {
-        if module.clone().thiet_bi().is_none()
-            || quyen::co_trong_bang(&id)
-            || catalog.get(&id).is_some_and(|muc| muc.quyen_tab.is_some())
-        {
-            continue;
-        }
-        let ten = catalog
-            .get(&id)
-            .map(|muc| muc.ten.trim())
-            .filter(|ten| !ten.is_empty())
-            .unwrap_or(&id);
-        tab.push(json!({
-            "ma": format!("module.{id}"),
-            "ten": format!("Module › {ten}"),
-            "chi_quan_tri": false
-        }));
-    }
     let mut goi: Vec<Value> = quyen::GOI
         .iter()
         .map(|(ma, ten, _)| json!({ "ma": ma, "ten": ten, "quyen": quyen::viet(&quyen::goi(ma).unwrap_or_default()) }))

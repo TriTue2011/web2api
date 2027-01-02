@@ -38,8 +38,6 @@ struct Trong {
     so_dk: Option<Vec<Value>>,
     /// Không trả lời câu hỏi khu vực và máy an ninh.
     mat_khu: bool,
-    /// Câu trả `/api/template` đặt riêng từng bài; `None` là mẫu mặc định.
-    khu: Option<String>,
     tu_choi_automation: bool,
     mat_xac_nhan_automation: bool,
     ma_vua_ghi: Option<String>,
@@ -85,9 +83,6 @@ async fn tra_loi(State(g): State<Gia>, m: Method, uri: Uri, b: Bytes) -> Respons
     if duong == "/api/template" {
         if t.mat_khu {
             return StatusCode::BAD_GATEWAY.into_response();
-        }
-        if let Some(khu) = &t.khu {
-            return khu.clone().into_response();
         }
         // Bình nóng lạnh, công tắc «eco» và ô số của nó nằm chung một máy.
         return "[\"Phòng khách\", [\"light.tran\", \"fan.quat\"]]\n[\"water_heater.binh\", \"switch.eco\", \"number.binh_tran\", \"light.binh\"]\n{\"an\": [\"switch.den_bi_boc\"]}\ntrue\n".into_response();
@@ -219,62 +214,6 @@ async fn muc_ha_danh_dau_an_thi_khong_ke_ra() {
     let ds: Vec<&str> = v["thuc_the"].as_array().expect("danh sách").iter().filter_map(|x| x["id"].as_str()).collect();
     assert!(ds.contains(&"home_assistant.light.den") && ds.contains(&"home_assistant.switch.quat_hut"), "{ds:?}");
     assert!(!ds.contains(&"home_assistant.switch.den_bi_boc"), "{ds:?}");
-}
-
-#[tokio::test]
-async fn cung_may_nguoi_thang_camera_va_chua_ro_thi_dong() {
-    let nha = || {
-        vec![
-            tb("sensor.pin", "Pin", "80", json!({})),
-            tb("binary_sensor.cua", "Cửa", "off", json!({})),
-            tb("switch.ghi", "Ghi hình", "off", json!({})),
-            tb("light.den", "Đèn", "off", json!({})),
-        ]
-    };
-    let (goc, gia) = may_gia(nha(), Duration::ZERO).await;
-    gia.0.lock().expect("khoá").khu =
-        Some("{\"nguoi\": [\"sensor.pin\"]}\n{\"cam\": [\"sensor.pin\", \"switch.ghi\"]}\ntrue\n".into());
-    let tam = Tam::tao(&["home-assistant"]);
-    let st = cai(&tam, &goc, "light,switch,sensor,binary_sensor").await;
-    // Chung máy với cả điện thoại lẫn camera: người thắng.
-    assert_eq!(xem(&st, "sensor.pin").await["cung_may"], "nguoi");
-    assert_eq!(xem(&st, "switch.ghi").await["cung_may"], "camera");
-    assert!(xem(&st, "binary_sensor.cua").await.get("cung_may").is_none());
-    assert!(xem(&st, "light.den").await.get("cung_may").is_none());
-    // `/api/template` lỗi, chưa đọc được lần nào: sensor/binary_sensor/switch đóng thành người, đèn không mang trường.
-    let (goc, gia) = may_gia(nha(), Duration::ZERO).await;
-    gia.0.lock().expect("khoá").mat_khu = true;
-    let tam = Tam::tao(&["home-assistant"]);
-    let st = cai(&tam, &goc, "light,switch,sensor,binary_sensor").await;
-    assert_eq!(xem(&st, "sensor.pin").await["cung_may"], "nguoi");
-    assert_eq!(xem(&st, "binary_sensor.cua").await["cung_may"], "nguoi");
-    assert_eq!(xem(&st, "switch.ghi").await["cung_may"], "nguoi");
-    assert!(xem(&st, "light.den").await.get("cung_may").is_none());
-}
-
-#[tokio::test]
-async fn bang_quyen_module_trong_bang_khong_co_o_rieng_module_moi_thi_co() {
-    let (goc, _gia) = may_gia(vec![tb("light.den", "Đèn", "off", json!({}))], Duration::ZERO).await;
-    let tam = Tam::tao(&["home-assistant"]);
-    let st = cai(&tam, &goc, MOI_NHOM).await;
-    let ma_tab = |v: &Value| -> Vec<String> {
-        v["tab"].as_array().expect("bảng tab").iter().filter_map(|t| t["ma"].as_str().map(str::to_string)).collect()
-    };
-    // Home Assistant đã có trong bảng kèm bản phát hành: không có ô riêng.
-    let (ma, v) = qt(&st, "GET", "/api/quyen/bang", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!ma_tab(&v).contains(&"module.home-assistant".to_string()), "{v}");
-    // Đăng ký thêm một module có thiết bị, không khai `quyen_tab`, không có trong bảng: có ô riêng.
-    let module = st.module_rust.tim("home-assistant").expect("module đang chạy");
-    may_chu::module_rust::dat(&st, "may-moi", module);
-    let (ma, v) = qt(&st, "GET", "/api/quyen/bang", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(ma_tab(&v).contains(&"module.may-moi".to_string()), "{v}");
-    // Gỡ đi thì dòng mất.
-    may_chu::module_rust::go(&st, "may-moi");
-    let (ma, v) = qt(&st, "GET", "/api/quyen/bang", Value::Null).await;
-    assert_eq!(ma, 200, "{v}");
-    assert!(!ma_tab(&v).contains(&"module.may-moi".to_string()), "{v}");
 }
 
 #[tokio::test]

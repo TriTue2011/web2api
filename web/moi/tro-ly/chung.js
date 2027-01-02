@@ -7,7 +7,7 @@ const aiNha = new Map();
 export const laAiNha = (id) => id === MODEL_NHA || aiNha.has(id);
 async function ganAiNha(ds) {
   const coTroLy = ds.some((m) => m.id === MODEL_NHA);
-  for (const m of ds) if (m.trong_nha === true) aiNha.set(m.id, true);
+  for (const m of ds) if (m.trong_nha === true) aiNha.set(m.id, true); else aiNha.delete(m.id);
   if (!aiNha.size && coTroLy) {
     // Máy chủ chưa đánh dấu model trong nhà: chỉ biết model trợ lý đang dùng.
     try {
