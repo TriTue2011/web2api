@@ -45,7 +45,7 @@ jobs:
           rustup default 1.91.1
           cargo --version
       # Khoá có số lần chạy: khoá cố định thì bản lưu lần đầu không bao giờ được thay (cache không ghi đè), lần sau dịch lại từ đó.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -65,7 +65,7 @@ jobs:
         run: |
           cargo build --release --bin web2api-may-chu
           sha256sum target/release/web2api-may-chu | tee target/release/web2api-may-chu.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web2api-may-chu-linux-amd64-${{ github.sha }}
           path: |
@@ -79,7 +79,7 @@ jobs:
         run: |
           gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key rust-may-chu- --limit 100 --json id --jq '.[].id' |
             xargs -r -n1 gh cache delete --repo "$GITHUB_REPOSITORY"
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index
