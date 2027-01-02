@@ -75,7 +75,7 @@ impl Lap {
     }
 }
 
-fn doc_lap(v: Option<&Value>) -> Result<Lap, String> {
+pub(super) fn doc_lap(v: Option<&Value>) -> Result<Lap, String> {
     match v {
         None | Some(Value::Null) => Ok(Lap::Mot),
         Some(Value::String(s)) if s.trim().is_empty() => Ok(Lap::Mot),
@@ -257,6 +257,16 @@ pub(super) fn doc_hen(o: &Map<String, Value>, bay_gio: i64) -> Result<(i64, Lap,
 
 /// Đọc các mốc nhắc trước (phút; 0 là đúng giờ) từ thiết lập, từ khối của AI hay từ kho. Xa đứng trước, bỏ trùng. Sai khuôn là lỗi,
 /// không âm thầm dùng mặc định.
+/// Mốc nhắc trước AI có nói; null, chữ trống, danh sách trống đều là không nói.
+pub(super) fn co_truoc(o: &Map<String, Value>) -> Option<&Value> {
+    o.get("nhac_truoc").filter(|v| match v {
+        Value::Null => false,
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        _ => true,
+    })
+}
+
 pub(super) fn doc_truoc(v: &Value) -> Result<Vec<i64>, String> {
     let sai = || format!("mốc nhắc trước phải là số phút nguyên từ 0 (đúng giờ) tới {TRUOC_XA}, nhiều nhất {TRUOC_NHIEU} mốc, ví dụ {TRUOC_MAC_DINH}");
     let trong = |n: &i64| (0..=TRUOC_XA).contains(n);

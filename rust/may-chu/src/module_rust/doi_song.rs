@@ -581,7 +581,7 @@ impl Than {
         let xe: Vec<&str> = PHUONG_TIEN.iter().map(|(m, ..)| *m).collect();
         let ten = chu("Tên bản tin", 60);
         let muc = |ma: &str, ten: &str, rui_ro: &str, tn: Value| {
-            json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "tinh_nang": tn, "rui_ro_mac_dinh": rui_ro})
+            json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "tinh_nang": tn, "rui_ro_mac_dinh": rui_ro, "dung_ngay": rui_ro == "doc"})
         };
         let mut ra = vec![muc("tin_tuc", "Bản tin theo giờ", "ghi", json!([
             hd("them_muc", "Thêm một mục, chờ tới giờ gửi", false, json!({"ban_tin": ten, "noi_dung": chu("Nội dung", 2000),

@@ -48,7 +48,8 @@ pub(super) fn khop_nhanh(cau: &str, muc: &[Muc]) -> Option<(usize, usize)> {
     }
     let tu = super::tach_tu(cau);
     let mut chon = None;
-    for (i, m) in muc.iter().enumerate() {
+    // Mục không lộ diện vừa không được làm nhanh, vừa không làm câu thành mơ hồ; gọi đủ tên nó thì để AI lo.
+    for (i, m) in muc.iter().enumerate().filter(|(_, m)| thiet_bi::lo_dien(m)) {
         let Some(ten) = m.get("ten").and_then(Value::as_str) else { continue };
         let ten = super::tach_tu(ten);
         if ten.is_empty() || ten.len() >= tu.len() {
@@ -109,7 +110,8 @@ fn cung_khop(cau: &str, truoc: &str, muc: &[Muc], chon: usize, viec: &str) -> Ve
     // Mục đang mất kết nối không phải lựa chọn: đưa ra chỉ để chọn rồi hỏng.
     let con_song = |m: &Muc| m.get("trang_thai").is_none_or(|t| t["mat_ket_noi"] != true);
     let lam_duoc = |m: &Muc| cac_viec(m).iter().any(|v| v == viec) && !thiet_bi::viec_chi_doc(m, viec) && con_song(m);
-    let ung: Vec<usize> = (0..muc.len()).filter(|i| *i == chon || (loai(*i) != "cong_cu" && lam_duoc(&muc[*i]))).collect();
+    let lo = |i: usize| thiet_bi::lo_dien(&muc[i]) || !thiet_bi::lo_dien(&muc[chon]);
+    let ung: Vec<usize> = (0..muc.len()).filter(|i| *i == chon || (loai(*i) != "cong_cu" && lo(*i) && lam_duoc(&muc[*i]))).collect();
     let ds: Vec<&Muc> = ung.iter().map(|i| &muc[*i]).collect();
     let bc = bang_chung(cau, &ds);
     let Some(c) = ung.iter().position(|i| *i == chon).filter(|c| !bc[*c].gan.is_empty()) else { return Vec::new() };
@@ -299,6 +301,19 @@ mod tests {
             assert_eq!(khac.len(), 2, "chọn hai trong ba đèn vẫn còn đèn thứ ba chưa phân định");
             assert!(khac_can_hoi("bật hai đèn phòng khách", "", &m, chon, "bat", |i| [0, 1, 2].contains(i)).is_empty());
         }
+    }
+
+    #[test]
+    fn muc_khong_lo_dien_khong_lam_nhanh_va_khong_lam_cau_mo_ho() {
+        let viec = json!([{"hanh_dong": "bat", "mo_ta": "Bật", "rui_ro": "ghi"}]);
+        let muc = |ten: &str, lo: bool| {
+            json!({"id": format!("h.{ten}.{lo}"), "ten": ten, "loai": "light", "khu": "Phòng học", "tinh_nang": viec, "lo_dien": lo}).as_object().expect("mục").clone()
+        };
+        let m = vec![muc("Đèn bàn", true), muc("Đèn bàn", false), muc("Đèn phụ", false)];
+        assert_eq!(khop_nhanh("bật đèn bàn", &m), Some((0, 0)));
+        assert_eq!(khop_nhanh("bật đèn phụ", &m), None, "để AI lo");
+        assert!(cung_khop("bật đèn bàn", "", &m, 0, "bat").is_empty());
+        assert_eq!(cung_khop("bật đèn", "", &m, 2, "bat"), vec![0, 1], "AI chọn mục không lộ diện thì vẫn phải hỏi");
     }
 
     #[test]

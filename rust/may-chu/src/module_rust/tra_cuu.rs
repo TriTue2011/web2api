@@ -192,7 +192,7 @@ impl TraCuu {
         let tu = so("Đọc tiếp từ ký tự «tiep_tu», gửi kèm «ban_trang» của lần đọc trước", 0, doc_web::TRAN_BYTE as u32);
         let ban = kin("Khi đọc tiếp, chép nguyên «ban_trang» của lần đọc trước để kiểm tra trang có đổi không", 64);
         let muc = |ma: &str, ten: &str, tn: Value| {
-            json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "tinh_nang": tn, "rui_ro_mac_dinh": "doc"})
+            json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "tinh_nang": tn, "rui_ro_mac_dinh": "doc", "dung_ngay": true})
         };
         let mut trang = kin("Địa chỉ trang", 2000);
         trang["format"] = json!("uri");

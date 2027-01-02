@@ -736,7 +736,7 @@ impl NguonThucThe for GiaoVien {
         let dap = chu("Đáp án gợi ý", 1000);
         let bai = kin(chu("Bài làm của học sinh", BAI_TOI_DA));
         let barem = json!({"type": "array", "maxItems": TIEU_CHI_TOI_DA, "description": "[{\"tieu_chi\", \"diem_toi_da\"}]; để trống là chấm cả bài trên thang 10"});
-        let muc = |ma: &str, ten: &str, rui_ro: &str, tn: Value| json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "rui_ro_mac_dinh": rui_ro, "tinh_nang": tn});
+        let muc = |ma: &str, ten: &str, rui_ro: &str, tn: Value| json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "rui_ro_mac_dinh": rui_ro, "tinh_nang": tn, "dung_ngay": rui_ro == "doc"});
         let ds = vec![
             muc("thu_vien", "Công cụ giáo viên", "doc", json!([
                 hd("ra_de", "Ra một đề luyện tập kèm đáp án; chưa lưu vào kho", json!({"lop": lop, "mon": mon, "chu_de": chu("Chủ đề, ví dụ cộng có nhớ trong phạm vi 100; để trống là ôn chung", 200),
