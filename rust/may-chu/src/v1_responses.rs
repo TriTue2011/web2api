@@ -487,15 +487,19 @@ enum ViTriGoi {
 }
 
 fn input_custom(tham_so: &str, du_luot: bool) -> Result<String, ()> {
+    let tho = tham_so.trim_start();
     match serde_json::from_str::<Value>(tham_so) {
         // Bọc JSON đúng khuôn: chỉ lấy trường input dạng chuỗi, sai kiểu hay thiếu đều là lỗi nguồn.
         Ok(v @ Value::Object(_)) => v.get("input").and_then(Value::as_str).map(str::to_string).ok_or(()),
-        // Công cụ custom nhận chữ tự do: chỉ bóc khi cả chuỗi là JSON đúng khuôn bọc ở trên;
-        // còn lại giữ nguyên làm đầu vào, kể cả chữ bắt đầu bằng dấu ngoặc kép hay JSON
-        // hợp lệ nhưng không phải khuôn bọc. Riêng chuỗi mở đầu bằng «{» mà JSON gãy là
-        // khuôn bọc bị cắt, và lượt bị cắt thì không biết đã đủ chưa.
-        Ok(_) if du_luot => Ok(tham_so.to_string()),
-        Err(_) if du_luot && !tham_so.trim_start().starts_with('{') => Ok(tham_so.to_string()),
+        // JSON hợp lệ mà không phải object bọc (chuỗi, mảng, số…) là lỗi nguồn,
+        // không giữ nguyên làm đầu vào.
+        // Chỉ chữ thô không phải JSON mới giữ nguyên, kể cả chữ bắt đầu bằng dấu
+        // ngoặc kép như «"/usr/bin/printf" '%s' ok». Chuỗi rỗng, và chuỗi mở đầu
+        // bằng «{» hay «[» mà JSON gãy, là khuôn bọc bị cắt hay sai: lỗi nguồn,
+        // không chốt lời gọi bằng chữ thô đó. Lượt bị cắt thì không biết đã đủ chưa.
+        Err(_) if du_luot && !tho.is_empty() && !tho.starts_with('{') && !tho.starts_with('[') => {
+            Ok(tham_so.to_string())
+        }
         Ok(_) | Err(_) => Err(()),
     }
 }
@@ -508,10 +512,16 @@ mod kiem_tra_custom {
     fn chu_tho_bat_dau_bang_ngoac_kep_giu_nguyen() {
         let tho = "\"/usr/bin/printf\" '%s' ok";
         assert_eq!(input_custom(tho, true).as_deref(), Ok(tho));
-        assert_eq!(input_custom("\"xin chào\"", true).as_deref(), Ok("\"xin chào\""));
         assert_eq!(input_custom("{\"input\":\"x\"}", true).as_deref(), Ok("x"));
+        // JSON hợp lệ không phải object bọc, input sai kiểu hay thiếu, chuỗi rỗng
+        // và JSON gãy mở đầu bằng «{» hay «[» đều là lỗi nguồn.
+        assert!(input_custom("\"xin chào\"", true).is_err());
+        assert!(input_custom("[\"x\"]", true).is_err());
         assert!(input_custom("{\"input\":1}", true).is_err());
+        assert!(input_custom("{}", true).is_err());
+        assert!(input_custom("", true).is_err());
         assert!(input_custom("{\"input\":\"x\"", true).is_err());
+        assert!(input_custom("[chữ thô]", true).is_err());
         assert!(input_custom(tho, false).is_err());
     }
 }

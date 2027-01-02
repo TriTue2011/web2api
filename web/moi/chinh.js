@@ -1585,6 +1585,31 @@ function thuVeLai() {
 async function ve(lamMoi = false) {
   if (dangDangXuat) return;
 
+  // Hỏi hàm chặn trước khi đổi tab; trả false thì giữ tab và trả địa chỉ cũ,
+  // hàm lỗi thì cho rời.
+  const diaChiCu = khoaHienTai || khoaTab;
+  if (chanRoiTab && diaChiCu
+    && location.hash !== diaChiCu && location.hash !== khoaTab) {
+    const duongMoi = phanTichHash();
+    const phanCu = (khoaTab || '').split('/');
+    const cungTab = duongMoi.trang === phanCu[1]
+      && (!duongMoi.tab || duongMoi.tab === phanCu[2]);
+    if (!cungTab) {
+      if (dangHoiRoiTab) { thayDuong(diaChiCu); return; }
+      dangHoiRoiTab = true;
+      let duocRoi = true;
+      try { duocRoi = (await chanRoiTab()) !== false; } catch { duocRoi = true; }
+      dangHoiRoiTab = false;
+      if (!duocRoi) {
+        thayDuong(diaChiCu);
+        const oChon = chonTabVung?.querySelector('select[data-chon-tab]');
+        if (oChon && phanCu[2]) oChon.value = phanCu[2];
+        return;
+      }
+      if (dangDangXuat) return;
+    }
+  }
+
   const giuTieuDiemTab = hangTab?.contains(document.activeElement);
   const giuTieuDiemXo = chonTabVung?.contains(document.activeElement);
   const phien = ++phienVe;
@@ -1954,6 +1979,7 @@ async function khoiDong() {
     }
 
     toi = nguoi;
+    K.toi = nguoi;
     tinhNang = await taiTinhNang();
 
     if (phien !== phienKhoiDong) return;

@@ -2,7 +2,7 @@
 import { chonNhieu } from './chon-nhieu.js';
 import { taoChonModel } from './chon-model.js';
 import { h, bieuTuong, popup, bangPhai, hoi, trong, baoLoi, toast } from '../bo-phan.js';
-import { dsModel, nhanModel, chat, guiForm, goiV1, kho, laAiNha, docTepBase64, nhomTheoNgay, dinhDangNgay } from './chung.js';
+import { dsModel, nhanModel, chat, guiForm, goiV1, kho, laAiNha, laRiengTu, docTepBase64, nhomTheoNgay, dinhDangNgay } from './chung.js';
 
 const GOI_Y = ['Nhà có bao nhiêu đèn?', 'Hôm nay có lịch gì?', 'Ai vừa về nhà?'];
 const KHOA_LICH_SU = 'tro-ly/lich-su';
@@ -232,7 +232,7 @@ export function ve(cho, nguCanh) {
     // Lưu cả tên tệp đính kèm để mở lại vẫn thấy đã gửi gì.
     const du = {
       luot: luot.map((t) => ({
-        hoi: t.hoi, tra: t.tra, model: t.model,
+        hoi: t.hoi, tra: t.tra, model: t.model, riengTu: t.riengTu,
         dinhKem: (t.dinhKem || []).map((d) => ({ ten: d.ten, kieu: d.kieu })),
       })),
     };
@@ -334,7 +334,7 @@ export function ve(cho, nguCanh) {
       dinhKem = []; veDinhKem();
       oHoi.value = ''; oHoi.style.height = 'auto';
     }
-    const luotMoi = { hoi: cau, tra: '', model: modelGui, muc: mucGui, dinhKem: kem, dang: true };
+    const luotMoi = { hoi: cau, tra: '', model: modelGui, riengTu: laAiNha(modelGui), muc: mucGui, dinhKem: kem, dang: true };
     luot.push(luotMoi);
     veLuot(true);
     dangChay = true;
@@ -343,7 +343,7 @@ export function ve(cho, nguCanh) {
     ac = new AbortController();
     const tin = [];
     for (const t of luot.slice(0, -1)) {
-      const riengTu = laAiNha(t.model);
+      const riengTu = laRiengTu(t);
       tin.push({ role: 'user', content: t.hoi, riengTu });
       if (t.tra) tin.push({ role: 'assistant', content: t.tra, riengTu });
     }
@@ -355,7 +355,7 @@ export function ve(cho, nguCanh) {
         else noiDung.push({ type: 'file', file: { filename: d.ten, file_data: d.duLieu } });
       }
     }
-    tin.push({ role: 'user', content: noiDung, riengTu: laAiNha(modelGui) });
+    tin.push({ role: 'user', content: noiDung, riengTu: luotMoi.riengTu });
     try {
       await chat({
         model: modelGui, muc: mucGui, tin, signal: ac.signal,
@@ -579,7 +579,7 @@ export function ve(cho, nguCanh) {
                 if (!moi) { toast('Cuộc trò chuyện không còn tồn tại.'); goHang(c); return; }
                 if (cuocId === c.id) { bang.dong(); return; }
                 chuyenCuoc(moi.id, ((moi.du && moi.du.luot) || []).map((t) => ({
-                  hoi: t.hoi, tra: t.tra, model: t.model,
+                  hoi: t.hoi, tra: t.tra, model: t.model, riengTu: t.riengTu,
                   dinhKem: (t.dinhKem || []).map((d) => ({ ten: d.ten, kieu: d.kieu })),
                 })));
                 bang.dong();

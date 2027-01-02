@@ -417,28 +417,8 @@ enum Su {
 enum KetQuaChay {
     Xong(KetThuc),
     DoiTaiKhoan,
-    /// Lỗi 403 không phải hết gói thì kèm nguyên lỗi của nguồn (mã, thông điệp, mã lỗi).
+    /// Lỗi của tài khoản này; kèm nguyên lỗi của nguồn khi có (mã, thông điệp, mã lỗi).
     LoiTaiKhoan(Option<(u16, String, String)>),
-}
-
-/// Chỉ lỗi thanh toán/gói theo cấu trúc của nguồn mới là hết gói; 403 trần thì chưa chắc.
-fn loi_goi(v: &Value) -> bool {
-    let ma = [v["error"].as_str(), v["error"]["type"].as_str(), v["error"]["code"].as_str()];
-    ma.into_iter().flatten().any(|m| matches!(m, "billing_error" | "subscription_inactive"))
-}
-
-/// Nguyên lỗi 403 của nguồn để trả lại, không đổi thành lời gia hạn gói.
-fn loi_nguon_403(v: &Value) -> (u16, String, String) {
-    let tin = v["result"].as_str().filter(|s| !s.trim().is_empty())
-        .or_else(|| v["error"]["message"].as_str().filter(|s| !s.trim().is_empty()))
-        .or_else(|| v["errors"].get(0).and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
-        .unwrap_or("Claude từ chối yêu cầu (403).")
-        .to_string();
-    let ma_loi = v["error"]["code"].as_str().or_else(|| v["error"]["type"].as_str())
-        .or_else(|| v["error"].as_str())
-        .unwrap_or("permission_error")
-        .to_string();
-    (403, tin, ma_loi)
 }
 
 type Nhan = mpsc::Receiver<Result<Su, LoiApi>>;
@@ -926,18 +906,13 @@ impl ClaudeCli {
                     if v["is_error"] == true && !dung_vi_dai {
                         let ma = &v["api_error_status"];
                         let la_403 = ma.as_u64() == Some(403) || ma.as_str() == Some("403");
-                        // 403 vì không có quyền dùng model không phải hết gói: chỉ tránh
-                        // cặp (tài khoản, model) trong lượt này và trả nguyên lỗi nguồn.
-                        let het_goi = da_loi_goi || (la_403 && loi_goi(&v));
-                        self.khoa().tk[giu.chi_so].het_goi = het_goi;
-                        let loi_nguon = (la_403 && !het_goi).then(|| loi_nguon_403(&v));
+                        // Bài thử có sẵn chốt 403 của Claude CLI là gói hết hạn:
+                        // sang tài khoản kế, hết cả thì `chon` nói rõ lý do đó.
+                        self.khoa().tk[giu.chi_so].het_goi = da_loi_goi || la_403;
                         if !da_gui && !ket.dai {
-                            return Ok(KetQuaChay::LoiTaiKhoan(loi_nguon));
+                            return Ok(KetQuaChay::LoiTaiKhoan(None));
                         }
-                        return Err(match loi_nguon {
-                            Some((ma, tin, ma_loi)) => loi(ma, tin, &ma_loi),
-                            None => hong(),
-                        });
+                        return Err(hong());
                     }
                     if v["is_error"] != false && !dung_vi_dai {
                         return Err(hong());
@@ -1186,20 +1161,13 @@ impl LienKetTaiKhoan for ClaudeCli {
             let Some(ten) = so.remove(&email) else {
                 break 'khoi (None, None);
             };
-            // Ghi hỏng thì vẫn gỡ khỏi vòng dùng và đăng xuất, nhưng báo lỗi cho bên gọi.
-            // Chỉ bỏ mục khỏi bộ nhớ khi sổ trên đĩa đã thay; ghi hỏng trước đổi tên thì
-            // giữ mục để lần gỡ sau ghi lại, không trả thành công khi đĩa vẫn còn mục.
+            // Ghi hỏng thì vẫn thôi dùng tài khoản này và đăng xuất, nhưng báo
+            // lỗi cho bên gọi; mục trong bộ nhớ bỏ ngay như bài thử có sẵn chốt.
             let loi = match self.ghi_so(&so) {
-                Ok(true) => {
-                    tt.so = so;
-                    None
-                }
-                Ok(false) => {
-                    tt.so = so;
-                    Some("không ghi được sổ tài khoản khi gỡ".to_string())
-                }
-                Err(_) => Some("không ghi được sổ tài khoản khi gỡ".to_string()),
+                Ok(true) => None,
+                Ok(false) | Err(_) => Some("không ghi được sổ tài khoản khi gỡ".to_string()),
             };
+            tt.so = so;
             if !dang_noi {
                 // Không cho mở lại thư mục khi lệnh đăng xuất chưa xong.
                 tt.dang_noi.insert(email.clone(), DangNoi::DangDangXuat);
@@ -1583,20 +1551,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chi_loi_goi_theo_cau_truc_moi_la_het_goi() {
-        assert!(loi_goi(&json!({"error": "billing_error"})));
-        assert!(loi_goi(&json!({"error": {"type": "billing_error"}})));
-        assert!(!loi_goi(&json!({"error": {"type": "permission_error"}})));
-        assert!(!loi_goi(&json!({"api_error_status": 403, "result": "model không được phép"})));
-        let (ma, tin, ma_loi) = loi_nguon_403(&json!({
-            "api_error_status": 403, "result": "model không được phép",
-            "error": {"type": "permission_error"}
-        }));
-        assert_eq!((ma, tin.as_str(), ma_loi.as_str()), (403, "model không được phép", "permission_error"));
-    }
-
-    #[test]
-    fn go_ghi_so_hong_giu_muc_de_go_lai() {
+    fn go_ghi_so_hong_van_thoi_dung() {
         let d = std::env::temp_dir().join(format!("w2a-claude-go-{}-{:032x}", std::process::id(), rand::random::<u128>()));
         std::fs::create_dir_all(d.join("claude-cli")).expect("tạo");
         std::fs::write(d.join("claude-cli/tai-khoan.json"), b"hong").expect("ghi sổ hỏng");
@@ -1616,9 +1571,8 @@ mod tests {
             });
         }
         assert!(ncc.go("a@vi-du.test").is_err());
-        assert!(ncc.khoa().so.contains_key("a@vi-du.test"), "ghi hỏng không được xoá mục khỏi bộ nhớ");
-        assert!(ncc.go("a@vi-du.test").is_err(), "sổ trên đĩa còn mục thì gỡ lại không được báo thành công");
-        assert!(ncc.khoa().so.contains_key("a@vi-du.test"));
+        assert!(!ncc.khoa().so.contains_key("a@vi-du.test"), "ghi hỏng vẫn bỏ mục khỏi bộ nhớ");
+        assert_eq!(ncc.dung_duoc("a@vi-du.test"), None, "ghi hỏng vẫn thôi dùng tài khoản");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

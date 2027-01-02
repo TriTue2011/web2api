@@ -29,12 +29,21 @@ export const tim = (ds, ten) => (ds || []).find((t) => coHanh(t, ten)) || null;
 export const timDu = (ds, cacTen) => (ds || [])
   .find((t) => cacTen.every((ten) => coHanh(t, ten))) || null;
 
+// Khai báo của một tham số trong công cụ.
+function khaiThamSo(tb, hanhDong, tenTham) {
+  const tn = (tb?.tinh_nang || []).find((t) => tenHanh(t) === hanhDong);
+  if (!tn || typeof tn !== 'object') return {};
+  const goc = tn.tham_so || tn.thamSo || tn.schema || tn.inputSchema || tn.input_schema || {};
+  return goc[tenTham] || goc.properties?.[tenTham] || goc.thuoc_tinh?.[tenTham] || {};
+}
+// Số lớn nhất công cụ khai cho một tham số; không khai thì vô hạn.
+export function thamSoTran(tb, hanhDong, tenTham) {
+  const so = khaiThamSo(tb, hanhDong, tenTham).maximum;
+  return Number.isFinite(so) ? so : Infinity;
+}
 // Danh sách giá trị cho phép của một tham số, nếu công cụ có khai.
 export function thamSoEnum(tb, hanhDong, tenTham) {
-  const tn = (tb?.tinh_nang || []).find((t) => tenHanh(t) === hanhDong);
-  if (!tn || typeof tn !== 'object') return [];
-  const goc = tn.tham_so || tn.thamSo || tn.schema || tn.inputSchema || tn.input_schema || {};
-  const truong = goc[tenTham] || goc.properties?.[tenTham] || goc.thuoc_tinh?.[tenTham] || {};
+  const truong = khaiThamSo(tb, hanhDong, tenTham);
   const ds = truong.enum || truong.gia_tri || truong.luachon || truong.lua_chon || [];
   return Array.isArray(ds) ? ds : [];
 }
