@@ -1,0 +1,131 @@
+/* Kiểu riêng của trang nha; kiểu dùng chung ở moi/kieu.css */
+/* Trang Nhà: Theo phòng, thẻ thiết bị, popup thiết bị, xếp phòng. */
+.trang-nha{display:flex;flex-direction:column;gap:12px;min-width:0}
+/* Vùng cảnh báo/lỗi trống không chiếm khe: khoảng cách các hàng đều nhau. */
+.trang-nha>div:empty{display:none}
+.hang-tren-nha{display:flex;gap:8px;align-items:center;flex-wrap:nowrap;min-width:0}
+.hang-tren-nha select[data-chon-phong]{flex:none;max-width:42%;min-width:44px;text-overflow:ellipsis}
+.hang-tren-nha input[type="search"]{flex:1;min-width:0;width:auto}
+.hang-tren-nha .nut-icon{border:0;background:transparent}
+.dong-canh-bao{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:6px 12px;border:1px solid var(--vien);border-radius:12px;background:var(--nen-loi);color:var(--chu);cursor:pointer;text-align:left;font-size:14px}
+.chu-nguyen-dong{white-space:pre-wrap;overflow-wrap:anywhere}
+.hang-chip-nha{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;min-height:0;scrollbar-width:none}
+.hang-chip-nha::-webkit-scrollbar{display:none}
+.hang-chip-nha:empty{display:none}
+.chip-nha{display:inline-flex;align-items:center;gap:6px;height:44px;min-height:44px;padding:0 8px;border:1px solid var(--vien);border-radius:999px;background:var(--the);color:var(--chu);cursor:pointer;white-space:nowrap;flex:none;font-size:14px}
+.chip-nha svg{color:var(--nhan-chu);flex:none}
+.chip-nha span{white-space:nowrap}
+.than-nha{display:flex;flex-direction:column;gap:12px;min-width:0}
+.dau-muc-nha{display:flex;align-items:center;gap:12px;margin-top:4px}
+.dau-muc-nha h2{flex:1;margin:0}
+.tieu-de-muc-nha{margin:8px 0 0}
+.luoi-thiet-bi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:1100px){.luoi-thiet-bi{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+.the-thiet-bi{display:flex;align-items:center;gap:10px;height:62px;min-height:60px;max-height:64px;padding:8px 10px;border:1px solid var(--vien);border-radius:16px;background:var(--the);color:var(--chu);min-width:0}
+.the-thiet-bi.bat{border-color:var(--nhan)}
+.the-thiet-bi.mat-tin{opacity:.65}
+.nut-icon-thiet-bi{position:relative;width:44px;height:44px;min-width:44px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--vien);border-radius:12px;background:var(--nut);color:var(--phu);cursor:pointer;padding:0}
+.nut-icon-thiet-bi.bat{background:var(--nhan);border-color:var(--nhan);color:var(--chu-nhan)}
+.nut-icon-thiet-bi:disabled{cursor:not-allowed}
+.nut-icon-thiet-bi.mat-tin{color:var(--phu)}
+.nut-icon-thiet-bi.mat-tin::after{content:"";position:absolute;left:6px;right:6px;top:50%;height:2px;background:var(--phu);transform:rotate(-45deg);border-radius:2px}
+.nut-icon-thiet-bi.dang-xoay svg{animation:xoay-thiet-bi .9s linear infinite}
+.vung-mo-popup{flex:1;min-width:0;min-height:44px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;border:0;background:transparent;color:var(--chu);cursor:pointer;text-align:left;padding:2px 0}
+.ten-thiet-bi{display:block;max-width:100%;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dong-nho-thiet-bi{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ds-hang-nha{display:flex;flex-direction:column;gap:8px}
+.ds-hang-nha .the-thiet-bi{height:56px;min-height:52px;max-height:60px}
+.hang-canh{display:flex;gap:8px;flex-wrap:wrap}
+.nut-canh{min-height:44px;padding:0 14px}
+.moc-ve-them{padding:12px;text-align:center;color:var(--phu);font-size:14px}
+.popup-thiet-bi-than{display:flex;flex-direction:column;gap:14px;min-width:0}
+.loi-popup{margin:0}
+.dau-popup-thiet-bi{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+.popup-dau .an-tieu-de-popup{display:none}
+.popup-thiet-bi .popup-dau{align-items:center}
+.ten-popup-thiet-bi{font-size:18px;font-weight:650;overflow-wrap:anywhere}
+.chu-trang-thai-popup{flex:1;min-width:0;overflow-wrap:anywhere}
+.dau-popup-thiet-bi .nut-icon{border:0;background:transparent}
+.hang-xac-nhan{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.hang-xac-nhan span{flex:1;min-width:140px}
+.hang-nut-thiet-bi{display:flex;gap:8px;flex-wrap:wrap}
+.hang-nut-thiet-bi .nut{flex:1;min-width:0}
+.hang-tham-so{display:flex;align-items:center;gap:12px;min-height:44px;min-width:0}
+.nhan-tham-so{flex:none;min-width:96px;max-width:38%;overflow-wrap:anywhere}
+.hang-tham-so input[type="range"]{flex:1;min-width:44px;min-height:44px;accent-color:var(--nhan);cursor:pointer}
+.hang-tham-so select,.hang-tham-so input[type="number"],.hang-tham-so input[type="text"]{flex:1;min-width:0}
+.hang-tham-so input[type="color"]{width:64px;height:44px;min-height:44px;padding:4px;flex:none;cursor:pointer}
+.hang-tham-so input[type="checkbox"]{width:24px;height:24px;flex:none}
+.so-tham-so{flex:none;min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+.ve-rem{display:flex;gap:16px;align-items:stretch;justify-content:center;flex-wrap:nowrap}
+.cua-so{position:relative;flex:1 1 auto;min-width:0;width:auto;max-width:260px;height:190px;border:2px solid var(--vien);border-radius:12px;background:var(--o);overflow:hidden}
+.cua-so::before,.cua-so::after{content:"";position:absolute;background:var(--vien)}
+.cua-so::before{left:50%;top:0;bottom:0;width:2px}
+.cua-so::after{top:50%;left:0;right:0;height:2px}
+.man-rem{position:absolute;left:0;right:0;top:0;background:var(--chon);opacity:.9}
+.cot-rem{display:flex;flex-direction:column;gap:8px;align-items:center;flex:none}
+.cot-rem .so-tham-so{text-align:center}
+input.thanh-doc{width:44px;height:160px;min-height:44px;accent-color:var(--nhan);cursor:pointer;writing-mode:vertical-lr;direction:rtl}
+.hang-nut-rem{display:flex;flex-direction:column;gap:8px;justify-content:center;flex:none}
+.hang-nut-rem .nut{min-width:96px}
+.ve-dieu-hoa{display:flex;align-items:center;justify-content:center;gap:16px;min-height:56px}
+.so-dieu-hoa{font-size:28px;font-weight:700;min-width:112px;text-align:center;font-variant-numeric:tabular-nums}
+.ve-loa{display:flex;flex-direction:column;gap:12px;align-items:center}
+.hang-nut-loa{display:flex;gap:8px;flex-wrap:nowrap;justify-content:center;width:100%}
+.hang-nut-loa .nut{flex:1;min-width:0;padding:0 10px}
+.vong-loa{position:relative;width:200px;height:200px;max-width:80vw;aspect-ratio:1;margin:0 auto;flex:none;cursor:pointer;touch-action:none;border-radius:50%}
+.vong-am-luong{position:absolute;inset:0;width:100%;height:100%}
+.vong-am-luong circle{fill:none;stroke-width:10;stroke-linecap:round;transform:rotate(135deg);transform-origin:center}
+.vong-nen{stroke:var(--vien);stroke-dasharray:377 503}
+.vong-chay{stroke:var(--nhan)}
+.hinh-loa-giua{position:absolute;inset:44px;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.hinh-loa-giua>*{max-width:100%;max-height:100%}
+.so-am-luong{position:absolute;left:0;right:0;bottom:18px;text-align:center;font-size:18px;font-weight:650;pointer-events:none;font-variant-numeric:tabular-nums}
+.phan-cam-bien{display:flex;flex-direction:column;gap:10px}
+.hang-chip{display:flex;gap:8px;flex-wrap:wrap}
+.chip-chi-so{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--vien);border-radius:999px;background:var(--nut);color:var(--chu);white-space:nowrap}
+.chip-chi-so svg{color:var(--nhan-chu);flex:none}
+.vung-bieu-do{min-height:44px}
+.bieu-do-cam-bien{width:100%;height:84px;display:block}
+.bieu-do-cam-bien polyline{fill:none;stroke:var(--nhan);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.xep-phong-don{display:flex;flex-direction:column;gap:12px}
+.xep-phong-don select,.xep-phong-don input{width:100%}
+.popup-xep-phong-than{display:flex;flex-direction:column;gap:12px;min-width:0}
+.popup-xep-phong-than>div{display:flex;flex-direction:column;gap:12px;min-width:0}
+.hang-phong-chung select{width:100%}
+.hang-phong-moi{display:flex;gap:8px;align-items:center}
+.hang-phong-moi input{flex:1;min-width:0;width:auto}
+.ds-xep-phong{display:flex;flex-direction:column}
+.hang-xep-phong{display:flex;align-items:center;gap:12px;min-height:52px;padding:6px 0;border-bottom:1px solid var(--vien);min-width:0}
+.nhan-xep-phong{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:44px;cursor:pointer;color:var(--chu);font-size:16px}
+.hang-xep-phong input[type="checkbox"]{width:24px;height:24px;flex:none}
+.ten-xep-phong{flex:1;min-width:0;overflow-wrap:anywhere}
+.goi-y-phong{display:block}
+.hang-xep-phong select{flex:none;max-width:45%;min-width:120px;text-overflow:ellipsis}
+@media (max-width:767px){
+  .luoi-thiet-bi{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  /* Thẻ điện thoại: bớt đệm/khe, dòng trạng thái được xuống hai hàng
+     chữ nhỏ thay vì cắt ba chấm, thẻ cao theo nội dung. */
+  .the-thiet-bi{padding:6px;gap:6px;height:auto;min-height:60px;max-height:none}
+  .dong-nho-thiet-bi{white-space:normal;overflow:visible;text-overflow:clip;font-size:14px;line-height:1.2;overflow-wrap:anywhere}
+  .hang-tren-nha select[data-chon-phong]{max-width:44%}
+  /* Chip rộng theo chữ, không cắt số; bỏ biểu tượng trên điện thoại.
+     Số dài hay chữ phóng to thì hàng chip cuộn ngang, ẩn thanh cuộn,
+     chip không co nên không bao giờ cắt chỉ số. */
+  .hang-chip-nha{gap:6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+  .hang-chip-nha::-webkit-scrollbar{display:none}
+  .chip-nha{flex:none;width:auto;justify-content:center;gap:6px;padding:0 8px;font-size:14px}
+  .chip-nha svg{display:none}
+  .chip-nha span{white-space:nowrap}
+  dialog.popup.popup-thiet-bi .popup-chan,dialog.popup.popup-xep-phong .popup-chan{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+  .nhan-tham-so{min-width:76px}
+  /* Rèm điện thoại: cửa sổ + thanh dọc hàng đầu, ba nút Mở/Dừng/Đóng
+     chung một hàng ngang rộng hết popup ở hàng thứ hai. */
+  .ve-rem{gap:12px;flex-wrap:wrap}
+  .cua-so{flex:1 1 auto;min-width:0;width:auto;height:170px}
+  input.thanh-doc{height:140px}
+  .hang-nut-rem{flex-direction:row;flex:1 1 100%;width:100%}
+  .hang-nut-rem .nut{flex:1;min-width:0}
+  .hang-xep-phong select{max-width:42%;min-width:104px}
+}

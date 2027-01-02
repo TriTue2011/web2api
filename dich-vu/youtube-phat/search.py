@@ -388,8 +388,13 @@ def youtube_url_query(query):
         return None
     if "://" not in text:
         text = f"https://{text}"
-    parsed = urlsplit(text)
-    host = (parsed.hostname or "").lower()
+    try:
+        parsed = urlsplit(text)
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        # Từ khóa dạng [Vietsub]/[MV] thành host ngoặc vuông không hợp lệ:
+        # không phải link, để đường tìm theo từ khóa xử lý.
+        return None
     if parsed.scheme not in {"http", "https"} or host not in YOUTUBE_URL_HOSTS:
         return None
     values = parse_qs(parsed.query)

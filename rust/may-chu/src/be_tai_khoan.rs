@@ -419,7 +419,7 @@ impl Be {
     /// để xử lý xong danh tính không xoá nhầm lỗi khoá riêng.
     pub(crate) fn bao_loi_nguon(&mut self, id: &str, ly_do: LyDo, kn: &str, hoi_sau: Option<u64>, bay_gio: u64, danh_tinh: bool) -> Option<KetQuaBaoLoi> {
         let vt = self.slots.iter().position(|s| s.id == id)?;
-        crate::luong_dung::bao_loi(id, ly_do, hoi_sau);
+        crate::luong_dung::bao_loi_kn(id, ly_do, kn, hoi_sau);
         self.chot(kn, bay_gio);
         let truoc = self.dang_dung.get(kn).copied();
         if ly_do.theo_tinh_nang() {
