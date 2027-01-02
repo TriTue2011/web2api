@@ -1411,6 +1411,30 @@ exit 1
     assert_eq!(t.doc("luot"), "acc0\nacc1\n");
 }
 
+/// Gói hết hạn hay chưa thanh toán: Claude trả 403 trong `result`. Còn tài khoản khác thì dùng nó; hết thì nói đúng lý do.
+#[tokio::test]
+async fn goi_het_han_thi_sang_tai_khoan_ke_va_het_ca_thi_noi_ro_ly_do() {
+    let t = Tam::moi();
+    let a = t.dung(2, r#"
+if [ "$tk" = acc1 ] && [ -f "$goc/con-goi" ]; then
+    chu "tài khoản hai"
+    xong
+    exit 0
+fi
+printf '%s\n' '{"type":"result","is_error":true,"api_error_status":403,"result":"nội dung riêng giả"}'
+exit 1
+"#);
+    let e = a.chat(&than(), false).await.expect_err("cả hai hết gói");
+    assert_eq!((e.ma, e.code.as_deref()), (403, Some("subscription_inactive")));
+    assert!(!e.thong_diep.contains("nội dung riêng giả"), "{}", e.thong_diep);
+    assert_eq!(a.trang_thai_suc_khoe().expect("trạng thái")["tai_khoan"][1]["het_goi"], true);
+    fs::write(t.0.join("con-goi"), "").expect("gia hạn tài khoản hai");
+    let v = json_cua(a.chat(&than(), false).await.expect("tài khoản hai dùng lại được"));
+    assert_eq!(v["choices"][0]["message"]["content"], "tài khoản hai");
+    let s = a.trang_thai_suc_khoe().expect("trạng thái");
+    assert_eq!((&s["tai_khoan"][0]["het_goi"], &s["tai_khoan"][1]["het_goi"]), (&json!(true), &json!(false)));
+}
+
 #[tokio::test]
 async fn luot_khac_thanh_cong_khong_xoa_loi_tai_khoan_cua_luot_truoc() {
     let t = Tam::moi();

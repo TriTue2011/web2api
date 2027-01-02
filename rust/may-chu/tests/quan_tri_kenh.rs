@@ -1846,6 +1846,186 @@ async fn kenh_vao_du_6_tuyen_nguoi_lenh_la_va_kho_hong() {
 }
 
 #[tokio::test]
+async fn quyen_theo_tab_goi_han_va_giu_truong_cu() {
+    let tam = ThuMucTam::tao();
+    let khoa_khach = khoa_khach_mau('g');
+    ghi_khoa_khach(&tam.0, &[("kk_kv", &khoa_khach, &["*"])]);
+    ghi_manifest_mod_gui(&tam.0);
+    // Sổ cũ: bản ghi không có quyen, kèm trường lạ phải giữ nguyên từng trường.
+    let so_cu = json!({ "nguoi": [
+        { "module": "mod-gui", "nguoi_id": "nguoi_cu", "vai": "chi_xem", "ten": "Người Cũ", "truong_la": { "a": 1 } },
+        { "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "ten": "Người Một" },
+    ] });
+    fs::write(tam.0.join("kenh_vao.json"), so_cu.to_string()).unwrap();
+    let state = tao_state(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let (prov, _da_gui) = MockKenhRa::moi("mod-gui", hai_kenh_mau());
+    state.quan_tri.gui_ra.dang_ky(prov);
+    let app = tao_router(state);
+    let admin = format!("Bearer {KHOA_QT_GIA}");
+    let khach = format!("Bearer {khoa_khach}");
+    let doc_so = || fs::read(tam.0.join("kenh_vao.json")).unwrap();
+
+    // a. Không khoá 401; khoá khách 403; sổ không đổi byte nào.
+    let truoc = doc_so();
+    for (pp, duong) in [("PUT", "/api/kenh-vao/nguoi"), ("GET", "/api/quyen/bang")] {
+        let (ma, _, _) = goi_json(&app, yeu_cau(pp, duong), json!({})).await;
+        assert_eq!(ma, StatusCode::UNAUTHORIZED, "{pp} {duong}");
+        let (ma, _, _) = goi_json(&app, yeu_cau(pp, duong).header(header::AUTHORIZATION, &khach), json!({})).await;
+        assert_eq!(ma, StatusCode::FORBIDDEN, "khách {pp} {duong}");
+    }
+    assert_eq!(doc_so(), truoc);
+
+    // Bảng tab/gói cho web.
+    let (ma, _, bang) = goi_trong(&app, yeu_cau("GET", "/api/quyen/bang").header(header::AUTHORIZATION, &admin)).await;
+    assert_eq!(ma, StatusCode::OK, "{bang}");
+    let ma_tab: Vec<&str> = bang["tab"].as_array().unwrap().iter().map(|t| t["ma"].as_str().unwrap()).collect();
+    assert!(ma_tab.contains(&"tro_ly.tro_chuyen") && ma_tab.contains(&"doi_song.hoc_tap"), "{ma_tab:?}");
+    assert!(!ma_tab.iter().any(|m| m.starts_with("he_thong")), "{ma_tab:?}");
+    assert_eq!(bang["goi"][0]["ma"], "khach");
+    assert_eq!(bang["goi"][0]["quyen"]["doi_song.tin_tuc"], "xem");
+
+    // b. Mã lạ, mã chỉ quản trị, mức lạ, hạn sai, gói khác quyền, quản trị kèm quyền: 400, sổ không đổi.
+    for than_sai in [
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "quyen": { "tab.la": "lam" } }),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "quyen": { "he_thong.bao_mat": "lam" } }),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "quyen": { "tro_ly.anh": "sua" } }),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "het_han_giay": -5 }),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "het_han_giay": 31_536_001 }),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "goi": "khach", "quyen": { "tro_ly.anh": "lam" } }),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "quan_tri", "quyen": { "tro_ly.anh": "lam" } }),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "quan_tri", "het_han_giay": 3600 }),
+    ] {
+        let (ma, _, j) = goi_json(&app, yeu_cau("PUT", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin), than_sai).await;
+        assert_eq!(ma, StatusCode::BAD_REQUEST, "{j}");
+        assert_eq!(doc_so(), truoc);
+    }
+
+    // Gửi gói thì máy tự điền quyền; kèm hạn.
+    let (ma, _, j) = goi_json(
+        &app,
+        yeu_cau("PUT", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "goi": "khach", "het_han_giay": 3600 }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK, "{j}");
+    assert_eq!(j["vai"], "nguoi_dung");
+    assert_eq!(j["goi"], "khach");
+    assert_eq!(j["quyen"]["tro_ly.tai_lieu"], "lam");
+    assert!(j["het_han"].as_i64().unwrap() > 0);
+    let het_han = j["het_han"].clone();
+    let quyen = j["quyen"].clone();
+
+    // c. Đổi tên: quyền, gói, hạn, vai còn nguyên. g. Bản ghi cũ còn lại giữ nguyên kể cả trường lạ.
+    let (ma, _, j) = goi_json(
+        &app,
+        yeu_cau("PUT", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "ten": "Tên Mới" }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK, "{j}");
+    assert_eq!(j["ten"], "Tên Mới");
+    assert_eq!(j["vai"], "nguoi_dung");
+    assert_eq!(j["goi"], "khach");
+    assert_eq!(j["quyen"], quyen);
+    assert_eq!(j["het_han"], het_han);
+
+    let (ma, _, ds) = goi_trong(&app, yeu_cau("GET", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin)).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(ds[0], so_cu["nguoi"][0]);
+
+    // Vai chặn đặt được; bỏ hạn bằng null.
+    let (ma, _, j) = goi_json(
+        &app,
+        yeu_cau("PUT", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin),
+        json!({ "module": "mod-gui", "nguoi_id": "nguoi_1", "vai": "chan", "het_han_giay": null }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK, "{j}");
+    assert_eq!(j["vai"], "chan");
+    assert!(j.get("het_han").is_none());
+
+    let sua = |than: Value| {
+        let (app, admin) = (app.clone(), admin.clone());
+        async move {
+            let mut m = json!({ "module": "mod-gui", "nguoi_id": "nguoi_2" });
+            m.as_object_mut().unwrap().extend(than.as_object().unwrap().clone());
+            let (ma, _, j) = goi_json(&app, yeu_cau("PUT", "/api/kenh-vao/nguoi").header(header::AUTHORIZATION, &admin), m).await;
+            (ma, j)
+        }
+    };
+    // Chặn người đang có quyền và hạn: gỡ cả quyền lẫn hạn, không thì hết hạn là tự hết chặn.
+    sua(json!({ "vai": "nguoi_dung", "goi": "nguoi_nha", "het_han_giay": 60 })).await;
+    let (ma, j) = sua(json!({ "vai": "chan" })).await;
+    assert_eq!(ma, StatusCode::OK, "{j}");
+    assert_eq!(j, json!({ "module": "mod-gui", "nguoi_id": "nguoi_2", "vai": "chan", "ten": "" }));
+    assert_eq!(sua(json!({ "goi": "khach" })).await.0, StatusCode::BAD_REQUEST);
+    // «Tự chọn» mà chưa tích gì là không có quyền, không phải chạy như vai cũ.
+    let (_, j) = sua(json!({ "vai": "nguoi_dung", "goi": "tu_chon", "quyen": null })).await;
+    assert_eq!(j["quyen"], json!({}));
+
+    // Hết hạn mà việc nền chưa dọn: cấp lại thì không dính hạn cũ; chỉ đổi tên thì vẫn hết quyền.
+    let mut so: Value = serde_json::from_slice(&doc_so()).unwrap();
+    for x in so["nguoi"].as_array_mut().unwrap() {
+        x["vai"] = json!("nguoi_dung");
+        x["het_han"] = json!(1);
+    }
+    fs::write(tam.0.join("kenh_vao.json"), so.to_string()).unwrap();
+    let (_, j) = sua(json!({ "vai": "nguoi_dung" })).await;
+    assert_eq!((&j["vai"], j.get("het_han"), j.get("quyen")), (&json!("nguoi_dung"), None, None));
+    fs::write(tam.0.join("kenh_vao.json"), so.to_string()).unwrap();
+    assert_eq!(sua(json!({ "ten": "Tên Khác" })).await.1["vai"], "la");
+    // Đã gỡ rồi thì gia hạn phải báo lỗi; vừa hết mà chưa dọn thì gia hạn giữ nguyên quyền cũ.
+    assert_eq!(sua(json!({ "het_han_giay": 600 })).await.0, StatusCode::BAD_REQUEST);
+    sua(json!({ "vai": "nguoi_dung", "goi": "khach", "het_han_giay": 600 })).await;
+    let mut so: Value = serde_json::from_slice(&doc_so()).unwrap();
+    for x in so["nguoi"].as_array_mut().unwrap() {
+        x["het_han"] = json!(1);
+    }
+    fs::write(tam.0.join("kenh_vao.json"), so.to_string()).unwrap();
+    let (ma, j) = sua(json!({ "het_han_giay": 600 })).await;
+    assert_eq!((ma, &j["vai"], &j["goi"]), (StatusCode::OK, &json!("nguoi_dung"), &json!("khach")), "{j}");
+    assert!(j["het_han"].as_i64().unwrap() > 1, "{j}");
+}
+
+/// Tài khoản web thường (không phải khoá khách) cũng không xem, không sửa được sổ quyền, kể cả tự cấp cho mình.
+#[tokio::test]
+async fn tai_khoan_thuong_khong_dung_duoc_so_quyen() {
+    let tam = chung_module::Tam::tao(&[]);
+    let app = tao_router(tam.trang_thai());
+    let qt = format!("Bearer {}", chung_module::KHOA_QT);
+    let (ma, _, tao) = goi_json(
+        &app,
+        yeu_cau("POST", "/api/nguoi-dung").header(header::AUTHORIZATION, &qt),
+        json!({"ten_dang_nhap": "khach-gia", "vai": "user"}),
+    ).await;
+    assert!(ma.is_success());
+    let id = tao["nguoi_dung"]["id"].as_str().expect("mã người dùng");
+    let (_, _, dat) = goi_json(
+        &app,
+        yeu_cau("POST", &format!("/api/nguoi-dung/{id}/dat-lai-mat-khau")).header(header::AUTHORIZATION, &qt),
+        json!({}),
+    ).await;
+    let (ma, dau, j) = goi_json(
+        &app,
+        yeu_cau("POST", "/api/dang-nhap"),
+        json!({"ten_dang_nhap": "khach-gia", "mat_khau": dat["mat_khau_moi"]}),
+    ).await;
+    assert_eq!(ma, StatusCode::OK);
+    let cookie = dau.get_all(header::SET_COOKIE).iter()
+        .map(|v| v.to_str().unwrap().split(';').next().unwrap())
+        .collect::<Vec<_>>().join("; ");
+    let csrf = j["csrf"].as_str().expect("csrf").to_string();
+    for (pp, duong) in [("GET", "/api/quyen/bang"), ("GET", "/api/kenh-vao/nguoi"), ("PUT", "/api/kenh-vao/nguoi")] {
+        let (ma, _, j) = goi_json(
+            &app,
+            yeu_cau(pp, duong).header(header::COOKIE, &cookie).header("x-csrf-token", &csrf),
+            json!({"module": "mod-gui", "nguoi_id": id, "vai": "quan_tri"}),
+        ).await;
+        assert_eq!(ma, StatusCode::FORBIDDEN, "{pp} {duong}: {j}");
+    }
+}
+
+#[tokio::test]
 async fn webhook_chuyen_het_tin_vao_va_chong_phat_lai_dong_thoi() {
     // g096 A1/B3: 25 tin_vao phải chuyển hết, không mất 5 tin sau trần đợt 20.
     // g096 B2: hai webhook trùng id_su_kien tới đồng thời chỉ xử lý một lần.

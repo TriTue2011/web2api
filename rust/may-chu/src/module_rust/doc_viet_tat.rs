@@ -985,7 +985,7 @@ impl NguonThucThe for DocVietTat {
     }
 
     fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
-        let ds = vec![json!({"id": format!("{}.chuan_hoa", self.tien_to), "ten": "Chuẩn hoá chữ đọc tiếng Việt", "loai": "cong_cu", "rui_ro_mac_dinh": "doc",
+        let ds = vec![json!({"id": format!("{}.chuan_hoa", self.tien_to), "ten": "Chuẩn hoá chữ đọc tiếng Việt", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "dung_ngay": true,
             "tinh_nang": [{
                 "hanh_dong": "chuan_hoa_doc",
                 "mo_ta": "Đổi số, ngày giờ, tiền, đơn vị, viết tắt, công thức hoá học thành chữ để máy đọc thành tiếng đúng",

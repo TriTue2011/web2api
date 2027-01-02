@@ -1,7 +1,7 @@
 // Tab Ảnh: tạo/sửa ảnh, kết quả, lịch sử lưu trên máy này.
 import { h, bieuTuong, oXo, bangPhai, hoi, trong, baoLoi, toast, xemAnh } from '../bo-phan.js';
 import { taoChonModel } from './chon-model.js';
-import { dsModel, goiV1, guiForm, chat, kho, nhomTheoNgay, dinhDangNgay, taiBlob, blobTuB64 } from './chung.js';
+import { laAiNha, dsModel, goiV1, guiForm, chat, kho, nhomTheoNgay, dinhDangNgay, taiBlob, blobTuB64 } from './chung.js';
 
 const giaTri = (o) => (o && (o.value ?? o.querySelector?.('select')?.value)) || '';
 function nhom(ds) {
@@ -108,8 +108,8 @@ export function ve(cho, nguCanh) {
   async function vietLai() {
     const taGoc = oTa.value, ta = taGoc.trim();
     if (!ta) { toast('Anh tả ảnh trước đã.'); oTa.focus(); return; }
-    const m = models.chat.find((x) => x.id !== 'tro-ly/nha');
-    if (!m) { toast('Chưa có model chat nào khác trợ lý nhà để viết lại.'); return; }
+    const m = models.chat.find((x) => !laAiNha(x.id));
+    if (!m) { toast('Chưa có model chat nào ngoài AI trong nhà để viết lại.'); return; }
     const p = ++phienViet; acViet?.abort(); acViet = new AbortController();
     let chu = '';
     vungViet.replaceChildren(
