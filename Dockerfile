@@ -4,7 +4,7 @@
 # Vì sao một tầng, không đa tầng: chỉ có hai gói Python thuần (fastapi, uvicorn) và các tệp
 # tĩnh, không có bước biên dịch nào để tách. Nền trùng DIGEST với Dockerfile gốc của c2a để
 # hai ảnh chung lớp nền, không kéo thêm một bản Python nữa.
-FROM python:3.13-slim@sha256:9662417aace5ae7b8e2609cce472b72a8958e134ba372808abe9cc1a0c0125e6
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
