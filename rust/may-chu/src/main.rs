@@ -70,6 +70,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let git_task = tokio::spawn(may_chu::api_nguon_git::chay_nen(state.clone()));
+    let kenh_task = tokio::spawn(may_chu::quan_tri::kenh_vao::chay_nen(state.clone()));
     let phien_task = tokio::spawn(may_chu::api_tai_khoan::tu_dang_nhap_lai::chay_nen(state.clone()));
     let quet_task = tokio::spawn(may_chu::quan_tri::so_thiet_bi::quet::chay_nen(state.clone()));
     let app = tao_router(state);
@@ -80,6 +81,7 @@ async fn main() -> anyhow::Result<()> {
     .with_graceful_shutdown(cho_tin_hieu_dung())
     .await;
     git_task.abort();
+    kenh_task.abort();
     phien_task.abort();
     quet_task.abort();
     serve_kq?;

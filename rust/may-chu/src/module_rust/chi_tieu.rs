@@ -455,15 +455,18 @@ impl<'a> So<'a> {
         Ok(ds.collect::<Result<_, _>>()?)
     }
 
-    /// Hũ theo mã hoặc theo tên không dấu; tên gõ thiếu thì chỉ nhận khi chỉ khớp một hũ.
+    /// Hũ theo mã hoặc theo tên không dấu, bỏ qua dấu nối và dấu câu («thiet_yeu»); tên gõ thiếu thì chỉ nhận khi chỉ khớp một hũ.
     fn tim_hu(&self, v: &Value) -> Kq<Hu> {
         let mut ds = self.ds_hu()?;
         let s = v.as_str().map_or_else(|| v.to_string(), |s| s.trim().to_string());
         if let Some(i) = s.parse::<i64>().ok().and_then(|n| ds.iter().position(|h| h.id == n)) {
             return Ok(ds.swap_remove(i));
         }
-        let can = khong_dau(&s);
-        let khop = |f: &dyn Fn(&str) -> bool| -> Vec<usize> { (0..ds.len()).filter(|i| f(&khong_dau(&ds[*i].ten))).collect() };
+        let gon = |s: &str| khong_dau(&s.replace(|c: char| !c.is_alphanumeric(), " "));
+        // Tên chỉ có ký hiệu thì bỏ dấu câu là rỗng, mà rỗng khớp nhau hết: giữ nguyên tên.
+        let gon = |s: &str| Some(gon(s)).filter(|g| !g.is_empty()).unwrap_or_else(|| khong_dau(s));
+        let can = gon(&s);
+        let khop = |f: &dyn Fn(&str) -> bool| -> Vec<usize> { (0..ds.len()).filter(|i| f(&gon(&ds[*i].ten))).collect() };
         let mut trung = khop(&|t| t == can);
         if trung.is_empty() && !can.is_empty() {
             trung = khop(&|t| t.contains(&can));
@@ -472,7 +475,7 @@ impl<'a> So<'a> {
             [i] => Ok(ds.swap_remove(*i)),
             _ => {
                 let ten: Vec<&str> = ds.iter().map(|h| h.ten.as_str()).collect();
-                hong(format!("Không rõ hũ «{}». Các hũ: {}.", sach(&s, 60), ten.join("; ")))
+                hong(format!("Không rõ hũ «{}». Chép đúng một tên trong các hũ này: {}. Không rõ hũ nào thì hỏi người dùng.", sach(&s, 60), ten.join("; ")))
             }
         }
     }

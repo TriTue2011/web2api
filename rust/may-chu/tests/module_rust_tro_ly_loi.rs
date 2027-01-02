@@ -70,6 +70,12 @@ impl NhaCungCapChat for Ai {
             assert_eq!(tin.len(), 1);
             assert_eq!(than["messages"][0]["role"], "user");
             "LÀM".to_string()
+        } else if tat_ca.starts_with("Câu dưới đây hỏi hoặc nhờ làm việc với đồ") {
+            // Không chọn được đồ: đi đường liệt kê theo chữ, không tính vào số lượt chính.
+            "{}".to_string()
+        } else if tat_ca.starts_with("Phân tích câu của người trong nhà") {
+            // Không phải hẹn tra cứu: lượt phân tích đi riêng, không tính vào số lượt chính.
+            "{}".to_string()
         } else if tat_ca.starts_with("Chọn nguồn để trả lời câu của người trong nhà.") {
             // Không chọn được nguồn: đi đường liệt kê theo chữ.
             "{}".to_string()

@@ -104,7 +104,6 @@ function nguCanhCan() {
 let henHoiNhac = null;
 let dangHoiNhac = false;
 let thoiHoiNhac = false;
-let daGanHoiNhac = false;
 let hopNhac = null;
 let thanNhac = null;
 
@@ -151,16 +150,9 @@ function batDauHoiNhac() {
   if (henHoiNhac !== null) return;
   void hoiNhac();
   henHoiNhac = setInterval(() => { void hoiNhac(); }, 30_000);
-  if (!daGanHoiNhac) {
-    daGanHoiNhac = true;
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') void hoiNhac();
-    });
-  }
-  window.addEventListener('pagehide', () => {
-    clearInterval(henHoiNhac);
-    henHoiNhac = null;
-  }, { once: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void hoiNhac();
+  });
 }
 
 function taiTinhNang() {

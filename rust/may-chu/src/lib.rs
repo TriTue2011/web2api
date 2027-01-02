@@ -50,6 +50,7 @@ pub mod muse_web;
 pub mod nen_tar_gz;
 pub mod nha_cung_cap;
 pub mod quan_tri;
+pub mod quyen;
 pub mod rieng_tu;
 mod sach_dau_ra;
 pub mod ssrf;
