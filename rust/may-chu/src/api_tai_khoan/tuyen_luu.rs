@@ -1897,7 +1897,7 @@ fn loi_chua_go_phien() -> LoiApi {
 fn loi_go_phien_that_bai() -> LoiApi {
     LoiApi::new(
         500_u16,
-        "Chưa xoá được phiên trên máy, hãy bấm xoá lại hoặc xem ổ đĩa.",
+        "Đã xoá khỏi danh sách nhưng chưa xoá được phiên trên máy, hãy bấm xoá lại hoặc xem ổ đĩa.",
         Some("server_error"),
         Some("go_phien_that_bai"),
     )
@@ -1938,28 +1938,15 @@ pub(crate) fn xoa_tai_khoan_luu(state: &AppState, id: &str) -> Result<Option<Map
         let con_ban_ghi = du_lieu.contains_key(&key);
         let mut kho_con_lai = du_lieu.clone();
         kho_con_lai.remove(&key);
-        let dau_cu = so.get(&key).cloned();
         let go_phien = go_phien_dang_cho(state, &kho_con_lai, &mut so, &key);
         let go_phien = match go_phien {
             Ok(()) if con_ban_ghi => {
                 du_lieu.remove(&key);
-                match ghi_kho_tai_khoan(&state.cau_hinh, &du_lieu) {
-                    Ok(()) => {
-                        xoa_trang_thai_thu_lai_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
-                        xoa_ket_qua_dang_nhap_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
-                        super::dang_nhap_tay::xoa_ho_so(state, &da_xoa);
-                        Ok(())
-                    }
-                    Err(e) => {
-                        // Phiên đã gỡ mà ghi kho hỏng: giữ lại dấu chờ xoá
-                        // để lần xoá sau làm tiếp được phần còn lại.
-                        if let Some(dau) = dau_cu {
-                            so.insert(key.clone(), dau);
-                            let _ = ghi_cho_xoa_phien(state, &so);
-                        }
-                        Err(e)
-                    }
-                }
+                ghi_kho_tai_khoan(&state.cau_hinh, &du_lieu)?;
+                xoa_trang_thai_thu_lai_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
+                xoa_ket_qua_dang_nhap_best_effort(&state.cau_hinh, state.bo_giai_ma.as_ref(), &key);
+                super::dang_nhap_tay::xoa_ho_so(state, &da_xoa);
+                Ok(())
             }
             khac => khac,
         };

@@ -4403,28 +4403,21 @@ async fn xu_ly_khoi_phuc(state: &AppState, req: Request) -> Result<Response, Loi
             let mut ds = khoa_luot_kiem(state);
             // Giữ lượt của client cũ nếu trạng thái máy chưa đổi.
             let khoa_cu = (nguoi_goi.clone(), kh.sha256.clone(), String::new());
+            if ds.get(&khoa_cu).is_some_and(|(_, cu)| cu != &kh.dau_trang_thai) {
+                ds.remove(&khoa_cu);
+            }
             let khoa = if ho_tro_dau {
                 (nguoi_goi, kh.sha256.clone(), dau.clone())
             } else {
-                khoa_cu.clone()
+                khoa_cu
             };
-            if kh.tu_choi.is_empty() {
-                if ds.get(&khoa_cu).is_some_and(|(_, cu)| cu != &kh.dau_trang_thai) {
-                    ds.remove(&khoa_cu);
-                }
-                ds.insert(khoa, (std::time::Instant::now(), kh.dau_trang_thai.clone()));
-                if ds.len() > TRAN_LUOT_KIEM
-                    && let Some(cu_nhat) = ds.iter()
-                        .min_by_key(|(_, (luc, _))| *luc)
-                        .map(|(k, _)| k.clone())
-                {
-                    ds.remove(&cu_nhat);
-                }
-            } else {
-                // Lượt kiểm không áp dụng được thì không giữ để áp dụng,
-                // và bỏ lượt cũ cùng tệp để không dùng nhầm lượt trước.
-                ds.remove(&khoa_cu);
-                ds.remove(&khoa);
+            ds.insert(khoa, (std::time::Instant::now(), kh.dau_trang_thai.clone()));
+            if ds.len() > TRAN_LUOT_KIEM
+                && let Some(cu_nhat) = ds.iter()
+                    .min_by_key(|(_, (luc, _))| *luc)
+                    .map(|(k, _)| k.clone())
+            {
+                ds.remove(&cu_nhat);
             }
         }
         let mut them = BTreeMap::new();
@@ -4535,15 +4528,8 @@ async fn xu_ly_khoi_phuc(state: &AppState, req: Request) -> Result<Response, Loi
     let state_bg = state.clone();
     let ghi = kh.ghi;
     let ghi_clone = ghi.clone();
-    let khoa_luot_bg = khoa_luot.clone();
     let kq_ap_dung = tokio::task::spawn_blocking(move || {
-        let kq = ap_dung_va_kiem_chung_khoi_phuc(&state_bg, &ghi_clone, Some(&dau_can));
-        // Xoá lượt ngay trong tác vụ nền: người gọi ngắt kết nối thì
-        // lượt đã áp dụng xong cũng không còn dùng lại được.
-        if matches!(kq, KetQuaApDungKhoiPhuc::ThanhCong(_)) {
-            khoa_luot_kiem(&state_bg).remove(&khoa_luot_bg);
-        }
-        kq
+        ap_dung_va_kiem_chung_khoi_phuc(&state_bg, &ghi_clone, Some(&dau_can))
     })
     .await
     .map_err(|_| loi_khong_hop_le_chung())?;

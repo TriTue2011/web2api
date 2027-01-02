@@ -285,8 +285,11 @@ impl TroLy {
         });
         l.da_xet_mot_mon = true;
         let Some(giu) = giu else { return };
-        lenh.viec.retain(|v| v.hanh_dong != viec || v.ma == giu);
-        lenh.hen.retain(|h| cua_hen(h).is_none_or(|x| x.1 != viec || x.0 == giu));
+        // «Tắt đèn đó rồi 10 phút nữa bật lại»: việc khác làm trên đúng nhóm ấy cũng chỉ là một món.
+        let ca_nhom = nhom(&viec);
+        let bo = |ma: &str, v: &str| ma != giu && (v == viec || nhom(v) == ca_nhom);
+        lenh.viec.retain(|v| !bo(&v.ma, &v.hanh_dong));
+        lenh.hen.retain(|h| cua_hen(h).is_none_or(|x| !bo(&x.0, &x.1)));
         // Lời AI viết sẵn kể cả nhóm: bỏ, để AI viết lại theo việc đã làm thật.
         lenh.tra_loi = None;
     }

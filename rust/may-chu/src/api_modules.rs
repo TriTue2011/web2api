@@ -2565,22 +2565,20 @@ async fn api_go_module(
             }
         };
 
-        // Gỡ module từ xa xong mới xoá cấu hình model: gỡ hỏng thì
-        // module còn nguyên cả cấu hình. xoa_tu_xa gọi đúng một lần,
-        // false thì đi tiếp nhánh catalog như cũ, chưa xoá cấu hình.
+        // Xoá model cài đặt trước xoa_tu_xa: hỏng thì trả 500 và bản ghi
+        // cùng dấu chờ xoá còn nguyên để gỡ lại được. xoa_tu_xa gọi đúng
+        // một lần, false thì đi tiếp nhánh catalog như cũ.
         let loai_go_tu_xa = if la_tu_xa {
+            if let Err(e) = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id) {
+                return loi_resp(LoiApi::new(
+                    500_u16,
+                    format!("Không xoá được cấu hình model: {e}"),
+                    Some("server_error"),
+                    Some("store_unreadable"),
+                ));
+            }
             match kho_module::xoa_tu_xa(&state.cau_hinh.data_dir, &id) {
-                Ok(true) => {
-                    if let Err(e) = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id) {
-                        return loi_resp(LoiApi::new(
-                            500_u16,
-                            format!("Không xoá được cấu hình model: {e}"),
-                            Some("server_error"),
-                            Some("store_unreadable"),
-                        ));
-                    }
-                    Some(LoaiGo::TuXa)
-                }
+                Ok(true) => Some(LoaiGo::TuXa),
                 Ok(false) => None,
                 Err(e) => {
                     return loi_resp(LoiApi::new(

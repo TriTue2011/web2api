@@ -1,22 +1,17 @@
 // Dùng chung cho trang Trợ lý: gọi AI và kho lưu trên máy này.
 const K = () => window.Khung;
-const MODEL_NHA = 'tro-ly/nha';
 // AI local: mọi model chạy trong nhà, giữ nguyên tên. Có bao nhiêu cái thì cái nào cũng dùng đủ chức năng của nhà như nhau, vì câu hỏi
 // đi qua trợ lý; giới hạn nằm ở tài khoản và kênh, máy chủ xét. `tro-ly/nha` chỉ là đường gọi, không hiện thành một model.
-const aiNha = new Map();
-export const laAiNha = (id) => id === MODEL_NHA || aiNha.has(id);
-async function ganAiNha(ds) {
-  const coTroLy = ds.some((m) => m.id === MODEL_NHA);
-  for (const m of ds) if (m.trong_nha === true) aiNha.set(m.id, true); else aiNha.delete(m.id);
-  if (!aiNha.size && coTroLy) {
-    // Máy chủ chưa đánh dấu model trong nhà: chỉ biết model trợ lý đang dùng.
-    try {
-      const { j } = await K().goi('api/modules/tro-ly/cau-hinh');
-      const id = j && j.gia_tri && j.gia_tri.model;
-      if (ds.some((m) => m.id === id)) aiNha.set(id, false);
-    } catch (e) { /* không đọc được cài đặt: giữ dòng của trợ lý */ }
-  }
-  return aiNha.size ? ds.filter((m) => m.id !== MODEL_NHA) : ds;
+const aiNha = new Set();
+const aiNgoai = new Set();
+export const laAiNha = (id) => aiNha.has(id);
+// Lượt cũ có được gửi sang AI ngoài không: có dấu lúc hỏi thì theo dấu; không có thì chỉ model máy chủ đang kê là ở ngoài mới được.
+// Model trong nhà đã tắt hay đổi tên không còn trong danh sách nên vẫn là riêng tư.
+export const laRiengTu = (t) => t.riengTu === true || !aiNgoai.has(t.model);
+function ganAiNha(ds) {
+  aiNha.clear(); aiNgoai.clear();
+  for (const m of ds) (m.trong_nha === true ? aiNha : aiNgoai).add(m.id);
+  return ds;
 }
 let nguoiHienTai = '';
 export function datNguoi(id) { nguoiHienTai = id ? String(id) : ''; }
@@ -127,10 +122,7 @@ export async function chat({ model, tin, signal, chu, muc }) {
   let viTri = -1;
   for (let i = loc.length - 1; i >= 0; i--) if (loc[i].role === 'user') { viTri = i; break; }
   if (viTri >= 0) loc.splice(viTri, 0, tinGio());
-  // Trợ lý chỉ đọc chữ: câu kèm ảnh, tệp thì hỏi thẳng model trong nhà đó.
-  const quaTroLy = laAiNha(model) && typeof loc.at(-1)?.content === 'string';
-  // Máy chủ đã đánh dấu trong nhà thì gửi thẳng mã thật; máy chủ cũ mới đi qua mã trợ lý.
-  const than = { model: quaTroLy && aiNha.get(model) !== true ? MODEL_NHA : model, stream: true, messages: loc };
+  const than = { model, stream: true, messages: loc };
   if (muc) than.reasoning_effort = muc;
   const r = await goiV1('v1/chat/completions', than, signal);
   const kieu = (r.headers.get('content-type') || '').toLowerCase();
