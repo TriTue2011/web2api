@@ -202,7 +202,8 @@ impl ThoiTiet {
             // Nơi mặc định thường là nơi ở: không đưa tên cho AI bên ngoài hay vào nhóm chat.
             (cho.ten, khac) = ("nơi mặc định".into(), Vec::new());
         }
-        let ngay = so_ngay.to_string();
+        // Xin thêm một ngày để dãy theo giờ đủ 24 mốc kể từ giờ hiện tại; phần theo ngày vẫn cắt đúng số ngày đã xin.
+        let ngay = if so_lieu && so_ngay < 16 { so_ngay + 1 } else { so_ngay }.to_string();
         let mut hoi_du_bao = vec![
             ("latitude", cho.vi_do.as_str()),
             ("longitude", cho.kinh_do.as_str()),
@@ -325,6 +326,24 @@ mod tests {
                         "precipitation_probability_max": [90], "precipitation_sum": [5], "snowfall_sum": [2], "wind_gusts_10m_max": [12]
                     }}));
                 }
+                // Vĩ độ 18: dự báo từ 18:30, dãy theo giờ bắt đầu từ 00:00 của ngày đầu.
+                if u.query().is_some_and(|q| q.contains("latitude=18")) {
+                    let so_ngay: usize = u.query().unwrap_or("").split('&')
+                        .find_map(|cap| cap.strip_prefix("forecast_days="))
+                        .and_then(|v| v.parse().ok()).unwrap_or(1);
+                    let gio: Vec<String> = ["2026-01-02", "2026-01-03"].iter()
+                        .flat_map(|ngay| (0..24).map(move |h| format!("{ngay}T{h:02}:00")))
+                        .take(so_ngay * 24).collect();
+                    let ngay: Vec<&str> = ["2026-01-02", "2026-01-03"].into_iter().take(so_ngay).collect();
+                    return Json(json!({"current": {"time": "2026-01-02T18:30", "temperature_2m": 20},
+                        "daily": {"time": ngay, "weather_code": vec![0; so_ngay],
+                            "temperature_2m_min": vec![18; so_ngay], "temperature_2m_max": vec![25; so_ngay],
+                            "precipitation_probability_max": vec![10; so_ngay], "precipitation_sum": vec![0; so_ngay],
+                            "wind_gusts_10m_max": vec![12; so_ngay]},
+                        "hourly": {"time": gio, "weather_code": vec![0; so_ngay * 24],
+                            "temperature_2m": vec![20; so_ngay * 24],
+                            "precipitation_probability": vec![10; so_ngay * 24]}}));
+                }
                 // Fixture thường giữ như cũ, không có `snowfall_sum`.
                 Json(json!({"current": {"temperature_2m": -3}, "daily": {
                     "time": ["2026-01-02"], "weather_code": [73], "temperature_2m_min": [-5], "temperature_2m_max": [-1],
@@ -381,6 +400,18 @@ mod tests {
         assert!(chu.contains("tuyết") && chu.contains("lượng giáng thuỷ 5 mm"));
         assert!(chu.contains("Khả năng có giáng thuỷ 90%"));
         assert!(!chu.contains("lượng mưa") && !chu.contains("Khả năng mưa"));
+    }
+
+    #[tokio::test]
+    async fn du_bao_mot_ngay_chieu_toi_van_du_24_moc_gio() {
+        let (nguon, viec) = nguon_gia().await;
+        let v = nguon.xem("18, 16", 1, true).await.expect("dự báo");
+        viec.abort();
+        let gio = v["du_lieu"]["gio"].as_array().expect("dãy theo giờ");
+        assert_eq!(gio.len(), 24);
+        assert_eq!(gio[0]["luc"], "2026-01-02T18:00");
+        assert_eq!(gio[23]["luc"], "2026-01-03T17:00");
+        assert_eq!(v["du_lieu"]["ngay"].as_array().expect("dãy theo ngày").len(), 1);
     }
 
     #[tokio::test]

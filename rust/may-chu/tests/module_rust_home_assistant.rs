@@ -11,11 +11,17 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use axum::{Json, Router};
 use chung_module::{Tam, goi, khoa_khach, qt};
+use futures_util::{SinkExt, StreamExt};
 use may_chu::AppState;
 use may_chu::module_rust::khop_cau::khop_cau;
 use serde_json::{Map, Value, json};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::Role;
 
 #[derive(Default)]
 struct Trong {
@@ -26,6 +32,12 @@ struct Trong {
     lenh: Vec<(String, Value)>,
     hoi: Vec<String>,
     lenh_loi: bool,
+    /// Thực thể lộ diện; `None` là bản Home Assistant không cho hỏi.
+    lo: Option<Vec<String>>,
+    /// Sổ đăng ký thực thể; `None` là không trả lời lệnh thứ hai.
+    so_dk: Option<Vec<Value>>,
+    /// Không trả lời câu hỏi khu vực và máy an ninh.
+    mat_khu: bool,
     tu_choi_automation: bool,
     mat_xac_nhan_automation: bool,
     ma_vua_ghi: Option<String>,
@@ -69,8 +81,11 @@ async fn tra_loi(State(g): State<Gia>, m: Method, uri: Uri, b: Bytes) -> Respons
         };
     }
     if duong == "/api/template" {
+        if t.mat_khu {
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
         // Bình nóng lạnh, công tắc «eco» và ô số của nó nằm chung một máy.
-        return "[\"Phòng khách\", [\"light.tran\", \"fan.quat\"]]\n[\"water_heater.binh\", \"switch.eco\", \"number.binh_tran\"]\n{\"an\": [\"switch.den_bi_boc\"]}\ntrue\n".into_response();
+        return "[\"Phòng khách\", [\"light.tran\", \"fan.quat\"]]\n[\"water_heater.binh\", \"switch.eco\", \"number.binh_tran\", \"light.binh\"]\n{\"an\": [\"switch.den_bi_boc\"]}\ntrue\n".into_response();
     }
     let mut than: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
     if let Some(id) = duong.strip_prefix("/api/config/automation/config/") {
@@ -107,11 +122,44 @@ fn tb(id: &str, ten: &str, trang_thai: &str, thuoc_tinh: Value) -> Value {
     json!({"entity_id": id, "state": trang_thai, "last_updated": "2026-01-01T00:00:00+00:00", "attributes": a})
 }
 
+/// Kênh WebSocket của Home Assistant: hỏi token trước, rồi mới trả lời lệnh.
+async fn ws_gia(State(g): State<Gia>, mut req: axum::extract::Request) -> Response {
+    let (lo, so_dk) = {
+        let t = g.0.lock().expect("khoá");
+        let Some(lo) = t.lo.clone() else { return StatusCode::NOT_FOUND.into_response() };
+        (lo, t.so_dk.clone())
+    };
+    let nhan = derive_accept_key(req.headers()["sec-websocket-key"].as_bytes());
+    let len = hyper::upgrade::on(&mut req);
+    tokio::spawn(async move {
+        let day = hyper_util::rt::TokioIo::new(len.await.expect("nâng cấp"));
+        let mut ws = WebSocketStream::from_raw_socket(day, Role::Server, None).await;
+        let doc = |t: Option<Result<Message, _>>| serde_json::from_str::<Value>(t.expect("còn nối").expect("khung").to_text().expect("chữ")).expect("JSON");
+        let gui = |v: Value| Message::text(v.to_string());
+        ws.send(gui(json!({"type": "auth_required", "ha_version": "2026.12"}))).await.expect("gửi");
+        let xt = doc(ws.next().await);
+        assert_eq!(xt, json!({"type": "auth", "access_token": "token-ha-gia-khong-that"}));
+        ws.send(gui(json!({"type": "auth_ok"}))).await.expect("gửi");
+        let hoi = doc(ws.next().await);
+        assert_eq!(hoi["type"], "homeassistant/expose_entity/list");
+        let mut ds: serde_json::Map<String, Value> = lo.into_iter().map(|e| (e, json!({"conversation": true}))).collect();
+        ds.insert("light.chi_alexa".into(), json!({"cloud.alexa": true, "conversation": false}));
+        ws.send(gui(json!({"id": hoi["id"], "type": "result", "success": true, "result": {"exposed_entities": ds}}))).await.expect("gửi");
+        if let Some(so_dk) = so_dk {
+            let hoi2 = doc(ws.next().await);
+            assert_eq!(hoi2["type"], "config/entity_registry/list");
+            ws.send(gui(json!({"id": hoi2["id"], "type": "result", "success": true, "result": so_dk}))).await.expect("gửi sổ");
+        }
+    });
+    let dau = [("connection", "Upgrade".to_string()), ("upgrade", "websocket".into()), ("sec-websocket-accept", nhan)];
+    (StatusCode::SWITCHING_PROTOCOLS, dau).into_response()
+}
+
 async fn may_gia(thuc_the: Vec<Value>, tre: Duration) -> (String, Gia) {
     let g = Gia(Arc::new(Mutex::new(Trong { thuc_the, ..Trong::default() })), tre);
     let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
     let dia_chi = format!("http://{}", nghe.local_addr().expect("cổng"));
-    let app = Router::new().fallback(tra_loi).with_state(g.clone());
+    let app = Router::new().route("/api/websocket", get(ws_gia)).fallback(tra_loi).with_state(g.clone());
     tokio::spawn(async move { axum::serve(nghe, app).await });
     (dia_chi, g)
 }
@@ -166,6 +214,36 @@ async fn muc_ha_danh_dau_an_thi_khong_ke_ra() {
     let ds: Vec<&str> = v["thuc_the"].as_array().expect("danh sách").iter().filter_map(|x| x["id"].as_str()).collect();
     assert!(ds.contains(&"home_assistant.light.den") && ds.contains(&"home_assistant.switch.quat_hut"), "{ds:?}");
     assert!(!ds.contains(&"home_assistant.switch.den_bi_boc"), "{ds:?}");
+}
+
+#[tokio::test]
+async fn ma_vat_ly_tu_so_dang_ky_mqtt() {
+    let nha = || vec![
+        tb("switch.quat_hut", "Quạt hút", "off", json!({})),
+        tb("switch.khac", "Khác", "off", json!({})),
+    ];
+    let (goc, gia) = may_gia(nha(), Duration::ZERO).await;
+    {
+        let mut t = gia.0.lock().expect("khoá");
+        t.lo = Some(vec!["switch.quat_hut".into(), "switch.khac".into()]);
+        t.so_dk = Some(vec![
+            json!({"entity_id": "switch.quat_hut", "platform": "mqtt", "unique_id": "abc"}),
+            json!({"entity_id": "switch.khac", "platform": "template", "unique_id": "xyz"}),
+        ]);
+    }
+    let tam = Tam::tao(&["home-assistant"]);
+    let st = cai(&tam, &goc, MOI_NHOM).await;
+    assert_eq!(xem(&st, "switch.quat_hut").await["ma_vat_ly"], "mqtt:switch:abc");
+    assert!(xem(&st, "switch.khac").await.get("ma_vat_ly").is_none());
+    // Không có sổ đăng ký thì lộ diện vẫn đúng.
+    let (goc, gia) = may_gia(nha(), Duration::ZERO).await;
+    gia.0.lock().expect("khoá").lo = Some(vec!["switch.quat_hut".into()]);
+    let tam = Tam::tao(&["home-assistant"]);
+    let st = cai(&tam, &goc, MOI_NHOM).await;
+    let quat = xem(&st, "switch.quat_hut").await;
+    assert_eq!(quat["lo_dien"], true);
+    assert!(quat.get("ma_vat_ly").is_none());
+    assert_eq!(xem(&st, "switch.khac").await["lo_dien"], false);
 }
 
 #[tokio::test]
@@ -455,7 +533,7 @@ async fn doc_lai_quay_dao_khi_quat_van_bat_va_khong_doi_toc_do() {
 
 #[tokio::test]
 async fn trinh_phat_chi_khai_viec_co_bit_ho_tro() {
-    let viec = [(1, "tam_dung"), (4, "chinh_am_luong"), (4096, "dung"), (16384, "phat")];
+    let viec = [(1, "tam_dung"), (4, "chinh_am_luong"), (128, "bat"), (256, "tat"), (4096, "dung"), (16384, "phat")];
     let may = viec.iter().map(|(bit, _)| {
         tb(&format!("media_player.thu_{bit}"), "Loa thử", "playing", json!({"supported_features": bit}))
     }).collect();
@@ -485,7 +563,7 @@ async fn trinh_phat_khong_khai_kha_nang_thi_van_cho_bam() {
     for (id, co) in [("media_player.thieu", true), ("media_player.rong", true), ("media_player.khong", false)] {
         let loa = xem(&st, id).await;
         let ds = loa["tinh_nang"].as_array().expect("các việc");
-        for ma in ["phat", "tam_dung", "dung", "chinh_am_luong"] {
+        for ma in ["bat", "tat", "phat", "tam_dung", "dung", "chinh_am_luong"] {
             assert_eq!(ds.iter().any(|h| h["hanh_dong"] == ma), co, "{id}: {ma}");
         }
     }
@@ -702,9 +780,9 @@ async fn nac_giua_va_lua_chon_thu_201_qua_duoc_cong() {
 
 #[tokio::test]
 async fn trinh_phat_chi_khai_hanh_dong_theo_mat_na_da_khai() {
-    let bit = [(1, "tam_dung"), (4, "chinh_am_luong"), (4096, "dung"), (16384, "phat")];
+    let bit = [(1, "tam_dung"), (4, "chinh_am_luong"), (128, "bat"), (256, "tat"), (4096, "dung"), (16384, "phat")];
     let mut may = vec![tb("media_player.cu", "Tivi cũ", "playing", json!({}))];
-    for muc in [0, 1, 4, 4096, 16384] {
+    for muc in [0, 1, 4, 128, 256, 4096, 16384] {
         may.push(tb(&format!("media_player.thu_{muc}"), "Tivi thử", "playing", json!({"supported_features": muc})));
     }
     let (goc, _) = may_gia(may, Duration::ZERO).await;
@@ -715,10 +793,10 @@ async fn trinh_phat_chi_khai_hanh_dong_theo_mat_na_da_khai() {
     };
     let cu = xem(&st, "media_player.cu").await;
     // Chưa khai supported_features là chưa biết khả năng, không phải mặt nạ bằng 0.
-    for viec in ["phat", "tam_dung", "dung", "chinh_am_luong"] {
+    for viec in ["bat", "tat", "phat", "tam_dung", "dung", "chinh_am_luong"] {
         assert!(co(&cu, viec), "{viec}: {cu}");
     }
-    for muc in [0, 1, 4, 4096, 16384] {
+    for muc in [0, 1, 4, 128, 256, 4096, 16384] {
         let v = xem(&st, &format!("media_player.thu_{muc}")).await;
         for (mat_na, viec) in bit {
             assert_eq!(co(&v, viec), muc & mat_na != 0, "{muc}: {viec}: {v}");
@@ -729,8 +807,8 @@ async fn trinh_phat_chi_khai_hanh_dong_theo_mat_na_da_khai() {
 #[tokio::test]
 async fn loa_mat_kha_nang_sau_khi_xem_thi_khong_gui_lenh() {
     let id = "media_player.thu";
-    let bit = [(1, "tam_dung"), (4, "chinh_am_luong"), (4096, "dung"), (16384, "phat")];
-    let may = vec![tb(id, "Loa thử", "on", json!({"supported_features": 1 | 4 | 4096 | 16384}))];
+    let bit = [(1, "tam_dung"), (4, "chinh_am_luong"), (128, "bat"), (256, "tat"), (4096, "dung"), (16384, "phat")];
+    let may = vec![tb(id, "Loa thử", "on", json!({"supported_features": 1 | 4 | 128 | 256 | 4096 | 16384}))];
     let (goc, gia) = may_gia(may, Duration::ZERO).await;
     let tam = Tam::tao(&["home-assistant"]);
     let st = cai(&tam, &goc, "media_player").await;
@@ -879,6 +957,56 @@ async fn mien_chung_phai_tu_bat_va_khach_khong_tu_lam_duoc() {
     assert!(gia.lenh().is_empty(), "chưa ai duyệt thì không gì tới Home Assistant");
 }
 
+/// Chủ máy chốt 02/01: nhà có trăm món thì không thể bấm xác nhận từng cái. Đồ thường ngày dùng ngay, thứ không rõ tải vẫn khoá.
+#[tokio::test]
+async fn den_quat_loa_dieu_hoa_dung_ngay_con_lai_van_cho() {
+    let may = || vec![
+        tb("light.tran", "Đèn trần", "off", json!({})),
+        tb("fan.quat", "Quạt", "off", json!({"supported_features": 1})),
+        tb("media_player.khach", "Loa", "idle", json!({})),
+        tb("climate.ngu", "Máy lạnh", "cool", json!({"min_temp": 16, "max_temp": 30, "supported_features": 385, "hvac_modes": ["off", "cool"]})),
+        tb("switch.roi", "Ổ cắm", "off", json!({})),
+        tb("input_boolean.a", "Công tắc ảo", "off", json!({})),
+        tb("cover.rem", "Rèm", "open", json!({"supported_features": 15})),
+        tb("light.binh", "Đèn của bình", "off", json!({})),
+    ];
+    let nhom = "light,switch,fan,climate,cover,media_player,input_boolean";
+    let (goc, gia) = may_gia(may(), Duration::ZERO).await;
+    let tam = Tam::tao(&["home-assistant"]);
+    let khach = khoa_khach(&tam);
+    let dat_quyen = |quyen: &str| {
+        let mut so: Value = serde_json::from_str(&tam.doc("khoa_khach.json")).expect("JSON");
+        so["khoa"][0]["pham_vi"] = json!([quyen]);
+        tam.ghi("khoa_khach.json", &so);
+    };
+    dat_quyen("thiet_bi:doc");
+    let st = cai(&tam, &goc, nhom).await;
+    for id in ["light.tran", "fan.quat", "media_player.khach", "climate.ngu"] {
+        let m = xem(&st, id).await;
+        assert!(m["rui_ro"] == "ghi" && m["cho_xac_nhan"] == false, "{m}");
+    }
+    for id in ["switch.roi", "input_boolean.a", "cover.rem", "light.binh", "w2a.ghi_automation", "w2a.doc_automation"] {
+        assert_eq!(xem(&st, id).await["rui_ro"], "nguy_hiem", "{id}");
+    }
+    let bat = json!({"hanh_dong": "bat"});
+    let (d, oc) = (duong("light.tran", "/hanh-dong"), duong("switch.roi", "/hanh-dong"));
+    assert_eq!(goi(&st, "POST", &d, None, bat.clone()).await.0, 401);
+    assert_eq!(goi(&st, "POST", &d, Some(&khach), bat.clone()).await.0, 403, "khoá chỉ đọc không được bật đèn");
+    assert_eq!(qt(&st, "POST", &oc, bat.clone()).await.0, 409, "ổ cắm vẫn phải duyệt từng lần");
+    assert!(gia.lenh().is_empty());
+    gia.0.lock().expect("khoá").se_doi = Some(("light.tran".into(), json!("on"), Instant::now()));
+    let (ma, v) = qt(&st, "POST", &d, bat).await;
+    assert!(ma == 200 && gia.lenh().len() == 1, "{v}");
+
+    // Chưa biết máy nào là máy an ninh thì không mở sẵn thứ gì.
+    let (goc, gia) = may_gia(may(), Duration::ZERO).await;
+    gia.0.lock().expect("khoá").mat_khu = true;
+    let tam = Tam::tao(&["home-assistant"]);
+    let st = cai(&tam, &goc, nhom).await;
+    let m = xem(&st, "light.tran").await;
+    assert!(m["rui_ro"] == "nguy_hiem" && m["cho_xac_nhan"] == true, "{m}");
+}
+
 #[tokio::test]
 async fn automation_tach_doc_ghi_va_chan_khoa_khach() {
     let (goc, gia) = may_gia(vec![tb("light.a", "Đèn thử", "on", json!({}))], Duration::ZERO).await;
@@ -910,12 +1038,9 @@ async fn automation_tach_doc_ghi_va_chan_khoa_khach() {
         assert_eq!(goi(&st, "POST", &d, Some(&khach), than).await.0, 403, "{viec}");
     }
     assert_eq!(lam(&st, "w2a.doc_automation", "xem_automation", json!({})).await.0, 200);
-    // Mức của từng thiết bị áp cho cả automation: chưa xác nhận, hay quản trị nâng lên phải duyệt, thì không ghi được.
+    // Mức của từng thiết bị áp cho cả automation: đèn dùng ngay thì ghi được, quản trị nâng lên phải duyệt thì không.
     let soan = || lam(&st, "w2a.doc_automation", "soan_automation", json!({"cau_hinh": ban}));
     let bi_chan = |v: &Value| v.to_string().contains("nên automation không được điều khiển");
-    let v = soan().await.1;
-    assert!(bi_chan(&v), "{v}");
-    xac_nhan(&st, "light.a").await;
     let (ma, v) = soan().await;
     assert!(ma == 200 && !bi_chan(&v), "{v}");
     assert_eq!(qt(&st, "PUT", &duong("light.a", "/rui-ro"), json!({"rui_ro": "nguy_hiem"})).await.0, 200);
@@ -1104,4 +1229,49 @@ async fn khop_cau_chi_chac_khi_moi_chu_deu_duoc_giai_thich() {
     assert_eq!(khop_cau("bật đèn bếp", &ngoai), None);
     ngoai[0].insert("id".into(), json!("ngoai.den"));
     assert_eq!(khop_cau("bật đèn bếp", &[ngoai, ds.clone()].concat()), None);
+}
+
+/// Quản trị đặt thắng lời Home Assistant; không hỏi được Home Assistant thì theo loại.
+#[tokio::test]
+async fn lo_dien_theo_quan_tri_roi_home_assistant_roi_loai() {
+    let nha = || vec![
+        tb("light.a", "Đèn A", "on", json!({})),
+        tb("light.b", "Đèn B", "on", json!({})),
+        tb("light.chi_alexa", "Đèn C", "on", json!({})),
+        tb("sensor.pin", "Pin", "80", json!({"device_class": "battery"})),
+        tb("sensor.nong", "Nhiệt độ", "20", json!({"device_class": "temperature"})),
+    ];
+    let lo = async |st: &AppState, id: &str| xem(st, id).await["lo_dien"].clone();
+    let (goc, _gia) = may_gia(nha(), Duration::ZERO).await;
+    let tam = Tam::tao(&["home-assistant"]);
+    let st = cai(&tam, &goc, "light").await;
+    for (id, co) in [("light.a", true), ("light.b", true), ("light.chi_alexa", true), ("sensor.pin", false), ("sensor.nong", true)] {
+        assert_eq!(lo(&st, id).await, co, "không hỏi được: {id}");
+    }
+
+    let (goc, gia) = may_gia(nha(), Duration::ZERO).await;
+    gia.0.lock().expect("khoá").lo = Some(vec!["light.a".into(), "sensor.pin".into()]);
+    let tam = Tam::tao(&["home-assistant"]);
+    let khach = khoa_khach(&tam);
+    let mut so: Value = serde_json::from_str(&tam.doc("khoa_khach.json")).expect("JSON");
+    so["khoa"][0]["pham_vi"] = json!(["thiet_bi:doc", "thiet_bi:ghi"]);
+    tam.ghi("khoa_khach.json", &so);
+    let st = cai(&tam, &goc, "light").await;
+    for (id, co) in [("light.a", true), ("light.b", false), ("light.chi_alexa", false), ("sensor.pin", true), ("sensor.nong", false)] {
+        assert_eq!(lo(&st, id).await, co, "theo Home Assistant: {id}");
+    }
+
+    let d = duong("light.b", "/lo-dien");
+    assert_eq!(goi(&st, "PUT", &d, None, json!({"lo_dien": true})).await.0, 401);
+    assert_eq!(goi(&st, "PUT", &d, Some(&khach), json!({"lo_dien": true})).await.0, 403);
+    assert_eq!(qt(&st, "PUT", &d, json!({"lo_dien": "true"})).await.0, 400);
+    assert_eq!(qt(&st, "PUT", &duong("light.khong_co", "/lo-dien"), json!({"lo_dien": true})).await.0, 404);
+    assert_eq!(lo(&st, "light.b").await, false);
+    let truoc = xem(&st, "light.b").await;
+    assert_eq!(qt(&st, "PUT", &d, json!({"lo_dien": true})).await.0, 200);
+    let sau = xem(&st, "light.b").await;
+    assert_eq!(sau["lo_dien"], true);
+    assert_eq!((&sau["rui_ro"], &sau["cho_xac_nhan"]), (&truoc["rui_ro"], &truoc["cho_xac_nhan"]), "lộ diện không đổi quyền");
+    assert_eq!(qt(&st, "PUT", &d, json!({"lo_dien": null})).await.0, 200);
+    assert_eq!(lo(&st, "light.b").await, false, "bỏ lựa chọn thì theo lại Home Assistant");
 }

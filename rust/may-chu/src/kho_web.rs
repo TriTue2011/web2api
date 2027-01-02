@@ -290,7 +290,7 @@ impl NguoiDung {
         }
     }
 
-    fn admin_bat(&self) -> bool {
+    pub(crate) fn admin_bat(&self) -> bool {
         self.vai == "admin" && self.bat
     }
 }
