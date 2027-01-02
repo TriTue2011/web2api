@@ -42,28 +42,6 @@ fn la_nat_da_mo(id: &str, dang_tat: bool, so: &HashSet<String>) -> bool {
     !dang_tat && so.contains(id)
 }
 
-/// Chỉ ghi vào danh sách khôi phục khi đã thật sự gửi lệnh đổi đường đó.
-fn ghi_da_tat<'a>(da_tat: &mut Vec<&'a Vpn>, k: &'a Vpn, da_gui: bool) {
-    if da_gui {
-        da_tat.push(k);
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum KhoiPhucDns {
-    GiuCu,
-    GiuMoi,
-}
-
-/// Bộ mới đã thêm đủ trước khi xoá bộ cũ; chỉ dọn bộ mới khi bộ cũ còn nguyên.
-fn khoi_phuc_dns(so_cu_truoc: usize, so_cu_con: usize, so_moi: usize, so_cong: usize) -> KhoiPhucDns {
-    if so_cu_truoc > 0 && so_cu_con == so_cu_truoc && so_moi >= 2 * (1 + so_cong) {
-        KhoiPhucDns::GiuCu
-    } else {
-        KhoiPhucDns::GiuMoi
-    }
-}
-
 fn doc_luat(tep: &std::path::Path) -> Result<HashSet<String>, String> {
     match std::fs::read(tep) {
         Ok(b) => serde_json::from_slice(&b).map_err(|_| "Sổ luật VPN không hợp lệ.".into()),
@@ -194,7 +172,7 @@ impl Tay<'_> {
     }
 
     /// Đưa máy qua đường này, hoặc thôi.
-    async fn dan_may(&mut self, cong: &str, bat: bool, da_gui: &mut bool) -> Result<(usize, usize), String> {
+    async fn dan_may(&mut self, cong: &str, bat: bool) -> Result<(usize, usize), String> {
         let (tuyen, dau) = (self.doc(Lenh::Tuyen).await?, self.doc(Lenh::DanhDau).await?);
         let bang = bang_cua(&tuyen, cong);
         let tep = tep_luat(self.ruot, cong);
@@ -219,15 +197,11 @@ impl Tay<'_> {
                         giu += 1;
                         continue;
                     }
-                    let ma_luat = ma(m)?;
-                    *da_gui = true;
-                    self.ghi(LenhGhi::DanhDauDat(ma_luat, true)).await?;
+                    self.ghi(LenhGhi::DanhDauDat(ma(m)?, true)).await?;
                 }
                 so += 1;
             } else if !dung_sai(m, "disabled") {
-                let ma_luat = ma(m)?;
-                *da_gui = true;
-                self.ghi(LenhGhi::DanhDauDat(ma_luat, false)).await?;
+                self.ghi(LenhGhi::DanhDauDat(ma(m)?, false)).await?;
             }
         }
         if bat && !luat.is_empty() {
@@ -239,33 +213,27 @@ impl Tay<'_> {
         }
         // Luật đi kèm (ép cỡ gói) chỉ có ích khi đường đang chạy; tắt đường thì để nguyên, vô hại.
         for m in dau.iter().filter(|m| bat && chu(m, "action") != "mark-routing" && chu(m, "out-interface") == cong && dung_sai(m, "disabled")) {
-            let ma_luat = ma(m)?;
-            *da_gui = true;
-            self.ghi(LenhGhi::DanhDauDat(ma_luat, true)).await?;
+            self.ghi(LenhGhi::DanhDauDat(ma(m)?, true)).await?;
         }
         Ok((so, giu))
     }
 
-    async fn dat_giao_dien(&mut self, cong: &str, bat: bool, da_gui: &mut bool) -> Result<(), String> {
+    async fn dat_giao_dien(&mut self, cong: &str, bat: bool) -> Result<(), String> {
         for g in self.doc(Lenh::GiaoDienWg).await?.iter().filter(|g| chu(g, "name") == cong) {
-            let ma_giao_dien = ma(g)?;
-            *da_gui = true;
-            self.ghi(LenhGhi::WgDat(ma_giao_dien, bat)).await?;
+            self.ghi(LenhGhi::WgDat(ma(g)?, bat)).await?;
         }
         Ok(())
     }
 
     /// Thôi đưa máy qua trước, rồi mới tắt đường và trả lại luật NAT đã tự bật.
-    async fn tat_vpn(&mut self, cong: &str, da_gui: &mut bool) -> Result<(), String> {
-        self.dan_may(cong, false, da_gui).await?;
-        self.dat_giao_dien(cong, false, da_gui).await?;
+    async fn tat_vpn(&mut self, cong: &str) -> Result<(), String> {
+        self.dan_may(cong, false).await?;
+        self.dat_giao_dien(cong, false).await?;
         let tep = tep_nat(self.ruot, cong);
         let so = doc_luat(&tep)?;
         if !so.is_empty() {
             for n in self.doc(Lenh::Nat).await?.iter().filter(|n| la_nat_da_mo(chu(n, ".id"), dung_sai(n, "disabled"), &so)) {
-                let ma_nat = ma(n)?;
-                *da_gui = true;
-                self.ghi(LenhGhi::NatDat(ma_nat, false)).await?;
+                self.ghi(LenhGhi::NatDat(ma(n)?, false)).await?;
             }
             match std::fs::remove_file(&tep) {
                 Ok(()) => {}
@@ -279,7 +247,7 @@ impl Tay<'_> {
     /// Bật đường và chờ bắt tay. Chưa máy nào đi qua ở bước này.
     async fn mo_vpn(&mut self, cong: &str) -> Result<bool, String> {
         // Luật có thể đang bật sẵn trong lúc giao diện tắt.
-        self.dan_may(cong, false, &mut false).await?;
+        self.dan_may(cong, false).await?;
         // Ghi sổ trước khi bật luật NAT đang tắt, để tắt VPN còn trả lại được trạng thái cũ.
         let nat_tat: Vec<_> = self.doc(Lenh::Nat).await?.into_iter().filter(|n| chu(n, "out-interface") == cong && dung_sai(n, "disabled")).collect();
         if !nat_tat.is_empty() {
@@ -295,7 +263,7 @@ impl Tay<'_> {
             }
         }
         let dau = Instant::now();
-        self.dat_giao_dien(cong, true, &mut false).await?;
+        self.dat_giao_dien(cong, true).await?;
         while dau.elapsed() < Duration::from_secs(CHO_BAT_TAY) {
             sleep(Duration::from_secs(1)).await;
             let peer = self.doc(Lenh::WireGuard).await?;
@@ -312,7 +280,7 @@ impl Tay<'_> {
             return Ok(false);
         }
         if v.dan {
-            self.dan_may(&v.cong, true, &mut false).await?;
+            self.dan_may(&v.cong, true).await?;
         }
         Ok(true)
     }
@@ -322,7 +290,7 @@ impl Tay<'_> {
         let v = ds.iter().find(|v| v.cong == cong).ok_or("Router không còn đường VPN này.")?;
         if !bat {
             let con_khac = ds.iter().any(|k| k.cong != cong && k.bat && k.dan);
-            self.tat_vpn(cong, &mut false).await?;
+            self.tat_vpn(cong).await?;
             return Ok(xong(&loi_tat_vpn(&v.ten, con_khac)));
         }
         if v.bat && v.dan && v.bat_tay.is_some_and(|s| s <= WG_CON_NOI) && doc_luat(&tep_luat(self.ruot, cong))?.is_empty() {
@@ -333,17 +301,15 @@ impl Tay<'_> {
         let mut da_mo = false;
         let mo = async {
             for &k in &khac {
-                // Chỉ khôi phục khi đã thật sự gửi lệnh đổi đường này; lỗi lúc đọc thì chưa đụng gì.
-                let mut da_gui = false;
-                let kq = self.tat_vpn(&k.cong, &mut da_gui).await;
-                ghi_da_tat(&mut da_tat, k, da_gui);
-                kq?;
+                // Router có thể đã tắt một phần trước khi trả lỗi.
+                da_tat.push(k);
+                self.tat_vpn(&k.cong).await?;
             }
             da_mo = true;
             if !self.mo_vpn(cong).await? {
                 return Err(format!("VPN «{}» không trả lời sau {CHO_BAT_TAY} giây nên chưa đưa máy nào đi qua.", v.ten));
             }
-            let dem = self.dan_may(cong, true, &mut false).await?;
+            let dem = self.dan_may(cong, true).await?;
             if dem.0 == 0 && dem.1 > 0 {
                 return Err(format!("VPN «{}» chưa đưa máy nào đi qua vì mọi luật dẫn máy đang tắt và web2api không nhớ luật nào cần bật. Hãy bật đúng luật cần dùng trên router một lần rồi thử lại.", v.ten));
             }
@@ -355,7 +321,7 @@ impl Tay<'_> {
                 if da_mo {
                     if v.bat {
                         da_tat.push(v);
-                    } else if self.tat_vpn(cong, &mut false).await.is_err() && (self.noi_lai().await.is_err() || self.tat_vpn(cong, &mut false).await.is_err()) {
+                    } else if self.tat_vpn(cong).await.is_err() && (self.noi_lai().await.is_err() || self.tat_vpn(cong).await.is_err()) {
                         loi += " Chưa tắt được VPN vừa mở.";
                     }
                 }
@@ -365,7 +331,7 @@ impl Tay<'_> {
                         lai = self.khoi_phuc_vpn(k).await;
                     }
                     if !matches!(lai, Ok(true)) {
-                        let tat = self.tat_vpn(&k.cong, &mut false).await.is_ok();
+                        let tat = self.tat_vpn(&k.cong).await.is_ok();
                         loi += &format!(" Không khôi phục được VPN «{}»{}.", k.ten, if tat { " nên đã tắt" } else { ", chưa xác định được trạng thái" });
                     }
                 }
@@ -459,17 +425,10 @@ impl Tay<'_> {
         }
         let moi: HashSet<String> = self.doc(Lenh::Nat).await?.iter().filter(|h| chu(h, "comment") == NHAN_DNS && !cu.contains(chu(h, ".id"))).map(|h| chu(h, ".id").into()).collect();
         if let Err(e) = self.xoa_luat_dns(&moi).await {
-            // Mất kết nối giữa lúc xoá luật cũ: bộ cũ còn nguyên thì dọn bộ mới, đã mất một phần thì giữ bộ mới đã đủ.
+            // Chưa xoá hết luật cũ thì bỏ phần mới, giữ bộ canh cũ để bộ còn lại vẫn tự bật/tắt được.
             let _ = self.noi_lai().await;
-            let cu_con = self.doc(Lenh::Nat).await.map(|nat| nat.iter().filter(|h| chu(h, "comment") == NHAN_DNS && cu.contains(chu(h, ".id"))).count()).unwrap_or(0);
-            return Err(match khoi_phuc_dns(cu.len(), cu_con, moi.len(), cong.len()) {
-                KhoiPhucDns::GiuCu => match self.xoa_luat_dns(&cu).await {
-                    Ok(()) => format!("{e} Chưa đổi được cấu hình ép DNS; vẫn giữ nguyên bộ luật và bộ canh cũ."),
-                    Err(e2) => format!("{e} Chưa dọn được luật mới dở dang: {e2}"),
-                },
-                // Giữ cả bộ mới lẫn phần luật cũ còn lại cùng bộ canh cũ: xoá nốt phần cũ ở đây là mất luật cũ mà bộ canh cũ đang giữ.
-                KhoiPhucDns::GiuMoi => format!("{e} Chưa đổi được cấu hình ép DNS; đã giữ bộ luật mới đầy đủ và bộ canh cũ, bật lại để dọn phần luật cũ còn lại."),
-            });
+            let _ = self.xoa_luat_dns(&cu).await;
+            return Err(format!("{e} Chưa đổi được cấu hình ép DNS; vẫn giữ bộ canh cũ."));
         }
         // Luật cũ đã đi, giờ mới gỡ bộ canh cũ rồi đặt bộ canh mới (luật mới đang tắt, router tự bật khi gọi được máy DNS).
         if let Err(e) = self.go_canh_dns(&HashSet::new()).await {
@@ -507,28 +466,10 @@ mod thu {
     }
 
     #[test]
-    fn chua_gui_lenh_tat_thi_khong_khoi_phuc() {
-        let v = Vpn { cong: "a".into(), ten: "A".into(), bat: true, dan: true, bat_tay: None };
-        let mut da_tat = Vec::new();
-        ghi_da_tat(&mut da_tat, &v, false);
-        assert!(da_tat.is_empty());
-        ghi_da_tat(&mut da_tat, &v, true);
-        assert_eq!(da_tat.len(), 1);
-    }
-
-    #[test]
     fn chi_tat_lai_nat_da_ghi_so() {
         let so: HashSet<String> = ["*1".to_string()].into_iter().collect();
         assert!(la_nat_da_mo("*1", false, &so));
         assert!(!la_nat_da_mo("*1", true, &so));
         assert!(!la_nat_da_mo("*2", false, &so));
-    }
-
-    #[test]
-    fn xoa_luat_dns_cu_do_dang_thi_giu_bo_moi() {
-        assert_eq!(khoi_phuc_dns(4, 4, 4, 1), KhoiPhucDns::GiuCu);
-        assert_eq!(khoi_phuc_dns(4, 3, 4, 1), KhoiPhucDns::GiuMoi);
-        assert_eq!(khoi_phuc_dns(0, 0, 4, 1), KhoiPhucDns::GiuMoi);
-        assert_eq!(khoi_phuc_dns(4, 4, 3, 1), KhoiPhucDns::GiuMoi);
     }
 }
