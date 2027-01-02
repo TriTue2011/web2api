@@ -149,8 +149,8 @@ pub trait LienKetTaiKhoan: Send + Sync {
     fn do_lai<'a>(&'a self, _email: &'a str) -> Option<BoxFutureNhan<'a>> {
         None
     }
-    /// Bỏ phiên của tài khoản khỏi nhà cung cấp.
-    fn go(&self, email: &str);
+    /// Bỏ phiên của tài khoản khỏi nhà cung cấp; hỏng ghi kho/xoá phiên thì trả lỗi tiếng Việt, không chứa email hay đường dẫn.
+    fn go(&self, email: &str) -> Result<(), String>;
     /// Địa chỉ cấp quyền để trình duyệt đã đăng nhập sẵn mở và đồng ý thay cho nhập mã. `None` = không cần hoặc không có.
     fn mo_dang_nhap<'a>(&'a self, _email: &'a str) -> BoxFutureMo<'a> {
         Box::pin(async { Ok(None) })
@@ -413,6 +413,7 @@ impl SoNhaCungCap {
                 loai: Some("ai".to_string()),
                 so_do_tim_kiem: Vec::new(),
                 webhook: None,
+                quyen_tab: None,
                 dich_vu_phu: Vec::new(),
                 can_gpu: false,
             });

@@ -36,7 +36,8 @@ async fn may_ngoai(State(thay): State<Arc<Mutex<Vec<String>>>>, yc: Request) -> 
     let q = |k: &str| u.query_pairs().find(|(a, _)| a == k).map(|(_, v)| v.into_owned()).unwrap_or_default();
     thay.lock().expect("khoá").push(match u.path() {
         "/v1/search" => format!("tìm {}", q("name")),
-        "/v1/forecast" => format!("dự báo {} {} {}", q("latitude"), q("longitude"), q("forecast_days")),
+        "/v1/forecast" => format!("dự báo {} {} {}{}", q("latitude"), q("longitude"), q("forecast_days"),
+            if q("hourly").is_empty() { "" } else { " hourly" }),
         p => p.to_string(),
     });
     let noi = |ten: &str, huyen: &str, tinh: &str, a: f64, b: f64| json!({"name": ten, "admin2": huyen, "admin1": tinh, "country": "Việt Nam", "latitude": a, "longitude": b});
@@ -139,6 +140,11 @@ async fn may_ngoai(State(thay): State<Arc<Mutex<Vec<String>>>>, yc: Request) -> 
             _ => json!({"generationtime_ms": 0.1}),
         })
         .into_response(),
+        "/v1/forecast" if q("latitude") == "12.5" && q("daily").split(',').any(|k| k == "snowfall_sum") => axum::Json(json!({
+            "current": {"temperature_2m": 3.0},
+            "daily": {"time": ["2026-12-26"], "weather_code": [95], "temperature_2m_min": [-2.0], "temperature_2m_max": [5.0],
+                "precipitation_sum": [12.0], "precipitation_probability_max": [90], "snowfall_sum": [3.5], "wind_gusts_10m_max": [45.0]}
+        })).into_response(),
         "/v1/forecast" if q("forecast_days") == "7" => axum::Json(json!({
             "current": {"temperature_2m": 20.0},
             "daily": {"time": []}
@@ -149,6 +155,10 @@ async fn may_ngoai(State(thay): State<Arc<Mutex<Vec<String>>>>, yc: Request) -> 
         })).into_response(),
         "/v1/forecast" if q("forecast_days") == "3" => axum::Json(json!({
             "current": {"time": "2026-12-26T10:15", "temperature_2m": 18.6, "apparent_temperature": 18.1, "relative_humidity_2m": 80, "weather_code": 61, "wind_speed_10m": 9.4, "wind_gusts_10m": 20.1, "precipitation": 0.2},
+            "hourly": {"time": (0..30).map(|i| format!("2026-12-{:02}T{:02}:00", 26 + (8 + i) / 24, (8 + i) % 24)).collect::<Vec<_>>(),
+                "weather_code": (0..30).map(|_| 61).collect::<Vec<_>>(),
+                "temperature_2m": (0..30).map(|_| 18.4).collect::<Vec<_>>(),
+                "precipitation_probability": (0..30).map(|_| 70).collect::<Vec<_>>()},
             "daily": {"time": ["2026-12-26", "2026-12-27", "2026-12-28"], "weather_code": [95, 3, 2], "temperature_2m_min": [14.2, -0.3, 15.0], "temperature_2m_max": [21.7, 22.0, 23.0],
                 "precipitation_sum": [12.4, 0.0, 0.0], "precipitation_probability_max": [90, null, 10], "wind_gusts_10m_max": [45.0, 20.0, 18.0]}}))
         .into_response(),
@@ -561,6 +571,29 @@ async fn vang_giu_ca_bang_khi_mot_mat_hang_khong_co_gia() {
 }
 
 #[tokio::test]
+async fn vang_so_lieu_doi_ra_dong_mot_luong() {
+    let app = Router::new().route("/", axum::routing::get(|| async {
+        html("<table class=\"bd_price_home\">\
+            <tr><td>Vàng chưa đủ giá</td><td>999.9</td><td>-</td><td>13.000</td></tr>\
+            <tr><td>VÀNG  MIẾNG   VRTL BẢO TÍN MINH CHÂU</td><td> (999.9 24k) </td><td>12.990</td><td>13.390</td></tr>\
+            <tr><td>Vàng B</td><td>999.9</td><td>-</td><td>Liên hệ</td></tr></table>\
+            <p>Cập nhật lúc 31/12/2026 15:39</p><p>ĐVT 1 = 1.000 VNĐ</p>")
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("gia_ca", "vang", json!({"so_lieu": true})).await;
+    assert_eq!(ma, 200, "{v}");
+    let hang = &v["hang"][0];
+    assert_eq!((hang["ma"].as_str(), hang["luc"].as_str(), hang["mua"].as_i64(), hang["ban"].as_i64()),
+        (Some("btmc"), Some("2026-12-31T15:39:00+07:00"), Some(129900000), Some(133900000)), "{v}");
+    assert_eq!(hang["hom_qua"], Value::Null, "{v}");
+    assert_eq!(hang["loai"][1], json!({"ten": "VÀNG MIẾNG VRTL BẢO TÍN MINH CHÂU (999.9 24k)", "mua": 129900000, "ban": 133900000}), "{v}");
+    assert_eq!((hang["loai"][2]["mua"].clone(), hang["loai"][2]["ban"].clone()), (Value::Null, Value::Null), "{v}");
+    let (ma, v) = c.lam("gia_ca", "vang", json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(v.get("hang").is_none(), "{v}");
+}
+
+#[tokio::test]
 async fn xang_dau_giu_ca_bang_khi_mot_mat_hang_khong_co_gia() {
     let app = Router::new().route("/gia-xang-dau/petrolimex/", axum::routing::get(|| async {
         html("<table class=\"table table-radius table-hover\"><thead><tr><th>Sản phẩm</th>\
@@ -575,6 +608,19 @@ async fn xang_dau_giu_ca_bang_khi_mot_mat_hang_khong_co_gia() {
     let chu = v["trinh_bay"].as_str().expect("trình bày");
     assert!(chu.contains("Xăng A\n↳ Vùng 1 không có giá · Vùng 2 không có giá"), "{v}");
     assert!(chu.contains("Xăng B\n↳ Vùng 1 18.630 · Vùng 2 19.000"), "{v}");
+}
+
+#[tokio::test]
+async fn xang_dau_so_lieu_la_so() {
+    let c = Canh::dung("").await;
+    let (ma, v) = c.lam("gia_ca", "xang_dau", json!({"so_lieu": true})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["xang"][0]["vung1"], 18630, "{v}");
+    assert_eq!(v["xang"][0]["vung2"], 19000, "{v}");
+    assert_eq!(v["xang"][0]["ky_truoc"], Value::Null, "{v}");
+    let (ma, v) = c.lam("gia_ca", "xang_dau", json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(v.get("xang").is_none(), "{v}");
 }
 
 #[tokio::test]
@@ -874,7 +920,7 @@ async fn thoi_tiet_dung_noi_va_khong_doan_noi_trung_ten() {
     assert_eq!((ma, v["noi"].as_str(), v["nguon_ngoai"].as_bool()), (200, Some("Đà Lạt, Thành Phố Đà Lạt, Lâm Đồng, Việt Nam"), Some(true)), "{v}");
     assert_eq!(v["noi_khac"], json!(["Đà Lạt, Tỉnh Khác, Việt Nam"]));
     assert_eq!(v["trinh_bay"], "# 🌤️ THỜI TIẾT ĐÀ LẠT, THÀNH PHỐ ĐÀ LẠT, LÂM ĐỒNG, VIỆT NAM\n---\n1. Bây giờ: mưa nhẹ, 19°C, cảm giác 18°C\n↳ Độ ẩm 80%, gió 9 km/h, giật 20 km/h\n\
-        2. 26/12: dông, 14–22°C\n↳ Khả năng mưa 90%, lượng mưa 12 mm, gió giật 45 km/h\n3. 27/12: nhiều mây, 0–22°C\n↳ Khả năng mưa ?%, lượng mưa 0 mm, gió giật 20 km/h");
+        2. Hôm nay 26/12: dông, 14–22°C\n↳ Khả năng mưa 90%, lượng mưa 12 mm, gió giật 45 km/h\n3. Ngày mai 27/12: nhiều mây, 0–22°C\n↳ Khả năng mưa ?%, lượng mưa 0 mm, gió giật 20 km/h");
     assert_eq!(c.da_thay(), ["tìm Đà Lạt", "dự báo 11.95 108.44 2"]);
 
     // Nguồn không nhận «Hồ Chí Minh» vì tỉnh ghi «Thành phố Hồ Chí Minh»: tìm lại, và chọn đúng nơi thuộc vùng đã nêu.
@@ -903,6 +949,73 @@ async fn thoi_tiet_dung_noi_va_khong_doan_noi_trung_ten() {
     assert!(ma == 200 && v["noi"] == "nơi mặc định" && !v.to_string().to_lowercase().contains("đà lạt") && !v.to_string().contains("108"), "{v}");
     let (ma, v) = qt(&c.st, "POST", "/api/modules/tra-cuu/cai", json!({"cau_hinh": {"goc_thu": c.goc, "noi_thoi_tiet": "Nơi gõ sai"}})).await;
     assert!(ma >= 400 && v.to_string().contains("Không thấy nơi này"), "{ma} {v}");
+}
+
+#[tokio::test]
+async fn thoi_tiet_so_lieu_cho_web_va_khong_lo_noi_mac_dinh() {
+    let c = Canh::dung("Đà Lạt").await;
+    c.da_thay();
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": "Đà Lạt", "so_ngay": 3, "so_lieu": true})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["du_lieu"]["bay_gio"], json!({"ma": 61, "chu": "mưa nhẹ", "nhiet": 18.6, "cam_giac": 18.1, "am": 80, "gio": 9.4, "mua": 0.2}), "{v}");
+    assert_eq!(v["du_lieu"]["ngay"].as_array().map(Vec::len), Some(3), "{v}");
+    assert_eq!(v["du_lieu"]["ngay"][1]["mua"], Value::Null, "{v}");
+    let gio = v["du_lieu"]["gio"].as_array().expect("giờ");
+    assert_eq!(gio.len(), 24, "{v}");
+    assert_eq!((gio[0]["luc"].as_str(), gio[0]["ma"].as_i64(), gio[0]["nhiet"].as_f64(), gio[0]["mua"].as_i64()),
+        (Some("2026-12-26T10:00"), Some(61), Some(18.4), Some(70)), "{v}");
+    assert_eq!(gio[23]["luc"], "2026-12-27T09:00", "{v}");
+    assert!(c.da_thay().iter().any(|s| s.ends_with(" hourly")), "yêu cầu phải xin hourly");
+
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": "Đà Lạt", "so_ngay": 3})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(v.get("du_lieu").is_none(), "{v}");
+    assert!(!c.da_thay().iter().any(|s| s.ends_with(" hourly")), "không so_lieu thì không xin hourly");
+
+    // Máy giả không trả hourly ở lượt hai ngày: vẫn đủ ngày, giờ rỗng.
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": "Đà Lạt", "so_ngay": 2, "so_lieu": true})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["du_lieu"]["gio"], json!([]), "{v}");
+    assert_eq!(v["du_lieu"]["ngay"].as_array().map(Vec::len), Some(2), "{v}");
+
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"so_lieu": true})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(v["du_lieu"].is_object() && !v.to_string().to_lowercase().contains("đà lạt"), "{v}");
+}
+
+#[tokio::test]
+async fn ten_nuoc_viet_lien_hay_roi_van_dung_tinh() {
+    let c = Canh::dung("").await;
+    for nuoc in ["Vietnam", "Việt Nam", "viet nam", "VIETNAM"] {
+        let noi = format!("Đà Lạt, Lâm Đồng, {nuoc}");
+        let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": noi})).await;
+        assert_eq!(ma, 200, "{noi}: {v}");
+        assert_eq!(v["noi"], "Đà Lạt, Thành Phố Đà Lạt, Lâm Đồng, Việt Nam");
+        assert!(v.get("noi_khac").is_none(), "{v}");
+        assert_eq!(c.da_thay(), [format!("tìm {noi}"), "tìm Đà Lạt".into(), "dự báo 11.95 108.44 3".into()]);
+    }
+}
+
+#[tokio::test]
+async fn ngay_dong_van_goi_la_mua() {
+    let c = Canh::dung("").await;
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": "Đà Lạt"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let chu = v["trinh_bay"].as_str().expect("bản tin");
+    assert!(chu.contains("dông") && chu.contains("Khả năng mưa 90%"), "{chu}");
+    assert!(chu.contains("lượng mưa 12 mm"), "{chu}");
+    assert!(!chu.contains("giáng thuỷ"), "{chu}");
+}
+
+#[tokio::test]
+async fn ngay_dong_co_tuyet_khong_goi_tong_giang_thuy_la_mua() {
+    let c = Canh::dung("").await;
+    let (ma, v) = c.lam("thoi_tiet", "xem", json!({"noi": "12.5, 14.5", "so_ngay": 1})).await;
+    assert_eq!(ma, 200, "{v}");
+    let chu = v["trinh_bay"].as_str().expect("bản tin");
+    assert!(chu.contains("dông") && chu.contains("Khả năng có giáng thuỷ 90%"), "{chu}");
+    assert!(chu.contains("lượng giáng thuỷ 12 mm"), "{chu}");
+    assert!(!chu.contains("lượng mưa") && !chu.contains("Khả năng mưa"), "{chu}");
 }
 
 #[tokio::test]
@@ -939,6 +1052,33 @@ async fn tin_so_hai_mo_dung_bai_vua_hien() {
     let (ma, v) = c.lam("tin_tuc", "doc_tin", json!({"tieu_de": "TIN KHÔNG KHÍ LẠNH", "ma_bai": v["ma_bai"][0]})).await;
     assert_eq!(ma, 200, "{v}");
     assert_eq!(v["noi_dung"], "Đêm nay trời rét.", "{v}");
+}
+
+#[tokio::test]
+async fn tin_moi_so_lieu_mo_dung_bai_va_giu_tom_tat_dai() {
+    let app = Router::new().route("/rss/the-thao.rss", axum::routing::get(|h: axum::http::HeaderMap| async move {
+        let host = h["host"].to_str().expect("host").to_string();
+        ([("content-type", "text/xml")], format!(
+            "<rss><channel>\
+             <item><title>Bài mới</title><link>http://{host}/lua</link><description>{}</description><pubDate>Sat, 26 Dec 2026 09:00:00 +0700</pubDate></item>\
+             <item><title>Bài cũ</title><link>http://{host}/dai</link><description>Tóm tắt cũ</description><pubDate>Sat, 26 Dec 2026 08:00:00 +0700</pubDate></item>\
+             </channel></rss>", "x".repeat(300)))
+    }));
+    let c = Canh::dung_voi("", app).await;
+    let (ma, v) = c.lam("tin_tuc", "tin_moi", json!({"muc": "the_thao", "so_lieu": true})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["bai"].as_array().map(Vec::len), Some(2), "{v}");
+    for i in 0..2 {
+        assert_eq!(v["bai"][i]["ma"], v["ma_bai"][i], "{v}");
+    }
+    assert_eq!(v["bai"][0]["luc"], "2026-12-26T09:00:00+07:00", "{v}");
+    let tom_tat = v["bai"][0]["tom_tat"].as_str().expect("tóm tắt");
+    assert_eq!(tom_tat.chars().count(), 300, "{v}");
+    assert!(!v["trinh_bay"].as_str().expect("trình bày").contains(&"x".repeat(200)), "{v}");
+    assert_eq!(v["cac_muc"].as_array().map(Vec::len), Some(10), "{v}");
+    assert_eq!(v["cac_muc"][0], json!({"ma": "moi_nhat", "ten": "Tin mới nhất"}), "{v}");
+    let (ma, bai) = c.lam("tin_tuc", "doc_tin", json!({"tieu_de": v["bai"][1]["tieu_de"], "ma_bai": v["bai"][1]["ma"]})).await;
+    assert_eq!((ma, bai["tieu_de"].as_str()), (200, Some("Dài")), "{bai}");
 }
 
 #[tokio::test]
