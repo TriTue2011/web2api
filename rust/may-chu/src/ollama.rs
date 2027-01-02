@@ -42,7 +42,7 @@ pub(crate) async fn version(State(state): State<AppState>, req: Request) -> Resp
 }
 
 /// Chỉ giữ model chat trong danh sách mà `/v1/models` cho người gọi thấy.
-fn danh_sach(state: &AppState, snap: &ThongTinSnapshot, danh_tinh: &DanhTinh) -> Vec<Value> {
+fn danh_sach(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh) -> Vec<Value> {
     let mut ds = tao_danh_sach_models(snap, danh_tinh);
     ds.retain(|m| {
         let chat = m["kha_nang"].as_array()
@@ -51,9 +51,6 @@ fn danh_sach(state: &AppState, snap: &ThongTinSnapshot, danh_tinh: &DanhTinh) ->
             .and_then(|(tien_to, _)| snap.tim_theo_tien_to(tien_to));
         chat && kiem_tra_pham_vi(danh_tinh, &["chat"], module, Some(snap)).is_ok()
     });
-    if danh_tinh.loai == LoaiNguoiGoi::QuanTri {
-        ds.extend(crate::v1_model_module::muc_models(state));
-    }
     ds
 }
 
@@ -69,7 +66,7 @@ pub(crate) async fn tags(State(state): State<AppState>, req: Request) -> Respons
     };
     let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
-    let models: Vec<Value> = danh_sach(&state, &snap, &danh_tinh).iter().map(|m| {
+    let models: Vec<Value> = danh_sach(&snap, &danh_tinh).iter().map(|m| {
         json!({"name": m["id"], "model": m["id"], "size": 0, "digest": "",
             "modified_at": format_iso_utc(m["created"].as_i64().unwrap_or(0)),
             "details": chi_tiet()})
@@ -92,7 +89,7 @@ pub(crate) async fn show(State(state): State<AppState>, req: Request) -> Respons
 async fn thong_tin(state: &AppState, req: Request) -> Result<Value, LoiApi> {
     let yc = doc_yeu_cau_json(state, req, "/api/show", &["chat"]).await?;
     let ten = ten_model(yc.than.get("model").or_else(|| yc.than.get("name")))?;
-    let ds = danh_sach(state, &yc.snap, &yc.danh_tinh);
+    let ds = danh_sach(&yc.snap, &yc.danh_tinh);
     let muc = ds.iter().find(|m| m["id"] == ten)
         .ok_or_else(|| LoiApi::new(404, "Không tìm thấy model", None, Some("model_not_found")))?;
     let mut kha_nang = vec!["completion"];

@@ -249,6 +249,9 @@ fn hanh_dong_cua(mien: &str) -> &'static [HanhDong] {
         }
         "media_player" => {
             const DS: &[HanhDong] = &[
+                // Tắt máy khác với dừng bài: thiếu việc này thì «tắt tivi» bị làm thành «Dừng».
+                HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 128), ..hd("bat", "Bật", "turn_on", &["on", "idle", "playing", "paused", "buffering"]) },
+                HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 256), ..hd("tat", "Tắt", "turn_off", &["off", "standby"]) },
                 // Nhận bài (512) khác với phát tiếp (16384). Chưa khai khả năng là chưa biết, không phải bằng 0.
                 HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 16384), ..hd("phat", "Phát", "media_play", &["playing", "buffering"]) },
                 HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 1), ..hd("tam_dung", "Tạm dừng", "media_pause", &["paused"]) },
@@ -899,6 +902,7 @@ impl HomeAssistant {
     /// không kèm nội dung khung tin: khung đầu chứa token.
     async fn doc_lo_dien(&self) -> Result<(HashSet<String>, Option<HashMap<String, String>>), String> {
         let hong = |_| "WebSocket đứt giữa chừng".to_string();
+        let bat_dau = tokio::time::Instant::now();
         let (khach, url) = khach_http(self.cach, &format!("{}/api/websocket", self.goc)).await.map_err(|e| e.cau().to_string())?;
         let khoa = generate_key();
         let yc = khach.get(url).header("Connection", "Upgrade").header("Upgrade", "websocket");
@@ -922,7 +926,8 @@ impl HomeAssistant {
                     // Sổ đăng ký để biết mã vật lý; hỏng thì vẫn trả danh sách lộ diện.
                     let doc_so = async {
                         ws.send(Message::text(json!({"id": 2, "type": "config/entity_registry/list"}).to_string())).await.map_err(hong)?;
-                        let han = tokio::time::Instant::now() + Duration::from_secs(2);
+                        // Nơi gọi chờ cả hàm 3 giây: sổ chậm phải thôi trước đó, kẻo mất luôn danh sách lộ diện đã có.
+                        let han = (tokio::time::Instant::now() + Duration::from_secs(2)).min(bat_dau + Duration::from_millis(2700));
                         loop {
                             let tin = tokio::time::timeout_at(han, ws.next()).await.map_err(|_| "quá hạn đọc sổ đăng ký".to_string())?.ok_or("WebSocket đứt giữa chừng")?.map_err(hong)?;
                             let Message::Text(chu) = tin else { continue };
@@ -933,7 +938,9 @@ impl HomeAssistant {
                             let ds = v["result"].as_array().ok_or("sổ đăng ký sai định dạng".to_string())?;
                             return Ok::<_, String>(ds.iter().filter(|d| d["platform"] == "mqtt").filter_map(|d| {
                                 let ma = d["unique_id"].as_str().filter(|m| !m.is_empty())?;
-                                Some((d["entity_id"].as_str()?.to_string(), format!("mqtt:{ma}")))
+                                let eid = d["entity_id"].as_str()?;
+                                // Kèm loại: một máy hay dùng chung `unique_id` cho công tắc và cảm biến của nó.
+                                Some((eid.to_string(), format!("mqtt:{}:{ma}", eid.split('.').next().unwrap_or(""))))
                             }).collect::<HashMap<String, String>>());
                         }
                     };
@@ -1509,26 +1516,7 @@ impl HomeAssistant {
         match (eid, viec) {
             (DOC_AUTOMATION, "xem_automation") => {
                 let (_, ds) = self.doc_states(true).await?;
-                // Trần tính sau khi lọc miền cần dùng: nhóm điều khiển được và automation.
-                let so_can_dung = ds.iter().filter(|s| {
-                    s["entity_id"].as_str().and_then(|e| e.split_once('.')).is_some_and(|(mien, _)| {
-                        mien == "automation" || self.nhom.iter().any(|n| n == mien)
-                    })
-                }).take(SO_THUC_THE_TOI_DA + 1).count();
-                if so_can_dung > SO_THUC_THE_TOI_DA {
-                    return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
-                }
-                let danh_sach: Vec<Value> = ds.iter().filter_map(|s| {
-                    let ma = s["entity_id"].as_str()?.strip_prefix("automation.")?;
-                    let a = &s["attributes"];
-                    Some(json!({
-                        "ten": sach(a["friendly_name"].as_str().unwrap_or(ma), 100),
-                        "id": a["id"].as_str(), "trang_thai": sach(s["state"].as_str().unwrap_or("unknown"), 30),
-                    }))
-                }).take(SO_THUC_THE_TOI_DA + 1).collect();
-                if danh_sach.len() > SO_THUC_THE_TOI_DA {
-                    return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
-                }
+                let danh_sach = danh_sach_automation(&ds, &self.nhom, id)?;
                 let mut ra = json!({"ok": true, "danh_sach": danh_sach});
                 if let Some(id) = id {
                     ra["id"] = json!(id);
@@ -1740,8 +1728,17 @@ impl Loa for HomeAssistant {
 
     fn phat_nhac(&self, lenh: LenhNhac) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            let ma = self.goi(Method::POST, "/api/template", Some(&json!({"template": MAU_TRINH_PHAT}))).await?;
-            let ma = chon_trinh_phat(&ma)?;
+            let tho = self.goi(Method::POST, "/api/template", Some(&json!({"template": MAU_TRINH_PHAT}))).await?;
+            // Chỉ lệnh phát mới đòi đúng một cấu hình; dừng phiên thì thử từng cấu hình tới đúng phiên đó.
+            let cac_ma = if matches!(lenh, LenhNhac::Dung { .. }) {
+                let ds = ds_trinh_phat(&tho);
+                if ds.is_empty() {
+                    return Err(chon_trinh_phat(&tho).expect_err("không có cấu hình"));
+                }
+                ds
+            } else {
+                vec![chon_trinh_phat(&tho)?]
+            };
             let (dich_vu, mut than) = match lenh {
                 LenhNhac::Phat { nguon, bai, loa, phien, them_loa, playlist, cach } => {
                     let mut than = kem_cach(json!({"source": nguon, "target": bai, "entity_id": loa, "join": them_loa}), &cach);
@@ -1767,8 +1764,18 @@ impl Loa for HomeAssistant {
                 LenhNhac::Dung { phien } => ("stop_session", json!({"session_id": phien})),
                 LenhNhac::BoLoa(loa) => ("remove_players", json!({"entity_id": loa})),
             };
-            than["entry_id"] = json!(ma);
-            let kq = self.goi_cho(CHO_PHAT_NHAC, Method::POST, &format!("/api/services/{TICH_HOP_NHAC}/{dich_vu}"), Some(&than)).await;
+            let mut kq = None;
+            for ma in cac_ma {
+                let mut than = than.clone();
+                than["entry_id"] = json!(ma);
+                let ra = self.goi_cho(CHO_PHAT_NHAC, Method::POST, &format!("/api/services/{TICH_HOP_NHAC}/{dich_vu}"), Some(&than)).await;
+                let xong = ra.is_ok();
+                kq = Some(ra);
+                if xong {
+                    break;
+                }
+            }
+            let kq = kq.expect("ít nhất một cấu hình");
             // Tích hợp tự chia lệnh cho các loa: bỏ cả đệm riêng của loa và đệm danh sách.
             self.da_ra_lenh(TICH_HOP_NHAC).await;
             kq.map(drop)
@@ -1792,8 +1799,40 @@ impl Loa for HomeAssistant {
     }
 }
 
+/// Danh sách automation trả ra. Trần chỉ áp cho danh sách; xem một automation theo mã thì lọc đúng mã đó,
+/// nhà có quá trần thực thể vẫn xem được.
+fn danh_sach_automation(ds: &[Value], nhom: &[String], id: Option<&str>) -> Result<Vec<Value>, String> {
+    if id.is_none() {
+        // Trần tính sau khi lọc miền cần dùng: nhóm điều khiển được và automation.
+        let so_can_dung = ds.iter().filter(|s| {
+            s["entity_id"].as_str().and_then(|e| e.split_once('.')).is_some_and(|(mien, _)| {
+                mien == "automation" || nhom.iter().any(|n| n == mien)
+            })
+        }).take(SO_THUC_THE_TOI_DA + 1).count();
+        if so_can_dung > SO_THUC_THE_TOI_DA {
+            return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
+        }
+    }
+    let danh_sach: Vec<Value> = ds.iter().filter_map(|s| {
+        let ma = s["entity_id"].as_str()?.strip_prefix("automation.")?;
+        let a = &s["attributes"];
+        Some(json!({
+            "ten": sach(a["friendly_name"].as_str().unwrap_or(ma), 100),
+            "id": a["id"].as_str(), "trang_thai": sach(s["state"].as_str().unwrap_or("unknown"), 30),
+        }))
+    }).filter(|a| id.is_none_or(|id| a["id"].as_str() == Some(id))).take(SO_THUC_THE_TOI_DA + 1).collect();
+    if id.is_none() && danh_sach.len() > SO_THUC_THE_TOI_DA {
+        return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
+    }
+    Ok(danh_sach)
+}
+
+fn ds_trinh_phat(tho: &[u8]) -> Vec<String> {
+    serde_json::from_slice::<Vec<String>>(tho).unwrap_or_default()
+}
+
 fn chon_trinh_phat(tho: &[u8]) -> Result<String, String> {
-    let mut ds = serde_json::from_slice::<Vec<String>>(tho).unwrap_or_default();
+    let mut ds = ds_trinh_phat(tho);
     if ds.len() > 1 {
         return Err("Có nhiều cấu hình «TriTue YouTube Player», cần chọn một cấu hình bằng cách chỉ bật cấu hình muốn dùng trong mục Thiết bị và dịch vụ của Home Assistant.".into());
     }
@@ -1807,6 +1846,20 @@ fn khong_tu_chon_cau_hinh_phat_nhac_dau_tien() {
     for ds in [br#"["thu_a","thu_b"]"#, br#"["thu_b","thu_a"]"#] {
         assert!(chon_trinh_phat(ds).expect_err("phải chọn cấu hình").contains("cần chọn"));
     }
+    // Lệnh dừng phiên dùng cả danh sách cấu hình để thử tới đúng phiên.
+    assert_eq!(ds_trinh_phat(br#"["thu_a","thu_b"]"#), ["thu_a", "thu_b"]);
+}
+
+#[cfg(test)]
+#[test]
+fn xem_automation_theo_ma_khong_bi_tran_danh_sach() {
+    let mut ds = vec![json!({"entity_id": "light.den", "state": "on", "attributes": {}}); SO_THUC_THE_TOI_DA + 1];
+    ds.push(json!({"entity_id": "automation.chao", "state": "on", "attributes": {"id": "chao1", "friendly_name": "Chào"}}));
+    let nhom = vec!["light".to_string()];
+    assert!(danh_sach_automation(&ds, &nhom, None).is_err(), "danh sách vẫn bị trần");
+    let mot = danh_sach_automation(&ds, &nhom, Some("chao1")).expect("xem theo mã không bị trần");
+    assert_eq!(mot.len(), 1);
+    assert_eq!(mot[0]["id"], "chao1");
 }
 
 fn kem_cach(mut than: Value, cach: &CachPhat) -> Value {
@@ -1829,7 +1882,7 @@ struct Nha {
     an: HashSet<String>,
     /// Thực thể lộ diện. Trống là chưa biết: để lõi theo mặc định từng loại.
     lo: HashSet<String>,
-    /// Mã vật lý của thực thể MQTT: entity_id → «mqtt:<unique_id>».
+    /// Mã vật lý của thực thể MQTT: entity_id → «mqtt:<loại>:<unique_id>».
     vat_ly: HashMap<String, String>,
     /// Đã đọc trọn khu vực, máy an ninh và mục ẩn ít nhất một lần.
     ro: bool,

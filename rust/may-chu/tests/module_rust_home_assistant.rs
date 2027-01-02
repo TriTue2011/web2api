@@ -233,7 +233,7 @@ async fn ma_vat_ly_tu_so_dang_ky_mqtt() {
     }
     let tam = Tam::tao(&["home-assistant"]);
     let st = cai(&tam, &goc, MOI_NHOM).await;
-    assert_eq!(xem(&st, "switch.quat_hut").await["ma_vat_ly"], "mqtt:abc");
+    assert_eq!(xem(&st, "switch.quat_hut").await["ma_vat_ly"], "mqtt:switch:abc");
     assert!(xem(&st, "switch.khac").await.get("ma_vat_ly").is_none());
     // Không có sổ đăng ký thì lộ diện vẫn đúng.
     let (goc, gia) = may_gia(nha(), Duration::ZERO).await;
@@ -533,7 +533,7 @@ async fn doc_lai_quay_dao_khi_quat_van_bat_va_khong_doi_toc_do() {
 
 #[tokio::test]
 async fn trinh_phat_chi_khai_viec_co_bit_ho_tro() {
-    let viec = [(1, "tam_dung"), (4, "chinh_am_luong"), (4096, "dung"), (16384, "phat")];
+    let viec = [(1, "tam_dung"), (4, "chinh_am_luong"), (128, "bat"), (256, "tat"), (4096, "dung"), (16384, "phat")];
     let may = viec.iter().map(|(bit, _)| {
         tb(&format!("media_player.thu_{bit}"), "Loa thử", "playing", json!({"supported_features": bit}))
     }).collect();
@@ -563,7 +563,7 @@ async fn trinh_phat_khong_khai_kha_nang_thi_van_cho_bam() {
     for (id, co) in [("media_player.thieu", true), ("media_player.rong", true), ("media_player.khong", false)] {
         let loa = xem(&st, id).await;
         let ds = loa["tinh_nang"].as_array().expect("các việc");
-        for ma in ["phat", "tam_dung", "dung", "chinh_am_luong"] {
+        for ma in ["bat", "tat", "phat", "tam_dung", "dung", "chinh_am_luong"] {
             assert_eq!(ds.iter().any(|h| h["hanh_dong"] == ma), co, "{id}: {ma}");
         }
     }
@@ -780,9 +780,9 @@ async fn nac_giua_va_lua_chon_thu_201_qua_duoc_cong() {
 
 #[tokio::test]
 async fn trinh_phat_chi_khai_hanh_dong_theo_mat_na_da_khai() {
-    let bit = [(1, "tam_dung"), (4, "chinh_am_luong"), (4096, "dung"), (16384, "phat")];
+    let bit = [(1, "tam_dung"), (4, "chinh_am_luong"), (128, "bat"), (256, "tat"), (4096, "dung"), (16384, "phat")];
     let mut may = vec![tb("media_player.cu", "Tivi cũ", "playing", json!({}))];
-    for muc in [0, 1, 4, 4096, 16384] {
+    for muc in [0, 1, 4, 128, 256, 4096, 16384] {
         may.push(tb(&format!("media_player.thu_{muc}"), "Tivi thử", "playing", json!({"supported_features": muc})));
     }
     let (goc, _) = may_gia(may, Duration::ZERO).await;
@@ -793,10 +793,10 @@ async fn trinh_phat_chi_khai_hanh_dong_theo_mat_na_da_khai() {
     };
     let cu = xem(&st, "media_player.cu").await;
     // Chưa khai supported_features là chưa biết khả năng, không phải mặt nạ bằng 0.
-    for viec in ["phat", "tam_dung", "dung", "chinh_am_luong"] {
+    for viec in ["bat", "tat", "phat", "tam_dung", "dung", "chinh_am_luong"] {
         assert!(co(&cu, viec), "{viec}: {cu}");
     }
-    for muc in [0, 1, 4, 4096, 16384] {
+    for muc in [0, 1, 4, 128, 256, 4096, 16384] {
         let v = xem(&st, &format!("media_player.thu_{muc}")).await;
         for (mat_na, viec) in bit {
             assert_eq!(co(&v, viec), muc & mat_na != 0, "{muc}: {viec}: {v}");
@@ -807,8 +807,8 @@ async fn trinh_phat_chi_khai_hanh_dong_theo_mat_na_da_khai() {
 #[tokio::test]
 async fn loa_mat_kha_nang_sau_khi_xem_thi_khong_gui_lenh() {
     let id = "media_player.thu";
-    let bit = [(1, "tam_dung"), (4, "chinh_am_luong"), (4096, "dung"), (16384, "phat")];
-    let may = vec![tb(id, "Loa thử", "on", json!({"supported_features": 1 | 4 | 4096 | 16384}))];
+    let bit = [(1, "tam_dung"), (4, "chinh_am_luong"), (128, "bat"), (256, "tat"), (4096, "dung"), (16384, "phat")];
+    let may = vec![tb(id, "Loa thử", "on", json!({"supported_features": 1 | 4 | 128 | 256 | 4096 | 16384}))];
     let (goc, gia) = may_gia(may, Duration::ZERO).await;
     let tam = Tam::tao(&["home-assistant"]);
     let st = cai(&tam, &goc, "media_player").await;

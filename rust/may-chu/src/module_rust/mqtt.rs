@@ -310,7 +310,7 @@ fn doc_thuc_the(loai: &str, d: &Bang, ma: &str) -> Option<ThucThe> {
         lenh,
         mau_quat: if loai == "fan" { chu(d, "command_template") } else { None },
         giu: d.get("retain") == Some(&json!(true)),
-        ma_vat_ly: chu(d, "unique_id").filter(|m| !m.is_empty()).map(|m| format!("mqtt:{m}")),
+        ma_vat_ly: chu(d, "unique_id").filter(|m| !m.is_empty()).map(|m| format!("mqtt:{loai}:{m}")),
     })
 }
 
@@ -1042,7 +1042,7 @@ mod tests {
     fn ma_vat_ly_tu_unique_id_va_uniq_id() {
         for khai_ma in [json!({"name": "Ổ", "stat_t": "a/st", "unique_id": "abc"}), json!({"name": "Ổ", "stat_t": "a/st", "uniq_id": "abc"})] {
             let ds = khai("homeassistant/switch/a/config", khai_ma);
-            assert_eq!(ds[0].1.ma_vat_ly.as_deref(), Some("mqtt:abc"));
+            assert_eq!(ds[0].1.ma_vat_ly.as_deref(), Some("mqtt:switch:abc"));
         }
         let ds = khai("homeassistant/switch/a/config", json!({"name": "Ổ", "stat_t": "a/st"}));
         assert_eq!(ds[0].1.ma_vat_ly, None);

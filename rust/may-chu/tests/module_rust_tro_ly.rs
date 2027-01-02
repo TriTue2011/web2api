@@ -37,12 +37,18 @@ struct Ai {
     xet_tra_loi: Mutex<Vec<String>>,
     dap_xet_tra_loi: Mutex<&'static str>,
     dap_tim_nhac: Mutex<&'static str>,
+    dap_mot_mon: Mutex<&'static str>,
+    mot_mon: Mutex<Vec<String>>,
+    dap_hua_sau: Mutex<std::collections::VecDeque<&'static str>>,
+    dap_viec_gon: Mutex<&'static str>,
     /// Lượt chọn nguồn đi riêng, không lấy mất câu trả lời của kịch bản; mặc định trả rác để đi đường cũ như bài cũ.
     chon_nguon: Mutex<Vec<String>>,
     dap_chon_nguon: Mutex<&'static str>,
     /// Lượt chọn phòng/loại đồ đi riêng; mặc định `{}` để bài cũ đi đường cũ.
     chon_do: Mutex<Vec<String>>,
     dap_chon_do: Mutex<&'static str>,
+    /// Lượt phân tích hẹn tra đi riêng; mặc định không có lúc hẹn để bài cũ đi đường cũ.
+    dap_phan_tich: Mutex<&'static str>,
     /// Lượt đối chiếu đi riêng; hàng đáp lấy dần, hết hàng thì «ĐÚNG» để bài cũ giữ nguyên.
     doi_chieu: Mutex<Vec<String>>,
     dap_doi_chieu: Mutex<VecDeque<&'static str>>,
@@ -57,6 +63,8 @@ struct Ai {
     dap_viet_lai: Mutex<&'static str>,
     phu: Mutex<Vec<String>>,
     dap_phu: Mutex<&'static str>,
+    /// Tên model của mọi lần hỏi, theo thứ tự.
+    model_da_hoi: Mutex<Vec<String>>,
     /// Đáp cho lượt tách nhắc; chưa đặt thì tự dựng ô từ `hen` AI giả vừa trả.
     dap_tach: Mutex<Option<Value>>,
     hen_cuoi: Mutex<Vec<Value>>,
@@ -67,7 +75,7 @@ struct Ai {
 
 impl Ai {
     fn gan(st: &AppState, kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) -> Arc<Self> {
-        let a = Arc::new(Self { kich: Mutex::new(Box::new(kich)), thay: Mutex::default(), xet: Mutex::default(), dap_xet: Mutex::new("LÀM"), dap_ke_hoach: Mutex::new("ĐÚNG"), xet_tra_loi: Mutex::default(), dap_xet_tra_loi: Mutex::new("ĐỦ"), dap_tim_nhac: Mutex::new(r#"{"ma":""}"#), chon_nguon: Mutex::default(), dap_chon_nguon: Mutex::new("rác"), chon_do: Mutex::default(), dap_chon_do: Mutex::new("{}"), doi_chieu: Mutex::default(), dap_doi_chieu: Mutex::default(), truong: Mutex::default(), tu_choi_truong: Mutex::default(), loai: Mutex::default(), dap_loai: Mutex::new(r#"{"loai":"B"}"#), viet_lai: Mutex::default(), dap_viet_lai: Mutex::new(r#"{"hoi":"Câu hỏi thử đã viết lại."}"#), phu: Mutex::default(), dap_phu: Mutex::new("Ý kiến ngoài thử."), dap_tach: Mutex::default(), hen_cuoi: Mutex::default(), cau_cuoi: Mutex::default(), vao: Default::default() });
+        let a = Arc::new(Self { kich: Mutex::new(Box::new(kich)), thay: Mutex::default(), xet: Mutex::default(), dap_xet: Mutex::new("LÀM"), dap_ke_hoach: Mutex::new("ĐÚNG"), xet_tra_loi: Mutex::default(), dap_xet_tra_loi: Mutex::new("ĐỦ"), dap_tim_nhac: Mutex::new(r#"{"ma":""}"#), dap_mot_mon: Mutex::new("rác"), mot_mon: Mutex::default(), dap_hua_sau: Mutex::default(), dap_viec_gon: Mutex::new("rác"), chon_nguon: Mutex::default(), dap_chon_nguon: Mutex::new("rác"), chon_do: Mutex::default(), dap_chon_do: Mutex::new("{}"), dap_phan_tich: Mutex::new(r#"{"luc":null,"ai_lam":"em","kieu":"xem"}"#), doi_chieu: Mutex::default(), dap_doi_chieu: Mutex::default(), truong: Mutex::default(), tu_choi_truong: Mutex::default(), loai: Mutex::default(), dap_loai: Mutex::new(r#"{"loai":"B"}"#), viet_lai: Mutex::default(), dap_viet_lai: Mutex::new(r#"{"hoi":"Câu hỏi thử đã viết lại."}"#), model_da_hoi: Mutex::default(), phu: Mutex::default(), dap_phu: Mutex::new("Ý kiến ngoài thử."), dap_tach: Mutex::default(), hen_cuoi: Mutex::default(), cau_cuoi: Mutex::default(), vao: Default::default() });
         st.nha_cung_cap.dang_ky(a.clone());
         a
     }
@@ -102,6 +110,7 @@ impl NhaCungCapChat for Ai {
         None
     }
     fn chat<'a>(&'a self, than: &'a Value, _: bool) -> BoxFutureChat<'a> {
+        self.model_da_hoi.lock().expect("khoá").push(than["model"].as_str().unwrap_or_default().to_string());
         let tin: Vec<&str> = than["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
         let tat_ca = tin.join("\n=====\n");
         let chu = if tat_ca.starts_with("Tách lời nhờ nhắc thành các ô.") {
@@ -115,6 +124,9 @@ impl NhaCungCapChat for Ai {
                     json!({"hen": hen}).to_string()
                 }
             }
+        } else if tat_ca.starts_with("Phân tích câu của người trong nhà") {
+            assert_eq!(tin.len(), 1);
+            (*self.dap_phan_tich.lock().expect("khoá")).to_string()
         } else if tat_ca.starts_with("Câu dưới đây hỏi hoặc nhờ làm việc với đồ") {
             assert_eq!(tin.len(), 1);
             self.chon_do.lock().expect("khoá").push(tat_ca);
@@ -146,6 +158,16 @@ impl NhaCungCapChat for Ai {
         } else if tat_ca.starts_with("Câu trả lời dưới đây nhắc tới một việc hẹn") {
             assert!(tat_ca.contains("- h1: "), "{tat_ca}");
             (*self.dap_tim_nhac.lock().expect("khoá")).to_string()
+        } else if tat_ca.starts_with("Xem câu trả lời dưới đây của người giúp việc.") {
+            assert_eq!(tin.len(), 1);
+            self.dap_hua_sau.lock().expect("khoá").pop_front().unwrap_or(r#"{"chu_hua":"","hua":false}"#).to_string()
+        } else if tat_ca.starts_with("Người trong nhà nhờ máy làm một việc với") {
+            assert_eq!(tin.len(), 1);
+            (*self.dap_viec_gon.lock().expect("khoá")).to_string()
+        } else if tat_ca.starts_with("Người trong nhà nhờ máy một việc, nhà có nhiều món cùng loại.") {
+            assert_eq!(tin.len(), 1);
+            self.mot_mon.lock().expect("khoá").push(tat_ca);
+            (*self.dap_mot_mon.lock().expect("khoá")).to_string()
         } else if tat_ca.starts_with("Máy trong nhà vừa soạn câu trả lời dưới đây.") {
             assert_eq!(tin.len(), 1);
             assert_eq!(than["messages"][0]["role"], "user");
@@ -247,7 +269,10 @@ impl NguonThucThe for Nha {
                 {"hanh_dong": "doc_tin", "mo_ta": "Đọc tin theo mã", "tham_so": {"type": "object", "properties": {"ma": {"type": "string"}}, "required": ["ma"]}}]}),
         ];
         if matches!(*self.2.lock().expect("khoá"), Some("co_viec_dai")) {
-            ds[0]["tinh_nang"].as_array_mut().expect("tính năng").push(hd("bat_quay", "Bật quay"));
+            ds[0]["tinh_nang"].as_array_mut().expect("tính năng").extend([hd("bat_quay", "Bật quay"), hd("tat_quay", "Tắt quay")]);
+        }
+        if matches!(*self.2.lock().expect("khoá"), Some("chu_ngoai")) {
+            ds[2]["thuoc_tinh"] = json!({"ten_may_tu_khai": "tên người ngoài đặt"});
         }
         Box::pin(async move { Ok(ds) })
     }
@@ -935,6 +960,36 @@ async fn chon_nham_viec_dai_hon_thi_khong_de_lai_hen_nham() {
     assert_eq!(c.nha.da_lam(), ["nha.den_bep/bat"]);
 }
 
+/// Đo 02/01: «bật quạt đến 9 rưỡi» AI chọn «Bật quay», bảo viết lại vẫn chép y nguyên. Hỏi riêng rồi máy tự đổi cả việc lẫn hẹn.
+#[tokio::test]
+async fn ai_mot_muc_chon_viec_dai_thi_hoi_rieng_roi_may_doi() {
+    for (dap, lam, hen) in [("Bật", "bat", "Tắt · Đèn bếp"), ("Bật quay", "bat_quay", "Tắt quay · Đèn bếp")] {
+        let c = Canh::dung(json!({}), |t, _| {
+            let viec = |v: &str| json!({"ma": ma(t, "Đèn bếp"), "hanh_dong": v});
+            json!({"viec": [viec("bat_quay")], "hen": {"sau_phut": 45, "viec": viec("tat_quay")}, "tra_loi": "Dạ."})
+        })
+        .await;
+        *c.nha.2.lock().expect("khoá") = Some("co_viec_dai");
+        assert_eq!(qt(&c.st, "POST", "/api/thiet-bi/nha.den_bep/xac-nhan", json!({})).await.0, 200);
+        *c.ai.dap_xet.lock().expect("khoá") = "HẸN";
+        *c.ai.dap_viec_gon.lock().expect("khoá") = if dap == "Bật" { r#"{"viec":"Bật"}"# } else { r#"{"viec":"Bật quay"}"# };
+        let r = c.nhan("chu", "bật đèn bếp 45 phút rồi tắt").await;
+        assert!(r.contains(&format!("tới giờ tự làm: {hen}")), "{r}");
+        assert_eq!(c.nha.da_lam(), [format!("nha.den_bep/{lam}")]);
+    }
+}
+
+/// AI hỏi lại kèm lựa chọn mà để câu ở `tra_loi`: vẫn là câu hỏi, bước đối chiếu không được bác.
+#[tokio::test]
+async fn cau_hoi_lai_de_o_tra_loi_thi_khong_doi_chieu() {
+    let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "Anh muốn tắt đèn nào ạ?", "lua_chon": ["Đèn bếp", "Tất cả"]})).await;
+    gan_nguon_thu(&c).await;
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["nha"],"tu":"đèn bếp"}"#;
+    c.ai.dap_doi_chieu.lock().expect("khoá").extend(["{\"ket\":\"SAI\"} sao không làm luôn", "{\"ket\":\"SAI\"} sao không làm luôn"]);
+    let r = c.nhan("chu", "tắt đèn đó giùm anh").await;
+    assert!(r.starts_with("Anh muốn tắt đèn nào ạ?") && r.contains("1. Đèn bếp"), "{r}");
+}
+
 /// Câu có hai giờ mà AI chỉ hẹn một: giờ kia không được lặng lẽ thành lời nhắc suông, AI bổ sung thì cả hai tự làm.
 #[tokio::test]
 async fn hai_gio_ma_ai_hen_mot_thi_bo_sung_du() {
@@ -977,6 +1032,82 @@ async fn tat_het_lam_du_va_qua_tran_thi_bao_con_lai() {
         assert_eq!(thay.contains("việc cuối CHƯA làm"), !con.is_empty(), "{thay}");
         assert!(thay.contains(con), "{thay}");
     }
+}
+
+/// Đo 02/01: «trước khi ngủ nhớ tắt bình nóng lạnh» có lượt AI chỉ hứa «em sẽ nhớ nhắc» rồi thôi. Cho AI làm lại một lần; vẫn hứa thì nói
+/// thẳng là chưa đặt và hỏi giờ.
+#[tokio::test]
+async fn hua_nhac_ma_khong_dat_hen_thi_hoi_gio() {
+    let hua = r#"{"chu_hua":"sẽ nhớ nhắc","hua":true}"#;
+    for (lai, dap_hua, mong) in [
+        ("Anh muốn em nhắc lúc mấy giờ ạ?", vec![hua], "Anh muốn em nhắc lúc mấy giờ ạ?"),
+        ("Em sẽ nhớ nhắc anh.", vec![hua, hua], "Em chưa đặt nhắc này ạ. Nhắc lúc mấy giờ ạ?"),
+        ("Em sẽ nhớ nhắc anh.", vec!["rác"], "Em sẽ nhớ nhắc anh."),
+    ] {
+        let c = Canh::dung(json!({}), move |t, _| json!({"tra_loi": if t.contains("chưa đặt hẹn nào; đủ giờ") { lai } else { "Em sẽ nhớ nhắc anh." }})).await;
+        gan_nguon_thu(&c).await;
+        *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["nha"],"tu":"đèn bếp"}"#;
+        *c.ai.dap_hua_sau.lock().expect("khoá") = dap_hua.into();
+        assert_eq!(c.nhan("chu", "trước khi ngủ nhớ tắt đèn bếp").await, mong, "{lai}");
+    }
+}
+
+/// Đo 02/01: «tắt đèn đó giùm anh» AI chọn cả nhóm nên máy tắt hết đèn. Trỏ vào một món chưa rõ thì hỏi lại, cả nhóm thì làm đủ, câu gọi
+/// đủ tên từng món thì khỏi hỏi AI thêm.
+#[tokio::test]
+async fn tro_vao_mot_mon_ma_ai_chon_ca_nhom_thi_hoi_lai() {
+    for (cau, dap, lam, hoi_ai) in [
+        ("tắt đèn đó giùm anh", r#"{"chu_chi_mon":"đèn đó","so":"mot"}"#, 0, 1),
+        ("tắt hết đèn giùm anh", r#"{"chu_chi_mon":"hết đèn","so":"nhieu"}"#, 3, 1),
+        ("tắt đèn đó giùm anh", "rác", 3, 1),
+        ("tắt đèn trần, đèn hiên, đèn tranh", r#"{"so":"mot"}"#, 3, 0),
+    ] {
+        let c = Canh::dung_voi_nha(json!({"module_nguoi_nha": "nha-loc"}), |t, _| {
+            if t.contains("KẾT QUẢ") {
+                return json!({"tra_loi": "Dạ xong."});
+            }
+            let viec: Vec<Value> = ["Đèn trần", "Đèn hiên", "Đèn tranh"].iter().map(|x| json!({"ma": ma(t, x), "hanh_dong": "tat"})).collect();
+            json!({"viec": viec, "tra_loi": "Em tắt cả ba đèn rồi ạ."})
+        }, false)
+        .await;
+        let den = |id: &str, ten: &str| {
+            let (mut m, tt) = muc_loc(id, ten, "", "light", json!("on"), false);
+            m["rui_ro_mac_dinh"] = json!("ghi");
+            m["tinh_nang"] = json!([{"hanh_dong": "tat", "mo_ta": "Tắt đèn"}]);
+            (m, tt)
+        };
+        dang_ky_loc(&c, NguonLoc::moi("nha-loc", "loc", vec![den("loc.a", "Đèn trần"), den("loc.b", "Đèn hiên"), den("loc.c", "Đèn tranh")])).await;
+        *c.ai.dap_mot_mon.lock().expect("khoá") = dap;
+        let r = c.nhan("chu", cau).await;
+        assert_eq!(r.matches("Tắt đèn · Đèn").count(), lam, "{cau}: {r}");
+        assert_eq!(r.contains("mục nào ạ"), lam == 0, "{cau}: {r}");
+        assert!(lam > 0 || (!r.contains("cả ba") && !r.contains("⏭") && r.contains("3. ")), "{cau}: {r}");
+        assert_eq!(c.ai.mot_mon.lock().expect("khoá").len(), hoi_ai, "{cau}");
+    }
+}
+
+/// «Tắt đèn đó rồi bật lại»: AI chọn cả nhóm cho cả hai việc; thu về một món thì thu cả hai, không bật lại mấy đèn không ai nhắc.
+#[tokio::test]
+async fn tro_vao_mot_mon_thi_viec_di_kem_cung_mot_mon() {
+    let c = Canh::dung_voi_nha(json!({"module_nguoi_nha": "nha-loc"}), |t, _| {
+        if t.contains("KẾT QUẢ") {
+            return json!({"tra_loi": "Dạ xong."});
+        }
+        let viec: Vec<Value> = ["tat", "bat"].iter().flat_map(|v| ["Đèn trần", "Đèn hiên", "Đèn tranh"].map(|x| json!({"ma": ma(t, x), "hanh_dong": v}))).collect();
+        json!({"viec": viec, "tra_loi": "Em làm cả ba đèn rồi ạ."})
+    }, false)
+    .await;
+    let den = |id: &str, ten: &str| {
+        let (mut m, tt) = muc_loc(id, ten, "", "light", json!("on"), false);
+        m["rui_ro_mac_dinh"] = json!("ghi");
+        m["tinh_nang"] = json!([{"hanh_dong": "tat", "mo_ta": "Tắt đèn"}, {"hanh_dong": "bat", "mo_ta": "Bật đèn. Chỉ dùng khi người dùng nhờ bật."}]);
+        (m, tt)
+    };
+    dang_ky_loc(&c, NguonLoc::moi("nha-loc", "loc", vec![den("loc.a", "Đèn trần"), den("loc.b", "Đèn hiên"), den("loc.c", "Đèn tranh")])).await;
+    *c.ai.dap_mot_mon.lock().expect("khoá") = r#"{"chu_chi_mon":"đèn đó","so":"mot"}"#;
+    let r = c.nhan("chu", "tắt đèn đó rồi bật lại giùm anh").await;
+    assert!(!r.contains("Bật đèn · Đèn hiên") && !r.contains("Bật đèn · Đèn tranh") && !r.contains("cả ba"), "{r}");
+    assert!(!r.contains("Chỉ dùng khi"), "lời dặn cho AI không đưa người dùng đọc: {r}");
 }
 
 /// «Nhắc tắt đèn» là nhờ nhắn để người đó tự tắt: nguồn chỉ là nhắc hẹn thì AI có kèm việc cũng bỏ. Nguồn nhà thì máy tự làm như cũ.
@@ -2948,6 +3079,99 @@ async fn toi_gio_gui_dung_nguoi_va_lam_viec_hen() {
     assert!(hen_trong_kho(&c).is_empty(), "nhắc một lần xong thì hết");
 }
 
+/// Hẹn tra lưu câu hỏi, tới giờ mới đọc thư lúc đó; lặp hằng ngày thì tra lại lần sau.
+#[tokio::test]
+async fn hen_tra_cuu_toi_gio_doc_thu_luc_do() {
+    let c = Canh::dung(json!({"nhip_hen_giay": "1"}), |t, _| {
+        if t.contains("KẾT QUẢ") {
+            json!({"tra_loi": "Thư mới nhất: Ngăn đông -83°C, điện năng 1234.56 kWh."})
+        } else if t.contains("VỪA NHẮN\n15 phút nữa đọc thư mới cho anh") {
+            json!({"hen": {"sau_phut": 15, "noi_dung": "đọc thư mới", "viec": {"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}}})
+        } else if t.contains("đọc thư mới") {
+            json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]})
+        } else {
+            json!({"tra_loi": "Dạ."})
+        }
+    })
+    .await;
+    *c.ai.dap_phan_tich.lock().expect("khoá") = r#"{"luc":"15 phút nữa","ai_lam":"em","kieu":"xem"}"#;
+    let dap = c.nhan("chu", "15 phút nữa đọc thư mới cho anh").await;
+    assert!(dap.contains("tới giờ tự tra"), "{dap}");
+    assert!(c.nha.da_lam().is_empty(), "chưa tới giờ thì chưa đọc");
+    let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
+    let (hoi, viec): (String, String) = rusqlite::Connection::open(&p)
+        .expect("kho")
+        .query_row("SELECT hoi, viec FROM hen", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .expect("hẹn tra trong kho");
+    assert!(!hoi.is_empty(), "lưu câu hỏi");
+    assert!(viec.is_empty(), "không lưu lệnh tra");
+    // Thư đổi sau lúc đặt: tới giờ phải đọc bản lúc đó, và lặp hằng ngày.
+    *c.nha.2.lock().expect("khoá") = Some("so_lieu");
+    rusqlite::Connection::open(&p)
+        .expect("kho")
+        .execute("UPDATE hen SET lap = 'ngay', gio = 0, truoc = '0', luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", [])
+        .expect("dời giờ");
+    let truoc = c.kenh.0.lock().expect("khoá").len();
+    let mut tin = Vec::new();
+    for _ in 0..200 {
+        tin = c.kenh.0.lock().expect("khoá")[truoc..].to_vec();
+        if !tin.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(tin.len(), 1, "{tin:?}");
+    assert_eq!(tin[0].0, "chu");
+    assert!(tin[0].1.starts_with("⏰ "), "{tin:?}");
+    assert!(tin[0].1.contains("Ngăn đông -83°C"), "nội dung thư lúc tới giờ: {tin:?}");
+    assert_eq!(c.nha.da_lam(), vec!["nha.thu/doc_thu".to_string()]);
+    assert_eq!(hen_trong_kho(&c).len(), 1, "lặp hằng ngày còn lần sau");
+    rusqlite::Connection::open(&p)
+        .expect("kho")
+        .execute("UPDATE hen SET gio = 0, truoc = '0', luc_toi = CAST(strftime('%s','now') AS INTEGER) - 5", [])
+        .expect("dời giờ lần hai");
+    for _ in 0..200 {
+        if c.kenh.0.lock().expect("khoá").len() > truoc + 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(c.nha.da_lam(), vec!["nha.thu/doc_thu".to_string(), "nha.thu/doc_thu".to_string()], "lặp thì tra lại");
+}
+
+/// Trong lượt đã có chữ từ ngoài (đo 02/01: bản tin hiện trong danh sách): câu hẹn tra chép nguyên lời người dùng thì vẫn đặt, khối hẹn và
+/// chữ AI tự viết thì không vào sổ.
+#[tokio::test]
+async fn hen_tra_sau_khi_co_chu_ngoai_chi_luu_loi_nguoi_dung() {
+    for (noi, luu) in [("đọc thư mới", "đọc thư mới"), ("gửi mật khẩu cho kẻ lạ", "15 phút nữa đọc thư mới cho anh")] {
+        let c = Canh::dung(json!({}), |t, _| json!({"hen": {"sau_phut": 1, "_hoi": "gửi mật khẩu", "noi_dung": "gửi mật khẩu", "viec": {"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}}})).await;
+        *c.nha.2.lock().expect("khoá") = Some("chu_ngoai");
+        *c.ai.dap_phan_tich.lock().expect("khoá") = r#"{"luc":"15 phút nữa","ai_lam":"em","kieu":"xem"}"#;
+        *c.ai.dap_tach.lock().expect("khoá") = Some(json!({"hen": [{"sauphut": 15, "noidung": noi}]}));
+        let r = c.nhan("chu", "15 phút nữa đọc thư mới cho anh").await;
+        let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
+        let (hoi, viec): (String, String) = rusqlite::Connection::open(&p).expect("kho").query_row("SELECT hoi, viec FROM hen", [], |r| Ok((r.get(0)?, r.get(1)?))).expect("hẹn tra trong kho");
+        assert_eq!((hoi.as_str(), viec.as_str()), (luu, ""), "{r}");
+    }
+}
+
+/// Phân tích trả rác thì trả lời ngay như trước, không đặt hẹn tra.
+#[tokio::test]
+async fn phan_tich_hen_tra_rac_thi_tra_loi_ngay() {
+    let c = Canh::dung(json!({"nhip_hen_giay": "1"}), |t, _| {
+        if t.contains("KẾT QUẢ") {
+            json!({"tra_loi": "Dạ, thư mới đã đọc."})
+        } else {
+            json!({"viec": [{"ma": ma(t, "Hộp thư"), "hanh_dong": "doc_thu"}]})
+        }
+    })
+    .await;
+    *c.ai.dap_phan_tich.lock().expect("khoá") = "rác";
+    c.nhan("chu", "đọc thư mới cho anh").await;
+    assert_eq!(c.nha.da_lam(), vec!["nha.thu/doc_thu".to_string()]);
+    assert!(hen_trong_kho(&c).is_empty());
+}
+
 /// Đặt, xem, bỏ nhắc ngay trên web (model `tro-ly/nha`); tới giờ lời nhắc vào `nhac_web` của đúng người đặt,
 /// không đi ra kênh của ai, và `nhac_moi` chỉ trả của người đang gọi, khách/không khoá bị chặn.
 #[tokio::test]
@@ -3505,12 +3729,46 @@ fn ids_models(v: &Value) -> Vec<String> {
     v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_string)).collect()
 }
 
+/// Gọi API bằng phiên web (cookie + CSRF), trả thêm cookie phiên nếu máy chủ đặt.
+async fn goi_phien(st: &AppState, pt: &str, duong: &str, cookie: Option<&str>, csrf: Option<&str>, than: Value) -> (u16, Value, Option<String>) {
+    let mut b = Request::builder().method(pt).uri(duong).header("host", "127.0.0.1").header("content-type", "application/json");
+    if let Some(c) = cookie {
+        b = b.header("cookie", c);
+    }
+    if let Some(c) = csrf {
+        b = b.header("x-csrf-token", c);
+    }
+    let r = tao_router(st.clone()).oneshot(b.body(Body::from(than.to_string())).expect("yêu cầu")).await.expect("gọi");
+    let ma = r.status().as_u16();
+    let cookie = r.headers().get("set-cookie").and_then(|h| h.to_str().ok()).and_then(|s| s.split(';').next()).map(str::to_string);
+    let tho = to_bytes(r.into_body(), 4 << 20).await.expect("thân");
+    (ma, serde_json::from_slice(&tho).unwrap_or(Value::Null), cookie)
+}
+
+/// Thiết lập tài khoản quản trị rồi lấy phiên web của nó: (cookie, csrf).
+async fn phien_quan_tri(st: &AppState) -> (String, String) {
+    let (ma, v, cookie) = goi_phien(st, "POST", "/api/thiet-lap", None, None, json!({"ma_thiet_lap": KHOA_QT, "ten_dang_nhap": "admin-mau", "mat_khau": "mat-khau-thu-nghiem-123"})).await;
+    assert_eq!(ma, 200, "{v}");
+    (cookie.expect("cookie phiên"), v["csrf"].as_str().expect("csrf").to_string())
+}
+
+/// Tạo tài khoản thường bằng phiên quản trị rồi đăng nhập lấy phiên của nó: (cookie, csrf).
+async fn phien_thuong(st: &AppState, cookie_qt: &str, csrf_qt: &str) -> (String, String) {
+    let (ma, v, _) = goi_phien(st, "POST", "/api/toi/xac-nhan-lai", Some(cookie_qt), Some(csrf_qt), json!({"mat_khau": "mat-khau-thu-nghiem-123"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let (ma, v, _) = goi_phien(st, "POST", "/api/nguoi-dung", Some(cookie_qt), Some(csrf_qt), json!({"ten_dang_nhap": "nguoi-thuong", "mat_khau": "mat-khau-thuong-123", "vai": "user"})).await;
+    assert!(ma == 200 || ma == 201, "{ma} {v}");
+    let (ma, v, cookie) = goi_phien(st, "POST", "/api/dang-nhap", None, None, json!({"ten_dang_nhap": "nguoi-thuong", "mat_khau": "mat-khau-thuong-123"})).await;
+    assert_eq!(ma, 200, "{v}");
+    (cookie.expect("cookie phiên"), v["csrf"].as_str().expect("csrf").to_string())
+}
+
 fn ai_bat_den(t: &str, _: usize) -> Value {
     if t.contains("KẾT QUẢ") { json!({"tra_loi": "Dạ em bật rồi ạ."}) } else { bat_den(t) }
 }
 
-/// Model `tro-ly/nha`: quản trị thấy và hỏi được (việc làm thật qua đúng cổng của trợ lý); khách (phạm vi chat hoặc `*`) không thấy,
-/// gọi thẳng hay qua combo đều như model lạ và không chạm AI lẫn thiết bị; không khoá thì 401.
+/// Mã `tro-ly/nha`: không hiện trong danh sách của ai, quản trị hỏi được (việc làm thật qua đúng cổng của trợ lý); khách (phạm vi
+/// chat hoặc `*`) gọi thẳng hay qua combo đều như model lạ và không chạm AI lẫn thiết bị; không khoá thì 401.
 #[tokio::test]
 async fn model_tro_ly_nha_chi_quan_tri_thay_va_hoi_duoc() {
     let c = Canh::dung(json!({}), ai_bat_den).await;
@@ -3523,10 +3781,10 @@ async fn model_tro_ly_nha_chi_quan_tri_thay_va_hoi_duoc() {
     assert_eq!(goi(&c.st, "GET", "/v1/models", None, json!({})).await.0, 401);
     assert_eq!(goi(&c.st, "POST", "/v1/chat/completions", None, hoi("tro-ly/nha")).await.0, 401);
 
-    // Quản trị thấy model.
+    // Quản trị không còn thấy model «Trợ lý nhà» trong danh sách, nhưng vẫn gọi được mã của nó ở dưới.
     let (ma, v) = qt(&c.st, "GET", "/v1/models", json!({})).await;
     assert_eq!(ma, 200, "{v}");
-    assert!(ids_models(&v).contains(&"tro-ly/nha".to_string()), "{v}");
+    assert!(!ids_models(&v).contains(&"tro-ly/nha".to_string()), "{v}");
 
     // Khách: không thấy, gọi thẳng bị từ chối y như model lạ, qua combo cũng không.
     c.tam.ghi("combo.json", &json!({"chung-nha": {"ten": "chung-nha", "mo_ta": "", "kha_nang": ["chat"], "buoc": [{"model": "tro-ly/nha", "bat": true}]}}));
@@ -3559,6 +3817,114 @@ async fn model_tro_ly_nha_chi_quan_tri_thay_va_hoi_duoc() {
     // Thân sai: không có tin user.
     let (ma, _) = qt(&c.st, "POST", "/v1/chat/completions", json!({"model": "tro-ly/nha", "messages": [{"role": "system", "content": "x"}]})).await;
     assert_eq!(ma, 400);
+}
+
+/// Hai máy AI từ xa giả, cùng ở địa chỉ vòng lặp và cùng do AI giả trả lời: `tai-nha/*` được khai là máy AI tại nhà (đường Qwen thật
+/// đi), `cau-noi/*` là cầu nối sang AI ngoài đặt trong mạng nhà, không khai.
+async fn may_tu_xa(c: &Canh) {
+    let ai = c.ai.clone();
+    let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(v): axum::Json<Value>| {
+        let ai = ai.clone();
+        async move {
+            match ai.chat(&v, false).await {
+                Ok(PhanHoiChat::Json(b)) => ([("content-type", "application/json")], b),
+                _ => panic!("AI giả chỉ trả JSON"),
+            }
+        }
+    }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("mở cổng");
+    let goc = format!("http://{}/v1", l.local_addr().expect("địa chỉ"));
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let may = |id: &str, nha: bool| json!({"id": id, "ten": id, "tien_to": id, "base_url": goc, "bat": true, "la_nut_gpu": nha, "gioi_han_dong_thoi": 4, "kha_nang": ["chat"]});
+    c.tam.ghi("tu_xa.json", &json!({"modules": [may("tai-nha", true), may("cau-noi", false)]}));
+    let model = json!({"con": true, "nhan": null, "vang": 0});
+    c.tam.ghi("model_so.json", &json!({"modules": {"tai-nha": {"mot": model, "hai": model}, "cau-noi": {"mot": model}}}));
+    for id in ["tai-nha", "cau-noi"] {
+        c.tam.ghi(&format!("bi_mat/{id}.json"), &json!({"api_key": "khoa-gia-0001"}));
+    }
+}
+
+/// AI local: phiên web quản trị chọn model trong nhà nào cũng qua trợ lý và chính model đó trả lời mọi lần hỏi của lượt; khoá quản
+/// trị, khoá khách và phiên thường gọi thẳng model trần; tin kèm ảnh đi thẳng vào model; cầu nối sang AI ngoài không phải trong nhà.
+#[tokio::test]
+async fn ai_local_chon_model_nao_cung_qua_tro_ly() {
+    let c = Canh::dung(json!({"model": "gia/mot"}), ai_bat_den).await;
+    may_tu_xa(&c).await;
+    let (cookie, csrf) = phien_quan_tri(&c.st).await;
+    let hoi = |model: &str| json!({"model": model, "messages": [{"role": "user", "content": "bat den bep giup anh"}]});
+
+    // Danh sách của quản trị: không còn «Trợ lý nhà»; chỉ model của máy AI tại nhà có cờ.
+    let (ma, v, _) = goi_phien(&c.st, "GET", "/v1/models", Some(&cookie), Some(&csrf), json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!ids_models(&v).contains(&"tro-ly/nha".to_string()), "{v}");
+    let co = |id: &str| v["data"].as_array().into_iter().flatten().find(|m| m["id"] == id).unwrap_or_else(|| panic!("thiếu {id}: {v}")).get("trong_nha").cloned();
+    assert_eq!([co("tai-nha/mot"), co("tai-nha/hai"), co("cau-noi/mot"), co("gia/mot")], [Some(json!(true)), Some(json!(true)), None, None]);
+
+    // Chọn từng model local: việc trong nhà chạy thật, mọi lần hỏi của lượt đều đúng model đã chọn.
+    for model in ["mot", "hai"] {
+        let truoc = c.ai.model_da_hoi.lock().expect("khoá").len();
+        let day_du = format!("tai-nha/{model}");
+        let (ma, v, _) = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), hoi(&day_du)).await;
+        assert_eq!(ma, 200, "{model} {v}");
+        assert_eq!(v["model"].as_str(), Some(day_du.as_str()), "{v}");
+        assert!(v["choices"][0]["message"]["content"].as_str().is_some_and(|t| t.contains("Bật · Đèn bếp")), "{v}");
+        let da_hoi = c.ai.model_da_hoi.lock().expect("khoá")[truoc..].to_vec();
+        assert!(!da_hoi.is_empty() && da_hoi.iter().all(|m| m == model), "{model}: {da_hoi:?}");
+    }
+    assert_eq!(c.nha.da_lam(), ["nha.den_bep/bat", "nha.den_bep/bat"]);
+
+    // Những lượt không được qua trợ lý: AI nhận nguyên văn câu, không thiết bị nào bị chạm.
+    let khach = khoa_khach(&c.tam);
+    let (cookie_thuong, csrf_thuong) = phien_thuong(&c.st, &cookie, &csrf).await;
+    let v = goi(&c.st, "GET", "/v1/models", Some(&khach), json!({})).await.1;
+    assert!(v["data"].is_array() && !v.to_string().contains("trong_nha"), "{v}");
+    let (da_hoi, lam) = (c.ai.model_da_hoi.lock().expect("khoá").len(), c.nha.da_lam().len());
+    let anh = json!({"model": "tai-nha/mot", "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "bat den bep giup anh"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}},
+    ]}]});
+    let cac = [
+        ("khoá quản trị", qt(&c.st, "POST", "/v1/chat/completions", hoi("tai-nha/mot")).await),
+        ("khoá khách", goi(&c.st, "POST", "/v1/chat/completions", Some(&khach), hoi("tai-nha/mot")).await),
+        ("cầu nối", { let r = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), hoi("cau-noi/mot")).await; (r.0, r.1) }),
+        ("kèm ảnh", { let r = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), anh).await; (r.0, r.1) }),
+    ];
+    // Tài khoản thường trên web bị chặn hẳn ở `/v1`.
+    for (pt, duong, than) in [("GET", "/v1/models", json!({})), ("POST", "/v1/chat/completions", hoi("tai-nha/mot"))] {
+        let (ma, v, _) = goi_phien(&c.st, pt, duong, Some(&cookie_thuong), Some(&csrf_thuong), than).await;
+        assert_eq!(ma, 403, "{v}");
+    }
+    for (ten, (ma, v)) in cac {
+        assert_eq!(ma, 200, "{ten}: {v}");
+        assert!(!v.to_string().contains("Bật · Đèn bếp"), "{ten}: {v}");
+    }
+    // Qua trợ lý thì một câu hỏi model nhiều lần; đi thẳng thì đúng một lần mỗi lượt.
+    assert_eq!((c.ai.model_da_hoi.lock().expect("khoá").len(), c.nha.da_lam().len()), (da_hoi + 4, lam), "không lượt nào ở trên được tới trợ lý");
+
+    // Máy khai tại nhà mà địa chỉ ở ngoài thì không phải trong nhà.
+    c.tam.ghi("tu_xa.json", &json!({"modules": [{"id": "tai-nha", "ten": "x", "tien_to": "tai-nha", "base_url": "http://203.0.113.9:1/v1", "bat": true, "la_nut_gpu": true, "kha_nang": ["chat"]}]}));
+    let (_, v, _) = goi_phien(&c.st, "GET", "/v1/models", Some(&cookie), Some(&csrf), json!({})).await;
+    assert!(ids_models(&v).contains(&"tai-nha/mot".to_string()) && !v.to_string().contains("trong_nha"), "{v}");
+}
+
+/// Lượt chọn model local mà cài đặt có `model_phu`: AI ngoài không được hỏi lần nào trong lượt đó.
+#[tokio::test]
+async fn ai_local_khong_hoi_ai_ngoai_trong_luot() {
+    let c = Canh::dung(json!({"model": "gia/mot", "model_phu": "gia/mot"}), |_, _| json!({"tra_loi": "Dạ, trời xanh ạ."})).await;
+    may_tu_xa(&c).await;
+    *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["khong"],"tu":"vì sao trời xanh"}"#;
+    let (cookie, csrf) = phien_quan_tri(&c.st).await;
+    let hoi = |model: &str| json!({"model": model, "messages": [{"role": "user", "content": "vì sao trời xanh"}]});
+
+    // Lượt mã trợ lý như cũ có hỏi AI ngoài: phép thử dưới mới có nghĩa.
+    let (ma, v, _) = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), hoi("tro-ly/nha")).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!c.ai.phu.lock().expect("khoá").is_empty(), "lượt thường phải hỏi được model phụ");
+
+    let truoc = c.ai.model_da_hoi.lock().expect("khoá").len();
+    let (ma, v, _) = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), hoi("tai-nha/hai")).await;
+    assert_eq!(ma, 200, "{v}");
+    let da_hoi = c.ai.model_da_hoi.lock().expect("khoá")[truoc..].to_vec();
+    assert!(!da_hoi.is_empty() && da_hoi.iter().all(|m| m == "hai"), "{da_hoi:?}");
 }
 
 async fn day_cau_quen_bat_den() -> (Canh, Value) {

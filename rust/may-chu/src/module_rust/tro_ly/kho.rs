@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS loi_tat_dau (nguoi TEXT NOT NULL, cau TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS luot (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, luc INTEGER NOT NULL, ghi TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS loi_viec (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, thuc_the TEXT NOT NULL, viec TEXT NOT NULL, loi TEXT NOT NULL, luc INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS loi_viec_nguoi ON loi_viec (nguoi, thuc_the, id);
-CREATE TABLE IF NOT EXISTS hen (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, module TEXT NOT NULL, ma_nguoi TEXT NOT NULL, noi_gui TEXT NOT NULL, noi_dung TEXT NOT NULL, luc_toi INTEGER NOT NULL, lap TEXT NOT NULL, luc INTEGER NOT NULL, viec TEXT NOT NULL DEFAULT '', gio INTEGER NOT NULL DEFAULT 0, truoc TEXT NOT NULL DEFAULT '0', am INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS hen (id INTEGER PRIMARY KEY AUTOINCREMENT, nguoi TEXT NOT NULL, module TEXT NOT NULL, ma_nguoi TEXT NOT NULL, noi_gui TEXT NOT NULL, noi_dung TEXT NOT NULL, luc_toi INTEGER NOT NULL, lap TEXT NOT NULL, luc INTEGER NOT NULL, viec TEXT NOT NULL DEFAULT '', gio INTEGER NOT NULL DEFAULT 0, truoc TEXT NOT NULL DEFAULT '0', am INTEGER NOT NULL DEFAULT 0, hoi TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS hen_toi ON hen (luc_toi);
 CREATE INDEX IF NOT EXISTS hen_nguoi ON hen (nguoi, id);
 CREATE TABLE IF NOT EXISTS cho (nguoi TEXT PRIMARY KEY, cho TEXT NOT NULL, luc INTEGER NOT NULL);
@@ -150,6 +150,8 @@ pub(super) struct Hen {
     pub lap: String,
     /// Rỗng: chỉ báo tin. Có: `[mã thiết bị, việc, tham số]` sẽ làm lúc tới giờ, qua đúng cổng làm việc của lượt nhắn.
     pub viec: String,
+    /// Câu hỏi hẹn tra cứu, tới giờ mới tra; rỗng là nhắc hay việc hẹn thường.
+    pub hoi: String,
     /// Ngày của nhắc là ngày âm (nhắc một lần đặt theo âm lịch, lặp âm thì mã lặp cũng đã nói).
     pub am: bool,
 }
@@ -160,7 +162,7 @@ impl Hen {
     }
 }
 
-const COT_HEN: &str = "id, nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, viec, gio, truoc, am";
+const COT_HEN: &str = "id, nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, viec, gio, truoc, am, hoi";
 
 fn doc_dong_hen(r: &rusqlite::Row<'_>) -> rusqlite::Result<Hen> {
     Ok(Hen {
@@ -176,6 +178,7 @@ fn doc_dong_hen(r: &rusqlite::Row<'_>) -> rusqlite::Result<Hen> {
         gio: r.get(9)?,
         truoc: r.get(10)?,
         am: r.get(11)?,
+        hoi: r.get(12)?,
     })
 }
 
@@ -467,6 +470,15 @@ impl Kho {
                 }
             }
         }
+        if !da_co("hoi")? {
+            let them = "BEGIN IMMEDIATE; ALTER TABLE hen ADD COLUMN hoi TEXT NOT NULL DEFAULT ''; COMMIT;";
+            if let Err(e) = c.execute_batch(them) {
+                let _ = c.execute_batch("ROLLBACK");
+                if !da_co("hoi")? {
+                    return Err(hong(e));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -603,9 +615,9 @@ impl Kho {
     /// Ghi bài học cho câu hỏi ngay trước đó của người này; lượt đó vào sổ chấm là «sai» (quản trị đã chấm thì giữ).
     pub fn hoc(&self, nguoi: &str, bai: &str, luc: i64) -> Kq<bool> {
         let c = self.mo()?;
-        let cau: Option<String> = c.query_row("SELECT chu FROM tin WHERE nguoi = ?1 AND vai = 'user' ORDER BY id DESC LIMIT 1", [nguoi], |r| r.get(0)).optional().map_err(hong)?;
+        let hoi: Option<(i64, String)> = c.query_row("SELECT id, chu FROM tin WHERE nguoi = ?1 AND vai = 'user' ORDER BY id DESC LIMIT 1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(hong)?;
         let bai = sach(&an_bi_mat(bai).replace('\n', " "), NHO_DAI);
-        let Some(cau) = cau.filter(|_| !bai.is_empty()) else { return Ok(false) };
+        let Some((ma_hoi, cau)) = hoi.filter(|_| !bai.is_empty()) else { return Ok(false) };
         let khoa = khoa_cau(&cau);
         let cu: Vec<String> = Self::hang(&c, "SELECT cau FROM loi_tat_dau WHERE nguoi = ?1", [nguoi], |r| r.get(0))?;
         for k in cu.iter().filter(|k| cung_cau(k, &khoa)) {
@@ -618,6 +630,9 @@ impl Kho {
         if let Some(luot) = truoc {
             Self::ghi_cham(&c, luot, false, true, &bai, luc)?;
         }
+        // Câu người dùng đã báo sai không vào lượt sau dưới dạng nguyên văn; điều đúng nằm ở bài học.
+        drop(c);
+        self.ghi_loai_tin(nguoi, ma_hoi, "hong")?;
         Ok(true)
     }
 
@@ -798,7 +813,7 @@ impl Kho {
         let c = self.mo()?;
         let (ho_so, tu): (String, i64) = c.query_row("SELECT ho_so, rut_toi FROM nguoi WHERE nguoi = ?1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(hong)?.unwrap_or_default();
         let mut ds: Vec<(i64, String, String)> =
-            Self::hang(&c, &format!("SELECT id, vai, {} FROM tin WHERE nguoi = ?1 AND id > ?2 ORDER BY id DESC LIMIT ?3", chu_tin()), params![nguoi, tu, so as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Self::hang(&c, &format!("SELECT id, vai, {}, {} FROM tin WHERE nguoi = ?1 AND id > ?2 ORDER BY id DESC LIMIT ?3", chu_tin(), loai_tin()), params![nguoi, tu, so as i64], |r| Ok((r.get(0)?, r.get(1)?, chu_theo_loai(r.get(2)?, r.get(3)?))))?;
         ds.reverse();
         let toi = ds.last().map_or(tu, |x| x.0);
         Ok((ds.into_iter().map(|x| (x.1, x.2)).collect(), ho_so, toi))
@@ -897,10 +912,10 @@ impl Kho {
         // Đếm và chèn trong một câu lệnh: hai lượt chồng nhau không cùng lọt qua trần.
         let them = c
             .execute(
-                "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc, am) \
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 \
-                 WHERE (SELECT COUNT(*) FROM hen WHERE nguoi = ?1) < ?13",
-                params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc, h.am, HEN_MOI_NGUOI as i64],
+                "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, truoc, am, hoi) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13 \
+                 WHERE (SELECT COUNT(*) FROM hen WHERE nguoi = ?1) < ?14",
+                params![h.nguoi, h.module, h.ma_nguoi, h.noi_gui, noi_dung, h.luc_toi, h.lap, luc, h.viec, h.gio, h.truoc, h.am, h.hoi, HEN_MOI_NGUOI as i64],
             )
             .map_err(hong)?;
         Ok((them > 0).then(|| c.last_insert_rowid()))
@@ -1049,8 +1064,8 @@ impl Kho {
         let g = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(hong)?;
         let noi_dung = sach(&an_bi_mat(&moi.noi_dung).replace(['\n', '\r'], " "), HEN_DAI);
         if g.execute(
-            "UPDATE hen SET noi_dung = ?1, luc_toi = ?2, gio = ?3, truoc = ?4, lap = ?5, am = ?6 WHERE id = ?7 AND nguoi = ?8 AND luc_toi = ?9",
-            params![noi_dung, moi.luc_toi, moi.gio, moi.truoc, moi.lap, moi.am, cu.id, cu.nguoi, cu.luc_toi],
+            "UPDATE hen SET noi_dung = ?1, luc_toi = ?2, gio = ?3, truoc = ?4, lap = ?5, am = ?6, hoi = ?7 WHERE id = ?8 AND nguoi = ?9 AND luc_toi = ?10",
+            params![noi_dung, moi.luc_toi, moi.gio, moi.truoc, moi.lap, moi.am, moi.hoi, cu.id, cu.nguoi, cu.luc_toi],
         )
         .map_err(hong)?
             == 0
@@ -1434,6 +1449,14 @@ mod tests {
         assert_eq!(tin[0].1, "đọc thư");
         assert_eq!(tin[1].1, THAY_NGOAI);
         assert_eq!(tin[3].1, "tám giờ");
+        // Số cũ không vào hồ sơ; câu người dùng báo sai không quay lại nguyên văn.
+        let m = k.them_tin("a", "giá vàng", "Giá là 123456 đồng", 12, false).unwrap();
+        k.ghi_loai_tin("a", m, "so_lieu").unwrap();
+        k.them_tin("a", "bật đèn ngủ", "Em bật đèn bếp", 13, false).unwrap();
+        assert!(k.hoc("a", "Phải là đèn ngủ", 14).unwrap());
+        let (tin, _, _) = k.chat_lieu("a", 10).unwrap();
+        assert!(!tin[5].1.contains("123456") && tin[5].1.contains("Giá là"), "{tin:?}");
+        assert_eq!(tin[7].1, THAY_HONG);
         let _ = std::fs::remove_dir_all(p);
     }
 
