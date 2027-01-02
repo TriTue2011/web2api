@@ -1558,7 +1558,9 @@ async fn api_bang_quyen(State(state): State<AppState>, req: Request) -> Response
     // trong bảng kèm bản phát hành thì có ô quyền riêng `module.<id>`, xếp theo id.
     // Tính lúc hỏi: cài xong là thấy, gỡ là mất.
     let catalog = nap_snapshot_va_model(&state.cau_hinh.data_dir).catalog;
-    for (id, module) in state.module_rust.tat_ca() {
+    let mut ds = state.module_rust.tat_ca();
+    ds.sort_by(|a, b| a.0.cmp(&b.0));
+    for (id, module) in ds {
         if module.clone().thiet_bi().is_none()
             || quyen::co_trong_bang(&id)
             || catalog.get(&id).is_some_and(|muc| muc.quyen_tab.is_some())
