@@ -1,0 +1,2 @@
+Logo hãng lấy từ @lobehub/icons-static-svg 1.107.0, giấy phép MIT, https://github.com/lobehub/lobe-icons
+Logo thuộc về hãng tương ứng, chỉ dùng để nhận ra nhà cung cấp.

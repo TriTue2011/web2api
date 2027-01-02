@@ -43,6 +43,8 @@ pub struct LoaDangPhat {
     pub trang_thai: String,
     pub vi_tri: Option<f64>,
     pub tua_duoc: bool,
+    /// Nhận được bài gửi tới. Khác với có nút phát tiếp: nhiều loa chỉ có một trong hai.
+    pub nhan_bai: bool,
 }
 
 pub trait Loa: Send + Sync {

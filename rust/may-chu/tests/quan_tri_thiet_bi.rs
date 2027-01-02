@@ -433,6 +433,7 @@ const TAT_CA_TUYEN: &[(&str, &str)] = &[
     ("POST", "/api/thiet-bi/su-kien"),
     ("GET", "/api/thiet-bi/nha.den_khach"),
     ("PUT", "/api/thiet-bi/nha.den_khach/rui-ro"),
+    ("PUT", "/api/thiet-bi/nha.den_khach/lo-dien"),
     ("POST", "/api/thiet-bi/nha.den_khach/xac-nhan"),
     ("POST", "/api/thiet-bi/nha.den_khach/hanh-dong"),
     ("GET", "/api/phe-duyet"),

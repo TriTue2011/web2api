@@ -9,6 +9,7 @@ use chrono::{NaiveDateTime, TimeZone};
 use regex::Regex;
 use serde_json::{Value, json};
 
+use super::super::tro_ly::NGUOI_NHAN;
 use super::super::{BoiCanh, doc_web};
 use super::{khuon, mot_dong};
 use crate::kho_web::bam_sha256;
@@ -17,6 +18,8 @@ use crate::thoi_gian::unix_now_secs;
 
 const NHA: chrono_tz::Tz = chrono_tz::Asia::Ho_Chi_Minh;
 const NHO_TOI_DA: usize = 300;
+/// Trần tổng số bài nhớ của mọi người: quá thì bỏ danh sách của người lâu không xem nhất.
+const NHO_TONG_TOI_DA: usize = 3000;
 /// Bản tin cảnh báo cũ hơn mức này không còn là cảnh báo.
 const CANH_BAO_CON_MOI: i64 = 48 * 3600;
 
@@ -46,8 +49,8 @@ pub(super) struct TinTuc {
     cho_phep_loopback: bool,
     bao: [(&'static str, String); 2],
     khi_tuong: String,
-    /// Tiêu đề và địa chỉ các bài đã hiện, mới nhất ở cuối.
-    da_hien: Mutex<Vec<(String, String)>>,
+    /// Mỗi người một danh sách (tiêu đề, địa chỉ), mới nhất ở cuối.
+    da_hien: Mutex<Vec<(String, Vec<(String, String)>)>>,
 }
 
 /// Giờ đăng: chuẩn RSS («Sat, 26 Dec 2026 09:13:52 +0700»), hoặc kiểu Mỹ theo giờ Việt Nam mà Tuổi Trẻ dùng («12/26/2026 1:03:00 PM»).
@@ -72,7 +75,7 @@ fn doc_rss(xml: &str, nguon: &'static str) -> Option<Vec<Bai>> {
         let t = |ten: &str| n.children().find(|c| c.has_tag_name(ten)).map(|c| c.descendants().filter_map(|x| x.text().filter(|_| x.is_text())).collect::<String>());
         let (tieu_de, link) = (chu_rss(&t("title")?, 200), t("link")?.trim().to_string());
         let hop = !tieu_de.is_empty() && link.starts_with("http");
-        hop.then(|| Bai { tieu_de, link, luc: t("pubDate").and_then(|g| doc_gio(&g)).unwrap_or(0), nguon, tom_tat: chu_rss(&t("description").unwrap_or_default(), 160) })
+        hop.then(|| Bai { tieu_de, link, luc: t("pubDate").and_then(|g| doc_gio(&g)).unwrap_or(0), nguon, tom_tat: chu_rss(&t("description").unwrap_or_default(), 600) })
     });
     Some(muc.collect())
 }
@@ -117,24 +120,37 @@ impl TinTuc {
     }
 
     fn trinh_bay(&self, tieu_de: &str, ds: &[Bai], goi_y: &str) -> String {
-        let mut nho = self.da_hien.lock().unwrap_or_else(PoisonError::into_inner);
+        let nguoi = NGUOI_NHAN.try_with(Clone::clone).unwrap_or_default();
+        let mut tat_ca = self.da_hien.lock().unwrap_or_else(PoisonError::into_inner);
+        let i = tat_ca.iter().position(|(k, _)| k == &nguoi).unwrap_or_else(|| {
+            tat_ca.push((nguoi, Vec::new()));
+            tat_ca.len() - 1
+        });
+        // Người vừa xem xuống cuối: danh sách của họ không bị bỏ trước người lâu không xem.
+        let mut cua_nguoi = tat_ca.remove(i);
         for b in ds {
-            nho.retain(|n| n.1 != b.link || n.0 != b.tieu_de);
-            nho.push((b.tieu_de.clone(), b.link.clone()));
+            cua_nguoi.1.retain(|n| n.1 != b.link || n.0 != b.tieu_de);
+            cua_nguoi.1.push((b.tieu_de.clone(), b.link.clone()));
         }
-        let thua = nho.len().saturating_sub(NHO_TOI_DA);
-        nho.drain(..thua);
+        let thua = cua_nguoi.1.len().saturating_sub(NHO_TOI_DA);
+        cua_nguoi.1.drain(..thua);
+        tat_ca.push(cua_nguoi);
+        let mut tong: usize = tat_ca.iter().map(|(_, ds)| ds.len()).sum();
+        while tat_ca.len() > 1 && tong > NHO_TONG_TOI_DA {
+            tong -= tat_ca.remove(0).1.len();
+        }
+        drop(tat_ca);
         let muc: Vec<(String, String)> = ds
             .iter()
             .map(|b| {
                 let luc = if b.luc > 0 { format!(", {}", luc_nha(b.luc)) } else { String::new() };
-                (format!("{} ({}{luc})", b.tieu_de, b.nguon), b.tom_tat.clone())
+                (format!("{} ({}{luc})", b.tieu_de, b.nguon), mot_dong(&b.tom_tat, 160))
             })
             .collect();
         khuon(tieu_de, &muc, goi_y)
     }
 
-    pub async fn tin_moi(&self, muc: &str, so: usize) -> Result<Value, String> {
+    pub async fn tin_moi(&self, muc: &str, so: usize, so_lieu: bool) -> Result<Value, String> {
         let (_, ten, duong) = MUC.iter().find(|m| m.0 == muc).unwrap_or(&MUC[0]);
         let tai = |i: usize| {
             let (bao, goc) = (self.bao[i].0, self.bao[i].1.as_str());
@@ -156,6 +172,20 @@ impl TinTuc {
         if !hong.is_empty() {
             v["khong_lay_duoc"] = json!(hong);
         }
+        if so_lieu {
+            v["bai"] = json!(ds.iter().map(|b| json!({
+                "ma": bam_sha256(b.link.as_bytes()), "tieu_de": b.tieu_de, "nguon": b.nguon,
+                "luc": if b.luc > 0 {
+                    chrono::DateTime::from_timestamp(b.luc, 0).map(|t| t.with_timezone(&NHA).format("%Y-%m-%dT%H:%M:%S+07:00").to_string())
+                } else { None },
+                "tom_tat": b.tom_tat, "dia_chi": b.link})).collect::<Vec<_>>());
+            v["cac_muc"] = json!(MUC.iter().map(|m| {
+                let thuong = m.1.to_lowercase();
+                let mut ky_tu = thuong.chars();
+                let ten_hien = ky_tu.next().map(|c| c.to_uppercase().collect::<String>() + ky_tu.as_str()).unwrap_or_default();
+                json!({"ma": m.0, "ten": ten_hien})
+            }).collect::<Vec<_>>());
+        }
         Ok(v)
     }
 
@@ -176,14 +206,18 @@ impl TinTuc {
             "ghi_chu": "Đây là bản tin cho cả nước: chỉ nói với người dùng là có liên quan khi tiêu đề nêu đúng vùng họ hỏi. Muốn chắc thì gọi doc_tin với tiêu đề và mã cùng thứ tự trong «ma_bai» của chính danh sách này."}))
     }
 
-    /// Danh sách dùng chung nên không bao giờ chọn bài chỉ theo tiêu đề.
+    /// Chỉ chọn bài đúng cả mã và tiêu đề trong danh sách của người đang hỏi.
     pub fn chon_bai(&self, tieu_de: &str, ma: &str) -> Result<String, String> {
         if ma.is_empty() {
             return Err("Thiếu mã bài. Lấy lại danh sách tin rồi chọn.".into());
         }
+        let nguoi = NGUOI_NHAN.try_with(Clone::clone).unwrap_or_default();
         let nho = self.da_hien.lock().unwrap_or_else(PoisonError::into_inner);
         let hoi = tach_tu(tieu_de);
         nho.iter()
+            .find(|(k, _)| k == &nguoi)
+            .into_iter()
+            .flat_map(|(_, ds)| ds)
             .find(|b| bam_sha256(b.1.as_bytes()) == ma && tach_tu(&b.0) == hoi)
             .map(|b| b.1.clone())
             .ok_or_else(|| "Không có bài này trong danh sách vừa hiện. Lấy lại danh sách tin rồi chọn.".into())
@@ -226,6 +260,55 @@ mod tests {
         tin.trinh_bay("Tin", &[Bai { tieu_de: "Tiêu đề mới".into(), ..bai(a) }], "");
         assert_eq!(tin.chon_bai("Tin cùng tiêu đề", &ma_a).expect("tiêu đề trước"), a);
         assert_eq!(tin.chon_bai("Tiêu đề mới", &ma_a).expect("tiêu đề sau"), a);
+    }
+
+    #[tokio::test]
+    async fn nguoi_khac_xem_nhieu_tin_khong_day_mat_bai_vua_hien() {
+        let tin = TinTuc {
+            cho_phep_loopback: false,
+            bao: [("Báo A", String::new()), ("Báo B", String::new())],
+            khi_tuong: String::new(),
+            da_hien: Mutex::new(Vec::new()),
+        };
+        let bai = |i: usize| Bai {
+            tieu_de: format!("Tin thử {i}"), link: format!("https://tin.example/{i}"), luc: 0, nguon: "Báo", tom_tat: String::new(),
+        };
+        let ma = bam_sha256(b"https://tin.example/2");
+        NGUOI_NHAN.scope("kenh-a".into(), async {
+            tin.trinh_bay("Tin", &[bai(1), bai(2)], "");
+        }).await;
+        NGUOI_NHAN.scope("kenh-b".into(), async {
+            for i in 3..=NHO_TOI_DA + 3 {
+                tin.trinh_bay("Tin", &[bai(i)], "");
+            }
+            assert!(tin.chon_bai("Tin thử 2", &ma).is_err());
+        }).await;
+        NGUOI_NHAN.scope("kenh-a".into(), async {
+            assert_eq!(tin.chon_bai("Tin thử 2", &ma).expect("bài thứ hai"), "https://tin.example/2");
+            assert!(tin.chon_bai("Tin thử 1", &ma).is_err());
+            assert!(tin.chon_bai("Tin thử 2", "sai").is_err());
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn nhieu_nguoi_xem_tin_thi_bo_danh_sach_lau_nhat() {
+        let tin = TinTuc {
+            cho_phep_loopback: false,
+            bao: [("Báo A", String::new()), ("Báo B", String::new())],
+            khi_tuong: String::new(),
+            da_hien: Mutex::new((0..NHO_TONG_TOI_DA).map(|i| (format!("kenh-{i}"), vec![(format!("Tin {i}"), format!("https://tin.example/{i}"))])).collect()),
+        };
+        let bai = Bai { tieu_de: "Tin mới".into(), link: "https://tin.example/moi".into(), luc: 0, nguon: "Báo", tom_tat: String::new() };
+        NGUOI_NHAN.scope("kenh-moi".into(), async {
+            tin.trinh_bay("Tin", &[bai], "");
+            assert_eq!(tin.chon_bai("Tin mới", &bam_sha256(b"https://tin.example/moi")).expect("bài mới"), "https://tin.example/moi");
+        }).await;
+        NGUOI_NHAN.scope("kenh-0".into(), async {
+            assert!(tin.chon_bai("Tin 0", &bam_sha256(b"https://tin.example/0")).is_err());
+        }).await;
+        NGUOI_NHAN.scope("kenh-1".into(), async {
+            assert_eq!(tin.chon_bai("Tin 1", &bam_sha256(b"https://tin.example/1")).expect("bài còn"), "https://tin.example/1");
+        }).await;
     }
 
     #[test]

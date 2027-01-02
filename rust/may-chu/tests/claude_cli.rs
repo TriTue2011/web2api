@@ -1015,9 +1015,10 @@ async fn hai_luot_cuoi_khong_ghi_qua_hai_muoi_tai_khoan() {
 #[tokio::test]
 async fn email_khac_khong_nhan_va_bo_thu_muc() {
     let t = Tam::moi();
-    fs::write(t.0.join("email-dang-nhap"), "khac@example.com").expect("email giả");
     let a = dung_lien_ket(&t, 600);
     a.mo_dang_nhap("mot@example.com").await.expect("mở").expect("địa chỉ");
+    // Email khác chỉ lộ ra sau khi người dùng duyệt đăng nhập, như luồng thật.
+    fs::write(t.0.join("email-dang-nhap"), "khac@example.com").expect("email giả");
     let e = a.nhan_dang_nhap("mot@example.com", "https://console.anthropic.com/oauth/code/callback?code=ma-gia&state=trang-thai-gia")
         .await.expect_err("email khác");
     assert!(e.contains("Trang đang đăng nhập bằng tài khoản khác"), "{e}");
@@ -1408,6 +1409,30 @@ exit 1
     let e = timeout(Duration::from_secs(3), a.chat(&than(), false)).await.expect("không lặp").expect_err("đều lỗi");
     assert_eq!((e.ma, e.code.as_deref()), (502, Some("upstream_error")));
     assert_eq!(t.doc("luot"), "acc0\nacc1\n");
+}
+
+/// Gói hết hạn hay chưa thanh toán: Claude trả 403 trong `result`. Còn tài khoản khác thì dùng nó; hết thì nói đúng lý do.
+#[tokio::test]
+async fn goi_het_han_thi_sang_tai_khoan_ke_va_het_ca_thi_noi_ro_ly_do() {
+    let t = Tam::moi();
+    let a = t.dung(2, r#"
+if [ "$tk" = acc1 ] && [ -f "$goc/con-goi" ]; then
+    chu "tài khoản hai"
+    xong
+    exit 0
+fi
+printf '%s\n' '{"type":"result","is_error":true,"api_error_status":403,"result":"nội dung riêng giả"}'
+exit 1
+"#);
+    let e = a.chat(&than(), false).await.expect_err("cả hai hết gói");
+    assert_eq!((e.ma, e.code.as_deref()), (403, Some("subscription_inactive")));
+    assert!(!e.thong_diep.contains("nội dung riêng giả"), "{}", e.thong_diep);
+    assert_eq!(a.trang_thai_suc_khoe().expect("trạng thái")["tai_khoan"][1]["het_goi"], true);
+    fs::write(t.0.join("con-goi"), "").expect("gia hạn tài khoản hai");
+    let v = json_cua(a.chat(&than(), false).await.expect("tài khoản hai dùng lại được"));
+    assert_eq!(v["choices"][0]["message"]["content"], "tài khoản hai");
+    let s = a.trang_thai_suc_khoe().expect("trạng thái");
+    assert_eq!((&s["tai_khoan"][0]["het_goi"], &s["tai_khoan"][1]["het_goi"]), (&json!(true), &json!(false)));
 }
 
 #[tokio::test]
