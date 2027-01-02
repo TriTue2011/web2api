@@ -1168,6 +1168,13 @@ mod kiem_so_tra_loi {
         assert_eq!(ds[0].gio_hen(), luc_gio(2027, 1, 30, 18, 0), "lần đầu giữ nguyên mốc cũ");
         assert_eq!(hen::ke_tiep(&hen::tu_ma(&ds[0].lap), ds[0].gio_hen(), ds[0].gio_hen()), Some(luc_gio(2028, 1, 19, 18, 0)), "lần kế 19/01/2028");
 
+        // Nhắc đang lặp mà dời bằng khoảng chờ: hỏi lại, không lặng lẽ bỏ các lần sau.
+        l.cau = "dời nhắc đó ba mươi phút nữa".into();
+        l.cau_tach = l.cau.clone();
+        l.tach_hen = Some(vec![Tach { sau_phut: Some(30), ..Tach::default() }]);
+        assert!(matches!(tro.doi_moc(&ng, &l, o.as_object().expect("lệnh dời"), bay_gio, (0, 1)), Err(LoiDoiHen::Hoi(_))));
+        assert_eq!(tro.kho.cac_hen(&ng.khoa).expect("đọc nhắc")[0].lap, "namam:23-12");
+
         let id_hop = them("Họp", luc_gio(2027, 12, 21, 9, 0), false);
         l.cau = "đổi sang năm sau".into();
         l.cau_tach = l.cau.clone();
@@ -1834,7 +1841,7 @@ impl Luot {
                 let ngay = chrono::DateTime::from_timestamp(*luc, 0).map(|d| d.with_timezone(&NHA).format("%d/%m/%Y %H:%M").to_string()).unwrap_or_default();
                 let duoi = match loai.as_deref() {
                     Some("so_lieu") => " (số lúc đó)",
-                    Some("hong") => " (lần đó chưa làm được)",
+                    Some("hong") => " (lần đó chưa làm được, hoặc người dùng đã báo là sai: không dùng lại)",
                     _ => "",
                 };
                 format!("{ngay} {}: {}{duoi}", if vai == "user" { "Người dùng" } else { "Em" }, chu.chars().take(400).collect::<String>())
@@ -1972,7 +1979,7 @@ impl Luot {
                 let bay = match serde_json::from_str::<Value>(chu) {
                     Ok(v @ Value::Object(_)) => match v.get("trinh_bay").and_then(Value::as_str) {
                         Some(t) => t.to_string(),
-                        None => format!("{} {}", v.get("gia_tri")?.as_str()?, v.get("don_vi").and_then(Value::as_str).unwrap_or("")).trim_end().to_string(),
+                        None => format!("{} {}", v.get("gia_tri").map(|g| giao_thuc::mot_dong(g, 200)).filter(|s| !s.is_empty())?, v.get("don_vi").and_then(Value::as_str).unwrap_or("")).trim_end().to_string(),
                     },
                     Ok(Value::Array(_)) => return None,
                     _ => bo_json(chu),
@@ -3979,7 +3986,7 @@ impl TroLy {
             (hen::Lap::Tuan(cu) | hen::Lap::TuanLe(cu), Ok(hen::Lap::Tuan(moi))) if cu.len() == 1 && moi.len() == 1 && doi_ngay.is_some_and(|n| n.kieu == hen::tinh_gio::KieuNgay::Thu) => Some(moi),
             _ => None,
         };
-        if hen::tu_ma(&h.lap) != hen::Lap::Mot && t.lap.is_none() && t.sau_phut.is_none() && doi_ngay.is_some() && thu_moi.is_none() {
+        if hen::tu_ma(&h.lap) != hen::Lap::Mot && t.lap.is_none() && (doi_ngay.is_some() || t.sau_phut.is_some()) && thu_moi.is_none() {
             return Err(hoi_lap());
         }
         if t.gio.is_none() && t.sau_phut.is_none() {

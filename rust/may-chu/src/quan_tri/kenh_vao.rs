@@ -158,7 +158,7 @@ fn cap_bac_vai(vai: &str) -> u8 {
     }
 }
 
-pub(super) fn mau_id_hop_le(s: &str) -> bool {
+fn mau_id_hop_le(s: &str) -> bool {
     let bytes = s.as_bytes();
     if !(2..=41).contains(&bytes.len()) {
         return false;
@@ -172,7 +172,7 @@ pub(super) fn mau_id_hop_le(s: &str) -> bool {
         .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-pub(super) fn mau_nguoi_gui(s: &str) -> bool {
+fn mau_nguoi_gui(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.is_empty() || bytes.len() > 64 {
         return false;
@@ -248,7 +248,7 @@ fn duong_dan_so(state: &AppState) -> Result<PathBuf, LoiApi> {
     duong_an_toan_trong_goc(&state.cau_hinh.data_dir, TEN_TEP_SO).map_err(|_| loi_kho_hong())
 }
 
-pub(super) fn doc_so_raw(state: &AppState) -> Result<Value, LoiApi> {
+fn doc_so_raw(state: &AppState) -> Result<Value, LoiApi> {
     let p = duong_dan_so(state)?;
     let raw = match fs::read(&p) {
         Ok(b) => b,
