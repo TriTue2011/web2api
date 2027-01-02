@@ -71,7 +71,7 @@ async fn tra_loi(State(g): State<Gia>, _m: Method, uri: Uri, h: HeaderMap, b: By
         // `switch.cam_ghi_hinh` nằm chung máy với một camera.
         "/api/template" if g.khong_khu.load(std::sync::atomic::Ordering::SeqCst) => StatusCode::UNAUTHORIZED.into_response(),
         "/api/template" => "[\"Phòng khách\", [\"light.tran\", \"lock.cua\"]]\n[null, []]\n[\"camera.san\", \"switch.cam_ghi_hinh\"]\ntrue\n".into_response(),
-        "/api/states" => Json(json!([
+        d if d == "/api/states" || d.starts_with("/api/states/") => mot_hoac_ca(d, json!([
             {"entity_id": "light.tran", "state": *g.den.lock().expect("khoá"), "last_updated": "2026-12-23T01:00:00+00:00",
              "attributes": {"friendly_name": "Đèn\u{7} trần", "supported_color_modes": ["brightness"]}},
             {"entity_id": "light.san", "state": "off", "attributes": {"supported_color_modes": ["onoff"]}},
@@ -81,12 +81,21 @@ async fn tra_loi(State(g): State<Gia>, _m: Method, uri: Uri, h: HeaderMap, b: By
             {"entity_id": "script.xoa_het", "state": "off", "attributes": {}},
             {"entity_id": "lock.cua", "state": "locked", "attributes": {}},
             {"entity_id": "sensor.nhiet", "state": "27.5", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}}
-        ])).into_response(),
+        ])),
         d if d.starts_with("/api/services/") => {
             *g.den.lock().expect("khoá") = "on";
             Json(json!([])).into_response()
         }
         _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// `/api/states` trả cả danh sách, `/api/states/<mã>` trả đúng một thiết bị hoặc 404, như Home Assistant thật.
+fn mot_hoac_ca(duong: &str, ds: Value) -> Response {
+    let Some(ma) = duong.strip_prefix("/api/states/") else { return Json(ds).into_response() };
+    match ds.as_array().and_then(|a| a.iter().find(|s| s["entity_id"] == ma)) {
+        Some(s) => Json(s.clone()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -159,6 +168,216 @@ async fn telegram_cai_gui_doi_go_deu_co_hieu_luc_ngay() {
 }
 
 #[tokio::test]
+async fn go_module_khong_liet_ke_duoc_nguon_thi_bao_loi_kho() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    // Tệp thường chắn chỗ thư mục nguồn: catalog quét không đầy đủ.
+    std::fs::write(st.cau_hinh.data_dir.join("modules"), "không phải thư mục").expect("tạo tệp chặn");
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/xa-gia", Value::Null).await;
+    assert_eq!(ma, 500, "{v}");
+}
+
+#[tokio::test]
+async fn go_module_co_that_thieu_nguon_thi_giu_nguyen_cau_hinh() {
+    let tam = Tam::tao(&[]);
+    let mut st = tam.trang_thai();
+    // Tam không cấp nguồn ảnh: tự dựng nguồn ảnh tạm chứa facebook còn
+    // đọc được, rồi chặn nguồn dữ liệu bằng tệp thường.
+    let anh = st.cau_hinh.data_dir.join("anh-gia");
+    let dich = anh.join("facebook");
+    std::fs::create_dir_all(&dich).expect("thư mục module ở nguồn ảnh");
+    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
+    std::fs::copy(nguon, dich.join("manifest.json")).expect("manifest ở nguồn ảnh");
+    st.cau_hinh.modules_anh_dir = Some(anh);
+    let ch = &st.cau_hinh;
+    tam.ghi("modules.json", &json!({"modules": [{"id": "facebook", "cau_hinh_cong_khai": {}}]}));
+    let cu = tam.doc("modules.json");
+    std::fs::write(ch.data_dir.join("modules"), "không phải thư mục").expect("tạo tệp chặn");
+    let (catalog, loi) = may_chu::kho_module::quet_catalog(ch);
+    assert!(catalog.contains_key("facebook"));
+    assert!(may_chu::kho_module::catalog_khong_day_du(&loi));
+
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 500, "{v}");
+    assert_eq!(v["error"]["code"], "store_unreadable", "{v}");
+    assert_eq!(tam.doc("modules.json"), cu);
+}
+
+#[tokio::test]
+async fn go_module_da_tai_khong_bi_chan_boi_manifest_khac_hong() {
+    use std::fs;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let cha = st.cau_hinh.data_dir.join("modules");
+    let thu_muc = cha.join("facebook");
+    fs::create_dir_all(&thu_muc).expect("thư mục module");
+    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
+    fs::copy(nguon, thu_muc.join("manifest.json")).expect("manifest");
+    fs::create_dir_all(cha.join("hong-gia")).expect("thư mục module hỏng");
+    fs::write(cha.join("hong-gia/manifest.json"), "{").expect("manifest hỏng");
+    let (catalog, loi) = may_chu::kho_module::quet_catalog(&st.cau_hinh);
+    assert!(catalog.contains_key("facebook"));
+    assert!(!loi.is_empty());
+
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!thu_muc.exists());
+    assert!(cha.join("hong-gia/manifest.json").exists());
+}
+
+#[tokio::test]
+async fn go_module_tu_xa_con_dau_cho_xoa_thi_don_sach() {
+    use may_chu::kho_module::{doc_tu_xa_json, luu_tu_xa};
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    std::fs::create_dir_all(ch.data_dir.join("bi_mat")).expect("thư mục bí mật");
+    std::fs::write(ch.data_dir.join("bi_mat/xa-gia.xoa-cho.json"), "").expect("dấu chờ xoá");
+    std::fs::write(ch.data_dir.join("bi_mat/xa-gia.json"), "{}").expect("bí mật sót");
+    std::fs::write(ch.data_dir.join("model.json"), "{\"xa-gia\":{\"tat\":[]}}").expect("model cài đặt");
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/xa-gia", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!ch.data_dir.join("bi_mat/xa-gia.xoa-cho.json").exists());
+    assert!(!ch.data_dir.join("bi_mat/xa-gia.json").exists());
+    assert!(!tam.doc("model.json").contains("xa-gia"));
+    // Tạo lại cùng mã sau khi gỡ xong thì bản ghi mới còn nguyên.
+    let ban_ghi = json!({"id": "xa-gia"}).as_object().expect("đối tượng").clone();
+    luu_tu_xa(ch, ban_ghi, Some("khoa-gia"), None).expect("tạo lại");
+    assert!(doc_tu_xa_json(&ch.data_dir).expect("đọc lại").iter().any(|m| m["id"] == "xa-gia"));
+}
+
+#[tokio::test]
+async fn go_module_tu_xa_xoa_model_hong_thi_go_lai_duoc() {
+    use may_chu::kho_module::{doc_tu_xa_json, luu_tu_xa};
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let ban_ghi = json!({"id": "xa-gia"}).as_object().expect("đối tượng").clone();
+    luu_tu_xa(ch, ban_ghi, Some("khoa-gia"), None).expect("lưu module từ xa");
+    std::fs::write(ch.data_dir.join("model.json"), "{hong").expect("model hỏng");
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/xa-gia", Value::Null).await;
+    assert_eq!(ma, 500, "{v}");
+    // Bản ghi còn nguyên để gỡ lại sau khi kho model hết hỏng.
+    assert!(doc_tu_xa_json(&ch.data_dir).expect("đọc lại").iter().any(|m| m["id"] == "xa-gia"));
+    std::fs::write(ch.data_dir.join("model.json"), "{\"xa-gia\":{\"tat\":[]}}").expect("model lành");
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/xa-gia", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!doc_tu_xa_json(&ch.data_dir).expect("đọc lại").iter().any(|m| m["id"] == "xa-gia"));
+    assert!(!tam.doc("model.json").contains("xa-gia"));
+}
+
+#[tokio::test]
+async fn go_module_da_tai_xoa_model_hong_thi_tra_lai_thu_muc() {
+    use std::fs;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let goc = &st.cau_hinh.data_dir;
+    let thu_muc = goc.join("modules/facebook");
+    fs::create_dir_all(&thu_muc).expect("thư mục module");
+    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
+    let manifest = thu_muc.join("manifest.json");
+    fs::copy(nguon, &manifest).expect("manifest");
+    let mf_cu = fs::read(&manifest).expect("đọc manifest");
+    tam.ghi("modules.json", &json!({"modules": [{"id": "facebook", "cau_hinh_cong_khai": {}}]}));
+    let cu = tam.doc("modules.json");
+    fs::write(goc.join("model.json"), "{hong").expect("model hỏng");
+
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 500, "{v}");
+    assert_eq!(v["error"]["code"], "store_unreadable", "{v}");
+    assert_eq!(fs::read(&manifest).expect("manifest đã trả lại"), mf_cu);
+    assert_eq!(tam.doc("modules.json"), cu);
+    assert_eq!(tam.doc("model.json"), "{hong");
+
+    tam.ghi("model.json", &json!({"facebook": {"tat": ["facebook/nho"], "mac_dinh": {}}}));
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!thu_muc.exists());
+    assert!(!tam.doc("model.json").contains("facebook"));
+    assert!(!tam.doc("modules.json").contains("facebook"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn go_module_da_tai_doi_ten_hong_thi_giu_nguyen_model() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let goc = &st.cau_hinh.data_dir;
+    let cha = goc.join("modules");
+    let thu_muc = cha.join("facebook");
+    fs::create_dir_all(&thu_muc).expect("thư mục module");
+    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
+    fs::copy(nguon, thu_muc.join("manifest.json")).expect("manifest");
+    tam.ghi("model.json", &json!({"facebook": {"tat": ["facebook/nho"], "mac_dinh": {}}}));
+    let model_cu = fs::read(goc.join("model.json")).expect("đọc model cũ");
+
+    let quyen_cu = fs::metadata(&cha).expect("thư mục cha").permissions();
+    fs::set_permissions(&cha, fs::Permissions::from_mode(0o555)).expect("chặn đổi tên");
+    // Người dùng đặc quyền vẫn ghi được nên không tái hiện được lỗi.
+    if fs::create_dir(cha.join(".thu-ghi")).is_ok() {
+        fs::set_permissions(&cha, quyen_cu).expect("khôi phục quyền");
+        return;
+    }
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    fs::set_permissions(&cha, quyen_cu).expect("khôi phục quyền");
+    assert_eq!(ma, 500, "{v}");
+    assert!(thu_muc.join("manifest.json").is_file());
+    assert_eq!(fs::read(goc.join("model.json")).expect("đọc lại model"), model_cu);
+
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!thu_muc.exists());
+    assert!(!tam.doc("model.json").contains("facebook"));
+}
+
+#[tokio::test]
+async fn go_module_da_tai_xoa_model_hong_thi_thu_muc_con_nguyen() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let thu_muc = ch.data_dir.join("modules/facebook");
+    std::fs::create_dir_all(&thu_muc).expect("thư mục module");
+    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
+    std::fs::copy(nguon, thu_muc.join("manifest.json")).expect("manifest");
+    std::fs::write(ch.data_dir.join("model.json"), "{hong").expect("model hỏng");
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 500, "{v}");
+    assert!(thu_muc.join("manifest.json").is_file(), "chưa gỡ gì để gỡ lại được");
+    std::fs::write(ch.data_dir.join("model.json"), "{\"facebook\":{\"tat\":[]}}").expect("model lành");
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(!thu_muc.exists());
+    assert!(!tam.doc("model.json").contains("facebook"));
+}
+
+/// Xoá cấu hình module hỏng: thư mục, cấu hình module và cấu hình model đều còn nguyên, gỡ lại được.
+#[tokio::test]
+async fn go_module_xoa_cau_hinh_hong_thi_cau_hinh_model_con_nguyen() {
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let thu_muc = ch.data_dir.join("modules/facebook");
+    std::fs::create_dir_all(&thu_muc).expect("thư mục module");
+    let nguon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/facebook/manifest.json");
+    std::fs::copy(nguon, thu_muc.join("manifest.json")).expect("manifest");
+    tam.ghi("model.json", &json!({"facebook": {"tat": ["facebook/nho"], "mac_dinh": {}}}));
+    let cu = tam.doc("model.json");
+    std::fs::write(ch.data_dir.join("modules.json"), "{hong").expect("cấu hình module hỏng");
+    let (ma, v) = qt(&st, "DELETE", "/api/modules/facebook", Value::Null).await;
+    assert_eq!(ma, 500, "{v}");
+    assert!(thu_muc.join("manifest.json").is_file());
+    let doc = |chu: &str| serde_json::from_str::<Value>(chu).expect("JSON");
+    assert_eq!(doc(&tam.doc("model.json")), doc(&cu));
+}
+
+#[tokio::test]
 async fn luu_tu_xa_tep_bi_mat_khong_bien_mat_khi_luu_lai() {
     use may_chu::kho_module::luu_tu_xa;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -195,6 +414,23 @@ async fn luu_tu_xa_tep_bi_mat_khong_bien_mat_khi_luu_lai() {
 }
 
 #[tokio::test]
+async fn luu_tu_xa_khong_bi_mat_don_ca_ban_du_phong_sot() {
+    use may_chu::kho_module::luu_tu_xa;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let ban_ghi = || json!({"id": "xa-gia"}).as_object().expect("đối tượng").clone();
+    luu_tu_xa(ch, ban_ghi(), Some("khoa-gia"), None).expect("lưu có khoá");
+    // Lượt trước đã xoá .json nhưng hỏng khi dọn .cu, nay thử lại.
+    std::fs::remove_file(ch.data_dir.join("bi_mat/xa-gia.json")).expect("xoá tệp chính");
+    std::fs::write(ch.data_dir.join("bi_mat/xa-gia.cu"), "cu-gia").expect("bản dự phòng sót");
+    luu_tu_xa(ch, ban_ghi(), None, None).expect("lưu không bí mật");
+    assert!(!ch.data_dir.join("bi_mat/xa-gia.json").exists());
+    assert!(!ch.data_dir.join("bi_mat/xa-gia.cu").exists());
+}
+
+#[tokio::test]
 async fn truong_bi_mat_cu_doi_sang_chuoi_khong_con_ghi_de() {
     use may_chu::kho_module::{CauHinhGhep, doc_modules_json_chat};
 
@@ -214,6 +450,83 @@ async fn truong_bi_mat_cu_doi_sang_chuoi_khong_con_ghi_de() {
     let muc = ds.iter().find(|m| m["id"] == "thu-gia").expect("module");
     assert_eq!(muc["cau_hinh_cong_khai"]["muc"], "chuỗi mới");
     assert!(!ch.data_dir.join("bi_mat/thu-gia.json").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn doi_kieu_bi_mat_ghi_modules_hong_thi_giu_bi_mat_cu() {
+    use may_chu::kho_module::CauHinhGhep;
+    use std::os::unix::fs::PermissionsExt;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let mut ghep = CauHinhGhep::default();
+    ghep.ghep(
+        json!({"a": "bi-mat-gia-a", "b": "bi-mat-gia-b"}).as_object().expect("đối tượng"),
+        |_| "bi_mat",
+    )
+    .expect("ghép hai bí mật");
+    ghep.luu(ch, "thu-gia").expect("lưu lần đầu");
+    let cu = tam.doc("bi_mat/thu-gia.json");
+    assert!(!cu.is_empty());
+    // Chuyển a thành chuỗi công khai, b vẫn là bí mật.
+    ghep.ghep(json!({"a": "chuỗi mới"}).as_object().expect("đối tượng"), |k| {
+        if k == "a" { "chuoi" } else { "bi_mat" }
+    })
+    .expect("đổi kiểu");
+    // Thư mục gốc chỉ đọc: bi_mat/ vẫn ghi được, modules.json thì không.
+    std::fs::set_permissions(&ch.data_dir, std::fs::Permissions::from_mode(0o555)).expect("chặn ghi");
+    if std::fs::write(ch.data_dir.join("thu-ghi"), "").is_ok() {
+        // Chạy bằng root thì quyền thư mục không chặn được, bỏ qua bài.
+        let _ = std::fs::remove_file(ch.data_dir.join("thu-ghi"));
+        std::fs::set_permissions(&ch.data_dir, std::fs::Permissions::from_mode(0o755)).expect("mở ghi");
+        return;
+    }
+    let kq = ghep.luu(ch, "thu-gia");
+    std::fs::set_permissions(&ch.data_dir, std::fs::Permissions::from_mode(0o755)).expect("mở ghi");
+    assert!(kq.is_err(), "ghi modules.json phải hỏng");
+    assert_eq!(tam.doc("bi_mat/thu-gia.json"), cu, "bí mật cũ phải còn nguyên");
+}
+
+#[tokio::test]
+async fn model_bo_sung_sai_cau_truc_phan_tu_thi_khong_ghi_de() {
+    use may_chu::kho_module::{doc_model_bo_sung, kiem_va_luu_model_bo_sung};
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    std::fs::create_dir_all(ch.data_dir.join("model_bo_sung")).expect("thư mục model bổ sung");
+    let hong = "{\"models\":[null,{\"id\":42}]}";
+    std::fs::write(ch.data_dir.join("model_bo_sung/xa-gia.json"), hong).expect("tệp hỏng cấu trúc");
+    assert!(doc_model_bo_sung(&ch.data_dir, "xa-gia").is_err());
+    assert!(kiem_va_luu_model_bo_sung(&ch.data_dir, "xa-gia", &json!({"models": []})).is_err());
+    assert_eq!(tam.doc("model_bo_sung/xa-gia.json"), hong, "không được ghi đè tệp hỏng");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn model_bo_sung_phan_biet_yeu_cau_sai_va_loi_ghi_kho() {
+    use may_chu::kho_module::{LoiModelBoSung, kiem_va_luu_model_bo_sung};
+    use std::os::unix::fs::PermissionsExt;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let sai = kiem_va_luu_model_bo_sung(&ch.data_dir, "xa-gia", &json!({"models": [null]}));
+    assert!(matches!(sai, Err(LoiModelBoSung::YeuCau(_))), "{sai:?}");
+    let thu_muc = ch.data_dir.join("model_bo_sung");
+    std::fs::create_dir_all(&thu_muc).expect("thư mục model bổ sung");
+    std::fs::write(thu_muc.join("xa-gia.json"), "{\"models\":[]}").expect("tệp cũ lành");
+    std::fs::set_permissions(&thu_muc, std::fs::Permissions::from_mode(0o555)).expect("chặn ghi");
+    if std::fs::write(thu_muc.join("thu-ghi"), "").is_ok() {
+        let _ = std::fs::remove_file(thu_muc.join("thu-ghi"));
+        std::fs::set_permissions(&thu_muc, std::fs::Permissions::from_mode(0o755)).expect("mở ghi");
+        return;
+    }
+    let kq = kiem_va_luu_model_bo_sung(&ch.data_dir, "xa-gia", &json!({"models": [{"id": "m1"}]}));
+    std::fs::set_permissions(&thu_muc, std::fs::Permissions::from_mode(0o755)).expect("mở ghi");
+    assert!(matches!(kq, Err(LoiModelBoSung::Kho(_))), "{kq:?}");
 }
 
 #[tokio::test]
@@ -349,6 +662,70 @@ async fn luu_tu_xa_loi_xoa_bi_mat_khong_doi_dia_chi() {
     ban_ghi.insert("base_url".to_string(), json!("https://moi.invalid/v1"));
     assert!(luu_tu_xa(ch, ban_ghi, None, None).is_err());
     assert_eq!(doc_tu_xa_json(&ch.data_dir).expect("đọc lại"), cu);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn doi_kieu_con_bi_mat_ghi_modules_hong_thi_khoi_phuc_ca_hai_truong() {
+    use may_chu::kho_module::{CauHinhGhep, doc_modules_json_chat};
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let goc = &ch.data_dir;
+    let mut ghep = CauHinhGhep::default();
+    let dau = json!({"doi": "gia-cu", "giu": "gia-con"});
+    ghep.ghep(dau.as_object().expect("cấu hình"), |_| "bi_mat").expect("ghép bí mật");
+    ghep.luu(ch, "thu-gia").expect("lưu lần đầu");
+    let tep = goc.join("bi_mat/thu-gia.json");
+    let bm_cu = fs::read(&tep).expect("đọc bí mật cũ");
+    let tep_cu = fs::File::open(&tep).expect("giữ tệp cũ");
+    let cong_khai_cu = fs::read(goc.join("modules.json")).expect("đọc cấu hình cũ");
+    let moi = json!({"doi": "công khai"});
+    ghep.ghep(moi.as_object().expect("cấu hình"), |_| "chuoi").expect("đổi kiểu");
+
+    let quyen_cu = fs::metadata(goc).expect("quyền cũ").permissions();
+    fs::set_permissions(goc, fs::Permissions::from_mode(0o555)).expect("chặn ghi công khai");
+    let thu = goc.join("thu-ghi");
+    if fs::write(&thu, "").is_ok() {
+        fs::set_permissions(goc, quyen_cu).expect("khôi phục quyền");
+        fs::remove_file(thu).expect("dọn tệp thử");
+        return;
+    }
+    let doc = doc_modules_json_chat(goc);
+    let kq = ghep.luu(ch, "thu-gia");
+    fs::set_permissions(goc, quyen_cu).expect("khôi phục quyền");
+
+    doc.expect("modules.json vẫn đọc được");
+    kq.expect_err("ghi modules.json phải hỏng");
+    // Tệp cũ vẫn mở nên số inode khác chứng tỏ đã thay tệp bí mật.
+    assert_ne!(
+        fs::metadata(&tep).expect("tệp sau hoàn tác").ino(),
+        tep_cu.metadata().expect("tệp trước khi lưu").ino()
+    );
+    assert_eq!(fs::read(&tep).expect("đọc lại bí mật"), bm_cu);
+    assert_eq!(fs::read(goc.join("modules.json")).expect("đọc lại cấu hình"), cong_khai_cu);
+}
+
+#[tokio::test]
+async fn luu_tu_xa_khong_con_tep_chinh_van_don_ban_du_phong() {
+    use may_chu::kho_module::luu_tu_xa;
+
+    let tam = Tam::tao(&[]);
+    let st = tam.trang_thai();
+    let ch = &st.cau_hinh;
+    let ban_ghi = json!({"id": "xa-gia"}).as_object().expect("đối tượng").clone();
+    luu_tu_xa(ch, ban_ghi.clone(), Some("khoa-gia"), None).expect("lưu lần đầu");
+    let tep = ch.data_dir.join("bi_mat/xa-gia.json");
+    let cu = ch.data_dir.join("bi_mat/xa-gia.cu");
+    std::fs::rename(&tep, &cu).expect("dựng bản dự phòng sót");
+    assert!(!tep.exists() && cu.is_file());
+
+    luu_tu_xa(ch, ban_ghi, None, None).expect("lưu lại không có bí mật");
+    assert!(!tep.exists());
+    assert!(!cu.exists());
 }
 
 #[tokio::test]
@@ -553,6 +930,46 @@ fn tu_xa_chi_nhan_bat_dung_kieu_boolean() {
 }
 
 #[tokio::test]
+async fn office_treo_khong_lam_mat_cong_cu_tai_lieu() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let so = Arc::new(AtomicUsize::new(0));
+    let dem = so.clone();
+    let app = Router::new()
+        .route("/lenh", axum::routing::post(|| async { Json(json!({"ok": true, "dau_ra": ""})) }))
+        .route("/suc-khoe", axum::routing::get(move || {
+            let dem = dem.clone();
+            async move {
+                dem.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<StatusCode>().await
+            }
+        }));
+    let nghe = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("cổng");
+    let url = format!("http://{}", nghe.local_addr().expect("địa chỉ"));
+    tokio::spawn(async move { axum::serve(nghe, app).await });
+    let tam = Tam::tao(&["van-phong"]);
+    let st = tam.trang_thai();
+    let cai = json!({"cau_hinh": {"office_bat": "bat", "dich_vu_url": url, "khoa_dich_vu": "khoa-van-phong-gia-00000000000001"}});
+    assert_eq!(qt(&st, "POST", "/api/modules/van-phong/cai", cai).await.0, 200);
+    let truoc = so.load(Ordering::SeqCst);
+    let (_, v) = qt(&st, "GET", "/api/thiet-bi/van_phong.tai_lieu", Value::Null).await;
+    assert!(v.to_string().contains("\"gia_tri\":\"san_sang\""), "{v}");
+    assert_eq!(so.load(Ordering::SeqCst), truoc);
+    let (_, v) = tokio::time::timeout(std::time::Duration::from_millis(2900),
+        qt(&st, "GET", "/api/thiet-bi", Value::Null)).await.expect("trong hạn của lõi");
+    let ds = v["thuc_the"].as_array().or_else(|| v["thiet_bi"].as_array()).expect("danh sách");
+    let trang = |ma: &str| ds.iter().find(|t| t["id"] == format!("van_phong.{ma}")).expect("công cụ")["trang_thai"].clone();
+    assert_eq!(trang("tai_lieu")["hop_le"], true);
+    for ma in ["office_doc", "office_ghi"] {
+        let tt = trang(ma);
+        assert_eq!(tt["hop_le"], false);
+        assert_eq!(tt["mat_ket_noi"], true);
+        assert_eq!(tt["gia_tri"], Value::Null);
+    }
+    assert_eq!(so.load(Ordering::SeqCst), truoc + 1);
+}
+
+#[tokio::test]
 async fn home_assistant_liet_ke_va_dieu_khien_that() {
     let (goc, gia) = may_gia().await;
     let tam = Tam::tao(&["home-assistant", "telegram-bot", "grok-api"]);
@@ -584,13 +1001,10 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     }
 
     let lam = |id: &str| format!("/api/thiet-bi/home_assistant.{id}/hanh-dong");
-    // Thiết bị mới phải được quản trị xác nhận một lần rồi mới điều khiển được.
+    // Đèn và điều hòa dùng ngay; công tắc không rõ tải thì phải được quản trị xác nhận.
     let sang = json!({"hanh_dong": "chinh_sang", "tham_so": {"muc_sang": 40}});
-    assert_eq!(qt(&st, "POST", &lam("light.tran"), sang.clone()).await.0, 409);
-    for id in ["light.tran", "climate.ngu", "switch.hong"] {
-        let duong = format!("/api/thiet-bi/home_assistant.{id}/xac-nhan");
-        assert_eq!(qt(&st, "POST", &duong, json!({})).await.0, 200);
-    }
+    assert_eq!(qt(&st, "POST", &lam("switch.hong"), json!({"hanh_dong": "bat"})).await.0, 409);
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/home_assistant.switch.hong/xac-nhan", json!({})).await.0, 200);
     let (ma, v) = qt(&st, "POST", &lam("light.tran"), sang).await;
     assert_eq!(ma, 200, "{v}");
     assert_eq!(gia.lan("/api/services/light/turn_on"), vec![json!({"entity_id": "light.tran", "brightness_pct": 40})]);
@@ -606,6 +1020,542 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     assert_eq!(ma, 502);
     assert!(v.to_string().contains("mất kết nối"), "{v}");
     assert!(gia.lan("/switch/turn_on").is_empty());
+}
+
+#[derive(Clone, Default)]
+struct NhacPhienGia {
+    goi: Arc<Mutex<Vec<(String, Value)>>>,
+    vi_tri: Arc<Mutex<usize>>,
+    phien: Arc<Mutex<Vec<Value>>>,
+    hang: Arc<Mutex<Option<Vec<Value>>>>,
+}
+
+impl NhacPhienGia {
+    fn phien(loa: &str, bai: &str) -> Value {
+        let muc = json!({"source": "youtube", "id": bai, "title": "Bài thử"});
+        // Dịch vụ thật: phát một bài lẻ hay phát hàng đợi chung đều để đúng một bài trong hàng của phiên.
+        let hang = json!({"index": 0, "items": [muc.clone()]});
+        json!({
+            "session_id": loa, "state": "playing", "item": muc,
+            "output_entity_ids": [format!("media_player.{loa}")],
+            "queue": hang
+        })
+    }
+
+    fn hang_doi(&self) -> Value {
+        self.doi_hang(&Value::Null)
+    }
+
+    fn doi_hang(&self, than: &Value) -> Value {
+        let mut i = self.vi_tri.lock().expect("khoá");
+        let mut hang = self.hang.lock().expect("khoá");
+        let ds = hang.get_or_insert_with(|| vec![
+            json!({"uid": "mot", "source": "youtube", "id": "aaaaaaaaaaa", "title": "Bài một"}),
+            json!({"uid": "hai", "source": "youtube", "id": "bbbbbbbbbbb", "title": "Bài hai"}),
+        ]);
+        let mut co_bai = true;
+        match than["action"].as_str() {
+            Some("next") if *i + 1 < ds.len() => *i += 1,
+            Some("prev") if *i > 0 => *i -= 1,
+            Some("next" | "prev") => co_bai = false,
+            Some("add") => {
+                for mut bai in than["items"].as_array().expect("các bài thêm").iter().cloned() {
+                    bai["uid"] = json!(format!("them-{}", ds.len()));
+                    ds.push(bai);
+                }
+            }
+            Some("clear") => {
+                ds.clear();
+                *i = 0;
+            }
+            None => {}
+            Some(viec) => panic!("Lệnh hàng đợi chưa dựng: {viec}"),
+        }
+        let bai = ds.get(*i);
+        json!({"queue": {"current": bai.map(|b| &b["uid"]), "items": ds},
+            "item": bai.filter(|_| co_bai)})
+    }
+}
+
+async fn cai_nhac_thu(tam: &Tam, app: Router) -> AppState {
+    let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+    let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+    tokio::spawn(async move { axum::serve(nghe, app).await });
+    let st = tam.trang_thai();
+    let (ma, v) = qt(&st, "POST", "/api/modules/home-assistant/cai", cau_hinh_ha(&goc)).await;
+    assert_eq!(ma, 200, "{v}");
+    let ch = json!({"cau_hinh": {"dia_chi": goc, "khoa_dich_vu": "khoa-gia-chi-de-thu-aaaaaaaaaaaaaa"}});
+    let (ma, v) = qt(&st, "POST", "/api/modules/youtube/cai", ch).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(qt(&st, "GET", "/api/thiet-bi", Value::Null).await.0, 200);
+    for id in ["home_assistant.media_player.ngu", "home_assistant.media_player.khach", "youtube.dieu_khien"] {
+        let duong = format!("/api/thiet-bi/{id}/xac-nhan");
+        assert_eq!(qt(&st, "POST", &duong, json!({})).await.0, 200, "{id}");
+    }
+    st
+}
+
+async fn lenh_nhac_thu(st: &AppState, viec: &str, ts: Value) -> (u16, Value) {
+    qt(st, "POST", "/api/thiet-bi/youtube.dieu_khien/hanh-dong", json!({"hanh_dong": viec, "tham_so": ts})).await
+}
+
+#[tokio::test]
+async fn phat_tiep_xet_dung_loa_tam_dung_trong_phien_nhieu_loa() {
+    use axum::routing::{get, post};
+
+    let g = NhacPhienGia::default();
+    let mut p = NhacPhienGia::phien("chung", "aaaaaaaaaaa");
+    p["output_entity_ids"] = json!(["media_player.khach", "media_player.ngu"]);
+    g.phien.lock().expect("khoá").push(p);
+    let loa = |ma: &str, tt: &str| json!({"entity_id": format!("media_player.{ma}"), "state": tt,
+        "attributes": {"friendly_name": ma, "supported_features": 65535}});
+    let khach = loa("khach", "playing");
+    let ngu = loa("ngu", "paused");
+    let ds = json!([khach, ngu]);
+    let app = Router::new()
+        .route("/api/states", get(move || {
+            let ds = ds.clone();
+            async move { Json(ds) }
+        }))
+        .route("/api/states/media_player.ngu", get(move || {
+            let ngu = ngu.clone();
+            async move { Json(ngu) }
+        }))
+        .route("/api/states/media_player.khach", get(move || {
+            let khach = khach.clone();
+            async move { Json(khach) }
+        }))
+        .route("/api/services/media_player/media_play", post(|State(g): State<NhacPhienGia>, Json(t): Json<Value>| async move {
+            g.goi.lock().expect("khoá").push(("/api/services/media_player/media_play".into(), t));
+            Json(json!([]))
+        }))
+        .fallback(nhac_hang_doi_tra_loi)
+        .with_state(g.clone());
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let st = cai_nhac_thu(&tam, app).await;
+    let phat = || g.goi.lock().expect("khoá").iter()
+        .filter(|(d, _)| d.ends_with("/media_play")).map(|(_, t)| t["entity_id"].clone()).collect::<Vec<_>>();
+
+    let (ma, v) = lenh_nhac_thu(&st, "phat", json!({"phien": "khac", "thiet_bi": ["media_player.ngu"]})).await;
+    assert_eq!(ma, 502, "{v}");
+    let (ma, v) = lenh_nhac_thu(&st, "phat", json!({"thiet_bi": ["media_player.khach"]})).await;
+    assert_eq!(ma, 502, "{v}");
+    assert!(phat().is_empty());
+
+    let (ma, v) = lenh_nhac_thu(&st, "phat", json!({"phien": "chung",
+        "thiet_bi": ["media_player.khach", "media_player.ngu"]})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(phat(), vec![json!("media_player.ngu")]);
+}
+
+#[tokio::test]
+async fn dung_duoc_truoc_khi_tra_ten_bai_xong() {
+    use axum::routing::{get, post};
+    use std::time::Duration;
+    use tokio::sync::Notify;
+    use tokio::time::timeout;
+
+    let g = NhacPhienGia::default();
+    g.phien.lock().expect("khoá").push(NhacPhienGia::phien("ngu", "aaaaaaaaaaa"));
+    let dang_tim = Arc::new(Notify::new());
+    let nha = Arc::new(Notify::new());
+    let bao = dang_tim.clone();
+    let cho = nha.clone();
+    let app = Router::new()
+        .route("/api/integration/search", get(move || {
+            let bao = bao.clone();
+            let cho = cho.clone();
+            async move {
+                bao.notify_one();
+                cho.notified().await;
+                Json(json!({"success": true, "items": [{"id": "ccccccccccc", "title": "Bài thử"}]}))
+            }
+        }))
+        .route("/api/services/tritue_youtube_player/stop_session", post(|State(g): State<NhacPhienGia>, Json(t): Json<Value>| async move {
+            g.goi.lock().expect("khoá").push(("/api/services/tritue_youtube_player/stop_session".into(), t));
+            Json(json!([]))
+        }))
+        .fallback(nhac_hang_doi_tra_loi)
+        .with_state(g.clone());
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let st = cai_nhac_thu(&tam, app).await;
+    let them = lenh_nhac_thu(&st, "them_vao_hang_doi", json!({"muc_tieu": "ccccccccccc"}));
+    let dung = async {
+        timeout(Duration::from_secs(5), dang_tim.notified()).await.expect("đã bắt đầu tra tên");
+        let (ma, v) = timeout(Duration::from_secs(5), lenh_nhac_thu(&st, "dung", json!({"phien": "ngu"})))
+            .await.expect("dừng không phải chờ tra tên");
+        assert_eq!(ma, 200, "{v}");
+        {
+            let ds = g.goi.lock().expect("khoá");
+            let lenh: Vec<_> = ds.iter().filter(|(d, _)| d.ends_with("/stop_session")).collect();
+            assert_eq!(lenh.len(), 1);
+            assert_eq!(lenh[0].1["session_id"], "ngu");
+            assert!(!ds.iter().any(|(d, t)| d.ends_with("/queue") && t["action"] == "add"));
+        }
+        nha.notify_one();
+    };
+    let ((ma, v), ()) = tokio::join!(them, dung);
+    assert_eq!(ma, 200, "{v}");
+    let ds = g.goi.lock().expect("khoá");
+    assert_eq!(ds.iter().filter(|(d, t)| d == "/api/tritue_youtube_player/queue" && t["action"] == "add").count(), 1);
+}
+
+async fn nhac_hang_doi_tra_loi(State(g): State<NhacPhienGia>, u: Uri, b: Bytes) -> Response {
+    let duong = u.path();
+    let than: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+    g.goi.lock().expect("khoá").push((duong.into(), than.clone()));
+    if duong == "/api/tritue_youtube_player/queue" {
+        return Json(g.doi_hang(&than)).into_response();
+    }
+    if duong == "/api/template" && than["template"].as_str().is_some_and(|s| s.contains("tritue_youtube_player")) {
+        return Json(json!(["gia"])).into_response();
+    }
+    let loa = |ma: &str| json!({"entity_id": format!("media_player.{ma}"), "state": "playing",
+        "attributes": {"friendly_name": ma, "supported_features": 16383}});
+    match duong {
+        "/api/" => Json(json!({"message": "API running."})).into_response(),
+        "/api/template" => "[null, []]\n[null, []]\n[]\ntrue\n".into_response(),
+        "/api/states" => Json(json!([loa("ngu"), loa("khach")])).into_response(),
+        "/api/states/media_player.ngu" => Json(loa("ngu")).into_response(),
+        "/api/states/media_player.khach" => Json(loa("khach")).into_response(),
+        "/api/integration/health" => Json(json!({"success": true})).into_response(),
+        "/api/integration/status" => {
+            let ds = g.phien.lock().expect("khoá").clone();
+            Json(json!({"success": true, "sessions": ds})).into_response()
+        }
+        d if d.starts_with("/api/services/") && d.ends_with("/queue") => {
+            if than["action"] == "next" {
+                *g.vi_tri.lock().expect("khoá") = 1;
+            }
+            Json(json!({"changed_states": [], "service_response": g.hang_doi()})).into_response()
+        }
+        d if d.starts_with("/api/services/") && d.ends_with("/skip") => {
+            let mut ds = g.phien.lock().expect("khoá");
+            if let Some(p) = ds.iter_mut().find(|p| p["session_id"] == than["session_id"]) {
+                p["queue"]["index"] = json!(1);
+                p["item"] = p["queue"]["items"][1].clone();
+            }
+            Json(json!([])).into_response()
+        }
+        d if d.starts_with("/api/services/") => Json(json!([])).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::test]
+async fn playlist_rieng_phat_de_cung_phien_cung_bai_dau_khong_dich_hang_chung() {
+    let g = NhacPhienGia::default();
+    let p = NhacPhienGia::phien("ngu", "aaaaaaaaaaa");
+    *g.phien.lock().expect("khoá") = vec![p.clone()];
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let app = Router::new().fallback(nhac_hang_doi_tra_loi).with_state(g.clone());
+    let st = cai_nhac_thu(&tam, app).await;
+    let (ma, v) = lenh_nhac_thu(&st, "phat_hang_doi", json!({"thiet_bi": ["media_player.ngu"]})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(*g.vi_tri.lock().expect("khoá"), 0);
+
+    // Thẻ điện thoại phát playlist riêng, giữ mã phiên và bài đầu.
+    let mut rieng = p;
+    rieng["queue"]["items"].as_array_mut().expect("hàng riêng").push(
+        json!({"source": "youtube", "id": "ccccccccccc", "title": "Bài riêng"}),
+    );
+    *g.phien.lock().expect("khoá") = vec![rieng];
+    g.goi.lock().expect("khoá").clear();
+    let (ma, v) = lenh_nhac_thu(&st, "bai_ke", json!({"phien": "ngu"})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(*g.vi_tri.lock().expect("khoá"), 0);
+    let goi = g.goi.lock().expect("khoá");
+    assert_eq!(goi.iter().filter(|(d, _)| d.ends_with("skip")).count(), 1, "{goi:?}");
+    assert!(!goi.iter().any(|(d, t)| d.ends_with("play_queue") || t["action"] == "next"), "{goi:?}");
+}
+
+#[tokio::test]
+async fn xoa_het_doi_luot_them_dang_tra_ten_bai() {
+    use axum::routing::get;
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    let g = NhacPhienGia::default();
+    let dang_tra = Arc::new(Notify::new());
+    let tra_xong = Arc::new(Notify::new());
+    let app = Router::new()
+        .route("/api/integration/search", get({
+            let dang_tra = dang_tra.clone();
+            let tra_xong = tra_xong.clone();
+            move || {
+                let dang_tra = dang_tra.clone();
+                let tra_xong = tra_xong.clone();
+                async move {
+                    dang_tra.notify_one();
+                    tra_xong.notified().await;
+                    Json(json!({"success": true, "items": [{"id": "aaaaaaaaaaa", "title": "Bài thử"}]}))
+                }
+            }
+        }))
+        .fallback(nhac_hang_doi_tra_loi)
+        .with_state(g.clone());
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let st = cai_nhac_thu(&tam, app).await;
+    let them = lenh_nhac_thu(&st, "them_vao_hang_doi", json!({"muc_tieu": "aaaaaaaaaaa"}));
+    tokio::pin!(them);
+    tokio::select! {
+        _ = dang_tra.notified() => (),
+        kq = &mut them => panic!("chưa tra tên bài: {kq:?}"),
+    }
+    let xoa = lenh_nhac_thu(&st, "xoa_het_hang_doi", json!({}));
+    tokio::pin!(xoa);
+    assert!(tokio::time::timeout(Duration::from_millis(300), &mut xoa).await.is_err(), "xoá vượt lượt thêm");
+    tra_xong.notify_one();
+    let (them, xoa) = tokio::join!(them, xoa);
+    assert_eq!(them.0, 200, "{them:?}");
+    assert_eq!(xoa.0, 200, "{xoa:?}");
+    let goi = g.goi.lock().expect("khoá");
+    let sua: Vec<_> = goi.iter().filter_map(|(_, t)| t["action"].as_str()).filter(|a| matches!(*a, "add" | "clear")).collect();
+    assert_eq!(sua, ["add", "clear"]);
+}
+
+#[tokio::test]
+async fn phat_tiep_chi_gui_lenh_den_loa_da_chon_trong_phien_hai_loa() {
+    use axum::routing::{get, post};
+
+    let g = NhacPhienGia::default();
+    let mut p = NhacPhienGia::phien("khach", "aaaaaaaaaaa");
+    p["output_entity_ids"] = json!(["media_player.khach", "media_player.ngu"]);
+    *g.phien.lock().expect("khoá") = vec![p];
+    let loa = |ma: &str| json!({"entity_id": ma, "state": "paused",
+        "attributes": {"friendly_name": ma, "supported_features": 65535}});
+    let khach = loa("media_player.khach");
+    let ngu = loa("media_player.ngu");
+    let ds = json!([khach, ngu]);
+    let lenh = Arc::new(Mutex::new(Vec::new()));
+    let nhan = lenh.clone();
+    let app = Router::new()
+        .route("/api/states", get(move || async move { Json(ds) }))
+        .route("/api/states/media_player.khach", get(move || async move { Json(khach) }))
+        .route("/api/states/media_player.ngu", get(move || async move { Json(ngu) }))
+        .route("/api/services/media_player/media_play", post(move |Json(than): Json<Value>| {
+            let nhan = nhan.clone();
+            async move {
+                nhan.lock().expect("khoá").push(than["entity_id"].clone());
+                Json(json!([]))
+            }
+        }))
+        .fallback(tra_nhac)
+        .with_state(g);
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let st = cai_nhac_thu(&tam, app).await;
+    let (ma, v) = lenh_nhac_thu(&st, "phat", json!({"thiet_bi": ["media_player.ngu"]})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(*lenh.lock().expect("khoá"), vec![json!("media_player.ngu")]);
+}
+
+#[tokio::test]
+async fn phat_de_len_cung_loa_thi_bai_ke_theo_lenh_moi_nhat() {
+    let g = NhacPhienGia::default();
+    let phien = |bai: &str| *g.phien.lock().expect("khoá") = vec![NhacPhienGia::phien("ngu", bai)];
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let st = cai_nhac_thu(&tam, Router::new().fallback(tra_nhac).with_state(g.clone())).await;
+    let ke = async || {
+        *g.vi_tri.lock().expect("khoá") = 0;
+        assert_eq!(lenh_nhac_thu(&st, "bai_ke", json!({"phien": "ngu"})).await.0, 200);
+        *g.vi_tri.lock().expect("khoá") == 1
+    };
+    let loa = json!({"thiet_bi": ["media_player.ngu"]});
+    // Cùng loa thì dịch vụ giữ nguyên mã phiên; bài phát riêng trùng bài hiện tại của hàng đợi chung.
+    phien("aaaaaaaaaaa");
+    let rieng = json!({"thiet_bi": ["media_player.ngu"], "muc_tieu": "aaaaaaaaaaa"});
+    assert_eq!(lenh_nhac_thu(&st, "phat", rieng.clone()).await.0, 200);
+    assert!(!ke().await, "phát riêng không được đẩy hàng đợi chung");
+    assert_eq!(lenh_nhac_thu(&st, "phat_hang_doi", loa).await.0, 200);
+    assert!(ke().await, "lệnh mới nhất là hàng đợi chung");
+    // Thẻ trên điện thoại phát bài khác đè lên: bài không còn là bài hiện tại của hàng đợi chung.
+    phien("ccccccccccc");
+    assert!(!ke().await);
+}
+
+#[tokio::test]
+async fn phat_tiep_khong_chon_phien_dang_phat_tren_loa_da_neu() {
+    use axum::routing::get;
+
+    let g = NhacPhienGia::default();
+    *g.phien.lock().expect("khoá") = vec![
+        NhacPhienGia::phien("khach", "aaaaaaaaaaa"),
+        NhacPhienGia::phien("ngu", "bbbbbbbbbbb"),
+    ];
+    let app = Router::new()
+        .route("/api/states", get(|| async {
+            Json(json!([
+                {"entity_id": "media_player.khach", "state": "playing",
+                    "attributes": {"friendly_name": "khach", "supported_features": 65535}},
+                {"entity_id": "media_player.ngu", "state": "paused",
+                    "attributes": {"friendly_name": "ngu", "supported_features": 65535}}
+            ]))
+        }))
+        .route("/api/states/media_player.khach", get(|| async {
+            Json(json!({"entity_id": "media_player.khach", "state": "playing",
+                "attributes": {"friendly_name": "khach", "supported_features": 65535}}))
+        }))
+        .fallback(tra_nhac)
+        .with_state(g.clone());
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let st = cai_nhac_thu(&tam, app).await;
+    g.goi.lock().expect("khoá").clear();
+    let (ma, _) = lenh_nhac_thu(&st, "phat", json!({"thiet_bi": ["media_player.khach"]})).await;
+    assert_ne!(ma, 200);
+    assert!(!g.goi.lock().expect("khoá").iter().any(|(d, _)| d.ends_with("/media_play")));
+    let ca_hai = json!({"thiet_bi": ["media_player.khach", "media_player.ngu"]});
+    assert_eq!(lenh_nhac_thu(&st, "phat", ca_hai).await.0, 200);
+    let goi = g.goi.lock().expect("khoá");
+    let phat: Vec<_> = goi.iter().filter(|(d, _)| d.ends_with("/media_play")).collect();
+    assert_eq!(phat.len(), 1);
+    assert_eq!(phat[0].1["entity_id"], "media_player.ngu");
+}
+
+#[tokio::test]
+async fn dang_tra_ten_bai_van_dung_duoc_phien() {
+    use axum::routing::get;
+    use tokio::sync::Notify;
+    use tokio::time::{Duration, timeout};
+
+    let g = NhacPhienGia::default();
+    *g.phien.lock().expect("khoá") = vec![NhacPhienGia::phien("ngu", "aaaaaaaaaaa")];
+    let da_tim = Arc::new(Notify::new());
+    let nha = Arc::new(Notify::new());
+    let (bao, cho) = (da_tim.clone(), nha.clone());
+    let app = Router::new()
+        .route("/api/integration/search", get(move || {
+            let (bao, cho) = (bao.clone(), cho.clone());
+            async move {
+                bao.notify_one();
+                cho.notified().await;
+                Json(json!({"success": true, "items": [{"id": "bbbbbbbbbbb", "title": "Bài thử"}]}))
+            }
+        }))
+        .fallback(tra_nhac)
+        .with_state(g.clone());
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let st = cai_nhac_thu(&tam, app).await;
+    let them = lenh_nhac_thu(&st, "them_vao_hang_doi", json!({"muc_tieu": "bbbbbbbbbbb"}));
+    let dung = async {
+        timeout(Duration::from_secs(5), da_tim.notified()).await.expect("đã hỏi tên bài");
+        let kq = timeout(Duration::from_secs(3), lenh_nhac_thu(&st, "dung", json!({"phien": "ngu"}))).await;
+        nha.notify_one();
+        assert_eq!(kq.expect("dừng trước khi nhả tìm kiếm").0, 200);
+        assert!(g.goi.lock().expect("khoá").iter().any(|(d, t)| d.ends_with("/stop_session") && t["session_id"] == "ngu"));
+    };
+    let (kq, ()) = tokio::join!(them, dung);
+    assert_eq!(kq.0, 200);
+    assert!(g.goi.lock().expect("khoá").iter().any(|(_, t)| t["action"] == "add" && t["items"][0]["title"] == "Bài thử"));
+}
+
+async fn tra_nhac(State(g): State<NhacPhienGia>, u: Uri, b: Bytes) -> Response {
+    let d = u.path();
+    let than: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+    g.goi.lock().expect("khoá").push((d.into(), than.clone()));
+    let loa = |ten: &str| json!({
+        "entity_id": format!("media_player.{ten}"), "state": "paused",
+        "attributes": {"friendly_name": ten, "supported_features": 65535}
+    });
+    match d {
+        "/api/integration/health" => Json(json!({"success": true})).into_response(),
+        "/api/integration/status" => {
+            Json(json!({"success": true, "sessions": *g.phien.lock().expect("khoá")})).into_response()
+        }
+        "/api/integration/playlists" => Json(json!({"success": true, "playlists": []})).into_response(),
+        "/api/" => Json(json!({"message": "API running."})).into_response(),
+        // Mẫu hỏi mã cấu hình của tích hợp «TriTue YouTube Player»: trả một mục đã cài.
+        "/api/template" if than["template"].as_str().is_some_and(|t| t.contains("integration_entities('tritue_youtube_player')")) => {
+            "[\"muc-gia\"]".into_response()
+        }
+        "/api/template" => "[\"Phòng ngủ\", [\"media_player.ngu\"]]\n[\"Phòng khách\", [\"media_player.khach\"]]\ntrue\n".into_response(),
+        "/api/states" => Json(json!([loa("khach"), loa("ngu")])).into_response(),
+        "/api/states/media_player.khach" => Json(loa("khach")).into_response(),
+        "/api/states/media_player.ngu" => Json(loa("ngu")).into_response(),
+        _ if d.contains("queue") || d.contains("hang_doi") => {
+            if than["action"] == "next" {
+                *g.vi_tri.lock().expect("khoá") = 1;
+            }
+            let mut v = g.hang_doi();
+            v["success"] = json!(true);
+            v["service_response"] = v.clone();
+            Json(v).into_response()
+        }
+        _ if d.starts_with("/api/services/") => Json(json!([])).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn nha_nhac(tam: &Tam) -> (AppState, NhacPhienGia) {
+    let g = NhacPhienGia::default();
+    let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+    let goc = format!("http://{}", nghe.local_addr().expect("cổng"));
+    let app = Router::new().fallback(tra_nhac).with_state(g.clone());
+    tokio::spawn(async move { axum::serve(nghe, app).await });
+    let st = tam.trang_thai();
+    let ch = json!({"cau_hinh": {"dia_chi": goc, "khoa_dich_vu": "khoa-gia-chi-de-thu-aaaaaaaaaaaaaa"}});
+    for (ma, cau_hinh) in [("home-assistant", cau_hinh_ha(&goc)), ("youtube", ch)] {
+        let (ma, v) = qt(&st, "POST", &format!("/api/modules/{ma}/cai"), cau_hinh).await;
+        assert_eq!(ma, 200, "{v}");
+    }
+    assert_eq!(qt(&st, "GET", "/api/thiet-bi", Value::Null).await.0, 200);
+    for id in ["home_assistant.media_player.ngu", "home_assistant.media_player.khach", "youtube.dieu_khien"] {
+        let (ma, v) = qt(&st, "POST", &format!("/api/thiet-bi/{id}/xac-nhan"), json!({})).await;
+        assert_eq!(ma, 200, "{v}");
+    }
+    (st, g)
+}
+
+const LENH_NHAC: &str = "/api/thiet-bi/youtube.dieu_khien/hanh-dong";
+
+#[tokio::test]
+async fn hang_doi_chung_sang_bai_ke_khi_phien_khong_co_uid() {
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let (st, g) = nha_nhac(&tam).await;
+    *g.phien.lock().expect("khoá") = vec![NhacPhienGia::phien("khach", "aaaaaaaaaaa")];
+    let phat = json!({"hanh_dong": "phat_hang_doi", "tham_so": {"thiet_bi": ["media_player.khach"]}});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, phat).await;
+    assert_eq!(ma, 200, "{v}");
+    let ke = json!({"hanh_dong": "bai_ke", "tham_so": {"phien": "khach"}});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, ke).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(g.hang_doi()["queue"]["current"], "hai");
+}
+
+#[tokio::test]
+async fn phat_rieng_trung_bai_khong_chuyen_hang_doi_chung() {
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let (st, g) = nha_nhac(&tam).await;
+    *g.phien.lock().expect("khoá") = vec![
+        NhacPhienGia::phien("ngu", "aaaaaaaaaaa"), NhacPhienGia::phien("khach", "aaaaaaaaaaa")
+    ];
+    let phat = json!({"hanh_dong": "phat", "tham_so": {
+        "thiet_bi": ["media_player.ngu"], "muc_tieu": "aaaaaaaaaaa"
+    }});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, phat).await;
+    assert_eq!(ma, 200, "{v}");
+    g.goi.lock().expect("khoá").clear();
+    let ke = json!({"hanh_dong": "bai_ke", "tham_so": {"phien": "ngu"}});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, ke).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(g.hang_doi()["queue"]["current"], "mot");
+    assert!(g.goi.lock().expect("khoá").iter().any(|(d, t)| {
+        d.starts_with("/api/services/") && t["session_id"] == "ngu"
+    }), "phải chuyển bài trong phiên riêng");
+}
+
+#[tokio::test]
+async fn phat_tiep_dung_loa_da_chon_du_phien_cu_hon() {
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let (st, g) = nha_nhac(&tam).await;
+    *g.phien.lock().expect("khoá") = vec![
+        NhacPhienGia::phien("khach", "aaaaaaaaaaa"), NhacPhienGia::phien("ngu", "bbbbbbbbbbb")
+    ];
+    let phat = json!({"hanh_dong": "phat", "tham_so": {"thiet_bi": ["media_player.ngu"]}});
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, phat).await;
+    assert_eq!(ma, 200, "{v}");
+    let goi = g.goi.lock().expect("khoá");
+    let loa: Vec<_> = goi.iter().filter(|(d, _)| d.ends_with("/media_play")).map(|(_, t)| t["entity_id"].clone()).collect();
+    assert_eq!(loa, vec![json!("media_player.ngu")]);
 }
 
 /// Chưa hỏi được công tắc nào thuộc camera thì công tắc nào cũng phải duyệt; đèn vẫn như thường.
@@ -668,6 +1618,22 @@ async fn khoa_khach_khong_cai_khong_go_duoc_module() {
         assert_eq!(goi(&st, pt, &duong, Some(&khoa), cau_hinh_ha(&goc)).await.0, 403, "{duong}");
     }
     assert!(gia.goi.lock().expect("khoá").is_empty() && tam.doc("modules.json").is_empty());
+}
+
+#[tokio::test]
+async fn khoa_khach_khong_xoa_duoc_playlist_chung() {
+    let tam = Tam::tao(&["home-assistant", "youtube"]);
+    let khoa = khoa_khach(&tam);
+    let (st, g) = nha_nhac(&tam).await;
+    let xoa = json!({"hanh_dong": "xoa_playlist", "tham_so": {"playlist_id": "thu"}});
+    let da_xoa = || g.goi.lock().expect("khoá").iter()
+        .filter(|(d, t)| d == "/api/integration/playlists" && t["action"] == "delete").count();
+    let (ma, v) = goi(&st, "POST", LENH_NHAC, Some(&khoa), xoa.clone()).await;
+    assert_eq!(ma, 403, "{v}");
+    assert_eq!(da_xoa(), 0);
+    let (ma, v) = qt(&st, "POST", LENH_NHAC, xoa).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(da_xoa(), 1);
 }
 
 /// Máy mới chưa có khoá nào: nhập khoá là chat được ngay, thêm bớt khoá có hiệu lực ngay, gỡ là hết.
@@ -909,9 +1875,9 @@ async fn nhac_tra_loi(State(g): State<NhacGia>, m: Method, uri: Uri, h: HeaderMa
     if khoa != format!("Bearer {TOKEN_HA}") {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    // Chỉ loa phòng ngủ tua được.
+    // Loa bếp khai như loa Cast lúc rảnh: nhận bài và chỉnh âm lượng. Chỉ loa phòng ngủ tạm dừng, phát tiếp, tua được.
     let loa = |ten: &str| json!({"entity_id": ten, "state": *g.loa.lock().expect("khoá"), "attributes": {
-        "friendly_name": "Loa", "media_position": 42, "supported_features": if ten.ends_with("ngu") { 6 } else { 4 }}});
+        "friendly_name": "Loa", "media_position": 42, "supported_features": if ten.ends_with("ngu") { 16384 | 512 | 4 | 2 | 1 } else { 512 | 4 }}});
     match uri.path() {
         "/api/" => Json(json!({"message": "API running."})).into_response(),
         "/api/template" if than.to_string().contains("tritue_youtube_player") => "[\"muc-1\"]".into_response(),
@@ -950,7 +1916,9 @@ async fn nhac_tra_loi(State(g): State<NhacGia>, m: Method, uri: Uri, h: HeaderMa
             }
             Json(json!({"queue": *q, "item": item, "code": "abcdef012345"})).into_response()
         }
-        "/api/states" => Json(json!([loa("media_player.bep"), loa("media_player.ngu"), loa("light.tran")])).into_response(),
+        d if d == "/api/states" || d.starts_with("/api/states/") => {
+            mot_hoac_ca(d, json!([loa("media_player.bep"), loa("media_player.ngu"), loa("light.tran")]))
+        }
         d => {
             let Some(viec) = d.strip_prefix("/api/services/") else { return StatusCode::NOT_FOUND.into_response() };
             g.goi.lock().expect("khoá").push((viec.to_string(), than.clone()));
@@ -968,7 +1936,8 @@ async fn nhac_tra_loi(State(g): State<NhacGia>, m: Method, uri: Uri, h: HeaderMa
                     let q = g.hang_doi.lock().expect("khoá");
                     let b = q["items"].as_array().and_then(|a| a.iter().find(|b| b["uid"] == q["current"]).or(a.first())).cloned();
                     let mut p = phien_gia(&than["entity_id"], 0);
-                    (p["item"], p["queue"]) = (b.expect("hàng đợi có bài"), json!({"index": -1, "items": []}));
+                    let b = b.expect("hàng đợi có bài");
+                    (p["item"], p["queue"]) = (b.clone(), json!({"index": 0, "items": [b]}));
                     *ds = vec![p];
                 }
                 // Thật: hết bài thì tích hợp báo lỗi, trừ khi đang trộn (thứ tự nằm ở tích hợp).

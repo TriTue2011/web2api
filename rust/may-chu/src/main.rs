@@ -38,6 +38,10 @@ async fn main() -> anyhow::Result<()> {
     // Lệnh con khôi phục quản trị: chạy một lần rồi thoát, không mở cổng. Nhật ký vận hành ra stderr để stdout chỉ
     // còn kết quả cho người vận hành.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Lệnh con đọc tệp gửi kèm: máy chủ tự gọi để dừng được khi tệp làm bộ đọc treo.
+    if args.first().map(String::as_str) == Some(may_chu::tuyen::LENH_DOC_TEP) {
+        return Ok(may_chu::tuyen::doc_tep_con()?);
+    }
     if args.first().map(String::as_str) == Some(may_chu::khoi_phuc_quan_tri::LENH) {
         tracing_subscriber::fmt().with_env_filter(EnvFilter::new("warn")).with_ansi(false)
             .with_writer(may_chu::che_log::DauRa(std::io::stderr)).init();
@@ -66,6 +70,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let git_task = tokio::spawn(may_chu::api_nguon_git::chay_nen(state.clone()));
+    let kenh_task = tokio::spawn(may_chu::quan_tri::kenh_vao::chay_nen(state.clone()));
     let phien_task = tokio::spawn(may_chu::api_tai_khoan::tu_dang_nhap_lai::chay_nen(state.clone()));
     let quet_task = tokio::spawn(may_chu::quan_tri::so_thiet_bi::quet::chay_nen(state.clone()));
     let app = tao_router(state);
@@ -76,6 +81,7 @@ async fn main() -> anyhow::Result<()> {
     .with_graceful_shutdown(cho_tin_hieu_dung())
     .await;
     git_task.abort();
+    kenh_task.abort();
     phien_task.abort();
     quet_task.abort();
     serve_kq?;

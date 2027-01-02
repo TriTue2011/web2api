@@ -147,7 +147,13 @@ async fn ghi_sua_tach_va_cong_vuot_tong() {
     assert_eq!([&x.1, &y.1].iter().filter(|v| v["da_ghi"] == true).count(), 1, "{x:?} {y:?}");
 
     for (ts, mong) in [
-        (json!({"hu": "không có", "so_tien": 1}), "Các hũ"),
+        (json!({"hu": "không có", "so_tien": 1}), "các hũ này: Thiết Yếu"),
+        (json!({"hu": "thuc_an", "so_tien": 1}), "Không rõ hũ"),
+        (json!({"hu": "___", "so_tien": 1}), "Không rõ hũ"),
+        // Viết có gạch nối vẫn là hũ đó: qua được bước tìm hũ, dừng ở bước số tiền.
+        (json!({"hu": "thiet_yeu", "so_tien": 0}), "từ 1 đồng"),
+        (json!({"hu": "gia-dinh-cho-di", "so_tien": 0}), "từ 1 đồng"),
+        (json!({"so_tien": 50_000, "ghi_chu": "tiền rau"}), "thiếu hũ. Các hũ: Thiết Yếu"),
         (json!({"hu": "tiết", "so_tien": 0}), "từ 1 đồng"),
         (json!({"hu": "tiết", "so_tien": 1.5}), "từ 1 đồng"),
         (json!({"hu": "tiết", "so_tien": 1, "ghi_chu": "a".repeat(501)}), "quá dài"),

@@ -69,7 +69,7 @@ pub struct LoiGui {
 /// Lỗi của lõi gửi: câu trả cho khách, kèm phần chỉ dùng trong máy. Module kênh báo `chac_chua_gui` và `ma` cạnh `ok: false`.
 pub(crate) struct LoiGuiRa {
     pub api: LoiApi,
-    chac_chua_gui: bool,
+    pub(crate) chac_chua_gui: bool,
     ma_module: String,
 }
 
@@ -105,6 +105,10 @@ pub trait KenhRaProvider: Send + Sync {
     fn id(&self) -> &str;
     fn kenh_ra(&self) -> Result<Vec<KenhDich>, String>;
     fn gui_tin(&self, dich: KenhDich, noi_dung: Value) -> BoxFuture<'_, Result<Value, String>>;
+    /// Đối soát mã lô với nơi nhận. `None` là không xác định được, không phải chưa nhận.
+    fn da_nhan_lo<'a>(&'a self, _kenh_id: &'a str, _ma_lo: &'a str) -> BoxFuture<'a, Option<bool>> {
+        Box::pin(async { None })
+    }
     /// Các bot module đang giữ. Rỗng là module không có khái niệm bot.
     fn cac_bot(&self) -> Vec<BotRa> {
         Vec::new()
@@ -144,6 +148,11 @@ impl TrangThaiGuiRa {
     /// Gỡ bỏ nhà cung cấp kênh gửi ra theo `id`.
     pub fn bo_dang_ky(&self, id: &str) {
         giu(&self.providers).remove(id);
+    }
+
+    pub(crate) async fn da_nhan_lo(&self, module: &str, kenh_id: &str, ma_lo: &str) -> Option<bool> {
+        let kenh = giu(&self.providers).get(module).cloned()?;
+        kenh.da_nhan_lo(kenh_id, ma_lo).await
     }
 
     /// Lấy bản sao `Arc` của nhà cung cấp kênh gửi ra nếu đã đăng ký.
